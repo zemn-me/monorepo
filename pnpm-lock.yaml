@@ -472,8 +472,8 @@ importers:
         specifier: 0.14.1
         version: 0.14.1
       renovate:
-        specifier: 45.3.2
-        version: 45.3.2(typanion@3.14.0)
+        specifier: 45.4.0
+        version: 45.4.0(typanion@3.14.0)
       sharp:
         specifier: 0.35.6
         version: 0.35.6(@types/node@26.6.6)
@@ -3035,8 +3035,8 @@ packages:
   '@remix-run/route-pattern@0.22.1':
     resolution: {integrity: sha512-czdGJWh09Lapvcqt7Vb09KlrU2PhRJ8xQaI+AItTuD9aDJ5MAgxnS38lnys6Ll+6RJEqPiaUqTwIQhVLwFvv+w==}
 
-  '@renovatebot/base-image@14.1.1':
-    resolution: {integrity: sha512-p6wSxUUhSYrA2nE1AEszHqxbs8iXt41N4Z9XXKG3Bk4zRdlsq/364H2qIS9TrQz09rw6IjwQOZExo5GtvfPzlQ==}
+  '@renovatebot/base-image@14.2.0':
+    resolution: {integrity: sha512-xJXCJysbHoOLzOnGJ0WazdieuUuBUNUeOHXk1ifHvI+qHKEfiKrCGiZ5PyHJoYQNQo6NgC8nMv6wMaI0q8Zlrg==}
     engines: {node: '>=24.10.0'}
     peerDependencies:
       zod: ^4.0.0
@@ -4296,8 +4296,8 @@ packages:
   '@xtuc/long@4.2.2':
     resolution: {integrity: sha512-NuHqBY1PB/D8xU6s/thBgOAiAP7HOYDQ32+BFZILJ8ivkUkAHQnWfn6WhL79Owj1qmUnoN/YPhktdIoucipkAQ==}
 
-  '@yarnpkg/core@4.9.1':
-    resolution: {integrity: sha512-P8H10ehQBFWL5eR1y/8nLRzFHx1yumgE9P1DQjJ+EIVvqeWo0MjbwQ+ZJjPDT+HqVDslE+e6I/9GrJ7Arbx/8A==}
+  '@yarnpkg/core@4.9.3':
+    resolution: {integrity: sha512-F8E43KDB1tCMK4UoIFLqqoxsccj2IEJl97DiXjzDCZu2xWP49Evmv/luOHCjDs+Uihdjctr0e9kS6ZS+RBp6Sw==}
     engines: {node: '>=18.12.0'}
 
   '@yarnpkg/fslib@3.1.5':
@@ -4317,8 +4317,8 @@ packages:
     resolution: {integrity: sha512-WoxUM/Be4hfsX06FxsvpGgfYqwgivMV7/Ol7aFuSfSmY6rRaiju4QxOEe9RUS0iYcSHWl5i9AhB1cMoE0p+XiA==}
     engines: {node: '>=18.12.0'}
 
-  '@yarnpkg/shell@4.1.3':
-    resolution: {integrity: sha512-5igwsHbPtSAlLdmMdKqU3atXjwhtLFQXsYAG0sn1XcPb3yF8WxxtWxN6fycBoUvFyIHFz1G0KeRefnAy8n6gdw==}
+  '@yarnpkg/shell@4.1.4':
+    resolution: {integrity: sha512-J7HxhBNmdt79/CVmx1BPRmQgt7MLADW1SUHI0GHVids+WG2nH7b5qaZ2jUTTdTucLeRcIh2ALokQClRWxytnLw==}
     engines: {node: '>=18.12.0'}
     hasBin: true
 
@@ -8045,8 +8045,8 @@ packages:
   remove-accents@0.5.0:
     resolution: {integrity: sha512-8g3/Otx1eJaVD12e31UbJj1YzdtVvzH85HV7t+9MJYk/u3XmkOUJ5Ys9wQrf9PCPK8+xn4ymzqYCiZl6QWKn+A==}
 
-  renovate@45.3.2:
-    resolution: {integrity: sha512-+aWuZdFhLhVq8aPR0K6qEQfwZlZzsiKjRynqvkFL9oYy4H9q7q67wNqREORs8ebYGMXPT8JGYhczNMxNp2evnw==}
+  renovate@45.4.0:
+    resolution: {integrity: sha512-xc/nMBSag0iyM5dDEx7ybIYRo7aKqA/b7TSc/YSPHgk4Q8h22tHUEZ/kisZl0SVlSqEQwHxpg7bXc1StV9og1A==}
     engines: {node: ^24.22.3 || ^26.13.1, pnpm: ^11.0.0}
     hasBin: true
 
@@ -11959,7 +11959,7 @@ snapshots:
 
   '@remix-run/route-pattern@0.22.1': {}
 
-  '@renovatebot/base-image@14.1.1(zod@4.6.7)':
+  '@renovatebot/base-image@14.2.0(zod@4.6.7)':
     dependencies:
       '@containerbase/base': 15.0.1(zod@4.6.7)
     optionalDependencies:
@@ -13276,7 +13276,7 @@ snapshots:
 
   '@xtuc/long@4.2.2': {}
 
-  '@yarnpkg/core@4.9.1(typanion@3.14.0)':
+  '@yarnpkg/core@4.9.3(typanion@3.14.0)':
     dependencies:
       '@arcanis/slice-ansi': 1.1.1
       '@types/semver': 7.8.0
@@ -13284,7 +13284,7 @@ snapshots:
       '@yarnpkg/fslib': 3.1.5
       '@yarnpkg/libzip': 3.2.2(@yarnpkg/fslib@3.1.5)
       '@yarnpkg/parsers': 3.1.0
-      '@yarnpkg/shell': 4.1.3(typanion@3.14.0)
+      '@yarnpkg/shell': 4.1.4(typanion@3.14.0)
       camelcase: 5.3.1
       chalk: 4.1.2
       ci-info: 4.4.0
@@ -13324,7 +13324,7 @@ snapshots:
       js-yaml: 4.3.2
       tslib: 2.8.1
 
-  '@yarnpkg/shell@4.1.3(typanion@3.14.0)':
+  '@yarnpkg/shell@4.1.4(typanion@3.14.0)':
     dependencies:
       '@yarnpkg/fslib': 3.1.5
       '@yarnpkg/parsers': 3.1.0
@@ -17709,7 +17709,7 @@ snapshots:
 
   remove-accents@0.5.0: {}
 
-  renovate@45.3.2(typanion@3.14.0):
+  renovate@45.4.0(typanion@3.14.0):
     dependencies:
       '@aws-sdk/client-codecommit': 3.1139.0
       '@aws-sdk/client-ec2': 3.1139.0
@@ -17742,7 +17742,7 @@ snapshots:
       '@pnpm/parse-overrides': 1001.0.4
       '@qnighy/marshal': 0.1.3
       '@redis/client': 6.3.1(@opentelemetry/api@1.10.0)
-      '@renovatebot/base-image': 14.1.1(zod@4.6.7)
+      '@renovatebot/base-image': 14.2.0(zod@4.6.7)
       '@renovatebot/detect-tools': 5.0.0
       '@renovatebot/good-enough-parser': 4.0.3
       '@renovatebot/osv-offline': 4.5.11(zod@4.6.7)
@@ -17750,7 +17750,7 @@ snapshots:
       '@renovatebot/pgp': 2.0.6
       '@renovatebot/ruby-semver': 6.0.0
       '@sindresorhus/is': 8.1.0
-      '@yarnpkg/core': 4.9.1(typanion@3.14.0)
+      '@yarnpkg/core': 4.9.3(typanion@3.14.0)
       '@yarnpkg/parsers': 3.1.0
       adm-zip: 0.6.1
       ae-cvss-calculator: 1.0.13
