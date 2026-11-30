@@ -52,8 +52,10 @@ jest.unstable_mockModule(
 	})
 );
 
+let pathname = '/';
+
 jest.unstable_mockModule('react-router', () => ({
-	useLocation: () => ({ pathname: '/' }),
+	useLocation: () => ({ pathname }),
 }));
 
 let grantedScopes: readonly string[] = [];
@@ -85,6 +87,7 @@ beforeAll(async () => {
 });
 
 beforeEach(() => {
+	pathname = '/';
 	isLoggedIn = false;
 	grantedScopes = [];
 	container = document.createElement('div');
@@ -168,4 +171,49 @@ it('shows availability when signed in', () => {
 			link => link.textContent === 'Availability'
 		)
 	).toBe(true);
+});
+
+it('marks the current section on a nested route', () => {
+	pathname = '/experiments/astrological-chart';
+	act(() => {
+		root.render(<GladeMenu />);
+	});
+	expect(container.querySelector('a[aria-current="location"]')?.textContent).toBe(
+		'Experiments'
+	);
+	expect(container.querySelectorAll('a[aria-current]')).toHaveLength(
+		1
+	);
+});
+
+it('marks only the most specific account destination', () => {
+	pathname = '/admin/users';
+	isLoggedIn = true;
+	grantedScopes = ['admin_users_manage'];
+	act(() => {
+		root.render(<GladeMenu />);
+	});
+	expect(container.querySelector('a[aria-current="page"]')?.textContent).toBe(
+		'Users'
+	);
+	expect(container.querySelectorAll('a[aria-current]')).toHaveLength(
+		1
+	);
+});
+
+it('closes with Escape and returns keyboard focus to the menu button', () => {
+	act(() => {
+		root.render(<GladeMenu />);
+	});
+	const details = container.querySelector('details')!;
+	details.open = true;
+	const link = container.querySelector('a')!;
+	link.focus();
+	act(() => {
+		link.dispatchEvent(
+			new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })
+		);
+	});
+	expect(details.open).toBe(false);
+	expect(document.activeElement).toBe(container.querySelector('summary'));
 });

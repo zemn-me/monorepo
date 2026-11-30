@@ -110,10 +110,20 @@ html:has(.main) {
 	}
 }
 
+@media screen and (orientation: portrait) {
+	.main {
+		--glade-hero-height: min(62svh, 38rem);
+	}
+
+	.content {
+		padding-top: 2.5rem;
+	}
+}
+
 @media (orientation: portrait) {
 	.main {
 		grid:
-			"banner" 100vh
+			"banner" var(--glade-hero-height, 100vh)
 			"content" auto
 			"footer" auto
 			/ 1fr;

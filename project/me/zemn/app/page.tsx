@@ -13,7 +13,6 @@ import { ProfilePageSchema } from '#root/project/me/zemn/app/schema.js';
 import style from '#root/project/me/zemn/app/style.module.css';
 import * as bio from '#root/project/me/zemn/bio/index.js';
 import Link from '#root/project/me/zemn/components/Link/index.js';
-import { Prose } from '#root/project/me/zemn/components/Prose/prose.js';
 import Timeline from '#root/project/me/zemn/components/timeline/index.js';
 import { Iterable } from '#root/ts/iter/index.js';
 import { None, Some } from '#root/ts/option/option.js';
@@ -59,7 +58,7 @@ export default function Main() {
 	return (
 		<>
 			<Eeg />
-			<header>
+			<header className={style.introduction}>
 				<picture
 					className={style.profilePhotoFrame}
 					style={{ backgroundColor: profilePhotoAverageColor }}
@@ -73,7 +72,10 @@ export default function Main() {
 						{...profilePhoto}
 					/>
 				</picture>
-				<Prose>
+				<h1 className={style.name}>
+					{lang.text(bio.Bio.who.firstName)} {lang.text(bio.Bio.who.lastName)}
+				</h1>
+				<div className={style.biography}>
 					<p>
 						I am an internationally recognised expert on computer
 						security, with specialisms in web security, security
@@ -98,12 +100,8 @@ export default function Main() {
 						</Link>
 						.
 					</p>
-					<p>
-						A selection of my work over the years can be found
-						below.
-					</p>
-				</Prose>
-				<nav className={style.links}>
+				</div>
+				<nav aria-label="Profile links" className={style.links}>
 					{homepageLinks.map(({ label, rel, url }) => (
 						<LinksetLink
 							href={url.toString()}
@@ -114,7 +112,10 @@ export default function Main() {
 					))}
 				</nav>
 			</header>
-			<section>
+			<section aria-labelledby="selected-work" className={style.work}>
+				<h2 id="selected-work" className={style.workHeading}>
+					Selected work
+				</h2>
 				<Timeline />
 			</section>
 

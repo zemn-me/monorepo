@@ -60,19 +60,45 @@ export function GladeMenu() {
 		}))
 		.filter(section => section.links.length > 0);
 
+	const currentPath = pathname.replace(/\/+$/, '') || '/';
+	const activeHref = visibleSections
+		.flatMap(section => section.links)
+		.map(link => link.href)
+		.filter(
+			href =>
+				currentPath === href ||
+				(href !== '/' && currentPath.startsWith(`${href}/`))
+		)
+		.sort((a, b) => b.length - a.length)[0];
+
+	const activeKind = currentPath === activeHref ? 'page' : 'location';
+
 	return (
 		<nav aria-label="Site navigation" className={style.hamburgerNav}>
-			<details className={style.hamburgerDetails} ref={detailsRef}>
+			<details
+				className={style.hamburgerDetails}
+				ref={detailsRef}
+				onKeyDown={event => {
+					if (event.key !== 'Escape' || !event.currentTarget.open)
+						return;
+					event.preventDefault();
+					event.currentTarget.open = false;
+					event.currentTarget.querySelector('summary')?.focus();
+				}}
+			>
 				<summary
-					aria-label="Open navigation menu"
+					aria-label="Navigation menu"
 					className={style.hamburgerButton}
 				>
-					<span className={style.hamburgerIconClosed}>
-						<FontAwesomeIcon icon={faBars} />
+					<span className={style.hamburgerGlyph}>
+						<span className={style.hamburgerIconClosed}>
+							<FontAwesomeIcon icon={faBars} />
+						</span>
+						<span className={style.hamburgerIconOpen}>
+							<FontAwesomeIcon icon={faXmark} />
+						</span>
 					</span>
-					<span className={style.hamburgerIconOpen}>
-						<FontAwesomeIcon icon={faXmark} />
-					</span>
+					<span>Menu</span>
 				</summary>
 				<div className={style.hamburgerMenu}>
 					{visibleSections.map(section => (
@@ -87,7 +113,13 @@ export function GladeMenu() {
 							<div className={style.hamburgerLinks}>
 								{section.links.map(link => (
 									<Link
+										aria-current={
+											link.href === activeHref
+												? activeKind
+												: undefined
+										}
 										className={style.hamburgerLink}
+										styleless
 										href={link.href}
 										key={link.href}
 									>

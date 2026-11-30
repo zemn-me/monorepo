@@ -217,7 +217,7 @@ describe('zemn.me website', () => {
 						await driver
 							.findElement(
 								By.css(
-									'summary[aria-label="Open navigation menu"]'
+									'summary[aria-label="Navigation menu"]'
 								)
 							)
 							.click();
@@ -299,7 +299,7 @@ describe('zemn.me website', () => {
 				expect(await heading.getText()).toBe('Articles.');
 
 				const menuButton = await driver.findElement(
-					By.css('summary[aria-label="Open navigation menu"]')
+					By.css('summary[aria-label="Navigation menu"]')
 				);
 				await menuButton.click();
 				const articleMenuLinks = await driver.findElements(
@@ -395,7 +395,7 @@ describe('zemn.me website', () => {
 				]);
 
 				const menuButton = await driver.findElement(
-					By.css('summary[aria-label="Open navigation menu"]')
+					By.css('summary[aria-label="Navigation menu"]')
 				);
 				await menuButton.click();
 				const experimentMenuLinks = await driver.findElements(

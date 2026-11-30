@@ -1,17 +1,49 @@
+.introduction {
+	box-sizing: border-box;
+	max-inline-size: 40rem;
+	margin-inline: auto;
+	padding-inline: clamp(1.25rem, 4vw, 2.5rem);
+	line-height: 1.7;
+}
+
+.name {
+	margin: 0 0 1.5rem;
+	font-size: clamp(1.75rem, 3vw, 2.25rem);
+	line-height: 1.2;
+	text-align: center;
+	text-wrap: balance;
+}
+
+.biography p {
+	margin-block: 0 1.25rem;
+}
+
 .links {
-	margin-top: 2em;
+	margin-block-start: 1.5rem;
 	display: flex;
+	flex-wrap: wrap;
+	justify-content: center;
+	gap: 0.25rem 1rem;
 }
 
 .links > * {
-	margin: auto;
+	display: inline-flex;
+	align-items: center;
+	min-block-size: 2.75rem;
+	padding-inline: 0.25rem;
+}
+
+.links > *:focus-visible {
+	outline: 2px solid currentColor;
+	outline-offset: 2px;
+	border-radius: 0.15rem;
 }
 
 .profilePhotoFrame {
 	display: block;
-	width: 25vh;
-	height: 25vh;
-	margin: 0 auto 4rem;
+	inline-size: clamp(8rem, 18vw, 11rem);
+	aspect-ratio: 1;
+	margin: 0 auto 2rem;
 	border-radius: 50%;
 	overflow: hidden;
 }
@@ -22,4 +54,15 @@
 	width: 100%;
 	height: 100%;
 	object-fit: cover;
+}
+
+.work {
+	margin-block: 3rem;
+	line-height: 1.6;
+}
+
+.workHeading {
+	margin: 0 1.25rem 1.5rem;
+	font-size: 1.5rem;
+	text-align: center;
 }

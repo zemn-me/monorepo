@@ -120,7 +120,7 @@ return rays.length > 0 && [...rays].every(ray => ray.getTotalLength() <= 0.01);`
 				t.Fatal(err)
 			}
 		}
-		menu, err := driver.FindElement(selenium.ByCSSSelector, "summary[aria-label='Open navigation menu']")
+		menu, err := driver.FindElement(selenium.ByCSSSelector, "summary[aria-label='Navigation menu']")
 		if err != nil {
 			t.Fatal(err)
 		}

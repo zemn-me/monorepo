@@ -222,7 +222,7 @@ func TestAdminAnalyticsPanelEndToEnd(t *testing.T) {
 	if err := browserhelpers.WaitForText(driver, "Traffic over time", 10*time.Second); err != nil {
 		t.Fatal(err)
 	}
-	for _, label := range []string{"Go to homepage", "Open navigation menu"} {
+	for _, label := range []string{"Go to homepage", "Navigation menu"} {
 		element, err := driver.FindElement(selenium.ByCSSSelector, "[aria-label='"+label+"']")
 		if err != nil {
 			t.Fatal(err)

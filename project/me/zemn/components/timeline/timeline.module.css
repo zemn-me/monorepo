@@ -35,7 +35,9 @@
 		"........ content content content ......"
 		"........ ....... ....... ....... ......" 0.2em
 		/ 1.25em 1fr auto 1fr 1.25em;
-	width: 30em;
+	width: min(30em, 100%);
+	min-width: 0;
+	box-sizing: border-box;
 }
 
 .monthName {
@@ -44,7 +46,10 @@
 }
 
 .event {
-	max-width: 30em;
+	overflow-wrap: anywhere;
+	max-width: min(30em, 100%);
+	min-width: 0;
+	box-sizing: border-box;
 	margin-bottom: 1em;
 	width: 100%;
 }
@@ -71,6 +76,7 @@
 }
 
 .content {
+	min-width: 0;
 	grid-area: content;
 	display: flex;
 	flex-wrap: wrap;

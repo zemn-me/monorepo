@@ -169,9 +169,6 @@ export default function Glade(props: GladeProps) {
 			className={`${style.main} ${isHomepage ? '' : style.compact}`}
 			data-glade-layout
 		>
-			<section className={style.content} data-glade-content>
-				{props.children}
-			</section>
 			<HeroVideo className={style.headerBgv} data-glade-banner />
 			<header
 				className={isHomepage ? style.layoutContents : style.topbar}
@@ -215,6 +212,9 @@ export default function Glade(props: GladeProps) {
 					<GladeMenu />
 				</div>
 			</header>
+			<section className={style.content} data-glade-content>
+				{props.children}
+			</section>
 			<section className={style.footer} data-glade-footer>
 				<FooterEmblem />
 				<i className={style.tagline} lang="la">
