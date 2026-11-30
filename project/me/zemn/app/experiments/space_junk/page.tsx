@@ -41,6 +41,7 @@ import { CitySearch } from './city_search.js';
 import { PlacementEntry } from './placement_entry.js';
 import { bodyPositions, classical, modern, planetGlyphs } from './planets.js';
 import { firstInstant, lastInstant, zonedTime } from './ruler_time.js';
+import study from '#root/project/me/zemn/app/experiments/study.module.css';
 import style from './style.module.css';
 import { useDebrisPositions } from './use_debris_positions.js';
 import { useRulerClock } from './use_ruler_clock.js';
@@ -362,7 +363,7 @@ export default function Page() {
 		},
 	});
 	return (
-		<article className={style.page}>
+		<article className={`${study.page} ${style.page}`}>
 			<h1>Astrological Chart</h1>
 			<CitySearch city={city} onSelect={setBirthplace} />
 			{cityKey !== null && birthplace.isError && (

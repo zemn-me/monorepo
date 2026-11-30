@@ -6,7 +6,7 @@ import {
 	useState,
 	useRef,
 } from 'react';
-import style from './style.module.css';
+import style from '#root/project/me/zemn/app/experiments/space_junk/style.module.css';
 
 export function SlideRule({
 	label,

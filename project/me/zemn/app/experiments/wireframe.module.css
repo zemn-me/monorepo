@@ -1,0 +1,52 @@
+.viewport {
+	display: block;
+	width: 100%;
+	height: auto;
+	box-sizing: border-box;
+	border-block-start: 1px solid var(--line);
+	touch-action: none;
+	cursor: crosshair;
+}
+.crosshair {
+	stroke: currentColor;
+	stroke-width: 1.5;
+	opacity: 0.6;
+}
+.actions {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 0.25rem 1rem;
+	padding-block: 0.25rem;
+}
+.performance {
+	margin-inline-start: auto;
+	font: var(--controls);
+	font-variant-numeric: tabular-nums;
+}
+.details {
+	border-block-start: 1px solid var(--line);
+}
+.details p {
+	margin: 0 0 0.65rem;
+	font: var(--controls);
+	color: var(--muted);
+}
+.telemetry {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+	margin: 0;
+	font: var(--controls);
+	font-variant-numeric: tabular-nums;
+}
+.telemetry div {
+	padding: 0.5rem 0.5rem 0.5rem 0;
+	border-block-start: 1px solid var(--line);
+}
+.telemetry dt {
+	font-size: 0.8rem;
+	color: var(--muted);
+}
+.telemetry dd {
+	margin: 0.2rem 0 0;
+}

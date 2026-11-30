@@ -2,6 +2,7 @@
 
 import {
 	type PointerEvent as ReactPointerEvent,
+	useCallback,
 	useEffect,
 	useRef,
 	useState,
@@ -17,12 +18,15 @@ import {
 	renderScene,
 	stepPlayer,
 } from '#root/project/me/zemn/app/experiments/arena/scene.js';
-import style from '#root/project/me/zemn/app/experiments/arena/style.module.css';
+import { NumericSlideRule } from '#root/project/me/zemn/app/experiments/slide_rule/numeric_slide_rule.js';
+import study from '#root/project/me/zemn/app/experiments/study.module.css';
+import style from '#root/project/me/zemn/app/experiments/wireframe.module.css';
 import { is_err, unwrap, unwrap_err } from '#root/ts/result/result.js';
 
 const scene = createArenaScene();
 const LOOK_SENSITIVITY = 0.0025;
-const PITCH_LIMIT = Math.PI * 0.45;
+const MAX_PITCH_DEGREES = 81;
+const PITCH_LIMIT = (MAX_PITCH_DEGREES * Math.PI) / 180;
 const SVG_WIDTH = 1200;
 const SVG_HEIGHT = 800;
 const MOTION_YAW_SENSITIVITY = Math.PI / 180;
@@ -97,25 +101,21 @@ export function ArenaClient() {
 	const [pose, setPose] = useState<PlayerPose>(DEFAULT_POSE);
 	const [motionAvailable, setMotionAvailable] = useState(false);
 	const [motionEnabled, setMotionEnabled] = useState(false);
-	const [motionPermissionNeeded, setMotionPermissionNeeded] = useState(false);
 
 	useEffect(() => {
 		const supportsMotion = typeof DeviceOrientationEvent !== 'undefined';
 		setMotionAvailable(supportsMotion);
-		setMotionPermissionNeeded(
-			supportsMotion &&
-				typeof (
-					DeviceOrientationEvent as typeof DeviceOrientationEvent & {
-						requestPermission?: () => Promise<'granted' | 'denied'>;
-					}
-				).requestPermission === 'function'
-		);
 
 		function onPointerLockChange() {
 			setLocked(document.pointerLockElement === viewportRef.current);
 		}
 
 		function onKeyDown(event: KeyboardEvent) {
+			if (
+				event.target instanceof HTMLElement &&
+				event.target.closest('button, input, summary')
+			)
+				return;
 			if (event.code in keysRef.current) {
 				keysRef.current = {
 					...keysRef.current,
@@ -262,7 +262,6 @@ export function ArenaClient() {
 		}
 
 		motionBaselineRef.current = null;
-		setMotionPermissionNeeded(false);
 		setMotionEnabled(true);
 	}
 
@@ -323,6 +322,13 @@ export function ArenaClient() {
 		}
 	}
 
+	const setPitch = useCallback((degrees: number) => {
+		motionBaselineRef.current = null;
+		const next = { ...poseRef.current, pitch: (degrees * Math.PI) / 180 };
+		poseRef.current = next;
+		setPose(next);
+	}, []);
+
 	const segmentsResult = renderScene(scene, pose, SVG_WIDTH, SVG_HEIGHT);
 	const forwardResult = forwardFromPose(pose);
 	const renderError = is_err(segmentsResult)
@@ -336,150 +342,105 @@ export function ArenaClient() {
 	const forward = is_err(forwardResult) ? null : unwrap(forwardResult);
 
 	return (
-		<main className={style.shell}>
-			<section className={style.stage}>
-				<div className={style.hud}>
-					<p className={style.label}>SVG Arena</p>
-					<h1 className={style.title}>
-						Pointer-lock wireframe arena
-					</h1>
-					<p className={style.copy}>
-						Click the arena, then use <kbd>W</kbd>
-						<kbd>A</kbd>
-						<kbd>S</kbd>
-						<kbd>D</kbd> to move. Press <kbd>Space</kbd> to jump. On
-						mobile, enable motion look to steer with the
-						accelerometer. The four suspended pyramids are rotated
-						with the existing
-						<code>lookAt</code> quaternion logic so their tips face
-						the cardinal directions exactly.
-					</p>
-					{motionAvailable ? (
-						<div className={style.mobileControls}>
-							<button
-								className={style.motionButton}
-								onClick={() => void enableMotionLook()}
-								type="button"
-							>
-								{motionEnabled
-									? 'Motion look active'
-									: motionPermissionNeeded
-										? 'Enable motion look'
-										: 'Calibrate motion look'}
-							</button>
-							<p className={style.motionNote}>
-								Keep the phone at your preferred neutral angle
-								when enabling motion look.
-							</p>
-						</div>
-					) : null}
-					<dl className={style.telemetry} data-testid="arena-status">
-						<div>
-							<dt>mode</dt>
-							<dd>
-								{locked
-									? 'pointer locked'
-									: motionEnabled
-										? 'motion look'
-										: 'tap or click viewport'}
-							</dd>
-						</div>
-						<div>
-							<dt>position</dt>
-							<dd>
-								{pose.position[0]![0]!.toFixed(1)},{' '}
-								{pose.position[1]![0]!.toFixed(1)},{' '}
-								{pose.position[2]![0]!.toFixed(1)}
-							</dd>
-						</div>
-						<div>
-							<dt>yaw / pitch</dt>
-							<dd>
-								{formatAngle(pose.yaw)} /{' '}
-								{formatAngle(pose.pitch)}
-							</dd>
-						</div>
-						<div>
-							<dt>forward</dt>
-							<dd>
-								{forward == null
-									? 'unavailable'
-									: `${forward[0]![0]!.toFixed(2)}, ${forward[1]![0]!.toFixed(2)}, ${forward[2]![0]!.toFixed(2)}`}
-							</dd>
-						</div>
-					</dl>
-					{renderError != null ? (
-						<p className={style.renderError}>
-							Render degraded: {renderError.message}
-						</p>
-					) : null}
-				</div>
-				<div className={style.viewportWrap}>
-					<svg
-						aria-label="Wireframe arena viewport"
-						className={style.viewport}
-						data-testid="arena-svg"
-						onPointerDown={handlePointerDown}
-						onPointerMove={handlePointerMove}
-						onPointerUp={handlePointerUp}
-						ref={viewportRef}
-						tabIndex={0}
-						viewBox={`0 0 ${SVG_WIDTH} ${SVG_HEIGHT}`}
-					>
-						<defs>
-							<radialGradient
-								cx="50%"
-								cy="45%"
-								id="arenaGlow"
-								r="75%"
-							>
-								<stop offset="0%" stopColor="#203b28" />
-								<stop offset="55%" stopColor="#0d1810" />
-								<stop offset="100%" stopColor="#050806" />
-							</radialGradient>
-						</defs>
-						<rect
-							fill="url(#arenaGlow)"
-							height={SVG_HEIGHT}
-							width={SVG_WIDTH}
-						/>
-						{segments.map((segment, index) => (
-							<line
-								key={`${index}:${segment.depth.toFixed(3)}`}
-								opacity={segment.opacity}
-								stroke={segment.stroke}
-								strokeLinecap="round"
-								strokeWidth={segment.width}
-								x1={segment.x1}
-								x2={segment.x2}
-								y1={segment.y1}
-								y2={segment.y2}
-							/>
-						))}
-						<line
-							className={style.crosshair}
-							x1={585}
-							x2={615}
-							y1={400}
-							y2={400}
-						/>
-						<line
-							className={style.crosshair}
-							x1={600}
-							x2={600}
-							y1={385}
-							y2={415}
-						/>
-					</svg>
+		<article className={study.page}>
+			<h1>SVG Arena</h1>
+			<svg
+				aria-label="Wireframe arena viewport"
+				className={style.viewport}
+				data-testid="arena-svg"
+				onPointerDown={handlePointerDown}
+				onPointerMove={handlePointerMove}
+				onPointerUp={handlePointerUp}
+				onPointerCancel={handlePointerUp}
+				ref={viewportRef}
+				tabIndex={0}
+				viewBox={`0 0 ${SVG_WIDTH} ${SVG_HEIGHT}`}
+			>
+				{segments.map((segment, index) => (
+					<line
+						key={`${index}:${segment.depth.toFixed(3)}`}
+						opacity={segment.opacity}
+						stroke={segment.stroke}
+						strokeLinecap="round"
+						strokeWidth={segment.width}
+						x1={segment.x1}
+						x2={segment.x2}
+						y1={segment.y1}
+						y2={segment.y2}
+					/>
+				))}
+				<line
+					className={style.crosshair}
+					x1={585}
+					x2={615}
+					y1={400}
+					y2={400}
+				/>
+				<line
+					className={style.crosshair}
+					x1={600}
+					x2={600}
+					y1={385}
+					y2={415}
+				/>
+			</svg>
+			<NumericSlideRule
+				label="Pitch"
+				value={Math.round((pose.pitch * 180) / Math.PI)}
+				min={-MAX_PITCH_DEGREES}
+				max={MAX_PITCH_DEGREES}
+				pitch={2.5}
+				tick={5}
+				major={30}
+				unit="°"
+				onChange={setPitch}
+			/>
+			<div className={style.actions}>
+				<button type="button" onClick={lockPointer}>
+					{locked ? 'Pointer locked' : 'Enter arena'}
+				</button>
+				{motionAvailable && (
 					<button
-						className={style.lockButton}
-						onClick={lockPointer}
 						type="button"
+						title="Hold your phone at a comfortable angle to calibrate"
+						onClick={() => void enableMotionLook()}
 					>
-						{locked ? 'Pointer locked' : 'Enter arena'}
+						{motionEnabled ? 'Recalibrate tilt' : 'Enable tilt'}
 					</button>
-				</div>
-			</section>
-		</main>
+				)}
+			</div>
+			<details className={style.details}>
+				<summary>Controls &amp; readings</summary>
+				<p>
+					WASD to move · Shift to sprint · Space to jump · Drag to
+					look
+				</p>
+				<dl className={style.telemetry} data-testid="arena-status">
+					<div>
+						<dt>position</dt>
+						<dd>
+							{pose.position[0]![0]!.toFixed(1)},{' '}
+							{pose.position[1]![0]!.toFixed(1)},{' '}
+							{pose.position[2]![0]!.toFixed(1)}
+						</dd>
+					</div>
+					<div>
+						<dt>yaw</dt>
+						<dd>{formatAngle(pose.yaw)}</dd>
+					</div>
+					<div>
+						<dt>forward</dt>
+						<dd>
+							{forward == null
+								? 'unavailable'
+								: `${forward[0]![0]!.toFixed(2)}, ${forward[1]![0]!.toFixed(2)}, ${forward[2]![0]!.toFixed(2)}`}
+						</dd>
+					</div>
+				</dl>
+			</details>
+			{renderError != null ? (
+				<p role="alert">Render degraded: {renderError.message}</p>
+			) : null}
+		</article>
 	);
 }

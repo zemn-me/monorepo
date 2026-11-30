@@ -21,7 +21,7 @@ import {
 } from './globe_geometry.js';
 import { globeCamera, height, viewWidthKm, width } from './globe_scene.js';
 import { type BodyPosition, earthFixedSky } from './planets.js';
-import { SlideRule } from './slide_rule.js';
+import { SlideRule } from '#root/project/me/zemn/app/experiments/slide_rule/slide_rule.js';
 import style from './style.module.css';
 import { type Birthplace, nearestAspects, type Placement } from './zodiac.js';
 

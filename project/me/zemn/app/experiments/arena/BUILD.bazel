@@ -1,5 +1,4 @@
 load("//bzl:rules.bzl", "bazel_lint")
-load("//css/module:rules.bzl", "css_module")
 load("//ts:rules.bzl", "jest_test", "ts_project")
 
 ts_project(
@@ -18,10 +17,12 @@ ts_project(
     ),
     visibility = ["//:__subpackages__"],
     deps = [
-        ":style_module_css",
         "//:node_modules/@types/node",
         "//:node_modules/@types/react",
         "//:node_modules/react",
+        "//project/me/zemn/app/experiments:study_module_css",
+        "//project/me/zemn/app/experiments:wireframe_module_css",
+        "//project/me/zemn/app/experiments/slide_rule",
         "//ts/math",
         "//ts/remix",
         "//ts/result",
@@ -62,10 +63,4 @@ filegroup(
 bazel_lint(
     name = "bazel_lint",
     srcs = ["BUILD.bazel"],
-)
-
-css_module(
-    name = "style_module_css",
-    src = "style.module.css",
-    visibility = ["//:__subpackages__"],
 )
