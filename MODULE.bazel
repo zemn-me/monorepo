@@ -29,7 +29,7 @@ archive_override(
 )
 
 # For testing, we also recommend https://registry.bazel.build/modules/container_structure_test
-bazel_dep(name = "rules_cc", version = "0.2.17")
+bazel_dep(name = "rules_cc", version = "0.2.28")
 bazel_dep(name = "emsdk", version = "5.0.7")
 bazel_dep(name = "rules_license", version = "1.0.0")
 
@@ -103,7 +103,7 @@ oci = use_extension("@rules_oci//oci:extensions.bzl", "oci")
 # Declare external images you need to pull, for example:
 oci.pull(
     name = "distroless_base",
-    digest = "sha256:f4a335ca209e1d2ee873102c17c389ad0142e3d5b21aee2817e9cc9c01d87d20",
+    digest = "sha256:1eb7e763df3f75a0d0eab87368f04e1bc61ce268caf3f2cbae765fa8fd4fd3e8",
     image = "gcr.io/distroless/base",
     platforms = [
         "linux/amd64",
@@ -115,7 +115,7 @@ oci.pull(
 )
 oci.pull(
     name = "distroless_debian12",
-    digest = "sha256:62730825d3cf03571e0a1b8f014748de94d0404500f063593b614c23da38841d",
+    digest = "sha256:fabbf1c0c357a3d42550111351daed089b20a2c954df13ee2fcff60602515e84",
     image = "gcr.io/distroless/base-debian12",
     platforms = [
         "linux/amd64",
@@ -141,10 +141,10 @@ oci.pull(
 # Keep a release tag for Renovate; the digest is the immutable build input.
 oci.pull(
     name = "minecraft_server",
-    digest = "sha256:e8640538dac5d54c2838d57fa9641e735ad0cf2b71fb0e8a68da3b542a315749",
+    digest = "sha256:0634ff76eee896c7e9760a35117d24fad394857d10bc8c1d9bc7f7ff7deef3c2",
     image = "docker.io/itzg/minecraft-server",
     platforms = ["linux/amd64"],
-    tag = "2026.9.1",
+    tag = "2026.11.1",
 )
 
 # For each oci.pull call, repeat the "name" here to expose them as dependencies.
@@ -175,20 +175,20 @@ use_repo(
 bazel_dep(name = "aspect_bazel_lib", version = "2.22.5")
 
 # Keep APE runtime downloads available when cosmo.zip is unreachable.
-bazel_dep(name = "ape", version = "1.0.1")
+bazel_dep(name = "ape", version = "1.1.0")
 
 cosmos = use_extension("@ape//ape/cosmos:defs.bzl", "ape_cosmos")
 cosmos.url(
     template = "https://gitlab.arm.com/api/v4/projects/bazel%2Fape/packages/generic/cosmos.zip/{version}/{name}",
 )
 
-bazel_dep(name = "bazel_skylib", version = "1.9.0")
+bazel_dep(name = "bazel_skylib", version = "1.9.2")
 bazel_dep(name = "rules_foreign_cc", version = "0.15.1")
-bazel_dep(name = "toolchains_llvm", version = "1.6.0")
+bazel_dep(name = "toolchains_llvm", version = "1.13.0")
 
-bazel_dep(name = "bazel_skylib_gazelle_plugin", version = "1.9.0", dev_dependency = True)
+bazel_dep(name = "bazel_skylib_gazelle_plugin", version = "1.9.2", dev_dependency = True)
 
-bazel_dep(name = "rules_pkg", version = "1.2.0")
+bazel_dep(name = "rules_pkg", version = "1.3.0")
 bazel_dep(name = "rules_python", version = "2.4.2")
 
 # Keep the installer and resolver on a compatible pip API for Python 3.15.
@@ -295,10 +295,10 @@ pip.parse(
 use_repo(pip, "mitmproxy_pip", "pip")
 
 bazel_dep(name = "aspect_rules_swc", version = "2.6.0")
-bazel_dep(name = "aspect_rules_js", version = "2.9.2")
+bazel_dep(name = "aspect_rules_js", version = "2.9.3")
 
 # Keep the repository's default Node version; SDK dependencies must not select an older one.
-bazel_dep(name = "rules_nodejs", version = "6.7.3")
+bazel_dep(name = "rules_nodejs", version = "6.7.7")
 
 node = use_extension("@rules_nodejs//nodejs:extensions.bzl", "node")
 node.toolchain()
@@ -326,7 +326,7 @@ npm.npm_translate_lock(
 )
 use_repo(npm, "npm")
 
-bazel_dep(name = "aspect_rules_ts", version = "3.9.2")
+bazel_dep(name = "aspect_rules_ts", version = "3.10.1")
 
 rules_ts_ext = use_extension(
     "@aspect_rules_ts//ts:extensions.bzl",
@@ -339,7 +339,7 @@ rules_ts_ext.deps(
 )
 use_repo(rules_ts_ext, "npm_typescript")
 
-bazel_dep(name = "aspect_rules_lint", version = "1.13.0")
+bazel_dep(name = "aspect_rules_lint", version = "2.9.1")
 
 # Forward size to format_test's sh_test (aspect-build/rules_lint#1030).
 single_version_override(
@@ -348,9 +348,9 @@ single_version_override(
     patches = ["//bzl:rules_lint_format_test_attrs.patch"],
 )
 
-bazel_dep(name = "bazel_features", version = "1.42.1")
+bazel_dep(name = "bazel_features", version = "1.56.0")
 bazel_dep(name = "rules_go", version = "0.65.0", repo_name = "io_bazel_rules_go")
-bazel_dep(name = "gazelle", version = "0.51.3", repo_name = "bazel_gazelle")
+bazel_dep(name = "gazelle", version = "0.54.0", repo_name = "bazel_gazelle")
 
 # Synced from go.mod by //:go_version_sync.
 GO_VERSION = "1.27.4"
@@ -364,6 +364,13 @@ use_repo(
 
 go_deps = use_extension("@bazel_gazelle//:extensions.bzl", "go_deps")
 go_deps.from_file(go_mod = "//:go.mod")
+
+# Use the registry's published Go bindings without its frontend build rules.
+go_deps.gazelle_override(
+    build_file_generation = "clean",
+    directives = ["gazelle:proto disable_global"],
+    path = "github.com/bazel-contrib/bcr-frontend",
+)
 go_deps.gazelle_override(
     directives = ["gazelle:proto_rule @com_google_protobuf//bazel:proto_library.bzl%proto_library"],
     path = "github.com/bazelbuild/buildtools",
@@ -418,6 +425,7 @@ use_repo(
     "com_github_aws_aws_sdk_go_v2_service_sqs",
     "com_github_aws_aws_sdk_go_v2_service_sts",
     "com_github_awslabs_aws_lambda_go_api_proxy",
+    "com_github_bazel_contrib_bcr_frontend",
     "com_github_bazelbuild_bazel_watcher",
     "com_github_bazelbuild_buildtools",
     "com_github_beevik_etree",
@@ -458,8 +466,8 @@ use_repo(
     "org_golang_x_tools_gopls",
 )
 
-bazel_dep(name = "rules_python_gazelle_plugin", version = "2.4.2")
-bazel_dep(name = "aspect_rules_py", version = "1.8.4")
+bazel_dep(name = "rules_python_gazelle_plugin", version = "2.5.1")
+bazel_dep(name = "aspect_rules_py", version = "1.13.0")
 
 github_action_archives = use_repo_rule("//ci/workflows:action_cache.bzl", "github_action_archives")
 
@@ -560,12 +568,12 @@ http_archive(
 # 	versioning=git
 # 	depName=https://github.com/factoriolab/factoriolab
 # 	refs-from=main
-FACTORIOLAB_COMMIT = "9682457762d9d92d1a89d81c39502f3cc0a917e7"
+FACTORIOLAB_COMMIT = "a6b6b34bb594d2416bb2b18addaebb659958d95c"
 
 http_archive(
     name = "com_github_factoriolab",
     build_file_content = """exports_files(glob(["**/*"], allow_empty=True))""",
-    integrity = "sha256-Vkl27W8+DMdpXHEylpQ1z6KV9jySCiIHt6EdJdCulkQ=",
+    integrity = "sha256-dxewofyHlzSO16H9QMpRDUZ5RWng5VUpocIOcvlCEcY=",
     strip_prefix = "factoriolab-" + FACTORIOLAB_COMMIT,
     # auto-integrity
     url = "https://github.com/factoriolab/factoriolab/archive/" + FACTORIOLAB_COMMIT + ".zip",
@@ -666,12 +674,12 @@ http_archive(
 # 	datasource=custom.evermeet_ffmpeg_pub
 # 	versioning=loose
 # 	depName=ffmpeg-macos-x64
-FFMPEG_MACOS_X64_VERSION = "8.1.1"
+FFMPEG_MACOS_X64_VERSION = "9.1"
 
 http_archive(
     name = "ffmpeg_macos_x64",
     build_file_content = """exports_files(glob(["**/*"], allow_empty=True))""",
-    sha256 = "4610988e2f54c243c50da73a09e4e2c36d9bb77546f9aa6c84cb328dcb1a98c1",
+    sha256 = "9962f7b3c01af9ac89673c91df9ef998343a280ac0857c295e2d2a301820598a",
     # auto-integrity
     url = "https://evermeet.cx/pub/ffmpeg/ffmpeg-" + FFMPEG_MACOS_X64_VERSION + ".zip",
 )
@@ -696,12 +704,12 @@ http_archive(
 # 	versioning=git
 # 	depName=https://github.com/microsoft/json-schemas
 # 	refs-from=main
-MICROSOFT_JSON_SCHEMAS_COMMIT = "34356d97e1218c79331780f8f5b77b03f2d13f35"
+MICROSOFT_JSON_SCHEMAS_COMMIT = "1abf6c62414eb5e9acc5acd2a6a93ebf0ab19964"
 
 http_archive(
     name = "microsoft_json_schemas",
     build_file_content = """exports_files(glob(["**/*"], allow_empty=True))""",
-    sha256 = "e0609aa2393c868b5218bcfeba95309e043af0e10e52dfdc98b7edf44851fd5f",
+    sha256 = "272be68c78f2ad9f2f7840d0d848f1b198d8cb0d2b8d9ab13fdabd83da5c2652",
     strip_prefix = "json-schemas-" + MICROSOFT_JSON_SCHEMAS_COMMIT,
     # auto-integrity
     url = "https://github.com/microsoft/json-schemas/archive/" + MICROSOFT_JSON_SCHEMAS_COMMIT + ".zip",
@@ -721,12 +729,12 @@ filegroup(
 # 	datasource=github-releases
 # 	versioning=semver
 # 	depName=pulumi/pulumi
-PULUMI_CLI_VERSION_LINUX_X64 = "3.277.0"
+PULUMI_CLI_VERSION_LINUX_X64 = "3.278.0"
 
 http_archive(
     name = "pulumi_cli_linux_x64",
     build_file_content = PULUMI_CLI_BUILD_FILE,
-    sha256 = "1e38f0fb69a14a326cf3acfaf975770e8de5d0771042f26292f0013d237b8393",
+    sha256 = "bc1b25c6ae82793ba1f0b890b2a6c0d380652694e42e8a2556736071eda9f583",
     # auto-integrity
     urls = [
         "https://github.com/pulumi/pulumi/releases/download/v" + PULUMI_CLI_VERSION_LINUX_X64 + "/pulumi-v" + PULUMI_CLI_VERSION_LINUX_X64 + "-linux-x64.tar.gz",
@@ -737,12 +745,12 @@ http_archive(
 # 	datasource=github-releases
 # 	versioning=semver
 # 	depName=pulumi/pulumi
-PULUMI_CLI_VERSION_DARWIN_ARM64 = "3.277.0"
+PULUMI_CLI_VERSION_DARWIN_ARM64 = "3.278.0"
 
 http_archive(
     name = "pulumi_cli_darwin_arm64",
     build_file_content = PULUMI_CLI_BUILD_FILE,
-    sha256 = "7344d062adc17a10c58cf621330270a50b138ed761ac1d90faf8988992aab71b",
+    sha256 = "cf1c6c0089364a6516ca8a49dc0c3f6b4337f0e634309a2864396e3c6036c591",
     # auto-integrity
     urls = [
         "https://github.com/pulumi/pulumi/releases/download/v" + PULUMI_CLI_VERSION_DARWIN_ARM64 + "/pulumi-v" + PULUMI_CLI_VERSION_DARWIN_ARM64 + "-darwin-arm64.tar.gz",
@@ -753,12 +761,12 @@ http_archive(
 # 	datasource=github-releases
 # 	versioning=semver
 # 	depName=pulumi/pulumi
-PULUMI_CLI_VERSION_DARWIN_X64 = "3.277.0"
+PULUMI_CLI_VERSION_DARWIN_X64 = "3.278.0"
 
 http_archive(
     name = "pulumi_cli_darwin_x64",
     build_file_content = PULUMI_CLI_BUILD_FILE,
-    sha256 = "7f1d6a33e518fac2104900ef7ad62b485de31dca39575b09d14a5dbec81411f7",
+    sha256 = "2130033223f138d79a4d3ea6d7d9c33b2500e77b59b2e153f2aaa49b0908f446",
     # auto-integrity
     urls = [
         "https://github.com/pulumi/pulumi/releases/download/v" + PULUMI_CLI_VERSION_DARWIN_X64 + "/pulumi-v" + PULUMI_CLI_VERSION_DARWIN_X64 + "-darwin-x64.tar.gz",
@@ -769,12 +777,12 @@ http_archive(
 # 	datasource=github-releases
 # 	versioning=semver
 # 	depName=pulumi/pulumi
-PULUMI_CLI_VERSION_LINUX_ARM64 = "3.277.0"
+PULUMI_CLI_VERSION_LINUX_ARM64 = "3.278.0"
 
 http_archive(
     name = "pulumi_cli_linux_arm64",
     build_file_content = PULUMI_CLI_BUILD_FILE,
-    sha256 = "b9c2708bd13ffdcba79f555a0532893a9b5a44efca8e225d171b8f7b605b16ce",
+    sha256 = "35de8596e629caf1556ac7560cdbd5b09a07a096dda0e0dd035d09bb5a3287cb",
     # auto-integrity
     urls = [
         "https://github.com/pulumi/pulumi/releases/download/v" + PULUMI_CLI_VERSION_LINUX_ARM64 + "/pulumi-v" + PULUMI_CLI_VERSION_LINUX_ARM64 + "-linux-arm64.tar.gz",
@@ -785,12 +793,12 @@ http_archive(
 # 	datasource=github-releases
 # 	versioning=semver
 # 	depName=pulumi/pulumi
-PULUMI_CLI_VERSION_WINDOWS_ARM64 = "3.277.0"
+PULUMI_CLI_VERSION_WINDOWS_ARM64 = "3.278.0"
 
 http_archive(
     name = "pulumi_cli_windows_arm64",
     build_file_content = PULUMI_CLI_BUILD_FILE,
-    sha256 = "fc76d73d377b7ea5581bce780debd12af630fc8b0f8ec6f699269bf661dc4d0e",
+    sha256 = "6656e114bbea7584d1740dde279920bca39654389fdea498df7733a999cc6262",
     # auto-integrity
     urls = [
         "https://github.com/pulumi/pulumi/releases/download/v" + PULUMI_CLI_VERSION_WINDOWS_ARM64 + "/pulumi-v" + PULUMI_CLI_VERSION_WINDOWS_ARM64 + "-windows-arm64.zip",
@@ -801,19 +809,19 @@ http_archive(
 # 	datasource=github-releases
 # 	versioning=semver
 # 	depName=pulumi/pulumi
-PULUMI_CLI_VERSION_WINDOWS_X64 = "3.277.0"
+PULUMI_CLI_VERSION_WINDOWS_X64 = "3.278.0"
 
 http_archive(
     name = "pulumi_cli_windows_x64",
     build_file_content = PULUMI_CLI_BUILD_FILE,
-    sha256 = "923e02cc174be0167b7a8013c656538799cb02e4317084aa11a9c267359dfa91",
+    sha256 = "e8fab3d2f8d1501524d0ef8fcfc7aaa5ea9e5ef35d4ecf6f7b17a43980ed8bb5",
     # auto-integrity
     urls = [
         "https://github.com/pulumi/pulumi/releases/download/v" + PULUMI_CLI_VERSION_WINDOWS_X64 + "/pulumi-v" + PULUMI_CLI_VERSION_WINDOWS_X64 + "-windows-x64.zip",
     ],
 )
 
-bazel_dep(name = "protobuf", version = "33.4", repo_name = "com_google_protobuf")
+bazel_dep(name = "protobuf", version = "33.6", repo_name = "com_google_protobuf")
 bazel_dep(name = "grpc-java", version = "1.71.0")
 bazel_dep(name = "grpc", version = "1.76.0.bcr.1", repo_name = "com_github_grpc_grpc")
 
@@ -910,7 +918,7 @@ exports_files(glob(["**/*"]))""",
     url = "https://github.com/eggert/tz/archive/refs/tags/" + TZ_VERSION + ".zip",
 )
 
-bazel_dep(name = "rules_rust", version = "0.68.1")
+bazel_dep(name = "rules_rust", version = "0.75.0")
 
 rust = use_extension("@rules_rust//rust:extensions.bzl", "rust")
 
@@ -920,7 +928,7 @@ rust_host_tools = use_extension("@rules_rust//rust:extensions.bzl", "rust_host_t
 # 	datasource=github-releases
 # 	versioning=rust
 # 	depName=rust-lang/rust
-RUST_VERSION = "1.100.0"
+RUST_VERSION = "1.100.1"
 
 rust.toolchain(
     edition = "2021",
@@ -1069,7 +1077,7 @@ single_version_override(
 )
 
 bazel_dep(name = "rules_jvm_external", version = "6.9")
-bazel_dep(name = "rules_java", version = "9.3.0")
+bazel_dep(name = "rules_java", version = "9.9.0")
 
 maven = use_extension("@rules_jvm_external//:extensions.bzl", "maven")
 maven.install(
@@ -1123,7 +1131,7 @@ exports_files(glob(["**/*"], allow_empty=True))
     url = "https://github.com/APIs-guru/openapi-directory/archive/" + OPENAPI_DIRECTORY_COMMIT + ".tar.gz",
 )
 
-bazel_dep(name = "rules_shell", version = "0.6.1")
+bazel_dep(name = "rules_shell", version = "0.10.0")
 
 # OpenTS is fetched as source only; its Windows build and game data are unused.
 http_archive(
@@ -1276,12 +1284,12 @@ cc_binary(
 # versioning=git
 # depName=https://github.com/aws/api-models-aws
 # refs-from=main
-AWS_API_MODELS_COMMIT = "b9e87f8f5cd7416169cd7d99811606cb70337358"
+AWS_API_MODELS_COMMIT = "c017e19db1da3c456cbf8f8cd3f6a4b9922c5bcf"
 
 http_file(
     name = "aws_model_route_53",
     downloaded_file_path = "route-53.json",
-    sha256 = "200f291208f01654b238db3083b480553157edf0b262049274557ec7ce0dde96",
+    sha256 = "b4936bb06c2fc2afa562b0d5e399192e948625219e0953ee23ca123885dd17df",
     # auto-integrity
     urls = ["https://raw.githubusercontent.com/aws/api-models-aws/" + AWS_API_MODELS_COMMIT + "/models/route-53/service/2013-04-01/route-53-2013-04-01.json"],
 )
@@ -1289,7 +1297,7 @@ http_file(
 http_file(
     name = "aws_model_s3_control",
     downloaded_file_path = "s3-control.json",
-    sha256 = "8224b63835b9ea8a4fea41fe22a5c3bc077d654c848856994e5f6494e1cbe022",
+    sha256 = "833c0de5d28bb6827b1b7dcd4d3bea30cdd687aa99cbe3193fdc575b3e4e5b68",
     # auto-integrity
     urls = ["https://raw.githubusercontent.com/aws/api-models-aws/" + AWS_API_MODELS_COMMIT + "/models/s3-control/service/2018-08-20/s3-control-2018-08-20.json"],
 )
@@ -1297,7 +1305,7 @@ http_file(
 http_file(
     name = "aws_model_ec2",
     downloaded_file_path = "ec2.json",
-    sha256 = "70c547f48a84e3a294b952d14ed8674e884204ad15a993c715f25768ce5597fd",
+    sha256 = "6771e74890531a60a8af24543a75c8300962fce23738f408dd1100cf1ce194f2",
     # auto-integrity
     urls = ["https://raw.githubusercontent.com/aws/api-models-aws/" + AWS_API_MODELS_COMMIT + "/models/ec2/service/2016-11-15/ec2-2016-11-15.json"],
 )
