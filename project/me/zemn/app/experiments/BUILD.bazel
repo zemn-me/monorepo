@@ -46,3 +46,15 @@ css_module(
     src = "page.module.css",
     visibility = ["//:__subpackages__"],
 )
+
+css_module(
+    name = "study_module_css",
+    src = "study.module.css",
+    visibility = ["//:__subpackages__"],
+)
+
+css_module(
+    name = "wireframe_module_css",
+    src = "wireframe.module.css",
+    visibility = ["//:__subpackages__"],
+)

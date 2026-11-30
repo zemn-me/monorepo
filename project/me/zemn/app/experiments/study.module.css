@@ -1,0 +1,64 @@
+.page {
+	--line: color-mix(in srgb, currentColor 22%, transparent);
+	--muted: color-mix(
+		in srgb,
+		var(--foreground-color) 80%,
+		var(--background-color)
+	);
+	--controls: 400 0.9375rem / 1.35 system-ui, sans-serif;
+	box-sizing: border-box;
+	width: min(100%, 46rem);
+	margin-inline: auto;
+	padding: 1.25rem clamp(1rem, 4vw, 2rem) 4rem;
+	color: var(--foreground-color);
+}
+.page ::selection {
+	background: var(--foreground-color);
+	color: var(--background-color);
+}
+.page h1 {
+	margin: 0 0 1rem;
+	font-size: clamp(2.5rem, 5vw, 3.5rem);
+	line-height: 1.15;
+	letter-spacing: -0.045em;
+	font-weight: normal;
+}
+.page :is(a, a:visited) {
+	color: inherit;
+	background: none;
+	text-decoration: underline;
+	text-underline-offset: 0.2em;
+}
+.page :is(button, input, summary) {
+	box-sizing: border-box;
+	min-height: 44px;
+	font: var(--controls);
+	color: inherit;
+	accent-color: var(--foreground-color);
+}
+.page button {
+	border: 0;
+	background: transparent;
+	padding: 0 0.6rem;
+	cursor: pointer;
+}
+.page button:disabled {
+	opacity: 0.46;
+	cursor: default;
+}
+.page button:hover:enabled,
+.page summary:hover {
+	text-decoration: underline;
+	text-underline-offset: 0.24em;
+}
+.page :is(button, input, summary, a, svg[tabindex]):focus-visible {
+	outline: 2px solid var(--foreground-color);
+	outline-offset: 2px;
+}
+.page :is(button, input, summary, a, svg[tabindex]) {
+	scroll-margin-block: calc(var(--glade-bar-block-size, 4rem) + 0.5rem) 0.5rem;
+}
+.page summary {
+	cursor: pointer;
+	align-content: center;
+}

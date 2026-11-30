@@ -15,10 +15,11 @@ ts_project(
     ),
     visibility = ["//:__subpackages__"],
     deps = [
-        ":style_module_css",
         "//:node_modules/@types/node",
         "//:node_modules/@types/react",
         "//:node_modules/react",
+        "//project/me/zemn/app/experiments:study_module_css",
+        "//project/me/zemn/app/experiments:wireframe_module_css",
         "//ts/math",
         "//ts/remix",
         "//ts/result",

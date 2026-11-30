@@ -132,23 +132,32 @@ function applyTransform(
 	segments: readonly Segment3D[],
 	rotation: Quaternion.Quaternion,
 	translation: Point3D,
-	stroke: string,
+
 	width: number,
 	opacity: number
 ): WorldSegment[] {
 	return unwrap(rigidTransform(segments, rotation, translation)).map(
-		([start, end]) => styleSegment([start, end], { stroke, width, opacity })
+		([start, end]) =>
+			styleSegment([start, end], {
+				stroke: 'currentColor',
+				width,
+				opacity,
+			})
 	);
 }
 
 function worldSegment(
 	start: Point3D,
 	end: Point3D,
-	stroke: string,
+
 	width: number,
 	opacity: number
 ): WorldSegment {
-	return styleSegment([start, end], { stroke, width, opacity });
+	return styleSegment([start, end], {
+		stroke: 'currentColor',
+		width,
+		opacity,
+	});
 }
 
 export function createArenaScene(): WorldSegment[] {
@@ -160,7 +169,7 @@ export function createArenaScene(): WorldSegment[] {
 			worldSegment(
 				point<3>(-ARENA_EXTENT, 0, row),
 				point<3>(ARENA_EXTENT, 0, row),
-				major ? '#8abf5a' : '#47683a',
+
 				major ? 1.25 : 0.7,
 				major ? 0.75 : 0.45
 			)
@@ -169,21 +178,20 @@ export function createArenaScene(): WorldSegment[] {
 			worldSegment(
 				point<3>(row, 0, -ARENA_EXTENT),
 				point<3>(row, 0, ARENA_EXTENT),
-				major ? '#8abf5a' : '#47683a',
+
 				major ? 1.25 : 0.7,
 				major ? 0.75 : 0.45
 			)
 		);
 	}
 
-	const wallColor = '#d9c07d';
 	const wallHeight = 6;
 	scene.push(
 		...applyTransform(
 			box(ARENA_EXTENT * 2, wallHeight, 0.4),
 			Quaternion.from(0, 0, 0, 1),
 			point<3>(0, wallHeight / 2, -ARENA_EXTENT),
-			wallColor,
+
 			1.6,
 			0.85
 		),
@@ -191,7 +199,7 @@ export function createArenaScene(): WorldSegment[] {
 			box(ARENA_EXTENT * 2, wallHeight, 0.4),
 			Quaternion.from(0, 0, 0, 1),
 			point<3>(0, wallHeight / 2, ARENA_EXTENT),
-			wallColor,
+
 			1.6,
 			0.85
 		),
@@ -199,7 +207,7 @@ export function createArenaScene(): WorldSegment[] {
 			box(0.4, wallHeight, ARENA_EXTENT * 2),
 			Quaternion.from(0, 0, 0, 1),
 			point<3>(-ARENA_EXTENT, wallHeight / 2, 0),
-			wallColor,
+
 			1.6,
 			0.85
 		),
@@ -207,7 +215,7 @@ export function createArenaScene(): WorldSegment[] {
 			box(0.4, wallHeight, ARENA_EXTENT * 2),
 			Quaternion.from(0, 0, 0, 1),
 			point<3>(ARENA_EXTENT, wallHeight / 2, 0),
-			wallColor,
+
 			1.6,
 			0.85
 		)
@@ -225,7 +233,7 @@ export function createArenaScene(): WorldSegment[] {
 				box(3, 2.8, 3),
 				Quaternion.from(0, 0, 0, 1),
 				plinth,
-				'#8d7352',
+
 				1.4,
 				0.8
 			)
@@ -236,22 +244,18 @@ export function createArenaScene(): WorldSegment[] {
 		{
 			direction: point<3>(0, 0, 1),
 			position: point<3>(0, 4.1, -10),
-			stroke: '#9fe870',
 		},
 		{
 			direction: point<3>(1, 0, 0),
 			position: point<3>(10, 4.1, 0),
-			stroke: '#ffcf70',
 		},
 		{
 			direction: point<3>(0, 0, -1),
 			position: point<3>(0, 4.1, 10),
-			stroke: '#ff8c69',
 		},
 		{
 			direction: point<3>(-1, 0, 0),
 			position: point<3>(-10, 4.1, 0),
-			stroke: '#7dd6ff',
 		},
 	];
 
@@ -261,7 +265,7 @@ export function createArenaScene(): WorldSegment[] {
 				pyramid(2.2, 2.8),
 				unwrap(lookAt(point<3>(0, 0, 0), marker.direction, defaultUp)),
 				marker.position,
-				marker.stroke,
+
 				1.7,
 				0.95
 			)
@@ -279,7 +283,7 @@ export function createArenaScene(): WorldSegment[] {
 				box(2.6, 3, 2.6),
 				Quaternion.from(0, 0, 0, 1),
 				position,
-				'#5cb0d6',
+
 				1.2,
 				0.75
 			)

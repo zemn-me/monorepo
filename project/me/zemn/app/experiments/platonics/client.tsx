@@ -19,7 +19,8 @@ import {
 	segmentCountForSolidLimit,
 	stepPlayer,
 } from '#root/project/me/zemn/app/experiments/platonics/scene.js';
-import style from '#root/project/me/zemn/app/experiments/platonics/style.module.css';
+import study from '#root/project/me/zemn/app/experiments/study.module.css';
+import style from '#root/project/me/zemn/app/experiments/wireframe.module.css';
 import { is_err, unwrap, unwrap_err } from '#root/ts/result/result.js';
 
 const field = createPlatonicField();
@@ -115,6 +116,11 @@ export function PlatonicsClient() {
 		}
 
 		function onKeyDown(event: KeyboardEvent) {
+			if (
+				event.target instanceof HTMLElement &&
+				event.target.closest('button, input, summary')
+			)
+				return;
 			if (event.code in keysRef.current) {
 				keysRef.current = {
 					...keysRef.current,
@@ -299,152 +305,121 @@ export function PlatonicsClient() {
 	const forward = is_err(forwardResult) ? null : unwrap(forwardResult);
 
 	return (
-		<main className={style.shell}>
-			<section className={style.stage}>
-				<header className={style.hud}>
-					<div className={style.heading}>
-						<p className={style.label}>Platonic Stress</p>
-						<h1 className={style.title}>Solid field</h1>
-					</div>
-					<dl
-						className={style.telemetry}
-						data-testid="platonics-status"
-					>
-						<div>
-							<dt>mode</dt>
-							<dd>{locked ? 'locked' : 'ready'}</dd>
-						</div>
-						<div>
-							<dt>fps</dt>
-							<dd>{perf.fps.toFixed(1)}</dd>
-						</div>
-						<div>
-							<dt>frame</dt>
-							<dd>{perf.frameMs.toFixed(1)} ms</dd>
-						</div>
-						<div>
-							<dt>visible</dt>
-							<dd>
-								{segments.length} / {renderedSegmentCount}
-							</dd>
-						</div>
-						<div>
-							<dt>solids</dt>
-							<dd>
-								{solidLimit} / {fieldSolidCount(field)}
-							</dd>
-						</div>
-						<div>
-							<dt>position</dt>
-							<dd>{formatVector(view.pose.position)}</dd>
-						</div>
-						<div>
-							<dt>yaw / pitch</dt>
-							<dd>
-								{formatAngle(view.pose.yaw)} /{' '}
-								{formatAngle(view.pose.pitch)}
-							</dd>
-						</div>
-						<div>
-							<dt>forward</dt>
-							<dd>
-								{forward == null
-									? 'n/a'
-									: `${forward[0]![0]!.toFixed(2)}, ${forward[1]![0]!.toFixed(2)}, ${forward[2]![0]!.toFixed(2)}`}
-							</dd>
-						</div>
-					</dl>
-				</header>
-				<div className={style.viewportWrap}>
-					<svg
-						aria-label="Platonic solid stress viewport"
-						className={style.viewport}
-						data-testid="platonics-svg"
-						onPointerDown={handlePointerDown}
-						onPointerMove={handlePointerMove}
-						onPointerUp={handlePointerUp}
-						ref={viewportRef}
-						tabIndex={0}
-						viewBox={`0 0 ${SVG_WIDTH} ${SVG_HEIGHT}`}
-					>
-						<defs>
-							<linearGradient
-								id="solidSky"
-								x1="0"
-								x2="1"
-								y1="0"
-								y2="1"
-							>
-								<stop offset="0%" stopColor="#071015" />
-								<stop offset="45%" stopColor="#0f1410" />
-								<stop offset="100%" stopColor="#050506" />
-							</linearGradient>
-						</defs>
-						<rect
-							fill="url(#solidSky)"
-							height={SVG_HEIGHT}
-							width={SVG_WIDTH}
-						/>
-						{segments.map((segment, index) => (
-							<line
-								key={index}
-								opacity={segment.opacity}
-								stroke={segment.stroke}
-								strokeLinecap="round"
-								strokeWidth={segment.width}
-								x1={segment.x1}
-								x2={segment.x2}
-								y1={segment.y1}
-								y2={segment.y2}
-							/>
-						))}
-						<line
-							className={style.crosshair}
-							x1={SVG_WIDTH / 2 - 14}
-							x2={SVG_WIDTH / 2 + 14}
-							y1={SVG_HEIGHT / 2}
-							y2={SVG_HEIGHT / 2}
-						/>
-						<line
-							className={style.crosshair}
-							x1={SVG_WIDTH / 2}
-							x2={SVG_WIDTH / 2}
-							y1={SVG_HEIGHT / 2 - 14}
-							y2={SVG_HEIGHT / 2 + 14}
-						/>
-					</svg>
+		<article className={study.page}>
+			<h1>Platonic Stress</h1>
+			<p className={style.instructions}>
+				Adjust the solid count to measure frame rate. Click to look
+				around, or drag on a touchscreen. Move with WASD and jump with
+				Space.
+			</p>
+			<svg
+				aria-label="Platonic solid stress viewport"
+				className={style.viewport}
+				data-testid="platonics-svg"
+				onPointerDown={handlePointerDown}
+				onPointerMove={handlePointerMove}
+				onPointerUp={handlePointerUp}
+				onPointerCancel={handlePointerUp}
+				ref={viewportRef}
+				tabIndex={0}
+				viewBox={`0 0 ${SVG_WIDTH} ${SVG_HEIGHT}`}
+			>
+				{segments.map((segment, index) => (
+					<line
+						key={index}
+						opacity={segment.opacity}
+						stroke={segment.stroke}
+						strokeLinecap="round"
+						strokeWidth={segment.width}
+						x1={segment.x1}
+						x2={segment.x2}
+						y1={segment.y1}
+						y2={segment.y2}
+					/>
+				))}
+				<line
+					className={style.crosshair}
+					x1={SVG_WIDTH / 2 - 14}
+					x2={SVG_WIDTH / 2 + 14}
+					y1={SVG_HEIGHT / 2}
+					y2={SVG_HEIGHT / 2}
+				/>
+				<line
+					className={style.crosshair}
+					x1={SVG_WIDTH / 2}
+					x2={SVG_WIDTH / 2}
+					y1={SVG_HEIGHT / 2 - 14}
+					y2={SVG_HEIGHT / 2 + 14}
+				/>
+			</svg>
+			<div className={style.actions}>
+				<button onClick={lockPointer} type="button">
+					{locked ? 'Locked' : 'Enter field'}
+				</button>
+				<label>
+					<span>solids</span>
+					<input
+						aria-label="Rendered solid count"
+						max={fieldSolidCount(field)}
+						min={0}
+						onChange={event =>
+							setSolidLimit(event.currentTarget.valueAsNumber)
+						}
+						step={1}
+						type="range"
+						value={solidLimit}
+					/>
+					<span>{solidLimit}</span>
+				</label>
+			</div>
+			<dl className={style.telemetry} data-testid="platonics-status">
+				<div>
+					<dt>mode</dt>
+					<dd>{locked ? 'locked' : 'ready'}</dd>
 				</div>
-				<footer className={style.actions}>
-					<button
-						className={style.lockButton}
-						onClick={lockPointer}
-						type="button"
-					>
-						{locked ? 'Locked' : 'Enter field'}
-					</button>
-					<label className={style.sliderControl}>
-						<span className={style.sliderLabel}>solids</span>
-						<input
-							aria-label="Rendered solid count"
-							className={style.slider}
-							max={fieldSolidCount(field)}
-							min={0}
-							onChange={event =>
-								setSolidLimit(event.currentTarget.valueAsNumber)
-							}
-							step={1}
-							type="range"
-							value={solidLimit}
-						/>
-						<span className={style.sliderValue}>{solidLimit}</span>
-					</label>
-					{renderError != null ? (
-						<p className={style.renderError}>
-							Render degraded: {renderError.message}
-						</p>
-					) : null}
-				</footer>
-			</section>
-		</main>
+				<div>
+					<dt>fps</dt>
+					<dd>{perf.fps.toFixed(1)}</dd>
+				</div>
+				<div>
+					<dt>frame</dt>
+					<dd>{perf.frameMs.toFixed(1)} ms</dd>
+				</div>
+				<div>
+					<dt>visible</dt>
+					<dd>
+						{segments.length} / {renderedSegmentCount}
+					</dd>
+				</div>
+				<div>
+					<dt>solids</dt>
+					<dd>
+						{solidLimit} / {fieldSolidCount(field)}
+					</dd>
+				</div>
+				<div>
+					<dt>position</dt>
+					<dd>{formatVector(view.pose.position)}</dd>
+				</div>
+				<div>
+					<dt>yaw / pitch</dt>
+					<dd>
+						{formatAngle(view.pose.yaw)} /{' '}
+						{formatAngle(view.pose.pitch)}
+					</dd>
+				</div>
+				<div>
+					<dt>forward</dt>
+					<dd>
+						{forward == null
+							? 'n/a'
+							: `${forward[0]![0]!.toFixed(2)}, ${forward[1]![0]!.toFixed(2)}, ${forward[2]![0]!.toFixed(2)}`}
+					</dd>
+				</div>
+			</dl>
+			{renderError != null ? (
+				<p role="alert">Render degraded: {renderError.message}</p>
+			) : null}
+		</article>
 	);
 }

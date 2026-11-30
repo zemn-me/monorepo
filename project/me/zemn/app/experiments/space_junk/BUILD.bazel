@@ -98,6 +98,7 @@ ts_project(
         "//:node_modules/react-router",
         "//:node_modules/satellite.js",
         "//:node_modules/temporal-polyfill",
+        "//project/me/zemn/app/experiments:study_module_css",
         "//project/me/zemn/constants",
         "//ts/3d",
         "//ts/math",

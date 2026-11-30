@@ -17,7 +17,8 @@ import {
 	renderScene,
 	stepPlayer,
 } from '#root/project/me/zemn/app/experiments/arena/scene.js';
-import style from '#root/project/me/zemn/app/experiments/arena/style.module.css';
+import study from '#root/project/me/zemn/app/experiments/study.module.css';
+import style from '#root/project/me/zemn/app/experiments/wireframe.module.css';
 import { is_err, unwrap, unwrap_err } from '#root/ts/result/result.js';
 
 const scene = createArenaScene();
@@ -116,6 +117,11 @@ export function ArenaClient() {
 		}
 
 		function onKeyDown(event: KeyboardEvent) {
+			if (
+				event.target instanceof HTMLElement &&
+				event.target.closest('button, input, summary')
+			)
+				return;
 			if (event.code in keysRef.current) {
 				keysRef.current = {
 					...keysRef.current,
@@ -336,150 +342,106 @@ export function ArenaClient() {
 	const forward = is_err(forwardResult) ? null : unwrap(forwardResult);
 
 	return (
-		<main className={style.shell}>
-			<section className={style.stage}>
-				<div className={style.hud}>
-					<p className={style.label}>SVG Arena</p>
-					<h1 className={style.title}>
-						Pointer-lock wireframe arena
-					</h1>
-					<p className={style.copy}>
-						Click the arena, then use <kbd>W</kbd>
-						<kbd>A</kbd>
-						<kbd>S</kbd>
-						<kbd>D</kbd> to move. Press <kbd>Space</kbd> to jump. On
-						mobile, enable motion look to steer with the
-						accelerometer. The four suspended pyramids are rotated
-						with the existing
-						<code>lookAt</code> quaternion logic so their tips face
-						the cardinal directions exactly.
-					</p>
-					{motionAvailable ? (
-						<div className={style.mobileControls}>
-							<button
-								className={style.motionButton}
-								onClick={() => void enableMotionLook()}
-								type="button"
-							>
-								{motionEnabled
-									? 'Motion look active'
-									: motionPermissionNeeded
-										? 'Enable motion look'
-										: 'Calibrate motion look'}
-							</button>
-							<p className={style.motionNote}>
-								Keep the phone at your preferred neutral angle
-								when enabling motion look.
-							</p>
-						</div>
-					) : null}
-					<dl className={style.telemetry} data-testid="arena-status">
-						<div>
-							<dt>mode</dt>
-							<dd>
-								{locked
-									? 'pointer locked'
-									: motionEnabled
-										? 'motion look'
-										: 'tap or click viewport'}
-							</dd>
-						</div>
-						<div>
-							<dt>position</dt>
-							<dd>
-								{pose.position[0]![0]!.toFixed(1)},{' '}
-								{pose.position[1]![0]!.toFixed(1)},{' '}
-								{pose.position[2]![0]!.toFixed(1)}
-							</dd>
-						</div>
-						<div>
-							<dt>yaw / pitch</dt>
-							<dd>
-								{formatAngle(pose.yaw)} /{' '}
-								{formatAngle(pose.pitch)}
-							</dd>
-						</div>
-						<div>
-							<dt>forward</dt>
-							<dd>
-								{forward == null
-									? 'unavailable'
-									: `${forward[0]![0]!.toFixed(2)}, ${forward[1]![0]!.toFixed(2)}, ${forward[2]![0]!.toFixed(2)}`}
-							</dd>
-						</div>
-					</dl>
-					{renderError != null ? (
-						<p className={style.renderError}>
-							Render degraded: {renderError.message}
-						</p>
-					) : null}
-				</div>
-				<div className={style.viewportWrap}>
-					<svg
-						aria-label="Wireframe arena viewport"
-						className={style.viewport}
-						data-testid="arena-svg"
-						onPointerDown={handlePointerDown}
-						onPointerMove={handlePointerMove}
-						onPointerUp={handlePointerUp}
-						ref={viewportRef}
-						tabIndex={0}
-						viewBox={`0 0 ${SVG_WIDTH} ${SVG_HEIGHT}`}
-					>
-						<defs>
-							<radialGradient
-								cx="50%"
-								cy="45%"
-								id="arenaGlow"
-								r="75%"
-							>
-								<stop offset="0%" stopColor="#203b28" />
-								<stop offset="55%" stopColor="#0d1810" />
-								<stop offset="100%" stopColor="#050806" />
-							</radialGradient>
-						</defs>
-						<rect
-							fill="url(#arenaGlow)"
-							height={SVG_HEIGHT}
-							width={SVG_WIDTH}
-						/>
-						{segments.map((segment, index) => (
-							<line
-								key={`${index}:${segment.depth.toFixed(3)}`}
-								opacity={segment.opacity}
-								stroke={segment.stroke}
-								strokeLinecap="round"
-								strokeWidth={segment.width}
-								x1={segment.x1}
-								x2={segment.x2}
-								y1={segment.y1}
-								y2={segment.y2}
-							/>
-						))}
-						<line
-							className={style.crosshair}
-							x1={585}
-							x2={615}
-							y1={400}
-							y2={400}
-						/>
-						<line
-							className={style.crosshair}
-							x1={600}
-							x2={600}
-							y1={385}
-							y2={415}
-						/>
-					</svg>
+		<article className={study.page}>
+			<h1>SVG Arena</h1>
+			<p className={style.instructions}>
+				Click to look around. Move with WASD, hold Shift to sprint, and
+				press Space to jump. On touchscreens, drag to look around.
+			</p>
+			<svg
+				aria-label="Wireframe arena viewport"
+				className={style.viewport}
+				data-testid="arena-svg"
+				onPointerDown={handlePointerDown}
+				onPointerMove={handlePointerMove}
+				onPointerUp={handlePointerUp}
+				onPointerCancel={handlePointerUp}
+				ref={viewportRef}
+				tabIndex={0}
+				viewBox={`0 0 ${SVG_WIDTH} ${SVG_HEIGHT}`}
+			>
+				{segments.map((segment, index) => (
+					<line
+						key={`${index}:${segment.depth.toFixed(3)}`}
+						opacity={segment.opacity}
+						stroke={segment.stroke}
+						strokeLinecap="round"
+						strokeWidth={segment.width}
+						x1={segment.x1}
+						x2={segment.x2}
+						y1={segment.y1}
+						y2={segment.y2}
+					/>
+				))}
+				<line
+					className={style.crosshair}
+					x1={585}
+					x2={615}
+					y1={400}
+					y2={400}
+				/>
+				<line
+					className={style.crosshair}
+					x1={600}
+					x2={600}
+					y1={385}
+					y2={415}
+				/>
+			</svg>
+			<div className={style.actions}>
+				<button onClick={lockPointer} type="button">
+					{locked ? 'Pointer locked' : 'Enter arena'}
+				</button>
+				{motionAvailable ? (
 					<button
-						className={style.lockButton}
-						onClick={lockPointer}
+						onClick={() => void enableMotionLook()}
 						type="button"
 					>
-						{locked ? 'Pointer locked' : 'Enter arena'}
+						{motionEnabled
+							? 'Recalibrate motion look'
+							: motionPermissionNeeded
+								? 'Enable motion look'
+								: 'Calibrate motion look'}
 					</button>
+				) : null}
+			</div>
+			<dl className={style.telemetry} data-testid="arena-status">
+				<div>
+					<dt>mode</dt>
+					<dd>
+						{locked
+							? 'pointer locked'
+							: motionEnabled
+								? 'motion look'
+								: 'tap or click viewport'}
+					</dd>
 				</div>
-			</section>
-		</main>
+				<div>
+					<dt>position</dt>
+					<dd>
+						{pose.position[0]![0]!.toFixed(1)},{' '}
+						{pose.position[1]![0]!.toFixed(1)},{' '}
+						{pose.position[2]![0]!.toFixed(1)}
+					</dd>
+				</div>
+				<div>
+					<dt>yaw / pitch</dt>
+					<dd>
+						{formatAngle(pose.yaw)} / {formatAngle(pose.pitch)}
+					</dd>
+				</div>
+				<div>
+					<dt>forward</dt>
+					<dd>
+						{forward == null
+							? 'unavailable'
+							: `${forward[0]![0]!.toFixed(2)}, ${forward[1]![0]!.toFixed(2)}, ${forward[2]![0]!.toFixed(2)}`}
+					</dd>
+				</div>
+			</dl>
+			{renderError != null ? (
+				<p role="alert">Render degraded: {renderError.message}</p>
+			) : null}
+		</article>
 	);
 }
