@@ -1,4 +1,4 @@
-import { indexedBitmap } from './bitmap.js';
+import { indexedBitmap, loadBitmap } from './bitmap.js';
 import type { Patch } from './texture_projection.js';
 
 const ns = 'http://www.w3.org/2000/svg';
@@ -59,105 +59,89 @@ function layersFor(patches: Patch[], width: number, height: number) {
 	}
 	return layers;
 }
-export function textureAtlas(defs: SVGDefsElement, surfaces: SVGGElement) {
+export function textureAtlas(viewport: SVGSVGElement, bank: number) {
+	const defs = document.createElementNS(ns, 'defs'),
+		surfaces = document.createElementNS(ns, 'g');
+	const background = document.createElementNS(ns, 'rect');
+	background.setAttribute('width', '100%');
+	background.setAttribute('height', '100%');
+	background.setAttribute('fill', '#586779');
+	viewport.append(defs, background, surfaces);
 	const slots: {
 		clip: SVGClipPathElement;
 		group: SVGGElement;
-		use: SVGUseElement;
+		image: SVGImageElement;
 	}[] = [];
-	const banks = [0, 1].map(i => {
-		const image = document.createElementNS(ns, 'image');
-		image.id = 'surface-atlas-' + i;
-		image.style.imageRendering = 'pixelated';
-		defs.append(image);
-		return { image, url: '' };
-	});
-	let pending = false,
-		next = 0;
+	let previousURL = '';
 	function slot(i: number) {
 		if (slots[i]) return slots[i]!;
 		const clip = document.createElementNS(ns, 'clipPath');
-		clip.id = 'surface-layer-' + i;
+		clip.id = `surface-${bank}-${i}`;
 		defs.append(clip);
-		const use = document.createElementNS(ns, 'use');
+		const image = document.createElementNS(ns, 'image');
+		image.style.imageRendering = 'pixelated';
 		const group = document.createElementNS(ns, 'g');
 		group.setAttribute('clip-path', 'url(#' + clip.id + ')');
-		group.append(use);
+		group.append(image);
 		surfaces.append(group);
-		const value = { clip, use, group };
+		const value = { clip, group, image };
 		slots.push(value);
 		return value;
 	}
-	return {
-		ready: () => !pending,
-		draw(
-			patches: Patch[],
-			palette: Uint8Array,
-			width: number,
-			height: number
-		) {
-			const bank = banks[next]!,
-				layers = layersFor(patches, width, height);
-			const rows = Math.max(
-				1,
-				layers.reduce((sum, l) => sum + l.bottom - l.top, 0)
-			);
-			const pixels = new Uint8Array(width * rows);
-			let row = 0;
-			const runs = layers.map(layer => {
-				const offset = row - layer.top;
-				row += layer.bottom - layer.top;
-				const paths = layer.faces.map(p => {
-					sample(p, pixels, (offset + p.top) * width + p.left, width);
-					return (
-						p.outline
-							.map(
-								([x, y], i) =>
-									(i ? 'L' : 'M') +
-									x.toFixed(3) +
-									' ' +
-									y.toFixed(3)
-							)
-							.join('') + 'Z'
-					);
-				});
-				return { paths, offset };
-			});
-			bank.image.setAttribute('width', String(width));
-			bank.image.setAttribute('height', String(rows));
-			const url = URL.createObjectURL(
-				indexedBitmap(pixels, width, rows, palette)
-			);
-			pending = true;
-			bank.image.onload = () => {
-				for (let i = 0; i < runs.length; i++) {
-					const { clip, use, group } = slot(i),
-						{ paths, offset } = runs[i]!;
-					for (let j = 0; j < paths.length; j++) {
-						let path = clip.children.item(j);
-						if (!path) {
-							path = document.createElementNS(ns, 'path');
-							clip.append(path);
-						}
-						path.setAttribute('d', paths[j]!);
-					}
-					while (clip.children.length > paths.length)
-						clip.lastElementChild!.remove();
-					use.setAttribute('href', '#' + bank.image.id);
-					use.setAttribute('y', String(-offset));
-					group.style.display = '';
+	return (
+		patches: Patch[],
+		palette: Uint8Array,
+		width: number,
+		height: number
+	) => {
+		const layers = layersFor(patches, width, height);
+		const rows = Math.max(
+			1,
+			layers.reduce((sum, l) => sum + l.bottom - l.top, 0)
+		);
+		const pixels = new Uint8Array(width * rows);
+		let row = 0;
+		for (let i = 0; i < layers.length; i++) {
+			const layer = layers[i]!,
+				offset = row - layer.top;
+			row += layer.bottom - layer.top;
+			const { clip, image, group } = slot(i);
+			for (const [j, p] of layer.faces.entries()) {
+				sample(p, pixels, (offset + p.top) * width + p.left, width);
+				let path = clip.children.item(j);
+				if (!path) {
+					path = document.createElementNS(ns, 'path');
+					clip.append(path);
 				}
-				for (let i = runs.length; i < slots.length; i++)
-					slots[i]!.group.style.display = 'none';
-				pending = false;
-				next = 1 - next;
-			};
-			bank.image.onerror = () => {
-				pending = false;
-			};
-			bank.image.setAttribute('href', url);
-			if (bank.url) URL.revokeObjectURL(bank.url);
-			bank.url = url;
-		},
+				path.setAttribute(
+					'd',
+					p.outline
+						.map(
+							([x, y], i) =>
+								(i ? 'L' : 'M') +
+								x.toFixed(3) +
+								' ' +
+								y.toFixed(3)
+						)
+						.join('') + 'Z'
+				);
+			}
+			while (clip.children.length > layer.faces.length)
+				clip.lastElementChild!.remove();
+			image.setAttribute('width', String(width));
+			image.setAttribute('height', String(rows));
+			image.setAttribute('y', String(-offset));
+			group.style.display = '';
+		}
+		for (let i = layers.length; i < slots.length; i++)
+			slots[i]!.group.style.display = 'none';
+		const url = URL.createObjectURL(
+			indexedBitmap(pixels, width, rows, palette)
+		);
+		if (previousURL) URL.revokeObjectURL(previousURL);
+		previousURL = url;
+		return Promise.all(
+			layers.map((_, i) => loadBitmap(slots[i]!.image, url))
+		);
 	};
 }

@@ -38,7 +38,7 @@ test.each(['doom.svg', 'doom-geometry.svg'])(
 				async () =>
 					geometry
 						? await driver.executeScript<boolean>(
-								`return !!document.querySelector('#world clipPath path[d]') && !!document.querySelector('#screen image[href^="blob:"]')`
+								`return !!document.querySelector('#screen > g[visibility="visible"] clipPath path[d]') && !!document.querySelector('#screen image[href^="blob:"]')`
 							)
 						: (
 								await driver.findElements(
@@ -68,22 +68,41 @@ test.each(['doom.svg', 'doom-geometry.svg'])(
 		`);
 			const mapVisible = async () =>
 				geometry
-					? !(await driver.findElement(By.id('world')).isDisplayed())
+					? await driver.executeScript<boolean>(
+							`return document.querySelector('#screen > g[visibility="visible"] svg').style.display==='none'`
+						)
 					: (await blackPixels()) > 32000;
 			await driver.wait(async () => !(await mapVisible()), 5000);
 			if (geometry) {
 				expect(
-					await driver.executeScript(`const world=document.querySelector('#world');
-     const uses=[...world.querySelectorAll('g[clip-path] > use')].filter(u=>u.parentNode.style.display!=='none');
-     return uses.length>1 && new Set(uses.map(u=>u.getAttribute('href'))).size===1
-      && uses.every(u=>document.querySelector(u.getAttribute('href')).getAttribute('href').startsWith('blob:'));`)
+					await driver.executeScript(`const world=document.querySelector('#screen > g[visibility="visible"] svg');
+ const images=[...world.querySelectorAll('g[clip-path] > image')].filter(image=>image.parentNode.style.display!=='none');
+ const urls=new Set(images.map(image=>image.getAttribute('href')));
+ return images.length>1 && urls.size===1 && images[0].getAttribute('href').startsWith('blob:');`)
 				).toBe(true);
 				const outlines = () =>
 					driver.executeScript<string>(
-						`return [...document.querySelectorAll('#world clipPath path')].map(p=>p.getAttribute('d')).join(' ')`
+						`return [...document.querySelectorAll('#screen > g[visibility="visible"] clipPath path')].map(p=>p.getAttribute('d')).join(' ')`
 					);
 				const initial = await outlines();
 				await driver.actions().keyDown(Key.ARROW_RIGHT).perform();
+				// Stall one real wall-image load across two paint opportunities.
+				expect(
+					await driver.executeAsyncScript<boolean>(`const done = arguments[arguments.length - 1];
+const screen = document.getElementById('screen');
+const visible = () => screen.querySelector('g[visibility="visible"]');
+const image = visible().querySelector('g[clip-path] > image');
+image.addEventListener('load', event => {
+  event.stopImmediatePropagation();
+  const previous = visible().outerHTML;
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    const held = visible().outerHTML === previous;
+    image.dispatchEvent(new Event('load'));
+    done(held);
+  }));
+}, { capture: true, once: true });`)
+				).toBe(true);
+
 				await driver.wait(
 					async () => (await outlines()) !== initial,
 					5000

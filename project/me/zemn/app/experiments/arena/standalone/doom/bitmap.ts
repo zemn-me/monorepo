@@ -31,16 +31,17 @@ export function indexedBitmap(
 	return new Blob([bytes], { type: 'image/bmp' });
 }
 
-const ns = 'http://www.w3.org/2000/svg';
-
+export function loadBitmap(image: SVGImageElement, url: string) {
+	return new Promise<void>((resolve, reject) => {
+		image.onload = () => resolve();
+		image.onerror = () =>
+			reject(new Error('Could not load a DOOM frame bitmap.'));
+		image.setAttribute('href', url);
+	});
+}
 // The engine supplies a coverage mask for sprites, grates and the HUD. Pixels
 // cleared by the geometry bridge remain transparent over the SVG world.
-export function artworkRenderer(screen: Element) {
-	const image = document.createElementNS(ns, 'image');
-	image.setAttribute('width', '320');
-	image.setAttribute('height', '200');
-	image.style.imageRendering = 'pixelated';
-	screen.append(image);
+export function artworkBitmap() {
 	const width = 320,
 		height = 200,
 		offset = 14 + 108;
@@ -58,21 +59,7 @@ export function artworkRenderer(screen: Element) {
 	[0xff0000, 0xff00, 0xff, 0xff000000, 0x73524742].forEach((mask, i) =>
 		header.setUint32(54 + 4 * i, mask, true)
 	);
-	let pending = false,
-		url = '';
-	image.addEventListener('load', () => {
-		pending = false;
-	});
-	image.addEventListener('error', () => {
-		pending = false;
-	});
-	return (
-		frame: Uint8Array,
-		palette: Uint8Array,
-		_step: 1 | 2,
-		coverage?: Uint8Array
-	) => {
-		if (pending) return;
+	return (frame: Uint8Array, palette: Uint8Array, coverage?: Uint8Array) => {
 		for (let i = 0; i < frame.length; i++) {
 			const color = frame[i]!,
 				at = offset + i * 4;
@@ -81,12 +68,6 @@ export function artworkRenderer(screen: Element) {
 			bytes[at + 2] = palette[color * 3]!;
 			bytes[at + 3] = color || !coverage || coverage[i] ? 255 : 0;
 		}
-		const next = URL.createObjectURL(
-			new Blob([bytes], { type: 'image/bmp' })
-		);
-		pending = true;
-		image.setAttribute('href', next);
-		if (url) URL.revokeObjectURL(url);
-		url = next;
+		return new Blob([bytes], { type: 'image/bmp' });
 	};
 }

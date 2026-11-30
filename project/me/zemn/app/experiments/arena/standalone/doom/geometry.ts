@@ -1,9 +1,14 @@
+import { artworkBitmap, loadBitmap } from './bitmap.js';
 import { textureAtlas } from './texture_atlas.js';
 import type { YawPitchPose } from '#root/ts/math/camera_pose.js';
 import { point } from '#root/ts/math/cartesian.js';
 
 import { campaignGeometry } from './subsectors.js';
-import { textureProjector, type Surface } from './texture_projection.js';
+import {
+	textureProjector,
+	type Surface,
+	type Patch,
+} from './texture_projection.js';
 
 const ns = 'http://www.w3.org/2000/svg';
 const world = (east: number, north: number, height: number) =>
@@ -11,26 +16,37 @@ const world = (east: number, north: number, height: number) =>
 export interface GeometryEngine {
 	memory: WebAssembly.Memory;
 	svg_coverage(): number;
-	wasmdoom_get_palette(): number;
 }
 
 export function geometryScene(wad: Uint8Array, mode: string) {
 	const campaign = campaignGeometry(wad);
-	const viewport = document.createElementNS(ns, 'svg');
-	viewport.id = 'world';
-	viewport.setAttribute('overflow', 'hidden');
-	document.getElementById('screen')!.before(viewport);
-	const defs = document.createElementNS(ns, 'defs');
-
-	const background = document.createElementNS(ns, 'rect');
-	background.setAttribute('width', '100%');
-	background.setAttribute('height', '100%');
-	background.setAttribute('fill', '#586779');
-	const surfaces = document.createElementNS(ns, 'g');
-	surfaces.setAttribute('shape-rendering', 'crispEdges');
-	surfaces.setAttribute('stroke-width', '0');
-	viewport.append(defs, background, surfaces);
-	const atlas = textureAtlas(defs, surfaces);
+	const screen = document.getElementById('screen')!;
+	const banks = [0, 1].map(i => {
+		const group = document.createElementNS(ns, 'g');
+		group.setAttribute('visibility', 'hidden');
+		const viewport = document.createElementNS(ns, 'svg');
+		viewport.setAttribute('overflow', 'hidden');
+		viewport.setAttribute('stroke-width', '0');
+		const image = document.createElementNS(ns, 'image');
+		image.setAttribute('width', '320');
+		image.setAttribute('height', '200');
+		image.style.imageRendering = 'pixelated';
+		group.append(viewport, image);
+		screen.append(group);
+		return {
+			group,
+			viewport,
+			image,
+			atlas: textureAtlas(viewport, i),
+			artURL: '',
+		};
+	});
+	const artwork = artworkBitmap();
+	let next = 0,
+		pending = false,
+		presented = 0;
+	let viewLeft = 0,
+		viewTop = 0;
 	let atlasWidth = 320,
 		atlasHeight = 200;
 	let engine: GeometryEngine,
@@ -80,11 +96,8 @@ export function geometryScene(wad: Uint8Array, mode: string) {
 				pitch: 0,
 			};
 			project = textureProjector(pose, width, height);
-			viewport.setAttribute('x', String(left));
-			viewport.setAttribute('y', String(top));
-			viewport.setAttribute('width', String(width));
-			viewport.setAttribute('height', String(height));
-			viewport.setAttribute('viewBox', `0 0 ${width} ${height}`);
+			viewLeft = left;
+			viewTop = top;
 			const name =
 				mode === 'commercial'
 					? 'MAP' + String(map).padStart(2, '0')
@@ -159,32 +172,63 @@ export function geometryScene(wad: Uint8Array, mode: string) {
 		beforeTick() {
 			active = false;
 		},
-		draw() {
+		get presented() {
+			return presented;
+		},
+		draw(frame: Uint8Array, palette: Uint8Array) {
+			if (pending) return;
+			const bank = banks[next]!;
+			const { viewport } = bank;
 			viewport.style.display = active ? '' : 'none';
-			if (!active) return undefined;
-			if (atlas.ready()) {
-				const patches = [];
+			const patches: Patch[] = [];
+			if (active) {
+				viewport.setAttribute('x', String(viewLeft));
+				viewport.setAttribute('y', String(viewTop));
+				viewport.setAttribute('width', String(atlasWidth));
+				viewport.setAttribute('height', String(atlasHeight));
+				viewport.setAttribute(
+					'viewBox',
+					`0 0 ${atlasWidth} ${atlasHeight}`
+				);
 				for (let i = leaves.length - 1; i >= 0; i--)
 					for (const face of leaves[i]!) {
-						const patch = project(face);
-						if (patch) patches.push(patch);
+						const projected = project(face);
+						if (projected) patches.push(projected);
 					}
-				atlas.draw(
-					patches,
-					new Uint8Array(
-						engine.memory.buffer,
-						engine.wasmdoom_get_palette(),
-						768
-					),
-					atlasWidth,
-					atlasHeight
-				);
 			}
-			return new Uint8Array(
-				engine.memory.buffer,
-				engine.svg_coverage(),
-				64000
+			const coverage = active
+				? new Uint8Array(
+						engine.memory.buffer,
+						engine.svg_coverage(),
+						64000
+					)
+				: undefined;
+			if (bank.artURL) URL.revokeObjectURL(bank.artURL);
+			bank.artURL = URL.createObjectURL(
+				artwork(frame, palette, coverage)
 			);
+			pending = true;
+			// Load the actual painted images, including the overlay from this tick.
+			// Keep the entire preceding camera frame visible until the swap.
+			Promise.all([
+				loadBitmap(bank.image, bank.artURL),
+				active
+					? bank.atlas(patches, palette, atlasWidth, atlasHeight)
+					: undefined,
+			])
+				.then(() => {
+					banks[1 - next]!.group.setAttribute('visibility', 'hidden');
+					bank.group.setAttribute('visibility', 'visible');
+					next = 1 - next;
+					presented++;
+				})
+				.catch(error => {
+					document.getElementById('status')!.textContent =
+						String(error);
+				})
+				.finally(() => {
+					pending = false;
+				});
 		},
 	};
 }

@@ -1,5 +1,4 @@
 import type { geometryScene, GeometryEngine } from './geometry.js';
-import { artworkRenderer } from './bitmap.js';
 import { renderer } from './renderer.js';
 
 interface Engine {
@@ -142,16 +141,18 @@ export async function play(host: Host, createScene?: typeof geometryScene) {
 	sound.drain();
 	bindControls(engine, sound);
 	const screen = document.getElementById('screen')!;
-	const draw = scene ? artworkRenderer(screen) : renderer(screen);
+	const draw = scene ? scene.draw : renderer(screen);
 	const frameTime = 1000 / 35;
 	let last = performance.now();
 	let sampleStart = last;
 	let elapsed = frameTime;
 	let frames = 0;
+	let previousPresented = 0;
 	let step: 1 | 2 = 1;
 	document.addEventListener('visibilitychange', () => {
 		last = sampleStart = performance.now();
 		frames = 0;
+		previousPresented = scene?.presented ?? 0;
 		elapsed = 0;
 	});
 	function update(now: number) {
@@ -165,7 +166,7 @@ export async function play(host: Host, createScene?: typeof geometryScene) {
 					sound.drain();
 					elapsed -= frameTime;
 				}
-				const coverage = scene?.draw();
+
 				const mem = engine.memory.buffer;
 				draw(
 					new Uint8Array(
@@ -174,13 +175,16 @@ export async function play(host: Host, createScene?: typeof geometryScene) {
 						64000
 					),
 					new Uint8Array(mem, engine.wasmdoom_get_palette(), 768),
-					step,
-					coverage
+					step
 				);
 				frames++;
 			}
 			if (now - sampleStart >= 2000) {
-				const fps = (frames * 1000) / (now - sampleStart);
+				const count = scene
+					? scene.presented - previousPresented
+					: frames;
+				previousPresented = scene?.presented ?? 0;
+				const fps = (count * 1000) / (now - sampleStart);
 				status.textContent =
 					fps.toFixed(1) +
 					(scene
