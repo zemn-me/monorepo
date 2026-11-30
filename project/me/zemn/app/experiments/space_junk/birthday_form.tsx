@@ -10,7 +10,7 @@ import {
 	rulerPosition,
 	zonedTime,
 } from './ruler_time.js';
-import { SlideRule } from './slide_rule.js';
+import { SlideRule } from '#root/project/me/zemn/app/experiments/slide_rule/slide_rule.js';
 import style from './style.module.css';
 import type { RulerClock, TimeScale } from './use_ruler_clock.js';
 

@@ -18,7 +18,7 @@ import {
 	renderScene,
 	stepPlayer,
 } from '#root/project/me/zemn/app/experiments/arena/scene.js';
-import { NumericSlideRule } from '#root/project/me/zemn/app/experiments/numeric_slide_rule.js';
+import { NumericSlideRule } from '#root/project/me/zemn/app/experiments/slide_rule/numeric_slide_rule.js';
 import study from '#root/project/me/zemn/app/experiments/study.module.css';
 import style from '#root/project/me/zemn/app/experiments/wireframe.module.css';
 import { is_err, unwrap, unwrap_err } from '#root/ts/result/result.js';

@@ -1,5 +1,5 @@
 import { memo } from 'react';
-import { SlideRule } from '#root/project/me/zemn/app/experiments/space_junk/slide_rule.js';
+import { SlideRule } from './slide_rule.js';
 
 export const NumericSlideRule = memo(function NumericSlideRule({
 	label,
