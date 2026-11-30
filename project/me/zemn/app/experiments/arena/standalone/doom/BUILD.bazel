@@ -10,18 +10,20 @@ exports_files(["offline_audio.patch"])
 ts_project(
     name = "doom",
     srcs = [
+        "bitmap.ts",
         "bundle.ts",
         "geometry.ts",
         "materials.ts",
         "player.ts",
         "renderer.ts",
         "subsectors.ts",
+        "texture_atlas.ts",
+        "texture_projection.ts",
     ],
     visibility = ["//:__subpackages__"],
     deps = [
         "//:node_modules/@types/node",
         "//:node_modules/esbuild",
-        "//ts/3d",
         "//ts/math",
         "//ts/result",
     ],
@@ -56,6 +58,7 @@ filegroup(
     name = "packaging_sources",
     srcs = [
         "BUILD.bazel",
+        "bitmap.ts",
         "bundle.ts",
         "generate.py",
         "offline_audio.patch",
@@ -107,6 +110,7 @@ py_library(
 filegroup(
     name = "all_ts_srcs",
     srcs = [
+        "bitmap.ts",
         "bundle.ts",
         "doom_test.ts",
         "geometry.ts",
@@ -114,6 +118,8 @@ filegroup(
         "player.ts",
         "renderer.ts",
         "subsectors.ts",
+        "texture_atlas.ts",
+        "texture_projection.ts",
     ],
     visibility = ["//:__subpackages__"],
 )
@@ -213,6 +219,8 @@ filegroup(
         "geometry.ts",
         "materials.ts",
         "subsectors.ts",
+        "texture_atlas.ts",
+        "texture_projection.ts",
         "//ts:all_ts_srcs",
         "//ts/3d:all_ts_srcs",
         "//ts/either:all_ts_srcs",

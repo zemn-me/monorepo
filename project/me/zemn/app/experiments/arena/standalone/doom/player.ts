@@ -1,4 +1,5 @@
 import type { geometryScene, GeometryEngine } from './geometry.js';
+import { artworkRenderer } from './bitmap.js';
 import { renderer } from './renderer.js';
 
 interface Engine {
@@ -140,7 +141,8 @@ export async function play(host: Host, createScene?: typeof geometryScene) {
 	engine.wasmdoom_init();
 	sound.drain();
 	bindControls(engine, sound);
-	const draw = renderer(document.getElementById('screen')!);
+	const screen = document.getElementById('screen')!;
+	const draw = scene ? artworkRenderer(screen) : renderer(screen);
 	const frameTime = 1000 / 35;
 	let last = performance.now();
 	let sampleStart = last;

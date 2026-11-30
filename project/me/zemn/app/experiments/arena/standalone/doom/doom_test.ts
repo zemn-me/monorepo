@@ -33,13 +33,18 @@ test.each(['doom.svg', 'doom-geometry.svg'])(
 				}
 			);
 			await driver.get(pathToFileURL(file).href);
+			const geometry = filename === 'doom-geometry.svg';
 			await driver.wait(
 				async () =>
-					(
-						await driver.findElements(
-							By.css('#screen path[d]:not([d=""])')
-						)
-					).length > 16,
+					geometry
+						? await driver.executeScript<boolean>(
+								`return !!document.querySelector('#world clipPath path[d]') && !!document.querySelector('#screen image[href^="blob:"]')`
+							)
+						: (
+								await driver.findElements(
+									By.css('#screen path[d]:not([d=""])')
+								)
+							).length > 16,
 				10000
 			);
 			expect(
@@ -48,7 +53,7 @@ test.each(['doom.svg', 'doom-geometry.svg'])(
 			expect(
 				await driver.findElements(
 					By.css(
-						'image, canvas, foreignObject, iframe, video, object, script[src], script[href]'
+						'canvas, foreignObject, iframe, video, object, script[src], script[href]'
 					)
 				)
 			).toHaveLength(0);
@@ -61,28 +66,38 @@ test.each(['doom.svg', 'doom-geometry.svg'])(
 			const black = screen.querySelector('path[stroke="#000000"]');
 			return black.getTotalLength() * Number(screen.getAttribute('stroke-width'));
 		`);
-			await driver.wait(async () => (await blackPixels()) < 32000, 5000);
-			if (filename === 'doom-geometry.svg') {
-				const face = await driver.findElement(
-					By.css('#world path[fill][d$="Z"]')
-				);
-				const initial = await face.getAttribute('d');
+			const mapVisible = async () =>
+				geometry
+					? !(await driver.findElement(By.id('world')).isDisplayed())
+					: (await blackPixels()) > 32000;
+			await driver.wait(async () => !(await mapVisible()), 5000);
+			if (geometry) {
+				expect(
+					await driver.executeScript(`const world=document.querySelector('#world');
+     const uses=[...world.querySelectorAll('g[clip-path] > use')].filter(u=>u.parentNode.style.display!=='none');
+     return uses.length>1 && new Set(uses.map(u=>u.getAttribute('href'))).size===1
+      && uses.every(u=>document.querySelector(u.getAttribute('href')).getAttribute('href').startsWith('blob:'));`)
+				).toBe(true);
+				const outlines = () =>
+					driver.executeScript<string>(
+						`return [...document.querySelectorAll('#world clipPath path')].map(p=>p.getAttribute('d')).join(' ')`
+					);
+				const initial = await outlines();
 				await driver.actions().keyDown(Key.ARROW_RIGHT).perform();
 				await driver.wait(
-					async () => (await face.getAttribute('d')) !== initial,
+					async () => (await outlines()) !== initial,
 					5000
 				);
 				await driver.actions().keyUp(Key.ARROW_RIGHT).perform();
+			} else {
+				expect(await driver.findElements(By.css('image'))).toHaveLength(
+					0
+				);
 			}
 			await driver.actions().sendKeys(Key.TAB).perform();
-			await driver.wait(async () => (await blackPixels()) > 32000, 5000);
-			if (filename === 'doom-geometry.svg') {
-				expect(
-					await driver.findElement(By.id('world')).isDisplayed()
-				).toBe(false);
-			}
+			await driver.wait(mapVisible, 5000);
 			await driver.actions().sendKeys(Key.TAB).perform();
-			await driver.wait(async () => (await blackPixels()) < 32000, 5000);
+			await driver.wait(async () => !(await mapVisible()), 5000);
 		} finally {
 			await driver.quit();
 			await rm(folder, { recursive: true, force: true });

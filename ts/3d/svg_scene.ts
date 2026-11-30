@@ -78,17 +78,6 @@ function updatePaths(entry: PathPool, runs: readonly [string, string][]) {
 	entry.count = runs.length;
 }
 
-/** Paint already depth-ordered projections (e.g. an external BSP) into a stable SVG layer. */
-export function createOrderedFacePainter(host: SVGGElement) {
-	const pool: PathPool = { node: host, paths: [], count: 0 };
-	return (faces: readonly RenderedFace2D[]) => {
-		const runs: [string, string][] = [];
-		for (const face of faces)
-			face((_source, path, fill) => appendRun(runs, path, fill));
-		updatePaths(pool, runs);
-	};
-}
-
 function appendRun(runs: [string, string][], path: string, fill: string) {
 	const previous = runs.at(-1);
 	if (previous?.[1] === fill) previous[0] += path;

@@ -27,44 +27,6 @@ function halfPlane(
 	return result;
 }
 
-// Keep the floor material aligned across neighbouring BSP leaves.
-export function planeTiles(cell: Polygon) {
-	const xs = cell.map(v => v[0]),
-		ys = cell.map(v => v[1]);
-	const left = Math.min(...xs),
-		right = Math.max(...xs),
-		bottom = Math.min(...ys),
-		top = Math.max(...ys);
-	const size = Math.max(
-		16,
-		2 ** Math.ceil(Math.log2(Math.max(right - left, top - bottom) / 12))
-	);
-	const tiles: { polygon: Polygon; u: number; v: number }[] = [];
-	for (let x = Math.floor(left / size) * size; x < right; x += size) {
-		const strip = halfPlane(
-			halfPlane(cell, x, 0, 0, 1, -1),
-			x + size,
-			0,
-			0,
-			1,
-			1
-		);
-		for (let y = Math.floor(bottom / size) * size; y < top; y += size) {
-			const polygon = halfPlane(
-				halfPlane(strip, 0, y, 1, 0, 1),
-				0,
-				y + size,
-				1,
-				0,
-				-1
-			);
-			if (polygon.length >= 3)
-				tiles.push({ polygon, u: x + size / 2, v: -y - size / 2 });
-		}
-	}
-	return tiles;
-}
-
 export function campaignGeometry(wad: Uint8Array) {
 	const data = new DataView(wad.buffer, wad.byteOffset, wad.byteLength);
 	const count = data.getUint32(4, true),
@@ -88,7 +50,13 @@ export function campaignGeometry(wad: Uint8Array) {
 			)
 		);
 	}
+	const map = lumps[names.get('COLORMAP')!]!;
+	const colormap = new Uint8Array(map.buffer, map.byteOffset, map.byteLength);
 	return {
+		shade(brightness: number) {
+			const offset = 256 * Math.round((1 - brightness) * 31);
+			return colormap.subarray(offset, offset + 256);
+		},
 		materials: wadMaterials(name => {
 			const index = names.get(name);
 			return index === undefined ? undefined : lumps[index];

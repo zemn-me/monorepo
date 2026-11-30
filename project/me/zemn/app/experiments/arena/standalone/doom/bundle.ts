@@ -5,7 +5,14 @@ import { build } from 'esbuild';
 const source = dirname(
 	resolve(process.env.JS_BINARY__EXECROOT!, process.argv[2]!)
 );
-const alias = { '@wasmdoom/lib': resolve(source, 'lib') };
+const alias = {
+	'@wasmdoom/lib': resolve(source, 'lib'),
+	'#root/ts': resolve(
+		process.env.JS_BINARY__EXECROOT!,
+		process.env.BAZEL_BINDIR!,
+		'ts'
+	),
+};
 const worklet = await build({
 	entryPoints: [resolve(source, 'web/src/music/music-worklet.ts')],
 	alias,
