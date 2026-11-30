@@ -1,3 +1,4 @@
+import { bindScreenshot } from './screenshot.js';
 import type { geometryScene, GeometryEngine } from './geometry.js';
 import { renderer } from './renderer.js';
 
@@ -69,6 +70,9 @@ function bindControls(engine: Engine, sound: ReturnType<Host['attach']>) {
 	}
 	window.addEventListener('keydown', event => {
 		if (
+			(event.key === 'Tab' &&
+				event.target instanceof Element &&
+				event.target.closest('a, [role="button"]')) ||
 			event.metaKey ||
 			event.altKey ||
 			(event.ctrlKey && event.code !== 'ControlLeft')
@@ -141,6 +145,7 @@ export async function play(host: Host, createScene?: typeof geometryScene) {
 	sound.drain();
 	bindControls(engine, sound);
 	const screen = document.getElementById('screen')!;
+	let screenshotButton = document.getElementById('screenshot');
 	const draw = scene ? scene.draw : renderer(screen);
 	const frameTime = 1000 / 35;
 	let last = performance.now();
@@ -177,6 +182,13 @@ export async function play(host: Host, createScene?: typeof geometryScene) {
 					new Uint8Array(mem, engine.wasmdoom_get_palette(), 768),
 					step
 				);
+				if (screenshotButton && (!scene || scene.presented > 0)) {
+					bindScreenshot(
+						screenshotButton,
+						screen.parentNode as SVGSVGElement
+					);
+					screenshotButton = null;
+				}
 				frames++;
 			}
 			if (now - sampleStart >= 2000) {

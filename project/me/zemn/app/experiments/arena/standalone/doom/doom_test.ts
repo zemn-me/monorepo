@@ -1,4 +1,4 @@
-import { copyFile, mkdtemp, rm } from 'node:fs/promises';
+import { copyFile, mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -40,11 +40,9 @@ test.each(['doom.svg', 'doom-geometry.svg'])(
 						? await driver.executeScript<boolean>(
 								`return !!document.querySelector('#screen > g[visibility="visible"] clipPath path[d]') && !!document.querySelector('#screen image[href^="blob:"]')`
 							)
-						: (
-								await driver.findElements(
-									By.css('#screen path[d]:not([d=""])')
-								)
-							).length > 16,
+						: await driver.executeScript<boolean>(
+								`return document.querySelectorAll('#screen path[d]:not([d=""])').length > 16`
+							),
 				10000
 			);
 			expect(
@@ -57,6 +55,28 @@ test.each(['doom.svg', 'doom-geometry.svg'])(
 					)
 				)
 			).toHaveLength(0);
+
+			await (driver as unknown as ChromeDriver).sendDevToolsCommand(
+				'Browser.setDownloadBehavior',
+				{ behavior: 'allow', downloadPath: folder }
+			);
+			const screenshotButton = await driver.findElement(
+				By.id('screenshot')
+			);
+			await driver.wait(() => screenshotButton.isDisplayed(), 5000);
+			await screenshotButton.click();
+			const downloaded = await driver.wait(
+				async () =>
+					(await readdir(folder)).find(file => file.endsWith('.png')),
+				5000
+			);
+			const png = await readFile(join(folder, downloaded!));
+			expect(png.subarray(0, 8).toString('hex')).toBe('89504e470d0a1a0a');
+			expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([
+				640, 480,
+			]);
+			// Resume gameplay after interacting with the download control.
+			await driver.findElement(By.id('screen')).click();
 
 			// The automap replaces the textured room with mostly black space.
 			// Each horizontal run covers its length times its stroke width.

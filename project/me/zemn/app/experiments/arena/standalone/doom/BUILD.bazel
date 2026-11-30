@@ -16,6 +16,7 @@ ts_project(
         "materials.ts",
         "player.ts",
         "renderer.ts",
+        "screenshot.ts",
         "subsectors.ts",
         "texture_atlas.ts",
         "texture_projection.ts",
@@ -64,6 +65,7 @@ filegroup(
         "offline_audio.patch",
         "player.ts",
         "renderer.ts",
+        "screenshot.ts",
     ],
 )
 
@@ -117,6 +119,7 @@ filegroup(
         "materials.ts",
         "player.ts",
         "renderer.ts",
+        "screenshot.ts",
         "subsectors.ts",
         "texture_atlas.ts",
         "texture_projection.ts",

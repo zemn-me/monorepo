@@ -85,6 +85,10 @@ def main():
 <style>
 :root {{ background: #111; color: #eee; }}
 text {{ fill: currentColor; font: 16px system-ui,sans-serif; }}
+#screenshot {{ cursor: pointer; }}
+#screenshot rect {{ fill: #262626; }}
+#screenshot:hover rect, #screenshot:focus-visible rect {{ fill: #454545; }}
+#screenshot text {{ font-size: 12px; }}
 #status {{ font-variant-numeric: tabular-nums; }}
 #pad {{ display: none; touch-action: none; user-select: none; }}
 #pad rect {{ fill: #262626; }} #pad g:active rect {{ fill: #454545; }}
@@ -97,6 +101,8 @@ text {{ fill: currentColor; font: 16px system-ui,sans-serif; }}
 <text x="6" y="509">{title}</text>
 <text id="status" x="634" y="509" text-anchor="end">Loading…</text>
 <text id="keys" x="6" y="549">WASD move · ← → turn · Space fire · E use · Esc menu</text>
+<g id="screenshot" role="button" aria-label="Download screenshot" tabindex="0" visibility="hidden" transform="translate(428 517)">
+<rect width="88" height="24" rx="3"/><text x="44" y="16" text-anchor="middle">Screenshot</text></g>
 <a id="source" href="data:application/zip;base64,{source}" download="doom-svg-source.zip" aria-label="Download source and licenses">
 <text x="634" y="536" text-anchor="end" style="font-size:12px;text-decoration:underline">Source &amp; licenses</text></a>
 <g id="pad">{buttons}</g>
