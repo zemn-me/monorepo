@@ -164,11 +164,18 @@ export default function Glade(props: GladeProps) {
 		return () => window.clearTimeout(timer);
 	}, [props.navigationPending]);
 
+	const content = (
+		<section className={style.content} data-glade-content>
+			{props.children}
+		</section>
+	);
+
 	return (
 		<main
 			className={`${style.main} ${isHomepage ? '' : style.compact}`}
 			data-glade-layout
 		>
+			{!isHomepage && content}
 			<HeroVideo className={style.headerBgv} data-glade-banner />
 			<header
 				className={isHomepage ? style.layoutContents : style.topbar}
@@ -212,9 +219,7 @@ export default function Glade(props: GladeProps) {
 					<GladeMenu />
 				</div>
 			</header>
-			<section className={style.content} data-glade-content>
-				{props.children}
-			</section>
+			{isHomepage && content}
 			<section className={style.footer} data-glade-footer>
 				<FooterEmblem />
 				<i className={style.tagline} lang="la">

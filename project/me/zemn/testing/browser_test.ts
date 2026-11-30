@@ -175,9 +175,9 @@ describe('zemn.me website', () => {
 				const nav = await driver.findElement(By.css('nav[aria-label="Site navigation"]'));
 				await driver.wait(() => nav.findElement(By.css('button')).isEnabled(), 10000);
 				await nav.findElement(By.css('summary')).click();
-				const pages = await nav.findElement(By.css('section[aria-label="Pages"]'));
-				expect(await pages.isDisplayed()).toBe(true);
-				const bounds = await pages.getRect();
+				const panel = await nav.findElement(By.css('details[open] summary + div'));
+				expect(await panel.isDisplayed()).toBe(true);
+				const bounds = await panel.getRect();
 				expect(bounds.x).toBeGreaterThanOrEqual(0);
 				expect(bounds.x + bounds.width).toBeLessThanOrEqual(568);
 			} finally {
