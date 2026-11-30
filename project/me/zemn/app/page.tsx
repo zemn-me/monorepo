@@ -109,12 +109,9 @@ export default function Main() {
 					))}
 				</nav>
 			</header>
-			<section aria-labelledby="selected-work" className={style.work}>
-				<h2 id="selected-work" className={style.workHeading}>
-					Selected work
-				</h2>
+			<div className={style.work}>
 				<Timeline />
-			</section>
+			</div>
 
 			<Schema>{ProfilePageSchema}</Schema>
 		</>
