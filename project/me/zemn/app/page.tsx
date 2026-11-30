@@ -13,6 +13,7 @@ import { ProfilePageSchema } from '#root/project/me/zemn/app/schema.js';
 import style from '#root/project/me/zemn/app/style.module.css';
 import * as bio from '#root/project/me/zemn/bio/index.js';
 import Link from '#root/project/me/zemn/components/Link/index.js';
+import { Prose } from '#root/project/me/zemn/components/Prose/prose.js';
 import Timeline from '#root/project/me/zemn/components/timeline/index.js';
 import { Iterable } from '#root/ts/iter/index.js';
 import { None, Some } from '#root/ts/option/option.js';
@@ -58,7 +59,7 @@ export default function Main() {
 	return (
 		<>
 			<Eeg />
-			<header className={style.introduction}>
+			<header>
 				<picture
 					className={style.profilePhotoFrame}
 					style={{ backgroundColor: profilePhotoAverageColor }}
@@ -72,7 +73,7 @@ export default function Main() {
 						{...profilePhoto}
 					/>
 				</picture>
-				<div className={style.biography}>
+				<Prose>
 					<p>
 						I am an internationally recognised expert on computer
 						security, with specialisms in web security, security
@@ -97,8 +98,12 @@ export default function Main() {
 						</Link>
 						.
 					</p>
-				</div>
-				<nav aria-label="Profile links" className={style.links}>
+					<p>
+						A selection of my work over the years can be found
+						below.
+					</p>
+				</Prose>
+				<nav className={style.links}>
 					{homepageLinks.map(({ label, rel, url }) => (
 						<LinksetLink
 							href={url.toString()}
@@ -109,9 +114,9 @@ export default function Main() {
 					))}
 				</nav>
 			</header>
-			<div className={style.work}>
+			<section>
 				<Timeline />
-			</div>
+			</section>
 
 			<Schema>{ProfilePageSchema}</Schema>
 		</>

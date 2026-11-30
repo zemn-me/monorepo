@@ -66,7 +66,7 @@ function LetterHead({
 			{children}
 			<TimeEye className={style.logo} />
 			{!compact && (
-				<h1 className={style.fullName}>Thomas NJ Shadwell</h1>
+				<div className={style.fullName}>Thomas NJ Shadwell</div>
 			)}
 		</Link>
 	);
@@ -164,18 +164,14 @@ export default function Glade(props: GladeProps) {
 		return () => window.clearTimeout(timer);
 	}, [props.navigationPending]);
 
-	const content = (
-		<section className={style.content} data-glade-content>
-			{props.children}
-		</section>
-	);
-
 	return (
 		<main
 			className={`${style.main} ${isHomepage ? '' : style.compact}`}
 			data-glade-layout
 		>
-			{!isHomepage && content}
+			<section className={style.content} data-glade-content>
+				{props.children}
+			</section>
 			<HeroVideo className={style.headerBgv} data-glade-banner />
 			<header
 				className={isHomepage ? style.layoutContents : style.topbar}
@@ -219,7 +215,6 @@ export default function Glade(props: GladeProps) {
 					<GladeMenu />
 				</div>
 			</header>
-			{isHomepage && content}
 			<section className={style.footer} data-glade-footer>
 				<FooterEmblem />
 				<i className={style.tagline} lang="la">

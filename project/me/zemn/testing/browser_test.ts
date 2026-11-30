@@ -165,26 +165,6 @@ describe('zemn.me website', () => {
 			}
 		});
 
-		it('keeps the homepage menu inside a landscape phone viewport', async () => {
-			try {
-				await (driver as unknown as ChromeDriver).sendDevToolsCommand(
-					'Emulation.setDeviceMetricsOverride',
-					{ width: 568, height: 320, deviceScaleFactor: 1, mobile: false }
-				);
-				await driver.get(origin);
-				const nav = await driver.findElement(By.css('nav[aria-label="Site navigation"]'));
-				await driver.wait(() => nav.findElement(By.css('button')).isEnabled(), 10000);
-				await nav.findElement(By.css('summary')).click();
-				const panel = await nav.findElement(By.css('details[open] summary + div'));
-				expect(await panel.isDisplayed()).toBe(true);
-				const bounds = await panel.getRect();
-				expect(bounds.x).toBeGreaterThanOrEqual(0);
-				expect(bounds.x + bounds.width).toBeLessThanOrEqual(568);
-			} finally {
-				await driver.quit();
-			}
-		});
-
 		it('homepage hero has a poster-coloured fallback background', async () => {
 			try {
 				await driver.manage().setTimeouts({ implicit: 5000 });
@@ -237,7 +217,7 @@ describe('zemn.me website', () => {
 						await driver
 							.findElement(
 								By.css(
-									'summary[aria-label="Navigation menu"]'
+									'summary[aria-label="Open navigation menu"]'
 								)
 							)
 							.click();
@@ -319,7 +299,7 @@ describe('zemn.me website', () => {
 				expect(await heading.getText()).toBe('Articles.');
 
 				const menuButton = await driver.findElement(
-					By.css('summary[aria-label="Navigation menu"]')
+					By.css('summary[aria-label="Open navigation menu"]')
 				);
 				await menuButton.click();
 				const articleMenuLinks = await driver.findElements(
@@ -415,7 +395,7 @@ describe('zemn.me website', () => {
 				]);
 
 				const menuButton = await driver.findElement(
-					By.css('summary[aria-label="Navigation menu"]')
+					By.css('summary[aria-label="Open navigation menu"]')
 				);
 				await menuButton.click();
 				const experimentMenuLinks = await driver.findElements(

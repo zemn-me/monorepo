@@ -58,8 +58,6 @@ html:has(.main) {
 
 .letterHead > .fullName {
 	grid-area: fullName;
-	margin: 0;
-	font: inherit;
 }
 
 .letterHead > .logo {
@@ -73,6 +71,11 @@ html:has(.main) {
 	overflow: visible;
 	/* Let rays reach into the card padding above and beside the logo. */
 	clip-path: inset(-2em -2em 0);
+}
+
+.banner h1 {
+	background-color: white;
+	margin: auto;
 }
 
 .content {
@@ -107,20 +110,10 @@ html:has(.main) {
 	}
 }
 
-@media screen and (orientation: portrait) {
-	.main {
-		--glade-hero-height: min(62svh, 38rem);
-	}
-
-	.content {
-		padding-top: 2.5rem;
-	}
-}
-
 @media (orientation: portrait) {
 	.main {
 		grid:
-			"banner" var(--glade-hero-height, 100vh)
+			"banner" 100vh
 			"content" auto
 			"footer" auto
 			/ 1fr;
@@ -204,7 +197,6 @@ html:has(.main) {
 }
 
 .topbar {
-	container-type: inline-size;
 	grid-area: topbar;
 	width: 100%;
 	position: sticky;
