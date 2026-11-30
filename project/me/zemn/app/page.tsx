@@ -72,9 +72,6 @@ export default function Main() {
 						{...profilePhoto}
 					/>
 				</picture>
-				<h1 className={style.name}>
-					{lang.text(bio.Bio.who.firstName)} {lang.text(bio.Bio.who.lastName)}
-				</h1>
 				<div className={style.biography}>
 					<p>
 						I am an internationally recognised expert on computer

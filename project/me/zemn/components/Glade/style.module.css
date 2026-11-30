@@ -58,6 +58,8 @@ html:has(.main) {
 
 .letterHead > .fullName {
 	grid-area: fullName;
+	margin: 0;
+	font: inherit;
 }
 
 .letterHead > .logo {
@@ -71,11 +73,6 @@ html:has(.main) {
 	overflow: visible;
 	/* Let rays reach into the card padding above and beside the logo. */
 	clip-path: inset(-2em -2em 0);
-}
-
-.banner h1 {
-	background-color: white;
-	margin: auto;
 }
 
 .content {

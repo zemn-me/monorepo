@@ -66,7 +66,7 @@ function LetterHead({
 			{children}
 			<TimeEye className={style.logo} />
 			{!compact && (
-				<div className={style.fullName}>Thomas NJ Shadwell</div>
+				<h1 className={style.fullName}>Thomas NJ Shadwell</h1>
 			)}
 		</Link>
 	);
