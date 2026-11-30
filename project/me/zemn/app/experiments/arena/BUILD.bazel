@@ -1,5 +1,4 @@
 load("//bzl:rules.bzl", "bazel_lint")
-load("//css/module:rules.bzl", "css_module")
 load("//ts:rules.bzl", "jest_test", "ts_project")
 
 ts_project(
@@ -63,10 +62,4 @@ filegroup(
 bazel_lint(
     name = "bazel_lint",
     srcs = ["BUILD.bazel"],
-)
-
-css_module(
-    name = "style_module_css",
-    src = "style.module.css",
-    visibility = ["//:__subpackages__"],
 )
