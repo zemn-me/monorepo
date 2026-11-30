@@ -19,6 +19,7 @@ import {
 	segmentCountForSolidLimit,
 	stepPlayer,
 } from '#root/project/me/zemn/app/experiments/platonics/scene.js';
+import { NumericSlideRule } from '#root/project/me/zemn/app/experiments/numeric_slide_rule.js';
 import study from '#root/project/me/zemn/app/experiments/study.module.css';
 import style from '#root/project/me/zemn/app/experiments/wireframe.module.css';
 import { is_err, unwrap, unwrap_err } from '#root/ts/result/result.js';
@@ -307,11 +308,6 @@ export function PlatonicsClient() {
 	return (
 		<article className={study.page}>
 			<h1>Platonic Stress</h1>
-			<p className={style.instructions}>
-				Adjust the solid count to measure frame rate. Click to look
-				around, or drag on a touchscreen. Move with WASD and jump with
-				Space.
-			</p>
 			<svg
 				aria-label="Platonic solid stress viewport"
 				className={style.viewport}
@@ -352,71 +348,58 @@ export function PlatonicsClient() {
 					y2={SVG_HEIGHT / 2 + 14}
 				/>
 			</svg>
+			<NumericSlideRule
+				label="Solids"
+				value={solidLimit}
+				min={0}
+				max={fieldSolidCount(field)}
+				pitch={2}
+				tick={5}
+				major={25}
+				onChange={setSolidLimit}
+			/>
 			<div className={style.actions}>
 				<button onClick={lockPointer} type="button">
-					{locked ? 'Locked' : 'Enter field'}
+					{locked ? 'Pointer locked' : 'Enter field'}
 				</button>
-				<label>
-					<span>solids</span>
-					<input
-						aria-label="Rendered solid count"
-						max={fieldSolidCount(field)}
-						min={0}
-						onChange={event =>
-							setSolidLimit(event.currentTarget.valueAsNumber)
-						}
-						step={1}
-						type="range"
-						value={solidLimit}
-					/>
-					<span>{solidLimit}</span>
-				</label>
+				<span className={style.performance}>
+					{perf.fps.toFixed(1)} fps · {perf.frameMs.toFixed(1)} ms
+				</span>
 			</div>
-			<dl className={style.telemetry} data-testid="platonics-status">
-				<div>
-					<dt>mode</dt>
-					<dd>{locked ? 'locked' : 'ready'}</dd>
-				</div>
-				<div>
-					<dt>fps</dt>
-					<dd>{perf.fps.toFixed(1)}</dd>
-				</div>
-				<div>
-					<dt>frame</dt>
-					<dd>{perf.frameMs.toFixed(1)} ms</dd>
-				</div>
-				<div>
-					<dt>visible</dt>
-					<dd>
-						{segments.length} / {renderedSegmentCount}
-					</dd>
-				</div>
-				<div>
-					<dt>solids</dt>
-					<dd>
-						{solidLimit} / {fieldSolidCount(field)}
-					</dd>
-				</div>
-				<div>
-					<dt>position</dt>
-					<dd>{formatVector(view.pose.position)}</dd>
-				</div>
-				<div>
-					<dt>yaw / pitch</dt>
-					<dd>
-						{formatAngle(view.pose.yaw)} /{' '}
-						{formatAngle(view.pose.pitch)}
-					</dd>
-				</div>
-				<div>
-					<dt>forward</dt>
-					<dd>
-						{forward == null
-							? 'n/a'
-							: `${forward[0]![0]!.toFixed(2)}, ${forward[1]![0]!.toFixed(2)}, ${forward[2]![0]!.toFixed(2)}`}
-					</dd>
-				</div>
-			</dl>
+			<details className={style.details}>
+				<summary>Controls &amp; readings</summary>
+				<p>
+					WASD to move · Shift to sprint · Space to jump · Drag to
+					look
+				</p>
+				<dl className={style.telemetry} data-testid="platonics-status">
+					<div>
+						<dt>visible</dt>
+						<dd>
+							{segments.length} / {renderedSegmentCount}
+						</dd>
+					</div>
+					<div>
+						<dt>position</dt>
+						<dd>{formatVector(view.pose.position)}</dd>
+					</div>
+					<div>
+						<dt>yaw / pitch</dt>
+						<dd>
+							{formatAngle(view.pose.yaw)} /{' '}
+							{formatAngle(view.pose.pitch)}
+						</dd>
+					</div>
+					<div>
+						<dt>forward</dt>
+						<dd>
+							{forward == null
+								? 'n/a'
+								: `${forward[0]![0]!.toFixed(2)}, ${forward[1]![0]!.toFixed(2)}, ${forward[2]![0]!.toFixed(2)}`}
+						</dd>
+					</div>
+				</dl>
+			</details>
 			{renderError != null ? (
 				<p role="alert">Render degraded: {renderError.message}</p>
 			) : null}
