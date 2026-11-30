@@ -80,7 +80,7 @@
 	display: grid;
 	gap: 0;
 	min-width: 0;
-	width: min(19rem, calc(100vw - 2rem));
+	width: min(19rem, 100cqi);
 	max-height: min(70vh, calc(100vh - 5rem));
 	overflow-y: auto;
 	position: absolute;

@@ -207,6 +207,7 @@ html:has(.main) {
 }
 
 .topbar {
+	container-type: inline-size;
 	grid-area: topbar;
 	width: 100%;
 	position: sticky;

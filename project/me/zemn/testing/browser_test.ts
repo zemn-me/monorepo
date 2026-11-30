@@ -165,6 +165,26 @@ describe('zemn.me website', () => {
 			}
 		});
 
+		it('keeps the homepage menu inside a landscape phone viewport', async () => {
+			try {
+				await (driver as unknown as ChromeDriver).sendDevToolsCommand(
+					'Emulation.setDeviceMetricsOverride',
+					{ width: 568, height: 320, deviceScaleFactor: 1, mobile: false }
+				);
+				await driver.get(origin);
+				const nav = await driver.findElement(By.css('nav[aria-label="Site navigation"]'));
+				await driver.wait(() => nav.findElement(By.css('button')).isEnabled(), 10000);
+				await nav.findElement(By.css('summary')).click();
+				const pages = await nav.findElement(By.css('section[aria-label="Pages"]'));
+				expect(await pages.isDisplayed()).toBe(true);
+				const bounds = await pages.getRect();
+				expect(bounds.x).toBeGreaterThanOrEqual(0);
+				expect(bounds.x + bounds.width).toBeLessThanOrEqual(568);
+			} finally {
+				await driver.quit();
+			}
+		});
+
 		it('homepage hero has a poster-coloured fallback background', async () => {
 			try {
 				await driver.manage().setTimeouts({ implicit: 5000 });
