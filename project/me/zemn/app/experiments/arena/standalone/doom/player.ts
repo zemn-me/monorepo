@@ -1,3 +1,4 @@
+import type { geometryScene, GeometryEngine } from './geometry.js';
 import { renderer } from './renderer.js';
 
 interface Engine {
@@ -107,20 +108,25 @@ function bindControls(engine: Engine, sound: ReturnType<Host['attach']>) {
 		.getElementById('screen')!
 		.addEventListener('pointerdown', () => sound.start());
 }
-export async function play(host: Host) {
+export async function play(host: Host, createScene?: typeof geometryScene) {
 	const status = document.getElementById('status')!;
-	const { instance } = await WebAssembly.instantiate(bytes('engine'));
-	const engine = instance.exports as unknown as Engine;
 	const stream = new Blob([bytes('campaign')])
 		.stream()
 		.pipeThrough(new DecompressionStream('gzip'));
 	const wad = new Uint8Array(await new Response(stream).arrayBuffer());
-	const ptr = engine.wasmdoom_wad_alloc(wad.length);
-	if (!ptr) throw new Error('Insufficient memory for the campaign.');
-	new Uint8Array(engine.memory.buffer, ptr, wad.length).set(wad);
 	const mode = document
 		.getElementById('campaign')!
 		.getAttribute('data-mode')!;
+	const scene = createScene?.(wad, mode);
+	const { instance } = await WebAssembly.instantiate(
+		bytes('engine'),
+		scene ? { scene: scene.imports } : {}
+	);
+	const engine = instance.exports as unknown as Engine & GeometryEngine;
+	scene?.attach(engine);
+	const ptr = engine.wasmdoom_wad_alloc(wad.length);
+	if (!ptr) throw new Error('Insufficient memory for the campaign.');
+	new Uint8Array(engine.memory.buffer, ptr, wad.length).set(wad);
 	const warp = mode === 'commercial' ? ['1'] : ['1', '1'];
 	host.stageArgv(engine.memory, engine.wasmdoom_argv_ptr(), [
 		'-mode',
@@ -152,10 +158,12 @@ export async function play(host: Host) {
 			last = now;
 			if (elapsed >= frameTime) {
 				while (elapsed >= frameTime) {
+					scene?.beforeTick();
 					engine.wasmdoom_tick();
 					sound.drain();
 					elapsed -= frameTime;
 				}
+				const coverage = scene?.draw();
 				const mem = engine.memory.buffer;
 				draw(
 					new Uint8Array(
@@ -164,7 +172,8 @@ export async function play(host: Host) {
 						64000
 					),
 					new Uint8Array(mem, engine.wasmdoom_get_palette(), 768),
-					step
+					step,
+					coverage
 				);
 				frames++;
 			}
@@ -172,11 +181,10 @@ export async function play(host: Host) {
 				const fps = (frames * 1000) / (now - sampleStart);
 				status.textContent =
 					fps.toFixed(1) +
-					' FPS · ' +
-					320 / step +
-					' × ' +
-					200 / step;
-				if (fps < 27) step = 2;
+					(scene
+						? ' FPS · geometry'
+						: ' FPS · ' + 320 / step + ' × ' + 200 / step);
+				if (!scene && fps < 27) step = 2;
 				sampleStart = now;
 				frames = 0;
 			}

@@ -29,7 +29,9 @@ def source_zip(root, local_sources, freedoom_notice):
                                    or file.suffix == ".toml"):
                 add("wasmdoom/" + file.relative_to(root).as_posix(), file)
         for file in local_sources:
-            add("svg/" + file.name, file)
+            if file.name.endswith("_test.ts"):
+                continue
+            add(file.as_posix() if file.parts[0] == "ts" else "svg/" + file.name, file)
         if freedoom_notice:
             for name in ("COPYING.txt", "CREDITS.txt", "CREDITS-MUSIC.txt"):
                 add("freedoom/" + name, freedoom_notice.parent / name)
@@ -64,6 +66,8 @@ def main():
     mode, title, freedoom = identify_campaign(data)
     if freedoom:
         title = "DOOM · " + title
+    if output.name == "doom-geometry.svg":
+        title += " · Geometry"
     source = encoded(source_zip(build.parent, sources, license_path if freedoom else None))
     notice = escape(license_path.read_text()) if freedoom else ""
     save_id = hashlib.sha256(data).hexdigest()

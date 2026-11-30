@@ -17,11 +17,14 @@ const workletURL =
 	'data:text/javascript;base64,' +
 	Buffer.from(worklet.outputFiles[0]!.contents).toString('base64');
 const player = fileURLToPath(new URL('./player.js', import.meta.url));
+const geometry = process.argv[3] === 'geometry';
+const geometryModule = fileURLToPath(new URL('./geometry.js', import.meta.url));
 const result = await build({
 	stdin: {
 		resolveDir: source,
 		contents: `
 import { play } from ${JSON.stringify(player)};
+${geometry ? 'import { geometryScene } from ' + JSON.stringify(geometryModule) + ';' : ''}
 import { createDoomAudio } from './web/src/doom-audio.ts';
 import { createDoomSaver } from './web/src/doom-save.ts';
 import { createEventDispatcher, EVENT } from './lib/wasmdoom-events.ts';
@@ -41,7 +44,7 @@ play({
 		} catch (error) { console.warn('Persistent saves unavailable', error); }
 		return { ...audio, drain: events.drain };
 	}
-}).catch(error => { document.getElementById('status').textContent = String(error); });
+}${geometry ? ', geometryScene' : ''}).catch(error => { document.getElementById('status').textContent = String(error); });
 `,
 	},
 	alias,

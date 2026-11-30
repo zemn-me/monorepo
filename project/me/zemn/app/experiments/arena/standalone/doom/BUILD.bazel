@@ -11,13 +11,19 @@ ts_project(
     name = "doom",
     srcs = [
         "bundle.ts",
+        "geometry.ts",
+        "materials.ts",
         "player.ts",
         "renderer.ts",
+        "subsectors.ts",
     ],
     visibility = ["//:__subpackages__"],
     deps = [
         "//:node_modules/@types/node",
         "//:node_modules/esbuild",
+        "//ts/3d",
+        "//ts/math",
+        "//ts/result",
     ],
 )
 
@@ -91,7 +97,10 @@ bazel_lint(
 
 py_library(
     name = "doom_py",
-    srcs = ["generate.py"],
+    srcs = [
+        "compile_geometry.py",
+        "generate.py",
+    ],
     visibility = ["//:__subpackages__"],
 )
 
@@ -100,8 +109,11 @@ filegroup(
     srcs = [
         "bundle.ts",
         "doom_test.ts",
+        "geometry.ts",
+        "materials.ts",
         "player.ts",
         "renderer.ts",
+        "subsectors.ts",
     ],
     visibility = ["//:__subpackages__"],
 )
@@ -110,7 +122,10 @@ filegroup(
 jest_test(
     name = "tests",
     srcs = ["doom_test.js"],
-    data = [":svg"],
+    data = [
+        ":geometry_svg",
+        ":svg",
+    ],
     visibility = ["//:__subpackages__"],
     deps = [":doom_tests"],
 )
@@ -127,5 +142,81 @@ ts_project(
         "//:node_modules/@types/selenium-webdriver",
         "//:node_modules/selenium-webdriver",
         "//ts/selenium",
+    ],
+)
+
+py_binary(
+    name = "compile_geometry",
+    srcs = ["compile_geometry.py"],
+    main = "compile_geometry.py",
+    visibility = ["//:__subpackages__"],
+)
+
+genrule(
+    name = "geometry_wasm",
+    srcs = [
+        "geometry.c",
+        "@wasmdoom_source//:build.zig",
+        "@wasmdoom_source//:sources",
+    ],
+    outs = ["geometry.wasm"],
+    cmd = "$(execpath :compile_geometry) $(execpath @llvm_toolchain_llvm//:bin/clang) $(execpath @llvm_toolchain_llvm//:bin/wasm-ld) $(location @wasmdoom_source//:build.zig) $(location geometry.c) $@",
+    tools = [
+        ":compile_geometry",
+        "@llvm_toolchain_llvm//:bin/clang",
+        "@llvm_toolchain_llvm//:bin/wasm-ld",
+        "@llvm_toolchain_llvm//:include",
+    ],
+)
+
+js_run_binary(
+    name = "geometry_bundle",
+    srcs = [
+        "@wasmdoom_source//:build.zig",
+        "@wasmdoom_source//:sources",
+    ],
+    args = [
+        "$(execpath @wasmdoom_source//:build.zig)",
+        "geometry",
+    ],
+    copy_srcs_to_bin = False,
+    stdout = "geometry.bundle.js",
+    tool = ":bundle",
+)
+
+genrule(
+    name = "geometry_svg",
+    srcs = [
+        ":packaging_sources",
+        ":geometry_sources",
+        ":geometry_bundle",
+        "@freedoom_phase_one//:COPYING.txt",
+        "@freedoom_phase_one//:CREDITS-MUSIC.txt",
+        "@freedoom_phase_one//:CREDITS.txt",
+        ":iwad",
+        ":geometry_wasm",
+        "@wasmdoom_music//file",
+        "@wasmdoom_source//:build.zig",
+        "@wasmdoom_source//:sources",
+    ],
+    outs = ["doom-geometry.svg"],
+    cmd = "$(execpath :generate) $@ $(location :geometry_bundle) $(location :geometry_wasm) $(location @wasmdoom_music//file) $(location :iwad) $(location @freedoom_phase_one//:COPYING.txt) $(location @wasmdoom_source//:build.zig) $(locations :packaging_sources) $(locations :geometry_sources)",
+    tools = [":generate"],
+    visibility = ["//visibility:public"],
+)
+
+filegroup(
+    name = "geometry_sources",
+    srcs = [
+        "compile_geometry.py",
+        "geometry.c",
+        "geometry.ts",
+        "materials.ts",
+        "subsectors.ts",
+        "//ts:all_ts_srcs",
+        "//ts/3d:all_ts_srcs",
+        "//ts/either:all_ts_srcs",
+        "//ts/math:all_ts_srcs",
+        "//ts/result:all_ts_srcs",
     ],
 )

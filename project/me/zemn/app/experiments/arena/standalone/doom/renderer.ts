@@ -13,7 +13,12 @@ export function renderer(screen: Element) {
 	const positions = Array.from({ length: width }, (_, x) => 'M' + x + ' ');
 	const lengths = Array.from({ length: width + 1 }, (_, n) => 'h' + n);
 	const rows = Array.from({ length: height }, (_, y) => String(y + 0.5));
-	return (frame: Uint8Array, palette: Uint8Array, step: 1 | 2) => {
+	return (
+		frame: Uint8Array,
+		palette: Uint8Array,
+		step: 1 | 2,
+		coverage?: Uint8Array
+	) => {
 		screen.setAttribute('stroke-width', String(step));
 		for (let y = 0; y < height; y += step) {
 			const offset = y * width;
@@ -21,9 +26,18 @@ export function renderer(screen: Element) {
 			for (let x = 0; x < width; ) {
 				const start = x;
 				const color = frame[offset + x]!;
+				const visible =
+					color !== 0 || !coverage || coverage[offset + x] !== 0;
 				do {
 					x += step;
-				} while (x < width && frame[offset + x] === color);
+				} while (
+					x < width &&
+					frame[offset + x] === color &&
+					(color !== 0 ||
+						!coverage ||
+						(coverage[offset + x] !== 0) === visible)
+				);
+				if (!visible) continue;
 				layers[color]!.segments.push(
 					positions[start]! + row + lengths[x - start]!
 				);
