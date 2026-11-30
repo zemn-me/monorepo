@@ -1,0 +1,131 @@
+# gazelle:python_library_naming_convention $package_name$_py
+
+load("//bzl:rules.bzl", "bazel_lint")
+load("//js:rules.bzl", "js_binary", "js_run_binary")
+load("//py:rules.bzl", "py_binary", "py_library")
+load("//ts:rules.bzl", "jest_test", "ts_project")
+
+exports_files(["offline_audio.patch"])
+
+ts_project(
+    name = "doom",
+    srcs = [
+        "bundle.ts",
+        "player.ts",
+        "renderer.ts",
+    ],
+    visibility = ["//:__subpackages__"],
+    deps = [
+        "//:node_modules/@types/node",
+        "//:node_modules/esbuild",
+    ],
+)
+
+js_binary(
+    name = "bundle",
+    data = [":doom"],
+    entry_point = "bundle.js",
+)
+
+js_run_binary(
+    name = "player_bundle",
+    srcs = [
+        "@wasmdoom_source//:build.zig",
+        "@wasmdoom_source//:sources",
+    ],
+    args = ["$(execpath @wasmdoom_source//:build.zig)"],
+    copy_srcs_to_bin = False,
+    stdout = "player.bundle.js",
+    tool = ":bundle",
+)
+
+py_binary(
+    name = "generate",
+    srcs = ["generate.py"],
+    main = "generate.py",
+    visibility = ["//:__subpackages__"],
+)
+
+filegroup(
+    name = "packaging_sources",
+    srcs = [
+        "BUILD.bazel",
+        "bundle.ts",
+        "generate.py",
+        "offline_audio.patch",
+        "player.ts",
+        "renderer.ts",
+    ],
+)
+
+label_flag(
+    name = "iwad",
+    build_setting_default = "@freedoom_phase_one//:freedoom1.wad",
+    visibility = ["//visibility:public"],
+)
+
+genrule(
+    name = "svg",
+    srcs = [
+        ":packaging_sources",
+        ":player_bundle",
+        "@freedoom_phase_one//:COPYING.txt",
+        "@freedoom_phase_one//:CREDITS-MUSIC.txt",
+        "@freedoom_phase_one//:CREDITS.txt",
+        ":iwad",
+        "@wasmdoom_engine//file",
+        "@wasmdoom_music//file",
+        "@wasmdoom_source//:build.zig",
+        "@wasmdoom_source//:sources",
+    ],
+    outs = ["doom.svg"],
+    cmd = "$(execpath :generate) $@ $(location :player_bundle) $(location @wasmdoom_engine//file) $(location @wasmdoom_music//file) $(location :iwad) $(location @freedoom_phase_one//:COPYING.txt) $(location @wasmdoom_source//:build.zig) $(locations :packaging_sources)",
+    tools = [":generate"],
+    visibility = ["//visibility:public"],
+)
+
+bazel_lint(
+    name = "bazel_lint",
+    srcs = ["BUILD.bazel"],
+)
+
+py_library(
+    name = "doom_py",
+    srcs = ["generate.py"],
+    visibility = ["//:__subpackages__"],
+)
+
+filegroup(
+    name = "all_ts_srcs",
+    srcs = [
+        "bundle.ts",
+        "doom_test.ts",
+        "player.ts",
+        "renderer.ts",
+    ],
+    visibility = ["//:__subpackages__"],
+)
+
+# gazelle:resolve typescript #root/ts/selenium/webdriver.js //ts/selenium
+jest_test(
+    name = "tests",
+    srcs = ["doom_test.js"],
+    data = [":svg"],
+    visibility = ["//:__subpackages__"],
+    deps = [":doom_tests"],
+)
+
+ts_project(
+    name = "doom_tests",
+    srcs = ["doom_test.ts"],
+    visibility = ["//:__subpackages__"],
+    deps = [
+        ":doom",
+        "//:node_modules/@bazel/runfiles",
+        "//:node_modules/@jest/globals",
+        "//:node_modules/@types/node",
+        "//:node_modules/@types/selenium-webdriver",
+        "//:node_modules/selenium-webdriver",
+        "//ts/selenium",
+    ],
+)

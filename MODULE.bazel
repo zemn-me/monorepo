@@ -1326,3 +1326,44 @@ use_repo(
     "pulumi_providers",
     "pulumi_random_provider_linux_amd64",
 )
+
+# Matching engine and synthesizer binaries and corresponding buildable sources.
+WASMDOOM_RELEASE = "v0.0.2"
+
+http_archive(
+    name = "wasmdoom_source",
+    build_file_content = """exports_files(["build.zig"])
+filegroup(name = "sources", srcs = glob(["src/**", "lib/**", "web/src/**", "mise*.toml", "mise.lock", "build.zig", "LICENSE", "README.md"]), visibility = ["//visibility:public"])""",
+    patch_args = ["-p1"],
+    patches = ["//project/me/zemn/app/experiments/arena/standalone/doom:offline_audio.patch"],
+    sha256 = "96143d033ec2a60f7f09f4ed25e252f50823d63727ecdbc836e8637d5602d4d7",
+    strip_prefix = "wasmdoom-0.0.2",
+    type = "tar.gz",
+    # auto-integrity
+    urls = ["https://codeload.github.com/theMagicalKarp/wasmdoom/tar.gz/refs/tags/" + WASMDOOM_RELEASE],
+)
+
+http_file(
+    name = "wasmdoom_engine",
+    downloaded_file_path = "wasmdoom.wasm",
+    sha256 = "caa3d9152830738325d0b0b2b1448c4cef25edeed1e3a5f979f6c7bbfada1683",
+    # auto-integrity
+    urls = ["https://github.com/theMagicalKarp/wasmdoom/releases/download/" + WASMDOOM_RELEASE + "/wasmdoom.wasm"],
+)
+
+http_file(
+    name = "wasmdoom_music",
+    downloaded_file_path = "wasmdoom.music.wasm",
+    sha256 = "09f1c044366c65fb3981906854951b5efb076018274d7589fe4edbf6d67de338",
+    # auto-integrity
+    urls = ["https://github.com/theMagicalKarp/wasmdoom/releases/download/" + WASMDOOM_RELEASE + "/wasmdoom.music.wasm"],
+)
+
+http_archive(
+    name = "freedoom_phase_one",
+    build_file_content = """exports_files(["freedoom1.wad", "COPYING.txt", "CREDITS.txt", "CREDITS-MUSIC.txt"])""",
+    sha256 = "3f9b264f3e3ce503b4fb7f6bdcb1f419d93c7b546f4df3e874dd878db9688f59",
+    strip_prefix = "freedoom-0.13.0",
+    # auto-integrity
+    urls = ["https://github.com/freedoom/freedoom/releases/download/v0.13.0/freedoom-0.13.0.zip"],
+)
