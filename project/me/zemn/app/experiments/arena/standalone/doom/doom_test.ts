@@ -1,4 +1,4 @@
-import { copyFile, mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import { copyFile, mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -55,28 +55,6 @@ test.each(['doom.svg', 'doom-geometry.svg'])(
 					)
 				)
 			).toHaveLength(0);
-
-			await (driver as unknown as ChromeDriver).sendDevToolsCommand(
-				'Browser.setDownloadBehavior',
-				{ behavior: 'allow', downloadPath: folder }
-			);
-			const screenshotButton = await driver.findElement(
-				By.id('screenshot')
-			);
-			await driver.wait(() => screenshotButton.isDisplayed(), 5000);
-			await screenshotButton.click();
-			const downloaded = await driver.wait(
-				async () =>
-					(await readdir(folder)).find(file => file.endsWith('.png')),
-				5000
-			);
-			const png = await readFile(join(folder, downloaded!));
-			expect(png.subarray(0, 8).toString('hex')).toBe('89504e470d0a1a0a');
-			expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([
-				640, 480,
-			]);
-			// Resume gameplay after interacting with the download control.
-			await driver.findElement(By.id('screen')).click();
 
 			// The automap replaces the textured room with mostly black space.
 			// Each horizontal run covers its length times its stroke width.
@@ -137,6 +115,37 @@ image.addEventListener('load', event => {
 			await driver.wait(mapVisible, 5000);
 			await driver.actions().sendKeys(Key.TAB).perform();
 			await driver.wait(async () => !(await mapVisible()), 5000);
+			await (driver as unknown as ChromeDriver).sendDevToolsCommand(
+				'Browser.setDownloadBehavior',
+				{ behavior: 'allow', downloadPath: folder }
+			);
+			const screenshotButton = await driver.findElement(
+				By.id('screenshot')
+			);
+			await driver.wait(() => screenshotButton.isDisplayed(), 5000);
+			await screenshotButton.click();
+			const downloaded = await driver.wait(
+				async () =>
+					(await readdir(folder)).find(
+						file =>
+							file.startsWith('doom-screenshot-') &&
+							file.endsWith('.svg')
+					),
+				5000
+			);
+			await driver.get(pathToFileURL(join(folder, downloaded!)).href);
+			expect(
+				await driver.executeScript(`return document.contentType === 'image/svg+xml'
+    && document.documentElement.width.baseVal.value === 640
+    && document.documentElement.height.baseVal.value === 480
+    && !!document.querySelector('path[d]')
+    && !document.querySelector('script, #pad, #screenshot')
+    && [...document.querySelectorAll('[href]')].every(node =>
+     node.getAttribute('href').startsWith('#') || node.getAttribute('href').startsWith('data:image/'))`)
+			).toBe(true);
+			expect(
+				(await driver.findElements(By.css('image'))).length > 0
+			).toBe(geometry);
 		} finally {
 			await driver.quit();
 			await rm(folder, { recursive: true, force: true });

@@ -49,26 +49,9 @@ async function screenshot(viewport: SVGSVGElement) {
 		image.replaceWith(use);
 	}
 	await Promise.all([...sources.values()].map(source => source.ready));
-	const blob = new Blob([new XMLSerializer().serializeToString(frame)], {
+	return new Blob([new XMLSerializer().serializeToString(frame)], {
 		type: 'image/svg+xml',
 	});
-	const url = URL.createObjectURL(blob);
-	try {
-		const image = new Image();
-		image.src = url;
-		await image.decode();
-		// SVG renders the captured scene. The offscreen surface encodes its pixels as PNG.
-		const output = new OffscreenCanvas(
-			image.naturalWidth,
-			image.naturalHeight
-		);
-		const context = output.getContext('2d');
-		if (!context) throw new Error('Screenshot encoding is unavailable.');
-		context.drawImage(image, 0, 0);
-		return await output.convertToBlob({ type: 'image/png' });
-	} finally {
-		URL.revokeObjectURL(url);
-	}
 }
 
 export function bindScreenshot(button: Element, viewport: SVGSVGElement) {
@@ -77,16 +60,16 @@ export function bindScreenshot(button: Element, viewport: SVGSVGElement) {
 		if (saving) return;
 		saving = true;
 		try {
-			const png = await screenshot(viewport);
+			const capture = await screenshot(viewport);
 			const link = document.createElementNS(
 				'http://www.w3.org/1999/xhtml',
 				'a'
 			) as HTMLAnchorElement;
 			link.download =
-				'doom-' +
+				'doom-screenshot-' +
 				new Date().toISOString().replace(/[:.]/g, '-') +
-				'.png';
-			link.href = URL.createObjectURL(png);
+				'.svg';
+			link.href = URL.createObjectURL(capture);
 			link.click();
 			const url = link.href;
 			setTimeout(() => URL.revokeObjectURL(url), 60000);
