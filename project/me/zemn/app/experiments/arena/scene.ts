@@ -132,7 +132,6 @@ function applyTransform(
 	segments: readonly Segment3D[],
 	rotation: Quaternion.Quaternion,
 	translation: Point3D,
-
 	width: number,
 	opacity: number
 ): WorldSegment[] {
@@ -149,7 +148,6 @@ function applyTransform(
 function worldSegment(
 	start: Point3D,
 	end: Point3D,
-
 	width: number,
 	opacity: number
 ): WorldSegment {
@@ -169,7 +167,6 @@ export function createArenaScene(): WorldSegment[] {
 			worldSegment(
 				point<3>(-ARENA_EXTENT, 0, row),
 				point<3>(ARENA_EXTENT, 0, row),
-
 				major ? 1.25 : 0.7,
 				major ? 0.75 : 0.45
 			)
@@ -178,7 +175,6 @@ export function createArenaScene(): WorldSegment[] {
 			worldSegment(
 				point<3>(row, 0, -ARENA_EXTENT),
 				point<3>(row, 0, ARENA_EXTENT),
-
 				major ? 1.25 : 0.7,
 				major ? 0.75 : 0.45
 			)
@@ -191,7 +187,6 @@ export function createArenaScene(): WorldSegment[] {
 			box(ARENA_EXTENT * 2, wallHeight, 0.4),
 			Quaternion.from(0, 0, 0, 1),
 			point<3>(0, wallHeight / 2, -ARENA_EXTENT),
-
 			1.6,
 			0.85
 		),
@@ -199,7 +194,6 @@ export function createArenaScene(): WorldSegment[] {
 			box(ARENA_EXTENT * 2, wallHeight, 0.4),
 			Quaternion.from(0, 0, 0, 1),
 			point<3>(0, wallHeight / 2, ARENA_EXTENT),
-
 			1.6,
 			0.85
 		),
@@ -207,7 +201,6 @@ export function createArenaScene(): WorldSegment[] {
 			box(0.4, wallHeight, ARENA_EXTENT * 2),
 			Quaternion.from(0, 0, 0, 1),
 			point<3>(-ARENA_EXTENT, wallHeight / 2, 0),
-
 			1.6,
 			0.85
 		),
@@ -215,7 +208,6 @@ export function createArenaScene(): WorldSegment[] {
 			box(0.4, wallHeight, ARENA_EXTENT * 2),
 			Quaternion.from(0, 0, 0, 1),
 			point<3>(ARENA_EXTENT, wallHeight / 2, 0),
-
 			1.6,
 			0.85
 		)
@@ -233,7 +225,6 @@ export function createArenaScene(): WorldSegment[] {
 				box(3, 2.8, 3),
 				Quaternion.from(0, 0, 0, 1),
 				plinth,
-
 				1.4,
 				0.8
 			)
@@ -265,7 +256,6 @@ export function createArenaScene(): WorldSegment[] {
 				pyramid(2.2, 2.8),
 				unwrap(lookAt(point<3>(0, 0, 0), marker.direction, defaultUp)),
 				marker.position,
-
 				1.7,
 				0.95
 			)
@@ -283,7 +273,6 @@ export function createArenaScene(): WorldSegment[] {
 				box(2.6, 3, 2.6),
 				Quaternion.from(0, 0, 0, 1),
 				position,
-
 				1.2,
 				0.75
 			)

@@ -60,7 +60,6 @@ export type SolidInstance = <R>(
 		spinAxis: Point3D,
 		spinPhase: number,
 		spinRate: number,
-
 		width: number,
 		opacity: number
 	) => R
@@ -73,7 +72,6 @@ function solidInstance(
 	spinAxis: Point3D,
 	spinPhase: number,
 	spinRate: number,
-
 	width: number,
 	opacity: number
 ): SolidInstance {
@@ -85,7 +83,6 @@ function solidInstance(
 			spinAxis,
 			spinPhase,
 			spinRate,
-
 			width,
 			opacity
 		);
@@ -282,7 +279,6 @@ function scaleSegments(
 function worldSegment(
 	start: Point3D,
 	end: Point3D,
-
 	width: number,
 	opacity: number
 ): WorldSegment {
@@ -306,14 +302,12 @@ function createGridSegments(): WorldSegment[] {
 			worldSegment(
 				point<3>(-WORLD_EXTENT, 0, line),
 				point<3>(WORLD_EXTENT, 0, line),
-
 				width,
 				opacity
 			),
 			worldSegment(
 				point<3>(line, 0, -WORLD_EXTENT),
 				point<3>(line, 0, WORLD_EXTENT),
-
 				width,
 				opacity
 			)
@@ -330,7 +324,6 @@ function createGridSegments(): WorldSegment[] {
 			worldSegment(
 				point<3>(x(corner), 0, z(corner)),
 				corner,
-
 				1.4,
 				0.72
 			)
@@ -377,7 +370,6 @@ function createSolidInstances(): SolidInstance[] {
 						),
 						index * 0.773,
 						0.32 + (index % 7) * 0.045,
-
 						shapeForKind.edgeCount >= 30 ? 0.95 : 1.18,
 						shapeForKind.edgeCount >= 30 ? 0.78 : 0.88
 					)
@@ -482,7 +474,6 @@ export function createFrameSegments(
 					spinAxis,
 					spinPhase,
 					spinRate,
-
 					width,
 					opacity
 				) => {
@@ -498,7 +489,6 @@ export function createFrameSegments(
 						scene.push(
 							styleSegment(segment, {
 								stroke: 'currentColor',
-
 								width,
 								opacity,
 							})

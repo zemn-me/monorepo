@@ -62,3 +62,9 @@
 	cursor: pointer;
 	align-content: center;
 }
+
+@media (width <= 38rem) {
+	.page {
+		padding-inline: 0.5rem;
+	}
+}
