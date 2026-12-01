@@ -161,7 +161,12 @@ func TestJournalSelectedDayNavigation(t *testing.T) {
 		}
 		assertSelectedDay(index)
 	}
-	// The second page should already be available before the reader scrolls.
+	// A compact viewport leaves the third page outside the preload buffer.
+	if err := driver.ExecuteChromiumCommand("Emulation.setDeviceMetricsOverride", map[string]any{
+		"width": 390, "height": 650, "deviceScaleFactor": 1, "mobile": false,
+	}); err != nil {
+		t.Fatal(err)
+	}
 	if err := driver.Get(root.String()); err != nil {
 		t.Fatal(err)
 	}
@@ -173,6 +178,16 @@ func TestJournalSelectedDayNavigation(t *testing.T) {
 	}); err != nil {
 		browserhelpers.DumpPageDiagnostics(t, driver)
 		t.Fatal("second timeline page did not preload before scrolling", err)
+	}
+	buffered, err := driver.ExecuteScript(`
+		const gallery = document.querySelector(arguments[0]);
+		const button = gallery.querySelector('button');
+		return gallery.querySelectorAll('ol > li').length === 48 &&
+			!document.querySelector(arguments[1]) && button && !button.disabled &&
+			button.getBoundingClientRect().top > 5 * innerHeight;
+	`, []any{gallery, oldestTile})
+	if err != nil || buffered != true {
+		t.Fatalf("expected two pages at rest with the oldest entry still unloaded: %v %v", buffered, err)
 	}
 	if err := browserhelpers.WaitUntil(driver, func(wd selenium.WebDriver) (bool, error) {
 		state, err := wd.ExecuteScript(`
