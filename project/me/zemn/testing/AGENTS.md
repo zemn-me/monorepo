@@ -28,8 +28,8 @@
   service harness. Add tests to the matching package and let Gazelle manage
   sources and dependencies.
 
-- The Go browser suites and JavaScript endpoint tests share the calendar fixture
-  API. A rules_itest task deploys the staging Pulumi stack to each test’s AWS
+- The journal timeline suite uses the local journal object store for its three-page archive.
+  The other Go browser suites and JavaScript endpoint tests use the calendar fixture API. A rules_itest task deploys the staging Pulumi stack to each test’s AWS
   Emulator and publishes the API Lambda’s resource bindings. Run on macOS with
   `--config=remote`. Journal PUTs and GETs carry SDK signatures through the
   local API to S3. The API signs identity tokens with an emulated KMS key.

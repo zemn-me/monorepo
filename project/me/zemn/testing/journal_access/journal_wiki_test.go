@@ -831,7 +831,7 @@ func TestJournalWikiUploadConfirmation(t *testing.T) {
 	if err := os.Chtimes(path, date, date); err != nil {
 		t.Fatal(err)
 	}
-	importJournalFiles(t, driver, []string{path})
+	browserhelpers.ImportJournalFiles(t, driver, []string{path})
 	if _, err := driver.FindElement(selenium.ByCSSSelector, "section[aria-label='Diary wiki'] input[type='search']"); err != nil {
 		t.Fatal("upload left the wiki: ", err)
 	}

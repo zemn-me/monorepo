@@ -24,7 +24,10 @@ test_suite(
 
 test_suite(
     name = "journal_access_integration_test",
-    tests = ["//project/me/zemn/testing/journal_access:journal_access_test"],
+    tests = [
+        "//project/me/zemn/testing/journal_access:journal_access_test",
+        "//project/me/zemn/testing/journal_timeline:journal_timeline_test",
+    ],
 )
 
 test_suite(

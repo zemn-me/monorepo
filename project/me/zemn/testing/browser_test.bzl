@@ -3,7 +3,7 @@
 load("@io_bazel_rules_go//go:def.bzl", "go_test")
 load("@rules_itest//private:itest.bzl", "service_test")
 
-def browser_test(name, tags = [], **kwargs):
+def browser_test(name, tags = [], frontend = "//project/me/zemn:itest_service_calendar_fixture", **kwargs):
     """Wrap a Gazelle-generated Go test in the browser integration harness."""
     binary = name + "_binary"
     go_test(
@@ -25,7 +25,7 @@ def browser_test(name, tags = [], **kwargs):
             "test.network": "external",
         },
         services = [
-            "//project/me/zemn:itest_service_calendar_fixture",
+            frontend,
             "//project/me/zemn/testing:oidc_provider_itest_service",
         ],
         tags = tags,

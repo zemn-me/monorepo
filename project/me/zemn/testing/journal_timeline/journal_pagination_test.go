@@ -12,35 +12,6 @@ import (
 	"github.com/zemn-me/monorepo/project/me/zemn/testing/browserhelpers"
 )
 
-// Let the whole selection reach local storage before allowing remote confirmation
-// to remove any rows. The queue can otherwise drain between two imported files.
-func importJournalFiles(t *testing.T, driver *browserhelpers.ClockedBrowser, paths []string) {
-	t.Helper()
-	if err := driver.ExecuteChromiumCommand("Network.enable", map[string]any{}); err != nil {
-		t.Fatal(err)
-	}
-	if err := driver.ExecuteChromiumCommand("Network.setBlockedURLs", map[string]any{"urls": []string{"*/journal/entries"}}); err != nil {
-		t.Fatal(err)
-	}
-	if err := browserhelpers.SelectFiles(driver, selenium.ByCSSSelector, "input[aria-label='Import voice memo']", paths); err != nil {
-		t.Fatal(err)
-	}
-	lastRow := fmt.Sprintf("section[aria-label='Local recordings'] > ul > li:nth-child(%d)", len(paths))
-	if _, err := browserhelpers.WaitForElement(driver, selenium.ByCSSSelector, lastRow); err != nil {
-		t.Fatal("selection did not reach the local queue", err)
-	}
-	if err := driver.ExecuteChromiumCommand("Network.setBlockedURLs", map[string]any{"urls": []string{}}); err != nil {
-		t.Fatal(err)
-	}
-	if err := driver.Advance(15 * time.Second); err != nil {
-		t.Fatal(err)
-	}
-	if err := browserhelpers.WaitForNoElement(driver, selenium.ByCSSSelector, "section[aria-label='Local recordings']"); err != nil {
-		browserhelpers.DumpPageDiagnostics(t, driver)
-		t.Fatal("recordings were not confirmed", err)
-	}
-}
-
 func TestJournalSelectedDayNavigation(t *testing.T) {
 	root, err := browserhelpers.FrontendRoot()
 	if err != nil {
@@ -84,45 +55,7 @@ func TestJournalSelectedDayNavigation(t *testing.T) {
 		paths = append(paths, path)
 		dates = append(dates, date)
 	}
-	importJournalFiles(t, driver, paths)
-
-	defer func() {
-		for index, date := range dates {
-			cleanupURL := root
-			cleanupURL.Path, cleanupURL.RawQuery = "/journal/day", url.Values{"at": {date.Format(time.RFC3339)}}.Encode()
-			if err := driver.Get(cleanupURL.String()); err != nil {
-				t.Errorf("open cleanup day %d: %v", index, err)
-				continue
-			}
-			selector := fmt.Sprintf("[role='region'][aria-label='Journal day'] article[id^='entry-']:has(> header time[datetime^='%s'])", date.Format("2006-01-02"))
-			entry, err := browserhelpers.WaitForElement(driver, selenium.ByCSSSelector, selector)
-			if err != nil {
-				t.Errorf("find cleanup recording %d: %v", index, err)
-				continue
-			}
-			summary, err := entry.FindElement(selenium.ByCSSSelector, "summary[aria-label='Recording options']")
-			if err != nil {
-				t.Error(err)
-				continue
-			}
-			if err := browserhelpers.ClickElementInView(driver, summary); err != nil {
-				t.Error(err)
-				continue
-			}
-			remove, err := entry.FindElement(selenium.ByCSSSelector, "[role='slider'][aria-label='Swipe to delete journal entry']")
-			if err != nil {
-				t.Error(err)
-				continue
-			}
-			if err := remove.SendKeys(selenium.EndKey + selenium.EnterKey); err != nil {
-				t.Error(err)
-				continue
-			}
-			if err := browserhelpers.WaitForNoElement(driver, selenium.ByCSSSelector, selector); err != nil {
-				t.Errorf("delete cleanup recording %d: %v", index, err)
-			}
-		}
-	}()
+	browserhelpers.ImportJournalFiles(t, driver, paths)
 
 	entrySelector := func(index int) string {
 		return fmt.Sprintf("[role='region'][aria-label='Journal day'] article[id^='entry-']:has(> header time[datetime^='%s'])", dates[index].Format(time.DateOnly))

@@ -20,13 +20,18 @@ import (
 )
 
 type servicePorts struct {
-	Frontend string `json:"@@//project/me/zemn:itest_service_calendar_fixture"`
-	API      string `json:"@@//project/me/zemn/api/cmd/localserver:localserver_calendar_fixture_itest_service"`
+	Frontend      string `json:"@@//project/me/zemn:itest_service_calendar_fixture"`
+	LocalFrontend string `json:"@@//project/me/zemn:itest_service"`
+	API           string `json:"@@//project/me/zemn/api/cmd/localserver:localserver_calendar_fixture_itest_service"`
+	LocalAPI      string `json:"@@//project/me/zemn/api/cmd/localserver:localserver_itest_service"`
 }
 
 func assignedPorts() (servicePorts, error) {
 	var ports servicePorts
 	err := json.Unmarshal([]byte(os.Getenv("ASSIGNED_PORTS")), &ports)
+	if ports.Frontend == "" {
+		ports.Frontend, ports.API = ports.LocalFrontend, ports.LocalAPI
+	}
 	return ports, err
 }
 
@@ -373,4 +378,33 @@ func TestWAV() []byte {
 	_ = binary.Write(buffer, binary.LittleEndian, uint32(dataSize))
 	buffer.Write(make([]byte, dataSize))
 	return buffer.Bytes()
+}
+
+// ImportJournalFiles lets the whole selection reach the local queue before
+// remote confirmation can remove any rows.
+func ImportJournalFiles(t *testing.T, driver *ClockedBrowser, paths []string) {
+	t.Helper()
+	if err := driver.ExecuteChromiumCommand("Network.enable", map[string]any{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := driver.ExecuteChromiumCommand("Network.setBlockedURLs", map[string]any{"urls": []string{"*/journal/entries"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := SelectFiles(driver, selenium.ByCSSSelector, "input[aria-label='Import voice memo']", paths); err != nil {
+		t.Fatal(err)
+	}
+	lastRow := fmt.Sprintf("section[aria-label='Local recordings'] > ul > li:nth-child(%d)", len(paths))
+	if _, err := WaitForElement(driver, selenium.ByCSSSelector, lastRow); err != nil {
+		t.Fatal("selection did not reach the local queue", err)
+	}
+	if err := driver.ExecuteChromiumCommand("Network.setBlockedURLs", map[string]any{"urls": []string{}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := driver.Advance(15 * time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if err := WaitForNoElement(driver, selenium.ByCSSSelector, "section[aria-label='Local recordings']"); err != nil {
+		DumpPageDiagnostics(t, driver)
+		t.Fatal("recordings were not confirmed", err)
+	}
 }

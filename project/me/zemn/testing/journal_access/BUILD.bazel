@@ -9,7 +9,6 @@ browser_test(
     name = "journal_access_test",
     srcs = [
         "journal_oauth_test.go",
-        "journal_pagination_test.go",
         "journal_ssr_test.go",
         "journal_wiki_test.go",
     ],
