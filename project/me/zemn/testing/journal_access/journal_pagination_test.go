@@ -173,14 +173,27 @@ func TestJournalSelectedDayNavigation(t *testing.T) {
 	if found, err := driver.FindElements(selenium.ByCSSSelector, oldestTile); err != nil || len(found) != 0 {
 		t.Fatalf("oldest entry unexpectedly loaded before scrolling: %v %v", found, err)
 	}
-	if err := driver.WaitWithTimeout(func(wd selenium.WebDriver) (bool, error) {
-		_, err := wd.ExecuteScript("document.querySelector(arguments[0])?.scrollIntoView({block:'center', behavior:'instant'})", []any{gallery + " button"})
-		if err != nil {
+	if err := browserhelpers.WaitUntil(driver, func(wd selenium.WebDriver) (bool, error) {
+		state, err := wd.ExecuteScript(`
+			if (document.querySelector(arguments[1])) return 'found';
+			const gallery = document.querySelector(arguments[0]);
+			const button = gallery?.querySelector('button');
+			if (!button || button.textContent.includes('Retry')) {
+				const dates = [...(gallery?.querySelectorAll('a time') ?? [])].map(time => time.dateTime);
+				return JSON.stringify({control: button?.textContent, count: dates.length, oldest: dates.at(-1)});
+			}
+			button.scrollIntoView({block: 'center', behavior: 'instant'});
+			return 'loading';
+		`, []any{gallery, oldestTile})
+		if err != nil || state == "loading" {
 			return false, err
 		}
-		found, err := wd.FindElements(selenium.ByCSSSelector, oldestTile)
-		return len(found) > 0, err
-	}, 30*time.Second); err != nil {
+		if state != "found" {
+			return false, fmt.Errorf("archive stopped before January 1: %v", state)
+		}
+		return true, nil
+	}); err != nil {
+		browserhelpers.DumpPageDiagnostics(t, driver)
 		t.Fatal("scrolling did not reveal the January 1 entry", err)
 	}
 	for _, width := range []int{1280, 390} {
