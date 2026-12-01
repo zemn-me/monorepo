@@ -1326,15 +1326,32 @@ details[open] > .mapPin > b {
 	padding: 0;
 }
 
+.timelineWide {
+	grid-column: span 2;
+}
+
 @container reading-layout (min-width: 42rem) {
 	.timelineGrid {
-		grid-template-columns: repeat(3, minmax(0, 1fr));
+		/* Six tracks fit three ordinary tiles or two wide ones. */
+		grid-template-columns: repeat(6, minmax(0, 1fr));
+	}
+
+	.timelineGrid > li {
+		grid-column: span 2;
+	}
+
+	.timelineGrid > .timelineWide {
+		grid-column: span 3;
 	}
 }
 
 @container reading-layout (max-width: 22rem) {
 	.timelineGrid {
 		grid-template-columns: minmax(0, 1fr);
+	}
+
+	.timelineWide {
+		grid-column: auto;
 	}
 }
 
@@ -1403,6 +1420,14 @@ details[open] > .mapPin > b {
 	color: var(--journal-muted);
 	font-size: 0.9375rem;
 	line-height: 1.4;
+}
+
+.timelineWide .timelineTile > strong {
+	font-size: clamp(1.25rem, 3vw, 1.5rem);
+}
+
+.timelineWide .timelineTile > p {
+	font-size: 1.125rem;
 }
 
 .timelineTile > p > span {
