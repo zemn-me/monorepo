@@ -1530,14 +1530,14 @@ function EntryTimeline({
 		isFetchNextPageError,
 		fetchNextPage,
 	} = useJournalTimeline(idToken, firstPage);
-	const more = useRef<HTMLButtonElement>(null);
+	const preloadRegion = useRef<HTMLSpanElement>(null);
 	useEffect(() => {
 		if (
 			entries.length === 0 ||
 			!hasNextPage ||
 			isFetching ||
 			isFetchNextPageError ||
-			!more.current
+			!preloadRegion.current
 		)
 			return;
 		const preload = () => void fetchNextPage({ cancelRefetch: false });
@@ -1546,16 +1546,13 @@ function EntryTimeline({
 			preload();
 			return;
 		}
-		const observer = new IntersectionObserver(
-			([item]) => {
-				if (item?.isIntersecting) {
-					observer.disconnect();
-					preload();
-				}
-			},
-			{ rootMargin: `0px 0px ${window.innerHeight * 4}px 0px` }
-		);
-		observer.observe(more.current);
+		const observer = new IntersectionObserver(([item]) => {
+			if (item?.isIntersecting) {
+				observer.disconnect();
+				preload();
+			}
+		});
+		observer.observe(preloadRegion.current);
 		return () => observer.disconnect();
 	}, [
 		hasNextPage,
@@ -1627,20 +1624,26 @@ function EntryTimeline({
 				);
 			})}
 			{hasNextPage && (
-				<button
-					type="button"
-					ref={more}
-					disabled={isFetching}
-					onClick={() => void fetchNextPage({ cancelRefetch: false })}
-				>
-					{isFetchingNextPage ? (
-						<JournalStatus label="Loading more entries" />
-					) : isFetchNextPageError ? (
-						'Retry loading entries'
-					) : (
-						'Load more entries'
-					)}
-				</button>
+				<>
+					<span
+						aria-hidden="true"
+						className={style.timelinePreload}
+						ref={preloadRegion}
+					/>
+					<button
+						type="button"
+						disabled={isFetching}
+						onClick={() => void fetchNextPage({ cancelRefetch: false })}
+					>
+						{isFetchingNextPage ? (
+							<JournalStatus label="Loading more entries" />
+						) : isFetchNextPageError ? (
+							'Retry loading entries'
+						) : (
+							'Load more entries'
+						)}
+					</button>
+				</>
 			)}
 		</section>
 	);
