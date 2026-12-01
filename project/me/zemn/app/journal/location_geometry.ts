@@ -35,33 +35,28 @@ export function mapViewport(
 		...point,
 		x: point.x < start ? point.x + 1 : point.x,
 	}));
-	const xs = wrapped.map(point => point.x),
-		ys = wrapped.map(point => point.y);
-	const minX = Math.min(...xs),
-		maxX = Math.max(...xs),
-		minY = Math.min(...ys),
-		maxY = Math.max(...ys);
-	const zoom = Math.max(
-		0,
-		Math.min(
-			13,
-			Math.floor(
-				Math.log2(
-					Math.min(
-						Math.max(1, width - 48) /
-							(256 * Math.max(maxX - minX, 1e-8)),
-						Math.max(1, height - 48) /
-							(256 * Math.max(maxY - minY, 1e-8))
-					)
-				)
-			)
-		)
+	let minX = Infinity,
+		minY = Infinity,
+		maxX = -Infinity,
+		maxY = -Infinity;
+	for (const { x, y } of wrapped) {
+		minX = Math.min(minX, x);
+		maxX = Math.max(maxX, x);
+		minY = Math.min(minY, y);
+		maxY = Math.max(maxY, y);
+	}
+	const fit = Math.min(
+		Math.max(1, width - 52) / Math.max(maxX - minX, 1e-8),
+		Math.max(1, height - 56) / Math.max(maxY - minY, 1e-8)
 	);
-	const scale = 256 * 2 ** zoom;
+	const zoom = Math.max(0, Math.min(13, Math.floor(Math.log2(fit / 256))));
+	// A global itinerary can be taller than the map even at tile level zero.
+	const scale = Math.min(fit, 256 * 2 ** zoom);
 	const left = ((minX + maxX) / 2) * scale - width / 2;
 	const top = ((minY + maxY) / 2) * scale - height / 2;
 	return {
 		zoom,
+		displayTileSize: scale / 2 ** zoom,
 		left,
 		top,
 		points: wrapped.map(point => ({
@@ -69,4 +64,24 @@ export function mapViewport(
 			y: point.y * scale - top,
 		})),
 	};
+}
+
+interface MapPoint {
+	readonly x: number;
+	readonly y: number;
+}
+
+// Each pin has a 44px square hit area. Keep one target per overlapping area.
+export function groupMapPins(points: readonly MapPoint[]) {
+	const pins: { point: MapPoint; indices: number[] }[] = [];
+	points.forEach((point, index) => {
+		const pin = pins.find(
+			({ point: anchor }) =>
+				Math.abs(anchor.x - point.x) < 44 &&
+				Math.abs(anchor.y - point.y) < 44
+		);
+		if (pin) pin.indices.push(index);
+		else pins.push({ point, indices: [index] });
+	});
+	return pins;
 }

@@ -124,6 +124,7 @@ func TestJournalCalendarMonthNavigationCrossesYearBoundary(t *testing.T) {
 	s, _, ctx, entries, now := journalKnowledgeFixture(t)
 	entries[0].RecordedAt = time.Date(2025, 12, 15, 12, 0, 0, 0, time.UTC)
 	entries[1].RecordedAt = time.Date(2026, 1, 15, 12, 0, 0, 0, time.UTC)
+	entries[0].Location = &JournalLocation{Latitude: 51.5, Longitude: 0, AccuracyMeters: 25}
 	entries[1].Location = &JournalLocation{Latitude: 40.7, Longitude: -74, AccuracyMeters: 25}
 	for _, entry := range entries {
 		if err := s.updateJournalEntry(ctx, journalOwnerSubject, entry); err != nil {
@@ -145,6 +146,15 @@ func TestJournalCalendarMonthNavigationCrossesYearBoundary(t *testing.T) {
 	}
 	if len(browse.Locations) != 1 || len(browse.Locations[0].Transcript) != 0 || browse.Locations[0].AudioUrl != nil {
 		t.Fatalf("map loaded recording payloads: %#v", browse.Locations)
+	}
+	overview, _, _ := journalBrowse(records, "overview", nil, now)
+	if len(overview.Locations) != 2 {
+		t.Fatalf("overview map omitted the prior year's recording: %#v", overview.Locations)
+	}
+	for _, point := range overview.Locations {
+		if point.Location == nil || len(point.Transcript) != 0 || point.AudioUrl != nil || point.Summary != nil {
+			t.Fatalf("expected only recording metadata at map point: %#v", point)
+		}
 	}
 }
 

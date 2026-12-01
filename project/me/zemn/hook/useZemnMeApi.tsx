@@ -795,6 +795,69 @@ export function useGetJournal<A, B>(
 		: future_declare_dependency(id_token, useQueryFuture(query));
 }
 
+type TimelinePage = components['schemas']['JournalTimelinePage'];
+
+export function useJournalTimeline<A, B>(
+	idToken: Future<string, A, B>,
+	firstPage: TimelinePage | undefined
+) {
+	const token = idToken(
+		value => value,
+		() => undefined,
+		() => undefined
+	);
+	const claims = useSessionClaims(idToken);
+	const client = useFetchClient(token);
+	const query = useInfiniteQuery({
+		queryKey: [
+			'get',
+			'/journal',
+			'timeline',
+			claims?.iss,
+			claims?.sub,
+			claims?.jti,
+			firstPage?.next,
+		],
+		initialPageParam: undefined as string | undefined,
+		initialData: firstPage
+			? { pages: [firstPage], pageParams: [undefined] }
+			: undefined,
+		queryFn: async ({ pageParam, signal }) => {
+			if (pageParam === undefined && firstPage) return firstPage;
+			if (pageParam === undefined)
+				throw new Error('Journal timeline unavailable.');
+			const response = await client.GET('/journal/timeline', {
+				params: { query: { before: pageParam } },
+				signal,
+			});
+			if (!response.data)
+				throw new Error('Could not load older entries.');
+			return response.data;
+		},
+		getNextPageParam: page => page.next,
+		enabled: Boolean(token && firstPage),
+		staleTime: 10_000,
+	});
+	const entries = useMemo(() => {
+		if (!firstPage) return [];
+		if (!firstPage.next) return firstPage.entries;
+		const byID = new Map(firstPage.entries.map(entry => [entry.id, entry]));
+		for (const page of query.data?.pages.slice(1) ?? []) {
+			for (const entry of page.entries) {
+				if (!byID.has(entry.id)) byID.set(entry.id, entry);
+			}
+		}
+		return [...byID.values()];
+	}, [firstPage, query.data]);
+	return {
+		entries,
+		hasNextPage: Boolean(token && firstPage?.next && query.hasNextPage),
+		fetchNextPage: query.fetchNextPage,
+		isFetchingNextPage: query.isFetchingNextPage,
+		isFetchNextPageError: query.isFetchNextPageError,
+	};
+}
+
 export function journalWikiQueryKey(jti: string | undefined, pageId: string) {
 	return ['get', '/journal', 'wiki', jti, pageId] as const;
 }

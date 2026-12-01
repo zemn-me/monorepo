@@ -329,16 +329,26 @@ func TestJournalDayNavigationLoadsWithRoute(t *testing.T) {
 	if err := browserhelpers.PerformOIDCLogin(driver, "Login as local subject"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := browserhelpers.WaitForElement(driver, selenium.ByLinkText, "Browse days"); err != nil {
+	if _, err := browserhelpers.WaitForElement(driver, selenium.ByCSSSelector, "section[aria-label='Journal entries'] a[href*='entry=']"); err != nil {
 		t.Fatal(err)
 	}
 	waitForJournalSessionCookie(t, driver)
+	// Wait for a completed cache write after opening the authenticated overview.
+	if err := driver.Advance(time.Second); err != nil {
+		t.Fatal(err)
+	}
+	private, err := driver.ExecuteScript(`const queries = JSON.parse(localStorage.getItem('REACT_QUERY_OFFLINE_CACHE'))?.clientState?.queries;
+		return Array.isArray(queries) && queries.length > 0 && !queries.some(q => q.queryKey[1] === '/journal');`, nil)
+	if err != nil || private != true {
+		t.Fatalf("journal data appeared in the persistent cache or no cache was saved: %v %v", private, err)
+	}
+
 	document, err := driver.FindElement(selenium.ByTagName, "html")
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, step := range []struct{ link, title string }{
-		{"section[aria-labelledby='recent-journal-entries'] header a", "A quieter kind of launch"},
+		{"section[aria-label='Journal entries'] a[href*='entry=']", "A quieter kind of launch"},
 		{"a[aria-label='Previous day']", "The rehearsal found the wrong problem"},
 	} {
 		link, err := browserhelpers.WaitForElement(driver, selenium.ByCSSSelector, step.link)
@@ -517,11 +527,11 @@ func TestJournalReviewScreenshots(t *testing.T) {
 	find(selenium.ByCSSSelector, "section[aria-label='Diary wiki'] input")
 	click(selenium.ByCSSSelector, "[data-journal-toolbar] a[aria-label='Journal']:has(svg[data-icon='calendar-days'])")
 	browserhelpers.AssertJournalNavigationAtTop(t, driver, "/journal")
-	find(selenium.ByID, "recent-journal-entries")
+	find(selenium.ByCSSSelector, "section[aria-label='Journal entries']")
 	capture("01-overview-desktop", "[data-journal-page]", 1440, 1000, false)
 	capture("01-overview-phone", "[data-journal-page]", 390, 844, false)
-	recentLink := find(selenium.ByCSSSelector, "section[aria-labelledby='recent-journal-entries'] li a")
-	recentTitle := find(selenium.ByCSSSelector, "section[aria-labelledby='recent-journal-entries'] li strong")
+	recentLink := find(selenium.ByCSSSelector, "section[aria-label='Journal entries'] a[href*='entry=']")
+	recentTitle := find(selenium.ByCSSSelector, "section[aria-label='Journal entries'] a strong")
 	wantTitle, err := recentTitle.Text()
 	if err != nil {
 		t.Fatal(err)

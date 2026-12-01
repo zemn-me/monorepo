@@ -6,6 +6,13 @@ import (
 	"time"
 )
 
+func journalRecordingTitle(entry *JournalStoredEntry) *string {
+	if entry.Title == nil && entry.Summary != nil {
+		return &entry.Summary.Title
+	}
+	return entry.Title
+}
+
 // Calendar choices carry no transcripts or summary bodies. Only the selected
 // period is expanded; changing the URL requests a new bounded content window.
 func journalBrowse(records []JournalStoredRecord, view string, at *time.Time, now time.Time) (JournalBrowse, time.Time, time.Time) {
@@ -82,19 +89,20 @@ func journalBrowse(records []JournalStoredRecord, view string, at *time.Time, no
 		sort.Ints(days)
 	}
 	result := JournalBrowse{RecordingDaysByMonth: &recordingDays, Focus: focus, TimeZone: location.String(), Periods: []JournalBrowsePeriod{}, Locations: []JournalEntry{}}
-	if view == "year" || view == "month" || view == "week" {
+	if view == "overview" || view == "year" || view == "month" || view == "week" {
 		for _, record := range records {
 			entry := record.Entry
-			if entry == nil || entry.Status != JournalEntryStatusReady || entry.Location == nil || entry.RecordedAt.Before(start) || !entry.RecordedAt.Before(end) {
+			if entry == nil || entry.Status != JournalEntryStatusReady || entry.Location == nil {
 				continue
 			}
-			point := journalEntryContent(*entry)
-			point.Transcript = []JournalTranscriptSegment{}
-			if point.Title == nil && point.Summary != nil {
-				point.Title = &point.Summary.Title
+			if view != "overview" && (entry.RecordedAt.Before(start) || !entry.RecordedAt.Before(end)) {
+				continue
 			}
-			point.Summary = nil
-			result.Locations = append(result.Locations, point)
+			result.Locations = append(result.Locations, JournalEntry{
+				SchemaVersion: 1, Id: openapiUUID(entry.Id), RecordedAt: entry.RecordedAt,
+				TimeZone: entry.TimeZone, ContentType: entry.ContentType, Status: JournalEntryStatusReady,
+				Location: entry.Location, Title: journalRecordingTitle(entry), Transcript: []JournalTranscriptSegment{},
+			})
 		}
 	}
 	for _, choice := range choices {

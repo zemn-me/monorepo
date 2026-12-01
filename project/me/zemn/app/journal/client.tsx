@@ -85,6 +85,7 @@ import {
 	useGetJournalWikiIndex,
 	useGetJournalWikiPage,
 	useGetMeScopes,
+	useJournalTimeline,
 	usePostJournalEntry,
 	useRefreshJournal,
 	useUpdateJournalEntryDate,
@@ -165,7 +166,9 @@ function PeriodDate({
 	return <LocalizedDate date={start} />;
 }
 
-function journalEntryDate(entry: JournalEntry): Temporal.ZonedDateTime {
+function journalEntryDate(
+	entry: Pick<JournalEntry, 'recordedAt' | 'timeZone'>
+): Temporal.ZonedDateTime {
 	return Temporal.Instant.from(entry.recordedAt).toZonedDateTimeISO(
 		entry.timeZone
 	);
@@ -1515,61 +1518,138 @@ function CalendarNavigation({
 	);
 }
 
-function RecentEntries({
-	entries,
+function EntryTimeline({
+	firstPage,
 }: {
-	readonly entries: readonly JournalEntry[];
+	readonly firstPage: NonNullable<Journal['browse']>['timeline'];
 }) {
 	const [language] = useLocale();
-	const recent = [...entries]
-		.sort((a, b) => Date.parse(b.recordedAt) - Date.parse(a.recordedAt))
-		.slice(0, 5);
-	if (entries.length === 0) return null;
+	const [idToken] = useZemnMeAuth();
+	const {
+		entries,
+		hasNextPage,
+		isFetchingNextPage,
+		isFetchNextPageError,
+		fetchNextPage,
+	} = useJournalTimeline(idToken, firstPage);
+	const more = useRef<HTMLButtonElement>(null);
+	useEffect(() => {
+		if (
+			entries.length === 0 ||
+			!hasNextPage ||
+			isFetchingNextPage ||
+			isFetchNextPageError ||
+			!more.current
+		)
+			return;
+		const observer = new IntersectionObserver(
+			([item]) => {
+				if (item?.isIntersecting) {
+					observer.disconnect();
+					void fetchNextPage();
+				}
+			},
+			{ rootMargin: '0px 0px 480px' }
+		);
+		observer.observe(more.current);
+		return () => observer.disconnect();
+	}, [
+		hasNextPage,
+		isFetchingNextPage,
+		isFetchNextPageError,
+		fetchNextPage,
+		entries.length,
+	]);
+
+	const months = useMemo(() => {
+		const groups: {
+			month: string;
+			items: {
+				entry: components['schemas']['JournalTimelineEntry'];
+				date: Temporal.ZonedDateTime;
+			}[];
+		}[] = [];
+		for (const entry of entries) {
+			const date = journalEntryDate(entry);
+			const month = date.toPlainDate().toPlainYearMonth().toString();
+			const previous = groups.at(-1);
+			if (previous?.month === month) previous.items.push({ entry, date });
+			else groups.push({ month, items: [{ entry, date }] });
+		}
+		return groups;
+	}, [entries]);
+
+	if (!months.length) return null;
 	return (
-		<section
-			aria-labelledby="recent-journal-entries"
-			className={style.recent}
-		>
-			<header>
-				<h2 id="recent-journal-entries">Recent entries</h2>
-				<Link href={journalHref('day', recent[0]?.recordedAt)}>
-					Browse days
-				</Link>
-			</header>
-			<JournalMap entries={entries} />
-			<ol>
-				{recent.map(entry => {
-					const date = journalEntryDate(entry);
-					return (
-						<li key={entry.id}>
-							<Link href={journalEntryHref(entry, 0)}>
-								<strong>
-									{entry.title ??
-										entry.summary?.title ??
-										'Untitled entry'}
-								</strong>
-								<span className={style.recentMeta}>
-									<time dateTime={entry.recordedAt}>
-										{date.toLocaleString(language, {
-											weekday: 'short',
-											day: 'numeric',
-											month: 'short',
-											year: 'numeric',
-										})}
-									</time>
-									<span aria-hidden="true">·</span>
-									<LocalizedTime date={date} />
+		<section className={style.timeline} aria-label="Journal entries">
+			{months.map(({ month, items }) => {
+				const first = items[0]!;
+				return (
+					<div className={style.timelineMonth} key={first.entry.id}>
+						<h3 className={style.timelineDate}>
+							<time dateTime={month}>
+								<span>
+									{first.date.toLocaleString(language, {
+										month: 'short',
+									})}
 								</span>
-								<FontAwesomeIcon
-									className={style.recentChevron}
-									aria-hidden="true"
-									icon={faChevronDown}
-								/>
-							</Link>
-						</li>
-					);
-				})}
-			</ol>
+								{first.date.toLocaleString(language, {
+									year: 'numeric',
+								})}
+							</time>
+						</h3>
+						<ol className={style.timelineGrid}>
+							{items.map(({ entry, date }) => (
+								<li
+									key={entry.id}
+									style={{
+										gridRowEnd: `span ${13 + Math.min(20, Math.round(Math.sqrt(entry.wordCount) * 0.8))}`,
+									}}
+								>
+									<Link
+										styleless
+										className={style.timelineTile}
+										href={journalEntryHref(entry, 0)}
+									>
+										<time dateTime={entry.recordedAt}>
+											{date.toLocaleString(language, {
+												month: 'short',
+												day: 'numeric',
+												hour: 'numeric',
+												minute: '2-digit',
+											})}
+										</time>
+										<strong>
+											{entry.title ?? 'Untitled entry'}
+										</strong>
+										{entry.excerpt && (
+											<p>
+												<span>{entry.excerpt}</span>
+											</p>
+										)}
+									</Link>
+								</li>
+							))}
+						</ol>
+					</div>
+				);
+			})}
+			{hasNextPage && (
+				<button
+					type="button"
+					ref={more}
+					disabled={isFetchingNextPage}
+					onClick={() => void fetchNextPage()}
+				>
+					{isFetchingNextPage ? (
+						<JournalStatus label="Loading more entries" />
+					) : isFetchNextPageError ? (
+						'Retry loading entries'
+					) : (
+						'Load more entries'
+					)}
+				</button>
+			)}
 		</section>
 	);
 }
@@ -1824,12 +1904,12 @@ function JournalBrowser({
 		const readyEntries = journal.entries.filter(
 			entry => entry.status === 'ready'
 		);
+		const timeline = journal.browse?.timeline;
+		const readyCount = timeline?.entries.length ?? readyEntries.length;
 		const summary = journal.curation
 			? undefined
 			: (journal.summaries.find(value => value.period === 'journal') ??
-				(readyEntries.length === 1
-					? readyEntries.at(0)?.summary
-					: undefined));
+				(readyCount === 1 ? readyEntries.at(0)?.summary : undefined));
 		return (
 			<div>
 				<JournalToolbar
@@ -1839,17 +1919,20 @@ function JournalBrowser({
 				/>
 				{localRecordings}
 				<PendingEntries entries={pendingEntries} playback={playback} />
-				<RecentEntries entries={readyEntries} />
+				<JournalMap
+					entries={journal.browse?.locations ?? readyEntries}
+				/>
+				<EntryTimeline firstPage={timeline} />
 				{summary ? (
 					<SummaryCard
 						playback={playback}
 						showPeriod={false}
 						summary={summary}
 					/>
-				) : !journal.curation && readyEntries.length > 1 ? (
+				) : !journal.curation && readyCount > 1 ? (
 					<JournalPlaceholder label="Preparing journal overview" />
 				) : (
-					readyEntries.length === 0 &&
+					readyCount === 0 &&
 					pendingEntries.length === 0 &&
 					localEntryIDs.length === 0 && (
 						<div className={style.empty}>

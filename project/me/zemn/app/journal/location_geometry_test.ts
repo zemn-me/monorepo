@@ -1,5 +1,9 @@
 import { expect, it } from '@jest/globals';
-import { mapViewport, projectLocation } from './location_geometry.js';
+import {
+	groupMapPins,
+	mapViewport,
+	projectLocation,
+} from './location_geometry.js';
 
 it('centres a single note at neighbourhood scale', () => {
 	const view = mapViewport([{ latitude: 40.7, longitude: -74 }], 640, 144);
@@ -41,4 +45,27 @@ it('keeps notes across the date line close together', () => {
 it('keeps polar coordinates finite', () => {
 	expect(Number.isFinite(projectLocation(90, 180).y)).toBe(true);
 	expect(Number.isFinite(projectLocation(-90, -180).y)).toBe(true);
+});
+
+it('keeps both polar recording targets inside a short map', () => {
+	const { points } = mapViewport(
+		[
+			{ latitude: 89, longitude: -10 },
+			{ latitude: -89, longitude: 10 },
+		],
+		320,
+		144
+	);
+	expect(points[0]!.y).toBeGreaterThanOrEqual(24);
+	expect(points[1]!.y).toBeLessThanOrEqual(120);
+});
+
+it('offers all notes at overlapping pin targets while keeping distant pins separate', () => {
+	const pins = groupMapPins([
+		{ x: 40, y: 30 },
+		{ x: 40, y: 30 },
+		{ x: 72, y: 36 },
+		{ x: 140, y: 30 },
+	]);
+	expect(pins.map(pin => pin.indices)).toEqual([[0, 1, 2], [3]]);
 });
