@@ -992,7 +992,10 @@ function PeriodOverview({
 							<li key={child.id}>
 								<Link
 									data-journal-period-link={nextRoute}
-									href={journalHref(nextRoute, periodMidpoint(child))}
+									href={journalHref(
+										nextRoute,
+										periodMidpoint(child)
+									)}
 								>
 									<span className={style.periodChildDate}>
 										<PeriodDate
@@ -1145,7 +1148,10 @@ function JournalDatePicker({
 								aria-description={
 									hasRecordings ? 'Has recordings' : undefined
 								}
-								href={journalHref('day', day.toInstant().toString())}
+								href={journalHref(
+									'day',
+									day.toInstant().toString()
+								)}
 								aria-label={day.toLocaleString('en-GB', {
 									day: 'numeric',
 									month: 'long',
@@ -1232,7 +1238,10 @@ function JournalDatePicker({
 					aria-label={
 						view === 'day' ? 'Month summary' : 'Year summary'
 					}
-					href={journalHref(view === 'day' ? 'month' : 'year', monthAt)}
+					href={journalHref(
+						view === 'day' ? 'month' : 'year',
+						monthAt
+					)}
 				>
 					{view === 'day' ? monthName : date.year} summary
 				</Link>
@@ -1873,7 +1882,9 @@ function JournalBrowser({
 		entry =>
 			['awaiting_upload', 'processing', 'failed'].includes(
 				entry.status
-			) && !localEntryIDs.includes(entry.id)
+			) &&
+			(!localEntryIDs.includes(entry.id) ||
+				(route === 'day' && selection.get('entry') === entry.id))
 	);
 	const legacyFocus = (['day', 'week', 'month', 'year'] as const)
 		.filter(period => selection.has(period))
@@ -2234,9 +2245,7 @@ export function JournalReaderLayout() {
 	const [recordingPaused, setRecordingPaused] = useState(false);
 	const [recordingStream, setRecordingStream] = useState<MediaStream>();
 	const recording = recordingStream !== undefined;
-	const pauseLabel = recordingPaused
-		? 'Resume recording'
-		: 'Pause recording';
+	const pauseLabel = recordingPaused ? 'Resume recording' : 'Pause recording';
 	const [recordingError, setRecordingError] = useState<string>();
 	const [recordingLocationError, setRecordingLocationError] =
 		useState<string>();
