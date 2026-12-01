@@ -69,7 +69,8 @@ func TestJournalSelectedDayNavigation(t *testing.T) {
 	}
 	var paths []string
 	var dates []time.Time
-	for index := range 26 {
+	// Span three timeline pages to exercise both eager and scroll-driven preloading.
+	for index := range 49 {
 		audio := browserhelpers.TestWAV()
 		audio[len(audio)-8] = byte(index + 100)
 		path := filepath.Join(t.TempDir(), fmt.Sprintf("selected-day-%02d.wav", index))
@@ -160,18 +161,18 @@ func TestJournalSelectedDayNavigation(t *testing.T) {
 		}
 		assertSelectedDay(index)
 	}
-	// The overview initially loads the newest page. Scrolling brings the oldest
-	// entry into the same timeline, including its dated rail and working link.
+	// The second page should already be available before the reader scrolls.
 	if err := driver.Get(root.String()); err != nil {
 		t.Fatal(err)
 	}
 	const gallery = "section[aria-label='Journal entries']"
 	const oldestTile = gallery + " a:has(time[datetime^='2010-01-01'])"
-	if _, err := browserhelpers.WaitForElement(driver, selenium.ByCSSSelector, gallery+" button"); err != nil {
-		t.Fatal("missing next page of entries", err)
-	}
-	if found, err := driver.FindElements(selenium.ByCSSSelector, oldestTile); err != nil || len(found) != 0 {
-		t.Fatalf("oldest entry unexpectedly loaded before scrolling: %v %v", found, err)
+	if err := browserhelpers.WaitUntil(driver, func(wd selenium.WebDriver) (bool, error) {
+		tiles, err := wd.FindElements(selenium.ByCSSSelector, gallery+" ol > li")
+		return len(tiles) > 24, err
+	}); err != nil {
+		browserhelpers.DumpPageDiagnostics(t, driver)
+		t.Fatal("second timeline page did not preload before scrolling", err)
 	}
 	if err := browserhelpers.WaitUntil(driver, func(wd selenium.WebDriver) (bool, error) {
 		state, err := wd.ExecuteScript(`
@@ -182,7 +183,10 @@ func TestJournalSelectedDayNavigation(t *testing.T) {
 				const dates = [...(gallery?.querySelectorAll('a time') ?? [])].map(time => time.dateTime);
 				return JSON.stringify({control: button?.textContent, count: dates.length, oldest: dates.at(-1)});
 			}
-			button.scrollIntoView({block: 'center', behavior: 'instant'});
+			// Leave two screens of entries unread. Reaching the footer would
+			// also pass with a fetch that starts too late to hide loading.
+			const distance = button.getBoundingClientRect().top - 3 * innerHeight;
+			if (distance > 0) window.scrollBy({top: distance, behavior: 'instant'});
 			return 'loading';
 		`, []any{gallery, oldestTile})
 		if err != nil || state == "loading" {
@@ -216,8 +220,8 @@ func TestJournalSelectedDayNavigation(t *testing.T) {
 					const visibleHeight = Math.min(box.bottom, tile.getBoundingClientRect().bottom) - box.top;
 					return visibleHeight + 0.5 >= parseFloat(getComputedStyle(excerpt).lineHeight);
 				}) &&
-				dates.length === 26 && new Set(dates).size === dates.length &&
-				dates[0] === '2010-01-26' && dates.at(-1) === '2010-01-01' &&
+				dates.length === 31 && new Set(dates).size === dates.length &&
+				dates[0] === '2010-01-31' && dates.at(-1) === '2010-01-01' &&
 				document.documentElement.scrollWidth <= innerWidth;
 		`, []any{gallery})
 		if err != nil || aligned != true {
