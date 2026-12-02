@@ -163,7 +163,7 @@ func TestJournalSelectedDayNavigation(t *testing.T) {
 	}
 	// A compact viewport leaves the third page outside the preload buffer.
 	if err := driver.ExecuteChromiumCommand("Emulation.setDeviceMetricsOverride", map[string]any{
-		"width": 390, "height": 650, "deviceScaleFactor": 1, "mobile": false,
+		"width": 390, "height": 400, "deviceScaleFactor": 1, "mobile": false,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -188,6 +188,12 @@ func TestJournalSelectedDayNavigation(t *testing.T) {
 	`, []any{gallery, oldestTile})
 	if err != nil || buffered != true {
 		t.Fatalf("expected two pages at rest with the oldest entry still unloaded: %v %v", buffered, err)
+	}
+	// Two screens at the new height are beyond four screens at the old height.
+	if err := driver.ExecuteChromiumCommand("Emulation.setDeviceMetricsOverride", map[string]any{
+		"width": 390, "height": 1000, "deviceScaleFactor": 1, "mobile": false,
+	}); err != nil {
+		t.Fatal(err)
 	}
 	if err := browserhelpers.WaitUntil(driver, func(wd selenium.WebDriver) (bool, error) {
 		state, err := wd.ExecuteScript(`

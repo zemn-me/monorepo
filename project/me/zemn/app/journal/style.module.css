@@ -1284,7 +1284,18 @@ details[open] > .mapPin > b {
 }
 
 .timeline {
+	position: relative;
 	margin-block: 1rem 2rem;
+}
+
+/* Observe the last four screens as the viewport and masonry change size. */
+.timelinePreload {
+	position: absolute;
+	inset-block-end: 0;
+	inset-inline-start: 0;
+	block-size: min(100%, 400dvh);
+	inline-size: 1px;
+	pointer-events: none;
 }
 
 .timelineMonth {
