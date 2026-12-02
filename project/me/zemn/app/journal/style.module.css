@@ -1,5 +1,7 @@
 .mapRegion {
 	position: relative;
+	/* Pins still use the previous width until ResizeObserver runs. */
+	overflow-x: clip;
 	margin-block: 0.75rem 1rem;
 }
 
