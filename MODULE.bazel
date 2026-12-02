@@ -1313,10 +1313,18 @@ http_file(
 # Native, checksum-pinned tools for the full AWS infrastructure integration test.
 aws_emulator = use_repo_rule("//bzl/aws_emulator:repositories.bzl", "aws_emulator")
 
+# renovate:
+# datasource = github-releases
+# versioning = semver
+# depName = aws/aws-emulator
+# extractVersion = ^v(?<version>.*)$
+AWS_EMULATOR_VERSION = "1.0.813"
+
 aws_emulator(
     name = "aws_emulator_linux_amd64",
-    sha256 = "2bd8ace6e2ae46dff07a86b998ed0acbdf64cedfec2401b6691e866a1730805b",
-    url = "https://downloads.aws.com/aws-emulator/packages/aws-emulator/LTS/aws-emulator_1.0.382-1_amd64.deb",
+    sha256 = "16771e8f7aacdc22fdf5e9e010c22b37cda6c3b2214b4f163bf33c46f657f82a",
+    # auto-integrity
+    url = "https://downloads.aws.com/aws-emulator/packages/aws-emulator/LTS/aws-emulator_" + AWS_EMULATOR_VERSION + "-1_amd64.deb",
 )
 
 pulumi_providers = use_extension("//bzl/pulumi_providers:extensions.bzl", "pulumi_providers")
