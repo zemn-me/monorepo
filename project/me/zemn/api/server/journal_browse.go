@@ -92,15 +92,15 @@ func journalBrowse(records []JournalStoredRecord, view string, at *time.Time, no
 	if view == "overview" || view == "year" || view == "month" || view == "week" {
 		for _, record := range records {
 			entry := record.Entry
-			if entry == nil || entry.Status != JournalEntryStatusReady || entry.Location == nil {
+			if entry == nil || entry.Location == nil || !journalEntryIsVisible(*entry, now) {
 				continue
 			}
-			if view != "overview" && (entry.RecordedAt.Before(start) || !entry.RecordedAt.Before(end)) {
+			if view != "overview" && (entry.Status != JournalEntryStatusReady || entry.RecordedAt.Before(start) || !entry.RecordedAt.Before(end)) {
 				continue
 			}
 			result.Locations = append(result.Locations, JournalEntry{
 				SchemaVersion: 1, Id: openapiUUID(entry.Id), RecordedAt: entry.RecordedAt,
-				TimeZone: entry.TimeZone, ContentType: entry.ContentType, Status: JournalEntryStatusReady,
+				TimeZone: entry.TimeZone, ContentType: entry.ContentType, Status: JournalEntryStatus(entry.Status),
 				Location: entry.Location, Title: journalRecordingTitle(entry), Transcript: []JournalTranscriptSegment{},
 			})
 		}
