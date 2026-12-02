@@ -131,7 +131,9 @@ try {
 	const providerCA = path.join(root, 'provider-ca.pem');
 	await writeFile(
 		providerCA,
-		[await readFile(config.certificate, 'utf8'), gateway.certificate].join('\n')
+		[await readFile(config.certificate, 'utf8'), gateway.certificate].join(
+			'\n'
+		)
 	);
 	const envVars = {
 		PULUMI_HOME: home,
@@ -247,15 +249,24 @@ try {
 					state: 'WA',
 					zipCode: '98101',
 				};
-				new aws.route53domains.Domain('baby-registration', {
-					domainName: 'baby.computer',
-					durationInYears: 1,
-					transferLock: false,
-					autoRenew: false,
-					adminContact: contact,
-					registrantContact: contact,
-					techContact: contact,
-				});
+				// ACM resolves public DNS through the emulated registry, so creating
+				// a hosted zone alone no longer makes its challenge records visible.
+				for (const domain of Object.keys(zones)) {
+					new aws.route53domains.Domain(
+						domain === 'baby.computer'
+							? 'baby-registration'
+							: `${domain.replaceAll('.', '-')}-registration`,
+						{
+							domainName: domain,
+							durationInYears: 1,
+							transferLock: false,
+							autoRenew: false,
+							adminContact: contact,
+							registrantContact: contact,
+							techContact: contact,
+						}
+					);
+				}
 				return zones;
 			},
 		},
