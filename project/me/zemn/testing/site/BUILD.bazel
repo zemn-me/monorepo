@@ -16,6 +16,7 @@ browser_test(
         "//go/seleniumutil",
         "//project/me/zemn/testing/browserhelpers",
         "@com_github_tebeka_selenium//:selenium",
+        "@com_github_tebeka_selenium//log",
     ],
 )
 

@@ -76,10 +76,9 @@ const SEASON_START_MONTHS = {
  * Provides the current season, auto-updating at relevant boundaries.
  */
 export function useSeason(): Season {
-	// Provide a fallback for SSR by guessing northern hemisphere initially:
-	const [season, setSeason] = useState<Season>(() =>
-		getSeason(new Date(), undefined, true)
-	);
+	// A prerender can outlive the season it was built in. Use the same
+	// initial video on the server and client, then resolve the local season.
+	const [season, setSeason] = useState<Season>(autumn);
 
 	function scheduleNextCheck() {
 		const now = new Date();
