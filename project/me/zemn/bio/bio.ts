@@ -868,7 +868,7 @@ export const Bio = {
 			supercedes: '94c6577b-372f-4842-b2c5-1438f16b2eab',
 			url: url`https://openai.com`,
 			tags: [software, security, work, employment],
-			description: en`Built out OpenAI's first Secure Development Lifecycle (SDLC); security for OAI products including ChatGPT Canvas (ChatGPT Apps, MCP Apps & Code Blocks), OpenAI Atlas, ChatGPT Lockdown Mode, Sign In With ChatGPT, ChatGPT Finance, GPT-4o, GPT5, Apple Intelligence and others. Work on Prompt Injection, Agentic Security & AI cyber risk.`,
+			description: en`Built out OpenAI's first Secure Development Lifecycle (SDLC). Designed the sandbox for MCP Apps. Created and popularised prompt injection mitigation 'safe_url'. Product security for ChatGPT itself, Sign In With ChatGPT, Workload Identity Federation, ChatGPT Finance, the ChatGPT Atlas browser, GPT-4o, GPT5, early Apple Intelligence and others. Popularised threat modelling prompt injection as social engineering. Designed early agentic safeguards for model training such as the 'captive internet'. Started the 'cyber blue' program which adversarially trains models not to write security bugs. Early involvement on the 'cyber red' program, training models specialised in security research (made a number of big disclosures in the process).`,
 			employer: en`OpenAI`,
 		},
 		{
