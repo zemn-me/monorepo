@@ -1,0 +1,318 @@
+"""Build a stack of portable campaign book boxes in a new FreeCAD document."""
+import FreeCAD as App
+import FreeCADGui as Gui
+import Part
+
+# Millimetres. Keep these three interface dimensions the same across builds.
+WIDTH, DEPTH, PIN_INSET = 520, 300, 50
+BOOK_HEIGHT, DRAWER_HEIGHT = 320, 210
+STACK = ("drawers", "books", "books")  # bottom to top
+WALL, BACK, LAP = 18, 6, 6
+PLINTH, CAP = 70, 18
+PIN_R, SOCKET_R, ENGAGEMENT = 3, 3.2, 9
+PANEL, INSERT_R = 9, 4
+# Front-left case pivot and rear elbow clearance, measured to the hinge axes.
+PIVOT_X, PIVOT_Y, REAR_GAP = -5, -12, 18
+SIDE_RUN = DEPTH + REAR_GAP - PIVOT_Y
+END_REACH = WIDTH - 1 - PIVOT_X - SIDE_RUN
+if END_REACH < 65 or END_REACH > WIDTH - 15:
+    raise ValueError("The return leaf needs room for its closure and rear docking plates.")
+OAK = (0.74, 0.52, 0.32)
+END = (0.67, 0.44, 0.26)
+LINING = (0.32, 0.45, 0.41)
+BRASS = (0.83, 0.65, 0.34)
+DARK = (0.27, 0.25, 0.22)
+BIRCH = (0.84, 0.71, 0.51)
+V = App.Vector
+Z = V(0, 0, 1)
+Y = V(0, 1, 0)
+PIN_X = 8  # measured from the outer side face, independent of stock thickness
+PINS = [(PIN_X, DEPTH-PIN_INSET), (WIDTH-PIN_X, PIN_INSET)]
+CLEAR = WIDTH - 2*WALL
+
+if not STACK or any(kind not in ("books", "drawers") for kind in STACK):
+    raise ValueError('STACK must contain at least one "books" or "drawers" entry.')
+
+doc = App.newDocument("CampaignBookBoxes")
+doc.Label = "Modular campaign bookcase"
+settings = doc.addObject("Spreadsheet::Sheet", "Settings")
+settings.Label = "Display settings"
+for row, (label, alias) in enumerate([
+        ("Gap between modules", "Separation"),
+        ("Open upper drawer by", "DrawerExtension")], 1):
+    settings.set("A%d" % row, label)
+    settings.set("B%d" % row, "0 mm")
+    settings.setAlias("B%d" % row, alias)
+for index, kind in enumerate(STACK, 1):
+    row = str(index+2)
+    settings.set("A"+row, "%02d %s doors (0 shut, 100 parked)" % (index, kind))
+    settings.set("B"+row, "100")
+    settings.setAlias("B"+row, "Doors%d" % index)
+settings.setColumnWidth("A", 300)
+
+
+def box(x, y, z, w, d, h):
+    return Part.makeBox(w, d, h, V(x, y, z))
+
+
+def cylinder(x, y, z, r, length, axis=Z):
+    return Part.makeCylinder(r, length, V(x, y, z), axis)
+
+
+def assembly(parent, name, label):
+    obj = doc.addObject("App::Part", name)
+    obj.Label = label
+    if parent:
+        parent.addObject(obj)
+    return obj
+
+
+def piece(parent, label, shape, color=OAK):
+    obj = doc.addObject("Part::Feature", "Component")
+    parent.addObject(obj)
+    obj.Label = label
+    obj.Shape = shape.removeSplitter()
+    obj.ViewObject.ShapeColor = color
+    obj.ViewObject.LineColor = (0.23, 0.17, 0.12)
+    return obj
+
+
+def sockets(shape, z, upwards):
+    axis = Z if upwards else -Z
+    for x, y in PINS:
+        shape = shape.cut(cylinder(x, y, z, SOCKET_R, ENGAGEMENT+1, axis))
+    return shape
+
+
+def pins(parent, z):
+    for x, y in PINS:
+        piece(parent, "Loose 6 mm locating pin",
+              cylinder(x, y, z-ENGAGEMENT, PIN_R, 2*ENGAGEMENT), BRASS)
+
+
+def fitted(shape, x, y, z, angle):
+    shape = shape.copy()
+    shape.rotate(V(), Z, angle)
+    shape.translate(V(x, y, z))
+    return shape
+
+
+def flush_pull(parent, stock, x, y, z, angle, width):
+    """Cut the two mortises; place a pan and a stowed drop handle in the cut."""
+    def at(shape):
+        return fitted(shape, x, y, z, angle)
+    flange = box(-width/2, 0, -24, width, 2, 48)
+    bed = box(-width/2+5, 0, -19, width-10, 13, 38)
+    cavity = box(-width/2+7, 0, -17, width-14, 11, 34)
+    rim = flange.fuse(bed).cut(cavity)
+    piece(parent, "Recessed brass pull pan", at(rim), BRASS)
+    span = width/2-14
+    bar = cylinder(-span, 5, -9, 3, span*2, V(1, 0, 0))
+    for sx in (-span, span):
+        bar = bar.fuse(cylinder(sx, 5, -9, 3, 17))
+        bar = bar.fuse(cylinder(sx, 5, 8, 3.5, 6, Y))
+    piece(parent, "Folding grip (stowed)", at(bar), BRASS)
+    return stock.cut(at(flange)).cut(at(bed))
+
+
+def mounting_holes(shape, height):
+    # Keep wall standoffs beyond the parked return panel and its swing.
+    for x in (PIVOT_X+END_REACH+35, WIDTH-WALL-45):
+        shape = shape.cut(cylinder(x, DEPTH-BACK-WALL, height-WALL-28, 3.5,
+                                   WALL+BACK, Y))
+    return shape
+
+
+def make_shell(parent, height, drawers):
+    frame = assembly(parent, "Shell", "Case and fittings")
+    rail = box(WALL, DEPTH-BACK-WALL, height-WALL-55, CLEAR, WALL, 55)
+    piece(frame, "Rear mounting rail", mounting_holes(rail, height), END)
+    # The rear panel sits flush in a continuous rebate around the shell.
+    rear = box(WALL-LAP, DEPTH-BACK, WALL-LAP, CLEAR+2*LAP, BACK,
+               height-2*WALL+2*LAP)
+    piece(frame, "Rebated back", mounting_holes(rear, height), LINING)
+    decks = [box(WALL-LAP, 0, z, CLEAR+2*LAP, DEPTH, WALL)
+             for z in (0, height-WALL)]
+    for label, deck in zip(("Bottom", "Top"), decks):
+        piece(frame, label, deck.cut(rear))
+    web_t = 12
+    web_z = (height-web_t)/2
+    web = box(WALL-LAP, 0, web_z, CLEAR+2*LAP, DEPTH-BACK, web_t)
+    if drawers:
+        piece(frame, "Drawer runner shelf", web, BIRCH)
+    grip_z = (web_z + web_t + height - WALL)/2 if drawers else height*0.60
+    for left in (True, False):
+        x = 0 if left else WIDTH-WALL
+        stile = box(x, 0, 0, WALL, DEPTH, height)
+        for cutter in [rear] + decks + ([web] if drawers else []):
+            stile = stile.cut(cutter)
+        stile = sockets(sockets(stile, 0, True), height, False)
+        if not left:
+            sx = WIDTH - WALL/2
+            for z in (38, height-38):
+                bore = cylinder(sx, 0, z, INSERT_R, 13, Y)
+                stile = stile.cut(bore)
+                insert = cylinder(sx, 0, z, INSERT_R, 12, Y)
+                piece(frame, "Travel screw insert",
+                      insert.cut(cylinder(sx, 0, z, 2.5, 12, Y)), BRASS)
+        stile = flush_pull(frame, stile, 0 if left else WIDTH, DEPTH/2, grip_z,
+                           -90 if left else 90, 110)
+        piece(frame, "Left side" if left else "Right side", stile, END)
+    pins(frame, height)
+    return web_z, web_t
+
+
+def turning_part(parent, name, label, x, y, angle):
+    part = assembly(parent, name, label)
+    part.Placement = App.Placement(V(x, y, 0), App.Rotation(-Z, 10))
+    part.setExpression("Placement.Rotation.Angle", angle)
+    return part
+
+
+def strap_hinge(parent, label, height, near_side):
+    """Five interleaved knuckles around the return-leaf axis."""
+    pitch = (height-24)/5
+    direction = -1 if near_side else 1
+    x = SIDE_RUN if near_side else 0
+    plate_x = x-16 if near_side else x+3.5
+    leaf = box(plate_x, 0, 12, 12.5, 1, height-24)
+    for i in range(0 if near_side else 1, 5, 2):
+        z = 12+i*pitch+0.3
+        length = pitch-0.6
+        barrel = cylinder(x, 0, z, 3, length)
+        tab = box(x-4 if near_side else x, 0, z, 4, 1, length)
+        knuckle = barrel.fuse(tab).cut(cylinder(x, 0, z, 1.55, length))
+        leaf = leaf.fuse(knuckle)
+    for z in (24, height/2, height-24):
+        leaf = leaf.cut(cylinder(x+9*direction, 0, z, 1.6, 1, Y))
+    piece(parent, label, leaf, BRASS)
+    if near_side:
+        piece(parent, "Return hinge pin", cylinder(x, 0, 12, 1.5, height-24), BRASS)
+
+
+def wraparound_front(parent, height, index):
+    control = "Settings.Doors%d" % index
+    # Fold the short leaf first so the door clears the rear corner on its sweep.
+    end_fold = f"1deg * min(90; max(0; ({control} - 10) * 3))"
+    side_fold = f"1deg * min(270; max(0; ({control} - 40) * 4.5))"
+    main = turning_part(parent, "SideLeaf", "Front panel / left side when parked",
+                        PIVOT_X, PIVOT_Y, side_fold)
+    tip = turning_part(main, "ReturnLeaf", "Return panel / back when parked",
+                       SIDE_RUN, 0, end_fold)
+    side_board = box(3.5, 1, 6, SIDE_RUN-7, PANEL, height-12)
+    end_board = box(3.5, 1, 6, END_REACH-3.5, PANEL, height-12)
+
+    for upper in (False, True):
+        # Jamb plates occupy the narrow space above and below the moving door.
+        foot_z = height-4 if upper else 1
+        shoe_z = height-9 if upper else 6
+        boss = cylinder(PIVOT_X, PIVOT_Y, foot_z, 4, 3)
+        arm = box(PIVOT_X, PIVOT_Y, foot_z, 29, -PIVOT_Y, 3)
+        flange_z = height-17 if upper else 1
+        flange = box(1, -1.5, flange_z, 23, 1.5, 16)
+        jamb = boss.fuse(arm).fuse(flange)
+        for sx in (7, 18):
+            jamb = jamb.cut(cylinder(sx, -1.5, flange_z+8, 1.6, 1.5, Y))
+        piece(parent, "Fixed offset pivot bracket", jamb, BRASS)
+        pin_z = height-12 if upper else 4
+        piece(parent, "Corner pivot pin", cylinder(PIVOT_X, PIVOT_Y, pin_z, 2, 8), BRASS)
+        shoe = cylinder(0, 0, shoe_z, 4, 3).fuse(box(0, 0, shoe_z, 25, 8, 3))
+        shoe = shoe.cut(cylinder(0, 0, shoe_z, 2.15, 3))
+        for sx in (10, 20):
+            shoe = shoe.cut(cylinder(sx, 4, shoe_z, 1.4, 3))
+        side_board = side_board.cut(box(3.5, 1, shoe_z, 21.5, 7, 3))
+        piece(main, "Pivot shoe", shoe, BRASS)
+
+    strap_hinge(main, "Return hinge / main leaf", height, True)
+    strap_hinge(tip, "Return hinge / end leaf", height, False)
+    screw_x = WIDTH-WALL/2-PIVOT_X-SIDE_RUN
+    for z in (38, height-38):
+        # A guide ferrule captures the thread shoulder when the screw retracts.
+        hole = cylinder(screw_x, 1, z, 4.5, PANEL, Y)
+        end_board = end_board.cut(hole)
+        ferrule = hole.cut(cylinder(screw_x, 1, z, 2.8, PANEL, Y))
+        lip = cylinder(screw_x, 1, z, 2.8, 1, Y)
+        ferrule = ferrule.fuse(lip.cut(cylinder(screw_x, 1, z, 2.1, 1, Y)))
+        piece(tip, "Captive screw ferrule", ferrule, BRASS)
+        thread = cylinder(screw_x, 12, z, 2.45, 7, Y)
+        neck = cylinder(screw_x, 1, z, 1.9, 11, Y)
+        head = cylinder(screw_x, -3, z, 6, 4, Y)
+        slot = box(screw_x-7, -3, z-0.8, 14, 1.5, 1.6)
+        screw = piece(tip, "Captive M5 travel screw", head.cut(slot).fuse(neck).fuse(thread), BRASS)
+        screw.setExpression("Placement.Base.y", f"-1mm * min(10; max(0; {control}))")
+
+    # Top and bottom skids attach into the solid case rims and keep the parked
+    # panel clear of the retracted screw heads. Magnets retain the return leaf.
+    dock_x = END_REACH/2
+    for z in (13, height-13):
+        sx = PIVOT_X + dock_x
+        skid = box(sx-12, DEPTH, z-5, 24, REAR_GAP, 10)
+        pocket = cylinder(sx, DEPTH+REAR_GAP-3, z, 4, 3, Y)
+        piece(parent, "Rear docking pad", skid.cut(pocket), END)
+        piece(parent, "Parking magnet", pocket, DARK)
+        piece(tip, "Parking strike", cylinder(dock_x, 0, z, 4.5, 1, Y), DARK)
+
+    piece(main, "Side-length plywood panel", side_board, OAK)
+    piece(tip, "Return plywood panel", end_board, OAK)
+
+
+def drawer(parent, low, high, is_upper):
+    obj = assembly(parent, "Drawer", "Upper drawer" if is_upper else "Lower drawer")
+    # Slips on its bottom edges on the web or case bottom; front has a 2 mm reveal.
+    x, w = WALL+2, CLEAR-4
+    fh = high-low-4
+    front = box(x, 1, low+2, w, WALL, fh)
+    front = flush_pull(obj, front, WIDTH/2, 1, (low+high)/2, 0, 94)
+    length = DEPTH-BACK-WALL-9
+    sy, t = 1+WALL, 10
+    side_h = high-low-7
+    floor_z = low+5
+    # A 6 mm plywood bottom is housed 3 mm into the four walls of the drawer.
+    floor = box(x+t-3, sy-3, floor_z, w-2*t+6, length-sy-t+6, 6)
+    piece(obj, "Drawer front", front.cut(floor))
+    for sx in (x, x+w-t):
+        piece(obj, "Drawer side", box(sx, sy, low, t, length-sy, side_h).cut(floor), BIRCH)
+    back = box(x+t, length-t, low, w-2*t, t, side_h)
+    piece(obj, "Drawer back", back.cut(floor), BIRCH)
+    piece(obj, "Drawer bottom", floor, BIRCH)
+    if is_upper:
+        obj.setExpression("Placement.Base.y", "-Settings.DrawerExtension")
+    return obj
+
+
+def level(obj, z, index):
+    obj.setExpression("Placement.Base.z", "%g mm + %d * Settings.Separation" % (z, index))
+
+
+base = assembly(None, "Base", "Plinth")
+deck = box(0, 0, PLINTH-WALL, WIDTH, DEPTH, WALL)
+piece(base, "Plinth deck", sockets(deck, PLINTH, False))
+toe = 20
+for x in (toe, WIDTH-toe-WALL):
+    piece(base, "Plinth side", box(x, toe, 0, WALL, DEPTH-2*toe, PLINTH-WALL), END)
+for y in (toe, DEPTH-toe-WALL):
+    piece(base, "Plinth rail", box(toe+WALL, y, 0, WIDTH-2*(toe+WALL), WALL, PLINTH-WALL))
+pins(base, PLINTH)
+
+z = PLINTH
+for index, kind in enumerate(STACK, 1):
+    drawers = kind == "drawers"
+    height = DRAWER_HEIGHT if drawers else BOOK_HEIGHT
+    case = assembly(None, "Case", "%02d  %s" % (index, "Drawer box" if drawers else "Book box"))
+    web_z, web_t = make_shell(case, height, drawers)
+    if drawers:
+        drawer(case, WALL, web_z, False)
+        drawer(case, web_z+web_t, height-WALL, True)
+    wraparound_front(case, height, index)
+    level(case, z, index)
+    z += height
+
+cap = assembly(None, "Cap", "Lift-off cap")
+overhang = 6
+top = box(-overhang, -overhang, 0, WIDTH+2*overhang, DEPTH+2*overhang, CAP)
+piece(cap, "Cap board", sockets(top, 0, True))
+level(cap, z, len(STACK)+1)
+doc.recompute()
+view = Gui.activeDocument().activeView()
+view.setCameraOrientation(App.Rotation(V(), Z, V(-0.80, -1.8, 0.60), "ZYX"), False)
+view.fitAll()
