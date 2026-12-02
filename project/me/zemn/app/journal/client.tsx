@@ -1518,6 +1518,13 @@ function CalendarNavigation({
 	);
 }
 
+function timelineTileRows(wordCount: number) {
+	// Reserve room for the date, title and first line. Another 144 words
+	// use half the extra height, leaving room to distinguish longer entries.
+	const extraWords = Math.max(0, wordCount - 12);
+	return 13 + Math.round((48 * extraWords) / (144 + extraWords));
+}
+
 function EntryTimeline({
 	firstPage,
 }: {
@@ -1603,7 +1610,7 @@ function EntryTimeline({
 								<li
 									key={entry.id}
 									style={{
-										gridRowEnd: `span ${13 + Math.min(20, Math.round(Math.sqrt(entry.wordCount) * 0.8))}`,
+										gridRowEnd: `span ${timelineTileRows(entry.wordCount)}`,
 									}}
 								>
 									<Link
