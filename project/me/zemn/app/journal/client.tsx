@@ -68,6 +68,10 @@ import {
 	JournalStatus,
 } from '#root/project/me/zemn/app/journal/status.js';
 import style from '#root/project/me/zemn/app/journal/style.module.css';
+import {
+	journalEntryDate,
+	layoutJournalTimeline,
+} from '#root/project/me/zemn/app/journal/timeline.js';
 import { Markdown } from '#root/project/me/zemn/components/Article/markdown.js';
 import {
 	type MarkdownComponents,
@@ -164,14 +168,6 @@ function PeriodDate({
 		);
 	}
 	return <LocalizedDate date={start} />;
-}
-
-function journalEntryDate(
-	entry: Pick<JournalEntry, 'recordedAt' | 'timeZone'>
-): Temporal.ZonedDateTime {
-	return Temporal.Instant.from(entry.recordedAt).toZonedDateTimeISO(
-		entry.timeZone
-	);
 }
 
 const citationReferencePattern = /\[\^([0-9]+)\]/g;
@@ -1518,13 +1514,6 @@ function CalendarNavigation({
 	);
 }
 
-function timelineTileRows(wordCount: number) {
-	// Reserve room for the date, title and first line. Another 144 words
-	// use half the extra height, leaving room to distinguish longer entries.
-	const extraWords = Math.max(0, wordCount - 12);
-	return 13 + Math.round((48 * extraWords) / (144 + extraWords));
-}
-
 function EntryTimeline({
 	firstPage,
 }: {
@@ -1568,23 +1557,7 @@ function EntryTimeline({
 		entries.length,
 	]);
 
-	const months = useMemo(() => {
-		const groups: {
-			month: string;
-			items: {
-				entry: components['schemas']['JournalTimelineEntry'];
-				date: Temporal.ZonedDateTime;
-			}[];
-		}[] = [];
-		for (const entry of entries) {
-			const date = journalEntryDate(entry);
-			const month = date.toPlainDate().toPlainYearMonth().toString();
-			const previous = groups.at(-1);
-			if (previous?.month === month) previous.items.push({ entry, date });
-			else groups.push({ month, items: [{ entry, date }] });
-		}
-		return groups;
-	}, [entries]);
+	const months = useMemo(() => layoutJournalTimeline(entries), [entries]);
 
 	if (!months.length) return null;
 	return (
@@ -1606,15 +1579,11 @@ function EntryTimeline({
 							</time>
 						</h3>
 						<ol className={style.timelineGrid}>
-							{items.map(({ entry, date }) => (
+							{items.map(({ entry, date, rows, wide }) => (
 								<li
 									key={entry.id}
-									className={
-										entry.wordCount >= 144 ? style.timelineWide : undefined
-									}
-									style={{
-										gridRowEnd: `span ${timelineTileRows(entry.wordCount)}`,
-									}}
+									className={wide ? style.timelineWide : undefined}
+									style={{ gridRowEnd: `span ${rows}` }}
 								>
 									<Link
 										styleless
