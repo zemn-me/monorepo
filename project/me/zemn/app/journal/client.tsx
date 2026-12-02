@@ -1524,6 +1524,8 @@ function EntryTimeline({
 	const {
 		entries,
 		hasNextPage,
+		pageCount,
+		isFetching,
 		isFetchingNextPage,
 		isFetchNextPageError,
 		fetchNextPage,
@@ -1533,25 +1535,32 @@ function EntryTimeline({
 		if (
 			entries.length === 0 ||
 			!hasNextPage ||
-			isFetchingNextPage ||
+			isFetching ||
 			isFetchNextPageError ||
 			!more.current
 		)
 			return;
+		const preload = () => void fetchNextPage({ cancelRefetch: false });
+		// Warm the second page while the reader is still at the top.
+		if (pageCount === 1) {
+			preload();
+			return;
+		}
 		const observer = new IntersectionObserver(
 			([item]) => {
 				if (item?.isIntersecting) {
 					observer.disconnect();
-					void fetchNextPage();
+					preload();
 				}
 			},
-			{ rootMargin: '0px 0px 480px' }
+			{ rootMargin: `0px 0px ${window.innerHeight * 4}px 0px` }
 		);
 		observer.observe(more.current);
 		return () => observer.disconnect();
 	}, [
 		hasNextPage,
-		isFetchingNextPage,
+		pageCount,
+		isFetching,
 		isFetchNextPageError,
 		fetchNextPage,
 		entries.length,
@@ -1621,8 +1630,8 @@ function EntryTimeline({
 				<button
 					type="button"
 					ref={more}
-					disabled={isFetchingNextPage}
-					onClick={() => void fetchNextPage()}
+					disabled={isFetching}
+					onClick={() => void fetchNextPage({ cancelRefetch: false })}
 				>
 					{isFetchingNextPage ? (
 						<JournalStatus label="Loading more entries" />

@@ -852,6 +852,8 @@ export function useJournalTimeline<A, B>(
 	return {
 		entries,
 		hasNextPage: Boolean(token && firstPage?.next && query.hasNextPage),
+		pageCount: query.data?.pages.length ?? 0,
+		isFetching: query.isFetching,
 		fetchNextPage: query.fetchNextPage,
 		isFetchingNextPage: query.isFetchingNextPage,
 		isFetchNextPageError: query.isFetchNextPageError,
