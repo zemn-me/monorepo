@@ -1,0 +1,226 @@
+"""Build a stack of portable campaign book boxes in a new FreeCAD document."""
+import FreeCAD as App
+import FreeCADGui as Gui
+import Part
+
+# Millimetres. Keep these three interface dimensions the same across builds.
+WIDTH, DEPTH, PIN_INSET = 520, 300, 50
+BOOK_HEIGHT, DRAWER_HEIGHT = 320, 210
+STACK = ("drawers", "books", "books")  # bottom to top
+WALL, BACK, LAP = 18, 6, 6
+PLINTH, CAP = 70, 18
+PIN_R, SOCKET_R, ENGAGEMENT = 3, 3.2, 9
+PANEL, INSERT_R = 9, 4
+OAK = (0.74, 0.52, 0.32)
+END = (0.67, 0.44, 0.26)
+LINING = (0.32, 0.45, 0.41)
+BRASS = (0.83, 0.65, 0.34)
+DARK = (0.27, 0.25, 0.22)
+BIRCH = (0.84, 0.71, 0.51)
+V = App.Vector
+Z = V(0, 0, 1)
+Y = V(0, 1, 0)
+PIN_X = 8  # measured from the outer side face, independent of stock thickness
+PINS = [(PIN_X, DEPTH-PIN_INSET), (WIDTH-PIN_X, PIN_INSET)]
+CLEAR = WIDTH - 2*WALL
+
+if not STACK or any(kind not in ("books", "drawers") for kind in STACK):
+    raise ValueError('STACK must contain at least one "books" or "drawers" entry.')
+
+doc = App.newDocument("CampaignBookBoxes")
+doc.Label = "Modular campaign bookcase"
+settings = doc.addObject("Spreadsheet::Sheet", "Settings")
+settings.Label = "Display settings"
+for row, (label, alias) in enumerate([
+        ("Gap between modules", "Separation"),
+        ("Open upper drawer by", "DrawerExtension")], 1):
+    settings.set("A%d" % row, label)
+    settings.set("B%d" % row, "0 mm")
+    settings.setAlias("B%d" % row, alias)
+settings.setColumnWidth("A", 205)
+
+
+def box(x, y, z, w, d, h):
+    return Part.makeBox(w, d, h, V(x, y, z))
+
+
+def cylinder(x, y, z, r, length, axis=Z):
+    return Part.makeCylinder(r, length, V(x, y, z), axis)
+
+
+def assembly(parent, name, label):
+    obj = doc.addObject("App::Part", name)
+    obj.Label = label
+    if parent:
+        parent.addObject(obj)
+    return obj
+
+
+def piece(parent, label, shape, color=OAK):
+    obj = doc.addObject("Part::Feature", "Component")
+    parent.addObject(obj)
+    obj.Label = label
+    obj.Shape = shape.removeSplitter()
+    obj.ViewObject.ShapeColor = color
+    obj.ViewObject.LineColor = (0.23, 0.17, 0.12)
+    return obj
+
+
+def sockets(shape, z, upwards):
+    axis = Z if upwards else -Z
+    for x, y in PINS:
+        shape = shape.cut(cylinder(x, y, z, SOCKET_R, ENGAGEMENT+1, axis))
+    return shape
+
+
+def pins(parent, z):
+    for x, y in PINS:
+        piece(parent, "Loose 6 mm locating pin",
+              cylinder(x, y, z-ENGAGEMENT, PIN_R, 2*ENGAGEMENT), BRASS)
+
+
+def fitted(shape, x, y, z, angle):
+    shape = shape.copy()
+    shape.rotate(V(), Z, angle)
+    shape.translate(V(x, y, z))
+    return shape
+
+
+def flush_pull(parent, stock, x, y, z, angle, width):
+    """Cut the two mortises; place a pan and a stowed drop handle in the cut."""
+    def at(shape):
+        return fitted(shape, x, y, z, angle)
+    flange = box(-width/2, 0, -24, width, 2, 48)
+    bed = box(-width/2+5, 0, -19, width-10, 13, 38)
+    cavity = box(-width/2+7, 0, -17, width-14, 11, 34)
+    rim = flange.fuse(bed).cut(cavity)
+    piece(parent, "Recessed brass pull pan", at(rim), BRASS)
+    span = width/2-14
+    bar = cylinder(-span, 5, -9, 3, span*2, V(1, 0, 0))
+    for sx in (-span, span):
+        bar = bar.fuse(cylinder(sx, 5, -9, 3, 17))
+        bar = bar.fuse(cylinder(sx, 5, 8, 3.5, 6, Y))
+    piece(parent, "Folding grip (stowed)", at(bar), BRASS)
+    return stock.cut(at(flange)).cut(at(bed))
+
+
+def mounting_holes(shape, height):
+    for x in (WALL+45, WIDTH-WALL-45):
+        shape = shape.cut(cylinder(x, DEPTH-BACK-WALL, height-WALL-28, 3.5,
+                                   WALL+BACK, Y))
+    return shape
+
+
+def make_shell(parent, height, drawers):
+    frame = assembly(parent, "Shell", "Case and fittings")
+    rail = box(WALL, DEPTH-BACK-WALL, height-WALL-55, CLEAR, WALL, 55)
+    piece(frame, "Rear mounting rail", mounting_holes(rail, height), END)
+    # The rear panel sits flush in a continuous rebate around the shell.
+    rear = box(WALL-LAP, DEPTH-BACK, WALL-LAP, CLEAR+2*LAP, BACK,
+               height-2*WALL+2*LAP)
+    piece(frame, "Rebated back", mounting_holes(rear, height), LINING)
+    decks = [box(WALL-LAP, 0, z, CLEAR+2*LAP, DEPTH, WALL)
+             for z in (0, height-WALL)]
+    for label, deck in zip(("Bottom", "Top"), decks):
+        piece(frame, label, deck.cut(rear))
+    web_t = 12
+    web_z = (height-web_t)/2
+    web = box(WALL-LAP, 0, web_z, CLEAR+2*LAP, DEPTH-BACK, web_t)
+    if drawers:
+        piece(frame, "Drawer runner shelf", web, BIRCH)
+    grip_z = (web_z + web_t + height - WALL)/2 if drawers else height*0.60
+    for left in (True, False):
+        x = 0 if left else WIDTH-WALL
+        stile = box(x, 0, 0, WALL, DEPTH, height)
+        for cutter in [rear] + decks + ([web] if drawers else []):
+            stile = stile.cut(cutter)
+        stile = sockets(sockets(stile, 0, True), height, False)
+        for z in (38, height-38):
+            sx = WALL/2 if left else WIDTH-WALL/2
+            bore = cylinder(sx, 0, z, INSERT_R, 13, Y)
+            stile = stile.cut(bore)
+            insert = cylinder(sx, 0, z, INSERT_R, 12, Y)
+            piece(frame, "Front cover M5 insert",
+                  insert.cut(cylinder(sx, 0, z, 2.5, 12, Y)), BRASS)
+        stile = flush_pull(frame, stile, 0 if left else WIDTH, DEPTH/2, grip_z,
+                           -90 if left else 90, 110)
+        piece(frame, "Left side" if left else "Right side", stile, END)
+    pins(frame, height)
+    return web_z, web_t
+
+
+def travel_cover(parent, height):
+    cover = assembly(parent, "TravelFront", "Travel front (show to pack)")
+    # A surface-mounted cover closes off the entire opening, including both drawers.
+    panel = box(0, -PANEL, 0, WIDTH, PANEL, height)
+    for sx in (WALL/2, WIDTH-WALL/2):
+        for sz in (38, height-38):
+            panel = panel.cut(cylinder(sx, -PANEL, sz, 2.8, PANEL, Y))
+            screw = cylinder(sx, -PANEL, sz, 2.45, PANEL+8, Y)
+            head = cylinder(sx, -PANEL-3, sz, 6, 3, Y)
+            piece(cover, "Cover screw", screw.fuse(head), BRASS)
+    piece(cover, "Removable plywood front", panel, BIRCH)
+    cover.Visibility = False
+    return cover
+
+
+def drawer(parent, low, high, is_upper):
+    obj = assembly(parent, "Drawer", "Upper drawer" if is_upper else "Lower drawer")
+    # Slips on its bottom edges on the web or case bottom; front has a 2 mm reveal.
+    x, w = WALL+2, CLEAR-4
+    fh = high-low-4
+    front = box(x, 1, low+2, w, WALL, fh)
+    front = flush_pull(obj, front, WIDTH/2, 1, (low+high)/2, 0, 94)
+    length = DEPTH-BACK-WALL-9
+    sy, t = 1+WALL, 10
+    side_h = high-low-7
+    floor_z = low+5
+    # A 6 mm plywood bottom is housed 3 mm into the four walls of the drawer.
+    floor = box(x+t-3, sy-3, floor_z, w-2*t+6, length-sy-t+6, 6)
+    piece(obj, "Drawer front", front.cut(floor))
+    for sx in (x, x+w-t):
+        piece(obj, "Drawer side", box(sx, sy, low, t, length-sy, side_h).cut(floor), BIRCH)
+    back = box(x+t, length-t, low, w-2*t, t, side_h)
+    piece(obj, "Drawer back", back.cut(floor), BIRCH)
+    piece(obj, "Drawer bottom", floor, BIRCH)
+    if is_upper:
+        obj.setExpression("Placement.Base.y", "-Settings.DrawerExtension")
+    return obj
+
+
+def level(obj, z, index):
+    obj.setExpression("Placement.Base.z", "%g mm + %d * Settings.Separation" % (z, index))
+
+
+base = assembly(None, "Base", "Plinth")
+deck = box(0, 0, PLINTH-WALL, WIDTH, DEPTH, WALL)
+piece(base, "Plinth deck", sockets(deck, PLINTH, False))
+toe = 20
+for x in (toe, WIDTH-toe-WALL):
+    piece(base, "Plinth side", box(x, toe, 0, WALL, DEPTH-2*toe, PLINTH-WALL), END)
+for y in (toe, DEPTH-toe-WALL):
+    piece(base, "Plinth rail", box(toe+WALL, y, 0, WIDTH-2*(toe+WALL), WALL, PLINTH-WALL))
+pins(base, PLINTH)
+
+z = PLINTH
+for index, kind in enumerate(STACK, 1):
+    drawers = kind == "drawers"
+    height = DRAWER_HEIGHT if drawers else BOOK_HEIGHT
+    case = assembly(None, "Case", "%02d  %s" % (index, "Drawer box" if drawers else "Book box"))
+    web_z, web_t = make_shell(case, height, drawers)
+    if drawers:
+        drawer(case, WALL, web_z, False)
+        drawer(case, web_z+web_t, height-WALL, True)
+    travel_cover(case, height)
+    level(case, z, index)
+    z += height
+
+cap = assembly(None, "Cap", "Lift-off cap")
+overhang = 6
+top = box(-overhang, -overhang, 0, WIDTH+2*overhang, DEPTH+2*overhang, CAP)
+piece(cap, "Cap board", sockets(top, 0, True))
+level(cap, z, len(STACK)+1)
+doc.recompute()
+view = Gui.activeDocument().activeView()
+view.setCameraOrientation(App.Rotation(V(), Z, V(0.85, -1.65, 0.75), "ZYX"), False)
+view.fitAll()

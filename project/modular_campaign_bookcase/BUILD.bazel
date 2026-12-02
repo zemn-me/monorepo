@@ -1,0 +1,12 @@
+load("//md:rules.bzl", "md_files")
+
+md_files(
+    name = "md",
+    srcs = ["README.md"],
+    refs = [
+        "ModularCampaignBookcase.FCMacro",
+        "assembled.png",
+        "exploded.png",
+    ],
+    visibility = ["//:__subpackages__"],
+)
