@@ -65,6 +65,30 @@ class TestPnpmIntegrity(unittest.TestCase):
 
 
 class TestAutoIntegrity(unittest.TestCase):
+    def test_aws_emulator_version_update_refreshes_deb_checksum(self):
+        baseline = '''AWS_EMULATOR_VERSION = "1.0.382"
+aws_emulator = use_repo_rule("//bzl/aws_emulator:repositories.bzl", "aws_emulator")
+
+aws_emulator(
+    name = "aws_emulator_linux_amd64",
+    sha256 = "old",
+    # auto-integrity
+    url = "https://downloads.aws.com/aws-emulator/packages/aws-emulator/LTS/aws-emulator_" + AWS_EMULATOR_VERSION + "-1_amd64.deb",
+)
+'''
+        module = baseline.replace('"1.0.382"', '"1.0.813"')
+        payload = b"new Debian package"
+
+        def fetcher(url):
+            self.assertEqual(
+                url,
+                "https://downloads.aws.com/aws-emulator/packages/aws-emulator/LTS/aws-emulator_1.0.813-1_amd64.deb",
+            )
+            return payload
+
+        updated = update_module_bazel_text(module, fetcher, baseline)
+        self.assertEqual(updated, module.replace('"old"', f'"{hashlib.sha256(payload).hexdigest()}"'))
+
     def test_archive_override_tracks_release_variable(self):
         module = '''VERSION = "2.3.3"
 archive_override(
