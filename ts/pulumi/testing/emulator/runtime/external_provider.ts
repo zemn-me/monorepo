@@ -51,7 +51,10 @@ async function createOutputs(urn: string, inputs: Record<string, unknown>) {
 		throw new Error(`Invalid image publisher interpreter: ${urn}`);
 	}
 	const repository = new URL(`https://${interpreter[5]}`);
-	if (repository.hostname !== '127.0.0.1')
+	if (
+		repository.hostname !== '127.0.0.1' &&
+		!/^\d{12}\.dkr\.ecr\.us-east-1\.localhost$/.test(repository.host)
+	)
 		throw new Error('Expected emulator registry');
 	// The emulator cannot accept OCI uploads. Seed its real ECR metadata with a
 	// synthetic manifest so Lambda provisioning still uses the real AWS provider.
