@@ -1609,6 +1609,9 @@ function EntryTimeline({
 							{items.map(({ entry, date }) => (
 								<li
 									key={entry.id}
+									className={
+										entry.wordCount >= 144 ? style.timelineWide : undefined
+									}
 									style={{
 										gridRowEnd: `span ${timelineTileRows(entry.wordCount)}`,
 									}}
