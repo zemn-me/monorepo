@@ -34,7 +34,7 @@ case "${OS}" in
       ASSET="bazelisk-darwin-amd64"
     fi
     ;;
-  Windows)
+  Windows|MINGW*|MSYS*|CYGWIN*)
     if [ "${ARCH}" = "arm64" ]; then
       ASSET="bazelisk-windows-arm64.exe"
     else

@@ -14,6 +14,12 @@ codex_bin.codex_binary(
 biome_bin.biome_binary(name = "biome")
 
 alias(
+    name = "freecad",
+    actual = "//bin/host/freecad",
+    tags = ["manual"],
+)
+
+alias(
     name = "gazelle",
     actual = "//:gazelle",
 )
