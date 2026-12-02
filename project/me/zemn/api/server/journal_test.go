@@ -1570,3 +1570,37 @@ func TestJournalProcessingProgressLifecycle(t *testing.T) {
 		})
 	}
 }
+
+func TestJournalTimelinePagesTiedRecordings(t *testing.T) {
+	s, _, ctx, original, now := journalKnowledgeFixture(t)
+	for i := range 25 {
+		entry := original[0]
+		entry.Id = fmt.Sprintf("00000000-0000-4000-8000-%012d", i)
+		entry.RecordedAt = now
+		entry.Transcript = []JournalTranscriptSegment{{Text: "  two\nwords "}, {Text: strings.Repeat("é", 365) + " last"}}
+		if err := s.updateJournalEntry(ctx, journalOwnerSubject, entry); err != nil {
+			t.Fatal(err)
+		}
+	}
+	view := GetJournalParamsView("overview")
+	response, err := s.GetJournal(ctx, GetJournalRequestObject{Params: GetJournalParams{View: &view}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := response.(GetJournal200JSONResponse).Browse.Timeline
+	if page == nil || len(page.Entries) != 24 || page.Next == nil {
+		t.Fatalf("missing initial timeline page: %#v", page)
+	}
+	first := page.Entries[0]
+	if first.WordCount != 4 || first.Excerpt != "two words "+strings.Repeat("é", 350)+"…" {
+		t.Fatalf("incorrect word count or excerpt: %#v", first)
+	}
+	older, err := s.GetJournalTimeline(ctx, GetJournalTimelineRequestObject{Params: GetJournalTimelineParams{Before: *page.Next}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := older.(GetJournalTimeline200JSONResponse)
+	if len(last.Entries) != 3 || last.Next != nil || last.Entries[0].Id.String() != "00000000-0000-4000-8000-000000000024" || last.Entries[2].Id.String() != original[0].Id {
+		t.Fatalf("timeline lost its position among equal timestamps: %#v", last)
+	}
+}

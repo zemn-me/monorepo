@@ -1029,6 +1029,24 @@ components:
             $ref: '#/components/schemas/JournalTranscriptSegment'
         summary:
           $ref: '#/components/schemas/JournalSummary'
+    JournalTimelineEntry:
+      type: object
+      required: [id, recordedAt, timeZone, wordCount, excerpt]
+      properties:
+        id: {type: string, format: uuid}
+        recordedAt: {type: string, format: date-time}
+        timeZone: {type: string}
+        title: {type: string}
+        wordCount: {type: integer, minimum: 0}
+        excerpt: {type: string, maxLength: 361}
+    JournalTimelinePage:
+      type: object
+      required: [entries]
+      properties:
+        entries:
+          type: array
+          items: {$ref: '#/components/schemas/JournalTimelineEntry'}
+        next: {type: string, description: Exclusive cursor for older entries.}
     JournalBrowsePeriod:
       type: object
       required: [id, period, start, end]
@@ -1042,6 +1060,8 @@ components:
       type: object
       required: [focus, timeZone, periods, sources, locations]
       properties:
+        timeline:
+          $ref: '#/components/schemas/JournalTimelinePage'
         recordingDaysByMonth:
           type: object
           description: Distinct day numbers with visible recordings, grouped by YYYY-MM in the calendar time zone.
@@ -2959,6 +2979,25 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Journal'
+  /journal/timeline:
+    get:
+      summary: Read the next page of the caller's journal timeline.
+      security:
+        - OIDC: [journal_read]
+      parameters:
+        - name: before
+          in: query
+          required: true
+          schema: {type: string}
+      responses:
+        "200":
+          description: Older entry titles and short transcript excerpts, newest first.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JournalTimelinePage'
+        "400":
+          description: Invalid timeline cursor.
   /journal/wiki:
     get:
       summary: List the caller's diary wiki pages without loading the journal recordings.

@@ -143,6 +143,7 @@ async function readTile(url: string, signal: AbortSignal) {
 }
 
 export function VectorMap({
+	displayTileSize,
 	left,
 	top,
 	width,
@@ -150,6 +151,7 @@ export function VectorMap({
 	zoom,
 	points,
 }: {
+	displayTileSize: number;
 	left: number;
 	top: number;
 	width: number;
@@ -161,18 +163,22 @@ export function VectorMap({
 	const urls = new Set<string>();
 	const tiles = [];
 	for (
-		let x = Math.floor(left / tileSize);
-		x < Math.ceil((left + width) / tileSize);
+		let x = Math.floor(left / displayTileSize);
+		x < Math.ceil((left + width) / displayTileSize);
 		x++
 	) {
 		for (
-			let y = Math.max(0, Math.floor(top / tileSize));
-			y < Math.min(count, Math.ceil((top + height) / tileSize));
+			let y = Math.max(0, Math.floor(top / displayTileSize));
+			y < Math.min(count, Math.ceil((top + height) / displayTileSize));
 			y++
 		) {
 			const url = `https://vector.openstreetmap.org/shortbread_v1/${zoom}/${((x % count) + count) % count}/${y}.mvt`;
 			urls.add(url);
-			tiles.push({ x: x * tileSize - left, y: y * tileSize - top, url });
+			tiles.push({
+				x: x * displayTileSize - left,
+				y: y * displayTileSize - top,
+				url,
+			});
 		}
 	}
 	const requests = Array.from(urls);
@@ -191,8 +197,8 @@ export function VectorMap({
 		.flatMap(tile =>
 			(data.get(tile.url)?.labels ?? []).map(label => ({
 				...label,
-				x: tile.x + label.x,
-				y: tile.y + label.y,
+				x: tile.x + (label.x * displayTileSize) / tileSize,
+				y: tile.y + (label.y * displayTileSize) / tileSize,
 			}))
 		)
 		.sort((a, b) => b.priority - a.priority);
@@ -238,8 +244,9 @@ export function VectorMap({
 						key={`${tile.x}:${tile.y}`}
 						x={tile.x}
 						y={tile.y}
-						width={tileSize}
-						height={tileSize}
+						width={displayTileSize}
+						height={displayTileSize}
+						viewBox={`0 0 ${tileSize} ${tileSize}`}
 						overflow="hidden"
 					>
 						{drawingOrder.map(ink => {

@@ -124,6 +124,7 @@ func TestJournalCalendarMonthNavigationCrossesYearBoundary(t *testing.T) {
 	s, _, ctx, entries, now := journalKnowledgeFixture(t)
 	entries[0].RecordedAt = time.Date(2025, 12, 15, 12, 0, 0, 0, time.UTC)
 	entries[1].RecordedAt = time.Date(2026, 1, 15, 12, 0, 0, 0, time.UTC)
+	entries[0].Location = &JournalLocation{Latitude: 51.5, Longitude: 0, AccuracyMeters: 25}
 	entries[1].Location = &JournalLocation{Latitude: 40.7, Longitude: -74, AccuracyMeters: 25}
 	for _, entry := range entries {
 		if err := s.updateJournalEntry(ctx, journalOwnerSubject, entry); err != nil {
@@ -146,6 +147,15 @@ func TestJournalCalendarMonthNavigationCrossesYearBoundary(t *testing.T) {
 	if len(browse.Locations) != 1 || len(browse.Locations[0].Transcript) != 0 || browse.Locations[0].AudioUrl != nil {
 		t.Fatalf("map loaded recording payloads: %#v", browse.Locations)
 	}
+	overview, _, _ := journalBrowse(records, "overview", nil, now)
+	if len(overview.Locations) != 2 {
+		t.Fatalf("overview map omitted the prior year's recording: %#v", overview.Locations)
+	}
+	for _, point := range overview.Locations {
+		if point.Location == nil || len(point.Transcript) != 0 || point.AudioUrl != nil || point.Summary != nil {
+			t.Fatalf("expected only recording metadata at map point: %#v", point)
+		}
+	}
 }
 
 func TestJournalCalendarSummaryKeepsItsDateAcrossTimeZones(t *testing.T) {
@@ -167,5 +177,26 @@ func TestJournalCalendarSummaryKeepsItsDateAcrossTimeZones(t *testing.T) {
 	summaries := response.(GetJournal200JSONResponse).Summaries
 	if len(summaries) != 1 || summaries[0].Title != "Selected day" {
 		t.Fatalf("summary selection included a neighboring date: %#v", summaries)
+	}
+}
+
+func TestOverviewMapsVisibleUnfinishedRecordings(t *testing.T) {
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	past, future := now.Add(-time.Hour), now.Add(time.Hour)
+	location := &JournalLocation{Latitude: 40.7, Longitude: -74, AccuracyMeters: 25}
+	records := []JournalStoredRecord{
+		{Entry: &JournalStoredEntry{Id: "00000000-0000-4000-8000-000000000001", TimeZone: "UTC", RecordedAt: now, Location: location, Status: JournalEntryStatusProcessing}},
+		{Entry: &JournalStoredEntry{Id: "00000000-0000-4000-8000-000000000002", TimeZone: "UTC", RecordedAt: now, Location: location, Status: JournalEntryStatusFailed}},
+		{Entry: &JournalStoredEntry{Id: "00000000-0000-4000-8000-000000000003", TimeZone: "UTC", RecordedAt: now, Location: location, Status: JournalEntryStatusAwaitingUpload, UploadExpiresAt: &future}},
+		{Entry: &JournalStoredEntry{Id: "00000000-0000-4000-8000-000000000004", TimeZone: "UTC", RecordedAt: now, Location: location, Status: JournalEntryStatusAwaitingUpload, UploadExpiresAt: &past}},
+	}
+	overview, _, _ := journalBrowse(records, "overview", nil, now)
+	if len(overview.Locations) != 3 {
+		t.Fatalf("expected three visible recording locations: %#v", overview.Locations)
+	}
+	for i, point := range overview.Locations {
+		if point.Id.String() != records[i].Entry.Id || point.Status != JournalEntryStatus(records[i].Entry.Status) {
+			t.Fatalf("unexpected map entry at position %d: %#v", i, point)
+		}
 	}
 }

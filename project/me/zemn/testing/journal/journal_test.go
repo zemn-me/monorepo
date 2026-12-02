@@ -2426,8 +2426,8 @@ func TestJournalRecordingLocationMaps(t *testing.T) {
 			t.Fatalf("recording pin missing on %s: %v", route, err)
 		}
 		if route == "/journal" {
-			if _, err := browserhelpers.WaitForElement(driver, selenium.ByCSSSelector, "section[aria-labelledby='recent-journal-entries'] > header + [aria-label^='Recording locations:'] + ol", 30*time.Second); err != nil {
-				t.Fatalf("recent entries map must sit between the heading and list: %v", err)
+			if _, err := browserhelpers.WaitForElement(driver, selenium.ByCSSSelector, "section[aria-label='Journal entries']", 30*time.Second); err != nil {
+				t.Fatalf("journal overview must show its entries alongside the location map: %v", err)
 			}
 		}
 		thin, err := driver.ExecuteScript(`return Array.from(document.querySelectorAll('[role="region"][aria-label^="Recording locations:"]')).every(map => map.getBoundingClientRect().height === 144)`, nil)
@@ -2777,7 +2777,7 @@ func TestJournalNavigationReturnsToTop(t *testing.T) {
 			if err := driver.Get(overview.String()); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := browserhelpers.WaitForElement(driver, selenium.ByID, "recent-journal-entries", 30*time.Second); err != nil {
+			if _, err := browserhelpers.WaitForElement(driver, selenium.ByCSSSelector, "section[aria-label='Journal entries']", 30*time.Second); err != nil {
 				t.Fatal(err)
 			}
 			for _, destination := range []struct{ label, path string }{

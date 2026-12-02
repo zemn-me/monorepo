@@ -69,7 +69,8 @@ func TestJournalSelectedDayNavigation(t *testing.T) {
 	}
 	var paths []string
 	var dates []time.Time
-	for index := range 24 {
+	// Span three timeline pages to exercise both eager and scroll-driven preloading.
+	for index := range 49 {
 		audio := browserhelpers.TestWAV()
 		audio[len(audio)-8] = byte(index + 100)
 		path := filepath.Join(t.TempDir(), fmt.Sprintf("selected-day-%02d.wav", index))
@@ -160,6 +161,103 @@ func TestJournalSelectedDayNavigation(t *testing.T) {
 		}
 		assertSelectedDay(index)
 	}
+	// A compact viewport leaves the third page outside the preload buffer.
+	if err := driver.ExecuteChromiumCommand("Emulation.setDeviceMetricsOverride", map[string]any{
+		"width": 390, "height": 400, "deviceScaleFactor": 1, "mobile": false,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := driver.Get(root.String()); err != nil {
+		t.Fatal(err)
+	}
+	const gallery = "section[aria-label='Journal entries']"
+	const oldestTile = gallery + " a:has(time[datetime^='2010-01-01'])"
+	if err := browserhelpers.WaitUntil(driver, func(wd selenium.WebDriver) (bool, error) {
+		tiles, err := wd.FindElements(selenium.ByCSSSelector, gallery+" ol > li")
+		return len(tiles) > 24, err
+	}); err != nil {
+		browserhelpers.DumpPageDiagnostics(t, driver)
+		t.Fatal("second timeline page did not preload before scrolling", err)
+	}
+	buffered, err := driver.ExecuteScript(`
+		const gallery = document.querySelector(arguments[0]);
+		const button = gallery.querySelector('button');
+		return gallery.querySelectorAll('ol > li').length === 48 &&
+			!document.querySelector(arguments[1]) && button && !button.disabled &&
+			button.getBoundingClientRect().top > 5 * innerHeight;
+	`, []any{gallery, oldestTile})
+	if err != nil || buffered != true {
+		t.Fatalf("expected two pages at rest with the oldest entry still unloaded: %v %v", buffered, err)
+	}
+	// Two screens at the new height are beyond four screens at the old height.
+	if err := driver.ExecuteChromiumCommand("Emulation.setDeviceMetricsOverride", map[string]any{
+		"width": 390, "height": 1000, "deviceScaleFactor": 1, "mobile": false,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := browserhelpers.WaitUntil(driver, func(wd selenium.WebDriver) (bool, error) {
+		state, err := wd.ExecuteScript(`
+			if (document.querySelector(arguments[1])) return 'found';
+			const gallery = document.querySelector(arguments[0]);
+			const button = gallery?.querySelector('button');
+			if (!button || button.textContent.includes('Retry')) {
+				const dates = [...(gallery?.querySelectorAll('a time') ?? [])].map(time => time.dateTime);
+				return JSON.stringify({control: button?.textContent, count: dates.length, oldest: dates.at(-1)});
+			}
+			// Leave two screens of entries unread. Reaching the footer would
+			// also pass with a fetch that starts too late to hide loading.
+			const distance = button.getBoundingClientRect().top - 3 * innerHeight;
+			if (distance > 0) window.scrollBy({top: distance, behavior: 'instant'});
+			return 'loading';
+		`, []any{gallery, oldestTile})
+		if err != nil || state == "loading" {
+			return false, err
+		}
+		if state != "found" {
+			return false, fmt.Errorf("archive stopped before January 1: %v", state)
+		}
+		return true, nil
+	}); err != nil {
+		browserhelpers.DumpPageDiagnostics(t, driver)
+		t.Fatal("scrolling did not reveal the January 1 entry", err)
+	}
+	for _, width := range []int{1280, 390} {
+		if err := driver.ExecuteChromiumCommand("Emulation.setDeviceMetricsOverride", map[string]any{
+			"width": width, "height": 900, "deviceScaleFactor": 1, "mobile": false,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		aligned, err := driver.ExecuteScript(`
+			const gallery = document.querySelector(arguments[0]);
+			const rail = gallery.querySelector('h3 time[datetime="2010-01"]');
+			const january = rail.closest('h3').nextElementSibling;
+			const tiles = [...january.querySelectorAll('a')];
+			const dates = tiles.map(tile => tile.querySelector('time').dateTime.slice(0, 10));
+			return rail.getBoundingClientRect().right <= january.getBoundingClientRect().left &&
+				tiles.every(tile => {
+					const excerpt = tile.querySelector('p span');
+					if (!excerpt?.textContent.trim()) return false;
+					const box = excerpt.getBoundingClientRect();
+					const visibleHeight = Math.min(box.bottom, tile.getBoundingClientRect().bottom) - box.top;
+					return visibleHeight + 0.5 >= parseFloat(getComputedStyle(excerpt).lineHeight);
+				}) &&
+				dates.length === 31 && new Set(dates).size === dates.length &&
+				dates[0] === '2010-01-31' && dates.at(-1) === '2010-01-01' &&
+				document.documentElement.scrollWidth <= innerWidth;
+		`, []any{gallery})
+		if err != nil || aligned != true {
+			t.Fatalf("January gallery dates, excerpts or left rail at %dpx: %v %v", width, aligned, err)
+		}
+		browserhelpers.SaveNavigationScreenshot(t, driver, fmt.Sprintf("journal-timeline-%d.png", width))
+	}
+	oldest, err := driver.FindElement(selenium.ByCSSSelector, oldestTile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := browserhelpers.ClickElementInView(driver, oldest); err != nil {
+		t.Fatal(err)
+	}
+	assertSelectedDay(0)
 	visitDay(23)
 	visitDay(0)
 
