@@ -1,8 +1,15 @@
 package selenium_test
 
 import (
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/tebeka/selenium"
+	"github.com/tebeka/selenium/log"
 
 	seleniumpkg "github.com/zemn-me/monorepo/go/seleniumutil"
 	"github.com/zemn-me/monorepo/project/me/zemn/testing/browserhelpers"
@@ -39,4 +46,82 @@ func TestOIDCLoginButtonBecomesEnabled(t *testing.T) {
 		t.Fatalf("unexpected aria-label: got %q", label)
 	}
 
+}
+
+func TestExperimentsHydratesAcrossSeasons(t *testing.T) {
+	root, err := browserhelpers.FrontendRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	root.Path = "/experiments"
+
+	client := &http.Client{Timeout: 10 * time.Second}
+	resp, err := client.Get(root.String())
+	if err != nil {
+		t.Fatalf("fetch prerendered experiments: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("prerendered experiments returned %s", resp.Status)
+	}
+	html, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("read prerendered experiments: %v", err)
+	}
+	if !strings.Contains(string(html), ">Kenwood House Gardens</div>") {
+		t.Fatal("prerendered banner lacks the stable Kenwood House Gardens caption")
+	}
+
+	driver, err := seleniumpkg.NewWithChromeCapabilities(selenium.Capabilities{
+		"goog:loggingPrefs": map[string]string{"browser": "ALL"},
+		"pageLoadStrategy":  "eager",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer driver.Close()
+	if err := driver.SetTimezoneOverride("Europe/London"); err != nil {
+		t.Fatal(err)
+	}
+	clock, err := seleniumpkg.NewVirtualClock(driver)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spring := time.Date(time.Now().UTC().Year(), time.March, 15, 12, 0, 0, 0, time.UTC)
+	if err := driver.ExecuteChromiumCommand("Page.addScriptToEvaluateOnNewDocument", map[string]any{
+		"source": fmt.Sprintf("setTimeout.clock.setSystemTime(%d)", spring.UnixMilli()),
+	}); err != nil {
+		t.Fatalf("set browser date: %v", err)
+	}
+	if err := driver.Get(root.String()); err != nil {
+		t.Fatalf("navigate to experiments: %v", err)
+	}
+
+	if err := driver.WaitWithTimeout(func(w selenium.WebDriver) (bool, error) {
+		if err := clock.Advance(100 * time.Millisecond); err != nil {
+			return false, err
+		}
+		caption, err := w.ExecuteScript(`return document.querySelector('figure[data-glade-banner] figcaption')?.textContent.trim()`, nil)
+		return caption == "East Devon AONB", err
+	}, 10*time.Second); err != nil {
+		entries, _ := driver.Log(log.Browser)
+		t.Fatalf("banner did not update to the browser's spring season after hydration: %v; browser log: %v", err, entries)
+	}
+	link, err := driver.FindElement(selenium.ByCSSSelector, `a[href="/experiments/red-alert"]`)
+	if err != nil {
+		t.Fatalf("Red Alert link missing after hydration: %v", err)
+	}
+	if visible, err := link.IsDisplayed(); err != nil || !visible {
+		t.Fatalf("Red Alert link not visible after hydration: %v", err)
+	}
+	entries, err := driver.Log(log.Browser)
+	if err != nil {
+		t.Fatalf("read browser log: %v", err)
+	}
+	origin := root.Scheme + "://" + root.Host + "/"
+	for _, entry := range entries {
+		if entry.Level == log.Severe && strings.HasPrefix(entry.Message, origin) {
+			t.Fatalf("browser error at the site origin: %s", entry.Message)
+		}
+	}
 }
