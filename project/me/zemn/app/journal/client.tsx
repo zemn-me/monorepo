@@ -992,10 +992,7 @@ function PeriodOverview({
 							<li key={child.id}>
 								<Link
 									data-journal-period-link={nextRoute}
-									href={journalHref(
-										nextRoute,
-										periodMidpoint(child)
-									)}
+									href={journalHref(nextRoute, periodMidpoint(child))}
 								>
 									<span className={style.periodChildDate}>
 										<PeriodDate
@@ -1148,10 +1145,7 @@ function JournalDatePicker({
 								aria-description={
 									hasRecordings ? 'Has recordings' : undefined
 								}
-								href={journalHref(
-									'day',
-									day.toInstant().toString()
-								)}
+								href={journalHref('day', day.toInstant().toString())}
 								aria-label={day.toLocaleString('en-GB', {
 									day: 'numeric',
 									month: 'long',
@@ -1238,10 +1232,7 @@ function JournalDatePicker({
 					aria-label={
 						view === 'day' ? 'Month summary' : 'Year summary'
 					}
-					href={journalHref(
-						view === 'day' ? 'month' : 'year',
-						monthAt
-					)}
+					href={journalHref(view === 'day' ? 'month' : 'year', monthAt)}
 				>
 					{view === 'day' ? monthName : date.year} summary
 				</Link>
@@ -1597,7 +1588,7 @@ function EntryTimeline({
 					<div className={style.timelineMonth} key={first.entry.id}>
 						<h3 className={style.timelineDate}>
 							<time dateTime={month}>
-								<span>
+								<span suppressHydrationWarning>
 									{first.date.toLocaleString(language, {
 										month: 'short',
 									})}
@@ -1620,11 +1611,15 @@ function EntryTimeline({
 										className={style.timelineTile}
 										href={journalEntryHref(entry, 0)}
 									>
-										<time dateTime={entry.recordedAt}>
+										{/* ICU punctuation can vary between the server and browser. */}
+										<time
+											dateTime={entry.recordedAt}
+											suppressHydrationWarning
+										>
 											{date.toLocaleString(language, {
 												month: 'short',
 												day: 'numeric',
-												hour: 'numeric',
+												hour: '2-digit',
 												minute: '2-digit',
 											})}
 										</time>
@@ -2245,7 +2240,9 @@ export function JournalReaderLayout() {
 	const [recordingPaused, setRecordingPaused] = useState(false);
 	const [recordingStream, setRecordingStream] = useState<MediaStream>();
 	const recording = recordingStream !== undefined;
-	const pauseLabel = recordingPaused ? 'Resume recording' : 'Pause recording';
+	const pauseLabel = recordingPaused
+		? 'Resume recording'
+		: 'Pause recording';
 	const [recordingError, setRecordingError] = useState<string>();
 	const [recordingLocationError, setRecordingLocationError] =
 		useState<string>();
