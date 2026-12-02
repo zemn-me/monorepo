@@ -1,0 +1,211 @@
+"""Build the Chapter 11 traveling bookcase in a new, unsaved FreeCAD document."""
+
+import FreeCAD as App
+import FreeCADGui as Gui
+import Part
+
+V = App.Vector
+INCH = 25.4
+# All woodworking dimensions and construction coordinates below are in inches.
+WIDTH, DEPTH, HEIGHT = 17, 7, 27.25
+WALL, SHELF, SHELF_DEPTH = 0.75, 0.5, 6.25
+SHELF_LENGTH = 15.875
+PIVOT_GAP = 0.10  # Distance from the hinge axis to each shell in the flat pose.
+HINGE_LEVELS = (4.75, 22.75)
+HINGE_LENGTH = 1.75
+OAK = (0.69, 0.46, 0.26)
+END_GRAIN = (0.63, 0.40, 0.22)
+LINING = (0.22, 0.36, 0.28)
+BRASS = (0.80, 0.63, 0.32)
+SHADOW = (0.19, 0.15, 0.10)
+
+
+def point(x, y, z):
+    return V(x * INCH, y * INCH, z * INCH)
+
+
+def box(x, y, z, width, depth, height):
+    return Part.makeBox(width * INCH, depth * INCH, height * INCH, point(x, y, z))
+
+
+def cylinder(x, y, z, radius, length, axis=(0, 0, 1)):
+    return Part.makeCylinder(radius * INCH, length * INCH, point(x, y, z), V(*axis))
+
+
+def prism(points, height):
+    vertices = [point(*p) for p in points]
+    return Part.Face(Part.makePolygon(vertices + vertices[:1])).extrude(point(0, 0, height))
+
+
+def join(shapes):
+    return shapes[0].multiFuse(shapes[1:]).removeSplitter()
+
+
+doc = App.newDocument("TravelingBookcase")
+doc.Label = "Traveling bookcase"
+edge = PIVOT_GAP
+inner = edge + WALL
+far = edge + WIDTH
+clear = WIDTH - 2 * WALL
+middle = edge + WIDTH / 2
+# Undersides derived downwards from the dimension chain in the interior view.
+upper = HEIGHT - WALL - 7 - SHELF
+spare = upper - 3.125 - SHELF
+lower = spare - 5.125 - SHELF
+deck = lower - 5.125 - SHELF
+
+
+def group(parent, name, label):
+    obj = doc.addObject("App::Part", name)
+    obj.Label = label
+    if parent is not None:
+        parent.addObject(obj)
+    return obj
+
+
+def shell_board(z):
+    """Top or bottom with four half-blind tails entering each side."""
+    pieces = [box(inner, 0, z, clear, DEPTH, WALL)]
+    for shoulder, direction in [(inner, -1), (far - WALL, 1)]:
+        tip = shoulder + direction * 0.625
+        for i in range(4):
+            center = (i + 0.5) * DEPTH / 4
+            pieces.append(prism([(shoulder, center - 0.45, z), (tip, center - 0.55, z),
+                                 (tip, center + 0.55, z), (shoulder, center + 0.45, z)], WALL))
+    return join(pieces)
+
+
+def make_case(is_left):
+    side = "Left" if is_left else "Right"
+    case = group(None, side + "Case", side + " case")
+    frame = group(case, side + "Frame", "Carcase and shelves")
+    fittings = group(case, side + "Fittings", "Case hardware")
+
+    def board(parent, name, shape, color=OAK):
+        obj = doc.addObject("Part::Feature", side + name.replace(" ", ""))
+        parent.addObject(obj)
+        obj.Label = name
+        obj.Shape = shape.mirror(V(), V(1, 0, 0)) if is_left else shape
+        obj.ViewObject.ShapeColor = color
+        obj.ViewObject.LineColor = (0.19, 0.13, 0.08)
+        return obj
+
+    bottom, top = shell_board(0), shell_board(HEIGHT - WALL)
+    # Rear panel carries a central tongue in 1/4-inch grooves on all four edges.
+    groove = box(inner - 0.25, DEPTH - 0.5, WALL - 0.25,
+                 clear + 0.5, 0.25, HEIGHT - 2 * WALL + 0.5)
+    slot_x = middle - SHELF / 2
+    divider_slot = box(slot_x, 0, WALL - 0.125, SHELF, SHELF_DEPTH, 0.125)
+    board(frame, "Bottom", bottom.cut(groove).cut(divider_slot))
+    board(frame, "Top", top.cut(groove))
+    for x, hinged in [(edge, True), (far - WALL, False)]:
+        stile = box(x, 0, 0, WALL, DEPTH, HEIGHT).cut(bottom).cut(top).cut(groove)
+        for z in [deck, lower, spare, upper]:
+            stile = stile.cut(box(inner - 0.25, 0, z, clear + 0.5, SHELF_DEPTH, SHELF))
+        if hinged:
+            for z in HINGE_LEVELS:
+                stile = stile.cut(box(edge, 0, z, 0.64, 0.05, HINGE_LENGTH))
+        else:
+            stile = stile.cut(box(far - 0.59, 0, HEIGHT / 2 - 0.8, 0.51, 0.05, 1.6))
+        board(frame, "Hinge side" if hinged else "Lock side", stile.removeSplitter(), END_GRAIN)
+
+    # The face of the floating panel meets the back edges of the shelves.
+    panel = join([box(inner, SHELF_DEPTH, WALL, clear, 0.625, HEIGHT - 2 * WALL),
+                  box(inner - 0.125, DEPTH - 0.5, WALL - 0.125,
+                      15.75, 0.25, 26)])
+    back = board(frame, "Floating back", panel)
+    back.ViewObject.DiffuseColor = [
+        LINING if abs(face.CenterOfMass.y / INCH - SHELF_DEPTH) < 1e-6 else OAK
+        for face in back.Shape.Faces
+    ]
+    for name, z in [("Drawer deck", deck), ("Lower shelf", lower), ("Upper shelf", upper)]:
+        shape = box(middle - SHELF_LENGTH / 2, 0, z, SHELF_LENGTH, SHELF_DEPTH, SHELF)
+        if z == deck:
+            shape = shape.cut(box(slot_x, 0, deck, SHELF, SHELF_DEPTH, 0.125))
+        board(frame, name, shape)
+    board(frame, "Drawer divider", box(slot_x, 0, WALL - 0.125, SHELF, SHELF_DEPTH,
+                                       deck - WALL + 0.25))
+
+    for label, x in [("Spine drawer", inner), ("Outer drawer", middle + SHELF / 2)]:
+        drawer = group(case, side + label.replace(" ", ""), label)
+        reveal = 1 / 64
+        x += reveal
+        z = WALL + reveal
+        width = (clear - SHELF) / 2 - 2 * reveal
+        height = deck - WALL - 2 * reveal
+        length, front, stock = 6.125, 0.625, 0.375
+        cx, cz = x + width / 2, z + height / 2
+        face = box(x, 0, z, width, front, height)
+        # Two stepped recesses leave the drop grip and backplate flush for closing.
+        recess = box(cx - 1.36, 0, cz - 0.65, 2.72, 0.055, 1.3)
+        well = box(cx - 1.05, 0, cz - 0.44, 2.1, 0.25, 0.88)
+        board(drawer, "Drawer front", face.cut(recess).cut(well))
+        for name, sx in [("Drawer side A", x), ("Drawer side B", x + width - stock)]:
+            board(drawer, name, box(sx, front, z, stock, length - front, height))
+        board(drawer, "Drawer back", box(x + stock, length - stock, z + 0.375,
+                                         width - 2 * stock, stock, height - 0.375))
+        board(drawer, "Drawer bottom", box(x + stock, front, z + 0.125,
+                                           width - 2 * stock, length - front, 0.25))
+        board(drawer, "Pull plate", recess.cut(well), BRASS)
+        board(drawer, "Pull well", box(cx - 1.05, 0.23, cz - 0.44, 2.1, 0.02, 0.88), SHADOW)
+        grip = [cylinder(cx - 0.75, 0.10, cz - 0.25, 0.065, 1.5, (1, 0, 0))]
+        for sx in [cx - 0.75, cx + 0.75]:
+            grip.extend([cylinder(sx, 0.10, cz - 0.25, 0.065, 0.48),
+                         cylinder(sx, 0.10, cz + 0.20, 0.10, 0.13, (0, 1, 0))])
+        board(drawer, "Drop grip", join(grip), BRASS)
+
+    for index, z in enumerate(HINGE_LEVELS, 1):
+        leaf = box(edge, 0, z, 0.64, 0.05, HINGE_LENGTH)
+        pieces = [leaf]
+        for i in range(1 if is_left else 0, 5, 2):
+            start = z + HINGE_LENGTH * i / 5 + 0.005
+            length = HINGE_LENGTH / 5 - 0.01
+            barrel = cylinder(0, 0, start, 0.09375, length)
+            piece = barrel.fuse(box(0, 0, start, edge + 0.03, 0.05, length))
+            pieces.append(piece.cut(cylinder(0, 0, start, 0.045, length)))
+        leaf = join(pieces)
+        for offset in [0.27, HINGE_LENGTH / 2, HINGE_LENGTH - 0.27]:
+            leaf = leaf.cut(cylinder(edge + 0.39, 0, z + offset, 0.055, 0.05, (0, 1, 0)))
+        board(fittings, f"Hinge leaf {index}", leaf, BRASS)
+        if is_left:
+            board(fittings, f"Hinge pin {index}", cylinder(0, 0, z, 0.044, HINGE_LENGTH), BRASS)
+
+    lock = box(far - 0.59, 0, HEIGHT / 2 - 0.8, 0.51, 0.05, 1.6)
+    mortise = box(far - 0.43, 0, HEIGHT / 2 - 0.36, 0.18, 0.05, 0.72)
+    board(fittings, "Lock keeper" if is_left else "Lock faceplate", lock.cut(mortise), BRASS)
+    if not is_left:
+        escutcheon = cylinder(far, 0.85, HEIGHT / 2, 0.23, 0.025, (1, 0, 0))
+        key = cylinder(far, 0.85, HEIGHT / 2 + 0.05, 0.08, 0.025, (1, 0, 0))
+        key = key.fuse(box(far, 0.81, HEIGHT / 2 - 0.14, 0.025, 0.08, 0.18))
+        board(fittings, "Key escutcheon", escutcheon.cut(key), BRASS)
+
+    # Bent corner guards on the four outside corners of the back of each case.
+    for x, dx in [(edge, 1), (far, -1)]:
+        for z, dz in [(0, 1), (HEIGHT, -1)]:
+            sx = x if dx > 0 else x - 0.85
+            sz = z if dz > 0 else z - 0.6
+            guard = join([box(sx, DEPTH, sz, 0.85, 0.03, 0.6),
+                          box(x - 0.03 if dx > 0 else x, DEPTH - 0.77, sz,
+                              0.03, 0.8, 0.6),
+                          box(sx, DEPTH - 0.77, z - 0.03 if dz > 0 else z,
+                              0.85, 0.8, 0.03)])
+            board(fittings, "Corner guard", guard, BRASS)
+    return case
+
+
+left = make_case(True)
+right = make_case(False)
+# The model is laid out flat in XY, with the hinge pins on the global Z axis.
+# A placement expression keeps every board and fitting attached to its shell.
+settings = doc.addObject("Spreadsheet::Sheet", "Dimensions")
+settings.Label = "Bookcase settings"
+settings.set("A1", "Opening angle (0 closed, 180 flat)")
+settings.set("B1", "145 deg")
+settings.setAlias("B1", "Opening")
+settings.setColumnWidth("A", 245)
+right.Placement = App.Placement(V(), App.Rotation(V(0, 0, -1), 35))
+right.setExpression("Placement.Rotation.Angle", "180deg - Dimensions.Opening")
+doc.recompute()
+view = Gui.activeDocument().activeView()
+view.setCameraOrientation(App.Rotation(V(), V(0, 0, 1), V(-0.24, -1, 0.28), "ZYX"), False)
+view.fitAll()
