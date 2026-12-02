@@ -5,9 +5,10 @@ import { act } from 'react-dom/test-utils';
 
 import { resolve } from '#root/ts/future/future.js';
 
-const fetchJournal = jest.fn<
-	(path: string, options?: { signal?: AbortSignal }) => Promise<unknown>
->();
+const fetchJournal =
+	jest.fn<
+		(path: string, options?: { signal?: AbortSignal }) => Promise<unknown>
+	>();
 jest.unstable_mockModule('openapi-fetch', () => ({
 	default: () => ({ GET: fetchJournal }),
 }));
@@ -19,7 +20,8 @@ jest.unstable_mockModule('#root/ts/oidc/oidc.js', () => ({
 		}),
 	},
 }));
-const { useGetJournal, useGetJournalUploads } = await import('./useZemnMeApi.js');
+const { useGetJournal, useGetJournalUploads, useJournalTimeline } =
+	await import('./useZemnMeApi.js');
 
 function JournalSummary({ enabled = true }: { readonly enabled?: boolean }) {
 	return useGetJournal(resolve('test-token'), enabled)(
@@ -152,3 +154,86 @@ it.each([JournalSummary, UploadSummary])(
 		}
 	}
 );
+
+it('discards an older in-flight page when the first page changes and retries the current cursor', async () => {
+	jest.useFakeTimers();
+	const client = new QueryClient({
+		defaultOptions: { queries: { retry: false } },
+	});
+	const container = document.createElement('div');
+	const root = createRoot(container);
+	const entry = (id: string) => ({
+		id,
+		recordedAt: '2026-12-01T00:00:00Z',
+		timeZone: 'UTC',
+		wordCount: 1,
+		excerpt: id,
+	});
+	function Timeline({ head }: { head: string }) {
+		const timeline = useJournalTimeline(resolve('token'), {
+			entries: [entry(head)],
+			next: head,
+		});
+		return (
+			<>
+				<output>
+					{timeline.entries.map(note => note.id).join(' ')}
+				</output>
+				{timeline.hasNextPage && (
+					<button onClick={() => void timeline.fetchNextPage()}>
+						{timeline.isFetchNextPageError ? 'Retry' : 'More'}
+					</button>
+				)}
+			</>
+		);
+	}
+	const render = (head: string) =>
+		act(async () => {
+			root.render(
+				<QueryClientProvider client={client}>
+					<Timeline head={head} />
+				</QueryClientProvider>
+			);
+		});
+	const tick = () =>
+		act(async () => {
+			await jest.advanceTimersByTimeAsync(1);
+		});
+	let finishOld: (value: unknown) => void = () => {};
+	try {
+		await render('old');
+		fetchJournal.mockImplementationOnce(
+			() =>
+				new Promise(resolvePage => {
+					finishOld = resolvePage;
+				})
+		);
+		await act(async () => {
+			container.querySelector('button')!.click();
+		});
+		await render('new');
+		finishOld({ data: { entries: [entry('obsolete')] } });
+		await tick();
+		expect(container.querySelector('output')?.textContent).toBe('new');
+		fetchJournal.mockRejectedValueOnce(new Error('offline'));
+		await act(async () => {
+			container.querySelector('button')!.click();
+		});
+		await tick();
+		expect(container.querySelector('button')?.textContent).toBe('Retry');
+		fetchJournal.mockResolvedValueOnce({
+			data: { entries: [entry('older')] },
+		});
+		await act(async () => {
+			container.querySelector('button')!.click();
+		});
+		await tick();
+		expect(container.querySelector('output')?.textContent).toBe(
+			'new older'
+		);
+		expect(container.querySelector('button')).toBeNull();
+	} finally {
+		await act(async () => root.unmount());
+		client.clear();
+	}
+});

@@ -244,36 +244,40 @@ func openapiUUID(value string) uuid.UUID {
 	return parsed
 }
 
-func (s *Server) GetJournal(ctx context.Context, request GetJournalRequestObject) (GetJournalResponseObject, error) {
+func (s *Server) publishedJournalRecords(ctx context.Context) ([]JournalStoredRecord, journalGeneration, journalCurationState, error) {
 	subject, err := journalSubject(ctx)
 	if err != nil {
-		return nil, err
+		return nil, journalGeneration{}, journalCurationState{}, err
 	}
 	records, err := s.listJournalRecords(ctx, subject)
 	if err != nil {
-		return nil, err
+		return nil, journalGeneration{}, journalCurationState{}, err
 	}
-	generation, curationState, err := s.journalPublishedGeneration(ctx, records)
+	generation, state, err := s.journalPublishedGeneration(ctx, records)
+	if err != nil {
+		return nil, generation, state, err
+	}
+	return applyJournalGeneration(records, generation), generation, state, nil
+}
+
+func (s *Server) GetJournal(ctx context.Context, request GetJournalRequestObject) (GetJournalResponseObject, error) {
+	records, generation, curationState, err := s.publishedJournalRecords(ctx)
 	if err != nil {
 		return nil, err
 	}
-	records = applyJournalGeneration(records, generation)
 	var browse *JournalBrowse
 	var start, end time.Time
 	view := ""
 	if request.Params.View != nil {
 		view = string(*request.Params.View)
-		sort.SliceStable(records, func(i, j int) bool {
-			if records[i].Entry == nil {
-				return false
-			}
-			if records[j].Entry == nil {
-				return true
-			}
-			return records[i].Entry.RecordedAt.After(records[j].Entry.RecordedAt)
-		})
+		sortJournalRecords(records)
+
 		selection, from, to := journalBrowse(records, view, request.Params.At, time.Now().UTC())
 		browse, start, end = &selection, from, to
+		if view == "overview" {
+			page := timelinePage(records, time.Time{}, "")
+			browse.Timeline = &page
+		}
 	}
 	entries := make([]JournalEntry, 0)
 	summaries := make([]JournalSummary, 0)

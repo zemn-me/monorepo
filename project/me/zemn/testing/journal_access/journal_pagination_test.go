@@ -69,7 +69,7 @@ func TestJournalSelectedDayNavigation(t *testing.T) {
 	}
 	var paths []string
 	var dates []time.Time
-	for index := range 24 {
+	for index := range 26 {
 		audio := browserhelpers.TestWAV()
 		audio[len(audio)-8] = byte(index + 100)
 		path := filepath.Join(t.TempDir(), fmt.Sprintf("selected-day-%02d.wav", index))
@@ -160,6 +160,66 @@ func TestJournalSelectedDayNavigation(t *testing.T) {
 		}
 		assertSelectedDay(index)
 	}
+	// The overview initially loads the newest page. Scrolling brings the oldest
+	// entry into the same timeline, including its dated rail and working link.
+	if err := driver.Get(root.String()); err != nil {
+		t.Fatal(err)
+	}
+	const gallery = "section[aria-label='Journal entries']"
+	const oldestTile = gallery + " a:has(time[datetime^='2010-01-01'])"
+	if _, err := browserhelpers.WaitForElement(driver, selenium.ByCSSSelector, gallery+" button"); err != nil {
+		t.Fatal("missing next page of entries", err)
+	}
+	if found, err := driver.FindElements(selenium.ByCSSSelector, oldestTile); err != nil || len(found) != 0 {
+		t.Fatalf("oldest entry unexpectedly loaded before scrolling: %v %v", found, err)
+	}
+	if err := driver.WaitWithTimeout(func(wd selenium.WebDriver) (bool, error) {
+		_, err := wd.ExecuteScript("document.querySelector(arguments[0])?.scrollIntoView({block:'center', behavior:'instant'})", []any{gallery + " button"})
+		if err != nil {
+			return false, err
+		}
+		found, err := wd.FindElements(selenium.ByCSSSelector, oldestTile)
+		return len(found) > 0, err
+	}, 30*time.Second); err != nil {
+		t.Fatal("scrolling did not reveal the January 1 entry", err)
+	}
+	for _, width := range []int{1280, 390} {
+		if err := driver.ExecuteChromiumCommand("Emulation.setDeviceMetricsOverride", map[string]any{
+			"width": width, "height": 900, "deviceScaleFactor": 1, "mobile": false,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		aligned, err := driver.ExecuteScript(`
+			const gallery = document.querySelector(arguments[0]);
+			const rail = gallery.querySelector('h3 time[datetime="2010-01"]');
+			const january = rail.closest('h3').nextElementSibling;
+			const tiles = [...january.querySelectorAll('a')];
+			const dates = tiles.map(tile => tile.querySelector('time').dateTime.slice(0, 10));
+			return rail.getBoundingClientRect().right <= january.getBoundingClientRect().left &&
+				tiles.every(tile => {
+					const excerpt = tile.querySelector('p span');
+					if (!excerpt?.textContent.trim()) return false;
+					const box = excerpt.getBoundingClientRect();
+					const visibleHeight = Math.min(box.bottom, tile.getBoundingClientRect().bottom) - box.top;
+					return visibleHeight + 0.5 >= parseFloat(getComputedStyle(excerpt).lineHeight);
+				}) &&
+				dates.length === 26 && new Set(dates).size === dates.length &&
+				dates[0] === '2010-01-26' && dates.at(-1) === '2010-01-01' &&
+				document.documentElement.scrollWidth <= innerWidth;
+		`, []any{gallery})
+		if err != nil || aligned != true {
+			t.Fatalf("January gallery dates, excerpts or left rail at %dpx: %v %v", width, aligned, err)
+		}
+		browserhelpers.SaveNavigationScreenshot(t, driver, fmt.Sprintf("journal-timeline-%d.png", width))
+	}
+	oldest, err := driver.FindElement(selenium.ByCSSSelector, oldestTile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := browserhelpers.ClickElementInView(driver, oldest); err != nil {
+		t.Fatal(err)
+	}
+	assertSelectedDay(0)
 	visitDay(23)
 	visitDay(0)
 

@@ -54,7 +54,7 @@ export function journalPlaybackHref(
 }
 
 export function journalEntryHref(
-	entry: JournalEntry,
+	entry: Pick<JournalEntry, 'id' | 'recordedAt'>,
 	seconds?: number
 ): string {
 	const query = new URLSearchParams({
