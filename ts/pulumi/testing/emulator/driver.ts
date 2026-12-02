@@ -224,14 +224,21 @@ try {
 			stackName: 'fixtures',
 			async program() {
 				const zones: Record<string, pulumi.Output<string>> = {};
-				for (const domain of [
+				const fixtureDomains = [
 					'shadwell.im',
 					'zemn.me',
 					'pleaseintroducemetoyour.dog',
 					'eggsfordogs.com',
 					'waxingincandescent.com',
 					'baby.computer',
-				]) {
+				];
+				for (const domain of fixtureDomains) {
+					// Production creates the authoritative zone for this external domain.
+					if (
+						scenario === 'production' &&
+						domain === 'eggsfordogs.com'
+					)
+						continue;
 					zones[domain] = new aws.route53.Zone(
 						domain.replaceAll('.', '-'),
 						{ name: domain }
@@ -251,7 +258,14 @@ try {
 				};
 				// ACM resolves public DNS through the emulated registry, so creating
 				// a hosted zone alone no longer makes its challenge records visible.
-				for (const domain of Object.keys(zones)) {
+				for (const domain of fixtureDomains) {
+					// Production registers this domain itself. The emulator does not
+					// create its hosted zone on registration, so keep the zone fixture.
+					if (
+						scenario === 'production' &&
+						domain === 'waxingincandescent.com'
+					)
+						continue;
 					new aws.route53domains.Domain(
 						domain === 'baby.computer'
 							? 'baby-registration'
