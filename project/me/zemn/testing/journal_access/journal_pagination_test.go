@@ -163,7 +163,7 @@ func TestJournalSelectedDayNavigation(t *testing.T) {
 	}
 	// A compact viewport leaves the third page outside the preload buffer.
 	if err := driver.ExecuteChromiumCommand("Emulation.setDeviceMetricsOverride", map[string]any{
-		"width": 390, "height": 400, "deviceScaleFactor": 1, "mobile": false,
+		"width": 390, "height": 300, "deviceScaleFactor": 1, "mobile": false,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -233,9 +233,19 @@ func TestJournalSelectedDayNavigation(t *testing.T) {
 			const january = rail.closest('h3').nextElementSibling;
 			const tiles = [...january.querySelectorAll('a')];
 			const dates = tiles.map(tile => tile.querySelector('time').dateTime.slice(0, 10));
-			return rail.getBoundingClientRect().right <= january.getBoundingClientRect().left &&
+			// Include the trailing gutter on each rectangle so adjacent tiles
+			// exactly cover the list, even when the final row has just one tile.
+			const bounds = january.getBoundingClientRect();
+			const gap = parseFloat(getComputedStyle(january).gap);
+			const tileArea = tiles.reduce((area, tile) => {
+				const box = tile.getBoundingClientRect();
+				return area + (box.width + gap) * (box.height + gap);
+			}, 0);
+			const listArea = (bounds.width + gap) * (bounds.height + gap);
+			return rail.getBoundingClientRect().right <= bounds.left &&
+				Math.abs(tileArea / listArea - 1) < 0.001 &&
 				tiles.every(tile => {
-					const excerpt = tile.querySelector('p span');
+					const excerpt = tile.querySelector('p');
 					if (!excerpt?.textContent.trim()) return false;
 					const box = excerpt.getBoundingClientRect();
 					const visibleHeight = Math.min(box.bottom, tile.getBoundingClientRect().bottom) - box.top;
@@ -246,7 +256,7 @@ func TestJournalSelectedDayNavigation(t *testing.T) {
 				document.documentElement.scrollWidth <= innerWidth;
 		`, []any{gallery})
 		if err != nil || aligned != true {
-			t.Fatalf("January gallery dates, excerpts or left rail at %dpx: %v %v", width, aligned, err)
+			t.Fatalf("January gallery packing, dates, excerpts or left rail at %dpx: %v %v", width, aligned, err)
 		}
 		browserhelpers.SaveNavigationScreenshot(t, driver, fmt.Sprintf("journal-timeline-%d.png", width))
 	}
