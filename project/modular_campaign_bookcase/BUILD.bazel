@@ -1,3 +1,4 @@
+load("//bzl:rules.bzl", "bazel_lint")
 load("//md:rules.bzl", "md_files")
 
 md_files(
@@ -11,4 +12,9 @@ md_files(
         "wraparound.gif",
     ],
     visibility = ["//:__subpackages__"],
+)
+
+bazel_lint(
+    name = "bazel_lint",
+    srcs = ["BUILD.bazel"],
 )
