@@ -74,10 +74,7 @@ const cmd = new Command('presubmit')
 					'--noshow_loading_progress'
 				)
 			);
-			const pullRequest = process.env['GITHUB_EVENT_NAME'] === 'pull_request';
-			await Task(
-				pullRequest ? 'Run small and medium Bazel tests.' : 'Run all Bazel tests.'
-			)(
+			await Task('Run all Bazel tests.')(
 				Bazel.Bazel(
 					cwd,
 					'test',
@@ -88,9 +85,6 @@ const cmd = new Command('presubmit')
 						? ['//ci/deploy:bundle', '--symlink_prefix=dist/candidate-']
 						: []),
 					`--config=${process.env['BAZEL_CI_CONFIG'] ?? 'ci'}`,
-					...(pullRequest
-						? ['--build_tests_only', '--test_size_filters=small,medium']
-						: []),
 					...(process.env['BAZEL_TEST_UNCACHED'] === 'true'
 						? ['--nocache_test_results']
 						: [])

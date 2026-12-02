@@ -5,9 +5,8 @@ For more detail, it's best to read [presubmit.yml].
 
 [presubmit.yml]: /.github/workflows/presubmit.yml
 
-Pull requests run Bazel tests sized `small` or `medium` and build only the
-targets those tests need. The merge queue builds and tests `//...` across all
-sizes on the combined commit, including the deployment bundle and its smoke test.
+Pull requests and the merge queue both run `bazel test //...` across all test sizes.
+The merge queue also requests the deployment bundle as a top-level build output.
 Both stages run the Go module and Gazelle checks. After they pass, the merge-group
 Presubmit publishes its bundle and dispatches Staging on the tested queue ref.
 Staging verifies the artifact against the successful build, ref and commit before deploying.
@@ -28,7 +27,7 @@ Node execution and hosted-runner disk cleanup. To refresh the lock after a
 `uses:` change, run `./sh/bin/bazel run //ci/workflows:action_lock`.
 Renovate refreshes this lock through the shared `./sh/postUpgrade.sh` hook.
 
-The merge queue repeats the Tiberian Sun browser integration test five times through
+Presubmit repeats the Tiberian Sun browser integration test five times through
 `ci-local` (also inherited by both remote CI profiles). Every run must pass;
 automatic test retries are disabled. The BEP annotator emits an error for any
 `FLAKY` summary, which the presubmit runner treats as a failure even if Bazel
