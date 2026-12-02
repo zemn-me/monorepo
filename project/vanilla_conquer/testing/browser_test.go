@@ -3,6 +3,8 @@ package testing_test
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"image"
 	"image/png"
 	"math"
@@ -634,38 +636,48 @@ func TestSkipDownloadingCinematic(t *testing.T) {
 func TestCinematicNavigation(t *testing.T) {
 	driver, clock := newBrowser(t, 800, 600)
 	base, release := holdCinematics(t)
-	if err := driver.Get(base + "/experiments"); err != nil {
-		t.Fatal(err)
-	}
+	experimentsURL := base + "/experiments"
 	const redAlertLink = `a[href="/experiments/red-alert"]`
-	link, err := driver.FindElement(selenium.ByCSSSelector, redAlertLink)
-	if err != nil {
+	clickRedAlert := func() error {
+		// Eager navigation can expose a link before React replaces its DOM node.
+		// Look it up again on a stale reference, but do not retry other click errors.
+		return driver.WaitWithTimeout(func(w selenium.WebDriver) (bool, error) {
+			advance(t, clock, 100*time.Millisecond)
+			links, err := w.FindElements(selenium.ByCSSSelector, redAlertLink)
+			if err != nil || len(links) == 0 {
+				return false, err
+			}
+			visible, err := links[0].IsDisplayed()
+			if err == nil && visible {
+				current, urlErr := w.CurrentURL()
+				if urlErr != nil {
+					return false, urlErr
+				}
+				if current != experimentsURL {
+					return false, fmt.Errorf("unexpected experiments URL: got %q, want %q", current, experimentsURL)
+				}
+				err = links[0].Click()
+			}
+			var webdriverErr *selenium.Error
+			if errors.As(err, &webdriverErr) && webdriverErr.Err == "stale element reference" {
+				return false, nil
+			}
+			return visible && err == nil, err
+		}, 10*time.Second)
+	}
+	if err := driver.Get(experimentsURL); err != nil {
 		t.Fatal(err)
 	}
-	if err := link.Click(); err != nil {
-		t.Fatal(err)
+	if err := clickRedAlert(); err != nil {
+		t.Fatalf("open Red Alert from experiments: %v", err)
 	}
 	button(t, driver, clock, "Skip cinematic")
 	if err := driver.Back(); err != nil {
 		t.Fatal(err)
 	}
 	release()
-	if err := driver.WaitWithTimeout(func(w selenium.WebDriver) (bool, error) {
-		advance(t, clock, 100*time.Millisecond)
-		links, err := w.FindElements(selenium.ByCSSSelector, redAlertLink)
-		if err != nil || len(links) == 0 {
-			return false, err
-		}
-		link = links[0]
-		return link.IsDisplayed()
-	}, 10*time.Second); err != nil {
-		t.Fatalf("return to experiments: %v", err)
-	}
-	if current, err := driver.CurrentURL(); err != nil || current != base+"/experiments" {
-		t.Fatalf("unexpected URL after Back: %q, %v", current, err)
-	}
-	if err := link.Click(); err != nil {
-		t.Fatal(err)
+	if err := clickRedAlert(); err != nil {
+		t.Fatalf("reopen Red Alert after Back: %v", err)
 	}
 	waitMovie(t, driver, clock, 1)
 	waitMenu(t, driver, clock, "cinematic-navigation-restarted", 268)
