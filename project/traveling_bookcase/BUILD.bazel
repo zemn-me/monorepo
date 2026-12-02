@@ -1,0 +1,12 @@
+load("//md:rules.bzl", "md_files")
+
+md_files(
+    name = "md",
+    srcs = ["README.md"],
+    refs = [
+        "TravelingBookcase.FCMacro",
+        "closed.png",
+        "open.png",
+    ],
+    visibility = ["//:__subpackages__"],
+)
