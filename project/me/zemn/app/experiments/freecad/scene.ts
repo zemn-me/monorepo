@@ -124,7 +124,7 @@ export async function openAssembly(
 		{ signal }
 	);
 	function pose(name: string) {
-		renderer.setWorld(surfaces(model, name), { optimizeForOrbit: true });
+		renderer.setWorld(surfaces(model, name));
 		ready = true;
 		redraw();
 	}

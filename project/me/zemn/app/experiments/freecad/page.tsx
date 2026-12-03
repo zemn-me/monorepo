@@ -186,11 +186,15 @@ function Assembly({ design }: { design: (typeof designs)[number] }) {
 									<input
 										type="checkbox"
 										checked={rotation.spinning}
-										onChange={e =>
-											viewer.setSpinning(
-												e.currentTarget.checked
-											)
-										}
+										onChange={e => {
+											const spinning =
+												e.currentTarget.checked;
+											setRotation(current => ({
+												...current,
+												spinning,
+											}));
+											viewer.setSpinning(spinning);
+										}}
 									/>
 								</label>
 							)}

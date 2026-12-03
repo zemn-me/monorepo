@@ -17,7 +17,6 @@ type Vertex = {
 	xy: string;
 };
 interface Polygon {
-	paint: number;
 	vertices: Vertex[];
 	fill: string;
 	doubleSided: boolean;
@@ -29,7 +28,7 @@ interface Branch {
 	back: Branch | null;
 }
 
-/** Compile immutable BSP fragments once. Equal coordinates from CAD seams and
+/** Compile immutable BSP fragments once. Equal coordinates from mesh seams and
  * BSP intersections share a single camera transform and SVG coordinate string. */
 export function prepareSVGWorld(trees: readonly (FaceBSP | null)[]) {
 	const vertices = new Map<string, Vertex>();
@@ -42,18 +41,12 @@ export function prepareSVGWorld(trees: readonly (FaceBSP | null)[]) {
 		}
 		return v;
 	}
-	const palette = new Map<string, number>();
-	function paintId(fill: string) {
-		if (!palette.has(fill)) palette.set(fill, palette.size);
-		return palette.get(fill)!;
-	}
 	function compile(tree: FaceBSP | null): Branch | null {
 		if (!tree) return null;
 		return tree((plane, faces, front, back) => ({
 			plane,
 			faces: faces.map((face: StyledFace3D) =>
 				face((points, fill, _layer, doubleSided) => ({
-					paint: paintId(fill),
 					vertices: points.map(vertex),
 					fill,
 					doubleSided,
@@ -83,14 +76,15 @@ export function prepareSVGWorld(trees: readonly (FaceBSP | null)[]) {
 			project(v);
 		}
 
-		// A paint may move earlier only across paths with disjoint screen bounds.
-		// Track the last paint on each tile; include the stroke and antialiased edge.
-		const tile = 2;
-		const cols = Math.ceil(width / tile),
-			rows = Math.ceil(height / tile);
-		const previous = new Int32Array(cols * rows);
-		const covered = new Uint8Array(cols * rows);
-		const runs: ([string, string] | undefined)[] = [];
+		const runs: {
+			fill: string;
+			path: string;
+			left: number;
+			right: number;
+			top: number;
+			bottom: number;
+		}[] = [];
+		const lastPaint = new Map<string, number>();
 		function draw(face: Polygon) {
 			let points = face.vertices;
 			if (
@@ -117,9 +111,12 @@ export function prepareSVGWorld(trees: readonly (FaceBSP | null)[]) {
 				right = -Infinity,
 				top = Infinity,
 				bottom = -Infinity;
+			const origin = points[0]!;
 			let prev = points[points.length - 1]!;
 			for (const v of points) {
-				area += prev.x * v.y - prev.y * v.x;
+				area +=
+					(prev.x - origin.x) * (v.y - origin.y) -
+					(prev.y - origin.y) * (v.x - origin.x);
 				left = Math.min(left, v.x);
 				right = Math.max(right, v.x);
 				top = Math.min(top, v.y);
@@ -134,65 +131,7 @@ export function prepareSVGWorld(trees: readonly (FaceBSP | null)[]) {
 				top > height
 			)
 				return;
-			const x0 = Math.max(0, Math.floor((left - 1) / tile)),
-				x1 = Math.min(cols - 1, Math.floor((right + 1) / tile));
-			const y0 = Math.max(0, Math.floor((top - 1) / tile)),
-				y1 = Math.min(rows - 1, Math.floor((bottom + 1) / tile));
-			let visible = false;
-			for (let row = y0; row <= y1 && !visible; row++)
-				for (let i = row * cols + x0; i <= row * cols + x1; i++)
-					if (!covered[i]) {
-						visible = true;
-						break;
-					}
-			if (!visible) return;
-			let lower = 0;
-			for (let row = y0; row <= y1; row++)
-				for (let i = row * cols + x0; i <= row * cols + x1; i++)
-					lower = Math.max(lower, previous[i]!);
-			// A rank fixes a paint in a repeating palette. Only overlapping tiles constrain the next rank.
-			const rank =
-				lower +
-				((face.paint - (lower % palette.size) + palette.size) %
-					palette.size);
-			for (let row = y0; row <= y1; row++)
-				previous.fill(rank, row * cols + x0, row * cols + x1 + 1);
-			if (area !== 0 && right - left >= tile && bottom - top >= tile) {
-				// Cover a tile only when all four corners lie inside this convex
-				// BSP polygon, with a one-pixel inset for antialiasing.
-				const sign = area < 0 ? -1 : 1;
-				for (let y = y0; y <= y1; y++) {
-					let lo = x0,
-						hi = x1;
-					for (let j = 0; j < points.length && lo <= hi; j++) {
-						const a = points[j]!,
-							b = points[(j + 1) % points.length]!;
-						const dx = (b.x - a.x) * sign,
-							dy = (b.y - a.y) * sign;
-						const rowY = (dx >= 0 ? y : y + 1) * tile;
-						const boundary =
-							dx * (rowY - a.y) +
-							dy * a.x -
-							(Math.abs(dx) + Math.abs(dy));
-						if (dy > 0)
-							hi = Math.min(
-								hi,
-								Math.floor(boundary / (dy * tile)) - 1
-							);
-						else if (dy < 0)
-							lo = Math.max(
-								lo,
-								Math.ceil(boundary / (dy * tile))
-							);
-						else if (boundary < 0) {
-							lo = hi + 1;
-							break;
-						}
-					}
-					if (lo <= hi)
-						covered.fill(1, y * cols + lo, y * cols + hi + 1);
-				}
-			}
+			// Normalize winding so overlapping subpaths of the same opaque paint cannot cancel.
 			let path = 'M';
 			for (const v of area < 0 ? [...points].reverse() : points) {
 				if (!v.xy)
@@ -203,21 +142,52 @@ export function prepareSVGWorld(trees: readonly (FaceBSP | null)[]) {
 						' ';
 				path += v.xy;
 			}
-			const run = runs[rank];
-			if (run) run[1] += path + 'Z';
-			else runs[rank] = [face.fill, path + 'Z'];
+			// Pull a face into the previous run of its paint only if it crosses
+			// no intervening painted bounds. Include stroke and antialiasing.
+			// Bound the search even on meshes with thousands of different colors.
+			const last = lastPaint.get(face.fill);
+			if (last !== undefined && runs.length - last <= 16) {
+				let i = runs.length - 1;
+				for (; i > last; i--) {
+					const intervening = runs[i]!;
+					if (
+						left <= intervening.right + 2 &&
+						right >= intervening.left - 2 &&
+						top <= intervening.bottom + 2 &&
+						bottom >= intervening.top - 2
+					)
+						break;
+				}
+				if (i === last) {
+					const run = runs[last]!;
+					run.path += path + 'Z';
+					run.left = Math.min(run.left, left);
+					run.right = Math.max(run.right, right);
+					run.top = Math.min(run.top, top);
+					run.bottom = Math.max(run.bottom, bottom);
+					return;
+				}
+			}
+			lastPaint.set(face.fill, runs.length);
+			runs.push({
+				fill: face.fill,
+				path: path + 'Z',
+				left,
+				right,
+				top,
+				bottom,
+			});
 		}
 		const eye = pose.position;
 		function visit(node: Branch | null) {
 			if (!node) return;
 			const [a, b, c, d] = node.plane;
 			const front = x(eye) * a + y(eye) * b + z(eye) * c >= d;
-			visit(front ? node.front : node.back);
-			for (let i = node.faces.length - 1; i >= 0; i--)
-				draw(node.faces[i]!);
 			visit(front ? node.back : node.front);
+			for (const face of node.faces) draw(face);
+			visit(front ? node.front : node.back);
 		}
-		for (let i = roots.length - 1; i >= 0; i--) visit(roots[i]!);
-		return runs.reverse();
+		for (const root of roots) visit(root);
+		return runs;
 	};
 }

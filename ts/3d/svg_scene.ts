@@ -139,7 +139,7 @@ export function createSVGRenderer(svg: SVGSVGElement, host: SVGElement = svg) {
 	// Reuse the server frame's nodes. The first live draw refreshes their contents
 	// before any unused slots are removed, so startup never clears the visible park.
 	const pool: PaintSlot[] = [
-		...group.querySelectorAll<SVGGElement>(':scope > g'),
+		...group.querySelectorAll<SVGGElement>(':scope > g:not(.svg-orbit)'),
 	].map(node => {
 		const paths = [
 			...node.querySelectorAll<SVGPathElement>(':scope > path'),
@@ -156,14 +156,21 @@ export function createSVGRenderer(svg: SVGSVGElement, host: SVGElement = svg) {
 	let used = 0,
 		frame = 0;
 	let previous: PaintSlot[] = [...pool];
+	let opaqueWorld = false,
+		lastFrameWasStatic = false;
 	let projectWorld: ReturnType<typeof prepareSVGWorld> | undefined;
-	const orbitGroup = document.createElementNS(namespace, 'g');
+	const orbitGroup =
+		group.querySelector<SVGGElement>(':scope > g.svg-orbit') ??
+		document.createElementNS(namespace, 'g');
+	orbitGroup.setAttribute('class', 'svg-orbit');
 	// Integer SVG coordinates in hundredths of a CSS pixel retain the normal projection precision.
 	orbitGroup.setAttribute('transform', 'scale(.01)');
 	orbitGroup.setAttribute('stroke-width', '40');
 	orbitGroup.setAttribute('fill', 'currentColor');
 	orbitGroup.setAttribute('stroke', 'currentColor');
-	const orbitPaths: { node: SVGPathElement; fill: string }[] = [];
+	const orbitPaths = [
+		...orbitGroup.querySelectorAll<SVGPathElement>(':scope > path'),
+	].map(node => ({ node, fill: node.getAttribute('color') ?? '' }));
 	let cameraKey = '';
 	let viewBox = svg.getAttribute('viewBox') ?? '';
 	let projections = new WeakMap<StyledFace3D, RenderedFace2D | null>();
@@ -230,26 +237,20 @@ export function createSVGRenderer(svg: SVGSVGElement, host: SVGElement = svg) {
 	}
 
 	return {
-		setWorld(
-			faces: readonly StyledFace3D[],
-			{ optimizeForOrbit = false } = {}
-		) {
-			const opaque =
-				optimizeForOrbit &&
-				faces.every(face => /^#[0-9a-f]{6}$/i.test(faceFill(face)));
+		setWorld(faces: readonly StyledFace3D[]) {
+			opaqueWorld =
+				faces.length > 0 &&
+				faces.every(face =>
+					/^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(faceFill(face))
+				);
+			lastFrameWasStatic = false;
+			projectWorld = undefined;
 			world = new Map(
 				[...byLayer(faces)].map(([layer, polygons]) => [
 					layer,
-					buildFaceBSP(polygons, opaque),
+					buildFaceBSP(polygons),
 				])
 			);
-			projectWorld = opaque
-				? prepareSVGWorld(
-						[...world]
-							.sort(([a], [b]) => a - b)
-							.map(([, tree]) => tree)
-					)
-				: undefined;
 			slots = new Map();
 			used = 0;
 			cameraKey = '';
@@ -266,7 +267,23 @@ export function createSVGRenderer(svg: SVGSVGElement, host: SVGElement = svg) {
 			frame++;
 			const { width, height } = projection;
 			const key = JSON.stringify([camera, projection]);
-			if (key !== cameraKey) {
+			const changedView = key !== cameraKey;
+			const staticFrame = faces.length === 0;
+			// Moving actors need stable insertion slots. A camera orbit over an opaque,
+			// stationary world can instead combine paint runs across BSP nodes.
+			if (
+				opaqueWorld &&
+				staticFrame &&
+				lastFrameWasStatic &&
+				changedView &&
+				!projectWorld
+			) {
+				projectWorld = prepareSVGWorld(
+					[...world].sort(([a], [b]) => a - b).map(([, tree]) => tree)
+				);
+			}
+			lastFrameWasStatic = staticFrame;
+			if (changedView) {
 				// BSP planes are independent of the eye; orbiting only changes traversal
 				// and projection. Keep their SVG slots and geometry alive across views.
 				for (const entry of pool) entry.painted = false;
@@ -278,15 +295,17 @@ export function createSVGRenderer(svg: SVGSVGElement, host: SVGElement = svg) {
 				svg.setAttribute('viewBox', bounds);
 				viewBox = bounds;
 			}
-			if (projectWorld && !faces.length) {
+			if (projectWorld && staticFrame) {
+				if (!changedView && orbitGroup.parentNode === group) return;
 				if (orbitGroup.parentNode !== group) {
 					group.replaceChildren(orbitGroup);
 					previous = [];
 				}
 				let usedPaths = 0;
-				for (const run of projectWorld(camera, projection)) {
-					if (!run) continue;
-					const [fill, d] = run;
+				for (const { fill, path: d } of projectWorld(
+					camera,
+					projection
+				)) {
 					let path = orbitPaths[usedPaths++];
 					if (!path) {
 						path = {

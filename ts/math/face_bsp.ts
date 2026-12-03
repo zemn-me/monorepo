@@ -156,24 +156,15 @@ function partition(
 }
 
 /** Splitting crossing polygons is essential: a single average depth cannot order them. */
-export function buildFaceBSP(
-	input: readonly StyledFace3D[],
-	optimizeForOrbit = false
-): FaceBSP | null {
-	return build(
-		input.filter(face => facePlane(face) !== null),
-		undefined,
-		undefined,
-		optimizeForOrbit
-	);
+export function buildFaceBSP(input: readonly StyledFace3D[]): FaceBSP | null {
+	return build(input.filter(face => facePlane(face) !== null));
 }
 
 // Entry points reject degenerate faces once; partitioning preserves valid planes.
 function build(
 	faces: readonly StyledFace3D[],
 	eye?: Point3D,
-	output?: StyledFace3D[],
-	optimizeForOrbit = false
+	output?: StyledFace3D[]
 ): FaceBSP | null {
 	if (!faces.length) return null;
 	// Equal opaque color cannot occlude itself. Keep it as one batch until a foreign
@@ -195,62 +186,9 @@ function build(
 	let best = facePlane(faces[0]!)!,
 		bestScore = Infinity;
 	const stride = Math.max(1, Math.floor(faces.length / 4));
-	const sampleStride = optimizeForOrbit
-		? 1
-		: Math.max(1, Math.floor(faces.length / 32));
+	const sampleStride = Math.max(1, Math.floor(faces.length / 32));
 	const candidates: Plane[] = [];
-	if (optimizeForOrbit) {
-		if (faces.length > 20) {
-			// CAD components often have an axial separating plane. Search actual
-			// polygon bounds for a balanced cut before splitting through fittings.
-			for (const [axis, coord] of [x, y, z].entries()) {
-				const starts: number[] = [],
-					ends: number[] = [];
-				for (const face of faces) {
-					let lo = Infinity,
-						hi = -Infinity;
-					for (const p of faceVertices(face)) {
-						const v = coord(p);
-						lo = Math.min(lo, v);
-						hi = Math.max(hi, v);
-					}
-					starts.push(lo);
-					ends.push(hi);
-				}
-				starts.sort((a, b) => a - b);
-				ends.sort((a, b) => a - b);
-				let below = 0,
-					above = 0,
-					score = Infinity,
-					cut = 0;
-				for (const pos of starts) {
-					while (below < ends.length && ends[below]! <= pos + epsilon)
-						below++;
-					while (
-						above < starts.length &&
-						starts[above]! < pos - epsilon
-					)
-						above++;
-					const front = faces.length - below,
-						back = above;
-					if (!front || !back) continue;
-					const cost =
-						Math.max(0, back - below) * 32 + Math.abs(front - back);
-					if (cost < score) {
-						score = cost;
-						cut = pos;
-					}
-				}
-				if (score < Infinity)
-					candidates.push([
-						Number(axis === 0),
-						Number(axis === 1),
-						Number(axis === 2),
-						cut,
-					]);
-			}
-		}
-	} else if (faces.length > 32) {
+	if (faces.length > 32) {
 		let minX = Infinity,
 			minY = Infinity,
 			minZ = Infinity;
@@ -293,8 +231,7 @@ function build(
 			if (negative) back++;
 			if (positive && negative) splits++;
 		}
-		const score =
-			splits * (optimizeForOrbit ? 32 : 8) + Math.abs(front - back);
+		const score = splits * 8 + Math.abs(front - back);
 		if (score < bestScore) {
 			best = plane;
 			bestScore = score;
@@ -310,8 +247,8 @@ function build(
 		build(facing ? front : back, eye, output);
 		return null;
 	}
-	const ahead = build(front, undefined, undefined, optimizeForOrbit),
-		behind = build(back, undefined, undefined, optimizeForOrbit);
+	const ahead = build(front),
+		behind = build(back);
 	return use => use(best, coplanar, ahead, behind, false);
 }
 
