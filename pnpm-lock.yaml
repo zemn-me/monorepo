@@ -340,8 +340,8 @@ importers:
         specifier: 8.5.3
         version: 8.5.3(react-router@8.5.3(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(typescript@7.0.2)
       '@schemastore/package':
-        specifier: 1.0.5
-        version: 1.0.5
+        specifier: 1.0.7
+        version: 1.0.7
       '@sinonjs/fake-timers':
         specifier: 15.5.0
         version: 15.5.0
@@ -3210,8 +3210,8 @@ packages:
     resolution: {integrity: sha512-qPniAxmwWkdxC814p3hDA8yn10z0Oi2IDKC66VzYP/4a+YWu4cSs/+1MUdzb+fgvpoK9LLdugqSahxSQpwVY2w==}
     engines: {node: '>=20.9.0'}
 
-  '@schemastore/package@1.0.5':
-    resolution: {integrity: sha512-pFtR/yIAy5Hl7cyKFrAjeSaCXlPf2LCrUdxGep5goiKL6ZT9qQnmsZVBSAAVhk4tKRsgRURahQicrivUZ2d4Bg==}
+  '@schemastore/package@1.0.7':
+    resolution: {integrity: sha512-XNi7rhVVo9iqWFONzbGjSeIBay2IsUunqR8vdX+UzvlhCYIauORBxXO07CaUwYw+v6dXbTgu3dikBXBxXtCI2w==}
 
   '@sec-ant/readable-stream@0.4.1':
     resolution: {integrity: sha512-831qok9r2t8AlxLko40y2ebgSDhenenCatLVeW/uBtnHPyhHOvG0C7TvfgecV+wHzIm5KUICgzmVpWS+IMEAeg==}
@@ -12096,7 +12096,7 @@ snapshots:
     transitivePeerDependencies:
       - '@types/node'
 
-  '@schemastore/package@1.0.5': {}
+  '@schemastore/package@1.0.7': {}
 
   '@sec-ant/readable-stream@0.4.1': {}
 
