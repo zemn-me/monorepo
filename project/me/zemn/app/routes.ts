@@ -107,6 +107,10 @@ export default [
 				path: 'experiments/article',
 			},
 			{
+				file: 'experiments/csp/page.js',
+				path: 'experiments/csp',
+			},
+			{
 				file: 'experiments/cultist/page.js',
 				path: 'experiments/cultist',
 			},

@@ -379,6 +379,7 @@ describe('zemn.me website', () => {
 					'Platonic Stress',
 					'Geometry of Music',
 					'Astrological Chart',
+					'CSP policy comparison',
 					'Elastic Tabstops',
 					'Flag emoji',
 					'Framing calculator',

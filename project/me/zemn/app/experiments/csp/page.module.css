@@ -1,0 +1,42 @@
+.fields {
+	display: grid;
+	gap: 0.6rem;
+}
+.fields label {
+	display: grid;
+	gap: 0.25rem;
+}
+.fields :is(input, select, textarea) {
+	box-sizing: border-box;
+	width: 100%;
+	min-height: 44px;
+	padding: 0.5rem;
+	font: inherit;
+	color: inherit;
+	background: var(--background-color);
+	border: 1px solid currentColor;
+}
+.fields textarea,
+.output {
+	font-family: monospace;
+}
+.scroll {
+	overflow: auto;
+}
+.scroll table {
+	width: 100%;
+	border-collapse: collapse;
+}
+.scroll :is(th, td) {
+	text-align: start;
+	vertical-align: top;
+	padding: 0.4rem;
+	border-bottom: 1px solid var(--line);
+}
+.scroll small {
+	display: block;
+}
+.output {
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
