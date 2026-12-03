@@ -154,6 +154,9 @@ const knownKeywords = new Set([
 	"'wasm-unsafe-eval'",
 	"'unsafe-hashes'",
 	"'report-sample'",
+	"'report-sha256'",
+	"'report-sha384'",
+	"'report-sha512'",
 	"'unsafe-allow-redirects'",
 	"'inline-speculation-rules'",
 	"'trusted-types-eval'",
@@ -163,7 +166,7 @@ function unknownQuotedSource(source: string) {
 	return (
 		source.startsWith("'") &&
 		!knownKeywords.has(source.toLowerCase()) &&
-		!/^'(?:nonce-|sha(?:256|384|512)-)[a-z0-9+/_-]+=*'$/i.test(source)
+		!/^'(?:nonce-|sha(?:256|384|512)-)[a-z0-9+/_-]+={0,2}'$/i.test(source)
 	);
 }
 
@@ -182,12 +185,20 @@ function matchesSource(source: string, origin: URL, url: URL): Verdict {
 	if (token.startsWith("'")) return 'Blocked';
 	if (/^[a-z][a-z0-9+.-]*:$/.test(token))
 		return checkScheme(token, url.protocol);
+	// CSP3 host-source. Validate path-absolute separately from the authority.
 	const match =
-		/^(?:([a-z][a-z0-9+.-]*:)\/\/)?(\*|(?:\*\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)*)(?::(\*|\d+))?(\/[a-z0-9._~!$&'()*+=:@%/-]*)?$/i.exec(
+		/^(?:([a-z][a-z0-9+.-]*:)\/\/)?(\*|(?:\*\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.?)(?::(\*|\d+))?(\/.*)?$/i.exec(
 			source
 		);
 	if (!match) return 'Needs browser check';
 	const [, scheme, host, port, path] = match;
+	// RFC 3986 §3.3 permits an empty segment after the first segment.
+	// CSP excludes literal commas and semicolons from pchar.
+	if (
+		path &&
+		!/^\/(?!\/)(?:[a-z0-9._~!$&'()*+=:@/-]|%[0-9a-f]{2})*$/i.test(path)
+	)
+		return 'Needs browser check';
 	const sourceScheme = scheme?.toLowerCase() ?? origin.protocol;
 	const schemeResult = checkScheme(sourceScheme, url.protocol);
 	if (schemeResult === 'Blocked') return 'Blocked';

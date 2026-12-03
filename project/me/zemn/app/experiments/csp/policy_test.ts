@@ -182,3 +182,35 @@ test.each([
 		)
 	).toBe(expected);
 });
+
+test.each([
+	['//assets/logo', '//assets/logo', 'Needs browser check'],
+	['/assets//logo', '/assets//logo', 'Matches'],
+	['/assets//logo', '/assets/logo', 'Blocked'],
+	['/assets/%3B%2C', '/assets/%3B%2C', 'Matches'],
+	['/assets/%2', '/assets/%2', 'Needs browser check'],
+	['/assets?key=value', '/assets?key=value', 'Needs browser check'],
+	['/assets#logo', '/assets#logo', 'Needs browser check'],
+])('host-source path syntax %s for %s', (sourcePath, requestPath, expected) => {
+	const host = 'https://cdn.example.';
+	const [policy] = parseHeaders('img-src ' + host + sourcePath);
+	expect(
+		checkRequest(policy!, 'img-src', origin, new URL(host + requestPath))
+	).toBe(expected);
+});
+
+test('script hash reporting keywords do not authorize or restrict an external URL', () => {
+	const policies = parseHeaders(
+		"script-src 'report-sha256'; img-src 'none'\nscript-src https: 'report-sha384' 'report-sha512'"
+	);
+	expect(
+		policies.map(policy =>
+			checkRequest(
+				policy,
+				'script-src-elem',
+				origin,
+				new URL('https://cdn.example/script.js')
+			)
+		)
+	).toEqual(['Blocked', 'Matches']);
+});
