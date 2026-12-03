@@ -1,0 +1,52 @@
+# Magnetic rug hanger
+
+Cut the rail to the rug's measured width of **23 inches (584.2 mm)**. Four 1-inch discs are visible across the top edge. Each has a matching disc hidden in the rail. The bill of materials calls for **eight axially magnetized N52 neodymium discs, 1 in diameter × ½ in thick (25.4 × 12.7 mm)**. A single rear keyhole supports the rail.
+
+Open [MagneticRugHanger.FCMacro](MagneticRugHanger.FCMacro) in FreeCAD's Macro dialog or run `./sh/bin/freecad "$PWD/project/magnetic_rug_hanger/MagneticRugHanger.FCMacro"` from the monorepo root. The model opens on the machined rear face. Toggle **Rug and magnets** for the assembly. The **Dimensions** sheet controls disc size, pocket clearance, wood face thickness and compressed textile thickness. Changing these inputs requires a new capacity estimate.
+
+## How much grip each pair needs
+
+The design allows for a **1.5 kg rug**, based on comparable silk rugs. A 60 × 90 cm silk-on-silk example weighs about 1 kg. The rug's actual mass and the friction between silk and finished wood are unmeasured. [Silk rug reference](https://en.naintrading.com/oriental-carpets/qum-silk-amir-90x60-p-219180)
+
+| Design input | Assumption |
+| --- | --- |
+| Load distribution | Up to 30% of rug weight on one station (20% above an equal share) |
+| Outer disc and removable cover | 48.27 g disc plus up to 10 g for its cover |
+| Maximum face-to-face separation | 10 mm including 2 mm of solid wood and 8 mm of compressed rug and protective layers |
+| Static friction coefficient | 0.20 at the fixed wood/textile interface, counting one friction surface |
+| Target margin against sliding | 2× the estimated downward load at the heaviest station |
+
+The heaviest station carries (0.30 × 1.5 + 0.04827 + 0.010) kg × 9.81 m/s² = **4.99 N**. The target is **9.98 N of downward slip resistance**, requiring **49.9 N of magnet-to-magnet attraction at the installed gap**. A supplier's direct-contact pull rating cannot establish this value.
+
+The estimates below use equal, aligned, axially magnetized cylinders at 10 mm face separation and an assumed residual flux density of 1.42 T. For reproduction, use each row's diameter and thickness for both magnets, with opposite poles facing. Results are rounded. [Cylindrical magnet force model](https://doi.org/10.1016/j.jmmm.2009.07.030) · [Magnet-to-magnet calculator](https://radialmagnet.com/magnet-to-magnet-force-calculator/)
+
+| Disc diameter × thickness | Estimated normal force per pair | Estimated slip resistance at μ = 0.20 |
+| --- | ---: | ---: |
+| 12 × 3 mm | 1.5 N | 0.3 N |
+| 20 × 2 mm | 2.6 N | 0.5 N |
+| 1 × ⅜ in | 39.1 N | 7.8 N |
+| **1 × ½ in** | **52.0 N** | **10.4 N** |
+
+The 1 × ½ in disc is the lowest-force option in this comparison that meets the target. Its estimated margin against sliding is **10.4 / 4.99 = 2.08×**. Lower friction, a thicker rug, or one station carrying more than 30% can erase that margin. Verify with the assembled parts before mounting. [Selected disc and mass](https://www.kjmagnetics.com/dx08b-n52-neodymium-disc-magnet) · [Thinner 1-inch disc](https://www.kjmagnetics.com/dx06-n52-neodymium-disc-magnet)
+
+## Machine the rail
+
+| Feature | Dimension |
+| --- | --- |
+| Straight hardwood blank | 23 × 2 × ¾ in (584.2 × 50.8 × 19.05 mm) |
+| Four rear pocket centers, all 1 in above the bottom | 2⅞, 8⅝, 14⅜ and 20⅛ in from the same end |
+| Center spacing | 5¾ in (146.05 mm) |
+| Flat-bottom rear pockets | Ø25.6 mm, 17.05 mm deep |
+| Solid wood between pocket and silk | 2 mm |
+| Disc position | Seat each disc against the pocket floor, leaving 4.35 mm to the rear surface |
+| Fabric-facing edges | 1.5 mm roundover, sand smooth |
+
+Machine the pockets with a flat-ended cutter and depth stop. An ordinary drill's projecting tip can pierce the thin face. Bond the inner discs to their pocket floors with the same pole facing the rug. Use a broad, smooth, removable fabric cover with a handling tab for each outer disc. Include the cover in the 8 mm textile allowance. Restrain each outer disc while fitting it so it cannot snap into place and pinch fingers or mark the silk.
+
+## Rear keyhole
+
+At the rail center (11½ in from either end), plunge a compatible keyhole bit on the back ¾ in above the bottom. Route straight up ½ in, return to the entry, then withdraw. The entry and head track are ⅜ in (9.525 mm) wide, the neck is 3/16 in (4.76 mm) wide, and the plunge is 8 mm deep with a 4 mm retaining lip. Fit the bit and a pan-head screw on scrap first. Select wall hardware for the rail, all eight discs and rug together.
+
+## Check the grip before mounting
+
+Try one pair on scrap finished like the rail before machining all four pockets. Over padding, clamp a test strip with the same surface finish and compressed thickness as the rug. Use the intended cover. Hang a **1 kg test mass** from the strip. Together with the outer disc and cover this exceeds the 9.98 N proof load. Mark the starting position and check for creep overnight. Repeat at each finished station. A slipping strip calls for a revised clamp or a lower load. Finally, hang the actual rug low over padding and check for slipping, uneven loading and impressions before moving it to display height.
