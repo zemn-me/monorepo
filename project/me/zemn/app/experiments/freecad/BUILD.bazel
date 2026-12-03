@@ -1,7 +1,7 @@
 load("//bzl:rules.bzl", "bazel_lint")
 load("//css/module:rules.bzl", "css_module")
+load("//js:rules.bzl", "js_library")
 load("//ts:rules.bzl", "ts_project")
-load("//ts/remix:public_assets.bzl", "hashed_public_assets")
 
 # Tessellate the actual assemblies and all poses in one headless FreeCAD session.
 genrule(
@@ -29,14 +29,9 @@ genrule(
     ],
 )
 
-hashed_public_assets(
-    name = "models",
-    outs = ["assets.ts"],
-    assets = {
-        ":modular_campaign_bookcase.json": "modularModel",
-        ":traveling_bookcase.json": "travelingModel",
-    },
-    public_dir = "sha256",
+js_library(
+    name = "meshes",
+    srcs = [":display_meshes"],
 )
 
 ts_project(
@@ -46,11 +41,11 @@ ts_project(
         "measurement.ts",
         "page.tsx",
         "scene.ts",
-        ":models_generated",
     ],
     assets = ["style.module.css"],
     visibility = ["//:__subpackages__"],
     deps = [
+        ":meshes",  #keep
         ":style_module_css",
         "//:node_modules/@types/node",
         "//:node_modules/@types/react",

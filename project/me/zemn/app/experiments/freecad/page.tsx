@@ -1,11 +1,18 @@
 import { type Axis, dimensionNames, lengthLabel } from './measurement.js';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import chart from '#root/project/me/zemn/app/experiments/space_junk/style.module.css';
 import { SlideRule } from '#root/project/me/zemn/app/experiments/slide_rule/slide_rule.js';
 import study from '#root/project/me/zemn/app/experiments/study.module.css';
 import type { Metadata } from '#root/ts/remix/metadata.js';
-import * as assets from './assets.js';
-import type { openAssembly, Rotation } from './scene.js';
+import modular from '#root/project/me/zemn/app/experiments/freecad/modular_campaign_bookcase.json';
+import traveling from '#root/project/me/zemn/app/experiments/freecad/traveling_bookcase.json';
+import {
+	type AssemblyMesh,
+	firstFrame,
+	initialViewport,
+	openAssembly,
+	type Rotation,
+} from './scene.js';
 import style from './style.module.css';
 
 import { wrapYaw } from './angles.js';
@@ -14,51 +21,54 @@ const designs = [
 	{
 		name: 'Traveling bookcase',
 		project: 'traveling_bookcase',
-		model: assets.travelingModel,
+		model: traveling as unknown as AssemblyMesh,
 	},
 	{
 		name: 'Modular campaign bookcase',
 		project: 'modular_campaign_bookcase',
-		model: assets.modularModel,
+		model: modular as unknown as AssemblyMesh,
 	},
 ] as const;
 
 function Assembly({ design }: { design: (typeof designs)[number] }) {
 	const svg = useRef<SVGSVGElement>(null);
-	const [viewer, setViewer] =
-		useState<Awaited<ReturnType<typeof openAssembly>>>();
+	const mount = useRef<SVGGElement>(null);
+	const [viewer, setViewer] = useState<ReturnType<typeof openAssembly>>();
 	const [rotation, setRotation] = useState<Rotation>({
 		yaw: -24,
 		pitch: 17,
 		spinning: false,
 	});
-	const [failed, setFailed] = useState(false);
 	const [index, select] = useState(0);
 	const [axis, setAxis] = useState<Axis>(0);
-	const pose = viewer?.poses[index];
-	const size = pose && viewer?.measurements[pose];
+	const poses = Object.keys(design.model.poses);
+	const pose = poses[index]!;
+	const size = design.model.measurements[pose]!;
+	// The shared renderer adopts these SVG nodes when the page hydrates.
+	const markup = useMemo(
+		() => ({
+			__html: firstFrame(
+				design.model,
+				Object.keys(design.model.poses)[0]!
+			),
+		}),
+		[design]
+	);
 	useEffect(() => {
 		const lifetime = new AbortController();
-		const element = svg.current!;
-		void import('./scene.js')
-			.then(({ openAssembly }) =>
-				openAssembly(
-					element,
-					design.model,
-					lifetime.signal,
-					setRotation
-				)
+		setViewer(
+			openAssembly(
+				svg.current!,
+				mount.current!,
+				design.model,
+				lifetime.signal,
+				setRotation
 			)
-			.then(scene => {
-				if (!lifetime.signal.aborted) setViewer(scene);
-			})
-			.catch(() => {
-				if (!lifetime.signal.aborted) setFailed(true);
-			});
+		);
 		return () => lifetime.abort();
 	}, [design]);
 	useEffect(() => {
-		if (pose) viewer?.pose(pose);
+		viewer?.pose(pose);
 	}, [pose, viewer]);
 	useEffect(() => {
 		viewer?.measure(axis);
@@ -70,12 +80,14 @@ function Assembly({ design }: { design: (typeof designs)[number] }) {
 				<svg
 					role="img"
 					ref={svg}
-					tabIndex={viewer ? 0 : -1}
-					aria-hidden={!viewer}
+					tabIndex={0}
+					viewBox={`0 0 ${initialViewport.join(' ')}`}
 					aria-label={
 						design.name + ' in 3D. Use the arrow keys to rotate.'
 					}
-				/>
+				>
+					<g ref={mount} dangerouslySetInnerHTML={markup} />
+				</svg>
 			</div>
 			{size && (
 				<div
@@ -101,7 +113,7 @@ function Assembly({ design }: { design: (typeof designs)[number] }) {
 					aria-label="Assembly position"
 					className={style.poses}
 				>
-					{viewer?.poses.map((item, i) => (
+					{poses.map((item, i) => (
 						<button
 							key={item}
 							aria-pressed={i === index}
@@ -173,18 +185,14 @@ function Assembly({ design }: { design: (typeof designs)[number] }) {
 					))}
 				</div>
 			)}
-			<p className={style.hint} role="status">
-				{viewer
-					? 'Drag sideways or use the arrow keys to rotate. Pinch to zoom.'
-					: failed
-						? 'Could not load the 3D model.'
-						: 'Loading 3D view…'}
+			<p className={style.hint}>
+				Drag sideways or use the arrow keys to rotate. Pinch to zoom.
 			</p>
 			<div className={style.notes}>
-				{viewer && viewer.materials.length > 0 && (
+				{design.model.materials.length > 0 && (
 					<section aria-label="Materials" className={style.materials}>
 						<h2>Materials</h2>
-						{viewer.materials.map(material => (
+						{design.model.materials.map(material => (
 							<details key={material.name}>
 								<summary>
 									<i

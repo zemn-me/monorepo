@@ -10,14 +10,14 @@ import {
 	type RGB,
 	type Vec3,
 } from '#root/ts/3d/low_poly.js';
-import { createSVGRenderer } from '#root/ts/3d/svg_scene.js';
+import { createSVGRenderer, renderSVGSnapshot } from '#root/ts/3d/svg_scene.js';
 import {
 	perspective,
 	type StyledFace3D,
 } from '#root/ts/math/wireframe_render.js';
 
 // Each CAD configuration uses the same faces. Only the vertex positions change.
-interface AssemblyMesh {
+export interface AssemblyMesh {
 	measurements: Record<string, Measurements>;
 	materials: { name: string; color: RGB; parts: string[] }[];
 	colors: RGB[];
@@ -46,19 +46,30 @@ function surfaces(mesh: AssemblyMesh, name: string) {
 	return faces;
 }
 
-export async function openAssembly(
+const fitDistance = 2.35;
+const initialCamera = (): OrbitCamera => ({
+	target: [0, 0, 0],
+	yaw: -0.42,
+	pitch: 0.3,
+	distance: fitDistance,
+});
+export const initialViewport = [640, 460] as const;
+export function firstFrame(model: AssemblyMesh, pose: string) {
+	return renderSVGSnapshot(
+		surfaces(model, pose),
+		[],
+		initialCamera(),
+		...initialViewport
+	);
+}
+
+export function openAssembly(
 	svg: SVGSVGElement,
-	url: string,
+	mount: SVGGElement,
+	model: AssemblyMesh,
 	signal: AbortSignal,
 	onRotation: (rotation: Rotation) => void
 ) {
-	const response = await fetch(url, { signal });
-	if (!response.ok) throw new Error('Model download failed');
-	const model: AssemblyMesh = await response.json();
-	signal.throwIfAborted();
-	const namespace = 'http://www.w3.org/2000/svg';
-	const mount = document.createElementNS(namespace, 'g');
-	svg.append(mount);
 	const renderer = createSVGRenderer(svg, mount);
 	const guide = measurementGuide(svg);
 	let axis: Axis = 0;
@@ -69,13 +80,7 @@ export async function openAssembly(
 		if (bounds) drawGuide = guide.setup(bounds, axis);
 		redraw();
 	}
-	const fitDistance = 2.35;
-	const camera: OrbitCamera = {
-		target: [0, 0, 0],
-		yaw: -0.42,
-		pitch: 0.3,
-		distance: fitDistance,
-	};
+	const camera = initialCamera();
 	const rad = Math.PI / 180;
 	const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 	let spinning = !reducedMotion.matches;
@@ -84,7 +89,8 @@ export async function openAssembly(
 	let ready = false;
 	let projection = perspective(
 		Math.max(1, svg.clientWidth),
-		Math.max(1, svg.clientHeight)
+		Math.max(1, svg.clientHeight),
+		{ focalScale: 0.95 }
 	);
 	let reported: Rotation | undefined;
 	function draw(time: number) {
@@ -224,7 +230,8 @@ export async function openAssembly(
 	const observer = new ResizeObserver(() => {
 		projection = perspective(
 			Math.max(1, svg.clientWidth),
-			Math.max(1, svg.clientHeight)
+			Math.max(1, svg.clientHeight),
+			{ focalScale: 0.95 }
 		);
 		redraw();
 	});
@@ -235,17 +242,13 @@ export async function openAssembly(
 			observer.disconnect();
 			cancelAnimationFrame(frame);
 			guide.dispose();
-			renderer.dispose();
-			mount.remove();
+			renderer.dispose(true);
 		},
 		{ once: true }
 	);
 	return {
 		pose,
 		measure,
-		poses: Object.keys(model.poses),
-		measurements: model.measurements,
-		materials: model.materials,
 		setAngle,
 		setSpinning,
 	};
