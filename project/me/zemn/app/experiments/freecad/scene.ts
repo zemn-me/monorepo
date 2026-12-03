@@ -230,13 +230,6 @@ export function openAssembly(
 			Math.min(89 * rad, camera.pitch + dy)
 		);
 	}
-	function zoom(factor: number) {
-		redraw();
-		camera.distance = Math.max(
-			fitDistance * 0.35,
-			Math.min(fitDistance * 3, camera.distance * factor)
-		);
-	}
 	const fingers = new Map<number, { x: number; y: number }>();
 	let tap: { id: number; x: number; y: number } | undefined;
 	const tapSlop = 6;
@@ -248,15 +241,11 @@ export function openAssembly(
 		);
 	}
 	let orbiting = false;
-	let pinchDistance = 0;
-	function span() {
-		const [a, b] = fingers.values();
-		return a && b ? Math.hypot(a.x - b.x, a.y - b.y) : 0;
-	}
+	let multiTouch = false;
 	svg.addEventListener(
 		'pointerdown',
 		e => {
-			if (e.button !== 0 || fingers.size >= 2) return;
+			if (e.button !== 0) return;
 			cursor = undefined;
 			hovered = undefined;
 			redraw();
@@ -266,7 +255,7 @@ export function openAssembly(
 					: undefined;
 			svg.setPointerCapture(e.pointerId);
 			fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-			pinchDistance = span();
+			multiTouch ||= fingers.size > 1;
 			orbiting = e.pointerType !== 'touch';
 		},
 		{ signal }
@@ -282,23 +271,17 @@ export function openAssembly(
 				}
 				return;
 			}
-			if (withinTap(e)) return;
+			if (multiTouch || withinTap(e)) return;
 			tap = undefined;
 			const dx = e.clientX - previous.x;
 			const dy = e.clientY - previous.y;
-			if (fingers.size === 1 && !orbiting) {
+			if (!orbiting) {
 				// Let the browser claim a vertical pan before moving the camera.
 				if (Math.abs(dx) < 8 || Math.abs(dx) <= Math.abs(dy)) return;
 				orbiting = true;
 			}
 			fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-			if (fingers.size === 1) orbit(dx * 0.009, dy * 0.009);
-			else {
-				const distance = span();
-				if (distance > 0 && pinchDistance > 0)
-					zoom(pinchDistance / distance);
-				pinchDistance = distance;
-			}
+			orbit(dx * 0.009, dy * 0.009);
 		},
 		{ signal }
 	);
@@ -318,6 +301,7 @@ export function openAssembly(
 		e => {
 			if (tap?.id === e.pointerId) tap = undefined;
 			fingers.delete(e.pointerId);
+			if (!fingers.size) multiTouch = false;
 			orbiting = false;
 		},
 		{ signal }
