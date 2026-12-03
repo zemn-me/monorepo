@@ -1,7 +1,7 @@
 """Browser tests with an isolated production service stack."""
 
 load("@io_bazel_rules_go//go:def.bzl", "go_test")
-load("@rules_itest//private:itest.bzl", "service_test")
+load("//bzl/itest:service_test.bzl", "quiet_service_test")
 
 def browser_test(name, tags = [], **kwargs):
     """Wrap a Gazelle-generated Go test in the browser integration harness."""
@@ -11,7 +11,7 @@ def browser_test(name, tags = [], **kwargs):
         tags = tags + ["manual"],
         **kwargs
     )
-    service_test(
+    quiet_service_test(
         name = name,
         size = "large",  # Production bundling and full browser flows can exceed five minutes.
         flaky = True,

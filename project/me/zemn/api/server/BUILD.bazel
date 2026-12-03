@@ -1,8 +1,8 @@
 load("@aspect_bazel_lib//lib:copy_file.bzl", "copy_file")
 load("@io_bazel_rules_go//go:def.bzl", "go_test")
-load("@rules_itest//private:itest.bzl", "service_test")
 load("//bzl:rules.bzl", "bazel_lint")
 load("//bzl/go:oapi_codegen.bzl", "go_oapi_codegen")
+load("//bzl/itest:service_test.bzl", "quiet_service_test")
 load("//go:rules.bzl", "go_library")
 load("//md:rules.bzl", "md_files")
 
@@ -248,7 +248,7 @@ go_test(
     ],
 )
 
-service_test(
+quiet_service_test(
     name = "ddb_contract_integration_test",
     size = "large",
     services = ["//ts/pulumi/testing/emulator:zemn_deployment"],
@@ -270,7 +270,7 @@ go_test(
     ],
 )
 
-service_test(
+quiet_service_test(
     name = "journal_worker_integration_test",
     size = "large",
     services = ["//project/me/zemn/api/cmd/localserver:journal_worker_itest_service"],
