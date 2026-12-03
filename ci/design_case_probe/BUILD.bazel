@@ -1,7 +1,20 @@
 load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
+load("//bzl:rules.bzl", "bazel_lint")
+load("//py:rules.bzl", "py_library")
 
 sh_binary(
     name = "select_cases",
     srcs = ["select_cases.sh"],
     visibility = ["//visibility:public"],
+)
+
+py_library(
+    name = "design_case_probe",
+    srcs = ["report.py"],
+    visibility = ["//:__subpackages__"],
+)
+
+bazel_lint(
+    name = "bazel_lint",
+    srcs = ["BUILD.bazel"],
 )
