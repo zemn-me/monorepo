@@ -131,6 +131,22 @@
 	margin: 0;
 	padding: 0;
 	list-style: none;
+}
+.parts details ul {
+	margin-inline-start: 1rem;
+	border-inline-start: 1px solid var(--line);
+}
+.parts summary,
+.treeLabel {
+	padding: 0.4rem 0.65rem;
+}
+.treeLabel {
+	display: block;
+}
+.parts summary {
+	cursor: pointer;
+}
+.parts > ul {
 	max-height: 21rem;
 	overflow: auto;
 	border-block: 1px solid var(--line);

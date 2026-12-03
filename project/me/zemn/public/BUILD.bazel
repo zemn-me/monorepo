@@ -12,8 +12,22 @@ js_library(
         "robots.txt",
         "wallpaper.jpg",
         ":content_addressed_public_assets",
+        ":furniture_documents",
         "//project/me/zemn/public/poc",
     ],
+)
+
+genrule(
+    name = "furniture_documents",
+    srcs = [
+        "//project/me/zemn/app/experiments/freecad:ModularCampaignBookcase.FCStd",
+        "//project/me/zemn/app/experiments/freecad:TravelingBookcase.FCStd",
+    ],
+    outs = [
+        "downloads/ModularCampaignBookcase.FCStd",
+        "downloads/TravelingBookcase.FCStd",
+    ],
+    cmd = "for source in $(SRCS); do cp \"$$source\" \"$(@D)/downloads/$$(basename \"$$source\")\"; done",
 )
 
 collect_public_assets(

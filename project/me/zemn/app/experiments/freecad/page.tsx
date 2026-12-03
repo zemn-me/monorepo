@@ -1,4 +1,3 @@
-import { modularDocument, travelingDocument } from './documents.js';
 import { DiagramCallout } from '#root/project/me/zemn/components/DiagramCallout/index.js';
 import type { Part } from './picking.js';
 import { type Axis, dimensionNames, lengthLabel } from './measurement.js';
@@ -11,6 +10,7 @@ import modular from '#root/project/me/zemn/app/experiments/freecad/modular_campa
 import traveling from '#root/project/me/zemn/app/experiments/freecad/traveling_bookcase.json';
 import {
 	type AssemblyMesh,
+	type ModelNode,
 	type PartAnnotation,
 	firstFrame,
 	initialViewport,
@@ -25,13 +25,11 @@ const designs = [
 	{
 		name: 'Traveling bookcase',
 		filename: 'TravelingBookcase.FCStd',
-		downloadUrl: travelingDocument,
 		model: traveling as unknown as AssemblyMesh,
 	},
 	{
 		name: 'Modular campaign bookcase',
 		filename: 'ModularCampaignBookcase.FCStd',
-		downloadUrl: modularDocument,
 		model: modular as unknown as AssemblyMesh,
 	},
 ] as const;
@@ -131,46 +129,66 @@ function Assembly({ design }: { design: (typeof designs)[number] }) {
 	useEffect(() => {
 		viewer?.selectPart(selected);
 	}, [selected, viewer]);
-	const parts = useMemo(
-		() => (
-			<section className={style.parts} aria-label="Parts">
+	const ledger = useRef<HTMLElement>(null);
+	useEffect(() => {
+		let group = ledger.current
+			?.querySelector('[aria-pressed="true"]')
+			?.closest('details');
+		while (group) {
+			group.open = true;
+			group = group.parentElement?.closest('details') ?? null;
+		}
+	}, [selected]);
+	const parts = useMemo(() => {
+		const byId = new Map(design.model.parts.map(part => [part.id, part]));
+		function row(node: ModelNode, root = false): React.ReactNode {
+			const part = byId.get(node.id);
+			const content = part ? (
+				<button
+					type="button"
+					aria-pressed={selected === part}
+					onClick={() => {
+						togglePart(part);
+						if (selected !== part)
+							svg.current?.scrollIntoView({
+								block: 'nearest',
+							});
+					}}
+				>
+					<strong>{part.name}</strong>
+					<span>{part.material ?? 'Material unspecified'}</span>
+					<span
+						aria-label={`Width, height, depth: ${partDimensions(part)}`}
+					>
+						{partDimensions(part)}
+					</span>
+				</button>
+			) : (
+				<span className={style.treeLabel}>{node.name}</span>
+			);
+			return (
+				<li key={node.id}>
+					{node.children.length ? (
+						<details open={root}>
+							<summary>{node.name}</summary>
+							{part && content}
+							<ul>{node.children.map(child => row(child))}</ul>
+						</details>
+					) : (
+						content
+					)}
+				</li>
+			);
+		}
+		return (
+			<section ref={ledger} className={style.parts} aria-label="Parts">
 				<h2>
 					Parts <span>({design.model.parts.length})</span>
 				</h2>
-				<ul>
-					{design.model.parts.map(part => (
-						<li key={part.id}>
-							<button
-								type="button"
-								aria-pressed={selected === part}
-								onClick={() => {
-									togglePart(part);
-									if (selected !== part)
-										svg.current?.scrollIntoView({
-											block: 'nearest',
-										});
-								}}
-							>
-								<strong>
-									{part.name}
-									{part.group && <small>{part.group}</small>}
-								</strong>
-								<span>
-									{part.material ?? 'Material unspecified'}
-								</span>
-								<span
-									aria-label={`Width, height, depth: ${partDimensions(part)}`}
-								>
-									{partDimensions(part)}
-								</span>
-							</button>
-						</li>
-					))}
-				</ul>
+				<ul>{design.model.tree.map(node => row(node, true))}</ul>
 			</section>
-		),
-		[design, selected, togglePart]
-	);
+		);
+	}, [design, selected, togglePart]);
 
 	return (
 		<>
@@ -294,7 +312,10 @@ function Assembly({ design }: { design: (typeof designs)[number] }) {
 			</p>
 			<div className={style.notes}>
 				{parts}
-				<a href={design.downloadUrl} download={design.filename}>
+				<a
+					href={`/downloads/${design.filename}`}
+					download={design.filename}
+				>
 					Download .FCStd
 				</a>
 			</div>
