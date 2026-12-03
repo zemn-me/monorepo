@@ -2,8 +2,8 @@
 
 import {
 	type PointerEvent as ReactPointerEvent,
-	useCallback,
 	useEffect,
+	useMemo,
 	useRef,
 	useState,
 } from 'react';
@@ -80,10 +80,6 @@ function movementFromKeys(keys: KeyState) {
 		sprint: keys.ShiftLeft || keys.ShiftRight,
 		jump: false,
 	};
-}
-
-function formatAngle(radians: number): string {
-	return `${((radians * 180) / Math.PI).toFixed(0)}deg`;
 }
 
 export function ArenaClient() {
@@ -322,11 +318,20 @@ export function ArenaClient() {
 		}
 	}
 
-	const setPitch = useCallback((degrees: number) => {
-		motionBaselineRef.current = null;
-		const next = { ...poseRef.current, pitch: (degrees * Math.PI) / 180 };
-		poseRef.current = next;
-		setPose(next);
+	const { setYaw, setPitch } = useMemo(() => {
+		function setAngle(axis: 'yaw' | 'pitch', degrees: number) {
+			motionBaselineRef.current = null;
+			const next = {
+				...poseRef.current,
+				[axis]: (degrees * Math.PI) / 180,
+			};
+			poseRef.current = next;
+			setPose(next);
+		}
+		return {
+			setYaw: (degrees: number) => setAngle('yaw', degrees),
+			setPitch: (degrees: number) => setAngle('pitch', degrees),
+		};
 	}, []);
 
 	const segmentsResult = renderScene(scene, pose, SVG_WIDTH, SVG_HEIGHT);
@@ -385,6 +390,17 @@ export function ArenaClient() {
 				/>
 			</svg>
 			<NumericSlideRule
+				label="Yaw"
+				value={Math.round((wrapRadians(pose.yaw) * 180) / Math.PI)}
+				min={-180}
+				max={180}
+				pitch={2.5}
+				tick={5}
+				major={30}
+				unit="°"
+				onChange={setYaw}
+			/>
+			<NumericSlideRule
 				label="Pitch"
 				value={Math.round((pose.pitch * 180) / Math.PI)}
 				min={-MAX_PITCH_DEGREES}
@@ -423,10 +439,6 @@ export function ArenaClient() {
 							{pose.position[1]![0]!.toFixed(1)},{' '}
 							{pose.position[2]![0]!.toFixed(1)}
 						</dd>
-					</div>
-					<div>
-						<dt>yaw</dt>
-						<dd>{formatAngle(pose.yaw)}</dd>
 					</div>
 					<div>
 						<dt>forward</dt>
