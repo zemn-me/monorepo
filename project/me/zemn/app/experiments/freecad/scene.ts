@@ -78,7 +78,10 @@ export async function openAssembly(
 		distance: fitDistance,
 	};
 	const rad = Math.PI / 180;
-	const wrap = (deg: number) => ((((deg + 180) % 360) + 360) % 360) - 180;
+	const wrap = (deg: number) => {
+		const angle = ((((deg + 180) % 360) + 360) % 360) - 180;
+		return angle === -180 && deg > 0 ? 180 : angle;
+	};
 	let roll = 0;
 	const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 	let spinning = !reducedMotion.matches;
@@ -137,7 +140,7 @@ export async function openAssembly(
 		redraw();
 	}
 	function reset() {
-		manual();
+		setSpinning(false);
 		camera.yaw = -0.42;
 		camera.pitch = 0.3;
 		camera.distance = fitDistance;
