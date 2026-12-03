@@ -39,13 +39,16 @@ def cylinder(start, end, radius):
     return Part.makeCylinder(radius * INCH, axis.Length, start, axis)
 
 
-def pull(x, y, z):
-    # Flush bail and its recessed backplate.
-    plate = block(x - 1.5, y, z - 0.55, 3, 0.055, 1.1)
-    recess = block(x - 1.20, y - 0.01, z - 0.39, 2.40, 0.045, 0.78)
-    add("Recessed pull plate", plate.cut(recess), "Brass")
-    path = [point(x + dx, y + 0.005, z + dz) for dx, dz in
-            [(-0.85, 0.25), (-0.8, -0.22), (0.8, -0.22), (0.85, 0.25)]]
+def pull(front, x, z):
+    # The plate fits into the drawer face; the side sockets support the bail pins.
+    plate = block(x - 1.5, 0, z - 0.55, 3, 0.21, 1.1)
+    front.Shape = front.Shape.cut(plate)
+    recess = block(x - 1.2, -0.01, z - 0.39, 2.4, 0.185, 0.78)
+    axis = cylinder(point(x-1.32, 0.085, z+0.25), point(x+1.32, 0.085, z+0.25), 0.065)
+    add("Recessed pull plate", plate.cut(recess).cut(axis), "Brass")
+    path = [point(x + dx, 0.085, z + dz) for dx, dz in
+            [(-1.32, 0.25), (-0.85, 0.25), (-0.8, -0.22),
+             (0.8, -0.22), (0.85, 0.25), (1.32, 0.25)]]
     bail = [cylinder(a, b, 0.065) for a, b in zip(path, path[1:])]
     add("Folding bail", bail[0].fuse(bail[1:]), "Brass")
 
@@ -66,13 +69,13 @@ for x in (0, WIDTH - 5.5):
         add("Turned foot", foot)
 
 def drawer(x, z, width, height, double_pull):
-    board("Drawer front", x, 0, z, width, 7/8, height)
+    front = board("Drawer front", x, 0, z, width, 7/8, height)
     for sx in (x, x + width - 0.375):
         board("Drawer side", sx, 7/8, z + 0.06, 0.375, 14.9, height - 0.36)
     board("Drawer back", x + 0.375, 15.35, z + 0.31, width - 0.75, 0.425, height - 0.61)
     board("Drawer bottom", x + 0.375, 7/8, z + 0.06, width - 0.75, 14.9, 0.25)
     for fraction in ((0.25, 0.75) if double_pull else (0.5,)):
-        pull(x + width * fraction, -0.055, z + height/2)
+        pull(front, x + width * fraction, z + height/2)
 
 def case(z, height, split_top):
     for x in (0, WIDTH - THICKNESS):
