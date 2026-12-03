@@ -1,3 +1,8 @@
+import {
+	hangerDocument,
+	modularDocument,
+	travelingDocument,
+} from './documents.js';
 import { captionLayout, leaderEnd } from './caption_layout.js';
 import { DiagramCallout } from '#root/project/me/zemn/components/DiagramCallout/index.js';
 import type { Part } from './picking.js';
@@ -25,10 +30,10 @@ import style from './style.module.css';
 import { wrapYaw } from './angles.js';
 
 const designs = [
-	traveling,
-	modular,
-	hanger,
-] as unknown as readonly AssemblyMesh[];
+	{ ...traveling, downloadUrl: travelingDocument },
+	{ ...modular, downloadUrl: modularDocument },
+	{ ...hanger, downloadUrl: hangerDocument },
+] as unknown as readonly (AssemblyMesh & { downloadUrl: string })[];
 
 function partDimensions(part: Part) {
 	return part.mm.map(lengthLabel).join(' × ');
@@ -356,10 +361,7 @@ function Assembly({ design }: { design: (typeof designs)[number] }) {
 			</p>
 			<div className={style.notes}>
 				{parts}
-				<a
-					href={`/downloads/${design.filename}`}
-					download={design.filename}
-				>
+				<a href={design.downloadUrl} download={design.filename}>
 					Download .FCStd
 				</a>
 			</div>
