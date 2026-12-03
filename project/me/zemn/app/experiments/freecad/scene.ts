@@ -83,7 +83,8 @@ export function openAssembly(
 	model: AssemblyMesh,
 	signal: AbortSignal,
 	onRotation: (rotation: Rotation) => void,
-	onAnnotation: (annotation: PartAnnotation | undefined) => void
+	onAnnotation: (annotation: PartAnnotation | undefined) => void,
+	onSelect: (part: Part) => void
 ) {
 	const renderer = createSVGRenderer(svg, mount);
 	const guide = measurementGuide(svg);
@@ -95,21 +96,23 @@ export function openAssembly(
 	let hovered: Part | undefined;
 	let last: PartAnnotation | undefined;
 
+	function pickAt(clientX: number, clientY: number) {
+		const rect = svg.getBoundingClientRect();
+		const px = clientX - rect.left,
+			py = clientY - rect.top;
+		if (px < 0 || py < 0 || px >= rect.width || py >= rect.height)
+			return undefined;
+		return picker?.pick(
+			camera,
+			projection,
+			(px * projection.width) / rect.width,
+			(py * projection.height) / rect.height
+		);
+	}
 	function inspect() {
 		if (!picker) return;
 		if (cursor) {
-			const rect = svg.getBoundingClientRect();
-			const x = cursor.clientX - rect.left,
-				y = cursor.clientY - rect.top;
-			hovered =
-				x >= 0 && y >= 0 && x < rect.width && y < rect.height
-					? picker.pick(
-							camera,
-							projection,
-							(x * projection.width) / rect.width,
-							(y * projection.height) / rect.height
-						)
-					: undefined;
+			hovered = pickAt(cursor.clientX, cursor.clientY);
 			cursor = undefined;
 		}
 		const part = hovered ?? selected;
@@ -139,6 +142,8 @@ export function openAssembly(
 
 	function highlightPart(part: Part | undefined) {
 		selected = part;
+		hovered = undefined;
+		cursor = undefined;
 		highlight.style.display = part ? '' : 'none';
 		if (part && currentPose) {
 			const index = model.parts.indexOf(part);
@@ -257,6 +262,15 @@ export function openAssembly(
 		);
 	}
 	const fingers = new Map<number, { x: number; y: number }>();
+	let tap: { id: number; x: number; y: number } | undefined;
+	const tapSlop = 6;
+	function withinTap(e: PointerEvent) {
+		return (
+			tap &&
+			tap.id === e.pointerId &&
+			Math.hypot(e.clientX - tap.x, e.clientY - tap.y) <= tapSlop
+		);
+	}
 	let orbiting = false;
 	let pinchDistance = 0;
 	function span() {
@@ -270,6 +284,10 @@ export function openAssembly(
 			cursor = undefined;
 			hovered = undefined;
 			redraw();
+			tap =
+				fingers.size === 0
+					? { id: e.pointerId, x: e.clientX, y: e.clientY }
+					: undefined;
 			svg.setPointerCapture(e.pointerId);
 			fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
 			pinchDistance = span();
@@ -288,6 +306,8 @@ export function openAssembly(
 				}
 				return;
 			}
+			if (withinTap(e)) return;
+			tap = undefined;
 			const dx = e.clientX - previous.x;
 			const dy = e.clientY - previous.y;
 			if (fingers.size === 1 && !orbiting) {
@@ -307,8 +327,20 @@ export function openAssembly(
 		{ signal }
 	);
 	svg.addEventListener(
+		'pointerup',
+		e => {
+			if (withinTap(e)) {
+				const part = pickAt(e.clientX, e.clientY);
+				if (part) onSelect(part);
+			}
+			tap = undefined;
+		},
+		{ signal }
+	);
+	svg.addEventListener(
 		'lostpointercapture',
 		e => {
+			if (tap?.id === e.pointerId) tap = undefined;
 			fingers.delete(e.pointerId);
 			orbiting = false;
 		},
