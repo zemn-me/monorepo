@@ -74,17 +74,21 @@ const cmd = new Command('presubmit')
 					'--noshow_loading_progress'
 				)
 			);
-			await Task('Run the two browser suites 30 times each.')(
-				Bazel.Bazel(
-					cwd, 'test',
-					'//project/me/zemn/testing/journal:journal_test',
-					'//project/me/zemn/testing:testing',
-					`--config=${process.env['BAZEL_CI_CONFIG'] ?? 'ci'}`,
-					'--run_under=//ci/design_case_probe:select_cases', '--runs_per_test=30', '--flaky_test_attempts=1',
-					'--nocache_test_results', '--noruns_per_test_detects_flakes',
-					'--keep_going', '--test_output=errors'
-				)
-			);
+			try {
+				await Task('Run the two browser suites 30 times each.')(
+					Bazel.Bazel(
+						cwd, 'test',
+						'//project/me/zemn/testing/journal:journal_test',
+						'//project/me/zemn/testing:testing',
+						`--config=${process.env['BAZEL_CI_CONFIG'] ?? 'ci'}`,
+						'--run_under=//ci/design_case_probe:select_cases', '--runs_per_test=30', '--flaky_test_attempts=1',
+						'--nocache_test_results', '--noruns_per_test_detects_flakes',
+						'--jobs=12', '--remote_download_regex=.*testlogs/project/me/zemn/testing/.*/run_[0-9]+_of_30/test[.]log$', '--keep_going', '--test_output=errors'
+					)
+				);
+			} finally {
+				child_process.execFileSync('python3', ['ci/design_case_probe/report.py'], { cwd, stdio: 'inherit' });
+			}
 			await Task('Run all Bazel tests.')(
 				Bazel.Bazel(
 					cwd,
