@@ -27,11 +27,11 @@ genrule(
         "$(location modular_campaign_bookcase.json)",
         "$(location ModularCampaignBookcase.FCStd)",
     ]),
-    visibility = ["//project/me/zemn/public:__pkg__"],
     tools = [
         "//bin/host/freecad",
         "//bin/host/freecad:release",
     ],
+    visibility = ["//project/me/zemn/public:__pkg__"],
 )
 
 filegroup(
