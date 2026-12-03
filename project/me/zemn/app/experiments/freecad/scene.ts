@@ -25,6 +25,7 @@ export interface ModelNode {
 }
 
 export interface AssemblyMesh {
+	filename: string;
 	tree: ModelNode;
 	measurements: Record<string, Record<string, Measurements>>;
 	parts: Part[];

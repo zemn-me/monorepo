@@ -211,6 +211,17 @@ settings.setAlias("B1", "Opening")
 settings.setColumnWidth("A", 245)
 right.Placement = App.Placement(V(), App.Rotation(V(0, 0, -1), 35))
 right.setExpression("Placement.Rotation.Angle", "180deg - Dimensions.Opening")
+poses = doc.addObject("Spreadsheet::Sheet", "Poses")
+poses.addProperty("App::PropertyLink", "Parameters", "Poses")
+poses.Parameters = settings
+for row, values in enumerate([
+    ("Pose", "Opening"),
+    ("Open", "145 deg"),
+    ("Closed", "0 deg"),
+], 1):
+    for column, value in zip("ABCDEFGHIJKLMNOPQRSTUVWXYZ", values):
+        poses.set(f"{column}{row}", value)
+
 doc.recompute()
 view = Gui.activeDocument().activeView()
 view.setCameraOrientation(App.Rotation(V(), V(0, 0, 1), V(-0.24, -1, 0.28), "ZYX"), False)

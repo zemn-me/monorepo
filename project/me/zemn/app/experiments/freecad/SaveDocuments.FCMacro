@@ -1,0 +1,25 @@
+"""Build the editable FreeCAD documents from their source macros."""
+import sys
+from pathlib import Path
+
+import FreeCAD as App
+
+
+paths = iter(map(Path, sys.argv[1:]))
+for source in paths:
+    output = next(paths)
+    exec(compile(source.read_bytes(), str(source), "exec"), {})
+    document = App.ActiveDocument
+    try:
+        for obj in document.Objects:
+            if not obj.isDerivedFrom("Part::Feature") or not obj.Visibility:
+                continue
+            stock = obj.ShapeMaterial.Name
+            # FCStd stores material-card IDs. Keep the stock name readable without that library.
+            if stock and stock != "Default" and "StockMaterial" not in obj.PropertiesList:
+                obj.addProperty("App::PropertyString", "StockMaterial", "Material")
+                obj.StockMaterial = stock
+        document.recompute()
+        document.saveCopy(str(output.resolve()))
+    finally:
+        App.closeDocument(document.Name)
