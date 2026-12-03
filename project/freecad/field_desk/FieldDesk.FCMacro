@@ -1,0 +1,106 @@
+"""Folding field desk from chapter 9 of Campaign Furniture. Layout dimensions are in inches."""
+import FreeCAD as App
+import FreeCADGui as Gui
+import Part
+
+INCH = 25.4
+COLORS = {
+    "Wood": (0.61, 0.39, 0.23),
+    "Brass": (0.80, 0.62, 0.25),
+}
+doc = App.newDocument("FieldDesk")
+doc.Label = "Folding field desk"
+
+
+def point(x, y, z):
+    return App.Vector(x * INCH, y * INCH, z * INCH)
+
+
+def add(label, shape, material="Wood"):
+    obj = doc.addObject("Part::Feature", "Component")
+    obj.Label = label
+    obj.Shape = shape
+    obj.addProperty("App::PropertyString", "StockMaterial", "Material")
+    obj.StockMaterial = material
+    obj.ViewObject.ShapeColor = COLORS[material]
+    return obj
+
+
+def block(x, y, z, width, depth, height):
+    return Part.makeBox(width * INCH, depth * INCH, height * INCH, point(x, y, z))
+
+
+def board(label, x, y, z, width, depth, height, material="Wood"):
+    return add(label, block(x, y, z, width, depth, height), material)
+
+
+def cylinder(start, end, radius):
+    axis = end - start
+    return Part.makeCylinder(radius * INCH, axis.Length, start, axis)
+
+
+def outline(vertices):
+    pts = [point(*xyz) for xyz in vertices]
+    return Part.makePolygon(pts + [pts[0]])
+
+
+LEG, LEG_HEIGHT = 2, 32
+APRON, APRON_HEIGHT = 7/8, 3.5
+SIDE = 10.25
+TENON = 1.5
+SPAN = 50.75 - 2*TENON
+WIDTH = SPAN + 2*LEG
+DEPTH = 2*SIDE + 2*APRON
+base_z = LEG_HEIGHT - APRON_HEIGHT
+
+def square(x, y, z, dx, dy, side):
+    return outline([(x,y,z), (x+dx*side,y,z), (x+dx*side,y+dy*side,z), (x,y+dy*side,z)])
+
+for x, dx in ((0,1), (WIDTH,-1)):
+    for y, dy in ((0,1), (DEPTH,-1)):
+        knee = LEG_HEIGHT - 4.5
+        leg = Part.makeLoft([square(x,y,0,dx,dy,1), square(x,y,knee,dx,dy,LEG)], True)
+        shoulder = block(min(x,x+dx*LEG), min(y,y+dy*LEG), knee, LEG, LEG, LEG_HEIGHT-knee)
+        leg = leg.fuse(shoulder).removeSplitter()
+        # Barefaced tenon sits on the rear face of the apron, set back half an inch.
+        mx = x + dx*(LEG - TENON) if dx == 1 else x - LEG
+        my = y + 0.5 if dy == 1 else y - APRON
+        mortise = block(mx, my, base_z+0.25, TENON, 0.375, 2.875)
+        add("Tapered leg", leg.cut(mortise))
+
+for y in (0, DEPTH-APRON):
+    apron = block(LEG, y, base_z, SPAN, APRON, APRON_HEIGHT)
+    ty = 0.5 if y == 0 else y
+    for x in (LEG-TENON, WIDTH-LEG):
+        apron = apron.fuse(block(x, ty, base_z+0.25, TENON, 0.375, 2.875))
+    add("Fixed long apron", apron.removeSplitter())
+
+# Each end folds at the middle and at its two junctions with the fixed frames.
+for x in (LEG, WIDTH-LEG-APRON):
+    for y in (APRON, APRON+SIDE):
+        board("Hinged short apron", x, y, base_z, APRON, SIDE, APRON_HEIGHT)
+    for n,y in enumerate((APRON, APRON+SIDE, DEPTH-APRON)):
+        inside_x = x+APRON if x == LEG else x
+        outside_x = x if x == LEG else x+APRON
+        axis_x = outside_x if n == 1 else inside_x
+        add("Folding base hinge", cylinder(point(axis_x,y,base_z+0.25),
+                                           point(axis_x,y,base_z+3.25), 0.08), "Brass")
+
+leaf, center = 13.5, 26.875
+top_x = (WIDTH - 2*leaf - center)/2
+top_y = (DEPTH - 24)/2
+top = doc.addObject("App::Part", "RemovableTop")
+for offset, width, label in ((0,leaf,"Left leaf"), (leaf,center,"Center top"), (leaf+center,leaf,"Right leaf")):
+    top.addObject(board(label, top_x+offset, top_y, LEG_HEIGHT, width, 24, 0.75))
+for x in (top_x+leaf, top_x+leaf+center):
+    for y in (top_y+2, top_y+19):
+        top.addObject(add("Desktop hinge", cylinder(point(x,y,LEG_HEIGHT+0.75),
+                                                   point(x,y+3,LEG_HEIGHT+0.75), 0.075), "Brass"))
+for y in (APRON, DEPTH-APRON-0.75):
+    top.addObject(board("Long locating cleat", (WIDTH-12)/2, y, LEG_HEIGHT-0.75, 12, 0.75, 0.75))
+for x in (LEG+APRON, WIDTH-LEG-APRON-0.75):
+    top.addObject(board("Short locating cleat", x, (DEPTH-6)/2, LEG_HEIGHT-0.75, 0.75, 6, 0.75))
+
+doc.recompute()
+Gui.activeDocument().activeView().viewAxonometric()
+Gui.activeDocument().activeView().fitAll()
