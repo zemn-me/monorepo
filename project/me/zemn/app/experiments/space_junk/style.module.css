@@ -391,7 +391,7 @@
 	cursor: pointer;
 	gap: 0.4rem;
 }
-.page .switch input {
+:is(.page, .viewControls) .switch input {
 	--thumb: 0.8125rem;
 	appearance: none;
 	position: relative;
@@ -440,7 +440,7 @@
 		no-repeat var(--background-color);
 }
 @media (forced-colors: active) {
-	.page .switch input {
+	:is(.page, .viewControls) .switch input {
 		--muted: CanvasText;
 		--background-color: Canvas;
 		color: CanvasText;
@@ -517,7 +517,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-	.viewControls .rulerRow > .switch {
+	.page .viewControls .rulerRow > .switch {
 		display: none;
 	}
 }

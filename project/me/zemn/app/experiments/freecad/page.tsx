@@ -1,10 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
-import { NumericSlideRule } from '#root/project/me/zemn/app/experiments/slide_rule/numeric_slide_rule.js';
+import chart from '#root/project/me/zemn/app/experiments/space_junk/style.module.css';
+import { SlideRule } from '#root/project/me/zemn/app/experiments/slide_rule/slide_rule.js';
 import study from '#root/project/me/zemn/app/experiments/study.module.css';
 import type { Metadata } from '#root/ts/remix/metadata.js';
 import * as assets from './assets.js';
 import type { openAssembly, Rotation } from './scene.js';
 import style from './style.module.css';
+
+import { wrapYaw } from './angles.js';
 
 const designs = [
 	{
@@ -130,37 +133,68 @@ function Assembly({ design }: { design: (typeof designs)[number] }) {
 						>
 							+
 						</button>
-						<button
-							aria-pressed={rotation.spinning}
-							onClick={() =>
-								viewer.setSpinning(!rotation.spinning)
-							}
-						>
-							Auto-rotate
-						</button>
 						<button onClick={viewer.reset}>Reset view</button>
 					</div>
 				)}
 			</div>
 			{viewer && (
 				<div
-					className={style.rulers}
+					className={`${style.rulers} ${chart.viewControls}`}
 					aria-label="Model rotation"
 					role="group"
 				>
 					{(['yaw', 'pitch'] as const).map(axis => (
-						<NumericSlideRule
+						<SlideRule
 							key={axis}
 							label={axis[0]!.toUpperCase() + axis.slice(1)}
-							value={rotation[axis]}
-							min={axis === 'pitch' ? -89 : -180}
-							max={axis === 'pitch' ? 89 : 180}
+							readout={`${Math.round(rotation[axis])}°`}
+							centre={rotation[axis]}
+							min={axis === 'pitch' ? -89 : -Infinity}
+							max={axis === 'pitch' ? 89 : Infinity}
 							pitch={4}
 							tick={5}
 							major={30}
-							unit="°"
-							onChange={value => viewer.setAngle(axis, value)}
-						/>
+							tickLabel={mark =>
+								String(axis === 'yaw' ? wrapYaw(mark) : mark)
+							}
+							readPosition={() => rotation[axis]}
+							seek={mark =>
+								viewer.setAngle(
+									axis,
+									axis === 'yaw'
+										? wrapYaw(mark)
+										: Math.max(-89, Math.min(89, mark))
+								)
+							}
+							inputProps={{
+								min: axis === 'yaw' ? -180 : -89,
+								max: axis === 'yaw' ? 180 : 89,
+								value: Math.round(rotation[axis]),
+								'aria-valuetext': `${Math.round(rotation[axis])}°`,
+								onChange: e =>
+									viewer.setAngle(
+										axis,
+										e.currentTarget.valueAsNumber
+									),
+							}}
+						>
+							{axis === 'yaw' && (
+								<label
+									className={`${chart.rulerValue} ${chart.switch}`}
+								>
+									<span>Auto-rotate</span>
+									<input
+										type="checkbox"
+										checked={rotation.spinning}
+										onChange={e =>
+											viewer.setSpinning(
+												e.currentTarget.checked
+											)
+										}
+									/>
+								</label>
+							)}
+						</SlideRule>
 					))}
 				</div>
 			)}

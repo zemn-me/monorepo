@@ -47,6 +47,7 @@ hashed_public_assets(
 ts_project(
     name = "freecad",
     srcs = [
+        "angles.ts",
         "page.tsx",
         "scene.ts",
         ":models_generated",
@@ -60,6 +61,7 @@ ts_project(
         "//:node_modules/react",
         "//project/me/zemn/app/experiments:study_module_css",
         "//project/me/zemn/app/experiments/slide_rule",
+        "//project/me/zemn/app/experiments/space_junk:style_module_css",
         "//ts/3d",
         "//ts/math",
         "//ts/remix",
@@ -74,6 +76,7 @@ bazel_lint(
 filegroup(
     name = "all_ts_srcs",
     srcs = [
+        "angles.ts",
         "page.tsx",
         "scene.ts",
     ],

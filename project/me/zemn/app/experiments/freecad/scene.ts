@@ -1,3 +1,4 @@
+import { wrapYaw } from './angles.js';
 import {
 	appendMesh,
 	type OrbitCamera,
@@ -11,14 +12,10 @@ import {
 } from '#root/ts/math/wireframe_render.js';
 
 // Each CAD configuration uses the same faces. Only the vertex positions change.
-interface SurfaceMesh {
-	faces: [material: number, first: number, ...vertices: number[]][];
-	poses: Record<string, Vec3[]>;
-}
-
-interface AssemblyMesh extends SurfaceMesh {
+interface AssemblyMesh {
 	colors: RGB[];
-	motion: SurfaceMesh;
+	faces: [material: number, a: number, b: number, c: number][];
+	poses: Record<string, Vec3[]>;
 }
 
 export interface Rotation {
@@ -27,21 +24,14 @@ export interface Rotation {
 	spinning: boolean;
 }
 
-function surfaces(mesh: SurfaceMesh, name: string, colors: RGB[]) {
+function surfaces(mesh: AssemblyMesh, name: string) {
 	const points = mesh.poses[name]!;
 	const faces: StyledFace3D[] = [];
-	const geometry = colors.map((): Vec3[][] => []);
-	// Quantized CAD outlines can deviate slightly from a plane. The BSP needs planar faces.
-	for (const [material, first, ...edge] of mesh.faces) {
-		for (let i = 1; i < edge.length; i++)
-			geometry[material]!.push([
-				points[first]!,
-				points[edge[i - 1]!]!,
-				points[edge[i]!]!,
-			]);
-	}
+	const geometry = mesh.colors.map((): Vec3[][] => []);
+	for (const [material, a, b, c] of mesh.faces)
+		geometry[material]!.push([points[a]!, points[b]!, points[c]!]);
 	for (const [material, polygons] of geometry.entries()) {
-		appendMesh(faces, polygons, colors[material]!, {
+		appendMesh(faces, polygons, mesh.colors[material]!, {
 			position: [0, 0, 0],
 			scale: [1, 1, 1],
 		});
@@ -62,13 +52,7 @@ export async function openAssembly(
 	const namespace = 'http://www.w3.org/2000/svg';
 	const mount = document.createElementNS(namespace, 'g');
 	svg.append(mount);
-	function layer() {
-		const group = document.createElementNS(namespace, 'g');
-		mount.append(group);
-		return { group, renderer: createSVGRenderer(svg, group) };
-	}
-	const detail = layer(),
-		motion = layer();
+	const renderer = createSVGRenderer(svg, mount);
 	const fitDistance = 2.35;
 	const camera: OrbitCamera = {
 		target: [0, 0, 0],
@@ -77,15 +61,10 @@ export async function openAssembly(
 		distance: fitDistance,
 	};
 	const rad = Math.PI / 180;
-	const wrap = (deg: number) => {
-		const angle = ((((deg + 180) % 360) + 360) % 360) - 180;
-		return angle === -180 && deg > 0 ? 180 : angle;
-	};
 	const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 	let spinning = !reducedMotion.matches;
 	let frame = 0,
-		previousTime = 0,
-		movingUntil = 0;
+		previousTime = 0;
 	let ready = false;
 	let projection = perspective(
 		Math.max(1, svg.clientWidth),
@@ -102,14 +81,10 @@ export async function openAssembly(
 		if (spinning && previousTime)
 			camera.yaw += Math.min(60, time - previousTime) * 0.00028;
 		previousTime = time;
-		const moving = spinning || time < movingUntil;
-		const active = moving ? motion : detail;
-		motion.group.style.display = moving ? '' : 'none';
-		detail.group.style.display = moving ? 'none' : '';
-		active.renderer.render(camera, [], projection);
+		renderer.render(camera, [], projection);
 		const next = {
-			yaw: Math.round(wrap(camera.yaw / rad)),
-			pitch: Math.round(camera.pitch / rad),
+			yaw: wrapYaw(camera.yaw / rad),
+			pitch: camera.pitch / rad,
 			spinning,
 		};
 		if (
@@ -121,14 +96,13 @@ export async function openAssembly(
 			reported = next;
 			onRotation(next);
 		}
-		if (moving) redraw();
+		if (spinning) redraw();
 	}
 	function redraw() {
 		if (!frame) frame = requestAnimationFrame(draw);
 	}
 	function manual() {
 		spinning = false;
-		movingUntil = performance.now() + 160;
 		redraw();
 	}
 	function reset() {
@@ -140,7 +114,6 @@ export async function openAssembly(
 	function setSpinning(value: boolean) {
 		spinning = value;
 		previousTime = 0;
-		movingUntil = 0;
 		redraw();
 	}
 	reducedMotion.addEventListener(
@@ -151,8 +124,7 @@ export async function openAssembly(
 		{ signal }
 	);
 	function pose(name: string) {
-		detail.renderer.setWorld(surfaces(model, name, model.colors));
-		motion.renderer.setWorld(surfaces(model.motion, name, model.colors));
+		renderer.setWorld(surfaces(model, name));
 		ready = true;
 		redraw();
 	}
@@ -248,8 +220,7 @@ export async function openAssembly(
 		() => {
 			observer.disconnect();
 			cancelAnimationFrame(frame);
-			detail.renderer.dispose();
-			motion.renderer.dispose();
+			renderer.dispose();
 			mount.remove();
 		},
 		{ once: true }

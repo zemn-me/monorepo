@@ -159,9 +159,9 @@ func TestFreeCADBookcaseConfigurations(t *testing.T) {
 
 	// Stop the turntable so the configuration is the only change in the drawing.
 	click(selenium.ByXPATH, `//button[.="Reset view"]`)
-	const settled = `//button[.="Auto-rotate" and @aria-pressed="false"]`
-	if _, err := browserhelpers.WaitForElement(driver, selenium.ByXPATH, settled, 10*time.Second); err != nil {
-		t.Fatalf("detailed assembly did not settle: %v", err)
+	const settled = `[aria-label="Model rotation"] div:has(> div > input[aria-label="Yaw"]) > label input[type="checkbox"]:not(:checked)`
+	if _, err := browserhelpers.WaitForElement(driver, selenium.ByCSSSelector, settled, 10*time.Second); err != nil {
+		t.Fatalf("yaw auto-rotate switch did not turn off: %v", err)
 	}
 	// Compare the projected silhouette before and after packing the doors.
 	const bounds = `const b = document.querySelector('svg[aria-label^="Modular campaign bookcase"]').getBBox();

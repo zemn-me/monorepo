@@ -7,7 +7,6 @@ from pathlib import Path
 import FreeCAD as App
 import MeshPart
 import vtk
-from scipy.spatial import ConvexHull
 from vtk.util.numpy_support import vtk_to_numpy
 
 
@@ -40,25 +39,6 @@ def triangulate(shape):
     )
 
 
-def motion_surface(face):
-    # Large plane faces carry the silhouette, shelf openings and drawer fronts.
-    # Keep their outlines as single convex polygons for the interactive orbit.
-    if type(face.Surface).__name__ != "Plane" or face.Area < 170:
-        return []
-    normal = face.normalAt(*face.Surface.parameter(face.CenterOfMass))
-    if normal.Length < 0.5:
-        return []
-    points = face.OuterWire.discretize(Deflection=1.5)[:-1]
-    if len(points) < 3:
-        return []
-    axes = sorted(range(3), key=lambda axis: abs(normal[axis]))[:2]
-    plane = [(p[axes[0]], p[axes[1]]) for p in points]
-    hull = [points[i] for i in ConvexHull(plane).vertices]
-    if (hull[1] - hull[0]).cross(hull[2] - hull[0]).dot(normal) < 0:
-        hull.reverse()
-    return [[v.x, v.y, v.z] for v in hull]
-
-
 def posed_vertices(components):
     points = []
     for obj, vertices in components:
@@ -76,8 +56,6 @@ def export(source, output, configurations):
     try:
         sheet = next(obj for obj in document.Objects if obj.TypeId == "Spreadsheet::Sheet")
         colors, faces, components = [], [], []
-        motion_faces, motion_parts = [], []
-        motion_offset = 0
         offset = 0
         for obj in document.Objects:
             if obj.TypeId != "Part::Feature" or not obj.Visibility:
@@ -85,17 +63,6 @@ def export(source, output, configurations):
             shape = obj.Shape.copy()
             shape.Placement = App.Placement()
             palette = obj.ViewObject.DiffuseColor
-            for index, face in enumerate(shape.Faces):
-                outline = motion_surface(face)
-                if not outline:
-                    continue
-                rgb = palette[index] if len(palette) == len(shape.Faces) else obj.ViewObject.ShapeColor
-                color = tuple(round(float(value), 3) for value in rgb[:3])
-                if color not in colors:
-                    colors.append(color)
-                motion_faces.append([colors.index(color), *range(motion_offset, motion_offset + len(outline))])
-                motion_parts.append((obj, outline))
-                motion_offset += len(outline)
             surfaces = (
                 zip(shape.Faces, palette) if len(palette) == len(shape.Faces)
                 else [(shape, obj.ViewObject.ShapeColor)]
@@ -113,20 +80,18 @@ def export(source, output, configurations):
                 components.append((obj, vertices))
                 offset += len(vertices)
 
-        poses, motion_poses = {}, {}
+        poses = {}
         for name, cells in configurations:
             for cell, value in cells.items():
                 sheet.set(cell, value)
             document.recompute()
             full = posed_vertices(components)
-            motion = posed_vertices(motion_parts)
             center = [(min(axis) + max(axis)) / 2 for axis in zip(*full)]
             radius = max(math.dist(point, center) for point in full)
             def normalize(points):
                 return [[round((v-c)/radius, 5) for v, c in zip(point, center)] for point in points]
             poses[name] = normalize(full)
-            motion_poses[name] = normalize(motion)
-        asset = {"colors": colors, "faces": faces, "poses": poses, "motion": {"faces": motion_faces, "poses": motion_poses}}
+        asset = {"colors": colors, "faces": faces, "poses": poses}
         output.write_text(
             json.dumps(asset, separators=(",", ":")) + "\n", encoding="utf-8", newline="\n"
         )
