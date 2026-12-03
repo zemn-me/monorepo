@@ -109,6 +109,30 @@ test.each([
 	['http://cdn.example:80', 'https://other.example/icon', 'Blocked'],
 	['http://cdn.example', 'https://cdn.example/icon', 'Matches'],
 	['https://cdn.example:443', 'https://cdn.example/icon', 'Matches'],
+	[
+		'https://cdn.example:80',
+		'https://cdn.example/icon',
+		'Needs browser check',
+	],
+	[
+		'https://cdn.example:0443',
+		'https://cdn.example/icon',
+		'Needs browser check',
+	],
+	[
+		'http://cdn.example',
+		'https://cdn.example:80/icon',
+		'Needs browser check',
+	],
+	[
+		'http://cdn.example',
+		'http://cdn.example:443/icon',
+		'Needs browser check',
+	],
+	["'self'", 'http://app.example:443/icon', 'Needs browser check'],
+	["'self'", 'https://app.example:80/icon', 'Needs browser check'],
+	["'self'", 'http://app.example:8443/icon', 'Blocked'],
+	['https://cdn.example:*', 'https://cdn.example:8443/icon', 'Matches'],
 ])(
 	'scheme and port interpretation of %s for %s',
 	(source, request, expected) => {

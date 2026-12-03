@@ -63,11 +63,11 @@ function Analysis({ headers }: { headers: string }) {
 		<>
 			<h2>Test a request</h2>
 			<p>
-				Compare CSP3 source lists for the initial HTTP(S) URL as
-				entered. Script elements are parser-inserted. The check assumes
-				no nonce, integrity metadata or redirect. Unsupported
-				expressions and browser-dependent comparisons are marked “Needs
-				browser check”.
+				“Matches” and “Blocked” describe the CSP3 source-list model for
+				the initial HTTP(S) URL as entered. “Needs browser check” marks
+				unsupported inputs or known browser differences. The model
+				assumes parser-inserted scripts and no nonce, integrity metadata
+				or redirect.
 			</p>
 			<div className={styles.fields}>
 				<label>

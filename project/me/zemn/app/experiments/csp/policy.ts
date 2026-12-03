@@ -110,6 +110,26 @@ function checkScheme(scheme: string, protocol: string): Verdict {
 	return 'Blocked';
 }
 
+function checkPort(
+	scheme: string,
+	port: string | undefined,
+	url: URL
+): Verdict {
+	if (port === '*' || (!port && !url.port)) return 'Matches';
+	// Browsers normalize port spellings and combine scheme and port upgrades differently.
+	if (
+		scheme !== url.protocol ||
+		(port && (/^0\d/.test(port) || Number(port) > 65535))
+	)
+		return 'Needs browser check';
+	const defaultPort = scheme === 'https:' ? '443' : '80';
+	const expected = port || defaultPort;
+	const actual = url.port || defaultPort;
+	if (expected === actual) return 'Matches';
+	if (expected === '80' && actual === '443') return 'Needs browser check';
+	return 'Blocked';
+}
+
 function checkPath(pattern: string, path: string): Verdict {
 	// Engines differ on encoded separators and on the decoding of invalid UTF-8.
 	if (/%2f/i.test(pattern) || /%2f/i.test(path)) return 'Needs browser check';
@@ -154,12 +174,10 @@ function matchesSource(source: string, origin: URL, url: URL): Verdict {
 		if (url.origin === origin.origin) return 'Matches';
 		if (
 			url.hostname !== origin.hostname ||
-			origin.protocol !== 'http:' ||
-			url.protocol !== 'https:'
+			checkScheme(origin.protocol, url.protocol) === 'Blocked'
 		)
 			return 'Blocked';
-		if (origin.port === '' && url.port === '') return 'Matches';
-		return origin.port === url.port ? 'Needs browser check' : 'Blocked';
+		return checkPort(origin.protocol, origin.port || undefined, url);
 	}
 	if (token.startsWith("'")) return 'Blocked';
 	if (/^[a-z][a-z0-9+.-]*:$/.test(token))
@@ -179,26 +197,13 @@ function matchesSource(source: string, origin: URL, url: URL): Verdict {
 	} else if (pattern !== '*' && pattern !== url.hostname) return 'Blocked';
 	if (url.hostname.startsWith('[') || /^[\d.]+$/.test(url.hostname))
 		return 'Needs browser check';
-	const actualPort = url.port || (url.protocol === 'https:' ? '443' : '80');
-	const upgrading = sourceScheme === 'http:' && url.protocol === 'https:';
-	const explicitPort = port !== undefined && port !== '*';
-	// Browsers differ on an HTTP upgrade with an explicit port (including 80 -> 443).
-	const uncertainPort =
-		upgrading &&
-		explicitPort &&
-		(Number(port) === Number(actualPort) ||
-			(Number(port) === 80 && actualPort === '443'));
-	if (
-		!uncertainPort &&
-		port !== '*' &&
-		(port ? Number(port) !== Number(actualPort) : url.port !== '')
-	)
-		return 'Blocked';
+	const portResult = checkPort(sourceScheme, port, url);
+	if (portResult === 'Blocked') return 'Blocked';
 	if (path) {
 		const pathResult = checkPath(path, url.pathname);
 		if (pathResult !== 'Matches') return pathResult;
 	}
-	return uncertainPort ? 'Needs browser check' : schemeResult;
+	return portResult === 'Matches' ? schemeResult : portResult;
 }
 
 export function checkRequest(
