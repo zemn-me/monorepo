@@ -1,0 +1,97 @@
+"""1898 Roorkee chair from chapter 7 of Campaign Furniture. Layout dimensions are in inches."""
+import FreeCAD as App
+import FreeCADGui as Gui
+import Part
+
+INCH = 25.4
+COLORS = {
+    "Wood": (0.55, 0.37, 0.22),
+    "Steel": (0.67, 0.66, 0.62),
+    "Leather": (0.40, 0.19, 0.095),
+}
+doc = App.newDocument("RoorkeeChair")
+doc.Label = "1898 Roorkee chair"
+
+
+def point(x, y, z):
+    return App.Vector(x * INCH, y * INCH, z * INCH)
+
+
+def add(label, shape, material="Wood"):
+    obj = doc.addObject("Part::Feature", "Component")
+    obj.Label = label
+    obj.Shape = shape
+    obj.addProperty("App::PropertyString", "StockMaterial", "Material")
+    obj.StockMaterial = material
+    obj.ViewObject.ShapeColor = COLORS[material]
+    return obj
+
+
+def block(x, y, z, width, depth, height):
+    return Part.makeBox(width * INCH, depth * INCH, height * INCH, point(x, y, z))
+
+
+def cylinder(start, end, radius):
+    axis = end - start
+    return Part.makeCylinder(radius * INCH, axis.Length, start, axis)
+
+
+SPAN = 21.125  # 23-inch stretchers finish flush with the outer faces of the legs.
+HALF_LEG = 1.875 / 2
+SIDE_Z, FRONT_Z, REAR_Z = 13.5, 12.5, 10.5
+for x in (0, SPAN):
+    for y, cross_z in ((0, FRONT_Z), (SPAN, REAR_Z)):
+        lower = Part.makeCone(0.62*INCH, HALF_LEG*INCH, 9*INCH, point(x,y,0))
+        square = block(x-HALF_LEG, y-HALF_LEG, 9, 1.875, 1.875, 6.1)
+        upper = Part.makeCone(HALF_LEG*INCH, 0.625*INCH, 1.9*INCH, point(x,y,15.1))
+        grip = cylinder(point(x,y,17), point(x,y,22), 0.625)
+        leg = lower.fuse(square).fuse(upper).fuse(grip)
+        transverse = cylinder(point(x-1.1,y,cross_z), point(x+1.1,y,cross_z), 0.42)
+        fore_aft = cylinder(point(x,y-1.1,SIDE_Z), point(x,y+1.1,SIDE_Z), 0.42)
+        add("Turned leg with stretcher sockets", leg.cut(transverse).cut(fore_aft))
+
+def stretcher(start, end):
+    axis = end - start
+    direction = axis / axis.Length
+    inset = direction * 1.875 * INCH
+    rail = cylinder(start + inset, end - inset, 0.625)
+    for a, b in ((start, start + inset), (end - inset, end)):
+        rail = rail.fuse(cylinder(a, b, 0.42))
+    add("Knockdown stretcher", rail)
+
+for y, z in ((0, FRONT_Z), (SPAN, REAR_Z)):
+    stretcher(point(-HALF_LEG,y,z), point(SPAN+HALF_LEG,y,z))
+for x in (0, SPAN):
+    stretcher(point(x,-HALF_LEG,SIDE_Z), point(x,SPAN+HALF_LEG,SIDE_Z))
+
+# The rear bolt is the axis for the leaning back frame and its sling.
+pivot_z = 21.375
+tilt = -18
+for x in (0.64, SPAN - 1.265):
+    post = block(x, SPAN-0.75, pivot_z-8, 0.625, 1.5, 21)
+    post.rotate(point(0,SPAN,pivot_z), App.Vector(1,0,0), tilt)
+    add("Pivoting back post", post)
+for x in (0,SPAN):
+    add("Back pivot bolt", cylinder(point(x-1.45,SPAN,pivot_z),
+                                    point(x+1.55,SPAN,pivot_z), 5/32), "Steel")
+back = block(0.64, SPAN-0.86, pivot_z-5.9, SPAN-1.28, 0.11, 18.5)
+back.rotate(point(0,SPAN,pivot_z), App.Vector(1,0,0), tilt)
+add("Back sling", back, "Leather")
+
+def drape(label, start, low, end, breadth):
+    edge = Part.Arc(start, low, end).toShape()
+    strip = edge.extrude(breadth).extrude(point(0,0,0.10))
+    add(label, strip, "Leather")
+
+sx = (SPAN - 16.75)/2
+drape("Seat sling", point(sx,0,FRONT_Z+0.63), point(sx,SPAN*0.57,9.9),
+      point(sx,SPAN,REAR_Z+0.63), point(16.75,0,0))
+drape("Thigh strap", point(0,1,SIDE_Z+0.63), point(SPAN/2,1,12.20),
+      point(SPAN,1,SIDE_Z+0.63), point(0,4.5,0))
+for x in (0, SPAN):
+    drape("Leather arm", point(x-0.70,0,22), point(x-0.70,SPAN/2,21),
+          point(x-0.70,SPAN,22), point(1.40,0,0))
+
+doc.recompute()
+Gui.activeDocument().activeView().viewAxonometric()
+Gui.activeDocument().activeView().fitAll()
