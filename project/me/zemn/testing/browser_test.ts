@@ -373,7 +373,7 @@ describe('zemn.me website', () => {
 				expect(
 					await Promise.all(links.map(link => link.getText()))
 				).toEqual([
-					'Furniture items designed in FreeCAD',
+					'FreeCAD designs',
 					'Rays',
 					'SVG Arena',
 					'Platonic Stress',
