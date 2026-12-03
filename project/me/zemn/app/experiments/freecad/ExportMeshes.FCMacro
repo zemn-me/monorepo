@@ -131,12 +131,18 @@ def export(source, output, native_document, configurations):
                                if child.ViewObject.ShowInTree] for obj in objects}
         claimed = {child.Name for group in children.values() for child in group}
 
-        def node(obj):
-            return {"id": obj.Name, "name": obj.Label,
-                    "children": [node(child) for child in children[obj.Name]]}
+        physical_parts = {part.Name for part in parts}
+
+        def parts_tree(objects):
+            nodes = []
+            for obj in objects:
+                branch = parts_tree(children[obj.Name])
+                if branch or obj.Name in physical_parts:
+                    nodes.append({"id": obj.Name, "name": obj.Label, "children": branch})
+            return nodes
 
         asset = {
-            "tree": [node(obj) for obj in objects if obj.Name not in claimed],
+            "tree": parts_tree(obj for obj in objects if obj.Name not in claimed),
             "colors": colors, "faces": faces, "poses": poses,
             "measurements": measurements,
             "parts": part_info,
