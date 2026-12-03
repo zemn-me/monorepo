@@ -151,6 +151,10 @@ func TestFreeCADBookcaseConfigurations(t *testing.T) {
 		`svg[aria-label^="Traveling bookcase"] path[d]`, 20*time.Second); err != nil {
 		t.Fatalf("traveling bookcase did not render: %v", err)
 	}
+	if _, err := browserhelpers.WaitForElement(driver, selenium.ByCSSSelector,
+		`input[aria-label="Yaw"]`, 20*time.Second); err != nil {
+		t.Fatalf("camera controls did not hydrate: %v", err)
+	}
 	click(selenium.ByCSSSelector, `#bookcase-design option[value="1"]`)
 	if _, err := browserhelpers.WaitForElement(driver, selenium.ByCSSSelector,
 		`svg[aria-label^="Modular campaign bookcase"] path[d]`, 20*time.Second); err != nil {
