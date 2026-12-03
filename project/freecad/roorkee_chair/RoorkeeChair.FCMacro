@@ -1,4 +1,5 @@
 """1898 Roorkee chair from chapter 7 of Campaign Furniture. Layout dimensions are in inches."""
+import math
 import FreeCAD as App
 import FreeCADGui as Gui
 import Part
@@ -83,19 +84,36 @@ back = block(0.64, SPAN-0.86, PIVOT_Z-8.4, SPAN-1.28, 0.11, 18.5)
 back.rotate(point(0,SPAN,PIVOT_Z), App.Vector(1,0,0), tilt)
 add("Back sling", back, "Leather")
 
-def drape(label, start, low, end, breadth):
-    edge = Part.Arc(start, low, end).toShape()
-    strip = edge.extrude(breadth).extrude(point(0,0,0.10))
-    add(label, strip, "Leather")
+def draped_strip(label, first, last, bend_radius, breadth):
+    # Construct a circular underside tangent to both round stretchers.
+    chord = last - first
+    across = chord / chord.Length
+    vertical = App.Vector(0,0,1)
+    up = vertical - across * across.dot(vertical)
+    up.normalize()
+    radius = bend_radius * INCH
+    rail_radius = 0.625 * INCH
+    offset = math.sqrt((radius + rail_radius)**2 - (chord.Length/2)**2)
+    center = (first + last)*0.5 + up*offset
+    a, b = [end + (center-end)*(rail_radius/(radius+rail_radius)) for end in (first,last)]
+    arc = Part.Arc(a, center - up*radius, b).toShape()
+    add(label, arc.extrude(breadth).extrude(point(0,0,0.10)), "Leather")
 
 sx = (SPAN - 16.75)/2
-drape("Seat sling", point(sx,0,FRONT_Z+0.63), point(sx,SPAN*0.57,9.9),
-      point(sx,SPAN,REAR_Z+0.63), point(16.75,0,0))
-drape("Thigh strap", point(0,1,SIDE_Z+0.63), point(SPAN/2,1,12.8),
-      point(SPAN,1,SIDE_Z+0.63), point(0,4.5,0))
+draped_strip("Seat sling", point(sx,0,FRONT_Z), point(sx,SPAN,REAR_Z), 28, point(16.75,0,0))
+draped_strip("Thigh strap", point(0,1,SIDE_Z), point(SPAN,1,SIDE_Z), 62, point(0,4.5,0))
+
+# Flat leather rests on each grip; the strap starts to sag beyond its rim.
 for x in (0, SPAN):
-    drape("Leather arm", point(x-0.70,0,22), point(x-0.70,SPAN/2,21),
-          point(x-0.70,SPAN,22), point(1.40,0,0))
+    left = x - 0.625
+    a, b = point(left,0.70,22), point(left,SPAN-0.70,22)
+    curve = Part.BezierCurve()
+    curve.setPoles([a, point(left,SPAN*0.22,22), point(left,SPAN/2,19.4),
+                    point(left,SPAN*0.78,22), b])
+    edges = [Part.makeLine(point(left,-0.36,22), a), curve.toShape(),
+             Part.makeLine(b, point(left,SPAN+0.36,22))]
+    arm = Part.Wire(edges).extrude(point(1.25,0,0)).extrude(point(0,0,0.10))
+    add("Leather arm", arm, "Leather")
 
 doc.recompute()
 Gui.activeDocument().activeView().viewAxonometric()
