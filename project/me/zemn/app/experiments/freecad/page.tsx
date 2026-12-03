@@ -65,8 +65,8 @@ function PartLabel({ part, x, y, width, height }: PartAnnotation) {
 function Assembly({ design }: { design: (typeof designs)[number] }) {
 	const svg = useRef<SVGSVGElement>(null);
 	const mount = useRef<SVGGElement>(null);
-	const [selected, setSelected] = useState<Part>();
-	const togglePart = useCallback((part: Part) => {
+	const [selected, setSelected] = useState<Part | ModelNode>();
+	const togglePart = useCallback((part: Part | ModelNode) => {
 		setSelected(current => (current === part ? undefined : part));
 	}, []);
 	const [annotation, setAnnotation] = useState<PartAnnotation>();
@@ -170,7 +170,23 @@ function Assembly({ design }: { design: (typeof designs)[number] }) {
 				<li key={node.id}>
 					{node.children.length ? (
 						<details open={root}>
-							<summary>{node.name}</summary>
+							<summary>
+								<button
+									type="button"
+									className={style.groupSelect}
+									aria-pressed={selected === node}
+									onClick={event => {
+										event.preventDefault();
+										togglePart(node);
+										if (selected !== node)
+											svg.current?.scrollIntoView({
+												block: 'nearest',
+											});
+									}}
+								>
+									{node.name}
+								</button>
+							</summary>
 							{part && content}
 							<ul>{node.children.map(child => row(child))}</ul>
 						</details>
