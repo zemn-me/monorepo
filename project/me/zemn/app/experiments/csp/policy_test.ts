@@ -62,7 +62,7 @@ test.each([
 	['https://static.example:8443/assets/icon.svg', 'Matches'],
 	['https://example:8443/assets/icon.svg', 'Blocked'],
 	['https://static.example/assets/icon.svg', 'Blocked'],
-	['https://static.example:8443/assets%2Ficon.svg', 'Blocked'],
+	['https://static.example:8443/assets%2Ficon.svg', 'Needs browser check'],
 	['http://static.example:8443/assets/icon.svg', 'Blocked'],
 ])('host, port and path restrictions for %s', (request, verdict) => {
 	const [policy] = parseHeaders('img-src https://*.example:8443/%61ssets/');
@@ -89,4 +89,39 @@ test('strict-dynamic blocks a parser-inserted external script without credential
 			new URL('https://app.example/logo.svg')
 		)
 	).toBe('Matches');
+});
+
+test.each([
+	['ws:', 'https://cdn.example/icon', 'Needs browser check'],
+	['ws:', 'http://cdn.example/icon', 'Needs browser check'],
+	['wss:', 'https://cdn.example/icon', 'Needs browser check'],
+	['wss:', 'http://cdn.example/icon', 'Blocked'],
+	[
+		'http://cdn.example:80',
+		'https://cdn.example/icon',
+		'Needs browser check',
+	],
+	[
+		'http://cdn.example:8443',
+		'https://cdn.example:8443/icon',
+		'Needs browser check',
+	],
+	['http://cdn.example:80', 'https://other.example/icon', 'Blocked'],
+	['http://cdn.example', 'https://cdn.example/icon', 'Matches'],
+	['https://cdn.example:443', 'https://cdn.example/icon', 'Matches'],
+])(
+	'scheme and port interpretation of %s for %s',
+	(source, request, expected) => {
+		const [policy] = parseHeaders('connect-src ' + source);
+		expect(
+			checkRequest(policy!, 'connect-src', origin, new URL(request))
+		).toBe(expected);
+	}
+);
+
+test('minification compares source sets independent of order and duplication', () => {
+	const [policy] = parseHeaders(
+		"default-src https: 'self'; img-src 'self' https: https:; font-src https:"
+	);
+	expect(minify(policy!)).toBe("default-src 'self' https:;font-src https:");
 });

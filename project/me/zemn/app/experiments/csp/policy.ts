@@ -64,7 +64,7 @@ export function effective(policy: Policy, directive: string) {
 }
 
 function uniqueSources(value: string) {
-	return [...new Set(value.split(' '))].join(' ');
+	return [...new Set(value.split(' '))].sort().join(' ');
 }
 
 export function minify(policy: Policy) {
@@ -101,12 +101,13 @@ export const requestTypes = new Map([
 
 export type Verdict = 'Matches' | 'Blocked' | 'Needs browser check';
 
-function schemeMatches(scheme: string, protocol: string) {
-	return (
-		scheme === protocol ||
-		scheme === 'ws:' ||
-		(protocol === 'https:' && (scheme === 'http:' || scheme === 'wss:'))
-	);
+function checkScheme(scheme: string, protocol: string): Verdict {
+	if (scheme === protocol || (scheme === 'http:' && protocol === 'https:'))
+		return 'Matches';
+	// CSP3 permits some WebSocket sources for HTTP fetches. Chromium distinguishes them.
+	if (scheme === 'ws:' || (scheme === 'wss:' && protocol === 'https:'))
+		return 'Needs browser check';
+	return 'Blocked';
 }
 
 // Compare percent-decoded octets segment by segment so %2F stays inside a segment.
@@ -127,23 +128,28 @@ function matchesSource(source: string, origin: URL, url: URL): Verdict {
 	const token = source.toLowerCase();
 	if (token === '*') return 'Matches';
 	if (token === "'self'") {
-		const sameHostAndPort =
-			url.hostname === origin.hostname && url.port === origin.port;
-		return sameHostAndPort && schemeMatches(origin.protocol, url.protocol)
-			? 'Matches'
-			: 'Blocked';
+		if (url.origin === origin.origin) return 'Matches';
+		if (
+			url.hostname !== origin.hostname ||
+			origin.protocol !== 'http:' ||
+			url.protocol !== 'https:'
+		)
+			return 'Blocked';
+		if (origin.port === '' && url.port === '') return 'Matches';
+		return origin.port === url.port ? 'Needs browser check' : 'Blocked';
 	}
 	if (token.startsWith("'")) return 'Blocked';
 	if (/^[a-z][a-z0-9+.-]*:$/.test(token))
-		return schemeMatches(token, url.protocol) ? 'Matches' : 'Blocked';
+		return checkScheme(token, url.protocol);
 	const match =
 		/^(?:([a-z][a-z0-9+.-]*:)\/\/)?(\*|(?:\*\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)*)(?::(\*|\d+))?(\/[a-z0-9._~!$&'()*+=:@%/-]*)?$/i.exec(
 			source
 		);
 	if (!match) return 'Needs browser check';
 	const [, scheme, host, port, path] = match;
-	if (!schemeMatches(scheme?.toLowerCase() ?? origin.protocol, url.protocol))
-		return 'Blocked';
+	const sourceScheme = scheme?.toLowerCase() ?? origin.protocol;
+	const schemeResult = checkScheme(sourceScheme, url.protocol);
+	if (schemeResult === 'Blocked') return 'Blocked';
 	const pattern = host?.toLowerCase();
 	if (pattern?.startsWith('*.')) {
 		if (!url.hostname.endsWith(pattern.slice(1))) return 'Blocked';
@@ -151,12 +157,27 @@ function matchesSource(source: string, origin: URL, url: URL): Verdict {
 	if (url.hostname.startsWith('[') || /^[\d.]+$/.test(url.hostname))
 		return 'Needs browser check';
 	const actualPort = url.port || (url.protocol === 'https:' ? '443' : '80');
+	const upgrading = sourceScheme === 'http:' && url.protocol === 'https:';
+	const explicitPort = port !== undefined && port !== '*';
+	// Browsers differ on an HTTP upgrade with an explicit port (including 80 -> 443).
+	const uncertainPort =
+		upgrading &&
+		explicitPort &&
+		(Number(port) === Number(actualPort) ||
+			(Number(port) === 80 && actualPort === '443'));
 	if (
+		!uncertainPort &&
 		port !== '*' &&
 		(port ? Number(port) !== Number(actualPort) : url.port !== '')
 	)
 		return 'Blocked';
-	return !path || pathMatches(path, url.pathname) ? 'Matches' : 'Blocked';
+	if (path) {
+		// Some engines decode an encoded slash before splitting the path.
+		if (/%2f/i.test(path) || /%2f/i.test(url.pathname))
+			return 'Needs browser check';
+		if (!pathMatches(path, url.pathname)) return 'Blocked';
+	}
+	return uncertainPort ? 'Needs browser check' : schemeResult;
 }
 
 export function checkRequest(
