@@ -2446,16 +2446,22 @@ func TestJournalRecordingLocationMaps(t *testing.T) {
 			if _, err := browserhelpers.WaitForElement(driver, selenium.ByCSSSelector, "aside[aria-label='Copyright notices'] a[href='https://www.openstreetmap.org/copyright']", 10*time.Second); err != nil {
 				t.Fatalf("visible map has no copyright notice: %v", err)
 			}
-			usable, err := driver.ExecuteScript(`
+			measurements, err := driver.ExecuteScript(`
 				const pins = [...document.querySelectorAll('[role="region"][aria-label^="Recording locations:"] a[aria-label]')];
-				return document.documentElement.scrollWidth <= window.innerWidth && pins.length > 0 &&
-					pins.every(pin => {
-						const rect = pin.getBoundingClientRect();
-						return rect.width >= 44 && rect.height >= 44;
-					});
+				const sizes = pins.map(pin => {
+					const {width, height} = pin.getBoundingClientRect();
+					return [width, height];
+				});
+				const page = document.documentElement.scrollWidth;
+				const viewport = window.innerWidth;
+				if (page <= viewport && sizes.length && sizes.every(([w, h]) => w >= 44 && h >= 44)) return null;
+				const overflow = [...document.querySelectorAll('body *')]
+					.filter(el => el.getBoundingClientRect().right > viewport)
+					.slice(0, 25).map(el => [el.tagName, el.getAttribute('class'), el.getBoundingClientRect().right]);
+				return JSON.stringify({page, viewport, sizes, overflow});
 			`, nil)
-			if err != nil || usable != true {
-				t.Fatalf("map targets or layout on %s at %dpx: %v, %v", route, width, usable, err)
+			if err != nil || measurements != nil {
+				t.Fatalf("map targets or layout on %s at %dpx: %v, %v", route, width, measurements, err)
 			}
 			if outputDir := os.Getenv("TEST_UNDECLARED_OUTPUTS_DIR"); outputDir != "" && route == "/journal/year" {
 				if _, err := browserhelpers.WaitForElement(driver, selenium.ByCSSSelector, "svg[aria-label='Location map'][aria-busy='false']", 30*time.Second); err != nil {

@@ -74,6 +74,17 @@ const cmd = new Command('presubmit')
 					'--noshow_loading_progress'
 				)
 			);
+			await Task('Run the two browser suites 30 times each.')(
+				Bazel.Bazel(
+					cwd, 'test',
+					'//project/me/zemn/testing/journal:journal_test',
+					'//project/me/zemn/testing:testing',
+					`--config=${process.env['BAZEL_CI_CONFIG'] ?? 'ci'}`,
+					'--runs_per_test=30', '--flaky_test_attempts=1',
+					'--nocache_test_results', '--noruns_per_test_detects_flakes',
+					'--keep_going', '--test_output=errors'
+				)
+			);
 			await Task('Run all Bazel tests.')(
 				Bazel.Bazel(
 					cwd,
