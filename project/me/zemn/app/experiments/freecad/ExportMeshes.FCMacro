@@ -126,7 +126,17 @@ def export(source, output, native_document, configurations):
                 "min": low, "max": high,
                 "mm": [bounds.XLength, bounds.ZLength, bounds.YLength],
             }
+        objects = [obj for obj in document.Objects if obj.ViewObject.ShowInTree]
+        children = {obj.Name: [child for child in obj.ViewObject.claimChildren()
+                               if child.ViewObject.ShowInTree] for obj in objects}
+        claimed = {child.Name for group in children.values() for child in group}
+
+        def node(obj):
+            return {"id": obj.Name, "name": obj.Label,
+                    "children": [node(child) for child in children[obj.Name]]}
+
         asset = {
+            "tree": [node(obj) for obj in objects if obj.Name not in claimed],
             "colors": colors, "faces": faces, "poses": poses,
             "measurements": measurements,
             "parts": part_info,

@@ -22,7 +22,14 @@ import {
 } from '#root/ts/math/wireframe_render.js';
 
 // Each CAD configuration uses the same faces. Only the vertex positions change.
+export interface ModelNode {
+	id: string;
+	name: string;
+	children: ModelNode[];
+}
+
 export interface AssemblyMesh {
+	tree: ModelNode[];
 	measurements: Record<string, Measurements>;
 	parts: Part[];
 	colors: RGB[];

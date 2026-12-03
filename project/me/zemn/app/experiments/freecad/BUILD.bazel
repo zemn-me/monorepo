@@ -2,7 +2,6 @@ load("//bzl:rules.bzl", "bazel_lint")
 load("//css/module:rules.bzl", "css_module")
 load("//js:rules.bzl", "js_library")
 load("//ts:rules.bzl", "ts_project")
-load("//ts/remix:public_assets.bzl", "hashed_public_assets")
 
 # Save the editable assemblies and tessellate their poses in one headless FreeCAD session.
 genrule(
@@ -28,6 +27,7 @@ genrule(
         "$(location modular_campaign_bookcase.json)",
         "$(location ModularCampaignBookcase.FCStd)",
     ]),
+    visibility = ["//project/me/zemn/public:__pkg__"],
     tools = [
         "//bin/host/freecad",
         "//bin/host/freecad:release",
@@ -40,16 +40,6 @@ filegroup(
         ":modular_campaign_bookcase.json",
         ":traveling_bookcase.json",
     ],
-)
-
-hashed_public_assets(
-    name = "documents",
-    outs = ["documents.ts"],
-    assets = {
-        ":ModularCampaignBookcase.FCStd": "modularDocument",
-        ":TravelingBookcase.FCStd": "travelingDocument",
-    },
-    public_dir = "sha256",
 )
 
 js_library(
@@ -65,7 +55,6 @@ ts_project(
         "page.tsx",
         "picking.ts",
         "scene.ts",
-        ":documents_generated",
     ],
     assets = ["style.module.css"],
     visibility = ["//:__subpackages__"],
