@@ -1,3 +1,4 @@
+import { modularDocument, travelingDocument } from './documents.js';
 import { DiagramCallout } from '#root/project/me/zemn/components/DiagramCallout/index.js';
 import type { Part } from './picking.js';
 import { type Axis, dimensionNames, lengthLabel } from './measurement.js';
@@ -23,12 +24,14 @@ import { wrapYaw } from './angles.js';
 const designs = [
 	{
 		name: 'Traveling bookcase',
-		project: 'traveling_bookcase',
+		filename: 'TravelingBookcase.FCStd',
+		downloadUrl: travelingDocument,
 		model: traveling as unknown as AssemblyMesh,
 	},
 	{
 		name: 'Modular campaign bookcase',
-		project: 'modular_campaign_bookcase',
+		filename: 'ModularCampaignBookcase.FCStd',
+		downloadUrl: modularDocument,
 		model: modular as unknown as AssemblyMesh,
 	},
 ] as const;
@@ -291,13 +294,8 @@ function Assembly({ design }: { design: (typeof designs)[number] }) {
 			</p>
 			<div className={style.notes}>
 				{parts}
-				<a
-					href={
-						'https://github.com/zemn-me/monorepo/tree/main/project/freecad/' +
-						design.project
-					}
-				>
-					FreeCAD source and construction notes
+				<a href={design.downloadUrl} download={design.filename}>
+					Download .FCStd
 				</a>
 			</div>
 		</>
@@ -324,7 +322,7 @@ export default function Page() {
 					))}
 				</select>
 			</div>
-			<Assembly key={design.project} design={design} />
+			<Assembly key={design.filename} design={design} />
 		</main>
 	);
 }
