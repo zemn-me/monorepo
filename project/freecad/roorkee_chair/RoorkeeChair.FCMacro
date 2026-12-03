@@ -39,6 +39,7 @@ def cylinder(start, end, radius):
 SPAN = 21.125  # 23-inch stretchers finish flush with the outer faces of the legs.
 HALF_LEG = 1.875 / 2
 SIDE_Z, FRONT_Z, REAR_Z = 13.5, 12.5, 10.5
+PIVOT_Z, BOLT_RADIUS = 21.375, 5/32
 for x in (0, SPAN):
     for y, cross_z in ((0, FRONT_Z), (SPAN, REAR_Z)):
         lower = Part.makeCone(0.62*INCH, HALF_LEG*INCH, 9*INCH, point(x,y,0))
@@ -48,7 +49,10 @@ for x in (0, SPAN):
         leg = lower.fuse(square).fuse(upper).fuse(grip)
         transverse = cylinder(point(x-1.1,y,cross_z), point(x+1.1,y,cross_z), 0.42)
         fore_aft = cylinder(point(x,y-1.1,SIDE_Z), point(x,y+1.1,SIDE_Z), 0.42)
-        add("Turned leg with stretcher sockets", leg.cut(transverse).cut(fore_aft))
+        leg = leg.cut(transverse).cut(fore_aft)
+        if y == SPAN:
+            leg = leg.cut(cylinder(point(x-1,y,PIVOT_Z), point(x+1,y,PIVOT_Z), BOLT_RADIUS))
+        add("Turned leg with stretcher sockets", leg)
 
 def stretcher(start, end):
     axis = end - start
@@ -65,17 +69,18 @@ for x in (0, SPAN):
     stretcher(point(x,-HALF_LEG,SIDE_Z), point(x,SPAN+HALF_LEG,SIDE_Z))
 
 # The rear bolt is the axis for the leaning back frame and its sling.
-pivot_z = 21.375
+post_length = 21
 tilt = -18
 for x in (0.64, SPAN - 1.265):
-    post = block(x, SPAN-0.75, pivot_z-8, 0.625, 1.5, 21)
-    post.rotate(point(0,SPAN,pivot_z), App.Vector(1,0,0), tilt)
+    post = block(x, SPAN-0.75, PIVOT_Z-post_length/2, 0.625, 1.5, post_length)
+    post = post.cut(cylinder(point(x,SPAN,PIVOT_Z), point(x+0.625,SPAN,PIVOT_Z), BOLT_RADIUS))
+    post.rotate(point(0,SPAN,PIVOT_Z), App.Vector(1,0,0), tilt)
     add("Pivoting back post", post)
 for x in (0,SPAN):
-    add("Back pivot bolt", cylinder(point(x-1.45,SPAN,pivot_z),
-                                    point(x+1.55,SPAN,pivot_z), 5/32), "Steel")
-back = block(0.64, SPAN-0.86, pivot_z-5.9, SPAN-1.28, 0.11, 18.5)
-back.rotate(point(0,SPAN,pivot_z), App.Vector(1,0,0), tilt)
+    add("Back pivot bolt", cylinder(point(x-1.45,SPAN,PIVOT_Z),
+                                    point(x+1.55,SPAN,PIVOT_Z), BOLT_RADIUS), "Steel")
+back = block(0.64, SPAN-0.86, PIVOT_Z-8.4, SPAN-1.28, 0.11, 18.5)
+back.rotate(point(0,SPAN,PIVOT_Z), App.Vector(1,0,0), tilt)
 add("Back sling", back, "Leather")
 
 def drape(label, start, low, end, breadth):
