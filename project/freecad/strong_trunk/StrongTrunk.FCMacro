@@ -95,9 +95,15 @@ for x, sign in ((0,-1),(WIDTH,1)):
                                  (0.45,1,-1),(0.33,1.5,-0.25),(0,1.5,0)]]
     bends = [cylinder(a,b,0.12) for a,b in zip(nodes, nodes[1:])]
     add("End carrying handle", bends[0].fuse(bends[1:]), "Brass")
-board("Hasp keeper", WIDTH/2-0.35, -0.12, seam-1.65, 0.7, 0.12, 0.7, "Brass")
-lid_parts.append(board("Hasp in closed position", WIDTH/2-0.45, -0.18, seam-1.25,
-                       0.9, 0.07, 2, "Brass"))
+# The keeper projects through the slotted leaf. The upper pad fixes it to the lid.
+mid = WIDTH/2
+keeper = block(mid-0.13, -0.40, seam-1.08, 0.26, 0.40, 0.42)
+eye = cylinder(point(mid-0.2,-0.29,seam-0.87), point(mid+0.2,-0.29,seam-0.87), 0.07)
+add("Hasp keeper", keeper.cut(eye), "Brass")
+leaf = block(mid-0.45, -0.18, seam-1.25, 0.9, 0.07, 2)
+slot = block(mid-0.17, -0.20, seam-1.12, 0.34, 0.12, 0.50)
+pad = block(mid-0.45, -0.11, seam+0.42, 0.9, 0.11, 0.33)
+lid_parts.append(add("Hasp in closed position", leaf.cut(slot).fuse(pad), "Brass"))
 for x in (3.5, WIDTH-6):
     add("Lid hinge knuckle", cylinder(point(x,DEPTH,seam), point(x+2.5,DEPTH,seam), 0.12), "Brass")
 
