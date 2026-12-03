@@ -210,7 +210,7 @@ function Assembly({ design }: { design: (typeof designs)[number] }) {
 				<p>{design.dimensions}</p>
 				<a
 					href={
-						'https://github.com/zemn-me/monorepo/tree/main/project/' +
+						'https://github.com/zemn-me/monorepo/tree/main/project/freecad/' +
 						design.project
 					}
 				>

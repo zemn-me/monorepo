@@ -15,7 +15,7 @@ Each box has a two-panel door that stays attached both on the shelf and in trans
 From the root of the monorepo, run:
 
 ```sh
-./sh/bin/freecad "$PWD/project/modular_campaign_bookcase/ModularCampaignBookcase.FCMacro"
+./sh/bin/freecad "$PWD/project/freecad/modular_campaign_bookcase/ModularCampaignBookcase.FCMacro"
 ```
 
 Alternatively, execute [ModularCampaignBookcase.FCMacro](ModularCampaignBookcase.FCMacro) from FreeCAD's Macro menu. Use **File → Save As** to generate a native `.FCStd` document.

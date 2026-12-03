@@ -8,8 +8,8 @@ genrule(
     name = "display_meshes",
     srcs = [
         "ExportMeshes.FCMacro",
-        "//project/modular_campaign_bookcase:ModularCampaignBookcase.FCMacro",
-        "//project/traveling_bookcase:TravelingBookcase.FCMacro",
+        "//project/freecad/modular_campaign_bookcase:ModularCampaignBookcase.FCMacro",
+        "//project/freecad/traveling_bookcase:TravelingBookcase.FCMacro",
     ],
     outs = [
         "modular_campaign_bookcase.json",
@@ -18,9 +18,9 @@ genrule(
     cmd = " ".join([
         "$(execpath //bin/host/freecad) --batch-script $(execpath //bin/host/freecad:release)",
         "$(location ExportMeshes.FCMacro)",
-        "$(location //project/traveling_bookcase:TravelingBookcase.FCMacro)",
+        "$(location //project/freecad/traveling_bookcase:TravelingBookcase.FCMacro)",
         "$(location traveling_bookcase.json)",
-        "$(location //project/modular_campaign_bookcase:ModularCampaignBookcase.FCMacro)",
+        "$(location //project/freecad/modular_campaign_bookcase:ModularCampaignBookcase.FCMacro)",
         "$(location modular_campaign_bookcase.json)",
     ]),
     tools = [
@@ -33,13 +33,13 @@ hashed_public_assets(
     name = "models",
     outs = ["assets.ts"],
     assets = {
-        "//project/modular_campaign_bookcase:assembled.png": "assembled",
+        "//project/freecad/modular_campaign_bookcase:assembled.png": "assembled",
         ":modular_campaign_bookcase.json": "modularModel",
-        "//project/modular_campaign_bookcase:exploded.png": "exploded",
-        "//project/modular_campaign_bookcase:travel.png": "packed",
+        "//project/freecad/modular_campaign_bookcase:exploded.png": "exploded",
+        "//project/freecad/modular_campaign_bookcase:travel.png": "packed",
         ":traveling_bookcase.json": "travelingModel",
-        "//project/traveling_bookcase:closed.png": "closed",
-        "//project/traveling_bookcase:open.png": "open",
+        "//project/freecad/traveling_bookcase:closed.png": "closed",
+        "//project/freecad/traveling_bookcase:open.png": "open",
     },
     public_dir = "sha256",
 )
