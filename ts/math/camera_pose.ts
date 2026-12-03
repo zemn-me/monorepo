@@ -102,7 +102,7 @@ export function cameraSpaceTransform(
 		const zx = 2 * (qx * qz - qy * qw),
 			zy = 2 * (qy * qz + qx * qw),
 			zz = 1 - 2 * (qx * qx + qy * qy);
-		return (world, out = point<3>(0, 0, 0)) => {
+		return (world, out: Point3D = [[0], [0], [0]]) => {
 			const dx = x(world) - x(position),
 				dy = y(world) - y(position),
 				dz = z(world) - z(position);

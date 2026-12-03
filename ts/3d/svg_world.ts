@@ -1,6 +1,8 @@
-import { orbitPose, type OrbitCamera } from './low_poly.js';
-import { type FaceBSP } from '#root/ts/math/face_bsp.js';
-import { cameraSpaceTransformFromPose } from '#root/ts/math/camera_pose.js';
+import { type FaceBSP, visitFaceBSP } from '#root/ts/math/face_bsp.js';
+import {
+	cameraSpaceTransformFromPose,
+	type YawPitchPose,
+} from '#root/ts/math/camera_pose.js';
 import { point, type Point3D, x, y, z } from '#root/ts/math/cartesian.js';
 import {
 	type Perspective,
@@ -21,16 +23,20 @@ interface Polygon {
 	fill: string;
 	doubleSided: boolean;
 }
-interface Branch {
-	plane: readonly [number, number, number, number];
-	faces: Polygon[];
-	front: Branch | null;
-	back: Branch | null;
+function polygonOf(
+	face: StyledFace3D,
+	vertex: (point: Point3D) => Vertex
+): Polygon {
+	return face((points, fill, _layer, doubleSided) => ({
+		vertices: points.map(vertex),
+		fill,
+		doubleSided,
+	}));
 }
 
 /** Compile immutable BSP fragments once. Equal coordinates from mesh seams and
  * BSP intersections share a single camera transform and SVG coordinate string. */
-export function prepareSVGWorld(trees: readonly (FaceBSP | null)[]) {
+export function prepareSVGWorld(trees: ReadonlyMap<number, FaceBSP | null>) {
 	const vertices = new Map<string, Vertex>();
 	function vertex(p: Point3D): Vertex {
 		const key = [x(p), y(p), z(p)].join(',');
@@ -41,24 +47,24 @@ export function prepareSVGWorld(trees: readonly (FaceBSP | null)[]) {
 		}
 		return v;
 	}
-	function compile(tree: FaceBSP | null): Branch | null {
-		if (!tree) return null;
-		return tree((plane, faces, front, back) => ({
-			plane,
-			faces: faces.map((face: StyledFace3D) =>
-				face((points, fill, _layer, doubleSided) => ({
-					vertices: points.map(vertex),
-					fill,
-					doubleSided,
-				}))
-			),
-			front: compile(front),
-			back: compile(back),
-		}));
+	const batches = new Map<readonly StyledFace3D[], Polygon[]>();
+	function compile(tree: FaceBSP | null) {
+		tree?.((_plane, faces, front, back) => {
+			batches.set(
+				faces,
+				faces.map(face => polygonOf(face, vertex))
+			);
+			compile(front);
+			compile(back);
+		});
 	}
-	const roots = trees.map(compile);
-	return (camera: OrbitCamera, projection: Perspective) => {
-		const pose = orbitPose(camera);
+	for (const tree of trees.values()) compile(tree);
+	const worldLayers = [...trees.keys()].sort((a, b) => a - b);
+	return (
+		pose: YawPitchPose,
+		projection: Perspective,
+		actors: ReadonlyMap<number, StyledFace3D[]>
+	) => {
 		const transform = unwrap(cameraSpaceTransformFromPose(pose));
 		const { width, height, nearPlane, farPlane } = projection;
 		const focal = Math.min(width, height) * projection.focalScale;
@@ -178,16 +184,39 @@ export function prepareSVGWorld(trees: readonly (FaceBSP | null)[]) {
 				bottom,
 			});
 		}
-		const eye = pose.position;
-		function visit(node: Branch | null) {
-			if (!node) return;
-			const [a, b, c, d] = node.plane;
-			const front = x(eye) * a + y(eye) * b + z(eye) * c >= d;
-			visit(front ? node.back : node.front);
-			for (const face of node.faces) draw(face);
-			visit(front ? node.front : node.back);
+		// Actor geometry and any new BSP intersections belong to this frame only.
+		const actorVertices = new Map<Point3D, Vertex>();
+		function actorVertex(world: Point3D) {
+			let v = actorVertices.get(world);
+			if (!v) {
+				v = { world, camera: transform(world), x: 0, y: 0, xy: '' };
+				project(v);
+				if (z(v.camera) < nearPlane || z(v.camera) > farPlane)
+					clipping = true;
+				actorVertices.set(world, v);
+			}
+			return v;
 		}
-		for (const root of roots) visit(root);
+		const layers = actors.size
+			? [...new Set([...worldLayers, ...actors.keys()])].sort(
+					(a, b) => a - b
+				)
+			: worldLayers;
+		for (const layer of layers)
+			visitFaceBSP(
+				trees.get(layer) ?? null,
+				pose.position,
+				actors.get(layer) ?? [],
+				(_node, _slot, faces) => {
+					const batch = batches.get(faces);
+					if (batch) {
+						for (const polygon of batch) draw(polygon);
+					} else {
+						for (const face of faces)
+							draw(polygonOf(face, actorVertex));
+					}
+				}
+			);
 		return runs;
 	};
 }

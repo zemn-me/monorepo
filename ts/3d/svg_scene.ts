@@ -123,6 +123,10 @@ export function renderSVGSnapshot(
 	);
 }
 
+function isOpaque(face: StyledFace3D) {
+	return /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(faceFill(face));
+}
+
 /** Keep static paint slots anchored while moving geometry changes inside the gaps. */
 export function createSVGRenderer(svg: SVGSVGElement, host: SVGElement = svg) {
 	const namespace = 'http://www.w3.org/2000/svg';
@@ -156,8 +160,7 @@ export function createSVGRenderer(svg: SVGSVGElement, host: SVGElement = svg) {
 	let used = 0,
 		frame = 0;
 	let previous: PaintSlot[] = [...pool];
-	let opaqueWorld = false,
-		lastFrameWasStatic = false;
+	let opaqueWorld = true;
 	let projectWorld: ReturnType<typeof prepareSVGWorld> | undefined;
 	const orbitGroup =
 		group.querySelector<SVGGElement>(':scope > g.svg-orbit') ??
@@ -171,6 +174,7 @@ export function createSVGRenderer(svg: SVGSVGElement, host: SVGElement = svg) {
 	const orbitPaths = [
 		...orbitGroup.querySelectorAll<SVGPathElement>(':scope > path'),
 	].map(node => ({ node, fill: node.getAttribute('color') ?? '' }));
+	let lastBatchedFrameHadNoActors = false;
 	let cameraKey = '';
 	let viewBox = svg.getAttribute('viewBox') ?? '';
 	let projections = new WeakMap<StyledFace3D, RenderedFace2D | null>();
@@ -238,12 +242,7 @@ export function createSVGRenderer(svg: SVGSVGElement, host: SVGElement = svg) {
 
 	return {
 		setWorld(faces: readonly StyledFace3D[]) {
-			opaqueWorld =
-				faces.length > 0 &&
-				faces.every(face =>
-					/^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(faceFill(face))
-				);
-			lastFrameWasStatic = false;
+			opaqueWorld = faces.every(isOpaque);
 			projectWorld = undefined;
 			world = new Map(
 				[...byLayer(faces)].map(([layer, polygons]) => [
@@ -269,20 +268,17 @@ export function createSVGRenderer(svg: SVGSVGElement, host: SVGElement = svg) {
 			const key = JSON.stringify([camera, projection]);
 			const changedView = key !== cameraKey;
 			const staticFrame = faces.length === 0;
-			// Moving actors need stable insertion slots. A camera orbit over an opaque,
-			// stationary world can instead combine paint runs across BSP nodes.
-			if (
+			const pose = orbitPose(camera);
+			const moving = byLayer(visibleFaces(faces, pose.position));
+			// With a fixed camera and moving actors, keep the static DOM slots painted.
+			const batch =
 				opaqueWorld &&
-				staticFrame &&
-				lastFrameWasStatic &&
-				changedView &&
-				!projectWorld
-			) {
-				projectWorld = prepareSVGWorld(
-					[...world].sort(([a], [b]) => a - b).map(([, tree]) => tree)
-				);
-			}
-			lastFrameWasStatic = staticFrame;
+				cameraKey !== '' &&
+				(changedView ||
+					world.size === 0 ||
+					(staticFrame && projectWorld)) &&
+				faces.every(isOpaque);
+			if (batch) projectWorld ??= prepareSVGWorld(world);
 			if (changedView) {
 				// BSP planes are independent of the eye; orbiting only changes traversal
 				// and projection. Keep their SVG slots and geometry alive across views.
@@ -295,16 +291,24 @@ export function createSVGRenderer(svg: SVGSVGElement, host: SVGElement = svg) {
 				svg.setAttribute('viewBox', bounds);
 				viewBox = bounds;
 			}
-			if (projectWorld && staticFrame) {
-				if (!changedView && orbitGroup.parentNode === group) return;
+			if (batch && projectWorld) {
+				if (
+					!changedView &&
+					staticFrame &&
+					lastBatchedFrameHadNoActors &&
+					orbitGroup.parentNode === group
+				)
+					return;
+				lastBatchedFrameHadNoActors = staticFrame;
 				if (orbitGroup.parentNode !== group) {
 					group.replaceChildren(orbitGroup);
 					previous = [];
 				}
 				let usedPaths = 0;
 				for (const { fill, path: d } of projectWorld(
-					camera,
-					projection
+					pose,
+					projection,
+					moving
 				)) {
 					let path = orbitPaths[usedPaths++];
 					if (!path) {
@@ -326,8 +330,6 @@ export function createSVGRenderer(svg: SVGSVGElement, host: SVGElement = svg) {
 				return;
 			}
 			if (orbitGroup.parentNode) orbitGroup.remove();
-			const pose = orbitPose(camera);
-			const moving = byLayer(visibleFaces(faces, pose.position));
 			const layers = [
 				...new Set([...world.keys(), ...moving.keys()]),
 			].sort((a, b) => a - b);
