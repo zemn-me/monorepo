@@ -27,6 +27,11 @@ quiet_test = rule(
     attrs = {
         "runner": attr.label(cfg = "target", executable = True, mandatory = True),
         "_bash_runfiles": attr.label(default = "@bazel_tools//tools/bash/runfiles"),
+        # Bazel runs coverage collection on this public test, outside svcinit.
+        "_lcov_merger": attr.label(
+            default = configuration_field(fragment = "coverage", name = "output_generator"),
+            cfg = "exec",
+        ),
         "_script": attr.label(default = ":quiet_test.sh", allow_single_file = True),
     },
 )

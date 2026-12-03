@@ -17,7 +17,8 @@ runner="$(rlocation "$TEST_WORKSPACE/@@RUNNER@@")"
 if [[ "${IBAZEL_NOTIFY_CHANGES:-}" == y || "${SVCINIT_KEEP_SERVICES_UP:-}" == True ]]; then
   exec "$runner" "$@"
 fi
-log="$(mktemp "$TEST_TMPDIR/service-test.XXXXXXXX")"
+# A hard kill can interrupt replay. Bazel can still collect the unfinished log.
+log="$(mktemp "${TEST_UNDECLARED_OUTPUTS_DIR:-$TEST_TMPDIR}/service-test.XXXXXXXX")"
 trap 'rm -f -- "$log"' EXIT
 
 "$runner" "$@" <&0 >"$log" 2>&1 &
