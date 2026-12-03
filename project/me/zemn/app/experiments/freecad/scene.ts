@@ -10,7 +10,7 @@ import {
 	type RGB,
 	type Vec3,
 } from '#root/ts/3d/low_poly.js';
-import { createSVGRenderer, renderSVGSnapshot } from '#root/ts/3d/svg_scene.js';
+import { createSVGRenderer, svgSnapshotPaths } from '#root/ts/3d/svg_scene.js';
 import {
 	perspective,
 	type StyledFace3D,
@@ -55,11 +55,11 @@ const initialCamera = (): OrbitCamera => ({
 });
 export const initialViewport = [640, 460] as const;
 export function firstFrame(model: AssemblyMesh, pose: string) {
-	return renderSVGSnapshot(
+	return svgSnapshotPaths(
 		surfaces(model, pose),
 		[],
 		initialCamera(),
-		...initialViewport
+		perspective(...initialViewport, { focalScale: 0.95 })
 	);
 }
 

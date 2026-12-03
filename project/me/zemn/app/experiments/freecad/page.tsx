@@ -45,13 +45,26 @@ function Assembly({ design }: { design: (typeof designs)[number] }) {
 	const pose = poses[index]!;
 	const size = design.model.measurements[pose]!;
 	// The shared renderer adopts these SVG nodes when the page hydrates.
-	const markup = useMemo(
-		() => ({
-			__html: firstFrame(
-				design.model,
-				Object.keys(design.model.poses)[0]!
-			),
-		}),
+	const drawing = useMemo(
+		() => (
+			<g
+				className="park-scene"
+				aria-hidden="true"
+				strokeWidth="0.4"
+				strokeLinejoin="round"
+			>
+				{firstFrame(
+					design.model,
+					Object.keys(design.model.poses)[0]!
+				).map((batch, i) => (
+					<g key={i}>
+						{batch.map(([d, fill], j) => (
+							<path key={j} d={d} fill={fill} stroke={fill} />
+						))}
+					</g>
+				))}
+			</g>
+		),
 		[design]
 	);
 	useEffect(() => {
@@ -86,7 +99,7 @@ function Assembly({ design }: { design: (typeof designs)[number] }) {
 						design.name + ' in 3D. Use the arrow keys to rotate.'
 					}
 				>
-					<g ref={mount} dangerouslySetInnerHTML={markup} />
+					<g ref={mount}>{drawing}</g>
 				</svg>
 			</div>
 			{size && (
