@@ -110,18 +110,41 @@ function checkScheme(scheme: string, protocol: string): Verdict {
 	return 'Blocked';
 }
 
-// Compare percent-decoded octets segment by segment so %2F stays inside a segment.
-function pathMatches(pattern: string, path: string) {
-	const segments = pattern.split('/');
-	const actual = path.split('/');
-	if (segments.length > actual.length) return false;
-	if (pattern.endsWith('/')) segments.pop();
-	else if (segments.length !== actual.length) return false;
-	const decode = (s: string) =>
-		s.replace(/%([0-9a-f]{2})/gi, (_, hex: string) =>
-			String.fromCharCode(parseInt(hex, 16))
-		);
-	return segments.every((s, i) => decode(s) === decode(actual[i] ?? ''));
+function checkPath(pattern: string, path: string): Verdict {
+	// Engines differ on encoded separators and on the decoding of invalid UTF-8.
+	if (/%2f/i.test(pattern) || /%2f/i.test(path)) return 'Needs browser check';
+	try {
+		const prefix = decodeURIComponent(pattern);
+		const actual = decodeURIComponent(path);
+		const matches = pattern.endsWith('/')
+			? actual.startsWith(prefix)
+			: actual === prefix;
+		return matches ? 'Matches' : 'Blocked';
+	} catch {
+		return 'Needs browser check';
+	}
+}
+
+const knownKeywords = new Set([
+	"'self'",
+	"'none'",
+	"'strict-dynamic'",
+	"'unsafe-inline'",
+	"'unsafe-eval'",
+	"'wasm-unsafe-eval'",
+	"'unsafe-hashes'",
+	"'report-sample'",
+	"'unsafe-allow-redirects'",
+	"'inline-speculation-rules'",
+	"'trusted-types-eval'",
+]);
+
+function unknownQuotedSource(source: string) {
+	return (
+		source.startsWith("'") &&
+		!knownKeywords.has(source.toLowerCase()) &&
+		!/^'(?:nonce-|sha(?:256|384|512)-)[a-z0-9+/_-]+=*'$/i.test(source)
+	);
 }
 
 function matchesSource(source: string, origin: URL, url: URL): Verdict {
@@ -172,10 +195,8 @@ function matchesSource(source: string, origin: URL, url: URL): Verdict {
 	)
 		return 'Blocked';
 	if (path) {
-		// Some engines decode an encoded slash before splitting the path.
-		if (/%2f/i.test(path) || /%2f/i.test(url.pathname))
-			return 'Needs browser check';
-		if (!pathMatches(path, url.pathname)) return 'Blocked';
+		const pathResult = checkPath(path, url.pathname);
+		if (pathResult !== 'Matches') return pathResult;
 	}
 	return uncertainPort ? 'Needs browser check' : schemeResult;
 }
@@ -195,6 +216,8 @@ export function checkRequest(
 	const rule = effective(policy, directive);
 	if (!rule) return 'Matches';
 	const sources = rule.value.split(' ').filter(Boolean);
+	// An extension such as a script URL hash can affect the request independently of host matching.
+	if (sources.some(unknownQuotedSource)) return 'Needs browser check';
 	if (
 		directive === 'script-src-elem' &&
 		sources.some(s => s.toLowerCase() === "'strict-dynamic'")

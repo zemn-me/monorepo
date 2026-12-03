@@ -63,10 +63,11 @@ function Analysis({ headers }: { headers: string }) {
 		<>
 			<h2>Test a request</h2>
 			<p>
-				Check the URL against each policy’s source list for an initial
-				HTTP(S) request. Scripts are parser-inserted. The check assumes
-				no nonce, integrity metadata or redirect, and uses the URL as
-				entered.
+				Compare CSP3 source lists for the initial HTTP(S) URL as
+				entered. Script elements are parser-inserted. The check assumes
+				no nonce, integrity metadata or redirect. Unsupported
+				expressions and browser-dependent comparisons are marked “Needs
+				browser check”.
 			</p>
 			<div className={styles.fields}>
 				<label>

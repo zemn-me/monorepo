@@ -125,3 +125,36 @@ test('minification compares source sets independent of order and duplication', (
 	);
 	expect(minify(policy!)).toBe("default-src 'self' https:;font-src https:");
 });
+
+test.each([
+	['caf%E9.png', 'caf%C3%A9.png', 'Needs browser check'],
+	['caf%C3%A9.png', 'caf%E9.png', 'Needs browser check'],
+	['caf%C3%A9.png', 'caf%C3%A9.png', 'Matches'],
+	['caf%C3%A9.png', 'cafe.png', 'Blocked'],
+])('path decoding for %s against %s', (source, path, expected) => {
+	const [policy] = parseHeaders('img-src https://cdn.example/' + source);
+	expect(
+		checkRequest(
+			policy!,
+			'img-src',
+			origin,
+			new URL('https://cdn.example/' + path)
+		)
+	).toBe(expected);
+});
+
+test.each([
+	["'url-sha256-YWJj'", 'Needs browser check'],
+	["'strict-dynamic' 'url-sha256-YWJj'", 'Needs browser check'],
+	["'nonce-YWJj' 'sha256-YWJj' 'unsafe-inline'", 'Blocked'],
+])('quoted sources in an external script list: %s', (sources, expected) => {
+	const [policy] = parseHeaders('script-src ' + sources);
+	expect(
+		checkRequest(
+			policy!,
+			'script-src-elem',
+			origin,
+			new URL('https://cdn.example/script.js')
+		)
+	).toBe(expected);
+});
