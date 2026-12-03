@@ -139,6 +139,7 @@ go_library(
         "@com_github_openai_openai_go_v3//:openai-go",
         "@com_github_openai_openai_go_v3//auth",
         "@com_github_openai_openai_go_v3//option",
+        "@com_github_russross_blackfriday_v2//:blackfriday",
         "@com_github_twilio_twilio_go//:twilio-go",
         "@com_github_twilio_twilio_go//rest/api/v2010:api",
         "@com_github_twilio_twilio_go//twiml",

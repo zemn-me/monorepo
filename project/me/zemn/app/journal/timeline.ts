@@ -24,12 +24,10 @@ function medianWordCount(entries: readonly { entry: TimelineEntry }[]) {
 		: (counts[middle - 1]! + counts[middle]!) / 2;
 }
 
-function tileSize(words: number, median: number) {
-	if (words === 0) return { rows: 13, wide: false };
-	// Opposite proportional changes (half and double) get equal visual weight.
-	const deviation = (words - median) / (words + median);
-	const rows = Math.max(13, Math.min(40, Math.round(24 + 32 * deviation)));
-	return { rows, wide: words >= 1.5 * median };
+function tileWeight(words: number, median: number) {
+	// A median-length entry starts at the base width. Longer ones approach twice that.
+	const share = words === 0 ? 0 : (2 * words) / (words + median);
+	return Math.max(0.65, share);
 }
 
 export function layoutJournalTimeline(entries: readonly TimelineEntry[]) {
@@ -53,15 +51,14 @@ export function layoutJournalTimeline(entries: readonly TimelineEntry[]) {
 		items: {
 			entry: TimelineEntry;
 			date: Temporal.ZonedDateTime;
-			rows: number;
-			wide: boolean;
+			weight: number;
 		}[];
 	}[] = [];
 	for (const { entry, date, month } of dated) {
 		const item = {
 			entry,
 			date,
-			...tileSize(entry.wordCount, medians.get(month)!),
+			weight: tileWeight(entry.wordCount, medians.get(month)!),
 		};
 		const previous = groups.at(-1);
 		if (previous?.month === month) previous.items.push(item);

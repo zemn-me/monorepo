@@ -17,6 +17,7 @@ import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import {
 	ChangeEvent,
 	type ComponentProps,
+	type CSSProperties,
 	memo,
 	KeyboardEvent as ReactKeyboardEvent,
 	type ReactNode,
@@ -1585,11 +1586,14 @@ function EntryTimeline({
 							</time>
 						</h3>
 						<ol className={style.timelineGrid}>
-							{items.map(({ entry, date, rows, wide }) => (
+							{items.map(({ entry, date, weight }) => (
 								<li
 									key={entry.id}
-									className={wide ? style.timelineWide : undefined}
-									style={{ gridRowEnd: `span ${rows}` }}
+									style={
+										{
+											'--tile-weight': weight,
+										} as CSSProperties
+									}
 								>
 									<Link
 										styleless
@@ -1612,9 +1616,7 @@ function EntryTimeline({
 											{entry.title ?? 'Untitled entry'}
 										</strong>
 										{entry.excerpt && (
-											<p>
-												<span>{entry.excerpt}</span>
-											</p>
+											<p>{entry.excerpt}</p>
 										)}
 									</Link>
 								</li>

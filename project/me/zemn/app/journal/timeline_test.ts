@@ -16,13 +16,7 @@ function entry(
 	};
 }
 
-function sizes(
-	items: ReturnType<typeof layoutJournalTimeline>[number]['items']
-) {
-	return items.map(({ rows, wide }) => ({ rows, wide }));
-}
-
-test('short-note and long-form months give proportional entries the same footprint', () => {
+test('short-note and long-form months give proportional entries the same weight', () => {
 	const [nov, oct] = layoutJournalTimeline([
 		entry(4),
 		entry(10),
@@ -31,41 +25,29 @@ test('short-note and long-form months give proportional entries the same footpri
 		entry(1000, '2026-10-19T12:00:00Z'),
 		entry(2000, '2026-10-18T12:00:00Z'),
 	]);
-	const [short, typical, long] = nov!.items;
-	expect(sizes(nov!.items)).toEqual(sizes(oct!.items));
-	expect(short!.rows).toBeLessThan(typical!.rows);
-	expect(long!.rows).toBeGreaterThan(typical!.rows);
-	expect(nov!.items.map(item => item.wide)).toEqual([false, false, true]);
+	const weights = nov!.items.map(item => item.weight);
+	expect(weights).toEqual(oct!.items.map(item => item.weight));
+	expect(weights[0]).toBeLessThan(1);
+	expect(weights[1]).toBe(1);
+	expect(weights[2]).toBeGreaterThan(1);
 });
 
-test('a singleton and near-equal entries stay at ordinary size; extremes remain bounded', () => {
-	const [single] = layoutJournalTimeline([entry(10000)]);
-	const ordinary = sizes(single!.items)[0]!;
-	const [flat] = layoutJournalTimeline([
-		entry(9999),
-		entry(10000),
-		entry(10001),
-	]);
-	expect(sizes(flat!.items)).toEqual([ordinary, ordinary, ordinary]);
-	expect(ordinary.wide).toBe(false);
-	const [mixed] = layoutJournalTimeline([
+test('empty transcripts keep the smallest share and do not skew the monthly median', () => {
+	const [month] = layoutJournalTimeline([
 		entry(0),
 		entry(0),
 		entry(1),
 		entry(10000),
 		entry(10000000),
 	]);
-	expect(sizes(mixed!.items)).toEqual([
-		{ rows: 13, wide: false },
-		{ rows: 13, wide: false },
-		{ rows: 13, wide: false },
-		ordinary,
-		{ rows: 40, wide: true },
-	]);
-	expect(layoutJournalTimeline([entry(0)])[0]!.items[0]).toMatchObject({
-		rows: 13,
-		wide: false,
-	});
+	const weights = month!.items.map(item => item.weight);
+	expect(weights[0]).toBeGreaterThan(0);
+	expect(weights[0]).toBe(weights[2]);
+	expect(weights[3]).toBe(1);
+	expect(weights[4]).toBeLessThanOrEqual(2);
+	expect(layoutJournalTimeline([entry(0)])[0]!.items[0]!.weight).toBe(
+		weights[0]
+	);
 });
 
 test('loading another page updates the matching local month, even across a month boundary while traveling', () => {
@@ -83,7 +65,7 @@ test('loading another page updates the matching local month, even across a month
 		'2026-10',
 		'2026-11',
 	]);
-	expect(initial[0]!.items[0]!.wide).toBe(false);
-	expect(expanded[0]!.items[0]!.wide).toBe(true);
-	expect(sizes(expanded[1]!.items)).toEqual(sizes(initial[1]!.items));
+	expect(initial[0]!.items[0]!.weight).toBe(1);
+	expect(expanded[0]!.items[0]!.weight).toBeGreaterThan(1);
+	expect(expanded[1]!.items[0]!.weight).toBe(initial[1]!.items[0]!.weight);
 });
