@@ -570,8 +570,13 @@ describe('zemn.me website', () => {
 				expect(await tilt.getAttribute('value')).toBe('60');
 				const scene = await driver.findElement(By.css('g[aria-label="Earth surface"]'));
 				const geometry = () => driver.executeScript<string>(`
-					const visible = arguments[0].querySelectorAll('path[fill="#454545"]:not([display="none"])');
-					return Array.from(visible, path => path.getAttribute('d')).join('');
+					// Batching can inherit the fill instead of setting it on the path.
+					return Array.from(arguments[0].querySelectorAll('path'))
+						.filter(path => {
+							const { display, fill } = getComputedStyle(path);
+							return display !== 'none' && fill === 'rgb(69, 69, 69)';
+						})
+						.map(path => path.getAttribute('d')).join('');
 				`, scene);
 
 				const tiltTrack = await tilt.findElement(By.xpath('..'));
@@ -579,10 +584,13 @@ describe('zemn.me website', () => {
 				expect(await Promise.all(bands.map(label => label.getProperty('textContent')))).toEqual(['Wheel', 'Orbit →', '← Orbit', 'Wheel']);
 				await tiltTrack.findElement(By.xpath('.//*[local-name()="text" and .="45°"]')).click();
 				await driver.wait(async () => await tilt.getAttribute('value') === '45', 5000);
-				const original = await geometry();
-				expect(original.length).toBeGreaterThan(0);
+				const original = await driver.wait(async () => (await geometry()) || false, 5000,
+					'Expected visible Earth geometry at 45°');
 				await tilt.sendKeys(Key.ARROW_RIGHT);
-				await driver.wait(async () => await geometry() !== original, 5000);
+				await driver.wait(async () => {
+					const next = await geometry();
+					return next.length > 0 && next !== original;
+				}, 5000, 'Changing tilt redraws the Earth geometry');
 				await tilt.sendKeys(Key.ARROW_LEFT);
 				await driver.wait(async () => await geometry() === original, 5000, 'Returning the tilt ruler restores the Earth grid');
 

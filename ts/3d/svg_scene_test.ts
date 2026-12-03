@@ -1,8 +1,18 @@
 /** @jest-environment jsdom */
 import { expect, test } from '@jest/globals';
 
-import { type OrbitCamera } from '#root/ts/3d/low_poly.js';
-import { createSVGRenderer, renderSVGSnapshot } from '#root/ts/3d/svg_scene.js';
+import {
+	appendMesh,
+	cube,
+	cylinder,
+	sphere,
+	type OrbitCamera,
+} from '#root/ts/3d/low_poly.js';
+import {
+	createSVGRenderer,
+	renderSVGSnapshot,
+	svgSnapshotPaths,
+} from '#root/ts/3d/svg_scene.js';
 import { point } from '#root/ts/math/cartesian.js';
 import {
 	perspective,
@@ -163,3 +173,94 @@ test('snapshot serialization escapes paint attributes instead of accepting marku
 	expect(svg.querySelectorAll('path')).toHaveLength(1);
 	expect(svg.querySelector('path')!.getAttribute('fill')).toBe(fill);
 });
+
+test('orbit batching keeps overlapping opaque colors in camera order and honors clipping', () => {
+	const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+	const renderer = createSVGRenderer(svg);
+	const lens = perspective(400, 300);
+	const colors = () =>
+		[...svg.querySelectorAll('path')].map(path =>
+			path.getAttribute('color')
+		);
+	renderer.setWorld([quad('#228844', 0), quad('#bb5533', 1)]);
+	renderer.render({ ...camera, yaw: 0.1 }, [], lens);
+	renderer.render(camera, [], lens);
+	expect(colors()).toEqual(['#228844', '#bb5533']);
+	renderer.render({ ...camera, yaw: Math.PI }, [], lens);
+	expect(colors()).toEqual(['#bb5533', '#228844']);
+	renderer.render(camera, [], { ...lens, farPlane: 5 });
+	expect(colors()).toEqual([]);
+	renderer.render(camera, [quad('blue', 2)], lens);
+	expect(svg.querySelector('path[fill="blue"]')).toBeTruthy();
+	renderer.render(camera, [], lens);
+	expect(colors()).toEqual(['#228844', '#bb5533']);
+	renderer.dispose();
+});
+
+test.each([
+	['curved shell', sphere(12, 8)],
+	['thin cylinder', cylinder(12)],
+	['intersecting boxes', cube],
+] as const)(
+	'static orbits preserve the projected faces of a %s',
+	(_name, geometry) => {
+		const faces: StyledFace3D[] = [];
+		appendMesh(faces, geometry, [0.72, 0.46, 0.29], {
+			position: [0, 0, 0],
+			scale: [1, 0.2, 0.87],
+			roll: 0.41,
+			yaw: 0.63,
+		});
+		appendMesh(faces, geometry, [0.23, 0.48, 0.76], {
+			position: [0.3, 0, 0.2],
+			scale: [0.5, 1, 0.2],
+			roll: -0.57,
+			yaw: 0.91,
+		});
+		const svg = document.createElementNS(
+			'http://www.w3.org/2000/svg',
+			'svg'
+		);
+		const renderer = createSVGRenderer(svg);
+		renderer.setWorld(faces);
+		const lens = perspective(320, 240, { nearPlane: 0.8 });
+		renderer.render(camera, [], lens);
+		for (const angle of [0.32, 1.7]) {
+			const eye = { ...camera, yaw: angle, distance: 1.5, pitch: 0.27 };
+			renderer.render(eye, [], lens);
+			// Splitting and traversal match the shared snapshot renderer. Batching
+			// can change subpath winding and paint nodes, but every polygon survives.
+			function polygons(runs: [string, string][], scale: number) {
+				return runs
+					.flatMap(([paint, path]) =>
+						path
+							.split('M')
+							.slice(1)
+							.map(poly => {
+								const vertices = [
+									...poly.matchAll(/(-?[\d.]+),(-?[\d.]+)/g),
+								].map(([, sx, sy]) =>
+									[
+										Math.round(Number(sx) * scale),
+										Math.round(Number(sy) * scale),
+									].join(',')
+								);
+								return paint + ' ' + vertices.sort().join(' ');
+							})
+					)
+					.sort();
+			}
+			const reference = svgSnapshotPaths(faces, [], eye, lens)
+				.flat()
+				.map(([d, fill]): [string, string] => [fill, d]);
+			const actual = [...svg.querySelectorAll('path')].map(
+				(path): [string, string] => [
+					path.getAttribute('color')!,
+					path.getAttribute('d')!,
+				]
+			);
+			expect(polygons(actual, 1)).toEqual(polygons(reference, 100));
+		}
+		renderer.dispose();
+	}
+);

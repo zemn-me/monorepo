@@ -93,7 +93,7 @@ export function SlideRule({
 		ticks.push(
 			<g
 				key={i}
-				transform={`translate(${(mark - centre) * pitch} 0)`}
+				transform={`translate(${(i - first) * tick * pitch} 0)`}
 				data-position={mark}
 			>
 				<path d={labelled ? 'M0 23v11' : 'M0 28v6'} />
@@ -280,7 +280,13 @@ export function SlideRule({
 								);
 							}
 						)}
-						{ticks}
+						{ticks.length > 0 && (
+							<g
+								transform={`translate(${(first * tick + tickOrigin - centre) * pitch} 0)`}
+							>
+								{ticks}
+							</g>
+						)}
 						{annotations}
 					</svg>
 				</svg>
