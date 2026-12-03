@@ -125,3 +125,50 @@ func TestExperimentsHydratesAcrossSeasons(t *testing.T) {
 		}
 	}
 }
+
+func TestFreeCADBookcaseConfigurations(t *testing.T) {
+	root, err := browserhelpers.FrontendRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	root.Path = "/experiments"
+	driver, err := seleniumpkg.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer driver.Close()
+	if err := driver.Get(root.String()); err != nil {
+		t.Fatal(err)
+	}
+	click := func(by, selector string) {
+		t.Helper()
+		if err := browserhelpers.ClickElementWithRetry(driver, by, selector, 20*time.Second); err != nil {
+			t.Fatalf("click %s: %v", selector, err)
+		}
+	}
+	click(selenium.ByLinkText, "FreeCAD designs")
+	if _, err := browserhelpers.WaitForElement(driver, selenium.ByCSSSelector,
+		`svg[aria-label^="Traveling bookcase"] path[d]`, 20*time.Second); err != nil {
+		t.Fatalf("traveling bookcase did not render: %v", err)
+	}
+	click(selenium.ByCSSSelector, `#bookcase-design option[value="1"]`)
+	if _, err := browserhelpers.WaitForElement(driver, selenium.ByCSSSelector,
+		`svg[aria-label^="Modular campaign bookcase"] path[d]`, 20*time.Second); err != nil {
+		t.Fatalf("modular bookcase did not render: %v", err)
+	}
+
+	// Compare the projected silhouette before and after packing the doors.
+	const bounds = `const b = document.querySelector('svg[aria-label^="Modular campaign bookcase"]').getBBox();
+		return [b.x, b.y, b.width, b.height].join(',');`
+	assembled, err := driver.ExecuteScript(bounds, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	click(selenium.ByXPATH, `//button[.="Packed"]`)
+	if err := driver.WaitWithTimeout(func(w selenium.WebDriver) (bool, error) {
+		packed, err := w.ExecuteScript(bounds, nil)
+		return packed != assembled, err
+	}, 10*time.Second); err != nil {
+		t.Fatalf("packing the bookcase did not change the drawing: %v", err)
+	}
+}

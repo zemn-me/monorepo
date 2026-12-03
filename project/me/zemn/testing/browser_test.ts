@@ -350,30 +350,6 @@ describe('zemn.me website', () => {
 			}
 		});
 
-		it('switches between the SVG bookcase assemblies and their travel positions', async () => {
-			try {
-				await driver.get(`${origin}/experiments/freecad`);
-				const drawing = By.css('svg[aria-label^="Traveling bookcase"] path[d]');
-				await driver.wait(until.elementLocated(drawing), 15000);
-				const design = await driver.findElement(By.id('bookcase-design'));
-				await design.findElement(By.css('option[value="1"]')).click();
-				const svg = await driver.wait(until.elementLocated(By.css(
-					'svg[aria-label^="Modular campaign bookcase"]'
-				)), 5000);
-				await driver.wait(until.elementLocated(By.css('svg[aria-label^="Modular campaign bookcase"] path[d]')), 15000);
-				const paths = () => driver.executeScript<string>(
-					"return Array.from(arguments[0].querySelectorAll('path[d]'), p => p.getAttribute('d')).join('')",
-					svg
-				);
-				const assembled = await paths();
-				await driver.findElement(By.xpath('//button[.="Packed"]')).click();
-				await driver.wait(async () => (await paths()) !== assembled, 10000);
-				expect(await driver.findElement(By.css('button[aria-pressed="true"]')).getText()).toBe('Packed');
-			} finally {
-				await driver.quit();
-			}
-		});
-
 		it('opens the birthday chart from the experiments index and scrubs its time ruler', async () => {
 			try {
 				await driver.manage().setTimeouts({ implicit: 5000 });
