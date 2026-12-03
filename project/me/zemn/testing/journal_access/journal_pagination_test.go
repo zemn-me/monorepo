@@ -246,7 +246,7 @@ func TestJournalSelectedDayNavigation(t *testing.T) {
 				Math.abs(tileArea / listArea - 1) < 0.001 &&
 				tiles.every(tile => {
 					const excerpt = tile.querySelector('p');
-					if (!excerpt?.textContent.trim()) return false;
+					if (excerpt?.textContent !== 'Maya and Jo helped define Lantern as a low-pressure way to encounter local stories, with a paper prototype before any software.') return false;
 					const box = excerpt.getBoundingClientRect();
 					const visibleHeight = Math.min(box.bottom, tile.getBoundingClientRect().bottom) - box.top;
 					return visibleHeight + 0.5 >= parseFloat(getComputedStyle(excerpt).lineHeight);
@@ -256,7 +256,7 @@ func TestJournalSelectedDayNavigation(t *testing.T) {
 				document.documentElement.scrollWidth <= innerWidth;
 		`, []any{gallery})
 		if err != nil || aligned != true {
-			t.Fatalf("January gallery packing, dates, excerpts or left rail at %dpx: %v %v", width, aligned, err)
+			t.Fatalf("January gallery packing, dates, summaries or left rail at %dpx: %v %v", width, aligned, err)
 		}
 		browserhelpers.SaveNavigationScreenshot(t, driver, fmt.Sprintf("journal-timeline-%d.png", width))
 	}

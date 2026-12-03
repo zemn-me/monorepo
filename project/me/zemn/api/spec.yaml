@@ -1037,8 +1037,10 @@ components:
         recordedAt: {type: string, format: date-time}
         timeZone: {type: string}
         title: {type: string}
-        wordCount: {type: integer, minimum: 0}
-        excerpt: {type: string, maxLength: 361}
+        wordCount: {type: integer, minimum: 0, description: Number of words in the recording transcript.}
+        excerpt:
+          type: string
+          description: Full plain text of the published entry summary for display in a timeline tile. Empty when no summary is available.
     JournalTimelinePage:
       type: object
       required: [entries]
@@ -2991,7 +2993,7 @@ paths:
           schema: {type: string}
       responses:
         "200":
-          description: Older entry titles and short transcript excerpts, newest first.
+          description: Older entry titles and summary previews, newest first.
           content:
             application/json:
               schema:

@@ -2,11 +2,13 @@ package apiserver
 
 import (
 	"context"
+	"html"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/russross/blackfriday/v2"
 )
 
 // A timestamp and immutable ID give equal-time entries distinct positions.
@@ -27,34 +29,44 @@ func sortJournalRecords(records []JournalStoredRecord) {
 	})
 }
 
+// The entire tile links to the recording. Use the visible labels of any wiki
+// links in its summary, and leave the citations in the full entry.
+func timelineSummaryText(summary JournalSummary) string {
+	var text strings.Builder
+	doc := blackfriday.New(blackfriday.WithExtensions(blackfriday.CommonExtensions)).Parse([]byte(summaryText(summary)))
+	doc.Walk(func(node *blackfriday.Node, entering bool) blackfriday.WalkStatus {
+		if !entering {
+			return blackfriday.GoToNext
+		}
+		switch node.Type {
+		case blackfriday.Text:
+			text.WriteString(html.UnescapeString(string(node.Literal)))
+		case blackfriday.Code:
+			text.Write(node.Literal)
+		case blackfriday.CodeBlock:
+			text.WriteByte(' ')
+			text.Write(node.Literal)
+		case blackfriday.Paragraph, blackfriday.Heading, blackfriday.Item, blackfriday.TableCell, blackfriday.Softbreak, blackfriday.Hardbreak:
+			text.WriteByte(' ')
+		}
+		return blackfriday.GoToNext
+	})
+	return strings.Join(strings.Fields(text.String()), " ")
+}
+
 func timelinePreview(entry *JournalStoredEntry) JournalTimelineEntry {
 	preview := JournalTimelineEntry{
 		Id: openapiUUID(entry.Id), RecordedAt: entry.RecordedAt,
 		TimeZone: entry.TimeZone, Title: journalRecordingTitle(entry),
 	}
-	const maxRunes = 360
-	excerpt := make([]rune, 0, maxRunes+1)
 	for _, segment := range entry.Transcript {
-		for word := range strings.FieldsSeq(segment.Text) {
+		for range strings.FieldsSeq(segment.Text) {
 			preview.WordCount++
-			if len(excerpt) > maxRunes {
-				continue
-			}
-			if len(excerpt) > 0 {
-				excerpt = append(excerpt, ' ')
-			}
-			for _, character := range word {
-				if len(excerpt) > maxRunes {
-					break
-				}
-				excerpt = append(excerpt, character)
-			}
 		}
 	}
-	if len(excerpt) > maxRunes {
-		excerpt[maxRunes] = '…'
+	if entry.Summary != nil {
+		preview.Excerpt = timelineSummaryText(*entry.Summary)
 	}
-	preview.Excerpt = string(excerpt)
 	return preview
 }
 
