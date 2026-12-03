@@ -95,7 +95,9 @@ def case(z, height, split_top):
     upper_z = web + THICKNESS
     if split_top:
         board("Upper drawer divider", (WIDTH - THICKNESS)/2, 0, upper_z,
-              THICKNESS, 16.5, opening)
+              THICKNESS, 3, opening)
+        board("Upper drawer guide", (WIDTH - THICKNESS)/2, 3, upper_z,
+              THICKNESS, 13, 2.5)
         width = (INNER - THICKNESS)/2
         for x in (THICKNESS, (WIDTH + THICKNESS)/2):
             drawer(x + gap, upper_z + gap, width - 2*gap, opening - 2*gap, False)
