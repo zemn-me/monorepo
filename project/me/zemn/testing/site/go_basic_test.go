@@ -179,7 +179,7 @@ func TestFreeCADBookcaseConfigurations(t *testing.T) {
 		t.Fatalf("packing the bookcase did not change the drawing: %v", err)
 	}
 	click(selenium.ByCSSSelector, `svg[aria-label^="Modular campaign bookcase"]`)
-	const pressed = `section[aria-label="Parts"] button[aria-pressed="true"]`
+	const pressed = `section[aria-label="Parts"] button[aria-pressed="true"]:has(> strong)`
 	if _, err := browserhelpers.WaitForElement(driver, selenium.ByCSSSelector, pressed, 10*time.Second); err != nil {
 		t.Fatalf("clicking the model did not select its part in the list: %v", err)
 	}

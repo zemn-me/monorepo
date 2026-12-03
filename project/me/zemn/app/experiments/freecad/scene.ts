@@ -102,7 +102,6 @@ export function openAssembly(
 	let measurements: Record<string, Measurements> = {};
 	let picker: ReturnType<typeof partPicker> | undefined;
 	let cursor: { clientX: number; clientY: number } | undefined;
-	let hovered: Part | undefined;
 	let last: PartAnnotation | undefined;
 
 	function pickAt(clientX: number, clientY: number) {
@@ -120,10 +119,7 @@ export function openAssembly(
 	}
 	function inspect() {
 		if (!picker) return;
-		if (cursor) {
-			hovered = pickAt(cursor.clientX, cursor.clientY);
-			cursor = undefined;
-		}
+		const hovered = cursor && pickAt(cursor.clientX, cursor.clientY);
 		const part =
 			hovered ??
 			(selected && 'firstFace' in selected ? selected : undefined);
@@ -153,7 +149,6 @@ export function openAssembly(
 
 	function selectPart(part: Part | ModelNode | undefined) {
 		selected = part;
-		hovered = undefined;
 		cursor = undefined;
 		redraw();
 	}
@@ -224,7 +219,6 @@ export function openAssembly(
 	function pose(name: string) {
 		measurements = model.measurements[name]!;
 		picker = partPicker(model, name);
-		hovered = undefined;
 		cursor = undefined;
 		renderer.setWorld(surfaces(model, name));
 		ready = true;
@@ -259,7 +253,6 @@ export function openAssembly(
 		e => {
 			if (e.button !== 0) return;
 			cursor = undefined;
-			hovered = undefined;
 			redraw();
 			tap =
 				fingers.size === 0
@@ -322,7 +315,6 @@ export function openAssembly(
 		'pointerleave',
 		() => {
 			cursor = undefined;
-			hovered = undefined;
 			redraw();
 		},
 		{ signal }
@@ -330,9 +322,8 @@ export function openAssembly(
 	window.addEventListener(
 		'scroll',
 		() => {
-			if (cursor || hovered) {
+			if (cursor) {
 				cursor = undefined;
-				hovered = undefined;
 				redraw();
 			}
 		},
