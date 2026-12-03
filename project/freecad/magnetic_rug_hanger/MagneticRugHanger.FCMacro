@@ -1,12 +1,12 @@
-"""Build a magnetic rail for the 24-inch top edge of a 24 × 36-inch rug."""
+"""Build a magnetic rail for the 23-inch top edge of a silk rug."""
 import FreeCAD as App
 import FreeCADGui as Gui
 import Part
 import Sketcher
 
 V = App.Vector
-LENGTH, HEIGHT, STOCK = 609.6, 50.8, 19.05
-COUNT = 2
+LENGTH, HEIGHT, STOCK = 584.2, 50.8, 19.05
+COUNT = 4
 PITCH = LENGTH / COUNT
 MID = LENGTH / 2
 ENTRY, SEAT = 19.05, 31.75  # heights from bottom of rail
@@ -17,7 +17,7 @@ doc.Label = "Magnetic rug hanger"
 
 settings = doc.addObject("Spreadsheet::Sheet", "Dimensions")
 for row, (label, alias, value) in enumerate([
-    ("Disc diameter (N52)", "DiscDiameter", "38.1 mm"),
+    ("Disc diameter (N52)", "DiscDiameter", "25.4 mm"),
     ("Disc thickness", "DiscThickness", "12.7 mm"),
     ("Pocket diametral clearance", "Clearance", "0.2 mm"),
     ("Textile and protective layers", "Textile", "8 mm"),
@@ -97,7 +97,7 @@ for feature in (inner, outer):
     feature.ViewObject.ShapeColor = (0.72, 0.76, 0.80)
 
 rug = doc.addObject("Part::Box", "Rug")
-rug.Label = "24 × 36 inch rug | thickness reference"
+rug.Label = "23 × 36 inch rug | thickness reference"
 rug.Length, rug.Height = LENGTH, 914.4
 rug.setExpression("Width", "Dimensions.Textile")
 rug.setExpression("Placement.Base.y", "-Dimensions.Textile")
