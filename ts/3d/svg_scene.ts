@@ -1,3 +1,4 @@
+import { prepareSVGWorld } from './svg_world.js';
 import { type OrbitCamera, orbitPose } from '#root/ts/3d/low_poly.js';
 import {
 	buildFaceBSP,
@@ -7,6 +8,7 @@ import {
 	visitFaceBSP,
 } from '#root/ts/math/face_bsp.js';
 import {
+	faceFill,
 	faceLayer,
 	type Perspective,
 	perspective,
@@ -154,6 +156,14 @@ export function createSVGRenderer(svg: SVGSVGElement, host: SVGElement = svg) {
 	let used = 0,
 		frame = 0;
 	let previous: PaintSlot[] = [...pool];
+	let projectWorld: ReturnType<typeof prepareSVGWorld> | undefined;
+	const orbitGroup = document.createElementNS(namespace, 'g');
+	// Integer SVG coordinates in hundredths of a CSS pixel retain the normal projection precision.
+	orbitGroup.setAttribute('transform', 'scale(.01)');
+	orbitGroup.setAttribute('stroke-width', '40');
+	orbitGroup.setAttribute('fill', 'currentColor');
+	orbitGroup.setAttribute('stroke', 'currentColor');
+	const orbitPaths: { node: SVGPathElement; fill: string }[] = [];
 	let cameraKey = '';
 	let viewBox = svg.getAttribute('viewBox') ?? '';
 	let projections = new WeakMap<StyledFace3D, RenderedFace2D | null>();
@@ -220,13 +230,26 @@ export function createSVGRenderer(svg: SVGSVGElement, host: SVGElement = svg) {
 	}
 
 	return {
-		setWorld(faces: readonly StyledFace3D[]) {
+		setWorld(
+			faces: readonly StyledFace3D[],
+			{ optimizeForOrbit = false } = {}
+		) {
+			const opaque =
+				optimizeForOrbit &&
+				faces.every(face => /^#[0-9a-f]{6}$/i.test(faceFill(face)));
 			world = new Map(
 				[...byLayer(faces)].map(([layer, polygons]) => [
 					layer,
-					buildFaceBSP(polygons),
+					buildFaceBSP(polygons, opaque),
 				])
 			);
+			projectWorld = opaque
+				? prepareSVGWorld(
+						[...world]
+							.sort(([a], [b]) => a - b)
+							.map(([, tree]) => tree)
+					)
+				: undefined;
 			slots = new Map();
 			used = 0;
 			cameraKey = '';
@@ -242,7 +265,6 @@ export function createSVGRenderer(svg: SVGSVGElement, host: SVGElement = svg) {
 		) {
 			frame++;
 			const { width, height } = projection;
-			const pose = orbitPose(camera);
 			const key = JSON.stringify([camera, projection]);
 			if (key !== cameraKey) {
 				// BSP planes are independent of the eye; orbiting only changes traversal
@@ -256,6 +278,36 @@ export function createSVGRenderer(svg: SVGSVGElement, host: SVGElement = svg) {
 				svg.setAttribute('viewBox', bounds);
 				viewBox = bounds;
 			}
+			if (projectWorld && !faces.length) {
+				if (orbitGroup.parentNode !== group) {
+					group.replaceChildren(orbitGroup);
+					previous = [];
+				}
+				let usedPaths = 0;
+				for (const run of projectWorld(camera, projection)) {
+					if (!run) continue;
+					const [fill, d] = run;
+					let path = orbitPaths[usedPaths++];
+					if (!path) {
+						path = {
+							node: document.createElementNS(namespace, 'path'),
+							fill: '',
+						};
+						orbitPaths.push(path);
+						orbitGroup.append(path.node);
+					}
+					if (path.fill !== fill) {
+						path.node.setAttribute('color', fill);
+						path.fill = fill;
+					}
+					path.node.setAttribute('d', d);
+				}
+				while (orbitPaths.length > usedPaths)
+					orbitPaths.pop()!.node.remove();
+				return;
+			}
+			if (orbitGroup.parentNode) orbitGroup.remove();
+			const pose = orbitPose(camera);
 			const moving = byLayer(visibleFaces(faces, pose.position));
 			const layers = [
 				...new Set([...world.keys(), ...moving.keys()]),
@@ -306,6 +358,8 @@ export function createSVGRenderer(svg: SVGSVGElement, host: SVGElement = svg) {
 		},
 		dispose(preserveFrame = false) {
 			if (!preserveFrame) group.remove();
+			projectWorld = undefined;
+			orbitPaths.length = 0;
 			pool.length = 0;
 			previous = [];
 			world.clear();

@@ -163,3 +163,27 @@ test('snapshot serialization escapes paint attributes instead of accepting marku
 	expect(svg.querySelectorAll('path')).toHaveLength(1);
 	expect(svg.querySelector('path')!.getAttribute('fill')).toBe(fill);
 });
+
+test('orbit batching keeps overlapping opaque colors in camera order and honors clipping', () => {
+	const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+	const renderer = createSVGRenderer(svg);
+	const lens = perspective(400, 300);
+	const colors = () =>
+		[...svg.querySelectorAll('path')].map(path =>
+			path.getAttribute('color')
+		);
+	renderer.setWorld([quad('#228844', 0), quad('#bb5533', 1)], {
+		optimizeForOrbit: true,
+	});
+	renderer.render(camera, [], lens);
+	expect(colors()).toEqual(['#228844', '#bb5533']);
+	renderer.render({ ...camera, yaw: Math.PI }, [], lens);
+	expect(colors()).toEqual(['#bb5533', '#228844']);
+	renderer.render(camera, [], { ...lens, farPlane: 5 });
+	expect(colors()).toEqual([]);
+	renderer.render(camera, [quad('blue', 2)], lens);
+	expect(svg.querySelector('path[fill="blue"]')).toBeTruthy();
+	renderer.render(camera, [], lens);
+	expect(colors()).toEqual(['#228844', '#bb5533']);
+	renderer.dispose();
+});

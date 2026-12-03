@@ -79,7 +79,7 @@ export function cameraSpacePointFromPose(
 /** Compile the camera rotation once when projecting a whole scene. */
 export function cameraSpaceTransformFromPose(
 	pose: YawPitchPose
-): Result<(world: Point3D) => Point3D, Error> {
+): Result<(world: Point3D, out?: Point3D) => Point3D, Error> {
 	return cameraSpaceTransform(pose.position, pose.yaw, pose.pitch);
 }
 
@@ -87,7 +87,7 @@ export function cameraSpaceTransform(
 	position: Point3D,
 	yaw: number,
 	pitch: number
-): Result<(world: Point3D) => Point3D, Error> {
+): Result<(world: Point3D, out?: Point3D) => Point3D, Error> {
 	return and_then(inverseOrientationFromYawPitch(yaw, pitch), q => {
 		const qx = Quaternion.x(q),
 			qy = Quaternion.y(q),
@@ -102,15 +102,14 @@ export function cameraSpaceTransform(
 		const zx = 2 * (qx * qz - qy * qw),
 			zy = 2 * (qy * qz + qx * qw),
 			zz = 1 - 2 * (qx * qx + qy * qy);
-		return world => {
+		return (world, out = point<3>(0, 0, 0)) => {
 			const dx = x(world) - x(position),
 				dy = y(world) - y(position),
 				dz = z(world) - z(position);
-			return point<3>(
-				xx * dx + xy * dy + xz * dz,
-				yx * dx + yy * dy + yz * dz,
-				zx * dx + zy * dy + zz * dz
-			);
+			out[0][0] = xx * dx + xy * dy + xz * dz;
+			out[1][0] = yx * dx + yy * dy + yz * dz;
+			out[2][0] = zx * dx + zy * dy + zz * dz;
+			return out;
 		};
 	});
 }
