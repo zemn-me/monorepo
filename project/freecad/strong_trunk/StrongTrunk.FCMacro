@@ -1,0 +1,111 @@
+"""Strong trunk from chapter 8 of Campaign Furniture. Layout dimensions are in inches."""
+import FreeCAD as App
+import FreeCADGui as Gui
+import Part
+
+INCH = 25.4
+COLORS = {
+    "Wood": (0.61, 0.39, 0.23),
+    "Brass": (0.80, 0.62, 0.25),
+}
+doc = App.newDocument("StrongTrunk")
+doc.Label = "Strong trunk"
+
+
+def point(x, y, z):
+    return App.Vector(x * INCH, y * INCH, z * INCH)
+
+
+def add(label, shape, material="Wood"):
+    obj = doc.addObject("Part::Feature", "Component")
+    obj.Label = label
+    obj.Shape = shape
+    obj.addProperty("App::PropertyString", "StockMaterial", "Material")
+    obj.StockMaterial = material
+    obj.ViewObject.ShapeColor = COLORS[material]
+    return obj
+
+
+def block(x, y, z, width, depth, height):
+    return Part.makeBox(width * INCH, depth * INCH, height * INCH, point(x, y, z))
+
+
+def board(label, x, y, z, width, depth, height, material="Wood"):
+    return add(label, block(x, y, z, width, depth, height), material)
+
+
+def cylinder(start, end, radius):
+    axis = end - start
+    return Part.makeCylinder(radius * INCH, axis.Length, start, axis)
+
+
+def outline(vertices):
+    pts = [point(*xyz) for xyz in vertices]
+    return Part.makePolygon(pts + [pts[0]])
+
+
+def prism(vertices, direction):
+    return Part.Face(outline(vertices)).extrude(point(*direction))
+
+
+WIDTH, DEPTH = 26, 14.625
+WALL, FOOT = 0.625, 1.875
+BODY, LID = 12.125, 3.125
+seam = FOOT + BODY
+lid_parts = []
+
+def rim(z, height, name):
+    panels = []
+    for y in (0, DEPTH - WALL):
+        panels.append(board(name + " long wall", 0, y, z, WIDTH, WALL, height))
+    for x in (0, WIDTH - WALL):
+        panels.append(board(name + " end", x, WALL, z, WALL, DEPTH - 2*WALL, height))
+    return panels
+
+body_walls = rim(FOOT, BODY, "Body")
+lid_parts.extend(rim(seam, LID - WALL, "Lid"))
+lid_parts.append(board("Lid top", 0, 0, seam + LID - WALL, WIDTH, DEPTH, WALL))
+# Relieve the panel edges to tongues and cut matching grooves in the four walls.
+inside = block(WALL, WALL, FOOT + 0.25, WIDTH - 2*WALL, DEPTH - 2*WALL, WALL)
+tongue = block(WALL - 0.25, WALL - 0.25, FOOT + 0.25,
+               WIDTH - 2*WALL + 0.5, DEPTH - 2*WALL + 0.5, 0.25)
+for wall in body_walls:
+    wall.Shape = wall.Shape.cut(tongue)
+add("Floating bottom panel", inside.fuse(tongue).removeSplitter())
+
+# Each corner stands on a mitered pair of bracket feet.
+for x, dx in ((0,1), (WIDTH,-1)):
+    for y, dy in ((0,1), (DEPTH,-1)):
+        def foot_face(a, b):
+            return [(x+a*u, y+b*u, z) for u,z in
+                    [(0,0), (1.375,0), (1.375,0.65), (1.75,1.15), (3,1.25), (3,FOOT), (0,FOOT)]]
+        long = prism(foot_face(dx,0), (0,dy*WALL,0))
+        end = prism(foot_face(0,dy), (dx*WALL,0,0))
+        add("Corner bracket foot", long.fuse(end).removeSplitter())
+        board("Corner glue block", x+WALL if dx == 1 else x-WALL-2,
+              y+WALL if dy == 1 else y-2*WALL, FOOT-0.625, 2, WALL, WALL)
+
+# Corner bindings and the keeper remain on the body when the lid opens.
+for x in (0, WIDTH-2.5):
+    board("Front foot binding", x, -0.04, FOOT, 2.5, 0.04, 0.72, "Brass")
+    lid_parts.append(board("Front lid binding", x, -0.04, seam+LID-0.72, 2.5, 0.04, 0.72, "Brass"))
+for x, sign in ((0,-1),(WIDTH,1)):
+    nodes = [point(x+sign*offset, DEPTH/2+y, FOOT+7.5+z)
+             for offset,y,z in [(0,-1.5,0),(0.33,-1.5,-0.25),(0.45,-1,-1),
+                                 (0.45,1,-1),(0.33,1.5,-0.25),(0,1.5,0)]]
+    bends = [cylinder(a,b,0.12) for a,b in zip(nodes, nodes[1:])]
+    add("End carrying handle", bends[0].fuse(bends[1:]), "Brass")
+board("Hasp keeper", WIDTH/2-0.35, -0.12, seam-1.65, 0.7, 0.12, 0.7, "Brass")
+lid_parts.append(board("Hasp in closed position", WIDTH/2-0.45, -0.18, seam-1.25,
+                       0.9, 0.07, 2, "Brass"))
+for x in (3.5, WIDTH-6):
+    add("Lid hinge knuckle", cylinder(point(x,DEPTH,seam), point(x+2.5,DEPTH,seam), 0.12), "Brass")
+
+lid = doc.addObject("App::Part", "LidAssembly")
+lid.Label = "Lid with front bindings and hasp"
+for obj in lid_parts:
+    lid.addObject(obj)
+
+doc.recompute()
+Gui.activeDocument().activeView().viewAxonometric()
+Gui.activeDocument().activeView().fitAll()
