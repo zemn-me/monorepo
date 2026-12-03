@@ -50,10 +50,12 @@ def posed_vertices(components):
     return points
 
 
-def export(source, output, configurations):
+def export(source, output, native_document, configurations):
     exec(compile(source.read_bytes(), str(source), "exec"), {})
     document = App.ActiveDocument
     try:
+        # Save the editable assembly in its designed pose before sampling its configurations.
+        document.saveAs(str(native_document.resolve()))
         sheet = next(obj for obj in document.Objects if obj.TypeId == "Spreadsheet::Sheet")
         colors, faces, components = [], [], []
         parts = []
@@ -131,13 +133,13 @@ def export(source, output, configurations):
         App.closeDocument(document.Name)
 
 
-traveling, traveling_output, modular, modular_output = map(Path, sys.argv[1:])
+traveling, traveling_output, traveling_doc, modular, modular_output, modular_doc = map(Path, sys.argv[1:])
 export(
-    traveling, traveling_output,
+    traveling, traveling_output, traveling_doc,
     [("open", {}), ("closed", {"B1": "0 deg"})],
 )
 export(
-    modular, modular_output,
+    modular, modular_output, modular_doc,
     [
         ("assembled", {}),
         ("packed", {"B3": "0", "B4": "0", "B5": "0"}),

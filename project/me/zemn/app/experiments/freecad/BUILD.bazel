@@ -2,16 +2,19 @@ load("//bzl:rules.bzl", "bazel_lint")
 load("//css/module:rules.bzl", "css_module")
 load("//js:rules.bzl", "js_library")
 load("//ts:rules.bzl", "ts_project")
+load("//ts/remix:public_assets.bzl", "hashed_public_assets")
 
-# Tessellate the actual assemblies and all poses in one headless FreeCAD session.
+# Save the editable assemblies and tessellate their poses in one headless FreeCAD session.
 genrule(
-    name = "display_meshes",
+    name = "export_designs",
     srcs = [
         "ExportMeshes.FCMacro",
         "//project/freecad/modular_campaign_bookcase:ModularCampaignBookcase.FCMacro",
         "//project/freecad/traveling_bookcase:TravelingBookcase.FCMacro",
     ],
     outs = [
+        "ModularCampaignBookcase.FCStd",
+        "TravelingBookcase.FCStd",
         "modular_campaign_bookcase.json",
         "traveling_bookcase.json",
     ],
@@ -20,13 +23,33 @@ genrule(
         "$(location ExportMeshes.FCMacro)",
         "$(location //project/freecad/traveling_bookcase:TravelingBookcase.FCMacro)",
         "$(location traveling_bookcase.json)",
+        "$(location TravelingBookcase.FCStd)",
         "$(location //project/freecad/modular_campaign_bookcase:ModularCampaignBookcase.FCMacro)",
         "$(location modular_campaign_bookcase.json)",
+        "$(location ModularCampaignBookcase.FCStd)",
     ]),
     tools = [
         "//bin/host/freecad",
         "//bin/host/freecad:release",
     ],
+)
+
+filegroup(
+    name = "display_meshes",
+    srcs = [
+        ":modular_campaign_bookcase.json",
+        ":traveling_bookcase.json",
+    ],
+)
+
+hashed_public_assets(
+    name = "documents",
+    outs = ["documents.ts"],
+    assets = {
+        ":ModularCampaignBookcase.FCStd": "modularDocument",
+        ":TravelingBookcase.FCStd": "travelingDocument",
+    },
+    public_dir = "sha256",
 )
 
 js_library(
@@ -42,6 +65,7 @@ ts_project(
         "page.tsx",
         "picking.ts",
         "scene.ts",
+        ":documents_generated",
     ],
     assets = ["style.module.css"],
     visibility = ["//:__subpackages__"],
