@@ -101,6 +101,29 @@ def export(source, output, native_document, configurations):
         document.recompute()
         document.saveAs(str(native_document.resolve()))
 
+        objects = [obj for obj in document.Objects if obj.ViewObject.ShowInTree]
+        children = {obj.Name: [child for child in obj.ViewObject.claimChildren()
+                               if child.ViewObject.ShowInTree] for obj in objects}
+        claimed = {child.Name for group in children.values() for child in group}
+
+        physical_parts = {part.Name for part in parts}
+
+        members = {}
+
+        def parts_tree(objects):
+            nodes = []
+            for obj in objects:
+                branch = parts_tree(children[obj.Name])
+                if branch or obj.Name in physical_parts:
+                    members[obj.Name] = ([obj] if obj.Name in physical_parts else []) + [
+                        solid for child in branch for solid in members[child["id"]]
+                    ]
+                    nodes.append({"id": obj.Name, "name": obj.Label, "children": branch})
+            return nodes
+
+        tree = {"id": "", "name": document.Label, "children": parts_tree(obj for obj in objects if obj.Name not in claimed)}
+        members[""] = parts
+
         poses, measurements = {}, {}
         for name, cells in configurations:
             for cell, value in cells.items():
@@ -112,37 +135,31 @@ def export(source, output, native_document, configurations):
             def normalize(points):
                 return [[round((v-c)/radius, 5) for v, c in zip(point, center)] for point in points]
             poses[name] = normalize(full)
-            bounds = App.BoundBox()
-            for obj in parts:
-                shape = obj.Shape.copy()
-                shape.Placement = obj.getGlobalPlacement()
-                bounds.add(shape.optimalBoundingBox(False))
-            # FreeCAD X/Y/Z become viewer X/-Z/Y. Use solid extents before tessellation.
-            low, high = normalize([
-                (bounds.XMin, bounds.ZMin, -bounds.YMax),
-                (bounds.XMax, bounds.ZMax, -bounds.YMin),
-            ])
-            measurements[name] = {
-                "min": low, "max": high,
-                "mm": [bounds.XLength, bounds.ZLength, bounds.YLength],
-            }
-        objects = [obj for obj in document.Objects if obj.ViewObject.ShowInTree]
-        children = {obj.Name: [child for child in obj.ViewObject.claimChildren()
-                               if child.ViewObject.ShowInTree] for obj in objects}
-        claimed = {child.Name for group in children.values() for child in group}
-
-        physical_parts = {part.Name for part in parts}
-
-        def parts_tree(objects):
-            nodes = []
-            for obj in objects:
-                branch = parts_tree(children[obj.Name])
-                if branch or obj.Name in physical_parts:
-                    nodes.append({"id": obj.Name, "name": obj.Label, "children": branch})
-            return nodes
-
+            measurements[name] = {}
+            for node_id, solids in members.items():
+                obj = document.getObject(node_id) if node_id else None
+                frame = obj.getGlobalPlacement() if obj and hasattr(obj, "Placement") else App.Placement()
+                inverse = frame.inverse()
+                bounds = App.BoundBox()
+                for solid in solids:
+                    shape = solid.Shape.copy()
+                    shape.Placement = inverse.multiply(solid.getGlobalPlacement())
+                    bounds.add(shape.optimalBoundingBox(False))
+                corners = []
+                for i in range(8):
+                    # Viewer width, height, depth correspond to FreeCAD X, Z, -Y.
+                    corner = frame.multVec(App.Vector(
+                        bounds.XMax if i & 1 else bounds.XMin,
+                        bounds.YMin if i & 4 else bounds.YMax,
+                        bounds.ZMax if i & 2 else bounds.ZMin,
+                    ))
+                    corners.append((corner.x, corner.z, -corner.y))
+                measurements[name][node_id] = {
+                    "corners": normalize(corners),
+                    "mm": [bounds.XLength, bounds.ZLength, bounds.YLength],
+                }
         asset = {
-            "tree": parts_tree(obj for obj in objects if obj.Name not in claimed),
+            "tree": tree,
             "colors": colors, "faces": faces, "poses": poses,
             "measurements": measurements,
             "parts": part_info,

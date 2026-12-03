@@ -87,32 +87,10 @@
 		600 12px system-ui,
 		sans-serif;
 }
-.measures {
-	display: flex;
-	border-block-end: 1px solid var(--line);
-}
-.measures button {
-	flex: 1;
-	min-width: 0;
-	text-align: start;
-}
-.measures button span,
-.measures button strong {
-	display: block;
-}
-.measures button span,
 .parts h2 {
 	color: var(--muted);
 	font: var(--controls);
 }
-.measures button strong {
-	font-weight: 500;
-	font-variant-numeric: tabular-nums;
-}
-.measures button[aria-pressed='true'] {
-	box-shadow: inset 0 -2px currentColor;
-}
-
 .annotation {
 	color: #183845;
 	font-family: system-ui, sans-serif;
@@ -195,12 +173,6 @@
 	}
 }
 
-.stage rect[data-selection-bounds] {
-	fill: none;
-	stroke: #183845;
-	stroke-width: 1;
-	stroke-dasharray: 5 3;
-}
 .parts summary .groupSelect {
 	display: inline-block;
 	width: calc(100% - 1.75rem);

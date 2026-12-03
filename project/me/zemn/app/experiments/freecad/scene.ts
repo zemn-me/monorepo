@@ -1,12 +1,7 @@
-import { cameraSpaceTransformFromPose } from '#root/ts/math/camera_pose.js';
-import { point, type Point3D, x, y, z } from '#root/ts/math/cartesian.js';
+import { x, y } from '#root/ts/math/cartesian.js';
 import { unwrap } from '#root/ts/result/result.js';
 import { type Part, partPicker } from './picking.js';
-import {
-	type Axis,
-	type Measurements,
-	measurementGuide,
-} from './measurement.js';
+import { dimensionGuides, type Measurements } from './measurement.js';
 import { wrapYaw } from './angles.js';
 import {
 	appendMesh,
@@ -30,8 +25,8 @@ export interface ModelNode {
 }
 
 export interface AssemblyMesh {
-	tree: ModelNode[];
-	measurements: Record<string, Measurements>;
+	tree: ModelNode;
+	measurements: Record<string, Record<string, Measurements>>;
 	parts: Part[];
 	colors: RGB[];
 	faces: [material: number, a: number, b: number, c: number][];
@@ -75,6 +70,13 @@ const initialCamera = (): OrbitCamera => ({
 	distance: fitDistance,
 });
 export const initialViewport = [640, 460] as const;
+export function initialGuides(model: AssemblyMesh, pose: string) {
+	return dimensionGuides(
+		model.measurements[pose]![model.tree.id],
+		initialCamera(),
+		perspective(...initialViewport, { focalScale: 0.95 })
+	);
+}
 export function firstFrame(model: AssemblyMesh, pose: string) {
 	return svgSnapshotPaths(
 		surfaces(model, pose),
@@ -91,76 +93,12 @@ export function openAssembly(
 	signal: AbortSignal,
 	onRotation: (rotation: Rotation) => void,
 	onAnnotation: (annotation: PartAnnotation | undefined) => void,
-	onSelect: (part: Part) => void
+	onSelect: (part: Part) => void,
+	onGuides: (guides: ReturnType<typeof dimensionGuides>) => void
 ) {
 	const renderer = createSVGRenderer(svg, mount);
-	const guide = measurementGuide(svg);
-	let selected: Part | ModelNode | undefined;
-	let positions: Vec3[] = [];
-	let vertices: Point3D[] = [];
-	const rect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
-	rect.setAttribute('aria-hidden', 'true');
-	rect.setAttribute('data-selection-bounds', '');
-	rect.setAttribute('pointer-events', 'none');
-	rect.style.display = 'none';
-	mount.after(rect);
-
-	function updateVertices() {
-		const ids = new Set<string>();
-		function include(item: Part | ModelNode) {
-			ids.add(item.id);
-			if ('children' in item) item.children.forEach(include);
-		}
-		if (selected) include(selected);
-		const indices = new Set<number>();
-		model.parts.forEach((part, i) => {
-			if (!ids.has(part.id)) return;
-			const end = model.parts[i + 1]?.firstFace ?? model.faces.length;
-			for (let f = part.firstFace; f < end; f++) {
-				const [, a, b, c] = model.faces[f]!;
-				indices.add(a);
-				indices.add(b);
-				indices.add(c);
-			}
-		});
-		vertices = Array.from(indices, i => point<3>(...positions[i]!));
-	}
-	function drawSelection() {
-		if (!vertices.length) {
-			rect.style.display = 'none';
-			return;
-		}
-		const transform = unwrap(
-			cameraSpaceTransformFromPose(orbitPose(camera))
-		);
-		const { width, height, focalScale } = projection;
-		const focal = Math.min(width, height) * focalScale;
-		const view = point<3>(0, 0, 0);
-		let left = width,
-			right = 0,
-			top = height,
-			bottom = 0;
-		// Poses fit the unit sphere; the fixed orbit keeps every vertex in front of the near plane.
-		for (const vertex of vertices) {
-			transform(vertex, view);
-			const scale = focal / z(view),
-				px = width / 2 + x(view) * scale,
-				py = height / 2 - y(view) * scale;
-			left = Math.min(left, px);
-			right = Math.max(right, px);
-			top = Math.min(top, py);
-			bottom = Math.max(bottom, py);
-		}
-		left = Math.max(0, left);
-		top = Math.max(0, top);
-		right = Math.min(width, right);
-		bottom = Math.min(height, bottom);
-		rect.style.display = right > left && bottom > top ? '' : 'none';
-		rect.setAttribute('x', String(left));
-		rect.setAttribute('y', String(top));
-		rect.setAttribute('width', String(right - left));
-		rect.setAttribute('height', String(bottom - top));
-	}
+	let selected: Part | ModelNode | undefined = model.tree;
+	let measurements: Record<string, Measurements> = {};
 	let picker: ReturnType<typeof partPicker> | undefined;
 	let cursor: { clientX: number; clientY: number } | undefined;
 	let hovered: Part | undefined;
@@ -214,17 +152,8 @@ export function openAssembly(
 
 	function selectPart(part: Part | ModelNode | undefined) {
 		selected = part;
-		updateVertices();
 		hovered = undefined;
 		cursor = undefined;
-		redraw();
-	}
-	let axis: Axis = 0;
-	let bounds: Measurements | undefined;
-	let drawGuide: ReturnType<typeof guide.setup> | undefined;
-	function measure(value: Axis) {
-		axis = value;
-		if (bounds) drawGuide = guide.setup(bounds, axis);
 		redraw();
 	}
 	const camera = initialCamera();
@@ -251,9 +180,14 @@ export function openAssembly(
 			camera.yaw += Math.min(60, time - previousTime) * 0.00014;
 		previousTime = time;
 		renderer.render(camera, [], projection);
-		drawSelection();
+		onGuides(
+			dimensionGuides(
+				selected ? measurements[selected.id] : undefined,
+				camera,
+				projection
+			)
+		);
 		inspect();
-		drawGuide?.(camera, projection);
 		const next = {
 			yaw: wrapYaw(camera.yaw / rad),
 			pitch: camera.pitch / rad,
@@ -286,13 +220,10 @@ export function openAssembly(
 		{ signal }
 	);
 	function pose(name: string) {
-		positions = model.poses[name]!;
-		updateVertices();
+		measurements = model.measurements[name]!;
 		picker = partPicker(model, name);
 		hovered = undefined;
 		cursor = undefined;
-		bounds = model.measurements[name];
-		measure(axis);
 		renderer.setWorld(surfaces(model, name));
 		ready = true;
 		redraw();
@@ -435,8 +366,6 @@ export function openAssembly(
 		() => {
 			observer.disconnect();
 			cancelAnimationFrame(frame);
-			guide.dispose();
-			rect.remove();
 			renderer.dispose(true);
 		},
 		{ once: true }
@@ -444,7 +373,6 @@ export function openAssembly(
 	return {
 		pose,
 		selectPart,
-		measure,
 		setAngle,
 		setSpinning,
 	};

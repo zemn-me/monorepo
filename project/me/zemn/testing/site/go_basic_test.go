@@ -162,9 +162,9 @@ func TestFreeCADBookcaseConfigurations(t *testing.T) {
 	}
 
 	// Physical dimensions depend on the configured assembly, independent of camera rotation.
-	const bounds = `return document.querySelector('[aria-label="Overall dimensions"]')?.textContent || '';`
+	const bounds = `return Array.from(document.querySelectorAll('svg [data-measurement] text'), el => el.textContent).join(' ');`
 	if _, err := browserhelpers.WaitForElement(driver, selenium.ByCSSSelector,
-		`[aria-label="Overall dimensions"] button`, 10*time.Second); err != nil {
+		`svg [data-measurement] text`, 10*time.Second); err != nil {
 		t.Fatal(err)
 	}
 	assembled, err := driver.ExecuteScript(bounds, nil)
