@@ -88,11 +88,11 @@ describe('zemn.me website', () => {
 				try {
 					await (driver as unknown as ChromeDriver).sendDevToolsCommand('Emulation.setTimezoneOverride', { timezoneId });
 					// A same-origin history entry makes the Go back control appear
-				// when the site layout has hydrated in this browser.
-				await driver.get(`${origin}/healthz`);
-				await driver.get(`${origin}${path}`);
-				await driver.wait(until.elementLocated(By.css('button[aria-label="Go back"]')), 10000);
-				const schema = await driver.findElement(By.css('script[type="application/ld+json"]'));
+					// when the site layout has hydrated in this browser.
+					await driver.get(`${origin}/healthz`);
+					await driver.get(`${origin}${path}`);
+					await driver.wait(until.elementLocated(By.css('button[aria-label="Go back"]')), 10000);
+					const schema = await driver.findElement(By.css('script[type="application/ld+json"]'));
 					expect(JSON.parse((await schema.getAttribute('textContent'))!)).toMatchObject({ '@type': path === '/' ? 'ProfilePage' : 'Article' });
 					const logs = await driver.manage().logs().get('browser');
 					expect(logs.filter(log => log.level.value >= logging.Level.SEVERE.value)).toEqual([]);
