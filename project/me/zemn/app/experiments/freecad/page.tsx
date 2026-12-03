@@ -1,7 +1,7 @@
 import { DiagramCallout } from '#root/project/me/zemn/components/DiagramCallout/index.js';
 import type { Part } from './picking.js';
 import { type Axis, dimensionNames, lengthLabel } from './measurement.js';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import chart from '#root/project/me/zemn/app/experiments/space_junk/style.module.css';
 import { SlideRule } from '#root/project/me/zemn/app/experiments/slide_rule/slide_rule.js';
 import study from '#root/project/me/zemn/app/experiments/study.module.css';
@@ -66,6 +66,9 @@ function Assembly({ design }: { design: (typeof designs)[number] }) {
 	const mount = useRef<SVGGElement>(null);
 	const highlight = useRef<SVGGElement>(null);
 	const [selected, setSelected] = useState<Part>();
+	const togglePart = useCallback((part: Part) => {
+		setSelected(current => (current === part ? undefined : part));
+	}, []);
 	const [annotation, setAnnotation] = useState<PartAnnotation>();
 	const [viewer, setViewer] = useState<ReturnType<typeof openAssembly>>();
 	const [rotation, setRotation] = useState<Rotation>({
@@ -111,11 +114,12 @@ function Assembly({ design }: { design: (typeof designs)[number] }) {
 				design.model,
 				lifetime.signal,
 				setRotation,
-				setAnnotation
+				setAnnotation,
+				togglePart
 			)
 		);
 		return () => lifetime.abort();
-	}, [design]);
+	}, [design, togglePart]);
 	useEffect(() => {
 		viewer?.pose(pose);
 	}, [pose, viewer]);
@@ -139,10 +143,8 @@ function Assembly({ design }: { design: (typeof designs)[number] }) {
 								type="button"
 								aria-pressed={selected === part}
 								onClick={() => {
-									const next =
-										selected === part ? undefined : part;
-									setSelected(next);
-									if (next)
+									togglePart(part);
+									if (selected !== part)
 										svg.current?.scrollIntoView({
 											block: 'nearest',
 										});
@@ -166,7 +168,7 @@ function Assembly({ design }: { design: (typeof designs)[number] }) {
 				</ul>
 			</section>
 		),
-		[design, selected]
+		[design, selected, togglePart]
 	);
 
 	return (
@@ -291,8 +293,8 @@ function Assembly({ design }: { design: (typeof designs)[number] }) {
 				</div>
 			)}
 			<p className={style.hint}>
-				Hover to inspect a part. Drag sideways or use the arrow keys to
-				rotate. Pinch to zoom.
+				Hover to inspect a part. Click or tap to highlight it. Drag
+				sideways or use the arrow keys to rotate. Pinch to zoom.
 			</p>
 			<div className={style.notes}>
 				{parts}

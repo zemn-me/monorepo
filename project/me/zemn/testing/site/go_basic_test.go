@@ -178,6 +178,12 @@ func TestFreeCADBookcaseConfigurations(t *testing.T) {
 	}, 10*time.Second); err != nil {
 		t.Fatalf("packing the bookcase did not change the drawing: %v", err)
 	}
+	click(selenium.ByCSSSelector, `svg[aria-label^="Modular campaign bookcase"]`)
+	const pressed = `section[aria-label="Parts"] button[aria-pressed="true"]`
+	if _, err := browserhelpers.WaitForElement(driver, selenium.ByCSSSelector, pressed, 10*time.Second); err != nil {
+		t.Fatalf("clicking the model did not select its part in the list: %v", err)
+	}
+	click(selenium.ByCSSSelector, pressed)
 	click(selenium.ByXPATH, `//section[@aria-label="Parts"]//button[strong[starts-with(., "Plinth deck")]]`)
 	if _, err := browserhelpers.WaitForElement(driver, selenium.ByCSSSelector,
 		`svg [aria-label="Highlighted part: Plinth deck"] path[d]`, 10*time.Second); err != nil {
