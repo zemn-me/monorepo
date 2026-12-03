@@ -1,3 +1,4 @@
+import { DiagramCallout } from '#root/project/me/zemn/components/DiagramCallout/index.js';
 import type { Part } from './picking.js';
 import { type Axis, dimensionNames, lengthLabel } from './measurement.js';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -9,7 +10,7 @@ import modular from '#root/project/me/zemn/app/experiments/freecad/modular_campa
 import traveling from '#root/project/me/zemn/app/experiments/freecad/traveling_bookcase.json';
 import {
 	type AssemblyMesh,
-	type Hover,
+	type PartAnnotation,
 	firstFrame,
 	initialViewport,
 	openAssembly,
@@ -36,16 +37,27 @@ function partDimensions(part: Part) {
 	return part.mm.map(lengthLabel).join(' × ');
 }
 
-function PartDetails({ part }: { part: Part }) {
+function PartLabel({ part, x, y, width, height }: PartAnnotation) {
+	const lines = [
+		part.name,
+		...(part.group ? [part.group] : []),
+		part.material ?? 'Material unspecified',
+		...part.mm.map(
+			(length, axis) => `${dimensionNames[axis]} ${lengthLabel(length)}`
+		),
+	];
 	return (
-		<>
-			<strong>{part.name}</strong>
-			{part.group && <span>{part.group}</span>}
-			<span>{part.material ?? 'Material unspecified'}</span>
-			<span>
-				{partDimensions(part)} <small>(W × H × D)</small>
-			</span>
-		</>
+		<g className={style.annotation}>
+			<DiagramCallout
+				x={x}
+				y={y}
+				width={width}
+				height={height}
+				label={lines.join(', ')}
+				lines={lines}
+				background="#f7f6f2"
+			/>
+		</g>
 	);
 }
 
@@ -54,7 +66,7 @@ function Assembly({ design }: { design: (typeof designs)[number] }) {
 	const mount = useRef<SVGGElement>(null);
 	const highlight = useRef<SVGGElement>(null);
 	const [selected, setSelected] = useState<Part>();
-	const [hover, setHover] = useState<Hover>();
+	const [annotation, setAnnotation] = useState<PartAnnotation>();
 	const [viewer, setViewer] = useState<ReturnType<typeof openAssembly>>();
 	const [rotation, setRotation] = useState<Rotation>({
 		yaw: -24,
@@ -99,7 +111,7 @@ function Assembly({ design }: { design: (typeof designs)[number] }) {
 				design.model,
 				lifetime.signal,
 				setRotation,
-				setHover
+				setAnnotation
 			)
 		);
 		return () => lifetime.abort();
@@ -179,25 +191,8 @@ function Assembly({ design }: { design: (typeof designs)[number] }) {
 								: undefined
 						}
 					/>
+					{annotation && <PartLabel {...annotation} />}
 				</svg>
-				{hover ? (
-					<div
-						className={style.pointer}
-						style={{ left: hover.x, top: hover.y }}
-						data-left={hover.left}
-						data-above={hover.above}
-					>
-						<div className={style.callout} role="tooltip">
-							<PartDetails part={hover.part} />
-						</div>
-					</div>
-				) : (
-					selected && (
-						<div className={style.selection}>
-							<PartDetails part={selected} />
-						</div>
-					)
-				)}
 			</div>
 			{size && (
 				<div

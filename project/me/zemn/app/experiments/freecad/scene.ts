@@ -1,3 +1,5 @@
+import { x, y } from '#root/ts/math/cartesian.js';
+import { unwrap } from '#root/ts/result/result.js';
 import { type Part, partPicker } from './picking.js';
 import {
 	type Axis,
@@ -7,6 +9,7 @@ import {
 import { wrapYaw } from './angles.js';
 import {
 	appendMesh,
+	orbitPose,
 	type OrbitCamera,
 	type RGB,
 	type Vec3,
@@ -14,6 +17,7 @@ import {
 import { createSVGRenderer, svgSnapshotPaths } from '#root/ts/3d/svg_scene.js';
 import {
 	perspective,
+	projectWorldPoint,
 	type StyledFace3D,
 } from '#root/ts/math/wireframe_render.js';
 
@@ -26,12 +30,12 @@ export interface AssemblyMesh {
 	poses: Record<string, Vec3[]>;
 }
 
-export interface Hover {
+export interface PartAnnotation {
 	part: Part;
 	x: number;
 	y: number;
-	left: boolean;
-	above: boolean;
+	width: number;
+	height: number;
 }
 
 export interface Rotation {
@@ -79,50 +83,58 @@ export function openAssembly(
 	model: AssemblyMesh,
 	signal: AbortSignal,
 	onRotation: (rotation: Rotation) => void,
-	onHover: (hit: Hover | undefined) => void
+	onAnnotation: (annotation: PartAnnotation | undefined) => void
 ) {
 	const renderer = createSVGRenderer(svg, mount);
 	const guide = measurementGuide(svg);
 	const overlay = createSVGRenderer(svg, highlight);
 	let selected: Part | undefined;
 	let currentPose: string;
-	let pick: ReturnType<typeof partPicker> | undefined;
+	let picker: ReturnType<typeof partPicker> | undefined;
 	let cursor: { clientX: number; clientY: number } | undefined;
-	let lastHit: Hover | undefined;
+	let hovered: Part | undefined;
+	let last: PartAnnotation | undefined;
 
 	function inspect() {
-		let hit: Hover | undefined;
-		if (cursor && pick) {
+		if (!picker) return;
+		if (cursor) {
 			const rect = svg.getBoundingClientRect();
 			const x = cursor.clientX - rect.left,
 				y = cursor.clientY - rect.top;
-			if (x >= 0 && y >= 0 && x < rect.width && y < rect.height) {
-				const part = pick(
-					camera,
-					projection,
-					(x * projection.width) / rect.width,
-					(y * projection.height) / rect.height
-				);
-				if (part)
-					hit = {
-						part,
-						x,
-						y,
-						left: x > rect.width / 2,
-						above: y > rect.height / 2,
-					};
-			}
+			hovered =
+				x >= 0 && y >= 0 && x < rect.width && y < rect.height
+					? picker.pick(
+							camera,
+							projection,
+							(x * projection.width) / rect.width,
+							(y * projection.height) / rect.height
+						)
+					: undefined;
+			cursor = undefined;
+		}
+		const part = hovered ?? selected;
+		const anchor = part && picker.anchors.get(part);
+		const projected =
+			anchor &&
+			unwrap(projectWorldPoint(anchor, orbitPose(camera), projection));
+		let annotation: PartAnnotation | undefined;
+		if (part && projected) {
+			const px = x(projected),
+				py = y(projected);
+			const { width, height } = projection;
+			if (px >= 0 && py >= 0 && px <= width && py <= height)
+				annotation = { part, x: px, y: py, width, height };
 		}
 		if (
-			hit?.part === lastHit?.part &&
-			hit?.x === lastHit?.x &&
-			hit?.y === lastHit?.y &&
-			hit?.left === lastHit?.left &&
-			hit?.above === lastHit?.above
+			annotation?.part === last?.part &&
+			annotation?.x === last?.x &&
+			annotation?.y === last?.y &&
+			annotation?.width === last?.width &&
+			annotation?.height === last?.height
 		)
 			return;
-		lastHit = hit;
-		onHover(hit);
+		last = annotation;
+		onAnnotation(annotation);
 	}
 
 	function highlightPart(part: Part | undefined) {
@@ -177,7 +189,7 @@ export function openAssembly(
 			return;
 		}
 		if (spinning && previousTime)
-			camera.yaw += Math.min(60, time - previousTime) * 0.00028;
+			camera.yaw += Math.min(60, time - previousTime) * 0.00014;
 		previousTime = time;
 		renderer.render(camera, [], projection);
 		if (selected) overlay.render(camera, [], projection);
@@ -216,7 +228,8 @@ export function openAssembly(
 	);
 	function pose(name: string) {
 		currentPose = name;
-		pick = partPicker(model, name);
+		picker = partPicker(model, name);
+		hovered = undefined;
 		highlightPart(selected);
 		bounds = model.measurements[name];
 		measure(axis);
@@ -255,6 +268,7 @@ export function openAssembly(
 		e => {
 			if (e.button !== 0 || fingers.size >= 2) return;
 			cursor = undefined;
+			hovered = undefined;
 			redraw();
 			svg.setPointerCapture(e.pointerId);
 			fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -304,6 +318,7 @@ export function openAssembly(
 		'pointerleave',
 		() => {
 			cursor = undefined;
+			hovered = undefined;
 			redraw();
 		},
 		{ signal }
@@ -311,7 +326,11 @@ export function openAssembly(
 	window.addEventListener(
 		'scroll',
 		() => {
-			if (cursor) redraw();
+			if (cursor || hovered) {
+				cursor = undefined;
+				hovered = undefined;
+				redraw();
+			}
 		},
 		{ signal, capture: true, passive: true }
 	);
