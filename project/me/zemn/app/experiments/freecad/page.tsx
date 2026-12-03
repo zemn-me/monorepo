@@ -1,3 +1,4 @@
+import type { Part } from './picking.js';
 import { type Axis, dimensionNames, lengthLabel } from './measurement.js';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import chart from '#root/project/me/zemn/app/experiments/space_junk/style.module.css';
@@ -8,6 +9,7 @@ import modular from '#root/project/me/zemn/app/experiments/freecad/modular_campa
 import traveling from '#root/project/me/zemn/app/experiments/freecad/traveling_bookcase.json';
 import {
 	type AssemblyMesh,
+	type Hover,
 	firstFrame,
 	initialViewport,
 	openAssembly,
@@ -30,9 +32,29 @@ const designs = [
 	},
 ] as const;
 
+function partDimensions(part: Part) {
+	return part.mm.map(lengthLabel).join(' × ');
+}
+
+function PartDetails({ part }: { part: Part }) {
+	return (
+		<>
+			<strong>{part.name}</strong>
+			{part.group && <span>{part.group}</span>}
+			<span>{part.material ?? 'Material unspecified'}</span>
+			<span>
+				{partDimensions(part)} <small>(W × H × D)</small>
+			</span>
+		</>
+	);
+}
+
 function Assembly({ design }: { design: (typeof designs)[number] }) {
 	const svg = useRef<SVGSVGElement>(null);
 	const mount = useRef<SVGGElement>(null);
+	const highlight = useRef<SVGGElement>(null);
+	const [selected, setSelected] = useState<Part>();
+	const [hover, setHover] = useState<Hover>();
 	const [viewer, setViewer] = useState<ReturnType<typeof openAssembly>>();
 	const [rotation, setRotation] = useState<Rotation>({
 		yaw: -24,
@@ -73,9 +95,11 @@ function Assembly({ design }: { design: (typeof designs)[number] }) {
 			openAssembly(
 				svg.current!,
 				mount.current!,
+				highlight.current!,
 				design.model,
 				lifetime.signal,
-				setRotation
+				setRotation,
+				setHover
 			)
 		);
 		return () => lifetime.abort();
@@ -86,6 +110,52 @@ function Assembly({ design }: { design: (typeof designs)[number] }) {
 	useEffect(() => {
 		viewer?.measure(axis);
 	}, [axis, viewer]);
+
+	useEffect(() => {
+		viewer?.highlightPart(selected);
+	}, [selected, viewer]);
+	const parts = useMemo(
+		() => (
+			<section className={style.parts} aria-label="Parts">
+				<h2>
+					Parts <span>({design.model.parts.length})</span>
+				</h2>
+				<ul>
+					{design.model.parts.map(part => (
+						<li key={part.id}>
+							<button
+								type="button"
+								aria-pressed={selected === part}
+								onClick={() => {
+									const next =
+										selected === part ? undefined : part;
+									setSelected(next);
+									if (next)
+										svg.current?.scrollIntoView({
+											block: 'nearest',
+										});
+								}}
+							>
+								<strong>
+									{part.name}
+									{part.group && <small>{part.group}</small>}
+								</strong>
+								<span>
+									{part.material ?? 'Material unspecified'}
+								</span>
+								<span
+									aria-label={`Width, height, depth: ${partDimensions(part)}`}
+								>
+									{partDimensions(part)}
+								</span>
+							</button>
+						</li>
+					))}
+				</ul>
+			</section>
+		),
+		[design, selected]
+	);
 
 	return (
 		<>
@@ -100,7 +170,34 @@ function Assembly({ design }: { design: (typeof designs)[number] }) {
 					}
 				>
 					<g ref={mount}>{drawing}</g>
+					<g
+						ref={highlight}
+						className={style.highlight}
+						aria-label={
+							selected
+								? `Highlighted part: ${selected.name}`
+								: undefined
+						}
+					/>
 				</svg>
+				{hover ? (
+					<div
+						className={style.pointer}
+						style={{ left: hover.x, top: hover.y }}
+						data-left={hover.left}
+						data-above={hover.above}
+					>
+						<div className={style.callout} role="tooltip">
+							<PartDetails part={hover.part} />
+						</div>
+					</div>
+				) : (
+					selected && (
+						<div className={style.selection}>
+							<PartDetails part={selected} />
+						</div>
+					)
+				)}
 			</div>
 			{size && (
 				<div
@@ -203,28 +300,11 @@ function Assembly({ design }: { design: (typeof designs)[number] }) {
 				</div>
 			)}
 			<p className={style.hint}>
-				Drag sideways or use the arrow keys to rotate. Pinch to zoom.
+				Hover to inspect a part. Drag sideways or use the arrow keys to
+				rotate. Pinch to zoom.
 			</p>
 			<div className={style.notes}>
-				{design.model.materials.length > 0 && (
-					<section aria-label="Materials" className={style.materials}>
-						<h2>Materials</h2>
-						{design.model.materials.map(material => (
-							<details key={material.name}>
-								<summary>
-									<i
-										aria-hidden="true"
-										style={{
-											backgroundColor: `rgb(${material.color.map(c => Math.round(c * 255)).join(' ')})`,
-										}}
-									/>
-									{material.name}
-								</summary>
-								<p>{material.parts.join(', ')}</p>
-							</details>
-						))}
-					</section>
-				)}
+				{parts}
 				<a
 					href={
 						'https://github.com/zemn-me/monorepo/tree/main/project/freecad/' +

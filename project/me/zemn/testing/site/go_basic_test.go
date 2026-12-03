@@ -178,4 +178,9 @@ func TestFreeCADBookcaseConfigurations(t *testing.T) {
 	}, 10*time.Second); err != nil {
 		t.Fatalf("packing the bookcase did not change the drawing: %v", err)
 	}
+	click(selenium.ByXPATH, `//section[@aria-label="Parts"]//button[strong[starts-with(., "Plinth deck")]]`)
+	if _, err := browserhelpers.WaitForElement(driver, selenium.ByCSSSelector,
+		`svg [aria-label="Highlighted part: Plinth deck"] path[d]`, 10*time.Second); err != nil {
+		t.Fatalf("selected plinth deck did not appear in the diagram: %v", err)
+	}
 }

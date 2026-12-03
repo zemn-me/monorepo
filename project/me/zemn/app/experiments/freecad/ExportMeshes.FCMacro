@@ -57,21 +57,25 @@ def export(source, output, configurations):
         sheet = next(obj for obj in document.Objects if obj.TypeId == "Spreadsheet::Sheet")
         colors, faces, components = [], [], []
         parts = []
-        materials = {}
+        part_info = []
         offset = 0
         for obj in document.Objects:
             if obj.TypeId != "Part::Feature" or not obj.Visibility:
                 continue
             parts.append(obj)
             stock = obj.ShapeMaterial.Name
-            if stock and stock != "Default":
-                entry = materials.setdefault(stock, {
-                    "color": [round(v, 3) for v in obj.ViewObject.ShapeColor[:3]],
-                    "parts": set(),
-                })
-                entry["parts"].add(obj.Label)
             shape = obj.Shape.copy()
             shape.Placement = App.Placement()
+            # Dimensions in the part's own axes stay stable as the assembly moves.
+            box = shape.optimalBoundingBox(False)
+            part_info.append({
+                "id": obj.Name, "name": obj.Label,
+                "group": next((parent.Label for parent in obj.InList
+                               if obj in getattr(parent, "Group", ())), None),
+                "material": stock if stock and stock != "Default" else None,
+                "mm": [box.XLength, box.ZLength, box.YLength],
+                "firstFace": len(faces),
+            })
             palette = obj.ViewObject.DiffuseColor
             surfaces = (
                 zip(shape.Faces, palette) if len(palette) == len(shape.Faces)
@@ -118,10 +122,7 @@ def export(source, output, configurations):
         asset = {
             "colors": colors, "faces": faces, "poses": poses,
             "measurements": measurements,
-            "materials": [
-                {"name": stock, "color": info["color"], "parts": sorted(info["parts"])}
-                for stock, info in sorted(materials.items())
-            ],
+            "parts": part_info,
         }
         output.write_text(
             json.dumps(asset, separators=(",", ":")) + "\n", encoding="utf-8", newline="\n"

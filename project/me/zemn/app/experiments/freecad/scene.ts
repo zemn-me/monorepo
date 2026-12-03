@@ -1,3 +1,4 @@
+import { type Part, partPicker } from './picking.js';
 import {
 	type Axis,
 	type Measurements,
@@ -19,10 +20,18 @@ import {
 // Each CAD configuration uses the same faces. Only the vertex positions change.
 export interface AssemblyMesh {
 	measurements: Record<string, Measurements>;
-	materials: { name: string; color: RGB; parts: string[] }[];
+	parts: Part[];
 	colors: RGB[];
 	faces: [material: number, a: number, b: number, c: number][];
 	poses: Record<string, Vec3[]>;
+}
+
+export interface Hover {
+	part: Part;
+	x: number;
+	y: number;
+	left: boolean;
+	above: boolean;
 }
 
 export interface Rotation {
@@ -66,12 +75,79 @@ export function firstFrame(model: AssemblyMesh, pose: string) {
 export function openAssembly(
 	svg: SVGSVGElement,
 	mount: SVGGElement,
+	highlight: SVGGElement,
 	model: AssemblyMesh,
 	signal: AbortSignal,
-	onRotation: (rotation: Rotation) => void
+	onRotation: (rotation: Rotation) => void,
+	onHover: (hit: Hover | undefined) => void
 ) {
 	const renderer = createSVGRenderer(svg, mount);
 	const guide = measurementGuide(svg);
+	const overlay = createSVGRenderer(svg, highlight);
+	let selected: Part | undefined;
+	let currentPose: string;
+	let pick: ReturnType<typeof partPicker> | undefined;
+	let cursor: { clientX: number; clientY: number } | undefined;
+	let lastHit: Hover | undefined;
+
+	function inspect() {
+		let hit: Hover | undefined;
+		if (cursor && pick) {
+			const rect = svg.getBoundingClientRect();
+			const x = cursor.clientX - rect.left,
+				y = cursor.clientY - rect.top;
+			if (x >= 0 && y >= 0 && x < rect.width && y < rect.height) {
+				const part = pick(
+					camera,
+					projection,
+					(x * projection.width) / rect.width,
+					(y * projection.height) / rect.height
+				);
+				if (part)
+					hit = {
+						part,
+						x,
+						y,
+						left: x > rect.width / 2,
+						above: y > rect.height / 2,
+					};
+			}
+		}
+		if (
+			hit?.part === lastHit?.part &&
+			hit?.x === lastHit?.x &&
+			hit?.y === lastHit?.y &&
+			hit?.left === lastHit?.left &&
+			hit?.above === lastHit?.above
+		)
+			return;
+		lastHit = hit;
+		onHover(hit);
+	}
+
+	function highlightPart(part: Part | undefined) {
+		selected = part;
+		highlight.style.display = part ? '' : 'none';
+		if (part && currentPose) {
+			const index = model.parts.indexOf(part);
+			const end = model.parts[index + 1]?.firstFace ?? model.faces.length;
+			const vertices = model.poses[currentPose]!;
+			const polygons = model.faces
+				.slice(part.firstFace, end)
+				.map(([, a, b, c]) => [
+					vertices[a]!,
+					vertices[b]!,
+					vertices[c]!,
+				]);
+			const faces: StyledFace3D[] = [];
+			appendMesh(faces, polygons, [0, 0.64, 0.8], {
+				position: [0, 0, 0],
+				scale: [1, 1, 1],
+			});
+			overlay.setWorld(faces);
+		}
+		redraw();
+	}
 	let axis: Axis = 0;
 	let bounds: Measurements | undefined;
 	let drawGuide: ReturnType<typeof guide.setup> | undefined;
@@ -104,6 +180,8 @@ export function openAssembly(
 			camera.yaw += Math.min(60, time - previousTime) * 0.00028;
 		previousTime = time;
 		renderer.render(camera, [], projection);
+		if (selected) overlay.render(camera, [], projection);
+		inspect();
 		drawGuide?.(camera, projection);
 		const next = {
 			yaw: wrapYaw(camera.yaw / rad),
@@ -137,6 +215,9 @@ export function openAssembly(
 		{ signal }
 	);
 	function pose(name: string) {
+		currentPose = name;
+		pick = partPicker(model, name);
+		highlightPart(selected);
 		bounds = model.measurements[name];
 		measure(axis);
 		renderer.setWorld(surfaces(model, name));
@@ -173,6 +254,8 @@ export function openAssembly(
 		'pointerdown',
 		e => {
 			if (e.button !== 0 || fingers.size >= 2) return;
+			cursor = undefined;
+			redraw();
 			svg.setPointerCapture(e.pointerId);
 			fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
 			pinchDistance = span();
@@ -184,7 +267,13 @@ export function openAssembly(
 		'pointermove',
 		e => {
 			const previous = fingers.get(e.pointerId);
-			if (!previous) return;
+			if (!previous) {
+				if (e.pointerType !== 'touch') {
+					cursor = { clientX: e.clientX, clientY: e.clientY };
+					redraw();
+				}
+				return;
+			}
 			const dx = e.clientX - previous.x;
 			const dy = e.clientY - previous.y;
 			if (fingers.size === 1 && !orbiting) {
@@ -210,6 +299,21 @@ export function openAssembly(
 			orbiting = false;
 		},
 		{ signal }
+	);
+	svg.addEventListener(
+		'pointerleave',
+		() => {
+			cursor = undefined;
+			redraw();
+		},
+		{ signal }
+	);
+	window.addEventListener(
+		'scroll',
+		() => {
+			if (cursor) redraw();
+		},
+		{ signal, capture: true, passive: true }
 	);
 	svg.addEventListener(
 		'keydown',
@@ -242,12 +346,14 @@ export function openAssembly(
 			observer.disconnect();
 			cancelAnimationFrame(frame);
 			guide.dispose();
+			overlay.dispose();
 			renderer.dispose(true);
 		},
 		{ once: true }
 	);
 	return {
 		pose,
+		highlightPart,
 		measure,
 		setAngle,
 		setSpinning,
