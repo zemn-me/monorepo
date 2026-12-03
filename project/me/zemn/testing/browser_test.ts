@@ -971,8 +971,7 @@ describe('zemn.me website', () => {
 					expect(await (await field(label)).getAttribute('value')).toBe(value);
 				const search = await driver.wait(until.elementLocated(By.css('article input[aria-label^="Filter man-made bodies"]')), 10000);
 				expect(await search.getAttribute('value')).toBe('motor');
-				await search.clear();
-				await search.sendKeys('spat');
+				await search.sendKeys(Key.chord(Key.CONTROL, 'a'), 'spat');
 				await (await field('Rotation')).sendKeys(Key.ARROW_RIGHT);
 				await driver.wait(async () => {
 					const url = new URL(await driver.getCurrentUrl());
