@@ -54,8 +54,6 @@ def export(source, output, native_document, configurations):
     exec(compile(source.read_bytes(), str(source), "exec"), {})
     document = App.ActiveDocument
     try:
-        # Save the editable assembly in its designed pose before sampling its configurations.
-        document.saveAs(str(native_document.resolve()))
         sheet = next(obj for obj in document.Objects if obj.TypeId == "Spreadsheet::Sheet")
         colors, faces, components = [], [], []
         parts = []
@@ -66,6 +64,10 @@ def export(source, output, native_document, configurations):
                 continue
             parts.append(obj)
             stock = obj.ShapeMaterial.Name
+            # FCStd stores material-card IDs. Keep the stock name readable without that library.
+            if stock and stock != "Default":
+                obj.addProperty("App::PropertyString", "StockMaterial", "Material")
+                obj.StockMaterial = stock
             shape = obj.Shape.copy()
             shape.Placement = App.Placement()
             # Dimensions in the part's own axes stay stable as the assembly moves.
@@ -95,6 +97,9 @@ def export(source, output, native_document, configurations):
                 )
                 components.append((obj, vertices))
                 offset += len(vertices)
+
+        document.recompute()
+        document.saveAs(str(native_document.resolve()))
 
         poses, measurements = {}, {}
         for name, cells in configurations:
