@@ -125,6 +125,7 @@ export function appendMesh(
 		cr = Math.cos(roll),
 		sr = Math.sin(roll);
 	const transformed = new Map<Vec3, Point3D>();
+	const palette: string[] = [];
 	const convert = (vertex: Vec3): Point3D => {
 		const cached = transformed.get(vertex);
 		if (cached) return cached;
@@ -153,17 +154,14 @@ export function appendMesh(
 		const length = Math.hypot(nx, ny, nz) || 1;
 		// A small shade palette preserves the faceted look and lets adjacent
 		// SVG fragments share paint instead of differing by a single RGB step.
-		const light =
-			Math.round(
-				(0.72 +
-					0.28 *
-						Math.max(
-							0,
-							(-nx * 0.45 + ny * 0.8 + nz * 0.4) / length
-						)) *
-					16
-			) / 16;
-		const fill =
+		const shade = Math.round(
+			(0.72 +
+				0.28 *
+					Math.max(0, (-nx * 0.45 + ny * 0.8 + nz * 0.4) / length)) *
+				16
+		);
+		const light = shade / 16;
+		const fill = (palette[shade] ??=
 			'#' +
 			color
 				.map(channel =>
@@ -171,7 +169,7 @@ export function appendMesh(
 						.toString(16)
 						.padStart(2, '0')
 				)
-				.join('');
+				.join(''));
 		target.push(styledFace(vertices, fill, transform.layer ?? 1000));
 	}
 }

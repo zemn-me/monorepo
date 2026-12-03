@@ -46,17 +46,8 @@ export function renderSegments(
 	pose: YawPitchPose,
 	projection: Perspective
 ): Result<RenderedSegment2D[], Error> {
-	return and_then(cameraSpaceTransformFromPose(pose), toCamera =>
-		projectSegments(
-			segments.map(segment =>
-				wireSegment(
-					segment[0],
-					segment[1],
-					segment.stroke,
-					segment.width,
-					segment.opacity
-				)
-			),
+	return and_then(cameraSpaceTransformFromPose(pose), toCamera => {
+		const batch = segmentBatch(
 			toCamera,
 			cameraProjector(
 				projection.width,
@@ -66,19 +57,11 @@ export function renderSegments(
 			),
 			projection.nearPlane,
 			projection.farPlane
-		).map(segment =>
-			segment((x1, y1, x2, y2, stroke, width, opacity, depth) => ({
-				x1,
-				y1,
-				x2,
-				y2,
-				stroke,
-				width,
-				opacity,
-				depth,
-			}))
-		)
-	);
+		);
+		for (const line of segments)
+			batch.add(line[0], line[1], line.stroke, line.width, line.opacity);
+		return batch.finish();
+	});
 }
 
 /** Church products keep segment fields local so minifiers can rename them. */
@@ -188,7 +171,7 @@ function projectPoint(
 	nearPlane: number
 ): Point2D {
 	const scale = focalPixels / Math.max(z(cameraPoint), nearPlane);
-	return point<2>(cx + x(cameraPoint) * scale, cy - y(cameraPoint) * scale);
+	return [[cx + x(cameraPoint) * scale], [cy - y(cameraPoint) * scale]];
 }
 
 /** Compile viewport scalars once, with no projection record in the frame loop. */
@@ -233,7 +216,65 @@ function renderedSegment(
 	return use => use(x1, y1, x2, y2, stroke, width, opacity, depth);
 }
 
-/** Transform and project a wire model with a camera compiled once per frame. */
+/** Vertices are shared only within a draw, so moving geometry never reuses an old position. */
+function perVertex<T>(calculate: (vertex: Point3D) => T) {
+	const values = new Map<Point3D, T>();
+	return (vertex: Point3D) => {
+		let value = values.get(vertex);
+		if (value === undefined) {
+			value = calculate(vertex);
+			values.set(vertex, value);
+		}
+		return value;
+	};
+}
+
+function segmentBatch(
+	transform: (world: Point3D) => Point3D,
+	project: (cameraPoint: Point3D) => Point2D,
+	near: number,
+	far: number
+) {
+	const camera = perVertex(transform);
+	const screen = perVertex(project);
+	const lines: RenderedSegment2D[] = [];
+	return {
+		add(
+			start: Point3D,
+			end: Point3D,
+			stroke: string,
+			width: number,
+			opacity: number
+		) {
+			const clipped = clipSegmentToNearPlane(
+				camera(start),
+				camera(end),
+				near
+			);
+			if (!clipped) return;
+			const [a, b] = clipped;
+			const depth = (z(a) + z(b)) / 2;
+			if (depth > far) return;
+			const p = screen(a),
+				q = screen(b);
+			lines.push({
+				x1: x(p),
+				y1: y(p),
+				x2: x(q),
+				y2: y(q),
+				stroke,
+				width,
+				opacity: Math.max(
+					0.14,
+					opacity * (1 - Math.min(depth / far, 0.82))
+				),
+				depth,
+			});
+		},
+		finish: () => lines.sort((a, b) => b.depth - a.depth),
+	};
+}
+
 export function projectSegments(
 	segments: readonly WireSegment3D[],
 	toCamera: (world: Point3D) => Point3D,
@@ -241,44 +282,13 @@ export function projectSegments(
 	nearPlane = 0.1,
 	farPlane = 90
 ): ProjectedSegment2D[] {
-	const rendered: ProjectedSegment2D[] = [];
-	for (const segment of segments)
-		segment((start, end, stroke, width, opacity) => {
-			const clipped = clipSegmentToNearPlane(
-				toCamera(start),
-				toCamera(end),
-				nearPlane
-			);
-			if (!clipped) return;
-			const [visibleStart, visibleEnd] = clipped;
-			const depth = (z(visibleStart) + z(visibleEnd)) / 2;
-			if (depth > farPlane) return;
-			const projectedStart = project(visibleStart),
-				projectedEnd = project(visibleEnd);
-			const alpha = Math.max(
-				0.14,
-				opacity * (1 - Math.min(depth / farPlane, 0.82))
-			);
-			rendered.push(
-				renderedSegment(
-					x(projectedStart),
-					y(projectedStart),
-					x(projectedEnd),
-					y(projectedEnd),
-					stroke,
-					width,
-					alpha,
-					depth
-				)
-			);
-		});
-	return rendered.sort((left, right) =>
-		left((_x1, _y1, _x2, _y2, _stroke, _width, _opacity, depth) =>
-			right(
-				(_a, _b, _c, _d, _s, _w, _o, otherDepth) => otherDepth - depth
-			)
-		)
-	);
+	const batch = segmentBatch(toCamera, project, nearPlane, farPlane);
+	for (const segment of segments) segment(batch.add);
+	return batch
+		.finish()
+		.map(({ x1, y1, x2, y2, stroke, width, opacity, depth }) =>
+			renderedSegment(x1, y1, x2, y2, stroke, width, opacity, depth)
+		);
 }
 
 /** Filled faces share the same camera and projection as wireframe segments. */
@@ -391,7 +401,7 @@ export function renderFaces(
 ): Result<RenderedFace2D[], Error> {
 	return and_then(cameraSpaceTransformFromPose(pose), transform => {
 		const rendered: RenderedFace2D[] = [];
-		const transformed = new Map<Point3D, Point3D>();
+		const toCamera = perVertex(transform);
 		const screen = new Map<Point3D, readonly [number, number, string]>();
 		const focal =
 			Math.min(projection.width, projection.height) *
@@ -407,14 +417,7 @@ export function renderFaces(
 			options.cache?.set(face, null);
 			const worldVertices = faceVertices(face);
 			if (worldVertices.length < 3) continue;
-			const vertices = worldVertices.map(vertex => {
-				let cached = transformed.get(vertex);
-				if (!cached) {
-					cached = transform(vertex);
-					transformed.set(vertex, cached);
-				}
-				return cached;
-			});
+			const vertices = worldVertices.map(toCamera);
 			const a = vertices[0]!;
 			let facing = 0;
 			// Split polygons may start with collinear vertices. Sum the complete fan.

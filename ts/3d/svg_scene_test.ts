@@ -197,12 +197,45 @@ test('orbit batching keeps overlapping opaque colors in camera order and honors 
 	renderer.dispose();
 });
 
+test('opaque actors pass behind and in front of the world during camera motion', () => {
+	const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+	const renderer = createSVGRenderer(svg);
+	renderer.setWorld([quad('#284', 0)]);
+	const lens = perspective(400, 300);
+	renderer.render(camera, [], lens);
+	const colors = () =>
+		[...svg.querySelectorAll('path')].map(path =>
+			path.getAttribute('color')
+		);
+	renderer.render({ ...camera, yaw: 0.1 }, [quad('#b53', -1)], lens);
+	expect(colors()).toEqual(['#b53', '#284']);
+	renderer.render(camera, [quad('#b53', 1)], lens);
+	expect(colors()).toEqual(['#284', '#b53']);
+	renderer.render(camera, [], lens);
+	expect(colors()).toEqual(['#284']);
+	renderer.dispose();
+});
+
+test('a fixed camera follows actors appearing and disappearing in an empty world', () => {
+	const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+	const renderer = createSVGRenderer(svg);
+	const lens = perspective(400, 300);
+	renderer.render(camera, [], lens);
+	renderer.render(camera, [quad('#abc', 0)], lens);
+	expect(svg.querySelector('path[color="#abc"]')).toBeTruthy();
+	renderer.render(camera, [], lens);
+	expect(svg.querySelector('path')).toBeNull();
+	renderer.render(camera, [quad('#def', 1)], lens);
+	expect(svg.querySelector('path[color="#def"]')).toBeTruthy();
+	renderer.dispose();
+});
+
 test.each([
 	['curved shell', sphere(12, 8)],
 	['thin cylinder', cylinder(12)],
 	['intersecting boxes', cube],
 ] as const)(
-	'static orbits preserve the projected faces of a %s',
+	'camera motion preserves the projected faces of a %s with and without actors',
 	(_name, geometry) => {
 		const faces: StyledFace3D[] = [];
 		appendMesh(faces, geometry, [0.72, 0.46, 0.29], {
@@ -227,7 +260,8 @@ test.each([
 		renderer.render(camera, [], lens);
 		for (const angle of [0.32, 1.7]) {
 			const eye = { ...camera, yaw: angle, distance: 1.5, pitch: 0.27 };
-			renderer.render(eye, [], lens);
+			const actors = angle === 0.32 ? [] : [quad('#b53', 0.2)];
+			renderer.render(eye, actors, lens);
 			// Splitting and traversal match the shared snapshot renderer. Batching
 			// can change subpath winding and paint nodes, but every polygon survives.
 			function polygons(runs: [string, string][], scale: number) {
@@ -250,7 +284,7 @@ test.each([
 					)
 					.sort();
 			}
-			const reference = svgSnapshotPaths(faces, [], eye, lens)
+			const reference = svgSnapshotPaths(faces, actors, eye, lens)
 				.flat()
 				.map(([d, fill]): [string, string] => [fill, d]);
 			const actual = [...svg.querySelectorAll('path')].map(

@@ -254,6 +254,8 @@ function build(
 
 export type FaceBSPSlot = 'static' | 'coplanar' | 'front' | 'back' | 'root';
 
+const emptyPartition = [[], [], []] as const;
+
 /** Visit stable paint slots so moving polygons never displace static SVG elements. */
 export function visitFaceBSP(
 	tree: FaceBSP | null,
@@ -289,7 +291,9 @@ export function visitFaceBSP(
 				}
 				return;
 			}
-			const [frontFaces, backFaces, coplanar] = partition(extra, plane);
+			const [frontFaces, backFaces, coplanar] = extra.length
+				? partition(extra, plane)
+				: emptyPartition;
 			const front = distance(eye, plane) >= 0;
 			visit(
 				front ? behind : ahead,
