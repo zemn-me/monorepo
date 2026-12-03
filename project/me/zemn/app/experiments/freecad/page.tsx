@@ -25,22 +25,10 @@ import style from './style.module.css';
 import { wrapYaw } from './angles.js';
 
 const designs = [
-	{
-		name: 'Traveling bookcase',
-		filename: 'TravelingBookcase.FCStd',
-		model: traveling as unknown as AssemblyMesh,
-	},
-	{
-		name: 'Modular campaign bookcase',
-		filename: 'ModularCampaignBookcase.FCStd',
-		model: modular as unknown as AssemblyMesh,
-	},
-	{
-		name: 'Magnetic rug hanger',
-		filename: 'MagneticRugHanger.FCStd',
-		model: hanger as unknown as AssemblyMesh,
-	},
-] as const;
+	traveling,
+	modular,
+	hanger,
+] as unknown as readonly AssemblyMesh[];
 
 function partDimensions(part: Part) {
 	return part.mm.map(lengthLabel).join(' × ');
@@ -94,7 +82,7 @@ function Assembly({ design }: { design: (typeof designs)[number] }) {
 	const svg = useRef<SVGSVGElement>(null);
 	const mount = useRef<SVGGElement>(null);
 	const [selected, setSelected] = useState<Part | ModelNode | undefined>(
-		design.model.tree
+		design.tree
 	);
 	const togglePart = useCallback((part: Part | ModelNode) => {
 		setSelected(current => (current === part ? undefined : part));
@@ -108,11 +96,9 @@ function Assembly({ design }: { design: (typeof designs)[number] }) {
 	});
 	const [index, select] = useState(0);
 
-	const poses = Object.keys(design.model.poses);
+	const poses = Object.keys(design.poses);
 	const pose = poses[index]!;
-	const [frame, setGuides] = useState(() =>
-		initialGuides(design.model, pose)
-	);
+	const [frame, setGuides] = useState(() => initialGuides(design, pose));
 	// The shared renderer adopts these SVG nodes when the page hydrates.
 	const drawing = useMemo(
 		() => (
@@ -122,16 +108,15 @@ function Assembly({ design }: { design: (typeof designs)[number] }) {
 				strokeWidth="0.4"
 				strokeLinejoin="round"
 			>
-				{firstFrame(
-					design.model,
-					Object.keys(design.model.poses)[0]!
-				).map((batch, i) => (
-					<g key={i}>
-						{batch.map(([d, fill], j) => (
-							<path key={j} d={d} fill={fill} stroke={fill} />
-						))}
-					</g>
-				))}
+				{firstFrame(design, Object.keys(design.poses)[0]!).map(
+					(batch, i) => (
+						<g key={i}>
+							{batch.map(([d, fill], j) => (
+								<path key={j} d={d} fill={fill} stroke={fill} />
+							))}
+						</g>
+					)
+				)}
 			</g>
 		),
 		[design]
@@ -142,7 +127,7 @@ function Assembly({ design }: { design: (typeof designs)[number] }) {
 			openAssembly(
 				svg.current!,
 				mount.current!,
-				design.model,
+				design,
 				lifetime.signal,
 				setRotation,
 				setAnnotation,
@@ -170,7 +155,7 @@ function Assembly({ design }: { design: (typeof designs)[number] }) {
 		}
 	}, [selected]);
 	const parts = useMemo(() => {
-		const byId = new Map(design.model.parts.map(part => [part.id, part]));
+		const byId = new Map(design.parts.map(part => [part.id, part]));
 		function row(node: ModelNode, root = false): React.ReactNode {
 			const part = byId.get(node.id);
 			const content = part ? (
@@ -220,7 +205,7 @@ function Assembly({ design }: { design: (typeof designs)[number] }) {
 							{part && content}
 							<ul>
 								{node.children.map(child =>
-									row(child, node === design.model.tree)
+									row(child, node === design.tree)
 								)}
 							</ul>
 						</details>
@@ -233,9 +218,9 @@ function Assembly({ design }: { design: (typeof designs)[number] }) {
 		return (
 			<section ref={ledger} className={style.parts} aria-label="Parts">
 				<h2>
-					Parts <span>({design.model.parts.length})</span>
+					Parts <span>({design.parts.length})</span>
 				</h2>
-				<ul>{row(design.model.tree, true)}</ul>
+				<ul>{row(design.tree, true)}</ul>
 			</section>
 		);
 	}, [design, selected, togglePart]);
@@ -261,7 +246,8 @@ function Assembly({ design }: { design: (typeof designs)[number] }) {
 					tabIndex={0}
 					viewBox={`0 0 ${initialViewport.join(' ')}`}
 					aria-label={
-						design.name + ' in 3D. Use the arrow keys to rotate.'
+						design.tree.name +
+						' in 3D. Use the arrow keys to rotate.'
 					}
 				>
 					<g ref={mount}>{drawing}</g>
@@ -293,7 +279,7 @@ function Assembly({ design }: { design: (typeof designs)[number] }) {
 								aria-pressed={i === index}
 								onClick={() => select(i)}
 							>
-								{item.charAt(0).toUpperCase() + item.slice(1)}
+								{item}
 							</button>
 						))}
 					</div>
@@ -396,7 +382,7 @@ export default function Page() {
 				>
 					{designs.map((item, i) => (
 						<option key={item.filename} value={i}>
-							{item.name}
+							{item.tree.name}
 						</option>
 					))}
 				</select>

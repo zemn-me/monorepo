@@ -3,11 +3,10 @@ load("//css/module:rules.bzl", "css_module")
 load("//js:rules.bzl", "js_library")
 load("//ts:rules.bzl", "ts_project")
 
-# Save the editable assemblies and tessellate their poses in one headless FreeCAD session.
 genrule(
-    name = "export_designs",
+    name = "save_documents",
     srcs = [
-        "ExportMeshes.FCMacro",
+        "SaveDocuments.FCMacro",
         "//project/freecad/magnetic_rug_hanger:MagneticRugHanger.FCMacro",
         "//project/freecad/modular_campaign_bookcase:ModularCampaignBookcase.FCMacro",
         "//project/freecad/traveling_bookcase:TravelingBookcase.FCMacro",
@@ -16,6 +15,33 @@ genrule(
         "MagneticRugHanger.FCStd",
         "ModularCampaignBookcase.FCStd",
         "TravelingBookcase.FCStd",
+    ],
+    cmd = " ".join([
+        "$(execpath //bin/host/freecad) --batch-script $(execpath //bin/host/freecad:release)",
+        "$(location SaveDocuments.FCMacro)",
+        "$(location //project/freecad/traveling_bookcase:TravelingBookcase.FCMacro)",
+        "$(location TravelingBookcase.FCStd)",
+        "$(location //project/freecad/modular_campaign_bookcase:ModularCampaignBookcase.FCMacro)",
+        "$(location ModularCampaignBookcase.FCStd)",
+        "$(location //project/freecad/magnetic_rug_hanger:MagneticRugHanger.FCMacro)",
+        "$(location MagneticRugHanger.FCStd)",
+    ]),
+    tools = [
+        "//bin/host/freecad",
+        "//bin/host/freecad:release",
+    ],
+    visibility = ["//project/me/zemn/public:__pkg__"],
+)
+
+genrule(
+    name = "export_designs",
+    srcs = [
+        "ExportMeshes.FCMacro",
+        ":MagneticRugHanger.FCStd",
+        ":ModularCampaignBookcase.FCStd",
+        ":TravelingBookcase.FCStd",
+    ],
+    outs = [
         "magnetic_rug_hanger.json",
         "modular_campaign_bookcase.json",
         "traveling_bookcase.json",
@@ -23,15 +49,12 @@ genrule(
     cmd = " ".join([
         "$(execpath //bin/host/freecad) --batch-script $(execpath //bin/host/freecad:release)",
         "$(location ExportMeshes.FCMacro)",
-        "$(location //project/freecad/traveling_bookcase:TravelingBookcase.FCMacro)",
-        "$(location traveling_bookcase.json)",
         "$(location TravelingBookcase.FCStd)",
-        "$(location //project/freecad/modular_campaign_bookcase:ModularCampaignBookcase.FCMacro)",
-        "$(location modular_campaign_bookcase.json)",
+        "$(location traveling_bookcase.json)",
         "$(location ModularCampaignBookcase.FCStd)",
-        "$(location //project/freecad/magnetic_rug_hanger:MagneticRugHanger.FCMacro)",
-        "$(location magnetic_rug_hanger.json)",
+        "$(location modular_campaign_bookcase.json)",
         "$(location MagneticRugHanger.FCStd)",
+        "$(location magnetic_rug_hanger.json)",
     ]),
     tools = [
         "//bin/host/freecad",

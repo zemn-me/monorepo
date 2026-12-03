@@ -13,7 +13,7 @@ ENTRY, SEAT = 19.05, 31.75  # heights from bottom of rail
 HEAD, NECK, LIP, DEPTH = 9.525, 4.7625, 4, 8
 BACK_IN = V(0, -1, 0)
 doc = App.newDocument("MagneticRugHanger")
-doc.Label = "Magnetic rug hanger | two pairs, 1.5 kg design estimate"
+doc.Label = "Magnetic rug hanger"
 
 settings = doc.addObject("Spreadsheet::Sheet", "Dimensions")
 for row, (label, alias, value) in enumerate([
@@ -108,6 +108,10 @@ assembly = doc.addObject("App::DocumentObjectGroup", "ClampingParts")
 assembly.Label = "Rug and magnets | toggle to see assembly"
 for feature in (inner, outer, rug):
     assembly.addObject(feature)
+
+poses = doc.addObject("Spreadsheet::Sheet", "Poses")
+poses.set("A1", "Pose")
+poses.set("A2", "Assembled")
 
 doc.recompute()
 for feature, material in ((rail, "Hardwood"), (inner, "N52 neodymium"), (outer, "N52 neodymium"), (rug, "Silk")):

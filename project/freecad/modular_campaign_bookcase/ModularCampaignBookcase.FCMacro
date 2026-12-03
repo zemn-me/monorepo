@@ -318,6 +318,18 @@ overhang = 6
 top = box(-overhang, -overhang, 0, WIDTH+2*overhang, DEPTH+2*overhang, CAP)
 piece(cap, "Cap board", sockets(top, 0, True))
 level(cap, z, len(STACK)+1)
+poses = doc.addObject("Spreadsheet::Sheet", "Poses")
+poses.addProperty("App::PropertyLink", "Parameters", "Poses")
+poses.Parameters = settings
+for row, values in enumerate([
+    ("Pose", "Separation", "Doors1", "Doors2", "Doors3"),
+    ("Assembled", "0 mm", "100", "100", "100"),
+    ("Packed", "0 mm", "0", "0", "0"),
+    ("Exploded", "48 mm", "100", "100", "100"),
+], 1):
+    for column, value in zip("ABCDEFGHIJKLMNOPQRSTUVWXYZ", values):
+        poses.set(f"{column}{row}", value)
+
 doc.recompute()
 view = Gui.activeDocument().activeView()
 view.setCameraOrientation(App.Rotation(V(), Z, V(-0.80, -1.8, 0.60), "ZYX"), False)
