@@ -953,7 +953,7 @@ describe('zemn.me website', () => {
 				const field = (label: string) => driver.findElement(By.css(`input[aria-label="${label}"]`));
 				const city = await driver.findElement(By.css('input[role="combobox"]'));
 				await driver.wait(async () => (await city.getAttribute('value'))?.includes('Singapore'), 10000);
-				await driver.wait(async () => new URL(await driver.getCurrentUrl()).searchParams.get('city') === 'Asia/Singapore', 5000, 'canonical city in chart URL');
+				await driver.wait(async () => new URL(await driver.getCurrentUrl()).searchParams.get('city') === 'Asia/Singapore', 5000);
 				const time = await driver.findElement(By.name('time'));
 				expect(await time.getAttribute('aria-valuetext')).toContain('12:15:16');
 				expect(await time.getAttribute('value')).toBe(String(Date.parse(params.get('time')!)));
@@ -970,13 +970,12 @@ describe('zemn.me website', () => {
 					expect(await (await field(label)).getAttribute('value')).toBe(value);
 				const search = await driver.wait(until.elementLocated(By.css('article input[aria-label^="Filter man-made bodies"]')), 10000);
 				expect(await search.getAttribute('value')).toBe('motor');
-				await search.clear();
-				await search.sendKeys('spat');
+				await search.sendKeys(Key.chord(Key.CONTROL, 'a'), 'spat');
 				await (await field('Rotation')).sendKeys(Key.ARROW_RIGHT);
 				await driver.wait(async () => {
 					const url = new URL(await driver.getCurrentUrl());
 					return url.searchParams.get('q') === 'spat' && url.searchParams.get('rotation') === '-31' && url.hash === '#star-chart';
-				}, 5000, 'search, rotation and fragment in edited chart URL');
+				}, 5000);
 				const shared = new URL(await driver.getCurrentUrl()).searchParams;
 				expect(shared.get('panX')).toBe('-8.77');
 				expect(shared.get('panY')).toBe('19.1');
@@ -984,8 +983,6 @@ describe('zemn.me website', () => {
 				await driver.navigate().refresh();
 				expect(await (await field('Rotation')).getAttribute('value')).toBe('-31');
 				expect(await (await driver.wait(until.elementLocated(By.css('article input[aria-label^="Filter man-made bodies"]')), 10000)).getAttribute('value')).toBe('spat');
-			} catch (cause) {
-				throw new Error(`Chart URL at failure: ${await driver.getCurrentUrl()}`, { cause });
 			} finally {
 				await driver.quit();
 			}

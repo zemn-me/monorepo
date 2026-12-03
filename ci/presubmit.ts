@@ -80,7 +80,7 @@ const cmd = new Command('presubmit')
 					'//project/me/zemn/testing/journal:journal_test',
 					'//project/me/zemn/testing:testing',
 					`--config=${process.env['BAZEL_CI_CONFIG'] ?? 'ci'}`,
-					'--runs_per_test=30', '--flaky_test_attempts=1',
+					'--run_under=//ci/design_case_probe:select_cases', '--runs_per_test=30', '--flaky_test_attempts=1',
 					'--nocache_test_results', '--noruns_per_test_detects_flakes',
 					'--keep_going', '--test_output=errors'
 				)

@@ -2446,22 +2446,28 @@ func TestJournalRecordingLocationMaps(t *testing.T) {
 			if _, err := browserhelpers.WaitForElement(driver, selenium.ByCSSSelector, "aside[aria-label='Copyright notices'] a[href='https://www.openstreetmap.org/copyright']", 10*time.Second); err != nil {
 				t.Fatalf("visible map has no copyright notice: %v", err)
 			}
-			measurements, err := driver.ExecuteScript(`
-				const pins = [...document.querySelectorAll('[role="region"][aria-label^="Recording locations:"] a[aria-label]')];
-				const sizes = pins.map(pin => {
-					const {width, height} = pin.getBoundingClientRect();
-					return [width, height];
-				});
-				const page = document.documentElement.scrollWidth;
-				const viewport = window.innerWidth;
-				if (page <= viewport && sizes.length && sizes.every(([w, h]) => w >= 44 && h >= 44)) return null;
-				const overflow = [...document.querySelectorAll('body *')]
-					.filter(el => el.getBoundingClientRect().right > viewport)
-					.slice(0, 25).map(el => [el.tagName, el.getAttribute('class'), el.getBoundingClientRect().right]);
-				return JSON.stringify({page, viewport, sizes, overflow});
-			`, nil)
-			if err != nil || measurements != nil {
-				t.Fatalf("map targets or layout on %s at %dpx: %v, %v", route, width, measurements, err)
+			var layout any
+			err := driver.WaitWithTimeout(func(wd selenium.WebDriver) (bool, error) {
+				// ResizeObserver positions the pins after the browser changes the viewport.
+				var err error
+				layout, err = wd.ExecuteScript(`
+					const pins = [...document.querySelectorAll('[role="region"][aria-label^="Recording locations:"] :is(a, summary)[aria-label]')];
+					if (window.innerWidth !== arguments[0] || !pins.length) return null;
+					const undersized = pins.map(pin => {
+						const {width, height} = pin.getBoundingClientRect();
+						return [width, height];
+					}).filter(([w, h]) => w < 44 || h < 44);
+					const pageWidth = document.documentElement.scrollWidth;
+					if (pageWidth <= window.innerWidth && !undersized.length) return true;
+					return {pageWidth, undersized};
+				`, []any{width})
+				return layout != nil, err
+			}, 10*time.Second)
+			if err != nil {
+				t.Fatalf("wait for map targets on %s at %dpx: %v", route, width, err)
+			}
+			if layout != true {
+				t.Fatalf("map target size or page overflow on %s at %dpx: %v", route, width, layout)
 			}
 			if outputDir := os.Getenv("TEST_UNDECLARED_OUTPUTS_DIR"); outputDir != "" && route == "/journal/year" {
 				if _, err := browserhelpers.WaitForElement(driver, selenium.ByCSSSelector, "svg[aria-label='Location map'][aria-busy='false']", 30*time.Second); err != nil {

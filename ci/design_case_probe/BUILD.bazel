@@ -1,0 +1,7 @@
+load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
+
+sh_binary(
+    name = "select_cases",
+    srcs = ["select_cases.sh"],
+    visibility = ["//visibility:public"],
+)
