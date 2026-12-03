@@ -51,6 +51,7 @@ ts_project(
     name = "freecad",
     srcs = [
         "angles.ts",
+        "caption_layout.ts",
         "measurement.ts",
         "page.tsx",
         "picking.ts",
@@ -84,6 +85,7 @@ filegroup(
     name = "all_ts_srcs",
     srcs = [
         "angles.ts",
+        "caption_layout.ts",
         "measurement.ts",
         "page.tsx",
         "picking.ts",

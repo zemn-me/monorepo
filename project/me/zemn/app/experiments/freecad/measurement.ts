@@ -23,72 +23,73 @@ export const lengthLabel = (length: number) =>
 export function dimensionGuides(
 	bounds: Measurements | undefined,
 	camera: OrbitCamera,
-	view: Perspective
+	view: Perspective,
+	whole: Measurements | undefined = bounds
 ) {
-	if (!bounds) return [];
 	const transform = unwrap(cameraSpaceTransformFromPose(orbitPose(camera)));
-	const corners = bounds.corners.map(corner => {
-		const p = transform(point<3>(...corner));
-		return z(p) >= view.nearPlane && z(p) <= view.farPlane
-			? projectCameraPoint(p, view)
-			: null;
-	});
-	const guides: { label: string; path: string; x: number; y: number }[] = [];
-	for (const axis of [0, 1, 2] as const) {
-		const mask = 1 << axis;
-		let best = -Infinity;
-		let edge;
-		for (let i = 0; i < 8; i++) {
-			if (i & mask) continue;
-			const a = corners[i],
-				b = corners[i | mask];
-			if (!a || !b) continue;
-			const mx = (x(a) + x(b)) / 2,
-				my = (y(a) + y(b)) / 2;
-			// Width below, height on the left, depth above.
-			const score = axis === 0 ? my : axis === 1 ? -mx : -my;
-			if (score > best) {
-				best = score;
-				edge = { a, b, mx, my };
+	const project = (corners: Vec3[]) =>
+		corners.map(corner => {
+			const p = transform(point<3>(...corner));
+			return z(p) >= view.nearPlane && z(p) <= view.farPlane
+				? projectCameraPoint(p, view)
+				: null;
+		});
+	const corners = project(bounds?.corners ?? []);
+	const outer = whole === bounds ? corners : project(whole?.corners ?? []);
+	const points = outer.flatMap(p => (p ? [p] : []));
+	const model = {
+		left: Math.min(...points.map(p => x(p))),
+		right: Math.max(...points.map(p => x(p))),
+		top: Math.min(...points.map(p => y(p))),
+		bottom: Math.max(...points.map(p => y(p))),
+	};
+	const guides: {
+		label: string;
+		path: string;
+		x: number;
+		y: number;
+		ax: number;
+		ay: number;
+	}[] = [];
+	if (bounds)
+		for (const axis of [0, 1, 2] as const) {
+			const mask = 1 << axis;
+			let best = -Infinity;
+			let edge;
+			for (let i = 0; i < 8; i++) {
+				if (i & mask) continue;
+				const a = corners[i],
+					b = corners[i | mask];
+				if (!a || !b) continue;
+				const mx = (x(a) + x(b)) / 2,
+					my = (y(a) + y(b)) / 2;
+				// Width below, height on the left, depth above.
+				const score = axis === 0 ? my : axis === 1 ? -mx : -my;
+				if (score > best) {
+					best = score;
+					edge = { a, b, mx, my };
+				}
 			}
+			if (!edge) continue;
+			const { a, b, mx, my } = edge;
+			const dx = x(b) - x(a),
+				dy = y(b) - y(a),
+				length = Math.hypot(dx, dy);
+			const sign = (axis === 1 ? dy : dx) >= 0 ? 1 : -1;
+			const direction = axis === 2 ? -sign : sign;
+			const nx = length > 0.01 ? (-dy / length) * direction : 0,
+				ny = length > 0.01 ? (dx / length) * direction : -1;
+			const label =
+				dimensionNames[axis] + ' ' + lengthLabel(bounds.mm[axis]);
+			const path = `M${x(a) + nx * 3} ${y(a) + ny * 3}l${nx * 10} ${ny * 10}M${x(b) + nx * 3} ${y(b) + ny * 3}l${nx * 10} ${ny * 10}M${x(a) + nx * 11} ${y(a) + ny * 11}l${dx} ${dy}`;
+			guides.push({
+				label,
+				path,
+				x: mx + nx * 26,
+				y: my + ny * 26,
+				ax: mx + nx * 11,
+				ay: my + ny * 11,
+			});
 		}
-		if (!edge) continue;
-		const { a, b, mx, my } = edge;
-		const dx = x(b) - x(a),
-			dy = y(b) - y(a),
-			length = Math.hypot(dx, dy);
-		const sign = (axis === 1 ? dy : dx) >= 0 ? 1 : -1;
-		const direction = axis === 2 ? -sign : sign;
-		const nx = length > 0.01 ? (-dy / length) * direction : 0,
-			ny = length > 0.01 ? (dx / length) * direction : -1;
-		const label = dimensionNames[axis] + ' ' + lengthLabel(bounds.mm[axis]);
-		const margin = Math.min(view.width / 2, label.length * 3.8 + 6);
-		const tx = Math.min(
-			view.width - margin,
-			Math.max(margin, mx + nx * 26)
-		);
-		const preferred = Math.max(
-			10,
-			Math.min(view.height - 10, my + ny * 26)
-		);
-		let ty = preferred;
-		for (const offset of [0, -17, 17, -34, 34]) {
-			const candidate = preferred + offset;
-			if (
-				candidate >= 9 &&
-				candidate <= view.height - 9 &&
-				guides.every(
-					g =>
-						Math.abs(g.x - tx) > margin + g.label.length * 3.8 ||
-						Math.abs(g.y - candidate) >= 15
-				)
-			) {
-				ty = candidate;
-				break;
-			}
-		}
-		const path = `M${x(a) + nx * 3} ${y(a) + ny * 3}l${nx * 10} ${ny * 10}M${x(b) + nx * 3} ${y(b) + ny * 3}l${nx * 10} ${ny * 10}M${x(a) + nx * 11} ${y(a) + ny * 11}l${dx} ${dy}`;
-		guides.push({ label, path, x: tx, y: ty });
-	}
-	return guides;
+	return { guides, model, width: view.width, height: view.height };
 }

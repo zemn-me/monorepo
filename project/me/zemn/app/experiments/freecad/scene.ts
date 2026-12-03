@@ -184,7 +184,8 @@ export function openAssembly(
 			dimensionGuides(
 				selected ? measurements[selected.id] : undefined,
 				camera,
-				projection
+				projection,
+				measurements[model.tree.id]
 			)
 		);
 		inspect();
