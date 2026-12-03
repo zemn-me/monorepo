@@ -54,7 +54,7 @@ require (
 	github.com/google/uuid v1.6.0
 	github.com/gorilla/websocket v1.5.3
 	github.com/invopop/jsonschema v0.14.0
-	github.com/modelcontextprotocol/go-sdk v1.8.0
+	github.com/modelcontextprotocol/go-sdk v1.9.0
 	github.com/nektos/act v0.2.99
 	github.com/nyaruka/phonenumbers/v2 v2.1.0
 	github.com/oapi-codegen/nethttp-middleware v1.3.1
