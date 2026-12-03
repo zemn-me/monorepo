@@ -1,3 +1,4 @@
+import { captionLayout, leaderEnd } from './caption_layout.js';
 import { DiagramCallout } from '#root/project/me/zemn/components/DiagramCallout/index.js';
 import type { Part } from './picking.js';
 import { dimensionNames, lengthLabel } from './measurement.js';
@@ -39,7 +40,14 @@ function partDimensions(part: Part) {
 	return part.mm.map(lengthLabel).join(' × ');
 }
 
-function PartLabel({ part, x, y, width, height }: PartAnnotation) {
+function PartLabel({
+	part,
+	x,
+	y,
+	width,
+	height,
+	place,
+}: PartAnnotation & { place: ReturnType<typeof captionLayout> }) {
 	const lines = [
 		part.name,
 		...(part.group ? [part.group] : []),
@@ -48,6 +56,13 @@ function PartLabel({ part, x, y, width, height }: PartAnnotation) {
 			(length, axis) => `${dimensionNames[axis]} ${lengthLabel(length)}`
 		),
 	];
+	const box = place(
+		x,
+		y - 32,
+		Math.max(...lines.map(line => line.length)) * 6.5 + 8,
+		lines.length * 12 + 4
+	);
+	const end = leaderEnd(box, x, y);
 	return (
 		<g className={style.annotation}>
 			<DiagramCallout
@@ -55,6 +70,12 @@ function PartLabel({ part, x, y, width, height }: PartAnnotation) {
 				y={y}
 				width={width}
 				height={height}
+				caption={{
+					x: box.left + 4,
+					y: box.top + 8,
+					endX: end.x,
+					endY: end.y,
+				}}
 				label={lines.join(', ')}
 				lines={lines}
 				background="#f7f6f2"
@@ -83,7 +104,7 @@ function Assembly({ design }: { design: (typeof designs)[number] }) {
 
 	const poses = Object.keys(design.model.poses);
 	const pose = poses[index]!;
-	const [guides, setGuides] = useState(() =>
+	const [frame, setGuides] = useState(() =>
 		initialGuides(design.model, pose)
 	);
 	// The shared renderer adopts these SVG nodes when the page hydrates.
@@ -213,6 +234,18 @@ function Assembly({ design }: { design: (typeof designs)[number] }) {
 		);
 	}, [design, selected, togglePart]);
 
+	const place = captionLayout(frame.model, frame.width, frame.height);
+	const guides = frame.guides.map(g => {
+		const box = place(g.x, g.y, g.label.length * 7.2 + 8, 18);
+		const end = leaderEnd(box, g.ax, g.ay);
+		return {
+			...g,
+			x: (box.left + box.right) / 2,
+			y: (box.top + box.bottom) / 2,
+			path: g.path + `M${g.ax} ${g.ay}L${end.x} ${end.y}`,
+		};
+	});
+
 	return (
 		<>
 			<div className={style.stage}>
@@ -238,7 +271,7 @@ function Assembly({ design }: { design: (typeof designs)[number] }) {
 							</text>
 						</g>
 					))}
-					{annotation && <PartLabel {...annotation} />}
+					{annotation && <PartLabel {...annotation} place={place} />}
 				</svg>
 			</div>
 			<div className={style.toolbar}>

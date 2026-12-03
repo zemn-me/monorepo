@@ -6,6 +6,7 @@ export function DiagramCallout({
 	height,
 	label,
 	lines,
+	caption,
 	extension = 1,
 	background = 'var(--background-color)',
 }: {
@@ -15,6 +16,7 @@ export function DiagramCallout({
 	height: number;
 	label: string;
 	lines: readonly string[];
+	caption?: { x: number; y: number; endX: number; endY: number };
 	extension?: number;
 	background?: string;
 }) {
@@ -35,7 +37,11 @@ export function DiagramCallout({
 		>
 			<path
 				opacity={extension}
-				d={`M${side * 4},${Math.sign(elbow) * 4} L${side * 23},${elbow}h${side * 9}`}
+				d={
+					caption
+						? `M0 0L${caption.endX - x} ${caption.endY - y}`
+						: `M${side * 4},${Math.sign(elbow) * 4} L${side * 23},${elbow}h${side * 9}`
+				}
 				fill="none"
 				stroke="currentColor"
 				strokeWidth="1.25"
@@ -48,8 +54,8 @@ export function DiagramCallout({
 			/>
 			<circle r="1.7" fill="currentColor" />
 			<text
-				y={textY}
-				textAnchor={side === 1 ? 'start' : 'end'}
+				y={caption ? caption.y - y : textY}
+				textAnchor={caption || side === 1 ? 'start' : 'end'}
 				dominantBaseline="middle"
 				fill="currentColor"
 				stroke={background}
@@ -61,7 +67,7 @@ export function DiagramCallout({
 				{lines.map((line, i) => (
 					<tspan
 						key={i}
-						x={textX}
+						x={caption ? caption.x - x : textX}
 						dy={i ? lineHeight : 0}
 						fontSize={i ? 10 : 11}
 					>
