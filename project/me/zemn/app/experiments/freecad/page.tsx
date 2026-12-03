@@ -290,7 +290,7 @@ function Assembly({ design }: { design: (typeof designs)[number] }) {
 			)}
 			<p className={style.hint}>
 				Hover to inspect a part. Click or tap to pin its label. Drag
-				sideways or use the arrow keys to rotate. Pinch to zoom.
+				sideways or use the arrow keys to rotate.
 			</p>
 			<div className={style.notes}>
 				{parts}
