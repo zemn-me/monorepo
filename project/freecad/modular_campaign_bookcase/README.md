@@ -6,16 +6,12 @@ Each box has a two-panel door that stays attached both on the shelf and in trans
 
 ![A loaded book box opens, folds its panels around the side and docks the short panel at the rear](wraparound.gif)
 
-| Shelving | Closed boxes | Rear with doors parked |
-| --- | --- | --- |
-| ![Two book boxes over the drawer box](assembled.png) | ![Three closed modules ready to lift apart](travel.png) | ![Stack separated to show the return panels along the backs](exploded.png) |
-
 ## Open and change the model
 
 From the root of the monorepo, run:
 
 ```sh
-./sh/bin/freecad "$PWD/project/modular_campaign_bookcase/ModularCampaignBookcase.FCMacro"
+./sh/bin/freecad "$PWD/project/freecad/modular_campaign_bookcase/ModularCampaignBookcase.FCMacro"
 ```
 
 Alternatively, execute [ModularCampaignBookcase.FCMacro](ModularCampaignBookcase.FCMacro) from FreeCAD's Macro menu. Use **File → Save As** to generate a native `.FCStd` document.

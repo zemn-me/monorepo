@@ -125,3 +125,68 @@ func TestExperimentsHydratesAcrossSeasons(t *testing.T) {
 		}
 	}
 }
+
+func TestFreeCADBookcaseConfigurations(t *testing.T) {
+	root, err := browserhelpers.FrontendRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	root.Path = "/experiments"
+	driver, err := seleniumpkg.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer driver.Close()
+	if err := driver.Get(root.String()); err != nil {
+		t.Fatal(err)
+	}
+	click := func(by, selector string) {
+		t.Helper()
+		if err := browserhelpers.ClickElementWithRetry(driver, by, selector, 20*time.Second); err != nil {
+			t.Fatalf("click %s: %v", selector, err)
+		}
+	}
+	click(selenium.ByLinkText, "FreeCAD designs")
+	if _, err := browserhelpers.WaitForElement(driver, selenium.ByCSSSelector,
+		`svg[aria-label^="Traveling bookcase"] path[d]`, 20*time.Second); err != nil {
+		t.Fatalf("traveling bookcase did not render: %v", err)
+	}
+	if _, err := browserhelpers.WaitForElement(driver, selenium.ByCSSSelector,
+		`input[aria-label="Yaw"]`, 20*time.Second); err != nil {
+		t.Fatalf("camera controls did not hydrate: %v", err)
+	}
+	click(selenium.ByCSSSelector, `#bookcase-design option[value="1"]`)
+	if _, err := browserhelpers.WaitForElement(driver, selenium.ByCSSSelector,
+		`svg[aria-label^="Modular campaign bookcase"] path[d]`, 20*time.Second); err != nil {
+		t.Fatalf("modular bookcase did not render: %v", err)
+	}
+
+	// Physical dimensions depend on the configured assembly, independent of camera rotation.
+	const bounds = `return Array.from(document.querySelectorAll('svg [data-measurement] text'), el => el.textContent).join(' ');`
+	if _, err := browserhelpers.WaitForElement(driver, selenium.ByCSSSelector,
+		`svg [data-measurement] text`, 10*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	assembled, err := driver.ExecuteScript(bounds, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	click(selenium.ByXPATH, `//button[.="Packed"]`)
+	if err := driver.WaitWithTimeout(func(w selenium.WebDriver) (bool, error) {
+		packed, err := w.ExecuteScript(bounds, nil)
+		return packed != assembled, err
+	}, 10*time.Second); err != nil {
+		t.Fatalf("packing the bookcase did not change the drawing: %v", err)
+	}
+	click(selenium.ByCSSSelector, `svg[aria-label^="Modular campaign bookcase"]`)
+	const pressed = `section[aria-label="Parts"] button[aria-pressed="true"]:has(> strong)`
+	if _, err := browserhelpers.WaitForElement(driver, selenium.ByCSSSelector, pressed, 10*time.Second); err != nil {
+		t.Fatalf("clicking the model did not select its part in the list: %v", err)
+	}
+	click(selenium.ByCSSSelector, pressed)
+	click(selenium.ByXPATH, `//section[@aria-label="Parts"]//button[strong[starts-with(., "Plinth deck")]]`)
+	if _, err := browserhelpers.WaitForElement(driver, selenium.ByCSSSelector,
+		`svg g[role="img"][aria-label^="Plinth deck,"] text`, 10*time.Second); err != nil {
+		t.Fatalf("selected plinth deck did not have an anchored label: %v", err)
+	}
+}

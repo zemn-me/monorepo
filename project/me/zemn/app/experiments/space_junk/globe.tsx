@@ -1,3 +1,4 @@
+import { DiagramCallout } from '#root/project/me/zemn/components/DiagramCallout/index.js';
 import { useQuery } from '@tanstack/react-query';
 import { type Ref, useId, useImperativeHandle, useMemo } from 'react';
 import { coastlineUrl } from './assets.js';
@@ -153,14 +154,6 @@ export function Globe({
 	const ground =
 		location &&
 		frame.project(surface(location.longitude, location.latitude));
-	const focusX = focus?.x ?? 0;
-	const focusY = focus?.y ?? 0;
-	const labelSide = focusX > width / 2 ? -1 : 1;
-	const labelOffset = focusY < 43 ? 22 : -22;
-	const textOffset =
-		(1 - unfold) * (focusY < height / 2 ? 16 : -20) +
-		unfold * (labelOffset < 0 ? labelOffset - 12 : labelOffset);
-	const labelX = labelSide * (9 + 26 * unfold);
 	const scaleKm = 10 ** Math.floor(Math.log10(45 * frame.kmPerPixel));
 	useImperativeHandle(
 		pick,
@@ -298,42 +291,18 @@ export function Globe({
 							stroke="currentColor"
 						/>
 					)}
-					<g
-						role="img"
-						aria-label={`Selected object · ${focus.marker.object.name} · ${focus.marker.object.piece}`}
-						transform={`translate(${focusX} ${focusY})`}
-					>
-						<path
-							opacity={unfold}
-							d={`M${labelSide * 4},${Math.sign(labelOffset) * 4} L${labelSide * 23},${labelOffset}h${labelSide * 9}`}
-							fill="none"
-							stroke="currentColor"
-							strokeWidth="1.25"
-						/>
-						<circle
-							r="5"
-							fill="var(--background-color)"
-							stroke="currentColor"
-							strokeWidth="1.6"
-						/>
-						<circle r="1.7" fill="currentColor" />
-						<text
-							y={textOffset}
-							textAnchor={labelSide === 1 ? 'start' : 'end'}
-							dominantBaseline="middle"
-							fill="currentColor"
-							stroke="var(--background-color)"
-							strokeWidth="3.5"
-							paintOrder="stroke"
-							strokeLinejoin="round"
-							fontSize="11"
-						>
-							<tspan x={labelX}>{focus.marker.object.name}</tspan>
-							<tspan x={labelX} dy="12" fontSize="10">
-								{focus.marker.object.piece}
-							</tspan>
-						</text>
-					</g>
+					<DiagramCallout
+						x={focus.x}
+						y={focus.y}
+						width={width}
+						height={height}
+						label={`Selected object · ${focus.marker.object.name} · ${focus.marker.object.piece}`}
+						lines={[
+							focus.marker.object.name,
+							focus.marker.object.piece,
+						]}
+						extension={unfold}
+					/>
 				</>
 			)}
 			{unfold === 1 && (

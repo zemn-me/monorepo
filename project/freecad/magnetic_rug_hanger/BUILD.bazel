@@ -1,15 +1,18 @@
 load("//bzl:rules.bzl", "bazel_lint")
 load("//md:rules.bzl", "md_files")
 
+exports_files(
+    [
+        "MagneticRugHanger.FCMacro",
+    ],
+    visibility = ["//project/me/zemn/app/experiments/freecad:__pkg__"],
+)
+
 md_files(
     name = "md",
     srcs = ["README.md"],
     refs = [
-        "ModularCampaignBookcase.FCMacro",
-        "assembled.png",
-        "exploded.png",
-        "travel.png",
-        "wraparound.gif",
+        "MagneticRugHanger.FCMacro",
     ],
     visibility = ["//:__subpackages__"],
 )

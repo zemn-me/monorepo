@@ -99,6 +99,7 @@ ts_project(
         "//:node_modules/temporal-polyfill",
         "//project/me/zemn/app/experiments:study_module_css",
         "//project/me/zemn/app/experiments/slide_rule",
+        "//project/me/zemn/components/DiagramCallout",
         "//project/me/zemn/constants",
         "//ts/3d",
         "//ts/math",
