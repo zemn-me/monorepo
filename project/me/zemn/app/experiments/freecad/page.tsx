@@ -7,6 +7,7 @@ import chart from '#root/project/me/zemn/app/experiments/space_junk/style.module
 import { SlideRule } from '#root/project/me/zemn/app/experiments/slide_rule/slide_rule.js';
 import study from '#root/project/me/zemn/app/experiments/study.module.css';
 import type { Metadata } from '#root/ts/remix/metadata.js';
+import hanger from '#root/project/me/zemn/app/experiments/freecad/magnetic_rug_hanger.json';
 import modular from '#root/project/me/zemn/app/experiments/freecad/modular_campaign_bookcase.json';
 import traveling from '#root/project/me/zemn/app/experiments/freecad/traveling_bookcase.json';
 import {
@@ -33,6 +34,11 @@ const designs = [
 		name: 'Modular campaign bookcase',
 		filename: 'ModularCampaignBookcase.FCStd',
 		model: modular as unknown as AssemblyMesh,
+	},
+	{
+		name: 'Magnetic rug hanger',
+		filename: 'MagneticRugHanger.FCStd',
+		model: hanger as unknown as AssemblyMesh,
 	},
 ] as const;
 
@@ -274,23 +280,25 @@ function Assembly({ design }: { design: (typeof designs)[number] }) {
 					{annotation && <PartLabel {...annotation} place={place} />}
 				</svg>
 			</div>
-			<div className={style.toolbar}>
-				<div
-					role="group"
-					aria-label="Assembly position"
-					className={style.poses}
-				>
-					{poses.map((item, i) => (
-						<button
-							key={item}
-							aria-pressed={i === index}
-							onClick={() => select(i)}
-						>
-							{item.charAt(0).toUpperCase() + item.slice(1)}
-						</button>
-					))}
+			{poses.length > 1 && (
+				<div className={style.toolbar}>
+					<div
+						role="group"
+						aria-label="Assembly position"
+						className={style.poses}
+					>
+						{poses.map((item, i) => (
+							<button
+								key={item}
+								aria-pressed={i === index}
+								onClick={() => select(i)}
+							>
+								{item.charAt(0).toUpperCase() + item.slice(1)}
+							</button>
+						))}
+					</div>
 				</div>
-			</div>
+			)}
 			{viewer && (
 				<div
 					className={`${style.rulers} ${chart.viewControls}`}
@@ -400,6 +408,6 @@ export default function Page() {
 
 export const metadata = {
 	title: 'FreeCAD designs',
-	description: 'Explore the traveling and modular campaign bookcases in 3D.',
+	description: 'Explore furniture designed in FreeCAD in 3D.',
 } satisfies Metadata;
 export const handle = { metadata };

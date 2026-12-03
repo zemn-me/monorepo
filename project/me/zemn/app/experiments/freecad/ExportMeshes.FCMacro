@@ -1,4 +1,4 @@
-"""Export SVG surface meshes and the configured poses from two FreeCAD designs."""
+"""Export SVG surface meshes and the configured poses from FreeCAD designs."""
 import json
 import math
 import sys
@@ -60,12 +60,12 @@ def export(source, output, native_document, configurations):
         part_info = []
         offset = 0
         for obj in document.Objects:
-            if obj.TypeId != "Part::Feature" or not obj.Visibility:
+            if not obj.Visibility or not obj.isDerivedFrom("Part::Feature") or not obj.Shape.Solids:
                 continue
             parts.append(obj)
-            stock = obj.ShapeMaterial.Name
+            stock = getattr(obj, "StockMaterial", None) or obj.ShapeMaterial.Name
             # FCStd stores material-card IDs. Keep the stock name readable without that library.
-            if stock and stock != "Default":
+            if stock and stock != "Default" and "StockMaterial" not in obj.PropertiesList:
                 obj.addProperty("App::PropertyString", "StockMaterial", "Material")
                 obj.StockMaterial = stock
             shape = obj.Shape.copy()
@@ -171,7 +171,7 @@ def export(source, output, native_document, configurations):
         App.closeDocument(document.Name)
 
 
-traveling, traveling_output, traveling_doc, modular, modular_output, modular_doc = map(Path, sys.argv[1:])
+traveling, traveling_output, traveling_doc, modular, modular_output, modular_doc, rug, rug_output, rug_doc = map(Path, sys.argv[1:])
 export(
     traveling, traveling_output, traveling_doc,
     [("open", {}), ("closed", {"B1": "0 deg"})],
@@ -184,3 +184,4 @@ export(
         ("exploded", {"B1": "48 mm", "B3": "100", "B4": "100", "B5": "100"}),
     ],
 )
+export(rug, rug_output, rug_doc, [("assembled", {})])
