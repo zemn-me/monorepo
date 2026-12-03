@@ -4,7 +4,7 @@ import {
 	type Vec3,
 } from '#root/ts/3d/low_poly.js';
 import { orientationFromYawPitch } from '#root/ts/math/camera_pose.js';
-import { point, x, y, z } from '#root/ts/math/cartesian.js';
+import { point, type Point3D, x, y, z } from '#root/ts/math/cartesian.js';
 import { rotateVector } from '#root/ts/math/quaternion.js';
 import type { Perspective } from '#root/ts/math/wireframe_render.js';
 import { unwrap } from '#root/ts/result/result.js';
@@ -74,6 +74,7 @@ function hitDepth(origin: Vec3, ray: Vec3, a: Vec3, b: Vec3, c: Vec3) {
 
 export function partPicker(model: AssemblyMesh, pose: string) {
 	const points = model.poses[pose]!;
+	const anchors = new Map<Part, Point3D>();
 	const boxes = model.parts.map((part, i) => {
 		const end = model.parts[i + 1]?.firstFace ?? model.faces.length;
 		const min: [number, number, number] = [Infinity, Infinity, Infinity];
@@ -87,9 +88,39 @@ export function partPicker(model: AssemblyMesh, pose: string) {
 				}
 			}
 		}
+		// Anchor to a triangle on the part, including hollow frames whose box centre is empty.
+		const middle: Vec3 = [
+			(min[0] + max[0]) / 2,
+			(min[1] + max[1]) / 2,
+			(min[2] + max[2]) / 2,
+		];
+		let closest = Infinity;
+		for (let i = part.firstFace; i < end; i++) {
+			const [, a, b, c] = model.faces[i]!;
+			const centroid = ([0, 1, 2] as const).map(
+				axis =>
+					(points[a]![axis] + points[b]![axis] + points[c]![axis]) / 3
+			);
+			const dx = centroid[0]! - middle[0],
+				dy = centroid[1]! - middle[1],
+				dz = centroid[2]! - middle[2];
+			const distance = dx * dx + dy * dy + dz * dz;
+			if (distance < closest) {
+				closest = distance;
+				anchors.set(
+					part,
+					point<3>(centroid[0]!, centroid[1]!, centroid[2]!)
+				);
+			}
+		}
 		return { part, end, min, max };
 	});
-	return (camera: OrbitCamera, view: Perspective, px: number, py: number) => {
+	function pick(
+		camera: OrbitCamera,
+		view: Perspective,
+		px: number,
+		py: number
+	) {
 		const pose = orbitPose(camera);
 		const focal = Math.min(view.width, view.height) * view.focalScale;
 		const direction = unwrap(
@@ -129,5 +160,6 @@ export function partPicker(model: AssemblyMesh, pose: string) {
 			}
 		}
 		return hit;
-	};
+	}
+	return { pick, anchors };
 }

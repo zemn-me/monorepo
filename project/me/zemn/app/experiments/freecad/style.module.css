@@ -117,65 +117,11 @@
 	opacity: 0.82;
 	pointer-events: none;
 }
-.pointer,
-.selection {
-	position: absolute;
+.annotation {
+	color: #183845;
+	font-family: system-ui, sans-serif;
 	pointer-events: none;
 }
-.pointer {
-	width: 0;
-	height: 0;
-}
-.pointer::before {
-	content: '';
-	position: absolute;
-	width: 7px;
-	height: 7px;
-	border-radius: 50%;
-	background: #09627a;
-	border: 2px solid white;
-	transform: translate(-50%, -50%);
-	box-shadow: 0 0 0 1px #315460;
-}
-.callout,
-.selection {
-	box-sizing: border-box;
-	padding: 0.45rem 0.65rem;
-	border: 1px solid #536873;
-	background: #fff;
-	color: #142d39;
-	font:
-		0.8rem/1.35 system-ui,
-		sans-serif;
-	border-radius: 3px;
-	overflow-wrap: anywhere;
-}
-.callout {
-	position: absolute;
-	left: 8px;
-	top: 8px;
-	width: max-content;
-	max-width: min(16rem, calc(50cqw - 11px));
-}
-.pointer[data-left='true'] .callout {
-	left: auto;
-	right: 8px;
-}
-.pointer[data-above='true'] .callout {
-	top: auto;
-	bottom: 8px;
-}
-.stage {
-	container-type: inline-size;
-}
-.selection {
-	left: 0.5rem;
-	top: 0.5rem;
-	max-width: calc(100% - 1rem);
-	border-inline-start: 4px solid #08768a;
-}
-.callout span,
-.selection span,
 .parts small {
 	display: block;
 }
