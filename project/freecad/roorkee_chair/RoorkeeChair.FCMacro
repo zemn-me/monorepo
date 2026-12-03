@@ -86,7 +86,7 @@ def drape(label, start, low, end, breadth):
 sx = (SPAN - 16.75)/2
 drape("Seat sling", point(sx,0,FRONT_Z+0.63), point(sx,SPAN*0.57,9.9),
       point(sx,SPAN,REAR_Z+0.63), point(16.75,0,0))
-drape("Thigh strap", point(0,1,SIDE_Z+0.63), point(SPAN/2,1,12.20),
+drape("Thigh strap", point(0,1,SIDE_Z+0.63), point(SPAN/2,1,12.8),
       point(SPAN,1,SIDE_Z+0.63), point(0,4.5,0))
 for x in (0, SPAN):
     drape("Leather arm", point(x-0.70,0,22), point(x-0.70,SPAN/2,21),
