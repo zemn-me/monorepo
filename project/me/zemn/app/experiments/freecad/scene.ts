@@ -172,10 +172,13 @@ export async function openAssembly(
 	}
 	function orbit(dx: number, dy: number) {
 		manual();
-		camera.yaw += dx;
+		// Undo screen roll before mapping a drag to the two orbit angles.
+		const cos = Math.cos(roll * rad),
+			sin = Math.sin(roll * rad);
+		camera.yaw += cos * dx + sin * dy;
 		camera.pitch = Math.max(
 			-89 * rad,
-			Math.min(89 * rad, camera.pitch + dy)
+			Math.min(89 * rad, camera.pitch - sin * dx + cos * dy)
 		);
 	}
 	function zoom(factor: number) {
