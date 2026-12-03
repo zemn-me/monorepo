@@ -146,7 +146,7 @@ func TestFreeCADBookcaseConfigurations(t *testing.T) {
 			t.Fatalf("click %s: %v", selector, err)
 		}
 	}
-	click(selenium.ByLinkText, "FreeCAD designs")
+	click(selenium.ByLinkText, "Furniture items designed in FreeCAD")
 	if _, err := browserhelpers.WaitForElement(driver, selenium.ByCSSSelector,
 		`svg[aria-label^="Traveling bookcase"] path[d]`, 20*time.Second); err != nil {
 		t.Fatalf("traveling bookcase did not render: %v", err)
