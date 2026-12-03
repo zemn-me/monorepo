@@ -35,7 +35,11 @@ if (process.argv.includes('--health')) {
 			'900',
 		],
 		{
-			env: { ...process.env, HOME: config.home },
+			env: {
+				...process.env,
+				HOME: config.home,
+				RUST_LOG: process.env['RUST_LOG'] ?? 'error',
+			},
 			stdio: 'inherit',
 		}
 	);
