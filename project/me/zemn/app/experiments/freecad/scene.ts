@@ -79,7 +79,6 @@ export function firstFrame(model: AssemblyMesh, pose: string) {
 export function openAssembly(
 	svg: SVGSVGElement,
 	mount: SVGGElement,
-	highlight: SVGGElement,
 	model: AssemblyMesh,
 	signal: AbortSignal,
 	onRotation: (rotation: Rotation) => void,
@@ -88,9 +87,7 @@ export function openAssembly(
 ) {
 	const renderer = createSVGRenderer(svg, mount);
 	const guide = measurementGuide(svg);
-	const overlay = createSVGRenderer(svg, highlight);
 	let selected: Part | undefined;
-	let currentPose: string;
 	let picker: ReturnType<typeof partPicker> | undefined;
 	let cursor: { clientX: number; clientY: number } | undefined;
 	let hovered: Part | undefined;
@@ -140,29 +137,10 @@ export function openAssembly(
 		onAnnotation(annotation);
 	}
 
-	function highlightPart(part: Part | undefined) {
+	function selectPart(part: Part | undefined) {
 		selected = part;
 		hovered = undefined;
 		cursor = undefined;
-		highlight.style.display = part ? '' : 'none';
-		if (part && currentPose) {
-			const index = model.parts.indexOf(part);
-			const end = model.parts[index + 1]?.firstFace ?? model.faces.length;
-			const vertices = model.poses[currentPose]!;
-			const polygons = model.faces
-				.slice(part.firstFace, end)
-				.map(([, a, b, c]) => [
-					vertices[a]!,
-					vertices[b]!,
-					vertices[c]!,
-				]);
-			const faces: StyledFace3D[] = [];
-			appendMesh(faces, polygons, [0, 0.64, 0.8], {
-				position: [0, 0, 0],
-				scale: [1, 1, 1],
-			});
-			overlay.setWorld(faces);
-		}
 		redraw();
 	}
 	let axis: Axis = 0;
@@ -197,7 +175,6 @@ export function openAssembly(
 			camera.yaw += Math.min(60, time - previousTime) * 0.00014;
 		previousTime = time;
 		renderer.render(camera, [], projection);
-		if (selected) overlay.render(camera, [], projection);
 		inspect();
 		drawGuide?.(camera, projection);
 		const next = {
@@ -232,10 +209,9 @@ export function openAssembly(
 		{ signal }
 	);
 	function pose(name: string) {
-		currentPose = name;
 		picker = partPicker(model, name);
 		hovered = undefined;
-		highlightPart(selected);
+		cursor = undefined;
 		bounds = model.measurements[name];
 		measure(axis);
 		renderer.setWorld(surfaces(model, name));
@@ -397,14 +373,13 @@ export function openAssembly(
 			observer.disconnect();
 			cancelAnimationFrame(frame);
 			guide.dispose();
-			overlay.dispose();
 			renderer.dispose(true);
 		},
 		{ once: true }
 	);
 	return {
 		pose,
-		highlightPart,
+		selectPart,
 		measure,
 		setAngle,
 		setSpinning,

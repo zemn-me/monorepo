@@ -64,7 +64,6 @@ function PartLabel({ part, x, y, width, height }: PartAnnotation) {
 function Assembly({ design }: { design: (typeof designs)[number] }) {
 	const svg = useRef<SVGSVGElement>(null);
 	const mount = useRef<SVGGElement>(null);
-	const highlight = useRef<SVGGElement>(null);
 	const [selected, setSelected] = useState<Part>();
 	const togglePart = useCallback((part: Part) => {
 		setSelected(current => (current === part ? undefined : part));
@@ -110,7 +109,6 @@ function Assembly({ design }: { design: (typeof designs)[number] }) {
 			openAssembly(
 				svg.current!,
 				mount.current!,
-				highlight.current!,
 				design.model,
 				lifetime.signal,
 				setRotation,
@@ -128,7 +126,7 @@ function Assembly({ design }: { design: (typeof designs)[number] }) {
 	}, [axis, viewer]);
 
 	useEffect(() => {
-		viewer?.highlightPart(selected);
+		viewer?.selectPart(selected);
 	}, [selected, viewer]);
 	const parts = useMemo(
 		() => (
@@ -184,15 +182,6 @@ function Assembly({ design }: { design: (typeof designs)[number] }) {
 					}
 				>
 					<g ref={mount}>{drawing}</g>
-					<g
-						ref={highlight}
-						className={style.highlight}
-						aria-label={
-							selected
-								? `Highlighted part: ${selected.name}`
-								: undefined
-						}
-					/>
 					{annotation && <PartLabel {...annotation} />}
 				</svg>
 			</div>
@@ -297,7 +286,7 @@ function Assembly({ design }: { design: (typeof designs)[number] }) {
 				</div>
 			)}
 			<p className={style.hint}>
-				Hover to inspect a part. Click or tap to highlight it. Drag
+				Hover to inspect a part. Click or tap to pin its label. Drag
 				sideways or use the arrow keys to rotate. Pinch to zoom.
 			</p>
 			<div className={style.notes}>
