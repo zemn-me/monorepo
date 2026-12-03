@@ -33,6 +33,7 @@ ts_project(
         "//:node_modules/@types/react",
         "//:node_modules/react",
         "//project/me/zemn/app/experiments:study_module_css",
+        "//project/me/zemn/app/experiments/slide_rule",
         "//ts/3d",
         "//ts/math",
         "//ts/remix",

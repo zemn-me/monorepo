@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
+import { NumericSlideRule } from '#root/project/me/zemn/app/experiments/slide_rule/numeric_slide_rule.js';
 import study from '#root/project/me/zemn/app/experiments/study.module.css';
 import type { Metadata } from '#root/ts/remix/metadata.js';
 import * as assets from './assets.js';
-import type { openAssembly } from './scene.js';
+import type { openAssembly, Rotation } from './scene.js';
 import style from './style.module.css';
 
 const designs = [
@@ -37,6 +38,12 @@ function Assembly({ design }: { design: (typeof designs)[number] }) {
 	const svg = useRef<SVGSVGElement>(null);
 	const [viewer, setViewer] =
 		useState<Awaited<ReturnType<typeof openAssembly>>>();
+	const [rotation, setRotation] = useState<Rotation>({
+		yaw: -24,
+		pitch: 17,
+		roll: 0,
+		spinning: false,
+	});
 	const [failed, setFailed] = useState(false);
 	const [index, select] = useState(0);
 	const pose = design.poses[index]!;
@@ -45,7 +52,12 @@ function Assembly({ design }: { design: (typeof designs)[number] }) {
 		const element = svg.current!;
 		void import('./scene.js')
 			.then(({ openAssembly }) =>
-				openAssembly(element, design.model, lifetime.signal)
+				openAssembly(
+					element,
+					design.model,
+					lifetime.signal,
+					setRotation
+				)
 			)
 			.then(scene => {
 				if (!lifetime.signal.aborted) setViewer(scene);
@@ -119,10 +131,40 @@ function Assembly({ design }: { design: (typeof designs)[number] }) {
 						>
 							+
 						</button>
+						<button
+							aria-pressed={rotation.spinning}
+							onClick={() =>
+								viewer.setSpinning(!rotation.spinning)
+							}
+						>
+							Auto-rotate
+						</button>
 						<button onClick={viewer.reset}>Reset view</button>
 					</div>
 				)}
 			</div>
+			{viewer && (
+				<div
+					className={style.rulers}
+					aria-label="Model rotation"
+					role="group"
+				>
+					{(['yaw', 'pitch', 'roll'] as const).map(axis => (
+						<NumericSlideRule
+							key={axis}
+							label={axis[0]!.toUpperCase() + axis.slice(1)}
+							value={rotation[axis]}
+							min={axis === 'pitch' ? -89 : -180}
+							max={axis === 'pitch' ? 89 : 180}
+							pitch={4}
+							tick={5}
+							major={30}
+							unit="°"
+							onChange={value => viewer.setAngle(axis, value)}
+						/>
+					))}
+				</div>
+			)}
 			<p className={style.hint} role="status">
 				{viewer
 					? 'Drag or use the arrow keys to rotate. Scroll or pinch to zoom.'

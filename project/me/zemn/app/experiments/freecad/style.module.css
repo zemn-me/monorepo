@@ -71,3 +71,11 @@
 	margin: 0 0 0.65rem;
 	line-height: 1.5;
 }
+
+.rulers {
+	border-block-start: 1px solid var(--line);
+	margin-block-start: 0.75rem;
+}
+.tools button[aria-pressed='true'] {
+	box-shadow: inset 0 -2px currentColor;
+}

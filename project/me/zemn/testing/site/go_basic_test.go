@@ -157,6 +157,12 @@ func TestFreeCADBookcaseConfigurations(t *testing.T) {
 		t.Fatalf("modular bookcase did not render: %v", err)
 	}
 
+	// Stop the turntable so the configuration is the only change in the drawing.
+	click(selenium.ByXPATH, `//button[.="Reset view"]`)
+	const settled = `//button[.="Auto-rotate" and @aria-pressed="false"]`
+	if _, err := browserhelpers.WaitForElement(driver, selenium.ByXPATH, settled, 10*time.Second); err != nil {
+		t.Fatalf("detailed assembly did not settle: %v", err)
+	}
 	// Compare the projected silhouette before and after packing the doors.
 	const bounds = `const b = document.querySelector('svg[aria-label^="Modular campaign bookcase"]').getBBox();
 		return [b.x, b.y, b.width, b.height].join(',');`
