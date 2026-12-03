@@ -20,10 +20,12 @@ js_library(
 genrule(
     name = "furniture_documents",
     srcs = [
+        "//project/me/zemn/app/experiments/freecad:MagneticRugHanger.FCStd",
         "//project/me/zemn/app/experiments/freecad:ModularCampaignBookcase.FCStd",
         "//project/me/zemn/app/experiments/freecad:TravelingBookcase.FCStd",
     ],
     outs = [
+        "downloads/MagneticRugHanger.FCStd",
         "downloads/ModularCampaignBookcase.FCStd",
         "downloads/TravelingBookcase.FCStd",
     ],

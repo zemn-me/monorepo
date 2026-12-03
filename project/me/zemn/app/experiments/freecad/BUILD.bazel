@@ -8,12 +8,15 @@ genrule(
     name = "export_designs",
     srcs = [
         "ExportMeshes.FCMacro",
+        "//project/freecad/magnetic_rug_hanger:MagneticRugHanger.FCMacro",
         "//project/freecad/modular_campaign_bookcase:ModularCampaignBookcase.FCMacro",
         "//project/freecad/traveling_bookcase:TravelingBookcase.FCMacro",
     ],
     outs = [
+        "MagneticRugHanger.FCStd",
         "ModularCampaignBookcase.FCStd",
         "TravelingBookcase.FCStd",
+        "magnetic_rug_hanger.json",
         "modular_campaign_bookcase.json",
         "traveling_bookcase.json",
     ],
@@ -26,6 +29,9 @@ genrule(
         "$(location //project/freecad/modular_campaign_bookcase:ModularCampaignBookcase.FCMacro)",
         "$(location modular_campaign_bookcase.json)",
         "$(location ModularCampaignBookcase.FCStd)",
+        "$(location //project/freecad/magnetic_rug_hanger:MagneticRugHanger.FCMacro)",
+        "$(location magnetic_rug_hanger.json)",
+        "$(location MagneticRugHanger.FCStd)",
     ]),
     tools = [
         "//bin/host/freecad",
@@ -37,6 +43,7 @@ genrule(
 filegroup(
     name = "display_meshes",
     srcs = [
+        ":magnetic_rug_hanger.json",
         ":modular_campaign_bookcase.json",
         ":traveling_bookcase.json",
     ],
