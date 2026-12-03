@@ -1,112 +1,94 @@
 import {
-	type OrbitCamera,
 	orbitPose,
+	type OrbitCamera,
 	type Vec3,
 } from '#root/ts/3d/low_poly.js';
 import { cameraSpaceTransformFromPose } from '#root/ts/math/camera_pose.js';
 import { point, x, y, z } from '#root/ts/math/cartesian.js';
 import {
-	type Perspective,
 	projectCameraPoint,
+	type Perspective,
 } from '#root/ts/math/wireframe_render.js';
 import { unwrap } from '#root/ts/result/result.js';
 
 export interface Measurements {
-	min: Vec3;
-	max: Vec3;
+	corners: Vec3[];
 	mm: Vec3;
 }
 export const dimensionNames = ['Width', 'Height', 'Depth'] as const;
-export type Axis = 0 | 1 | 2;
 const millimetres = new Intl.NumberFormat('en', { maximumFractionDigits: 1 });
 export const lengthLabel = (length: number) =>
 	millimetres.format(length) + ' mm';
 
-export function measurementGuide(svg: SVGSVGElement) {
-	const ns = 'http://www.w3.org/2000/svg';
-	const group = document.createElementNS(ns, 'g');
-	group.setAttribute('aria-hidden', 'true');
-	group.setAttribute('data-measurement', '');
-	group.setAttribute('pointer-events', 'none');
-	const line = document.createElementNS(ns, 'path');
-	const label = document.createElementNS(ns, 'text');
-	group.append(line, label);
-	svg.append(group);
-	function setup(bounds: Measurements, axis: Axis) {
-		const corners = Array.from({ length: 8 }, (_, i) =>
-			point<3>(
-				(i & 1 ? bounds.max : bounds.min)[0],
-				(i & 2 ? bounds.max : bounds.min)[1],
-				(i & 4 ? bounds.max : bounds.min)[2]
-			)
-		);
+export function dimensionGuides(
+	bounds: Measurements | undefined,
+	camera: OrbitCamera,
+	view: Perspective
+) {
+	if (!bounds) return [];
+	const transform = unwrap(cameraSpaceTransformFromPose(orbitPose(camera)));
+	const corners = bounds.corners.map(corner => {
+		const p = transform(point<3>(...corner));
+		return z(p) >= view.nearPlane && z(p) <= view.farPlane
+			? projectCameraPoint(p, view)
+			: null;
+	});
+	const guides: { label: string; path: string; x: number; y: number }[] = [];
+	for (const axis of [0, 1, 2] as const) {
 		const mask = 1 << axis;
-		label.textContent = lengthLabel(bounds.mm[axis]);
-		return (camera: OrbitCamera, projection: Perspective) => {
-			const transform = unwrap(
-				cameraSpaceTransformFromPose(orbitPose(camera))
-			);
-			const projected = corners.map(p => {
-				const view = transform(p);
-				return z(view) >= projection.nearPlane &&
-					z(view) <= projection.farPlane
-					? projectCameraPoint(view, projection)
-					: null;
-			});
-			// Attach to the leftmost height edge, or the lowest width/depth edge.
-			let best = -Infinity;
-			let path = '';
-			for (let i = 0; i < 8; i++) {
-				if (i & mask) continue;
-				const a = projected[i],
-					b = projected[i | mask];
-				if (!a || !b) continue;
-				const ax = x(a),
-					ay = y(a),
-					bx = x(b),
-					by = y(b);
-				const dx = bx - ax,
-					dy = by - ay,
-					length = Math.hypot(dx, dy);
-				if (length < 24) continue;
-				const mx = (ax + bx) / 2,
-					my = (ay + by) / 2;
-				if (
-					mx < 0 ||
-					my < 0 ||
-					mx > projection.width ||
-					my > projection.height
-				)
-					continue;
-				const score = axis === 1 ? -mx : my;
-				if (score <= best) continue;
+		let best = -Infinity;
+		let edge;
+		for (let i = 0; i < 8; i++) {
+			if (i & mask) continue;
+			const a = corners[i],
+				b = corners[i | mask];
+			if (!a || !b) continue;
+			const mx = (x(a) + x(b)) / 2,
+				my = (y(a) + y(b)) / 2;
+			// Width below, height on the left, depth above.
+			const score = axis === 0 ? my : axis === 1 ? -mx : -my;
+			if (score > best) {
 				best = score;
-				const sign = (axis === 1 ? dy : dx) >= 0 ? 1 : -1;
-				const nx = (-dy / length) * sign,
-					ny = (dx / length) * sign;
-				path = `M${ax + nx * 3} ${ay + ny * 3}l${nx * 11} ${ny * 11}M${bx + nx * 3} ${by + ny * 3}l${nx * 11} ${ny * 11}M${ax + nx * 11} ${ay + ny * 11}l${dx} ${dy}`;
-				label.setAttribute(
-					'x',
-					String(
-						Math.max(
-							40,
-							Math.min(projection.width - 40, mx + nx * 24)
-						)
-					)
-				);
-				label.setAttribute(
-					'y',
-					String(
-						Math.max(
-							12,
-							Math.min(projection.height - 12, my + ny * 24)
-						)
-					)
-				);
+				edge = { a, b, mx, my };
 			}
-			group.style.display = path ? '' : 'none';
-			line.setAttribute('d', path);
-		};
+		}
+		if (!edge) continue;
+		const { a, b, mx, my } = edge;
+		const dx = x(b) - x(a),
+			dy = y(b) - y(a),
+			length = Math.hypot(dx, dy);
+		const sign = (axis === 1 ? dy : dx) >= 0 ? 1 : -1;
+		const direction = axis === 2 ? -sign : sign;
+		const nx = length > 0.01 ? (-dy / length) * direction : 0,
+			ny = length > 0.01 ? (dx / length) * direction : -1;
+		const label = dimensionNames[axis] + ' ' + lengthLabel(bounds.mm[axis]);
+		const margin = Math.min(view.width / 2, label.length * 3.8 + 6);
+		const tx = Math.min(
+			view.width - margin,
+			Math.max(margin, mx + nx * 26)
+		);
+		const preferred = Math.max(
+			10,
+			Math.min(view.height - 10, my + ny * 26)
+		);
+		let ty = preferred;
+		for (const offset of [0, -17, 17, -34, 34]) {
+			const candidate = preferred + offset;
+			if (
+				candidate >= 9 &&
+				candidate <= view.height - 9 &&
+				guides.every(
+					g =>
+						Math.abs(g.x - tx) > margin + g.label.length * 3.8 ||
+						Math.abs(g.y - candidate) >= 15
+				)
+			) {
+				ty = candidate;
+				break;
+			}
+		}
+		const path = `M${x(a) + nx * 3} ${y(a) + ny * 3}l${nx * 10} ${ny * 10}M${x(b) + nx * 3} ${y(b) + ny * 3}l${nx * 10} ${ny * 10}M${x(a) + nx * 11} ${y(a) + ny * 11}l${dx} ${dy}`;
+		guides.push({ label, path, x: tx, y: ty });
 	}
-	return { setup, dispose: () => group.remove() };
+	return guides;
 }

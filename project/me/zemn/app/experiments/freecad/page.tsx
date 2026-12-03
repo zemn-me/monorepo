@@ -1,6 +1,6 @@
 import { DiagramCallout } from '#root/project/me/zemn/components/DiagramCallout/index.js';
 import type { Part } from './picking.js';
-import { type Axis, dimensionNames, lengthLabel } from './measurement.js';
+import { dimensionNames, lengthLabel } from './measurement.js';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import chart from '#root/project/me/zemn/app/experiments/space_junk/style.module.css';
 import { SlideRule } from '#root/project/me/zemn/app/experiments/slide_rule/slide_rule.js';
@@ -14,6 +14,7 @@ import {
 	type PartAnnotation,
 	firstFrame,
 	initialViewport,
+	initialGuides,
 	openAssembly,
 	type Rotation,
 } from './scene.js';
@@ -65,7 +66,9 @@ function PartLabel({ part, x, y, width, height }: PartAnnotation) {
 function Assembly({ design }: { design: (typeof designs)[number] }) {
 	const svg = useRef<SVGSVGElement>(null);
 	const mount = useRef<SVGGElement>(null);
-	const [selected, setSelected] = useState<Part | ModelNode>();
+	const [selected, setSelected] = useState<Part | ModelNode | undefined>(
+		design.model.tree
+	);
 	const togglePart = useCallback((part: Part | ModelNode) => {
 		setSelected(current => (current === part ? undefined : part));
 	}, []);
@@ -77,10 +80,12 @@ function Assembly({ design }: { design: (typeof designs)[number] }) {
 		spinning: false,
 	});
 	const [index, select] = useState(0);
-	const [axis, setAxis] = useState<Axis>(0);
+
 	const poses = Object.keys(design.model.poses);
 	const pose = poses[index]!;
-	const size = design.model.measurements[pose]!;
+	const [guides, setGuides] = useState(() =>
+		initialGuides(design.model, pose)
+	);
 	// The shared renderer adopts these SVG nodes when the page hydrates.
 	const drawing = useMemo(
 		() => (
@@ -114,7 +119,8 @@ function Assembly({ design }: { design: (typeof designs)[number] }) {
 				lifetime.signal,
 				setRotation,
 				setAnnotation,
-				togglePart
+				togglePart,
+				setGuides
 			)
 		);
 		return () => lifetime.abort();
@@ -122,9 +128,6 @@ function Assembly({ design }: { design: (typeof designs)[number] }) {
 	useEffect(() => {
 		viewer?.pose(pose);
 	}, [pose, viewer]);
-	useEffect(() => {
-		viewer?.measure(axis);
-	}, [axis, viewer]);
 
 	useEffect(() => {
 		viewer?.selectPart(selected);
@@ -188,7 +191,11 @@ function Assembly({ design }: { design: (typeof designs)[number] }) {
 								</button>
 							</summary>
 							{part && content}
-							<ul>{node.children.map(child => row(child))}</ul>
+							<ul>
+								{node.children.map(child =>
+									row(child, node === design.model.tree)
+								)}
+							</ul>
 						</details>
 					) : (
 						content
@@ -201,7 +208,7 @@ function Assembly({ design }: { design: (typeof designs)[number] }) {
 				<h2>
 					Parts <span>({design.model.parts.length})</span>
 				</h2>
-				<ul>{design.model.tree.map(node => row(node, true))}</ul>
+				<ul>{row(design.model.tree, true)}</ul>
 			</section>
 		);
 	}, [design, selected, togglePart]);
@@ -219,27 +226,21 @@ function Assembly({ design }: { design: (typeof designs)[number] }) {
 					}
 				>
 					<g ref={mount}>{drawing}</g>
+					{guides.map(g => (
+						<g
+							key={g.label}
+							data-measurement=""
+							pointerEvents="none"
+						>
+							<path d={g.path} />
+							<text x={g.x} y={g.y}>
+								{g.label}
+							</text>
+						</g>
+					))}
 					{annotation && <PartLabel {...annotation} />}
 				</svg>
 			</div>
-			{size && (
-				<div
-					className={style.measures}
-					role="group"
-					aria-label="Overall dimensions"
-				>
-					{dimensionNames.map((name, index) => (
-						<button
-							key={name}
-							aria-pressed={axis === index}
-							onClick={() => setAxis(index as Axis)}
-						>
-							<span>{name}</span>{' '}
-							<strong>{lengthLabel(size.mm[index]!)}</strong>
-						</button>
-					))}
-				</div>
-			)}
 			<div className={style.toolbar}>
 				<div
 					role="group"
