@@ -25,8 +25,8 @@ filegroup(
         "svg_scene.ts",
         "svg_scene_test.ts",
         "svg_wireframe.ts",
-        "svg_world.ts",
         "svg_wireframe_test.ts",
+        "svg_world.ts",
     ],
     visibility = ["//:__subpackages__"],
 )
