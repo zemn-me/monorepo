@@ -50,7 +50,7 @@ rise = math.cos(splay)
 run = math.sin(splay)
 pivot_z = (LEG - ABOVE_PIVOT) * rise + 0.35
 pivots = [(-0.86, 0), (0.86, 0), (0, 1.49)]
-directions = [(-0.5, -math.sqrt(3)/2), (-0.5, math.sqrt(3)/2), (1, 0)]
+directions = [(0.5, -math.sqrt(3)/2), (0.5, math.sqrt(3)/2), (-1, 0)]
 tops = []
 for index, ((px, py), (dx, dy)) in enumerate(zip(pivots, directions)):
     def along(distance):
