@@ -1,7 +1,6 @@
 .design,
 .toolbar,
-.poses,
-.tools {
+.poses {
 	display: flex;
 	align-items: center;
 	flex-wrap: wrap;
@@ -30,20 +29,15 @@
 	border: 1px solid var(--line);
 	box-sizing: border-box;
 }
-.stage svg,
-.stage img {
+.stage svg {
 	position: absolute;
 	inset: 0;
 	width: 100%;
 	height: 100%;
 	display: block;
 }
-.stage img {
-	object-fit: contain;
-	background: white;
-}
 .stage svg {
-	touch-action: none;
+	touch-action: pan-y;
 }
 .stage svg:focus-visible {
 	box-shadow: inset 0 0 0 3px #315c7e;
@@ -75,4 +69,63 @@
 .rulers {
 	border-block-start: 1px solid var(--line);
 	margin-block-start: 0.75rem;
+}
+
+.stage svg > g[data-measurement] > path {
+	fill: none;
+	stroke: #3f515a;
+	stroke-width: 1;
+}
+.stage svg > g[data-measurement] > text {
+	fill: #273944;
+	stroke: #f7f6f2;
+	stroke-width: 4;
+	paint-order: stroke;
+	text-anchor: middle;
+	dominant-baseline: central;
+	font:
+		600 12px system-ui,
+		sans-serif;
+}
+.measures {
+	display: flex;
+	border-block-end: 1px solid var(--line);
+}
+.measures button {
+	flex: 1;
+	min-width: 0;
+	text-align: start;
+}
+.measures button span,
+.measures button strong {
+	display: block;
+}
+.measures button span,
+.materials h2 {
+	color: var(--muted);
+	font: var(--controls);
+}
+.measures button strong {
+	font-weight: 500;
+	font-variant-numeric: tabular-nums;
+}
+.measures button[aria-pressed='true'] {
+	box-shadow: inset 0 -2px currentColor;
+}
+.materials {
+	margin-block-end: 1rem;
+}
+.materials h2 {
+	margin: 0;
+}
+.materials summary {
+	align-content: center;
+	cursor: pointer;
+}
+.materials summary i {
+	display: inline-block;
+	width: 0.8em;
+	height: 0.8em;
+	border: 1px solid var(--line);
+	margin-inline: 0.25rem 0.5rem;
 }

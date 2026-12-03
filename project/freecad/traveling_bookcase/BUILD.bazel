@@ -4,8 +4,6 @@ load("//md:rules.bzl", "md_files")
 exports_files(
     [
         "TravelingBookcase.FCMacro",
-        "closed.png",
-        "open.png",
     ],
     visibility = ["//project/me/zemn/app/experiments/freecad:__pkg__"],
 )
@@ -15,8 +13,6 @@ md_files(
     srcs = ["README.md"],
     refs = [
         "TravelingBookcase.FCMacro",
-        "closed.png",
-        "open.png",
     ],
     visibility = ["//:__subpackages__"],
 )

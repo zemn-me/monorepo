@@ -1,3 +1,8 @@
+import {
+	type Axis,
+	type Measurements,
+	measurementGuide,
+} from './measurement.js';
 import { wrapYaw } from './angles.js';
 import {
 	appendMesh,
@@ -5,14 +10,16 @@ import {
 	type RGB,
 	type Vec3,
 } from '#root/ts/3d/low_poly.js';
-import { createSVGRenderer } from '#root/ts/3d/svg_scene.js';
+import { createSVGRenderer, renderSVGSnapshot } from '#root/ts/3d/svg_scene.js';
 import {
 	perspective,
 	type StyledFace3D,
 } from '#root/ts/math/wireframe_render.js';
 
 // Each CAD configuration uses the same faces. Only the vertex positions change.
-interface AssemblyMesh {
+export interface AssemblyMesh {
+	measurements: Record<string, Measurements>;
+	materials: { name: string; color: RGB; parts: string[] }[];
 	colors: RGB[];
 	faces: [material: number, a: number, b: number, c: number][];
 	poses: Record<string, Vec3[]>;
@@ -39,27 +46,41 @@ function surfaces(mesh: AssemblyMesh, name: string) {
 	return faces;
 }
 
-export async function openAssembly(
+const fitDistance = 2.35;
+const initialCamera = (): OrbitCamera => ({
+	target: [0, 0, 0],
+	yaw: -0.42,
+	pitch: 0.3,
+	distance: fitDistance,
+});
+export const initialViewport = [640, 460] as const;
+export function firstFrame(model: AssemblyMesh, pose: string) {
+	return renderSVGSnapshot(
+		surfaces(model, pose),
+		[],
+		initialCamera(),
+		...initialViewport
+	);
+}
+
+export function openAssembly(
 	svg: SVGSVGElement,
-	url: string,
+	mount: SVGGElement,
+	model: AssemblyMesh,
 	signal: AbortSignal,
 	onRotation: (rotation: Rotation) => void
 ) {
-	const response = await fetch(url, { signal });
-	if (!response.ok) throw new Error('Model download failed');
-	const model: AssemblyMesh = await response.json();
-	signal.throwIfAborted();
-	const namespace = 'http://www.w3.org/2000/svg';
-	const mount = document.createElementNS(namespace, 'g');
-	svg.append(mount);
 	const renderer = createSVGRenderer(svg, mount);
-	const fitDistance = 2.35;
-	const camera: OrbitCamera = {
-		target: [0, 0, 0],
-		yaw: -0.42,
-		pitch: 0.3,
-		distance: fitDistance,
-	};
+	const guide = measurementGuide(svg);
+	let axis: Axis = 0;
+	let bounds: Measurements | undefined;
+	let drawGuide: ReturnType<typeof guide.setup> | undefined;
+	function measure(value: Axis) {
+		axis = value;
+		if (bounds) drawGuide = guide.setup(bounds, axis);
+		redraw();
+	}
+	const camera = initialCamera();
 	const rad = Math.PI / 180;
 	const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 	let spinning = !reducedMotion.matches;
@@ -68,7 +89,8 @@ export async function openAssembly(
 	let ready = false;
 	let projection = perspective(
 		Math.max(1, svg.clientWidth),
-		Math.max(1, svg.clientHeight)
+		Math.max(1, svg.clientHeight),
+		{ focalScale: 0.95 }
 	);
 	let reported: Rotation | undefined;
 	function draw(time: number) {
@@ -82,6 +104,7 @@ export async function openAssembly(
 			camera.yaw += Math.min(60, time - previousTime) * 0.00028;
 		previousTime = time;
 		renderer.render(camera, [], projection);
+		drawGuide?.(camera, projection);
 		const next = {
 			yaw: wrapYaw(camera.yaw / rad),
 			pitch: camera.pitch / rad,
@@ -101,16 +124,6 @@ export async function openAssembly(
 	function redraw() {
 		if (!frame) frame = requestAnimationFrame(draw);
 	}
-	function manual() {
-		spinning = false;
-		redraw();
-	}
-	function reset() {
-		setSpinning(false);
-		camera.yaw = -0.42;
-		camera.pitch = 0.3;
-		camera.distance = fitDistance;
-	}
 	function setSpinning(value: boolean) {
 		spinning = value;
 		previousTime = 0;
@@ -124,16 +137,18 @@ export async function openAssembly(
 		{ signal }
 	);
 	function pose(name: string) {
+		bounds = model.measurements[name];
+		measure(axis);
 		renderer.setWorld(surfaces(model, name));
 		ready = true;
 		redraw();
 	}
 	function setAngle(axis: 'yaw' | 'pitch', value: number) {
-		manual();
+		redraw();
 		camera[axis] = value * rad;
 	}
 	function orbit(dx: number, dy: number) {
-		manual();
+		redraw();
 		camera.yaw += dx;
 		camera.pitch = Math.max(
 			-89 * rad,
@@ -141,13 +156,15 @@ export async function openAssembly(
 		);
 	}
 	function zoom(factor: number) {
-		manual();
+		redraw();
 		camera.distance = Math.max(
 			fitDistance * 0.35,
 			Math.min(fitDistance * 3, camera.distance * factor)
 		);
 	}
 	const fingers = new Map<number, { x: number; y: number }>();
+	let orbiting = false;
+	let pinchDistance = 0;
 	function span() {
 		const [a, b] = fingers.values();
 		return a && b ? Math.hypot(a.x - b.x, a.y - b.y) : 0;
@@ -156,9 +173,10 @@ export async function openAssembly(
 		'pointerdown',
 		e => {
 			if (e.button !== 0 || fingers.size >= 2) return;
-			setSpinning(false);
 			svg.setPointerCapture(e.pointerId);
 			fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+			pinchDistance = span();
+			orbiting = e.pointerType !== 'touch';
 		},
 		{ signal }
 	);
@@ -167,29 +185,31 @@ export async function openAssembly(
 		e => {
 			const previous = fingers.get(e.pointerId);
 			if (!previous) return;
-			const oldSpan = span();
+			const dx = e.clientX - previous.x;
+			const dy = e.clientY - previous.y;
+			if (fingers.size === 1 && !orbiting) {
+				// Let the browser claim a vertical pan before moving the camera.
+				if (Math.abs(dx) < 8 || Math.abs(dx) <= Math.abs(dy)) return;
+				orbiting = true;
+			}
 			fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-			if (fingers.size === 1)
-				orbit(
-					(e.clientX - previous.x) * 0.009,
-					(e.clientY - previous.y) * 0.009
-				);
-			else if (oldSpan > 0 && span() > 0) zoom(oldSpan / span());
+			if (fingers.size === 1) orbit(dx * 0.009, dy * 0.009);
+			else {
+				const distance = span();
+				if (distance > 0 && pinchDistance > 0)
+					zoom(pinchDistance / distance);
+				pinchDistance = distance;
+			}
 		},
 		{ signal }
 	);
 	svg.addEventListener(
 		'lostpointercapture',
-		e => fingers.delete(e.pointerId),
-		{ signal }
-	);
-	svg.addEventListener(
-		'wheel',
 		e => {
-			e.preventDefault();
-			zoom(e.deltaY > 0 ? 1.1 : 1 / 1.1);
+			fingers.delete(e.pointerId);
+			orbiting = false;
 		},
-		{ passive: false, signal }
+		{ signal }
 	);
 	svg.addEventListener(
 		'keydown',
@@ -210,7 +230,8 @@ export async function openAssembly(
 	const observer = new ResizeObserver(() => {
 		projection = perspective(
 			Math.max(1, svg.clientWidth),
-			Math.max(1, svg.clientHeight)
+			Math.max(1, svg.clientHeight),
+			{ focalScale: 0.95 }
 		);
 		redraw();
 	});
@@ -220,10 +241,15 @@ export async function openAssembly(
 		() => {
 			observer.disconnect();
 			cancelAnimationFrame(frame);
-			renderer.dispose();
-			mount.remove();
+			guide.dispose();
+			renderer.dispose(true);
 		},
 		{ once: true }
 	);
-	return { pose, reset, zoom, setAngle, setSpinning };
+	return {
+		pose,
+		measure,
+		setAngle,
+		setSpinning,
+	};
 }

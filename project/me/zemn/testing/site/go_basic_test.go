@@ -157,15 +157,12 @@ func TestFreeCADBookcaseConfigurations(t *testing.T) {
 		t.Fatalf("modular bookcase did not render: %v", err)
 	}
 
-	// Stop the turntable so the configuration is the only change in the drawing.
-	click(selenium.ByXPATH, `//button[.="Reset view"]`)
-	const settled = `[aria-label="Model rotation"] div:has(> div > input[aria-label="Yaw"]) > label input[type="checkbox"]:not(:checked)`
-	if _, err := browserhelpers.WaitForElement(driver, selenium.ByCSSSelector, settled, 10*time.Second); err != nil {
-		t.Fatalf("yaw auto-rotate switch did not turn off: %v", err)
+	// Physical dimensions depend on the configured assembly, independent of camera rotation.
+	const bounds = `return document.querySelector('[aria-label="Overall dimensions"]')?.textContent || '';`
+	if _, err := browserhelpers.WaitForElement(driver, selenium.ByCSSSelector,
+		`[aria-label="Overall dimensions"] button`, 10*time.Second); err != nil {
+		t.Fatal(err)
 	}
-	// Compare the projected silhouette before and after packing the doors.
-	const bounds = `const b = document.querySelector('svg[aria-label^="Modular campaign bookcase"]').getBBox();
-		return [b.x, b.y, b.width, b.height].join(',');`
 	assembled, err := driver.ExecuteScript(bounds, nil)
 	if err != nil {
 		t.Fatal(err)

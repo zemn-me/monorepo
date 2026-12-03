@@ -4,9 +4,6 @@ load("//md:rules.bzl", "md_files")
 exports_files(
     [
         "ModularCampaignBookcase.FCMacro",
-        "assembled.png",
-        "exploded.png",
-        "travel.png",
     ],
     visibility = ["//project/me/zemn/app/experiments/freecad:__pkg__"],
 )
@@ -16,9 +13,6 @@ md_files(
     srcs = ["README.md"],
     refs = [
         "ModularCampaignBookcase.FCMacro",
-        "assembled.png",
-        "exploded.png",
-        "travel.png",
         "wraparound.gif",
     ],
     visibility = ["//:__subpackages__"],

@@ -1,4 +1,5 @@
 """Build a stack of portable campaign book boxes in a new FreeCAD document."""
+import Materials
 import FreeCAD as App
 import FreeCADGui as Gui
 import Part
@@ -17,12 +18,12 @@ SIDE_RUN = DEPTH + REAR_GAP - PIVOT_Y
 END_REACH = WIDTH - 1 - PIVOT_X - SIDE_RUN
 if END_REACH < 65 or END_REACH > WIDTH - 15:
     raise ValueError("The return leaf needs room for its closure and rear docking plates.")
-OAK = (0.74, 0.52, 0.32)
-END = (0.67, 0.44, 0.26)
-LINING = (0.32, 0.45, 0.41)
-BRASS = (0.83, 0.65, 0.34)
-DARK = (0.27, 0.25, 0.22)
-BIRCH = (0.84, 0.71, 0.51)
+OAK = ("Oak", (0.74, 0.52, 0.32))
+END = ("Oak", (0.67, 0.44, 0.26))
+LINING = ("Plywood", (0.32, 0.45, 0.41))
+BRASS = ("Brass", (0.83, 0.65, 0.34))
+DARK = (None, (0.27, 0.25, 0.22))
+BIRCH = ("Birch", (0.84, 0.71, 0.51))
 V = App.Vector
 Z = V(0, 0, 1)
 Y = V(0, 1, 0)
@@ -72,7 +73,12 @@ def piece(parent, label, shape, color=OAK):
     parent.addObject(obj)
     obj.Label = label
     obj.Shape = shape.removeSplitter()
-    obj.ViewObject.ShapeColor = color
+    stock, rgb = color
+    if stock:
+        card = Materials.Material()
+        card.Name = stock
+        obj.ShapeMaterial = card
+    obj.ViewObject.ShapeColor = rgb
     obj.ViewObject.LineColor = (0.23, 0.17, 0.12)
     return obj
 
@@ -252,8 +258,8 @@ def wraparound_front(parent, height, index):
         piece(parent, "Parking magnet", pocket, DARK)
         piece(tip, "Parking strike", cylinder(dock_x, 0, z, 4.5, 1, Y), DARK)
 
-    piece(main, "Side-length plywood panel", side_board, OAK)
-    piece(tip, "Return plywood panel", end_board, OAK)
+    piece(main, "Side-length plywood panel", side_board, ("Plywood", OAK[1]))
+    piece(tip, "Return plywood panel", end_board, ("Plywood", OAK[1]))
 
 
 def drawer(parent, low, high, is_upper):
@@ -274,7 +280,7 @@ def drawer(parent, low, high, is_upper):
         piece(obj, "Drawer side", box(sx, sy, low, t, length-sy, side_h).cut(floor), BIRCH)
     back = box(x+t, length-t, low, w-2*t, t, side_h)
     piece(obj, "Drawer back", back.cut(floor), BIRCH)
-    piece(obj, "Drawer bottom", floor, BIRCH)
+    piece(obj, "Drawer bottom", floor, ("Birch plywood", BIRCH[1]))
     if is_upper:
         obj.setExpression("Placement.Base.y", "-Settings.DrawerExtension")
     return obj
