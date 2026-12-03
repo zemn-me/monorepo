@@ -14,6 +14,7 @@ alias(
         "@bazel_tools//src/conditions:windows_x64": "@freecad_windows_x86_64//file",
     }),
     tags = ["manual"],
+    visibility = ["//project/me/zemn/app/experiments/freecad:__pkg__"],
 )
 
 py_binary(

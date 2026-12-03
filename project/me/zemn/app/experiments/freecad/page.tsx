@@ -41,7 +41,6 @@ function Assembly({ design }: { design: (typeof designs)[number] }) {
 	const [rotation, setRotation] = useState<Rotation>({
 		yaw: -24,
 		pitch: 17,
-		roll: 0,
 		spinning: false,
 	});
 	const [failed, setFailed] = useState(false);
@@ -149,7 +148,7 @@ function Assembly({ design }: { design: (typeof designs)[number] }) {
 					aria-label="Model rotation"
 					role="group"
 				>
-					{(['yaw', 'pitch', 'roll'] as const).map(axis => (
+					{(['yaw', 'pitch'] as const).map(axis => (
 						<NumericSlideRule
 							key={axis}
 							label={axis[0]!.toUpperCase() + axis.slice(1)}

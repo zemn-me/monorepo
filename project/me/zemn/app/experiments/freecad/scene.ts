@@ -24,7 +24,6 @@ interface AssemblyMesh extends SurfaceMesh {
 export interface Rotation {
 	yaw: number;
 	pitch: number;
-	roll: number;
 	spinning: boolean;
 }
 
@@ -82,7 +81,6 @@ export async function openAssembly(
 		const angle = ((((deg + 180) % 360) + 360) % 360) - 180;
 		return angle === -180 && deg > 0 ? 180 : angle;
 	};
-	let roll = 0;
 	const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 	let spinning = !reducedMotion.matches;
 	let frame = 0,
@@ -108,22 +106,16 @@ export async function openAssembly(
 		const active = moving ? motion : detail;
 		motion.group.style.display = moving ? '' : 'none';
 		detail.group.style.display = moving ? 'none' : '';
-		mount.setAttribute(
-			'transform',
-			`rotate(${roll} ${projection.width / 2} ${projection.height / 2})`
-		);
 		active.renderer.render(camera, [], projection);
 		const next = {
 			yaw: Math.round(wrap(camera.yaw / rad)),
 			pitch: Math.round(camera.pitch / rad),
-			roll: Math.round(roll),
 			spinning,
 		};
 		if (
 			!reported ||
 			next.yaw !== reported.yaw ||
 			next.pitch !== reported.pitch ||
-			next.roll !== reported.roll ||
 			next.spinning !== reported.spinning
 		) {
 			reported = next;
@@ -144,7 +136,6 @@ export async function openAssembly(
 		camera.yaw = -0.42;
 		camera.pitch = 0.3;
 		camera.distance = fitDistance;
-		roll = 0;
 	}
 	function setSpinning(value: boolean) {
 		spinning = value;
@@ -165,20 +156,16 @@ export async function openAssembly(
 		ready = true;
 		redraw();
 	}
-	function setAngle(axis: 'yaw' | 'pitch' | 'roll', value: number) {
+	function setAngle(axis: 'yaw' | 'pitch', value: number) {
 		manual();
-		if (axis === 'roll') roll = value;
-		else camera[axis] = value * rad;
+		camera[axis] = value * rad;
 	}
 	function orbit(dx: number, dy: number) {
 		manual();
-		// Undo screen roll before mapping a drag to the two orbit angles.
-		const cos = Math.cos(roll * rad),
-			sin = Math.sin(roll * rad);
-		camera.yaw += cos * dx + sin * dy;
+		camera.yaw += dx;
 		camera.pitch = Math.max(
 			-89 * rad,
-			Math.min(89 * rad, camera.pitch - sin * dx + cos * dy)
+			Math.min(89 * rad, camera.pitch + dy)
 		);
 	}
 	function zoom(factor: number) {

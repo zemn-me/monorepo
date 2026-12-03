@@ -3,7 +3,7 @@ load("//md:rules.bzl", "md_files")
 
 exports_files(
     [
-        "display_mesh.json",
+        "TravelingBookcase.FCMacro",
         "closed.png",
         "open.png",
     ],

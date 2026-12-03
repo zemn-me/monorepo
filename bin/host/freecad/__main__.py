@@ -69,7 +69,66 @@ def executable(archive: Path) -> Path:
     return installed
 
 
+def run_batch(archive: Path, script: str, args: list[str]) -> int:
+    """Run a build script inside the pinned FreeCAD release without a desktop."""
+    with TemporaryDirectory() as temporary:
+        work = Path(temporary)
+        staging = work / "app"
+        staging.mkdir()
+        profile = work / "profile"
+        profile.mkdir()
+        env = {
+            **os.environ,
+            "FREECAD_USER_HOME": str(profile),
+            "HOME": str(profile),
+            "QT_QPA_PLATFORM": "offscreen",
+            "XDG_CACHE_HOME": str(profile / "cache"),
+            "XDG_CONFIG_HOME": str(profile / "config"),
+            "XDG_DATA_HOME": str(profile / "share"),
+        }
+        if sys.platform.startswith("linux"):
+            # AppRun forces xcb. Extract without FUSE and start the binary directly.
+            subprocess.run(
+                [archive, "--appimage-extract"], cwd=staging,
+                stdout=subprocess.DEVNULL, check=True,
+            )
+            prefix = staging / "squashfs-root/usr"
+            program = prefix / "bin/freecad"
+            env.update(PYTHONHOME=str(prefix), PATH_TO_FREECAD_LIBDIR=str(prefix / "lib"))
+        else:
+            unpack(archive, staging)
+            if sys.platform == "darwin":
+                program = staging / "FreeCAD.app/Contents/MacOS/FreeCAD"
+            else:
+                program = staging / archive.stem / "bin/freecad.exe"
+
+        # FreeCAD normally catches macro exceptions and leaves the GUI running.
+        # Propagate success or failure to Bazel and close this isolated process.
+        arguments = [str(Path(arg).resolve()) for arg in [script, *args]]
+        bootstrap = work / "Batch.FCMacro"
+        bootstrap.write_text(
+            "import os, sys, traceback\n"
+            f"sys.argv = {arguments!r}\n"
+            "try:\n"
+            "    with open(sys.argv[0], 'rb') as src:\n"
+            "        code = compile(src.read(), sys.argv[0], 'exec')\n"
+            "    exec(code, {'__name__': '__main__', '__file__': sys.argv[0]})\n"
+            "except BaseException:\n"
+            "    traceback.print_exc()\n"
+            "    sys.stderr.flush()\n"
+            "    os._exit(1)\n"
+            "os._exit(0)\n",
+            encoding="utf-8",
+        )
+        return subprocess.call(
+            [program, "-u", profile / "user.cfg", bootstrap], cwd=work, env=env
+        )
+
+
 def main() -> int:
+    if sys.argv[1:2] == ["--batch-script"]:
+        archive, script, *args = sys.argv[2:]
+        return run_batch(Path(archive).resolve(), script, args)
     bundle = runfiles.Create().Rlocation(os.environ["FREECAD_RELEASE"])
     program = executable(Path(bundle).resolve())
     directory = os.environ.get("FREECAD_LAUNCH_DIRECTORY") or os.environ.get(

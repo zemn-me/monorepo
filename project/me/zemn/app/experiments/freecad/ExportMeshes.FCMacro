@@ -1,6 +1,7 @@
-"""Run from the monorepo root with ./sh/bin/freecad "$PWD/project/me/zemn/app/experiments/freecad/ExportMeshes.FCMacro"."""
+"""Export SVG surface meshes and the configured poses from two FreeCAD designs."""
 import json
 import math
+import sys
 from pathlib import Path
 
 import FreeCAD as App
@@ -69,7 +70,7 @@ def posed_vertices(components):
     return points
 
 
-def export(source, configurations):
+def export(source, output, configurations):
     exec(compile(source.read_bytes(), str(source), "exec"), {})
     document = App.ActiveDocument
     try:
@@ -126,20 +127,20 @@ def export(source, configurations):
             poses[name] = normalize(full)
             motion_poses[name] = normalize(motion)
         asset = {"colors": colors, "faces": faces, "poses": poses, "motion": {"faces": motion_faces, "poses": motion_poses}}
-        source.with_name("display_mesh.json").write_text(
+        output.write_text(
             json.dumps(asset, separators=(",", ":")) + "\n", encoding="utf-8", newline="\n"
         )
     finally:
         App.closeDocument(document.Name)
 
 
-projects = Path.cwd() / "project"
+traveling, traveling_output, modular, modular_output = map(Path, sys.argv[1:])
 export(
-    projects / "traveling_bookcase/TravelingBookcase.FCMacro",
+    traveling, traveling_output,
     [("open", {}), ("closed", {"B1": "0 deg"})],
 )
 export(
-    projects / "modular_campaign_bookcase/ModularCampaignBookcase.FCMacro",
+    modular, modular_output,
     [
         ("assembled", {}),
         ("packed", {"B3": "0", "B4": "0", "B5": "0"}),

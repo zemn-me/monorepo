@@ -3,8 +3,8 @@ load("//md:rules.bzl", "md_files")
 
 exports_files(
     [
+        "ModularCampaignBookcase.FCMacro",
         "assembled.png",
-        "display_mesh.json",
         "exploded.png",
         "travel.png",
     ],

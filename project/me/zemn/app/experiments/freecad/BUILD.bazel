@@ -3,15 +3,41 @@ load("//css/module:rules.bzl", "css_module")
 load("//ts:rules.bzl", "ts_project")
 load("//ts/remix:public_assets.bzl", "hashed_public_assets")
 
+# Tessellate the actual assemblies and all poses in one headless FreeCAD session.
+genrule(
+    name = "display_meshes",
+    srcs = [
+        "ExportMeshes.FCMacro",
+        "//project/modular_campaign_bookcase:ModularCampaignBookcase.FCMacro",
+        "//project/traveling_bookcase:TravelingBookcase.FCMacro",
+    ],
+    outs = [
+        "modular_campaign_bookcase.json",
+        "traveling_bookcase.json",
+    ],
+    cmd = " ".join([
+        "$(execpath //bin/host/freecad) --batch-script $(execpath //bin/host/freecad:release)",
+        "$(location ExportMeshes.FCMacro)",
+        "$(location //project/traveling_bookcase:TravelingBookcase.FCMacro)",
+        "$(location traveling_bookcase.json)",
+        "$(location //project/modular_campaign_bookcase:ModularCampaignBookcase.FCMacro)",
+        "$(location modular_campaign_bookcase.json)",
+    ]),
+    tools = [
+        "//bin/host/freecad",
+        "//bin/host/freecad:release",
+    ],
+)
+
 hashed_public_assets(
     name = "models",
     outs = ["assets.ts"],
     assets = {
         "//project/modular_campaign_bookcase:assembled.png": "assembled",
-        "//project/modular_campaign_bookcase:display_mesh.json": "modularModel",
+        ":modular_campaign_bookcase.json": "modularModel",
         "//project/modular_campaign_bookcase:exploded.png": "exploded",
         "//project/modular_campaign_bookcase:travel.png": "packed",
-        "//project/traveling_bookcase:display_mesh.json": "travelingModel",
+        ":traveling_bookcase.json": "travelingModel",
         "//project/traveling_bookcase:closed.png": "closed",
         "//project/traveling_bookcase:open.png": "open",
     },
