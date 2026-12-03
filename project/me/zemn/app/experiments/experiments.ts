@@ -51,6 +51,11 @@ export const experimentGroups: readonly ExperimentGroup[] = [
 				description: 'Plot the Sun, Moon, planets, and space junk for your birthday.',
 			},
 			{
+				href: '/experiments/csp',
+				title: 'CSP policy comparison',
+				description: 'Compare effective directives and test request URLs against multiple policies.',
+			},
+			{
 				href: '/experiments/elastictabs',
 				title: 'Elastic Tabstops',
 				description: 'Align tab-delimited text into elastic columns.',

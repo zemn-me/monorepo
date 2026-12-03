@@ -1,0 +1,65 @@
+load("//bzl:rules.bzl", "bazel_lint")
+load("//css/module:rules.bzl", "css_module")
+load("//ts:rules.bzl", "jest_test", "ts_project")
+
+ts_project(
+    name = "csp",
+    srcs = [
+        "page.tsx",
+        "policy.ts",
+    ],
+    assets = glob(
+        [
+            "**/*.css",
+            "**/*.svg",
+        ],
+        allow_empty = True,
+    ),
+    visibility = ["//:__subpackages__"],
+    deps = [
+        ":page_module_css",
+        "//:node_modules/@types/node",
+        "//:node_modules/@types/react",
+        "//:node_modules/react",
+        "//project/me/zemn/app/experiments:study_module_css",
+    ],
+)
+
+ts_project(
+    name = "csp_tests",
+    srcs = ["policy_test.ts"],
+    visibility = ["//:__subpackages__"],
+    deps = [
+        ":csp",
+        "//:node_modules/@jest/globals",
+        "//:node_modules/@types/node",
+    ],
+)
+
+jest_test(
+    name = "tests",
+    srcs = ["policy_test.js"],
+    visibility = ["//:__subpackages__"],
+    deps = [":csp_tests"],
+)
+
+filegroup(
+    name = "all_ts_srcs",
+    srcs = [
+        "page.tsx",
+        "policy.ts",
+        "policy_test.ts",
+    ],
+    visibility = ["//:__subpackages__"],
+)
+
+bazel_lint(
+    name = "bazel_lint",
+    srcs = ["BUILD.bazel"],
+)
+
+css_module(
+    name = "page_module_css",
+    src = "page.module.css",
+    visibility = ["//:__subpackages__"],
+)
