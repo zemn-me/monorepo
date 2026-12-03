@@ -148,6 +148,8 @@ export async function openAssembly(
 		);
 	}
 	const fingers = new Map<number, { x: number; y: number }>();
+	let orbiting = false;
+	let pinchDistance = 0;
 	function span() {
 		const [a, b] = fingers.values();
 		return a && b ? Math.hypot(a.x - b.x, a.y - b.y) : 0;
@@ -156,9 +158,11 @@ export async function openAssembly(
 		'pointerdown',
 		e => {
 			if (e.button !== 0 || fingers.size >= 2) return;
-			setSpinning(false);
 			svg.setPointerCapture(e.pointerId);
 			fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+			pinchDistance = span();
+			orbiting = e.pointerType !== 'touch';
+			if (orbiting) setSpinning(false);
 		},
 		{ signal }
 	);
@@ -167,29 +171,30 @@ export async function openAssembly(
 		e => {
 			const previous = fingers.get(e.pointerId);
 			if (!previous) return;
-			const oldSpan = span();
+			const dx = e.clientX - previous.x;
+			const dy = e.clientY - previous.y;
+			if (fingers.size === 1 && !orbiting) {
+				// Let the browser claim a vertical pan before moving the camera.
+				if (Math.abs(dx) < 8 || Math.abs(dx) <= Math.abs(dy)) return;
+				orbiting = true;
+			}
 			fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-			if (fingers.size === 1)
-				orbit(
-					(e.clientX - previous.x) * 0.009,
-					(e.clientY - previous.y) * 0.009
-				);
-			else if (oldSpan > 0 && span() > 0) zoom(oldSpan / span());
+			if (fingers.size === 1) orbit(dx * 0.009, dy * 0.009);
+			else {
+				const distance = span();
+				if (distance > 0 && pinchDistance > 0) zoom(pinchDistance / distance);
+				pinchDistance = distance;
+			}
 		},
 		{ signal }
 	);
 	svg.addEventListener(
 		'lostpointercapture',
-		e => fingers.delete(e.pointerId),
-		{ signal }
-	);
-	svg.addEventListener(
-		'wheel',
 		e => {
-			e.preventDefault();
-			zoom(e.deltaY > 0 ? 1.1 : 1 / 1.1);
+			fingers.delete(e.pointerId);
+			orbiting = false;
 		},
-		{ passive: false, signal }
+		{ signal }
 	);
 	svg.addEventListener(
 		'keydown',

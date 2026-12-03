@@ -43,7 +43,7 @@
 	background: white;
 }
 .stage svg {
-	touch-action: none;
+	touch-action: pan-y;
 }
 .stage svg:focus-visible {
 	box-shadow: inset 0 0 0 3px #315c7e;

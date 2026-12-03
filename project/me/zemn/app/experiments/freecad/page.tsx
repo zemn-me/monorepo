@@ -200,7 +200,7 @@ function Assembly({ design }: { design: (typeof designs)[number] }) {
 			)}
 			<p className={style.hint} role="status">
 				{viewer
-					? 'Drag or use the arrow keys to rotate. Scroll or pinch to zoom.'
+					? 'Drag sideways or use the arrow keys to rotate. Pinch or use the + and − buttons to zoom.'
 					: failed
 						? '3D is unavailable. Select a position to see its FreeCAD rendering.'
 						: 'Loading 3D view…'}
