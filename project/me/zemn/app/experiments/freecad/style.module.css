@@ -71,12 +71,12 @@
 	margin-block-start: 0.75rem;
 }
 
-.stage svg > g[aria-hidden] > path {
+.stage svg > g[data-measurement] > path {
 	fill: none;
 	stroke: #3f515a;
 	stroke-width: 1;
 }
-.stage svg > g[aria-hidden] > text {
+.stage svg > g[data-measurement] > text {
 	fill: #273944;
 	stroke: #f7f6f2;
 	stroke-width: 4;

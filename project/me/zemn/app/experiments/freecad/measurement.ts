@@ -26,6 +26,7 @@ export function measurementGuide(svg: SVGSVGElement) {
 	const ns = 'http://www.w3.org/2000/svg';
 	const group = document.createElementNS(ns, 'g');
 	group.setAttribute('aria-hidden', 'true');
+	group.setAttribute('data-measurement', '');
 	group.setAttribute('pointer-events', 'none');
 	const line = document.createElementNS(ns, 'path');
 	const label = document.createElementNS(ns, 'text');
