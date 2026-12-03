@@ -1,0 +1,81 @@
+"""Collapsible bookshelves from chapter 10 of Campaign Furniture. Layout dimensions are in inches."""
+import FreeCAD as App
+import FreeCADGui as Gui
+import Part
+
+INCH = 25.4
+COLORS = {
+    "Wood": (0.61, 0.39, 0.23),
+    "Brass": (0.80, 0.62, 0.25),
+}
+doc = App.newDocument("CollapsibleBookshelves")
+doc.Label = "Collapsible bookshelves"
+
+
+def point(x, y, z):
+    return App.Vector(x * INCH, y * INCH, z * INCH)
+
+
+def add(label, shape, material="Wood"):
+    obj = doc.addObject("Part::Feature", "Component")
+    obj.Label = label
+    obj.Shape = shape
+    obj.addProperty("App::PropertyString", "StockMaterial", "Material")
+    obj.StockMaterial = material
+    obj.ViewObject.ShapeColor = COLORS[material]
+    return obj
+
+
+def block(x, y, z, width, depth, height):
+    return Part.makeBox(width * INCH, depth * INCH, height * INCH, point(x, y, z))
+
+
+def board(label, x, y, z, width, depth, height, material="Wood"):
+    return add(label, block(x, y, z, width, depth, height), material)
+
+
+def cylinder(start, end, radius):
+    axis = end - start
+    return Part.makeCylinder(radius * INCH, axis.Length, start, axis)
+
+
+SIDE, DEPTH, HEIGHT = 7/8, 9.5, 24
+SPAN, THICK = 20.625, 0.75
+FOLD_Z = 11.25
+SLIDE_Z = FOLD_Z + 0.75
+GROOVE = 3/8
+
+def upper_panel(x):
+    front = point(x,0,HEIGHT-2.5)
+    rear = point(x,DEPTH,HEIGHT)
+    crown = Part.BezierCurve()
+    crown.setPoles([front, point(x,DEPTH*0.55,HEIGHT-2.5),
+                    point(x,DEPTH*0.45,HEIGHT), rear])
+    corners = [rear, point(x,DEPTH,FOLD_Z), point(x,0,FOLD_Z), front]
+    edges = [crown.toShape()] + [Part.makeLine(a,b) for a,b in zip(corners,corners[1:])]
+    return Part.Face(Part.Wire(edges)).extrude(point(SIDE,0,0))
+
+for x, left in ((0,True), (SIDE+SPAN,False)):
+    lower = block(x,0,0,SIDE,DEPTH,FOLD_Z)
+    arch = cylinder(point(x-0.1,DEPTH/2,0), point(x+SIDE+0.1,DEPTH/2,0), 3)
+    add("Lower upright with arched foot", lower.cut(arch))
+    inside_x = x+SIDE if left else x
+    dado_x = inside_x-GROOVE if left else inside_x
+    dado = block(dado_x,0,SLIDE_Z,GROOVE,DEPTH,THICK)
+    add("Shaped upper upright with shelf dado", upper_panel(x).cut(dado))
+    for y in (0.5, DEPTH-1.75):
+        for label, axis_x, z in (("Upright hinge", x if left else x+SIDE, FOLD_Z),
+                                 ("Bottom shelf hinge", inside_x, FOLD_Z-7.25),
+                                 ("Top shelf hinge", inside_x, FOLD_Z+7.25)):
+            add(label, cylinder(point(axis_x,y,z), point(axis_x,y+1.25,z), 0.065), "Brass")
+
+board("Lower hinged shelf", SIDE, 0, FOLD_Z-7.25-THICK, SPAN, DEPTH, THICK)
+board("Upper hinged shelf", SIDE, 0, FOLD_Z+7.25, SPAN, DEPTH, THICK)
+shelf = doc.addObject("App::Part", "SlidingShelf")
+shelf.Label = "Removable shelf and dropped edge"
+shelf.addObject(board("Sliding shelf board", SIDE-GROOVE, 0, SLIDE_Z, SPAN+2*GROOVE, DEPTH, THICK))
+shelf.addObject(board("Dropped edge", SIDE, 0, SLIDE_Z-THICK, SPAN, 2, THICK))
+
+doc.recompute()
+Gui.activeDocument().activeView().viewAxonometric()
+Gui.activeDocument().activeView().fitAll()
