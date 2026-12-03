@@ -316,7 +316,7 @@ export default function Page() {
 					onChange={event => select(Number(event.target.value))}
 				>
 					{designs.map((item, i) => (
-						<option key={item.project} value={i}>
+						<option key={item.filename} value={i}>
 							{item.name}
 						</option>
 					))}
