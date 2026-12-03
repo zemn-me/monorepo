@@ -1,6 +1,15 @@
 load("//bzl:rules.bzl", "bazel_lint")
 load("//md:rules.bzl", "md_files")
 
+exports_files(
+    [
+        "display_mesh.json",
+        "closed.png",
+        "open.png",
+    ],
+    visibility = ["//project/me/zemn/app/experiments/freecad:__pkg__"],
+)
+
 md_files(
     name = "md",
     srcs = ["README.md"],

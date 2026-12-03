@@ -1,0 +1,113 @@
+"""Run from the monorepo root with ./sh/bin/freecad "$PWD/project/me/zemn/app/experiments/freecad/ExportMeshes.FCMacro"."""
+import json
+import math
+from pathlib import Path
+
+import FreeCAD as App
+import MeshPart
+import vtk
+from vtk.util.numpy_support import vtk_to_numpy
+
+
+def triangulate(shape):
+    surface = MeshPart.meshFromShape(
+        Shape=shape, LinearDeflection=1.5, AngularDeflection=0.7, Relative=False
+    )
+    vertices, triangles = surface.Topology
+    points = vtk.vtkPoints()
+    for vertex in vertices:
+        points.InsertNextPoint(vertex.x, vertex.y, vertex.z)
+    cells = vtk.vtkCellArray()
+    for triangle in triangles:
+        cells.InsertNextCell(3, triangle)
+    source = vtk.vtkPolyData()
+    source.SetPoints(points)
+    source.SetPolys(cells)
+
+    # Keep small fittings and reduce the polygon count of larger curved parts.
+    decimator = vtk.vtkQuadricDecimation()
+    decimator.SetInputData(source)
+    target = max(72, len(triangles) * 0.35)
+    decimator.SetTargetReduction(max(0.0, 1.0 - target / len(triangles)))
+    decimator.VolumePreservationOn()
+    decimator.Update()
+    mesh = decimator.GetOutput()
+    return (
+        vtk_to_numpy(mesh.GetPoints().GetData()).copy(),
+        vtk_to_numpy(mesh.GetPolys().GetConnectivityArray()).reshape(-1, 3).copy(),
+    )
+
+
+def posed_vertices(components):
+    points = []
+    for obj, vertices in components:
+        placement = obj.getGlobalPlacement()
+        for coordinates in vertices:
+            point = placement.multVec(App.Vector(*coordinates.tolist()))
+            # FreeCAD is Z-up. The shared renderer is Y-up.
+            points.append([round(v, 1) for v in (point.x, point.z, -point.y)])
+    center = [(min(axis) + max(axis)) / 2 for axis in zip(*points)]
+    radius = max(math.dist(point, center) for point in points)
+    return [
+        [round((value - origin) / radius, 5) for value, origin in zip(point, center)]
+        for point in points
+    ]
+
+
+def export(source, configurations):
+    exec(compile(source.read_bytes(), str(source), "exec"), {})
+    document = App.ActiveDocument
+    try:
+        sheet = next(obj for obj in document.Objects if obj.TypeId == "Spreadsheet::Sheet")
+        colors, faces, components = [], [], []
+        offset = 0
+        for obj in document.Objects:
+            if obj.TypeId != "Part::Feature" or not obj.Visibility:
+                continue
+            shape = obj.Shape.copy()
+            shape.Placement = App.Placement()
+            palette = obj.ViewObject.DiffuseColor
+            surfaces = (
+                zip(shape.Faces, palette) if len(palette) == len(shape.Faces)
+                else [(shape, obj.ViewObject.ShapeColor)]
+            )
+            for surface, rgb in surfaces:
+                vertices, triangles = triangulate(surface)
+                color = tuple(round(float(value), 3) for value in rgb[:3])
+                if color not in colors:
+                    colors.append(color)
+                material = colors.index(color)
+                faces.extend(
+                    [material, *(offset + int(index) for index in triangle)]
+                    for triangle in triangles
+                )
+                components.append((obj, vertices))
+                offset += len(vertices)
+
+        poses = {}
+        for name, cells in configurations:
+            for cell, value in cells.items():
+                sheet.set(cell, value)
+            document.recompute()
+            poses[name] = posed_vertices(components)
+        asset = {"colors": colors, "faces": faces, "poses": poses}
+        source.with_name("display_mesh.json").write_text(
+            json.dumps(asset, separators=(",", ":")) + "\n", encoding="utf-8", newline="\n"
+        )
+    finally:
+        App.closeDocument(document.Name)
+
+
+projects = Path.cwd() / "project"
+export(
+    projects / "traveling_bookcase/TravelingBookcase.FCMacro",
+    [("open", {}), ("closed", {"B1": "0 deg"})],
+)
+export(
+    projects / "modular_campaign_bookcase/ModularCampaignBookcase.FCMacro",
+    [
+        ("assembled", {}),
+        ("packed", {"B3": "0", "B4": "0", "B5": "0"}),
+        ("exploded", {"B1": "48 mm", "B3": "100", "B4": "100", "B5": "100"}),
+    ],
+)

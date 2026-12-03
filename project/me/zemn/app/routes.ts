@@ -147,6 +147,10 @@ export default [
 				path: 'experiments/factorio/blueprint/wall',
 			},
 			{
+				file: 'experiments/freecad/page.js',
+				path: 'experiments/freecad',
+			},
+			{
 				file: 'experiments/frame/page.js',
 				path: 'experiments/frame',
 			},
