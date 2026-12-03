@@ -194,3 +194,16 @@
 		grid-column: 1 / -1;
 	}
 }
+
+.stage rect[data-selection-bounds] {
+	fill: none;
+	stroke: #183845;
+	stroke-width: 1;
+	stroke-dasharray: 5 3;
+}
+.parts summary .groupSelect {
+	display: inline-block;
+	width: calc(100% - 1.75rem);
+	vertical-align: middle;
+	font-weight: 600;
+}
