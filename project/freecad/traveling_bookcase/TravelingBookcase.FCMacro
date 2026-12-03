@@ -1,5 +1,6 @@
 """Build the Chapter 11 traveling bookcase in a new, unsaved FreeCAD document."""
 
+import Materials
 import FreeCAD as App
 import FreeCADGui as Gui
 import Part
@@ -13,11 +14,11 @@ SHELF_LENGTH = 15.875
 PIVOT_GAP = 0.10  # Distance from the hinge axis to each shell in the flat pose.
 HINGE_LEVELS = (4.75, 22.75)
 HINGE_LENGTH = 1.75
-OAK = (0.69, 0.46, 0.26)
-END_GRAIN = (0.63, 0.40, 0.22)
+OAK = ("Oak", (0.69, 0.46, 0.26))
+END_GRAIN = ("Oak", (0.63, 0.40, 0.22))
 LINING = (0.22, 0.36, 0.28)
-BRASS = (0.80, 0.63, 0.32)
-SHADOW = (0.19, 0.15, 0.10)
+BRASS = ("Brass", (0.80, 0.63, 0.32))
+SHADOW = (None, (0.19, 0.15, 0.10))
 
 
 def point(x, y, z):
@@ -86,7 +87,12 @@ def make_case(is_left):
         parent.addObject(obj)
         obj.Label = name
         obj.Shape = shape.mirror(V(), V(1, 0, 0)) if is_left else shape
-        obj.ViewObject.ShapeColor = color
+        stock, rgb = color
+        if stock:
+            card = Materials.Material()
+            card.Name = stock
+            obj.ShapeMaterial = card
+        obj.ViewObject.ShapeColor = rgb
         obj.ViewObject.LineColor = (0.19, 0.13, 0.08)
         return obj
 
@@ -115,7 +121,7 @@ def make_case(is_left):
                       15.75, 0.25, 26)])
     back = board(frame, "Floating back", panel)
     back.ViewObject.DiffuseColor = [
-        LINING if abs(face.CenterOfMass.y / INCH - SHELF_DEPTH) < 1e-6 else OAK
+        LINING if abs(face.CenterOfMass.y / INCH - SHELF_DEPTH) < 1e-6 else OAK[1]
         for face in back.Shape.Faces
     ]
     for name, z in [("Drawer deck", deck), ("Lower shelf", lower), ("Upper shelf", upper)]:

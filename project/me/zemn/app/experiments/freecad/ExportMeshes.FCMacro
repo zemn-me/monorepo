@@ -56,10 +56,20 @@ def export(source, output, configurations):
     try:
         sheet = next(obj for obj in document.Objects if obj.TypeId == "Spreadsheet::Sheet")
         colors, faces, components = [], [], []
+        parts = []
+        materials = {}
         offset = 0
         for obj in document.Objects:
             if obj.TypeId != "Part::Feature" or not obj.Visibility:
                 continue
+            parts.append(obj)
+            stock = obj.ShapeMaterial.Name
+            if stock and stock != "Default":
+                entry = materials.setdefault(stock, {
+                    "color": [round(v, 3) for v in obj.ViewObject.ShapeColor[:3]],
+                    "parts": set(),
+                })
+                entry["parts"].add(obj.Label)
             shape = obj.Shape.copy()
             shape.Placement = App.Placement()
             palette = obj.ViewObject.DiffuseColor
@@ -80,7 +90,7 @@ def export(source, output, configurations):
                 components.append((obj, vertices))
                 offset += len(vertices)
 
-        poses = {}
+        poses, measurements = {}, {}
         for name, cells in configurations:
             for cell, value in cells.items():
                 sheet.set(cell, value)
@@ -91,7 +101,28 @@ def export(source, output, configurations):
             def normalize(points):
                 return [[round((v-c)/radius, 5) for v, c in zip(point, center)] for point in points]
             poses[name] = normalize(full)
-        asset = {"colors": colors, "faces": faces, "poses": poses}
+            bounds = App.BoundBox()
+            for obj in parts:
+                shape = obj.Shape.copy()
+                shape.Placement = obj.getGlobalPlacement()
+                bounds.add(shape.optimalBoundingBox(False))
+            # FreeCAD X/Y/Z become viewer X/-Z/Y. Use solid extents before tessellation.
+            low, high = normalize([
+                (bounds.XMin, bounds.ZMin, -bounds.YMax),
+                (bounds.XMax, bounds.ZMax, -bounds.YMin),
+            ])
+            measurements[name] = {
+                "min": low, "max": high,
+                "mm": [bounds.XLength, bounds.ZLength, bounds.YLength],
+            }
+        asset = {
+            "colors": colors, "faces": faces, "poses": poses,
+            "measurements": measurements,
+            "materials": [
+                {"name": stock, "color": info["color"], "parts": sorted(info["parts"])}
+                for stock, info in sorted(materials.items())
+            ],
+        }
         output.write_text(
             json.dumps(asset, separators=(",", ":")) + "\n", encoding="utf-8", newline="\n"
         )

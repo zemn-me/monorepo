@@ -6,10 +6,6 @@ Each box has a two-panel door that stays attached both on the shelf and in trans
 
 ![A loaded book box opens, folds its panels around the side and docks the short panel at the rear](wraparound.gif)
 
-| Shelving | Closed boxes | Rear with doors parked |
-| --- | --- | --- |
-| ![Two book boxes over the drawer box](assembled.png) | ![Three closed modules ready to lift apart](travel.png) | ![Stack separated to show the return panels along the backs](exploded.png) |
-
 ## Open and change the model
 
 From the root of the monorepo, run:

@@ -1,3 +1,8 @@
+import {
+	type Axis,
+	type Measurements,
+	measurementGuide,
+} from './measurement.js';
 import { wrapYaw } from './angles.js';
 import {
 	appendMesh,
@@ -13,6 +18,8 @@ import {
 
 // Each CAD configuration uses the same faces. Only the vertex positions change.
 interface AssemblyMesh {
+	measurements: Record<string, Measurements>;
+	materials: { name: string; color: RGB; parts: string[] }[];
 	colors: RGB[];
 	faces: [material: number, a: number, b: number, c: number][];
 	poses: Record<string, Vec3[]>;
@@ -53,6 +60,15 @@ export async function openAssembly(
 	const mount = document.createElementNS(namespace, 'g');
 	svg.append(mount);
 	const renderer = createSVGRenderer(svg, mount);
+	const guide = measurementGuide(svg);
+	let axis: Axis = 0;
+	let bounds: Measurements | undefined;
+	let drawGuide: ReturnType<typeof guide.setup> | undefined;
+	function measure(value: Axis) {
+		axis = value;
+		if (bounds) drawGuide = guide.setup(bounds, axis);
+		redraw();
+	}
 	const fitDistance = 2.35;
 	const camera: OrbitCamera = {
 		target: [0, 0, 0],
@@ -82,6 +98,7 @@ export async function openAssembly(
 			camera.yaw += Math.min(60, time - previousTime) * 0.00028;
 		previousTime = time;
 		renderer.render(camera, [], projection);
+		drawGuide?.(camera, projection);
 		const next = {
 			yaw: wrapYaw(camera.yaw / rad),
 			pitch: camera.pitch / rad,
@@ -101,16 +118,6 @@ export async function openAssembly(
 	function redraw() {
 		if (!frame) frame = requestAnimationFrame(draw);
 	}
-	function manual() {
-		spinning = false;
-		redraw();
-	}
-	function reset() {
-		setSpinning(false);
-		camera.yaw = -0.42;
-		camera.pitch = 0.3;
-		camera.distance = fitDistance;
-	}
 	function setSpinning(value: boolean) {
 		spinning = value;
 		previousTime = 0;
@@ -124,16 +131,18 @@ export async function openAssembly(
 		{ signal }
 	);
 	function pose(name: string) {
+		bounds = model.measurements[name];
+		measure(axis);
 		renderer.setWorld(surfaces(model, name));
 		ready = true;
 		redraw();
 	}
 	function setAngle(axis: 'yaw' | 'pitch', value: number) {
-		manual();
+		redraw();
 		camera[axis] = value * rad;
 	}
 	function orbit(dx: number, dy: number) {
-		manual();
+		redraw();
 		camera.yaw += dx;
 		camera.pitch = Math.max(
 			-89 * rad,
@@ -141,7 +150,7 @@ export async function openAssembly(
 		);
 	}
 	function zoom(factor: number) {
-		manual();
+		redraw();
 		camera.distance = Math.max(
 			fitDistance * 0.35,
 			Math.min(fitDistance * 3, camera.distance * factor)
@@ -162,7 +171,6 @@ export async function openAssembly(
 			fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
 			pinchDistance = span();
 			orbiting = e.pointerType !== 'touch';
-			if (orbiting) setSpinning(false);
 		},
 		{ signal }
 	);
@@ -182,7 +190,8 @@ export async function openAssembly(
 			if (fingers.size === 1) orbit(dx * 0.009, dy * 0.009);
 			else {
 				const distance = span();
-				if (distance > 0 && pinchDistance > 0) zoom(pinchDistance / distance);
+				if (distance > 0 && pinchDistance > 0)
+					zoom(pinchDistance / distance);
 				pinchDistance = distance;
 			}
 		},
@@ -225,10 +234,19 @@ export async function openAssembly(
 		() => {
 			observer.disconnect();
 			cancelAnimationFrame(frame);
+			guide.dispose();
 			renderer.dispose();
 			mount.remove();
 		},
 		{ once: true }
 	);
-	return { pose, reset, zoom, setAngle, setSpinning };
+	return {
+		pose,
+		measure,
+		poses: Object.keys(model.poses),
+		measurements: model.measurements,
+		materials: model.materials,
+		setAngle,
+		setSpinning,
+	};
 }
