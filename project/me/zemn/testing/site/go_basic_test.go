@@ -190,16 +190,13 @@ func TestFreeCADBookcaseConfigurations(t *testing.T) {
 		t.Fatalf("selected plinth deck did not have an anchored label: %v", err)
 	}
 
-	if err := driver.Get(root.String()); err != nil {
-		t.Fatal(err)
-	}
-	click(selenium.ByLinkText, "Folding field desk")
+	click(selenium.ByCSSSelector, `#bookcase-design option[value="/experiments/freecad/field-desk"]`)
 	root.Path = "/experiments/freecad/field-desk"
 	if err := driver.WaitWithTimeout(func(w selenium.WebDriver) (bool, error) {
 		current, err := w.CurrentURL()
 		return current == root.String(), err
 	}, 20*time.Second); err != nil {
-		t.Fatalf("field desk link did not open its own page: %v", err)
+		t.Fatalf("selecting the field desk did not open its own page: %v", err)
 	}
 	if err := driver.Refresh(); err != nil {
 		t.Fatal(err)
@@ -209,7 +206,7 @@ func TestFreeCADBookcaseConfigurations(t *testing.T) {
 	}
 	if _, err := browserhelpers.WaitForElement(driver, selenium.ByCSSSelector,
 		`svg[aria-label^="Folding field desk"] path[d]`, 20*time.Second); err != nil {
-		t.Fatalf("field desk did not render from its experiments link: %v", err)
+		t.Fatalf("field desk did not render after refresh: %v", err)
 	}
 	if _, err := browserhelpers.WaitForElement(driver, selenium.ByCSSSelector,
 		`a[download="FieldDesk.FCStd"][href^="/sha256/"]`, 10*time.Second); err != nil {
