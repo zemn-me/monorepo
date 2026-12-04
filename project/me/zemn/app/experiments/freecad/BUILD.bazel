@@ -14,7 +14,7 @@ ts_project(
 
 js_library(
     name = "meshes",
-    srcs = [":display_meshes"],
+    srcs = [":export_designs"],
 )
 
 ts_project(

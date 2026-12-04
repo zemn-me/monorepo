@@ -4,6 +4,12 @@ Cut the rail to the rug's measured width of **23 inches (584.2 mm)**. Four 1-inc
 
 Open [MagneticRugHanger.FCMacro](MagneticRugHanger.FCMacro) in FreeCAD's Macro dialog or run `./sh/bin/freecad "$PWD/project/freecad/magnetic_rug_hanger/MagneticRugHanger.FCMacro"` from the monorepo root. The model opens assembled. Hide **Rug and magnets** to inspect the machined rail. The **Dimensions** sheet controls disc size, pocket clearance, wood face thickness and compressed textile thickness. Changing these inputs requires a new capacity estimate.
 
+## Full-size marking template
+
+The [rug hanger page](https://zemn.me/experiments/freecad/magnetic-rug-hanger) links the PDF for the as-built rail. Print all three landscape sheets at actual size. Check the one-inch calibration square on each page, then trim and tape at joins A and B. Lay the assembled template on the **back** of the finished blank. Mark the pocket centers and both ends of the keyhole travel. The PDF is a snapshot of the dimensions at macro generation time; regenerate it if you change the design.
+
+The gallery reads a native FreeCAD convention. Create an `App::DocumentObjectGroup` with internal name `Printables`. Give each member a human-readable `Label` and an `App::PropertyFileIncluded` named `File` containing a PDF. The gallery uses group order, displays the labels, and serves the actual embedded bytes. Documents without the group have no printable links.
+
 ## How much grip each pair needs
 
 The design allows for a **1.5 kg rug**, based on comparable silk rugs. A 60 × 90 cm silk-on-silk example weighs about 1 kg. The rug's actual mass and the friction between silk and finished wood are unmeasured. [Silk rug reference](https://en.naintrading.com/oriental-carpets/qum-silk-amir-90x60-p-219180)

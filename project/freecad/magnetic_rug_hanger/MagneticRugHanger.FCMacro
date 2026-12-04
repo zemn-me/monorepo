@@ -1,4 +1,8 @@
 """Build a magnetic rail for the 23-inch top edge of a silk rug."""
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from PySide import QtCore, QtGui
+
 import FreeCAD as App
 import FreeCADGui as Gui
 import Part
@@ -11,6 +15,7 @@ PITCH = LENGTH / COUNT
 MID = LENGTH / 2
 ENTRY, SEAT = 19.05, 31.75  # heights from bottom of rail
 HEAD, NECK, LIP, DEPTH = 9.525, 4.7625, 4, 8
+FRONT_RADIUS = 1.5
 BACK_IN = V(0, -1, 0)
 doc = App.newDocument("MagneticRugHanger")
 doc.Label = "Magnetic rug hanger"
@@ -46,7 +51,7 @@ entry = Part.makeCylinder(HEAD / 2, DEPTH, V(MID, STOCK, ENTRY), BACK_IN)
 keyhole = entry.fuse(slot(NECK, STOCK, LIP)).fuse(slot(HEAD, STOCK - LIP, DEPTH - LIP))
 stock = Part.makeBox(LENGTH, STOCK, HEIGHT)
 front_edges = [edge for edge in stock.Edges if abs(edge.CenterOfMass.y) < 0.001]
-stock = stock.makeFillet(1.5, front_edges)
+stock = stock.makeFillet(FRONT_RADIUS, front_edges)
 blank = doc.addObject("Part::Feature", "KeyedBlank")
 blank.Label = "Rounded rail with rear keyhole"
 blank.Shape = stock.cut(keyhole).removeSplitter()
@@ -122,3 +127,112 @@ for feature in (pocket_row, disc_row, blank, cutter):
 rail.Visibility = True
 Gui.activeDocument().activeView().viewAxonometric()
 Gui.activeDocument().activeView().fitAll()
+# A PDF stored on a Printables group member travels with the native document.
+# Draw in millimetres at ten printer units per mm (254 dpi), including both tile axes.
+def write_marking_template(path):
+    writer = QtGui.QPdfWriter(str(path))
+    writer.setTitle("Magnetic rug rail | Full-size rear marking template")
+    writer.setResolution(254)
+    writer.setPageLayout(QtGui.QPageLayout(
+        QtGui.QPageSize(QtGui.QPageSize.Letter), QtGui.QPageLayout.Landscape,
+        QtCore.QMarginsF(0, 0, 0, 0), QtGui.QPageLayout.Millimeter,
+    ))
+    painter = QtGui.QPainter(writer)
+    if not painter.isActive():
+        raise RuntimeError("Could not create the marking template PDF")
+    unit = 10
+    def point(x, y):
+        return QtCore.QPointF(x * unit, y * unit)
+    def box(x, y, w, h):
+        return QtCore.QRectF(x * unit, y * unit, w * unit, h * unit)
+    def line(x, y, x2, y2):
+        painter.drawLine(point(x, y), point(x2, y2))
+    def cross(x, y, radius):
+        line(x - radius, y, x + radius, y)
+        line(x, y - radius, x, y + radius)
+    def text(x, y, label, size=3.4, bold=False):
+        font = QtGui.QFont("DejaVu Sans")
+        font.setPixelSize(round(size * unit))
+        font.setBold(bold)
+        painter.setFont(font)
+        painter.drawText(point(x, y), label)
+
+    seam = LENGTH / 3
+    overlap = 9
+    pockets = pocket_row.Geometry
+    diameter = 2 * pockets[0].Radius
+    skin = settings.Skin.Value
+    painter.setPen(QtGui.QPen(QtGui.QColor("#172b32"), 2))
+    for tile in range(3):
+        if tile and not writer.newPage():
+            raise RuntimeError("Could not add a template sheet")
+        start, stop = tile * seam, (tile + 1) * seam
+        # Keep sheet seams and the rail ends inside common Letter/A4 printable margins.
+        left = (279.4 - seam) / 2
+        origin = left - start
+        top, bottom = 78, 78 + HEIGHT
+        text(18, 19, "Walnut rug rail", 7, True)
+        text(18, 29, "Full-size marking template   /   REAR (wall side)   /   Top edge faces the title", 4)
+        text(225, 19, f"Sheet {tile + 1} of 3", 4.3, True)
+        text(18, 42, "Print all three sheets at 100% / Actual size, single-sided, US Letter landscape. Turn off Fit or Shrink.")
+        text(18, 49, "Measure the square in both directions on every sheet. Trim the left seam on sheets 2 and 3;")
+        text(18, 56, "overlay each on the preceding sheet, match both crosses, and tape. Align the outline to the rail back.")
+        painter.save()
+        painter.setClipRect(box(left - overlap, top - 1, seam + 2 * overlap, HEIGHT + 2))
+        painter.drawRect(box(origin, top, LENGTH, HEIGHT))
+        for circle in pockets:
+            cx, cy = origin + circle.Center.x, bottom - circle.Center.y
+            painter.drawEllipse(point(cx, cy), circle.Radius * unit, circle.Radius * unit)
+            cross(cx, cy, 2)
+        # Solid line is the surface opening swept by the round shank and the plunge head.
+        cx, entry_y, seat_y = origin + MID, bottom - ENTRY, bottom - SEAT
+        entry = QtGui.QPainterPath()
+        entry.addEllipse(point(cx, entry_y), HEAD * unit / 2, HEAD * unit / 2)
+        track = QtGui.QPainterPath()
+        track.moveTo(point(cx, entry_y))
+        track.lineTo(point(cx, seat_y))
+        stroke = QtGui.QPainterPathStroker()
+        stroke.setWidth(NECK * unit)
+        stroke.setCapStyle(QtCore.Qt.RoundCap)
+        painter.drawPath(entry.united(stroke.createStroke(track)))
+        cross(cx, entry_y, 1.4)
+        cross(cx, seat_y, 1.4)
+        painter.restore()
+
+        for join in (1, 2):
+            if join not in (tile, tile + 1):
+                continue
+            x = origin + join * seam
+            for y in (top - 5, bottom + 5):
+                cross(x, y, 3)
+            pen = painter.pen()
+            painter.save()
+            pen.setStyle(QtCore.Qt.DashLine)
+            painter.setPen(pen)
+            line(x, top - 10, x, bottom + 10)
+            painter.restore()
+            text(x - 10, top - 12, "Join " + ("A" if join == 1 else "B"), 3.2, True)
+
+        text(18, 148, "Mark the four circles at their centers", 4.2, True)
+        text(18, 156, f"Flat-bottom pockets: Ø {diameter:.1f} mm. Depth {STOCK - skin:.2f} mm in {STOCK:.2f} mm stock.")
+        text(18, 163, f"Leave {skin:.2f} mm of solid walnut at the front, including under each center mark.")
+        text(18, 175, "Center keyhole (sheet 2)", 4.2, True)
+        text(18, 183, f"Plunge at lower cross; travel up {SEAT - ENTRY:g} mm to upper cross, then return to entry.")
+        text(18, 190, f"Head Ø {HEAD:g} mm, neck {NECK:g} mm, depth {DEPTH:g} mm, rear lip {LIP:g} mm.")
+        painter.drawRect(box(228, 152, 25.4, 25.4))
+        text(220, 186, "1 in × 1 in  /  25.4 mm", 3.2)
+        text(18, 202, f"Finished rail: {LENGTH:g} × {HEIGHT:g} mm ({LENGTH / 25.4:g} × {HEIGHT / 25.4:g} in). Ease front perimeter R{FRONT_RADIUS:g} mm.", 3.1)
+    if not painter.end():
+        raise RuntimeError("Could not finish the marking template PDF")
+
+
+printables = doc.addObject("App::DocumentObjectGroup", "Printables")
+sheet = doc.addObject("App::FeaturePython", "MarkingTemplate")
+sheet.Label = "Full-size marking template"
+sheet.addProperty("App::PropertyFileIncluded", "File", "Printables", "PDF snapshot of the dimensions when the model was built")
+printables.addObject(sheet)
+with TemporaryDirectory() as temporary:
+    pdf = Path(temporary) / "rail-marking-template.pdf"
+    write_marking_template(pdf)
+    sheet.File = str(pdf)
+doc.recompute()

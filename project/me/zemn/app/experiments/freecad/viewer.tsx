@@ -378,6 +378,11 @@ export function designRoute(item: Design, mesh: AssemblyMesh) {
 			<main className={study.page}>
 				<h1>{item.title}</h1>
 				<p>{item.description}</p>
+				{mesh.printables?.map(({ id, title, href }) => (
+					<p key={id}>
+						<a href={href}>{title} (PDF)</a>
+					</p>
+				))}
 				<div className={style.design}>
 					<label htmlFor="bookcase-design">Design</label>
 					<select

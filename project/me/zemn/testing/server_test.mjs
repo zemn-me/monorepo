@@ -25,6 +25,16 @@ test('production artifact serves prerendered HTML and navigation data', async ()
 	assert.equal(await head.text(), '');
 });
 
+test('the rug rail publishes its printable template alongside the native design', async () => {
+	const page = await request('/experiments/freecad/magnetic-rug-hanger');
+	assert.equal(page.status, 200);
+	const html = (await page.text()).replaceAll('<!-- -->', '');
+	const link = html.match(/href="(\/sha256\/[a-f0-9]{64}\.pdf)"[^>]*>Full-size marking template \(PDF\)<\/a>/);
+	assert.ok(link, 'rug hanger template link');
+	const pdf = await readFile(path.join('project/me/zemn/build', link[1]));
+	assert.equal(pdf.subarray(0, 5).toString(), '%PDF-');
+});
+
 test('print footers receive the page title in the initial HTML', async () => {
 	for (const [route, title] of [
 		['/article', 'Articles'],
