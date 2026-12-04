@@ -1,0 +1,117 @@
+"""Folding camp stool from chapter 6 of Campaign Furniture. Layout dimensions are in inches."""
+import math
+import FreeCAD as App
+import FreeCADGui as Gui
+import Part
+
+INCH = 25.4
+COLORS = {
+    "Wood": (0.48, 0.28, 0.16),
+    "Steel": (0.65, 0.66, 0.68),
+    "Leather": (0.47, 0.22, 0.10),
+}
+doc = App.newDocument("FoldingCampStool")
+doc.Label = "Folding camp stool"
+
+
+def point(x, y, z):
+    return App.Vector(x * INCH, y * INCH, z * INCH)
+
+
+def add(label, shape, material="Wood"):
+    obj = doc.addObject("Part::Feature", "Component")
+    obj.Label = label
+    obj.Shape = shape
+    obj.addProperty("App::PropertyString", "StockMaterial", "Material")
+    obj.StockMaterial = material
+    obj.ViewObject.ShapeColor = COLORS[material]
+    return obj
+
+
+def cylinder(start, end, radius):
+    axis = end - start
+    return Part.makeCylinder(radius * INCH, axis.Length, start, axis)
+
+
+def outline(vertices):
+    pts = [point(*xyz) for xyz in vertices]
+    return Part.makePolygon(pts + [pts[0]])
+
+
+def prism(vertices, direction):
+    return Part.Face(outline(vertices)).extrude(point(*direction))
+
+
+LEG = 23.75
+ABOVE_PIVOT = 11.625
+# Each leg passes beside the joint and splays tangentially to its neighbor.
+splay = math.radians(32)
+rise = math.cos(splay)
+run = math.sin(splay)
+pivot_z = (LEG - ABOVE_PIVOT) * rise + 0.35
+pivots = [(-0.86, 0), (0.86, 0), (0, 1.49)]
+directions = [(0.5, -math.sqrt(3)/2), (0.5, math.sqrt(3)/2), (-1, 0)]
+tops = []
+leg_axes = []
+for index, ((px, py), (dx, dy)) in enumerate(zip(pivots, directions)):
+    def along(distance):
+        return point(px + distance * dx * run, py + distance * dy * run,
+                     pivot_z + distance * rise)
+
+    foot = ABOVE_PIVOT - LEG
+    axis = along(1) - along(0)
+    leg = cylinder(along(foot), along(foot + 0.75), 0.49)
+    swell = Part.makeCone(0.42 * INCH, 0.625 * INCH, 6 * INCH, along(foot + 0.75), axis)
+    leg = leg.fuse(swell).fuse(cylinder(along(foot + 6.75), along(ABOVE_PIVOT), 0.625))
+    hole_axis = point(1, 0, 0) if index < 2 else point(0, 1, 0)
+    bore = cylinder(along(0) - hole_axis, along(0) + hole_axis, 5/32)
+    add("Bored stool leg", leg.cut(bore))
+    leg_axes.append(axis / axis.Length)
+    top = along(ABOVE_PIVOT)
+    tops.append((top.x / INCH, top.y / INCH, top.z / INCH))
+
+add("Cross bolt", cylinder(point(-1.64, 0, pivot_z), point(1.64, 0, pivot_z), 0.15), "Steel")
+eye = Part.makeTorus(0.31 * INCH, 0.13 * INCH, point(0, 0, pivot_z), App.Vector(1, 0, 0))
+stem = cylinder(point(0, 0.30, pivot_z), point(0, 2.25, pivot_z), 0.15)
+add("Eye bolt", eye.fuse(stem), "Steel")
+
+# A faceted drape through the supported corners depicts the installed leather.
+cx = sum(t[0] for t in tops) / 3
+cy = sum(t[1] for t in tops) / 3
+# Extend the seat beyond the centers of the leg tips so the pockets wrap the ends.
+corners = []
+for x, y, _ in tops:
+    radius = math.hypot(x-cx, y-cy)
+    corners.append((x + 1.2*(x-cx)/radius, y + 1.2*(y-cy)/radius))
+seat_z = tops[0][2] + 0.72
+center = (sum(x for x,y in corners)/3, sum(y for x,y in corners)/3, seat_z - 1.4)
+rim = []
+for i, (x, y) in enumerate(corners):
+    nx, ny = corners[(i+1) % 3]
+    rim.extend([(x, y, seat_z), ((x + nx)/2, (y + ny)/2, seat_z - 0.85)])
+wedges = [prism([center, a, b], (0, 0, 0.11))
+          for a, b in zip(rim, rim[1:] + rim[:1])]
+add("Triangular leather seat", wedges[0].fuse(wedges[1:]).removeSplitter(), "Leather")
+
+# Sew the lip to the two seat facets and form its opening around the sloping leg.
+reach = 0.24
+for i, (x, y) in enumerate(corners):
+    tip = (x, y, seat_z)
+    seams = [(x + reach*(px-x), y + reach*(py-y), seat_z - 2*reach*0.85)
+             for px, py in (corners[i-1], corners[(i+1) % 3])]
+    middle = (sum(p[0] for p in seams)/2, sum(p[1] for p in seams)/2,
+              seat_z - 1.5*reach*1.4)
+    facets = [[tip, endpoint, middle] for endpoint in seams]
+    lip = prism(facets[0], (0,0,-0.11)).fuse(prism(facets[1], (0,0,-0.11)))
+    under_seat = prism(facets[0], (0,0,-4)).fuse(prism(facets[1], (0,0,-4)))
+    axis = leg_axes[i]
+    top = point(*tops[i])
+    mouth = top - axis*1.25*INCH
+    end = top + axis*2*INCH
+    sleeve = cylinder(mouth, end, 0.75).common(under_seat)
+    bore = cylinder(mouth-axis*INCH, end, 0.64)
+    add("Corner retaining pocket", lip.fuse(sleeve).cut(bore).removeSplitter(), "Leather")
+
+doc.recompute()
+Gui.activeDocument().activeView().viewAxonometric()
+Gui.activeDocument().activeView().fitAll()
