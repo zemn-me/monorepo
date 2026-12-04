@@ -74,6 +74,22 @@ const cmd = new Command('presubmit')
 					'--noshow_loading_progress'
 				)
 			);
+			await Task('Repeat the single multiplayer lobby case in 30 fresh fixtures.')(
+				Bazel.Bazel(
+					cwd,
+					'test',
+					'//project/tiberian_sun/testing:integration_test',
+					`--config=${process.env['BAZEL_CI_CONFIG'] ?? 'ci'}`,
+					'--test_sharding_strategy=disabled',
+					'--test_arg=-test.run=^TestBrowserMultiplayer$',
+					'--runs_per_test=30',
+					'--flaky_test_attempts=1',
+					'--nocache_test_results',
+					'--noruns_per_test_detects_flakes',
+					'--jobs=12',
+					'--test_output=all'
+				)
+			);
 			await Task('Run all Bazel tests.')(
 				Bazel.Bazel(
 					cwd,
