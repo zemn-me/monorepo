@@ -352,12 +352,17 @@ func DumpPageDiagnostics(t *testing.T, driver selenium.WebDriver) {
 }
 
 func TestWAV() []byte {
+	return SilentWAV(12 * time.Second)
+}
+
+// SilentWAV returns a mono PCM recording of the requested duration.
+func SilentWAV(duration time.Duration) []byte {
 	const (
 		sampleRate     = 8000
-		seconds        = 12
 		bytesPerSample = 2
 	)
-	dataSize := sampleRate * seconds * bytesPerSample
+	samples := int(duration * sampleRate / time.Second)
+	dataSize := samples * bytesPerSample
 	buffer := bytes.NewBuffer(make([]byte, 0, 44+dataSize))
 	buffer.WriteString("RIFF")
 	_ = binary.Write(buffer, binary.LittleEndian, uint32(36+dataSize))
