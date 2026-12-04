@@ -46,11 +46,7 @@ export const experimentGroups: readonly ExperimentGroup[] = [
 	},
 	{
 		title: 'Furniture designs',
-		experiments: designs.map(({ slug, title, description }) => ({
-			href: `/experiments/freecad#${slug}`,
-			title,
-			description,
-		})),
+		experiments: designs,
 	},
 	{
 		title: 'Generators & tools',

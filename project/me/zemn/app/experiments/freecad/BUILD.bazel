@@ -9,7 +9,7 @@ gallery_assets()
 ts_project(
     name = "catalog",
     srcs = [":design_catalog"],
-    visibility = ["//project/me/zemn/app/experiments:__pkg__"],
+    visibility = ["//project/me/zemn/app:__subpackages__"],
 )
 
 js_library(
@@ -26,6 +26,8 @@ ts_project(
         "page.tsx",
         "picking.ts",
         "scene.ts",
+        "viewer.tsx",
+        ":design_pages",
         ":documents_generated",
     ],
     assets = ["style.module.css"],
@@ -37,13 +39,13 @@ ts_project(
         "//:node_modules/@types/node",
         "//:node_modules/@types/react",
         "//:node_modules/react",
+        "//:node_modules/react-router",
         "//project/me/zemn/app/experiments:study_module_css",
         "//project/me/zemn/app/experiments/slide_rule",
         "//project/me/zemn/app/experiments/space_junk:style_module_css",
         "//project/me/zemn/components/DiagramCallout",
         "//ts/3d",
         "//ts/math",
-        "//ts/remix",
         "//ts/result",
     ],
 )
@@ -65,6 +67,7 @@ filegroup(
         "page.tsx",
         "picking.ts",
         "scene.ts",
+        "viewer.tsx",
     ],
     visibility = ["//:__subpackages__"],
 )

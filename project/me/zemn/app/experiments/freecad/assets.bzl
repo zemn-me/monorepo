@@ -21,7 +21,8 @@ def gallery_assets():
     """Produce the native downloads, display meshes and their shared catalog."""
     saves = []
     exports = []
-    catalog = []
+    catalog = {}
+    pages = []
     assets = {}
     macros = []
     docs = []
@@ -36,14 +37,30 @@ def gallery_assets():
         saves.extend([source, doc])
         exports.extend([doc, mesh])
         assets[":" + doc] = package + "_document"
-        assets[":" + mesh] = package + "_mesh"
-        catalog.append({
+        slug = package.replace("_", "-")
+        catalog[package] = {
             "key": package,
             "filename": doc,
-            "slug": package.replace("_", "-"),
+            "slug": slug,
+            "href": "/experiments/freecad/" + slug,
             "title": title,
             "description": description,
-        })
+        }
+        page = package + "_page.ts"
+        pages.append(page)
+        write_file(
+            name = package + "_route",
+            out = page,
+            content = [
+                "import mesh from './%s';" % mesh,
+                "import { catalog } from './catalog.js';",
+                "import type { AssemblyMesh } from './scene.js';",
+                "import { designRoute } from './viewer.js';",
+                "const { Page, handle } = designRoute(catalog.%s, mesh as unknown as AssemblyMesh);" % package,
+                "export { Page as default, handle };",
+                "",
+            ],
+        )
 
     for name, script, inputs, outputs, arguments in [
         ("save_documents", "SaveDocuments.FCMacro", macros, docs, saves),
@@ -60,6 +77,7 @@ def gallery_assets():
             tools = ["//bin/host/freecad", "//bin/host/freecad:release"],
         )
 
+    native.filegroup(name = "design_pages", srcs = pages)
     native.filegroup(name = "display_meshes", srcs = meshes)
     hashed_public_assets(
         name = "documents",
@@ -70,5 +88,9 @@ def gallery_assets():
     write_file(
         name = "design_catalog",
         out = "catalog.ts",
-        content = ["export const designs = " + json.encode(catalog) + " as const;", ""],
+        content = [
+            "export const catalog = " + json.encode(catalog) + " as const;",
+            "export const designs = [" + ", ".join(["catalog." + model[0] for model in _MODELS]) + "] as const;",
+            "",
+        ],
     )

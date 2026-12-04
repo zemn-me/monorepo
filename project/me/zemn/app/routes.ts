@@ -1,4 +1,5 @@
-import type { RouteConfig } from '@react-router/dev/routes';
+import { prefix, type RouteConfig } from '@react-router/dev/routes';
+import { designs } from './experiments/freecad/catalog.js';
 
 export default [
 	{
@@ -150,10 +151,13 @@ export default [
 				file: 'experiments/factorio/blueprint/wall/page.js',
 				path: 'experiments/factorio/blueprint/wall',
 			},
-			{
-				file: 'experiments/freecad/page.js',
-				path: 'experiments/freecad',
-			},
+			...prefix('experiments/freecad', [
+				{ index: true, file: 'experiments/freecad/page.js' },
+				...designs.map(({ key, slug }) => ({
+					path: slug,
+					file: `experiments/freecad/${key}_page.js`,
+				})),
+			]),
 			{
 				file: 'experiments/frame/page.js',
 				path: 'experiments/frame',

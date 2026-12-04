@@ -155,7 +155,7 @@ func TestFreeCADBookcaseConfigurations(t *testing.T) {
 		`input[aria-label="Yaw"]`, 20*time.Second); err != nil {
 		t.Fatalf("camera controls did not hydrate: %v", err)
 	}
-	click(selenium.ByCSSSelector, `#bookcase-design option[value="1"]`)
+	click(selenium.ByCSSSelector, `#bookcase-design option[value="/experiments/freecad/modular-campaign-bookcase"]`)
 	if _, err := browserhelpers.WaitForElement(driver, selenium.ByCSSSelector,
 		`svg[aria-label^="Modular campaign bookcase"] path[d]`, 20*time.Second); err != nil {
 		t.Fatalf("modular bookcase did not render: %v", err)
@@ -194,6 +194,19 @@ func TestFreeCADBookcaseConfigurations(t *testing.T) {
 		t.Fatal(err)
 	}
 	click(selenium.ByLinkText, "Folding field desk")
+	root.Path = "/experiments/freecad/field-desk"
+	if err := driver.WaitWithTimeout(func(w selenium.WebDriver) (bool, error) {
+		current, err := w.CurrentURL()
+		return current == root.String(), err
+	}, 20*time.Second); err != nil {
+		t.Fatalf("field desk link did not open its own page: %v", err)
+	}
+	if err := driver.Refresh(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := browserhelpers.WaitForElement(driver, selenium.ByXPATH, `//h1[.="Folding field desk"]`, 20*time.Second); err != nil {
+		t.Fatalf("field desk heading after refresh: %v", err)
+	}
 	if _, err := browserhelpers.WaitForElement(driver, selenium.ByCSSSelector,
 		`svg[aria-label^="Folding field desk"] path[d]`, 20*time.Second); err != nil {
 		t.Fatalf("field desk did not render from its experiments link: %v", err)
