@@ -281,7 +281,9 @@ func TestJournalEndToEnd(t *testing.T) {
 		t.Fatalf("processing journal entry did not disappear after polling: %v", err)
 	}
 
-	audio := browserhelpers.TestWAV()
+	// The first memo keeps playing during layout checks and history navigation.
+	// Leave enough audio to exercise Pause and Resume after restoring its cursor.
+	audio := browserhelpers.SilentWAV(2 * time.Minute)
 	file, err := os.CreateTemp(t.TempDir(), "journal-*.wav")
 	if err != nil {
 		t.Fatalf("create test voice memo: %v", err)
@@ -893,8 +895,6 @@ func TestJournalEndToEnd(t *testing.T) {
 	if err != nil || playbackURL.Path != "/"+bucket+"/entries/"+firstEntryID+"/source" || playbackURL.Query().Get("X-Amz-Expires") != "8" || playbackURL.Query().Get("X-Amz-Signature") == "" {
 		t.Fatal("journal playback did not use a short-lived presigned S3 source")
 	}
-	// Check transcript tracking while the short clip is playing, before the
-	// separate advance and URL-recovery checks consume its remaining duration.
 	if err := waitForCurrentlySpokenTranscript(driver, firstEntryID, 10*time.Second); err != nil {
 		t.Fatalf("first playing transcript was not highlighted: %v", err)
 	}
@@ -1777,7 +1777,7 @@ func waitForExclusiveJournalAudioPlayback(driver selenium.WebDriver, entryID str
 		urlEntry, _ := state["urlEntry"].(string)
 		urlTime, _ := state["urlTime"].(string)
 		urlTimeMatches, _ := state["urlTimeMatches"].(bool)
-		return readyState >= 2 && !otherPlaying && urlEntry == entryID && urlTime != "" && urlTimeMatches && (ended || (!paused && currentTime > 0.05)), nil
+		return readyState >= 2 && !otherPlaying && urlEntry == entryID && urlTime != "" && urlTimeMatches && !ended && !paused && currentTime > 0.05, nil
 	}, timeout)
 	if err != nil {
 		return fmt.Errorf("%w; entry %s playback state: %#v", err, entryID, lastState)
