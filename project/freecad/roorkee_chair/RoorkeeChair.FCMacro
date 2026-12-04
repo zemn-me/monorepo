@@ -1,0 +1,120 @@
+"""1898 Roorkee chair from chapter 7 of Campaign Furniture. Layout dimensions are in inches."""
+import math
+import FreeCAD as App
+import FreeCADGui as Gui
+import Part
+
+INCH = 25.4
+COLORS = {
+    "Wood": (0.55, 0.37, 0.22),
+    "Steel": (0.67, 0.66, 0.62),
+    "Leather": (0.40, 0.19, 0.095),
+}
+doc = App.newDocument("RoorkeeChair")
+doc.Label = "1898 Roorkee chair"
+
+
+def point(x, y, z):
+    return App.Vector(x * INCH, y * INCH, z * INCH)
+
+
+def add(label, shape, material="Wood"):
+    obj = doc.addObject("Part::Feature", "Component")
+    obj.Label = label
+    obj.Shape = shape
+    obj.addProperty("App::PropertyString", "StockMaterial", "Material")
+    obj.StockMaterial = material
+    obj.ViewObject.ShapeColor = COLORS[material]
+    return obj
+
+
+def block(x, y, z, width, depth, height):
+    return Part.makeBox(width * INCH, depth * INCH, height * INCH, point(x, y, z))
+
+
+def cylinder(start, end, radius):
+    axis = end - start
+    return Part.makeCylinder(radius * INCH, axis.Length, start, axis)
+
+
+SPAN = 21.125  # 23-inch stretchers finish flush with the outer faces of the legs.
+HALF_LEG = 1.875 / 2
+SIDE_Z, FRONT_Z, REAR_Z = 13.5, 12.5, 10.5
+PIVOT_Z, BOLT_RADIUS = 21.375, 5/32
+for x in (0, SPAN):
+    for y, cross_z in ((0, FRONT_Z), (SPAN, REAR_Z)):
+        lower = Part.makeCone(0.62*INCH, HALF_LEG*INCH, 9*INCH, point(x,y,0))
+        square = block(x-HALF_LEG, y-HALF_LEG, 9, 1.875, 1.875, 6.1)
+        upper = Part.makeCone(HALF_LEG*INCH, 0.625*INCH, 1.9*INCH, point(x,y,15.1))
+        grip = cylinder(point(x,y,17), point(x,y,22), 0.625)
+        leg = lower.fuse(square).fuse(upper).fuse(grip)
+        transverse = cylinder(point(x-1.1,y,cross_z), point(x+1.1,y,cross_z), 0.42)
+        fore_aft = cylinder(point(x,y-1.1,SIDE_Z), point(x,y+1.1,SIDE_Z), 0.42)
+        leg = leg.cut(transverse).cut(fore_aft)
+        if y == SPAN:
+            leg = leg.cut(cylinder(point(x-1,y,PIVOT_Z), point(x+1,y,PIVOT_Z), BOLT_RADIUS))
+        add("Turned leg with stretcher sockets", leg)
+
+def stretcher(start, end):
+    axis = end - start
+    direction = axis / axis.Length
+    inset = direction * 1.875 * INCH
+    rail = cylinder(start + inset, end - inset, 0.625)
+    for a, b in ((start, start + inset), (end - inset, end)):
+        rail = rail.fuse(cylinder(a, b, 0.42))
+    add("Knockdown stretcher", rail)
+
+for y, z in ((0, FRONT_Z), (SPAN, REAR_Z)):
+    stretcher(point(-HALF_LEG,y,z), point(SPAN+HALF_LEG,y,z))
+for x in (0, SPAN):
+    stretcher(point(x,-HALF_LEG,SIDE_Z), point(x,SPAN+HALF_LEG,SIDE_Z))
+
+# The rear bolt is the axis for the leaning back frame and its sling.
+post_length = 21
+tilt = -18
+for x in (0.64, SPAN - 1.265):
+    post = block(x, SPAN-0.75, PIVOT_Z-post_length/2, 0.625, 1.5, post_length)
+    post = post.cut(cylinder(point(x,SPAN,PIVOT_Z), point(x+0.625,SPAN,PIVOT_Z), BOLT_RADIUS))
+    post.rotate(point(0,SPAN,PIVOT_Z), App.Vector(1,0,0), tilt)
+    add("Pivoting back post", post)
+for x in (0,SPAN):
+    add("Back pivot bolt", cylinder(point(x-1.45,SPAN,PIVOT_Z),
+                                    point(x+1.55,SPAN,PIVOT_Z), BOLT_RADIUS), "Steel")
+back = block(0.64, SPAN-0.86, PIVOT_Z-8.4, SPAN-1.28, 0.11, 18.5)
+back.rotate(point(0,SPAN,PIVOT_Z), App.Vector(1,0,0), tilt)
+add("Back sling", back, "Leather")
+
+def draped_strip(label, first, last, bend_radius, breadth):
+    # Construct a circular underside tangent to both round stretchers.
+    chord = last - first
+    across = chord / chord.Length
+    vertical = App.Vector(0,0,1)
+    up = vertical - across * across.dot(vertical)
+    up.normalize()
+    radius = bend_radius * INCH
+    rail_radius = 0.625 * INCH
+    offset = math.sqrt((radius + rail_radius)**2 - (chord.Length/2)**2)
+    center = (first + last)*0.5 + up*offset
+    a, b = [end + (center-end)*(rail_radius/(radius+rail_radius)) for end in (first,last)]
+    arc = Part.Arc(a, center - up*radius, b).toShape()
+    add(label, arc.extrude(breadth).extrude(point(0,0,0.10)), "Leather")
+
+sx = (SPAN - 16.75)/2
+draped_strip("Seat sling", point(sx,0,FRONT_Z), point(sx,SPAN,REAR_Z), 28, point(16.75,0,0))
+draped_strip("Thigh strap", point(0,1,SIDE_Z), point(SPAN,1,SIDE_Z), 62, point(0,4.5,0))
+
+# Flat leather rests on each grip; the strap starts to sag beyond its rim.
+for x in (0, SPAN):
+    left = x - 0.625
+    a, b = point(left,0.70,22), point(left,SPAN-0.70,22)
+    curve = Part.BezierCurve()
+    curve.setPoles([a, point(left,SPAN*0.22,22), point(left,SPAN/2,19.4),
+                    point(left,SPAN*0.78,22), b])
+    edges = [Part.makeLine(point(left,-0.36,22), a), curve.toShape(),
+             Part.makeLine(b, point(left,SPAN+0.36,22))]
+    arm = Part.Wire(edges).extrude(point(1.25,0,0)).extrude(point(0,0,0.10))
+    add("Leather arm", arm, "Leather")
+
+doc.recompute()
+Gui.activeDocument().activeView().viewAxonometric()
+Gui.activeDocument().activeView().fitAll()
