@@ -1151,11 +1151,23 @@ func TestJournalEndToEnd(t *testing.T) {
 	if err := os.WriteFile(currentPath, currentRecording, 0600); err != nil {
 		t.Fatal(err)
 	}
+	info, err := os.Stat(currentPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := driver.Get(journalURL.String()); err != nil {
+		t.Fatal(err)
+	}
 	if err := browserhelpers.SelectFiles(driver, selenium.ByCSSSelector, "input[aria-label='Import voice memo']", []string{currentPath}, 30*time.Second); err != nil {
 		t.Fatal(err)
 	}
-	if err := browserhelpers.WaitForNoElement(driver, selenium.ByCSSSelector, "section[aria-label='Local recordings']", 30*time.Second); err != nil {
-		t.Fatal(err)
+	// The queue is also absent before the asynchronous file import starts.
+	// Wait for this recording on the timeline before reloading the journal.
+	recordedAt := info.ModTime().UTC().Format("2006-01-02T15:04:05")
+	timelineEntry := fmt.Sprintf("section[aria-label='Journal entries'] a time[datetime^='%s']", recordedAt)
+	if _, err := browserhelpers.WaitForElement(driver, selenium.ByCSSSelector, timelineEntry, 60*time.Second); err != nil {
+		browserhelpers.DumpPageDiagnostics(t, driver)
+		t.Fatalf("imported recording did not appear on the timeline: %v", err)
 	}
 
 	if err := driver.Get(journalURL.String()); err != nil {
