@@ -1,3 +1,5 @@
+import { designs } from '#root/project/me/zemn/app/experiments/freecad/catalog.js';
+
 export interface Experiment {
 	readonly description: string;
 	readonly href: string;
@@ -41,6 +43,10 @@ export const experimentGroups: readonly ExperimentGroup[] = [
 					'Notes and diagrams from reading Geometry of Music.',
 			},
 		],
+	},
+	{
+		title: 'Furniture designs',
+		experiments: designs,
 	},
 	{
 		title: 'Generators & tools',

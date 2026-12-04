@@ -2,84 +2,14 @@ load("//bzl:rules.bzl", "bazel_lint")
 load("//css/module:rules.bzl", "css_module")
 load("//js:rules.bzl", "js_library")
 load("//ts:rules.bzl", "ts_project")
-load("//ts/remix:public_assets.bzl", "hashed_public_assets")
+load(":assets.bzl", "gallery_assets")
 
-genrule(
-    name = "save_documents",
-    srcs = [
-        "SaveDocuments.FCMacro",
-        "//project/freecad/magnetic_rug_hanger:MagneticRugHanger.FCMacro",
-        "//project/freecad/modular_campaign_bookcase:ModularCampaignBookcase.FCMacro",
-        "//project/freecad/traveling_bookcase:TravelingBookcase.FCMacro",
-    ],
-    outs = [
-        "MagneticRugHanger.FCStd",
-        "ModularCampaignBookcase.FCStd",
-        "TravelingBookcase.FCStd",
-    ],
-    cmd = " ".join([
-        "$(execpath //bin/host/freecad) --batch-script $(execpath //bin/host/freecad:release)",
-        "$(location SaveDocuments.FCMacro)",
-        "$(location //project/freecad/traveling_bookcase:TravelingBookcase.FCMacro)",
-        "$(location TravelingBookcase.FCStd)",
-        "$(location //project/freecad/modular_campaign_bookcase:ModularCampaignBookcase.FCMacro)",
-        "$(location ModularCampaignBookcase.FCStd)",
-        "$(location //project/freecad/magnetic_rug_hanger:MagneticRugHanger.FCMacro)",
-        "$(location MagneticRugHanger.FCStd)",
-    ]),
-    tools = [
-        "//bin/host/freecad",
-        "//bin/host/freecad:release",
-    ],
-)
+gallery_assets()
 
-genrule(
-    name = "export_designs",
-    srcs = [
-        "ExportMeshes.FCMacro",
-        ":MagneticRugHanger.FCStd",
-        ":ModularCampaignBookcase.FCStd",
-        ":TravelingBookcase.FCStd",
-    ],
-    outs = [
-        "magnetic_rug_hanger.json",
-        "modular_campaign_bookcase.json",
-        "traveling_bookcase.json",
-    ],
-    cmd = " ".join([
-        "$(execpath //bin/host/freecad) --batch-script $(execpath //bin/host/freecad:release)",
-        "$(location ExportMeshes.FCMacro)",
-        "$(location TravelingBookcase.FCStd)",
-        "$(location traveling_bookcase.json)",
-        "$(location ModularCampaignBookcase.FCStd)",
-        "$(location modular_campaign_bookcase.json)",
-        "$(location MagneticRugHanger.FCStd)",
-        "$(location magnetic_rug_hanger.json)",
-    ]),
-    tools = [
-        "//bin/host/freecad",
-        "//bin/host/freecad:release",
-    ],
-)
-
-filegroup(
-    name = "display_meshes",
-    srcs = [
-        ":magnetic_rug_hanger.json",
-        ":modular_campaign_bookcase.json",
-        ":traveling_bookcase.json",
-    ],
-)
-
-hashed_public_assets(
-    name = "documents",
-    outs = ["documents.ts"],
-    assets = {
-        ":MagneticRugHanger.FCStd": "hangerDocument",
-        ":ModularCampaignBookcase.FCStd": "modularDocument",
-        ":TravelingBookcase.FCStd": "travelingDocument",
-    },
-    public_dir = "sha256",
+ts_project(
+    name = "catalog",
+    srcs = [":design_catalog"],
+    visibility = ["//project/me/zemn/app:__subpackages__"],
 )
 
 js_library(
@@ -96,30 +26,36 @@ ts_project(
         "page.tsx",
         "picking.ts",
         "scene.ts",
+        "viewer.tsx",
+        ":design_pages",
         ":documents_generated",
     ],
     assets = ["style.module.css"],
     visibility = ["//:__subpackages__"],
     deps = [
+        ":catalog",  #keep
         ":meshes",  #keep
         ":style_module_css",
         "//:node_modules/@types/node",
         "//:node_modules/@types/react",
         "//:node_modules/react",
+        "//:node_modules/react-router",
         "//project/me/zemn/app/experiments:study_module_css",
         "//project/me/zemn/app/experiments/slide_rule",
         "//project/me/zemn/app/experiments/space_junk:style_module_css",
         "//project/me/zemn/components/DiagramCallout",
         "//ts/3d",
         "//ts/math",
-        "//ts/remix",
         "//ts/result",
     ],
 )
 
 bazel_lint(
     name = "bazel_lint",
-    srcs = ["BUILD.bazel"],
+    srcs = [
+        "BUILD.bazel",
+        "assets.bzl",
+    ],
 )
 
 filegroup(
@@ -131,6 +67,7 @@ filegroup(
         "page.tsx",
         "picking.ts",
         "scene.ts",
+        "viewer.tsx",
     ],
     visibility = ["//:__subpackages__"],
 )
