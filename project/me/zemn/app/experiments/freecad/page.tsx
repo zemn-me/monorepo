@@ -1,19 +1,21 @@
-import {
-	hangerDocument,
-	modularDocument,
-	travelingDocument,
-} from './documents.js';
+import * as assets from './documents.js';
+import { designs } from './catalog.js';
 import { captionLayout, leaderEnd } from './caption_layout.js';
 import { DiagramCallout } from '#root/project/me/zemn/components/DiagramCallout/index.js';
 import type { Part } from './picking.js';
 import { dimensionNames, lengthLabel } from './measurement.js';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+	useCallback,
+	useEffect,
+	useMemo,
+	useRef,
+	useState,
+	useSyncExternalStore,
+} from 'react';
 import chart from '#root/project/me/zemn/app/experiments/space_junk/style.module.css';
 import { SlideRule } from '#root/project/me/zemn/app/experiments/slide_rule/slide_rule.js';
 import study from '#root/project/me/zemn/app/experiments/study.module.css';
 import type { Metadata } from '#root/ts/remix/metadata.js';
-import hanger from '#root/project/me/zemn/app/experiments/freecad/magnetic_rug_hanger.json';
-import modular from '#root/project/me/zemn/app/experiments/freecad/modular_campaign_bookcase.json';
 import traveling from '#root/project/me/zemn/app/experiments/freecad/traveling_bookcase.json';
 import {
 	type AssemblyMesh,
@@ -29,11 +31,12 @@ import style from './style.module.css';
 
 import { wrapYaw } from './angles.js';
 
-const designs = [
-	{ ...traveling, downloadUrl: travelingDocument },
-	{ ...modular, downloadUrl: modularDocument },
-	{ ...hanger, downloadUrl: hangerDocument },
-] as unknown as readonly (AssemblyMesh & { downloadUrl: string })[];
+type Design = (typeof designs)[number];
+
+function subscribeToSelection(onChange: () => void) {
+	window.addEventListener('hashchange', onChange);
+	return () => window.removeEventListener('hashchange', onChange);
+}
 
 function partDimensions(part: Part) {
 	return part.mm.map(lengthLabel).join(' × ');
@@ -83,7 +86,13 @@ function PartLabel({
 	);
 }
 
-function Assembly({ design }: { design: (typeof designs)[number] }) {
+function Assembly({
+	design,
+	downloadUrl,
+}: {
+	design: AssemblyMesh;
+	downloadUrl: string;
+}) {
 	const svg = useRef<SVGSVGElement>(null);
 	const mount = useRef<SVGGElement>(null);
 	const [selected, setSelected] = useState<Part | ModelNode | undefined>(
@@ -361,7 +370,7 @@ function Assembly({ design }: { design: (typeof designs)[number] }) {
 			</p>
 			<div className={style.notes}>
 				{parts}
-				<a href={design.downloadUrl} download={design.filename}>
+				<a href={downloadUrl} download={design.filename}>
 					Download .FCStd
 				</a>
 			</div>
@@ -369,8 +378,48 @@ function Assembly({ design }: { design: (typeof designs)[number] }) {
 	);
 }
 
+function LoadedPreview({ item }: { item: Design }) {
+	const [mesh, setMesh] = useState<AssemblyMesh>();
+	const [failed, setFailed] = useState(false);
+	const downloadUrl = assets[`${item.key}_document`];
+
+	useEffect(() => {
+		const request = new AbortController();
+		async function load() {
+			try {
+				const response = await fetch(assets[`${item.key}_mesh`], {
+					signal: request.signal,
+				});
+				if (!response.ok) throw new Error(response.statusText);
+				const result: AssemblyMesh = await response.json();
+				if (!request.signal.aborted) setMesh(result);
+			} catch {
+				if (!request.signal.aborted) setFailed(true);
+			}
+		}
+		void load();
+		return () => request.abort();
+	}, [item]);
+
+	if (failed) {
+		return (
+			<p role="alert">
+				The preview could not load.{' '}
+				<a href={downloadUrl} download={item.filename}>Download .FCStd</a>
+			</p>
+		);
+	}
+	if (!mesh) return <p role="status">Loading {item.title}…</p>;
+	return <Assembly design={mesh} downloadUrl={downloadUrl} />;
+}
+
 export default function Page() {
-	const [index, select] = useState(0);
+	const slug = useSyncExternalStore(
+		subscribeToSelection,
+		() => window.location.hash.slice(1),
+		() => ''
+	);
+	const index = Math.max(0, designs.findIndex(item => item.slug === slug));
 	const design = designs[index]!;
 	return (
 		<main className={study.page}>
@@ -380,16 +429,25 @@ export default function Page() {
 				<select
 					id="bookcase-design"
 					value={index}
-					onChange={event => select(Number(event.target.value))}
+					onChange={event => {
+						window.location.hash = designs[Number(event.target.value)]!.slug;
+					}}
 				>
 					{designs.map((item, i) => (
-						<option key={item.filename} value={i}>
-							{item.tree.name}
+						<option key={item.key} value={i}>
+							{item.title}
 						</option>
 					))}
 				</select>
 			</div>
-			<Assembly key={design.filename} design={design} />
+			{design === designs[0] ? (
+				<Assembly
+					design={traveling as unknown as AssemblyMesh}
+					downloadUrl={assets.traveling_bookcase_document}
+				/>
+			) : (
+				<LoadedPreview key={design.key} item={design} />
+			)}
 		</main>
 	);
 }

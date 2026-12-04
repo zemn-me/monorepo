@@ -146,6 +146,18 @@ func TestFreeCADBookcaseConfigurations(t *testing.T) {
 			t.Fatalf("click %s: %v", selector, err)
 		}
 	}
+	click(selenium.ByLinkText, "Folding field desk")
+	if _, err := browserhelpers.WaitForElement(driver, selenium.ByCSSSelector,
+		`svg[aria-label^="Folding field desk"] path[d]`, 20*time.Second); err != nil {
+		t.Fatalf("field desk did not render from its experiments link: %v", err)
+	}
+	if _, err := browserhelpers.WaitForElement(driver, selenium.ByCSSSelector,
+		`a[download="FieldDesk.FCStd"][href^="/sha256/"]`, 10*time.Second); err != nil {
+		t.Fatalf("field desk download: %v", err)
+	}
+	if err := driver.Back(); err != nil {
+		t.Fatal(err)
+	}
 	click(selenium.ByLinkText, "FreeCAD designs")
 	if _, err := browserhelpers.WaitForElement(driver, selenium.ByCSSSelector,
 		`svg[aria-label^="Traveling bookcase"] path[d]`, 20*time.Second); err != nil {

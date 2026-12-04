@@ -54,7 +54,10 @@ def posed_vertices(components):
 
 def configurations(document):
     """Read pose names and parameter values from the native spreadsheet."""
-    poses = document.Poses
+    poses = document.getObject("Poses")
+    if poses is None:
+        yield "As modeled"
+        return
     cells = set(poses.getNonEmptyCells())
     columns = {}
     for cell in cells:
