@@ -4,6 +4,7 @@ load("//bzl/itest:service_test.bzl", "quiet_service_test")
 load("//js:rules.bzl", "js_library", "js_test")
 load("//md:rules.bzl", "md_files")
 load("//ts:rules.bzl", "jest_test", "ts_project")
+load(":browser_test.bzl", "BROWSER_TEST_RESOURCES")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -90,6 +91,9 @@ jest_test(
 quiet_service_test(
     name = "testing",
     size = "large",
+    # Fixture deployment and the full endpoint suite can together exceed 15 minutes.
+    timeout = "eternal",
+    exec_properties = BROWSER_TEST_RESOURCES,
     services = [
         "//project/me/zemn:itest_service_calendar_fixture",
         ":oidc_provider_itest_service",
