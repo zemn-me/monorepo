@@ -1,0 +1,115 @@
+"""Two-part campaign chest from chapter 4 of Campaign Furniture. Layout dimensions are in inches."""
+import FreeCAD as App
+import FreeCADGui as Gui
+import Part
+
+INCH = 25.4
+COLORS = {
+    "Wood": (0.61, 0.39, 0.23),
+    "Brass": (0.80, 0.62, 0.25),
+}
+doc = App.newDocument("CampaignChest")
+doc.Label = "Two-part campaign chest"
+
+
+def point(x, y, z):
+    return App.Vector(x * INCH, y * INCH, z * INCH)
+
+
+def add(label, shape, material="Wood"):
+    obj = doc.addObject("Part::Feature", "Component")
+    obj.Label = label
+    obj.Shape = shape
+    obj.addProperty("App::PropertyString", "StockMaterial", "Material")
+    obj.StockMaterial = material
+    obj.ViewObject.ShapeColor = COLORS[material]
+    return obj
+
+
+def block(x, y, z, width, depth, height):
+    return Part.makeBox(width * INCH, depth * INCH, height * INCH, point(x, y, z))
+
+
+def board(label, x, y, z, width, depth, height, material="Wood"):
+    return add(label, block(x, y, z, width, depth, height), material)
+
+
+def cylinder(start, end, radius):
+    axis = end - start
+    return Part.makeCylinder(radius * INCH, axis.Length, start, axis)
+
+
+def pull(front, x, z):
+    # The plate fits into the drawer face; the side sockets support the bail pins.
+    plate = block(x - 1.5, 0, z - 0.55, 3, 0.21, 1.1)
+    front.Shape = front.Shape.cut(plate)
+    recess = block(x - 1.2, -0.01, z - 0.39, 2.4, 0.185, 0.78)
+    axis = cylinder(point(x-1.32, 0.085, z+0.25), point(x+1.32, 0.085, z+0.25), 0.065)
+    add("Recessed pull plate", plate.cut(recess).cut(axis), "Brass")
+    path = [point(x + dx, 0.085, z + dz) for dx, dz in
+            [(-1.32, 0.25), (-0.85, 0.25), (-0.8, -0.22),
+             (0.8, -0.22), (0.85, 0.25), (1.32, 0.25)]]
+    bail = [cylinder(a, b, 0.065) for a, b in zip(path, path[1:])]
+    add("Folding bail", bail[0].fuse(bail[1:]), "Brass")
+
+
+WIDTH, DEPTH = 36, 17
+THICKNESS = 7/8
+PLINTH = 4 + 1/8
+INNER = WIDTH - 2 * THICKNESS
+
+for x in (0, WIDTH - 5.5):
+    for y in (0, DEPTH - 5.5):
+        board("Foot block", x, y, 3.25, 5.5, 5.5, 7/8)
+        axis = point(x + 2.75, y + 2.75, 0)
+        foot = Part.makeCone(INCH, 1.38 * INCH, 1.75 * INCH, axis)
+        for z, radius in ((1.75, 1.625), (2.25, 1.56), (2.75, 1.38)):
+            base = axis + point(0, 0, z)
+            foot = foot.fuse(cylinder(base, base + point(0, 0, 0.5), radius))
+        add("Turned foot", foot)
+
+def drawer(x, z, width, height, double_pull):
+    front = board("Drawer front", x, 0, z, width, 7/8, height)
+    for sx in (x, x + width - 0.375):
+        board("Drawer side", sx, 7/8, z + 0.06, 0.375, 14.9, height - 0.36)
+    board("Drawer back", x + 0.375, 15.35, z + 0.31, width - 0.75, 0.425, height - 0.61)
+    board("Drawer bottom", x + 0.375, 7/8, z + 0.06, width - 0.75, 14.9, 0.25)
+    for fraction in ((0.25, 0.75) if double_pull else (0.5,)):
+        pull(front, x + width * fraction, z + height/2)
+
+def case(z, height, split_top):
+    for x in (0, WIDTH - THICKNESS):
+        board("Case side", x, 0, z, THICKNESS, DEPTH, height)
+    for level in (z, z + height - THICKNESS):
+        board("Case horizontal", THICKNESS, 0, level, INNER, DEPTH, THICKNESS)
+    board("Recessed back", THICKNESS, DEPTH - 0.5, z + THICKNESS,
+          INNER, 0.5, height - 2 * THICKNESS)
+    opening = (height - 3 * THICKNESS) / 2
+    web = z + THICKNESS + opening
+    for y in (0, 14):
+        board("Web frame blade", THICKNESS, y, web, INNER, 2.5, THICKNESS)
+    runners = [THICKNESS, WIDTH - THICKNESS - 2.5]
+    if split_top:
+        runners.append((WIDTH - 2.5) / 2)
+    for x in runners:
+        board("Web frame runner", x, 2.5, web, 2.5, 11.5, THICKNESS)
+    gap = 1/32
+    drawer(THICKNESS + gap, z + THICKNESS + gap, INNER - 2*gap, opening - 2*gap, True)
+    upper_z = web + THICKNESS
+    if split_top:
+        board("Upper drawer divider", (WIDTH - THICKNESS)/2, 0, upper_z,
+              THICKNESS, 3, opening)
+        board("Upper drawer guide", (WIDTH - THICKNESS)/2, 3, upper_z,
+              THICKNESS, 13, 2.5)
+        width = (INNER - THICKNESS)/2
+        for x in (THICKNESS, (WIDTH + THICKNESS)/2):
+            drawer(x + gap, upper_z + gap, width - 2*gap, opening - 2*gap, False)
+    else:
+        drawer(THICKNESS + gap, upper_z + gap, INNER - 2*gap, opening - 2*gap, True)
+
+case(PLINTH, 18, False)
+case(PLINTH + 18, 17.75, True)
+
+doc.recompute()
+Gui.activeDocument().activeView().viewAxonometric()
+Gui.activeDocument().activeView().fitAll()
