@@ -1,7 +1,7 @@
 """Build the native documents and web assets for the furniture catalog."""
 
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
-load("//ts/remix:public_assets.bzl", "hashed_public_assets")
+load("//ts/remix:public_assets.bzl", "PublicAssetsInfo", "hashed_public_assets")
 
 # Package, native document stem, display name and experiments index description.
 _MODELS = [
@@ -17,10 +17,44 @@ _MODELS = [
     ("collapsible_bookshelves", "CollapsibleBookshelves", "Collapsible bookshelves", "Hinged shelves fold between uprights, with one shelf that slides out."),
 ]
 
+def _export_gallery_impl(ctx):
+    # The editable documents determine how many printable PDFs exist at build time.
+    printables = ctx.actions.declare_directory(ctx.label.name + "_pdfs")
+    args = ctx.actions.args()
+    args.add("--batch-script")
+    args.add(ctx.file._release)
+    args.add(ctx.file._script)
+    args.add(printables.path)
+    for document, mesh in zip(ctx.files.documents, ctx.outputs.meshes):
+        args.add(document)
+        args.add(mesh)
+
+    ctx.actions.run(
+        executable = ctx.executable._freecad,
+        inputs = ctx.files.documents + [ctx.file._release, ctx.file._script],
+        outputs = ctx.outputs.meshes + [printables],
+        arguments = [args],
+        mnemonic = "ExportFreeCAD",
+    )
+    return [
+        DefaultInfo(files = depset(ctx.outputs.meshes)),
+        PublicAssetsInfo(public_assets = depset([printables])),
+    ]
+
+_export_gallery = rule(
+    implementation = _export_gallery_impl,
+    attrs = {
+        "documents": attr.label_list(allow_files = [".FCStd"]),
+        "meshes": attr.output_list(),
+        "_freecad": attr.label(default = "//bin/host/freecad", executable = True, cfg = "exec"),
+        "_release": attr.label(default = "//bin/host/freecad:release", allow_single_file = True, cfg = "exec"),
+        "_script": attr.label(default = ":ExportMeshes.FCMacro", allow_single_file = True),
+    },
+)
+
 def gallery_assets():
     """Produce the native downloads, display meshes and their shared catalog."""
     saves = []
-    exports = []
     catalog = {}
     pages = []
     assets = {}
@@ -35,7 +69,6 @@ def gallery_assets():
         docs.append(doc)
         meshes.append(mesh)
         saves.extend([source, doc])
-        exports.extend([doc, mesh])
         assets[":" + doc] = package + "_document"
         slug = package.replace("_", "-")
         catalog[package] = {
@@ -62,23 +95,22 @@ def gallery_assets():
             ],
         )
 
-    for name, script, inputs, outputs, arguments in [
-        ("save_documents", "SaveDocuments.FCMacro", macros, docs, saves),
-        ("export_designs", "ExportMeshes.FCMacro", docs, meshes, exports),
-    ]:
-        native.genrule(
-            name = name,
-            srcs = [script] + inputs,
-            outs = outputs,
-            cmd = " ".join([
-                "$(execpath //bin/host/freecad) --batch-script $(execpath //bin/host/freecad:release)",
-                "$(location %s)" % script,
-            ] + ["$(location %s)" % path for path in arguments]),
-            tools = ["//bin/host/freecad", "//bin/host/freecad:release"],
-        )
-
+    native.genrule(
+        name = "save_documents",
+        srcs = ["SaveDocuments.FCMacro"] + macros,
+        outs = docs,
+        cmd = " ".join([
+            "$(execpath //bin/host/freecad) --batch-script $(execpath //bin/host/freecad:release)",
+            "$(location SaveDocuments.FCMacro)",
+        ] + ["$(location %s)" % path for path in saves]),
+        tools = ["//bin/host/freecad", "//bin/host/freecad:release"],
+    )
+    _export_gallery(
+        name = "export_designs",
+        documents = docs,
+        meshes = meshes,
+    )
     native.filegroup(name = "design_pages", srcs = pages)
-    native.filegroup(name = "display_meshes", srcs = meshes)
     hashed_public_assets(
         name = "documents",
         assets = assets,

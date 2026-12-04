@@ -25,6 +25,7 @@ export interface ModelNode {
 }
 
 export interface AssemblyMesh {
+	printables?: { id: string; title: string; href: string }[];
 	filename: string;
 	tree: ModelNode;
 	measurements: Record<string, Record<string, Measurements>>;

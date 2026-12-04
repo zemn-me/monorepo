@@ -1,4 +1,5 @@
 """Export SVG surface meshes and the configured poses from FreeCAD designs."""
+import hashlib
 import json
 import math
 import sys
@@ -86,7 +87,27 @@ def configurations(document):
         raise ValueError("The Poses spreadsheet needs at least one pose")
 
 
-def export(native_document, output):
+def printable_pdfs(document, directory):
+    """Publish only PDF attachments explicitly placed in the native Printables group."""
+    group = document.getObject("Printables")
+    if group is None:
+        return []
+    if not group.isDerivedFrom("App::DocumentObjectGroup"):
+        raise ValueError("Printables must be a document object group")
+    files = []
+    for item in group.Group:
+        if "File" not in item.PropertiesList or item.getTypeIdOfProperty("File") != "App::PropertyFileIncluded":
+            raise ValueError(f"{item.Name} needs an embedded PDF in File")
+        data = Path(item.File).read_bytes()
+        if not data.startswith(b"%PDF-"):
+            raise ValueError(f"{item.Name} is not a PDF")
+        filename = hashlib.sha256(data).hexdigest() + ".pdf"
+        (directory / filename).write_bytes(data)
+        files.append({"id": item.Name, "title": item.Label, "href": "/sha256/" + filename})
+    return files
+
+
+def export(native_document, output, directory):
     # FreeCAD replaces the document label with the file stem when opening it.
     with ZipFile(native_document) as archive, archive.open("Document.xml") as metadata:
         label = ET.parse(metadata).find("./Properties/Property[@name='Label']/String").attrib["value"]
@@ -190,6 +211,7 @@ def export(native_document, output):
             "colors": colors, "faces": faces, "poses": poses,
             "measurements": measurements,
             "parts": part_info,
+            "printables": printable_pdfs(document, directory),
         }
         output.write_text(
             json.dumps(asset, separators=(",", ":")) + "\n", encoding="utf-8", newline="\n"
@@ -199,5 +221,7 @@ def export(native_document, output):
 
 
 paths = iter(map(Path, sys.argv[1:]))
+directory = next(paths)
+directory.mkdir(parents=True, exist_ok=True)
 for native_document in paths:
-    export(native_document, next(paths))
+    export(native_document, next(paths), directory)
