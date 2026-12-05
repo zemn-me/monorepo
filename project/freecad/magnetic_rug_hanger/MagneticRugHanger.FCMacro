@@ -1,4 +1,5 @@
 """Build a magnetic rail for the 23-inch top edge of a silk rug."""
+from importlib.resources import files
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from PySide import QtCore, QtGui
@@ -130,6 +131,15 @@ Gui.activeDocument().activeView().fitAll()
 # A PDF stored on a Printables group member travels with the native document.
 # Draw in millimetres at ten printer units per mm (254 dpi), including both tile axes.
 def write_marking_template(path):
+    # Headless builds may have no system fonts. The FreeCAD distribution includes
+    # Matplotlib's regular and bold DejaVu faces; register both before painting.
+    font_dir = files("matplotlib").joinpath("mpl-data", "fonts", "ttf")
+    for filename in ("DejaVuSans.ttf", "DejaVuSans-Bold.ttf"):
+        font_id = QtGui.QFontDatabase.addApplicationFontFromData(
+            QtCore.QByteArray(font_dir.joinpath(filename).read_bytes())
+        )
+        if "DejaVu Sans" not in QtGui.QFontDatabase.applicationFontFamilies(font_id):
+            raise RuntimeError(f"Could not load {filename} for the marking template")
     writer = QtGui.QPdfWriter(str(path))
     writer.setTitle("Magnetic rug rail | Full-size rear marking template")
     writer.setResolution(254)
