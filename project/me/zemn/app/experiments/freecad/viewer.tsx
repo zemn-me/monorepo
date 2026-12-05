@@ -1,4 +1,5 @@
 import * as assets from './documents.js';
+import exportedMetadata from './gallery_metadata.json';
 import { designs } from './catalog.js';
 import { captionLayout, leaderEnd } from './caption_layout.js';
 import { DiagramCallout } from '#root/project/me/zemn/components/DiagramCallout/index.js';
@@ -14,7 +15,7 @@ import {
 import chart from '#root/project/me/zemn/app/experiments/space_junk/style.module.css';
 import { SlideRule } from '#root/project/me/zemn/app/experiments/slide_rule/slide_rule.js';
 import study from '#root/project/me/zemn/app/experiments/study.module.css';
-import { useNavigate } from 'react-router';
+import { useMatch, useNavigate } from 'react-router';
 import {
 	type AssemblyMesh,
 	type ModelNode,
@@ -30,6 +31,10 @@ import style from './style.module.css';
 import { wrapYaw } from './angles.js';
 
 type Design = (typeof designs)[number];
+const metadata: Record<Design['key'], {
+	description: string;
+	printables: { id: string; title: string; href: string }[];
+}> = exportedMetadata;
 
 function partDimensions(part: Part) {
 	return part.mm.map(lengthLabel).join(' × ');
@@ -362,27 +367,43 @@ function Assembly({
 				sideways or use the arrow keys to rotate.
 			</p>
 			<div className={style.notes}>
-				{parts}
 				<a href={downloadUrl} download={design.filename}>
 					Download .FCStd
 				</a>
+				{parts}
 			</div>
 		</>
 	);
 }
 
+function Printables({ items, gallery }: { items: readonly Design[]; gallery: boolean }) {
+	const links = items.flatMap(item =>
+		metadata[item.key].printables.map(file => (
+			<li key={`${item.key}/${file.id}`}>
+				<a href={file.href}>
+					{gallery && `${item.title} — `}{file.title} (PDF)
+				</a>
+			</li>
+		))
+	);
+	if (!links.length) return null;
+	return (
+		<section aria-labelledby="printables-heading">
+			<h2 id="printables-heading">Printables</h2>
+			<ul>{links}</ul>
+		</section>
+	);
+}
+
 export function designRoute(item: Design, mesh: AssemblyMesh) {
+	const description = metadata[item.key].description || item.description;
 	function Page() {
+		const gallery = Boolean(useMatch('/experiments/freecad'));
 		const navigate = useNavigate();
 		return (
 			<main className={study.page}>
-				<h1>{item.title}</h1>
-				<p>{item.description}</p>
-				{mesh.printables?.map(({ id, title, href }) => (
-					<p key={id}>
-						<a href={href}>{title} (PDF)</a>
-					</p>
-				))}
+				<h1>{gallery ? 'FreeCAD designs' : item.title}</h1>
+				{!gallery && <p>{description}</p>}
 				<div className={style.design}>
 					<label htmlFor="bookcase-design">Design</label>
 					<select
@@ -397,11 +418,18 @@ export function designRoute(item: Design, mesh: AssemblyMesh) {
 						))}
 					</select>
 				</div>
+				{gallery && (
+					<>
+						<h2>{item.title}</h2>
+						<p>{description}</p>
+					</>
+				)}
 				<Assembly design={mesh} downloadUrl={assets[`${item.key}_document`]} />
+				<Printables items={gallery ? designs : [item]} gallery={gallery} />
 			</main>
 		);
 	}
-	const { title, description } = item;
+	const { title } = item;
 	return {
 		Page,
 		handle: { metadata: { title, description, openGraph: { title, description } } },
