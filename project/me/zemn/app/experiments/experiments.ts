@@ -120,6 +120,11 @@ export const experimentGroups: readonly ExperimentGroup[] = [
 		title: 'Games',
 		experiments: [
 			{
+				href: '/experiments/doom',
+				title: 'DOOM in SVG',
+				description: 'Play Freedoom: Phase 1 from a single SVG file.',
+			},
+			{
 				href: '/experiments/red-alert',
 				title: 'Red Alert',
 				description: 'Play Red Alert in your browser.',
