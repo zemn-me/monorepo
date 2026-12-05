@@ -1,12 +1,12 @@
 # Magnetic rug hanger
 
-Cut the rail to the rug's measured width of **23 inches (584.2 mm)**. Four 1-inch discs are visible across the top edge. Each has a matching disc hidden in the rail. The bill of materials calls for **eight axially magnetized N52 neodymium discs, 1 in diameter × ½ in thick (25.4 × 12.7 mm)**. A single rear keyhole supports the rail.
+Cut the rail to the rug's measured width of **23 inches (584.2 mm)**. Four 1-inch discs are visible across the top edge. Each has a matching disc hidden in the rail. The bill of materials calls for **eight axially magnetized N52 neodymium discs, 1 in diameter × ½ in thick (25.4 × 12.7 mm)**. Each hidden disc sits between the intact walnut front and a removable, screw-fastened brass keeper on the back. A single rear keyhole supports the rail.
 
 Open [MagneticRugHanger.FCMacro](MagneticRugHanger.FCMacro) in FreeCAD's Macro dialog or run `./sh/bin/freecad "$PWD/project/freecad/magnetic_rug_hanger/MagneticRugHanger.FCMacro"` from the monorepo root. The model opens assembled. Hide **Rug and magnets** to inspect the machined rail. The **Dimensions** sheet controls disc size, pocket clearance, wood face thickness and compressed textile thickness. Changing these inputs requires a new capacity estimate.
 
 ## Full-size marking template
 
-The [rug hanger page](https://zemn.me/experiments/freecad/magnetic-rug-hanger) links the PDF for the as-built rail. Print all three landscape sheets at actual size. Check the one-inch calibration square on each page, then trim and tape at joins A and B. Lay the assembled template on the **back** of the finished blank. Mark the pocket centers and both ends of the keyhole travel. The PDF is a snapshot of the dimensions at macro generation time; regenerate it if you change the design.
+The [rug hanger page](https://zemn.me/experiments/freecad/magnetic-rug-hanger) links the PDF for the as-built rail. Print all three landscape sheets at actual size. Check the one-inch calibration square on each page, then trim and tape at joins A and B. Lay the assembled template on the **back** of the finished blank. Mark the pocket centers, the four dashed keeper-seat outlines, the eight pilot centers and both ends of the keyhole travel. The PDF is a snapshot of the dimensions at macro generation time; regenerate it if you change the design.
 
 The gallery reads a native FreeCAD convention. Create an `App::DocumentObjectGroup` with internal name `Printables`. Give each member a human-readable `Label` and an `App::PropertyFileIncluded` named `File` containing a PDF. The gallery uses group order, displays the labels, and serves the actual embedded bytes. Documents without the group have no printable links.
 
@@ -45,9 +45,19 @@ The 1 × ½ in disc is the lowest-force option in this comparison that meets the
 | Flat-bottom rear pockets | Ø25.6 mm, 17.05 mm deep |
 | Solid wood between pocket and silk | 2 mm |
 | Disc position | Seat each disc against the pocket floor, leaving 4.35 mm to the rear surface |
+| Four round-ended keeper seats | 51.0 × 12.9 mm, 4.15 mm deep from the rear; center each seat lengthwise over its magnet |
+| Straight wood pilots for #4 screws | Two per strap, 38.1 mm apart along the rail. Start with 5/64 in diameter in walnut; maximum tip depth 10 mm from the seat floor |
 | Fabric-facing edges | 1.5 mm roundover, sand smooth |
 
-Machine the pockets with a flat-ended cutter and depth stop. An ordinary drill's projecting tip can pierce the thin face. Bond the inner discs to their pocket floors with the same pole facing the rug. Use a broad, smooth, removable fabric cover with a handling tab for each outer disc. Include the cover in the 8 mm textile allowance. Restrain each outer disc while fitting it so it cannot snap into place and pinch fingers or mark the silk.
+Machine the pockets with a flat-ended cutter and depth stop. An ordinary drill's projecting tip can pierce the thin face. Machine all seats and pilots with the magnets out. Use a broad, smooth, removable fabric cover with a handling tab for each outer disc. Include the cover in the 8 mm textile allowance. Restrain each outer disc while fitting it so it cannot snap into place and pinch fingers or mark the silk.
+
+## Fit the mechanical keepers
+
+Make four rounded-end straps from solid brass flat bar, **2 × ½ × ⅛ in** each. Round the ends to a ¼-in radius. The two screw centers are ¼ in from each end. Drill a ⅛-in clearance hole through each center and countersink the wall-facing side at 82° until the actual screw sits flush. Use **eight #4 × ½-in flat-head solid brass wood screws**. [Brass bar](https://www.onlinemetals.com/en/buy/brass/0-125-x-0-5-brass-rectangle-bar-360/pid/1360) · [Screw specification](https://boltdepot.com/Product-Details?product=1836) · [Hardwood pilot sizes](https://boltdepot.com/fastener-information/Wood-Screws/Wood-Screw-Pilot-Hole-Size)
+
+Dry-fit a strap and screws on scrap first. At the modeled dimensions the strap bears on the two walnut shoulders, with **0.20 mm axial clearance** over the hidden disc and **0.975 mm clearance to the wall plane** above the strap. The two screw tips end 5.375 mm behind the front. Check the actual stock, magnet thickness and screw length before setting the depth stops. A seated strap should allow a trace of disc movement; if it presses on the magnet, adjust the fit before tightening. Confirm the heads sit below the back surface with a straightedge.
+
+Drop the four discs into their pockets with the same pole toward the rug. Fit and hand-tighten each keeper on its shoulders. The solid front, pocket wall and brass strap capture the disc in every direction. The straps and screws stay behind the magnets, outside the clamping gap. An inner disc can be replaced by taking down the rail and removing its two screws. Verify the rug grip separately as described below.
 
 ## Rear keyhole
 
