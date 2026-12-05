@@ -211,11 +211,14 @@ def export(native_document, output, directory):
             "colors": colors, "faces": faces, "poses": poses,
             "measurements": measurements,
             "parts": part_info,
-            "printables": printable_pdfs(document, directory),
         }
         output.write_text(
             json.dumps(asset, separators=(",", ":")) + "\n", encoding="utf-8", newline="\n"
         )
+        return {
+            "description": document.Meta.get("GalleryDescription", ""),
+            "printables": printable_pdfs(document, directory),
+        }
     finally:
         App.closeDocument(document.Name)
 
@@ -223,5 +226,9 @@ def export(native_document, output, directory):
 paths = iter(map(Path, sys.argv[1:]))
 directory = next(paths)
 directory.mkdir(parents=True, exist_ok=True)
+metadata_path = next(paths)
+metadata = {}
 for native_document in paths:
-    export(native_document, next(paths), directory)
+    mesh_path = next(paths)
+    metadata[mesh_path.stem] = export(native_document, mesh_path, directory)
+metadata_path.write_text(json.dumps(metadata, separators=(",", ":")) + "\n", encoding="utf-8")

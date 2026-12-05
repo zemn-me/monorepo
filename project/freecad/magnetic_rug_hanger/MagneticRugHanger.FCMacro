@@ -28,6 +28,13 @@ SEAT_Y = f"Dimensions.Skin + Dimensions.DiscThickness + {MAGNET_ENDPLAY} mm"
 BACK_IN = V(0, -1, 0)
 doc = App.newDocument("MagneticRugHanger")
 doc.Label = "Magnetic rug hanger"
+doc.Meta = {"GalleryDescription": (
+    "Four pairs of magnets grip the rug along a 23-inch walnut rail. "
+    "A removable brass strap closes each pocket behind its hidden disc. The rug-facing side has 2 mm of solid walnut. "
+    "The straps sit behind the magnets, outside the clamping gap. "
+    "To check the grip for the assumed 1.5 kg rug, try one pair on finished scrap with a matching "
+    "fabric sample and cover. Hang 1 kg from the sample overnight over padding and check for slipping."
+)}
 
 settings = doc.addObject("Spreadsheet::Sheet", "Dimensions")
 for row, (label, alias, value) in enumerate([
