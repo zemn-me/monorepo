@@ -40,7 +40,23 @@ for row, (label, alias, value) in enumerate([
     settings.set("A%d" % row, label)
     settings.set("B%d" % row, value)
     settings.setAlias("B%d" % row, alias)
-settings.setColumnWidth("A", 265)
+# These measured margins stay live in the editable workbook, even though the
+# included PDF is a snapshot. Keep stock in front of both the bit and screw.
+keeper_limits = [
+    ("Wood ahead of pilot tip", "PilotFrontWood", 3.0,
+     f"=B5 + B2 + {MAGNET_ENDPLAY} mm - {PILOT_DEPTH} mm"),
+    ("Wood ahead of screw tip", "ScrewFrontWood", 3.0,
+     f"=B5 + B2 + {MAGNET_ENDPLAY + STRAP_THICKNESS} mm - {SCREW_LENGTH} mm"),
+    ("Wall clearance above strap", "KeeperSetback", 0.3,
+     f"={STOCK} mm - B5 - B2 - {MAGNET_ENDPLAY + STRAP_THICKNESS} mm"),
+    ("Wood between screw and pocket", "KeeperSideWood", 3.0,
+     f"={(SCREW_PITCH - SCREW_MAJOR) / 2} mm - (B1 + B3) / 2"),
+]
+for row, (label, alias, minimum, formula) in enumerate(keeper_limits, 6):
+    settings.set(f"A{row}", f"{label} (min {minimum:g} mm)")
+    settings.set(f"B{row}", formula)
+    settings.setAlias(f"B{row}", alias)
+settings.setColumnWidth("A", 300)
 settings.setColumnWidth("B", 90)
 doc.recompute()
 
@@ -197,6 +213,11 @@ Gui.activeDocument().activeView().fitAll()
 # A PDF stored on a Printables group member travels with the native document.
 # Draw in millimetres at ten printer units per mm (254 dpi), including both tile axes.
 def write_marking_template(path):
+    for label, alias, minimum, _ in keeper_limits:
+        actual = getattr(settings, alias).Value
+        if actual < minimum:
+            raise ValueError(f"Cannot print keeper layout: {label} is {actual:.2f} mm; "
+                             f"the minimum for this hardware is {minimum:g} mm.")
     # Headless builds may have no system fonts. The FreeCAD distribution includes
     # Matplotlib's regular and bold DejaVu faces; register both before painting.
     font_dir = files("matplotlib").joinpath("mpl-data", "fonts", "ttf")
