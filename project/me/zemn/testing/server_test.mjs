@@ -31,6 +31,15 @@ test('the rug rail publishes its printable template alongside the native design'
 	const html = (await page.text()).replaceAll('<!-- -->', '');
 	const link = html.match(/href="(\/sha256\/[a-f0-9]{64}\.pdf)"[^>]*>Full-size marking template \(PDF\)<\/a>/);
 	assert.ok(link, 'rug hanger template link');
+	assert.match(html, /aria-label="Parts"[\s\S]+?<h2[^>]*>Printables<\/h2>/);
+	assert.ok(html.includes('removable brass strap'));
+	const gallery = await request('/experiments/freecad');
+	assert.equal(gallery.status, 200);
+	const index = (await gallery.text()).replaceAll('<!-- -->', '');
+	assert.match(index, /aria-label="Parts"[\s\S]+?<h2[^>]*>Printables<\/h2>/);
+	assert.ok(index.includes(`href="${link[1]}">Magnetic rug hanger — Full-size marking template (PDF)</a>`));
+	const desk = await request('/experiments/freecad/field-desk');
+	assert.doesNotMatch(await desk.text(), /<h2[^>]*>Printables<\/h2>/);
 	const pdf = await readFile(path.join('project/me/zemn/build', link[1]));
 	assert.equal(pdf.subarray(0, 5).toString(), '%PDF-');
 	// A fontless Qt worker once emitted a valid PDF containing only rectangles.

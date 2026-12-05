@@ -25,6 +25,7 @@ def _export_gallery_impl(ctx):
     args.add(ctx.file._release)
     args.add(ctx.file._script)
     args.add(printables.path)
+    args.add(ctx.outputs.metadata)
     for document, mesh in zip(ctx.files.documents, ctx.outputs.meshes):
         args.add(document)
         args.add(mesh)
@@ -32,12 +33,12 @@ def _export_gallery_impl(ctx):
     ctx.actions.run(
         executable = ctx.executable._freecad,
         inputs = ctx.files.documents + [ctx.file._release, ctx.file._script],
-        outputs = ctx.outputs.meshes + [printables],
+        outputs = ctx.outputs.meshes + [ctx.outputs.metadata, printables],
         arguments = [args],
         mnemonic = "ExportFreeCAD",
     )
     return [
-        DefaultInfo(files = depset(ctx.outputs.meshes)),
+        DefaultInfo(files = depset(ctx.outputs.meshes + [ctx.outputs.metadata])),
         PublicAssetsInfo(public_assets = depset([printables])),
     ]
 
@@ -46,6 +47,7 @@ _export_gallery = rule(
     attrs = {
         "documents": attr.label_list(allow_files = [".FCStd"]),
         "meshes": attr.output_list(),
+        "metadata": attr.output(mandatory = True),
         "_freecad": attr.label(default = "//bin/host/freecad", executable = True, cfg = "exec"),
         "_release": attr.label(default = "//bin/host/freecad:release", allow_single_file = True, cfg = "exec"),
         "_script": attr.label(default = ":ExportMeshes.FCMacro", allow_single_file = True),
@@ -109,6 +111,7 @@ def gallery_assets():
         name = "export_designs",
         documents = docs,
         meshes = meshes,
+        metadata = "gallery_metadata.json",
     )
     native.filegroup(name = "design_pages", srcs = pages)
     hashed_public_assets(
