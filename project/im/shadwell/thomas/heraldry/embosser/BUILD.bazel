@@ -1,14 +1,22 @@
-# Blender supplies bpy, mathutils and NumPy to the three build scripts.
+# Blender supplies bpy, mathutils and NumPy to the rendering scripts.
 # gazelle:python_extension disabled
 # gazelle:map_kind py_test py_test @rules_python//python:defs.bzl
 load("@rules_python//python:defs.bzl", "py_test")
 load("//bzl:rules.bzl", "bazel_lint")
 load("//md:rules.bzl", "md_files")
 
+CIRCULAR_PROOFS = [
+    "borders/dimensions.json",
+    "borders/double-ring.png",
+    "borders/pearled.png",
+    "borders/twisted-cord.png",
+]
+
 genrule(
     name = "embosser",
     srcs = [
         "build.py",
+        "circle_studies.py",
         "crest_model.py",
         "tooling.py",
     ],
@@ -25,9 +33,14 @@ genrule(
         "paper-proof.png",
         "paper-raking.png",
         "press-open.png",
-    ],
-    cmd = '"$(execpath //sh/bin:blender)" --background --factory-startup --python-exit-code 1 --python "$(execpath build.py)" -- --out "$(@D)"',
+    ] + CIRCULAR_PROOFS,
+    cmd = '"$(execpath //sh/bin:blender)" --background --factory-startup --python-exit-code 1 --python "$(execpath build.py)" --python "$(execpath circle_studies.py)" -- --out "$(@D)"',
     tools = ["//sh/bin:blender"],
+)
+
+filegroup(
+    name = "circle_studies",
+    srcs = CIRCULAR_PROOFS,
 )
 
 genrule(

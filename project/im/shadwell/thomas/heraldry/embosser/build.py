@@ -122,7 +122,8 @@ def floor(scene, z, mat):
 
 def grid_object(group, name, z, mat, back=None, reverse=False):
     n = z.shape[0]
-    axis = np.linspace(-tools.FIELD_MM / 2, tools.FIELD_MM / 2, n)
+    extent = (n - 1) * tools.PITCH / 2
+    axis = np.linspace(-extent, extent, n)
     x, y = np.meshgrid(axis, axis)
     verts = np.stack((x, y, z), axis=-1).reshape((-1, 3)).tolist()
     cells = np.arange(n * n).reshape(n, n)
