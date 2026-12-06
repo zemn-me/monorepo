@@ -153,8 +153,8 @@ importers:
         specifier: 3.10.2
         version: 3.10.2
       libphonenumber-js:
-        specifier: 1.13.17
-        version: 1.13.17
+        specifier: 1.13.18
+        version: 1.13.18
       lodash:
         specifier: 4.18.1
         version: 4.18.1
@@ -6581,8 +6581,8 @@ packages:
     resolution: {integrity: sha512-qsda+H8jTaUaN/x5vzW2rzc+8Rw4TAQ/4KjB46IwK5VH+IlVeeeje/EoZRpiXvIqjFgK84QffqPztGI3VBLG1A==}
     engines: {node: '>=6'}
 
-  libphonenumber-js@1.13.17:
-    resolution: {integrity: sha512-V92dxRHhYTsHF5B6IjR8rtKW6qL7xKuERPFFqZt7XQl8A+NikbwEzjhxGpM+R6JnWjaL7/wokWSdTG/eyYAscQ==}
+  libphonenumber-js@1.13.18:
+    resolution: {integrity: sha512-2Llz3WJHYERXg0S23G9oSK2FX2eVDwjJlNiCaujI7CPedP44tFfChBv6f63hzuHQJnkIXoMOxQZ0M+XmEKjc3Q==}
 
   lie@3.3.0:
     resolution: {integrity: sha512-UaiMJzeWRlEujzAuw5LokY1L5ecNQYZKfmyZ9L7wDHb/p5etKaxXhohBcrw0EYby+G/NA52vRSN4N39dxHAIwQ==}
@@ -16066,7 +16066,7 @@ snapshots:
 
   leven@3.1.0: {}
 
-  libphonenumber-js@1.13.17: {}
+  libphonenumber-js@1.13.18: {}
 
   lie@3.3.0:
     dependencies:
