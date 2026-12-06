@@ -58,7 +58,7 @@ require (
 	github.com/nektos/act v0.2.99
 	github.com/nyaruka/phonenumbers/v2 v2.1.0
 	github.com/oapi-codegen/nethttp-middleware v1.3.1
-	github.com/oapi-codegen/runtime v1.8.0
+	github.com/oapi-codegen/runtime v1.9.1
 	github.com/openai/openai-go/v3 v3.111.0
 	github.com/openai/openai-go/v4 v4.0.0
 	github.com/russross/blackfriday/v2 v2.1.0
