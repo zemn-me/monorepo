@@ -6,7 +6,7 @@ from pathlib import Path
 import sys
 
 import bpy
-from math import pi
+from math import pi, radians
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 import numpy as np
@@ -23,9 +23,9 @@ def setup_scene(scene):
     scene.world = bpy.data.worlds.new(scene.name + " studio")
     scene.world.use_nodes = True
     scene.world.node_tree.nodes["Background"].inputs[0].default_value = (
-        0.68,
         0.72,
-        0.78,
+        0.72,
+        0.72,
         1,
     )
     scene.world.node_tree.nodes["Background"].inputs[1].default_value = 0.40
@@ -37,6 +37,7 @@ def setup_scene(scene):
     scene.render.resolution_y = 880
     scene.render.resolution_percentage = 100
     scene.render.image_settings.file_format = "PNG"
+    scene.render.image_settings.color_mode = "BW"
 
 
 def point_at(obj, point):
@@ -62,7 +63,15 @@ def studio(scene, position, target, scale, paper=False):
     if paper:
         scene.world.node_tree.nodes["Background"].inputs[1].default_value = 0.10
         scene.cycles.samples = 48
-        lights = [((-39, 9, 6), 53000, 5), ((4, 24, 38), 2700, 27)]
+        # A distant raking light gives the whole 34 mm field one incidence angle.
+        sun = bpy.data.lights.new("Raking daylight", "SUN")
+        sun.energy = 13
+        sun.angle = radians(4)
+        lamp = bpy.data.objects.new("Paper proof • raking daylight", sun)
+        scene.collection.objects.link(lamp)
+        lamp.location = (0.69, 0.72, 0.18)
+        point_at(lamp, (0, 0, 0))
+        lights = [((4, 24, 38), 2700, 27)]
     for i, (loc, power, size) in enumerate(lights):
         data = bpy.data.lights.new("Softbox", "AREA")
         data.energy = power
@@ -235,7 +244,7 @@ def main():
     calibrated = tools.write_height(out / "crest-depth-16.png", raw / original_peak)
     profile = tools.shoulder(calibrated)
     tool_profile = tools.write_height(out / "die-depth-16.png", profile)
-    board = art.material("Studio slate", (0.046, 0.055, 0.065), 0.06, 0.71)
+    board = art.material("Plaster ground", (0.52, 0.52, 0.52), 0, 0.82)
     floor(master, -0.24, board)
     studio(master, (0, -9, 76), (0, 0, 0), 36)
     master["Height map white (mm)"] = original_peak
@@ -243,17 +252,23 @@ def main():
     press = bpy.data.scenes.new("02 • Embosser stroke")
     bpy.context.window.scene = press
     setup_scene(press)
-    brass = art.material("Machined brass", (0.43, 0.241, 0.07), 0.68, 0.34)
-    steel = art.material("Counterdie • satin steel", (0.245, 0.28, 0.32), 0.66, 0.38)
-    paper = art.material("Uncoated writing paper", (0.85, 0.82, 0.75), 0, 0.78)
+    tool_metal = art.material("Satin tool metal", (0.34, 0.34, 0.34), 0.6, 0.38)
+    paper = art.material("Uncoated writing paper", (0.82, 0.82, 0.82), 0, 0.78)
     g = art.collection(press, "Matched tooling • registered in working position")
     h = options.depth_mm * tool_profile
     cavity, states, travel = tools.paper_contact(
         h, options.paper_mm, tools.ALLOWANCE_MM
     )
-    positive = grid_object(g, "Positive punch • rises from below", h, brass, back=-2.5)
+    positive = grid_object(
+        g, "Positive punch • rises from below", h, tool_metal, back=-2.5
+    )
     negative = grid_object(
-        g, "Negative die • cavity faces down", cavity, steel, back=2.9, reverse=True
+        g,
+        "Negative die • cavity faces down",
+        cavity,
+        tool_metal,
+        back=2.9,
+        reverse=True,
     )
     ng = art.collection(press, "Paper • animated contact solution")
     sheet = grid_object(ng, "Paper midsurface", states[0][1], paper)
@@ -324,7 +339,7 @@ def main():
         "sample_pitch_mm": tools.PITCH,
         "paper_caliper_mm": options.paper_mm,
         "added_normal_clearance_mm": tools.ALLOWANCE_MM,
-        "shoulder_gaussian_sigma_mm": 0.15,
+        "shoulder_gaussian_sigma_mm": tools.SHOULDER_MM,
         "actual_setting": measured,
         "stroke": [
             {
@@ -367,14 +382,14 @@ def main():
         "forming force, permanent set and fibre failure need a physical press test.\n\n"
         + json.dumps(report, indent=2)
     )
-    bpy.context.window.scene = master
+    bpy.context.window.scene = proof
     for screen in bpy.data.screens:
         for area in screen.areas:
             if area.type == "VIEW_3D":
                 space = area.spaces.active
                 space.region_3d.view_distance = 49
                 space.region_3d.view_rotation = (
-                    master.camera.rotation_euler.to_quaternion()
+                    proof.camera.rotation_euler.to_quaternion()
                 )
                 space.region_3d.view_location = (0, 0, 0.6)
                 space.region_3d.view_perspective = "ORTHO"
@@ -391,6 +406,11 @@ def main():
             (faces, "die-faces.png"),
         ]:
             render(scene, out / name)
+        # Zoom into the same calculated sheet, retaining its lights and relief.
+        proof.camera.location.x -= 2.4
+        proof.camera.location.y += 5.55
+        proof.camera.data.ortho_scale = 24.5
+        render(proof, out / "paper-detail.png")
 
 
 if __name__ == "__main__":

@@ -19,10 +19,22 @@ genrule(
         "die-depth-16.png",
         "die-faces.png",
         "measurements.json",
+        "paper-detail.png",
         "paper-proof.png",
         "press-open.png",
     ],
     cmd = '"$(execpath //sh/bin:blender)" --background --factory-startup --python-exit-code 1 --python "$(execpath build.py)" -- --out "$(@D)"',
+    tools = ["//sh/bin:blender"],
+)
+
+genrule(
+    name = "paper_light_study",
+    srcs = [
+        ":crest.blend",
+        "paper_light.py",
+    ],
+    outs = ["paper-light-study.mp4"],
+    cmd = '"$(execpath //sh/bin:blender)" --background "$(execpath :crest.blend)" --python-exit-code 1 --python "$(execpath paper_light.py)" -- "$@"',
     tools = ["//sh/bin:blender"],
 )
 

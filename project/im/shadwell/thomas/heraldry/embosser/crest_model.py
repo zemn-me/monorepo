@@ -141,8 +141,8 @@ def prism(group, name, outline, back, front, bevel, mat):
     return obj
 
 
-def torse(group, gold, dark):
-    for strand, mat in enumerate((gold, dark)):
+def torse(group, mat):
+    for strand in range(2):
         vertices = []
         faces = []
         rings = 164
@@ -154,14 +154,14 @@ def torse(group, gold, dark):
             phase = 5.4 * pi * u + strand * pi
             x = 59 + 550 * u
             center_y = 632 + 15 * u + 12 * cos(phase) * taper
-            center_z = 0.87 + 0.46 * sin(phase) * taper
+            center_z = 0.96 + 0.67 * sin(phase) * taper
             for j in range(sides):
                 theta = 2 * pi * j / sides
                 vertices.append(
                     xyz(
                         x,
                         center_y + 23 * taper * cos(theta),
-                        center_z + 0.57 * taper * sin(theta),
+                        center_z + 0.67 * taper * sin(theta),
                     )
                 )
         for i in range(rings):
@@ -173,10 +173,12 @@ def torse(group, gold, dark):
             tuple(reversed(range(sides))),
             tuple(range(rings * sides, (rings + 1) * sides)),
         ]
-        mesh_object(group, "Wreath • " + mat.name, vertices, faces, mat)
+        mesh_object(
+            group, f"Wreath • twisted strand {strand + 1}", vertices, faces, mat
+        )
 
 
-def castle(group, gold, shade):
+def castle(group, mat):
     # Side walls frame a pierced arch; the empty opening continues through the sculpt.
     arch = [
         (331 + 52 * cos(t * pi / 48), 570 - 58 * sin(t * pi / 48)) for t in range(49)
@@ -190,7 +192,7 @@ def castle(group, gold, shade):
         (279, 627),
         (100, 613),
     ]
-    prism(group, "Curtain wall with open gateway", wall, -0.12, 0.85, 0.09, gold)
+    prism(group, "Curtain wall with open gateway", wall, -0.12, 0.65, 0.09, mat)
     for x, y in [(110, 476), (248, 480), (421, 481), (548, 477)]:
         dome(
             group,
@@ -198,8 +200,8 @@ def castle(group, gold, shade):
             [(x - 28, y), (x + 27, y), (x + 25, 622), (x - 25, 618)],
             (x - 1, 552),
             0.48,
-            1.32,
-            gold,
+            1.52,
+            mat,
             False,
         )
         prism(
@@ -214,9 +216,9 @@ def castle(group, gold, shade):
                 (x - 39, y + 13),
             ],
             0.42,
-            1.30,
+            1.57,
             0.10,
-            gold,
+            mat,
         )
         for delta in (-30, 0, 30):
             left = x + delta - 8
@@ -232,7 +234,7 @@ def castle(group, gold, shade):
                 0.31,
                 1.28,
                 0.09,
-                gold,
+                mat,
             )
     for x in (160, 187, 216, 280, 357, 465, 488):
         prism(
@@ -242,28 +244,60 @@ def castle(group, gold, shade):
             0.05,
             0.74,
             0.08,
-            gold,
+            mat,
         )
-    for x1, x2 in [(138, 220), (450, 520)]:
-        for y in (533, 572):
-            tube(
+    # Slightly pillowed stone faces leave broad mortar joints in the impression.
+    for left, right in [(135, 221), (449, 523)]:
+        for row, (top, bottom) in enumerate([(506, 534), (540, 572), (578, 610)]):
+            seam = left + (right - left) * (0.36 if row % 2 == 0 else 0.68)
+            for a, b in [(left, seam - 3), (seam + 3, right)]:
+                prism(
+                    group,
+                    "Curtain wall • ashlar",
+                    [
+                        (a, top),
+                        (b, top + 1),
+                        (b, bottom),
+                        (a, bottom - 1),
+                    ],
+                    0.60,
+                    1.24,
+                    0.19,
+                    mat,
+                )
+
+    # Voussoirs trace the arch around an open passage. The crown stone projects.
+    def arch_point(t, outside, keystone):
+        return (
+            331 + (66 if outside else 52) * cos(t),
+            570 - (78 + 4 * keystone if outside else 58) * sin(t),
+        )
+
+    for i in range(7):
+        a, b = (i + 0.065) * pi / 7, (i + 0.935) * pi / 7
+        angles = [a + (b - a) * k / 6 for k in range(7)]
+        crown = i == 3
+        outline = [arch_point(t, True, crown) for t in angles]
+        outline += [arch_point(t, False, crown) for t in reversed(angles)]
+        prism(
+            group,
+            "Arch • keystone" if crown else "Arch • voussoir",
+            outline,
+            0.62,
+            1.85 if crown else 1.47,
+            0.105,
+            mat,
+        )
+    for left in (265, 383):
+        for top, bottom in [(571, 594), (600, 627)]:
+            prism(
                 group,
-                "Masonry course",
-                [xyz(x1, y, 0.85), xyz(x2, y + 1, 0.85)],
-                0.060,
-                shade,
-            )
-        for x, y0, y1 in [
-            (x1 + 28, 509, 532),
-            (x1 + 44, 534, 571),
-            (x1 + 23, 574, 608),
-        ]:
-            tube(
-                group,
-                "Masonry joint",
-                [xyz(x, y0, 0.85), xyz(x, y1, 0.85)],
-                0.049,
-                shade,
+                "Arch • jamb stone",
+                [(left, top), (left + 14, top), (left + 14, bottom), (left, bottom)],
+                0.62,
+                1.43,
+                0.12,
+                mat,
             )
     # The raised grille is visible only in the head of the open gateway.
     for x in (307, 323, 339, 355):
@@ -272,59 +306,54 @@ def castle(group, gold, shade):
             group,
             "Raised portcullis tooth",
             [
-                (x - 2.8, y - 3),
-                (x + 2.8, y - 3),
-                (x + 2.5, y + 11),
-                (x, y + 17),
-                (x - 2.5, y + 11),
+                (x - 4.3, y - 4),
+                (x + 4.3, y - 4),
+                (x + 3.8, y + 12),
+                (x, y + 20),
+                (x - 3.8, y + 12),
             ],
             0.16,
-            0.65,
-            0.035,
-            shade,
+            0.97,
+            0.065,
+            mat,
         )
-    door = (
-        [xyz(279, 624, 1.00)]
-        + [xyz(x, y, 1.00) for x, y in reversed(arch)]
-        + [xyz(383, 628, 1.00)]
-    )
-    tube(group, "Raised arch moulding", door, 0.115, gold)
 
 
-def feather(group, name, start, end, width, base, peak, mat, surface=None):
+def feather(group, name, start, end, width, height, mat, surface, bend=0.12):
+    """Sweep a curved vane over the anatomy, with one rolled edge and a tapered tip."""
     x, y = start
-    ex, ey = end
-    dx = ex - x
-    dy = ey - y
+    dx, dy = end[0] - x, end[1] - y
     length = sqrt(dx * dx + dy * dy)
-    nx = -dy / length
-    ny = dx / length
-
-    def point(t, w):
-        return (x + t * dx + nx * w * width, y + t * dy + ny * w * width)
-
-    outline = [
-        point(0, 0),
-        point(0.18, -0.75),
-        point(0.48, -1),
-        point(0.77, -0.55),
-        point(1, 0),
-        point(0.74, 0.50),
-        point(0.46, 0.85),
-        point(0.18, 0.75),
+    nx, ny = -dy / length, dx / length
+    vertices = []
+    faces = []
+    rings, sides = 28, 20
+    for i in range(rings + 1):
+        t = i / rings
+        # Nearly pointed ends leave small air gaps between neighbouring tips.
+        shape = max(0.008, sin(pi * t) ** 0.72) * (1.32 - 0.64 * t)
+        bend_at_t = 4 * t * (1 - t) * bend * length
+        for j in range(sides):
+            angle = 2 * pi * j / sides
+            across = cos(angle)
+            offset = bend_at_t + width * shape * across
+            px, py, _ = xyz(x + t * dx + nx * offset, y + t * dy + ny * offset, 0)
+            hit = surface.ray_cast((px, py, 10), (0, 0, -1), 15)[0]
+            base = hit.z if hit is not None else 0.10
+            crown = height * shape * sin(angle) * (1 - 0.42 * across)
+            vertices.append((px, py, base - 0.065 + crown))
+    for i in range(rings):
+        for j in range(sides):
+            a, b = i * sides + j, i * sides + (j + 1) % sides
+            faces.append((a, a + sides, b + sides, b))
+    faces += [
+        tuple(range(sides)),
+        tuple(reversed(range(rings * sides, (rings + 1) * sides))),
     ]
-    obj = dome(group, name, outline, point(0.42, 0), base, peak, mat)
-    if surface is not None:
-        # Seat each feather on the curved anatomy rather than a flat XY plane.
-        for vertex in obj.data.vertices:
-            x, y, z = vertex.co
-            hit = surface.ray_cast((x, y, 10), (0, 0, -1), 15)[0]
-            if hit is not None:
-                vertex.co.z = hit.z + (z - base) - 0.045
-        obj.data.update()
+    return mesh_object(group, name, vertices, faces, mat)
 
 
-def raven(group, dark, feather_mat, bright, eye):
+def raven(group, mat):
     body = dome(
         group,
         "Raven • breast, body and tail",
@@ -359,10 +388,10 @@ def raven(group, dark, feather_mat, bright, eye):
         ],
         (282, 248),
         0.06,
-        2.43,
-        dark,
+        1.66,
+        mat,
     )
-    dome(
+    head = dome(
         group,
         "Head and cheek",
         [
@@ -383,50 +412,82 @@ def raven(group, dark, feather_mat, bright, eye):
         ],
         (235, 120),
         0.62,
-        2.47,
-        dark,
+        1.94,
+        mat,
     )
     bpy.context.view_layer.update()
-    body_surface = BVHTree.FromObject(body, bpy.context.evaluated_depsgraph_get())
+    graph = bpy.context.evaluated_depsgraph_get()
+    body_surface = BVHTree.FromObject(body, graph)
+    head_surface = BVHTree.FromObject(head, graph)
+    for name, a, b, w, h, bend in [
+        ("Crown sweep", (192, 94), (269, 86), 9, 0.55, -0.14),
+        ("Nape contour", (254, 83), (296, 129), 8, 0.46, -0.14),
+        ("Auricular plume", (245, 122), (282, 158), 9, 0.57, 0.10),
+        ("Lower cheek plume", (232, 134), (259, 159), 7, 0.52, 0.14),
+    ]:
+        feather(group, name, a, b, w, h, mat, head_surface, bend=bend)
     for i, (a, b, w) in enumerate(
         [
-            ((205, 173), (186, 255), 9),
-            ((226, 184), (206, 278), 10),
-            ((246, 206), (235, 306), 10),
-            ((242, 272), (252, 347), 9),
-            ((256, 300), (282, 373), 10),
+            ((206, 166), (184, 250), 11),
+            ((221, 174), (199, 282), 12),
+            ((236, 189), (219, 306), 12),
+            ((246, 222), (237, 328), 11),
+            ((238, 295), (259, 358), 10),
+            ((252, 309), (282, 378), 10),
+            ((262, 335), (299, 395), 9),
         ]
     ):
         feather(
             group,
-            "Throat hackle %02d" % (i + 1),
+            f"Throat hackle {i + 1:02}",
             a,
             b,
             w,
-            0,
-            0.20,
-            feather_mat,
+            0.82 if i < 4 else 0.62,
+            mat,
             body_surface,
+            bend=0.065,
         )
-    # Long flight feathers under the shorter, overlapping coverts.
     for i, (a, b, w) in enumerate(
         [
-            ((302, 252), (409, 409), 17),
-            ((323, 247), (445, 437), 17),
-            ((347, 244), (473, 441), 15),
-            ((373, 247), (501, 438), 13),
-            ((382, 271), (505, 455), 11),
+            ((287, 273), (396, 427), 14),
+            ((310, 276), (431, 445), 12),
+            ((335, 273), (463, 453), 11),
+            ((359, 269), (487, 448), 10),
+            ((382, 275), (501, 438), 9),
         ]
     ):
         feather(
             group,
-            "Primary %02d" % (i + 1),
+            f"Folded wing • primary {i + 1:02}",
             a,
             b,
             w,
-            1.42,
-            2.15 + 0.038 * i,
-            feather_mat,
+            1.05 - 0.035 * i,
+            mat,
+            body_surface,
+            bend=0.068,
+        )
+    for i, (a, b) in enumerate(
+        [
+            ((261, 320), (317, 389)),
+            ((287, 342), (345, 420)),
+            ((288, 375), (350, 463)),
+            ((322, 387), (385, 460)),
+            ((367, 401), (422, 459)),
+            ((401, 411), (468, 457)),
+        ]
+    ):
+        feather(
+            group,
+            f"Tail and flank plume {i + 1:02}",
+            a,
+            b,
+            9.5,
+            0.62,
+            mat,
+            body_surface,
+            bend=0.08,
         )
     wing = dome(
         group,
@@ -455,34 +516,34 @@ def raven(group, dark, feather_mat, bright, eye):
             (269, 234),
         ],
         (319, 220),
-        1.30,
-        2.84,
-        feather_mat,
+        1.08,
+        2.26,
+        mat,
     )
     bpy.context.view_layer.update()
     wing_surface = BVHTree.FromObject(wing, bpy.context.evaluated_depsgraph_get())
     for i, (a, b, w) in enumerate(
         [
-            ((276, 208), (307, 239), 9),
-            ((294, 197), (333, 234), 10),
-            ((315, 193), (355, 233), 9),
-            ((338, 197), (376, 238), 9),
-            ((286, 234), (335, 275), 12),
-            ((311, 234), (363, 280), 12),
-            ((338, 237), (392, 282), 11),
-            ((365, 243), (413, 290), 10),
+            ((280, 198), (299, 234), 10),
+            ((299, 189), (326, 230), 12),
+            ((322, 188), (348, 222), 10),
+            ((342, 196), (377, 240), 10),
+            ((281, 227), (322, 286), 15),
+            ((306, 232), (353, 286), 14),
+            ((335, 230), (380, 277), 12),
+            ((363, 239), (414, 296), 12),
         ]
     ):
         feather(
             group,
-            "Wing covert %02d" % (i + 1),
+            f"Wing covert {i + 1:02}",
             a,
             b,
             w,
-            0,
-            0.26 - 0.015 * (i % 4),
-            feather_mat,
+            0.88 if i < 4 else 0.98,
+            mat,
             wing_surface,
+            bend=0.20,
         )
     dome(
         group,
@@ -498,9 +559,9 @@ def raven(group, dark, feather_mat, bright, eye):
             (81, 150),
         ],
         (154, 141),
-        1.04,
-        1.68,
-        dark,
+        0.57,
+        1.69,
+        mat,
     )
     dome(
         group,
@@ -514,101 +575,84 @@ def raven(group, dark, feather_mat, bright, eye):
             (194, 112),
             (203, 126),
             (198, 137),
-            (175, 143),
-            (139, 137),
-            (101, 137),
+            (175, 138),
+            (139, 132),
+            (101, 134),
         ],
         (151, 122),
-        1.33,
-        2.02,
-        feather_mat,
+        0.73,
+        2.46,
+        mat,
     )
+    # An eyelid and pupil read by changes of level on plain paper.
+    orbital_rim = []
+    for j in range(80):
+        theta = 2 * pi * j / 80
+        sn, co = sin(theta), cos(theta)
+        orbital_rim.append(
+            xyz(220 + 17.5 * co, 116 + 12.3 * sn - 2.2 * co, 2.34 - 0.20 * sn)
+        )
+    tube(group, "Eye • orbital rim", orbital_rim, 0.18, mat, True)
     dome(
         group,
-        "Cere",
-        [(163, 115), (171, 109), (182, 110), (187, 117), (182, 124), (167, 124)],
-        (175, 117),
-        1.86,
-        2.08,
-        dark,
-    )
-    dome(
-        group,
-        "Eye rim",
+        "Eye • rounded pupil",
         [
-            (202, 114),
-            (211, 104),
-            (223, 102),
-            (234, 107),
-            (238, 116),
-            (231, 126),
-            (218, 130),
-            (208, 125),
+            (211, 115),
+            (214, 109),
+            (222, 107),
+            (227, 112),
+            (227, 119),
+            (222, 124),
+            (214, 122),
         ],
-        (220, 116),
-        2.13,
-        2.65,
-        bright,
+        (219, 115),
+        1.84,
+        3.01,
+        mat,
     )
-    dome(
-        group,
-        "Eye",
-        [
-            (209, 115),
-            (216, 108),
-            (226, 108),
-            (232, 114),
-            (228, 122),
-            (218, 124),
-            (212, 121),
-        ],
-        (220, 115),
-        2.48,
-        2.77,
-        eye,
-    )
-    dome(
-        group,
-        "Eye glint",
-        [(214, 112), (216, 110), (219, 111), (219, 114), (216, 115)],
-        (217, 112),
-        2.68,
-        2.79,
-        bright,
-    )
+    nostril = [
+        xyz(170 + 8 * cos(t * pi / 32), 118 + 4.4 * sin(t * pi / 32), 2.35)
+        for t in range(64)
+    ]
+    tube(group, "Bill • naris rim", nostril, 0.115, mat, True)
 
 
 def make_crest(scene):
-    gold = material("Brushed gold", (0.53, 0.292, 0.067), 0.73)
-    shade = material("Antique gold", (0.38, 0.19, 0.045), 0.66)
-    dark = material("Blackened bronze", (0.047, 0.057, 0.066), 0.46)
-    feather_mat = material("Raven plumage", (0.085, 0.098, 0.108), 0.52)
-    eye = material("Polished eye", (0.014, 0.011, 0.01), 0.28, 0.15)
+    mat = material("Plain sculpting plaster", (0.74, 0.74, 0.74), roughness=0.82)
     root = collection(scene, "Crest sculpture")
     groups = []
     for name in ["Wreath", "Gateway", "Key", "Raven"]:
         group = bpy.data.collections.new(name)
         root.children.link(group)
         groups.append(group)
-    torse(groups[0], gold, dark)
-    castle(groups[1], gold, shade)
+    torse(groups[0], mat)
+    castle(groups[1], mat)
     key = groups[2]
     tube(
         key,
         "Key • cylindrical stem",
-        [xyz(69, 32, 1.18), xyz(133, 192, 1.18)],
-        0.158,
-        gold,
+        [xyz(69, 32, 1.48), xyz(133, 192, 1.48)],
+        0.29,
+        mat,
     )
+    for t in (0.83, 0.94):
+        x, y = 69 + 64 * t, 32 + 160 * t
+        tube(
+            key,
+            "Key • turned collar",
+            [xyz(x - 6, y + 2.4, 1.49), xyz(x + 6, y - 2.4, 1.49)],
+            0.19,
+            mat,
+        )
     ring = [
         xyz(
             136 + 26 * cos(2 * pi * j / 72),
             206 + 16 * sin(2 * pi * j / 72) - 3 * cos(2 * pi * j / 72),
-            1.18,
+            1.49,
         )
         for j in range(72)
     ]
-    tube(key, "Key • pierced bow", ring, 0.19, gold, True)
+    tube(key, "Key • pierced bow", ring, 0.31, mat, True)
     prism(
         key,
         "Key • wards",
@@ -629,9 +673,9 @@ def make_crest(scene):
             (81, 91),
         ],
         0.86,
-        1.42,
+        1.72,
         0.08,
-        gold,
+        mat,
     )
-    raven(groups[3], dark, feather_mat, gold, eye)
+    raven(groups[3], mat)
     return [o for g in groups for o in g.objects]

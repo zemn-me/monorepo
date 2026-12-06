@@ -11,6 +11,7 @@ from mathutils.bvhtree import BVHTree
 FIELD_MM = 34.0
 GRID = 513
 PITCH = FIELD_MM / (GRID - 1)
+SHOULDER_MM = 0.12
 PAPER_MM = 0.105
 ALLOWANCE_MM = 0.007
 
@@ -67,7 +68,7 @@ def write_height(path, values):
     return encoded[::-1].astype(float) / 65535
 
 
-def shoulder(h, sigma_mm=0.15):
+def shoulder(h, sigma_mm=SHOULDER_MM):
     r = ceil(4 * sigma_mm / PITCH)
     kernel = np.exp(-0.5 * (np.arange(-r, r + 1) * PITCH / sigma_mm) ** 2)
     kernel /= kernel.sum()
@@ -154,6 +155,10 @@ def assess(punch, cavity, sheet, thickness):
     # Diagnostic pairs refer to the sculpt in front view: a feature and its
     # nearest empty aperture or valley, not the page border.
     samples = {
+        "key_shaft_over_paper": ((125, 173), (110, 173)),
+        "eye_over_cheek": ((220, 115), (220, 138)),
+        "covert_over_channel": ((316, 254), (331, 250)),
+        "ashlar_over_joint": ((151, 520), (166, 520)),
         "key_bow_over_hole": ((111, 207), (136, 206)),
         "arch_over_passage": ((279, 579), (330, 583)),
         "gate_tooth_over_passage": ((323, 524), (323, 548)),
@@ -184,10 +189,14 @@ def design_checks(metrics):
     """Studio proofing targets, expressed as measurable contrasts on the loaded sheet."""
     failures = []
     for name, minimum in {
-        "key_bow_over_hole": 0.070,
+        "key_shaft_over_paper": 0.095,
+        "eye_over_cheek": 0.060,
+        "covert_over_channel": 0.030,
+        "ashlar_over_joint": 0.025,
+        "key_bow_over_hole": 0.100,
         "arch_over_passage": 0.060,
-        "gate_tooth_over_passage": 0.020,
-        "wing_over_adjacent_breast": 0.032,
+        "gate_tooth_over_passage": 0.035,
+        "wing_over_adjacent_breast": 0.080,
     }.items():
         measured = metrics["feature_contrast_mm"][name]
         if measured < minimum:
