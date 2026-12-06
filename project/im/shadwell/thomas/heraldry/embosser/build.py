@@ -46,6 +46,39 @@ def point_at(obj, point):
     )
 
 
+def area_light(group, name, location, target, power, size, height=None):
+    data = bpy.data.lights.new(name, "AREA")
+    data.energy = power
+    data.shape = "RECTANGLE" if height is not None else "DISK"
+    data.size = size
+    if height is not None:
+        data.size_y = height
+    lamp = bpy.data.objects.new(name, data)
+    group.objects.link(lamp)
+    lamp.location = location
+    point_at(lamp, target)
+
+
+def paper_lights(scene):
+    scene.world.node_tree.nodes["Background"].inputs[1].default_value = 0.10
+    scene.cycles.samples = 64
+    window = art.collection(scene, "Paper light • left window")
+    area_light(window, "Broad side window", (-119, 52, 23), (0, 0, 0), 920000, 50, 16)
+    rake = art.collection(scene, "Paper light • right rake")
+    sun = bpy.data.lights.new("Raking daylight", "SUN")
+    sun.energy = 13
+    sun.angle = radians(4)
+    lamp = bpy.data.objects.new("Paper proof • raking daylight", sun)
+    rake.objects.link(lamp)
+    lamp.location = (0.69, 0.72, 0.18)
+    point_at(lamp, (0, 0, 0))
+    area_light(rake, "Reflected fill", (4, 24, 38), (0, 0, 0.1), 2700, 27)
+    overhead = art.collection(scene, "Paper light • overhead")
+    area_light(overhead, "Overhead diffuser", (-55, 32, 76), (0, 0, 0), 110000, 62, 52)
+    for group in (rake, overhead):
+        group.hide_render = group.hide_viewport = True
+
+
 def studio(scene, position, target, scale, paper=False):
     data = bpy.data.cameras.new("Orthographic camera")
     data.type = "ORTHO"
@@ -61,26 +94,17 @@ def studio(scene, position, target, scale, paper=False):
         ((24, 26, 11), 16500, 12),
     ]
     if paper:
-        scene.world.node_tree.nodes["Background"].inputs[1].default_value = 0.10
-        scene.cycles.samples = 48
-        # A distant raking light gives the whole 34 mm field one incidence angle.
-        sun = bpy.data.lights.new("Raking daylight", "SUN")
-        sun.energy = 13
-        sun.angle = radians(4)
-        lamp = bpy.data.objects.new("Paper proof • raking daylight", sun)
-        scene.collection.objects.link(lamp)
-        lamp.location = (0.69, 0.72, 0.18)
-        point_at(lamp, (0, 0, 0))
-        lights = [((4, 24, 38), 2700, 27)]
-    for i, (loc, power, size) in enumerate(lights):
-        data = bpy.data.lights.new("Softbox", "AREA")
-        data.energy = power
-        data.shape = "DISK"
-        data.size = size
-        obj = bpy.data.objects.new(scene.name + " • light " + str(i + 1), data)
-        scene.collection.objects.link(obj)
-        obj.location = loc
-        point_at(obj, target)
+        paper_lights(scene)
+    else:
+        for i, (loc, power, size) in enumerate(lights):
+            area_light(
+                scene.collection,
+                scene.name + " • light " + str(i + 1),
+                loc,
+                target,
+                power,
+                size,
+            )
     return camera
 
 
@@ -406,11 +430,26 @@ def main():
             (faces, "die-faces.png"),
         ]:
             render(scene, out / name)
+        window = proof.collection.children["Paper light • left window"]
+        window.hide_render = True
+        for rig, name in [
+            ("right rake", "paper-raking.png"),
+            ("overhead", "paper-overhead.png"),
+        ]:
+            light_group = proof.collection.children["Paper light • " + rig]
+            light_group.hide_render = False
+            render(proof, out / name)
+            light_group.hide_render = True
+        window.hide_render = False
         # Zoom into the same calculated sheet, retaining its lights and relief.
+        full_location = proof.camera.location.copy()
         proof.camera.location.x -= 2.4
         proof.camera.location.y += 5.55
         proof.camera.data.ortho_scale = 24.5
         render(proof, out / "paper-detail.png")
+        proof.camera.location = full_location + Vector((-7.6, 10.2, 0))
+        proof.camera.data.ortho_scale = 13.0
+        render(proof, out / "paper-key.png")
 
 
 if __name__ == "__main__":

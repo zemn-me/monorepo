@@ -559,8 +559,8 @@ def raven(group, mat):
             (81, 150),
         ],
         (154, 141),
-        0.57,
-        1.69,
+        0.87,
+        1.99,
         mat,
     )
     dome(
@@ -617,6 +617,75 @@ def raven(group, mat):
     tube(group, "Bill • naris rim", nostril, 0.115, mat, True)
 
 
+def make_key(group, mat):
+    """Model the shank, two-tooth bit and pierced bow as one continuous relief."""
+    # u follows the shank towards the bow. v points out towards the teeth.
+    dx = 0.36
+    dy = sqrt(1 - dx * dx)
+
+    def xy(u, v):
+        return xyz(68 + dx * u - dy * v, 31 + dy * u + dx * v, 0)[:2]
+
+    # The silhouette and aperture are editable closed splines. The shared
+    # perimeter gives the thin web between the teeth the same face as the stem.
+    profile = bpy.data.curves.new("Key profile with pierced bow", "CURVE")
+    profile.dimensions = "2D"
+    profile.fill_mode = "BOTH"
+    profile.extrude = 0.045
+    profile.bevel_depth = 0.095
+    profile.bevel_resolution = 5
+
+    def contour(points):
+        spline = profile.splines.new("POLY")
+        spline.points.add(len(points) - 1)
+        for point, (u, v) in zip(spline.points, points):
+            point.co = (*xy(u, v), 0, 1)
+        spline.use_cyclic_u = True
+
+    # Start on the right edge of the stem, walk around the bit, and join
+    # the bow just off its crown. The opening between the teeth faces left.
+    join = 0.19
+    outer = [
+        (-0.5, -4.8),
+        (-2, -3.5),
+        (-2, 3.5),
+        (0, 5.2),
+        (2, 5.2),
+        (2, 40),
+        (3.5, 41.5),
+        (13.5, 41.5),
+        (15, 40),
+        (15, 17),
+        (43, 17),
+        (43, 38.5),
+        (44.5, 40),
+        (54, 40),
+        (55.5, 38.5),
+        (55.5, 5.2),
+    ]
+
+    def bow_point(angle, along, across):
+        # The artist drew the long axis of the bow closer to horizontal than
+        # the teeth. Both its inner and outer edges share that cant.
+        v = across * sin(angle)
+        return (187 - along * cos(angle) - 0.22 * v, v)
+
+    for j in range(121):
+        angle = join + (2 * pi - 2 * join) * j / 120
+        outer.append(bow_point(angle, 21.8, 28.8))
+    contour(outer)
+    # Winding opposite the outer spline cuts the handhold out of the key.
+    contour([bow_point(-t * 2 * pi / 96, 13.6, 20.5) for t in range(96)])
+
+    obj = bpy.data.objects.new("Key • two-tooth bit, shank and oval bow", profile)
+    group.objects.link(obj)
+    profile.materials.append(mat)
+    # Form a low, rolled shoulder instead of a wire floating above the datum.
+    # The beak sits in front of the shank at the grip.
+    obj.scale.z = 5.35
+    obj.location.z = 0.69
+
+
 def make_crest(scene):
     mat = material("Plain sculpting plaster", (0.74, 0.74, 0.74), roughness=0.82)
     root = collection(scene, "Crest sculpture")
@@ -627,55 +696,6 @@ def make_crest(scene):
         groups.append(group)
     torse(groups[0], mat)
     castle(groups[1], mat)
-    key = groups[2]
-    tube(
-        key,
-        "Key • cylindrical stem",
-        [xyz(69, 32, 1.48), xyz(133, 192, 1.48)],
-        0.29,
-        mat,
-    )
-    for t in (0.83, 0.94):
-        x, y = 69 + 64 * t, 32 + 160 * t
-        tube(
-            key,
-            "Key • turned collar",
-            [xyz(x - 6, y + 2.4, 1.49), xyz(x + 6, y - 2.4, 1.49)],
-            0.19,
-            mat,
-        )
-    ring = [
-        xyz(
-            136 + 26 * cos(2 * pi * j / 72),
-            206 + 16 * sin(2 * pi * j / 72) - 3 * cos(2 * pi * j / 72),
-            1.49,
-        )
-        for j in range(72)
-    ]
-    tube(key, "Key • pierced bow", ring, 0.31, mat, True)
-    prism(
-        key,
-        "Key • wards",
-        [
-            (69, 29),
-            (25, 41),
-            (31, 58),
-            (42, 55),
-            (40, 49),
-            (59, 44),
-            (63, 62),
-            (47, 67),
-            (52, 82),
-            (69, 77),
-            (72, 85),
-            (51, 91),
-            (54, 100),
-            (81, 91),
-        ],
-        0.86,
-        1.72,
-        0.08,
-        mat,
-    )
+    make_key(groups[2], mat)
     raven(groups[3], mat)
     return [o for g in groups for o in g.objects]

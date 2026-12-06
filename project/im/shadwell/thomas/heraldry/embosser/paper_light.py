@@ -10,6 +10,10 @@ from mathutils import Vector
 
 scene = bpy.data.scenes["03 • Paper at full closure"]
 lamp = scene.objects["Paper proof • raking daylight"]
+# The still proof opens under the left window. Only the raking rig moves.
+for group in scene.collection.children:
+    if group.name.startswith("Paper light • "):
+        group.hide_render = group != lamp.users_collection[0]
 base_x, base_y, elevation = lamp.location
 radius = hypot(base_x, base_y)
 initial = atan2(base_y, base_x)

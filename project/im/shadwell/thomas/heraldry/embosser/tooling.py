@@ -155,6 +155,9 @@ def assess(punch, cavity, sheet, thickness):
     # Diagnostic pairs refer to the sculpt in front view: a feature and its
     # nearest empty aperture or valley, not the page border.
     samples = {
+        "upper_key_tooth_over_notch": ((40, 50), (50, 70)),
+        "lower_key_tooth_over_notch": ((56, 89), (50, 70)),
+        "key_web_over_notch": ((70, 62), (50, 70)),
         "key_shaft_over_paper": ((125, 173), (110, 173)),
         "eye_over_cheek": ((220, 115), (220, 138)),
         "covert_over_channel": ((316, 254), (331, 250)),
@@ -181,6 +184,7 @@ def assess(punch, cavity, sheet, thickness):
         "minimum_vertical_tool_gap_mm": round(float(np.min(cavity - punch)), 5),
         "feature_contrast_mm": contrast,
         "open_arch_residual_mm": round(value_at(sheet, 330, 583) - thickness / 2, 5),
+        "key_notch_residual_mm": round(value_at(sheet, 50, 70) - thickness / 2, 5),
         "key_hole_residual_mm": round(value_at(sheet, 136, 206) - thickness / 2, 5),
     }
 
@@ -189,6 +193,9 @@ def design_checks(metrics):
     """Studio proofing targets, expressed as measurable contrasts on the loaded sheet."""
     failures = []
     for name, minimum in {
+        "upper_key_tooth_over_notch": 0.070,
+        "lower_key_tooth_over_notch": 0.070,
+        "key_web_over_notch": 0.070,
         "key_shaft_over_paper": 0.095,
         "eye_over_cheek": 0.060,
         "covert_over_channel": 0.030,
@@ -204,6 +211,10 @@ def design_checks(metrics):
     if metrics["maximum_sheet_slope_deg"] > 30:
         failures.append(
             "die too steep: the loaded sheet exceeds the 30 degree design target"
+        )
+    if metrics["key_notch_residual_mm"] > 0.015:
+        failures.append(
+            "opening between the two key teeth exceeds 0.015 mm residual rise"
         )
     if max(metrics["open_arch_residual_mm"], metrics["key_hole_residual_mm"]) > 0.015:
         failures.append("open arch or key bow exceeds 0.015 mm residual rise")
