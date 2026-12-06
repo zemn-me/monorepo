@@ -1,5 +1,6 @@
 """Build a magnetic rail for the 23-inch top edge of a silk rug."""
 from importlib.resources import files
+from math import radians, tan
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from PySide import QtCore, QtGui
@@ -17,6 +18,13 @@ MID = LENGTH / 2
 ENTRY, SEAT = 19.05, 31.75  # heights from bottom of rail
 HEAD, NECK, LIP, DEPTH = 9.525, 4.7625, 4, 8
 FRONT_RADIUS = 1.5
+# A 2 × 1/2 × 1/8 inch brass strap, with the two screws at its end radii.
+STRAP_WIDTH, STRAP_THICKNESS, SCREW_PITCH = 12.7, 3.175, 38.1
+SEAT_SIDE_CLEARANCE, MAGNET_ENDPLAY = 0.10, 0.20
+PILOT_DIA, PILOT_DEPTH = 25.4 * 5 / 64, 10.0
+SCREW_LENGTH, SCREW_MAJOR, SCREW_HEAD = 12.7, 2.845, 5.70
+STRAP_BORE, HEAD_ANGLE = 3.175, 82
+SEAT_Y = f"Dimensions.Skin + Dimensions.DiscThickness + {MAGNET_ENDPLAY} mm"
 BACK_IN = V(0, -1, 0)
 doc = App.newDocument("MagneticRugHanger")
 doc.Label = "Magnetic rug hanger"
@@ -32,7 +40,23 @@ for row, (label, alias, value) in enumerate([
     settings.set("A%d" % row, label)
     settings.set("B%d" % row, value)
     settings.setAlias("B%d" % row, alias)
-settings.setColumnWidth("A", 265)
+# These measured margins stay live in the editable workbook, even though the
+# included PDF is a snapshot. Keep stock in front of both the bit and screw.
+keeper_limits = [
+    ("Wood ahead of pilot tip", "PilotFrontWood", 3.0,
+     f"=B5 + B2 + {MAGNET_ENDPLAY} mm - {PILOT_DEPTH} mm"),
+    ("Wood ahead of screw tip", "ScrewFrontWood", 3.0,
+     f"=B5 + B2 + {MAGNET_ENDPLAY + STRAP_THICKNESS} mm - {SCREW_LENGTH} mm"),
+    ("Wall clearance above strap", "KeeperSetback", 0.3,
+     f"={STOCK} mm - B5 - B2 - {MAGNET_ENDPLAY + STRAP_THICKNESS} mm"),
+    ("Wood between screw and pocket", "KeeperSideWood", 3.0,
+     f"={(SCREW_PITCH - SCREW_MAJOR) / 2} mm - (B1 + B3) / 2"),
+]
+for row, (label, alias, minimum, formula) in enumerate(keeper_limits, 6):
+    settings.set(f"A{row}", f"{label} (min {minimum:g} mm)")
+    settings.set(f"B{row}", formula)
+    settings.setAlias(f"B{row}", alias)
+settings.setColumnWidth("A", 300)
 settings.setColumnWidth("B", 90)
 doc.recompute()
 
@@ -86,15 +110,69 @@ pocket_row = circle_row("PocketCenters", "Dimensions.DiscDiameter + Dimensions.C
 cutter = extrude("PocketTool", pocket_row, V(0, 1, 0),
                  f"{STOCK} mm - Dimensions.Skin")
 cutter.setExpression("Placement.Base.y", "Dimensions.Skin")
+# All keeper geometry is built relative to the recess floor. Both plates and
+# pilots follow the same plane when magnet thickness or the front skin changes.
+def capsule(x, radius, depth):
+    z = HEIGHT / 2
+    x1, x2 = x - SCREW_PITCH / 2, x + SCREW_PITCH / 2
+    bridge = Part.makeBox(SCREW_PITCH, depth, 2 * radius, V(x1, 0, z - radius))
+    ends = [Part.makeCylinder(radius, depth, V(cx, 0, z), V(0, 1, 0)) for cx in (x1, x2)]
+    return bridge.multiFuse(ends).removeSplitter()
+
+
+def located_feature(name, label, shape):
+    obj = doc.addObject("Part::Feature", name)
+    obj.Label, obj.Shape = label, shape
+    obj.setExpression("Placement.Base.y", SEAT_Y)
+    return obj
+
+
+hardware = doc.addObject("App::DocumentObjectGroup", "Retainers")
+hardware.Label = "Removable brass keepers"
+recesses = []
+half_angle = radians(HEAD_ANGLE / 2)
+for i in range(COUNT):
+    x = (i + 0.5) * PITCH
+    recess = capsule(x, STRAP_WIDTH / 2 + SEAT_SIDE_CLEARANCE, STOCK)
+    plate = capsule(x, STRAP_WIDTH / 2, STRAP_THICKNESS)
+    for end, dx in enumerate((-SCREW_PITCH / 2, SCREW_PITCH / 2)):
+        floor = V(x + dx, 0, HEIGHT / 2)
+        top = floor + V(0, STRAP_THICKNESS, 0)
+        pilot = Part.makeCylinder(PILOT_DIA / 2, PILOT_DEPTH, floor, BACK_IN)
+        recess = recess.fuse(pilot)
+        bore = Part.makeCylinder(STRAP_BORE / 2, STRAP_THICKNESS, top, BACK_IN)
+        sink = Part.makeCone(SCREW_HEAD / 2, STRAP_BORE / 2,
+                             (SCREW_HEAD - STRAP_BORE) / (2 * tan(half_angle)), top, BACK_IN)
+        plate = plate.cut(bore.fuse(sink))
+        # Nominal screw envelope; thread engagement is represented by the major diameter.
+        head_depth = (SCREW_HEAD - SCREW_MAJOR) / (2 * tan(half_angle))
+        head = Part.makeCone(SCREW_HEAD / 2, SCREW_MAJOR / 2, head_depth, top, BACK_IN)
+        shank_length = SCREW_LENGTH - head_depth - SCREW_MAJOR
+        shank = Part.makeCylinder(SCREW_MAJOR / 2, shank_length, top + BACK_IN * head_depth, BACK_IN)
+        tip = Part.makeCone(SCREW_MAJOR / 2, 0, SCREW_MAJOR,
+                            top + BACK_IN * (SCREW_LENGTH - SCREW_MAJOR), BACK_IN)
+        drive = Part.makeBox(SCREW_HEAD, 0.65, 0.7,
+                             top + V(-SCREW_HEAD / 2, -0.65, -0.35))
+        screw = located_feature(f"KeeperScrew{i+1}{end+1}", f"Keeper {i+1} | #4 × ½ in screw {end+1}",
+                                head.fuse(shank).fuse(tip).cut(drive).removeSplitter())
+        hardware.addObject(screw)
+    keeper = located_feature(f"Keeper{i+1}", f"Brass keeper {i+1}", plate.removeSplitter())
+    hardware.addObject(keeper)
+    recesses.append(recess.removeSplitter())
+
+seat_tool = located_feature("KeeperSeatTool", "Keeper mortises and blind pilots", Part.makeCompound(recesses))
+seated = doc.addObject("Part::Cut", "KeeperBlank")
+seated.Label = "Rail blank with keeper seats"
+seated.Base, seated.Tool = blank, seat_tool
 rail = doc.addObject("Part::Cut", "Rail")
 rail.Label = f"Wood rail | {COUNT} rear-loaded magnet pockets"
-rail.Base, rail.Tool = blank, cutter
+rail.Base, rail.Tool = seated, cutter
 rail.ViewObject.ShapeColor = (0.77, 0.57, 0.37)
 rail.ViewObject.LineColor = (0.25, 0.15, 0.08)
 
 disc_row = circle_row("DiscCenters", "Dimensions.DiscDiameter")
-inner = extrude("BondedDiscs", disc_row, V(0, 1, 0))
-inner.Label = f"{COUNT} bonded discs | behind wood face"
+inner = extrude("CapturedDiscs", disc_row, V(0, 1, 0))
+inner.Label = f"{COUNT} captured discs | behind wood face"
 inner.setExpression("Placement.Base.y", "Dimensions.Skin")
 outer = extrude("LooseDiscs", disc_row, V(0, -1, 0))
 outer.Label = f"{COUNT} loose discs | room side"
@@ -123,7 +201,11 @@ doc.recompute()
 for feature, material in ((rail, "Hardwood"), (inner, "N52 neodymium"), (outer, "N52 neodymium"), (rug, "Silk")):
     feature.addProperty("App::PropertyString", "StockMaterial", "Material")
     feature.StockMaterial = material
-for feature in (pocket_row, disc_row, blank, cutter):
+for feature in hardware.Group:
+    feature.addProperty("App::PropertyString", "StockMaterial", "Material")
+    feature.StockMaterial = "Solid brass"
+    feature.ViewObject.ShapeColor = (0.77, 0.63, 0.32)
+for feature in (pocket_row, disc_row, blank, seat_tool, seated, cutter):
     feature.Visibility = False
 rail.Visibility = True
 Gui.activeDocument().activeView().viewAxonometric()
@@ -131,6 +213,11 @@ Gui.activeDocument().activeView().fitAll()
 # A PDF stored on a Printables group member travels with the native document.
 # Draw in millimetres at ten printer units per mm (254 dpi), including both tile axes.
 def write_marking_template(path):
+    for label, alias, minimum, _ in keeper_limits:
+        actual = getattr(settings, alias).Value
+        if actual < minimum:
+            raise ValueError(f"Cannot print keeper layout: {label} is {actual:.2f} mm; "
+                             f"the minimum for this hardware is {minimum:g} mm.")
     # Headless builds may have no system fonts. The FreeCAD distribution includes
     # Matplotlib's regular and bold DejaVu faces; register both before painting.
     font_dir = files("matplotlib").joinpath("mpl-data", "fonts", "ttf")
@@ -172,6 +259,7 @@ def write_marking_template(path):
     pockets = pocket_row.Geometry
     diameter = 2 * pockets[0].Radius
     skin = settings.Skin.Value
+    mortise_depth = STOCK - skin - settings.DiscThickness.Value - MAGNET_ENDPLAY
     painter.setPen(QtGui.QPen(QtGui.QColor("#172b32"), 2))
     for tile in range(3):
         if tile and not writer.newPage():
@@ -194,6 +282,16 @@ def write_marking_template(path):
             cx, cy = origin + circle.Center.x, bottom - circle.Center.y
             painter.drawEllipse(point(cx, cy), circle.Radius * unit, circle.Radius * unit)
             cross(cx, cy, 2)
+            r = STRAP_WIDTH / 2 + SEAT_SIDE_CLEARANCE
+            painter.save()
+            pen = painter.pen()
+            pen.setStyle(QtCore.Qt.DashLine)
+            painter.setPen(pen)
+            painter.drawRoundedRect(box(cx - SCREW_PITCH / 2 - r, cy - r,
+                                        SCREW_PITCH + 2 * r, 2 * r), r * unit, r * unit)
+            painter.restore()
+            for dx in (-SCREW_PITCH / 2, SCREW_PITCH / 2):
+                cross(cx + dx, cy, 1.8)
         # Solid line is the surface opening swept by the round shank and the plunge head.
         cx, entry_y, seat_y = origin + MID, bottom - ENTRY, bottom - SEAT
         entry = QtGui.QPainterPath()
@@ -223,12 +321,52 @@ def write_marking_template(path):
             painter.restore()
             text(x - 10, top - 12, "Join " + ("A" if join == 1 else "B"), 3.2, True)
 
-        text(18, 148, "Mark the four circles at their centers", 4.2, True)
-        text(18, 156, f"Flat-bottom pockets: Ø {diameter:.1f} mm. Depth {STOCK - skin:.2f} mm in {STOCK:.2f} mm stock.")
-        text(18, 163, f"Leave {skin:.2f} mm of solid walnut at the front, including under each center mark.")
-        text(18, 175, "Center keyhole (sheet 2)", 4.2, True)
-        text(18, 183, f"Plunge at lower cross; travel up {SEAT - ENTRY:g} mm to upper cross, then return to entry.")
-        text(18, 190, f"Head Ø {HEAD:g} mm, neck {NECK:g} mm, depth {DEPTH:g} mm, rear lip {LIP:g} mm.")
+        text(18, 62, "Large circles = magnet pockets     ·     Dashed capsules = shallow keeper seats     ·     Paired crosses = screw pilots", 3.2)
+        if tile == 2:
+            text(18, 143, "Keeper section along the rail", 4.2, True)
+            # Rear face is up. Take the section through the center of one disc.
+            x, front = 54, 169
+            back = front - STOCK
+            seat = back + mortise_depth
+            pocket_radius = diameter / 2
+            half_seat = (SCREW_PITCH + STRAP_WIDTH) / 2 + SEAT_SIDE_CLEARANCE
+            wood = [(x-35, back), (x-half_seat, back), (x-half_seat, seat),
+                    (x-pocket_radius, seat), (x-pocket_radius, front-skin),
+                    (x+pocket_radius, front-skin), (x+pocket_radius, seat),
+                    (x+half_seat, seat), (x+half_seat, back), (x+35, back),
+                    (x+35, front), (x-35, front)]
+            painter.save()
+            painter.setBrush(QtGui.QColor("#e8d8c4"))
+            painter.drawPolygon(QtGui.QPolygonF([point(px, py) for px, py in wood]))
+            painter.setBrush(QtGui.QColor("#c5cbd0"))
+            disc_dia = settings.DiscDiameter.Value
+            disc_thick = settings.DiscThickness.Value
+            painter.drawRect(box(x - disc_dia/2, front-skin-disc_thick, disc_dia, disc_thick))
+            painter.setBrush(QtGui.QColor("#c3a05c"))
+            length = SCREW_PITCH + STRAP_WIDTH
+            painter.drawRect(box(x-length/2, seat-STRAP_THICKNESS, length, STRAP_THICKNESS))
+            for dx in (-SCREW_PITCH / 2, SCREW_PITCH / 2):
+                line(x + dx, seat-STRAP_THICKNESS, x + dx, seat-STRAP_THICKNESS+SCREW_LENGTH)
+            painter.restore()
+            text(96, 154, "Back: recessed brass strap screws to walnut shoulders.", 3.1)
+            text(96, 160, f"Disc has {MAGNET_ENDPLAY:.2f} mm axial play; avoid clamping it.", 3.1)
+            text(96, 166, f"Front: {skin:g} mm of intact wood between disc and rug.", 3.1)
+        else:
+            text(18, 148, "Four rear magnet pockets", 4.2, True)
+            text(18, 156, f"Flat-bottom pockets: Ø {diameter:.1f} mm. Depth {STOCK - skin:.2f} mm in {STOCK:.2f} mm stock.")
+            text(18, 163, f"Leave {skin:.2f} mm of solid walnut at the front, including under each center mark.")
+        if tile == 1:
+            text(18, 175, "Center keyhole", 4.2, True)
+            text(18, 183, f"Plunge at lower cross; travel up {SEAT - ENTRY:g} mm to upper cross, then return to entry.")
+            text(18, 190, f"Head Ø {HEAD:g} mm, neck {NECK:g} mm, depth {DEPTH:g} mm, rear lip {LIP:g} mm.")
+        elif tile == 0:
+            text(18, 175, "Four shallow capsule seats", 4.2, True)
+            text(18, 183, f"Route dashed outline {mortise_depth:.2f} mm deep from the rail back; leave both end shoulders.")
+            text(18, 190, f"Two 5/64 in pilots per seat, {SCREW_PITCH:g} mm apart. Limit bit tip to {PILOT_DEPTH:g} mm below seat floor.")
+        else:
+            text(18, 175, "Four removable brass keepers", 4.2, True)
+            text(18, 183, "Cut 2 × ½ × 1/8 in brass strips. Round each end to R6.35 mm. Drill 1/8 in through each end center.")
+            text(18, 190, "Countersink 82° to suit #4 × ½ in brass flatheads. Seat strips on wood; check for slight disc play.")
         painter.drawRect(box(228, 152, 25.4, 25.4))
         text(220, 186, "1 in × 1 in  /  25.4 mm", 3.2)
         text(18, 202, f"Finished rail: {LENGTH:g} × {HEIGHT:g} mm ({LENGTH / 25.4:g} × {HEIGHT / 25.4:g} in). Ease front perimeter R{FRONT_RADIUS:g} mm.", 3.1)
