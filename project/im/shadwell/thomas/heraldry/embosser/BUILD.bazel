@@ -1,0 +1,56 @@
+# Blender supplies bpy, mathutils and NumPy to the three build scripts.
+# gazelle:python_extension disabled
+# gazelle:map_kind py_test py_test @rules_python//python:defs.bzl
+load("@rules_python//python:defs.bzl", "py_test")
+load("//bzl:rules.bzl", "bazel_lint")
+load("//md:rules.bzl", "md_files")
+
+genrule(
+    name = "embosser",
+    srcs = [
+        "build.py",
+        "crest_model.py",
+        "tooling.py",
+    ],
+    outs = [
+        "crest.blend",
+        "crest-depth-16.png",
+        "crest-master.png",
+        "die-depth-16.png",
+        "die-faces.png",
+        "measurements.json",
+        "paper-proof.png",
+        "press-open.png",
+    ],
+    cmd = '"$(execpath //sh/bin:blender)" --background --factory-startup --python-exit-code 1 --python "$(execpath build.py)" -- --out "$(@D)"',
+    tools = ["//sh/bin:blender"],
+)
+
+py_test(
+    name = "embosser_test",
+    size = "small",
+    srcs = ["embosser_test.py"],
+    args = [
+        "$(rlocationpath :measurements.json)",
+        "$(rlocationpath :crest-depth-16.png)",
+        "$(rlocationpath :die-depth-16.png)",
+    ],
+    data = [
+        ":crest-depth-16.png",
+        ":die-depth-16.png",
+        ":measurements.json",
+    ],
+    main = "embosser_test.py",
+    deps = ["@rules_python//python/runfiles"],
+)
+
+md_files(
+    name = "md",
+    srcs = ["README.md"],
+    visibility = ["//:__subpackages__"],
+)
+
+bazel_lint(
+    name = "bazel_lint",
+    srcs = ["BUILD.bazel"],
+)

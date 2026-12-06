@@ -1,0 +1,397 @@
+"""Build the editable master, model-derived map, die pair and closed-paper proof."""
+
+import argparse
+import json
+from pathlib import Path
+import sys
+
+import bpy
+from math import pi
+from mathutils import Vector
+from mathutils.bvhtree import BVHTree
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import crest_model as art
+import tooling as tools
+
+
+def setup_scene(scene):
+    scene.unit_settings.system = "METRIC"
+    scene.unit_settings.scale_length = 0.001
+    scene.unit_settings.length_unit = "MILLIMETERS"
+    scene.world = bpy.data.worlds.new(scene.name + " studio")
+    scene.world.use_nodes = True
+    scene.world.node_tree.nodes["Background"].inputs[0].default_value = (
+        0.68,
+        0.72,
+        0.78,
+        1,
+    )
+    scene.world.node_tree.nodes["Background"].inputs[1].default_value = 0.40
+    scene.render.engine = "CYCLES"
+    scene.cycles.device = "CPU"
+    scene.cycles.samples = 24
+    scene.cycles.use_denoising = True
+    scene.render.resolution_x = 850
+    scene.render.resolution_y = 880
+    scene.render.resolution_percentage = 100
+    scene.render.image_settings.file_format = "PNG"
+
+
+def point_at(obj, point):
+    obj.rotation_euler = (
+        (Vector(point) - obj.location).to_track_quat("-Z", "Y").to_euler()
+    )
+
+
+def studio(scene, position, target, scale, paper=False):
+    data = bpy.data.cameras.new("Orthographic camera")
+    data.type = "ORTHO"
+    data.ortho_scale = scale
+    camera = bpy.data.objects.new(scene.name + " • camera", data)
+    scene.collection.objects.link(camera)
+    camera.location = position
+    point_at(camera, target)
+    scene.camera = camera
+    lights = [
+        ((-34, 20, 33), 38000, 21),
+        ((23, -8, 30), 11000, 20),
+        ((24, 26, 11), 16500, 12),
+    ]
+    if paper:
+        scene.world.node_tree.nodes["Background"].inputs[1].default_value = 0.10
+        scene.cycles.samples = 48
+        lights = [((-39, 9, 6), 53000, 5), ((4, 24, 38), 2700, 27)]
+    for i, (loc, power, size) in enumerate(lights):
+        data = bpy.data.lights.new("Softbox", "AREA")
+        data.energy = power
+        data.shape = "DISK"
+        data.size = size
+        obj = bpy.data.objects.new(scene.name + " • light " + str(i + 1), data)
+        scene.collection.objects.link(obj)
+        obj.location = loc
+        point_at(obj, target)
+    return camera
+
+
+def floor(scene, z, mat):
+    g = art.collection(scene, "Studio surface")
+    return art.mesh_object(
+        g,
+        "Studio surface",
+        [(-100, -100, z), (100, -100, z), (100, 100, z), (-100, 100, z)],
+        [(0, 1, 2, 3)],
+        mat,
+        False,
+    )
+
+
+def grid_object(group, name, z, mat, back=None, reverse=False):
+    n = z.shape[0]
+    axis = np.linspace(-tools.FIELD_MM / 2, tools.FIELD_MM / 2, n)
+    x, y = np.meshgrid(axis, axis)
+    verts = np.stack((x, y, z), axis=-1).reshape((-1, 3)).tolist()
+    cells = np.arange(n * n).reshape(n, n)
+    faces = (
+        np.stack(
+            (cells[:-1, :-1], cells[:-1, 1:], cells[1:, 1:], cells[1:, :-1]), axis=-1
+        )
+        .reshape((-1, 4))
+        .tolist()
+    )
+    if back is not None:
+        boundary = np.concatenate(
+            [cells[0, :], cells[1:, -1], cells[-1, -2::-1], cells[-2:0:-1, 0]]
+        )
+        start = len(verts)
+        verts.extend([(verts[idx][0], verts[idx][1], back) for idx in boundary])
+        center = len(verts)
+        verts.append((0, 0, back))
+        for i, v in enumerate(boundary):
+            j = (i + 1) % len(boundary)
+            faces.extend(
+                [
+                    (int(boundary[j]), int(v), start + i, start + j),
+                    (center, start + j, start + i),
+                ]
+            )
+    if reverse:
+        faces = [tuple(reversed(face)) for face in faces]
+    obj = art.mesh_object(group, name, verts, faces, mat)
+    if back is not None:
+        # Preserve sharp vertical plate edges while smoothing the cut surface.
+        flags = np.zeros(len(faces), dtype=np.bool_)
+        flags[: (n - 1) ** 2] = True
+        obj.data.polygons.foreach_set("use_smooth", flags)
+        obj.data.update()
+    return obj
+
+
+def add_keys(obj, states):
+    obj.shape_key_add(name="Flat paper")
+    n = len(obj.data.vertices)
+    positions = np.empty(3 * n, dtype=np.float32)
+    obj.data.vertices.foreach_get("co", positions)
+    for fraction, height in states[1:]:
+        frame = 20 + round(40 * fraction)
+        key = obj.shape_key_add(name=f"Stroke {fraction:.0%}")
+        positions[2::3] = height.ravel()
+        key.data.foreach_set("co", positions)
+        for f, v in [(frame - 4, 0), (frame, 1), (frame + 4, 0)]:
+            key.value = v
+            key.keyframe_insert(data_path="value", frame=f)
+    action = obj.data.shape_keys.animation_data.action
+    action.name = "Constrained paper displacement"
+    for curve in action.fcurves:
+        for key in curve.keyframe_points:
+            key.interpolation = "LINEAR"
+
+
+def check_tool_mesh(punch, die, pitch, paper_mm):
+    # Nearest point on the triangulated female surface, independent of the
+    # height-array offset algorithm used to generate that die.
+    tree = BVHTree.FromObject(die, bpy.context.evaluated_depsgraph_get())
+    n = punch.shape[0]
+    axis = (np.arange(n) - (n - 1) / 2) * pitch
+    # Skip only the perimeter where the back and vertical walls meet the face.
+    minimum = float("inf")
+    count = 0
+    for i in range(1, n - 1):
+        for j in range(1, n - 1):
+            distance = tree.find_nearest((axis[j], axis[i], punch[i, j]))[3]
+            minimum = min(minimum, distance)
+            count += 1
+    if minimum < paper_mm - 0.002:
+        raise ValueError(
+            f"Tool clearance {minimum:.4f} mm is too small for {paper_mm:.4f} mm paper"
+        )
+    return {
+        "nearest_triangle_clearance_min_mm": round(minimum, 6),
+        "clearance_points_checked": count,
+    }
+
+
+def render(scene, path):
+    scene.render.filepath = str(path)
+    bpy.ops.render.render(write_still=True, scene=scene.name)
+
+
+def main():
+    args = argparse.ArgumentParser()
+    args.add_argument("--out", type=Path, required=True)
+    args.add_argument("--depth-mm", type=float, default=0.28)
+    args.add_argument("--paper-mm", type=float, default=tools.PAPER_MM)
+    args.add_argument("--skip-renders", action="store_true")
+    args.add_argument(
+        "--master",
+        type=Path,
+        help="Read the editable Crest sculpture collection from a .blend file.",
+    )
+    args.add_argument(
+        "--check-only",
+        action="store_true",
+        help="Check one setting and omit studio files and depth sweep.",
+    )
+    options = args.parse_args(sys.argv[sys.argv.index("--") + 1 :])
+    if not 0 < options.depth_mm <= 1 or not 0.04 <= options.paper_mm <= 0.35:
+        args.error(
+            "Expected a positive relief up to 1 mm and paper caliper 0.04–0.35 mm."
+        )
+    out = options.out.resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    master = bpy.context.scene
+    master.name = "01 • Editable crest master"
+    setup_scene(master)
+    if options.master:
+        with bpy.data.libraries.load(str(options.master.resolve()), link=False) as (
+            source,
+            target,
+        ):
+            if "Crest sculpture" not in source.collections:
+                raise ValueError(
+                    "The input .blend must contain the collection 'Crest sculpture'."
+                )
+            target.collections = ["Crest sculpture"]
+        root = target.collections[0]
+        master.collection.children.link(root)
+        objects = [
+            obj
+            for obj in root.all_objects
+            if obj.type in {"MESH", "CURVE", "SURFACE", "FONT", "META"}
+        ]
+    else:
+        objects = art.make_crest(master)
+    bpy.context.view_layer.update()
+    raw = tools.sample_master(objects, bpy.context.evaluated_depsgraph_get())
+    original_peak = float(raw.max())
+    if not np.isfinite(original_peak) or original_peak <= 0:
+        raise ValueError("The master has no positive relief inside the working area.")
+    if np.any(raw[[0, -1], :]) or np.any(raw[:, [0, -1]]):
+        raise ValueError(
+            "The master intersects the boundary of the 34 mm working area."
+        )
+    calibrated = tools.write_height(out / "crest-depth-16.png", raw / original_peak)
+    profile = tools.shoulder(calibrated)
+    tool_profile = tools.write_height(out / "die-depth-16.png", profile)
+    board = art.material("Studio slate", (0.046, 0.055, 0.065), 0.06, 0.71)
+    floor(master, -0.24, board)
+    studio(master, (0, -9, 76), (0, 0, 0), 36)
+    master["Height map white (mm)"] = original_peak
+    master["Pixel spacing (mm)"] = tools.PITCH
+    press = bpy.data.scenes.new("02 • Embosser stroke")
+    bpy.context.window.scene = press
+    setup_scene(press)
+    brass = art.material("Machined brass", (0.43, 0.241, 0.07), 0.68, 0.34)
+    steel = art.material("Counterdie • satin steel", (0.245, 0.28, 0.32), 0.66, 0.38)
+    paper = art.material("Uncoated writing paper", (0.85, 0.82, 0.75), 0, 0.78)
+    g = art.collection(press, "Matched tooling • registered in working position")
+    h = options.depth_mm * tool_profile
+    cavity, states, travel = tools.paper_contact(
+        h, options.paper_mm, tools.ALLOWANCE_MM
+    )
+    positive = grid_object(g, "Positive punch • rises from below", h, brass, back=-2.5)
+    negative = grid_object(
+        g, "Negative die • cavity faces down", cavity, steel, back=2.9, reverse=True
+    )
+    ng = art.collection(press, "Paper • animated contact solution")
+    sheet = grid_object(ng, "Paper midsurface", states[0][1], paper)
+    add_keys(sheet, states)
+    mod = sheet.modifiers.new("Paper caliper", "SOLIDIFY")
+    mod.thickness = options.paper_mm
+    mod.offset = 0
+    bpy.context.view_layer.update()
+    validation = check_tool_mesh(h, negative, tools.PITCH, options.paper_mm)
+    measured = tools.assess(h, cavity, states[-1][1], options.paper_mm) | validation
+    measured["design_failures"] = tools.design_checks(measured)
+    if options.check_only:
+        (out / "measurements.json").write_text(json.dumps(measured, indent=2) + "\n")
+        if measured["design_failures"]:
+            raise ValueError("; ".join(measured["design_failures"]))
+        return
+    # Exploded approach, then controlled displacement. The final frame holds a
+    # loaded sheet; no post-release behaviour is assumed.
+    for obj, frames in [
+        (positive, [(1, -5), (20, -travel), (60, 0)]),
+        (negative, [(1, 7), (20, 0), (60, 0)]),
+    ]:
+        for f, z in frames:
+            obj.location.z = z
+            obj.keyframe_insert(data_path="location", frame=f)
+        for fc in obj.animation_data.action.fcurves:
+            for key in fc.keyframe_points:
+                key.interpolation = "LINEAR"
+    press.frame_start = 1
+    press.frame_end = 60
+    press.render.fps = 15
+    for name, f in [("Open", 1), ("Sheet captured", 20), ("Full closure", 60)]:
+        press.timeline_markers.new(name, frame=f)
+    press.frame_set(1)
+    studio(press, (36, -51, 31), (0, 0, 1), 59)
+    proof = bpy.data.scenes.new("03 • Paper at full closure")
+    bpy.context.window.scene = proof
+    setup_scene(proof)
+    pg = art.collection(proof, "Loaded paper")
+    final_sheet = states[-1][1]
+    face = grid_object(
+        pg,
+        "Embossed paper • upper face",
+        tools.outward(final_sheet, options.paper_mm / 2),
+        paper,
+    )
+    floor(proof, options.paper_mm - 0.001, paper)
+    studio(proof, (0, -6, 77), (0, 0, 0.1), 35, paper=True)
+    faces = bpy.data.scenes.new("04 • Opposed die faces")
+    setup_scene(faces)
+    die_group = art.collection(faces, "Tool faces turned toward viewer")
+    for source, x, turn in [(positive, -18.8, False), (negative, 18.8, True)]:
+        duplicate = bpy.data.objects.new(source.name, source.data)
+        die_group.objects.link(duplicate)
+        duplicate.location = (x, 0, 0.42 if turn else 0)
+        if turn:
+            duplicate.rotation_euler.y = pi
+    floor(faces, -3, board)
+    studio(faces, (0, -10, 100), (0, 0, 0), 78)
+    faces.render.resolution_x = 1250
+    faces.render.resolution_y = 660
+    report = {
+        "blender": bpy.app.version_string,
+        "crest_master_objects": len(objects),
+        "model_peak_z_mm": round(original_peak, 6),
+        "field_mm": tools.FIELD_MM,
+        "map_grid": tools.GRID,
+        "sample_pitch_mm": tools.PITCH,
+        "paper_caliper_mm": options.paper_mm,
+        "added_normal_clearance_mm": tools.ALLOWANCE_MM,
+        "shoulder_gaussian_sigma_mm": 0.15,
+        "actual_setting": measured,
+        "stroke": [
+            {
+                "fraction": round(fraction, 2),
+                "punch_tip_above_flat_mm": round(
+                    float(h.max()) - (1 - fraction) * travel, 5
+                ),
+                "sheet_rise_mm": round(float(height.max()) - options.paper_mm / 2, 5),
+            }
+            for fraction, height in states
+        ],
+        "depth_sweep": [],
+    }
+    for depth in sorted({0.14, options.depth_mm, 0.42}):
+        if depth == options.depth_mm:
+            report["depth_sweep"].append(
+                tools.assess(h, cavity, final_sheet, options.paper_mm)
+            )
+            continue
+        candidate = tool_profile * depth
+        other, snapshots, _ = tools.paper_contact(
+            candidate, options.paper_mm, tools.ALLOWANCE_MM
+        )
+        report["depth_sweep"].append(
+            tools.assess(candidate, other, snapshots[-1][1], options.paper_mm)
+        )
+    for row in report["depth_sweep"]:
+        row["design_failures"] = tools.design_checks(row)
+    (out / "measurements.json").write_text(json.dumps(report, indent=2) + "\n")
+    if measured["design_failures"]:
+        raise ValueError("; ".join(measured["design_failures"]))
+    print(json.dumps(report, indent=2), flush=True)
+    note = bpy.data.texts.new("Read me • dimensions and simulation")
+    note.write(
+        "Use the scene menu for the editable sculpt, closing dies, or pressed paper.\n"
+        "The master is sculpted geometry. A top-down ray measures each pixel in millimetres.\n"
+        "Frame 1 opens the press. Frame 60 shows the calculated paper under load.\n"
+        "The dies share working coordinates. Their opposed faces register when closed.\n"
+        "The sheet solver constrains transverse displacement only. Stock caliper,\n"
+        "forming force, permanent set and fibre failure need a physical press test.\n\n"
+        + json.dumps(report, indent=2)
+    )
+    bpy.context.window.scene = master
+    for screen in bpy.data.screens:
+        for area in screen.areas:
+            if area.type == "VIEW_3D":
+                space = area.spaces.active
+                space.region_3d.view_distance = 49
+                space.region_3d.view_rotation = (
+                    master.camera.rotation_euler.to_quaternion()
+                )
+                space.region_3d.view_location = (0, 0, 0.6)
+                space.region_3d.view_perspective = "ORTHO"
+                space.clip_end = 1000
+                space.overlay.show_overlays = False
+                space.shading.color_type = "MATERIAL"
+    bpy.context.preferences.filepaths.save_version = 0
+    bpy.ops.wm.save_as_mainfile(filepath=str(out / "crest.blend"), compress=True)
+    if not options.skip_renders:
+        for scene, name in [
+            (master, "crest-master.png"),
+            (proof, "paper-proof.png"),
+            (press, "press-open.png"),
+            (faces, "die-faces.png"),
+        ]:
+            render(scene, out / name)
+
+
+if __name__ == "__main__":
+    main()

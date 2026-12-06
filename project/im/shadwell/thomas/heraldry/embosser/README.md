@@ -1,0 +1,27 @@
+# Shadwell crest embosser
+
+The editable Blender master depicts the raven holding a key above the gateway and wreath. The portcullis is raised. The crest is approximately 30 mm tall on a 34 mm square working area. All scene coordinates are in millimetres.
+
+Build the scene, projections, die faces and proof with `./sh/bin/bazel build //project/im/shadwell/thomas/heraldry/embosser:embosser`. Run `./sh/bin/bazel test //project/im/shadwell/thomas/heraldry/embosser/...` for the depth sweep, aperture, tool-clearance and PNG tests.
+
+For an independent build, pass an absolute output directory to the pinned Blender launcher.
+
+```sh
+pkg=project/im/shadwell/thomas/heraldry/embosser
+./sh/bin/blender --background --factory-startup --python-exit-code 1 \
+  --python "$PWD/$pkg/build.py" -- --out /tmp/crest
+```
+
+To use hand edits, save the edited `Crest sculpture` collection in a Blender file. Append `--master /absolute/path/to/edited.blend` to the command. Use a separate output directory to retain the original. The optional `--depth-mm` and `--paper-mm` arguments change the punch travel amplitude and stock caliper respectively. Use `--check-only` to check a single design setting, or `--skip-renders` to save the scene and measurements without studio images.
+
+Open `crest.blend` and choose **02 • Embosser stroke** in the scene menu. Scrub frames 1–60 to close the dies. The other three scenes show the editable master, the paper surface at closure and both die faces side by side.
+
+## From sculpture to paper
+
+1. The master contains individually editable mesh and curve objects for the plumage, key, pierced wall, raised grille and two strands of the wreath.
+2. Orthographic rays intersect the evaluated meshes from the front. The linear 16-bit PNG stores the highest surface above the reference plane in each sample. Black is the plane, white is the measured master peak in `measurements.json`, and the top row is positive Y. Pixel centres span 34 mm from first to last.
+3. The die workflow rounds the projected shoulders with a 0.15 mm Gaussian and scales the peak to the requested emboss height. The second 16-bit PNG stores this tool profile. The lower punch and upper cavity have opposing working faces, registered in the same XY coordinates. An offset envelope accounts for paper thickness and a small working allowance. The model includes the dies and their closing stroke. Mounting and the lever linkage are press-specific.
+4. Frames 1–20 position the tools around a flat sheet. Frames 20–60 drive the lower punch up against the stationary cavity. At ten forming increments, a height-only sheet model relaxes bending and membrane terms between the two contact surfaces. Sheet thickness is measured normal to the surface using sampled offsets. Frame 60 and the paper proof represent the sheet **under load**.
+5. A separate nearest-triangle check measures clearance on the actual female mesh. The sweep compares 0.14, 0.28 and 0.42 mm relief. A 30° slope ceiling and local contrast floors of 0.020–0.070 mm are design targets for comparing these geometries. The open passage and key bow have a 0.015 mm residual-rise limit.
+
+The default caliper of 0.105 mm and 0.007 mm working allowance are assumptions. The model holds points fixed in the paper plane and estimates geometric extension. It has no measured fibre properties, press compliance, load curve, fracture or springback model. A test impression on the intended stock establishes the actual usable depth. The digital die faces have no maker-specific mount or machining allowance.

@@ -1,0 +1,85 @@
+"""Check the calibrated maps and contact measurements emitted by Blender."""
+
+import json
+from pathlib import Path
+import struct
+import sys
+import unittest
+import zlib
+
+from python.runfiles import runfiles
+
+
+def read_height(path):
+    contents = path.read_bytes()
+    if contents[:8] != b"\x89PNG\r\n\x1a\n":
+        raise ValueError("missing PNG signature")
+    offset = 8
+    payload = bytearray()
+    while offset < len(contents):
+        length, tag = struct.unpack_from(">I4s", contents, offset)
+        data = contents[offset + 8 : offset + 8 + length]
+        if tag == b"IHDR":
+            width, height, depth, colour, *_ = struct.unpack(">IIBBBBB", data)
+        elif tag == b"IDAT":
+            payload.extend(data)
+        offset += length + 12
+    raw = zlib.decompress(payload)
+    row_length = width * 2 + 1
+    if len(raw) != row_length * height:
+        raise ValueError("incorrect PNG payload size")
+    values = []
+    for row in range(height):
+        start = row * row_length
+        if raw[start] != 0:
+            raise ValueError("unexpected PNG filter")
+        values.extend(struct.unpack_from(f">{width}H", raw, start + 1))
+    return width, height, depth, colour, values
+
+
+class EmbosserTest(unittest.TestCase):
+    def test_shallow_and_deep_controls(self):
+        shallow, selected, deep = report["depth_sweep"]
+        self.assertTrue(any("too shallow" in f for f in shallow["design_failures"]))
+        self.assertEqual(selected["design_failures"], [])
+        self.assertTrue(any("too steep" in f for f in deep["design_failures"]))
+        self.assertEqual(
+            selected["punch_peak_mm"], report["actual_setting"]["punch_peak_mm"]
+        )
+
+    def test_paper_follows_punch_through_the_stroke(self):
+        stroke = report["stroke"]
+        self.assertEqual(len(stroke), 11)
+        for state in stroke:
+            expected_peak = max(0.0, state["punch_tip_above_flat_mm"])
+            self.assertAlmostEqual(state["sheet_rise_mm"], expected_peak, delta=0.008)
+        self.assertGreater(stroke[5]["sheet_rise_mm"], 0)
+        self.assertLess(stroke[5]["sheet_rise_mm"], stroke[-1]["sheet_rise_mm"] / 2)
+
+    def test_clearance_and_openings(self):
+        m = report["actual_setting"]
+        self.assertGreaterEqual(
+            m["nearest_triangle_clearance_min_mm"], report["paper_caliper_mm"]
+        )
+        self.assertGreater(m["clearance_points_checked"], 200000)
+        self.assertLess(m["open_arch_residual_mm"], 0.015)
+        self.assertLess(m["key_hole_residual_mm"], 0.015)
+
+    def test_linear_grayscale_delivery(self):
+        master = read_height(master_path)
+        die = read_height(die_path)
+        for width, height, depth, colour, values in [master, die]:
+            self.assertEqual((width, height), (report["map_grid"], report["map_grid"]))
+            self.assertEqual((depth, colour), (16, 0))
+            self.assertEqual((min(values), max(values)), (0, 65535))
+            self.assertGreater(len(set(values)), 1000)
+        self.assertNotEqual(master[-1], die[-1])
+
+
+if __name__ == "__main__":
+    files = runfiles.Create()
+    report_path, master_path, die_path = [
+        Path(files.Rlocation(p)) for p in sys.argv[1:]
+    ]
+    report = json.loads(report_path.read_text())
+    unittest.main(argv=[sys.argv[0]])
