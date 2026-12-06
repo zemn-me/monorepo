@@ -33,6 +33,9 @@ test('the rug rail publishes its printable template alongside the native design'
 	assert.ok(link, 'rug hanger template link');
 	const pdf = await readFile(path.join('project/me/zemn/build', link[1]));
 	assert.equal(pdf.subarray(0, 5).toString(), '%PDF-');
+	// A fontless Qt worker once emitted a valid PDF containing only rectangles.
+	assert.ok(pdf.includes('/FontFile2'), 'template embeds its TrueType font');
+	assert.ok(pdf.includes('/ToUnicode'), 'template includes a text character map');
 });
 
 test('print footers receive the page title in the initial HTML', async () => {
