@@ -66,7 +66,7 @@ require (
 	github.com/stretchr/testify v1.12.1
 	github.com/tdewolff/parse/v2 v2.25.0
 	github.com/tebeka/selenium v0.9.9
-	github.com/twilio/twilio-go v1.33.1
+	github.com/twilio/twilio-go v1.34.0
 	github.com/xeipuuv/gojsonschema v1.2.0
 	golang.org/x/image v0.48.0
 	golang.org/x/sync v0.25.0
