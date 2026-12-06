@@ -126,6 +126,36 @@ func TestExperimentsHydratesAcrossSeasons(t *testing.T) {
 	}
 }
 
+func TestArenaYawSliderTurnsCamera(t *testing.T) {
+	root, err := browserhelpers.FrontendRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	root.Path = "/experiments/arena"
+	driver, err := seleniumpkg.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer driver.Close()
+	if err := driver.Get(root.String()); err != nil {
+		t.Fatal(err)
+	}
+	yaw, err := browserhelpers.WaitForElement(driver, selenium.ByCSSSelector, `input[type="range"][aria-label="Yaw"]`, 20*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := yaw.SendKeys(selenium.EndKey); err != nil {
+		t.Fatal(err)
+	}
+	if err := browserhelpers.ClickElementWithRetry(driver, selenium.ByXPATH, `//summary[.="Controls & readings"]`, 20*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := browserhelpers.WaitForElement(driver, selenium.ByXPATH,
+		`//dt[.="forward"]/following-sibling::dd[.="0.00, 0.00, -1.00"]`, 10*time.Second); err != nil {
+		t.Fatalf("setting yaw to 180 degrees did not turn the camera backward: %v", err)
+	}
+}
+
 func TestFreeCADBookcaseConfigurations(t *testing.T) {
 	root, err := browserhelpers.FrontendRoot()
 	if err != nil {
