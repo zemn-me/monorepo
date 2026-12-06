@@ -60,14 +60,13 @@ require (
 	github.com/oapi-codegen/nethttp-middleware v1.3.1
 	github.com/oapi-codegen/runtime v1.8.0
 	github.com/openai/openai-go/v3 v3.111.0
-	github.com/openai/openai-go/v4 v4.0.0
 	github.com/russross/blackfriday/v2 v2.1.0
 	github.com/sergi/go-diff v1.4.5
 	github.com/sirupsen/logrus v1.10.2
 	github.com/stretchr/testify v1.12.1
 	github.com/tdewolff/parse/v2 v2.25.0
 	github.com/tebeka/selenium v0.9.9
-	github.com/twilio/twilio-go v1.33.1
+	github.com/twilio/twilio-go v1.34.0
 	github.com/xeipuuv/gojsonschema v1.2.0
 	golang.org/x/image v0.48.0
 	golang.org/x/sync v0.25.0
