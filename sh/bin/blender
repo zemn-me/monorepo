@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+export BLENDER_LAUNCH_DIRECTORY="$PWD"
+cd "$(dirname "${BASH_SOURCE[0]}")/../.."
+exec ./sh/bin/bazel run //sh/bin:blender -- "$@"
