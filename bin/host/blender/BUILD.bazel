@@ -1,0 +1,64 @@
+# Keep the optional desktop download out of the generated root Python venv.
+# gazelle:python_extension disabled
+# gazelle:map_kind py_binary py_binary @rules_python//python:defs.bzl
+load("@rules_python//python:defs.bzl", "py_binary")
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
+load("//bzl:rules.bzl", "bazel_lint")
+
+config_setting(
+    name = "windows_arm64",
+    constraint_values = [
+        "@platforms//cpu:aarch64",
+        "@platforms//os:windows",
+    ],
+)
+
+alias(
+    name = "release",
+    actual = select({
+        ":windows_arm64": "@blender_windows_arm64//file",
+        "@bazel_tools//src/conditions:darwin_arm64": "@blender_macos_arm64//file",
+        "@bazel_tools//src/conditions:darwin_x86_64": "@blender_macos_x86_64//file",
+        "@bazel_tools//src/conditions:linux_aarch64": "@blender_version_manifest//file",
+        "@bazel_tools//src/conditions:linux_x86_64": "@blender_linux_x86_64//file",
+        "@bazel_tools//src/conditions:windows_x64": "@blender_windows_x86_64//file",
+    }),
+    tags = ["manual"],
+)
+
+# The same executable must work as a Bazel tool, a test dependency and via bazel run.
+genrule(
+    name = "release_info",
+    srcs = [":release"],
+    outs = ["release_info.py"],
+    cmd = """printf 'ARCHIVE = "%s"\n' '$(rlocationpath :release)' > "$@" """,
+    tags = ["manual"],
+)
+
+py_binary(
+    name = "blender",
+    srcs = [
+        "__main__.py",
+        ":release_info",
+    ],
+    data = [":release"],
+    main = "__main__.py",
+    tags = ["manual"],
+    visibility = ["//:__subpackages__"],
+    deps = ["@rules_python//python/runfiles"],
+)
+
+sh_test(
+    name = "smoke",
+    size = "medium",
+    srcs = ["smoke.sh"],
+    data = [":blender"],
+    env = {"BLENDER_RUNFILE": "$(rlocationpath :blender)"},
+    tags = ["manual"],
+    deps = ["@rules_shell//shell/runfiles"],
+)
+
+bazel_lint(
+    name = "bazel_lint",
+    srcs = ["BUILD.bazel"],
+)

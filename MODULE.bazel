@@ -897,6 +897,80 @@ http_file(
     urls = ["https://github.com/FreeCAD/FreeCAD/releases/download/" + FREECAD_VERSION + "/FreeCAD_" + FREECAD_VERSION + "-Windows-x86_64-py311.7z"],
 )
 
+# Blender 4.5 LTS is the last series with an Intel macOS release.
+# renovate:
+#   datasource=github-tags
+#   versioning=semver
+#   depName=blender/blender
+#   extractVersion=^v(?<version>4\.5\.\d+)$
+BLENDER_VERSION = "4.5.17"
+
+http_file(
+    name = "blender_linux_x86_64",
+    downloaded_file_path = "blender-" + BLENDER_VERSION + "-linux-x64.tar.xz",
+    sha256 = "b7d09d1aa7c346fed1e56390e815dbf1589d47324734fbad9e2007fe75ca0b8d",
+    # auto-integrity
+    urls = [
+        "https://mirror.clarkson.edu/blender/release/Blender4.5/blender-" + BLENDER_VERSION + "-linux-x64.tar.xz",
+        "https://download.blender.org/release/Blender4.5/blender-" + BLENDER_VERSION + "-linux-x64.tar.xz",
+    ],
+)
+
+http_file(
+    name = "blender_macos_arm64",
+    downloaded_file_path = "blender-" + BLENDER_VERSION + "-macos-arm64.dmg",
+    sha256 = "42e93c32d8c7a2eff057139de332fbab029ba21d08163b14269e7c342163e406",
+    # auto-integrity
+    urls = [
+        "https://mirror.clarkson.edu/blender/release/Blender4.5/blender-" + BLENDER_VERSION + "-macos-arm64.dmg",
+        "https://download.blender.org/release/Blender4.5/blender-" + BLENDER_VERSION + "-macos-arm64.dmg",
+    ],
+)
+
+http_file(
+    name = "blender_macos_x86_64",
+    downloaded_file_path = "blender-" + BLENDER_VERSION + "-macos-x64.dmg",
+    sha256 = "52aacbe2adcde47d49634e48ae8097eab740a5522fb2c5ab76721753cb92cbba",
+    # auto-integrity
+    urls = [
+        "https://mirror.clarkson.edu/blender/release/Blender4.5/blender-" + BLENDER_VERSION + "-macos-x64.dmg",
+        "https://download.blender.org/release/Blender4.5/blender-" + BLENDER_VERSION + "-macos-x64.dmg",
+    ],
+)
+
+http_file(
+    name = "blender_windows_arm64",
+    downloaded_file_path = "blender-" + BLENDER_VERSION + "-windows-arm64.zip",
+    sha256 = "300c2e1e4fb5c2bb8eefcc843169690e2787bd9495b38589d780bc37b5de7b72",
+    # auto-integrity
+    urls = [
+        "https://mirror.clarkson.edu/blender/release/Blender4.5/blender-" + BLENDER_VERSION + "-windows-arm64.zip",
+        "https://download.blender.org/release/Blender4.5/blender-" + BLENDER_VERSION + "-windows-arm64.zip",
+    ],
+)
+
+http_file(
+    name = "blender_windows_x86_64",
+    downloaded_file_path = "blender-" + BLENDER_VERSION + "-windows-x64.zip",
+    sha256 = "282b9bfc14065d6341c0d70d83992f80bde09d99e0099bff260c94bbec93803d",
+    # auto-integrity
+    urls = [
+        "https://mirror.clarkson.edu/blender/release/Blender4.5/blender-" + BLENDER_VERSION + "-windows-x64.zip",
+        "https://download.blender.org/release/Blender4.5/blender-" + BLENDER_VERSION + "-windows-x64.zip",
+    ],
+)
+
+http_file(
+    name = "blender_version_manifest",
+    downloaded_file_path = "blender-" + BLENDER_VERSION + ".sha256",
+    sha256 = "c85b1f8373d3afa733a35e145d792732cbf46bf04be47a29b55e53c197afbead",
+    # auto-integrity
+    urls = [
+        "https://mirror.clarkson.edu/blender/release/Blender4.5/blender-" + BLENDER_VERSION + ".sha256",
+        "https://download.blender.org/release/Blender4.5/blender-" + BLENDER_VERSION + ".sha256",
+    ],
+)
+
 # Jonathan McDowell's GCAT, CC BY 4.0. Pin the daily mirror for reproducible birthdays.
 http_file(
     name = "gcat_standard_catalog",
