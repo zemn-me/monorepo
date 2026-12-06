@@ -9,6 +9,7 @@ _MODELS = [
     ("modular_campaign_bookcase", "ModularCampaignBookcase", "Modular campaign bookcase", "Stackable book boxes with assembled and packed configurations."),
     ("magnetic_rug_hanger", "MagneticRugHanger", "Magnetic rug hanger", "A 23-inch hardwood rail with four visible magnets."),
     ("campaign_chest", "CampaignChest", "Two-part campaign chest", "Five drawers in two cases that separate for transport."),
+    ("campaign_bedside_table", "CampaignBedsideTable", "Campaign bedside table", "Opposed charging drawers and four screw-off legs that pack inside the case."),
     ("campaign_secretary", "CampaignSecretary", "Campaign secretary", "A writing drawer opens to reveal a fitted gallery."),
     ("folding_camp_stool", "FoldingCampStool", "Folding camp stool", "Three pivoting legs support a triangular leather seat."),
     ("roorkee_chair", "RoorkeeChair", "1898 Roorkee chair", "A knockdown chair with a suspended seat and pivoting back."),
