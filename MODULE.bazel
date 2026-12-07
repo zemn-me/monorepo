@@ -928,6 +928,7 @@ http_file(
     sha256 = "b7d09d1aa7c346fed1e56390e815dbf1589d47324734fbad9e2007fe75ca0b8d",
     # auto-integrity
     urls = [
+        "https://mirrors.ocf.berkeley.edu/blender/release/Blender4.5/blender-" + BLENDER_VERSION + "-linux-x64.tar.xz",
         "https://mirror.clarkson.edu/blender/release/Blender4.5/blender-" + BLENDER_VERSION + "-linux-x64.tar.xz",
         "https://download.blender.org/release/Blender4.5/blender-" + BLENDER_VERSION + "-linux-x64.tar.xz",
     ],
