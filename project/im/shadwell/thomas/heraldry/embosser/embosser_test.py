@@ -82,6 +82,7 @@ class EmbosserTest(unittest.TestCase):
         self.assertEqual(samples[center + 102], round(65535 * 2 / 21))  # Plaque
         self.assertEqual(samples[center - 90], 0)  # Hidden construction guide
         result = json.loads((out / "measurements.json").read_text())
+        self.assertEqual(result["model_peak_z_mm"], 21)
         self.assertEqual(result["design_failures"], [])
         self.assertTrue(result["original_landmark_warnings"])
 

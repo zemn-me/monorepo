@@ -21,6 +21,10 @@ def sample_master(objects, depsgraph):
     all_faces = []
     for obj in objects:
         evaluated = obj.evaluated_get(depsgraph)
+        if not evaluated.is_evaluated:
+            raise ValueError(
+                f"Blender could not evaluate the sculpture object {obj.name!r}."
+            )
         mesh = evaluated.to_mesh()
         mesh.calc_loop_triangles()
         offset = len(all_vertices)

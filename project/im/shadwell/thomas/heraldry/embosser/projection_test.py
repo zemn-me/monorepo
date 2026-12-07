@@ -28,7 +28,11 @@ obj.location.z = 1
 # A helper in a hidden subcollection must also stay out of the height map.
 bpy.ops.mesh.primitive_cube_add(size=2, location=(6, 0, 1))
 plaque = bpy.context.object
-collection.objects.link(plaque)
+plaque_group = bpy.data.collections.new("Plaque")
+collection.children.link(plaque_group)
+plaque_group.objects.link(plaque)
+plaque_group.hide_viewport = True
+plaque.hide_viewport = True
 bpy.ops.mesh.primitive_cylinder_add(radius=0.5, depth=4, location=(6, 0, 1))
 cutter = bpy.context.object
 collection.objects.link(cutter)

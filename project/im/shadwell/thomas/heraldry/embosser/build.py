@@ -227,6 +227,26 @@ def sculpture_surfaces(collection):
         yield from sculpture_surfaces(child)
 
 
+def project_sculpture(objects):
+    # An object disabled in the viewport may otherwise return its base mesh,
+    # silently dropping a render-visible Boolean or other modifier. Include
+    # hidden dependencies during evaluation and restore the editable scene.
+    disabled = [
+        item
+        for group in (bpy.data.collections, bpy.data.objects)
+        for item in group
+        if item.hide_viewport
+    ]
+    try:
+        for item in disabled:
+            item.hide_viewport = False
+        bpy.context.view_layer.update()
+        return tools.sample_master(objects, bpy.context.evaluated_depsgraph_get())
+    finally:
+        for item in disabled:
+            item.hide_viewport = True
+
+
 def main():
     args = argparse.ArgumentParser()
     args.add_argument("--out", type=Path, required=True)
@@ -277,8 +297,7 @@ def main():
         objects = list(dict.fromkeys(sculpture_surfaces(root)))
     else:
         objects = art.make_crest(master)
-    bpy.context.view_layer.update()
-    raw = tools.sample_master(objects, bpy.context.evaluated_depsgraph_get())
+    raw = project_sculpture(objects)
     original_peak = float(raw.max())
     if not np.isfinite(original_peak) or original_peak <= 0:
         raise ValueError("The master has no positive relief inside the working area.")
@@ -334,6 +353,8 @@ def main():
         | validation
     )
     if options.check_only:
+        measured["model_peak_z_mm"] = round(original_peak, 6)
+        measured["sample_pitch_mm"] = tools.PITCH
         (out / "measurements.json").write_text(json.dumps(measured, indent=2) + "\n")
         if measured["design_failures"]:
             raise ValueError("; ".join(measured["design_failures"]))
