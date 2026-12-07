@@ -96,7 +96,24 @@ apt.install(
         "jammy-security",
     ],
 )
-use_repo(apt, "chromium_packages")
+apt.install(
+    dependency_set = "blender_packages",
+    packages = [
+        "libgl1",
+        "libsm6",
+        "libx11-6",
+        "libxfixes3",
+        "libxi6",
+        "libxkbcommon0",
+        "libxrender1",
+    ],
+    suites = [
+        "jammy",
+        "jammy-updates",
+        "jammy-security",
+    ],
+)
+use_repo(apt, "blender_packages", "chromium_packages")
 
 oci = use_extension("@rules_oci//oci:extensions.bzl", "oci")
 

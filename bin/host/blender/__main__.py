@@ -8,11 +8,22 @@ from tempfile import TemporaryDirectory
 
 from python.runfiles import runfiles
 
-from bin.host.blender.release_info import ARCHIVE
+from bin.host.blender.release_info import ARCHIVE, LINUX_RUNTIME
 
 
 def launch() -> int:
-    archive = Path(runfiles.Create().Rlocation(ARCHIVE)).resolve()
+    files = runfiles.Create()
+    archive = Path(files.Rlocation(ARCHIVE)).resolve()
+    env = os.environ.copy()
+    if LINUX_RUNTIME:
+        root = Path(files.Rlocation(LINUX_RUNTIME)).resolve()
+        libdirs = [
+            str(root / "usr/lib/x86_64-linux-gnu"),
+            str(root / "lib/x86_64-linux-gnu"),
+        ]
+        if inherited := env.get("LD_LIBRARY_PATH"):
+            libdirs.append(inherited)
+        env["LD_LIBRARY_PATH"] = os.pathsep.join(libdirs)
     directory = os.environ.get("BLENDER_LAUNCH_DIRECTORY") or os.environ.get(
         "BUILD_WORKING_DIRECTORY"
     )
@@ -35,12 +46,12 @@ def launch() -> int:
         # private to this invocation and remove it after Blender exits.
         with TemporaryDirectory(dir=os.environ.get("TEST_TMPDIR")) as temp:
             program = unpack(archive, Path(temp))
-            return subprocess.call([program, *sys.argv[1:]])
+            return subprocess.call([program, *sys.argv[1:]], env=env)
     else:
         program = installed_program(archive)
     if os.name == "nt":
-        return subprocess.call([program, *sys.argv[1:]])
-    os.execv(program, [str(program), *sys.argv[1:]])
+        return subprocess.call([program, *sys.argv[1:]], env=env)
+    os.execve(program, [str(program), *sys.argv[1:]], env)
 
 
 def entrypoint(archive: Path) -> Path:
