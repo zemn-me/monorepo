@@ -1,0 +1,262 @@
+"""Campaign bedside table. Millimetres, with the front at Y = 0 and Z up."""
+import FreeCAD as App
+import FreeCADGui as Gui
+import Part
+
+V = App.Vector
+X, Y, Z = V(1, 0, 0), V(0, 1, 0), V(0, 0, 1)
+W, D = 560, 450
+SIDE = 18
+CENTER = W / 2
+CASE_BASE, TOP = 298, 592
+LOWER_BED, UPPER_BED = 316, 494
+LEG_HEIGHT = 276
+FRONT_TRAVEL, REAR_TRAVEL, LOWER_TRAVEL = 175, 85, 275
+WALNUT = ("Oiled walnut", (0.49, 0.30, 0.19))
+MAPLE = ("Maple", (0.83, 0.67, 0.47))
+PLY = ("Birch plywood", (0.77, 0.60, 0.41))
+BRASS = ("Brushed brass", (0.83, 0.64, 0.32))
+STEEL = ("Steel", (0.45, 0.46, 0.45))
+
+doc = App.newDocument("CampaignBedsideTable")
+doc.Label = "Campaign bedside table"
+doc.Comment = ("A pair can be made from this unhanded design. The rear power tray "
+               "feeds the shallow front drawer through two aligned cable ports. "
+               "Four removable legs travel inside the lower drawer.")
+
+
+def assembly(name, label):
+    obj = doc.addObject("App::Part", name)
+    obj.Label = label
+    return obj
+
+
+def piece(group, label, shape, stock=WALNUT):
+    obj = doc.addObject("Part::Feature", "Component")
+    group.addObject(obj)
+    obj.Label = label
+    obj.Shape = shape.removeSplitter()
+    obj.addProperty("App::PropertyString", "StockMaterial", "Material")
+    obj.StockMaterial, obj.ViewObject.ShapeColor = stock
+    obj.ViewObject.LineColor = (0.18, 0.12, 0.08)
+    return obj
+
+
+def box(x, y, z, w, d, h):
+    return Part.makeBox(w, d, h, V(x, y, z))
+
+
+def bore(x, y, z, r, length, axis=Z):
+    return Part.makeCylinder(r, length, V(x, y, z), axis)
+
+
+def fore_aft_slot(x, y1, y2, z, r, h):
+    return box(x-r, y1, z, 2*r, y2-y1, h).fuse(
+        [bore(x, y, z, r, h) for y in (y1, y2)])
+
+
+def vent(x, z, span, radius):
+    ends = (x-span/2+radius, x+span/2-radius)
+    return box(ends[0], D-20, z-radius, ends[1]-ends[0], 21, 2*radius).fuse(
+        [bore(end, D-20, z, radius, 21, Y) for end in ends])
+
+
+def octagonal_plate(w, h, d, clip, y=0):
+    a, b = w/2, h/2
+    corners = [(-a+clip, -b), (a-clip, -b), (a, -b+clip), (a, b-clip),
+               (a-clip, b), (-a+clip, b), (-a, b-clip), (-a, -b+clip)]
+    wire = [V(x, y, z) for x, z in corners]
+    return Part.Face(Part.makePolygon(wire + wire[:1])).extrude(V(0, d, 0))
+
+
+def flush_bail(group, face, center, angle, w, h, label):
+    # Model each fitting at the front plane, then turn it into its mortise.
+    placement = App.Placement(center, App.Rotation(Z, angle))
+
+    def mounted(shape):
+        return shape.transformed(placement.toMatrix())
+
+    plate = octagonal_plate(w, h, 9, 5)
+    well = octagonal_plate(w-24, h-8, 8.5, 4, -1)
+    a, b = (w-24)/2, (h-8)/2
+    radius = 2.6 if w > 100 else 2
+    pivot = b-6
+    cup = plate.cut(well).cut(bore(-a-4, 4.5, pivot, radius+0.2, 2*a+8, X))
+    for side in (-1, 1):
+        # Countersunk head and screwdriver slot indicated on the face of the casting.
+        x = side * (w/2-6)
+        cup = cup.cut(bore(x, -0.1, 0, 2.6, 1.0, Y))
+        head = bore(x, 0.1, 0, 2.45, 1, Y).cut(box(x-2.5, 0, -0.45, 5, 0.7, 0.9))
+        cup = cup.fuse(head)
+    piece(group, label + " escutcheon", mounted(cup), BRASS)
+    points = [V(x, 4.5, z) for x, z in [
+        (-a-3, pivot), (-a+5, pivot), (-a+10, -b+7), (-a+15, -b+4),
+        (a-15, -b+4), (a-10, -b+7), (a-5, pivot), (a+3, pivot)]]
+    rods = [Part.makeCylinder(radius, (q-p).Length, p, q-p) for p, q in zip(points, points[1:])]
+    bail = rods[0].fuse(rods[1:] + [Part.makeSphere(radius, p) for p in points[1:-1]])
+    piece(group, label + " folding bail", mounted(bail), BRASS)
+    return face.cut(mounted(plate))
+
+
+settings = doc.addObject("Spreadsheet::Sheet", "Settings")
+settings.Label = "Drawer travel and leg storage"
+parameters = [
+    ("FrontTravel", "Charging drawer extension", "0 mm"),
+    ("RearTravel", "Power drawer extension", "0 mm"),
+    ("LowerTravel", "Storage drawer extension", "0 mm"),
+    ("LegsPacked", "Legs in storage drawer (0 or 1)", "0"),
+]
+for row, (alias, caption, value) in enumerate(parameters, 1):
+    settings.set(f"A{row}", caption)
+    settings.set(f"B{row}", value)
+    settings.setAlias(f"B{row}", alias)
+settings.setColumnWidth("A", 250)
+
+case = assembly("Carcase", "Walnut travelling case")
+
+# Edge-bound corners have a top (or bottom) leaf and two returns. Mortise them
+# into the case stock so the packed box has six flat faces above its foot blocks.
+guards = []
+for x in (0, W-34):
+    for y in (0, D-34):
+        dx = x if x == 0 else W-1.5
+        dy = y if y == 0 else D-1.5
+        for z, upper in ((CASE_BASE, False), (TOP+20-18, True)):
+            leaf_z = z+16.5 if upper else z
+            leaf = box(x, y, leaf_z, 34, 34, 1.5)
+            guard = leaf.fuse([box(dx, y, z, 1.5, 34, 18),
+                               box(x, dy, z, 34, 1.5, 18)])
+            guards.append(guard)
+            piece(case, "Corner guard", guard, BRASS)
+
+
+def bound_panel(label, shape):
+    piece(case, label, shape.cut(Part.makeCompound(guards)))
+
+
+for x, angle, name in ((0, -90, "Left"), (W-SIDE, 90, "Right")):
+    side = box(x, 0, CASE_BASE+18, SIDE, D, TOP-CASE_BASE-18)
+    side = flush_bail(case, side, V(0 if x == 0 else W, D/2, 460),
+                      angle, 132, 56, name + " carrying handle")
+    bound_panel(name + " case side", side)
+
+bound_panel("Top", box(0, 0, TOP, W, D, 20))
+
+# The drawer sides ride on the decks. A brass pin in each left side follows a
+# shallow stopped groove in the deck. Its radiused ends set the physical travel.
+PIN_X = 26
+
+
+def deck(label, z, thickness, stops, full_width=False):
+    x = 0 if full_width else SIDE
+    board = box(x, 0, z-thickness, W-2*x, D, thickness)
+    for shut, opened in stops:
+        near, far = sorted((shut, opened))
+        board = board.cut(fore_aft_slot(PIN_X, near+0.25, far-0.25, z-5, 3.25, 6))
+    bound_panel(label, board)
+
+
+deck("Case bottom with storage-drawer stop", LOWER_BED, 18, [(399, 399-LOWER_TRAVEL)], True)
+deck("Drawer divider with opposed stop grooves", UPPER_BED, 14,
+     [(244, 244-FRONT_TRAVEL), (310, 310+REAR_TRAVEL)])
+piece(case, "Lower case back", box(SIDE, D-12, LOWER_BED, W-2*SIDE, 12, 480-LOWER_BED))
+
+
+def drawer(name, label, bed, face_top, body_top, y1, y2, pin_y, control, travel, rear=False):
+    group = assembly(name, label)
+    sign = "" if rear else "-"
+    group.setExpression("Placement.Base.y", f"{sign}min({travel} mm; max(0 mm; Settings.{control}))")
+    left = SIDE+2
+    width = W-2*left
+    end_y = y1 if rear else y2-12
+    face_y = y2-18 if rear else y1
+    start = y1 if rear else y1+18
+    finish = y2-18 if rear else y2
+    floor = box(left+12, start, bed+4, width-24, finish-start, 8)
+    end = box(left+12, end_y, bed+12, width-24, 12, body_top-bed-12)
+    if bed == UPPER_BED:
+        end = end.cut(bore(CENTER, end_y-1, 549, 18, 14, Y))
+    face = box(left, face_y, bed+2, width, 18, face_top-bed-2)
+    if rear:
+        face = face.cut(bore(CENTER, D-19, 549, 30, 20, Y))
+        for x in (CENTER-142, CENTER+142):
+            for z, radius in ((521, 4), (544, 8), (568, 4)):
+                face = face.cut(vent(x, z, 66, radius))
+        for x in (CENTER-145, CENTER+145):
+            for y in (start+34, finish-17):
+                floor = floor.cut(box(x-9, y, bed+3, 18, 4, 10))
+    else:
+        face = flush_bail(group, face, V(CENTER, face_y, (bed+2+face_top)/2),
+                          0, 96, 42, "Drawer pull")
+    piece(group, "Rear vented drawer face" if rear else "Walnut drawer front", face)
+    piece(group, "Cable port board" if bed == UPPER_BED else "Drawer back", end, MAPLE)
+    piece(group, "Drawer floor", floor, PLY)
+    pin = bore(PIN_X, pin_y, bed-4, 3, 14)
+    for x in (left, left+width-12):
+        side = box(x, start, bed, 12, finish-start, body_top-bed)
+        piece(group, "Drawer side", side.cut(pin) if x == left else side, MAPLE)
+    piece(group, "Removable travel-stop pin", pin, BRASS)
+    return group
+
+
+drawer("ChargingDrawer", "Front charging drawer", UPPER_BED, 590, 582, 0, 268,
+       244, "FrontTravel", FRONT_TRAVEL)
+drawer("PowerDrawer", "Rear power drawer", UPPER_BED, 590, 582, 292, D,
+       310, "RearTravel", REAR_TRAVEL, rear=True)
+drawer("StorageDrawer", "Full-depth storage drawer", LOWER_BED, 478, 468,
+       0, 428, 399, "LowerTravel", LOWER_TRAVEL)
+
+
+def turned_leg():
+    # A long taper terminates in a pair of beads below a broad bearing shoulder.
+    points = [(0, 12), (15.5, 12), (23, 215), (25, 229), (25, 233),
+              (21, 237), (21, 242), (25, 245), (28, 249), (28, 252),
+              (25, 256), (23, 257), (23, 260), (26, 263), (26, 267),
+              (24, 269), (24, LEG_HEIGHT), (0, LEG_HEIGHT)]
+    wire = [V(r, 0, z) for r, z in points]
+    solid = Part.Face(Part.makePolygon(wire+wire[:1])).revolve(V(), Z, 360)
+    return solid.cut(bore(0, 0, LEG_HEIGHT-22, 5, 23))
+
+
+leg_shape = turned_leg()
+packed = "Settings.LegsPacked"
+for i, (hand, end, x, y) in enumerate([
+    ("Left", "front", 48, 48), ("Right", "front", W-48, 48),
+    ("Left", "rear", 48, D-48), ("Right", "rear", W-48, D-48),
+]):
+    block = box(x-32, y-32, LEG_HEIGHT, 64, 64, CASE_BASE-LEG_HEIGHT)
+    pocket = bore(x, y, LEG_HEIGHT, 8, 20)
+    piece(case, "Threaded leg block", block.cut(pocket))
+    piece(case, "M10 insert", pocket.cut(bore(x, y, LEG_HEIGHT-1, 5, 22)), STEEL)
+    leg = assembly("Leg", f"{hand} {end} screw-off leg")
+    piece(leg, "Turned walnut leg", leg_shape)
+    piece(leg, "Brass foot ferrule", Part.makeCone(15, 15.5, 12), BRASS)
+    piece(leg, "M10 hanger bolt", bore(0, 0, LEG_HEIGHT-22, 5, 40), STEEL)
+    # Pack across the drawer, with the four legs in separate lanes resting on the floor.
+    leg.Placement = App.Placement(V(x, y, 0), App.Rotation(Y, 1))
+    leg.setExpression("Placement.Rotation.Angle", f"90 deg * {packed}")
+    leg.setExpression("Placement.Base.x", f"{x} mm + ({112-x} mm) * {packed}")
+    leg.setExpression("Placement.Base.y",
+                      f"{y} mm + ({72+i*85-y} mm + StorageDrawer.Placement.Base.y) * {packed}")
+    leg.setExpression("Placement.Base.z", f"{LOWER_BED+12+28} mm * {packed}")
+
+poses = doc.addObject("Spreadsheet::Sheet", "Poses")
+poses.addProperty("App::PropertyLink", "Parameters", "Poses")
+poses.Parameters = settings
+rows = [
+    ("Pose", *(p[0] for p in parameters)),
+    ("Bedside", "0 mm", "0 mm", "0 mm", "0"),
+    ("Charging drawers open", f"{FRONT_TRAVEL} mm", f"{REAR_TRAVEL} mm", "0 mm", "0"),
+    ("Storage drawer open", "0 mm", "0 mm", f"{LOWER_TRAVEL} mm", "0"),
+    ("Stowing the legs", "0 mm", "0 mm", f"{LOWER_TRAVEL} mm", "1"),
+    ("Packed for travel", "0 mm", "0 mm", "0 mm", "1"),
+]
+for row, values in enumerate(rows, 1):
+    for column, value in zip("ABCDE", values):
+        poses.set(f"{column}{row}", value)
+
+doc.recompute()
+if Gui.activeDocument():
+    view = Gui.activeDocument().activeView()
+    view.viewAxonometric()
+    view.fitAll()
