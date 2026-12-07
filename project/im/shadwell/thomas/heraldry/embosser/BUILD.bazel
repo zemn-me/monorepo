@@ -56,17 +56,23 @@ genrule(
 
 py_test(
     name = "embosser_test",
-    size = "small",
+    size = "medium",
     srcs = ["embosser_test.py"],
     args = [
         "$(rlocationpath :measurements.json)",
         "$(rlocationpath :crest-depth-16.png)",
         "$(rlocationpath :die-depth-16.png)",
+        "$(rlocationpath //sh/bin:blender)",
+        "$(rlocationpath projection_test.py)",
+        "$(rlocationpath tooling.py)",
     ],
     data = [
+        "projection_test.py",
+        "tooling.py",
         ":crest-depth-16.png",
         ":die-depth-16.png",
         ":measurements.json",
+        "//sh/bin:blender",
     ],
     main = "embosser_test.py",
     deps = ["@rules_python//python/runfiles"],

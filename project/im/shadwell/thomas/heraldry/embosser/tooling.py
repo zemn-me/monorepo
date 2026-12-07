@@ -31,13 +31,20 @@ def sample_master(objects, depsgraph):
             [tuple(offset + i for i in tri.vertices) for tri in mesh.loop_triangles]
         )
         evaluated.to_mesh_clear()
+    if any(
+        v.z > 0 and max(abs(v.x), abs(v.y)) >= FIELD_MM / 2 for v in all_vertices
+    ):
+        raise ValueError("Master relief extends to or beyond the 34 mm working area.")
+    # Keep the original reference plane for calibrated proofs. A taller edit
+    # needs a ray origin above its highest evaluated vertex.
+    ray_z = max(20.0, max((v.z for v in all_vertices), default=0.0) + 1.0)
     tree = BVHTree.FromPolygons(all_vertices, all_faces, all_triangles=True)
     axis = np.linspace(-FIELD_MM / 2, FIELD_MM / 2, GRID)
     z = np.zeros((GRID, GRID))
     down = (0, 0, -1)
     for row, y in enumerate(axis):
         for col, x in enumerate(axis):
-            hit = tree.ray_cast((x, y, 20), down, 30)[0]
+            hit = tree.ray_cast((x, y, ray_z), down, ray_z)[0]
             if hit is not None:
                 z[row, col] = max(0, hit.z)
     return z

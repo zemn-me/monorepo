@@ -3,6 +3,7 @@
 import json
 from pathlib import Path
 import struct
+import subprocess
 import sys
 import unittest
 import zlib
@@ -38,6 +39,22 @@ def read_height(path):
 
 
 class EmbosserTest(unittest.TestCase):
+    def test_edited_master_projection(self):
+        subprocess.run(
+            [
+                blender,
+                "--background",
+                "--factory-startup",
+                "--python-exit-code",
+                "1",
+                "--python",
+                projection_test,
+                "--",
+                tooling_path,
+            ],
+            check=True,
+        )
+
     def test_shallow_and_deep_controls(self):
         shallow, selected, deep = report["depth_sweep"]
         self.assertTrue(any("too shallow" in f for f in shallow["design_failures"]))
@@ -78,7 +95,7 @@ class EmbosserTest(unittest.TestCase):
 
 if __name__ == "__main__":
     files = runfiles.Create()
-    report_path, master_path, die_path = [
+    report_path, master_path, die_path, blender, projection_test, tooling_path = [
         Path(files.Rlocation(p)) for p in sys.argv[1:]
     ]
     report = json.loads(report_path.read_text())

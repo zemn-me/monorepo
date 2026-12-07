@@ -196,7 +196,7 @@ def check_tool_mesh(punch, die, pitch, paper_mm):
             distance = tree.find_nearest((axis[j], axis[i], punch[i, j]))[3]
             minimum = min(minimum, distance)
             count += 1
-    if minimum < paper_mm - 0.002:
+    if minimum < paper_mm:
         raise ValueError(
             f"Tool clearance {minimum:.4f} mm is too small for {paper_mm:.4f} mm paper"
         )
@@ -233,6 +233,10 @@ def main():
             "Expected a positive relief up to 1 mm and paper caliper 0.04–0.35 mm."
         )
     out = options.out.resolve()
+    if options.master and not options.check_only and options.master.resolve() == (
+        out / "crest.blend"
+    ).resolve():
+        args.error("Choose an output directory separate from the input crest.blend.")
     out.mkdir(parents=True, exist_ok=True)
     bpy.ops.wm.read_factory_settings(use_empty=True)
     master = bpy.context.scene
