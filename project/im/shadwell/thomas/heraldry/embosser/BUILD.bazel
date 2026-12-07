@@ -64,9 +64,11 @@ py_test(
         "$(rlocationpath :die-depth-16.png)",
         "$(rlocationpath //sh/bin:blender)",
         "$(rlocationpath projection_test.py)",
-        "$(rlocationpath tooling.py)",
+        "$(rlocationpath build.py)",
     ],
     data = [
+        "build.py",
+        "crest_model.py",
         "projection_test.py",
         "tooling.py",
         ":crest-depth-16.png",

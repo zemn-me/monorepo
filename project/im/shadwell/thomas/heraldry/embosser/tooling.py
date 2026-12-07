@@ -156,7 +156,7 @@ def value_at(h, x, y):
     return float(h[iy, ix])
 
 
-def assess(punch, cavity, sheet, thickness):
+def assess(punch, cavity, sheet, thickness, *, edited_master):
     y, x = np.gradient(sheet, PITCH)
     rise = np.hypot(x, y)
     # Diagnostic pairs refer to the sculpt in front view: a feature and its
@@ -181,7 +181,7 @@ def assess(punch, cavity, sheet, thickness):
     }
     # Check the cavity separately at intermediate positions, using 3D distances
     # sampled between the true triangle surfaces later in the Blender file.
-    return {
+    metrics = {
         "punch_peak_mm": round(float(punch.max()), 5),
         "sheet_peak_above_flat_mm": round(float(sheet.max()) - thickness / 2, 5),
         "maximum_sheet_slope_deg": round(float(np.rad2deg(np.arctan(rise.max()))), 3),
@@ -194,10 +194,22 @@ def assess(punch, cavity, sheet, thickness):
         "key_notch_residual_mm": round(value_at(sheet, 50, 70) - thickness / 2, 5),
         "key_hole_residual_mm": round(value_at(sheet, 136, 206) - thickness / 2, 5),
     }
+    failures = []
+    if metrics["maximum_sheet_slope_deg"] > 30:
+        failures.append(
+            "die too steep: the loaded sheet exceeds the 30 degree design target"
+        )
+    observations = landmark_checks(metrics)
+    if edited_master:
+        metrics["original_landmark_warnings"] = observations
+    else:
+        failures.extend(observations)
+    metrics["design_failures"] = failures
+    return metrics
 
 
-def design_checks(metrics):
-    """Studio proofing targets, expressed as measurable contrasts on the loaded sheet."""
+def landmark_checks(metrics):
+    """Contrast and opening targets at fixed points in the artist's original sketch."""
     failures = []
     for name, minimum in {
         "upper_key_tooth_over_notch": 0.070,
@@ -215,10 +227,6 @@ def design_checks(metrics):
         measured = metrics["feature_contrast_mm"][name]
         if measured < minimum:
             failures.append(f"{name} too shallow: {measured:.3f} < {minimum:.3f} mm")
-    if metrics["maximum_sheet_slope_deg"] > 30:
-        failures.append(
-            "die too steep: the loaded sheet exceeds the 30 degree design target"
-        )
     if metrics["key_notch_residual_mm"] > 0.015:
         failures.append(
             "opening between the two key teeth exceeds 0.015 mm residual rise"

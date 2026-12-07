@@ -16,6 +16,8 @@ To use hand edits, save the edited `Crest sculpture` collection in a Blender fil
 
 The file opens on the monochrome loaded-paper proof. The main proof, bird detail and key detail use a broad left window. The right-hand raking and overhead proofs hold the full-crest camera and pressed sheet fixed. Choose a light collection in the paper scene to inspect each setup. For the stroke, choose **02 • Embosser stroke** in the scene menu. Scrub frames 1–60 to close the dies. The scene menu also contains the editable plaster master and both die faces side by side. Build `:paper_light_study` in the same package for a four-second loop of the fixed paper surface under moving light.
 
+With an imported master, the working-area, slope and tool-clearance limits still apply. The feature probes use coordinates from the original sketch. Check `original_landmark_warnings` in the measurements and inspect moved features on the paper proof.
+
 ## Circular border proofs
 
 The selected design is the **twisted cord**. Its two strands echo the wreath beneath the gateway. The proof measures approximately 44.2 mm across with 0.12 mm of border relief around the 0.28 mm crest.

@@ -307,8 +307,9 @@ def main():
     mod.offset = 0
     bpy.context.view_layer.update()
     validation = check_tool_mesh(h, negative, tools.PITCH, options.paper_mm)
-    measured = tools.assess(h, cavity, states[-1][1], options.paper_mm) | validation
-    measured["design_failures"] = tools.design_checks(measured)
+    measured = tools.assess(
+        h, cavity, states[-1][1], options.paper_mm, edited_master=bool(options.master)
+    ) | validation
     if options.check_only:
         (out / "measurements.json").write_text(json.dumps(measured, indent=2) + "\n")
         if measured["design_failures"]:
@@ -384,19 +385,18 @@ def main():
     }
     for depth in sorted({0.14, options.depth_mm, 0.42}):
         if depth == options.depth_mm:
-            report["depth_sweep"].append(
-                tools.assess(h, cavity, final_sheet, options.paper_mm)
-            )
+            report["depth_sweep"].append(measured)
             continue
         candidate = tool_profile * depth
         other, snapshots, _ = tools.paper_contact(
             candidate, options.paper_mm, tools.ALLOWANCE_MM
         )
         report["depth_sweep"].append(
-            tools.assess(candidate, other, snapshots[-1][1], options.paper_mm)
+            tools.assess(
+                candidate, other, snapshots[-1][1], options.paper_mm,
+                edited_master=bool(options.master),
+            )
         )
-    for row in report["depth_sweep"]:
-        row["design_failures"] = tools.design_checks(row)
     (out / "measurements.json").write_text(json.dumps(report, indent=2) + "\n")
     if measured["design_failures"]:
         raise ValueError("; ".join(measured["design_failures"]))

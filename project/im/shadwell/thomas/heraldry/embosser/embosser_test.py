@@ -1,6 +1,7 @@
 """Check the calibrated maps and contact measurements emitted by Blender."""
 
 import json
+import os
 from pathlib import Path
 import struct
 import subprocess
@@ -40,6 +41,7 @@ def read_height(path):
 
 class EmbosserTest(unittest.TestCase):
     def test_edited_master_projection(self):
+        out = Path(os.environ["TEST_TMPDIR"])
         subprocess.run(
             [
                 blender,
@@ -49,11 +51,27 @@ class EmbosserTest(unittest.TestCase):
                 "1",
                 "--python",
                 projection_test,
+                "--python",
+                build_script,
                 "--",
-                tooling_path,
+                "--master",
+                out / "edited.blend",
+                "--out",
+                out,
+                "--depth-mm",
+                "0.05",
+                "--check-only",
             ],
             check=True,
         )
+        width, height, _, _, samples = read_height(out / "crest-depth-16.png")
+        center = (height // 2) * width + width // 2
+        self.assertEqual(samples[center], 65535)
+        # Thirty rows below the centre, only the 2 mm surface is visible.
+        self.assertEqual(samples[center + 30 * width], round(65535 * 2 / 21))
+        result = json.loads((out / "measurements.json").read_text())
+        self.assertEqual(result["design_failures"], [])
+        self.assertTrue(result["original_landmark_warnings"])
 
     def test_shallow_and_deep_controls(self):
         shallow, selected, deep = report["depth_sweep"]
@@ -95,7 +113,7 @@ class EmbosserTest(unittest.TestCase):
 
 if __name__ == "__main__":
     files = runfiles.Create()
-    report_path, master_path, die_path, blender, projection_test, tooling_path = [
+    report_path, master_path, die_path, blender, projection_test, build_script = [
         Path(files.Rlocation(p)) for p in sys.argv[1:]
     ]
     report = json.loads(report_path.read_text())

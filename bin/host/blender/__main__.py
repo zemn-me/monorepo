@@ -53,9 +53,15 @@ def entrypoint(archive: Path) -> Path:
 
 def unpack(archive: Path, staging: Path) -> Path:
     if sys.platform == "darwin":
-        with TemporaryDirectory(dir=staging.parent) as mount:
+        with TemporaryDirectory(dir=staging.parent) as temp:
+            # DiskImages can reject a second mount of the same image. Give each
+            # Bazel action its own inode; cp -c uses copy-on-write on APFS.
+            image = Path(temp) / archive.name
+            subprocess.run(["/bin/cp", "-c", archive, image], check=True)
+            mount = Path(temp) / "mount"
+            mount.mkdir()
             subprocess.run(
-                ["hdiutil", "attach", "-readonly", "-nobrowse", "-mountpoint", mount, archive],
+                ["hdiutil", "attach", "-readonly", "-nobrowse", "-mountpoint", mount, image],
                 check=True,
                 stdout=subprocess.DEVNULL,
             )
