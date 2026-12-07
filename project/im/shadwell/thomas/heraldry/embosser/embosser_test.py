@@ -39,31 +39,39 @@ def read_height(path):
     return width, height, depth, colour, values
 
 
+def run_edited_master(out):
+    out.mkdir()
+    return subprocess.run(
+        [
+            blender,
+            "--background",
+            "--factory-startup",
+            "--python-exit-code",
+            "1",
+            "--python",
+            projection_test,
+            "--python",
+            build_script,
+            "--",
+            "--master",
+            out / (out.name + ".blend"),
+            "--out",
+            out,
+            "--depth-mm",
+            "0.05",
+            "--check-only",
+        ],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+    )
+
+
 class EmbosserTest(unittest.TestCase):
     def test_edited_master_projection(self):
-        out = Path(os.environ["TEST_TMPDIR"])
-        subprocess.run(
-            [
-                blender,
-                "--background",
-                "--factory-startup",
-                "--python-exit-code",
-                "1",
-                "--python",
-                projection_test,
-                "--python",
-                build_script,
-                "--",
-                "--master",
-                out / "edited.blend",
-                "--out",
-                out,
-                "--depth-mm",
-                "0.05",
-                "--check-only",
-            ],
-            check=True,
-        )
+        out = Path(os.environ["TEST_TMPDIR"]) / "center"
+        run = run_edited_master(out)
+        self.assertEqual(run.returncode, 0, run.stdout)
         width, height, _, _, samples = read_height(out / "crest-depth-16.png")
         center = (height // 2) * width + width // 2
         self.assertEqual(samples[center], 65535)
@@ -72,6 +80,11 @@ class EmbosserTest(unittest.TestCase):
         result = json.loads((out / "measurements.json").read_text())
         self.assertEqual(result["design_failures"], [])
         self.assertTrue(result["original_landmark_warnings"])
+
+    def test_rounded_punch_clears_sheet_edge(self):
+        run = run_edited_master(Path(os.environ["TEST_TMPDIR"]) / "edge")
+        self.assertNotEqual(run.returncode, 0)
+        self.assertIn("flat margin around the clamped sheet edge", run.stdout)
 
     def test_shallow_and_deep_controls(self):
         shallow, selected, deep = report["depth_sweep"]

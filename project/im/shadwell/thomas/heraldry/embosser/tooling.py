@@ -31,9 +31,7 @@ def sample_master(objects, depsgraph):
             [tuple(offset + i for i in tri.vertices) for tri in mesh.loop_triangles]
         )
         evaluated.to_mesh_clear()
-    if any(
-        v.z > 0 and max(abs(v.x), abs(v.y)) >= FIELD_MM / 2 for v in all_vertices
-    ):
+    if any(v.z > 0 and max(abs(v.x), abs(v.y)) >= FIELD_MM / 2 for v in all_vertices):
         raise ValueError("Master relief extends to or beyond the 34 mm working area.")
     # Keep the original reference plane for calibrated proofs. A taller edit
     # needs a ray origin above its highest evaluated vertex.
@@ -120,6 +118,21 @@ def laplacian(h):
 def paper_contact(punch, thickness, allowance):
     # Close the lower tool against the stationary upper cavity. Each substep
     # relaxes a sheet with bending and membrane tensions inside both obstacles.
+    # Keep the clamped sheet edge flat through the largest tool offset. The
+    # rounded punch can reach this margin even when the original sculpt fits.
+    margin = 1 + ceil((thickness + allowance) / PITCH)
+    if any(
+        np.any(edge)
+        for edge in (
+            punch[:margin],
+            punch[-margin:],
+            punch[:, :margin],
+            punch[:, -margin:],
+        )
+    ):
+        raise ValueError(
+            "The rounded punch needs a flat margin around the clamped sheet edge."
+        )
     cavity = outward(punch, thickness + allowance)
     lower_mid = outward(punch, thickness / 2)
     upper_mid = -outward(-cavity, thickness / 2)

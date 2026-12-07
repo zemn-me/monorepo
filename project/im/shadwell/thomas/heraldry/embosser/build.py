@@ -233,9 +233,11 @@ def main():
             "Expected a positive relief up to 1 mm and paper caliper 0.04–0.35 mm."
         )
     out = options.out.resolve()
-    if options.master and not options.check_only and options.master.resolve() == (
-        out / "crest.blend"
-    ).resolve():
+    if (
+        options.master
+        and not options.check_only
+        and options.master.resolve() == (out / "crest.blend").resolve()
+    ):
         args.error("Choose an output directory separate from the input crest.blend.")
     out.mkdir(parents=True, exist_ok=True)
     bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -307,9 +309,16 @@ def main():
     mod.offset = 0
     bpy.context.view_layer.update()
     validation = check_tool_mesh(h, negative, tools.PITCH, options.paper_mm)
-    measured = tools.assess(
-        h, cavity, states[-1][1], options.paper_mm, edited_master=bool(options.master)
-    ) | validation
+    measured = (
+        tools.assess(
+            h,
+            cavity,
+            states[-1][1],
+            options.paper_mm,
+            edited_master=bool(options.master),
+        )
+        | validation
+    )
     if options.check_only:
         (out / "measurements.json").write_text(json.dumps(measured, indent=2) + "\n")
         if measured["design_failures"]:
@@ -393,7 +402,10 @@ def main():
         )
         report["depth_sweep"].append(
             tools.assess(
-                candidate, other, snapshots[-1][1], options.paper_mm,
+                candidate,
+                other,
+                snapshots[-1][1],
+                options.paper_mm,
                 edited_master=bool(options.master),
             )
         )
