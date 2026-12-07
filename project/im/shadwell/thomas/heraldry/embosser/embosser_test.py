@@ -128,6 +128,15 @@ class EmbosserTest(unittest.TestCase):
             self.assertGreater(len(set(values)), 1000)
         self.assertNotEqual(master[-1], die[-1])
 
+    def test_six_wreath_twists_share_a_baseline(self):
+        width, _, _, _, samples = read_height(die_path)
+        threshold = 65535 * 0.005 / report["actual_setting"]["punch_peak_mm"]
+        bottom = max(i // width for i, value in enumerate(samples) if value > threshold)
+        # One grid row above the lowest visible relief should cross all six scallops.
+        row = samples[(bottom - 1) * width : bottom * width]
+        crossings = sum(a <= threshold < b for a, b in zip(row, row[1:]))
+        self.assertEqual(crossings, 6)
+
 
 if __name__ == "__main__":
     files = runfiles.Create()
