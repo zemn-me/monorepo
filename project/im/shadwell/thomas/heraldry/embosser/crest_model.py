@@ -170,8 +170,8 @@ def torse(group, mat):
                 b = i * sides + (j + 1) % sides
                 faces.append((a, a + sides, b + sides, b))
         faces += [
-            tuple(reversed(range(sides))),
-            tuple(range(rings * sides, (rings + 1) * sides)),
+            tuple(range(sides)),
+            tuple(reversed(range(rings * sides, (rings + 1) * sides))),
         ]
         mesh_object(
             group, f"Wreath • twisted strand {strand + 1}", vertices, faces, mat
