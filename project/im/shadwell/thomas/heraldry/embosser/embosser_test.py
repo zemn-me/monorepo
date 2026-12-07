@@ -77,6 +77,10 @@ class EmbosserTest(unittest.TestCase):
         self.assertEqual(samples[center], 65535)
         # Thirty rows below the centre, only the 2 mm surface is visible.
         self.assertEqual(samples[center + 30 * width], round(65535 * 2 / 21))
+        # At this pitch, 90 pixels is approximately 6 mm from the centre.
+        self.assertEqual(samples[center + 90], 0)  # Through-hole
+        self.assertEqual(samples[center + 102], round(65535 * 2 / 21))  # Plaque
+        self.assertEqual(samples[center - 90], 0)  # Hidden construction guide
         result = json.loads((out / "measurements.json").read_text())
         self.assertEqual(result["design_failures"], [])
         self.assertTrue(result["original_landmark_warnings"])

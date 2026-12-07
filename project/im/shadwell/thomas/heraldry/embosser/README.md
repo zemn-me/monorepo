@@ -18,6 +18,8 @@ The file opens on the monochrome loaded-paper proof. The main proof, bird detail
 
 With an imported master, the working-area, slope and tool-clearance limits still apply. The feature probes use coordinates from the original sketch. Check `original_landmark_warnings` in the measurements and inspect moved features on the paper proof.
 
+The projection reads evaluated mesh and curve surfaces from render-visible objects and collections. Hidden Boolean cutters can shape visible objects. For hand edits, realize instances and use the same modifier settings for the viewport and the render before projecting.
+
 ## Circular border proofs
 
 The selected design is the **twisted cord**. Its two strands echo the wreath beneath the gateway. The proof measures approximately 44.2 mm across with 0.12 mm of border relief around the 0.28 mm crest.

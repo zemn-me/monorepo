@@ -211,6 +211,22 @@ def render(scene, path):
     bpy.ops.render.render(write_still=True, scene=scene.name)
 
 
+def sculpture_surfaces(collection):
+    if collection.hide_render:
+        return
+    for obj in collection.objects:
+        if not obj.hide_render and obj.type in {
+            "MESH",
+            "CURVE",
+            "SURFACE",
+            "FONT",
+            "META",
+        }:
+            yield obj
+    for child in collection.children:
+        yield from sculpture_surfaces(child)
+
+
 def main():
     args = argparse.ArgumentParser()
     args.add_argument("--out", type=Path, required=True)
@@ -256,11 +272,9 @@ def main():
             target.collections = ["Crest sculpture"]
         root = target.collections[0]
         master.collection.children.link(root)
-        objects = [
-            obj
-            for obj in root.all_objects
-            if obj.type in {"MESH", "CURVE", "SURFACE", "FONT", "META"}
-        ]
+        # A mesh can be linked through multiple collections. Hidden cutters
+        # stay in the dependency graph without contributing their own faces.
+        objects = list(dict.fromkeys(sculpture_surfaces(root)))
     else:
         objects = art.make_crest(master)
     bpy.context.view_layer.update()
