@@ -1,4 +1,4 @@
-"""Declare Chromium's Linux shared libraries as action inputs."""
+"""Declare Linux desktop libraries as action inputs."""
 
 def _runtime_impl(ctx):
     tar = ctx.toolchains["@aspect_bazel_lib//lib:tar_toolchain_type"]
@@ -19,11 +19,15 @@ def _runtime_impl(ctx):
         "libresolv*",
         "libnss_*.so*",
     ]
+    include = ["--include=*lib/x86_64-linux-gnu/*"]
+    if ctx.attr.include_fonts:
+        include.append("--include=*usr/share/fonts/*")
+
     ctx.actions.run_shell(
         inputs = [ctx.file.archive],
         outputs = [root],
         tools = tar.default.files,
-        arguments = [tar.tarinfo.binary.path, ctx.file.archive.path, root.path, "--include=*lib/x86_64-linux-gnu/*", "--include=*usr/share/fonts/*"] + ["--exclude=" + pattern for pattern in exclude],
+        arguments = [tar.tarinfo.binary.path, ctx.file.archive.path, root.path] + include + ["--exclude=" + pattern for pattern in exclude],
         command = """
 set -eu
 tar="$1"; archive="$2"; root="$3"; shift 3
@@ -44,6 +48,9 @@ XML
 
 chromium_runtime = rule(
     implementation = _runtime_impl,
-    attrs = {"archive": attr.label(allow_single_file = True, mandatory = True)},
+    attrs = {
+        "archive": attr.label(allow_single_file = True, mandatory = True),
+        "include_fonts": attr.bool(default = True),
+    },
     toolchains = ["@aspect_bazel_lib//lib:tar_toolchain_type"],
 )

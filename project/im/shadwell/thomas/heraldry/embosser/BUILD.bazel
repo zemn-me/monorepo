@@ -1,0 +1,92 @@
+# Blender supplies bpy, mathutils and NumPy to the rendering scripts.
+# gazelle:python_extension disabled
+# gazelle:map_kind py_test py_test @rules_python//python:defs.bzl
+load("@rules_python//python:defs.bzl", "py_test")
+load("//bzl:rules.bzl", "bazel_lint")
+load("//md:rules.bzl", "md_files")
+
+CIRCULAR_PROOFS = [
+    "borders/dimensions.json",
+    "borders/double-ring.png",
+    "borders/pearled.png",
+    "borders/twisted-cord.png",
+]
+
+genrule(
+    name = "embosser",
+    srcs = [
+        "build.py",
+        "circle_studies.py",
+        "crest_model.py",
+        "tooling.py",
+    ],
+    outs = [
+        "crest.blend",
+        "crest-depth-16.png",
+        "crest-master.png",
+        "die-depth-16.png",
+        "die-faces.png",
+        "measurements.json",
+        "paper-detail.png",
+        "paper-key.png",
+        "paper-overhead.png",
+        "paper-proof.png",
+        "paper-raking.png",
+        "press-open.png",
+    ] + CIRCULAR_PROOFS,
+    cmd = '"$(execpath //sh/bin:blender)" --background --factory-startup --python-exit-code 1 --python "$(execpath build.py)" --python "$(execpath circle_studies.py)" -- --out "$(@D)"',
+    tools = ["//sh/bin:blender"],
+)
+
+filegroup(
+    name = "circle_studies",
+    srcs = CIRCULAR_PROOFS,
+)
+
+genrule(
+    name = "paper_light_study",
+    srcs = [
+        ":crest.blend",
+        "paper_light.py",
+    ],
+    outs = ["paper-light-study.mp4"],
+    cmd = '"$(execpath //sh/bin:blender)" --background "$(execpath :crest.blend)" --python-exit-code 1 --python "$(execpath paper_light.py)" -- "$@"',
+    tools = ["//sh/bin:blender"],
+)
+
+py_test(
+    name = "embosser_test",
+    size = "medium",
+    srcs = ["embosser_test.py"],
+    args = [
+        "$(rlocationpath :measurements.json)",
+        "$(rlocationpath :crest-depth-16.png)",
+        "$(rlocationpath :die-depth-16.png)",
+        "$(rlocationpath //sh/bin:blender)",
+        "$(rlocationpath projection_test.py)",
+        "$(rlocationpath build.py)",
+    ],
+    data = [
+        "build.py",
+        "crest_model.py",
+        "projection_test.py",
+        "tooling.py",
+        ":crest-depth-16.png",
+        ":die-depth-16.png",
+        ":measurements.json",
+        "//sh/bin:blender",
+    ],
+    main = "embosser_test.py",
+    deps = ["@rules_python//python/runfiles"],
+)
+
+md_files(
+    name = "md",
+    srcs = ["README.md"],
+    visibility = ["//:__subpackages__"],
+)
+
+bazel_lint(
+    name = "bazel_lint",
+    srcs = ["BUILD.bazel"],
+)
