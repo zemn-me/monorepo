@@ -9,28 +9,39 @@ from mathutils import Vector
 
 
 scene = bpy.data.scenes["03 • Paper at full closure"]
-lamp = scene.objects["Paper proof • raking daylight"]
-# The still proof opens under the left window. Only the raking rig moves.
+orbit = "--orbit" in sys.argv[sys.argv.index("--") + 1 :]
+lamp = scene.objects["Broad side window" if orbit else "Paper proof • raking daylight"]
 for group in scene.collection.children:
     if group.name.startswith("Paper light • "):
         group.hide_render = group != lamp.users_collection[0]
 base_x, base_y, elevation = lamp.location
 radius = hypot(base_x, base_y)
 initial = atan2(base_y, base_x)
-scene.frame_end = 60
+scene.frame_end = 48 if orbit else 60
 for frame in range(1, scene.frame_end + 1):
     phase = 2 * pi * (frame - 1) / scene.frame_end
-    azimuth = initial + radians(136) * (1 - cos(phase)) / 2
-    direction = Vector((-radius * cos(azimuth), -radius * sin(azimuth), -elevation))
-    # Keep the Euler angles continuous as the lamp passes through due west.
-    lamp.rotation_euler = direction.to_track_quat("-Z", "Y").to_euler(
-        "XYZ", lamp.rotation_euler
+    azimuth = initial + (phase if orbit else radians(136) * (1 - cos(phase)) / 2)
+    position = Vector((radius * cos(azimuth), radius * sin(azimuth), elevation))
+    if orbit:
+        lamp.location = position
+        lamp.keyframe_insert(data_path="location", frame=frame)
+    # Keep the Euler angles continuous when the light passes through due west.
+    lamp.rotation_euler = (
+        (-position).to_track_quat("-Z", "Y").to_euler("XYZ", lamp.rotation_euler)
     )
     lamp.keyframe_insert(data_path="rotation_euler", frame=frame)
 
-scene.render.fps = 15
-scene.render.resolution_percentage = 80
-scene.cycles.samples = 24
+if orbit:
+    scene.render.fps = 25
+    scene.render.fps_base = 3
+    scene.render.resolution_x = scene.render.resolution_y = 520
+    scene.render.use_persistent_data = True
+    scene.cycles.samples = 20
+    scene.cycles.seed = 41
+else:
+    scene.render.fps = 15
+    scene.render.resolution_percentage = 80
+    scene.cycles.samples = 24
 scene.render.image_settings.file_format = "FFMPEG"
 scene.render.image_settings.color_mode = "RGB"
 scene.render.ffmpeg.format = "MPEG4"
