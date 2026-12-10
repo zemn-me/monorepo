@@ -54,8 +54,8 @@ importers:
         specifier: 1.1.0
         version: 1.1.0
       '@strudel/web':
-        specifier: 1.3.0
-        version: 1.3.0
+        specifier: 1.4.0
+        version: 1.4.0
       '@tanstack/query-async-storage-persister':
         specifier: 5.108.6
         version: 5.108.6
@@ -1882,15 +1882,6 @@ packages:
   '@jsdevtools/ono@7.1.3':
     resolution: {integrity: sha512-4JQNk+3mVzK3xh2rqd6RB4J46qUR19azEHBneZyTZM+c456qOrbbM/5xcR8huNCCcbVt7+UmizG6GuUvPvKUYg==}
 
-  '@kabelsalat/core@0.4.0':
-    resolution: {integrity: sha512-5zV8nh8HffW8aexObXs5pE0xgL0jb1cHc3o8UN6AvK0mBt87fjZvW65E4rMslHyq+OuCscoBJW7B3MbYfWrwMQ==}
-
-  '@kabelsalat/lib@0.4.1':
-    resolution: {integrity: sha512-gBCjrZKD9huTKNJuBC6BXM4PMQSg8otL8A/vp8j98P9v6yWTX1TuyaqdLg/1PrIAMV4hlWoav9ZD3YMFlrvouw==}
-
-  '@kabelsalat/web@0.4.1':
-    resolution: {integrity: sha512-ASkFhePJLx3GjadYOueI7sHKXBbRPk/a1pfslFeQNI9gU7yZq/KrnkmOmLrgrtixAsy7gyi1vWqkmRRvH3Ki6w==}
-
   '@keyv/serialize@1.1.1':
     resolution: {integrity: sha512-dXn3FZhPv0US+7dtJsIi2R+c7qWYiReoEh5zUntWCf4oSpMNib8FDhSoed6m3QyZdx5hK7iLFkYk3rNxwt8vTA==}
 
@@ -3407,32 +3398,39 @@ packages:
   '@standard-schema/utils@0.3.0':
     resolution: {integrity: sha512-e7Mew686owMaPJVNNLs55PUvgz371nKgwsc4vxE49zsODpJEnxgxRo2y/OKrqueavXgZNMDVj3DdHFlaSAeU8g==}
 
-  '@strudel/core@1.2.6':
-    resolution: {integrity: sha512-FA5Kxv3U+UhNRLIeuEpXck2o2J5AjHZbkAdSAK9Q2N3Az1G9Vnc+bXXfgDFyY3yRH9mXXQvTerz8jr876pGGng==}
+  '@strudel/core@1.3.0':
+    resolution: {integrity: sha512-9uNAgK2JDLotOQ/wdGpe0ubjQDNW4eHmxentBEAD4o2NP8Mkskkk5/KTnqV/ihDIzxEmizvB46u1k3YsJmMjEQ==}
     engines: {node: '>=18.0.0'}
 
-  '@strudel/draw@1.2.6':
-    resolution: {integrity: sha512-7UPJ4xgDi2bt12KWSVAEt4rZjcOajxhHBJikvNA3LQT5IA/FTfD+TRSNu0CSB7zhmFM0Njgq6t7ttgsC8fdKCg==}
+  '@strudel/draw@1.3.0':
+    resolution: {integrity: sha512-SVss0aQXRgNzn1T1cGaaNVmyoaO4gtjjrKHCz4RccFLw1tP4wtskGdqaVKZxqCoNmCIn/bPAqTxxa5r97tU7ng==}
     engines: {node: '>=18.0.0'}
 
-  '@strudel/mini@1.2.6':
-    resolution: {integrity: sha512-I5GFPLHI3TPcJuD2RdDcurA+lTogaSQ0TB+EimKTgEtSAbU6ZMEkSUOXZIFO5eaAcJcMucgKaBcmTKpD4oZjPA==}
+  '@strudel/edo@0.2.0':
+    resolution: {integrity: sha512-aXZEqabK2hQBNHSg7SaGyTDP3SE4tcFu0iaRYqIa0bg9E2818dxy21wSRmW+7NVr4zCBaak+av4im1UnIgjg6g==}
+
+  '@strudel/mini@1.3.0':
+    resolution: {integrity: sha512-/TtGoAQjQCpqBjH+dEb73RFYL3xhCgIe+tsy1YD8q/InktuwxUTHOSNrMQ8lxtkEjq6rSGldPybNmcvNPqH1vg==}
     engines: {node: '>=18.0.0'}
 
-  '@strudel/tonal@1.2.6':
-    resolution: {integrity: sha512-I2ev0IJFmqvDt/vFkL8vIDXNanK5EZF+MNhlio3nHt1d6ngZZJyCNzC1OxoaiQKxZNN7+mpGIC3Cx/zcBC3weQ==}
+  '@strudel/pattern@1.3.0':
+    resolution: {integrity: sha512-OnY+4s4hBK5CQl5xff0JaHKe7lfqr8AvAPS2uoE+YONizS/jqol7tLwuSS8FsJDj9tu4ZdFBy0wZSCcKyCAbAg==}
     engines: {node: '>=18.0.0'}
 
-  '@strudel/transpiler@1.2.6':
-    resolution: {integrity: sha512-NzmyQDS4BqjafOPzHGFowxILDx3ZRAPD47YszxNaPB7PggMA2rMo9t3rLz80G0GxA0ZAyMbVMR3px9jDWnJ5hg==}
+  '@strudel/tonal@1.3.0':
+    resolution: {integrity: sha512-2GFLdfI2z/PvFO1lGWeAUqp517j8M3f1kJApGI0zjpTpGlAfKr38tcx6ItSPF7BrZFPH389X2v2Qu8SCPnWiRQ==}
     engines: {node: '>=18.0.0'}
 
-  '@strudel/web@1.3.0':
-    resolution: {integrity: sha512-iob9+OrZMM5oMQmDNQAXc6+CYnzKaOUeARs8fcRRxDDSvCxewmZf/ancwyqVSCJsVzgCgw+I9PkpFyhSpLS3FQ==}
+  '@strudel/transpiler@1.3.0':
+    resolution: {integrity: sha512-AUWPFER3Gn5xJZwRFBsa5G5Mjl1xkH52Kf0VqrugOElZVIAzDm0Me1XXcgorCMe1Drpq7WuMQoEsjXGkp09NpQ==}
     engines: {node: '>=18.0.0'}
 
-  '@strudel/webaudio@1.3.0':
-    resolution: {integrity: sha512-H23KJfxA5l2woG0TwNf+VMvjbj9SwR1y1qgzJW26Z35/9c5pbVs2IHPUpFwP0dWoA/4dmG2cmTMwI1e/TL8kGA==}
+  '@strudel/web@1.4.0':
+    resolution: {integrity: sha512-M4beBfJibOzBs8boXICAJ5JUH91M6GT08tweCRVCi528c48oyYnUVTEBz4f/3wsKnBKaUA30OHBWnk5KXSK/0A==}
+    engines: {node: '>=18.0.0'}
+
+  '@strudel/webaudio@1.4.0':
+    resolution: {integrity: sha512-kpg5AvyN9JQDpl8GdI0gr15Pg6WKL0i+UneebT61UdxLVaFWnTw9CmIN8x6pushG06bEn7NSE52GVcliM8JCHw==}
     engines: {node: '>=18.0.0'}
 
   '@swc/cli@0.8.2':
@@ -8611,8 +8609,8 @@ packages:
     resolution: {integrity: sha512-WHkws2ZflZe41zj6AolvvmaTrWds/VuyeYr9iPVv/oQeaIoVxMKaushfFWpOGDT+GuBrM/sVqF8KUCYQlSSTdQ==}
     engines: {node: '>=18'}
 
-  superdough@1.3.0:
-    resolution: {integrity: sha512-LhmsrErcv9EMFNb79+3tvn6h7WgzKp4yRe1XtT2+eRY9oEpV4Jz0nb9Dxil3OLaNhQ6V2FuwPWBLQJb2aVtwuQ==}
+  superdough@1.4.0:
+    resolution: {integrity: sha512-AGcPub70kcY2ZckoC57xJU3QzKSKJVnXt5T2Yqje0uvy2FYJd9KPc78WNrQ/Euq1v2XePatii1GSp5Xo6OTc0w==}
     engines: {node: '>=18.0.0'}
 
   superjson@2.2.6:
@@ -8638,9 +8636,6 @@ packages:
   supports-preserve-symlinks-flag@1.0.0:
     resolution: {integrity: sha512-ot0WnXS9fgdkgIcePe6RHNk1WA8+muPa6cSjeR3V8K27q9BB1rTE3R1p7Hv0z1ZyAc8s6Vvv8DIyWf681MAt0w==}
     engines: {node: '>= 0.4'}
-
-  supradough@1.2.4:
-    resolution: {integrity: sha512-/v3cL9fq05QCQVwbttLHNZcjyyFFz5wdKvg3j6V6moRXpDlQG89l8dQtUIpQvHsxYI5sXNod9rh5bf+Y4NMGeA==}
 
   suspend-react@0.1.3:
     resolution: {integrity: sha512-aqldKgX9aZqpoDp3e8/BZ8Dm7x1pJl+qI3ZKxDN0i/IQTWUwBx/ManmlVJ3wowqbno6c2bmiIfs+Um6LbsjJyQ==}
@@ -10810,17 +10805,6 @@ snapshots:
 
   '@jsdevtools/ono@7.1.3': {}
 
-  '@kabelsalat/core@0.4.0': {}
-
-  '@kabelsalat/lib@0.4.1':
-    dependencies:
-      '@kabelsalat/core': 0.4.0
-
-  '@kabelsalat/web@0.4.1':
-    dependencies:
-      '@kabelsalat/core': 0.4.0
-      '@kabelsalat/lib': 0.4.1
-
   '@keyv/serialize@1.1.1': {}
 
   '@kobalte/core@0.13.14(solid-js@1.9.20)':
@@ -12409,48 +12393,60 @@ snapshots:
 
   '@standard-schema/utils@0.3.0': {}
 
-  '@strudel/core@1.2.6':
+  '@strudel/core@1.3.0':
     dependencies:
-      '@kabelsalat/web': 0.4.1
+      '@strudel/pattern': 1.3.0
       fraction.js: 5.3.4
 
-  '@strudel/draw@1.2.6':
+  '@strudel/draw@1.3.0':
     dependencies:
-      '@strudel/core': 1.2.6
+      '@strudel/core': 1.3.0
 
-  '@strudel/mini@1.2.6':
+  '@strudel/edo@0.2.0':
     dependencies:
-      '@strudel/core': 1.2.6
-
-  '@strudel/tonal@1.2.6':
-    dependencies:
-      '@strudel/core': 1.2.6
+      '@strudel/core': 1.3.0
       '@tonaljs/tonal': 4.10.0
       chord-voicings: 0.0.1
       webmidi: 3.3.1
 
-  '@strudel/transpiler@1.2.6':
+  '@strudel/mini@1.3.0':
     dependencies:
-      '@strudel/core': 1.2.6
-      '@strudel/mini': 1.2.6
+      '@strudel/pattern': 1.3.0
+
+  '@strudel/pattern@1.3.0':
+    dependencies:
+      fraction.js: 5.3.4
+
+  '@strudel/tonal@1.3.0':
+    dependencies:
+      '@strudel/core': 1.3.0
+      '@tonaljs/tonal': 4.10.0
+      chord-voicings: 0.0.1
+      webmidi: 3.3.1
+
+  '@strudel/transpiler@1.3.0':
+    dependencies:
+      '@strudel/core': 1.3.0
+      '@strudel/mini': 1.3.0
       acorn: 8.18.0
       escodegen: 2.1.0
       estree-walker: 3.0.3
 
-  '@strudel/web@1.3.0':
+  '@strudel/web@1.4.0':
     dependencies:
-      '@strudel/core': 1.2.6
-      '@strudel/mini': 1.2.6
-      '@strudel/tonal': 1.2.6
-      '@strudel/transpiler': 1.2.6
-      '@strudel/webaudio': 1.3.0
+      '@strudel/core': 1.3.0
+      '@strudel/edo': 0.2.0
+      '@strudel/mini': 1.3.0
+      '@strudel/tonal': 1.3.0
+      '@strudel/transpiler': 1.3.0
+      '@strudel/webaudio': 1.4.0
 
-  '@strudel/webaudio@1.3.0':
+  '@strudel/webaudio@1.4.0':
     dependencies:
-      '@strudel/core': 1.2.6
-      '@strudel/draw': 1.2.6
-      superdough: 1.3.0
-      supradough: 1.2.4
+      '@strudel/core': 1.3.0
+      '@strudel/draw': 1.3.0
+      '@strudel/pattern': 1.3.0
+      superdough: 1.4.0
 
   '@swc/cli@0.8.2(@swc/core@1.16.12(@swc/helpers@0.5.23))(chokidar@5.0.0)':
     dependencies:
@@ -18590,9 +18586,8 @@ snapshots:
       make-asynchronous: 1.1.0
       time-span: 5.1.0
 
-  superdough@1.3.0:
+  superdough@1.4.0:
     dependencies:
-      '@kabelsalat/lib': 0.4.1
       nanostores: 0.11.4
 
   superjson@2.2.6:
@@ -18612,8 +18607,6 @@ snapshots:
       has-flag: 4.0.0
 
   supports-preserve-symlinks-flag@1.0.0: {}
-
-  supradough@1.2.4: {}
 
   suspend-react@0.1.3(react@19.3.1):
     dependencies:
