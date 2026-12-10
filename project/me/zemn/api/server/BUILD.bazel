@@ -60,6 +60,7 @@ go_library(
         "journal_artifacts.go",
         "journal_audio_metadata.go",
         "journal_browse.go",
+        "journal_cleanup.go",
         "journal_curation.go",
         "journal_manual.go",
         "journal_mcp.go",

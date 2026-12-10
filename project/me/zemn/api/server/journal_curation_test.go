@@ -24,6 +24,7 @@ type fakeJournalCurator struct {
 	prepares, starts, cleans int
 	failure                  error
 	startFailure             error
+	cleanupErrors            map[string]error
 	submissions              []journalTestSubmission
 }
 
@@ -45,7 +46,10 @@ func (f *fakeJournalCurator) Start(_ context.Context, session, key string, remai
 func (f *fakeJournalCurator) Collect(context.Context, string) (*JournalCurationResult, error) {
 	return f.result, f.failure
 }
-func (f *fakeJournalCurator) Cleanup(context.Context, string, string) error { f.cleans++; return nil }
+func (f *fakeJournalCurator) Cleanup(_ context.Context, runID, _ string) error {
+	f.cleans++
+	return f.cleanupErrors[runID]
+}
 
 type transcriptionOnlyJournalAI struct {
 	fakeJournalAI
@@ -488,6 +492,100 @@ func TestJournalKnowledgeCleanupRejectsUnexpectedObjectKeys(t *testing.T) {
 				t.Fatal("unsafe cleanup performed a deletion")
 			}
 		})
+	}
+}
+
+type unavailableJournalCleanupStore struct{ DynamoDBClient }
+
+func (db unavailableJournalCleanupStore) PutItem(ctx context.Context, in *dynamodb.PutItemInput, options ...func(*dynamodb.Options)) (*dynamodb.PutItemOutput, error) {
+	if id, ok := in.Item["id"].(*types.AttributeValueMemberS); ok && id.Value == journalCleanupPartition {
+		return nil, errors.New("cleanup job could not be persisted")
+	}
+	return db.DynamoDBClient.PutItem(ctx, in, options...)
+}
+
+func TestJournalRetainsActiveCheckpointWhenCleanupHandoffFails(t *testing.T) {
+	s, curator, ctx, _, now := journalKnowledgeFixture(t)
+	if err := s.RefreshJournalKnowledge(ctx, now); err != nil {
+		t.Fatal(err)
+	}
+	before, err := s.readJournalCurationState(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	curator.failure = &journalCuratorTerminalError{reason: "sandbox setup failed"}
+	if err := s.RefreshJournalKnowledge(ctx, now.Add(5*time.Minute)); err == nil {
+		t.Fatal("expected failed run")
+	}
+	curator.cleanupErrors = map[string]error{before.RunID: errJournalSessionUnsettled}
+	s.ddb = unavailableJournalCleanupStore{s.ddb}
+	if err := s.RefreshJournalKnowledge(ctx, now.Add(10*time.Minute)); err == nil {
+		t.Fatal("lost cleanup persistence error")
+	}
+	after, err := s.readJournalCurationState(ctx)
+	if err != nil || !after.Cleaning || after.RunID != before.RunID || after.SessionID != before.SessionID || after.InputKey != before.InputKey {
+		t.Fatalf("failed handoff must retain ownership: %v", err)
+	}
+}
+
+func TestJournalPublishesWhileFailedSessionAwaitsDeletion(t *testing.T) {
+	s, curator, ctx, entries, now := journalKnowledgeFixture(t)
+	tick := func(after time.Duration) {
+		t.Helper()
+		if err := s.RefreshJournalKnowledge(ctx, now.Add(after)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tick(0)
+	failed, err := s.readJournalCurationState(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	curator.failure = &journalCuratorTerminalError{reason: "sandbox setup failed"}
+	if err := s.RefreshJournalKnowledge(ctx, now.Add(5*time.Minute)); err == nil {
+		t.Fatal("expected terminal failure")
+	}
+	curator.cleanupErrors = map[string]error{failed.RunID: errJournalSessionUnsettled}
+	tick(10 * time.Minute)
+	// A cold worker must recover both the normal attempt budget and cleanup ownership.
+	restarted := *s
+	s = &restarted
+	curator.failure = nil
+	tick(30 * time.Minute)
+	if curator.starts != 1 {
+		t.Fatal("bypassed the retry budget")
+	}
+	tick(time.Hour)
+	result := journalKnowledgeResult(entries)
+	curator.result = &result
+	tick(65 * time.Minute)
+	response, err := s.GetJournal(ctx, GetJournalRequestObject{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	journal := response.(GetJournal200JSONResponse)
+	if journal.Wiki == nil || len(*journal.Wiki) != 1 || len(journal.Entries) != len(entries) || journal.Entries[0].Summary == nil {
+		t.Fatal("replacement run did not publish the wiki and entry analyses")
+	}
+	tick(70 * time.Minute) // Retire the successful session.
+	tick(71 * time.Minute) // The old session still refuses deletion.
+	objects := s.journalObjects.(*fakeJournalObjects).objects
+	if _, ok := objects[failed.InputKey]; !ok {
+		t.Fatal("lost the outstanding cleanup before retirement succeeded")
+	}
+	cleans := curator.cleans
+	delete(curator.cleanupErrors, failed.RunID)
+	tick(75 * time.Minute)
+	if curator.cleans != cleans {
+		t.Fatal("retried outstanding cleanup too soon")
+	}
+	tick(131 * time.Minute)
+	if _, ok := objects[failed.InputKey]; ok {
+		t.Fatal("did not retire the old snapshot")
+	}
+	tick(195 * time.Minute)
+	if curator.cleans != cleans+1 || curator.starts != 2 {
+		t.Fatal("repeated retired work or started an extra paid run")
 	}
 }
 
