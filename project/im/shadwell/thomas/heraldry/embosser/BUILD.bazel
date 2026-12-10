@@ -13,7 +13,7 @@ CIRCULAR_PROOFS = [
 ]
 
 genrule(
-    name = "embosser",
+    name = "crest_workshop",
     srcs = [
         "build.py",
         "circle_studies.py",
@@ -36,6 +36,61 @@ genrule(
     ] + CIRCULAR_PROOFS,
     cmd = '"$(execpath //sh/bin:blender)" --background --factory-startup --python-exit-code 1 --python "$(execpath build.py)" --python "$(execpath circle_studies.py)" -- --out "$(@D)"',
     tools = ["//sh/bin:blender"],
+)
+
+# Produce the full circular design separately so the crest-only research outputs
+# keep their original coordinates and existing callers can still build them.
+genrule(
+    name = "engraving",
+    srcs = [
+        "build.py",
+        "circle_studies.py",
+        "crest_model.py",
+        "engraving.py",
+        "seal-layout.svg",
+        "tooling.py",
+        ":crest.blend",
+    ],
+    outs = [
+        "engraving/depth-16.png",
+        "engraving/dimensions.json",
+        "engraving/paper.png",
+        "engraving/seal.blend",
+    ],
+    cmd = '"$(execpath //sh/bin:blender)" --background "$(execpath :crest.blend)" --python-exit-code 1 --python "$(execpath engraving.py)" -- "$(execpath seal-layout.svg)" "$(@D)/engraving"',
+    tools = ["//sh/bin:blender"],
+)
+
+filegroup(
+    name = "embosser",
+    srcs = [
+        ":crest_workshop",
+        ":engraving",
+    ],
+)
+
+genrule(
+    name = "engraving_light_study",
+    srcs = [
+        "paper_light.py",
+        ":engraving/seal.blend",
+    ],
+    outs = ["engraving/moving-light.mp4"],
+    cmd = '"$(execpath //sh/bin:blender)" --background "$(execpath :engraving/seal.blend)" --python-exit-code 1 --python "$(execpath paper_light.py)" -- --orbit "$@"',
+    tools = ["//sh/bin:blender"],
+)
+
+genrule(
+    name = "engraving_gif",
+    srcs = [":engraving/moving-light.mp4"],
+    outs = ["engraving/moving-light.gif"],
+    cmd = '"$(execpath //bin/host/ffmpeg)" -loglevel error -i "$<" -vf "scale=480:480,split[a][b];[a]palettegen[p];[b][p]paletteuse" -loop 0 -y "$@"',
+    target_compatible_with = select({
+        "@platforms//os:linux": [],
+        "@platforms//os:macos": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
+    tools = ["//bin/host/ffmpeg"],
 )
 
 filegroup(
@@ -65,6 +120,8 @@ py_test(
         "$(rlocationpath //sh/bin:blender)",
         "$(rlocationpath projection_test.py)",
         "$(rlocationpath build.py)",
+        "$(rlocationpath :engraving/depth-16.png)",
+        "$(rlocationpath :engraving/dimensions.json)",
     ],
     data = [
         "build.py",
@@ -73,6 +130,8 @@ py_test(
         "tooling.py",
         ":crest-depth-16.png",
         ":die-depth-16.png",
+        ":engraving/depth-16.png",
+        ":engraving/dimensions.json",
         ":measurements.json",
         "//sh/bin:blender",
     ],
