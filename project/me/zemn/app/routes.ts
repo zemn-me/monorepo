@@ -120,6 +120,10 @@ export default [
 				path: 'experiments/cv',
 			},
 			{
+				file: 'experiments/doom/page.js',
+				path: 'experiments/doom',
+			},
+			{
 				file: 'experiments/elastictabs/page.js',
 				path: 'experiments/elastictabs',
 			},
