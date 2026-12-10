@@ -593,6 +593,7 @@ func TestJournalCleanupBacklogDoesNotStarveLaterJobs(t *testing.T) {
 	s, curator, ctx, _, now := journalKnowledgeFixture(t)
 	curator.cleanupErrors = map[string]error{}
 	objects := s.journalObjects.(*fakeJournalObjects).objects
+	originalObjects := len(objects)
 	var last string
 	for i := range 13 {
 		run := fmt.Sprintf("00000000-0000-4000-8000-%012d", i)
@@ -612,8 +613,8 @@ func TestJournalCleanupBacklogDoesNotStarveLaterJobs(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, ok := objects[last]; ok || len(objects) != 12 || curator.cleans != 13 {
-		t.Fatal("an eligible retirement was starved by unsettled sessions")
+	if _, ok := objects[last]; ok || len(objects) != originalObjects+12 || curator.cleans != 13 {
+		t.Fatalf("last pending = %v, pending snapshot count = %d, attempts = %d", ok, len(objects)-originalObjects, curator.cleans)
 	}
 }
 
