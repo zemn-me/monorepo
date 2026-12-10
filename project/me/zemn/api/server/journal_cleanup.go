@@ -3,6 +3,7 @@ package apiserver
 import (
 	"context"
 	"errors"
+	"log"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -56,6 +57,7 @@ func (s *Server) retryDeferredJournalCleanup(ctx context.Context, now time.Time)
 		TableName: aws.String(s.journalTableName), ConsistentRead: aws.Bool(true), KeyConditionExpression: aws.String("id = :id"),
 		ExpressionAttributeValues: map[string]types.AttributeValue{":id": &types.AttributeValueMemberS{Value: journalCleanupPartition}},
 	})
+	var oldest *journalCleanupJob
 	for pages.HasMorePages() {
 		page, err := pages.NextPage(ctx)
 		if err != nil {
@@ -64,20 +66,28 @@ func (s *Server) retryDeferredJournalCleanup(ctx context.Context, now time.Time)
 		for _, item := range page.Items {
 			var job journalCleanupJob
 			if err := attributevalue.UnmarshalMap(item, &job); err != nil {
-				return err
-			}
-			if job.RetryAfter > now.Unix() {
+				log.Print("skipping malformed deferred journal cleanup record")
 				continue
 			}
-			if err := s.scheduleJournalCleanup(ctx, job, now); err != nil {
-				return err
+			// UUID order is unrelated to age. Give the longest-waiting job
+			// the slot, even if earlier pages contain permanently stuck jobs.
+			if job.RetryAfter <= now.Unix() && (oldest == nil || job.RetryAfter < oldest.RetryAfter) {
+				oldest = &job
 			}
-			if err := s.retireJournalRun(ctx, job); err != nil {
-				return err
-			}
-			_, err = s.ddb.DeleteItem(ctx, &dynamodb.DeleteItemInput{TableName: aws.String(s.journalTableName), Key: map[string]types.AttributeValue{"id": item["id"], "when": item["when"]}})
-			return err
 		}
 	}
-	return nil
+	if oldest == nil {
+		return nil
+	}
+	if err := s.scheduleJournalCleanup(ctx, *oldest, now); err != nil {
+		return err
+	}
+	if err := s.retireJournalRun(ctx, *oldest); err != nil {
+		return err
+	}
+	_, err := s.ddb.DeleteItem(ctx, &dynamodb.DeleteItemInput{
+		TableName: aws.String(s.journalTableName),
+		Key:       map[string]types.AttributeValue{"id": &types.AttributeValueMemberS{Value: journalCleanupPartition}, "when": &types.AttributeValueMemberS{Value: oldest.RunID}},
+	})
+	return err
 }

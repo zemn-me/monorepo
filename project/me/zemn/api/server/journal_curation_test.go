@@ -589,6 +589,34 @@ func TestJournalPublishesWhileFailedSessionAwaitsDeletion(t *testing.T) {
 	}
 }
 
+func TestJournalCleanupBacklogDoesNotStarveLaterJobs(t *testing.T) {
+	s, curator, ctx, _, now := journalKnowledgeFixture(t)
+	curator.cleanupErrors = map[string]error{}
+	objects := s.journalObjects.(*fakeJournalObjects).objects
+	var last string
+	for i := range 13 {
+		run := fmt.Sprintf("00000000-0000-4000-8000-%012d", i)
+		job := journalCleanupJob{ID: journalCleanupPartition, RunID: run, SessionID: "sess", InputKey: journalCurationInputKey(run)}
+		if err := s.scheduleJournalCleanup(ctx, job, now.Add(-2*time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+		objects[job.InputKey] = []byte("snapshot")
+		if i < 12 {
+			curator.cleanupErrors[run] = errJournalSessionUnsettled
+		}
+		last = job.InputKey
+	}
+	for i := range 13 {
+		err := s.retryDeferredJournalCleanup(ctx, now.Add(time.Duration(i)*5*time.Minute))
+		if err != nil && !errors.Is(err, errJournalSessionUnsettled) {
+			t.Fatal(err)
+		}
+	}
+	if _, ok := objects[last]; ok || len(objects) != 12 || curator.cleans != 13 {
+		t.Fatal("an eligible retirement was starved by unsettled sessions")
+	}
+}
+
 func TestJournalKnowledgeDailyAttempts(t *testing.T) {
 	for _, outcome := range []string{"agent failure", "invalid output", "timeout"} {
 		t.Run(outcome, func(t *testing.T) {
