@@ -54,7 +54,7 @@ jobs:
           secrets: |-
             gh_pat:extreme-cycling-441523-a9/github-actions-gh-pat
       - name: Self-hosted Renovate
-        uses: renovatebot/github-action@6ade2f452bcca36cb9f578a9ca21cb1f16894fa5 # v48.0.1
+        uses: renovatebot/github-action@0f8f1d776438c9c3eac685549bef128e74fc332d # v48.0.2
         env:
           # The file datasource reads from the bot's own clone. Git copies the
           # template's bcr directory into .git when it creates that clone.
