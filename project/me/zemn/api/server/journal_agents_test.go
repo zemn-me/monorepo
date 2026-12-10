@@ -145,9 +145,9 @@ func TestJournalAgentsCleanupIncludesLostCreationResponse(t *testing.T) {
 				map[string]any{"id": "unrelated", "metadata": map[string]string{"journal_run": "run-two"}},
 			}, "has_more": false}), nil
 		case "GET /v1/agents/sessions/known":
-			return journalAgentTestResponse(map[string]any{"id": "known", "status": "in_progress"}), nil
+			return journalAgentTestResponse(map[string]any{"id": "known", "status": "in_progress", "metadata": map[string]string{"journal_run": "run-one"}}), nil
 		case "GET /v1/agents/sessions/orphan":
-			return journalAgentTestResponse(map[string]any{"id": "orphan", "status": "idle"}), nil
+			return journalAgentTestResponse(map[string]any{"id": "orphan", "status": "idle", "metadata": map[string]string{"journal_run": "run-one"}}), nil
 		case "POST /v1/agents/sessions/known/events":
 			cancelled = true
 			return journalAgentTestResponse(nil), nil
@@ -164,6 +164,46 @@ func TestJournalAgentsCleanupIncludesLostCreationResponse(t *testing.T) {
 	}
 	if len(deleted) != 2 || !cancelled {
 		t.Fatalf("incomplete cleanup: %v, cancelled=%v", deleted, cancelled)
+	}
+}
+
+func TestJournalAgentsUnsettledFailedSession(t *testing.T) {
+	settled := false
+	cancelled := false
+	client := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		switch req.Method + " " + req.URL.Path {
+		case "GET /v1/agents/sessions":
+			return journalAgentTestResponse(map[string]any{"data": []any{}, "has_more": false}), nil
+		case "GET /v1/agents/sessions/session":
+			return journalAgentTestResponse(map[string]any{"id": "session", "status": "failed", "metadata": map[string]string{"journal_run": "run"}}), nil
+		case "DELETE /v1/agents/sessions/session":
+			if settled {
+				return journalAgentTestResponse(map[string]any{"deleted": true}), nil
+			}
+			response := journalAgentTestResponse(map[string]any{"error": map[string]string{"code": "conflict_error", "message": "session execution has not been confirmed settled; retry deletion after cancellation"}})
+			response.StatusCode = http.StatusConflict
+			return response, nil
+		case "POST /v1/agents/sessions/session/events":
+			var body struct{ Events []struct{ Type string } }
+			if err := json.NewDecoder(req.Body).Decode(&body); err != nil || len(body.Events) != 1 || body.Events[0].Type != "agent.session.input.cancel" {
+				t.Fatal("expected cancellation of the failed session")
+			}
+			cancelled = true
+			return journalAgentTestResponse(nil), nil
+		default:
+			return nil, fmt.Errorf("unexpected request %s %s", req.Method, req.URL.Path)
+		}
+	})}
+	curator := &openAIJournalCurator{ai: &openAIJournalAI{apiKey: "test", client: client}}
+	if err := curator.Cleanup(t.Context(), "wrong-run", "session"); err == nil || errors.Is(err, errJournalSessionUnsettled) || cancelled {
+		t.Fatal("retired a different run's session")
+	}
+	if err := curator.Cleanup(t.Context(), "run", "session"); !errors.Is(err, errJournalSessionUnsettled) || !cancelled {
+		t.Fatalf("cleanup must request cancellation and retain ownership: %v", err)
+	}
+	settled = true
+	if err := curator.Cleanup(t.Context(), "run", "session"); err != nil {
+		t.Fatalf("settled session could not be retired: %v", err)
 	}
 }
 

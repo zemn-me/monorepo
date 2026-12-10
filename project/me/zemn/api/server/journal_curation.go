@@ -452,7 +452,16 @@ func (s *Server) refreshJournalKnowledge(ctx context.Context, now time.Time, man
 	}
 	// Persist the latest state even on a retryable transport failure. Error
 	// details stay out of diary data because provider errors can contain text.
+	wasIdle := state.RunID == "" && manualRequestID == ""
 	err = s.advanceJournalCuration(ctx, &state, now)
+	if err == nil && wasIdle && state.RunID == "" {
+		// An unrelated retirement must never prevent admission or publication.
+		maintenance, cancel := context.WithTimeout(ctx, 15*time.Second)
+		if err := s.retryDeferredJournalCleanup(maintenance, now); err != nil {
+			log.Printf("deferred journal cleanup: %v", err)
+		}
+		cancel()
+	}
 	state.LeaseUntil = time.Time{}
 	saveErr := s.saveJournalCurationState(ctx, &state)
 	return errors.Join(err, saveErr)
@@ -460,7 +469,7 @@ func (s *Server) refreshJournalKnowledge(ctx context.Context, now time.Time, man
 
 func (s *Server) advanceJournalCuration(ctx context.Context, state *journalCurationState, now time.Time) error {
 	if state.Cleaning {
-		return s.cleanupJournalCuration(ctx, state)
+		return s.cleanupJournalCuration(ctx, state, now)
 	}
 
 	records, err := s.listJournalRecords(ctx, journalOwnerSubject)
@@ -548,7 +557,7 @@ func (s *Server) advanceJournalCuration(ctx context.Context, state *journalCurat
 	}
 	deadlineExpired := !now.Before(state.StartedAt.Add(journalCurationRunBudget))
 	if deadlineExpired && (!state.Submitted || state.SessionID == "") {
-		return s.expireJournalCuration(ctx, state)
+		return s.expireJournalCuration(ctx, state, now)
 	}
 	if state.SessionID == "" {
 		var snapshot journalCorpus
@@ -584,7 +593,7 @@ func (s *Server) advanceJournalCuration(ctx context.Context, state *journalCurat
 	// A turn may have finished between the last schedule tick and the deadline.
 	// Collect its completed output, but never submit more work after the budget.
 	if deadlineExpired && (err != nil || result == nil) {
-		return s.expireJournalCuration(ctx, state)
+		return s.expireJournalCuration(ctx, state, now)
 	}
 	if err != nil {
 		var incomplete *journalCuratorIncompleteError
@@ -704,22 +713,18 @@ func (s *Server) submitJournalContinuation(ctx context.Context, state *journalCu
 	return nil
 }
 
-func (s *Server) cleanupJournalCuration(ctx context.Context, state *journalCurationState) error {
-	// A damaged checkpoint must never turn temporary-file cleanup into
-	// deletion of an original recording or another run's artifacts.
-	if state.InputKey != "" {
-		runID, err := uuid.Parse(state.RunID)
-		if err != nil || runID == uuid.Nil || runID.String() != state.RunID || state.InputKey != journalCurationInputKey(state.RunID) {
-			return errors.New("refusing to clean an unexpected journal input key")
-		}
-	}
-	if err := s.journalCurator.Cleanup(ctx, state.RunID, state.SessionID); err != nil {
-		return err
-	}
-	if state.InputKey != "" {
-		if _, err := s.journalObjects.DeleteObject(ctx, &s3.DeleteObjectInput{Bucket: aws.String(s.journalBucketName), Key: aws.String(state.InputKey)}); err != nil {
+func (s *Server) cleanupJournalCuration(ctx context.Context, state *journalCurationState, now time.Time) error {
+	job := journalCleanupJob{ID: journalCleanupPartition, RunID: state.RunID, SessionID: state.SessionID, InputKey: state.InputKey}
+	if err := s.retireJournalRun(ctx, job); err != nil {
+		if !errors.Is(err, errJournalSessionUnsettled) {
 			return err
 		}
+		// Write the independent job before releasing the active checkpoint.
+		// A lost response or checkpoint write can only repeat an idempotent handoff.
+		if err := s.scheduleJournalCleanup(ctx, job, now); err != nil {
+			return err
+		}
+		log.Printf("deferred deletion of unsettled journal run %s", job.RunID)
 	}
 	state.RunID, state.SessionID, state.InputKey = "", "", ""
 	state.Submitted, state.Cleaning = false, false
@@ -728,8 +733,8 @@ func (s *Server) cleanupJournalCuration(ctx context.Context, state *journalCurat
 	return nil
 }
 
-func (s *Server) expireJournalCuration(ctx context.Context, state *journalCurationState) error {
+func (s *Server) expireJournalCuration(ctx context.Context, state *journalCurationState, now time.Time) error {
 	state.Cleaning, state.Failed = true, true
 	log.Printf("journal curation reached 30-minute run budget; run=%s session=%s", state.RunID, state.SessionID)
-	return s.cleanupJournalCuration(ctx, state)
+	return s.cleanupJournalCuration(ctx, state, now)
 }

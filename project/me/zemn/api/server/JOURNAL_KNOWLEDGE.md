@@ -112,6 +112,13 @@ same run without reserving another attempt; terminal/invalid runs are cleaned up
 before a retry within the daily budget. Source changes and timeouts also consume
 the reserved attempt.
 
+If OpenAI refuses to delete a failed session because its execution has not
+settled, the coordinator requests cancellation. It records the run, session and
+exact temporary input key in the journal table's separate `CURATION_CLEANUP`
+partition before freeing the active checkpoint. Normal scheduling and publication
+can continue. Idle ticks retry one due cleanup at a time, at most hourly per run.
+The record remains until the provider session and temporary snapshot are retired.
+
 Validated generations live in S3; one DynamoDB pointer publishes the complete
 generation. Both publication and all read surfaces check source fingerprints.
 New recordings can coexist with the previous generation. Deleting a source or

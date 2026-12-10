@@ -274,7 +274,9 @@ func journalCurationDecodeDiagnostic(err error) string {
 	}
 }
 
-func (o *openAIJournalCurator) cleanupSession(ctx context.Context, sessionID string) error {
+var errJournalSessionUnsettled = errors.New("failed journal session still pending deletion")
+
+func (o *openAIJournalCurator) cleanupSession(ctx context.Context, runID, sessionID string) error {
 	sessions := o.sessions()
 	session, err := sessions.Get(ctx, sessionID)
 	var apiError *openai.Error
@@ -284,14 +286,27 @@ func (o *openAIJournalCurator) cleanupSession(ctx context.Context, sessionID str
 	if err != nil {
 		return err
 	}
+	if session.Metadata["journal_run"] != runID {
+		return errors.New("refusing to retire a session owned by another journal run")
+	}
+	cancel := func() error {
+		return sessions.Events.New(ctx, sessionID, openai.BetaAgentSessionEventNewParams{Events: []openai.AgentSessionInputParamUnion{{OfParamAgentSessionInputCancel: &openai.AgentSessionInputParamAgentSessionInputCancel{}}}})
+	}
 	if session.Status == "in_progress" || session.Status == "requires_action" {
-		if err := sessions.Events.New(ctx, sessionID, openai.BetaAgentSessionEventNewParams{Events: []openai.AgentSessionInputParamUnion{{OfParamAgentSessionInputCancel: &openai.AgentSessionInputParamAgentSessionInputCancel{}}}}); err != nil {
+		if err := cancel(); err != nil {
 			return err
 		}
 	}
 	_, err = sessions.Delete(ctx, sessionID)
-	if errors.As(err, &apiError) && apiError.StatusCode == http.StatusNotFound {
-		return nil
+	if errors.As(err, &apiError) {
+		if apiError.StatusCode == http.StatusNotFound {
+			return nil
+		}
+		// A failed public session can still have unsettled backend execution.
+		// Cancellation is asynchronous. Keep ownership until deletion succeeds.
+		if session.Status == "failed" && apiError.StatusCode == http.StatusConflict && apiError.Code == "conflict_error" {
+			return errors.Join(errJournalSessionUnsettled, cancel())
+		}
 	}
 	return err
 }
@@ -315,7 +330,7 @@ func (o *openAIJournalCurator) Cleanup(ctx context.Context, runID, sessionID str
 		return err
 	}
 	for id := range ids {
-		if err := o.cleanupSession(ctx, id); err != nil {
+		if err := o.cleanupSession(ctx, runID, id); err != nil {
 			return err
 		}
 	}
