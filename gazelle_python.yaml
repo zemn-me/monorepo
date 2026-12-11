@@ -18,7 +18,6 @@ manifest:
     attr: attrs
     attrs: attrs
     babel: babel
-    bleach: bleach
     bs4: beautifulsoup4
     build: build
     cached_property: cached_property
@@ -122,9 +121,9 @@ manifest:
     stack_data: stack_data
     sympy: sympy
     terminado: terminado
-    tinycss2: tinycss2
     tornado: tornado
     traitlets: traitlets
+    turbohtml: turbohtml
     typing_extensions: typing_extensions
     typing_inspection: typing_inspection
     tzdata: tzdata
@@ -132,7 +131,6 @@ manifest:
     urllib3: urllib3
     wcwidth: wcwidth
     webcolors: webcolors
-    webencodings: webencodings
     websocket: websocket_client
     websockets: websockets
     wheel: wheel
@@ -142,4 +140,4 @@ manifest:
     zmq: pyzmq
   pip_repository:
     name: pip
-integrity: f4180ff00c99df8b5427556f286ab3c0faab54df3d45210f78ab6c1d39a7e4fa
+integrity: 8a3f975f634e1b616147c840fb78e6781c05ceefd6ec90a8adc43f9a1c067cf7
