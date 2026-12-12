@@ -68,8 +68,10 @@ func TestExperimentsHydratesAcrossSeasons(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read prerendered experiments: %v", err)
 	}
-	if !strings.Contains(string(html), ">Kenwood House Gardens</div>") {
-		t.Fatal("prerendered banner lacks the stable Kenwood House Gardens caption")
+	_, banner, found := strings.Cut(string(html), `data-glade-banner="true"`)
+	banner, _, closed := strings.Cut(banner, "</figure>")
+	if !found || !closed || !strings.Contains(banner, "background-image:url(/sha256/") || strings.Contains(banner, "<video") {
+		t.Fatal("prerendered banner must show the season-neutral placeholder without a video")
 	}
 
 	driver, err := seleniumpkg.NewWithChromeCapabilities(selenium.Capabilities{
@@ -123,6 +125,29 @@ func TestExperimentsHydratesAcrossSeasons(t *testing.T) {
 		if entry.Level == log.Severe && strings.HasPrefix(entry.Message, origin) {
 			t.Fatalf("browser error at the site origin: %s", entry.Message)
 		}
+	}
+
+	// The banner is hidden on /experiments. On the homepage, the resolved
+	// footage should actually become visible after its first frame loads.
+	root.Path = "/"
+	if err := driver.Get(root.String()); err != nil {
+		t.Fatalf("navigate to homepage: %v", err)
+	}
+	if err := driver.WaitWithTimeout(func(w selenium.WebDriver) (bool, error) {
+		if err := clock.Advance(100 * time.Millisecond); err != nil {
+			return false, err
+		}
+		visible, err := w.ExecuteScript(`
+			const banner = document.querySelector('figure[data-glade-banner]');
+			const video = banner?.querySelector('video');
+			return !!video &&
+				banner.querySelector('figcaption')?.textContent.trim() === 'East Devon AONB' &&
+				video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA &&
+				getComputedStyle(video).opacity === '1';
+		`, nil)
+		return visible == true, err
+	}, 20*time.Second); err != nil {
+		t.Fatalf("spring video did not become visible after loading: %v", err)
 	}
 }
 

@@ -25,6 +25,20 @@ test('production artifact serves prerendered HTML and navigation data', async ()
 	assert.equal(await head.text(), '');
 });
 
+test('the prerendered hero publishes a small neutral placeholder without requesting any season video', async () => {
+	const home = await request('/');
+	assert.equal(home.status, 200);
+	const html = await home.text();
+	const banner = html.match(/<figure\b[^>]*data-glade-banner="true"[^>]*>[\s\S]*?<\/figure>/);
+	assert.ok(banner, 'hero banner');
+	assert.doesNotMatch(banner[0], /<(video|source)\b/);
+	const placeholder = banner[0].match(/background-image:url\((\/sha256\/[a-f0-9]{64}\.jpg)\)/);
+	assert.ok(placeholder, 'content-addressed hero placeholder');
+	const jpg = await readFile(path.join('project/me/zemn/build', placeholder[1]));
+	assert.equal(jpg.subarray(0, 2).toString('hex'), 'ffd8');
+	assert.ok(jpg.length < 12_000, 'placeholder should be small enough for the initial paint');
+});
+
 test('the rug rail publishes its printable template alongside the native design', async () => {
 	const page = await request('/experiments/freecad/magnetic-rug-hanger');
 	assert.equal(page.status, 200);

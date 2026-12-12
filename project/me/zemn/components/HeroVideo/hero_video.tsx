@@ -1,5 +1,5 @@
 import classNames from 'classnames';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 
 import * as kenwood from '#root/project/me/zemn/assets/kenwood/index.js';
 import * as kenwood_snow from '#root/project/me/zemn/assets/kenwood_snow/kenwood_snow.js';
@@ -7,6 +7,10 @@ import {
 	VideoSources as MistOnTheHillsVideoSources,
 	poster as mistOnTheHillsPoster,
 } from '#root/project/me/zemn/assets/mist_on_the_hills/mist_on_the_hills.js';
+import {
+	seasonalPlaceholder,
+	seasonalPlaceholderAverageColor,
+} from '#root/project/me/zemn/components/HeroVideo/sources.js';
 import style from '#root/project/me/zemn/components/HeroVideo/style.module.css';
 import Link from '#root/project/me/zemn/components/Link/index.js';
 import { Video } from '#root/ts/react/Video/video.js';
@@ -19,98 +23,23 @@ import {
 	winter,
 } from '#root/ts/time/season.js';
 
-/** Returns earliest date from an array. */
-function first(dates: Date[]): Date {
-	if (!dates.length) {
-		throw new Error('No dates provided');
-	}
-	return dates.reduce((earliest, current) =>
-		current < earliest ? current : earliest
-	);
-}
+/** Provides the visitor's current season once the page has hydrated. */
+export function useSeason(): Season | undefined {
+	// A prerender can outlive the season it was built in. Do not choose
+	// a video until the visitor's local date and hemisphere are known.
+	const [season, setSeason] = useState<Season>();
 
-/**
- * Returns the next time a particular month starts,
- * relative to a given date.
- * Returns `undefined` if no suitable date can be found.
- */
-function nextDateOfMonth(from: Date, month: number): Date | undefined {
-	const possible = [
-		new Date(from.getFullYear(), month),
-		new Date(from.getFullYear() + 1, month),
-	].filter(candidate => candidate > from);
-
-	return possible[0];
-}
-
-/**
- * Schedules a function to run at a specific time.
- * Returns a function to cancel it.
- */
-type Cancel = () => void;
-function schedule(fn: () => void, at: Date): Cancel {
-	const now = new Date();
-	// If 'at' is not strictly in the future, call the function immediately.
-	if (now >= at) {
-		fn();
-		return () => {
-			/* no-op */
-		};
-	}
-	const handle = setTimeout(fn, +at - +now);
-	return () => clearTimeout(handle);
-}
-
-/**
- * For approximate usage, define the months in which each
- * season typically begins (northern hemisphere).
- */
-const SEASON_START_MONTHS = {
-	[winter]: 11, // December
-	[spring]: 2, // March
-	[summer]: 4, // June
-	[autumn]: 8, // September
-};
-
-/**
- * Provides the current season, auto-updating at relevant boundaries.
- */
-export function useSeason(): Season {
-	// A prerender can outlive the season it was built in. Use the same
-	// initial video on the server and client, then resolve the local season.
-	const [season, setSeason] = useState<Season>(autumn);
-
-	function scheduleNextCheck() {
-		const now = new Date();
-
-		// For each season, compute the next date on which that season is assumed to start.
-		const upcomingBoundaries = Object.values<number>(SEASON_START_MONTHS)
-			.map(month => nextDateOfMonth(now, month))
-			.filter(Boolean) as Date[];
-
-		// If no future boundary is found, do nothing (or schedule a fallback check).
-		if (!upcomingBoundaries.length) {
-			return;
+	useEffect(() => {
+		let timer: ReturnType<typeof setTimeout>;
+		function update() {
+			const now = new Date();
+			setSeason(getSeason(now));
+			const nextMonth = new Date(now.getFullYear(), now.getMonth() + 1);
+			// Browser timers cannot represent delays longer than 2^31 - 1 ms.
+			timer = setTimeout(update, Math.min(+nextMonth - +now, 2 ** 31 - 1));
 		}
-
-		// Schedule a check at the earliest boundary.
-		return schedule(() => {
-			// Recalculate the season:
-			setSeason(getSeason(new Date()));
-			// Then schedule again for the next set of boundaries.
-			scheduleNextCheck();
-		}, first(upcomingBoundaries));
-	}
-
-	// On mount, re-check the season for the user’s real location (client-side).
-	useEffect(() => {
-		setSeason(getSeason(new Date()));
-	}, []);
-
-	// Schedule repeated checks at season boundaries.
-	useEffect(() => {
-		const cancel = scheduleNextCheck();
-		return cancel;
+		update();
+		return () => clearTimeout(timer);
 	}, []);
 
 	return season;
@@ -167,59 +96,75 @@ function RenderLatLng({ latLng, className }: RenderLatLngProps) {
 	);
 }
 
+/** Reveal a new video only once its first frame is available. */
+function SeasonVideo({
+	poster,
+	children,
+}: {
+	readonly poster: string;
+	readonly children: React.ReactNode;
+}) {
+	const [ready, setReady] = useState(false);
+	const reveal = () => setReady(true);
+	return (
+		<Video
+			autoPlay
+			className={classNames(style.cover, ready && style.ready)}
+			loop
+			muted
+			onCanPlay={reveal}
+			onLoadedData={reveal}
+			playsInline
+			poster={poster}
+			preload="auto"
+		>
+			{children}
+		</Video>
+	);
+}
+
 export function HeroVideo(props: HeroVideoProps) {
 	const [captionToggled, setCaptionToggled] = useState(false);
 	const season = useSeason();
-	const videoRef = useRef<HTMLVideoElement | null>(null);
-
-	interface Poster {
-		readonly backgroundColor: string;
-		readonly src: string;
-	}
-
 	type VideoChoice = readonly [
-		poster: Poster,
+		poster: string,
 		videoSources: React.JSX.Element,
 		caption?: string,
 		latLng?: LatLng,
 	];
 
 	const kenwoodSummerVideoSource: VideoChoice = [
-		kenwood.poster,
+		kenwood.poster.src,
 		<kenwood.VideoSources key="summer-sources" />,
 		'Kenwood House Gardens',
 		[51.57139601074658, -0.16924392259112794],
 	] as const;
 
 	const kenwoodWinterVideoSource: VideoChoice = [
-		kenwood_snow.poster,
+		kenwood_snow.poster.src,
 		<kenwood_snow.VideoSources key="winter-sources" />,
 		'Kenwood House',
 		[51.57122281677411, -0.16746393741998228],
 	] as const;
 
 	const mistOnTheHillsVideoSource: VideoChoice = [
-		mistOnTheHillsPoster,
+		mistOnTheHillsPoster.src,
 		<MistOnTheHillsVideoSources key="mist-sources" />,
 		'East Devon AONB',
 	] as const;
 
-	const [poster, videoSource, caption, latlng] = (
-		{
-			[winter]: kenwoodWinterVideoSource,
-			// Technically incorrect, as it was filmed in December...
-			// i actually don't like this as much as I thought in practice
-			// but keeping here for now because i do want *something* for
-			//spring
-			[spring]: mistOnTheHillsVideoSource,
-			[summer]: kenwoodSummerVideoSource,
-			[autumn]: kenwoodSummerVideoSource,
-		} satisfies Record<Season, VideoChoice>
-	)[season];
-
-	useEffect(() => {
-		videoRef.current?.load();
-	}, [season]);
+	const choices = {
+		[winter]: kenwoodWinterVideoSource,
+		// Technically incorrect, as it was filmed in December...
+		// i actually don't like this as much as I thought in practice
+		// but keeping here for now because i do want *something* for
+		//spring
+		[spring]: mistOnTheHillsVideoSource,
+		[summer]: kenwoodSummerVideoSource,
+		[autumn]: kenwoodSummerVideoSource,
+	} satisfies Record<Season, VideoChoice>;
+	const [poster, videoSource, caption, latlng] =
+		season === undefined ? ([] as const) : choices[season];
 
 	const figureOnClick = useCallback(
 		(e: React.MouseEvent) => {
@@ -247,19 +192,16 @@ export function HeroVideo(props: HeroVideoProps) {
 			className={classNames(style.heroVideo, props.className)}
 			data-glade-banner={props['data-glade-banner']}
 			onClick={figureOnClick}
-			style={{ backgroundColor: poster.backgroundColor }}
+			style={{
+				backgroundColor: seasonalPlaceholderAverageColor,
+				backgroundImage: `url(${seasonalPlaceholder})`,
+			}}
 		>
-			<Video
-				autoPlay
-				className={classNames(style.cover)}
-				loop
-				muted
-				playsInline
-				poster={poster.src}
-				ref={videoRef}
-			>
-				{videoSource}
-			</Video>
+			{poster !== undefined && (
+				<SeasonVideo key={poster} poster={poster}>
+					{videoSource}
+				</SeasonVideo>
+			)}
 
 			<figcaption
 				className={classNames(

@@ -1,10 +1,46 @@
 load("//bzl:rules.bzl", "bazel_lint")
 load("//css/module:rules.bzl", "css_module")
 load("//ts:rules.bzl", "ts_project")
+load("//ts/remix:public_assets.bzl", "hashed_public_assets")
+
+# Blend the first frames of the three distinct seasonal videos in equal
+# proportions. Summer and autumn intentionally share footage.
+genrule(
+    name = "seasonal_placeholder",
+    srcs = [
+        "//project/me/zemn/assets/kenwood:kenwood_media_sources_png",
+        "//project/me/zemn/assets/kenwood_snow:kenwood_snow_video_sources_png",
+        "//project/me/zemn/assets/mist_on_the_hills:mist_on_the_hills_video_sources_png",
+    ],
+    outs = ["seasonal_placeholder.jpg"],
+    cmd = """
+        $(location //bin/host/ffmpeg) \\
+            -i $(location //project/me/zemn/assets/kenwood:kenwood_media_sources_png) \\
+            -i $(location //project/me/zemn/assets/kenwood_snow:kenwood_snow_video_sources_png) \\
+            -i $(location //project/me/zemn/assets/mist_on_the_hills:mist_on_the_hills_video_sources_png) \\
+            -filter_complex_threads 1 \\
+            -filter_complex "[0:v]scale=160:90:flags=area,setsar=1,format=gbrp[a];[1:v]scale=160:90:flags=area,setsar=1,format=gbrp[b];[2:v]scale=160:90:flags=area,setsar=1,format=gbrp[c];[a][b]blend=all_expr='(A+B)/2'[ab];[ab][c]blend=all_expr='(2*A+B)/3',gblur=sigma=8" \\
+            -frames:v 1 -c:v mjpeg -q:v 4 -pix_fmt yuvj444p \\
+            -threads:v 1 -bitexact -loglevel error $@
+    """,
+    tools = ["//bin/host/ffmpeg"],
+)
+
+hashed_public_assets(
+    name = "content_addressed",
+    outs = ["sources.ts"],
+    assets = {
+        ":seasonal_placeholder": "seasonalPlaceholder",
+    },
+    public_dir = "sha256",
+)
 
 ts_project(
     name = "HeroVideo",
-    srcs = ["hero_video.tsx"],
+    srcs = [
+        "hero_video.tsx",
+        ":content_addressed_generated",
+    ],
     assets = glob(
         [
             "**/*.css",
