@@ -90,7 +90,7 @@ def npm_pkg(
             template = ":" + name + "_template",
             version = ":" + name + "_version",
         )
-        npm_bundle(name = "bundle", srcs = srcs, entry_point = external_api_root + ".js")
+        npm_bundle(name = "bundle", srcs = srcs, entry = ":" + name + "_entry", entry_point = external_api_root + ".js")
         files = files + ["bundle.js"]
         bundle_metafile = "bundle.meta.json"
 
