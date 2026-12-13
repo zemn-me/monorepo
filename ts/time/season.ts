@@ -2,15 +2,12 @@ import { Temporal } from 'temporal-polyfill';
 
 import { isNorthernHemisphere } from './hemisphere.js';
 
-type SeasonNumber<N extends number> = N & { readonly __brand: 'down-under/Season' };
+export const winter = 0;
+export const spring = 1;
+export const summer = 2;
+export const autumn = 3;
 
-/** A season, represented by one of the four exported numeric constants. */
-export type Season = SeasonNumber<0 | 1 | 2 | 3>;
-
-export const winter = 0 as SeasonNumber<0>;
-export const spring = 1 as SeasonNumber<1>;
-export const summer = 2 as SeasonNumber<2>;
-export const autumn = 3 as SeasonNumber<3>;
+export type Season = typeof winter | typeof spring | typeof summer | typeof autumn;
 
 export function getSeason(
 	date: Date = new Date(),
