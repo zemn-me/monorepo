@@ -65,12 +65,8 @@ function schedule(fn: () => void, at: Date): Cancel {
  * For approximate usage, define the months in which each
  * season typically begins (northern hemisphere).
  */
-const SEASON_START_MONTHS = {
-	[winter]: 11, // December
-	[spring]: 2, // March
-	[summer]: 4, // June
-	[autumn]: 8, // September
-};
+// Zero-based months for December, March, May, and September.
+const SEASON_START_MONTHS = [11, 2, 4, 8];
 
 /**
  * Provides the current season, auto-updating at relevant boundaries.
@@ -78,13 +74,13 @@ const SEASON_START_MONTHS = {
 export function useSeason(): Season {
 	// A prerender can outlive the season it was built in. Use the same
 	// initial video on the server and client, then resolve the local season.
-	const [season, setSeason] = useState<Season>(autumn);
+	const [season, setSeason] = useState<Season>(() => autumn);
 
 	function scheduleNextCheck() {
 		const now = new Date();
 
 		// For each season, compute the next date on which that season is assumed to start.
-		const upcomingBoundaries = Object.values<number>(SEASON_START_MONTHS)
+		const upcomingBoundaries = SEASON_START_MONTHS
 			.map(month => nextDateOfMonth(now, month))
 			.filter(Boolean) as Date[];
 
@@ -96,7 +92,7 @@ export function useSeason(): Season {
 		// Schedule a check at the earliest boundary.
 		return schedule(() => {
 			// Recalculate the season:
-			setSeason(getSeason(new Date()));
+			setSeason(() => getSeason(new Date()));
 			// Then schedule again for the next set of boundaries.
 			scheduleNextCheck();
 		}, first(upcomingBoundaries));
@@ -104,7 +100,7 @@ export function useSeason(): Season {
 
 	// On mount, re-check the season for the user’s real location (client-side).
 	useEffect(() => {
-		setSeason(getSeason(new Date()));
+		setSeason(() => getSeason(new Date()));
 	}, []);
 
 	// Schedule repeated checks at season boundaries.
@@ -204,18 +200,13 @@ export function HeroVideo(props: HeroVideoProps) {
 		'East Devon AONB',
 	] as const;
 
-	const [poster, videoSource, caption, latlng] = (
-		{
-			[winter]: kenwoodWinterVideoSource,
-			// Technically incorrect, as it was filmed in December...
-			// i actually don't like this as much as I thought in practice
-			// but keeping here for now because i do want *something* for
-			//spring
-			[spring]: mistOnTheHillsVideoSource,
-			[summer]: kenwoodSummerVideoSource,
-			[autumn]: kenwoodSummerVideoSource,
-		} satisfies Record<Season, VideoChoice>
-	)[season];
+	const [poster, videoSource, caption, latlng] = season<VideoChoice>(
+		kenwoodWinterVideoSource,
+		// The mist footage was filmed in December, but serves as the spring video.
+		mistOnTheHillsVideoSource,
+		kenwoodSummerVideoSource,
+		kenwoodSummerVideoSource
+	);
 
 	useEffect(() => {
 		videoRef.current?.load();

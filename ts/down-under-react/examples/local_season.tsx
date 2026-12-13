@@ -5,5 +5,5 @@ export function LocalSeason() {
 	const season = useSeason();
 	if (northern === undefined || season === undefined) return null;
 
-	return <p>{season} in the {northern ? 'northern' : 'southern'} hemisphere</p>;
+	return <p>{season('winter', 'spring', 'summer', 'autumn')} in the {northern ? 'northern' : 'southern'} hemisphere</p>;
 }

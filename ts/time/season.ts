@@ -2,38 +2,25 @@ import { Temporal } from 'temporal-polyfill';
 
 import { isNorthernHemisphere } from './hemisphere.js';
 
-export const winter = 'winter',
-	spring = 'spring',
-	summer = 'summer',
-	autumn = 'autumn';
+/** Selects the corresponding value in winter, spring, summer, autumn order. */
+export type Season = <T>(winter: T, spring: T, summer: T, autumn: T) => T;
 
-export type Season =
-	| typeof winter
-	| typeof spring
-	| typeof summer
-	| typeof autumn;
-
-const northernSeasons = [
-	winter, // January
-	winter, // February
-	spring, // March
-	spring, // April
-	summer, // May
-	summer, // June
-	summer, // July
-	summer, // August
-	autumn, // September
-	autumn, // October
-	autumn, // November
-	winter, // December
-] as const;
+export const winter: Season = value => value;
+export const spring: Season = (_, value) => value;
+export const summer: Season = (_, __, value) => value;
+export const autumn: Season = (_, __, ___, value) => value;
 
 export function getSeason(
 	date: Date = new Date(),
 	timeZone: string = Intl.DateTimeFormat().resolvedOptions().timeZone,
 	isNorthernHemi: boolean = isNorthernHemisphere(timeZone)
 ): Season {
-	const month = Temporal.Instant.fromEpochMilliseconds(date.getTime())
+	const localMonth = Temporal.Instant.fromEpochMilliseconds(date.getTime())
 		.toZonedDateTimeISO(timeZone).month;
-	return northernSeasons[(month - 1 + (isNorthernHemi ? 0 : 6)) % 12]!;
+	// December is zero so winter spans one continuous range.
+	const month = (localMonth + (isNorthernHemi ? 0 : 6)) % 12;
+	if (month < 3) return winter;
+	if (month < 5) return spring;
+	if (month < 9) return summer;
+	return autumn;
 }
