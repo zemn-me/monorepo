@@ -15,6 +15,7 @@ ts_project(
         "//:node_modules/commander",
         "//:node_modules/mime",
         "//ci/deploy:production",
+        "//ci/provider_rollback",
         "//ts",
         "//ts/github/actions",
         "//ts/pulumi",

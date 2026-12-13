@@ -1,0 +1,41 @@
+load("//bzl:rules.bzl", "bazel_lint")
+load("//ts:rules.bzl", "jest_test", "ts_project")
+
+ts_project(
+    name = "provider_rollback",
+    srcs = ["provider_rollback.ts"],
+    visibility = ["//:__subpackages__"],
+    deps = ["//:node_modules/@types/node"],
+)
+
+filegroup(
+    name = "all_ts_srcs",
+    srcs = [
+        "provider_rollback.ts",
+        "provider_rollback_test.ts",
+    ],
+    visibility = ["//:__subpackages__"],
+)
+
+ts_project(
+    name = "provider_rollback_tests",
+    srcs = ["provider_rollback_test.ts"],
+    visibility = ["//:__subpackages__"],
+    deps = [
+        ":provider_rollback",
+        "//:node_modules/@jest/globals",
+        "//:node_modules/@types/node",
+    ],
+)
+
+jest_test(
+    name = "tests",
+    srcs = ["provider_rollback_test.js"],
+    visibility = ["//:__subpackages__"],
+    deps = [":provider_rollback_tests"],
+)
+
+bazel_lint(
+    name = "bazel_lint",
+    srcs = ["BUILD.bazel"],
+)

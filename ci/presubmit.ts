@@ -4,6 +4,7 @@ import child_process from 'node:child_process';
 import { Command } from '@commander-js/extra-typings';
 
 import * as Bazel from '#root/ci/bazel.js';
+import { checkProviderRollback } from '#root/ci/provider_rollback/provider_rollback.js';
 import { Command as WorkflowCommand } from '#root/ts/github/actions/index.js';
 import deploy_to_staging from '#root/ts/pulumi/deploy_to_staging.js';
 
@@ -60,6 +61,16 @@ const cmd = new Command('presubmit')
 					"If you really want to run it outside of using 'bazel run', please set BUILD_WORKING_DIRECTORY to $PWD."
 			);
 		console.log('Executing in detected directory', cwd);
+
+		if (process.env['GITHUB_ACTIONS'] === 'true') {
+			// Staging redeploys main even for merge groups targeting another branch.
+			child_process.execFileSync(
+				'git',
+				['fetch', '--depth=1', '--no-tags', 'origin', 'refs/heads/main'],
+				{ cwd }
+			);
+			checkProviderRollback(cwd, 'FETCH_HEAD', 'HEAD');
+		}
 
 		// this is placed first since it builds everything in parallel
 		// so serial operations coming after take 0 time to build.

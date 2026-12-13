@@ -6,4 +6,4 @@ Run `sync_go_versions()` both before and after `go_mod_tidy()`: first to update 
 
 `sh/postUpgrade.sh` refreshes checksums for changed archive URLs before starting Bazel. Keep this bootstrap stdlib-only; otherwise a stale checksum can prevent its own repair tool from loading. For an already committed update, pass `--baseline-ref` to `integrity.py` with the revision before that update.
 
-Provider SDK upgrades retain outgoing versions in `bzl/pulumi_providers/checkpoint_versions.json`. Prune a version once staging and production no longer reference it and it is outside the rollback window.
+Before promoting a provider SDK, merge a preparation PR adding its incoming version to the checkpoint manifest so main can recover staging. SDK upgrades retain outgoing versions in `bzl/pulumi_providers/checkpoint_versions.json`. Prune a version once staging and production no longer reference it and it is outside the rollback window.
