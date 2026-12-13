@@ -51,7 +51,6 @@ def npm_pkg(
         pkg_json_base,
         srcs = [],
         deps = [],
-        bundle = False,
         files = [],
         # Needed so that something shows on NPM
         readme = None,
@@ -80,19 +79,15 @@ def npm_pkg(
         visibility = visibility,
     )
 
-    bundle_metafile = None
-    if bundle:
-        copy_to_bin(name = name + "_template", srcs = [pkg_json_base])
-        npm_entry(
-            name = name + "_entry",
-            module = external_api_root + ".js",
-            source = entry_point,
-            template = ":" + name + "_template",
-            version = ":" + name + "_version",
-        )
-        npm_bundle(name = "bundle", srcs = srcs, entry = ":" + name + "_entry", entry_point = external_api_root + ".js")
-        files = files + ["bundle.js"]
-        bundle_metafile = "bundle.meta.json"
+    copy_to_bin(name = name + "_template", srcs = [pkg_json_base])
+    npm_entry(
+        name = name + "_entry",
+        module = external_api_root + ".js",
+        source = entry_point,
+        template = ":" + name + "_template",
+        version = ":" + name + "_version",
+    )
+    npm_bundle(name = "bundle", srcs = srcs, entry = ":" + name + "_entry", entry_point = external_api_root + ".js")
 
     pkg_json_name = name + "_package_json"
     package_json(
@@ -101,7 +96,7 @@ def npm_pkg(
         template = pkg_json_base,
         version = ":" + name + "_version",
         depSpec = dep_spec_name,
-        bundle_metafile = bundle_metafile,
+        bundle_metafile = "bundle.meta.json",
     )
 
     copy_to_bin(
@@ -128,16 +123,29 @@ def npm_pkg(
         public_trimmed_rollup = "public.d.ts",
     )
 
+    js_info_files(
+        name = name + "_subpath_types",
+        srcs = srcs,
+        include_sources = False,
+        include_types = True,
+        include_transitive_sources = False,
+        include_npm_sources = False,
+    )
+
     pkg_npm(
         name = name,
         allow_overwrites = True,
         publishable = True,
-        srcs = ([] if bundle else srcs) + deps + [
+        srcs = deps + [
+            ":" + name + "_subpath_types",
+            ":bundle",
             pkg_json_name,
             "public.d.ts",
             readme,
         ] + files,
+        exclude_srcs_patterns = ["bundle.meta.json", "index.d.ts", "index.d.ts.map"],
         replace_prefixes = {
+            "bundled/": "",
             "package_new.json": "package.json",
             "public.d.ts": "index.d.ts",
         },
@@ -171,8 +179,8 @@ def npm_pkg(
 
     _release_files(
         name = name + "_version_lock_files",
-        exclude = ["//:package_json"],
-        srcs = srcs + files + [dep_spec_name, readme],
+        exclude = ["//:package_json", "bundle.meta.json"],
+        srcs = srcs + files + [":bundle", dep_spec_name, readme],
     )
 
     _release_files_test(

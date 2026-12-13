@@ -17,7 +17,6 @@ ts_project(
 npm_pkg(
     name = "npm_pkg",
     srcs = [":down-under"],
-    bundle = True,
     entry_point = "index.ts",
     major_version = "version/major",
     minor_version = "version/minor",

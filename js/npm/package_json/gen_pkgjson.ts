@@ -104,7 +104,7 @@ const main = async () => {
 			'--package_name <path>',
 			'The package_name within the monorepo.'
 		)
-		.option('--metafile <path>', 'esbuild metadata describing the published bundle')
+		.requiredOption('--metafile <path>', 'esbuild metadata describing the published bundle')
 		.parse(process.argv);
 
 	const opts = program.opts();
@@ -132,19 +132,14 @@ const main = async () => {
 
 	const template: packageJson = JSON.parse(await fs.readFile(opts.merge, 'utf8'));
 
-	// The emitted bundle lists the packages consumers must supply, including
-	// imports reached through a local re-export. Keep direct development types.
-	if (opts.metafile) {
-		for (const name of pkgs) {
-			if (!depTypes.isDev(name)) pkgs.delete(name);
-		}
-		const metadata: Metafile & { workspaceVersions: Record<string, string> } =
-			JSON.parse(await fs.readFile(opts.metafile, 'utf8'));
-		for (const [name, version] of Object.entries(metadata.workspaceVersions)) {
-			all_deps.set(name, `^${version}`);
-		}
-		for (const name of externalPackageNames(metadata)) pkgs.add(name);
+	// Direct dependencies can appear only in public declarations. The bundle
+	// also contributes runtime imports reached through internal re-exports.
+	const metadata: Metafile & { workspaceVersions: Record<string, string> } =
+		JSON.parse(await fs.readFile(opts.metafile, 'utf8'));
+	for (const [name, version] of Object.entries(metadata.workspaceVersions)) {
+		all_deps.set(name, `^${version}`);
 	}
+	for (const name of externalPackageNames(metadata)) pkgs.add(name);
 
 	const runDeps = new Map<string, string>(),
 		devDeps = new Map<string, string>();

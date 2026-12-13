@@ -1,6 +1,6 @@
 load("//js:rules.bzl", "js_run_binary")
 
-def package_json(name, targets, template, version, depSpec, bundle_metafile = None):
+def package_json(name, targets, template, version, depSpec, bundle_metafile):
     """
     Generate a package.json for a given target.
     """
@@ -21,7 +21,8 @@ def package_json(name, targets, template, version, depSpec, bundle_metafile = No
             "//js/npm/package_json:gen_pkgjson",
             template,
             version,
-        ] + ([bundle_metafile] if bundle_metafile else []),
+            bundle_metafile,
+        ],
         args = [
             "--out",
             "../../../$(execpath package_new.json)",
@@ -37,6 +38,8 @@ def package_json(name, targets, template, version, depSpec, bundle_metafile = No
             native.package_name(),
             "--depOnlyOut",
             "../../../$(execpath " + depSpec + ")",
-        ] + (["--metafile", "../../../$(execpath " + bundle_metafile + ")"] if bundle_metafile else []),
+            "--metafile",
+            "../../../$(execpath " + bundle_metafile + ")",
+        ],
         outs = ["package_new.json", depSpec],
     )

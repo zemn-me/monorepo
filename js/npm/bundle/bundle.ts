@@ -1,5 +1,5 @@
 import { readFile, writeFile } from 'node:fs/promises';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, extname, join, relative, resolve } from 'node:path';
 
 import type { JSONSchemaForNPMPackageJsonFiles as PackageJson } from '@schemastore/package';
 import { build, type TsconfigRaw } from 'esbuild';
@@ -21,16 +21,18 @@ function importSpecifier(specifier: string, target: string, entry: string) {
 const [entryPoint, config, tsconfig] = process.argv.slice(2);
 if (!entryPoint || !config || !tsconfig) throw new Error('Expected an entry point, bundle config and tsconfig');
 
-const entries: Record<string, [string, string, string]> = JSON.parse(await readFile(config, 'utf8'));
+const { entries, modules }: { entries: Record<string, [string, string, string]>; modules: string[] } = JSON.parse(await readFile(config, 'utf8'));
 const { compilerOptions = {} }: TsconfigRaw = JSON.parse(await readFile(tsconfig, 'utf8'));
 const base = resolve(dirname(tsconfig), compilerOptions.baseUrl ?? '.');
 const alias: Record<string, string> = {};
 const workspaceVersions: Record<string, string> = {};
 const external: string[] = [];
+let main = 'index.js';
 for (const [module, [source, template, versionFile]] of Object.entries(entries)) {
 	const manifest: PackageJson = JSON.parse(await readFile(template, 'utf8'));
 	if (!manifest.name) throw new Error(`Missing npm package name in ${template}`);
 	if (module === entryPoint) {
+		main = manifest.main ?? main;
 		external.push(...Object.keys(manifest.peerDependencies ?? {}));
 		continue;
 	}
@@ -48,10 +50,17 @@ for (const [module, [source, template, versionFile]] of Object.entries(entries))
 		.replace(/^v/, '');
 }
 
-const directory = dirname(entryPoint);
+const directory = dirname(config);
 const { metafile } = await build({
-	entryPoints: [entryPoint],
-	outfile: join(directory, 'bundle.js'),
+	entryPoints: modules.map(module => {
+		const path = module === entryPoint ? main : relative(directory, module);
+		return { in: module, out: path.slice(0, -extname(path).length) };
+	}),
+	outdir: join(directory, 'bundled'),
+	splitting: true,
+	packages: 'external',
+	preserveSymlinks: true,
+	sourcemap: true,
 	format: 'esm',
 	bundle: true,
 	metafile: true,
