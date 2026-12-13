@@ -10,102 +10,18 @@ import {
 import style from '#root/project/me/zemn/components/HeroVideo/style.module.css';
 import Link from '#root/project/me/zemn/components/Link/index.js';
 import { Video } from '#root/ts/react/Video/video.js';
-import { monthIndex } from '#root/ts/time/month.js';
+import { useSeason as useLocalSeason } from '#root/ts/down-under-react/index.js';
 import {
 	autumn,
-	getSeason,
 	type Season,
 	spring,
 	summer,
 	winter,
 } from '#root/ts/time/season.js';
 
-/** Returns earliest date from an array. */
-function first(dates: Date[]): Date {
-	if (!dates.length) {
-		throw new Error('No dates provided');
-	}
-	return dates.reduce((earliest, current) =>
-		current < earliest ? current : earliest
-	);
-}
-
-/**
- * Returns the next time a particular month starts,
- * relative to a given date.
- * Returns `undefined` if no suitable date can be found.
- */
-function nextDateOfMonth(from: Date, month: number): Date | undefined {
-	const possible = [
-		new Date(from.getFullYear(), month),
-		new Date(from.getFullYear() + 1, month),
-	].filter(candidate => candidate > from);
-
-	return possible[0];
-}
-
-/**
- * Schedules a function to run at a specific time.
- * Returns a function to cancel it.
- */
-type Cancel = () => void;
-function schedule(fn: () => void, at: Date): Cancel {
-	const now = new Date();
-	// If 'at' is not strictly in the future, call the function immediately.
-	if (now >= at) {
-		fn();
-		return () => {
-			/* no-op */
-		};
-	}
-	const handle = setTimeout(fn, +at - +now);
-	return () => clearTimeout(handle);
-}
-
-const SEASON_START_MONTHS = [monthIndex.dec, monthIndex.mar, monthIndex.may, monthIndex.sep];
-
-/**
- * Provides the current season, auto-updating at relevant boundaries.
- */
+/** Use the autumn video during server rendering and hydration. */
 export function useSeason(): Season {
-	// A prerender can outlive the season it was built in. Use the same
-	// initial video on the server and client, then resolve the local season.
-	const [season, setSeason] = useState<Season>(autumn);
-
-	function scheduleNextCheck() {
-		const now = new Date();
-
-		// For each season, compute the next date on which that season is assumed to start.
-		const upcomingBoundaries = SEASON_START_MONTHS
-			.map(month => nextDateOfMonth(now, month))
-			.filter(Boolean) as Date[];
-
-		// If no future boundary is found, do nothing (or schedule a fallback check).
-		if (!upcomingBoundaries.length) {
-			return;
-		}
-
-		// Schedule a check at the earliest boundary.
-		return schedule(() => {
-			// Recalculate the season:
-			setSeason(getSeason(new Date()));
-			// Then schedule again for the next set of boundaries.
-			scheduleNextCheck();
-		}, first(upcomingBoundaries));
-	}
-
-	// On mount, re-check the season for the user’s real location (client-side).
-	useEffect(() => {
-		setSeason(getSeason(new Date()));
-	}, []);
-
-	// Schedule repeated checks at season boundaries.
-	useEffect(() => {
-		const cancel = scheduleNextCheck();
-		return cancel;
-	}, []);
-
-	return season;
+	return useLocalSeason() ?? autumn;
 }
 
 /** Convenience hooks returning boolean states for each season. */
