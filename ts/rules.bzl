@@ -5,6 +5,7 @@ load("@bazel_skylib//lib:paths.bzl", "paths")
 load("//bzl/lint:linters.bzl", "biome_test")
 load("//js:rules.bzl", _js_binary = "js_binary")
 load("//js/jest:rules.bzl", _jest_test = "jest_test")
+load("//js/npm/bundle:rules.bzl", "npm_project_hint")
 
 def js_binary(name, **kwargs):
     _js_binary(name = name, **kwargs)
@@ -91,7 +92,10 @@ def ts_project(name, visibility = None, lint = True, deps = [], data = [], resol
     if regenerator_runtime:
         deps = deps + ["//:node_modules/regenerator-runtime"]
 
+    hint = name + "_npm_hint"
+    npm_project_hint(name = hint, project = name)
     _ts_project(
+        aspect_hints = kwargs.pop("aspect_hints", []) + [":" + hint],
         name = name,
         srcs = srcs,
         data = data,

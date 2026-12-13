@@ -23,12 +23,35 @@ npm_entry = rule(
     },
 )
 
+def _project_entries_impl(ctx):
+    return [_Entries(entries = depset([entry[_Entry] for entry in ctx.attr.entries]))]
+
+_project_entries = rule(
+    implementation = _project_entries_impl,
+    attrs = {"entries": attr.label_list(providers = [_Entry])},
+)
+
+def _npm_project_hint_impl(name, visibility, project):
+    # npm_pkg may appear after ts_project in BUILD. Finalizers see both
+    # declarations and can match the bundle's actual srcs without a naming convention.
+    entries = [
+        config["entry"]
+        for config in native.existing_rules().values()
+        if config["kind"] == "_bundle_config" and ":" + project in config["srcs"]
+    ]
+    _project_entries(name = name, entries = entries, visibility = visibility)
+
+npm_project_hint = macro(
+    implementation = _npm_project_hint_impl,
+    attrs = {"project": attr.string(mandatory = True, configurable = False)},
+    finalizer = True,
+)
+
 def _collect_entries(target, ctx):
     hints = getattr(ctx.rule.attr, "aspect_hints", [])
     deps = getattr(ctx.rule.attr, "deps", [])
     return [_Entries(entries = depset(
-        [hint[_Entry] for hint in hints if _Entry in hint],
-        transitive = [dep[_Entries].entries for dep in deps if _Entries in dep],
+        transitive = [node[_Entries].entries for node in hints + deps if _Entries in node],
     ))]
 
 _entries = aspect(implementation = _collect_entries, attr_aspects = ["deps"])
@@ -46,14 +69,15 @@ def _bundle_config_impl(ctx):
 _bundle_config = rule(
     implementation = _bundle_config_impl,
     attrs = {
+        "entry": attr.label(providers = [_Entry], mandatory = True),
         "out": attr.output(mandatory = True),
         "srcs": attr.label_list(aspects = [_entries]),
     },
 )
 
-def npm_bundle(name, srcs, entry_point):
+def npm_bundle(name, srcs, entry_point, entry):
     config = name + "_config"
-    _bundle_config(name = config, srcs = srcs, out = config + ".json")
+    _bundle_config(name = config, srcs = srcs, entry = entry, out = config + ".json")
     pkg = native.package_name()
     js_run_binary(
         name = name,
