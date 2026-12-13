@@ -3,7 +3,7 @@
 
 module github.com/zemn-me/monorepo
 
-go 1.27.4
+go 1.27.5
 
 ignore (
 	./ci/bazel_bep
