@@ -96,7 +96,7 @@ function RenderLatLng({ latLng, className }: RenderLatLngProps) {
 	);
 }
 
-/** Reveal a new video only once its first frame is available. */
+/** The poster can appear even when playback is blocked or slow to start. */
 function SeasonVideo({
 	poster,
 	children,
@@ -104,22 +104,28 @@ function SeasonVideo({
 	readonly poster: string;
 	readonly children: React.ReactNode;
 }) {
-	const [ready, setReady] = useState(false);
-	const reveal = () => setReady(true);
+	const [posterReady, setPosterReady] = useState(false);
+	const [videoReady, setVideoReady] = useState(false);
 	return (
-		<Video
-			autoPlay
-			className={classNames(style.cover, ready && style.ready)}
-			loop
-			muted
-			onCanPlay={reveal}
-			onLoadedData={reveal}
-			playsInline
-			poster={poster}
-			preload="auto"
-		>
-			{children}
-		</Video>
+		<>
+			<img
+				alt=""
+				className={classNames(style.cover, posterReady && style.ready)}
+				onLoad={() => setPosterReady(true)}
+				src={poster}
+			/>
+			<Video
+				autoPlay
+				className={classNames(style.cover, videoReady && style.ready)}
+				loop
+				muted
+				onPlaying={() => setVideoReady(true)}
+				playsInline
+				poster={poster}
+			>
+				{children}
+			</Video>
+		</>
 	);
 }
 

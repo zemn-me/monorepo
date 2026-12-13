@@ -149,6 +149,30 @@ func TestExperimentsHydratesAcrossSeasons(t *testing.T) {
 	}, 20*time.Second); err != nil {
 		t.Fatalf("spring video did not become visible after loading: %v", err)
 	}
+
+	if err := driver.ExecuteChromiumCommand("Emulation.setEmulatedMedia", map[string]any{
+		"features": []map[string]string{{"name": "prefers-reduced-motion", "value": "reduce"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := driver.Refresh(); err != nil {
+		t.Fatal(err)
+	}
+	if err := driver.WaitWithTimeout(func(w selenium.WebDriver) (bool, error) {
+		if err := clock.Advance(100 * time.Millisecond); err != nil {
+			return false, err
+		}
+		visible, err := w.ExecuteScript(`
+			const banner = document.querySelector('figure[data-glade-banner]');
+			const poster = banner?.querySelector('img');
+			const video = banner?.querySelector('video');
+			return !!poster && poster.naturalWidth > 0 && getComputedStyle(poster).opacity === '1' &&
+				video?.paused && getComputedStyle(video).opacity === '0';
+		`, nil)
+		return visible == true, err
+	}, 20*time.Second); err != nil {
+		t.Fatalf("seasonal poster did not appear with reduced motion: %v", err)
+	}
 }
 
 func TestFreeCADBookcaseConfigurations(t *testing.T) {
