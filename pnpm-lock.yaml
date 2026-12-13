@@ -316,8 +316,8 @@ importers:
         specifier: 3.5.0
         version: 3.5.0(@fortawesome/fontawesome-svg-core@7.3.1)(react@19.3.1)
       '@microsoft/api-documenter':
-        specifier: 7.30.21
-        version: 7.30.21(@types/node@26.6.11)
+        specifier: 7.30.22
+        version: 7.30.22(@types/node@26.6.11)
       '@microsoft/api-extractor':
         specifier: 7.60.2
         version: 7.60.2(@types/node@26.6.11)
@@ -1914,13 +1914,17 @@ packages:
   '@mdx-js/mdx@3.1.1':
     resolution: {integrity: sha512-f6ZO2ifpwAQIpzGWaBQT2TXxPv6z3RBzQKpVftEWN78Vl/YweF1uwussDx8ECAXVtr3Rs89fKyG9YlzUs9DyGQ==}
 
-  '@microsoft/api-documenter@7.30.21':
-    resolution: {integrity: sha512-8+hPEQ9rW1uAHkVMbEOhYtkE7tLAgacQb/OgJSC0Y+iNa8VHA1r97bhMlvlFRh02YfIv3vE/b4nLi/VBRWbUdQ==}
+  '@microsoft/api-documenter@7.30.22':
+    resolution: {integrity: sha512-RfU6ZkwOsqw4LQEfgMhnATvn2wU0dRBh4suvhHb014y+O+dUKmk/tK9/RN+VMi7dGobjUqFm/mIBDenpdr2DKQ==}
     engines: {node: '>=20.9.0'}
     hasBin: true
 
   '@microsoft/api-extractor-model@7.33.17':
     resolution: {integrity: sha512-wgwh//FGNsKXgJ6SS3587gfJrAOjfqD5nfWCZLtsB7CTTn8E+dynemhPgVoGwqgpGVPRQaXGWeuwBo8WTtcVJw==}
+    engines: {node: '>=20.9.0'}
+
+  '@microsoft/api-extractor-model@7.33.18':
+    resolution: {integrity: sha512-RknFY/CDTV3/bLZCPmX91f/iK4BuB3rZICDxQG6gUM9e6d0Cf8/JQ9GAstiI+y3qhZnugEdXmsJNrZB76HPOcQ==}
     engines: {node: '>=20.9.0'}
 
   '@microsoft/api-extractor@7.60.2':
@@ -3210,6 +3214,15 @@ packages:
       '@types/node':
         optional: true
 
+  '@rushstack/node-core-library@5.25.4':
+    resolution: {integrity: sha512-j0jLPqWoxowzTmtRZZ5oCaAnVALe48UmV2HsEvTdiEews4Ilh5FcM6QId1X3HRMzlZslaNMTy1PCLf2HHBSk9w==}
+    engines: {node: '>=20.9.0'}
+    peerDependencies:
+      '@types/node': '*'
+    peerDependenciesMeta:
+      '@types/node':
+        optional: true
+
   '@rushstack/problem-matcher@0.2.1':
     resolution: {integrity: sha512-gulfhBs6n+I5b7DvjKRfhMGyUejtSgOHTclF/eONr8hcgF1APEDjhxIsfdUYYMzC3rvLwGluqLjbwCFZ8nxrog==}
     peerDependencies:
@@ -3222,6 +3235,15 @@ packages:
     resolution: {integrity: sha512-SHZdzc9b2ptUb5uvRWALtAceD/QKZ4UAnZjcaKviTMPmHBnW14gs7XDocn6sDv2EqgnxxFPFkpV7/I3cUijCbw==}
     engines: {node: '>=20.9.0'}
 
+  '@rushstack/terminal@0.24.10':
+    resolution: {integrity: sha512-OXHYAgEK8FM3UTR2bwLlE+0Ki/JRXfblMrMwHxfTDQXsXhaVaebQO94EQZtfgqpIcT4nLfL7IW/YwGfMVVM4KQ==}
+    engines: {node: '>=20.9.0'}
+    peerDependencies:
+      '@types/node': '*'
+    peerDependenciesMeta:
+      '@types/node':
+        optional: true
+
   '@rushstack/terminal@0.24.9':
     resolution: {integrity: sha512-CqzfVWhyDoP42gNy70i+YN6uZPyFeRXjE88C2hbpyFZrZrHfpbjF6y4La3e/VoW3hdEIPEn5LAv+3UB1SztcVw==}
     engines: {node: '>=20.9.0'}
@@ -3233,6 +3255,10 @@ packages:
 
   '@rushstack/ts-command-line@5.3.19':
     resolution: {integrity: sha512-qPniAxmwWkdxC814p3hDA8yn10z0Oi2IDKC66VzYP/4a+YWu4cSs/+1MUdzb+fgvpoK9LLdugqSahxSQpwVY2w==}
+    engines: {node: '>=20.9.0'}
+
+  '@rushstack/ts-command-line@5.3.20':
+    resolution: {integrity: sha512-hUnKANoseowG3nbyzi8nZx7L46T8bMZj0BLbbzEHUDwDrIsUHDXN2r7SwMODvh/52oHE0R0zr49MGfmpyxdgSg==}
     engines: {node: '>=20.9.0'}
 
   '@schemastore/package@1.0.7':
@@ -10876,13 +10902,13 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@microsoft/api-documenter@7.30.21(@types/node@26.6.11)':
+  '@microsoft/api-documenter@7.30.22(@types/node@26.6.11)':
     dependencies:
-      '@microsoft/api-extractor-model': 7.33.17(@types/node@26.6.11)
+      '@microsoft/api-extractor-model': 7.33.18(@types/node@26.6.11)
       '@microsoft/tsdoc': 0.17.0
-      '@rushstack/node-core-library': 5.25.3(@types/node@26.6.11)
-      '@rushstack/terminal': 0.24.9(@types/node@26.6.11)
-      '@rushstack/ts-command-line': 5.3.19(@types/node@26.6.11)
+      '@rushstack/node-core-library': 5.25.4(@types/node@26.6.11)
+      '@rushstack/terminal': 0.24.10(@types/node@26.6.11)
+      '@rushstack/ts-command-line': 5.3.20(@types/node@26.6.11)
       js-yaml: 4.3.2
       resolve: 1.22.12
     transitivePeerDependencies:
@@ -10893,6 +10919,14 @@ snapshots:
       '@microsoft/tsdoc': 0.17.0
       '@microsoft/tsdoc-config': 0.18.2
       '@rushstack/node-core-library': 5.25.3(@types/node@26.6.11)
+    transitivePeerDependencies:
+      - '@types/node'
+
+  '@microsoft/api-extractor-model@7.33.18(@types/node@26.6.11)':
+    dependencies:
+      '@microsoft/tsdoc': 0.17.0
+      '@microsoft/tsdoc-config': 0.18.2
+      '@rushstack/node-core-library': 5.25.4(@types/node@26.6.11)
     transitivePeerDependencies:
       - '@types/node'
 
@@ -12195,6 +12229,19 @@ snapshots:
     optionalDependencies:
       '@types/node': 26.6.11
 
+  '@rushstack/node-core-library@5.25.4(@types/node@26.6.11)':
+    dependencies:
+      ajv: 8.20.0
+      ajv-draft-04: 1.0.0(ajv@8.20.0)
+      ajv-formats: 3.0.1(ajv@8.20.0)
+      fs-extra: 11.3.6
+      import-lazy: 4.0.0
+      jju: 1.4.0
+      resolve: 1.22.12
+      semver: 7.7.4
+    optionalDependencies:
+      '@types/node': 26.6.11
+
   '@rushstack/problem-matcher@0.2.1(@types/node@26.6.11)':
     optionalDependencies:
       '@types/node': 26.6.11
@@ -12203,6 +12250,14 @@ snapshots:
     dependencies:
       jju: 1.4.0
       resolve: 1.22.12
+
+  '@rushstack/terminal@0.24.10(@types/node@26.6.11)':
+    dependencies:
+      '@rushstack/node-core-library': 5.25.4(@types/node@26.6.11)
+      '@rushstack/problem-matcher': 0.2.1(@types/node@26.6.11)
+      supports-color: 8.1.1
+    optionalDependencies:
+      '@types/node': 26.6.11
 
   '@rushstack/terminal@0.24.9(@types/node@26.6.11)':
     dependencies:
@@ -12215,6 +12270,15 @@ snapshots:
   '@rushstack/ts-command-line@5.3.19(@types/node@26.6.11)':
     dependencies:
       '@rushstack/terminal': 0.24.9(@types/node@26.6.11)
+      '@types/argparse': 1.0.38
+      argparse: 1.0.10
+      string-argv: 0.3.2
+    transitivePeerDependencies:
+      - '@types/node'
+
+  '@rushstack/ts-command-line@5.3.20(@types/node@26.6.11)':
+    dependencies:
+      '@rushstack/terminal': 0.24.10(@types/node@26.6.11)
       '@types/argparse': 1.0.38
       argparse: 1.0.10
       string-argv: 0.3.2
