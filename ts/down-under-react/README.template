@@ -1,17 +1,17 @@
-# `down-under-react`
+# `@zemnmez/down-under-react`
 
-[View `down-under-react` on npm](https://www.npmjs.com/package/down-under-react)
+[View `@zemnmez/down-under-react` on npm](https://www.npmjs.com/package/@zemnmez/down-under-react)
 
-React hooks for [`down-under`](https://www.npmjs.com/package/down-under),
+React hooks for [`@zemnmez/down-under`](https://www.npmjs.com/package/@zemnmez/down-under),
 which tells you the hemisphere and season of the local user.
 
 ## Usage
 
 ```sh
-npm install down-under-react
+npm install @zemnmez/down-under-react
 ```
 
-```tsx file=examples/local_season.tsx replace=#root/ts/down-under-react/index.js:down-under-react
+```tsx file=examples/local_season.tsx replace=#root/ts/down-under-react/index.js:@zemnmez/down-under-react
 ```
 
 `useIsNorthernHemisphere` and `useIsSouthernHemisphere` return booleans once
