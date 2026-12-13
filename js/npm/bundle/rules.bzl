@@ -2,12 +2,13 @@
 
 load("//js:rules.bzl", "js_run_binary")
 
-_Entry = provider(fields = ["module", "template", "version"])
+_Entry = provider(fields = ["module", "source", "template", "version"])
 _Entries = provider(fields = ["entries"])
 
 def _entry_impl(ctx):
     return [_Entry(
         module = ctx.label.package + "/" + ctx.attr.module,
+        source = ctx.label.package + "/" + ctx.attr.source,
         template = ctx.file.template,
         version = ctx.file.version,
     )]
@@ -16,6 +17,7 @@ npm_entry = rule(
     implementation = _entry_impl,
     attrs = {
         "module": attr.string(mandatory = True),
+        "source": attr.string(mandatory = True),
         "template": attr.label(allow_single_file = True),
         "version": attr.label(allow_single_file = True),
     },
@@ -36,7 +38,7 @@ def _bundle_config_impl(ctx):
     entries = {}
     reachable = depset(transitive = [src[_Entries].entries for src in ctx.attr.srcs])
     for entry in reachable.to_list():
-        entries[entry.module] = [entry.template.short_path, entry.version.short_path]
+        entries[entry.module] = [entry.source, entry.template.short_path, entry.version.short_path]
         files.extend([entry.template, entry.version])
     ctx.actions.write(ctx.outputs.out, json.encode(entries))
     return [DefaultInfo(files = depset(files + [ctx.outputs.out]))]
@@ -56,8 +58,8 @@ def npm_bundle(name, srcs, entry_point):
     js_run_binary(
         name = name,
         tool = "//js/npm/bundle:bundle_bin",
-        srcs = srcs + [":" + config],
+        srcs = srcs + [":" + config, "//:tsconfig"],
         outs = ["bundle.js", "bundle.meta.json"],
-        args = [pkg + "/" + entry_point, pkg + "/" + config + ".json"],
+        args = [pkg + "/" + entry_point, pkg + "/" + config + ".json", "$(rootpath //:tsconfig)"],
         mnemonic = "BundleNpmPackage",
     )

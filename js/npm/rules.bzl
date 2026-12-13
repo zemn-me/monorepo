@@ -86,6 +86,7 @@ def npm_pkg(
         npm_entry(
             name = name + "_entry",
             module = external_api_root + ".js",
+            source = entry_point,
             template = ":" + name + "_template",
             version = ":" + name + "_version",
         )
