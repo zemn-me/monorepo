@@ -90,6 +90,7 @@ runs:
 		".github/actions/upload-deploy-bundle/action.yml",
 		"py/__init__.py",
 		"py/ci/__init__.py",
+		"py/ci/check_provider_rollback.py",
 		"py/ci/find_deploy_bundle.py",
 		"py/ci/verify_staging_candidate.py",
 	} {
@@ -121,11 +122,14 @@ runs:
 			require.NoError(t, writeFile(filepath.Join(f.repo, "ci/deploy", name), "candidate packaging", 0644))
 		}
 	}
+	require.NoError(t, writeFile(filepath.Join(f.repo, "package.json"), `{"dependencies":{"@pulumi/aws":"7.56.0"},"devDependencies":{}}`, 0644))
+	require.NoError(t, writeFile(filepath.Join(f.repo, "bzl/pulumi_providers/checkpoint_versions.json"), `{"aws":[]}`, 0644))
 	f.git(t, "config", "user.name", "Test")
 	f.git(t, "config", "user.email", "test@example.org")
 	f.git(t, "add", ".")
 	f.git(t, "commit", "-qm", "workflow fixture")
 	f.sha = f.git(t, "rev-parse", "HEAD")
+	f.git(t, "tag", "pinned-main", f.sha)
 	f.git(t, "branch", queueBranch, f.sha)
 	event, err := json.Marshal(map[string]any{
 		"ref":          "refs/heads/main",

@@ -37,13 +37,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           ARTIFACT_ID: ${{ inputs.artifact-id }}
         run: python3 -m py.ci.verify_staging_candidate
-      - name: Pin main for this staging run
+      - name: Pin main and check provider rollback for this staging run
         id: main
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          commit=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
-          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+        run: python3 -m py.ci.check_provider_rollback
 
   MainBundle:
     needs: PinMain
