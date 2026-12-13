@@ -74,7 +74,7 @@ const SEASON_START_MONTHS = [11, 2, 4, 8];
 export function useSeason(): Season {
 	// A prerender can outlive the season it was built in. Use the same
 	// initial video on the server and client, then resolve the local season.
-	const [season, setSeason] = useState<Season>(() => autumn);
+	const [season, setSeason] = useState<Season>(autumn);
 
 	function scheduleNextCheck() {
 		const now = new Date();
@@ -92,7 +92,7 @@ export function useSeason(): Season {
 		// Schedule a check at the earliest boundary.
 		return schedule(() => {
 			// Recalculate the season:
-			setSeason(() => getSeason(new Date()));
+			setSeason(getSeason(new Date()));
 			// Then schedule again for the next set of boundaries.
 			scheduleNextCheck();
 		}, first(upcomingBoundaries));
@@ -100,7 +100,7 @@ export function useSeason(): Season {
 
 	// On mount, re-check the season for the user’s real location (client-side).
 	useEffect(() => {
-		setSeason(() => getSeason(new Date()));
+		setSeason(getSeason(new Date()));
 	}, []);
 
 	// Schedule repeated checks at season boundaries.
@@ -200,13 +200,10 @@ export function HeroVideo(props: HeroVideoProps) {
 		'East Devon AONB',
 	] as const;
 
-	const [poster, videoSource, caption, latlng] = season<VideoChoice>(
-		kenwoodWinterVideoSource,
-		// The mist footage was filmed in December, but serves as the spring video.
-		mistOnTheHillsVideoSource,
-		kenwoodSummerVideoSource,
-		kenwoodSummerVideoSource
-	);
+	const [poster, videoSource, caption, latlng] =
+		season === winter ? kenwoodWinterVideoSource :
+		season === spring ? mistOnTheHillsVideoSource :
+		kenwoodSummerVideoSource;
 
 	useEffect(() => {
 		videoRef.current?.load();
