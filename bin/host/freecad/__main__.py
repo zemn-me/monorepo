@@ -79,12 +79,16 @@ def run_batch(archive: Path, script: str, args: list[str]) -> int:
         profile.mkdir()
         # Raising a notification offscreen emits a Qt warning that re-enters
         # FreeCAD's notification handler while it holds its mutex.
+        # Fit the camera immediately: animated fits repaint without a GL context.
         user_config = profile / "user.cfg"
         user_config.write_text(
             '<FCParameters><FCParamGroup Name="Root">\n'
             '  <FCParamGroup Name="BaseApp"><FCParamGroup Name="Preferences">\n'
             '    <FCParamGroup Name="NotificationArea">\n'
             '      <FCBool Name="NotificationAreaEnabled" Value="0"/>\n'
+            '    </FCParamGroup>\n'
+            '    <FCParamGroup Name="View">\n'
+            '      <FCBool Name="UseNavigationAnimations" Value="0"/>\n'
             '    </FCParamGroup>\n'
             '  </FCParamGroup></FCParamGroup>\n'
             '</FCParamGroup></FCParameters>\n',
