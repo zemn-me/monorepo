@@ -10,16 +10,13 @@ ts_project(
         "day_of_year.ts",
         "days_in_year.ts",
         "duration.ts",
-        "hemisphere.ts",
         "index.ts",
-        "season.ts",
     ],
     visibility = ["//:__subpackages__"],
     deps = [
         "//:node_modules/@types/node",
         "//:node_modules/temporal-polyfill",
         "//:node_modules/zod",
-        "//ts/time/hemisphere",
     ],
 )
 
@@ -27,7 +24,6 @@ jest_test(
     name = "tests",
     srcs = [
         "date_test.js",
-        "season_test.js",
     ],
     visibility = ["//:__subpackages__"],
     deps = [":time_tests"],
@@ -47,10 +43,7 @@ filegroup(
         "day_of_year.ts",
         "days_in_year.ts",
         "duration.ts",
-        "hemisphere.ts",
         "index.ts",
-        "season.ts",
-        "season_test.ts",
     ],
     visibility = ["//:__subpackages__"],
 )
@@ -59,7 +52,6 @@ ts_project(
     name = "time_tests",
     srcs = [
         "date_test.ts",
-        "season_test.ts",
     ],
     visibility = ["//:__subpackages__"],
     deps = [
@@ -68,5 +60,3 @@ ts_project(
         "//:node_modules/@types/node",
     ],
 )
-
-# gazelle:resolve typescript typescript #root/ts/time/hemisphere/is_hemisphere //ts/time/hemisphere

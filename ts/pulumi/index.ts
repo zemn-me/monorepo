@@ -196,11 +196,22 @@ export class Component extends Pulumi.ComponentResource {
 			const publisher = runfiles.resolve(
 				'monorepo/js/npm/publish_/publish'
 			);
+			const npmPackages = new Map<string, NpmPackage>();
 			for (const npmPackage of [
 				{
 					name: 'do-sync',
 					path: 'ts/do-sync',
 					resourceName: 'do_sync',
+				},
+				{
+					name: 'down-under',
+					path: 'ts/down-under',
+					resourceName: 'down_under',
+				},
+				{
+					name: 'down-under-react',
+					path: 'ts/down-under-react',
+					resourceName: 'down_under_react',
 				},
 				{
 					name: '@zemnmez/future',
@@ -224,7 +235,7 @@ export class Component extends Pulumi.ComponentResource {
 				},
 			]) {
 				const target = `monorepo/${npmPackage.path}/npm_pkg`;
-				new NpmPackage(
+				const published = new NpmPackage(
 					`${name}_${npmPackage.resourceName}_npm`,
 					{
 						archive: runfiles.resolve(`${target}.tgz`),
@@ -235,8 +246,15 @@ export class Component extends Pulumi.ComponentResource {
 							`${target}_version.version.txt`
 						),
 					},
-					{ parent: this }
+					{
+						parent: this,
+						dependsOn:
+							npmPackage.name === 'down-under-react'
+								? npmPackages.get('down-under')
+								: undefined,
+					}
 				);
+				npmPackages.set(npmPackage.name, published);
 			}
 		}
 

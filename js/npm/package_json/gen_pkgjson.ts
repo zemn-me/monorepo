@@ -130,25 +130,33 @@ const main = async () => {
 		.filter(([k]) => pkgs.has(k))
 		.filter(([pkg]) => !depTypes.skip(pkg));
 
+	const template: packageJson = JSON.parse((await fs.readFile(opts.merge)).toString());
+
 	const runDeps = new Map<string, string>(),
 		devDeps = new Map<string, string>();
 
 	for (const [pkgName, pkgVersion] of our_deps) {
+		if (Object.hasOwn(template.peerDependencies ?? {}, pkgName)) continue;
 		[runDeps, devDeps]![+depTypes.isDev(pkgName)]!.set(
 			pkgName,
 			mustDefined(pkgVersion)
 		);
 	}
 
-	const template = JSON.parse((await fs.readFile(opts.merge)).toString());
 	const version = (await fs.readFile(opts.version))
 		.toString()
 		.trim()
 		.replace(/^v/, '');
 
 	const depData = {
-		dependencies: Object.fromEntries(runDeps),
+		dependencies: {
+			...Object.fromEntries(runDeps),
+			...template.dependencies,
+		},
 		devDependencies: Object.fromEntries(devDeps),
+		...(template.peerDependencies === undefined
+			? {}
+			: { peerDependencies: template.peerDependencies }),
 	};
 
 	const toMerge = {
@@ -172,7 +180,7 @@ const main = async () => {
 	};
 
 	for (const key in toMerge)
-		if (key in template)
+		if (key in template && key !== 'dependencies' && key !== 'peerDependencies')
 			throw new Error(`Key ${key} must not be present in ${opts.merge}.`);
 
 	await Promise.all([

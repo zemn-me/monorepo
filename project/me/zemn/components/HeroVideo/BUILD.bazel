@@ -17,13 +17,14 @@ ts_project(
         "//:node_modules/@types/node",
         "//:node_modules/@types/react",
         "//:node_modules/classnames",
+        "//:node_modules/down-under",
         "//:node_modules/react",
         "//project/me/zemn/assets/kenwood",
         "//project/me/zemn/assets/kenwood_snow",
         "//project/me/zemn/assets/mist_on_the_hills",
         "//project/me/zemn/components/Link",
+        "//ts/down-under-react",
         "//ts/react/Video",
-        "//ts/time",
     ],
 )
 

@@ -91,7 +91,7 @@ export class NpmPackage extends ComponentResource {
 				),
 				triggers: [digest],
 			},
-			{ parent: this }
+			{ parent: this, dependsOn: opts?.dependsOn }
 		);
 
 		this.registerOutputs({
