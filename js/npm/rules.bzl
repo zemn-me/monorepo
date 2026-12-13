@@ -107,6 +107,11 @@ def npm_pkg(
         srcs = ["package_new.json"],
     )
 
+    declared_schema_test(
+        name = name + "_manifest_schema_test",
+        src = ":" + pkg_json_name,
+    )
+
     js_info_files(
         name = name + "_types",
         srcs = srcs + deps,
@@ -151,12 +156,6 @@ def npm_pkg(
             "public.d.ts": "index.d.ts",
         },
         visibility = visibility,
-    )
-
-    declared_schema_test(
-        name = name + "_manifest_schema_test",
-        src = ":" + name,
-        path = "package.json",
     )
 
     pkg_tar(
