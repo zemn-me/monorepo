@@ -15,6 +15,7 @@ ts_project(
         "//:node_modules/@schemastore/package",
         "//:node_modules/@types/node",
         "//:node_modules/commander",
+        "//:node_modules/esbuild",
         "//ts",
         "//ts/constants",
     ],

@@ -51,6 +51,7 @@ def npm_pkg(
         srcs = [],
         deps = [],
         bundle = None,
+        bundle_metafile = None,
         files = [],
         # Needed so that something shows on NPM
         readme = None,
@@ -89,6 +90,7 @@ def npm_pkg(
         template = pkg_json_base,
         version = ":" + name + "_version",
         depSpec = dep_spec_name,
+        bundle_metafile = bundle_metafile,
     )
 
     copy_to_bin(

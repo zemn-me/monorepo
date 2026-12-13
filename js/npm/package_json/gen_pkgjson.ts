@@ -1,7 +1,10 @@
 /* biome-ignore-all lint/suspicious/noConsole: this file intentionally writes to the console */
-import { JSONSchemaForNPMPackageJsonFiles as packageJson } from '@schemastore/package';
+import fs from 'node:fs/promises';
+import { isBuiltin } from 'node:module';
+import path from 'node:path';
+import type { JSONSchemaForNPMPackageJsonFiles as packageJson } from '@schemastore/package';
 import { Command } from 'commander';
-import fs from 'fs/promises';
+import type { Metafile } from 'esbuild';
 
 import { githubIssuesPage } from '#root/ts/constants/constants.js';
 
@@ -64,6 +67,22 @@ const githubIssueUrl = (props: GithubIssueUrlProps) => {
 	return url.toString();
 };
 
+async function externalPackageNames(metafile: string): Promise<string[]> {
+	const metadata: Metafile = JSON.parse(await fs.readFile(metafile, 'utf8'));
+	const packages: string[] = [];
+	for (const output of Object.values(metadata.outputs)) {
+		for (const entry of output.imports) {
+			if (!entry.external || isBuiltin(entry.path)) continue;
+			// Bare Node specifiers start with a package name, optionally scoped.
+			const name = /^(@[^/]+\/[^/]+|[a-z0-9~][^/:]*)(?:$|\/)/i.exec(
+				entry.path
+			)?.[1];
+			if (name) packages.push(name);
+		}
+	}
+	return packages;
+}
+
 const main = async () => {
 	const program = new Command()
 		.name('gen_pkgjson')
@@ -101,6 +120,7 @@ const main = async () => {
 			'--package_name <path>',
 			'The package_name within the monorepo.'
 		)
+		.option('--metafile <path>', 'esbuild metadata describing the published bundle')
 		.parse(process.argv);
 
 	const opts = program.opts();
@@ -126,21 +146,31 @@ const main = async () => {
 		...Object.entries(pkg_json.devDependencies ?? []),
 	]);
 
-	const our_deps = [...all_deps]
-		.filter(([k]) => pkgs.has(k))
-		.filter(([pkg]) => !depTypes.skip(pkg));
+	const template: packageJson = JSON.parse(await fs.readFile(opts.merge, 'utf8'));
 
-	const template: packageJson = JSON.parse((await fs.readFile(opts.merge)).toString());
+	// The emitted bundle lists the packages consumers must supply, including
+	// imports reached through a local re-export. Keep direct development types.
+	if (opts.metafile) {
+		for (const name of pkgs) {
+			if (!depTypes.isDev(name)) pkgs.delete(name);
+		}
+		for (const name of await externalPackageNames(opts.metafile)) pkgs.add(name);
+	}
 
 	const runDeps = new Map<string, string>(),
 		devDeps = new Map<string, string>();
-
-	for (const [pkgName, pkgVersion] of our_deps) {
-		if (Object.hasOwn(template.peerDependencies ?? {}, pkgName)) continue;
-		[runDeps, devDeps]![+depTypes.isDev(pkgName)]!.set(
-			pkgName,
-			mustDefined(pkgVersion)
-		);
+	for (const name of [...pkgs].sort()) {
+		if (depTypes.skip(name) || Object.hasOwn(template.peerDependencies ?? {}, name)) continue;
+		let range = all_deps.get(name);
+		if (range === undefined) {
+			// Workspace packages carry their Bazel-generated version in the linked manifest.
+			const manifest = path.join(
+				path.dirname(opts.base), 'node_modules', name, 'package.json'
+			);
+			const linked: packageJson = JSON.parse(await fs.readFile(manifest, 'utf8'));
+			range = `^${mustDefined(linked.version)}`;
+		}
+		(depTypes.isDev(name) ? devDeps : runDeps).set(name, range);
 	}
 
 	const version = (await fs.readFile(opts.version))
@@ -149,10 +179,7 @@ const main = async () => {
 		.replace(/^v/, '');
 
 	const depData = {
-		dependencies: {
-			...Object.fromEntries(runDeps),
-			...template.dependencies,
-		},
+		dependencies: { ...Object.fromEntries(runDeps), ...template.dependencies },
 		devDependencies: Object.fromEntries(devDeps),
 		...(template.peerDependencies === undefined
 			? {}

@@ -23,12 +23,16 @@ bin.esbuild(
         "//ts/time",
         "//ts/time/hemisphere",
     ],
-    outs = ["bundle.js"],
+    outs = [
+        "bundle.js",
+        "bundle.meta.json",
+    ],
     args = [
         "index.js",
         "--bundle",
         "--format=esm",
         "--outfile=bundle.js",
+        "--metafile=bundle.meta.json",
     ],
     chdir = package_name(),
 )
@@ -36,7 +40,8 @@ bin.esbuild(
 npm_pkg(
     name = "npm_pkg",
     srcs = [":down-under"],
-    bundle = ":bundle",
+    bundle = "bundle.js",
+    bundle_metafile = "bundle.meta.json",
     entry_point = "index.ts",
     major_version = "version/major",
     minor_version = "version/minor",
