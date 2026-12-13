@@ -251,6 +251,14 @@ func github(args []string) error {
 			return json.NewEncoder(os.Stdout).Encode(map[string]any{"jobs": []map[string]string{
 				{"name": "Build candidate", "conclusion": os.Getenv("PRODUCER_RESULT")},
 			}})
+		case strings.HasPrefix(arg, "repos/owner/repo/contents/"):
+			path := strings.TrimPrefix(arg, "repos/owner/repo/contents/")
+			if !slices.Contains(args, "Accept: application/vnd.github.raw+json") || form["ref"] == "" {
+				return fmt.Errorf("expected file contents at a pinned revision: %q", args)
+			}
+			cmd := exec.Command("git", "-C", os.Getenv("FIXTURE_REPO"), "show", form["ref"]+":"+path)
+			cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+			return cmd.Run()
 		case strings.HasSuffix(arg, "/git/ref/heads/main"):
 			if os.Getenv("MAIN_SHA") == "api-error" {
 				return fmt.Errorf("fixture main lookup failed")

@@ -37,6 +37,30 @@ func TestMergeGroupDeploysTestedBundleAfterMain(t *testing.T) {
 	require.Equal(t, []string{"Staging pending " + dispatchedURL, "Staging success " + dispatchedURL}, f.statuses(t))
 }
 
+func TestProviderPromotionRequiresPreparationOnThePinnedMain(t *testing.T) {
+	f := newFixture(t)
+	f.git(t, "checkout", "-qb", "provider-baseline")
+	require.NoError(t, writeFile(filepath.Join(f.repo, "package.json"), `{"dependencies":{"@pulumi/aws":"7.55.0"},"devDependencies":{}}`, 0644))
+	f.git(t, "commit", "-qam", "main has only the old SDK")
+	unprepared := f.git(t, "rev-parse", "HEAD")
+	require.NoError(t, writeFile(filepath.Join(f.repo, "bzl/pulumi_providers/checkpoint_versions.json"), `{"aws":["7.56.0"]}`, 0644))
+	f.git(t, "commit", "-qam", "ship the incoming provider before promoting the SDK")
+	prepared := f.git(t, "rev-parse", "HEAD")
+	f.git(t, "checkout", "-q", "main")
+
+	f.run(t, "presubmit", "merge_group", "DispatchStaging", "failure", map[string]string{"MAIN_SHA": unprepared})
+	require.NoFileExists(t, filepath.Join(f.root, "dispatch.json"))
+	f.run(t, "presubmit", "merge_group", "DispatchStaging", "success", map[string]string{"MAIN_SHA": prepared})
+	// The main bundle selected by Staging can differ from the one seen by Presubmit.
+	f.run(t, "staging", "workflow_dispatch", "ReportStaging", "failure", map[string]string{"MAIN_SHA": unprepared})
+	require.Empty(t, f.deployments(t))
+	require.Equal(t, []string{"Staging pending " + dispatchedURL, "Staging failure " + dispatchedURL}, f.statuses(t))
+
+	f.publishMain(t, prepared)
+	f.run(t, "staging", "workflow_dispatch", "ReportStaging", "success", map[string]string{"MAIN_SHA": prepared})
+	require.Equal(t, []string{"main " + prepared, "candidate " + f.sha}, f.deployments(t))
+}
+
 func TestStagingRejectsAdvancedQueueRef(t *testing.T) {
 	f := newFixture(t)
 	f.publishMain(t, "pinned-main")

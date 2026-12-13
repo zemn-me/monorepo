@@ -300,6 +300,7 @@ py_venv(
         "//project/me/zemn/inject_iservice:inject_iservice_bin",
         "//py",
         "//py/ci",
+        "//py/ci:check_provider_rollback",
         "//py/ci:find_deploy_bundle",
         "//py/ci:verify_staging_candidate",
         "//py/ci/cancel_obsolete_staging",

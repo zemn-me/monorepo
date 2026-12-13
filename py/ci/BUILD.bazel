@@ -10,6 +10,7 @@ py_library(
     name = "ci",
     srcs = [
         "__init__.py",
+        "check_provider_rollback.py",
         "find_deploy_bundle.py",
         "verify_staging_candidate.py",
     ],
@@ -45,5 +46,17 @@ py_test(
     name = "verify_staging_candidate_test",
     size = "small",
     srcs = ["verify_staging_candidate_test.py"],
+    deps = [":ci"],
+)
+
+py_binary(
+    name = "check_provider_rollback",
+    srcs = ["check_provider_rollback.py"],
+    visibility = ["//:__subpackages__"],
+)
+
+py_test(
+    name = "check_provider_rollback_test",
+    srcs = ["check_provider_rollback_test.py"],
     deps = [":ci"],
 )
