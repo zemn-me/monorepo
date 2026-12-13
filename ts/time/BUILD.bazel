@@ -19,7 +19,7 @@ ts_project(
         "//:node_modules/@types/node",
         "//:node_modules/temporal-polyfill",
         "//:node_modules/zod",
-        "//ts/time/hemisphere",  # keep: generated time-zone matcher
+        "//ts/time/hemisphere",
     ],
 )
 
@@ -69,4 +69,4 @@ ts_project(
     ],
 )
 
-# gazelle:resolve typescript typescript #root/ts/time/hemisphere/is_hemisphere //ts/time/hemisphere
+# gazelle:resolve typescript typescript ./hemisphere/is_hemisphere.js //ts/time/hemisphere
