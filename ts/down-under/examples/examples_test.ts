@@ -35,6 +35,7 @@ it.each([
 	['America/New_York', '/sky/northern'],
 	['Australia/Sydney', '/sky/southern'],
 	['Pacific/Auckland', '/sky/southern'],
+	['America/Buenos_Aires', '/sky/southern'],
 	['America/Sao_Paulo', '/sky/southern'],
 	['Africa/Luanda', '/sky/southern'],
 	['Africa/Lagos', '/sky/northern'],
