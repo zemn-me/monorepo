@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, jest } from '@jest/globals';
-import { act, renderHook } from '@testing-library/react';
+import { act, render } from '@testing-library/react';
 
-import { useHemisphere, useSeason } from './index.js';
+import { LocalSeason } from './local_season.js';
 
 let timeZone: string;
 const resolvedOptions = Intl.DateTimeFormat.prototype.resolvedOptions;
@@ -23,35 +23,32 @@ afterEach(() => {
 
 it('updates both hooks when the time zone changes', () => {
 	jest.setSystemTime(new Date('2026-01-15T12:00:00Z'));
-	const { result, unmount } = renderHook(() => ({
-		hemisphere: useHemisphere(),
-		season: useSeason(),
-	}));
-	expect(result.current).toEqual({ hemisphere: 'north', season: 'winter' });
+	const { container, unmount } = render(<LocalSeason />);
+	expect(container.textContent).toBe('winter in the northern hemisphere');
 
 	timeZone = 'Australia/Sydney';
 	act(() => jest.advanceTimersByTime(60_000));
-	expect(result.current).toEqual({ hemisphere: 'south', season: 'summer' });
+	expect(container.textContent).toBe('summer in the southern hemisphere');
 	unmount();
 });
 
 it('updates at a local season boundary without a remount', () => {
 	jest.setSystemTime(new Date('2026-11-30T23:59:30Z'));
-	const { result, unmount } = renderHook(useSeason);
-	expect(result.current).toBe('autumn');
+	const { container, unmount } = render(<LocalSeason />);
+	expect(container.textContent).toBe('autumn in the northern hemisphere');
 	act(() => jest.advanceTimersByTime(60_000));
-	expect(result.current).toBe('winter');
+	expect(container.textContent).toBe('winter in the northern hemisphere');
 	unmount();
 });
 
 it('checks immediately when a suspended page becomes active', () => {
 	jest.setSystemTime(new Date('2026-01-15T12:00:00Z'));
-	const { result, unmount } = renderHook(useSeason);
-	expect(result.current).toBe('winter');
+	const { container, unmount } = render(<LocalSeason />);
+	expect(container.textContent).toBe('winter in the northern hemisphere');
 	timeZone = 'Pacific/Auckland';
 	act(() => {
 		window.dispatchEvent(new Event('focus'));
 	});
-	expect(result.current).toBe('summer');
+	expect(container.textContent).toBe('summer in the southern hemisphere');
 	unmount();
 });

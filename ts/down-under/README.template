@@ -12,14 +12,14 @@ and no runtime dependencies.
 npm install down-under
 ```
 
-```js
-import { getHemisphere, getSeason } from 'down-under';
+Call `getHemisphere()` and `getSeason()` to use the local time zone, or pass an explicit zone.
 
-getHemisphere(); // 'north' or 'south'
-getSeason(); // 'winter', 'spring', 'summer' or 'autumn'
+```ts file=examples/hemisphere.ts replace=#root/ts/down-under/index.js:down-under
+```
 
-getHemisphere('Australia/Sydney'); // 'south'
-getSeason(new Date('2026-01-15T12:00:00Z'), 'Australia/Sydney'); // 'summer'
+The same instant can fall in different seasons depending on the time zone.
+
+```ts file=examples/season.ts replace=#root/ts/down-under/index.js:down-under
 ```
 
 The `north`, `south`, `winter`, `spring`, `summer` and `autumn`

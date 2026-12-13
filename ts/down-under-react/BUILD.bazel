@@ -2,7 +2,7 @@ load("@npm//:esbuild/package_json.bzl", "bin")
 load("//bzl:rules.bzl", "bazel_lint")
 load("//js/npm:rules.bzl", "npm_pkg")
 load("//md:rules.bzl", "md_files", "readme")
-load("//ts:rules.bzl", "jest_test", "ts_project")
+load("//ts:rules.bzl", "ts_project")
 
 ts_project(
     name = "down-under-react",
@@ -58,35 +58,14 @@ npm_pkg(
 
 readme(
     name = "readme",
-    examples = [],
+    examples = ["//ts/down-under-react/examples:readme_examples"],
     template = "README.template",
-)
-
-jest_test(
-    name = "tests",
-    srcs = ["index_test.js"],
-    jsdom = True,
-    visibility = ["//:__subpackages__"],
-    deps = [":down-under-react_tests"],
-)
-
-ts_project(
-    name = "down-under-react_tests",
-    srcs = ["index_test.ts"],
-    visibility = ["//:__subpackages__"],
-    deps = [
-        ":down-under-react",
-        "//:node_modules/@jest/globals",
-        "//:node_modules/@testing-library/react",
-        "//:node_modules/@types/node",
-    ],
 )
 
 filegroup(
     name = "all_ts_srcs",
     srcs = [
         "index.ts",
-        "index_test.ts",
     ],
     visibility = ["//:__subpackages__"],
 )

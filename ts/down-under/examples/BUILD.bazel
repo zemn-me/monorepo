@@ -1,0 +1,51 @@
+load("//bzl:rules.bzl", "bazel_lint")
+load("//js:rules.bzl", "js_test")
+load("//ts:rules.bzl", "ts_project")
+
+ts_project(
+    name = "examples",
+    srcs = [
+        "hemisphere.ts",
+        "season.ts",
+    ],
+    visibility = ["//:__subpackages__"],
+    deps = [
+        "//:node_modules/@types/node",
+        "//ts/down-under",
+    ],
+)
+
+filegroup(
+    name = "readme_examples",
+    srcs = [
+        "hemisphere.ts",
+        "season.ts",
+    ],
+    visibility = ["//ts/down-under:__pkg__"],
+)
+
+js_test(
+    name = "hemisphere_test",
+    data = [":examples"],
+    entry_point = "hemisphere.js",
+)
+
+js_test(
+    name = "season_test",
+    data = [":examples"],
+    entry_point = "season.js",
+)
+
+bazel_lint(
+    name = "bazel_lint",
+    srcs = ["BUILD.bazel"],
+)
+
+filegroup(
+    name = "all_ts_srcs",
+    srcs = [
+        "hemisphere.ts",
+        "season.ts",
+    ],
+    visibility = ["//:__subpackages__"],
+)

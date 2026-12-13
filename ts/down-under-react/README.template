@@ -11,19 +11,7 @@ which tells you the hemisphere and season of the local user.
 npm install down-under-react
 ```
 
-```jsx
-import { useHemisphere, useSeason } from 'down-under-react';
-
-function LocalSeason() {
-  const hemisphere = useHemisphere();
-  const season = useSeason();
-
-  if (hemisphere === undefined || season === undefined) {
-    return null;
-  }
-
-  return <p>{season} in the {hemisphere}ern hemisphere</p>;
-}
+```tsx file=examples/local_season.tsx replace=#root/ts/down-under-react/index.js:down-under-react
 ```
 
 The hooks return the same values as `getHemisphere` and `getSeason` from
