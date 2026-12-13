@@ -1,8 +1,11 @@
+load("@aspect_rules_js//js:defs.bzl", "js_info_files")
 load("@rules_pkg//pkg:pkg.bzl", "pkg_tar")
 load("//bzl/versioning:rules.bzl", "bump_on_change_test", "release_on_change_test", "semver_version")
 load("//js:rules.bzl", "copy_to_bin", "pkg_npm")
 load("//js/api-extractor:rules.bzl", "api_extractor")
+load("//js/npm/bundle:rules.bzl", "npm_bundle", "npm_entry")
 load("//js/npm/package_json:rules.bzl", "package_json")
+load("//py/testing/jsonschema:rules.bzl", "declared_schema_test")
 
 def _release_files_impl(ctx):
     excluded_paths = {file.path: True for file in ctx.files.exclude}
@@ -77,6 +80,16 @@ def npm_pkg(
         visibility = visibility,
     )
 
+    copy_to_bin(name = name + "_template", srcs = [pkg_json_base])
+    npm_entry(
+        name = name + "_entry",
+        module = external_api_root + ".js",
+        source = entry_point,
+        template = ":" + name + "_template",
+        version = ":" + name + "_version",
+    )
+    npm_bundle(name = "bundle", srcs = srcs, entry = ":" + name + "_entry", entry_point = external_api_root + ".js")
+
     pkg_json_name = name + "_package_json"
     package_json(
         name = pkg_json_name + "_gen",
@@ -84,6 +97,7 @@ def npm_pkg(
         template = pkg_json_base,
         version = ":" + name + "_version",
         depSpec = dep_spec_name,
+        bundle_metafile = "bundle.meta.json",
     )
 
     copy_to_bin(
@@ -93,10 +107,18 @@ def npm_pkg(
         srcs = ["package_new.json"],
     )
 
-    native.filegroup(
+    declared_schema_test(
+        name = name + "_manifest_schema_test",
+        src = ":" + pkg_json_name,
+    )
+
+    js_info_files(
         name = name + "_types",
-        srcs = srcs,
-        output_group = "types",
+        srcs = srcs + deps,
+        include_npm_sources = True,
+        include_sources = False,
+        include_transitive_sources = False,
+        include_transitive_types = True,
     )
 
     api_extractor(
@@ -107,16 +129,29 @@ def npm_pkg(
         public_trimmed_rollup = "public.d.ts",
     )
 
+    js_info_files(
+        name = name + "_subpath_types",
+        srcs = srcs,
+        include_sources = False,
+        include_types = True,
+        include_transitive_sources = False,
+        include_npm_sources = False,
+    )
+
     pkg_npm(
         name = name,
         allow_overwrites = True,
         publishable = True,
-        srcs = srcs + deps + [
+        srcs = deps + [
+            ":" + name + "_subpath_types",
+            ":bundle",
             pkg_json_name,
             "public.d.ts",
             readme,
         ] + files,
+        exclude_srcs_patterns = ["bundle.meta.json", "index.d.ts", "index.d.ts.map"],
         replace_prefixes = {
+            "bundled/": "",
             "package_new.json": "package.json",
             "public.d.ts": "index.d.ts",
         },
@@ -150,8 +185,8 @@ def npm_pkg(
 
     _release_files(
         name = name + "_version_lock_files",
-        exclude = ["//:package_json"],
-        srcs = srcs + files + [dep_spec_name, readme],
+        exclude = ["//:package_json", "bundle.meta.json"],
+        srcs = srcs + files + [":bundle", dep_spec_name, readme],
     )
 
     _release_files_test(

@@ -12,6 +12,7 @@ ts_project(
         "duration.ts",
         "hemisphere.ts",
         "index.ts",
+        "month.ts",
         "season.ts",
     ],
     visibility = ["//:__subpackages__"],
@@ -49,6 +50,7 @@ filegroup(
         "duration.ts",
         "hemisphere.ts",
         "index.ts",
+        "month.ts",
         "season.ts",
         "season_test.ts",
     ],
@@ -68,5 +70,3 @@ ts_project(
         "//:node_modules/@types/node",
     ],
 )
-
-# gazelle:resolve typescript typescript #root/ts/time/hemisphere/is_hemisphere //ts/time/hemisphere

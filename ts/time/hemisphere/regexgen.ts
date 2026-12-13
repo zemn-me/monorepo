@@ -4,35 +4,30 @@ import { readFile } from 'node:fs/promises';
 
 import regexgen from 'regexgen';
 
-const fc = readFile('py/time/hemisphere/tz_to_hemisphere.json').then(ct =>
-	JSON.parse(ct.toString())
+const mapping: Record<string, boolean> = JSON.parse(
+	await readFile('py/time/hemisphere/tz_to_hemisphere.json', 'utf8')
 );
+const north: string[] = [];
+const south: string[] = [];
+for (const [zone, northern] of Object.entries(mapping)) {
+	(northern ? north : south).push(zone.toLowerCase());
+}
 
-const northernHemiLocs = new Set(
-	Object.entries(await fc)
-		.filter(([, v]) => v)
-		.map(([k]) => k)
-);
+// An empty list must match no zone, including the empty string.
+function patternFor(zones: string[]): string {
+	return zones.length ? regexgen(zones).source : '(?!)';
+}
 
-const southernHemiLocs = new Set(
-	Object.entries(await fc)
-		.filter(([, v]) => !v)
-		.map(([k]) => k)
-);
+const northernPattern = patternFor(north);
+let pattern = patternFor(south);
+if (northernPattern.length < pattern.length) {
+	// Negating the northern pattern alone would classify unknown zones as southern.
+	const knownZones = patternFor([...north, ...south]);
+	const byExclusion = `(?!(?:${northernPattern})$)(?:${knownZones})`;
+	if (byExclusion.length < pattern.length) pattern = byExclusion;
+}
 
-const southernHemiRe = regexgen([...southernHemiLocs]);
-const northernHemiRe = regexgen([...northernHemiLocs]);
-
-const southernHemiRes = southernHemiRe.toString();
-const northernHemiRes = northernHemiRe.toString();
-
-const body =
-	northernHemiRes.length < southernHemiRes.length
-		? `\
-export const isNorthernHemisphereTz = (s: string) => ${northernHemiRes}.test(s);
-export const isSouthernHemisphereTz = (s: string) => !isNortherHemisphereTz(s);`
-		: `\
-export const isSouthernHemisphereTz = (s: string) => ${southernHemiRes}.test(s)
-export const isNorthernHemisphereTz = (s: string) => !isSouthernHemisphereTz(s)`;
-
-console.log(body);
+console.log(`
+const southern = /^(?:${pattern})$/i;
+export const isSouthernHemisphereTz = (zone: string) => southern.test(zone);
+`);

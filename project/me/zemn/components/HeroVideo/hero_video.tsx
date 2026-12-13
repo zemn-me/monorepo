@@ -1,5 +1,5 @@
 import classNames from 'classnames';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
 
 import * as kenwood from '#root/project/me/zemn/assets/kenwood/index.js';
 import * as kenwood_snow from '#root/project/me/zemn/assets/kenwood_snow/kenwood_snow.js';
@@ -13,37 +13,17 @@ import {
 } from '#root/project/me/zemn/components/HeroVideo/sources.js';
 import style from '#root/project/me/zemn/components/HeroVideo/style.module.css';
 import Link from '#root/project/me/zemn/components/Link/index.js';
+import { useSeason } from '#root/ts/down-under-react/index.js';
 import { Video } from '#root/ts/react/Video/video.js';
 import {
 	autumn,
-	getSeason,
 	type Season,
 	spring,
 	summer,
 	winter,
 } from '#root/ts/time/season.js';
 
-/** Provides the visitor's current season once the page has hydrated. */
-export function useSeason(): Season | undefined {
-	// A prerender can outlive the season it was built in. Do not choose
-	// a video until the visitor's local date and hemisphere are known.
-	const [season, setSeason] = useState<Season>();
-
-	useEffect(() => {
-		let timer: ReturnType<typeof setTimeout>;
-		function update() {
-			const now = new Date();
-			setSeason(getSeason(now));
-			const nextMonth = new Date(now.getFullYear(), now.getMonth() + 1);
-			// Browser timers cannot represent delays longer than 2^31 - 1 ms.
-			timer = setTimeout(update, Math.min(+nextMonth - +now, 2 ** 31 - 1));
-		}
-		update();
-		return () => clearTimeout(timer);
-	}, []);
-
-	return season;
-}
+export { useSeason };
 
 /** Convenience hooks returning boolean states for each season. */
 export function useIsWinter() {

@@ -496,6 +496,20 @@ github_action_archives(
 
 http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
 
+SCHEMASTORE_COMMIT = "6f40a5b98055aeea98db82989229fc35e35443b8"
+
+http_archive(
+    name = "schemastore",
+    build_file_content = """
+exports_files(["package.json"])
+filegroup(name = "schemas", srcs = glob(["*.json"]), visibility = ["//visibility:public"])
+""",
+    sha256 = "86b0a32ca87d82946b3934dc5bf0df63007c98c1b2753f09c3ccb2bda99daf07",
+    strip_prefix = "schemastore-" + SCHEMASTORE_COMMIT + "/src/schemas/json",
+    type = "tar.gz",
+    url = "https://codeload.github.com/SchemaStore/schemastore/tar.gz/" + SCHEMASTORE_COMMIT,
+)
+
 llvm = use_extension("@toolchains_llvm//toolchain/extensions:llvm.bzl", "llvm")
 llvm.toolchain(
     name = "llvm_toolchain",

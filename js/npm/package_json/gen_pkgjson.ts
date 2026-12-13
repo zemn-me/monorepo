@@ -1,7 +1,9 @@
 /* biome-ignore-all lint/suspicious/noConsole: this file intentionally writes to the console */
-import { JSONSchemaForNPMPackageJsonFiles as packageJson } from '@schemastore/package';
+import fs from 'node:fs/promises';
+import { isBuiltin } from 'node:module';
+import type { JSONSchemaForNPMPackageJsonFiles as packageJson } from '@schemastore/package';
 import { Command } from 'commander';
-import fs from 'fs/promises';
+import type { Metafile } from 'esbuild';
 
 import { githubIssuesPage } from '#root/ts/constants/constants.js';
 
@@ -9,20 +11,6 @@ const depTypes = {
 	skip: (v: string) => v === '@bazel/runfiles',
 	isDev: (v: string) => v.startsWith('@types'),
 };
-
-// Should be mostly identical to guard.must(guard.isDefined)
-// re-implemented here because I don't want to fuck around
-// with rules_nodejs's insane binary runtime.
-//
-// If you're in the future and I've finally ported to rules_js,
-// you can remove this code and replace
-// it with an import of ts/guard
-
-function mustDefined<T>(v: T | undefined): T {
-	if (v === undefined) throw new Error('Must be defined.');
-
-	return v;
-}
 
 const labelToNpmPackage = (label: string): string => {
 	/*
@@ -64,6 +52,21 @@ const githubIssueUrl = (props: GithubIssueUrlProps) => {
 	return url.toString();
 };
 
+function externalPackageNames(metadata: Metafile): string[] {
+	const packages: string[] = [];
+	for (const output of Object.values(metadata.outputs)) {
+		for (const entry of output.imports) {
+			if (!entry.external || isBuiltin(entry.path)) continue;
+			// Bare Node specifiers start with a package name, optionally scoped.
+			const name = /^(@[^/]+\/[^/]+|[a-z0-9~][^/:]*)(?:$|\/)/i.exec(
+				entry.path
+			)?.[1];
+			if (name) packages.push(name);
+		}
+	}
+	return packages;
+}
+
 const main = async () => {
 	const program = new Command()
 		.name('gen_pkgjson')
@@ -101,6 +104,7 @@ const main = async () => {
 			'--package_name <path>',
 			'The package_name within the monorepo.'
 		)
+		.requiredOption('--metafile <path>', 'esbuild metadata describing the published bundle')
 		.parse(process.argv);
 
 	const opts = program.opts();
@@ -126,32 +130,41 @@ const main = async () => {
 		...Object.entries(pkg_json.devDependencies ?? []),
 	]);
 
-	const our_deps = [...all_deps]
-		.filter(([k]) => pkgs.has(k))
-		.filter(([pkg]) => !depTypes.skip(pkg));
+	const template: packageJson = JSON.parse(await fs.readFile(opts.merge, 'utf8'));
+
+	// Direct dependencies can appear only in public declarations. The bundle
+	// also contributes runtime imports reached through internal re-exports.
+	const metadata: Metafile & { workspaceVersions: Record<string, string> } =
+		JSON.parse(await fs.readFile(opts.metafile, 'utf8'));
+	for (const [name, version] of Object.entries(metadata.workspaceVersions)) {
+		all_deps.set(name, `^${version}`);
+	}
+	for (const name of externalPackageNames(metadata)) pkgs.add(name);
 
 	const runDeps = new Map<string, string>(),
 		devDeps = new Map<string, string>();
-
-	for (const [pkgName, pkgVersion] of our_deps) {
-		[runDeps, devDeps]![+depTypes.isDev(pkgName)]!.set(
-			pkgName,
-			mustDefined(pkgVersion)
-		);
+	for (const name of [...pkgs].sort()) {
+		if (depTypes.skip(name) || Object.hasOwn(template.peerDependencies ?? {}, name)) continue;
+		const range = all_deps.get(name);
+		if (!range) throw new Error(`Missing npm version for ${name} in ${opts.package_name}`);
+		(depTypes.isDev(name) ? devDeps : runDeps).set(name, range);
 	}
 
-	const template = JSON.parse((await fs.readFile(opts.merge)).toString());
 	const version = (await fs.readFile(opts.version))
 		.toString()
 		.trim()
 		.replace(/^v/, '');
 
 	const depData = {
-		dependencies: Object.fromEntries(runDeps),
+		dependencies: { ...Object.fromEntries(runDeps), ...template.dependencies },
 		devDependencies: Object.fromEntries(devDeps),
+		...(template.peerDependencies === undefined
+			? {}
+			: { peerDependencies: template.peerDependencies }),
 	};
 
 	const toMerge = {
+		types: 'index.d.ts',
 		version,
 		...depData,
 		repository: {
@@ -172,7 +185,7 @@ const main = async () => {
 	};
 
 	for (const key in toMerge)
-		if (key in template)
+		if (key in template && key !== 'dependencies' && key !== 'peerDependencies')
 			throw new Error(`Key ${key} must not be present in ${opts.merge}.`);
 
 	await Promise.all([

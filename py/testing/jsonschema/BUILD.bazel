@@ -1,0 +1,30 @@
+load("//bzl:rules.bzl", "bazel_lint")
+load("//py:rules.bzl", "py_binary", "py_library")
+
+bazel_lint(
+    name = "bazel_lint",
+    srcs = [
+        "BUILD.bazel",
+        "rules.bzl",
+    ],
+)
+
+py_binary(
+    name = "validate",
+    srcs = ["validate.py"],
+    visibility = ["//:__subpackages__"],
+    deps = [
+        "@pip//jsonschema",
+        "@pip//referencing",
+    ],
+)
+
+py_library(
+    name = "jsonschema",
+    srcs = ["validate.py"],
+    visibility = ["//:__subpackages__"],
+    deps = [
+        "@pip//jsonschema",
+        "@pip//referencing",
+    ],
+)

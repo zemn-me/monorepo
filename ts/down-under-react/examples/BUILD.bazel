@@ -1,0 +1,56 @@
+load("//bzl:rules.bzl", "bazel_lint")
+load("//ts:rules.bzl", "jest_test", "ts_project")
+
+ts_project(
+    name = "examples",
+    srcs = ["local_season.tsx"],
+    visibility = ["//:__subpackages__"],
+    deps = [
+        "//:node_modules/@types/node",
+        "//:node_modules/@types/react",
+        "//:node_modules/react",
+        "//ts/down-under-react",
+    ],
+)
+
+filegroup(
+    name = "readme_examples",
+    srcs = ["local_season.tsx"],
+    visibility = ["//ts/down-under-react:__pkg__"],
+)
+
+ts_project(
+    name = "examples_tests",
+    srcs = ["examples_test.tsx"],
+    visibility = ["//:__subpackages__"],
+    deps = [
+        ":examples",
+        "//:node_modules/@jest/globals",
+        "//:node_modules/@testing-library/react",
+        "//:node_modules/@types/node",
+        "//:node_modules/@types/react",
+        "//:node_modules/react",
+    ],
+)
+
+jest_test(
+    name = "tests",
+    srcs = ["examples_test.js"],
+    jsdom = True,
+    visibility = ["//:__subpackages__"],
+    deps = [":examples_tests"],
+)
+
+bazel_lint(
+    name = "bazel_lint",
+    srcs = ["BUILD.bazel"],
+)
+
+filegroup(
+    name = "all_ts_srcs",
+    srcs = [
+        "examples_test.tsx",
+        "local_season.tsx",
+    ],
+    visibility = ["//:__subpackages__"],
+)
