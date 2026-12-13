@@ -1,5 +1,6 @@
 """Build npm bundles from a TypeScript target's declared dependency graph."""
 
+load("@aspect_rules_js//js:providers.bzl", "JsInfo")
 load("//js:rules.bzl", "js_run_binary")
 
 _Entry = provider(fields = ["module", "source", "template", "version"])
@@ -63,7 +64,13 @@ def _bundle_config_impl(ctx):
     for entry in reachable.to_list():
         entries[entry.module] = [entry.source, entry.template.short_path, entry.version.short_path]
         files.extend([entry.template, entry.version])
-    ctx.actions.write(ctx.outputs.out, json.encode(entries))
+    modules = [
+        file.short_path
+        for src in ctx.attr.srcs
+        for file in src[JsInfo].sources.to_list()
+        if file.extension == "js" and file.owner.package == ctx.label.package
+    ]
+    ctx.actions.write(ctx.outputs.out, json.encode({"entries": entries, "modules": modules}))
     return [DefaultInfo(files = depset(files + [ctx.outputs.out]))]
 
 _bundle_config = rule(
@@ -83,7 +90,8 @@ def npm_bundle(name, srcs, entry_point, entry):
         name = name,
         tool = "//js/npm/bundle:bundle_bin",
         srcs = srcs + [":" + config, "//:tsconfig"],
-        outs = ["bundle.js", "bundle.meta.json"],
+        outs = ["bundle.meta.json"],
+        out_dirs = ["bundled"],
         args = [pkg + "/" + entry_point, pkg + "/" + config + ".json", "$(rootpath //:tsconfig)"],
         mnemonic = "BundleNpmPackage",
     )
