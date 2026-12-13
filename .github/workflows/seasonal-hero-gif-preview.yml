@@ -10,7 +10,7 @@ jobs:
     timeout-minutes: 5
     steps:
       - name: Install FFmpeg
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg python3-pil
       - name: Fetch the original three clips
         run: |
           set -euo pipefail
@@ -27,9 +27,22 @@ jobs:
           ffmpeg -hide_banner -loglevel error -i summer.png -i winter.png -i spring.png -filter_complex_threads 1 \
             -filter_complex "[0:v]scale=160:90:flags=area,setsar=1,format=gbrp[a];[1:v]scale=160:90:flags=area,setsar=1,format=gbrp[b];[2:v]scale=160:90:flags=area,setsar=1,format=gbrp[c];[a][b]blend=all_expr='(A+B)/2'[ab];[ab][c]blend=all_expr='(2*A+B)/3',gblur=sigma=8" \
             -frames:v 1 -c:v mjpeg -q:v 4 -pix_fmt yuvj444p -threads:v 1 -bitexact placeholder.jpg
-          ffmpeg -hide_banner -loglevel error -loop 1 -framerate 25 -i placeholder.jpg -i winter.mp4 -filter_complex_threads 1 \
-            -filter_complex "[0:v]scale=480:270:flags=bilinear,setsar=1,fps=25,format=yuv420p,trim=duration=0.6,setpts=PTS-STARTPTS[p];[1:v]scale=480:270:flags=area,setsar=1,fps=25,format=yuv420p,trim=duration=2,setpts=PTS-STARTPTS[v];[p][v]xfade=transition=fade:duration=0.18:offset=0.42,fps=25,split[a][b];[a]palettegen=max_colors=128[p];[b][p]paletteuse=dither=bayer:bayer_scale=3" \
-            -an -loop 0 seasonal-hero.gif
+          mkdir frames
+          ffmpeg -hide_banner -loglevel error -i winter.mp4 -t 2 -vf 'scale=480:270:flags=area,fps=25' -threads:v 1 frames/%03d.png
+          /usr/bin/python3 - <<'PY'
+          from PIL import Image
+          from pathlib import Path
+          placeholder = Image.open('placeholder.jpg').convert('RGB').resize((480, 270), Image.Resampling.BILINEAR)
+          frames = [placeholder]
+          durations = [420]
+          for i, path in enumerate(sorted(Path('frames').glob('*.png'))):
+              frame = Image.open(path).convert('RGB')
+              progress = min(1, (i + 1) * 40 / 180)
+              opacity = 1 - (1 - progress) ** 2
+              frames.append(Image.blend(placeholder, frame, opacity))
+              durations.append(40)
+          frames[0].save('seasonal-hero.gif', save_all=True, append_images=frames[1:], duration=durations, loop=0, optimize=True)
+          PY
       - name: Upload GIF
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
