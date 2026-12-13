@@ -10,6 +10,7 @@ import {
 import style from '#root/project/me/zemn/components/HeroVideo/style.module.css';
 import Link from '#root/project/me/zemn/components/Link/index.js';
 import { Video } from '#root/ts/react/Video/video.js';
+import { monthIndex } from '#root/ts/time/month.js';
 import {
 	autumn,
 	getSeason,
@@ -61,12 +62,7 @@ function schedule(fn: () => void, at: Date): Cancel {
 	return () => clearTimeout(handle);
 }
 
-/**
- * For approximate usage, define the months in which each
- * season typically begins (northern hemisphere).
- */
-// Zero-based months for December, March, May, and September.
-const SEASON_START_MONTHS = [11, 2, 4, 8];
+const SEASON_START_MONTHS = [monthIndex.dec, monthIndex.mar, monthIndex.may, monthIndex.sep];
 
 /**
  * Provides the current season, auto-updating at relevant boundaries.
