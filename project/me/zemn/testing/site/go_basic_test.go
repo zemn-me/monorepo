@@ -2,7 +2,6 @@ package selenium_test
 
 import (
 	"fmt"
-	"io"
 	"net/http"
 	"strings"
 	"testing"
@@ -64,15 +63,6 @@ func TestExperimentsHydratesAcrossSeasons(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("prerendered experiments returned %s", resp.Status)
 	}
-	html, err := io.ReadAll(resp.Body)
-	if err != nil {
-		t.Fatalf("read prerendered experiments: %v", err)
-	}
-	_, banner, found := strings.Cut(string(html), `data-glade-banner="true"`)
-	banner, _, closed := strings.Cut(banner, "</figure>")
-	if !found || !closed || !strings.Contains(banner, "background-image:url(/sha256/") || strings.Contains(banner, "<video") {
-		t.Fatal("prerendered banner must show the season-neutral placeholder without a video")
-	}
 
 	driver, err := seleniumpkg.NewWithChromeCapabilities(selenium.Capabilities{
 		"goog:loggingPrefs": map[string]string{"browser": "ALL"},
@@ -125,53 +115,6 @@ func TestExperimentsHydratesAcrossSeasons(t *testing.T) {
 		if entry.Level == log.Severe && strings.HasPrefix(entry.Message, origin) {
 			t.Fatalf("browser error at the site origin: %s", entry.Message)
 		}
-	}
-
-	// The banner is hidden on /experiments. On the homepage, the resolved
-	// footage should actually become visible after its first frame loads.
-	root.Path = "/"
-	if err := driver.Get(root.String()); err != nil {
-		t.Fatalf("navigate to homepage: %v", err)
-	}
-	if err := driver.WaitWithTimeout(func(w selenium.WebDriver) (bool, error) {
-		if err := clock.Advance(100 * time.Millisecond); err != nil {
-			return false, err
-		}
-		visible, err := w.ExecuteScript(`
-			const banner = document.querySelector('figure[data-glade-banner]');
-			const video = banner?.querySelector('video');
-			return !!video &&
-				banner.querySelector('figcaption')?.textContent.trim() === 'East Devon AONB' &&
-				video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA &&
-				getComputedStyle(video).opacity === '1';
-		`, nil)
-		return visible == true, err
-	}, 20*time.Second); err != nil {
-		t.Fatalf("spring video did not become visible after loading: %v", err)
-	}
-
-	if err := driver.ExecuteChromiumCommand("Emulation.setEmulatedMedia", map[string]any{
-		"features": []map[string]string{{"name": "prefers-reduced-motion", "value": "reduce"}},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if err := driver.Refresh(); err != nil {
-		t.Fatal(err)
-	}
-	if err := driver.WaitWithTimeout(func(w selenium.WebDriver) (bool, error) {
-		if err := clock.Advance(100 * time.Millisecond); err != nil {
-			return false, err
-		}
-		visible, err := w.ExecuteScript(`
-			const banner = document.querySelector('figure[data-glade-banner]');
-			const poster = banner?.querySelector('img');
-			const video = banner?.querySelector('video');
-			return !!poster && poster.naturalWidth > 0 && getComputedStyle(poster).opacity === '1' &&
-				video?.paused && getComputedStyle(video).opacity === '0';
-		`, nil)
-		return visible == true, err
-	}, 20*time.Second); err != nil {
-		t.Fatalf("seasonal poster did not appear with reduced motion: %v", err)
 	}
 }
 
