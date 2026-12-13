@@ -1,5 +1,5 @@
 import { readFile, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 
 import { build } from 'esbuild';
 
@@ -8,20 +8,50 @@ interface PackageTemplate {
 	peerDependencies?: Record<string, string>;
 }
 
-const [entryPoint, config] = process.argv.slice(2);
-if (!entryPoint || !config) throw new Error('Expected an entry point and bundle config');
+interface TSConfig {
+	compilerOptions: {
+		baseUrl?: string;
+		paths: Record<string, string[]>;
+	};
+}
 
-const entries: Record<string, [string, string]> = JSON.parse(await readFile(config, 'utf8'));
+// Reverse a tsconfig path target to get the import spelling for a package entry.
+function importSpecifier(specifier: string, target: string, entry: string) {
+	const star = target.indexOf('*');
+	if (star < 0) return target === entry && !specifier.includes('*') ? specifier : undefined;
+
+	const prefix = target.slice(0, star);
+	const suffix = target.slice(star + 1);
+	if (!entry.startsWith(prefix) || !entry.endsWith(suffix) || entry.length < prefix.length + suffix.length) {
+		return undefined;
+	}
+	const capture = entry.slice(prefix.length, entry.length - suffix.length);
+	return specifier.replace('*', () => capture);
+}
+
+const [entryPoint, config, tsconfig] = process.argv.slice(2);
+if (!entryPoint || !config || !tsconfig) throw new Error('Expected an entry point, bundle config and tsconfig');
+
+const entries: Record<string, [string, string, string]> = JSON.parse(await readFile(config, 'utf8'));
+const { compilerOptions }: TSConfig = JSON.parse(await readFile(tsconfig, 'utf8'));
+const base = resolve(dirname(tsconfig), compilerOptions.baseUrl ?? '.');
 const alias: Record<string, string> = {};
 const workspaceVersions: Record<string, string> = {};
 const external: string[] = [];
-for (const [module, [template, versionFile]] of Object.entries(entries)) {
+for (const [module, [source, template, versionFile]] of Object.entries(entries)) {
 	const manifest: PackageTemplate = JSON.parse(await readFile(template, 'utf8'));
 	if (module === entryPoint) {
 		external.push(...Object.keys(manifest.peerDependencies ?? {}));
 		continue;
 	}
-	alias[`#root/${module}`] = manifest.name;
+	for (const [specifier, targets] of Object.entries(compilerOptions.paths)) {
+		for (const target of targets) {
+			for (const entry of [source, module]) {
+				const name = importSpecifier(specifier, resolve(base, target), resolve(entry));
+				if (name !== undefined) alias[name] = manifest.name;
+			}
+		}
+	}
 	external.push(manifest.name);
 	workspaceVersions[manifest.name] = (await readFile(versionFile, 'utf8'))
 		.trim()
