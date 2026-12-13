@@ -15,6 +15,7 @@ if [[ ! -f ci/deploy/bundle.bzl ]]; then
   mv ci/deploy/BUILD.bazel.bundle ci/deploy/BUILD.bazel
 fi
 ./sh/bin/bazel test --config=ci --tool_tag=deploy-bundle \
+  --downloader_config="$GITHUB_WORKSPACE/.bazel_downloader.cfg" \
   --distdir="$GITHUB_WORKSPACE/third_party/bazel_distdir/ape" \
   --distdir="$GITHUB_WORKSPACE/third_party/bazel_distdir/rules_diff" \
   //ci/deploy:bundle //ci/deploy:bundle_test

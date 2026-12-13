@@ -205,6 +205,7 @@ func TestMissingMainArtifactBuildsPinnedProgram(t *testing.T) {
 			require.Contains(t, build.Config, "--remote_header=x-buildbuddy-api-key="+marker)
 			require.Contains(t, build.Config, "--bes_backend=grpcs://remote.buildbuddy.io")
 			require.NotContains(t, build.Config, "--remote_upload_local_results=false")
+			require.Contains(t, build.Args, "--downloader_config="+build.Workspace+"/.bazel_downloader.cfg")
 			for _, archive := range []string{"ape", "rules_diff"} {
 				require.Contains(t, build.Args, "--distdir="+build.Workspace+"/third_party/bazel_distdir/"+archive)
 			}
