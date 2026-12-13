@@ -1,6 +1,5 @@
 import json
 import sys
-import tarfile
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit
 from urllib.request import url2pathname
@@ -39,17 +38,9 @@ def validate(document, base_uri, store):
 if __name__ == "__main__":
     source = Path(sys.argv[1])
     store = Path(sys.argv[2]).parent
-    if len(sys.argv) == 4:
-        member = sys.argv[3]
-        with tarfile.open(source) as archive:
-            document = json.load(archive.extractfile(member))
-        label = f"{source}/{member}"
-    else:
-        document = json.loads(source.read_bytes())
-        label = str(source)
     try:
-        validate(document, Path(label).absolute().as_uri(), store)
+        validate(json.loads(source.read_bytes()), source.absolute().as_uri(), store)
     except ValueError as error:
-        sys.exit(f"{label}: {error}")
+        sys.exit(f"{source}: {error}")
     except ValidationError as error:
-        sys.exit(f"{label} at {error.json_path}: {error.message}")
+        sys.exit(f"{source} at {error.json_path}: {error.message}")
