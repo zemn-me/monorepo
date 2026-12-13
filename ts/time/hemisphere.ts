@@ -1,4 +1,4 @@
-import { isSouthernHemisphereTz } from './hemisphere/is_hemisphere.js';
+import { isSouthernHemisphereTz } from '#root/ts/time/hemisphere/index.js';
 
 /** Returns true if the time zone is known to be in the southern hemisphere. */
 export function isSouthernHemisphere(

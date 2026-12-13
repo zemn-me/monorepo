@@ -1,4 +1,3 @@
-load("@npm//:esbuild/package_json.bzl", "bin")
 load("//bzl:rules.bzl", "bazel_lint")
 load("//js/npm:rules.bzl", "npm_pkg")
 load("//md:rules.bzl", "md_files", "readme")
@@ -7,6 +6,7 @@ load("//ts:rules.bzl", "ts_project")
 ts_project(
     name = "down-under",
     srcs = ["index.ts"],
+    aspect_hints = [":npm_pkg_entry"],
     regenerator_runtime = False,
     visibility = ["//:__subpackages__"],
     deps = [
@@ -15,33 +15,10 @@ ts_project(
     ],
 )
 
-bin.esbuild(
-    name = "bundle",
-    srcs = [
-        ":down-under",
-        "//:node_modules/temporal-polyfill",
-        "//ts/time",
-        "//ts/time/hemisphere",
-    ],
-    outs = [
-        "bundle.js",
-        "bundle.meta.json",
-    ],
-    args = [
-        "index.js",
-        "--bundle",
-        "--format=esm",
-        "--outfile=bundle.js",
-        "--metafile=bundle.meta.json",
-    ],
-    chdir = package_name(),
-)
-
 npm_pkg(
     name = "npm_pkg",
     srcs = [":down-under"],
-    bundle = "bundle.js",
-    bundle_metafile = "bundle.meta.json",
+    bundle = True,
     entry_point = "index.ts",
     major_version = "version/major",
     minor_version = "version/minor",
@@ -82,6 +59,3 @@ md_files(
     srcs = [":readme"],
     visibility = ["//:__subpackages__"],
 )
-
-# gazelle:resolve typescript typescript ../time/hemisphere.js //ts/time
-# gazelle:resolve typescript typescript ../time/season.js //ts/time

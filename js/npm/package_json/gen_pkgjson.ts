@@ -1,7 +1,6 @@
 /* biome-ignore-all lint/suspicious/noConsole: this file intentionally writes to the console */
 import fs from 'node:fs/promises';
 import { isBuiltin } from 'node:module';
-import path from 'node:path';
 import type { JSONSchemaForNPMPackageJsonFiles as packageJson } from '@schemastore/package';
 import { Command } from 'commander';
 import type { Metafile } from 'esbuild';
@@ -12,20 +11,6 @@ const depTypes = {
 	skip: (v: string) => v === '@bazel/runfiles',
 	isDev: (v: string) => v.startsWith('@types'),
 };
-
-// Should be mostly identical to guard.must(guard.isDefined)
-// re-implemented here because I don't want to fuck around
-// with rules_nodejs's insane binary runtime.
-//
-// If you're in the future and I've finally ported to rules_js,
-// you can remove this code and replace
-// it with an import of ts/guard
-
-function mustDefined<T>(v: T | undefined): T {
-	if (v === undefined) throw new Error('Must be defined.');
-
-	return v;
-}
 
 const labelToNpmPackage = (label: string): string => {
 	/*
@@ -67,8 +52,7 @@ const githubIssueUrl = (props: GithubIssueUrlProps) => {
 	return url.toString();
 };
 
-async function externalPackageNames(metafile: string): Promise<string[]> {
-	const metadata: Metafile = JSON.parse(await fs.readFile(metafile, 'utf8'));
+function externalPackageNames(metadata: Metafile): string[] {
 	const packages: string[] = [];
 	for (const output of Object.values(metadata.outputs)) {
 		for (const entry of output.imports) {
@@ -154,22 +138,20 @@ const main = async () => {
 		for (const name of pkgs) {
 			if (!depTypes.isDev(name)) pkgs.delete(name);
 		}
-		for (const name of await externalPackageNames(opts.metafile)) pkgs.add(name);
+		const metadata: Metafile & { workspaceVersions: Record<string, string> } =
+			JSON.parse(await fs.readFile(opts.metafile, 'utf8'));
+		for (const [name, version] of Object.entries(metadata.workspaceVersions)) {
+			all_deps.set(name, `^${version}`);
+		}
+		for (const name of externalPackageNames(metadata)) pkgs.add(name);
 	}
 
 	const runDeps = new Map<string, string>(),
 		devDeps = new Map<string, string>();
 	for (const name of [...pkgs].sort()) {
 		if (depTypes.skip(name) || Object.hasOwn(template.peerDependencies ?? {}, name)) continue;
-		let range = all_deps.get(name);
-		if (range === undefined) {
-			// Workspace packages carry their Bazel-generated version in the linked manifest.
-			const manifest = path.join(
-				path.dirname(opts.base), 'node_modules', name, 'package.json'
-			);
-			const linked: packageJson = JSON.parse(await fs.readFile(manifest, 'utf8'));
-			range = `^${mustDefined(linked.version)}`;
-		}
+		const range = all_deps.get(name);
+		if (!range) throw new Error(`Missing npm version for ${name} in ${opts.package_name}`);
 		(depTypes.isDev(name) ? devDeps : runDeps).set(name, range);
 	}
 

@@ -1,4 +1,3 @@
-load("@aspect_rules_js//js:defs.bzl", "js_info_files")
 load("//js:rules.bzl", "js_run_binary")
 
 def package_json(name, targets, template, version, depSpec, bundle_metafile = None):
@@ -13,22 +12,12 @@ def package_json(name, targets, template, version, depSpec, bundle_metafile = No
         expression = query_expression,
     )
 
-    npm_sources = name + "_npm_sources"
-    js_info_files(
-        name = npm_sources,
-        srcs = targets,
-        include_npm_sources = True,
-        include_sources = False,
-        include_transitive_sources = False,
-    )
-
     js_run_binary(
         name = name,
         tool = "//js/npm/package_json:gen_pkgjson_bin",
         srcs = [
             "//:package_json",
             genquery_name,
-            npm_sources,
             "//js/npm/package_json:gen_pkgjson",
             template,
             version,

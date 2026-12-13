@@ -24,7 +24,7 @@ load("//bzl:pip_requirements_test.bzl", "pip_requirements_test")
 load("//bzl:rules.bzl", "bazel_lint")
 load("//bzl/binary_with_args:binary_with_args.bzl", "binary_with_args")
 load("//go/cmd/version_sync:go_version_sync.bzl", "go_version_sync")
-load("//js:rules.bzl", "copy_to_bin", "js_library", "npm_link_package")
+load("//js:rules.bzl", "copy_to_bin", "js_library")
 
 package(default_visibility = [":__subpackages__"])
 
@@ -182,13 +182,6 @@ copy_to_bin(
 copy_to_bin(
     name = "package_json",
     srcs = ["package.json"],
-)
-
-npm_link_package(
-    name = "node_modules/down-under",
-    src = "//ts/down-under:npm_pkg",
-    package = "down-under",
-    visibility = ["//:__subpackages__"],
 )
 
 npm_link_all_packages(name = "node_modules")
