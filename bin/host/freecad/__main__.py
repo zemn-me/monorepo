@@ -77,6 +77,23 @@ def run_batch(archive: Path, script: str, args: list[str]) -> int:
         staging.mkdir()
         profile = work / "profile"
         profile.mkdir()
+        # Raising a notification offscreen emits a Qt warning that re-enters
+        # FreeCAD's notification handler while it holds its mutex.
+        # Fit the camera immediately: animated fits repaint without a GL context.
+        user_config = profile / "user.cfg"
+        user_config.write_text(
+            '<FCParameters><FCParamGroup Name="Root">\n'
+            '  <FCParamGroup Name="BaseApp"><FCParamGroup Name="Preferences">\n'
+            '    <FCParamGroup Name="NotificationArea">\n'
+            '      <FCBool Name="NotificationAreaEnabled" Value="0"/>\n'
+            '    </FCParamGroup>\n'
+            '    <FCParamGroup Name="View">\n'
+            '      <FCBool Name="UseNavigationAnimations" Value="0"/>\n'
+            '    </FCParamGroup>\n'
+            '  </FCParamGroup></FCParamGroup>\n'
+            '</FCParamGroup></FCParameters>\n',
+            encoding="utf-8",
+        )
         env = {
             **os.environ,
             "FREECAD_USER_HOME": str(profile),
@@ -110,6 +127,10 @@ def run_batch(archive: Path, script: str, args: list[str]) -> int:
             "import os, sys, traceback\n"
             f"sys.argv = {arguments!r}\n"
             "try:\n"
+            # Document restoration pumps Qt events. Suppress viewport paints
+            # because the offscreen platform has no OpenGL context.
+            "    import FreeCADGui\n"
+            "    FreeCADGui.getMainWindow().setUpdatesEnabled(False)\n"
             "    with open(sys.argv[0], 'rb') as src:\n"
             "        code = compile(src.read(), sys.argv[0], 'exec')\n"
             "    exec(code, {'__name__': '__main__', '__file__': sys.argv[0]})\n"
@@ -121,7 +142,7 @@ def run_batch(archive: Path, script: str, args: list[str]) -> int:
             encoding="utf-8",
         )
         return subprocess.call(
-            [program, "-u", profile / "user.cfg", bootstrap], cwd=work, env=env
+            [program, "-u", user_config, bootstrap], cwd=work, env=env
         )
 
 
