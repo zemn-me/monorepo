@@ -1183,7 +1183,7 @@ describe('zemn.me website', () => {
 					expect(
 						await driver.findElements(
 							By.css(
-								'[data-glade-layout], nav[aria-label="Site navigation"], figure video'
+								'[data-glade-layout], nav[aria-label="Site navigation"], figure[data-glade-banner]'
 							)
 						)
 					).toHaveLength(0);
@@ -1204,7 +1204,7 @@ describe('zemn.me website', () => {
 					);
 					expect(
 						await driver
-							.findElement(By.css('figure video'))
+							.findElement(By.css('figure[data-glade-banner]'))
 							.isDisplayed()
 					).toBe(true);
 					expect(
