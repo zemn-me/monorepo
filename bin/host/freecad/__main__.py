@@ -127,6 +127,10 @@ def run_batch(archive: Path, script: str, args: list[str]) -> int:
             "import os, sys, traceback\n"
             f"sys.argv = {arguments!r}\n"
             "try:\n"
+            # Document restoration pumps Qt events. Suppress viewport paints
+            # because the offscreen platform has no OpenGL context.
+            "    import FreeCADGui\n"
+            "    FreeCADGui.getMainWindow().setUpdatesEnabled(False)\n"
             "    with open(sys.argv[0], 'rb') as src:\n"
             "        code = compile(src.read(), sys.argv[0], 'exec')\n"
             "    exec(code, {'__name__': '__main__', '__file__': sys.argv[0]})\n"
