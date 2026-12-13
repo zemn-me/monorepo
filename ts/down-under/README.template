@@ -6,15 +6,15 @@ hemisphere from the user's time zone.
 
 ## Choose a seasonal banner
 
-```ts file=examples/season.ts replace=#root/ts/down-under/index.js:down-under
+```ts file=examples/season.ts replace=#root/ts/down-under/index.js:@zemnmez/down-under
 ```
 
 ## Choose a sky map for the user's hemisphere
 
-```ts file=examples/hemisphere.ts replace=#root/ts/down-under/index.js:down-under
+```ts file=examples/hemisphere.ts replace=#root/ts/down-under/index.js:@zemnmez/down-under
 ```
 
 ## For reactive applications
 
-Use [`down-under-react`](https://www.npmjs.com/package/down-under-react) to
+Use [`@zemnmez/down-under-react`](https://www.npmjs.com/package/@zemnmez/down-under-react) to
 update a React component when the user's season or hemisphere changes.
