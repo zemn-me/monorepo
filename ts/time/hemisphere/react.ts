@@ -3,7 +3,7 @@ import {
 	isSouthernHemisphere,
 	getSeason,
 	type Season,
-} from 'down-under';
+} from '#root/ts/down-under/index.js';
 import { useSyncExternalStore } from 'react';
 
 // Browsers have no portable time-zone-change event. A single short timer

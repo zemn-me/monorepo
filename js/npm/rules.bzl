@@ -3,6 +3,7 @@ load("@rules_pkg//pkg:pkg.bzl", "pkg_tar")
 load("//bzl/versioning:rules.bzl", "bump_on_change_test", "release_on_change_test", "semver_version")
 load("//js:rules.bzl", "copy_to_bin", "pkg_npm")
 load("//js/api-extractor:rules.bzl", "api_extractor")
+load("//js/npm/bundle:rules.bzl", "npm_bundle", "npm_entry")
 load("//js/npm/package_json:rules.bzl", "package_json")
 
 def _release_files_impl(ctx):
@@ -50,8 +51,7 @@ def npm_pkg(
         pkg_json_base,
         srcs = [],
         deps = [],
-        bundle = None,
-        bundle_metafile = None,
+        bundle = False,
         files = [],
         # Needed so that something shows on NPM
         readme = None,
@@ -67,9 +67,6 @@ def npm_pkg(
         # Whenever I finally refactor ts_project to use proper output types
         # this will be removable.
         visibility = None):
-    if bundle:
-        files = files + [bundle]
-
     external_api_root = entry_point[:entry_point.rfind(".")]
     external_api_dts_root = external_api_root + ".d.ts"
 
@@ -82,6 +79,19 @@ def npm_pkg(
         patch = patch_version,
         visibility = visibility,
     )
+
+    bundle_metafile = None
+    if bundle:
+        copy_to_bin(name = name + "_template", srcs = [pkg_json_base])
+        npm_entry(
+            name = name + "_entry",
+            module = external_api_root + ".js",
+            template = ":" + name + "_template",
+            version = ":" + name + "_version",
+        )
+        npm_bundle(name = "bundle", srcs = srcs, entry_point = external_api_root + ".js")
+        files = files + ["bundle.js"]
+        bundle_metafile = "bundle.meta.json"
 
     pkg_json_name = name + "_package_json"
     package_json(

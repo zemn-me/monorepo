@@ -2,4 +2,4 @@ export {
 	useIsNorthernHemisphere,
 	useIsSouthernHemisphere,
 	useSeason,
-} from '../time/hemisphere/react.js';
+} from '#root/ts/time/hemisphere/react.js';

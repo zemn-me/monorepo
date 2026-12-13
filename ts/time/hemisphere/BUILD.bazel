@@ -35,6 +35,7 @@ js_run_binary(
 ts_project(
     name = "hemisphere",
     srcs = [
+        "index.ts",
         ":gen_hemi_regex",
     ],
     visibility = [
@@ -64,6 +65,7 @@ bazel_lint(
 filegroup(
     name = "all_ts_srcs",
     srcs = [
+        "index.ts",
         "react.ts",
         "regexgen.ts",
     ],
@@ -78,7 +80,7 @@ ts_project(
     deps = [
         "//:node_modules/@types/node",
         "//:node_modules/@types/react",
-        "//:node_modules/down-under",
         "//:node_modules/react",
+        "//ts/down-under",
     ],
 )

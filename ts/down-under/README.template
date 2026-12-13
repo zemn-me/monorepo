@@ -1,46 +1,20 @@
-# `down-under`
+# Down Under
 
-[View `down-under` on npm](https://www.npmjs.com/package/down-under)
+Down Under tells you the season of the local user without making a location
+request that the user must consent to. It does this by determining the
+hemisphere from the user's time zone.
 
-`down-under` tells you the hemisphere and season of the local user.
-It is a framework-independent JavaScript library with TypeScript declarations
-and no runtime dependencies.
-
-## Usage
-
-```sh
-npm install down-under
-```
-
-Use `isNorthernHemisphere()` or `isSouthernHemisphere()` for the local time zone,
-or pass an IANA time zone.
-
-```ts file=examples/hemisphere.ts replace=#root/ts/down-under/index.js:down-under
-```
-
-The same instant can fall in different seasons depending on the time zone.
+## Choose a seasonal banner
 
 ```ts file=examples/season.ts replace=#root/ts/down-under/index.js:down-under
 ```
 
-The package also exports the `winter`, `spring`, `summer`, and `autumn` constants
-and the `Season` type.
+## Choose a sky map for the user's hemisphere
 
-## How it works
+```ts file=examples/hemisphere.ts replace=#root/ts/down-under/index.js:down-under
+```
 
-The library uses the runtime's IANA time zone and a map generated from the
-IANA time zone database. No geolocation permission or network request is
-needed. A time zone is not a geographic coordinate: zones crossing the
-equator are approximated using their representative location, and unknown
-zones (including UTC) default to north. The lookup uses IANA’s `zone1970.tab`
-and adds country-specific names from `zone.tab`.
+## For reactive applications
 
-The northern calendar is winter from December to February, spring from
-March to April, summer from May to August and autumn from September to
-November. Southern seasons are offset by six months. These are broad
-calendar seasons, not astronomical boundaries or local climate predictions.
-
-Pass a date and a time zone to `getSeason` for a particular instant; the
-month is evaluated in that time zone.
-
-For reactive applications, see [`down-under-react`](https://www.npmjs.com/package/down-under-react).
+Use [`down-under-react`](https://www.npmjs.com/package/down-under-react) to
+update a React component when the user's season or hemisphere changes.
