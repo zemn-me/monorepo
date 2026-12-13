@@ -36,10 +36,6 @@ bin.esbuild(
 npm_pkg(
     name = "npm_pkg",
     srcs = [":down-under-react"],
-    api_extractor_deps = [
-        "//:node_modules/down-under",
-        "//ts/time/hemisphere:react_types",
-    ],
     bundle = ":bundle",
     entry_point = "index.ts",
     major_version = "version/major",

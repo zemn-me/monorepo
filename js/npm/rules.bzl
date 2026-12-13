@@ -1,3 +1,4 @@
+load("@aspect_rules_js//js:defs.bzl", "js_info_files")
 load("@rules_pkg//pkg:pkg.bzl", "pkg_tar")
 load("//bzl/versioning:rules.bzl", "bump_on_change_test", "release_on_change_test", "semver_version")
 load("//js:rules.bzl", "copy_to_bin", "pkg_npm")
@@ -49,7 +50,6 @@ def npm_pkg(
         pkg_json_base,
         srcs = [],
         deps = [],
-        api_extractor_deps = [],
         bundle = None,
         files = [],
         # Needed so that something shows on NPM
@@ -98,16 +98,19 @@ def npm_pkg(
         srcs = ["package_new.json"],
     )
 
-    native.filegroup(
+    js_info_files(
         name = name + "_types",
-        srcs = srcs,
-        output_group = "types",
+        srcs = srcs + deps,
+        include_npm_sources = True,
+        include_sources = False,
+        include_transitive_sources = False,
+        include_transitive_types = True,
     )
 
     api_extractor(
         name = name + "_extracted_api",
         entry_point = external_api_dts_root,
-        srcs = srcs + deps + api_extractor_deps + [name + "_types"],
+        srcs = srcs + deps + [name + "_types"],
         report = "api_gen.md",
         public_trimmed_rollup = "public.d.ts",
     )
