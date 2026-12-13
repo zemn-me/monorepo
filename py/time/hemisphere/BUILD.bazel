@@ -13,9 +13,11 @@ py_binary(
     name = "hemisphere_bin",
     srcs = ["__main__.py"],
     data = [
+        "//etc:zone.tab",
         "//etc:zone1970.tab",
     ],
     env = {
+        "COUNTRY_ZONE_TAB": "$(rlocationpath //etc:zone.tab)",
         "ZONE_TAB": "$(rlocationpath //etc:zone1970.tab)",
     },
     main = "__main__.py",
@@ -25,12 +27,15 @@ py_binary(
 
 genrule(
     name = "tz_to_hemisphere",
-    srcs = ["//etc:zone1970.tab"],
+    srcs = [
+        "//etc:zone.tab",
+        "//etc:zone1970.tab",
+    ],
     outs = [
         "tz_to_hemisphere.json",
     ],
     cmd = """
-		ZONE_TAB=$(rlocationpath //etc:zone1970.tab) $(execpath :hemisphere_bin) > $@
+		COUNTRY_ZONE_TAB=$(rlocationpath //etc:zone.tab) ZONE_TAB=$(rlocationpath //etc:zone1970.tab) $(execpath :hemisphere_bin) > $@
 	""",
     tools = [
         ":hemisphere_bin",

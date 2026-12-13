@@ -8,6 +8,10 @@ assert.equal(isNorthernHemisphere('Australia/Sydney'), false);
 assert.equal(isSouthernHemisphere('Pacific/Auckland'), true);
 assert.equal(isSouthernHemisphere('America/Sao_Paulo'), true);
 
+// Country-specific names use their own coordinates from zone.tab.
+assert.equal(isSouthernHemisphere('Africa/Luanda'), true);
+assert.equal(isNorthernHemisphere('Africa/Lagos'), true);
+
 // Zone names are case-insensitive.
 assert.equal(isSouthernHemisphere('australia/sydney'), true);
 
