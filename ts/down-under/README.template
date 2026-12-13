@@ -32,7 +32,7 @@ The library uses the runtime's IANA time zone and a map generated from the
 IANA time zone database. No geolocation permission or network request is
 needed. A time zone is not a geographic coordinate: zones crossing the
 equator are approximated using their representative location, and unknown
-zones (including UTC) default to north.
+zones (including UTC and aliases absent from IANA’s `zone1970.tab`) default to north.
 
 The northern calendar is winter from December to February, spring from
 March to April, summer from May to August and autumn from September to

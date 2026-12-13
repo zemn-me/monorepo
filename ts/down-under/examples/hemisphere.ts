@@ -8,8 +8,7 @@ assert.equal(isNorthernHemisphere('Australia/Sydney'), false);
 assert.equal(isSouthernHemisphere('Pacific/Auckland'), true);
 assert.equal(isSouthernHemisphere('America/Sao_Paulo'), true);
 
-// IANA aliases and case-insensitive names work too.
-assert.equal(isSouthernHemisphere('America/Buenos_Aires'), true);
+// Zone names are case-insensitive.
 assert.equal(isSouthernHemisphere('australia/sydney'), true);
 
 // UTC and unrecognized names default to north.
