@@ -1,0 +1,45 @@
+# `down-under`
+
+[View `down-under` on npm](https://www.npmjs.com/package/down-under)
+
+`down-under` tells you the hemisphere and season of the local user.
+It is a framework-independent JavaScript library with TypeScript declarations
+and no runtime dependencies.
+
+## Usage
+
+```sh
+npm install down-under
+```
+
+```js
+import { getHemisphere, getSeason } from 'down-under';
+
+getHemisphere(); // 'north' or 'south'
+getSeason(); // 'winter', 'spring', 'summer' or 'autumn'
+
+getHemisphere('Australia/Sydney'); // 'south'
+getSeason(new Date('2026-01-15T12:00:00Z'), 'Australia/Sydney'); // 'summer'
+```
+
+The `north`, `south`, `winter`, `spring`, `summer` and `autumn`
+constants and the `Hemisphere` and `Season` TypeScript types are also
+exported.
+
+## How it works
+
+The library uses the runtime's IANA time zone and a map generated from the
+IANA time zone database. No geolocation permission or network request is
+needed. A time zone is not a geographic coordinate: zones crossing the
+equator are approximated using their representative location, and unknown
+zones (including UTC) default to north.
+
+The northern calendar is winter from December to February, spring from
+March to April, summer from May to August and autumn from September to
+November. Southern seasons are offset by six months. These are broad
+calendar seasons, not astronomical boundaries or local climate predictions.
+
+Pass a date and a time zone to `getSeason` for a particular instant; the
+month is evaluated in that time zone.
+
+For reactive applications, see [`down-under-react`](https://www.npmjs.com/package/down-under-react).

@@ -1,0 +1,101 @@
+load("//bzl:rules.bzl", "bazel_lint")
+load("//js:rules.bzl", "js_binary", "js_run_binary")
+load("//js/npm:rules.bzl", "npm_pkg")
+load("//md:rules.bzl", "md_files", "readme")
+load("//ts:rules.bzl", "jest_test", "ts_project")
+
+ts_project(
+    name = "hemisphere_generator",
+    srcs = ["generate_hemispheres.ts"],
+    deps = [
+        "//:node_modules/@types/node",
+        "//py/time/hemisphere:tz_to_hemisphere_js",
+    ],
+)
+
+js_binary(
+    name = "hemisphere_generator_bin",
+    data = [":hemisphere_generator"],
+    entry_point = "generate_hemispheres.js",
+)
+
+js_run_binary(
+    name = "generate_hemispheres",
+    stdout = "hemispheres.ts",
+    tool = ":hemisphere_generator_bin",
+)
+
+ts_project(
+    name = "down-under",
+    srcs = [
+        "index.ts",
+        ":generate_hemispheres",
+    ],
+    regenerator_runtime = False,
+    visibility = ["//:__subpackages__"],
+    deps = ["//:node_modules/@types/node"],
+)
+
+npm_pkg(
+    name = "npm_pkg",
+    srcs = [":down-under"],
+    entry_point = "index.ts",
+    major_version = "version/major",
+    minor_version = "version/minor",
+    patch_version = "version/patch",
+    pkg_json_base = "package.template.json",
+    readme = "README.md",
+    release_lock = ".release.lock",
+    test_version_on_main = True,
+    tgz = "npm_package",
+    visibility = [
+        "//:__pkg__",
+        "//ci:__subpackages__",
+        "//ts/pulumi:__subpackages__",
+    ],
+)
+
+readme(
+    name = "readme",
+    examples = [],
+    template = "README.template",
+)
+
+jest_test(
+    name = "tests",
+    srcs = ["index_test.js"],
+    visibility = ["//:__subpackages__"],
+    deps = [":down-under_tests"],
+)
+
+ts_project(
+    name = "down-under_tests",
+    srcs = ["index_test.ts"],
+    visibility = ["//:__subpackages__"],
+    deps = [
+        ":down-under",
+        "//:node_modules/@jest/globals",
+        "//:node_modules/@types/node",
+    ],
+)
+
+filegroup(
+    name = "all_ts_srcs",
+    srcs = [
+        "generate_hemispheres.ts",
+        "index.ts",
+        "index_test.ts",
+    ],
+    visibility = ["//:__subpackages__"],
+)
+
+bazel_lint(
+    name = "bazel_lint",
+    srcs = ["BUILD.bazel"],
+)
+
+md_files(
+    name = "md",
+    srcs = [":readme"],
+    visibility = ["//:__subpackages__"],
+)
