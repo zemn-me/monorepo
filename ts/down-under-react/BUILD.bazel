@@ -21,14 +21,17 @@ bin.esbuild(
         ":down-under-react",
         "//ts/time/hemisphere:react",
     ],
-    outs = ["bundle.js"],
+    outs = [
+        "bundle.js",
+        "bundle.meta.json",
+    ],
     args = [
         "index.js",
         "--bundle",
         "--format=esm",
         "--outfile=bundle.js",
-        "--external:react",
-        "--external:down-under",
+        "--metafile=bundle.meta.json",
+        "--packages=external",
     ],
     chdir = package_name(),
 )
@@ -36,7 +39,8 @@ bin.esbuild(
 npm_pkg(
     name = "npm_pkg",
     srcs = [":down-under-react"],
-    bundle = ":bundle",
+    bundle = "bundle.js",
+    bundle_metafile = "bundle.meta.json",
     entry_point = "index.ts",
     major_version = "version/major",
     minor_version = "version/minor",

@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
 import { runfiles } from '@bazel/runfiles';
 import * as aws from '@pulumi/aws';
 import { Budget } from '@pulumi/aws/budgets/index.js';
@@ -196,66 +199,49 @@ export class Component extends Pulumi.ComponentResource {
 			const publisher = runfiles.resolve(
 				'monorepo/js/npm/publish_/publish'
 			);
-			const npmPackages = new Map<string, NpmPackage>();
-			for (const npmPackage of [
-				{
-					name: 'do-sync',
-					path: 'ts/do-sync',
-					resourceName: 'do_sync',
-				},
-				{
-					name: 'down-under',
-					path: 'ts/down-under',
-					resourceName: 'down_under',
-				},
-				{
-					name: 'down-under-react',
-					path: 'ts/down-under-react',
-					resourceName: 'down_under_react',
-				},
-				{
-					name: '@zemnmez/future',
-					path: 'ts/future',
-					resourceName: 'future',
-				},
-				{
-					name: 'knowitwhenyouseeit',
-					path: 'ts/knowitwhenyouseeit',
-					resourceName: 'knowitwhenyouseeit',
-				},
-				{
-					name: '@zemnmez/result',
-					path: 'ts/result',
-					resourceName: 'result',
-				},
-				{
-					name: '@zemnmez/tabwriter',
-					path: 'ts/text/tabwriter',
-					resourceName: 'tabwriter',
-				},
-			]) {
-				const target = `monorepo/${npmPackage.path}/npm_pkg`;
-				const published = new NpmPackage(
-					`${name}_${npmPackage.resourceName}_npm`,
+			const publishTargets = [
+				['ts/do-sync', 'do_sync'],
+				['ts/down-under', 'down_under'],
+				['ts/down-under-react', 'down_under_react'],
+				['ts/future', 'future'],
+				['ts/knowitwhenyouseeit', 'knowitwhenyouseeit'],
+				['ts/result', 'result'],
+				['ts/text/tabwriter', 'tabwriter'],
+			] as const;
+			const packages = new Map(publishTargets.map(([path, resourceName]) => {
+				const target = `monorepo/${path}/npm_pkg`;
+				const packageDirectory = runfiles.resolve(target);
+				const manifest: { name: string; dependencies?: Record<string, string> } =
+					JSON.parse(readFileSync(join(packageDirectory, 'package.json'), 'utf8'));
+				return [manifest.name, { target, resourceName, packageDirectory, manifest }] as const;
+			}));
+			const published = new Map<string, NpmPackage>();
+			const visiting = new Set<string>();
+			const publish = (packageName: string): NpmPackage => {
+				const existing = published.get(packageName);
+				if (existing) return existing;
+				if (visiting.has(packageName)) throw new Error(`Circular npm publish dependency: ${packageName}`);
+				visiting.add(packageName);
+				const { resourceName, target, packageDirectory, manifest } = packages.get(packageName)!;
+				const dependsOn = Object.keys(manifest.dependencies ?? {})
+					.filter(dep => packages.has(dep))
+					.map(publish);
+				const resource = new NpmPackage(
+					`${name}_${resourceName}_npm`,
 					{
 						archive: runfiles.resolve(`${target}.tgz`),
-						packageDirectory: runfiles.resolve(target),
-						packageName: npmPackage.name,
+						packageDirectory,
+						packageName,
 						publish: publisher,
-						versionFile: runfiles.resolve(
-							`${target}_version.version.txt`
-						),
+						versionFile: runfiles.resolve(`${target}_version.version.txt`),
 					},
-					{
-						parent: this,
-						dependsOn:
-							npmPackage.name === 'down-under-react'
-								? npmPackages.get('down-under')
-								: undefined,
-					}
+					{ parent: this, dependsOn }
 				);
-				npmPackages.set(npmPackage.name, published);
-			}
+				published.set(packageName, resource);
+				visiting.delete(packageName);
+				return resource;
+			};
+			for (const packageName of packages.keys()) publish(packageName);
 		}
 
 		new CostAllocationTag(
