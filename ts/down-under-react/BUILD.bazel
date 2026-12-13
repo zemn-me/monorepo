@@ -1,3 +1,4 @@
+load("@npm//:esbuild/package_json.bzl", "bin")
 load("//bzl:rules.bzl", "bazel_lint")
 load("//js/npm:rules.bzl", "npm_pkg")
 load("//md:rules.bzl", "md_files", "readme")
@@ -10,16 +11,36 @@ ts_project(
     visibility = ["//:__subpackages__"],
     deps = [
         "//:node_modules/@types/node",
-        "//:node_modules/@types/react",
-        "//:node_modules/down-under",
-        "//:node_modules/react",
+        "//ts/time/hemisphere:react",  # keep: relative cross-package re-export
     ],
+)
+
+bin.esbuild(
+    name = "bundle",
+    srcs = [
+        ":down-under-react",
+        "//ts/time/hemisphere:react",
+    ],
+    outs = ["bundle.js"],
+    args = [
+        "index.js",
+        "--bundle",
+        "--format=esm",
+        "--outfile=bundle.js",
+        "--external:react",
+        "--external:down-under",
+    ],
+    chdir = package_name(),
 )
 
 npm_pkg(
     name = "npm_pkg",
     srcs = [":down-under-react"],
-    api_deps = ["//:node_modules/down-under"],
+    api_deps = [
+        "//:node_modules/down-under",
+        "//ts/time/hemisphere:react_types",
+    ],
+    bundle = ":bundle",
     entry_point = "index.ts",
     major_version = "version/major",
     minor_version = "version/minor",
@@ -43,8 +64,8 @@ readme(
 
 jest_test(
     name = "tests",
-    jsdom = True,
     srcs = ["index_test.js"],
+    jsdom = True,
     visibility = ["//:__subpackages__"],
     deps = [":down-under-react_tests"],
 )

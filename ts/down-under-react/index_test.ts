@@ -7,13 +7,13 @@ let timeZone: string;
 const resolvedOptions = Intl.DateTimeFormat.prototype.resolvedOptions;
 
 beforeEach(() => {
-	jest.useFakeTimers();
 	timeZone = 'Europe/London';
 	jest.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions').mockImplementation(
 		function (this: Intl.DateTimeFormat) {
 			return { ...resolvedOptions.call(this), timeZone };
 		}
 	);
+	jest.useFakeTimers();
 });
 
 afterEach(() => {

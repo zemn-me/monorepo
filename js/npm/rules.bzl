@@ -50,6 +50,7 @@ def npm_pkg(
         srcs = [],
         deps = [],
         api_deps = [],
+        bundle = None,
         files = [],
         # Needed so that something shows on NPM
         readme = None,
@@ -65,6 +66,9 @@ def npm_pkg(
         # Whenever I finally refactor ts_project to use proper output types
         # this will be removable.
         visibility = None):
+    if bundle:
+        files = files + [bundle]
+
     external_api_root = entry_point[:entry_point.rfind(".")]
     external_api_dts_root = external_api_root + ".d.ts"
 
@@ -112,7 +116,7 @@ def npm_pkg(
         name = name,
         allow_overwrites = True,
         publishable = True,
-        srcs = srcs + deps + [
+        srcs = ([] if bundle else srcs) + deps + [
             pkg_json_name,
             "public.d.ts",
             readme,

@@ -1,44 +1,43 @@
+load("@npm//:esbuild/package_json.bzl", "bin")
 load("//bzl:rules.bzl", "bazel_lint")
-load("//js:rules.bzl", "js_binary", "js_run_binary")
 load("//js/npm:rules.bzl", "npm_pkg")
 load("//md:rules.bzl", "md_files", "readme")
 load("//ts:rules.bzl", "jest_test", "ts_project")
 
 ts_project(
-    name = "hemisphere_generator",
-    srcs = ["generate_hemispheres.ts"],
-    deps = [
-        "//:node_modules/@types/node",
-        "//py/time/hemisphere:tz_to_hemisphere_js",
-    ],
-)
-
-js_binary(
-    name = "hemisphere_generator_bin",
-    data = [":hemisphere_generator"],
-    entry_point = "generate_hemispheres.js",
-)
-
-js_run_binary(
-    name = "generate_hemispheres",
-    stdout = "hemispheres.ts",
-    tool = ":hemisphere_generator_bin",
-)
-
-ts_project(
     name = "down-under",
-    srcs = [
-        "index.ts",
-        ":generate_hemispheres",
-    ],
+    srcs = ["index.ts"],
     regenerator_runtime = False,
     visibility = ["//:__subpackages__"],
-    deps = ["//:node_modules/@types/node"],
+    deps = [
+        "//:node_modules/@types/node",
+        "//ts/time",  # keep: relative cross-package re-export
+    ],
+)
+
+bin.esbuild(
+    name = "bundle",
+    srcs = [
+        ":down-under",
+        "//:node_modules/temporal-polyfill",
+        "//ts/time",
+        "//ts/time/hemisphere",
+    ],
+    outs = ["bundle.js"],
+    args = [
+        "index.js",
+        "--bundle",
+        "--format=esm",
+        "--outfile=bundle.js",
+    ],
+    chdir = package_name(),
 )
 
 npm_pkg(
     name = "npm_pkg",
     srcs = [":down-under"],
+    api_deps = ["//ts/time:time_types"],
+    bundle = ":bundle",
     entry_point = "index.ts",
     major_version = "version/major",
     minor_version = "version/minor",
@@ -82,7 +81,6 @@ ts_project(
 filegroup(
     name = "all_ts_srcs",
     srcs = [
-        "generate_hemispheres.ts",
         "index.ts",
         "index_test.ts",
     ],
