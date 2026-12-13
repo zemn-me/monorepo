@@ -2,15 +2,15 @@
 
 load("@bazel_skylib//rules:native_binary.bzl", "native_test")
 
-def declared_schema_test(name, src, path = "", data = []):
-    """Validate a JSON file, optionally at path within a directory target."""
+def declared_schema_test(name, src, data = []):
+    """Validate a JSON file against its declared schema."""
     anchor = "@schemastore//:package.json"
     native_test(
         name = name,
         size = "small",
         src = "//py/testing/jsonschema:validate",
         args = [
-            "$(rootpath {})".format(src) + ("/" + path if path else ""),
+            "$(rootpath {})".format(src),
             "$(rootpath {})".format(anchor),
         ],
         data = [src, anchor, "@schemastore//:schemas"] + data,
