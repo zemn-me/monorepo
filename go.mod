@@ -39,7 +39,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/sts v1.54.0
 	github.com/awslabs/aws-lambda-go-api-proxy v0.16.2
 	github.com/bazel-contrib/bcr-frontend v0.0.0-20261113223230-c7a1a2ca5c6e
-	github.com/bazelbuild/bazel-gazelle v0.54.0
+	github.com/bazelbuild/bazel-gazelle v0.55.0
 	github.com/bazelbuild/buildtools v0.0.0-20260319080235-05d2ebe49b0f
 	github.com/bazelbuild/rules_go v0.65.0
 	github.com/beevik/etree v1.8.1
@@ -99,7 +99,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/ssooidc v1.44.8 // indirect
 	github.com/aws/smithy-go v1.28.11 // indirect
 	github.com/bahlo/generic-list-go v0.2.0 // indirect
-	github.com/bazel-contrib/bazel-gazelle/v2 v2.0.0-3 // indirect
+	github.com/bazel-contrib/bazel-gazelle/v2 v2.0.0-beta.1 // indirect
 	github.com/bazelbuild/bazel-watcher v0.33.0 // indirect
 	github.com/blang/semver v3.5.1+incompatible // indirect
 	github.com/bmatcuk/doublestar/v4 v4.10.0 // indirect
