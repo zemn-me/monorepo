@@ -169,6 +169,7 @@ const main = async () => {
 	};
 
 	const toMerge = {
+		types: 'index.d.ts',
 		version,
 		...depData,
 		repository: {
