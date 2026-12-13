@@ -6,6 +6,8 @@
 import { Temporal } from 'temporal-polyfill';
 import { z } from 'zod';
 
+import { monthIndex } from './month.js';
+
 export const Month = z
 	.enum([
 		'jan',
@@ -79,27 +81,12 @@ export const Date = z.union([
 
 export const date = Date;
 
-const numericMonthAssociations = {
-	[Month.enum.jan]: 0,
-	[Month.enum.feb]: 1,
-	[Month.enum.mar]: 2,
-	[Month.enum.apr]: 3,
-	[Month.enum.may]: 4,
-	[Month.enum.jun]: 5,
-	[Month.enum.jul]: 6,
-	[Month.enum.aug]: 7,
-	[Month.enum.sep]: 8,
-	[Month.enum.oct]: 9,
-	[Month.enum.nov]: 10,
-	[Month.enum.dec]: 11,
-};
-
 export type Date = z.TypeOf<typeof Date>;
 export type date = Date;
 export type SimpleDate = Date;
 
 export function parse([d, m, y]: Date): globalThis.Date {
-	return new globalThis.Date(y, numericMonthAssociations[m], d);
+	return new globalThis.Date(y, monthIndex[m], d);
 }
 
 export const nativeDateFromUnknownSimpleDate = Date.transform(parse);
@@ -108,7 +95,7 @@ export const nativeDateFromUnknownSimpleDate = Date.transform(parse);
 export const utcDateFromUnknownSimpleDate = Date.transform(([day, month, year]) =>
 	Temporal.ZonedDateTime.from({
 		year,
-		month: numericMonthAssociations[month] + 1,
+		month: monthIndex[month] + 1,
 		day,
 		timeZone: 'UTC',
 	})

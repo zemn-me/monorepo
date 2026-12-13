@@ -1,0 +1,23 @@
+{
+	"$schema": "https://json.schemastore.org/package.json",
+	"name": "@zemnmez/down-under-react",
+	"description": "React hooks for the user's hemisphere and season.",
+	"main": "bundle.js",
+	"type": "module",
+	"author": "zemnmez",
+	"license": "MIT",
+	"keywords": [
+		"season",
+		"hemisphere",
+		"timezone",
+		"react",
+		"hooks"
+	],
+	"sideEffects": false,
+	"peerDependencies": {
+		"react": "^18.0.0 || ^19.0.0"
+	},
+	"publishConfig": {
+		"access": "public"
+	}
+}

@@ -35,6 +35,7 @@ js_run_binary(
 ts_project(
     name = "hemisphere",
     srcs = [
+        "index.ts",
         ":gen_hemi_regex",
     ],
     visibility = [
@@ -63,6 +64,9 @@ bazel_lint(
 
 filegroup(
     name = "all_ts_srcs",
-    srcs = ["regexgen.ts"],
+    srcs = [
+        "index.ts",
+        "regexgen.ts",
+    ],
     visibility = ["//:__subpackages__"],
 )

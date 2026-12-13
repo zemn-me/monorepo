@@ -1,0 +1,59 @@
+load("//bzl:rules.bzl", "bazel_lint")
+load("//js/npm:rules.bzl", "npm_pkg")
+load("//md:rules.bzl", "md_files", "readme")
+load("//ts:rules.bzl", "ts_project")
+
+ts_project(
+    name = "down-under",
+    srcs = ["index.ts"],
+    regenerator_runtime = False,
+    visibility = ["//:__subpackages__"],
+    deps = [
+        "//:node_modules/@types/node",
+        "//ts/time",
+    ],
+)
+
+npm_pkg(
+    name = "npm_pkg",
+    srcs = [":down-under"],
+    entry_point = "index.ts",
+    major_version = "version/major",
+    minor_version = "version/minor",
+    patch_version = "version/patch",
+    pkg_json_base = "package.template.json",
+    readme = "README.md",
+    release_lock = ".release.lock",
+    test_version_on_main = True,
+    tgz = "npm_package",
+    visibility = [
+        "//:__pkg__",
+        "//ci:__subpackages__",
+        "//ts/pulumi:__subpackages__",
+    ],
+)
+
+readme(
+    name = "readme",
+    examples = ["//ts/down-under/examples:readme_examples"],
+    template = "README.template",
+)
+
+filegroup(
+    name = "all_ts_srcs",
+    srcs = [
+        "index.ts",
+    ],
+    visibility = ["//:__subpackages__"],
+)
+
+bazel_lint(
+    name = "bazel_lint",
+    srcs = ["BUILD.bazel"],
+)
+
+md_files(
+    name = "md",
+    srcs = [":readme"],
+    visibility = ["//:__subpackages__"],
+)

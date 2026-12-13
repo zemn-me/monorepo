@@ -1,0 +1,97 @@
+"""Build npm bundles from a TypeScript target's declared dependency graph."""
+
+load("@aspect_rules_js//js:providers.bzl", "JsInfo")
+load("//js:rules.bzl", "js_run_binary")
+
+_Entry = provider(fields = ["module", "source", "template", "version"])
+_Entries = provider(fields = ["entries"])
+
+def _entry_impl(ctx):
+    return [_Entry(
+        module = ctx.label.package + "/" + ctx.attr.module,
+        source = ctx.label.package + "/" + ctx.attr.source,
+        template = ctx.file.template,
+        version = ctx.file.version,
+    )]
+
+npm_entry = rule(
+    implementation = _entry_impl,
+    attrs = {
+        "module": attr.string(mandatory = True),
+        "source": attr.string(mandatory = True),
+        "template": attr.label(allow_single_file = True),
+        "version": attr.label(allow_single_file = True),
+    },
+)
+
+def _project_entries_impl(ctx):
+    return [_Entries(entries = depset([entry[_Entry] for entry in ctx.attr.entries]))]
+
+_project_entries = rule(
+    implementation = _project_entries_impl,
+    attrs = {"entries": attr.label_list(providers = [_Entry])},
+)
+
+def _npm_project_hint_impl(name, visibility, project):
+    # npm_pkg may appear after ts_project in BUILD. Finalizers see both
+    # declarations and can match the bundle's actual srcs without a naming convention.
+    entries = [
+        config["entry"]
+        for config in native.existing_rules().values()
+        if config["kind"] == "_bundle_config" and ":" + project in config["srcs"]
+    ]
+    _project_entries(name = name, entries = entries, visibility = visibility)
+
+npm_project_hint = macro(
+    implementation = _npm_project_hint_impl,
+    attrs = {"project": attr.string(mandatory = True, configurable = False)},
+    finalizer = True,
+)
+
+def _collect_entries(target, ctx):
+    hints = getattr(ctx.rule.attr, "aspect_hints", [])
+    deps = getattr(ctx.rule.attr, "deps", [])
+    return [_Entries(entries = depset(
+        transitive = [node[_Entries].entries for node in hints + deps if _Entries in node],
+    ))]
+
+_entries = aspect(implementation = _collect_entries, attr_aspects = ["deps"])
+
+def _bundle_config_impl(ctx):
+    files = []
+    entries = {}
+    reachable = depset(transitive = [src[_Entries].entries for src in ctx.attr.srcs])
+    for entry in reachable.to_list():
+        entries[entry.module] = [entry.source, entry.template.short_path, entry.version.short_path]
+        files.extend([entry.template, entry.version])
+    modules = [
+        file.short_path
+        for src in ctx.attr.srcs
+        for file in src[JsInfo].sources.to_list()
+        if file.extension == "js" and file.owner.package == ctx.label.package
+    ]
+    ctx.actions.write(ctx.outputs.out, json.encode({"entries": entries, "modules": modules}))
+    return [DefaultInfo(files = depset(files + [ctx.outputs.out]))]
+
+_bundle_config = rule(
+    implementation = _bundle_config_impl,
+    attrs = {
+        "entry": attr.label(providers = [_Entry], mandatory = True),
+        "out": attr.output(mandatory = True),
+        "srcs": attr.label_list(aspects = [_entries]),
+    },
+)
+
+def npm_bundle(name, srcs, entry_point, entry):
+    config = name + "_config"
+    _bundle_config(name = config, srcs = srcs, entry = entry, out = config + ".json")
+    pkg = native.package_name()
+    js_run_binary(
+        name = name,
+        tool = "//js/npm/bundle:bundle_bin",
+        srcs = srcs + [":" + config, "//:tsconfig"],
+        outs = ["bundle.meta.json"],
+        out_dirs = ["bundled"],
+        args = [pkg + "/" + entry_point, pkg + "/" + config + ".json", "$(rootpath //:tsconfig)"],
+        mnemonic = "BundleNpmPackage",
+    )
