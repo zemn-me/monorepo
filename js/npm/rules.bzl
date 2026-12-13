@@ -153,18 +153,18 @@ def npm_pkg(
         visibility = visibility,
     )
 
+    declared_schema_test(
+        name = name + "_manifest_schema_test",
+        src = ":" + name,
+        path = "package.json",
+    )
+
     pkg_tar(
         name = name + "_tar",
         srcs = [name],
         extension = ".tgz",
         out = name + ".tgz",
         visibility = visibility,
-    )
-
-    declared_schema_test(
-        name = name + "_manifest_schema_test",
-        src = ":" + name + "_tar",
-        member = name + "/package.json",
     )
 
     native.filegroup(
