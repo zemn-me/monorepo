@@ -1,9 +1,9 @@
-import { useHemisphere, useSeason } from '#root/ts/down-under-react/index.js';
+import { useIsNorthernHemisphere, useSeason } from '#root/ts/down-under-react/index.js';
 
 export function LocalSeason() {
-	const hemisphere = useHemisphere();
+	const northern = useIsNorthernHemisphere();
 	const season = useSeason();
-	if (hemisphere === undefined || season === undefined) return null;
+	if (northern === undefined || season === undefined) return null;
 
-	return <p>{season} in the {hemisphere}ern hemisphere</p>;
+	return <p>{season} in the {northern ? 'northern' : 'southern'} hemisphere</p>;
 }

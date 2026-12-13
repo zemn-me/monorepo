@@ -14,10 +14,10 @@ npm install down-under-react
 ```tsx file=examples/local_season.tsx replace=#root/ts/down-under-react/index.js:down-under-react
 ```
 
-The hooks return the same values as `getHemisphere` and `getSeason` from
-`down-under`. They recheck the user's local time and time zone every minute
+`useIsNorthernHemisphere` and `useIsSouthernHemisphere` return booleans once
+mounted. `useSeason` returns the local season. The hooks recheck the user's local time and time zone every minute
 while subscribed, and immediately when the page regains focus, becomes
-visible or is restored from the back-forward cache. Both hooks share a
+visible or is restored from the back-forward cache. All three hooks share a
 timer, which is removed when the last subscriber unmounts. Browsers may
 throttle timers in background tabs.
 

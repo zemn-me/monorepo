@@ -16,5 +16,4 @@ const pattern = regexgen(southernHemiLocs).source;
 console.log(`
 const southern = /^(?:${pattern})$/i;
 export const isSouthernHemisphereTz = (zone: string) => southern.test(zone);
-export const isNorthernHemisphereTz = (zone: string) => !isSouthernHemisphereTz(zone);
 `);

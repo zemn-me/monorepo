@@ -1,7 +1,7 @@
 import {
-	getHemisphere,
+	isNorthernHemisphere,
+	isSouthernHemisphere,
 	getSeason,
-	type Hemisphere,
 	type Season,
 } from 'down-under';
 import { useSyncExternalStore } from 'react';
@@ -46,9 +46,12 @@ function subscribe(listener: () => void): () => void {
 
 const serverSnapshot = () => undefined;
 
-/** Returns the local hemisphere, or undefined during server rendering. */
-export function useHemisphere(): Hemisphere | undefined {
-	return useSyncExternalStore(subscribe, getHemisphere, serverSnapshot);
+export function useIsNorthernHemisphere(): boolean | undefined {
+	return useSyncExternalStore(subscribe, isNorthernHemisphere, serverSnapshot);
+}
+
+export function useIsSouthernHemisphere(): boolean | undefined {
+	return useSyncExternalStore(subscribe, isSouthernHemisphere, serverSnapshot);
 }
 
 /** Returns the local season, or undefined during server rendering. */

@@ -1,16 +1,18 @@
 import assert from 'node:assert/strict';
 
-import { getHemisphere, north, south } from '#root/ts/down-under/index.js';
+import { isNorthernHemisphere, isSouthernHemisphere } from '#root/ts/down-under/index.js';
 
-assert.equal(getHemisphere('America/New_York'), north);
-assert.equal(getHemisphere('Australia/Sydney'), south);
-assert.equal(getHemisphere('Pacific/Auckland'), south);
-assert.equal(getHemisphere('America/Sao_Paulo'), south);
+assert.equal(isNorthernHemisphere('America/New_York'), true);
+assert.equal(isSouthernHemisphere('Australia/Sydney'), true);
+assert.equal(isNorthernHemisphere('Australia/Sydney'), false);
+assert.equal(isSouthernHemisphere('Pacific/Auckland'), true);
+assert.equal(isSouthernHemisphere('America/Sao_Paulo'), true);
 
 // IANA aliases and case-insensitive names work too.
-assert.equal(getHemisphere('America/Buenos_Aires'), south);
-assert.equal(getHemisphere('australia/sydney'), south);
+assert.equal(isSouthernHemisphere('America/Buenos_Aires'), true);
+assert.equal(isSouthernHemisphere('australia/sydney'), true);
 
 // UTC and unrecognized names default to north.
-assert.equal(getHemisphere('UTC'), north);
-assert.equal(getHemisphere('not/Australia/Sydney'), north);
+assert.equal(isNorthernHemisphere('UTC'), true);
+assert.equal(isSouthernHemisphere('UTC'), false);
+assert.equal(isNorthernHemisphere('not/Australia/Sydney'), true);
