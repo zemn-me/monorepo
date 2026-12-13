@@ -5,6 +5,7 @@ load("//js:rules.bzl", "copy_to_bin", "pkg_npm")
 load("//js/api-extractor:rules.bzl", "api_extractor")
 load("//js/npm/bundle:rules.bzl", "npm_bundle", "npm_entry")
 load("//js/npm/package_json:rules.bzl", "package_json")
+load("//py/testing/jsonschema:rules.bzl", "declared_schema_test")
 
 def _release_files_impl(ctx):
     excluded_paths = {file.path: True for file in ctx.files.exclude}
@@ -158,6 +159,12 @@ def npm_pkg(
         extension = ".tgz",
         out = name + ".tgz",
         visibility = visibility,
+    )
+
+    declared_schema_test(
+        name = name + "_manifest_schema_test",
+        src = ":" + name + "_tar",
+        member = name + "/package.json",
     )
 
     native.filegroup(
