@@ -49,7 +49,7 @@ def npm_pkg(
         pkg_json_base,
         srcs = [],
         deps = [],
-        api_deps = [],
+        api_extractor_deps = [],
         bundle = None,
         files = [],
         # Needed so that something shows on NPM
@@ -107,7 +107,7 @@ def npm_pkg(
     api_extractor(
         name = name + "_extracted_api",
         entry_point = external_api_dts_root,
-        srcs = srcs + deps + api_deps + [name + "_types"],
+        srcs = srcs + deps + api_extractor_deps + [name + "_types"],
         report = "api_gen.md",
         public_trimmed_rollup = "public.d.ts",
     )
