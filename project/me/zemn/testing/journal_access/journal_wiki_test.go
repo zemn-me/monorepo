@@ -133,7 +133,7 @@ func testWikiNavigation(t *testing.T, browserOnly bool) {
 	if err := browserhelpers.PerformOIDCLogin(driver, "Login as local subject"); err != nil {
 		t.Fatal(err)
 	}
-	originalVideo, err = driver.FindElement(selenium.ByCSSSelector, "figure video")
+	originalVideo, err = browserhelpers.WaitForElement(driver, selenium.ByCSSSelector, "figure[data-glade-banner] video")
 	if err != nil {
 		t.Fatal(err)
 	}

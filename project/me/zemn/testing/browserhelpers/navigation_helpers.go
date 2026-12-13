@@ -23,7 +23,7 @@ return bar.top >= 0 && bar.height < 100 && heading.top >= bar.bottom && heading.
 	if err != nil || compact != true {
 		t.Fatalf("non-homepage content starts behind the hero at width %d: %v %v", width, compact, err)
 	}
-	video, err := driver.FindElement(selenium.ByCSSSelector, "figure video")
+	video, err := WaitForElement(driver, selenium.ByCSSSelector, "figure[data-glade-banner] video")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -208,7 +208,7 @@ return rect.top === 0 && Math.abs(rect.left - hero.left) < 1 && Math.abs(rect.ri
 
 func AssertHeroVideoPreserved(t *testing.T, driver selenium.WebDriver, video selenium.WebElement) {
 	t.Helper()
-	preserved, err := driver.ExecuteScript(`return arguments[0] === document.querySelector('figure video');`, []interface{}{video})
+	preserved, err := driver.ExecuteScript(`return arguments[0] === document.querySelector('figure[data-glade-banner] video');`, []interface{}{video})
 	if err != nil || preserved != true {
 		t.Fatalf("navigation replaced the hero video: %v %v", preserved, err)
 	}

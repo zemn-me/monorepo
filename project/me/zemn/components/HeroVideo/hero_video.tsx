@@ -1,5 +1,5 @@
 import classNames from 'classnames';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useState } from 'react';
 
 import * as kenwood from '#root/project/me/zemn/assets/kenwood/index.js';
 import * as kenwood_snow from '#root/project/me/zemn/assets/kenwood_snow/kenwood_snow.js';
@@ -7,10 +7,14 @@ import {
 	VideoSources as MistOnTheHillsVideoSources,
 	poster as mistOnTheHillsPoster,
 } from '#root/project/me/zemn/assets/mist_on_the_hills/mist_on_the_hills.js';
+import {
+	seasonalPlaceholder,
+	seasonalPlaceholderAverageColor,
+} from '#root/project/me/zemn/components/HeroVideo/sources.js';
 import style from '#root/project/me/zemn/components/HeroVideo/style.module.css';
 import Link from '#root/project/me/zemn/components/Link/index.js';
+import { useSeason } from '#root/ts/down-under-react/index.js';
 import { Video } from '#root/ts/react/Video/video.js';
-import { useSeason as useLocalSeason } from '#root/ts/down-under-react/index.js';
 import {
 	autumn,
 	type Season,
@@ -19,10 +23,7 @@ import {
 	winter,
 } from '#root/ts/time/season.js';
 
-/** Use the autumn video during server rendering and hydration. */
-export function useSeason(): Season {
-	return useLocalSeason() ?? autumn;
-}
+export { useSeason };
 
 /** Convenience hooks returning boolean states for each season. */
 export function useIsWinter() {
@@ -75,51 +76,81 @@ function RenderLatLng({ latLng, className }: RenderLatLngProps) {
 	);
 }
 
+/** The poster can appear even when playback is blocked or slow to start. */
+function SeasonVideo({
+	poster,
+	children,
+}: {
+	readonly poster: string;
+	readonly children: React.ReactNode;
+}) {
+	const [posterReady, setPosterReady] = useState(false);
+	const [videoReady, setVideoReady] = useState(false);
+	return (
+		<>
+			<img
+				alt=""
+				className={classNames(style.cover, posterReady && style.ready)}
+				onLoad={() => setPosterReady(true)}
+				src={poster}
+			/>
+			<Video
+				autoPlay
+				className={classNames(style.cover, videoReady && style.ready)}
+				loop
+				muted
+				onPlaying={() => setVideoReady(true)}
+				playsInline
+				poster={poster}
+			>
+				{children}
+			</Video>
+		</>
+	);
+}
+
 export function HeroVideo(props: HeroVideoProps) {
 	const [captionToggled, setCaptionToggled] = useState(false);
 	const season = useSeason();
-	const videoRef = useRef<HTMLVideoElement | null>(null);
-
-	interface Poster {
-		readonly backgroundColor: string;
-		readonly src: string;
-	}
-
 	type VideoChoice = readonly [
-		poster: Poster,
+		poster: string,
 		videoSources: React.JSX.Element,
 		caption?: string,
 		latLng?: LatLng,
 	];
 
 	const kenwoodSummerVideoSource: VideoChoice = [
-		kenwood.poster,
+		kenwood.poster.src,
 		<kenwood.VideoSources key="summer-sources" />,
 		'Kenwood House Gardens',
 		[51.57139601074658, -0.16924392259112794],
 	] as const;
 
 	const kenwoodWinterVideoSource: VideoChoice = [
-		kenwood_snow.poster,
+		kenwood_snow.poster.src,
 		<kenwood_snow.VideoSources key="winter-sources" />,
 		'Kenwood House',
 		[51.57122281677411, -0.16746393741998228],
 	] as const;
 
 	const mistOnTheHillsVideoSource: VideoChoice = [
-		mistOnTheHillsPoster,
+		mistOnTheHillsPoster.src,
 		<MistOnTheHillsVideoSources key="mist-sources" />,
 		'East Devon AONB',
 	] as const;
 
+	const choices = {
+		[winter]: kenwoodWinterVideoSource,
+		// Technically incorrect, as it was filmed in December...
+		// i actually don't like this as much as I thought in practice
+		// but keeping here for now because i do want *something* for
+		//spring
+		[spring]: mistOnTheHillsVideoSource,
+		[summer]: kenwoodSummerVideoSource,
+		[autumn]: kenwoodSummerVideoSource,
+	} satisfies Record<Season, VideoChoice>;
 	const [poster, videoSource, caption, latlng] =
-		season === winter ? kenwoodWinterVideoSource :
-		season === spring ? mistOnTheHillsVideoSource :
-		kenwoodSummerVideoSource;
-
-	useEffect(() => {
-		videoRef.current?.load();
-	}, [season]);
+		season === undefined ? ([] as const) : choices[season];
 
 	const figureOnClick = useCallback(
 		(e: React.MouseEvent) => {
@@ -147,19 +178,16 @@ export function HeroVideo(props: HeroVideoProps) {
 			className={classNames(style.heroVideo, props.className)}
 			data-glade-banner={props['data-glade-banner']}
 			onClick={figureOnClick}
-			style={{ backgroundColor: poster.backgroundColor }}
+			style={{
+				backgroundColor: seasonalPlaceholderAverageColor,
+				backgroundImage: `url(${seasonalPlaceholder})`,
+			}}
 		>
-			<Video
-				autoPlay
-				className={classNames(style.cover)}
-				loop
-				muted
-				playsInline
-				poster={poster.src}
-				ref={videoRef}
-			>
-				{videoSource}
-			</Video>
+			{poster !== undefined && (
+				<SeasonVideo key={poster} poster={poster}>
+					{videoSource}
+				</SeasonVideo>
+			)}
 
 			<figcaption
 				className={classNames(
