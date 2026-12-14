@@ -564,18 +564,18 @@
           "REPO_MAPPING:tar.bzl+,bazel_lib bazel_lib+",
           "REPO_MAPPING:tar.bzl+,bazel_skylib bazel_skylib+",
           "REPO_MAPPING:tar.bzl+,tar.bzl tar.bzl+",
-          "FILE:@@//bzl/pnpm/integrity.json 92e01765dab417de570641632272a0a007399c2fe25ab0669000656700d0d126"
+          "FILE:@@//bzl/pnpm/integrity.json 05c63b732273ada06fa39a4dfc3c1eed6129238bc3aaa2f8abe505c790552af3"
         ],
         "generatedRepoSpecs": {
           "pnpm": {
             "repoRuleId": "@@aspect_rules_js+//npm/private:npm_import.bzl%npm_import_rule",
             "attributes": {
               "package": "pnpm",
-              "version": "10.34.9",
+              "version": "10.34.10",
               "root_package": "",
               "link_workspace": "",
               "link_packages": {},
-              "integrity": "sha512-9JtajqD97bRLs8DB1ldQkqU8KVDZW3rRXfEfF5dId6LeOgHAfpNOmyjOcW5RwJqUlixzBtCb4uHksYqMh2L9Mg==",
+              "integrity": "sha512-0/VP2B0ZRYbSINWus5ieYnqjzQrYomFiuuKkpuCkF41emQVtjTP2MDSwYz2pQsf1n4Q7q6Nxapg3qCbJqqAeSg==",
               "url": "",
               "commit": "",
               "patch_args": [
@@ -597,7 +597,7 @@
             "repoRuleId": "@@aspect_rules_js+//npm/private:npm_import.bzl%npm_import_links",
             "attributes": {
               "package": "pnpm",
-              "version": "10.34.9",
+              "version": "10.34.10",
               "dev": false,
               "root_package": "",
               "link_packages": {},
