@@ -436,8 +436,8 @@ importers:
         specifier: 30.5.2
         version: 30.5.2
       jsdom:
-        specifier: 31.1.0
-        version: 31.1.0
+        specifier: 31.2.0
+        version: 31.2.0
       mime:
         specifier: 4.1.2
         version: 4.1.2
@@ -6383,8 +6383,8 @@ packages:
       canvas:
         optional: true
 
-  jsdom@31.1.0:
-    resolution: {integrity: sha512-as/5l6LvvkNodvftPSSdEC3S5kcM5SUi6YV9fl7DnXaAEninZ/qtTfqRu8t7y/KAafQSzdqoCf0YjucP7UHEvA==}
+  jsdom@31.2.0:
+    resolution: {integrity: sha512-caXr7Roz//+6iDEMOs+qZr0Fs9CPMx2AErFoDQmmGA14mM4iefbbcikeY5odc8OtlqLaObaB/5P1nlgNzkh9RA==}
     engines: {node: ^22.22.2 || ^24.15.0 || >=26.0.0}
     peerDependencies:
       '@napi-rs/canvas': ^1.0.13
@@ -15731,7 +15731,7 @@ snapshots:
       - supports-color
       - utf-8-validate
 
-  jsdom@31.1.0:
+  jsdom@31.2.0:
     dependencies:
       '@exodus/bytes': 1.16.0
       bcp-47: 3.0.1
