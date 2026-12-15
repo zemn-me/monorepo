@@ -1,3 +1,4 @@
+import { buildGardenEntrance, footOfSteps } from './garden-entrance.js';
 import { gardenGate, gravelSurface } from './garden-path.js';
 import * as T from 'three';
 import type { Climate } from './weather.js';
@@ -25,8 +26,19 @@ export function buildGarden(scene: T.Scene) {
 		0.12 * Math.sin(x * 0.3 + z * 0.14) +
 		0.07 * Math.cos(z * 0.47 - x * 0.23) +
 		Math.max(0, -z - 30) * (0.12 + 0.07 * Math.sin(x * 0.1 + z * 0.09));
-	const pathX = (z: number) =>
-		-2 + 0.085 * (-z - 4) + 1.7 * Math.sin((z + 5) * 0.15);
+	const wallZ = -13,
+		gateX = 0.45;
+	const approach = new T.CubicBezierCurve(
+		footOfSteps,
+		new T.Vector2(gateX - 0.3, footOfSteps.y),
+		new T.Vector2(gateX, wallZ + 2.7),
+		new T.Vector2(gateX, wallZ)
+	);
+	const orchardPathX = (z: number) =>
+		gateX +
+		1.6 * (1 - Math.cos((z - wallZ) * 0.17)) +
+		0.001 * (z - wallZ) ** 2;
+	buildGardenEntrance(garden, height(footOfSteps.x, footOfSteps.y) + 0.045);
 	const grit = gravelSurface(random);
 	const lawn = new T.MeshLambertMaterial({ vertexColors: true, map: grit });
 	const soil = new T.PlaneGeometry(154, 80, 120, 90);
@@ -56,10 +68,21 @@ export function buildGarden(scene: T.Scene) {
 	const points = [],
 		indices = [];
 	for (let i = 0; i <= 170; i++) {
-		const z = -3 - i * 0.44,
-			width = 0.8 + 0.08 * Math.cos(z * 0.31);
+		const t = Math.min(i / 24, 1);
+		const centre = approach.getPoint(t);
+		const tangent = approach.getTangent(t);
+		if (i > 24) {
+			centre.y = wallZ - (i - 24) * 0.44;
+			centre.x = orchardPathX(centre.y);
+			tangent
+				.set(orchardPathX(centre.y - 0.01) - centre.x, -0.01)
+				.normalize();
+		}
+		const width = 0.8 + 0.035 * Math.sin(i * 0.17);
 		for (const edge of [-1, 1]) {
-			const x = pathX(z) + edge * (width + random() * 0.035);
+			const offset = edge * (width + random() * 0.014);
+			const x = centre.x - tangent.y * offset,
+				z = centre.y + tangent.x * offset;
 			points.push(x, height(x, z) + 0.045, z);
 			pathUV.push(x * 0.9, z * 0.9);
 		}
@@ -138,7 +161,10 @@ export function buildGarden(scene: T.Scene) {
 	for (let i = 0; i < 46; i++) {
 		const z = -10 - random() * 55,
 			x = (random() - 0.5) * (18 - z * 0.65);
-		if (Math.abs(x - pathX(z)) < 3.9 || (z > -27 && Math.abs(x + 2) < 7))
+		if (
+			Math.abs(x - orchardPathX(z)) < 3.9 ||
+			(z > -27 && Math.abs(x + 2) < 7)
+		)
 			continue;
 		const root = new T.Vector3(x, height(x, z), z);
 		trunks.push(root);
@@ -166,8 +192,7 @@ export function buildGarden(scene: T.Scene) {
 			grass.getZ(i) * shade
 		);
 	}
-	const wallZ = -13,
-		opening = pathX(wallZ);
+	const opening = gateX;
 	gardenGate(garden, opening, wallZ);
 	for (let row = 0; row < 8; row++)
 		for (let i = -53; i < 54; i++) {
