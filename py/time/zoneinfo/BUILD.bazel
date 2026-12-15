@@ -1,0 +1,21 @@
+load("//bzl:rules.bzl", "bazel_lint")
+load("//py:rules.bzl", "py_binary", "py_library")
+
+py_binary(
+    name = "zoneinfo_bin",
+    srcs = ["__main__.py"],
+    main = "__main__.py",
+    visibility = ["//ts/time/coordinates:__pkg__"],
+    deps = [":zoneinfo"],
+)
+
+py_library(
+    name = "zoneinfo",
+    srcs = ["__init__.py"],
+    visibility = ["//:__subpackages__"],
+)
+
+bazel_lint(
+    name = "bazel_lint",
+    srcs = ["BUILD.bazel"],
+)

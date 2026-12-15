@@ -36,7 +36,6 @@ ts_project(
         "window-weather.ts",
         "writing-desk.ts",
         "writing-table.ts",
-        "zone-locations.ts",
     ],
     tsconfig = ":tsconfig",
     visibility = ["//:__subpackages__"],
@@ -44,6 +43,7 @@ ts_project(
         "//:node_modules/@types/node",
         "//:node_modules/three",
         "//project/me/zemn/app/experiments/orrery:asset_urls",
+        "//ts/time/coordinates",
     ],
 )
 
@@ -83,7 +83,6 @@ filegroup(
         "window-weather.ts",
         "writing-desk.ts",
         "writing-table.ts",
-        "zone-locations.ts",
     ],
     visibility = ["//:__subpackages__"],
 )

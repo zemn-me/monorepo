@@ -24,7 +24,10 @@ py_binary(
     },
     main = "__main__.py",
     visibility = ["//:__subpackages__"],
-    deps = ["@rules_python//python/runfiles"],
+    deps = [
+        "//py/time/zoneinfo",
+        "@rules_python//python/runfiles",
+    ],
 )
 
 genrule(

@@ -1,4 +1,4 @@
-import { studyZones } from './zone-locations.js';
+import { coordinatesForTimeZone } from '#root/ts/time/coordinates/index.js';
 // Seasonal lake weather, evaluated in the same civil time as the study clock.
 export const studyClimate = (() => {
 	const clamp = (n, a = 0, b = 1) => Math.max(a, Math.min(b, n));
@@ -26,7 +26,7 @@ export const studyClimate = (() => {
 			: match
 				? (match[1] === '+' ? -1 : 1) * Number(match[2]) * 15
 				: -date.getTimezoneOffset() / 4;
-		const [latitude, longitude] = studyZones[zone] || [0, offset];
+		const [latitude, longitude] = coordinatesForTimeZone(zone) ?? [0, offset];
 		const day =
 			Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) /
 			86400000;
