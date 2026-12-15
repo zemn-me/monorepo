@@ -424,7 +424,10 @@ export function buildGarden(scene: T.Scene) {
 			// Skylight already falls with solar elevation. Suppress the shared
 			// indoor fill at night without multiplying dusk illumination twice.
 			const skyShare = w.daylight / (w.daylight + 0.10 * (1 - w.daylight));
-			const outdoorLight = 0.004 + 0.996 * skyShare;
+			// Brick, foliage and ground still return a little diffuse night sky.
+			// The scene hemisphere already attenuates with solar elevation.
+			const nightReflectance = 0.12 - 0.045 * w.cloud;
+			const outdoorLight = T.MathUtils.lerp(nightReflectance, 1, skyShare);
 			for (const [material, colour] of outdoorColours)
 				material.color.copy(colour).multiplyScalar(outdoorLight);
 			lawn.color

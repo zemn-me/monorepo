@@ -5,6 +5,8 @@ import { masonryDepth, shell, studyWindows, windowHead, windowSill } from './roo
 // east turns its garden door towards the study, across the forecourt.
 const doorX = shell.east - 0.57;
 const doorZ = shell.south - 3.18;
+const wingSpan = 3.4;
+export const wingServiceWallX = doorX - wingSpan;
 const landingDepth = 0.92;
 const tread = 0.31;
 const risers = 4;
@@ -121,8 +123,8 @@ export function buildGardenEntrance(garden: T.Group, grade: number) {
 	}
 	const south = doorZ - 1.55,
 		north = shell.north + masonryDepth;
-	const span = 3.4,
-		centreX = doorX - span / 2,
+	const span = wingSpan,
+		centreX = (doorX + wingServiceWallX) / 2,
 		depth = north - south;
 	const eaves = Math.max(2.4, shell.ceiling - 0.4),
 		base = -1.1;
@@ -151,7 +153,7 @@ export function buildGardenEntrance(garden: T.Group, grade: number) {
 		shell.ceiling - base,
 		shell.north - shell.south
 	);
-	// The outer brick face sits just behind the compressor's service chase.
+	// The return elevation meets the projecting entrance wing at the garden corner.
 	const outerRight = shell.west + masonryDepth;
 	const outerSouth = shell.south - masonryDepth;
 	// Brick backs onto the plaster shell; exposed jambs show the entire reveal.

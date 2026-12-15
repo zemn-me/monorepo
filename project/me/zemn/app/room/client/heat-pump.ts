@@ -1,6 +1,7 @@
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
-import { masonryDepth, shell } from './room-dimensions.js';
+import { shell } from './room-dimensions.js';
+import { wingServiceWallX } from './garden-entrance.js';
 
 type Mode = 'heating' | 'cooling' | 'idle';
 
@@ -58,31 +59,50 @@ export function buildHeatPump({ scene, box, mat, black }: SceneWorkshop) {
 	for (let i = 0; i < 5; i++)
 		box(bezel, x, y + 0.165, wall + 0.034 + i * 0.023, 0.77, 0.003, 0.009);
 
-	// The refrigerant lines exit behind the head and descend in a covered chase
-	// to a bracket-mounted outdoor compressor on the same exterior wall.
-	const outside = wall - masonryDepth - 0.01;
-	const pipeFoot = 0.77;
-	box(enamel, x + 0.41, (pipeFoot + y) / 2, outside - 0.033, 0.072, y - pipeFoot, 0.064);
-	box(enamel, x + 0.13, 0.64, outside - 0.225, 0.79, 0.56, 0.31);
+	// A concealed line set rises behind the head and crosses above the ceiling
+	// into the entrance wing. Only its final drop is exposed on the service wall.
+	const serviceZ = shell.south + 1.35;
+	const condenserZ = serviceZ + 0.28;
+	const chase = mat(0x6f6354, { roughness: 0.86 });
+	const aboveCeiling = shell.ceiling + 0.095;
+	const wingVoidX = (shell.east + wingServiceWallX) / 2;
+	const headConnectionX = x + 0.34;
+	const serviceX = wingServiceWallX - 0.055;
+	const line = [
+		new T.Vector3(headConnectionX, y, wall + 0.036),
+		new T.Vector3(headConnectionX, y, wall - 0.1),
+		new T.Vector3(headConnectionX, aboveCeiling, wall - 0.1),
+		new T.Vector3(headConnectionX, aboveCeiling, wall + 0.38),
+		new T.Vector3(wingVoidX, aboveCeiling, wall + 0.38),
+		new T.Vector3(wingVoidX, aboveCeiling, serviceZ),
+		new T.Vector3(wingVoidX, 2.18, serviceZ),
+		new T.Vector3(serviceX, 2.18, serviceZ),
+		new T.Vector3(serviceX, 0.70, serviceZ),
+		new T.Vector3(wingServiceWallX - 0.24, 0.70, serviceZ),
+	];
+	for (const [i, end] of line.entries()) {
+		if (!i) continue;
+		const start = line[i - 1]!;
+		box(chase, (start.x + end.x) / 2, (start.y + end.y) / 2, (start.z + end.z) / 2,
+			Math.max(0.044, Math.abs(end.x - start.x)), Math.max(0.044, Math.abs(end.y - start.y)),
+			Math.max(0.044, Math.abs(end.z - start.z)));
+	}
+	// Wall brackets leave a clear inlet behind the condenser and discharge
+	// toward the service garden, away from both study windows.
+	box(enamel, wingServiceWallX - 0.255, 0.64, condenserZ, 0.31, 0.56, 0.79);
 	for (const offset of [-0.25, 0.25]) {
-		box(bezel, x + 0.13 + offset, 0.33, outside - 0.19, 0.042, 0.047, 0.38);
-		box(bezel, x + 0.13 + offset, 0.43, outside - 0.032, 0.042, 0.23, 0.04);
+		box(bezel, wingServiceWallX - 0.22, 0.337, condenserZ + offset, 0.44, 0.046, 0.042);
+		box(bezel, wingServiceWallX - 0.02, 0.43, condenserZ + offset, 0.04, 0.23, 0.042);
 	}
 	const grille = new T.Mesh(new T.CircleGeometry(0.22, 48), black);
-	grille.position.set(x + 0.02, 0.64, outside - 0.385);
-	grille.rotation.y = Math.PI;
+	grille.name = 'Service garden condenser grille';
+	grille.position.set(wingServiceWallX - 0.411, 0.64, condenserZ - 0.095);
+	grille.rotation.y = -Math.PI / 2;
 	scene.add(grille);
 	for (let i = -7; i <= 7; i++) {
 		const dy = i * 0.028;
-		box(
-			bezel,
-			x + 0.02,
-			0.64 + dy,
-			outside - 0.389,
-			2 * Math.sqrt(0.22 ** 2 - dy ** 2),
-			0.009,
-			0.01
-		);
+		box(bezel, grille.position.x - 0.004, grille.position.y + dy, grille.position.z,
+			0.01, 0.009, 2 * Math.sqrt(0.22 ** 2 - dy ** 2));
 	}
 	const modes = ['Auto', 'Cool', 'Heat', 'Fan'] as const;
 	const speeds = ['Auto', 'Low', 'Med', 'High'] as const;
