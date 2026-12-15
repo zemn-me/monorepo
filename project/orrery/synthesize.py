@@ -23,12 +23,46 @@ def impact(samples, at, modes, level, circular=False):
             samples[(at + offset) % len(samples)] += value
             prev, value = value, coefficient * value - damping * damping * prev
 
-def clock(side):
-    samples = [0.0] * (RATE // 4)
-    modes = [(f * side, d, a) for f,d,a in [(1750,.009,.6),(3210,.005,.45),(570,.022,.29)]]
-    impact(samples, 0, modes, .9)
-    impact(samples, round(RATE*.011), modes, .24)
+def contact(samples, at, rng, level, decay, cutoff):
+    """A short, band-limited force burst from many unresolved contacts."""
+    envelope = level
+    fall = math.exp(-1 / (RATE * decay))
+    alpha = 1 - math.exp(-math.tau * cutoff / RATE)
+    low = smooth = 0.0
+    for i in range(round(6 * decay * RATE)):
+        low += alpha * (rng.uniform(-1, 1) - low)
+        smooth += .055 * (low - smooth)
+        samples[(at + i) % len(samples)] += envelope * (low - smooth)
+        envelope *= fall
+
+
+def damp(samples, cutoff, periodic=False):
+    """Two lossy stages approximate transmission through the sash or case."""
+    alpha = 1 - math.exp(-math.tau * cutoff / RATE)
+    first = second = 0.0
+    for i in range(-512 if periodic else 0, len(samples)):
+        first += alpha * (samples[i] - first)
+        second += alpha * (first - second)
+        if i >= 0:
+            samples[i] = second
     return samples
+
+
+def clock(tock):
+    rng = random.Random(1769 if tock else 1481)
+    samples = [0.0] * (RATE // 4)
+    # Opposite pallets excite the same movement and wooden case. The release
+    # and landing have different strengths and a measurable gap between them.
+    contacts = [(0, .75), (.007, .35), (.031 if tock else .028, 1.0)]
+    for seconds, force in contacts:
+        at = round(seconds * RATE)
+        contact(samples, at, rng, force * 1.7, .010, 3100 if tock else 3600)
+        modes = [(478, .029, .27), (579, .034, .26), (1030, .018, .18),
+                 (1390, .013, .18), (2310, .014, .37), (3450, .009, .17)]
+        for hz, decay, amplitude in modes:
+            impact(samples, at, [(hz, decay, amplitude * rng.uniform(.75, 1.25))], force)
+    return damp(samples, 3300)
+
 
 def paper(rng):
     samples = [0.0] * round(.43 * RATE)
@@ -49,14 +83,35 @@ def binding(mass):
     return samples
 
 def rain(rng):
-    duration = 7
+    duration = 19
     samples = [0.0] * (RATE * duration)
-    for _ in range(580):
-        radius = rng.uniform(.55, 1.8)
-        # Drop contacts excite fixed pane modes and a shorter, size-dependent splash.
-        modes = [(238,.035,.21),(487,.021,.17),(883,.017,.24),(1760/radius,.009,.58)]
-        impact(samples, rng.randrange(len(samples)), modes, .11*radius**2, circular=True)
-    return samples
+    # Filter the combined patter on the rest of the sash as heard indoors.
+    # Warm up with the end of the same noise stream to make the bed periodic.
+    noise = [rng.uniform(-1, 1) for _ in samples]
+    low = broad = rumble = 0.0
+    for i in range(-2048, len(samples)):
+        low += .052 * (noise[i] - low)
+        broad += .48 * (noise[i] - broad)
+        rumble += .02 * (low - rumble)
+        if i >= 0:
+            swell = 1 + .18 * math.sin(math.tau * i / len(samples) * 3)
+            samples[i] = swell * (.55 * (low - rumble) + .095 * broad)
+    # Each near drop loads a different point of the pane. Larger drops have
+    # longer contact times, and couple more strongly to low bending modes.
+    modes = [(195, 1, 1), (351, 2, 1), (572, 1, 2), (824, 3, 1),
+             (1215, 2, 3), (1820, 4, 3)]
+    for _ in range(duration * 37):
+        at = rng.randrange(len(samples))
+        radius = min(2.3, .4 + rng.expovariate(2))
+        force = radius ** 1.8
+        x, y = rng.random(), rng.random()
+        contact(samples, at, rng, force, .0025 + .0015 * radius, 3900 / radius)
+        for hz, m, n in modes:
+            coupling = math.sin(m * math.pi * x) * math.sin(n * math.pi * y)
+            decay = .010 * (400 / hz) ** .35
+            impact(samples, at, [(hz, decay, .16 * coupling)], force, circular=True)
+    return damp(samples, 2250, periodic=True)
+
 
 def write(folder, name, samples):
     peak = max(abs(value) for value in samples)
@@ -70,8 +125,8 @@ def write(folder, name, samples):
 if __name__ == '__main__':
     folder = Path(sys.argv[1])
     folder.mkdir(parents=True, exist_ok=True)
-    write(folder, 'tick', clock(1.08))
-    write(folder, 'tock', clock(.85))
+    write(folder, 'tick', clock(tock=False))
+    write(folder, 'tock', clock(tock=True))
     for i in range(3):
         write(folder, 'paper'+str(i), paper(random.Random(210+i)))
     for grams in (60, 200, 600):
