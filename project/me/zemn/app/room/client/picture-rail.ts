@@ -1,9 +1,9 @@
+import { shell as plaster } from './room-dimensions.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
 
 // The top bead clears the window head and leaves room for a hook below the cornice.
 const railTop = 3.244;
-const plaster = { north: -3.33, east: 3.83, south: 3.335, west: -3.83 };
 
 export function buildPictureRail({ mesh, cream }: SceneWorkshop) {
 	// Sweep the section around four mitred corners. Each ring follows the

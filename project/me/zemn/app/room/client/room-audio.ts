@@ -1,11 +1,12 @@
 import type { ContactMaterial } from './contact-material.js';
 import type { Climate } from './weather.js';
-type Point = { x: number; y: number; z: number };
+import { createRoomAcoustics, type Point } from './room-acoustics.js';
 import * as synth from './synthesis.js';
 export function createStudyAudio() {
 	const Context = window.AudioContext;
 	if (!Context) return null;
 	let ctx: AudioContext | undefined;
+	let acoustics: ReturnType<typeof createRoomAcoustics> | undefined;
 	let closed = false,
 		lastBeat = -1,
 		nextRain = 0;
@@ -16,6 +17,7 @@ export function createStudyAudio() {
 		try {
 			if (!ctx) {
 				ctx = new Context();
+				acoustics = createRoomAcoustics(ctx);
 			}
 			if (ctx.state !== 'running') await ctx.resume();
 		} catch {
@@ -53,9 +55,8 @@ export function createStudyAudio() {
 		when = 0,
 		loop = false
 	) {
-		if (closed || ctx?.state !== 'running') return;
+		if (closed || ctx?.state !== 'running' || !acoustics) return;
 		const source = ctx.createBufferSource(),
-			pan = ctx.createPanner(),
 			volume = ctx.createGain();
 		const samples = generate();
 		const buffer = ctx.createBuffer(1, samples.length, synth.sampleRate);
@@ -63,16 +64,13 @@ export function createStudyAudio() {
 		source.buffer = buffer;
 		source.playbackRate.value = rate;
 		source.loop = loop;
-		pan.panningModel = 'equalpower';
-		pan.refDistance = 0.85;
-		pan.rolloffFactor = 0.8;
-		pan.setPosition(pos.x, pos.y, pos.z);
 		volume.gain.value = gain;
-		source.connect(volume).connect(pan).connect(ctx.destination);
+		source.connect(volume);
+		const release = acoustics.connect(volume, pos);
 		source.onended = () => {
 			source.disconnect();
 			volume.disconnect();
-			pan.disconnect();
+			release();
 		};
 		source.start(when);
 		return { source, volume };
@@ -87,6 +85,7 @@ export function createStudyAudio() {
 		ms: number
 	) {
 		if (closed || ctx?.state !== 'running' || document.hidden) return;
+		acoustics?.update(eye);
 		const l = ctx.listener;
 		if (l.positionX) {
 			for (const [axis, k] of [
@@ -173,6 +172,7 @@ export function createStudyAudio() {
 		if (closed) return;
 		closed = true;
 		events.abort();
+		acoustics?.close();
 		if (ctx) {
 			ctx.onstatechange = null;
 			ctx.close().catch(() => {});
