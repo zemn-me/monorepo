@@ -1,3 +1,4 @@
+import { dialFace } from './dial-face.js';
 import { shell } from './room-dimensions.js';
 import { solarRegister } from './solar-register.js';
 import { chargeIndicator } from './charge-indicator.js';
@@ -16,7 +17,7 @@ export function buildInstrumentPanel(
 	workshop: SceneWorkshop,
 	targets: T.Object3D[]
 ) {
-	const { scene, mat, dark, brass, black, cube, sphere, surface } = workshop;
+	const { scene, mat, dark, brass, black, cube, sphere } = workshop;
 	const board = new T.Mesh(new T.BoxGeometry(1.12, 0.87, 0.044), dark);
 	board.position.set(shell.west - 0.02, 1.49, panelZ);
 	board.rotation.y = -Math.PI / 2;
@@ -35,7 +36,7 @@ export function buildInstrumentPanel(
 		group.name = title;
 		group.position.set(shell.west - 0.13, 1.66, z);
 		group.rotation.y = -Math.PI / 2;
-		const { texture } = surface(512, 512, c => {
+		const faceMaterial = dialFace(workshop, 512, 512, c => {
 			c.fillStyle = '#e9dfbc';
 			c.fillRect(0, 0, 512, 512);
 			c.translate(256, 256);
@@ -81,7 +82,7 @@ export function buildInstrumentPanel(
 		group.add(
 			new T.Mesh(
 				new T.CircleGeometry(0.212, 64),
-				mat(0xffffff, { map: texture })
+				faceMaterial
 			)
 		);
 		group.add(new T.Mesh(new T.TorusGeometry(0.213, 0.007, 12, 64), brass));
@@ -167,7 +168,7 @@ export function buildInstrumentPanel(
 		});
 	const pivotY = 265,
 		scaleRadius = 169;
-	const scale = surface(820, 292, (c, w, h) => {
+	const scale = dialFace(workshop, 820, 292, (c, w, h) => {
 		c.fillStyle = '#252f2d';
 		c.fillRect(0, 0, w, h);
 		c.textAlign = 'center';
@@ -220,7 +221,7 @@ export function buildInstrumentPanel(
 	daylight.add(frame);
 	const face = new T.Mesh(
 		new T.PlaneGeometry(width, height),
-		mat(0xffffff, { map: scale.texture })
+		scale
 	);
 	face.position.z = 0.012;
 	daylight.add(face);

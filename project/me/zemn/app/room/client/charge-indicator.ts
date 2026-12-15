@@ -1,3 +1,4 @@
+import { dialFace } from './dial-face.js';
 import * as T from 'three';
 import { graduations } from '#root/ts/math/graduations/index.js';
 import type { SceneWorkshop } from './scene-workshop.js';
@@ -5,7 +6,7 @@ import type { SceneWorkshop } from './scene-workshop.js';
 // A centre-zero moving-coil movement indicates direction. The browser
 // supplies no current magnitude, so only the three index marks are numbered.
 export function chargeIndicator(workshop: SceneWorkshop, battery: T.Group) {
-	const { brass, black, cube, sphere, mat, surface } = workshop;
+	const { brass, black, cube, sphere } = workshop;
 	const dial = new T.Group();
 	dial.name = 'Charge direction';
 	dial.position.set(0, -0.132, 0.003);
@@ -14,7 +15,7 @@ export function chargeIndicator(workshop: SceneWorkshop, battery: T.Group) {
 	const sweep = Math.PI / 3;
 	const pivotY = 165;
 	const reach = 85;
-	const face = surface(256, 256, c => {
+	const face = dialFace(workshop, 256, 256, c => {
 		c.fillStyle = '#efe5ca';
 		c.fillRect(0, 0, 256, 256);
 		c.translate(128, pivotY);
@@ -43,11 +44,11 @@ export function chargeIndicator(workshop: SceneWorkshop, battery: T.Group) {
 				-Math.cos(angle) * 108
 			);
 		}
-	}).texture;
+	});
 	dial.add(
 		new T.Mesh(
 			new T.CircleGeometry(radius, 48),
-			mat(0xffffff, { map: face })
+			face
 		)
 	);
 	dial.add(new T.Mesh(new T.TorusGeometry(radius, 0.0026, 8, 48), brass));

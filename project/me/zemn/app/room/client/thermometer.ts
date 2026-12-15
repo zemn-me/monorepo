@@ -1,3 +1,4 @@
+import { dialFace } from './dial-face.js';
 import { shell } from './room-dimensions.js';
 import * as T from 'three';
 import { graduations } from '#root/ts/math/graduations/index.js';
@@ -5,7 +6,7 @@ import { hangFromRail } from './picture-rail.js';
 import type { SceneWorkshop } from './scene-workshop.js';
 
 export function wallThermometer(workshop: SceneWorkshop) {
-	const { scene, dark, mat, surface, cube, sphere } = workshop;
+	const { scene, dark, mat, cube, sphere } = workshop;
 	const instrument = new T.Group();
 	instrument.name = 'Outdoor thermometer';
 	instrument.position.set(shell.west - 0.03, 1.53, shell.north - 1.97);
@@ -15,7 +16,7 @@ export function wallThermometer(workshop: SceneWorkshop) {
 	const mount = new T.Mesh(cube, dark);
 	mount.scale.set(0.19, 0.5, 0.036);
 	instrument.add(mount);
-	const scale = surface(360, 960, c => {
+	const scale = dialFace(workshop, 360, 960, c => {
 		c.fillStyle = '#e8dfc5';
 		c.fillRect(0, 0, 360, 960);
 		c.textAlign = 'center';
@@ -39,7 +40,7 @@ export function wallThermometer(workshop: SceneWorkshop) {
 	});
 	const face = new T.Mesh(
 		new T.PlaneGeometry(0.18, 0.48),
-		mat(0xffffff, { map: scale.texture })
+		scale
 	);
 	face.position.z = 0.019;
 	instrument.add(face);

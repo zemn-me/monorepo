@@ -1,3 +1,4 @@
+import { dialFace } from './dial-face.js';
 import { shell } from './room-dimensions.js';
 import { graduations } from '#root/ts/math/graduations/index.js';
 import { hangFromRail } from './picture-rail.js';
@@ -10,7 +11,7 @@ const gravity = 9.80665;
 const halfSweep = Math.PI * 0.38;
 
 function instrument(workshop: SceneWorkshop) {
-	const { scene, brass, dark, black, surface, mat } = workshop;
+	const { scene, brass, dark, black } = workshop;
 	const casework = new T.Group();
 	casework.name = 'Three-axis accelerometer';
 	casework.position.set(shell.west - 0.03, 1.55, shell.north - 0.42);
@@ -21,7 +22,7 @@ function instrument(workshop: SceneWorkshop) {
 	for (const x of [-0.155, 0.155])
 		hangFromRail(workshop, casework, 'west', [new T.Vector3(x, 0.523, 0)]);
 
-	const plate = surface(720, 114, c => {
+	const plate = dialFace(workshop, 720, 114, c => {
 		c.fillStyle = '#c1a478';
 		c.fillRect(0, 0, 720, 114);
 		c.strokeStyle = c.fillStyle = '#352c20';
@@ -32,7 +33,7 @@ function instrument(workshop: SceneWorkshop) {
 	});
 	const title = new T.Mesh(
 		new T.PlaneGeometry(0.344, 0.055),
-		mat(0xffffff, { map: plate.texture })
+		plate
 	);
 	title.position.set(0, 0.47, 0.032);
 	casework.add(title);
@@ -49,7 +50,7 @@ function instrument(workshop: SceneWorkshop) {
 	const needleGeometry = new T.ShapeGeometry(needleShape);
 	const cap = new T.SphereGeometry(0.009, 16, 8);
 	const needles = axes.map((axis, i) => {
-		const face = surface(512, 512, c => {
+		const face = dialFace(workshop, 512, 512, c => {
 			c.fillStyle = '#f3e5c5';
 			c.fillRect(0, 0, 512, 512);
 			c.translate(256, 256);
@@ -90,7 +91,7 @@ function instrument(workshop: SceneWorkshop) {
 		dial.position.set(0, 0.279 - 0.31 * i, 0.038);
 		casework.add(dial);
 		dial.add(
-			new T.Mesh(faceGeometry, mat(0xffffff, { map: face.texture })),
+			new T.Mesh(faceGeometry, face),
 			new T.Mesh(bezel, brass)
 		);
 		const needle = new T.Mesh(needleGeometry, black);

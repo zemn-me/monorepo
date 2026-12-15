@@ -171,13 +171,15 @@ export function createSceneWorkshop(
 			ctx: CanvasRenderingContext2D,
 			width: number,
 			height: number
-		) => void
+		) => void,
+		pixelScale = 1
 	) {
 		const c = document.createElement('canvas');
-		c.width = w;
-		c.height = h;
+		c.width = Math.round(w * pixelScale);
+		c.height = Math.round(h * pixelScale);
 		const ctx = c.getContext('2d');
 		if (!ctx) throw new Error('Canvas 2D is unavailable');
+		ctx.scale(c.width / w, c.height / h);
 		paint(ctx, w, h);
 		const texture = new T.CanvasTexture(c);
 		texture.colorSpace = T.SRGBColorSpace;

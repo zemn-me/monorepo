@@ -1,12 +1,13 @@
+import { dialFace } from './dial-face.js';
 import { bureauZ, shell } from './room-dimensions.js';
 import { graduations } from '#root/ts/math/graduations/index.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
 
 export function buildClock(workshop: SceneWorkshop, logo: HTMLImageElement) {
-	const { scene, mat, brass, black, surface } = workshop;
+	const { scene, brass, black } = workshop;
 	// A local-time clock with the site's Time Eye engraved below its hands.
-	const clockFace = surface(640, 640, c => {
+	const clockFace = dialFace(workshop, 640, 640, c => {
 		c.fillStyle = '#f3eee1';
 		c.fillRect(0, 0, 640, 640);
 		c.translate(320, 320);
@@ -53,14 +54,14 @@ export function buildClock(workshop: SceneWorkshop, logo: HTMLImageElement) {
 			c.restore();
 		}
 		c.drawImage(logo, -logo.width / 2, 57);
-	}).texture;
+	});
 	const clock = new T.Group();
 	scene.add(clock);
 	clock.position.set(shell.west - 0.295, 1.99, bureauZ);
 	clock.rotation.y = -Math.PI / 2;
 	const dial = new T.Mesh(
 		new T.CircleGeometry(0.335, 72),
-		mat(0xffffff, { map: clockFace })
+		clockFace
 	);
 	clock.add(dial);
 	const bezel = new T.Mesh(new T.TorusGeometry(0.34, 0.024, 12, 72), brass);
