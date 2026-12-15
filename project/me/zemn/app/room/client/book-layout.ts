@@ -1,3 +1,10 @@
+export interface BookSpread {
+	label: string;
+	pages: string[][];
+	titleLeaf?: boolean;
+	endpaper?: boolean;
+	directory?: { label: string; detail?: string; targets: number[] }[][];
+}
 export function wrap(
 	c: CanvasRenderingContext2D,
 	text: string,
@@ -55,10 +62,7 @@ export function paginate(
 		result.push({ label, pages: pages.slice(i, i + 2) });
 	return result;
 }
-export function edition(
-	spreads: { label: string; pages: string[][] }[],
-	binding: keyof typeof bindings
-) {
+export function edition(spreads: BookSpread[], binding: keyof typeof bindings) {
 	const pages = spreads.reduce((sum, spread) => sum + spread.pages.length, 0);
 	const { board, square } = bindings[binding];
 	const leaves = Math.ceil(pages / 2);

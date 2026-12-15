@@ -127,7 +127,7 @@ export async function createReadingRoom(
 	});
 	terrestrial.earth.userData.action = 'globe';
 	targets.push(terrestrial.earth);
-	const bookcase = buildBookcase(workshop, archive, targets);
+	const bookcase = buildBookcase(workshop, archive, profile.author, targets);
 	layCarpet(workshop, rugPhoto);
 	const desk = buildWritingDesk(
 		workshop,

@@ -4,6 +4,8 @@ export interface CatalogueEntry {
 	dateLabel: string;
 	title: string;
 	description: string;
+	subjects?: string[];
+	publisher?: string;
 	href?: string;
 	manuscript: { paragraphs: string[]; letter: boolean } | null;
 }

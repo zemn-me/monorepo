@@ -59,6 +59,8 @@ export async function catalogue(now: Date, languages: readonly string[] = []) {
 
 			return {
 				id: event.id,
+				publisher: event.publisher?.text,
+				subjects: [...(event.tags ?? []), event.employer, event.publisher].flatMap(term => term ? [term.text] : []),
 				title: event.title.text,
 				description: event.description?.text ?? '',
 				href,

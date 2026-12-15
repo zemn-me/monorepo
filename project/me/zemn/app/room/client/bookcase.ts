@@ -1,3 +1,4 @@
+import { annualMatter, titleLeaf } from './book-matter.js';
 import { buildBookcaseJoinery } from './bookcase-joinery.js';
 import { contactMaterial, soundsLike } from './contact-material.js';
 import * as T from 'three';
@@ -8,6 +9,7 @@ import { wrap, edition, paginate } from './book-layout.js';
 export function buildBookcase(
 	workshop: SceneWorkshop,
 	archive: CatalogueEntry[],
+	author: string,
 	targets: T.Object3D[]
 ) {
 	const {
@@ -31,7 +33,7 @@ export function buildBookcase(
 	const books = years.flatMap(year => {
 		const entries = archive.filter(entry => entry.year === year);
 		measure.font = '35px Georgia';
-		const spreads = entries.flatMap(e => {
+		const sectionsByEntry = entries.map(e => {
 			const lines = wrap(measure, e.description || e.title, 643),
 				sections = [];
 			for (let j = 0; j < lines.length; j += 14)
@@ -42,8 +44,14 @@ export function buildBookcase(
 						lines.slice(j, j + 14),
 					],
 				});
-			return sections;
+			return {
+				title: e.title,
+				detail: [e.dateLabel, e.publisher].filter(Boolean).join(' · '),
+				subjects: e.subjects,
+				spreads: sections,
+			};
 		});
+		const spreads = sectionsByEntry.flatMap(e => e.spreads);
 		const pages = spreads.reduce(
 			(sum, spread) => sum + spread.pages.length,
 			0
@@ -51,7 +59,22 @@ export function buildBookcase(
 		const kind =
 			pages <= 4 ? 'leaflet' : pages <= 12 ? 'pamphlet' : 'annual';
 		const annual = {
-			...edition(spreads, kind === 'annual' ? 'hardcover' : kind),
+			...edition(
+				kind === 'annual'
+					? annualMatter(
+							sectionsByEntry,
+							titleLeaf(
+								workshop.text('Annual record'),
+								author,
+								year + ' · ' + workshop.text('Compiled by')
+							),
+							workshop.text('Contents'),
+							workshop.text('Index'),
+							workshop.languages
+						)
+					: spreads,
+				kind === 'annual' ? 'hardcover' : kind
+			),
 			kind,
 			year,
 			title: '',
@@ -63,7 +86,12 @@ export function buildBookcase(
 			if (!printed.length) return [];
 			return [
 				{
-					...edition(printed, 'hardcover'),
+					...edition(
+						manuscript.letter
+							? printed
+							: [titleLeaf(title, author), ...printed],
+						'pamphlet'
+					),
 					kind: 'article',
 					year,
 					title,
