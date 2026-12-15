@@ -1,3 +1,4 @@
+import { soundsLike } from './contact-material.js';
 import * as T from 'three';
 
 const bindingColours = [
@@ -19,7 +20,9 @@ export function createSceneWorkshop(
 		color: T.ColorRepresentation,
 		params: T.MeshStandardMaterialParameters = {}
 	) => new T.MeshStandardMaterial({ color, roughness: 0.72, ...params });
-	const cloth = bindingColours.map(colour => mat(colour));
+	const cloth = bindingColours.map(colour =>
+		soundsLike(mat(colour), 'fabric')
+	);
 	const timber = mat(0xf3e2d0, { map: oak, roughness: 0.39 }),
 		dark = mat(0xcfc1b3, { map: oak, roughness: 0.46 }),
 		trim = mat(0xdfc7ac, { map: oak, roughness: 0.42 });
@@ -36,6 +39,11 @@ export function createSceneWorkshop(
 	const brass = mat(0xc5a15f, { metalness: 0.78, roughness: 0.26 }),
 		black = mat(0x302c25),
 		leather = mat(0x853e28, { roughness: 0.49 });
+	for (const m of [timber, dark, trim, panelGreen]) soundsLike(m, 'wood');
+	for (const m of [green, cream]) soundsLike(m, 'plaster');
+	soundsLike(brass, 'metal');
+	soundsLike(leather, 'leather');
+	soundsLike(paper, 'paper');
 	const cube = new T.BoxGeometry(),
 		sphere = new T.SphereGeometry(1, 32, 24),
 		cylinder = new T.CylinderGeometry(1, 1, 1, 40);

@@ -1,3 +1,4 @@
+import { soundsLike } from './contact-material.js';
 import type { RoomProfile } from './entry.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
@@ -109,7 +110,8 @@ export function buildWritingDesk(
 				c.stroke();
 			}
 	}).texture;
-	picture(0, 0.8685, dz, 2.32, 0.82, tooling, -Math.PI / 2);
+	const insert = picture(0, 0.8685, dz, 2.32, 0.82, tooling, -Math.PI / 2);
+	soundsLike(insert.material, 'leather');
 	// Incoming letters stand behind the open ledger, within reach of the chair.
 	const rackX = 0.46,
 		rackZ = -1.12,
@@ -122,7 +124,11 @@ export function buildWritingDesk(
 	] as const) {
 		box(timber, rackX, rackY + 0.012 + h / 2, rackZ + z, 0.236, h, 0.008);
 	}
-	const letterStock = [paper, mat(0xc5ba9a), mat(0xc4cbc1)];
+	const letterStock = [
+		paper,
+		soundsLike(mat(0xc5ba9a), 'paper'),
+		soundsLike(mat(0xc4cbc1), 'paper'),
+	];
 	for (const [i, z] of [-0.034, -0.024, 0.019, 0.028].entries()) {
 		const h = [0.142, 0.134, 0.125, 0.104][i]!;
 		box(

@@ -1,3 +1,4 @@
+import type { ContactMaterial } from './contact-material.js';
 import type { Climate } from './weather.js';
 type Point = { x: number; y: number; z: number };
 import * as synth from './synthesis.js';
@@ -121,6 +122,9 @@ export function createStudyAudio() {
 			if (drop) nextRain = when + drop.source.buffer!.duration;
 		}
 	}
+	function tap(pos: Point, material: ContactMaterial) {
+		play(() => synth.surfaceTap(material), pos, 0.2);
+	}
 	function paper(pos: Point, durationSeconds = 0.36) {
 		play(() => synth.pageTurn(durationSeconds), pos, 0.24);
 	}
@@ -177,7 +181,17 @@ export function createStudyAudio() {
 			ctx.close().catch(() => {});
 		}
 	}
-	return { unlock, update, paper, book, drawer, gear, switchSound, close };
+	return {
+		unlock,
+		update,
+		tap,
+		paper,
+		book,
+		drawer,
+		gear,
+		switchSound,
+		close,
+	};
 }
 
 export type StudyAudio = ReturnType<typeof createStudyAudio>;

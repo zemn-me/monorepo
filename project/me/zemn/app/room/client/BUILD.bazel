@@ -18,6 +18,7 @@ ts_project(
         "carpet.ts",
         "chairs.ts",
         "clock.ts",
+        "contact-material.ts",
         "curtains.ts",
         "door-handle.ts",
         "entry.ts",
@@ -76,6 +77,7 @@ filegroup(
         "carpet.ts",
         "chairs.ts",
         "clock.ts",
+        "contact-material.ts",
         "curtains.ts",
         "door-handle.ts",
         "drawer_clearance_test.ts",
@@ -93,6 +95,7 @@ filegroup(
         "room-raycast.ts",
         "scene-workshop.ts",
         "stationery.ts",
+        "surface_tap_test.ts",
         "svg-image.ts",
         "synthesis.ts",
         "wall-art.ts",
@@ -107,7 +110,10 @@ filegroup(
 
 ts_project(
     name = "client_tests",
-    srcs = ["drawer_clearance_test.ts"],
+    srcs = [
+        "drawer_clearance_test.ts",
+        "surface_tap_test.ts",
+    ],
     visibility = ["//:__subpackages__"],
     deps = [
         ":client",
@@ -120,7 +126,10 @@ ts_project(
 
 jest_test(
     name = "tests",
-    srcs = ["drawer_clearance_test.js"],
+    srcs = [
+        "drawer_clearance_test.js",
+        "surface_tap_test.js",
+    ],
     visibility = ["//:__subpackages__"],
     deps = [":client_tests"],
 )

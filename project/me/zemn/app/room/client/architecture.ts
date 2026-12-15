@@ -1,4 +1,5 @@
 import { buildPictureRail } from './picture-rail.js';
+import { soundsLike } from './contact-material.js';
 import * as T from 'three';
 import { buildDoorHandle } from './door-handle.js';
 import type { SceneWorkshop } from './scene-workshop.js';
@@ -22,7 +23,15 @@ export function buildArchitecture(
 		box,
 	} = workshop;
 	// Plaster, painted wainscot, cornice and exposed casement in a complete shell.
-	box(mat(0xbaa180, { map: floorMap }), 0, -0.06, 0, 7.8, 0.12, 6.8);
+	box(
+		soundsLike(mat(0xbaa180, { map: floorMap }), 'wood'),
+		0,
+		-0.06,
+		0,
+		7.8,
+		0.12,
+		6.8
+	);
 	box(cream, 0, 3.55, 0, 7.8, 0.12, 6.8);
 	box(green, -3.9, 1.75, 0, 0.14, 3.5, 6.8);
 	box(green, 3.9, 1.75, 0, 0.14, 3.5, 6.8);

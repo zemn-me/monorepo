@@ -1,3 +1,4 @@
+import { soundsLike } from './contact-material.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
 import type { DrawerMotion } from './writing-desk.js';
@@ -36,6 +37,8 @@ export function buildChartBureau({
 		line = mat(0x402e23),
 		pearl = mat(0xd4ba88),
 		felt = mat(0x253c35);
+	soundsLike(wood, 'wood');
+	soundsLike(felt, 'fabric');
 	function piece(
 		g: T.BufferGeometry,
 		m: T.Material,
@@ -75,7 +78,10 @@ export function buildChartBureau({
 	) {
 		return piece(
 			new T.PlaneGeometry(w, h),
-			mat(0xffffff, { map: texture, roughness: 0.42 }),
+			soundsLike(
+				mat(0xffffff, { map: texture, roughness: 0.42 }),
+				'glass'
+			),
 			x,
 			y,
 			z,

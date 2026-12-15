@@ -1,4 +1,5 @@
 import type { Climate } from './weather.js';
+import { soundsLike } from './contact-material.js';
 import * as T from 'three';
 // Local coordinates are metres along the outside of the study's four-by-three sash.
 export function createWindowRain(
@@ -105,7 +106,7 @@ export function createWindowRain(
 	glass.name = 'Window glass';
 	glass.position.set(-3.27 + width / 2, 0.91 + height / 2, -3.454);
 	glass.renderOrder = 1;
-	glass.raycast = () => {};
+	soundsLike(glass.material, 'glass');
 	scene.add(glass);
 	const drops = new T.InstancedMesh(
 		new T.PlaneGeometry(2, 2),

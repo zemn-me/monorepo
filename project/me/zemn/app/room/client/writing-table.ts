@@ -1,3 +1,4 @@
+import { soundsLike } from './contact-material.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
 
@@ -23,7 +24,7 @@ export function buildWritingTable(workshop: SceneWorkshop, hide: T.Texture) {
 	box(timber, 3.35, writingTop - 0.036, 0.16, 0.87, 0.072, 2.18);
 	// The two flat-file pedestals support the writing surface.
 	for (const x of [3.02, 3.68]) box(trim, x, 0.66, 0.16, 0.045, 0.06, 2.0);
-	const blotter = mat(0x525647, { map: hide });
+	const blotter = soundsLike(mat(0x525647, { map: hide }), 'leather');
 	box(blotter, 3.27, writingTop + 0.003, 0.19, 0.54, 0.006, 0.72);
 	// A working plot with a ruled graticule, observation crosses and one corrected sight.
 	const note = surface(960, 730, (c, w, h) => {
@@ -102,6 +103,8 @@ export function buildWritingTable(workshop: SceneWorkshop, hide: T.Texture) {
 		-Math.PI / 2
 	);
 	draft.rotateZ(-1.52);
+	soundsLike(draft.material, 'paper');
+	soundsLike(under.material, 'paper');
 	draft.material.roughness = 1;
 	draft.name = 'Meridian field sheet';
 	under.name = 'Lower field sheet';

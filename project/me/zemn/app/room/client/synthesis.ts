@@ -1,3 +1,4 @@
+import type { ContactMaterial } from './contact-material.js';
 // The material models use the same 24 kHz bandwidth as the reference comparisons.
 // Web Audio resamples these mono pressure signals to the output device's rate.
 export const sampleRate = 24000;
@@ -101,6 +102,103 @@ function finish(out: Signal, cutoff?: number) {
 	return out;
 }
 
+// A fingertip supplies a short, slightly variable impulse. Hard surfaces ring
+// in several modes. Compliant coverings absorb the high frequencies and energy.
+const tapProfiles: Record<
+	ContactMaterial,
+	{ modes: Mode[]; cutoff: number; contactTime: number; level: number }
+> = {
+	wood: {
+		modes: [
+			[230, 0.026, 0.48],
+			[540, 0.017, 0.28],
+			[1150, 0.009, 0.14],
+		],
+		cutoff: 2900,
+		contactTime: 0.003,
+		level: 0.58,
+	},
+	metal: {
+		modes: [
+			[860, 0.065, 0.27],
+			[2040, 0.044, 0.19],
+			[3510, 0.024, 0.12],
+		],
+		cutoff: 4900,
+		contactTime: 0.0015,
+		level: 0.52,
+	},
+	glass: {
+		modes: [
+			[550, 0.048, 0.38],
+			[1460, 0.038, 0.23],
+			[2820, 0.028, 0.13],
+		],
+		cutoff: 4200,
+		contactTime: 0.002,
+		level: 0.54,
+	},
+	plaster: {
+		modes: [
+			[320, 0.009, 0.35],
+			[740, 0.006, 0.16],
+		],
+		cutoff: 1900,
+		contactTime: 0.004,
+		level: 0.48,
+	},
+	fabric: {
+		modes: [[125, 0.009, 0.12]],
+		cutoff: 820,
+		contactTime: 0.009,
+		level: 0.17,
+	},
+	leather: {
+		modes: [
+			[165, 0.016, 0.34],
+			[410, 0.009, 0.12],
+		],
+		cutoff: 1350,
+		contactTime: 0.006,
+		level: 0.31,
+	},
+	paper: {
+		modes: [
+			[630, 0.008, 0.18],
+			[1510, 0.005, 0.09],
+		],
+		cutoff: 3700,
+		contactTime: 0.005,
+		level: 0.28,
+	},
+	solid: {
+		modes: [
+			[380, 0.017, 0.33],
+			[970, 0.009, 0.18],
+		],
+		cutoff: 2300,
+		contactTime: 0.003,
+		level: 0.44,
+	},
+};
+export function surfaceTap(
+	material: ContactMaterial,
+	striker: 'finger' | 'book cover' = 'finger'
+) {
+	const { modes, cutoff, contactTime, level } = tapProfiles[material];
+	const out = samples(
+		7 * Math.max(contactTime, ...modes.map(mode => mode[1]))
+	);
+	const force = level * between(0.83, 1);
+	// A broad book edge couples more strongly to low modes than a fingertip.
+	const bandwidth = striker === 'book cover' ? cutoff * 0.55 : cutoff;
+	contact(out, 0, 0.66 * force, contactTime, bandwidth);
+	for (const [hz, decay, strength] of modes)
+		impact(out, 0, [[hz, decay, strength]], force * between(0.68, 1));
+	damper(bandwidth)(out);
+	return out;
+}
+
 export function escapement(tock: boolean) {
 	const out = samples(0.25);
 	const modes: Mode[] = [
@@ -188,6 +286,12 @@ export function binding(grams: number, landing: boolean) {
 				0.13 * pressure * Math.random()
 			);
 		}
+	if (landing) {
+		const shelf = surfaceTap('wood', 'book cover');
+		const start = Math.round(time * sampleRate);
+		for (let i = 0; i < Math.min(shelf.length, out.length - start); i++)
+			out[start + i] = out[start + i]! + shelf[i]! * Math.sqrt(mass);
+	}
 	return finish(out, (landing ? 1500 : 1650) * (0.22 / mass) ** 0.25);
 }
 

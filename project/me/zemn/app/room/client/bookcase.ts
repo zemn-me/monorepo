@@ -1,3 +1,4 @@
+import { contactMaterial, soundsLike } from './contact-material.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
 import type { CatalogueEntry } from './entry.js';
@@ -279,7 +280,10 @@ export function buildBookcase(
 			).texture;
 			const label = new T.Mesh(
 				new T.PlaneGeometry(1, 1),
-				mat(0xffffff, { map: texture })
+				soundsLike(
+					mat(0xffffff, { map: texture }),
+					contactMaterial(binding.material)
+				)
 			);
 			label.position.z = 0.5 + 0.0001 / depth;
 			binding.add(label);

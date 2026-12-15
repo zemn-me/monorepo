@@ -8,6 +8,7 @@ import type { buildWritingDesk } from './writing-desk.js';
 import type { buildBookcase } from './bookcase.js';
 import type { createBookHandling } from './book-handling.js';
 import type { StudyAudio } from './room-audio.js';
+import { contactMaterial } from './contact-material.js';
 import { firstSolidHit } from './room-raycast.js';
 import * as T from 'three';
 
@@ -160,12 +161,21 @@ export function createRoomControls({
 				reading.isReading ? [spread] : targets.filter(availableTarget),
 				false
 			)[0];
-		if (!hit) return;
 		if (!reading.isReading) {
 			// Prevent reaching through a desk or a shelf to an object on the far side.
 			const solidHit = firstSolidHit(ray, scene, rig, held, floorTarget);
-			if (solidHit && solidHit.distance + 0.018 < hit.distance) return;
+			if (solidHit?.object instanceof T.Mesh) {
+				const materials = solidHit.object.material;
+				const material = Array.isArray(materials)
+					? materials[solidHit.face?.materialIndex ?? 0]
+					: materials;
+				if (material)
+					sound?.tap(solidHit.point, contactMaterial(material));
+			}
+			if (solidHit && hit && solidHit.distance + 0.018 < hit.distance)
+				return;
 		}
+		if (!hit) return;
 		if (reading.isReading) {
 			if (!hit.uv) return;
 			reading.readSpread(hit.uv.x);
@@ -329,6 +339,7 @@ export function createRoomControls({
 				);
 			}
 			el.onpointerdown = e => {
+				sound?.unlock();
 				aim(e);
 				start = {
 					x: e.clientX,

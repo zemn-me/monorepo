@@ -1,5 +1,6 @@
 import type { createBookHandling } from './book-handling.js';
 import type { RoomProfile } from './entry.js';
+import { soundsLike } from './contact-material.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
 import type { CatalogueEntry } from './entry.js';
@@ -74,7 +75,7 @@ export function buildArchiveFolio(
 	for (let i = 0; i < visibleGatherings; i++) {
 		const leaf = mesh(
 			paperSurface(i / visibleGatherings),
-			mat(i % 4 === 0 ? 0xd3c7a9 : 0xe0d3ae),
+			soundsLike(mat(i % 4 === 0 ? 0xd3c7a9 : 0xe0d3ae), 'paper'),
 			folioX,
 			folioY + 0.013,
 			folioZ + 0.012
@@ -83,7 +84,10 @@ export function buildArchiveFolio(
 	}
 	const book = mesh(
 		paperSurface(1),
-		mat(0xffffff, { map: page.texture, roughness: 0.94 }),
+		soundsLike(
+			mat(0xffffff, { map: page.texture, roughness: 0.94 }),
+			'paper'
+		),
 		folioX,
 		folioY + 0.013,
 		folioZ + 0.012
