@@ -7,7 +7,7 @@ export function createWindowRain(
 	sash: T.Group,
 	exterior: T.CubeTexture,
 	roomReflection: T.Texture,
-	lamps: readonly [T.Light, T.Light, T.Light],
+	lamps: readonly [T.Light, T.Light, T.Light, T.Light],
 	targets: T.Object3D[],
 	toggle: () => void,
 	exposed: (y: number) => boolean
@@ -39,20 +39,20 @@ export function createWindowRain(
 		outside: { value: exterior },
 		glassContrast: { value: 1 },
 		inside: { value: roomReflection },
-		lampPower: { value: new T.Vector3() },
+		lampPower: { value: new T.Vector4() },
 		lampPos: { value: lamps.map(light => light.position) },
 	};
 	const optics = `
     uniform float glassContrast;
     uniform samplerCube outside;
     uniform sampler2D inside;
-    uniform vec3 lampPower,lampPos[3];
+    uniform vec4 lampPower;uniform vec3 lampPos[4];
     varying vec3 world;
     vec3 transmitted(vec3 ray){return textureCube(outside,ray).rgb;}
     vec3 reflected(vec3 ray,float sharpness){
       vec2 uv=vec2(.5-atan(ray.x,ray.z)/3.14159,.5+asin(clamp(ray.y,-1.,1.))/2.4);
       vec3 room=texture2D(inside,clamp(uv,.002,.998)).rgb*.28;
-      for(int i=0;i<3;i++){
+      for(int i=0;i<4;i++){
         vec3 path=lampPos[i]-world;
         float lobe=pow(max(dot(normalize(path),ray),0.),sharpness);
         room+=vec3(1.,.69,.39)*lobe*22.*lampPower[i]/(1.+.16*dot(path,path));
@@ -252,7 +252,8 @@ export function createWindowRain(
 		uniforms.lampPower.value.set(
 			lamps[0].intensity,
 			lamps[1].intensity,
-			lamps[2].intensity
+			lamps[2].intensity,
+			lamps[3].intensity
 		);
 		const intensity = w.kind === 'rain' ? w.wet : 0;
 		if (!started) {

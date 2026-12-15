@@ -181,7 +181,12 @@ export async function createReadingRoom(
 	const weather = buildWindowWeather(
 		workshop,
 		renderer,
-		[lighting.lamp, lighting.pendant, bureauLight.bureauLamp],
+		[
+			lighting.lamp,
+			lighting.pendant,
+			bureauLight.bureauLamp,
+			lighting.bracket,
+		],
 		instruments.setWeather,
 		sun,
 		skyLight,

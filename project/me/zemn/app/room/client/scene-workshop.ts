@@ -25,7 +25,7 @@ export function createSceneWorkshop(
 	const cloth = bindingColours.map(colour =>
 		soundsLike(mat(colour), 'fabric')
 	);
-	const timber = mat(0xf3e2d0, { map: oak, roughness: 0.39 }),
+	const timber = mat(0xf3e2d0, { map: oak, roughness: 0.51 }),
 		dark = mat(0xcfc1b3, { map: oak, roughness: 0.46 }),
 		trim = mat(0xdfc7ac, { map: oak, roughness: 0.42 });
 	for (const tex of [plaster, hide]) {

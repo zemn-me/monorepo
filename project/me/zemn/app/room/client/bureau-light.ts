@@ -119,7 +119,11 @@ export function buildBureauLight(
 	bureauLamp.shadow.camera.far = 8;
 	bureauLamp.shadow.bias = -0.0002;
 	bureauLamp.target.position.copy(lip).add(axis);
-	scene.add(bureauLamp, bureauLamp.target);
+	// The open reflector returns a small fraction of the bulb's output onto
+	// the cabinet and the bracket itself.
+	const spill = new T.PointLight(0xffd5a8, electric * 0.1, 2.1, 2);
+	spill.position.copy(lip).addScaledVector(axis, 0.05);
+	scene.add(bureauLamp, bureauLamp.target, spill);
 	const bureauKnob = tubeBetween(
 		A(3.44, 1.105, -0.31),
 		A(3.397, 1.105, -0.31),
@@ -163,6 +167,7 @@ export function buildBureauLight(
 	function updateLight() {
 		bureauLamp.intensity = knobOn && supplyOn ? electric * 0.8 : 0;
 		glass.emissiveIntensity = bureauLamp.intensity ? 0.48 : 0;
+		spill.intensity = bureauLamp.intensity ? electric * 0.1 : 0;
 	}
 	function switchBureau() {
 		knobOn = !knobOn;

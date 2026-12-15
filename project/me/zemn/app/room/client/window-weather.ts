@@ -10,7 +10,7 @@ import { createWindowRain } from './window-rain.js';
 export function buildWindowWeather(
 	workshop: SceneWorkshop,
 	renderer: T.WebGLRenderer,
-	lights: readonly [T.Light, T.Light, T.Light],
+	lights: readonly [T.Light, T.Light, T.Light, T.Light],
 	setWeatherInstruments: (climate: Climate) => void,
 	sun: T.DirectionalLight,
 	skyLight: T.HemisphereLight,
