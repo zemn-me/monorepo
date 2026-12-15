@@ -1,12 +1,16 @@
+import type { SceneWorkshop } from './scene-workshop.js';
+import type { Climate } from './weather.js';
 import * as T from 'three';
 
 const rad = Math.PI / 180;
 const radius = 0.245;
 const sphereHeight = 1.04;
 
-type Land = { features: { geometry: { coordinates: number[][][] } }[] };
+export type Land = {
+	features: { geometry: { coordinates: [number, number][][] } }[];
+};
 
-function cartography(land: Land, surface) {
+function cartography(land: Land, surface: SceneWorkshop['surface']) {
 	return surface(
 		2048,
 		1024,
@@ -94,6 +98,9 @@ export function buildTerrestrialGlobe({
 	surface,
 	land,
 	climate,
+}: Pick<SceneWorkshop, 'scene' | 'timber' | 'brass' | 'surface'> & {
+	land: Land;
+	climate: Climate;
 }) {
 	const stand = new T.Group();
 	stand.name = 'Terrestrial globe';
@@ -267,8 +274,14 @@ export function buildTerrestrialGlobe({
 		brass
 	);
 	for (const sign of [-1, 1]) {
-		const bearing = new T.Mesh(new T.BoxGeometry(0.024, 0.014, 0.016), brass);
-		bearing.quaternion.setFromUnitVectors(new T.Vector3(1, 0, 0), horizontal);
+		const bearing = new T.Mesh(
+			new T.BoxGeometry(0.024, 0.014, 0.016),
+			brass
+		);
+		bearing.quaternion.setFromUnitVectors(
+			new T.Vector3(1, 0, 0),
+			horizontal
+		);
 		bearing.position.copy(horizontal).multiplyScalar(sign * 0.266);
 		bearing.position.y = sphereHeight;
 		stand.add(bearing);
@@ -282,7 +295,7 @@ export function buildTerrestrialGlobe({
 		stand.add(trunnion);
 	}
 	stand.traverse(o => {
-		if (o.isMesh) {
+		if (o instanceof T.Mesh) {
 			o.castShadow = true;
 			o.receiveShadow = true;
 		}

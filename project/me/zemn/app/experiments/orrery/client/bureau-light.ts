@@ -1,15 +1,24 @@
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
 
-export function buildBureauLight(workshop: SceneWorkshop, targets, electric) {
+export function buildBureauLight(
+	workshop: SceneWorkshop,
+	targets: T.Object3D[],
+	electric: number
+) {
 	const { scene, mat, brass, black, sphere, mesh, torus } = workshop;
 	// Wired swing-arm bracket on the left upright, above the seated writer's hand.
-	const joint = (x, y, z, r) => {
+	const joint = (x: number, y: number, z: number, r: number) => {
 		const part = mesh(sphere, brass, x, y, z);
 		part.scale.setScalar(r);
 		return part;
 	};
-	function tubeBetween(a, b, r, material) {
+	function tubeBetween(
+		a: T.Vector3,
+		b: T.Vector3,
+		r: number,
+		material: T.Material
+	) {
 		const delta = b.clone().sub(a),
 			mid = a.clone().lerp(b, 0.5);
 		const part = mesh(
@@ -25,7 +34,7 @@ export function buildBureauLight(workshop: SceneWorkshop, targets, electric) {
 		);
 		return part;
 	}
-	const A = (x, y, z) => new T.Vector3(x, y, z);
+	const A = (x: number, y: number, z: number) => new T.Vector3(x, y, z);
 	const bracket = A(3.535, 1.18, -0.31),
 		elbow = A(3.31, 1.18, -0.38),
 		socket = A(3.21, 1.22, -0.1);
@@ -44,8 +53,8 @@ export function buildBureauLight(workshop: SceneWorkshop, targets, electric) {
 		side: T.DoubleSide,
 	});
 	const lining = mat(0xf0ddb5, { roughness: 0.43, side: T.DoubleSide });
-	function bell(material, inset) {
-		const contour = [
+	function bell(material: T.Material, inset: number) {
+		const contour: [number, number][] = [
 			[0.025, 0],
 			[0.041, 0.013],
 			[0.057, 0.041],

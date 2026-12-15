@@ -1,10 +1,8 @@
-load("@aspect_rules_ts//ts:defs.bzl", "ts_config")
 load("//bzl:rules.bzl", "bazel_lint")
 
-ts_config(
+alias(
     name = "tsconfig",
-    src = "tsconfig.json",
-    deps = ["@monorepo//:tsconfig"],
+    actual = "//:tsconfig",
 )
 
 bazel_lint(

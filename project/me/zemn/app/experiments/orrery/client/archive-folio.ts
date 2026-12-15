@@ -1,3 +1,5 @@
+import type { createBookHandling } from './book-handling.js';
+import type { RoomProfile } from './entry.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
 import type { CatalogueEntry } from './entry.js';
@@ -7,8 +9,8 @@ export function buildArchiveFolio(
 	workshop: SceneWorkshop,
 	archive: CatalogueEntry[],
 	initialYear: string,
-	profile,
-	targets
+	profile: RoomProfile,
+	targets: T.Object3D[]
 ) {
 	const { mat, dark, leather, box, mesh, surface } = workshop;
 	const page = surface(1536, 864, () => {}),
@@ -34,6 +36,7 @@ export function buildArchiveFolio(
 		rest.rotation.y = -Math.PI / 2;
 	}
 	const measure = document.createElement('canvas').getContext('2d');
+	if (!measure) throw new Error('Canvas 2D is unavailable');
 	measure.font = '39px Georgia';
 	const folioOffsets = [0];
 	for (const entry of archive) {
@@ -43,14 +46,14 @@ export function buildArchiveFolio(
 				wrap(measure, entry.description || entry.title, 648).length / 10
 			)
 		);
-		folioOffsets.push(folioOffsets[folioOffsets.length - 1] + parts);
+		folioOffsets.push(folioOffsets[folioOffsets.length - 1]! + parts);
 	}
-	const folioLeaves = folioOffsets[archive.length],
+	const folioLeaves = folioOffsets[archive.length]!,
 		folioDepth = folioLeaves * leafCaliper;
 	// Each gathering bows away from the sewn spine and tapers toward its fore-edge.
-	function paperSurface(layer) {
+	function paperSurface(layer: number) {
 		const geo = new T.PlaneGeometry(0.955, 0.55, 64, 8),
-			pos = geo.attributes.position;
+			pos = geo.getAttribute('position');
 		for (let i = 0; i < pos.count; i++) {
 			const x = pos.getX(i),
 				y = pos.getY(i),
@@ -96,6 +99,7 @@ export function buildArchiveFolio(
 	function printBook() {
 		const c = page.ctx,
 			e = archive[index];
+		if (!e) return;
 		c.fillStyle = '#f2e6c9';
 		c.fillRect(0, 0, 1536, 864);
 		const fold = c.createLinearGradient(650, 0, 809, 0);
@@ -145,13 +149,16 @@ export function buildArchiveFolio(
 			c.fillText('PAGE ' + (part + 1) + ' / ' + pageCount, 818, 717);
 		c.font = 'italic 24px Georgia';
 		c.textAlign = 'right';
-		c.fillText(String(2 * (folioOffsets[index] + part) + 2), 1468, 799);
+		c.fillText(String(2 * (folioOffsets[index]! + part) + 2), 1468, 799);
 		c.textAlign = 'left';
-		c.fillText(String(2 * (folioOffsets[index] + part) + 1), 62, 799);
+		c.fillText(String(2 * (folioOffsets[index]! + part) + 1), 62, 799);
 		page.texture.needsUpdate = true;
 	}
 	printBook();
-	function turnPage(direction: number, turnPaper) {
+	function turnPage(
+		direction: number,
+		turnPaper: ReturnType<typeof createBookHandling>['turnPaper']
+	) {
 		const next = index + direction;
 		if (direction > 0 && part + 1 < pageCount) part++;
 		else if (direction < 0 && part > 0) part--;

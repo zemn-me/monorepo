@@ -1,3 +1,13 @@
+import type { buildBureauLight } from './bureau-light.js';
+import type { buildReadingLights } from './reading-lights.js';
+import type { buildMechanicalOrrery } from './mechanical-orrery.js';
+import type { buildArchiveFolio } from './archive-folio.js';
+import type { placeChairs } from './chairs.js';
+import type { buildTerrestrialGlobe } from './globe.js';
+import type { buildWritingDesk } from './writing-desk.js';
+import type { buildBookcase } from './bookcase.js';
+import type { createBookHandling } from './book-handling.js';
+import type { StudyAudio } from './room-audio.js';
 import { firstSolidHit } from './room-raycast.js';
 import * as T from 'three';
 
@@ -21,6 +31,26 @@ export function createRoomControls({
 	lighting,
 	bureauLight,
 	leave,
+}: {
+	scene: T.Scene;
+	session: XRSession | undefined;
+	renderer: T.WebGLRenderer;
+	rig: T.Group;
+	camera: T.PerspectiveCamera;
+	stage: HTMLElement;
+	sound: StudyAudio;
+	targets: T.Object3D[];
+	floorTarget: T.Object3D;
+	leave: () => void;
+	reading: ReturnType<typeof createBookHandling>;
+	bookcase: ReturnType<typeof buildBookcase>;
+	desk: ReturnType<typeof buildWritingDesk>;
+	terrestrial: ReturnType<typeof buildTerrestrialGlobe>;
+	seats: ReturnType<typeof placeChairs>;
+	folio: ReturnType<typeof buildArchiveFolio>;
+	orrery: ReturnType<typeof buildMechanicalOrrery>;
+	lighting: ReturnType<typeof buildReadingLights>;
+	bureauLight: ReturnType<typeof buildBureauLight>;
 }) {
 	const { shelfX, bookcaseBounds } = bookcase;
 	const { basket, drawers } = desk;
@@ -30,8 +60,8 @@ export function createRoomControls({
 	let yaw = 0,
 		pitch = 0;
 	function enterDoorway() {
-		const eye = [-1.6, 1.65, 2.08],
-			at = [0.1, 1.35, -1.49];
+		const eye = [-1.6, 1.65, 2.08] as const,
+			at = [0.1, 1.35, -1.49] as const;
 		if (session) {
 			rig.position.set(eye[0], rigHeight, eye[2]);
 			rig.rotation.y = Math.atan2(eye[0] - at[0], eye[2] - at[2]);
@@ -45,7 +75,7 @@ export function createRoomControls({
 	}
 	const { held, spread, openItem, shelve } = reading;
 	const ray = new T.Raycaster();
-	function walk(point) {
+	function walk(point: T.Vector3) {
 		const x = T.MathUtils.clamp(point.x, -3.55, 3.55);
 		// Leave an arm's length of reading space along the front and ends of the bookcase.
 		const nearBookcase = Math.abs(x - shelfX) < 1.22 + 0.45;
@@ -91,11 +121,14 @@ export function createRoomControls({
 	function paperAtRay() {
 		return ray.intersectObject(reading.isReading ? spread : book, false)[0];
 	}
-	function dragLeaf(from, controller = null) {
-		if (!from) return false;
+	function dragLeaf(
+		from: T.Intersection | undefined,
+		controller: T.Object3D | null = null
+	) {
+		if (!from?.uv) return false;
 		const to = paperAtRay();
 		if (
-			!to ||
+			!to?.uv ||
 			to.object !== from.object ||
 			Math.abs(to.uv.x - from.uv.x) < 0.16
 		)
@@ -109,7 +142,10 @@ export function createRoomControls({
 		}
 		return false;
 	}
-	function pick(controller = null, selectedHit = null) {
+	function pick(
+		controller: T.Object3D | null = null,
+		selectedHit: T.Intersection | null = null
+	) {
 		const hit =
 			selectedHit ||
 			ray.intersectObjects(
@@ -125,6 +161,7 @@ export function createRoomControls({
 			if (solidHit && solidHit.distance + 0.018 < hit.distance) return;
 		}
 		if (reading.isReading) {
+			if (!hit.uv) return;
 			reading.readSpread(hit.uv.x);
 			return;
 		}
@@ -140,7 +177,7 @@ export function createRoomControls({
 		}
 		if (data.drawer !== undefined) {
 			const drawer = drawers[data.drawer];
-			drawer.open = !drawer.open;
+			if (drawer) drawer.open = !drawer.open;
 			return;
 		}
 		if (data.year || data.title) {
@@ -186,16 +223,16 @@ export function createRoomControls({
 			lighting.pullChain(obj.getWorldPosition(contact));
 			return;
 		}
-		if (obj === book) {
+		if (obj === book && hit.uv) {
 			const direction = hit.uv.x > 0.5 ? 1 : -1;
 			turnPage(direction, reading.turnPaper);
 		}
 	}
 	let observer: ResizeObserver | undefined;
-	async function connect(close) {
+	async function connect(close: () => void) {
 		if (session) {
 			renderer.xr.enabled = true;
-			let space = 'local-floor';
+			let space: XRReferenceSpaceType = 'local-floor';
 			try {
 				await session.requestReferenceSpace(space);
 			} catch {
@@ -219,7 +256,8 @@ export function createRoomControls({
 					})
 				);
 				hand.add(pointer);
-				let touch, mechanism;
+				let touch: ReturnType<typeof paperAtRay>,
+					mechanism: ReturnType<typeof mechanismAtRay>;
 				hand.addEventListener('selectstart', () => {
 					sound?.unlock();
 					ray.setFromXRController(hand);
@@ -229,7 +267,8 @@ export function createRoomControls({
 				hand.addEventListener('select', () => {
 					ray.setFromXRController(hand);
 					if (!dragLeaf(touch, hand)) pick(hand, mechanism);
-					touch = mechanism = null;
+					touch = undefined;
+					mechanism = null;
 				});
 				hand.addEventListener('squeeze', () => {
 					if (reading.isReading) shelve();
@@ -255,8 +294,16 @@ export function createRoomControls({
 			observer.observe(stage);
 			resize();
 			const el = renderer.domElement;
-			let start = null;
-			function aim(e) {
+			let start: {
+				x: number;
+				y: number;
+				yaw: number;
+				pitch: number;
+				lastX?: number;
+				leaf: ReturnType<typeof paperAtRay>;
+				mechanism: ReturnType<typeof mechanismAtRay>;
+			} | null = null;
+			function aim(e: PointerEvent) {
 				const r = el.getBoundingClientRect();
 				ray.setFromCamera(
 					new T.Vector2(
@@ -285,7 +332,12 @@ export function createRoomControls({
 					start.lastX = e.clientX;
 					return;
 				}
-				if (!start || reading.isReading || start.leaf || start.mechanism)
+				if (
+					!start ||
+					reading.isReading ||
+					start.leaf ||
+					start.mechanism
+				)
 					return;
 				yaw = start.yaw - (e.clientX - start.x) * 0.004;
 				pitch = T.MathUtils.clamp(
@@ -313,7 +365,7 @@ export function createRoomControls({
 						const data = mechanism.object.userData;
 						if (data.chartDrawer) data.chartDrawer.open = dy > 0;
 						else if (data.drawer !== undefined)
-							drawers[data.drawer].open = dy > 0;
+							drawers[data.drawer]!.open = dy > 0;
 						else if (data.action === 'wind')
 							orrery.wind(drag * 0.028);
 						else if (data.action === 'lamp' && dy > 0)

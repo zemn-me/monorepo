@@ -8,8 +8,8 @@ export async function clockLogo(source: SVGSVGElement) {
 	const parts = svg.querySelectorAll('*');
 	source.querySelectorAll('*').forEach((part, i) => {
 		const paint = getComputedStyle(part);
-		parts[i].setAttribute('fill', paint.fill);
-		parts[i].setAttribute('stroke', paint.stroke);
+		parts[i]!.setAttribute('fill', paint.fill);
+		parts[i]!.setAttribute('stroke', paint.stroke);
 	});
 	const { width, height } = source.viewBox.baseVal;
 	svg.setAttribute('width', '168');
@@ -22,7 +22,7 @@ export async function clockLogo(source: SVGSVGElement) {
 	return image;
 }
 
-export function buildClock(workshop: SceneWorkshop, logo) {
+export function buildClock(workshop: SceneWorkshop, logo: HTMLImageElement) {
 	const { scene, mat, dark, brass, black, cube, sphere, surface } = workshop;
 	// A local-time clock with the site's Time Eye engraved below its hands.
 	const clockFace = surface(640, 640, c => {
@@ -58,7 +58,7 @@ export function buildClock(workshop: SceneWorkshop, logo) {
 	clock.add(dial);
 	const bezel = new T.Mesh(new T.TorusGeometry(0.34, 0.024, 12, 72), brass);
 	clock.add(bezel);
-	function hand(length, width, instrument = clock) {
+	function hand(length: number, width: number, instrument = clock) {
 		const pivot = new T.Group(),
 			needle = new T.Mesh(cube, black);
 		needle.position.y = length * 0.42;
@@ -71,7 +71,12 @@ export function buildClock(workshop: SceneWorkshop, logo) {
 	const hourHand = hand(0.17, 0.022),
 		minuteHand = hand(0.239, 0.013);
 	// Two panel meters flank the clock above the writing table.
-	function panelMeter(z, title, marks, divisions) {
+	function panelMeter(
+		z: number,
+		title: string,
+		marks: [number, string][],
+		divisions: number
+	) {
 		const group = new T.Group();
 		scene.add(group);
 		group.name = title;

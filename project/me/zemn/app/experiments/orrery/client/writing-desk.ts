@@ -1,13 +1,14 @@
+import type { RoomProfile } from './entry.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
 import { wastepaperBasket } from './stationery.js';
 
 export function buildWritingDesk(
 	workshop: SceneWorkshop,
-	hide,
-	profile,
+	hide: T.Texture<HTMLImageElement>,
+	profile: RoomProfile,
 	years: string[],
-	targets
+	targets: T.Object3D[]
 ) {
 	const {
 		scene,
@@ -31,8 +32,8 @@ export function buildWritingDesk(
 	const dz = -0.75,
 		top = 0.82;
 	// Mill the bullnose edge and recessed lower bead as a continuous oval profile.
-	function routedTop(w, d, height) {
-		const sections = [
+	function routedTop(w: number, d: number, height: number) {
+		const sections: [number, number][] = [
 			[-0.047, 0.015],
 			[-0.044, 0.007],
 			[-0.038, 0.003],
@@ -44,15 +45,15 @@ export function buildWritingDesk(
 			[0.039, 0.004],
 			[0.046, 0.014],
 		];
-		const outline = inset => {
-			const pts = [],
+		const outline = (inset: number) => {
+			const pts: [number, number][] = [],
 				rad = 0.028;
 			for (const [cx, cz, start] of [
 				[w / 2 - inset - rad, d / 2 - inset - rad, 0],
 				[-w / 2 + inset + rad, d / 2 - inset - rad, Math.PI / 2],
 				[-w / 2 + inset + rad, -d / 2 + inset + rad, Math.PI],
 				[w / 2 - inset - rad, -d / 2 + inset + rad, 1.5 * Math.PI],
-			])
+			] as const)
 				for (let j = 0; j <= 5; j++) {
 					const a = start + (j * Math.PI) / 10;
 					pts.push([cx + rad * Math.cos(a), cz + rad * Math.sin(a)]);
@@ -65,7 +66,7 @@ export function buildWritingDesk(
 		for (const [y, inset] of sections) {
 			const loop = outline(inset);
 			for (let i = 0; i <= loop.length; i++) {
-				const [x, z] = loop[i % loop.length];
+				const [x, z] = loop[i % loop.length]!;
 				vertices.push(x, y, z);
 				uv.push((x + z) * 0.66 + 0.21, y * 2 + 0.2);
 			}
@@ -115,14 +116,14 @@ export function buildWritingDesk(
 		[-0.048, 0.126],
 		[0.004, 0.081],
 		[0.048, 0.039],
-	]) {
+	] as const) {
 		box(timber, rackX, rackY + 0.012 + h / 2, rackZ + z, 0.236, h, 0.008);
 	}
 	const letterStock = [paper, mat(0xc5ba9a), mat(0xc4cbc1)];
 	for (const [i, z] of [-0.034, -0.024, 0.019, 0.028].entries()) {
-		const h = [0.142, 0.134, 0.125, 0.104][i];
+		const h = [0.142, 0.134, 0.125, 0.104][i]!;
 		box(
-			letterStock[i % 3],
+			letterStock[i % 3]!,
 			rackX + 0.014 * Math.sin(i * 2),
 			rackY + 0.012 + h / 2,
 			rackZ + z,
@@ -137,7 +138,13 @@ export function buildWritingDesk(
 	const basket = wastepaperBasket();
 	basket.position.set(-0.71, 0.012, 0.29);
 	scene.add(basket);
-	const drawers = [];
+	const drawers: {
+		drawer: T.Group;
+		bottom: T.Mesh;
+		open: boolean;
+		moving: boolean;
+		travel: number;
+	}[] = [];
 	const cards = [
 		[profile.author.toUpperCase(), profile.host, profile.email],
 		['CURRICULUM VITAE', profile.role, profile.skills],
@@ -162,7 +169,14 @@ export function buildWritingDesk(
 		handle.position.z = 0.037;
 		handle.scale.set(0.029, 0.023, 0.025);
 		drawer.add(handle);
-		function board(x, y, z, w, h, d) {
+		function board(
+			x: number,
+			y: number,
+			z: number,
+			w: number,
+			h: number,
+			d: number
+		) {
 			const piece = new T.Mesh(cube, dark);
 			piece.position.set(x, y, z);
 			piece.scale.set(w, h, d);
@@ -179,7 +193,7 @@ export function buildWritingDesk(
 			c.strokeStyle = '#837256';
 			c.strokeRect(17, 17, w - 34, h - 34);
 			c.textAlign = 'center';
-			cards[i].forEach((line, k) => {
+			cards[i]!.forEach((line, k) => {
 				c.fillStyle = '#343a31';
 				c.font = (k === 0 ? '36px' : 'italic 34px') + ' Georgia';
 				c.fillText(line, w / 2, 120 + k * 88, w - 65);
@@ -235,10 +249,10 @@ export function buildWritingDesk(
 				[0.055, 0.07, 0.065],
 				[0.43, 0.066, 0.058],
 				[0.5, 0.082, 0.08],
-			])
+			] as const)
 				disc(timber, x, y, z, r, h);
 		}
-	function animateDrawers(dt: number, drawerMotion) {
+	function animateDrawers(dt: number, drawerMotion: DrawerMotion) {
 		for (const d of drawers) {
 			const to = d.open ? 0.43 : 0;
 			d.travel +=
@@ -252,3 +266,9 @@ export function buildWritingDesk(
 	}
 	return { drawers, basket, animateDrawers };
 }
+
+export type DrawerMotion = (
+	parts: { drawer: T.Object3D; bottom: T.Object3D },
+	moving: boolean,
+	closing: boolean
+) => void;

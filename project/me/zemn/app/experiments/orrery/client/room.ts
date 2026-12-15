@@ -1,3 +1,7 @@
+import type { Land } from './globe.js';
+import type { DrawerMotion } from './writing-desk.js';
+import type { StudyAudio } from './room-audio.js';
+import type { RoomProfile } from './entry.js';
 import { createFloorTarget } from './room-raycast.js';
 import { createRoomControls } from './room-controls.js';
 import * as T from 'three';
@@ -25,11 +29,16 @@ import { createBookHandling } from './book-handling.js';
 
 // All room dimensions are in metres, with the floor at y = 0.
 export async function createReadingRoom(
-	session,
-	sound,
+	session: XRSession | undefined,
+	sound: StudyAudio,
 	archive: CatalogueEntry[],
 	initialYear: string,
-	controls
+	controls: {
+		stage: HTMLElement;
+		clockMark: SVGSVGElement;
+		profile: RoomProfile;
+		leave: () => void;
+	}
 ) {
 	const { stage, profile } = controls;
 	const renderer = new T.WebGLRenderer({
@@ -55,7 +64,7 @@ export async function createReadingRoom(
 			loader.loadAsync(assets.plaster),
 			loader.loadAsync(assets.leather),
 			clockLogo(controls.clockMark),
-			new T.FileLoader()
+			new T.FileLoader<Land>()
 				.setResponseType('json')
 				.loadAsync(assets.globeLand),
 			new T.CubeTextureLoader().loadAsync([
@@ -81,7 +90,7 @@ export async function createReadingRoom(
 	const workshop = createSceneWorkshop(scene, oak, plaster, hide);
 	const { timber, brass, black, paper, mat, surface, boardGeometry } =
 		workshop;
-	const targets = [];
+	const targets: T.Object3D[] = [];
 	buildArchitecture(workshop, floorMap, targets);
 	await hangWallArt(workshop, loader);
 	const terrestrial = buildTerrestrialGlobe({
@@ -107,7 +116,8 @@ export async function createReadingRoom(
 	const orrery = buildMechanicalOrrery(workshop, targets, sound);
 	const lighting = buildReadingLights(workshop, targets, sound);
 	// Daylight falls through the multi-pane casement and casts its shadow across the study.
-	scene.add(new T.HemisphereLight(0xffecce, 0xa38f78, 0.75));
+	const skyLight = new T.HemisphereLight(0xffecce, 0xa38f78, 0.75);
+	scene.add(skyLight);
 	const sun = new T.DirectionalLight(0xffe5c3, 3.7);
 	sun.position.set(-3.9, 4.5, -6.8);
 	sun.target.position.set(0.2, 0.3, 0.2);
@@ -151,7 +161,6 @@ export async function createReadingRoom(
 		floorTarget
 	);
 	const bureau = buildChartBureau({
-		T,
 		scene,
 		clock,
 		oak,
@@ -170,14 +179,20 @@ export async function createReadingRoom(
 		landscape,
 		[lighting.lamp, lighting.pendant, bureauLight.bureauLamp],
 		bureau,
-		sun
+		sun,
+		skyLight,
+		scene.background
 	);
 	const ear = new T.Vector3(),
 		forward = new T.Vector3(),
 		up = new T.Vector3(),
 		orientation = new T.Quaternion();
 	const contact = new T.Vector3();
-	function drawerMotion({ drawer, bottom }, moving, closing) {
+	function drawerMotion(
+		{ drawer, bottom }: Parameters<DrawerMotion>[0],
+		moving: boolean,
+		closing: boolean
+	) {
 		if (sound)
 			sound.drawer(
 				drawer,
@@ -189,7 +204,7 @@ export async function createReadingRoom(
 	}
 	let lastTick = 0,
 		minute = -1;
-	function animate(now) {
+	function animate(now: number) {
 		const elapsed = (now - lastTick) / 1000,
 			dt = Math.min(0.06, elapsed);
 		lastTick = now;
@@ -253,7 +268,7 @@ export async function createReadingRoom(
 		reading.close();
 		renderer.setAnimationLoop(null);
 		input.disconnect();
-		const resources = new Set([
+		const resources = new Set<{ dispose(): void }>([
 			weather.outdoors.texture,
 			oak,
 			floorMap,
@@ -262,10 +277,13 @@ export async function createReadingRoom(
 			landscape,
 		]);
 		scene.traverse(o => {
-			if (o.geometry) resources.add(o.geometry);
-			if (o.material) {
-				resources.add(o.material);
-				if (o.material.map) resources.add(o.material.map);
+			if (!(o instanceof T.Mesh || o instanceof T.Line)) return;
+			resources.add(o.geometry);
+			for (const material of Array.isArray(o.material)
+				? o.material
+				: [o.material]) {
+				resources.add(material);
+				if (material.map) resources.add(material.map);
 			}
 		});
 		resources.forEach(r => r.dispose());

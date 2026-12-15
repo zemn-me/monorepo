@@ -1,12 +1,35 @@
+import type { Climate } from './weather.js';
+import * as T from 'three';
 // Local coordinates are metres along the outside of the study's four-by-three sash.
-export function createWindowRain(T, scene, exterior, roomReflection, lamps) {
+export function createWindowRain(
+	scene: T.Scene,
+	exterior: T.Texture,
+	roomReflection: T.Texture,
+	lamps: readonly [T.Light, T.Light, T.Light]
+) {
 	const pitchX = 0.61,
 		pitchY = 0.745,
 		width = 4 * pitchX,
 		height = 3 * pitchY,
 		capacity = 4200;
-	const water = [],
-		trails = [];
+	const water: {
+			x: number;
+			y: number;
+			pane: number;
+			r: number;
+			v: number;
+			age: number;
+			pin: number;
+			phase: number;
+			distance: number;
+		}[] = [],
+		trails: {
+			x: number;
+			y: number;
+			r: number;
+			length: number;
+			life: number;
+		}[] = [];
 	const uniforms = {
 		outside: { value: exterior },
 		inside: { value: roomReflection },
@@ -154,7 +177,7 @@ export function createWindowRain(T, scene, exterior, roomReflection, lamps) {
 		columns = 132,
 		buckets = new Int32Array(columns * 122),
 		next = new Int32Array(1900);
-	function simulate(intensity) {
+	function simulate(intensity: number) {
 		clock += step;
 		if (intensity) {
 			untilImpact -= step * (15 + 85 * intensity);
@@ -165,7 +188,7 @@ export function createWindowRain(T, scene, exterior, roomReflection, lamps) {
 		}
 		buckets.fill(-1);
 		for (let i = 0; i < water.length; i++) {
-			const d = water[i];
+			const d = water[i]!;
 			if (!d.r) continue;
 			d.age += step;
 			d.r = Math.max(0, d.r - step * (intensity ? 0.000012 : 0.000085));
@@ -212,8 +235,12 @@ export function createWindowRain(T, scene, exterior, roomReflection, lamps) {
 				columns * (1 + Math.floor(d.y / cell));
 			for (let dy = -columns; dy <= columns; dy += columns)
 				for (let dx = -1; dx <= 1; dx++) {
-					for (let j = buckets[key + dy + dx]; j >= 0; j = next[j]) {
-						const other = water[j];
+					for (
+						let j = buckets[key + dy + dx] ?? -1;
+						j >= 0;
+						j = next[j]!
+					) {
+						const other = water[j]!;
 						if (!other.r || d.pane !== other.pane) continue;
 						if (
 							(d.x - other.x) ** 2 + (d.y - other.y) ** 2 >
@@ -229,25 +256,29 @@ export function createWindowRain(T, scene, exterior, roomReflection, lamps) {
 						other.r = 0;
 					}
 				}
-			next[i] = buckets[key];
+			next[i] = buckets[key]!;
 			buckets[key] = i;
 		}
 		for (let i = water.length - 1; i >= 0; i--)
-			if (!water[i].r) water.splice(i, 1);
+			if (!water[i]!.r) water.splice(i, 1);
 		for (let i = trails.length - 1; i >= 0; i--) {
-			trails[i].life -= step * 0.55;
-			if (trails[i].life <= 0) trails.splice(i, 1);
+			trails[i]!.life -= step * 0.55;
+			if (trails[i]!.life <= 0) trails.splice(i, 1);
 		}
 	}
-	function update(elapsed, w) {
-		uniforms.lampPower.value.set(...lamps.map(l => l.intensity));
+	function update(elapsed: number, w: Climate) {
+		uniforms.lampPower.value.set(
+			lamps[0].intensity,
+			lamps[1].intensity,
+			lamps[2].intensity
+		);
 		const intensity = w.kind === 'rain' ? w.wet : 0;
 		if (!started) {
 			started = true;
 			if (intensity)
 				for (let i = 0; i < 500 * intensity; i++) {
 					deposit();
-					water[water.length - 1].age = 1;
+					water[water.length - 1]!.age = 1;
 				}
 		}
 		if (!water.length && !intensity && !trails.length) {
@@ -261,7 +292,7 @@ export function createWindowRain(T, scene, exterior, roomReflection, lamps) {
 			carry -= step;
 		}
 		let count = 0;
-		function place(x, y, rx, ry) {
+		function place(x: number, y: number, rx: number, ry: number) {
 			pose.position.set(x, y, 0);
 			pose.scale.set(rx, ry, 1);
 			pose.updateMatrix();

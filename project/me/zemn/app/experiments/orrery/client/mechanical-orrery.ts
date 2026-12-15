@@ -1,7 +1,12 @@
+import type { StudyAudio } from './room-audio.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
 
-export function buildMechanicalOrrery(workshop: SceneWorkshop, targets, sound) {
+export function buildMechanicalOrrery(
+	workshop: SceneWorkshop,
+	targets: T.Object3D[],
+	sound: StudyAudio
+) {
 	const {
 		cloth,
 		scene,
@@ -20,7 +25,7 @@ export function buildMechanicalOrrery(workshop: SceneWorkshop, targets, sound) {
 		torus,
 	} = workshop;
 	// Turned plinth, nested brass hoops and planetary arms of the desk orrery.
-	const gears = [];
+	const gears: T.Group[] = [];
 	let winding = 0;
 	const toothAngle = (2 * Math.PI) / 12;
 	const ox = -0.82,
@@ -38,7 +43,16 @@ export function buildMechanicalOrrery(workshop: SceneWorkshop, targets, sound) {
 		const assembly = new T.Group();
 		assembly.position.set(ox, y, oz);
 		scene.add(assembly);
-		function mounted(geo, material, x, height, z, w, h, d) {
+		function mounted(
+			geo: T.BufferGeometry,
+			material: T.Material,
+			x: number,
+			height: number,
+			z: number,
+			w: number,
+			h: number,
+			d: number
+		) {
 			const m = new T.Mesh(geo, material);
 			m.position.set(x, height, z);
 			m.scale.set(w, h, d);
@@ -49,7 +63,7 @@ export function buildMechanicalOrrery(workshop: SceneWorkshop, targets, sound) {
 		mounted(cylinder, brass, r, 0.025, 0, 0.006, 0.052, 0.006);
 		mounted(
 			sphere,
-			cloth[(i + 1) % cloth.length],
+			cloth[(i + 1) % cloth.length]!,
 			r,
 			0.063,
 			0,

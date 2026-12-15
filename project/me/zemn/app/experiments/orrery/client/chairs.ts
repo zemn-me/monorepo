@@ -1,16 +1,26 @@
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
 
-export function placeChairs(workshop: SceneWorkshop, targets) {
+export function placeChairs(workshop: SceneWorkshop, targets: T.Object3D[]) {
 	const { scene, timber, leather, sphere, boardGeometry } = workshop;
 	// Two seats face their own work surfaces, with a clear approach from the door.
-	const seats = [];
-	function chair(x, z, angle, desk) {
+	const seats: { x: number; z: number }[] = [];
+	function chair(x: number, z: number, angle: number, desk: boolean) {
 		const chair = new T.Group();
 		chair.position.set(x, 0, z);
 		chair.rotation.y = angle;
 		scene.add(chair);
-		function part(g, m, px, py, pz, w, h, d, tilt = 0) {
+		function part(
+			g: T.BufferGeometry,
+			m: T.Material,
+			px: number,
+			py: number,
+			pz: number,
+			w: number,
+			h: number,
+			d: number,
+			tilt = 0
+		) {
 			const o = new T.Mesh(g, m);
 			o.position.set(px, py, pz);
 			o.scale.set(w, h, d);
@@ -18,8 +28,15 @@ export function placeChairs(workshop: SceneWorkshop, targets) {
 			chair.add(o);
 			return o;
 		}
-		const wood = (px, py, pz, w, h, d, tilt = 0) =>
-			part(boardGeometry(w, h, d), timber, px, py, pz, w, h, d, tilt);
+		const wood = (
+			px: number,
+			py: number,
+			pz: number,
+			w: number,
+			h: number,
+			d: number,
+			tilt = 0
+		) => part(boardGeometry(w, h, d), timber, px, py, pz, w, h, d, tilt);
 		const bottom = 0.445;
 		wood(0, bottom, 0, 0.47, 0.055, 0.44);
 		const pad = part(sphere, leather, 0, 0.481, 0, 0.234, 0.035, 0.21);

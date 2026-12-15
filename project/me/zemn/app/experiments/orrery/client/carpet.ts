@@ -1,11 +1,21 @@
+import type * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
 
-export function layCarpet(workshop: SceneWorkshop, rugPhoto) {
+export function layCarpet(
+	workshop: SceneWorkshop,
+	rugPhoto: T.Texture<HTMLImageElement>
+) {
 	const { surface, picture } = workshop;
 	// Preserve the knotted pile and borders at full resolution, including contact under the furniture.
 	const carpet = surface(2048, 1320, (c, w, h) => {
 		c.drawImage(rugPhoto.image, 0, 0, w, h);
-		function occlusion(x, z, rx, rz, opacity) {
+		function occlusion(
+			x: number,
+			z: number,
+			rx: number,
+			rz: number,
+			opacity: number
+		) {
 			c.save();
 			c.translate((x / 5.25 + 0.5) * w, ((z - 0.05) / 3.38 + 0.5) * h);
 			c.scale((rx * w) / 5.25, (rz * h) / 3.38);

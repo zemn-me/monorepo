@@ -1,22 +1,22 @@
 import { coordinatesForTimeZone } from '#root/ts/time/coordinates/index.js';
 // Seasonal lake weather, evaluated in the same civil time as the study clock.
 export const studyClimate = (() => {
-	const clamp = (n, a = 0, b = 1) => Math.max(a, Math.min(b, n));
-	const smooth = n => {
+	const clamp = (n: number, a = 0, b = 1) => Math.max(a, Math.min(b, n));
+	const smooth = (n: number) => {
 		n = clamp(n);
 		return n * n * (3 - 2 * n);
 	};
-	const hash = n => {
+	const hash = (n: number) => {
 		const x = Math.sin(n * 127.1 + 311.7) * 43758.5453;
 		return x - Math.floor(x);
 	};
-	function noise(t, seed) {
+	function noise(t: number, seed: number) {
 		const i = Math.floor(t),
 			w = smooth(t - i);
 		return hash(i + seed) * (1 - w) + hash(i + seed + 1) * w;
 	}
 	const localZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
-	function state(date, zone = localZone) {
+	function state(date: Date, zone = localZone) {
 		const match = /^Etc\/GMT([+-])(\d+)$/.exec(zone);
 		const fixed = /^(UTC|GMT|Etc\/(UTC|GMT|UCT|Universal|Zulu))$/.test(
 			zone
@@ -26,7 +26,10 @@ export const studyClimate = (() => {
 			: match
 				? (match[1] === '+' ? -1 : 1) * Number(match[2]) * 15
 				: -date.getTimezoneOffset() / 4;
-		const [latitude, longitude] = coordinatesForTimeZone(zone) ?? [0, offset];
+		const [latitude, longitude] = coordinatesForTimeZone(zone) ?? [
+			0,
+			offset,
+		];
 		const day =
 			Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) /
 			86400000;
@@ -120,10 +123,15 @@ export const studyClimate = (() => {
 			],
 		};
 	}
-	function paint(canvas, image, s) {
+	function paint(
+		canvas: HTMLCanvasElement,
+		image: HTMLImageElement,
+		s: ReturnType<typeof state>
+	) {
 		const w = canvas.width,
 			h = canvas.height,
 			c = canvas.getContext('2d', { willReadFrequently: true });
+		if (!c) return;
 		// The crop keeps the distant hills and the lake, clear of the photographer's railing.
 		c.drawImage(
 			image,
@@ -144,8 +152,9 @@ export const studyClimate = (() => {
 		const cloudField = document.createElement('canvas');
 		cloudField.width = 64;
 		cloudField.height = 32;
-		const sc = cloudField.getContext('2d'),
-			cloudPixels = sc.createImageData(64, 32);
+		const sc = cloudField.getContext('2d');
+		if (!sc) return;
+		const cloudPixels = sc.createImageData(64, 32);
 		for (let y = 0; y < 32; y++)
 			for (let x = 0; x < 64; x++) {
 				const drift = s.day * 0.07 + s.hour * 0.08;
@@ -154,7 +163,7 @@ export const studyClimate = (() => {
 					[13, 0.58],
 					[6, 0.27],
 					[2.5, 0.15],
-				]) {
+				] as const) {
 					const a = x / scale + drift,
 						b = y / (scale * 0.58),
 						j = Math.floor(b);
@@ -176,20 +185,20 @@ export const studyClimate = (() => {
 			for (let x = 0; x < w; x++) {
 				const i = 4 * (y * w + x),
 					v = y / h,
-					r = p[i],
-					g = p[i + 1],
-					b = p[i + 2],
+					r = p[i]!,
+					g = p[i + 1]!,
+					b = p[i + 2]!,
 					l = 0.24 * r + 0.55 * g + 0.21 * b;
 				const sky = v < 0.66 && b > r * 0.94 && l > 73,
 					water = v > 0.62 && b > r * 1.01,
 					air = sky ? 1 : water ? 0.39 : 0.11;
 				const density =
-					clamp((field[i] / 255 - 0.45 + s.cloud * 0.72) * 1.85) *
+					clamp((field[i]! / 255 - 0.45 + s.cloud * 0.72) * 1.85) *
 					s.cloud;
 				const grey = sky
-					? 165 + 31 * v + 40 * (field[i] / 255 - 0.5)
+					? 165 + 31 * v + 40 * (field[i]! / 255 - 0.5)
 					: water
-						? 92 + (28 * field[i]) / 255
+						? 92 + (28 * field[i]!) / 255
 						: l;
 				const veil = clamp(
 					Math.max(density, 0.87 * s.wet) * air +
@@ -212,7 +221,7 @@ export const studyClimate = (() => {
 				if (water && s.temp < -3) {
 					const ice =
 						smooth((-s.temp - 3) / 12) *
-						smooth((0.89 - v) * 5 + (field[i] / 255 - 0.5) * 0.8);
+						smooth((0.89 - v) * 5 + (field[i]! / 255 - 0.5) * 0.8);
 					rr += (151 - rr) * ice;
 					gg += (168 - gg) * ice;
 					bb += (174 - bb) * ice;
@@ -249,3 +258,5 @@ export const studyClimate = (() => {
 	}
 	return { state, paint };
 })();
+
+export type Climate = ReturnType<typeof studyClimate.state>;

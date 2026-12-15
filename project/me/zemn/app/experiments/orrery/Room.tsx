@@ -4,15 +4,6 @@ import type { catalogue } from './catalogue.server.js';
 import { createStudyAudio } from '#root/project/me/zemn/app/experiments/orrery/client/room-audio.js';
 import style from './style.module.css';
 
-type Session = EventTarget & { end(): Promise<void> };
-type XR = EventTarget & {
-	isSessionSupported(mode: string): Promise<boolean>;
-	requestSession(
-		mode: string,
-		options: { optionalFeatures: string[] }
-	): Promise<Session>;
-};
-
 export function Room() {
 	const dialog = useRef<HTMLDialogElement>(null);
 	const stage = useRef<HTMLDivElement>(null);
@@ -22,7 +13,7 @@ export function Room() {
 		const viewer = dialog.current!;
 		const lifetime = new AbortController();
 		const options = { signal: lifetime.signal };
-		const xr = (navigator as Navigator & { xr?: XR }).xr;
+		const xr = navigator.xr;
 		let active: AbortController | undefined;
 		let headsetReady = false;
 		let probe = 0;
@@ -33,7 +24,7 @@ export function Room() {
 			const attempt = new AbortController();
 			const { signal } = attempt;
 			active = attempt;
-			let session: Session | undefined;
+			let session: XRSession | undefined;
 			let room: { close(): void } | undefined;
 			let audio: ReturnType<typeof createStudyAudio>;
 			let ownsFullscreen = false;
@@ -112,7 +103,8 @@ export function Room() {
 						}
 					),
 				]);
-				if (signal.aborted) return;
+				if (signal.aborted || !stage.current || !clockMark.current)
+					return;
 				room = await createReadingRoom(
 					session,
 					audio,

@@ -1,3 +1,4 @@
+import type { RoomProfile } from './entry.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
 import type { CatalogueEntry } from './entry.js';
@@ -6,9 +7,9 @@ import { edition, paginate, wrap } from './book-layout.js';
 export function buildWritingTable(
 	workshop: SceneWorkshop,
 	archive: CatalogueEntry[],
-	hide,
-	profile,
-	targets
+	hide: T.Texture,
+	profile: RoomProfile,
+	targets: T.Object3D[]
 ) {
 	const {
 		cloth,
@@ -31,6 +32,7 @@ export function buildWritingTable(
 		picture,
 	} = workshop;
 	const measure = document.createElement('canvas').getContext('2d');
+	if (!measure) throw new Error('Canvas 2D is unavailable');
 
 	// The writing table holds two clothbound chapbooks and one sealed envelope.
 	const writingTop = 0.755;
@@ -125,7 +127,7 @@ export function buildWritingTable(
 	for (const tip of [
 		[3.207, writingTop + 0.014, 0.211],
 		[3.234, writingTop + 0.014, 0.165],
-	]) {
+	] as const) {
 		const end = new T.Vector3(...tip),
 			direction = end.clone().sub(hinge);
 		const arm = mesh(
@@ -172,9 +174,9 @@ export function buildWritingTable(
 		0,
 		Math.PI / 2
 	);
-	function coverArtwork(title, i, letter) {
+	function coverArtwork(title: string, i: number, letter: boolean) {
 		return surface(512, 700, (c, w, h) => {
-			c.fillStyle = letter ? '#e7d5ad' : bindings[i % bindings.length];
+			c.fillStyle = letter ? '#e7d5ad' : bindings[i % bindings.length]!;
 			c.fillRect(0, 0, w, h);
 			c.strokeStyle = letter ? '#927c61' : '#b9a16e';
 			c.lineWidth = 4;
@@ -215,17 +217,17 @@ export function buildWritingTable(
 				paginate(measure, title, paragraphs),
 				letter ? 0.00055 : 0.0012
 			);
-		const z = [-0.67, -0.32, 0.93][slot],
+		const z = [-0.67, -0.32, 0.93][slot]!,
 			h = ed.depth,
-			top = writingTop + stacks[slot];
+			top = writingTop + stacks[slot]!;
 		const body = mesh(
 			cube,
-			letter ? paper : cloth[i % cloth.length],
+			letter ? paper : cloth[i % cloth.length]!,
 			3.4,
 			top + h / 2,
 			z
 		);
-		stacks[slot] += h + 0.0005;
+		stacks[slot] = stacks[slot]! + h + 0.0005;
 		body.scale.set(0.47, h, 0.34);
 		const cover = picture(
 			3.4,

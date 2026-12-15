@@ -2,7 +2,10 @@ import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
 import * as assets from '../assets.js';
 
-export async function hangWallArt(workshop: SceneWorkshop, loader) {
+export async function hangWallArt(
+	workshop: SceneWorkshop,
+	loader: T.TextureLoader
+) {
 	const { mat, dark, brass, box, mesh, surface, picture, rand } = workshop;
 	// Framed celestial print, drawn as an engraved polar chart on paper.
 	const chart = surface(800, 1050, (c, w, h) => {
@@ -45,7 +48,13 @@ export async function hangWallArt(workshop: SceneWorkshop, loader) {
 		c.font = 'italic 25px Georgia';
 		c.fillText('Celestial bodies and orbital debris', 400, 937);
 	}).texture;
-	function frame(x, y, w, h, texture) {
+	function frame(
+		x: number,
+		y: number,
+		w: number,
+		h: number,
+		texture: T.Texture
+	) {
 		box(dark, x, y, -3.24, w + 0.095, h + 0.095, 0.085);
 		box(brass, x, y, -3.19, w + 0.028, h + 0.028, 0.028);
 		picture(x, y, -3.17, w, h, texture);

@@ -1,7 +1,11 @@
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
 
-export function buildArchitecture(workshop: SceneWorkshop, floorMap, targets) {
+export function buildArchitecture(
+	workshop: SceneWorkshop,
+	floorMap: T.Texture,
+	targets: T.Object3D[]
+) {
 	const {
 		scene,
 		mat,
@@ -27,7 +31,7 @@ export function buildArchitecture(workshop: SceneWorkshop, floorMap, targets) {
 		[1.53, 1.75, 4.74, 3.5],
 		[-2.05, 0.45, 2.42, 0.9],
 		[-2.05, 3.32, 2.42, 0.36],
-	])
+	] as const)
 		box(green, x, y, -3.4, w, h, 0.14);
 	for (const z of [-3.29, 3.29]) {
 		box(panelGreen, 0, 0.46, z, 7.75, 0.92, 0.08);
@@ -46,7 +50,7 @@ export function buildArchitecture(workshop: SceneWorkshop, floorMap, targets) {
 			[0.92, 0.075, 0.16, trim],
 			[3.39, 0.13, 0.2, cream],
 			[3.29, 0.055, 0.15, cream],
-		])
+		] as const)
 			box(m, 0, y, z, 7.8, h, depth);
 	}
 	for (const x of [-3.8, 3.8]) {
@@ -66,7 +70,7 @@ export function buildArchitecture(workshop: SceneWorkshop, floorMap, targets) {
 			[0.92, 0.075, 0.16, trim],
 			[3.39, 0.14, 0.19, cream],
 			[3.29, 0.05, 0.15, cream],
-		])
+		] as const)
 			box(m, x, y, 0, d, h, 6.72);
 	}
 	// The joinery projects 38 mm from the plaster. Rails butt against the stiles.
@@ -105,7 +109,15 @@ export function buildArchitecture(workshop: SceneWorkshop, floorMap, targets) {
 	scene.add(door);
 	for (const x of [-1.54, -0.51]) box(trim, x, 1.11, 3.16, 0.08, 2.22, 0.14);
 	box(trim, -1.026, 2.24, 3.16, 1.12, 0.09, 0.14);
-	function doorPanel(material, x, y, z, w, h, d) {
+	function doorPanel(
+		material: T.Material,
+		x: number,
+		y: number,
+		z: number,
+		w: number,
+		h: number,
+		d: number
+	) {
 		const part = new T.Mesh(cube, material);
 		part.position.set(x, y, z);
 		part.scale.set(w, h, d);

@@ -7,3 +7,11 @@ export interface CatalogueEntry {
 	href?: string;
 	manuscript: { paragraphs: string[]; letter: boolean } | null;
 }
+
+export interface RoomProfile {
+	author: string;
+	role: string;
+	host: string;
+	skills: string;
+	email: string;
+}

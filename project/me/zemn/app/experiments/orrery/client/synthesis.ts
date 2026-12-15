@@ -23,7 +23,7 @@ function impact(out: Signal, time: number, modes: Mode[], level: number) {
 			start + Math.round(sampleRate * decay * 7)
 		);
 		for (let i = start; i < end; i++) {
-			out[i] += value;
+			out[i] = out[i]! + value;
 			const next = coefficient * value - feedback * previous;
 			previous = value;
 			value = next;
@@ -50,7 +50,7 @@ function contact(
 	for (let i = start; i < end; i++) {
 		low += alpha * (between(-1, 1) - low);
 		smooth += 0.055 * (low - smooth);
-		out[i] += level * (low - smooth);
+		out[i] = out[i]! + level * (low - smooth);
 		level *= fall;
 	}
 }
@@ -71,7 +71,8 @@ function rub(
 		const noise = between(-1, 1);
 		low += alpha * (noise - low);
 		const pressure = Math.sin((Math.PI * i) / count) ** 1.4;
-		out[start + i] +=
+		out[start + i] =
+			out[start + i]! +
 			level * pressure * (0.78 * low + 0.22 * (noise - previous));
 		previous = noise;
 	}
@@ -84,7 +85,7 @@ function damper(cutoff: number) {
 		second = 0;
 	return (out: Signal) => {
 		for (let i = 0; i < out.length; i++) {
-			first += alpha * (out[i] - first);
+			first += alpha * (out[i]! - first);
 			second += alpha * (first - second);
 			out[i] = second;
 		}
@@ -96,7 +97,7 @@ function finish(out: Signal, cutoff?: number) {
 	let peak = 0.001;
 	for (const value of out) peak = Math.max(peak, Math.abs(value));
 	const gain = 0.79 / peak;
-	for (let i = 0; i < out.length; i++) out[i] *= gain;
+	for (let i = 0; i < out.length; i++) out[i] = out[i]! * gain;
 	return out;
 }
 
@@ -114,7 +115,7 @@ export function escapement(tock: boolean) {
 		[0, 0.75],
 		[0.007, 0.35],
 		[tock ? 0.031 : 0.028, 1],
-	]) {
+	] as const) {
 		contact(out, time, force * 1.7, 0.01, tock ? 3100 : 3600);
 		for (const mode of modes)
 			impact(out, time, [mode], force * between(0.75, 1.25));
@@ -202,7 +203,8 @@ export function runner() {
 		);
 		contact(out, t, 0.7 * pressure, 0.003, 4100);
 	}
-	for (let i = sampleRate; i < out.length; i++) out[i - sampleRate] += out[i];
+	for (let i = sampleRate; i < out.length; i++)
+		out[i - sampleRate] = out[i - sampleRate]! + out[i]!;
 	const loop = out.subarray(0, sampleRate);
 	const filter = damper(7400);
 	filter(loop.slice(-512));
@@ -217,7 +219,7 @@ export function drawerStop() {
 		[0.018, 0.53],
 		[0.064, 0.36],
 		[0.089, 0.23],
-	]) {
+	] as const) {
 		impact(
 			out,
 			t,
@@ -298,7 +300,7 @@ export function rainOnGlass() {
 		broad = 0,
 		rumble = 0,
 		nextDrop = 0;
-	const modes = [
+	const modes: [number, number, number][] = [
 		[195, 1, 1],
 		[351, 2, 1],
 		[572, 1, 2],
@@ -342,7 +344,7 @@ export function rainOnGlass() {
 			low += 0.052 * (noise - low);
 			broad += 0.48 * (noise - broad);
 			rumble += 0.02 * (low - rumble);
-			frame[i] = 0.28 * (out[i] + 0.55 * (low - rumble) + 0.095 * broad);
+			frame[i] = 0.28 * (out[i]! + 0.55 * (low - rumble) + 0.095 * broad);
 		}
 		filter(frame);
 		return frame;

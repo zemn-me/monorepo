@@ -1,4 +1,3 @@
-load("@aspect_rules_ts//ts:defs.bzl", "ts_config")
 load("//bzl:rules.bzl", "bazel_lint")
 
 # gazelle:resolve typescript ../assets.js //project/me/zemn/app/experiments/orrery:asset_urls
@@ -37,10 +36,10 @@ ts_project(
         "writing-desk.ts",
         "writing-table.ts",
     ],
-    tsconfig = ":tsconfig",
     visibility = ["//:__subpackages__"],
     deps = [
         "//:node_modules/@types/node",
+        "//:node_modules/@types/three",
         "//:node_modules/three",
         "//project/me/zemn/app/experiments/orrery:asset_urls",
         "//ts/time/coordinates",
@@ -85,10 +84,4 @@ filegroup(
         "writing-table.ts",
     ],
     visibility = ["//:__subpackages__"],
-)
-
-ts_config(
-    name = "tsconfig",
-    src = "tsconfig.json",
-    deps = [],
 )

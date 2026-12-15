@@ -6,7 +6,7 @@ import { thickness, wrap, edition } from './book-layout.js';
 export function buildBookcase(
 	workshop: SceneWorkshop,
 	archive: CatalogueEntry[],
-	targets
+	targets: T.Object3D[]
 ) {
 	const {
 		cloth,
@@ -43,6 +43,7 @@ export function buildBookcase(
 			box(dark, shelfX + dx + side, 1.45, -2.746, 0.011, 2.76, 0.012);
 	}
 	const measure = document.createElement('canvas').getContext('2d');
+	if (!measure) throw new Error('Canvas 2D is unavailable');
 	const annualWidth = 0.21,
 		annualHeight = 0.297;
 	const annuals = new Map(
@@ -93,7 +94,14 @@ export function buildBookcase(
 			];
 		})
 	);
-	function volume(x, y, z, w, h, m) {
+	function volume(
+		x: number,
+		y: number,
+		z: number,
+		w: number,
+		h: number,
+		m: T.MeshStandardMaterial
+	) {
 		box(m, x, y + h / 2, z, w, h, 0.27);
 		for (const t of [0.12, 0.84, 0.9])
 			box(brass, x, y + h * t, z + 0.137, w * 0.84, 0.006, 0.006);
@@ -101,14 +109,8 @@ export function buildBookcase(
 	const shelfBases = [1.905, 1.365, 0.845, 2.445, 0.215];
 	const rowsUsed = Math.min(shelfBases.length, Math.ceil(years.length / 9));
 	const perRow = Math.max(9, Math.ceil(years.length / rowsUsed));
-	for (let row = 0; row < 5; row++) {
-		if (
-			shelfBases
-				.slice(0, rowsUsed)
-				.includes([0.215, 0.845, 1.365, 1.905, 2.445][row])
-		)
-			continue;
-		const y = [0.215, 0.845, 1.365, 1.905, 2.445][row];
+	for (const y of [0.215, 0.845, 1.365, 1.905, 2.445]) {
+		if (shelfBases.slice(0, rowsUsed).includes(y)) continue;
 		let x = 1.28;
 		while (x < 3.4) {
 			const referencePages = 2 * Math.round(160 + rand() * 480),
@@ -119,7 +121,7 @@ export function buildBookcase(
 				-2.97,
 				w,
 				annualHeight,
-				cloth[Math.floor(rand() * cloth.length)]
+				cloth[Math.floor(rand() * cloth.length)]!
 			);
 			x += w + 0.008;
 		}
@@ -130,17 +132,17 @@ export function buildBookcase(
 	const minSpine = spineType + 2 * spineMargin;
 	let nextBookX = 0;
 	years.forEach((year, i) => {
-		const ed = annuals.get(year);
+		const ed = annuals.get(year)!;
 		const faceOut = ed.depth < minSpine;
 		const width = faceOut ? ed.width : ed.depth;
 		const depth = faceOut ? ed.depth : ed.width;
-		const base = shelfBases[Math.floor(i / perRow)];
+		const base = shelfBases[Math.floor(i / perRow)]!;
 		if (i % perRow === 0) nextBookX = shelfX - 1.12;
 		// Bookends brace each run of upright spines between the display stands.
 		if (
 			!faceOut &&
 			i % perRow > 0 &&
-			annuals.get(years[i - 1]).depth < minSpine
+			annuals.get(years[i - 1]!)!.depth < minSpine
 		) {
 			box(
 				brass,
@@ -160,7 +162,7 @@ export function buildBookcase(
 			!faceOut &&
 			((i + 1) % perRow === 0 ||
 				i === years.length - 1 ||
-				annuals.get(years[i + 1]).depth < minSpine)
+				annuals.get(years[i + 1]!)!.depth < minSpine)
 		) {
 			box(
 				brass,
@@ -200,7 +202,7 @@ export function buildBookcase(
 		}
 		const binding = mesh(
 			cube,
-			ed.kind === 'leaflet' ? paper : cloth[i % cloth.length],
+			ed.kind === 'leaflet' ? paper : cloth[i % cloth.length]!,
 			x,
 			y,
 			z
@@ -219,7 +221,7 @@ export function buildBookcase(
 					? ed.kind === 'leaflet'
 						? '#e6dbbb'
 						: '#879685'
-					: bindings[i % bindings.length];
+					: bindings[i % bindings.length]!;
 				c.fillRect(0, 0, w, h);
 				c.fillStyle = lightPaper ? '#494638' : '#e4cea0';
 				c.translate(w / 2, h / 2);

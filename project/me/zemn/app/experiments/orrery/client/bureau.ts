@@ -1,6 +1,8 @@
+import * as T from 'three';
+import type { SceneWorkshop } from './scene-workshop.js';
+import type { DrawerMotion } from './writing-desk.js';
 // The bureau faces into the room. Within it, +x runs along the wall and +z toward the writer.
 export function buildChartBureau({
-	T,
 	scene,
 	clock,
 	oak,
@@ -11,6 +13,13 @@ export function buildChartBureau({
 	surface,
 	boardGeometry,
 	targets,
+}: Pick<
+	SceneWorkshop,
+	'scene' | 'brass' | 'black' | 'paper' | 'mat' | 'surface' | 'boardGeometry'
+> & {
+	clock: T.Group;
+	oak: T.Texture<HTMLImageElement>;
+	targets: T.Object3D[];
 }) {
 	const cabinet = new T.Group();
 	cabinet.position.set(3.74, 0, 0.16);
@@ -27,19 +36,43 @@ export function buildChartBureau({
 		line = mat(0x402e23),
 		pearl = mat(0xd4ba88),
 		felt = mat(0x253c35);
-	function piece(g, m, x, y, z, parent = cabinet) {
+	function piece(
+		g: T.BufferGeometry,
+		m: T.Material,
+		x: number,
+		y: number,
+		z: number,
+		parent = cabinet
+	) {
 		const o = new T.Mesh(g, m);
 		o.position.set(x, y, z);
 		o.castShadow = o.receiveShadow = true;
 		parent.add(o);
 		return o;
 	}
-	function board(x, y, z, w, h, d, m = wood, parent = cabinet) {
+	function board(
+		x: number,
+		y: number,
+		z: number,
+		w: number,
+		h: number,
+		d: number,
+		m = wood,
+		parent = cabinet
+	) {
 		const o = piece(boardGeometry(w, h, d), m, x, y, z, parent);
 		o.scale.set(w, h, d);
 		return o;
 	}
-	function plate(x, y, z, w, h, texture, parent = cabinet) {
+	function plate(
+		x: number,
+		y: number,
+		z: number,
+		w: number,
+		h: number,
+		texture: T.Texture,
+		parent = cabinet
+	) {
 		return piece(
 			new T.PlaneGeometry(w, h),
 			mat(0xffffff, { map: texture, roughness: 0.42 }),
@@ -49,7 +82,13 @@ export function buildChartBureau({
 			parent
 		);
 	}
-	function rod(a, b, r, m, parent = cabinet) {
+	function rod(
+		a: number[],
+		b: number[],
+		r: number,
+		m: T.Material,
+		parent = cabinet
+	) {
 		const v = new T.Vector3(...a),
 			dest = new T.Vector3(...b),
 			delta = dest.clone().sub(v);
@@ -68,7 +107,14 @@ export function buildChartBureau({
 		);
 		return o;
 	}
-	function bead(x, y, z, r, m, parent = cabinet) {
+	function bead(
+		x: number,
+		y: number,
+		z: number,
+		r: number,
+		m: T.Material,
+		parent = cabinet
+	) {
 		return piece(new T.SphereGeometry(r, 18, 12), m, x, y, z, parent);
 	}
 	// Raised centre and stepped shoulders form one continuous clock case.
@@ -93,7 +139,7 @@ export function buildChartBureau({
 			[2.18, 0.67, 0.07, 0.2],
 			[2.235, 0.76, 0.043, 0.24],
 			[1.31, 0.64, 0.047, 0.21],
-		])
+		] as const)
 			board(x, y, 0.12, w, h, d);
 	}
 	board(0, 1.83, 0.112, 0.83, 1.2, 0.115);
@@ -123,7 +169,7 @@ export function buildChartBureau({
 	bead(0, 2.56, 0.21, 0.035, brass);
 	clock.position.set(3.535, 1.99, 0.16);
 	// Each door has a book-matched botanical stem crossed by arcs from an armillary sphere.
-	function glass(reverse) {
+	function glass(reverse: boolean) {
 		return surface(480, 660, (c, w, h) => {
 			if (reverse) {
 				c.translate(w, 0);
@@ -137,7 +183,7 @@ export function buildChartBureau({
 			c.fillStyle = ground;
 			c.fillRect(0, 0, w, h);
 			const paths = [];
-			function cell(d, color) {
+			function cell(d: string, color: string) {
 				const p = new Path2D(d);
 				c.fillStyle = color;
 				c.fill(p);
@@ -254,7 +300,12 @@ export function buildChartBureau({
 	board(0, 0.129, 0, 0.006, 0.125, 0.006, brass, pivot);
 	bead(0, 0, 0, 0.013, brass, pivot);
 	// Flat-file drawers flank a clear kneehole, with their chart rolls stored lengthwise.
-	const drawers = [];
+	const drawers: {
+		drawer: T.Group;
+		bottom: T.Mesh;
+		open: boolean;
+		moving: boolean;
+	}[] = [];
 	for (const sign of [-1, 1]) {
 		const x = sign * 0.824;
 		for (const dx of [-0.215, 0.215])
@@ -268,7 +319,16 @@ export function buildChartBureau({
 			drawer.position.set(x, 0.232 + 0.151 * i, 0.64);
 			cabinet.add(drawer);
 			const face = board(0, 0, 0.018, 0.443, 0.14, 0.032, wood, drawer);
-			const bottom = board(0, -0.049, -0.145, 0.402, 0.014, 0.29, felt, drawer);
+			const bottom = board(
+				0,
+				-0.049,
+				-0.145,
+				0.402,
+				0.014,
+				0.29,
+				felt,
+				drawer
+			);
 			for (const dx of [-0.205, 0.205])
 				board(dx, -0.009, -0.145, 0.014, 0.09, 0.29, wood, drawer);
 			board(0, -0.026, -0.16, 0.34, 0.024, 0.23, paper, drawer);
@@ -298,7 +358,7 @@ export function buildChartBureau({
 		}
 	}
 	return {
-		setDaylight(latitude, declination) {
+		setDaylight(latitude: number, declination: number) {
 			const limit = Math.max(
 				-1,
 				Math.min(
@@ -311,7 +371,7 @@ export function buildChartBureau({
 			pivot.rotation.z = (-(hours - 12) * Math.PI) / 36;
 			pivot.userData.daylightHours = hours;
 		},
-		animate(dt, drawerMotion) {
+		animate(dt: number, drawerMotion: DrawerMotion) {
 			for (const record of drawers) {
 				const { drawer, open } = record,
 					to = open ? 0.94 : 0.64;

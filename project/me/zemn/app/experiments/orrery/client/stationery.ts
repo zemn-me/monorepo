@@ -11,7 +11,7 @@ export function wastepaperBasket() {
 	const stakes = 32,
 		rows = 26,
 		height = 0.34;
-	function vertex(angle: number, y: number, relief: number, colour) {
+	function vertex(angle: number, y: number, relief: number, colour: T.Color) {
 		const radius = 0.12 + (0.05 * y) / height + relief;
 		positions.push(
 			radius * Math.cos(angle),
@@ -76,7 +76,7 @@ export function wastepaperBasket() {
 		[0.008, 0.122],
 		[height - 0.008, 0.169],
 		[height, 0.17],
-	]) {
+	] as const) {
 		const rim = new T.Mesh(
 			new T.TorusGeometry(radius, 0.005, 6, 64),
 			binding
@@ -105,9 +105,9 @@ export function wastepaperBasket() {
 		[0.028, 0.3, -0.052, 2.1],
 		[-0.024, 0.31, 0.038, 1.2],
 		[0.056, 0.29, 0.025, 4.2],
-	]) {
+	] as const) {
 		const sheet = new T.PlaneGeometry(0.18, 0.19, 5, 5);
-		const points = sheet.attributes.position;
+		const points = sheet.getAttribute('position');
 		for (let i = 0; i < points.count; i++) {
 			const u = points.getX(i),
 				v = points.getY(i);

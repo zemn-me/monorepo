@@ -1,3 +1,5 @@
+import type { Climate } from './weather.js';
+type Point = { x: number; y: number; z: number };
 import * as synth from './synthesis.js';
 export function createStudyAudio() {
 	const Context = window.AudioContext;
@@ -44,8 +46,8 @@ export function createStudyAudio() {
 
 	function play(
 		generate: () => Float32Array,
-		pos,
-		gain,
+		pos: Point,
+		gain: number,
 		rate = 1,
 		when = 0,
 		loop = false
@@ -75,7 +77,14 @@ export function createStudyAudio() {
 		return { source, volume };
 	}
 	const pane = { x: -2.05, y: 1.55, z: -3.37 };
-	function update(eye, forward, up, clock, weather, ms) {
+	function update(
+		eye: Point,
+		forward: Point,
+		up: Point,
+		clock: Point,
+		weather: Climate,
+		ms: number
+	) {
 		if (closed || ctx?.state !== 'running' || document.hidden) return;
 		const l = ctx.listener;
 		if (l.positionX) {
@@ -83,10 +92,10 @@ export function createStudyAudio() {
 				['X', 'x'],
 				['Y', 'y'],
 				['Z', 'z'],
-			]) {
-				l['position' + axis].value = eye[k];
-				l['forward' + axis].value = forward[k];
-				l['up' + axis].value = up[k];
+			] as const) {
+				l[`position${axis}`].value = eye[k];
+				l[`forward${axis}`].value = forward[k];
+				l[`up${axis}`].value = up[k];
 			}
 		} else {
 			l.setPosition(eye.x, eye.y, eye.z);
@@ -109,13 +118,13 @@ export function createStudyAudio() {
 		if (level && nextRain < ctx.currentTime + 0.15) {
 			const when = Math.max(ctx.currentTime + 0.015, nextRain);
 			const drop = play(() => rain(weather.wet), pane, level, 1, when);
-			if (drop) nextRain = when + drop.source.buffer.duration;
+			if (drop) nextRain = when + drop.source.buffer!.duration;
 		}
 	}
-	function paper(pos) {
+	function paper(pos: Point) {
 		play(synth.pageTurn, pos, 0.24, 0.96 + Math.random() * 0.08);
 	}
-	function book(pos, grams, settingDown) {
+	function book(pos: Point, grams: number, settingDown: boolean) {
 		play(
 			() => synth.binding(grams, settingDown),
 			pos,
@@ -123,9 +132,15 @@ export function createStudyAudio() {
 		);
 	}
 	const sliding = new Map();
-	function drawer(key, pos, area, moving, closing) {
+	function drawer(
+		key: object,
+		pos: Point,
+		area: number,
+		moving: boolean,
+		closing: boolean
+	) {
 		const track = sliding.get(key);
-		if (moving === Boolean(track)) return;
+		if (!ctx || moving === Boolean(track)) return;
 		// Use panel span for resonance and panel area as a proxy for load on the runners.
 		const span = Math.sqrt(area / 0.2);
 		const pitch = 1 / span;
@@ -147,10 +162,10 @@ export function createStudyAudio() {
 			play(synth.drawerStop, pos, (closing ? 0.24 : 0.16) * level, pitch);
 		}
 	}
-	function gear(pos) {
+	function gear(pos: Point) {
 		play(synth.gearTooth, pos, 0.19, 0.97 + Math.random() * 0.06);
 	}
-	function switchSound(pos, chain) {
+	function switchSound(pos: Point, chain: boolean) {
 		play(() => synth.lightSwitch(chain), pos, chain ? 0.22 : 0.15);
 	}
 	function close() {
@@ -164,3 +179,5 @@ export function createStudyAudio() {
 	}
 	return { unlock, update, paper, book, drawer, gear, switchSound, close };
 }
+
+export type StudyAudio = ReturnType<typeof createStudyAudio>;

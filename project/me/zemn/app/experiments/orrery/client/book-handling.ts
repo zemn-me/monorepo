@@ -1,3 +1,4 @@
+import type { StudyAudio } from './room-audio.js';
 import { firstSolidHit } from './room-raycast.js';
 import { leafCaliper } from './book-layout.js';
 import * as T from 'three';
@@ -5,14 +6,14 @@ import type { SceneWorkshop } from './scene-workshop.js';
 
 export function createBookHandling(
 	workshop: SceneWorkshop,
-	targets,
-	bookcaseBounds,
-	session,
-	renderer,
-	camera,
-	sound,
-	rig,
-	floorTarget
+	targets: T.Object3D[],
+	bookcaseBounds: T.Box3,
+	session: XRSession | undefined,
+	renderer: T.WebGLRenderer,
+	camera: T.PerspectiveCamera,
+	sound: StudyAudio,
+	rig: T.Object3D,
+	floorTarget: T.Object3D
 ) {
 	const { scene, mat, paper, leather, cube, surface } = workshop;
 	const held = new T.Group();
@@ -29,20 +30,27 @@ export function createBookHandling(
 	held.add(openFormat);
 	openFormat.add(boards, leftBlock, rightBlock, spread);
 	targets.push(spread);
-	let source = null,
-		spreads = [],
+	let source: T.Object3D | null = null,
+		spreads: { label: string; pages: string[][] }[] = [],
 		spreadIndex = 0,
-		leaf = null,
+		leaf: T.Mesh<T.PlaneGeometry, T.MeshStandardMaterial> | null = null,
 		leafTime = 0,
 		leafDir = 1,
-		transfer = null;
+		transfer: {
+			from: T.Vector3;
+			to: T.Vector3;
+			size: number;
+			start: number;
+			returning: boolean;
+		} | null = null;
 	function printHeld() {
+		if (!source) return;
 		const ed = source.userData.edition;
 		const leaves = Math.ceil(ed.pages / 2);
 		for (const [block, side, count] of [
 			[leftBlock, -1, spreadIndex],
 			[rightBlock, 1, leaves - spreadIndex],
-		]) {
+		] as const) {
 			const depth = count * leafCaliper;
 			block.visible = count > 0;
 			block.scale.set(0.307, 0.346, Math.max(0.00001, depth));
@@ -56,6 +64,7 @@ export function createBookHandling(
 		boards.position.z = -leaves * leafCaliper - ed.cover / 2;
 		const c = sheet.ctx,
 			entry = spreads[spreadIndex];
+		if (!entry) return;
 		c.fillStyle = source.userData.letter ? '#f7edda' : '#f1e4c6';
 		c.fillRect(0, 0, 1536, 864);
 		const gradient = c.createLinearGradient(695, 0, 804, 0);
@@ -76,7 +85,7 @@ export function createBookHandling(
 			c.stroke();
 			c.fillStyle = '#292b25';
 			c.font = '35px Georgia';
-			entry.pages[j].forEach((line, i) =>
+			entry.pages[j]!.forEach((line, i) =>
 				c.fillText(line, x, 152 + i * 45)
 			);
 			c.font = '23px Georgia';
@@ -86,13 +95,19 @@ export function createBookHandling(
 	}
 	function finishLeaf() {
 		if (!leaf) return;
-		leaf.parent.remove(leaf);
+		leaf.removeFromParent();
 		leaf.geometry.dispose();
-		leaf.material.map.dispose();
+		leaf.material.map?.dispose();
 		leaf.material.dispose();
 		leaf = null;
 	}
-	function turnPaper(parent, canvas, width, height, direction) {
+	function turnPaper(
+		parent: T.Object3D,
+		canvas: HTMLCanvasElement,
+		width: number,
+		height: number,
+		direction: number
+	) {
 		sound?.paper(parent.getWorldPosition(contact));
 		finishLeaf();
 		const image = surface(768, 864, c =>
@@ -131,7 +146,13 @@ export function createBookHandling(
 	}
 	// Check the whole spread, including the sightline to its edges. A centre ray
 	// alone misses a shelf lip or lamp crossing the corner of a readable page.
-	function readingClearance(eye, center, orientation, width, height) {
+	function readingClearance(
+		eye: T.Object3D,
+		center: T.Vector3,
+		orientation: T.Quaternion,
+		width: number,
+		height: number
+	) {
 		const probe = new T.Raycaster(),
 			origin = new T.Vector3(),
 			offset = new T.Vector3();
@@ -158,7 +179,7 @@ export function createBookHandling(
 		}
 		return T.MathUtils.clamp(fraction, 0.1, 1);
 	}
-	function openItem(obj, controller) {
+	function openItem(obj: T.Object3D, controller: T.Object3D | null) {
 		returnItem();
 		source = obj;
 		handling(obj, false);
@@ -180,7 +201,7 @@ export function createBookHandling(
 		const width = 0.64 * openFormat.scale.x,
 			height = 0.37 * openFormat.scale.y;
 		let inHand = false;
-		if (controller && renderer.xr.getSession().inputSources.length > 1) {
+		if (controller && (session?.inputSources.length ?? 0) > 1) {
 			controller.add(held);
 			held.position.set(0, 0.075, -0.21);
 			held.rotation.set(-0.6, 0, 0);
@@ -221,7 +242,7 @@ export function createBookHandling(
 			held.scale.setScalar(clearance);
 		}
 		const end = held.position.clone();
-		const origin = held.parent.worldToLocal(
+		const origin = held.parent!.worldToLocal(
 			obj.getWorldPosition(new T.Vector3())
 		);
 		transfer = {
@@ -236,7 +257,7 @@ export function createBookHandling(
 	}
 	function shelve() {
 		if (!source) return;
-		const home = held.parent.worldToLocal(
+		const home = held.parent!.worldToLocal(
 			source.getWorldPosition(new T.Vector3())
 		);
 		transfer = {
@@ -248,7 +269,7 @@ export function createBookHandling(
 		};
 	}
 	const contact = new T.Vector3();
-	function handling(obj, settingDown) {
+	function handling(obj: T.Object3D, settingDown: boolean) {
 		if (!sound) return;
 		const { body, edition: ed, year, title } = obj.userData;
 		const area = year ? ed.width * ed.height : body.scale.x * body.scale.z;
@@ -272,7 +293,7 @@ export function createBookHandling(
 				(transfer.returning ? 1 - 0.35 * ease : 0.65 + 0.35 * ease);
 			held.scale.setScalar(size);
 			if (t === 1) {
-				if (transfer.returning) {
+				if (transfer.returning && source) {
 					handling(source, true);
 					returnItem();
 				}

@@ -1,7 +1,12 @@
+import type { StudyAudio } from './room-audio.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
 
-export function buildReadingLights(workshop: SceneWorkshop, targets, sound) {
+export function buildReadingLights(
+	workshop: SceneWorkshop,
+	targets: T.Object3D[],
+	sound: StudyAudio
+) {
 	const { scene, mat, dark, brass, black, sphere, ball, disc, mesh, torus } =
 		workshop;
 	// Banker's lamp with green glass shade, polished stem and warm pool of light.
@@ -78,7 +83,7 @@ export function buildReadingLights(workshop: SceneWorkshop, targets, sound) {
 	scene.add(pendant);
 	let pullTime = 0;
 	let switchPending = false;
-	function pullChain(position) {
+	function pullChain(position: T.Vector3) {
 		if (pullTime) return;
 		sound?.switchSound(position, true);
 		switchPending = true;

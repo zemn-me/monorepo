@@ -38,7 +38,7 @@ export function hangCurtains(workshop: SceneWorkshop) {
 					[-2, 2, 0.48],
 					[4, -3, -0.58],
 					[-1, -8, 0.68],
-				]) {
+				] as const) {
 					c.beginPath();
 					c.ellipse(x + dx, y + dy, 4, 1.6, angle, 0, Math.PI * 2);
 					c.fill();
@@ -67,11 +67,11 @@ export function hangCurtains(workshop: SceneWorkshop) {
 	for (const [outer, side, width, hem] of [
 		[-3.54, 1, 0.47, 0.022],
 		[-0.55, -1, 0.45, 0.027],
-	]) {
+	] as const) {
 		const pleats = 6;
 		const geometry = new T.PlaneGeometry(1, 1, 104, 44);
-		const positions = geometry.attributes.position,
-			uv = geometry.attributes.uv;
+		const positions = geometry.getAttribute('position'),
+			uv = geometry.getAttribute('uv');
 		const colours = new Float32Array(positions.count * 3);
 		for (let i = 0; i < positions.count; i++) {
 			const u = side > 0 ? uv.getX(i) : 1 - uv.getX(i),
@@ -163,7 +163,7 @@ export function hangCurtains(workshop: SceneWorkshop) {
 	for (const [x, side] of [
 		[-3.66, -1],
 		[-0.44, 1],
-	]) {
+	] as const) {
 		solid(
 			cylinder,
 			brass,
