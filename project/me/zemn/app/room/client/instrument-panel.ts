@@ -1,3 +1,5 @@
+import { wallThermometer } from './thermometer.js';
+import type { Climate } from './weather.js';
 import { graduations } from '#root/ts/math/graduations/index.js';
 import { hangFromRail } from './picture-rail.js';
 import { buildPanelLight } from './panel-light.js';
@@ -16,7 +18,7 @@ export function buildInstrumentPanel(
 	scene.add(board);
 	for (const x of [-0.48, 0.48])
 		hangFromRail(workshop, board, 'west', [new T.Vector3(x, 0.438, 0)]);
-	buildPanelLight(workshop, targets, 2.18, 1.52, 2.035, 1.49);
+	buildPanelLight(workshop, targets, 1.99, 1.52, 2.17, 1.49);
 	function panelMeter(
 		z: number,
 		title: 'Battery' | 'Connection',
@@ -207,7 +209,10 @@ export function buildInstrumentPanel(
 				);
 			}
 		}
-	}).texture;
+		c.font = 'bold 30px Georgia';
+		c.fillText(workshop.text('Sunrise'), 110, 144);
+		c.fillText(workshop.text('Sunset'), 710, 144);
+	});
 	const daylight = new T.Group();
 	daylight.name = 'Daylight meter';
 	daylight.position.set(3.777, 1.265, 2.18);
@@ -222,7 +227,7 @@ export function buildInstrumentPanel(
 	daylight.add(frame);
 	const face = new T.Mesh(
 		new T.PlaneGeometry(width, height),
-		mat(0xffffff, { map: scale })
+		mat(0xffffff, { map: scale.texture })
 	);
 	face.position.z = 0.012;
 	daylight.add(face);
@@ -237,18 +242,45 @@ export function buildInstrumentPanel(
 	const hub = new T.Mesh(sphere, brass);
 	hub.scale.setScalar(0.009);
 	pivot.add(hub);
-	function setDaylight(latitude: number, declination: number) {
-		const limit = Math.max(
-			-1,
-			Math.min(
-				1,
-				-Math.tan((latitude * Math.PI) / 180) * Math.tan(declination)
-			)
-		);
-		const hours = (24 * Math.acos(limit)) / Math.PI;
+	const setTemperature = wallThermometer(workshop);
+	let lastSunTimes = '';
+	function setWeather(climate: Climate) {
+		const { sunrise, sunset, zone, polar } = climate;
+		setTemperature(climate.temp);
+		const key = [zone, sunrise, sunset, polar].join('/');
+		if (key !== lastSunTimes) {
+			lastSunTimes = key;
+			const clock = new Intl.DateTimeFormat(workshop.languages, {
+				timeZone: zone,
+				hour: '2-digit',
+				minute: '2-digit',
+			});
+			const c = scale.ctx;
+			for (const [x, time] of [
+				[110, sunrise],
+				[710, sunset],
+			] as const) {
+				c.fillStyle = '#252f2d';
+				c.fillRect(x - 92, 155, 184, 48);
+				c.fillStyle = '#e3d4a5';
+				c.font = 'bold 34px Georgia';
+				c.fillText(
+					polar
+						? workshop.text(polar)
+						: time === null
+							? '—'
+							: clock.format(time),
+					x,
+					192,
+					180
+				);
+			}
+			scale.texture.needsUpdate = true;
+		}
+		const hours = climate.daylightHours;
 		pivot.rotation.z = (-(hours - 12) * Math.PI) / 36;
 		pivot.userData.daylightHours = hours;
 	}
 
-	return { setDaylight, disconnect: () => meterEvents.abort() };
+	return { setWeather, disconnect: () => meterEvents.abort() };
 }

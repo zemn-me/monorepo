@@ -178,7 +178,7 @@ export async function createReadingRoom(
 		workshop,
 		renderer,
 		[lighting.lamp, lighting.pendant, bureauLight.bureauLamp],
-		instruments.setDaylight,
+		instruments.setWeather,
 		sun,
 		skyLight,
 		scene.background

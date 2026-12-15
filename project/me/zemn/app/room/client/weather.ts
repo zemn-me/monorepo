@@ -8,6 +8,46 @@ export interface LocalEnvironment {
 }
 const seasonNames = ['Winter', 'Spring', 'Summer', 'Autumn'] as const;
 
+// Solve the same solar path used by the garden at the apparent horizon.
+// Select crossings inside the local civil day, including 23- and 25-hour days.
+function sunTimes(
+	local: Temporal.ZonedDateTime,
+	latitude: number,
+	longitude: number,
+	dec: number,
+	equation: number
+) {
+	const limit =
+		(Math.sin((-0.833 * Math.PI) / 180) -
+			Math.sin(latitude) * Math.sin(dec)) /
+		(Math.cos(latitude) * Math.cos(dec));
+	if (limit <= -1 || limit >= 1)
+		return {
+			daylightHours: limit <= -1 ? 24 : 0,
+			sunrise: null,
+			sunset: null,
+			polar:
+				limit <= -1 ? ('Polar day' as const) : ('Polar night' as const),
+		};
+	const halfDay = ((Math.acos(limit) * 12) / Math.PI) * 3600000;
+	const noon =
+		Date.UTC(local.year, local.month - 1, local.day, 12) -
+		(4 * longitude + equation) * 60000;
+	const start = local.startOfDay().epochMilliseconds;
+	const end = local.add({ days: 1 }).startOfDay().epochMilliseconds;
+	function crossing(time: number) {
+		const candidate =
+			time + Math.ceil((start - time) / 86400000) * 86400000;
+		return candidate < end ? Math.round(candidate) : null;
+	}
+	return {
+		daylightHours: (2 * halfDay) / 3600000,
+		sunrise: crossing(noon - halfDay),
+		sunset: crossing(noon + halfDay),
+		polar: null,
+	};
+}
+
 // Seasonal lake weather, evaluated in the same civil time as the study clock.
 export const studyClimate = (() => {
 	const clamp = (n: number, a = 0, b = 1) => Math.max(a, Math.min(b, n));
@@ -91,6 +131,7 @@ export const studyClimate = (() => {
 		const mode =
 			daylight < 0.21 ? 'Night' : direct < 0.34 ? 'Cloud' : 'Sun';
 		return {
+			...sunTimes(local, lat, longitude, dec, equation),
 			latitude,
 			longitude,
 			zone,

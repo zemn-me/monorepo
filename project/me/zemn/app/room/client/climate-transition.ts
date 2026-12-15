@@ -32,6 +32,7 @@ export function climateTransition() {
 				'latitude',
 				'dec',
 				'daylight',
+				'daylightHours',
 				'cloud',
 				'direct',
 				'twilight',

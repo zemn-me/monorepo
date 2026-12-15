@@ -10,7 +10,7 @@ export function buildWindowWeather(
 	workshop: SceneWorkshop,
 	renderer: T.WebGLRenderer,
 	lights: readonly [T.Light, T.Light, T.Light],
-	setDaylight: (latitude: number, declination: number) => void,
+	setWeatherInstruments: (climate: Climate) => void,
 	sun: T.DirectionalLight,
 	skyLight: T.HemisphereLight,
 	skyColour: T.Color
@@ -92,7 +92,7 @@ export function buildWindowWeather(
 	}
 	function applyClimate() {
 		const w = transition.current;
-		setDaylight(w.latitude, w.dec);
+		setWeatherInstruments(w);
 		// The hemisphere light represents diffuse sky through the window.
 		skyLight.intensity = 0.14 + w.daylight * (0.52 + 0.34 * w.cloud);
 		skyColour.setRGB(
