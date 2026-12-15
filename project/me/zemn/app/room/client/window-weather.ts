@@ -1,3 +1,4 @@
+import { climateTransition } from './climate-transition.js';
 import type { Climate, LocalEnvironment } from './weather.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
@@ -75,11 +76,22 @@ export function buildWindowWeather(
 		reflection.texture,
 		lights
 	);
-	let climate: Climate;
-	function updateClimate(date: Date, environment: LocalEnvironment) {
+	const transition = climateTransition();
+	let climate: Climate, climateDate: Date;
+	let progress = 1;
+	function updateClimate(
+		date: Date,
+		environment: LocalEnvironment,
+		now: number
+	) {
 		climate = studyClimate.state(date, environment);
-		const w = climate;
-		scene.userData.climate = w;
+		climateDate = date;
+		transition.set(climate, now);
+		scene.userData.climate = climate;
+		if (!transition.moving) applyClimate();
+	}
+	function applyClimate() {
+		const w = transition.current;
 		setDaylight(w.latitude, w.dec);
 		// The hemisphere light represents diffuse sky through the window.
 		skyLight.intensity = 0.14 + w.daylight * (0.52 + 0.34 * w.cloud);
@@ -90,10 +102,18 @@ export function buildWindowWeather(
 		);
 		scene.environmentIntensity = 0.12 + 0.26 * w.daylight;
 		sun.color.setRGB(1, 0.91 - 0.29 * w.twilight, 0.79 - 0.34 * w.twilight);
-		garden.update(w, date, renderer, sun, skyLight);
+		garden.update(
+			w,
+			climateDate,
+			renderer,
+			sun,
+			skyLight,
+			transition.sun,
+			!transition.moving
+		);
 	}
 	function falling(now: number, elapsed: number) {
-		rain.update(elapsed, climate);
+		rain.update(elapsed, transition.current);
 		snow.forEach((o, i) => {
 			o.visible = climate.kind === 'snow';
 			o.position.y = 0.9 - ((now * 0.00041) % 3.2) + i * 3.2;
@@ -102,9 +122,19 @@ export function buildWindowWeather(
 	}
 	return {
 		updateClimate,
+		advance(now: number) {
+			if (transition.moving) {
+				progress = transition.sample(now);
+				applyClimate();
+			}
+			return transition.current;
+		},
 		falling,
 		exterior: garden.target,
 		reflection,
+		get progress() {
+			return progress;
+		},
 		get climate() {
 			return climate;
 		},

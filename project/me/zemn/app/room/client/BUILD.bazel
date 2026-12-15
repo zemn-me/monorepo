@@ -17,6 +17,7 @@ ts_project(
         "bureau-light.ts",
         "carpet.ts",
         "chairs.ts",
+        "climate-transition.ts",
         "clock.ts",
         "contact-material.ts",
         "curtains.ts",
@@ -80,6 +81,8 @@ filegroup(
         "bureau-light.ts",
         "carpet.ts",
         "chairs.ts",
+        "climate-transition.ts",
+        "climate_transition_test.ts",
         "clock.ts",
         "contact-material.ts",
         "curtains.ts",
@@ -121,6 +124,7 @@ filegroup(
 ts_project(
     name = "client_tests",
     srcs = [
+        "climate_transition_test.ts",
         "drawer_clearance_test.ts",
         "room_acoustics_test.ts",
         "solar_direction_test.ts",
@@ -139,6 +143,7 @@ ts_project(
 jest_test(
     name = "tests",
     srcs = [
+        "climate_transition_test.js",
         "drawer_clearance_test.js",
         "room_acoustics_test.js",
         "solar_direction_test.js",

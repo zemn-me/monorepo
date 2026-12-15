@@ -212,12 +212,20 @@ export async function createReadingRoom(
 		if (tick !== minute || environment !== lastEnvironment) {
 			minute = tick;
 			lastEnvironment = environment;
-			weather.updateClimate(date, environment);
-			const { latitude, longitude, localHour, localMinute } =
-				weather.climate;
-			terrestrial.setLocation(latitude, longitude);
+			const previous = weather.climate;
+			weather.updateClimate(date, environment, now);
+			if (
+				previous &&
+				(previous.latitude !== weather.climate.latitude ||
+					previous.longitude !== weather.climate.longitude)
+			)
+				terrestrial.recenter();
+			const { localHour, localMinute } = weather.climate;
 			setTime(localHour, localMinute);
 		}
+		const displayed = weather.advance(now);
+		terrestrial.setLocation(displayed.latitude, displayed.longitude);
+		terrestrial.orient(weather.progress);
 		if (sound) {
 			const listener = session ? renderer.xr.getCamera() : camera;
 			listener.getWorldPosition(ear);
@@ -230,7 +238,7 @@ export async function createReadingRoom(
 				forward,
 				up,
 				clock.position,
-				weather.climate,
+				displayed,
 				date.getTime()
 			);
 		}

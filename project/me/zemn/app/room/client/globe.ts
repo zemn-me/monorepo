@@ -231,12 +231,17 @@ export function buildTerrestrialGlobe({
 		stand.add(bearing, trunnion);
 		return { sign, bearing, trunnion };
 	});
+	let manualAngle = 0,
+		returnAngle = 0;
+	function orient(progress: number) {
+		earth.rotation.y = manualAngle + returnAngle * (1 - progress);
+		if (progress === 1) returnAngle = 0;
+	}
 	let lastLatitude: number, lastLongitude: number;
 	function setLocation(latitude: number, longitude: number) {
 		if (latitude === lastLatitude && longitude === lastLongitude) return;
 		lastLatitude = latitude;
 		lastLongitude = longitude;
-		earth.rotation.y = 0;
 		const lat = latitude * rad,
 			lon = longitude * rad;
 		// SphereGeometry maps lon 0 to +X and east to -Z for a west-to-east texture.
@@ -296,6 +301,18 @@ export function buildTerrestrialGlobe({
 		earth,
 		pin,
 		setLocation,
-		spin: (angle: number) => earth.rotateY(angle),
+		recenter() {
+			returnAngle =
+				T.MathUtils.euclideanModulo(
+					earth.rotation.y + Math.PI,
+					2 * Math.PI
+				) - Math.PI;
+			manualAngle = 0;
+		},
+		orient,
+		spin(angle: number) {
+			manualAngle += angle;
+			earth.rotation.y += angle;
+		},
 	};
 }

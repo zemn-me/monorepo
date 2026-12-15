@@ -277,14 +277,16 @@ export function buildGarden(scene: T.Scene) {
 			date: Date,
 			renderer: T.WebGLRenderer,
 			sun: T.DirectionalLight,
-			skyLight: T.HemisphereLight
+			skyLight: T.HemisphereLight,
+			direction: T.Vector3,
+			refreshProbe: boolean
 		) {
-			const direction = solarDirection(w.latitude, w.dec, w.ha);
 			uniforms.solar.value.copy(direction);
 			uniforms.day.value = w.daylight;
 			uniforms.cloud.value = w.cloud;
 			uniforms.warm.value = w.twilight;
-			uniforms.beam.value = direction.y > 0 ? w.direct : 0;
+			uniforms.beam.value =
+				w.direct * T.MathUtils.smoothstep(direction.y, 0, 0.012);
 			uniforms.drift.value = ((date.getTime() / 3600000) % 4096) * 0.09;
 			sun.position
 				.copy(sun.target.position)
@@ -313,7 +315,7 @@ export function buildGarden(scene: T.Scene) {
 				w.latitude,
 				w.longitude,
 			].join('/');
-			if (previousProbe !== key) {
+			if (refreshProbe && previousProbe !== key) {
 				probeSun.position.copy(direction);
 				probeSun.intensity = sun.intensity;
 				probeSun.color.copy(sun.color);
