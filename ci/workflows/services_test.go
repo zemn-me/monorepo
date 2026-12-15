@@ -122,6 +122,7 @@ func nodeAction(args []string) error {
 		return nil
 	case "actions/upload-artifact":
 		dest := artifact(os.Getenv("GITHUB_RUN_ID"), os.Getenv("INPUT_NAME"))
+		uploaded := false
 		for path := range strings.SplitSeq(strings.TrimSpace(os.Getenv("INPUT_PATH")), "\n") {
 			data, err := os.ReadFile(path)
 			if os.IsNotExist(err) && os.Getenv("INPUT_IF-NO-FILES-FOUND") == "ignore" {
@@ -133,6 +134,11 @@ func nodeAction(args []string) error {
 			if err := writeFile(filepath.Join(dest, filepath.Base(path)), string(data), 0644); err != nil {
 				return err
 			}
+			uploaded = true
+		}
+		// upload-artifact does not create an artifact when an optional upload matches no files.
+		if !uploaded {
+			return nil
 		}
 		name := os.Getenv("INPUT_NAME")
 		id := mainArtifactID
