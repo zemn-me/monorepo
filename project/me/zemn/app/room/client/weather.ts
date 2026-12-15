@@ -130,8 +130,19 @@ export const studyClimate = (() => {
 		const direct = daylight * (1 - smooth((cloud - 0.23) / 0.55));
 		const mode =
 			daylight < 0.21 ? 'Night' : direct < 0.34 ? 'Cloud' : 'Sun';
+		const sun = sunTimes(local, lat, longitude, dec, equation);
+		function civilMinute(instant: number | null) {
+			if (instant === null) return null;
+			const time =
+				Temporal.Instant.fromEpochMilliseconds(
+					instant
+				).toZonedDateTimeISO(zone);
+			return time.hour * 60 + time.minute;
+		}
 		return {
-			...sunTimes(local, lat, longitude, dec, equation),
+			...sun,
+			sunriseMinute: civilMinute(sun.sunrise),
+			sunsetMinute: civilMinute(sun.sunset),
 			latitude,
 			longitude,
 			zone,

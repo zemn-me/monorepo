@@ -6,6 +6,13 @@ import { solarDirection } from './garden.js';
 export const transitionMilliseconds = 1600;
 const identity = new T.Quaternion();
 
+function aroundDial(from: number, to: number, period: number, mix: number) {
+	const delta =
+		T.MathUtils.euclideanModulo(to - from + period / 2, period) -
+		period / 2;
+	return T.MathUtils.euclideanModulo(from + mix * delta, period);
+}
+
 export function climateTransition() {
 	let start: Climate, target: Climate, current: Climate;
 	let since: number,
@@ -41,6 +48,22 @@ export function climateTransition() {
 				'temp',
 			] as const)
 				current[key] = T.MathUtils.lerp(start[key], target[key], mix);
+			current.hour = aroundDial(start.hour, target.hour, 12, mix);
+			current.localMinute = aroundDial(
+				start.localMinute,
+				target.localMinute,
+				60,
+				mix
+			);
+			for (const key of ['sunriseMinute', 'sunsetMinute'] as const) {
+				const from = start[key],
+					to = target[key];
+				current[key] =
+					from === null || to === null
+						? from
+						: aroundDial(from, to, 1440, mix);
+			}
+			current.polar = start.polar;
 			const delta =
 				T.MathUtils.euclideanModulo(
 					target.longitude - start.longitude + 180,

@@ -243,18 +243,26 @@ export function buildInstrumentPanel(
 	hub.scale.setScalar(0.009);
 	pivot.add(hub);
 	const setTemperature = wallThermometer(workshop);
+	const clock = new Intl.DateTimeFormat(workshop.languages, {
+		timeZone: 'UTC',
+		hour: '2-digit',
+		minute: '2-digit',
+	});
 	let lastSunTimes = '';
 	function setWeather(climate: Climate) {
-		const { sunrise, sunset, zone, polar } = climate;
+		const { polar } = climate;
+		const sunrise =
+			climate.sunriseMinute === null
+				? null
+				: Math.round(climate.sunriseMinute) % 1440;
+		const sunset =
+			climate.sunsetMinute === null
+				? null
+				: Math.round(climate.sunsetMinute) % 1440;
 		setTemperature(climate.temp);
-		const key = [zone, sunrise, sunset, polar].join('/');
+		const key = [sunrise, sunset, polar].join('/');
 		if (key !== lastSunTimes) {
 			lastSunTimes = key;
-			const clock = new Intl.DateTimeFormat(workshop.languages, {
-				timeZone: zone,
-				hour: '2-digit',
-				minute: '2-digit',
-			});
 			const c = scale.ctx;
 			for (const [x, time] of [
 				[110, sunrise],
@@ -269,7 +277,7 @@ export function buildInstrumentPanel(
 						? workshop.text(polar)
 						: time === null
 							? '—'
-							: clock.format(time),
+							: clock.format(time * 60000),
 					x,
 					192,
 					180

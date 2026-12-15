@@ -228,10 +228,9 @@ export async function createReadingRoom(
 					previous.longitude !== weather.climate.longitude)
 			)
 				terrestrial.recenter();
-			const { localHour, localMinute } = weather.climate;
-			setTime(localHour, localMinute);
 		}
 		const displayed = weather.advance(now);
+		setTime(displayed.hour, displayed.localMinute);
 		terrestrial.setLocation(displayed.latitude, displayed.longitude);
 		terrestrial.orient(weather.progress);
 		if (sound) {

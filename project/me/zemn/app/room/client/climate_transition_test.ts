@@ -31,3 +31,25 @@ test('a changing location crosses the date line smoothly and can reverse in flig
 	expect(t.current).toEqual(start);
 	expect(t.sun.distanceTo(firstSun)).toBeLessThan(0.000001);
 });
+
+test('clock hands and solar readings cross midnight and can change destination mid-turn', () => {
+	const date = new Date('2026-12-15T07:50Z');
+	const initial = studyClimate.state(date, {
+		zone: 'America/Los_Angeles',
+		season: 0,
+	});
+	const next = studyClimate.state(date, { zone: 'Asia/Kolkata', season: 0 });
+	const t = climateTransition();
+	t.set({ ...initial, sunriseMinute: 1430 }, 0);
+	t.set({ ...next, sunriseMinute: 10 }, 100);
+	t.sample(100 + transitionMilliseconds / 2);
+	expect(t.current.hour).toBeCloseTo(7 / 12);
+	expect(t.current.localMinute).toBeCloseTo(35);
+	expect(t.current.sunriseMinute).toBeCloseTo(0);
+	const sunset = t.current.sunsetMinute;
+	t.set(initial, 100 + transitionMilliseconds / 2);
+	expect(t.current.sunsetMinute).toBeCloseTo(sunset!);
+	expect(t.current.localMinute).toBeCloseTo(35);
+	t.sample(100 + 1.5 * transitionMilliseconds);
+	expect(t.current).toEqual(initial);
+});
