@@ -136,11 +136,11 @@ query --@aspect_rules_ts//ts:skipLibCheck=honor_tsconfig
 common --lockfile_mode=refresh
 
 # CI builds use the same remote execution profile as local --config=remote.
-# Presubmits add cache restrictions; credential-free jobs use ci-local.
+# Read-only presubmits add cache restrictions; credential-free jobs use ci-local.
 common:ci --config=ci-local
 build:ci --config=remote
 
-# Presubmits may upload inputs for RBE, but cannot publish local action results.
+# Read-only presubmits may upload RBE inputs, but cannot publish local action results.
 # The presubmit credential must independently deny action-cache updates.
 common:ci-presubmit --config=ci
 build:ci-presubmit --remote_upload_local_results=false

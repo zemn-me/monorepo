@@ -161,11 +161,45 @@ func TestPresubmitCache(t *testing.T) {
 		require.Contains(t, build.Config, "--remote_"+service+"_header=x-buildbuddy-api-key="+marker)
 	}
 	require.NotContains(t, build.Config, "--remote_header=")
+	require.NotContains(t, build.Config, writableMarker)
 	require.NotContains(t, build.Config, "--bes_backend=")
 	f.run(t, "presubmit", "pull_request", "Presubmit", "success", map[string]string{"CACHE_SECRET": "missing"})
 	build = f.build(t)
 	require.False(t, build.HasConfig)
 	require.Contains(t, build.Args, "--config=ci-local")
+}
+
+func TestMainMergeQueueWarmsCache(t *testing.T) {
+	f := newFixture(t)
+	f.run(t, "presubmit", "merge_group", "Presubmit", "success", nil)
+	build := f.build(t)
+	require.Contains(t, build.Args, "--config=ci")
+	require.Contains(t, build.Config, "--remote_header=x-buildbuddy-api-key="+writableMarker)
+	require.Contains(t, build.Config, "--bes_backend=grpcs://remote.buildbuddy.io")
+	require.NotContains(t, build.Config, "--remote_upload_local_results=false")
+}
+
+func TestMainMergeQueueFallsBackBeforeWriteGrant(t *testing.T) {
+	f := newFixture(t)
+	f.run(t, "presubmit", "merge_group", "Presubmit", "success", map[string]string{"CACHE_SECRET": "readonly-only"})
+	build := f.build(t)
+	require.Contains(t, build.Args, "--config=ci-presubmit")
+	require.Contains(t, build.Config, "--remote_cache_header=x-buildbuddy-api-key="+marker)
+	require.Contains(t, build.Config, "--remote_upload_local_results=false")
+	require.NotContains(t, build.Config, writableMarker)
+}
+
+func TestOtherMergeQueueRetainsReadOnlyCache(t *testing.T) {
+	f := newFixture(t)
+	ref := "gh-readonly-queue/renovate/foo/pr-1"
+	f.run(t, "presubmit", "merge_group", "Presubmit", "success", map[string]string{
+		"GITHUB_REF": "refs/heads/" + ref, "GITHUB_REF_NAME": ref,
+	})
+	build := f.build(t)
+	require.Contains(t, build.Args, "--config=ci-presubmit")
+	require.Contains(t, build.Config, "--remote_cache_header=x-buildbuddy-api-key="+marker)
+	require.Contains(t, build.Config, "--remote_upload_local_results=false")
+	require.NotContains(t, build.Config, writableMarker)
 }
 
 func TestMissingMainArtifactBuildsPinnedProgram(t *testing.T) {
@@ -202,7 +236,7 @@ func TestMissingMainArtifactBuildsPinnedProgram(t *testing.T) {
 			require.Contains(t, build.Args, "//ci/deploy:bundle_test")
 			require.Contains(t, build.Args, "--config=ci")
 			require.Contains(t, build.Config, "--remote_cache=grpcs://remote.buildbuddy.io")
-			require.Contains(t, build.Config, "--remote_header=x-buildbuddy-api-key="+marker)
+			require.Contains(t, build.Config, "--remote_header=x-buildbuddy-api-key="+writableMarker)
 			require.Contains(t, build.Config, "--bes_backend=grpcs://remote.buildbuddy.io")
 			require.NotContains(t, build.Config, "--remote_upload_local_results=false")
 			require.Contains(t, build.Args, "--downloader_config="+build.Workspace+"/.bazel_downloader.cfg")
@@ -308,6 +342,9 @@ func TestHostedRunnerContracts(t *testing.T) {
 					require.NotEqual(t, "pulumi_deploy", concurrency.Group)
 				}
 			}
+		}
+		if name == "submit" {
+			require.NotContains(t, workflow.Jobs, "UploadToBazelRemoteCache")
 		}
 		if name == "staging" {
 			var permissions map[string]string

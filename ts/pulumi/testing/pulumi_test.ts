@@ -776,7 +776,12 @@ describe('pulumi', () => {
 		expect(githubActionsSecretAccessByWorkflow.submit).toContain(
 			githubActionsSecretIds.openAICuratorApiKey
 		);
-		for (const scope of ['presubmit', 'staging', 'renovate'] as const) {
+		for (const scope of [
+			'presubmit',
+			'presubmit-main',
+			'staging',
+			'renovate',
+		] as const) {
 			expect(githubActionsSecretAccessByWorkflow[scope]).not.toContain(
 				githubActionsSecretIds.openAICuratorApiKey
 			);
@@ -1028,15 +1033,18 @@ describe('pulumi', () => {
 			);
 			expect(evaluate(scopeExpression, assertion)).toBe('unknown');
 		}
-		for (const [workflow, ref, event] of [
-			['presubmit', queueRef, 'merge_group'],
-			['staging', queueRef, 'merge_group'],
-			['submit', 'refs/heads/main', 'push'],
-			['renovate', 'refs/heads/main', 'workflow_dispatch'],
+		const renovateQueueRef =
+			'refs/heads/gh-readonly-queue/renovate/foo/pr-42-example';
+		for (const [workflow, ref, event, scope] of [
+			['presubmit', queueRef, 'merge_group', 'presubmit-main'],
+			['presubmit', renovateQueueRef, 'merge_group', 'presubmit'],
+			['staging', queueRef, 'merge_group', 'staging'],
+			['submit', 'refs/heads/main', 'push', 'submit'],
+			['renovate', 'refs/heads/main', 'workflow_dispatch', 'renovate'],
 		] as const) {
 			const assertion = identity(workflow, ref, event);
 			expect(evaluate(providerCondition as string, assertion)).toBe(true);
-			expect(evaluate(scopeExpression, assertion)).toBe(workflow);
+			expect(evaluate(scopeExpression, assertion)).toBe(scope);
 			for (const override of [
 				{ repository: 'attacker/monorepo' },
 				{ repository_id: '1' },
@@ -1051,6 +1059,20 @@ describe('pulumi', () => {
 				).toBe(false);
 			}
 		}
+		// A main-looking workflow reference alone cannot grant write access.
+		expect(
+			evaluate(scopeExpression, {
+				...identity('presubmit', renovateQueueRef, 'merge_group'),
+				workflow_ref: `zemn-me/monorepo/.github/workflows/presubmit.yml@${queueRef}`,
+			})
+		).toBe('presubmit');
+		expect(githubActionsSecretAccessByWorkflow.presubmit).toEqual([
+			githubActionsSecretIds.readonlyBuildbuddyApiKey,
+		]);
+		expect(githubActionsSecretAccessByWorkflow['presubmit-main']).toEqual([
+			githubActionsSecretIds.buildbuddyApiKey,
+			githubActionsSecretIds.readonlyBuildbuddyApiKey,
+		]);
 		expect(githubProvider?.inputs['attributeMapping']).toMatchObject({
 			'attribute.repository': 'assertion.repository',
 			'attribute.repository_id': 'assertion.repository_id',
@@ -1159,6 +1181,19 @@ describe('pulumi', () => {
 					'gcp:secretmanager/secretIamMember:SecretIamMember' &&
 				resource.name.startsWith('monorepo_github_actions_secrets_')
 		);
+		expect(
+			secretIamMembers
+				.filter(
+					resource =>
+						resource.inputs['member'] ===
+						workflowScopePrincipal('presubmit-main')
+				)
+				.map(resource => resource.inputs['secretId'])
+				.sort()
+		).toEqual([
+			'monorepo_github_actions_secrets_github-actions-buildbuddy-api-key-id',
+			'monorepo_github_actions_secrets_github-actions-readonly-buildbuddy-api-key-id',
+		]);
 		const expectedSecretIamMemberNames = Object.entries(
 			githubActionsSecretAccessByWorkflow
 		)

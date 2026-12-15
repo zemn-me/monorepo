@@ -25,12 +25,17 @@ type GitHubActionsSecretId =
 	(typeof githubActionsSecretIds)[keyof typeof githubActionsSecretIds];
 type GitHubActionsWorkflowScope =
 	| 'presubmit'
+	| 'presubmit-main'
 	| 'renovate'
 	| 'staging'
 	| 'submit';
 
 export const githubActionsSecretAccessByWorkflow = {
 	presubmit: [githubActionsSecretIds.readonlyBuildbuddyApiKey],
+	'presubmit-main': [
+		githubActionsSecretIds.buildbuddyApiKey,
+		githubActionsSecretIds.readonlyBuildbuddyApiKey,
+	],
 	renovate: [githubActionsSecretIds.ghPat],
 	staging: [
 		githubActionsSecretIds.buildbuddyApiKey,
@@ -67,7 +72,16 @@ const presubmitMergeQueueCondition = [
 	`assertion.workflow_ref.startsWith("${presubmitWorkflowRef}@refs/heads/gh-readonly-queue/")`,
 ].join(' && ');
 
+// Use a distinct principal so previously minted tokens for other queues
+// cannot gain the write grant when the IAM policy changes.
+const presubmitMainMergeQueueCondition = [
+	presubmitMergeQueueCondition,
+	'assertion.ref.startsWith("refs/heads/gh-readonly-queue/main/")',
+	`assertion.workflow_ref == "${presubmitWorkflowRef}@" + assertion.ref`,
+].join(' && ');
+
 const workflowConditions = {
+	'presubmit-main': presubmitMainMergeQueueCondition,
 	presubmit: presubmitMergeQueueCondition,
 	renovate: `assertion.workflow_ref == "${githubRepository}/.github/workflows/renovate.yml@refs/heads/main"`,
 	staging: `assertion.workflow_ref.startsWith("${githubRepository}/.github/workflows/staging.yml@refs/heads/gh-readonly-queue/")`,
@@ -79,7 +93,8 @@ const allowedWorkflowCondition = Object.values(workflowConditions)
 	.join(' || ');
 
 const workflowScopeExpression = [
-	`(${workflowConditions.presubmit}) ? "presubmit"`,
+	`(${workflowConditions['presubmit-main']}) ? "presubmit-main"`,
+	`: (${workflowConditions.presubmit}) ? "presubmit"`,
 	`: (${workflowConditions.renovate}) ? "renovate"`,
 	`: (${workflowConditions.staging}) ? "staging"`,
 	`: (${workflowConditions.submit}) ? "submit"`,

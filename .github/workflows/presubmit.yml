@@ -69,8 +69,19 @@ jobs:
                 && 'projects/845702659200/locations/global/workloadIdentityPools/github-presubmit-cache/providers/my-repo'
                 || 'projects/845702659200/locations/global/workloadIdentityPools/github/providers/my-repo' }}
       - uses: 'google-github-actions/get-secretmanager-secrets@bc9c54b29fdffb8a47776820a7d26e77b379d262' # v3.0.0
-        if: steps.secret_auth.outcome == 'success'
-        name: Read CI secrets from Secret Manager
+        if: >-
+          steps.secret_auth.outcome == 'success' && github.event_name == 'merge_group'
+          && startsWith(github.ref, 'refs/heads/gh-readonly-queue/main/')
+        name: Read writable main queue cache key
+        id: write_cache
+        continue-on-error: true
+        with:
+          secrets: |-
+            buildbuddy_api_key:extreme-cycling-441523-a9/github-actions-buildbuddy-api-key
+      - uses: 'google-github-actions/get-secretmanager-secrets@bc9c54b29fdffb8a47776820a7d26e77b379d262' # v3.0.0
+        # The read-only fallback also lets the first IAM rollout build normally.
+        if: steps.secret_auth.outcome == 'success' && steps.write_cache.outputs.buildbuddy_api_key == ''
+        name: Read read-only cache key
         id: secrets
         continue-on-error: true
         with:
@@ -86,12 +97,13 @@ jobs:
          $BAZEL run --config="$BAZEL_CI_CONFIG" --tool_tag=presubmit //ci:presubmit -- --skip-pulumi-deploy && \
          echo "::endgroup::"
         env:
-          BUILDBUDDY_API_KEY: ${{ steps.secrets.outputs.readonly_buildbuddy_api_key }}
-          BUILDBUDDY_CACHE_READ_ONLY: 'true'
+          BUILDBUDDY_API_KEY: ${{ steps.write_cache.outputs.buildbuddy_api_key || steps.secrets.outputs.readonly_buildbuddy_api_key }}
+          BUILDBUDDY_CACHE_READ_ONLY: ${{ steps.write_cache.outputs.buildbuddy_api_key == '' && 'true' || 'false' }}
           BAZEL_TEST_UNCACHED: ${{ runner.debug == '1' && 'true' || 'false' }}
           BAZEL_CI_CONFIG: >-
-            ${{ steps.secrets.outputs.readonly_buildbuddy_api_key != ''
-                && 'ci-presubmit' || 'ci-local' }}
+            ${{ steps.write_cache.outputs.buildbuddy_api_key != '' && 'ci'
+                || steps.secrets.outputs.readonly_buildbuddy_api_key != '' && 'ci-presubmit'
+                || 'ci-local' }}
       - name: Publish the tested merge-group bundle
         id: candidate
         if: github.event_name == 'merge_group'
