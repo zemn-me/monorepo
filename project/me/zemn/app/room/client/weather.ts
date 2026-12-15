@@ -72,8 +72,7 @@ export const studyClimate = (() => {
 				3.4 * Math.cos(((solarHour - 15) * Math.PI) / 12) +
 				7 * (noise(t / 60, 5) - 0.5);
 		if (climate?.startsWith('B')) cloud = clamp((cloud - 0.3) * 1.13);
-		if (climate?.[1] === 's')
-			cloud = clamp(cloud - 0.21 * Math.cos(phase));
+		if (climate?.[1] === 's') cloud = clamp(cloud - 0.21 * Math.cos(phase));
 		const wet = smooth((cloud - 0.61) / 0.2),
 			mist =
 				clamp((0.27 - daylight) * 1.4 + 0.45 * cloud) *
@@ -115,140 +114,7 @@ export const studyClimate = (() => {
 			localMinute: local.minute,
 		};
 	}
-	function paint(
-		canvas: HTMLCanvasElement,
-		image: HTMLImageElement,
-		s: ReturnType<typeof state>
-	) {
-		const w = canvas.width,
-			h = canvas.height,
-			c = canvas.getContext('2d', { willReadFrequently: true });
-		if (!c) return;
-		// The crop keeps the distant hills and the lake, clear of the photographer's railing.
-		c.drawImage(
-			image,
-			image.width * 0.35,
-			image.height * 0.22,
-			image.width * 0.62,
-			image.height * 0.41,
-			0,
-			0,
-			w,
-			h
-		);
-		const frame = c.getImageData(0, 0, w, h),
-			p = frame.data;
-		const daylight = s.daylight,
-			shade = 0.065 + 0.935 * Math.sqrt(daylight),
-			warm = s.twilight * (1 - 0.94 * s.cloud);
-		const cloudField = document.createElement('canvas');
-		cloudField.width = 64;
-		cloudField.height = 32;
-		const sc = cloudField.getContext('2d');
-		if (!sc) return;
-		const cloudPixels = sc.createImageData(64, 32);
-		for (let y = 0; y < 32; y++)
-			for (let x = 0; x < 64; x++) {
-				const drift = s.day * 0.07 + s.hour * 0.08;
-				let value = 0;
-				for (const [scale, gain] of [
-					[13, 0.58],
-					[6, 0.27],
-					[2.5, 0.15],
-				] as const) {
-					const a = x / scale + drift,
-						b = y / (scale * 0.58),
-						j = Math.floor(b);
-					value +=
-						gain *
-						((1 - smooth(b - j)) * noise(a, j * 333) +
-							smooth(b - j) * noise(a, (j + 1) * 333));
-				}
-				const i = 4 * (y * 64 + x);
-				cloudPixels.data.set(
-					[value * 255, value * 255, value * 255, 255],
-					i
-				);
-			}
-		sc.putImageData(cloudPixels, 0, 0);
-		c.drawImage(cloudField, 0, 0, w, h);
-		const field = c.getImageData(0, 0, w, h).data;
-		for (let y = 0; y < h; y++)
-			for (let x = 0; x < w; x++) {
-				const i = 4 * (y * w + x),
-					v = y / h,
-					r = p[i]!,
-					g = p[i + 1]!,
-					b = p[i + 2]!,
-					l = 0.24 * r + 0.55 * g + 0.21 * b;
-				const sky = v < 0.66 && b > r * 0.94 && l > 73,
-					water = v > 0.62 && b > r * 1.01,
-					air = sky ? 1 : water ? 0.39 : 0.11;
-				const density =
-					clamp((field[i]! / 255 - 0.45 + s.cloud * 0.72) * 1.85) *
-					s.cloud;
-				const grey = sky
-					? 165 + 31 * v + 40 * (field[i]! / 255 - 0.5)
-					: water
-						? 92 + (28 * field[i]!) / 255
-						: l;
-				const veil = clamp(
-					Math.max(density, 0.87 * s.wet) * air +
-						s.mist *
-							(0.35 + 0.6 * Math.exp(-Math.abs(v - 0.64) * 5))
-				);
-				let rr = r * (1 - veil) + grey * veil,
-					gg = g * (1 - veil) + grey * veil,
-					bb = b * (1 - veil) + (grey + 5) * veil;
-				if (!sky && !water && s.season === 'Autumn') {
-					rr += 14;
-					gg -= 3;
-				}
-				if (!sky && !water && s.temp < 0) {
-					const snow = clamp((l - 10) / 78) * 0.84;
-					rr += (177 - rr) * snow;
-					gg += (184 - gg) * snow;
-					bb += (191 - bb) * snow;
-				}
-				if (water && s.temp < -3) {
-					const ice =
-						smooth((-s.temp - 3) / 12) *
-						smooth((0.89 - v) * 5 + (field[i]! / 255 - 0.5) * 0.8);
-					rr += (151 - rr) * ice;
-					gg += (168 - gg) * ice;
-					bb += (174 - bb) * ice;
-				}
-				const horizon = warm * Math.exp(-Math.abs(v - 0.64) * 3.5);
-				p[i] = clamp(
-					rr * shade * (1 - 0.18 * s.cloud) + 67 * horizon,
-					0,
-					255
-				);
-				p[i + 1] = clamp(
-					gg * shade * (1 - 0.16 * s.cloud) + 22 * horizon,
-					0,
-					255
-				);
-				p[i + 2] = clamp(
-					bb * shade * (1 - 0.12 * s.cloud) +
-						7 * (1 - daylight) -
-						8 * horizon,
-					0,
-					255
-				);
-			}
-		c.putImageData(frame, 0, 0);
-		if (daylight < 0.1 && s.cloud < 0.55) {
-			for (let i = 0; i < 125; i++) {
-				c.fillStyle =
-					'rgba(199,215,238,' +
-					0.38 * hash(i + 310) * (1 - s.cloud) +
-					')';
-				c.fillRect(hash(i + 10) * w, hash(i + 100) * h * 0.55, 1, 1);
-			}
-		}
-	}
-	return { state, paint };
+	return { state };
 })();
 
 export type Climate = ReturnType<typeof studyClimate.state>;

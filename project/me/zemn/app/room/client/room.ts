@@ -60,39 +60,21 @@ export async function createReadingRoom(
 	scene.add(rig);
 	rig.add(camera);
 	const loader = new T.TextureLoader();
-	const [
-		oak,
-		floorMap,
-		rugPhoto,
-		plaster,
-		hide,
-		logo,
-		arms,
-		land,
-		landscape,
-	] = await Promise.all([
-		loader.loadAsync(assets.walnut),
-		loader.loadAsync(assets.floorboards),
-		loader.loadAsync(assets.rug),
-		loader.loadAsync(assets.plaster),
-		loader.loadAsync(assets.leather),
-		rasterizeSvg(controls.clockMark, 168),
-		rasterizeSvg(controls.shield, 600),
-		new T.FileLoader<Land>()
-			.setResponseType('json')
-			.loadAsync(assets.globeLand),
-		new T.CubeTextureLoader().loadAsync([
-			assets.posx,
-			assets.negx,
-			assets.posy,
-			assets.negy,
-			assets.posz,
-			assets.negz,
-		]),
-	]);
-	oak.colorSpace = landscape.colorSpace = T.SRGBColorSpace;
+	const [oak, floorMap, rugPhoto, plaster, hide, logo, arms, land] =
+		await Promise.all([
+			loader.loadAsync(assets.walnut),
+			loader.loadAsync(assets.floorboards),
+			loader.loadAsync(assets.rug),
+			loader.loadAsync(assets.plaster),
+			loader.loadAsync(assets.leather),
+			rasterizeSvg(controls.clockMark, 168),
+			rasterizeSvg(controls.shield, 600),
+			new T.FileLoader<Land>()
+				.setResponseType('json')
+				.loadAsync(assets.globeLand),
+		]);
+	oak.colorSpace = T.SRGBColorSpace;
 	scene.background = new T.Color();
-	scene.environment = landscape;
 	scene.environmentIntensity = 0.37;
 	oak.wrapS = oak.wrapT = T.RepeatWrapping;
 	oak.anisotropy = 8;
@@ -187,7 +169,6 @@ export async function createReadingRoom(
 	const weather = buildWindowWeather(
 		workshop,
 		renderer,
-		landscape,
 		[lighting.lamp, lighting.pendant, bureauLight.bureauLamp],
 		instruments.setDaylight,
 		sun,
@@ -285,12 +266,11 @@ export async function createReadingRoom(
 		renderer.setAnimationLoop(null);
 		input.disconnect();
 		const resources = new Set<{ dispose(): void }>([
-			weather.outdoors.texture,
+			weather.exterior,
 			oak,
 			floorMap,
 			rugPhoto,
 			weather.reflection,
-			landscape,
 		]);
 		scene.traverse(o => {
 			if (!(o instanceof T.Mesh || o instanceof T.Line)) return;

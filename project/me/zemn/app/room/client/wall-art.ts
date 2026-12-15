@@ -58,7 +58,7 @@ export function hangWallArt(workshop: SceneWorkshop, arms: HTMLImageElement) {
 		hangFromRail(
 			workshop,
 			print,
-			'north',
+			'south',
 			[-1, 1].map(
 				side =>
 					new T.Vector3(
@@ -131,7 +131,7 @@ export function hangWallArt(workshop: SceneWorkshop, arms: HTMLImageElement) {
 		-3.327
 	);
 	plaque.name = 'Shadwell armorial plaque';
-	hangFromRail(workshop, plaque, 'north', [
+	hangFromRail(workshop, plaque, 'south', [
 		new T.Vector3(0, height / 2 + 0.003, 0.0025),
 	]);
 }

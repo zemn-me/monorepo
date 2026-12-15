@@ -4,7 +4,7 @@ import * as T from 'three';
 // Local coordinates are metres along the outside of the study's four-by-three sash.
 export function createWindowRain(
 	scene: T.Scene,
-	exterior: T.Texture,
+	exterior: T.CubeTexture,
 	roomReflection: T.Texture,
 	lamps: readonly [T.Light, T.Light, T.Light]
 ) {
@@ -33,46 +33,18 @@ export function createWindowRain(
 		}[] = [];
 	const uniforms = {
 		outside: { value: exterior },
+		glassContrast: { value: 1 },
 		inside: { value: roomReflection },
 		lampPower: { value: new T.Vector3() },
 		lampPos: { value: lamps.map(light => light.position) },
 	};
-	// Compress only the outer part of the lake projection for grazing views through the sash.
-	const landscapeUV = `
-    vec2 lakeUV(vec2 worldXY){
-      vec2 v=(worldXY-vec2(-1.8,4.05))/vec2(34.,15.);
-      vec2 edge=max(abs(v)-.31,0.);
-      return .5+sign(v)*(min(abs(v),.31)+.189*edge/(.189+edge));
-    }`;
-	const lake = new T.Mesh(
-		new T.PlaneGeometry(360, 180),
-		new T.ShaderMaterial({
-			uniforms,
-			vertexShader: `varying vec2 xy;void main(){vec4 p=modelMatrix*vec4(position,1.);xy=p.xy;gl_Position=projectionMatrix*viewMatrix*p;}`,
-			fragmentShader:
-				`uniform sampler2D outside;varying vec2 xy;` +
-				landscapeUV +
-				`
-      void main(){gl_FragColor=vec4(texture2D(outside,lakeUV(xy)).rgb,1.);
-        #include <tonemapping_fragment>
-        #include <colorspace_fragment>
-      }`,
-		})
-	);
-	lake.name = 'Weather-lit lake';
-	lake.position.set(-1.8, 4.05, -18);
-	lake.raycast = () => {};
-	scene.add(lake);
-	const optics =
-		landscapeUV +
-		`
-    uniform sampler2D outside,inside;
+	const optics = `
+    uniform float glassContrast;
+    uniform samplerCube outside;
+    uniform sampler2D inside;
     uniform vec3 lampPower,lampPos[3];
     varying vec3 world;
-    vec3 transmitted(vec3 ray){
-      vec2 lake=world.xy+ray.xy*((-18.0-world.z)/min(-0.10,ray.z));
-      return texture2D(outside,lakeUV(lake)).rgb;
-    }
+    vec3 transmitted(vec3 ray){return textureCube(outside,ray).rgb;}
     vec3 reflected(vec3 ray,float sharpness){
       vec2 uv=vec2(.5-atan(ray.x,ray.z)/3.14159,.5+asin(clamp(ray.y,-1.,1.))/2.4);
       vec3 room=texture2D(inside,clamp(uv,.002,.998)).rgb*.28;
@@ -97,7 +69,7 @@ export function createWindowRain(
       void main(){
         vec3 ray=normalize(world-cameraPosition);
         float fresnel=.04+.72*pow(1.-abs(ray.z),5.);
-        gl_FragColor=vec4(reflected(reflect(ray,vec3(0,0,1)),850.)*fresnel,1.);
+        gl_FragColor=vec4(reflected(reflect(ray,vec3(0,0,1)),850.)*fresnel,glassContrast);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }`,
@@ -268,6 +240,7 @@ export function createWindowRain(
 		}
 	}
 	function update(elapsed: number, w: Climate) {
+		uniforms.glassContrast.value = 1 / (1 + 14 * w.daylight);
 		uniforms.lampPower.value.set(
 			lamps[0].intensity,
 			lamps[1].intensity,

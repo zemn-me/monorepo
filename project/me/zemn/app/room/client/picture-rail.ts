@@ -31,18 +31,18 @@ export function buildPictureRail({ mesh, cream }: SceneWorkshop) {
 	for (const [depth, dy] of section) {
 		const y = railTop + dy;
 		positions.push(
-			plaster.west + depth,
+			plaster.east + depth,
 			y,
-			plaster.north + depth,
-			plaster.east - depth,
+			plaster.south + depth,
+			plaster.west - depth,
 			y,
-			plaster.north + depth,
-			plaster.east - depth,
+			plaster.south + depth,
+			plaster.west - depth,
 			y,
-			plaster.south - depth,
-			plaster.west + depth,
+			plaster.north - depth,
+			plaster.east + depth,
 			y,
-			plaster.south - depth
+			plaster.north - depth
 		);
 	}
 	for (let i = 0; i < section.length - 1; i++) {
@@ -67,12 +67,12 @@ export function buildPictureRail({ mesh, cream }: SceneWorkshop) {
 export function hangFromRail(
 	{ brass, dark }: SceneWorkshop,
 	mount: T.Object3D,
-	wall: 'north' | 'east',
+	wall: 'south' | 'west',
 	eyes: T.Vector3[]
 ) {
 	const origin = mount.getWorldPosition(new T.Vector3());
 	const wallZ =
-		wall === 'north' ? plaster.north - origin.z : origin.x - plaster.east;
+		wall === 'south' ? plaster.south - origin.z : origin.x - plaster.west;
 	const hookX = eyes.reduce((sum, eye) => sum + eye.x, 0) / eyes.length;
 	const hookPoint = (depth: number, dy: number) =>
 		new T.Vector3(hookX, railTop - origin.y + dy, wallZ + depth);

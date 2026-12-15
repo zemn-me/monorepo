@@ -24,14 +24,7 @@ hashed_public_assets(
     assets = {
         "@natural_earth_land//file": "globeLand",
         "//project/me/zemn/app/room/materials:silk-carpet.jpg": "rug",
-    } | {"//project/me/zemn/app/room/materials:" + n + ".jpg": n for n in [
-        "posx",
-        "negx",
-        "posy",
-        "negy",
-        "posz",
-        "negz",
-    ]} | {
+    } | {
         "generated/" + n + ".png": n
         for n in SURFACES
     },

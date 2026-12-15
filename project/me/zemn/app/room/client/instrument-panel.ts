@@ -15,7 +15,7 @@ export function buildInstrumentPanel(
 	board.rotation.y = -Math.PI / 2;
 	scene.add(board);
 	for (const x of [-0.48, 0.48])
-		hangFromRail(workshop, board, 'east', [new T.Vector3(x, 0.438, 0)]);
+		hangFromRail(workshop, board, 'west', [new T.Vector3(x, 0.438, 0)]);
 	buildPanelLight(workshop, targets, 2.18, 1.52, 2.035, 1.49);
 	function panelMeter(
 		z: number,

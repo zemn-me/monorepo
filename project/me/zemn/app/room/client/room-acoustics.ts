@@ -2,10 +2,10 @@ import { rug, shell } from './room-dimensions.js';
 
 export type Point = { x: number; y: number; z: number };
 const planes = [
-	['x', shell.west],
 	['x', shell.east],
-	['z', shell.north],
+	['x', shell.west],
 	['z', shell.south],
+	['z', shell.north],
 	['y', 0],
 	['y', shell.ceiling],
 ] as const;
@@ -27,7 +27,7 @@ export function firstReflections(source: Point, listener: Point) {
 			Math.abs(x) <= rug.width / 2 &&
 			Math.abs(z - rug.z) <= rug.depth / 2;
 		const window =
-			axis === 'z' && wall === shell.north && y > 0.91 && y < 3.14;
+			axis === 'z' && wall === shell.south && y > 0.91 && y < 3.14;
 		const curtain =
 			window && ((x >= -3.54 && x <= -3.07) || (x >= -1 && x <= -0.55));
 		const glass = window && x >= -3.26 && x <= -0.84;
@@ -52,8 +52,8 @@ export function firstReflections(source: Point, listener: Point) {
 }
 
 function diffuseResponse(ctx: BaseAudioContext) {
-	const width = shell.east - shell.west,
-		depth = shell.south - shell.north;
+	const width = shell.west - shell.east,
+		depth = shell.north - shell.south;
 	const volume = width * depth * shell.ceiling;
 	const area = 2 * (width * depth + (width + depth) * shell.ceiling);
 	// Sabine decay with estimated furnished-room absorption, including the rug.

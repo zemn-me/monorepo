@@ -1,0 +1,334 @@
+import { gardenGate, gravelSurface } from './garden-path.js';
+import * as T from 'three';
+import type { Climate } from './weather.js';
+
+// Looking out through the sash faces south. World +X is west and +Z is north.
+export function solarDirection(latitude: number, dec: number, ha: number) {
+	const lat = (latitude * Math.PI) / 180;
+	return new T.Vector3(
+		Math.cos(dec) * Math.sin(ha),
+		Math.sin(lat) * Math.sin(dec) +
+			Math.cos(lat) * Math.cos(dec) * Math.cos(ha),
+		Math.cos(lat) * Math.sin(dec) -
+			Math.sin(lat) * Math.cos(dec) * Math.cos(ha)
+	);
+}
+
+export function buildGarden(scene: T.Scene) {
+	const garden = new T.Group();
+	garden.name = 'South garden';
+	scene.add(garden);
+	let seed = 14281;
+	const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+	const height = (x: number, z: number) =>
+		-0.74 +
+		0.12 * Math.sin(x * 0.3 + z * 0.14) +
+		0.07 * Math.cos(z * 0.47 - x * 0.23) +
+		Math.max(0, -z - 30) * (0.12 + 0.07 * Math.sin(x * 0.1 + z * 0.09));
+	const pathX = (z: number) =>
+		-2 + 0.085 * (-z - 4) + 1.7 * Math.sin((z + 5) * 0.15);
+	const grit = gravelSurface(random);
+	const lawn = new T.MeshLambertMaterial({ vertexColors: true, map: grit });
+	const soil = new T.PlaneGeometry(154, 80, 120, 90);
+	soil.rotateX(-Math.PI / 2);
+	soil.translate(0, 0, -40);
+	const vertices = soil.getAttribute('position'),
+		colors = [];
+	const color = new T.Color();
+	for (let i = 0; i < vertices.count; i++) {
+		const x = vertices.getX(i),
+			z = vertices.getZ(i);
+		vertices.setY(i, height(x, z));
+		soil.getAttribute('uv').setXY(i, x * 0.7, z * 0.7);
+		color
+			.setRGB(0.13, 0.21, 0.068)
+			.multiplyScalar(
+				0.72 + 0.18 * Math.sin(z * 0.28 + x * 0.5) + random() * 0.22
+			);
+		colors.push(color.r, color.g, color.b);
+	}
+	soil.setAttribute('color', new T.Float32BufferAttribute(colors, 3));
+	soil.computeVertexNormals();
+	const turf = new T.Mesh(soil, lawn);
+	turf.receiveShadow = true;
+	garden.add(turf);
+	const pathUV = [];
+	const points = [],
+		indices = [];
+	for (let i = 0; i <= 170; i++) {
+		const z = -3 - i * 0.44,
+			width = 0.8 + 0.08 * Math.cos(z * 0.31);
+		for (const edge of [-1, 1]) {
+			const x = pathX(z) + edge * (width + random() * 0.035);
+			points.push(x, height(x, z) + 0.045, z);
+			pathUV.push(x * 0.9, z * 0.9);
+		}
+		if (i) {
+			const k = i * 2;
+			indices.push(k - 2, k - 1, k, k, k - 1, k + 1);
+		}
+	}
+	const gravel = new T.BufferGeometry();
+	gravel.setAttribute('position', new T.Float32BufferAttribute(points, 3));
+	gravel.setAttribute('uv', new T.Float32BufferAttribute(pathUV, 2));
+	gravel.setIndex(indices);
+	gravel.computeVertexNormals();
+	const walk = new T.Mesh(
+		gravel,
+		new T.MeshLambertMaterial({ color: 0xbcae91, map: grit })
+	);
+	walk.receiveShadow = true;
+	garden.add(walk);
+
+	// Batch individual limbs, crown clusters and bricks by geometry.
+	const pose = new T.Object3D(),
+		up = new T.Vector3(0, 1, 0);
+	const limbs: T.Matrix4[] = [],
+		crowns: T.Matrix4[] = [],
+		bricks: T.Matrix4[] = [];
+	function branch(
+		start: T.Vector3,
+		direction: T.Vector3,
+		length: number,
+		radius: number,
+		depth: number
+	) {
+		const tip = start.clone().addScaledVector(direction, length);
+		pose.position.copy(start).lerp(tip, 0.5);
+		pose.quaternion.setFromUnitVectors(up, direction);
+		pose.scale.set(radius, length, radius);
+		pose.updateMatrix();
+		limbs.push(pose.matrix.clone());
+		if (!depth) {
+			pose.position.copy(tip);
+			pose.scale.set(
+				0.77 + random() * 0.53,
+				0.61 + random() * 0.45,
+				0.81 + random() * 0.4
+			);
+			pose.rotation.set(random(), random() * 6, random());
+			pose.updateMatrix();
+			crowns.push(pose.matrix.clone());
+			return;
+		}
+		const phase = random() * 6;
+		for (let j = 0; j < (depth < 3 ? 2 : 3); j++) {
+			const a = phase + j * 2.39 + random() * 0.95;
+			const next = direction
+				.clone()
+				.multiplyScalar(0.68)
+				.add(
+					new T.Vector3(
+						Math.cos(a) * 0.78,
+						-0.16 + random() * 0.6,
+						Math.sin(a) * 0.78
+					)
+				)
+				.normalize();
+			branch(
+				tip,
+				next,
+				length * (0.61 + random() * 0.16),
+				radius * 0.55,
+				depth - 1
+			);
+		}
+	}
+	const trunks: T.Vector3[] = [];
+	for (let i = 0; i < 46; i++) {
+		const z = -10 - random() * 55,
+			x = (random() - 0.5) * (18 - z * 0.65);
+		if (Math.abs(x - pathX(z)) < 3.9 || (z > -27 && Math.abs(x + 2) < 7))
+			continue;
+		const root = new T.Vector3(x, height(x, z), z);
+		trunks.push(root);
+		branch(root, up, 1.6 + random() * 1.6, 0.13 + random() * 0.12, 5);
+	}
+	// Contact shade anchors the trees beyond the indoor shadow map's coverage.
+	const grass = soil.getAttribute('color');
+	for (let i = 0; i < vertices.count; i++) {
+		const x = vertices.getX(i),
+			z = vertices.getZ(i);
+		let shade = 1;
+		for (const root of trunks) {
+			const dx = x - root.x,
+				dz = z - root.z;
+			if (Math.abs(dx) < 4 && Math.abs(dz) < 4)
+				shade = Math.min(
+					shade,
+					1 - 0.46 * Math.exp(-(dx * dx + dz * dz) * 0.51)
+				);
+		}
+		grass.setXYZ(
+			i,
+			grass.getX(i) * shade,
+			grass.getY(i) * shade,
+			grass.getZ(i) * shade
+		);
+	}
+	const wallZ = -13,
+		opening = pathX(wallZ);
+	gardenGate(garden, opening, wallZ);
+	for (let row = 0; row < 8; row++)
+		for (let i = -53; i < 54; i++) {
+			const x = i * 0.42 + (row % 2) * 0.21;
+			if (Math.abs(x - opening) < 1.22) continue;
+			pose.position.set(x, -0.86 + 0.113 * row, wallZ);
+			pose.rotation.set(0, 0, 0);
+			pose.scale.set(0.414, 0.109, 0.26);
+			pose.updateMatrix();
+			bricks.push(pose.matrix.clone());
+		}
+	function batch(
+		name: string,
+		geo: T.BufferGeometry,
+		mat: T.MeshLambertMaterial,
+		matrices: T.Matrix4[]
+	) {
+		const mesh = new T.InstancedMesh(geo, mat, matrices.length);
+		mesh.name = name;
+		matrices.forEach((m, i) => {
+			mesh.setMatrixAt(i, m);
+			mesh.setColorAt(i, new T.Color().setScalar(0.7 + 0.3 * random()));
+		});
+		mesh.castShadow = mesh.receiveShadow = true;
+		garden.add(mesh);
+		return mesh;
+	}
+	batch(
+		'Garden wall',
+		new T.BoxGeometry(),
+		new T.MeshLambertMaterial({ color: 0xaf7960 }),
+		bricks
+	);
+	batch(
+		'Orchard branches',
+		new T.CylinderGeometry(0.58, 1, 1, 7),
+		new T.MeshLambertMaterial({ color: 0x675447 }),
+		limbs
+	);
+	const leaves = new T.MeshLambertMaterial({
+		color: 0x6e8549,
+		flatShading: true,
+	});
+	const foliage = batch(
+		'Orchard foliage',
+		new T.IcosahedronGeometry(1, 1),
+		leaves,
+		crowns
+	);
+
+	const uniforms = {
+		solar: { value: new T.Vector3() },
+		day: { value: 1 },
+		cloud: { value: 0 },
+		warm: { value: 0 },
+		beam: { value: 1 },
+		drift: { value: 0 },
+	};
+	const sky = new T.Mesh(
+		new T.SphereGeometry(1, 40, 20),
+		new T.ShaderMaterial({
+			side: T.BackSide,
+			depthWrite: false,
+			uniforms,
+			vertexShader: `varying vec3 sight; void main(){sight=position;vec4 p=projectionMatrix*vec4(mat3(viewMatrix)*position,1.);gl_Position=p.xyww;}`,
+			fragmentShader: `varying vec3 sight;uniform vec3 solar;uniform float day,cloud,warm,beam,drift;
+		float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+		float noise(vec2 p){vec2 i=floor(p),u=fract(p);u=u*u*(3.-2.*u);return mix(mix(hash(i),hash(i+vec2(1,0)),u.x),mix(hash(i+vec2(0,1)),hash(i+1.),u.x),u.y);}
+		void main(){vec3 d=normalize(sight);float alt=max(d.y,0.);vec3 sky=mix(vec3(.61,.74,.84),vec3(.105,.32,.68),sqrt(alt));
+		sky=mix(sky,vec3(1.,.46,.20),warm*exp(-5.*alt)*.72);vec2 p=d.xz/(alt+.18)*1.45+vec2(drift,.0);
+		float field=.57*noise(p)+.28*noise(2.*p)+.15*noise(4.*p);
+		float cover=smoothstep(.86-cloud*.78,1.06-cloud*.78,field);
+		sky=mix(sky,mix(vec3(.32,.39,.46),vec3(.9,.89,.84),field),cover);
+		float separation=length(d-solar);float disc=1.-smoothstep(.00465-fwidth(separation)*.5,.00465+fwidth(separation)*.5,separation);
+		vec3 sunColor=mix(vec3(1.,.91,.68),vec3(1.,.45,.16),warm);
+		vec3 light=mix(vec3(.00045,.0009,.0025),sky,day)+sunColor*(18.*disc+.34*exp(-separation*20.))*beam*(1.-cover);
+		gl_FragColor=vec4(light,1.);
+		#include <tonemapping_fragment>
+		#include <colorspace_fragment>
+		}`,
+		})
+	);
+	sky.name = 'Solar sky';
+	sky.frustumCulled = false;
+	sky.renderOrder = -100;
+	sky.raycast = () => {};
+	garden.add(sky);
+	const fog = new T.Fog(new T.Color(), 14, 76);
+	scene.fog = fog;
+	// A window-height probe captures the same garden for refraction and polished fittings.
+	const probeScene = new T.Scene();
+	probeScene.fog = fog;
+	const probeSun = new T.DirectionalLight(),
+		probeSky = new T.HemisphereLight();
+	probeScene.add(probeSun, probeSky);
+	const target = new T.WebGLCubeRenderTarget(128, {
+		generateMipmaps: true,
+		minFilter: T.LinearMipmapLinearFilter,
+	});
+	const probe = new T.CubeCamera(0.05, 120, target);
+	probe.position.set(-2.05, 1.8, -3.5);
+	let previousProbe = '';
+	return {
+		target,
+		update(
+			w: Climate,
+			date: Date,
+			renderer: T.WebGLRenderer,
+			sun: T.DirectionalLight,
+			skyLight: T.HemisphereLight
+		) {
+			const direction = solarDirection(w.latitude, w.dec, w.ha);
+			uniforms.solar.value.copy(direction);
+			uniforms.day.value = w.daylight;
+			uniforms.cloud.value = w.cloud;
+			uniforms.warm.value = w.twilight;
+			uniforms.beam.value = direction.y > 0 ? w.direct : 0;
+			uniforms.drift.value = ((date.getTime() / 3600000) % 4096) * 0.09;
+			sun.position
+				.copy(sun.target.position)
+				.addScaledVector(direction, 14);
+			sun.intensity = 4 * uniforms.beam.value;
+			const outdoorLight = 0.035 + 0.965 * w.daylight;
+			lawn.color
+				.set(w.kind === 'snow' ? 0xe6e8e4 : 0xffffff)
+				.multiplyScalar(outdoorLight);
+			if (lawn.vertexColors !== (w.kind !== 'snow')) {
+				lawn.vertexColors = w.kind !== 'snow';
+				lawn.needsUpdate = true;
+			}
+			foliage.visible = w.season !== 'Winter';
+			leaves.color.set(w.season === 'Autumn' ? 0xb0803e : 0x748b55);
+			fog.color.setRGB(
+				0.001 + w.daylight * 0.56,
+				0.002 + w.daylight * 0.65,
+				0.004 + w.daylight * 0.71
+			);
+			fog.far = 76 - w.mist * 43 - w.wet * 13;
+			const key = [
+				Math.floor(date.getTime() / 900000),
+				w.zone,
+				w.season,
+				w.latitude,
+				w.longitude,
+			].join('/');
+			if (previousProbe !== key) {
+				probeSun.position.copy(direction);
+				probeSun.intensity = sun.intensity;
+				probeSun.color.copy(sun.color);
+				probeSky.color.copy(skyLight.color);
+				probeSky.groundColor.copy(skyLight.groundColor);
+				probeSky.intensity = skyLight.intensity;
+				probeScene.add(garden);
+				try {
+					probe.update(renderer, probeScene);
+				} finally {
+					scene.add(garden);
+				}
+				scene.environment = target.texture;
+				previousProbe = key;
+			}
+		},
+	};
+}

@@ -1,23 +1,21 @@
 import type { Climate, LocalEnvironment } from './weather.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
+import { buildGarden } from './garden.js';
 import { studyClimate } from './weather.js';
 import { createWindowRain } from './window-rain.js';
 
 export function buildWindowWeather(
 	workshop: SceneWorkshop,
 	renderer: T.WebGLRenderer,
-	landscape: T.CubeTexture,
 	lights: readonly [T.Light, T.Light, T.Light],
 	setDaylight: (latitude: number, declination: number) => void,
 	sun: T.DirectionalLight,
 	skyLight: T.HemisphereLight,
 	skyColour: T.Color
 ) {
-	const { scene, mesh, surface } = workshop;
+	const { scene, mesh } = workshop;
 	// Rain and snow fall just outside the casement.
-	const outdoors = surface(768, 384, () => {});
-	outdoors.texture.name = 'Lake weather';
 	function snowflakes() {
 		const vertices = [],
 			indices = [];
@@ -70,16 +68,15 @@ export function buildWindowWeather(
 	renderer.setRenderTarget(reflection);
 	renderer.render(scene, reflectionCamera);
 	renderer.setRenderTarget(null);
+	const garden = buildGarden(scene);
 	const rain = createWindowRain(
 		scene,
-		outdoors.texture,
+		garden.target.texture,
 		reflection.texture,
 		lights
 	);
-	let climate: Climate,
-		lastQuarter = -1;
+	let climate: Climate;
 	function updateClimate(date: Date, environment: LocalEnvironment) {
-		const previous = climate;
 		climate = studyClimate.state(date, environment);
 		const w = climate;
 		scene.userData.climate = w;
@@ -92,28 +89,8 @@ export function buildWindowWeather(
 			0.003 + 0.34 * w.daylight
 		);
 		scene.environmentIntensity = 0.12 + 0.26 * w.daylight;
-		sun.intensity = 4 * w.direct;
 		sun.color.setRGB(1, 0.91 - 0.29 * w.twilight, 0.79 - 0.34 * w.twilight);
-		const east = Math.cos(w.dec) * Math.sin(w.ha),
-			up = Math.sin(w.elevation);
-		sun.position.set(-2.05 + 5 * east, 2.0 + 5 * Math.max(0, up), -6.8);
-		sun.target.position.set(0.15, 0.43, 0);
-
-		const quarter = Math.floor(date.getTime() / 900000);
-		if (
-			quarter !== lastQuarter ||
-			previous?.zone !== w.zone ||
-			previous?.season !== w.season ||
-			previous?.longitude !== w.longitude
-		) {
-			studyClimate.paint(
-				outdoors.ctx.canvas,
-				landscape.images[0] as HTMLImageElement,
-				w
-			);
-			outdoors.texture.needsUpdate = true;
-			lastQuarter = quarter;
-		}
+		garden.update(w, date, renderer, sun, skyLight);
 	}
 	function falling(now: number, elapsed: number) {
 		rain.update(elapsed, climate);
@@ -126,7 +103,7 @@ export function buildWindowWeather(
 	return {
 		updateClimate,
 		falling,
-		outdoors,
+		exterior: garden.target,
 		reflection,
 		get climate() {
 			return climate;
