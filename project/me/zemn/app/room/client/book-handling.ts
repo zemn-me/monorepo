@@ -1,5 +1,6 @@
 import type { StudyAudio } from './room-audio.js';
 import { firstSolidHit } from './room-raycast.js';
+import { turningLeaf } from './page-turn.js';
 import { createReadingBinding } from './book-binding.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
@@ -32,10 +33,9 @@ export function createBookHandling(
 	let source: T.Object3D | null = null,
 		spreads: { label: string; pages: string[][] }[] = [],
 		spreadIndex = 0,
-		leaf: T.Mesh<T.PlaneGeometry, T.MeshStandardMaterial> | null = null,
+		leaf: ReturnType<typeof turningLeaf> | null = null,
 		leafTime = 0,
-		leafDurationSeconds = 0,
-		leafDir = 1;
+		leafDurationSeconds = 0;
 	type Phase = 'approach' | 'opening' | 'reading' | 'closing' | 'returning';
 	let phase: Phase = 'reading',
 		phaseStart = 0,
@@ -56,8 +56,16 @@ export function createBookHandling(
 		if (!source) return;
 		binding.configure(source as T.Mesh, spreadIndex);
 		linkAreas.length = 0;
-		const c = sheet.ctx,
-			entry = spreads[spreadIndex];
+		drawSpread(sheet.ctx, spreadIndex, linkAreas);
+		sheet.texture.needsUpdate = true;
+	}
+	function drawSpread(
+		c: CanvasRenderingContext2D,
+		index: number,
+		links?: typeof linkAreas
+	) {
+		if (!source) return;
+		const entry = spreads[index];
 		if (!entry) return;
 		c.fillStyle = source.userData.letter ? '#f7edda' : '#f1e4c6';
 		c.fillRect(0, 0, 1536, 864);
@@ -89,7 +97,7 @@ export function createBookHandling(
 				if (link) {
 					const width = c.measureText(line).width;
 					c.fillRect(x, baseline + 5, width, 1.5);
-					linkAreas.push({
+					links?.push({
 						x,
 						y: baseline - 32,
 						width,
@@ -98,52 +106,42 @@ export function createBookHandling(
 				}
 			});
 			c.font = '23px Georgia';
-			c.fillText(String(2 * spreadIndex + j + 1), x, 821);
+			c.fillText(String(2 * index + j + 1), x, 821);
 		}
-		sheet.texture.needsUpdate = true;
 	}
 	function finishLeaf() {
-		if (!leaf) return;
-		leaf.removeFromParent();
-		leaf.geometry.dispose();
-		leaf.material.map?.dispose();
-		leaf.material.dispose();
+		leaf?.dispose();
 		leaf = null;
 	}
-	function turnPaper(
-		parent: T.Object3D,
-		canvas: HTMLCanvasElement,
-		width: number,
-		height: number,
-		direction: number
-	) {
-		finishLeaf();
-		const image = surface(768, 864, c =>
-			c.drawImage(
-				canvas,
-				direction > 0 ? 768 : 0,
-				0,
-				768,
-				864,
-				0,
-				0,
-				768,
-				864
-			)
+	function turnPaper(next: number, direction: number) {
+		const canvas = sheet.ctx.canvas;
+		const after = document.createElement('canvas');
+		after.width = canvas.width;
+		after.height = canvas.height;
+		const ctx = after.getContext('2d');
+		if (!ctx) throw Error('Canvas 2D is unavailable');
+		drawSpread(ctx, next);
+		leaf = turningLeaf(workshop, openFormat, canvas, after, direction);
+		// Reveal only what is underneath the lifted leaf. The receiving page
+		// keeps its old printing until the reverse of the leaf settles on it.
+		const w = canvas.width / 2,
+			x = direction > 0 ? w : 0;
+		sheet.ctx.drawImage(
+			after,
+			x,
+			0,
+			w,
+			canvas.height,
+			x,
+			0,
+			w,
+			canvas.height
 		);
-		const geo = new T.PlaneGeometry(width / 2, height);
-		geo.translate((direction * width) / 4, 0, 0);
-		leaf = new T.Mesh(
-			geo,
-			mat(0xfffffa, { map: image.texture, side: T.DoubleSide })
-		);
-		leaf.name = 'Turning leaf';
-		parent.add(leaf);
-		leaf.position.z = 0.003;
-		leafDurationSeconds = 0.36 + (Math.random() - 0.5) * 0.06;
-		sound?.paper(parent.getWorldPosition(contact), leafDurationSeconds);
+		sheet.texture.needsUpdate = true;
+		spreadIndex = next;
+		leafDurationSeconds = 0.53 + (Math.random() - 0.5) * 0.08;
+		sound?.paper(openFormat.getWorldPosition(contact), leafDurationSeconds);
 		leafTime = performance.now();
-		leafDir = direction;
 	}
 	function returnItem() {
 		if (!source) return;
@@ -264,8 +262,7 @@ export function createBookHandling(
 	function shelve() {
 		if (!source) return;
 		returnRequested = true;
-		if (phase !== 'reading') return;
-		finishLeaf();
+		if (phase !== 'reading' || leaf) return;
 		phase = 'closing';
 		phaseStart = performance.now();
 	}
@@ -328,16 +325,21 @@ export function createBookHandling(
 			}
 		}
 		if (leaf) {
-			const t = Math.min(
-				1,
-				(now - leafTime) / (1000 * leafDurationSeconds)
+			const t = T.MathUtils.clamp(
+				(now - leafTime) / (1000 * leafDurationSeconds),
+				0,
+				1
 			);
-			leaf.rotation.y = -leafDir * Math.PI * t;
-			if (t === 1) finishLeaf();
+			leaf.bend(t);
+			if (t === 1) {
+				finishLeaf();
+				printHeld();
+				if (returnRequested) shelve();
+			}
 		}
 	}
 	function readSpread(u: number, v: number) {
-		if (!source || phase !== 'reading') return;
+		if (!source || phase !== 'reading' || leaf) return;
 		const x = u * sheet.ctx.canvas.width,
 			y = (1 - v) * sheet.ctx.canvas.height;
 		const link = linkAreas.find(
@@ -361,9 +363,7 @@ export function createBookHandling(
 			shelve();
 			return;
 		}
-		turnPaper(openFormat, sheet.ctx.canvas, 0.62, 0.35, direction);
-		spreadIndex = next;
-		printHeld();
+		turnPaper(next, direction);
 	}
 	return {
 		held,
