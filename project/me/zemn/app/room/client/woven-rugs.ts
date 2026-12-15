@@ -17,7 +17,7 @@ function rosette(c: Loom, x: number, y: number, r: number, petals: string) {
 	c.restore();
 }
 
-export function qomField(c: Loom, w: number, h: number) {
+export function domeMedallion(c: Loom, w: number, h: number) {
 	const indigo = '#293e4b',
 		ivory = '#cfb78f',
 		madder = '#803f40';
@@ -90,28 +90,54 @@ export function qomField(c: Loom, w: number, h: number) {
 		}
 	c.save();
 	c.translate(w / 2, h / 2);
-	for (const [scale, colour] of [
-		[1, madder],
-		[0.94, '#c69a61'],
-		[0.88, indigo],
-		[0.55, '#b08a57'],
-		[0.48, madder],
-	] as const) {
-		c.beginPath();
-		for (let i = 0; i <= 192; i++) {
-			const a = (i * Math.PI) / 96,
-				r = scale * (1 + 0.09 * Math.cos(12 * a));
-			const x = Math.cos(a) * w * 0.21 * r,
-				y = Math.sin(a) * h * 0.19 * r;
-			if (i === 0) c.moveTo(x, y);
-			else c.lineTo(x, y);
+	// A gonbad medallion echoes the radial coffers seen looking up into a dome.
+	const radius = w * 0.35;
+	const sectors = 24;
+	const ringColours = [madder, '#466467', indigo, '#866c4c', indigo];
+	c.fillStyle = indigo;
+	c.beginPath();
+	c.arc(0, 0, radius * 1.03, 0, Math.PI * 2);
+	c.fill();
+	for (const [ring, colour] of ringColours.entries()) {
+		const outer = radius * (1 - ring * 0.17),
+			inner = outer - radius * 0.17;
+		const halfAngle = Math.PI / sectors;
+		for (let i = 0; i < sectors; i++) {
+			c.save();
+			c.rotate((2 * i + (ring % 2)) * halfAngle);
+			c.beginPath();
+			c.moveTo(0, -outer);
+			c.quadraticCurveTo(
+				outer * halfAngle * 1.3,
+				-(inner + outer) / 2,
+				0,
+				-inner
+			);
+			c.quadraticCurveTo(
+				-outer * halfAngle * 1.3,
+				-(inner + outer) / 2,
+				0,
+				-outer
+			);
+			c.fillStyle = colour;
+			c.fill();
+			c.strokeStyle = '#c7a46d';
+			c.lineWidth = w * 0.0026;
+			c.stroke();
+			c.restore();
 		}
-		c.fillStyle = colour;
-		c.fill();
 	}
-	rosette(c, 0, 0, w * 0.063, ivory);
-	for (const end of [-1, 1])
-		rosette(c, 0, end * h * 0.224, w * 0.031, madder);
+	rosette(c, 0, 0, radius * 0.19, ivory);
+	for (const end of [-1, 1]) {
+		for (let i = 0; i < 3; i++)
+			rosette(
+				c,
+				0,
+				end * (radius * 1.1 + i * w * 0.047),
+				w * (0.033 - i * 0.006),
+				madder
+			);
+	}
 	c.restore();
 }
 

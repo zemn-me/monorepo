@@ -1,4 +1,4 @@
-import { qomField, oaxacanFlatweave, weave } from './woven-rugs.js';
+import { domeMedallion, oaxacanFlatweave, weave } from './woven-rugs.js';
 import {
 	centralRug as footprint,
 	deskRug,
@@ -28,7 +28,7 @@ export function layCarpet(
 				((x - footprint.x) / footprint.width + 0.5) * w,
 				((z - footprint.z) / footprint.depth + 0.5) * h
 			);
-			c.scale((rx * w) / 5.25, (rz * h) / 3.38);
+			c.scale((rx * w) / footprint.width, (rz * h) / footprint.depth);
 			const shadow = c.createRadialGradient(0, 0, 0, 0, 0, 1);
 			shadow.addColorStop(0, 'rgba(24,15,12,' + opacity + ')');
 			shadow.addColorStop(1, 'rgba(24,15,12,0)');
@@ -51,7 +51,7 @@ export function layCarpet(
 	);
 	soundsLike(rug.material, 'fabric');
 	for (const [area, pattern] of [
-		[deskRug, qomField],
+		[deskRug, domeMedallion],
 		[bookcaseRug, oaxacanFlatweave],
 	] as const) {
 		const map = surface(
