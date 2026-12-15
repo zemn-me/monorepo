@@ -1,5 +1,5 @@
 import { floorLampBase } from './floor-lamp.js';
-import { hangSeasonalGallery } from './seasonal-gallery.js';
+import { hangSeasonalGallery, loadGalleryPrints } from './seasonal-gallery.js';
 import { windAt } from './wind.js';
 import { buildSashWindow } from './sash-window.js';
 import type { Land } from './globe.js';
@@ -43,6 +43,7 @@ export async function createReadingRoom(
 	archive: CatalogueEntry[],
 	controls: {
 		stage: HTMLElement;
+		signal: AbortSignal;
 		clockMark: SVGSVGElement;
 		shield: SVGSVGElement;
 		profile: RoomProfile;
@@ -54,6 +55,22 @@ export async function createReadingRoom(
 	}
 ) {
 	const { stage, profile } = controls;
+	const loader = new T.TextureLoader();
+	const [oak, floorMap, rugPhoto, plaster, hide, logo, arms, land, prints] =
+		await Promise.all([
+			loader.loadAsync(assets.walnut),
+			loader.loadAsync(assets.floorboards),
+			loader.loadAsync(assets.rug),
+			loader.loadAsync(assets.plaster),
+			loader.loadAsync(assets.leather),
+			rasterizeSvg(controls.clockMark, 168),
+			rasterizeSvg(controls.shield, 600),
+			new T.FileLoader<Land>()
+				.setResponseType('json')
+				.loadAsync(assets.globeLand),
+			loadGalleryPrints(loader),
+		]);
+	controls.signal.throwIfAborted();
 	const renderer = new T.WebGLRenderer({
 		antialias: true,
 		powerPreference: 'high-performance',
@@ -68,20 +85,6 @@ export async function createReadingRoom(
 	const rig = new T.Group();
 	scene.add(rig);
 	rig.add(camera);
-	const loader = new T.TextureLoader();
-	const [oak, floorMap, rugPhoto, plaster, hide, logo, arms, land] =
-		await Promise.all([
-			loader.loadAsync(assets.walnut),
-			loader.loadAsync(assets.floorboards),
-			loader.loadAsync(assets.rug),
-			loader.loadAsync(assets.plaster),
-			loader.loadAsync(assets.leather),
-			rasterizeSvg(controls.clockMark, 168),
-			rasterizeSvg(controls.shield, 600),
-			new T.FileLoader<Land>()
-				.setResponseType('json')
-				.loadAsync(assets.globeLand),
-		]);
 	oak.colorSpace = T.SRGBColorSpace;
 	scene.background = new T.Color();
 	scene.environmentIntensity = 0.37;
@@ -105,7 +108,7 @@ export async function createReadingRoom(
 	buildArchitecture(workshop, floorMap, targets);
 	const window = buildSashWindow(workshop, targets);
 	hangWallArt(workshop, arms);
-	await hangSeasonalGallery(workshop, targets, loader);
+	hangSeasonalGallery(workshop, targets, prints);
 	const heatPump = buildHeatPump(workshop);
 	const terrestrial = buildTerrestrialGlobe({
 		scene,
@@ -317,6 +320,7 @@ export async function createReadingRoom(
 	function close() {
 		if (closed) return;
 		closed = true;
+		controls.signal.removeEventListener('abort', close);
 		instruments.disconnect();
 		accelerometer?.disconnect();
 		sound?.close();
@@ -344,6 +348,7 @@ export async function createReadingRoom(
 		renderer.dispose();
 		renderer.domElement.remove();
 	}
+	controls.signal.addEventListener('abort', close, { once: true });
 	try {
 		await input.connect(close);
 		if (!closed) renderer.setAnimationLoop(animate);

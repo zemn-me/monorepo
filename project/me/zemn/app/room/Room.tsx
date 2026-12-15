@@ -133,6 +133,7 @@ export function Room({ standalone = false }: { standalone?: boolean }) {
 					return;
 				room = await createReadingRoom(session, audio, data.entries, {
 					stage: stage.current,
+					signal,
 					clockMark: clockMark.current,
 					shield: shield.current,
 					profile: data.profile,
