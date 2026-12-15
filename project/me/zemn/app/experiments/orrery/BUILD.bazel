@@ -107,7 +107,7 @@ scene_project(
     declaration = True,
     transpiler = "tsc",
     tsconfig = "scene.tsconfig.json",
-    deps = ["//:node_modules/orrery-three"],
+    deps = ["//:node_modules/three"],
 )
 
 ts_project(

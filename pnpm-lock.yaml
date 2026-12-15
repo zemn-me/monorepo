@@ -179,9 +179,6 @@ importers:
       openapi-typescript-helpers:
         specifier: 0.1.0
         version: 0.1.0
-      orrery-three:
-        specifier: npm:three@0.173.0
-        version: three@0.173.0
       pako:
         specifier: 3.0.3
         version: 3.0.3
@@ -248,6 +245,9 @@ importers:
       temporal-polyfill:
         specifier: 1.0.9
         version: 1.0.9
+      three:
+        specifier: 0.186.1
+        version: 0.186.1
       to-vfile:
         specifier: 8.0.0
         version: 8.0.0
@@ -8617,9 +8617,6 @@ packages:
 
   text-decoder@1.2.7:
     resolution: {integrity: sha512-vlLytXkeP4xvEq2otHeJfSQIRyWxo/oZGEbXrtEEF9Hnmrdly59sUbzZ/QgyWuLYHctCHxFF4tRQZNQ9k60ExQ==}
-
-  three@0.173.0:
-    resolution: {integrity: sha512-AUwVmViIEUgBwxJJ7stnF0NkPpZxx1aZ6WiAbQ/Qq61h6I9UR4grXtZDmO8mnlaNORhHnIBlXJ1uBxILEKuVyw==}
 
   three@0.186.1:
     resolution: {integrity: sha512-blFeqb49wRCSGUGj7gtpfnSGHy2lwDk94RhUmS1c/hTby70kvChbWpkJ4Pm1390LqzzvTmzgXKHPEafJwCb8jA==}
@@ -18454,8 +18451,6 @@ snapshots:
       b4a: 1.9.0
     transitivePeerDependencies:
       - react-native-b4a
-
-  three@0.173.0: {}
 
   three@0.186.1: {}
 

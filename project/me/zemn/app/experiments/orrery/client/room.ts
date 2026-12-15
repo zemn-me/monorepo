@@ -1,4 +1,4 @@
-import * as T from 'orrery-three';
+import * as T from 'three';
 import * as assets from '../assets.js';
 import { buildChartBureau } from './bureau.js';
 import { studyClimate } from './weather.js';
