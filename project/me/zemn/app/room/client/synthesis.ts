@@ -199,6 +199,27 @@ export function surfaceTap(
 	return out;
 }
 
+export function footfall(material: ContactMaterial) {
+	const { modes, cutoff, level } = tapProfiles[material];
+	const toe = between(0.075, 0.105);
+	const out = samples(
+		toe + 0.1 + 6 * Math.max(...modes.map(mode => mode[1]))
+	);
+	const force = level * between(0.87, 1.1);
+	// A shoe loads the surface at the heel, rolls forward, then brushes the sole.
+	for (const [time, weight] of [
+		[0, 1],
+		[toe, 0.48],
+	] as const) {
+		impact(out, time, modes, force * weight);
+		impact(out, time, [[between(70, 92), 0.029, 0.7]], force * weight);
+		contact(out, time, force * weight, 0.005, cutoff);
+	}
+	rub(out, toe * 0.65, 0.078, force * 0.22, cutoff * 0.55);
+	damper(cutoff * 0.78)(out);
+	return out;
+}
+
 export function escapement(tock: boolean) {
 	const out = samples(0.25);
 	const modes: Mode[] = [

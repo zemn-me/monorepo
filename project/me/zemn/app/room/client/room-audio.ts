@@ -121,6 +121,9 @@ export function createStudyAudio() {
 			if (drop) nextRain = when + drop.source.buffer!.duration;
 		}
 	}
+	function step(pos: Point, material: ContactMaterial) {
+		play(() => synth.footfall(material), pos, 0.52);
+	}
 	function tap(pos: Point, material: ContactMaterial) {
 		play(() => synth.surfaceTap(material), pos, 0.2);
 	}
@@ -181,6 +184,7 @@ export function createStudyAudio() {
 	return {
 		unlock,
 		update,
+		step,
 		tap,
 		paper,
 		book,

@@ -6,6 +6,7 @@ import type { buildWritingDesk } from './writing-desk.js';
 import type { buildBookcase } from './bookcase.js';
 import type { createBookHandling } from './book-handling.js';
 import type { StudyAudio } from './room-audio.js';
+import { floorMaterialAt, shell } from './room-dimensions.js';
 import { contactMaterial } from './contact-material.js';
 import { firstSolidHit } from './room-raycast.js';
 import * as T from 'three';
@@ -69,6 +70,37 @@ export function createRoomControls({
 	}
 	const { held, spread, openItem, shelve } = reading;
 	const ray = new T.Raycaster();
+	const localHead = new T.Vector3();
+	const lastStep = new T.Vector2();
+	let tracking = false;
+	function stepAt(x: number, z: number) {
+		if (
+			x < shell.east ||
+			x > shell.west ||
+			z < shell.south ||
+			z > shell.north
+		)
+			return;
+		sound?.step({ x, y: 0.012, z }, floorMaterialAt(x, z));
+	}
+	function trackSteps(frame: XRFrame) {
+		const space = renderer.xr.getReferenceSpace();
+		const pose = space && frame.getViewerPose(space);
+		if (!pose || session?.visibilityState !== 'visible') {
+			tracking = false;
+			return;
+		}
+		const { x, y, z } = pose.transform.position;
+		localHead.set(x, y, z);
+		if (tracking && Math.hypot(x - lastStep.x, z - lastStep.y) < 0.62)
+			return;
+		lastStep.set(x, z);
+		if (tracking) {
+			const foot = rig.localToWorld(contact.copy(localHead));
+			stepAt(foot.x, foot.z);
+		}
+		tracking = true;
+	}
 	function walk(point: T.Vector3) {
 		const x = T.MathUtils.clamp(point.x, -3.55, 3.55);
 		// Leave an arm's length of reading space along the front and ends of the bookcase.
@@ -89,9 +121,20 @@ export function createRoomControls({
 			)
 		)
 			return;
+		const old = session
+			? rig.localToWorld(contact.copy(localHead))
+			: camera.position;
+		const moved = Math.hypot(old.x - x, old.z - z) > 0.025;
 		if (session) {
-			rig.position.set(x, rigHeight, z);
+			// Place the tracked viewer, including their offset from the XR origin, at the destination.
+			rig.position.set(
+				rig.position.x + x - old.x,
+				rigHeight,
+				rig.position.z + z - old.z
+			);
+			tracking = false;
 		} else camera.position.set(x, 1.61, z);
+		if (moved) stepAt(x, z);
 	}
 	function availableTarget(obj: T.Object3D) {
 		if (obj === spread) return false;
@@ -153,7 +196,12 @@ export function createRoomControls({
 		if (!reading.isReading) {
 			// Prevent reaching through a desk or a shelf to an object on the far side.
 			const solidHit = firstSolidHit(ray, scene, rig, held, floorTarget);
-			if (solidHit?.object instanceof T.Mesh) {
+			const blocked =
+				solidHit && hit && solidHit.distance + 0.018 < hit.distance;
+			if (
+				solidHit?.object instanceof T.Mesh &&
+				(hit?.object !== floorTarget || blocked)
+			) {
 				const materials = solidHit.object.material;
 				const material = Array.isArray(materials)
 					? materials[solidHit.face?.materialIndex ?? 0]
@@ -161,8 +209,7 @@ export function createRoomControls({
 				if (material)
 					sound?.tap(solidHit.point, contactMaterial(material));
 			}
-			if (solidHit && hit && solidHit.distance + 0.018 < hit.distance)
-				return;
+			if (blocked) return;
 		}
 		if (!hit) return;
 		if (reading.isReading) {
@@ -192,6 +239,7 @@ export function createRoomControls({
 		if (data.action === 'sit') {
 			const { x, z, angle, desk } = data.seat;
 			if (session) {
+				tracking = false;
 				rig.position.set(x, rigHeight - 0.43, z);
 				rig.rotation.y = angle;
 			} else {
@@ -388,5 +436,5 @@ export function createRoomControls({
 			};
 		}
 	}
-	return { connect, disconnect: () => observer?.disconnect() };
+	return { connect, trackSteps, disconnect: () => observer?.disconnect() };
 }

@@ -197,7 +197,7 @@ export async function createReadingRoom(
 	let lastEnvironment: LocalEnvironment | undefined;
 	let lastTick = 0,
 		minute = -1;
-	function animate(now: number) {
+	function animate(now: number, frame?: XRFrame) {
 		const elapsed = (now - lastTick) / 1000,
 			dt = Math.min(0.06, elapsed);
 		lastTick = now;
@@ -224,6 +224,7 @@ export async function createReadingRoom(
 			listener.getWorldQuaternion(orientation);
 			forward.set(0, 0, -1).applyQuaternion(orientation);
 			up.set(0, 1, 0).applyQuaternion(orientation);
+			if (session && frame) input.trackSteps(frame);
 			sound.update(
 				ear,
 				forward,

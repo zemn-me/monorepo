@@ -7,3 +7,9 @@ export const shell = {
 	ceiling: 3.49,
 };
 export const rug = { width: 5.25, depth: 3.38, z: 0.05 };
+
+export function floorMaterialAt(x: number, z: number) {
+	return Math.abs(x) <= rug.width / 2 && Math.abs(z - rug.z) <= rug.depth / 2
+		? 'fabric'
+		: 'wood';
+}

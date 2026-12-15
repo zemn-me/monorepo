@@ -1,4 +1,4 @@
-import { rug, shell } from './room-dimensions.js';
+import { floorMaterialAt, rug, shell } from './room-dimensions.js';
 
 export type Point = { x: number; y: number; z: number };
 const planes = [
@@ -22,10 +22,7 @@ export function firstReflections(source: Point, listener: Point) {
 		const y = listener.y + t * (image.y - listener.y);
 		const z = listener.z + t * (image.z - listener.z);
 		const carpet =
-			axis === 'y' &&
-			wall === 0 &&
-			Math.abs(x) <= rug.width / 2 &&
-			Math.abs(z - rug.z) <= rug.depth / 2;
+			axis === 'y' && wall === 0 && floorMaterialAt(x, z) === 'fabric';
 		const window =
 			axis === 'z' && wall === shell.south && y > 0.91 && y < 3.14;
 		const curtain =
