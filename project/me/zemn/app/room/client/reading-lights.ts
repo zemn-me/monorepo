@@ -1,7 +1,7 @@
 import { buildEmeralite } from './emeralite.js';
 import { buildFloorLamp } from './floor-lamp.js';
 import { shell, writingDeskCentre } from './room-dimensions.js';
-import { wallSwitch, lampFlex } from './light-switch.js';
+import { entryLightSwitch, wallSwitch, lampFlex } from './light-switch.js';
 import type { StudyAudio } from './room-audio.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
@@ -115,13 +115,11 @@ export function buildReadingLights(
 	// Approximate the opal pendant's first diffuse bounce from ceiling plaster.
 	const bounce = new T.HemisphereLight(0xffddb8, 0xad8463, 0.2);
 	scene.add(pendant, bounce);
-	wallSwitch(
+	entryLightSwitch(
 		workshop,
 		targets,
 		scene,
-		[-0.35, 1.23, shell.north],
-		Math.PI,
-		'Ceiling light switch',
+		'ceiling',
 		on => {
 			pendant.intensity = on ? electric * 0.52 : 0;
 			opal.emissiveIntensity = on ? 0.65 : 0;

@@ -23,7 +23,7 @@ export function buildInstrumentPanel(
 	scene.add(board);
 	for (const x of [-0.48, 0.48])
 		hangFromRail(workshop, board, 'west', [new T.Vector3(x, 0.438, 0)]);
-	buildPanelLight(workshop, targets, panelZ - 0.19, panelZ - 0.66, 2.17, 1.49);
+	buildPanelLight(workshop, targets, panelZ - 0.19, 'instruments', 2.17, 1.49);
 	function panelMeter(
 		z: number,
 		title: 'Battery' | 'Connection',

@@ -1,3 +1,5 @@
+import { doorway } from './doorway.js';
+import { shell } from './room-dimensions.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
 
@@ -12,6 +14,29 @@ export function lampFlex(workshop: SceneWorkshop, points: Point[]) {
 		0,
 		0
 	);
+}
+
+const entryCircuits = {
+	ceiling: 'Ceiling light switch',
+	gallery: 'Gallery lighting switch',
+	instruments: 'Panel light switch',
+	accelerometer: 'Accelerometer light switch',
+} as const;
+
+export type EntryCircuit = keyof typeof entryCircuits;
+
+export function entryLightSwitch(
+	workshop: SceneWorkshop,
+	targets: T.Object3D[],
+	parent: T.Object3D,
+	circuit: EntryCircuit,
+	setPower: (on: boolean) => void
+) {
+	const slot = Object.keys(entryCircuits).indexOf(circuit);
+	const latchCasing = doorway.x + doorway.casingWidth / 2;
+	wallSwitch(workshop, targets, parent,
+		[latchCasing + 0.13 + slot * 0.105, 1.23, shell.north],
+		Math.PI, entryCircuits[circuit], setPower);
 }
 
 /** A surface-mounted brass plate. Local +Z points out into the room. */
