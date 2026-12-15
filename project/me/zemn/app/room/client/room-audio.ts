@@ -170,7 +170,7 @@ export function createStudyAudio() {
 			draft = play(synth.fireDraft, hearth, 0, 1, 0, true);
 		if (draft) {
 			draft.volume.gain.setTargetAtTime(
-				0.085 * fireLevel,
+				sourceGain(34.3, -25.9) * fireLevel,
 				ctx.currentTime,
 				0.12
 			);
@@ -180,7 +180,7 @@ export function createStudyAudio() {
 			}
 		}
 		if (fireLevel > 0.1 && ctx.currentTime >= nextCrackle) {
-			play(synth.fireCrackle, hearth, 0.19 * fireLevel);
+			play(synth.fireCrackle, hearth, sourceGain(34.7, -32.5) * fireLevel);
 			nextCrackle = ctx.currentTime + 0.22 + Math.random() * 1.7;
 		}
 		const l = ctx.listener;
