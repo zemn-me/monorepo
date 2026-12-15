@@ -1,5 +1,7 @@
 import * as T from 'three';
 import * as assets from '../assets.js';
+import { wastepaperBasket } from './stationery.js';
+import { buildTerrestrialGlobe } from './globe.js';
 import { buildChartBureau } from './bureau.js';
 import { studyClimate } from './weather.js';
 import { createWindowRain } from './window-rain.js';
@@ -50,7 +52,7 @@ export async function createReadingRoom(
 	scene.add(rig);
 	rig.add(camera);
 	const loader = new T.TextureLoader();
-	const [oak, floorMap, rugPhoto, plaster, hide, logo, landscape] =
+	const [oak, floorMap, rugPhoto, plaster, hide, logo, land, landscape] =
 		await Promise.all([
 			loader.loadAsync(assets.walnut),
 			loader.loadAsync(assets.floorboards),
@@ -58,6 +60,7 @@ export async function createReadingRoom(
 			loader.loadAsync(assets.plaster),
 			loader.loadAsync(assets.leather),
 			clockLogo(controls.clockMark),
+			new T.FileLoader().setResponseType('json').loadAsync(assets.globeLand),
 			new T.CubeTextureLoader().loadAsync([
 				assets.posx,
 				assets.negx,
@@ -242,8 +245,7 @@ export async function createReadingRoom(
 	// The joinery projects 38 mm from the plaster. Rails butt against the stiles.
 	const sashZ = -3.352,
 		sillY = 0.91,
-		sillHeight = 0.09,
-		sillTop = sillY + sillHeight / 2;
+		sillHeight = 0.09;
 	for (let i = 0; i <= 4; i++)
 		box(
 			cream,
@@ -376,6 +378,9 @@ export async function createReadingRoom(
 	const targets = [],
 		shelfX = 2.37,
 		shelfZ = -3.04;
+	const terrestrial = buildTerrestrialGlobe({ scene, timber, brass, surface, land, climate: studyClimate.state(new Date()) });
+	terrestrial.earth.userData.action = 'globe';
+	targets.push(terrestrial.earth);
 	box(dark, shelfX, 1.43, -3.27, 2.42, 2.82, 0.08);
 	for (const dx of [-1.18, 1.18])
 		box(timber, shelfX + dx, 1.44, shelfZ, 0.105, 2.86, 0.5);
@@ -733,6 +738,37 @@ export async function createReadingRoom(
 			}
 	}).texture;
 	picture(0, 0.8685, dz, 2.32, 0.82, tooling, -Math.PI / 2);
+	// Incoming letters stand behind the open ledger, within reach of the chair.
+	const rackX = 0.46,
+		rackZ = -1.12,
+		rackY = top + 0.049;
+	box(dark, rackX, rackY + 0.006, rackZ, 0.24, 0.012, 0.11);
+	for (const [z, h] of [
+		[-0.048, 0.126],
+		[0.004, 0.081],
+		[0.048, 0.039],
+	]) {
+		box(timber, rackX, rackY + 0.012 + h / 2, rackZ + z, 0.236, h, 0.008);
+	}
+	const letterStock = [paper, mat(0xc5ba9a), mat(0xc4cbc1)];
+	for (const [i, z] of [-0.034, -0.024, 0.019, 0.028].entries()) {
+		const h = [0.142, 0.134, 0.125, 0.104][i];
+		box(
+			letterStock[i % 3],
+			rackX + 0.014 * Math.sin(i * 2),
+			rackY + 0.012 + h / 2,
+			rackZ + z,
+			0.185 - 0.009 * i,
+			h,
+			0.0018,
+			-0.1,
+			0.025 * Math.sin(i),
+			0
+		);
+	}
+	const basket = wastepaperBasket();
+	basket.position.set(-0.71, 0.012, 0.29);
+	scene.add(basket);
 	const drawers = [];
 	const cards = [
 		[profile.author.toUpperCase(), profile.host, profile.email],
@@ -1038,65 +1074,192 @@ export async function createReadingRoom(
 	sun.shadow.camera.updateProjectionMatrix();
 	sun.shadow.normalBias = 0.012;
 	sun.shadow.bias = -0.00012;
-	// The sill-length panels finish 32 mm above the timber. Hooks gather their headings.
-	const hem = sillTop + 0.032,
-		heading = 3.152,
-		poleY = 3.214,
-		poleZ = -3.085;
-	const curtain = mat(0xb5a280, { side: T.DoubleSide, roughness: 1 });
-	for (const x of [-3.21, -0.89]) {
-		const geometry = new T.PlaneGeometry(0.33, heading - hem, 40, 12),
-			pos = geometry.attributes.position;
-		for (let i = 0; i < pos.count; i++) {
-			const u = geometry.attributes.uv.getX(i),
-				v = geometry.attributes.uv.getY(i);
-			pos.setX(i, pos.getX(i) * (0.87 + 0.3 * (1 - v)));
-			pos.setZ(i, (0.012 + 0.031 * (1 - v)) * Math.cos(u * Math.PI * 8));
+	// Heavy figured cloth, drawn to the reveals as in Kipling's study at Bateman's.
+	// The pole stands far enough off the wall for the full drop to pass the sill.
+	const poleY = 3.214,
+		poleZ = -2.972,
+		heading = poleY - 0.044;
+	const fabric = surface(384, 896, (c, w, h) => {
+		c.fillStyle = '#ae7957';
+		c.fillRect(0, 0, w, h);
+		// Small sprigs woven into the ground rather than printed as a contrasting border.
+		c.strokeStyle = 'rgba(92,48,35,0.24)';
+		c.fillStyle = 'rgba(224,179,121,0.19)';
+		c.lineWidth = 1.1;
+		for (let row = -1; row < 25; row++) {
+			for (let col = -1; col < 11; col++) {
+				const x = 40 * col + (row % 2) * 20,
+					y = row * 38;
+				c.beginPath();
+				c.moveTo(x - 4, y + 9);
+				c.quadraticCurveTo(x + 5, y + 1, x + 1, y - 10);
+				c.stroke();
+				for (const [dx, dy, angle] of [
+					[-2, 2, 0.48],
+					[4, -3, -0.58],
+					[-1, -8, 0.68],
+				]) {
+					c.beginPath();
+					c.ellipse(x + dx, y + dy, 4, 1.6, angle, 0, Math.PI * 2);
+					c.fill();
+				}
+			}
 		}
+		for (let x = 0; x < w; x += 2) {
+			c.fillStyle =
+				x % 6 ? 'rgba(255,236,203,.045)' : 'rgba(62,35,24,.07)';
+			c.fillRect(x, 0, 1, h);
+		}
+		for (let y = 0; y < h; y += 3) {
+			c.fillStyle = 'rgba(68,34,23,.055)';
+			c.fillRect(0, y, w, 1);
+		}
+		c.fillStyle = 'rgba(83,48,34,.25)';
+		for (const y of [17, 19, h - 23]) c.fillRect(0, y, w, 1);
+		for (const x of [4, w - 5]) c.fillRect(x, 0, 1, h);
+	}).texture;
+	const curtain = mat(0xffffff, {
+		map: fabric,
+		vertexColors: true,
+		side: T.DoubleSide,
+		roughness: 0.98,
+	});
+	for (const [outer, side, width, hem] of [
+		[-3.54, 1, 0.47, 0.022],
+		[-0.55, -1, 0.45, 0.027],
+	]) {
+		const pleats = 6;
+		const geometry = new T.PlaneGeometry(1, 1, 104, 44);
+		const positions = geometry.attributes.position,
+			uv = geometry.attributes.uv;
+		const colours = new Float32Array(positions.count * 3);
+		for (let i = 0; i < positions.count; i++) {
+			const u = side > 0 ? uv.getX(i) : 1 - uv.getX(i),
+				drop = 1 - uv.getY(i);
+			// At the heading each pinch hangs from a ring. Further down, neighbouring
+			// pleats fall into broad rolls; the doubled hem spreads and weighs them down.
+			const release = Math.sin((drop * Math.PI) / 2);
+			const wave = Math.PI * 2 * pleats * u;
+			const phase =
+				wave +
+				release *
+					(1.2 * Math.sin(5 * u + side + 2 * drop) +
+						0.55 * Math.sin(13 * u - 3 * drop));
+			const pinch = (1 - Math.cos(phase)) / 2;
+			const roll =
+				(1 -
+					Math.cos(
+						Math.PI *
+							2 *
+							(2.65 * u +
+								0.17 * Math.sin(4 * u + side + 1.7 * drop) +
+								0.07 * side)
+					)) /
+				2;
+			const prominence = 0.5 + 0.5 * Math.sin(12 * u + side);
+			const narrow = (1 - 0.84 * release) * pinch;
+			const broad = release * (0.52 + 0.48 * prominence) * roll;
+			const fold = narrow + broad;
+			const hemTurn = Math.exp(-(((1 - drop) / 0.026) ** 2));
+			const z =
+				poleZ -
+				0.016 +
+				0.097 * narrow +
+				0.066 * broad +
+				0.004 * hemTurn +
+				0.005 * release * Math.sin(9 * u + side);
+			const bias = Math.sin(Math.PI * drop);
+			const lead = side > 0 ? 0.067 : 0.041;
+			const x =
+				outer +
+				side *
+					(u * (width + (side > 0 ? 0.135 : 0.102) * drop) -
+						lead * bias * (0.3 + 0.7 * u) +
+						0.022 * release * Math.sin(7 * u + 2.5 * drop + side));
+			const sag = (0.011 * (1 - Math.cos(wave))) / 2;
+			const y =
+				heading +
+				drop * (hem - heading) -
+				sag * (1 - drop) ** 5 +
+				drop ** 3 * (0.006 * Math.sin(8 * u + side) + 0.004 * roll);
+			positions.setXYZ(i, x, y, z);
+			// Ambient occlusion between the compressed folds; direct light still
+			// follows the cloth normals as the weather and room lighting change.
+			const shade = 0.69 + 0.31 * Math.min(1, fold);
+			colours.set([shade, shade, shade], i * 3);
+		}
+		geometry.setAttribute('color', new T.BufferAttribute(colours, 3));
 		geometry.computeVertexNormals();
-		const panel = mesh(geometry, curtain, x, (heading + hem) / 2, poleZ);
-		panel.name = 'Sill-length curtain';
-		for (let ring = 0; ring < 5; ring++) {
-			const rx = x + (ring / 4 - 0.5) * 0.33 * 0.87;
-			torus(rx, poleY, poleZ, 0.026, 0.0035, 0, Math.PI / 2, 0, brass);
+		mesh(geometry, curtain, 0, 0, 0).name = 'Drawn window curtain';
+		for (let i = 0; i <= pleats; i++) {
+			const x = outer + (side * width * i) / pleats;
+			torus(x, poleY, poleZ, 0.029, 0.0035, 0, Math.PI / 2, 0, brass);
+			// A wire hook links the bottom of each ring to a pinch in the heading.
 			box(
 				brass,
-				rx,
-				(poleY - 0.026 + heading) / 2,
-				poleZ + 0.011,
-				0.005,
-				poleY - 0.026 - heading + 0.004,
-				0.006
+				x,
+				poleY - 0.036,
+				poleZ - 0.009,
+				0.004,
+				0.023,
+				0.004,
+				Math.PI / 4
 			);
 		}
 	}
 	solid(
 		cylinder,
-		brass,
+		dark,
 		-2.05,
 		poleY,
 		poleZ,
-		0.014,
-		2.85,
-		0.014,
+		0.021,
+		3.22,
+		0.021,
 		0,
 		0,
 		Math.PI / 2
 	);
-	for (const x of [-3.5, -0.6]) {
-		ball(brass, x, poleY, poleZ, 0.035, 0.035, 0.035);
+	for (const [x, side] of [
+		[-3.66, -1],
+		[-0.44, 1],
+	]) {
 		solid(
 			cylinder,
 			brass,
 			x,
 			poleY,
-			-3.215,
-			0.009,
-			0.26,
-			0.009,
-			Math.PI / 2,
+			poleZ,
+			0.024,
+			0.021,
+			0.024,
 			0,
-			0
+			0,
+			Math.PI / 2
+		);
+		ball(dark, x + side * 0.032, poleY, poleZ, 0.032, 0.038, 0.038);
+		const bracketX = x - side * 0.048;
+		solid(
+			cylinder,
+			brass,
+			bracketX,
+			poleY - 0.022,
+			-3.317,
+			0.035,
+			0.018,
+			0.035,
+			Math.PI / 2
+		);
+		solid(
+			cylinder,
+			brass,
+			bracketX,
+			poleY - 0.022,
+			(poleZ - 3.32) / 2,
+			0.009,
+			poleZ + 3.32,
+			0.009,
+			Math.PI / 2
 		);
 	}
 	// The writing table holds two clothbound chapbooks and one sealed envelope.
@@ -1908,8 +2071,10 @@ export async function createReadingRoom(
 			3.1
 		);
 		if (
+			Math.hypot(x - basket.position.x, z - basket.position.z) < 0.31 ||
 			(Math.abs(x) < 1.45 && z > -1.38 && z < -0.12) ||
 			(x > 2.85 && z > -0.99 && z < 1.36) ||
+			Math.hypot(x - terrestrial.stand.position.x, z - terrestrial.stand.position.z) < 0.49 ||
 			seats.some(
 				seat =>
 					Math.abs(x - seat.x) < 0.29 && Math.abs(z - seat.z) < 0.28
@@ -1930,6 +2095,7 @@ export async function createReadingRoom(
 		const data = hit.object.userData;
 		return data.chartDrawer ||
 			data.drawer !== undefined ||
+			data.action === 'globe' ||
 			data.action === 'wind' ||
 			data.action === 'lamp'
 			? hit
@@ -2035,6 +2201,10 @@ export async function createReadingRoom(
 		if (data.action === 'leave') {
 			if (session) session.end();
 			else controls.leave();
+			return;
+		}
+		if (data.action === 'globe') {
+			terrestrial.spin(Math.PI / 9);
 			return;
 		}
 		if (data.action === 'wind') {
@@ -2537,6 +2707,12 @@ export async function createReadingRoom(
 			el.setPointerCapture(e.pointerId);
 		};
 		el.onpointermove = e => {
+			if (start?.mechanism?.object.userData.action === 'globe') {
+				const dx = e.clientX - (start.lastX ?? start.x);
+				terrestrial.spin(dx * 0.012);
+				start.lastX = e.clientX;
+				return;
+			}
 			if (!start || source || start.leaf || start.mechanism) return;
 			yaw = start.yaw - (e.clientX - start.x) * 0.004;
 			pitch = T.MathUtils.clamp(

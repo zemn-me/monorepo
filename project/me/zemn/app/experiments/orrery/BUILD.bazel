@@ -21,6 +21,7 @@ hashed_public_assets(
     name = "content_addressed",
     outs = ["assets.ts"],
     assets = {
+        "//project/me/zemn/app/experiments/orrery/materials:ne_110m_land.geojson": "globeLand",
         "//project/me/zemn/app/experiments/orrery/materials:shadwell-shield.svg": "shield",
         "//project/me/zemn/app/experiments/orrery/materials:silk-carpet.jpg": "rug",
         "room.jpg": "cover",

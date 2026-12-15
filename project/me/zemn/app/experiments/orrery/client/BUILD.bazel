@@ -10,8 +10,10 @@ ts_project(
     srcs = [
         "bureau.ts",
         "entry.ts",
+        "globe.ts",
         "room.ts",
         "room-audio.ts",
+        "stationery.ts",
         "synthesis.ts",
         "weather.ts",
         "window-rain.ts",
@@ -36,8 +38,10 @@ filegroup(
     srcs = [
         "bureau.ts",
         "entry.ts",
+        "globe.ts",
         "room.ts",
         "room-audio.ts",
+        "stationery.ts",
         "synthesis.ts",
         "weather.ts",
         "window-rain.ts",

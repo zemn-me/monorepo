@@ -9,6 +9,7 @@ md_files(
 
 exports_files(
     glob([
+        "*.geojson",
         "*.jpg",
         "*.svg",
     ]),
