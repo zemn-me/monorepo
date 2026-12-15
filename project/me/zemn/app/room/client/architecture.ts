@@ -140,7 +140,8 @@ export function buildArchitecture(
 		for (const y of [0.55, 1.58])
 			doorPanel(dark, x, y, -0.041, 0.33, 0.83, 0.025);
 	const handle = buildDoorHandle(brass);
-	handle.position.set(0.81, 1.05, -0.035);
+	// A 60 mm latch backset puts the entire rose on the flat latch stile.
+	handle.position.set(0.85, 1.05, -0.035);
 	door.add(handle);
 	door.traverse(part => {
 		if (!(part instanceof T.Mesh)) return;

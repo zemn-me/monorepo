@@ -1,20 +1,25 @@
 import { buildDoorTassel } from './door-tassel.js';
+import { soundsLike } from './contact-material.js';
 import * as T from 'three';
 
-// Original Edwardian mortice set, stock 1988/1990. The grip, rose and
-// projection each measure 56 mm. Profiles below are in millimetres.
-// https://www.architecturaldecor.co.uk/products/edwardian-oval-antique-door-knobs
+// Dimensions in millimetres. Yale's 1917 catalogue, p. 194, shows a 2¼-inch
+// octagonal glass grip. The oval brass rose and two screws follow the door photograph.
+// https://s3.amazonaws.com/s3-absupply-net/pdf/yale-product-catalog-1917.pdf#page=190
 export function buildDoorHandle(brass: T.MeshStandardMaterial) {
 	const fitting = new T.Group();
 	fitting.name = 'Edwardian mortice handle';
 	fitting.scale.setScalar(0.001);
 	fitting.rotation.x = -Math.PI / 2;
 
-	function turn(profile: [number, number][], material: T.Material) {
+	function turn(
+		profile: [number, number][],
+		material: T.Material,
+		sides = 48
+	) {
 		const mesh = new T.Mesh(
 			new T.LatheGeometry(
 				profile.map(([r, h]) => new T.Vector2(r, h)),
-				48
+				sides
 			),
 			material
 		);
@@ -22,14 +27,18 @@ export function buildDoorHandle(brass: T.MeshStandardMaterial) {
 		return mesh;
 	}
 
-	const gripFinish = brass.clone();
-	gripFinish.roughness = 0.24;
 	turn(
 		[
 			[28, 0],
 			[28, 1],
 			[27.7, 1.6],
 			[26.8, 2],
+			[0, 2],
+		],
+		brass
+	).scale.set(0.72, 1, 1.28);
+	turn(
+		[
 			[14, 2],
 			[12.5, 2.6],
 			[11.5, 3.8],
@@ -54,24 +63,41 @@ export function buildDoorHandle(brass: T.MeshStandardMaterial) {
 		],
 		brass
 	);
+	// A metal cup is visible through the cut glass where it seats on the shank.
 	turn(
 		[
-			[0, 32],
-			[10, 32],
-			[17, 33],
-			[22.5, 35],
-			[26, 38],
-			[27.6, 41],
-			[28, 44],
-			[27.5, 47],
-			[25.6, 50],
-			[22, 52.5],
-			[17, 54.3],
-			[10, 55.5],
-			[0, 56],
+			[8, 28],
+			[14, 31],
+			[14, 34],
+			[0, 34],
 		],
-		gripFinish
-	).scale.z = 0.77;
+		brass
+	);
+	const glass = soundsLike(
+		new T.MeshPhysicalMaterial({
+			color: 0xf6f5eb,
+			roughness: 0.09,
+			transmission: 0.91,
+			ior: 1.52,
+			thickness: 25,
+			flatShading: true,
+		}),
+		'glass'
+	);
+	const radius = 57.15 / 2;
+	turn(
+		[
+			[11, 33],
+			[18, 35],
+			[radius, 43],
+			[radius, 51],
+			[23, 58],
+			[15, 60],
+			[0, 60],
+		],
+		glass,
+		8
+	).name = 'Octagonal glass grip';
 
 	// Two circular segments leave a recessed screwdriver slot in each head.
 	const head = new T.Shape();
@@ -82,16 +108,11 @@ export function buildDoorHandle(brass: T.MeshStandardMaterial) {
 		bevelEnabled: false,
 	});
 	crown.rotateX(-Math.PI / 2);
-	for (let i = 0; i < 3; i++) {
-		const angle = (i * 2 * Math.PI) / 3;
+	for (const z of [-27, 27]) {
 		for (const side of [0, Math.PI]) {
 			const half = new T.Mesh(crown, brass);
-			half.position.set(
-				22.5 * Math.sin(angle),
-				2,
-				22.5 * Math.cos(angle)
-			);
-			half.rotation.y = side + i * 0.9;
+			half.position.set(0, 2, z);
+			half.rotation.y = side + (z > 0 ? 0.6 : 1.2);
 			fitting.add(half);
 		}
 	}
