@@ -39,6 +39,7 @@ export async function createReadingRoom(
 		clockMark: SVGSVGElement;
 		shield: SVGSVGElement;
 		profile: RoomProfile;
+		languages: readonly string[];
 		motionPermission: Promise<boolean>;
 		getEnvironment: () => LocalEnvironment;
 		leave: () => void;
@@ -83,7 +84,13 @@ export async function createReadingRoom(
 	floorMap.anisotropy = 8;
 	floorMap.repeat.set(3, 2.6);
 	oak.repeat.set(1, 1);
-	const workshop = createSceneWorkshop(scene, oak, plaster, hide);
+	const workshop = createSceneWorkshop(
+		scene,
+		oak,
+		plaster,
+		hide,
+		controls.languages
+	);
 	const { timber, brass, black, paper, mat, surface, boardGeometry } =
 		workshop;
 	const targets: T.Object3D[] = [];
@@ -94,6 +101,7 @@ export async function createReadingRoom(
 		timber,
 		brass,
 		surface,
+		text: workshop.text,
 		land,
 		climate: studyClimate.state(new Date(), controls.getEnvironment()),
 	});

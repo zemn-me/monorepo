@@ -161,7 +161,8 @@ export const Bio = {
 		[
 			lang.TextSelection(
 				lang.Text('en-GB', 'CV' as const),
-				lang.Text('en-US', 'resume' as const)
+				lang.Text('en-US', 'resume' as const),
+				lang.Text('zh-CN', '简历' as const)
 			),
 			url`https://zemn.me/cv`,
 		],

@@ -1,7 +1,7 @@
 export interface CatalogueEntry {
 	id: string;
 	year: string;
-	month: string;
+	dateLabel: string;
 	title: string;
 	description: string;
 	href?: string;

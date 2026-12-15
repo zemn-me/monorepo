@@ -27,7 +27,7 @@ function instrument(workshop: SceneWorkshop) {
 		c.strokeRect(9, 9, 702, 96);
 		c.font = 'bold 66px Georgia';
 		c.textAlign = 'center';
-		c.fillText('Accelerometer', 360, 78);
+		c.fillText(workshop.text('Accelerometer'), 360, 78);
 	});
 	const title = new T.Mesh(
 		new T.PlaneGeometry(0.344, 0.055),
@@ -81,7 +81,7 @@ function instrument(workshop: SceneWorkshop) {
 				}
 			}
 			c.font = 'bold 56px Georgia';
-			c.fillText(axis.toUpperCase() + ' AXIS', 0, 77);
+			c.fillText(axis.toUpperCase() + workshop.text(' AXIS'), 0, 77);
 			c.font = 'italic 34px Georgia';
 			c.fillText('g', 0, 134);
 		});

@@ -2,6 +2,8 @@ import {
 	useLocalTimeZone,
 	useSeason,
 } from '#root/ts/down-under-react/index.js';
+import { useLocale } from '#root/ts/react/lang/useLocale.js';
+import { roomLanguages, roomText } from './client/language.js';
 import type { LocalEnvironment } from './client/weather.js';
 import { useEffect, useRef } from 'react';
 import { HeraldicShield } from '#root/project/me/zemn/components/Glade/heraldic_shield.js';
@@ -19,6 +21,11 @@ export function Room() {
 
 	const zone = useLocalTimeZone();
 	const season = useSeason();
+	const languages = roomLanguages(useLocale(), zone);
+	const languageRef = useRef(languages);
+	useEffect(() => {
+		languageRef.current = languages;
+	}, [languages]);
 	const environment = useRef<LocalEnvironment | undefined>(undefined);
 	useEffect(() => {
 		if (zone !== undefined && season !== undefined)
@@ -114,17 +121,21 @@ export function Room() {
 						{ signal }
 					);
 				}
+				const languages = languageRef.current;
+				const query = new URLSearchParams();
+				for (const language of languages)
+					query.append('lang', language);
 				const [{ createReadingRoom }, data] = await Promise.all([
 					import('#root/project/me/zemn/app/room/client/room.js'),
-					fetch('/resources/room-catalogue.json', { signal }).then(
-						response => {
-							if (!response.ok)
-								throw Error('Could not load the archive');
-							return response.json() as Promise<
-								Awaited<ReturnType<typeof catalogue>>
-							>;
-						}
-					),
+					fetch('/resources/room-catalogue.json?' + query, {
+						signal,
+					}).then(response => {
+						if (!response.ok)
+							throw Error('Could not load the archive');
+						return response.json() as Promise<
+							Awaited<ReturnType<typeof catalogue>>
+						>;
+					}),
 				]);
 				if (
 					signal.aborted ||
@@ -133,20 +144,16 @@ export function Room() {
 					!shield.current
 				)
 					return;
-				room = await createReadingRoom(
-					session,
-					audio,
-					data.entries,
-					{
-						stage: stage.current,
-						clockMark: clockMark.current,
-						shield: shield.current,
-						profile: data.profile,
-						motionPermission,
-						getEnvironment,
-						leave,
-					}
-				);
+				room = await createReadingRoom(session, audio, data.entries, {
+					stage: stage.current,
+					clockMark: clockMark.current,
+					shield: shield.current,
+					profile: data.profile,
+					languages,
+					motionPermission,
+					getEnvironment,
+					leave,
+				});
 				if (signal.aborted) room.close();
 			} catch (error) {
 				if (!signal.aborted) {
@@ -218,7 +225,7 @@ export function Room() {
 			</div>
 			<dialog
 				ref={dialog}
-				aria-label="Reading room"
+				aria-label={roomText(languages)('Reading room')}
 				className={style.viewer}
 			>
 				<div ref={stage} className={style.stage} />

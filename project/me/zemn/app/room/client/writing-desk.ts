@@ -189,11 +189,11 @@ export function buildWritingDesk(
 	}[] = [];
 	const cards = [
 		[profile.author.toUpperCase(), profile.host, profile.email],
-		['CURRICULUM VITAE', profile.role, profile.skills],
+		[workshop.text('CURRICULUM VITAE'), profile.role, profile.skills],
 		[
-			'LIBRARY CATALOGUE',
-			`Annual volumes, ${years[years.length - 1]}–${years[0]}`,
-			'Essays and correspondence shelved by year.',
+			workshop.text('LIBRARY CATALOGUE'),
+			`${workshop.text('Annual volumes,')} ${years[years.length - 1]}–${years[0]}`,
+			workshop.text('Essays and correspondence shelved by year.'),
 		],
 	];
 	for (const [i, x] of [-0.78, 0, 0.78].entries()) {

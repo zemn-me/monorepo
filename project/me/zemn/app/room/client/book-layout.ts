@@ -11,6 +11,18 @@ export function wrap(
 			lines.push(line);
 			line = word;
 		} else line = next;
+		// CJK prose and long links can exceed a line without any whitespace.
+		if (c.measureText(line).width > max) {
+			const run = line;
+			line = '';
+			for (const character of run) {
+				if (line && c.measureText(line + character).width > max) {
+					lines.push(line);
+					line = '';
+				}
+				line += character;
+			}
+		}
 	}
 	lines.push(line);
 	return lines;

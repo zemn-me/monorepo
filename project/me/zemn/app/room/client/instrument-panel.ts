@@ -19,7 +19,7 @@ export function buildInstrumentPanel(
 	buildPanelLight(workshop, targets, 2.18, 1.52, 2.035, 1.49);
 	function panelMeter(
 		z: number,
-		title: string,
+		title: 'Battery' | 'Connection',
 		marks: [number, string][],
 		divisions: number
 	) {
@@ -57,12 +57,12 @@ export function buildInstrumentPanel(
 				c.fillText(text, 192 * Math.sin(a), -192 * Math.cos(a));
 			}
 			c.font = 'bold 45px Georgia';
-			c.fillText(title, 0, 83);
+			c.fillText(workshop.text(title), 0, 83);
 			if (title === 'Battery') {
 				c.font = 'bold 28px Georgia';
-				c.fillText('PER CENT', 0, 138);
+				c.fillText(workshop.text('PER CENT'), 0, 138);
 				c.font = 'bold 25px Georgia';
-				c.fillText('No reading', -116, 29);
+				c.fillText(workshop.text('No reading'), -116, 29);
 				c.fillRect(-154, -3, 12, 6);
 			}
 		}).texture;
@@ -112,8 +112,8 @@ export function buildInstrumentPanel(
 		2.45,
 		'Connection',
 		[
-			[0, 'Offline'],
-			[1, 'Online'],
+			[0, workshop.text('Offline')],
+			[1, workshop.text('Online')],
 		],
 		1
 	);
@@ -154,7 +154,7 @@ export function buildInstrumentPanel(
 		c.textAlign = 'center';
 		c.fillStyle = '#e3d4a5';
 		c.font = 'bold 35px Georgia';
-		c.fillText('DURATION OF DAYLIGHT', 410, 37);
+		c.fillText(workshop.text('DURATION OF DAYLIGHT'), 410, 37);
 		c.strokeStyle = '#b69a65';
 		c.lineWidth = 3;
 		c.strokeRect(9, 9, w - 18, h - 18);
@@ -176,7 +176,11 @@ export function buildInstrumentPanel(
 			c.stroke();
 			if (i % 6 === 0) {
 				c.font = 'bold 33px Georgia';
-				c.fillText(i + 'h', 410 + dx * 207, pivotY + dy * 199 + 6);
+				c.fillText(
+					i + workshop.text('h'),
+					410 + dx * 207,
+					pivotY + dy * 199 + 6
+				);
 			}
 		}
 	}).texture;

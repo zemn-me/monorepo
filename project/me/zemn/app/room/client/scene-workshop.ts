@@ -1,3 +1,4 @@
+import { roomText } from './language.js';
 import { soundsLike } from './contact-material.js';
 import * as T from 'three';
 
@@ -14,7 +15,8 @@ export function createSceneWorkshop(
 	scene: T.Scene,
 	oak: T.Texture,
 	plaster: T.Texture,
-	hide: T.Texture
+	hide: T.Texture,
+	languages: readonly string[] = ['en-GB']
 ) {
 	const mat = (
 		color: T.ColorRepresentation,
@@ -219,6 +221,8 @@ export function createSceneWorkshop(
 		});
 	}
 	return {
+		text: roomText(languages),
+		languages,
 		cloth,
 		bindingColours,
 		scene,

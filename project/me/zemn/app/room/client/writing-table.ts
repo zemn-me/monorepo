@@ -32,9 +32,9 @@ export function buildWritingTable(workshop: SceneWorkshop, hide: T.Texture) {
 		c.fillRect(0, 0, w, h);
 		c.fillStyle = '#222820';
 		c.font = 'bold 34px Georgia';
-		c.fillText('Meridian observations', 55, 65);
+		c.fillText(workshop.text('Meridian observations'), 55, 65);
 		c.font = 'italic 19px Georgia';
-		c.fillText('Reduction of the afternoon sight', 56, 96);
+		c.fillText(workshop.text('Reduction of the afternoon sight'), 56, 96);
 		c.strokeStyle = '#80765f';
 		c.lineWidth = 2;
 		for (let x = 65; x < 915; x += 42) {
@@ -79,9 +79,9 @@ export function buildWritingTable(workshop: SceneWorkshop, hide: T.Texture) {
 			c.fillText(t, x + 12, y - 10);
 		}
 		c.font = 'italic bold 29px Georgia';
-		c.fillText('Repeat the fourth sight before transcribing.', 77, 642);
+		c.fillText(workshop.text('Repeat the fourth sight before transcribing.'), 77, 642);
 		c.font = '18px Georgia';
-		c.fillText('FIELD SHEET   /   IV', 700, 684);
+		c.fillText(workshop.text('FIELD SHEET   /   IV'), 700, 684);
 	});
 	const under = picture(
 		3.27,

@@ -10,7 +10,11 @@ export type Land = {
 	features: { geometry: { coordinates: [number, number][][] } }[];
 };
 
-function cartography(land: Land, surface: SceneWorkshop['surface']) {
+function cartography(
+	land: Land,
+	surface: SceneWorkshop['surface'],
+	text: SceneWorkshop['text']
+) {
 	return surface(
 		2048,
 		1024,
@@ -78,15 +82,15 @@ function cartography(land: Land, surface: SceneWorkshop['surface']) {
 				c.fillText(name, 0, 0);
 				c.restore();
 			}
-			label('NORTH AMERICA', -104, 47);
-			label('SOUTH AMERICA', -60, -14);
-			label('EUROPE', 28, 54);
-			label('AFRICA', 19, 4);
-			label('ASIA', 90, 48);
-			label('AUSTRALIA', 134, -25);
-			label('INDIAN OCEAN', 78, -21, true);
-			label('PACIFIC OCEAN', -133, -5, true);
-			label('ATLANTIC OCEAN', -33, 16, true);
+			label(text('NORTH AMERICA'), -104, 47);
+			label(text('SOUTH AMERICA'), -60, -14);
+			label(text('EUROPE'), 28, 54);
+			label(text('AFRICA'), 19, 4);
+			label(text('ASIA'), 90, 48);
+			label(text('AUSTRALIA'), 134, -25);
+			label(text('INDIAN OCEAN'), 78, -21, true);
+			label(text('PACIFIC OCEAN'), -133, -5, true);
+			label(text('ATLANTIC OCEAN'), -33, 16, true);
 		}
 	).texture;
 }
@@ -96,9 +100,10 @@ export function buildTerrestrialGlobe({
 	timber,
 	brass,
 	surface,
+	text,
 	land,
 	climate,
-}: Pick<SceneWorkshop, 'scene' | 'timber' | 'brass' | 'surface'> & {
+}: Pick<SceneWorkshop, 'scene' | 'timber' | 'brass' | 'surface' | 'text'> & {
 	land: Land;
 	climate: Pick<Climate, 'latitude' | 'longitude'>;
 }) {
@@ -180,7 +185,7 @@ export function buildTerrestrialGlobe({
 	const atlas = new T.Group();
 	atlas.position.y = sphereHeight;
 	stand.add(atlas);
-	const texture = cartography(land, surface);
+	const texture = cartography(land, surface, text);
 	texture.wrapS = T.RepeatWrapping;
 	const earth = new T.Mesh(
 		new T.SphereGeometry(radius, 80, 48),

@@ -17,7 +17,7 @@ export function placeBiography(
 		ctx.strokeRect(24, 24, w - 48, h - 48);
 		ctx.textAlign = 'center';
 		ctx.font = '56px Georgia';
-		ctx.fillText(title, w / 2, h * 0.4);
+		ctx.fillText(workshop.text('Biography'), w / 2, h * 0.4);
 		ctx.font = 'italic 33px Georgia';
 		ctx.fillText(profile.author, w / 2, h * 0.52, w - 64);
 	});

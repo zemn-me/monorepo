@@ -38,7 +38,7 @@ export function buildBookcase(
 				sections = [];
 			for (let j = 0; j < lines.length; j += 14)
 				sections.push({
-					label: e.month + ' ' + e.year,
+					label: e.dateLabel,
 					pages: [
 						wrap(measure, e.title, 643),
 						lines.slice(j, j + 14),
@@ -257,11 +257,19 @@ export function buildBookcase(
 						c.fillText(ed.year, 0, h * 0.32);
 					} else if (faceOut) {
 						c.font = 'small-caps 22px Georgia';
-						c.fillText('Annual record', 0, -h * 0.19);
+						c.fillText(
+							workshop.text('Annual record'),
+							0,
+							-h * 0.19
+						);
 						c.font = 'bold 54px Georgia';
 						c.fillText(ed.year, 0, -h * 0.06);
 						c.font = '19px Georgia';
-						c.fillText(ed.pages + ' pp.', 0, h * 0.08);
+						c.fillText(
+							ed.pages + workshop.text(' pp.'),
+							0,
+							h * 0.08
+						);
 					} else {
 						c.rotate(Math.PI / 2);
 						c.font =
@@ -270,7 +278,10 @@ export function buildBookcase(
 								pixelsPerMetre +
 							'px Georgia';
 						c.fillText(
-							ed.title || 'Annual record  ·  ' + ed.year,
+							ed.title ||
+								workshop.text('Annual record') +
+									'  ·  ' +
+									ed.year,
 							0,
 							0,
 							h * 0.8

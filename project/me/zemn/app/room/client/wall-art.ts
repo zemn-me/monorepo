@@ -14,9 +14,18 @@ export function hangWallArt(workshop: SceneWorkshop, arms: HTMLImageElement) {
 		c.textAlign = 'center';
 		c.fillStyle = '#332f26';
 		c.font = '46px Georgia';
-		c.fillText('Astrological Chart', 400, 120);
+		c.fillText(workshop.text('Astrological Chart'), 400, 120);
 		c.font = '18px monospace';
-		c.fillText('Z E M N . M E   /   N O V E M B E R   2 0 2 6', 400, 170);
+		c.fillText(
+			'Z E M N . M E   /   ' +
+				new Intl.DateTimeFormat(workshop.languages, {
+					month: 'long',
+					year: 'numeric',
+					timeZone: 'UTC',
+				}).format(Date.UTC(2026, 10, 1)),
+			400,
+			170
+		);
 		c.save();
 		c.translate(400, 545);
 		for (let j = 1; j <= 10; j++) {
@@ -43,7 +52,11 @@ export function hangWallArt(workshop: SceneWorkshop, arms: HTMLImageElement) {
 		}
 		c.restore();
 		c.font = 'italic 25px Georgia';
-		c.fillText('Celestial bodies and orbital debris', 400, 937);
+		c.fillText(
+			workshop.text('Celestial bodies and orbital debris'),
+			400,
+			937
+		);
 	}).texture;
 	function frame(
 		x: number,
