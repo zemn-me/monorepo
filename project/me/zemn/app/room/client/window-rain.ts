@@ -1,17 +1,21 @@
+import { sashWidth, sashHeight } from './sash-window.js';
 import type { Climate } from './weather.js';
 import { soundsLike } from './contact-material.js';
 import * as T from 'three';
-// Local coordinates are metres along the outside of the study's four-by-three sash.
+// Local coordinates are metres along the outside of the study's four-by-two sash.
 export function createWindowRain(
-	scene: T.Scene,
+	sash: T.Group,
 	exterior: T.CubeTexture,
 	roomReflection: T.Texture,
-	lamps: readonly [T.Light, T.Light, T.Light]
+	lamps: readonly [T.Light, T.Light, T.Light],
+	targets: T.Object3D[],
+	toggle: () => void,
+	exposed: (y: number) => boolean
 ) {
-	const pitchX = 0.61,
-		pitchY = 0.745,
+	const pitchX = sashWidth / 4,
+		pitchY = sashHeight / 2,
 		width = 4 * pitchX,
-		height = 3 * pitchY,
+		height = sashHeight,
 		capacity = 4200;
 	const water: {
 			x: number;
@@ -76,10 +80,12 @@ export function createWindowRain(
 		})
 	);
 	glass.name = 'Window glass';
-	glass.position.set(-3.27 + width / 2, 0.91 + height / 2, -3.454);
+	glass.position.set(0, height / 2, -0.01);
+	glass.userData.toggleSash = toggle;
+	targets.push(glass);
 	glass.renderOrder = 1;
 	soundsLike(glass.material, 'glass');
-	scene.add(glass);
+	sash.add(glass);
 	const drops = new T.InstancedMesh(
 		new T.PlaneGeometry(2, 2),
 		new T.ShaderMaterial({
@@ -111,7 +117,7 @@ export function createWindowRain(
 		capacity
 	);
 	drops.name = 'Water on window';
-	drops.position.set(-3.27, 0.91, -3.452);
+	drops.position.set(-width / 2, 0, -0.008);
 	drops.instanceMatrix.setUsage(T.DynamicDrawUsage);
 	drops.count = 0;
 	drops.raycast = () => {};
@@ -120,7 +126,7 @@ export function createWindowRain(
 		Math.hypot(width, height) / 2 + 0.04
 	);
 	drops.renderOrder = 2;
-	scene.add(drops);
+	sash.add(drops);
 	const pose = new T.Object3D(),
 		step = 1 / 30;
 	let clock = 0,
@@ -132,15 +138,17 @@ export function createWindowRain(
 		if (water.length >= 1900)
 			water.splice(Math.floor(random() * water.length), 1);
 		const col = Math.floor(random() * 4),
-			row = Math.floor(random() * 3);
+			row = Math.floor(random() * 2);
+		const y = (row + 0.085 + 0.83 * random()) * pitchY;
+		if (!exposed(y)) return;
 		const r = 0.0012 + 0.0042 * random() ** 2.8;
 		water.push({
 			x: (col + 0.085 + 0.83 * random()) * pitchX,
-			y: (row + 0.085 + 0.83 * random()) * pitchY,
+			y,
 			pane: row * 4 + col,
 			r,
 			v: 0,
-			age: 0,
+			age: started ? 0 : 1,
 			pin: 0.0035 + 0.0025 * random(),
 			phase: random() * 6.28,
 			distance: 0,
@@ -153,7 +161,7 @@ export function createWindowRain(
 	function simulate(intensity: number) {
 		clock += step;
 		if (intensity) {
-			untilImpact -= step * (15 + 85 * intensity);
+			untilImpact -= step * (7.5 + 42.5 * intensity);
 			while (untilImpact <= 0) {
 				deposit();
 				untilImpact -= Math.log(Math.max(0.0001, random()));
@@ -248,12 +256,8 @@ export function createWindowRain(
 		);
 		const intensity = w.kind === 'rain' ? w.wet : 0;
 		if (!started) {
+			if (intensity) for (let i = 0; i < 250 * intensity; i++) deposit();
 			started = true;
-			if (intensity)
-				for (let i = 0; i < 500 * intensity; i++) {
-					deposit();
-					water[water.length - 1]!.age = 1;
-				}
 		}
 		if (!water.length && !intensity && !trails.length) {
 			drops.count = 0;

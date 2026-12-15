@@ -231,6 +231,10 @@ export function createRoomControls({
 		}
 		const obj = hit.object,
 			data = obj.userData;
+		if (data.toggleSash) {
+			data.toggleSash();
+			return;
+		}
 		if (data.chartDrawer) {
 			data.chartDrawer.open = !data.chartDrawer.open;
 			return;

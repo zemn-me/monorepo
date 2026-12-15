@@ -84,37 +84,7 @@ export function buildArchitecture(
 			box(m, x, y, 0, d, h, 6.72);
 	}
 	buildPictureRail(workshop);
-	// The joinery projects 38 mm from the plaster. Rails butt against the stiles.
-	const sashZ = -3.352,
-		sillY = 0.91,
-		sillHeight = 0.09;
-	for (let i = 0; i <= 4; i++)
-		box(
-			cream,
-			-3.27 + i * 0.61,
-			0.91 + 1.5 * 0.745,
-			sashZ,
-			i === 0 || i === 4 ? 0.095 : 0.041,
-			3 * 0.745 + 0.1,
-			0.12
-		);
-	for (let col = 0; col < 4; col++) {
-		const left = -3.27 + col * 0.61 + (col === 0 ? 0.095 : 0.041) / 2;
-		const right =
-			-3.27 + (col + 1) * 0.61 - (col === 3 ? 0.095 : 0.041) / 2;
-		for (let row = 0; row <= 3; row++) {
-			box(
-				cream,
-				(left + right) / 2,
-				0.91 + row * 0.745,
-				sashZ,
-				right - left,
-				row === 0 || row === 3 ? 0.1 : 0.044,
-				0.12
-			);
-		}
-	}
-	box(timber, -2.05, sillY, -3.26, 2.68, sillHeight, 0.39);
+	box(timber, -2.05, 0.91, -3.26, 2.68, 0.09, 0.39);
 	const door = new T.Group();
 	door.position.set(-1.48, 0.015, 3.13);
 	scene.add(door);

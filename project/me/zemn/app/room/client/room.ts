@@ -1,3 +1,4 @@
+import { buildSashWindow } from './sash-window.js';
 import type { Land } from './globe.js';
 import type { DrawerMotion } from './writing-desk.js';
 import type { StudyAudio } from './room-audio.js';
@@ -96,6 +97,7 @@ export async function createReadingRoom(
 		workshop;
 	const targets: T.Object3D[] = [];
 	buildArchitecture(workshop, floorMap, targets);
+	const window = buildSashWindow(workshop, targets);
 	hangWallArt(workshop, arms);
 	const heatPump = buildHeatPump(workshop);
 	const terrestrial = buildTerrestrialGlobe({
@@ -183,7 +185,9 @@ export async function createReadingRoom(
 		instruments.setWeather,
 		sun,
 		skyLight,
-		scene.background
+		scene.background,
+		window,
+		targets
 	);
 	const ear = new T.Vector3(),
 		forward = new T.Vector3(),
@@ -216,6 +220,7 @@ export async function createReadingRoom(
 		reading.animate(now);
 		desk.animateDrawers(dt, drawerMotion);
 		lighting.animate(now);
+		window.advance(dt);
 		instruments.advance(dt);
 		accelerometer?.animate(dt);
 		const date = new Date(),
