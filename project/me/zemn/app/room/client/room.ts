@@ -1,3 +1,4 @@
+import { hangSeasonalGallery } from './seasonal-gallery.js';
 import { windAt } from './wind.js';
 import { buildSashWindow } from './sash-window.js';
 import type { Land } from './globe.js';
@@ -100,6 +101,7 @@ export async function createReadingRoom(
 	buildArchitecture(workshop, floorMap, targets);
 	const window = buildSashWindow(workshop, targets);
 	hangWallArt(workshop, arms);
+	await hangSeasonalGallery(workshop, targets, loader);
 	const heatPump = buildHeatPump(workshop);
 	const terrestrial = buildTerrestrialGlobe({
 		scene,

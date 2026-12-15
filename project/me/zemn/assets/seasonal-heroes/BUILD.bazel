@@ -1,0 +1,20 @@
+load("//ts:rules.bzl", "ts_project")
+
+ts_project(
+    name = "seasonal-heroes",
+    srcs = ["index.ts"],
+    visibility = ["//:__subpackages__"],
+    deps = [
+        "//:node_modules/@types/node",
+        "//project/me/zemn/assets/kenwood",
+        "//project/me/zemn/assets/kenwood_snow",
+        "//project/me/zemn/assets/mist_on_the_hills",
+        "//ts/time",
+    ],
+)
+
+filegroup(
+    name = "all_ts_srcs",
+    srcs = ["index.ts"],
+    visibility = ["//:__subpackages__"],
+)

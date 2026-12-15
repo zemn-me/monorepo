@@ -1,6 +1,10 @@
 import { Text, selectText } from '#root/ts/react/lang/index.js';
 
 const inscriptions = {
+	Winter: '冬季',
+	Spring: '春季',
+	Summer: '夏季',
+	Autumn: '秋季',
 	'Reading room': '书房',
 	Biography: '个人简介',
 	Battery: '电量',
