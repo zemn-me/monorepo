@@ -1,3 +1,4 @@
+import { writingDeskCentre } from './room-dimensions.js';
 import { wallSwitch, lampFlex } from './light-switch.js';
 import type { StudyAudio } from './room-audio.js';
 import * as T from 'three';
@@ -119,9 +120,8 @@ export function buildReadingLights(
 		[deskPlug[0], 0.4, -3.2],
 		deskPlug,
 	]);
-	// A brass-stemmed opal pendant provides warm room light above the desk.
-	const px = -0.82,
-		pz = -1.95;
+	// Centre the ceiling pendant over the writing surface, on the long axis of the desk.
+	const { x: px, z: pz } = writingDeskCentre;
 	disc(brass, px, 3.465, pz, 0.1, 0.06);
 	disc(brass, px, 3.22, pz, 0.011, 0.44);
 	disc(brass, px, 3.0, pz, 0.066, 0.055);
@@ -129,7 +129,7 @@ export function buildReadingLights(
 	ball(opal, px, 2.86, pz, 0.17, 0.15, 0.17);
 	disc(brass, px, 2.86, pz, 0.172, 0.012);
 	const pendant = new T.PointLight(0xffcf9d, electric * 0.52, 0);
-	pendant.position.set(px, 2.69, pz);
+	pendant.position.set(px, 2.86, pz);
 	scene.add(pendant);
 	wallSwitch(
 		workshop,

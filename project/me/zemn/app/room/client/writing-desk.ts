@@ -1,3 +1,4 @@
+import { writingDeskCentre } from './room-dimensions.js';
 import { soundsLike } from './contact-material.js';
 import type { RoomProfile } from './entry.js';
 import * as T from 'three';
@@ -32,7 +33,7 @@ export function buildWritingDesk(
 		picture,
 	} = workshop;
 	// Writing desk with moulded edge, tapered turned legs and brass drawer pulls.
-	const dz = -0.75,
+	const dz = writingDeskCentre.z,
 		top = 0.82;
 	// Mill the bullnose edge and recessed lower bead as a continuous oval profile.
 	function routedTop(w: number, d: number, height: number) {
@@ -112,7 +113,15 @@ export function buildWritingDesk(
 				c.stroke();
 			}
 	}).texture;
-	const insert = picture(0, 0.8685, dz, 2.32, 0.82, tooling, -Math.PI / 2);
+	const insert = picture(
+		writingDeskCentre.x,
+		0.8685,
+		dz,
+		2.32,
+		0.82,
+		tooling,
+		-Math.PI / 2
+	);
 	soundsLike(insert.material, 'leather');
 	// Pen and rest on the right side of the blotter.
 	box(timber, 0.72, 0.89, -0.47, 0.29, 0.037, 0.1);

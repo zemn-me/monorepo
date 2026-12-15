@@ -6,6 +6,7 @@ export const shell = {
 	east: -3.83,
 	ceiling: 3.49,
 };
+export const writingDeskCentre = { x: 0, z: -0.75 };
 export const rug = { width: 5.25, depth: 3.38, z: 0.05 };
 
 export function floorMaterialAt(x: number, z: number) {
