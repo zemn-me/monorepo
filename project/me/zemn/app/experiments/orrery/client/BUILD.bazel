@@ -1,0 +1,51 @@
+load("@aspect_rules_ts//ts:defs.bzl", "ts_config")
+load("//bzl:rules.bzl", "bazel_lint")
+
+# gazelle:resolve typescript ../assets.js //project/me/zemn/app/experiments/orrery:asset_urls
+
+load("//ts:rules.bzl", "ts_project")
+
+ts_project(
+    name = "client",
+    srcs = [
+        "bureau.ts",
+        "entry.ts",
+        "room.ts",
+        "room-audio.ts",
+        "weather.ts",
+        "window-rain.ts",
+        "zone-locations.ts",
+    ],
+    tsconfig = ":tsconfig",
+    visibility = ["//:__subpackages__"],
+    deps = [
+        "//:node_modules/@types/node",
+        "//:node_modules/three",
+        "//project/me/zemn/app/experiments/orrery:asset_urls",
+    ],
+)
+
+bazel_lint(
+    name = "bazel_lint",
+    srcs = ["BUILD.bazel"],
+)
+
+filegroup(
+    name = "all_ts_srcs",
+    srcs = [
+        "bureau.ts",
+        "entry.ts",
+        "room.ts",
+        "room-audio.ts",
+        "weather.ts",
+        "window-rain.ts",
+        "zone-locations.ts",
+    ],
+    visibility = ["//:__subpackages__"],
+)
+
+ts_config(
+    name = "tsconfig",
+    src = "tsconfig.json",
+    deps = [],
+)

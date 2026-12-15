@@ -1,17 +1,5 @@
-# The standalone synth and rasterizer are executable build tools.
-# gazelle:exclude synthesize.py
-# gazelle:exclude surfaces.py
-# The scene is compiled as one module graph with its own tsconfig.
-# gazelle:exclude client
-# gazelle:exclude materials
-load(
-    "@aspect_rules_ts//ts:defs.bzl",
-    "ts_config",
-    scene_project = "ts_project",
-)
 load("//bzl:rules.bzl", "bazel_lint")
 load("//css/module:rules.bzl", "css_module")
-load("//py:rules.bzl", "py_binary")
 load("//ts:rules.bzl", "ts_project")
 load("//ts/remix:public_assets.bzl", "hashed_public_assets")
 
@@ -42,38 +30,26 @@ SURFACES = [
     "walnut",
 ]
 
-# keep
-py_binary(
-    name = "synthesize",
-    srcs = ["synthesize.py"],
-)
-
-# keep
-py_binary(
-    name = "surfaces",
-    srcs = ["surfaces.py"],
-)
-
 genrule(
     name = "sound_bank",
     outs = ["sounds/" + name + ".wav" for name in SOUNDS],
-    cmd = "$(execpath :synthesize) $(RULEDIR)/sounds",
-    tools = [":synthesize"],
+    cmd = "$(execpath //project/me/zemn/app/experiments/orrery/tools:synthesize) $(RULEDIR)/sounds",
+    tools = ["//project/me/zemn/app/experiments/orrery/tools:synthesize"],
 )
 
 genrule(
     name = "albedos",
     outs = ["generated/" + name + ".png" for name in SURFACES],
-    cmd = "$(execpath :surfaces) $(RULEDIR)/generated",
-    tools = [":surfaces"],
+    cmd = "$(execpath //project/me/zemn/app/experiments/orrery/tools:surfaces) $(RULEDIR)/generated",
+    tools = ["//project/me/zemn/app/experiments/orrery/tools:surfaces"],
 )
 
 hashed_public_assets(
     name = "content_addressed",
     outs = ["assets.ts"],
     assets = {
-        "materials/shadwell-shield.svg": "shield",
-        "materials/silk-carpet.jpg": "rug",
+        "//project/me/zemn/app/experiments/orrery/materials:shadwell-shield.svg": "shield",
+        "//project/me/zemn/app/experiments/orrery/materials:silk-carpet.jpg": "rug",
         "room.jpg": "cover",
         "photographs/across.jpg": "across",
         "photographs/annuals.jpg": "annuals",
@@ -87,7 +63,7 @@ hashed_public_assets(
         "photographs/blender-day.jpg": "deskDay",
         "photographs/blender-night-off.jpg": "deskDark",
         "photographs/blender-night-on.jpg": "deskLit",
-    } | {"materials/" + n + ".jpg": n for n in [
+    } | {"//project/me/zemn/app/experiments/orrery/materials:" + n + ".jpg": n for n in [
         "posx",
         "negx",
         "posy",
@@ -101,13 +77,10 @@ hashed_public_assets(
     public_dir = "sha256",
 )
 
-scene_project(
-    name = "scene",
-    srcs = glob(["client/*.ts"]) + [":content_addressed_generated"],
-    declaration = True,
-    transpiler = "tsc",
-    tsconfig = "scene.tsconfig.json",
-    deps = ["//:node_modules/three"],
+ts_project(
+    name = "asset_urls",
+    srcs = [":content_addressed_generated"],
+    visibility = ["//project/me/zemn/app/experiments/orrery/client:__pkg__"],
 )
 
 ts_project(
@@ -121,7 +94,6 @@ ts_project(
     assets = ["style.module.css"],
     visibility = ["//:__subpackages__"],
     deps = [
-        ":scene",  # keep
         ":style_module_css",
         "//:node_modules/@types/node",
         "//:node_modules/@types/react",
@@ -130,6 +102,7 @@ ts_project(
         "//:node_modules/react",
         "//:node_modules/react-dom",
         "//:node_modules/react-router",
+        "//project/me/zemn/app/experiments/orrery/client",
         "//project/me/zemn/bio",
         "//project/me/zemn/components/TimeEye",
     ],
@@ -155,10 +128,4 @@ filegroup(
         "page.tsx",
     ],
     visibility = ["//:__subpackages__"],
-)
-
-ts_config(
-    name = "scene_tsconfig_json",
-    src = "scene.tsconfig.json",
-    deps = [],
 )

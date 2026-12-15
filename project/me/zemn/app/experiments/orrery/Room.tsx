@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { TimeEye } from '#root/project/me/zemn/components/TimeEye/TimeEye.js';
 import type { catalogue } from './catalogue.server.js';
-import { createStudyAudio } from './client/room-audio.js';
+import { createStudyAudio } from '#root/project/me/zemn/app/experiments/orrery/client/room-audio.js';
 import style from './style.module.css';
 
 type Session = EventTarget & { end(): Promise<void> };
@@ -101,7 +101,7 @@ export function Room() {
 					);
 				}
 				const [{ createReadingRoom }, data] = await Promise.all([
-					import('./client/room.js'),
+					import('#root/project/me/zemn/app/experiments/orrery/client/room.js'),
 					fetch('/experiments/orrery?catalogue', { signal }).then(
 						response => {
 							if (!response.ok)

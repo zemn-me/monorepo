@@ -1,0 +1,21 @@
+load("//bzl:rules.bzl", "bazel_lint")
+load("//md:rules.bzl", "md_files")
+
+md_files(
+    name = "md",
+    srcs = ["SOURCES.md"],
+    visibility = ["//:__subpackages__"],
+)
+
+exports_files(
+    glob([
+        "*.jpg",
+        "*.svg",
+    ]),
+    visibility = ["//project/me/zemn/app/experiments/orrery:__pkg__"],
+)
+
+bazel_lint(
+    name = "bazel_lint",
+    srcs = ["BUILD.bazel"],
+)
