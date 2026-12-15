@@ -210,6 +210,7 @@ export async function createReadingRoom(
 			dt = Math.min(0.06, elapsed);
 		lastTick = now;
 		bureau.animate(dt, drawerMotion);
+		input.advance(dt);
 		reading.animate(now);
 		desk.animateDrawers(dt, drawerMotion);
 		lighting.animate(now);

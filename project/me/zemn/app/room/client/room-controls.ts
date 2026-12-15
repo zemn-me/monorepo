@@ -1,3 +1,4 @@
+import { desktopWalk } from './desktop-walk.js';
 import type { buildBureauLight } from './bureau-light.js';
 import type { buildReadingLights } from './reading-lights.js';
 import type { placeChairs } from './chairs.js';
@@ -52,8 +53,6 @@ export function createRoomControls({
 	const { basket, drawers } = desk;
 	const contact = new T.Vector3();
 	let rigHeight = 0;
-	let yaw = 0,
-		pitch = 0;
 	function enterDoorway() {
 		const eye = [-1.6, 1.65, 2.08] as const,
 			at = [0.1, 1.35, -1.49] as const;
@@ -64,8 +63,6 @@ export function createRoomControls({
 			camera.position.fromArray(eye);
 			camera.rotation.order = 'YXZ';
 			camera.lookAt(...at);
-			yaw = camera.rotation.y;
-			pitch = camera.rotation.x;
 		}
 	}
 	const { held, spread, openItem, shelve } = reading;
@@ -101,26 +98,41 @@ export function createRoomControls({
 		}
 		tracking = true;
 	}
-	function walk(point: T.Vector3) {
-		const x = T.MathUtils.clamp(point.x, -3.55, 3.55);
-		// Leave an arm's length of reading space along the front and ends of the bookcase.
-		const nearBookcase =
-			x > bookcaseBounds.min.x - 0.45 && x < bookcaseBounds.max.x + 0.45;
-		const z = T.MathUtils.clamp(
-			point.z,
-			nearBookcase ? bookcaseBounds.max.z + 0.75 : -2.65,
-			3.1
-		);
-		if (
+	function southLimit(x: number) {
+		return x > bookcaseBounds.min.x - 0.45 &&
+			x < bookcaseBounds.max.x + 0.45
+			? bookcaseBounds.max.z + 0.75
+			: -2.65;
+	}
+	function occupied(x: number, z: number, walking = false) {
+		return (
 			Math.hypot(x - basket.position.x, z - basket.position.z) < 0.31 ||
 			(Math.abs(x) < 1.45 && z > -1.38 && z < -0.12) ||
 			(x > 2.85 && z > -0.99 && z < 1.36) ||
-			seats.some(
-				seat =>
-					Math.abs(x - seat.x) < 0.29 && Math.abs(z - seat.z) < 0.28
-			)
-		)
-			return;
+			seats.some(seat => {
+				const inside = (px: number, pz: number) =>
+					Math.abs(px - seat.x) < 0.29 &&
+					Math.abs(pz - seat.z) < 0.28;
+				// Allow someone sitting in this chair to stand up and step away.
+				return (
+					inside(x, z) &&
+					!(walking && inside(camera.position.x, camera.position.z))
+				);
+			})
+		);
+	}
+	function canStand(x: number, z: number) {
+		return (
+			Math.abs(x) <= 3.55 &&
+			z >= southLimit(x) &&
+			z <= 3.1 &&
+			!occupied(x, z, true)
+		);
+	}
+	function walk(point: T.Vector3) {
+		const x = T.MathUtils.clamp(point.x, -3.55, 3.55);
+		const z = T.MathUtils.clamp(point.z, southLimit(x), 3.1);
+		if (occupied(x, z)) return;
 		const old = session
 			? rig.localToWorld(contact.copy(localHead))
 			: camera.position;
@@ -233,6 +245,7 @@ export function createRoomControls({
 			return;
 		}
 		if (data.year || data.title) {
+			desktop?.release();
 			openItem(obj, controller);
 			return;
 		}
@@ -249,8 +262,6 @@ export function createRoomControls({
 					desk ? 1.03 : 0.76,
 					desk ? -0.64 : 0.19
 				);
-				yaw = camera.rotation.y;
-				pitch = camera.rotation.x;
 			}
 			return;
 		}
@@ -280,6 +291,7 @@ export function createRoomControls({
 			return;
 		}
 	}
+	let desktop: ReturnType<typeof desktopWalk> | undefined;
 	let observer: ResizeObserver | undefined;
 	async function connect(close: () => void) {
 		if (session) {
@@ -346,6 +358,15 @@ export function createRoomControls({
 			observer.observe(stage);
 			resize();
 			const el = renderer.domElement;
+			desktop = desktopWalk(
+				el,
+				camera,
+				() => reading.isReading,
+				canStand,
+				stepAt,
+				leave
+			);
+			const centre = new T.Vector2();
 			let start: {
 				x: number;
 				y: number;
@@ -367,12 +388,23 @@ export function createRoomControls({
 			}
 			el.onpointerdown = e => {
 				sound?.unlock();
+				if (e.pointerType === 'mouse' && e.button === 2) {
+					desktop?.capture();
+					return;
+				}
+				if (desktop?.locked()) {
+					if (e.button === 0) {
+						ray.setFromCamera(centre, camera);
+						pick();
+					}
+					return;
+				}
 				aim(e);
 				start = {
 					x: e.clientX,
 					y: e.clientY,
-					yaw,
-					pitch,
+					yaw: camera.rotation.y,
+					pitch: camera.rotation.x,
 					leaf: paperAtRay(),
 					mechanism: mechanismAtRay(),
 				};
@@ -392,8 +424,8 @@ export function createRoomControls({
 					start.mechanism
 				)
 					return;
-				yaw = start.yaw - (e.clientX - start.x) * 0.004;
-				pitch = T.MathUtils.clamp(
+				const yaw = start.yaw - (e.clientX - start.x) * 0.004;
+				const pitch = T.MathUtils.clamp(
 					start.pitch - (e.clientY - start.y) * 0.004,
 					-1.49,
 					1.49
@@ -436,5 +468,15 @@ export function createRoomControls({
 			};
 		}
 	}
-	return { connect, trackSteps, disconnect: () => observer?.disconnect() };
+	return {
+		connect,
+		trackSteps,
+		advance(dt: number) {
+			desktop?.advance(dt);
+		},
+		disconnect() {
+			observer?.disconnect();
+			desktop?.disconnect();
+		},
+	};
 }

@@ -25,3 +25,17 @@
 	--foreground-color: #685b46;
 	--background-color: #e9dfbc;
 }
+
+.stage[data-mouse-look]::after {
+	content: '';
+	position: absolute;
+	top: 50%;
+	left: 50%;
+	transform: translate(-50%, -50%);
+	width: 3px;
+	height: 3px;
+	border-radius: 50%;
+	background: ivory;
+	box-shadow: 0 0 0 1px #30291e;
+	pointer-events: none;
+}
