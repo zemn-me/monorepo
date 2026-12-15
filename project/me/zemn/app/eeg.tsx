@@ -1,8 +1,43 @@
+import { enteredRoomHeadsets } from '#root/project/me/zemn/navigation/room-headset.js';
 import { useEffect } from 'react';
 import { useNavigate } from 'react-router';
 
+type HeadsetAvailability = EventTarget & {
+	isSessionSupported(mode: 'immersive-vr'): Promise<boolean>;
+};
+
+
 export function Eeg() {
 	const navigate = useNavigate();
+	useEffect(() => {
+		if (window.location.hash === '#room') {
+			void navigate('/room', { replace: true });
+			return;
+		}
+		const xr = (navigator as Navigator & { xr?: HeadsetAvailability }).xr;
+		if (!xr) return;
+		const events = new AbortController();
+		const options = { signal: events.signal };
+		let generation = 0;
+		function openOnHeadset() {
+			if (!xr || events.signal.aborted) return;
+			enteredRoomHeadsets.add(xr);
+			void navigate('/room', { state: { fromHomepage: true } });
+		}
+		async function check() {
+			const current = ++generation;
+			const supported = await xr
+				?.isSessionSupported('immersive-vr')
+				.catch(() => false);
+			if (!xr || events.signal.aborted || generation !== current) return;
+			if (!supported) enteredRoomHeadsets.delete(xr);
+			else if (!enteredRoomHeadsets.has(xr)) openOnHeadset();
+		}
+		xr.addEventListener('devicechange', check, options);
+		xr.addEventListener('sessiongranted', openOnHeadset, options);
+		void check();
+		return () => events.abort();
+	}, [navigate]);
 	useEffect(() => {
 		let keys = '';
 		const onKey = (event: KeyboardEvent) => {
