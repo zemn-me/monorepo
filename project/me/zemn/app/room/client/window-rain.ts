@@ -1,3 +1,4 @@
+import { rainExposure, type Wind } from './wind.js';
 import { sashWidth, sashHeight } from './sash-window.js';
 import type { Climate } from './weather.js';
 import { soundsLike } from './contact-material.js';
@@ -23,6 +24,9 @@ export function createWindowRain(
 			pane: number;
 			r: number;
 			v: number;
+			slip: number;
+			trailX: number;
+			trailY: number;
 			age: number;
 			pin: number;
 			phase: number;
@@ -33,6 +37,7 @@ export function createWindowRain(
 			y: number;
 			r: number;
 			length: number;
+			angle: number;
 			life: number;
 		}[] = [];
 	const uniforms = {
@@ -139,11 +144,15 @@ export function createWindowRain(
 			water.splice(Math.floor(random() * water.length), 1);
 		const col = Math.floor(random() * 4),
 			row = Math.floor(random() * 2);
+		const x = (col + 0.085 + 0.83 * random()) * pitchX;
 		const y = (row + 0.085 + 0.83 * random()) * pitchY;
 		if (!exposed(y)) return;
 		const r = 0.0012 + 0.0042 * random() ** 2.8;
 		water.push({
-			x: (col + 0.085 + 0.83 * random()) * pitchX,
+			x,
+			slip: 0,
+			trailX: x,
+			trailY: y,
 			y,
 			pane: row * 4 + col,
 			r,
@@ -158,10 +167,10 @@ export function createWindowRain(
 		columns = 132,
 		buckets = new Int32Array(columns * 122),
 		next = new Int32Array(1900);
-	function simulate(intensity: number) {
+	function simulate(intensity: number, wind: Wind, exposure: number) {
 		clock += step;
 		if (intensity) {
-			untilImpact -= step * (7.5 + 42.5 * intensity);
+			untilImpact -= step * (7.5 + 42.5 * intensity) * exposure;
 			while (untilImpact <= 0) {
 				deposit();
 				untilImpact -= Math.log(Math.max(0.0001, random()));
@@ -182,14 +191,21 @@ export function createWindowRain(
 			d.v += (target - d.v) * (1 - Math.exp(-step * 8));
 			const travel = d.v * step;
 			d.y -= travel;
-			d.x += travel * 0.13 * Math.sin(d.phase + d.y * 38 + clock * 0.7);
-			d.distance += travel;
+			// Air shear acts on mobile rivulets; smaller pinned beads resist it.
+			const side = d.v * 0.012 * wind.x * Math.abs(wind.x);
+			d.slip += (side - d.slip) * (1 - Math.exp(-step * 6));
+			const drift =
+				step * d.slip +
+				travel * 0.13 * Math.sin(d.phase + d.y * 38 + clock * 0.7);
+			d.x += drift;
+			d.distance += Math.hypot(travel, drift);
 			if (d.distance > 0.007 && trails.length < 2200) {
 				const length = d.distance,
 					thin = d.r * 0.24;
 				trails.push({
-					x: d.x,
-					y: d.y + length / 2,
+					x: (d.x + d.trailX) / 2,
+					y: (d.y + d.trailY) / 2,
+					angle: Math.atan2(d.x - d.trailX, d.trailY - d.y),
 					r: thin,
 					length,
 					life: 1,
@@ -198,6 +214,8 @@ export function createWindowRain(
 					Math.max(0, d.r ** 3 - thin * thin * length * 0.09)
 				);
 				d.distance = 0;
+				d.trailX = d.x;
+				d.trailY = d.y;
 			}
 			const py = d.y - Math.floor(d.pane / 4) * pitchY,
 				px = d.x - (d.pane % 4) * pitchX;
@@ -234,6 +252,9 @@ export function createWindowRain(
 						d.y = (a * d.y + b * other.y) / (a + b);
 						d.v = (a * d.v + b * other.v) / (a + b);
 						d.r = Math.cbrt(a + b);
+						d.trailX = d.x;
+						d.trailY = d.y;
+						d.distance = 0;
 						other.r = 0;
 					}
 				}
@@ -247,7 +268,7 @@ export function createWindowRain(
 			if (trails[i]!.life <= 0) trails.splice(i, 1);
 		}
 	}
-	function update(elapsed: number, w: Climate) {
+	function update(elapsed: number, w: Climate, wind: Wind) {
 		uniforms.glassContrast.value = 1 / (1 + 14 * w.daylight);
 		uniforms.lampPower.value.set(
 			lamps[0].intensity,
@@ -255,9 +276,11 @@ export function createWindowRain(
 			lamps[2].intensity,
 			lamps[3].intensity
 		);
+		const exposure = rainExposure(wind, 0, 1);
 		const intensity = w.kind === 'rain' ? w.wet : 0;
 		if (!started) {
-			if (intensity) for (let i = 0; i < 250 * intensity; i++) deposit();
+			if (intensity)
+				for (let i = 0; i < 250 * intensity * exposure; i++) deposit();
 			started = true;
 		}
 		if (!water.length && !intensity && !trails.length) {
@@ -267,17 +290,25 @@ export function createWindowRain(
 		carry += Math.min(0.15, elapsed);
 		if (carry < step) return;
 		while (carry >= step) {
-			simulate(intensity);
+			simulate(intensity, wind, exposure);
 			carry -= step;
 		}
 		let count = 0;
-		function place(x: number, y: number, rx: number, ry: number) {
+		function place(
+			x: number,
+			y: number,
+			rx: number,
+			ry: number,
+			angle = 0
+		) {
 			pose.position.set(x, y, 0);
+			pose.rotation.z = angle;
 			pose.scale.set(rx, ry, 1);
 			pose.updateMatrix();
 			drops.setMatrixAt(count++, pose.matrix);
 		}
-		for (const t of trails) place(t.x, t.y, t.r * t.life, t.length * 0.62);
+		for (const t of trails)
+			place(t.x, t.y, t.r * t.life, t.length * 0.62, t.angle);
 		for (const d of water) {
 			const flatten =
 				1 + 0.34 * Math.exp(-d.age * 19) * Math.cos(d.age * 53);

@@ -1,3 +1,4 @@
+import type { Wind } from './wind.js';
 import { sashHeight, type buildSashWindow } from './sash-window.js';
 import { climateTransition } from './climate-transition.js';
 import type { Climate, LocalEnvironment } from './weather.js';
@@ -123,8 +124,8 @@ export function buildWindowWeather(
 			!transition.moving
 		);
 	}
-	function falling(now: number, elapsed: number) {
-		for (const pane of rain) pane.update(elapsed, transition.current);
+	function falling(now: number, elapsed: number, wind: Wind) {
+		for (const pane of rain) pane.update(elapsed, transition.current, wind);
 		snow.forEach((o, i) => {
 			o.visible = climate.kind === 'snow';
 			o.position.y = 0.9 - ((now * 0.00041) % 3.2) + i * 3.2;

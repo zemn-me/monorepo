@@ -1,3 +1,4 @@
+import { rainExposure, type Wind } from './wind.js';
 import type { ContactMaterial } from './contact-material.js';
 import { shell } from './room-dimensions.js';
 import type { Climate } from './weather.js';
@@ -15,15 +16,19 @@ export function createStudyAudio() {
 	const rainSurfaces = [
 		{
 			position: { x: -2.05, y: 1.55, z: shell.south },
+			normal: [0, 1] as const,
 			render: synth.rainOnGlass(),
 			transmission: 1,
 		},
-		...[
-			{ x: 1.7, y: 1.7, z: shell.south },
-			{ x: shell.east, y: 1.7, z: 0 },
-			{ x: shell.west, y: 1.7, z: 0 },
-			{ x: 1.1, y: 1.7, z: shell.north },
-		].map(position => ({
+		...(
+			[
+				[{ x: 1.7, y: 1.7, z: shell.south }, [0, 1]],
+				[{ x: shell.east, y: 1.7, z: 0 }, [1, 0]],
+				[{ x: shell.west, y: 1.7, z: 0 }, [-1, 0]],
+				[{ x: 1.1, y: 1.7, z: shell.north }, [0, -1]],
+			] as const
+		).map(([position, normal]) => ({
+			normal,
 			position,
 			render: synth.rainThroughWall(),
 			transmission: 0.64,
@@ -123,6 +128,7 @@ export function createStudyAudio() {
 		unit: Point,
 		load: number,
 		weather: Climate,
+		wind: Wind,
 		ms: number
 	) {
 		if (closed || ctx?.state !== 'running' || document.hidden) return;
@@ -159,11 +165,17 @@ export function createStudyAudio() {
 		const level = weather.kind === 'rain' ? 0.13 + 0.3 * weather.wet : 0;
 		if (level && nextRain < ctx.currentTime + 0.15) {
 			const when = Math.max(ctx.currentTime + 0.015, nextRain);
-			for (const { position, render, transmission } of rainSurfaces) {
+			for (const {
+				position,
+				render,
+				transmission,
+				normal,
+			} of rainSurfaces) {
+				const exposure = rainExposure(wind, normal[0], normal[1]);
 				const voice = play(
-					() => render(weather.wet),
+					() => render(weather.wet * exposure),
 					position,
-					level * transmission,
+					level * transmission * Math.sqrt(exposure),
 					1,
 					when
 				);

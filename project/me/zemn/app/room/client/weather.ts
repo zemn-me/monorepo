@@ -127,6 +127,9 @@ export const studyClimate = (() => {
 					: cloud > 0.55
 						? 'overcast'
 						: 'fair';
+		const windAngle = 2 * Math.PI * noise(t / 9, 233);
+		const windSpeed =
+			10 * smooth((noise(t / 4, 91) + front * 0.28 - 0.34) / 0.69);
 		const direct = daylight * (1 - smooth((cloud - 0.23) / 0.55));
 		const mode =
 			daylight < 0.21 ? 'Night' : direct < 0.34 ? 'Cloud' : 'Sun';
@@ -145,6 +148,9 @@ export const studyClimate = (() => {
 			sunsetMinute: civilMinute(sun.sunset),
 			latitude,
 			longitude,
+			windX: Math.cos(windAngle) * windSpeed,
+			windZ: Math.sin(windAngle) * windSpeed,
+			gustPhase: longitude * 0.81 + latitude * 1.27,
 			zone,
 			solarHour,
 			day,

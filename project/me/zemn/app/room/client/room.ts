@@ -1,3 +1,4 @@
+import { windAt } from './wind.js';
 import { buildSashWindow } from './sash-window.js';
 import type { Land } from './globe.js';
 import type { DrawerMotion } from './writing-desk.js';
@@ -244,6 +245,7 @@ export async function createReadingRoom(
 				terrestrial.recenter();
 		}
 		const displayed = weather.advance(now);
+		const wind = windAt(date.getTime(), displayed);
 		const fanLoad = heatPump.update(displayed.temp, dt);
 		setTime(displayed.hour, displayed.localMinute);
 		terrestrial.setLocation(displayed.latitude, displayed.longitude);
@@ -263,10 +265,11 @@ export async function createReadingRoom(
 				heatPump.position,
 				fanLoad,
 				displayed,
+				wind,
 				date.getTime()
 			);
 		}
-		weather.falling(now, elapsed);
+		weather.falling(now, elapsed, wind);
 		renderer.render(scene, camera);
 	}
 	const input = createRoomControls({
