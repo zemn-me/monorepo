@@ -17,12 +17,13 @@ export function furnitureCatalogue(
 	measure.font = '35px Georgia';
 	const print = createPlatePrinter(renderer);
 	const entries = subjects.map(subject => {
-		const { title: name, provenance, use, reference } = noteFor(subject.kind);
+		const { title: name, provenance, use, reference, includes } = noteFor(subject.kind);
+		const pieces = [subject, ...subjects.filter(piece => includes?.includes(piece.kind))];
 		const spreads: BookSpread[] = [provenance, use].map((paragraph, i) => ({
 			label: name[lang],
 			reference: i === 0 ? reference : undefined,
 			pages: [[], wrap(measure, paragraph[lang], 643)],
-			plate: () => print(subject, i === 1),
+			plate: () => print(pieces, i === 1),
 		}));
 		return { title: name[lang], spreads };
 	});

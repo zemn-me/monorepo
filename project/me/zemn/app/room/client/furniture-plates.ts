@@ -47,16 +47,18 @@ export function recordFurniture(scene: T.Scene) {
 export function createPlatePrinter(renderer: T.WebGLRenderer) {
 	// Page-turn previews sometimes ask for the same sheet twice. Retain only
 	// the most recent impression, regardless of how long the inventory grows.
-	let last: { subject: FurnitureSubject; elevation: boolean; canvas: HTMLCanvasElement } | undefined;
-	return (subject: FurnitureSubject, elevation: boolean) => {
-		if (last?.subject === subject && last.elevation === elevation) return last.canvas;
+	let last: { pieces: readonly FurnitureSubject[]; elevation: boolean; canvas: HTMLCanvasElement } | undefined;
+	return (pieces: readonly FurnitureSubject[], elevation: boolean) => {
+		const subject = pieces[0]!;
+		if (last?.pieces === pieces && last.elevation === elevation) return last.canvas;
 		const studio = new T.Scene();
 		studio.background = new T.Color(0xffffff);
-		studio.add(subject.model, new T.HemisphereLight(0xfffaf1, 0xa7a39e, 1.8));
+		studio.add(...pieces.map(piece => piece.model), new T.HemisphereLight(0xfffaf1, 0xa7a39e, 1.8));
 		const key = new T.DirectionalLight(0xffffff, 2.7);
 		key.position.set(-3, 6, 4);
 		studio.add(key);
-		const { bounds } = subject;
+		const bounds = new T.Box3();
+		for (const piece of pieces) bounds.union(piece.bounds);
 		const centre = bounds.getCenter(new T.Vector3());
 		const radius = Math.max(0.01, bounds.getSize(new T.Vector3()).length() / 2);
 		const direction = new T.Vector3(0.48, 0.32, 1);
@@ -99,7 +101,7 @@ export function createPlatePrinter(renderer: T.WebGLRenderer) {
 			renderer.setRenderTarget(previous);
 			renderer.xr.enabled = xr;
 			target.dispose();
-			studio.remove(subject.model);
+			studio.clear();
 		}
 		const canvas = document.createElement('canvas');
 		canvas.width = canvas.height = size;
@@ -113,7 +115,7 @@ export function createPlatePrinter(renderer: T.WebGLRenderer) {
 			sheet.data[j + 3] = 255 - grey;
 		}
 		ctx.putImageData(sheet, 0, 0);
-		last = { subject, elevation, canvas };
+		last = { pieces, elevation, canvas };
 		return canvas;
 	};
 }

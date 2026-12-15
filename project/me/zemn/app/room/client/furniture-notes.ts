@@ -9,9 +9,10 @@ interface FurnitureNote {
 	provenance: Translation;
 	use: Translation;
 	reference?: { label: string; href: string };
+	includes?: readonly FurnitureKind[];
 }
 
-export const furnitureNotes = {
+const furnitureNotes = {
 	clock: {
 		title: ['The bureau clock', '绘图柜时钟'],
 		provenance: ['The enamel dial follows an Edwardian example recorded by Worboys Antiques, reference 212758. The eye beneath the hands comes from the website.', '珐琅表盘参考 Worboys Antiques 编号212758的爱德华时期实例。指针下方的眼睛取自网站标志。'],
@@ -83,6 +84,7 @@ export const furnitureNotes = {
 		use: ['The chair faces the plotting sheet. Its narrow seat fits between the two banks of flat files.', '椅子面向绘图纸，窄座面可容于两列平抽屉之间。'],
 	},
 	bureau: {
+		includes: ['clock', 'table'],
 		title: ['The chart bureau', '绘图柜'],
 		provenance: ['An original cabinet for the room’s survey work. Stepped shoulders rise to the clock case. Botanical inlay and arcs recalling an armillary sphere decorate the doors.', '此柜为本室测绘工作而设计。阶梯形柜肩通向钟壳，柜门饰以植物纹及浑仪般的弧线。'],
 		use: ['Flat drawers keep charts spread out. Above them, pigeonholes hold folded correspondence. The clock can be read from the plotting chair.', '平抽屉可摊放图纸，上方格架收纳折好的信件。从绘图椅上即可读钟。'],
@@ -125,7 +127,7 @@ export const furnitureNotes = {
 			href: 'https://www.artisansinscotland.shca.ed.ac.uk/items/show/6',
 		},
 	},
-} satisfies Record<string, FurnitureNote>;
+} as const;
 
 export type FurnitureKind = keyof typeof furnitureNotes;
 
