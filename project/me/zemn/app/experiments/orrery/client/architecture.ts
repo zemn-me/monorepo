@@ -1,3 +1,4 @@
+import { buildPictureRail } from './picture-rail.js';
 import * as T from 'three';
 import { buildDoorHandle } from './door-handle.js';
 import type { SceneWorkshop } from './scene-workshop.js';
@@ -73,6 +74,7 @@ export function buildArchitecture(
 		] as const)
 			box(m, x, y, 0, d, h, 6.72);
 	}
+	buildPictureRail(workshop);
 	// The joinery projects 38 mm from the plaster. Rails butt against the stiles.
 	const sashZ = -3.352,
 		sillY = 0.91,

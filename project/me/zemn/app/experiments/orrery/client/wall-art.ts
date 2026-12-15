@@ -1,3 +1,4 @@
+import { hangFromRail } from './picture-rail.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
 import * as assets from '../assets.js';
@@ -55,9 +56,22 @@ export async function hangWallArt(
 		h: number,
 		texture: T.Texture
 	) {
-		box(dark, x, y, -3.24, w + 0.095, h + 0.095, 0.085);
-		box(brass, x, y, -3.19, w + 0.028, h + 0.028, 0.028);
-		picture(x, y, -3.17, w, h, texture);
+		box(dark, x, y, -3.308, w + 0.095, h + 0.095, 0.04);
+		box(brass, x, y, -3.281, w + 0.028, h + 0.028, 0.014);
+		const print = picture(x, y, -3.273, w, h, texture);
+		hangFromRail(
+			workshop,
+			print,
+			'north',
+			[-1, 1].map(
+				side =>
+					new T.Vector3(
+						side * w * 0.42,
+						(h + 0.095) / 2 + 0.003,
+						-0.045
+					)
+			)
+		);
 	}
 	frame(0.73, 2.12, 0.6, 0.79, chart);
 	const arms = await loader.loadAsync(assets.shield);
@@ -122,18 +136,8 @@ export async function hangWallArt(
 		-3.327
 	);
 	plaque.name = 'Shadwell armorial plaque';
-	const hanger = new T.Mesh(
-		new T.TorusGeometry(0.0047, 0.00085, 8, 24),
-		brass
-	);
-	hanger.position.set(0, height / 2 + 0.003, 0.0025);
-	plaque.add(hanger);
-	const nail = new T.Mesh(
-		new T.CylinderGeometry(0.0018, 0.0018, 0.009, 12),
-		workshop.black
-	);
-	nail.rotation.x = Math.PI / 2;
-	nail.position.set(0, hanger.position.y + 0.0027, 0.001);
-	plaque.add(nail);
+	hangFromRail(workshop, plaque, 'north', [
+		new T.Vector3(0, height / 2 + 0.003, 0.0025),
+	]);
 	arms.dispose();
 }

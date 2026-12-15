@@ -1,3 +1,4 @@
+import { hangFromRail } from './picture-rail.js';
 import { buildPanelLight } from './panel-light.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
@@ -15,6 +16,8 @@ function instrument(workshop: SceneWorkshop) {
 	scene.add(casework);
 	const back = new T.Mesh(new T.BoxGeometry(0.386, 1.04, 0.06), dark);
 	casework.add(back);
+	for (const x of [-0.155, 0.155])
+		hangFromRail(workshop, casework, 'east', [new T.Vector3(x, 0.523, 0)]);
 
 	const plate = surface(720, 114, c => {
 		c.fillStyle = '#c1a478';

@@ -1,12 +1,17 @@
+import { hangFromRail } from './picture-rail.js';
 import { buildPanelLight } from './panel-light.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
 
 // The clear aisle beside the bureau gives a standing reader a straight approach.
 export function buildInstrumentPanel(workshop: SceneWorkshop) {
-	const { scene, mat, dark, brass, black, cube, sphere, surface, box } =
-		workshop;
-	box(dark, 3.81, 1.49, 2.18, 0.044, 0.87, 1.12);
+	const { scene, mat, dark, brass, black, cube, sphere, surface } = workshop;
+	const board = new T.Mesh(new T.BoxGeometry(1.12, 0.87, 0.044), dark);
+	board.position.set(3.81, 1.49, 2.18);
+	board.rotation.y = -Math.PI / 2;
+	scene.add(board);
+	for (const x of [-0.48, 0.48])
+		hangFromRail(workshop, board, 'east', [new T.Vector3(x, 0.438, 0)]);
 	buildPanelLight(workshop, 2.18, 2.035, 1.49);
 	function panelMeter(
 		z: number,
