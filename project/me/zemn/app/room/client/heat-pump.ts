@@ -4,9 +4,15 @@ import { shell } from './room-dimensions.js';
 
 type Mode = 'heating' | 'cooling' | 'idle';
 
-export function heatPumpMode(temp: number, previous: Mode): Mode {
-	if (temp <= 17 || (previous === 'heating' && temp < 19)) return 'heating';
-	if (temp >= 26 || (previous === 'cooling' && temp > 24)) return 'cooling';
+export function heatPumpMode(
+	temp: number,
+	previous: Mode,
+	setpoint = 22
+): Mode {
+	if (temp <= setpoint - 1 || (previous === 'heating' && temp < setpoint))
+		return 'heating';
+	if (temp >= setpoint + 1 || (previous === 'cooling' && temp > setpoint))
+		return 'cooling';
 	return 'idle';
 }
 
@@ -77,33 +83,102 @@ export function buildHeatPump({ scene, box, mat, black }: SceneWorkshop) {
 			0.01
 		);
 	}
+	const modes = ['Auto', 'Cool', 'Heat', 'Fan'] as const;
+	const speeds = ['Auto', 'Low', 'Med', 'High'] as const;
+	let modeIndex = 0,
+		speedIndex = 0,
+		phase = 0,
+		timer = 0;
 	let mode: Mode = 'idle';
-	let enabled = true;
+	const settings = {
+		power: true,
+		mode: modes[0] as (typeof modes)[number],
+		temperature: 22,
+		speed: speeds[0] as (typeof speeds)[number],
+		swing: false,
+		quiet: false,
+		timerHours: 0,
+	};
 	return {
 		position: hinge.position,
-		togglePower() {
-			enabled = !enabled;
-			mode = 'idle';
-			return enabled;
+		settings,
+		press(key: RemoteKey) {
+			switch (key) {
+				case 'Power':
+					settings.power = !settings.power;
+					timer = 0;
+					settings.timerHours = 0;
+					break;
+				case 'Mode':
+					modeIndex = (modeIndex + 1) % modes.length;
+					settings.mode = modes[modeIndex]!;
+					mode = 'idle';
+					break;
+				case 'Temp +':
+				case 'Temp −':
+					settings.temperature = T.MathUtils.clamp(
+						settings.temperature + (key === 'Temp +' ? 1 : -1),
+						16,
+						30
+					);
+					break;
+				case 'Fan':
+					speedIndex = (speedIndex + 1) % speeds.length;
+					settings.speed = speeds[speedIndex]!;
+					break;
+				case 'Swing':
+					settings.swing = !settings.swing;
+					break;
+				case 'Quiet':
+					settings.quiet = !settings.quiet;
+					break;
+				case 'Timer':
+					if (settings.power) {
+						settings.timerHours = (settings.timerHours + 1) % 9;
+						timer = settings.timerHours * 3600;
+					}
+					break;
+			}
 		},
 		update(temp: number, dt: number) {
-			mode = enabled ? heatPumpMode(temp, mode) : 'idle';
-			const load =
-				mode === 'idle'
-					? 0
-					: Math.min(
-							1,
-							0.35 +
-								Math.abs(
-									temp - (mode === 'heating' ? 19 : 24)
-								) *
-									0.045
-						);
-			const angle =
-				mode === 'heating' ? -0.68 : mode === 'cooling' ? -1.13 : 0;
+			if (timer > 0) {
+				timer = Math.max(0, timer - dt);
+				settings.timerHours = Math.ceil(timer / 3600);
+				if (timer === 0) settings.power = false;
+			}
+			const delta = temp - settings.temperature;
+			if (!settings.power || settings.mode === 'Fan') mode = 'idle';
+			else if (settings.mode === 'Heat')
+				mode =
+					delta < (mode === 'heating' ? 0 : -0.5)
+						? 'heating'
+						: 'idle';
+			else if (settings.mode === 'Cool')
+				mode =
+					delta > (mode === 'cooling' ? 0 : 0.5) ? 'cooling' : 'idle';
+			else mode = heatPumpMode(temp, mode, settings.temperature);
+			const running =
+				settings.power && (mode !== 'idle' || settings.mode === 'Fan');
+			const automatic =
+				settings.mode === 'Fan'
+					? 0.5
+					: Math.min(1, 0.35 + Math.abs(delta) * 0.045);
+			const speeds = { Auto: automatic, Low: 0.35, Med: 0.62, High: 1 };
+			const load = running
+				? settings.quiet
+					? 0.22
+					: speeds[settings.speed]
+				: 0;
+			if (running && settings.swing)
+				phase = (phase + dt * 0.7) % (2 * Math.PI);
+			const angle = settings.swing
+				? -0.86 + 0.42 * Math.sin(phase)
+				: mode === 'heating'
+					? -0.68
+					: -1.13;
 			hinge.rotation.x = T.MathUtils.damp(
 				hinge.rotation.x,
-				angle,
+				running ? angle : 0,
 				2.2,
 				dt
 			);
@@ -111,3 +186,14 @@ export function buildHeatPump({ scene, box, mat, black }: SceneWorkshop) {
 		},
 	};
 }
+
+export type RemoteKey =
+	| 'Power'
+	| 'Mode'
+	| 'Temp +'
+	| 'Temp −'
+	| 'Fan'
+	| 'Swing'
+	| 'Quiet'
+	| 'Timer';
+export type HeatPump = ReturnType<typeof buildHeatPump>;

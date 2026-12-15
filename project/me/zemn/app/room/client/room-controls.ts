@@ -270,9 +270,9 @@ export function createRoomControls({
 			else leave();
 			return;
 		}
-		if (data.togglePower) {
+		if (data.pressSwitch) {
 			sound?.switchSound(obj.getWorldPosition(contact), false);
-			data.togglePower();
+			data.pressSwitch();
 			return;
 		}
 

@@ -122,7 +122,7 @@ export async function createReadingRoom(
 		profile,
 		bookcase.years,
 		targets,
-		heatPump.togglePower
+		heatPump
 	);
 	const seats = placeChairs(workshop, targets);
 	const lighting = buildReadingLights(workshop, targets, sound);
@@ -249,7 +249,7 @@ export async function createReadingRoom(
 		}
 		const displayed = weather.advance(now);
 		const wind = windAt(date.getTime(), displayed);
-		const fanLoad = heatPump.update(displayed.temp, dt);
+		const fanLoad = heatPump.update(displayed.temp, elapsed);
 		setTime(displayed.hour, displayed.localMinute);
 		terrestrial.setLocation(displayed.latitude, displayed.longitude);
 		terrestrial.orient(weather.progress);

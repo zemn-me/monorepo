@@ -1,3 +1,4 @@
+import type { HeatPump } from './heat-pump.js';
 import { placeHeatPumpRemote } from './heat-pump-remote.js';
 import { writingDeskCentre } from './room-dimensions.js';
 import { soundsLike } from './contact-material.js';
@@ -12,7 +13,7 @@ export function buildWritingDesk(
 	profile: Pick<RoomProfile, 'author' | 'host' | 'email' | 'role' | 'skills'>,
 	years: string[],
 	targets: T.Object3D[],
-	toggleHeatPump: () => boolean
+	heatPump: HeatPump
 ) {
 	const {
 		scene,
@@ -260,7 +261,7 @@ export function buildWritingDesk(
 		slip.rotation.x = -Math.PI / 2;
 		drawer.add(slip);
 		if (i === 2) {
-			const remote = placeHeatPumpRemote(workshop, targets, toggleHeatPump);
+			const remote = placeHeatPumpRemote(workshop, targets, heatPump);
 			remote.position.set(0.285, -0.051, -0.139);
 			drawer.add(remote);
 		}

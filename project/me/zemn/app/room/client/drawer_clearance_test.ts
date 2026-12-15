@@ -34,7 +34,7 @@ function furniture() {
 		profile,
 		['2009'],
 		targets,
-		heatPump.togglePower
+		heatPump
 	);
 	const bureau = buildChartBureau({
 		...workshop,
@@ -230,12 +230,43 @@ test('the desk globe sits on the blotter and turns independently of its base', (
 test('the drawer remote suspends heating and cooling until pressed again', () => {
 	const { drawers, heatPump, targets } = furniture();
 	const remote = drawers[2]!.drawer.getObjectByName('Heat pump remote')!;
-	const body = remote.children[0]!;
+	const body = remote.getObjectByName('Power')!;
 	expect(targets).toContain(body);
 	expect(heatPump.update(12, 1)).toBeGreaterThan(0);
-	body.userData.togglePower();
+	body.userData.pressSwitch();
 	expect(heatPump.update(12, 1)).toBe(0);
 	expect(heatPump.update(30, 1)).toBe(0);
-	body.userData.togglePower();
+	body.userData.pressSwitch();
 	expect(heatPump.update(30, 1)).toBeGreaterThan(0);
+});
+
+test('the handset controls the setpoint, fan output, vane and shutoff timer', () => {
+	const { heatPump, drawers, targets } = furniture();
+	const remote = drawers[2]!.drawer.getObjectByName('Heat pump remote')!;
+	function press(key: string) {
+		const button = remote.getObjectByName(key)!;
+		expect(targets).toContain(button);
+		button.userData.pressSwitch();
+	}
+	press('Mode');
+	expect(heatPump.update(22, 1)).toBe(0);
+	press('Temp −');
+	expect(heatPump.update(22, 1)).toBeGreaterThan(0);
+	press('Temp +');
+	expect(heatPump.update(22, 1)).toBe(0);
+	press('Mode');
+	expect(heatPump.update(10, 1)).toBeGreaterThan(0);
+	press('Mode');
+	press('Fan');
+	const low = heatPump.update(22, 1);
+	press('Fan');
+	expect(heatPump.update(22, 1)).toBeGreaterThan(low);
+	press('Quiet');
+	expect(heatPump.update(22, 1)).toBeLessThan(low);
+	press('Swing');
+	expect(heatPump.settings.swing).toBe(true);
+	press('Timer');
+	expect(heatPump.update(22, 3599)).toBeGreaterThan(0);
+	expect(heatPump.update(22, 1)).toBe(0);
+	expect(heatPump.settings.power).toBe(false);
 });
