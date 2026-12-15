@@ -221,6 +221,7 @@ export function createSceneWorkshop(
 		});
 	}
 	return {
+		hide,
 		text: roomText(languages),
 		languages,
 		cloth,
