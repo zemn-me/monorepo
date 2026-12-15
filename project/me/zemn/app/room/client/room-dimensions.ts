@@ -2,6 +2,7 @@
 // 6.92 m crosswing between two 0.46 m walls. Depth is estimated from the
 // parlour below in How Houses Evolved, fig. 4.98b. Storey height is the
 // 2.77 m reported by the Archaeology South-East survey (report 165, p. 3).
+export const skirtingProjection = 0.13;
 export const masonryDepth = 0.46;
 export const shell = {
 	south: -3.33,

@@ -1,7 +1,6 @@
 import * as T from 'three';
-import { shell, writingDeskCentre } from './room-dimensions.js';
+import { shell, skirtingProjection, writingDeskCentre } from './room-dimensions.js';
 import type { SceneWorkshop } from './scene-workshop.js';
-import type { cabinetInstruments } from './cabinet-instruments.js';
 
 type Point = [number, number, number];
 const dz = writingDeskCentre.z;
@@ -62,41 +61,18 @@ export function fitCabinetCircuit(w: SceneWorkshop, drawer: T.Group, panel: T.Gr
 	}
 }
 
-// The same pilot line emerges under the desk, follows the skirting, and
-// terminates at a three-flag annunciator beside the room instruments.
-export function hangCabinetAnnunciator(w: SceneWorkshop, controls: ReturnType<typeof cabinetInstruments>, z: number) {
-	const board = new T.Group();
-	board.position.set(shell.west - 0.055, 0.94, z);
-	board.rotation.y = -Math.PI / 2;
-	w.scene.add(board);
-	const casework = new T.Mesh(new T.BoxGeometry(0.47, 0.16, 0.067), w.dark);
-	board.add(casework);
-	const flags = (['Time', 'Weather', 'Passage'] as const).map((name, i) => {
-		const x = (i - 1) * 0.148;
-		const face = w.surface(240, 160, (c, width) => {
-			c.fillStyle = '#dacdaa'; c.fillRect(0, 0, width, 160);
-			c.fillStyle = '#302920'; c.font = 'bold 38px Georgia'; c.textAlign = 'center';
-			c.fillText(w.text(name), width / 2, 54);
-			c.fillRect(48, 80, 144, 42);
-		});
-		const dial = new T.Mesh(new T.PlaneGeometry(0.139, 0.103), w.mat(0xffffff, { map: face.texture }));
-		dial.position.set(x, 0.003, 0.034);
-		const flag = new T.Mesh(new T.BoxGeometry(0.074, 0.021, 0.0015), w.brass);
-		flag.position.set(x, -0.012, 0.036);
-		board.add(dial, flag);
-		return flag;
-	});
+export function layCabinetCable(w: SceneWorkshop) {
 	const trunk = new T.Mesh(new T.BoxGeometry(0.04, 0.046, 0.036), w.black);
 	trunk.position.set(...terminal);
 	w.scene.add(trunk);
-	const wx = shell.west - 0.07, leg = 1.12, back = dz - 0.38;
+	const wallFace = shell.west - skirtingProjection;
+	const leg = 1.12, back = dz - 0.38, entryHeight = 0.034;
+	const eyelet = new T.Mesh(new T.TorusGeometry(0.007, 0.002, 8, 20), w.black);
+	eyelet.rotation.y = Math.PI / 2;
+	eyelet.position.set(wallFace, entryHeight, back);
+	w.scene.add(eyelet);
 	lead(w.scene, w.black, [terminal, [0.41, 0.63, back], [0.99, 0.63, back],
 		[leg, 0.58, back], [leg, 0.07, back], [leg + 0.04, 0.012, back],
-		[leg + 0.2, 0.012, back], [wx - 0.07, 0.012, back], [wx, 0.04, back + 0.06],
-		[wx, 0.06, back + 0.20], [wx, 0.06, z - 0.09], [wx, 0.11, z], [wx, 0.86, z]], 0.005);
-	return () => {
-		flags[0]!.visible = controls.time.value !== 'Local';
-		flags[1]!.visible = controls.sky.value !== 'Local';
-		flags[2]!.visible = controls.travel.value !== 'Study';
-	};
+		[leg + 0.2, 0.012, back], [wallFace - 0.09, 0.012, back],
+		[wallFace - 0.04, entryHeight, back], [shell.west + 0.01, entryHeight, back]], 0.005);
 }

@@ -1,4 +1,4 @@
-import { masonryDepth, shell, studyWindows, windowHead, windowSill } from './room-dimensions.js';
+import { masonryDepth, shell, skirtingProjection, studyWindows, windowHead, windowSill } from './room-dimensions.js';
 import { buildPictureRail } from './picture-rail.js';
 import { soundsLike } from './contact-material.js';
 import * as T from 'three';
@@ -30,7 +30,7 @@ export function buildArchitecture(
 	const dado = windowSill - 0.07;
 	for (const [material, y, height, projection] of [
 		[panelGreen, dado / 2, dado, 0.06],
-		[trim, 0.1, 0.18, 0.13],
+		[trim, 0.1, 0.18, skirtingProjection],
 		[trim, dado, 0.075, 0.16],
 		[cream, ceiling - 0.065, 0.13, 0.18],
 		[cream, ceiling - 0.143, 0.026, 0.13],

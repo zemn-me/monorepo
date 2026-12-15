@@ -50,7 +50,7 @@ const furnitureNotes = {
 	desk: {
 		title: ['The writing desk', '书桌'],
 		provenance: ['Kipling’s study at Bateman’s supplies the arrangement of a working desk beside the window. The walnut top, leather insert and drawer arrangement were designed for this study.', '书桌临窗的布局取自贝特曼庄园的吉卜林书房。胡桃木桌面、皮革嵌面和抽屉布局为本书房设计。'],
-		use: ['Sit at the blotter to read the biography. Inside the keyed drawer, the selectors send signals along brass runners to three indicator flags beneath the wall instruments.', '在吸墨垫前落座，可阅读桌上的传记。带锁抽屉内的旋钮通过黄铜滑轨向墙上仪表下方的三枚信号牌传递信号。'],
+		use: ['Sit at the blotter to read the biography. The front window lights the writing surface during the day.', '在吸墨垫前落座，可阅读桌上的传记。白天，正面的窗户给桌面采光。'],
 		reference: batemans,
 	},
 	globe: {
