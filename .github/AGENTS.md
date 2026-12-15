@@ -13,8 +13,9 @@ PRs and other queues use `ci-presubmit` (read-only action cache); main falls bac
 to it if its writable key is unavailable. Jobs without a key use `ci-local`.
 Keep the new scope out of service-account impersonation and deployment grants.
 
-Submit publishes one bundle per main SHA for both production and staging. Reuse
-it only from a Submit push run for that SHA. Build outside `pulumi_deploy`.
+Production and staging reuse the verified main merge-queue candidate by exact
+SHA and immutable artifact ID. Fall back to a matching Submit push bundle or
+build outside `pulumi_deploy` when neither is available.
 Under that lock, production checks the SHA is still current before deploying.
 Staging deploys main and then the candidate while holding the same lock.
 Recheck the merge-group ref on acquiring the lock because cleanup preserves

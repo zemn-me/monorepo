@@ -15,7 +15,9 @@ import (
 
 func (f *fixture) publishMain(t *testing.T, sha string) {
 	t.Helper()
-	require.NoError(t, writeArchives(filepath.Join(f.root, "artifacts", "11", "deploy-v2-main-"+sha), sha))
+	name := "deploy-v2-main-" + sha
+	require.NoError(t, writeArchives(filepath.Join(f.root, "artifacts", "11", name), sha))
+	require.NoError(t, writeFile(filepath.Join(f.root, "artifacts", "11", mainArtifactID), name, 0644))
 }
 
 func (f *fixture) deployments(t *testing.T) []string {
@@ -266,6 +268,14 @@ func TestSubmitPublishesAndDeploysNewMain(t *testing.T) {
 		require.Equal(t, "candidate program", readFile(t, filepath.Join(f.root, "artifacts", "42", "deploy-v2-main-"+f.sha, archive)))
 	}
 	require.Equal(t, []string{"production candidate program"}, f.deployments(t))
+}
+
+func TestSubmitPromotesTestedMergeGroupBundle(t *testing.T) {
+	f := newFixture(t)
+	f.run(t, "presubmit", "merge_group", "DispatchStaging", "success", nil)
+	f.run(t, "submit", "push", "Submit", "success", nil)
+	require.NoDirExists(t, filepath.Join(f.root, "artifacts", "42", "deploy-v2-main-"+f.sha))
+	require.Equal(t, []string{"production " + f.sha}, f.deployments(t))
 }
 
 func TestProductionChecksMainBeforeDeploying(t *testing.T) {
