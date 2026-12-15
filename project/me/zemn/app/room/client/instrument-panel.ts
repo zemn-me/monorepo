@@ -28,7 +28,7 @@ export function buildInstrumentPanel(
 		group.name = title;
 		group.position.set(3.7, 1.66, z);
 		group.rotation.y = -Math.PI / 2;
-		const face = surface(512, 512, c => {
+		const { ctx, texture } = surface(512, 512, c => {
 			c.fillStyle = '#e9dfbc';
 			c.fillRect(0, 0, 512, 512);
 			c.translate(256, 256);
@@ -65,7 +65,7 @@ export function buildInstrumentPanel(
 				c.fillText(workshop.text('No reading'), -116, 29);
 				c.fillRect(-154, -3, 12, 6);
 			}
-		}).texture;
+		});
 		const housing = new T.Mesh(
 			new T.CylinderGeometry(0.22, 0.22, 0.09, 64),
 			dark
@@ -76,7 +76,7 @@ export function buildInstrumentPanel(
 		group.add(
 			new T.Mesh(
 				new T.CircleGeometry(0.212, 64),
-				mat(0xffffff, { map: face })
+				mat(0xffffff, { map: texture })
 			)
 		);
 		group.add(new T.Mesh(new T.TorusGeometry(0.213, 0.007, 12, 64), brass));
@@ -91,7 +91,17 @@ export function buildInstrumentPanel(
 		cap.scale.setScalar(0.017);
 		cap.position.z = 0.024;
 		group.add(cap);
-		return (fraction: number | null) => {
+		let displayedState = '';
+		return (fraction: number | null, state = '') => {
+			if (state !== displayedState) {
+				displayedState = state;
+				ctx.fillStyle = '#e9dfbc';
+				ctx.fillRect(-130, 160, 260, 39);
+				ctx.fillStyle = '#27231c';
+				ctx.font = 'bold 30px Georgia';
+				ctx.fillText(state, 0, 180, 250);
+				texture.needsUpdate = true;
+			}
 			pointer.rotation.z =
 				fraction === null
 					? Math.PI / 2
@@ -124,7 +134,10 @@ export function buildInstrumentPanel(
 	window.addEventListener('online', readLine, meterOptions);
 	window.addEventListener('offline', readLine, meterOptions);
 	charge(null);
-	type Battery = EventTarget & { readonly level: number };
+	type Battery = EventTarget & {
+		readonly level: number;
+		readonly charging: boolean;
+	};
 	const device = navigator as Navigator & {
 		getBattery?: () => Promise<Battery>;
 	};
@@ -132,15 +145,26 @@ export function buildInstrumentPanel(
 		.getBattery?.()
 		.then(battery => {
 			if (meterEvents.signal.aborted) return;
-			const readCharge = () =>
-				charge(
+			const readCharge = () => {
+				const level =
 					Number.isFinite(battery.level) &&
-						battery.level >= 0 &&
-						battery.level <= 1
+					battery.level >= 0 &&
+					battery.level <= 1
 						? battery.level
-						: null
-				);
+						: null;
+				const state = battery.charging
+					? level === 1
+						? 'Fully charged'
+						: 'Charging'
+					: 'Discharging';
+				charge(level, workshop.text(state));
+			};
 			readCharge();
+			battery.addEventListener(
+				'chargingchange',
+				readCharge,
+				meterOptions
+			);
 			battery.addEventListener('levelchange', readCharge, meterOptions);
 		})
 		.catch(() => {
