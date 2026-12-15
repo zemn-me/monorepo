@@ -43,8 +43,10 @@ ts_project(
     deps = [
         "//:node_modules/@types/node",
         "//:node_modules/@types/three",
+        "//:node_modules/temporal-polyfill",
         "//:node_modules/three",
         "//project/me/zemn/app/experiments/orrery:asset_urls",
+        "//ts/time",
         "//ts/time/coordinates",
     ],
 )

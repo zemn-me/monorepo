@@ -232,38 +232,12 @@ export function buildTerrestrialGlobe({
 	enamel.position.y = 0.016;
 	pin.add(enamel);
 	const north = new T.Vector3(0, 1, 0);
-	const lat = climate.latitude * rad,
-		lon = climate.longitude * rad;
-	// SphereGeometry maps lon 0 to +X and east to -Z for a west-to-east texture.
-	const location = new T.Vector3(
-		Math.cos(lat) * Math.cos(lon),
-		Math.sin(lat),
-		-Math.cos(lat) * Math.sin(lon)
-	);
-	pin.position.copy(location).multiplyScalar(radius - 0.0005);
-	pin.quaternion.setFromUnitVectors(north, location);
-	const elevation = 30 * rad;
-	const outward = new T.Vector3(0, Math.sin(elevation), Math.cos(elevation));
-	const turn = new T.Quaternion().setFromAxisAngle(north, -lon - Math.PI / 2);
-	const tilt = new T.Quaternion().setFromAxisAngle(
-		new T.Vector3(1, 0, 0),
-		lat - elevation
-	);
-	// The meridian can slide through its slots in the horizon ring to set latitude.
-	atlas.quaternion
-		.setFromAxisAngle(outward, -0.81)
-		.multiply(tilt)
-		.multiply(turn);
-	const axle = north.clone().applyQuaternion(atlas.quaternion);
 	const meridian = new T.Mesh(
 		new T.TorusGeometry(0.258, 0.0045, 12, 96),
 		brass
 	);
-	const normal = new T.Vector3(axle.z, 0, -axle.x).normalize();
-	meridian.quaternion.setFromUnitVectors(new T.Vector3(0, 0, 1), normal);
 	meridian.position.y = sphereHeight;
 	stand.add(meridian);
-	const horizontal = new T.Vector3(-normal.z, 0, normal.x);
 	turning(
 		[
 			[0.025, 0.752],
@@ -273,32 +247,83 @@ export function buildTerrestrialGlobe({
 		stand,
 		brass
 	);
-	for (const sign of [-1, 1]) {
+	const bearings = [-1, 1].map(sign => {
 		const bearing = new T.Mesh(
 			new T.BoxGeometry(0.024, 0.014, 0.016),
 			brass
 		);
-		bearing.quaternion.setFromUnitVectors(
-			new T.Vector3(1, 0, 0),
-			horizontal
-		);
-		bearing.position.copy(horizontal).multiplyScalar(sign * 0.266);
-		bearing.position.y = sphereHeight;
-		stand.add(bearing);
 		const trunnion = new T.Mesh(
 			new T.CylinderGeometry(0.003, 0.004, 0.014, 16),
 			brass
 		);
-		trunnion.quaternion.setFromUnitVectors(north, axle);
-		trunnion.position.copy(axle).multiplyScalar(sign * (radius + 0.0065));
-		trunnion.position.y += sphereHeight;
-		stand.add(trunnion);
+		stand.add(bearing, trunnion);
+		return { sign, bearing, trunnion };
+	});
+	let lastLatitude: number, lastLongitude: number;
+	function setLocation(latitude: number, longitude: number) {
+		if (latitude === lastLatitude && longitude === lastLongitude) return;
+		lastLatitude = latitude;
+		lastLongitude = longitude;
+		earth.rotation.y = 0;
+		const lat = latitude * rad,
+			lon = longitude * rad;
+		// SphereGeometry maps lon 0 to +X and east to -Z for a west-to-east texture.
+		const location = new T.Vector3(
+			Math.cos(lat) * Math.cos(lon),
+			Math.sin(lat),
+			-Math.cos(lat) * Math.sin(lon)
+		);
+		pin.position.copy(location).multiplyScalar(radius - 0.0005);
+		pin.quaternion.setFromUnitVectors(north, location);
+		const elevation = 30 * rad;
+		const outward = new T.Vector3(
+			0,
+			Math.sin(elevation),
+			Math.cos(elevation)
+		);
+		const turn = new T.Quaternion().setFromAxisAngle(
+			north,
+			-lon - Math.PI / 2
+		);
+		const tilt = new T.Quaternion().setFromAxisAngle(
+			new T.Vector3(1, 0, 0),
+			lat - elevation
+		);
+		// The meridian can slide through its slots in the horizon ring to set latitude.
+		atlas.quaternion
+			.setFromAxisAngle(outward, -0.81)
+			.multiply(tilt)
+			.multiply(turn);
+		const axle = north.clone().applyQuaternion(atlas.quaternion);
+		const normal = new T.Vector3(axle.z, 0, -axle.x).normalize();
+		meridian.quaternion.setFromUnitVectors(new T.Vector3(0, 0, 1), normal);
+		const horizontal = new T.Vector3(-normal.z, 0, normal.x);
+		for (const { sign, bearing, trunnion } of bearings) {
+			bearing.quaternion.setFromUnitVectors(
+				new T.Vector3(1, 0, 0),
+				horizontal
+			);
+			bearing.position.copy(horizontal).multiplyScalar(sign * 0.266);
+			bearing.position.y = sphereHeight;
+			trunnion.quaternion.setFromUnitVectors(north, axle);
+			trunnion.position
+				.copy(axle)
+				.multiplyScalar(sign * (radius + 0.0065));
+			trunnion.position.y += sphereHeight;
+		}
 	}
+	setLocation(climate.latitude, climate.longitude);
 	stand.traverse(o => {
 		if (o instanceof T.Mesh) {
 			o.castShadow = true;
 			o.receiveShadow = true;
 		}
 	});
-	return { stand, earth, pin, spin: (angle: number) => earth.rotateY(angle) };
+	return {
+		stand,
+		earth,
+		pin,
+		setLocation,
+		spin: (angle: number) => earth.rotateY(angle),
+	};
 }

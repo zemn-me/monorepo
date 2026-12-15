@@ -1,3 +1,8 @@
+import {
+	useLocalTimeZone,
+	useSeason,
+} from '#root/ts/down-under-react/index.js';
+import type { LocalEnvironment } from './client/weather.js';
 import { useEffect, useRef } from 'react';
 import { TimeEye } from '#root/project/me/zemn/components/TimeEye/TimeEye.js';
 import type { catalogue } from './catalogue.server.js';
@@ -9,7 +14,19 @@ export function Room() {
 	const stage = useRef<HTMLDivElement>(null);
 	const clockMark = useRef<SVGSVGElement>(null);
 
+	const zone = useLocalTimeZone();
+	const season = useSeason();
+	const environment = useRef<LocalEnvironment | undefined>(undefined);
 	useEffect(() => {
+		if (zone !== undefined && season !== undefined)
+			environment.current = { zone, season };
+	}, [zone, season]);
+
+	const ready = zone !== undefined && season !== undefined;
+	useEffect(() => {
+		const initial = environment.current;
+		if (!ready || !initial) return;
+		const getEnvironment = () => environment.current ?? initial;
 		const viewer = dialog.current!;
 		const lifetime = new AbortController();
 		const options = { signal: lifetime.signal };
@@ -114,6 +131,7 @@ export function Room() {
 						stage: stage.current,
 						clockMark: clockMark.current,
 						profile: data.profile,
+						getEnvironment,
 						leave,
 					}
 				);
@@ -179,7 +197,7 @@ export function Room() {
 			lifetime.abort();
 			leave();
 		};
-	}, []);
+	}, [ready]);
 
 	return (
 		<>

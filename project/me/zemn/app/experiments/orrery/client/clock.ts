@@ -71,10 +71,9 @@ export function buildClock(workshop: SceneWorkshop, logo: HTMLImageElement) {
 	}
 	const hourHand = hand(0.17, 0.022),
 		minuteHand = hand(0.239, 0.013);
-	function setTime(date: Date) {
-		minuteHand.rotation.z = (-date.getMinutes() * Math.PI) / 30;
-		hourHand.rotation.z =
-			(-((date.getHours() % 12) + date.getMinutes() / 60) * Math.PI) / 6;
+	function setTime(hour: number, minute: number) {
+		minuteHand.rotation.z = (-minute * Math.PI) / 30;
+		hourHand.rotation.z = (-((hour % 12) + minute / 60) * Math.PI) / 6;
 	}
 	return { clock, setTime };
 }

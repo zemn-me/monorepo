@@ -8,7 +8,7 @@ import * as T from 'three';
 import * as assets from '../assets.js';
 import { buildTerrestrialGlobe } from './globe.js';
 import { buildChartBureau } from './bureau.js';
-import { studyClimate } from './weather.js';
+import { studyClimate, type LocalEnvironment } from './weather.js';
 import type { CatalogueEntry } from './entry.js';
 import { createSceneWorkshop } from './scene-workshop.js';
 import { buildArchitecture } from './architecture.js';
@@ -39,6 +39,7 @@ export async function createReadingRoom(
 		stage: HTMLElement;
 		clockMark: SVGSVGElement;
 		profile: RoomProfile;
+		getEnvironment: () => LocalEnvironment;
 		leave: () => void;
 	}
 ) {
@@ -101,7 +102,7 @@ export async function createReadingRoom(
 		brass,
 		surface,
 		land,
-		climate: studyClimate.state(new Date()),
+		climate: studyClimate.state(new Date(), controls.getEnvironment()),
 	});
 	terrestrial.earth.userData.action = 'globe';
 	targets.push(terrestrial.earth);
@@ -206,6 +207,7 @@ export async function createReadingRoom(
 				closing
 			);
 	}
+	let lastEnvironment: LocalEnvironment | undefined;
 	let lastTick = 0,
 		minute = -1;
 	function animate(now: number) {
@@ -220,10 +222,15 @@ export async function createReadingRoom(
 		accelerometer?.animate(dt);
 		const date = new Date(),
 			tick = Math.floor(date.getTime() / 60000);
-		if (tick !== minute) {
+		const environment = controls.getEnvironment();
+		if (tick !== minute || environment !== lastEnvironment) {
 			minute = tick;
-			weather.updateClimate(date);
-			setTime(date);
+			lastEnvironment = environment;
+			weather.updateClimate(date, environment);
+			const { latitude, longitude, localHour, localMinute } =
+				weather.climate;
+			terrestrial.setLocation(latitude, longitude);
+			setTime(localHour, localMinute);
 		}
 		if (sound) {
 			const listener = session ? renderer.xr.getCamera() : camera;

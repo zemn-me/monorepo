@@ -1,4 +1,12 @@
+import { Temporal } from 'temporal-polyfill';
+import type { Season } from '#root/ts/time/season.js';
 import { coordinatesForTimeZone } from '#root/ts/time/coordinates/index.js';
+export interface LocalEnvironment {
+	zone: string;
+	season: Season;
+}
+const seasonNames = ['Winter', 'Spring', 'Summer', 'Autumn'] as const;
+
 // Seasonal lake weather, evaluated in the same civil time as the study clock.
 export const studyClimate = (() => {
 	const clamp = (n: number, a = 0, b = 1) => Math.max(a, Math.min(b, n));
@@ -15,26 +23,18 @@ export const studyClimate = (() => {
 			w = smooth(t - i);
 		return hash(i + seed) * (1 - w) + hash(i + seed + 1) * w;
 	}
-	const localZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
-	function state(date: Date, zone = localZone) {
-		const match = /^Etc\/GMT([+-])(\d+)$/.exec(zone);
-		const fixed = /^(UTC|GMT|Etc\/(UTC|GMT|UCT|Universal|Zulu))$/.test(
-			zone
-		);
-		const offset = fixed
-			? 0
-			: match
-				? (match[1] === '+' ? -1 : 1) * Number(match[2]) * 15
-				: -date.getTimezoneOffset() / 4;
+	function state(date: Date, { zone, season }: LocalEnvironment) {
+		const local = Temporal.Instant.fromEpochMilliseconds(
+			date.getTime()
+		).toZonedDateTimeISO(zone);
+		// When a zone has no representative city, use its standard meridian.
 		const [latitude, longitude] = coordinatesForTimeZone(zone) ?? [
 			0,
-			offset,
+			(local.offsetNanoseconds / 3_600_000_000_000) * 15,
 		];
-		const day =
-			Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) /
-			86400000;
-		const doy = day - Date.UTC(date.getFullYear(), 0, 0) / 86400000;
-		const hour = date.getHours() + date.getMinutes() / 60;
+		const day = Date.UTC(local.year, local.month - 1, local.day) / 86400000;
+		const doy = local.dayOfYear;
+		const hour = local.hour + local.minute / 60;
 		const phase =
 				((doy - 200) * 2 * Math.PI) / 365.2425 +
 				(latitude < 0 ? Math.PI : 0),
@@ -116,11 +116,9 @@ export const studyClimate = (() => {
 			elevation,
 			ha,
 			dec,
-			season: ['Winter', 'Spring', 'Summer', 'Autumn'][
-				Math.floor(
-					((date.getMonth() + 1 + (latitude < 0 ? 6 : 0)) % 12) / 3
-				)
-			],
+			season: seasonNames[season],
+			localHour: local.hour,
+			localMinute: local.minute,
 		};
 	}
 	function paint(

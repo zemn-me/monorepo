@@ -1,4 +1,4 @@
-import type { Climate } from './weather.js';
+import type { Climate, LocalEnvironment } from './weather.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
 import { studyClimate } from './weather.js';
@@ -78,8 +78,9 @@ export function buildWindowWeather(
 	);
 	let climate: Climate,
 		lastQuarter = -1;
-	function updateClimate(date: Date) {
-		climate = studyClimate.state(date);
+	function updateClimate(date: Date, environment: LocalEnvironment) {
+		const previous = climate;
+		climate = studyClimate.state(date, environment);
 		const w = climate;
 		scene.userData.climate = w;
 		setDaylight(w.latitude, w.dec);
@@ -99,7 +100,12 @@ export function buildWindowWeather(
 		sun.target.position.set(0.15, 0.43, 0);
 
 		const quarter = Math.floor(date.getTime() / 900000);
-		if (quarter !== lastQuarter) {
+		if (
+			quarter !== lastQuarter ||
+			previous?.zone !== w.zone ||
+			previous?.season !== w.season ||
+			previous?.longitude !== w.longitude
+		) {
 			studyClimate.paint(
 				outdoors.ctx.canvas,
 				landscape.images[0] as HTMLImageElement,
