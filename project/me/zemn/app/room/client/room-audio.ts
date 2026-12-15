@@ -118,6 +118,7 @@ export function createStudyAudio() {
 		source.start(when);
 		return { source, volume };
 	}
+	let draft: ReturnType<typeof play>;
 	let blower: ReturnType<typeof play>;
 	let blowerLevel = 0;
 	function updateBlower(position: Point, load: number) {
@@ -165,8 +166,21 @@ export function createStudyAudio() {
 		if (closed || ctx?.state !== 'running' || document.hidden) return;
 		acoustics?.update(eye);
 		updateBlower(unit, load);
+		if (fireLevel > 0 && !draft)
+			draft = play(synth.fireDraft, hearth, 0, 1, 0, true);
+		if (draft) {
+			draft.volume.gain.setTargetAtTime(
+				0.085 * fireLevel,
+				ctx.currentTime,
+				0.12
+			);
+			if (!fireLevel) {
+				draft.source.stop(ctx.currentTime + 0.6);
+				draft = undefined;
+			}
+		}
 		if (fireLevel > 0.1 && ctx.currentTime >= nextCrackle) {
-			play(synth.fireCrackle, hearth, 0.1 * fireLevel);
+			play(synth.fireCrackle, hearth, 0.19 * fireLevel);
 			nextCrackle = ctx.currentTime + 0.22 + Math.random() * 1.7;
 		}
 		const l = ctx.listener;
@@ -282,6 +296,7 @@ export function createStudyAudio() {
 		if (closed) return;
 		closed = true;
 		events.abort();
+		draft?.source.stop();
 		blower?.source.stop();
 		acoustics?.close();
 		if (ctx) {

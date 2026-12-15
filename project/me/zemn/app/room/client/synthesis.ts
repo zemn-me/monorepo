@@ -528,14 +528,43 @@ export function blower() {
 	return out;
 }
 
+// Low turbulent draft through the grate, with slower changes in combustion.
+export function fireDraft() {
+	const out = samples(5), overlap = samples(0.12);
+	let low = 0, body = 0, flutter = 0;
+	for (let i = 0; i < out.length + overlap.length; i++) {
+		const noise = between(-1, 1);
+		low += 0.048 * (noise - low);
+		body += 0.17 * (noise - body);
+		flutter += 0.0007 * (between(-1, 1) - flutter);
+		const pressure = (low + 0.32 * (body - low)) *
+			(0.66 + 0.13 * Math.sin(tau * i / out.length * 7) + 4 * flutter);
+		if (i < out.length) out[i] = pressure;
+		else overlap[i - out.length] = pressure;
+	}
+	for (let i = 0; i < overlap.length; i++) {
+		const t = i / overlap.length;
+		out[i] = overlap[i]! * (1 - t) + out[i]! * t;
+	}
+	return out;
+}
+
 export function fireCrackle() {
-	const out = samples(0.09);
-	const decay = between(0.002, 0.009);
-	let previous = 0;
-	for (let i = 0; i < out.length; i++) {
-		const pressure = between(-0.24, 0.24);
-		out[i] = (pressure - previous) * Math.exp(-i / (sampleRate * decay));
-		previous = pressure;
+	const out = samples(0.27);
+	const strength = between(0.3, 1) ** 2;
+	const count = 1 + Math.floor(Math.random() ** 2 * 5);
+	let start = 0;
+	for (let pop = 0; pop < count; pop++) {
+		const decay = between(0.002, 0.012);
+		const amplitude = strength * (pop ? between(0.18, 0.65) : 1);
+		let filtered = 0;
+		const colour = between(0.2, 0.8);
+		for (let i = 0; i < 6 * decay * sampleRate && start + i < out.length; i++) {
+			filtered += colour * (between(-1, 1) - filtered);
+			out[start+i] = out[start+i]! + amplitude * filtered * Math.exp(-i / (sampleRate * decay));
+		}
+		impact(out, start / sampleRate, [[between(290, 820), decay, 0.19]], amplitude);
+		start += Math.round(between(0.009, 0.043) * sampleRate);
 	}
 	return out;
 }
