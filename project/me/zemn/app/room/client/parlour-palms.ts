@@ -1,0 +1,296 @@
+import * as T from 'three';
+import type { SceneWorkshop } from './scene-workshop.js';
+
+// A feather palm has separate, folded leaflets along each arching rachis.
+function palmFrond(length: number, phase: number) {
+	const vertices: number[] = [],
+		indices: number[] = [];
+	const height = (t: number) => length * (1.45 * t - 1.29 * t * t);
+	function ribbon(
+		rows: number,
+		point: (t: number, side: number) => number[]
+	) {
+		const offset = vertices.length / 3;
+		for (let i = 0; i <= rows; i++) {
+			for (const side of [-1, 0, 1])
+				vertices.push(...point(i / rows, side));
+			if (i === rows) continue;
+			for (let j = 0; j < 2; j++) {
+				const a = offset + 3 * i + j;
+				indices.push(a, a + 3, a + 1, a + 1, a + 3, a + 4);
+			}
+		}
+	}
+	ribbon(22, (t, side) => [
+		side * (0.0032 - 0.0028 * t),
+		height(t) + (side === 0 ? 0.001 : 0),
+		length * t,
+	]);
+	for (let pair = 0; pair < 13; pair++)
+		for (const sign of [-1, 1]) {
+			const t = 0.14 + pair * 0.063 + (sign + 1) * 0.007;
+			const span =
+				length *
+				(0.09 + 0.27 * Math.sin(Math.PI * t)) *
+				(0.95 + 0.05 * Math.sin(pair + phase));
+			ribbon(7, (u, side) => {
+				const blade =
+					length * 0.018 * Math.pow(Math.sin(Math.PI * u), 0.72);
+				return [
+					sign * span * u,
+					height(t) +
+						span * (0.28 * Math.sin(Math.PI * u) - 0.33 * u * u) -
+						Math.abs(side) * blade * 0.52,
+					length * t + span * (0.43 * u + 0.4 * u * u) + side * blade,
+				];
+			});
+		}
+	const g = new T.BufferGeometry();
+	g.setAttribute('position', new T.Float32BufferAttribute(vertices, 3));
+	g.setIndex(indices);
+	g.computeVertexNormals();
+	return g;
+}
+
+export function placeParlourPalms(
+	{ scene, surface, mat, dark }: SceneWorkshop,
+	outlet: T.Vector3
+) {
+	const decoration = surface(768, 256, (c, w, h) => {
+		c.fillStyle = '#eee8d7';
+		c.fillRect(0, 0, w, h);
+		c.strokeStyle = '#254776';
+		c.fillStyle = '#365b88';
+		for (const y of [18, 26, 56, 207, 220, 232]) {
+			c.lineWidth = y === 26 ? 6 : 3;
+			c.beginPath();
+			c.moveTo(0, y);
+			c.lineTo(w, y);
+			c.stroke();
+		}
+		for (let i = 0; i < 12; i++) {
+			const x = i * 64 + 32,
+				y = 131 + 19 * Math.sin((i * Math.PI) / 2);
+			c.lineWidth = 2.8;
+			c.beginPath();
+			c.moveTo(x - 32, 163);
+			c.quadraticCurveTo(x - 9, 171, x, y);
+			c.quadraticCurveTo(x + 16, 139, x + 32, 163);
+			c.stroke();
+			for (let j = 0; j < 5; j++) {
+				const a = (j * 2 * Math.PI) / 5;
+				c.beginPath();
+				c.ellipse(
+					x + Math.sin(a) * 8,
+					y + Math.cos(a) * 8,
+					4,
+					7,
+					-a,
+					0,
+					2 * Math.PI
+				);
+				c.fill();
+			}
+			c.beginPath();
+			c.ellipse(x - 11, y + 18, 10, 3, -0.65, 0, Math.PI * 2);
+			c.fill();
+		}
+	}).texture;
+	const glaze = mat(0xffffff, { map: decoration, roughness: 0.23 });
+	const soil = mat(0x34291c);
+	const stems = mat(0x66733e);
+	const greens = [0x354d29, 0x445f32, 0x526e3b, 0x597443].map(color =>
+		mat(color, { side: T.DoubleSide, roughness: 0.58 })
+	);
+	const stands = [
+		{ x: 1.72, z: -1.88, halfX: 0.3, halfZ: 0.3 },
+		{ x: -3.1, z: 1.46, halfX: 0.3, halfZ: 0.3 },
+	];
+	const foliage: {
+		mesh: T.Mesh;
+		phase: number;
+		exposure: number;
+	}[] = [];
+	function turned(
+		profile: number[][],
+		material: T.Material,
+		x: number,
+		y: number,
+		z: number
+	) {
+		const g = new T.LatheGeometry(
+			profile.map(([r, h]) => new T.Vector2(r, h)),
+			40
+		);
+		const m = new T.Mesh(g, material);
+		m.position.set(x, y, z);
+		scene.add(m);
+		return m;
+	}
+	for (const [i, { x, z }] of stands.entries()) {
+		const top = i === 0 ? 0.73 : 0.61;
+		turned(
+			[
+				[0, top - 0.043],
+				[0.235, top - 0.043],
+				[0.257, top - 0.027],
+				[0.26, top - 0.009],
+				[0.252, top],
+				[0, top],
+			],
+			dark,
+			x,
+			0,
+			z
+		);
+		for (let leg = 0; leg < 3; leg++) {
+			const a = (leg * 2 * Math.PI) / 3 + 0.22;
+			turned(
+				[
+					[0.021, 0.008],
+					[0.029, 0.02],
+					[0.019, 0.066],
+					[0.026, top - 0.17],
+					[0.039, top - 0.135],
+					[0.028, top - 0.1],
+					[0.032, top - 0.039],
+				],
+				dark,
+				x + 0.18 * Math.cos(a),
+				0,
+				z + 0.18 * Math.sin(a)
+			);
+		}
+		turned(
+			[
+				[0, 0],
+				[0.115, 0],
+				[0.12, 0.025],
+				[0.14, 0.05],
+				[0.163, 0.135],
+				[0.163, 0.208],
+				[0.154, 0.231],
+				[0.167, 0.241],
+				[0.167, 0.253],
+				[0.148, 0.253],
+				[0.148, 0.218],
+			],
+			glaze,
+			x,
+			top,
+			z
+		);
+		turned(
+			[
+				[0, 0.219],
+				[0.148, 0.219],
+			],
+			soil,
+			x,
+			top,
+			z
+		).material.side = T.DoubleSide;
+		for (let cane = 0; cane < 4; cane++) {
+			const angle = cane * 2.4 + i,
+				root = new T.Vector3(
+					x + 0.051 * Math.cos(angle),
+					top + 0.217,
+					z + 0.051 * Math.sin(angle)
+				);
+			const crown = root
+				.clone()
+				.add(
+					new T.Vector3(
+						0.077 * Math.cos(angle),
+						0.24 + 0.071 * cane,
+						0.077 * Math.sin(angle)
+					)
+				);
+			const stem = new T.Mesh(
+				new T.CylinderGeometry(0.005, 0.008, crown.distanceTo(root), 8),
+				stems
+			);
+			stem.position.copy(root).lerp(crown, 0.5);
+			stem.quaternion.setFromUnitVectors(
+				new T.Vector3(0, 1, 0),
+				crown.clone().sub(root).normalize()
+			);
+			scene.add(stem);
+			for (let f = 0; f < 5; f++) {
+				const phase = angle + f * 2.399,
+					length = 0.34 + (0.12 * (1 + Math.sin(phase * 2.2))) / 2;
+				const geometry = palmFrond(length, phase);
+				const mesh = new T.Mesh(
+					geometry,
+					greens[(cane + f) % greens.length]
+				);
+				mesh.name = 'Parlour palm frond';
+				mesh.position.copy(crown);
+				mesh.rotation.y = phase;
+				mesh.rotation.x = -0.15 * (f % 3);
+				scene.add(mesh);
+				const axial = crown.z - outlet.z,
+					lateral = Math.abs(crown.x - outlet.x);
+				const exposure =
+					0.085 +
+					(0.915 *
+						Math.exp(
+							(-lateral * lateral) / (0.5 + 0.18 * axial) ** 2
+						)) /
+						(1 + 0.16 * Math.max(0, axial));
+				// Relative morphs let the GPU bend the tips in the jet direction
+				// while the stem end stays anchored, including in shadow passes.
+				const positions = geometry.attributes.position!;
+				const bend: number[] = [],
+					ripple: number[] = [],
+					twist: number[] = [];
+				for (let j = 0; j < positions.count; j++) {
+					const z = positions.getZ(j),
+						flex = (z / length) ** 2,
+						edge = positions.getX(j) * 0.12;
+					bend.push(
+						-flex * Math.sin(phase),
+						0,
+						flex * Math.cos(phase)
+					);
+					ripple.push(0, edge * Math.cos(z * 11), 0);
+					twist.push(0, edge * Math.sin(z * 11), 0);
+				}
+				geometry.morphTargetsRelative = true;
+				geometry.morphAttributes.position = [bend, ripple, twist].map(
+					v => new T.Float32BufferAttribute(v, 3)
+				);
+				mesh.updateMorphTargets();
+				foliage.push({ mesh, phase, exposure });
+			}
+		}
+	}
+	let strength = 0,
+		time = 0;
+	return {
+		stands,
+		advance(load: number, dt: number) {
+			if (!load && !strength) return;
+			strength = T.MathUtils.damp(
+				strength,
+				load,
+				load > strength ? 3 : 2,
+				dt
+			);
+			if (load === 0 && strength < 0.001) strength = 0;
+			time = (time + dt) % 10000;
+			for (const { mesh, phase, exposure } of foliage) {
+				const weights = mesh.morphTargetInfluences!;
+				const amplitude = strength * exposure;
+				const sway =
+					amplitude *
+					(0.038 +
+						0.035 * Math.sin(time * (4 + exposure) + phase) +
+						0.013 * Math.sin(time * 9.2 + phase));
+				weights[0] = sway;
+				weights[1] = amplitude * Math.sin(time * 12 + phase);
+				weights[2] = amplitude * Math.cos(time * 12 + phase);
+			}
+		},
+	};
+}

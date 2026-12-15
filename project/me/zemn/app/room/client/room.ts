@@ -14,6 +14,7 @@ import { buildChartBureau } from './bureau.js';
 import { studyClimate, type LocalEnvironment } from './weather.js';
 import type { CatalogueEntry } from './entry.js';
 import { createSceneWorkshop } from './scene-workshop.js';
+import { placeParlourPalms } from './parlour-palms.js';
 import { buildHeatPump } from './heat-pump.js';
 import { buildArchitecture } from './architecture.js';
 import { hangWallArt } from './wall-art.js';
@@ -124,6 +125,7 @@ export async function createReadingRoom(
 		targets,
 		heatPump
 	);
+	const palms = placeParlourPalms(workshop, heatPump.position);
 	const seats = placeChairs(workshop, targets);
 	const lighting = buildReadingLights(workshop, targets, sound);
 	// Daylight falls through the multi-pane casement and casts its shadow across the study.
@@ -250,6 +252,7 @@ export async function createReadingRoom(
 		const displayed = weather.advance(now);
 		const wind = windAt(date.getTime(), displayed);
 		const fanLoad = heatPump.update(displayed.temp, elapsed);
+		palms.advance(fanLoad, dt);
 		setTime(displayed.hour, displayed.localMinute);
 		terrestrial.setLocation(displayed.latitude, displayed.longitude);
 		terrestrial.orient(weather.progress);
@@ -289,7 +292,7 @@ export async function createReadingRoom(
 		bookcase,
 		desk,
 		terrestrial,
-		seats,
+		seats: [...seats, ...palms.stands],
 		lighting,
 		bureauLight,
 		leave: controls.leave,
