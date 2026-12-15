@@ -48,7 +48,8 @@ export function buildArchitecture(
 		[-2.05, 3.32, 2.42, 0.36],
 	] as const)
 		box(green, x, y, -3.4, w, h, 0.14);
-	for (const z of [-3.29, 3.29]) {
+	const endWallTrimZ = 3.29;
+	for (const z of [-endWallTrimZ, endWallTrimZ]) {
 		function wallBoard(
 			m: T.MeshStandardMaterial,
 			y: number,
@@ -99,13 +100,14 @@ export function buildArchitecture(
 				0.8,
 				0.055
 			);
-		for (const [y, h, d, m] of [
-			[0.1, 0.18, 0.13, trim],
-			[0.92, 0.075, 0.16, trim],
-			[3.39, 0.14, 0.19, cream],
-			[3.29, 0.05, 0.15, cream],
+		// The side runs butt against the inner face of each end-wall moulding.
+		for (const [y, h, d, endDepth, m] of [
+			[0.1, 0.18, 0.13, 0.13, trim],
+			[0.92, 0.075, 0.16, 0.16, trim],
+			[3.39, 0.14, 0.19, 0.2, cream],
+			[3.29, 0.05, 0.15, 0.15, cream],
 		] as const)
-			box(m, x, y, 0, d, h, 6.72);
+			box(m, x, y, 0, d, h, 2 * endWallTrimZ - endDepth);
 	}
 	buildPictureRail(workshop);
 	box(timber, -2.05, 0.91, -3.26, 2.68, 0.09, 0.39);

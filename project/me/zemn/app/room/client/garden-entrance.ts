@@ -42,7 +42,6 @@ export function buildGardenEntrance(garden: T.Group, grade: number) {
 		north = shell.north + 0.14;
 	const span = 3.4,
 		centreX = doorX - span / 2,
-		centreZ = (south + north) / 2,
 		depth = north - south;
 	const eaves = 2.95,
 		base = -1.1;
@@ -97,21 +96,30 @@ export function buildGardenEntrance(garden: T.Group, grade: number) {
 			1.68
 		);
 	}
-	// Two pitched planes meet along the north-south ridge.
+	// Extrude the complete slate section so the two pitches share one ridge
+	// and each verge has a single face.
 	const run = span / 2 + 0.18,
-		pitch = 0.46;
-	for (const side of [-1, 1]) {
-		const roof = block(
-			slate,
-			centreX + (side * run) / 2,
-			eaves + (Math.tan(pitch) * run) / 2,
-			centreZ,
-			run / Math.cos(pitch),
-			0.11,
-			depth + 0.36
-		);
-		roof.rotation.z = -side * pitch;
-	}
+		pitch = 0.46,
+		riseToRidge = Math.tan(pitch) * run;
+	const halfThickness = 0.055 / Math.cos(pitch);
+	const section = new T.Shape();
+	section.moveTo(-run, -halfThickness);
+	section.lineTo(0, riseToRidge - halfThickness);
+	section.lineTo(run, -halfThickness);
+	section.lineTo(run, halfThickness);
+	section.lineTo(0, riseToRidge + halfThickness);
+	section.lineTo(-run, halfThickness);
+	section.closePath();
+	const roof = new T.Mesh(
+		new T.ExtrudeGeometry(section, {
+			depth: depth + 0.36,
+			bevelEnabled: false,
+		}),
+		slate
+	);
+	roof.position.set(centreX, eaves, south - 0.18);
+	roof.castShadow = roof.receiveShadow = true;
+	wing.add(roof);
 	for (const z of [south, north]) {
 		const gable = new T.Shape();
 		gable.moveTo(-span / 2, 0);
