@@ -1,6 +1,5 @@
 import type { buildBureauLight } from './bureau-light.js';
 import type { buildReadingLights } from './reading-lights.js';
-import type { buildPlanetaryModel } from './planetary-model.js';
 import type { placeChairs } from './chairs.js';
 import type { buildTerrestrialGlobe } from './globe.js';
 import type { buildWritingDesk } from './writing-desk.js';
@@ -26,7 +25,6 @@ export function createRoomControls({
 	desk,
 	terrestrial,
 	seats,
-	planetaryModel,
 	lighting,
 	bureauLight,
 	leave,
@@ -46,7 +44,6 @@ export function createRoomControls({
 	desk: ReturnType<typeof buildWritingDesk>;
 	terrestrial: ReturnType<typeof buildTerrestrialGlobe>;
 	seats: ReturnType<typeof placeChairs>;
-	planetaryModel: ReturnType<typeof buildPlanetaryModel>;
 	lighting: ReturnType<typeof buildReadingLights>;
 	bureauLight: ReturnType<typeof buildBureauLight>;
 }) {
@@ -86,10 +83,6 @@ export function createRoomControls({
 			Math.hypot(x - basket.position.x, z - basket.position.z) < 0.31 ||
 			(Math.abs(x) < 1.45 && z > -1.38 && z < -0.12) ||
 			(x > 2.85 && z > -0.99 && z < 1.36) ||
-			Math.hypot(
-				x - terrestrial.stand.position.x,
-				z - terrestrial.stand.position.z
-			) < 0.49 ||
 			seats.some(
 				seat =>
 					Math.abs(x - seat.x) < 0.29 && Math.abs(z - seat.z) < 0.28
@@ -118,7 +111,6 @@ export function createRoomControls({
 			data.drawer !== undefined ||
 			data.engageAccelerometer ||
 			data.action === 'globe' ||
-			data.action === 'wind' ||
 			data.action === 'lamp'
 			? hit
 			: null;
@@ -233,10 +225,7 @@ export function createRoomControls({
 			terrestrial.spin(Math.PI / 9);
 			return;
 		}
-		if (data.action === 'wind') {
-			planetaryModel.wind(2.6);
-			return;
-		}
+
 		if (data.action === 'bureau-light') {
 			sound?.switchSound(obj.getWorldPosition(contact), false);
 			bureauLight.switchBureau();
@@ -386,8 +375,6 @@ export function createRoomControls({
 						if (data.chartDrawer) data.chartDrawer.open = dy > 0;
 						else if (data.drawer !== undefined)
 							drawers[data.drawer]!.open = dy > 0;
-						else if (data.action === 'wind')
-							planetaryModel.wind(drag * 0.028);
 						else if (data.action === 'lamp' && dy > 0)
 							pick(null, mechanism);
 					} else dragLeaf(touch);

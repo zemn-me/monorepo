@@ -19,6 +19,8 @@ export function buildWritingDesk(
 		trim,
 		paper,
 		brass,
+		black,
+		cylinder,
 		cube,
 		sphere,
 		solid,
@@ -112,7 +114,38 @@ export function buildWritingDesk(
 	}).texture;
 	const insert = picture(0, 0.8685, dz, 2.32, 0.82, tooling, -Math.PI / 2);
 	soundsLike(insert.material, 'leather');
-	// Incoming letters stand behind the open ledger, within reach of the chair.
+	// Pen and rest on the right side of the blotter.
+	box(timber, 0.72, 0.89, -0.47, 0.29, 0.037, 0.1);
+	for (const x of [0.624, 0.812])
+		box(dark, x, 0.915, -0.47, 0.022, 0.03, 0.068);
+	solid(
+		cylinder,
+		black,
+		0.72,
+		0.945,
+		-0.47,
+		0.009,
+		0.25,
+		0.009,
+		0,
+		0,
+		Math.PI / 2
+	);
+	solid(
+		cylinder,
+		brass,
+		0.8,
+		0.945,
+		-0.47,
+		0.01,
+		0.022,
+		0.01,
+		0,
+		0,
+		Math.PI / 2
+	);
+
+	// Incoming letters at the back of the blotter.
 	const rackX = 0.46,
 		rackZ = -1.12,
 		rackY = top + 0.049;

@@ -346,23 +346,6 @@ export function drawerStop() {
 	return finish(out);
 }
 
-export function gearTooth() {
-	const out = samples(0.055);
-	rub(out, 0, 0.014, 0.22, 1900);
-	contact(out, 0.009, 0.48, 0.002, 4100);
-	impact(
-		out,
-		0.01,
-		[
-			[410, 0.007, 0.27],
-			[1420, 0.004, 0.16],
-			[2780, 0.003, 0.09],
-		],
-		0.8
-	);
-	return finish(out);
-}
-
 export function lightSwitch(chain: boolean) {
 	const out = samples(0.33);
 	if (chain) {

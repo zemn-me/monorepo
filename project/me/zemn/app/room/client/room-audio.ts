@@ -166,9 +166,6 @@ export function createStudyAudio() {
 			play(synth.drawerStop, pos, (closing ? 0.24 : 0.16) * level, pitch);
 		}
 	}
-	function gear(pos: Point) {
-		play(synth.gearTooth, pos, 0.19, 0.97 + Math.random() * 0.06);
-	}
 	function switchSound(pos: Point, chain: boolean) {
 		play(() => synth.lightSwitch(chain), pos, chain ? 0.22 : 0.15);
 	}
@@ -188,7 +185,6 @@ export function createStudyAudio() {
 		paper,
 		book,
 		drawer,
-		gear,
 		switchSound,
 		close,
 	};

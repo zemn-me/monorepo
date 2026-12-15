@@ -4,7 +4,7 @@ import * as T from 'three';
 
 const rad = Math.PI / 180;
 const radius = 0.245;
-const sphereHeight = 1.04;
+const sphereHeight = 0.32;
 
 export type Land = {
 	features: { geometry: { coordinates: [number, number][][] } }[];
@@ -100,11 +100,12 @@ export function buildTerrestrialGlobe({
 	climate,
 }: Pick<SceneWorkshop, 'scene' | 'timber' | 'brass' | 'surface'> & {
 	land: Land;
-	climate: Climate;
+	climate: Pick<Climate, 'latitude' | 'longitude'>;
 }) {
 	const stand = new T.Group();
 	stand.name = 'Terrestrial globe';
-	stand.position.set(-2.57, 0, -1.95);
+	stand.position.set(-0.82, 0.8685, -0.83);
+	stand.scale.setScalar(0.66);
 	stand.rotation.y = 0.24;
 	scene.add(stand);
 	const turning = (
@@ -117,70 +118,41 @@ export function buildTerrestrialGlobe({
 		parent.add(mesh);
 		return mesh;
 	};
-	// Tripod with a turned stretcher and three splayed, shaped hardwood legs.
+	// A weighted foot and short turned neck carry the meridian at its lower pivot.
 	turning([
-		[0.025, 0.17],
-		[0.048, 0.19],
-		[0.048, 0.205],
-		[0.034, 0.22],
-		[0.024, 0.28],
-		[0.032, 0.36],
-		[0.048, 0.39],
-		[0.052, 0.41],
-		[0.044, 0.43],
-		[0.027, 0.455],
-		[0.023, 0.64],
-		[0.036, 0.7],
-		[0.057, 0.72],
-		[0.057, 0.748],
-		[0.03, 0.755],
+		[0, 0],
+		[0.155, 0],
+		[0.16, 0.008],
+		[0.156, 0.022],
+		[0.13, 0.032],
+		[0.08, 0.036],
+		[0.055, 0.044],
+		[0.035, 0.048],
+		[0.032, 0.054],
 	]);
-	for (let leg = 0; leg < 3; leg++) {
-		const bracket = new T.Group();
-		bracket.rotation.y = (leg * Math.PI * 2) / 3 + 0.3;
-		stand.add(bracket);
-		const shape = new T.Shape();
-		shape.moveTo(0.018, 0.39);
-		shape.bezierCurveTo(0.08, 0.38, 0.13, 0.31, 0.14, 0.25);
-		shape.bezierCurveTo(0.17, 0.14, 0.23, 0.065, 0.29, 0.05);
-		shape.lineTo(0.293, 0.014);
-		shape.quadraticCurveTo(0.285, 0.004, 0.258, 0.011);
-		shape.bezierCurveTo(0.19, 0.046, 0.12, 0.135, 0.094, 0.216);
-		shape.bezierCurveTo(0.073, 0.263, 0.048, 0.278, 0.018, 0.282);
-		shape.closePath();
-		const foot = new T.Mesh(
-			new T.ExtrudeGeometry(shape, {
-				depth: 0.031,
-				bevelEnabled: true,
-				bevelSegments: 2,
-				bevelSize: 0.003,
-				bevelThickness: 0.003,
-			}),
-			timber
+	for (let i = 0; i < 3; i++) {
+		const path = new T.CatmullRomCurve3([
+			new T.Vector3(0.06, 0.035, 0),
+			new T.Vector3(0.14, 0.08, 0),
+			new T.Vector3(0.244, 0.19, 0),
+			new T.Vector3(0.284, sphereHeight - 0.014, 0),
+		]);
+		const arm = new T.Mesh(
+			new T.TubeGeometry(path, 22, 0.011, 10, false),
+			brass
 		);
-		foot.position.z = -0.0155;
-		bracket.add(foot);
-		const path = new T.CatmullRomCurve3(
-			[
-				[0.03, 0.715],
-				[0.14, 0.755],
-				[0.237, 0.866],
-				[0.285, 1.026],
-			].map(([x, y]) => new T.Vector3(x, y, 0))
-		);
-		bracket.add(
-			new T.Mesh(new T.TubeGeometry(path, 22, 0.013, 10, false), timber)
-		);
+		arm.rotation.y = (i * 2 * Math.PI) / 3;
+		stand.add(arm);
 	}
 	// A horizon ring with an inset printed degree scale sits under the meridian bearings.
 	turning([
-		[0.269, 1.019],
-		[0.295, 1.019],
-		[0.3, 1.024],
-		[0.3, 1.04],
-		[0.296, 1.044],
-		[0.269, 1.044],
-		[0.269, 1.019],
+		[0.269, sphereHeight - 0.021],
+		[0.295, sphereHeight - 0.021],
+		[0.3, sphereHeight - 0.016],
+		[0.3, sphereHeight],
+		[0.296, sphereHeight + 0.004],
+		[0.269, sphereHeight + 0.004],
+		[0.269, sphereHeight - 0.021],
 	]);
 	const scale = surface(512, 512, (c, w, h) => {
 		c.fillStyle = '#d1bb88';
@@ -203,7 +175,7 @@ export function buildTerrestrialGlobe({
 		new T.MeshStandardMaterial({ map: scale, roughness: 0.78 })
 	);
 	horizon.rotation.x = -Math.PI / 2;
-	horizon.position.y = 1.0445;
+	horizon.position.y = sphereHeight + 0.0045;
 	stand.add(horizon);
 	const atlas = new T.Group();
 	atlas.position.y = sphereHeight;
@@ -240,9 +212,9 @@ export function buildTerrestrialGlobe({
 	stand.add(meridian);
 	turning(
 		[
-			[0.025, 0.752],
-			[0.022, 0.773],
-			[0.013, 0.783],
+			[0.025, 0.053],
+			[0.022, 0.061],
+			[0.013, 0.064],
 		],
 		stand,
 		brass

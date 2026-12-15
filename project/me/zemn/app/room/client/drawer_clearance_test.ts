@@ -2,7 +2,7 @@ import { expect, test } from '@jest/globals';
 import * as T from 'three';
 import { buildChartBureau } from './bureau.js';
 import { placeChairs } from './chairs.js';
-import { buildPlanetaryModel } from './planetary-model.js';
+import { buildTerrestrialGlobe } from './globe.js';
 import { createSceneWorkshop } from './scene-workshop.js';
 import { buildWritingDesk } from './writing-desk.js';
 import { buildWritingTable } from './writing-table.js';
@@ -41,7 +41,11 @@ function furniture() {
 	});
 	buildWritingTable(workshop, texture);
 	placeChairs(workshop, targets);
-	const planetaryModel = buildPlanetaryModel(workshop, targets, null);
+	const globe = buildTerrestrialGlobe({
+		...workshop,
+		land: { features: [] },
+		climate: { latitude: 45, longitude: 25 },
+	});
 	workshop.finishStaticMeshes();
 	const drawers: { drawer: T.Group; open: boolean }[] = [...desk.drawers];
 	for (const target of targets) {
@@ -52,7 +56,7 @@ function furniture() {
 	return {
 		scene,
 		drawers,
-		planetaryModel,
+		globe,
 		targets,
 		advance() {
 			desk.animateDrawers(1 / 30, () => {});
@@ -196,24 +200,25 @@ test('drawer boards and cards clear overlapping depth planes throughout their tr
 	}
 });
 
-test('the winding handle clears the writing surface throughout a revolution', () => {
-	const room = furniture();
-	const crank = room.targets.find(t => t.userData.action === 'wind')!;
-	const knob = crank.children[0]!;
-	room.advance();
-	const writingSurface = room.scene.children.find(
+test('the desk globe sits on the blotter and turns independently of its base', () => {
+	const { globe, scene } = furniture();
+	const blotter = scene.children.find(
 		o =>
 			o instanceof T.Mesh &&
 			o.geometry instanceof T.PlaneGeometry &&
 			o.rotation.x === -Math.PI / 2
 	)!;
-	const top = new T.Box3().setFromObject(writingSurface).max.y;
-	const initial = crank.rotation.z;
-	room.planetaryModel.wind(3);
-	for (let i = 0; i < 70; i++) {
-		room.planetaryModel.animate(1 / 30);
-		room.advance();
-		expect(new T.Box3().setFromObject(knob).min.y).toBeGreaterThan(top);
-	}
-	expect(crank.rotation.z - initial).toBeGreaterThan(2 * Math.PI);
+	const surface = new T.Box3().setFromObject(blotter);
+	const bounds = new T.Box3().setFromObject(globe.stand, true);
+	expect(bounds.min.y).toBeCloseTo(surface.max.y, 4);
+	expect(bounds.min.x).toBeGreaterThan(surface.min.x);
+	expect(bounds.max.x).toBeLessThan(surface.max.x);
+	expect(bounds.min.z).toBeGreaterThan(surface.min.z);
+	expect(bounds.max.z).toBeLessThan(surface.max.z);
+	const pin = globe.pin.getWorldPosition(new T.Vector3());
+	globe.spin(Math.PI / 2);
+	expect(
+		globe.pin.getWorldPosition(new T.Vector3()).distanceTo(pin)
+	).toBeGreaterThan(0.05);
+	expect(globe.stand.rotation.y).toBe(0.24);
 });
