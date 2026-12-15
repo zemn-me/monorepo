@@ -5,7 +5,10 @@ py_binary(
     name = "zoneinfo_bin",
     srcs = ["__main__.py"],
     main = "__main__.py",
-    visibility = ["//ts/time/coordinates:__pkg__"],
+    visibility = [
+        "//:__pkg__",
+        "//ts/time/coordinates:__pkg__",
+    ],
     deps = [":zoneinfo"],
 )
 
