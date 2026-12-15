@@ -2,6 +2,7 @@ export interface BookSpread {
 	label: string;
 	pages: string[][];
 	titleLeaf?: boolean;
+	diary?: boolean;
 	reference?: { label: string; href: string } | undefined;
 	plate?: () => HTMLCanvasElement;
 	endpaper?: boolean;

@@ -1,3 +1,4 @@
+import { hangCabinetAnnunciator } from './cabinet-circuit.js';
 import { wastepaperBasket } from './stationery.js';
 import { furnishWritingDesk } from './correspondence.js';
 import { buildHearth, hearthFootprint } from './hearth.js';
@@ -5,7 +6,7 @@ import { placeKeepsake, sofaTable } from './keepsake.js';
 import { floorLampBase } from './floor-lamp.js';
 import { hangSeasonalGallery, loadGalleryPrints } from './seasonal-gallery.js';
 import { windAt } from './wind.js';
-import { studyWindows } from './room-dimensions.js';
+import { shell, studyWindows } from './room-dimensions.js';
 import { buildSashWindow } from './sash-window.js';
 import type { Land } from './globe.js';
 import type { DrawerMotion } from './writing-desk.js';
@@ -173,6 +174,7 @@ export async function createReadingRoom(
 	sun.shadow.bias = -0.00012;
 	hangCurtains(workshop);
 	record('table', () => buildWritingTable(workshop, hide, targets));
+	const signalFlags = hangCabinetAnnunciator(workshop, desk.instruments, shell.north - 1.24);
 	const instruments = buildInstrumentPanel(workshop, targets);
 	const accelerometer = connectAccelerometer(
 		workshop,
@@ -252,6 +254,7 @@ export async function createReadingRoom(
 		lastTick = now;
 		bureau.animate(dt, drawerMotion);
 		desk.animateDrawers(dt, drawerMotion);
+		signalFlags();
 		input.advance(dt);
 		reading.animate(now);
 		lighting.animate(now);

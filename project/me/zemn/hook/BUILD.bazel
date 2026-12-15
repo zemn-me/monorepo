@@ -5,6 +5,7 @@ ts_project(
     name = "hook",
     srcs = [
         "authentication_session.ts",
+        "calendar_ical.ts",
         "journal_upload.ts",
         "server_session.tsx",
         "session.server.ts",
@@ -116,6 +117,7 @@ filegroup(
         "auth_cookie_sync_test.tsx",
         "authentication_session.ts",
         "authentication_session_test.ts",
+        "calendar_ical.ts",
         "grievance_refresh_test.tsx",
         "journal_refresh_test.tsx",
         "journal_upload.ts",

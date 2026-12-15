@@ -310,6 +310,21 @@ export function createBookHandling(
 		else sound.book(contact, ed.grams, settingDown);
 	}
 	function animate(now: number) {
+		if (source?.userData.canRead) {
+			if (!source.userData.canRead()) {
+				const book = source;
+				returnItem();
+				book.visible = false;
+				return;
+			}
+			const updated = source.userData.edition.spreads;
+			if (spreads !== updated) {
+				finishLeaf();
+				spreads = updated;
+				spreadIndex = 0;
+				printHeld();
+			}
+		}
 		if (source && phase !== 'reading') {
 			const travel = phase === 'approach' || phase === 'returning';
 			const t = T.MathUtils.clamp(

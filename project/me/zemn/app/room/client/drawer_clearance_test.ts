@@ -13,7 +13,7 @@ const tolerance = 0.0001;
 
 function furniture(
 	visitor: () => string | undefined = () => undefined,
-	openAppointments = () => {}
+	appointments = async () => []
 ) {
 	const scene = new T.Scene();
 	const texture = new T.Texture<HTMLImageElement>();
@@ -38,7 +38,7 @@ function furniture(
 		['2009'],
 		targets,
 		heatPump,
-		{ visitor, openAppointments }
+		{ visitor, appointments, zone: () => 'Europe/London' }
 	);
 	const bureau = buildChartBureau({
 		...workshop,
@@ -285,8 +285,9 @@ test('the appointment drawer requires its current visitor to turn the key', () =
 	let visits = 0;
 	const room = furniture(
 		() => visitor,
-		() => {
+		async () => {
 			visits++;
+			return [];
 		}
 	);
 	const drawer = room.desk.drawers[1]!;
@@ -305,10 +306,10 @@ test('the appointment drawer requires its current visitor to turn the key', () =
 	room.desk.setDrawerOpen(1, true);
 	room.advance();
 	expect(drawer.travel).toBeGreaterThan(0);
-	diary.userData.openAppointments();
+	diary.userData.openDiary();
 	expect(visits).toBe(1);
 	visitor = 'second visitor';
-	diary.userData.openAppointments();
+	diary.userData.openDiary();
 	expect(visits).toBe(1);
 	expect(drawer.open).toBe(false);
 	expect(diary.visible).toBe(false);
@@ -344,4 +345,27 @@ test('cabinet controls require the open keyed drawer and reset when the visitor 
 		'Local',
 		'Local',
 	]);
+});
+
+test('the switchboard rests on the drawer floor and its contact shoes stay on the fixed rails', () => {
+	const room = furniture(() => 'visitor');
+	const d = room.desk.drawers[1]!;
+	d.drawer.getObjectByName('Drawer key')!.children[0]!.userData.pressSwitch();
+	room.desk.setDrawerOpen(1, true);
+	const panel = d.drawer.getObjectByName('Cabinet of conditions')!;
+	for (let frame = 0; frame < 16; frame++) {
+		room.advance();
+		const floor = new T.Box3().setFromObject(d.bottom);
+		expect(new T.Box3().setFromObject(panel).min.y).toBeCloseTo(floor.max.y, 5);
+		const rails = room.scene.children.filter(c => c.name === 'Cabinet contact rail');
+		const shoes = d.drawer.children.filter(c => c.name === 'Drawer contact shoe');
+		expect(shoes).toHaveLength(2);
+		shoes.forEach((shoe, i) => {
+			const moving = new T.Box3().setFromObject(shoe);
+			const fixed = new T.Box3().setFromObject(rails[i]!);
+			expect(moving.max.x).toBeCloseTo(fixed.min.x, 5);
+			expect(moving.min.z).toBeGreaterThan(fixed.min.z);
+			expect(moving.max.z).toBeLessThan(fixed.max.z);
+		});
+	}
 });

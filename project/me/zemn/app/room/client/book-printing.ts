@@ -49,6 +49,26 @@ export function printBookMatter(
 	links?: PrintedLink[]
 ) {
 	c.save();
+	if (spread.diary) {
+		for (const [side, page] of spread.pages.entries()) {
+			const x = 58 + side * 768;
+			c.textAlign = 'left';
+			c.fillStyle = '#645742';
+			c.font = '24px Georgia';
+			c.fillText(spread.label, x, 68, 644);
+			c.fillStyle = '#372c23';
+			c.font = 'italic 44px Georgia';
+			c.fillText(page[0] ?? '', x, 148, 644);
+			for (let row = 0; row < 10; row++) {
+				const y = 218 + row * 58;
+				c.fillStyle = '#aaa391';
+				c.fillRect(x, y + 8, 644, 1);
+				c.fillStyle = '#293945';
+				c.font = '32px Georgia';
+				c.fillText(page[row + 1] ?? '', x + 8, y, 625);
+			}
+		}
+	}
 	if (spread.endpaper) printEndpaper(c, back);
 	if (spread.titleLeaf) {
 		const [title, subtitle, author] = spread.pages[1]!;
@@ -121,5 +141,5 @@ export function printBookMatter(
 		});
 	});
 	c.restore();
-	return !!(spread.endpaper || spread.titleLeaf || spread.directory);
+	return !!(spread.diary || spread.endpaper || spread.titleLeaf || spread.directory);
 }

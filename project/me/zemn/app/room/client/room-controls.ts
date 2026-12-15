@@ -281,8 +281,11 @@ export function createRoomControls({
 			data.useFitting();
 			return;
 		}
-		if (data.openAppointments) {
-			data.openAppointments();
+		if (data.openDiary) {
+			if (data.openDiary()) {
+				desktop?.release();
+				openItem(obj, controller);
+			}
 			return;
 		}
 		if (data.action === 'window-passage') {

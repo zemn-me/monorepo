@@ -8,6 +8,7 @@ ts_project(
     name = "client",
     srcs = [
         "accelerometer.ts",
+        "appointment-diary.ts",
         "architecture.ts",
         "biography-book.ts",
         "book-binding.ts",
@@ -19,6 +20,7 @@ ts_project(
         "bookcase-joinery.ts",
         "bureau.ts",
         "bureau-light.ts",
+        "cabinet-circuit.ts",
         "cabinet-instruments.ts",
         "carpet.ts",
         "chairs.ts",
@@ -91,6 +93,7 @@ ts_project(
         "//:node_modules/@types/three",
         "//:node_modules/temporal-polyfill",
         "//:node_modules/three",
+        "//project/me/zemn/app/availability",
         "//project/me/zemn/app/room:asset_urls",
         "//project/me/zemn/assets/seasonal-heroes",
         "//ts/math/graduations",
@@ -110,6 +113,8 @@ filegroup(
     name = "all_ts_srcs",
     srcs = [
         "accelerometer.ts",
+        "appointment-diary.ts",
+        "appointment_diary_test.ts",
         "architecture.ts",
         "biography-book.ts",
         "book-binding.ts",
@@ -122,6 +127,7 @@ filegroup(
         "bookcase-joinery.ts",
         "bureau.ts",
         "bureau-light.ts",
+        "cabinet-circuit.ts",
         "cabinet-instruments.ts",
         "carpet.ts",
         "chairs.ts",
@@ -202,6 +208,7 @@ filegroup(
 ts_project(
     name = "client_tests",
     srcs = [
+        "appointment_diary_test.ts",
         "book_dimensions_test.ts",
         "climate_transition_test.ts",
         "drawer_clearance_test.ts",
@@ -226,6 +233,7 @@ ts_project(
 jest_test(
     name = "tests",
     srcs = [
+        "appointment_diary_test.js",
         "book_dimensions_test.js",
         "climate_transition_test.js",
         "drawer_clearance_test.js",

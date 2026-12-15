@@ -16,6 +16,11 @@ const inscriptions = {
 	Grounds: '庭园',
 
 	Appointments: '预约簿',
+	Engaged: '已预约',
+	'All day': '全天',
+	'No engagements': '无预约',
+	'Consulting the calendar…': '正在查阅日程…',
+	'Calendar unavailable. Reopen to retry.': '无法读取日程，请合上后重试。',
 	Winter: '冬季',
 	Spring: '春季',
 	Summer: '夏季',
