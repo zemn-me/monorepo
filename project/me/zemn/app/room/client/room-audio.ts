@@ -288,6 +288,9 @@ export function createStudyAudio() {
 			);
 		}
 	}
+	function lockedDrawer(pos: Point) {
+		play(synth.lockedDrawerPull, pos, sourceGain(43, -25.9));
+	}
 	function switchSound(pos: Point, chain: boolean) {
 		const gain = chain ? sourceGain(40, -22.1) : sourceGain(38, -21.9);
 		play(() => synth.lightSwitch(chain), pos, gain);
@@ -312,6 +315,7 @@ export function createStudyAudio() {
 		paper,
 		book,
 		drawer,
+		lockedDrawer,
 		switchSound,
 		close,
 	};

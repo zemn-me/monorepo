@@ -319,9 +319,10 @@ export function buildWritingDesk(
 	const privateDrawer = drawers[1]!;
 	const lock = fitDrawerLock(workshop, privateDrawer, targets, access);
 	function setDrawerOpen(index: number, open: boolean) {
-		if (index === 1 && open && !lock.unlocked()) return;
+		if (index === 1 && open && !lock.unlocked()) return 'locked';
 		const drawer = drawers[index];
 		if (drawer) drawer.open = open;
+		return 'free';
 	}
 	function animateDrawers(dt: number, drawerMotion: DrawerMotion) {
 		lock.sync();

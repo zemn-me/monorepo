@@ -115,6 +115,10 @@ export function fitDrawerLock(
 			drawer.open = false;
 		}
 		key.visible = holder !== undefined;
+		for (const part of [plate, keyhole]) {
+			if (key.visible) delete part.userData.drawer;
+			else part.userData.drawer = 1;
+		}
 		key.rotation.z = turned ? Math.PI / 2 : 0;
 		suspension.rotation.z = -key.rotation.z;
 		if (!turned) {

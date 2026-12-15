@@ -233,6 +233,11 @@ export function createRoomControls({
 		}
 		return false;
 	}
+	function moveDrawer(hit: T.Intersection, open: boolean) {
+		const result = desk.setDrawerOpen(hit.object.userData.drawer, open);
+		if (result === 'locked') sound?.lockedDrawer(hit.point);
+		return result;
+	}
 	function pick(
 		controller: T.Object3D | null = null,
 		selectedHit: T.Intersection | null = null
@@ -248,6 +253,9 @@ export function createRoomControls({
 			const solidHit = firstSolidHit(ray, scene, rig, held, floorTarget);
 			const blocked =
 				solidHit && hit && solidHit.distance + 0.018 < hit.distance;
+			const drawer = hit && drawers[hit.object.userData.drawer];
+			if (hit && drawer && !blocked && moveDrawer(hit, !drawer.open) === 'locked')
+				return;
 			if (
 				solidHit?.object instanceof T.Mesh &&
 				(hit?.object !== floorTarget || blocked) &&
@@ -314,11 +322,7 @@ export function createRoomControls({
 			walk(hit.point);
 			return;
 		}
-		if (data.drawer !== undefined) {
-			const drawer = drawers[data.drawer];
-			if (drawer) desk.setDrawerOpen(data.drawer, !drawer.open);
-			return;
-		}
+		if (data.drawer !== undefined) return;
 		if (data.year || data.title) {
 			desktop?.release();
 			openItem(obj, controller);
@@ -521,7 +525,7 @@ export function createRoomControls({
 						const data = mechanism.object.userData;
 						if (data.chartDrawer) data.chartDrawer.open = dy > 0;
 						else if (data.drawer !== undefined)
-							desk.setDrawerOpen(data.drawer, dy > 0);
+							moveDrawer(mechanism, dy > 0);
 						else if (data.action === 'lamp' && dy > 0)
 							pick(null, mechanism);
 					} else dragLeaf(touch);

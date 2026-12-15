@@ -382,6 +382,23 @@ export function drawerStop() {
 	return finish(out);
 }
 
+// A short pull takes up play in the fitting, seats the bolt against its
+// keeper, then lets the hardware settle back against the drawer front.
+export function lockedDrawerPull() {
+	const out = samples(0.45);
+	const stop = between(0.055, 0.095);
+	const release = stop + between(0.105, 0.215);
+	const brass: Mode[] = [[1430, 0.008, 0.35], [2810, 0.004, 0.16]];
+	impact(out, 0, brass, between(0.12, 0.24));
+	rub(out, 0.005, stop - 0.005, 0.07, 1500);
+	impact(out, stop, [[215, 0.019, 0.65], [485, 0.012, 0.4]], 0.85);
+	impact(out, stop, brass, between(0.5, 0.75));
+	contact(out, stop, 0.75, 0.004, 3200);
+	impact(out, release, brass, between(0.19, 0.32));
+	contact(out, release, 0.26, 0.003, 2100);
+	return finish(out, 5300);
+}
+
 export function lightSwitch(chain: boolean) {
 	const out = samples(0.33);
 	if (chain) {
