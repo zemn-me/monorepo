@@ -3,7 +3,7 @@ import {
 	averageColor as profilePhotoAverageColor,
 	pictureSources as profilePhotoSources,
 } from '#root/jpeg/2026/05/25/profile_photo.js';
-import { Room } from '#root/project/me/zemn/app/experiments/orrery/Room.js';
+import { Room } from '#root/project/me/zemn/app/room/Room.js';
 import { Eeg } from '#root/project/me/zemn/app/eeg.js';
 import {
 	type LinksetLabel,

@@ -13,7 +13,7 @@ exports_files(
         "*.jpg",
         "*.svg",
     ]),
-    visibility = ["//project/me/zemn/app/experiments/orrery:__pkg__"],
+    visibility = ["//project/me/zemn/app/room:__pkg__"],
 )
 
 bazel_lint(

@@ -1,6 +1,6 @@
 load("//bzl:rules.bzl", "bazel_lint")
 
-# gazelle:resolve typescript ../assets.js //project/me/zemn/app/experiments/orrery:asset_urls
+# gazelle:resolve typescript ../assets.js //project/me/zemn/app/room:asset_urls
 
 load("//ts:rules.bzl", "jest_test", "ts_project")
 
@@ -23,9 +23,9 @@ ts_project(
         "entry.ts",
         "globe.ts",
         "instrument-panel.ts",
-        "mechanical-orrery.ts",
         "panel-light.ts",
         "picture-rail.ts",
+        "planetary-model.ts",
         "reading-lights.ts",
         "room.ts",
         "room-audio.ts",
@@ -47,7 +47,7 @@ ts_project(
         "//:node_modules/@types/three",
         "//:node_modules/temporal-polyfill",
         "//:node_modules/three",
-        "//project/me/zemn/app/experiments/orrery:asset_urls",
+        "//project/me/zemn/app/room:asset_urls",
         "//ts/time",
         "//ts/time/climate",
         "//ts/time/coordinates",
@@ -79,9 +79,9 @@ filegroup(
         "entry.ts",
         "globe.ts",
         "instrument-panel.ts",
-        "mechanical-orrery.ts",
         "panel-light.ts",
         "picture-rail.ts",
+        "planetary-model.ts",
         "reading-lights.ts",
         "room.ts",
         "room-audio.ts",

@@ -23,7 +23,7 @@ export function Eeg() {
 					? (keys + event.key.toLowerCase()).slice(-5)
 					: '';
 			if (keys.endsWith('room'))
-				window.dispatchEvent(new Event('orrery-room'));
+				window.dispatchEvent(new Event('enter-room'));
 			else if (keys.endsWith('goose'))
 				window.open(
 					'https://www.tiktok.com/@antonellamollica2.0/video/7308687953851632928?_r=1&_t=8jeNrsOARhR&social_sharing=1',

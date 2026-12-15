@@ -1,6 +1,6 @@
 import type { buildBureauLight } from './bureau-light.js';
 import type { buildReadingLights } from './reading-lights.js';
-import type { buildMechanicalOrrery } from './mechanical-orrery.js';
+import type { buildPlanetaryModel } from './planetary-model.js';
 import type { buildArchiveFolio } from './archive-folio.js';
 import type { placeChairs } from './chairs.js';
 import type { buildTerrestrialGlobe } from './globe.js';
@@ -27,7 +27,7 @@ export function createRoomControls({
 	terrestrial,
 	seats,
 	folio,
-	orrery,
+	planetaryModel,
 	lighting,
 	bureauLight,
 	leave,
@@ -48,7 +48,7 @@ export function createRoomControls({
 	terrestrial: ReturnType<typeof buildTerrestrialGlobe>;
 	seats: ReturnType<typeof placeChairs>;
 	folio: ReturnType<typeof buildArchiveFolio>;
-	orrery: ReturnType<typeof buildMechanicalOrrery>;
+	planetaryModel: ReturnType<typeof buildPlanetaryModel>;
 	lighting: ReturnType<typeof buildReadingLights>;
 	bureauLight: ReturnType<typeof buildBureauLight>;
 }) {
@@ -217,7 +217,7 @@ export function createRoomControls({
 			return;
 		}
 		if (data.action === 'wind') {
-			orrery.wind(2.6);
+			planetaryModel.wind(2.6);
 			return;
 		}
 		if (data.action === 'bureau-light') {
@@ -373,7 +373,7 @@ export function createRoomControls({
 						else if (data.drawer !== undefined)
 							drawers[data.drawer]!.open = dy > 0;
 						else if (data.action === 'wind')
-							orrery.wind(drag * 0.028);
+							planetaryModel.wind(drag * 0.028);
 						else if (data.action === 'lamp' && dy > 0)
 							pick(null, mechanism);
 					} else dragLeaf(touch);

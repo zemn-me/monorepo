@@ -2,7 +2,7 @@ import { prefix, type RouteConfig } from '@react-router/dev/routes';
 import { designs } from './experiments/freecad/catalog.js';
 
 export default [
-	{ path: 'experiments/orrery', file: 'experiments/orrery/page.js' },
+	{ path: 'resources/room-catalogue.json', file: 'room/catalogue-resource.js' },
 	{
 		path: 'experiments/space-junk',
 		file: 'experiments/space_junk/redirect.js',

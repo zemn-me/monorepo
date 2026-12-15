@@ -2,7 +2,7 @@ import type { StudyAudio } from './room-audio.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
 
-export function buildMechanicalOrrery(
+export function buildPlanetaryModel(
 	workshop: SceneWorkshop,
 	targets: T.Object3D[],
 	sound: StudyAudio
@@ -24,7 +24,7 @@ export function buildMechanicalOrrery(
 		mesh,
 		torus,
 	} = workshop;
-	// Turned plinth, nested brass hoops and planetary arms of the desk orrery.
+	// Turned plinth, nested brass hoops and planetary arms of the desk planetaryModel.
 	const gears: T.Group[] = [];
 	let winding = 0;
 	const toothAngle = (2 * Math.PI) / 12;

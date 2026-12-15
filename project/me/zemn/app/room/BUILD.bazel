@@ -13,17 +13,17 @@ SURFACES = [
 genrule(
     name = "albedos",
     outs = ["generated/" + name + ".png" for name in SURFACES],
-    cmd = "$(execpath //project/me/zemn/app/experiments/orrery/tools:surfaces) $(RULEDIR)/generated",
-    tools = ["//project/me/zemn/app/experiments/orrery/tools:surfaces"],
+    cmd = "$(execpath //project/me/zemn/app/room/tools:surfaces) $(RULEDIR)/generated",
+    tools = ["//project/me/zemn/app/room/tools:surfaces"],
 )
 
 hashed_public_assets(
     name = "content_addressed",
     outs = ["assets.ts"],
     assets = {
-        "//project/me/zemn/app/experiments/orrery/materials:ne_110m_land.geojson": "globeLand",
-        "//project/me/zemn/app/experiments/orrery/materials:shadwell-shield.svg": "shield",
-        "//project/me/zemn/app/experiments/orrery/materials:silk-carpet.jpg": "rug",
+        "//project/me/zemn/app/room/materials:ne_110m_land.geojson": "globeLand",
+        "//project/me/zemn/app/room/materials:shadwell-shield.svg": "shield",
+        "//project/me/zemn/app/room/materials:silk-carpet.jpg": "rug",
         "room.jpg": "cover",
         "photographs/across.jpg": "across",
         "photographs/annuals.jpg": "annuals",
@@ -37,7 +37,7 @@ hashed_public_assets(
         "photographs/blender-day.jpg": "deskDay",
         "photographs/blender-night-off.jpg": "deskDark",
         "photographs/blender-night-on.jpg": "deskLit",
-    } | {"//project/me/zemn/app/experiments/orrery/materials:" + n + ".jpg": n for n in [
+    } | {"//project/me/zemn/app/room/materials:" + n + ".jpg": n for n in [
         "posx",
         "negx",
         "posy",
@@ -54,16 +54,16 @@ hashed_public_assets(
 ts_project(
     name = "asset_urls",
     srcs = [":content_addressed_generated"],
-    visibility = ["//project/me/zemn/app/experiments/orrery/client:__pkg__"],
+    visibility = ["//project/me/zemn/app/room/client:__pkg__"],
 )
 
 ts_project(
-    name = "orrery",
+    name = "room",
     srcs = [
         "Room.tsx",
         "catalogue.server.ts",
+        "catalogue-resource.ts",
         "manuscript.server.ts",
-        "page.tsx",
     ],
     assets = ["style.module.css"],
     visibility = ["//:__subpackages__"],
@@ -75,8 +75,7 @@ ts_project(
         "//:node_modules/parse5",
         "//:node_modules/react",
         "//:node_modules/react-dom",
-        "//:node_modules/react-router",
-        "//project/me/zemn/app/experiments/orrery/client",
+        "//project/me/zemn/app/room/client",
         "//project/me/zemn/bio",
         "//project/me/zemn/components/TimeEye",
         "//ts/down-under-react",
@@ -99,8 +98,8 @@ filegroup(
     srcs = [
         "Room.tsx",
         "catalogue.server.ts",
+        "catalogue-resource.ts",
         "manuscript.server.ts",
-        "page.tsx",
     ],
     visibility = ["//:__subpackages__"],
 )

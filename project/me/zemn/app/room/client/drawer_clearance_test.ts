@@ -2,7 +2,7 @@ import { expect, test } from '@jest/globals';
 import * as T from 'three';
 import { buildChartBureau } from './bureau.js';
 import { placeChairs } from './chairs.js';
-import { buildMechanicalOrrery } from './mechanical-orrery.js';
+import { buildPlanetaryModel } from './planetary-model.js';
 import { createSceneWorkshop } from './scene-workshop.js';
 import { buildWritingDesk } from './writing-desk.js';
 import { buildWritingTable } from './writing-table.js';
@@ -41,7 +41,7 @@ function furniture() {
 	});
 	buildWritingTable(workshop, [], texture, profile, targets);
 	placeChairs(workshop, targets);
-	const orrery = buildMechanicalOrrery(workshop, targets, null);
+	const planetaryModel = buildPlanetaryModel(workshop, targets, null);
 	workshop.finishStaticMeshes();
 	const drawers: { drawer: T.Group; open: boolean }[] = [...desk.drawers];
 	for (const target of targets) {
@@ -52,7 +52,7 @@ function furniture() {
 	return {
 		scene,
 		drawers,
-		orrery,
+		planetaryModel,
 		targets,
 		advance() {
 			desk.animateDrawers(1 / 30, () => {});
@@ -209,9 +209,9 @@ test('the winding handle clears the writing surface throughout a revolution', ()
 	)!;
 	const top = new T.Box3().setFromObject(writingSurface).max.y;
 	const initial = crank.rotation.z;
-	room.orrery.wind(3);
+	room.planetaryModel.wind(3);
 	for (let i = 0; i < 70; i++) {
-		room.orrery.animate(1 / 30);
+		room.planetaryModel.animate(1 / 30);
 		room.advance();
 		expect(new T.Box3().setFromObject(knob).min.y).toBeGreaterThan(top);
 	}

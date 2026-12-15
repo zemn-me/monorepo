@@ -6,7 +6,7 @@ import type { LocalEnvironment } from './client/weather.js';
 import { useEffect, useRef } from 'react';
 import { TimeEye } from '#root/project/me/zemn/components/TimeEye/TimeEye.js';
 import type { catalogue } from './catalogue.server.js';
-import { createStudyAudio } from '#root/project/me/zemn/app/experiments/orrery/client/room-audio.js';
+import { createStudyAudio } from '#root/project/me/zemn/app/room/client/room-audio.js';
 import style from './style.module.css';
 
 export function Room() {
@@ -109,8 +109,8 @@ export function Room() {
 					);
 				}
 				const [{ createReadingRoom }, data] = await Promise.all([
-					import('#root/project/me/zemn/app/experiments/orrery/client/room.js'),
-					fetch('/experiments/orrery?catalogue', { signal }).then(
+					import('#root/project/me/zemn/app/room/client/room.js'),
+					fetch('/resources/room-catalogue.json', { signal }).then(
 						response => {
 							if (!response.ok)
 								throw Error('Could not load the archive');
@@ -139,7 +139,7 @@ export function Room() {
 			} catch (error) {
 				if (!signal.aborted) {
 					if (!(immersive && !session))
-						console.error('Orrery', error);
+						console.error('Room', error);
 					attempt.abort();
 				}
 			}
@@ -161,7 +161,7 @@ export function Room() {
 			void enter(true);
 		}
 		window.addEventListener(
-			'orrery-room',
+			'enter-room',
 			() => void enter(false),
 			options
 		);

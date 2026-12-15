@@ -25,10 +25,9 @@ test('production artifact serves prerendered HTML and navigation data', async ()
 	assert.equal(await head.text(), '');
 });
 
-test('the Orrery bookmark leads home and the room can load the archive on demand', async () => {
-	const bookmark = await request('/experiments/orrery');
-	assert.equal(bookmark.headers.get('location'), '/#room');
-	const response = await request('/experiments/orrery?catalogue');
+test('the homepage room can load its catalogue on demand', async () => {
+	const response = await request('/resources/room-catalogue.json');
+	assert.match(response.headers.get('content-type'), /application\/json/);
 	assert.equal(response.status, 200);
 	const { entries } = await response.json();
 	assert.ok(entries.some(e => e.year === '2009'));

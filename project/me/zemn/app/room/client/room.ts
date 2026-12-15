@@ -17,7 +17,7 @@ import { hangCurtains } from './curtains.js';
 import { layCarpet } from './carpet.js';
 import { placeChairs } from './chairs.js';
 import { buildWritingDesk } from './writing-desk.js';
-import { buildMechanicalOrrery } from './mechanical-orrery.js';
+import { buildPlanetaryModel } from './planetary-model.js';
 import { buildReadingLights } from './reading-lights.js';
 import { buildBureauLight } from './bureau-light.js';
 import { buildBookcase } from './bookcase.js';
@@ -116,7 +116,7 @@ export async function createReadingRoom(
 		targets
 	);
 	const seats = placeChairs(workshop, targets);
-	const orrery = buildMechanicalOrrery(workshop, targets, sound);
+	const planetaryModel = buildPlanetaryModel(workshop, targets, sound);
 	const lighting = buildReadingLights(workshop, targets, sound);
 	// Daylight falls through the multi-pane casement and casts its shadow across the study.
 	const skyLight = new T.HemisphereLight(0xffecce, 0xa38f78, 0.75);
@@ -217,7 +217,7 @@ export async function createReadingRoom(
 		bureau.animate(dt, drawerMotion);
 		reading.animate(now);
 		desk.animateDrawers(dt, drawerMotion);
-		orrery.animate(dt);
+		planetaryModel.animate(dt);
 		lighting.animate(now);
 		accelerometer?.animate(dt);
 		const date = new Date(),
@@ -266,7 +266,7 @@ export async function createReadingRoom(
 		terrestrial,
 		seats,
 		folio,
-		orrery,
+		planetaryModel,
 		lighting,
 		bureauLight,
 		leave: controls.leave,

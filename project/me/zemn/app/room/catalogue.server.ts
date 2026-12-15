@@ -5,7 +5,7 @@ import {
 } from '#root/project/me/zemn/bio/bio.js';
 
 import { readManuscript } from './manuscript.server.js';
-import type { CatalogueEntry } from '#root/project/me/zemn/app/experiments/orrery/client/entry.js';
+import type { CatalogueEntry } from '#root/project/me/zemn/app/room/client/entry.js';
 
 const month = new Intl.DateTimeFormat('en-GB', {
 	month: 'long',
