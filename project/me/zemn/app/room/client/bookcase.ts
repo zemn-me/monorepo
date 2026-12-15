@@ -1,3 +1,4 @@
+import { buildBookcaseJoinery } from './bookcase-joinery.js';
 import { contactMaterial, soundsLike } from './contact-material.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
@@ -14,7 +15,6 @@ export function buildBookcase(
 		bindingColours: bindings,
 		mat,
 		timber,
-		dark,
 		trim,
 		paper,
 		brass,
@@ -83,9 +83,11 @@ export function buildBookcase(
 		return ed.depth < minSpine ? ed.width + 0.014 : ed.depth + 0.007;
 	});
 	const totalWidth = footprints.reduce((sum, width) => sum + width, 0);
-	const rowCount = Math.max(1, Math.ceil(totalWidth / 1.95));
-	// Allow one issue beyond the average so a face-out leaflet need never be split.
-	const rowCapacity = totalWidth / rowCount + Math.max(0, ...footprints);
+	// A cabinetmaker can span this bay with a solid shelf without a centre post.
+	const rowCapacity = Math.max(
+		1.05,
+		totalWidth / 5 + Math.max(0, ...footprints)
+	);
 	let rowWidth = 0;
 	let widestRow = 0;
 	for (const [bookIndex, width] of footprints.entries()) {
@@ -97,48 +99,22 @@ export function buildBookcase(
 		rowWidth += width;
 		widestRow = Math.max(widestRow, rowWidth);
 	}
-	const bookcaseBounds = new T.Box3();
-	if (!rows.length) return { years, bookcaseBounds };
-
+	if (!rows.length) return { years, bookcaseBounds: new T.Box3() };
 	const insideWidth = widestRow + 0.04;
-	const caseWidth = insideWidth + 0.07;
-	const firstShelf = 0.5;
+	const firstShelf = 0.32;
 	const pitch = Math.max(...books.map(book => book.height)) + 0.09;
-	const top = firstShelf + pitch * rows.length;
 	const left = shelfX - insideWidth / 2 + 0.02;
-	// The side boards continue below the bottom shelf as feet.
-	for (const side of [-1, 1])
-		box(
-			timber,
-			shelfX + (side * (insideWidth + 0.035)) / 2,
-			top / 2,
-			shelfZ,
-			0.035,
-			top,
-			0.42
-		);
-	box(
-		dark,
+	const bookcaseBounds = buildBookcaseJoinery(
+		workshop,
 		shelfX,
-		(firstShelf + top) / 2,
-		shelfZ - 0.202,
+		shelfZ,
 		insideWidth,
-		top - firstShelf,
-		0.016
+		firstShelf,
+		pitch,
+		rows.length
 	);
-	box(trim, shelfX, top + 0.022, shelfZ, caseWidth + 0.045, 0.044, 0.455);
 	for (const [rowIndex, row] of rows.entries()) {
 		const base = firstShelf + (rows.length - 1 - rowIndex) * pitch;
-		box(timber, shelfX, base - 0.015, shelfZ, insideWidth, 0.03, 0.42);
-		box(
-			trim,
-			shelfX,
-			base - 0.02,
-			shelfZ + 0.216,
-			insideWidth,
-			0.02,
-			0.012
-		);
 		for (const [index, { bookIndex, offset }] of row.entries()) {
 			const ed = books[bookIndex]!;
 			const faceOut = ed.depth < minSpine;
@@ -290,13 +266,5 @@ export function buildBookcase(
 			targets.push(binding);
 		}
 	}
-	bookcaseBounds.set(
-		new T.Vector3(shelfX - (caseWidth + 0.045) / 2, 0, shelfZ - 0.2275),
-		new T.Vector3(
-			shelfX + (caseWidth + 0.045) / 2,
-			top + 0.044,
-			shelfZ + 0.2275
-		)
-	);
 	return { years, bookcaseBounds };
 }
