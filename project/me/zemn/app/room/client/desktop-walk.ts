@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { touchSticks } from './touch-sticks.js';
 
 export function desktopWalk(
 	canvas: HTMLCanvasElement,
@@ -10,6 +11,7 @@ export function desktopWalk(
 ) {
 	const events = new AbortController();
 	const options = { signal: events.signal };
+	const sticks = touchSticks(canvas.parentElement!, events.signal);
 	const keys = new Set<string>();
 	const directions = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD']);
 	const locked = () => document.pointerLockElement === canvas;
@@ -76,12 +78,16 @@ export function desktopWalk(
 	document.addEventListener('visibilitychange', () => keys.clear(), options);
 	canvas.addEventListener('contextmenu', e => e.preventDefault(), options);
 	function advance(dt: number) {
-		if (!keys.size || isReading()) return;
-		const forward = Number(keys.has('KeyW')) - Number(keys.has('KeyS'));
-		const right = Number(keys.has('KeyD')) - Number(keys.has('KeyA'));
+		const reading = isReading();
+		sticks.setReading(reading);
+		if (reading) return;
+		camera.rotation.y -= sticks.look.x * 2 * dt;
+		camera.rotation.x = T.MathUtils.clamp(camera.rotation.x - sticks.look.y * 1.6 * dt, -1.49, 1.49);
+		const forward = Number(keys.has('KeyW')) - Number(keys.has('KeyS')) - sticks.move.y;
+		const right = Number(keys.has('KeyD')) - Number(keys.has('KeyA')) + sticks.move.x;
 		const magnitude = Math.hypot(forward, right);
 		if (!magnitude) return;
-		const distance = (1.65 * dt) / magnitude;
+		const distance = (1.65 * dt) / Math.max(1, magnitude);
 		const yaw = camera.rotation.y;
 		const { x, z } = camera.position;
 		const nextX =
