@@ -830,6 +830,7 @@ export async function createReadingRoom(
 	// Turned plinth, nested brass hoops and planetary arms of the desk orrery.
 	const gears = [];
 	let winding = 0;
+	const toothAngle = (2 * Math.PI) / 12;
 	const ox = -0.82,
 		oz = -0.83;
 	disc(dark, ox, 0.905, oz, 0.27, 0.071);
@@ -2216,7 +2217,10 @@ export async function createReadingRoom(
 		if (winding > 0) {
 			const step = Math.min(winding, dt * 2.8);
 			winding -= step;
+			const previousTooth = Math.floor(crank.rotation.z / toothAngle);
 			crank.rotation.z += step * 3;
+			if (Math.floor(crank.rotation.z / toothAngle) !== previousTooth)
+				sound?.gear(crank.position);
 			gears.forEach((g, i) => (g.rotation.y += step / (1 + i * 0.7)));
 		}
 		if (pullTime) {

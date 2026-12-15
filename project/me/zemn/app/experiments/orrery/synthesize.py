@@ -128,6 +128,17 @@ def drawer_slide(rng):
     return damp(samples, 2400, periodic=True)
 
 
+def gear_contact():
+    """One brass tooth engaging, with a short scrape and a damped plinth response."""
+    samples = [0.] * round(.055 * RATE)
+    rng = random.Random(1842)
+    rub(samples, rng, 0, .014, .22, 1900)
+    contact(samples, round(.009 * RATE), rng, .48, .002, 4100)
+    impact(samples, round(.010 * RATE),
+           [(410,.007,.27), (1420,.004,.16), (2780,.003,.09)], .8)
+    return samples
+
+
 def mechanism(kind, rng):
     samples = [0.] * round(.33*RATE)
     if kind == 'drawerStop':
@@ -189,6 +200,7 @@ def write(folder, name, samples):
 if __name__ == '__main__':
     folder = Path(sys.argv[1])
     folder.mkdir(parents=True, exist_ok=True)
+    write(folder, 'gear', gear_contact())
     write(folder, 'tick', clock(tock=False))
     write(folder, 'tock', clock(tock=True))
     for i in range(3):

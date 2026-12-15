@@ -30,6 +30,7 @@ export function createStudyAudio(button: HTMLButtonElement) {
 		'lift600',
 		'drawer',
 		'drawerStop',
+		'gear',
 		'chain',
 		'knob',
 		'rain',
@@ -208,6 +209,9 @@ export function createStudyAudio(button: HTMLButtonElement) {
 			play('drawerStop', pos, closing ? 0.24 : 0.09, closing ? 1 : 1.12);
 		}
 	}
+	function gear(pos) {
+		play('gear', pos, 0.19, 0.97 + Math.random() * 0.06);
+	}
 	function switchSound(pos, chain) {
 		play(chain ? 'chain' : 'knob', pos, chain ? 0.22 : 0.15);
 	}
@@ -221,5 +225,5 @@ export function createStudyAudio(button: HTMLButtonElement) {
 		}
 		buffers.clear();
 	}
-	return { unlock, update, paper, book, drawer, switchSound, close };
+	return { unlock, update, paper, book, drawer, gear, switchSound, close };
 }
