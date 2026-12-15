@@ -121,8 +121,8 @@ export function createStudyAudio() {
 			if (drop) nextRain = when + drop.source.buffer!.duration;
 		}
 	}
-	function paper(pos: Point) {
-		play(synth.pageTurn, pos, 0.24, 0.96 + Math.random() * 0.08);
+	function paper(pos: Point, durationSeconds = 0.36) {
+		play(() => synth.pageTurn(durationSeconds), pos, 0.24);
 	}
 	function book(pos: Point, grams: number, settingDown: boolean) {
 		play(

@@ -35,6 +35,7 @@ export function createBookHandling(
 		spreadIndex = 0,
 		leaf: T.Mesh<T.PlaneGeometry, T.MeshStandardMaterial> | null = null,
 		leafTime = 0,
+		leafDurationSeconds = 0,
 		leafDir = 1,
 		transfer: {
 			from: T.Vector3;
@@ -108,7 +109,6 @@ export function createBookHandling(
 		height: number,
 		direction: number
 	) {
-		sound?.paper(parent.getWorldPosition(contact));
 		finishLeaf();
 		const image = surface(768, 864, c =>
 			c.drawImage(
@@ -132,6 +132,8 @@ export function createBookHandling(
 		leaf.name = 'Turning leaf';
 		parent.add(leaf);
 		leaf.position.z = 0.003;
+		leafDurationSeconds = 0.36 + (Math.random() - 0.5) * 0.06;
+		sound?.paper(parent.getWorldPosition(contact), leafDurationSeconds);
 		leafTime = performance.now();
 		leafDir = direction;
 	}
@@ -301,7 +303,7 @@ export function createBookHandling(
 			}
 		}
 		if (leaf) {
-			const t = Math.min(1, (now - leafTime) / 360);
+			const t = Math.min(1, (now - leafTime) / (1000 * leafDurationSeconds));
 			leaf.rotation.y = -leafDir * Math.PI * t;
 			if (t === 1) finishLeaf();
 		}

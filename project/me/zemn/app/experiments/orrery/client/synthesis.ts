@@ -123,16 +123,23 @@ export function escapement(tock: boolean) {
 	return finish(out, 3300);
 }
 
-export function pageTurn() {
-	const out = samples(0.38),
-		lift = between(0.075, 0.105);
-	rub(out, 0.01, 0.071, 0.26, 2100);
-	rub(out, lift, 0.17, 0.42, 4600);
-	for (const time of [lift + 0.045, lift + 0.07, 0.274, 0.29])
+export function pageTurn(duration: number) {
+	// Finger motion follows the turn. Paper resonances decay in real time.
+	const out = samples(duration + 0.08);
+	const lift = duration * between(0.21, 0.29);
+	const sweep = duration * 0.48;
+	rub(out, duration * 0.03, duration * 0.2, 0.26, 2100);
+	rub(out, lift, sweep, 0.42, 4600);
+	for (const time of [
+		lift + sweep * 0.26,
+		lift + sweep * 0.41,
+		duration * 0.96,
+		duration,
+	])
 		contact(out, time, 0.43, 0.004, 7100);
 	impact(
 		out,
-		0.274,
+		duration,
 		[
 			[320, 0.011, 0.5],
 			[820, 0.007, 0.29],
@@ -142,7 +149,7 @@ export function pageTurn() {
 	for (let i = 0; i < 65; i++)
 		impact(
 			out,
-			between(lift, lift + 0.17),
+			between(lift, lift + sweep),
 			[[between(1450, 4350), 0.002, 1]],
 			between(0.03, 0.12)
 		);
