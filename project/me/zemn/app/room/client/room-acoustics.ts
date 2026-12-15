@@ -89,12 +89,18 @@ export function createRoomAcoustics(ctx: BaseAudioContext) {
 	late.normalize = false;
 	late.buffer = diffuseResponse(ctx);
 	late.connect(ctx.destination);
+	// The inverse panner is unity at its near limit. Reference the mix
+	// to one metre while allowing a held page to grow louder at the ear.
+	const nearDistance = 0.5;
+	const pathsOutput = ctx.createGain();
+	pathsOutput.gain.value = 1 / nearDistance;
+	pathsOutput.connect(ctx.destination);
 	let listener: Point = { x: -1.6, y: 1.65, z: 2.08 };
 	function panner(point: Point) {
 		const pan = ctx.createPanner();
 		pan.panningModel = 'equalpower';
-		pan.refDistance = 0.85;
-		pan.rolloffFactor = 0.8;
+		pan.refDistance = nearDistance;
+		pan.rolloffFactor = 1;
 		pan.setPosition(point.x, point.y, point.z);
 		return pan;
 	}
@@ -102,7 +108,7 @@ export function createRoomAcoustics(ctx: BaseAudioContext) {
 		const source = { ...position };
 		const input = ctx.createGain();
 		const direct = panner(source);
-		input.connect(direct).connect(ctx.destination);
+		input.connect(direct).connect(pathsOutput);
 		input.connect(late);
 		const paths = firstReflections(source, listener).map(reflection => {
 			const delay = ctx.createDelay(0.1),
@@ -119,7 +125,7 @@ export function createRoomAcoustics(ctx: BaseAudioContext) {
 				.connect(filter)
 				.connect(gain)
 				.connect(pan)
-				.connect(ctx.destination);
+				.connect(pathsOutput);
 			return { delay, filter, gain, pan };
 		});
 		return {
@@ -181,6 +187,7 @@ export function createRoomAcoustics(ctx: BaseAudioContext) {
 			for (const bus of emitters.values()) bus.disconnect();
 			emitters.clear();
 			late.disconnect();
+			pathsOutput.disconnect();
 		},
 	};
 }

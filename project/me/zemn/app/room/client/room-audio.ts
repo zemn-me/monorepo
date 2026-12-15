@@ -4,6 +4,25 @@ import { shell } from './room-dimensions.js';
 import type { Climate } from './weather.js';
 import { createRoomAcoustics, type Point } from './room-acoustics.js';
 import * as synth from './synthesis.js';
+// Targets describe the dry field one metre from an emitter. Each second
+// argument is the measured A-weighted RMS of its unscaled synth in dBFS.
+// 82 is the virtual full-scale reference for this mix, leaving impact headroom.
+function sourceGain(targetDbA: number, synthDbFS: number) {
+	return 10 ** ((targetDbA - 82 - synthDbFS) / 20);
+}
+
+const tapGain: Record<ContactMaterial, number> = {
+	fabric: sourceGain(19, -59.4),
+	drapery: sourceGain(27, -23.4),
+	leather: sourceGain(28, -46.9),
+	paper: sourceGain(31, -43.3),
+	plaster: sourceGain(35, -39.7),
+	solid: sourceGain(38, -37.1),
+	wood: sourceGain(40, -32.4),
+	glass: sourceGain(42, -27),
+	metal: sourceGain(44, -27.5),
+};
+
 export function createStudyAudio() {
 	const Context = window.AudioContext;
 	if (!Context) return null;
@@ -18,7 +37,7 @@ export function createStudyAudio() {
 			position: { x: -2.05, y: 1.55, z: shell.south },
 			normal: [0, 1] as const,
 			render: synth.rainOnGlass(),
-			transmission: 1,
+			gain: sourceGain(36, -34),
 		},
 		...(
 			[
@@ -31,7 +50,7 @@ export function createStudyAudio() {
 			normal,
 			position,
 			render: synth.rainThroughWall(),
-			transmission: 0.64,
+			gain: sourceGain(25, -40.7),
 		})),
 	];
 	const events = new AbortController();
@@ -109,7 +128,16 @@ export function createStudyAudio() {
 		if (level && !blower)
 			blower = play(synth.blower, position, 0, 0.72, now, true);
 		if (!blower) return;
-		blower.volume.gain.setTargetAtTime(level * 0.18, now, 0.35);
+		// The remote requests quiet, low and high at loads .22, .35 and 1.
+		const dbA =
+			level < 0.35
+				? 19 + 6 * Math.max(0, (level - 0.22) / 0.13)
+				: 25 + (16 * (level - 0.35)) / 0.65;
+		blower.volume.gain.setTargetAtTime(
+			level ? sourceGain(dbA, -18.8) : 0,
+			now,
+			0.35
+		);
 		blower.source.playbackRate.setTargetAtTime(
 			0.72 + level * 0.48,
 			now,
@@ -156,26 +184,27 @@ export function createStudyAudio() {
 			play(
 				() => synth.escapement(beat % 2 === 0),
 				clock,
-				0.15,
+				sourceGain(28, -19.4),
 				1,
 				ctx.currentTime + delay
 			);
 			lastBeat = beat;
 		}
-		const level = weather.kind === 'rain' ? 0.13 + 0.3 * weather.wet : 0;
+		const level =
+			weather.kind === 'rain' ? 10 ** (((weather.wet - 0.6) * 12) / 20) : 0;
 		if (level && nextRain < ctx.currentTime + 0.15) {
 			const when = Math.max(ctx.currentTime + 0.015, nextRain);
 			for (const {
 				position,
 				render,
-				transmission,
+				gain,
 				normal,
 			} of rainSurfaces) {
 				const exposure = rainExposure(wind, normal[0], normal[1]);
 				const voice = play(
 					() => render(weather.wet * exposure),
 					position,
-					level * transmission * Math.sqrt(exposure),
+					level * gain * Math.sqrt(exposure),
 					1,
 					when
 				);
@@ -183,20 +212,22 @@ export function createStudyAudio() {
 			}
 		}
 	}
-	function step(pos: Point, material: ContactMaterial) {
-		play(() => synth.footfall(material), pos, 0.52);
+	function step(pos: Point, material: 'fabric' | 'wood') {
+		const gain = material === 'fabric' ? sourceGain(36, -51.2) : sourceGain(50, -28.9);
+		play(() => synth.footfall(material), pos, gain);
 	}
 	function tap(pos: Point, material: ContactMaterial) {
-		play(() => synth.surfaceTap(material), pos, 0.2);
+		play(() => synth.surfaceTap(material), pos, tapGain[material]);
 	}
 	function paper(pos: Point, durationSeconds = 0.36) {
-		play(() => synth.pageTurn(durationSeconds), pos, 0.24);
+		play(() => synth.pageTurn(durationSeconds), pos, sourceGain(34, -14.8));
 	}
 	function book(pos: Point, grams: number, settingDown: boolean) {
+		const gain = settingDown ? sourceGain(47, -27.2) : sourceGain(35, -19.8);
 		play(
 			() => synth.binding(grams, settingDown),
 			pos,
-			(settingDown ? 0.35 : 0.13) * Math.min(1.5, Math.sqrt(grams / 140))
+			gain * Math.min(1.5, Math.sqrt(grams / 140))
 		);
 	}
 	const sliding = new Map();
@@ -213,12 +244,13 @@ export function createStudyAudio() {
 		const span = Math.sqrt(area / 0.2);
 		const pitch = 1 / span;
 		const level = Math.sqrt(span);
+		const runnerGain = sourceGain(39, -24) * level;
 		if (moving) {
-			const slide = play(synth.runner, pos, 0.13 * level, pitch, 0, true);
+			const slide = play(synth.runner, pos, runnerGain, pitch, 0, true);
 			if (slide) {
 				slide.volume.gain.setValueAtTime(0, ctx.currentTime);
 				slide.volume.gain.linearRampToValueAtTime(
-					0.13 * level,
+					runnerGain,
 					ctx.currentTime + 0.025
 				);
 				sliding.set(key, slide);
@@ -227,11 +259,17 @@ export function createStudyAudio() {
 			track.volume.gain.setTargetAtTime(0, ctx.currentTime, 0.009);
 			track.source.stop(ctx.currentTime + 0.05);
 			sliding.delete(key);
-			play(synth.drawerStop, pos, (closing ? 0.24 : 0.16) * level, pitch);
+			play(
+				synth.drawerStop,
+				pos,
+				sourceGain(closing ? 51 : 45, -24.3) * level,
+				pitch
+			);
 		}
 	}
 	function switchSound(pos: Point, chain: boolean) {
-		play(() => synth.lightSwitch(chain), pos, chain ? 0.22 : 0.15);
+		const gain = chain ? sourceGain(40, -22.1) : sourceGain(38, -21.9);
+		play(() => synth.lightSwitch(chain), pos, gain);
 	}
 	function close() {
 		if (closed) return;
