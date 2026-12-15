@@ -62,8 +62,8 @@ export function buildArchitecture(
 				return;
 			}
 			for (const [start, end] of [
-				[-w / 2, left],
-				[right, w / 2],
+				[-w / 2, doorway.x - doorway.casingWidth / 2],
+				[doorway.x + doorway.casingWidth / 2, w / 2],
 			] as const)
 				box(m, (start + end) / 2, y, z, end - start, h, d);
 		}
