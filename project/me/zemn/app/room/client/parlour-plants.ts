@@ -1,11 +1,9 @@
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
 
-// A feather palm has separate, folded leaflets along each arching rachis.
-function palmFrond(length: number, phase: number) {
+function leafSurface() {
 	const vertices: number[] = [],
 		indices: number[] = [];
-	const height = (t: number) => length * (1.45 * t - 1.29 * t * t);
 	function ribbon(
 		rows: number,
 		point: (t: number, side: number) => number[]
@@ -21,6 +19,36 @@ function palmFrond(length: number, phase: number) {
 			}
 		}
 	}
+	function geometry() {
+		const g = new T.BufferGeometry();
+		g.setAttribute('position', new T.Float32BufferAttribute(vertices, 3));
+		g.setIndex(indices);
+		g.computeVertexNormals();
+		return g;
+	}
+	return { ribbon, geometry };
+}
+
+// Each aspidistra leaf rises on a separate stalk from the rhizome.
+function aspidistraLeaf(height: number, reach: number, phase: number) {
+	const { ribbon, geometry } = leafSurface();
+	ribbon(28, (t, side) => {
+		const u = Math.max(0, (t - 0.26) / 0.74);
+		const width =
+			0.002 * (1 - t) + 0.058 * Math.pow(Math.sin(Math.PI * u), 0.85);
+		return [
+			side * width + 0.014 * Math.sin(phase) * t * t,
+			height * (1.5 * t - 0.58 * t ** 3) - Math.abs(side) * width * 0.22,
+			reach * t ** 1.8 + side * width * 0.2 * Math.sin(phase + t),
+		];
+	});
+	return geometry();
+}
+
+// A feather palm has separate, folded leaflets along each arching rachis.
+function palmFrond(length: number, phase: number) {
+	const { ribbon, geometry } = leafSurface();
+	const height = (t: number) => length * (1.45 * t - 1.29 * t * t);
 	ribbon(22, (t, side) => [
 		side * (0.0032 - 0.0028 * t),
 		height(t) + (side === 0 ? 0.001 : 0),
@@ -45,14 +73,10 @@ function palmFrond(length: number, phase: number) {
 				];
 			});
 		}
-	const g = new T.BufferGeometry();
-	g.setAttribute('position', new T.Float32BufferAttribute(vertices, 3));
-	g.setIndex(indices);
-	g.computeVertexNormals();
-	return g;
+	return geometry();
 }
 
-export function placeParlourPalms(
+export function placeParlourPlants(
 	{ scene, surface, mat, dark }: SceneWorkshop,
 	outlet: T.Vector3
 ) {
@@ -112,6 +136,42 @@ export function placeParlourPalms(
 		phase: number;
 		exposure: number;
 	}[] = [];
+	function animateLeaf(mesh: T.Mesh, phase: number, length: number) {
+		const axial = mesh.position.z - outlet.z,
+			lateral = Math.abs(mesh.position.x - outlet.x);
+		const exposure =
+			0.085 +
+			(0.915 *
+				Math.exp(
+					(-lateral * lateral) / (0.5 + 0.18 * axial) ** 2
+				)) /
+				(1 + 0.16 * Math.max(0, axial));
+		// Relative morphs let the GPU bend the tips in the jet direction
+		// while the stem end stays anchored, including in shadow passes.
+		const geometry = mesh.geometry;
+		const positions = geometry.attributes.position!;
+		const bend: number[] = [],
+			ripple: number[] = [],
+			twist: number[] = [];
+		for (let j = 0; j < positions.count; j++) {
+			const z = positions.getZ(j),
+				flex = (z / length) ** 2,
+				edge = positions.getX(j) * 0.12;
+			bend.push(
+				-flex * Math.sin(phase),
+				0,
+				flex * Math.cos(phase)
+			);
+			ripple.push(0, edge * Math.cos(z * 11), 0);
+			twist.push(0, edge * Math.sin(z * 11), 0);
+		}
+		geometry.morphTargetsRelative = true;
+		geometry.morphAttributes.position = [bend, ripple, twist].map(
+			v => new T.Float32BufferAttribute(v, 3)
+		);
+		mesh.updateMorphTargets();
+		foliage.push({ mesh, phase, exposure });
+	}
 	function turned(
 		profile: number[][],
 		material: T.Material,
@@ -198,7 +258,28 @@ export function placeParlourPalms(
 			top,
 			z
 		).material.side = T.DoubleSide;
-		for (let cane = 0; cane < (library ? 3 : 5); cane++) {
+		if (library) {
+			for (let n = 0; n < 13; n++) {
+				const phase = n * 2.4;
+				const reach = 0.13 + 0.19 * (1 + Math.cos(n * 1.7)) / 2;
+				const height = 0.32 + 0.24 * (1 + Math.sin(n * 2.1)) / 2;
+				const leaf = new T.Mesh(
+					aspidistraLeaf(height, reach, phase),
+					greens[n % greens.length]
+				);
+				leaf.name = 'Aspidistra leaf';
+				leaf.position.set(
+					x + 0.07 * Math.cos(phase),
+					top + soilHeight - 0.002,
+					z + 0.07 * Math.sin(phase)
+				);
+				leaf.rotation.y = phase;
+				scene.add(leaf);
+				animateLeaf(leaf, phase, reach);
+			}
+			continue;
+		}
+		for (let cane = 0; cane < 5; cane++) {
 			const angle = cane * 2.4 + i,
 				root = new T.Vector3(
 					x + 0.051 * Math.cos(angle),
@@ -210,7 +291,7 @@ export function placeParlourPalms(
 				.add(
 					new T.Vector3(
 						0.077 * Math.cos(angle),
-						library ? 0.13 + 0.046 * cane : 0.26 + 0.084 * cane,
+						0.26 + 0.084 * cane,
 						0.077 * Math.sin(angle)
 					)
 				);
@@ -226,7 +307,7 @@ export function placeParlourPalms(
 			scene.add(stem);
 			for (let f = 0; f < 5; f++) {
 				const phase = angle + f * 2.399,
-					length = (library ? 0.25 : 0.37) + 0.06 * (1 + Math.sin(phase * 2.2));
+					length = 0.37 + 0.06 * (1 + Math.sin(phase * 2.2));
 				const geometry = palmFrond(length, phase);
 				const mesh = new T.Mesh(
 					geometry,
@@ -235,41 +316,9 @@ export function placeParlourPalms(
 				mesh.name = 'Parlour palm frond';
 				mesh.position.copy(crown);
 				mesh.rotation.y = phase;
-				mesh.rotation.x = (library ? -0.42 : -0.12) * (f % 3);
+				mesh.rotation.x = -0.12 * (f % 3);
 				scene.add(mesh);
-				const axial = crown.z - outlet.z,
-					lateral = Math.abs(crown.x - outlet.x);
-				const exposure =
-					0.085 +
-					(0.915 *
-						Math.exp(
-							(-lateral * lateral) / (0.5 + 0.18 * axial) ** 2
-						)) /
-						(1 + 0.16 * Math.max(0, axial));
-				// Relative morphs let the GPU bend the tips in the jet direction
-				// while the stem end stays anchored, including in shadow passes.
-				const positions = geometry.attributes.position!;
-				const bend: number[] = [],
-					ripple: number[] = [],
-					twist: number[] = [];
-				for (let j = 0; j < positions.count; j++) {
-					const z = positions.getZ(j),
-						flex = (z / length) ** 2,
-						edge = positions.getX(j) * 0.12;
-					bend.push(
-						-flex * Math.sin(phase),
-						0,
-						flex * Math.cos(phase)
-					);
-					ripple.push(0, edge * Math.cos(z * 11), 0);
-					twist.push(0, edge * Math.sin(z * 11), 0);
-				}
-				geometry.morphTargetsRelative = true;
-				geometry.morphAttributes.position = [bend, ripple, twist].map(
-					v => new T.Float32BufferAttribute(v, 3)
-				);
-				mesh.updateMorphTargets();
-				foliage.push({ mesh, phase, exposure });
+				animateLeaf(mesh, phase, length);
 			}
 		}
 	}
