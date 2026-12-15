@@ -86,8 +86,12 @@ def paper(rng):
     rub(samples, rng, lift, .17, .42, 4600)
     for t in (lift+.045, lift+.07, .274, .29):
         contact(samples, round(t*RATE), rng, .43, .004, 7100)
-    impact(samples, round(.274*RATE), [(320,.011,.5),(820,.007,.29)], .9)
-    return damp(samples, 10000)
+    impact(samples, round(.274*RATE), [(320,.011,.5),(820,.007,.29)], .50)
+    # A flexing leaf radiates much of its rustle in the middle bands.
+    for _ in range(65):
+        at = round(RATE * rng.uniform(lift, lift + .17))
+        impact(samples, at, [(rng.uniform(1450, 4350), .002, 1)], rng.uniform(.03, .12))
+    return damp(samples, 5250)
 
 
 def binding(mass, lifting):
@@ -120,12 +124,15 @@ def drawer_slide(rng):
     # Loop of wooden runners under load. Acceleration and stopping are driven
     # by the moving drawer in the client, independently of its travel length.
     samples = [0.] * RATE
-    for _ in range(390):
+    for _ in range(260):
         at = rng.randrange(RATE)
-        impact(samples, at, [(193,.004,.20),(384,.003,.16),(725,.002,.09)],
-               rng.uniform(.1,.62), circular=True)
-        contact(samples, at, rng, .16, .003, 1700)
-    return damp(samples, 2400, periodic=True)
+        # Uneven grain concentrates the rubbing into short groups of slips.
+        pressure = (.7 + .3 * math.cos(math.tau * 3 * at / RATE)) * rng.uniform(.3, 1)
+        impact(samples, at, [(193,.004,.25),(384,.003,.19),(725,.002,.20)],
+               pressure, circular=True)
+        impact(samples, at, [(rng.uniform(650, 1550), .003, .26)], pressure, circular=True)
+        contact(samples, at, rng, .70 * pressure, .003, 4100)
+    return damp(samples, 7400, periodic=True)
 
 
 def gear_contact():
@@ -142,8 +149,11 @@ def gear_contact():
 def mechanism(kind, rng):
     samples = [0.] * round(.33*RATE)
     if kind == 'drawerStop':
-        impact(samples, 0, [(104,.023,.8),(249,.012,.35),(512,.009,.20)], .8)
-        contact(samples, 0, rng, .55, .009, 1600)
+        # The runner reaches its stop; the case and loose pull settle after it.
+        for t, force in [(0, 1), (.018, .53), (.064, .36), (.089, .23)]:
+            at = round(t * RATE)
+            impact(samples, at, [(147,.024,.60),(318,.016,.36),(780,.010,.22)], force)
+            contact(samples, at, rng, force * 1.15, .008, 3600)
     elif kind == 'chain':
         # Links take up slack, the pull switch trips, then slack returns.
         for t in (.003,.018,.034,.058,.17,.21,.253):

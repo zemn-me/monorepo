@@ -165,16 +165,28 @@ export function createStudyAudio() {
 		);
 	}
 	const sliding = new Map();
-	function drawer(key, pos, moving, closing) {
+	function drawer(key, pos, area, moving, closing) {
 		const track = sliding.get(key);
-		if (moving && !track) {
-			const slide = play('drawer', pos, 0.16, 1, 0, true);
-			if (slide) sliding.set(key, slide);
-		} else if (!moving && track) {
+		if (moving === Boolean(track)) return;
+		// Use panel span for resonance and panel area as a proxy for load on the runners.
+		const span = Math.sqrt(area / 0.2);
+		const pitch = 1 / span;
+		const level = Math.sqrt(span);
+		if (moving) {
+			const slide = play('drawer', pos, 0.13 * level, pitch, 0, true);
+			if (slide) {
+				slide.volume.gain.setValueAtTime(0, ctx.currentTime);
+				slide.volume.gain.linearRampToValueAtTime(
+					0.13 * level,
+					ctx.currentTime + 0.025
+				);
+				sliding.set(key, slide);
+			}
+		} else {
 			track.volume.gain.setTargetAtTime(0, ctx.currentTime, 0.009);
 			track.source.stop(ctx.currentTime + 0.05);
 			sliding.delete(key);
-			play('drawerStop', pos, closing ? 0.24 : 0.09, closing ? 1 : 1.12);
+			play('drawerStop', pos, (closing ? 0.24 : 0.16) * level, pitch);
 		}
 	}
 	function gear(pos) {

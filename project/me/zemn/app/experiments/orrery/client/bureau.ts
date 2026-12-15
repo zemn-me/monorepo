@@ -268,7 +268,7 @@ export function buildChartBureau({
 			drawer.position.set(x, 0.232 + 0.151 * i, 0.64);
 			cabinet.add(drawer);
 			const face = board(0, 0, 0.018, 0.443, 0.14, 0.032, wood, drawer);
-			board(0, -0.049, -0.145, 0.402, 0.014, 0.29, felt, drawer);
+			const bottom = board(0, -0.049, -0.145, 0.402, 0.014, 0.29, felt, drawer);
 			for (const dx of [-0.205, 0.205])
 				board(dx, -0.009, -0.145, 0.014, 0.09, 0.29, wood, drawer);
 			board(0, -0.026, -0.16, 0.34, 0.024, 0.23, paper, drawer);
@@ -289,7 +289,7 @@ export function buildChartBureau({
 					brass,
 					drawer
 				);
-			const record = { drawer, open: false, moving: false };
+			const record = { drawer, bottom, open: false, moving: false };
 			drawers.push(record);
 			for (const hit of [face, handle]) {
 				hit.userData.chartDrawer = record;
@@ -320,7 +320,7 @@ export function buildChartBureau({
 					Math.min(Math.abs(to - drawer.position.z), dt * 0.75);
 				const moving = drawer.position.z !== to;
 				if (moving || record.moving)
-					drawerMotion(drawer, moving, !open);
+					drawerMotion(record, moving, !open);
 				record.moving = moving;
 			}
 		},

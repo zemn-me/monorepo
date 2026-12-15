@@ -736,13 +736,10 @@ export async function createReadingRoom(
 	const drawers = [];
 	const cards = [
 		[profile.author.toUpperCase(), profile.host, profile.email],
-		[
-			'CURRICULUM VITAE',
-			profile.role, profile.skills,
-		],
+		['CURRICULUM VITAE', profile.role, profile.skills],
 		[
 			'LIBRARY CATALOGUE',
-			`Annual volumes, ${years[years.length-1]}–${years[0]}`,
+			`Annual volumes, ${years[years.length - 1]}–${years[0]}`,
 			'Essays and correspondence at the side table.',
 		],
 	];
@@ -766,8 +763,9 @@ export async function createReadingRoom(
 			piece.position.set(x, y, z);
 			piece.scale.set(w, h, d);
 			drawer.add(piece);
+			return piece;
 		}
-		board(0, -0.053, -0.2, 0.7, 0.018, 0.41);
+		const bottom = board(0, -0.053, -0.2, 0.7, 0.018, 0.41);
 		board(-0.34, 0, -0.2, 0.017, 0.1, 0.41);
 		board(0.34, 0, -0.2, 0.017, 0.1, 0.41);
 		board(0, 0, -0.405, 0.7, 0.1, 0.018);
@@ -794,7 +792,7 @@ export async function createReadingRoom(
 			piece.userData.drawer = i;
 			targets.push(piece);
 		}
-		drawers.push({ drawer, open: false, travel: 0, moving: false });
+		drawers.push({ drawer, bottom, open: false, travel: 0, moving: false });
 	}
 	for (const x of [-1.12, 1.12])
 		for (const z of [dz - 0.38, dz + 0.38]) {
@@ -1424,7 +1422,7 @@ export async function createReadingRoom(
 		};
 	}
 	const charge = panelMeter(
-		-0.70,
+		-0.7,
 		'Accumulator',
 		[
 			[0, '0'],
@@ -1581,7 +1579,7 @@ export async function createReadingRoom(
 		c.fillStyle = '#675438';
 		c.font = '27px monospace';
 		c.fillText(profile.author.toUpperCase(), 62, 82);
-		c.fillText(profile.host.toUpperCase()+'  /  ARCHIVE', 818, 82);
+		c.fillText(profile.host.toUpperCase() + '  /  ARCHIVE', 818, 82);
 		c.strokeStyle = '#a78b62';
 		for (const x of [62, 818]) {
 			c.beginPath();
@@ -1639,9 +1637,11 @@ export async function createReadingRoom(
 	book.castShadow = false;
 	book.receiveShadow = false;
 	let rigHeight = 0;
-	let yaw = 0, pitch = 0;
+	let yaw = 0,
+		pitch = 0;
 	function enterDoorway() {
-		const eye = [-1.6, 1.65, 2.08], at = [0.1, 1.35, -1.49];
+		const eye = [-1.6, 1.65, 2.08],
+			at = [0.1, 1.35, -1.49];
 		if (session) {
 			rig.position.set(eye[0], rigHeight, eye[2]);
 			rig.rotation.y = Math.atan2(eye[0] - at[0], eye[2] - at[2]);
@@ -1767,6 +1767,39 @@ export async function createReadingRoom(
 		held.visible = false;
 		scene.attach(held);
 	}
+	// The empty bays between shelves are storage space too.
+	const bookcaseBounds = new T.Box3(
+		new T.Vector3(shelfX - 1.22, 0, shelfZ - 0.29),
+		new T.Vector3(shelfX + 1.22, 3.02, shelfZ + 0.29)
+	);
+	// Check the whole spread, including the sightline to its edges. A centre ray
+	// alone misses a shelf lip or lamp crossing the corner of a readable page.
+	function readingClearance(eye, center, orientation, width, height) {
+		const probe = new T.Raycaster(),
+			origin = new T.Vector3(),
+			offset = new T.Vector3();
+		eye.getWorldPosition(origin);
+		let fraction = 1;
+		for (const u of [-0.5, 0, 0.5]) {
+			for (const v of [-0.5, 0, 0.5]) {
+				offset
+					.set(u * width, v * height, 0)
+					.applyQuaternion(orientation)
+					.add(center)
+					.sub(origin);
+				const reach = offset.length();
+				probe.set(origin, offset.normalize());
+				probe.far = reach + 0.04;
+				const shelf = probe.ray.intersectBox(bookcaseBounds, offset);
+				const available = Math.min(
+					firstSolidHit(probe)?.distance ?? Infinity,
+					shelf ? origin.distanceTo(shelf) : Infinity
+				);
+				fraction = Math.min(fraction, (available - 0.04) / reach);
+			}
+		}
+		return T.MathUtils.clamp(fraction, 0.1, 1);
+	}
 	function openItem(obj, controller) {
 		returnItem();
 		source = obj;
@@ -1785,27 +1818,49 @@ export async function createReadingRoom(
 		held.visible = true;
 		printHeld();
 		held.scale.setScalar(1);
+		const eye = session ? renderer.xr.getCamera() : camera;
+		const width = 0.64 * openFormat.scale.x,
+			height = 0.37 * openFormat.scale.y;
+		let inHand = false;
 		if (controller && renderer.xr.getSession().inputSources.length > 1) {
 			controller.add(held);
 			held.position.set(0, 0.075, -0.21);
 			held.rotation.set(-0.6, 0, 0);
 			held.scale.setScalar(0.77);
-		} else {
-			const eye = session ? renderer.xr.getCamera() : camera;
+			inHand =
+				readingClearance(
+					eye,
+					held.getWorldPosition(new T.Vector3()),
+					held.getWorldQuaternion(new T.Quaternion()),
+					width * 0.77,
+					height * 0.77
+				) === 1;
+		}
+		if (!inHand) {
 			scene.add(held);
 			eye.getWorldQuaternion(held.quaternion);
+			const origin = eye.getWorldPosition(new T.Vector3());
 			const distance = session
 				? 0.62
 				: Math.max(
 						0.58,
-						0.38 /
-							Math.tan(T.MathUtils.degToRad(camera.fov / 2)) /
-							camera.aspect
+						(width * 0.56) /
+							(Math.tan(T.MathUtils.degToRad(camera.fov / 2)) *
+								camera.aspect)
 					);
 			held.position
 				.set(0, -0.055, -distance)
 				.applyQuaternion(held.quaternion)
-				.add(eye.getWorldPosition(new T.Vector3()));
+				.add(origin);
+			const clearance = readingClearance(
+				eye,
+				held.position,
+				held.quaternion,
+				width,
+				height
+			);
+			held.position.lerp(origin, 1 - clearance);
+			held.scale.setScalar(clearance);
 		}
 		const end = held.position.clone();
 		const origin = held.parent.worldToLocal(
@@ -1814,12 +1869,12 @@ export async function createReadingRoom(
 		transfer = {
 			from: origin,
 			to: end,
+			size: held.scale.x,
 			start: performance.now(),
 			returning: false,
 		};
 		held.position.copy(origin);
 		held.scale.multiplyScalar(0.65);
-
 	}
 	function shelve() {
 		if (!source) return;
@@ -1829,6 +1884,7 @@ export async function createReadingRoom(
 		transfer = {
 			from: held.position.clone(),
 			to: home,
+			size: held.scale.x,
 			start: performance.now(),
 			returning: true,
 		};
@@ -1843,8 +1899,14 @@ export async function createReadingRoom(
 	scene.add(floorTarget);
 	targets.push(floorTarget);
 	function walk(point) {
-		const x = T.MathUtils.clamp(point.x, -3.55, 3.55),
-			z = T.MathUtils.clamp(point.z, -2.65, 3.1);
+		const x = T.MathUtils.clamp(point.x, -3.55, 3.55);
+		// Leave an arm's length of reading space along the front and ends of the bookcase.
+		const nearBookcase = Math.abs(x - shelfX) < 1.22 + 0.45;
+		const z = T.MathUtils.clamp(
+			point.z,
+			nearBookcase ? bookcaseBounds.max.z + 0.75 : -2.65,
+			3.1
+		);
 		if (
 			(Math.abs(x) < 1.45 && z > -1.38 && z < -0.12) ||
 			(x > 2.85 && z > -0.99 && z < 1.36) ||
@@ -1894,6 +1956,14 @@ export async function createReadingRoom(
 		}
 		return false;
 	}
+	function firstSolidHit(ray) {
+		return ray.intersectObjects(scene.children, true).find(h => {
+			if (!h.object.isMesh || h.object === floorTarget) return false;
+			for (let p = h.object; p; p = p.parent)
+				if (!p.visible || p === rig || p === held) return false;
+			return true;
+		});
+	}
 	function pick(controller = null, selectedHit = null) {
 		const hit =
 			selectedHit ||
@@ -1906,15 +1976,7 @@ export async function createReadingRoom(
 		if (!hit) return;
 		if (!source) {
 			// Prevent reaching through a desk or a shelf to an object on the far side.
-			const solidHit = ray
-				.intersectObjects(scene.children, true)
-				.find(h => {
-					if (!h.object.isMesh || h.object === floorTarget)
-						return false;
-					for (let p = h.object; p; p = p.parent)
-						if (!p.visible || p === rig) return false;
-					return true;
-				});
+			const solidHit = firstSolidHit(ray);
 			if (solidHit && solidHit.distance + 0.018 < hit.distance) return;
 		}
 		if (source) {
@@ -2263,11 +2325,12 @@ export async function createReadingRoom(
 		if (ed.kind === 'leaflet' || obj.userData.letter) sound.paper(contact);
 		else sound.book(contact, grams, settingDown);
 	}
-	function drawerMotion(drawer, moving, closing) {
+	function drawerMotion({ drawer, bottom }, moving, closing) {
 		if (sound)
 			sound.drawer(
 				drawer,
 				drawer.getWorldPosition(contact),
+				bottom.scale.x * bottom.scale.z,
 				moving,
 				closing
 			);
@@ -2285,7 +2348,7 @@ export async function createReadingRoom(
 			held.position.lerpVectors(transfer.from, transfer.to, ease);
 			held.position.y += 0.07 * Math.sin(t * Math.PI);
 			const size =
-				(held.parent === scene ? 1 : 0.77) *
+				transfer.size *
 				(transfer.returning ? 1 - 0.35 * ease : 0.65 + 0.35 * ease);
 			held.scale.setScalar(size);
 			if (t === 1) {
@@ -2303,7 +2366,7 @@ export async function createReadingRoom(
 				Math.min(Math.abs(to - d.travel), dt * 0.85);
 			d.drawer.position.z = dz + 0.44 + d.travel;
 			if (d.moving || d.travel !== to)
-				drawerMotion(d.drawer, d.travel !== to, !d.open);
+				drawerMotion(d, d.travel !== to, !d.open);
 			d.moving = d.travel !== to;
 		}
 		if (winding > 0) {
@@ -2318,7 +2381,7 @@ export async function createReadingRoom(
 		if (pullTime) {
 			const t = Math.min(1, (now - pullTime) / 330);
 			chain.scale.y = 1 + 0.23 * Math.sin(Math.PI * t);
-			if (switchPending && t >= 1/3) {
+			if (switchPending && t >= 1 / 3) {
 				lamp.intensity = lamp.intensity ? 0 : electric * 0.65;
 				bulb.emissiveIntensity = lamp.intensity ? 0.48 : 0;
 				switchPending = false;
