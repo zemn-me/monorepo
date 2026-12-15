@@ -1,10 +1,6 @@
 import { pictureFrame } from './picture-frame.js';
 import * as T from 'three';
-import {
-	formatCoordinates,
-	seasonalHeroes,
-} from '#root/project/me/zemn/assets/seasonal-heroes/index.js';
-import { autumn, spring, summer, winter } from '#root/ts/time/season.js';
+import { seasonalHeroes } from '#root/project/me/zemn/assets/seasonal-heroes/index.js';
 import { wallSwitch } from './light-switch.js';
 import { hangFromRail } from './picture-rail.js';
 import { shell } from './room-dimensions.js';
@@ -16,12 +12,6 @@ export async function hangSeasonalGallery(
 	loader: T.TextureLoader
 ) {
 	const { scene, dark, brass, paper, mat, surface, cube } = workshop;
-	const seasons = {
-		[winter]: 'Winter',
-		[spring]: 'Spring',
-		[summer]: 'Summer',
-		[autumn]: 'Autumn',
-	} as const;
 	const prints = [...new Set(Object.values(seasonalHeroes))];
 	const lamps: T.SpotLight[] = [];
 	const lining = mat(0xffe4b6, {
@@ -86,10 +76,7 @@ export async function hangSeasonalGallery(
 						new T.Vector3(side * 0.36, outerH / 2 - 0.02, -0.016)
 				)
 			);
-			const names = ([winter, spring, summer, autumn] as const)
-				.filter(season => seasonalHeroes[season] === hero)
-				.map(season => workshop.text(seasons[season]));
-			const engraving = surface(960, 152, (c, w, h) => {
+			const engraving = surface(960, 106, (c, w, h) => {
 				c.fillStyle = '#c6a76b';
 				c.fillRect(0, 0, w, h);
 				c.strokeStyle = '#7d623b';
@@ -97,25 +84,14 @@ export async function hangSeasonalGallery(
 				c.strokeRect(8, 8, w - 16, h - 16);
 				c.fillStyle = '#2c2115';
 				c.textAlign = 'center';
-				c.font = 'bold 54px Georgia';
-				c.fillText(hero.caption, w / 2, 68, w - 42);
-				c.font = '38px Georgia';
-				c.fillText(
-					[
-						names.join(' / '),
-						...(hero.latLng
-							? [formatCoordinates(hero.latLng)]
-							: []),
-					].join(' · '),
-					w / 2,
-					122,
-					w - 40
-				);
+				c.textBaseline = 'middle';
+				c.font = '54px Georgia';
+				c.fillText(hero.caption, w / 2, h / 2, w - 42);
 			});
 			const plateY = -sightH / 2 - breadth * 0.54;
-			board(brass, plateY, 0.026, 0.257, 0.04, 0.012);
+			board(brass, plateY, 0.026, 0.257, 0.03, 0.012);
 			piece(
-				new T.PlaneGeometry(0.253, 0.038),
+				new T.PlaneGeometry(0.253, 0.028),
 				mat(0xffffff, {
 					map: engraving.texture,
 					metalness: 0.24,
