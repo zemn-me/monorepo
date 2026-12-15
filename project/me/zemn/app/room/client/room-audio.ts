@@ -30,7 +30,8 @@ export function createStudyAudio() {
 	let acoustics: ReturnType<typeof createRoomAcoustics> | undefined;
 	let closed = false,
 		lastBeat = -1,
-		nextRain = 0;
+		nextRain = 0,
+		nextCrackle = 0;
 	// The glass and solid wall patches radiate independently into the room.
 	const rainSurfaces = [
 		{
@@ -155,6 +156,8 @@ export function createStudyAudio() {
 		clock: Point,
 		unit: Point,
 		load: number,
+		hearth: Point,
+		fireLevel: number,
 		weather: Climate,
 		wind: Wind,
 		ms: number
@@ -162,6 +165,10 @@ export function createStudyAudio() {
 		if (closed || ctx?.state !== 'running' || document.hidden) return;
 		acoustics?.update(eye);
 		updateBlower(unit, load);
+		if (fireLevel > 0.1 && ctx.currentTime >= nextCrackle) {
+			play(synth.fireCrackle, hearth, 0.1 * fireLevel);
+			nextCrackle = ctx.currentTime + 0.22 + Math.random() * 1.7;
+		}
 		const l = ctx.listener;
 		if (l.positionX) {
 			for (const [axis, k] of [

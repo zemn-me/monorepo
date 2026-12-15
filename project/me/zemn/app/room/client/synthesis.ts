@@ -527,3 +527,15 @@ export function blower() {
 	}
 	return out;
 }
+
+export function fireCrackle() {
+	const out = samples(0.09);
+	const decay = between(0.002, 0.009);
+	let previous = 0;
+	for (let i = 0; i < out.length; i++) {
+		const pressure = between(-0.24, 0.24);
+		out[i] = (pressure - previous) * Math.exp(-i / (sampleRate * decay));
+		previous = pressure;
+	}
+	return out;
+}

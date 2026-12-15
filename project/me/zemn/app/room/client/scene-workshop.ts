@@ -214,7 +214,7 @@ export function createSceneWorkshop(
 				scene.add(inst);
 			}
 		scene.traverse(o => {
-			if (o instanceof T.Mesh) {
+			if (o instanceof T.Mesh && !o.userData.emitsLight) {
 				o.castShadow = true;
 				o.receiveShadow = true;
 			}

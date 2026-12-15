@@ -109,7 +109,7 @@ export async function createReadingRoom(
 		workshop;
 	const targets: T.Object3D[] = [];
 	buildArchitecture(workshop, floorMap, targets);
-	buildHearth(workshop);
+	const hearth = buildHearth(workshop);
 	const window = buildSashWindow(workshop, targets);
 	hangWallArt(workshop, arms);
 	hangSeasonalGallery(workshop, targets, prints);
@@ -275,6 +275,7 @@ export async function createReadingRoom(
 		const displayed = weather.advance(now);
 		const wind = windAt(date.getTime(), displayed);
 		const fanLoad = heatPump.update(displayed.temp, elapsed);
+		const fireLevel = hearth.advance(heatPump.fireLit, dt);
 		plants.advance(fanLoad, dt);
 		setTime(displayed.hour, displayed.localMinute);
 		terrestrial.setLocation(displayed.latitude, displayed.longitude);
@@ -293,6 +294,8 @@ export async function createReadingRoom(
 				clock.position,
 				heatPump.position,
 				fanLoad,
+				hearth.position,
+				fireLevel,
 				displayed,
 				wind,
 				date.getTime()

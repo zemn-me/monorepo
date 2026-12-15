@@ -89,7 +89,8 @@ export function buildHeatPump({ scene, box, mat, black }: SceneWorkshop) {
 		speedIndex = 0,
 		phase = 0,
 		timer = 0;
-	let mode: Mode = 'idle';
+	let demand: Mode = 'idle';
+	let cooling = false;
 	const settings = {
 		power: true,
 		mode: modes[0] as (typeof modes)[number],
@@ -101,6 +102,9 @@ export function buildHeatPump({ scene, box, mat, black }: SceneWorkshop) {
 	};
 	return {
 		position: hinge.position,
+		get fireLit() {
+			return demand === 'heating';
+		},
 		settings,
 		press(key: RemoteKey) {
 			switch (key) {
@@ -112,7 +116,7 @@ export function buildHeatPump({ scene, box, mat, black }: SceneWorkshop) {
 				case 'Mode':
 					modeIndex = (modeIndex + 1) % modes.length;
 					settings.mode = modes[modeIndex]!;
-					mode = 'idle';
+					cooling = false;
 					break;
 				case 'Temp +':
 				case 'Temp −':
@@ -147,18 +151,16 @@ export function buildHeatPump({ scene, box, mat, black }: SceneWorkshop) {
 				if (timer === 0) settings.power = false;
 			}
 			const delta = temp - settings.temperature;
-			if (!settings.power || settings.mode === 'Fan') mode = 'idle';
-			else if (settings.mode === 'Heat')
-				mode =
-					delta < (mode === 'heating' ? 0 : -0.5)
-						? 'heating'
-						: 'idle';
-			else if (settings.mode === 'Cool')
-				mode =
-					delta > (mode === 'cooling' ? 0 : 0.5) ? 'cooling' : 'idle';
-			else mode = heatPumpMode(temp, mode, settings.temperature);
+			demand = heatPumpMode(temp, demand, settings.temperature);
+			cooling =
+				settings.power &&
+				(settings.mode === 'Cool'
+					? delta > (cooling ? 0 : 0.5)
+					: settings.mode === 'Auto' && demand === 'cooling');
 			const running =
-				settings.power && (mode !== 'idle' || settings.mode === 'Fan');
+				settings.power &&
+				demand !== 'heating' &&
+				(cooling || settings.mode === 'Fan');
 			const automatic =
 				settings.mode === 'Fan'
 					? 0.5
@@ -173,9 +175,7 @@ export function buildHeatPump({ scene, box, mat, black }: SceneWorkshop) {
 				phase = (phase + dt * 0.7) % (2 * Math.PI);
 			const angle = settings.swing
 				? -0.86 + 0.42 * Math.sin(phase)
-				: mode === 'heating'
-					? -0.68
-					: -1.13;
+				: -1.13;
 			hinge.rotation.x = T.MathUtils.damp(
 				hinge.rotation.x,
 				running ? angle : 0,

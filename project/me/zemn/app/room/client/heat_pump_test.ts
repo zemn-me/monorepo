@@ -1,3 +1,6 @@
+import * as T from 'three';
+import { buildHearth } from './hearth.js';
+import { createSceneWorkshop } from './scene-workshop.js';
 import { expect, test } from '@jest/globals';
 import { heatPumpMode } from './heat-pump.js';
 
@@ -16,4 +19,24 @@ test('a warming day moves from heating through standby into cooling without cycl
 		'cooling',
 		'idle',
 	]);
+});
+
+test('the summer front clears the live grate, then returns after the fire dies away', () => {
+	const scene = new T.Scene();
+	const surface = new T.Texture();
+	const workshop = createSceneWorkshop(scene, surface, surface, surface);
+	const fire = buildHearth(workshop);
+	const cover = scene.getObjectByName('Cast-iron summer front')!;
+	const light = scene.getObjectByName('Firelight') as T.PointLight;
+	fire.advance(false, 0.05);
+	expect(cover.visible).toBe(true);
+	expect(light.intensity).toBe(0);
+	fire.advance(true, 1);
+	expect(cover.visible).toBe(false);
+	expect(light.intensity).toBeGreaterThan(0);
+	fire.advance(false, 0.05);
+	expect(cover.visible).toBe(false);
+	fire.advance(false, 2);
+	expect(light.intensity).toBe(0);
+	expect(cover.visible).toBe(true);
 });

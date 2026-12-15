@@ -232,15 +232,18 @@ test('the desk globe sits on the blotter and turns independently of its base', (
 	expect(globe.stand.rotation.y).toBe(0.24);
 });
 
-test('the drawer remote suspends heating and cooling until pressed again', () => {
+test('cold lights the hearth independently of AC power and warm weather restores cooling', () => {
 	const { drawers, heatPump, targets } = furniture();
 	const remote = drawers[2]!.drawer.getObjectByName('Heat pump remote')!;
 	const body = remote.getObjectByName('Power')!;
 	expect(targets).toContain(body);
-	expect(heatPump.update(12, 1)).toBeGreaterThan(0);
+	expect(heatPump.update(12, 1)).toBe(0);
+	expect(heatPump.fireLit).toBe(true);
 	body.userData.pressSwitch();
 	expect(heatPump.update(12, 1)).toBe(0);
+	expect(heatPump.fireLit).toBe(true);
 	expect(heatPump.update(30, 1)).toBe(0);
+	expect(heatPump.fireLit).toBe(false);
 	body.userData.pressSwitch();
 	expect(heatPump.update(30, 1)).toBeGreaterThan(0);
 });
@@ -260,9 +263,11 @@ test('the handset controls the setpoint, fan output, vane and shutoff timer', ()
 	press('Temp +');
 	expect(heatPump.update(22, 1)).toBe(0);
 	press('Mode');
-	expect(heatPump.update(10, 1)).toBeGreaterThan(0);
+	expect(heatPump.update(10, 1)).toBe(0);
+	expect(heatPump.fireLit).toBe(true);
 	press('Mode');
 	press('Fan');
+	expect(heatPump.update(10, 1)).toBe(0);
 	const low = heatPump.update(22, 1);
 	press('Fan');
 	expect(heatPump.update(22, 1)).toBeGreaterThan(low);

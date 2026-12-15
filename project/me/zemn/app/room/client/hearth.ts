@@ -1,3 +1,5 @@
+import * as T from 'three';
+import { buildGrateFire } from './grate-fire.js';
 import type { SceneWorkshop } from './scene-workshop.js';
 import { railTop } from './picture-rail.js';
 import { shell } from './room-dimensions.js';
@@ -24,15 +26,26 @@ export function buildHearth(w: SceneWorkshop) {
 		'metal'
 	);
 	const tile = w.mat(0x41685e, { roughness: 0.24 });
+	const lintel = 0.85;
 	w.box(
 		w.green,
 		x,
-		shell.ceiling / 2,
+		(shell.ceiling + lintel) / 2,
 		back - 0.145,
 		1.25,
-		shell.ceiling,
+		shell.ceiling - lintel,
 		0.38
 	);
+	for (const side of [-1, 1])
+		w.box(
+			w.green,
+			x + side * 0.485,
+			lintel / 2,
+			back - 0.145,
+			0.28,
+			lintel,
+			0.38
+		);
 	w.box(w.cream, x, 3.39, back - 0.32, 1.33, 0.13, 0.13);
 	w.box(w.cream, x, railTop - 0.023, back - 0.344, 1.29, 0.046, 0.02);
 	for (const side of [-1, 1]) {
@@ -49,7 +62,33 @@ export function buildHearth(w: SceneWorkshop) {
 	}
 	w.box(slate, x, 0.023, back - 0.33, 1.46, 0.046, 0.66);
 	const front = back - 0.36;
-	w.box(iron, x, 0.45, front, 0.97, 0.82, 0.065);
+	const mortar = w.mat(0x322b26, { roughness: 1 });
+	const firebrick = w.mat(0x594037, { roughness: 0.98 });
+	w.box(mortar, x, 0.45, front + 0.18, 0.97, 0.82, 0.025);
+	for (let row = 0; row < 10; row++) {
+		for (let column = -2; column <= 2; column++) {
+			const left = Math.max(
+				-0.35,
+				(column - (row % 2) / 2) * 0.18 - 0.088
+			);
+			const right = Math.min(
+				0.35,
+				(column - (row % 2) / 2) * 0.18 + 0.088
+			);
+			if (right > left)
+				w.box(
+					firebrick,
+					x + (left + right) / 2,
+					0.087 + 0.078 * row,
+					front + 0.166,
+					right - left,
+					0.074,
+					0.012
+				);
+		}
+	}
+	for (const side of [-1, 1])
+		w.box(iron, x + side * 0.35, 0.45, front + 0.06, 0.024, 0.82, 0.23);
 	for (const side of [-1, 1]) {
 		const jamb = x + side * 0.565;
 		w.box(w.dark, jamb, 0.51, front - 0.03, 0.158, 0.93, 0.13);
@@ -68,29 +107,45 @@ export function buildHearth(w: SceneWorkshop) {
 	}
 	w.box(w.dark, x, 0.98, front - 0.033, 1.3, 0.18, 0.14);
 	w.box(w.trim, x, 1.093, front - 0.055, 1.41, 0.053, 0.23);
-	// A removable, pressed-iron summer front closes the disused grate.
-	const cover = w.mesh(w.cube, iron, x, 0.449, front - 0.042);
-	cover.name = 'Cast-iron summer front';
-	cover.scale.set(0.677, 0.79, 0.02);
+	const summerFront = new T.Group();
+	summerFront.name = 'Cast-iron summer front';
+	w.scene.add(summerFront);
+	function relief(
+		material: T.Material,
+		dx: number,
+		y: number,
+		depth: number,
+		width: number,
+		height: number,
+		thickness: number,
+		rotation = 0
+	) {
+		const part = new T.Mesh(w.cube, material);
+		part.position.set(x + dx, y, front - depth);
+		part.scale.set(width, height, thickness);
+		part.rotation.z = rotation;
+		summerFront.add(part);
+	}
+	relief(iron, 0, 0.449, 0.042, 0.677, 0.79, 0.02);
 	for (const dx of [-0.306, 0.306])
-		w.box(polishedIron, x + dx, 0.45, front - 0.056, 0.014, 0.735, 0.01);
+		relief(polishedIron, dx, 0.45, 0.056, 0.014, 0.735, 0.01);
 	for (let i = 0; i < 9; i++) {
 		const angle = (i - 4) * 0.295;
-		const length = 0.29;
-		w.box(
+		relief(
 			polishedIron,
-			x + (Math.sin(angle) * length) / 2,
-			0.38 + (Math.cos(angle) * length) / 2,
-			front - 0.058,
+			Math.sin(angle) * 0.145,
+			0.38 + Math.cos(angle) * 0.145,
+			0.058,
 			0.012,
-			length,
+			0.29,
 			0.009,
-			0,
-			0,
 			-angle
 		);
 	}
-	w.ball(polishedIron, x, 0.385, front - 0.062, 0.047, 0.03, 0.014);
+	const boss = new T.Mesh(w.sphere, polishedIron);
+	boss.position.set(x, 0.385, front - 0.062);
+	boss.scale.set(0.047, 0.03, 0.014);
+	summerFront.add(boss);
 	// The breast carries its shaft straight through the ceiling.
 	const brick = w.mat(0x805240),
 		clay = w.mat(0xa46549);
@@ -109,4 +164,13 @@ export function buildHearth(w: SceneWorkshop) {
 		clay
 	);
 	w.disc(w.black, x, shell.ceiling + 1.701, back - 0.13, 0.095, 0.002);
+	const fire = buildGrateFire(w, x, front);
+	return {
+		position: fire.position,
+		advance(lit: boolean, dt: number) {
+			const strength = fire.advance(lit, dt);
+			summerFront.visible = !lit && strength === 0;
+			return strength;
+		},
+	};
 }
