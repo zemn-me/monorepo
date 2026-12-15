@@ -68,7 +68,9 @@ actions marked for local execution still run on your machine.
 `ci` includes `remote`. PR presubmits use `ci-presubmit`, which disables local
 result and build-event uploads. Their isolated credential must be **CAS-only**:
 RBE needs permission to upload input blobs, while action-cache updates remain
-denied server-side. Staging and submit use their writable key; jobs without
+denied server-side. The main merge queue, staging and submit use the writable
+key with `ci`; other queues retain read-only access. The main queue falls back
+to the read-only key if the writable one is unavailable; jobs without
 credentials use `ci-local`. The selected profile also reaches nested tests.
 
 For uncached tests, rerun the GitHub workflow with debug logging enabled, or set

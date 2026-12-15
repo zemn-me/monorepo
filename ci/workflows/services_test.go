@@ -14,6 +14,7 @@ import (
 )
 
 const marker = "test-only-cache-credential"
+const writableMarker = marker + "-writable"
 const queueBranch = "gh-readonly-queue/main/pr-1"
 const candidateArtifactID = "456"
 const dispatchedURL = "https://github.com/owner/repo/actions/runs/73"
@@ -109,7 +110,10 @@ func nodeAction(args []string) error {
 			alias, _, _ := strings.Cut(line, ":")
 			switch alias {
 			case "buildbuddy_api_key":
-				if err := appendLine(os.Getenv("GITHUB_OUTPUT"), "buildbuddy_api_key="+marker); err != nil {
+				if os.Getenv("CACHE_SECRET") == "readonly-only" {
+					return fmt.Errorf("fixture writable cache key unavailable")
+				}
+				if err := appendLine(os.Getenv("GITHUB_OUTPUT"), "buildbuddy_api_key="+writableMarker); err != nil {
 					return err
 				}
 			case "readonly_buildbuddy_api_key":

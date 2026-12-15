@@ -6,10 +6,12 @@ PR Presubmit uses the separate `github-presubmit-cache` WIF pool, granted only
 its BuildBuddy key. The key must have CAS-write permission for execution inputs
 and no action-cache-write permission. Keep PR identities out of the deployment
 pool and service-account impersonation grants. Cached artifacts and this key
-are accessible to PR code; cache only non-sensitive outputs. Presubmit uses
-`ci-presubmit` for RBE, disabling local result and build-event uploads, and
-falls back to `ci-local` when credentials are unavailable. Staging and submit
-retain their writable key and use `ci`.
+are accessible to PR code; cache only non-sensitive outputs. The main merge
+queue has a distinct WIF scope for the writable cache key and uses `ci`,
+warming the cache during its required build instead of after merge. Ordinary
+PRs and other queues use `ci-presubmit` (read-only action cache); main falls back
+to it if its writable key is unavailable. Jobs without a key use `ci-local`.
+Keep the new scope out of service-account impersonation and deployment grants.
 
 Submit publishes one bundle per main SHA for both production and staging. Reuse
 it only from a Submit push run for that SHA. Build outside `pulumi_deploy`.
