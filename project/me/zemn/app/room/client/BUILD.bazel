@@ -73,6 +73,7 @@ ts_project(
     ],
     visibility = ["//:__subpackages__"],
     deps = [
+        "//:node_modules/@fortawesome/free-solid-svg-icons",
         "//:node_modules/@types/node",
         "//:node_modules/@types/three",
         "//:node_modules/temporal-polyfill",
