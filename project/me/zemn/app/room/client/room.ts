@@ -121,7 +121,8 @@ export async function createReadingRoom(
 		hide,
 		profile,
 		bookcase.years,
-		targets
+		targets,
+		heatPump.togglePower
 	);
 	const seats = placeChairs(workshop, targets);
 	const lighting = buildReadingLights(workshop, targets, sound);

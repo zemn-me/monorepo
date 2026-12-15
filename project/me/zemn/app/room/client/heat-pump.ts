@@ -78,10 +78,16 @@ export function buildHeatPump({ scene, box, mat, black }: SceneWorkshop) {
 		);
 	}
 	let mode: Mode = 'idle';
+	let enabled = true;
 	return {
 		position: hinge.position,
+		togglePower() {
+			enabled = !enabled;
+			mode = 'idle';
+			return enabled;
+		},
 		update(temp: number, dt: number) {
-			mode = heatPumpMode(temp, mode);
+			mode = enabled ? heatPumpMode(temp, mode) : 'idle';
 			const load =
 				mode === 'idle'
 					? 0

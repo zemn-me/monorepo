@@ -76,7 +76,7 @@ export function wallSwitch(
 	}
 	lever.rotation.x = 2.35;
 	for (const mesh of plate.children) {
-		mesh.userData.toggleLight = toggle;
+		mesh.userData.togglePower = toggle;
 		targets.push(mesh);
 	}
 	if (withPlug) {

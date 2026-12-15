@@ -1,5 +1,6 @@
 import { expect, test } from '@jest/globals';
 import * as T from 'three';
+import { buildHeatPump } from './heat-pump.js';
 import { buildChartBureau } from './bureau.js';
 import { placeChairs } from './chairs.js';
 import { buildTerrestrialGlobe } from './globe.js';
@@ -26,12 +27,14 @@ function furniture() {
 	});
 	const profile = { author: 'A', role: '', host: '', skills: '', email: '' };
 	const targets: T.Object3D[] = [];
+	const heatPump = buildHeatPump(workshop);
 	const desk = buildWritingDesk(
 		workshop,
 		texture,
 		profile,
 		['2009'],
-		targets
+		targets,
+		heatPump.togglePower
 	);
 	const bureau = buildChartBureau({
 		...workshop,
@@ -55,6 +58,7 @@ function furniture() {
 	expect(drawers).toHaveLength(9);
 	return {
 		scene,
+		heatPump,
 		drawers,
 		globe,
 		targets,
@@ -73,7 +77,7 @@ function fixtureBounds(scene: T.Scene, drawers: { drawer: T.Group }[]) {
 	scene.traverse(mesh => {
 		if (
 			!(mesh instanceof T.Mesh) ||
-			drawers.some(d => d.drawer === mesh.parent)
+			drawers.some(d => d.drawer.getObjectById(mesh.id))
 		)
 			return;
 		const geometry = mesh.geometry;
@@ -221,4 +225,17 @@ test('the desk globe sits on the blotter and turns independently of its base', (
 		globe.pin.getWorldPosition(new T.Vector3()).distanceTo(pin)
 	).toBeGreaterThan(0.05);
 	expect(globe.stand.rotation.y).toBe(0.24);
+});
+
+test('the drawer remote suspends heating and cooling until pressed again', () => {
+	const { drawers, heatPump, targets } = furniture();
+	const remote = drawers[2]!.drawer.getObjectByName('Heat pump remote')!;
+	const body = remote.children[0]!;
+	expect(targets).toContain(body);
+	expect(heatPump.update(12, 1)).toBeGreaterThan(0);
+	body.userData.togglePower();
+	expect(heatPump.update(12, 1)).toBe(0);
+	expect(heatPump.update(30, 1)).toBe(0);
+	body.userData.togglePower();
+	expect(heatPump.update(30, 1)).toBeGreaterThan(0);
 });
