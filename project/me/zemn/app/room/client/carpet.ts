@@ -1,4 +1,9 @@
-import { rug as footprint } from './room-dimensions.js';
+import { qomField, oaxacanFlatweave, weave } from './woven-rugs.js';
+import {
+	centralRug as footprint,
+	deskRug,
+	bookcaseRug,
+} from './room-dimensions.js';
 import { soundsLike } from './contact-material.js';
 import type * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
@@ -20,7 +25,7 @@ export function layCarpet(
 		) {
 			c.save();
 			c.translate(
-				(x / footprint.width + 0.5) * w,
+				((x - footprint.x) / footprint.width + 0.5) * w,
 				((z - footprint.z) / footprint.depth + 0.5) * h
 			);
 			c.scale((rx * w) / 5.25, (rz * h) / 3.38);
@@ -36,7 +41,7 @@ export function layCarpet(
 			for (const z of [-1.13, -0.37]) occlusion(x, z, 0.18, 0.15, 0.82);
 	}).texture;
 	const rug = picture(
-		0,
+		footprint.x,
 		0.009,
 		footprint.z,
 		footprint.width,
@@ -45,4 +50,28 @@ export function layCarpet(
 		-Math.PI / 2
 	);
 	soundsLike(rug.material, 'fabric');
+	for (const [area, pattern] of [
+		[deskRug, qomField],
+		[bookcaseRug, oaxacanFlatweave],
+	] as const) {
+		const map = surface(
+			Math.round(area.width * 440),
+			Math.round(area.depth * 440),
+			(c, w, h) => {
+				pattern(c, w, h);
+				weave(c, w, h);
+			}
+		).texture;
+		const textile = picture(
+			area.x,
+			0.008,
+			area.z,
+			area.width,
+			area.depth,
+			map,
+			-Math.PI / 2
+		);
+		textile.material.roughness = 0.96;
+		soundsLike(textile.material, 'fabric');
+	}
 }

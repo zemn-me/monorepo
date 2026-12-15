@@ -1,4 +1,4 @@
-import { floorMaterialAt, rug, shell } from './room-dimensions.js';
+import { floorMaterialAt, rugs, shell } from './room-dimensions.js';
 
 export type Point = { x: number; y: number; z: number };
 const planes = [
@@ -54,7 +54,10 @@ function diffuseResponse(ctx: BaseAudioContext) {
 	const volume = width * depth * shell.ceiling;
 	const area = 2 * (width * depth + (width + depth) * shell.ceiling);
 	// Sabine decay with estimated furnished-room absorption, including the rug.
-	const absorption = 0.13 * area + 0.35 * rug.width * rug.depth + 13;
+	const absorption =
+		0.13 * area +
+		0.35 * rugs.reduce((sum, rug) => sum + rug.width * rug.depth, 0) +
+		13;
 	const rt60 = (0.161 * volume) / absorption;
 	const onset = (2 * ((4 * volume) / area)) / 343;
 	const rate = ctx.sampleRate;
