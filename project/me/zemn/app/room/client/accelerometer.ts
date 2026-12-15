@@ -118,7 +118,7 @@ export function connectAccelerometer(
 	let fixture: T.Group | undefined;
 	function lightPanel(visible: boolean) {
 		if (visible && !fixture)
-			fixture = buildPanelLight(workshop, 3.0, 2.18, 1.57);
+			fixture = buildPanelLight(workshop, targets, 3.0, 3.25, 2.18, 1.57);
 		if (fixture) fixture.visible = visible;
 	}
 	const angles: (number | null)[] = [null, null, null];

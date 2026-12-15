@@ -1,3 +1,4 @@
+import { wallSwitch, lampFlex } from './light-switch.js';
 import type { StudyAudio } from './room-audio.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
@@ -62,25 +63,86 @@ export function buildReadingLights(
 	mesh(new T.TubeGeometry(flex, 18, 0.0034, 6, false), black, 0, 0, 0);
 	disc(brass, lx + 0.13, 0.869, lz - 0.225, 0.016, 0.004);
 	disc(black, lx + 0.13, 0.872, lz - 0.225, 0.01, 0.002);
+	let deskSupply = true;
+	let chainOn = true;
+	function updateDesk() {
+		lamp.intensity = deskSupply && chainOn ? electric * 0.65 : 0;
+		bulb.emissiveIntensity = lamp.intensity ? 0.48 : 0;
+	}
+	const deskPlug = wallSwitch(
+		workshop,
+		targets,
+		scene,
+		[0.58, 0.56, -3.25],
+		0,
+		'Desk lamp socket',
+		on => {
+			deskSupply = on;
+			updateDesk();
+		},
+		true
+	);
+	// Below the grommet the flex follows the back leg, then a low floor cord cover.
+	lampFlex(workshop, [
+		[lx + 0.13, 0.869, lz - 0.225],
+		[1.05, 0.71, -1.2],
+		[1.12, 0.51, -1.2],
+		[1.12, 0.09, -1.2],
+		[1.1, 0.022, -1.27],
+		[1.05, 0.015, -1.33],
+	]);
+	const coverStart = new T.Vector3(1.05, 0.013, -1.33);
+	const coverEnd = new T.Vector3(deskPlug[0], 0.013, -3.13);
+	const cover = mesh(
+		new T.CylinderGeometry(
+			0.021,
+			0.021,
+			coverStart.distanceTo(coverEnd),
+			16
+		),
+		dark,
+		0,
+		0,
+		0
+	);
+	cover.scale.x = 1.4;
+	cover.scale.z = 0.55;
+	cover.position.copy(coverStart).lerp(coverEnd, 0.5);
+	cover.quaternion.setFromUnitVectors(
+		new T.Vector3(0, 1, 0),
+		coverEnd.clone().sub(coverStart).normalize()
+	);
+	lampFlex(workshop, [
+		coverEnd.toArray(),
+		[deskPlug[0], 0.026, -3.16],
+		[deskPlug[0], 0.17, -3.19],
+		[deskPlug[0], 0.4, -3.2],
+		deskPlug,
+	]);
 	// A brass-stemmed opal pendant provides warm room light above the desk.
 	const px = -0.82,
 		pz = -1.95;
-	disc(brass, px, 3.45, pz, 0.1, 0.06);
+	disc(brass, px, 3.465, pz, 0.1, 0.06);
 	disc(brass, px, 3.22, pz, 0.011, 0.44);
 	disc(brass, px, 3.0, pz, 0.066, 0.055);
-	ball(
-		mat(0xffebc6, { emissive: 0xffdb9c, emissiveIntensity: 1.6 }),
-		px,
-		2.86,
-		pz,
-		0.17,
-		0.15,
-		0.17
-	);
+	const opal = mat(0xffebc6, { emissive: 0xffdb9c, emissiveIntensity: 1.6 });
+	ball(opal, px, 2.86, pz, 0.17, 0.15, 0.17);
 	disc(brass, px, 2.86, pz, 0.172, 0.012);
 	const pendant = new T.PointLight(0xffcf9d, electric * 0.52, 0);
 	pendant.position.set(px, 2.69, pz);
 	scene.add(pendant);
+	wallSwitch(
+		workshop,
+		targets,
+		scene,
+		[-0.35, 1.23, 3.335],
+		Math.PI,
+		'Ceiling light switch',
+		on => {
+			pendant.intensity = on ? electric * 0.52 : 0;
+			opal.emissiveIntensity = on ? 1.6 : 0;
+		}
+	);
 	let pullTime = 0;
 	let switchPending = false;
 	function pullChain(position: T.Vector3) {
@@ -94,8 +156,8 @@ export function buildReadingLights(
 			const t = Math.min(1, (now - pullTime) / 330);
 			chain.scale.y = 1 + 0.23 * Math.sin(Math.PI * t);
 			if (switchPending && t >= 1 / 3) {
-				lamp.intensity = lamp.intensity ? 0 : electric * 0.65;
-				bulb.emissiveIntensity = lamp.intensity ? 0.48 : 0;
+				chainOn = !chainOn;
+				updateDesk();
 				switchPending = false;
 			}
 			if (t === 1) pullTime = 0;

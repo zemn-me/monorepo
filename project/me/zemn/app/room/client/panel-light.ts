@@ -1,9 +1,12 @@
+import { wallSwitch } from './light-switch.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
 
 export function buildPanelLight(
 	workshop: SceneWorkshop,
+	targets: T.Object3D[],
 	z: number,
+	switchZ: number,
 	mountHeight: number,
 	focusHeight: number
 ) {
@@ -58,5 +61,18 @@ export function buildPanelLight(
 	panelLight.position.copy(socket).addScaledVector(axis, 0.09);
 	panelLight.target.position.copy(focus);
 	fixture.add(panelLight, panelLight.target);
+	const intensity = panelLight.intensity;
+	wallSwitch(
+		workshop,
+		targets,
+		fixture,
+		[3.83, 1.21, switchZ],
+		-Math.PI / 2,
+		'Panel light switch',
+		on => {
+			panelLight.intensity = on ? intensity : 0;
+			diffuser.material.emissiveIntensity = on ? 0.45 : 0;
+		}
+	);
 	return fixture;
 }

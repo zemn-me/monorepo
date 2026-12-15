@@ -1,3 +1,4 @@
+import { wallSwitch, lampFlex } from './light-switch.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
 
@@ -135,9 +136,37 @@ export function buildBureauLight(
 		o.userData.action = 'bureau-light';
 		targets.push(o);
 	}
-	function switchBureau() {
-		bureauLamp.intensity = bureauLamp.intensity ? 0 : electric * 0.8;
+	let knobOn = true;
+	let supplyOn = true;
+	const plug = wallSwitch(
+		workshop,
+		targets,
+		scene,
+		[3.83, 1.09, -1.14],
+		-Math.PI / 2,
+		'Bureau lamp socket',
+		on => {
+			supplyOn = on;
+			updateLight();
+		},
+		true
+	);
+	// Flex leaves the rear of the bracket, running behind the cabinet to its socket.
+	lampFlex(workshop, [
+		[3.58, 1.18, -0.31],
+		[3.77, 1.18, -0.31],
+		[3.79, 1.03, -0.48],
+		[3.79, 0.97, -0.93],
+		[3.77, 0.98, -1.09],
+		plug,
+	]);
+	function updateLight() {
+		bureauLamp.intensity = knobOn && supplyOn ? electric * 0.8 : 0;
 		glass.emissiveIntensity = bureauLamp.intensity ? 0.48 : 0;
+	}
+	function switchBureau() {
+		knobOn = !knobOn;
+		updateLight();
 		lever.rotateX(Math.PI / 2);
 	}
 	return { bureauLamp, switchBureau };

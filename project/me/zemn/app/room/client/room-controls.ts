@@ -103,10 +103,16 @@ export function createRoomControls({
 			rig.position.set(x, rigHeight, z);
 		} else camera.position.set(x, 1.61, z);
 	}
+	function availableTarget(obj: T.Object3D) {
+		if (obj === spread) return false;
+		for (let p: T.Object3D | null = obj; p; p = p.parent)
+			if (!p.visible) return false;
+		return true;
+	}
 	function mechanismAtRay() {
 		if (reading.isReading) return null;
 		const hit = ray.intersectObjects(
-			targets.filter(o => o.visible && o !== spread),
+			targets.filter(availableTarget),
 			false
 		)[0];
 		if (!hit) return null;
@@ -151,9 +157,7 @@ export function createRoomControls({
 		const hit =
 			selectedHit ||
 			ray.intersectObjects(
-				reading.isReading
-					? [spread]
-					: targets.filter(o => o.visible && o !== spread),
+				reading.isReading ? [spread] : targets.filter(availableTarget),
 				false
 			)[0];
 		if (!hit) return;
@@ -206,6 +210,11 @@ export function createRoomControls({
 		if (data.action === 'leave') {
 			if (session) session.end();
 			else leave();
+			return;
+		}
+		if (data.toggleLight) {
+			sound?.switchSound(obj.getWorldPosition(contact), false);
+			data.toggleLight();
 			return;
 		}
 		if (data.engageAccelerometer) {
