@@ -24,7 +24,8 @@ import { buildBookcase } from './bookcase.js';
 import { buildWritingTable } from './writing-table.js';
 import { connectAccelerometer } from './accelerometer.js';
 import { buildInstrumentPanel } from './instrument-panel.js';
-import { buildClock, clockLogo } from './clock.js';
+import { rasterizeSvg } from './svg-image.js';
+import { buildClock } from './clock.js';
 import { buildArchiveFolio } from './archive-folio.js';
 import { buildWindowWeather } from './window-weather.js';
 import { createBookHandling } from './book-handling.js';
@@ -38,6 +39,7 @@ export async function createReadingRoom(
 	controls: {
 		stage: HTMLElement;
 		clockMark: SVGSVGElement;
+		shield: SVGSVGElement;
 		profile: RoomProfile;
 		getEnvironment: () => LocalEnvironment;
 		leave: () => void;
@@ -59,26 +61,36 @@ export async function createReadingRoom(
 	scene.add(rig);
 	rig.add(camera);
 	const loader = new T.TextureLoader();
-	const [oak, floorMap, rugPhoto, plaster, hide, logo, land, landscape] =
-		await Promise.all([
-			loader.loadAsync(assets.walnut),
-			loader.loadAsync(assets.floorboards),
-			loader.loadAsync(assets.rug),
-			loader.loadAsync(assets.plaster),
-			loader.loadAsync(assets.leather),
-			clockLogo(controls.clockMark),
-			new T.FileLoader<Land>()
-				.setResponseType('json')
-				.loadAsync(assets.globeLand),
-			new T.CubeTextureLoader().loadAsync([
-				assets.posx,
-				assets.negx,
-				assets.posy,
-				assets.negy,
-				assets.posz,
-				assets.negz,
-			]),
-		]);
+	const [
+		oak,
+		floorMap,
+		rugPhoto,
+		plaster,
+		hide,
+		logo,
+		arms,
+		land,
+		landscape,
+	] = await Promise.all([
+		loader.loadAsync(assets.walnut),
+		loader.loadAsync(assets.floorboards),
+		loader.loadAsync(assets.rug),
+		loader.loadAsync(assets.plaster),
+		loader.loadAsync(assets.leather),
+		rasterizeSvg(controls.clockMark, 168),
+		rasterizeSvg(controls.shield, 600),
+		new T.FileLoader<Land>()
+			.setResponseType('json')
+			.loadAsync(assets.globeLand),
+		new T.CubeTextureLoader().loadAsync([
+			assets.posx,
+			assets.negx,
+			assets.posy,
+			assets.negy,
+			assets.posz,
+			assets.negz,
+		]),
+	]);
 	oak.colorSpace = landscape.colorSpace = T.SRGBColorSpace;
 	scene.background = new T.Color();
 	scene.environment = landscape;
@@ -95,7 +107,7 @@ export async function createReadingRoom(
 		workshop;
 	const targets: T.Object3D[] = [];
 	buildArchitecture(workshop, floorMap, targets);
-	await hangWallArt(workshop, loader);
+	hangWallArt(workshop, arms);
 	const terrestrial = buildTerrestrialGlobe({
 		scene,
 		timber,

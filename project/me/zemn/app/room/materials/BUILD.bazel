@@ -8,11 +8,7 @@ md_files(
 )
 
 exports_files(
-    glob([
-        "*.geojson",
-        "*.jpg",
-        "*.svg",
-    ]),
+    glob(["*.jpg"]),
     visibility = ["//project/me/zemn/app/room:__pkg__"],
 )
 

@@ -22,8 +22,7 @@ hashed_public_assets(
     name = "content_addressed",
     outs = ["assets.ts"],
     assets = {
-        "//project/me/zemn/app/room/materials:ne_110m_land.geojson": "globeLand",
-        "//project/me/zemn/app/room/materials:shadwell-shield.svg": "shield",
+        "@natural_earth_land//file": "globeLand",
         "//project/me/zemn/app/room/materials:silk-carpet.jpg": "rug",
     } | {"//project/me/zemn/app/room/materials:" + n + ".jpg": n for n in [
         "posx",
@@ -65,6 +64,7 @@ ts_project(
         "//:node_modules/react-dom",
         "//project/me/zemn/app/room/client",
         "//project/me/zemn/bio",
+        "//project/me/zemn/components/Glade",
         "//project/me/zemn/components/TimeEye",
         "//ts/down-under-react",
     ],

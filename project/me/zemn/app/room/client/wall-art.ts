@@ -1,12 +1,8 @@
 import { hangFromRail } from './picture-rail.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
-import * as assets from '../assets.js';
 
-export async function hangWallArt(
-	workshop: SceneWorkshop,
-	loader: T.TextureLoader
-) {
+export function hangWallArt(workshop: SceneWorkshop, arms: HTMLImageElement) {
 	const { mat, dark, brass, box, mesh, surface, picture, rand } = workshop;
 	// Framed celestial print, drawn as an engraved polar chart on paper.
 	const chart = surface(800, 1050, (c, w, h) => {
@@ -74,7 +70,7 @@ export async function hangWallArt(
 		);
 	}
 	frame(0.73, 2.12, 0.6, 0.79, chart);
-	const arms = await loader.loadAsync(assets.shield);
+
 	// Baggott & Co., Oxford armorial shield, c. 1910–30, 19 × 15 cm.
 	// https://www.bada.org/object/oak-shield-painted-armorial-crest
 	const width = 0.15,
@@ -113,10 +109,9 @@ export async function hangWallArt(
 		ctx.fillStyle = 'rgba(65, 31, 12, 0.30)';
 		ctx.fillRect(0, 0, w, h);
 		const paintedWidth = w * 0.69;
-		const paintedHeight =
-			(paintedWidth * arms.image.height) / arms.image.width;
+		const paintedHeight = (paintedWidth * arms.height) / arms.width;
 		ctx.drawImage(
-			arms.image,
+			arms,
 			(w - paintedWidth) / 2,
 			h * 0.12,
 			paintedWidth,
@@ -139,5 +134,4 @@ export async function hangWallArt(
 	hangFromRail(workshop, plaque, 'north', [
 		new T.Vector3(0, height / 2 + 0.003, 0.0025),
 	]);
-	arms.dispose();
 }

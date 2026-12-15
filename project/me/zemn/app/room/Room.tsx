@@ -4,6 +4,7 @@ import {
 } from '#root/ts/down-under-react/index.js';
 import type { LocalEnvironment } from './client/weather.js';
 import { useEffect, useRef } from 'react';
+import { HeraldicShield } from '#root/project/me/zemn/components/Glade/heraldic_shield.js';
 import { TimeEye } from '#root/project/me/zemn/components/TimeEye/TimeEye.js';
 import type { catalogue } from './catalogue.server.js';
 import { createStudyAudio } from '#root/project/me/zemn/app/room/client/room-audio.js';
@@ -12,6 +13,7 @@ import style from './style.module.css';
 export function Room() {
 	const dialog = useRef<HTMLDialogElement>(null);
 	const stage = useRef<HTMLDivElement>(null);
+	const shield = useRef<SVGSVGElement>(null);
 	const clockMark = useRef<SVGSVGElement>(null);
 
 	const zone = useLocalTimeZone();
@@ -120,7 +122,12 @@ export function Room() {
 						}
 					),
 				]);
-				if (signal.aborted || !stage.current || !clockMark.current)
+				if (
+					signal.aborted ||
+					!stage.current ||
+					!clockMark.current ||
+					!shield.current
+				)
 					return;
 				room = await createReadingRoom(
 					session,
@@ -130,6 +137,7 @@ export function Room() {
 					{
 						stage: stage.current,
 						clockMark: clockMark.current,
+						shield: shield.current,
 						profile: data.profile,
 						getEnvironment,
 						leave,
@@ -138,8 +146,7 @@ export function Room() {
 				if (signal.aborted) room.close();
 			} catch (error) {
 				if (!signal.aborted) {
-					if (!(immersive && !session))
-						console.error('Room', error);
+					if (!(immersive && !session)) console.error('Room', error);
 					attempt.abort();
 				}
 			}
@@ -160,11 +167,7 @@ export function Room() {
 			headsetReady = false;
 			void enter(true);
 		}
-		window.addEventListener(
-			'enter-room',
-			() => void enter(false),
-			options
-		);
+		window.addEventListener('enter-room', () => void enter(false), options);
 		window.addEventListener('click', activateHeadset, options);
 		window.addEventListener(
 			'keydown',
@@ -203,6 +206,11 @@ export function Room() {
 		<>
 			<div hidden className={style.clockMark}>
 				<TimeEye ref={clockMark} />
+				<HeraldicShield
+					ref={shield}
+					fill="#302e25"
+					fieldColor="#ead9a8"
+				/>
 			</div>
 			<dialog
 				ref={dialog}

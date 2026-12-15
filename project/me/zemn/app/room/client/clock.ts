@@ -1,27 +1,6 @@
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
 
-// Standalone SVG images do not inherit the page stylesheet. Preserve the site's
-// resolved ink and fill when rasterizing its logo into the clock dial.
-export async function clockLogo(source: SVGSVGElement) {
-	const svg = source.cloneNode(true) as SVGSVGElement;
-	const parts = svg.querySelectorAll('*');
-	source.querySelectorAll('*').forEach((part, i) => {
-		const paint = getComputedStyle(part);
-		parts[i]!.setAttribute('fill', paint.fill);
-		parts[i]!.setAttribute('stroke', paint.stroke);
-	});
-	const { width, height } = source.viewBox.baseVal;
-	svg.setAttribute('width', '168');
-	svg.setAttribute('height', String((168 * height) / width));
-	const image = new Image();
-	image.src =
-		'data:image/svg+xml;charset=utf-8,' +
-		encodeURIComponent(new XMLSerializer().serializeToString(svg));
-	await image.decode();
-	return image;
-}
-
 export function buildClock(workshop: SceneWorkshop, logo: HTMLImageElement) {
 	const { scene, mat, brass, black, cube, surface } = workshop;
 	// A local-time clock with the site's Time Eye engraved below its hands.
