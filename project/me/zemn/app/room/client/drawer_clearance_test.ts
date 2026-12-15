@@ -11,7 +11,10 @@ import { buildWritingTable } from './writing-table.js';
 const axes = ['x', 'y', 'z'] as const;
 const tolerance = 0.0001;
 
-function furniture() {
+function furniture(
+	visitor: () => string | undefined = () => undefined,
+	openAppointments = () => {}
+) {
 	const scene = new T.Scene();
 	const texture = new T.Texture<HTMLImageElement>();
 	const workshop = createSceneWorkshop(
@@ -34,7 +37,8 @@ function furniture() {
 		profile,
 		['2009'],
 		targets,
-		heatPump
+		heatPump,
+		{ visitor, openAppointments }
 	);
 	const bureau = buildChartBureau({
 		...workshop,
@@ -60,6 +64,7 @@ function furniture() {
 		scene,
 		heatPump,
 		drawers,
+		desk,
 		globe,
 		targets,
 		advance() {
@@ -269,4 +274,41 @@ test('the handset controls the setpoint, fan output, vane and shutoff timer', ()
 	expect(heatPump.update(22, 3599)).toBeGreaterThan(0);
 	expect(heatPump.update(22, 1)).toBe(0);
 	expect(heatPump.settings.power).toBe(false);
+});
+
+test('the appointment drawer requires its current visitor to turn the key', () => {
+	let visitor: string | undefined;
+	let visits = 0;
+	const room = furniture(
+		() => visitor,
+		() => {
+			visits++;
+		}
+	);
+	const drawer = room.desk.drawers[1]!;
+	const key = drawer.drawer.getObjectByName('Drawer key')!;
+	const diary = drawer.drawer.getObjectByName('Appointment diary')!;
+	const turn = () => key.children[0]!.userData.pressSwitch();
+	room.desk.setDrawerOpen(1, true);
+	expect(key.visible).toBe(false);
+	expect(drawer.open).toBe(false);
+	visitor = 'first visitor';
+	room.advance();
+	expect(key.visible).toBe(true);
+	room.desk.setDrawerOpen(1, true);
+	expect(drawer.open).toBe(false);
+	turn();
+	room.desk.setDrawerOpen(1, true);
+	room.advance();
+	expect(drawer.travel).toBeGreaterThan(0);
+	diary.userData.openAppointments();
+	expect(visits).toBe(1);
+	visitor = 'second visitor';
+	diary.userData.openAppointments();
+	expect(visits).toBe(1);
+	expect(drawer.open).toBe(false);
+	expect(diary.visible).toBe(false);
+	visitor = undefined;
+	room.advance();
+	expect(key.visible).toBe(false);
 });

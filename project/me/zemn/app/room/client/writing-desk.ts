@@ -1,3 +1,4 @@
+import { fitDrawerLock, type DrawerAccess } from './drawer-lock.js';
 import type { HeatPump } from './heat-pump.js';
 import { placeHeatPumpRemote } from './heat-pump-remote.js';
 import { writingDeskCentre } from './room-dimensions.js';
@@ -13,7 +14,8 @@ export function buildWritingDesk(
 	profile: Pick<RoomProfile, 'author' | 'host' | 'email' | 'role' | 'skills'>,
 	years: string[],
 	targets: T.Object3D[],
-	heatPump: HeatPump
+	heatPump: HeatPump,
+	access: DrawerAccess
 ) {
 	const {
 		scene,
@@ -259,6 +261,10 @@ export function buildWritingDesk(
 		);
 		slip.position.set(0, -0.0505, -0.2);
 		slip.rotation.x = -Math.PI / 2;
+		if (i === 1) {
+			slip.scale.setScalar(0.8);
+			slip.position.x = 0.085;
+		}
 		drawer.add(slip);
 		if (i === 2) {
 			const remote = placeHeatPumpRemote(workshop, targets, heatPump);
@@ -311,7 +317,15 @@ export function buildWritingDesk(
 			] as const)
 				disc(timber, x, y, z, r, h);
 		}
+	const privateDrawer = drawers[1]!;
+	const lock = fitDrawerLock(workshop, privateDrawer, targets, access);
+	function setDrawerOpen(index: number, open: boolean) {
+		if (index === 1 && open && !lock.unlocked()) return;
+		const drawer = drawers[index];
+		if (drawer) drawer.open = open;
+	}
 	function animateDrawers(dt: number, drawerMotion: DrawerMotion) {
+		lock.sync();
 		for (const d of drawers) {
 			const to = d.open ? 0.34 : 0;
 			d.travel +=
@@ -323,7 +337,7 @@ export function buildWritingDesk(
 			d.moving = d.travel !== to;
 		}
 	}
-	return { drawers, basket, animateDrawers };
+	return { drawers, basket, setDrawerOpen, animateDrawers };
 }
 
 export type DrawerMotion = (

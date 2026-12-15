@@ -1,6 +1,7 @@
 import { Text, selectText } from '#root/ts/react/lang/index.js';
 
 const inscriptions = {
+	Appointments: '预约簿',
 	Winter: '冬季',
 	Spring: '春季',
 	Summer: '夏季',

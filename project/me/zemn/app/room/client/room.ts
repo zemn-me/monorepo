@@ -21,6 +21,7 @@ import { hangWallArt } from './wall-art.js';
 import { hangCurtains } from './curtains.js';
 import { layCarpet } from './carpet.js';
 import { placeChairs } from './chairs.js';
+import type { DrawerAccess } from './drawer-lock.js';
 import { buildWritingDesk } from './writing-desk.js';
 import { buildReadingLights } from './reading-lights.js';
 import { buildBureauLight } from './bureau-light.js';
@@ -47,6 +48,7 @@ export async function createReadingRoom(
 		languages: readonly string[];
 		motionPermission: Promise<boolean>;
 		getEnvironment: () => LocalEnvironment;
+		drawerAccess: DrawerAccess;
 		leave: () => void;
 	}
 ) {
@@ -123,7 +125,8 @@ export async function createReadingRoom(
 		profile,
 		bookcase.years,
 		targets,
-		heatPump
+		heatPump,
+		controls.drawerAccess
 	);
 	const palms = placeParlourPalms(workshop, heatPump.position);
 	const seats = placeChairs(workshop, targets);

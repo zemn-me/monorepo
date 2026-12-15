@@ -231,6 +231,10 @@ export function createRoomControls({
 		}
 		const obj = hit.object,
 			data = obj.userData;
+		if (data.openAppointments) {
+			data.openAppointments();
+			return;
+		}
 		if (data.toggleSash) {
 			data.toggleSash();
 			return;
@@ -245,7 +249,7 @@ export function createRoomControls({
 		}
 		if (data.drawer !== undefined) {
 			const drawer = drawers[data.drawer];
-			if (drawer) drawer.open = !drawer.open;
+			if (drawer) desk.setDrawerOpen(data.drawer, !drawer.open);
 			return;
 		}
 		if (data.year || data.title) {
@@ -450,7 +454,7 @@ export function createRoomControls({
 						const data = mechanism.object.userData;
 						if (data.chartDrawer) data.chartDrawer.open = dy > 0;
 						else if (data.drawer !== undefined)
-							drawers[data.drawer]!.open = dy > 0;
+							desk.setDrawerOpen(data.drawer, dy > 0);
 						else if (data.action === 'lamp' && dy > 0)
 							pick(null, mechanism);
 					} else dragLeaf(touch);

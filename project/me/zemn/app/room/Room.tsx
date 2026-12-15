@@ -1,3 +1,6 @@
+import { useZemnMeAuth } from '#root/project/me/zemn/hook/useZemnMeAuth.js';
+import { useSessionClaims } from '#root/project/me/zemn/hook/server_session.js';
+import { availabilityLink } from '#root/project/me/zemn/navigation/navigation.js';
 import {
 	useLocalTimeZone,
 	useSeason,
@@ -19,6 +22,12 @@ export function Room() {
 	const shield = useRef<SVGSVGElement>(null);
 	const clockMark = useRef<SVGSVGElement>(null);
 
+	const [token] = useZemnMeAuth();
+	const claims = useSessionClaims(token);
+	const identity = useRef(claims);
+	useEffect(() => {
+		identity.current = claims;
+	}, [claims]);
 	const zone = useLocalTimeZone();
 	const season = useSeason();
 	const languages = roomLanguages(useLocale(), zone);
@@ -152,6 +161,18 @@ export function Room() {
 					languages,
 					motionPermission,
 					getEnvironment,
+					drawerAccess: {
+						visitor: () => {
+							const current = identity.current;
+							return current && current.exp * 1000 > Date.now()
+								? current.sub
+								: undefined;
+						},
+						openAppointments: () => {
+							leave();
+							window.location.assign(availabilityLink.href);
+						},
+					},
 					leave,
 				});
 				if (signal.aborted) room.close();
