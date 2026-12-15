@@ -1,7 +1,9 @@
 {
   "compilerOptions": {
     "target": "ES2022",
-    "module": "none",
+    "module": "ES2022",
+    "moduleDetection": "legacy",
+    "strict": false,
     "types": [],
     "lib": ["DOM", "ES2022"]
   },
