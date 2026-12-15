@@ -1,3 +1,4 @@
+import { createSillRain } from './sill-rain.js';
 import { expect, test } from '@jest/globals';
 import * as T from 'three';
 import { createSceneWorkshop } from './scene-workshop.js';
@@ -141,4 +142,30 @@ test('both windows have independent openings through the garden elevation', () =
 			expect(clearance()).toHaveLength(0);
 		}
 	}
+});
+
+test('wind-driven rain reaches the timber sill through an open casement', () => {
+	const texture = new T.Texture();
+	const workshop = createSceneWorkshop(new T.Scene(), texture, texture, texture);
+	const window = buildSashWindow(workshop, [], studyWindows[0]);
+	let seed = 17;
+	const rain = createSillRain(window, () => (seed = seed * 16807 % 2147483647) / 2147483647);
+	const streaks = window.frame.getObjectByName('Falling rain and sill splashes') as T.LineSegments;
+	const positions = streaks.geometry.getAttribute('position');
+	function countRebounds() {
+		let hits = 0;
+		for (let frame = 0; frame < 240; frame++) {
+			window.advance(1 / 60);
+			rain(1 / 60, 0.9, 1, 0, { x: 0, z: 2.2 });
+			for (let i = 0; i < streaks.geometry.drawRange.count; i += 2) {
+				if (positions.getZ(i) > -0.28 && positions.getY(i) > positions.getY(i + 1)) hits++;
+			}
+		}
+		return hits;
+	}
+	expect(countRebounds()).toBe(0);
+	window.lights[0]!.toggle();
+	expect(countRebounds()).toBeGreaterThan(0);
+	for (let i = 0; i < 150; i++) rain(1 / 60, 0, 1, 0, { x: 0, z: 0 });
+	expect(streaks.geometry.drawRange.count).toBe(0);
 });

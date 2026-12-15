@@ -112,7 +112,7 @@ export function buildSashWindow(
 		frame.add(passage);
 		targets.push(passage);
 		return {
-			leaf, width: leafWidth, height: leafHeight, toggle,
+			hinge, leaf, width: leafWidth, height: leafHeight, toggle,
 			advance(dt: number) {
 				// Opening outwards keeps the moving ironwork clear of the inner sill and curtains.
 				const angle = direction * (open ? Math.PI * 0.485 : 0);
@@ -125,7 +125,7 @@ export function buildSashWindow(
 		};
 	});
 	return {
-		opening,
+		frame, opening,
 		lights,
 		advance(dt: number) {
 			for (const light of lights) light.advance(dt);
