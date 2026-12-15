@@ -162,7 +162,7 @@ export function domeMedallion(c: Loom, w: number, h: number) {
 // width, so nested chevrons, the toothed selvages and the end bars share a grid.
 export function oaxacanFlatweave(c: Loom, w: number, h: number) {
 	const ivory = '#dccbac',
-		blues = ['#182e44', '#234966', '#396988', '#5d8ba2', '#8caeb4'];
+		reds = ['#481323', '#7b2135', '#a63343', '#bc5050', '#d17a67'];
 	const picks = 120,
 		step = w / picks;
 	c.fillStyle = ivory;
@@ -175,12 +175,12 @@ export function oaxacanFlatweave(c: Loom, w: number, h: number) {
 			c.fillRect(x, y, step + 0.3, depth);
 		};
 		if (end < 5) {
-			bar(0, h, blues[[0, 2, 1, 3, 0][end]!]!);
+			bar(0, h, reds[[0, 2, 1, 3, 0][end]!]!);
 			continue;
 		}
 		const tooth = ((4 - Math.abs((pick % 8) - 4)) * h) / 80 + h * 0.014;
-		bar(0, tooth, blues[0]!);
-		bar(h - tooth, tooth, blues[0]!);
+		bar(0, tooth, reds[0]!);
+		bar(h - tooth, tooth, reds[0]!);
 	}
 	// The shuttles reverse at staggered points on adjacent picks. Use small
 	// lozenge-shaped colour joins to build the six interlocking diamonds.
@@ -204,7 +204,7 @@ export function oaxacanFlatweave(c: Loom, w: number, h: number) {
 			const band = Math.min(4, Math.floor(dist * 5));
 			const reverse =
 				(nearest % 2 === 0) !== (y > 0 && x / repeat > nearest + 0.5);
-			c.fillStyle = blues[reverse ? 4 - band : band]!;
+			c.fillStyle = reds[reverse ? 4 - band : band]!;
 			const cx = 5 * step + x,
 				cy = h / 2 + y;
 			c.beginPath();

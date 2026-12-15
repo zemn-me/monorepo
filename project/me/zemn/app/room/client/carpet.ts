@@ -57,7 +57,7 @@ function warpEnds(
 	const threads = workshop.mesh(
 		geometry,
 		soundsLike(
-			workshop.mat(flat ? 0x263d52 : 0xd1c4aa, { side: T.DoubleSide }),
+			workshop.mat(flat ? 0x591e2d : 0xd1c4aa, { side: T.DoubleSide }),
 			'fabric'
 		),
 		area.x,

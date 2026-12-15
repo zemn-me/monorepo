@@ -97,6 +97,7 @@ export function placeParlourPalms(
 		}
 	}).texture;
 	const glaze = mat(0xffffff, { map: decoration, roughness: 0.23 });
+	const terracotta = mat(0xb56846, { roughness: 0.91 });
 	const soil = mat(0x34291c);
 	const stems = mat(0x66733e);
 	const greens = [0x354d29, 0x445f32, 0x526e3b, 0x597443].map(color =>
@@ -128,7 +129,10 @@ export function placeParlourPalms(
 		return m;
 	}
 	for (const [i, { x, z }] of stands.entries()) {
-		const top = i === 0 ? 0.73 : 0.61;
+		const library = i === 0;
+		const top = library ? 0.73 : 0.61;
+		const soilHeight = library ? 0.165 : 0.219;
+		const soilRadius = library ? 0.174 : 0.148;
 		turned(
 			[
 				[0, top - 0.043],
@@ -162,7 +166,11 @@ export function placeParlourPalms(
 			);
 		}
 		turned(
-			[
+			library ? [
+				[0, 0], [0.116, 0], [0.121, 0.012],
+				[0.173, 0.151], [0.186, 0.155], [0.187, 0.181],
+				[0.181, 0.188], [0.175, 0.184], [0.174, 0.16],
+			] : [
 				[0, 0],
 				[0.115, 0],
 				[0.12, 0.025],
@@ -175,26 +183,26 @@ export function placeParlourPalms(
 				[0.148, 0.253],
 				[0.148, 0.218],
 			],
-			glaze,
+			library ? terracotta : glaze,
 			x,
 			top,
 			z
 		);
 		turned(
 			[
-				[0, 0.219],
-				[0.148, 0.219],
+				[0, soilHeight],
+				[soilRadius, soilHeight],
 			],
 			soil,
 			x,
 			top,
 			z
 		).material.side = T.DoubleSide;
-		for (let cane = 0; cane < 4; cane++) {
+		for (let cane = 0; cane < (library ? 3 : 5); cane++) {
 			const angle = cane * 2.4 + i,
 				root = new T.Vector3(
 					x + 0.051 * Math.cos(angle),
-					top + 0.217,
+					top + soilHeight - 0.002,
 					z + 0.051 * Math.sin(angle)
 				);
 			const crown = root
@@ -202,7 +210,7 @@ export function placeParlourPalms(
 				.add(
 					new T.Vector3(
 						0.077 * Math.cos(angle),
-						0.24 + 0.071 * cane,
+						library ? 0.13 + 0.046 * cane : 0.26 + 0.084 * cane,
 						0.077 * Math.sin(angle)
 					)
 				);
@@ -218,7 +226,7 @@ export function placeParlourPalms(
 			scene.add(stem);
 			for (let f = 0; f < 5; f++) {
 				const phase = angle + f * 2.399,
-					length = 0.34 + (0.12 * (1 + Math.sin(phase * 2.2))) / 2;
+					length = (library ? 0.25 : 0.37) + 0.06 * (1 + Math.sin(phase * 2.2));
 				const geometry = palmFrond(length, phase);
 				const mesh = new T.Mesh(
 					geometry,
@@ -227,7 +235,7 @@ export function placeParlourPalms(
 				mesh.name = 'Parlour palm frond';
 				mesh.position.copy(crown);
 				mesh.rotation.y = phase;
-				mesh.rotation.x = -0.15 * (f % 3);
+				mesh.rotation.x = (library ? -0.42 : -0.12) * (f % 3);
 				scene.add(mesh);
 				const axial = crown.z - outlet.z,
 					lateral = Math.abs(crown.x - outlet.x);
