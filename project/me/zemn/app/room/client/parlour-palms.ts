@@ -103,7 +103,7 @@ export function placeParlourPalms(
 		mat(color, { side: T.DoubleSide, roughness: 0.58 })
 	);
 	const stands = [
-		{ x: 1.72, z: -1.88, halfX: 0.3, halfZ: 0.3 },
+		{ x: 0.78, z: -2.56, halfX: 0.3, halfZ: 0.3 },
 		{ x: -3.1, z: 1.46, halfX: 0.3, halfZ: 0.3 },
 	];
 	const foliage: {
