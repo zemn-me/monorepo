@@ -1,4 +1,4 @@
-import { buildSetteeLight } from './settee-light.js';
+import { buildFloorLamp } from './floor-lamp.js';
 import { writingDeskCentre } from './room-dimensions.js';
 import { wallSwitch, lampFlex } from './light-switch.js';
 import type { StudyAudio } from './room-audio.js';
@@ -173,6 +173,6 @@ export function buildReadingLights(
 			if (t === 1) pullTime = 0;
 		}
 	}
-	const bracket = buildSetteeLight(workshop, targets, electric);
-	return { electric, lamp, pendant, bracket, pullChain, animate };
+	const floorLamp = buildFloorLamp(workshop, targets, electric);
+	return { electric, lamp, pendant, floorLamp, pullChain, animate };
 }

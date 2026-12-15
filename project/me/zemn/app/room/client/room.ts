@@ -1,3 +1,4 @@
+import { floorLampBase } from './floor-lamp.js';
 import { hangSeasonalGallery } from './seasonal-gallery.js';
 import { windAt } from './wind.js';
 import { buildSashWindow } from './sash-window.js';
@@ -194,7 +195,7 @@ export async function createReadingRoom(
 			lighting.lamp,
 			lighting.pendant,
 			bureauLight.bureauLamp,
-			lighting.bracket,
+			lighting.floorLamp,
 		],
 		instruments.setWeather,
 		sun,
@@ -295,7 +296,7 @@ export async function createReadingRoom(
 		bookcase,
 		desk,
 		terrestrial,
-		seats: [...seats, ...palms.stands],
+		seats: [...seats, ...palms.stands, floorLampBase],
 		lighting,
 		bureauLight,
 		leave: controls.leave,
