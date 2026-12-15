@@ -60,27 +60,29 @@ export default function Main() {
 					/>
 				</picture>
 				<Prose>
-					{biography.map((paragraph, i) => (
-						<p key={i}>
-							{paragraph.map(run =>
-								typeof run === 'string' ? (
-									run
-								) : (
-									<Link
-										key={run.href}
-										href={run.href}
-										rel={run.rel}
-									>
-										{run.text}
-									</Link>
-								)
-							)}
+					<>
+						{biography.map((paragraph, i) => (
+							<p key={i}>
+								{paragraph.map(run =>
+									typeof run === 'string' ? (
+										run
+									) : (
+										<Link
+											key={run.href}
+											href={run.href}
+											rel={run.rel}
+										>
+											{run.text}
+										</Link>
+									)
+								)}
+							</p>
+						))}
+						<p>
+							A selection of my work over the years can be found
+							below.
 						</p>
-					))}
-					<p>
-						A selection of my work over the years can be found
-						below.
-					</p>
+					</>
 				</Prose>
 				<nav className={style.links}>
 					{homepageLinks.map(([caption, url]) => (

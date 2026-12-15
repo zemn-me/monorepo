@@ -344,7 +344,15 @@ export async function createReadingRoom(
 		renderer.dispose();
 		renderer.domElement.remove();
 	}
-	await input.connect(close);
-	renderer.setAnimationLoop(animate);
-	return { close };
+	try {
+		await input.connect(close);
+		if (!closed) renderer.setAnimationLoop(animate);
+	} catch (error) {
+		close();
+		throw error;
+	}
+	return {
+		close,
+		putDownBook: reading.putDownBook,
+	};
 }

@@ -9,6 +9,7 @@ import { useLocale } from '#root/ts/react/lang/useLocale.js';
 import { roomLanguages, roomText } from './client/language.js';
 import type { LocalEnvironment } from './client/weather.js';
 import { useEffect, useRef } from 'react';
+import { useLocation, useNavigate } from 'react-router';
 import { HeraldicShield } from '#root/project/me/zemn/components/Glade/heraldic_shield.js';
 import { TimeEye } from '#root/project/me/zemn/components/TimeEye/TimeEye.js';
 import type { catalogue } from './catalogue.server.js';
@@ -16,7 +17,9 @@ import { createStudyAudio } from '#root/project/me/zemn/app/room/client/room-aud
 import { roomMotionPermission } from './motion-permission.js';
 import style from './style.module.css';
 
-export function Room() {
+export function Room({ standalone = false }: { standalone?: boolean }) {
+	const navigate = useNavigate();
+	const fromHomepage = useLocation().state?.fromHomepage === true;
 	const dialog = useRef<HTMLDialogElement>(null);
 	const stage = useRef<HTMLDivElement>(null);
 	const shield = useRef<SVGSVGElement>(null);
@@ -53,43 +56,45 @@ export function Room() {
 		let active: AbortController | undefined;
 		let headsetReady = false;
 		let probe = 0;
-		const leave = () => active?.abort();
+		let requestingSession = false;
+		let immersive = false;
+		let putDownBook: (() => boolean) | undefined;
+		const leave = () => {
+			active?.abort();
+			if (standalone) {
+				if (fromHomepage) void navigate(-1);
+				else void navigate('/', { replace: true });
+			}
+		};
+		const escape = () => {
+			if (!putDownBook?.()) leave();
+		};
 
-		async function enter(immersive: boolean) {
+		async function enter(session?: XRSession) {
 			if (active || lifetime.signal.aborted) return;
 			const attempt = new AbortController();
 			const { signal } = attempt;
 			active = attempt;
-			let session: XRSession | undefined;
-			let room: { close(): void } | undefined;
+			immersive = !!session;
+			let room: { close(): void; putDownBook(): boolean } | undefined;
 			let audio: ReturnType<typeof createStudyAudio>;
-			let ownsFullscreen = false;
+
 			signal.addEventListener(
 				'abort',
 				() => {
 					active = undefined;
+					immersive = false;
+					putDownBook = undefined;
 					room?.close();
 					audio?.close();
 					void session?.end().catch(() => {});
 					viewer.close();
-					if (
-						ownsFullscreen &&
-						document.fullscreenElement === document.documentElement
-					)
-						void document.exitFullscreen().catch(() => {});
 				},
 				{ once: true }
 			);
 			try {
 				let motionPermission: Promise<boolean>;
-				if (immersive) {
-					session = await xr!.requestSession('immersive-vr', {
-						optionalFeatures: ['local-floor'],
-					});
-					if (signal.aborted) {
-						await session.end();
-						return;
-					}
+				if (session) {
 					motionPermission = roomMotionPermission(signal, session);
 					headsetReady = false;
 					session.addEventListener('end', leave, { signal });
@@ -102,33 +107,6 @@ export function Room() {
 					motionPermission = roomMotionPermission(signal);
 					audio = createStudyAudio();
 					viewer.showModal();
-					if (
-						!document.fullscreenElement &&
-						navigator.userActivation?.isActive
-					) {
-						void document.documentElement
-							.requestFullscreen?.()
-							.then(() => {
-								ownsFullscreen = true;
-								if (
-									signal.aborted &&
-									!active &&
-									document.fullscreenElement
-								)
-									void document
-										.exitFullscreen()
-										.catch(() => {});
-							})
-							.catch(() => {});
-					}
-					document.addEventListener(
-						'fullscreenchange',
-						() => {
-							if (ownsFullscreen && !document.fullscreenElement)
-								leave();
-						},
-						{ signal }
-					);
 				}
 				const languages = languageRef.current;
 				const query = new URLSearchParams();
@@ -169,17 +147,18 @@ export function Room() {
 								: undefined;
 						},
 						openAppointments: () => {
-							leave();
+							attempt.abort();
 							window.location.assign(availabilityLink.href);
 						},
 					},
 					leave,
 				});
 				if (signal.aborted) room.close();
+				else putDownBook = room.putDownBook;
 			} catch (error) {
 				if (!signal.aborted) {
-					if (!(immersive && !session)) console.error('Room', error);
-					attempt.abort();
+					console.error('Room', error);
+					leave();
 				}
 			}
 		}
@@ -192,20 +171,34 @@ export function Room() {
 				.catch(() => false);
 			if (check !== probe || lifetime.signal.aborted) return;
 			headsetReady = !!supported;
-			if (headsetReady) void enter(true);
+			if (headsetReady) void activateHeadset();
 		}
-		function activateHeadset() {
-			if (!headsetReady || active) return;
-			headsetReady = false;
-			void enter(true);
+		async function activateHeadset() {
+			if (!xr || !headsetReady || immersive || requestingSession) return;
+			requestingSession = true;
+			try {
+				const session = await xr.requestSession('immersive-vr', {
+					optionalFeatures: ['local-floor'],
+				});
+				if (lifetime.signal.aborted) {
+					await session.end();
+					return;
+				}
+				active?.abort();
+				await enter(session);
+			} catch {
+				// A browser may require a user gesture before granting a session.
+			} finally {
+				requestingSession = false;
+			}
 		}
-		window.addEventListener('enter-room', () => void enter(false), options);
-		window.addEventListener('click', activateHeadset, options);
 		window.addEventListener(
 			'keydown',
 			e => {
-				if (e.key === 'Escape') leave();
-				else if (!e.repeat && !e.isComposing) activateHeadset();
+				if (e.key === 'Escape' && (active || standalone)) {
+					e.preventDefault();
+					if (!e.repeat) escape();
+				} else if (!e.repeat && !e.isComposing) activateHeadset();
 			},
 			options
 		);
@@ -213,26 +206,31 @@ export function Room() {
 			'cancel',
 			e => {
 				e.preventDefault();
-				leave();
+				escape();
 			},
 			options
 		);
-		xr?.addEventListener('devicechange', detectHeadset, options);
-		xr?.addEventListener('sessiongranted', () => void enter(true), options);
-		if (location.hash === '#room') {
-			history.replaceState(
-				history.state,
-				'',
-				location.pathname + location.search
+		if (standalone) void enter();
+		else if (location.hash === '#room')
+			void navigate('/room', { replace: true });
+		if (xr) {
+			window.addEventListener('click', activateHeadset, options);
+			xr.addEventListener('devicechange', detectHeadset, options);
+			xr.addEventListener(
+				'sessiongranted',
+				() => {
+					headsetReady = true;
+					void activateHeadset();
+				},
+				options
 			);
-			void enter(false);
+			void detectHeadset();
 		}
-		if (xr) void detectHeadset();
 		return () => {
 			lifetime.abort();
-			leave();
+			active?.abort();
 		};
-	}, [ready]);
+	}, [ready, standalone, fromHomepage, navigate]);
 
 	return (
 		<>

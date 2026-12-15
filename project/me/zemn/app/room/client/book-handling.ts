@@ -371,6 +371,11 @@ export function createBookHandling(
 		get isReading() {
 			return source !== null;
 		},
+		putDownBook() {
+			if (!source || returnRequested) return false;
+			shelve();
+			return true;
+		},
 		openItem,
 		shelve,
 		readSpread,

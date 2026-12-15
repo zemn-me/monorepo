@@ -1,6 +1,8 @@
 import { useEffect } from 'react';
+import { useNavigate } from 'react-router';
 
 export function Eeg() {
+	const navigate = useNavigate();
 	useEffect(() => {
 		let keys = '';
 		const onKey = (event: KeyboardEvent) => {
@@ -23,7 +25,7 @@ export function Eeg() {
 					? (keys + event.key.toLowerCase()).slice(-5)
 					: '';
 			if (keys.endsWith('room'))
-				window.dispatchEvent(new Event('enter-room'));
+				void navigate('/room', { state: { fromHomepage: true } });
 			else if (keys.endsWith('goose'))
 				window.open(
 					'https://www.tiktok.com/@antonellamollica2.0/video/7308687953851632928?_r=1&_t=8jeNrsOARhR&social_sharing=1',
@@ -34,6 +36,6 @@ export function Eeg() {
 		};
 		window.addEventListener('keyup', onKey);
 		return () => window.removeEventListener('keyup', onKey);
-	}, []);
+	}, [navigate]);
 	return null;
 }

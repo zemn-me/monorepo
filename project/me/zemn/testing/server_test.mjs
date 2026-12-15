@@ -25,7 +25,13 @@ test('production artifact serves prerendered HTML and navigation data', async ()
 	assert.equal(await head.text(), '');
 });
 
-test('the homepage room can load its catalogue on demand', async () => {
+test('the room has a directly navigable page', async () => {
+	const response = await request('/room');
+	assert.equal(response.status, 200);
+	assert.match(await response.text(), /<dialog[^>]*aria-label="Reading room"/);
+});
+
+test('the room can load its catalogue on demand', async () => {
 	const response = await request('/resources/room-catalogue.json');
 	assert.match(response.headers.get('content-type'), /application\/json/);
 	assert.equal(response.status, 200);
