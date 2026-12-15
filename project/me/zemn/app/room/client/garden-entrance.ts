@@ -64,10 +64,10 @@ export function buildGardenEntrance(garden: T.Group, grade: number) {
 	block(brick, centreX, -0.55, doorZ, span, 1.1, 1.12);
 	block(
 		brick,
-		(shell.east + doorX) / 2,
+		(shell.east - 0.14 + doorX) / 2,
 		1.2,
 		0,
-		shell.east - doorX,
+		shell.east - 0.14 - doorX,
 		4.6,
 		6.66
 	);

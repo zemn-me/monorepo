@@ -111,8 +111,8 @@ export function createRoomControls({
 			(x > 2.85 && z > -0.99 && z < 1.36) ||
 			seats.some(seat => {
 				const inside = (px: number, pz: number) =>
-					Math.abs(px - seat.x) < 0.29 &&
-					Math.abs(pz - seat.z) < 0.28;
+					Math.abs(px - seat.x) < seat.halfX &&
+					Math.abs(pz - seat.z) < seat.halfZ;
 				// Allow someone sitting in this chair to stand up and step away.
 				return (
 					inside(x, z) &&
@@ -254,18 +254,14 @@ export function createRoomControls({
 			return;
 		}
 		if (data.action === 'sit') {
-			const { x, z, angle, desk } = data.seat;
+			const { x, z, angle, lookAt } = data.seat;
 			if (session) {
 				tracking = false;
 				rig.position.set(x, rigHeight - 0.43, z);
 				rig.rotation.y = angle;
 			} else {
 				camera.position.set(x, 1.21, z);
-				camera.lookAt(
-					desk ? 0.04 : 3.35,
-					desk ? 1.03 : 0.76,
-					desk ? -0.64 : 0.19
-				);
+				camera.lookAt(lookAt);
 			}
 			return;
 		}

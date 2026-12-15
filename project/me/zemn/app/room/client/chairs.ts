@@ -1,10 +1,11 @@
+import { placeSettee } from './settee.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
 
 export function placeChairs(workshop: SceneWorkshop, targets: T.Object3D[]) {
 	const { scene, timber, leather, sphere, boardGeometry } = workshop;
 	// Two seats face their own work surfaces, with a clear approach from the door.
-	const seats: { x: number; z: number }[] = [];
+	const seats = [placeSettee(workshop, targets)];
 	function chair(x: number, z: number, angle: number, desk: boolean) {
 		const chair = new T.Group();
 		chair.position.set(x, 0, z);
@@ -41,9 +42,16 @@ export function placeChairs(workshop: SceneWorkshop, targets: T.Object3D[]) {
 		wood(0, bottom, 0, 0.47, 0.055, 0.44);
 		const pad = part(sphere, leather, 0, 0.481, 0, 0.234, 0.035, 0.21);
 		pad.userData.action = 'sit';
-		pad.userData.seat = { x, z, angle, desk };
+		pad.userData.seat = {
+			x,
+			z,
+			angle,
+			lookAt: desk
+				? new T.Vector3(0.04, 1.03, -0.64)
+				: new T.Vector3(3.35, 0.76, 0.19),
+		};
 		targets.push(pad);
-		seats.push({ x, z });
+		seats.push({ x, z, halfX: 0.29, halfZ: 0.28 });
 		for (const dx of [-0.197, 0.197]) {
 			wood(dx, 0.215, -0.173, 0.034, 0.426, 0.038);
 			wood(dx, 0.478, 0.177, 0.038, 0.948, 0.039, -0.045);
