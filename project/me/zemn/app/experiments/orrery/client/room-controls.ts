@@ -52,7 +52,7 @@ export function createRoomControls({
 	lighting: ReturnType<typeof buildReadingLights>;
 	bureauLight: ReturnType<typeof buildBureauLight>;
 }) {
-	const { shelfX, bookcaseBounds } = bookcase;
+	const { bookcaseBounds } = bookcase;
 	const { basket, drawers } = desk;
 	const { book, turnPage } = folio;
 	const contact = new T.Vector3();
@@ -78,7 +78,8 @@ export function createRoomControls({
 	function walk(point: T.Vector3) {
 		const x = T.MathUtils.clamp(point.x, -3.55, 3.55);
 		// Leave an arm's length of reading space along the front and ends of the bookcase.
-		const nearBookcase = Math.abs(x - shelfX) < 1.22 + 0.45;
+		const nearBookcase =
+			x > bookcaseBounds.min.x - 0.45 && x < bookcaseBounds.max.x + 0.45;
 		const z = T.MathUtils.clamp(
 			point.z,
 			nearBookcase ? bookcaseBounds.max.z + 0.75 : -2.65,
