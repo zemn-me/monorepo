@@ -65,7 +65,7 @@ export function hangCurtains(workshop: SceneWorkshop) {
 		side: T.DoubleSide,
 		roughness: 0.98,
 	});
-	soundsLike(curtain, 'fabric');
+	soundsLike(curtain, 'drapery');
 	for (const [outer, side, width, hem] of [
 		[-3.54, 1, 0.47, 0.022],
 		[-0.55, -1, 0.45, 0.027],

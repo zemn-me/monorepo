@@ -6,6 +6,7 @@ export type ContactMaterial =
 	| 'glass'
 	| 'plaster'
 	| 'fabric'
+	| 'drapery'
 	| 'leather'
 	| 'paper'
 	| 'solid';

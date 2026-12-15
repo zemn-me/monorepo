@@ -147,6 +147,12 @@ const tapProfiles: Record<
 		contactTime: 0.004,
 		level: 0.48,
 	},
+	drapery: {
+		modes: [[160, 0.018, 0.15]],
+		cutoff: 3200,
+		contactTime: 0.015,
+		level: 0.62,
+	},
 	fabric: {
 		modes: [[125, 0.009, 0.12]],
 		cutoff: 820,
@@ -186,8 +192,13 @@ export function surfaceTap(
 	striker: 'finger' | 'book cover' = 'finger'
 ) {
 	const { modes, cutoff, contactTime, level } = tapProfiles[material];
+	// Loose folds brush together on contact, then settle with a softer second stroke.
+	const stroke = material === 'drapery' ? between(0.14, 0.2) : 0;
 	const out = samples(
-		7 * Math.max(contactTime, ...modes.map(mode => mode[1]))
+		Math.max(
+			1.7 * stroke,
+			7 * Math.max(contactTime, ...modes.map(mode => mode[1]))
+		)
 	);
 	const force = level * between(0.83, 1);
 	// A broad book edge couples more strongly to low modes than a fingertip.
@@ -195,6 +206,10 @@ export function surfaceTap(
 	contact(out, 0, 0.66 * force, contactTime, bandwidth);
 	for (const [hz, decay, strength] of modes)
 		impact(out, 0, [[hz, decay, strength]], force * between(0.68, 1));
+	if (stroke) {
+		rub(out, 0, stroke, force * 0.85, bandwidth);
+		rub(out, stroke * 0.7, stroke, force * 0.35, bandwidth * 0.65);
+	}
 	damper(bandwidth)(out);
 	return out;
 }
