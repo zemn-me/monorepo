@@ -1,3 +1,4 @@
+import type { ComponentType } from 'react';
 import { z } from 'zod';
 
 import { frontmatter as articleCsp } from '#root/mdx/article/2014/csp.js';
@@ -65,6 +66,8 @@ export interface Employment {
 }
 
 export interface Event {
+	/** Canonical article source for reading this work in other formats. */
+	readonly manuscript?: () => Promise<{ default: ComponentType; frontmatter: { layout?: string } }>;
 	id: string;
 	readonly date: Date;
 	readonly since?: Date;
@@ -271,6 +274,7 @@ export const Bio = {
 		{
 			id: '0a5c0765-673b-4658-8b7c-d63f860fdebb',
 			...canonicaliseArticleMetadata(articleKasimir),
+			manuscript: () => import('#root/mdx/article/2026/kasimir/kasimir.js'),
 			publisher: en`zemn.me`,
 			tags: [writing],
 			url: new RelativeURL('/article/2026/kasimir'),
@@ -278,6 +282,7 @@ export const Bio = {
 		{
 			id: 'cc77fee4-fdb1-443b-b7e2-7e8996ee5e0e',
 			...canonicaliseArticleMetadata(articleMissing),
+			manuscript: () => import('#root/mdx/article/2024/missing.js'),
 			publisher: en`zemn.me`,
 			tags: [writing],
 			url: new RelativeURL('/article/2024/missing'),
@@ -285,6 +290,7 @@ export const Bio = {
 		{
 			id: 'ab290485-ae49-4455-af28-674d5fb00fa8',
 			...canonicaliseArticleMetadata(articleClean),
+			manuscript: () => import('#root/mdx/article/2024/clean.js'),
 			publisher: en`zemn.me`,
 			tags: [writing],
 			url: new RelativeURL('/article/2024/clean'),

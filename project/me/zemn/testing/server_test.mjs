@@ -25,6 +25,19 @@ test('production artifact serves prerendered HTML and navigation data', async ()
 	assert.equal(await head.text(), '');
 });
 
+test('the Orrery renders the archive through the production server', async () => {
+	const response = await request('/experiments/orrery');
+	assert.equal(response.status, 200);
+	const html = await response.text();
+	assert.match(html, /<h1>The Orrery<\/h1>/);
+	assert.match(html, /Explore the room/);
+	assert.match(html, /Chronological index/);
+	assert.match(html, /<option[^>]*>2009<\/option>/);
+	const image = html.match(/src="(\/sha256\/[a-f0-9]{64}\.jpg)"/);
+	assert.ok(image, 'reading room photograph');
+	await access(path.join('project/me/zemn/build', image[1]));
+});
+
 test('the rug rail publishes its printable template alongside the native design', async () => {
 	const page = await request('/experiments/freecad/magnetic-rug-hanger');
 	assert.equal(page.status, 200);

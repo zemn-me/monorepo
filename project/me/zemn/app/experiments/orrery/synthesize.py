@@ -64,23 +64,87 @@ def clock(tock):
     return damp(samples, 3300)
 
 
+def rub(samples, rng, start, length, level, cutoff):
+    """Finite sliding contact, with pressure rising and falling under the hand."""
+    low = prev = 0.
+    alpha = 1 - math.exp(-math.tau * cutoff / RATE)
+    count = round(length * RATE)
+    offset = round(start * RATE)
+    for i in range(count):
+        white = rng.uniform(-1, 1)
+        low += alpha * (white - low)
+        pressure = math.sin(math.pi * i / count) ** 1.4
+        samples[offset+i] += level * pressure * (.78*low + .22*(white-prev))
+        prev = white
+
+
 def paper(rng):
-    samples = [0.0] * round(.43 * RATE)
-    for i in range(95):
-        t = rng.betavariate(2, 2)
-        pitch = rng.uniform(1250, 3400)
-        # Buckling ridges release brief crackles as a sheet curves and settles.
-        impact(samples, round(t*.38*RATE), [(pitch,.002,.7),(pitch*1.73,.0013,.5)],
-               rng.uniform(.05,.56) * (.4 + .6*math.sin(t*math.pi)))
+    samples = [0.] * round(.38 * RATE)
+    # A fingertip separates the sheet, the bowed sheet slips, then its edge lands.
+    rub(samples, rng, .01, .071, .26, 2100)
+    lift = rng.uniform(.075, .105)
+    rub(samples, rng, lift, .17, .42, 4600)
+    for t in (lift+.045, lift+.07, .274, .29):
+        contact(samples, round(t*RATE), rng, .43, .004, 7100)
+    impact(samples, round(.274*RATE), [(320,.011,.5),(820,.007,.29)], .9)
+    return damp(samples, 10000)
+
+
+def binding(mass, lifting):
+    rng = random.Random(round(1000 * mass) + int(lifting))
+    samples = [0.] * round(.36*RATE)
+    # Friction and leaf movement persist during lift. On return the cover also
+    # loads the shelf. Its bending frequency falls as the book's mass grows.
+    rub(samples, rng, .009, .16 if lifting else .055, .17, 1550)
+    rub(samples, rng, .09, .12, .13, 3400)
+    fundamental = 145 * math.sqrt(.22 / mass)
+    at = round((.055 if lifting else .065)*RATE)
+    impact(samples, at, [(fundamental,.019,.8),(fundamental*2.4,.012,.38)],
+           .13 if lifting else .84)
+    contact(samples, at, rng, .17 if lifting else .58, .009, 2700)
+    for t in (.143,.152,.181):
+        contact(samples, round(RATE*t), rng, .18, .003, 3950)
+    if lifting:
+        # Intermittent stick-slip against the shelf drives the board until it
+        # clears. The hand damps this resonance well before the pages settle.
+        for _ in range(44):
+            t = rng.uniform(.018,.25)
+            pressure = math.sin((t-.018)/.232*math.pi)
+            impact(samples, round(t*RATE), [(fundamental,.013,.6),
+                   (2.7*fundamental,.006,.21)], .13*pressure*rng.random())
+    cutoff = (1650 if lifting else 1500) * (.22 / mass)**.25
+    return damp(samples, cutoff)
+
+
+def drawer_slide(rng):
+    # Loop of wooden runners under load. Acceleration and stopping are driven
+    # by the moving drawer in the client, independently of its travel length.
+    samples = [0.] * RATE
+    for _ in range(390):
+        at = rng.randrange(RATE)
+        impact(samples, at, [(193,.004,.20),(384,.003,.16),(725,.002,.09)],
+               rng.uniform(.1,.62), circular=True)
+        contact(samples, at, rng, .16, .003, 1700)
+    return damp(samples, 2400, periodic=True)
+
+
+def mechanism(kind, rng):
+    samples = [0.] * round(.33*RATE)
+    if kind == 'drawerStop':
+        impact(samples, 0, [(104,.023,.8),(249,.012,.35),(512,.009,.20)], .8)
+        contact(samples, 0, rng, .55, .009, 1600)
+    elif kind == 'chain':
+        # Links take up slack, the pull switch trips, then slack returns.
+        for t in (.003,.018,.034,.058,.17,.21,.253):
+            hz = rng.uniform(2350, 3900)
+            impact(samples, round(t*RATE), [(hz,.005,.12),(hz*1.56,.003,.06)], .9)
+        contact(samples, round(.11*RATE), rng, 1.1, .004, 4500)
+        impact(samples, round(.113*RATE), [(780,.009,.35),(1630,.004,.25)], .8)
+    else:
+        contact(samples, 0, rng, .8, .004, 2900)
+        impact(samples, round(.008*RATE), [(615,.012,.35),(1290,.005,.21)], .6)
     return samples
 
-def binding(mass):
-    samples = [0.0] * round(.42 * RATE)
-    # For the same contact stiffness, resonance falls with the square root of mass.
-    fundamental = 135 * math.sqrt(.22 / mass)
-    impact(samples, 0, [(fundamental,.040,1),(fundamental*2.43,.019,.49),(820,.008,.18)], .65)
-    impact(samples, round(.014*RATE), [(310,.012,.3),(1540,.004,.27)], .35)
-    return samples
 
 def rain(rng):
     duration = 19
@@ -130,5 +194,9 @@ if __name__ == '__main__':
     for i in range(3):
         write(folder, 'paper'+str(i), paper(random.Random(210+i)))
     for grams in (60, 200, 600):
-        write(folder, 'book'+str(grams), binding(grams/1000))
+        write(folder, 'book'+str(grams), binding(grams/1000, lifting=False))
+        write(folder, 'lift'+str(grams), binding(grams/1000, lifting=True))
+    write(folder, 'drawer', drawer_slide(random.Random(1780)))
+    for seed, name in enumerate(('chain','drawerStop','knob')):
+        write(folder, name, mechanism(name, random.Random(1890+seed)))
     write(folder, 'rain', rain(random.Random(8917)))

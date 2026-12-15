@@ -1,0 +1,85 @@
+load("@aspect_rules_ts//ts:defs.bzl", scene_project = "ts_project")
+load("//bzl:rules.bzl", "bazel_lint")
+load("//css/module:rules.bzl", "css_module")
+load("//py:rules.bzl", "py_binary")
+load("//ts:rules.bzl", "ts_project")
+load("//ts/remix:public_assets.bzl", "hashed_public_assets")
+
+SOUNDS = [
+    "book60", "book200", "book600", "lift60", "lift200", "lift600",
+    "chain", "drawer", "drawerStop", "knob", "paper0", "paper1", "paper2", "rain", "tick", "tock",
+]
+
+SURFACES = ["floorboards", "leather", "plaster", "walnut"]
+
+py_binary(name = "synthesize", srcs = ["synthesize.py"])
+py_binary(name = "surfaces", srcs = ["surfaces.py"])
+
+genrule(
+    name = "sound_bank",
+    outs = ["sounds/" + name + ".wav" for name in SOUNDS],
+    cmd = "$(execpath :synthesize) $(RULEDIR)/sounds",
+    tools = [":synthesize"],
+)
+
+genrule(
+    name = "albedos",
+    outs = ["generated/" + name + ".png" for name in SURFACES],
+    cmd = "$(execpath :surfaces) $(RULEDIR)/generated",
+    tools = [":surfaces"],
+)
+
+hashed_public_assets(
+    name = "content_addressed",
+    outs = ["assets.ts"],
+    assets = {
+        "materials/shadwell-shield.svg": "shield",
+        "materials/silk-carpet.jpg": "rug",
+        "room.jpg": "cover",
+        "photographs/across.jpg": "across",
+        "photographs/annuals.jpg": "annuals",
+        "photographs/bureau.jpg": "bureau",
+        "photographs/chart.jpg": "chart",
+        "photographs/clock-chair-night.jpg": "chair",
+        "photographs/entrance.jpg": "entrance",
+        "photographs/instrument.jpg": "instrument",
+        "photographs/window-curtains.jpg": "curtains",
+        "photographs/window-rain.webp": "rainPhoto",
+        "photographs/blender-day.jpg": "deskDay",
+        "photographs/blender-night-off.jpg": "deskDark",
+        "photographs/blender-night-on.jpg": "deskLit",
+    } | {"materials/" + n + ".jpg": n for n in ["posx","negx","posy","negy","posz","negz"]} | {
+        "generated/" + n + ".png": n for n in SURFACES
+    } | {"sounds/" + n + ".wav": n for n in SOUNDS},
+    public_dir = "sha256",
+)
+
+scene_project(
+    name = "scene",
+    srcs = glob(["client/*.ts"]) + [":content_addressed_generated"],
+    transpiler = "tsc",
+    declaration = True,
+    tsconfig = "scene.tsconfig.json",
+    deps = ["//:node_modules/orrery-three"],
+)
+
+ts_project(
+    name = "orrery",
+    srcs = ["catalogue.server.ts","manuscript.server.ts","page.tsx"],
+    assets = ["style.module.css"],
+    visibility = ["//:__subpackages__"],
+    deps = [
+        ":scene",
+        ":style_module_css",
+        "//:node_modules/@types/react",
+        "//:node_modules/react",
+        "//:node_modules/react-dom",
+        "//:node_modules/@types/react-dom",
+        "//:node_modules/parse5",
+        "//:node_modules/react-router",
+        "//project/me/zemn/bio",
+    ],
+)
+
+css_module(name = "style_module_css", src = "style.module.css", visibility = ["//:__subpackages__"])
+bazel_lint(name = "bazel_lint", srcs = ["BUILD.bazel"])
