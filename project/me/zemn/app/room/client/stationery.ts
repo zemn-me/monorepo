@@ -1,3 +1,4 @@
+import type { SceneWorkshop } from './scene-workshop.js';
 import * as T from 'three';
 
 // A tapered willow basket, with each horizontal ribbon crossing the uprights
@@ -129,4 +130,88 @@ export function wastepaperBasket() {
 		basket.add(scrap);
 	}
 	return basket;
+}
+
+// A working survey sits beside the globe: the wing, orchard gate and path
+// are recognizable on the paper and through the south sash.
+export function gardenSurvey({ surface, picture, box, mat }: SceneWorkshop) {
+	const plan = surface(680, 880, (c, w, h) => {
+		c.fillStyle = '#d9caa4';
+		c.fillRect(0, 0, w, h);
+		c.strokeStyle = '#adb3a1';
+		c.lineWidth = 0.75;
+		for (let x = 24; x < w - 20; x += 16) {
+			c.beginPath();
+			c.moveTo(x, 25);
+			c.lineTo(x, h - 24);
+			c.stroke();
+		}
+		for (let y = 25; y < h - 20; y += 16) {
+			c.beginPath();
+			c.moveTo(24, y);
+			c.lineTo(w - 20, y);
+			c.stroke();
+		}
+		c.translate(32, 40);
+		c.strokeStyle = '#59584b';
+		c.lineWidth = 3;
+		c.strokeRect(62, 14, 176, 102);
+		c.strokeRect(62, 116, 70, 74);
+		for (let i = 0; i < 4; i++) c.strokeRect(132 + i * 9, 143, 9, 32);
+		for (const dx of [-9, 9]) {
+			c.beginPath();
+			c.moveTo(166, 154 + dx);
+			c.bezierCurveTo(285, 150 + dx, 284 + dx, 295, 284 + dx, 371);
+			c.bezierCurveTo(280 + dx, 497, 442 + dx, 540, 440 + dx, 635);
+			c.stroke();
+		}
+		c.beginPath();
+		c.moveTo(46, 371);
+		c.lineTo(266, 371);
+		c.moveTo(302, 371);
+		c.lineTo(565, 371);
+		c.stroke();
+		for (const [x, y, r] of [
+			[128, 482, 36],
+			[168, 579, 42],
+			[514, 457, 32],
+			[536, 563, 45],
+			[242, 680, 36],
+		]) {
+			c.beginPath();
+			c.arc(x!, y!, r!, 0, Math.PI * 2);
+			c.stroke();
+			c.fillRect(x! - 2, y! - 2, 4, 4);
+		}
+		c.strokeStyle = '#754634';
+		c.fillStyle = '#674431';
+		c.lineWidth = 2;
+		c.setLineDash([7, 5]);
+		c.beginPath();
+		c.moveTo(190, 116);
+		c.lineTo(284, 371);
+		c.lineTo(514, 457);
+		c.stroke();
+		c.setLineDash([]);
+		c.font = 'italic 24px Georgia';
+		c.fillText('1 : 200', 410, 55);
+		c.fillText('A', 193, 109);
+		c.fillText('B', 302, 365);
+		c.fillText('C', 525, 451);
+		c.font = 'italic 21px Georgia';
+		c.fillText('AB   9·6 m', 66, 762);
+		c.fillText('BC', 241, 763);
+	}).texture;
+	const sheet = picture(
+		-0.28,
+		0.8695,
+		-0.58,
+		0.245,
+		0.317,
+		plan,
+		-Math.PI / 2
+	);
+	sheet.rotateZ(-0.11);
+	const pencil = mat(0x815c35);
+	box(pencil, -0.124, 0.873, -0.56, 0.008, 0.007, 0.157, 0, 0.34, 0);
 }

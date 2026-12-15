@@ -55,12 +55,14 @@ export function createWindowRain(
     varying vec3 world;
     vec3 transmitted(vec3 ray){return textureCube(outside,ray).rgb;}
     vec3 reflected(vec3 ray,float sharpness){
-      vec2 uv=vec2(.5-atan(ray.x,ray.z)/3.14159,.5+asin(clamp(ray.y,-1.,1.))/2.4);
-      vec3 room=texture2D(inside,clamp(uv,.002,.998)).rgb*.28;
+      // Project onto the same 100-degree perspective field as the room probe.
+      vec3 hit=world+ray*3.5/max(.1,ray.z)-vec3(-2.05,1.8,-3.26);
+      vec2 uv=.5+vec2(-hit.x*.75,hit.y)/max(.1,hit.z)*.41955;
+      vec3 room=texture2D(inside,clamp(uv,.002,.998)).rgb*1.8;
       for(int i=0;i<4;i++){
         vec3 path=lampPos[i]-world;
         float lobe=pow(max(dot(normalize(path),ray),0.),sharpness);
-        room+=vec3(1.,.69,.39)*lobe*22.*lampPower[i]/(1.+.16*dot(path,path));
+        room+=vec3(1.,.69,.39)*lobe*.65*lampPower[i]/(1.+.16*dot(path,path));
       }
       return room;
     }`;

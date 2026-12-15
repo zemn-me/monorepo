@@ -36,6 +36,10 @@ export function buildReadingLights(
 	ball(bulb, lx, 1.416, lz, 0.115, 0.023, 0.035);
 	const lamp = new T.SpotLight(0xffd4a7, electric * 0.65, 3, 1.08, 0.86, 2);
 	lamp.name = 'Desk light';
+	lamp.castShadow = true;
+	lamp.shadow.mapSize.set(512, 512);
+	lamp.shadow.camera.near = 0.05;
+	lamp.shadow.normalBias = 0.001;
 	lamp.position.set(lx, 1.32, lz + 0.03);
 	lamp.target.position.set(0.04, 0.87, -0.64);
 	scene.add(lamp, lamp.target);

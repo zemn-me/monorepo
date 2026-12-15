@@ -22,6 +22,52 @@ export function buildGardenEntrance(garden: T.Group, grade: number) {
 	const joinery = new T.MeshLambertMaterial({ color: 0x3f5149 });
 	const slate = new T.MeshLambertMaterial({ color: 0x505559 });
 	const unit = new T.BoxGeometry();
+	// Mottled gritstone with pale quartz flecks. The path and tread use
+	// different aggregate scales so the masonry remains legible at the sash.
+	const grit = new Uint8Array(128 * 128 * 4);
+	for (let y = 0; y < 128; y++)
+		for (let x = 0; x < 128; x++) {
+			const grain = Math.sin(x * 39.37 + y * 17.41) * 43758.5453;
+			const v =
+				184 +
+				33 * (grain - Math.floor(grain)) +
+				10 * Math.sin(x * 0.147 + 2 * Math.sin(y * 0.098)) +
+				7 * Math.cos((x + y) * 0.245);
+			grit.set([v, v, v, 255], (128 * y + x) * 4);
+		}
+	const gritstone = new T.DataTexture(grit, 128, 128);
+	gritstone.wrapS = gritstone.wrapT = T.RepeatWrapping;
+	gritstone.minFilter = T.LinearMipmapLinearFilter;
+	gritstone.magFilter = T.LinearFilter;
+	gritstone.generateMipmaps = true;
+	gritstone.needsUpdate = true;
+	stone.map = gritstone;
+	const pixels = new Uint8Array(256 * 128 * 4);
+	for (let y = 0; y < 128; y++) {
+		const course = Math.floor(y / 32);
+		for (let x = 0; x < 256; x++) {
+			const offset = (x + (course % 2) * 32) % 256;
+			const mortar = y % 32 < 3 || offset % 64 < 3;
+			const variation =
+				9 * Math.sin(course * 141 + Math.floor(offset / 64) * 7.3) +
+				5 * Math.sin(x * 117 + y * 59);
+			const i = (x + y * 256) * 4;
+			pixels[i] = (mortar ? 159 : 153) + variation;
+			pixels[i + 1] = (mortar ? 148 : 98) + variation;
+			pixels[i + 2] = (mortar ? 129 : 75) + variation;
+			pixels[i + 3] = 255;
+		}
+	}
+	const brickwork = new T.DataTexture(pixels, 256, 128);
+	brickwork.generateMipmaps = true;
+	brickwork.minFilter = T.LinearMipmapLinearFilter;
+	brickwork.magFilter = T.LinearFilter;
+	brickwork.needsUpdate = true;
+	brickwork.colorSpace = T.SRGBColorSpace;
+	brickwork.wrapS = brickwork.wrapT = T.RepeatWrapping;
+	brick.map = brickwork;
+	brick.color.set(0xffffff);
+
 	function block(
 		material: T.Material,
 		x: number,
@@ -31,7 +77,20 @@ export function buildGardenEntrance(garden: T.Group, grade: number) {
 		h: number,
 		d: number
 	) {
-		const part = new T.Mesh(unit, material);
+		const geometry = material === brick ? unit.clone() : unit;
+		if (material === brick) {
+			const uv = geometry.getAttribute('uv'),
+				normal = geometry.getAttribute('normal');
+			const positions = geometry.getAttribute('position');
+			for (let i = 0; i < uv.count; i++) {
+				const u =
+					Math.abs(normal.getX(i)) > 0.5
+						? z + positions.getZ(i) * d
+						: x + positions.getX(i) * w;
+				uv.setXY(i, u / 0.88, (y + positions.getY(i) * h) / 0.3);
+			}
+		}
+		const part = new T.Mesh(geometry, material);
 		part.position.set(x, y, z);
 		part.scale.set(w, h, d);
 		part.castShadow = part.receiveShadow = true;
@@ -81,11 +140,33 @@ export function buildGardenEntrance(garden: T.Group, grade: number) {
 		] as const)
 			block(joinery, doorX - 0.04, y, z, 0.045, h, 0.4);
 	block(stone, doorX - 0.005, 1.04, doorZ + 0.42, 0.055, 0.05, 0.105);
+	const nosing = new T.MeshLambertMaterial({ color: 0xa39887 });
+	nosing.map = gritstone;
+	const iron = new T.MeshLambertMaterial({ color: 0x31372f });
 	const rise = -grade / risers;
 	for (let i = 0; i < risers; i++) {
 		const length = i === 0 ? landingDepth : tread;
 		const start = i === 0 ? doorX : doorX + landingDepth + (i - 1) * tread;
 		const top = -i * rise;
+		block(
+			nosing,
+			start + length - 0.016,
+			top - 0.015,
+			doorZ,
+			0.07,
+			0.032,
+			1.71
+		);
+		if (i === 0 || i === risers - 1)
+			block(
+				iron,
+				start + length - 0.12,
+				top + 0.43,
+				doorZ - 0.77,
+				0.029,
+				0.86,
+				0.029
+			);
 		block(
 			stone,
 			start + length / 2,
@@ -96,6 +177,17 @@ export function buildGardenEntrance(garden: T.Group, grade: number) {
 			1.68
 		);
 	}
+	const railSpan = (risers - 1) * tread;
+	const rail = block(
+		iron,
+		doorX + landingDepth - 0.12 + railSpan / 2,
+		0.86 - ((risers - 1) * rise) / 2,
+		doorZ - 0.77,
+		Math.hypot(railSpan, (risers - 1) * rise) + 0.09,
+		0.039,
+		0.046
+	);
+	rail.rotation.z = -Math.atan2(rise, tread);
 	// Extrude the complete slate section so the two pitches share one ridge
 	// and each verge has a single face.
 	const run = span / 2 + 0.18,
