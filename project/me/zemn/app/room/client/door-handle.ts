@@ -1,3 +1,4 @@
+import { buildDoorDoily } from './door-doily.js';
 import * as T from 'three';
 
 // Original Edwardian mortice set, stock 1988/1990. The grip, rose and
@@ -94,5 +95,6 @@ export function buildDoorHandle(brass: T.MeshStandardMaterial) {
 			fitting.add(half);
 		}
 	}
+	fitting.add(buildDoorDoily());
 	return fitting;
 }
