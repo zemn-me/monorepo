@@ -1,3 +1,4 @@
+import { solarRegister } from './solar-register.js';
 import { chargeIndicator } from './charge-indicator.js';
 import { wallThermometer } from './thermometer.js';
 import type { Climate } from './weather.js';
@@ -199,8 +200,8 @@ export function buildInstrumentPanel(
 			}
 		}
 		c.font = 'bold 30px Georgia';
-		c.fillText(workshop.text('Sunrise'), 110, 144);
-		c.fillText(workshop.text('Sunset'), 710, 144);
+		c.fillText(workshop.text('Sunrise'), 110, 267, 195);
+		c.fillText(workshop.text('Sunset'), 710, 267, 195);
 	});
 	const daylight = new T.Group();
 	daylight.name = 'Daylight meter';
@@ -232,48 +233,13 @@ export function buildInstrumentPanel(
 	hub.scale.setScalar(0.009);
 	pivot.add(hub);
 	const setTemperature = wallThermometer(workshop);
-	const clock = new Intl.DateTimeFormat(workshop.languages, {
-		timeZone: 'UTC',
-		hour: '2-digit',
-		minute: '2-digit',
-	});
-	let lastSunTimes = '';
+	const offset = (300 * width) / 820;
+	const indicateRise = solarRegister(workshop, daylight, -offset);
+	const indicateSet = solarRegister(workshop, daylight, offset);
 	function setWeather(climate: Climate) {
-		const { polar } = climate;
-		const sunrise =
-			climate.sunriseMinute === null
-				? null
-				: Math.round(climate.sunriseMinute) % 1440;
-		const sunset =
-			climate.sunsetMinute === null
-				? null
-				: Math.round(climate.sunsetMinute) % 1440;
 		setTemperature(climate.temp);
-		const key = [sunrise, sunset, polar].join('/');
-		if (key !== lastSunTimes) {
-			lastSunTimes = key;
-			const c = scale.ctx;
-			for (const [x, time] of [
-				[110, sunrise],
-				[710, sunset],
-			] as const) {
-				c.fillStyle = '#252f2d';
-				c.fillRect(x - 92, 155, 184, 48);
-				c.fillStyle = '#e3d4a5';
-				c.font = 'bold 34px Georgia';
-				c.fillText(
-					polar
-						? workshop.text(polar)
-						: time === null
-							? '—'
-							: clock.format(time * 60000),
-					x,
-					192,
-					180
-				);
-			}
-			scale.texture.needsUpdate = true;
-		}
+		indicateRise(climate.sunriseMinute);
+		indicateSet(climate.sunsetMinute);
 		const hours = climate.daylightHours;
 		pivot.rotation.z = (-(hours - 12) * Math.PI) / 36;
 		pivot.userData.daylightHours = hours;
