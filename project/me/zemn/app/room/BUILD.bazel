@@ -51,6 +51,7 @@ ts_project(
         "catalogue.server.ts",
         "catalogue-resource.ts",
         "manuscript.server.ts",
+        "motion-permission.ts",
     ],
     assets = ["style.module.css"],
     visibility = ["//:__subpackages__"],
@@ -89,6 +90,7 @@ filegroup(
         "catalogue.server.ts",
         "catalogue-resource.ts",
         "manuscript.server.ts",
+        "motion-permission.ts",
     ],
     visibility = ["//:__subpackages__"],
 )

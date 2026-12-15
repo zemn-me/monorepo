@@ -109,7 +109,6 @@ export function createRoomControls({
 		const data = hit.object.userData;
 		return data.chartDrawer ||
 			data.drawer !== undefined ||
-			data.engageAccelerometer ||
 			data.action === 'globe' ||
 			data.action === 'lamp'
 			? hit
@@ -217,10 +216,7 @@ export function createRoomControls({
 			data.toggleLight();
 			return;
 		}
-		if (data.engageAccelerometer) {
-			void data.engageAccelerometer();
-			return;
-		}
+
 		if (data.action === 'globe') {
 			terrestrial.spin(Math.PI / 9);
 			return;

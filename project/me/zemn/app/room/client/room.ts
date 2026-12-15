@@ -39,6 +39,7 @@ export async function createReadingRoom(
 		clockMark: SVGSVGElement;
 		shield: SVGSVGElement;
 		profile: RoomProfile;
+		motionPermission: Promise<boolean>;
 		getEnvironment: () => LocalEnvironment;
 		leave: () => void;
 	}
@@ -150,7 +151,11 @@ export async function createReadingRoom(
 	hangCurtains(workshop);
 	buildWritingTable(workshop, hide);
 	const instruments = buildInstrumentPanel(workshop, targets);
-	const accelerometer = connectAccelerometer(workshop, targets);
+	const accelerometer = connectAccelerometer(
+		workshop,
+		targets,
+		controls.motionPermission
+	);
 	const { clock, setTime } = buildClock(workshop, logo);
 	placeBiography(workshop, profile, targets);
 	workshop.finishStaticMeshes();

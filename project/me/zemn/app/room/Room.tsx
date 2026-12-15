@@ -8,6 +8,7 @@ import { HeraldicShield } from '#root/project/me/zemn/components/Glade/heraldic_
 import { TimeEye } from '#root/project/me/zemn/components/TimeEye/TimeEye.js';
 import type { catalogue } from './catalogue.server.js';
 import { createStudyAudio } from '#root/project/me/zemn/app/room/client/room-audio.js';
+import { roomMotionPermission } from './motion-permission.js';
 import style from './style.module.css';
 
 export function Room() {
@@ -64,6 +65,7 @@ export function Room() {
 				{ once: true }
 			);
 			try {
+				let motionPermission: Promise<boolean>;
 				if (immersive) {
 					session = await xr!.requestSession('immersive-vr', {
 						optionalFeatures: ['local-floor'],
@@ -72,6 +74,7 @@ export function Room() {
 						await session.end();
 						return;
 					}
+					motionPermission = roomMotionPermission(signal, session);
 					headsetReady = false;
 					session.addEventListener('end', leave, { signal });
 					audio = createStudyAudio();
@@ -80,6 +83,7 @@ export function Room() {
 							signal,
 						});
 				} else {
+					motionPermission = roomMotionPermission(signal);
 					audio = createStudyAudio();
 					viewer.showModal();
 					if (
@@ -138,6 +142,7 @@ export function Room() {
 						clockMark: clockMark.current,
 						shield: shield.current,
 						profile: data.profile,
+						motionPermission,
 						getEnvironment,
 						leave,
 					}

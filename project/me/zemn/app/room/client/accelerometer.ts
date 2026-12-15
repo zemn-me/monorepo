@@ -105,14 +105,9 @@ function instrument(workshop: SceneWorkshop) {
 
 export function connectAccelerometer(
 	workshop: SceneWorkshop,
-	targets: T.Object3D[]
+	targets: T.Object3D[],
+	permission: Promise<boolean>
 ) {
-	const motion = window.DeviceMotionEvent as
-		| (typeof DeviceMotionEvent & {
-				requestPermission?: () => Promise<PermissionState>;
-		  })
-		| undefined;
-	if (!motion || !window.isSecureContext) return;
 	const events = new AbortController();
 	let meter: ReturnType<typeof instrument> | undefined;
 	let fixture: T.Group | undefined;
@@ -144,54 +139,10 @@ export function connectAccelerometer(
 			{ signal: events.signal }
 		);
 
-	if (motion.requestPermission) {
-		lightPanel(true);
-		// The permission prompt needs a user gesture. Make the engraved pushbutton
-		// itself the raycast target so a tap on its label operates the instrument.
-		const dial = workshop.surface(512, 512, c => {
-			c.fillStyle = '#d3b682';
-			c.fillRect(0, 0, 512, 512);
-			c.textAlign = 'center';
-			c.fillStyle = '#302618';
-			c.font = 'bold 49px Georgia';
-			c.fillText('Accelerometer', 256, 229);
-			c.font = '35px Georgia';
-			c.fillText('PRESS TO ENGAGE', 256, 310);
-		});
-		const housing = new T.Mesh(
-			new T.CylinderGeometry(0.13, 0.143, 0.047, 64),
-			workshop.brass
-		);
-		housing.rotation.z = Math.PI / 2;
-		housing.position.set(3.805, 1.55, 3.0);
-		const button = new T.Mesh(
-			new T.CircleGeometry(0.128, 64),
-			workshop.mat(0xffffff, { map: dial.texture })
-		);
-		button.name = 'Engage accelerometer';
-		button.rotation.y = -Math.PI / 2;
-		button.position.set(3.7805, 1.55, 3.0);
-		workshop.scene.add(housing, button);
-		targets.push(button);
-		let pending = false;
-		const enable = async () => {
-			if (pending || !button.visible) return;
-			pending = true;
-			try {
-				const granted = await motion.requestPermission!();
-				if (granted === 'granted' && !events.signal.aborted) listen();
-				button.visible = housing.visible = false;
-				lightPanel(false);
-			} catch {
-				// A browser may refuse a transient activation; the button can be retried.
-			} finally {
-				pending = false;
-			}
-		};
-		button.userData.engageAccelerometer = enable;
-	} else {
-		listen();
-	}
+	void permission.then(granted => {
+		if (granted && !events.signal.aborted) listen();
+	});
+
 	return {
 		animate(dt: number) {
 			if (!meter?.casework.visible) return;
