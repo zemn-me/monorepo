@@ -154,7 +154,7 @@ export function buildWritingDesk(
 		[
 			'LIBRARY CATALOGUE',
 			`Annual volumes, ${years[years.length - 1]}–${years[0]}`,
-			'Essays and correspondence at the side table.',
+			'Essays and correspondence shelved by year.',
 		],
 	];
 	for (const [i, x] of [-0.78, 0, 0.78].entries()) {

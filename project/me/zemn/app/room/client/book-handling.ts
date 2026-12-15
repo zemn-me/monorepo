@@ -185,16 +185,12 @@ export function createBookHandling(
 		returnItem();
 		source = obj;
 		handling(obj, false);
-		const { year, body } = obj.userData;
+		const { body } = obj.userData;
 		obj.visible = body.visible = false;
 		spreads = obj.userData.edition.spreads;
-		boards.material = obj.userData.letter ? paper : body.material;
+		boards.material = body.material;
 		const ed = obj.userData.edition;
-		openFormat.scale.set(
-			year ? (2 * ed.width) / 0.64 : 1,
-			year ? ed.height / 0.37 : 1,
-			1
-		);
+		openFormat.scale.set((2 * ed.width) / 0.64, ed.height / 0.37, 1);
 		spreadIndex = 0;
 		held.visible = true;
 		printHeld();
@@ -273,15 +269,12 @@ export function createBookHandling(
 	const contact = new T.Vector3();
 	function handling(obj: T.Object3D, settingDown: boolean) {
 		if (!sound) return;
-		const { body, edition: ed, year, title } = obj.userData;
-		const area = year ? ed.width * ed.height : body.scale.x * body.scale.z;
+		const { edition: ed } = obj.userData;
+		const area = ed.width * ed.height;
 		// 85 g/m² book paper. Cover mass is volume times an estimated board density.
-		const grams =
-			area *
-			(Math.ceil(ed.pages / 2) * 85 +
-				ed.cover * (obj.userData.letter ? 800000 : 700000));
+		const grams = area * (Math.ceil(ed.pages / 2) * 85 + ed.cover * 700000);
 		obj.getWorldPosition(contact);
-		if (ed.kind === 'leaflet' || obj.userData.letter) sound.paper(contact);
+		if (ed.kind === 'leaflet') sound.paper(contact);
 		else sound.book(contact, grams, settingDown);
 	}
 	function animate(now: number) {
@@ -303,7 +296,10 @@ export function createBookHandling(
 			}
 		}
 		if (leaf) {
-			const t = Math.min(1, (now - leafTime) / (1000 * leafDurationSeconds));
+			const t = Math.min(
+				1,
+				(now - leafTime) / (1000 * leafDurationSeconds)
+			);
 			leaf.rotation.y = -leafDir * Math.PI * t;
 			if (t === 1) finishLeaf();
 		}

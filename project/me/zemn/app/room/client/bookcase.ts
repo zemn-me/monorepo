@@ -1,7 +1,7 @@
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
 import type { CatalogueEntry } from './entry.js';
-import { wrap, edition } from './book-layout.js';
+import { wrap, edition, paginate } from './book-layout.js';
 
 export function buildBookcase(
 	workshop: SceneWorkshop,
@@ -29,62 +29,75 @@ export function buildBookcase(
 	if (!measure) throw new Error('Canvas 2D is unavailable');
 	const annualWidth = 0.21,
 		annualHeight = 0.297;
-	const annuals = new Map(
-		years.map(year => {
-			measure.font = '35px Georgia';
-			const spreads = archive
-				.filter(e => e.year === year)
-				.flatMap(e => {
-					const lines = wrap(measure, e.description || e.title, 643),
-						sections = [];
-					for (let j = 0; j < lines.length; j += 14)
-						sections.push({
-							label: e.month + ' ' + e.year,
-							pages: [
-								wrap(measure, e.title, 643),
-								lines.slice(j, j + 14),
-							],
-						});
-					return sections;
+	const books = years.flatMap(year => {
+		const entries = archive.filter(entry => entry.year === year);
+		measure.font = '35px Georgia';
+		const spreads = entries.flatMap(e => {
+			const lines = wrap(measure, e.description || e.title, 643),
+				sections = [];
+			for (let j = 0; j < lines.length; j += 14)
+				sections.push({
+					label: e.month + ' ' + e.year,
+					pages: [
+						wrap(measure, e.title, 643),
+						lines.slice(j, j + 14),
+					],
 				});
-			const pages = spreads.reduce(
-				(sum, spread) => sum + spread.pages.length,
-				0
-			);
-			const format =
-				pages <= 4
+			return sections;
+		});
+		const pages = spreads.reduce(
+			(sum, spread) => sum + spread.pages.length,
+			0
+		);
+		const format =
+			pages <= 4
+				? {
+						kind: 'leaflet',
+						cover: 0.00016,
+					}
+				: pages <= 12
 					? {
-							kind: 'leaflet',
-							cover: 0.00016,
+							kind: 'pamphlet',
+							cover: 0.00055,
 						}
-					: pages <= 12
-						? {
-								kind: 'pamphlet',
-								cover: 0.00055,
-							}
-						: {
-								kind: 'annual',
-								cover: 0.0024,
-							};
+					: {
+							kind: 'annual',
+							cover: 0.0024,
+						};
+		const annual = {
+			...edition(spreads, format.cover),
+			...format,
+			year,
+			title: '',
+			letter: false,
+			width: annualWidth,
+			height: annualHeight,
+		};
+		const articles = entries.flatMap(({ title, manuscript }) => {
+			if (!manuscript) return [];
+			const printed = paginate(measure, title, manuscript.paragraphs);
+			if (!printed.length) return [];
 			return [
-				year,
 				{
-					...edition(spreads, format.cover),
-					...format,
+					...edition(printed, 0.0012),
+					kind: 'article',
+					year,
+					title,
+					letter: manuscript.letter,
 					width: annualWidth,
 					height: annualHeight,
 				},
 			];
-		})
-	);
+		});
+		return [annual, ...articles];
+	});
 	// A lengthwise date needs a 2.5 mm type body and 0.25 mm of clearance on either side.
 	const spineType = 0.0025;
 	const spineMargin = 0.00025;
 	const minSpine = spineType + 2 * spineMargin;
 	// Pack the displayed widths, including leaflet stands and the end of each spine run.
-	const rows: { year: string; offset: number }[][] = [];
-	const footprints = years.map(year => {
-		const ed = annuals.get(year)!;
+	const rows: { bookIndex: number; offset: number }[][] = [];
+	const footprints = books.map(ed => {
 		return ed.depth < minSpine ? ed.width + 0.014 : ed.depth + 0.007;
 	});
 	const totalWidth = footprints.reduce((sum, width) => sum + width, 0);
@@ -93,13 +106,12 @@ export function buildBookcase(
 	const rowCapacity = totalWidth / rowCount + Math.max(0, ...footprints);
 	let rowWidth = 0;
 	let widestRow = 0;
-	for (const [i, year] of years.entries()) {
-		const width = footprints[i]!;
+	for (const [bookIndex, width] of footprints.entries()) {
 		if (!rows.length || rowWidth + width > rowCapacity) {
 			rows.push([]);
 			rowWidth = 0;
 		}
-		rows[rows.length - 1]!.push({ year, offset: rowWidth });
+		rows[rows.length - 1]!.push({ bookIndex, offset: rowWidth });
 		rowWidth += width;
 		widestRow = Math.max(widestRow, rowWidth);
 	}
@@ -145,8 +157,8 @@ export function buildBookcase(
 			0.02,
 			0.012
 		);
-		for (const [index, { year, offset }] of row.entries()) {
-			const ed = annuals.get(year)!;
+		for (const [index, { bookIndex, offset }] of row.entries()) {
+			const ed = books[bookIndex]!;
 			const faceOut = ed.depth < minSpine;
 			const width = faceOut ? ed.width : ed.depth;
 			const depth = faceOut ? ed.depth : ed.width;
@@ -154,7 +166,7 @@ export function buildBookcase(
 			if (!faceOut) {
 				const previous = row[index - 1],
 					next = row[index + 1];
-				if (!previous || annuals.get(previous.year)!.depth < minSpine)
+				if (!previous || books[previous.bookIndex]!.depth < minSpine)
 					box(
 						brass,
 						x - width / 2 - 0.001,
@@ -164,7 +176,7 @@ export function buildBookcase(
 						0.16,
 						0.14
 					);
-				if (!next || annuals.get(next.year)!.depth < minSpine)
+				if (!next || books[next.bookIndex]!.depth < minSpine)
 					box(
 						brass,
 						x + width / 2 + 0.001,
@@ -175,7 +187,7 @@ export function buildBookcase(
 						0.14
 					);
 			}
-			const i = years.indexOf(year);
+
 			const tilt = faceOut ? -0.14 : 0;
 			const frontZ = shelfZ + 0.195;
 			const z =
@@ -202,7 +214,9 @@ export function buildBookcase(
 			}
 			const binding = mesh(
 				cube,
-				ed.kind === 'leaflet' ? paper : cloth[i % cloth.length]!,
+				ed.kind === 'leaflet'
+					? paper
+					: cloth[bookIndex % cloth.length]!,
 				x,
 				y,
 				z
@@ -216,22 +230,35 @@ export function buildBookcase(
 				Math.ceil(width * pixelsPerMetre),
 				Math.ceil(ed.height * pixelsPerMetre),
 				(c, w, h) => {
-					const lightPaper = ed.kind !== 'annual';
+					const lightPaper =
+						ed.kind === 'leaflet' || ed.kind === 'pamphlet';
 					c.fillStyle = lightPaper
 						? ed.kind === 'leaflet'
 							? '#e6dbbb'
 							: '#879685'
-						: bindings[i % bindings.length]!;
+						: bindings[bookIndex % bindings.length]!;
 					c.fillRect(0, 0, w, h);
 					c.fillStyle = lightPaper ? '#494638' : '#e4cea0';
 					c.translate(w / 2, h / 2);
 					c.textAlign = 'center';
 					c.textBaseline = 'middle';
-					if (faceOut) {
+					if (faceOut && ed.title) {
+						c.font = 'italic 34px Georgia';
+						const lines = wrap(c, ed.title, w * 0.84);
+						lines.forEach((line, j) =>
+							c.fillText(
+								line,
+								0,
+								(j - (lines.length - 1) / 2) * 40
+							)
+						);
+						c.font = '19px Georgia';
+						c.fillText(ed.year, 0, h * 0.32);
+					} else if (faceOut) {
 						c.font = 'small-caps 22px Georgia';
 						c.fillText('Annual record', 0, -h * 0.19);
 						c.font = 'bold 54px Georgia';
-						c.fillText(year, 0, -h * 0.06);
+						c.fillText(ed.year, 0, -h * 0.06);
 						c.font = '19px Georgia';
 						c.fillText(ed.pages + ' pp.', 0, h * 0.08);
 					} else {
@@ -241,7 +268,12 @@ export function buildBookcase(
 							Math.min(0.012, width - 2 * spineMargin) *
 								pixelsPerMetre +
 							'px Georgia';
-						c.fillText('Annual record  ·  ' + year, 0, 0, h * 0.8);
+						c.fillText(
+							ed.title || 'Annual record  ·  ' + ed.year,
+							0,
+							0,
+							h * 0.8
+						);
 					}
 				}
 			).texture;
@@ -252,7 +284,9 @@ export function buildBookcase(
 			label.position.z = 0.5 + 0.0001 / depth;
 			binding.add(label);
 			Object.assign(binding.userData, {
-				year,
+				year: ed.title ? undefined : ed.year,
+				title: ed.title,
+				letter: ed.letter,
 				body: binding,
 				edition: ed,
 			});

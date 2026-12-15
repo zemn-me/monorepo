@@ -39,7 +39,7 @@ function furniture() {
 		clock: new T.Group(),
 		targets,
 	});
-	buildWritingTable(workshop, [], texture, profile, targets);
+	buildWritingTable(workshop, texture);
 	placeChairs(workshop, targets);
 	const planetaryModel = buildPlanetaryModel(workshop, targets, null);
 	workshop.finishStaticMeshes();

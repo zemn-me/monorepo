@@ -151,7 +151,7 @@ export async function createReadingRoom(
 	sun.shadow.normalBias = 0.012;
 	sun.shadow.bias = -0.00012;
 	hangCurtains(workshop);
-	buildWritingTable(workshop, archive, hide, profile, targets);
+	buildWritingTable(workshop, hide);
 	const instruments = buildInstrumentPanel(workshop);
 	const accelerometer = connectAccelerometer(workshop, targets);
 	const { clock, setTime } = buildClock(workshop, logo);

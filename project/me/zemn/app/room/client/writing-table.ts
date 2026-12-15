@@ -1,26 +1,14 @@
-import type { RoomProfile } from './entry.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
-import type { CatalogueEntry } from './entry.js';
-import { edition, paginate, wrap } from './book-layout.js';
 
-export function buildWritingTable(
-	workshop: SceneWorkshop,
-	archive: CatalogueEntry[],
-	hide: T.Texture,
-	profile: RoomProfile,
-	targets: T.Object3D[]
-) {
+export function buildWritingTable(workshop: SceneWorkshop, hide: T.Texture) {
 	const {
-		cloth,
-		bindingColours: bindings,
 		mat,
 		timber,
 		trim,
 		paper,
 		brass,
 		black,
-		cube,
 		cylinder,
 		solid,
 		box,
@@ -31,7 +19,6 @@ export function buildWritingTable(
 		picture,
 	} = workshop;
 
-	// The writing table holds two clothbound chapbooks and one sealed envelope.
 	const writingTop = 0.755;
 	box(timber, 3.35, writingTop - 0.036, 0.16, 0.87, 0.072, 2.18);
 	// The two flat-file pedestals support the writing surface.
@@ -169,75 +156,4 @@ export function buildWritingTable(
 		0,
 		Math.PI / 2
 	);
-	function coverArtwork(title: string, i: number, letter: boolean) {
-		return surface(512, 700, (c, w, h) => {
-			c.fillStyle = letter ? '#e7d5ad' : bindings[i % bindings.length]!;
-			c.fillRect(0, 0, w, h);
-			c.strokeStyle = letter ? '#927c61' : '#b9a16e';
-			c.lineWidth = 4;
-			if (letter) {
-				c.beginPath();
-				c.moveTo(0, 40);
-				c.lineTo(256, 326);
-				c.lineTo(512, 40);
-				c.stroke();
-				c.fillStyle = '#883c30';
-				c.beginPath();
-				c.arc(256, 314, 29, 0, 7);
-				c.fill();
-			} else {
-				c.strokeRect(24, 24, w - 48, h - 48);
-				c.strokeRect(33, 33, w - 66, h - 66);
-			}
-			c.fillStyle = letter ? '#4d4537' : '#eadab0';
-			c.textAlign = 'center';
-			c.font = 'italic 48px Georgia';
-			const lines = wrap(c, title, w - 100);
-			lines.forEach((l, j) =>
-				c.fillText(l, w / 2, (letter ? 475 : 270) + j * 55)
-			);
-			if (!letter) {
-				c.font = '22px Georgia';
-				c.fillText(profile.author.toUpperCase(), w / 2, 582);
-			}
-		}).texture;
-	}
-	const stacks = [0, 0, 0];
-	const manuscripts = archive.flatMap(entry =>
-		entry.manuscript ? [{ title: entry.title, ...entry.manuscript }] : []
-	);
-	manuscripts.forEach(({ title, paragraphs, letter }, i) => {
-		const slot = i % 3,
-			ed = edition(
-				paginate(note.ctx, title, paragraphs),
-				letter ? 0.00055 : 0.0012
-			);
-		const z = [-0.67, -0.32, 0.93][slot]!,
-			h = ed.depth,
-			top = writingTop + stacks[slot]!;
-		const body = mesh(
-			cube,
-			letter ? paper : cloth[i % cloth.length]!,
-			3.4,
-			top + h / 2,
-			z
-		);
-		stacks[slot] = stacks[slot]! + h + 0.0005;
-		body.scale.set(0.47, h, 0.34);
-		const cover = picture(
-			3.4,
-			top + 0.0001 + h,
-			z,
-			0.34,
-			0.47,
-			coverArtwork(title, i, letter),
-			-Math.PI / 2
-		);
-		cover.rotateZ(-Math.PI / 2);
-		cover.userData.edition = ed;
-		cover.userData.title = title;
-		cover.userData.letter = letter;
-		cover.userData.body = body;
-		targets.push(cover);
-	});
 }
