@@ -1,6 +1,7 @@
 load("@aspect_bazel_lib//lib:copy_file.bzl", "copy_file")
 load("@aspect_rules_js//js:defs.bzl", "js_library", "js_run_binary")
 load("@bazel_skylib//lib:paths.bzl", "paths")
+load("@bazel_skylib//rules:write_file.bzl", "write_file")
 
 aspect_js_normalization_path = "../../../"
 
@@ -37,9 +38,30 @@ def mdx_to_js(name = None, deps = [], assets = [], srcs = [], **kwargs):
             out = d_ts_file,
         )
 
+    # Timeline consumers need synchronous frontmatter and an on-demand article body.
+    # Derive both imports from the same compiled MDX path.
+    metadata_files = []
+    for js_file in js_files:
+        module = "./" + paths.basename(js_file)
+        for extension, loader in [
+            (".js", "export const loadArticle = () => import(%s);" % repr(module)),
+            (".d.ts", "export declare const loadArticle: () => Promise<typeof import(%s)>;" % repr(module)),
+        ]:
+            out = paths.replace_extension(js_file, ".metadata" + extension)
+            write_file(
+                name = name + "_write_" + out,
+                out = out,
+                content = [
+                    "export { frontmatter } from %s;" % repr(module),
+                    loader,
+                    "",
+                ],
+            )
+            metadata_files.append(out)
+
     native.filegroup(
         name = name + "_sources",
-        srcs = outs + d_ts_rule_tags,
+        srcs = outs + d_ts_rule_tags + metadata_files,
     )
 
     js_library(

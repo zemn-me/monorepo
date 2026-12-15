@@ -1,10 +1,10 @@
 import type { ComponentType } from 'react';
 import { z } from 'zod';
 
-import { frontmatter as articleCsp } from '#root/mdx/article/2014/csp.js';
-import { frontmatter as articleClean } from '#root/mdx/article/2024/clean.js';
-import { frontmatter as articleMissing } from '#root/mdx/article/2024/missing.js';
-import { frontmatter as articleKasimir } from '#root/mdx/article/2026/kasimir/kasimir.js';
+import * as articleCsp from '#root/mdx/article/2014/csp.js';
+import * as articleClean from '#root/mdx/article/2024/clean.metadata.js';
+import * as articleMissing from '#root/mdx/article/2024/missing.metadata.js';
+import * as articleKasimir from '#root/mdx/article/2026/kasimir/kasimir.metadata.js';
 import { ArticleProps } from '#root/project/me/zemn/components/Article/types/article_types.js';
 import * as lang from '#root/ts/react/lang/index.js';
 import { RelativeURL } from '#root/ts/react/router/Link/relative_url.js';
@@ -132,10 +132,15 @@ const zodCanonicaliseArticleMetadata = z
 
 export const bskyDid = `did:plc:gs4i6qqpygcstwez77xsrbbq`;
 
-const canonicaliseArticleMetadata = (
-	p: ArticleProps
-): Pick<Event, 'date' | 'description' | 'title'> =>
-	zodCanonicaliseArticleMetadata.parse(p);
+function canonicaliseArticleMetadata(article: {
+	readonly frontmatter: ArticleProps;
+	readonly loadArticle?: Event['manuscript'];
+}): Pick<Event, 'date' | 'description' | 'title' | 'manuscript'> {
+	return {
+		...zodCanonicaliseArticleMetadata.parse(article.frontmatter),
+		manuscript: article.loadArticle,
+	};
+}
 
 export type BioType = typeof Bio;
 
@@ -274,7 +279,6 @@ export const Bio = {
 		{
 			id: '0a5c0765-673b-4658-8b7c-d63f860fdebb',
 			...canonicaliseArticleMetadata(articleKasimir),
-			manuscript: () => import('#root/mdx/article/2026/kasimir/kasimir.js'),
 			publisher: en`zemn.me`,
 			tags: [writing],
 			url: new RelativeURL('/article/2026/kasimir'),
@@ -282,7 +286,6 @@ export const Bio = {
 		{
 			id: 'cc77fee4-fdb1-443b-b7e2-7e8996ee5e0e',
 			...canonicaliseArticleMetadata(articleMissing),
-			manuscript: () => import('#root/mdx/article/2024/missing.js'),
 			publisher: en`zemn.me`,
 			tags: [writing],
 			url: new RelativeURL('/article/2024/missing'),
@@ -290,7 +293,6 @@ export const Bio = {
 		{
 			id: 'ab290485-ae49-4455-af28-674d5fb00fa8',
 			...canonicaliseArticleMetadata(articleClean),
-			manuscript: () => import('#root/mdx/article/2024/clean.js'),
 			publisher: en`zemn.me`,
 			tags: [writing],
 			url: new RelativeURL('/article/2024/clean'),
