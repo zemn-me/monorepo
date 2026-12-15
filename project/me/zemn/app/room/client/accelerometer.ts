@@ -1,3 +1,4 @@
+import { graduations } from '#root/ts/math/graduations/index.js';
 import { hangFromRail } from './picture-rail.js';
 import { buildPanelLight } from './panel-light.js';
 import * as T from 'three';
@@ -54,9 +55,13 @@ function instrument(workshop: SceneWorkshop) {
 			c.fillStyle = '#29251e';
 			c.textAlign = 'center';
 			c.textBaseline = 'middle';
-			for (let tick = -8; tick <= 8; tick++) {
-				const angle = (tick * halfSweep) / 8;
-				const major = tick % 4 === 0;
+			for (const { value: g, major } of graduations({
+				min: -2,
+				max: 2,
+				tick: 0.25,
+				major: 1,
+			})) {
+				const angle = (g * halfSweep) / 2;
 				c.save();
 				c.rotate(angle);
 				c.fillRect(
@@ -68,7 +73,6 @@ function instrument(workshop: SceneWorkshop) {
 				c.restore();
 				if (major) {
 					c.font = 'bold 33px Georgia';
-					const g = tick / 4;
 					c.fillText(
 						g > 0 ? '+' + g : String(g).replace('-', '−'),
 						205 * Math.sin(angle),

@@ -1,3 +1,4 @@
+import { graduations } from '#root/ts/math/graduations/index.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
 
@@ -8,23 +9,30 @@ export function buildClock(workshop: SceneWorkshop, logo: HTMLImageElement) {
 		c.fillStyle = '#e9dfbc';
 		c.fillRect(0, 0, 640, 640);
 		c.translate(320, 320);
-		for (let i = 0; i < 60; i++) {
-			c.save();
-			c.rotate((i * Math.PI) / 30);
-			c.fillStyle = '#38382c';
-			c.fillRect(-2, -287, 4, i % 5 === 0 ? 25 : 9);
-			c.restore();
-		}
 		c.textAlign = 'center';
 		c.textBaseline = 'middle';
-		c.fillStyle = '#29251d';
 		c.font = 'bold 42px Georgia';
-		for (let i = 1; i <= 12; i++)
-			c.fillText(
-				String(i),
-				235 * Math.sin((i * Math.PI) / 6),
-				-235 * Math.cos((i * Math.PI) / 6)
-			);
+		for (const { value: minute, major } of graduations({
+			min: 0,
+			max: 59,
+			tick: 1,
+			major: 5,
+		})) {
+			const angle = (minute * Math.PI) / 30;
+			c.save();
+			c.rotate(angle);
+			c.fillStyle = '#38382c';
+			c.fillRect(-2, -287, 4, major ? 25 : 9);
+			c.restore();
+			if (major) {
+				c.fillStyle = '#29251d';
+				c.fillText(
+					String(minute === 0 ? 12 : minute / 5),
+					235 * Math.sin(angle),
+					-235 * Math.cos(angle)
+				);
+			}
+		}
 		c.drawImage(logo, -logo.width / 2, 57);
 	}).texture;
 	const clock = new T.Group();

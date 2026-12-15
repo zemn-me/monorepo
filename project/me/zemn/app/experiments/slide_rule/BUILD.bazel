@@ -13,6 +13,7 @@ ts_project(
         "//:node_modules/@types/react",
         "//:node_modules/react",
         "//project/me/zemn/app/experiments/space_junk:style_module_css",
+        "//ts/math/graduations",
     ],
 )
 

@@ -1,3 +1,4 @@
+import { graduations } from '#root/ts/math/graduations/index.js';
 import { hangFromRail } from './picture-rail.js';
 import { buildPanelLight } from './panel-light.js';
 import * as T from 'three';
@@ -34,15 +35,15 @@ export function buildInstrumentPanel(workshop: SceneWorkshop) {
 			c.arc(0, 0, 150, -Math.PI * 0.75, -Math.PI * 0.25);
 			c.stroke();
 			const sweep = Math.PI / 2;
-			for (let i = 0; i <= divisions; i++) {
+			for (const { value: i, major } of graduations({
+				min: 0,
+				max: divisions,
+				tick: 1,
+				major: Math.min(5, divisions),
+			})) {
 				c.save();
 				c.rotate(-sweep / 2 + (sweep * i) / divisions);
-				c.fillRect(
-					-2,
-					-150,
-					4,
-					i % 5 === 0 || i === divisions ? 17 : 9
-				);
+				c.fillRect(-2, -150, 4, major ? 17 : 9);
 				c.restore();
 			}
 			c.textAlign = 'center';
@@ -154,15 +155,20 @@ export function buildInstrumentPanel(workshop: SceneWorkshop) {
 		c.strokeStyle = '#b69a65';
 		c.lineWidth = 3;
 		c.strokeRect(9, 9, w - 18, h - 18);
-		for (let i = 0; i <= 24; i++) {
+		for (const { value: i, major } of graduations({
+			min: 0,
+			max: 24,
+			tick: 1,
+			major: 3,
+		})) {
 			const a = ((i - 12) * Math.PI) / 36,
 				dx = Math.sin(a),
 				dy = -Math.cos(a);
 			c.beginPath();
 			c.moveTo(410 + dx * scaleRadius, pivotY + dy * scaleRadius);
 			c.lineTo(
-				410 + dx * (scaleRadius - (i % 3 ? 8 : 16)),
-				pivotY + dy * (scaleRadius - (i % 3 ? 8 : 16))
+				410 + dx * (scaleRadius - (major ? 16 : 8)),
+				pivotY + dy * (scaleRadius - (major ? 16 : 8))
 			);
 			c.stroke();
 			if (i % 6 === 0) {
