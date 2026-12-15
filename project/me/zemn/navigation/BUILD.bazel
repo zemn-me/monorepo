@@ -3,7 +3,10 @@ load("//ts:rules.bzl", "jest_test", "ts_project")
 
 ts_project(
     name = "navigation",
-    srcs = ["navigation.ts"],
+    srcs = [
+        "navigation.ts",
+        "room-headset.ts",
+    ],
     visibility = ["//project/me/zemn:__subpackages__"],
     deps = [
         "//:node_modules/@types/node",
@@ -21,6 +24,7 @@ filegroup(
     srcs = [
         "navigation.ts",
         "navigation_test.ts",
+        "room-headset.ts",
     ],
     visibility = ["//:__subpackages__"],
 )

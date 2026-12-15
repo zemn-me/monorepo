@@ -1,0 +1,363 @@
+import { floorLampBase } from './floor-lamp.js';
+import { hangSeasonalGallery, loadGalleryPrints } from './seasonal-gallery.js';
+import { windAt } from './wind.js';
+import { buildSashWindow } from './sash-window.js';
+import type { Land } from './globe.js';
+import type { DrawerMotion } from './writing-desk.js';
+import type { StudyAudio } from './room-audio.js';
+import type { RoomProfile } from './entry.js';
+import { createFloorTarget } from './room-raycast.js';
+import { createRoomControls } from './room-controls.js';
+import * as T from 'three';
+import * as assets from '../assets.js';
+import { buildTerrestrialGlobe } from './globe.js';
+import { buildChartBureau } from './bureau.js';
+import { studyClimate, type LocalEnvironment } from './weather.js';
+import type { CatalogueEntry } from './entry.js';
+import { createSceneWorkshop } from './scene-workshop.js';
+import { placeParlourPlants } from './parlour-plants.js';
+import { buildHeatPump } from './heat-pump.js';
+import { buildArchitecture } from './architecture.js';
+import { hangWallArt } from './wall-art.js';
+import { hangCurtains } from './curtains.js';
+import { layCarpet } from './carpet.js';
+import { placeChairs } from './chairs.js';
+import type { DrawerAccess } from './drawer-lock.js';
+import { buildWritingDesk } from './writing-desk.js';
+import { buildReadingLights } from './reading-lights.js';
+import { buildBureauLight } from './bureau-light.js';
+import { buildBookcase } from './bookcase.js';
+import { buildWritingTable } from './writing-table.js';
+import { connectAccelerometer } from './accelerometer.js';
+import { buildInstrumentPanel } from './instrument-panel.js';
+import { rasterizeSvg } from './svg-image.js';
+import { buildClock } from './clock.js';
+import { placeBiography } from './biography-book.js';
+import { buildWindowWeather } from './window-weather.js';
+import { createBookHandling } from './book-handling.js';
+
+// All room dimensions are in metres, with the floor at y = 0.
+export async function createReadingRoom(
+	session: XRSession | undefined,
+	sound: StudyAudio,
+	archive: CatalogueEntry[],
+	controls: {
+		stage: HTMLElement;
+		signal: AbortSignal;
+		clockMark: SVGSVGElement;
+		shield: SVGSVGElement;
+		profile: RoomProfile;
+		languages: readonly string[];
+		motionPermission: Promise<boolean>;
+		getEnvironment: () => LocalEnvironment;
+		drawerAccess: DrawerAccess;
+		leave: () => void;
+	}
+) {
+	const { stage, profile } = controls;
+	const loader = new T.TextureLoader();
+	const [oak, floorMap, rugPhoto, plaster, hide, logo, arms, land, prints] =
+		await Promise.all([
+			loader.loadAsync(assets.walnut),
+			loader.loadAsync(assets.floorboards),
+			loader.loadAsync(assets.rug),
+			loader.loadAsync(assets.plaster),
+			loader.loadAsync(assets.leather),
+			rasterizeSvg(controls.clockMark, 168),
+			rasterizeSvg(controls.shield, 600),
+			new T.FileLoader<Land>()
+				.setResponseType('json')
+				.loadAsync(assets.globeLand),
+			loadGalleryPrints(loader),
+		]);
+	controls.signal.throwIfAborted();
+	const renderer = new T.WebGLRenderer({
+		antialias: true,
+		powerPreference: 'high-performance',
+	});
+	renderer.setPixelRatio(Math.min(devicePixelRatio, 2.5));
+	renderer.shadowMap.enabled = true;
+	renderer.shadowMap.type = T.PCFShadowMap;
+	renderer.toneMapping = T.ACESFilmicToneMapping;
+	renderer.toneMappingExposure = 1.15;
+	const scene = new T.Scene(),
+		camera = new T.PerspectiveCamera(60, 1, 0.035, 80);
+	const rig = new T.Group();
+	scene.add(rig);
+	rig.add(camera);
+	oak.colorSpace = T.SRGBColorSpace;
+	scene.background = new T.Color();
+	scene.environmentIntensity = 0.37;
+	oak.wrapS = oak.wrapT = T.RepeatWrapping;
+	oak.anisotropy = 8;
+	floorMap.colorSpace = T.SRGBColorSpace;
+	floorMap.wrapS = floorMap.wrapT = T.RepeatWrapping;
+	floorMap.anisotropy = 8;
+	floorMap.repeat.set(3, 2.6);
+	oak.repeat.set(1, 1);
+	const workshop = createSceneWorkshop(
+		scene,
+		oak,
+		plaster,
+		hide,
+		controls.languages
+	);
+	const { timber, brass, black, paper, mat, surface, boardGeometry } =
+		workshop;
+	const targets: T.Object3D[] = [];
+	buildArchitecture(workshop, floorMap, targets);
+	const window = buildSashWindow(workshop, targets);
+	hangWallArt(workshop, arms);
+	hangSeasonalGallery(workshop, targets, prints);
+	const heatPump = buildHeatPump(workshop);
+	const terrestrial = buildTerrestrialGlobe({
+		scene,
+		timber,
+		brass,
+		surface,
+		text: workshop.text,
+		land,
+		climate: studyClimate.state(new Date(), controls.getEnvironment()),
+	});
+	terrestrial.earth.userData.action = 'globe';
+	targets.push(terrestrial.earth);
+	const bookcase = buildBookcase(workshop, archive, targets);
+	layCarpet(workshop, rugPhoto);
+	const desk = buildWritingDesk(
+		workshop,
+		hide,
+		profile,
+		bookcase.years,
+		targets,
+		heatPump,
+		controls.drawerAccess
+	);
+	const plants = placeParlourPlants(workshop, heatPump.position);
+	const seats = placeChairs(workshop, targets);
+	const lighting = buildReadingLights(workshop, targets, sound);
+	// Daylight falls through the multi-pane casement and casts its shadow across the study.
+	const skyLight = new T.HemisphereLight(0xffecce, 0xa38f78, 0.75);
+	scene.add(skyLight);
+	const sun = new T.DirectionalLight(0xffe5c3, 3.7);
+	sun.position.set(-3.9, 4.5, -6.8);
+	sun.target.position.set(0.2, 0.3, 0.2);
+	scene.add(sun, sun.target);
+	sun.castShadow = true;
+	sun.shadow.radius = 3;
+	sun.shadow.mapSize.set(2048, 2048);
+	Object.assign(sun.shadow.camera, {
+		left: -5,
+		right: 5,
+		top: 4.3,
+		bottom: -4.3,
+		far: 18,
+	});
+	sun.shadow.camera.updateProjectionMatrix();
+	sun.shadow.normalBias = 0.012;
+	sun.shadow.bias = -0.00012;
+	hangCurtains(workshop);
+	buildWritingTable(workshop, hide);
+	const instruments = buildInstrumentPanel(workshop, targets);
+	const accelerometer = connectAccelerometer(
+		workshop,
+		targets,
+		controls.motionPermission
+	);
+	const { clock, setTime } = buildClock(workshop, logo);
+	placeBiography(workshop, profile, targets);
+	workshop.finishStaticMeshes();
+	const floorTarget = createFloorTarget(scene, targets);
+	const reading = createBookHandling(
+		workshop,
+		targets,
+		bookcase.bookcaseBounds,
+		session,
+		renderer,
+		camera,
+		sound,
+		rig,
+		floorTarget
+	);
+	const bureau = buildChartBureau({
+		scene,
+		clock,
+		oak,
+		brass,
+		black,
+		paper,
+		mat,
+		surface,
+		boardGeometry,
+		targets,
+	});
+	const bureauLight = buildBureauLight(workshop, targets, lighting.electric);
+	const weather = buildWindowWeather(
+		workshop,
+		renderer,
+		[
+			lighting.lamp,
+			lighting.pendant,
+			bureauLight.bureauLamp,
+			lighting.floorLamp,
+		],
+		instruments.setWeather,
+		sun,
+		skyLight,
+		scene.background,
+		window,
+		targets
+	);
+	const ear = new T.Vector3(),
+		forward = new T.Vector3(),
+		up = new T.Vector3(),
+		orientation = new T.Quaternion();
+	const contact = new T.Vector3();
+	function drawerMotion(
+		{ drawer, bottom }: Parameters<DrawerMotion>[0],
+		moving: boolean,
+		closing: boolean
+	) {
+		if (sound)
+			sound.drawer(
+				drawer,
+				drawer.getWorldPosition(contact),
+				bottom.scale.x * bottom.scale.z,
+				moving,
+				closing
+			);
+	}
+	let lastEnvironment: LocalEnvironment | undefined;
+	let lastTime: string | undefined, lastSky: string | undefined;
+	let lastTick = 0,
+		minute = -1;
+	function animate(now: number, frame?: XRFrame) {
+		const elapsed = (now - lastTick) / 1000,
+			dt = Math.min(0.06, elapsed);
+		lastTick = now;
+		bureau.animate(dt, drawerMotion);
+		desk.animateDrawers(dt, drawerMotion);
+		input.advance(dt);
+		reading.animate(now);
+		lighting.animate(now);
+		window.advance(dt);
+		instruments.advance(dt);
+		accelerometer?.animate(dt);
+		const date = new Date(),
+			tick = Math.floor(date.getTime() / 60000);
+		const environment = controls.getEnvironment();
+		const time = desk.instruments.time.value,
+			sky = desk.instruments.sky.value;
+		if (
+			tick !== minute ||
+			environment !== lastEnvironment ||
+			time !== lastTime ||
+			sky !== lastSky
+		) {
+			lastTime = time;
+			lastSky = sky;
+			minute = tick;
+			lastEnvironment = environment;
+			const previous = weather.climate;
+			weather.updateClimate(date, environment, now, time, sky);
+			if (
+				previous &&
+				(previous.latitude !== weather.climate.latitude ||
+					previous.longitude !== weather.climate.longitude)
+			)
+				terrestrial.recenter();
+		}
+		const displayed = weather.advance(now);
+		const wind = windAt(date.getTime(), displayed);
+		const fanLoad = heatPump.update(displayed.temp, elapsed);
+		plants.advance(fanLoad, dt);
+		setTime(displayed.hour, displayed.localMinute);
+		terrestrial.setLocation(displayed.latitude, displayed.longitude);
+		terrestrial.orient(weather.progress);
+		if (sound) {
+			const listener = session ? renderer.xr.getCamera() : camera;
+			listener.getWorldPosition(ear);
+			listener.getWorldQuaternion(orientation);
+			forward.set(0, 0, -1).applyQuaternion(orientation);
+			up.set(0, 1, 0).applyQuaternion(orientation);
+			if (session && frame) input.trackSteps(frame);
+			sound.update(
+				ear,
+				forward,
+				up,
+				clock.position,
+				heatPump.position,
+				fanLoad,
+				displayed,
+				wind,
+				date.getTime()
+			);
+		}
+		weather.falling(now, elapsed, wind);
+		renderer.render(scene, camera);
+	}
+	targets.push(weather.ground);
+	const input = createRoomControls({
+		ground: weather.ground,
+		scene,
+		session,
+		renderer,
+		rig,
+		camera,
+		stage,
+		sound,
+		targets,
+		floorTarget,
+		reading,
+		bookcase,
+		desk,
+		terrestrial,
+		seats: [...seats, ...plants.stands, floorLampBase],
+		lighting,
+		bureauLight,
+		leave: controls.leave,
+	});
+	let closed = false;
+	function close() {
+		if (closed) return;
+		closed = true;
+		controls.signal.removeEventListener('abort', close);
+		instruments.disconnect();
+		accelerometer?.disconnect();
+		sound?.close();
+		reading.close();
+		renderer.setAnimationLoop(null);
+		input.disconnect();
+		const resources = new Set<{ dispose(): void }>([
+			weather.exterior,
+			oak,
+			floorMap,
+			rugPhoto,
+			weather.reflection,
+		]);
+		scene.traverse(o => {
+			if (!(o instanceof T.Mesh || o instanceof T.Line)) return;
+			resources.add(o.geometry);
+			for (const material of Array.isArray(o.material)
+				? o.material
+				: [o.material]) {
+				resources.add(material);
+				if (material.map) resources.add(material.map);
+			}
+		});
+		resources.forEach(r => r.dispose());
+		renderer.dispose();
+		renderer.domElement.remove();
+	}
+	controls.signal.addEventListener('abort', close, { once: true });
+	try {
+		await input.connect(close);
+		if (!closed) renderer.setAnimationLoop(animate);
+	} catch (error) {
+		close();
+		throw error;
+	}
+	return {
+		close,
+		putDownBook: reading.putDownBook,
+	};
+}

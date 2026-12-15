@@ -1,0 +1,148 @@
+import { pictureFrame } from './picture-frame.js';
+import { hangFromRail } from './picture-rail.js';
+import * as T from 'three';
+import type { SceneWorkshop } from './scene-workshop.js';
+
+export function hangWallArt(workshop: SceneWorkshop, arms: HTMLImageElement) {
+	const { mat, dark, mesh, surface, picture, rand } = workshop;
+	// Framed celestial print, drawn as an engraved polar chart on paper.
+	const chart = surface(800, 1050, (c, w, h) => {
+		c.fillStyle = '#eee1c3';
+		c.fillRect(0, 0, w, h);
+		c.strokeStyle = '#726746';
+		c.lineWidth = 2;
+		c.strokeRect(24, 24, w - 48, h - 48);
+		c.textAlign = 'center';
+		c.fillStyle = '#332f26';
+		c.font = '46px Georgia';
+		c.fillText(workshop.text('Astrological Chart'), 400, 120);
+		c.font = '18px monospace';
+		c.fillText(
+			'Z E M N . M E   /   ' +
+				new Intl.DateTimeFormat(workshop.languages, {
+					month: 'long',
+					year: 'numeric',
+					timeZone: 'UTC',
+				}).format(Date.UTC(2026, 10, 1)),
+			400,
+			170
+		);
+		c.save();
+		c.translate(400, 545);
+		for (let j = 1; j <= 10; j++) {
+			c.beginPath();
+			c.arc(0, 0, j * 31, 0, Math.PI * 2);
+			c.stroke();
+		}
+		for (let j = 0; j < 180; j++) {
+			c.rotate(Math.PI / 90);
+			c.beginPath();
+			c.moveTo(j % 15 === 0 ? 25 : 299, 0);
+			c.lineTo(315, 0);
+			c.stroke();
+		}
+		for (let j = 0; j < 480; j++) {
+			const a = rand() * Math.PI * 2,
+				r = Math.sqrt(rand()) * 290;
+			c.fillRect(
+				r * Math.cos(a),
+				r * Math.sin(a),
+				2 + rand() * 2,
+				2 + rand() * 2
+			);
+		}
+		c.restore();
+		c.font = 'italic 25px Georgia';
+		c.fillText(
+			workshop.text('Celestial bodies and orbital debris'),
+			400,
+			937
+		);
+	}).texture;
+	function frame(
+		x: number,
+		y: number,
+		w: number,
+		h: number,
+		texture: T.Texture
+	) {
+		const mount = new T.Group();
+		mount.position.set(x, y, -3.293);
+		workshop.scene.add(mount);
+		pictureFrame(workshop, mount, w, h, 0.036, false);
+		picture(x, y, mount.position.z + 0.009, w + 0.001, h + 0.001, texture);
+		hangFromRail(
+			workshop,
+			mount,
+			'south',
+			[-1, 1].map(
+				side => new T.Vector3(side * w * 0.42, h / 2 + 0.025, -0.029)
+			)
+		);
+	}
+	frame(0.73, 2.12, 0.6, 0.79, chart);
+
+	// Baggott & Co., Oxford armorial shield, c. 1910–30, 19 × 15 cm.
+	// https://www.bada.org/object/oak-shield-painted-armorial-crest
+	const width = 0.15,
+		height = 0.19,
+		bevel = 0.002;
+	const halfWidth = width / 2 - bevel,
+		halfHeight = height / 2 - bevel;
+	const outline = new T.Shape();
+	outline.moveTo(-halfWidth, halfHeight);
+	outline.lineTo(halfWidth, halfHeight);
+	outline.lineTo(halfWidth, 0.019);
+	outline.bezierCurveTo(halfWidth, -0.029, 0.047, -0.066, 0, -halfHeight);
+	outline.bezierCurveTo(
+		-0.047,
+		-0.066,
+		-halfWidth,
+		-0.029,
+		-halfWidth,
+		0.019
+	);
+	outline.closePath();
+	const carving = new T.ExtrudeGeometry(outline, {
+		depth: 0.012,
+		bevelEnabled: true,
+		bevelSize: bevel,
+		bevelThickness: bevel,
+		bevelSegments: 2,
+		curveSegments: 24,
+	});
+	// Map the timber and painted device onto the same continuous surface.
+	const grain: unknown = dark.map?.image;
+	if (!(grain instanceof HTMLImageElement))
+		throw new Error('Missing armorial wood grain');
+	const face = surface(600, 760, (ctx, w, h) => {
+		ctx.drawImage(grain, 0, 0, w, h);
+		ctx.fillStyle = 'rgba(65, 31, 12, 0.30)';
+		ctx.fillRect(0, 0, w, h);
+		const paintedWidth = w * 0.69;
+		const paintedHeight = (paintedWidth * arms.height) / arms.width;
+		ctx.drawImage(
+			arms,
+			(w - paintedWidth) / 2,
+			h * 0.12,
+			paintedWidth,
+			paintedHeight
+		);
+	}).texture;
+	face.anisotropy = 8;
+	const uv = carving.getAttribute('uv'),
+		pos = carving.getAttribute('position');
+	for (let i = 0; i < pos.count; i++)
+		uv.setXY(i, 0.5 + pos.getX(i) / width, 0.5 + pos.getY(i) / height);
+	const plaque = mesh(
+		carving,
+		mat(0xffffff, { map: face, roughness: 0.65 }),
+		-0.04,
+		1.64,
+		-3.327
+	);
+	plaque.name = 'Shadwell armorial plaque';
+	hangFromRail(workshop, plaque, 'south', [
+		new T.Vector3(0, height / 2 + 0.003, 0.0025),
+	]);
+}

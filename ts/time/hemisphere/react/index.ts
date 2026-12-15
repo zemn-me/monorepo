@@ -46,6 +46,13 @@ function subscribe(listener: () => void): () => void {
 
 const serverSnapshot = () => undefined;
 
+const localTimeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+/** The current browser time zone, refreshed on the same schedule as the local season. */
+export function useLocalTimeZone(): string | undefined {
+	return useSyncExternalStore(subscribe, localTimeZone, serverSnapshot);
+}
+
 export function useIsNorthernHemisphere(): boolean | undefined {
 	return useSyncExternalStore(subscribe, isNorthernHemisphere, serverSnapshot);
 }

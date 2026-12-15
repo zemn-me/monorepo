@@ -1,9 +1,10 @@
+import type { ComponentType } from 'react';
 import { z } from 'zod';
 
-import { frontmatter as articleCsp } from '#root/mdx/article/2014/csp.js';
-import { frontmatter as articleClean } from '#root/mdx/article/2024/clean.js';
-import { frontmatter as articleMissing } from '#root/mdx/article/2024/missing.js';
-import { frontmatter as articleKasimir } from '#root/mdx/article/2026/kasimir/kasimir.js';
+import * as articleCsp from '#root/mdx/article/2014/csp.js';
+import * as articleClean from '#root/mdx/article/2024/clean.metadata.js';
+import * as articleMissing from '#root/mdx/article/2024/missing.metadata.js';
+import * as articleKasimir from '#root/mdx/article/2026/kasimir/kasimir.metadata.js';
 import { ArticleProps } from '#root/project/me/zemn/components/Article/types/article_types.js';
 import * as lang from '#root/ts/react/lang/index.js';
 import { RelativeURL } from '#root/ts/react/router/Link/relative_url.js';
@@ -65,6 +66,8 @@ export interface Employment {
 }
 
 export interface Event {
+	/** Canonical article source for reading this work in other formats. */
+	readonly manuscript?: () => Promise<{ default: ComponentType; frontmatter: { layout?: string } }>;
 	id: string;
 	readonly date: Date;
 	readonly since?: Date;
@@ -129,10 +132,15 @@ const zodCanonicaliseArticleMetadata = z
 
 export const bskyDid = `did:plc:gs4i6qqpygcstwez77xsrbbq`;
 
-const canonicaliseArticleMetadata = (
-	p: ArticleProps
-): Pick<Event, 'date' | 'description' | 'title'> =>
-	zodCanonicaliseArticleMetadata.parse(p);
+function canonicaliseArticleMetadata(article: {
+	readonly frontmatter: ArticleProps;
+	readonly loadArticle?: Event['manuscript'];
+}): Pick<Event, 'date' | 'description' | 'title' | 'manuscript'> {
+	return {
+		...zodCanonicaliseArticleMetadata.parse(article.frontmatter),
+		manuscript: article.loadArticle,
+	};
+}
 
 export type BioType = typeof Bio;
 
@@ -153,7 +161,8 @@ export const Bio = {
 		[
 			lang.TextSelection(
 				lang.Text('en-GB', 'CV' as const),
-				lang.Text('en-US', 'resume' as const)
+				lang.Text('en-US', 'resume' as const),
+				lang.Text('zh-CN', '简历' as const)
 			),
 			url`https://zemn.me/cv`,
 		],

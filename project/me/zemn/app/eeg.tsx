@@ -1,61 +1,76 @@
-'use client';
+import { enteredRoomHeadsets } from '#root/project/me/zemn/navigation/room-headset.js';
+import { useEffect } from 'react';
+import { useNavigate } from 'react-router';
 
-import { useCallback, useEffect, useMemo } from 'react';
+type HeadsetAvailability = EventTarget & {
+	isSessionSupported(mode: 'immersive-vr'): Promise<boolean>;
+};
 
-const indexModulo =
-	<T,>(A: T[]) =>
-	(at: number) =>
-		at % A.length;
 
 export function Eeg() {
-	// Define triggers for "goose" and "horse"
-	const triggers = useMemo(
-		() => [
-			{
-				word: [...'goose'],
-				target: 'https://www.tiktok.com/@antonellamollica2.0/video/7308687953851632928?_r=1&_t=8jeNrsOARhR&social_sharing=1',
-			},
-			{
-				word: [...'horse'],
-				target: 'https://vm.tiktok.com/ZNd8cR2Mc',
-			},
-		],
-		[]
-	);
-
-	// Use the maximum length of the trigger words for the circular buffer
-	const bufferLength = Math.max(
-		...triggers.map(trigger => trigger.word.length)
-	);
-	const buffer: string[] = useMemo(() => Array(bufferLength), [bufferLength]);
-	let cursor: number = 0;
-
-	const onKey = useCallback(
-		(v: KeyboardEvent) => {
-			buffer[indexModulo(buffer)(cursor++)] = v.key;
-
-			triggers.forEach(trigger => {
-				// Only check if the key matches the last character of the trigger word
-				if (v.key !== trigger.word[trigger.word.length - 1]) return;
-				// Check if the sequence matches
-				for (
-					let i = cursor - trigger.word.length, k = 0;
-					i < cursor;
-					i++, k++
-				) {
-					if (buffer[indexModulo(buffer)(i)] !== trigger.word[k])
-						return;
-				}
-				window.open(trigger.target, '_blank');
-			});
-		},
-		[buffer, triggers]
-	);
-
+	const navigate = useNavigate();
 	useEffect(() => {
+		if (window.location.hash === '#room') {
+			void navigate('/room', { replace: true });
+			return;
+		}
+		const xr = (navigator as Navigator & { xr?: HeadsetAvailability }).xr;
+		if (!xr) return;
+		const events = new AbortController();
+		const options = { signal: events.signal };
+		let generation = 0;
+		function openOnHeadset() {
+			if (!xr || events.signal.aborted) return;
+			enteredRoomHeadsets.add(xr);
+			void navigate('/room', { state: { fromHomepage: true } });
+		}
+		async function check() {
+			const current = ++generation;
+			const supported = await xr
+				?.isSessionSupported('immersive-vr')
+				.catch(() => false);
+			if (!xr || events.signal.aborted || generation !== current) return;
+			if (!supported) enteredRoomHeadsets.delete(xr);
+			else if (!enteredRoomHeadsets.has(xr)) openOnHeadset();
+		}
+		xr.addEventListener('devicechange', check, options);
+		xr.addEventListener('sessiongranted', openOnHeadset, options);
+		void check();
+		return () => events.abort();
+	}, [navigate]);
+	useEffect(() => {
+		let keys = '';
+		const onKey = (event: KeyboardEvent) => {
+			if (
+				event.ctrlKey ||
+				event.altKey ||
+				event.metaKey ||
+				event.isComposing ||
+				(event.target instanceof HTMLElement &&
+					(event.target.isContentEditable ||
+						event.target.closest(
+							'input, textarea, select, dialog[open]'
+						)))
+			) {
+				keys = '';
+				return;
+			}
+			keys =
+				event.key.length === 1
+					? (keys + event.key.toLowerCase()).slice(-5)
+					: '';
+			if (keys.endsWith('room'))
+				void navigate('/room', { state: { fromHomepage: true } });
+			else if (keys.endsWith('goose'))
+				window.open(
+					'https://www.tiktok.com/@antonellamollica2.0/video/7308687953851632928?_r=1&_t=8jeNrsOARhR&social_sharing=1',
+					'_blank'
+				);
+			else if (keys.endsWith('horse'))
+				window.open('https://vm.tiktok.com/ZNd8cR2Mc', '_blank');
+		};
 		window.addEventListener('keyup', onKey);
 		return () => window.removeEventListener('keyup', onKey);
-	}, [onKey]);
-
-	return <></>;
+	}, [navigate]);
+	return null;
 }

@@ -1,0 +1,56 @@
+load("//bzl:rules.bzl", "bazel_lint")
+load("//ts:rules.bzl", "jest_test", "ts_project")
+
+genrule(
+    name = "zone_data",
+    srcs = [
+        "//etc:backward",
+        "//etc:zone.tab",
+        "//etc:zone1970.tab",
+    ],
+    outs = ["zone_data.ts"],
+    cmd = "$(execpath //py/time/zoneinfo:zoneinfo_bin) $(location //etc:zone.tab) $(location //etc:zone1970.tab) $(location //etc:backward) > $@",
+    tools = ["//py/time/zoneinfo:zoneinfo_bin"],
+)
+
+ts_project(
+    name = "coordinates",
+    srcs = [
+        "index.ts",
+        ":zone_data",
+    ],
+    visibility = ["//:__subpackages__"],
+    deps = ["//:node_modules/@types/node"],
+)
+
+bazel_lint(
+    name = "bazel_lint",
+    srcs = ["BUILD.bazel"],
+)
+
+filegroup(
+    name = "all_ts_srcs",
+    srcs = [
+        "coordinates_test.ts",
+        "index.ts",
+    ],
+    visibility = ["//:__subpackages__"],
+)
+
+ts_project(
+    name = "coordinates_tests",
+    srcs = ["coordinates_test.ts"],
+    visibility = ["//:__subpackages__"],
+    deps = [
+        ":coordinates",
+        "//:node_modules/@jest/globals",
+        "//:node_modules/@types/node",
+    ],
+)
+
+jest_test(
+    name = "tests",
+    srcs = ["coordinates_test.js"],
+    visibility = ["//:__subpackages__"],
+    deps = [":coordinates_tests"],
+)

@@ -1,0 +1,55 @@
+load("//bzl:rules.bzl", "bazel_lint")
+load("//ts:rules.bzl", "jest_test", "ts_project")
+
+genrule(
+    name = "zone_climate_data",
+    srcs = [
+        "@beck_koppen_geiger//:Beck_KG_V1_present_0p083.tif",
+        "@beck_koppen_geiger//:legend.txt",
+    ],
+    outs = ["zone_climates.ts"],
+    cmd = 'BAZEL_BINDIR=$(BINDIR) $(execpath //ts/time/climate/generate:generate_bin) "$$PWD/$(location @beck_koppen_geiger//:Beck_KG_V1_present_0p083.tif)" "$$PWD/$(location @beck_koppen_geiger//:legend.txt)" > $@',
+    tools = ["//ts/time/climate/generate:generate_bin"],
+)
+
+ts_project(
+    name = "climate",
+    srcs = [
+        "index.ts",
+        ":zone_climate_data",
+    ],
+    visibility = ["//:__subpackages__"],
+    deps = ["//:node_modules/@types/node"],
+)
+
+bazel_lint(
+    name = "bazel_lint",
+    srcs = ["BUILD.bazel"],
+)
+
+filegroup(
+    name = "all_ts_srcs",
+    srcs = [
+        "climate_test.ts",
+        "index.ts",
+    ],
+    visibility = ["//:__subpackages__"],
+)
+
+ts_project(
+    name = "climate_tests",
+    srcs = ["climate_test.ts"],
+    visibility = ["//:__subpackages__"],
+    deps = [
+        ":climate",
+        "//:node_modules/@jest/globals",
+        "//:node_modules/@types/node",
+    ],
+)
+
+jest_test(
+    name = "tests",
+    srcs = ["climate_test.js"],
+    visibility = ["//:__subpackages__"],
+    deps = [":climate_tests"],
+)

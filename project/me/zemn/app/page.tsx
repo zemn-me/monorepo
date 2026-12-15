@@ -15,13 +15,13 @@ import * as bio from '#root/project/me/zemn/bio/index.js';
 import Link from '#root/project/me/zemn/components/Link/index.js';
 import { Prose } from '#root/project/me/zemn/components/Prose/prose.js';
 import Timeline from '#root/project/me/zemn/components/timeline/index.js';
-import { Iterable } from '#root/ts/iter/index.js';
-import { None, Some } from '#root/ts/option/option.js';
+import {
+	biography,
+	homepageLinks,
+} from '#root/project/me/zemn/bio/homepage.js';
 import * as lang from '#root/ts/react/lang/index.js';
 import { Metadata } from '#root/ts/remix/metadata.js';
 import { Schema } from '#root/ts/schema.org/schema.js';
-
-const homepageLinkNames = ['CV', 'linkedin', 'github', 'bluesky', 'twitter'];
 
 function linksetText(text: lang.Text): LinksetText {
 	return {
@@ -38,22 +38,6 @@ function linksetLabel(caption: bio.LinkCaption): LinksetLabel {
 		defaultText: linksetText(caption.defaultText),
 	};
 }
-
-const homepageLinks = Iterable(bio.Bio.links)
-	.map(([caption, url]) =>
-		homepageLinkNames.some(n => lang.text(lang.resolveText(caption)) == n)
-			? Some({
-					label: linksetLabel(caption),
-					rel:
-						url.origin === bio.Bio.officialWebsite.origin
-							? undefined
-							: 'me',
-					url,
-				})
-			: None
-	)
-	.filter()
-	.to_array();
 
 export default function Main() {
 	return (
@@ -74,42 +58,41 @@ export default function Main() {
 					/>
 				</picture>
 				<Prose>
-					<p>
-						I am an internationally recognised expert on computer
-						security, with specialisms in web security, security
-						program (SSDLC) construction, and automated security
-						analysis.
-					</p>
-					<p>
-						I am a Member of Technical Staff at{' '}
-						<Link href="https://openai.com">OpenAI</Link>, where I
-						work on computer security.
-					</p>
-					<p>
-						I am interested in consulting on legal cases. For
-						business, email me at{' '}
-						<Link
-							href={`mailto:?to=thomas@shadwell.im (${encodeURIComponent(
-								bio.Bio.who.fullName.text
-							)})`}
-							rel="me"
-						>
-							thomas@shadwell.im
-						</Link>
-						.
-					</p>
-					<p>
-						A selection of my work over the years can be found
-						below.
-					</p>
+					<>
+						{biography.map((paragraph, i) => (
+							<p key={i}>
+								{paragraph.map(run =>
+									typeof run === 'string' ? (
+										run
+									) : (
+										<Link
+											key={run.href}
+											href={run.href}
+											rel={run.rel}
+										>
+											{run.text}
+										</Link>
+									)
+								)}
+							</p>
+						))}
+						<p>
+							A selection of my work over the years can be found
+							below.
+						</p>
+					</>
 				</Prose>
 				<nav className={style.links}>
-					{homepageLinks.map(({ label, rel, url }) => (
+					{homepageLinks.map(([caption, url]) => (
 						<LinksetLink
 							href={url.toString()}
 							key={url.toString()}
-							label={label}
-							rel={rel}
+							label={linksetLabel(caption)}
+							rel={
+								url.origin === bio.Bio.officialWebsite.origin
+									? undefined
+									: 'me'
+							}
 						/>
 					))}
 				</nav>

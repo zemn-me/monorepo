@@ -15,9 +15,10 @@ npm install @zemnmez/down-under-react
 ```
 
 `useIsNorthernHemisphere` and `useIsSouthernHemisphere` return booleans once
-mounted. `useSeason` returns the local season. The hooks recheck the user's local time and time zone every minute
+mounted. `useSeason` returns the local season. `useLocalTimeZone` returns the browser’s time zone.
+The hooks recheck the user's local time and time zone every minute
 while subscribed, and immediately when the page regains focus, becomes
-visible or is restored from the back-forward cache. All three hooks share a
+visible or is restored from the back-forward cache. All four hooks share a
 timer, which is removed when the last subscriber unmounts. Browsers may
 throttle timers in background tabs.
 

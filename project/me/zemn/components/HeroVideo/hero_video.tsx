@@ -1,12 +1,7 @@
 import classNames from 'classnames';
 import { useCallback, useState } from 'react';
 
-import * as kenwood from '#root/project/me/zemn/assets/kenwood/index.js';
-import * as kenwood_snow from '#root/project/me/zemn/assets/kenwood_snow/kenwood_snow.js';
-import {
-	VideoSources as MistOnTheHillsVideoSources,
-	poster as mistOnTheHillsPoster,
-} from '#root/project/me/zemn/assets/mist_on_the_hills/mist_on_the_hills.js';
+import { seasonalHeroes, formatCoordinates } from '#root/project/me/zemn/assets/seasonal-heroes/index.js';
 import {
 	seasonalPlaceholder,
 	seasonalPlaceholderAverageColor,
@@ -15,13 +10,7 @@ import style from '#root/project/me/zemn/components/HeroVideo/style.module.css';
 import Link from '#root/project/me/zemn/components/Link/index.js';
 import { useSeason } from '#root/ts/down-under-react/index.js';
 import { Video } from '#root/ts/react/Video/video.js';
-import {
-	autumn,
-	type Season,
-	spring,
-	summer,
-	winter,
-} from '#root/ts/time/season.js';
+import { autumn, spring, summer, winter } from '#root/ts/time/season.js';
 
 export { useSeason };
 
@@ -45,33 +34,18 @@ export interface HeroVideoProps {
 	readonly 'data-glade-banner'?: boolean;
 }
 
-type LatLng = readonly [latitude: number, longitude: number];
-
-function toDMS(deg: number, isLat: boolean): string {
-	const absolute = Math.abs(deg);
-	const degrees = Math.floor(absolute);
-	const minutesFloat = (absolute - degrees) * 60;
-	const minutes = Math.floor(minutesFloat);
-	const seconds = ((minutesFloat - minutes) * 60).toFixed(1);
-
-	const direction = isLat ? (deg >= 0 ? 'N' : 'S') : deg >= 0 ? 'E' : 'W';
-
-	return `${degrees}°${minutes}′${seconds}″${direction}`;
-}
-
 interface RenderLatLngProps {
 	readonly latLng: readonly [number, number];
 	readonly className?: string;
 }
 
 function RenderLatLng({ latLng, className }: RenderLatLngProps) {
-	const [lat, lng] = latLng;
 	return (
 		<Link
 			className={className}
 			href={`//maps.google.com?q=${encodeURIComponent(latLng.join(','))}`}
 		>
-			{[toDMS(lat, true), toDMS(lng, false)].join(' ')}
+			{formatCoordinates(latLng)}
 		</Link>
 	);
 }
@@ -112,45 +86,8 @@ function SeasonVideo({
 export function HeroVideo(props: HeroVideoProps) {
 	const [captionToggled, setCaptionToggled] = useState(false);
 	const season = useSeason();
-	type VideoChoice = readonly [
-		poster: string,
-		videoSources: React.JSX.Element,
-		caption?: string,
-		latLng?: LatLng,
-	];
-
-	const kenwoodSummerVideoSource: VideoChoice = [
-		kenwood.poster.src,
-		<kenwood.VideoSources key="summer-sources" />,
-		'Kenwood House Gardens',
-		[51.57139601074658, -0.16924392259112794],
-	] as const;
-
-	const kenwoodWinterVideoSource: VideoChoice = [
-		kenwood_snow.poster.src,
-		<kenwood_snow.VideoSources key="winter-sources" />,
-		'Kenwood House',
-		[51.57122281677411, -0.16746393741998228],
-	] as const;
-
-	const mistOnTheHillsVideoSource: VideoChoice = [
-		mistOnTheHillsPoster.src,
-		<MistOnTheHillsVideoSources key="mist-sources" />,
-		'East Devon AONB',
-	] as const;
-
-	const choices = {
-		[winter]: kenwoodWinterVideoSource,
-		// Technically incorrect, as it was filmed in December...
-		// i actually don't like this as much as I thought in practice
-		// but keeping here for now because i do want *something* for
-		//spring
-		[spring]: mistOnTheHillsVideoSource,
-		[summer]: kenwoodSummerVideoSource,
-		[autumn]: kenwoodSummerVideoSource,
-	} satisfies Record<Season, VideoChoice>;
-	const [poster, videoSource, caption, latlng] =
-		season === undefined ? ([] as const) : choices[season];
+	const hero = season === undefined ? undefined : seasonalHeroes[season];
+	const Sources = hero?.VideoSources;
 
 	const figureOnClick = useCallback(
 		(e: React.MouseEvent) => {
@@ -183,9 +120,9 @@ export function HeroVideo(props: HeroVideoProps) {
 				backgroundImage: `url(${seasonalPlaceholder})`,
 			}}
 		>
-			{poster !== undefined && (
-				<SeasonVideo key={poster} poster={poster}>
-					{videoSource}
+			{hero && Sources && (
+				<SeasonVideo key={hero.poster.src} poster={hero.poster.src}>
+					<Sources />
 				</SeasonVideo>
 			)}
 
@@ -196,10 +133,13 @@ export function HeroVideo(props: HeroVideoProps) {
 				)}
 				onClick={captionOnClick}
 			>
-				<div className={style.Title}>{caption}</div>
+				<div className={style.Title}>{hero?.caption}</div>
 
-				{latlng !== undefined ? (
-					<RenderLatLng className={style.LatLng} latLng={latlng} />
+				{hero?.latLng !== undefined ? (
+					<RenderLatLng
+						className={style.LatLng}
+						latLng={hero.latLng}
+					/>
 				) : null}
 			</figcaption>
 		</figure>

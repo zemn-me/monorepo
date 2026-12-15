@@ -1,0 +1,55 @@
+import { expect, test } from '@jest/globals';
+import {
+	climateTransition,
+	transitionMilliseconds,
+} from './climate-transition.js';
+import { studyClimate } from './weather.js';
+
+test('a changing location crosses the date line smoothly and can reverse in flight', () => {
+	const start = {
+		...studyClimate.state(new Date('2026-12-15T12:00:00Z'), {
+			zone: 'UTC',
+			season: 0,
+		}),
+		longitude: 179,
+		ha: 0,
+	};
+	const end = { ...start, longitude: -179, ha: Math.PI };
+	const t = climateTransition();
+	t.set(start, 0);
+	const firstSun = t.sun.clone();
+	t.set(end, 100);
+	expect(t.sun.equals(firstSun)).toBe(true);
+	t.sample(100 + transitionMilliseconds / 2);
+	expect(Math.abs(t.current.longitude)).toBeCloseTo(180);
+	expect(t.sun.length()).toBeCloseTo(1);
+	expect(t.sun.angleTo(firstSun)).toBeGreaterThan(0.3);
+	const mid = t.sun.clone();
+	t.set(start, 100 + transitionMilliseconds / 2);
+	expect(t.sun.distanceTo(mid)).toBeLessThan(0.000001);
+	t.sample(100 + 2 * transitionMilliseconds);
+	expect(t.current).toEqual(start);
+	expect(t.sun.distanceTo(firstSun)).toBeLessThan(0.000001);
+});
+
+test('clock hands and solar readings cross midnight and can change destination mid-turn', () => {
+	const date = new Date('2026-12-15T07:50Z');
+	const initial = studyClimate.state(date, {
+		zone: 'America/Los_Angeles',
+		season: 0,
+	});
+	const next = studyClimate.state(date, { zone: 'Asia/Kolkata', season: 0 });
+	const t = climateTransition();
+	t.set({ ...initial, sunriseMinute: 1430 }, 0);
+	t.set({ ...next, sunriseMinute: 10 }, 100);
+	t.sample(100 + transitionMilliseconds / 2);
+	expect(t.current.hour).toBeCloseTo(7 / 12);
+	expect(t.current.localMinute).toBeCloseTo(35);
+	expect(t.current.sunriseMinute).toBeCloseTo(0);
+	const sunset = t.current.sunsetMinute;
+	t.set(initial, 100 + transitionMilliseconds / 2);
+	expect(t.current.sunsetMinute).toBeCloseTo(sunset!);
+	expect(t.current.localMinute).toBeCloseTo(35);
+	t.sample(100 + 1.5 * transitionMilliseconds);
+	expect(t.current).toEqual(initial);
+});

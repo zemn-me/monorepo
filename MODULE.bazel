@@ -1042,6 +1042,22 @@ http_file(
     urls = ["https://huggingface.co/datasets/yuiseki/geonames/resolve/f11302971633d42c2f9d806862f62b299e92852b/raw/20261001/admin1CodesASCII.txt"],
 )
 
+# Beck et al. (2018), historical Köppen–Geiger map, Figshare file 12407516.
+http_archive(
+    name = "beck_koppen_geiger",
+    build_file_content = 'exports_files(["Beck_KG_V1_present_0p083.tif", "legend.txt"])',
+    sha256 = "a33f861200e32e80d5615bba1350ceeb8b0f5e6a6ffdc18b2d1715a3293d7b4b",
+    type = "zip",
+    url = "https://ndownloader.figshare.com/files/12407516",
+)
+
+http_file(
+    name = "natural_earth_land",
+    downloaded_file_path = "ne_110m_land.geojson",
+    sha256 = "9e0729ee253ca7d7a5c4ae9395fb1902264c5377c52e224d13dd85010e2835d9",
+    urls = ["https://raw.githubusercontent.com/nvkelso/natural-earth-vector/v5.1.2/geojson/ne_110m_land.geojson"],
+)
+
 http_file(
     name = "natural_earth_coastline",
     downloaded_file_path = "coastline.geojson",

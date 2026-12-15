@@ -10,6 +10,7 @@ ts_project(
     srcs = [
         "bio.ts",
         "calendar_emails.ts",
+        "homepage.ts",
         "index.ts",
         "priority_sort.ts",
         "schema.ts",
@@ -19,6 +20,8 @@ ts_project(
     deps = [
         ":priority_json",  #keep
         "//:node_modules/@types/node",
+        "//:node_modules/@types/react",
+        "//:node_modules/react",
         "//:node_modules/schema-dts",
         "//:node_modules/zod",
         "//mdx:mdx_js",  #keep
@@ -73,6 +76,7 @@ filegroup(
         "bio.ts",
         "calendar_emails.ts",
         "event_test.ts",
+        "homepage.ts",
         "index.ts",
         "priority_sort.ts",
         "priority_test.ts",

@@ -1,3 +1,4 @@
+import { graduations } from '#root/ts/math/graduations/index.js';
 import {
 	type ComponentPropsWithoutRef,
 	type ReactNode,
@@ -80,20 +81,17 @@ export function SlideRule({
 
 	const ticks = [];
 	const radius = 430 / pitch;
-	// An integer tick index avoids drift at twelfths of a year.
-	const first = Math.ceil(
-		(Math.max(min, centre - radius) - tickOrigin) / tick
-	);
-	const last = Math.floor(
-		(Math.min(max, centre + radius) - tickOrigin) / tick
-	);
-	for (let i = first; i <= last; i++) {
-		const mark = i * tick + tickOrigin;
-		const labelled = i % Math.round(major / tick) === 0;
+	for (const { value: mark, major: labelled } of graduations({
+		min: Math.max(min, centre - radius),
+		max: Math.min(max, centre + radius),
+		tick,
+		major,
+		tickOrigin,
+	})) {
 		ticks.push(
 			<g
-				key={i}
-				transform={`translate(${(i - first) * tick * pitch} 0)`}
+				key={mark}
+				transform={`translate(${(mark - centre) * pitch} 0)`}
 				data-position={mark}
 			>
 				<path d={labelled ? 'M0 23v11' : 'M0 28v6'} />
@@ -280,13 +278,7 @@ export function SlideRule({
 								);
 							}
 						)}
-						{ticks.length > 0 && (
-							<g
-								transform={`translate(${(first * tick + tickOrigin - centre) * pitch} 0)`}
-							>
-								{ticks}
-							</g>
-						)}
+						{ticks}
 						{annotations}
 					</svg>
 				</svg>

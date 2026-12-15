@@ -1,0 +1,97 @@
+import type { Inscription } from './language.js';
+import * as T from 'three';
+import type { SceneWorkshop } from './scene-workshop.js';
+
+const daylight = ['Local', 'Noon', 'Midnight'] as const;
+const weather = ['Local', 'Clear', 'Overcast', 'Rain', 'Snow', 'Mist'] as const;
+const passage = ['Study', 'Grounds'] as const;
+
+export function cabinetInstruments(
+	{ brass, black, mat, surface, text }: SceneWorkshop,
+	targets: T.Object3D[],
+	permitted: () => boolean
+) {
+	const panel = new T.Group();
+	panel.name = 'Cabinet of conditions';
+	panel.position.set(0.084, -0.046, -0.108);
+	const plate = new T.Mesh(new T.BoxGeometry(0.432, 0.009, 0.158), brass);
+	panel.add(plate);
+	function selector<TValue extends Inscription>(
+		x: number,
+		title: 'Time' | 'Weather' | 'Passage',
+		values: readonly TValue[]
+	) {
+		let index = 0;
+		const sweep = values.length > 3 ? 1.48 : 1.18;
+		const angle = (i: number) => -sweep + (i * 2 * sweep) / (values.length - 1);
+		const face = surface(420, 440, (c, w, h) => {
+			c.fillStyle = '#eadfc0';
+			c.fillRect(0, 0, w, h);
+			c.fillStyle = '#302e25';
+			c.textAlign = 'center';
+			c.font = 'bold 49px Georgia';
+			c.fillText(text(title), w / 2, 61);
+			values.forEach((val, i) => {
+				const a = angle(i);
+				c.save();
+				c.translate(w / 2 + Math.sin(a) * 156, 322 - Math.cos(a) * 174);
+				c.rotate(a);
+				c.font = 'bold 34px Georgia';
+				c.fillText(text(val), 0, 0, values.length > 3 ? 78 : 113);
+				c.fillRect(-2, 8, 4, 16);
+				c.restore();
+			});
+		});
+		const dial = new T.Mesh(
+			new T.PlaneGeometry(0.132, 0.149),
+			mat(0xffffff, { map: face.texture })
+		);
+		dial.rotation.x = -Math.PI / 2;
+		dial.position.set(x, 0.005, 0);
+		panel.add(dial);
+		const knob = new T.Group();
+		knob.position.set(x, 0.005, 0.034);
+		panel.add(knob);
+		const boss = new T.Mesh(
+			new T.CylinderGeometry(0.022, 0.024, 0.015, 28),
+			black
+		);
+		boss.position.y = 0.008;
+		knob.add(boss);
+		const hand = new T.Mesh(new T.BoxGeometry(0.005, 0.004, 0.036), brass);
+		hand.position.set(0, 0.016, -0.012);
+		knob.add(hand);
+		function select(i: number) {
+			index = i;
+			knob.rotation.y = -angle(i);
+		}
+		select(0);
+		for (const mesh of [boss, hand, dial]) {
+			mesh.name = title + ' selector';
+			mesh.userData.pressSwitch = () => {
+				if (permitted()) select((index + 1) % values.length);
+			};
+			targets.push(mesh);
+		}
+		return {
+			get value() {
+				return values[index]!;
+			},
+			reset: () => select(0),
+		};
+	}
+	const time = selector(-0.143, 'Time', daylight),
+		sky = selector(0, 'Weather', weather),
+		travel = selector(0.143, 'Passage', passage);
+	return {
+		panel,
+		time,
+		sky,
+		travel,
+		reset() {
+			time.reset();
+			sky.reset();
+			travel.reset();
+		},
+	};
+}

@@ -25,6 +25,12 @@ export interface NavigationSection {
 	readonly links: readonly NavigationLink[];
 }
 
+export const availabilityLink = {
+	href: '/availability',
+	label: 'Availability',
+	requiresAuthentication: true,
+} as const;
+
 export const pageLinks: readonly NavigationLink[] = [
 	{ href: '/', label: 'Home' },
 	{
@@ -37,11 +43,7 @@ export const pageLinks: readonly NavigationLink[] = [
 		label: 'Experiments',
 		description: 'Browse experiments, generators, and visual studies.',
 	},
-	{
-		href: '/availability',
-		label: 'Availability',
-		requiresAuthentication: true,
-	},
+	availabilityLink,
 ];
 
 export const accountLinks: readonly NavigationLink[] = [

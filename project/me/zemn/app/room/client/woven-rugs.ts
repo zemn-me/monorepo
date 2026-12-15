@@ -1,0 +1,238 @@
+type Loom = CanvasRenderingContext2D;
+
+function rosette(c: Loom, x: number, y: number, r: number, petals: string) {
+	c.save();
+	c.translate(x, y);
+	for (let i = 0; i < 8; i++) {
+		c.rotate(Math.PI / 4);
+		c.fillStyle = petals;
+		c.beginPath();
+		c.ellipse(0, -r * 0.55, r * 0.23, r * 0.46, 0, 0, Math.PI * 2);
+		c.fill();
+	}
+	c.fillStyle = '#bc9051';
+	c.beginPath();
+	c.arc(0, 0, r * 0.3, 0, Math.PI * 2);
+	c.fill();
+	c.restore();
+}
+
+// Qom gonbad: the ribs open out from a round floral boss to the rectangular
+// field. Draw in units of the short side so the boss and guard widths stay true.
+export function domeMedallion(c: Loom, w: number, h: number) {
+	const length = h / w,
+		ink = '#343831',
+		gold = '#b49262',
+		silk = '#d7bf91',
+		olive = '#5b624d',
+		rose = '#956555';
+	c.save();
+	c.scale(w, w);
+	for (const [d, color] of [
+		[0, '#845333'],
+		[0.009, gold],
+		[0.016, ink],
+		[0.02, silk],
+		[0.044, ink],
+		[0.048, gold],
+		[0.145, ink],
+		[0.15, silk],
+		[0.175, ink],
+	] as const) {
+		c.fillStyle = color;
+		c.fillRect(d, d, 1 - 2 * d, length - 2 * d);
+	}
+	// Opposed rows of pointed cartouches turn the corners of the main border.
+	function border(span: number, inset: number, depth: number, pitch: number) {
+		const count = Math.round((span - 2 * inset) / pitch),
+			step = (span - 2 * inset) / count;
+		for (let i = 0; i < count; i++) {
+			c.save();
+			c.translate(inset + (i + 0.5) * step, inset);
+			c.beginPath();
+			c.moveTo(-step * 0.48, 0);
+			c.lineTo(-step * 0.48, depth * 0.6);
+			c.quadraticCurveTo(-step * 0.41, depth * 0.78, 0, depth);
+			c.quadraticCurveTo(
+				step * 0.41,
+				depth * 0.78,
+				step * 0.48,
+				depth * 0.6
+			);
+			c.lineTo(step * 0.48, 0);
+			c.fillStyle = silk;
+			c.fill();
+			c.strokeStyle = ink;
+			c.lineWidth = 0.002;
+			c.stroke();
+			rosette(c, 0, depth * 0.49, Math.min(depth, step) * 0.28, gold);
+			c.restore();
+		}
+	}
+	for (const [x, y, angle, span] of [
+		[0, 0, 0, 1],
+		[1, 0, Math.PI / 2, length],
+		[1, length, Math.PI, 1],
+		[0, length, -Math.PI / 2, length],
+	] as const) {
+		c.save();
+		c.translate(x, y);
+		c.rotate(angle);
+		border(span, 0.049, 0.091, 0.073);
+		border(span, 0.021, 0.021, 0.016);
+		border(span, 0.152, 0.018, 0.016);
+		c.restore();
+	}
+	c.translate(0.5, length / 2);
+	const halfX = 0.324,
+		halfY = length / 2 - 0.176,
+		boss = 0.145;
+	c.save();
+	c.beginPath();
+	c.rect(-halfX, -halfY, halfX * 2, halfY * 2);
+	c.clip();
+	const sectors = 48,
+		angleStep = (2 * Math.PI) / sectors;
+	function radius(angle: number, ring: number) {
+		const rim = Math.min(
+			halfX / Math.abs(Math.cos(angle)),
+			halfY / Math.abs(Math.sin(angle))
+		);
+		return (
+			boss +
+			((rim - boss) * (Math.exp(ring * 0.1) - 1)) / (Math.exp(1) - 1)
+		);
+	}
+	for (let ring = 0; ring <= 10; ring++) {
+		for (let i = 0; i < sectors; i++) {
+			const a = (i + (ring % 2) * 0.5) * angleStep,
+				inner = radius(a, ring - 1),
+				outer = radius(a, ring + 1),
+				middle = radius(a, ring);
+			const width = middle * Math.sin(angleStep * 0.5) * 0.94;
+			c.save();
+			c.rotate(a);
+			c.beginPath();
+			c.moveTo(inner, 0);
+			c.quadraticCurveTo(middle, -width * 1.8, outer, 0);
+			c.quadraticCurveTo(middle, width * 1.8, inner, 0);
+			c.fillStyle = (i + ring) % 3 === 0 ? '#c3ad81' : '#aa946e';
+			c.fill();
+			c.strokeStyle = olive;
+			c.lineWidth = 0.0023;
+			c.stroke();
+			rosette(
+				c,
+				middle,
+				0,
+				Math.min(width * 0.57, (outer - inner) * 0.19),
+				ring % 3 === 0 ? rose : silk
+			);
+			c.restore();
+		}
+	}
+	c.restore();
+	for (const [r, color] of [
+		[1.05, ink],
+		[1.014, silk],
+		[0.969, gold],
+	] as const) {
+		c.beginPath();
+		c.arc(0, 0, boss * r, 0, 2 * Math.PI);
+		c.fillStyle = color;
+		c.fill();
+	}
+	for (let ring = 1; ring <= 4; ring++)
+		for (let i = 0; i < ring * 7; i++) {
+			const a = (2 * Math.PI * i) / (ring * 7) + ring * 0.36,
+				r = boss * ring * 0.212;
+			rosette(
+				c,
+				r * Math.cos(a),
+				r * Math.sin(a),
+				boss * 0.105,
+				ring % 2 ? silk : olive
+			);
+		}
+	rosette(c, 0, 0, boss * 0.15, rose);
+	c.restore();
+}
+
+// Long axis runs along the bookcase. Each horizontal weft pass crosses the
+// width, so nested chevrons, the toothed selvages and the end bars share a grid.
+export function oaxacanFlatweave(c: Loom, w: number, h: number) {
+	const ivory = '#dccbac',
+		reds = ['#481323', '#7b2135', '#a63343', '#bc5050', '#d17a67'];
+	const picks = 120,
+		step = w / picks;
+	c.fillStyle = ivory;
+	c.fillRect(0, 0, w, h);
+	for (let pick = 0; pick < picks; pick++) {
+		const x = pick * step,
+			end = Math.min(pick, picks - 1 - pick);
+		const bar = (y: number, depth: number, color: string) => {
+			c.fillStyle = color;
+			c.fillRect(x, y, step + 0.3, depth);
+		};
+		if (end < 5) {
+			bar(0, h, reds[[0, 2, 1, 3, 0][end]!]!);
+			continue;
+		}
+		const tooth = ((4 - Math.abs((pick % 8) - 4)) * h) / 80 + h * 0.014;
+		bar(0, tooth, reds[0]!);
+		bar(h - tooth, tooth, reds[0]!);
+	}
+	// The shuttles reverse at staggered points on adjacent picks. Use small
+	// lozenge-shaped colour joins to build the six interlocking diamonds.
+	const field = w - 10 * step,
+		repeat = field / 6,
+		dx = repeat / 12,
+		dy = h / 31;
+	c.save();
+	c.beginPath();
+	c.rect(5 * step, 0, field, h);
+	c.clip();
+	for (let col = -1; col <= 74; col++)
+		for (let row = -12; row <= 12; row++) {
+			const x = col * dx,
+				y = (row + (col % 2) * 0.5) * 2 * dy;
+			const unit = x / repeat - 0.5;
+			const nearest = Math.round(unit);
+			const dist =
+				Math.abs(unit - nearest) * 1.18 + Math.abs(y) / (0.34 * h);
+			if (dist > 1) continue;
+			const band = Math.min(4, Math.floor(dist * 5));
+			const reverse =
+				(nearest % 2 === 0) !== (y > 0 && x / repeat > nearest + 0.5);
+			c.fillStyle = reds[reverse ? 4 - band : band]!;
+			const cx = 5 * step + x,
+				cy = h / 2 + y;
+			c.beginPath();
+			c.moveTo(cx - dx - 0.25, cy);
+			c.lineTo(cx, cy - dy - 0.3);
+			c.lineTo(cx + dx + 0.25, cy);
+			c.lineTo(cx, cy + dy + 0.3);
+			c.closePath();
+			c.fill();
+		}
+	c.restore();
+}
+
+export function weave(c: Loom, w: number, h: number, flat: boolean) {
+	const cloth = c.getImageData(0, 0, w, h);
+	let seed = 3721;
+	for (let y = 0; y < h; y++)
+		for (let x = 0; x < w; x++) {
+			seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+			const yarn = flat
+				? 0.045 * Math.cos(x * 2.6) +
+					0.018 * Math.sin(x * 0.18 + y * 0.02)
+				: 0.018 * Math.cos(y * 2.1) +
+					0.014 * Math.sin(y * 0.16 + x * 0.003);
+			const gain = 1 + yarn + 0.095 * (seed / 4294967296 - 0.5),
+				offset = 4 * (y * w + x);
+			for (let k = 0; k < 3; k++)
+				cloth.data[offset + k] = cloth.data[offset + k]! * gain;
+		}
+	c.putImageData(cloth, 0, 0);
+}

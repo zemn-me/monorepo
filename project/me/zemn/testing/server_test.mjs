@@ -25,6 +25,33 @@ test('production artifact serves prerendered HTML and navigation data', async ()
 	assert.equal(await head.text(), '');
 });
 
+test('only the room route mounts the reading room', async () => {
+	const home = await request('/');
+	assert.doesNotMatch(await home.text(), /<dialog[^>]*aria-label="Reading room"/);
+	const response = await request('/room');
+	assert.equal(response.status, 200);
+	assert.match(await response.text(), /<dialog[^>]*aria-label="Reading room"/);
+});
+
+test('the room can load its catalogue on demand', async () => {
+	const response = await request('/resources/room-catalogue.json');
+	assert.match(response.headers.get('content-type'), /application\/json/);
+	assert.equal(response.status, 200);
+	const { entries } = await response.json();
+	assert.ok(entries.some(e => e.year === '2009'));
+});
+
+test('room books use the requested language for dates, biography and link captions', async () => {
+	const localized = async lang => (await request('/resources/room-catalogue.json?lang=' + lang)).json();
+	const chinese = await localized('zh-CN');
+	assert.match(chinese.entries[0].dateLabel, /年.*月/);
+	assert.match(chinese.profile.biography[0], /计算机安全/);
+	const cvLabel = data => data.profile.links.find(link => link.href.endsWith('/cv')).label;
+	assert.equal(cvLabel(chinese), '简历');
+	assert.equal(cvLabel(await localized('en-US')), 'resume');
+	assert.equal(cvLabel(await localized('en-GB')), 'CV');
+});
+
 test('the rug rail publishes its printable template alongside the native design', async () => {
 	const page = await request('/experiments/freecad/magnetic-rug-hanger');
 	assert.equal(page.status, 200);
