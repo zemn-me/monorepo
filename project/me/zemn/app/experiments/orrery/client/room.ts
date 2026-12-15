@@ -22,6 +22,7 @@ import { buildReadingLights } from './reading-lights.js';
 import { buildBureauLight } from './bureau-light.js';
 import { buildBookcase } from './bookcase.js';
 import { buildWritingTable } from './writing-table.js';
+import { connectAccelerometer } from './accelerometer.js';
 import { buildInstrumentPanel } from './instrument-panel.js';
 import { buildClock, clockLogo } from './clock.js';
 import { buildArchiveFolio } from './archive-folio.js';
@@ -139,6 +140,7 @@ export async function createReadingRoom(
 	hangCurtains(workshop);
 	buildWritingTable(workshop, archive, hide, profile, targets);
 	const instruments = buildInstrumentPanel(workshop);
+	const accelerometer = connectAccelerometer(workshop, targets);
 	const { clock, setTime } = buildClock(workshop, logo);
 	const folio = buildArchiveFolio(
 		workshop,
@@ -215,6 +217,7 @@ export async function createReadingRoom(
 		desk.animateDrawers(dt, drawerMotion);
 		orrery.animate(dt);
 		lighting.animate(now);
+		accelerometer?.animate(dt);
 		const date = new Date(),
 			tick = Math.floor(date.getTime() / 60000);
 		if (tick !== minute) {
@@ -266,6 +269,7 @@ export async function createReadingRoom(
 		if (closed) return;
 		closed = true;
 		instruments.disconnect();
+		accelerometer?.disconnect();
 		sound?.close();
 		reading.close();
 		renderer.setAnimationLoop(null);

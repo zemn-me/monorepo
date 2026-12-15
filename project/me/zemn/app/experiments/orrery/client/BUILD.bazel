@@ -7,6 +7,7 @@ load("//ts:rules.bzl", "ts_project")
 ts_project(
     name = "client",
     srcs = [
+        "accelerometer.ts",
         "architecture.ts",
         "archive-folio.ts",
         "book-handling.ts",
@@ -22,6 +23,7 @@ ts_project(
         "globe.ts",
         "instrument-panel.ts",
         "mechanical-orrery.ts",
+        "panel-light.ts",
         "reading-lights.ts",
         "room.ts",
         "room-audio.ts",
@@ -55,6 +57,7 @@ bazel_lint(
 filegroup(
     name = "all_ts_srcs",
     srcs = [
+        "accelerometer.ts",
         "architecture.ts",
         "archive-folio.ts",
         "book-handling.ts",
@@ -70,6 +73,7 @@ filegroup(
         "globe.ts",
         "instrument-panel.ts",
         "mechanical-orrery.ts",
+        "panel-light.ts",
         "reading-lights.ts",
         "room.ts",
         "room-audio.ts",

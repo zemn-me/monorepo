@@ -112,6 +112,7 @@ export function createRoomControls({
 		const data = hit.object.userData;
 		return data.chartDrawer ||
 			data.drawer !== undefined ||
+			data.engageAccelerometer ||
 			data.action === 'globe' ||
 			data.action === 'wind' ||
 			data.action === 'lamp'
@@ -204,6 +205,10 @@ export function createRoomControls({
 		if (data.action === 'leave') {
 			if (session) session.end();
 			else leave();
+			return;
+		}
+		if (data.engageAccelerometer) {
+			void data.engageAccelerometer();
 			return;
 		}
 		if (data.action === 'globe') {

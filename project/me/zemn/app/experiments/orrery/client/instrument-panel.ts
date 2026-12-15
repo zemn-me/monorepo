@@ -1,3 +1,4 @@
+import { buildPanelLight } from './panel-light.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
 
@@ -6,54 +7,7 @@ export function buildInstrumentPanel(workshop: SceneWorkshop) {
 	const { scene, mat, dark, brass, black, cube, sphere, surface, box } =
 		workshop;
 	box(dark, 3.81, 1.49, 2.18, 0.044, 0.87, 1.12);
-	// A shaded bracket light throws light back across the board and hides the
-	// filament from a reader in the aisle.
-	const mount = new T.Vector3(3.805, 2.035, 2.18);
-	const socket = new T.Vector3(3.38, 2.09, 2.18);
-	const focus = new T.Vector3(3.72, 1.49, 2.18);
-	const axis = focus.clone().sub(socket).normalize();
-	const up = new T.Vector3(0, 1, 0);
-	const backplate = new T.Mesh(
-		new T.CylinderGeometry(0.055, 0.055, 0.05, 32),
-		brass
-	);
-	backplate.rotation.z = Math.PI / 2;
-	backplate.position.copy(mount);
-	scene.add(backplate);
-	const arm = new T.Mesh(
-		new T.CylinderGeometry(0.009, 0.009, mount.distanceTo(socket), 20),
-		brass
-	);
-	arm.position.copy(mount).lerp(socket, 0.5);
-	arm.quaternion.setFromUnitVectors(
-		up,
-		socket.clone().sub(mount).normalize()
-	);
-	scene.add(arm);
-	const shade = new T.Mesh(
-		new T.CylinderGeometry(0.09, 0.028, 0.079, 40, 1, true),
-		brass
-	);
-	shade.position.copy(socket).addScaledVector(axis, 0.04);
-	shade.quaternion.setFromUnitVectors(up, axis);
-	scene.add(shade);
-	const diffuser = new T.Mesh(
-		new T.CircleGeometry(0.084, 48),
-		mat(0xffe8c4, { emissive: 0xffdaa6, emissiveIntensity: 0.45 })
-	);
-	diffuser.position.copy(socket).addScaledVector(axis, 0.078);
-	diffuser.quaternion.setFromUnitVectors(new T.Vector3(0, 0, 1), axis);
-	scene.add(diffuser);
-	const panelLight = new T.SpotLight(
-		0xffdfb0,
-		16 * 0.085 * 0.8,
-		2,
-		0.94,
-		0.35
-	);
-	panelLight.position.copy(socket).addScaledVector(axis, 0.09);
-	panelLight.target.position.copy(focus);
-	scene.add(panelLight, panelLight.target);
+	buildPanelLight(workshop, 2.18, 2.035, 1.49);
 	function panelMeter(
 		z: number,
 		title: string,
