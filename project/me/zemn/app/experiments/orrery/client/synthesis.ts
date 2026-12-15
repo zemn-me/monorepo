@@ -1,0 +1,350 @@
+// The material models use the same 24 kHz bandwidth as the reference comparisons.
+// Web Audio resamples these mono pressure signals to the output device's rate.
+export const sampleRate = 24000;
+const tau = 2 * Math.PI;
+const between = (low: number, high: number) =>
+	low + Math.random() * (high - low);
+const samples = (seconds: number) =>
+	new Float32Array(Math.round(seconds * sampleRate));
+type Signal = Float32Array;
+type Mode = [frequency: number, decay: number, strength: number];
+
+function impact(out: Signal, time: number, modes: Mode[], level: number) {
+	const start = Math.round(time * sampleRate);
+	for (const [frequency, decay, strength] of modes) {
+		const angle = (tau * frequency) / sampleRate;
+		const damping = Math.exp(-1 / (sampleRate * decay));
+		const coefficient = 2 * damping * Math.cos(angle);
+		const feedback = damping * damping;
+		let previous = 0,
+			value = level * strength * Math.sin(angle);
+		const end = Math.min(
+			out.length,
+			start + Math.round(sampleRate * decay * 7)
+		);
+		for (let i = start; i < end; i++) {
+			out[i] += value;
+			const next = coefficient * value - feedback * previous;
+			previous = value;
+			value = next;
+		}
+	}
+}
+
+function contact(
+	out: Signal,
+	time: number,
+	level: number,
+	decay: number,
+	cutoff: number
+) {
+	const start = Math.round(time * sampleRate);
+	const end = Math.min(
+		out.length,
+		start + Math.round(6 * decay * sampleRate)
+	);
+	const fall = Math.exp(-1 / (sampleRate * decay));
+	const alpha = 1 - Math.exp((-tau * cutoff) / sampleRate);
+	let low = 0,
+		smooth = 0;
+	for (let i = start; i < end; i++) {
+		low += alpha * (between(-1, 1) - low);
+		smooth += 0.055 * (low - smooth);
+		out[i] += level * (low - smooth);
+		level *= fall;
+	}
+}
+
+function rub(
+	out: Signal,
+	time: number,
+	duration: number,
+	level: number,
+	cutoff: number
+) {
+	const alpha = 1 - Math.exp((-tau * cutoff) / sampleRate);
+	const start = Math.round(time * sampleRate),
+		count = Math.round(duration * sampleRate);
+	let low = 0,
+		previous = 0;
+	for (let i = 0; i < count; i++) {
+		const noise = between(-1, 1);
+		low += alpha * (noise - low);
+		const pressure = Math.sin((Math.PI * i) / count) ** 1.4;
+		out[start + i] +=
+			level * pressure * (0.78 * low + 0.22 * (noise - previous));
+		previous = noise;
+	}
+}
+
+// Two lossy stages model transmission through the instrument case or pane.
+function damper(cutoff: number) {
+	const alpha = 1 - Math.exp((-tau * cutoff) / sampleRate);
+	let first = 0,
+		second = 0;
+	return (out: Signal) => {
+		for (let i = 0; i < out.length; i++) {
+			first += alpha * (out[i] - first);
+			second += alpha * (first - second);
+			out[i] = second;
+		}
+	};
+}
+
+function finish(out: Signal, cutoff?: number) {
+	if (cutoff) damper(cutoff)(out);
+	let peak = 0.001;
+	for (const value of out) peak = Math.max(peak, Math.abs(value));
+	const gain = 0.79 / peak;
+	for (let i = 0; i < out.length; i++) out[i] *= gain;
+	return out;
+}
+
+export function escapement(tock: boolean) {
+	const out = samples(0.25);
+	const modes: Mode[] = [
+		[478, 0.029, 0.27],
+		[579, 0.034, 0.26],
+		[1030, 0.018, 0.18],
+		[1390, 0.013, 0.18],
+		[2310, 0.014, 0.37],
+		[3450, 0.009, 0.17],
+	];
+	for (const [time, force] of [
+		[0, 0.75],
+		[0.007, 0.35],
+		[tock ? 0.031 : 0.028, 1],
+	]) {
+		contact(out, time, force * 1.7, 0.01, tock ? 3100 : 3600);
+		for (const mode of modes)
+			impact(out, time, [mode], force * between(0.75, 1.25));
+	}
+	return finish(out, 3300);
+}
+
+export function pageTurn() {
+	const out = samples(0.38),
+		lift = between(0.075, 0.105);
+	rub(out, 0.01, 0.071, 0.26, 2100);
+	rub(out, lift, 0.17, 0.42, 4600);
+	for (const time of [lift + 0.045, lift + 0.07, 0.274, 0.29])
+		contact(out, time, 0.43, 0.004, 7100);
+	impact(
+		out,
+		0.274,
+		[
+			[320, 0.011, 0.5],
+			[820, 0.007, 0.29],
+		],
+		0.5
+	);
+	for (let i = 0; i < 65; i++)
+		impact(
+			out,
+			between(lift, lift + 0.17),
+			[[between(1450, 4350), 0.002, 1]],
+			between(0.03, 0.12)
+		);
+	return finish(out, 5250);
+}
+
+export function binding(grams: number, landing: boolean) {
+	const out = samples(0.36),
+		mass = Math.max(0.001, grams / 1000);
+	const hz = 145 * Math.sqrt(0.22 / mass),
+		time = landing ? 0.065 : 0.055;
+	rub(out, 0.009, landing ? 0.055 : 0.16, 0.17, 1550);
+	rub(out, 0.09, 0.12, 0.13, 3400);
+	impact(
+		out,
+		time,
+		[
+			[hz, 0.019, 0.8],
+			[hz * 2.4, 0.012, 0.38],
+		],
+		landing ? 0.84 : 0.13
+	);
+	contact(out, time, landing ? 0.58 : 0.17, 0.009, 2700);
+	for (const t of [0.143, 0.152, 0.181]) contact(out, t, 0.18, 0.003, 3950);
+	if (!landing)
+		for (let i = 0; i < 44; i++) {
+			const t = between(0.018, 0.25),
+				pressure = Math.sin(((t - 0.018) / 0.232) * Math.PI);
+			impact(
+				out,
+				t,
+				[
+					[hz, 0.013, 0.6],
+					[hz * 2.7, 0.006, 0.21],
+				],
+				0.13 * pressure * Math.random()
+			);
+		}
+	return finish(out, (landing ? 1500 : 1650) * (0.22 / mass) ** 0.25);
+}
+
+export function runner() {
+	// Fold the decay of end-of-loop contacts back onto the start.
+	const out = samples(1.05);
+	for (let i = 0; i < 260; i++) {
+		const t = Math.random(),
+			pressure = (0.7 + 0.3 * Math.cos(tau * 3 * t)) * between(0.3, 1);
+		impact(
+			out,
+			t,
+			[
+				[193, 0.004, 0.25],
+				[384, 0.003, 0.19],
+				[725, 0.002, 0.2],
+				[between(650, 1550), 0.003, 0.26],
+			],
+			pressure
+		);
+		contact(out, t, 0.7 * pressure, 0.003, 4100);
+	}
+	for (let i = sampleRate; i < out.length; i++) out[i - sampleRate] += out[i];
+	const loop = out.subarray(0, sampleRate);
+	const filter = damper(7400);
+	filter(loop.slice(-512));
+	filter(loop);
+	return finish(loop);
+}
+
+export function drawerStop() {
+	const out = samples(0.33);
+	for (const [t, force] of [
+		[0, 1],
+		[0.018, 0.53],
+		[0.064, 0.36],
+		[0.089, 0.23],
+	]) {
+		impact(
+			out,
+			t,
+			[
+				[147, 0.024, 0.6],
+				[318, 0.016, 0.36],
+				[780, 0.01, 0.22],
+			],
+			force
+		);
+		contact(out, t, force * 1.15, 0.008, 3600);
+	}
+	return finish(out);
+}
+
+export function gearTooth() {
+	const out = samples(0.055);
+	rub(out, 0, 0.014, 0.22, 1900);
+	contact(out, 0.009, 0.48, 0.002, 4100);
+	impact(
+		out,
+		0.01,
+		[
+			[410, 0.007, 0.27],
+			[1420, 0.004, 0.16],
+			[2780, 0.003, 0.09],
+		],
+		0.8
+	);
+	return finish(out);
+}
+
+export function lightSwitch(chain: boolean) {
+	const out = samples(0.33);
+	if (chain) {
+		for (const t of [0.003, 0.018, 0.034, 0.058, 0.17, 0.21, 0.253]) {
+			const hz = between(2350, 3900);
+			impact(
+				out,
+				t,
+				[
+					[hz, 0.005, 0.12],
+					[hz * 1.56, 0.003, 0.06],
+				],
+				0.9
+			);
+		}
+		contact(out, 0.11, 1.1, 0.004, 4500);
+		impact(
+			out,
+			0.113,
+			[
+				[780, 0.009, 0.35],
+				[1630, 0.004, 0.25],
+			],
+			0.8
+		);
+	} else {
+		contact(out, 0, 0.8, 0.004, 2900);
+		impact(
+			out,
+			0.008,
+			[
+				[615, 0.012, 0.35],
+				[1290, 0.005, 0.21],
+			],
+			0.6
+		);
+	}
+	return finish(out);
+}
+
+export function rainOnGlass() {
+	const duration = 0.4;
+	const tail = samples(0.12);
+	const filter = damper(2250);
+	let low = 0,
+		broad = 0,
+		rumble = 0,
+		nextDrop = 0;
+	const modes = [
+		[195, 1, 1],
+		[351, 2, 1],
+		[572, 1, 2],
+		[824, 3, 1],
+		[1215, 2, 3],
+		[1820, 4, 3],
+	];
+	return (wet: number) => {
+		const frame = samples(duration);
+		const out = new Float32Array(frame.length + tail.length);
+		out.set(tail);
+		const density = 12 + 34 * wet;
+		while (nextDrop < duration) {
+			const radius = Math.min(2.3, 0.4 - Math.log(1 - Math.random()) / 2);
+			const force = radius ** 1.8,
+				x = Math.random(),
+				y = Math.random();
+			contact(
+				out,
+				nextDrop,
+				force,
+				0.0025 + 0.0015 * radius,
+				3900 / radius
+			);
+			for (const [hz, m, n] of modes) {
+				const coupling =
+					Math.sin(m * Math.PI * x) * Math.sin(n * Math.PI * y);
+				impact(
+					out,
+					nextDrop,
+					[[hz, 0.01 * (400 / hz) ** 0.35, 0.16 * coupling]],
+					force
+				);
+			}
+			nextDrop += -Math.log(1 - Math.random()) / density;
+		}
+		nextDrop -= duration;
+		tail.set(out.subarray(frame.length));
+		for (let i = 0; i < frame.length; i++) {
+			const noise = between(-1, 1);
+			low += 0.052 * (noise - low);
+			broad += 0.48 * (noise - broad);
+			rumble += 0.02 * (low - rumble);
+			frame[i] = 0.28 * (out[i] + 0.55 * (low - rumble) + 0.095 * broad);
+		}
+		filter(frame);
+		return frame;
+	};
+}

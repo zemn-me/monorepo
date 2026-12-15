@@ -1,36 +1,13 @@
-import * as assets from '../assets.js';
-// The Bazel simulation supplies mono sources. Web Audio places them in room coordinates.
+import * as synth from './synthesis.js';
 export function createStudyAudio() {
 	const Context = window.AudioContext;
 	if (!Context) return null;
-	let ctx,
-		loading,
-		closed = false,
-		rain,
-		lastRain = -1,
+	let ctx: AudioContext | undefined;
+	let closed = false,
 		lastBeat = -1,
-		paperIndex = 0;
-	const buffers = new Map(),
-		events = new AbortController();
-	const names = [
-		'tick',
-		'tock',
-		'paper0',
-		'paper1',
-		'paper2',
-		'book60',
-		'book200',
-		'book600',
-		'lift60',
-		'lift200',
-		'lift600',
-		'drawer',
-		'drawerStop',
-		'gear',
-		'chain',
-		'knob',
-		'rain',
-	];
+		nextRain = 0;
+	const rain = synth.rainOnGlass();
+	const events = new AbortController();
 	async function unlock() {
 		if (closed || document.hidden) return;
 		try {
@@ -38,25 +15,9 @@ export function createStudyAudio() {
 				ctx = new Context();
 			}
 			if (ctx.state !== 'running') await ctx.resume();
-			if (closed) return;
-			if (!loading)
-				loading = Promise.all(
-					names.map(async name => {
-						if (buffers.has(name)) return;
-						const response = await fetch(assets[name], {
-							signal: events.signal,
-						});
-						if (!response.ok)
-							throw Error('Missing audio asset ' + name);
-						const buffer = await ctx.decodeAudioData(
-							await response.arrayBuffer()
-						);
-						if (!closed) buffers.set(name, buffer);
-					})
-				).catch(() => {
-					loading = null;
-				});
-		} catch { /* Audio can resume on the next gesture. */ }
+		} catch {
+			/* Audio can resume on the next gesture. */
+		}
 	}
 	for (const type of ['pointerup', 'keydown'])
 		document.addEventListener(type, unlock, { signal: events.signal });
@@ -81,13 +42,22 @@ export function createStudyAudio() {
 	);
 	if (navigator.userActivation?.isActive) unlock();
 
-	function play(name, pos, gain, rate = 1, when = 0, loop = false) {
-		if (closed || ctx?.state !== 'running' || !buffers.has(name))
-			return;
+	function play(
+		generate: () => Float32Array,
+		pos,
+		gain,
+		rate = 1,
+		when = 0,
+		loop = false
+	) {
+		if (closed || ctx?.state !== 'running') return;
 		const source = ctx.createBufferSource(),
 			pan = ctx.createPanner(),
 			volume = ctx.createGain();
-		source.buffer = buffers.get(name);
+		const samples = generate();
+		const buffer = ctx.createBuffer(1, samples.length, synth.sampleRate);
+		buffer.getChannelData(0).set(samples);
+		source.buffer = buffer;
 		source.playbackRate.value = rate;
 		source.loop = loop;
 		pan.panningModel = 'equalpower';
@@ -106,8 +76,7 @@ export function createStudyAudio() {
 	}
 	const pane = { x: -2.05, y: 1.55, z: -3.37 };
 	function update(eye, forward, up, clock, weather, ms) {
-		if (closed || ctx?.state !== 'running' || document.hidden)
-			return;
+		if (closed || ctx?.state !== 'running' || document.hidden) return;
 		const l = ctx.listener;
 		if (l.positionX) {
 			for (const [axis, k] of [
@@ -125,10 +94,10 @@ export function createStudyAudio() {
 		}
 		const beat = Math.ceil(ms / 1000),
 			delay = beat - ms / 1000;
-		if (beat !== lastBeat && buffers.has('tick') && buffers.has('tock')) {
+		if (beat !== lastBeat) {
 			// Schedule ahead on the audio clock, including when a visual frame runs long.
 			play(
-				beat % 2 ? 'tick' : 'tock',
+				() => synth.escapement(beat % 2 === 0),
 				clock,
 				0.15,
 				1,
@@ -137,31 +106,20 @@ export function createStudyAudio() {
 			lastBeat = beat;
 		}
 		const level = weather.kind === 'rain' ? 0.13 + 0.3 * weather.wet : 0;
-		if (level && !rain) rain = play('rain', pane, 0, 1, 0, true);
-		if (rain && level !== lastRain) {
-			rain.volume.gain.setTargetAtTime(level, ctx.currentTime, 0.18);
-			if (!level) {
-				rain.source.stop(ctx.currentTime + 1);
-				rain = null;
-			}
-			lastRain = level;
+		if (level && nextRain < ctx.currentTime + 0.15) {
+			const when = Math.max(ctx.currentTime + 0.015, nextRain);
+			const drop = play(() => rain(weather.wet), pane, level, 1, when);
+			if (drop) nextRain = when + drop.source.buffer.duration;
 		}
 	}
 	function paper(pos) {
-		play(
-			'paper' + (paperIndex++ % 3),
-			pos,
-			0.24,
-			0.96 + Math.random() * 0.08
-		);
+		play(synth.pageTurn, pos, 0.24, 0.96 + Math.random() * 0.08);
 	}
 	function book(pos, grams, settingDown) {
-		const ref = grams < 110 ? 60 : grams < 345 ? 200 : 600;
 		play(
-			(settingDown ? 'book' : 'lift') + ref,
+			() => synth.binding(grams, settingDown),
 			pos,
-			(settingDown ? 0.35 : 0.13) * Math.min(1.5, Math.sqrt(grams / 140)),
-			Math.max(0.45, Math.min(2.3, Math.sqrt(ref / grams)))
+			(settingDown ? 0.35 : 0.13) * Math.min(1.5, Math.sqrt(grams / 140))
 		);
 	}
 	const sliding = new Map();
@@ -173,7 +131,7 @@ export function createStudyAudio() {
 		const pitch = 1 / span;
 		const level = Math.sqrt(span);
 		if (moving) {
-			const slide = play('drawer', pos, 0.13 * level, pitch, 0, true);
+			const slide = play(synth.runner, pos, 0.13 * level, pitch, 0, true);
 			if (slide) {
 				slide.volume.gain.setValueAtTime(0, ctx.currentTime);
 				slide.volume.gain.linearRampToValueAtTime(
@@ -186,14 +144,14 @@ export function createStudyAudio() {
 			track.volume.gain.setTargetAtTime(0, ctx.currentTime, 0.009);
 			track.source.stop(ctx.currentTime + 0.05);
 			sliding.delete(key);
-			play('drawerStop', pos, (closing ? 0.24 : 0.16) * level, pitch);
+			play(synth.drawerStop, pos, (closing ? 0.24 : 0.16) * level, pitch);
 		}
 	}
 	function gear(pos) {
-		play('gear', pos, 0.19, 0.97 + Math.random() * 0.06);
+		play(synth.gearTooth, pos, 0.19, 0.97 + Math.random() * 0.06);
 	}
 	function switchSound(pos, chain) {
-		play(chain ? 'chain' : 'knob', pos, chain ? 0.22 : 0.15);
+		play(() => synth.lightSwitch(chain), pos, chain ? 0.22 : 0.15);
 	}
 	function close() {
 		if (closed) return;
@@ -203,7 +161,6 @@ export function createStudyAudio() {
 			ctx.onstatechange = null;
 			ctx.close().catch(() => {});
 		}
-		buffers.clear();
 	}
 	return { unlock, update, paper, book, drawer, gear, switchSound, close };
 }

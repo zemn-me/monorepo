@@ -3,39 +3,12 @@ load("//css/module:rules.bzl", "css_module")
 load("//ts:rules.bzl", "ts_project")
 load("//ts/remix:public_assets.bzl", "hashed_public_assets")
 
-SOUNDS = [
-    "book60",
-    "book200",
-    "book600",
-    "lift60",
-    "lift200",
-    "lift600",
-    "chain",
-    "drawer",
-    "drawerStop",
-    "gear",
-    "knob",
-    "paper0",
-    "paper1",
-    "paper2",
-    "rain",
-    "tick",
-    "tock",
-]
-
 SURFACES = [
     "floorboards",
     "leather",
     "plaster",
     "walnut",
 ]
-
-genrule(
-    name = "sound_bank",
-    outs = ["sounds/" + name + ".wav" for name in SOUNDS],
-    cmd = "$(execpath //project/me/zemn/app/experiments/orrery/tools:synthesize) $(RULEDIR)/sounds",
-    tools = ["//project/me/zemn/app/experiments/orrery/tools:synthesize"],
-)
 
 genrule(
     name = "albedos",
@@ -73,7 +46,7 @@ hashed_public_assets(
     ]} | {
         "generated/" + n + ".png": n
         for n in SURFACES
-    } | {"sounds/" + n + ".wav": n for n in SOUNDS},
+    },
     public_dir = "sha256",
 )
 
