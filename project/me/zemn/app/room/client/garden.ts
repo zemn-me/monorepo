@@ -345,6 +345,25 @@ export function buildGarden(scene: T.Scene) {
 		)
 			outdoorColours.set(part.material, part.material.color.clone());
 	});
+	// Integrate the visible sky hemisphere on the grounds and exterior. These
+	// surfaces share indoor scene lights, which have no view of the night sky.
+	// Preserve the brick and slate maps and distinguish the two wall normals.
+	const skyIrradiance = { value: 0 };
+	for (const material of outdoorColours.keys()) {
+		material.onBeforeCompile = shader => {
+			shader.uniforms.studySkyIrradiance = skyIrradiance;
+			shader.vertexShader = 'varying vec3 exteriorNormal;\n' + shader.vertexShader.replace(
+				'#include <defaultnormal_vertex>',
+				'#include <defaultnormal_vertex>\nexteriorNormal = inverseTransformDirection(transformedNormal, viewMatrix);'
+			);
+			shader.fragmentShader = 'varying vec3 exteriorNormal; uniform float studySkyIrradiance;\n' + shader.fragmentShader.replace(
+				'#include <opaque_fragment>',
+				`float skyView = 0.19 + 0.81 * max(0.0, dot(normalize(exteriorNormal), normalize(vec3(0.68, 0.72, -0.12))));
+				outgoingLight += diffuseColor.rgb * vec3(0.58, 0.77, 1.0) * studySkyIrradiance * skyView;
+				#include <opaque_fragment>`
+			);
+		};
+	}
 	const uniforms = {
 		solar: { value: new T.Vector3() },
 		day: { value: 1 },
@@ -428,6 +447,7 @@ export function buildGarden(scene: T.Scene) {
 			// The scene hemisphere already attenuates with solar elevation.
 			const nightReflectance = 0.12 - 0.045 * w.cloud;
 			const outdoorLight = T.MathUtils.lerp(nightReflectance, 1, skyShare);
+			skyIrradiance.value = (1 - skyShare) * (0.24 - 0.085 * w.cloud) / outdoorLight;
 			for (const [material, colour] of outdoorColours)
 				material.color.copy(colour).multiplyScalar(outdoorLight);
 			lawn.color
