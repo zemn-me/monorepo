@@ -407,6 +407,31 @@ export function lightSwitch(chain: boolean) {
 	return finish(out);
 }
 
+// Many drops excite one patch of wall. Keep the envelope and transmission
+// filter running across buffers so neither the patter nor its tail repeats.
+export function rainThroughWall() {
+	const transmit = damper(620);
+	const decay = Math.exp(-1 / (sampleRate * 0.022));
+	let envelope = 0,
+		untilImpact = 0;
+	return (wet: number) => {
+		const frame = samples(0.4);
+		const rate = 24 + 65 * wet;
+		for (let i = 0; i < frame.length; i++) {
+			if (untilImpact <= 0) {
+				envelope += between(0.08, 0.42) ** 2;
+				untilImpact +=
+					(-Math.log1p(-Math.random()) * sampleRate) / rate;
+			}
+			untilImpact--;
+			frame[i] = between(-1, 1) * (0.018 + envelope);
+			envelope *= decay;
+		}
+		transmit(frame);
+		return frame;
+	};
+}
+
 export function rainOnGlass() {
 	const duration = 0.4;
 	const tail = samples(0.12);

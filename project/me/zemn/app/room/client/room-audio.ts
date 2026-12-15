@@ -1,4 +1,5 @@
 import type { ContactMaterial } from './contact-material.js';
+import { shell } from './room-dimensions.js';
 import type { Climate } from './weather.js';
 import { createRoomAcoustics, type Point } from './room-acoustics.js';
 import * as synth from './synthesis.js';
@@ -10,7 +11,24 @@ export function createStudyAudio() {
 	let closed = false,
 		lastBeat = -1,
 		nextRain = 0;
-	const rain = synth.rainOnGlass();
+	// The glass and solid wall patches radiate independently into the room.
+	const rainSurfaces = [
+		{
+			position: { x: -2.05, y: 1.55, z: shell.south },
+			render: synth.rainOnGlass(),
+			transmission: 1,
+		},
+		...[
+			{ x: 1.7, y: 1.7, z: shell.south },
+			{ x: shell.east, y: 1.7, z: 0 },
+			{ x: shell.west, y: 1.7, z: 0 },
+			{ x: 1.1, y: 1.7, z: shell.north },
+		].map(position => ({
+			position,
+			render: synth.rainThroughWall(),
+			transmission: 0.64,
+		})),
+	];
 	const events = new AbortController();
 	async function unlock() {
 		if (closed || document.hidden) return;
@@ -75,7 +93,6 @@ export function createStudyAudio() {
 		source.start(when);
 		return { source, volume };
 	}
-	const pane = { x: -2.05, y: 1.55, z: -3.37 };
 	function update(
 		eye: Point,
 		forward: Point,
@@ -117,8 +134,16 @@ export function createStudyAudio() {
 		const level = weather.kind === 'rain' ? 0.13 + 0.3 * weather.wet : 0;
 		if (level && nextRain < ctx.currentTime + 0.15) {
 			const when = Math.max(ctx.currentTime + 0.015, nextRain);
-			const drop = play(() => rain(weather.wet), pane, level, 1, when);
-			if (drop) nextRain = when + drop.source.buffer!.duration;
+			for (const { position, render, transmission } of rainSurfaces) {
+				const voice = play(
+					() => render(weather.wet),
+					position,
+					level * transmission,
+					1,
+					when
+				);
+				if (voice) nextRain = when + voice.source.buffer!.duration;
+			}
 		}
 	}
 	function step(pos: Point, material: ContactMaterial) {
