@@ -9,6 +9,7 @@ import style from '#root/project/me/zemn/app/key/style.module.css';
 import { PosterDisplayName } from '#root/project/me/zemn/components/InlineLogin/inline_login.js';
 import { ProgressCircle } from '#root/project/me/zemn/components/ProgressCircle/ProgressCircle.js';
 import {
+	callboxLogsScope,
 	type CallboxEvent,
 	useGetCallboxEventsForToken,
 	useGetMeKeyStatus,
@@ -19,7 +20,6 @@ import { useZemnMeAuth } from '#root/project/me/zemn/hook/useZemnMeAuth.js';
 import { Date as LocalizedDate } from '#root/ts/react/lang/date.js';
 
 const requiredScope = 'callbox_key';
-const logsScope = 'callbox_key_logs_read';
 const keyEventPageSize = 32;
 
 function progressRatio(min: number, max: number, now: number) {
@@ -284,7 +284,7 @@ export default function KeyPageClient() {
 				)}
 				{fut_scopes(
 					scopes =>
-						scopes.includes(logsScope) ? (
+						scopes.includes(callboxLogsScope) ? (
 							<KeyEventFeed
 								idToken={fut_idToken(
 									token => token,

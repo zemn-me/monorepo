@@ -59,6 +59,7 @@ export function createBookHandling(
 		linkAreas.length = 0;
 		drawSpread(sheet.ctx, spreadIndex, linkAreas);
 		sheet.texture.needsUpdate = true;
+		source.userData.readRegisterPage?.(spreadIndex);
 	}
 	function drawSpread(
 		c: CanvasRenderingContext2D,
@@ -165,6 +166,8 @@ export function createBookHandling(
 		source.scale.copy(home.scale);
 		finishLeaf();
 		source.visible = source.userData.body.visible = true;
+		source.userData.closeRegister?.();
+		spreads = [];
 		source = null;
 		held.visible = false;
 		scene.attach(held);
@@ -321,7 +324,7 @@ export function createBookHandling(
 			if (spreads !== updated) {
 				finishLeaf();
 				spreads = updated;
-				spreadIndex = 0;
+				spreadIndex = Math.min(spreadIndex, spreads.length - 1);
 				printHeld();
 			}
 		}

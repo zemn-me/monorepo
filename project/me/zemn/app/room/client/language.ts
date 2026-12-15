@@ -16,6 +16,12 @@ const inscriptions = {
 	Grounds: '庭园',
 
 	Appointments: '预约簿',
+	'Key register': '钥匙登记簿',
+	locked: '已上锁',
+	unlocked: '已解锁',
+	'Reading key history…': '正在读取钥匙记录…',
+	'No key history yet.': '暂无钥匙记录。',
+	'Key history unavailable. Reopen to retry.': '无法读取钥匙记录，请合上后重试。',
 	Engaged: '已预约',
 	'All day': '全天',
 	'No engagements': '无预约',

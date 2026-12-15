@@ -1,3 +1,4 @@
+import { fitRegisterCabinet, type RegisterAccess } from './register-cabinet.js';
 import { furnitureCatalogue } from './furniture-catalogue.js';
 import { shell } from './room-dimensions.js';
 import { annualMatter, titleLeaf } from './book-matter.js';
@@ -14,7 +15,8 @@ export function buildBookcase(
 	years: string[],
 	author: string,
 	targets: T.Object3D[],
-	renderer: T.WebGLRenderer
+	renderer: T.WebGLRenderer,
+	access: RegisterAccess
 ) {
 	const {
 		cloth,
@@ -143,11 +145,15 @@ export function buildBookcase(
 		insideWidth,
 		firstShelf,
 		pitch,
-		rows.length
+		rows.length + 1
 	);
+	const cabinetRow = Math.min(2, rows.length);
+	const advance = fitRegisterCabinet(workshop, targets, access, shelfX, firstShelf + cabinetRow * pitch,
+		shelfZ + 0.21, insideWidth, pitch - 0.03);
 	finishBookcase();
 	for (const [rowIndex, row] of rows.entries()) {
-		const base = firstShelf + (rows.length - 1 - rowIndex) * pitch;
+		const rowFromBottom = rows.length - 1 - rowIndex;
+		const base = firstShelf + (rowFromBottom + Number(rowFromBottom >= cabinetRow)) * pitch;
 		for (const [index, { bookIndex, offset }] of row.entries()) {
 			const ed = books[bookIndex]!;
 			const faceOut = ed.depth < minSpine;
@@ -300,5 +306,5 @@ export function buildBookcase(
 			targets.push(binding);
 		}
 	}
-	return { bookcaseBounds };
+	return { bookcaseBounds, advance };
 }

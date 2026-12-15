@@ -28,7 +28,7 @@ import { hangWallArt } from './wall-art.js';
 import { hangCurtains } from './curtains.js';
 import { layCarpet } from './carpet.js';
 import { placeChairs } from './chairs.js';
-import type { DrawerAccess } from './drawer-lock.js';
+import type { RegisterAccess } from './register-cabinet.js';
 import { buildWritingDesk } from './writing-desk.js';
 import { buildReadingLights } from './reading-lights.js';
 import { buildBureauLight } from './bureau-light.js';
@@ -56,7 +56,7 @@ export async function createReadingRoom(
 		languages: readonly string[];
 		motionPermission: Promise<boolean>;
 		getEnvironment: () => LocalEnvironment;
-		drawerAccess: DrawerAccess;
+		drawerAccess: RegisterAccess;
 		leave: () => void;
 	}
 ) {
@@ -194,7 +194,7 @@ export async function createReadingRoom(
 		boardGeometry,
 		targets,
 	}));
-	const bookcase = buildBookcase(workshop, archive, years, profile.author, targets, renderer);
+	const bookcase = buildBookcase(workshop, archive, years, profile.author, targets, renderer, controls.drawerAccess);
 	workshop.finishStaticMeshes();
 	const floorTarget = createFloorTarget(scene, targets);
 	const reading = createBookHandling(
@@ -255,6 +255,7 @@ export async function createReadingRoom(
 		bureau.animate(dt, drawerMotion);
 		desk.animateDrawers(dt, drawerMotion);
 		input.advance(dt);
+		bookcase.advance(dt);
 		reading.animate(now);
 		lighting.animate(now);
 		for (const sashWindow of windows) sashWindow.advance(dt);

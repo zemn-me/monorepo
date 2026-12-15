@@ -1,3 +1,4 @@
+import { callboxLogsScope, fetchCallboxEvents, useFetchClient, useGetMeScopes } from '#root/project/me/zemn/hook/useZemnMeApi.js';
 import { enteredRoomHeadsets } from '#root/project/me/zemn/navigation/room-headset.js';
 import { useZemnMeAuth } from '#root/project/me/zemn/hook/useZemnMeAuth.js';
 import { useSessionClaims } from '#root/project/me/zemn/hook/server_session.js';
@@ -30,10 +31,14 @@ export function Room() {
 
 	const [token] = useZemnMeAuth();
 	const claims = useSessionClaims(token);
-	const identity = useRef(claims);
+	const idToken = token(value => value, () => undefined, () => undefined);
+	const client = useFetchClient(idToken);
+	const scopes = useGetMeScopes(token);
+	const logs = !!idToken && scopes(values => values.includes(callboxLogsScope), () => false, () => false);
+	const identity = useRef({ claims, client, logs });
 	useEffect(() => {
-		identity.current = claims;
-	}, [claims]);
+		identity.current = { claims, client, logs };
+	}, [claims, client, logs]);
 	const zone = useLocalTimeZone();
 	const season = useSeason();
 	const languages = roomLanguages(useLocale(), zone);
@@ -144,11 +149,13 @@ export function Room() {
 					getEnvironment,
 					drawerAccess: {
 						visitor: () => {
-							const current = identity.current;
+							const current = identity.current.claims;
 							return current && current.exp * 1000 > Date.now()
 								? current.sub
 								: undefined;
 						},
+						canReadLog: () => identity.current.logs,
+						keyEvents: cursor => fetchCallboxEvents(identity.current.client, cursor, 20, signal),
 						appointments: async () => (await Promise.all(CALENDAR_EMAILS.map(async email =>
 							parseICalEvents(await fetchCalendarICal(email, signal))
 						))).flat(),

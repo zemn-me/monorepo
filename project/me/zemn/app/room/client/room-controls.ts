@@ -253,6 +253,11 @@ export function createRoomControls({
 			const solidHit = firstSolidHit(ray, scene, rig, held, floorTarget);
 			const blocked =
 				solidHit && hit && solidHit.distance + 0.018 < hit.distance;
+			if (hit && !blocked && hit.object.userData.toggleCabinet) {
+				if (hit.object.userData.toggleCabinet()) sound?.switchSound(hit.point, false);
+				else sound?.lockedDrawer(hit.point);
+				return;
+			}
 			const drawer = hit && drawers[hit.object.userData.drawer];
 			if (hit && drawer && !blocked && moveDrawer(hit, !drawer.open) === 'locked')
 				return;
@@ -289,8 +294,8 @@ export function createRoomControls({
 			data.useFitting();
 			return;
 		}
-		if (data.openDiary) {
-			if (data.openDiary()) {
+		if (data.openRegister) {
+			if (data.openRegister()) {
 				desktop?.release();
 				openItem(obj, controller);
 			}
