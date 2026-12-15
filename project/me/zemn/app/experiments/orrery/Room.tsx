@@ -1,0 +1,206 @@
+import { useEffect, useRef } from 'react';
+import { TimeEye } from '#root/project/me/zemn/components/TimeEye/TimeEye.js';
+import type { catalogue } from './catalogue.server.js';
+import { createStudyAudio } from './client/room-audio.js';
+import style from './style.module.css';
+
+type Session = EventTarget & { end(): Promise<void> };
+type XR = EventTarget & {
+	isSessionSupported(mode: string): Promise<boolean>;
+	requestSession(
+		mode: string,
+		options: { optionalFeatures: string[] }
+	): Promise<Session>;
+};
+
+export function Room() {
+	const dialog = useRef<HTMLDialogElement>(null);
+	const stage = useRef<HTMLDivElement>(null);
+	const clockMark = useRef<SVGSVGElement>(null);
+
+	useEffect(() => {
+		const viewer = dialog.current!;
+		const lifetime = new AbortController();
+		const options = { signal: lifetime.signal };
+		const xr = (navigator as Navigator & { xr?: XR }).xr;
+		let active: AbortController | undefined;
+		let headsetReady = false;
+		let probe = 0;
+		const leave = () => active?.abort();
+
+		async function enter(immersive: boolean) {
+			if (active || lifetime.signal.aborted) return;
+			const attempt = new AbortController();
+			const { signal } = attempt;
+			active = attempt;
+			let session: Session | undefined;
+			let room: { close(): void } | undefined;
+			let audio: ReturnType<typeof createStudyAudio>;
+			let ownsFullscreen = false;
+			signal.addEventListener(
+				'abort',
+				() => {
+					active = undefined;
+					room?.close();
+					audio?.close();
+					void session?.end().catch(() => {});
+					viewer.close();
+					if (
+						ownsFullscreen &&
+						document.fullscreenElement === document.documentElement
+					)
+						void document.exitFullscreen().catch(() => {});
+				},
+				{ once: true }
+			);
+			try {
+				if (immersive) {
+					session = await xr!.requestSession('immersive-vr', {
+						optionalFeatures: ['local-floor'],
+					});
+					if (signal.aborted) {
+						await session.end();
+						return;
+					}
+					headsetReady = false;
+					session.addEventListener('end', leave, { signal });
+					audio = createStudyAudio();
+					if (audio)
+						session.addEventListener('selectstart', audio.unlock, {
+							signal,
+						});
+				} else {
+					audio = createStudyAudio();
+					viewer.showModal();
+					if (
+						!document.fullscreenElement &&
+						navigator.userActivation?.isActive
+					) {
+						void document.documentElement
+							.requestFullscreen?.()
+							.then(() => {
+								ownsFullscreen = true;
+								if (
+									signal.aborted &&
+									!active &&
+									document.fullscreenElement
+								)
+									void document
+										.exitFullscreen()
+										.catch(() => {});
+							})
+							.catch(() => {});
+					}
+					document.addEventListener(
+						'fullscreenchange',
+						() => {
+							if (ownsFullscreen && !document.fullscreenElement)
+								leave();
+						},
+						{ signal }
+					);
+				}
+				const [{ createReadingRoom }, data] = await Promise.all([
+					import('./client/room.js'),
+					fetch('/experiments/orrery?catalogue', { signal }).then(
+						response => {
+							if (!response.ok)
+								throw Error('Could not load the archive');
+							return response.json() as Promise<
+								Awaited<ReturnType<typeof catalogue>>
+							>;
+						}
+					),
+				]);
+				if (signal.aborted) return;
+				room = await createReadingRoom(
+					session,
+					audio,
+					data.entries,
+					data.entries[0]?.year ?? '',
+					{
+						stage: stage.current,
+						clockMark: clockMark.current,
+						profile: data.profile,
+						leave,
+					}
+				);
+				if (signal.aborted) room.close();
+			} catch (error) {
+				if (!signal.aborted) {
+					if (!(immersive && !session))
+						console.error('Orrery', error);
+					attempt.abort();
+				}
+			}
+		}
+
+		// A headset can become available after the homepage has already loaded.
+		async function detectHeadset() {
+			const check = ++probe;
+			const supported = await xr
+				?.isSessionSupported('immersive-vr')
+				.catch(() => false);
+			if (check !== probe || lifetime.signal.aborted) return;
+			headsetReady = !!supported;
+			if (headsetReady) void enter(true);
+		}
+		function activateHeadset() {
+			if (!headsetReady || active) return;
+			headsetReady = false;
+			void enter(true);
+		}
+		window.addEventListener(
+			'orrery-room',
+			() => void enter(false),
+			options
+		);
+		window.addEventListener('click', activateHeadset, options);
+		window.addEventListener(
+			'keydown',
+			e => {
+				if (e.key === 'Escape') leave();
+				else if (!e.repeat && !e.isComposing) activateHeadset();
+			},
+			options
+		);
+		viewer.addEventListener(
+			'cancel',
+			e => {
+				e.preventDefault();
+				leave();
+			},
+			options
+		);
+		xr?.addEventListener('devicechange', detectHeadset, options);
+		xr?.addEventListener('sessiongranted', () => void enter(true), options);
+		if (location.hash === '#room') {
+			history.replaceState(
+				history.state,
+				'',
+				location.pathname + location.search
+			);
+			void enter(false);
+		}
+		if (xr) void detectHeadset();
+		return () => {
+			lifetime.abort();
+			leave();
+		};
+	}, []);
+
+	return (
+		<>
+			<div hidden className={style.clockMark}>
+				<TimeEye ref={clockMark} />
+			</div>
+			<dialog
+				ref={dialog}
+				aria-label="Reading room"
+				className={style.viewer}
+			>
+				<div ref={stage} className={style.stage} />
+			</dialog>
+		</>
+	);
+}

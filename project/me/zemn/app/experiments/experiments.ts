@@ -14,11 +14,6 @@ export const experimentGroups: readonly ExperimentGroup[] = [
 		title: 'Visual studies',
 		experiments: [
 			{
-				href: '/experiments/orrery',
-				title: 'The Orrery',
-				description: 'Read the archive in an Edwardian study, on screen or in VR.',
-			},
-			{
 				href: '/experiments/freecad',
 				title: 'FreeCAD designs',
 				description: 'Furniture items designed in FreeCAD.',

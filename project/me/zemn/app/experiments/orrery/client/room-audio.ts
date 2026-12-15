@@ -1,15 +1,11 @@
 import * as assets from '../assets.js';
 // The Bazel simulation supplies mono sources. Web Audio places them in room coordinates.
-export function createStudyAudio(button: HTMLButtonElement) {
+export function createStudyAudio() {
 	const Context = window.AudioContext;
-	if (!Context) {
-		button.hidden = true;
-		return null;
-	}
+	if (!Context) return null;
 	let ctx,
 		loading,
 		closed = false,
-		muted = false,
 		rain,
 		lastRain = -1,
 		lastBeat = -1,
@@ -35,19 +31,11 @@ export function createStudyAudio(button: HTMLButtonElement) {
 		'knob',
 		'rain',
 	];
-	try {
-		muted = localStorage.getItem('study-muted') === 'yes';
-	} catch {}
-	function label() {
-		button.textContent =
-			!muted && ctx?.state === 'running' ? 'Mute sound' : 'Enable sound';
-	}
 	async function unlock() {
-		if (closed || muted || document.hidden) return;
+		if (closed || document.hidden) return;
 		try {
 			if (!ctx) {
 				ctx = new Context();
-				ctx.onstatechange = label;
 			}
 			if (ctx.state !== 'running') await ctx.resume();
 			if (closed) return;
@@ -68,32 +56,13 @@ export function createStudyAudio(button: HTMLButtonElement) {
 				).catch(() => {
 					loading = null;
 				});
-			label();
-		} catch {
-			label();
-		}
-	}
-	function gesture(event) {
-		if (event.target !== button) unlock();
+		} catch { /* Audio can resume on the next gesture. */ }
 	}
 	for (const type of ['pointerup', 'keydown'])
-		document.addEventListener(type, gesture, { signal: events.signal });
+		document.addEventListener(type, unlock, { signal: events.signal });
 	function pause() {
 		if (ctx?.state === 'running') ctx.suspend().catch(() => {});
 	}
-	button.addEventListener(
-		'click',
-		() => {
-			muted = !muted && ctx?.state === 'running';
-			try {
-				localStorage.setItem('study-muted', muted ? 'yes' : 'no');
-			} catch {}
-			if (muted) pause();
-			else unlock();
-			label();
-		},
-		{ signal: events.signal }
-	);
 	document.addEventListener(
 		'visibilitychange',
 		() => {
@@ -110,11 +79,10 @@ export function createStudyAudio(button: HTMLButtonElement) {
 		},
 		{ signal: events.signal }
 	);
-	label();
 	if (navigator.userActivation?.isActive) unlock();
 
 	function play(name, pos, gain, rate = 1, when = 0, loop = false) {
-		if (closed || muted || ctx?.state !== 'running' || !buffers.has(name))
+		if (closed || ctx?.state !== 'running' || !buffers.has(name))
 			return;
 		const source = ctx.createBufferSource(),
 			pan = ctx.createPanner(),
@@ -138,7 +106,7 @@ export function createStudyAudio(button: HTMLButtonElement) {
 	}
 	const pane = { x: -2.05, y: 1.55, z: -3.37 };
 	function update(eye, forward, up, clock, weather, ms) {
-		if (closed || muted || ctx?.state !== 'running' || document.hidden)
+		if (closed || ctx?.state !== 'running' || document.hidden)
 			return;
 		const l = ctx.listener;
 		if (l.positionX) {

@@ -113,6 +113,7 @@ scene_project(
 ts_project(
     name = "orrery",
     srcs = [
+        "Room.tsx",
         "catalogue.server.ts",
         "manuscript.server.ts",
         "page.tsx",
@@ -148,6 +149,7 @@ bazel_lint(
 filegroup(
     name = "all_ts_srcs",
     srcs = [
+        "Room.tsx",
         "catalogue.server.ts",
         "manuscript.server.ts",
         "page.tsx",

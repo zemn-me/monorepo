@@ -33,7 +33,7 @@ export async function createReadingRoom(
 	initialYear: string,
 	controls
 ) {
-	const { stage, showYear, hint, profile } = controls;
+	const { stage, profile } = controls;
 	const years = [...new Set(archive.map(entry => entry.year))];
 	const renderer = new T.WebGLRenderer({
 		antialias: true,
@@ -390,8 +390,8 @@ export async function createReadingRoom(
 		'#654049',
 		'#8c7551',
 	];
-	doorknob.userData.action = 'leave';
-	targets.push(doorknob);
+	for (const part of door.children) part.userData.action = 'leave';
+	targets.push(...door.children);
 	const cloth = bindings.map(s => mat(s));
 	// A shelf lip, a short ogee cornice, and raised spine bands catch the window light.
 	for (const y of [0.17, 0.8, 1.32, 1.86, 2.4, 2.85])
@@ -1621,7 +1621,6 @@ export async function createReadingRoom(
 		c.textAlign = 'left';
 		c.fillText(String(2 * (folioOffsets[index] + part) + 1), 62, 799);
 		page.texture.needsUpdate = true;
-		showYear(e.year);
 	}
 	printBook();
 	// Static repeated meshes share draw calls, including book bindings and mouldings.
@@ -1640,49 +1639,9 @@ export async function createReadingRoom(
 	book.castShadow = false;
 	book.receiveShadow = false;
 	let rigHeight = 0;
-	const places = [
-		[
-			[-1.6, 1.65, 2.08],
-			[0.1, 1.35, -1.49],
-		],
-		[
-			[0.12, 1.52, 0.1],
-			[0.06, 1.03, -0.65],
-		],
-		[
-			[2.36, 1.63, -1.28],
-			[2.36, 1.72, -3],
-		],
-		[
-			[0.73, 2.04, -2.17],
-			[0.73, 2.12, -3.24],
-		],
-		[
-			[-0.23, 2.14, -1.94],
-			[-0.23, 2.17, -3.22],
-		],
-		[
-			[1.24, 1.58, 0.65],
-			[3.53, 1.44, 0.13],
-		],
-		[
-			[-2.06, 1.57, -1.26],
-			[-2.04, 1.56, -3.4],
-		],
-		[
-			[2.73, 1.19, 0.17],
-			[3.34, 0.89, 0.14],
-		],
-		[
-			[2.28, 1.87, 0.15],
-			[3.71, 2.38, 0.15],
-		],
-	];
-	let yaw = 0,
-		pitch = 0;
-	function visit(n) {
-		returnItem();
-		const [eye, at] = places[n];
+	let yaw = 0, pitch = 0;
+	function enterDoorway() {
+		const eye = [-1.6, 1.65, 2.08], at = [0.1, 1.35, -1.49];
 		if (session) {
 			rig.position.set(eye[0], rigHeight, eye[2]);
 			rig.rotation.y = Math.atan2(eye[0] - at[0], eye[2] - at[2]);
@@ -1692,7 +1651,6 @@ export async function createReadingRoom(
 			camera.lookAt(...at);
 			yaw = camera.rotation.y;
 			pitch = camera.rotation.x;
-			controls.station(n);
 		}
 	}
 	const held = new T.Group();
@@ -1716,8 +1674,6 @@ export async function createReadingRoom(
 		leafTime = 0,
 		leafDir = 1,
 		transfer = null;
-	const defaultHint =
-		'Click the floor to walk · Drag to look · Pick up a book or letter';
 	function printHeld() {
 		const ed = source.userData.edition;
 		const leaves = Math.ceil(ed.pages / 2);
@@ -1810,7 +1766,6 @@ export async function createReadingRoom(
 		source = null;
 		held.visible = false;
 		scene.attach(held);
-		hint(defaultHint);
 	}
 	function openItem(obj, controller) {
 		returnItem();
@@ -1820,7 +1775,6 @@ export async function createReadingRoom(
 		obj.visible = body.visible = false;
 		spreads = obj.userData.edition.spreads;
 		boards.material = obj.userData.letter ? paper : body.material;
-		if (year) showYear(year);
 		const ed = obj.userData.edition;
 		openFormat.scale.set(
 			year ? (2 * ed.width) / 0.64 : 1,
@@ -1865,9 +1819,7 @@ export async function createReadingRoom(
 		};
 		held.position.copy(origin);
 		held.scale.multiplyScalar(0.65);
-		hint(
-			'Drag a page across the fold to turn it · Select the binding to put it back'
-		);
+
 	}
 	function shelve() {
 		if (!source) return;
@@ -2446,7 +2398,7 @@ export async function createReadingRoom(
 		}
 		rigHeight = space === 'local' ? 1.6 : 0;
 		renderer.xr.setReferenceSpaceType(space);
-		visit(0);
+		enterDoorway();
 		for (let i = 0; i < 2; i++) {
 			const hand = renderer.xr.getController(i);
 			rig.add(hand);
@@ -2486,7 +2438,7 @@ export async function createReadingRoom(
 		await renderer.xr.setSession(session);
 	} else {
 		stage.append(renderer.domElement);
-		visit(0);
+		enterDoorway();
 		const resize = () => {
 			const w = stage.clientWidth,
 				h = stage.clientHeight;
@@ -2565,7 +2517,6 @@ export async function createReadingRoom(
 			pick();
 		};
 	}
-	hint(defaultHint);
 	renderer.setAnimationLoop(animate);
-	return { visit, close };
+	return { close };
 }
