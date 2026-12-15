@@ -25,7 +25,9 @@ test('production artifact serves prerendered HTML and navigation data', async ()
 	assert.equal(await head.text(), '');
 });
 
-test('the room has a directly navigable page', async () => {
+test('only the room route mounts the reading room', async () => {
+	const home = await request('/');
+	assert.doesNotMatch(await home.text(), /<dialog[^>]*aria-label="Reading room"/);
 	const response = await request('/room');
 	assert.equal(response.status, 200);
 	assert.match(await response.text(), /<dialog[^>]*aria-label="Reading room"/);

@@ -1,3 +1,4 @@
+import { enteredRoomHeadsets } from '#root/project/me/zemn/navigation/room-headset.js';
 import { useZemnMeAuth } from '#root/project/me/zemn/hook/useZemnMeAuth.js';
 import { useSessionClaims } from '#root/project/me/zemn/hook/server_session.js';
 import { availabilityLink } from '#root/project/me/zemn/navigation/navigation.js';
@@ -17,7 +18,7 @@ import { createStudyAudio } from '#root/project/me/zemn/app/room/client/room-aud
 import { roomMotionPermission } from './motion-permission.js';
 import style from './style.module.css';
 
-export function Room({ standalone = false }: { standalone?: boolean }) {
+export function Room() {
 	const navigate = useNavigate();
 	const fromHomepage = useLocation().state?.fromHomepage === true;
 	const dialog = useRef<HTMLDialogElement>(null);
@@ -60,11 +61,10 @@ export function Room({ standalone = false }: { standalone?: boolean }) {
 		let immersive = false;
 		let putDownBook: (() => boolean) | undefined;
 		const leave = () => {
+			if (xr) enteredRoomHeadsets.add(xr);
 			active?.abort();
-			if (standalone) {
-				if (fromHomepage) void navigate(-1);
-				else void navigate('/', { replace: true });
-			}
+			if (fromHomepage) void navigate(-1);
+			else void navigate('/', { replace: true });
 		};
 		const escape = () => {
 			if (!putDownBook?.()) leave();
@@ -164,7 +164,7 @@ export function Room({ standalone = false }: { standalone?: boolean }) {
 			}
 		}
 
-		// A headset can become available after the homepage has already loaded.
+		// A headset can become available while the room is open.
 		async function detectHeadset() {
 			const check = ++probe;
 			const supported = await xr
@@ -196,7 +196,7 @@ export function Room({ standalone = false }: { standalone?: boolean }) {
 		window.addEventListener(
 			'keydown',
 			e => {
-				if (e.key === 'Escape' && (active || standalone)) {
+				if (e.key === 'Escape') {
 					e.preventDefault();
 					if (!e.repeat) escape();
 				} else if (!e.repeat && !e.isComposing) activateHeadset();
@@ -211,9 +211,7 @@ export function Room({ standalone = false }: { standalone?: boolean }) {
 			},
 			options
 		);
-		if (standalone) void enter();
-		else if (location.hash === '#room')
-			void navigate('/room', { replace: true });
+		void enter();
 		if (xr) {
 			window.addEventListener('click', activateHeadset, options);
 			xr.addEventListener('devicechange', detectHeadset, options);
@@ -231,7 +229,7 @@ export function Room({ standalone = false }: { standalone?: boolean }) {
 			lifetime.abort();
 			active?.abort();
 		};
-	}, [ready, standalone, fromHomepage, navigate]);
+	}, [ready, fromHomepage, navigate]);
 
 	return (
 		<>
