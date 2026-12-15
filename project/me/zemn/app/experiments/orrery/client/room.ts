@@ -5,6 +5,26 @@ import { studyClimate } from './weather.js';
 import { createWindowRain } from './window-rain.js';
 import type { CatalogueEntry } from './entry.js';
 
+// Standalone SVG images do not inherit the page stylesheet. Preserve the site's
+// resolved ink and fill when rasterizing its logo into the clock dial.
+async function clockLogo(source: SVGSVGElement) {
+	const svg = source.cloneNode(true) as SVGSVGElement;
+	const parts = svg.querySelectorAll('*');
+	source.querySelectorAll('*').forEach((part, i) => {
+		const paint = getComputedStyle(part);
+		parts[i].setAttribute('fill', paint.fill);
+		parts[i].setAttribute('stroke', paint.stroke);
+	});
+	const { width, height } = source.viewBox.baseVal;
+	svg.setAttribute('width', '168');
+	svg.setAttribute('height', String(168 * height / width));
+	const image = new Image();
+	image.src = 'data:image/svg+xml;charset=utf-8,' +
+		encodeURIComponent(new XMLSerializer().serializeToString(svg));
+	await image.decode();
+	return image;
+}
+
 // All room dimensions are in metres, with the floor at y = 0.
 export async function createReadingRoom(
 	session,
@@ -30,13 +50,14 @@ export async function createReadingRoom(
 	scene.add(rig);
 	rig.add(camera);
 	const loader = new T.TextureLoader();
-	const [oak, floorMap, rugPhoto, plaster, hide, landscape] =
+	const [oak, floorMap, rugPhoto, plaster, hide, logo, landscape] =
 		await Promise.all([
 			loader.loadAsync(assets.walnut),
 			loader.loadAsync(assets.floorboards),
 			loader.loadAsync(assets.rug),
 			loader.loadAsync(assets.plaster),
 			loader.loadAsync(assets.leather),
+			clockLogo(controls.clockMark),
 			new T.CubeTextureLoader().loadAsync([
 				assets.posx,
 				assets.negx,
@@ -1289,28 +1310,7 @@ export async function createReadingRoom(
 				235 * Math.sin((i * Math.PI) / 6),
 				-235 * Math.cos((i * Math.PI) / 6)
 			);
-		c.save();
-		c.translate(-84, 57);
-		c.scale(9.5, 9.5);
-		c.translate(-13.03, -62.53);
-		c.strokeStyle = '#685b46';
-		c.lineWidth = 0.24;
-		c.stroke(new Path2D('M16.73 62.66l-3.47 6.02h17.32l-3.47-6.02z'));
-		c.beginPath();
-		c.ellipse(21.92, 65.47, 3.23, 1.58, 0, 0, 7);
-		c.stroke();
-		c.beginPath();
-		c.arc(21.92, 65.47, 1.61, 0, 7);
-		c.stroke();
-		c.beginPath();
-		c.arc(21.92, 65.47, 0.54, 0, 7);
-		c.fill();
-		c.stroke(
-			new Path2D(
-				'M23.53 68.65a1.61 1.61 0 0 1-3.22 0c0-.9.72-1.2 1.61-1.62.9.42 1.61.73 1.61 1.62z'
-			)
-		);
-		c.restore();
+		c.drawImage(logo, -logo.width / 2, 57);
 	}).texture;
 	const clock = new T.Group();
 	scene.add(clock);

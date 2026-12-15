@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useLoaderData } from 'react-router';
+import { TimeEye } from '#root/project/me/zemn/components/TimeEye/TimeEye.js';
 import { catalogue } from './catalogue.server.js';
 import { createStudyAudio } from './client/room-audio.js';
 import * as assets from './assets.js';
@@ -55,6 +56,7 @@ export default function Orrery() {
 	const [hint, setHint] = useState('');
 	const [station, setStation] = useState(0);
 	const dialog = useRef<HTMLDialogElement>(null);
+	const clockMark = useRef<SVGSVGElement>(null);
 	const stage = useRef<HTMLDivElement>(null);
 	const speaker = useRef<HTMLButtonElement>(null);
 	const active = useRef<AbortController | null>(null);
@@ -111,6 +113,7 @@ export default function Orrery() {
 				year,
 				{
 					stage: stage.current,
+					clockMark: clockMark.current,
 					profile,
 					hint: setHint,
 					station: setStation,
@@ -183,6 +186,9 @@ export default function Orrery() {
 						{e.description && <p>{e.description}</p>}
 					</article>
 				))}
+			<div hidden className={style.clockMark}>
+				<TimeEye ref={clockMark} />
+			</div>
 			<dialog
 				ref={dialog}
 				className={style.viewer}

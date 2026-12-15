@@ -54,3 +54,8 @@
 .controls button:last-child {
 	margin-inline-start: auto;
 }
+
+.clockMark {
+	--foreground-color: #685b46;
+	--background-color: #e9dfbc;
+}
