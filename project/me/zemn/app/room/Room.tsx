@@ -133,7 +133,6 @@ export function Room() {
 					session,
 					audio,
 					data.entries,
-					data.entries[0]?.year ?? '',
 					{
 						stage: stage.current,
 						clockMark: clockMark.current,

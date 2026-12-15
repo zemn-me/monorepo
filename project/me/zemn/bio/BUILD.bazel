@@ -10,6 +10,7 @@ ts_project(
     srcs = [
         "bio.ts",
         "calendar_emails.ts",
+        "homepage.ts",
         "index.ts",
         "priority_sort.ts",
         "schema.ts",
@@ -75,6 +76,7 @@ filegroup(
         "bio.ts",
         "calendar_emails.ts",
         "event_test.ts",
+        "homepage.ts",
         "index.ts",
         "priority_sort.ts",
         "priority_test.ts",

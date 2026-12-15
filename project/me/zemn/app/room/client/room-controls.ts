@@ -1,7 +1,6 @@
 import type { buildBureauLight } from './bureau-light.js';
 import type { buildReadingLights } from './reading-lights.js';
 import type { buildPlanetaryModel } from './planetary-model.js';
-import type { buildArchiveFolio } from './archive-folio.js';
 import type { placeChairs } from './chairs.js';
 import type { buildTerrestrialGlobe } from './globe.js';
 import type { buildWritingDesk } from './writing-desk.js';
@@ -27,7 +26,6 @@ export function createRoomControls({
 	desk,
 	terrestrial,
 	seats,
-	folio,
 	planetaryModel,
 	lighting,
 	bureauLight,
@@ -48,14 +46,12 @@ export function createRoomControls({
 	desk: ReturnType<typeof buildWritingDesk>;
 	terrestrial: ReturnType<typeof buildTerrestrialGlobe>;
 	seats: ReturnType<typeof placeChairs>;
-	folio: ReturnType<typeof buildArchiveFolio>;
 	planetaryModel: ReturnType<typeof buildPlanetaryModel>;
 	lighting: ReturnType<typeof buildReadingLights>;
 	bureauLight: ReturnType<typeof buildBureauLight>;
 }) {
 	const { bookcaseBounds } = bookcase;
 	const { basket, drawers } = desk;
-	const { book, turnPage } = folio;
 	const contact = new T.Vector3();
 	let rigHeight = 0;
 	let yaw = 0,
@@ -128,7 +124,9 @@ export function createRoomControls({
 			: null;
 	}
 	function paperAtRay() {
-		return ray.intersectObject(reading.isReading ? spread : book, false)[0];
+		return reading.isReading
+			? ray.intersectObject(spread, false)[0]
+			: undefined;
 	}
 	function dragLeaf(
 		from: T.Intersection | undefined,
@@ -178,7 +176,7 @@ export function createRoomControls({
 		if (!hit) return;
 		if (reading.isReading) {
 			if (!hit.uv) return;
-			reading.readSpread(hit.uv.x);
+			reading.readSpread(hit.uv.x, hit.uv.y);
 			return;
 		}
 		const obj = hit.object,
@@ -247,10 +245,6 @@ export function createRoomControls({
 		if (data.action === 'lamp') {
 			lighting.pullChain(obj.getWorldPosition(contact));
 			return;
-		}
-		if (obj === book && hit.uv) {
-			const direction = hit.uv.x > 0.5 ? 1 : -1;
-			turnPage(direction, reading.turnPaper);
 		}
 	}
 	let observer: ResizeObserver | undefined;

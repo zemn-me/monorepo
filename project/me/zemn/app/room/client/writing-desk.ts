@@ -7,7 +7,7 @@ import { wastepaperBasket } from './stationery.js';
 export function buildWritingDesk(
 	workshop: SceneWorkshop,
 	hide: T.Texture<HTMLImageElement>,
-	profile: RoomProfile,
+	profile: Pick<RoomProfile, 'author' | 'host' | 'email' | 'role' | 'skills'>,
 	years: string[],
 	targets: T.Object3D[]
 ) {

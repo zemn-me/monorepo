@@ -9,7 +9,7 @@ ts_project(
     srcs = [
         "accelerometer.ts",
         "architecture.ts",
-        "archive-folio.ts",
+        "biography-book.ts",
         "book-handling.ts",
         "book-layout.ts",
         "bookcase.ts",
@@ -68,7 +68,7 @@ filegroup(
     srcs = [
         "accelerometer.ts",
         "architecture.ts",
-        "archive-folio.ts",
+        "biography-book.ts",
         "book-handling.ts",
         "book-layout.ts",
         "bookcase.ts",

@@ -44,9 +44,12 @@ export function createBookHandling(
 			start: number;
 			returning: boolean;
 		} | null = null;
+	const linkAreas: { x: number; y: number; width: number; href: string }[] =
+		[];
 	function printHeld() {
 		if (!source) return;
 		const ed = source.userData.edition;
+		linkAreas.length = 0;
 		const leaves = Math.ceil(ed.pages / 2);
 		for (const [block, side, count] of [
 			[leftBlock, -1, spreadIndex],
@@ -86,9 +89,24 @@ export function createBookHandling(
 			c.stroke();
 			c.fillStyle = '#292b25';
 			c.font = '35px Georgia';
-			entry.pages[j]!.forEach((line, i) =>
-				c.fillText(line, x, 152 + i * 45)
-			);
+			entry.pages[j]!.forEach((line, i) => {
+				const baseline = 152 + i * 45;
+				c.fillText(line, x, baseline);
+				const link = (
+					source?.userData.links as
+						{ label: string; href: string }[] | undefined
+				)?.find(l => l.label === line);
+				if (link) {
+					const width = c.measureText(line).width;
+					c.fillRect(x, baseline + 5, width, 1.5);
+					linkAreas.push({
+						x,
+						y: baseline - 32,
+						width,
+						href: link.href,
+					});
+				}
+			});
 			c.font = '23px Georgia';
 			c.fillText(String(2 * spreadIndex + j + 1), x, 821);
 		}
@@ -304,7 +322,20 @@ export function createBookHandling(
 			if (t === 1) finishLeaf();
 		}
 	}
-	function readSpread(u: number) {
+	function readSpread(u: number, v: number) {
+		const x = u * sheet.ctx.canvas.width,
+			y = (1 - v) * sheet.ctx.canvas.height;
+		const link = linkAreas.find(
+			area =>
+				x >= area.x &&
+				x <= area.x + area.width &&
+				y >= area.y &&
+				y <= area.y + 42
+		);
+		if (link) {
+			window.open(link.href, '_blank', 'noopener,noreferrer');
+			return;
+		}
 		if (Math.abs(u - 0.5) < 0.095) {
 			shelve();
 			return;
@@ -328,7 +359,6 @@ export function createBookHandling(
 		openItem,
 		shelve,
 		readSpread,
-		turnPaper,
 		close() {
 			finishLeaf();
 			returnItem();

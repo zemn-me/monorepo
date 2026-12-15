@@ -10,6 +10,8 @@ export interface CatalogueEntry {
 
 export interface RoomProfile {
 	author: string;
+	biography: string[];
+	links: { label: string; href: string }[];
 	role: string;
 	host: string;
 	skills: string;

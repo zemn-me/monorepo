@@ -26,7 +26,7 @@ import { connectAccelerometer } from './accelerometer.js';
 import { buildInstrumentPanel } from './instrument-panel.js';
 import { rasterizeSvg } from './svg-image.js';
 import { buildClock } from './clock.js';
-import { buildArchiveFolio } from './archive-folio.js';
+import { placeBiography } from './biography-book.js';
 import { buildWindowWeather } from './window-weather.js';
 import { createBookHandling } from './book-handling.js';
 
@@ -35,7 +35,6 @@ export async function createReadingRoom(
 	session: XRSession | undefined,
 	sound: StudyAudio,
 	archive: CatalogueEntry[],
-	initialYear: string,
 	controls: {
 		stage: HTMLElement;
 		clockMark: SVGSVGElement;
@@ -155,16 +154,8 @@ export async function createReadingRoom(
 	const instruments = buildInstrumentPanel(workshop, targets);
 	const accelerometer = connectAccelerometer(workshop, targets);
 	const { clock, setTime } = buildClock(workshop, logo);
-	const folio = buildArchiveFolio(
-		workshop,
-		archive,
-		initialYear,
-		profile,
-		targets
-	);
+	placeBiography(workshop, profile, targets);
 	workshop.finishStaticMeshes();
-	folio.book.castShadow = false;
-	folio.book.receiveShadow = false;
 	const floorTarget = createFloorTarget(scene, targets);
 	const reading = createBookHandling(
 		workshop,
@@ -277,7 +268,6 @@ export async function createReadingRoom(
 		desk,
 		terrestrial,
 		seats,
-		folio,
 		planetaryModel,
 		lighting,
 		bureauLight,

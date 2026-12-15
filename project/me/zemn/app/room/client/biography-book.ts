@@ -1,0 +1,51 @@
+import * as T from 'three';
+import type { RoomProfile } from './entry.js';
+import type { SceneWorkshop } from './scene-workshop.js';
+import { edition, paginate } from './book-layout.js';
+
+export function placeBiography(
+	workshop: SceneWorkshop,
+	profile: RoomProfile,
+	targets: T.Object3D[]
+) {
+	const { mesh, cube, leather, surface, mat } = workshop;
+	const title = 'Biography';
+	const cover = surface(560, 800, (ctx, w, h) => {
+		ctx.fillStyle = '#523934';
+		ctx.fillRect(0, 0, w, h);
+		ctx.strokeStyle = ctx.fillStyle = '#e6d29e';
+		ctx.strokeRect(24, 24, w - 48, h - 48);
+		ctx.textAlign = 'center';
+		ctx.font = '56px Georgia';
+		ctx.fillText(title, w / 2, h * 0.4);
+		ctx.font = 'italic 33px Georgia';
+		ctx.fillText(profile.author, w / 2, h * 0.52, w - 64);
+	});
+	const spreads = paginate(cover.ctx, profile.author, [
+		...profile.biography,
+		...profile.links.map(link => link.label),
+	]);
+	const ed = {
+		...edition(spreads, 0.0018),
+		width: 0.18,
+		height: 0.25,
+		kind: 'book',
+	};
+	const body = mesh(cube, leather, 0.04, 0.8685 + ed.depth / 2, -0.64);
+	body.name = title;
+	body.rotation.x = -Math.PI / 2;
+	body.scale.set(ed.width, ed.height, ed.depth);
+	const label = new T.Mesh(
+		new T.PlaneGeometry(1, 1),
+		mat(0xffffff, { map: cover.texture })
+	);
+	label.position.z = 0.5 + 0.0001 / ed.depth;
+	body.add(label);
+	Object.assign(body.userData, {
+		title,
+		body,
+		edition: ed,
+		links: profile.links,
+	});
+	targets.push(body);
+}

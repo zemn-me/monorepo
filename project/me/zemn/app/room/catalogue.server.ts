@@ -7,6 +7,9 @@ import {
 import { readManuscript } from './manuscript.server.js';
 import type { CatalogueEntry } from '#root/project/me/zemn/app/room/client/entry.js';
 
+import { biography, homepageLinks } from '#root/project/me/zemn/bio/homepage.js';
+import { resolveText } from '#root/ts/react/lang/index.js';
+
 const month = new Intl.DateTimeFormat('en-GB', {
 	month: 'long',
 	timeZone: 'UTC',
@@ -20,6 +23,9 @@ export async function catalogue(now: Date) {
 	const profile = {
 		author: [Bio.who.firstName.text, Bio.who.lastName.text].join(' '),
 		host: Bio.officialWebsite.host,
+		biography: biography.map(paragraph => paragraph.map(run => typeof run === 'string' ? run : run.text).join('')),
+		links: homepageLinks.map(([caption,url]) => ({label:resolveText(caption).text, href:url.href})),
+
 		email: Bio.email[0],
 		role: currentRole?.title.text ?? '',
 		skills: Bio.skills.slice(0,3).map(skill=>skill.text).join(' · '),
