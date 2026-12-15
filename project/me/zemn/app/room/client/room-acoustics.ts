@@ -1,4 +1,4 @@
-import { floorMaterialAt, rugs, shell } from './room-dimensions.js';
+import { floorMaterialAt, rugs, shell, studyWindows, windowHead, windowSill } from './room-dimensions.js';
 
 export type Point = { x: number; y: number; z: number };
 const planes = [
@@ -23,11 +23,15 @@ export function firstReflections(source: Point, listener: Point) {
 		const z = listener.z + t * (image.z - listener.z);
 		const carpet =
 			axis === 'y' && wall === 0 && floorMaterialAt(x, z) === 'fabric';
-		const window =
-			axis === 'z' && wall === shell.south && y > 0.91 && y < 3.14;
-		const curtain =
-			window && ((x >= -3.54 && x <= -3.07) || (x >= -1 && x <= -0.55));
-		const glass = window && x >= -3.26 && x <= -0.84;
+		const opening = studyWindows.find(w =>
+			(axis === 'z' && wall === shell.south && w.wall === 'south') ||
+			(axis === 'x' && wall === shell.west && w.wall === 'west')
+		);
+		const offset = opening && y > windowSill && y < windowHead
+			? Math.abs(axis === 'x' ? z - opening.z : x - opening.x)
+			: Infinity;
+		const curtain = opening && Math.abs(offset - opening.width / 2) < 0.22;
+		const glass = opening && offset < opening.width / 2;
 		const wood =
 			(axis === 'y' && wall === 0) || (axis !== 'y' && y <= 0.94);
 		// Effective pressure reflection and treble damping for the furnished study.

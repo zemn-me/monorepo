@@ -1,3 +1,4 @@
+import { bureauZ, shell } from './room-dimensions.js';
 import { layBoxwoodRule } from './correspondence.js';
 import { soundsLike } from './contact-material.js';
 import * as T from 'three';
@@ -22,11 +23,11 @@ export function buildWritingTable(workshop: SceneWorkshop, hide: T.Texture, targ
 	} = workshop;
 
 	const writingTop = 0.755;
-	box(timber, 3.35, writingTop - 0.036, 0.16, 0.87, 0.072, 2.18);
+	box(timber, shell.west - 0.48, writingTop - 0.036, bureauZ, 0.87, 0.072, 2.18);
 	// The two flat-file pedestals support the writing surface.
-	for (const x of [3.02, 3.68]) box(trim, x, 0.66, 0.16, 0.045, 0.06, 2.0);
+	for (const x of [shell.west - 0.81, shell.west - 0.15]) box(trim, x, 0.66, bureauZ, 0.045, 0.06, 2.0);
 	const blotter = soundsLike(mat(0x525647, { map: hide }), 'leather');
-	box(blotter, 3.27, writingTop + 0.003, 0.19, 0.54, 0.006, 0.72);
+	box(blotter, shell.west - 0.56, writingTop + 0.003, bureauZ + 0.03, 0.54, 0.006, 0.72);
 	// A working plot with a ruled graticule, observation crosses and one corrected sight.
 	const note = surface(960, 730, (c, w, h) => {
 		c.fillStyle = '#e7dbb8';
@@ -85,9 +86,9 @@ export function buildWritingTable(workshop: SceneWorkshop, hide: T.Texture, targ
 		c.fillText(workshop.text('FIELD SHEET   /   IV'), 700, 684);
 	});
 	const under = picture(
-		3.27,
+		shell.west - 0.56,
 		writingTop + 0.009,
-		0.15,
+		bureauZ - 0.01,
 		0.44,
 		0.31,
 		paper.map || note.texture,
@@ -95,9 +96,9 @@ export function buildWritingTable(workshop: SceneWorkshop, hide: T.Texture, targ
 	);
 	under.rotateZ(-1.43);
 	const draft = picture(
-		3.26,
+		shell.west - 0.57,
 		writingTop + 0.012,
-		0.19,
+		bureauZ + 0.03,
 		0.443,
 		0.314,
 		note.texture,
@@ -110,10 +111,10 @@ export function buildWritingTable(workshop: SceneWorkshop, hide: T.Texture, targ
 	draft.name = 'Meridian field sheet';
 	layBoxwoodRule(workshop, draft, targets);
 	under.name = 'Lower field sheet';
-	const hinge = new T.Vector3(3.3, writingTop + 0.026, 0.27);
+	const hinge = new T.Vector3(shell.west - 0.53, writingTop + 0.026, bureauZ + 0.11);
 	for (const tip of [
-		[3.207, writingTop + 0.014, 0.211],
-		[3.234, writingTop + 0.014, 0.165],
+		[shell.west - 0.623, writingTop + 0.014, bureauZ + 0.051],
+		[shell.west - 0.596, writingTop + 0.014, bureauZ + 0.005],
 	] as const) {
 		const end = new T.Vector3(...tip),
 			direction = end.clone().sub(hinge);
@@ -132,15 +133,15 @@ export function buildWritingTable(workshop: SceneWorkshop, hide: T.Texture, targ
 	}
 	ball(brass, hinge.x, hinge.y, hinge.z, 0.012, 0.005, 0.012);
 	const ink = mat(0x283c39, { roughness: 0.23 });
-	box(ink, 3.45, writingTop + 0.024, 0.487, 0.062, 0.048, 0.062);
-	disc(brass, 3.45, writingTop + 0.053, 0.487, 0.024, 0.014);
-	disc(black, 3.45, writingTop + 0.061, 0.487, 0.015, 0.003);
+	box(ink, shell.west - 0.38, writingTop + 0.024, bureauZ + 0.327, 0.062, 0.048, 0.062);
+	disc(brass, shell.west - 0.38, writingTop + 0.053, bureauZ + 0.327, 0.024, 0.014);
+	disc(black, shell.west - 0.38, writingTop + 0.061, bureauZ + 0.327, 0.015, 0.003);
 	solid(
 		cylinder,
 		black,
-		3.24,
+		shell.west - 0.59,
 		writingTop + 0.012,
-		0.435,
+		bureauZ + 0.275,
 		0.005,
 		0.155,
 		0.005,
@@ -151,9 +152,9 @@ export function buildWritingTable(workshop: SceneWorkshop, hide: T.Texture, targ
 	solid(
 		cylinder,
 		brass,
-		3.33,
+		shell.west - 0.5,
 		writingTop + 0.012,
-		0.435,
+		bureauZ + 0.275,
 		0.005,
 		0.025,
 		0.005,

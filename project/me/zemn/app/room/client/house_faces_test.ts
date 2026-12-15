@@ -1,7 +1,8 @@
 import { expect, test } from '@jest/globals';
 import * as T from 'three';
 import { createSceneWorkshop } from './scene-workshop.js';
-import { shell } from './room-dimensions.js';
+import { buildSashWindow } from './sash-window.js';
+import { shell, studyWindows } from './room-dimensions.js';
 import { buildHearth } from './hearth.js';
 import { buildArchitecture } from './architecture.js';
 import { buildGardenEntrance } from './garden-entrance.js';
@@ -100,4 +101,44 @@ test('exterior masonry stays behind the interior plaster', () => {
 				new T.Box3().setFromObject(o, true).intersectsBox(interior)
 			).toBe(false);
 	});
+});
+
+test('both windows have independent openings through the garden elevation', () => {
+	const scene = house();
+	const ray = new T.Raycaster();
+	function hitsWall(x: number, z: number, yaw: number) {
+		const normal = new T.Vector3(Math.sin(yaw), 0, Math.cos(yaw));
+		ray.set(new T.Vector3(x, 1.6, z).addScaledVector(normal, 0.5), normal.negate());
+		ray.far = 1.4;
+		return ray.intersectObject(scene, true).length > 0;
+	}
+	expect(studyWindows.map(w => hitsWall(w.x, w.z, w.yaw))).toEqual([false, false]);
+	expect(hitsWall(shell.west - 0.4, shell.south, 0)).toBe(true);
+	expect(hitsWall(shell.west, 1.5, -Math.PI / 2)).toBe(true);
+	const texture = new T.Texture();
+	const workshop = createSceneWorkshop(scene, texture, texture, texture);
+	const targets: T.Object3D[] = [];
+	const windows = studyWindows.map(x => buildSashWindow(workshop, targets, x));
+	const clearance = () => targets.filter(o => o.visible && o.userData.action === 'window-passage');
+	expect(clearance()).toHaveLength(0);
+	for (const [i, window] of windows.entries()) {
+		expect(window.lights).toHaveLength(studyWindows[i]!.lights);
+		for (const light of window.lights) {
+			light.toggle();
+			for (let frame = 0; frame < 90; frame++)
+				for (const casement of windows) casement.advance(1 / 60);
+			expect(clearance().map(o => o.userData.window)).toEqual([window.opening]);
+			scene.updateMatrixWorld(true);
+			const point = clearance()[0]!.getWorldPosition(new T.Vector3());
+			const normal = new T.Vector3(Math.sin(window.opening.yaw), 0, Math.cos(window.opening.yaw));
+			for (const side of [-1, 1]) {
+				ray.set(point.clone().addScaledVector(normal, side), normal.clone().multiplyScalar(-side));
+				ray.far = 1.01;
+				expect(ray.intersectObjects(targets.filter(o => o.visible))[0]?.object).toBe(clearance()[0]);
+			}
+			light.toggle();
+			for (let frame = 0; frame < 90; frame++) window.advance(1 / 60);
+			expect(clearance()).toHaveLength(0);
+		}
+	}
 });

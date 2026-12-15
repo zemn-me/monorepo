@@ -1,3 +1,4 @@
+import { shell } from './room-dimensions.js';
 import { annualMatter, titleLeaf } from './book-matter.js';
 import { buildBookcaseJoinery } from './bookcase-joinery.js';
 import { contactMaterial, soundsLike } from './contact-material.js';
@@ -25,8 +26,8 @@ export function buildBookcase(
 		mesh,
 		surface,
 	} = workshop;
-	const shelfX = 2.37,
-		shelfZ = -2.97;
+	const shelfX = shell.west - 1.07,
+		shelfZ = shell.south + 0.36;
 	const years = [...new Set(archive.map(entry => entry.year))];
 	const measure = document.createElement('canvas').getContext('2d');
 	if (!measure) throw new Error('Canvas 2D is unavailable');

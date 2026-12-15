@@ -1,5 +1,5 @@
 import { buildFloorLamp } from './floor-lamp.js';
-import { writingDeskCentre } from './room-dimensions.js';
+import { shell, writingDeskCentre } from './room-dimensions.js';
 import { wallSwitch, lampFlex } from './light-switch.js';
 import type { StudyAudio } from './room-audio.js';
 import * as T from 'three';
@@ -85,7 +85,7 @@ export function buildReadingLights(
 		workshop,
 		targets,
 		scene,
-		[0.58, 0.56, -3.25],
+		[0.58, 0.56, shell.south + 0.08],
 		0,
 		'Desk lamp socket',
 		on => {
@@ -104,7 +104,7 @@ export function buildReadingLights(
 		[1.05, 0.015, -1.33],
 	]);
 	const coverStart = new T.Vector3(1.05, 0.013, -1.33);
-	const coverEnd = new T.Vector3(deskPlug[0], 0.013, -3.13);
+	const coverEnd = new T.Vector3(deskPlug[0], 0.013, shell.south + 0.2);
 	const cover = mesh(
 		new T.CylinderGeometry(
 			0.021,
@@ -126,21 +126,21 @@ export function buildReadingLights(
 	);
 	lampFlex(workshop, [
 		coverEnd.toArray(),
-		[deskPlug[0], 0.026, -3.16],
-		[deskPlug[0], 0.17, -3.19],
-		[deskPlug[0], 0.4, -3.2],
+		[deskPlug[0], 0.026, shell.south + 0.17],
+		[deskPlug[0], 0.17, shell.south + 0.14],
+		[deskPlug[0], 0.4, shell.south + 0.13],
 		deskPlug,
 	]);
 	// Centre the ceiling pendant over the writing surface, on the long axis of the desk.
 	const { x: px, z: pz } = writingDeskCentre;
-	disc(brass, px, 3.465, pz, 0.1, 0.06);
-	disc(brass, px, 3.22, pz, 0.011, 0.44);
-	disc(brass, px, 3.0, pz, 0.066, 0.055);
+	disc(brass, px, shell.ceiling - 0.025, pz, 0.1, 0.06);
+	disc(brass, px, shell.ceiling - 0.27, pz, 0.011, 0.44);
+	disc(brass, px, shell.ceiling - 0.49, pz, 0.066, 0.055);
 	const opal = mat(0xffebc6, { emissive: 0xffdb9c, emissiveIntensity: 0.65 });
-	ball(opal, px, 2.86, pz, 0.17, 0.15, 0.17);
-	disc(brass, px, 2.86, pz, 0.172, 0.012);
+	ball(opal, px, shell.ceiling - 0.63, pz, 0.17, 0.15, 0.17);
+	disc(brass, px, shell.ceiling - 0.63, pz, 0.172, 0.012);
 	const pendant = new T.PointLight(0xffcf9d, electric * 0.52, 0);
-	pendant.position.set(px, 2.86, pz);
+	pendant.position.set(px, shell.ceiling - 0.63, pz);
 	// Approximate the opal pendant's first diffuse bounce from ceiling plaster.
 	const bounce = new T.HemisphereLight(0xffddb8, 0xad8463, 0.2);
 	scene.add(pendant, bounce);
@@ -148,7 +148,7 @@ export function buildReadingLights(
 		workshop,
 		targets,
 		scene,
-		[-0.35, 1.23, 3.335],
+		[-0.35, 1.23, shell.north],
 		Math.PI,
 		'Ceiling light switch',
 		on => {

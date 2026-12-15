@@ -1,6 +1,6 @@
 import { rainExposure, type Wind } from './wind.js';
 import type { ContactMaterial } from './contact-material.js';
-import { shell } from './room-dimensions.js';
+import { shell, studyWindows } from './room-dimensions.js';
 import type { Climate } from './weather.js';
 import { createRoomAcoustics, type Point } from './room-acoustics.js';
 import * as synth from './synthesis.js';
@@ -34,12 +34,12 @@ export function createStudyAudio() {
 		nextCrackle = 0;
 	// The glass and solid wall patches radiate independently into the room.
 	const rainSurfaces = [
-		{
-			position: { x: -2.05, y: 1.55, z: shell.south },
-			normal: [0, 1] as const,
+		...studyWindows.map(({x, z, yaw, width}) => ({
+			position: { x, y: 1.55, z },
+			normal: [Math.sin(yaw), Math.cos(yaw)] as const,
 			render: synth.rainOnGlass(),
-			gain: sourceGain(36, -34),
-		},
+			gain: sourceGain(36, -34) * Math.sqrt(width / studyWindows.reduce((total, w) => total + w.width, 0)),
+		})),
 		...(
 			[
 				[{ x: 1.7, y: 1.7, z: shell.south }, [0, 1]],

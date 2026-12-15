@@ -1,8 +1,9 @@
+import { shell } from './room-dimensions.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
 import { lampFlex, wallSwitch } from './light-switch.js';
 
-export const floorLampBase = { x: -3.26, z: 0.94, halfX: 0.19, halfZ: 0.19 };
+export const floorLampBase = { x: shell.east + 0.57, z: 0.94, halfX: 0.19, halfZ: 0.19 };
 
 export function buildFloorLamp(
 	workshop: SceneWorkshop,
@@ -50,7 +51,7 @@ export function buildFloorLamp(
 	]);
 	mesh(new T.TubeGeometry(neck, 32, 0.012, 12, false), brass, 0, 0, 0);
 	const socket = neck.getPoint(1);
-	const lap = new T.Vector3(-2.96, 0.68, 0.06);
+	const lap = new T.Vector3(shell.east + 0.87, 0.68, 0.06);
 	const axis = lap.clone().sub(socket).normalize();
 	const head = new T.Group();
 	head.position.copy(socket);
@@ -130,7 +131,7 @@ export function buildFloorLamp(
 		workshop,
 		targets,
 		scene,
-		[-3.76, 0.31, 1.03],
+		[shell.east + 0.07, 0.31, 1.03],
 		Math.PI / 2,
 		'Floor lamp socket',
 		on => {
@@ -142,9 +143,9 @@ export function buildFloorLamp(
 	lampFlex(workshop, [
 		[x - 0.14, 0.036, z],
 		[x - 0.18, 0.016, z + 0.012],
-		[-3.56, 0.013, 1.03],
-		[-3.67, 0.014, 1.09],
-		[-3.7, 0.046, 1.07],
+		[shell.east + 0.27, 0.013, 1.03],
+		[shell.east + 0.16, 0.014, 1.09],
+		[shell.east + 0.13, 0.046, 1.07],
 		[plug[0] + 0.012, 0.2, plug[2]],
 		plug,
 	]);

@@ -1,3 +1,4 @@
+import { shell } from './room-dimensions.js';
 import { solarRegister } from './solar-register.js';
 import { chargeIndicator } from './charge-indicator.js';
 import { wallThermometer } from './thermometer.js';
@@ -8,6 +9,8 @@ import { buildPanelLight } from './panel-light.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
 
+const panelZ = shell.north - 1.24;
+
 // The clear aisle beside the bureau gives a standing reader a straight approach.
 export function buildInstrumentPanel(
 	workshop: SceneWorkshop,
@@ -15,12 +18,12 @@ export function buildInstrumentPanel(
 ) {
 	const { scene, mat, dark, brass, black, cube, sphere, surface } = workshop;
 	const board = new T.Mesh(new T.BoxGeometry(1.12, 0.87, 0.044), dark);
-	board.position.set(3.81, 1.49, 2.18);
+	board.position.set(shell.west - 0.02, 1.49, panelZ);
 	board.rotation.y = -Math.PI / 2;
 	scene.add(board);
 	for (const x of [-0.48, 0.48])
 		hangFromRail(workshop, board, 'west', [new T.Vector3(x, 0.438, 0)]);
-	buildPanelLight(workshop, targets, 1.99, 1.52, 2.17, 1.49);
+	buildPanelLight(workshop, targets, panelZ - 0.19, panelZ - 0.66, 2.17, 1.49);
 	function panelMeter(
 		z: number,
 		title: 'Battery' | 'Connection',
@@ -30,7 +33,7 @@ export function buildInstrumentPanel(
 		const group = new T.Group();
 		scene.add(group);
 		group.name = title;
-		group.position.set(3.7, 1.66, z);
+		group.position.set(shell.west - 0.13, 1.66, z);
 		group.rotation.y = -Math.PI / 2;
 		const { texture } = surface(512, 512, c => {
 			c.fillStyle = '#e9dfbc';
@@ -104,7 +107,7 @@ export function buildInstrumentPanel(
 		};
 	}
 	const charge = panelMeter(
-		1.91,
+		panelZ - 0.27,
 		'Battery',
 		[
 			[0, '0%'],
@@ -114,7 +117,7 @@ export function buildInstrumentPanel(
 		20
 	);
 	const line = panelMeter(
-		2.45,
+		panelZ + 0.27,
 		'Connection',
 		[
 			[0, workshop.text('Offline')],
@@ -205,7 +208,7 @@ export function buildInstrumentPanel(
 	});
 	const daylight = new T.Group();
 	daylight.name = 'Daylight meter';
-	daylight.position.set(3.777, 1.265, 2.18);
+	daylight.position.set(shell.west - 0.053, 1.265, panelZ);
 	daylight.rotation.y = -Math.PI / 2;
 	scene.add(daylight);
 	const width = 0.76,

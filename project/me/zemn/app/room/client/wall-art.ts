@@ -80,7 +80,7 @@ export function hangWallArt(workshop: SceneWorkshop, arms: HTMLImageElement) {
 			)
 		);
 	}
-	frame(0.73, 2.12, 0.6, 0.79, chart);
+	frame(-2.03, 1.99, 0.6, 0.79, chart);
 
 	// Baggott & Co., Oxford armorial shield, c. 1910–30, 19 × 15 cm.
 	// https://www.bada.org/object/oak-shield-painted-armorial-crest
@@ -137,8 +137,8 @@ export function hangWallArt(workshop: SceneWorkshop, arms: HTMLImageElement) {
 	const plaque = mesh(
 		carving,
 		mat(0xffffff, { map: face, roughness: 0.65 }),
-		-0.04,
-		1.64,
+		1.66,
+		2.08,
 		-3.327
 	);
 	plaque.name = 'Shadwell armorial plaque';

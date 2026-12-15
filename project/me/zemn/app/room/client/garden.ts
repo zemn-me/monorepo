@@ -1,3 +1,4 @@
+import { studyWindows } from './room-dimensions.js';
 import { buildGardenEntrance, footOfSteps } from './garden-entrance.js';
 import { gardenGate, gravelSurface } from './garden-path.js';
 import * as T from 'three';
@@ -43,9 +44,9 @@ export function buildGarden(scene: T.Scene) {
 	buildGardenEntrance(garden, height(footOfSteps.x, footOfSteps.y) + 0.045);
 	const grit = gravelSurface(random);
 	const lawn = new T.MeshLambertMaterial({ vertexColors: true, map: grit });
-	const soil = new T.PlaneGeometry(154, 80, 120, 90);
+	const soil = new T.PlaneGeometry(154, 140, 120, 150);
 	soil.rotateX(-Math.PI / 2);
-	soil.translate(0, 0, -40);
+	soil.translate(0, 0, -10);
 	const vertices = soil.getAttribute('position'),
 		colors = [];
 	const color = new T.Color();
@@ -178,9 +179,10 @@ export function buildGarden(scene: T.Scene) {
 		}
 	}
 	const trunks: T.Vector3[] = [];
-	for (let i = 0; i < 46; i++) {
-		const z = -10 - random() * 55,
-			x = (random() - 0.5) * (18 - z * 0.65);
+	for (let i = 0; i < 65; i++) {
+		const westOrchard = i >= 46;
+		const z = westOrchard ? -12 + random() * 36 : -10 - random() * 55;
+		const x = westOrchard ? 11 + random() * 21 : (random() - 0.5) * (18 - z * 0.65);
 		if (
 			Math.abs(x - orchardPathX(z)) < 3.9 ||
 			(z > -27 && Math.abs(x + 2) < 7)
@@ -394,7 +396,7 @@ export function buildGarden(scene: T.Scene) {
 		minFilter: T.LinearMipmapLinearFilter,
 	});
 	const probe = new T.CubeCamera(0.05, 120, target);
-	probe.position.set(-2.05, 1.8, -3.5);
+	probe.position.set(studyWindows[0].x, 1.8, -3.5);
 	let previousProbe = '';
 	return {
 		target,

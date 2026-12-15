@@ -1,9 +1,10 @@
+import { shell } from './room-dimensions.js';
 import * as T from 'three';
 import { movableFitting } from './correspondence.js';
 import { pictureFrame } from './picture-frame.js';
 import type { SceneWorkshop } from './scene-workshop.js';
 
-export const sofaTable = { x: -3.19, z: -1.86, halfX: 0.24, halfZ: 0.24 };
+export const sofaTable = { x: shell.east + 0.64, z: -1.86, halfX: 0.24, halfZ: 0.24 };
 
 export function placeKeepsake(
 	w: SceneWorkshop,

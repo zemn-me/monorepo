@@ -1,3 +1,4 @@
+import { bureauZ, shell } from './room-dimensions.js';
 import { wallSwitch, lampFlex } from './light-switch.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
@@ -36,10 +37,10 @@ export function buildBureauLight(
 		return part;
 	}
 	const A = (x: number, y: number, z: number) => new T.Vector3(x, y, z);
-	const bracket = A(3.535, 1.18, -0.31),
-		elbow = A(3.31, 1.18, -0.38),
-		socket = A(3.21, 1.22, -0.1);
-	tubeBetween(A(3.58, 1.18, -0.31), bracket, 0.048, brass);
+	const bracket = A(shell.west - 0.295, 1.18, bureauZ - 0.47),
+		elbow = A(shell.west - 0.52, 1.18, bureauZ - 0.54),
+		socket = A(shell.west - 0.62, 1.22, bureauZ - 0.26);
+	tubeBetween(A(shell.west - 0.25, 1.18, bureauZ - 0.47), bracket, 0.048, brass);
 	tubeBetween(bracket, elbow, 0.011, brass);
 	tubeBetween(elbow, socket, 0.01, brass);
 	joint(...(elbow.toArray() as [number, number, number]), 0.024);
@@ -125,14 +126,14 @@ export function buildBureauLight(
 	spill.position.copy(lip).addScaledVector(axis, 0.05);
 	scene.add(bureauLamp, bureauLamp.target, spill);
 	const bureauKnob = tubeBetween(
-		A(3.44, 1.105, -0.31),
-		A(3.397, 1.105, -0.31),
+		A(shell.west - 0.39, 1.105, bureauZ - 0.47),
+		A(shell.west - 0.433, 1.105, bureauZ - 0.47),
 		0.025,
 		black
 	);
 	const lever = tubeBetween(
-		A(3.391, 1.105, -0.33),
-		A(3.391, 1.105, -0.29),
+		A(shell.west - 0.439, 1.105, bureauZ - 0.49),
+		A(shell.west - 0.439, 1.105, bureauZ - 0.45),
 		0.008,
 		brass
 	);
@@ -146,7 +147,7 @@ export function buildBureauLight(
 		workshop,
 		targets,
 		scene,
-		[3.83, 1.09, -1.14],
+		[shell.west, 1.09, bureauZ + 1.23],
 		-Math.PI / 2,
 		'Bureau lamp socket',
 		on => {
@@ -157,11 +158,11 @@ export function buildBureauLight(
 	);
 	// Flex leaves the rear of the bracket, running behind the cabinet to its socket.
 	lampFlex(workshop, [
-		[3.58, 1.18, -0.31],
-		[3.77, 1.18, -0.31],
-		[3.79, 1.03, -0.48],
-		[3.79, 0.97, -0.93],
-		[3.77, 0.98, -1.09],
+		[shell.west - 0.25, 1.18, bureauZ - 0.47],
+		[shell.west - 0.06, 1.18, bureauZ - 0.47],
+		[shell.west - 0.04, 1.03, bureauZ + 0.39],
+		[shell.west - 0.04, 0.97, bureauZ + 1.04],
+		[shell.west - 0.06, 0.98, bureauZ + 1.18],
 		plug,
 	]);
 	function updateLight() {

@@ -54,7 +54,7 @@ export function buildHearth(w: SceneWorkshop) {
 			lintel,
 			0.38
 		);
-	w.box(w.cream, x, 3.39, back - 0.32, 1.33, 0.13, 0.13);
+	w.box(w.cream, x, shell.ceiling - 0.1, back - 0.32, 1.33, 0.13, 0.13);
 	w.box(w.cream, x, railTop - 0.023, back - 0.344, 1.29, 0.046, 0.02);
 	for (const side of [-1, 1]) {
 		w.box(
@@ -66,7 +66,7 @@ export function buildHearth(w: SceneWorkshop) {
 			0.046,
 			0.34
 		);
-		w.box(w.cream, x + side * 0.645, 3.39, back - 0.14, 0.04, 0.13, 0.23);
+		w.box(w.cream, x + side * 0.645, shell.ceiling - 0.1, back - 0.14, 0.04, 0.13, 0.23);
 	}
 	w.box(
 		slate,

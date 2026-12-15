@@ -1,3 +1,4 @@
+import { bureauZ, shell } from './room-dimensions.js';
 import { graduations } from '#root/ts/math/graduations/index.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
@@ -55,7 +56,7 @@ export function buildClock(workshop: SceneWorkshop, logo: HTMLImageElement) {
 	}).texture;
 	const clock = new T.Group();
 	scene.add(clock);
-	clock.position.set(3.72, 1.99, 0.15);
+	clock.position.set(shell.west - 0.295, 1.99, bureauZ);
 	clock.rotation.y = -Math.PI / 2;
 	const dial = new T.Mesh(
 		new T.CircleGeometry(0.335, 72),

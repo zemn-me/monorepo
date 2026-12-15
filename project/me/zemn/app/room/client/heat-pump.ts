@@ -1,6 +1,6 @@
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
-import { shell } from './room-dimensions.js';
+import { masonryDepth, shell } from './room-dimensions.js';
 
 type Mode = 'heating' | 'cooling' | 'idle';
 
@@ -17,8 +17,8 @@ export function heatPumpMode(
 }
 
 export function buildHeatPump({ scene, box, mat, black }: SceneWorkshop) {
-	const x = 1.77,
-		y = 2.82,
+	const x = shell.west - 0.98,
+		y = shell.ceiling - 0.47,
 		wall = shell.south;
 	const enamel = mat(0xd7d3c5, { roughness: 0.44 });
 	const bezel = mat(0x676964);
@@ -60,8 +60,9 @@ export function buildHeatPump({ scene, box, mat, black }: SceneWorkshop) {
 
 	// The refrigerant lines exit behind the head and descend in a covered chase
 	// to a bracket-mounted outdoor compressor on the same exterior wall.
-	const outside = wall - 0.15;
-	box(enamel, x + 0.41, 1.79, outside - 0.033, 0.072, 2.04, 0.064);
+	const outside = wall - masonryDepth - 0.01;
+	const pipeFoot = 0.77;
+	box(enamel, x + 0.41, (pipeFoot + y) / 2, outside - 0.033, 0.072, y - pipeFoot, 0.064);
 	box(enamel, x + 0.13, 0.64, outside - 0.225, 0.79, 0.56, 0.31);
 	for (const offset of [-0.25, 0.25]) {
 		box(bezel, x + 0.13 + offset, 0.33, outside - 0.19, 0.042, 0.047, 0.38);

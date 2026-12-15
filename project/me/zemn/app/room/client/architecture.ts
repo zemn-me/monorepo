@@ -1,3 +1,4 @@
+import { masonryDepth, shell, studyWindows, windowHead, windowSill } from './room-dimensions.js';
 import { buildPictureRail } from './picture-rail.js';
 import { soundsLike } from './contact-material.js';
 import * as T from 'three';
@@ -9,107 +10,117 @@ export function buildArchitecture(
 	floorMap: T.Texture,
 	targets: T.Object3D[]
 ) {
-	const { scene, mat, timber, trim, green, panelGreen, cream, box } =
-		workshop;
-	// Plaster, painted wainscot, cornice and exposed casement in a complete shell.
-	box(
-		soundsLike(mat(0xbaa180, { map: floorMap }), 'wood'),
-		0,
-		-0.06,
-		0,
-		7.8,
-		0.12,
-		6.8
-	);
-	box(cream, 0, 3.55, 0, 7.8, 0.12, 6.8);
-	box(green, -3.9, 1.75, 0, 0.14, 3.5, 6.8);
-	box(green, 3.9, 1.75, 0, 0.14, 3.5, 6.8);
-	// The jambs line a rough opening through the north wall.
+	const { mat, timber, trim, green, panelGreen, cream, box } = workshop;
+	const { east, west, south, north, ceiling } = shell;
+	const width = west - east, depth = north - south;
+	const cx = (east + west) / 2, cz = (south + north) / 2;
+	const thickness = 0.14;
+	// The two end walls close the corners. Each side wall butts up to their interior faces.
+	box(soundsLike(mat(0xbaa180, { map: floorMap }), 'wood'),
+		cx, -0.06, cz, width + 2 * thickness, 0.12, depth + 2 * thickness);
+	box(cream, cx, ceiling + 0.06, cz, width + 2 * thickness, 0.12, depth + 2 * thickness);
+	box(green, east - thickness / 2, ceiling / 2, cz, thickness, ceiling, depth);
 	const left = doorway.x - doorway.openingWidth / 2,
 		right = doorway.x + doorway.openingWidth / 2;
-	for (const [start, end] of [
-		[-3.9, left],
-		[right, 3.9],
-	] as const)
-		box(green, (start + end) / 2, 1.75, 3.4, end - start, 3.5, 0.13);
-	box(
-		green,
-		doorway.x,
-		(3.5 + doorway.openingHeight) / 2,
-		3.4,
-		doorway.openingWidth,
-		3.5 - doorway.openingHeight,
-		0.13
-	);
-	for (const [x, y, w, h] of [
-		[-3.58, 1.75, 0.64, 3.5],
-		[1.53, 1.75, 4.74, 3.5],
-		[-2.05, 0.45, 2.42, 0.9],
-		[-2.05, 3.32, 2.42, 0.36],
-	] as const)
-		box(green, x, y, -3.4, w, h, 0.14);
-	const endWallTrimZ = 3.29;
-	for (const z of [-endWallTrimZ, endWallTrimZ]) {
-		function wallBoard(
-			m: T.MeshStandardMaterial,
-			y: number,
-			w: number,
-			h: number,
-			d: number
-		) {
-			if (z < 0 || y > doorway.openingHeight) {
-				box(m, 0, y, z, w, h, d);
-				return;
-			}
-			for (const [start, end] of [
-				[-w / 2, doorway.x - doorway.casingWidth / 2],
-				[doorway.x + doorway.casingWidth / 2, w / 2],
-			] as const)
-				box(m, (start + end) / 2, y, z, end - start, h, d);
+	for (const [start, end] of [[east - thickness, left], [right, west + thickness]] as const)
+		box(green, (start + end) / 2, ceiling / 2, north + thickness / 2,
+			end - start, ceiling, thickness);
+	box(green, doorway.x, (ceiling + doorway.openingHeight) / 2, north + thickness / 2,
+		doorway.openingWidth, ceiling - doorway.openingHeight, thickness);
+	const dado = windowSill - 0.07;
+	for (const [material, y, height, projection] of [
+		[panelGreen, dado / 2, dado, 0.06],
+		[trim, 0.1, 0.18, 0.13],
+		[trim, dado, 0.075, 0.16],
+		[cream, ceiling - 0.065, 0.13, 0.18],
+		[cream, ceiling - 0.143, 0.026, 0.13],
+	] as const) {
+		for (const wall of [south, north]) {
+			const z = wall + (wall === south ? 1 : -1) * projection / 2;
+			if (wall === north && y < doorway.openingHeight) {
+				for (const [start, end] of [
+					[east, doorway.x - doorway.casingWidth / 2],
+					[doorway.x + doorway.casingWidth / 2, west],
+				] as const)
+					box(material, (start + end) / 2, y, z, end - start, height, projection);
+			} else box(material, cx, y, z, width, height, projection);
 		}
-		wallBoard(panelGreen, 0.46, 7.75, 0.92, 0.08);
-		for (let j = -4; j <= 4; j++) {
-			if (z > 0 && j * 0.88 > left && j * 0.88 < right) continue;
-			box(
-				green,
-				j * 0.88,
-				0.46,
-				z - Math.sign(z) * 0.05,
-				0.055,
-				0.78,
-				0.04
-			);
-		}
-		for (const [y, h, depth, m] of [
-			[0.1, 0.18, 0.13, trim],
-			[0.92, 0.075, 0.16, trim],
-			[3.39, 0.13, 0.2, cream],
-			[3.29, 0.055, 0.15, cream],
-		] as const)
-			wallBoard(m, y, 7.8, h, depth);
+		for (const wall of [east, west])
+			box(material, wall + (wall === east ? 1 : -1) * projection / 2,
+				y, cz, projection, height, depth - 2 * projection);
 	}
-	for (const x of [-3.8, 3.8]) {
-		box(panelGreen, x, 0.47, 0, 0.08, 0.94, 6.7);
-		for (let i = -3; i <= 3; i++)
-			box(
-				green,
-				x - Math.sign(x) * 0.05,
-				0.47,
-				i * 0.9,
-				0.04,
-				0.8,
-				0.055
-			);
-		// The side runs butt against the inner face of each end-wall moulding.
-		for (const [y, h, d, endDepth, m] of [
-			[0.1, 0.18, 0.13, 0.13, trim],
-			[0.92, 0.075, 0.16, 0.16, trim],
-			[3.39, 0.14, 0.19, 0.2, cream],
-			[3.29, 0.05, 0.15, 0.15, cream],
-		] as const)
-			box(m, x, y, 0, d, h, 2 * endWallTrimZ - endDepth);
+	const rows = Math.round(depth / 0.88), columns = Math.round(width / 0.88);
+	for (let i = 0; i < columns; i++) {
+		const x = east + width * (i + 0.5) / columns;
+		for (const wall of [south, north]) {
+			if (wall === north && Math.abs(x - doorway.x) < doorway.casingWidth / 2 + 0.028)
+				continue;
+			box(green, x, dado / 2, wall + (wall === south ? 0.07 : -0.07),
+				0.055, dado - 0.17, 0.04);
+		}
+	}
+	for (let i = 0; i < rows; i++) {
+		const z = south + depth * (i + 0.5) / rows;
+		for (const wall of [east, west])
+			box(green, wall + (wall === east ? 0.07 : -0.07), dado / 2, z,
+				0.04, dado - 0.17, 0.055);
 	}
 	buildPictureRail(workshop);
-	box(timber, -2.05, 0.91, -3.26, 2.68, 0.09, 0.39);
+	for (const window of studyWindows) {
+		const front = window.wall === 'south';
+		const centre = front ? window.x : window.z;
+		const start = front ? east - thickness : south;
+		const end = front ? west + thickness : north;
+		const opening = (window.width + 0.06) / 2;
+		// Along is measured from the sash centre, inset from the interior plaster.
+		function board(material: T.MeshStandardMaterial, along: number, y: number,
+			inset: number, width: number, height: number, depth: number) {
+			box(material, window.x + (front ? along : -inset), y,
+				window.z + (front ? inset : along), width, height, depth, 0, window.yaw);
+		}
+		const breast = windowSill - 0.055;
+		const head = windowHead + 0.013;
+		const mid = (start + end) / 2 - centre;
+		board(green, mid, breast / 2, -thickness / 2, end - start, breast, thickness);
+		board(green, mid, (ceiling + head) / 2, -thickness / 2,
+			end - start, ceiling - head, thickness);
+		for (const [a, b] of [[start - centre, -opening], [opening, end - centre]] as const)
+			board(green, (a + b) / 2, (breast + head) / 2, -thickness / 2,
+				b - a, head - breast, thickness);
+		// Painted reveals meet the stone mullions at the far end of the wall,
+		// as in the panelled recess behind the curtains at Bateman’s.
+		const revealDepth = masonryDepth - 0.095;
+		const revealHeight = windowHead - windowSill;
+		const revealX = window.width / 2 + 0.019;
+		const revealY = (windowHead + windowSill) / 2;
+		for (const side of [-1, 1]) {
+			board(cream, side * revealX, revealY, -revealDepth / 2,
+				0.025, revealHeight, revealDepth);
+			for (const inset of [-0.028, -revealDepth + 0.028])
+				board(cream, side * (revealX - 0.014), revealY, inset,
+					0.012, revealHeight - 0.08, 0.027);
+			for (const y of [windowSill + 0.057, revealY, windowHead - 0.057])
+				board(cream, side * (revealX - 0.014), y, -revealDepth / 2,
+					0.012, 0.027, revealDepth - 0.083);
+		}
+		board(cream, 0, windowHead + 0.006, -revealDepth / 2,
+			window.width + 0.016, 0.02, revealDepth);
+		// Oak architraves return to the projecting stool and apron.
+
+		const halfCasing = window.width / 2 + 0.052;
+		const casingTop = windowHead + 0.026;
+		const casingHeight = casingTop - windowSill;
+		const jambY = (casingTop + windowSill) / 2;
+		for (const side of [-1, 1]) {
+			board(timber, side * halfCasing, jambY, 0.038, 0.068, casingHeight, 0.06);
+			board(trim, side * (halfCasing + 0.026), jambY, 0.075, 0.014, casingHeight, 0.017);
+		}
+		board(timber, 0, casingTop + 0.019, 0.038, 2 * halfCasing + 0.068, 0.038, 0.06);
+		board(timber, 0, casingTop + 0.043, 0.06, 2 * halfCasing + 0.085, 0.015, 0.034);
+		board(timber, 0, windowSill - 0.045, (0.265 - revealDepth) / 2,
+			window.width + 0.24, 0.09, 0.265 + revealDepth);
+		board(trim, 0, windowSill - 0.127, 0.128, window.width + 0.126, 0.074, 0.078);
+		board(trim, 0, windowSill - 0.161, 0.174, window.width + 0.144, 0.019, 0.024);
+	}
 	buildDoorway(workshop, targets);
 }

@@ -7,7 +7,7 @@ import type { buildWritingDesk } from './writing-desk.js';
 import type { buildBookcase } from './bookcase.js';
 import type { createBookHandling } from './book-handling.js';
 import type { StudyAudio } from './room-audio.js';
-import { floorMaterialAt, shell } from './room-dimensions.js';
+import { floorMaterialAt, shell, type StudyWindow } from './room-dimensions.js';
 import { contactMaterial } from './contact-material.js';
 import { firstSolidHit } from './room-raycast.js';
 import * as T from 'three';
@@ -60,7 +60,7 @@ export function createRoomControls({
 	let inGarden = false;
 	function enterDoorway() {
 		inGarden = false;
-		const eye = [-1.6, 1.65, 2.08] as const,
+		const eye = [-1.25, 1.65, shell.north - 0.70] as const,
 			at = [0.1, 1.35, -1.49] as const;
 		if (session) {
 			rig.position.set(eye[0], rigHeight, eye[2]);
@@ -108,13 +108,13 @@ export function createRoomControls({
 		return x > bookcaseBounds.min.x - 0.45 &&
 			x < bookcaseBounds.max.x + 0.45
 			? bookcaseBounds.max.z + 0.75
-			: -2.65;
+			: shell.south + 0.68;
 	}
 	function occupied(x: number, z: number, walking = false) {
 		return (
 			Math.hypot(x - basket.position.x, z - basket.position.z) < 0.31 ||
 			(Math.abs(x) < 1.45 && z > -1.38 && z < -0.12) ||
-			(x > 2.85 && z > -0.99 && z < 1.36) ||
+			(x > shell.west - 0.98 && z > -0.4 && z < 1.95) ||
 			seats.some(seat => {
 				const inside = (px: number, pz: number) =>
 					Math.abs(px - seat.x) < seat.halfX &&
@@ -130,21 +130,23 @@ export function createRoomControls({
 	const exploring = () => desk.instruments.travel.value === 'Grounds';
 	let wasExploring = false;
 	const inHouse = (x: number, z: number) =>
-		Math.abs(x) < 3.9 && z >= -3.4 && z <= 3.4;
+		x > shell.east - 0.07 && x < shell.west + 0.07 && z >= shell.south - 0.07 && z <= shell.north + 0.07;
 	function withinGrounds(x: number, z: number) {
 		return inHouse(x, z) || (Math.abs(x) <= 72 && z <= 0 && z >= -75);
 	}
 	// Keep ordinary garden walks on the forecourt, clear of the entrance wing.
 	function inForecourt(x: number, z: number) {
-		return x >= -2.45 && x <= 3.55 && z >= -12.5 && z <= shell.south - 0.5;
+		const southLawn = x >= -2.45 && x <= 8 && z >= -12.5 && z <= shell.south - 0.5;
+		const sideLawn = x >= shell.west + 0.5 && x <= 8 && z >= -12.5 && z <= 3.5;
+		return southLawn || sideLawn;
 	}
 	function canStand(x: number, z: number) {
 		if (exploring()) return withinGrounds(x, z);
 		if (inGarden) return inForecourt(x, z);
 		return (
-			Math.abs(x) <= 3.55 &&
+			x >= shell.east + 0.24 && x <= shell.west - 0.24 &&
 			z >= southLimit(x) &&
-			z <= 3.1 &&
+			z <= shell.north - 0.24 &&
 			!occupied(x, z, true)
 		);
 	}
@@ -156,10 +158,10 @@ export function createRoomControls({
 			return;
 		}
 		if (free && !withinGrounds(point.x, point.z)) return;
-		const x = free ? point.x : T.MathUtils.clamp(point.x, -3.55, 3.55);
+		const x = free ? point.x : T.MathUtils.clamp(point.x, shell.east + 0.24, shell.west - 0.24);
 		const z = free
 			? point.z
-			: T.MathUtils.clamp(point.z, southLimit(x), 3.1);
+			: T.MathUtils.clamp(point.z, southLimit(x), shell.north - 0.24);
 		if (!free && occupied(x, z)) return;
 		const elevation = free && !inHouse(x, z) ? gardenHeight(x, z) : 0;
 		placeViewer(x, z, elevation);
@@ -283,9 +285,15 @@ export function createRoomControls({
 		}
 		if (data.action === 'window-passage') {
 			const eye = session ? rig.localToWorld(contact.copy(localHead)) : camera.position;
-			inGarden = eye.z > obj.position.z;
-			const x = obj.position.x;
-			const z = shell.south + (inGarden ? -1.15 : 1.05);
+			const window: StudyWindow = data.window;
+			const nx = Math.sin(window.yaw), nz = Math.cos(window.yaw);
+			inGarden = (eye.x - window.x) * nx + (eye.z - window.z) * nz > 0;
+			// Land opposite the selected light. The middle of a four-light
+			// window is a stone mullion and can block the return sightline.
+			const gap = obj.getWorldPosition(contact);
+			const step = inGarden ? -1.55 : 1.05;
+			const x = window.wall === 'south' ? gap.x : window.x + nx * step;
+			const z = window.wall === 'west' ? gap.z : window.z + nz * step;
 			placeViewer(x, z, inGarden ? gardenHeight(x, z) : 0);
 			return;
 		}

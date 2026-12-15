@@ -1,3 +1,4 @@
+import { shell } from './room-dimensions.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
 
@@ -128,8 +129,8 @@ export function placeParlourPlants(
 		mat(color, { side: T.DoubleSide, roughness: 0.58 })
 	);
 	const stands = [
-		{ x: 0.78, z: -2.56, halfX: 0.3, halfZ: 0.3 },
-		{ x: -3.1, z: 1.46, halfX: 0.3, halfZ: 0.3 },
+		{ x: 0.78, z: shell.south + 0.77, halfX: 0.3, halfZ: 0.3 },
+		{ x: shell.east + 0.73, z: 1.46, halfX: 0.3, halfZ: 0.3 },
 	];
 	const foliage: {
 		mesh: T.Mesh;

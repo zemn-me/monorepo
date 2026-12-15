@@ -1,3 +1,4 @@
+import { shell } from './room-dimensions.js';
 import { wallSwitch } from './light-switch.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
@@ -15,9 +16,9 @@ export function buildPanelLight(
 	scene.add(fixture);
 	// A shaded bracket light throws light back across the board and hides the
 	// filament from a reader in the aisle.
-	const mount = new T.Vector3(3.805, mountHeight, z);
-	const socket = new T.Vector3(3.38, mountHeight + 0.055, z);
-	const focus = new T.Vector3(3.72, focusHeight, z);
+	const mount = new T.Vector3(shell.west - 0.025, mountHeight, z);
+	const socket = new T.Vector3(shell.west - 0.45, mountHeight + 0.055, z);
+	const focus = new T.Vector3(shell.west - 0.11, focusHeight, z);
 	const axis = focus.clone().sub(socket).normalize();
 	const up = new T.Vector3(0, 1, 0);
 	const backplate = new T.Mesh(
@@ -66,7 +67,7 @@ export function buildPanelLight(
 		workshop,
 		targets,
 		fixture,
-		[3.83, 1.21, switchZ],
+		[shell.west, 1.21, switchZ],
 		-Math.PI / 2,
 		'Panel light switch',
 		on => {

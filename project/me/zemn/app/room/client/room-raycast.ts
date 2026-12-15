@@ -1,12 +1,13 @@
+import { shell } from './room-dimensions.js';
 import * as T from 'three';
 
 export function createFloorTarget(scene: T.Scene, targets: T.Object3D[]) {
 	const floorTarget = new T.Mesh(
-		new T.PlaneGeometry(7.6, 6.6),
+		new T.PlaneGeometry(shell.west - shell.east, shell.north - shell.south),
 		new T.MeshBasicMaterial({ visible: false })
 	);
 	floorTarget.rotation.x = -Math.PI / 2;
-	floorTarget.position.y = 0.012;
+	floorTarget.position.set((shell.west + shell.east) / 2, 0.012, (shell.north + shell.south) / 2);
 	scene.add(floorTarget);
 	targets.push(floorTarget);
 	return floorTarget;

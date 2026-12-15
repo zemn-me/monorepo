@@ -1,5 +1,5 @@
 import type { Wind } from './wind.js';
-import { sashHeight, type buildSashWindow } from './sash-window.js';
+import type { buildSashWindow } from './sash-window.js';
 import { climateTransition } from './climate-transition.js';
 import type { Climate, LocalEnvironment } from './weather.js';
 import * as T from 'three';
@@ -16,18 +16,17 @@ export function buildWindowWeather(
 	sun: T.DirectionalLight,
 	skyLight: T.HemisphereLight,
 	skyColour: T.Color,
-	window: ReturnType<typeof buildSashWindow>,
+	windows: readonly ReturnType<typeof buildSashWindow>[],
 	targets: T.Object3D[]
 ) {
 	const { scene, mesh } = workshop;
-	// Rain and snow fall just outside the casement.
-	function snowflakes() {
+	function snowflakes(window: (typeof windows)[number], index: number) {
 		const vertices = [],
 			indices = [];
-		let seed = 131;
+		let seed = 131 + 71 * index;
 		const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
 		for (let i = 0; i < 125; i++) {
-			const x = (random() - 0.5) * 3.8,
+			const x = (random() - 0.5) * (window.opening.width + 1.2),
 				y = random() * 3.2,
 				z = -random() * 0.78;
 			const radius = 0.004 + random() * 0.006,
@@ -58,36 +57,36 @@ export function buildWindowWeather(
 			side: T.DoubleSide,
 		});
 		return [0, 1].map(() => {
-			const o = mesh(geo, material, -2.04, 0, -3.82);
+			const o = mesh(geo, material, 0, 0, 0);
+			o.rotation.y = window.opening.yaw;
 			o.visible = false;
 			o.castShadow = o.receiveShadow = false;
 			return o;
 		});
 	}
-	const snow = snowflakes();
-	// Capture the room from the glass before adding the glass itself.
-	const reflection = new T.WebGLRenderTarget(512, 384);
-	const reflectionCamera = new T.PerspectiveCamera(100, 4 / 3, 0.04, 30);
-	reflectionCamera.position.set(-2.05, 1.8, -3.26);
-	reflectionCamera.lookAt(-2.05, 1.8, 0);
-	renderer.setRenderTarget(reflection);
-	renderer.render(scene, reflectionCamera);
+	const snow = windows.map(snowflakes);
+	// Capture each wall's view of the room before either pane is glazed.
+	const probes = windows.map(({ opening }) => {
+		const normal = new T.Vector3(Math.sin(opening.yaw), 0, Math.cos(opening.yaw));
+		const camera = new T.PerspectiveCamera(100, 4 / 3, 0.04, 30);
+		camera.position.set(opening.x, 1.8, opening.z).addScaledVector(normal, 0.07);
+		camera.lookAt(camera.position.clone().add(normal));
+		const target = new T.WebGLRenderTarget(1024, 768, { samples: 2 });
+		renderer.setRenderTarget(target);
+		renderer.render(scene, camera);
+		return { camera, normal, target };
+	});
 	renderer.setRenderTarget(null);
 	const garden = buildGarden(scene);
-	const rain = window.sashes.map((sash, i) =>
-		createWindowRain(
-			sash,
-			garden.target.texture,
-			reflection.texture,
-			lights,
-			targets,
-			() => window.toggle(i),
-			y =>
-				i === 1 ||
-				sash.position.y + y < window.sashes[1]!.position.y ||
-				sash.position.y + y > window.sashes[1]!.position.y + sashHeight
-		)
-	);
+	const rain = windows.flatMap((window, index) => {
+		const { target, camera, normal } = probes[index]!;
+		return window.lights.map(light =>
+			createWindowRain(
+				light, garden.target.texture, target.texture,
+				camera.position, normal, lights, targets
+			)
+		);
+	});
 	const transition = climateTransition();
 	let climate: Climate, climateDate: Date;
 	let progress = 1;
@@ -128,10 +127,15 @@ export function buildWindowWeather(
 	}
 	function falling(now: number, elapsed: number, wind: Wind) {
 		for (const pane of rain) pane.update(elapsed, transition.current, wind);
-		snow.forEach((o, i) => {
-			o.visible = climate.kind === 'snow';
-			o.position.y = 0.9 - ((now * 0.00041) % 3.2) + i * 3.2;
-			o.position.x = -2.04 + 0.075 * Math.sin(now * 0.0008 + i);
+		snow.forEach((flakes, index) => {
+			const { opening } = windows[index]!;
+			const { normal } = probes[index]!;
+			for (const [i, o] of flakes.entries()) {
+				o.visible = climate.kind === 'snow';
+				o.position.set(opening.x, 0.9 - ((now * 0.00041) % 3.2) + i * 3.2, opening.z);
+				o.position.addScaledVector(normal, -0.49);
+				o.translateX(0.075 * Math.sin(now * 0.0008 + i + index));
+			}
 		});
 	}
 	return {
@@ -146,7 +150,7 @@ export function buildWindowWeather(
 		falling,
 		exterior: garden.target,
 		ground: garden.turf,
-		reflection,
+		reflections: probes.map(probe => probe.target),
 		get progress() {
 			return progress;
 		},

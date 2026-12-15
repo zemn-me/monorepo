@@ -4,6 +4,7 @@ import { placeKeepsake, sofaTable } from './keepsake.js';
 import { floorLampBase } from './floor-lamp.js';
 import { hangSeasonalGallery, loadGalleryPrints } from './seasonal-gallery.js';
 import { windAt } from './wind.js';
+import { studyWindows } from './room-dimensions.js';
 import { buildSashWindow } from './sash-window.js';
 import type { Land } from './globe.js';
 import type { DrawerMotion } from './writing-desk.js';
@@ -110,7 +111,7 @@ export async function createReadingRoom(
 	const targets: T.Object3D[] = [];
 	buildArchitecture(workshop, floorMap, targets);
 	const hearth = buildHearth(workshop);
-	const window = buildSashWindow(workshop, targets);
+	const windows = studyWindows.map(opening => buildSashWindow(workshop, targets, opening));
 	hangWallArt(workshop, arms);
 	hangSeasonalGallery(workshop, targets, prints);
 	if (prints[0]) placeKeepsake(workshop, prints[0], targets);
@@ -186,7 +187,6 @@ export async function createReadingRoom(
 	);
 	const bureau = buildChartBureau({
 		scene,
-		clock,
 		oak,
 		brass,
 		black,
@@ -210,7 +210,7 @@ export async function createReadingRoom(
 		sun,
 		skyLight,
 		scene.background,
-		window,
+		windows,
 		targets
 	);
 	const ear = new T.Vector3(),
@@ -245,7 +245,7 @@ export async function createReadingRoom(
 		input.advance(dt);
 		reading.animate(now);
 		lighting.animate(now);
-		window.advance(dt);
+		for (const sashWindow of windows) sashWindow.advance(dt);
 		instruments.advance(dt);
 		accelerometer?.animate(dt);
 		const date = new Date(),
@@ -341,7 +341,7 @@ export async function createReadingRoom(
 			oak,
 			floorMap,
 			rugPhoto,
-			weather.reflection,
+			...weather.reflections,
 		]);
 		scene.traverse(o => {
 			if (!(o instanceof T.Mesh || o instanceof T.Line)) return;

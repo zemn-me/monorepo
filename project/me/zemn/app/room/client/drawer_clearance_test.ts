@@ -43,7 +43,6 @@ function furniture(
 	const bureau = buildChartBureau({
 		...workshop,
 		oak: texture,
-		clock: new T.Group(),
 		targets,
 	});
 	buildWritingTable(workshop, texture, targets);
