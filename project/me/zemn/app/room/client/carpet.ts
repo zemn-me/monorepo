@@ -5,8 +5,67 @@ import {
 	bookcaseRug,
 } from './room-dimensions.js';
 import { soundsLike } from './contact-material.js';
-import type * as T from 'three';
+import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
+
+// One mesh for the exposed warp ends. Silk knots finish in close ivory
+// bundles; the flatweave has bound end bars and ties at its four corners.
+function warpEnds(
+	workshop: SceneWorkshop,
+	area: typeof deskRug,
+	flat: boolean
+) {
+	const vertices: number[] = [];
+	const breadth = flat ? area.depth : area.width;
+	const length = flat ? area.width : area.depth;
+	const groups = flat ? 2 : Math.floor(breadth / 0.007);
+	for (const side of [-1, 1])
+		for (let group = 0; group < groups; group++) {
+			const centre =
+				((group + 0.5) / groups - 0.5) *
+				(flat ? breadth * 1.94 : breadth);
+			const count = flat ? 9 : 3;
+			for (let strand = 0; strand < count; strand++) {
+				const spread = strand / (count - 1) - 0.5;
+				const root = centre + spread * (flat ? 0.008 : 0.003);
+				const tip =
+					centre +
+					spread * (flat ? 0.03 : 0.006) +
+					0.0014 * Math.sin(group * 1.7 + strand);
+				const reach =
+					0.024 +
+					0.006 * Math.sin(group * 3 + strand) +
+					(flat ? 0.016 : 0);
+				for (const [along, across] of [
+					[length / 2 - 0.001, root - 0.001],
+					[length / 2 + reach, tip],
+					[length / 2 - 0.001, root + 0.001],
+				] as const)
+					vertices.push(
+						flat ? along * side : across,
+						0.005,
+						flat ? across : along * side
+					);
+			}
+		}
+	const geometry = new T.BufferGeometry();
+	geometry.setAttribute(
+		'position',
+		new T.Float32BufferAttribute(vertices, 3)
+	);
+	geometry.computeVertexNormals();
+	const threads = workshop.mesh(
+		geometry,
+		soundsLike(
+			workshop.mat(flat ? 0x263d52 : 0xd1c4aa, { side: T.DoubleSide }),
+			'fabric'
+		),
+		area.x,
+		0,
+		area.z
+	);
+	threads.castShadow = false;
+}
 
 export function layCarpet(
 	workshop: SceneWorkshop,
@@ -55,11 +114,11 @@ export function layCarpet(
 		[bookcaseRug, oaxacanFlatweave],
 	] as const) {
 		const map = surface(
-			Math.round(area.width * 440),
-			Math.round(area.depth * 440),
+			Math.round(area.width * 670),
+			Math.round(area.depth * 670),
 			(c, w, h) => {
 				pattern(c, w, h);
-				weave(c, w, h);
+				weave(c, w, h, pattern === oaxacanFlatweave);
 			}
 		).texture;
 		const textile = picture(
@@ -71,7 +130,10 @@ export function layCarpet(
 			map,
 			-Math.PI / 2
 		);
-		textile.material.roughness = 0.96;
+		textile.name =
+			pattern === domeMedallion ? 'Qom dome rug' : 'Oaxacan flatweave';
+		textile.material.roughness = pattern === domeMedallion ? 0.68 : 0.96;
 		soundsLike(textile.material, 'fabric');
+		warpEnds(workshop, area, pattern === oaxacanFlatweave);
 	}
 }
