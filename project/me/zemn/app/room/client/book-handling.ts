@@ -78,6 +78,16 @@ export function createBookHandling(
 		c.fillRect(695, 0, 109, 864);
 		if (printBookMatter(c, entry, index === spreads.length - 1, links))
 			return;
+		if (entry.plate) c.drawImage(entry.plate(), 77, 128, 614, 614);
+		if (entry.reference) {
+			const { label, href } = entry.reference;
+			c.fillStyle = '#514331';
+			c.font = 'italic 25px Georgia';
+			c.fillText(label, 826, 750);
+			const width = c.measureText(label).width;
+			c.fillRect(826, 755, width, 1);
+			links?.push({ x: 826, y: 722, width, href });
+		}
 		for (let j = 0; j < entry.pages.length; j++) {
 			if (!entry.pages[j]!.length) continue;
 			const x = 58 + j * 768;
@@ -205,7 +215,7 @@ export function createBookHandling(
 		home.quaternion.copy(obj.quaternion);
 		home.scale.copy(obj.scale);
 		cleared.copy(home.position);
-		if (obj.userData.edition.year)
+		if (obj.userData.shelved)
 			cleared.z =
 				bookcaseBounds.max.z + obj.userData.edition.width / 2 + 0.02;
 		else cleared.y += 0.14;

@@ -1,3 +1,4 @@
+import { buildEmeralite } from './emeralite.js';
 import { buildFloorLamp } from './floor-lamp.js';
 import { shell, writingDeskCentre } from './room-dimensions.js';
 import { wallSwitch, lampFlex } from './light-switch.js';
@@ -10,7 +11,7 @@ export function buildReadingLights(
 	targets: T.Object3D[],
 	sound: StudyAudio
 ) {
-	const { scene, mat, dark, brass, black, sphere, ball, disc, mesh, torus } =
+	const { scene, mat, dark, brass, black, ball, disc, mesh } =
 		workshop;
 	// Banker's lamp with green glass shade, polished stem and warm pool of light.
 	// Render exposure is shared. Model one 16-candlepower carbon lamp in each fitting.
@@ -18,52 +19,23 @@ export function buildReadingLights(
 	const electric = 16 * 0.085;
 	const lx = -0.23,
 		lz = -0.99;
-	disc(dark, lx, 0.905, lz, 0.16, 0.065);
-	disc(brass, lx, 0.948, lz, 0.13, 0.04);
-	disc(brass, lx, 1.15, lz, 0.023, 0.4);
-	torus(lx, 1.34, lz, 0.105, 0.013, 0, 0, 0);
-	const shade = mesh(
-		new T.SphereGeometry(1, 40, 20, 0, Math.PI * 2, 0, Math.PI * 0.6),
-		mat(0x236144, { metalness: 0.24, roughness: 0.22, side: T.DoubleSide }),
-		lx,
-		1.4,
-		lz
+	const { chain, setLit } = workshop.furniture.record('deskLamp', () =>
+		buildEmeralite(workshop, targets, lx, lz)
 	);
-	shade.material.emissive.set(0x497d55);
-	shade.material.emissiveIntensity = 0.44;
-	shade.scale.set(0.225, 0.129, 0.12);
-	const bulb = mat(0xffdfae, { emissive: 0xffc581, emissiveIntensity: 0.48 });
-	ball(bulb, lx, 1.416, lz, 0.115, 0.023, 0.035);
 	const lamp = new T.SpotLight(0xffd4a7, electric * 0.65, 3, 1.08, 0.86, 2);
 	lamp.name = 'Desk light';
 	lamp.castShadow = true;
 	lamp.shadow.mapSize.set(512, 512);
 	lamp.shadow.camera.near = 0.05;
 	lamp.shadow.normalBias = 0.001;
-	lamp.position.set(lx, 1.32, lz + 0.03);
+	lamp.position.set(lx, 1.104, lz + 0.064);
 	lamp.target.position.set(0.04, 0.87, -0.64);
 	scene.add(lamp, lamp.target);
-	const chain = new T.Group();
-	scene.add(chain);
-	chain.position.set(lx + 0.16, 1.38, lz + 0.025);
-	for (let j = 0; j < 12; j++) {
-		const bead = new T.Mesh(sphere, brass);
-		bead.scale.setScalar(0.007);
-		bead.position.y = -0.014 * j;
-		chain.add(bead);
-	}
-	const pull = new T.Mesh(sphere, brass);
-	pull.scale.set(0.021, 0.034, 0.021);
-	pull.position.y = -0.184;
-	chain.add(pull);
-	for (const piece of chain.children) {
-		piece.userData.action = 'lamp';
-		targets.push(piece);
-	}
 	// Braided flex enters a brass cable grommet behind the lamp.
 	const flex = new T.CatmullRomCurve3(
 		[
-			[lx + 0.1, 0.889, lz - 0.07],
+			[lx, 0.941, lz - 0.024],
+			[lx + 0.014, 0.906, lz - 0.071],
 			[lx + 0.15, 0.873, lz - 0.14],
 			[lx + 0.11, 0.873, lz - 0.18],
 			[lx + 0.23, 0.869, lz - 0.22],
@@ -78,8 +50,7 @@ export function buildReadingLights(
 	let chainOn = true;
 	function updateDesk() {
 		lamp.intensity = deskSupply && chainOn ? electric * 0.65 : 0;
-		bulb.emissiveIntensity = lamp.intensity ? 0.48 : 0;
-		shade.material.emissiveIntensity = lamp.intensity ? 0.44 : 0;
+		setLit(lamp.intensity > 0);
 	}
 	const deskPlug = wallSwitch(
 		workshop,

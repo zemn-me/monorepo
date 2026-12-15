@@ -99,6 +99,7 @@ export function layCarpet(
 		for (const x of [-1.12, 1.12])
 			for (const z of [-1.13, -0.37]) occlusion(x, z, 0.18, 0.15, 0.82);
 	}).texture;
+	const finish = workshop.furniture.begin('centralRug');
 	const rug = picture(
 		footprint.x,
 		0.009,
@@ -109,6 +110,7 @@ export function layCarpet(
 		-Math.PI / 2
 	);
 	soundsLike(rug.material, 'fabric');
+	finish();
 	for (const [area, pattern] of [
 		[deskRug, domeMedallion],
 		[bookcaseRug, oaxacanFlatweave],
@@ -121,6 +123,7 @@ export function layCarpet(
 				weave(c, w, h, pattern === oaxacanFlatweave);
 			}
 		).texture;
+		const finishRug = workshop.furniture.begin(pattern === domeMedallion ? 'domeRug' : 'flatweave');
 		const textile = picture(
 			area.x,
 			0.008,
@@ -135,5 +138,6 @@ export function layCarpet(
 		textile.material.roughness = pattern === domeMedallion ? 0.68 : 0.96;
 		soundsLike(textile.material, 'fabric');
 		warpEnds(workshop, area, pattern === oaxacanFlatweave);
+		finishRug();
 	}
 }

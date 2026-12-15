@@ -78,7 +78,7 @@ function palmFrond(length: number, phase: number) {
 }
 
 export function placeParlourPlants(
-	{ scene, surface, mat, dark }: SceneWorkshop,
+	{ scene, surface, mat, dark, furniture }: SceneWorkshop,
 	outlet: T.Vector3
 ) {
 	const decoration = surface(768, 256, (c, w, h) => {
@@ -189,7 +189,7 @@ export function placeParlourPlants(
 		scene.add(m);
 		return m;
 	}
-	for (const [i, { x, z }] of stands.entries()) {
+	stands.forEach(({ x, z }, i) => furniture.record(i === 0 ? 'aspidistra' : 'palm', () => {
 		const library = i === 0;
 		const top = library ? 0.73 : 0.61;
 		const soilHeight = library ? 0.165 : 0.219;
@@ -278,7 +278,7 @@ export function placeParlourPlants(
 				scene.add(leaf);
 				animateLeaf(leaf, phase, reach);
 			}
-			continue;
+			return;
 		}
 		for (let cane = 0; cane < 5; cane++) {
 			const angle = cane * 2.4 + i,
@@ -322,7 +322,7 @@ export function placeParlourPlants(
 				animateLeaf(mesh, phase, length);
 			}
 		}
-	}
+	}));
 	let strength = 0,
 		time = 0;
 	return {

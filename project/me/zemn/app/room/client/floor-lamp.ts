@@ -12,6 +12,7 @@ export function buildFloorLamp(
 ) {
 	const { scene, brass, black, mat, mesh } = workshop;
 	const { x, z } = floorLampBase;
+	const finishLamp = workshop.furniture.begin('floorLamp');
 	const profile = [
 		[0, 0.012],
 		[0.157, 0.012],
@@ -127,6 +128,7 @@ export function buildFloorLamp(
 		};
 		targets.push(part);
 	}
+	finishLamp();
 	const plug = wallSwitch(
 		workshop,
 		targets,

@@ -28,6 +28,7 @@ export function createRoomControls({
 	reading,
 	bookcase,
 	desk,
+	basket,
 	terrestrial,
 	seats,
 	lighting,
@@ -48,13 +49,14 @@ export function createRoomControls({
 	reading: ReturnType<typeof createBookHandling>;
 	bookcase: ReturnType<typeof buildBookcase>;
 	desk: ReturnType<typeof buildWritingDesk>;
+	basket: T.Object3D;
 	terrestrial: ReturnType<typeof buildTerrestrialGlobe>;
 	seats: ReturnType<typeof placeChairs>;
 	lighting: ReturnType<typeof buildReadingLights>;
 	bureauLight: ReturnType<typeof buildBureauLight>;
 }) {
 	const { bookcaseBounds } = bookcase;
-	const { basket, drawers } = desk;
+	const { drawers } = desk;
 	const contact = new T.Vector3();
 	let rigHeight = 0;
 	let inGarden = false;

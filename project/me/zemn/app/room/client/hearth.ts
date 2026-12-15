@@ -201,7 +201,7 @@ export function buildHearth(w: SceneWorkshop) {
 		clay
 	);
 	w.disc(w.black, x, shell.ceiling + 1.701, back - 0.13, 0.095, 0.002);
-	furnishHearth(w, x, front);
+	w.furniture.record('irons', () => furnishHearth(w, x, front));
 	const fire = buildGrateFire(w, x, front);
 	return {
 		position: fire.position,

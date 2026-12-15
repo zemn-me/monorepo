@@ -1,3 +1,4 @@
+import { furnitureCatalogue } from './furniture-catalogue.js';
 import { shell } from './room-dimensions.js';
 import { annualMatter, titleLeaf } from './book-matter.js';
 import { buildBookcaseJoinery } from './bookcase-joinery.js';
@@ -10,8 +11,10 @@ import { wrap, edition, paginate } from './book-layout.js';
 export function buildBookcase(
 	workshop: SceneWorkshop,
 	archive: CatalogueEntry[],
+	years: string[],
 	author: string,
-	targets: T.Object3D[]
+	targets: T.Object3D[],
+	renderer: T.WebGLRenderer
 ) {
 	const {
 		cloth,
@@ -28,7 +31,7 @@ export function buildBookcase(
 	} = workshop;
 	const shelfX = shell.west - 1.07,
 		shelfZ = shell.south + 0.36;
-	const years = [...new Set(archive.map(entry => entry.year))];
+	const finishBookcase = workshop.furniture.begin('bookcase');
 	const measure = document.createElement('canvas').getContext('2d');
 	if (!measure) throw new Error('Canvas 2D is unavailable');
 	const books = years.flatMap(year => {
@@ -102,6 +105,7 @@ export function buildBookcase(
 		});
 		return [annual, ...articles];
 	});
+	books.unshift(furnitureCatalogue(workshop.furniture.subjects, measure, renderer, workshop.languages));
 	// A lengthwise date needs a 2.5 mm type body and 0.25 mm of clearance on either side.
 	const spineType = 0.0025;
 	const spineMargin = 0.00025;
@@ -128,7 +132,6 @@ export function buildBookcase(
 		rowWidth += width;
 		widestRow = Math.max(widestRow, rowWidth);
 	}
-	if (!rows.length) return { years, bookcaseBounds: new T.Box3() };
 	const insideWidth = widestRow + 0.04;
 	const firstShelf = 0.32;
 	const pitch = Math.max(...books.map(book => book.height)) + 0.09;
@@ -142,6 +145,7 @@ export function buildBookcase(
 		pitch,
 		rows.length
 	);
+	finishBookcase();
 	for (const [rowIndex, row] of rows.entries()) {
 		const base = firstShelf + (rows.length - 1 - rowIndex) * pitch;
 		for (const [index, { bookIndex, offset }] of row.entries()) {
@@ -285,6 +289,7 @@ export function buildBookcase(
 			label.position.z = 0.5 + 0.0001 / depth;
 			binding.add(label);
 			Object.assign(binding.userData, {
+				shelved: true,
 				year: ed.title ? undefined : ed.year,
 				title: ed.title,
 				letter: ed.letter,
@@ -295,5 +300,5 @@ export function buildBookcase(
 			targets.push(binding);
 		}
 	}
-	return { years, bookcaseBounds };
+	return { bookcaseBounds };
 }

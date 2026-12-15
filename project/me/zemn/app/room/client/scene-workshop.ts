@@ -1,3 +1,4 @@
+import { recordFurniture } from './furniture-plates.js';
 import { roomText } from './language.js';
 import { soundsLike } from './contact-material.js';
 import * as T from 'three';
@@ -18,6 +19,7 @@ export function createSceneWorkshop(
 	hide: T.Texture,
 	languages: readonly string[] = ['en-GB']
 ) {
+	const furniture = recordFurniture(scene);
 	const mat = (
 		color: T.ColorRepresentation,
 		params: T.MeshStandardMaterialParameters = {}
@@ -68,6 +70,7 @@ export function createSceneWorkshop(
 		transform.scale.set(w, h, d);
 		transform.rotation.set(rx, ry, rz);
 		transform.updateMatrix();
+		furniture.add(geo, m, transform.matrix);
 		if (!batches.has(geo)) batches.set(geo, new Map());
 		const group = batches.get(geo)!;
 		if (!group.has(m)) group.set(m, []);
@@ -221,6 +224,7 @@ export function createSceneWorkshop(
 		});
 	}
 	return {
+		furniture,
 		hide,
 		text: roomText(languages),
 		languages,
