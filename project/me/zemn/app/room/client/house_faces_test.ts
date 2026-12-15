@@ -2,6 +2,7 @@ import { expect, test } from '@jest/globals';
 import * as T from 'three';
 import { createSceneWorkshop } from './scene-workshop.js';
 import { shell } from './room-dimensions.js';
+import { buildHearth } from './hearth.js';
 import { buildArchitecture } from './architecture.js';
 import { buildGardenEntrance } from './garden-entrance.js';
 
@@ -15,6 +16,7 @@ function house() {
 		new T.Texture()
 	);
 	buildArchitecture(workshop, floor, []);
+	buildHearth(workshop);
 	workshop.finishStaticMeshes();
 	const exterior = new T.Group();
 	scene.add(exterior);

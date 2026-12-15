@@ -46,7 +46,7 @@ function furniture(
 		clock: new T.Group(),
 		targets,
 	});
-	buildWritingTable(workshop, texture);
+	buildWritingTable(workshop, texture, targets);
 	placeChairs(workshop, targets);
 	const globe = buildTerrestrialGlobe({
 		...workshop,

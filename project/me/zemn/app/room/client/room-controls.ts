@@ -255,6 +255,10 @@ export function createRoomControls({
 		}
 		const obj = hit.object,
 			data = obj.userData;
+		if (data.useFitting) {
+			data.useFitting();
+			return;
+		}
 		if (data.openAppointments) {
 			data.openAppointments();
 			return;

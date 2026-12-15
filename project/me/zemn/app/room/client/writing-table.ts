@@ -1,8 +1,9 @@
+import { layBoxwoodRule } from './correspondence.js';
 import { soundsLike } from './contact-material.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
 
-export function buildWritingTable(workshop: SceneWorkshop, hide: T.Texture) {
+export function buildWritingTable(workshop: SceneWorkshop, hide: T.Texture, targets: T.Object3D[]) {
 	const {
 		mat,
 		timber,
@@ -107,6 +108,7 @@ export function buildWritingTable(workshop: SceneWorkshop, hide: T.Texture) {
 	soundsLike(under.material, 'paper');
 	draft.material.roughness = 1;
 	draft.name = 'Meridian field sheet';
+	layBoxwoodRule(workshop, draft, targets);
 	under.name = 'Lower field sheet';
 	const hinge = new T.Vector3(3.3, writingTop + 0.026, 0.27);
 	for (const tip of [

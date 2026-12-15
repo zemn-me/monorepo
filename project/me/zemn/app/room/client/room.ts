@@ -1,3 +1,6 @@
+import { furnishWritingDesk } from './correspondence.js';
+import { buildHearth, hearthFootprint } from './hearth.js';
+import { placeKeepsake, sofaTable } from './keepsake.js';
 import { floorLampBase } from './floor-lamp.js';
 import { hangSeasonalGallery, loadGalleryPrints } from './seasonal-gallery.js';
 import { windAt } from './wind.js';
@@ -106,9 +109,12 @@ export async function createReadingRoom(
 		workshop;
 	const targets: T.Object3D[] = [];
 	buildArchitecture(workshop, floorMap, targets);
+	buildHearth(workshop);
 	const window = buildSashWindow(workshop, targets);
 	hangWallArt(workshop, arms);
 	hangSeasonalGallery(workshop, targets, prints);
+	if (prints[0]) placeKeepsake(workshop, prints[0], targets);
+	furnishWritingDesk(workshop, targets);
 	const heatPump = buildHeatPump(workshop);
 	const terrestrial = buildTerrestrialGlobe({
 		scene,
@@ -156,7 +162,7 @@ export async function createReadingRoom(
 	sun.shadow.normalBias = 0.012;
 	sun.shadow.bias = -0.00012;
 	hangCurtains(workshop);
-	buildWritingTable(workshop, hide);
+	buildWritingTable(workshop, hide, targets);
 	const instruments = buildInstrumentPanel(workshop, targets);
 	const accelerometer = connectAccelerometer(
 		workshop,
@@ -311,7 +317,7 @@ export async function createReadingRoom(
 		bookcase,
 		desk,
 		terrestrial,
-		seats: [...seats, ...plants.stands, floorLampBase],
+		seats: [...seats, ...plants.stands, floorLampBase, hearthFootprint, sofaTable],
 		lighting,
 		bureauLight,
 		leave: controls.leave,
