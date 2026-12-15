@@ -1,0 +1,169 @@
+import * as T from 'three';
+
+const bindingColours = [
+	'#584239',
+	'#3e5043',
+	'#334451',
+	'#79523d',
+	'#654049',
+	'#8c7551',
+];
+
+export function createSceneWorkshop(scene, oak, plaster, hide) {
+	const mat = (color, params = {}) =>
+		new T.MeshStandardMaterial({ color, roughness: 0.72, ...params });
+	const cloth = bindingColours.map(colour => mat(colour));
+	const timber = mat(0xf3e2d0, { map: oak, roughness: 0.39 }),
+		dark = mat(0xcfc1b3, { map: oak, roughness: 0.46 }),
+		trim = mat(0xdfc7ac, { map: oak, roughness: 0.42 });
+	for (const tex of [plaster, hide]) {
+		tex.colorSpace = T.SRGBColorSpace;
+		tex.wrapS = tex.wrapT = T.RepeatWrapping;
+		tex.anisotropy = 8;
+	}
+	plaster.repeat.set(2, 1);
+	const green = mat(0xffffff, { map: plaster, roughness: 0.95 }),
+		panelGreen = mat(0x516859),
+		cream = mat(0xe5dac3),
+		paper = mat(0xf3e4c3);
+	const brass = mat(0xc5a15f, { metalness: 0.78, roughness: 0.26 }),
+		black = mat(0x302c25),
+		leather = mat(0x853e28, { roughness: 0.49 });
+	const cube = new T.BoxGeometry(),
+		sphere = new T.SphereGeometry(1, 32, 24),
+		cylinder = new T.CylinderGeometry(1, 1, 1, 40);
+	const batches = new Map(),
+		transform = new T.Object3D();
+	function solid(geo, m, x, y, z, w, h, d, rx = 0, ry = 0, rz = 0) {
+		transform.position.set(x, y, z);
+		transform.scale.set(w, h, d);
+		transform.rotation.set(rx, ry, rz);
+		transform.updateMatrix();
+		if (!batches.has(geo)) batches.set(geo, new Map());
+		const group = batches.get(geo);
+		if (!group.has(m)) group.set(m, []);
+		group.get(m).push(transform.matrix.clone());
+	}
+	// Cut faces from different parts of the veneer and run the grain along the board.
+	let boardIndex = 0;
+	function boardGeometry(w, h, d) {
+		const geometry = cube.clone(),
+			uv = geometry.attributes.uv,
+			pos = geometry.attributes.position;
+		const sizes = [w, h, d],
+			off = (++boardIndex * 0.381966) % 1,
+			offsetY = (boardIndex * 0.618034) % 1;
+		for (let i = 0; i < pos.count; i++) {
+			const face = Math.floor(i / 8),
+				axes = [0, 1, 2]
+					.filter(a => a !== face)
+					.sort((a, b) => sizes[b] - sizes[a]);
+			const xyz = [pos.getX(i) * w, pos.getY(i) * h, pos.getZ(i) * d];
+			uv.setXY(
+				i,
+				off + xyz[axes[0]] * 0.65,
+				offsetY + xyz[axes[1]] * 0.7
+			);
+		}
+		return geometry;
+	}
+	const box = (m, x, y, z, w, h, d, ...angles) =>
+			solid(
+				m.map === oak ? boardGeometry(w, h, d) : cube,
+				m,
+				x,
+				y,
+				z,
+				w,
+				h,
+				d,
+				...angles
+			),
+		ball = (m, x, y, z, w, h, d) => solid(sphere, m, x, y, z, w, h, d),
+		disc = (m, x, y, z, r, h) => solid(cylinder, m, x, y, z, r, h, r);
+	function mesh(geo, m, x, y, z) {
+		const o = new T.Mesh(geo, m);
+		o.position.set(x, y, z);
+		scene.add(o);
+		return o;
+	}
+	function torus(x, y, z, r, tube, rx, ry, rz, m = brass) {
+		const o = mesh(new T.TorusGeometry(r, tube, 12, 144), m, x, y, z);
+		o.rotation.set(rx, ry, rz);
+		return o;
+	}
+	function surface(w, h, paint) {
+		const c = document.createElement('canvas');
+		c.width = w;
+		c.height = h;
+		const ctx = c.getContext('2d');
+		paint(ctx, w, h);
+		const texture = new T.CanvasTexture(c);
+		texture.colorSpace = T.SRGBColorSpace;
+		texture.anisotropy = 8;
+		return { ctx, texture };
+	}
+	function picture(x, y, z, w, h, texture, angle = 0) {
+		const o = mesh(
+			new T.PlaneGeometry(w, h),
+			mat(0xffffff, { map: texture }),
+			x,
+			y,
+			z
+		);
+		o.rotation.x = angle;
+		return o;
+	}
+	let seed = 211;
+	function rand() {
+		seed = (16807 * seed) % 2147483647;
+		return seed / 2147483647;
+	}
+	function finishStaticMeshes() {
+		// Static repeated meshes share draw calls, including book bindings and mouldings.
+		for (const [geo, materials] of batches)
+			for (const [m, matrices] of materials) {
+				const inst = new T.InstancedMesh(geo, m, matrices.length);
+				matrices.forEach((matrix, i) => inst.setMatrixAt(i, matrix));
+				scene.add(inst);
+			}
+		scene.traverse(o => {
+			if (o.isMesh) {
+				o.castShadow = true;
+				o.receiveShadow = true;
+			}
+		});
+	}
+	return {
+		cloth,
+		bindingColours,
+		scene,
+		mat,
+		timber,
+		dark,
+		trim,
+		green,
+		panelGreen,
+		cream,
+		paper,
+		brass,
+		black,
+		leather,
+		cube,
+		sphere,
+		cylinder,
+		solid,
+		boardGeometry,
+		box,
+		ball,
+		disc,
+		mesh,
+		torus,
+		surface,
+		picture,
+		rand,
+		finishStaticMeshes,
+	};
+}
+
+export type SceneWorkshop = ReturnType<typeof createSceneWorkshop>;

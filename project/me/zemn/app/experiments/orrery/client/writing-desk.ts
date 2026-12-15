@@ -1,0 +1,254 @@
+import * as T from 'three';
+import type { SceneWorkshop } from './scene-workshop.js';
+import { wastepaperBasket } from './stationery.js';
+
+export function buildWritingDesk(
+	workshop: SceneWorkshop,
+	hide,
+	profile,
+	years: string[],
+	targets
+) {
+	const {
+		scene,
+		mat,
+		timber,
+		dark,
+		trim,
+		paper,
+		brass,
+		cube,
+		sphere,
+		solid,
+		boardGeometry,
+		box,
+		disc,
+		mesh,
+		surface,
+		picture,
+	} = workshop;
+	// Writing desk with moulded edge, tapered turned legs and brass drawer pulls.
+	const dz = -0.75,
+		top = 0.82;
+	// Mill the bullnose edge and recessed lower bead as a continuous oval profile.
+	function routedTop(w, d, height) {
+		const sections = [
+			[-0.047, 0.015],
+			[-0.044, 0.007],
+			[-0.038, 0.003],
+			[-0.032, 0.007],
+			[-0.027, 0.013],
+			[-0.018, 0.015],
+			[0.012, 0],
+			[0.028, 0],
+			[0.039, 0.004],
+			[0.046, 0.014],
+		];
+		const outline = inset => {
+			const pts = [],
+				rad = 0.028;
+			for (const [cx, cz, start] of [
+				[w / 2 - inset - rad, d / 2 - inset - rad, 0],
+				[-w / 2 + inset + rad, d / 2 - inset - rad, Math.PI / 2],
+				[-w / 2 + inset + rad, -d / 2 + inset + rad, Math.PI],
+				[w / 2 - inset - rad, -d / 2 + inset + rad, 1.5 * Math.PI],
+			])
+				for (let j = 0; j <= 5; j++) {
+					const a = start + (j * Math.PI) / 10;
+					pts.push([cx + rad * Math.cos(a), cz + rad * Math.sin(a)]);
+				}
+			return pts;
+		};
+		const vertices = [],
+			uv = [],
+			indices = [];
+		for (const [y, inset] of sections) {
+			const loop = outline(inset);
+			for (let i = 0; i <= loop.length; i++) {
+				const [x, z] = loop[i % loop.length];
+				vertices.push(x, y, z);
+				uv.push((x + z) * 0.66 + 0.21, y * 2 + 0.2);
+			}
+		}
+		const count = outline(0).length + 1;
+		for (let k = 1; k < sections.length; k++)
+			for (let j = 0; j < count - 1; j++) {
+				const a = (k - 1) * count + j,
+					b = a + count;
+				indices.push(a, b, a + 1, a + 1, b, b + 1);
+			}
+		const geo = new T.BufferGeometry();
+		geo.setAttribute('position', new T.Float32BufferAttribute(vertices, 3));
+		geo.setAttribute('uv', new T.Float32BufferAttribute(uv, 2));
+		geo.setIndex(indices);
+		geo.computeVertexNormals();
+		const molding = mesh(geo, timber, 0, height, dz);
+		molding.material.side = T.DoubleSide;
+	}
+	routedTop(2.58, 1.04, top);
+	box(timber, 0, top + 0.033, dz, 2.551, 0.029, 1.011);
+	box(trim, 0, 0.757, dz, 2.49, 0.045, 0.97);
+	box(dark, 0, 0.66, dz, 2.32, 0.17, 0.86);
+	// A gilt-tooled leather writing insert is let into the walnut top.
+	const tooling = surface(1024, 540, (c, w, h) => {
+		c.drawImage(hide.image, 0, 0, w, h);
+		for (const inset of [10, 13, 23]) {
+			c.strokeStyle = '#948157';
+			c.lineWidth = inset === 13 ? 1 : 2;
+			c.strokeRect(inset, inset, w - 2 * inset, h - 2 * inset);
+		}
+		for (const x of [28, w - 28])
+			for (const y of [28, h - 28]) {
+				c.strokeStyle = '#a08b5e';
+				c.beginPath();
+				c.arc(x, y, 5, 0, Math.PI * 2);
+				c.stroke();
+			}
+	}).texture;
+	picture(0, 0.8685, dz, 2.32, 0.82, tooling, -Math.PI / 2);
+	// Incoming letters stand behind the open ledger, within reach of the chair.
+	const rackX = 0.46,
+		rackZ = -1.12,
+		rackY = top + 0.049;
+	box(dark, rackX, rackY + 0.006, rackZ, 0.24, 0.012, 0.11);
+	for (const [z, h] of [
+		[-0.048, 0.126],
+		[0.004, 0.081],
+		[0.048, 0.039],
+	]) {
+		box(timber, rackX, rackY + 0.012 + h / 2, rackZ + z, 0.236, h, 0.008);
+	}
+	const letterStock = [paper, mat(0xc5ba9a), mat(0xc4cbc1)];
+	for (const [i, z] of [-0.034, -0.024, 0.019, 0.028].entries()) {
+		const h = [0.142, 0.134, 0.125, 0.104][i];
+		box(
+			letterStock[i % 3],
+			rackX + 0.014 * Math.sin(i * 2),
+			rackY + 0.012 + h / 2,
+			rackZ + z,
+			0.185 - 0.009 * i,
+			h,
+			0.0018,
+			-0.1,
+			0.025 * Math.sin(i),
+			0
+		);
+	}
+	const basket = wastepaperBasket();
+	basket.position.set(-0.71, 0.012, 0.29);
+	scene.add(basket);
+	const drawers = [];
+	const cards = [
+		[profile.author.toUpperCase(), profile.host, profile.email],
+		['CURRICULUM VITAE', profile.role, profile.skills],
+		[
+			'LIBRARY CATALOGUE',
+			`Annual volumes, ${years[years.length - 1]}–${years[0]}`,
+			'Essays and correspondence at the side table.',
+		],
+	];
+	for (const [i, x] of [-0.78, 0, 0.78].entries()) {
+		const drawer = new T.Group();
+		scene.add(drawer);
+		drawer.position.set(x, 0.66, dz + 0.44);
+		const front = new T.Mesh(boardGeometry(0.73, 0.14, 0.035), timber);
+		front.scale.set(0.73, 0.14, 0.035);
+		drawer.add(front);
+		const backplate = new T.Mesh(sphere, brass);
+		backplate.position.z = 0.02;
+		backplate.scale.set(0.039, 0.038, 0.006);
+		drawer.add(backplate);
+		const handle = new T.Mesh(sphere, brass);
+		handle.position.z = 0.037;
+		handle.scale.set(0.029, 0.023, 0.025);
+		drawer.add(handle);
+		function board(x, y, z, w, h, d) {
+			const piece = new T.Mesh(cube, dark);
+			piece.position.set(x, y, z);
+			piece.scale.set(w, h, d);
+			drawer.add(piece);
+			return piece;
+		}
+		const bottom = board(0, -0.053, -0.2, 0.7, 0.018, 0.41);
+		board(-0.34, 0, -0.2, 0.017, 0.1, 0.41);
+		board(0.34, 0, -0.2, 0.017, 0.1, 0.41);
+		board(0, 0, -0.405, 0.7, 0.1, 0.018);
+		const card = surface(900, 445, (c, w, h) => {
+			c.fillStyle = '#eee1c2';
+			c.fillRect(0, 0, w, h);
+			c.strokeStyle = '#837256';
+			c.strokeRect(17, 17, w - 34, h - 34);
+			c.textAlign = 'center';
+			cards[i].forEach((line, k) => {
+				c.fillStyle = '#343a31';
+				c.font = (k === 0 ? '36px' : 'italic 34px') + ' Georgia';
+				c.fillText(line, w / 2, 120 + k * 88, w - 65);
+			});
+		});
+		const slip = new T.Mesh(
+			new T.PlaneGeometry(0.48, 0.24),
+			mat(0xffffff, { map: card.texture })
+		);
+		slip.position.set(0, -0.04, -0.2);
+		slip.rotation.x = -Math.PI / 2;
+		drawer.add(slip);
+		for (const piece of [front, handle]) {
+			piece.userData.drawer = i;
+			targets.push(piece);
+		}
+		drawers.push({ drawer, bottom, open: false, travel: 0, moving: false });
+	}
+	for (const x of [-1.12, 1.12])
+		for (const z of [dz - 0.38, dz + 0.38]) {
+			box(timber, x, 0.55, z, 0.12, 0.21, 0.12);
+			const profile = [
+				[0.05, 0.009],
+				[0.06, 0.015],
+				[0.063, 0.031],
+				[0.057, 0.053],
+				[0.039, 0.071],
+				[0.035, 0.088],
+				[0.043, 0.182],
+				[0.049, 0.295],
+				[0.056, 0.367],
+				[0.067, 0.391],
+				[0.072, 0.402],
+				[0.063, 0.418],
+				[0.055, 0.424],
+				[0.063, 0.446],
+				[0.064, 0.47],
+			];
+			solid(
+				new T.LatheGeometry(
+					profile.map(([r, y]) => new T.Vector2(r, y)),
+					40
+				),
+				dark,
+				x,
+				0,
+				z,
+				1,
+				1,
+				1
+			);
+			for (const [y, r, h] of [
+				[0.055, 0.07, 0.065],
+				[0.43, 0.066, 0.058],
+				[0.5, 0.082, 0.08],
+			])
+				disc(timber, x, y, z, r, h);
+		}
+	function animateDrawers(dt: number, drawerMotion) {
+		for (const d of drawers) {
+			const to = d.open ? 0.43 : 0;
+			d.travel +=
+				Math.sign(to - d.travel) *
+				Math.min(Math.abs(to - d.travel), dt * 0.85);
+			d.drawer.position.z = dz + 0.44 + d.travel;
+			if (d.moving || d.travel !== to)
+				drawerMotion(d, d.travel !== to, !d.open);
+			d.moving = d.travel !== to;
+		}
+	}
+	return { drawers, basket, animateDrawers };
+}

@@ -1,0 +1,337 @@
+import { firstSolidHit } from './room-raycast.js';
+import * as T from 'three';
+
+export function createRoomControls({
+	scene,
+	session,
+	renderer,
+	rig,
+	camera,
+	stage,
+	sound,
+	targets,
+	floorTarget,
+	reading,
+	bookcase,
+	desk,
+	terrestrial,
+	seats,
+	folio,
+	orrery,
+	lighting,
+	bureauLight,
+	leave,
+}) {
+	const { shelfX, bookcaseBounds } = bookcase;
+	const { basket, drawers } = desk;
+	const { book, turnPage } = folio;
+	const contact = new T.Vector3();
+	let rigHeight = 0;
+	let yaw = 0,
+		pitch = 0;
+	function enterDoorway() {
+		const eye = [-1.6, 1.65, 2.08],
+			at = [0.1, 1.35, -1.49];
+		if (session) {
+			rig.position.set(eye[0], rigHeight, eye[2]);
+			rig.rotation.y = Math.atan2(eye[0] - at[0], eye[2] - at[2]);
+		} else {
+			camera.position.fromArray(eye);
+			camera.rotation.order = 'YXZ';
+			camera.lookAt(...at);
+			yaw = camera.rotation.y;
+			pitch = camera.rotation.x;
+		}
+	}
+	const { held, spread, openItem, shelve } = reading;
+	const ray = new T.Raycaster();
+	function walk(point) {
+		const x = T.MathUtils.clamp(point.x, -3.55, 3.55);
+		// Leave an arm's length of reading space along the front and ends of the bookcase.
+		const nearBookcase = Math.abs(x - shelfX) < 1.22 + 0.45;
+		const z = T.MathUtils.clamp(
+			point.z,
+			nearBookcase ? bookcaseBounds.max.z + 0.75 : -2.65,
+			3.1
+		);
+		if (
+			Math.hypot(x - basket.position.x, z - basket.position.z) < 0.31 ||
+			(Math.abs(x) < 1.45 && z > -1.38 && z < -0.12) ||
+			(x > 2.85 && z > -0.99 && z < 1.36) ||
+			Math.hypot(
+				x - terrestrial.stand.position.x,
+				z - terrestrial.stand.position.z
+			) < 0.49 ||
+			seats.some(
+				seat =>
+					Math.abs(x - seat.x) < 0.29 && Math.abs(z - seat.z) < 0.28
+			)
+		)
+			return;
+		if (session) {
+			rig.position.set(x, rigHeight, z);
+		} else camera.position.set(x, 1.61, z);
+	}
+	function mechanismAtRay() {
+		if (reading.isReading) return null;
+		const hit = ray.intersectObjects(
+			targets.filter(o => o.visible && o !== spread),
+			false
+		)[0];
+		if (!hit) return null;
+		const data = hit.object.userData;
+		return data.chartDrawer ||
+			data.drawer !== undefined ||
+			data.action === 'globe' ||
+			data.action === 'wind' ||
+			data.action === 'lamp'
+			? hit
+			: null;
+	}
+	function paperAtRay() {
+		return ray.intersectObject(reading.isReading ? spread : book, false)[0];
+	}
+	function dragLeaf(from, controller = null) {
+		if (!from) return false;
+		const to = paperAtRay();
+		if (
+			!to ||
+			to.object !== from.object ||
+			Math.abs(to.uv.x - from.uv.x) < 0.16
+		)
+			return false;
+		if (
+			(from.uv.x > 0.55 && to.uv.x < from.uv.x) ||
+			(from.uv.x < 0.45 && to.uv.x > from.uv.x)
+		) {
+			pick(controller, from);
+			return true;
+		}
+		return false;
+	}
+	function pick(controller = null, selectedHit = null) {
+		const hit =
+			selectedHit ||
+			ray.intersectObjects(
+				reading.isReading
+					? [spread]
+					: targets.filter(o => o.visible && o !== spread),
+				false
+			)[0];
+		if (!hit) return;
+		if (!reading.isReading) {
+			// Prevent reaching through a desk or a shelf to an object on the far side.
+			const solidHit = firstSolidHit(ray, scene, rig, held, floorTarget);
+			if (solidHit && solidHit.distance + 0.018 < hit.distance) return;
+		}
+		if (reading.isReading) {
+			reading.readSpread(hit.uv.x);
+			return;
+		}
+		const obj = hit.object,
+			data = obj.userData;
+		if (data.chartDrawer) {
+			data.chartDrawer.open = !data.chartDrawer.open;
+			return;
+		}
+		if (obj === floorTarget) {
+			walk(hit.point);
+			return;
+		}
+		if (data.drawer !== undefined) {
+			const drawer = drawers[data.drawer];
+			drawer.open = !drawer.open;
+			return;
+		}
+		if (data.year || data.title) {
+			openItem(obj, controller);
+			return;
+		}
+		if (data.action === 'sit') {
+			const { x, z, angle, desk } = data.seat;
+			if (session) {
+				rig.position.set(x, rigHeight - 0.43, z);
+				rig.rotation.y = angle;
+			} else {
+				camera.position.set(x, 1.21, z);
+				camera.lookAt(
+					desk ? 0.04 : 3.35,
+					desk ? 1.03 : 0.76,
+					desk ? -0.64 : 0.19
+				);
+				yaw = camera.rotation.y;
+				pitch = camera.rotation.x;
+			}
+			return;
+		}
+		if (data.action === 'leave') {
+			if (session) session.end();
+			else leave();
+			return;
+		}
+		if (data.action === 'globe') {
+			terrestrial.spin(Math.PI / 9);
+			return;
+		}
+		if (data.action === 'wind') {
+			orrery.wind(2.6);
+			return;
+		}
+		if (data.action === 'bureau-light') {
+			sound?.switchSound(obj.getWorldPosition(contact), false);
+			bureauLight.switchBureau();
+			return;
+		}
+		if (data.action === 'lamp') {
+			lighting.pullChain(obj.getWorldPosition(contact));
+			return;
+		}
+		if (obj === book) {
+			const direction = hit.uv.x > 0.5 ? 1 : -1;
+			turnPage(direction, reading.turnPaper);
+		}
+	}
+	let observer: ResizeObserver | undefined;
+	async function connect(close) {
+		if (session) {
+			renderer.xr.enabled = true;
+			let space = 'local-floor';
+			try {
+				await session.requestReferenceSpace(space);
+			} catch {
+				space = 'local';
+			}
+			rigHeight = space === 'local' ? 1.6 : 0;
+			renderer.xr.setReferenceSpaceType(space);
+			enterDoorway();
+			for (let i = 0; i < 2; i++) {
+				const hand = renderer.xr.getController(i);
+				rig.add(hand);
+				const pointer = new T.Line(
+					new T.BufferGeometry().setFromPoints([
+						new T.Vector3(),
+						new T.Vector3(0, 0, -4),
+					]),
+					new T.LineBasicMaterial({
+						color: 0xf4dba4,
+						transparent: true,
+						opacity: 0.65,
+					})
+				);
+				hand.add(pointer);
+				let touch, mechanism;
+				hand.addEventListener('selectstart', () => {
+					sound?.unlock();
+					ray.setFromXRController(hand);
+					touch = paperAtRay();
+					mechanism = mechanismAtRay();
+				});
+				hand.addEventListener('select', () => {
+					ray.setFromXRController(hand);
+					if (!dragLeaf(touch, hand)) pick(hand, mechanism);
+					touch = mechanism = null;
+				});
+				hand.addEventListener('squeeze', () => {
+					if (reading.isReading) shelve();
+					else {
+						ray.setFromXRController(hand);
+						pick(hand);
+					}
+				});
+			}
+			session.addEventListener('end', close, { once: true });
+			await renderer.xr.setSession(session);
+		} else {
+			stage.append(renderer.domElement);
+			enterDoorway();
+			const resize = () => {
+				const w = stage.clientWidth,
+					h = stage.clientHeight;
+				renderer.setSize(w, h, false);
+				camera.aspect = w / h;
+				camera.updateProjectionMatrix();
+			};
+			observer = new ResizeObserver(resize);
+			observer.observe(stage);
+			resize();
+			const el = renderer.domElement;
+			let start = null;
+			function aim(e) {
+				const r = el.getBoundingClientRect();
+				ray.setFromCamera(
+					new T.Vector2(
+						((e.clientX - r.left) / r.width) * 2 - 1,
+						1 - ((e.clientY - r.top) / r.height) * 2
+					),
+					camera
+				);
+			}
+			el.onpointerdown = e => {
+				aim(e);
+				start = {
+					x: e.clientX,
+					y: e.clientY,
+					yaw,
+					pitch,
+					leaf: paperAtRay(),
+					mechanism: mechanismAtRay(),
+				};
+				el.setPointerCapture(e.pointerId);
+			};
+			el.onpointermove = e => {
+				if (start?.mechanism?.object.userData.action === 'globe') {
+					const dx = e.clientX - (start.lastX ?? start.x);
+					terrestrial.spin(dx * 0.012);
+					start.lastX = e.clientX;
+					return;
+				}
+				if (!start || reading.isReading || start.leaf || start.mechanism)
+					return;
+				yaw = start.yaw - (e.clientX - start.x) * 0.004;
+				pitch = T.MathUtils.clamp(
+					start.pitch - (e.clientY - start.y) * 0.004,
+					-1.49,
+					1.49
+				);
+				camera.rotation.set(pitch, yaw, 0, 'YXZ');
+			};
+			el.onpointercancel = () => {
+				start = null;
+			};
+			el.onpointerup = e => {
+				if (!start) return;
+				const drag = Math.hypot(
+					e.clientX - start.x,
+					e.clientY - start.y
+				);
+				const { leaf: touch, mechanism } = start,
+					dy = e.clientY - start.y;
+				start = null;
+				aim(e);
+				if (drag > 6) {
+					if (mechanism) {
+						const data = mechanism.object.userData;
+						if (data.chartDrawer) data.chartDrawer.open = dy > 0;
+						else if (data.drawer !== undefined)
+							drawers[data.drawer].open = dy > 0;
+						else if (data.action === 'wind')
+							orrery.wind(drag * 0.028);
+						else if (data.action === 'lamp' && dy > 0)
+							pick(null, mechanism);
+					} else dragLeaf(touch);
+					return;
+				}
+				const r = el.getBoundingClientRect();
+				ray.setFromCamera(
+					new T.Vector2(
+						((e.clientX - r.left) / r.width) * 2 - 1,
+						1 - ((e.clientY - r.top) / r.height) * 2
+					),
+					camera
+				);
+				pick();
+			};
+		}
+	}
+	return { connect, disconnect: () => observer?.disconnect() };
+}
