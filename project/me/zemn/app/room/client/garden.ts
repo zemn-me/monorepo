@@ -419,7 +419,10 @@ export function buildGarden(scene: T.Scene) {
 				.copy(sun.target.position)
 				.addScaledVector(direction, 14);
 			sun.intensity = 4 * uniforms.beam.value;
-			const outdoorLight = 0.004 + 0.996 * w.daylight;
+			// Skylight already falls with solar elevation. Suppress the shared
+			// indoor fill at night without multiplying dusk illumination twice.
+			const skyShare = w.daylight / (w.daylight + 0.10 * (1 - w.daylight));
+			const outdoorLight = 0.004 + 0.996 * skyShare;
 			for (const [material, colour] of outdoorColours)
 				material.color.copy(colour).multiplyScalar(outdoorLight);
 			lawn.color
