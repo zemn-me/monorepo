@@ -1,9 +1,10 @@
+import { pictureFrame } from './picture-frame.js';
 import { hangFromRail } from './picture-rail.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
 
 export function hangWallArt(workshop: SceneWorkshop, arms: HTMLImageElement) {
-	const { mat, dark, brass, box, mesh, surface, picture, rand } = workshop;
+	const { mat, dark, mesh, surface, picture, rand } = workshop;
 	// Framed celestial print, drawn as an engraved polar chart on paper.
 	const chart = surface(800, 1050, (c, w, h) => {
 		c.fillStyle = '#eee1c3';
@@ -65,20 +66,17 @@ export function hangWallArt(workshop: SceneWorkshop, arms: HTMLImageElement) {
 		h: number,
 		texture: T.Texture
 	) {
-		box(dark, x, y, -3.308, w + 0.095, h + 0.095, 0.04);
-		box(brass, x, y, -3.281, w + 0.028, h + 0.028, 0.014);
-		const print = picture(x, y, -3.273, w, h, texture);
+		const mount = new T.Group();
+		mount.position.set(x, y, -3.293);
+		workshop.scene.add(mount);
+		pictureFrame(workshop, mount, w, h, 0.036, false);
+		picture(x, y, mount.position.z + 0.009, w + 0.001, h + 0.001, texture);
 		hangFromRail(
 			workshop,
-			print,
+			mount,
 			'south',
 			[-1, 1].map(
-				side =>
-					new T.Vector3(
-						side * w * 0.42,
-						(h + 0.095) / 2 + 0.003,
-						-0.045
-					)
+				side => new T.Vector3(side * w * 0.42, h / 2 + 0.025, -0.029)
 			)
 		);
 	}

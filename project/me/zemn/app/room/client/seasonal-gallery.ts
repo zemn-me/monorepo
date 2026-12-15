@@ -1,3 +1,4 @@
+import { pictureFrame } from './picture-frame.js';
 import * as T from 'three';
 import {
 	formatCoordinates,
@@ -61,16 +62,19 @@ export async function hangSeasonalGallery(
 			) {
 				piece(cube, material, 0, y, z).scale.set(w, h, d);
 			}
-			const outerH = height + 0.2;
-			board(dark, 0, 0, width + 0.14, outerH, 0.047);
-			board(brass, 0, 0.024, width + 0.097, outerH - 0.046, 0.005);
-			board(paper, 0, 0.028, width + 0.087, outerH - 0.056, 0.005);
+			const sightW = width + 0.077,
+				sightH = height + 0.092,
+				breadth = 0.061;
+			const outerH = sightH + 2 * breadth;
+			pictureFrame(workshop, frame, sightW, sightH, breadth, true);
+			board(dark, 0, -0.017, sightW + 0.005, sightH + 0.005, 0.026);
+			board(paper, 0, 0.003, sightW + 0.002, sightH + 0.002, 0.006);
 			const print = piece(
 				new T.PlaneGeometry(width, height),
 				mat(0xffffff, { map: texture, roughness: 0.92 }),
 				0,
-				0.033,
-				0.032
+				0.006,
+				0.007
 			);
 			print.name = 'Seasonal hero poster';
 			hangFromRail(
@@ -108,10 +112,10 @@ export async function hangSeasonalGallery(
 					w - 40
 				);
 			});
-			const plateY = -height / 2 - 0.025;
-			board(brass, plateY, 0.035, 0.48, 0.078, 0.008);
+			const plateY = -sightH / 2 - breadth * 0.54;
+			board(brass, plateY, 0.022, 0.257, 0.04, 0.008);
 			piece(
-				new T.PlaneGeometry(0.475, 0.075),
+				new T.PlaneGeometry(0.253, 0.038),
 				mat(0xffffff, {
 					map: engraving.texture,
 					metalness: 0.24,
@@ -119,7 +123,7 @@ export async function hangSeasonalGallery(
 				}),
 				0,
 				plateY,
-				0.04
+				0.0263
 			);
 			const y = outerH / 2 + 0.094;
 			board(brass, y, -0.014, 0.092, 0.075, 0.047);
