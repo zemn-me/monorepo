@@ -16,6 +16,7 @@ import (
 const marker = "test-only-cache-credential"
 const queueBranch = "gh-readonly-queue/main/pr-1"
 const candidateArtifactID = "456"
+const mainArtifactID = "789"
 const dispatchedURL = "https://github.com/owner/repo/actions/runs/73"
 
 var archives = []string{"layers_bundle.tar.gz", "runfile_aliases.tar"}
@@ -133,13 +134,15 @@ func nodeAction(args []string) error {
 				return err
 			}
 		}
-		if name := os.Getenv("INPUT_NAME"); strings.HasPrefix(name, "staging-candidate-") {
-			if err := writeFile(artifact(os.Getenv("GITHUB_RUN_ID"), candidateArtifactID), name, 0644); err != nil {
-				return err
-			}
-			return appendLine(os.Getenv("GITHUB_OUTPUT"), "artifact-id="+candidateArtifactID)
+		name := os.Getenv("INPUT_NAME")
+		id := mainArtifactID
+		if strings.HasPrefix(name, "staging-candidate-") {
+			id = candidateArtifactID
 		}
-		return nil
+		if err := writeFile(artifact(os.Getenv("GITHUB_RUN_ID"), id), name, 0644); err != nil {
+			return err
+		}
+		return appendLine(os.Getenv("GITHUB_OUTPUT"), "artifact-id="+id)
 	case "actions/download-artifact":
 		run := os.Getenv("GITHUB_RUN_ID")
 		if id := os.Getenv("INPUT_RUN-ID"); os.Getenv("INPUT_GITHUB-TOKEN") != "" && id != "" {
@@ -147,7 +150,7 @@ func nodeAction(args []string) error {
 		}
 		name := os.Getenv("INPUT_NAME")
 		if ids := os.Getenv("INPUT_ARTIFACT-IDS"); ids != "" {
-			if name != "" || ids != candidateArtifactID {
+			if name != "" || (ids != candidateArtifactID && ids != mainArtifactID) {
 				return fmt.Errorf("unexpected artifact selection: name %q, IDs %q", name, ids)
 			}
 			data, err := os.ReadFile(artifact(run, ids))
@@ -265,6 +268,24 @@ func github(args []string) error {
 			}
 			fmt.Println(os.Getenv("MAIN_SHA"))
 			return nil
+		case strings.HasSuffix(arg, "/actions/workflows/presubmit.yml/runs"):
+			if form["head_sha"] == os.Getenv("FIXTURE_SHA") {
+				fmt.Printf(`{"workflow_runs":[{"id":42,"head_branch":%q}]}`, queueBranch)
+			} else {
+				fmt.Println(`{"workflow_runs":[]}`)
+			}
+			return nil
+		case strings.HasSuffix(arg, "/actions/runs/42/artifacts"):
+			name, err := os.ReadFile(artifact("42", candidateArtifactID))
+			if os.IsNotExist(err) {
+				fmt.Println(`{"artifacts":[]}`)
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			fmt.Printf(`{"artifacts":[{"id":%s,"name":%q,"expired":false,"workflow_run":{"id":42}}]}`, candidateArtifactID, name)
+			return nil
 		case strings.HasSuffix(arg, "/actions/workflows/submit.yml/runs"):
 			fmt.Println(`{"workflow_runs":[{"id":11}]}`)
 			return nil
@@ -275,7 +296,9 @@ func github(args []string) error {
 			}
 			rows := make([]map[string]any, 0, len(files))
 			for _, p := range files {
-				rows = append(rows, map[string]any{"name": filepath.Base(p), "expired": false})
+				if filepath.Base(p) == form["name"] {
+					rows = append(rows, map[string]any{"id": 789, "name": filepath.Base(p), "expired": false})
+				}
 			}
 			return json.NewEncoder(os.Stdout).Encode(map[string]any{"artifacts": rows})
 		}
