@@ -1,3 +1,4 @@
+import { climateForTimeZone } from '#root/ts/time/climate/index.js';
 import { Temporal } from 'temporal-polyfill';
 import type { Season } from '#root/ts/time/season.js';
 import { coordinatesForTimeZone } from '#root/ts/time/coordinates/index.js';
@@ -60,25 +61,18 @@ export const studyClimate = (() => {
 		const t = date.getTime() / 3600000 + longitude * 0.47 + latitude * 0.61,
 			front = 0.76 * noise(t / 22, 34) + 0.24 * noise(t / 5, 127);
 		let cloud = clamp((front - 0.18) * 1.29 + 0.08 * (1 - Math.cos(phase)));
-		const arid =
-			/Phoenix|Riyadh|Dubai|Muscat|Qatar|Kuwait|Baghdad|Cairo|Tripoli|Khartoum|Riyadh/.test(
-				zone
-			);
+		const climate = climateForTimeZone(zone);
 		const degrees = Math.abs(latitude),
 			temp =
 				27 -
 				0.34 * degrees -
 				Math.max(0, degrees - 47) * 0.39 +
-				(arid ? 6 : 0) +
+				(climate?.startsWith('B') && climate.endsWith('h') ? 6 : 0) +
 				Math.min(17, degrees * 0.24) * Math.cos(phase) +
 				3.4 * Math.cos(((solarHour - 15) * Math.PI) / 12) +
 				7 * (noise(t / 60, 5) - 0.5);
-		if (arid) cloud = clamp((cloud - 0.3) * 1.13);
-		if (
-			/Los_Angeles|Vancouver|Lisbon|Athens|Madrid|Rome|Santiago|Perth|Cape_Town/.test(
-				zone
-			)
-		)
+		if (climate?.startsWith('B')) cloud = clamp((cloud - 0.3) * 1.13);
+		if (climate?.[1] === 's')
 			cloud = clamp(cloud - 0.21 * Math.cos(phase));
 		const wet = smooth((cloud - 0.61) / 0.2),
 			mist =

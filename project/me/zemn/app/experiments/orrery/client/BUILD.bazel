@@ -48,6 +48,7 @@ ts_project(
         "//:node_modules/three",
         "//project/me/zemn/app/experiments/orrery:asset_urls",
         "//ts/time",
+        "//ts/time/climate",
         "//ts/time/coordinates",
     ],
 )
