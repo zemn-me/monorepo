@@ -292,6 +292,7 @@ export function buildBookcase(
 				title: ed.title,
 				letter: ed.letter,
 				body: binding,
+				spineOut: !faceOut,
 				edition: ed,
 			});
 			targets.push(binding);

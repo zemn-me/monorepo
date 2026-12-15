@@ -1,6 +1,6 @@
 import type { StudyAudio } from './room-audio.js';
 import { firstSolidHit } from './room-raycast.js';
-import { leafCaliper } from './book-layout.js';
+import { createReadingBinding } from './book-binding.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
 
@@ -15,20 +15,19 @@ export function createBookHandling(
 	rig: T.Object3D,
 	floorTarget: T.Object3D
 ) {
-	const { scene, mat, paper, leather, cube, surface } = workshop;
+	const { scene, mat, surface } = workshop;
 	const held = new T.Group();
 	scene.add(held);
 	held.visible = false;
 	const sheet = surface(1536, 864, () => {}),
 		heldPaper = mat(0xffffff, { map: sheet.texture });
-	const spread = new T.Mesh(new T.PlaneGeometry(0.62, 0.35), heldPaper);
-	const boards = new T.Mesh(new T.BoxGeometry(0.64, 0.37, 0.021), leather);
-	boards.position.z = -0.014;
-	const leftBlock = new T.Mesh(cube, paper),
-		rightBlock = new T.Mesh(cube, paper);
-	const openFormat = new T.Group();
+	const spread = new T.Mesh(new T.PlaneGeometry(0.62, 0.35), mat(0xffffff));
+	const binding = createReadingBinding(workshop, heldPaper);
+	const openFormat = binding.format;
+	// The hinged pages render the sheet. This plane keeps one UV space for input.
+	spread.material.visible = false;
 	held.add(openFormat);
-	openFormat.add(boards, leftBlock, rightBlock, spread);
+	openFormat.add(spread);
 	targets.push(spread);
 	let source: T.Object3D | null = null,
 		spreads: { label: string; pages: string[][] }[] = [],
@@ -36,36 +35,27 @@ export function createBookHandling(
 		leaf: T.Mesh<T.PlaneGeometry, T.MeshStandardMaterial> | null = null,
 		leafTime = 0,
 		leafDurationSeconds = 0,
-		leafDir = 1,
-		transfer: {
-			from: T.Vector3;
-			to: T.Vector3;
-			size: number;
-			start: number;
-			returning: boolean;
-		} | null = null;
+		leafDir = 1;
+	type Phase = 'approach' | 'opening' | 'reading' | 'closing' | 'returning';
+	let phase: Phase = 'reading',
+		phaseStart = 0,
+		returnRequested = false;
+	const home = new T.Object3D();
+	const cleared = new T.Vector3(),
+		destination = new T.Vector3();
+	const orientation = new T.Quaternion(),
+		parentRotation = new T.Quaternion();
+	const spineRotation = new T.Quaternion().setFromAxisAngle(
+		new T.Vector3(0, 1, 0),
+		-Math.PI / 2
+	);
+
 	const linkAreas: { x: number; y: number; width: number; href: string }[] =
 		[];
 	function printHeld() {
 		if (!source) return;
-		const ed = source.userData.edition;
+		binding.configure(source as T.Mesh, spreadIndex);
 		linkAreas.length = 0;
-		const leaves = Math.ceil(ed.pages / 2);
-		for (const [block, side, count] of [
-			[leftBlock, -1, spreadIndex],
-			[rightBlock, 1, leaves - spreadIndex],
-		] as const) {
-			const depth = count * leafCaliper;
-			block.visible = count > 0;
-			block.scale.set(0.307, 0.346, Math.max(0.00001, depth));
-			block.position.set(
-				side * 0.155,
-				0,
-				-leaves * leafCaliper + depth / 2
-			);
-		}
-		boards.scale.z = ed.cover / 0.021;
-		boards.position.z = -leaves * leafCaliper - ed.cover / 2;
 		const c = sheet.ctx,
 			entry = spreads[spreadIndex];
 		if (!entry) return;
@@ -157,7 +147,9 @@ export function createBookHandling(
 	}
 	function returnItem() {
 		if (!source) return;
-		transfer = null;
+		source.position.copy(home.position);
+		source.quaternion.copy(home.quaternion);
+		source.scale.copy(home.scale);
 		finishLeaf();
 		source.visible = source.userData.body.visible = true;
 		source = null;
@@ -206,16 +198,22 @@ export function createBookHandling(
 		const { body } = obj.userData;
 		obj.visible = body.visible = false;
 		spreads = obj.userData.edition.spreads;
-		boards.material = body.material;
+		home.position.copy(obj.position);
+		home.quaternion.copy(obj.quaternion);
+		home.scale.copy(obj.scale);
+		cleared.copy(home.position);
+		if (obj.userData.edition.year)
+			cleared.z =
+				bookcaseBounds.max.z + obj.userData.edition.width / 2 + 0.02;
+		else cleared.y += 0.14;
 		const ed = obj.userData.edition;
-		openFormat.scale.set((2 * ed.width) / 0.64, ed.height / 0.37, 1);
 		spreadIndex = 0;
 		held.visible = true;
 		printHeld();
 		held.scale.setScalar(1);
 		const eye = session ? renderer.xr.getCamera() : camera;
-		const width = 0.64 * openFormat.scale.x,
-			height = 0.37 * openFormat.scale.y;
+		const width = 2 * ed.width,
+			height = ed.height;
 		let inHand = false;
 		if (controller && (session?.inputSources.length ?? 0) > 1) {
 			controller.add(held);
@@ -257,32 +255,40 @@ export function createBookHandling(
 			held.position.lerp(origin, 1 - clearance);
 			held.scale.setScalar(clearance);
 		}
-		const end = held.position.clone();
-		const origin = held.parent!.worldToLocal(
-			obj.getWorldPosition(new T.Vector3())
-		);
-		transfer = {
-			from: origin,
-			to: end,
-			size: held.scale.x,
-			start: performance.now(),
-			returning: false,
-		};
-		held.position.copy(origin);
-		held.scale.multiplyScalar(0.65);
+		openFormat.visible = false;
+		binding.fold(0);
+		obj.visible = body.visible = true;
+		returnRequested = false;
+		phase = 'approach';
+		phaseStart = performance.now();
 	}
 	function shelve() {
 		if (!source) return;
-		const home = held.parent!.worldToLocal(
-			source.getWorldPosition(new T.Vector3())
-		);
-		transfer = {
-			from: held.position.clone(),
-			to: home,
-			size: held.scale.x,
-			start: performance.now(),
-			returning: true,
-		};
+		returnRequested = true;
+		if (phase !== 'reading') return;
+		finishLeaf();
+		phase = 'closing';
+		phaseStart = performance.now();
+	}
+	function ease(t: number) {
+		const u = T.MathUtils.clamp(t, 0, 1);
+		return u * u * (3 - 2 * u);
+	}
+	function carry(book: T.Object3D, progress: number) {
+		const parent = book.parent!;
+		parent.worldToLocal(held.getWorldPosition(destination));
+		parent.getWorldQuaternion(parentRotation).invert();
+		held.getWorldQuaternion(orientation).premultiply(parentRotation);
+		if (book.userData.spineOut) orientation.multiply(spineRotation);
+		// Withdraw the binding past its neighbours before turning it broadside.
+		const reach = ease((progress - 0.25) / 0.75);
+		book.position
+			.lerpVectors(home.position, cleared, ease(progress / 0.25))
+			.lerp(destination, reach);
+		book.quaternion.slerpQuaternions(home.quaternion, orientation, reach);
+		book.scale
+			.copy(home.scale)
+			.multiplyScalar(T.MathUtils.lerp(1, held.scale.x, reach));
 	}
 	const contact = new T.Vector3();
 	function handling(obj: T.Object3D, settingDown: boolean) {
@@ -296,21 +302,33 @@ export function createBookHandling(
 		else sound.book(contact, grams, settingDown);
 	}
 	function animate(now: number) {
-		if (transfer) {
-			const t = Math.min(1, (now - transfer.start) / 360),
-				ease = t * t * (3 - 2 * t);
-			held.position.lerpVectors(transfer.from, transfer.to, ease);
-			held.position.y += 0.07 * Math.sin(t * Math.PI);
-			const size =
-				transfer.size *
-				(transfer.returning ? 1 - 0.35 * ease : 0.65 + 0.35 * ease);
-			held.scale.setScalar(size);
+		if (source && phase !== 'reading') {
+			const travel = phase === 'approach' || phase === 'returning';
+			const t = T.MathUtils.clamp(
+				(now - phaseStart) / (travel ? 560 : 420),
+				0,
+				1
+			);
+			if (travel) carry(source, phase === 'approach' ? t : 1 - t);
+			else binding.fold(ease(phase === 'opening' ? t : 1 - t));
 			if (t === 1) {
-				if (transfer.returning && source) {
+				phaseStart = now;
+				if (phase === 'approach') {
+					source.visible = false;
+					openFormat.visible = true;
+					phase = 'opening';
+				} else if (phase === 'opening') {
+					phase = 'reading';
+					if (returnRequested) shelve();
+				} else if (phase === 'closing') {
+					openFormat.visible = false;
+					source.visible = true;
+					carry(source, 1);
+					phase = 'returning';
+				} else {
 					handling(source, true);
 					returnItem();
 				}
-				transfer = null;
 			}
 		}
 		if (leaf) {
@@ -323,6 +341,7 @@ export function createBookHandling(
 		}
 	}
 	function readSpread(u: number, v: number) {
+		if (!source || phase !== 'reading') return;
 		const x = u * sheet.ctx.canvas.width,
 			y = (1 - v) * sheet.ctx.canvas.height;
 		const link = linkAreas.find(
