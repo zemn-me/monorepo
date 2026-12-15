@@ -89,7 +89,10 @@ export function buildWritingDesk(
 	routedTop(2.58, 1.04, top);
 	box(timber, 0, top + 0.033, dz, 2.551, 0.029, 1.011);
 	box(trim, 0, 0.757, dz, 2.49, 0.045, 0.97);
-	box(dark, 0, 0.66, dz, 2.32, 0.17, 0.86);
+	// Leave three open bays between the cheeks and the drawer dividers.
+	box(dark, 0, 0.66, dz - 0.415, 2.36, 0.15, 0.03);
+	for (const x of [-1.17, -0.39, 0.39, 1.17])
+		box(dark, x, 0.66, dz + 0.015, 0.025, 0.15, 0.83);
 	// A gilt-tooled leather writing insert is let into the walnut top.
 	const tooling = surface(1024, 540, (c, w, h) => {
 		c.drawImage(hide.image, 0, 0, w, h);
@@ -183,10 +186,10 @@ export function buildWritingDesk(
 			drawer.add(piece);
 			return piece;
 		}
-		const bottom = board(0, -0.053, -0.2, 0.7, 0.018, 0.41);
-		board(-0.34, 0, -0.2, 0.017, 0.1, 0.41);
-		board(0.34, 0, -0.2, 0.017, 0.1, 0.41);
-		board(0, 0, -0.405, 0.7, 0.1, 0.018);
+		const bottom = board(0, -0.06, -0.2125, 0.7, 0.018, 0.39);
+		board(-0.34, 0, -0.2035, 0.017, 0.1, 0.372);
+		board(0.34, 0, -0.2035, 0.017, 0.1, 0.372);
+		board(0, 0, -0.3985, 0.7, 0.1, 0.018);
 		const card = surface(900, 445, (c, w, h) => {
 			c.fillStyle = '#eee1c2';
 			c.fillRect(0, 0, w, h);
@@ -203,7 +206,7 @@ export function buildWritingDesk(
 			new T.PlaneGeometry(0.48, 0.24),
 			mat(0xffffff, { map: card.texture })
 		);
-		slip.position.set(0, -0.04, -0.2);
+		slip.position.set(0, -0.0505, -0.2);
 		slip.rotation.x = -Math.PI / 2;
 		drawer.add(slip);
 		for (const piece of [front, handle]) {
@@ -214,7 +217,7 @@ export function buildWritingDesk(
 	}
 	for (const x of [-1.12, 1.12])
 		for (const z of [dz - 0.38, dz + 0.38]) {
-			box(timber, x, 0.55, z, 0.12, 0.21, 0.12);
+			box(timber, x, 0.52, z, 0.12, 0.14, 0.12);
 			const profile = [
 				[0.05, 0.009],
 				[0.06, 0.015],
@@ -254,7 +257,7 @@ export function buildWritingDesk(
 		}
 	function animateDrawers(dt: number, drawerMotion: DrawerMotion) {
 		for (const d of drawers) {
-			const to = d.open ? 0.43 : 0;
+			const to = d.open ? 0.34 : 0;
 			d.travel +=
 				Math.sign(to - d.travel) *
 				Math.min(Math.abs(to - d.travel), dt * 0.85);

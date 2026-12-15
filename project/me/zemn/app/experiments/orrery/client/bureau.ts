@@ -289,13 +289,13 @@ export function buildChartBureau({
 				0,
 				-0.049,
 				-0.145,
-				0.402,
+				0.374,
 				0.014,
 				0.29,
 				felt,
 				drawer
 			);
-			for (const dx of [-0.205, 0.205])
+			for (const dx of [-0.194, 0.194])
 				board(dx, -0.009, -0.145, 0.014, 0.09, 0.29, wood, drawer);
 			board(0, -0.026, -0.16, 0.34, 0.024, 0.23, paper, drawer);
 			board(0, 0.009, 0.039, 0.102, 0.046, 0.009, brass, drawer);
@@ -327,7 +327,7 @@ export function buildChartBureau({
 		animate(dt: number, drawerMotion: DrawerMotion) {
 			for (const record of drawers) {
 				const { drawer, open } = record,
-					to = open ? 0.94 : 0.64;
+					to = open ? 0.88 : 0.64;
 				drawer.position.z +=
 					Math.sign(to - drawer.position.z) *
 					Math.min(Math.abs(to - drawer.position.z), dt * 0.75);

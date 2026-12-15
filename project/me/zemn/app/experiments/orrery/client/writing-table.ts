@@ -16,7 +16,6 @@ export function buildWritingTable(
 		bindingColours: bindings,
 		mat,
 		timber,
-		dark,
 		trim,
 		paper,
 		brass,
@@ -31,15 +30,11 @@ export function buildWritingTable(
 		surface,
 		picture,
 	} = workshop;
-	const measure = document.createElement('canvas').getContext('2d');
-	if (!measure) throw new Error('Canvas 2D is unavailable');
 
 	// The writing table holds two clothbound chapbooks and one sealed envelope.
 	const writingTop = 0.755;
 	box(timber, 3.35, writingTop - 0.036, 0.16, 0.87, 0.072, 2.18);
-	for (const x of [3.02, 3.68])
-		for (const z of [-0.82, 1.13])
-			box(dark, x, 0.343, z, 0.055, 0.682, 0.055);
+	// The two flat-file pedestals support the writing surface.
 	for (const x of [3.02, 3.68]) box(trim, x, 0.66, 0.16, 0.045, 0.06, 2.0);
 	const blotter = mat(0x525647, { map: hide });
 	box(blotter, 3.27, writingTop + 0.003, 0.19, 0.54, 0.006, 0.72);
@@ -99,14 +94,14 @@ export function buildWritingTable(
 		c.fillText('Repeat the fourth sight before transcribing.', 77, 642);
 		c.font = '18px Georgia';
 		c.fillText('FIELD SHEET   /   IV', 700, 684);
-	}).texture;
+	});
 	const under = picture(
 		3.27,
 		writingTop + 0.009,
 		0.15,
 		0.44,
 		0.31,
-		paper.map || note,
+		paper.map || note.texture,
 		-Math.PI / 2
 	);
 	under.rotateZ(-1.43);
@@ -116,7 +111,7 @@ export function buildWritingTable(
 		0.19,
 		0.443,
 		0.314,
-		note,
+		note.texture,
 		-Math.PI / 2
 	);
 	draft.rotateZ(-1.52);
@@ -214,7 +209,7 @@ export function buildWritingTable(
 	manuscripts.forEach(({ title, paragraphs, letter }, i) => {
 		const slot = i % 3,
 			ed = edition(
-				paginate(measure, title, paragraphs),
+				paginate(note.ctx, title, paragraphs),
 				letter ? 0.00055 : 0.0012
 			);
 		const z = [-0.67, -0.32, 0.93][slot]!,

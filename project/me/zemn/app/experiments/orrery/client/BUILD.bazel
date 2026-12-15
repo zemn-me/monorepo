@@ -2,7 +2,7 @@ load("//bzl:rules.bzl", "bazel_lint")
 
 # gazelle:resolve typescript ../assets.js //project/me/zemn/app/experiments/orrery:asset_urls
 
-load("//ts:rules.bzl", "ts_project")
+load("//ts:rules.bzl", "jest_test", "ts_project")
 
 ts_project(
     name = "client",
@@ -71,6 +71,7 @@ filegroup(
         "chairs.ts",
         "clock.ts",
         "curtains.ts",
+        "drawer_clearance_test.ts",
         "entry.ts",
         "globe.ts",
         "instrument-panel.ts",
@@ -92,4 +93,24 @@ filegroup(
         "writing-table.ts",
     ],
     visibility = ["//:__subpackages__"],
+)
+
+ts_project(
+    name = "client_tests",
+    srcs = ["drawer_clearance_test.ts"],
+    visibility = ["//:__subpackages__"],
+    deps = [
+        ":client",
+        "//:node_modules/@jest/globals",
+        "//:node_modules/@types/node",
+        "//:node_modules/@types/three",
+        "//:node_modules/three",
+    ],
+)
+
+jest_test(
+    name = "tests",
+    srcs = ["drawer_clearance_test.js"],
+    visibility = ["//:__subpackages__"],
+    deps = [":client_tests"],
 )
