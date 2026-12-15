@@ -505,3 +505,25 @@ export function rainOnGlass() {
 		return frame;
 	};
 }
+
+// A cross-flow blower produces broadband air noise and a quieter blade-pass tone.
+// Warm the filter with the tail of the noise so its state is continuous at the loop.
+export function blower() {
+	const out = samples(2);
+	for (let i = 0; i < out.length; i++) out[i] = between(-1, 1);
+	let air = 0,
+		low = 0;
+	for (let i = -1024; i < out.length; i++) {
+		const noise = out[(i + out.length) % out.length]!;
+		air += 0.25 * (noise - air);
+		low += 0.025 * (air - low);
+		if (i >= 0) {
+			const t = (tau * i) / sampleRate;
+			out[i] =
+				(air - low) * (0.6 + 0.04 * Math.sin(19 * t)) +
+				0.028 * Math.sin(171 * t) +
+				0.012 * Math.sin(342 * t);
+		}
+	}
+	return out;
+}

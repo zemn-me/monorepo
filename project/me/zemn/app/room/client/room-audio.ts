@@ -93,16 +93,41 @@ export function createStudyAudio() {
 		source.start(when);
 		return { source, volume };
 	}
+	let blower: ReturnType<typeof play>;
+	let blowerLevel = 0;
+	function updateBlower(position: Point, load: number) {
+		if (!ctx) return;
+		const level = Math.round(load * 40) / 40;
+		if (level === blowerLevel) return;
+		blowerLevel = level;
+		const now = ctx.currentTime;
+		if (level && !blower)
+			blower = play(synth.blower, position, 0, 0.72, now, true);
+		if (!blower) return;
+		blower.volume.gain.setTargetAtTime(level * 0.18, now, 0.35);
+		blower.source.playbackRate.setTargetAtTime(
+			0.72 + level * 0.48,
+			now,
+			0.45
+		);
+		if (!level) {
+			blower.source.stop(now + 1.8);
+			blower = undefined;
+		}
+	}
 	function update(
 		eye: Point,
 		forward: Point,
 		up: Point,
 		clock: Point,
+		unit: Point,
+		load: number,
 		weather: Climate,
 		ms: number
 	) {
 		if (closed || ctx?.state !== 'running' || document.hidden) return;
 		acoustics?.update(eye);
+		updateBlower(unit, load);
 		const l = ctx.listener;
 		if (l.positionX) {
 			for (const [axis, k] of [
@@ -200,6 +225,7 @@ export function createStudyAudio() {
 		if (closed) return;
 		closed = true;
 		events.abort();
+		blower?.source.stop();
 		acoustics?.close();
 		if (ctx) {
 			ctx.onstatechange = null;

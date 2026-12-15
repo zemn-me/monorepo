@@ -11,6 +11,7 @@ import { buildChartBureau } from './bureau.js';
 import { studyClimate, type LocalEnvironment } from './weather.js';
 import type { CatalogueEntry } from './entry.js';
 import { createSceneWorkshop } from './scene-workshop.js';
+import { buildHeatPump } from './heat-pump.js';
 import { buildArchitecture } from './architecture.js';
 import { hangWallArt } from './wall-art.js';
 import { hangCurtains } from './curtains.js';
@@ -96,6 +97,7 @@ export async function createReadingRoom(
 	const targets: T.Object3D[] = [];
 	buildArchitecture(workshop, floorMap, targets);
 	hangWallArt(workshop, arms);
+	const heatPump = buildHeatPump(workshop);
 	const terrestrial = buildTerrestrialGlobe({
 		scene,
 		timber,
@@ -232,6 +234,7 @@ export async function createReadingRoom(
 				terrestrial.recenter();
 		}
 		const displayed = weather.advance(now);
+		const fanLoad = heatPump.update(displayed.temp, dt);
 		setTime(displayed.hour, displayed.localMinute);
 		terrestrial.setLocation(displayed.latitude, displayed.longitude);
 		terrestrial.orient(weather.progress);
@@ -247,6 +250,8 @@ export async function createReadingRoom(
 				forward,
 				up,
 				clock.position,
+				heatPump.position,
+				fanLoad,
 				displayed,
 				date.getTime()
 			);
