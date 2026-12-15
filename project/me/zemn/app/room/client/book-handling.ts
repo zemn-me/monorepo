@@ -219,14 +219,13 @@ export function createBookHandling(
 			controller.add(held);
 			held.position.set(0, 0.075, -0.21);
 			held.rotation.set(-0.6, 0, 0);
-			held.scale.setScalar(0.77);
 			inHand =
 				readingClearance(
 					eye,
 					held.getWorldPosition(new T.Vector3()),
 					held.getWorldQuaternion(new T.Quaternion()),
-					width * 0.77,
-					height * 0.77
+					width,
+					height
 				) === 1;
 		}
 		if (!inHand) {
@@ -234,9 +233,9 @@ export function createBookHandling(
 			eye.getWorldQuaternion(held.quaternion);
 			const origin = eye.getWorldPosition(new T.Vector3());
 			const distance = session
-				? 0.62
+				? 0.48
 				: Math.max(
-						0.58,
+						0.42,
 						(width * 0.56) /
 							(Math.tan(T.MathUtils.degToRad(camera.fov / 2)) *
 								camera.aspect)
@@ -294,12 +293,9 @@ export function createBookHandling(
 	function handling(obj: T.Object3D, settingDown: boolean) {
 		if (!sound) return;
 		const { edition: ed } = obj.userData;
-		const area = ed.width * ed.height;
-		// 85 g/m² book paper. Cover mass is volume times an estimated board density.
-		const grams = area * (Math.ceil(ed.pages / 2) * 85 + ed.cover * 700000);
 		obj.getWorldPosition(contact);
 		if (ed.kind === 'leaflet') sound.paper(contact);
-		else sound.book(contact, grams, settingDown);
+		else sound.book(contact, ed.grams, settingDown);
 	}
 	function animate(now: number) {
 		if (source && phase !== 'reading') {

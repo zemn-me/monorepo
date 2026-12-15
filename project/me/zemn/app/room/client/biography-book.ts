@@ -26,9 +26,7 @@ export function placeBiography(
 		...profile.links.map(link => link.label),
 	]);
 	const ed = {
-		...edition(spreads, 0.0018),
-		width: 0.18,
-		height: 0.25,
+		...edition(spreads, 'hardcover'),
 		kind: 'book',
 	};
 	const body = mesh(cube, leather, 0.04, 0.8685 + ed.depth / 2, -0.64);

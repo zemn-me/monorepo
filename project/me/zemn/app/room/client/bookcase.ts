@@ -28,8 +28,6 @@ export function buildBookcase(
 	const years = [...new Set(archive.map(entry => entry.year))];
 	const measure = document.createElement('canvas').getContext('2d');
 	if (!measure) throw new Error('Canvas 2D is unavailable');
-	const annualWidth = 0.21,
-		annualHeight = 0.297;
 	const books = years.flatMap(year => {
 		const entries = archive.filter(entry => entry.year === year);
 		measure.font = '35px Georgia';
@@ -50,29 +48,14 @@ export function buildBookcase(
 			(sum, spread) => sum + spread.pages.length,
 			0
 		);
-		const format =
-			pages <= 4
-				? {
-						kind: 'leaflet',
-						cover: 0.00016,
-					}
-				: pages <= 12
-					? {
-							kind: 'pamphlet',
-							cover: 0.00055,
-						}
-					: {
-							kind: 'annual',
-							cover: 0.0024,
-						};
+		const kind =
+			pages <= 4 ? 'leaflet' : pages <= 12 ? 'pamphlet' : 'annual';
 		const annual = {
-			...edition(spreads, format.cover),
-			...format,
+			...edition(spreads, kind === 'annual' ? 'hardcover' : kind),
+			kind,
 			year,
 			title: '',
 			letter: false,
-			width: annualWidth,
-			height: annualHeight,
 		};
 		const articles = entries.flatMap(({ title, manuscript }) => {
 			if (!manuscript) return [];
@@ -80,13 +63,11 @@ export function buildBookcase(
 			if (!printed.length) return [];
 			return [
 				{
-					...edition(printed, 0.0012),
+					...edition(printed, 'hardcover'),
 					kind: 'article',
 					year,
 					title,
 					letter: manuscript.letter,
-					width: annualWidth,
-					height: annualHeight,
 				},
 			];
 		});
@@ -122,7 +103,7 @@ export function buildBookcase(
 	const insideWidth = widestRow + 0.04;
 	const caseWidth = insideWidth + 0.07;
 	const firstShelf = 0.5;
-	const pitch = annualHeight + 0.09;
+	const pitch = Math.max(...books.map(book => book.height)) + 0.09;
 	const top = firstShelf + pitch * rows.length;
 	const left = shelfX - insideWidth / 2 + 0.02;
 	// The side boards continue below the bottom shelf as feet.

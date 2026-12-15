@@ -80,6 +80,7 @@ filegroup(
         "book-binding.ts",
         "book-handling.ts",
         "book-layout.ts",
+        "book_dimensions_test.ts",
         "bookcase.ts",
         "bureau.ts",
         "bureau-light.ts",
@@ -129,6 +130,7 @@ filegroup(
 ts_project(
     name = "client_tests",
     srcs = [
+        "book_dimensions_test.ts",
         "climate_transition_test.ts",
         "drawer_clearance_test.ts",
         "room_acoustics_test.ts",
@@ -148,6 +150,7 @@ ts_project(
 jest_test(
     name = "tests",
     srcs = [
+        "book_dimensions_test.js",
         "climate_transition_test.js",
         "drawer_clearance_test.js",
         "room_acoustics_test.js",

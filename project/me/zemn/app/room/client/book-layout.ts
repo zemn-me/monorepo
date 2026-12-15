@@ -28,10 +28,18 @@ export function wrap(
 	return lines;
 }
 
-// Two printed pages per leaf, with 0.11 mm paper and a separate allowance for the cover.
-export const leafCaliper = 0.00011;
-export const thickness = (pages: number, cover: number) =>
-	cover + Math.ceil(pages / 2) * leafCaliper;
+// Bookmobile's 8½ × 11 inch casebound format uses .098 inch boards
+// and a ⅛ inch square at the head, tail and fore edge.
+const inch = 0.0254;
+const trimWidth = 8.5 * inch;
+const trimHeight = 11 * inch;
+// KDP cream stock adds .0025 inches per printed page (two pages per leaf).
+export const leafCaliper = 2 * 0.0025 * inch;
+const bindings = {
+	leaflet: { board: 0.00016, square: 0 },
+	pamphlet: { board: 0.00055, square: 0 },
+	hardcover: { board: 0.098 * inch, square: inch / 8 },
+};
 export function paginate(
 	c: CanvasRenderingContext2D,
 	label: string,
@@ -49,8 +57,27 @@ export function paginate(
 }
 export function edition(
 	spreads: { label: string; pages: string[][] }[],
-	cover: number
+	binding: keyof typeof bindings
 ) {
 	const pages = spreads.reduce((sum, spread) => sum + spread.pages.length, 0);
-	return { spreads, pages, cover, depth: thickness(pages, cover) };
+	const { board, square } = bindings[binding];
+	const leaves = Math.ceil(pages / 2);
+	const width = trimWidth + square,
+		height = trimHeight + 2 * square;
+	const depth = 2 * board + leaves * leafCaliper;
+	// 85 g/m² paper and an estimated 700 kg/m³ cover stock.
+	const grams =
+		leaves * trimWidth * trimHeight * 85 +
+		2 * width * height * board * 700000;
+	return {
+		spreads,
+		pages,
+		board,
+		width,
+		height,
+		trimWidth,
+		trimHeight,
+		depth,
+		grams,
+	};
 }
