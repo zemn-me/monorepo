@@ -1,4 +1,3 @@
-import { dialFace } from './dial-face.js';
 import { shell } from './room-dimensions.js';
 import { solarRegister } from './solar-register.js';
 import { chargeIndicator } from './charge-indicator.js';
@@ -36,7 +35,7 @@ export function buildInstrumentPanel(
 		group.name = title;
 		group.position.set(shell.west - 0.13, 1.66, z);
 		group.rotation.y = -Math.PI / 2;
-		const faceMaterial = dialFace(workshop, 512, 512, c => {
+		const faceMaterial = workshop.surface(512, 512, c => {
 			c.fillStyle = '#e9dfbc';
 			c.fillRect(0, 0, 512, 512);
 			c.translate(256, 256);
@@ -71,7 +70,7 @@ export function buildInstrumentPanel(
 				c.fillText(workshop.text('No reading'), -156, 26);
 				c.fillRect(-154, -3, 12, 6);
 			}
-		});
+		}).texture;
 		const housing = new T.Mesh(
 			new T.CylinderGeometry(0.22, 0.22, 0.09, 64),
 			dark
@@ -82,7 +81,7 @@ export function buildInstrumentPanel(
 		group.add(
 			new T.Mesh(
 				new T.CircleGeometry(0.212, 64),
-				faceMaterial
+				workshop.mat(0xffffff, { map: faceMaterial })
 			)
 		);
 		group.add(new T.Mesh(new T.TorusGeometry(0.213, 0.007, 12, 64), brass));
@@ -168,7 +167,7 @@ export function buildInstrumentPanel(
 		});
 	const pivotY = 265,
 		scaleRadius = 169;
-	const scale = dialFace(workshop, 820, 292, (c, w, h) => {
+	const scale = workshop.surface(820, 292, (c, w, h) => {
 		c.fillStyle = '#252f2d';
 		c.fillRect(0, 0, w, h);
 		c.textAlign = 'center';
@@ -206,7 +205,7 @@ export function buildInstrumentPanel(
 		c.font = 'bold 30px Georgia';
 		c.fillText(workshop.text('Sunrise'), 110, 267, 195);
 		c.fillText(workshop.text('Sunset'), 710, 267, 195);
-	});
+	}).texture;
 	const daylight = new T.Group();
 	daylight.name = 'Daylight meter';
 	daylight.position.set(shell.west - 0.053, 1.265, panelZ);
@@ -221,7 +220,7 @@ export function buildInstrumentPanel(
 	daylight.add(frame);
 	const face = new T.Mesh(
 		new T.PlaneGeometry(width, height),
-		scale
+		workshop.mat(0xffffff, { map: scale })
 	);
 	face.position.z = 0.012;
 	daylight.add(face);

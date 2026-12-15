@@ -1,4 +1,3 @@
-import { dialFace } from './dial-face.js';
 import { shell } from './room-dimensions.js';
 import * as T from 'three';
 import { graduations } from '#root/ts/math/graduations/index.js';
@@ -16,7 +15,7 @@ export function wallThermometer(workshop: SceneWorkshop) {
 	const mount = new T.Mesh(cube, dark);
 	mount.scale.set(0.19, 0.5, 0.036);
 	instrument.add(mount);
-	const scale = dialFace(workshop, 360, 960, c => {
+	const scale = workshop.surface(360, 960, c => {
 		c.fillStyle = '#e8dfc5';
 		c.fillRect(0, 0, 360, 960);
 		c.textAlign = 'center';
@@ -37,10 +36,10 @@ export function wallThermometer(workshop: SceneWorkshop) {
 		}
 		c.fillStyle = '#ab9b88';
 		c.fillRect(169, 186, 22, 660);
-	});
+	}).texture;
 	const face = new T.Mesh(
 		new T.PlaneGeometry(0.18, 0.48),
-		scale
+		workshop.mat(0xffffff, { map: scale })
 	);
 	face.position.z = 0.019;
 	instrument.add(face);

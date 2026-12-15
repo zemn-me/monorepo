@@ -1,3 +1,4 @@
+import { adaptPaintedSurfaces } from './painted-surface.js';
 import { layCabinetCable } from './cabinet-circuit.js';
 import { wastepaperBasket } from './stationery.js';
 import { furnishWritingDesk } from './correspondence.js';
@@ -81,6 +82,7 @@ export async function createReadingRoom(
 		antialias: true,
 		powerPreference: 'high-performance',
 	});
+	adaptPaintedSurfaces(renderer);
 	renderer.setPixelRatio(Math.min(devicePixelRatio, 2.5));
 	renderer.shadowMap.enabled = true;
 	renderer.shadowMap.type = T.PCFShadowMap;

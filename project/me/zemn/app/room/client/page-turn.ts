@@ -6,8 +6,10 @@ import type { SceneWorkshop } from './scene-workshop.js';
 export function turningLeaf(
 	{ surface, mat }: SceneWorkshop,
 	parent: T.Object3D,
-	before: HTMLCanvasElement,
-	after: HTMLCanvasElement,
+	half: number,
+	pageHeight: number,
+	before: (c: CanvasRenderingContext2D) => void,
+	after: (c: CanvasRenderingContext2D) => void,
 	direction: number
 ) {
 	const width = 0.31,
@@ -18,25 +20,15 @@ export function turningLeaf(
 	const leaf = new T.Group();
 	leaf.name = 'Turning leaf';
 	parent.add(leaf);
-	const half = before.width / 2;
-	function face(canvas: HTMLCanvasElement, reverse: boolean) {
+	function face(paint: (c: CanvasRenderingContext2D) => void, reverse: boolean) {
 		const right = reverse ? direction < 0 : direction > 0;
-		const image = surface(half, canvas.height, c => {
+		const image = surface(half, pageHeight, c => {
 			if (reverse) {
 				c.translate(half, 0);
 				c.scale(-1, 1);
 			}
-			c.drawImage(
-				canvas,
-				right ? half : 0,
-				0,
-				half,
-				canvas.height,
-				0,
-				0,
-				half,
-				canvas.height
-			);
+			if (right) c.translate(-half, 0);
+			paint(c);
 		});
 		const material = mat(0xffffff, {
 			map: image.texture,

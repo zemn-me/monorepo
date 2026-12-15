@@ -89,24 +89,8 @@ export function placeHeatPumpRemote(
 		remote.add(mesh);
 		return mesh;
 	}
-	const display = surface(420, 244, () => {});
-	const lcd = face(0.048, 0.034, display.texture);
-	lcd.position.set(0, 0.0182, -0.06);
-	let lastReading = '';
-	lcd.onBeforeRender = () => {
+	const display = surface(420, 244, c => {
 		const s = pump.settings;
-		const reading = [
-			s.power,
-			s.temperature,
-			s.speed,
-			s.mode,
-			s.swing,
-			s.quiet,
-			s.timerHours,
-		].join('/');
-		if (reading === lastReading) return;
-		lastReading = reading;
-		const c = display.ctx;
 		c.fillStyle = '#a8b59d';
 		c.fillRect(0, 0, 420, 244);
 		c.fillStyle = '#23362a';
@@ -140,7 +124,24 @@ export function placeHeatPumpRemote(
 				c.fillText(s.timerHours + 'h', 317, 205);
 			}
 		}
-		display.texture.needsUpdate = true;
+	});
+	const lcd = face(0.048, 0.034, display.texture);
+	lcd.position.set(0, 0.0182, -0.06);
+	let lastReading = '';
+	lcd.onBeforeRender = () => {
+		const s = pump.settings;
+		const reading = [
+			s.power,
+			s.temperature,
+			s.speed,
+			s.mode,
+			s.swing,
+			s.quiet,
+			s.timerHours,
+		].join('/');
+		if (reading === lastReading) return;
+		lastReading = reading;
+		display.redraw();
 	};
 	const keys: RemoteKey[] = [
 		'Power',

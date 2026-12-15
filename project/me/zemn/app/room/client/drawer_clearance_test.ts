@@ -24,8 +24,7 @@ function furniture(
 		new T.Texture()
 	);
 	// Artwork does not change the dimensions of its substrate.
-	workshop.surface = () => ({
-		ctx: {} as CanvasRenderingContext2D,
+	workshop.surface = (width, height) => ({ width, height, redraw() {},
 		texture: new T.CanvasTexture({} as HTMLCanvasElement),
 	});
 	const profile = { author: 'A', role: '', host: '', skills: '', email: '' };
@@ -365,7 +364,7 @@ test('the switchboard rests on the drawer floor and its contact shoes stay on th
 test('the register cabinet guards both books and discards a late key-history response after logout', async () => {
 	const room = furniture();
 	const workshop = createSceneWorkshop(room.scene, new T.Texture(), new T.Texture(), new T.Texture());
-	workshop.surface = () => ({ ctx: {} as CanvasRenderingContext2D, texture: new T.CanvasTexture({} as HTMLCanvasElement) });
+	workshop.surface = (width, height) => ({ width, height, redraw() {}, texture: new T.CanvasTexture({} as HTMLCanvasElement) });
 	let visitor: string | undefined, logs = false, appointments = 0;
 	const cursors: (string | undefined)[] = [];
 	let release = () => {};

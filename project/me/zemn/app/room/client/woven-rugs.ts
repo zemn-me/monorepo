@@ -219,10 +219,12 @@ export function oaxacanFlatweave(c: Loom, w: number, h: number) {
 }
 
 export function weave(c: Loom, w: number, h: number, flat: boolean) {
-	const cloth = c.getImageData(0, 0, w, h);
+	const { width, height } = c.canvas;
+	const cloth = c.getImageData(0, 0, width, height);
 	let seed = 3721;
-	for (let y = 0; y < h; y++)
-		for (let x = 0; x < w; x++) {
+	for (let row = 0; row < height; row++)
+		for (let col = 0; col < width; col++) {
+			const x = col * w / width, y = row * h / height;
 			seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
 			const yarn = flat
 				? 0.045 * Math.cos(x * 2.6) +
@@ -230,7 +232,7 @@ export function weave(c: Loom, w: number, h: number, flat: boolean) {
 				: 0.018 * Math.cos(y * 2.1) +
 					0.014 * Math.sin(y * 0.16 + x * 0.003);
 			const gain = 1 + yarn + 0.095 * (seed / 4294967296 - 0.5),
-				offset = 4 * (y * w + x);
+				offset = 4 * (row * width + col);
 			for (let k = 0; k < 3; k++)
 				cloth.data[offset + k] = cloth.data[offset + k]! * gain;
 		}

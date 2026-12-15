@@ -1,4 +1,3 @@
-import { dialFace } from './dial-face.js';
 import { graduations } from '#root/ts/math/graduations/index.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
@@ -14,7 +13,7 @@ export function solarRegister(
 	const register = new T.Group();
 	register.position.set(x, 0.008, 0.016);
 	plate.add(register);
-	const faceMaterial = dialFace(workshop, 384, 384, c => {
+	const faceMaterial = workshop.surface(384, 384, c => {
 		c.translate(192, 192);
 		c.fillStyle = '#efe6cb';
 		c.fillRect(-192, -192, 384, 384);
@@ -44,11 +43,11 @@ export function solarRegister(
 					-Math.cos(angle) * 133
 				);
 		}
-	});
+	}).texture;
 	register.add(
 		new T.Mesh(
 			new T.CircleGeometry(radius, 64),
-			faceMaterial
+			workshop.mat(0xffffff, { map: faceMaterial })
 		)
 	);
 	register.add(new T.Mesh(new T.TorusGeometry(radius, 0.0032, 8, 64), brass));

@@ -56,9 +56,10 @@ export function createBookHandling(
 	function printHeld() {
 		if (!source) return;
 		binding.configure(source as T.Mesh, spreadIndex);
-		linkAreas.length = 0;
-		drawSpread(sheet.ctx, spreadIndex, linkAreas);
-		sheet.texture.needsUpdate = true;
+		sheet.redraw(c => {
+			linkAreas.length = 0;
+			drawSpread(c, spreadIndex, linkAreas);
+		});
 		source.userData.readRegisterPage?.(spreadIndex);
 	}
 	function drawSpread(
@@ -130,30 +131,19 @@ export function createBookHandling(
 		leaf = null;
 	}
 	function turnPaper(next: number, direction: number) {
-		const canvas = sheet.ctx.canvas;
-		const after = document.createElement('canvas');
-		after.width = canvas.width;
-		after.height = canvas.height;
-		const ctx = after.getContext('2d');
-		if (!ctx) throw Error('Canvas 2D is unavailable');
-		drawSpread(ctx, next);
-		leaf = turningLeaf(workshop, openFormat, canvas, after, direction);
-		// Reveal only what is underneath the lifted leaf. The receiving page
-		// keeps its old printing until the reverse of the leaf settles on it.
-		const w = canvas.width / 2,
-			x = direction > 0 ? w : 0;
-		sheet.ctx.drawImage(
-			after,
-			x,
-			0,
-			w,
-			canvas.height,
-			x,
-			0,
-			w,
-			canvas.height
-		);
-		sheet.texture.needsUpdate = true;
+		const previous = spreadIndex;
+		const before = (c: CanvasRenderingContext2D) => drawSpread(c, previous);
+		const after = (c: CanvasRenderingContext2D) => drawSpread(c, next);
+		leaf = turningLeaf(workshop, openFormat, sheet.width / 2, sheet.height, before, after, direction);
+		sheet.redraw(c => {
+			before(c);
+			c.save();
+			c.beginPath();
+			c.rect(direction > 0 ? sheet.width / 2 : 0, 0, sheet.width / 2, sheet.height);
+			c.clip();
+			after(c);
+			c.restore();
+		});
 		spreadIndex = next;
 		leafDurationSeconds = 0.53 + (Math.random() - 0.5) * 0.08;
 		sound?.paper(openFormat.getWorldPosition(contact), leafDurationSeconds);
@@ -166,7 +156,10 @@ export function createBookHandling(
 		source.scale.copy(home.scale);
 		finishLeaf();
 		source.visible = source.userData.body.visible = true;
-		source.userData.closeRegister?.();
+		if (source.userData.closeRegister) {
+			source.userData.closeRegister();
+			sheet.redraw(() => {});
+		}
 		spreads = [];
 		source = null;
 		held.visible = false;
@@ -373,8 +366,8 @@ export function createBookHandling(
 	}
 	function readSpread(u: number, v: number) {
 		if (!source || phase !== 'reading' || leaf) return;
-		const x = u * sheet.ctx.canvas.width,
-			y = (1 - v) * sheet.ctx.canvas.height;
+		const x = u * sheet.width,
+			y = (1 - v) * sheet.height;
 		const link = linkAreas.find(
 			area =>
 				x >= area.x &&

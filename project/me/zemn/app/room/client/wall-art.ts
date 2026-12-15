@@ -6,6 +6,10 @@ import type { SceneWorkshop } from './scene-workshop.js';
 export function hangWallArt(workshop: SceneWorkshop, arms: HTMLImageElement) {
 	const { mat, dark, mesh, surface, picture, rand } = workshop;
 	// Framed celestial print, drawn as an engraved polar chart on paper.
+	const stars = Array.from({ length: 480 }, () => {
+		const a = rand() * 2 * Math.PI, r = Math.sqrt(rand()) * 290;
+		return [r * Math.cos(a), r * Math.sin(a), 2 + rand() * 2, 2 + rand() * 2] as const;
+	});
 	const chart = surface(800, 1050, (c, w, h) => {
 		c.fillStyle = '#eee1c3';
 		c.fillRect(0, 0, w, h);
@@ -41,16 +45,7 @@ export function hangWallArt(workshop: SceneWorkshop, arms: HTMLImageElement) {
 			c.lineTo(315, 0);
 			c.stroke();
 		}
-		for (let j = 0; j < 480; j++) {
-			const a = rand() * Math.PI * 2,
-				r = Math.sqrt(rand()) * 290;
-			c.fillRect(
-				r * Math.cos(a),
-				r * Math.sin(a),
-				2 + rand() * 2,
-				2 + rand() * 2
-			);
-		}
+		for (const star of stars) c.fillRect(...star);
 		c.restore();
 		c.font = 'italic 25px Georgia';
 		c.fillText(
