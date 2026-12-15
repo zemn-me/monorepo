@@ -2,24 +2,19 @@ import * as T from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { soundsLike } from './contact-material.js';
 
-// Millimetres in the fitting's local frame. +Z is up and +Y is away from the door.
-export function buildDoorTassel() {
+// Millimetres about the centre of the fitting the suspension loop encircles.
+// Local +Z is up and +Y points towards the viewer.
+export function buildTassel(loopRadius: number, colours: {
+	silk: number;
+	shadow: number;
+	braid: number;
+	twist: number;
+	accent: number;
+}) {
 	const pieces: T.BufferGeometry[] = [];
 	const tau = Math.PI * 2;
-	const garnet = 0x79382e,
-		claret = 0x592632,
-		olive = 0x605a38,
-		flax = 0xab8053;
-	const threads = [
-		garnet,
-		claret,
-		garnet,
-		olive,
-		0x904936,
-		claret,
-		flax,
-		olive,
-	];
+	const { silk, shadow, braid, twist, accent } = colours;
+	const threads = [silk, shadow, silk, braid, accent, shadow, twist, braid];
 	function yarn(
 		points: T.Vector3[],
 		radius: number,
@@ -37,15 +32,15 @@ export function buildDoorTassel() {
 	}
 	const cord = new T.CatmullRomCurve3(
 		[
-			[-1, 25, -41],
-			[-5, 23, -23],
-			[-8.4, 21, -2],
-			[-6.3, 21, 5.8],
-			[0, 21, 8.4],
-			[6.3, 21, 5.8],
-			[8.4, 21, -2],
-			[5, 23, -23],
-			[1, 25, -41],
+			[-1, 4, -41],
+			[-5, 2, -23],
+			[-loopRadius, 0, -2],
+			[-0.75 * loopRadius, 0, 0.69 * loopRadius],
+			[0, 0, loopRadius],
+			[0.75 * loopRadius, 0, 0.69 * loopRadius],
+			[loopRadius, 0, -2],
+			[5, 2, -23],
+			[1, 4, -41],
 		].map(([x, y, z]) => new T.Vector3(x, y, z))
 	);
 	const frames = cord.computeFrenetFrames(100, false);
@@ -60,7 +55,7 @@ export function buildDoorTassel() {
 					.addScaledVector(frames.binormals[i]!, 0.42 * Math.sin(a))
 			);
 		}
-		yarn(points, 0.47, [garnet, olive, claret][ply]!, 100);
+		yarn(points, 0.47, [silk, braid, shadow][ply]!, 100);
 	}
 	// Wind the neck over a tapered former and interlace the collar below it.
 	function winding(
@@ -83,16 +78,16 @@ export function buildDoorTassel() {
 			points.push(
 				new T.Vector3(
 					r * Math.cos(a),
-					25 + r * 0.84 * Math.sin(a),
+					4 + r * 0.84 * Math.sin(a),
 					top - drop * f + ripple * Math.sin(7 * a + phase)
 				)
 			);
 		}
 		yarn(points, thickness, shade, steps);
 	}
-	winding(-39, 5, 4, 2.6, 4, 0.95, claret, 0.65);
-	winding(-44, 12, 11, 3.8, 6.7, 0.85, garnet);
-	winding(-44.5, 11, 8, 4.1, 6.9, 0.27, flax);
+	winding(-39, 5, 4, 2.6, 4, 0.95, shadow, 0.65);
+	winding(-44, 12, 11, 3.8, 6.7, 0.85, silk);
+	winding(-44.5, 11, 8, 4.1, 6.9, 0.27, twist);
 	for (let i = 0; i < 4; i++)
 		winding(-57, 4, 2, 7, 8, 1, threads[i]!, 1, (i * Math.PI) / 2);
 	// Each little skirt is gathered separately under a dark binding.
@@ -114,7 +109,7 @@ export function buildDoorTassel() {
 				([spread, r, z]) =>
 					new T.Vector3(
 						baseX * spread! + Math.cos(b) * r!,
-						25 + baseY * spread! * 0.67 + Math.sin(b) * r! * 0.76,
+						4 + baseY * spread! * 0.67 + Math.sin(b) * r! * 0.76,
 						z
 					)
 			);
@@ -132,12 +127,12 @@ export function buildDoorTassel() {
 				points.push(
 					new T.Vector3(
 						baseX * 9.3 + 3.05 * Math.cos(b),
-						25 + baseY * 6.23 + 2.38 * Math.sin(b),
+						4 + baseY * 6.23 + 2.38 * Math.sin(b),
 						-69 - row * 0.65
 					)
 				);
 			}
-			yarn(points, 0.52, row === 1 ? olive : 0x393734, 20);
+			yarn(points, 0.52, row === 1 ? braid : 0x393734, 20);
 		}
 	}
 	const geometry = mergeGeometries(pieces)!;
@@ -148,6 +143,5 @@ export function buildDoorTassel() {
 			'fabric'
 		)
 	);
-	textile.name = 'Passementerie door tassel';
 	return textile;
 }

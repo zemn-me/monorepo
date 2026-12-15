@@ -1,4 +1,4 @@
-import { buildDoorTassel } from './door-tassel.js';
+import { buildTassel } from './tassel.js';
 import { soundsLike } from './contact-material.js';
 import * as T from 'three';
 
@@ -116,6 +116,11 @@ export function buildDoorHandle(brass: T.MeshStandardMaterial) {
 			fitting.add(half);
 		}
 	}
-	fitting.add(buildDoorTassel());
+	const tassel = buildTassel(8.4, {
+		silk: 0x79382e, shadow: 0x592632, braid: 0x605a38, twist: 0xab8053, accent: 0x904936,
+	});
+	tassel.name = 'Passementerie door tassel';
+	tassel.position.y = 21;
+	fitting.add(tassel);
 	return fitting;
 }

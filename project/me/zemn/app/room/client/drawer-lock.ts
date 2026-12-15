@@ -1,3 +1,4 @@
+import { buildTassel } from './tassel.js';
 import { fitCabinetCircuit } from './cabinet-circuit.js';
 import { diaryPages } from './appointment-diary.js';
 import { edition, type BookSpread } from './book-layout.js';
@@ -56,6 +57,18 @@ export function fitDrawerLock(
 	bow.scale.y = 0.8;
 	bow.position.z = 0.047;
 	key.add(shaft, bow);
+	// At the side of the bow the brass curves along the shaft axis. The
+	// cord passes through the eye and settles on that same rail in either position.
+	const suspension = new T.Group();
+	suspension.position.set(-0.013, 0, bow.position.z);
+	key.add(suspension);
+	const tassel = buildTassel(6.2, {
+		silk: 0x305c50, shadow: 0x193c37, braid: 0xb08642, twist: 0xd5b875, accent: 0x557965,
+	});
+	tassel.name = 'Passementerie key tassel';
+	tassel.rotation.x = -Math.PI / 2;
+	tassel.scale.setScalar(0.00054);
+	suspension.add(tassel);
 	const diary = new T.Mesh(workshop.cube, leather);
 	diary.name = 'Appointment diary';
 	diary.position.set(-0.222, -0.042, -0.18);
@@ -103,6 +116,7 @@ export function fitDrawerLock(
 		}
 		key.visible = holder !== undefined;
 		key.rotation.z = turned ? Math.PI / 2 : 0;
+		suspension.rotation.z = -key.rotation.z;
 		if (!turned) {
 			diary.visible = false;
 			delete diary.userData.edition;
@@ -127,7 +141,7 @@ export function fitDrawerLock(
 		diary.visible = turned;
 		sync();
 	}
-	for (const part of [plate, keyhole, shaft, bow]) {
+	for (const part of [plate, keyhole, shaft, bow, tassel]) {
 		part.userData.pressSwitch = turn;
 		targets.push(part);
 	}

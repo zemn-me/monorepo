@@ -293,7 +293,8 @@ test('the appointment drawer requires its current visitor to turn the key', () =
 	const drawer = room.desk.drawers[1]!;
 	const key = drawer.drawer.getObjectByName('Drawer key')!;
 	const diary = drawer.drawer.getObjectByName('Appointment diary')!;
-	const turn = () => key.children[0]!.userData.pressSwitch();
+	const tassel = key.getObjectByName('Passementerie key tassel')!;
+	const down = () => new T.Vector3(0, 0, -1).applyQuaternion(tassel.getWorldQuaternion(new T.Quaternion()));
 	room.desk.setDrawerOpen(1, true);
 	expect(key.visible).toBe(false);
 	expect(drawer.open).toBe(false);
@@ -302,7 +303,9 @@ test('the appointment drawer requires its current visitor to turn the key', () =
 	expect(key.visible).toBe(true);
 	room.desk.setDrawerOpen(1, true);
 	expect(drawer.open).toBe(false);
-	turn();
+	expect(down().y).toBeCloseTo(-1);
+	tassel.userData.pressSwitch();
+	expect(down().y).toBeCloseTo(-1);
 	room.desk.setDrawerOpen(1, true);
 	room.advance();
 	expect(drawer.travel).toBeGreaterThan(0);
