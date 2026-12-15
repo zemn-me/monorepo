@@ -426,6 +426,8 @@ export async function createReadingRoom(
 		);
 		return { spreads, pages, cover, depth: thickness(pages, cover) };
 	}
+	const annualWidth = 0.21,
+		annualHeight = 0.297;
 	const annuals = new Map(
 		years.map(year => {
 			measure.font = '35px Georgia';
@@ -452,24 +454,26 @@ export async function createReadingRoom(
 				pages <= 4
 					? {
 							kind: 'leaflet',
-							width: 0.105,
-							height: 0.148,
 							cover: 0.00016,
 						}
 					: pages <= 12
 						? {
 								kind: 'pamphlet',
-								width: 0.148,
-								height: 0.21,
 								cover: 0.00055,
 							}
 						: {
 								kind: 'annual',
-								width: 0.21,
-								height: 0.297,
 								cover: 0.0024,
 							};
-			return [year, { ...edition(spreads, format.cover), ...format }];
+			return [
+				year,
+				{
+					...edition(spreads, format.cover),
+					...format,
+					width: annualWidth,
+					height: annualHeight,
+				},
+			];
 		})
 	);
 	function volume(x, y, z, w, h, m) {
@@ -491,126 +495,145 @@ export async function createReadingRoom(
 		let x = 1.28;
 		while (x < 3.4) {
 			const referencePages = 2 * Math.round(160 + rand() * 480),
-				w = thickness(referencePages, 0.004),
-				h = 0.21 + rand() * (row === 4 ? 0.13 : 0.22);
+				w = thickness(referencePages, 0.004);
 			volume(
 				x + w / 2,
 				y,
 				-2.97,
 				w,
-				h,
+				annualHeight,
 				cloth[Math.floor(rand() * cloth.length)]
 			);
 			x += w + 0.008;
 		}
 	}
-	const spineTex = surface(perRow * 112, rowsUsed * 256, c => {
-		years.forEach((year, i) => {
-			const x = (i % perRow) * 112,
-				y = Math.floor(i / perRow) * 256;
-			const ed = annuals.get(year);
-			if (ed.kind !== 'annual') {
-				const leaflet = ed.kind === 'leaflet';
-				c.fillStyle = leaflet ? '#e6dbbb' : '#879685';
-				c.fillRect(x, y, 112, 256);
-				c.fillStyle = '#494638';
-				c.textAlign = 'center';
-				c.font = '14px Georgia';
-				c.fillText(
-					leaflet ? 'FIELD NOTE' : 'CHRONICLE',
-					x + 56,
-					y + 62
-				);
-				c.fillRect(x + 15, y + 77, 82, 1);
-				c.font = 'bold 34px Georgia';
-				c.fillText(year, x + 56, y + 122);
-				c.font = '16px Georgia';
-				c.fillText(ed.pages + ' pp.', x + 56, y + 162);
-				c.fillStyle = '#978969';
-				c.fillRect(x + 4, y + 2, 1, 252);
-				if (!leaflet)
-					for (const y0 of [54, 202]) c.fillRect(x + 2, y + y0, 5, 2);
-				return;
-			}
-			c.fillStyle = bindings[i % 6];
-			c.fillRect(x, y, 112, 256);
-			c.save();
-			c.globalAlpha = 0.36;
-			c.globalCompositeOperation = 'soft-light';
-			c.drawImage(hide.image, x, y, 112, 256);
-			c.restore();
-			const crown = c.createLinearGradient(x, 0, x + 112, 0);
-			crown.addColorStop(0, 'rgba(16,9,3,.6)');
-			crown.addColorStop(0.2, 'rgba(251,234,200,.14)');
-			crown.addColorStop(0.58, 'transparent');
-			crown.addColorStop(1, 'rgba(10,7,4,.52)');
-			c.fillStyle = crown;
-			c.fillRect(x, y, 112, 256);
-			c.strokeStyle = '#b09a68';
-			c.lineWidth = 2;
-			c.strokeRect(x + 7, y + 8, 98, 240);
-			c.fillStyle = '#e4cea0';
-			c.textAlign = 'center';
-			c.font = '14px Georgia';
-			c.fillText('ARCHIVE', x + 56, y + 81);
-			c.font = 'bold 33px Georgia';
-			c.fillText(year, x + 56, y + 129);
-			c.fillRect(x + 40, y + 147, 32, 1);
-			c.font = '12px Georgia';
-			c.fillText(annuals.get(year).pages + ' pp.', x + 56, y + 174);
-		});
-	}).texture;
-	const tilt = -0.2;
-	for (const base of shelfBases.slice(0, rowsUsed)) {
-		box(
-			timber,
-			shelfX,
-			base + 0.15 * Math.cos(tilt),
-			-2.91 + 0.15 * Math.sin(tilt),
-			2.2,
-			0.3,
-			0.014,
-			tilt
-		);
-		box(trim, shelfX, base + 0.006, -2.889, 2.2, 0.012, 0.013);
-	}
+	// A lengthwise date needs a 2.5 mm type body and 0.25 mm of clearance on either side.
+	const spineType = 0.0025;
+	const spineMargin = 0.00025;
+	const minSpine = spineType + 2 * spineMargin;
+	let nextBookX = 0;
 	years.forEach((year, i) => {
-		const ed = annuals.get(year),
-			w = ed.width,
-			h = ed.height,
-			x = 1.265 + (((i % perRow) + 0.5) * 2.2) / perRow,
-			base = shelfBases[Math.floor(i / perRow)];
-		// The sloping rack supports each format with its date facing the reader.
-		const normal = new T.Vector3(0, -Math.sin(tilt), Math.cos(tilt));
-		const z = -2.902 + (h * Math.sin(tilt)) / 2 + ed.depth / 2;
+		const ed = annuals.get(year);
+		const faceOut = ed.depth < minSpine;
+		const width = faceOut ? ed.width : ed.depth;
+		const depth = faceOut ? ed.depth : ed.width;
+		const base = shelfBases[Math.floor(i / perRow)];
+		if (i % perRow === 0) nextBookX = shelfX - 1.12;
+		// Bookends brace each run of upright spines between the display stands.
+		if (
+			!faceOut &&
+			i % perRow > 0 &&
+			annuals.get(years[i - 1]).depth < minSpine
+		) {
+			box(
+				brass,
+				nextBookX + 0.001,
+				base + 0.08,
+				-2.925,
+				0.002,
+				0.16,
+				0.14
+			);
+			nextBookX += 0.002;
+		}
+		const x = nextBookX + width / 2;
+		nextBookX += width + (faceOut ? 0.014 : 0.001);
+
+		if (
+			!faceOut &&
+			((i + 1) % perRow === 0 ||
+				i === years.length - 1 ||
+				annuals.get(years[i + 1]).depth < minSpine)
+		) {
+			box(
+				brass,
+				nextBookX + 0.001,
+				base + 0.08,
+				-2.925,
+				0.002,
+				0.16,
+				0.14
+			);
+			nextBookX += 0.006;
+		}
+
+		const tilt = faceOut ? -0.14 : 0;
+		const frontZ = -2.82;
+		const z =
+			frontZ -
+			(depth * Math.cos(tilt)) / 2 +
+			(ed.height * Math.sin(tilt)) / 2;
+		const y =
+			base +
+			(ed.height * Math.cos(tilt)) / 2 -
+			(depth * Math.sin(tilt)) / 2;
+		if (faceOut) {
+			// A narrow inclined back and a retaining lip support just this issue.
+			box(
+				timber,
+				x,
+				y + 0.006 * Math.sin(tilt),
+				z - (depth / 2 + 0.006) * Math.cos(tilt),
+				width * 0.88,
+				ed.height * 0.92,
+				0.012,
+				tilt
+			);
+			box(trim, x, base + 0.003, frontZ + 0.003, width, 0.006, 0.006);
+		}
 		const binding = mesh(
 			cube,
-			ed.kind === 'leaflet' ? paper : cloth[i % 6],
+			ed.kind === 'leaflet' ? paper : cloth[i % cloth.length],
 			x,
-			base +
-				(h * Math.cos(tilt)) / 2 +
-				(ed.depth * Math.abs(Math.sin(tilt))) / 2,
+			y,
 			z
 		);
 		binding.rotation.x = tilt;
-		binding.scale.set(w, h, ed.depth);
-		const geom = new T.PlaneGeometry(w, h),
-			uv = geom.attributes.uv;
-		for (let j = 0; j < 4; j++)
-			uv.setXY(
-				j,
-				((i % perRow) * 112 + uv.getX(j) * 112) / (perRow * 112),
-				1 -
-					(Math.floor(i / perRow) * 256 + (1 - uv.getY(j)) * 256) /
-						(rowsUsed * 256)
-			);
-		const face = mesh(geom, mat(0xffffff, { map: spineTex }), 0, 0, 0);
-		face.position
-			.copy(binding.position)
-			.addScaledVector(normal, ed.depth / 2 + 0.0001);
-		face.rotation.x = tilt;
-		Object.assign(face.userData, { year, body: binding, edition: ed });
-		targets.push(face);
+		binding.scale.set(width, ed.height, depth);
+
+		// Paint at a constant physical scale so a narrow spine never squeezes its type.
+		const pixelsPerMetre = faceOut ? 1800 : 4096;
+		const texture = surface(
+			Math.ceil(width * pixelsPerMetre),
+			Math.ceil(ed.height * pixelsPerMetre),
+			(c, w, h) => {
+				const lightPaper = ed.kind !== 'annual';
+				c.fillStyle = lightPaper
+					? ed.kind === 'leaflet'
+						? '#e6dbbb'
+						: '#879685'
+					: bindings[i % bindings.length];
+				c.fillRect(0, 0, w, h);
+				c.fillStyle = lightPaper ? '#494638' : '#e4cea0';
+				c.translate(w / 2, h / 2);
+				c.textAlign = 'center';
+				c.textBaseline = 'middle';
+				if (faceOut) {
+					c.font = 'small-caps 22px Georgia';
+					c.fillText('Annual record', 0, -h * 0.19);
+					c.font = 'bold 54px Georgia';
+					c.fillText(year, 0, -h * 0.06);
+					c.font = '19px Georgia';
+					c.fillText(ed.pages + ' pp.', 0, h * 0.08);
+				} else {
+					c.rotate(Math.PI / 2);
+					c.font =
+						'bold ' +
+						Math.min(0.012, width - 2 * spineMargin) *
+							pixelsPerMetre +
+						'px Georgia';
+					c.fillText('Annual record  ·  ' + year, 0, 0, h * 0.8);
+				}
+			}
+		).texture;
+		const label = new T.Mesh(
+			new T.PlaneGeometry(1, 1),
+			mat(0xffffff, { map: texture })
+		);
+		label.position.z = 0.5 + 0.0001 / depth;
+		binding.add(label);
+		Object.assign(binding.userData, { year, body: binding, edition: ed });
+		targets.push(binding);
 	});
 	// Preserve the knotted pile and borders at full resolution, including contact under the furniture.
 	const carpet = surface(2048, 1320, (c, w, h) => {
@@ -2161,7 +2184,7 @@ export async function createReadingRoom(
 	function handling(obj, settingDown) {
 		if (!sound) return;
 		const { body, edition: ed, year, title } = obj.userData;
-		const area = body.scale.x * (year ? body.scale.y : body.scale.z);
+		const area = year ? ed.width * ed.height : body.scale.x * body.scale.z;
 		// 85 g/m² book paper. Cover mass is volume times an estimated board density.
 		const grams =
 			area *
