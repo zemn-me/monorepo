@@ -25,6 +25,7 @@ const viewpoints = [
 	'Writing table',
 	'Window',
 	'At the chart',
+	'Wall instruments',
 ];
 const photographs = [
 	[assets.entrance, 'From the doorway'],
