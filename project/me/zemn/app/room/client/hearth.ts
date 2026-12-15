@@ -1,3 +1,5 @@
+import { furnishHearth } from './hearth-furniture.js';
+import { fireSurface } from './fire-surfaces.js';
 import * as T from 'three';
 import { buildGrateFire } from './grate-fire.js';
 import type { SceneWorkshop } from './scene-workshop.js';
@@ -8,15 +10,21 @@ import { soundsLike } from './contact-material.js';
 // Against the blind north wall, clear of the door, its wiring and both desks.
 export const hearthFootprint = {
 	x: 1.46,
-	z: shell.north - 0.33,
+	z: shell.north - 0.43,
 	halfX: 0.73,
-	halfZ: 0.33,
+	halfZ: 0.43,
 };
 
 export function buildHearth(w: SceneWorkshop) {
 	const { x } = hearthFootprint,
 		back = shell.north;
-	const slate = w.mat(0x494648, { roughness: 0.8 });
+	const masonry = fireSurface('masonry').skin;
+	const slate = w.mat(0x6b6866, {
+		map: masonry,
+		bumpMap: masonry,
+		bumpScale: 0.002,
+		roughness: 0.91,
+	});
 	const iron = soundsLike(
 		w.mat(0x545552, { metalness: 0.26, roughness: 0.56 }),
 		'metal'
@@ -60,10 +68,25 @@ export function buildHearth(w: SceneWorkshop) {
 		);
 		w.box(w.cream, x + side * 0.645, 3.39, back - 0.14, 0.04, 0.13, 0.23);
 	}
-	w.box(slate, x, 0.023, back - 0.33, 1.46, 0.046, 0.66);
+	w.box(
+		slate,
+		x,
+		0.023,
+		hearthFootprint.z,
+		2 * hearthFootprint.halfX,
+		0.046,
+		2 * hearthFootprint.halfZ
+	);
 	const front = back - 0.36;
 	const mortar = w.mat(0x322b26, { roughness: 1 });
-	const firebrick = w.mat(0x594037, { roughness: 0.98 });
+	const firebricks = Array.from({ length: 7 }, (_, i) =>
+		w.mat(new T.Color(0x74564a).multiplyScalar(0.27 + i * 0.125), {
+			map: masonry,
+			bumpMap: masonry,
+			bumpScale: 0.0016,
+			roughness: 0.99,
+		})
+	);
 	w.box(mortar, x, 0.45, front + 0.18, 0.97, 0.82, 0.025);
 	for (let row = 0; row < 10; row++) {
 		for (let column = -2; column <= 2; column++) {
@@ -77,7 +100,21 @@ export function buildHearth(w: SceneWorkshop) {
 			);
 			if (right > left)
 				w.box(
-					firebrick,
+					firebricks[
+						Math.min(
+							6,
+							Math.floor(
+								1 +
+									4 *
+										Math.min(
+											1,
+											Math.abs(column) * 0.36 +
+												(9 - row) * 0.09
+										) +
+									(1 + Math.sin(row * 9 + column * 5)) * 0.68
+							)
+						)
+					]!,
 					x + (left + right) / 2,
 					0.087 + 0.078 * row,
 					front + 0.166,
@@ -164,6 +201,7 @@ export function buildHearth(w: SceneWorkshop) {
 		clay
 	);
 	w.disc(w.black, x, shell.ceiling + 1.701, back - 0.13, 0.095, 0.002);
+	furnishHearth(w, x, front);
 	const fire = buildGrateFire(w, x, front);
 	return {
 		position: fire.position,

@@ -1,3 +1,4 @@
+import { fireSurface } from './fire-surfaces.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
 
@@ -8,33 +9,96 @@ export function buildGrateFire(w: SceneWorkshop, x: number, front: number) {
 		w.box(iron, x + dx, 0.13, front + 0.04, 0.019, 0.16, 0.14);
 	for (const y of [0.135, 0.19])
 		w.box(iron, x, y, front - 0.028, 0.5, 0.018, 0.015);
-	// The incandescent bed shows through the gaps between faceted, ash-dark coals.
-	const embers = w.mat(0x5d2216, { emissive: 0xed4708 });
-	w.box(embers, x, 0.151, front + 0.055, 0.445, 0.028, 0.128);
-	const char = w.mat(0x302624, { roughness: 1, flatShading: true });
-	const coal = new T.IcosahedronGeometry(1, 0);
-	for (let i = 0; i < 24; i++) {
-		const row = Math.floor(i / 8);
+	// Open firebars support two irregular layers of coal. Small cinders fall below.
+	for (let i = 0; i < 9; i++)
+		w.box(
+			iron,
+			x + (i - 4) * 0.052,
+			0.147,
+			front + 0.052,
+			0.012,
+			0.014,
+			0.154
+		);
+	const maps = fireSurface('coal');
+	const embers = w.mat(0xffffff, {
+		map: maps.skin,
+		bumpMap: maps.skin,
+		bumpScale: 0.0024,
+		emissive: 0xffffff,
+		emissiveMap: maps.heat,
+		roughness: 0.97,
+	});
+	const lumps = Array.from({ length: 6 }, (_, k) => {
+		const shape = new T.IcosahedronGeometry(1, 4);
+		const pts = shape.getAttribute('position');
+		for (let n = 0; n < pts.count; n++) {
+			const a = pts.getX(n),
+				b = pts.getY(n),
+				c = pts.getZ(n);
+			const r =
+				0.9 +
+				0.15 * Math.sin(4 * a + 3 * c + k) * Math.sin(5 * b - k) +
+				0.09 * Math.cos(7 * c + 2 * a);
+			pts.setXYZ(n, r * a, r * b, r * c);
+		}
+		// Preserve the continuous pre-deformation normals across the UV seams.
+		return shape;
+	});
+	let seed = 621;
+	const random = () =>
+		(seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
+	for (let i = 0; i < 48; i++) {
+		const upper = i >= 30,
+			index = upper ? i - 30 : i,
+			cols = upper ? 6 : 10;
+		const col = index % cols,
+			row = Math.floor(index / cols);
+		const px =
+			(col - (cols - 1) / 2) * (upper ? 0.065 : 0.044) +
+			(random() - 0.5) * 0.022;
+		const z = (row - 1) * 0.045 + (random() - 0.5) * 0.023;
 		w.solid(
-			coal,
-			char,
-			x + ((i % 8) - 3.5) * 0.054 + 0.009 * Math.sin(i * 1.7),
-			0.171 + 0.008 * Math.sin(i * 2.3),
-			front + 0.012 + row * 0.043,
-			0.035,
-			0.021 + 0.008 * Math.cos(i),
-			0.032,
-			i,
-			i * 0.9,
-			i * 0.4
+			lumps[i % lumps.length]!,
+			embers,
+			x + px,
+			(upper ? 0.196 : 0.166) + random() * 0.014,
+			position.z + z,
+			0.028 + random() * 0.022,
+			0.022 + random() * 0.016,
+			0.029 + random() * 0.012,
+			random() * 3,
+			random() * 6,
+			random() * 2
 		);
 	}
+	const ash = w.mat(0x63594e, { roughness: 1, map: maps.skin });
+	for (let i = 0; i < 45; i++) {
+		const r = 0.002 + 0.008 * random();
+		w.solid(
+			lumps[i % 6]!,
+			ash,
+			x + (random() - 0.5) * 0.55,
+			0.048 + r * 0.4,
+			front - 0.07 + (random() - 0.5) * 0.13,
+			r,
+			r * 0.46,
+			r * 0.8,
+			0,
+			random() * 6,
+			0
+		);
+	}
+	embers.addEventListener('dispose', () => maps.heat?.dispose());
 	// Integrate moving wisps through a single small volume, sampled along each eye's ray.
 	const flame = new T.ShaderMaterial({
-		uniforms: { time: { value: 0 }, strength: { value: 0 } },
+		uniforms: {
+			time: { value: 0 },
+			strength: { value: 0 },
+		},
 		transparent: true,
 		depthWrite: false,
-		blending: T.AdditiveBlending,
+
 		vertexShader: `
 			varying vec3 entry;
 			varying vec3 eye;
@@ -48,34 +112,84 @@ export function buildGrateFire(w: SceneWorkshop, x: number, front: number) {
 			varying vec3 eye;
 			uniform float time;
 			uniform float strength;
+
+			float hash3(vec3 p) {
+                    p=fract(p*vec3(.1031,.11369,.13787));
+                    p+=dot(p,p.yxz+19.19);
+                    return fract((p.x+p.y)*p.z);
+                }
+                float noise3(vec3 p) {
+                    vec3 i=floor(p), f=fract(p);
+                    f=f*f*(3.-2.*f);
+                    vec4 v=mix(vec4(hash3(i),hash3(i+vec3(0,1,0)),hash3(i+vec3(0,0,1)),hash3(i+vec3(0,1,1))),
+                        vec4(hash3(i+vec3(1,0,0)),hash3(i+vec3(1,1,0)),hash3(i+vec3(1,0,1)),hash3(i+1.)),f.x);
+                    return mix(mix(v.x,v.y,f.y),mix(v.z,v.w,f.y),f.z);
+                }
 			void main() {
-				vec3 dir = normalize(entry - eye);
-				vec3 face = mix(vec3(-1.), vec3(1.), step(vec3(0.), dir));
-				vec3 farSide = (0.5 - entry*face) / max(abs(dir),vec3(0.00001));
-				float stride = min(min(farSide.x, farSide.y), farSide.z) / 18.;
-				vec3 light = vec3(0.);
-				for (int i = 0; i < 18; ++i) {
-					vec3 p = entry + (float(i)+0.5)*stride*dir;
-					float h = (p.y+0.5) / max(0.02,strength);
-					float drift = sin(9.*h - 4.1*time + p.z*5.) + 0.5*sin(16.*h - 6.7*time + p.x*12.);
-					float u = p.x + drift*(0.012+0.037*h);
-					float plume = 0.53 + 0.22*cos(u*36. + p.z*5.) + 0.19*sin(u*19. + time*2.2) + 0.09*cos(u*55.-3.*time);
-					float edge = plume - h - 2.5*p.z*p.z - 2.4*u*u;
-					float density = smoothstep(0.,0.22,edge) * smoothstep(0.,0.07,h) * (1.-smoothstep(0.37,0.49,abs(p.x)));
-					vec3 colour = mix(vec3(1.,0.115,0.014), vec3(1.6,0.74,0.16), smoothstep(0.02,0.5,edge));
-					light += density * colour * stride * 4.;
-				}
-				gl_FragColor = vec4(light*strength,1.);
-				#include <colorspace_fragment>
+				vec3 dir=normalize(entry-eye);
+				vec3 face=mix(vec3(-1.),vec3(1.),step(vec3(0.),dir));
+				vec3 farSide=(0.5-entry*face)/max(abs(dir),vec3(.00001));
+				float stride=min(min(farSide.x,farSide.y),farSide.z)/48.;
+                float jitter=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))));
+				vec3 light=vec3(0.);
+                float transmission=1.;
+                for(int i=0;i<48;i++){
+                    vec3 p=entry+(float(i)+jitter)*stride*dir;
+                    float h=(p.y+.5)/max(.02,strength);
+                    vec3 flow=vec3(p.x*9.,h*3.-time*2.6,p.z*2.4);
+                    float eddy=noise3(flow);
+                    float fold=noise3(flow*2.24+2.*eddy);
+                    vec2 foot=p.xz+(.06+.31*h)*vec2(eddy-.5,fold-.5);
+                    float channels=noise3(vec3(foot.x*17.,.8,foot.y*4.));
+                    float clinker=noise3(vec3(foot.x*12.3,foot.y*7.2,7.1));
+                    float root=.036+.18*clinker;
+                    float vent=smoothstep(.34,.68,channels+.17*(eddy-.5));
+                    float fuel=.07+.87*channels+.55*(eddy-.5)+.33*(fold-.5);
+                    float gap=mix(vent,1.,smoothstep(root+.045,.48,h));
+                    float envelope=fuel-h-1.55*abs(foot.y)-2.2*foot.x*foot.x;
+                    // Thin, convected folds of luminous soot within the broader plume.
+                    vec3 curl=flow*3.6+vec3(2.6*fold,eddy,2.*fold);
+                    float wrinkle=noise3(curl)+.25*noise3(2.1*curl);
+                    float sheet=smoothstep(-.045,.07,envelope+.095*(wrinkle-.63));
+                    float seam=(1.-smoothstep(.015,.19,abs(wrinkle-.60)));
+                    float edge=(1.-smoothstep(.38,.49,abs(p.x)))*(1.-smoothstep(.32,.49,abs(p.z)));
+                    float opacity=1.-exp(-stride*edge*smoothstep(root-.045,root+.035,h)*gap*strength*((5.7+12.*seam)*sheet));
+                    // Soot cools as the entrained air thins the tip of each tongue.
+                    float temp=clamp(.14+1.65*envelope+.32*(1.-h)+.12*(fold-.5)+.36*(wrinkle-.62)+.16*(seam-.5),0.,1.);
+                    vec3 colour=vec3(.97,.038+.89*temp*temp,.002+.23*pow(temp,4.));
+                    float jet=vent*smoothstep(.58,.79,clinker)*(1.-smoothstep(root,root+.075,h));
+                    colour=mix(colour,vec3(.23,.14,.30),.45*jet);
+                    light+=transmission*opacity*colour;
+                    transmission*=1.-opacity;
+                }
+                float alpha=1.-transmission;
+                gl_FragColor=vec4(light/max(.0001,alpha),alpha);
+                #include <colorspace_fragment>
 			}`,
 	});
 	const tongues = w.mesh(w.cube, flame, x, 0.359, position.z);
 	tongues.name = 'Coal fire';
 	tongues.userData.emitsLight = true;
 	tongues.scale.set(0.5, 0.38, 0.145);
-	const glow = new T.PointLight(0xff9c46, 0, 3.5, 2);
+
+	const glow = new T.PointLight(0xff9c46, 0, 3.5, 0.7);
 	glow.name = 'Firelight';
-	glow.position.set(x, 0.31, front - 0.085);
+	glow.position.set(x, 0.27, front + 0.042);
+	glow.castShadow = false;
+	// The mouth admits firelight onto the hearthstone through the front bars.
+	const spill = new T.SpotLight(0xff9c46, 0, 3.5, 1.22, 0.6, 1);
+	spill.position.copy(glow.position);
+	spill.target.position.set(x, 0.04, front - 0.52);
+	spill.castShadow = true;
+	spill.shadow.mapSize.set(512, 512);
+	spill.shadow.camera.near = 0.025;
+	spill.shadow.bias = -0.0003;
+	spill.shadow.autoUpdate = false;
+	spill.shadow.needsUpdate = true;
+	spill.visible = false;
+	flame.addEventListener('dispose', () => spill.dispose());
+	w.scene.add(spill, spill.target);
+	let shadowLit = false;
 	w.scene.add(glow);
 	let strength = 0;
 	return {
@@ -91,12 +205,17 @@ export function buildGrateFire(w: SceneWorkshop, x: number, front: number) {
 			const time = (flame.uniforms.time!.value += dt);
 			tongues.visible = glow.visible = strength > 0;
 			flame.uniforms.strength!.value = strength;
-			embers.emissiveIntensity = strength * 0.75;
+			embers.emissiveIntensity =
+				strength * (1.35 + 0.12 * Math.sin(time * 1.9));
+			if (lit && !shadowLit) spill.shadow.needsUpdate = true;
+			shadowLit = lit;
 			glow.intensity =
 				strength *
 				(1.6 +
 					0.23 * Math.sin(time * 7.1) +
 					0.13 * Math.sin(time * 12.7));
+			spill.visible = glow.visible;
+			spill.intensity = glow.intensity * 0.75;
 			return strength;
 		},
 	};
