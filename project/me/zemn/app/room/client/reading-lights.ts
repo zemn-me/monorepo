@@ -1,6 +1,6 @@
 import { buildEmeralite } from './emeralite.js';
 import { buildFloorLamp } from './floor-lamp.js';
-import { shell, writingDeskCentre } from './room-dimensions.js';
+import { panelFieldDepth, shell, writingDeskCentre } from './room-dimensions.js';
 import { entryLightSwitch, wallSwitch, lampFlex } from './light-switch.js';
 import type { StudyAudio } from './room-audio.js';
 import * as T from 'three';
@@ -56,7 +56,7 @@ export function buildReadingLights(
 		workshop,
 		targets,
 		scene,
-		[0.58, 0.56, shell.south + 0.08],
+		[0.89, 0.56, shell.south + panelFieldDepth],
 		0,
 		'Desk lamp socket',
 		on => {

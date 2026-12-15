@@ -4,12 +4,12 @@ import * as T from 'three';
 import { buildGrateFire } from './grate-fire.js';
 import type { SceneWorkshop } from './scene-workshop.js';
 import { railTop } from './picture-rail.js';
-import { shell } from './room-dimensions.js';
+import { chimneyBreast, shell } from './room-dimensions.js';
 import { soundsLike } from './contact-material.js';
 
 // Against the blind north wall, clear of the door, its wiring and both desks.
 export const hearthFootprint = {
-	x: 1.46,
+	x: chimneyBreast.x,
 	z: shell.north - 0.43,
 	halfX: 0.73,
 	halfZ: 0.43,
@@ -40,14 +40,14 @@ export function buildHearth(w: SceneWorkshop) {
 		x,
 		(shell.ceiling + lintel) / 2,
 		back - 0.145,
-		1.25,
+		chimneyBreast.width,
 		shell.ceiling - lintel,
 		0.38
 	);
 	for (const side of [-1, 1])
 		w.box(
 			w.green,
-			x + side * 0.485,
+			x + side * (chimneyBreast.width / 2 - 0.14),
 			lintel / 2,
 			back - 0.145,
 			0.28,

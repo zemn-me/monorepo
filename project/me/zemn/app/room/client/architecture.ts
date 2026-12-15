@@ -1,4 +1,5 @@
-import { masonryDepth, shell, skirtingProjection, studyWindows, windowHead, windowSill } from './room-dimensions.js';
+import { masonryDepth, shell, studyWindows, windowHead, windowSill } from './room-dimensions.js';
+import { buildWainscoting } from './wainscoting.js';
 import { buildPictureRail } from './picture-rail.js';
 import { soundsLike } from './contact-material.js';
 import * as T from 'three';
@@ -10,7 +11,7 @@ export function buildArchitecture(
 	floorMap: T.Texture,
 	targets: T.Object3D[]
 ) {
-	const { mat, timber, trim, green, panelGreen, cream, box } = workshop;
+	const { mat, timber, trim, green, cream, box } = workshop;
 	const { east, west, south, north, ceiling } = shell;
 	const width = west - east, depth = north - south;
 	const cx = (east + west) / 2, cz = (south + north) / 2;
@@ -27,43 +28,17 @@ export function buildArchitecture(
 			end - start, ceiling, thickness);
 	box(green, doorway.x, (ceiling + doorway.openingHeight) / 2, north + thickness / 2,
 		doorway.openingWidth, ceiling - doorway.openingHeight, thickness);
-	const dado = windowSill - 0.07;
-	for (const [material, y, height, projection] of [
-		[panelGreen, dado / 2, dado, 0.06],
-		[trim, 0.1, 0.18, skirtingProjection],
-		[trim, dado, 0.075, 0.16],
-		[cream, ceiling - 0.065, 0.13, 0.18],
-		[cream, ceiling - 0.143, 0.026, 0.13],
+	buildWainscoting(workshop);
+	for (const [y, height, projection] of [
+		[ceiling - 0.065, 0.13, 0.18],
+		[ceiling - 0.143, 0.026, 0.13],
 	] as const) {
-		for (const wall of [south, north]) {
-			const z = wall + (wall === south ? 1 : -1) * projection / 2;
-			if (wall === north && y < doorway.openingHeight) {
-				for (const [start, end] of [
-					[east, doorway.x - doorway.casingWidth / 2],
-					[doorway.x + doorway.casingWidth / 2, west],
-				] as const)
-					box(material, (start + end) / 2, y, z, end - start, height, projection);
-			} else box(material, cx, y, z, width, height, projection);
-		}
+		for (const wall of [south, north])
+			box(cream, cx, y, wall + (wall === south ? 1 : -1) * projection / 2,
+				width, height, projection);
 		for (const wall of [east, west])
-			box(material, wall + (wall === east ? 1 : -1) * projection / 2,
+			box(cream, wall + (wall === east ? 1 : -1) * projection / 2,
 				y, cz, projection, height, depth - 2 * projection);
-	}
-	const rows = Math.round(depth / 0.88), columns = Math.round(width / 0.88);
-	for (let i = 0; i < columns; i++) {
-		const x = east + width * (i + 0.5) / columns;
-		for (const wall of [south, north]) {
-			if (wall === north && Math.abs(x - doorway.x) < doorway.casingWidth / 2 + 0.028)
-				continue;
-			box(green, x, dado / 2, wall + (wall === south ? 0.07 : -0.07),
-				0.055, dado - 0.17, 0.04);
-		}
-	}
-	for (let i = 0; i < rows; i++) {
-		const z = south + depth * (i + 0.5) / rows;
-		for (const wall of [east, west])
-			box(green, wall + (wall === east ? 0.07 : -0.07), dado / 2, z,
-				0.04, dado - 0.17, 0.055);
 	}
 	buildPictureRail(workshop);
 	for (const window of studyWindows) {
