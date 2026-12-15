@@ -1,4 +1,3 @@
-import type { buildChartBureau } from './bureau.js';
 import type { Climate } from './weather.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
@@ -10,7 +9,7 @@ export function buildWindowWeather(
 	renderer: T.WebGLRenderer,
 	landscape: T.CubeTexture,
 	lights: readonly [T.Light, T.Light, T.Light],
-	bureau: ReturnType<typeof buildChartBureau>,
+	setDaylight: (latitude: number, declination: number) => void,
 	sun: T.DirectionalLight,
 	skyLight: T.HemisphereLight,
 	skyColour: T.Color
@@ -83,7 +82,7 @@ export function buildWindowWeather(
 		climate = studyClimate.state(date);
 		const w = climate;
 		scene.userData.climate = w;
-		bureau.setDaylight(w.latitude, w.dec);
+		setDaylight(w.latitude, w.dec);
 		// The hemisphere light represents diffuse sky through the window.
 		skyLight.intensity = 0.14 + w.daylight * (0.52 + 0.34 * w.cloud);
 		skyColour.setRGB(

@@ -265,40 +265,6 @@ export function buildChartBureau({
 			slip.rotation.y = 0.025 * Math.sin(i * 3 + k);
 		}
 	}
-	// A fan-shaped scale shares the clock case. Its brass pointer reads hours of sunlight.
-	const scale = surface(820, 292, (c, w, h) => {
-		c.fillStyle = '#252f2d';
-		c.fillRect(0, 0, w, h);
-		c.textAlign = 'center';
-		c.fillStyle = '#e3d4a5';
-		c.font = '28px Georgia';
-		c.fillText('DURATION OF DAYLIGHT', 410, 44);
-		c.strokeStyle = '#b69a65';
-		c.lineWidth = 2;
-		c.strokeRect(9, 9, w - 18, h - 18);
-		for (let i = 0; i <= 24; i++) {
-			const a = ((i - 12) * Math.PI) / 36,
-				dx = Math.sin(a),
-				dy = -Math.cos(a);
-			c.beginPath();
-			c.moveTo(410 + dx * 231, 325 + dy * 231);
-			c.lineTo(
-				410 + dx * (i % 3 ? 221 : 211),
-				325 + dy * (i % 3 ? 221 : 211)
-			);
-			c.stroke();
-			if (i % 6 === 0) {
-				c.font = '25px Georgia';
-				c.fillText(i + 'h', 410 + dx * 183, 330 + dy * 183);
-			}
-		}
-	}).texture;
-	plate(0, 1.445, 0.181, 0.68, 0.242, scale);
-	const pivot = new T.Group();
-	pivot.position.set(0, 1.445 + 0.121 - (325 * 0.68) / 820, 0.193);
-	cabinet.add(pivot);
-	board(0, 0.129, 0, 0.006, 0.125, 0.006, brass, pivot);
-	bead(0, 0, 0, 0.013, brass, pivot);
 	// Flat-file drawers flank a clear kneehole, with their chart rolls stored lengthwise.
 	const drawers: {
 		drawer: T.Group;
@@ -358,19 +324,6 @@ export function buildChartBureau({
 		}
 	}
 	return {
-		setDaylight(latitude: number, declination: number) {
-			const limit = Math.max(
-				-1,
-				Math.min(
-					1,
-					-Math.tan((latitude * Math.PI) / 180) *
-						Math.tan(declination)
-				)
-			);
-			const hours = (24 * Math.acos(limit)) / Math.PI;
-			pivot.rotation.z = (-(hours - 12) * Math.PI) / 36;
-			pivot.userData.daylightHours = hours;
-		},
 		animate(dt: number, drawerMotion: DrawerMotion) {
 			for (const record of drawers) {
 				const { drawer, open } = record,

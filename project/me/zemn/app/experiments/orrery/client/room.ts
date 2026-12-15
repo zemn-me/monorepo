@@ -22,6 +22,7 @@ import { buildReadingLights } from './reading-lights.js';
 import { buildBureauLight } from './bureau-light.js';
 import { buildBookcase } from './bookcase.js';
 import { buildWritingTable } from './writing-table.js';
+import { buildInstrumentPanel } from './instrument-panel.js';
 import { buildClock, clockLogo } from './clock.js';
 import { buildArchiveFolio } from './archive-folio.js';
 import { buildWindowWeather } from './window-weather.js';
@@ -137,7 +138,8 @@ export async function createReadingRoom(
 	sun.shadow.bias = -0.00012;
 	hangCurtains(workshop);
 	buildWritingTable(workshop, archive, hide, profile, targets);
-	const { clock, setTime, meterEvents } = buildClock(workshop, logo);
+	const instruments = buildInstrumentPanel(workshop);
+	const { clock, setTime } = buildClock(workshop, logo);
 	const folio = buildArchiveFolio(
 		workshop,
 		archive,
@@ -178,7 +180,7 @@ export async function createReadingRoom(
 		renderer,
 		landscape,
 		[lighting.lamp, lighting.pendant, bureauLight.bureauLamp],
-		bureau,
+		instruments.setDaylight,
 		sun,
 		skyLight,
 		scene.background
@@ -263,7 +265,7 @@ export async function createReadingRoom(
 	function close() {
 		if (closed) return;
 		closed = true;
-		meterEvents.abort();
+		instruments.disconnect();
 		sound?.close();
 		reading.close();
 		renderer.setAnimationLoop(null);
