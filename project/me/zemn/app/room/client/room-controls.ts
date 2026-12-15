@@ -57,7 +57,9 @@ export function createRoomControls({
 	const { basket, drawers } = desk;
 	const contact = new T.Vector3();
 	let rigHeight = 0;
+	let inGarden = false;
 	function enterDoorway() {
+		inGarden = false;
 		const eye = [-1.6, 1.65, 2.08] as const,
 			at = [0.1, 1.35, -1.49] as const;
 		if (session) {
@@ -132,8 +134,13 @@ export function createRoomControls({
 	function withinGrounds(x: number, z: number) {
 		return inHouse(x, z) || (Math.abs(x) <= 72 && z <= 0 && z >= -75);
 	}
+	// Keep ordinary garden walks on the forecourt, clear of the entrance wing.
+	function inForecourt(x: number, z: number) {
+		return x >= -2.45 && x <= 3.55 && z >= -12.5 && z <= shell.south - 0.5;
+	}
 	function canStand(x: number, z: number) {
 		if (exploring()) return withinGrounds(x, z);
+		if (inGarden) return inForecourt(x, z);
 		return (
 			Math.abs(x) <= 3.55 &&
 			z >= southLimit(x) &&
@@ -143,6 +150,11 @@ export function createRoomControls({
 	}
 	function walk(point: T.Vector3) {
 		const free = exploring();
+		if (inGarden && !free) {
+			if (inForecourt(point.x, point.z))
+				placeViewer(point.x, point.z, gardenHeight(point.x, point.z));
+			return;
+		}
 		if (free && !withinGrounds(point.x, point.z)) return;
 		const x = free ? point.x : T.MathUtils.clamp(point.x, -3.55, 3.55);
 		const z = free
@@ -150,6 +162,9 @@ export function createRoomControls({
 			: T.MathUtils.clamp(point.z, southLimit(x), 3.1);
 		if (!free && occupied(x, z)) return;
 		const elevation = free && !inHouse(x, z) ? gardenHeight(x, z) : 0;
+		placeViewer(x, z, elevation);
+	}
+	function placeViewer(x: number, z: number, elevation: number) {
 		const old = session
 			? rig.localToWorld(contact.copy(localHead))
 			: camera.position;
@@ -166,7 +181,9 @@ export function createRoomControls({
 		if (moved) stepAt(x, z);
 	}
 	function availableTarget(obj: T.Object3D) {
-		if (obj === spread || (obj === ground && !exploring())) return false;
+		if (obj === spread || (obj === ground && !exploring() && !inGarden)) return false;
+		if (inGarden && !exploring() && obj !== ground &&
+			!obj.userData.toggleSash && obj.userData.action !== 'window-passage') return false;
 		for (let p: T.Object3D | null = obj; p; p = p.parent)
 			if (!p.visible) return false;
 		return true;
@@ -229,7 +246,8 @@ export function createRoomControls({
 				solidHit && hit && solidHit.distance + 0.018 < hit.distance;
 			if (
 				solidHit?.object instanceof T.Mesh &&
-				(hit?.object !== floorTarget || blocked)
+				(hit?.object !== floorTarget || blocked) &&
+				(blocked || hit?.object.userData.action !== 'window-passage')
 			) {
 				const materials = solidHit.object.material;
 				const material = Array.isArray(materials)
@@ -261,6 +279,14 @@ export function createRoomControls({
 		}
 		if (data.openAppointments) {
 			data.openAppointments();
+			return;
+		}
+		if (data.action === 'window-passage') {
+			const eye = session ? rig.localToWorld(contact.copy(localHead)) : camera.position;
+			inGarden = eye.z > obj.position.z;
+			const x = obj.position.x;
+			const z = shell.south + (inGarden ? -1.15 : 1.05);
+			placeViewer(x, z, inGarden ? gardenHeight(x, z) : 0);
 			return;
 		}
 		if (data.toggleSash) {
@@ -509,7 +535,7 @@ export function createRoomControls({
 			wasExploring = free;
 			desktop?.advance(dt);
 			if (
-				free &&
+				(free || inGarden) &&
 				!session &&
 				!inHouse(camera.position.x, camera.position.z)
 			)

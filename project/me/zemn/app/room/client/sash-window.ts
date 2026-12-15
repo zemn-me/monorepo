@@ -106,6 +106,24 @@ export function buildSashWindow(
 		});
 		return sash;
 	});
+	const plane = new T.PlaneGeometry(1, 1);
+	const invisible = new T.MeshBasicMaterial({ visible: false, side: T.DoubleSide });
+	const passages = ['lower', 'upper'].map(end => {
+		const passage = new T.Mesh(plane, invisible);
+		passage.name = `Open ${end} window space`;
+		passage.position.set(centre, sashBottom, -3.39);
+		passage.scale.x = sashWidth;
+		passage.userData.action = 'window-passage';
+		passage.visible = false;
+		scene.add(passage);
+		targets.push(passage);
+		return passage;
+	});
+	function fitPassage(passage: T.Mesh, bottom: number, top: number) {
+		passage.visible = top - bottom >= 0.55;
+		passage.position.y = (bottom + top) / 2;
+		passage.scale.y = Math.max(0, top - bottom);
+	}
 	let latch = 0;
 	return {
 		sashes,
@@ -128,6 +146,10 @@ export function buildSashWindow(
 					i * (sashHeight - meetingOverlap) +
 					(i === 0 ? 1 : -1) * stroke * t * t * (3 - 2 * t);
 			}
+			const lower = sashes[0]!.position.y;
+			const upper = sashes[1]!.position.y;
+			fitPassage(passages[0]!, sashBottom, Math.min(lower, upper));
+			fitPassage(passages[1]!, Math.max(lower, upper) + sashHeight, sashBottom + 2 * sashHeight - meetingOverlap);
 		},
 	};
 }
