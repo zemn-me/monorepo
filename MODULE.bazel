@@ -880,6 +880,14 @@ http_archive(
 
 http_file = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_file")
 
+http_file(
+    name = "orrery_aframe",
+    downloaded_file_path = "aframe.min.js",
+    sha256 = "dca046a39e6b5f7e988167fd6101405a38d68804162e4c981f4706127c4b6071",
+    urls = ["https://aframe.io/releases/1.7.1/aframe.min.js"],
+)
+
+
 # renovate:
 # 	datasource=github-releases
 # 	versioning=semver

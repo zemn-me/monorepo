@@ -1,0 +1,68 @@
+load("@aspect_rules_ts//ts:defs.bzl", "ts_project")
+load("@rules_pkg//pkg:mappings.bzl", "pkg_files", "strip_prefix")
+load("@rules_pkg//pkg:tar.bzl", "pkg_tar")
+load("//bzl:rules.bzl", "bazel_lint")
+load("//py:rules.bzl", "py_binary")
+
+ts_project(
+    name = "client",
+    srcs = glob(["client/*.ts"]),
+    tsconfig = "tsconfig.json",
+)
+
+py_binary(
+    name = "synthesize",
+    srcs = ["synthesize.py"],
+)
+
+genrule(
+    name = "sound_bank",
+    outs = ["sounds/" + name + ".wav" for name in [
+        "book60",
+        "book200",
+        "book600",
+        "paper0",
+        "paper1",
+        "paper2",
+        "rain",
+        "tick",
+        "tock",
+    ]],
+    cmd = "$(execpath :synthesize) $(RULEDIR)/sounds",
+    tools = [":synthesize"],
+)
+
+pkg_files(
+    name = "runtime",
+    srcs = [
+        ":client",
+        "@orrery_aframe//file",
+    ],
+    strip_prefix = strip_prefix.files_only(),
+)
+
+pkg_files(
+    name = "assets",
+    srcs = glob([
+        "*.html",
+        "*.css",
+        "*.jpg",
+        "blender/**",
+        "materials/**",
+        "photographs/**",
+    ]) + [":sound_bank"],
+    strip_prefix = strip_prefix.from_pkg(),
+)
+
+pkg_tar(
+    name = "site",
+    srcs = [
+        ":assets",
+        ":runtime",
+    ],
+)
+
+bazel_lint(
+    name = "bazel_lint",
+    srcs = ["BUILD.bazel"],
+)
