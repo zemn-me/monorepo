@@ -55,7 +55,7 @@ export function buildInstrumentPanel(workshop: SceneWorkshop) {
 			}
 			c.font = 'bold 45px Georgia';
 			c.fillText(title, 0, 83);
-			if (title === 'Accumulator') {
+			if (title === 'Battery') {
 				c.font = 'bold 28px Georgia';
 				c.fillText('PER CENT', 0, 138);
 				c.font = 'bold 25px Georgia';
@@ -97,7 +97,7 @@ export function buildInstrumentPanel(workshop: SceneWorkshop) {
 	}
 	const charge = panelMeter(
 		1.91,
-		'Accumulator',
+		'Battery',
 		[
 			[0, '0'],
 			[0.5, '50'],
@@ -107,7 +107,7 @@ export function buildInstrumentPanel(workshop: SceneWorkshop) {
 	);
 	const line = panelMeter(
 		2.45,
-		'Telegraph',
+		'Connection',
 		[
 			[0, 'Offline'],
 			[1, 'Online'],
