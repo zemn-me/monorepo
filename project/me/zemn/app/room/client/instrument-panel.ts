@@ -1,3 +1,4 @@
+import { chargeIndicator } from './charge-indicator.js';
 import { wallThermometer } from './thermometer.js';
 import type { Climate } from './weather.js';
 import { graduations } from '#root/ts/math/graduations/index.js';
@@ -30,7 +31,7 @@ export function buildInstrumentPanel(
 		group.name = title;
 		group.position.set(3.7, 1.66, z);
 		group.rotation.y = -Math.PI / 2;
-		const { ctx, texture } = surface(512, 512, c => {
+		const { texture } = surface(512, 512, c => {
 			c.fillStyle = '#e9dfbc';
 			c.fillRect(0, 0, 512, 512);
 			c.translate(256, 256);
@@ -59,12 +60,10 @@ export function buildInstrumentPanel(
 				c.fillText(text, 192 * Math.sin(a), -192 * Math.cos(a));
 			}
 			c.font = 'bold 45px Georgia';
-			c.fillText(workshop.text(title), 0, 83);
+			c.fillText(workshop.text(title), 0, title === 'Battery' ? 45 : 83);
 			if (title === 'Battery') {
-				c.font = 'bold 28px Georgia';
-				c.fillText(workshop.text('PER CENT'), 0, 138);
-				c.font = 'bold 25px Georgia';
-				c.fillText(workshop.text('No reading'), -116, 29);
+				c.font = 'bold 20px Georgia';
+				c.fillText(workshop.text('No reading'), -156, 26);
 				c.fillRect(-154, -3, 12, 6);
 			}
 		});
@@ -93,30 +92,23 @@ export function buildInstrumentPanel(
 		cap.scale.setScalar(0.017);
 		cap.position.z = 0.024;
 		group.add(cap);
-		let displayedState = '';
-		return (fraction: number | null, state = '') => {
-			if (state !== displayedState) {
-				displayedState = state;
-				ctx.fillStyle = '#e9dfbc';
-				ctx.fillRect(-130, 160, 260, 39);
-				ctx.fillStyle = '#27231c';
-				ctx.font = 'bold 30px Georgia';
-				ctx.fillText(state, 0, 180, 250);
-				texture.needsUpdate = true;
-			}
-			pointer.rotation.z =
-				fraction === null
-					? Math.PI / 2
-					: ((0.5 - fraction) * Math.PI) / 2;
+		return {
+			group,
+			set(fraction: number | null) {
+				pointer.rotation.z =
+					fraction === null
+						? Math.PI / 2
+						: ((0.5 - fraction) * Math.PI) / 2;
+			},
 		};
 	}
 	const charge = panelMeter(
 		1.91,
 		'Battery',
 		[
-			[0, '0'],
-			[0.5, '50'],
-			[1, '100'],
+			[0, '0%'],
+			[0.5, '50%'],
+			[1, '100%'],
 		],
 		20
 	);
@@ -131,11 +123,12 @@ export function buildInstrumentPanel(
 	);
 	const meterEvents = new AbortController();
 	const meterOptions = { signal: meterEvents.signal };
-	const readLine = () => line(navigator.onLine ? 1 : 0);
+	const readLine = () => line.set(navigator.onLine ? 1 : 0);
 	readLine();
 	window.addEventListener('online', readLine, meterOptions);
 	window.addEventListener('offline', readLine, meterOptions);
-	charge(null);
+	charge.set(null);
+	const direction = chargeIndicator(workshop, charge.group);
 	type Battery = EventTarget & {
 		readonly level: number;
 		readonly charging: boolean;
@@ -154,12 +147,8 @@ export function buildInstrumentPanel(
 					battery.level <= 1
 						? battery.level
 						: null;
-				const state = battery.charging
-					? level === 1
-						? 'Fully charged'
-						: 'Charging'
-					: 'Discharging';
-				charge(level, workshop.text(state));
+				charge.set(level);
+				direction.set(battery.charging, level);
 			};
 			readCharge();
 			battery.addEventListener(
@@ -290,5 +279,9 @@ export function buildInstrumentPanel(
 		pivot.userData.daylightHours = hours;
 	}
 
-	return { setWeather, disconnect: () => meterEvents.abort() };
+	return {
+		advance: direction.advance,
+		setWeather,
+		disconnect: () => meterEvents.abort(),
+	};
 }

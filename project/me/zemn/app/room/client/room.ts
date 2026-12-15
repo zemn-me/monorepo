@@ -214,6 +214,7 @@ export async function createReadingRoom(
 		reading.animate(now);
 		desk.animateDrawers(dt, drawerMotion);
 		lighting.animate(now);
+		instruments.advance(dt);
 		accelerometer?.animate(dt);
 		const date = new Date(),
 			tick = Math.floor(date.getTime() / 60000);
