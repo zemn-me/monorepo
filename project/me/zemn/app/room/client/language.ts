@@ -1,6 +1,20 @@
 import { Text, selectText } from '#root/ts/react/lang/index.js';
 
 const inscriptions = {
+	Time: '时间',
+	Weather: '天气',
+	Passage: '通行',
+	Local: '当地',
+	Noon: '正午',
+	Midnight: '午夜',
+	Clear: '晴',
+	Overcast: '阴',
+	Rain: '雨',
+	Snow: '雪',
+	Mist: '雾',
+	Study: '书房',
+	Grounds: '庭园',
+
 	Appointments: '预约簿',
 	Winter: '冬季',
 	Spring: '春季',

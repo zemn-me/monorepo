@@ -94,9 +94,11 @@ export function buildWindowWeather(
 	function updateClimate(
 		date: Date,
 		environment: LocalEnvironment,
-		now: number
+		now: number,
+		time: Parameters<typeof studyClimate.state>[2],
+		sky: Parameters<typeof studyClimate.state>[3]
 	) {
-		climate = studyClimate.state(date, environment);
+		climate = studyClimate.state(date, environment, time, sky);
 		climateDate = date;
 		transition.set(climate, now);
 		scene.userData.climate = climate;
@@ -143,6 +145,7 @@ export function buildWindowWeather(
 		},
 		falling,
 		exterior: garden.target,
+		ground: garden.turf,
 		reflection,
 		get progress() {
 			return progress;

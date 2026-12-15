@@ -312,3 +312,32 @@ test('the appointment drawer requires its current visitor to turn the key', () =
 	room.advance();
 	expect(key.visible).toBe(false);
 });
+
+test('cabinet controls require the open keyed drawer and reset when the visitor leaves', () => {
+	let visitor: string | undefined = 'visitor';
+	const room = furniture(() => visitor);
+	const d = room.desk.drawers[1]!.drawer;
+	const { time, sky, travel } = room.desk.instruments;
+	const press = (name: string) =>
+		d.getObjectByName(name + ' selector')!.userData.pressSwitch();
+	press('Passage');
+	expect(travel.value).toBe('Study');
+	d.getObjectByName('Drawer key')!.children[0]!.userData.pressSwitch();
+	room.desk.setDrawerOpen(1, true);
+	for (let i = 0; i < 15; i++) room.advance();
+	press('Passage');
+	press('Weather');
+	press('Time');
+	expect([travel.value, sky.value, time.value]).toEqual([
+		'Grounds',
+		'Clear',
+		'Noon',
+	]);
+	visitor = undefined;
+	room.advance();
+	expect([travel.value, sky.value, time.value]).toEqual([
+		'Study',
+		'Local',
+		'Local',
+	]);
+});

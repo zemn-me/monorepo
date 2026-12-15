@@ -1,3 +1,4 @@
+import { cabinetInstruments } from './cabinet-instruments.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
 
@@ -7,11 +8,12 @@ export interface DrawerAccess {
 }
 
 export function fitDrawerLock(
-	{ brass, black, leather, mat, surface, text }: SceneWorkshop,
+	workshop: SceneWorkshop,
 	drawer: { drawer: T.Group; open: boolean; travel: number },
 	targets: T.Object3D[],
 	access: DrawerAccess
 ) {
+	const { brass, black, leather, mat, surface, text } = workshop;
 	const lock = new T.Group();
 	lock.position.set(0.135, 0.012, 0.018);
 	drawer.drawer.add(lock);
@@ -71,6 +73,12 @@ export function fitDrawerLock(
 	diary.add(label);
 	let holder: string | undefined;
 	let turned = false;
+	const instruments = cabinetInstruments(
+		workshop,
+		targets,
+		() => unlocked() && drawer.open && drawer.travel > 0.24
+	);
+	drawer.drawer.add(instruments.panel);
 	function sync() {
 		const visitor = access.visitor();
 		if (holder !== visitor) {
@@ -81,6 +89,14 @@ export function fitDrawerLock(
 		key.visible = holder !== undefined;
 		key.rotation.z = turned ? Math.PI / 2 : 0;
 		diary.visible = turned;
+		instruments.panel.visible = turned;
+		if (
+			!turned &&
+			(instruments.time.value !== 'Local' ||
+				instruments.sky.value !== 'Local' ||
+				instruments.travel.value !== 'Study')
+		)
+			instruments.reset();
 	}
 	function unlocked() {
 		sync();
@@ -104,5 +120,5 @@ export function fitDrawerLock(
 		targets.push(part);
 	}
 	sync();
-	return { sync, unlocked };
+	return { sync, unlocked, instruments };
 }

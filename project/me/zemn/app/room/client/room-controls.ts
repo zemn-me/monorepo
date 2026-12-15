@@ -12,7 +12,10 @@ import { contactMaterial } from './contact-material.js';
 import { firstSolidHit } from './room-raycast.js';
 import * as T from 'three';
 
+import { gardenHeight } from './garden.js';
+
 export function createRoomControls({
+	ground,
 	scene,
 	session,
 	renderer,
@@ -40,6 +43,7 @@ export function createRoomControls({
 	sound: StudyAudio;
 	targets: T.Object3D[];
 	floorTarget: T.Object3D;
+	ground: T.Object3D;
 	leave: () => void;
 	reading: ReturnType<typeof createBookHandling>;
 	bookcase: ReturnType<typeof buildBookcase>;
@@ -121,7 +125,15 @@ export function createRoomControls({
 			})
 		);
 	}
+	const exploring = () => desk.instruments.travel.value === 'Grounds';
+	let wasExploring = false;
+	const inHouse = (x: number, z: number) =>
+		Math.abs(x) < 3.9 && z >= -3.4 && z <= 3.4;
+	function withinGrounds(x: number, z: number) {
+		return inHouse(x, z) || (Math.abs(x) <= 72 && z <= 0 && z >= -75);
+	}
 	function canStand(x: number, z: number) {
+		if (exploring()) return withinGrounds(x, z);
 		return (
 			Math.abs(x) <= 3.55 &&
 			z >= southLimit(x) &&
@@ -130,9 +142,14 @@ export function createRoomControls({
 		);
 	}
 	function walk(point: T.Vector3) {
-		const x = T.MathUtils.clamp(point.x, -3.55, 3.55);
-		const z = T.MathUtils.clamp(point.z, southLimit(x), 3.1);
-		if (occupied(x, z)) return;
+		const free = exploring();
+		if (free && !withinGrounds(point.x, point.z)) return;
+		const x = free ? point.x : T.MathUtils.clamp(point.x, -3.55, 3.55);
+		const z = free
+			? point.z
+			: T.MathUtils.clamp(point.z, southLimit(x), 3.1);
+		if (!free && occupied(x, z)) return;
+		const elevation = free && !inHouse(x, z) ? gardenHeight(x, z) : 0;
 		const old = session
 			? rig.localToWorld(contact.copy(localHead))
 			: camera.position;
@@ -141,15 +158,15 @@ export function createRoomControls({
 			// Place the tracked viewer, including their offset from the XR origin, at the destination.
 			rig.position.set(
 				rig.position.x + x - old.x,
-				rigHeight,
+				rigHeight + elevation,
 				rig.position.z + z - old.z
 			);
 			tracking = false;
-		} else camera.position.set(x, 1.61, z);
+		} else camera.position.set(x, 1.61 + elevation, z);
 		if (moved) stepAt(x, z);
 	}
 	function availableTarget(obj: T.Object3D) {
-		if (obj === spread) return false;
+		if (obj === spread || (obj === ground && !exploring())) return false;
 		for (let p: T.Object3D | null = obj; p; p = p.parent)
 			if (!p.visible) return false;
 		return true;
@@ -221,7 +238,14 @@ export function createRoomControls({
 				if (material)
 					sound?.tap(solidHit.point, contactMaterial(material));
 			}
-			if (blocked) return;
+			if (
+				blocked &&
+				!(
+					exploring() &&
+					(hit.object === ground || hit.object === floorTarget)
+				)
+			)
+				return;
 		}
 		if (!hit) return;
 		if (reading.isReading) {
@@ -243,7 +267,7 @@ export function createRoomControls({
 			data.chartDrawer.open = !data.chartDrawer.open;
 			return;
 		}
-		if (obj === floorTarget) {
+		if (obj === floorTarget || obj === ground) {
 			walk(hit.point);
 			return;
 		}
@@ -476,7 +500,17 @@ export function createRoomControls({
 		connect,
 		trackSteps,
 		advance(dt: number) {
+			const free = exploring();
+			if (wasExploring && !free) enterDoorway();
+			wasExploring = free;
 			desktop?.advance(dt);
+			if (
+				free &&
+				!session &&
+				!inHouse(camera.position.x, camera.position.z)
+			)
+				camera.position.y =
+					1.61 + gardenHeight(camera.position.x, camera.position.z);
 		},
 		disconnect() {
 			observer?.disconnect();

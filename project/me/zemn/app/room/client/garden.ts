@@ -15,17 +15,19 @@ export function solarDirection(latitude: number, dec: number, ha: number) {
 	);
 }
 
+export const gardenHeight = (x: number, z: number) =>
+	-0.74 +
+	0.12 * Math.sin(x * 0.3 + z * 0.14) +
+	0.07 * Math.cos(z * 0.47 - x * 0.23) +
+	Math.max(0, -z - 30) * (0.12 + 0.07 * Math.sin(x * 0.1 + z * 0.09));
+
 export function buildGarden(scene: T.Scene) {
 	const garden = new T.Group();
 	garden.name = 'South garden';
 	scene.add(garden);
 	let seed = 14281;
 	const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-	const height = (x: number, z: number) =>
-		-0.74 +
-		0.12 * Math.sin(x * 0.3 + z * 0.14) +
-		0.07 * Math.cos(z * 0.47 - x * 0.23) +
-		Math.max(0, -z - 30) * (0.12 + 0.07 * Math.sin(x * 0.1 + z * 0.09));
+	const height = gardenHeight;
 	const wallZ = -13,
 		gateX = 0.45;
 	const approach = new T.CubicBezierCurve(
@@ -297,6 +299,7 @@ export function buildGarden(scene: T.Scene) {
 	let previousProbe = '';
 	return {
 		target,
+		turf,
 		update(
 			w: Climate,
 			date: Date,
@@ -339,6 +342,9 @@ export function buildGarden(scene: T.Scene) {
 				w.season,
 				w.latitude,
 				w.longitude,
+				w.kind,
+				w.daylight,
+				w.cloud,
 			].join('/');
 			if (refreshProbe && previousProbe !== key) {
 				probeSun.position.copy(direction);

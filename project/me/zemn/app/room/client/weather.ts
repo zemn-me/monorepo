@@ -64,10 +64,24 @@ export const studyClimate = (() => {
 			w = smooth(t - i);
 		return hash(i + seed) * (1 - w) + hash(i + seed + 1) * w;
 	}
-	function state(date: Date, { zone, season }: LocalEnvironment) {
-		const local = Temporal.Instant.fromEpochMilliseconds(
+	function state(
+		date: Date,
+		{ zone, season }: LocalEnvironment,
+		time: 'Local' | 'Noon' | 'Midnight' = 'Local',
+		sky: 'Local' | 'Clear' | 'Overcast' | 'Rain' | 'Snow' | 'Mist' = 'Local'
+	) {
+		let local = Temporal.Instant.fromEpochMilliseconds(
 			date.getTime()
 		).toZonedDateTimeISO(zone);
+		if (time !== 'Local') {
+			local = local.with({
+				hour: time === 'Noon' ? 12 : 0,
+				minute: 0,
+				second: 0,
+				millisecond: 0,
+			});
+			date = new Date(local.epochMilliseconds);
+		}
 		// When a zone has no representative city, use its standard meridian.
 		const [latitude, longitude] = coordinatesForTimeZone(zone) ?? [
 			0,
@@ -113,20 +127,45 @@ export const studyClimate = (() => {
 				7 * (noise(t / 60, 5) - 0.5);
 		if (climate?.startsWith('B')) cloud = clamp((cloud - 0.3) * 1.13);
 		if (climate?.[1] === 's') cloud = clamp(cloud - 0.21 * Math.cos(phase));
-		const wet = smooth((cloud - 0.61) / 0.2),
+		if (sky !== 'Local')
+			cloud = {
+				Clear: 0.07,
+				Overcast: 0.85,
+				Rain: 0.96,
+				Snow: 0.93,
+				Mist: 0.62,
+			}[sky];
+		const wet =
+				sky === 'Rain' || sky === 'Snow'
+					? 0.91
+					: sky !== 'Local'
+						? 0
+						: smooth((cloud - 0.61) / 0.2),
 			mist =
-				clamp((0.27 - daylight) * 1.4 + 0.45 * cloud) *
-				Math.exp(-Math.pow((solarHour - 6.6) / 3.0, 2));
+				sky === 'Mist'
+					? 0.92
+					: sky !== 'Local'
+						? 0
+						: clamp((0.27 - daylight) * 1.4 + 0.45 * cloud) *
+							Math.exp(-Math.pow((solarHour - 6.6) / 3.0, 2));
 		const kind =
-			wet > 0.19
-				? temp < 1
-					? 'snow'
-					: 'rain'
-				: mist > 0.23
-					? 'mist'
-					: cloud > 0.55
-						? 'overcast'
-						: 'fair';
+			sky !== 'Local'
+				? {
+						Clear: 'fair',
+						Overcast: 'overcast',
+						Rain: 'rain',
+						Snow: 'snow',
+						Mist: 'mist',
+					}[sky]
+				: wet > 0.19
+					? temp < 1
+						? 'snow'
+						: 'rain'
+					: mist > 0.23
+						? 'mist'
+						: cloud > 0.55
+							? 'overcast'
+							: 'fair';
 		const windAngle = 2 * Math.PI * noise(t / 9, 233);
 		const windSpeed =
 			10 * smooth((noise(t / 4, 91) + front * 0.28 - 0.34) / 0.69);
@@ -158,7 +197,12 @@ export const studyClimate = (() => {
 			cloud,
 			wet,
 			mist,
-			temp,
+			temp:
+				sky === 'Snow'
+					? Math.min(-1, temp)
+					: sky === 'Rain'
+						? Math.max(3, temp)
+						: temp,
 			kind,
 			daylight,
 			twilight,

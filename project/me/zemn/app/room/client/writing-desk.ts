@@ -262,7 +262,8 @@ export function buildWritingDesk(
 		slip.position.set(0, -0.0505, -0.2);
 		slip.rotation.x = -Math.PI / 2;
 		if (i === 1) {
-			slip.scale.setScalar(0.8);
+			slip.scale.setScalar(0.68);
+			slip.position.z = -0.288;
 			slip.position.x = 0.085;
 		}
 		drawer.add(slip);
@@ -337,7 +338,13 @@ export function buildWritingDesk(
 			d.moving = d.travel !== to;
 		}
 	}
-	return { drawers, basket, setDrawerOpen, animateDrawers };
+	return {
+		drawers,
+		basket,
+		instruments: lock.instruments,
+		setDrawerOpen,
+		animateDrawers,
+	};
 }
 
 export type DrawerMotion = (
