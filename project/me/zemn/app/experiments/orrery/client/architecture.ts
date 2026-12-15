@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { buildDoorHandle } from './door-handle.js';
 import type { SceneWorkshop } from './scene-workshop.js';
 
 export function buildArchitecture(
@@ -17,7 +18,6 @@ export function buildArchitecture(
 		cream,
 		brass,
 		cube,
-		sphere,
 		box,
 	} = workshop;
 	// Plaster, painted wainscot, cornice and exposed casement in a complete shell.
@@ -128,10 +128,12 @@ export function buildArchitecture(
 	for (const x of [0.245, 0.655])
 		for (const y of [0.55, 1.58])
 			doorPanel(dark, x, y, -0.041, 0.33, 0.83, 0.025);
-	const doorknob = new T.Mesh(sphere, brass);
-	doorknob.position.set(0.81, 1.05, -0.084);
-	doorknob.scale.set(0.039, 0.039, 0.05);
-	door.add(doorknob);
-	for (const part of door.children) part.userData.action = 'leave';
-	targets.push(...door.children);
+	const handle = buildDoorHandle(brass);
+	handle.position.set(0.81, 1.05, -0.035);
+	door.add(handle);
+	door.traverse(part => {
+		if (!(part instanceof T.Mesh)) return;
+		part.userData.action = 'leave';
+		targets.push(part);
+	});
 }
