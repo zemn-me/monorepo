@@ -61,37 +61,79 @@ export async function hangWallArt(
 	}
 	frame(0.73, 2.12, 0.6, 0.79, chart);
 	const arms = await loader.loadAsync(assets.shield);
-	arms.colorSpace = T.SRGBColorSpace;
-	arms.anisotropy = 8;
-	const shield = mesh(
-		new T.PlaneGeometry(1.04, 1.02),
-		mat(0xffffff, {
-			map: arms,
-			alphaTest: 0.5,
-			roughness: 0.54,
-			metalness: 0.18,
-		}),
-		-0.23,
-		2.17,
-		-3.204
+	// Baggott & Co., Oxford armorial shield, c. 1910–30, 19 × 15 cm.
+	// https://www.bada.org/object/oak-shield-painted-armorial-crest
+	const width = 0.15,
+		height = 0.19,
+		bevel = 0.002;
+	const halfWidth = width / 2 - bevel,
+		halfHeight = height / 2 - bevel;
+	const outline = new T.Shape();
+	outline.moveTo(-halfWidth, halfHeight);
+	outline.lineTo(halfWidth, halfHeight);
+	outline.lineTo(halfWidth, 0.019);
+	outline.bezierCurveTo(halfWidth, -0.029, 0.047, -0.066, 0, -halfHeight);
+	outline.bezierCurveTo(
+		-0.047,
+		-0.066,
+		-halfWidth,
+		-0.029,
+		-halfWidth,
+		0.019
 	);
-	const plaque = new T.Shape();
-	plaque.moveTo(-0.51, 0.49);
-	plaque.lineTo(0.51, 0.49);
-	plaque.bezierCurveTo(0.51, 0.02, 0.39, -0.28, 0, -0.5);
-	plaque.bezierCurveTo(-0.39, -0.28, -0.51, 0.02, -0.51, 0.49);
-	mesh(
-		new T.ExtrudeGeometry(plaque, {
-			depth: 0.038,
-			bevelEnabled: true,
-			bevelSegments: 3,
-			bevelSize: 0.012,
-			bevelThickness: 0.009,
-			curveSegments: 32,
-		}),
-		dark,
-		-0.23,
-		2.17,
-		-3.266
+	outline.closePath();
+	const carving = new T.ExtrudeGeometry(outline, {
+		depth: 0.012,
+		bevelEnabled: true,
+		bevelSize: bevel,
+		bevelThickness: bevel,
+		bevelSegments: 2,
+		curveSegments: 24,
+	});
+	// Map the timber and painted device onto the same continuous surface.
+	const grain: unknown = dark.map?.image;
+	if (!(grain instanceof HTMLImageElement))
+		throw new Error('Missing armorial wood grain');
+	const face = surface(600, 760, (ctx, w, h) => {
+		ctx.drawImage(grain, 0, 0, w, h);
+		ctx.fillStyle = 'rgba(65, 31, 12, 0.30)';
+		ctx.fillRect(0, 0, w, h);
+		const paintedWidth = w * 0.69;
+		const paintedHeight =
+			(paintedWidth * arms.image.height) / arms.image.width;
+		ctx.drawImage(
+			arms.image,
+			(w - paintedWidth) / 2,
+			h * 0.12,
+			paintedWidth,
+			paintedHeight
+		);
+	}).texture;
+	face.anisotropy = 8;
+	const uv = carving.getAttribute('uv'),
+		pos = carving.getAttribute('position');
+	for (let i = 0; i < pos.count; i++)
+		uv.setXY(i, 0.5 + pos.getX(i) / width, 0.5 + pos.getY(i) / height);
+	const plaque = mesh(
+		carving,
+		mat(0xffffff, { map: face, roughness: 0.65 }),
+		-0.04,
+		1.64,
+		-3.327
 	);
+	plaque.name = 'Shadwell armorial plaque';
+	const hanger = new T.Mesh(
+		new T.TorusGeometry(0.0047, 0.00085, 8, 24),
+		brass
+	);
+	hanger.position.set(0, height / 2 + 0.003, 0.0025);
+	plaque.add(hanger);
+	const nail = new T.Mesh(
+		new T.CylinderGeometry(0.0018, 0.0018, 0.009, 12),
+		workshop.black
+	);
+	nail.rotation.x = Math.PI / 2;
+	nail.position.set(0, hanger.position.y + 0.0027, 0.001);
+	plaque.add(nail);
+	arms.dispose();
 }
