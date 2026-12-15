@@ -113,7 +113,7 @@ export async function hangSeasonalGallery(
 				);
 			});
 			const plateY = -sightH / 2 - breadth * 0.54;
-			board(brass, plateY, 0.022, 0.257, 0.04, 0.008);
+			board(brass, plateY, 0.026, 0.257, 0.04, 0.012);
 			piece(
 				new T.PlaneGeometry(0.253, 0.038),
 				mat(0xffffff, {
@@ -123,7 +123,7 @@ export async function hangSeasonalGallery(
 				}),
 				0,
 				plateY,
-				0.0263
+				0.0325
 			);
 			const y = outerH / 2 + 0.094;
 			board(brass, y, -0.014, 0.092, 0.075, 0.047);
