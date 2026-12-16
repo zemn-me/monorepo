@@ -66,6 +66,7 @@ export function buildBookcase(
 			pages <= 4 ? 'leaflet' : pages <= 12 ? 'pamphlet' : 'annual';
 		const annual = {
 			...edition(
+				`annual/${year}`,
 				kind === 'annual'
 					? annualMatter(
 							sectionsByEntry,
@@ -86,13 +87,14 @@ export function buildBookcase(
 			title: '',
 			letter: false,
 		};
-		const articles = entries.flatMap(({ title, manuscript }) => {
+		const articles = entries.flatMap(({ id, title, manuscript }) => {
 			if (!manuscript) return [];
 			const printed = paginate(measure, title, manuscript.paragraphs);
 			if (!printed.length) return [];
 			return [
 				{
 					...edition(
+						id,
 						manuscript.letter
 							? printed
 							: [titleLeaf(title, author), ...printed],
@@ -138,7 +140,10 @@ export function buildBookcase(
 	const journals = access.journal ? journalVolumes(access.journal, places - registers.length) : [];
 	const cupboards = allocateCupboards([...registers, ...journals], campaignBay.width);
 	const { bays, bookcaseBounds } = buildCampaignStacks(workshop, rows.length + cupboards.length);
-	const reserved = bays.splice(1, cupboards.length);
+	// Give the locked cupboards and piles of folios the easiest sightline.
+	// Upright covers remain legible on the shelves above and below them.
+	bays.sort((a, b) => Math.abs(a.bottom - 1.15) - Math.abs(b.bottom - 1.15));
+	const reserved = bays.splice(0, cupboards.length);
 	const cabinets = cupboards.map((volumes, i) => {
 		const bay = reserved[i]!;
 		return fitRegisterCabinet(workshop, targets, access, bay.x, bay.bottom,

@@ -1,4 +1,4 @@
-import { bureauZ, shell } from './room-dimensions.js';
+import { bureauX, bureauZ } from './room-dimensions.js';
 import { soundsLike } from './contact-material.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
@@ -21,7 +21,7 @@ export function buildChartBureau({
 	targets: T.Object3D[];
 }) {
 	const cabinet = new T.Group();
-	cabinet.position.set(shell.west - 0.09, 0, bureauZ);
+	cabinet.position.set(bureauX + 0.39, 0, bureauZ);
 	cabinet.rotation.y = -Math.PI / 2;
 	scene.add(cabinet);
 	const finish = surface(1024, 1024, c => {

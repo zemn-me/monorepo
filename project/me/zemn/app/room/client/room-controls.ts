@@ -7,7 +7,7 @@ import type { buildWritingDesk } from './writing-desk.js';
 import type { buildBookcase } from './bookcase.js';
 import type { createBookHandling } from './book-handling.js';
 import type { StudyAudio } from './room-audio.js';
-import { bureauZ, floorMaterialAt, shell } from './room-dimensions.js';
+import { bureauX, bureauZ, floorMaterialAt, shell } from './room-dimensions.js';
 import { contactMaterial } from './contact-material.js';
 import { firstSolidHit } from './room-raycast.js';
 import * as T from 'three';
@@ -115,7 +115,7 @@ export function createRoomControls({
 		return (
 			Math.hypot(x - basket.position.x, z - basket.position.z) < 0.31 ||
 			(Math.abs(x) < 1.45 && z > -1.38 && z < -0.12) ||
-			(x > shell.west - 0.98 && Math.abs(z - bureauZ) < 1.19) ||
+			(x > bureauX - 0.5 && x < bureauX + 0.52 && Math.abs(z - bureauZ) < 1.19) ||
 			seats.some(seat => {
 				const inside = (px: number, pz: number) =>
 					Math.abs(px - seat.x) < seat.halfX &&
@@ -238,6 +238,11 @@ export function createRoomControls({
 			const solidHit = firstSolidHit(ray, scene, rig, held, floorTarget);
 			const blocked =
 				solidHit && hit && solidHit.distance + 0.018 < hit.distance;
+			if (hit && !blocked && hit.object.userData.toggleCurtain) {
+				hit.object.userData.toggleCurtain();
+				sound?.tap(hit.point, 'drapery');
+				return;
+			}
 			if (hit && !blocked && hit.object.userData.toggleCabinet) {
 				if (hit.object.userData.toggleCabinet()) sound?.switchSound(hit.point, false);
 				else sound?.lockedDrawer(hit.point);
@@ -414,8 +419,7 @@ export function createRoomControls({
 				camera,
 				() => reading.isReading,
 				canStand,
-				stepAt,
-				leave
+				stepAt
 			);
 			const centre = new T.Vector2();
 			let start: {

@@ -36,7 +36,7 @@ export function placeBiography(
 		endpaper(),
 	];
 	const ed = {
-		...edition(spreads, 'hardcover'),
+		...edition('biography', spreads, 'hardcover'),
 		kind: 'book',
 	};
 	const body = mesh(cube, leather, 0.04, 0.8685 + ed.depth / 2, -0.64);

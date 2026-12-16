@@ -3,7 +3,7 @@ import { soundsLike } from './contact-material.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
 
-export function hangCurtains(workshop: SceneWorkshop) {
+export function hangCurtains(workshop: SceneWorkshop, targets: T.Object3D[]) {
 	const { mat, dark, brass, cylinder, cube, sphere, surface } = workshop;
 	// The rods project far enough to let the hanging cloth clear the sill noses.
 	const poleY = windowHead + 0.102, poleZ = 0.358, heading = poleY - 0.044;
@@ -54,7 +54,10 @@ export function hangCurtains(workshop: SceneWorkshop) {
 		roughness: 0.98,
 	});
 	soundsLike(curtain, 'drapery');
-	for (const window of studyWindows) {
+	const windows = studyWindows.map(window => {
+		let closed = false, travel = 0;
+		const panels: T.Mesh[] = [];
+		const slides: { ring: T.Group; parked: number; drawn: number }[] = [];
 		const across = window.wall === 'south';
 		const leftSpace = across ? window.x - shell.east : window.z - shell.south;
 		const rightSpace = across ? shell.west - window.x : shell.north - window.z;
@@ -85,6 +88,8 @@ export function hangCurtains(workshop: SceneWorkshop) {
 			const geometry = new T.PlaneGeometry(1, 1, 104, 44);
 			const positions = geometry.getAttribute('position'),
 				uv = geometry.getAttribute('uv');
+			const drawn = geometry.clone();
+			const extended = drawn.getAttribute('position');
 			const colours = new Float32Array(positions.count * 3);
 			for (let i = 0; i < positions.count; i++) {
 				const u = side > 0 ? uv.getX(i) : 1 - uv.getX(i),
@@ -136,6 +141,10 @@ export function hangCurtains(workshop: SceneWorkshop) {
 					sag * (1 - drop) ** 5 +
 					drop ** 3 * (0.006 * Math.sin(8 * u + side) + 0.004 * roll);
 				positions.setXYZ(i, x, y, z);
+				// The outside edge stays put. The leading edges meet along the
+				// drop; folds retain a shallow relief when the fabric is spread.
+				extended.setXYZ(i, outer * (1 - u), y,
+					poleZ - 0.016 + (1 - 0.58 * release) * pinch * 0.036);
 				// Ambient occlusion between the compressed folds; direct light still
 				// follows the cloth normals as the weather and room lighting change.
 				const shade = 0.69 + 0.31 * Math.min(1, fold);
@@ -144,22 +153,30 @@ export function hangCurtains(workshop: SceneWorkshop) {
 			geometry.setAttribute('color', new T.BufferAttribute(colours, 3));
 			geometry.computeVertexNormals();
 			geometry.applyMatrix4(frame.matrix);
-			workshop.mesh(geometry, curtain, 0, 0, 0).name = 'Drawn window curtain';
+			drawn.computeVertexNormals();
+			drawn.applyMatrix4(frame.matrix);
+			geometry.morphAttributes.position = [extended];
+			geometry.morphAttributes.normal = [drawn.getAttribute('normal') as T.BufferAttribute];
+			const panel = workshop.mesh(geometry, curtain, 0, 0, 0);
+			panel.name = 'Drawn window curtain';
+			panel.castShadow = panel.receiveShadow = true;
+			panel.userData.toggleCurtain = () => { closed = !closed; };
+			panels.push(panel);
+			targets.push(panel);
 			for (let i = 0; i <= pleats; i++) {
-				const x = outer + (side * width * i) / pleats;
-				solid(ring, brass, x, poleY, poleZ, 1, 1, 1, 0, Math.PI / 2);
-				// A wire hook links the bottom of each ring to a pinch in the heading.
-				solid(
-					cube,
-					brass,
-					x,
-					poleY - 0.036,
-					poleZ - 0.009,
-					0.004,
-					0.023,
-					0.004,
-					Math.PI / 4
-				);
+				const parked = outer + side * width * i / pleats;
+				const carrier = new T.Group();
+				carrier.position.set(parked, poleY, poleZ).applyMatrix4(frame.matrix);
+				carrier.quaternion.copy(frame.quaternion);
+				const loop = new T.Mesh(ring, brass);
+				loop.rotation.y = Math.PI / 2;
+				const hook = new T.Mesh(cube, brass);
+				hook.position.set(0, -0.036, -0.009);
+				hook.scale.set(0.004, 0.023, 0.004);
+				hook.rotation.x = Math.PI / 4;
+				carrier.add(loop, hook);
+				workshop.scene.add(carrier);
+				slides.push({ ring: carrier, parked, drawn: outer * (1 - i / pleats) - side * 0.006 * i / pleats });
 			}
 		}
 		solid(
@@ -219,5 +236,20 @@ export function hangCurtains(workshop: SceneWorkshop) {
 				Math.PI / 2
 			);
 		}
-	}
+		return (dt: number) => {
+			const next = T.MathUtils.clamp(travel + (closed ? dt : -dt) / 0.85, 0, 1);
+			if (next !== travel) {
+				travel = next;
+				const t = travel * travel * (3 - 2 * travel);
+				for (const panel of panels) panel.morphTargetInfluences![0] = t;
+				for (const slide of slides) {
+					const x = T.MathUtils.lerp(slide.parked, slide.drawn, t);
+					slide.ring.position.set(x, poleY, poleZ).applyMatrix4(frame.matrix);
+				}
+			}
+			return travel * travel * (3 - 2 * travel) * window.width;
+		};
+	});
+	const totalWidth = studyWindows.reduce((sum, window) => sum + window.width, 0);
+	return (dt: number) => 1 - windows.reduce((sum, advance) => sum + advance(dt), 0) / totalWidth;
 }

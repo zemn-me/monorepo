@@ -1,7 +1,7 @@
 import { buildEmeralite } from './emeralite.js';
 import { buildFloorLamp } from './floor-lamp.js';
-import { panelFieldDepth, shell, writingDeskCentre } from './room-dimensions.js';
-import { entryLightSwitch, wallSwitch, lampFlex } from './light-switch.js';
+import { shell, writingDeskCentre } from './room-dimensions.js';
+import { entryLightSwitch, connectAppliance } from './light-switch.js';
 import type { StudyAudio } from './room-audio.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
@@ -19,7 +19,7 @@ export function buildReadingLights(
 	const electric = 16 * 0.085;
 	const lx = -0.23,
 		lz = -0.99;
-	const { chain, setLit } = workshop.furniture.record('deskLamp', () =>
+	const { lamp: body, chain, setLit } = workshop.furniture.record('deskLamp', () =>
 		buildEmeralite(workshop, targets, lx, lz)
 	);
 	const lamp = new T.SpotLight(0xffd4a7, electric * 0.65, 3, 1.08, 0.86, 2);
@@ -32,50 +32,10 @@ export function buildReadingLights(
 	lamp.target.position.set(0.04, 0.87, -0.64);
 	scene.add(lamp, lamp.target);
 	// Braided flex enters a brass cable grommet behind the lamp.
-	const flex = new T.CatmullRomCurve3(
-		[
-			[lx, 0.941, lz - 0.024],
-			[lx + 0.014, 0.906, lz - 0.071],
-			[lx + 0.15, 0.873, lz - 0.14],
-			[lx + 0.11, 0.873, lz - 0.18],
-			[lx + 0.23, 0.869, lz - 0.22],
-			[0.6, 0.869, -1.22],
-			[1.04, 0.869, -1.215],
-		].map(p => new T.Vector3(...p))
-	);
-	mesh(new T.TubeGeometry(flex, 18, 0.0034, 6, false), black, 0, 0, 0);
 	disc(brass, 1.04, 0.869, -1.215, 0.016, 0.004);
 	disc(black, 1.04, 0.872, -1.215, 0.01, 0.002);
-	let deskSupply = true;
-	let chainOn = true;
-	function updateDesk() {
-		lamp.intensity = deskSupply && chainOn ? electric * 0.65 : 0;
-		setLit(lamp.intensity > 0);
-	}
-	const deskPlug = wallSwitch(
-		workshop,
-		targets,
-		scene,
-		[0.89, 0.56, shell.south + panelFieldDepth],
-		0,
-		'Desk lamp socket',
-		on => {
-			deskSupply = on;
-			updateDesk();
-		},
-		true
-	);
-	// Below the grommet the flex follows the back leg, then a low floor cord cover.
-	lampFlex(workshop, [
-		[1.04, 0.869, -1.215],
-		[1.05, 0.71, -1.2],
-		[1.12, 0.51, -1.2],
-		[1.12, 0.09, -1.2],
-		[1.1, 0.022, -1.27],
-		[1.05, 0.015, -1.33],
-	]);
 	const coverStart = new T.Vector3(1.05, 0.013, -1.33);
-	const coverEnd = new T.Vector3(deskPlug[0], 0.013, shell.south + 0.2);
+	const coverEnd = new T.Vector3(0.926, 0.013, shell.south + 0.2);
 	const cover = mesh(
 		new T.CylinderGeometry(
 			0.021,
@@ -95,13 +55,28 @@ export function buildReadingLights(
 		new T.Vector3(0, 1, 0),
 		coverEnd.clone().sub(coverStart).normalize()
 	);
-	lampFlex(workshop, [
-		coverEnd.toArray(),
-		[deskPlug[0], 0.026, shell.south + 0.17],
-		[deskPlug[0], 0.17, shell.south + 0.14],
-		[deskPlug[0], 0.4, shell.south + 0.13],
-		deskPlug,
-	]);
+	const switchDesk = connectAppliance(workshop, targets, {
+		socket: { name: 'Desk lamp socket', wall: 'south', along: 0.89, height: 0.56 },
+		device: body,
+		inlet: [0, 0.010, -0.09],
+		via: plug => [
+			[lx + 0.014, 0.874, lz - 0.11],
+			[lx + 0.15, 0.874, lz - 0.14],
+			[0.6, 0.874, -1.22],
+			[1.04, 0.874, -1.215],
+			[1.05, 0.71, -1.2],
+			[1.12, 0.51, -1.2],
+			[1.12, 0.09, -1.2],
+			coverStart.toArray(), coverEnd.toArray(),
+			[plug.x, 0.026, shell.south + 0.17],
+			[plug.x, 0.17, shell.south + 0.14],
+			[plug.x, 0.4, plug.z],
+		],
+		setPowered(on) {
+			lamp.intensity = on ? electric * 0.65 : 0;
+			setLit(on);
+		},
+	});
 	// Centre the ceiling pendant over the writing surface, on the long axis of the desk.
 	const { x: px, z: pz } = writingDeskCentre;
 	disc(brass, px, shell.ceiling - 0.025, pz, 0.1, 0.06);
@@ -139,8 +114,7 @@ export function buildReadingLights(
 			const t = Math.min(1, (now - pullTime) / 330);
 			chain.scale.y = 1 + 0.23 * Math.sin(Math.PI * t);
 			if (switchPending && t >= 1 / 3) {
-				chainOn = !chainOn;
-				updateDesk();
+				switchDesk();
 				switchPending = false;
 			}
 			if (t === 1) pullTime = 0;

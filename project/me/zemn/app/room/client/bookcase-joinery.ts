@@ -1,3 +1,4 @@
+import { furnishStorageBay } from './shelf-storage.js';
 import { shell } from './room-dimensions.js';
 import * as T from 'three';
 import cad from '#root/project/me/zemn/app/experiments/freecad/modular_campaign_bookcase.json';
@@ -42,8 +43,10 @@ export const campaignBay = {
 };
 
 const maxColumns = 3;
-// Stop at five book boxes on a drawer base so the upper shelves remain within reach.
-export const reachableBays = 5 * maxColumns;
+// Two low storage boxes and up to three reading shelves on each drawer base.
+const storageLevels = 2;
+const readingLevels = 3;
+export const reachableBays = (readingLevels + 1) * maxColumns;
 
 export function buildCampaignStacks(w: SceneWorkshop, count: number) {
 	const centre = shell.west - 0.93, front = shell.south + 0.56;
@@ -101,7 +104,7 @@ export function buildCampaignStacks(w: SceneWorkshop, count: number) {
 	const modules = [base, drawers, box, cap].map(moduleMesh);
 	const baseFloor = bounds(base).min.y, drawerSide = bounds(member(drawers, 'Left side'));
 	const capBoard = bounds(member(cap, 'Cap board'));
-	const columns = Math.min(maxColumns, Math.ceil(count / 3));
+	const columns = Math.min(maxColumns, Math.ceil(count / readingLevels));
 	const envelope = bounds(design.tree);
 	const pitch = (envelope.max.x - envelope.min.x) * scale + 0.012;
 	const bays: { x: number; bottom: number; front: number }[] = [];
@@ -119,7 +122,15 @@ export function buildCampaignStacks(w: SceneWorkshop, count: number) {
 			y += (high - low) * scale;
 		}
 		place(0, baseFloor, deckBounds.max.y);
-		place(1, drawerSide.min.y, drawerSide.max.y);
+		// A fourth reading shelf replaces the separate drawer pedestal.
+		// Keep both open storage bays and the top titles below standing reach.
+		if (Math.ceil((count - column) / columns) <= readingLevels)
+			place(1, drawerSide.min.y, drawerSide.max.y);
+		for (let level = 0; level < storageLevels; level++) {
+			furnishStorageBay(w, column * storageLevels + level, x,
+				y + (bottom.max.y - leftSide.min.y) * scale, front);
+			place(2, leftSide.min.y, leftSide.max.y);
+		}
 		for (let i = column; i < count; i += columns) {
 			bays.push({ x, bottom: y + (bottom.max.y - leftSide.min.y) * scale, front });
 			place(2, leftSide.min.y, leftSide.max.y);

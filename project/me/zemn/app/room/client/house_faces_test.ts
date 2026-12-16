@@ -1,3 +1,5 @@
+import { buildBureauLight } from './bureau-light.js';
+import { buildReadingLights } from './reading-lights.js';
 import { buildCampaignStacks, campaignBay, reachableBays } from './bookcase-joinery.js';
 import { hangCurtains } from './curtains.js';
 import { fitRegisterCabinet } from './register-cabinet.js';
@@ -8,7 +10,7 @@ import { expect, test } from '@jest/globals';
 import * as T from 'three';
 import { createSceneWorkshop } from './scene-workshop.js';
 import { buildSashWindow } from './sash-window.js';
-import { chimneyBreast, shell, studyWindows } from './room-dimensions.js';
+import { bureauX, chimneyBreast, shell, studyWindows } from './room-dimensions.js';
 import { buildHearth } from './hearth.js';
 import { buildArchitecture } from './architecture.js';
 import { buildGardenEntrance } from './garden-entrance.js';
@@ -201,19 +203,38 @@ test('the curtain folds clear a full campaign bookcase and the swing of its cupb
 	const scene = new T.Scene(), texture = new T.CanvasTexture({} as HTMLCanvasElement);
 	const workshop = createSceneWorkshop(scene, texture, texture, texture);
 	workshop.surface = (width, height) => ({ width, height, texture, redraw() {} });
-	hangCurtains(workshop);
+	const curtainTargets: T.Object3D[] = [];
+	const advanceCurtains = hangCurtains(workshop, curtainTargets);
+	expect(advanceCurtains(1)).toBe(1);
 	const cloth = scene.children.filter(object => object.name === 'Drawn window curtain')
 		.map(panel => new T.Box3().setFromObject(panel, true).expandByScalar(0.01));
 	expect(cloth).toHaveLength(4);
 	const { bays, bookcaseBounds } = buildCampaignStacks(workshop, reachableBays);
-	const plottingTable = new T.Box3(new T.Vector3(shell.west - 0.915, 0, studyWindows[1].z - 1.09),
-		new T.Vector3(shell.west - 0.045, 0.765, studyWindows[1].z + 1.09));
+	expect(bays).toHaveLength(reachableBays);
+	for (const bay of bays) {
+		expect(bay.bottom).toBeGreaterThan(0.70);
+		expect(bay.bottom + campaignBay.height / 2).toBeLessThan(1.85);
+	}
+	const plottingTable = new T.Box3(new T.Vector3(bureauX - 0.435, 0, studyWindows[1].z - 1.09),
+		new T.Vector3(bureauX + 0.435, 0.765, studyWindows[1].z + 1.09));
 	for (const panel of cloth) {
 		expect(panel.intersectsBox(bookcaseBounds)).toBe(false);
 		expect(panel.intersectsBox(plottingTable)).toBe(false);
 		expect(panel.min.y).toBeGreaterThan(0);
 		expect(panel.min.y).toBeLessThan(0.04);
 	}
+	for (const index of [0, 2]) curtainTargets[index]!.userData.toggleCurtain();
+	for (let step = 0; step <= 20; step++) {
+		advanceCurtains(0.05);
+		for (const panel of curtainTargets) {
+			const bounds = new T.Box3().setFromObject(panel, true);
+			expect(bounds.intersectsBox(plottingTable)).toBe(false);
+			expect(bounds.intersectsBox(bookcaseBounds)).toBe(false);
+		}
+	}
+	expect(advanceCurtains(1)).toBeCloseTo(0);
+	for (const index of [1, 3]) curtainTargets[index]!.userData.toggleCurtain();
+	expect(advanceCurtains(1)).toBe(1);
 	for (const bay of bays) {
 		const targets: T.Object3D[] = [];
 		const advance = fitRegisterCabinet(workshop, targets, {
@@ -228,5 +249,52 @@ test('the curtain folds clear a full campaign bookcase and the swing of its cupb
 			for (const panel of cloth) expect(panel.intersectsBox(doors)).toBe(false);
 			advance(1 / 60);
 		}
+	}
+});
+
+test('each portable lamp has a continuous cord and a visible switched plug', () => {
+	const scene = new T.Scene(), texture = new T.CanvasTexture({} as HTMLCanvasElement), targets: T.Object3D[] = [];
+	const workshop = createSceneWorkshop(scene, texture, texture, texture);
+	workshop.surface = (width, height) => ({ width, height, texture, redraw() {} });
+	buildArchitecture(workshop, texture, targets);
+	const reading = buildReadingLights(workshop, targets, null);
+	const bureau = buildBureauLight(workshop, targets, reading.electric);
+	scene.updateMatrixWorld(true);
+	const panelling = scene.children.filter(o => o.name === 'Painted frame-and-panel wainscot');
+	for (const [name, light] of [
+		['Desk lamp socket', reading.lamp], ['Bureau lamp socket', bureau.bureauLamp],
+		['Floor lamp socket', reading.floorLamp],
+	] as const) {
+		const plate = scene.getObjectByName(name)!;
+		const plug = scene.getObjectByName(name + ' plug')!;
+		const flex = scene.getObjectByName(name + ' flex') as T.Mesh<T.TubeGeometry>;
+		const path = flex.geometry.parameters.path;
+		const end = path.getPoint(1);
+		const boot = plate.getObjectByName(name + ' cord grip')!;
+		expect(new T.Box3().setFromObject(boot).containsPoint(end)).toBe(true);
+		const start = path.getPoint(0);
+		const bodyParts = scene.children.filter(o => o !== flex && !panelling.includes(o));
+		const atInlet = new T.Raycaster(start.clone().add(new T.Vector3(0, 0.025, 0)),
+			new T.Vector3(0, -1, 0), 0, 0.05);
+		expect(atInlet.intersectObjects(bodyParts, true).some(hit => hit.object instanceof T.Mesh)).toBe(true);
+		const outward = new T.Vector3(0, 0, 1).applyQuaternion(plate.quaternion);
+		const eye = plug.getWorldPosition(new T.Vector3()).addScaledVector(outward, 0.2);
+		const ray = new T.Raycaster(eye, outward.negate());
+		expect(ray.intersectObjects([plate, ...panelling], true)[0]?.object).toBe(plug);
+		// The brass face must also be visible past the timber field.
+		const face = plate.localToWorld(new T.Vector3(-0.061, 0.034, 0.2));
+		ray.set(face, outward);
+		expect(ray.intersectObjects([plate, ...panelling], true)[0]?.object.parent).toBe(plate);
+		const switchPlate = targets.find(o => o.parent === plate)!;
+		expect(light.intensity).toBeGreaterThan(0);
+		switchPlate.userData.pressSwitch();
+		expect(light.intensity).toBe(0);
+		if (light === bureau.bureauLamp) bureau.switchBureau();
+		switchPlate.userData.pressSwitch();
+		if (light === bureau.bureauLamp) {
+			expect(light.intensity).toBe(0);
+			bureau.switchBureau();
+		}
+		expect(light.intensity).toBeGreaterThan(0);
 	}
 });

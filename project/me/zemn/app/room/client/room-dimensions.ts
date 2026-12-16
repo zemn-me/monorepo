@@ -16,6 +16,9 @@ export const shell = {
 // In fig. 4.98b the four-light front surround scales to about 2.35 m.
 // The return window spans the plotting table, with space for the gathered curtains.
 // Rotate the house to give our garden front its established southern aspect.
+// Centre of the plotting table, including a clear run for the full-length curtains.
+export const bureauX = shell.west - 0.96;
+export const bureauTop = 0.755;
 export const bureauZ = 0.5;
 export const studyWindows = [
 	{ wall: 'south', x: 0, z: shell.south, yaw: 0, width: 2.2, lights: 4 },

@@ -1,7 +1,7 @@
-import { panelFieldDepth, shell } from './room-dimensions.js';
+import { shell } from './room-dimensions.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
-import { lampFlex, wallSwitch } from './light-switch.js';
+import { connectAppliance } from './light-switch.js';
 
 export const floorLampBase = { x: shell.east + 0.57, z: 0.94, halfX: 0.19, halfZ: 0.19 };
 
@@ -33,7 +33,7 @@ export function buildFloorLamp(
 		[0.014, 1.32],
 		[0.012, 1.45],
 	];
-	mesh(
+	const base = mesh(
 		new T.LatheGeometry(
 			profile.map(([r, h]) => new T.Vector2(r, h)),
 			48
@@ -42,7 +42,8 @@ export function buildFloorLamp(
 		x,
 		0,
 		z
-	).name = 'Brass standard lamp';
+	);
+	base.name = 'Brass standard lamp';
 	// The arm reaches back over the chair arm, leaving the base outside the sofa.
 	const neck = new T.CatmullRomCurve3([
 		new T.Vector3(x, 1.45, z),
@@ -96,14 +97,6 @@ export function buildFloorLamp(
 	const spill = new T.PointLight(0xffd7a6, electric * 0.17, 3, 2);
 	spill.position.copy(socket).addScaledVector(axis, 0.13);
 	scene.add(lamp, lamp.target, spill);
-	let socketOn = true,
-		lampOn = true;
-	function update() {
-		const on = socketOn && lampOn;
-		lamp.intensity = on ? electric * 0.74 : 0;
-		spill.intensity = on ? electric * 0.17 : 0;
-		opal.emissiveIntensity = on ? 0.48 : 0;
-	}
 	const knob = mesh(
 		new T.CylinderGeometry(0.023, 0.023, 0.038, 20),
 		black,
@@ -122,34 +115,28 @@ export function buildFloorLamp(
 	);
 	for (const part of [knob, grip]) {
 		part.userData.pressSwitch = () => {
-			lampOn = !lampOn;
+			const lampOn = switchPower();
 			grip.rotation.x = lampOn ? 0 : Math.PI / 2;
-			update();
 		};
 		targets.push(part);
 	}
 	finishLamp();
-	const plug = wallSwitch(
-		workshop,
-		targets,
-		scene,
-		[shell.east + panelFieldDepth, 0.31, 0.87],
-		Math.PI / 2,
-		'Floor lamp socket',
-		on => {
-			socketOn = on;
-			update();
+	const switchPower = connectAppliance(workshop, targets, {
+		socket: { name: 'Floor lamp socket', wall: 'east', along: 0.87, height: 0.31 },
+		device: base,
+		inlet: [-0.14, 0.036, 0],
+		via: plug => [
+			[x - 0.18, 0.016, z + 0.012],
+			[shell.east + 0.27, 0.013, 1.03],
+			[shell.east + 0.16, 0.014, 1.09],
+			[shell.east + 0.13, 0.046, 1.07],
+			[plug.x + 0.012, 0.2, plug.z],
+		],
+		setPowered(on) {
+			lamp.intensity = on ? electric * 0.74 : 0;
+			spill.intensity = on ? electric * 0.17 : 0;
+			opal.emissiveIntensity = on ? 0.48 : 0;
 		},
-		true
-	);
-	lampFlex(workshop, [
-		[x - 0.14, 0.036, z],
-		[x - 0.18, 0.016, z + 0.012],
-		[shell.east + 0.27, 0.013, 1.03],
-		[shell.east + 0.16, 0.014, 1.09],
-		[shell.east + 0.13, 0.046, 1.07],
-		[plug[0] + 0.012, 0.2, plug[2]],
-		plug,
-	]);
+	});
 	return lamp;
 }

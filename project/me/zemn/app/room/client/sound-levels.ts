@@ -1,0 +1,43 @@
+import type { ContactMaterial } from './contact-material.js';
+
+// One metre in the direct field, before distance and room reflections.
+// Measure the median dry synth using A-weighted RMS over its loudest
+// 125 ms for impacts, or the full reference buffer for sustained sounds.
+export interface SoundLevel {
+	readonly targetDbA: number;
+	readonly measuredDbFSA: number;
+}
+
+function level(targetDbA: number, measuredDbFSA: number): SoundLevel {
+	return { targetDbA, measuredDbFSA };
+}
+
+export function sourceGain({ targetDbA, measuredDbFSA }: SoundLevel) {
+	const fullScaleDbA = 82;
+	return 10 ** ((targetDbA - fullScaleDbA - measuredDbFSA) / 20);
+}
+
+export const soundLevels = {
+	footstep: { wood: level(40, -29.4), fabric: level(29, -57.6) },
+	tap: {
+		fabric: level(19, -59.4), drapery: level(27, -23.4),
+		leather: level(28, -46.9), paper: level(31, -43.3),
+		plaster: level(35, -39.7), solid: level(38, -37.1),
+		wood: level(40, -32.4), glass: level(42, -27), metal: level(44, -27.5),
+	} satisfies Record<ContactMaterial, SoundLevel>,
+	rainGlass: level(36, -34),
+	rainWall: level(25, -40.7),
+	blowerHigh: level(41, -18.8),
+	fireDraft: level(34.3, -25.9),
+	fireCrackle: level(34.7, -32.5),
+	clock: level(28, -19.4),
+	page: level(34, -14.8),
+	bookDown: level(47, -27.2),
+	bookUp: level(35, -19.8),
+	drawerSlide: level(39, -24),
+	drawerClose: level(51, -24.3),
+	drawerOpen: level(45, -24.3),
+	lockedDrawer: level(43, -25.9),
+	chain: level(40, -22.1),
+	wallSwitch: level(38, -21.9),
+};

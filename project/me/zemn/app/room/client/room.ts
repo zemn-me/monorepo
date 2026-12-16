@@ -175,7 +175,7 @@ export async function createReadingRoom(
 	sun.shadow.camera.updateProjectionMatrix();
 	sun.shadow.normalBias = 0.012;
 	sun.shadow.bias = -0.00012;
-	hangCurtains(workshop);
+	const advanceCurtains = hangCurtains(workshop, targets);
 	record('table', () => buildWritingTable(workshop, hide, targets));
 	layCabinetCable(workshop);
 	const instruments = buildInstrumentPanel(workshop, targets);
@@ -287,7 +287,7 @@ export async function createReadingRoom(
 			)
 				terrestrial.recenter();
 		}
-		const displayed = weather.advance(now);
+		const displayed = weather.advance(now, advanceCurtains(dt));
 		const wind = windAt(date.getTime(), displayed);
 		const fanLoad = heatPump.update(displayed.temp, elapsed);
 		const draught = updateDraught(wind, indoorWindAt(wind, windows, hearth.position), dt);

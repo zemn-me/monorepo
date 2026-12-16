@@ -9,43 +9,10 @@ export interface PrintedLink {
 	target?: number;
 }
 
-function printEndpaper(c: CanvasRenderingContext2D, back: boolean) {
-	c.save();
-	c.fillStyle = '#ddd0ab';
-	c.fillRect(0, 0, 1536, 864);
-	// A two-colour combed paste paper. Draw through the fold, inside the turn-ins.
-	for (let y = -32; y < 896; y += 7) {
-		c.beginPath();
-		for (let x = 0; x <= 1536; x += 3) {
-			const wave =
-				y +
-				8 * Math.sin(x / 45 + y / 63) +
-				5 * Math.sin(x / 18 + y / 99) +
-				3 * Math.sin(x / 87 - y / 55);
-			if (x === 0) c.moveTo(x, wave);
-			else c.lineTo(x, wave);
-		}
-		c.strokeStyle = y % 3 === 0 ? '#839180' : '#a69a79';
-		c.lineWidth = y % 3 === 0 ? 2 : 0.9;
-		c.stroke();
-	}
-	// The pastedown sits just inside the turned-in covering of the board.
-	c.strokeStyle = '#685443';
-	c.lineWidth = 10;
-	c.strokeRect(back ? 773 : 5, 5, 758, 854);
-	const fold = c.createLinearGradient(742, 0, 784, 0);
-	fold.addColorStop(0, 'transparent');
-	fold.addColorStop(0.58, '#483c2e55');
-	fold.addColorStop(1, 'transparent');
-	c.fillStyle = fold;
-	c.fillRect(742, 0, 42, 864);
-	c.restore();
-}
-
 export function printBookMatter(
 	c: CanvasRenderingContext2D,
 	spread: BookSpread,
-	back: boolean,
+	drawEndpaper: () => void,
 	links?: PrintedLink[]
 ) {
 	c.save();
@@ -69,7 +36,7 @@ export function printBookMatter(
 			}
 		}
 	}
-	if (spread.endpaper) printEndpaper(c, back);
+	if (spread.endpaper) drawEndpaper();
 	if (spread.titleLeaf) {
 		const [title, subtitle, author] = spread.pages[1]!;
 		c.textAlign = 'center';

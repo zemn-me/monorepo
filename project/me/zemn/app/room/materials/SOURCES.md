@@ -12,7 +12,9 @@ Regional weather uses the 1980–2016 Köppen–Geiger classification of Beck et
 
 ### Sound levels
 
-The mixer uses a virtual one-metre direct-field reference. The heat pump follows the FTXM25A cooling specification of 19, 25 and 41 dBA on silent, low and high. These are manufacturer ratings under test conditions. A walking study reports 45–52 dBA for its footstep stimuli. The study floorboards target 50 dBA and the rug 36 dBA. [Daikin catalogue](https://catalogues.daikin.eu/flipbooks/EN/Air_conditioning/Split/42/) · [Walking-pace study](https://www.sciencedirect.com/science/article/abs/pii/S0003682X16302250)
+The mixer uses a virtual one-metre direct-field reference. The heat pump follows the FTXM25A cooling specification of 19, 25 and 41 dBA on silent, low and high. These are manufacturer ratings under test conditions. [Daikin catalogue](https://catalogues.daikin.eu/flipbooks/EN/Air_conditioning/Split/42/)
+
+For soft indoor shoes, a measured pass-by at 1 m/s ranged from 37.6 to 44.7 dBA with the meter 0.5 m off the walking line. The one-metre dry targets of 40 dBA on boards and 29 dBA on rugs are mix estimates for this furnished study. The rug attenuation is an artistic estimate. Across 128 footsteps per surface the median loudest 125 ms measured −29.4 and −57.6 dBFS(A) respectively before trim. [Simulated-ward walking measurements, sections 2.4 and 3.1](https://www.scirp.org/journal/paperinformation?paperid=98579)
 
 The remaining values are design estimates for these particular objects. A cased clock targets 28 dBA per tick. At moderate wetness the sash targets 36 dBA and each masonry patch 25 dBA before wind exposure. BRE measured 52 dBA sound intensity from one glazed roof element under artificial heavy rain. Pane inclination, receiving-room absorption and exposed area affect the resulting indoor pressure. The vertical sash and masonry estimates account for that difference. [Typical ticking-watch comparison](https://www.tuckerga.gov/wp-content/uploads/2024/08/Tucker-Sound-Mitigation-Report.pdf#page=8) · [BRE rain tests and conversion method](https://files.bregroup.com/bre-co-uk-file-library-copy/filelibrary/rpts/IP02_06_Rain_noise.pdf)
 
