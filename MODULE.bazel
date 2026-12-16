@@ -1065,12 +1065,15 @@ http_file(
     urls = ["https://raw.githubusercontent.com/nvkelso/natural-earth-vector/v5.1.2/geojson/ne_110m_coastline.geojson"],
 )
 
-# Doom shareware 1.9, archived by the SHA-1 of its uncompressed WAD.
+# Doom shareware 1.9 (WAD SHA-1 5b2e249b9c5133ec987b3ea77596381dc0d6bc1d).
 http_file(
     name = "doom1_shareware",
-    downloaded_file_path = "doom1.wad.gz",
-    sha256 = "99ce219867b28c3e467b0ee84f5059f4c610f46bba957278584f50fa9c3753a0",
-    urls = ["https://archive.org/download/wadarchive/DATA/5b.zip/5b%2F2e249b9c5133ec987b3ea77596381dc0d6bc1d%2F5b2e249b9c5133ec987b3ea77596381dc0d6bc1d.wad.gz"],
+    downloaded_file_path = "doom1.wad",
+    sha256 = "1d7d43be501e67d927e415e0b8f3e29c3bf33075e859721816f652a526cac771",
+    urls = [
+        "https://cdn.jsdelivr.net/gh/diekmann/wasm-fizzbuzz@51a7030bea563d96027301a36619c17347b9270d/doom/linuxdoom-1.10/doom1.wad",
+        "https://media.githubusercontent.com/media/cnlohr/embeddedDOOM/b52f80968a25a90b2ab0cf6c97703876b2d56e59/src/support/doom1.wad",
+    ],
 )
 
 # renovate:
