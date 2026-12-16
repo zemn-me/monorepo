@@ -16,7 +16,7 @@ export const hearthFootprint = {
 	halfZ: 0.43,
 };
 
-export function buildHearth(w: SceneWorkshop) {
+export function buildHearth(w: SceneWorkshop, targets: T.Object3D[] = []) {
 	const { x } = hearthFootprint,
 		back = shell.north;
 	const masonry = fireSurface('masonry').skin;
@@ -36,15 +36,13 @@ export function buildHearth(w: SceneWorkshop) {
 	);
 	const tile = w.mat(0x41685e, { roughness: 0.24 });
 	const lintel = 0.85;
-	w.box(
-		w.green,
-		x,
-		(shell.ceiling + lintel) / 2,
-		back - 0.145,
-		chimneyBreast.width,
-		shell.ceiling - lintel,
-		0.38
-	);
+	// A hollow breast leaves an open throat behind the mantel.
+	const upperHeight = shell.ceiling - lintel;
+	w.box(w.green, x, lintel + upperHeight / 2, back - 0.318,
+		chimneyBreast.width, upperHeight, 0.034);
+	for (const side of [-1, 1])
+		w.box(w.green, x + side * (chimneyBreast.width / 2 - 0.07),
+			lintel + upperHeight / 2, back - 0.13, 0.14, upperHeight, 0.34);
 	for (const side of [-1, 1])
 		w.box(
 			w.green,
@@ -89,6 +87,13 @@ export function buildHearth(w: SceneWorkshop) {
 		})
 	);
 	w.box(mortar, x, 0.45, front + 0.18, 0.97, 0.82, 0.025);
+	// Gather the wide firebox into a narrower, soot-darkened vertical flue.
+	for (const side of [-1, 1]) {
+		w.box(iron, x + side * 0.248, 0.96, front + 0.104,
+			0.025, 0.4, 0.19, 0, 0, side * 0.53);
+		w.box(mortar, x + side * 0.153, 1.47, front + 0.104, 0.026, 0.7, 0.19);
+	}
+	w.box(mortar, x, 1.29, front + 0.203, 0.43, 0.88, 0.026);
 	for (let row = 0; row < 10; row++) {
 		for (let column = -2; column <= 2; column++) {
 			const left = Math.max(
@@ -145,6 +150,25 @@ export function buildHearth(w: SceneWorkshop) {
 	}
 	w.box(w.dark, x, 0.98, front - 0.033, 1.3, 0.18, 0.14);
 	w.box(w.trim, x, 1.093, front - 0.055, 1.41, 0.053, 0.23);
+	// A fitted fireside settle fills the recess between the breast and the return wall.
+	const settleLeft = x + chimneyBreast.width / 2 + 0.055;
+	const settleRight = shell.west - 0.095;
+	const span = settleRight - settleLeft, seatX = (settleRight + settleLeft) / 2;
+	const seatZ = back - 0.36;
+	for (const side of [-1, 1]) {
+		const end = seatX + side * (span / 2 - 0.02);
+		w.box(w.timber, end, 0.219, seatZ, 0.04, 0.438, 0.408);
+		w.box(w.trim, end, 0.57, seatZ + 0.065, 0.043, 0.29, 0.225);
+		w.box(w.dark, end, 0.716, seatZ + 0.051, 0.061, 0.035, 0.27);
+	}
+	w.box(w.timber, seatX, 0.366, seatZ - 0.162, span - 0.08, 0.096, 0.039);
+	w.box(w.timber, seatX, 0.65, seatZ + 0.185, span - 0.04, 0.43, 0.04);
+	w.box(w.trim, seatX, 0.875, seatZ + 0.185, span, 0.045, 0.058);
+	const seat = w.mesh(w.cube, w.dark, seatX, 0.438, seatZ);
+	seat.scale.set(span, 0.042, 0.43);
+	seat.userData.action = 'sit';
+	seat.userData.seat = { x: seatX, z: seatZ, angle: 0, lookAt: new T.Vector3(x, 1.2, 0) };
+	targets.push(seat);
 	const summerFront = new T.Group();
 	summerFront.name = 'Cast-iron summer front';
 	w.scene.add(summerFront);
@@ -184,28 +208,11 @@ export function buildHearth(w: SceneWorkshop) {
 	boss.position.set(x, 0.385, front - 0.062);
 	boss.scale.set(0.047, 0.03, 0.014);
 	summerFront.add(boss);
-	// The breast carries its shaft straight through the ceiling.
-	const brick = w.mat(0x805240),
-		clay = w.mat(0xa46549);
-	w.box(brick, x, shell.ceiling + 0.63, back - 0.13, 0.69, 1.3, 0.46);
-	w.box(brick, x, shell.ceiling + 1.3, back - 0.13, 0.78, 0.09, 0.53);
-	w.disc(clay, x, shell.ceiling + 1.52, back - 0.13, 0.13, 0.36);
-	w.torus(
-		x,
-		shell.ceiling + 1.7,
-		back - 0.13,
-		0.116,
-		0.021,
-		Math.PI / 2,
-		0,
-		0,
-		clay
-	);
-	w.disc(w.black, x, shell.ceiling + 1.701, back - 0.13, 0.095, 0.002);
 	w.furniture.record('irons', () => furnishHearth(w, x, front));
 	const fire = buildGrateFire(w, x, front);
 	return {
 		position: fire.position,
+		settle: { x: seatX, z: seatZ, halfX: span / 2 + 0.1, halfZ: 0.33 },
 		advance(lit: boolean, dt: number, draught: HearthDraught) {
 			const strength = fire.advance(lit, dt, draught);
 			summerFront.visible = !lit && strength === 0;

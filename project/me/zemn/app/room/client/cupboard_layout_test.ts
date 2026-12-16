@@ -14,7 +14,7 @@ test('date ranges cross New Year and the short tail joins the last full binding'
 	expect(bays.map(row => row.length)).toEqual([4]);
 	const journalSpacing = bays[0]![3]!.offset - bays[0]![2]!.offset;
 	expect(journalSpacing).toBeCloseTo((journalDepth(191) + journalDepth(197)) / 2 + 0.006, 6);
-	expect(allocateCupboards(Array(24).fill(books[0]!), 0.484).map(row => row.length)).toEqual([20, 4]);
+	expect(allocateCupboards(Array(24).fill(books[0]!), 0.484).map(row => row.length)).toEqual([19, 5]);
 });
 
 test('a short journal gets one volume and a large journal fits the available places', () => {

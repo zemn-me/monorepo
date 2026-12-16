@@ -1,3 +1,4 @@
+import { letterFrontBoard } from './book-binding.js';
 import { journalVolumes } from './journal-volume.js';
 import { allocateCupboards, cupboardCapacity, type CabinetVolume } from './cupboard-layout.js';
 import { fitRegisterCabinet, type RegisterAccess } from './register-cabinet.js';
@@ -297,6 +298,8 @@ export function buildBookcase(
 				spineOut: !faceOut,
 				edition: ed,
 			});
+			if (!faceOut) binding.userData.coverMaterial = letterFrontBoard(workshop, binding,
+				ed.title || workshop.text('Annual record') + ' · ' + ed.year);
 			targets.push(binding);
 		}
 	}

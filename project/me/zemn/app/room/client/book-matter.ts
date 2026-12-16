@@ -1,3 +1,4 @@
+import { endpaper } from './book-layout.js';
 import type { BookSpread } from './book-layout.js';
 
 export type Locator = { label: string; detail?: string; targets: number[] };
@@ -10,9 +11,7 @@ type Entry = {
 };
 const rowsPerPage = 6;
 
-export function endpaper(): BookSpread {
-	return { label: '', pages: [[], []], endpaper: true };
-}
+export { endpaper } from './book-layout.js';
 
 export function titleLeaf(
 	title: string,

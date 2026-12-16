@@ -16,7 +16,7 @@ export interface JournalInventory {
 
 const coverThickness = 0.005;
 export function journalDepth(pages: number) {
-	return coverThickness + Math.ceil(pages / 2) * leafCaliper;
+	return coverThickness + (Math.ceil(pages / 2) + 2) * leafCaliper;
 }
 
 // Aim for a hand-sized binding with a 12 mm text block inside the two boards.

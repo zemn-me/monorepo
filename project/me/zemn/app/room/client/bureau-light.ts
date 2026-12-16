@@ -9,7 +9,7 @@ export function buildBureauLight(
 	electric: number
 ) {
 	const { scene, mat, brass, black, sphere, mesh, torus } = workshop;
-	// Wired swing-arm bracket on the left upright, above the seated writer's hand.
+	// A weighted standard carries the swing arm above the plotting table.
 	const joint = (x: number, y: number, z: number, r: number) => {
 		const part = mesh(sphere, brass, x, y, z);
 		part.scale.setScalar(r);
@@ -40,7 +40,10 @@ export function buildBureauLight(
 	const bracket = A(shell.west - 0.295, 1.18, bureauZ - 0.47),
 		elbow = A(shell.west - 0.52, 1.18, bureauZ - 0.54),
 		socket = A(shell.west - 0.62, 1.22, bureauZ - 0.26);
-	tubeBetween(A(shell.west - 0.25, 1.18, bureauZ - 0.47), bracket, 0.048, brass);
+	const foot = A(bracket.x, 0.766, bracket.z);
+	tubeBetween(foot, A(foot.x, 0.79, foot.z), 0.08, brass);
+	tubeBetween(A(foot.x, 0.79, foot.z), bracket, 0.015, brass);
+	tubeBetween(bracket, A(shell.west - 0.409, 1.105, bracket.z), 0.012, brass);
 	tubeBetween(bracket, elbow, 0.011, brass);
 	tubeBetween(elbow, socket, 0.01, brass);
 	joint(...(elbow.toArray() as [number, number, number]), 0.024);
@@ -147,7 +150,7 @@ export function buildBureauLight(
 		workshop,
 		targets,
 		scene,
-		[shell.west, 1.09, bureauZ + 1.23],
+		[shell.west, 0.45, bureauZ + 1.05],
 		-Math.PI / 2,
 		'Bureau lamp socket',
 		on => {
@@ -156,13 +159,13 @@ export function buildBureauLight(
 		},
 		true
 	);
-	// Flex leaves the rear of the bracket, running behind the cabinet to its socket.
+	// The flex drops behind the top to a switched socket below the sill.
 	lampFlex(workshop, [
-		[shell.west - 0.25, 1.18, bureauZ - 0.47],
-		[shell.west - 0.06, 1.18, bureauZ - 0.47],
-		[shell.west - 0.04, 1.03, bureauZ + 0.39],
-		[shell.west - 0.04, 0.97, bureauZ + 1.04],
-		[shell.west - 0.06, 0.98, bureauZ + 1.18],
+		[foot.x, 0.775, foot.z],
+		[shell.west - 0.061, 0.768, foot.z],
+		[shell.west - 0.034, 0.71, foot.z],
+		[shell.west - 0.029, 0.38, bureauZ + 0.42],
+		[shell.west - 0.04, 0.34, bureauZ + 0.9],
 		plug,
 	]);
 	function updateLight() {

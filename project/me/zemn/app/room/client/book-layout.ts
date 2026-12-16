@@ -69,7 +69,16 @@ export function paginate(
 		result.push({ label, pages: pages.slice(i, i + 2) });
 	return result;
 }
-export function edition(spreads: BookSpread[], binding: keyof typeof bindings) {
+export function endpaper(): BookSpread {
+	return { label: '', pages: [[], []], endpaper: true };
+}
+
+export function edition(contents: BookSpread[], binding: keyof typeof bindings) {
+	const spreads = [
+		...(contents[0]?.endpaper ? [] : [endpaper()]),
+		...contents,
+		...(contents.at(-1)?.endpaper ? [] : [endpaper()]),
+	];
 	const pages = spreads.reduce((sum, spread) => sum + spread.pages.length, 0);
 	const { board, square } = bindings[binding];
 	const leaves = Math.ceil(pages / 2);

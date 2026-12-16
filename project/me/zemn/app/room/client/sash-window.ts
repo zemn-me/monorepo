@@ -54,8 +54,6 @@ export function buildSashWindow(
 	for (const y of [0.015, height - 0.015])
 		bar(frame, stone, 0, y, stoneDepth, opening.width + mullion, 0.03, 0.16);
 
-	const passageShape = new T.PlaneGeometry(1, 1);
-	const invisible = new T.MeshBasicMaterial({ visible: false, side: T.DoubleSide });
 	const leafWidth = pitch - mullion - 0.006;
 	const leafHeight = height - 0.066;
 	const lights = Array.from({ length: opening.lights }, (_, i) => {
@@ -102,25 +100,12 @@ export function buildSashWindow(
 				targets.push(part);
 			}
 		});
-		const passage = new T.Mesh(passageShape, invisible);
-		passage.name = `Open ${opening.wall} casement ${i + 1}`;
-		passage.position.set(centre, height / 2, hingeDepth + 0.025);
-		passage.scale.y = leafHeight;
-		passage.visible = false;
-		passage.userData.action = 'window-passage';
-		passage.userData.window = opening;
-		frame.add(passage);
-		targets.push(passage);
 		return {
 			hinge, leaf, width: leafWidth, height: leafHeight, toggle,
 			advance(dt: number) {
 				// Opening outwards keeps the moving ironwork clear of the inner sill and curtains.
 				const angle = direction * (open ? Math.PI * 0.485 : 0);
 				hinge.rotation.y = T.MathUtils.damp(hinge.rotation.y, angle, 5.6, dt);
-				const clear = Math.max(0, leafWidth * (1 - Math.cos(hinge.rotation.y)) - 0.026);
-				passage.visible = clear >= 0.37;
-				passage.scale.x = clear;
-				passage.position.x = centre + direction * (leafWidth - clear) / 2;
 			},
 		};
 	});

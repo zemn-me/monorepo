@@ -397,7 +397,9 @@ test('the register cabinet guards both books and discards a late key-history res
 	expect(register.userData.openRegister()).toBe(true);
 	await Promise.resolve();
 	expect(JSON.stringify(register.userData.edition.spreads)).toContain('Sample visitor · unlocked');
-	register.userData.readRegisterPage(1);
+	const nextPage = register.userData.edition.spreads.findIndex((spread: { pages: string[][] }) =>
+		spread.pages.flat().includes('Reading key history…'));
+	register.userData.readRegisterPage(nextPage);
 	expect(cursors).toEqual([undefined, 'older']);
 	visitor = undefined;
 	advance(1);

@@ -115,7 +115,7 @@ export async function createReadingRoom(
 	const targets: T.Object3D[] = [];
 	const { record } = workshop.furniture;
 	buildArchitecture(workshop, floorMap, targets);
-	const hearth = buildHearth(workshop);
+	const hearth = buildHearth(workshop, targets);
 	const updateDraught = createHearthDraught();
 	const windows = studyWindows.map(opening => buildSashWindow(workshop, targets, opening));
 	hangWallArt(workshop, arms);
@@ -190,7 +190,6 @@ export async function createReadingRoom(
 		scene,
 		oak,
 		brass,
-		black,
 		paper,
 		mat,
 		surface,
@@ -339,7 +338,7 @@ export async function createReadingRoom(
 		desk,
 		basket,
 		terrestrial,
-		seats: [...seats, ...plants.stands, floorLampBase, hearthFootprint, sofaTable],
+		seats: [...seats, ...plants.stands, floorLampBase, hearthFootprint, hearth.settle, sofaTable],
 		lighting,
 		bureauLight,
 		leave: controls.leave,

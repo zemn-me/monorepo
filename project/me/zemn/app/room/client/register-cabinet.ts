@@ -1,3 +1,4 @@
+import { letterFrontBoard } from './book-binding.js';
 import * as T from 'three';
 import type { GetCallboxEventsSuccessResponse } from '#root/project/me/zemn/hook/useZemnMeApi.js';
 import type { CalendarEvent } from '#root/project/me/zemn/app/availability/ical.js';
@@ -96,6 +97,7 @@ export function fitRegisterCabinet(w: SceneWorkshop, targets: T.Object3D[], acce
 		const label = new T.Mesh(new T.PlaneGeometry(1, 1), w.mat(0xffffff, { map: texture }));
 		label.position.z = 0.5 + 0.0001 / reach;
 		book.add(label);
+		if (spineOut) book.userData.coverMaterial = letterFrontBoard(w, book, book.name);
 		w.scene.add(book);
 		targets.push(book);
 		let enabled = false, generation = 0;
@@ -127,9 +129,9 @@ export function fitRegisterCabinet(w: SceneWorkshop, targets: T.Object3D[], acce
 		book.userData.closeRegister = clear;
 		const message = (line: string): BookSpread => ({ label: title, pages: [[line], []] });
 		function bind(spreads: BookSpread[]) {
-			book.userData.edition = { ...edition(spreads, 'hardcover'), ...(journal && { pages: journal.pages }), spreads, width: 0.145,
+			book.userData.edition = { ...edition(spreads, 'hardcover'), ...(journal && { pages: journal.pages + 4 }), width: 0.145,
 				height: 0.19, trimWidth: 0.14, trimHeight: 0.185, depth,
-				grams: journal ? Math.ceil(journal.pages / 2) * 0.14 * 0.185 * 85 + 0.005 * 0.145 * 0.19 * 700000 : 210 };
+				grams: journal ? (Math.ceil(journal.pages / 2) + 2) * 0.14 * 0.185 * 85 + 0.005 * 0.145 * 0.19 * 700000 : 210 };
 		}
 		async function load() {
 			const request = generation;
@@ -186,7 +188,7 @@ export function fitRegisterCabinet(w: SceneWorkshop, targets: T.Object3D[], acce
 			return true;
 		};
 		book.userData.readRegisterPage = (index: number) => {
-			if (readable() && (cursor || (journal && nextDay < journal.days.length)) && !pending && index === pages.length) void load();
+			if (readable() && (cursor || (journal && nextDay < journal.days.length)) && !pending && index === pages.length + 1) void load();
 		};
 		return update;
 	}

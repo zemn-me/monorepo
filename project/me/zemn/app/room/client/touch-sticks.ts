@@ -1,4 +1,4 @@
-export function touchSticks(stage: HTMLElement, signal: AbortSignal) {
+export function touchSticks(stage: HTMLElement, signal: AbortSignal, toggleCrouch: () => void) {
 	const options = { signal };
 	const overlay = document.createElement('div');
 	overlay.dataset.roomSticks = '';
@@ -38,13 +38,26 @@ export function touchSticks(stage: HTMLElement, signal: AbortSignal) {
 			axis.x = x * gain;
 			axis.y = y * gain;
 		}
+		let lastTap = -Infinity;
+		let centered = false;
+		base.addEventListener('pointerup', e => {
+			if (pointer !== e.pointerId || side !== 'move' || !centered) return;
+			if (e.timeStamp - lastTap < 350) {
+				toggleCrouch();
+				lastTap = -Infinity;
+			} else lastTap = e.timeStamp;
+		}, options);
 		base.addEventListener('pointerdown', e => {
 			if (pointer !== undefined || e.button !== 0) return;
 			pointer = e.pointerId;
 			base.setPointerCapture(pointer);
 			update(e);
+			centered = !axis.x && !axis.y;
 		}, options);
-		base.addEventListener('pointermove', update, options);
+		base.addEventListener('pointermove', e => {
+			update(e);
+			if (axis.x || axis.y) centered = false;
+		}, options);
 		for (const event of ['pointerup', 'pointercancel', 'lostpointercapture'] as const)
 			base.addEventListener(event, e => {
 				if (e.pointerId === pointer) reset();
