@@ -1,5 +1,6 @@
 import { furnishHearth } from './hearth-furniture.js';
 import { fireSurface } from './fire-surfaces.js';
+import type { HearthDraught } from './wind.js';
 import * as T from 'three';
 import { buildGrateFire } from './grate-fire.js';
 import type { SceneWorkshop } from './scene-workshop.js';
@@ -205,8 +206,8 @@ export function buildHearth(w: SceneWorkshop) {
 	const fire = buildGrateFire(w, x, front);
 	return {
 		position: fire.position,
-		advance(lit: boolean, dt: number) {
-			const strength = fire.advance(lit, dt);
+		advance(lit: boolean, dt: number, draught: HearthDraught) {
+			const strength = fire.advance(lit, dt, draught);
 			summerFront.visible = !lit && strength === 0;
 			return strength;
 		},

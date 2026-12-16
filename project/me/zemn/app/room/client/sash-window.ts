@@ -126,6 +126,10 @@ export function buildSashWindow(
 	});
 	return {
 		frame, opening,
+		get openArea() {
+			return lights.reduce((area, light) => area + light.width * light.height
+				* (1 - Math.cos(light.hinge.rotation.y)), 0);
+		},
 		lights,
 		advance(dt: number) {
 			for (const light of lights) light.advance(dt);

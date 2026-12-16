@@ -1,3 +1,4 @@
+import type { Wind } from './wind.js';
 import { shell } from './room-dimensions.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
@@ -134,10 +135,11 @@ export function placeParlourPlants(
 	];
 	const foliage: {
 		mesh: T.Mesh;
+		stand: number;
 		phase: number;
 		exposure: number;
 	}[] = [];
-	function animateLeaf(mesh: T.Mesh, phase: number, length: number) {
+	function animateLeaf(mesh: T.Mesh, phase: number, length: number, stand: number) {
 		const axial = mesh.position.z - outlet.z,
 			lateral = Math.abs(mesh.position.x - outlet.x);
 		const exposure =
@@ -152,6 +154,7 @@ export function placeParlourPlants(
 		const geometry = mesh.geometry;
 		const positions = geometry.attributes.position!;
 		const bend: number[] = [],
+			crossBend: number[] = [],
 			ripple: number[] = [],
 			twist: number[] = [];
 		for (let j = 0; j < positions.count; j++) {
@@ -163,15 +166,16 @@ export function placeParlourPlants(
 				0,
 				flex * Math.cos(phase)
 			);
+			crossBend.push(flex * Math.cos(phase), 0, flex * Math.sin(phase));
 			ripple.push(0, edge * Math.cos(z * 11), 0);
 			twist.push(0, edge * Math.sin(z * 11), 0);
 		}
 		geometry.morphTargetsRelative = true;
-		geometry.morphAttributes.position = [bend, ripple, twist].map(
+		geometry.morphAttributes.position = [bend, ripple, twist, crossBend].map(
 			v => new T.Float32BufferAttribute(v, 3)
 		);
 		mesh.updateMorphTargets();
-		foliage.push({ mesh, phase, exposure });
+		foliage.push({ mesh, phase, exposure, stand });
 	}
 	function turned(
 		profile: number[][],
@@ -276,7 +280,7 @@ export function placeParlourPlants(
 				);
 				leaf.rotation.y = phase;
 				scene.add(leaf);
-				animateLeaf(leaf, phase, reach);
+				animateLeaf(leaf, phase, reach, i);
 			}
 			return;
 		}
@@ -319,7 +323,7 @@ export function placeParlourPlants(
 				mesh.rotation.y = phase;
 				mesh.rotation.x = -0.12 * (f % 3);
 				scene.add(mesh);
-				animateLeaf(mesh, phase, length);
+				animateLeaf(mesh, phase, length, i);
 			}
 		}
 	}));
@@ -327,8 +331,7 @@ export function placeParlourPlants(
 		time = 0;
 	return {
 		stands,
-		advance(load: number, dt: number) {
-			if (!load && !strength) return;
+		advance(load: number, dt: number, air: readonly Wind[]) {
 			strength = T.MathUtils.damp(
 				strength,
 				load,
@@ -337,7 +340,7 @@ export function placeParlourPlants(
 			);
 			if (load === 0 && strength < 0.001) strength = 0;
 			time = (time + dt) % 10000;
-			for (const { mesh, phase, exposure } of foliage) {
+			for (const { mesh, phase, exposure, stand } of foliage) {
 				const weights = mesh.morphTargetInfluences!;
 				const amplitude = strength * exposure;
 				const sway =
@@ -345,7 +348,10 @@ export function placeParlourPlants(
 					(0.038 +
 						0.035 * Math.sin(time * (4 + exposure) + phase) +
 						0.013 * Math.sin(time * 9.2 + phase));
-				weights[0] = sway;
+				const breeze = air[stand]!;
+				const flex = 0.05 + 0.012 * Math.sin(time * 4 + phase);
+				weights[0] = sway + flex * Math.tanh(breeze.z / 2);
+				weights[3] = flex * Math.tanh(breeze.x / 2);
 				weights[1] = amplitude * Math.sin(time * 12 + phase);
 				weights[2] = amplitude * Math.cos(time * 12 + phase);
 			}

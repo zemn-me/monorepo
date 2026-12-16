@@ -35,3 +35,47 @@ export function rainExposure(wind: Wind, inwardX: number, inwardZ: number) {
 		Math.min(0.37, Math.max(0, -normal) * 0.08)
 	);
 }
+
+interface WindowVent {
+	readonly opening: { x: number; z: number; yaw: number };
+	readonly openArea: number;
+}
+
+// A windward casement admits a spreading jet. Sample its horizontal velocity
+// at a room position, adding the contributions from the two walls.
+export function indoorWindAt(wind: Wind, vents: readonly WindowVent[], point: Wind): Wind {
+	let x = 0, z = 0;
+	for (const { opening, openArea } of vents) {
+		if (!openArea) continue;
+		const nx = Math.sin(opening.yaw), nz = Math.cos(opening.yaw);
+		const dx = point.x - opening.x, dz = point.z - opening.z;
+		const depth = dx * nx + dz * nz;
+		if (depth < 0) continue;
+		const offset = dx * nz - dz * nx;
+		const spread = Math.sqrt(openArea) + 0.45 * depth;
+		const incident = Math.max(0, wind.x * nx + wind.z * nz);
+		const speed = incident * openArea / (openArea + 0.6 + 0.42 * depth)
+			* Math.exp(-0.5 * (offset / spread) ** 2);
+		x += nx * speed;
+		z += nz * speed;
+	}
+	return { x, z };
+}
+
+// The exposed chimney draws even with the sashes shut. The coals respond
+// more slowly than the column of air above them.
+export function createHearthDraught() {
+	let draw = 0, heat = 0, leanX = 0, leanZ = 0;
+	return (outside: Wind, inside: Wind, dt: number) => {
+		const target = Math.tanh(0.09 * Math.hypot(outside.x, outside.z)
+			+ 0.23 * Math.hypot(inside.x, inside.z));
+		const response = -Math.expm1(-2 * dt);
+		draw += (target - draw) * response;
+		heat += (draw - heat) * -Math.expm1(-0.4 * dt);
+		leanX += (0.18 * Math.tanh(inside.x / 2) - leanX) * response;
+		leanZ += (0.24 * Math.tanh(inside.z / 2) - leanZ) * response;
+		return { draw, heat, leanX, leanZ };
+	};
+}
+
+export type HearthDraught = ReturnType<ReturnType<typeof createHearthDraught>>;

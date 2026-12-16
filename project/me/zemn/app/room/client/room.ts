@@ -6,7 +6,7 @@ import { buildHearth, hearthFootprint } from './hearth.js';
 import { placeKeepsake, sofaTable } from './keepsake.js';
 import { floorLampBase } from './floor-lamp.js';
 import { hangSeasonalGallery, loadGalleryPrints } from './seasonal-gallery.js';
-import { windAt } from './wind.js';
+import { createHearthDraught, indoorWindAt, windAt } from './wind.js';
 import { studyWindows } from './room-dimensions.js';
 import { buildSashWindow } from './sash-window.js';
 import type { Land } from './globe.js';
@@ -116,6 +116,7 @@ export async function createReadingRoom(
 	const { record } = workshop.furniture;
 	buildArchitecture(workshop, floorMap, targets);
 	const hearth = buildHearth(workshop);
+	const updateDraught = createHearthDraught();
 	const windows = studyWindows.map(opening => buildSashWindow(workshop, targets, opening));
 	hangWallArt(workshop, arms);
 	hangSeasonalGallery(workshop, targets, prints);
@@ -290,8 +291,9 @@ export async function createReadingRoom(
 		const displayed = weather.advance(now);
 		const wind = windAt(date.getTime(), displayed);
 		const fanLoad = heatPump.update(displayed.temp, elapsed);
-		const fireLevel = hearth.advance(heatPump.fireLit, dt);
-		plants.advance(fanLoad, dt);
+		const draught = updateDraught(wind, indoorWindAt(wind, windows, hearth.position), dt);
+		const fireLevel = hearth.advance(heatPump.fireLit, dt, draught);
+		plants.advance(fanLoad, dt, plants.stands.map(stand => indoorWindAt(wind, windows, stand)));
 		setTime(displayed.hour, displayed.localMinute);
 		terrestrial.setLocation(displayed.latitude, displayed.longitude);
 		terrestrial.orient(weather.progress);
@@ -311,6 +313,7 @@ export async function createReadingRoom(
 				fanLoad,
 				hearth.position,
 				fireLevel,
+				draught,
 				displayed,
 				wind,
 				date.getTime()
