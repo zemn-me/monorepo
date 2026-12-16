@@ -1,4 +1,4 @@
-import { callboxLogsScope, fetchCallboxEvents, useFetchClient, useGetMeScopes } from '#root/project/me/zemn/hook/useZemnMeApi.js';
+import { callboxLogsScope, fetchCallboxEvents, useGetJournal, useFetchClient, useGetMeScopes } from '#root/project/me/zemn/hook/useZemnMeApi.js';
 import { enteredRoomHeadsets } from '#root/project/me/zemn/navigation/room-headset.js';
 import { useZemnMeAuth } from '#root/project/me/zemn/hook/useZemnMeAuth.js';
 import { useSessionClaims } from '#root/project/me/zemn/hook/server_session.js';
@@ -35,10 +35,18 @@ export function Room() {
 	const client = useFetchClient(idToken);
 	const scopes = useGetMeScopes(token);
 	const logs = !!idToken && scopes(values => values.includes(callboxLogsScope), () => false, () => false);
-	const identity = useRef({ claims, client, logs });
+	const journalOwner = idToken && scopes(values => values.includes('journal_read'), () => false, () => false)
+		? claims?.sub : undefined;
+	const overview = useGetJournal(token, !!journalOwner, { view: 'overview', print: true });
+	const journal = overview(data => data.browse?.printedDays && journalOwner
+		? { counts: data.browse.printedDays, zone: data.browse.timeZone, owner: journalOwner } : undefined,
+		() => undefined, () => undefined);
+	// Query refreshes can return identical inventories. Refit only for a changed collection.
+	const inventory = JSON.stringify(journal);
+	const identity = useRef({ claims, client, logs, journalOwner, journal });
 	useEffect(() => {
-		identity.current = { claims, client, logs };
-	}, [claims, client, logs]);
+		identity.current = { claims, client, logs, journalOwner, journal };
+	}, [claims, client, logs, journalOwner, journal]);
 	const zone = useLocalTimeZone();
 	const season = useSeason();
 	const languages = roomLanguages(useLocale(), zone);
@@ -155,6 +163,13 @@ export function Room() {
 								: undefined;
 						},
 						canReadLog: () => identity.current.logs,
+						journal: identity.current.journal,
+						canReadJournal: owner => identity.current.journalOwner === owner,
+						journalDay: async at => {
+							const result = await identity.current.client.GET('/journal', { signal, params: { query: { view: 'day', at, print: true } } });
+							if (!result.data) throw new Error('Journal day unavailable');
+							return result.data.browse?.printedEntries ?? [];
+						},
 						keyEvents: cursor => fetchCallboxEvents(identity.current.client, cursor, 20, signal),
 						appointments: async () => (await Promise.all(CALENDAR_EMAILS.map(async email =>
 							parseICalEvents(await fetchCalendarICal(email, signal))
@@ -238,7 +253,7 @@ export function Room() {
 			lifetime.abort();
 			active?.abort();
 		};
-	}, [ready, fromHomepage, navigate]);
+	}, [ready, fromHomepage, navigate, inventory]);
 
 	return (
 		<>

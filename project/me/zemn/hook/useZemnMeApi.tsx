@@ -768,6 +768,7 @@ export function useGetJournal<A, B>(
 		},
 		enabled: enabled && token !== undefined,
 		refetchInterval: query => {
+			if (browse?.print) return false;
 			const value = query.state.data;
 			return value?.entries.some(entry =>
 				['awaiting_upload', 'processing'].includes(entry.status)

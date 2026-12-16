@@ -369,6 +369,7 @@ test('the register cabinet guards both books and discards a late key-history res
 	const cursors: (string | undefined)[] = [];
 	let release = () => {};
 	const advance = fitRegisterCabinet(workshop, [], {
+		journal: undefined, canReadJournal: () => false, journalDay: async () => [],
 		visitor: () => visitor, canReadLog: () => logs, zone: () => 'Europe/London',
 		appointments: async () => { appointments++; return []; },
 		keyEvents: async cursor => {
@@ -377,7 +378,7 @@ test('the register cabinet guards both books and discards a late key-history res
 			return { events: [{ id: 'sample', when: '2026-12-15T12:00:00Z', open: true,
 				actor: 'Sample visitor', action: 'unlocked' }], nextCursor: 'older' };
 		},
-	}, 0, 1, 0, 1.05, 0.28);
+	}, 0, 1, 0, 1.05, 0.28, [{ book: 'Appointments', offset: -0.11 }, { book: 'Key register', offset: 0.11 }]);
 	const cabinet = room.scene.getObjectByName('Register cabinet')!;
 	const pull = cabinet.children[0]!.children[0]!.userData.toggleCabinet;
 	const diary = room.scene.getObjectByName('Appointment diary')!;

@@ -15,6 +15,9 @@ const inscriptions = {
 	Study: '书房',
 	Grounds: '庭园',
 
+	Journal: '日记',
+	'Reading journal…': '正在读取日记…',
+	'Journal unavailable. Reopen to retry.': '无法读取日记，请合上后重试。',
 	Appointments: '预约簿',
 	'Key register': '钥匙登记簿',
 	locked: '已上锁',

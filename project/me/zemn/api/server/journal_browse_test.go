@@ -200,3 +200,38 @@ func TestOverviewMapsVisibleUnfinishedRecordings(t *testing.T) {
 		}
 	}
 }
+
+func TestPrintedJournalInventoryMatchesSelectedPages(t *testing.T) {
+	s, _, ctx, entries, _ := journalKnowledgeFixture(t)
+	view, print := GetJournalParamsView("overview"), true
+	at := entries[0].RecordedAt
+	params := GetJournalParams{View: &view, Print: &print, At: &at}
+	read := func() GetJournal200JSONResponse {
+		t.Helper()
+		response, err := s.GetJournal(ctx, GetJournalRequestObject{Params: params})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return response.(GetJournal200JSONResponse)
+	}
+	index := read()
+	if len(index.Entries) != 0 || len(index.Summaries) != 0 || index.Browse.PrintedEntries != nil {
+		t.Fatal("inventory returned journal text")
+	}
+	view = "day"
+	day := read()
+	zone, err := time.LoadLocation(day.Browse.TimeZone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pages int
+	for _, entry := range *day.Browse.PrintedEntries {
+		if entry.RecordedAt.In(zone).Format(time.DateOnly) != at.In(zone).Format(time.DateOnly) {
+			t.Fatal("unexpected date")
+		}
+		pages += len(entry.Pages)
+	}
+	if pages == 0 || pages != (*index.Browse.PrintedDays)[at.In(zone).Format(time.DateOnly)] {
+		t.Fatal("shelf inventory did not match the printed pages")
+	}
+}

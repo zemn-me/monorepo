@@ -1,0 +1,24 @@
+import { expect, test } from '@jest/globals';
+import { allocateCupboards } from './cupboard-layout.js';
+import { journalVolumes } from './journal-volume.js';
+
+test('date ranges cross New Year and the short tail joins the last full binding', () => {
+	const books = journalVolumes({ counts: {
+		'2025-12-31': 12, '2026-01-02': 21, '2026-03-08': 32, '2026-08-09': 7,
+	}, zone: 'America/Los_Angeles', owner: 'reader' }, 10);
+	expect(books.map(v => v.pages)).toEqual([33, 39]);
+	expect(books[0]!.days).toEqual(['2025-12-31T20:00:00Z', '2026-01-02T20:00:00Z']);
+	expect(books[1]!.days[0]).toBe('2026-03-08T19:00:00Z');
+	const bays = allocateCupboards(['Appointments', 'Key register', ...books], 0.484);
+	expect(bays.map(row => row.length)).toEqual([2, 2]);
+	expect(bays[1]![1]!.offset - bays[1]![0]!.offset).toBeGreaterThan(0.16);
+});
+
+test('a short journal gets one volume and a large journal fits the available places', () => {
+	const inventory = { counts: { '2025-04-04': 2 }, zone: 'UTC', owner: 'reader' };
+	expect(journalVolumes(inventory, 4)[0]?.pages).toBe(2);
+	expect(journalVolumes({ ...inventory, counts: {} }, 4)).toEqual([]);
+	expect(journalVolumes({ ...inventory, counts: {
+		'2025-01-01': 40, '2025-02-02': 40, '2025-03-03': 40, '2025-04-04': 40,
+	} }, 2).map(v => v.pages)).toEqual([80, 80]);
+});

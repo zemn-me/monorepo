@@ -2,12 +2,18 @@ import * as T from 'three';
 import type { GetCallboxEventsSuccessResponse } from '#root/project/me/zemn/hook/useZemnMeApi.js';
 import type { CalendarEvent } from '#root/project/me/zemn/app/availability/ical.js';
 import { diaryPages } from './appointment-diary.js';
-import { edition, type BookSpread } from './book-layout.js';
+import type { JournalInventory, JournalVolume } from './journal-volume.js';
+import { registerStandWidth } from './cupboard-layout.js';
+import { leafCaliper, edition, type BookSpread } from './book-layout.js';
 import { cabinetKey } from './cabinet-key.js';
 import type { DrawerAccess } from './drawer-lock.js';
 import type { SceneWorkshop } from './scene-workshop.js';
 
+export type CabinetVolume = 'Appointments' | 'Key register' | JournalVolume;
 export interface RegisterAccess extends DrawerAccess {
+	journal: JournalInventory | undefined;
+	canReadJournal(owner: string): boolean;
+	journalDay(at: string): Promise<readonly { recordedAt: string; title: string; pages: string[][] }[]>;
 	appointments(): Promise<readonly CalendarEvent[]>;
 	zone(): string;
 	canReadLog(): boolean;
@@ -15,7 +21,7 @@ export interface RegisterAccess extends DrawerAccess {
 }
 
 export function fitRegisterCabinet(w: SceneWorkshop, targets: T.Object3D[], access: RegisterAccess,
-	x: number, bottom: number, front: number, width: number, height: number) {
+	x: number, bottom: number, front: number, width: number, height: number, volumes: readonly { book: CabinetVolume; offset: number }[]) {
 	const group = new T.Group();
 	group.name = 'Register cabinet';
 	group.position.set(x, bottom, front);
@@ -54,14 +60,19 @@ export function fitRegisterCabinet(w: SceneWorkshop, targets: T.Object3D[], acce
 			}
 		});
 	}
-	function register(title: 'Appointments' | 'Key register', offset: number) {
-		const log = title === 'Key register';
+	function register(volume: CabinetVolume, offset: number) {
+		const journal = typeof volume === 'string' ? undefined : volume;
+		const dates = journal && new Intl.DateTimeFormat(w.languages, { timeZone: journal.zone, dateStyle: 'medium' });
+		const range = dates && journal ? dates.formatRange(new Date(journal.days[0]!), new Date(journal.days.at(-1)!)) : '';
+		const title = typeof volume === 'string' ? w.text(volume) : w.text('Journal');
+		const log = volume === 'Key register';
 		const book = new T.Mesh(w.cube, log ? w.dark : w.leather);
-		book.name = log ? 'Key register' : 'Appointment diary';
-		book.scale.set(0.145, 0.19, 0.018);
-		book.position.set(x + offset, bottom + 0.096, front - 0.092);
+		book.name = journal ? title + ' · ' + range : log ? 'Key register' : 'Appointment diary';
+		const depth = journal ? 0.005 + Math.ceil(journal.pages / 2) * leafCaliper : 0.018;
+		book.scale.set(0.145, 0.19, depth);
+		book.position.set(x + offset, bottom + 0.096, front - 0.101 + depth / 2);
 		// A shallow oak display stand supports each cover from behind.
-		w.box(w.trim, x + offset, bottom + 0.006, front - 0.112, 0.16, 0.012, 0.09);
+		w.box(w.trim, x + offset, bottom + 0.006, front - 0.112, registerStandWidth, 0.012, 0.09);
 		w.box(w.timber, x + offset, bottom + 0.068, front - 0.108, 0.10, 0.124, 0.014);
 		book.position.y += 0.012;
 		book.userData.shelved = true;
@@ -73,7 +84,11 @@ export function fitRegisterCabinet(w: SceneWorkshop, targets: T.Object3D[], acce
 			c.strokeRect(7, 7, width - 14, h - 14);
 			c.textAlign = 'center';
 			c.font = '50px Georgia';
-			c.fillText(w.text(title), width / 2, h / 2 + 16, width - 26);
+			c.fillText(title, width / 2, journal ? 87 : h / 2 + 16, width - 26);
+			if (journal) {
+				c.font = '32px Georgia';
+				c.fillText(range, width / 2, 144, width - 32);
+			}
 		});
 		const label = new T.Mesh(new T.PlaneGeometry(0.92, 0.34), w.mat(0xffffff, { map: texture }));
 		label.position.z = 0.51;
@@ -83,15 +98,18 @@ export function fitRegisterCabinet(w: SceneWorkshop, targets: T.Object3D[], acce
 		let enabled = false, generation = 0;
 		let cursor: string | undefined, pending = false;
 		let pages: BookSpread[] = [];
+		let nextDay = 0;
 		function clear() {
 			generation++;
+			nextDay = 0;
 			pages = [];
 			cursor = undefined;
 			pending = false;
 			delete book.userData.edition;
 		}
 		function readable() {
-			return !!owner && access.visitor() === owner && open && angle > 1.3 && (!log || access.canReadLog());
+			return !!owner && access.visitor() === owner && open && angle > 1.3 && (!log || access.canReadLog())
+				&& (!journal || (owner === journal.owner && access.canReadJournal(owner)));
 		}
 		function update() {
 			const allowed = readable();
@@ -104,16 +122,31 @@ export function fitRegisterCabinet(w: SceneWorkshop, targets: T.Object3D[], acce
 		book.visible = false;
 		book.userData.canRead = readable;
 		book.userData.closeRegister = clear;
-		const message = (line: string): BookSpread => ({ label: w.text(title), pages: [[line], []] });
+		const message = (line: string): BookSpread => ({ label: title, pages: [[line], []] });
 		function bind(spreads: BookSpread[]) {
 			book.userData.edition = { ...edition(spreads, 'hardcover'), spreads, width: 0.145,
-				height: 0.19, trimWidth: 0.14, trimHeight: 0.185, depth: 0.018, grams: 210 };
+				height: 0.19, trimWidth: 0.14, trimHeight: 0.185, depth,
+				grams: journal ? Math.ceil(journal.pages / 2) * 0.14 * 0.185 * 85 + 0.005 * 0.145 * 0.19 * 700000 : 210 };
 		}
 		async function load() {
 			const request = generation;
 			pending = true;
 			try {
-				if (log) {
+				if (journal) {
+					const at = journal.days[nextDay]!;
+					const entries = await access.journalDay(at);
+					if (request !== generation || !readable()) return;
+					const stamp = new Intl.DateTimeFormat(w.languages, { timeZone: journal.zone, dateStyle: 'long' });
+					const date = stamp.format(new Date(at));
+					for (const entry of [...entries].sort((a, b) => a.recordedAt.localeCompare(b.recordedAt))) {
+						const label = [date, entry.title].filter(Boolean).join(' · ');
+						for (let i = 0; i < entry.pages.length; i += 2)
+							pages.push({ label, pages: entry.pages.slice(i, i + 2) });
+					}
+					if (!entries.length) pages.push(message(date));
+					nextDay++;
+					bind(nextDay < journal.days.length ? [...pages, message(w.text('Reading journal…'))] : [...pages]);
+				} else if (log) {
 					const batch = await access.keyEvents(cursor);
 					if (request !== generation || !readable()) return;
 					cursor = batch.nextCursor;
@@ -124,7 +157,7 @@ export function fitRegisterCabinet(w: SceneWorkshop, targets: T.Object3D[], acce
 						return [stamp.format(new Date(event.when)), name + ' · ' + w.text(event.action)];
 					});
 					for (let i = 0; i < lines.length; i += 10)
-						pages.push({ diary: true, label: w.text(title) + ' · ' + zone,
+						pages.push({ diary: true, label: title + ' · ' + zone,
 							pages: [0, 5].map(n => ['', ...lines.slice(i+n, i+n+5).flat()]) });
 					if (!pages.length && !cursor) pages.push(message(w.text('No key history yet.')));
 					bind(cursor ? [...pages, message(w.text('Reading key history…'))] : [...pages]);
@@ -135,7 +168,8 @@ export function fitRegisterCabinet(w: SceneWorkshop, targets: T.Object3D[], acce
 			} catch {
 				if (request === generation && readable()) {
 					cursor = undefined;
-					bind([message(w.text(log ? 'Key history unavailable. Reopen to retry.' : 'Calendar unavailable. Reopen to retry.'))]);
+					if (journal) nextDay = journal.days.length;
+					bind([message(w.text(journal ? 'Journal unavailable. Reopen to retry.' : log ? 'Key history unavailable. Reopen to retry.' : 'Calendar unavailable. Reopen to retry.'))]);
 				}
 			} finally {
 				if (request === generation) pending = false;
@@ -144,16 +178,16 @@ export function fitRegisterCabinet(w: SceneWorkshop, targets: T.Object3D[], acce
 		book.userData.openRegister = () => {
 			if (!readable()) return false;
 			clear();
-			bind([message(w.text(log ? 'Reading key history…' : 'Consulting the calendar…'))]);
+			bind([message(w.text(journal ? 'Reading journal…' : log ? 'Reading key history…' : 'Consulting the calendar…'))]);
 			void load();
 			return true;
 		};
 		book.userData.readRegisterPage = (index: number) => {
-			if (readable() && cursor && !pending && index === pages.length) void load();
+			if (readable() && (cursor || (journal && nextDay < journal.days.length)) && !pending && index === pages.length) void load();
 		};
 		return update;
 	}
-	const books = [register('Appointments', -0.11), register('Key register', 0.11)];
+	const books = volumes.map(({ book, offset }) => register(book, offset));
 	function sync() {
 		const visitor = access.visitor();
 		if (visitor !== owner) {

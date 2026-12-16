@@ -1,8 +1,10 @@
-import { fitRegisterCabinet, type RegisterAccess } from './register-cabinet.js';
+import { journalVolumes } from './journal-volume.js';
+import { allocateCupboards, cupboardCapacity } from './cupboard-layout.js';
+import { fitRegisterCabinet, type CabinetVolume, type RegisterAccess } from './register-cabinet.js';
 import { furnitureCatalogue } from './furniture-catalogue.js';
 import { shell } from './room-dimensions.js';
 import { annualMatter, titleLeaf } from './book-matter.js';
-import { buildCampaignStacks, campaignBay } from './bookcase-joinery.js';
+import { buildCampaignStacks, campaignBay, reachableBays } from './bookcase-joinery.js';
 import { contactMaterial, soundsLike } from './contact-material.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
@@ -137,10 +139,17 @@ export function buildBookcase(
 		row.push({ bookIndex, offset, lift: pileHeight, flat });
 		pileHeight = flat ? pileHeight + ed.depth : 0;
 	}
-	const { bays, bookcaseBounds } = buildCampaignStacks(workshop, shelfX, shelfZ + 0.2, rows.length + 1);
-	const cabinet = bays.splice(Math.min(1, bays.length - 1), 1)[0]!;
-	const advance = fitRegisterCabinet(workshop, targets, access, cabinet.x, cabinet.bottom,
-		cabinet.front - 0.016, campaignBay.width, campaignBay.height);
+	const registers: CabinetVolume[] = ['Appointments', 'Key register'];
+	const places = (reachableBays - rows.length) * cupboardCapacity(campaignBay.width);
+	const journals = access.journal ? journalVolumes(access.journal, places - registers.length) : [];
+	const cupboards = allocateCupboards([...registers, ...journals], campaignBay.width);
+	const { bays, bookcaseBounds } = buildCampaignStacks(workshop, shelfX, shelfZ + 0.2, rows.length + cupboards.length);
+	const reserved = bays.splice(1, cupboards.length);
+	const cabinets = cupboards.map((volumes, i) => {
+		const bay = reserved[i]!;
+		return fitRegisterCabinet(workshop, targets, access, bay.x, bay.bottom,
+			bay.front - 0.016, campaignBay.width, campaignBay.height, volumes);
+	});
 	finishBookcase();
 	for (const [rowIndex, row] of rows.entries()) {
 		const bay = bays[rowIndex]!;
@@ -298,5 +307,5 @@ export function buildBookcase(
 			targets.push(binding);
 		}
 	}
-	return { bookcaseBounds, advance };
+	return { bookcaseBounds, advance(dt: number) { for (const cabinet of cabinets) cabinet(dt); } };
 }

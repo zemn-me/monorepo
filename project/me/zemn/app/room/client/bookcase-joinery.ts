@@ -40,6 +40,10 @@ export const campaignBay = {
 	height: (top.min.y - bottom.max.y) * scale,
 };
 
+const maxColumns = 3;
+// Stop at five book boxes on a drawer base so the upper shelves remain within reach.
+export const reachableBays = 5 * maxColumns;
+
 export function buildCampaignStacks(w: SceneWorkshop, centre: number, front: number, count: number) {
 	const positions = design.poses.Assembled!;
 	const finishes = design.colors.map(rgb => new T.Color(...rgb).convertSRGBToLinear());
@@ -95,7 +99,7 @@ export function buildCampaignStacks(w: SceneWorkshop, centre: number, front: num
 	const modules = [base, drawers, box, cap].map(moduleMesh);
 	const baseFloor = bounds(base).min.y, drawerSide = bounds(member(drawers, 'Left side'));
 	const capBoard = bounds(member(cap, 'Cap board'));
-	const columns = Math.min(3, Math.ceil(count / 3));
+	const columns = Math.min(maxColumns, Math.ceil(count / 3));
 	const envelope = bounds(design.tree);
 	const pitch = (envelope.max.x - envelope.min.x) * scale + 0.012;
 	const bays: { x: number; bottom: number; front: number }[] = [];

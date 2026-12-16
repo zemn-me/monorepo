@@ -105,7 +105,7 @@ export function createBookHandling(
 			c.font = '35px Georgia';
 			entry.pages[j]!.forEach((line, i) => {
 				const baseline = 152 + i * 45;
-				c.fillText(line, x, baseline);
+				c.fillText(line, x, baseline, 645);
 				const link = (
 					source?.userData.links as
 						{ label: string; href: string }[] | undefined
