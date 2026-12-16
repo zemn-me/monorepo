@@ -60,12 +60,12 @@ const furnitureNotes = {
 		reference: batemans,
 	},
 	bookcase: {
-		title: ['The open bookcase', '敞开式书柜'],
-		provenance: ['The joinery follows a classical open bookcase of about 1900 documented by Georgian Antiques. Its fluted uprights frame a boarded back beneath a moulded cornice.', '木作参考 Georgian Antiques 著录的约1900年古典敞开式书柜。凹槽立柱托起线脚檐冠，围住拼板柜背。'],
-		use: ['The shelves are fitted to the collection. Thin pamphlets face out on inclined stands. A volume with room for lettering on its spine stands edge out.', '层板依藏书配置。薄册由斜托架正面陈列，书脊能容下文字的册子则以书脊朝外。'],
+		title: ['The modular campaign bookcase', '模块式行军书柜'],
+		provenance: ['Each shelf is a carrying box. The folding doors park along the side and back, leaving the brass pulls recessed for travel. The room uses the assembled FreeCAD design from the campaign furniture collection.', '每层书架都是一个可搬运的箱体。折门沿侧面和背面收起，嵌入式黄铜提手便于运输。房间采用行军家具系列的 FreeCAD 组装模型。'],
+		use: ['Slim pamphlets face out on stands. Hardbacks too tall for an opening lie in piles with their spines visible. One box is fitted with a lock for the registers.', '薄册由斜架正面陈列。高于格口的精装书平放叠起，书脊朝外。一格加锁，用于存放登记簿。'],
 		reference: {
-			label: 'Georgian Antiques · 14343',
-			href: 'https://www.georgianantiques.net/product/classical-edwardian-mahogany-open-bookcase/',
+			label: 'Modular campaign bookcase · FreeCAD',
+			href: '/experiments/freecad/modular-campaign-bookcase',
 		},
 	},
 	sofa: {

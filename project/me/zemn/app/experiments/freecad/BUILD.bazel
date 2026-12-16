@@ -15,6 +15,7 @@ ts_project(
 js_library(
     name = "meshes",
     srcs = [":export_designs"],
+    visibility = ["//project/me/zemn/app/room/client:__pkg__"],
 )
 
 ts_project(

@@ -1,5 +1,6 @@
 load("//bzl:rules.bzl", "bazel_lint")
 
+# gazelle:resolve typescript #root/project/me/zemn/app/experiments/freecad/modular_campaign_bookcase.json //project/me/zemn/app/experiments/freecad:meshes
 # gazelle:resolve typescript ../assets.js //project/me/zemn/app/room:asset_urls
 
 load("//ts:rules.bzl", "jest_test", "ts_project")
@@ -99,6 +100,8 @@ ts_project(
         "//:node_modules/temporal-polyfill",
         "//:node_modules/three",
         "//project/me/zemn/app/availability",
+        "//project/me/zemn/app/experiments/freecad",
+        "//project/me/zemn/app/experiments/freecad:meshes",
         "//project/me/zemn/app/room:asset_urls",
         "//project/me/zemn/assets/seasonal-heroes",
         "//project/me/zemn/hook",
