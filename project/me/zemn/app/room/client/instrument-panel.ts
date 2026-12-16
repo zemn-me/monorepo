@@ -1,5 +1,6 @@
 import { shell } from './room-dimensions.js';
 import { solarRegister } from './solar-register.js';
+import { connectionIndicator } from './connection-indicator.js';
 import { chargeIndicator } from './charge-indicator.js';
 import { wallThermometer } from './thermometer.js';
 import type { Climate } from './weather.js';
@@ -24,17 +25,21 @@ export function buildInstrumentPanel(
 	for (const x of [-0.48, 0.48])
 		hangFromRail(workshop, board, 'west', [new T.Vector3(x, 0.438, 0)]);
 	buildPanelLight(workshop, targets, panelZ - 0.19, 'instruments', 2.17, 1.49);
-	function panelMeter(
-		z: number,
-		title: 'Battery' | 'Connection',
-		marks: [number, string][],
-		divisions: number
-	) {
+	function instrumentCase(z: number, name: string, open: boolean) {
 		const group = new T.Group();
 		scene.add(group);
-		group.name = title;
+		group.name = name;
 		group.position.set(shell.west - 0.13, 1.66, z);
 		group.rotation.y = -Math.PI / 2;
+		const housing = new T.Mesh(new T.CylinderGeometry(0.22, 0.22, 0.09, 64, 1, open), dark);
+		housing.rotation.x = Math.PI / 2;
+		housing.position.z = -0.046;
+		group.add(housing, new T.Mesh(new T.TorusGeometry(0.213, 0.007, 12, 64), brass));
+		return group;
+	}
+	function batteryMeter(group: T.Group) {
+		const divisions = 20;
+		const marks = [[0, '0%'], [0.5, '50%'], [1, '100%']] as const;
 		const faceMaterial = workshop.surface(512, 512, c => {
 			c.fillStyle = '#e9dfbc';
 			c.fillRect(0, 0, 512, 512);
@@ -49,7 +54,7 @@ export function buildInstrumentPanel(
 				min: 0,
 				max: divisions,
 				tick: 1,
-				major: Math.min(5, divisions),
+				major: 5,
 			})) {
 				c.save();
 				c.rotate(-sweep / 2 + (sweep * i) / divisions);
@@ -64,27 +69,17 @@ export function buildInstrumentPanel(
 				c.fillText(text, 192 * Math.sin(a), -192 * Math.cos(a));
 			}
 			c.font = 'bold 45px Georgia';
-			c.fillText(workshop.text(title), 0, title === 'Battery' ? 45 : 83);
-			if (title === 'Battery') {
-				c.font = 'bold 20px Georgia';
-				c.fillText(workshop.text('No reading'), -156, 26);
-				c.fillRect(-154, -3, 12, 6);
-			}
+			c.fillText(workshop.text('Battery'), 0, 45);
+			c.font = 'bold 20px Georgia';
+			c.fillText(workshop.text('No reading'), -156, 26);
+			c.fillRect(-154, -3, 12, 6);
 		}).texture;
-		const housing = new T.Mesh(
-			new T.CylinderGeometry(0.22, 0.22, 0.09, 64),
-			dark
-		);
-		housing.rotation.x = Math.PI / 2;
-		housing.position.z = -0.046;
-		group.add(housing);
 		group.add(
 			new T.Mesh(
 				new T.CircleGeometry(0.212, 64),
 				workshop.mat(0xffffff, { map: faceMaterial })
 			)
 		);
-		group.add(new T.Mesh(new T.TorusGeometry(0.213, 0.007, 12, 64), brass));
 		const pointer = new T.Group();
 		const needle = new T.Mesh(cube, black);
 		needle.scale.set(0.0045, 0.126, 0.003);
@@ -106,29 +101,11 @@ export function buildInstrumentPanel(
 			},
 		};
 	}
-	const charge = panelMeter(
-		panelZ - 0.27,
-		'Battery',
-		[
-			[0, '0%'],
-			[0.5, '50%'],
-			[1, '100%'],
-		],
-		20
-	);
-	const line = panelMeter(
-		panelZ + 0.27,
-		'Connection',
-		[
-			[0, workshop.text('Offline')],
-			[1, workshop.text('Online')],
-		],
-		1
-	);
+	const charge = batteryMeter(instrumentCase(panelZ - 0.27, 'Battery', false));
+	const line = connectionIndicator(workshop, instrumentCase(panelZ + 0.27, 'Connection', true), navigator.onLine);
 	const meterEvents = new AbortController();
 	const meterOptions = { signal: meterEvents.signal };
-	const readLine = () => line.set(navigator.onLine ? 1 : 0);
-	readLine();
+	const readLine = () => line.set(navigator.onLine);
 	window.addEventListener('online', readLine, meterOptions);
 	window.addEventListener('offline', readLine, meterOptions);
 	charge.set(null);
@@ -194,11 +171,13 @@ export function buildInstrumentPanel(
 			);
 			c.stroke();
 			if (i % 6 === 0) {
+				// Keep the end inscriptions inside the arc, clear of the two raised registers.
+				const end = i === 0 || i === 24;
 				c.font = 'bold 33px Georgia';
 				c.fillText(
 					i + workshop.text('h'),
-					410 + dx * 207,
-					pivotY + dy * 199 + 6
+					410 + dx * (end ? 141 : 207),
+					pivotY + dy * (end ? 131 : 199) + 6
 				);
 			}
 		}
@@ -249,7 +228,10 @@ export function buildInstrumentPanel(
 	}
 
 	return {
-		advance: direction.advance,
+		advance(dt: number) {
+			direction.advance(dt);
+			line.advance(dt);
+		},
 		setWeather,
 		disconnect: () => meterEvents.abort(),
 	};
