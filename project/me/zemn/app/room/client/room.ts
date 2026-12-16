@@ -184,7 +184,7 @@ export async function createReadingRoom(
 		targets,
 		controls.motionPermission
 	);
-	const { clock, setTime } = record('clock', () => buildClock(workshop, logo));
+	const clock = record('clock', () => buildClock(workshop, logo));
 	placeBiography(workshop, profile, targets);
 	const bureau = record('bureau', () => buildChartBureau({
 		scene,
@@ -293,7 +293,7 @@ export async function createReadingRoom(
 		const draught = updateDraught(wind, indoorWindAt(wind, windows, hearth.position), dt);
 		const fireLevel = hearth.advance(heatPump.fireLit, dt, draught);
 		plants.advance(fanLoad, dt, plants.stands.map(stand => indoorWindAt(wind, windows, stand)));
-		setTime(displayed.hour, displayed.localMinute);
+		clock.setTime(displayed.hour, displayed.localMinute, date.getTime());
 		terrestrial.setLocation(displayed.latitude, displayed.longitude);
 		terrestrial.orient(weather.progress);
 		if (sound) {
@@ -307,7 +307,7 @@ export async function createReadingRoom(
 				ear,
 				forward,
 				up,
-				clock.position,
+				clock.movementPosition,
 				heatPump.position,
 				fanLoad,
 				hearth.position,
@@ -338,7 +338,7 @@ export async function createReadingRoom(
 		desk,
 		basket,
 		terrestrial,
-		seats: [...seats, ...plants.stands, floorLampBase, hearthFootprint, hearth.settle, sofaTable],
+		seats: [...seats, ...plants.stands, floorLampBase, clock.footprint, hearthFootprint, hearth.settle, sofaTable],
 		lighting,
 		bureauLight,
 		leave: controls.leave,

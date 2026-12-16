@@ -14,9 +14,10 @@ interface FurnitureNote {
 
 const furnitureNotes = {
 	clock: {
-		title: ['The overmantel clock', '壁炉架时钟'],
-		provenance: ['The enamel dial follows an Edwardian example recorded by Worboys Antiques, reference 212758. The eye beneath the hands comes from the website.', '珐琅表盘参考 Worboys Antiques 编号212758的爱德华时期实例。指针下方的眼睛取自网站标志。'],
-		use: ['Read the local hour against the Roman numerals and the minutes at the outer track. The fourth hour is written IIII.', '罗马数字表示当地小时，外圈刻度指示分钟。四点写作 IIII。'],
+		title: ['The longcase clock', '落地摆钟'],
+		provenance: ['The glazed trunk and brass weights recall the circa-1900 J. Smith and Sons longcase clock in the National Trust collection. The enamel dial follows an Edwardian example recorded by Worboys Antiques, reference 212758. The eye beneath the hands comes from the website.', '玻璃柜门和黄铜重锤参考约1900年的英国落地摆钟。珐琅表盘参考 Worboys Antiques 编号212758的爱德华时期实例。指针下方的眼睛取自网站标志。'],
+		use: ['Read the local hour against the Roman numerals and the minutes at the outer track. The pendulum marks a beat each second.', '罗马数字表示当地小时，外圈刻度指示分钟。钟摆每秒一拍。'],
+		reference: { label: 'National Trust · J. Smith and Sons', href: 'https://www.nationaltrustcollections.org.uk/object/902584' },
 	},
 	sideTable: {
 		title: ['The photograph table', '相框几'],
