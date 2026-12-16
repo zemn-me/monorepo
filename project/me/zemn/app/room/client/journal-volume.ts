@@ -1,3 +1,4 @@
+import { leafCaliper } from './book-layout.js';
 import { Temporal } from 'temporal-polyfill';
 
 export interface JournalVolume {
@@ -13,9 +14,17 @@ export interface JournalInventory {
 	owner: string;
 }
 
+const coverThickness = 0.005;
+export function journalDepth(pages: number) {
+	return coverThickness + Math.ceil(pages / 2) * leafCaliper;
+}
+
+// Aim for a hand-sized binding with a 12 mm text block inside the two boards.
+const minimumPages = 2 * Math.ceil(0.012 / leafCaliper);
+
 export function journalVolumes({ counts, zone, owner }: JournalInventory, available: number) {
 	const total = Object.values(counts).reduce((sum, pages) => sum + pages, 0);
-	const minimum = Math.max(32, Math.ceil(total / Math.max(1, available)));
+	const minimum = Math.max(minimumPages, Math.ceil(total / Math.max(1, available)));
 	const volumes: JournalVolume[] = [];
 	let current: JournalVolume = { days: [], pages: 0, zone, owner };
 	for (const [date, pages] of Object.entries(counts).sort(([a], [b]) => a.localeCompare(b))) {
