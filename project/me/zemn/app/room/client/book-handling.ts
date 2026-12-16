@@ -319,11 +319,6 @@ export function createBookHandling(
 		else sound.book(contact, ed.grams, settingDown);
 	}
 	function animate(now: number) {
-		if (source) {
-			const back = endpapers.advance();
-			if (back !== undefined && !leaf && spreads[spreadIndex]?.endpaper &&
-				back === (spreadIndex === spreads.length - 1)) printHeld();
-		}
 		if (source?.userData.canRead) {
 			if (!source.userData.canRead()) {
 				const book = source;
@@ -338,6 +333,11 @@ export function createBookHandling(
 				spreadIndex = Math.min(spreadIndex, spreads.length - 1);
 				printHeld();
 			}
+		}
+		if (source) {
+			const back = endpapers.advance();
+			if (back !== undefined && !leaf && spreads[spreadIndex]?.endpaper &&
+				back === (spreadIndex === spreads.length - 1)) printHeld();
 		}
 		if (source && phase !== 'reading' && phase !== 'cover') {
 			const travel = phase === 'approach' || phase === 'returning';
