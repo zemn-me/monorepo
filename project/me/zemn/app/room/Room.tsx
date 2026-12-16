@@ -12,7 +12,7 @@ import {
 import { useLocale } from '#root/ts/react/lang/useLocale.js';
 import { roomLanguages, roomText } from './client/language.js';
 import type { LocalEnvironment } from './client/weather.js';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { HeraldicShield } from '#root/project/me/zemn/components/Glade/heraldic_shield.js';
 import { TimeEye } from '#root/project/me/zemn/components/TimeEye/TimeEye.js';
@@ -41,8 +41,14 @@ export function Room() {
 	const journal = overview(data => data.browse?.printedDays && journalOwner
 		? { counts: data.browse.printedDays, zone: data.browse.timeZone, owner: journalOwner } : undefined,
 		() => undefined, () => undefined);
-	// Query refreshes can return identical inventories. Refit only for a changed collection.
-	const inventory = JSON.stringify(journal);
+	// Fit the shelves once on entry. Refetching a catalogue must never tear down an XR session.
+	const [shelvesReady, setShelvesReady] = useState(false);
+	const awaitingScopes = !!idToken && scopes(() => false, () => true, () => false);
+	const awaitingOverview = !!journalOwner && overview(() => false, () => true, () => false);
+	const restoringToken = !!claims && token(() => false, () => true, () => false);
+	useEffect(() => {
+		if (!restoringToken && !awaitingScopes && !awaitingOverview) setShelvesReady(true);
+	}, [restoringToken, awaitingScopes, awaitingOverview]);
 	const identity = useRef({ claims, client, logs, journalOwner, journal });
 	useEffect(() => {
 		identity.current = { claims, client, logs, journalOwner, journal };
@@ -60,7 +66,7 @@ export function Room() {
 			environment.current = { zone, season };
 	}, [zone, season]);
 
-	const ready = zone !== undefined && season !== undefined;
+	const ready = shelvesReady && zone !== undefined && season !== undefined;
 	useEffect(() => {
 		const initial = environment.current;
 		if (!ready || !initial) return;
@@ -253,7 +259,7 @@ export function Room() {
 			lifetime.abort();
 			active?.abort();
 		};
-	}, [ready, fromHomepage, navigate, inventory]);
+	}, [ready, fromHomepage, navigate]);
 
 	return (
 		<>
