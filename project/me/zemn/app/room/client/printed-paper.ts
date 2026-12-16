@@ -1,6 +1,6 @@
 type Random = () => number;
 
-function printSprigs(c: CanvasRenderingContext2D, random: Random, inks: readonly string[]) {
+function* printSprigs(c: CanvasRenderingContext2D, random: Random, inks: readonly string[]) {
 	// A single carved sprig repeats in half drop. The leaf veins are cuts in
 	// the block, so they show the paper stock through the foliage impression.
 	const step = 74 + random() * 28;
@@ -20,6 +20,7 @@ function printSprigs(c: CanvasRenderingContext2D, random: Random, inks: readonly
 	c.lineJoin = 'round';
 	for (let row = -2; row * pitch < 970; row++) {
 		for (let col = -2; col * step < 1650; col++) {
+			yield;
 			c.save();
 			c.translate(ox + (col + (row & 1) / 2) * step, oy + row * pitch);
 			c.rotate(tilt);
@@ -59,7 +60,7 @@ function printSprigs(c: CanvasRenderingContext2D, random: Random, inks: readonly
 	}
 }
 
-function combPaste(c: CanvasRenderingContext2D, random: Random, inks: readonly string[]) {
+function* combPaste(c: CanvasRenderingContext2D, random: Random, inks: readonly string[]) {
 	// Each sweep of the toothed tool clears an arch through a thin layer of
 	// coloured starch. The following overlapping row buries the feet of the arch.
 	const radius = 46 + random() * 33;
@@ -71,6 +72,7 @@ function combPaste(c: CanvasRenderingContext2D, random: Random, inks: readonly s
 	c.fillRect(0, 0, 1536, 864);
 	for (let row = -1; row * rise * advance < 864 + rise; row++) {
 		for (let col = -2; col * 2 * radius < 1536 + radius; col++) {
+			yield;
 			const x = offset + (col * 2 + (row & 1)) * radius + (random() - 0.5) * 0.07 * radius;
 			const y = row * rise * advance + (random() - 0.5) * 0.10 * rise;
 			c.save();
@@ -116,11 +118,11 @@ function combPaste(c: CanvasRenderingContext2D, random: Random, inks: readonly s
 	}
 }
 
-export function printedPaper(
+export function* printedPaper(
 	c: CanvasRenderingContext2D, random: Random, inks: readonly string[], paste: boolean
 ) {
 	c.save();
-	if (paste) combPaste(c, random, inks);
-	else printSprigs(c, random, inks);
+	if (paste) yield* combPaste(c, random, inks);
+	else yield* printSprigs(c, random, inks);
 	c.restore();
 }

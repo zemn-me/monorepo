@@ -31,52 +31,78 @@ export function endpaperDesign(id: string) {
 	};
 }
 
-// Retain only the current binding's pair of sheets during redraws and turns.
+function* makeSheet(id: string, back: boolean) {
+	const sheet = document.createElement('canvas');
+	sheet.width = 1536;
+	sheet.height = 864;
+	const paper = sheet.getContext('2d')!;
+	const { technique, inks } = endpaperDesign(id);
+	const random = seededRandom(id + (back ? '/back' : '/front'));
+	paper.fillStyle = inks[0];
+	paper.fillRect(0, 0, sheet.width, sheet.height);
+	// Cut the matching ends from different parts of the same stock.
+	if (back) {
+		paper.translate(sheet.width, sheet.height);
+		paper.rotate(Math.PI);
+	}
+	paper.translate(-random() * 90, -random() * 50);
+	paper.scale(1.06, 1.06);
+	const pattern = seededRandom(id + '/stock');
+	if (technique === 'stone' || technique === 'combed')
+		yield* marblePaper(paper, pattern, inks, technique === 'combed');
+	else yield* printedPaper(paper, pattern, inks, technique === 'paste');
+	paper.fillStyle = '#674f36';
+	for (let i = 0; i < 9000; i++) {
+		if (i % 128 === 0) yield;
+		paper.globalAlpha = 0.035 + random() * 0.07;
+		paper.fillRect(random() * 1536, random() * 864, 1 + random() * 4, 0.6);
+	}
+	return sheet;
+}
+
 export function createEndpaperPrinter() {
 	let binding: string | undefined;
 	const sheets = new Map<boolean, HTMLCanvasElement>();
-	return (c: CanvasRenderingContext2D, id: string, back: boolean) => {
-		if (id !== binding) {
-			sheets.clear();
+	let work: ReturnType<typeof makeSheet> | undefined;
+	let back = false;
+	return {
+		prepare(id: string) {
+			if (binding === id) return;
 			binding = id;
-		}
-		let sheet = sheets.get(back);
-		if (!sheet) {
-			sheet = document.createElement('canvas');
-			sheet.width = 1536;
-			sheet.height = 864;
-			const paper = sheet.getContext('2d')!;
-			const { technique, inks } = endpaperDesign(id);
-			const random = seededRandom(id + (back ? '/back' : '/front'));
-			paper.fillStyle = inks[0];
-			paper.fillRect(0, 0, sheet.width, sheet.height);
-			// Cut the matching ends from different parts of the same stock.
-			if (back) {
-				paper.translate(sheet.width, sheet.height);
-				paper.rotate(Math.PI);
+			sheets.clear();
+			back = false;
+			work = makeSheet(id, false);
+		},
+		advance() {
+			if (!work || binding === undefined) return;
+			const deadline = performance.now() + 1.5;
+			do {
+				const step = work.next();
+				if (step.done) {
+					sheets.set(back, step.value);
+					const completed = back;
+					work = back ? undefined : makeSheet(binding, true);
+					back = true;
+					return completed;
+				}
+			} while (performance.now() < deadline);
+		},
+		draw(c: CanvasRenderingContext2D, id: string, back: boolean) {
+			const sheet = sheets.get(back);
+			if (sheet && id === binding) c.drawImage(sheet, 0, 0);
+			else {
+				c.fillStyle = endpaperDesign(id).inks[0];
+				c.fillRect(0, 0, 1536, 864);
 			}
-			paper.translate(-random() * 90, -random() * 50);
-			paper.scale(1.06, 1.06);
-			const pattern = seededRandom(id + '/stock');
-			if (technique === 'stone' || technique === 'combed')
-				marblePaper(paper, pattern, inks, technique === 'combed');
-			else printedPaper(paper, pattern, inks, technique === 'paste');
-			paper.fillStyle = '#674f36';
-			for (let i = 0; i < 9000; i++) {
-				paper.globalAlpha = 0.035 + random() * 0.07;
-				paper.fillRect(random() * 1536, random() * 864, 1 + random() * 4, 0.6);
-			}
-			sheets.set(back, sheet);
-		}
-		c.drawImage(sheet, 0, 0);
-		c.strokeStyle = '#685443';
-		c.lineWidth = 10;
-		c.strokeRect(back ? 773 : 5, 5, 758, 854);
-		const fold = c.createLinearGradient(742, 0, 784, 0);
-		fold.addColorStop(0, 'transparent');
-		fold.addColorStop(0.58, '#483c2e55');
-		fold.addColorStop(1, 'transparent');
-		c.fillStyle = fold;
-		c.fillRect(742, 0, 42, 864);
+			c.strokeStyle = '#685443';
+			c.lineWidth = 10;
+			c.strokeRect(back ? 773 : 5, 5, 758, 854);
+			const fold = c.createLinearGradient(742, 0, 784, 0);
+			fold.addColorStop(0, 'transparent');
+			fold.addColorStop(0.58, '#483c2e55');
+			fold.addColorStop(1, 'transparent');
+			c.fillStyle = fold;
+			c.fillRect(742, 0, 42, 864);
+		},
 	};
 }

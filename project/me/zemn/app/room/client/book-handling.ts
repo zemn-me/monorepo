@@ -53,7 +53,7 @@ export function createBookHandling(
 		-Math.PI / 2
 	);
 
-	const printEndpaper = createEndpaperPrinter();
+	const endpapers = createEndpaperPrinter();
 	const linkAreas: PrintedLink[] = [];
 	function printHeld() {
 		if (!source) return;
@@ -81,7 +81,7 @@ export function createBookHandling(
 		c.fillStyle = gradient;
 		c.fillRect(695, 0, 109, 864);
 		const editionId: string = source.userData.edition.id;
-		if (printBookMatter(c, entry, () => printEndpaper(c, editionId, index === spreads.length - 1), links))
+		if (printBookMatter(c, entry, () => endpapers.draw(c, editionId, index === spreads.length - 1), links))
 			return;
 		if (entry.plate) c.drawImage(entry.plate(), 77, 128, 614, 614);
 		if (entry.reference) {
@@ -206,6 +206,7 @@ export function createBookHandling(
 	function openItem(obj: T.Object3D, controller: T.Object3D | null) {
 		returnItem();
 		source = obj;
+		endpapers.prepare(obj.userData.edition.id);
 		handling(obj, false);
 		const { body } = obj.userData;
 		obj.visible = body.visible = false;
@@ -318,6 +319,11 @@ export function createBookHandling(
 		else sound.book(contact, ed.grams, settingDown);
 	}
 	function animate(now: number) {
+		if (source) {
+			const back = endpapers.advance();
+			if (back !== undefined && !leaf && spreads[spreadIndex]?.endpaper &&
+				back === (spreadIndex === spreads.length - 1)) printHeld();
+		}
 		if (source?.userData.canRead) {
 			if (!source.userData.canRead()) {
 				const book = source;

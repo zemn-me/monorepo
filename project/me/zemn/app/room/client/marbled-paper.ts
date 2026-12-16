@@ -8,12 +8,12 @@ interface PigmentDrop {
 	outline: Float32Array;
 }
 
-export function marblePaper(
+export function* marblePaper(
 	c: CanvasRenderingContext2D,
 	random: () => number,
 	inks: readonly string[],
 	combed: boolean
-): void {
+) {
 	const width = 1536, height = 864;
 	const margin = combed ? 170 : 65;
 	const across = (combed ? 14 : 25) + Math.floor(random() * 8);
@@ -55,6 +55,7 @@ export function marblePaper(
 		[sites[i], sites[j]] = [sites[j]!, sites[i]!];
 	}
 	for (const site of sites) {
+			yield;
 		const x = (site % across + (combed ? random() : random() * 1.9 - 0.45)) * pitch - margin;
 		const y = (Math.floor(site / across) + random()) * pitch - margin;
 		const size = pitch * (combed ? 0.32 + 0.43 * random() : 0.23 + 0.65 * random());
@@ -102,6 +103,7 @@ export function marblePaper(
 		// Streaks of the underlying bath show through the narrow spaces
 		// between the floating islands, connecting their hairline veins.
 		for (let y = -65; y < height + 65; y += 3 + random() * 5) {
+			yield;
 			c.beginPath();
 			for (let x = -65; x <= width + 65; x += 5)
 				point(x, y + 19 * Math.sin(x / 62 + y / 30 + phase) +
@@ -112,6 +114,7 @@ export function marblePaper(
 		}
 	}
 	for (const drop of drops) {
+			yield;
 		const ring = drop.outline;
 		c.fillStyle = drop.colour;
 		c.beginPath();
