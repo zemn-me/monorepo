@@ -1,3 +1,4 @@
+import { callboxLogsScope, fetchCallboxEvents, useGetJournal, useFetchClient, useGetMeScopes } from '#root/project/me/zemn/hook/useZemnMeApi.js';
 import { enteredRoomHeadsets } from '#root/project/me/zemn/navigation/room-headset.js';
 import { useZemnMeAuth } from '#root/project/me/zemn/hook/useZemnMeAuth.js';
 import { useSessionClaims } from '#root/project/me/zemn/hook/server_session.js';
@@ -11,7 +12,7 @@ import {
 import { useLocale } from '#root/ts/react/lang/useLocale.js';
 import { roomLanguages, roomText } from './client/language.js';
 import type { LocalEnvironment } from './client/weather.js';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { HeraldicShield } from '#root/project/me/zemn/components/Glade/heraldic_shield.js';
 import { TimeEye } from '#root/project/me/zemn/components/TimeEye/TimeEye.js';
@@ -30,10 +31,28 @@ export function Room() {
 
 	const [token] = useZemnMeAuth();
 	const claims = useSessionClaims(token);
-	const identity = useRef(claims);
+	const idToken = token(value => value, () => undefined, () => undefined);
+	const client = useFetchClient(idToken);
+	const scopes = useGetMeScopes(token);
+	const logs = !!idToken && scopes(values => values.includes(callboxLogsScope), () => false, () => false);
+	const journalOwner = idToken && scopes(values => values.includes('journal_read'), () => false, () => false)
+		? claims?.sub : undefined;
+	const overview = useGetJournal(token, !!journalOwner, { view: 'overview', print: true });
+	const journal = overview(data => data.browse?.printedDays && journalOwner
+		? { counts: data.browse.printedDays, zone: data.browse.timeZone, owner: journalOwner } : undefined,
+		() => undefined, () => undefined);
+	// Fit the shelves once on entry. Refetching a catalogue must never tear down an XR session.
+	const [shelvesReady, setShelvesReady] = useState(false);
+	const awaitingScopes = !!idToken && scopes(() => false, () => true, () => false);
+	const awaitingOverview = !!journalOwner && overview(() => false, () => true, () => false);
+	const restoringToken = !!claims && token(() => false, () => true, () => false);
 	useEffect(() => {
-		identity.current = claims;
-	}, [claims]);
+		if (!restoringToken && !awaitingScopes && !awaitingOverview) setShelvesReady(true);
+	}, [restoringToken, awaitingScopes, awaitingOverview]);
+	const identity = useRef({ claims, client, logs, journalOwner, journal });
+	useEffect(() => {
+		identity.current = { claims, client, logs, journalOwner, journal };
+	}, [claims, client, logs, journalOwner, journal]);
 	const zone = useLocalTimeZone();
 	const season = useSeason();
 	const languages = roomLanguages(useLocale(), zone);
@@ -47,7 +66,7 @@ export function Room() {
 			environment.current = { zone, season };
 	}, [zone, season]);
 
-	const ready = zone !== undefined && season !== undefined;
+	const ready = shelvesReady && zone !== undefined && season !== undefined;
 	useEffect(() => {
 		const initial = environment.current;
 		if (!ready || !initial) return;
@@ -144,11 +163,20 @@ export function Room() {
 					getEnvironment,
 					drawerAccess: {
 						visitor: () => {
-							const current = identity.current;
+							const current = identity.current.claims;
 							return current && current.exp * 1000 > Date.now()
 								? current.sub
 								: undefined;
 						},
+						canReadLog: () => identity.current.logs,
+						journal: identity.current.journal,
+						canReadJournal: owner => identity.current.journalOwner === owner,
+						journalDay: async at => {
+							const result = await identity.current.client.GET('/journal', { signal, params: { query: { view: 'day', at, print: true } } });
+							if (!result.data) throw new Error('Journal day unavailable');
+							return result.data.browse?.printedEntries ?? [];
+						},
+						keyEvents: cursor => fetchCallboxEvents(identity.current.client, cursor, 20, signal),
 						appointments: async () => (await Promise.all(CALENDAR_EMAILS.map(async email =>
 							parseICalEvents(await fetchCalendarICal(email, signal))
 						))).flat(),

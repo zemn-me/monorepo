@@ -22,12 +22,14 @@ export function placeBiography(
 		ctx.font = 'italic 33px Georgia';
 		ctx.fillText(profile.author, w / 2, h * 0.52, w - 64);
 	});
+	const measure = document.createElement('canvas').getContext('2d');
+	if (!measure) throw new Error('Canvas 2D is unavailable');
 	const spreads = [
 		endpaper(),
 		titleLeaf(workshop.text('Biography'), profile.author),
-		...paginate(cover.ctx, profile.author, profile.biography),
+		...paginate(measure, profile.author, profile.biography),
 		...paginate(
-			cover.ctx,
+			measure,
 			workshop.text('Correspondence'),
 			profile.links.map(link => link.label)
 		),

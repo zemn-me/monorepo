@@ -1049,6 +1049,13 @@ components:
           type: array
           items: {$ref: '#/components/schemas/JournalTimelineEntry'}
         next: {type: string, description: Exclusive cursor for older entries.}
+    JournalPrintedEntry:
+      type: object
+      required: [recordedAt, title, pages]
+      properties:
+        recordedAt: {type: string, format: date-time}
+        title: {type: string}
+        pages: {type: array, items: {type: array, items: {type: string}}}
     JournalBrowsePeriod:
       type: object
       required: [id, period, start, end]
@@ -1064,6 +1071,14 @@ components:
       properties:
         timeline:
           $ref: '#/components/schemas/JournalTimelinePage'
+        printedDays:
+          type: object
+          description: Printed transcript page counts by local recording date, for the book inventory.
+          additionalProperties: {type: integer}
+        printedEntries:
+          type: array
+          description: Typeset transcripts for the selected local day.
+          items: {$ref: '#/components/schemas/JournalPrintedEntry'}
         recordingDaysByMonth:
           type: object
           description: Distinct day numbers with visible recordings, grouped by YYYY-MM in the calendar time zone.
@@ -2969,6 +2984,10 @@ paths:
         - name: view
           in: query
           schema: {type: string, enum: [overview, year, month, week, day]}
+        - name: print
+          in: query
+          description: Return the print inventory for an overview or typeset entries for one day.
+          schema: {type: boolean}
         - name: at
           in: query
           schema: {type: string, format: date-time}

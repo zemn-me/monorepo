@@ -1,3 +1,4 @@
+import { createSillRain } from './sill-rain.js';
 import type { Wind } from './wind.js';
 import type { buildSashWindow } from './sash-window.js';
 import { climateTransition } from './climate-transition.js';
@@ -87,6 +88,7 @@ export function buildWindowWeather(
 			)
 		);
 	});
+	const sillRain = windows.map(window => createSillRain(window));
 	const transition = climateTransition();
 	let climate: Climate, climateDate: Date;
 	let progress = 1;
@@ -126,6 +128,9 @@ export function buildWindowWeather(
 		);
 	}
 	function falling(now: number, elapsed: number, wind: Wind) {
+		const w = transition.current;
+		const lamp = Math.min(1, lights.reduce((sum, light) => sum + light.intensity, 0));
+		for (const update of sillRain) update(elapsed, w.kind === 'rain' ? w.wet : 0, w.daylight, lamp, wind);
 		for (const pane of rain) pane.update(elapsed, transition.current, wind);
 		snow.forEach((flakes, index) => {
 			const { opening } = windows[index]!;

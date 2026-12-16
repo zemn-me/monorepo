@@ -1,4 +1,4 @@
-import { shell, studyWindows, windowHead, windowSill } from './room-dimensions.js';
+import { shell, studyWindows, windowHead } from './room-dimensions.js';
 import { soundsLike } from './contact-material.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
@@ -60,8 +60,6 @@ export function hangCurtains(workshop: SceneWorkshop) {
 		const rightSpace = across ? shell.west - window.x : shell.north - window.z;
 		const poleLeft = -Math.min(window.width / 2 + 0.22, leftSpace - 0.12);
 		const poleRight = Math.min(window.width / 2 + 0.22, rightSpace - 0.12);
-		// Sill-length curtains clear the chart bureau on the return wall.
-		const hemBase = across ? 0 : windowSill - 0.015;
 		const frame = new T.Object3D();
 		frame.position.set(window.x, 0, window.z);
 		frame.rotation.y = window.yaw;
@@ -76,9 +74,12 @@ export function hangCurtains(workshop: SceneWorkshop) {
 			workshop.solid(geo, material, part.position.x, part.position.y, part.position.z,
 				w, h, d, part.rotation.x, part.rotation.y, part.rotation.z);
 		}
-		for (const [outer, side, width, hem] of [
-			[poleLeft + 0.078, 1, 0.26 + gather, hemBase + 0.022],
-			[poleRight - 0.078, -1, 0.245 - gather, hemBase + 0.027],
+		// Park the front pair over the edges of the glazing, leaving the wall beside it for furniture.
+		const endSpace = across ? 0.19 : 0.078;
+		const hem = 0.024;
+		for (const [outer, side, width] of [
+			[poleLeft + endSpace, 1, 0.26 + gather],
+			[poleRight - endSpace, -1, 0.245 - gather],
 		] as const) {
 			const pleats = 5;
 			const geometry = new T.PlaneGeometry(1, 1, 104, 44);

@@ -38,7 +38,7 @@ export function createBookHandling(
 		leaf: ReturnType<typeof turningLeaf> | null = null,
 		leafTime = 0,
 		leafDurationSeconds = 0;
-	type Phase = 'approach' | 'opening' | 'reading' | 'closing' | 'returning';
+	type Phase = 'approach' | 'cover' | 'opening' | 'reading' | 'closing' | 'returning';
 	let phase: Phase = 'reading',
 		phaseStart = 0,
 		returnRequested = false;
@@ -56,9 +56,11 @@ export function createBookHandling(
 	function printHeld() {
 		if (!source) return;
 		binding.configure(source as T.Mesh, spreadIndex);
-		linkAreas.length = 0;
-		drawSpread(sheet.ctx, spreadIndex, linkAreas);
-		sheet.texture.needsUpdate = true;
+		sheet.redraw(c => {
+			linkAreas.length = 0;
+			drawSpread(c, spreadIndex, linkAreas);
+		});
+		source.userData.readRegisterPage?.(spreadIndex);
 	}
 	function drawSpread(
 		c: CanvasRenderingContext2D,
@@ -103,7 +105,7 @@ export function createBookHandling(
 			c.font = '35px Georgia';
 			entry.pages[j]!.forEach((line, i) => {
 				const baseline = 152 + i * 45;
-				c.fillText(line, x, baseline);
+				c.fillText(line, x, baseline, 645);
 				const link = (
 					source?.userData.links as
 						{ label: string; href: string }[] | undefined
@@ -129,30 +131,19 @@ export function createBookHandling(
 		leaf = null;
 	}
 	function turnPaper(next: number, direction: number) {
-		const canvas = sheet.ctx.canvas;
-		const after = document.createElement('canvas');
-		after.width = canvas.width;
-		after.height = canvas.height;
-		const ctx = after.getContext('2d');
-		if (!ctx) throw Error('Canvas 2D is unavailable');
-		drawSpread(ctx, next);
-		leaf = turningLeaf(workshop, openFormat, canvas, after, direction);
-		// Reveal only what is underneath the lifted leaf. The receiving page
-		// keeps its old printing until the reverse of the leaf settles on it.
-		const w = canvas.width / 2,
-			x = direction > 0 ? w : 0;
-		sheet.ctx.drawImage(
-			after,
-			x,
-			0,
-			w,
-			canvas.height,
-			x,
-			0,
-			w,
-			canvas.height
-		);
-		sheet.texture.needsUpdate = true;
+		const previous = spreadIndex;
+		const before = (c: CanvasRenderingContext2D) => drawSpread(c, previous);
+		const after = (c: CanvasRenderingContext2D) => drawSpread(c, next);
+		leaf = turningLeaf(workshop, openFormat, sheet.width / 2, sheet.height, before, after, direction);
+		sheet.redraw(c => {
+			before(c);
+			c.save();
+			c.beginPath();
+			c.rect(direction > 0 ? sheet.width / 2 : 0, 0, sheet.width / 2, sheet.height);
+			c.clip();
+			after(c);
+			c.restore();
+		});
 		spreadIndex = next;
 		leafDurationSeconds = 0.53 + (Math.random() - 0.5) * 0.08;
 		sound?.paper(openFormat.getWorldPosition(contact), leafDurationSeconds);
@@ -165,6 +156,11 @@ export function createBookHandling(
 		source.scale.copy(home.scale);
 		finishLeaf();
 		source.visible = source.userData.body.visible = true;
+		if (source.userData.closeRegister) {
+			source.userData.closeRegister();
+			sheet.redraw(() => {});
+		}
+		spreads = [];
 		source = null;
 		held.visible = false;
 		scene.attach(held);
@@ -269,6 +265,8 @@ export function createBookHandling(
 		}
 		openFormat.visible = false;
 		binding.fold(0);
+		spread.scale.x = 0.5;
+		spread.position.x = 0.155;
 		obj.visible = body.visible = true;
 		returnRequested = false;
 		phase = 'approach';
@@ -277,6 +275,13 @@ export function createBookHandling(
 	function shelve() {
 		if (!source) return;
 		returnRequested = true;
+		if (phase === 'cover') {
+			openFormat.visible = false;
+			source.visible = true;
+			phase = 'returning';
+			phaseStart = performance.now();
+			return;
+		}
 		if (phase !== 'reading' || leaf) return;
 		phase = 'closing';
 		phaseStart = performance.now();
@@ -321,11 +326,11 @@ export function createBookHandling(
 			if (spreads !== updated) {
 				finishLeaf();
 				spreads = updated;
-				spreadIndex = 0;
+				spreadIndex = Math.min(spreadIndex, spreads.length - 1);
 				printHeld();
 			}
 		}
-		if (source && phase !== 'reading') {
+		if (source && phase !== 'reading' && phase !== 'cover') {
 			const travel = phase === 'approach' || phase === 'returning';
 			const t = T.MathUtils.clamp(
 				(now - phaseStart) / (travel ? 560 : 420),
@@ -339,15 +344,18 @@ export function createBookHandling(
 				if (phase === 'approach') {
 					source.visible = false;
 					openFormat.visible = true;
-					phase = 'opening';
+					phase = 'cover';
+					if (returnRequested) shelve();
 				} else if (phase === 'opening') {
 					phase = 'reading';
+					spread.scale.x = 1;
+					spread.position.x = 0;
 					if (returnRequested) shelve();
 				} else if (phase === 'closing') {
-					openFormat.visible = false;
-					source.visible = true;
-					carry(source, 1);
-					phase = 'returning';
+					spread.scale.x = 0.5;
+					spread.position.x = 0.155;
+					phase = 'cover';
+					if (returnRequested) shelve();
 				} else {
 					handling(source, true);
 					returnItem();
@@ -369,9 +377,15 @@ export function createBookHandling(
 		}
 	}
 	function readSpread(u: number, v: number) {
-		if (!source || phase !== 'reading' || leaf) return;
-		const x = u * sheet.ctx.canvas.width,
-			y = (1 - v) * sheet.ctx.canvas.height;
+		if (!source || leaf) return;
+		if (phase === 'cover') {
+			phase = 'opening';
+			phaseStart = performance.now();
+			return;
+		}
+		if (phase !== 'reading') return;
+		const x = u * sheet.width,
+			y = (1 - v) * sheet.height;
 		const link = linkAreas.find(
 			area =>
 				x >= area.x &&
@@ -392,7 +406,12 @@ export function createBookHandling(
 		}
 		const direction = u > 0.5 ? 1 : -1,
 			next = spreadIndex + direction;
-		if (next < 0 || next >= spreads.length) {
+		if (next < 0) {
+			phase = 'closing';
+			phaseStart = performance.now();
+			return;
+		}
+		if (next >= spreads.length) {
 			shelve();
 			return;
 		}

@@ -1,3 +1,4 @@
+import { paintedSurface } from './painted-surface.js';
 import { recordFurniture } from './furniture-plates.js';
 import { roomText } from './language.js';
 import { soundsLike } from './contact-material.js';
@@ -164,26 +165,6 @@ export function createSceneWorkshop(
 		o.rotation.set(rx, ry, rz);
 		return o;
 	}
-	function surface(
-		w: number,
-		h: number,
-		paint: (
-			ctx: CanvasRenderingContext2D,
-			width: number,
-			height: number
-		) => void
-	) {
-		const c = document.createElement('canvas');
-		c.width = w;
-		c.height = h;
-		const ctx = c.getContext('2d');
-		if (!ctx) throw new Error('Canvas 2D is unavailable');
-		paint(ctx, w, h);
-		const texture = new T.CanvasTexture(c);
-		texture.colorSpace = T.SRGBColorSpace;
-		texture.anisotropy = 8;
-		return { ctx, texture };
-	}
 	function picture(
 		x: number,
 		y: number,
@@ -252,7 +233,7 @@ export function createSceneWorkshop(
 		disc,
 		mesh,
 		torus,
-		surface,
+		surface: paintedSurface,
 		picture,
 		rand,
 		finishStaticMeshes,

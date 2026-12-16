@@ -1,5 +1,5 @@
 import * as T from 'three';
-import { masonryDepth, shell, studyWindows, windowHead, windowSill } from './room-dimensions.js';
+import { chimneyBreast, masonryDepth, shell, studyWindows, windowHead, windowSill } from './room-dimensions.js';
 
 // The study is on the raised ground floor. A projecting entrance wing to its
 // east turns its garden door towards the study, across the forecourt.
@@ -282,11 +282,15 @@ export function buildGardenEntrance(garden: T.Group, grade: number) {
 	for (const y of [0.17, plate / 2, plate - 0.58])
 		block(iron, pipeX, y, outerSouth - 0.042, 0.13, 0.028, 0.064);
 	// The chimney stack rises above the north-wall fireplace.
-	const stackX = 1.46, stackZ = shell.north - 0.205;
+	const stackX = chimneyBreast.x, stackZ = shell.north - 0.25;
 	const flaunching = roofEdge + roofRise + 0.27;
 	block(brick, stackX, (plate + flaunching) / 2, stackZ, 0.63, flaunching - plate, 0.54);
 	block(brick, stackX, flaunching, stackZ, 0.71, 0.11, 0.62);
-	const pot = new T.Mesh(new T.CylinderGeometry(0.105, 0.131, 0.37, 16),
+	const pot = new T.Mesh(new T.LatheGeometry([
+		new T.Vector2(0.131, -0.185), new T.Vector2(0.105, 0.15),
+		new T.Vector2(0.12, 0.16), new T.Vector2(0.12, 0.185),
+		new T.Vector2(0.085, 0.185), new T.Vector2(0.085, -0.185),
+	], 24),
 		new T.MeshLambertMaterial({ color: 0xa66246 }));
 	pot.position.set(stackX, flaunching + 0.24, stackZ);
 	pot.castShadow = true;

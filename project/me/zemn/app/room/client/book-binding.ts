@@ -2,6 +2,25 @@ import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
 import { leafCaliper } from './book-layout.js';
 
+// A spine-out binding carries its front board on the right face of the shelf mesh.
+export function letterFrontBoard(workshop: SceneWorkshop, body: T.Mesh, title: string) {
+	const material = body.material as T.MeshStandardMaterial;
+	const { texture } = workshop.surface(560, 800, (ctx, w, h) => {
+		ctx.fillStyle = '#' + material.color.getHexString();
+		ctx.fillRect(0, 0, w, h);
+		ctx.strokeStyle = ctx.fillStyle = '#e8d5a2';
+		ctx.strokeRect(20, 20, w - 40, h - 40);
+		ctx.textAlign = 'center';
+		ctx.font = 'small-caps 42px Georgia';
+		ctx.fillText(title, w / 2, h * 0.42, w - 72);
+	});
+	const cover = new T.Mesh(new T.PlaneGeometry(1, 1), workshop.mat(0xffffff, { map: texture }));
+	cover.rotation.y = Math.PI / 2;
+	cover.position.x = 0.5 + 0.0001 / body.scale.x;
+	body.add(cover);
+	return cover.material;
+}
+
 // Each board and its share of the text block pivot together at the gutter.
 export function createReadingBinding(workshop: SceneWorkshop, ink: T.Material) {
 	const { cube, paper, leather } = workshop;
@@ -42,7 +61,7 @@ export function createReadingBinding(workshop: SceneWorkshop, ink: T.Material) {
 			[left, index],
 			[right, leaves - index],
 		] as const) {
-			const depth = count * leafCaliper;
+			const depth = Math.max(0, count) * leafCaliper;
 			part.board.material = body.material as typeof leather;
 			part.board.scale.set(width, height, ed.board);
 			part.board.position.x = ((part === left ? -1 : 1) * width) / 2;
@@ -51,9 +70,7 @@ export function createReadingBinding(workshop: SceneWorkshop, ink: T.Material) {
 			part.block.visible = count > 0;
 			part.block.position.z = -depth / 2;
 		}
-		decoration.visible = !body.userData.spineOut;
-		decoration.material = (body.children[0] as T.Mesh)
-			.material as typeof leather;
+		decoration.material = body.userData.coverMaterial ?? (body.children[0] as T.Mesh).material;
 		decoration.position.z = -index * leafCaliper - ed.board - 0.0001;
 	}
 	function fold(openness: number) {

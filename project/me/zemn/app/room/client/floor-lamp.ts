@@ -1,4 +1,4 @@
-import { shell } from './room-dimensions.js';
+import { panelFieldDepth, shell } from './room-dimensions.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
 import { lampFlex, wallSwitch } from './light-switch.js';
@@ -133,7 +133,7 @@ export function buildFloorLamp(
 		workshop,
 		targets,
 		scene,
-		[shell.east + 0.07, 0.31, 1.03],
+		[shell.east + panelFieldDepth, 0.31, 0.87],
 		Math.PI / 2,
 		'Floor lamp socket',
 		on => {

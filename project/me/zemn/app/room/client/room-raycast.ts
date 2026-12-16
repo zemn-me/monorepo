@@ -21,7 +21,7 @@ export function firstSolidHit(
 	floorTarget: T.Object3D
 ) {
 	return ray.intersectObjects(scene.children, true).find(h => {
-		if (!(h.object instanceof T.Mesh) || h.object === floorTarget || h.object.userData.action === 'window-passage')
+		if (!(h.object instanceof T.Mesh) || h.object === floorTarget)
 			return false;
 		for (let p: T.Object3D | null = h.object; p; p = p.parent)
 			if (!p.visible || p === rig || p === held) return false;

@@ -65,6 +65,7 @@ go_library(
         "journal_manual.go",
         "journal_mcp.go",
         "journal_openai.go",
+        "journal_print.go",
         "journal_schema.go",
         "journal_timeline.go",
         "journal_transcription_chunks.go",

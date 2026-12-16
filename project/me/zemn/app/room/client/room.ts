@@ -1,3 +1,4 @@
+import { adaptPaintedSurfaces } from './painted-surface.js';
 import { layCabinetCable } from './cabinet-circuit.js';
 import { wastepaperBasket } from './stationery.js';
 import { furnishWritingDesk } from './correspondence.js';
@@ -5,7 +6,7 @@ import { buildHearth, hearthFootprint } from './hearth.js';
 import { placeKeepsake, sofaTable } from './keepsake.js';
 import { floorLampBase } from './floor-lamp.js';
 import { hangSeasonalGallery, loadGalleryPrints } from './seasonal-gallery.js';
-import { windAt } from './wind.js';
+import { createHearthDraught, indoorWindAt, windAt } from './wind.js';
 import { studyWindows } from './room-dimensions.js';
 import { buildSashWindow } from './sash-window.js';
 import type { Land } from './globe.js';
@@ -28,7 +29,7 @@ import { hangWallArt } from './wall-art.js';
 import { hangCurtains } from './curtains.js';
 import { layCarpet } from './carpet.js';
 import { placeChairs } from './chairs.js';
-import type { DrawerAccess } from './drawer-lock.js';
+import type { RegisterAccess } from './register-cabinet.js';
 import { buildWritingDesk } from './writing-desk.js';
 import { buildReadingLights } from './reading-lights.js';
 import { buildBureauLight } from './bureau-light.js';
@@ -56,7 +57,7 @@ export async function createReadingRoom(
 		languages: readonly string[];
 		motionPermission: Promise<boolean>;
 		getEnvironment: () => LocalEnvironment;
-		drawerAccess: DrawerAccess;
+		drawerAccess: RegisterAccess;
 		leave: () => void;
 	}
 ) {
@@ -81,6 +82,7 @@ export async function createReadingRoom(
 		antialias: true,
 		powerPreference: 'high-performance',
 	});
+	adaptPaintedSurfaces(renderer);
 	renderer.setPixelRatio(Math.min(devicePixelRatio, 2.5));
 	renderer.shadowMap.enabled = true;
 	renderer.shadowMap.type = T.PCFShadowMap;
@@ -113,7 +115,8 @@ export async function createReadingRoom(
 	const targets: T.Object3D[] = [];
 	const { record } = workshop.furniture;
 	buildArchitecture(workshop, floorMap, targets);
-	const hearth = buildHearth(workshop);
+	const hearth = buildHearth(workshop, targets);
+	const updateDraught = createHearthDraught();
 	const windows = studyWindows.map(opening => buildSashWindow(workshop, targets, opening));
 	hangWallArt(workshop, arms);
 	hangSeasonalGallery(workshop, targets, prints);
@@ -181,20 +184,19 @@ export async function createReadingRoom(
 		targets,
 		controls.motionPermission
 	);
-	const { clock, setTime } = record('clock', () => buildClock(workshop, logo));
+	const clock = record('clock', () => buildClock(workshop, logo));
 	placeBiography(workshop, profile, targets);
 	const bureau = record('bureau', () => buildChartBureau({
 		scene,
 		oak,
 		brass,
-		black,
 		paper,
 		mat,
 		surface,
 		boardGeometry,
 		targets,
 	}));
-	const bookcase = buildBookcase(workshop, archive, years, profile.author, targets, renderer);
+	const bookcase = buildBookcase(workshop, archive, years, profile.author, targets, renderer, controls.drawerAccess);
 	workshop.finishStaticMeshes();
 	const floorTarget = createFloorTarget(scene, targets);
 	const reading = createBookHandling(
@@ -255,6 +257,7 @@ export async function createReadingRoom(
 		bureau.animate(dt, drawerMotion);
 		desk.animateDrawers(dt, drawerMotion);
 		input.advance(dt);
+		bookcase.advance(dt);
 		reading.animate(now);
 		lighting.animate(now);
 		for (const sashWindow of windows) sashWindow.advance(dt);
@@ -287,9 +290,10 @@ export async function createReadingRoom(
 		const displayed = weather.advance(now);
 		const wind = windAt(date.getTime(), displayed);
 		const fanLoad = heatPump.update(displayed.temp, elapsed);
-		const fireLevel = hearth.advance(heatPump.fireLit, dt);
-		plants.advance(fanLoad, dt);
-		setTime(displayed.hour, displayed.localMinute);
+		const draught = updateDraught(wind, indoorWindAt(wind, windows, hearth.position), dt);
+		const fireLevel = hearth.advance(heatPump.fireLit, dt, draught);
+		plants.advance(fanLoad, dt, plants.stands.map(stand => indoorWindAt(wind, windows, stand)));
+		clock.setTime(displayed.hour, displayed.localMinute, date.getTime());
 		terrestrial.setLocation(displayed.latitude, displayed.longitude);
 		terrestrial.orient(weather.progress);
 		if (sound) {
@@ -303,11 +307,12 @@ export async function createReadingRoom(
 				ear,
 				forward,
 				up,
-				clock.position,
+				clock.movementPosition,
 				heatPump.position,
 				fanLoad,
 				hearth.position,
 				fireLevel,
+				draught,
 				displayed,
 				wind,
 				date.getTime()
@@ -333,7 +338,7 @@ export async function createReadingRoom(
 		desk,
 		basket,
 		terrestrial,
-		seats: [...seats, ...plants.stands, floorLampBase, hearthFootprint, sofaTable],
+		seats: [...seats, ...plants.stands, floorLampBase, clock.footprint, hearthFootprint, hearth.settle, sofaTable],
 		lighting,
 		bureauLight,
 		leave: controls.leave,

@@ -1,12 +1,15 @@
+import { letterFrontBoard } from './book-binding.js';
+import { journalVolumes } from './journal-volume.js';
+import { allocateCupboards, cupboardCapacity, type CabinetVolume } from './cupboard-layout.js';
+import { fitRegisterCabinet, type RegisterAccess } from './register-cabinet.js';
 import { furnitureCatalogue } from './furniture-catalogue.js';
-import { shell } from './room-dimensions.js';
 import { annualMatter, titleLeaf } from './book-matter.js';
-import { buildBookcaseJoinery } from './bookcase-joinery.js';
+import { buildCampaignStacks, campaignBay, reachableBays } from './bookcase-joinery.js';
 import { contactMaterial, soundsLike } from './contact-material.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
 import type { CatalogueEntry } from './entry.js';
-import { wrap, edition, paginate } from './book-layout.js';
+import { wrap, edition, paginate, minSpine, spineMargin } from './book-layout.js';
 
 export function buildBookcase(
 	workshop: SceneWorkshop,
@@ -14,7 +17,8 @@ export function buildBookcase(
 	years: string[],
 	author: string,
 	targets: T.Object3D[],
-	renderer: T.WebGLRenderer
+	renderer: T.WebGLRenderer,
+	access: RegisterAccess
 ) {
 	const {
 		cloth,
@@ -29,8 +33,6 @@ export function buildBookcase(
 		mesh,
 		surface,
 	} = workshop;
-	const shelfX = shell.west - 1.07,
-		shelfZ = shell.south + 0.36;
 	const finishBookcase = workshop.furniture.begin('bookcase');
 	const measure = document.createElement('canvas').getContext('2d');
 	if (!measure) throw new Error('Canvas 2D is unavailable');
@@ -106,55 +108,54 @@ export function buildBookcase(
 		return [annual, ...articles];
 	});
 	books.unshift(furnitureCatalogue(workshop.furniture.subjects, measure, renderer, workshop.languages));
-	// A lengthwise date needs a 2.5 mm type body and 0.25 mm of clearance on either side.
-	const spineType = 0.0025;
-	const spineMargin = 0.00025;
-	const minSpine = spineType + 2 * spineMargin;
-	// Pack the displayed widths, including leaflet stands and the end of each spine run.
-	const rows: { bookIndex: number; offset: number }[][] = [];
-	const footprints = books.map(ed => {
-		return ed.depth < minSpine ? ed.width + 0.014 : ed.depth + 0.007;
-	});
-	const totalWidth = footprints.reduce((sum, width) => sum + width, 0);
-	// A cabinetmaker can span this bay with a solid shelf without a centre post.
-	const rowCapacity = Math.max(
-		1.05,
-		totalWidth / 5 + Math.max(0, ...footprints)
-	);
-	let rowWidth = 0;
-	let widestRow = 0;
-	for (const [bookIndex, width] of footprints.entries()) {
-		if (!rows.length || rowWidth + width > rowCapacity) {
-			rows.push([]);
-			rowWidth = 0;
+	// Oversize hardbacks lie spine-out in piles. Reserve the actual width of each
+	// pile and fill it vertically before taking another length of shelf.
+	const rows: { bookIndex: number; offset: number; lift: number; flat: boolean }[][] = [[]];
+	// Keep folios together so a single low pile can hold several years.
+	books.sort((a, b) => Number(b.height > campaignBay.height) - Number(a.height > campaignBay.height));
+	let used = 0, pileHeight = 0, pileWidth = 0, offset = 0;
+	for (const [bookIndex, ed] of books.entries()) {
+		const flat = ed.height > campaignBay.height;
+		const width = flat ? ed.height : ed.depth < minSpine ? ed.width : ed.depth;
+		const stack = flat && pileHeight > 0 && width <= pileWidth && pileHeight + ed.depth <= campaignBay.height;
+		if (!stack) {
+			const footprint = width + (ed.depth < minSpine ? 0.014 : 0.007);
+			if (used + footprint > campaignBay.width - 0.012) {
+				rows.push([]);
+				used = 0;
+			}
+			pileHeight = 0;
+			pileWidth = width;
+			offset = used;
+			used += footprint;
 		}
-		rows[rows.length - 1]!.push({ bookIndex, offset: rowWidth });
-		rowWidth += width;
-		widestRow = Math.max(widestRow, rowWidth);
+		const row = rows[rows.length - 1]!;
+		row.push({ bookIndex, offset, lift: pileHeight, flat });
+		pileHeight = flat ? pileHeight + ed.depth : 0;
 	}
-	const insideWidth = widestRow + 0.04;
-	const firstShelf = 0.32;
-	const pitch = Math.max(...books.map(book => book.height)) + 0.09;
-	const left = shelfX - insideWidth / 2 + 0.02;
-	const bookcaseBounds = buildBookcaseJoinery(
-		workshop,
-		shelfX,
-		shelfZ,
-		insideWidth,
-		firstShelf,
-		pitch,
-		rows.length
-	);
+	const registers: CabinetVolume[] = ['Appointments', 'Key register'];
+	const places = (reachableBays - rows.length) * cupboardCapacity(campaignBay.width);
+	const journals = access.journal ? journalVolumes(access.journal, places - registers.length) : [];
+	const cupboards = allocateCupboards([...registers, ...journals], campaignBay.width);
+	const { bays, bookcaseBounds } = buildCampaignStacks(workshop, rows.length + cupboards.length);
+	const reserved = bays.splice(1, cupboards.length);
+	const cabinets = cupboards.map((volumes, i) => {
+		const bay = reserved[i]!;
+		return fitRegisterCabinet(workshop, targets, access, bay.x, bay.bottom,
+			bay.front - 0.016, campaignBay.width, campaignBay.height, volumes);
+	});
 	finishBookcase();
 	for (const [rowIndex, row] of rows.entries()) {
-		const base = firstShelf + (rows.length - 1 - rowIndex) * pitch;
-		for (const [index, { bookIndex, offset }] of row.entries()) {
+		const bay = bays[rowIndex]!;
+		const base = bay.bottom;
+		const left = bay.x - campaignBay.width / 2 + 0.006;
+		for (const [index, { bookIndex, offset, lift, flat }] of row.entries()) {
 			const ed = books[bookIndex]!;
-			const faceOut = ed.depth < minSpine;
+			const faceOut = !flat && ed.depth < minSpine;
 			const width = faceOut ? ed.width : ed.depth;
 			const depth = faceOut ? ed.depth : ed.width;
-			const x = left + offset + width / 2;
-			if (!faceOut) {
+			const x = left + offset + (flat ? ed.height : width) / 2;
+			if (!faceOut && !flat) {
 				const previous = row[index - 1],
 					next = row[index + 1];
 				if (!previous || books[previous.bookIndex]!.depth < minSpine)
@@ -162,7 +163,7 @@ export function buildBookcase(
 						brass,
 						x - width / 2 - 0.001,
 						base + 0.08,
-						shelfZ + 0.11,
+						bay.front - 0.09,
 						0.002,
 						0.16,
 						0.14
@@ -172,7 +173,7 @@ export function buildBookcase(
 						brass,
 						x + width / 2 + 0.001,
 						base + 0.08,
-						shelfZ + 0.11,
+						bay.front - 0.09,
 						0.002,
 						0.16,
 						0.14
@@ -180,12 +181,12 @@ export function buildBookcase(
 			}
 
 			const tilt = faceOut ? -0.14 : 0;
-			const frontZ = shelfZ + 0.195;
+			const frontZ = bay.front - 0.014;
 			const z =
 				frontZ -
 				(depth * Math.cos(tilt)) / 2 +
 				(ed.height * Math.sin(tilt)) / 2;
-			const y =
+			const y = flat ? base + lift + width / 2 :
 				base +
 				(ed.height * Math.cos(tilt)) / 2 -
 				(depth * Math.sin(tilt)) / 2;
@@ -212,7 +213,7 @@ export function buildBookcase(
 				y,
 				z
 			);
-			binding.rotation.x = tilt;
+			binding.rotation.set(tilt, 0, flat ? Math.PI / 2 : 0);
 			binding.scale.set(width, ed.height, depth);
 
 			// Paint at a constant physical scale so a narrow spine never squeezes its type.
@@ -297,8 +298,10 @@ export function buildBookcase(
 				spineOut: !faceOut,
 				edition: ed,
 			});
+			if (!faceOut) binding.userData.coverMaterial = letterFrontBoard(workshop, binding,
+				ed.title || workshop.text('Annual record') + ' · ' + ed.year);
 			targets.push(binding);
 		}
 	}
-	return { bookcaseBounds };
+	return { bookcaseBounds, advance(dt: number) { for (const cabinet of cabinets) cabinet(dt); } };
 }

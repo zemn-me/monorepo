@@ -274,6 +274,9 @@ func (s *Server) GetJournal(ctx context.Context, request GetJournalRequestObject
 
 		selection, from, to := journalBrowse(records, view, request.Params.At, time.Now().UTC())
 		browse, start, end = &selection, from, to
+		if request.Params.Print != nil && *request.Params.Print && (view == "overview" || view == "day") {
+			return printedJournal(records, selection, view, from, to), nil
+		}
 		if view == "overview" {
 			page := timelinePage(records, time.Time{}, "")
 			browse.Timeline = &page

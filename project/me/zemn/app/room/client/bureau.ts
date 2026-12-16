@@ -8,7 +8,6 @@ export function buildChartBureau({
 	scene,
 	oak,
 	brass,
-	black,
 	paper,
 	mat,
 	surface,
@@ -16,7 +15,7 @@ export function buildChartBureau({
 	targets,
 }: Pick<
 	SceneWorkshop,
-	'scene' | 'brass' | 'black' | 'paper' | 'mat' | 'surface' | 'boardGeometry'
+	'scene' | 'brass' | 'paper' | 'mat' | 'surface' | 'boardGeometry'
 > & {
 	oak: T.Texture<HTMLImageElement>;
 	targets: T.Object3D[];
@@ -33,8 +32,6 @@ export function buildChartBureau({
 	}).texture;
 	finish.wrapS = finish.wrapT = T.RepeatWrapping;
 	const wood = mat(0xffffff, { map: finish, roughness: 0.41 }),
-		line = mat(0x402e23),
-		pearl = mat(0xd4ba88),
 		felt = mat(0x253c35);
 	soundsLike(wood, 'wood');
 	soundsLike(felt, 'fabric');
@@ -66,27 +63,6 @@ export function buildChartBureau({
 		o.scale.set(w, h, d);
 		return o;
 	}
-	function plate(
-		x: number,
-		y: number,
-		z: number,
-		w: number,
-		h: number,
-		texture: T.Texture,
-		parent = cabinet
-	) {
-		return piece(
-			new T.PlaneGeometry(w, h),
-			soundsLike(
-				mat(0xffffff, { map: texture, roughness: 0.42 }),
-				'glass'
-			),
-			x,
-			y,
-			z,
-			parent
-		);
-	}
 	function rod(
 		a: number[],
 		b: number[],
@@ -111,163 +87,6 @@ export function buildChartBureau({
 			delta.normalize()
 		);
 		return o;
-	}
-	function bead(
-		x: number,
-		y: number,
-		z: number,
-		r: number,
-		m: T.Material,
-		parent = cabinet
-	) {
-		return piece(new T.SphereGeometry(r, 18, 12), m, x, y, z, parent);
-	}
-	// Raised centre and stepped shoulders form one continuous clock case.
-	board(0, 1.48, 0.055, 2.21, 1.45, 0.09);
-	for (const x of [-1.1, -0.43, 0.43, 1.1]) {
-		const top = Math.abs(x) > 0.8 ? 2.24 : 2.48;
-		board(x, (top + 0.75) / 2, 0.12, 0.083, top - 0.75, 0.14);
-		for (const dx of [-0.025, 0.025])
-			board(
-				x + dx,
-				(top + 0.8) / 2,
-				0.194,
-				0.005,
-				top - 0.82,
-				0.005,
-				line
-			);
-		board(x, 1.23, 0.163, 0.097, 0.043, 0.095);
-	}
-	for (const x of [-0.766, 0.766]) {
-		for (const [y, w, h, d] of [
-			[2.18, 0.67, 0.07, 0.2],
-			[2.235, 0.76, 0.043, 0.24],
-			[1.31, 0.64, 0.047, 0.21],
-		] as const)
-			board(x, y, 0.12, w, h, d);
-	}
-	board(0, 1.83, 0.112, 0.83, 1.2, 0.115);
-	const hood = new T.Shape();
-	hood.moveTo(-0.46, 2.38);
-	hood.lineTo(-0.46, 2.49);
-	hood.bezierCurveTo(-0.26, 2.49, -0.21, 2.68, 0, 2.68);
-	hood.bezierCurveTo(0.21, 2.68, 0.26, 2.49, 0.46, 2.49);
-	hood.lineTo(0.46, 2.38);
-	hood.closePath();
-	piece(
-		new T.ExtrudeGeometry(hood, {
-			depth: 0.11,
-			bevelEnabled: true,
-			bevelSegments: 3,
-			bevelSize: 0.013,
-			bevelThickness: 0.012,
-		}),
-		wood,
-		0,
-		0,
-		0.085
-	);
-	board(0, 2.4, 0.152, 0.94, 0.038, 0.16);
-	for (const x of [-0.377, 0.377])
-		board(x, 1.89, 0.177, 0.01, 0.91, 0.005, pearl);
-	bead(0, 2.56, 0.21, 0.035, brass);
-	// Each door has a book-matched botanical stem crossed by arcs from an armillary sphere.
-	function glass(reverse: boolean) {
-		return surface(480, 660, (c, w, h) => {
-			if (reverse) {
-				c.translate(w, 0);
-				c.scale(-1, 1);
-			}
-			const ground = c.createLinearGradient(0, 0, w, h);
-			ground.addColorStop(0, '#8caba2');
-			ground.addColorStop(0.4, '#aec3ad');
-			ground.addColorStop(0.68, '#5e8a85');
-			ground.addColorStop(1, '#365c60');
-			c.fillStyle = ground;
-			c.fillRect(0, 0, w, h);
-			const paths = [];
-			function cell(d: string, color: string) {
-				const p = new Path2D(d);
-				c.fillStyle = color;
-				c.fill(p);
-				paths.push(p);
-			}
-			cell('M0 443 Q190 425 480 118 L480 170 Q220 455 0 481Z', '#c68e4b');
-			cell('M0 531 Q218 478 480 198 L480 213 Q221 511 0 549Z', '#d7bb78');
-			cell(
-				'M124 660 C136 480 172 339 286 199 C209 345 163 492 148 660Z',
-				'#45635b'
-			);
-			cell('M173 443 Q85 427 74 332 Q158 353 173 443Z', '#81946e');
-			cell('M208 358 Q263 275 348 264 Q299 347 208 358Z', '#adb080');
-			cell('M263 235 Q223 193 248 140 Q282 176 263 235Z', '#a66f55');
-			const orb = new Path2D();
-			orb.arc(297, 166, 39, 0, Math.PI * 2);
-			c.fillStyle = '#d5a05e';
-			c.fill(orb);
-			paths.push(orb);
-			let n = 9161;
-			const random = () => (n = (n * 16807) % 2147483647) / 2147483647;
-			for (let i = 0; i < 14000; i++) {
-				c.fillStyle =
-					random() > 0.5
-						? 'rgba(255,247,216,.085)'
-						: 'rgba(32,54,50,.07)';
-				c.fillRect(
-					random() * w,
-					random() * h,
-					random() * 5 + 1,
-					random() * 9 + 1
-				);
-			}
-			c.strokeStyle = '#393c37';
-			c.lineWidth = 5;
-			paths.forEach(p => c.stroke(p));
-			c.lineWidth = 4;
-			for (const x of [19, 461]) {
-				c.beginPath();
-				c.moveTo(x, 0);
-				c.lineTo(x, h);
-				c.stroke();
-			}
-			for (const y of [24, 636]) {
-				c.beginPath();
-				c.moveTo(0, y);
-				c.lineTo(w, y);
-				c.stroke();
-			}
-		}).texture;
-	}
-	for (const sign of [-1, 1]) {
-		const x = sign * 0.765;
-		for (const dx of [-0.283, 0.283])
-			board(x + dx, 1.747, 0.163, 0.036, 0.823, 0.069);
-		for (const y of [1.352, 2.14]) board(x, y, 0.163, 0.6, 0.044, 0.069);
-		plate(x, 1.746, 0.18, 0.532, 0.746, glass(sign > 0));
-		for (const y of [1.46, 2.02])
-			board(x + sign * 0.278, y, 0.2, 0.018, 0.06, 0.012, brass);
-		bead(x - sign * 0.255, 1.54, 0.214, 0.016, brass);
-	}
-	// Open pigeonholes and folded letters in the shadow beneath the leafy glass.
-	board(0, 0.997, 0.117, 2.14, 0.455, 0.045, wood);
-	for (const y of [0.807, 1.061, 1.265])
-		board(0, y, 0.191, 2.13, 0.023, 0.23);
-	for (const x of [-1.055, -0.76, -0.47, 0.47, 0.76, 1.055])
-		board(x, 1.035, 0.19, 0.026, 0.455, 0.23);
-	for (const [i, x] of [-0.91, -0.6, 0.6, 0.91].entries()) {
-		for (let k = 0; k < 2 + (i % 3); k++) {
-			const slip = board(
-				x,
-				0.833 + k * 0.009,
-				0.215,
-				0.2,
-				0.007,
-				0.151,
-				paper
-			);
-			slip.rotation.y = 0.025 * Math.sin(i * 3 + k);
-		}
 	}
 	// Flat-file drawers flank a clear kneehole, with their chart rolls stored lengthwise.
 	const drawers: {

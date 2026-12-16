@@ -1,4 +1,4 @@
-import { rainExposure, type Wind } from './wind.js';
+import { rainExposure, type HearthDraught, type Wind } from './wind.js';
 import type { ContactMaterial } from './contact-material.js';
 import { shell, studyWindows } from './room-dimensions.js';
 import type { Climate } from './weather.js';
@@ -159,6 +159,7 @@ export function createStudyAudio() {
 		load: number,
 		hearth: Point,
 		fireLevel: number,
+		draught: HearthDraught,
 		weather: Climate,
 		wind: Wind,
 		ms: number
@@ -169,8 +170,9 @@ export function createStudyAudio() {
 		if (fireLevel > 0 && !draft)
 			draft = play(synth.fireDraft, hearth, 0, 1, 0, true);
 		if (draft) {
+			draft.source.playbackRate.setTargetAtTime(1 + 0.15 * draught.draw, ctx.currentTime, 0.18);
 			draft.volume.gain.setTargetAtTime(
-				sourceGain(34.3, -25.9) * fireLevel,
+				sourceGain(34.3 + 3 * draught.draw, -25.9) * fireLevel,
 				ctx.currentTime,
 				0.12
 			);
@@ -181,7 +183,7 @@ export function createStudyAudio() {
 		}
 		if (fireLevel > 0.1 && ctx.currentTime >= nextCrackle) {
 			play(synth.fireCrackle, hearth, sourceGain(34.7, -32.5) * fireLevel);
-			nextCrackle = ctx.currentTime + 0.22 + Math.random() * 1.7;
+			nextCrackle = ctx.currentTime + (0.22 + Math.random() * 1.7) / (1 + 0.5 * draught.heat);
 		}
 		const l = ctx.listener;
 		if (l.positionX) {

@@ -768,6 +768,7 @@ export function useGetJournal<A, B>(
 		},
 		enabled: enabled && token !== undefined,
 		refetchInterval: query => {
+			if (browse?.print) return false;
 			const value = query.state.data;
 			return value?.entries.some(entry =>
 				['awaiting_upload', 'processing'].includes(entry.status)
@@ -1244,6 +1245,16 @@ export function useGetMeKeyStatus<A, B>(id_token: Future<string, A, B>) {
 	return future_declare_dependency(id_token, useQueryFuture(q));
 }
 
+export const callboxLogsScope = 'callbox_key_logs_read';
+
+export async function fetchCallboxEvents(
+	client: ReturnType<typeof useFetchClient>, cursor: string | undefined, limit: number, signal?: AbortSignal
+) {
+	const response = await client.GET('/callbox/events', { params: { query: { cursor, limit } }, signal });
+	if (!response.data) throw new Error('Could not load key history');
+	return response.data;
+}
+
 export function useGetCallboxEventsForToken(
 	id_token: string | undefined,
 	limit = 32
@@ -1255,20 +1266,7 @@ export function useGetCallboxEventsForToken(
 	);
 	return useInfiniteQuery({
 		queryKey: ['get', '/callbox/events', limit, jti],
-		queryFn: async ({ pageParam }) => {
-			const resp = await fetchClient.GET('/callbox/events', {
-				params: {
-					query: {
-						cursor: pageParam,
-						limit,
-					},
-				},
-			});
-			if (!resp.data) {
-				throw new Error('/callbox/events returned unexpected payload');
-			}
-			return resp.data;
-		},
+		queryFn: ({ pageParam, signal }) => fetchCallboxEvents(fetchClient, pageParam, limit, signal),
 		initialPageParam: undefined as string | undefined,
 		getNextPageParam: lastPage => lastPage.nextCursor,
 		placeholderData: previousData => previousData,

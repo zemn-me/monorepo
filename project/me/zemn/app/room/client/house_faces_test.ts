@@ -1,8 +1,14 @@
+import { buildCampaignStacks, campaignBay, reachableBays } from './bookcase-joinery.js';
+import { hangCurtains } from './curtains.js';
+import { fitRegisterCabinet } from './register-cabinet.js';
+import { hangWallArt } from './wall-art.js';
+import { buildHeatPump } from './heat-pump.js';
+import { createSillRain } from './sill-rain.js';
 import { expect, test } from '@jest/globals';
 import * as T from 'three';
 import { createSceneWorkshop } from './scene-workshop.js';
 import { buildSashWindow } from './sash-window.js';
-import { shell, studyWindows } from './room-dimensions.js';
+import { chimneyBreast, shell, studyWindows } from './room-dimensions.js';
 import { buildHearth } from './hearth.js';
 import { buildArchitecture } from './architecture.js';
 import { buildGardenEntrance } from './garden-entrance.js';
@@ -87,6 +93,16 @@ test('the room shell and garden entrance present a single surface to the viewer'
 	expect([...conflicts].slice(0, 20)).toEqual([]);
 });
 
+test('the firebox throat opens into the shaft above the mantel', () => {
+	const scene = house();
+	const ray = new T.Raycaster(new T.Vector3(chimneyBreast.x, 0.82, shell.north - 0.25),
+		new T.Vector3(0, 1, 0), 0, 0.8);
+	expect(ray.intersectObject(scene, true)).toHaveLength(0);
+	ray.ray.origin.y = 1.3;
+	ray.ray.direction.set(1, 0, 0);
+	expect(ray.intersectObject(scene, true)[0]?.distance).toBeCloseTo(0.14, 2);
+});
+
 test('exterior masonry stays behind the interior plaster', () => {
 	const garden = new T.Group();
 	buildGardenEntrance(garden, -0.78);
@@ -114,31 +130,103 @@ test('both windows have independent openings through the garden elevation', () =
 	}
 	expect(studyWindows.map(w => hitsWall(w.x, w.z, w.yaw))).toEqual([false, false]);
 	expect(hitsWall(shell.west - 0.4, shell.south, 0)).toBe(true);
-	expect(hitsWall(shell.west, 1.5, -Math.PI / 2)).toBe(true);
+	expect(hitsWall(shell.west, 2.14, -Math.PI / 2)).toBe(true);
 	const texture = new T.Texture();
 	const workshop = createSceneWorkshop(scene, texture, texture, texture);
 	const targets: T.Object3D[] = [];
 	const windows = studyWindows.map(x => buildSashWindow(workshop, targets, x));
-	const clearance = () => targets.filter(o => o.visible && o.userData.action === 'window-passage');
-	expect(clearance()).toHaveLength(0);
-	for (const [i, window] of windows.entries()) {
-		expect(window.lights).toHaveLength(studyWindows[i]!.lights);
-		for (const light of window.lights) {
-			light.toggle();
-			for (let frame = 0; frame < 90; frame++)
-				for (const casement of windows) casement.advance(1 / 60);
-			expect(clearance().map(o => o.userData.window)).toEqual([window.opening]);
-			scene.updateMatrixWorld(true);
-			const point = clearance()[0]!.getWorldPosition(new T.Vector3());
-			const normal = new T.Vector3(Math.sin(window.opening.yaw), 0, Math.cos(window.opening.yaw));
-			for (const side of [-1, 1]) {
-				ray.set(point.clone().addScaledVector(normal, side), normal.clone().multiplyScalar(-side));
-				ray.far = 1.01;
-				expect(ray.intersectObjects(targets.filter(o => o.visible))[0]?.object).toBe(clearance()[0]);
+	for (const casement of windows) {
+		for (const light of casement.lights) {
+			const fitting = targets.find(part => part.parent === light.leaf)!;
+			fitting.userData.toggleSash();
+			casement.advance(2);
+			expect(casement.openArea).toBeGreaterThan(0.2);
+			expect(targets.every(part => typeof part.userData.toggleSash === 'function')).toBe(true);
+			fitting.userData.toggleSash();
+			casement.advance(2);
+			expect(casement.openArea).toBeCloseTo(0);
+		}
+	}
+});
+
+test('wind-driven rain reaches the timber sill through an open casement', () => {
+	const texture = new T.Texture();
+	const workshop = createSceneWorkshop(new T.Scene(), texture, texture, texture);
+	const window = buildSashWindow(workshop, [], studyWindows[0]);
+	let seed = 17;
+	const rain = createSillRain(window, () => (seed = seed * 16807 % 2147483647) / 2147483647);
+	const streaks = window.frame.getObjectByName('Falling rain and sill splashes') as T.LineSegments;
+	const positions = streaks.geometry.getAttribute('position');
+	function countRebounds() {
+		let hits = 0;
+		for (let frame = 0; frame < 240; frame++) {
+			window.advance(1 / 60);
+			rain(1 / 60, 0.9, 1, 0, { x: 0, z: 2.2 });
+			for (let i = 0; i < streaks.geometry.drawRange.count; i += 2) {
+				if (positions.getZ(i) > -0.28 && positions.getY(i) > positions.getY(i + 1)) hits++;
 			}
-			light.toggle();
-			for (let frame = 0; frame < 90; frame++) window.advance(1 / 60);
-			expect(clearance()).toHaveLength(0);
+		}
+		return hits;
+	}
+	expect(countRebounds()).toBe(0);
+	window.lights[0]!.toggle();
+	expect(countRebounds()).toBeGreaterThan(0);
+	for (let i = 0; i < 150; i++) rain(1 / 60, 0, 1, 0, { x: 0, z: 0 });
+	expect(streaks.geometry.drawRange.count).toBe(0);
+});
+
+test('south-wall pictures and their rail cords clear the heat pump and each other', () => {
+	const scene = new T.Scene(), texture = new T.CanvasTexture({} as HTMLCanvasElement);
+	const workshop = createSceneWorkshop(scene, texture, texture, texture);
+	// A neutral image leaves the production carving, frame, cord and hook geometry intact.
+	workshop.surface = (width, height) => ({ width, height, texture, redraw() {} });
+	buildHeatPump(workshop);
+	hangWallArt(workshop, {} as HTMLImageElement);
+	const pictures = scene.children.filter(object => object.getObjectByName('Picture cord'));
+	expect(pictures).toContain(scene.getObjectByName('Shadwell armorial plaque'));
+	// A picture directly behind the casing can be hidden even if their solids do not touch.
+	function elevation(object: T.Object3D) {
+		const { min, max } = new T.Box3().setFromObject(object, true);
+		return new T.Box2(new T.Vector2(min.x, min.y), new T.Vector2(max.x, max.y));
+	}
+	const occupied = [elevation(scene.getObjectByName('Wall heat pump')!)];
+	for (const picture of pictures) {
+		const bounds = elevation(picture);
+		for (const obstacle of occupied) expect(bounds.intersectsBox(obstacle)).toBe(false);
+		occupied.push(bounds);
+	}
+});
+
+test('the curtain folds clear a full campaign bookcase and the swing of its cupboard doors', () => {
+	const scene = new T.Scene(), texture = new T.CanvasTexture({} as HTMLCanvasElement);
+	const workshop = createSceneWorkshop(scene, texture, texture, texture);
+	workshop.surface = (width, height) => ({ width, height, texture, redraw() {} });
+	hangCurtains(workshop);
+	const cloth = scene.children.filter(object => object.name === 'Drawn window curtain')
+		.map(panel => new T.Box3().setFromObject(panel, true).expandByScalar(0.01));
+	expect(cloth).toHaveLength(4);
+	const { bays, bookcaseBounds } = buildCampaignStacks(workshop, reachableBays);
+	const plottingTable = new T.Box3(new T.Vector3(shell.west - 0.915, 0, studyWindows[1].z - 1.09),
+		new T.Vector3(shell.west - 0.045, 0.765, studyWindows[1].z + 1.09));
+	for (const panel of cloth) {
+		expect(panel.intersectsBox(bookcaseBounds)).toBe(false);
+		expect(panel.intersectsBox(plottingTable)).toBe(false);
+		expect(panel.min.y).toBeGreaterThan(0);
+		expect(panel.min.y).toBeLessThan(0.04);
+	}
+	for (const bay of bays) {
+		const targets: T.Object3D[] = [];
+		const advance = fitRegisterCabinet(workshop, targets, {
+			visitor: () => 'reader', journal: undefined, canReadJournal: () => false,
+			journalDay: async () => [], canReadLog: () => false, zone: () => 'UTC',
+			keyEvents: async () => ({ events: [] }), appointments: async () => [],
+		}, bay.x, bay.bottom, bay.front - 0.016, campaignBay.width, campaignBay.height, []);
+		const cabinet = targets[0]!.parent!.parent!;
+		targets[0]!.userData.toggleCabinet();
+		for (let frame = 0; frame <= 36; frame++) {
+			const doors = new T.Box3().setFromObject(cabinet, true);
+			for (const panel of cloth) expect(panel.intersectsBox(doors)).toBe(false);
+			advance(1 / 60);
 		}
 	}
 });

@@ -50,7 +50,7 @@ export function placeChairs(workshop: SceneWorkshop, targets: T.Object3D[]) {
 			angle,
 			lookAt: desk
 				? new T.Vector3(0.04, 1.03, -0.64)
-				: new T.Vector3(shell.west - 0.48, 0.76, bureauZ + 0.03),
+				: new T.Vector3(shell.west, 1.48, bureauZ + 0.03),
 		};
 		targets.push(pad);
 		seats.push({ x, z, halfX: 0.29, halfZ: 0.28 });

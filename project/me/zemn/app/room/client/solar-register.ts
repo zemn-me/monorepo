@@ -8,12 +8,12 @@ export function solarRegister(
 	plate: T.Group,
 	x: number
 ) {
-	const { brass, black, mat, sphere, surface } = workshop;
+	const { brass, black, mat, sphere } = workshop;
 	const radius = 0.081;
 	const register = new T.Group();
 	register.position.set(x, 0.008, 0.016);
 	plate.add(register);
-	const { texture } = surface(384, 384, c => {
+	const faceMaterial = workshop.surface(384, 384, c => {
 		c.translate(192, 192);
 		c.fillStyle = '#efe6cb';
 		c.fillRect(-192, -192, 384, 384);
@@ -43,11 +43,11 @@ export function solarRegister(
 					-Math.cos(angle) * 133
 				);
 		}
-	});
+	}).texture;
 	register.add(
 		new T.Mesh(
 			new T.CircleGeometry(radius, 64),
-			mat(0xffffff, { map: texture })
+			workshop.mat(0xffffff, { map: faceMaterial })
 		)
 	);
 	register.add(new T.Mesh(new T.TorusGeometry(radius, 0.0032, 8, 64), brass));

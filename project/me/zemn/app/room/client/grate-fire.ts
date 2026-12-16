@@ -1,4 +1,5 @@
 import { fireSurface } from './fire-surfaces.js';
+import type { HearthDraught } from './wind.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
 
@@ -95,6 +96,8 @@ export function buildGrateFire(w: SceneWorkshop, x: number, front: number) {
 		uniforms: {
 			time: { value: 0 },
 			strength: { value: 0 },
+			lean: { value: new T.Vector2() },
+			draw: { value: 0 },
 		},
 		transparent: true,
 		depthWrite: false,
@@ -112,6 +115,8 @@ export function buildGrateFire(w: SceneWorkshop, x: number, front: number) {
 			varying vec3 eye;
 			uniform float time;
 			uniform float strength;
+			uniform float draw;
+			uniform vec2 lean;
 
 			float hash3(vec3 p) {
                     p=fract(p*vec3(.1031,.11369,.13787));
@@ -135,11 +140,11 @@ export function buildGrateFire(w: SceneWorkshop, x: number, front: number) {
                 float transmission=1.;
                 for(int i=0;i<48;i++){
                     vec3 p=entry+(float(i)+jitter)*stride*dir;
-                    float h=(p.y+.5)/max(.02,strength);
+                    float h=(p.y+.5)/max(.02,strength*(1.+.1*draw));
                     vec3 flow=vec3(p.x*9.,h*3.-time*2.6,p.z*2.4);
                     float eddy=noise3(flow);
                     float fold=noise3(flow*2.24+2.*eddy);
-                    vec2 foot=p.xz+(.06+.31*h)*vec2(eddy-.5,fold-.5);
+                    vec2 foot=p.xz-lean*h*h+(.06+.31*h)*vec2(eddy-.5,fold-.5);
                     float channels=noise3(vec3(foot.x*17.,.8,foot.y*4.));
                     float clinker=noise3(vec3(foot.x*12.3,foot.y*7.2,7.1));
                     float root=.036+.18*clinker;
@@ -194,7 +199,7 @@ export function buildGrateFire(w: SceneWorkshop, x: number, front: number) {
 	let strength = 0;
 	return {
 		position,
-		advance(lit: boolean, dt: number) {
+		advance(lit: boolean, dt: number, draught: HearthDraught) {
 			strength = T.MathUtils.damp(
 				strength,
 				lit ? 1 : 0,
@@ -202,16 +207,18 @@ export function buildGrateFire(w: SceneWorkshop, x: number, front: number) {
 				dt
 			);
 			if (!lit && strength < 0.003) strength = 0;
-			const time = (flame.uniforms.time!.value += dt);
+			flame.uniforms.lean!.value.set(draught.leanX, draught.leanZ);
+			flame.uniforms.draw!.value = draught.draw;
+			const time = (flame.uniforms.time!.value += dt * (1 + 0.3 * draught.draw));
 			tongues.visible = glow.visible = strength > 0;
 			flame.uniforms.strength!.value = strength;
 			embers.emissiveIntensity =
-				strength * (1.35 + 0.12 * Math.sin(time * 1.9));
+				strength * (1 + 0.18 * draught.heat) * (1.35 + 0.12 * Math.sin(time * 1.9));
 			if (lit && !shadowLit) spill.shadow.needsUpdate = true;
 			shadowLit = lit;
 			glow.intensity =
 				strength *
-				(1.6 +
+				(1.6 + 0.22 * draught.heat +
 					0.23 * Math.sin(time * 7.1) +
 					0.13 * Math.sin(time * 12.7));
 			spill.visible = glow.visible;

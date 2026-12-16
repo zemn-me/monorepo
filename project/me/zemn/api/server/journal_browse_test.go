@@ -200,3 +200,61 @@ func TestOverviewMapsVisibleUnfinishedRecordings(t *testing.T) {
 		}
 	}
 }
+
+func TestPrintedJournalInventoryMatchesSelectedPages(t *testing.T) {
+	s, _, ctx, entries, _ := journalKnowledgeFixture(t)
+	view, print := GetJournalParamsView("overview"), true
+	at := entries[0].RecordedAt
+	params := GetJournalParams{View: &view, Print: &print, At: &at}
+	read := func() GetJournal200JSONResponse {
+		t.Helper()
+		response, err := s.GetJournal(ctx, GetJournalRequestObject{Params: params})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return response.(GetJournal200JSONResponse)
+	}
+	index := read()
+	if len(index.Entries) != 0 || len(index.Summaries) != 0 || index.Browse.PrintedEntries != nil {
+		t.Fatal("inventory returned journal text")
+	}
+	view = "day"
+	day := read()
+	zone, err := time.LoadLocation(day.Browse.TimeZone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pages int
+	for _, entry := range *day.Browse.PrintedEntries {
+		if entry.RecordedAt.In(zone).Format(time.DateOnly) != at.In(zone).Format(time.DateOnly) {
+			t.Fatal("unexpected date")
+		}
+		pages += len(entry.Pages)
+	}
+	if pages == 0 || pages != (*index.Browse.PrintedDays)[at.In(zone).Format(time.DateOnly)] {
+		t.Fatal("shelf inventory did not match the printed pages")
+	}
+}
+
+func TestShortJournalRecordingsEachOccupyOneSpread(t *testing.T) {
+	at := time.Date(2026, 1, 2, 12, 0, 0, 0, time.UTC)
+	var records []JournalStoredRecord
+	for _, text := range []string{"first", "second", "third", "fourth"} {
+		records = append(records, JournalStoredRecord{Entry: &JournalStoredEntry{
+			Status: JournalEntryStatusReady, RecordedAt: at,
+			Transcript: []JournalTranscriptSegment{{Text: text}},
+		}})
+	}
+	calendar := JournalBrowse{TimeZone: "UTC"}
+	end := at.Add(time.Hour)
+	index := printedJournal(records, calendar, "overview", at, end)
+	if n := (*index.Browse.PrintedDays)["2026-01-02"]; n != 8 {
+		t.Fatalf("four spreads need eight pages, got %d", n)
+	}
+	day := printedJournal(records, calendar, "day", at, end)
+	for _, entry := range *day.Browse.PrintedEntries {
+		if len(entry.Pages) != 2 || len(entry.Pages[1]) != 0 {
+			t.Fatalf("expected a blank facing page, got %v", entry.Pages)
+		}
+	}
+}

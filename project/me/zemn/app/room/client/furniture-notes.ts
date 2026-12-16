@@ -14,9 +14,10 @@ interface FurnitureNote {
 
 const furnitureNotes = {
 	clock: {
-		title: ['The bureau clock', '绘图柜时钟'],
-		provenance: ['The enamel dial follows an Edwardian example recorded by Worboys Antiques, reference 212758. The eye beneath the hands comes from the website.', '珐琅表盘参考 Worboys Antiques 编号212758的爱德华时期实例。指针下方的眼睛取自网站标志。'],
-		use: ['Read the local hour against the Roman numerals and the minutes at the outer track. The fourth hour is written IIII.', '罗马数字表示当地小时，外圈刻度指示分钟。四点写作 IIII。'],
+		title: ['The longcase clock', '落地摆钟'],
+		provenance: ['The glazed trunk and brass weights recall the circa-1900 J. Smith and Sons longcase clock in the National Trust collection. The enamel dial follows an Edwardian example recorded by Worboys Antiques, reference 212758. The eye beneath the hands comes from the website.', '玻璃柜门和黄铜重锤参考约1900年的英国落地摆钟。珐琅表盘参考 Worboys Antiques 编号212758的爱德华时期实例。指针下方的眼睛取自网站标志。'],
+		use: ['Read the local hour against the Roman numerals and the minutes at the outer track. The pendulum marks a beat each second.', '罗马数字表示当地小时，外圈刻度指示分钟。钟摆每秒一拍。'],
+		reference: { label: 'National Trust · J. Smith and Sons', href: 'https://www.nationaltrustcollections.org.uk/object/902584' },
 	},
 	sideTable: {
 		title: ['The photograph table', '相框几'],
@@ -60,12 +61,12 @@ const furnitureNotes = {
 		reference: batemans,
 	},
 	bookcase: {
-		title: ['The open bookcase', '敞开式书柜'],
-		provenance: ['The joinery follows a classical open bookcase of about 1900 documented by Georgian Antiques. Its fluted uprights frame a boarded back beneath a moulded cornice.', '木作参考 Georgian Antiques 著录的约1900年古典敞开式书柜。凹槽立柱托起线脚檐冠，围住拼板柜背。'],
-		use: ['The shelves are fitted to the collection. Thin pamphlets face out on inclined stands. A volume with room for lettering on its spine stands edge out.', '层板依藏书配置。薄册由斜托架正面陈列，书脊能容下文字的册子则以书脊朝外。'],
+		title: ['The modular campaign bookcase', '模块式行军书柜'],
+		provenance: ['Each shelf is a carrying box. The folding doors park along the side and back, leaving the brass pulls recessed for travel. The room uses the assembled FreeCAD design from the campaign furniture collection.', '每层书架都是一个可搬运的箱体。折门沿侧面和背面收起，嵌入式黄铜提手便于运输。房间采用行军家具系列的 FreeCAD 组装模型。'],
+		use: ['Slim pamphlets face out on stands. Hardbacks too tall for an opening lie in piles with their spines visible. One box is fitted with a lock for the registers.', '薄册由斜架正面陈列。高于格口的精装书平放叠起，书脊朝外。一格加锁，用于存放登记簿。'],
 		reference: {
-			label: 'Georgian Antiques · 14343',
-			href: 'https://www.georgianantiques.net/product/classical-edwardian-mahogany-open-bookcase/',
+			label: 'Modular campaign bookcase · FreeCAD',
+			href: '/experiments/freecad/modular-campaign-bookcase',
 		},
 	},
 	sofa: {
@@ -84,10 +85,10 @@ const furnitureNotes = {
 		use: ['The chair faces the plotting sheet. Its narrow seat fits between the two banks of flat files.', '椅子面向绘图纸，窄座面可容于两列平抽屉之间。'],
 	},
 	bureau: {
-		includes: ['clock', 'table'],
+		includes: ['table'],
 		title: ['The chart bureau', '绘图柜'],
-		provenance: ['An original cabinet for the room’s survey work. Stepped shoulders rise to the clock case. Botanical inlay and arcs recalling an armillary sphere decorate the doors.', '此柜为本室测绘工作而设计。阶梯形柜肩通向钟壳，柜门饰以植物纹及浑仪般的弧线。'],
-		use: ['Flat drawers keep charts spread out. Above them, pigeonholes hold folded correspondence. The clock can be read from the plotting chair.', '平抽屉可摊放图纸，上方格架收纳折好的信件。从绘图椅上即可读钟。'],
+		provenance: ['An original cabinet for the room’s survey work. Two low banks of drawers carry the worktop under the casement.', '此柜为本室测绘工作而设计。两列矮抽屉在窗下支撑桌面。'],
+		use: ['Flat drawers keep charts spread out. The seated surveyor faces the garden light across the plotting sheet.', '平抽屉可摊放图纸，坐在窗前，借自然光绘图。'],
 	},
 	table: {
 		title: ['The plotting surface', '绘图台面'],

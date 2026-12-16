@@ -11,10 +11,13 @@ export function desktopWalk(
 ) {
 	const events = new AbortController();
 	const options = { signal: events.signal };
-	const sticks = touchSticks(canvas.parentElement!, events.signal);
+	let crouched = false;
+	const toggleCrouch = () => { crouched = !crouched; };
+	const sticks = touchSticks(canvas.parentElement!, events.signal, toggleCrouch);
 	const keys = new Set<string>();
 	const directions = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD']);
 	const locked = () => document.pointerLockElement === canvas;
+	let eyeHeight = 1.61;
 	let captured = false,
 		releasing = false,
 		walked = 0;
@@ -60,7 +63,7 @@ export function desktopWalk(
 		'keydown',
 		e => {
 			if (
-				!directions.has(e.code) ||
+				(!directions.has(e.code) && e.code !== 'KeyC') ||
 				e.ctrlKey ||
 				e.metaKey ||
 				e.altKey ||
@@ -68,6 +71,10 @@ export function desktopWalk(
 			)
 				return;
 			e.preventDefault();
+			if (e.code === 'KeyC') {
+				if (!e.repeat) toggleCrouch();
+				return;
+			}
 			keys.add(e.code);
 			if (!e.repeat) capture();
 		},
@@ -81,6 +88,9 @@ export function desktopWalk(
 		const reading = isReading();
 		sticks.setReading(reading);
 		if (reading) return;
+		const previousHeight = eyeHeight;
+		eyeHeight = T.MathUtils.damp(eyeHeight, crouched ? 0.85 : 1.61, 12, dt);
+		camera.position.y += eyeHeight - previousHeight;
 		camera.rotation.y -= sticks.look.x * 2 * dt;
 		camera.rotation.x = T.MathUtils.clamp(camera.rotation.x - sticks.look.y * 1.6 * dt, -1.49, 1.49);
 		const forward = Number(keys.has('KeyW')) - Number(keys.has('KeyS')) - sticks.move.y;
@@ -98,7 +108,7 @@ export function desktopWalk(
 		if (canStand(nextX, z)) camera.position.x = nextX;
 		if (canStand(camera.position.x, nextZ)) camera.position.z = nextZ;
 		const moved = Math.hypot(camera.position.x - x, camera.position.z - z);
-		if (moved > 0) camera.position.y = 1.61;
+		if (moved > 0) camera.position.y = eyeHeight;
 		walked += moved;
 		if (walked >= 0.62) {
 			walked -= 0.62;
@@ -107,6 +117,8 @@ export function desktopWalk(
 	}
 	return {
 		advance,
+		get eyeHeight() { return eyeHeight; },
+		stand() { crouched = false; eyeHeight = 1.61; },
 		capture,
 		release,
 		locked,

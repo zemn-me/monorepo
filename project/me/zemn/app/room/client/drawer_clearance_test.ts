@@ -1,3 +1,4 @@
+import { fitRegisterCabinet } from './register-cabinet.js';
 import { expect, test } from '@jest/globals';
 import * as T from 'three';
 import { buildHeatPump } from './heat-pump.js';
@@ -12,8 +13,7 @@ const axes = ['x', 'y', 'z'] as const;
 const tolerance = 0.0001;
 
 function furniture(
-	visitor: () => string | undefined = () => undefined,
-	appointments = async () => []
+	visitor: () => string | undefined = () => undefined
 ) {
 	const scene = new T.Scene();
 	const texture = new T.Texture<HTMLImageElement>();
@@ -24,8 +24,7 @@ function furniture(
 		new T.Texture()
 	);
 	// Artwork does not change the dimensions of its substrate.
-	workshop.surface = () => ({
-		ctx: {} as CanvasRenderingContext2D,
+	workshop.surface = (width, height) => ({ width, height, redraw() {},
 		texture: new T.CanvasTexture({} as HTMLCanvasElement),
 	});
 	const profile = { author: 'A', role: '', host: '', skills: '', email: '' };
@@ -38,7 +37,7 @@ function furniture(
 		['2009'],
 		targets,
 		heatPump,
-		{ visitor, appointments, zone: () => 'Europe/London' }
+		{ visitor }
 	);
 	const bureau = buildChartBureau({
 		...workshop,
@@ -280,19 +279,11 @@ test('the handset controls the setpoint, fan output, vane and shutoff timer', ()
 	expect(heatPump.settings.power).toBe(false);
 });
 
-test('the appointment drawer requires its current visitor to turn the key', () => {
+test('the desk drawer requires its current visitor to turn the key', () => {
 	let visitor: string | undefined;
-	let visits = 0;
-	const room = furniture(
-		() => visitor,
-		async () => {
-			visits++;
-			return [];
-		}
-	);
+	const room = furniture(() => visitor);
 	const drawer = room.desk.drawers[1]!;
 	const key = drawer.drawer.getObjectByName('Drawer key')!;
-	const diary = drawer.drawer.getObjectByName('Appointment diary')!;
 	const tassel = key.getObjectByName('Passementerie key tassel')!;
 	const down = () => new T.Vector3(0, 0, -1).applyQuaternion(tassel.getWorldQuaternion(new T.Quaternion()));
 	expect(room.desk.setDrawerOpen(1, true)).toBe('locked');
@@ -309,13 +300,10 @@ test('the appointment drawer requires its current visitor to turn the key', () =
 	expect(room.desk.setDrawerOpen(1, true)).toBe('free');
 	room.advance();
 	expect(drawer.travel).toBeGreaterThan(0);
-	diary.userData.openDiary();
-	expect(visits).toBe(1);
 	visitor = 'second visitor';
-	diary.userData.openDiary();
-	expect(visits).toBe(1);
+	room.advance();
 	expect(drawer.open).toBe(false);
-	expect(diary.visible).toBe(false);
+
 	visitor = undefined;
 	room.advance();
 	expect(key.visible).toBe(false);
@@ -371,4 +359,53 @@ test('the switchboard rests on the drawer floor and its contact shoes stay on th
 			expect(moving.max.z).toBeLessThan(fixed.max.z);
 		});
 	}
+});
+
+test('the register cabinet guards both books and discards a late key-history response after logout', async () => {
+	const room = furniture();
+	const workshop = createSceneWorkshop(room.scene, new T.Texture(), new T.Texture(), new T.Texture());
+	workshop.surface = (width, height) => ({ width, height, redraw() {}, texture: new T.CanvasTexture({} as HTMLCanvasElement) });
+	let visitor: string | undefined, logs = false, appointments = 0;
+	const cursors: (string | undefined)[] = [];
+	let release = () => {};
+	const advance = fitRegisterCabinet(workshop, [], {
+		journal: undefined, canReadJournal: () => false, journalDay: async () => [],
+		visitor: () => visitor, canReadLog: () => logs, zone: () => 'Europe/London',
+		appointments: async () => { appointments++; return []; },
+		keyEvents: async cursor => {
+			cursors.push(cursor);
+			if (cursor) await new Promise<void>(resolve => { release = resolve; });
+			return { events: [{ id: 'sample', when: '2026-12-15T12:00:00Z', open: true,
+				actor: 'Sample visitor', action: 'unlocked' }], nextCursor: 'older' };
+		},
+	}, 0, 1, 0, 1.05, 0.28, [{ book: 'Appointments', offset: -0.11 }, { book: 'Key register', offset: 0.11 }]);
+	const cabinet = room.scene.getObjectByName('Register cabinet')!;
+	const pull = cabinet.children[0]!.children[0]!.userData.toggleCabinet;
+	const diary = room.scene.getObjectByName('Appointment diary')!;
+	const register = room.scene.getObjectByName('Key register')!;
+	expect(pull()).toBe(false);
+	expect(register.userData.openRegister()).toBe(false);
+	visitor = 'reader';
+	expect(pull()).toBe(true);
+	advance(1); advance(1);
+	expect(diary.userData.openRegister()).toBe(true);
+	expect(appointments).toBe(1);
+	expect(register.userData.openRegister()).toBe(false);
+	expect(cursors).toEqual([]);
+	logs = true;
+	advance(1);
+	expect(register.userData.openRegister()).toBe(true);
+	await Promise.resolve();
+	expect(JSON.stringify(register.userData.edition.spreads)).toContain('Sample visitor · unlocked');
+	const nextPage = register.userData.edition.spreads.findIndex((spread: { pages: string[][] }) =>
+		spread.pages.flat().includes('Reading key history…'));
+	register.userData.readRegisterPage(nextPage);
+	expect(cursors).toEqual([undefined, 'older']);
+	visitor = undefined;
+	advance(1);
+	release();
+	await Promise.resolve(); await Promise.resolve();
+	expect(register.userData.edition).toBeUndefined();
+	expect(diary.userData.edition).toBeUndefined();
+	expect(register.visible).toBe(false);
 });
