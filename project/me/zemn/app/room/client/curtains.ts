@@ -76,9 +76,11 @@ export function hangCurtains(workshop: SceneWorkshop) {
 			workshop.solid(geo, material, part.position.x, part.position.y, part.position.z,
 				w, h, d, part.rotation.x, part.rotation.y, part.rotation.z);
 		}
+		// Park the front pair over the edges of the glazing, leaving the wall beside it for furniture.
+		const endSpace = across ? 0.19 : 0.078;
 		for (const [outer, side, width, hem] of [
-			[poleLeft + 0.078, 1, 0.26 + gather, hemBase + 0.022],
-			[poleRight - 0.078, -1, 0.245 - gather, hemBase + 0.027],
+			[poleLeft + endSpace, 1, 0.26 + gather, hemBase + 0.022],
+			[poleRight - endSpace, -1, 0.245 - gather, hemBase + 0.027],
 		] as const) {
 			const pleats = 5;
 			const geometry = new T.PlaneGeometry(1, 1, 104, 44);

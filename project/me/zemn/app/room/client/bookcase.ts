@@ -2,7 +2,6 @@ import { journalVolumes } from './journal-volume.js';
 import { allocateCupboards, cupboardCapacity, type CabinetVolume } from './cupboard-layout.js';
 import { fitRegisterCabinet, type RegisterAccess } from './register-cabinet.js';
 import { furnitureCatalogue } from './furniture-catalogue.js';
-import { shell } from './room-dimensions.js';
 import { annualMatter, titleLeaf } from './book-matter.js';
 import { buildCampaignStacks, campaignBay, reachableBays } from './bookcase-joinery.js';
 import { contactMaterial, soundsLike } from './contact-material.js';
@@ -33,8 +32,6 @@ export function buildBookcase(
 		mesh,
 		surface,
 	} = workshop;
-	const shelfX = shell.west - 1.07,
-		shelfZ = shell.south + 0.36;
 	const finishBookcase = workshop.furniture.begin('bookcase');
 	const measure = document.createElement('canvas').getContext('2d');
 	if (!measure) throw new Error('Canvas 2D is unavailable');
@@ -139,7 +136,7 @@ export function buildBookcase(
 	const places = (reachableBays - rows.length) * cupboardCapacity(campaignBay.width);
 	const journals = access.journal ? journalVolumes(access.journal, places - registers.length) : [];
 	const cupboards = allocateCupboards([...registers, ...journals], campaignBay.width);
-	const { bays, bookcaseBounds } = buildCampaignStacks(workshop, shelfX, shelfZ + 0.2, rows.length + cupboards.length);
+	const { bays, bookcaseBounds } = buildCampaignStacks(workshop, rows.length + cupboards.length);
 	const reserved = bays.splice(1, cupboards.length);
 	const cabinets = cupboards.map((volumes, i) => {
 		const bay = reserved[i]!;
@@ -165,7 +162,7 @@ export function buildBookcase(
 						brass,
 						x - width / 2 - 0.001,
 						base + 0.08,
-						shelfZ + 0.11,
+						bay.front - 0.09,
 						0.002,
 						0.16,
 						0.14
@@ -175,7 +172,7 @@ export function buildBookcase(
 						brass,
 						x + width / 2 + 0.001,
 						base + 0.08,
-						shelfZ + 0.11,
+						bay.front - 0.09,
 						0.002,
 						0.16,
 						0.14

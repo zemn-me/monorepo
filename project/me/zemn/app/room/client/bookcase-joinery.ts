@@ -1,3 +1,4 @@
+import { shell } from './room-dimensions.js';
 import * as T from 'three';
 import cad from '#root/project/me/zemn/app/experiments/freecad/modular_campaign_bookcase.json';
 import type { AssemblyMesh, ModelNode } from '#root/project/me/zemn/app/experiments/freecad/scene.js';
@@ -44,7 +45,8 @@ const maxColumns = 3;
 // Stop at five book boxes on a drawer base so the upper shelves remain within reach.
 export const reachableBays = 5 * maxColumns;
 
-export function buildCampaignStacks(w: SceneWorkshop, centre: number, front: number, count: number) {
+export function buildCampaignStacks(w: SceneWorkshop, count: number) {
+	const centre = shell.west - 0.93, front = shell.south + 0.56;
 	const positions = design.poses.Assembled!;
 	const finishes = design.colors.map(rgb => new T.Color(...rgb).convertSRGBToLinear());
 	const components = design.parts.map((p, i) => ({ ...p, end: design.parts[i + 1]?.firstFace ?? design.faces.length }));

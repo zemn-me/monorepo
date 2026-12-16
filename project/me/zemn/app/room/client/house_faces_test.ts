@@ -1,3 +1,6 @@
+import { buildCampaignStacks, campaignBay, reachableBays } from './bookcase-joinery.js';
+import { hangCurtains } from './curtains.js';
+import { fitRegisterCabinet } from './register-cabinet.js';
 import { hangWallArt } from './wall-art.js';
 import { buildHeatPump } from './heat-pump.js';
 import { createSillRain } from './sill-rain.js';
@@ -191,5 +194,32 @@ test('south-wall pictures and their rail cords clear the heat pump and each othe
 		const bounds = elevation(picture);
 		for (const obstacle of occupied) expect(bounds.intersectsBox(obstacle)).toBe(false);
 		occupied.push(bounds);
+	}
+});
+
+test('the curtain folds clear a full campaign bookcase and the swing of its cupboard doors', () => {
+	const scene = new T.Scene(), texture = new T.CanvasTexture({} as HTMLCanvasElement);
+	const workshop = createSceneWorkshop(scene, texture, texture, texture);
+	workshop.surface = (width, height) => ({ width, height, texture, redraw() {} });
+	hangCurtains(workshop);
+	const cloth = scene.children.filter(object => object.name === 'Drawn window curtain')
+		.map(panel => new T.Box3().setFromObject(panel, true).expandByScalar(0.01));
+	expect(cloth).toHaveLength(4);
+	const { bays, bookcaseBounds } = buildCampaignStacks(workshop, reachableBays);
+	for (const panel of cloth) expect(panel.intersectsBox(bookcaseBounds)).toBe(false);
+	for (const bay of bays) {
+		const targets: T.Object3D[] = [];
+		const advance = fitRegisterCabinet(workshop, targets, {
+			visitor: () => 'reader', journal: undefined, canReadJournal: () => false,
+			journalDay: async () => [], canReadLog: () => false, zone: () => 'UTC',
+			keyEvents: async () => ({ events: [] }), appointments: async () => [],
+		}, bay.x, bay.bottom, bay.front - 0.016, campaignBay.width, campaignBay.height, []);
+		const cabinet = targets[0]!.parent!.parent!;
+		targets[0]!.userData.toggleCabinet();
+		for (let frame = 0; frame <= 36; frame++) {
+			const doors = new T.Box3().setFromObject(cabinet, true);
+			for (const panel of cloth) expect(panel.intersectsBox(doors)).toBe(false);
+			advance(1 / 60);
+		}
 	}
 });
