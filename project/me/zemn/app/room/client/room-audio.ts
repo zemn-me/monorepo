@@ -1,6 +1,6 @@
 import { rainExposure, type Wind } from './wind.js';
 import type { ContactMaterial } from './contact-material.js';
-import { shell } from './room-dimensions.js';
+import { shell, studyWindows } from './room-dimensions.js';
 import type { Climate } from './weather.js';
 import { createRoomAcoustics, type Point } from './room-acoustics.js';
 import * as synth from './synthesis.js';
@@ -30,15 +30,16 @@ export function createStudyAudio() {
 	let acoustics: ReturnType<typeof createRoomAcoustics> | undefined;
 	let closed = false,
 		lastBeat = -1,
-		nextRain = 0;
+		nextRain = 0,
+		nextCrackle = 0;
 	// The glass and solid wall patches radiate independently into the room.
 	const rainSurfaces = [
-		{
-			position: { x: -2.05, y: 1.55, z: shell.south },
-			normal: [0, 1] as const,
+		...studyWindows.map(({x, z, yaw, width}) => ({
+			position: { x, y: 1.55, z },
+			normal: [Math.sin(yaw), Math.cos(yaw)] as const,
 			render: synth.rainOnGlass(),
-			gain: sourceGain(36, -34),
-		},
+			gain: sourceGain(36, -34) * Math.sqrt(width / studyWindows.reduce((total, w) => total + w.width, 0)),
+		})),
 		...(
 			[
 				[{ x: 1.7, y: 1.7, z: shell.south }, [0, 1]],
@@ -117,6 +118,7 @@ export function createStudyAudio() {
 		source.start(when);
 		return { source, volume };
 	}
+	let draft: ReturnType<typeof play>;
 	let blower: ReturnType<typeof play>;
 	let blowerLevel = 0;
 	function updateBlower(position: Point, load: number) {
@@ -155,6 +157,8 @@ export function createStudyAudio() {
 		clock: Point,
 		unit: Point,
 		load: number,
+		hearth: Point,
+		fireLevel: number,
 		weather: Climate,
 		wind: Wind,
 		ms: number
@@ -162,6 +166,23 @@ export function createStudyAudio() {
 		if (closed || ctx?.state !== 'running' || document.hidden) return;
 		acoustics?.update(eye);
 		updateBlower(unit, load);
+		if (fireLevel > 0 && !draft)
+			draft = play(synth.fireDraft, hearth, 0, 1, 0, true);
+		if (draft) {
+			draft.volume.gain.setTargetAtTime(
+				sourceGain(34.3, -25.9) * fireLevel,
+				ctx.currentTime,
+				0.12
+			);
+			if (!fireLevel) {
+				draft.source.stop(ctx.currentTime + 0.6);
+				draft = undefined;
+			}
+		}
+		if (fireLevel > 0.1 && ctx.currentTime >= nextCrackle) {
+			play(synth.fireCrackle, hearth, sourceGain(34.7, -32.5) * fireLevel);
+			nextCrackle = ctx.currentTime + 0.22 + Math.random() * 1.7;
+		}
 		const l = ctx.listener;
 		if (l.positionX) {
 			for (const [axis, k] of [
@@ -267,6 +288,9 @@ export function createStudyAudio() {
 			);
 		}
 	}
+	function lockedDrawer(pos: Point) {
+		play(synth.lockedDrawerPull, pos, sourceGain(43, -25.9));
+	}
 	function switchSound(pos: Point, chain: boolean) {
 		const gain = chain ? sourceGain(40, -22.1) : sourceGain(38, -21.9);
 		play(() => synth.lightSwitch(chain), pos, gain);
@@ -275,6 +299,7 @@ export function createStudyAudio() {
 		if (closed) return;
 		closed = true;
 		events.abort();
+		draft?.source.stop();
 		blower?.source.stop();
 		acoustics?.close();
 		if (ctx) {
@@ -290,6 +315,7 @@ export function createStudyAudio() {
 		paper,
 		book,
 		drawer,
+		lockedDrawer,
 		switchSound,
 		close,
 	};

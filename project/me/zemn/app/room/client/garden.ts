@@ -1,3 +1,4 @@
+import { studyWindows } from './room-dimensions.js';
 import { buildGardenEntrance, footOfSteps } from './garden-entrance.js';
 import { gardenGate, gravelSurface } from './garden-path.js';
 import * as T from 'three';
@@ -43,9 +44,9 @@ export function buildGarden(scene: T.Scene) {
 	buildGardenEntrance(garden, height(footOfSteps.x, footOfSteps.y) + 0.045);
 	const grit = gravelSurface(random);
 	const lawn = new T.MeshLambertMaterial({ vertexColors: true, map: grit });
-	const soil = new T.PlaneGeometry(154, 80, 120, 90);
+	const soil = new T.PlaneGeometry(154, 140, 120, 150);
 	soil.rotateX(-Math.PI / 2);
-	soil.translate(0, 0, -40);
+	soil.translate(0, 0, -10);
 	const vertices = soil.getAttribute('position'),
 		colors = [];
 	const color = new T.Color();
@@ -178,9 +179,10 @@ export function buildGarden(scene: T.Scene) {
 		}
 	}
 	const trunks: T.Vector3[] = [];
-	for (let i = 0; i < 46; i++) {
-		const z = -10 - random() * 55,
-			x = (random() - 0.5) * (18 - z * 0.65);
+	for (let i = 0; i < 65; i++) {
+		const westOrchard = i >= 46;
+		const z = westOrchard ? -12 + random() * 36 : -10 - random() * 55;
+		const x = westOrchard ? 11 + random() * 21 : (random() - 0.5) * (18 - z * 0.65);
 		if (
 			Math.abs(x - orchardPathX(z)) < 3.9 ||
 			(z > -27 && Math.abs(x + 2) < 7)
@@ -343,6 +345,25 @@ export function buildGarden(scene: T.Scene) {
 		)
 			outdoorColours.set(part.material, part.material.color.clone());
 	});
+	// Integrate the visible sky hemisphere on the grounds and exterior. These
+	// surfaces share indoor scene lights, which have no view of the night sky.
+	// Preserve the brick and slate maps and distinguish the two wall normals.
+	const skyIrradiance = { value: 0 };
+	for (const material of outdoorColours.keys()) {
+		material.onBeforeCompile = shader => {
+			shader.uniforms.studySkyIrradiance = skyIrradiance;
+			shader.vertexShader = 'varying vec3 exteriorNormal;\n' + shader.vertexShader.replace(
+				'#include <defaultnormal_vertex>',
+				'#include <defaultnormal_vertex>\nexteriorNormal = inverseTransformDirection(transformedNormal, viewMatrix);'
+			);
+			shader.fragmentShader = 'varying vec3 exteriorNormal; uniform float studySkyIrradiance;\n' + shader.fragmentShader.replace(
+				'#include <opaque_fragment>',
+				`float skyView = 0.19 + 0.81 * max(0.0, dot(normalize(exteriorNormal), normalize(vec3(0.68, 0.72, -0.12))));
+				outgoingLight += diffuseColor.rgb * vec3(0.58, 0.77, 1.0) * studySkyIrradiance * skyView;
+				#include <opaque_fragment>`
+			);
+		};
+	}
 	const uniforms = {
 		solar: { value: new T.Vector3() },
 		day: { value: 1 },
@@ -394,7 +415,7 @@ export function buildGarden(scene: T.Scene) {
 		minFilter: T.LinearMipmapLinearFilter,
 	});
 	const probe = new T.CubeCamera(0.05, 120, target);
-	probe.position.set(-2.05, 1.8, -3.5);
+	probe.position.set(studyWindows[0].x, 1.8, -3.5);
 	let previousProbe = '';
 	return {
 		target,
@@ -422,7 +443,11 @@ export function buildGarden(scene: T.Scene) {
 			// Skylight already falls with solar elevation. Suppress the shared
 			// indoor fill at night without multiplying dusk illumination twice.
 			const skyShare = w.daylight / (w.daylight + 0.10 * (1 - w.daylight));
-			const outdoorLight = 0.004 + 0.996 * skyShare;
+			// Brick, foliage and ground still return a little diffuse night sky.
+			// The scene hemisphere already attenuates with solar elevation.
+			const nightReflectance = 0.12 - 0.045 * w.cloud;
+			const outdoorLight = T.MathUtils.lerp(nightReflectance, 1, skyShare);
+			skyIrradiance.value = (1 - skyShare) * (0.24 - 0.085 * w.cloud) / outdoorLight;
 			for (const [material, colour] of outdoorColours)
 				material.color.copy(colour).multiplyScalar(outdoorLight);
 			lawn.color

@@ -1,3 +1,4 @@
+import { fetchCalendarICal } from './calendar_ical.js';
 import {
 	useInfiniteQuery,
 	useMutation,
@@ -92,23 +93,10 @@ export function useZemnMeApi(id_token?: string) {
 	return useMemo(() => createClient(fetchClient), [fetchClient]);
 }
 
-function calendarICalURL(email: string) {
-	return new URL(
-		`/calendar/ical/${encodeURIComponent(email)}`,
-		ZEMN_ME_API_BASE
-	).toString();
-}
-
 function getCalendarICalQuery(email: string) {
 	return {
 		queryKey: ['get', '/calendar/ical/{email}', email],
-		queryFn: async () => {
-			const response = await fetch(calendarICalURL(email));
-			if (!response.ok) {
-				throw new Error(`/calendar/ical/{email}: ${response.status}`);
-			}
-			return response.text();
-		},
+		queryFn: ({ signal }: { signal: AbortSignal }) => fetchCalendarICal(email, signal),
 		enabled: email !== '',
 	};
 }

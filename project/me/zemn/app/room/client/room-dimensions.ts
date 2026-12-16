@@ -1,15 +1,31 @@
-// Interior faces, in metres from the centre of the floor.
+// Inside plaster faces in metres. Bateman’s first-floor chamber fits the
+// 6.92 m crosswing between two 0.46 m walls. Depth is estimated from the
+// parlour below in How Houses Evolved, fig. 4.98b. Storey height is the
+// 2.77 m reported by the Archaeology South-East survey (report 165, p. 3).
+export const skirtingProjection = 0.13;
+export const masonryDepth = 0.46;
 export const shell = {
 	south: -3.33,
-	west: 3.83,
-	north: 3.335,
-	east: -3.83,
-	ceiling: 3.49,
+	west: 3,
+	north: 4.07,
+	east: -3,
+	ceiling: 2.77,
 };
+// In fig. 4.98b the four-light front surround scales to about 2.35 m.
+// The smaller, two-light side opening is estimated from exterior photographs.
+// Rotate the house to give our garden front its established southern aspect.
+export const studyWindows = [
+	{ wall: 'south', x: 0, z: shell.south, yaw: 0, width: 2.2, lights: 4 },
+	{ wall: 'west', x: shell.west, z: shell.south + 2.0, yaw: -Math.PI / 2, width: 1.2, lights: 2 },
+] as const;
+export type StudyWindow = (typeof studyWindows)[number];
+export const windowSill = 0.92;
+export const windowHead = 2.40;
 export const writingDeskCentre = { x: 0, z: -0.75 };
-export const centralRug = { x: -0.845, z: 0.05, width: 5.78, depth: 3.38 };
-export const deskRug = { x: 2.97, z: 0.16, width: 1.62, depth: 2.43 };
-export const bookcaseRug = { x: 2.27, z: -2.44, width: 2.96, depth: 1.48 };
+export const centralRug = { x: -0.86, z: 0.05, width: 4.12, depth: 3.38 };
+export const bureauZ = 0.75;
+export const deskRug = { x: shell.west - 0.86, z: bureauZ, width: 1.62, depth: 2.43 };
+export const bookcaseRug = { x: shell.west - 1.05, z: shell.south + 0.89, width: 2.05, depth: 1.2 };
 export const rugs = [centralRug, deskRug, bookcaseRug];
 
 export function floorMaterialAt(x: number, z: number) {

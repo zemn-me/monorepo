@@ -1,7 +1,9 @@
 import { enteredRoomHeadsets } from '#root/project/me/zemn/navigation/room-headset.js';
 import { useZemnMeAuth } from '#root/project/me/zemn/hook/useZemnMeAuth.js';
 import { useSessionClaims } from '#root/project/me/zemn/hook/server_session.js';
-import { availabilityLink } from '#root/project/me/zemn/navigation/navigation.js';
+import { fetchCalendarICal } from '#root/project/me/zemn/hook/calendar_ical.js';
+import { CALENDAR_EMAILS } from '#root/project/me/zemn/app/availability/calendar.js';
+import { parseICalEvents } from '#root/project/me/zemn/app/availability/ical.js';
 import {
 	useLocalTimeZone,
 	useSeason,
@@ -147,10 +149,10 @@ export function Room() {
 								? current.sub
 								: undefined;
 						},
-						openAppointments: () => {
-							attempt.abort();
-							window.location.assign(availabilityLink.href);
-						},
+						appointments: async () => (await Promise.all(CALENDAR_EMAILS.map(async email =>
+							parseICalEvents(await fetchCalendarICal(email, signal))
+						))).flat(),
+						zone: () => getEnvironment().zone,
 					},
 					leave,
 				});

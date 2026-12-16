@@ -6,7 +6,7 @@ import { soundsLike } from './contact-material.js';
 import type { RoomProfile } from './entry.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
-import { gardenSurvey, wastepaperBasket } from './stationery.js';
+import { gardenSurvey } from './stationery.js';
 
 export function buildWritingDesk(
 	workshop: SceneWorkshop,
@@ -192,9 +192,6 @@ export function buildWritingDesk(
 			0
 		);
 	}
-	const basket = wastepaperBasket();
-	basket.position.set(-0.71, 0.012, 0.29);
-	scene.add(basket);
 	const drawers: {
 		drawer: T.Group;
 		bottom: T.Mesh;
@@ -322,9 +319,10 @@ export function buildWritingDesk(
 	const privateDrawer = drawers[1]!;
 	const lock = fitDrawerLock(workshop, privateDrawer, targets, access);
 	function setDrawerOpen(index: number, open: boolean) {
-		if (index === 1 && open && !lock.unlocked()) return;
+		if (index === 1 && open && !lock.unlocked()) return 'locked';
 		const drawer = drawers[index];
 		if (drawer) drawer.open = open;
+		return 'free';
 	}
 	function animateDrawers(dt: number, drawerMotion: DrawerMotion) {
 		lock.sync();
@@ -341,7 +339,6 @@ export function buildWritingDesk(
 	}
 	return {
 		drawers,
-		basket,
 		instruments: lock.instruments,
 		setDrawerOpen,
 		animateDrawers,

@@ -1,3 +1,4 @@
+import { endpaper, titleLeaf } from './book-matter.js';
 import * as T from 'three';
 import type { RoomProfile } from './entry.js';
 import type { SceneWorkshop } from './scene-workshop.js';
@@ -21,10 +22,17 @@ export function placeBiography(
 		ctx.font = 'italic 33px Georgia';
 		ctx.fillText(profile.author, w / 2, h * 0.52, w - 64);
 	});
-	const spreads = paginate(cover.ctx, profile.author, [
-		...profile.biography,
-		...profile.links.map(link => link.label),
-	]);
+	const spreads = [
+		endpaper(),
+		titleLeaf(workshop.text('Biography'), profile.author),
+		...paginate(cover.ctx, profile.author, profile.biography),
+		...paginate(
+			cover.ctx,
+			workshop.text('Correspondence'),
+			profile.links.map(link => link.label)
+		),
+		endpaper(),
+	];
 	const ed = {
 		...edition(spreads, 'hardcover'),
 		kind: 'book',

@@ -13,7 +13,7 @@ const tolerance = 0.0001;
 
 function furniture(
 	visitor: () => string | undefined = () => undefined,
-	openAppointments = () => {}
+	appointments = async () => []
 ) {
 	const scene = new T.Scene();
 	const texture = new T.Texture<HTMLImageElement>();
@@ -38,15 +38,14 @@ function furniture(
 		['2009'],
 		targets,
 		heatPump,
-		{ visitor, openAppointments }
+		{ visitor, appointments, zone: () => 'Europe/London' }
 	);
 	const bureau = buildChartBureau({
 		...workshop,
 		oak: texture,
-		clock: new T.Group(),
 		targets,
 	});
-	buildWritingTable(workshop, texture);
+	buildWritingTable(workshop, texture, targets);
 	placeChairs(workshop, targets);
 	const globe = buildTerrestrialGlobe({
 		...workshop,
@@ -232,15 +231,18 @@ test('the desk globe sits on the blotter and turns independently of its base', (
 	expect(globe.stand.rotation.y).toBe(0.24);
 });
 
-test('the drawer remote suspends heating and cooling until pressed again', () => {
+test('cold lights the hearth independently of AC power and warm weather restores cooling', () => {
 	const { drawers, heatPump, targets } = furniture();
 	const remote = drawers[2]!.drawer.getObjectByName('Heat pump remote')!;
 	const body = remote.getObjectByName('Power')!;
 	expect(targets).toContain(body);
-	expect(heatPump.update(12, 1)).toBeGreaterThan(0);
+	expect(heatPump.update(12, 1)).toBe(0);
+	expect(heatPump.fireLit).toBe(true);
 	body.userData.pressSwitch();
 	expect(heatPump.update(12, 1)).toBe(0);
+	expect(heatPump.fireLit).toBe(true);
 	expect(heatPump.update(30, 1)).toBe(0);
+	expect(heatPump.fireLit).toBe(false);
 	body.userData.pressSwitch();
 	expect(heatPump.update(30, 1)).toBeGreaterThan(0);
 });
@@ -260,9 +262,11 @@ test('the handset controls the setpoint, fan output, vane and shutoff timer', ()
 	press('Temp +');
 	expect(heatPump.update(22, 1)).toBe(0);
 	press('Mode');
-	expect(heatPump.update(10, 1)).toBeGreaterThan(0);
+	expect(heatPump.update(10, 1)).toBe(0);
+	expect(heatPump.fireLit).toBe(true);
 	press('Mode');
 	press('Fan');
+	expect(heatPump.update(10, 1)).toBe(0);
 	const low = heatPump.update(22, 1);
 	press('Fan');
 	expect(heatPump.update(22, 1)).toBeGreaterThan(low);
@@ -281,30 +285,34 @@ test('the appointment drawer requires its current visitor to turn the key', () =
 	let visits = 0;
 	const room = furniture(
 		() => visitor,
-		() => {
+		async () => {
 			visits++;
+			return [];
 		}
 	);
 	const drawer = room.desk.drawers[1]!;
 	const key = drawer.drawer.getObjectByName('Drawer key')!;
 	const diary = drawer.drawer.getObjectByName('Appointment diary')!;
-	const turn = () => key.children[0]!.userData.pressSwitch();
-	room.desk.setDrawerOpen(1, true);
+	const tassel = key.getObjectByName('Passementerie key tassel')!;
+	const down = () => new T.Vector3(0, 0, -1).applyQuaternion(tassel.getWorldQuaternion(new T.Quaternion()));
+	expect(room.desk.setDrawerOpen(1, true)).toBe('locked');
 	expect(key.visible).toBe(false);
 	expect(drawer.open).toBe(false);
 	visitor = 'first visitor';
 	room.advance();
 	expect(key.visible).toBe(true);
-	room.desk.setDrawerOpen(1, true);
+	expect(room.desk.setDrawerOpen(1, true)).toBe('locked');
 	expect(drawer.open).toBe(false);
-	turn();
-	room.desk.setDrawerOpen(1, true);
+	expect(down().y).toBeCloseTo(-1);
+	tassel.userData.pressSwitch();
+	expect(down().y).toBeCloseTo(-1);
+	expect(room.desk.setDrawerOpen(1, true)).toBe('free');
 	room.advance();
 	expect(drawer.travel).toBeGreaterThan(0);
-	diary.userData.openAppointments();
+	diary.userData.openDiary();
 	expect(visits).toBe(1);
 	visitor = 'second visitor';
-	diary.userData.openAppointments();
+	diary.userData.openDiary();
 	expect(visits).toBe(1);
 	expect(drawer.open).toBe(false);
 	expect(diary.visible).toBe(false);
@@ -340,4 +348,27 @@ test('cabinet controls require the open keyed drawer and reset when the visitor 
 		'Local',
 		'Local',
 	]);
+});
+
+test('the switchboard rests on the drawer floor and its contact shoes stay on the fixed rails', () => {
+	const room = furniture(() => 'visitor');
+	const d = room.desk.drawers[1]!;
+	d.drawer.getObjectByName('Drawer key')!.children[0]!.userData.pressSwitch();
+	room.desk.setDrawerOpen(1, true);
+	const panel = d.drawer.getObjectByName('Cabinet of conditions')!;
+	for (let frame = 0; frame < 16; frame++) {
+		room.advance();
+		const floor = new T.Box3().setFromObject(d.bottom);
+		expect(new T.Box3().setFromObject(panel).min.y).toBeCloseTo(floor.max.y, 5);
+		const rails = room.scene.children.filter(c => c.name === 'Cabinet contact rail');
+		const shoes = d.drawer.children.filter(c => c.name === 'Drawer contact shoe');
+		expect(shoes).toHaveLength(2);
+		shoes.forEach((shoe, i) => {
+			const moving = new T.Box3().setFromObject(shoe);
+			const fixed = new T.Box3().setFromObject(rails[i]!);
+			expect(moving.max.x).toBeCloseTo(fixed.min.x, 5);
+			expect(moving.min.z).toBeGreaterThan(fixed.min.z);
+			expect(moving.max.z).toBeLessThan(fixed.max.z);
+		});
+	}
 });

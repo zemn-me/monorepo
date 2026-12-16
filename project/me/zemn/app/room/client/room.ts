@@ -1,6 +1,12 @@
+import { layCabinetCable } from './cabinet-circuit.js';
+import { wastepaperBasket } from './stationery.js';
+import { furnishWritingDesk } from './correspondence.js';
+import { buildHearth, hearthFootprint } from './hearth.js';
+import { placeKeepsake, sofaTable } from './keepsake.js';
 import { floorLampBase } from './floor-lamp.js';
 import { hangSeasonalGallery, loadGalleryPrints } from './seasonal-gallery.js';
 import { windAt } from './wind.js';
+import { studyWindows } from './room-dimensions.js';
 import { buildSashWindow } from './sash-window.js';
 import type { Land } from './globe.js';
 import type { DrawerMotion } from './writing-desk.js';
@@ -105,12 +111,17 @@ export async function createReadingRoom(
 	const { timber, brass, black, paper, mat, surface, boardGeometry } =
 		workshop;
 	const targets: T.Object3D[] = [];
+	const { record } = workshop.furniture;
 	buildArchitecture(workshop, floorMap, targets);
-	const window = buildSashWindow(workshop, targets);
+	const hearth = buildHearth(workshop);
+	const windows = studyWindows.map(opening => buildSashWindow(workshop, targets, opening));
 	hangWallArt(workshop, arms);
 	hangSeasonalGallery(workshop, targets, prints);
+	const souvenir = prints[0];
+	if (souvenir) record('sideTable', () => placeKeepsake(workshop, souvenir, targets));
+	furnishWritingDesk(workshop, targets);
 	const heatPump = buildHeatPump(workshop);
-	const terrestrial = buildTerrestrialGlobe({
+	const terrestrial = record('globe', () => buildTerrestrialGlobe({
 		scene,
 		timber,
 		brass,
@@ -118,20 +129,26 @@ export async function createReadingRoom(
 		text: workshop.text,
 		land,
 		climate: studyClimate.state(new Date(), controls.getEnvironment()),
-	});
+	}));
 	terrestrial.earth.userData.action = 'globe';
 	targets.push(terrestrial.earth);
-	const bookcase = buildBookcase(workshop, archive, targets);
+	const years = [...new Set(archive.map(entry => entry.year))];
 	layCarpet(workshop, rugPhoto);
-	const desk = buildWritingDesk(
+	const desk = record('desk', () => buildWritingDesk(
 		workshop,
 		hide,
 		profile,
-		bookcase.years,
+		years,
 		targets,
 		heatPump,
 		controls.drawerAccess
-	);
+	));
+	const basket = record('basket', () => {
+		const basket = wastepaperBasket();
+		basket.position.set(-0.71, 0.012, 0.29);
+		scene.add(basket);
+		return basket;
+	});
 	const plants = placeParlourPlants(workshop, heatPump.position);
 	const seats = placeChairs(workshop, targets);
 	const lighting = buildReadingLights(workshop, targets, sound);
@@ -156,15 +173,28 @@ export async function createReadingRoom(
 	sun.shadow.normalBias = 0.012;
 	sun.shadow.bias = -0.00012;
 	hangCurtains(workshop);
-	buildWritingTable(workshop, hide);
+	record('table', () => buildWritingTable(workshop, hide, targets));
+	layCabinetCable(workshop);
 	const instruments = buildInstrumentPanel(workshop, targets);
 	const accelerometer = connectAccelerometer(
 		workshop,
 		targets,
 		controls.motionPermission
 	);
-	const { clock, setTime } = buildClock(workshop, logo);
+	const { clock, setTime } = record('clock', () => buildClock(workshop, logo));
 	placeBiography(workshop, profile, targets);
+	const bureau = record('bureau', () => buildChartBureau({
+		scene,
+		oak,
+		brass,
+		black,
+		paper,
+		mat,
+		surface,
+		boardGeometry,
+		targets,
+	}));
+	const bookcase = buildBookcase(workshop, archive, years, profile.author, targets, renderer);
 	workshop.finishStaticMeshes();
 	const floorTarget = createFloorTarget(scene, targets);
 	const reading = createBookHandling(
@@ -178,18 +208,6 @@ export async function createReadingRoom(
 		rig,
 		floorTarget
 	);
-	const bureau = buildChartBureau({
-		scene,
-		clock,
-		oak,
-		brass,
-		black,
-		paper,
-		mat,
-		surface,
-		boardGeometry,
-		targets,
-	});
 	const bureauLight = buildBureauLight(workshop, targets, lighting.electric);
 	const weather = buildWindowWeather(
 		workshop,
@@ -204,7 +222,7 @@ export async function createReadingRoom(
 		sun,
 		skyLight,
 		scene.background,
-		window,
+		windows,
 		targets
 	);
 	const ear = new T.Vector3(),
@@ -239,7 +257,7 @@ export async function createReadingRoom(
 		input.advance(dt);
 		reading.animate(now);
 		lighting.animate(now);
-		window.advance(dt);
+		for (const sashWindow of windows) sashWindow.advance(dt);
 		instruments.advance(dt);
 		accelerometer?.animate(dt);
 		const date = new Date(),
@@ -269,6 +287,7 @@ export async function createReadingRoom(
 		const displayed = weather.advance(now);
 		const wind = windAt(date.getTime(), displayed);
 		const fanLoad = heatPump.update(displayed.temp, elapsed);
+		const fireLevel = hearth.advance(heatPump.fireLit, dt);
 		plants.advance(fanLoad, dt);
 		setTime(displayed.hour, displayed.localMinute);
 		terrestrial.setLocation(displayed.latitude, displayed.longitude);
@@ -287,6 +306,8 @@ export async function createReadingRoom(
 				clock.position,
 				heatPump.position,
 				fanLoad,
+				hearth.position,
+				fireLevel,
 				displayed,
 				wind,
 				date.getTime()
@@ -310,8 +331,9 @@ export async function createReadingRoom(
 		reading,
 		bookcase,
 		desk,
+		basket,
 		terrestrial,
-		seats: [...seats, ...plants.stands, floorLampBase],
+		seats: [...seats, ...plants.stands, floorLampBase, hearthFootprint, sofaTable],
 		lighting,
 		bureauLight,
 		leave: controls.leave,
@@ -332,7 +354,7 @@ export async function createReadingRoom(
 			oak,
 			floorMap,
 			rugPhoto,
-			weather.reflection,
+			...weather.reflections,
 		]);
 		scene.traverse(o => {
 			if (!(o instanceof T.Mesh || o instanceof T.Line)) return;

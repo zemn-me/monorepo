@@ -1,3 +1,4 @@
+import { shell } from './room-dimensions.js';
 import { graduations } from '#root/ts/math/graduations/index.js';
 import { hangFromRail } from './picture-rail.js';
 import { buildPanelLight } from './panel-light.js';
@@ -12,7 +13,7 @@ function instrument(workshop: SceneWorkshop) {
 	const { scene, brass, dark, black, surface, mat } = workshop;
 	const casework = new T.Group();
 	casework.name = 'Three-axis accelerometer';
-	casework.position.set(3.8, 1.55, 3.0);
+	casework.position.set(shell.west - 0.03, 1.55, shell.north - 0.42);
 	casework.rotation.y = -Math.PI / 2;
 	scene.add(casework);
 	const back = new T.Mesh(new T.BoxGeometry(0.386, 1.04, 0.06), dark);
@@ -113,7 +114,7 @@ export function connectAccelerometer(
 	let fixture: T.Group | undefined;
 	function lightPanel(visible: boolean) {
 		if (visible && !fixture)
-			fixture = buildPanelLight(workshop, targets, 3.0, 3.25, 2.18, 1.57);
+			fixture = buildPanelLight(workshop, targets, shell.north - 0.42, 'accelerometer', 2.18, 1.57);
 		if (fixture) fixture.visible = visible;
 	}
 	const angles: (number | null)[] = [null, null, null];

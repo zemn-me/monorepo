@@ -1,23 +1,23 @@
 import { rainExposure, type Wind } from './wind.js';
-import { sashWidth, sashHeight } from './sash-window.js';
+import { quarryRows, quarryColumns, type buildSashWindow } from './sash-window.js';
 import type { Climate } from './weather.js';
 import { soundsLike } from './contact-material.js';
 import * as T from 'three';
-// Local coordinates are metres along the outside of the study's four-by-two sash.
+// Simulation coordinates follow the outside face of each hinged iron light.
 export function createWindowRain(
-	sash: T.Group,
+	light: ReturnType<typeof buildSashWindow>['lights'][number],
 	exterior: T.CubeTexture,
 	roomReflection: T.Texture,
+	reflectionOrigin: T.Vector3,
+	probeNormal: T.Vector3,
 	lamps: readonly [T.Light, T.Light, T.Light, T.Light],
-	targets: T.Object3D[],
-	toggle: () => void,
-	exposed: (y: number) => boolean
+	targets: T.Object3D[]
 ) {
-	const pitchX = sashWidth / 4,
-		pitchY = sashHeight / 2,
-		width = 4 * pitchX,
-		height = sashHeight,
-		capacity = 4200;
+	const { leaf, width, height, toggle } = light;
+	const pitchX = width / quarryColumns, pitchY = height / quarryRows;
+	const capacity = 4200;
+	const inward = probeNormal.clone();
+	const along = new T.Vector3(inward.z, 0, -inward.x);
 	const water: {
 			x: number;
 			y: number;
@@ -44,20 +44,26 @@ export function createWindowRain(
 		outside: { value: exterior },
 		glassContrast: { value: 1 },
 		inside: { value: roomReflection },
+		reflectionOrigin: { value: reflectionOrigin },
+		inward: { value: inward },
+		along: { value: along },
+		probeNormal: { value: probeNormal },
+		probeAlong: { value: along.clone() },
 		lampPower: { value: new T.Vector4() },
 		lampPos: { value: lamps.map(light => light.position) },
 	};
 	const optics = `
     uniform float glassContrast;
     uniform samplerCube outside;
-    uniform sampler2D inside;
+    uniform sampler2D inside;uniform vec3 reflectionOrigin;uniform vec3 inward;uniform vec3 along;
+    uniform vec3 probeNormal;uniform vec3 probeAlong;
     uniform vec4 lampPower;uniform vec3 lampPos[4];
     varying vec3 world;
     vec3 transmitted(vec3 ray){return textureCube(outside,ray).rgb;}
     vec3 reflected(vec3 ray,float sharpness){
       // Project onto the same 100-degree perspective field as the room probe.
-      vec3 hit=world+ray*3.5/max(.1,ray.z)-vec3(-2.05,1.8,-3.26);
-      vec2 uv=.5+vec2(-hit.x*.75,hit.y)/max(.1,hit.z)*.41955;
+      vec3 hit=world+ray*3.5/max(.1,dot(ray,probeNormal))-reflectionOrigin;
+      vec2 uv=.5+vec2(-dot(hit,probeAlong)*.75,hit.y)/max(.1,dot(hit,probeNormal))*.41955;
       vec3 room=texture2D(inside,clamp(uv,.002,.998)).rgb*1.8;
       for(int i=0;i<4;i++){
         vec3 path=lampPos[i]-world;
@@ -69,6 +75,7 @@ export function createWindowRain(
 	const glass = new T.Mesh(
 		new T.PlaneGeometry(width, height),
 		new T.ShaderMaterial({
+			side: T.DoubleSide,
 			uniforms,
 			transparent: true,
 			depthWrite: false,
@@ -79,8 +86,11 @@ export function createWindowRain(
 				`
       void main(){
         vec3 ray=normalize(world-cameraPosition);
-        float fresnel=.04+.72*pow(1.-abs(ray.z),5.);
-        gl_FragColor=vec4(reflected(reflect(ray,vec3(0,0,1)),850.)*fresnel,glassContrast);
+        float fresnel=.04+.72*pow(1.-abs(dot(ray,inward)),5.);
+        vec3 reflectedRay=reflect(ray,inward);
+        vec3 radiance=mix(transmitted(reflectedRay),reflected(reflectedRay,850.),
+          smoothstep(0.,.18,dot(reflectedRay,probeNormal)));
+        gl_FragColor=vec4(radiance*fresnel,glassContrast);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }`,
@@ -92,10 +102,11 @@ export function createWindowRain(
 	targets.push(glass);
 	glass.renderOrder = 1;
 	soundsLike(glass.material, 'glass');
-	sash.add(glass);
+	leaf.add(glass);
 	const drops = new T.InstancedMesh(
 		new T.PlaneGeometry(2, 2),
 		new T.ShaderMaterial({
+			side: T.DoubleSide,
 			uniforms,
 			transparent: true,
 			depthWrite: false,
@@ -110,11 +121,14 @@ export function createWindowRain(
       varying vec2 bead;
       void main(){
         vec2 q=bead;q.x*=1.+.13*q.y;float r=dot(q,q);if(r>=1.)discard;
-        vec3 n=normalize(vec3(q*.91,sqrt(max(.012,1.-r))));
+        vec3 n=normalize(along*(q.x*.91)+vec3(0,q.y*.91,0)+inward*sqrt(max(.012,1.-r)));
         vec3 ray=normalize(world-cameraPosition);
+        n=faceforward(n,ray,n);
         vec3 bent=refract(ray,n,1./1.333);
         float f=.025+.69*pow(1.-max(dot(-ray,n),0.),5.);
-        vec3 reflection=reflected(reflect(ray,n),36.);
+        vec3 reflectedRay=reflect(ray,n);
+        vec3 reflection=mix(transmitted(reflectedRay),reflected(reflectedRay,36.),
+          smoothstep(0.,.18,dot(reflectedRay,probeNormal)));
         vec3 color=mix(transmitted(bent),reflection,f);
         gl_FragColor=vec4(color,1.-smoothstep(1.-clamp(fwidth(r),.05,.7),1.,r));
         #include <tonemapping_fragment>
@@ -124,7 +138,7 @@ export function createWindowRain(
 		capacity
 	);
 	drops.name = 'Water on window';
-	drops.position.set(-width / 2, 0, -0.008);
+	drops.position.set(-width / 2, 0, -0.012);
 	drops.instanceMatrix.setUsage(T.DynamicDrawUsage);
 	drops.count = 0;
 	drops.raycast = () => {};
@@ -133,7 +147,7 @@ export function createWindowRain(
 		Math.hypot(width, height) / 2 + 0.04
 	);
 	drops.renderOrder = 2;
-	sash.add(drops);
+	leaf.add(drops);
 	const pose = new T.Object3D(),
 		step = 1 / 30;
 	let clock = 0,
@@ -144,11 +158,10 @@ export function createWindowRain(
 	function deposit() {
 		if (water.length >= 1900)
 			water.splice(Math.floor(random() * water.length), 1);
-		const col = Math.floor(random() * 4),
-			row = Math.floor(random() * 2);
+		const col = Math.floor(random() * quarryColumns),
+			row = Math.floor(random() * quarryRows);
 		const x = (col + 0.085 + 0.83 * random()) * pitchX;
 		const y = (row + 0.085 + 0.83 * random()) * pitchY;
-		if (!exposed(y)) return;
 		const r = 0.0012 + 0.0042 * random() ** 2.8;
 		water.push({
 			x,
@@ -156,7 +169,7 @@ export function createWindowRain(
 			trailX: x,
 			trailY: y,
 			y,
-			pane: row * 4 + col,
+			pane: row * quarryColumns + col,
 			r,
 			v: 0,
 			age: started ? 0 : 1,
@@ -166,13 +179,13 @@ export function createWindowRain(
 		});
 	}
 	const cell = 0.019,
-		columns = 132,
-		buckets = new Int32Array(columns * 122),
+		columns = Math.ceil(width / cell) + 2,
+		buckets = new Int32Array(columns * (Math.ceil(height / cell) + 2)),
 		next = new Int32Array(1900);
-	function simulate(intensity: number, wind: Wind, exposure: number) {
+	function simulate(intensity: number, crosswind: number, exposure: number) {
 		clock += step;
 		if (intensity) {
-			untilImpact -= step * (7.5 + 42.5 * intensity) * exposure;
+			untilImpact -= step * width * height * (2.9 + 16.2 * intensity) * exposure;
 			while (untilImpact <= 0) {
 				deposit();
 				untilImpact -= Math.log(Math.max(0.0001, random()));
@@ -194,7 +207,7 @@ export function createWindowRain(
 			const travel = d.v * step;
 			d.y -= travel;
 			// Air shear acts on mobile rivulets; smaller pinned beads resist it.
-			const side = d.v * 0.012 * wind.x * Math.abs(wind.x);
+			const side = d.v * 0.012 * crosswind * Math.abs(crosswind);
 			d.slip += (side - d.slip) * (1 - Math.exp(-step * 6));
 			const drift =
 				step * d.slip +
@@ -219,8 +232,8 @@ export function createWindowRain(
 				d.trailX = d.x;
 				d.trailY = d.y;
 			}
-			const py = d.y - Math.floor(d.pane / 4) * pitchY,
-				px = d.x - (d.pane % 4) * pitchX;
+			const py = d.y - Math.floor(d.pane / quarryColumns) * pitchY,
+				px = d.x - (d.pane % quarryColumns) * pitchX;
 			if (
 				py < 0.026 + d.r ||
 				px < 0.024 + d.r ||
@@ -271,6 +284,8 @@ export function createWindowRain(
 		}
 	}
 	function update(elapsed: number, w: Climate, wind: Wind) {
+		leaf.getWorldDirection(inward);
+		along.set(inward.z, 0, -inward.x);
 		uniforms.glassContrast.value = 1 / (1 + 14 * w.daylight);
 		uniforms.lampPower.value.set(
 			lamps[0].intensity,
@@ -278,11 +293,11 @@ export function createWindowRain(
 			lamps[2].intensity,
 			lamps[3].intensity
 		);
-		const exposure = rainExposure(wind, 0, 1);
+		const exposure = rainExposure(wind, inward.x, inward.z);
 		const intensity = w.kind === 'rain' ? w.wet : 0;
 		if (!started) {
 			if (intensity)
-				for (let i = 0; i < 250 * intensity * exposure; i++) deposit();
+				for (let i = 0; i < 96 * width * height * intensity * exposure; i++) deposit();
 			started = true;
 		}
 		if (!water.length && !intensity && !trails.length) {
@@ -292,7 +307,7 @@ export function createWindowRain(
 		carry += Math.min(0.15, elapsed);
 		if (carry < step) return;
 		while (carry >= step) {
-			simulate(intensity, wind, exposure);
+			simulate(intensity, wind.x * inward.z - wind.z * inward.x, exposure);
 			carry -= step;
 		}
 		let count = 0;

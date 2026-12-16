@@ -1,7 +1,7 @@
 import { pictureFrame } from './picture-frame.js';
 import * as T from 'three';
 import { seasonalHeroes } from '#root/project/me/zemn/assets/seasonal-heroes/index.js';
-import { wallSwitch } from './light-switch.js';
+import { entryLightSwitch } from './light-switch.js';
 import { hangFromRail } from './picture-rail.js';
 import { shell } from './room-dimensions.js';
 import type { SceneWorkshop } from './scene-workshop.js';
@@ -150,13 +150,11 @@ export function hangSeasonalGallery(
 		frame.add(lamp, lamp.target);
 		lamps.push(lamp);
 	}
-	wallSwitch(
+	entryLightSwitch(
 		workshop,
 		targets,
 		scene,
-		[shell.east, 1.23, 2.98],
-		Math.PI / 2,
-		'Gallery lighting switch',
+		'gallery',
 		on => {
 			for (const light of lamps) light.intensity = on ? 0.75 : 0;
 			lining.emissiveIntensity = on ? 0.35 : 0;

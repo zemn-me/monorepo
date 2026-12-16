@@ -1,3 +1,4 @@
+import { bureauZ, shell } from './room-dimensions.js';
 import { soundsLike } from './contact-material.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
@@ -5,7 +6,6 @@ import type { DrawerMotion } from './writing-desk.js';
 // The bureau faces into the room. Within it, +x runs along the wall and +z toward the writer.
 export function buildChartBureau({
 	scene,
-	clock,
 	oak,
 	brass,
 	black,
@@ -18,12 +18,11 @@ export function buildChartBureau({
 	SceneWorkshop,
 	'scene' | 'brass' | 'black' | 'paper' | 'mat' | 'surface' | 'boardGeometry'
 > & {
-	clock: T.Group;
 	oak: T.Texture<HTMLImageElement>;
 	targets: T.Object3D[];
 }) {
 	const cabinet = new T.Group();
-	cabinet.position.set(3.74, 0, 0.16);
+	cabinet.position.set(shell.west - 0.09, 0, bureauZ);
 	cabinet.rotation.y = -Math.PI / 2;
 	scene.add(cabinet);
 	const finish = surface(1024, 1024, c => {
@@ -173,7 +172,6 @@ export function buildChartBureau({
 	for (const x of [-0.377, 0.377])
 		board(x, 1.89, 0.177, 0.01, 0.91, 0.005, pearl);
 	bead(0, 2.56, 0.21, 0.035, brass);
-	clock.position.set(3.535, 1.99, 0.16);
 	// Each door has a book-matched botanical stem crossed by arcs from an armillary sphere.
 	function glass(reverse: boolean) {
 		return surface(480, 660, (c, w, h) => {

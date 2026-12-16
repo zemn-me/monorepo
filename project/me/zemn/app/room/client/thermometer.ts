@@ -1,3 +1,4 @@
+import { shell } from './room-dimensions.js';
 import * as T from 'three';
 import { graduations } from '#root/ts/math/graduations/index.js';
 import { hangFromRail } from './picture-rail.js';
@@ -7,7 +8,7 @@ export function wallThermometer(workshop: SceneWorkshop) {
 	const { scene, dark, mat, surface, cube, sphere } = workshop;
 	const instrument = new T.Group();
 	instrument.name = 'Outdoor thermometer';
-	instrument.position.set(3.8, 1.53, 1.44);
+	instrument.position.set(shell.west - 0.03, 1.53, shell.north - 1.97);
 	instrument.rotation.y = -Math.PI / 2;
 	scene.add(instrument);
 	hangFromRail(workshop, instrument, 'west', [new T.Vector3(0, 0.25, 0)]);

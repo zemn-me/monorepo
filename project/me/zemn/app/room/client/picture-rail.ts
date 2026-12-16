@@ -3,7 +3,7 @@ import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
 
 // The top bead clears the window head and leaves room for a hook below the cornice.
-const railTop = 3.244;
+export const railTop = plaster.ceiling - 0.173;
 
 export function buildPictureRail({ mesh, cream }: SceneWorkshop) {
 	// Sweep the section around four mitred corners. Each ring follows the

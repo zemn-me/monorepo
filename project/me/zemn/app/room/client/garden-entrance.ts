@@ -1,10 +1,12 @@
 import * as T from 'three';
-import { shell } from './room-dimensions.js';
+import { masonryDepth, shell, studyWindows, windowHead, windowSill } from './room-dimensions.js';
 
 // The study is on the raised ground floor. A projecting entrance wing to its
 // east turns its garden door towards the study, across the forecourt.
 const doorX = shell.east - 0.57;
 const doorZ = shell.south - 3.18;
+const wingSpan = 3.4;
+export const wingServiceWallX = doorX - wingSpan;
 const landingDepth = 0.92;
 const tread = 0.31;
 const risers = 4;
@@ -20,7 +22,7 @@ export function buildGardenEntrance(garden: T.Group, grade: number) {
 	const brick = new T.MeshLambertMaterial({ color: 0x92634f });
 	const stone = new T.MeshLambertMaterial({ color: 0xb5aa93 });
 	const joinery = new T.MeshLambertMaterial({ color: 0x3f5149 });
-	const slate = new T.MeshLambertMaterial({ color: 0x505559 });
+	const slate = new T.MeshLambertMaterial({ color: 0xffffff });
 	const unit = new T.BoxGeometry();
 	// Mottled gritstone with pale quartz flecks. The path and tread use
 	// different aggregate scales so the masonry remains legible at the sash.
@@ -68,6 +70,28 @@ export function buildGardenEntrance(garden: T.Group, grade: number) {
 	brick.map = brickwork;
 	brick.color.set(0xffffff);
 
+	// Half-lapped slates, with narrow bed joints and a darker exposed tail.
+	const slates = new Uint8Array(256 * 128 * 4);
+	for (let y = 0; y < 128; y++) {
+		const row = Math.floor(y / 32);
+		for (let x = 0; x < 256; x++) {
+			const stagger = (x + 32 * (row % 2)) % 256;
+			const joint = stagger % 64 < 2 || y % 32 < 2;
+			const tone = joint ? 43 : 81 +
+				5 * Math.sin(15 * row + 217 * Math.floor(stagger / 64)) +
+				3 * Math.sin(0.37 * x + 0.78 * y) + 4 * (y % 32) / 32;
+			slates.set([tone - 3, tone + 1, tone + 5, 255], 4 * (y * 256 + x));
+		}
+	}
+	const slateMap = new T.DataTexture(slates, 256, 128);
+	slateMap.wrapS = slateMap.wrapT = T.RepeatWrapping;
+	slateMap.generateMipmaps = true;
+	slateMap.minFilter = T.LinearMipmapLinearFilter;
+	slateMap.magFilter = T.LinearFilter;
+	slateMap.colorSpace = T.SRGBColorSpace;
+	slateMap.needsUpdate = true;
+	slate.map = slateMap;
+
 	function block(
 		material: T.Material,
 		x: number,
@@ -98,11 +122,11 @@ export function buildGardenEntrance(garden: T.Group, grade: number) {
 		return part;
 	}
 	const south = doorZ - 1.55,
-		north = shell.north + 0.14;
-	const span = 3.4,
-		centreX = doorX - span / 2,
+		north = shell.north + masonryDepth;
+	const span = wingSpan,
+		centreX = (doorX + wingServiceWallX) / 2,
 		depth = north - south;
-	const eaves = 2.95,
+	const eaves = Math.max(2.4, shell.ceiling - 0.4),
 		base = -1.1;
 	// Masonry returns with a full-height opening at the garden door.
 	for (const [from, to] of [
@@ -122,15 +146,54 @@ export function buildGardenEntrance(garden: T.Group, grade: number) {
 	block(brick, centreX, -0.55, doorZ, span, 1.1, 1.12);
 	block(
 		brick,
-		(shell.east - 0.14 + doorX) / 2,
-		1.2,
-		0,
-		shell.east - 0.14 - doorX,
-		4.6,
-		6.66
+		(shell.east - masonryDepth + doorX) / 2,
+		(base + shell.ceiling) / 2,
+		(shell.north + shell.south) / 2,
+		shell.east - masonryDepth - doorX,
+		shell.ceiling - base,
+		shell.north - shell.south
 	);
-	block(brick, 0, -0.57, shell.south - 0.075, 7.85, 1.02, 0.14);
-	block(stone, -2.05, 0.87, shell.south - 0.17, 2.6, 0.085, 0.23);
+	// The return elevation meets the projecting entrance wing at the garden corner.
+	const outerRight = shell.west + masonryDepth;
+	const outerSouth = shell.south - masonryDepth;
+	// Brick backs onto the plaster shell; exposed jambs show the entire reveal.
+	const skin = masonryDepth - 0.14, front = outerSouth + skin / 2;
+	const breast = windowSill - 0.028, head = windowHead + 0.027, plate = shell.ceiling + 0.12;
+	const plinthTop = -0.071;
+	// Projecting brick plinth and a weathered stone water table at floor level.
+	block(brick, (doorX + outerRight) / 2, (base + plinthTop) / 2, front - 0.021,
+		outerRight - doorX, plinthTop - base, skin + 0.042);
+	block(stone, (doorX + outerRight) / 2, -0.058, outerSouth - 0.012,
+		outerRight - doorX, 0.037, 0.117).rotation.x = -0.11;
+	for (const window of studyWindows) {
+		const frontWall = window.wall === 'south';
+		const centre = frontWall ? window.x : window.z;
+		const left = frontWall ? doorX : front + skin / 2;
+		const right = frontWall ? outerRight : north;
+		function facade(start: number, end: number, low: number, high: number) {
+			const mid = (start + end) / 2, span = end - start;
+			block(brick, frontWall ? mid : outerRight - skin / 2, (low + high) / 2,
+				frontWall ? front : mid, frontWall ? span : skin, high - low, frontWall ? skin : span);
+		}
+		facade(left, right, frontWall ? -0.058 : base, breast);
+		facade(left, centre - (window.width + 0.06) / 2, breast, head);
+		facade(centre + (window.width + 0.06) / 2, right, breast, head);
+		facade(left, right, head, plate);
+		for (const [y, projection, width, height, tilt] of [
+			[windowSill - 0.067, 0.065, window.width + 0.24, 0.085, 0.034],
+			[windowHead + 0.104, 0.024, window.width + 0.26, 0.15, 0],
+		] as const) {
+			const depth = masonryDepth + projection - 0.11;
+			const outset = 0.11 + depth / 2;
+			const stonework = block(stone, window.x + (frontWall ? 0 : outset), y,
+				window.z - (frontWall ? outset : 0), frontWall ? width : depth, height,
+				frontWall ? depth : width);
+			if (frontWall) stonework.rotation.x = -tilt;
+			else stonework.rotation.z = -tilt;
+		}
+	}
+	block(brick, (doorX + centreX) / 2, (eaves + plate) / 2, front - 0.001,
+		doorX - centreX, plate - eaves, skin);
 	block(stone, doorX - 0.045, 2.26, doorZ, 0.2, 0.14, 1.38);
 	block(joinery, doorX - 0.1, 1.09, doorZ, 0.09, 2.18, 1.12);
 	for (const z of [doorZ - 0.25, doorZ + 0.25])
@@ -143,6 +206,91 @@ export function buildGardenEntrance(garden: T.Group, grade: number) {
 	const nosing = new T.MeshLambertMaterial({ color: 0xa39887 });
 	nosing.map = gritstone;
 	const iron = new T.MeshLambertMaterial({ color: 0x31372f });
+	// A cross roof covers the study and dies into the existing gable above the wing.
+	const ridgeZ = (shell.north + shell.south) / 2;
+	const gableRun = (north - outerSouth) / 2;
+	const roofRun = gableRun + 0.265, roofRise = roofRun / 2, roofEdge = plate + 0.055;
+	const slope = new T.Shape();
+	slope.moveTo(-roofRun, 0);
+	slope.lineTo(0, roofRise);
+	slope.lineTo(roofRun, 0);
+	slope.lineTo(roofRun, 0.075);
+	slope.lineTo(0, roofRise + 0.075);
+	slope.lineTo(-roofRun, 0.075);
+	slope.closePath();
+	const roofEnd = outerRight + 0.165;
+	const mainGeometry = new T.ExtrudeGeometry(slope, {
+		depth: roofEnd - centreX, bevelEnabled: false,
+	});
+	const vertices = mainGeometry.getAttribute('position');
+	const slateUV = mainGeometry.getAttribute('uv');
+	for (let i = 0; i < vertices.count; i++)
+		slateUV.setXY(i, vertices.getZ(i) / 1.12, Math.abs(vertices.getX(i)) / 0.68);
+	const mainRoof = new T.Mesh(mainGeometry, slate);
+	mainRoof.name = 'Study slate roof';
+	mainRoof.rotation.y = Math.PI / 2;
+	mainRoof.position.set(centreX, roofEdge, ridgeZ);
+	mainRoof.castShadow = mainRoof.receiveShadow = true;
+	wing.add(mainRoof);
+	const gableShape = new T.Shape();
+	gableShape.moveTo(-gableRun, 0);
+	gableShape.lineTo(gableRun, 0);
+	gableShape.lineTo(gableRun, roofEdge - plate + 0.1325);
+	gableShape.lineTo(0, roofEdge - plate + roofRise);
+	gableShape.lineTo(-gableRun, roofEdge - plate + 0.1325);
+	gableShape.closePath();
+	for (const x of [centreX, outerRight]) {
+		const geometry = new T.ShapeGeometry(gableShape);
+		const pos = geometry.getAttribute('position'), uv = geometry.getAttribute('uv');
+		for (let i = 0; i < pos.count; i++)
+			uv.setXY(i, pos.getX(i) / 0.88, (pos.getY(i) + plate) / 0.3);
+		const end = new T.Mesh(geometry, brick);
+		end.rotation.y = x === outerRight ? Math.PI / 2 : -Math.PI / 2;
+		end.position.set(x, plate, ridgeZ);
+		wing.add(end);
+	}
+	const barge = new T.MeshLambertMaterial({ color: 0x493e34 });
+	const eavesLength = roofEnd - centreX;
+	block(barge, (roofEnd + centreX) / 2, roofEdge - 0.053, outerSouth - 0.225, eavesLength, 0.13, 0.085);
+	block(barge, (roofEnd + centreX) / 2, roofEdge - 0.075, outerSouth - 0.098, eavesLength, 0.04, 0.18);
+	// An open half-round iron gutter with a slight fall to the rainwater head.
+	const trough = new T.Shape(), radius = 0.064;
+	trough.absarc(0, 0, radius, Math.PI, 2 * Math.PI, false);
+	trough.absarc(0, 0, radius - 0.006, 0, -Math.PI, true);
+	trough.closePath();
+	const gutter = new T.Mesh(new T.ExtrudeGeometry(trough, {
+		depth: eavesLength, bevelEnabled: false,
+	}), iron);
+	gutter.rotation.set(0, Math.PI / 2, 0);
+	gutter.position.set(centreX, roofEdge - 0.046, outerSouth - 0.309);
+	gutter.rotateX(0.0018);
+	wing.add(gutter);
+	const pipeX = outerRight - 0.41;
+	const pipe = new T.CurvePath<T.Vector3>();
+	const points = [
+		new T.Vector3(pipeX, roofEdge - 0.086, outerSouth - 0.305),
+		new T.Vector3(pipeX, roofEdge - 0.211, outerSouth - 0.305),
+		new T.Vector3(pipeX, roofEdge - 0.394, outerSouth - 0.085),
+		new T.Vector3(pipeX, grade + 0.19, outerSouth - 0.085),
+		new T.Vector3(pipeX, grade + 0.1, outerSouth - 0.156),
+	];
+	for (let i = 1; i < points.length; i++)
+		pipe.add(new T.LineCurve3(points[i - 1]!, points[i]!));
+	const downpipe = new T.Mesh(new T.TubeGeometry(pipe, 144, 0.044, 10, false), iron);
+	downpipe.castShadow = true;
+	wing.add(downpipe);
+	for (const y of [0.17, plate / 2, plate - 0.58])
+		block(iron, pipeX, y, outerSouth - 0.042, 0.13, 0.028, 0.064);
+	// The chimney stack rises above the north-wall fireplace.
+	const stackX = 1.46, stackZ = shell.north - 0.205;
+	const flaunching = roofEdge + roofRise + 0.27;
+	block(brick, stackX, (plate + flaunching) / 2, stackZ, 0.63, flaunching - plate, 0.54);
+	block(brick, stackX, flaunching, stackZ, 0.71, 0.11, 0.62);
+	const pot = new T.Mesh(new T.CylinderGeometry(0.105, 0.131, 0.37, 16),
+		new T.MeshLambertMaterial({ color: 0xa66246 }));
+	pot.position.set(stackX, flaunching + 0.24, stackZ);
+	pot.castShadow = true;
+	wing.add(pot);
 	const rise = -grade / risers;
 	for (let i = 0; i < risers; i++) {
 		const length = i === 0 ? landingDepth : tread;

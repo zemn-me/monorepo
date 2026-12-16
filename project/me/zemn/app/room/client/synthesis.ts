@@ -382,6 +382,23 @@ export function drawerStop() {
 	return finish(out);
 }
 
+// A short pull takes up play in the fitting, seats the bolt against its
+// keeper, then lets the hardware settle back against the drawer front.
+export function lockedDrawerPull() {
+	const out = samples(0.45);
+	const stop = between(0.055, 0.095);
+	const release = stop + between(0.105, 0.215);
+	const brass: Mode[] = [[1430, 0.008, 0.35], [2810, 0.004, 0.16]];
+	impact(out, 0, brass, between(0.12, 0.24));
+	rub(out, 0.005, stop - 0.005, 0.07, 1500);
+	impact(out, stop, [[215, 0.019, 0.65], [485, 0.012, 0.4]], 0.85);
+	impact(out, stop, brass, between(0.5, 0.75));
+	contact(out, stop, 0.75, 0.004, 3200);
+	impact(out, release, brass, between(0.19, 0.32));
+	contact(out, release, 0.26, 0.003, 2100);
+	return finish(out, 5300);
+}
+
 export function lightSwitch(chain: boolean) {
 	const out = samples(0.33);
 	if (chain) {
@@ -524,6 +541,47 @@ export function blower() {
 				0.028 * Math.sin(171 * t) +
 				0.012 * Math.sin(342 * t);
 		}
+	}
+	return out;
+}
+
+// Low turbulent draft through the grate, with slower changes in combustion.
+export function fireDraft() {
+	const out = samples(5), overlap = samples(0.12);
+	let low = 0, body = 0, flutter = 0;
+	for (let i = 0; i < out.length + overlap.length; i++) {
+		const noise = between(-1, 1);
+		low += 0.048 * (noise - low);
+		body += 0.17 * (noise - body);
+		flutter += 0.0007 * (between(-1, 1) - flutter);
+		const pressure = (low + 0.32 * (body - low)) *
+			(0.66 + 0.13 * Math.sin(tau * i / out.length * 7) + 4 * flutter);
+		if (i < out.length) out[i] = pressure;
+		else overlap[i - out.length] = pressure;
+	}
+	for (let i = 0; i < overlap.length; i++) {
+		const t = i / overlap.length;
+		out[i] = overlap[i]! * (1 - t) + out[i]! * t;
+	}
+	return out;
+}
+
+export function fireCrackle() {
+	const out = samples(0.27);
+	const strength = between(0.3, 1) ** 2;
+	const count = 1 + Math.floor(Math.random() ** 2 * 5);
+	let start = 0;
+	for (let pop = 0; pop < count; pop++) {
+		const decay = between(0.002, 0.012);
+		const amplitude = strength * (pop ? between(0.18, 0.65) : 1);
+		let filtered = 0;
+		const colour = between(0.2, 0.8);
+		for (let i = 0; i < 6 * decay * sampleRate && start + i < out.length; i++) {
+			filtered += colour * (between(-1, 1) - filtered);
+			out[start+i] = out[start+i]! + amplitude * filtered * Math.exp(-i / (sampleRate * decay));
+		}
+		impact(out, start / sampleRate, [[between(290, 820), decay, 0.19]], amplitude);
+		start += Math.round(between(0.009, 0.043) * sampleRate);
 	}
 	return out;
 }

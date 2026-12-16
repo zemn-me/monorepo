@@ -1,3 +1,4 @@
+import { shell } from './room-dimensions.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
 
@@ -7,7 +8,7 @@ export function placeSofa(workshop: SceneWorkshop, targets: T.Object3D[]) {
 	const { scene, leather, dark, brass } = workshop;
 	const sofa = new T.Group();
 	sofa.name = 'Leather Chesterfield';
-	sofa.position.set(-3.23, 0, -0.4);
+	sofa.position.set(shell.east + 0.6, 0, -0.4);
 	sofa.rotation.y = -Math.PI / 2;
 	scene.add(sofa);
 	const hide = leather.clone();

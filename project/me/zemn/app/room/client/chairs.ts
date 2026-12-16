@@ -1,3 +1,4 @@
+import { bureauZ, shell } from './room-dimensions.js';
 import { placeSofa } from './sofa.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
@@ -5,8 +6,9 @@ import type { SceneWorkshop } from './scene-workshop.js';
 export function placeChairs(workshop: SceneWorkshop, targets: T.Object3D[]) {
 	const { scene, timber, leather, sphere, boardGeometry } = workshop;
 	// Two seats face their own work surfaces, with a clear approach from the door.
-	const seats = [placeSofa(workshop, targets)];
+	const seats = [workshop.furniture.record('sofa', () => placeSofa(workshop, targets))];
 	function chair(x: number, z: number, angle: number, desk: boolean) {
+		const finish = workshop.furniture.begin(desk ? 'deskChair' : 'bureauChair');
 		const chair = new T.Group();
 		chair.position.set(x, 0, z);
 		chair.rotation.y = angle;
@@ -48,7 +50,7 @@ export function placeChairs(workshop: SceneWorkshop, targets: T.Object3D[]) {
 			angle,
 			lookAt: desk
 				? new T.Vector3(0.04, 1.03, -0.64)
-				: new T.Vector3(3.35, 0.76, 0.19),
+				: new T.Vector3(shell.west - 0.48, 0.76, bureauZ + 0.03),
 		};
 		targets.push(pad);
 		seats.push({ x, z, halfX: 0.29, halfZ: 0.28 });
@@ -60,8 +62,9 @@ export function placeChairs(workshop: SceneWorkshop, targets: T.Object3D[]) {
 		for (const y of [0.72, 0.84, 0.92])
 			wood(0, y, 0.202, 0.403, 0.048, 0.033);
 		wood(0, 0.25, 0.177, 0.4, 0.03, 0.025);
+		finish();
 	}
 	chair(0.03, 0.26, 0, true);
-	chair(2.51, 0.19, -Math.PI / 2, false);
+	chair(shell.west - 1.32, bureauZ + 0.03, -Math.PI / 2, false);
 	return seats;
 }

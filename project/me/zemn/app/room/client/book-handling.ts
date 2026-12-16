@@ -1,3 +1,5 @@
+import type { BookSpread } from './book-layout.js';
+import { printBookMatter, type PrintedLink } from './book-printing.js';
 import type { StudyAudio } from './room-audio.js';
 import { firstSolidHit } from './room-raycast.js';
 import { turningLeaf } from './page-turn.js';
@@ -31,7 +33,7 @@ export function createBookHandling(
 	openFormat.add(spread);
 	targets.push(spread);
 	let source: T.Object3D | null = null,
-		spreads: { label: string; pages: string[][] }[] = [],
+		spreads: BookSpread[] = [],
 		spreadIndex = 0,
 		leaf: ReturnType<typeof turningLeaf> | null = null,
 		leafTime = 0,
@@ -50,8 +52,7 @@ export function createBookHandling(
 		-Math.PI / 2
 	);
 
-	const linkAreas: { x: number; y: number; width: number; href: string }[] =
-		[];
+	const linkAreas: PrintedLink[] = [];
 	function printHeld() {
 		if (!source) return;
 		binding.configure(source as T.Mesh, spreadIndex);
@@ -75,7 +76,20 @@ export function createBookHandling(
 		gradient.addColorStop(1, '#0000');
 		c.fillStyle = gradient;
 		c.fillRect(695, 0, 109, 864);
+		if (printBookMatter(c, entry, index === spreads.length - 1, links))
+			return;
+		if (entry.plate) c.drawImage(entry.plate(), 77, 128, 614, 614);
+		if (entry.reference) {
+			const { label, href } = entry.reference;
+			c.fillStyle = '#514331';
+			c.font = 'italic 25px Georgia';
+			c.fillText(label, 826, 750);
+			const width = c.measureText(label).width;
+			c.fillRect(826, 755, width, 1);
+			links?.push({ x: 826, y: 722, width, href });
+		}
 		for (let j = 0; j < entry.pages.length; j++) {
+			if (!entry.pages[j]!.length) continue;
 			const x = 58 + j * 768;
 			c.fillStyle = '#756348';
 			c.font = '24px Georgia';
@@ -106,7 +120,8 @@ export function createBookHandling(
 				}
 			});
 			c.font = '23px Georgia';
-			c.fillText(String(2 * index + j + 1), x, 821);
+			if (spreads.length > 1 && 2 * index + j > 0)
+				c.fillText(String(2 * index + j), j ? x + 615 : x, 821);
 		}
 	}
 	function finishLeaf() {
@@ -200,7 +215,7 @@ export function createBookHandling(
 		home.quaternion.copy(obj.quaternion);
 		home.scale.copy(obj.scale);
 		cleared.copy(home.position);
-		if (obj.userData.edition.year)
+		if (obj.userData.shelved)
 			cleared.z =
 				bookcaseBounds.max.z + obj.userData.edition.width / 2 + 0.02;
 		else cleared.y += 0.14;
@@ -295,6 +310,21 @@ export function createBookHandling(
 		else sound.book(contact, ed.grams, settingDown);
 	}
 	function animate(now: number) {
+		if (source?.userData.canRead) {
+			if (!source.userData.canRead()) {
+				const book = source;
+				returnItem();
+				book.visible = false;
+				return;
+			}
+			const updated = source.userData.edition.spreads;
+			if (spreads !== updated) {
+				finishLeaf();
+				spreads = updated;
+				spreadIndex = 0;
+				printHeld();
+			}
+		}
 		if (source && phase !== 'reading') {
 			const travel = phase === 'approach' || phase === 'returning';
 			const t = T.MathUtils.clamp(
@@ -350,7 +380,10 @@ export function createBookHandling(
 				y <= area.y + 42
 		);
 		if (link) {
-			window.open(link.href, '_blank', 'noopener,noreferrer');
+			if (link.target !== undefined)
+				turnPaper(link.target, Math.sign(link.target - spreadIndex));
+			else if (link.href)
+				window.open(link.href, '_blank', 'noopener,noreferrer');
 			return;
 		}
 		if (Math.abs(u - 0.5) < 0.095) {

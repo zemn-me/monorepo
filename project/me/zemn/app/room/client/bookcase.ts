@@ -1,3 +1,6 @@
+import { furnitureCatalogue } from './furniture-catalogue.js';
+import { shell } from './room-dimensions.js';
+import { annualMatter, titleLeaf } from './book-matter.js';
 import { buildBookcaseJoinery } from './bookcase-joinery.js';
 import { contactMaterial, soundsLike } from './contact-material.js';
 import * as T from 'three';
@@ -8,7 +11,10 @@ import { wrap, edition, paginate } from './book-layout.js';
 export function buildBookcase(
 	workshop: SceneWorkshop,
 	archive: CatalogueEntry[],
-	targets: T.Object3D[]
+	years: string[],
+	author: string,
+	targets: T.Object3D[],
+	renderer: T.WebGLRenderer
 ) {
 	const {
 		cloth,
@@ -23,15 +29,15 @@ export function buildBookcase(
 		mesh,
 		surface,
 	} = workshop;
-	const shelfX = 2.37,
-		shelfZ = -2.97;
-	const years = [...new Set(archive.map(entry => entry.year))];
+	const shelfX = shell.west - 1.07,
+		shelfZ = shell.south + 0.36;
+	const finishBookcase = workshop.furniture.begin('bookcase');
 	const measure = document.createElement('canvas').getContext('2d');
 	if (!measure) throw new Error('Canvas 2D is unavailable');
 	const books = years.flatMap(year => {
 		const entries = archive.filter(entry => entry.year === year);
 		measure.font = '35px Georgia';
-		const spreads = entries.flatMap(e => {
+		const sectionsByEntry = entries.map(e => {
 			const lines = wrap(measure, e.description || e.title, 643),
 				sections = [];
 			for (let j = 0; j < lines.length; j += 14)
@@ -42,8 +48,14 @@ export function buildBookcase(
 						lines.slice(j, j + 14),
 					],
 				});
-			return sections;
+			return {
+				title: e.title,
+				detail: [e.dateLabel, e.publisher].filter(Boolean).join(' · '),
+				subjects: e.subjects,
+				spreads: sections,
+			};
 		});
+		const spreads = sectionsByEntry.flatMap(e => e.spreads);
 		const pages = spreads.reduce(
 			(sum, spread) => sum + spread.pages.length,
 			0
@@ -51,7 +63,22 @@ export function buildBookcase(
 		const kind =
 			pages <= 4 ? 'leaflet' : pages <= 12 ? 'pamphlet' : 'annual';
 		const annual = {
-			...edition(spreads, kind === 'annual' ? 'hardcover' : kind),
+			...edition(
+				kind === 'annual'
+					? annualMatter(
+							sectionsByEntry,
+							titleLeaf(
+								workshop.text('Annual record'),
+								author,
+								year + ' · ' + workshop.text('Compiled by')
+							),
+							workshop.text('Contents'),
+							workshop.text('Index'),
+							workshop.languages
+						)
+					: spreads,
+				kind === 'annual' ? 'hardcover' : kind
+			),
 			kind,
 			year,
 			title: '',
@@ -63,7 +90,12 @@ export function buildBookcase(
 			if (!printed.length) return [];
 			return [
 				{
-					...edition(printed, 'hardcover'),
+					...edition(
+						manuscript.letter
+							? printed
+							: [titleLeaf(title, author), ...printed],
+						'pamphlet'
+					),
 					kind: 'article',
 					year,
 					title,
@@ -73,6 +105,7 @@ export function buildBookcase(
 		});
 		return [annual, ...articles];
 	});
+	books.unshift(furnitureCatalogue(workshop.furniture.subjects, measure, renderer, workshop.languages));
 	// A lengthwise date needs a 2.5 mm type body and 0.25 mm of clearance on either side.
 	const spineType = 0.0025;
 	const spineMargin = 0.00025;
@@ -99,7 +132,6 @@ export function buildBookcase(
 		rowWidth += width;
 		widestRow = Math.max(widestRow, rowWidth);
 	}
-	if (!rows.length) return { years, bookcaseBounds: new T.Box3() };
 	const insideWidth = widestRow + 0.04;
 	const firstShelf = 0.32;
 	const pitch = Math.max(...books.map(book => book.height)) + 0.09;
@@ -113,6 +145,7 @@ export function buildBookcase(
 		pitch,
 		rows.length
 	);
+	finishBookcase();
 	for (const [rowIndex, row] of rows.entries()) {
 		const base = firstShelf + (rows.length - 1 - rowIndex) * pitch;
 		for (const [index, { bookIndex, offset }] of row.entries()) {
@@ -256,6 +289,7 @@ export function buildBookcase(
 			label.position.z = 0.5 + 0.0001 / depth;
 			binding.add(label);
 			Object.assign(binding.userData, {
+				shelved: true,
 				year: ed.title ? undefined : ed.year,
 				title: ed.title,
 				letter: ed.letter,
@@ -266,5 +300,5 @@ export function buildBookcase(
 			targets.push(binding);
 		}
 	}
-	return { years, bookcaseBounds };
+	return { bookcaseBounds };
 }

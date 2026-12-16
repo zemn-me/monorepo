@@ -7,7 +7,7 @@ import type { buildWritingDesk } from './writing-desk.js';
 import type { buildBookcase } from './bookcase.js';
 import type { createBookHandling } from './book-handling.js';
 import type { StudyAudio } from './room-audio.js';
-import { floorMaterialAt, shell } from './room-dimensions.js';
+import { floorMaterialAt, shell, type StudyWindow } from './room-dimensions.js';
 import { contactMaterial } from './contact-material.js';
 import { firstSolidHit } from './room-raycast.js';
 import * as T from 'three';
@@ -28,6 +28,7 @@ export function createRoomControls({
 	reading,
 	bookcase,
 	desk,
+	basket,
 	terrestrial,
 	seats,
 	lighting,
@@ -48,17 +49,20 @@ export function createRoomControls({
 	reading: ReturnType<typeof createBookHandling>;
 	bookcase: ReturnType<typeof buildBookcase>;
 	desk: ReturnType<typeof buildWritingDesk>;
+	basket: T.Object3D;
 	terrestrial: ReturnType<typeof buildTerrestrialGlobe>;
 	seats: ReturnType<typeof placeChairs>;
 	lighting: ReturnType<typeof buildReadingLights>;
 	bureauLight: ReturnType<typeof buildBureauLight>;
 }) {
 	const { bookcaseBounds } = bookcase;
-	const { basket, drawers } = desk;
+	const { drawers } = desk;
 	const contact = new T.Vector3();
 	let rigHeight = 0;
+	let inGarden = false;
 	function enterDoorway() {
-		const eye = [-1.6, 1.65, 2.08] as const,
+		inGarden = false;
+		const eye = [-1.25, 1.65, shell.north - 0.70] as const,
 			at = [0.1, 1.35, -1.49] as const;
 		if (session) {
 			rig.position.set(eye[0], rigHeight, eye[2]);
@@ -106,13 +110,13 @@ export function createRoomControls({
 		return x > bookcaseBounds.min.x - 0.45 &&
 			x < bookcaseBounds.max.x + 0.45
 			? bookcaseBounds.max.z + 0.75
-			: -2.65;
+			: shell.south + 0.68;
 	}
 	function occupied(x: number, z: number, walking = false) {
 		return (
 			Math.hypot(x - basket.position.x, z - basket.position.z) < 0.31 ||
 			(Math.abs(x) < 1.45 && z > -1.38 && z < -0.12) ||
-			(x > 2.85 && z > -0.99 && z < 1.36) ||
+			(x > shell.west - 0.98 && z > -0.4 && z < 1.95) ||
 			seats.some(seat => {
 				const inside = (px: number, pz: number) =>
 					Math.abs(px - seat.x) < seat.halfX &&
@@ -128,28 +132,43 @@ export function createRoomControls({
 	const exploring = () => desk.instruments.travel.value === 'Grounds';
 	let wasExploring = false;
 	const inHouse = (x: number, z: number) =>
-		Math.abs(x) < 3.9 && z >= -3.4 && z <= 3.4;
+		x > shell.east - 0.07 && x < shell.west + 0.07 && z >= shell.south - 0.07 && z <= shell.north + 0.07;
 	function withinGrounds(x: number, z: number) {
 		return inHouse(x, z) || (Math.abs(x) <= 72 && z <= 0 && z >= -75);
 	}
+	// Keep ordinary garden walks on the forecourt, clear of the entrance wing.
+	function inForecourt(x: number, z: number) {
+		const southLawn = x >= -2.45 && x <= 8 && z >= -12.5 && z <= shell.south - 0.5;
+		const sideLawn = x >= shell.west + 0.5 && x <= 8 && z >= -12.5 && z <= 3.5;
+		return southLawn || sideLawn;
+	}
 	function canStand(x: number, z: number) {
 		if (exploring()) return withinGrounds(x, z);
+		if (inGarden) return inForecourt(x, z);
 		return (
-			Math.abs(x) <= 3.55 &&
+			x >= shell.east + 0.24 && x <= shell.west - 0.24 &&
 			z >= southLimit(x) &&
-			z <= 3.1 &&
+			z <= shell.north - 0.24 &&
 			!occupied(x, z, true)
 		);
 	}
 	function walk(point: T.Vector3) {
 		const free = exploring();
+		if (inGarden && !free) {
+			if (inForecourt(point.x, point.z))
+				placeViewer(point.x, point.z, gardenHeight(point.x, point.z));
+			return;
+		}
 		if (free && !withinGrounds(point.x, point.z)) return;
-		const x = free ? point.x : T.MathUtils.clamp(point.x, -3.55, 3.55);
+		const x = free ? point.x : T.MathUtils.clamp(point.x, shell.east + 0.24, shell.west - 0.24);
 		const z = free
 			? point.z
-			: T.MathUtils.clamp(point.z, southLimit(x), 3.1);
+			: T.MathUtils.clamp(point.z, southLimit(x), shell.north - 0.24);
 		if (!free && occupied(x, z)) return;
 		const elevation = free && !inHouse(x, z) ? gardenHeight(x, z) : 0;
+		placeViewer(x, z, elevation);
+	}
+	function placeViewer(x: number, z: number, elevation: number) {
 		const old = session
 			? rig.localToWorld(contact.copy(localHead))
 			: camera.position;
@@ -166,7 +185,9 @@ export function createRoomControls({
 		if (moved) stepAt(x, z);
 	}
 	function availableTarget(obj: T.Object3D) {
-		if (obj === spread || (obj === ground && !exploring())) return false;
+		if (obj === spread || (obj === ground && !exploring() && !inGarden)) return false;
+		if (inGarden && !exploring() && obj !== ground &&
+			!obj.userData.toggleSash && obj.userData.action !== 'window-passage') return false;
 		for (let p: T.Object3D | null = obj; p; p = p.parent)
 			if (!p.visible) return false;
 		return true;
@@ -212,6 +233,11 @@ export function createRoomControls({
 		}
 		return false;
 	}
+	function moveDrawer(hit: T.Intersection, open: boolean) {
+		const result = desk.setDrawerOpen(hit.object.userData.drawer, open);
+		if (result === 'locked') sound?.lockedDrawer(hit.point);
+		return result;
+	}
 	function pick(
 		controller: T.Object3D | null = null,
 		selectedHit: T.Intersection | null = null
@@ -227,9 +253,13 @@ export function createRoomControls({
 			const solidHit = firstSolidHit(ray, scene, rig, held, floorTarget);
 			const blocked =
 				solidHit && hit && solidHit.distance + 0.018 < hit.distance;
+			const drawer = hit && drawers[hit.object.userData.drawer];
+			if (hit && drawer && !blocked && moveDrawer(hit, !drawer.open) === 'locked')
+				return;
 			if (
 				solidHit?.object instanceof T.Mesh &&
-				(hit?.object !== floorTarget || blocked)
+				(hit?.object !== floorTarget || blocked) &&
+				(blocked || hit?.object.userData.action !== 'window-passage')
 			) {
 				const materials = solidHit.object.material;
 				const material = Array.isArray(materials)
@@ -255,8 +285,29 @@ export function createRoomControls({
 		}
 		const obj = hit.object,
 			data = obj.userData;
-		if (data.openAppointments) {
-			data.openAppointments();
+		if (data.useFitting) {
+			data.useFitting();
+			return;
+		}
+		if (data.openDiary) {
+			if (data.openDiary()) {
+				desktop?.release();
+				openItem(obj, controller);
+			}
+			return;
+		}
+		if (data.action === 'window-passage') {
+			const eye = session ? rig.localToWorld(contact.copy(localHead)) : camera.position;
+			const window: StudyWindow = data.window;
+			const nx = Math.sin(window.yaw), nz = Math.cos(window.yaw);
+			inGarden = (eye.x - window.x) * nx + (eye.z - window.z) * nz > 0;
+			// Land opposite the selected light. The middle of a four-light
+			// window is a stone mullion and can block the return sightline.
+			const gap = obj.getWorldPosition(contact);
+			const step = inGarden ? -1.55 : 1.05;
+			const x = window.wall === 'south' ? gap.x : window.x + nx * step;
+			const z = window.wall === 'west' ? gap.z : window.z + nz * step;
+			placeViewer(x, z, inGarden ? gardenHeight(x, z) : 0);
 			return;
 		}
 		if (data.toggleSash) {
@@ -271,11 +322,7 @@ export function createRoomControls({
 			walk(hit.point);
 			return;
 		}
-		if (data.drawer !== undefined) {
-			const drawer = drawers[data.drawer];
-			if (drawer) desk.setDrawerOpen(data.drawer, !drawer.open);
-			return;
-		}
+		if (data.drawer !== undefined) return;
 		if (data.year || data.title) {
 			desktop?.release();
 			openItem(obj, controller);
@@ -478,7 +525,7 @@ export function createRoomControls({
 						const data = mechanism.object.userData;
 						if (data.chartDrawer) data.chartDrawer.open = dy > 0;
 						else if (data.drawer !== undefined)
-							desk.setDrawerOpen(data.drawer, dy > 0);
+							moveDrawer(mechanism, dy > 0);
 						else if (data.action === 'lamp' && dy > 0)
 							pick(null, mechanism);
 					} else dragLeaf(touch);
@@ -505,7 +552,7 @@ export function createRoomControls({
 			wasExploring = free;
 			desktop?.advance(dt);
 			if (
-				free &&
+				(free || inGarden) &&
 				!session &&
 				!inHouse(camera.position.x, camera.position.z)
 			)
