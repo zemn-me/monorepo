@@ -1,3 +1,4 @@
+import { shell } from './room-dimensions.js';
 import { pictureFrame } from './picture-frame.js';
 import { hangFromRail } from './picture-rail.js';
 import * as T from 'three';
@@ -107,10 +108,10 @@ export function hangWallArt(workshop: SceneWorkshop, arms: HTMLImageElement) {
 		curveSegments: 24,
 	});
 	// Map the timber and painted device onto the same continuous surface.
-	const grain: unknown = dark.map?.image;
-	if (!(grain instanceof HTMLImageElement))
-		throw new Error('Missing armorial wood grain');
 	const face = surface(600, 760, (ctx, w, h) => {
+		const grain: unknown = dark.map?.image;
+		if (!(grain instanceof HTMLImageElement))
+			throw new Error('Missing armorial wood grain');
 		ctx.drawImage(grain, 0, 0, w, h);
 		ctx.fillStyle = 'rgba(65, 31, 12, 0.30)';
 		ctx.fillRect(0, 0, w, h);
@@ -132,9 +133,9 @@ export function hangWallArt(workshop: SceneWorkshop, arms: HTMLImageElement) {
 	const plaque = mesh(
 		carving,
 		mat(0xffffff, { map: face, roughness: 0.65 }),
-		1.66,
-		2.08,
-		-3.327
+		shell.east + 0.35,
+		1.72,
+		shell.south + 0.003
 	);
 	plaque.name = 'Shadwell armorial plaque';
 	hangFromRail(workshop, plaque, 'south', [

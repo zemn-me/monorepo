@@ -1,3 +1,5 @@
+import { hangWallArt } from './wall-art.js';
+import { buildHeatPump } from './heat-pump.js';
 import { createSillRain } from './sill-rain.js';
 import { expect, test } from '@jest/globals';
 import * as T from 'three';
@@ -168,4 +170,26 @@ test('wind-driven rain reaches the timber sill through an open casement', () => 
 	expect(countRebounds()).toBeGreaterThan(0);
 	for (let i = 0; i < 150; i++) rain(1 / 60, 0, 1, 0, { x: 0, z: 0 });
 	expect(streaks.geometry.drawRange.count).toBe(0);
+});
+
+test('south-wall pictures and their rail cords clear the heat pump and each other', () => {
+	const scene = new T.Scene(), texture = new T.CanvasTexture({} as HTMLCanvasElement);
+	const workshop = createSceneWorkshop(scene, texture, texture, texture);
+	// A neutral image leaves the production carving, frame, cord and hook geometry intact.
+	workshop.surface = (width, height) => ({ width, height, texture, redraw() {} });
+	buildHeatPump(workshop);
+	hangWallArt(workshop, {} as HTMLImageElement);
+	const pictures = scene.children.filter(object => object.getObjectByName('Picture cord'));
+	expect(pictures).toContain(scene.getObjectByName('Shadwell armorial plaque'));
+	// A picture directly behind the casing can be hidden even if their solids do not touch.
+	function elevation(object: T.Object3D) {
+		const { min, max } = new T.Box3().setFromObject(object, true);
+		return new T.Box2(new T.Vector2(min.x, min.y), new T.Vector2(max.x, max.y));
+	}
+	const occupied = [elevation(scene.getObjectByName('Wall heat pump')!)];
+	for (const picture of pictures) {
+		const bounds = elevation(picture);
+		for (const obstacle of occupied) expect(bounds.intersectsBox(obstacle)).toBe(false);
+		occupied.push(bounds);
+	}
 });
