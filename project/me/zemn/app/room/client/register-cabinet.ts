@@ -2,14 +2,13 @@ import * as T from 'three';
 import type { GetCallboxEventsSuccessResponse } from '#root/project/me/zemn/hook/useZemnMeApi.js';
 import type { CalendarEvent } from '#root/project/me/zemn/app/availability/ical.js';
 import { diaryPages } from './appointment-diary.js';
-import { journalDepth, type JournalInventory, type JournalVolume } from './journal-volume.js';
-import { registerStandWidth } from './cupboard-layout.js';
+import type { JournalInventory } from './journal-volume.js';
+import { cabinetBinding, type CabinetVolume } from './cupboard-layout.js';
 import { edition, type BookSpread } from './book-layout.js';
 import { cabinetKey } from './cabinet-key.js';
 import type { DrawerAccess } from './drawer-lock.js';
 import type { SceneWorkshop } from './scene-workshop.js';
 
-export type CabinetVolume = 'Appointments' | 'Key register' | JournalVolume;
 export interface RegisterAccess extends DrawerAccess {
 	journal: JournalInventory | undefined;
 	canReadJournal(owner: string): boolean;
@@ -68,41 +67,34 @@ export function fitRegisterCabinet(w: SceneWorkshop, targets: T.Object3D[], acce
 		const log = volume === 'Key register';
 		const book = new T.Mesh(w.cube, log ? w.dark : w.leather);
 		book.name = journal ? title + ' · ' + range : log ? 'Key register' : 'Appointment diary';
-		const depth = journal ? journalDepth(journal.pages) : 0.018;
-		book.scale.set(0.145, 0.19, depth);
-		book.position.set(x + offset, bottom + 0.096, front - 0.101 + depth / 2);
-		// A shallow oak display stand supports each cover from behind.
-		w.box(w.trim, x + offset, bottom + 0.006, front - 0.112, registerStandWidth, 0.012, 0.09);
-		w.box(w.timber, x + offset, bottom + 0.068, front - 0.108, 0.10, 0.124, 0.014);
-		book.position.y += 0.012;
+		const { depth, spineOut, width: displayedWidth, reach } = cabinetBinding(volume);
+		const height = 0.19, foreEdge = front - 0.024;
+		book.scale.set(displayedWidth, height, reach);
+		book.position.set(x + offset, bottom + height / 2, foreEdge - reach / 2);
 		book.userData.shelved = true;
+		book.userData.spineOut = spineOut;
 		book.userData.body = book;
-		const { texture } = w.surface(480, journal ? 400 : 200, (c, width, h) => {
+		// A brass divider supports the binding and stays behind its lettered edge.
+		w.box(w.brass, x + offset - displayedWidth / 2 - 0.001, bottom + 0.055,
+			foreEdge - 0.082, 0.002, 0.11, 0.10);
+		const density = 4096;
+		const { texture } = w.surface(Math.ceil(displayedWidth * density), Math.ceil(height * density), (c, width, h) => {
 			c.fillStyle = log ? '#30453f' : '#71443a';
 			c.fillRect(0, 0, width, h);
-			c.strokeStyle = c.fillStyle = '#dfc68c';
-			c.strokeRect(7, 7, width - 14, h - 14);
+			c.strokeStyle = c.fillStyle = '#efdbab';
+			for (const y of [0.045, 0.055, 0.945, 0.955])
+				c.fillRect(width * 0.1, h * y, width * 0.8, 2);
+			c.translate(width / 2, h / 2);
+			if (spineOut) c.rotate(Math.PI / 2);
+			const length = (spineOut ? h : width) * 0.85;
+			const typeSize = Math.min(46, (spineOut ? width : h) * 0.69);
 			c.textAlign = 'center';
-			if (journal && dates) {
-				c.font = 'bold 65px Georgia';
-				c.fillText(title, width / 2, 113, width - 40);
-				c.fillRect(width / 2 - 55, 149, 110, 2);
-				c.font = '48px Georgia';
-				const first = dates.format(new Date(journal.days[0]!));
-				const last = dates.format(new Date(journal.days.at(-1)!));
-				if (first === last) c.fillText(first, width / 2, 262, width - 40);
-				else {
-					c.fillText(first, width / 2, 223, width - 40);
-					c.fillText('–', width / 2, 273);
-					c.fillText(last, width / 2, 330, width - 40);
-				}
-			} else {
-				c.font = '50px Georgia';
-				c.fillText(title, width / 2, h / 2 + 16, width - 26);
-			}
+			c.textBaseline = 'middle';
+			c.font = 'bold ' + typeSize + 'px Georgia';
+			c.fillText(range ? title + ' · ' + range : title, 0, 0, length);
 		});
-		const label = new T.Mesh(new T.PlaneGeometry(0.92, journal ? 0.59 : 0.34), w.mat(0xffffff, { map: texture }));
-		label.position.z = 0.51;
+		const label = new T.Mesh(new T.PlaneGeometry(1, 1), w.mat(0xffffff, { map: texture }));
+		label.position.z = 0.5 + 0.0001 / reach;
 		book.add(label);
 		w.scene.add(book);
 		targets.push(book);
@@ -135,7 +127,7 @@ export function fitRegisterCabinet(w: SceneWorkshop, targets: T.Object3D[], acce
 		book.userData.closeRegister = clear;
 		const message = (line: string): BookSpread => ({ label: title, pages: [[line], []] });
 		function bind(spreads: BookSpread[]) {
-			book.userData.edition = { ...edition(spreads, 'hardcover'), spreads, width: 0.145,
+			book.userData.edition = { ...edition(spreads, 'hardcover'), ...(journal && { pages: journal.pages }), spreads, width: 0.145,
 				height: 0.19, trimWidth: 0.14, trimHeight: 0.185, depth,
 				grams: journal ? Math.ceil(journal.pages / 2) * 0.14 * 0.185 * 85 + 0.005 * 0.145 * 0.19 * 700000 : 210 };
 		}

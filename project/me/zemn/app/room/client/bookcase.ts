@@ -1,6 +1,6 @@
 import { journalVolumes } from './journal-volume.js';
-import { allocateCupboards, cupboardCapacity } from './cupboard-layout.js';
-import { fitRegisterCabinet, type CabinetVolume, type RegisterAccess } from './register-cabinet.js';
+import { allocateCupboards, cupboardCapacity, type CabinetVolume } from './cupboard-layout.js';
+import { fitRegisterCabinet, type RegisterAccess } from './register-cabinet.js';
 import { furnitureCatalogue } from './furniture-catalogue.js';
 import { shell } from './room-dimensions.js';
 import { annualMatter, titleLeaf } from './book-matter.js';
@@ -9,7 +9,7 @@ import { contactMaterial, soundsLike } from './contact-material.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
 import type { CatalogueEntry } from './entry.js';
-import { wrap, edition, paginate } from './book-layout.js';
+import { wrap, edition, paginate, minSpine, spineMargin } from './book-layout.js';
 
 export function buildBookcase(
 	workshop: SceneWorkshop,
@@ -110,10 +110,6 @@ export function buildBookcase(
 		return [annual, ...articles];
 	});
 	books.unshift(furnitureCatalogue(workshop.furniture.subjects, measure, renderer, workshop.languages));
-	// A lengthwise date needs a 2.5 mm type body and 0.25 mm of clearance on either side.
-	const spineType = 0.0025;
-	const spineMargin = 0.00025;
-	const minSpine = spineType + 2 * spineMargin;
 	// Oversize hardbacks lie spine-out in piles. Reserve the actual width of each
 	// pile and fill it vertically before taking another length of shelf.
 	const rows: { bookIndex: number; offset: number; lift: number; flat: boolean }[][] = [[]];

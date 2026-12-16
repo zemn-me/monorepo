@@ -45,6 +45,10 @@ const trimWidth = 8.5 * inch;
 const trimHeight = 11 * inch;
 // KDP cream stock adds .0025 inches per printed page (two pages per leaf).
 export const leafCaliper = 2 * 0.0025 * inch;
+// Lengthwise lettering needs a 2.5 mm type body and clearance on both sides.
+export const spineMargin = 0.00025;
+export const minSpine = 0.0025 + 2 * spineMargin;
+
 const bindings = {
 	leaflet: { board: 0.00016, square: 0 },
 	pamphlet: { board: 0.00055, square: 0 },
