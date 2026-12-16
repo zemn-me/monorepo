@@ -55,12 +55,12 @@ const uvMetrics = new WeakMap<T.BufferGeometry, {
 }>();
 function textureAxes(g: T.BufferGeometry) {
 	const cached = uvMetrics.get(g);
-	const u = new T.Vector3(), v = new T.Vector3();
 	const uv = g.getAttribute('uv'), p = g.getAttribute('position'), idx = g.index;
 	const position = p instanceof T.InterleavedBufferAttribute ? p.data : p;
 	const coords = uv instanceof T.InterleavedBufferAttribute ? uv.data : uv;
 	const revision = position.version + (coords?.version ?? 0);
 	if (cached?.revision === revision) return cached;
+	const u = new T.Vector3(), v = new T.Vector3();
 	if (cached) g.computeBoundingBox();
 	// Local metres per UV unit, including partial-page UVs and curved surfaces.
 	for (let i = 0; uv && i + 2 < (idx?.count ?? p.count); i += 3) {

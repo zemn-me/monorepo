@@ -67,6 +67,13 @@ func journalPrintPages(entry *JournalStoredEntry, emit func([]string)) int {
 		}
 		count++
 	}
+	// Each recording begins on a fresh spread so its title applies to both pages.
+	if count%2 != 0 {
+		if emit != nil {
+			emit([]string{})
+		}
+		count++
+	}
 	return count
 }
 

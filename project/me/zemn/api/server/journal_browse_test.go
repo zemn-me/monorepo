@@ -235,3 +235,26 @@ func TestPrintedJournalInventoryMatchesSelectedPages(t *testing.T) {
 		t.Fatal("shelf inventory did not match the printed pages")
 	}
 }
+
+func TestShortJournalRecordingsEachOccupyOneSpread(t *testing.T) {
+	at := time.Date(2026, 1, 2, 12, 0, 0, 0, time.UTC)
+	var records []JournalStoredRecord
+	for _, text := range []string{"first", "second", "third", "fourth"} {
+		records = append(records, JournalStoredRecord{Entry: &JournalStoredEntry{
+			Status: JournalEntryStatusReady, RecordedAt: at,
+			Transcript: []JournalTranscriptSegment{{Text: text}},
+		}})
+	}
+	calendar := JournalBrowse{TimeZone: "UTC"}
+	end := at.Add(time.Hour)
+	index := printedJournal(records, calendar, "overview", at, end)
+	if n := (*index.Browse.PrintedDays)["2026-01-02"]; n != 8 {
+		t.Fatalf("four spreads need eight pages, got %d", n)
+	}
+	day := printedJournal(records, calendar, "day", at, end)
+	for _, entry := range *day.Browse.PrintedEntries {
+		if len(entry.Pages) != 2 || len(entry.Pages[1]) != 0 {
+			t.Fatalf("expected a blank facing page, got %v", entry.Pages)
+		}
+	}
+}
