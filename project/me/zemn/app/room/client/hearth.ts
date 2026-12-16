@@ -89,9 +89,9 @@ export function buildHearth(w: SceneWorkshop, targets: T.Object3D[] = []) {
 	w.box(mortar, x, 0.45, front + 0.18, 0.97, 0.82, 0.025);
 	// Gather the wide firebox into a narrower, soot-darkened vertical flue.
 	for (const side of [-1, 1]) {
-		w.box(iron, x + side * 0.248, 0.96, front + 0.104,
+		w.box(iron, x + side * 0.248, 0.96, front + 0.135,
 			0.025, 0.4, 0.19, 0, 0, side * 0.53);
-		w.box(mortar, x + side * 0.153, 1.47, front + 0.104, 0.026, 0.7, 0.19);
+		w.box(mortar, x + side * 0.153, 1.47, front + 0.135, 0.026, 0.7, 0.19);
 	}
 	w.box(mortar, x, 1.29, front + 0.203, 0.43, 0.88, 0.026);
 	for (let row = 0; row < 10; row++) {
