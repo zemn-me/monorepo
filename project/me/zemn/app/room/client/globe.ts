@@ -78,8 +78,11 @@ function cartography(
 				c.save();
 				c.translate(x(lon), y(lat));
 				c.scale(1 / Math.cos(lat * rad), 1);
-				c.fillStyle = ocean ? '#516c69' : '#61513d';
-				c.font = ocean ? 'italic 19px Georgia' : '16px Georgia';
+				c.fillStyle = ocean ? '#264c50' : '#423020';
+				c.font = ocean ? 'italic bold 41px Georgia' : 'bold 44px Georgia';
+				c.lineWidth = 2.2;
+				c.strokeStyle = ocean ? '#b5cbc1' : '#eadab2';
+				c.strokeText(name, 0, 0);
 				c.fillText(name, 0, 0);
 				c.restore();
 			}
@@ -167,12 +170,12 @@ export function buildTerrestrialGlobe({
 		c.strokeStyle = '#554736';
 		c.fillStyle = '#473e31';
 		c.textAlign = 'center';
-		c.font = '10px Georgia';
+		c.font = 'bold 12px Georgia';
 		for (let deg = 0; deg < 360; deg += 2) {
 			c.save();
 			c.rotate(deg * rad);
 			c.fillRect(-0.65, -253, 1.3, deg % 10 === 0 ? 8 : 4);
-			if (deg % 30 === 0) c.fillText(String(deg), 0, -235);
+			if (deg % 30 === 0) c.fillText(String(deg), 0, -236);
 			c.restore();
 		}
 	}).texture;
