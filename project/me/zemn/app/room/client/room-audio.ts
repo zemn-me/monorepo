@@ -80,9 +80,9 @@ export function createStudyAudio() {
 	let preparation: number | undefined;
 	function prepareTrain(context: AudioContext) {
 		if (preparation !== undefined || !renderer || renderer.closed) return;
-		preparation = renderer.request(['train'], channels => {
+		preparation = renderer.request(['train', context.sampleRate], channels => {
 			preparation = undefined;
-			if (channels) buffers = trainBuffers(context, {exhaust: channels[0]!, whistle: channels[1]!});
+			if (channels) buffers = trainBuffers(context, channels);
 		});
 	}
 	function stopTrain() {

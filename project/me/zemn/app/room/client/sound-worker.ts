@@ -1,4 +1,5 @@
 import { diffuseResponse } from './diffuse-response.js';
+import { octaveImpulses } from './train-propagation.js';
 import * as synth from './synthesis.js';
 
 type OneShot =
@@ -11,14 +12,14 @@ type OneShot =
 export type SoundRequest = OneShot
 	| ['reverb', rate: number]
 	| ['rain', surfaces: { glass: boolean; wet: number }[]]
-	| ['train'];
+	| ['train', rate: number];
 export type SoundJob = { id: number; request: SoundRequest };
 export type SoundReply = { id: number; channels: Float32Array[] };
 
 const walk = synth.createStudyWalker();
 const rain: ReturnType<typeof synth.rainOnGlass>[] = [];
 
-function render(request: Exclude<SoundRequest, ['train']>) {
+function render(request: Exclude<SoundRequest, ['train', rate: number]>) {
 	switch (request[0]) {
 		case 'reverb': return diffuseResponse(request[1]);
 		case 'rain': return request[1].map(({glass, wet}, i) => {
@@ -53,13 +54,14 @@ self.onmessage = ({data}: MessageEvent<SoundJob | 'pauseTrain'>) => {
 		reply(id, render(request));
 		return;
 	}
+	const rate = request[1];
 	const pressure = train ??= synth.trainPressure();
 	// Give interaction and weather messages a turn while preparing the long pass.
 	function advance() {
 		for (let i = 0; i < 12; i++) {
 			const pcm = pressure();
 			if (pcm) {
-				reply(id, [pcm.exhaust, pcm.whistle]);
+				reply(id, [pcm.exhaust, pcm.whistle, ...octaveImpulses(rate)]);
 				train = undefined;
 				timer = undefined;
 				return;

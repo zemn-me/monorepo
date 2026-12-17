@@ -4,15 +4,15 @@ import { driverCircumference, exhaustsPerTurn, passDuration, railHeight, railPos
 	referenceExhaustHz, trainDistance, trainSpeed, whistleAt } from './train-motion.js';
 import { soundLevels, sourceGain } from './sound-levels.js';
 import { speedOfSound, surveyPoint, terrainEdge, trainPropagation, type TerrainHeight, type TrainWeather } from './train-propagation.js';
+import { audioBuffer } from './sound-renderer.js';
 import { sampleRate } from './synthesis.js';
 
-export function trainBuffers(ctx: BaseAudioContext, pcm: {exhaust: Float32Array; whistle: Float32Array}) {
-	function buffer(samples: Float32Array) {
-		const result = ctx.createBuffer(1,samples.length,sampleRate);
-		result.getChannelData(0).set(samples);
-		return result;
-	}
-	return {exhaust:buffer(pcm.exhaust),whistle:buffer(pcm.whistle)};
+export function trainBuffers(ctx: BaseAudioContext, channels: Float32Array[]) {
+	return {
+		exhaust: audioBuffer(ctx, [channels[0]!], sampleRate),
+		whistle: audioBuffer(ctx, [channels[1]!], sampleRate),
+		impulses: channels.slice(2).map(channel => audioBuffer(ctx, [channel], ctx.sampleRate)),
+	};
 }
 
 const still = {x:0,y:0,z:0};
@@ -57,7 +57,7 @@ export function heardTrain(t: number, ear: Point, velocity: Point = still, celsi
 export function soundTrain(ctx: BaseAudioContext, acoustics: ReturnType<typeof createRoomAcoustics>,
 	seconds: number, ear: Point, buffers: ReturnType<typeof trainBuffers>, celsius: number) {
 	const volume = ctx.createGain(), exhaustGain = ctx.createGain();
-	const propagation = trainPropagation(ctx,volume);
+	const propagation = trainPropagation(ctx,volume,buffers.impulses);
 	exhaustGain.connect(propagation.input);
 	volume.gain.value = 0;
 	const arrival = heardTrain(seconds,ear,still,celsius);

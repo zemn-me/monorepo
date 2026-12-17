@@ -178,7 +178,7 @@ describe('zemn.me website', () => {
 						if (!this.loop && this.buffer?.duration === 0.25) {
 							const samples = this.buffer.getChannelData(0);
 							const energy = samples.reduce((sum, value) => sum + value * value, 0);
-							if (energy > 0) performance.mark('study clock stroke', {detail: {when, energy}});
+							if (energy > 0 && when >= this.context.currentTime) performance.mark('study clock stroke', {detail: {when, energy}});
 						}
 						return result;
 					};

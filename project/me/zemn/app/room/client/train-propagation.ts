@@ -81,14 +81,11 @@ export function diffractionLoss(edge: number, hz: number, c: number) {
 	return v <= -0.78 ? 0 : 6.9+20*Math.log10(Math.hypot(v-0.1,1)+v-0.1);
 }
 
-const impulseCache = new WeakMap<BaseAudioContext,AudioBuffer[]>();
-function octaveImpulses(ctx: BaseAudioContext) {
-	const cached = impulseCache.get(ctx);
-	if (cached) return cached;
-	const half = Math.ceil(ctx.sampleRate*0.015), length = 2*half+1;
+export function octaveImpulses(rate: number) {
+	const half = Math.ceil(rate*0.015), length = 2*half+1;
 	let previous = new Float32Array(length);
-	const responses = bands.map((f,band) => {
-		const low = new Float32Array(length), cutoff = f*Math.SQRT2/ctx.sampleRate;
+	return bands.map((f,band) => {
+		const low = new Float32Array(length), cutoff = f*Math.SQRT2/rate;
 		if (band === bands.length-1) low[half] = 1;
 		else {
 			let sum = 0;
@@ -101,18 +98,16 @@ function octaveImpulses(ctx: BaseAudioContext) {
 		}
 		// Successive differences telescope to a single delayed unit impulse
 		// at unity gain: adjacent octave paths have exactly the same phase.
-		const buffer = ctx.createBuffer(1,length,ctx.sampleRate), out = buffer.getChannelData(0);
+		const out = new Float32Array(length);
 		for (let i=0; i<length; i++) out[i] = low[i]!-previous[i]!;
 		previous = low;
-		return buffer;
+		return out;
 	});
-	impulseCache.set(ctx,responses);
-	return responses;
 }
 
-export function trainPropagation(ctx: BaseAudioContext, output: AudioNode) {
+export function trainPropagation(ctx: BaseAudioContext, output: AudioNode, impulses: AudioBuffer[]) {
 	const input = ctx.createGain();
-	const paths = octaveImpulses(ctx).map(buffer => {
+	const paths = impulses.map(buffer => {
 		const filter = ctx.createConvolver(), level = ctx.createGain();
 		filter.normalize = false;
 		filter.buffer = buffer;
