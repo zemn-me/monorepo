@@ -313,8 +313,8 @@ export function Room() {
 				<TimeEye ref={clockMark} />
 				<HeraldicShield
 					ref={shield}
-					fill="#161513"
-					fieldColor="#e5b849"
+					fill="#000"
+					fieldColor="#fff"
 				/>
 			</div>
 			<div ref={overlay} data-letter-overlay="">{entrance === 'page' && loading}</div>

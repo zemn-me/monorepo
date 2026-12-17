@@ -121,7 +121,28 @@ export function hangWallArt(workshop: SceneWorkshop, arms: HTMLImageElement, hig
 		bevelSegments: 2,
 		curveSegments: 24,
 	});
-	// Map the timber and painted device onto the same continuous surface.
+	// The black-and-white SVG is the heraldic pattern. Use the same impression
+	// for the pigments and their finish so even the small counterchanged eyes align.
+	function impression(ink: readonly number[], field: readonly number[]) {
+		const canvas = document.createElement('canvas');
+		canvas.width = arms.width;
+		canvas.height = arms.height;
+		const ctx = canvas.getContext('2d')!;
+		ctx.drawImage(arms, 0, 0);
+		const raster = ctx.getImageData(0, 0, canvas.width, canvas.height);
+		for (let i = 0; i < raster.data.length; i += 4) {
+			const coverage = raster.data[i]! / 255;
+			for (let channel = 0; channel < 3; channel++)
+				raster.data[i + channel] = T.MathUtils.lerp(ink[channel]!, field[channel]!, coverage);
+		}
+		ctx.putImageData(raster, 0, 0);
+		return canvas;
+	}
+	function stamp(ctx: CanvasRenderingContext2D, w: number, h: number, image: HTMLCanvasElement) {
+		const width = w * 0.69;
+		ctx.drawImage(image, (w - width) / 2, h * 0.12, width, width * image.height / image.width);
+	}
+	let pigment: HTMLCanvasElement | undefined, varnish: HTMLCanvasElement | undefined;
 	const face = surface(600, 760, (ctx, w, h) => {
 		const grain: unknown = dark.map?.image;
 		if (!(grain instanceof HTMLImageElement))
@@ -129,24 +150,24 @@ export function hangWallArt(workshop: SceneWorkshop, arms: HTMLImageElement, hig
 		ctx.drawImage(grain, 0, 0, w, h);
 		ctx.fillStyle = 'rgba(65, 31, 12, 0.30)';
 		ctx.fillRect(0, 0, w, h);
-		const paintedWidth = w * 0.69;
-		const paintedHeight = (paintedWidth * arms.height) / arms.width;
-		ctx.drawImage(
-			arms,
-			(w - paintedWidth) / 2,
-			h * 0.12,
-			paintedWidth,
-			paintedHeight
-		);
+		stamp(ctx, w, h, pigment ??= impression([21, 20, 18], [232, 181, 68]));
 	}).texture;
-	face.anisotropy = 8;
+	// Three reads roughness from green and metalness from blue, both linear.
+	// Gold powder in a binder still scatters some diffuse light. The black
+	// enamel and the surrounding oak have dielectric highlights.
+	const finish = surface(600, 760, (ctx, w, h) => {
+		ctx.fillStyle = 'rgb(0,166,0)';
+		ctx.fillRect(0, 0, w, h);
+		stamp(ctx, w, h, varnish ??= impression([0, 128, 0], [0, 65, 195]));
+	}).texture;
+	finish.colorSpace = T.NoColorSpace;
 	const uv = carving.getAttribute('uv'),
 		pos = carving.getAttribute('position');
 	for (let i = 0; i < pos.count; i++)
 		uv.setXY(i, 0.5 + pos.getX(i) / width, 0.5 + pos.getY(i) / height);
 	const plaque = mesh(
 		carving,
-		mat(0xffffff, { map: face, roughness: 0.65 }),
+		mat(0xffffff, { map: face, roughness: 1, metalness: 1, roughnessMap: finish, metalnessMap: finish }),
 		shell.east + 0.35,
 		1.72,
 		shell.south + 0.003
