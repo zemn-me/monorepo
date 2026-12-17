@@ -55,18 +55,31 @@ function readingDesk() {
 	stage.dataset.readingHelp = 'Select a printed link';
 	document.body.append(stage);
 	const ink: string[] = [];
+	const positions = new Map<string, [number, number]>();
 	const context = new Proxy({
 		getTransform: () => ({ a: 1, b: 0, c: 0, d: 1 }),
-		fillText: (text: string) => ink.push(text),
+		fillText: (text: string, x: number, y: number) => { ink.push(text); positions.set(text, [x, y]); },
 		measureText: (text: string) => ({ width: text.length * 12 }),
 		createLinearGradient: () => ({ addColorStop() {} }),
 	}, { get: (target, key) => Reflect.get(target, key) ?? (() => {}) }) as unknown as CanvasRenderingContext2D;
 	const getContext = jest.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(context);
 	const w = createSceneWorkshop(new T.Scene(), new T.Texture(), new T.Texture(), new T.Texture());
-	w.surface = (width, height) => ({ width, height, redraw: paint => paint?.(context, width, height), texture: new T.CanvasTexture(canvas) });
+	const printed = new Map<T.Texture, string[]>();
+	w.surface = (width, height) => {
+		const texture = new T.CanvasTexture(canvas);
+		return { width, height, texture, redraw(paint) {
+			const start = ink.length;
+			paint?.(context, width, height);
+			printed.set(texture, ink.slice(start));
+		} };
+	};
 	const eye = new T.PerspectiveCamera();
 	const reader = createBookHandling(w, [], new T.Box3(), undefined, eye, null, new T.Group(), new T.Object3D());
-	const controls = desktopWalk(canvas, eye, () => reader.isReading, () => true, () => 0, () => {}, key => reader.readKey(key), () => {});
+	function turningFaces() {
+		const leaf = reader.held.getObjectByName('Turning leaf');
+		return leaf?.children.map(face => printed.get(((face as T.Mesh).material as T.MeshStandardMaterial).map!)!);
+	}
+	const controls = desktopWalk(canvas, eye, () => reader.isReading, () => true, () => 0, () => {}, (key, repeating) => reader.readKey(key, repeating), () => {});
 	const book = new T.Mesh(w.cube, w.leather);
 	w.scene.add(book);
 	book.userData.body = book;
@@ -86,7 +99,7 @@ function readingDesk() {
 		getContext.mockRestore();
 		stage.remove();
 	}
-	return { book, stage, canvas, context, ink, frame, controls, reader, workshop: w, openToFirstSpread, close };
+	return { book, stage, canvas, context, eye, ink, positions, turningFaces, frame, controls, reader, workshop: w, openToFirstSpread, close };
 }
 
 test('cached window glass retains public print while a key register is read and revoked', async () => {
@@ -165,7 +178,7 @@ test('cached window glass retains public print while a key register is read and 
 });
 
 test('the keyboard follows a printed contents reference to a nonadjacent spread', () => {
-	const { book, stage, canvas, ink, frame, controls, openToFirstSpread, close } = readingDesk();
+	const { book, stage, canvas, ink, reader, controls, openToFirstSpread, close } = readingDesk();
 	book.userData.edition = edition('annual', [
 		{ label: 'Contents', pages: [], directory: [[{ label: 'Last letter', targets: [3] }]] },
 		{ label: 'Earlier letter', pages: [['Earlier text']] },
@@ -181,11 +194,154 @@ test('the keyboard follows a printed contents reference to a nonadjacent spread'
 		canvas.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
 		expect(stage.querySelector('[aria-live="polite"]')?.textContent).toBe('Last letter · 6');
 		canvas.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-		frame();
+		const now = performance.now();
+		for (let i = 1; i <= 4; i++) reader.animate(now + i * 50);
 		expect(ink).toContain('The selected letter');
+		expect(reader.held.getObjectByName('Turning leaf')).toBeUndefined();
 	} finally {
 		close();
 	}
+});
+
+test('rapid edge taps during opening and a turn land on every leaf in input order', () => {
+	const { book, reader, ink, frame, turningFaces, close } = readingDesk();
+	book.userData.edition = edition('letters', Array.from({length: 6}, (_, i) => ({
+		label: 'Letters', pages: [['Letter ' + (i + 1)]],
+	})), 'hardcover');
+	try {
+		reader.openItem(book, null);
+		frame();
+		const edge = (right: boolean) => reader.readSpread(right ? 0.97 : 0.03, 0.5);
+		edge(true); // Lift the cover.
+		edge(true); edge(true); // While opening.
+		const now = performance.now() + 900;
+		reader.animate(now);
+		edge(true); edge(false); edge(true); // While the first leaf is still in flight.
+		const folios: string[] = [];
+		for (let i = 1; i <= 5; i++) {
+			folios.push(turningFaces()![1]!.at(-1)!);
+			reader.animate(now + i * 100 - 50);
+			reader.animate(now + i * 100);
+		}
+		expect(folios).toEqual(['2', '4', '6', '4', '6']);
+		expect(ink.slice(-2)).toEqual(['Letter 3', '6']);
+		expect(reader.held.getObjectByName('Turning leaf')).toBeUndefined();
+	} finally { close(); }
+});
+
+test('printed contents and individual index folios riffle through adjacent leaves in either direction', () => {
+	const { book, reader, positions, turningFaces, openToFirstSpread, close } = readingDesk();
+	book.userData.edition = edition('directory', [
+		{ label: 'Contents', pages: [], directory: [[{ label: 'Index', targets: [5] }]] },
+		...['Two', 'Three', 'Four'].map(label => ({ label, pages: [[label]] })),
+		{ label: 'Index', pages: [], directory: [[{ label: 'Record', targets: [1, 2] }]] },
+	], 'journal');
+	function clickFolio(number: string) {
+		const [x, y] = positions.get(number)!;
+		reader.readSpread((x + 5) / 1536, 1 - (y - 9) / 864);
+	}
+	try {
+		openToFirstSpread();
+		clickFolio('10');
+		const now = performance.now();
+		const leaves: string[] = [];
+		for (let i = 1; i <= 4; i++) {
+			leaves.push(turningFaces()![1]![0]!);
+			reader.animate(now + i * 100 - 50);
+			reader.animate(now + i * 100);
+		}
+		expect(leaves).toEqual(['Two', 'Three', 'Four', 'Index']);
+		clickFolio('4'); // Second number on the same printed index row.
+		const reverse: string[] = [];
+		for (let i = 1; i <= 3; i++) {
+			reverse.push(turningFaces()![1]![0]!);
+			reader.animate(now + 450 + i * 100);
+			reader.animate(now + 500 + i * 100);
+		}
+		expect(reverse).toEqual(['Four', 'Three', 'Two']);
+		expect(reader.held.getObjectByName('Turning leaf')).toBeUndefined();
+	} finally { close(); }
+});
+
+test('the tilted binding fits a portrait camera and transfers visible paper thickness across the gutter', () => {
+	const { book, eye, reader, workshop, frame, openToFirstSpread, close } = readingDesk();
+	eye.aspect = 0.52;
+	eye.updateProjectionMatrix();
+	book.userData.edition = edition('annual', Array.from({length: 94}, () => ({
+		label: 'Annual', pages: [['Record']],
+	})), 'journal');
+	try {
+		openToFirstSpread();
+		workshop.scene.updateMatrixWorld(true);
+		const foot = reader.spread.localToWorld(new T.Vector3(0, -0.175, 0));
+		const head = reader.spread.localToWorld(new T.Vector3(0, 0.175, 0));
+		expect(foot.z - head.z).toBeGreaterThan(0.04);
+		const point = new T.Vector3(0.3, -0.17, 0);
+		const projected = reader.spread.localToWorld(point).project(eye);
+		expect(Math.abs(projected.x)).toBeLessThan(1);
+		expect(Math.abs(projected.y)).toBeLessThan(1);
+		const ray = new T.Raycaster();
+		ray.setFromCamera(new T.Vector2(projected.x, projected.y), eye);
+		expect(ray.intersectObject(reader.spread)[0]!.uv!.x).toBeGreaterThan(0.95);
+		const blocks: T.Mesh[] = [];
+		reader.held.traverse(part => { if (part instanceof T.Mesh && part.material === workshop.paper) blocks.push(part); });
+		blocks.sort((a, b) => a.position.x - b.position.x);
+		const thickness = blocks.map(part => part.scale.z);
+		for (let i = 0; i < 40; i++) { reader.turnPage(1); frame(); }
+		expect(blocks[0]!.scale.z).toBeGreaterThan(thickness[0]! + 0.004);
+		expect(blocks[1]!.scale.z).toBeLessThan(thickness[1]! - 0.004);
+		expect(blocks[0]!.scale.z + blocks[1]!.scale.z).toBeCloseTo(thickness[0]! + thickness[1]!, 6);
+	} finally { close(); }
+});
+
+test('held arrows accelerate after a delay, stop on release and blur, and stay in the binding', () => {
+	const { book, canvas, reader, controls, openToFirstSpread, close } = readingDesk();
+	book.userData.edition = edition('letters', Array.from({length: 60}, (_, i) => ({
+		label: 'Letters', pages: [['Letter ' + i]],
+	})), 'journal');
+	let page = 0;
+	book.userData.readRegisterPage = (index: number) => { page = index; };
+	jest.useFakeTimers();
+	try {
+		openToFirstSpread();
+		canvas.focus();
+		function key(type: string, key: string) {
+			const event = new KeyboardEvent(type, { key, bubbles: true });
+			Object.defineProperty(event, 'timeStamp', {value: performance.now()});
+			canvas.dispatchEvent(event);
+		}
+		function advance(frames: number) {
+			for (let i = 0; i < frames; i++) {
+				jest.advanceTimersByTime(16);
+				reader.animate(performance.now());
+				controls.advance(0.016, 0.016, performance.now());
+			}
+		}
+		key('keydown', 'ArrowRight');
+		advance(20); // 320 ms, still on the first turn.
+		expect(page).toBe(1);
+		advance(45);
+		const early = page - 1;
+		advance(65);
+		expect(page - 1 - early).toBeGreaterThan(early);
+		key('keyup', 'ArrowRight');
+		advance(10);
+		const released = page;
+		advance(100);
+		expect(page).toBe(released);
+		key('keydown', 'ArrowLeft');
+		advance(45);
+		window.dispatchEvent(new Event('blur'));
+		advance(10);
+		const blurred = page;
+		expect(blurred).toBeLessThan(released);
+		advance(100);
+		expect(page).toBe(blurred);
+		key('keydown', 'ArrowRight');
+		advance(800);
+		expect(page).toBe(61);
+		expect(reader.isReading).toBe(true);
+	} finally { jest.useRealTimers(); close(); }
 });
 
 test('advancing at a loading spread waits for the first new key history', () => {
