@@ -31,18 +31,21 @@ export function endpaperDesign(id: string) {
 	};
 }
 
-function* makeSheet(id: string, back: boolean) {
+const logicalWidth = 1536, logicalHeight = 864;
+
+function* makeSheet(id: string, back: boolean, width: number, height: number) {
 	const sheet = document.createElement('canvas');
-	sheet.width = 1536;
-	sheet.height = 864;
+	sheet.width = width;
+	sheet.height = height;
 	const paper = sheet.getContext('2d')!;
+	paper.scale(width / logicalWidth, height / logicalHeight);
 	const { technique, inks } = endpaperDesign(id);
 	const random = seededRandom(id + (back ? '/back' : '/front'));
 	paper.fillStyle = inks[0];
-	paper.fillRect(0, 0, sheet.width, sheet.height);
+	paper.fillRect(0, 0, logicalWidth, logicalHeight);
 	// Cut the matching ends from different parts of the same stock.
 	if (back) {
-		paper.translate(sheet.width, sheet.height);
+		paper.translate(logicalWidth, logicalHeight);
 		paper.rotate(Math.PI);
 	}
 	paper.translate(-random() * 90, -random() * 50);
@@ -63,36 +66,46 @@ function* makeSheet(id: string, back: boolean) {
 export function createEndpaperPrinter() {
 	let binding: string | undefined;
 	const sheets = new Map<boolean, HTMLCanvasElement>();
-	let work: ReturnType<typeof makeSheet> | undefined;
-	let back = false;
+	function job(id: string, back: boolean, width: number, height: number) {
+		return {back, width, height, strokes: makeSheet(id, back, width, height)};
+	}
+	let pending: ReturnType<typeof job>[] = [];
 	return {
 		prepare(id: string) {
 			if (binding === id) return;
 			binding = id;
 			sheets.clear();
-			back = false;
-			work = makeSheet(id, false);
+			pending = [false, true].map(back => job(id, back, logicalWidth, logicalHeight));
 		},
 		advance() {
-			if (!work || binding === undefined) return;
+			const next = pending[0];
+			if (!next) return;
 			const deadline = performance.now() + 1.5;
 			do {
-				const step = work.next();
+				const step = next.strokes.next();
 				if (step.done) {
-					sheets.set(back, step.value);
-					const completed = back;
-					work = back ? undefined : makeSheet(binding, true);
-					back = true;
-					return completed;
+					sheets.set(next.back, step.value);
+					pending.shift();
+					return next.back;
 				}
 			} while (performance.now() < deadline);
 		},
 		draw(c: CanvasRenderingContext2D, id: string, back: boolean) {
 			const sheet = sheets.get(back);
-			if (sheet && id === binding) c.drawImage(sheet, 0, 0);
+			if (binding === id) {
+				const scale = c.getTransform();
+				const width = Math.ceil(logicalWidth * Math.hypot(scale.a, scale.b));
+				const height = Math.ceil(logicalHeight * Math.hypot(scale.c, scale.d));
+				const current = pending.find(task => task.back === back) ?? sheet;
+				if (!current || width > current.width || height > current.height) {
+					pending = pending.filter(task => task.back !== back);
+					pending.unshift(job(id, back, Math.max(width, current?.width ?? 0), Math.max(height, current?.height ?? 0)));
+				}
+			}
+			if (sheet && id === binding) c.drawImage(sheet, 0, 0, logicalWidth, logicalHeight);
 			else {
 				c.fillStyle = endpaperDesign(id).inks[0];
-				c.fillRect(0, 0, 1536, 864);
+				c.fillRect(0, 0, logicalWidth, logicalHeight);
 			}
 			c.strokeStyle = '#685443';
 			c.lineWidth = 10;
