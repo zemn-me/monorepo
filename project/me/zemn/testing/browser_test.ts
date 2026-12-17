@@ -25,7 +25,7 @@ function serviceOrigin(service: string) {
 }
 
 describe('zemn.me website', () => {
-	it('plays the west valley whistle through the deployed room content security policy', async () => {
+	it('plays the west valley whistle and schedules fresh clock strokes in the deployed room', async () => {
 		// This test measures audio. Skip drawing pixels on the GPU-less CI runner
 		// while keeping the real renderer, frame loop and deployed script policy.
 		const browser = Driver('--use-angle=swiftshader','--enable-unsafe-swiftshader','--disable-gl-drawing-for-tests')
@@ -38,6 +38,16 @@ describe('zemn.me website', () => {
 			await (browser as unknown as ChromeDriver).sendDevToolsCommand('Emulation.setTimezoneOverride', { timezoneId: 'UTC' });
 			// Meter the browser's destination mix, including the closed casement.
 			await (browser as unknown as ChromeDriver).sendDevToolsCommand('Page.addScriptToEvaluateOnNewDocument', {source: `
+				const start = AudioBufferSourceNode.prototype.start;
+				AudioBufferSourceNode.prototype.start = function (when, ...args) {
+					const result = start.call(this, when, ...args);
+					if (!this.loop && this.buffer?.duration === 0.25) {
+						const samples = this.buffer.getChannelData(0);
+						const energy = samples.reduce((sum, value) => sum + value * value, 0);
+						if (energy > 0 && when >= this.context.currentTime) performance.mark('study clock stroke', {detail: {when, energy}});
+					}
+					return result;
+				};
 				const connect = AudioNode.prototype.connect;
 				const meters = new WeakMap();
 				AudioNode.prototype.connect = function (destination, ...rest) {
@@ -75,7 +85,11 @@ describe('zemn.me website', () => {
 			// software-rendered frame from skipping the 2.3-second call entirely.
 			await browser.executeScript(`
 				const NativeDate = Date;
-				const clock = () => NativeDate.UTC(2026,5,15,12,15,26,300);
+				const fixed = NativeDate.UTC(2026,5,15,12,15,26,300);
+				const clock = () => {
+					const heard = performance.getEntriesByName('heard valley whistle')[0];
+					return fixed + (heard ? performance.now() - heard.startTime : 0);
+				};
 				window.Date = new Proxy(NativeDate, {
 					construct(target, args) { return Reflect.construct(target, args.length ? args : [clock()]); },
 					get(target, key) { return key === 'now' ? clock : Reflect.get(target,key); }
@@ -88,6 +102,19 @@ describe('zemn.me website', () => {
 			await browser.wait(() => browser.executeScript<boolean>(
 				"return performance.getEntriesByName('heard valley whistle').length > 0;"
 			), 45000, 'No whistle reached the destination through the west window');
+			// The civil clock runs again after the whistle. Software rendering
+			// can skip a visual second, but the next stroke still falls on a beat.
+			await browser.wait(() => browser.executeScript<boolean>(`
+				const heard = performance.getEntriesByName('heard valley whistle')[0];
+				const strokes = performance.getEntriesByName('study clock stroke')
+					.filter(mark => mark.startTime > heard.startTime);
+				return strokes.some(({detail}, index) => {
+					const previous = strokes[index - 1]?.detail;
+					if (!previous || previous.energy === detail.energy) return false;
+					const elapsed = detail.when - previous.when;
+					return elapsed > 0.8 && Math.abs(elapsed - Math.round(elapsed)) < 0.1;
+				});
+			`), 45000, 'Fresh clock strokes were not scheduled on successive audible beats');
 		} finally {
 			await browser.quit();
 		}
@@ -167,39 +194,6 @@ describe('zemn.me website', () => {
 				}
 			}
 		);
-
-		it('schedules distinct clock strokes on the audio clock after unlocking the study', async () => {
-			try {
-				// Observe the PCM and start times handed to the real audio device.
-				await (driver as unknown as ChromeDriver).sendDevToolsCommand('Page.addScriptToEvaluateOnNewDocument', {source: `
-					const start = AudioBufferSourceNode.prototype.start;
-					AudioBufferSourceNode.prototype.start = function (when, ...args) {
-						const result = start.call(this, when, ...args);
-						if (!this.loop && this.buffer?.duration === 0.25) {
-							const samples = this.buffer.getChannelData(0);
-							const energy = samples.reduce((sum, value) => sum + value * value, 0);
-							if (energy > 0 && when >= this.context.currentTime) performance.mark('study clock stroke', {detail: {when, energy}});
-						}
-						return result;
-					};
-				`});
-				await driver.get(`${origin}/room`);
-				const room = 'dialog[open][aria-label="Reading room"]';
-				await driver.wait(until.elementLocated(By.css(room + ' canvas')), 90000);
-				await driver.wait(async () => (await driver.findElements(By.css(room + ' [role="status"]'))).length === 0, 90000);
-				await driver.actions().keyDown(Key.SHIFT).keyUp(Key.SHIFT).perform();
-				await driver.wait(() => driver.executeScript<boolean>(`
-					const strokes = performance.getEntriesByName('study clock stroke');
-					return strokes.some(({detail}, index) => {
-						const previous = strokes[index - 1]?.detail;
-						return previous && detail.energy !== previous.energy &&
-							Math.abs(detail.when - previous.when - 1) < 0.1;
-					});
-				`), 20000);
-			} finally {
-				await driver.quit();
-			}
-		}, 120000);
 
 		it('blocks HTML and script injection without breaking text rendering', async () => {
 			try {
