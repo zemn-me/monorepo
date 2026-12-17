@@ -26,7 +26,7 @@ export function closedCase(format: ReturnType<typeof journalFormat>, spineOut: b
 	return geometry;
 }
 
-type BoundBook = T.Mesh<T.BufferGeometry, T.MeshStandardMaterial | T.MeshStandardMaterial[]>;
+export type BoundBook = T.Mesh<T.BufferGeometry, T.MeshStandardMaterial | T.MeshStandardMaterial[]>;
 
 function coverCloth(body: BoundBook) {
 	return Array.isArray(body.material) ? body.material[0]! : body.material;
