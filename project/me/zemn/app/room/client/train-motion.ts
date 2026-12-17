@@ -1,6 +1,6 @@
 // The line is compressed like the surrounding west hillside. The surveyed
 // locomotive, wheels, timetable and sound propagation use uncompressed metres.
-export const railwayScale = 0.14, passDuration = 116, whistleAt = 24;
+export const railwayScale = 0.14, whistleAt = 24;
 export const driverRadius = 0.775, exhaustsPerTurn = 4, referenceExhaustHz = 3.5;
 export const driverCircumference = 2*Math.PI*driverRadius;
 export const railHeight = 6.19;
@@ -18,8 +18,10 @@ for (let i=1; i<=410; i++) {
 	route.push(route[i-1]! + Math.hypot(stepZ,trackX(z)-trackX(z-stepZ))/railwayScale);
 }
 const start = route[40]!, length = route[388]!-start;
-const initialSpeed = 2.45;
-const acceleration = 2*(length-initialSpeed*passDuration)/passDuration**2;
+const metresPerSecondPerMph = 0.44704;
+const initialSpeed = 18*metresPerSecondPerMph, finalSpeed = 25*metresPerSecondPerMph;
+export const passDuration = 2*length/(initialSpeed+finalSpeed);
+const acceleration = (finalSpeed-initialSpeed)/passDuration;
 export function trainSpeed(t: number) { return initialSpeed + acceleration*t; }
 export function trainDistance(t: number) { return t*(initialSpeed + 0.5*acceleration*t); }
 export function trainTime(distance: number) {

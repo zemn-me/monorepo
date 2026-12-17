@@ -909,13 +909,13 @@ test('a visitor joining the local quarter-past service sees the moving engine ac
 	// Kathmandu's quarter-hour offset puts the pass at 06:30 UTC.
 	visit('2026-08-01T06:29:59Z','Asia/Kathmandu');
 	expect(train.visible).toBe(false);
-	visit('2026-08-01T06:30:40Z','Asia/Kathmandu');
+	visit('2026-08-01T06:30:24Z','Asia/Kathmandu');
 	expect(train.visible).toBe(true);
 	const approach = engine.position.clone();
-	visit('2026-08-01T06:31:10Z','Asia/Kathmandu');
+	visit('2026-08-01T06:30:38Z','Asia/Kathmandu');
 	// The engine comes out of the cutting and gathers speed across the field.
-	expect(engine.position.z-approach.z).toBeGreaterThan(20);
-	expect(engine.position.z-approach.z).toBeLessThan(23);
+	expect(engine.position.z-approach.z).toBeGreaterThan(17);
+	expect(engine.position.z-approach.z).toBeLessThan(20);
 	const eye = new T.Vector3(0,1.64,0.5);
 	const line = engine.position.clone().add(new T.Vector3(0,0.43,0)).sub(eye);
 	const jamb = eye.clone().addScaledVector(line,3/line.x);
@@ -926,7 +926,7 @@ test('a visitor joining the local quarter-past service sees the moving engine ac
 	const ground = scene.getObjectByName('Estate pasture')!;
 	const ray = new T.Raycaster(eye,line.clone().normalize(),0,line.length());
 	expect(ray.intersectObject(ground)).toHaveLength(0);
-	visit('2026-08-01T06:31:56Z','Asia/Kathmandu');
+	visit('2026-08-01T06:31:04Z','Asia/Kathmandu');
 	expect(train.visible).toBe(false);
 	visit('2026-08-01T07:30:30Z','Asia/Kathmandu');
 	expect(train.visible).toBe(false);

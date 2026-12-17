@@ -1,4 +1,4 @@
-import { driverCircumference, exhaustsPerTurn, railPosition, railwayScale, trainDistance, trainSpeed, trainTime } from './train-motion.js';
+import { driverCircumference, exhaustsPerTurn, passDuration, railPosition, railwayScale, trainDistance, trainSpeed, trainTime } from './train-motion.js';
 import { heardTrain } from './train-sound.js';
 import { expect, test } from '@jest/globals';
 import { centralRug, deskRug } from './room-dimensions.js';
@@ -40,22 +40,24 @@ test('the engine accelerates along track chainage and its four exhaust strokes f
 		return Math.hypot(b.x-a.x,b.z-a.z)/(0.2*railwayScale);
 	};
 	expect(speedAt(18)).toBeCloseTo(trainSpeed(18),1);
-	expect(speedAt(90)).toBeCloseTo(trainSpeed(90),1);
-	expect(speedAt(90)).toBeGreaterThan(2*speedAt(18));
-	const turn = trainTime(trainDistance(70)+driverCircumference)-70;
-	expect(exhaustsPerTurn/turn).toBeCloseTo(4.8,1);
+	expect(speedAt(55)).toBeCloseTo(trainSpeed(55),1);
+	expect(trainSpeed(0)/0.44704).toBeCloseTo(18,5);
+	expect(trainSpeed(passDuration)/0.44704).toBeCloseTo(25,5);
+	expect(passDuration).toBeCloseTo(63.6,1);
+	const turn = trainTime(trainDistance(35)+driverCircumference)-35;
+	expect(exhaustsPerTurn/turn).toBeCloseTo(8.0,1);
 	expect(trainTime(trainDistance(35))).toBeCloseTo(35,8);
 });
 
 test('arrival phase and Doppler agree for approach, recession and a walking listener', () => {
 	const ear = {x:0,y:1.64,z:0.5};
-	const approaching = heardTrain(24,ear), receding = heardTrain(105,ear);
+	const approaching = heardTrain(24,ear), receding = heardTrain(57,ear);
 	expect(approaching.doppler).toBeGreaterThan(1);
 	expect(receding.doppler).toBeLessThan(1);
 	expect(approaching.emitted+approaching.range/343).toBeCloseTo(24,5);
-	expect(receding.emitted+receding.range/343).toBeCloseTo(105,5);
-	const besideTrack = railPosition(trainDistance(70)+2.9);
-	const nearby = heardTrain(70,{x:besideTrack.x+1,y:6.73,z:besideTrack.z});
+	expect(receding.emitted+receding.range/343).toBeCloseTo(57,5);
+	const besideTrack = railPosition(trainDistance(40)+2.9);
+	const nearby = heardTrain(40,{x:besideTrack.x+1,y:6.73,z:besideTrack.z});
 	expect(nearby.range).toBeLessThan(8);
 	const walking = {x:1.4,y:0,z:0}, dt = 0.01;
 	const a = heardTrain(24,ear,walking);
