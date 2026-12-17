@@ -1,4 +1,5 @@
 import { driverCircumference, exhaustsPerTurn, passDuration, railPosition, railwayScale, trainDistance, trainSpeed, trainTime } from './train-motion.js';
+import { atmosphericLoss, diffractionLoss, sashTransmission, speedOfSound, terrainEdge } from './train-propagation.js';
 import { heardTrain } from './train-sound.js';
 import { expect, test } from '@jest/globals';
 import { centralRug, deskRug } from './room-dimensions.js';
@@ -54,8 +55,8 @@ test('arrival phase and Doppler agree for approach, recession and a walking list
 	const approaching = heardTrain(24,ear), receding = heardTrain(57,ear);
 	expect(approaching.doppler).toBeGreaterThan(1);
 	expect(receding.doppler).toBeLessThan(1);
-	expect(approaching.emitted+approaching.range/343).toBeCloseTo(24,5);
-	expect(receding.emitted+receding.range/343).toBeCloseTo(57,5);
+	expect(approaching.emitted+approaching.range/speedOfSound(20)).toBeCloseTo(24,5);
+	expect(receding.emitted+receding.range/speedOfSound(20)).toBeCloseTo(57,5);
 	const besideTrack = railPosition(trainDistance(40)+2.9);
 	const nearby = heardTrain(40,{x:besideTrack.x+1,y:6.73,z:besideTrack.z});
 	expect(nearby.range).toBeLessThan(8);
@@ -68,4 +69,33 @@ test('arrival phase and Doppler agree for approach, recession and a walking list
 	// whether the listener joined this frame or heard the preceding frame.
 	const beats = (trainDistance(b.emitted)-trainDistance(a.emitted))*exhaustsPerTurn/driverCircumference;
 	expect(beats/dt).toBeCloseTo(a.speed*exhaustsPerTurn/driverCircumference*a.doppler,2);
+});
+
+test('air absorption matches the 1 kHz ISO table and cooler air delays the whistle', () => {
+	const weather = {temp:-20,cloud:0,wet:0,mist:0};
+	const loss = atmosphericLoss(weather);
+	expect(loss[3]! * 1000).toBeCloseTo(9.14,2);
+	expect(loss[6]!).toBeGreaterThan(loss[0]!);
+	const eye = {x:0,y:1.64,z:0.5};
+	expect(heardTrain(25,eye,undefined,-20).emitted).toBeLessThan(heardTrain(25,eye,undefined,20).emitted);
+});
+
+test('window transmission combines glass, joint leakage and actual opening area as energy', () => {
+	const wallOpening = 2.72*(2.40-0.92);
+	const openLights = 5*(2.72/5-0.064-0.006)*(2.40-0.92-0.066)*(1-Math.cos(0.485*Math.PI));
+	for (const [band,loss] of [17,20,26,32,33,26].entries()) {
+		const shut = 0.004+0.996*10**(-loss/10);
+		for (const area of [0,0.04,openLights,wallOpening]) {
+			const opening = area/wallOpening;
+			expect(sashTransmission(band,area)**2).toBeCloseTo(opening+(1-opening)*shut,6);
+		}
+	}
+});
+
+test('terrain diffraction follows the highest intervening ridge and its Fresnel clearance', () => {
+	const eye = {x:-5,y:2,z:0}, engine = {x:5,y:2,z:0};
+	const loss = (h: number,hz: number) => diffractionLoss(terrainEdge(eye,engine,()=>h),hz,343);
+	expect(loss(-2,125)).toBe(0);
+	expect(loss(2,1000)).toBeCloseTo(6.03,1);
+	expect(loss(3,4000)).toBeGreaterThan(loss(3,125));
 });

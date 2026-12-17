@@ -1,3 +1,4 @@
+import type { TerrainHeight, TrainWeather } from './train-propagation.js';
 import { soundTrain, trainBuffers } from './train-sound.js';
 import type { StepMotion } from './walking-motion.js';
 import { rainExposure, type HearthDraught, type Wind } from './wind.js';
@@ -91,7 +92,8 @@ export function createStudyAudio() {
 		passing?.close();
 		passing = undefined;
 	}
-	function train(seconds: number | undefined, position: Point | undefined, ear: Point, openArea: number) {
+	function train(seconds: number | undefined, position: Point | undefined, ear: Point, openArea: number,
+		weather: TrainWeather, terrain: TerrainHeight) {
 		if (!ctx || !acoustics || closed || ctx.state !== 'running' || document.hidden ||
 			seconds === undefined || !position) {
 			if (passing || preparation !== undefined) stopTrain();
@@ -104,8 +106,8 @@ export function createStudyAudio() {
 			return;
 		}
 		if (passing && Math.abs(seconds-passing.startSeconds-(ctx.currentTime-passing.started)) > 0.25) stopTrain();
-		passing ??= soundTrain(ctx,acoustics,seconds,ear,buffers);
-		passing.update(seconds,ear,openArea);
+		passing ??= soundTrain(ctx,acoustics,seconds,ear,buffers,weather.temp);
+		passing.update(seconds,ear,openArea,weather,terrain);
 	}
 	function pause() {
 		stopTrain();

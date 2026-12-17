@@ -385,7 +385,7 @@ export async function createReadingRoom(
 			viewer.getWorldQuaternion(orientation);
 			forward.set(0, 0, -1).applyQuaternion(orientation);
 			up.set(0, 1, 0).applyQuaternion(orientation);
-			sound.train(seconds, train, ear, train ? windows[1]!.openArea : 0);
+			sound.train(seconds, train, ear, train ? windows[1]!.openArea : 0, displayed, weather.terrainHeight);
 			sound.update(
 				ear,
 				forward,

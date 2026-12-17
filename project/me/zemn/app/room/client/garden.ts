@@ -1224,6 +1224,7 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 	return {
 		target,
 		advanceTrain,
+		terrainHeight: pastureHeight,
 		groundTarget,
 		setPassage(open:boolean) {
 			const angle=open ? -Math.PI/2 : 0;
