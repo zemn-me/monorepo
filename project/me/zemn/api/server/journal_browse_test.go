@@ -346,6 +346,24 @@ func TestVolumePickupPrintsPublishedSummaryBeforeItsRecording(t *testing.T) {
 	}
 }
 
+func TestVolumePrintsSummaryWithoutTranscriptText(t *testing.T) {
+	id := uuid.New()
+	entry := JournalStoredEntry{Id: id.String(), Status: JournalEntryStatusReady, Summary: &JournalSummary{
+		Blocks: []JournalSummaryBlock{{Markdown: "A synopsis."}},
+	}}
+	records := []JournalStoredRecord{{Entry: &entry}}
+	inventory := printedJournal(records, GetJournalParams{}, time.Now()).(GetJournal200JSONResponse)
+	encoded, err := json.Marshal((*inventory.Browse.PrintInventory)[0])
+	if err != nil || !strings.Contains(string(encoded), `"wordRuns":[]`) {
+		t.Fatalf("invalid empty transcript: %s %v", encoded, err)
+	}
+	pickup := selectedJournalVolume(records, GetJournalParams{RecordingIds: &[]uuid.UUID{id},
+		IncludeSummaries: ptr(true), FirstCharacter: ptr(0), EndCharacter: ptr(10)}).(GetJournal200JSONResponse)
+	if got := (*pickup.Browse.PrintedEntries)[0].Paragraphs; !slices.Equal(got, []string{"A synopsis."}) {
+		t.Fatal(got)
+	}
+}
+
 func TestVolumePickupRequiresVolumesView(t *testing.T) {
 	s, _, ctx, entries, _ := journalKnowledgeFixture(t)
 	params := GetJournalParams{RecordingIds: &[]uuid.UUID{uuid.MustParse(entries[0].Id)},
