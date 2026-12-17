@@ -2,7 +2,7 @@ import { expect, test } from '@jest/globals';
 import * as T from 'three';
 import { createRoomControls } from './room-controls.js';
 import { blocksFootprint } from './room-dimensions.js';
-import { buildClock, connectClockHood } from './clock.js';
+import { buildClock, connectClockDoor } from './clock.js';
 import { buildDoorway, doorway } from './doorway.js';
 import { createSceneWorkshop } from './scene-workshop.js';
 
@@ -41,7 +41,7 @@ test('the glazed hood swings clear of the fixed case and ticking hands in both d
 	});
 	w.finishStaticMeshes();
 	const hoodTargets: T.Mesh[] = [];
-	connectClockHood(clock, hoodTargets, undefined, '', () => {});
+	connectClockDoor(clock.hood, hoodTargets, undefined, '', () => {});
 	const glass = hoodTargets.find(part => part.geometry instanceof T.CircleGeometry)!;
 	expect(glass.castShadow).toBe(false);
 	expect(hoodTargets.find(part => part.geometry instanceof T.TorusGeometry)!.castShadow).toBe(true);
@@ -51,11 +51,11 @@ test('the glazed hood swings clear of the fixed case and ticking hands in both d
 	ray.ray.origin.z -= 0.5;
 	expect(ray.intersectObjects(hoodTargets)[0]?.object).toBe(glass);
 	for (const opening of [true, false]) {
-		expect(clock.toggleHood()).toBe(opening);
+		expect(clock.hood.toggle()).toBe(opening);
 		let catches = 0;
 		for (let frame = 0; frame < 110; frame++) {
 			const previous = hood.rotation.y;
-			if (clock.advanceHood(1 / 60)) catches++;
+			if (clock.hood.advance(1 / 60)) catches++;
 			expect((hood.rotation.y - previous) * (opening ? -1 : 1)).toBeGreaterThanOrEqual(0);
 			expect(Math.abs(hood.rotation.y - previous)).toBeLessThan(0.21);
 			clock.setTime(frame / 12, frame % 60, frame * 17);
@@ -106,19 +106,36 @@ test('the upper door preserves the trunk sightline and the room exit target', ()
 	const clock = buildClock(w, {} as HTMLImageElement);
 	buildDoorway(w, targets);
 	const hoodTargets: T.Mesh[] = [];
-	connectClockHood(clock, hoodTargets, undefined, '', () => {});
+	connectClockDoor(clock.hood, hoodTargets, undefined, '', () => {});
 	targets.push(...hoodTargets);
 	const trunk = new T.Raycaster(new T.Vector3(clock.movementPosition.x, 1.03, 2.5), new T.Vector3(0, 0, 1));
 	const exit = new T.Raycaster(new T.Vector3(doorway.x, 1.03, 2.5), new T.Vector3(0, 0, 1));
 	w.scene.updateMatrixWorld(true);
 	const lowerPane = trunk.intersectObjects(w.scene.children, true)[0]!.object;
 	for (const open of [true, false]) {
-		expect(clock.toggleHood()).toBe(open);
-		clock.advanceHood(2);
+		expect(clock.hood.toggle()).toBe(open);
+		clock.hood.advance(2);
 		w.scene.updateMatrixWorld(true);
 		expect(trunk.intersectObjects(w.scene.children, true)[0]!.object).toBe(lowerPane);
 		expect(trunk.intersectObjects(hoodTargets)).toHaveLength(0);
 		expect(exit.intersectObjects(targets)[0]?.object.userData.action).toBe('leave');
+	}
+});
+
+test('opening the lower catch moves the pane away from the pendulum independently of the dial', () => {
+	const { w } = workshop();
+	const clock = buildClock(w, {} as HTMLImageElement);
+	const targets: T.Mesh[] = [];
+	connectClockDoor(clock.trunk, targets, undefined, '', () => {});
+	const pane = targets.find(part => part.geometry instanceof T.PlaneGeometry)!;
+	const closed = pane.getWorldPosition(new T.Vector3());
+	const ray = new T.Raycaster(closed.clone().add(new T.Vector3(0, 0, -0.5)), new T.Vector3(0, 0, 1));
+	for (const opening of [true, false]) {
+		pane.userData.useFitting(closed);
+		clock.trunk.advance(1, true);
+		w.scene.updateMatrixWorld(true);
+		expect(ray.intersectObject(pane).length > 0).toBe(!opening);
+		expect(clock.hood.group.rotation.y).toBe(0);
 	}
 });
 
@@ -127,7 +144,7 @@ test('the focusable hood button operates the dial door', () => {
 	const clock = buildClock(w, {} as HTMLImageElement);
 	const stage = document.createElement('div');
 	document.body.append(stage);
-	const control = connectClockHood(clock, [], stage, 'Glazed clock hood', () => {});
+	const control = connectClockDoor(clock.hood, [], stage, 'Glazed clock hood', () => {});
 	try {
 		const button = stage.querySelector('button')!;
 		stage.dispatchEvent(new KeyboardEvent('keydown', {key: 'Tab', bubbles: true}));
@@ -145,7 +162,7 @@ test('the focusable hood button operates the dial door', () => {
 		button.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true}));
 		// jsdom does not synthesize the native button click from a key event.
 		button.click();
-		expect(clock.advanceHood(0, true)).toBe(false);
+		expect(clock.hood.advance(0, true)).toBe(false);
 		expect(button.getAttribute('aria-pressed')).toBe('true');
 		expect(w.scene.getObjectByName('Glazed dial door')!.rotation.y).toBeCloseTo(-Math.PI / 2);
 		button.dispatchEvent(new KeyboardEvent('keydown', {key: ' ', bubbles: true}));
@@ -154,8 +171,8 @@ test('the focusable hood button operates the dial door', () => {
 
 
 
-		expect(clock.advanceHood(0, true)).toBe(true);
-		expect(clock.advanceHood(0, true)).toBe(false);
+		expect(clock.hood.advance(0, true)).toBe(true);
+		expect(clock.hood.advance(0, true)).toBe(false);
 		expect(button.getAttribute('aria-pressed')).toBe('false');
 		expect(w.scene.getObjectByName('Glazed dial door')!.rotation.y).toBe(0);
 	} finally {
@@ -179,7 +196,7 @@ test('a tap operates the visible brass catch but cannot reach through a solid', 
 	const targets: T.Object3D[] = [];
 	const clock = buildClock(w, {} as HTMLImageElement);
 	w.finishStaticMeshes();
-	const control = connectClockHood(clock, targets, stage, 'Glazed clock hood', () => {});
+	const control = connectClockDoor(clock.hood, targets, stage, 'Glazed clock hood', () => {});
 	const fixture = {
 		scene: w.scene, camera, stage, targets, rig: new T.Group(), floorTarget: new T.Object3D(),
 		renderer: { domElement: canvas, setSize() {} }, bookcase: {}, desk: { drawers: [], instruments: { travel: { value: 'Study' }, passageChanges: new EventTarget() } },
@@ -191,7 +208,7 @@ test('a tap operates the visible brass catch but cannot reach through a solid', 
 		canvas.onpointerdown!(at);
 		canvas.onpointerup!(at);
 		canvas.click();
-		clock.advanceHood(2);
+		clock.hood.advance(2);
 	}
 	try {
 		await input.connect(() => {});
@@ -211,7 +228,7 @@ test('a tap operates the visible brass catch but cannot reach through a solid', 
 		blocker.removeFromParent();
 		tap();
 		expect(door.rotation.y).toBeCloseTo(-Math.PI / 2);
-		expect(stage.querySelector('button[data-clock-hood]')!.getAttribute('aria-pressed')).toBe('true');
+		expect(stage.querySelector('button[data-clock-door]')!.getAttribute('aria-pressed')).toBe('true');
 	} finally {
 		input.disconnect();
 		control.disconnect();

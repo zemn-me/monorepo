@@ -44,7 +44,7 @@ import { buildWritingTable } from './writing-table.js';
 import { connectAccelerometer } from './accelerometer.js';
 import { buildInstrumentPanel } from './instrument-panel.js';
 import { rasterizeSvg } from './svg-image.js';
-import { buildClock, connectClockHood } from './clock.js';
+import { buildClock, connectClockDoor } from './clock.js';
 import { placeBiography } from './biography-book.js';
 import { loadGardenSpecimens } from './orchard-specimen.js';
 import { buildWindowWeather } from './window-weather.js';
@@ -216,7 +216,7 @@ export async function createReadingRoom(
 	);
 	const clock = record('clock', () => buildClock(workshop, logo, cabinetWalnut));
 	const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
-	let hoodControl: ReturnType<typeof connectClockHood> | undefined;
+	const clockControls: ReturnType<typeof connectClockDoor>[] = [];
 	placeBiography(workshop, profile, targets);
 	const bureau = record('bureau', () => buildChartBureau({
 		scene,
@@ -326,7 +326,7 @@ export async function createReadingRoom(
 		weather.setPassage(desk.instruments.travel.value==='Grounds');
 		bookcase.advance(dt, drawerMotion);
 		reading.animate(now);
-		hoodControl?.setReading(reading.isReading);
+		for (const control of clockControls) control.setReading(reading.isReading);
 		lighting.animate(now);
 		for (const sashWindow of windows) sashWindow.advance(dt);
 		instruments.advance(dt);
@@ -369,7 +369,8 @@ export async function createReadingRoom(
 		const draught = updateDraught(wind, indoorWindAt(wind, windows, hearth.position), dt);
 		const fireLevel = hearth.advance(heatPump.fireLit, dt, draught);
 		plants.advance(fanLoad, dt, plants.stands.map(stand => indoorWindAt(wind, windows, stand)));
-		if (clock.advanceHood(dt, reducedMotion.matches)) sound?.switchSound(clock.movementPosition, false);
+		for (const door of [clock.hood, clock.trunk])
+			if (door.advance(dt, reducedMotion.matches)) sound?.switchSound(door.group.getWorldPosition(new T.Vector3()), false);
 		clock.setTime(displayed.hour, displayed.localMinute, date.getTime());
 		terrestrial.setLocation(displayed.latitude, displayed.longitude);
 		terrestrial.orient(weather.progress);
@@ -440,7 +441,7 @@ export async function createReadingRoom(
 		renderer.domElement.removeEventListener('webglcontextrestored', restoreLighting);
 		renderer.domElement.removeEventListener('webglcontextlost', workshop.releasePaintedTextures);
 		disconnectShadows();
-		hoodControl?.disconnect();
+		for (const control of clockControls) control.disconnect();
 		instruments.disconnect();
 		accelerometer?.disconnect();
 		sound?.close();
@@ -481,8 +482,9 @@ export async function createReadingRoom(
 	}
 	controls.signal.addEventListener('abort', close, { once: true });
 	try {
-		hoodControl = connectClockHood(clock, targets, session ? undefined : stage, workshop.text('Glazed clock hood'),
-			(point, open) => sound?.hood(point, open));
+		for (const [door, label] of [[clock.hood, 'Glazed clock hood'], [clock.trunk, 'Pendulum case door']] as const)
+			clockControls.push(connectClockDoor(door, targets, session ? undefined : stage, workshop.text(label),
+				(point, open) => sound?.hood(point, open)));
 		await input.connect(close);
 		if (closed) return {close, putDownBook};
 		// Warm both reflection and visitor material variants while entering.

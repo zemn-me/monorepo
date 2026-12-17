@@ -49,7 +49,7 @@ const furnitureNotes = {
 	clock: {
 		title: ['The longcase clock', '落地摆钟'],
 		provenance: ['The glazed trunk and brass weights recall the circa-1900 J. Smith and Sons longcase clock in the National Trust collection. The enamel dial follows an Edwardian example recorded by Worboys Antiques, reference 212758. The eye beneath the hands comes from the website.', '玻璃柜门和黄铜重锤参考约1900年的英国落地摆钟。珐琅表盘参考 Worboys Antiques 编号212758的爱德华时期实例。指针下方的眼睛取自网站标志。'],
-		use: ['Read the local hour against the Roman numerals and the minutes at the outer track. Click or tap the brass catch to swing the glazed hood away from the hands. The pendulum marks a beat each second.', '罗马数字表示当地小时，外圈刻度指示分钟。点选黄铜搭扣可打开表盘玻璃门。钟摆每秒一拍。'],
+		use: ['Read the local hour against the Roman numerals and the minutes at the outer track. Click or tap the brass catch to swing the glazed hood away from the hands. Open the lower catch to see the weights and the pendulum beating seconds.', '罗马数字表示当地小时，外圈刻度指示分钟。点选黄铜搭扣可打开表盘玻璃门。打开下柜搭扣，可见重锤和每秒一拍的钟摆。'],
 		reference: { label: 'National Trust · J. Smith and Sons', href: 'https://www.nationaltrustcollections.org.uk/object/902584' },
 	},
 	settle: {
