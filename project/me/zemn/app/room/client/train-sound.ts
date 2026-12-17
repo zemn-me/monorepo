@@ -16,18 +16,30 @@ export function trainBuffers(ctx: BaseAudioContext, pcm: {exhaust: Float32Array;
 }
 
 const still = {x:0,y:0,z:0};
+function chimneyAt(emission: number) {
+	const rail = railPosition(trainDistance(emission)+2.9);
+	return {x:rail.x,y:railHeight+0.54,z:rail.z,heading:rail.heading};
+}
+const finalChimney = surveyPoint(chimneyAt(passDuration));
+export function lastTrainArrival(ear: Point, celsius: number) {
+	const listener = surveyPoint(ear);
+	return passDuration+Math.hypot(finalChimney.x-listener.x,finalChimney.y-listener.y,
+		finalChimney.z-listener.z)/speedOfSound(celsius);
+}
+export function emissionGain(emitted: number) {
+	return Math.max(0,Math.min(1,emitted/0.10,(passDuration-emitted)/0.10));
+}
 export function heardTrain(t: number, ear: Point, velocity: Point = still, celsius = 20) {
 	const listener = surveyPoint(ear), soundSpeed = speedOfSound(celsius);
 	// Solve arrival = emission + range(emission)/c. This accounts for the
 	// whole acoustic flight even when the visitor arrives in mid-whistle.
 	let emitted = t;
 	function chimney(s: number) {
-		const rail = railPosition(trainDistance(s)+2.9);
-		const scene = {x:rail.x,y:railHeight+0.54,z:rail.z};
+		const scene = chimneyAt(s);
 		const position = surveyPoint(scene);
 		const dx = position.x-listener.x, dy = position.y-listener.y, dz = position.z-listener.z;
 		const range = Math.hypot(dx,dy,dz);
-		return {scene,range,heading:rail.heading,dx,dy,dz};
+		return {scene,range,heading:scene.heading,dx,dy,dz};
 	}
 	let source = chimney(emitted);
 	for (let i=0; i<4; i++) {
@@ -124,8 +136,7 @@ export function soundTrain(ctx: BaseAudioContext, acoustics: ReturnType<typeof c
 				propagation.update(heard.range,terrainEdge(eye,heard.chimney,terrain),weather,indoors ? openArea : Infinity);
 				nextTerrain = t+0.085;
 			}
-			const edge = Math.max(0,Math.min(1,t/0.10,(passDuration-t)/0.10));
-			volume.gain.setTargetAtTime(sourceGain(soundLevels.train)*edge,now,0.012);
+			volume.gain.setTargetAtTime(sourceGain(soundLevels.train)*emissionGain(heard.emitted),now,0.012);
 		},
 		close() {
 			for (const {source,fade} of voices) { source.stop(); source.disconnect(); fade.disconnect(); }

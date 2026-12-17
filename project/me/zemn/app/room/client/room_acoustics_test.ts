@@ -1,6 +1,7 @@
-import { driverCircumference, exhaustsPerTurn, passDuration, railPosition, railwayScale, trainDistance, trainSpeed, trainTime } from './train-motion.js';
-import { atmosphericLoss, diffractionLoss, sashTransmission, speedOfSound, terrainEdge } from './train-propagation.js';
-import { heardTrain } from './train-sound.js';
+import { driverCircumference, exhaustsPerTurn, passDuration, railHeight, railPosition, railwayScale, trainDistance, trainSpeed, trainTime } from './train-motion.js';
+import { atmosphericLoss, diffractionLoss, sashTransmission, speedOfSound, surveyPoint, terrainEdge } from './train-propagation.js';
+import { trainSeconds } from './railway.js';
+import { emissionGain, heardTrain, lastTrainArrival } from './train-sound.js';
 import { expect, test } from '@jest/globals';
 import { centralRug, deskRug } from './room-dimensions.js';
 import { firstReflections, positionAcousticPath } from './room-acoustics.js';
@@ -98,4 +99,22 @@ test('terrain diffraction follows the highest intervening ridge and its Fresnel 
 	expect(loss(-2,125)).toBe(0);
 	expect(loss(2,1000)).toBeCloseTo(6.03,1);
 	expect(loss(3,4000)).toBeGreaterThan(loss(3,125));
+});
+
+test('the first and last exhaust wavefronts reach two listeners at their respective flight times', () => {
+	const rail = railPosition(trainDistance(passDuration)+2.9);
+	for (const ear of [{x:0,y:1.64,z:0.5},{x:rail.x+1,y:6.73,z:rail.z}]) {
+		const at = (t: number) => emissionGain(heardTrain(t,ear,undefined,15).emitted);
+		const chimney = railPosition(2.9);
+		const a = surveyPoint({...chimney,y:railHeight+0.54}), b = surveyPoint(ear);
+		const first = Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z)/speedOfSound(15);
+		const last = lastTrainArrival(ear,15);
+		expect(at(first-0.01)).toBe(0);
+		expect(at(first+0.05)).toBeGreaterThan(0);
+		expect(at(last-0.01)).toBeGreaterThan(0);
+		expect(at(last+0.01)).toBe(0);
+		const schedule = (t: number) => trainSeconds(12,16,1000*(t-60),s=>s<last);
+		expect(schedule((passDuration+last)/2)).toBeCloseTo((passDuration+last)/2);
+		expect(schedule(last+0.01)).toBeUndefined();
+	}
 });

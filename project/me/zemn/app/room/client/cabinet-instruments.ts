@@ -119,11 +119,11 @@ export function cabinetInstruments(
 		sky,
 		season,
 		travel, passageChanges,
-		dispatchedSeconds(frameTime: number) {
+		dispatchedSeconds(frameTime: number, stillArriving?: (seconds: number) => boolean) {
 			if (dispatchedAt === undefined) return;
 			// An input delivered during a frame can be newer than its RAF timestamp.
 			const elapsed = whistleAt - 3.5 + Math.max(0,(frameTime-dispatchedAt)/1000);
-			if (elapsed < passDuration) return elapsed;
+			if (elapsed < passDuration || stillArriving?.(elapsed)) return elapsed;
 			dispatchedAt = undefined;
 		},
 		reset(timestamp?: number) {

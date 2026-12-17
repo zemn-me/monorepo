@@ -92,10 +92,10 @@ export function createStudyAudio() {
 		passing?.close();
 		passing = undefined;
 	}
-	function train(seconds: number | undefined, position: Point | undefined, ear: Point, openArea: number,
+	function train(seconds: number | undefined, ear: Point, openArea: number,
 		weather: TrainWeather, terrain: TerrainHeight) {
 		if (!ctx || !acoustics || closed || ctx.state !== 'running' || document.hidden ||
-			seconds === undefined || !position) {
+			seconds === undefined) {
 			if (passing || preparation !== undefined) stopTrain();
 			return;
 		}

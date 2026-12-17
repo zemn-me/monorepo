@@ -4,10 +4,10 @@ import { batchRigidParts } from './rigid-parts.js';
 import { driverCircumference, driverRadius, passDuration, railHeight, railwayScale, railPosition,
 	trackX, trainDistance, trainTime } from './train-motion.js';
 
-export function trainSeconds(hour: number, minute: number, ms: number) {
+export function trainSeconds(hour: number, minute: number, ms: number, stillArriving?: (seconds: number) => boolean) {
 	if (hour % 3 || minute < 15 || minute > 16) return undefined;
 	const seconds = (minute - 15) * 60 + (ms % 60000) / 1000;
-	return seconds < passDuration ? seconds : undefined;
+	return seconds < passDuration || stillArriving?.(seconds) ? seconds : undefined;
 }
 
 export function buildRailway(garden: T.Group, ground: (x: number, z: number) => number) {
@@ -99,8 +99,8 @@ export function buildRailway(garden: T.Group, ground: (x: number, z: number) => 
 	train.updateMatrixWorld = force => { if (train.visible) updateMatrixWorld(force); };
 	train.visible=false;
 	return function advance(seconds: number | undefined) {
-		train.visible = seconds !== undefined;
-		if (seconds === undefined) return;
+		train.visible = seconds !== undefined && seconds < passDuration;
+		if (seconds === undefined || !train.visible) return;
 		const distance = trainDistance(seconds);
 		for (const [body,behind] of vehicles) {
 			const {x,z,heading} = railPosition(distance-behind);
@@ -120,6 +120,5 @@ export function buildRailway(garden: T.Group, ground: (x: number, z: number) => 
 			const radius = (0.072+age*0.13)*Math.min(1,(3.36-age)/0.7);
 			puff.scale.set(radius*1.25,radius*0.84,radius*1.38);
 		}
-		return locomotive.position;
 	};
 }
