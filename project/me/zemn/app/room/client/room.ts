@@ -365,7 +365,7 @@ export async function createReadingRoom(
 		if (Math.abs(opening - previousOpening) > 0.0005) lastWindowMotion = now;
 		previousOpening = opening;
 		const displayed = weather.advance(now, widths);
-		const seconds = desk.instruments.dispatchedSeconds(date.getTime()) ?? (time === 'Local'
+		const seconds = desk.instruments.dispatchedSeconds(now) ?? (time === 'Local'
 			? trainSeconds(weather.climate.localHour, weather.climate.localMinute, date.getTime())
 			: undefined);
 		const train = weather.advanceTrain(seconds);

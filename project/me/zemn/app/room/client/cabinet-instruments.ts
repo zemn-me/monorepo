@@ -38,7 +38,7 @@ export function cabinetInstruments(
 	for (const part of [label,button]) {
 		part.name = 'Dispatch train';
 		part.userData.pressSwitch = (time = performance.now()) => {
-			if (permitted(time)) dispatchedAt = performance.timeOrigin + time;
+			if (permitted(time)) dispatchedAt = time;
 		};
 		panel.add(part);
 		targets.push(part);
@@ -119,10 +119,11 @@ export function cabinetInstruments(
 		sky,
 		season,
 		travel, passageChanges,
-		dispatchedSeconds(ms: number) {
+		dispatchedSeconds(frameTime: number) {
 			if (dispatchedAt === undefined) return;
-			const elapsed = (ms-dispatchedAt)/1000;
-			if (elapsed >= 0 && elapsed < passDuration) return elapsed;
+			// An input delivered during a frame can be newer than its RAF timestamp.
+			const elapsed = Math.max(0,(frameTime-dispatchedAt)/1000);
+			if (elapsed < passDuration) return elapsed;
 			dispatchedAt = undefined;
 		},
 		reset(timestamp?: number) {
