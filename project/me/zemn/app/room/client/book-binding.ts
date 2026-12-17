@@ -26,12 +26,14 @@ export function closedCase(format: ReturnType<typeof journalFormat>, spineOut: b
 	return geometry;
 }
 
-function coverCloth(body: T.Mesh): T.MeshStandardMaterial {
-	return Array.isArray(body.material) ? body.material[0] : body.material;
+type BoundBook = T.Mesh<T.BufferGeometry, T.MeshStandardMaterial | T.MeshStandardMaterial[]>;
+
+function coverCloth(body: BoundBook) {
+	return Array.isArray(body.material) ? body.material[0]! : body.material;
 }
 
 // A spine-out binding carries its front board on the right face of the shelf mesh.
-export function letterFrontBoard(workshop: SceneWorkshop, body: T.Mesh, title: string) {
+export function letterFrontBoard(workshop: SceneWorkshop, body: BoundBook, title: string) {
 	const material = coverCloth(body);
 	const { texture } = workshop.surface(560, 800, (ctx, w, h) => {
 		ctx.fillStyle = '#' + material.color.getHexString();
@@ -78,7 +80,7 @@ export function createReadingBinding(workshop: SceneWorkshop, ink: T.Material) {
 	decoration.rotation.y = Math.PI;
 	let closedGutterZ = 0,
 		closedHalfWidth = 0;
-	function configure(body: T.Mesh, index: number) {
+	function configure(body: BoundBook, index: number) {
 		const ed = body.userData.edition;
 		const printLayer = body.userData.printLayer ?? 0;
 		left.page.layers.set(printLayer);
