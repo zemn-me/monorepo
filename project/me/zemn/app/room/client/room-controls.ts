@@ -467,12 +467,12 @@ export function createRoomControls({
 			}
 			if (blocked) return;
 		}
-		if (!hit) return;
 		if (reading.isReading) {
-			if (!hit.uv) return;
-			reading.readSpread(hit.uv.x, hit.uv.y);
+			if (hit?.uv) reading.readSpread(hit.uv.x, hit.uv.y);
+			else if (!hit) reading.putDownBook(ray);
 			return;
 		}
+		if (!hit) return;
 		const obj = hit.object,
 			data = obj.userData;
 		if (data.openRegister) {
