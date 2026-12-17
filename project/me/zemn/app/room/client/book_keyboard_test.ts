@@ -127,6 +127,7 @@ test('cached window glass retains public print while a key register is read and 
 		expect(probe.target.texture.userData.surfaces).toEqual(expect.arrayContaining(publicPages));
 		reader.close();
 		advance(0);
+		cabinet.getObjectByName('Register cabinet key')!.children[0]!.userData.pressSwitch();
 		cabinet.children[0]!.children[0]!.userData.toggleCabinet();
 		advance(1); advance(1);
 		expect(await register.userData.openRegister()).toBe(true);

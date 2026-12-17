@@ -445,6 +445,25 @@ test('the register cabinet guards both books and discards a late key-history res
 	advance(0);
 	expect(diary.visible).toBe(true);
 	expect(await diary.userData.openRegister()).toBe(false);
+	const key = cabinet.getObjectByName('Register cabinet key')!;
+	const turn = key.children[0]!.userData.pressSwitch;
+	expect(pull()).toBe(false);
+	turn();
+	expect(key.rotation.z).toBeCloseTo(Math.PI / 2);
+	expect(await diary.userData.openRegister()).toBe(false);
+	expect(pull()).toBe(true);
+	advance(1);
+	turn();
+	expect(key.rotation.z).toBeCloseTo(Math.PI / 2);
+	expect(pull()).toBe(true);
+	advance(0.1);
+	turn();
+	expect(key.rotation.z).toBeCloseTo(Math.PI / 2);
+	advance(2);
+	turn();
+	expect(key.rotation.z).toBe(0);
+	expect(pull()).toBe(false);
+	turn();
 	expect(pull()).toBe(true);
 	advance(1); advance(1);
 	expect(await diary.userData.openRegister()).toBe(true);
@@ -491,6 +510,12 @@ test('the register cabinet guards both books and discards a late key-history res
 	expect(register.userData.edition).toBeUndefined();
 	expect(diary.userData.edition).toBeUndefined();
 	expect(register.visible).toBe(false);
+	expect(key.visible).toBe(false);
+	visitor = 'next reader';
+	advance(0);
+	expect(key.visible).toBe(true);
+	expect(key.rotation.z).toBe(0);
+	expect(pull()).toBe(false);
 });
 
 test('a stocked voice volume has its final thickness and fetches both dates together only on pickup', async () => {
@@ -530,6 +555,7 @@ test('a stocked voice volume has its final thickness and fetches both dates toge
 	expect(sheets).toHaveLength(0);
 	const depth = book.scale.x;
 	expect(await book.userData.openRegister()).toBe(false);
+	scene.getObjectByName('Register cabinet key')!.children[0]!.userData.pressSwitch();
 	pull();
 	advance(1);
 	expect(sheets).toHaveLength(2);
