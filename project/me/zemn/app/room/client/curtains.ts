@@ -54,6 +54,7 @@ export function hangCurtains(workshop: SceneWorkshop, targets: T.Object3D[]) {
 		roughness: 0.98,
 	});
 	soundsLike(curtain, 'drapery');
+	const sweptCloth: T.Box3[] = [];
 	const windows = studyWindows.map(window => {
 		let closed = false, travel = 0;
 		const panels: T.Mesh[] = [];
@@ -157,6 +158,9 @@ export function hangCurtains(workshop: SceneWorkshop, targets: T.Object3D[]) {
 			drawn.applyMatrix4(frame.matrix);
 			geometry.morphAttributes.position = [extended];
 			geometry.morphAttributes.normal = [drawn.getAttribute('normal') as T.BufferAttribute];
+			// Absolute morph bounds enclose both the parked and drawn cloth.
+			geometry.computeBoundingBox();
+			sweptCloth.push(geometry.boundingBox!.clone().expandByScalar(0.12));
 			const panel = workshop.mesh(geometry, curtain, 0, 0, 0);
 			panel.name = 'Drawn window curtain';
 			panel.castShadow = panel.receiveShadow = true;
@@ -251,5 +255,9 @@ export function hangCurtains(workshop: SceneWorkshop, targets: T.Object3D[]) {
 		};
 	});
 	const totalWidth = studyWindows.reduce((sum, window) => sum + window.width, 0);
-	return (dt: number) => 1 - windows.reduce((sum, advance) => sum + advance(dt), 0) / totalWidth;
+	return {
+		advance: (dt: number) => 1 - windows.reduce((sum, advance) => sum + advance(dt), 0) / totalWidth,
+		blocksVisitor: (x: number, z: number) => sweptCloth.some(({ min, max }) =>
+			x >= min.x && x <= max.x && z >= min.z && z <= max.z),
+	};
 }

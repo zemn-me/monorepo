@@ -16,6 +16,7 @@ import { gardenHeight } from './garden.js';
 
 export function createRoomControls({
 	ground,
+	curtainBlocksVisitor,
 	scene,
 	session,
 	renderer,
@@ -45,6 +46,7 @@ export function createRoomControls({
 	targets: T.Object3D[];
 	floorTarget: T.Object3D;
 	ground: T.Object3D;
+	curtainBlocksVisitor: (x: number, z: number) => boolean;
 	leave: () => void;
 	reading: ReturnType<typeof createBookHandling>;
 	bookcase: ReturnType<typeof buildBookcase>;
@@ -113,6 +115,7 @@ export function createRoomControls({
 	}
 	function occupied(x: number, z: number, walking = false) {
 		return (
+			curtainBlocksVisitor(x, z) ||
 			Math.hypot(x - basket.position.x, z - basket.position.z) < 0.31 ||
 			(Math.abs(x) < 1.45 && z > -1.38 && z < -0.12) ||
 			(x > bureauX - 0.5 && x < bureauX + 0.52 && Math.abs(z - bureauZ) < 1.19) ||

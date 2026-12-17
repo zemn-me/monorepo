@@ -204,7 +204,7 @@ test('the curtain folds clear a full campaign bookcase and the swing of its cupb
 	const workshop = createSceneWorkshop(scene, texture, texture, texture);
 	workshop.surface = (width, height) => ({ width, height, texture, redraw() {} });
 	const curtainTargets: T.Object3D[] = [];
-	const advanceCurtains = hangCurtains(workshop, curtainTargets);
+	const { advance: advanceCurtains, blocksVisitor } = hangCurtains(workshop, curtainTargets);
 	expect(advanceCurtains(1)).toBe(1);
 	const cloth = scene.children.filter(object => object.name === 'Drawn window curtain')
 		.map(panel => new T.Box3().setFromObject(panel, true).expandByScalar(0.01));
@@ -233,6 +233,10 @@ test('the curtain folds clear a full campaign bookcase and the swing of its cupb
 		}
 	}
 	expect(advanceCurtains(1)).toBeCloseTo(0);
+	// The walkable strip between the bureau and west wall crosses the cloth.
+	expect(blocksVisitor(2.66, 0.5)).toBe(true);
+	expect(blocksVisitor(2.76, 0.5)).toBe(true);
+	expect(blocksVisitor(2.66, 2.7)).toBe(false);
 	for (const index of [1, 3]) curtainTargets[index]!.userData.toggleCurtain();
 	expect(advanceCurtains(1)).toBe(1);
 	for (const bay of bays) {
