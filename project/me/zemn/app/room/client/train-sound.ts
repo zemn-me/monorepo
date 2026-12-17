@@ -2,10 +2,19 @@ import type { createRoomAcoustics, Point } from './room-acoustics.js';
 import { shell } from './room-dimensions.js';
 import { passDuration, railwayScale } from './railway.js';
 import { soundLevels, sourceGain } from './sound-levels.js';
-import { sampleRate, trainExhaust, trainWhistle } from './synthesis.js';
+import { sampleRate } from './synthesis.js';
+
+export function trainBuffers(ctx: BaseAudioContext, pcm: {exhaust: Float32Array; whistle: Float32Array}) {
+	function buffer(samples: Float32Array) {
+		const result = ctx.createBuffer(1,samples.length,sampleRate);
+		result.getChannelData(0).set(samples);
+		return result;
+	}
+	return {exhaust:buffer(pcm.exhaust),whistle:buffer(pcm.whistle)};
+}
 
 export function soundTrain(ctx: BaseAudioContext, acoustics: ReturnType<typeof createRoomAcoustics>,
-	seconds: number, position: Point) {
+	seconds: number, position: Point, buffers: ReturnType<typeof trainBuffers>) {
 	const filter = ctx.createBiquadFilter(), volume = ctx.createGain();
 	filter.type = 'lowpass';
 	filter.Q.value = Math.SQRT1_2;
@@ -14,19 +23,18 @@ export function soundTrain(ctx: BaseAudioContext, acoustics: ReturnType<typeof c
 	const path = acoustics.movingDirect(volume,position);
 	const started = ctx.currentTime;
 	const voices: AudioBufferSourceNode[] = [];
-	function voice(pcm: Float32Array, offset: number, delay: number, loop: boolean) {
+	function voice(buffer: AudioBuffer, offset: number, delay: number, loop: boolean) {
 		const source = ctx.createBufferSource();
-		source.buffer = ctx.createBuffer(1,pcm.length,sampleRate);
-		source.buffer.getChannelData(0).set(pcm);
+		source.buffer = buffer;
 		source.loop = loop;
 		source.connect(filter);
 		source.start(started+delay,offset % source.buffer.duration);
 		voices.push(source);
 		return source;
 	}
-	const exhaust = voice(trainExhaust(),seconds,0,true);
+	const exhaust = voice(buffers.exhaust,seconds,0,true);
 	const whistleAt = 24;
-	if (seconds < whistleAt+2.3) voice(trainWhistle(),Math.max(0,seconds-whistleAt),Math.max(0,whistleAt-seconds),false);
+	if (seconds < whistleAt+buffers.whistle.duration) voice(buffers.whistle,Math.max(0,seconds-whistleAt),Math.max(0,whistleAt-seconds),false);
 	return {
 		startSeconds: seconds,
 		started,

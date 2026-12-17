@@ -366,7 +366,11 @@ test('cabinet controls require the open keyed drawer and reset when the visitor 
 	let visitor: string | undefined = 'visitor';
 	const room = furniture(() => visitor);
 	const d = room.desk.drawers[1]!.drawer;
-	const { time, sky, travel } = room.desk.instruments;
+	const { time, sky, travel, dispatchedSeconds } = room.desk.instruments;
+	const launched = performance.timeOrigin + 2000;
+	const dispatch = () => d.getObjectByName('Dispatch train')!.userData.pressSwitch(2000);
+	dispatch();
+	expect(dispatchedSeconds(launched)).toBeUndefined();
 	const press = (name: string) =>
 		d.getObjectByName(name + ' selector')!.userData.pressSwitch();
 	press('Passage');
@@ -377,12 +381,18 @@ test('cabinet controls require the open keyed drawer and reset when the visitor 
 	press('Passage');
 	press('Weather');
 	press('Time');
+	dispatch();
+	expect(dispatchedSeconds(launched)).toBe(0);
+	expect(dispatchedSeconds(launched+68000)).toBe(68);
+	expect(dispatchedSeconds(launched+117000)).toBeUndefined();
 	expect([travel.value, sky.value, time.value]).toEqual([
 		'Grounds',
 		'Clear',
 		'Noon',
 	]);
 	visitor = undefined;
+	dispatch();
+	expect(dispatchedSeconds(launched)).toBeUndefined();
 	room.advance();
 	expect([travel.value, sky.value, time.value]).toEqual([
 		'Study',

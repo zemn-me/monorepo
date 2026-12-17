@@ -1,4 +1,4 @@
-import { soundTrain } from './train-sound.js';
+import { soundTrain, trainBuffers } from './train-sound.js';
 import type { StepMotion } from './walking-motion.js';
 import { rainExposure, type HearthDraught, type Wind } from './wind.js';
 import type { ContactMaterial } from './contact-material.js';
@@ -57,6 +57,27 @@ export function createStudyAudio() {
 	for (const type of ['pointerup', 'keydown'])
 		document.addEventListener(type, unlock, { signal: events.signal });
 	let passing: ReturnType<typeof soundTrain> | undefined;
+	let buffers: ReturnType<typeof trainBuffers> | undefined;
+	let trainWorker: Worker | undefined, requestedTrain = false;
+	function prepareTrain(context: AudioContext) {
+		if (requestedTrain) return;
+		requestedTrain = true;
+		try {
+			const worker = new Worker(new URL('./train-worker.js',import.meta.url), {type:'module'});
+			trainWorker = worker;
+			worker.onmessage = (event: MessageEvent<Parameters<typeof trainBuffers>[1]>) => {
+				if (!closed) buffers = trainBuffers(context,event.data);
+				worker.terminate();
+				trainWorker = undefined;
+			};
+			worker.onerror = () => {
+				worker.terminate();
+				trainWorker = undefined;
+			};
+		} catch {
+			// A disabled worker leaves the visual service running.
+		}
+	}
 	function stopTrain() {
 		passing?.close();
 		passing = undefined;
@@ -67,8 +88,14 @@ export function createStudyAudio() {
 			if (passing) stopTrain();
 			return;
 		}
+		// A late worker, gesture or page resume joins the current pass. The
+		// completion callback never starts a whistle belonging to a past frame.
+		if (!buffers) {
+			prepareTrain(ctx);
+			return;
+		}
 		if (passing && Math.abs(seconds-passing.startSeconds-(ctx.currentTime-passing.started)) > 0.25) stopTrain();
-		passing ??= soundTrain(ctx,acoustics,seconds,position);
+		passing ??= soundTrain(ctx,acoustics,seconds,position,buffers);
 		passing.update(seconds,position,ear,openArea);
 	}
 	function pause() {
@@ -303,6 +330,8 @@ export function createStudyAudio() {
 		if (closed) return;
 		closed = true;
 		events.abort();
+		trainWorker?.terminate();
+		buffers = undefined;
 		stopTrain();
 		draft?.source.stop();
 		blower?.source.stop();
