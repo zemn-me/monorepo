@@ -353,7 +353,7 @@ export function createStudyAudio() {
 		}
 	}
 	return {
-		train,
+		train, stopTrain,
 		unlock,
 		update,
 		step,

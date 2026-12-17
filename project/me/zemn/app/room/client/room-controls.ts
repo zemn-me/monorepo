@@ -135,6 +135,7 @@ export function createRoomControls({
 	}
 	let trackedSpace: XRReferenceSpace | null = null;
 	function resetTracking() {
+		if (viewerAvailable) sound?.stopTrain();
 		viewerAvailable = tracking = false;
 		cancelPickup();
 	}

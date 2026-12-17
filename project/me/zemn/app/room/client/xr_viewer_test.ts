@@ -16,6 +16,7 @@ async function trackedRoom() {
 	const targets: T.Object3D[] = [];
 	type Audio = NonNullable<StudyAudio>;
 	type Step = Parameters<Audio['step']>;
+	let trainAudible = false;
 	const contacts: {shoe: Step[0]; side: Step[3]; motion: Step[4]}[] = [];
 	const space = new EventTarget();
 	const session = Object.assign(new EventTarget(), {visibilityState: 'visible', requestReferenceSpace() {}});
@@ -31,7 +32,7 @@ async function trackedRoom() {
 		basket: new T.Object3D(), bookcase: {bookcaseBounds: new T.Box3()}, reading: {openItem(_book: T.Object3D, _controller: T.Object3D, eye: T.Object3D) {
 			eye.getWorldPosition(openedAt);
 		}}, seats: [{x: -1, z: 1, halfX: 0.3, halfZ: 0.3}], fixtures: [],
-		sound: {switchSound() {}, step: (shoe, _material, _outside, side, motion) => contacts.push({shoe, side, motion})} satisfies Pick<Audio, 'switchSound' | 'step'>,
+		sound: {switchSound() {}, stopTrain() { trainAudible = false; }, step: (shoe, _material, _outside, side, motion) => contacts.push({shoe, side, motion})} satisfies Pick<Audio, 'switchSound' | 'step' | 'stopTrain'>,
 	};
 	const input = createRoomControls(fixture as unknown as Parameters<typeof createRoomControls>[0]);
 	await input.connect(() => {});
@@ -44,7 +45,8 @@ async function trackedRoom() {
 		input.trackSteps(time, {
 			getViewerPose: () => ({transform: {position, orientation}, emulatedPosition}) } as unknown as XRFrame);
 	}
-	return {input, advance, position, orientation, contacts, space, session, targets, hand, otherHand, openedAt, scene, desk: fixture.desk};
+	return {get trainAudible() { return trainAudible; }, startTrain() { trainAudible = true; },
+		input, advance, position, orientation, contacts, space, session, targets, hand, otherHand, openedAt, scene, desk: fixture.desk};
 }
 
 test('XR shoes follow the tracked head through rig transforms, sparse frames and reacquisition', async () => {
@@ -844,4 +846,17 @@ test('a second XR selection keeps the pending register pickup and opens it once'
 	expect(await opened.promise).toEqual({ book, hand: null, eye: controls.viewer });
 	expect(book.position.z).toBe(shelfZ);
 	controls.disconnect();
+});
+
+test('missing XR poses and blurred sessions silence a passing train even without another frame', async () => {
+	const room = await trackedRoom();
+	room.advance(0);
+	room.startTrain();
+	room.input.trackSteps(1,{getViewerPose: () => null} as unknown as XRFrame);
+	expect(room.trainAudible).toBe(false);
+	room.advance(16);
+	room.startTrain();
+	room.session.visibilityState = 'visible-blurred';
+	room.session.dispatchEvent(new Event('visibilitychange'));
+	expect(room.trainAudible).toBe(false);
 });
