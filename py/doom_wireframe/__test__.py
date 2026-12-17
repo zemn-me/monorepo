@@ -1,4 +1,3 @@
-import gzip
 import os
 import struct
 import unittest
@@ -69,7 +68,7 @@ class WireframeTest(unittest.TestCase):
 
     def test_original_hangar(self):
         location = runfiles.Create().Rlocation(os.environ["DOOM_WAD"])
-        wad = gzip.decompress(Path(location).read_bytes())
+        wad = Path(location).read_bytes()
         lumps = map_lumps(wad, "E1M1")
         self.assertEqual(len(lumps["LINEDEFS"]) // 14, 475)
         self.assertEqual(len(lumps["SECTORS"]) // 26, 85)
