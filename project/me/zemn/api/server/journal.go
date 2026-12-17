@@ -429,7 +429,7 @@ func (s *Server) continueJournalInventory(ctx context.Context, subject string, p
 		return nil, err
 	}
 	var records []JournalStoredRecord
-	if err := attributevalue.UnmarshalListOfMaps(page.Items, &records); err != nil {
+	if err := attributevalue.UnmarshalListOfMaps(visibleJournalItems(page.Items), &records); err != nil {
 		return nil, err
 	}
 	generation, _, err := s.journalPublishedGeneration(ctx, records)
