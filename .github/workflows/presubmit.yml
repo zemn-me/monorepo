@@ -96,8 +96,10 @@ jobs:
          echo "::group::Presubmit"
          $BAZEL run --config="$BAZEL_CI_CONFIG" --tool_tag=presubmit //ci:presubmit -- --skip-pulumi-deploy
          echo "::endgroup::"
-         sudo apt-get update -qq
-         sudo apt-get install -y --no-install-recommends webkit2gtk-driver xvfb xauth
+         if ! command -v WebKitWebDriver >/dev/null || ! command -v xvfb-run >/dev/null || ! command -v xauth >/dev/null; then
+           sudo apt-get update -qq
+           sudo apt-get install -y --no-install-recommends webkit2gtk-driver xvfb xauth
+         fi
          xvfb-run -a "$BAZEL" test --config="$BAZEL_CI_CONFIG" \
            --test_env=DISPLAY --test_env=XAUTHORITY --nocache_test_results \
            //project/me/zemn/testing/room:webkit_test
