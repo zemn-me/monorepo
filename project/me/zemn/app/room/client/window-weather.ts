@@ -97,9 +97,10 @@ export function buildWindowWeather(
 		environment: LocalEnvironment,
 		now: number,
 		time: Parameters<typeof studyClimate.state>[2],
-		sky: Parameters<typeof studyClimate.state>[3]
+		sky: Parameters<typeof studyClimate.state>[3],
+		season: Parameters<typeof studyClimate.state>[4] = 'Local'
 	) {
-		climate = studyClimate.state(date, environment, time, sky);
+		climate = studyClimate.state(date, environment, time, sky, season);
 		climateDate = date;
 		transition.set(climate, now);
 		scene.userData.climate = climate;

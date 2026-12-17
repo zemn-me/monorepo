@@ -5,6 +5,7 @@ const inscriptions = {
 	'West window curtains': '西窗窗帘',
 	Time: '时间',
 	Weather: '天气',
+	Season: '季节',
 	Passage: '通行',
 	Local: '当地',
 	Noon: '正午',

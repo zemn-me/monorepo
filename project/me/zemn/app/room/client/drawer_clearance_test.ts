@@ -310,6 +310,22 @@ test('the desk drawer requires its current visitor to turn the key', () => {
 	expect(key.visible).toBe(false);
 });
 
+test('ending the visitor session resets a season selected on its own', () => {
+	let visitor: string | undefined = 'visitor';
+	const room = furniture(() => visitor);
+	const drawer = room.desk.drawers[1]!.drawer;
+	const season = room.desk.instruments.season;
+	drawer.getObjectByName('Drawer key')!.children[0]!.userData.pressSwitch();
+	room.desk.setDrawerOpen(1, true);
+	for (let i = 0; i < 15; i++) room.advance();
+	drawer.getObjectByName('Season selector')!.userData.pressSwitch();
+	expect(season.value).toBe('Winter');
+
+	visitor = undefined;
+	room.advance();
+	expect(season.value).toBe('Local');
+});
+
 test('cabinet controls require the open keyed drawer and reset when the visitor leaves', () => {
 	let visitor: string | undefined = 'visitor';
 	const room = furniture(() => visitor);

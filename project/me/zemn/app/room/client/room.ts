@@ -247,7 +247,7 @@ export async function createReadingRoom(
 			);
 	}
 	let lastEnvironment: LocalEnvironment | undefined;
-	let lastTime: string | undefined, lastSky: string | undefined;
+	let lastTime: string | undefined, lastSky: string | undefined, lastSeason: string | undefined;
 	let lastTick = 0,
 		minute = -1;
 	function animate(now: number, frame?: XRFrame) {
@@ -267,19 +267,22 @@ export async function createReadingRoom(
 			tick = Math.floor(date.getTime() / 60000);
 		const environment = controls.getEnvironment();
 		const time = desk.instruments.time.value,
-			sky = desk.instruments.sky.value;
+			sky = desk.instruments.sky.value,
+			season = desk.instruments.season.value;
 		if (
 			tick !== minute ||
 			environment !== lastEnvironment ||
 			time !== lastTime ||
-			sky !== lastSky
+			sky !== lastSky ||
+			season !== lastSeason
 		) {
 			lastTime = time;
 			lastSky = sky;
+			lastSeason = season;
 			minute = tick;
 			lastEnvironment = environment;
 			const previous = weather.climate;
-			weather.updateClimate(date, environment, now, time, sky);
+			weather.updateClimate(date, environment, now, time, sky, season);
 			if (
 				previous &&
 				(previous.latitude !== weather.climate.latitude ||
