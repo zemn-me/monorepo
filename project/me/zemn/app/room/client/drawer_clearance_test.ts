@@ -1,3 +1,4 @@
+import { createBookHandling } from './book-handling.js';
 import { fitRegisterCabinet } from './register-cabinet.js';
 import { expect, test } from '@jest/globals';
 import * as T from 'three';
@@ -401,8 +402,14 @@ test('the register cabinet guards both books and discards a late key-history res
 		spread.pages.flat().includes('Reading key history…'));
 	register.userData.readRegisterPage(nextPage);
 	expect(cursors).toEqual([undefined, 'older']);
+	const reader = createBookHandling(workshop, [], new T.Box3(), undefined,
+		{} as T.WebGLRenderer, new T.PerspectiveCamera(), null, new T.Group(), new T.Object3D());
+	reader.openItem(register, null);
+	expect(reader.isReading).toBe(true);
 	visitor = undefined;
 	advance(1);
+	reader.animate(performance.now());
+	expect(reader.isReading).toBe(false);
 	release();
 	await Promise.resolve(); await Promise.resolve();
 	expect(register.userData.edition).toBeUndefined();

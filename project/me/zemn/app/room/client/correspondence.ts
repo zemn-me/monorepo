@@ -1,4 +1,4 @@
-import { bureauZ, shell } from './room-dimensions.js';
+import { bureauX, bureauZ } from './room-dimensions.js';
 import * as T from 'three';
 import { soundsLike } from './contact-material.js';
 import type { SceneWorkshop } from './scene-workshop.js';
@@ -210,7 +210,7 @@ export function layBoxwoodRule(
 	face.rotation.x = -Math.PI / 2;
 	face.position.set(length / 2, 0.0002, width / 2);
 	rule.add(body, face);
-	const rest = new T.Vector3(shell.west - 0.78, 0.768, bureauZ - 0.29);
+	const rest = new T.Vector3(bureauX - 0.3, 0.768, bureauZ - 0.29);
 	rule.position.copy(rest);
 	rule.rotation.y = -1.53;
 	const mark = (x: number, y: number) =>

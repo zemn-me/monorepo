@@ -1,5 +1,5 @@
-import { bureauZ, shell } from './room-dimensions.js';
-import { wallSwitch, lampFlex } from './light-switch.js';
+import { bureauTop, bureauX, bureauZ } from './room-dimensions.js';
+import { connectAppliance } from './light-switch.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
 
@@ -37,13 +37,13 @@ export function buildBureauLight(
 		return part;
 	}
 	const A = (x: number, y: number, z: number) => new T.Vector3(x, y, z);
-	const bracket = A(shell.west - 0.295, 1.18, bureauZ - 0.47),
-		elbow = A(shell.west - 0.52, 1.18, bureauZ - 0.54),
-		socket = A(shell.west - 0.62, 1.22, bureauZ - 0.26);
-	const foot = A(bracket.x, 0.766, bracket.z);
-	tubeBetween(foot, A(foot.x, 0.79, foot.z), 0.08, brass);
+	const bracket = A(bureauX + 0.185, 1.18, bureauZ - 0.47),
+		elbow = A(bureauX - 0.04, 1.18, bureauZ - 0.54),
+		socket = A(bureauX - 0.14, 1.22, bureauZ - 0.26);
+	const foot = A(bracket.x, bureauTop, bracket.z);
+	const base = tubeBetween(foot, A(foot.x, 0.79, foot.z), 0.08, brass);
 	tubeBetween(A(foot.x, 0.79, foot.z), bracket, 0.015, brass);
-	tubeBetween(bracket, A(shell.west - 0.409, 1.105, bracket.z), 0.012, brass);
+	tubeBetween(bracket, A(bureauX + 0.071, 1.105, bracket.z), 0.012, brass);
 	tubeBetween(bracket, elbow, 0.011, brass);
 	tubeBetween(elbow, socket, 0.01, brass);
 	joint(...(elbow.toArray() as [number, number, number]), 0.024);
@@ -129,14 +129,14 @@ export function buildBureauLight(
 	spill.position.copy(lip).addScaledVector(axis, 0.05);
 	scene.add(bureauLamp, bureauLamp.target, spill);
 	const bureauKnob = tubeBetween(
-		A(shell.west - 0.39, 1.105, bureauZ - 0.47),
-		A(shell.west - 0.433, 1.105, bureauZ - 0.47),
+		A(bureauX + 0.09, 1.105, bureauZ - 0.47),
+		A(bureauX + 0.047, 1.105, bureauZ - 0.47),
 		0.025,
 		black
 	);
 	const lever = tubeBetween(
-		A(shell.west - 0.439, 1.105, bureauZ - 0.49),
-		A(shell.west - 0.439, 1.105, bureauZ - 0.45),
+		A(bureauX + 0.041, 1.105, bureauZ - 0.49),
+		A(bureauX + 0.041, 1.105, bureauZ - 0.45),
 		0.008,
 		brass
 	);
@@ -144,38 +144,26 @@ export function buildBureauLight(
 		o.userData.action = 'bureau-light';
 		targets.push(o);
 	}
-	let knobOn = true;
-	let supplyOn = true;
-	const plug = wallSwitch(
-		workshop,
-		targets,
-		scene,
-		[shell.west, 0.45, bureauZ + 1.05],
-		-Math.PI / 2,
-		'Bureau lamp socket',
-		on => {
-			supplyOn = on;
-			updateLight();
+	const switchPower = connectAppliance(workshop, targets, {
+		socket: { name: 'Bureau lamp socket', wall: 'west', along: bureauZ + 1.78, height: 0.45 },
+		device: base,
+		inlet: [0.079, 0, 0],
+		via: plug => [
+			[bureauX + 0.40, 0.761, foot.z],
+			[bureauX + 0.45, 0.71, foot.z],
+			[bureauX + 0.46, 0.016, foot.z + 0.09],
+			[bureauX + 0.46, 0.016, bureauZ + 1.60],
+			[plug.x - 0.025, 0.016, plug.z],
+			[plug.x, 0.18, plug.z],
+		],
+		setPowered(on) {
+			bureauLamp.intensity = on ? electric * 0.8 : 0;
+			glass.emissiveIntensity = on ? 0.48 : 0;
+			spill.intensity = on ? electric * 0.1 : 0;
 		},
-		true
-	);
-	// The flex drops behind the top to a switched socket below the sill.
-	lampFlex(workshop, [
-		[foot.x, 0.775, foot.z],
-		[shell.west - 0.061, 0.768, foot.z],
-		[shell.west - 0.034, 0.71, foot.z],
-		[shell.west - 0.029, 0.38, bureauZ + 0.42],
-		[shell.west - 0.04, 0.34, bureauZ + 0.9],
-		plug,
-	]);
-	function updateLight() {
-		bureauLamp.intensity = knobOn && supplyOn ? electric * 0.8 : 0;
-		glass.emissiveIntensity = bureauLamp.intensity ? 0.48 : 0;
-		spill.intensity = bureauLamp.intensity ? electric * 0.1 : 0;
-	}
+	});
 	function switchBureau() {
-		knobOn = !knobOn;
-		updateLight();
+		switchPower();
 		lever.rotateX(Math.PI / 2);
 	}
 	return { bureauLamp, switchBureau };

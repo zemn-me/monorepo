@@ -7,6 +7,7 @@ const doorX = shell.east - 0.57;
 const doorZ = shell.south - 3.18;
 const wingSpan = 3.4;
 export const wingServiceWallX = doorX - wingSpan;
+export const serviceLineZ = shell.south + 1.35;
 const landingDepth = 0.92;
 const tread = 0.31;
 const risers = 4;
@@ -206,6 +207,41 @@ export function buildGardenEntrance(garden: T.Group, grade: number) {
 	const nosing = new T.MeshLambertMaterial({ color: 0xa39887 });
 	nosing.map = gritstone;
 	const iron = new T.MeshLambertMaterial({ color: 0x31372f });
+	// The exposed chase and condenser share the service wall's outdoor light.
+	const serviceX = wingServiceWallX - 0.055, condenserZ = serviceLineZ + 0.28;
+	const grille = new T.Mesh(new T.CircleGeometry(0.22, 48), iron);
+	grille.name = 'Service garden condenser grille';
+	grille.position.set(wingServiceWallX - 0.411, 0.64, condenserZ - 0.095);
+	grille.rotation.y = -Math.PI / 2;
+	wing.add(grille);
+	const boxes: { matrix: T.Matrix4; colour: T.Color }[] = [];
+	const piece = new T.Object3D();
+	function casing(colour: number, x: number, y: number, z: number, w: number, h: number, d: number) {
+		piece.position.set(x, y, z);
+		piece.scale.set(w, h, d);
+		piece.updateMatrix();
+		boxes.push({ matrix: piece.matrix.clone(), colour: new T.Color(colour) });
+	}
+	casing(0x6f6354, wingServiceWallX - 0.0275, 2.18, serviceLineZ, 0.055, 0.044, 0.044);
+	casing(0x6f6354, serviceX, 1.44, serviceLineZ, 0.044, 1.48, 0.044);
+	casing(0x6f6354, serviceX - 0.0925, 0.70, serviceLineZ, 0.185, 0.044, 0.044);
+	casing(0xd7d3c5, wingServiceWallX - 0.255, 0.64, condenserZ, 0.31, 0.56, 0.79);
+	for (const offset of [-0.25, 0.25]) {
+		casing(0x676964, wingServiceWallX - 0.22, 0.337, condenserZ + offset, 0.44, 0.046, 0.042);
+		casing(0x676964, wingServiceWallX - 0.02, 0.43, condenserZ + offset, 0.04, 0.23, 0.042);
+	}
+	for (let i = -7; i <= 7; i++) {
+		const dy = i * 0.028;
+		casing(0x676964, grille.position.x - 0.004, grille.position.y + dy, grille.position.z,
+			0.01, 0.009, 2 * Math.sqrt(0.22 ** 2 - dy ** 2));
+	}
+	const condenser = new T.InstancedMesh(unit, new T.MeshLambertMaterial(), boxes.length);
+	boxes.forEach(({ matrix, colour }, i) => {
+		condenser.setMatrixAt(i, matrix);
+		condenser.setColorAt(i, colour);
+	});
+	condenser.castShadow = condenser.receiveShadow = true;
+	wing.add(condenser);
 	// A cross roof covers the study and dies into the existing gable above the wing.
 	const ridgeZ = (shell.north + shell.south) / 2;
 	const gableRun = (north - outerSouth) / 2;

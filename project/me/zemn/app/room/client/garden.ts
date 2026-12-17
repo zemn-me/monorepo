@@ -348,15 +348,23 @@ export function buildGarden(scene: T.Scene) {
 	// Integrate the visible sky hemisphere on the grounds and exterior. These
 	// surfaces share indoor scene lights, which have no view of the night sky.
 	// Preserve the brick and slate maps and distinguish the two wall normals.
+	const blockedSky = { value: new T.Color(0) };
+	const blockedGround = { value: new T.Color(0) };
 	const skyIrradiance = { value: 0 };
 	for (const material of outdoorColours.keys()) {
 		material.onBeforeCompile = shader => {
+			shader.uniforms.blockedSky = blockedSky;
+			shader.uniforms.blockedGround = blockedGround;
 			shader.uniforms.studySkyIrradiance = skyIrradiance;
 			shader.vertexShader = 'varying vec3 exteriorNormal;\n' + shader.vertexShader.replace(
 				'#include <defaultnormal_vertex>',
 				'#include <defaultnormal_vertex>\nexteriorNormal = inverseTransformDirection(transformedNormal, viewMatrix);'
 			);
-			shader.fragmentShader = 'varying vec3 exteriorNormal; uniform float studySkyIrradiance;\n' + shader.fragmentShader.replace(
+			shader.fragmentShader = 'varying vec3 exteriorNormal; uniform float studySkyIrradiance; uniform vec3 blockedSky, blockedGround;\n' + shader.fragmentShader.replace(
+				'#include <lights_fragment_end>',
+				`irradiance += mix(blockedGround, blockedSky, 0.5 + 0.5 * dot(geometryNormal, viewMatrix[1].xyz));
+				#include <lights_fragment_end>`
+			).replace(
 				'#include <opaque_fragment>',
 				`float skyView = 0.19 + 0.81 * max(0.0, dot(normalize(exteriorNormal), normalize(vec3(0.68, 0.72, -0.12))));
 				outgoingLight += diffuseColor.rgb * vec3(0.58, 0.77, 1.0) * studySkyIrradiance * skyView;
@@ -420,6 +428,14 @@ export function buildGarden(scene: T.Scene) {
 	return {
 		target,
 		turf,
+		// Both scene and probe carry the transmitted hemisphere. Exterior materials
+		// receive the blocked portion too, before the usual Lambert response.
+		setWindowLight(light: T.HemisphereLight, diffuse: number, uncovered: number) {
+			light.intensity = diffuse * (0.18 + 0.82 * uncovered);
+			const blocked = diffuse - light.intensity;
+			blockedSky.value.copy(light.color).multiplyScalar(blocked);
+			blockedGround.value.copy(light.groundColor).multiplyScalar(blocked);
+		},
 		update(
 			w: Climate,
 			date: Date,

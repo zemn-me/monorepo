@@ -73,7 +73,7 @@ export function endpaper(): BookSpread {
 	return { label: '', pages: [[], []], endpaper: true };
 }
 
-export function edition(contents: BookSpread[], binding: keyof typeof bindings) {
+export function edition(id: string, contents: BookSpread[], binding: keyof typeof bindings) {
 	const spreads = [
 		...(contents[0]?.endpaper ? [] : [endpaper()]),
 		...contents,
@@ -90,6 +90,7 @@ export function edition(contents: BookSpread[], binding: keyof typeof bindings) 
 		leaves * trimWidth * trimHeight * 85 +
 		2 * width * height * board * 700000;
 	return {
+		id,
 		spreads,
 		pages,
 		board,

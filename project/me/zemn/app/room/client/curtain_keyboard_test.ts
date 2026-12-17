@@ -1,0 +1,30 @@
+import { expect, test } from '@jest/globals';
+import * as T from 'three';
+import { hangCurtains } from './curtains.js';
+import { createSceneWorkshop } from './scene-workshop.js';
+
+test('the keyboard buttons operate each actual curtain, and mirror a pull on the cloth', () => {
+	const host = document.createElement('div');
+	document.body.append(host);
+	const map = new T.Texture();
+	const workshop = createSceneWorkshop(new T.Scene(), map, map, map);
+	workshop.surface = (width, height) => ({width, height, texture: new T.CanvasTexture(), redraw() {}});
+	const panels: T.Object3D[] = [];
+	const curtains = hangCurtains(workshop, panels, host);
+	const [south, west] = Array.from(host.querySelectorAll('button'));
+	expect([south?.textContent, west?.textContent]).toEqual(['South window curtains', 'West window curtains']);
+	expect(south!.tabIndex).toBe(0);
+	south!.focus();
+	expect(document.activeElement).toBe(south);
+	const open = curtains.advance(0);
+	south!.click();
+	expect(south!.getAttribute('aria-pressed')).toBe('true');
+	expect(west!.getAttribute('aria-pressed')).toBe('false');
+	expect(curtains.advance(1)).toBeLessThan(open);
+	panels[0]!.userData.toggleCurtain();
+	expect(south!.getAttribute('aria-pressed')).toBe('false');
+	expect(curtains.advance(1)).toBe(open);
+	curtains.disconnect();
+	expect(host.querySelector('button')).toBeNull();
+	host.remove();
+});

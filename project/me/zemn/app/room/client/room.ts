@@ -175,7 +175,7 @@ export async function createReadingRoom(
 	sun.shadow.camera.updateProjectionMatrix();
 	sun.shadow.normalBias = 0.012;
 	sun.shadow.bias = -0.00012;
-	hangCurtains(workshop);
+	const curtains = hangCurtains(workshop, targets, session ? undefined : stage);
 	record('table', () => buildWritingTable(workshop, hide, targets));
 	layCabinetCable(workshop);
 	const instruments = buildInstrumentPanel(workshop, targets);
@@ -287,7 +287,7 @@ export async function createReadingRoom(
 			)
 				terrestrial.recenter();
 		}
-		const displayed = weather.advance(now);
+		const displayed = weather.advance(now, curtains.advance(dt));
 		const wind = windAt(date.getTime(), displayed);
 		const fanLoad = heatPump.update(displayed.temp, elapsed);
 		const draught = updateDraught(wind, indoorWindAt(wind, windows, hearth.position), dt);
@@ -324,6 +324,7 @@ export async function createReadingRoom(
 	targets.push(weather.ground);
 	const input = createRoomControls({
 		ground: weather.ground,
+		curtainBlocksVisitor: curtains.blocksVisitor,
 		scene,
 		session,
 		renderer,
@@ -354,6 +355,7 @@ export async function createReadingRoom(
 		reading.close();
 		renderer.setAnimationLoop(null);
 		input.disconnect();
+		curtains.disconnect();
 		const resources = new Set<{ dispose(): void }>([
 			weather.exterior,
 			oak,

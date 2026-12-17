@@ -1,4 +1,4 @@
-import { bureauZ, shell } from './room-dimensions.js';
+import { bureauX, bureauZ, shell } from './room-dimensions.js';
 import { placeSofa } from './sofa.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
@@ -65,6 +65,6 @@ export function placeChairs(workshop: SceneWorkshop, targets: T.Object3D[]) {
 		finish();
 	}
 	chair(0.03, 0.26, 0, true);
-	chair(shell.west - 1.32, bureauZ + 0.03, -Math.PI / 2, false);
+	chair(bureauX - 0.84, bureauZ + 0.03, -Math.PI / 2, false);
 	return seats;
 }

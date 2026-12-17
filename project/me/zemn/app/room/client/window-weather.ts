@@ -105,11 +105,13 @@ export function buildWindowWeather(
 		scene.userData.climate = climate;
 		if (!transition.moving) applyClimate();
 	}
+	let diffuseSky = skyLight.intensity, uncovered = 1;
 	function applyClimate() {
 		const w = transition.current;
 		setWeatherInstruments(w);
 		// The hemisphere light represents diffuse sky through the window.
-		skyLight.intensity = 0.14 + w.daylight * (0.52 + 0.34 * w.cloud);
+		diffuseSky = 0.14 + w.daylight * (0.52 + 0.34 * w.cloud);
+		garden.setWindowLight(skyLight, diffuseSky, uncovered);
 		skyColour.setRGB(
 			0.001 + 0.22 * w.daylight,
 			0.0015 + 0.27 * w.daylight,
@@ -145,11 +147,13 @@ export function buildWindowWeather(
 	}
 	return {
 		updateClimate,
-		advance(now: number) {
+		advance(now: number, openFraction: number) {
+			const curtainsMoved = uncovered !== openFraction;
+			uncovered = openFraction;
 			if (transition.moving) {
 				progress = transition.sample(now);
 				applyClimate();
-			}
+			} else if (curtainsMoved) garden.setWindowLight(skyLight, diffuseSky, uncovered);
 			return transition.current;
 		},
 		falling,

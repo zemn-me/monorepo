@@ -1,3 +1,4 @@
+import { createEndpaperPrinter } from './endpaper.js';
 import type { BookSpread } from './book-layout.js';
 import { printBookMatter, type PrintedLink } from './book-printing.js';
 import type { StudyAudio } from './room-audio.js';
@@ -52,6 +53,7 @@ export function createBookHandling(
 		-Math.PI / 2
 	);
 
+	const endpapers = createEndpaperPrinter();
 	const linkAreas: PrintedLink[] = [];
 	function printHeld() {
 		if (!source) return;
@@ -78,7 +80,8 @@ export function createBookHandling(
 		gradient.addColorStop(1, '#0000');
 		c.fillStyle = gradient;
 		c.fillRect(695, 0, 109, 864);
-		if (printBookMatter(c, entry, index === spreads.length - 1, links))
+		const editionId: string = source.userData.edition.id;
+		if (printBookMatter(c, entry, () => endpapers.draw(c, editionId, index === spreads.length - 1), links))
 			return;
 		if (entry.plate) c.drawImage(entry.plate(), 77, 128, 614, 614);
 		if (entry.reference) {
@@ -203,6 +206,7 @@ export function createBookHandling(
 	function openItem(obj: T.Object3D, controller: T.Object3D | null) {
 		returnItem();
 		source = obj;
+		endpapers.prepare(obj.userData.edition.id);
 		handling(obj, false);
 		const { body } = obj.userData;
 		obj.visible = body.visible = false;
@@ -329,6 +333,11 @@ export function createBookHandling(
 				spreadIndex = Math.min(spreadIndex, spreads.length - 1);
 				printHeld();
 			}
+		}
+		if (source) {
+			const back = endpapers.advance();
+			if (back !== undefined && !leaf && spreads[spreadIndex]?.endpaper &&
+				back === (spreadIndex === spreads.length - 1)) printHeld();
 		}
 		if (source && phase !== 'reading' && phase !== 'cover') {
 			const travel = phase === 'approach' || phase === 'returning';

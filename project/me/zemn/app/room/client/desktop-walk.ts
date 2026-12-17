@@ -6,8 +6,7 @@ export function desktopWalk(
 	camera: T.PerspectiveCamera,
 	isReading: () => boolean,
 	canStand: (x: number, z: number) => boolean,
-	step: (x: number, z: number) => void,
-	leave: () => void
+	step: (x: number, z: number) => void
 ) {
 	const events = new AbortController();
 	const options = { signal: events.signal };
@@ -18,31 +17,21 @@ export function desktopWalk(
 	const directions = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD']);
 	const locked = () => document.pointerLockElement === canvas;
 	let eyeHeight = 1.61;
-	let captured = false,
-		releasing = false,
-		walked = 0;
+	let walked = 0;
 	function capture() {
 		if (isReading() || locked()) return;
 		canvas.requestPointerLock?.()?.catch(() => {});
 	}
 	function release() {
 		keys.clear();
-		if (locked()) {
-			releasing = true;
-			document.exitPointerLock();
-		}
+		if (locked()) document.exitPointerLock();
 	}
 	document.addEventListener(
 		'pointerlockchange',
 		() => {
-			const active = locked();
-			if (active)
-				canvas.parentElement?.setAttribute('data-mouse-look', '');
-			else canvas.parentElement?.removeAttribute('data-mouse-look');
-			const escaped = captured && !active && !releasing;
-			captured = active;
-			releasing = false;
-			if (escaped) leave();
+			// App switching can release pointer lock while the room stays open.
+			canvas.parentElement?.toggleAttribute('data-mouse-look', locked());
+			if (!locked()) keys.clear();
 		},
 		options
 	);

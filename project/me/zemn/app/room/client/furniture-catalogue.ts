@@ -29,5 +29,5 @@ export function furnitureCatalogue(
 	});
 	const spreads = annualMatter(entries, titleLeaf(title, '', ['An illustrated inventory', '图录'][lang]),
 		text('Contents'), text('Index'), languages);
-	return { ...edition(spreads, 'hardcover'), title, year: '', kind: 'catalogue', letter: false };
+	return { ...edition('furniture-catalogue', spreads, 'hardcover'), title, year: '', kind: 'catalogue', letter: false };
 }

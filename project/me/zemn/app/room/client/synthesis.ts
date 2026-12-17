@@ -224,10 +224,11 @@ export function footfall(material: ContactMaterial) {
 	// A shoe loads the surface at the heel, rolls forward, then brushes the sole.
 	for (const [time, weight] of [
 		[0, 1],
-		[toe, 0.48],
+		[toe, 0.28],
 	] as const) {
 		impact(out, time, modes, force * weight);
-		impact(out, time, [[between(70, 92), 0.029, 0.7]], force * weight);
+		if (time === 0)
+			impact(out, time, [[between(70, 92), 0.016, 0.16]], force);
 		contact(out, time, force * weight, 0.005, cutoff);
 	}
 	rub(out, toe * 0.65, 0.078, force * 0.22, cutoff * 0.55);

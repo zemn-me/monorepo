@@ -187,5 +187,5 @@ export function buildEmeralite(w: SceneWorkshop, targets: T.Object3D[], x: numbe
 		bulb.emissiveIntensity = lit ? 0.48 : 0;
 	}
 	setLit(true);
-	return { chain, setLit };
+	return { lamp, chain, setLit };
 }

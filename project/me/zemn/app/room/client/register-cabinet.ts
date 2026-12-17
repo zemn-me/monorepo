@@ -129,7 +129,8 @@ export function fitRegisterCabinet(w: SceneWorkshop, targets: T.Object3D[], acce
 		book.userData.closeRegister = clear;
 		const message = (line: string): BookSpread => ({ label: title, pages: [[line], []] });
 		function bind(spreads: BookSpread[]) {
-			book.userData.edition = { ...edition(spreads, 'hardcover'), ...(journal && { pages: journal.pages + 4 }), width: 0.145,
+			const id = journal ? `journal/${journal.owner}/${journal.days[0]}` : `register/${volume}`;
+			book.userData.edition = { ...edition(id, spreads, 'hardcover'), ...(journal && { pages: journal.pages + 4 }), width: 0.145,
 				height: 0.19, trimWidth: 0.14, trimHeight: 0.185, depth,
 				grams: journal ? (Math.ceil(journal.pages / 2) + 2) * 0.14 * 0.185 * 85 + 0.005 * 0.145 * 0.19 * 700000 : 210 };
 		}

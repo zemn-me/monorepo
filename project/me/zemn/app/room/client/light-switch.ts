@@ -1,20 +1,9 @@
 import { doorway } from './doorway.js';
-import { shell } from './room-dimensions.js';
+import { panelFieldDepth, shell } from './room-dimensions.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
 
 type Point = [number, number, number];
-
-export function lampFlex(workshop: SceneWorkshop, points: Point[]) {
-	const route = new T.CatmullRomCurve3(points.map(p => new T.Vector3(...p)));
-	workshop.mesh(
-		new T.TubeGeometry(route, points.length * 6, 0.004, 8, false),
-		workshop.black,
-		0,
-		0,
-		0
-	);
-}
 
 const entryCircuits = {
 	ceiling: 'Ceiling light switch',
@@ -40,7 +29,7 @@ export function entryLightSwitch(
 }
 
 /** A surface-mounted brass plate. Local +Z points out into the room. */
-export function wallSwitch(
+function wallSwitch(
 	workshop: SceneWorkshop,
 	targets: T.Object3D[],
 	parent: T.Object3D,
@@ -104,15 +93,68 @@ export function wallSwitch(
 		mesh.userData.pressSwitch = toggle;
 		targets.push(mesh);
 	}
-	if (withPlug) {
-		const plug = part(
-			new T.CylinderGeometry(0.027, 0.03, 0.039, 24),
-			workshop.black,
-			0.036,
-			0,
-			0.046
-		);
-		plug.rotation.x = Math.PI / 2;
+	return plate;
+}
+
+// Corded appliances specify a physical inlet, a socket on the finished
+// panelling, and the intervening route. Both switches control one supply.
+export function connectAppliance(
+	workshop: SceneWorkshop,
+	targets: T.Object3D[],
+	options: {
+		socket: { name: string; wall: 'west' | 'east' | 'south' | 'north'; along: number; height: number };
+		device: T.Object3D;
+		inlet: Point;
+		via: (plug: T.Vector3) => Point[];
+		setPowered: (powered: boolean) => void;
 	}
-	return plate.localToWorld(new T.Vector3(0.036, -0.02, 0.054)).toArray();
+) {
+	const { socket, device, inlet, via, setPowered } = options;
+	const mounts = {
+		west: { position: [shell.west - panelFieldDepth, socket.height, socket.along], yaw: -Math.PI / 2 },
+		east: { position: [shell.east + panelFieldDepth, socket.height, socket.along], yaw: Math.PI / 2 },
+		north: { position: [socket.along, socket.height, shell.north - panelFieldDepth], yaw: Math.PI },
+		south: { position: [socket.along, socket.height, shell.south + panelFieldDepth], yaw: 0 },
+	} satisfies Record<typeof socket.wall, { position: Point; yaw: number }>;
+	const mount = mounts[socket.wall];
+	let supplied = true, switchedOn = true;
+	const plate = wallSwitch(workshop, targets, workshop.scene, mount.position, mount.yaw, socket.name, on => {
+		supplied = on;
+		setPowered(supplied && switchedOn);
+	}, true);
+	const plug = new T.Mesh(new T.CylinderGeometry(0.028, 0.03, 0.039, 32), workshop.black);
+	plug.name = socket.name + ' plug';
+	plug.position.set(0.036, 0, 0.046);
+	plug.rotation.x = Math.PI / 2;
+	plate.add(plug);
+	const boot = new T.Mesh(new T.CylinderGeometry(0.009, 0.006, 0.025, 12), workshop.black);
+	boot.name = socket.name + ' cord grip';
+	boot.position.set(0.036, -0.035, 0.05);
+	plate.add(boot);
+	const end = boot.localToWorld(new T.Vector3(0, -0.011, 0));
+	const start = device.localToWorld(new T.Vector3(...inlet));
+	const points = [start, ...via(end).map(p => new T.Vector3(...p)), end];
+	// Round each corner locally so long runs beside the skirting cannot bow
+	// through the floor or panelling.
+	const route = new T.CurvePath<T.Vector3>();
+	let last = start;
+	for (let i = 1; i < points.length - 1; i++) {
+		const here = points[i]!, before = points[i - 1]!, after = points[i + 1]!;
+		const bend = Math.min(0.035, here.distanceTo(before) / 3, here.distanceTo(after) / 3);
+		const approach = here.clone().addScaledVector(before.clone().sub(here).normalize(), bend);
+		const departure = here.clone().addScaledVector(after.clone().sub(here).normalize(), bend);
+		route.add(new T.LineCurve3(last, approach));
+		route.add(new T.QuadraticBezierCurve3(approach, here, departure));
+		last = departure;
+	}
+	route.add(new T.LineCurve3(last, end));
+	const cord = workshop.mesh(new T.TubeGeometry(route, Math.ceil(route.getLength() / 0.012), 0.004, 8, false),
+		workshop.black, 0, 0, 0);
+	cord.name = socket.name + ' flex';
+	setPowered(true);
+	return () => {
+		switchedOn = !switchedOn;
+		setPowered(supplied && switchedOn);
+		return switchedOn;
+	};
 }
