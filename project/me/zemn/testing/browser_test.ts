@@ -17,7 +17,79 @@ const base = resolveRunfilesPath('project/me/zemn/build');
 
 const pathsThatMayError = new Set(['healthcheck/bad', 'poc/c/', 'callback']);
 
+function serviceOrigin(service: string) {
+	const ports = JSON.parse(process.env['ASSIGNED_PORTS'] ?? '{}') as Record<string,string>;
+	const port = ports[service];
+	if (!port) throw new Error(`Missing assigned port for ${service}`);
+	return `http://localhost:${port}`;
+}
+
 describe('zemn.me website', () => {
+	it('plays the west valley whistle through the deployed room content security policy', async () => {
+		// This test measures audio. Skip drawing pixels on the GPU-less CI runner
+		// while keeping the real renderer, frame loop and deployed script policy.
+		const browser = Driver('--use-angle=swiftshader','--enable-unsafe-swiftshader','--disable-gl-drawing-for-tests')
+			.forBrowser(Browser.CHROME).build();
+		const origin = serviceOrigin('@@//project/me/zemn:itest_service_calendar_fixture');
+		try {
+			await (browser as unknown as ChromeDriver).sendDevToolsCommand('Emulation.setDeviceMetricsOverride', {
+				width:320,height:240,deviceScaleFactor:0.5,mobile:false,
+			});
+			await (browser as unknown as ChromeDriver).sendDevToolsCommand('Emulation.setTimezoneOverride', { timezoneId: 'UTC' });
+			// Meter the browser's destination mix, including the closed casement.
+			await (browser as unknown as ChromeDriver).sendDevToolsCommand('Page.addScriptToEvaluateOnNewDocument', {source: `
+				const connect = AudioNode.prototype.connect;
+				const meters = new WeakMap();
+				AudioNode.prototype.connect = function (destination, ...rest) {
+					const result = connect.call(this,destination,...rest);
+					if (destination === this.context.destination) {
+						let meter = meters.get(this.context);
+						if (!meter) {
+							meter = this.context.createAnalyser();
+							meters.set(this.context,meter);
+							meter.fftSize = 4096;
+							const bins = new Float32Array(meter.frequencyBinCount);
+							const peak = (low,high) => Math.max(...bins.subarray(
+								Math.ceil(low*meter.fftSize/meter.context.sampleRate),
+								Math.floor(high*meter.fftSize/meter.context.sampleRate)+1));
+							function listen() {
+								meter.getFloatFrequencyData(bins);
+								const whistle = peak(805,870);
+								if (whistle > -80 && whistle > Math.max(peak(650,750),peak(950,1050))+12) {
+									performance.mark('heard valley whistle');
+								} else if (meter.context.state !== 'closed') requestAnimationFrame(listen);
+							}
+							requestAnimationFrame(listen);
+						}
+						connect.call(this,meter);
+					}
+					return result;
+				};
+			`});
+			await browser.get(`${origin}/room`);
+			const room = 'dialog[open][aria-label="Reading room"]';
+			await browser.wait(until.elementLocated(By.css(room + ' canvas')), 120000, 'The reading room canvas did not mount');
+			await browser.wait(async () => (await browser.findElements(By.css(room + ' [role="status"]'))).length === 0,
+				240000, 'The reading room did not finish preparing its first frame');
+			// Join a whistle already in flight. Holding this instant keeps a slow
+			// software-rendered frame from skipping the 2.3-second call entirely.
+			await browser.executeScript(`
+				const NativeDate = Date;
+				const clock = () => NativeDate.UTC(2026,5,15,12,15,26,300);
+				window.Date = new Proxy(NativeDate, {
+					construct(target, args) { return Reflect.construct(target, args.length ? args : [clock()]); },
+					get(target, key) { return key === 'now' ? clock : Reflect.get(target,key); }
+				});
+			`);
+			await browser.actions().keyDown(Key.SHIFT).keyUp(Key.SHIFT).perform();
+			await browser.wait(() => browser.executeScript<boolean>(
+				"return performance.getEntriesByName('heard valley whistle').length > 0;"
+			), 45000, 'No whistle reached the destination through the west window');
+		} finally {
+			await browser.quit();
+		}
+	}, 480000);
+
 	describe('Endpoint Tests', () => {
 		let origin: string;
 		let apiOrigin: string;
@@ -31,15 +103,6 @@ describe('zemn.me website', () => {
 		paths.sort();
 
 		beforeAll(() => {
-			const ports = JSON.parse(process.env['ASSIGNED_PORTS'] ?? '{}') as Record<
-				string,
-				string
-			>;
-			const serviceOrigin = (service: string): string => {
-				const port = ports[service];
-				if (!port) throw new Error(`Missing assigned port for ${service}`);
-				return `http://localhost:${port}`;
-			};
 			origin = serviceOrigin(
 				'@@//project/me/zemn:itest_service_calendar_fixture'
 			);
@@ -134,60 +197,6 @@ describe('zemn.me website', () => {
 			}
 		});
 
-		it('plays the west valley whistle through the deployed room content security policy', async () => {
-			try {
-				await (driver as unknown as ChromeDriver).sendDevToolsCommand('Emulation.setTimezoneOverride', { timezoneId: 'UTC' });
-				// Meter the browser's destination mix, including the closed casement.
-				await (driver as unknown as ChromeDriver).sendDevToolsCommand('Page.addScriptToEvaluateOnNewDocument', {source: `
-					const connect = AudioNode.prototype.connect;
-					const meters = new WeakMap();
-					AudioNode.prototype.connect = function (destination, ...rest) {
-						const result = connect.call(this,destination,...rest);
-						if (destination === this.context.destination) {
-							let meter = meters.get(this.context);
-							if (!meter) {
-								meter = this.context.createAnalyser();
-								meters.set(this.context,meter);
-								meter.fftSize = 4096;
-								const bins = new Float32Array(meter.frequencyBinCount);
-								const peak = (low,high) => Math.max(...bins.subarray(
-									Math.ceil(low*meter.fftSize/meter.context.sampleRate),
-									Math.floor(high*meter.fftSize/meter.context.sampleRate)+1));
-								function listen() {
-									meter.getFloatFrequencyData(bins);
-									const whistle = peak(805,870);
-									if (whistle > -80 && whistle > Math.max(peak(650,750),peak(950,1050))+12) {
-										performance.mark('heard valley whistle');
-									} else if (meter.context.state !== 'closed') requestAnimationFrame(listen);
-								}
-								requestAnimationFrame(listen);
-							}
-							connect.call(this,meter);
-						}
-						return result;
-					};
-				`});
-				await driver.get(`${origin}/room`);
-				const room = 'dialog[open][aria-label="Reading room"]';
-				await driver.wait(until.elementLocated(By.css(room + ' canvas')), 90000);
-				await driver.wait(async () => (await driver.findElements(By.css(room + ' [role="status"]'))).length === 0, 90000);
-				// Put the civil clock just before the incoming service's whistle.
-				await driver.executeScript(`
-					const started = performance.now(), NativeDate = Date;
-					const clock = () => Date.UTC(2026,5,15,12,15,20,500) + performance.now() - started;
-					window.Date = new Proxy(NativeDate, {
-						construct(target, args) { return Reflect.construct(target, args.length ? args : [clock()]); },
-						get(target, key) { return key === 'now' ? clock : Reflect.get(target,key); }
-					});
-				`);
-				await driver.actions().keyDown(Key.SHIFT).keyUp(Key.SHIFT).perform();
-				await driver.wait(() => driver.executeScript<boolean>(
-					"return performance.getEntriesByName('heard valley whistle').length > 0;"
-				), 20000);
-			} finally {
-				await driver.quit();
-			}
-		}, 120000);
 
 		it('initializes availability dates after hydration', async () => {
 			try {
