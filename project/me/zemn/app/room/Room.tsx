@@ -19,18 +19,50 @@ import { useLocation, useNavigate } from 'react-router';
 import { HeraldicShield } from '#root/project/me/zemn/components/Glade/heraldic_shield.js';
 import { TimeEye } from '#root/project/me/zemn/components/TimeEye/TimeEye.js';
 import type { catalogue } from './catalogue.server.js';
-import { createStudyAudio } from '#root/project/me/zemn/app/room/client/room-audio.js';
 import { roomMotionPermission } from './motion-permission.js';
 import style from './style.module.css';
 
-export function Room() {
+function useReturnToSite() {
 	const navigate = useNavigate();
 	const fromHomepage = useLocation().state?.fromHomepage === true;
-	const returnToSite = useCallback(() => {
+	return useCallback(() => {
 		if (navigator.xr) enteredRoomHeadsets.add(navigator.xr);
 		if (fromHomepage) void navigate(-1);
 		else void navigate('/', { replace: true });
 	}, [fromHomepage, navigate]);
+}
+
+function Loading({ languages }: { languages: ReturnType<typeof roomLanguages> }) {
+	return (
+		<div className={style.loading} role="status">
+			<HeraldicShield aria-hidden="true" />
+			<span>{roomText(languages)('Opening the study…')}</span>
+		</div>
+	);
+}
+
+function useLoadingEscape(listening: boolean, leave: () => void) {
+	useEffect(() => {
+		if (!listening) return;
+		const onKey = (event: KeyboardEvent) => {
+			if (event.key === 'Escape' && !event.repeat) leave();
+		};
+		window.addEventListener('keydown', onKey);
+		return () => window.removeEventListener('keydown', onKey);
+	}, [listening, leave]);
+}
+
+export function RoomFallback() {
+	const leave = useReturnToSite();
+	useLoadingEscape(true, leave);
+	return <Loading languages={roomLanguages(useLocale(), useLocalTimeZone())} />;
+}
+
+export function Room({ createReadingRoom, createStudyAudio }: {
+	createReadingRoom: typeof import('./client/room.js').createReadingRoom;
+	createStudyAudio: typeof import('./client/room-audio.js').createStudyAudio;
+}) {
+	const returnToSite = useReturnToSite();
 	const [entrance, setEntrance] = useState<'page' | 'dialog' | 'ready'>('page');
 	const dialog = useRef<HTMLDialogElement>(null);
 	const overlay = useRef<HTMLDivElement>(null);
@@ -85,14 +117,9 @@ export function Room() {
 	}, [zone, season]);
 
 	const ready = zone !== undefined && season !== undefined;
+	useLoadingEscape(!ready, returnToSite);
 	useEffect(() => {
-		if (!ready) {
-			const exitWhileLocating = (event: KeyboardEvent) => {
-				if (event.key === 'Escape' && !event.repeat) returnToSite();
-			};
-			window.addEventListener('keydown', exitWhileLocating);
-			return () => window.removeEventListener('keydown', exitWhileLocating);
-		}
+		if (!ready) return;
 		const initial = environment.current;
 		if (!initial) return;
 		const getEnvironment = () => environment.current ?? initial;
@@ -159,18 +186,9 @@ export function Room() {
 				const query = new URLSearchParams();
 				for (const language of languages)
 					query.append('lang', language);
-				const [{ createReadingRoom }, data] = await Promise.all([
-					import('#root/project/me/zemn/app/room/client/room.js'),
-					fetch('/resources/room-catalogue.json?' + query, {
-						signal,
-					}).then(response => {
-						if (!response.ok)
-							throw Error('Could not load the archive');
-						return response.json() as Promise<
-							Awaited<ReturnType<typeof catalogue>>
-						>;
-					}),
-				]);
+				const response = await fetch('/resources/room-catalogue.json?' + query, { signal });
+				if (!response.ok) throw Error('Could not load the archive');
+				const data: Awaited<ReturnType<typeof catalogue>> = await response.json();
 				if (
 					signal.aborted ||
 					!stage.current ||
@@ -299,14 +317,9 @@ export function Room() {
 			lifetime.abort();
 			active?.abort();
 		};
-	}, [ready, returnToSite, queryClient, draft]);
+	}, [ready, returnToSite, queryClient, draft, createReadingRoom, createStudyAudio]);
 
-	const loading = (
-		<div className={style.loading} role="status">
-			<HeraldicShield aria-hidden="true" />
-			<span>{roomText(languages)('Opening the study…')}</span>
-		</div>
-	);
+	const loading = <Loading languages={languages} />;
 	return (
 		<>
 			<div hidden className={style.clockMark}>
