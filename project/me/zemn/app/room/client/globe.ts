@@ -79,7 +79,7 @@ function cartography(
 				c.translate(x(lon), y(lat));
 				c.scale(1 / Math.cos(lat * rad), 1);
 				c.fillStyle = ocean ? '#264c50' : '#423020';
-				c.font = ocean ? 'italic bold 36px Georgia' : 'bold 38px Georgia';
+				c.font = ocean ? 'italic bold 41px Georgia' : 'bold 44px Georgia';
 				c.lineWidth = 2.2;
 				c.strokeStyle = ocean ? '#b5cbc1' : '#eadab2';
 				c.strokeText(name, 0, 0);
@@ -113,8 +113,8 @@ export function buildTerrestrialGlobe({
 }) {
 	const stand = new T.Group();
 	stand.name = 'Terrestrial globe';
-	stand.position.set(-0.82, 0.8685, -0.67);
-	stand.scale.setScalar(0.78);
+	stand.position.set(-0.82, 0.8685, -0.83);
+	stand.scale.setScalar(0.66);
 	stand.rotation.y = 0.24;
 	scene.add(stand);
 	const turning = (
