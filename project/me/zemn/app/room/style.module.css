@@ -11,6 +11,11 @@
 	background: #161914;
 	overflow: hidden;
 }
+.viewer > button {
+	position: absolute;
+	top: 1rem;
+	right: 1rem;
+}
 .viewer::backdrop {
 	background: #161914;
 }

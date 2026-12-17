@@ -26,6 +26,7 @@ export function Room() {
 	const fromHomepage = useLocation().state?.fromHomepage === true;
 	const dialog = useRef<HTMLDialogElement>(null);
 	const stage = useRef<HTMLDivElement>(null);
+	const headsetButton = useRef<HTMLButtonElement>(null);
 	const shield = useRef<SVGSVGElement>(null);
 	const clockMark = useRef<SVGSVGElement>(null);
 
@@ -72,6 +73,8 @@ export function Room() {
 		if (!ready || !initial) return;
 		const getEnvironment = () => environment.current ?? initial;
 		const viewer = dialog.current!;
+		const headsetEntry = headsetButton.current!;
+		headsetEntry.hidden = true;
 		const lifetime = new AbortController();
 		const options = { signal: lifetime.signal };
 		const xr = navigator.xr;
@@ -202,6 +205,7 @@ export function Room() {
 				.catch(() => false);
 			if (check !== probe || lifetime.signal.aborted) return;
 			headsetReady = !!supported;
+			headsetEntry.hidden = !headsetReady;
 			if (headsetReady) void activateHeadset();
 		}
 		async function activateHeadset() {
@@ -229,7 +233,7 @@ export function Room() {
 				if (e.key === 'Escape') {
 					e.preventDefault();
 					if (!e.repeat) escape();
-				} else if (!e.repeat && !e.isComposing) activateHeadset();
+				}
 			},
 			options
 		);
@@ -243,7 +247,7 @@ export function Room() {
 		);
 		void enter();
 		if (xr) {
-			window.addEventListener('click', activateHeadset, options);
+			headsetEntry.addEventListener('click', activateHeadset, options);
 			xr.addEventListener('devicechange', detectHeadset, options);
 			xr.addEventListener(
 				'sessiongranted',
@@ -277,6 +281,9 @@ export function Room() {
 				className={style.viewer}
 			>
 				<div ref={stage} className={style.stage} />
+				<button type="button" ref={headsetButton} hidden>
+					{roomText(languages)('Enter with headset')}
+				</button>
 			</dialog>
 		</>
 	);

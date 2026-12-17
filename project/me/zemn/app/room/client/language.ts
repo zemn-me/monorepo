@@ -36,6 +36,7 @@ const inscriptions = {
 	Spring: '春季',
 	Summer: '夏季',
 	Autumn: '秋季',
+	'Enter with headset': '使用头显进入',
 	'Reading room': '书房',
 	Biography: '个人简介',
 	Contents: '目录',
