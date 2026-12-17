@@ -13,6 +13,7 @@ export interface PrintedLink {
 export function printBookMatter(
 	c: CanvasRenderingContext2D,
 	spread: BookSpread,
+	index: number,
 	drawEndpaper: () => void,
 	links?: PrintedLink[]
 ) {
@@ -35,6 +36,8 @@ export function printBookMatter(
 				c.font = '32px Georgia';
 				c.fillText(page[row + 1] ?? '', x + 8, y, 625);
 			}
+			c.font = '23px Georgia';
+			c.fillText(String(2 * index + side), side ? x + 615 : x, 821);
 		}
 	}
 	if (spread.endpaper) drawEndpaper();
@@ -67,7 +70,7 @@ export function printBookMatter(
 		rows.forEach((row, i) => {
 			const y = 164 + i * 108;
 			c.font = '27px Georgia';
-			const folios = row.targets.map(t => String(2 * t));
+			const folios = row.targets.map(t => String(2 * t + (row.side ?? 0)));
 			const fields = folios.map(f => c.measureText(f).width + 20);
 			const refWidth = fields.reduce((sum, w) => sum + w, 0);
 			const textWidth = 632 - refWidth - 22;

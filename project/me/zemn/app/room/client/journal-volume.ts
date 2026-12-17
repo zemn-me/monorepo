@@ -1,5 +1,6 @@
 import { Temporal } from 'temporal-polyfill';
 import type { components } from '#root/project/me/zemn/api/api_client.gen.js';
+import { directorySpreads, indexedCabinetBook, titleLeaf, type CabinetIndexRow } from './book-matter.js';
 import { roomText } from './language.js';
 import { collate, journalPageTarget, type BookSpread } from './book-layout.js';
 
@@ -44,7 +45,7 @@ function transcriptLines(words: readonly number[][], place: (word: number, offse
 }
 
 export function journalVolumes({ recordings, zone, owner }: JournalInventory): JournalVolume[] {
-	const capacity = (journalPageTarget - 4) / 2;
+	const capacity = journalPageTarget / 2 - 3 - directorySpreads(1);
 	const ordered = [...recordings].sort((a, b) => Temporal.Instant.compare(a.recordedAt, b.recordedAt) ||
 		(a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 	const parts = ordered.flatMap(({ id, revision, recordedAt, wordRuns, summaryWordRuns }) => {
@@ -73,7 +74,7 @@ export function journalVolumes({ recordings, zone, owner }: JournalInventory): J
 		}
 		return parts;
 	});
-	const pages = (group: typeof parts) => 4 + 2 * group.reduce((n, r) => n + r.spreads, 0);
+	const pages = (group: typeof parts) => 6 + 2 * directorySpreads(group.length) + 2 * group.reduce((n, r) => n + r.spreads, 0);
 	return collate(parts, pages).map((group, i) => ({
 		number: i + 1,
 		recordings: group, owner, zone, pages: pages(group),
@@ -97,6 +98,7 @@ export class JournalInventoryChanged extends Error {
 
 export function journalSpreads(volume: JournalVolume, entries: readonly Transcript[], languages: readonly string[]) {
 	const translate = roomText(languages);
+	const rows: CabinetIndexRow[] = [];
 	const stamp = new Intl.DateTimeFormat(languages, { timeZone: volume.zone, dateStyle: 'long' });
 	const spreads: BookSpread[] = [];
 	if (entries.length !== volume.recordings.length) throw new JournalInventoryChanged();
@@ -104,6 +106,7 @@ export function journalSpreads(volume: JournalVolume, entries: readonly Transcri
 		const part = volume.recordings[i]!;
 		if (entry.id !== part.id || entry.revision !== part.revision || entry.recordedAt !== part.recordedAt) throw new JournalInventoryChanged();
 		const label = [stamp.format(new Date(entry.recordedAt)), entry.title].filter(Boolean).join(' · ');
+		rows.push({ label, spread: spreads.length });
 		const summary = part.summarySpreads ? entry.paragraphs.slice(0, 1) : [];
 		const text = part.summarySpreads ? entry.paragraphs.slice(1) : entry.paragraphs;
 		const summaryPages = printedSpreads(summary, label + ' · ' + translate('AI-generated summary'));
@@ -113,7 +116,8 @@ export function journalSpreads(volume: JournalVolume, entries: readonly Transcri
 			length !== part.endCharacter - part.firstCharacter) throw new JournalInventoryChanged();
 		spreads.push(...summaryPages, ...body);
 	}
-	return spreads;
+	const range = stamp.formatRange(new Date(entries[0]!.recordedAt), new Date(entries.at(-1)!.recordedAt));
+	return indexedCabinetBook(titleLeaf(translate('Journal') + ' · ' + volume.number, '', range), translate('Index'), spreads, rows);
 }
 
 function printedSpreads(paragraphs: readonly string[], label: string) {

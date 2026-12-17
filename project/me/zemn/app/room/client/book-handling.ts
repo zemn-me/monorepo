@@ -99,7 +99,7 @@ export function createBookHandling(
 		c.fillStyle = gradient;
 		c.fillRect(695, 0, 109, 864);
 		const editionId: string = source.userData.edition.id;
-		if (printBookMatter(c, entry, () => endpapers.draw(c, editionId, index === spreads.length - 1), links))
+		if (printBookMatter(c, entry, index, () => endpapers.draw(c, editionId, index === spreads.length - 1), links))
 			return;
 		if (entry.plate) c.drawImage(entry.plate(), 77, 128, 614, 614);
 		if (entry.reference) {
@@ -357,7 +357,12 @@ export function createBookHandling(
 				return;
 			}
 			if (!leaf && spreads !== source.userData.edition.spreads) {
-				spreads = source.userData.edition.spreads;
+				// A key-history continuation can grow the index before the held page.
+				const next: BookSpread[] = source.userData.edition.spreads;
+				const firstContent = (book: BookSpread[]) => book.findIndex(s => !s.endpaper && !s.titleLeaf && !s.directory);
+				const first = firstContent(spreads);
+				if (first >= 0 && spreadIndex >= first) spreadIndex += firstContent(next) - first;
+				spreads = next;
 				spreadIndex = Math.min(spreadIndex, spreads.length - 1);
 				printHeld();
 			}

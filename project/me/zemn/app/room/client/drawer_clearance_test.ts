@@ -468,6 +468,10 @@ test('the register cabinet guards both books and discards a late key-history res
 	advance(1); advance(1);
 	expect(await diary.userData.openRegister()).toBe(true);
 	expect(appointments).toBe(1);
+	const diaryEdition = diary.userData.edition.spreads as BookSpread[];
+	expect(diaryEdition[1]!.pages[1]![0]).toBe('Appointments');
+	for (const row of diaryEdition.flatMap(spread => spread.directory?.flat() ?? []))
+		expect(diaryEdition[row.targets[0]!]!.pages[row.side!]![0]).toBe(row.label);
 	expect(await register.userData.openRegister()).toBe(false);
 	expect(cursors).toEqual([]);
 	logs = true;
@@ -477,23 +481,25 @@ test('the register cabinet guards both books and discards a late key-history res
 	expect(diary.userData.edition).toBeDefined();
 	expect(await register.userData.openRegister()).toBe(true);
 	expect(cursors).toEqual([undefined]);
-	expect(register.userData.edition.spreads[1].pages.flat()).toContain('Sample visitor · unlocked');
-	await register.userData.readRegisterPage(2);
-	expect(register.userData.edition.spreads[1].pages.flat()).toContain('Sample visitor · unlocked');
-	expect(register.userData.edition.spreads[2].pages.flat()).toContain('Key history unavailable. Reopen to retry.');
+	expect(register.userData.edition.spreads[1].pages[1][0]).toBe('Key register');
+	expect(register.userData.edition.spreads[2].directory[0][0].targets).toEqual([3]);
+	expect(register.userData.edition.spreads[3].pages.flat()).toContain('Sample visitor · unlocked');
+	await register.userData.readRegisterPage(4);
+	expect(register.userData.edition.spreads[3].pages.flat()).toContain('Sample visitor · unlocked');
+	expect(register.userData.edition.spreads[4].pages.flat()).toContain('Key history unavailable. Reopen to retry.');
 	continuationError = new DOMException('HTTP 403', 'NotAllowedError');
 	expect(await register.userData.openRegister()).toBe(true);
 	const held = createBookHandling(workshop, [], new T.Box3(), undefined,
 		new T.PerspectiveCamera(), null, new T.Group(), new T.Object3D());
 	held.openItem(register, null);
 	expect(held.isReading).toBe(true);
-	expect(await register.userData.readRegisterPage(2)).toBe(false);
+	expect(await register.userData.readRegisterPage(4)).toBe(false);
 	held.animate(performance.now());
 	expect(held.isReading).toBe(false);
 	expect(register.userData.edition).toBeUndefined();
 	continuationError = undefined;
 	expect(await register.userData.openRegister()).toBe(true);
-	const pending = register.userData.readRegisterPage(2);
+	const pending = register.userData.readRegisterPage(4);
 	expect(cursors).toEqual([undefined, 'older', undefined, 'older', undefined, 'older']);
 	credential = {};
 	advance(0);
@@ -576,7 +582,7 @@ test('a stocked voice volume has its final thickness and fetches both dates toge
 	expect(bound.depth).toBe(depth);
 	expect(bound.height).toBe(book.scale.y);
 	expect(bound.pages).toBe(volume!.pages);
-	expect(bound.spreads.flatMap((s: BookSpread) => s.pages.flat())).toEqual(['older', 'newer']);
+	expect(bound.spreads.filter((s: BookSpread) => !s.titleLeaf).flatMap((s: BookSpread) => s.pages.flat())).toEqual(['older', 'newer']);
 	const pending = book.userData.openRegister();
 	expect(sheets).toHaveLength(3);
 	visitor = 'someone else';
