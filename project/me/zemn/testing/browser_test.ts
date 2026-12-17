@@ -81,7 +81,10 @@ describe('zemn.me website', () => {
 					get(target, key) { return key === 'now' ? clock : Reflect.get(target,key); }
 				});
 			`);
-			await browser.actions().keyDown(Key.SHIFT).keyUp(Key.SHIFT).perform();
+			// A printable key gives Chrome a trusted activation for AudioContext.resume().
+			// Modifier-only WebDriver input leaves the audio clock suspended.
+			await browser.actions().sendKeys('q').perform();
+			expect(await browser.executeScript('return navigator.userActivation.hasBeenActive')).toBe(true);
 			await browser.wait(() => browser.executeScript<boolean>(
 				"return performance.getEntriesByName('heard valley whistle').length > 0;"
 			), 45000, 'No whistle reached the destination through the west window');
