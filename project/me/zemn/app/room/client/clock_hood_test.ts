@@ -127,7 +127,10 @@ test('opening the lower catch moves the pane away from the pendulum independentl
 	const clock = buildClock(w, {} as HTMLImageElement);
 	const targets: T.Mesh[] = [];
 	connectClockDoor(clock.trunk, targets, undefined, '', () => {});
+	w.finishStaticMeshes();
 	const pane = targets.find(part => part.geometry instanceof T.PlaneGeometry)!;
+	expect(pane.castShadow).toBe(false);
+	expect(targets.some(part => part !== pane && part.castShadow)).toBe(true);
 	const closed = pane.getWorldPosition(new T.Vector3());
 	const ray = new T.Raycaster(closed.clone().add(new T.Vector3(0, 0, -0.5)), new T.Vector3(0, 0, 1));
 	for (const opening of [true, false]) {

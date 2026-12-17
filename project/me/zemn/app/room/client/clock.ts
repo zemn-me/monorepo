@@ -134,6 +134,7 @@ export function buildClock(workshop: SceneWorkshop, logo: HTMLImageElement, vene
 	glass.position.set(0, 1.03, 0.142);
 	glass.position.sub(trunk.position);
 	glass.material.side = T.DoubleSide;
+	glass.userData.castsShadow = false;
 	trunk.add(glass);
 
 	// Glazing beads retain the pane. A pair of butt hinges and a catch
