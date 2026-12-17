@@ -625,3 +625,41 @@ export function fireCrackle() {
 	}
 	return out;
 }
+
+// Four admissions per revolution of a two-cylinder engine. At about
+// 4.3 m/s with 1.55 m drivers this is 3.5 exhausts per second.
+export function trainExhaust() {
+	const revolutions = 12;
+	const out = samples(revolutions * 4 / 3.5);
+	let low = 0, hiss = 0, rumble = 0;
+	for (let i = 0; i < out.length; i++) {
+		const turn = i * revolutions / out.length;
+		const beat = 4*turn + 0.046*Math.sin(tau*turn) + 0.055*Math.sin(tau*turn/3);
+		const pair = beat % 2;
+		// Unequal valve events remain audible across the valley. The strong
+		// blast leaves a longer tail of turbulent exhaust under its partner.
+		const strong = (pair/0.35)*Math.exp(1-pair/0.35);
+		const offbeat = Math.max(0,pair-1.04);
+		const weak = Math.min(offbeat/0.09,1)*Math.exp(-5.4*offbeat);
+		const flow = strong*(1+0.11*Math.sin(tau*turn/4)) + 0.18*weak;
+		const noise = 2*Math.random()-1;
+		low += 0.086*(noise-low);
+		hiss += 0.36*(noise-hiss);
+		rumble += 0.025*(noise-rumble);
+		out[i] = (0.20+0.18*flow)*rumble + (0.045+flow)*(1.1*low + 0.53*hiss)
+			+ 0.025*strong*Math.sin(tau*16*pair);
+	}
+	return out;
+}
+
+export function trainWhistle() {
+	const out = samples(2.3);
+	let phase = 0;
+	for (let i = 0; i < out.length; i++) {
+		const t = i / sampleRate, pressure = Math.min(1,t/0.18,(2.3-t)/0.31);
+		phase += tau*(803 + 38*pressure + 2.2*Math.sin(tau*3.7*t))/sampleRate;
+		out[i] = pressure*(0.53*Math.sin(phase)+0.14*Math.sin(2*phase)+0.046*Math.sin(3*phase))
+			* (0.97+0.03*Math.sin(tau*6.7*t));
+	}
+	return out;
+}

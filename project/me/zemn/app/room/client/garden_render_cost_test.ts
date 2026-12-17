@@ -1,3 +1,4 @@
+import { trainSeconds } from './railway.js';
 import { gardenWindowView } from './garden-visibility.js';
 import { banks } from '#root/project/me/zemn/app/room/terrain/farway-relief.js';
 import { seededRandom } from '#root/ts/math/random/seeded.js';
@@ -894,4 +895,39 @@ test('the sandstone grain keeps its scale around the gate cap bevel', () => {
 	// their projections onto the bevel without squeezing extra repeats in.
 	expect(flatFaces.size).toBe(6);
 	expect(greatestStretch).toBeCloseTo(1, 3);
+});
+
+test('a visitor joining the local quarter-past service sees the moving engine across the west window', () => {
+	const {scene,garden} = plantedGarden();
+	const engine = scene.getObjectByName('Steam locomotive')!;
+	const train = engine.parent!;
+	const visit = (iso: string, zone: string) => {
+		const date = new Date(iso);
+		const local = studyClimate.state(date,{zone,season:getSeason(date,zone)});
+		garden.advanceTrain(trainSeconds(local.localHour,local.localMinute,date.getTime()));
+	};
+	// Kathmandu's quarter-hour offset puts the pass at 06:30 UTC.
+	visit('2026-08-01T06:29:59Z','Asia/Kathmandu');
+	expect(train.visible).toBe(false);
+	visit('2026-08-01T06:30:40Z','Asia/Kathmandu');
+	expect(train.visible).toBe(true);
+	const approach = engine.position.clone();
+	visit('2026-08-01T06:31:10Z','Asia/Kathmandu');
+	expect(engine.position.z - approach.z).toBeCloseTo(18);
+	const eye = new T.Vector3(0,1.64,0.5);
+	const line = engine.position.clone().add(new T.Vector3(0,0.43,0)).sub(eye);
+	const jamb = eye.clone().addScaledVector(line,3/line.x);
+	expect(jamb.z).toBeGreaterThan(-0.86);
+	expect(jamb.z).toBeLessThan(1.86);
+	expect(jamb.y).toBeGreaterThan(0.92);
+	expect(jamb.y).toBeLessThan(2.4);
+	const ground = scene.getObjectByName('Estate pasture')!;
+	const ray = new T.Raycaster(eye,line.clone().normalize(),0,line.length());
+	expect(ray.intersectObject(ground)).toHaveLength(0);
+	visit('2026-08-01T06:31:56Z','Asia/Kathmandu');
+	expect(train.visible).toBe(false);
+	visit('2026-08-01T07:30:30Z','Asia/Kathmandu');
+	expect(train.visible).toBe(false);
+	visit('2026-08-01T09:30:30Z','Asia/Kathmandu');
+	expect(train.visible).toBe(true);
 });

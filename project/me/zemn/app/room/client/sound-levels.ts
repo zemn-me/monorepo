@@ -28,6 +28,7 @@ export const soundLevels = {
 		plaster: level(35, -39.7), solid: level(38, -37.1),
 		wood: level(40, -32.4), glass: level(42, -27), metal: level(44, -27.5),
 	} satisfies Record<ContactMaterial, SoundLevel>,
+	train: level(98, -17.6),
 	rainGlass: level(36, -34),
 	rainWall: level(25, -40.7),
 	blowerHigh: level(41, -18.8),

@@ -1,3 +1,4 @@
+import { soundTrain } from './train-sound.js';
 import type { StepMotion } from './walking-motion.js';
 import { rainExposure, type HearthDraught, type Wind } from './wind.js';
 import type { ContactMaterial } from './contact-material.js';
@@ -55,7 +56,23 @@ export function createStudyAudio() {
 	}
 	for (const type of ['pointerup', 'keydown'])
 		document.addEventListener(type, unlock, { signal: events.signal });
+	let passing: ReturnType<typeof soundTrain> | undefined;
+	function stopTrain() {
+		passing?.close();
+		passing = undefined;
+	}
+	function train(seconds: number | undefined, position: Point | undefined, ear: Point, openArea: number) {
+		if (!ctx || !acoustics || closed || ctx.state !== 'running' || document.hidden ||
+			seconds === undefined || !position) {
+			if (passing) stopTrain();
+			return;
+		}
+		if (passing && Math.abs(seconds-passing.startSeconds-(ctx.currentTime-passing.started)) > 0.25) stopTrain();
+		passing ??= soundTrain(ctx,acoustics,seconds,position);
+		passing.update(seconds,position,ear,openArea);
+	}
 	function pause() {
+		stopTrain();
 		if (ctx?.state === 'running') ctx.suspend().catch(() => {});
 	}
 	document.addEventListener(
@@ -286,6 +303,7 @@ export function createStudyAudio() {
 		if (closed) return;
 		closed = true;
 		events.abort();
+		stopTrain();
 		draft?.source.stop();
 		blower?.source.stop();
 		acoustics?.close();
@@ -295,6 +313,7 @@ export function createStudyAudio() {
 		}
 	}
 	return {
+		train,
 		unlock,
 		update,
 		step,

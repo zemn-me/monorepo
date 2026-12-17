@@ -12,6 +12,7 @@ import { floorLampBase } from './floor-lamp.js';
 import { hangSeasonalGallery, loadGalleryPrints } from './seasonal-gallery.js';
 import { createHearthDraught, indoorWindAt, windAt } from './wind.js';
 import { studyViewDistance, studyWindows } from './room-dimensions.js';
+import { trainSeconds } from './railway.js';
 import { buildSashWindow } from './sash-window.js';
 import type { Land } from './globe.js';
 import type { DrawerMotion } from './writing-desk.js';
@@ -364,6 +365,10 @@ export async function createReadingRoom(
 		if (Math.abs(opening - previousOpening) > 0.0005) lastWindowMotion = now;
 		previousOpening = opening;
 		const displayed = weather.advance(now, widths);
+		const seconds = time === 'Local'
+			? trainSeconds(weather.climate.localHour, weather.climate.localMinute, date.getTime())
+			: undefined;
+		const train = weather.advanceTrain(seconds);
 		wind = windAt(date.getTime(), displayed);
 		const fanLoad = heatPump.update(displayed.temp, elapsed);
 		const draught = updateDraught(wind, indoorWindAt(wind, windows, hearth.position), dt);
@@ -380,6 +385,7 @@ export async function createReadingRoom(
 			viewer.getWorldQuaternion(orientation);
 			forward.set(0, 0, -1).applyQuaternion(orientation);
 			up.set(0, 1, 0).applyQuaternion(orientation);
+			sound.train(seconds, train, ear, train ? windows[1]!.openArea : 0);
 			sound.update(
 				ear,
 				forward,
