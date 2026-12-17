@@ -62,7 +62,7 @@ const journalObjectStorageSources = [
 const csp = {
 	...DefaultContentSecurityPolicy,
 	'require-trusted-types-for': new Set<SourceExpression>(["'script'"]),
-	'trusted-types': new Set(['default']),
+	'trusted-types': new Set(['default', 'room-sound-worker']),
 	'script-src': new Set<SourceExpression>([
 		...DefaultContentSecurityPolicy['script-src']!,
 		"'wasm-unsafe-eval'",

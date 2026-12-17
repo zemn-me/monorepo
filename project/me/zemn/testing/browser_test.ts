@@ -168,6 +168,39 @@ describe('zemn.me website', () => {
 			}
 		);
 
+		it('schedules distinct clock strokes on the audio clock after unlocking the study', async () => {
+			try {
+				// Observe the PCM and start times handed to the real audio device.
+				await (driver as unknown as ChromeDriver).sendDevToolsCommand('Page.addScriptToEvaluateOnNewDocument', {source: `
+					const start = AudioBufferSourceNode.prototype.start;
+					AudioBufferSourceNode.prototype.start = function (when, ...args) {
+						const result = start.call(this, when, ...args);
+						if (!this.loop && this.buffer?.duration === 0.25) {
+							const samples = this.buffer.getChannelData(0);
+							const energy = samples.reduce((sum, value) => sum + value * value, 0);
+							if (energy > 0) performance.mark('study clock stroke', {detail: {when, energy}});
+						}
+						return result;
+					};
+				`});
+				await driver.get(`${origin}/room`);
+				const room = 'dialog[open][aria-label="Reading room"]';
+				await driver.wait(until.elementLocated(By.css(room + ' canvas')), 90000);
+				await driver.wait(async () => (await driver.findElements(By.css(room + ' [role="status"]'))).length === 0, 90000);
+				await driver.actions().keyDown(Key.SHIFT).keyUp(Key.SHIFT).perform();
+				await driver.wait(() => driver.executeScript<boolean>(`
+					const strokes = performance.getEntriesByName('study clock stroke');
+					return strokes.some(({detail}, index) => {
+						const previous = strokes[index - 1]?.detail;
+						return previous && detail.energy !== previous.energy &&
+							Math.abs(detail.when - previous.when - 1) < 0.1;
+					});
+				`), 20000);
+			} finally {
+				await driver.quit();
+			}
+		}, 120000);
+
 		it('blocks HTML and script injection without breaking text rendering', async () => {
 			try {
 				await driver.get(`${origin}/`);

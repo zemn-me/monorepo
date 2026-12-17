@@ -17,3 +17,8 @@ declare module 'remark-sectionize' {
 	const x: any;
 	export default x;
 }
+
+declare module '*?worker&url' {
+	const url: string;
+	export default url;
+}

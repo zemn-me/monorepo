@@ -1,3 +1,4 @@
+import { diffuseResponse } from './diffuse-response.js';
 import { driverCircumference, exhaustsPerTurn, passDuration, railHeight, railPosition, railwayScale, trainDistance, trainSpeed, trainTime } from './train-motion.js';
 import { atmosphericLoss, diffractionLoss, sashTransmission, speedOfSound, surveyPoint, terrainEdge } from './train-propagation.js';
 import { trainSeconds } from './railway.js';
@@ -116,5 +117,18 @@ test('the first and last exhaust wavefronts reach two listeners at their respect
 		const schedule = (t: number) => trainSeconds(12,16,1000*(t-60),s=>s<last);
 		expect(schedule((passDuration+last)/2)).toBeCloseTo((passDuration+last)/2);
 		expect(schedule(last+0.01)).toBeUndefined();
+	}
+});
+
+test('the diffuse field keeps its stereo energy and reflection onset at device sample rates', () => {
+	for (const rate of [44100, 48000]) {
+		const [left, right] = diffuseResponse(rate);
+		expect(left!.length).toBe(right!.length);
+		expect(left!.findIndex(sample => sample !== 0) / rate).toBeCloseTo(0.0176, 4);
+		expect(right).not.toEqual(left);
+		for (const ear of [left!, right!]) {
+			const energy = ear.reduce((sum, sample) => sum + sample * sample, 0);
+			expect(Math.sqrt(energy)).toBeCloseTo(0.15, 5);
+		}
 	}
 });
