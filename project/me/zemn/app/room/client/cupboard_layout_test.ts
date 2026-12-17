@@ -86,7 +86,9 @@ test('shelf tabs exchange every tray within reach as the authorised collection g
 	expect(seen.size).toBe(archive.length);
 
 	const doors = [...new Set(targets.map(t => t.userData.toggleCabinet).filter(Boolean))];
-	doors[0]();
+	const keys = scene.getObjectsByProperty('name', 'Register cabinet key');
+	keys[0]!.children[0]!.userData.pressSwitch();
+	expect(doors[0]()).toBe(true);
 	shelves.advance(1, () => {});
 	const diary = targets.find(t => t.name === 'Appointment diary')!;
 	expect(await diary.userData.openRegister()).toBe(true);
@@ -98,7 +100,9 @@ test('shelf tabs exchange every tray within reach as the authorised collection g
 	readyRecordings = recordings;
 	shelves.advance(0, () => {});
 	expect(privateTab!.parent!.visible).toBe(false);
-	doors[1]!();
+	expect(doors[1]!()).toBe(false);
+	keys[1]!.children[0]!.userData.pressSwitch();
+	expect(doors[1]!()).toBe(true);
 	shelves.advance(0, () => {});
 	expect(privateTab!.parent!.visible).toBe(true);
 	expect(targets).toContain(diary);

@@ -608,6 +608,7 @@ test.each(['loaded', 'revised', 'cancelled'] as const)('a pending journal pickup
 		window.dispatchEvent(at(new KeyboardEvent('keydown', {code: 'KeyW'}), time));
 	}
 	try {
+		scene.getObjectByName('Register cabinet key')!.children[0]!.userData.pressSwitch();
 		targets.find(object => object.userData.toggleCabinet)!.userData.toggleCabinet();
 		advanceCabinet(1);
 		camera.position.copy(journalBook.position);

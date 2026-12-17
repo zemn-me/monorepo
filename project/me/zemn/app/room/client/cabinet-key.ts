@@ -50,5 +50,9 @@ export function cabinetKey({ brass, black }: SceneWorkshop, name: string) {
 	tassel.rotation.x = -Math.PI / 2;
 	tassel.scale.setScalar(0.00054);
 	suspension.add(tassel);
-	return { lock, key, suspension, plate, keyhole, parts: [plate, keyhole, shaft, bow, tassel] };
+	function setTurned(turned: boolean) {
+		key.rotation.z = turned ? Math.PI / 2 : 0;
+		suspension.rotation.z = -key.rotation.z;
+	}
+	return { lock, key, setTurned, plate, keyhole, parts: [plate, keyhole, shaft, bow, tassel] };
 }

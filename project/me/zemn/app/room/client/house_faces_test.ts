@@ -544,6 +544,7 @@ test('the curtain folds clear a full campaign bookcase and the swing of its cupb
 			keyEvents: async () => ({ events: [] }), appointments: async () => [],
 		}, bay.x, bay.bottom, bay.front - 0.016, campaignBay.width, campaignBay.height, []);
 		const cabinet = targets[0]!.parent!.parent!;
+		cabinet.getObjectByName('Register cabinet key')!.children[0]!.userData.pressSwitch();
 		targets[0]!.userData.toggleCabinet();
 		for (let frame = 0; frame <= 36; frame++) {
 			const doors = new T.Box3().setFromObject(cabinet, true);
