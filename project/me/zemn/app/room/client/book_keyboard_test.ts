@@ -102,6 +102,73 @@ function readingDesk() {
 	return { book, stage, canvas, context, eye, ink, positions, turningFaces, frame, controls, reader, workshop: w, openToFirstSpread, close };
 }
 
+test('the private wiki opens selected articles, follows printed references and discards late print on credential change', async () => {
+	const { reader, ink, positions, frame, workshop, close } = readingDesk();
+	const pages = [
+		{ id: 'garden', title: 'Garden', kind: 'place' as const, aliases: [] },
+		{ id: 'library', title: 'Library', kind: 'place' as const, aliases: [] },
+	];
+	const requests: string[] = [];
+	let release = () => {};
+	let pending: AbortSignal | undefined;
+	const wiki = {
+		async index() { return { pages, hasEntries: true }; },
+		async page(id: string, signal: AbortSignal) {
+			requests.push(id);
+			if (id === 'library') {
+				pending = signal;
+				await new Promise<void>(resolve => { release = resolve; });
+			}
+			return { ...pages.find(p => p.id === id)!, sources: [], blocks: [{ citations: [],
+				markdown: id === 'garden' ? 'Beyond the *[stacks](/journal?wiki=library)*.' : 'Late private text',
+			}] };
+		},
+	};
+	let credential: typeof wiki | undefined;
+	const advance = fitRegisterCabinet(workshop, [], {
+		visitor: () => 'reader', get wiki() { return credential; }, zone: () => 'UTC',
+		logCredential: () => undefined, journal: undefined, canReadJournal: () => false,
+		refreshJournal() {}, journalRange: async () => [], appointments: async () => [], keyEvents: async () => ({ events: [] }),
+	}, 0, 1, 0, 1.05, 0.28, [{ book: 'Diary wiki', offset: 0 }]);
+	const cabinet = workshop.scene.getObjectByName('Register cabinet')!;
+	const book = workshop.scene.getObjectByName('Diary wiki')!;
+	try {
+		expect(book.visible).toBe(false);
+		credential = wiki;
+		advance(0);
+		expect(await book.userData.openRegister()).toBe(false);
+		cabinet.getObjectByName('Register cabinet key')!.children[0]!.userData.pressSwitch();
+		cabinet.children[0]!.children[0]!.userData.toggleCabinet();
+		advance(1); advance(1);
+		expect(await book.userData.openRegister()).toBe(true);
+		reader.openItem(book, null); frame();
+		reader.turnPage(1); frame(); reader.turnPage(1); frame(); reader.turnPage(1); frame();
+		expect(requests).toEqual([]);
+		expect(reader.readKey('ArrowDown')).toBe('Garden');
+		reader.readKey('Enter');
+		await Promise.resolve(); frame();
+		expect(ink).toContain('Beyond the stacks.');
+		const [x, y] = positions.get('Library')!;
+		reader.readSpread((x + 5) / 1536, 1 - (y - 8) / 864);
+		expect(requests).toEqual(['garden', 'library']);
+		expect(reader.readKey('ArrowDown')).toBe('Index');
+		reader.readKey('Enter');
+		expect(pending?.aborted).toBe(true);
+		release(); await Promise.resolve(); frame();
+		expect(ink).not.toContain('Late private text');
+		reader.readKey('ArrowDown');
+		expect(reader.readKey('ArrowDown')).toBe('Library');
+		reader.readKey('Enter');
+		credential = { ...wiki };
+		advance(0); frame();
+		expect(pending?.aborted).toBe(true);
+		release(); await Promise.resolve(); frame();
+		expect(reader.isReading).toBe(false);
+		expect(book.userData.edition).toBeUndefined();
+		expect(ink).not.toContain('Late private text');
+	} finally { close(); }
+});
+
 test('cached window glass retains public print while a key register is read and revoked', async () => {
 	const { book, reader, ink, frame, workshop, openToFirstSpread, close } = readingDesk();
 	let credential: object | undefined = {};

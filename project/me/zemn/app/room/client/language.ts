@@ -39,6 +39,13 @@ const inscriptions = {
 	'East Devon AONB': '东德文杰出自然风景区',
 
 	Journal: '日记',
+	'Diary wiki': '日记百科',
+	'Reading article…': '正在读取条目…',
+	'No wiki articles yet.': '暂无百科条目。',
+	'Wiki unavailable. Reopen to retry.': '无法读取百科，请合上后重试。',
+	'Article unavailable.': '无法读取条目。',
+	'See also': '另见',
+	'Also known as': '别名',
 	'AI-generated summary': '人工智能生成的摘要',
 	'Journal unavailable. Reopen to retry.': '无法读取日记，请合上后重试。',
 	Appointments: '预约簿',

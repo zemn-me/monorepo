@@ -490,10 +490,18 @@ export function createBookHandling(
 		if (!leaf) startNextLeaf(now, repeating);
 	}
 	function follow(link: PrintedLink) {
+		if (source?.userData.canRead && (!source.userData.canRead() || !source.userData.edition)) return;
 		if (link.target !== undefined) {
 			if (link.target === spreadIndex) return;
 			referenceTarget = link.target;
 			startNextLeaf(performance.now(), true);
+		} else if (link.href && source?.userData.followRegisterLink) {
+			const next = source.userData.followRegisterLink(link.href, spreadIndex);
+			if (next === undefined) return;
+			spreads = source.userData.edition.spreads;
+			spreadIndex = next;
+			selectedLink = -1;
+			printHeld();
 		} else if (link.href) window.open(link.href, '_blank', 'noopener,noreferrer');
 	}
 	function readKey(key: string, repeating = false) {

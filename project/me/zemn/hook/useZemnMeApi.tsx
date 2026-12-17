@@ -954,6 +954,29 @@ export function journalWikiQueryKey(jti: string | undefined, pageId: string) {
 	return ['get', '/journal', 'wiki', jti, pageId] as const;
 }
 
+export function journalWikiReader(client: ReturnType<typeof useFetchClient>) {
+	function check(status: number | undefined) {
+		if (accessDenied(status)) throw new DOMException('Wiki access denied', 'NotAllowedError');
+	}
+	return {
+		async index(signal: AbortSignal) {
+			const response = await client.GET('/journal/wiki', { signal, cache: 'no-store' });
+			check(response.response?.status);
+			if (!response.data) throw new Error('Could not load the wiki.');
+			return response.data;
+		},
+		async page(pageId: string, signal: AbortSignal) {
+			const response = await client.GET('/journal/wiki/{pageId}', {
+				signal, cache: 'no-store', params: { path: { pageId } },
+			});
+			check(response.response?.status);
+			if (response.response.status === 404) return null;
+			if (!response.data) throw new Error('This page is unavailable or awaiting an update.');
+			return response.data;
+		},
+	};
+}
+
 export function useGetJournalWikiIndex<A, B>(idToken: Future<string, A, B>) {
 	const token = idToken(
 		value => value,
@@ -965,11 +988,7 @@ export function useGetJournalWikiIndex<A, B>(idToken: Future<string, A, B>) {
 	const query = useQuery({
 		queryKey: journalWikiQueryKey(claims?.jti, 'all'),
 		staleTime: 10_000,
-		queryFn: async ({ signal }) => {
-			const response = await client.GET('/journal/wiki', { signal });
-			if (!response.data) throw new Error('Could not load the wiki.');
-			return response.data;
-		},
+		queryFn: ({ signal }) => journalWikiReader(client).index(signal),
 		enabled: token !== undefined,
 		refetchInterval: 10000,
 	});
@@ -1018,18 +1037,7 @@ export function useGetJournalWikiPage<A, B>(
 	const query = useQuery({
 		queryKey: journalWikiQueryKey(claims?.jti, pageId),
 		staleTime: 10_000,
-		queryFn: async ({ signal }) => {
-			const response = await client.GET('/journal/wiki/{pageId}', {
-				signal,
-				params: { path: { pageId } },
-			});
-			if (response.response.status === 404) return null;
-			if (!response.data)
-				throw new Error(
-					'This page is unavailable or awaiting an update.'
-				);
-			return response.data;
-		},
+		queryFn: ({ signal }) => journalWikiReader(client).page(pageId, signal),
 		enabled: token !== undefined,
 		refetchInterval: 10000,
 	});
