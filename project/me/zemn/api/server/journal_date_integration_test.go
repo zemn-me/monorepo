@@ -1,9 +1,11 @@
 package apiserver
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"reflect"
 	"strings"
 	"testing"
@@ -201,5 +203,125 @@ func TestJournalCuratorCorrectsRecordingDateWithoutLosingKnowledge(t *testing.T)
 	}
 	if state.PublishedFingerprint != fingerprint {
 		t.Fatal("curator dates made its own generation dirty")
+	}
+}
+
+func TestVolumePickupPreservesCallerOrderAcrossHTTP(t *testing.T) {
+	s, _, ctx, entries, _ := journalKnowledgeFixture(t)
+	entries[0].Transcript = []JournalTranscriptSegment{{Text: "abcdef"}}
+	entries[1].Transcript = []JournalTranscriptSegment{{Text: "uvwxyz"}}
+	for _, entry := range entries {
+		if err := s.updateJournalEntry(ctx, journalOwnerSubject, entry); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The wire has one recordingIds value. Reordering query keys at a proxy
+	// cannot change which recording receives each boundary offset.
+	query := url.Values{"recordingIds": {entries[1].Id + "," + entries[0].Id}, "firstCharacter": {"2"}, "endCharacter": {"3"}, "view": {"volumes"}}
+	req := httptest.NewRequest(http.MethodGet, "/journal?"+query.Encode(), nil).WithContext(ctx)
+	w := httptest.NewRecorder()
+	Handler(NewStrictHandler(s, nil)).ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("HTTP %d: %s", w.Code, w.Body.String())
+	}
+	var result Journal
+	if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
+	printed := *result.Browse.PrintedEntries
+	if len(printed) != 2 || printed[0].Id != entries[1].Id || printed[1].Id != entries[0].Id ||
+		!reflect.DeepEqual(printed[0].Paragraphs, []string{"wxyz"}) || !reflect.DeepEqual(printed[1].Paragraphs, []string{"abc"}) {
+		t.Fatalf("wrong ordered pickup: %#v", printed)
+	}
+
+	query.Set("recordingIds", entries[1].Id)
+	for _, offset := range []string{"0", "3", "6", "7"} {
+		query.Set("firstCharacter", offset)
+		query.Set("endCharacter", offset)
+		w = httptest.NewRecorder()
+		Handler(NewStrictHandler(s, nil)).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/journal?"+query.Encode(), nil).WithContext(ctx))
+		if offset == "7" {
+			if w.Code != http.StatusConflict {
+				t.Fatalf("out-of-range empty slice returned HTTP %d", w.Code)
+			}
+			continue
+		}
+		var empty Journal
+		if w.Code != http.StatusOK {
+			t.Fatalf("empty slice at %s returned HTTP %d", offset, w.Code)
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &empty); err != nil {
+			t.Fatal(err)
+		}
+		got := *empty.Browse.PrintedEntries
+		if len(got) != 1 || got[0].Id != printed[0].Id || got[0].Revision == "" || got[0].Revision != printed[0].Revision || !reflect.DeepEqual(got[0].Paragraphs, []string{}) {
+			t.Fatalf("empty slice at %s lost recording metadata or did not return []: %#v", offset, got)
+		}
+	}
+
+	query.Set("recordingIds", entries[1].Id+",invalid")
+	w = httptest.NewRecorder()
+	Handler(NewStrictHandler(s, nil)).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/journal?"+query.Encode(), nil).WithContext(ctx))
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("invalid recording UUID returned HTTP %d", w.Code)
+	}
+}
+
+// The deployed study shelves an overview of local dates, then loads one day
+// per pickup. Decode exactly the fields consumed by that browser bundle.
+func TestDeployedStudyPrintsItsShelvedDayOverHTTP(t *testing.T) {
+	s, _, ctx, entries, _ := journalKnowledgeFixture(t)
+	at := time.Date(2025, 12, 2, 7, 59, 0, 0, time.UTC)
+	zone := "America/Los_Angeles"
+	for i, entry := range entries {
+		entry.TimeZone = zone
+		entry.RecordedAt = at.Add(time.Duration(i) * time.Minute)
+		entry.Title = ptr("Recording")
+		entry.Transcript = []JournalTranscriptSegment{{Text: strings.Repeat("界", 16)}}
+		if err := s.updateJournalEntry(ctx, journalOwnerSubject, entry); err != nil {
+			t.Fatal(err)
+		}
+	}
+	handler := Handler(NewStrictHandler(s, nil))
+	get := func(ctx context.Context, query string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/journal?"+query, nil).WithContext(ctx))
+		return w
+	}
+	type oldEntry struct {
+		RecordedAt time.Time
+		Title      string
+		Pages      [][]string
+	}
+	type oldJournal struct {
+		Browse struct {
+			TimeZone       string
+			PrintedDays    map[string]int
+			PrintedEntries []oldEntry
+		}
+	}
+	read := func(query string) oldJournal {
+		t.Helper()
+		w := get(ctx, query)
+		var result oldJournal
+		if w.Code != 200 {
+			t.Fatalf("HTTP %d: %s", w.Code, w.Body.String())
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	index := read("view=overview&print=true")
+	if index.Browse.TimeZone != zone || !reflect.DeepEqual(index.Browse.PrintedDays, map[string]int{"2025-12-01": 2, "2025-12-02": 2}) || index.Browse.PrintedEntries != nil {
+		t.Fatalf("unexpected shelf inventory: %#v", index)
+	}
+	day := read("view=day&print=true&at=" + url.QueryEscape(at.Format(time.RFC3339)))
+	pages := [][]string{{strings.Repeat("界", 15), "界"}, {}}
+	if !reflect.DeepEqual(day.Browse.PrintedEntries, []oldEntry{{at, "Recording", pages}}) || day.Browse.PrintedDays != nil {
+		t.Fatalf("unexpected day pickup: %#v", day)
+	}
+	if w := get(t.Context(), "view=day&print=true"); w.Code == http.StatusOK {
+		t.Fatal("unauthenticated print returned journal")
 	}
 }

@@ -1,3 +1,6 @@
+import type { BookSpread } from './book-layout.js';
+import { journalVolumes } from './journal-volume.js';
+import { observeInstalledSolids } from './testing/installed-solids.js';
 import { createBookHandling } from './book-handling.js';
 import { fitRegisterCabinet } from './register-cabinet.js';
 import { expect, test } from '@jest/globals';
@@ -14,7 +17,8 @@ const axes = ['x', 'y', 'z'] as const;
 const tolerance = 0.0001;
 
 function furniture(
-	visitor: () => string | undefined = () => undefined
+	visitor: () => string | undefined = () => undefined,
+	measure?: (geometry: T.BufferGeometry, matrix: T.Matrix4) => void
 ) {
 	const scene = new T.Scene();
 	const texture = new T.Texture<HTMLImageElement>();
@@ -24,6 +28,7 @@ function furniture(
 		new T.Texture(),
 		new T.Texture()
 	);
+	if (measure) observeInstalledSolids(workshop, (geometry, _material, matrix) => measure(geometry, matrix));
 	// Artwork does not change the dimensions of its substrate.
 	workshop.surface = (width, height) => ({ width, height, redraw() {},
 		texture: new T.CanvasTexture({} as HTMLCanvasElement),
@@ -52,13 +57,26 @@ function furniture(
 		land: { features: [] },
 		climate: { latitude: 45, longitude: 25 },
 	});
-	workshop.finishStaticMeshes();
 	const drawers: { drawer: T.Group; open: boolean }[] = [...desk.drawers];
 	for (const target of targets) {
 		const record = target.userData.chartDrawer;
 		if (record && !drawers.includes(record)) drawers.push(record);
 	}
 	expect(drawers).toHaveLength(9);
+	if (measure) {
+		scene.updateMatrixWorld(true);
+		scene.traverse(part => {
+			if (!(part instanceof T.Mesh) || drawers.some(d => d.drawer.getObjectById(part.id))) return;
+			if (part instanceof T.InstancedMesh) {
+				const matrix = new T.Matrix4();
+				for (let i = 0; i < part.count; i++) {
+					part.getMatrixAt(i, matrix);
+					measure(part.geometry, matrix.premultiply(part.matrixWorld));
+				}
+			} else measure(part.geometry, part.matrixWorld);
+		});
+	}
+	workshop.finishStaticMeshes();
 	return {
 		scene,
 		heatPump,
@@ -74,44 +92,20 @@ function furniture(
 	};
 }
 
-// Keep each instance separate: the bounds of an entire wood batch span multiple bays.
-function fixtureBounds(scene: T.Scene, drawers: { drawer: T.Group }[]) {
+function clearanceFixture() {
 	const fixed: T.Box3[] = [];
 	const fixedBoards: T.Box3[] = [];
-	scene.traverse(mesh => {
-		if (
-			!(mesh instanceof T.Mesh) ||
-			drawers.some(d => d.drawer.getObjectById(mesh.id))
-		)
-			return;
-		const geometry = mesh.geometry;
+	const room = furniture(undefined, (geometry, matrix) => {
 		geometry.computeBoundingBox();
-		function add(matrix: T.Matrix4) {
-			const box: T.Box3 = geometry.boundingBox
-				.clone()
-				.applyMatrix4(matrix);
-			fixed.push(box);
-			// Only axis-aligned boards have physical faces on all six bounding planes.
-			if (
-				geometry instanceof T.BoxGeometry &&
-				[0, 1, 2].every(i => {
-					const direction = new T.Vector3()
-						.setFromMatrixColumn(matrix, i)
-						.normalize();
-					return axes.some(k => Math.abs(direction[k]) > 1 - 1e-9);
-				})
-			)
-				fixedBoards.push(box);
-		}
-		if (mesh instanceof T.InstancedMesh) {
-			for (let i = 0; i < mesh.count; i++) {
-				const matrix = new T.Matrix4();
-				mesh.getMatrixAt(i, matrix);
-				add(matrix.premultiply(mesh.matrixWorld));
-			}
-		} else add(mesh.matrixWorld);
+		const bounds = geometry.boundingBox!.clone().applyMatrix4(matrix);
+		fixed.push(bounds);
+		// Only axis-aligned boards have physical faces on all six bounding planes.
+		if (geometry instanceof T.BoxGeometry && [0, 1, 2].every(i => {
+			const direction = new T.Vector3().setFromMatrixColumn(matrix, i).normalize();
+			return axes.some(k => Math.abs(direction[k]) > 1 - 1e-9);
+		})) fixedBoards.push(bounds);
 	});
-	return { fixed, fixedBoards };
+	return { room, fixed, fixedBoards };
 }
 
 function overlaps(a: T.Box3, b: T.Box3, axis: 'x' | 'y' | 'z') {
@@ -122,9 +116,8 @@ function overlaps(a: T.Box3, b: T.Box3, axis: 'x' | 'y' | 'z') {
 }
 
 test('all nine drawers clear the furniture and one another while opening, reversing and closing', () => {
-	const room = furniture();
+	const { room, fixed } = clearanceFixture();
 	room.advance();
-	const { fixed } = fixtureBounds(room.scene, room.drawers);
 	const closed = room.drawers.map(d => d.drawer.position.z);
 	for (const [open, frames] of [
 		[true, 6],
@@ -163,10 +156,28 @@ test('all nine drawers clear the furniture and one another while opening, revers
 	}
 });
 
-test('drawer boards and cards clear overlapping depth planes throughout their travel', () => {
+test('the six chart drawers retain both pick targets and their sound contact as the fittings move', () => {
 	const room = furniture();
+	const hits = room.targets.filter(target => target.userData.chartDrawer);
+	expect(hits).toHaveLength(12);
+	const contacts = new Map<T.Mesh,T.Vector3>();
+	for (const hit of hits) {
+		const { drawer, bottom } = hit.userData.chartDrawer;
+		expect(hit.parent).toBe(drawer);
+		expect(bottom.parent).toBe(drawer);
+		expect(drawer.children.length).toBeLessThan(10);
+		contacts.set(bottom,bottom.getWorldPosition(new T.Vector3()));
+		hit.userData.chartDrawer.open = true;
+	}
+	expect(contacts.size).toBe(6);
 	room.advance();
-	const { fixedBoards } = fixtureBounds(room.scene, room.drawers);
+	for (const [bottom,closed] of contacts)
+		expect(bottom.getWorldPosition(new T.Vector3()).distanceTo(closed)).toBeCloseTo(0.025,6);
+});
+
+test('drawer boards and cards clear overlapping depth planes throughout their travel', () => {
+	const { room, fixedBoards } = clearanceFixture();
+	room.advance();
 	room.drawers.forEach(d => {
 		d.open = true;
 	});
@@ -247,6 +258,19 @@ test('cold lights the hearth independently of AC power and warm weather restores
 	expect(heatPump.update(30, 1)).toBeGreaterThan(0);
 });
 
+test('raising the automatic setpoint to 30°C starts the pump in winter', () => {
+	const { heatPump, drawers } = furniture();
+	const remote = drawers[2]!.drawer.getObjectByName('Heat pump remote')!;
+	const warmer = remote.getObjectByName('Temp +')!;
+	expect(heatPump.update(12, 1)).toBe(0);
+	expect(heatPump.fireLit).toBe(true);
+	for (let i = 0; i < 8; i++) warmer.userData.pressSwitch();
+	expect(heatPump.settings.temperature).toBe(30);
+	expect(heatPump.update(12, 1)).toBeGreaterThan(0);
+	expect(heatPump.fireLit).toBe(false);
+	expect(heatPump.update(30, 1)).toBe(0);
+});
+
 test('the handset controls the setpoint, fan output, vane and shutoff timer', () => {
 	const { heatPump, drawers, targets } = furniture();
 	const remote = drawers[2]!.drawer.getObjectByName('Heat pump remote')!;
@@ -262,16 +286,28 @@ test('the handset controls the setpoint, fan output, vane and shutoff timer', ()
 	press('Temp +');
 	expect(heatPump.update(22, 1)).toBe(0);
 	press('Mode');
-	expect(heatPump.update(10, 1)).toBe(0);
-	expect(heatPump.fireLit).toBe(true);
+	expect(heatPump.update(10, 1)).toBeGreaterThan(0);
+	expect(heatPump.fireLit).toBe(false);
+	expect(heatPump.update(22, 1)).toBe(0);
 	press('Mode');
 	press('Fan');
-	expect(heatPump.update(10, 1)).toBe(0);
-	const low = heatPump.update(22, 1);
+	const low = heatPump.update(10, 1);
+	expect(low).toBeGreaterThan(0);
+	expect(heatPump.fireLit).toBe(true);
 	press('Fan');
-	expect(heatPump.update(22, 1)).toBeGreaterThan(low);
+	const medium = heatPump.update(10, 1);
+	expect(medium).toBeGreaterThan(low);
+	press('Fan');
+	expect(heatPump.update(10, 1)).toBeGreaterThan(medium);
+	press('Power');
+	expect(heatPump.update(10, 1)).toBe(0);
+	expect(heatPump.fireLit).toBe(true);
+	press('Power');
 	press('Quiet');
-	expect(heatPump.update(22, 1)).toBeLessThan(low);
+	const quiet = heatPump.update(10, 1);
+	expect(quiet).toBeGreaterThan(0);
+	expect(quiet).toBeLessThan(low);
+	expect(heatPump.fireLit).toBe(true);
 	press('Swing');
 	expect(heatPump.settings.swing).toBe(true);
 	press('Timer');
@@ -383,17 +419,20 @@ test('the register cabinet guards both books and discards a late key-history res
 	const workshop = createSceneWorkshop(room.scene, new T.Texture(), new T.Texture(), new T.Texture());
 	workshop.surface = (width, height) => ({ width, height, redraw() {}, texture: new T.CanvasTexture({} as HTMLCanvasElement) });
 	let visitor: string | undefined, logs = false, appointments = 0;
+	let credential = {};
 	const cursors: (string | undefined)[] = [];
 	let release = () => {};
+	let continuationError: Error | undefined = Error('unavailable');
 	const advance = fitRegisterCabinet(workshop, [], {
-		journal: undefined, canReadJournal: () => false, journalDay: async () => [],
-		visitor: () => visitor, canReadLog: () => logs, zone: () => 'Europe/London',
+		journal: undefined, canReadJournal: () => false, refreshJournal() {}, journalRange: async () => [],
+		visitor: () => visitor, logCredential: () => logs ? credential : undefined, zone: () => 'Europe/London',
 		appointments: async () => { appointments++; return []; },
 		keyEvents: async cursor => {
 			cursors.push(cursor);
+			if (cursor && continuationError) throw continuationError;
 			if (cursor) await new Promise<void>(resolve => { release = resolve; });
 			return { events: [{ id: 'sample', when: '2026-12-15T12:00:00Z', open: true,
-				actor: 'Sample visitor', action: 'unlocked' }], nextCursor: 'older' };
+				actor: 'Sample visitor', action: 'unlocked' }], nextCursor: cursor ? undefined : 'older' };
 		},
 	}, 0, 1, 0, 1.05, 0.28, [{ book: 'Appointments', offset: -0.11 }, { book: 'Key register', offset: 0.11 }]);
 	const cabinet = room.scene.getObjectByName('Register cabinet')!;
@@ -401,34 +440,124 @@ test('the register cabinet guards both books and discards a late key-history res
 	const diary = room.scene.getObjectByName('Appointment diary')!;
 	const register = room.scene.getObjectByName('Key register')!;
 	expect(pull()).toBe(false);
-	expect(register.userData.openRegister()).toBe(false);
+	expect(await register.userData.openRegister()).toBe(false);
 	visitor = 'reader';
+	advance(0);
+	expect(diary.visible).toBe(true);
+	expect(await diary.userData.openRegister()).toBe(false);
 	expect(pull()).toBe(true);
 	advance(1); advance(1);
-	expect(diary.userData.openRegister()).toBe(true);
+	expect(await diary.userData.openRegister()).toBe(true);
 	expect(appointments).toBe(1);
-	expect(register.userData.openRegister()).toBe(false);
+	expect(await register.userData.openRegister()).toBe(false);
 	expect(cursors).toEqual([]);
 	logs = true;
-	advance(1);
-	expect(register.userData.openRegister()).toBe(true);
-	await Promise.resolve();
-	expect(JSON.stringify(register.userData.edition.spreads)).toContain('Sample visitor · unlocked');
-	const nextPage = register.userData.edition.spreads.findIndex((spread: { pages: string[][] }) =>
-		spread.pages.flat().includes('Reading key history…'));
-	register.userData.readRegisterPage(nextPage);
-	expect(cursors).toEqual([undefined, 'older']);
+	advance(0);
+	expect(register.visible).toBe(true);
+	expect(diary.userData.canRead()).toBe(true);
+	expect(diary.userData.edition).toBeDefined();
+	expect(await register.userData.openRegister()).toBe(true);
+	expect(cursors).toEqual([undefined]);
+	expect(register.userData.edition.spreads[1].pages.flat()).toContain('Sample visitor · unlocked');
+	await register.userData.readRegisterPage(2);
+	expect(register.userData.edition.spreads[1].pages.flat()).toContain('Sample visitor · unlocked');
+	expect(register.userData.edition.spreads[2].pages.flat()).toContain('Key history unavailable. Reopen to retry.');
+	continuationError = new DOMException('HTTP 403', 'NotAllowedError');
+	expect(await register.userData.openRegister()).toBe(true);
+	const held = createBookHandling(workshop, [], new T.Box3(), undefined,
+		new T.PerspectiveCamera(), null, new T.Group(), new T.Object3D());
+	held.openItem(register, null);
+	expect(held.isReading).toBe(true);
+	expect(await register.userData.readRegisterPage(2)).toBe(false);
+	held.animate(performance.now());
+	expect(held.isReading).toBe(false);
+	expect(register.userData.edition).toBeUndefined();
+	continuationError = undefined;
+	expect(await register.userData.openRegister()).toBe(true);
+	const pending = register.userData.readRegisterPage(2);
+	expect(cursors).toEqual([undefined, 'older', undefined, 'older', undefined, 'older']);
+	credential = {};
+	advance(0);
+	release();
+	expect(await pending).toBe(false);
+	expect(register.userData.edition).toBeUndefined();
 	const reader = createBookHandling(workshop, [], new T.Box3(), undefined,
-		{} as T.WebGLRenderer, new T.PerspectiveCamera(), null, new T.Group(), new T.Object3D());
-	reader.openItem(register, null);
-	expect(reader.isReading).toBe(true);
+		new T.PerspectiveCamera(), null, new T.Group(), new T.Object3D());
+	reader.openItem(diary, null);
 	visitor = undefined;
 	advance(1);
 	reader.animate(performance.now());
 	expect(reader.isReading).toBe(false);
-	release();
-	await Promise.resolve(); await Promise.resolve();
 	expect(register.userData.edition).toBeUndefined();
 	expect(diary.userData.edition).toBeUndefined();
 	expect(register.visible).toBe(false);
+});
+
+test('a stocked voice volume has its final thickness and fetches both dates together only on pickup', async () => {
+	const scene = new T.Scene();
+	const w = createSceneWorkshop(scene, new T.Texture(), new T.Texture(), new T.Texture());
+	const sheets: number[][] = [];
+	w.surface = (width, height) => {
+		sheets.push([width, height]);
+		return { width, height, redraw() {}, texture: new T.CanvasTexture({} as HTMLCanvasElement) };
+	};
+	const entries = [
+		{ id: 'older', revision: 'older-1', recordedAt: '2025-12-31T12:00:00Z', title: 'First', paragraphs: ['older'] },
+		{ id: 'newer', revision: 'newer-1', recordedAt: '2026-01-01T12:00:00Z', title: 'Second', paragraphs: ['newer'] },
+	];
+	const journal = { revision: 'shelf', owner: 'owner', zone: 'UTC', recordings: entries.map(e => ({
+		id: e.id, revision: e.revision, recordedAt: e.recordedAt, wordRuns: [[5]],
+	})) };
+	const [volume] = journalVolumes(journal);
+	const requests: string[][] = [];
+	let pickup: AbortSignal | undefined;
+	const targets: T.Object3D[] = [];
+	let visitor = 'owner';
+	const finishPortrait = w.furniture.begin('bookcase');
+	const advance = fitRegisterCabinet(w, targets, {
+		journal, visitor: () => visitor, canReadJournal: owner => owner === visitor, logCredential: () => undefined,
+		refreshJournal() {}, journalRange: async (volume, signal) => { pickup = signal; requests.push([volume.recordings[0]!.id, volume.recordings.at(-1)!.id]); return entries; },
+		keyEvents: async () => ({ events: [] }), appointments: async () => [], zone: () => 'UTC',
+	}, 0, 1, 0, 1, 0.28, []);
+	finishPortrait();
+	advance.restock([{ book: volume!, offset: 0 }, { book: 'Appointments', offset: 0.1 }]);
+	const book = targets.find(t => t.userData.openRegister)!;
+	const pull = targets.find(t => t.userData.toggleCabinet)!.userData.toggleCabinet;
+	expect(book.visible).toBe(true);
+	const neighbour = targets.find(t => t.name === 'Appointment diary')!;
+	expect(neighbour.visible).toBe(true);
+	const plate = w.furniture.subjects[0]!.model.children;
+	expect(sheets).toHaveLength(0);
+	const depth = book.scale.x;
+	expect(await book.userData.openRegister()).toBe(false);
+	pull();
+	advance(1);
+	expect(sheets).toHaveLength(2);
+	expect(sheets).not.toContainEqual([560, 800]);
+	const label = (book.children[0] as T.Mesh).material;
+	expect(plate.some(part => part instanceof T.Mesh && part.material === label)).toBe(false);
+	expect(requests).toEqual([]);
+	expect(await book.userData.openRegister()).toBe(true);
+	expect(sheets.slice(2)).toEqual([[560, 800]]);
+	expect(book.userData.coverMaterial).toBeDefined();
+	// The shelf legend and lifted front board both carry the journal's date range.
+	const probe = new T.PerspectiveCamera();
+	expect(book.children.every(part => !probe.layers.test(part.layers))).toBe(true);
+	expect(new T.Raycaster().layers.test(book.layers)).toBe(true);
+	expect(neighbour.userData.coverMaterial).toBeUndefined();
+	expect(requests).toEqual([['older', 'newer']]);
+	const bound = book.userData.edition;
+	expect(bound.depth).toBe(depth);
+	expect(bound.height).toBe(book.scale.y);
+	expect(bound.pages).toBe(volume!.pages);
+	expect(bound.spreads.flatMap((s: BookSpread) => s.pages.flat())).toEqual(['older', 'newer']);
+	const pending = book.userData.openRegister();
+	expect(sheets).toHaveLength(3);
+	visitor = 'someone else';
+	advance.restock([{ book: 'Appointments', offset: 0 }]);
+	expect(targets).not.toContain(book);
+	expect(pickup?.aborted).toBe(true);
+	expect(await pending).toBe(false);
+	expect(book.visible).toBe(false);
+	expect(book.userData.edition).toBeUndefined();
 });

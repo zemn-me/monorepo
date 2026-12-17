@@ -2243,7 +2243,7 @@ export function JournalReaderLayout() {
 	const dragDepth = useRef(0);
 	const hasReadScope = scopes(
 		values => values.includes(journalReadScope),
-		() => false,
+		() => undefined,
 		() => false
 	);
 	const hasWriteScope = scopes(
@@ -2608,6 +2608,8 @@ export function JournalReaderLayout() {
 					>
 						Sign in
 					</button>
+				) : hasReadScope === undefined ? (
+					<p role="status">Checking journal access…</p>
 				) : !hasReadScope ? (
 					<p className={style.notice}>
 						<FontAwesomeIcon icon={faTriangleExclamation} />

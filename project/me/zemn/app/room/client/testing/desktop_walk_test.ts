@@ -1,0 +1,1333 @@
+/** @jest-environment jsdom */
+import { expect, jest, test } from '@jest/globals';
+import { Group, Mesh, MeshBasicMaterial, Object3D, PerspectiveCamera, PlaneGeometry, Scene, CanvasTexture, Texture, Vector3 } from 'three';
+import { fitRegisterCabinet } from '../register-cabinet.js';
+import { journalVolumes } from '../journal-volume.js';
+import { createSceneWorkshop } from '../scene-workshop.js';
+import { fitDrawerLock } from '../drawer-lock.js';
+import { desktopWalk } from '../desktop-walk.js';
+import { createRoomControls } from '../room-controls.js';
+import { centralRug, floorMaterialAt, shell } from '../room-dimensions.js';
+import { createFloorTarget } from '../room-raycast.js';
+import type { StepMotion } from '../walking-motion.js';
+
+function at<T extends Event>(event: T, time: number): T {
+	Object.defineProperty(event, 'timeStamp', {value: time});
+	return event;
+}
+
+test.each([[0.25, 1], [1, 0.25]])(
+	'touch stride keeps cadence when stick travel changes from %s to %s',
+	(first, last) => {
+		const stage = document.createElement('div');
+		const canvas = document.createElement('canvas');
+		stage.append(canvas);
+		const contacts: StepMotion[] = [];
+		const walker = desktopWalk(canvas, new PerspectiveCamera(), () => false, () => true, () => 0,
+			(_x, _z, motion) => contacts.push(motion), () => false, () => {});
+		const stick = stage.querySelector<HTMLElement>('[data-stick="move"]')!;
+		stick.getBoundingClientRect = () => new DOMRect(0, 0, 100, 100);
+		stick.setPointerCapture = () => {};
+		stick.hasPointerCapture = () => false;
+
+		let time = 0;
+		function move(type: string, travel: number) {
+			// Move from the centre past the stick's 12% dead zone.
+			stick.dispatchEvent(at(Object.assign(new MouseEvent(type, {
+				clientX: 50 + 50 * (0.12 + travel * 0.88), clientY: 50,
+			}), {pointerId: 1}), time));
+			const dt = 0.31001 / (20 * 1.65 * travel);
+			for (let i = 0; i < 20; i++) walker.advance(dt, dt, time += dt * 1000);
+		}
+		try {
+			move('pointerdown', first);
+			move('pointermove', last);
+			expect(contacts).toHaveLength(1);
+			expect(contacts[0]!.speed).toBeCloseTo(1.65 * last);
+			expect(contacts[0]!.interval).toBeCloseTo(0.31 / 1.65 + 0.31 / 0.4125);
+		} finally {
+			walker.disconnect();
+		}
+	}
+);
+
+async function desktopRoom() {
+	const stage = document.createElement('div'), canvas = document.createElement('canvas');
+	const camera = new PerspectiveCamera();
+	const contacts: {z: number; material: string; motion?: StepMotion}[] = [];
+	const scene = new Scene(), rig = new Group(), targets: Object3D[] = [];
+	scene.add(rig);
+	rig.add(camera);
+	const floorTarget = createFloorTarget(scene, targets);
+	Object.defineProperties(stage, {clientWidth: {value: 100}, clientHeight: {value: 100}});
+	canvas.getBoundingClientRect = () => new DOMRect(0, 0, 100, 100);
+	canvas.setPointerCapture = () => {};
+	let time = 0;
+	const switches: Object3D[] = [];
+	const material = new MeshBasicMaterial();
+	const drawer = {drawer: new Group(), open: false, travel: 0};
+	const access = {visitor: 'visitor' as string | undefined};
+	const {instruments, sync} = fitDrawerLock({
+		brass: material, black: material, dark: material, leather: material, scene, box() {},
+		mat: () => material, surface: () => ({texture: null}),
+	} as unknown as Parameters<typeof fitDrawerLock>[0], drawer, switches, {visitor: () => access.visitor});
+	const key = drawer.drawer.getObjectByName('Drawer key')!.children[0]!;
+	key.userData.pressSwitch(0);
+	drawer.open = true;
+	drawer.travel = 0.3;
+	const selector = switches.findLast(mesh => mesh.name === 'Passage selector')!;
+	function setPassage(value: string, timestamp: number) {
+		if (instruments.travel.value !== value) selector.userData.pressSwitch(timestamp);
+	}
+	const travel = {
+		set value(value: string) { setPassage(value, time); },
+	};
+	setPassage('Grounds', 0);
+	const openedAt = new Vector3(), held = new Group();
+	const spread = new Mesh(new PlaneGeometry(0.3, 0.3), material);
+	held.add(spread);
+	held.visible = false;
+	scene.add(held);
+	let page = 0;
+	const reading = {
+		held, spread,
+		get page() { return page; },
+		readSpread() { page++; },
+		readKey() { return false; },
+		isReading: false,
+		putDownBook() {
+			const wasReading = reading.isReading;
+			reading.isReading = false;
+			held.visible = false;
+			return wasReading;
+		},
+		openItem(_book: Object3D, _hand: Object3D | null, eye: Object3D) {
+			reading.isReading = true;
+			eye.getWorldPosition(openedAt);
+			eye.getWorldQuaternion(held.quaternion);
+			held.position.set(0, 0, -0.45).applyQuaternion(held.quaternion).add(openedAt);
+			held.visible = true;
+		},
+	};
+	const fixture = {
+		stage, camera, scene, rig, floorTarget, targets, curtainBlocksVisitor: () => false, surfaceAt: () => ({height: 1.4, material: 'grass'}), renderer: {domElement: canvas, setSize() {}},
+		seats: [{x: -1, z: 0, halfX: 0.20, halfZ: 0.20}], fixtures: [], basket: new Object3D(), bookcase: {bookcaseBounds: {min: {x: 3}, max: {x: 3.5, z: 0}}}, reading, desk: {drawers: [], instruments},
+		sound: {unlock() {}, tap() {}, switchSound() {}, step: (at: {z: number}, material: string, _outside: boolean, _side: number, motion?: StepMotion) => {
+			contacts.push({z: at.z, material, motion});
+		}},
+	};
+	const input = createRoomControls(fixture as unknown as Parameters<typeof createRoomControls>[0]);
+	const observer = Object.getOwnPropertyDescriptor(globalThis, 'ResizeObserver');
+	Object.defineProperty(globalThis, 'ResizeObserver', {
+		configurable: true, value: class { observe() {} disconnect() {} },
+	});
+	function close() {
+		input.disconnect();
+		if (observer) Object.defineProperty(globalThis, 'ResizeObserver', observer);
+		else Reflect.deleteProperty(globalThis, 'ResizeObserver');
+	}
+	try {
+		await input.connect(() => {});
+		function advance(dt: number, elapsed: number) {
+			time += elapsed * 1000;
+			input.advance(dt, elapsed, time);
+		}
+		return {stage, canvas, camera, scene, input, advance, contacts, close, targets, reading, openedAt, setPassage, selector, key, drawer, access, sync, travel};
+	} catch (error) {
+		close();
+		throw error;
+	}
+}
+
+test('a turning 10 fps walker lands on the rug before the frame ends', async () => {
+	const {stage, camera, advance, contacts, close} = await desktopRoom();
+	try {
+		const edge = centralRug.z + centralRug.depth / 2;
+		camera.position.set(centralRug.x, 1.61, edge - 0.01);
+		camera.rotation.set(0, 0, 0);
+		window.dispatchEvent(at(new KeyboardEvent('keydown', {code: 'KeyD'}), 0));
+		for (let i = 0; i < 6; i++) advance(0.06, 0.1);
+
+		const look = stage.querySelector<HTMLElement>('[data-stick="look"]')!;
+		look.getBoundingClientRect = () => new DOMRect(0, 0, 100, 100);
+		look.setPointerCapture = () => {};
+		look.hasPointerCapture = () => false;
+		look.dispatchEvent(at(Object.assign(new MouseEvent('pointerdown', {
+			clientX: 100, clientY: 50,
+		}), {pointerId: 1}), 600));
+		advance(0.06, 0.1);
+
+		expect(floorMaterialAt(camera.position.x, camera.position.z)).toBe('wood');
+		expect(contacts).toHaveLength(1);
+		expect(contacts[0]!.material).toBe('fabric');
+		expect(contacts[0]!.z).toBeCloseTo(edge - 0.0042, 4);
+		expect(contacts[0]!.motion?.speed).toBeCloseTo(0.99);
+		expect(contacts[0]!.motion?.interval).toBeCloseTo(0.62 / 0.99);
+	} finally {
+		close();
+	}
+});
+
+test('floor-click arrival starts the next desktop stride at the destination', async () => {
+	const {canvas, camera, scene, advance, contacts, close} = await desktopRoom();
+	try {
+		camera.position.set(-1, 1.61, 1);
+		camera.rotation.set(-Math.PI / 3, 0, 0);
+		window.dispatchEvent(at(new KeyboardEvent('keydown', {code: 'KeyD'}), 0));
+		advance(0, 0);
+		for (let i = 0; i < 10; i++) advance(0.06 / 1.65, 0.06 / 1.65);
+		expect(contacts).toHaveLength(0);
+		scene.updateMatrixWorld(true);
+		const click = at(new MouseEvent('click', {clientX: 50, clientY: 50}), 360) as PointerEvent;
+		canvas.onpointerdown!.call(canvas, click);
+		canvas.onpointerup!.call(canvas, click);
+		advance(0, 0);
+		expect(contacts).toHaveLength(1);
+		expect(contacts[0]!.motion).toBeUndefined();
+
+		advance(0.03 / 1.65, 0.03 / 1.65);
+		expect(contacts).toHaveLength(1);
+		for (let i = 0; i < 10; i++) advance(0.06 / 1.65, 0.06 / 1.65);
+		expect(contacts).toHaveLength(2);
+		expect(contacts[1]!.motion?.interval).toBeCloseTo(0.62 / 1.65);
+	} finally {
+		close();
+	}
+});
+
+test('walking after a hidden tab resumes excludes the suspended frame gap', async () => {
+	const {camera, advance, contacts, close} = await desktopRoom();
+	try {
+		camera.position.set(-1, 1.61, 1);
+		document.dispatchEvent(at(new Event('visibilitychange'), 0));
+		document.dispatchEvent(at(new Event('visibilitychange'), 29950));
+		window.dispatchEvent(at(new KeyboardEvent('keydown', {code: 'KeyD'}), 29960));
+		advance(0.06, 30);
+		for (let i = 0; i < 8; i++) advance(0.05, 0.05);
+		expect(contacts).toHaveLength(1);
+		expect(contacts[0]!.motion?.interval).toBeCloseTo(0.62 / 1.65, 5);
+	} finally {
+		close();
+	}
+});
+
+test('clicking the floor underfoot preserves a partial desktop stride', async () => {
+	const {canvas, camera, scene, advance, contacts, close} = await desktopRoom();
+	try {
+		camera.position.set(-1, 1.61, 1);
+		camera.rotation.set(0, 0, 0);
+		window.dispatchEvent(at(new KeyboardEvent('keydown', {code: 'KeyD'}), 0));
+		for (let i = 0; i < 10; i++) advance(0.06 / 1.65, 0.06 / 1.65);
+		camera.rotation.x = -Math.PI / 2;
+		scene.updateMatrixWorld(true);
+		const click = at(new MouseEvent('click', {clientX: 50, clientY: 50}), 390) as PointerEvent;
+		canvas.onpointerdown!.call(canvas, click);
+		canvas.onpointerup!.call(canvas, click);
+		advance(0.05, 0.05);
+		expect(contacts).toHaveLength(1);
+		expect(camera.position.x).toBeCloseTo(-1 + 0.60 + 1.65 * 0.05, 5);
+		expect(contacts[0]!.motion?.interval).toBeCloseTo(0.62 / 1.65);
+	} finally {
+		close();
+	}
+});
+
+test('a pointer-lock turn after contact preserves the shoe on the rug', async () => {
+	const {canvas, camera, input, contacts, close} = await desktopRoom();
+	const original = Object.getOwnPropertyDescriptor(document, 'pointerLockElement');
+	try {
+		Object.defineProperty(document, 'pointerLockElement', {configurable: true, value: canvas});
+		const edge = centralRug.z + centralRug.depth / 2;
+		camera.position.set(centralRug.x, 1.61, edge - 0.01);
+		camera.rotation.set(0, 0, 0);
+		window.dispatchEvent(at(new KeyboardEvent('keydown', {code: 'KeyD'}), 0));
+		for (let i = 1; i <= 6; i++) input.advance(0.06, 0.1, i * 100);
+		const turn = new MouseEvent('mousemove');
+		Object.defineProperties(turn, {
+			timeStamp: {value: 690}, movementX: {value: 400}, movementY: {value: 0},
+		});
+		document.dispatchEvent(turn);
+		input.advance(0.06, 0.1, 700);
+		expect(contacts).toHaveLength(1);
+		expect(contacts[0]!.material).toBe('fabric');
+		expect(contacts[0]!.z).toBeCloseTo(edge - 0.01, 5);
+	} finally {
+		if (original) Object.defineProperty(document, 'pointerLockElement', original);
+		else Reflect.deleteProperty(document, 'pointerLockElement');
+		close();
+	}
+});
+
+test('a key release after crossing still lands the desktop shoe', async () => {
+	const {camera, advance, contacts, close} = await desktopRoom();
+	try {
+		camera.position.set(-1, 1.61, 1);
+		camera.rotation.set(0, 0, 0);
+		window.dispatchEvent(at(new KeyboardEvent('keydown', {code: 'KeyD'}), 0));
+		for (let i = 0; i < 6; i++) advance(0.06, 0.10);
+		window.dispatchEvent(at(new KeyboardEvent('keyup', {code: 'KeyD'}), 680));
+		advance(0.06, 0.10);
+		expect(contacts).toHaveLength(1);
+		expect(contacts[0]!.motion?.interval).toBeCloseTo(0.62 / 0.99, 5);
+		expect(camera.position.x).toBeCloseTo(-1 + 0.99 * 0.68, 5);
+	} finally {
+		close();
+	}
+});
+
+test('an unlocked drag after a rug contact leaves the shoe on the rug', async () => {
+	const {canvas, camera, advance, contacts, close} = await desktopRoom();
+	try {
+		const edge = centralRug.z + centralRug.depth / 2;
+		camera.position.set(centralRug.x, 1.61, edge - 0.01);
+		camera.rotation.set(0, 0, 0);
+		window.dispatchEvent(at(new KeyboardEvent('keydown', {code: 'KeyD'}), 0));
+		for (let i = 0; i < 6; i++) advance(0.06, 0.1);
+		const down = at(new MouseEvent('pointerdown', {clientX: 50, clientY: 50}), 610) as PointerEvent;
+		canvas.onpointerdown!.call(canvas, down);
+		const drag = at(new MouseEvent('pointermove', {clientX: 250, clientY: 50}), 690) as PointerEvent;
+		canvas.onpointermove!.call(canvas, drag);
+		advance(0.06, 0.1);
+		expect(contacts).toHaveLength(1);
+		expect(contacts[0]!.material).toBe('fabric');
+		expect(contacts[0]!.z).toBeCloseTo(edge - 0.01, 5);
+	} finally {
+		close();
+	}
+});
+
+test('a mid-frame floor click follows the old-floor step and precedes remaining travel', async () => {
+	const {canvas, camera, scene, advance, contacts, close} = await desktopRoom();
+	try {
+		camera.position.set(-1, 1.61, 1);
+		camera.rotation.set(-Math.PI / 3, 0, 0);
+		window.dispatchEvent(at(new KeyboardEvent('keydown', {code: 'KeyD'}), 0));
+		for (let i = 0; i < 6; i++) advance(0.06, 0.06);
+		scene.updateMatrixWorld(true);
+		const click = at(new MouseEvent('click', {clientX: 50, clientY: 50}), 410) as PointerEvent;
+		canvas.onpointerdown!.call(canvas, click);
+		canvas.onpointerup!.call(canvas, click);
+		advance(0.06, 0.06);
+		expect(contacts).toHaveLength(2);
+		expect(contacts[0]!.motion?.interval).toBeCloseTo(0.62 / 1.65, 5);
+		expect(contacts[1]!.motion).toBeUndefined();
+		expect(camera.position.x).toBeCloseTo(-1 + 1.65 * (0.36 + 0.01), 5);
+	} finally {
+		close();
+	}
+});
+
+test.each([false, true])('returning to Study supersedes a Grounds floor click with an intervening Grounds frame %s', async rendered => {
+	const {canvas, camera, scene, advance, contacts, setPassage, close} = await desktopRoom();
+	try {
+		const doorway = camera.position.clone();
+		setPassage('Study', 0);
+		advance(0.01, 0.01);
+		setPassage('Grounds', 10);
+		camera.position.set(-1.6, 1.61, 2);
+		camera.rotation.set(-Math.PI / 3, 0, 0);
+		if (rendered) advance(0.05, 0.05);
+		scene.updateMatrixWorld(true);
+		const click = at(new MouseEvent('click', {clientX: 50, clientY: 50}), rendered ? 70 : 20) as PointerEvent;
+		canvas.onpointerdown!.call(canvas, click);
+		canvas.onpointerup!.call(canvas, click);
+		setPassage('Study', rendered ? 80 : 30);
+		advance(0.05, 0.05);
+		expect(camera.position.distanceTo(doorway)).toBeLessThan(1e-6);
+		expect(contacts).toHaveLength(0);
+	} finally {
+		close();
+	}
+});
+
+test.each([false, true])('a chair selection preserves later gestures with tab resume %s', async resume => {
+	const {canvas, camera, scene, targets, advance, close} = await desktopRoom();
+	try {
+		camera.position.set(-1, 1.61, 1);
+		camera.rotation.set(0, 0, 0);
+		const chair = new Mesh(new PlaneGeometry(0.4, 0.4), new MeshBasicMaterial());
+		chair.position.set(-1, 1.61, 0);
+		chair.userData = {action: 'sit', seat: {x: -1, z: 0, lookAt: new Vector3(0, 1.21, 0)}};
+		scene.add(chair);
+		targets.push(chair);
+		scene.updateMatrixWorld(true);
+		if (resume) document.dispatchEvent(new Event('visibilitychange'));
+		const click = at(new MouseEvent('click', {clientX: 50, clientY: 50}), 10) as PointerEvent;
+		canvas.onpointerdown!.call(canvas, click);
+		canvas.onpointerup!.call(canvas, click);
+		const down = at(new MouseEvent('pointerdown', {clientX: 50, clientY: 50}), 20) as PointerEvent;
+		canvas.onpointerdown!.call(canvas, down);
+		const drag = at(new MouseEvent('pointermove', {clientX: 54, clientY: 50}), 30) as PointerEvent;
+		canvas.onpointermove!.call(canvas, drag);
+		window.dispatchEvent(at(new KeyboardEvent('keydown', {code: 'KeyC'}), 40));
+		advance(0.05, 0.05);
+		expect(camera.rotation.y).toBeCloseTo(-Math.PI / 2 - 0.016, 5);
+		if (!resume) expect(camera.position.y).toBeLessThan(1.21);
+		for (let i = 0; i < 20; i++) advance(0.05, 0.05);
+		expect(camera.position.y).toBeCloseTo(1.21 - (1.61 - 0.85), 3);
+	} finally {
+		close();
+	}
+});
+
+test('pointer-lock picking sees a turn before the next rendered frame', async () => {
+	const {canvas, camera, scene, targets, advance, close} = await desktopRoom();
+	const original = Object.getOwnPropertyDescriptor(document, 'pointerLockElement');
+	try {
+		Object.defineProperty(document, 'pointerLockElement', {configurable: true, value: canvas});
+		camera.position.set(0, 1.61, 0);
+		camera.rotation.set(0, 0, 0);
+		const fitting = new Mesh(new PlaneGeometry(0.2, 0.2), new MeshBasicMaterial());
+		fitting.position.set(1, 1.61, 0);
+		fitting.rotation.y = -Math.PI / 2;
+		fitting.userData.useFitting = () => { fitting.visible = false; };
+		scene.add(fitting);
+		targets.push(fitting);
+		scene.updateMatrixWorld(true);
+		const turn = Object.assign(new MouseEvent('mousemove'), {movementX: Math.PI / 0.004, movementY: 0});
+		document.dispatchEvent(at(turn, 105));
+		advance(0.06, 0.1);
+		expect(camera.rotation.y).toBeCloseTo(0, 6);
+		canvas.onpointerdown!.call(canvas, at(new MouseEvent('pointerdown'), 110) as PointerEvent);
+		expect(fitting.visible).toBe(false);
+		expect(camera.rotation.y).toBeCloseTo(0, 6);
+		advance(0.02, 0.02);
+		expect(camera.rotation.y).toBeCloseTo(-Math.PI / 2, 6);
+	} finally {
+		if (original) Object.defineProperty(document, 'pointerLockElement', original);
+		else Reflect.deleteProperty(document, 'pointerLockElement');
+		close();
+	}
+});
+
+test.each([false, true])('an underfoot floor click supersedes an earlier destination with reversed delivery %s', async reversed => {
+	const {canvas, camera, scene, advance, contacts, close} = await desktopRoom();
+	try {
+		camera.position.set(-1, 1.61, 1);
+		const clicks: [number, number][] = [[-Math.PI / 3, 10], [-Math.PI / 2, 20]];
+		for (const [pitch, time] of reversed ? clicks.reverse() : clicks) {
+			camera.rotation.x = pitch;
+			scene.updateMatrixWorld(true);
+			const click = at(new MouseEvent('click', {clientX: 50, clientY: 50}), time) as PointerEvent;
+			canvas.onpointerdown!.call(canvas, click);
+			canvas.onpointerup!.call(canvas, click);
+		}
+		advance(0.05, 0.05);
+		expect(camera.position.z).toBeCloseTo(1, 5);
+		expect(contacts).toHaveLength(0);
+	} finally {
+		close();
+	}
+});
+
+test('two floor selections return to the absolute point across a delayed frame', async () => {
+	const {canvas, camera, scene, advance, contacts, close} = await desktopRoom();
+	try {
+		camera.position.set(-1, 1.61, 1);
+		for (const [pitch, time] of [[-Math.PI / 3, 90], [-Math.PI / 2, 110]] as const) {
+			camera.rotation.x = pitch;
+			scene.updateMatrixWorld(true);
+			const click = at(new MouseEvent('click', {clientX: 50, clientY: 50}), time) as PointerEvent;
+			canvas.onpointerdown!.call(canvas, click);
+			canvas.onpointerup!.call(canvas, click);
+		}
+		advance(0.06, 0.10);
+		expect(camera.position.z).toBeLessThan(0.5);
+		expect(contacts).toHaveLength(1);
+		advance(0.03, 0.03);
+		expect(camera.position.distanceTo(new Vector3(-1, 1.61, 1))).toBeLessThan(1e-6);
+		expect(contacts).toHaveLength(2);
+	} finally {
+		close();
+	}
+});
+
+test('a book opens from the seat selected earlier in the same desktop frame', async () => {
+	const {canvas, camera, scene, targets, advance, openedAt, close} = await desktopRoom();
+	try {
+		camera.position.set(-1, 1.61, 1);
+		camera.rotation.set(0, 0, 0);
+		const chair = new Mesh(new PlaneGeometry(0.4, 0.4), new MeshBasicMaterial());
+		chair.position.set(-1, 1.61, 0);
+		chair.userData = {action: 'sit', seat: {x: -1, z: 0, lookAt: new Vector3(0, 1.21, 0)}};
+		const book = chair.clone();
+		book.userData = {title: 'Study book'};
+		book.visible = false;
+		scene.add(chair, book);
+		targets.push(chair, book);
+		scene.updateMatrixWorld(true);
+		const click = at(new MouseEvent('click', {clientX: 50, clientY: 50}), 10) as PointerEvent;
+		canvas.onpointerdown!.call(canvas, click);
+		canvas.onpointerup!.call(canvas, click);
+		chair.visible = false;
+		book.visible = true;
+		const select = at(new MouseEvent('click', {clientX: 50, clientY: 50}), 20) as PointerEvent;
+		canvas.onpointerdown!.call(canvas, select);
+		canvas.onpointerup!.call(canvas, select);
+		advance(0.05, 0.05);
+		expect(openedAt.toArray()).toEqual([-1, 1.21, 0]);
+		expect(camera.position.distanceTo(openedAt)).toBeLessThan(1e-6);
+	} finally {
+		close();
+	}
+});
+
+test('a selected readable register opens before a later cabinet pick or crouch', async () => {
+	const {canvas, camera, scene, targets, advance, openedAt, reading, close} = await desktopRoom();
+	try {
+		camera.position.set(0, 1.61, 0);
+		camera.rotation.set(0, 0, 0);
+		let cabinetOpen = true;
+		const register = new Mesh(new PlaneGeometry(0.2, 0.2), new MeshBasicMaterial());
+		register.position.set(0, 1.61, -1);
+		register.userData.canRead = () => cabinetOpen;
+		register.userData.openRegister = async () => cabinetOpen;
+		const door = register.clone();
+		door.userData = {toggleCabinet: () => { cabinetOpen = false; return true; }};
+		door.visible = false;
+		scene.add(register, door);
+		targets.push(register, door);
+		scene.updateMatrixWorld(true);
+		const click = (time: number) => {
+			const event = at(new MouseEvent('click', {clientX: 50, clientY: 50}), time) as PointerEvent;
+			canvas.onpointerdown!.call(canvas, event);
+			canvas.onpointerup!.call(canvas, event);
+		};
+		click(10);
+		register.visible = false;
+		door.visible = true;
+		click(20);
+		window.dispatchEvent(at(new KeyboardEvent('keydown', {code: 'KeyC'}), 30));
+		advance(0.05, 0.05);
+		await Promise.resolve();
+		expect(openedAt.toArray()).toEqual([0, 1.61, 0]);
+		expect(cabinetOpen).toBe(true);
+		reading.isReading = false;
+		advance(0.06, 0.06);
+		expect(camera.position.y).toBe(1.61);
+	} finally {
+		close();
+	}
+});
+
+// Browser ownership changes asynchronously, independently of the request promise.
+function deferredPointerLock(canvas: HTMLCanvasElement) {
+	const previousLock = Object.getOwnPropertyDescriptor(document, 'pointerLockElement');
+	const previousExit = Object.getOwnPropertyDescriptor(document, 'exitPointerLock');
+	let element: Element | null = null;
+	let resolveRequest: (() => void) | undefined;
+	const request = jest.fn(() => new Promise<void>(resolve => { resolveRequest = resolve; }));
+	const exit = jest.fn();
+	canvas.requestPointerLock = request;
+	Object.defineProperty(document, 'pointerLockElement', { configurable: true, get: () => element });
+	Object.defineProperty(document, 'exitPointerLock', { configurable: true, value: exit });
+	return {
+		request, exit,
+		grant() {
+			expect(resolveRequest).toBeDefined();
+			element = canvas;
+			document.dispatchEvent(new Event('pointerlockchange'));
+			resolveRequest!();
+			resolveRequest = undefined;
+		},
+		unlock() {
+			element = null;
+			document.dispatchEvent(new Event('pointerlockchange'));
+		},
+		restore() {
+			if (previousLock) Object.defineProperty(document, 'pointerLockElement', previousLock);
+			else Reflect.deleteProperty(document, 'pointerLockElement');
+			if (previousExit) Object.defineProperty(document, 'exitPointerLock', previousExit);
+			else Reflect.deleteProperty(document, 'exitPointerLock');
+		},
+	};
+}
+
+test('a desktop selection releases an existing lock and late grants respect selection, editing and teardown', async () => {
+	const stage = document.createElement('div'), canvas = document.createElement('canvas');
+	stage.append(canvas);
+	const lock = deferredPointerLock(canvas);
+	let selectionTime = Infinity, editorOpen = false;
+	const walk = desktopWalk(canvas, new PerspectiveCamera(),
+		time => editorOpen || (selectionTime !== Infinity && time !== undefined && time >= selectionTime),
+		() => true, () => 0, () => {}, () => false, () => {});
+	try {
+		walk.capture();
+		lock.grant();
+		expect(stage.hasAttribute('data-mouse-look')).toBe(true);
+		selectionTime = 10;
+		walk.releaseForReading(10);
+		expect(lock.exit).toHaveBeenCalledTimes(1);
+		lock.unlock();
+		selectionTime = Infinity;
+
+		walk.capture();
+		selectionTime = 20;
+		walk.releaseForReading(20);
+		lock.grant();
+		expect(lock.exit).toHaveBeenCalledTimes(2);
+		lock.unlock();
+		selectionTime = Infinity;
+
+		walk.capture();
+		editorOpen = true;
+		lock.grant();
+		expect(lock.exit).toHaveBeenCalledTimes(3);
+		lock.unlock();
+		await Promise.resolve();
+		editorOpen = false;
+
+		walk.capture();
+		walk.disconnect();
+		lock.grant();
+		await Promise.resolve();
+		expect(lock.exit).toHaveBeenCalledTimes(4);
+		expect(stage.hasAttribute('data-mouse-look')).toBe(false);
+	} finally {
+		lock.unlock();
+		walk.disconnect();
+		lock.restore();
+	}
+});
+
+test.each(['loaded', 'revised', 'cancelled'] as const)('a pending journal pickup keeps the desktop pointer free until %s', async outcome => {
+	const {canvas, camera, scene, targets, input, advance, reading, close} = await desktopRoom();
+	const workshop = createSceneWorkshop(scene, new Texture(), new Texture(), new Texture());
+	workshop.surface = (width, height) => ({ width, height, redraw() {}, texture: new CanvasTexture(canvas) });
+	const entry = { id: 'recording', revision: 'revision', recordedAt: '2026-12-15T09:00:00Z', title: 'Winter', paragraphs: ['Snow'] };
+	const journal = { owner: 'visitor', revision: 'shelf', zone: 'UTC', recordings: [{ ...entry, wordRuns: [[4]] }] };
+	let respond!: (entries: typeof entry[]) => void;
+	const journalRange = jest.fn(() => new Promise<typeof entry[]>(resolve => { respond = resolve; }));
+	const advanceCabinet = fitRegisterCabinet(workshop, targets, {
+		visitor: () => journal.owner, journal, canReadJournal: () => true, logCredential: () => undefined,
+		refreshJournal() {}, journalRange, appointments: async () => [], keyEvents: async () => ({ events: [] }), zone: () => 'UTC',
+	}, 0, 1.5, -1, 1, 0.28, [{ book: journalVolumes(journal)[0]!, offset: 0 }]);
+	const journalBook = targets.find(object => object.userData.openRegister)!;
+	const lock = deferredPointerLock(canvas);
+	function walk(time: number) {
+		window.dispatchEvent(at(new KeyboardEvent('keydown', {code: 'KeyW'}), time));
+	}
+	try {
+		targets.find(object => object.userData.toggleCabinet)!.userData.toggleCabinet();
+		advanceCabinet(1);
+		camera.position.copy(journalBook.position);
+		camera.position.z += 1;
+		camera.rotation.set(0, 0, 0);
+		scene.updateMatrixWorld(true);
+		walk(1);
+		expect(lock.request).toHaveBeenCalledTimes(1);
+		const click = at(new MouseEvent('click', {clientX: 50, clientY: 50}), 10) as PointerEvent;
+		canvas.onpointerdown!.call(canvas, click);
+		canvas.onpointerup!.call(canvas, click);
+		advance(0.05, 0.05);
+		expect(journalRange).toHaveBeenCalledTimes(1);
+		expect(reading.isReading).toBe(false);
+		const startZ = camera.position.z;
+		walk(60);
+		advance(0.05, 0.05);
+		expect(lock.request).toHaveBeenCalledTimes(1);
+		expect(camera.position.z).toBe(startZ);
+		if (outcome === 'cancelled') expect(input.putDownBook()).toBe(true);
+		if (outcome !== 'loaded') {
+			lock.grant();
+			expect(lock.exit).toHaveBeenCalledTimes(1);
+			expect(canvas.parentElement!.hasAttribute('data-mouse-look')).toBe(false);
+			lock.unlock();
+		}
+		respond([outcome === 'revised' ? { ...entry, revision: 'newer' } : entry]);
+		await new Promise(resolve => setTimeout(resolve, 0));
+		expect(reading.isReading).toBe(outcome === 'loaded');
+		if (outcome === 'loaded') {
+			lock.grant();
+			expect(lock.exit).toHaveBeenCalledTimes(1);
+			// While waiting for pointerlockchange, a click must not use the centre ray.
+			canvas.onpointerdown!.call(canvas, click);
+			canvas.onpointerup!.call(canvas, click);
+			expect(reading.page).toBe(0);
+			lock.unlock();
+			walk(110);
+			expect(lock.request).toHaveBeenCalledTimes(1);
+			expect(input.putDownBook()).toBe(true);
+		}
+		walk(120);
+		advance(0.05, 0.05);
+		expect(lock.request).toHaveBeenCalledTimes(2);
+		lock.grant();
+		expect(lock.exit).toHaveBeenCalledTimes(1);
+		expect(canvas.parentElement!.hasAttribute('data-mouse-look')).toBe(true);
+		expect(camera.position.z).toBeLessThan(startZ);
+	} finally {
+		close();
+		lock.restore();
+	}
+});
+
+test('putting down a pending desktop book consumes Escape before the frame', async () => {
+	const {canvas, camera, scene, targets, input, advance, reading, close} = await desktopRoom();
+	try {
+		camera.position.set(0, 1.61, 0);
+		camera.rotation.set(0, 0, 0);
+		const book = new Mesh(new PlaneGeometry(0.2, 0.2), new MeshBasicMaterial());
+		book.position.set(0, 1.61, -1);
+		book.userData.title = 'Study book';
+		scene.add(book);
+		targets.push(book);
+		scene.updateMatrixWorld(true);
+		const click = at(new MouseEvent('click', {clientX: 50, clientY: 50}), 10) as PointerEvent;
+		canvas.onpointerdown!.call(canvas, click);
+		canvas.onpointerup!.call(canvas, click);
+		window.dispatchEvent(at(new KeyboardEvent('keydown', {code: 'KeyC'}), 20));
+		expect(input.putDownBook()).toBe(true);
+		advance(0.05, 0.05);
+		expect(reading.isReading).toBe(false);
+		expect(camera.position.y).toBe(1.61);
+		expect(input.putDownBook()).toBe(false);
+	} finally {
+		close();
+	}
+});
+
+test('many pointer events preserve the time a walking key was pressed', async () => {
+	const {canvas, camera, advance, close} = await desktopRoom();
+	const original = Object.getOwnPropertyDescriptor(document, 'pointerLockElement');
+	try {
+		Object.defineProperty(document, 'pointerLockElement', {configurable: true, value: canvas});
+		camera.position.set(0, 1.61, 0);
+		camera.rotation.set(0, 0, 0);
+		window.dispatchEvent(at(new KeyboardEvent('keydown', {code: 'KeyD'}), 90));
+		for (let i = 0; i < 300; i++) {
+			const turn = Object.assign(new MouseEvent('mousemove'), {movementX: 0, movementY: i % 2 ? 1 : -1});
+			document.dispatchEvent(at(turn, 90 + i / 30));
+		}
+		advance(0.06, 0.10);
+		expect(camera.position.x).toBeCloseTo(0.99 * 0.010, 6);
+	} finally {
+		if (original) Object.defineProperty(document, 'pointerLockElement', original);
+		else Reflect.deleteProperty(document, 'pointerLockElement');
+		close();
+	}
+});
+
+test('a delayed desktop frame leaves a later key tap for its own frame', async () => {
+	const {camera, advance, close} = await desktopRoom();
+	try {
+		camera.position.set(0, 1.61, 0);
+		camera.rotation.set(0, 0, 0);
+		window.dispatchEvent(at(new KeyboardEvent('keydown', {code: 'KeyD'}), 105));
+		window.dispatchEvent(at(new KeyboardEvent('keyup', {code: 'KeyD'}), 115));
+		advance(0.06, 0.1);
+		expect(camera.position.x).toBe(0);
+		advance(0.02, 0.02);
+		expect(camera.position.x).toBeCloseTo(0.0165, 6);
+	} finally {
+		close();
+	}
+});
+
+test('a book opened during walking on raised ground uses the resolved eye height', async () => {
+	const {camera, canvas, scene, targets, openedAt, advance, close} = await desktopRoom();
+	try {
+		camera.position.set(8, 3.01, -3);
+		camera.rotation.set(0, 0, 0);
+		const book = new Mesh(new PlaneGeometry(0.4, 0.4), new MeshBasicMaterial());
+		book.position.set(8, 3.01, -4);
+		book.userData.title = 'Grounds book';
+		scene.add(book);
+		targets.push(book);
+		scene.updateMatrixWorld(true);
+		window.dispatchEvent(at(new KeyboardEvent('keydown', {code: 'KeyD'}), 0));
+		const click = at(new MouseEvent('click', {clientX: 50, clientY: 50}), 30) as PointerEvent;
+		canvas.onpointerdown!.call(canvas, click);
+		canvas.onpointerup!.call(canvas, click);
+		advance(0.05, 0.05);
+		expect(openedAt.y).toBeCloseTo(3.01, 5);
+		expect(openedAt.x).toBeCloseTo(8 + 0.03 * 1.65, 5);
+		expect(camera.position.distanceTo(openedAt)).toBeLessThan(1e-6);
+	} finally {
+		close();
+	}
+});
+
+test('walking clear of a chair restores standing underfoot selection', async () => {
+	const {canvas, camera, scene, targets, advance, contacts, close} = await desktopRoom();
+	try {
+		camera.position.set(-1, 1.61, 1);
+		camera.rotation.set(0, 0, 0);
+		const chair = new Mesh(new PlaneGeometry(0.4, 0.4), new MeshBasicMaterial());
+		chair.position.set(-1, 1.61, 0);
+		chair.userData = {action: 'sit', seat: {x: -1, z: 0, lookAt: new Vector3(-1, 1.21, -1)}};
+		scene.add(chair);
+		targets.push(chair);
+		function click(time: number) {
+			scene.updateMatrixWorld(true);
+			const event = at(new MouseEvent('click', {clientX: 50, clientY: 50}), time) as PointerEvent;
+			canvas.onpointerdown!.call(canvas, event);
+			canvas.onpointerup!.call(canvas, event);
+		}
+		click(10);
+		advance(0.02, 0.02);
+		expect(camera.position.y).toBeCloseTo(1.21);
+		chair.visible = false;
+		window.dispatchEvent(at(new KeyboardEvent('keydown', {code: 'KeyD'}), 20));
+		for (let i = 0; i < 6; i++) advance(0.05, 0.05);
+		window.dispatchEvent(at(new KeyboardEvent('keyup', {code: 'KeyD'}), 320));
+		const standing = camera.position.clone();
+		expect(standing.x).toBeCloseTo(-1 + 0.3 * 1.65);
+		camera.rotation.x = -Math.PI / 3;
+		click(330);
+		camera.rotation.x = -Math.PI / 2;
+		click(340);
+		advance(0.05, 0.05);
+		expect(camera.position.distanceTo(standing)).toBeLessThan(1e-6);
+		expect(contacts).toHaveLength(0);
+	} finally {
+		close();
+	}
+});
+
+test('a Study floor pick remains valid when Grounds opens before replay', async () => {
+	const {canvas, camera, scene, travel, advance, contacts, close} = await desktopRoom();
+	try {
+		travel.value = 'Study';
+		camera.position.set(-1.6, 1.61, 2);
+		camera.rotation.set(-Math.PI / 3, 0, 0);
+		scene.updateMatrixWorld(true);
+		const click = at(new MouseEvent('click', {clientX: 50, clientY: 50}), 5) as PointerEvent;
+		canvas.onpointerdown!.call(canvas, click);
+		canvas.onpointerup!.call(canvas, click);
+		travel.value = 'Grounds';
+		advance(0.05, 0.05);
+		expect(contacts).toHaveLength(1);
+		expect(camera.position.z).toBeLessThan(1.5);
+	} finally {
+		close();
+	}
+});
+
+test('a crouch after returning from Grounds survives the doorway reset', async () => {
+	const {camera, advance, travel, close} = await desktopRoom();
+	try {
+		advance(0.05, 0.05);
+		travel.value = 'Study';
+		window.dispatchEvent(at(new KeyboardEvent('keydown', {code: 'KeyC'}), 60));
+		advance(0.05, 0.05);
+		expect(camera.position.y).toBeLessThan(1.61);
+	} finally {
+		close();
+	}
+});
+
+test('walking crosses the Grounds stride before a mid-frame return to Study', async () => {
+	const {camera, advance, contacts, setPassage, close} = await desktopRoom();
+	try {
+		camera.position.set(8, 3.01, -3);
+		camera.rotation.set(0, 0, 0);
+		window.dispatchEvent(at(new KeyboardEvent('keydown', {code: 'KeyD'}), 0));
+		for (let i = 0; i < 6; i++) advance(0.06, 0.06);
+		setPassage('Study', 400);
+		window.dispatchEvent(at(new KeyboardEvent('keyup', {code: 'KeyD'}), 400));
+		advance(0.06, 0.06);
+		expect(contacts).toHaveLength(1);
+		expect(contacts[0]!.material).toBe('grass');
+		expect(contacts[0]!.motion?.interval).toBeCloseTo(0.62 / 1.65, 5);
+		expect(camera.position.x).toBeCloseTo(-1.25);
+	} finally {
+		close();
+	}
+});
+
+test.each(['Passage dial', 'drawer key', 'expired visitor dial'])('a delayed %s click retains its timestamp before a Grounds footfall', async control => {
+	const {camera, canvas, scene, targets, advance, selector, key, drawer, access, contacts, close} = await desktopRoom();
+	jest.useFakeTimers();
+	try {
+		jest.advanceTimersByTime(415);
+		camera.position.set(8, 3.01, -3);
+		camera.rotation.set(0, 0, 0);
+		window.dispatchEvent(at(new KeyboardEvent('keydown', {code: 'KeyD'}), 0));
+		for (let i = 0; i < 6; i++) advance(0.06, 0.06);
+		// Both real controls are picked at 370 ms; the stride crosses at 376 ms.
+		const target = control === 'drawer key' ? key : selector;
+		if (control === 'expired visitor dial') access.visitor = undefined;
+		if (target === key) { drawer.open = false; drawer.travel = 0; }
+		scene.add(target);
+		target.rotation.set(0, 0, 0);
+		target.position.copy(camera.position);
+		target.position.z -= 1;
+		targets.push(target);
+		scene.updateMatrixWorld(true);
+		const click = at(new MouseEvent('click', {clientX: 50, clientY: 50}), 370) as PointerEvent;
+		canvas.onpointerdown!.call(canvas, click);
+		canvas.onpointerup!.call(canvas, click);
+		window.dispatchEvent(at(new KeyboardEvent('keyup', {code: 'KeyD'}), 370));
+		advance(0.06, 0.06);
+		expect(contacts).toHaveLength(0);
+		expect(camera.position.x).toBeCloseTo(-1.25, 5);
+	} finally {
+		jest.useRealTimers();
+		close();
+	}
+});
+
+test('a delayed access reset reaches the doorway before an already delivered crouch', async () => {
+	const {camera, access, sync, advance, close} = await desktopRoom();
+	try {
+		camera.position.set(8, 3.01, -3);
+		window.dispatchEvent(at(new KeyboardEvent('keydown', {code: 'KeyC'}), 105));
+		access.visitor = undefined;
+		sync(100);
+		advance(0.06, 0.10);
+		expect(camera.position.x).toBeCloseTo(-1.25, 6);
+		expect(camera.position.y).toBeCloseTo(1.65, 6);
+		advance(0.03, 0.03);
+		expect(camera.position.y).toBeLessThan(1.65);
+	} finally {
+		close();
+	}
+});
+
+test.each(['chair', 'book'])('a delayed access reset preserves a later public %s selection', async selection => {
+	const {camera, canvas, scene, targets, access, sync, advance, reading, openedAt, close} = await desktopRoom();
+	try {
+		camera.position.set(-1, 1.61, 1);
+		camera.rotation.set(0, 0, 0);
+		const item = new Mesh(new PlaneGeometry(0.3, 0.3), new MeshBasicMaterial());
+		item.position.set(-1, 1.61, 0);
+		item.userData = selection === 'chair'
+			? {action: 'sit', seat: {x: -1, z: 0, lookAt: new Vector3(0, 1.21, 0)}}
+			: {title: 'Study book'};
+		scene.add(item);
+		targets.push(item);
+		scene.updateMatrixWorld(true);
+		const click = at(new MouseEvent('click', {clientX: 50, clientY: 50}), 105) as PointerEvent;
+		canvas.onpointerdown!.call(canvas, click);
+		canvas.onpointerup!.call(canvas, click);
+		access.visitor = undefined;
+		sync(100);
+		advance(0.06, 0.10);
+		expect(camera.position.x).toBeCloseTo(-1.25, 6);
+		expect(reading.isReading).toBe(false);
+		advance(0.03, 0.03);
+		if (selection === 'chair') expect(camera.position.distanceTo(new Vector3(-1, 1.21, 0))).toBeLessThan(1e-6);
+		else {
+			expect(reading.isReading).toBe(true);
+			expect(openedAt.distanceTo(camera.position)).toBeLessThan(1e-6);
+		}
+	} finally {
+		close();
+	}
+});
+
+test('a delayed return to Study rejects a Grounds floor pick through furniture', async () => {
+	const {camera, canvas, scene, access, sync, advance, contacts, close} = await desktopRoom();
+	try {
+		camera.position.set(-1.6, 1.61, 2);
+		camera.rotation.set(-Math.PI / 3, 0, 0);
+		const obstruction = new Mesh(new PlaneGeometry(1, 1), new MeshBasicMaterial());
+		obstruction.rotation.copy(camera.rotation);
+		obstruction.position.copy(camera.position).addScaledVector(camera.getWorldDirection(new Vector3()), 0.5);
+		scene.add(obstruction);
+		scene.updateMatrixWorld(true);
+		const click = at(new MouseEvent('click', {clientX: 50, clientY: 50}), 105) as PointerEvent;
+		canvas.onpointerdown!.call(canvas, click);
+		canvas.onpointerup!.call(canvas, click);
+		access.visitor = undefined;
+		sync(100);
+		advance(0.06, 0.10);
+		const doorway = camera.position.clone();
+		advance(0.03, 0.03);
+		expect(camera.position.distanceTo(doorway)).toBeLessThan(1e-6);
+		expect(contacts).toHaveLength(0);
+	} finally {
+		close();
+	}
+});
+
+test('a delayed return keeps a chair when an occluded underfoot pick required Grounds', async () => {
+	const {camera, canvas, scene, targets, access, sync, advance, close} = await desktopRoom();
+	try {
+		camera.position.set(-1.6, 1.61, 2);
+		camera.rotation.set(0, 0, 0);
+		const chair = new Mesh(new PlaneGeometry(0.3, 0.3), new MeshBasicMaterial());
+		chair.position.set(-1.6, 1.61, 1);
+		chair.userData = {action: 'sit', seat: {x: -1, z: 0, lookAt: new Vector3(0, 1.21, 0)}};
+		scene.add(chair);
+		targets.push(chair);
+		const obstruction = new Mesh(new PlaneGeometry(1, 1), new MeshBasicMaterial());
+		obstruction.position.set(-1.6, 0.5, 2);
+		obstruction.rotation.x = -Math.PI / 2;
+		scene.add(obstruction);
+		function click(time: number) {
+			scene.updateMatrixWorld(true);
+			const event = at(new MouseEvent('click', {clientX: 50, clientY: 50}), time) as PointerEvent;
+			canvas.onpointerdown!.call(canvas, event);
+			canvas.onpointerup!.call(canvas, event);
+		}
+		click(105);
+		camera.rotation.x = -Math.PI / 2;
+		click(110);
+		access.visitor = undefined;
+		sync(100);
+		advance(0.06, 0.10);
+		advance(0.03, 0.03);
+		expect(camera.position.distanceTo(new Vector3(-1, 1.21, 0))).toBeLessThan(1e-6);
+	} finally {
+		close();
+	}
+});
+
+test('a delayed return applies Study wall clearance to a later floor selection', async () => {
+	const {camera, canvas, scene, access, sync, advance, contacts, close} = await desktopRoom();
+	try {
+		camera.position.set(-1.6, 1.61, shell.north - 1);
+		camera.lookAt(-1.6, 0.012, shell.north - 0.10);
+		scene.updateMatrixWorld(true);
+		const click = at(new MouseEvent('click', {clientX: 50, clientY: 50}), 105) as PointerEvent;
+		canvas.onpointerdown!.call(canvas, click);
+		canvas.onpointerup!.call(canvas, click);
+		access.visitor = undefined;
+		sync(100);
+		advance(0.06, 0.10);
+		advance(0.03, 0.03);
+		expect(camera.position.z).toBeCloseTo(shell.north - 0.24, 6);
+		expect(contacts).toHaveLength(1);
+	} finally {
+		close();
+	}
+});
+
+test('a later Grounds switch at the same timestamp preserves a Study underfoot cancellation', async () => {
+	const {camera, canvas, scene, setPassage, advance, contacts, close} = await desktopRoom();
+	try {
+		setPassage('Study', 0);
+		advance(0.01, 0.01);
+		camera.position.set(-1.6, 1.61, shell.north - 0.24);
+		const standing = camera.position.clone();
+		function click(z: number, time: number) {
+			camera.lookAt(-1.6, 0.012, z);
+			scene.updateMatrixWorld(true);
+			const event = at(new MouseEvent('click', {clientX: 50, clientY: 50}), time) as PointerEvent;
+			canvas.onpointerdown!.call(canvas, event);
+			canvas.onpointerup!.call(canvas, event);
+		}
+		click(2, 20);
+		click(shell.north - 0.1, 30);
+		setPassage('Grounds', 30);
+		advance(0.05, 0.05);
+		expect(camera.position.distanceTo(standing)).toBeLessThan(1e-6);
+		expect(contacts).toHaveLength(0);
+	} finally {
+		close();
+	}
+});
+
+test('a delayed drawer revocation supersedes a later-dated Grounds dial selection', async () => {
+	const {camera, setPassage, access, sync, advance, close} = await desktopRoom();
+	try {
+		setPassage('Study', 0);
+		advance(0.05, 0.05);
+		camera.position.set(-1.6, 1.61, shell.north - 0.24);
+		camera.rotation.set(0, 0.1, 0);
+		const standing = camera.position.clone(), heading = camera.quaternion.clone();
+		setPassage('Grounds', 105);
+		access.visitor = undefined;
+		sync(100);
+		advance(0.05, 0.05);
+		expect(camera.position.distanceTo(standing)).toBeLessThan(1e-6);
+		expect(camera.quaternion.angleTo(heading)).toBeLessThan(1e-6);
+		advance(0.03, 0.03);
+		expect(camera.position.distanceTo(standing)).toBeLessThan(1e-6);
+		expect(camera.quaternion.angleTo(heading)).toBeLessThan(1e-6);
+		camera.rotation.set(0, 0, 0);
+		window.dispatchEvent(at(new KeyboardEvent('keydown', {code: 'KeyS'}), 130));
+		advance(0.06, 0.06);
+		expect(camera.position.z).toBeCloseTo(shell.north - 0.24, 6);
+	} finally {
+		close();
+	}
+});
+
+test('revocation returns the Grounds walker before an already delivered Study dial selection', async () => {
+	const {camera, setPassage, access, sync, advance, close} = await desktopRoom();
+	try {
+		camera.position.set(8, 3.01, -3);
+		advance(0.05, 0.05);
+		setPassage('Study', 105);
+		access.visitor = undefined;
+		sync(100);
+		advance(0.05, 0.05);
+		expect(camera.position.x).toBeCloseTo(-1.25, 6);
+		window.dispatchEvent(at(new KeyboardEvent('keydown', {code: 'KeyC'}), 102));
+		advance(0.03, 0.03);
+		expect(camera.position.y).toBeLessThan(1.65);
+	} finally {
+		close();
+	}
+});
+
+test.each([false, true])('a public book selected before access expires stays open with an intervening frame %s', async rendered => {
+	const {camera, canvas, scene, targets, access, sync, advance, reading, openedAt, close} = await desktopRoom();
+	try {
+		camera.position.set(-1, 1.61, 1);
+		camera.rotation.set(0, 0, 0);
+		const book = new Mesh(new PlaneGeometry(0.3, 0.3), new MeshBasicMaterial());
+		book.position.set(-1, 1.61, 0);
+		book.userData.title = 'Study book';
+		scene.add(book);
+		targets.push(book);
+		scene.updateMatrixWorld(true);
+		const eye = camera.position.clone();
+		const click = at(new MouseEvent('click', {clientX: 50, clientY: 50}), 85) as PointerEvent;
+		canvas.onpointerdown!.call(canvas, click);
+		canvas.onpointerup!.call(canvas, click);
+		if (rendered) advance(0.06, 0.09);
+		access.visitor = undefined;
+		sync(100);
+		advance(0.01, rendered ? 0.01 : 0.10);
+		expect(reading.isReading).toBe(true);
+		expect(openedAt.distanceTo(eye)).toBeLessThan(1e-6);
+		expect(camera.position.x).toBeCloseTo(-1.25, 6);
+		scene.updateMatrixWorld(true);
+		const turnPage = at(new MouseEvent('click', {clientX: 50, clientY: 50}), 110) as PointerEvent;
+		canvas.onpointerdown!.call(canvas, turnPage);
+		canvas.onpointerup!.call(canvas, turnPage);
+		expect(reading.page).toBe(1);
+	} finally {
+		close();
+	}
+});
+
+test.each([false, true])('touch and keyboard motion land the same shoe with reversed delivery %s', async reversed => {
+	const {camera, stage, advance, contacts, close} = await desktopRoom();
+	try {
+		camera.position.set(-1.6, 1.61, 2);
+		camera.rotation.set(0, 0, 0);
+		window.dispatchEvent(at(new KeyboardEvent('keydown', {code: 'KeyW'}), 0));
+		for (let i = 0; i < 6; i++) advance(0.06, 0.06);
+		window.dispatchEvent(at(new KeyboardEvent('keyup', {code: 'KeyW'}), 360));
+		const stick = stage.querySelector<HTMLElement>('[data-stick="move"]')!;
+		stick.getBoundingClientRect = () => new DOMRect(0, 0, 100, 100);
+		stick.setPointerCapture = () => {};
+		stick.hasPointerCapture = () => false;
+		const touch = () => stick.dispatchEvent(at(Object.assign(new MouseEvent('pointerdown', {
+			clientX: 50, clientY: 0,
+		}), {pointerId: 1}), 370));
+		const key = () => window.dispatchEvent(at(new KeyboardEvent('keydown', {code: 'KeyD'}), 390));
+		if (reversed) { key(); touch(); } else { touch(); key(); }
+		advance(0.06, 0.06);
+		expect(contacts).toHaveLength(1);
+		expect(contacts[0]!.z).toBeCloseTo(2 - 0.62, 6);
+		expect(camera.position.z).toBeCloseTo(2 - 1.65 * (0.38 + 0.03 / Math.sqrt(2)), 6);
+		expect(camera.position.x).toBeCloseTo(-1.6 + 1.65 * 0.03 / Math.sqrt(2), 6);
+	} finally {
+		close();
+	}
+});
+
+test('putting down a book leaves a later-dated cancelled touch gesture at rest', async () => {
+	const {camera, canvas, scene, stage, targets, advance, input, reading, close} = await desktopRoom();
+	try {
+		camera.position.set(-1.6, 1.61, 2);
+		camera.rotation.set(0, 0, 0);
+		const book = new Mesh(new PlaneGeometry(0.3, 0.3), new MeshBasicMaterial());
+		book.position.set(-1.6, 1.61, 1);
+		book.userData.title = 'Study book';
+		scene.add(book);
+		targets.push(book);
+		scene.updateMatrixWorld(true);
+		const stick = stage.querySelector<HTMLElement>('[data-stick="move"]')!;
+		stick.getBoundingClientRect = () => new DOMRect(0, 0, 100, 100);
+		stick.setPointerCapture = () => {};
+		stick.hasPointerCapture = () => false;
+		stick.dispatchEvent(at(Object.assign(new MouseEvent('pointerdown', {
+			clientX: 50, clientY: 0,
+		}), {pointerId: 1}), 110));
+		const click = at(new MouseEvent('click', {clientX: 50, clientY: 50}), 100) as PointerEvent;
+		canvas.onpointerdown!.call(canvas, click);
+		canvas.onpointerup!.call(canvas, click);
+		advance(0.06, 0.12);
+		expect(reading.isReading).toBe(true);
+		expect(input.putDownBook()).toBe(true);
+		const resting = camera.position.clone();
+		advance(0.06, 0.06);
+		advance(0.06, 0.06);
+		expect(camera.position.distanceTo(resting)).toBeLessThan(1e-6);
+	} finally {
+		close();
+	}
+});
+
+test.each([false, true])('a key pressed before opening a book moves the reader with reversed delivery %s', async reversed => {
+	const {camera, canvas, scene, targets, advance, openedAt, reading, close} = await desktopRoom();
+	try {
+		camera.position.set(-1.6, 1.61, 2);
+		camera.rotation.set(0, 0, 0);
+		const book = new Mesh(new PlaneGeometry(0.3, 0.3), new MeshBasicMaterial());
+		book.position.set(-1.6, 1.61, 1);
+		book.userData.title = 'Study book';
+		scene.add(book);
+		targets.push(book);
+		scene.updateMatrixWorld(true);
+		advance(0.06, 0.08);
+		const key = () => window.dispatchEvent(at(new KeyboardEvent('keydown', {code: 'KeyW'}), 90));
+		function click() {
+			const event = at(new MouseEvent('click', {clientX: 50, clientY: 50}), 110) as PointerEvent;
+			canvas.onpointerdown!.call(canvas, event);
+			canvas.onpointerup!.call(canvas, event);
+		}
+		if (reversed) { click(); key(); } else { key(); click(); }
+		advance(0.04, 0.04);
+		expect(reading.isReading).toBe(true);
+		expect(openedAt.z).toBeCloseTo(2 - 0.02 * 1.65, 6);
+		expect(camera.position.distanceTo(openedAt)).toBeLessThan(1e-6);
+	} finally {
+		close();
+	}
+});
+
+test('an earlier chair selection delivered after a book selection seats the reader before opening', async () => {
+	const {camera, canvas, scene, targets, advance, openedAt, reading, close} = await desktopRoom();
+	try {
+		camera.position.set(-1.6, 1.61, 2);
+		camera.rotation.set(0, 0, 0);
+		const book = new Mesh(new PlaneGeometry(0.3, 0.3), new MeshBasicMaterial());
+		book.position.set(-1.6, 1.61, 1);
+		book.userData.title = 'Study book';
+		const chair = new Mesh(new PlaneGeometry(0.3, 0.3), new MeshBasicMaterial());
+		chair.position.copy(book.position);
+		chair.userData = {action: 'sit', seat: {x: -1, z: 0, lookAt: new Vector3(0, 1.21, 0)}};
+		chair.visible = false;
+		scene.add(book, chair);
+		targets.push(book, chair);
+		function click(time: number) {
+			scene.updateMatrixWorld(true);
+			const event = at(new MouseEvent('click', {clientX: 50, clientY: 50}), time) as PointerEvent;
+			canvas.onpointerdown!.call(canvas, event);
+			canvas.onpointerup!.call(canvas, event);
+		}
+		click(110);
+		book.visible = false;
+		chair.visible = true;
+		click(90);
+		advance(0.06, 0.12);
+		expect(reading.isReading).toBe(true);
+		expect(openedAt.distanceTo(new Vector3(-1, 1.21, 0))).toBeLessThan(1e-6);
+	} finally {
+		close();
+	}
+});
+
+test('reversing an unlocked drag at the pitch limit restores the starting view', async () => {
+	const {camera, canvas, advance, close} = await desktopRoom();
+	try {
+		camera.rotation.set(1.4, 0, 0);
+		const point = (y: number, time: number) => at(new MouseEvent('pointermove', {clientX: 50, clientY: y}), time) as PointerEvent;
+		canvas.onpointerdown!.call(canvas, point(50, 0));
+		canvas.onpointermove!.call(canvas, point(0, 10));
+		advance(0.015, 0.015);
+		expect(camera.rotation.x).toBeCloseTo(1.49, 6);
+		canvas.onpointermove!.call(canvas, point(50, 20));
+		advance(0.015, 0.015);
+		expect(camera.rotation.x).toBeCloseTo(1.4, 6);
+	} finally {
+		close();
+	}
+});
+
+test.each([false, true])('a downward drag starts from the seated pitch with intervening frame %s', async rendered => {
+	const {canvas, camera, scene, targets, advance, close} = await desktopRoom();
+	try {
+		camera.position.set(-1, 1.61, 1);
+		camera.rotation.set(-1.49, 0, 0);
+		const chair = new Mesh(new PlaneGeometry(0.4, 0.4), new MeshBasicMaterial());
+		chair.position.copy(camera.position).addScaledVector(camera.getWorldDirection(new Vector3()), 0.5);
+		chair.rotation.copy(camera.rotation);
+		chair.userData = {action: 'sit', seat: {x: -1, z: 0, lookAt: new Vector3(-1, 1.21, -1)}};
+		scene.add(chair);
+		targets.push(chair);
+		scene.updateMatrixWorld(true);
+		const point = (y: number, time: number) => at(new MouseEvent('pointermove', {clientX: 50, clientY: y}), time) as PointerEvent;
+		canvas.onpointerdown!.call(canvas, point(50, 10));
+		canvas.onpointerup!.call(canvas, point(50, 10));
+		if (rendered) advance(0.015, 0.015);
+		canvas.onpointerdown!.call(canvas, point(50, 20));
+		canvas.onpointermove!.call(canvas, point(75, 30));
+		advance(0.03, 0.03);
+		expect(camera.position.y).toBeCloseTo(1.21, 6);
+		expect(camera.rotation.x).toBeCloseTo(-0.1, 6);
+	} finally {
+		close();
+	}
+});
+
+test.each([false, true])('Escape leaves a later chair selection cancelled with reversed delivery %s', async reversed => {
+	const {camera, canvas, scene, targets, advance, input, reading, close} = await desktopRoom();
+	try {
+		camera.position.set(-1.6, 1.61, 2);
+		camera.rotation.set(0, 0, 0);
+		const standing = camera.position.clone();
+		const book = new Mesh(new PlaneGeometry(0.3, 0.3), new MeshBasicMaterial());
+		book.position.set(-1.6, 1.61, 1);
+		book.userData.title = 'Study book';
+		const chair = new Mesh(new PlaneGeometry(0.3, 0.3), new MeshBasicMaterial());
+		chair.position.copy(book.position);
+		chair.userData = {action: 'sit', seat: {x: -1, z: 0, lookAt: new Vector3(0, 1.21, 0)}};
+		scene.add(book, chair);
+		targets.push(book, chair);
+		function click(item: Mesh, time: number) {
+			book.visible = item === book;
+			chair.visible = item === chair;
+			scene.updateMatrixWorld(true);
+			const event = at(new MouseEvent('click', {clientX: 50, clientY: 50}), time) as PointerEvent;
+			canvas.onpointerdown!.call(canvas, event);
+			canvas.onpointerup!.call(canvas, event);
+		}
+		if (reversed) { click(chair, 110); click(book, 100); }
+		else { click(book, 100); click(chair, 110); }
+		expect(reading.isReading).toBe(false);
+		expect(input.bookInUse).toBe(true);
+		expect(input.putDownBook()).toBe(true);
+		expect(input.bookInUse).toBe(false);
+		advance(0.06, 0.12);
+		expect(reading.isReading).toBe(false);
+		expect(camera.position.distanceTo(standing)).toBeLessThan(1e-6);
+	} finally {
+		close();
+	}
+});
+
+test('a later underfoot click leaves the chair in place on an earlier frame', async () => {
+	const {camera, canvas, scene, targets, advance, openedAt, reading, close} = await desktopRoom();
+	try {
+		camera.position.set(-1.6, 1.61, 2);
+		camera.rotation.set(0, 0, 0);
+		const chair = new Mesh(new PlaneGeometry(0.3, 0.3), new MeshBasicMaterial());
+		chair.position.set(-1.6, 1.61, 1);
+		chair.userData = {action: 'sit', seat: {x: -1, z: 0, lookAt: new Vector3(-1, 1.21, -1)}};
+		scene.add(chair);
+		targets.push(chair);
+		function click(time: number) {
+			scene.updateMatrixWorld(true);
+			const event = at(new MouseEvent('click', {clientX: 50, clientY: 50}), time) as PointerEvent;
+			canvas.onpointerdown!.call(canvas, event);
+			canvas.onpointerup!.call(canvas, event);
+		}
+		click(90);
+		chair.visible = false;
+		camera.rotation.x = -Math.PI / 2;
+		click(110);
+		advance(0.06, 0.10);
+		const seated = new Vector3(-1, 1.21, 0);
+		expect(camera.position.distanceTo(seated)).toBeLessThan(1e-6);
+		const book = new Mesh(new PlaneGeometry(0.3, 0.3), new MeshBasicMaterial());
+		book.position.set(-1, 1.21, -1);
+		book.userData.title = 'Study book';
+		scene.add(book);
+		targets.push(book);
+		click(105);
+		advance(0.03, 0.03);
+		expect(reading.isReading).toBe(true);
+		expect(openedAt.distanceTo(seated)).toBeLessThan(1e-6);
+	} finally {
+		close();
+	}
+});

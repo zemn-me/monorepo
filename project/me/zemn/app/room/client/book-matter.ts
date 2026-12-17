@@ -1,4 +1,6 @@
-import { endpaper } from './book-layout.js';
+import type { CatalogueEntry } from './entry.js';
+import type { Inscription } from './language.js';
+import { collate, edition, endpaper, journalPageTarget, paginate } from './book-layout.js';
 import type { BookSpread } from './book-layout.js';
 
 export type Locator = { label: string; detail?: string; targets: number[] };
@@ -86,4 +88,53 @@ export function annualMatter(
 		...directory(index, terms),
 		endpaper(),
 	];
+}
+
+function catalogueLink(label: string) {
+	try {
+		const url = new URL(label, globalThis.location?.origin ?? 'https://zemn.me');
+		if (url.protocol === 'http:' || url.protocol === 'https:') return { label, href: url.href };
+	} catch {
+		// Keep an unresolvable catalogue reference legible on the page.
+	}
+	return label;
+}
+
+export function annualVolumes(archive: readonly CatalogueEntry[], measure: CanvasRenderingContext2D,
+	author: string, text: (label: Inscription) => string, languages: readonly string[]) {
+	// Older catalogues supplied the newest entries first and omitted the ISO date.
+	const entries = [...archive].reverse().sort((a, b) =>
+		(a.date ?? a.year).localeCompare(b.date ?? b.year) ||
+		(a.date && b.date ? a.id.localeCompare(b.id) : 0))
+		.map(entry => ({
+			...entry,
+			detail: [entry.dateLabel, entry.publisher].filter(Boolean).join(' · '),
+			spreads: paginate(measure, entry.dateLabel, [
+				...[entry.title, entry.publisher, entry.description].flatMap(line => line ? [line] : []),
+				...(entry.href ? [catalogueLink(entry.href)] : []),
+			]),
+		}));
+	type Section = typeof entries[number];
+	function dateRange(group: Section[]) {
+		const start = group[0]!.dateLabel, end = group.at(-1)!.dateLabel;
+		return start === end ? start : start + ' – ' + end;
+	}
+	function matter(group: Section[]) {
+		return annualMatter(group, titleLeaf(text('Annual record'), author, dateRange(group) + ' · ' + text('Compiled by')),
+			text('Contents'), text('Index'), languages);
+	}
+	const sections = entries.flatMap(entry => {
+		const overhead = matter([entry]).length - entry.spreads.length;
+		const capacity = Math.max(1, journalPageTarget / 2 - overhead);
+		if (entry.spreads.length <= capacity) return [entry];
+		const span = Math.ceil(entry.spreads.length / Math.ceil(entry.spreads.length / capacity));
+		const sections = [];
+		for (let start = 0; start < entry.spreads.length; start += span)
+			sections.push({ ...entry, id: entry.id + '/' + start, spreads: entry.spreads.slice(start, start + span) });
+		return sections;
+	});
+	return collate(sections, group => 2 * matter(group).length).map(group => ({
+		...edition('annual/' + group[0]!.id, matter(group), 'journal'),
+		year: dateRange(group), title: '', letter: false,
+	}));
 }

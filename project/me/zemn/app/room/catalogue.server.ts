@@ -5,7 +5,7 @@ import {
 } from '#root/project/me/zemn/bio/bio.js';
 
 import { readManuscript } from './manuscript.server.js';
-import type { CatalogueEntry } from '#root/project/me/zemn/app/room/client/entry.js';
+import { correspondenceAddress, type CatalogueEntry } from '#root/project/me/zemn/app/room/client/entry.js';
 
 import { inscriptionLanguage } from './client/language.js';
 import {
@@ -45,7 +45,7 @@ export async function catalogue(now: Date, languages: readonly string[] = []) {
 			href: url.href,
 		})),
 
-		email: Bio.email[0],
+		email: correspondenceAddress(Bio.email),
 		role: currentRole?.title.text ?? '',
 		skills: Bio.skills
 			.slice(0, 3)
@@ -64,6 +64,7 @@ export async function catalogue(now: Date, languages: readonly string[] = []) {
 				title: event.title.text,
 				description: event.description?.text ?? '',
 				href,
+				date: event.date.toISOString(),
 				dateLabel: month.format(event.date),
 				year: String(event.date.getUTCFullYear()),
 				manuscript: event.manuscript

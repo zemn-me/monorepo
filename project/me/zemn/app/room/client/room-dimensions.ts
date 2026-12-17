@@ -1,9 +1,11 @@
+export const studyViewDistance = 160;
+
 // Inside plaster faces in metres. Bateman’s first-floor chamber fits the
 // 6.92 m crosswing between two 0.46 m walls. Depth is estimated from the
 // parlour below in How Houses Evolved, fig. 4.98b. Storey height is the
 // 2.77 m reported by the Archaeology South-East survey (report 165, p. 3).
 export const skirtingProjection = 0.085;
-export const chimneyBreast = { x: 1.46, width: 1.25 };
+export const chimneyBreast = { x: 1.46, width: 1.25, projection: 0.335 };
 export const panelFieldDepth = 0.048;
 export const masonryDepth = 0.46;
 export const shell = {
@@ -13,6 +15,8 @@ export const shell = {
 	east: -3,
 	ceiling: 2.77,
 };
+// Clear bore behind the mantel, aligned with the chimney pot.
+export const flue = { x: chimneyBreast.x, z: shell.north - 0.24, halfWidth: 0.14, halfDepth: 0.05 };
 // In fig. 4.98b the four-light front surround scales to about 2.35 m.
 // The return window spans the plotting table, with space for the gathered curtains.
 // Rotate the house to give our garden front its established southern aspect.
@@ -31,9 +35,10 @@ export const writingDeskCentre = { x: 0, z: -0.75 };
 export const centralRug = { x: -0.86, z: 0.05, width: 4.12, depth: 3.38 };
 export const deskRug = { x: shell.west - 0.86, z: bureauZ, width: 1.62, depth: 2.43 };
 export const bookcaseRug = { x: shell.west - 1.05, z: shell.south + 0.89, width: 2.05, depth: 1.2 };
-export const rugs = [centralRug, deskRug, bookcaseRug];
+export const hearthRug = { x: chimneyBreast.x + 0.26, z: shell.north - 1.47, width: 2.07, depth: 0.94 };
+export const rugs = [centralRug, deskRug, bookcaseRug, hearthRug];
 
-export function floorMaterialAt(x: number, z: number) {
+export function floorMaterialAt(x: number, z: number): 'wood' | 'fabric' {
 	return rugs.some(
 		rug =>
 			Math.abs(x - rug.x) <= rug.width / 2 &&
@@ -41,4 +46,24 @@ export function floorMaterialAt(x: number, z: number) {
 	)
 		? 'fabric'
 		: 'wood';
+}
+
+/** A walker already overlapping a solid can step toward its nearest free edge.
+ * A floor pick has no origin exemption, even when the viewer is seated. */
+export function blocksFootprint(
+	piece: {x: number; z: number; halfX: number; halfZ: number},
+	x: number,
+	z: number,
+	from?: {x: number; z: number}
+) {
+	if (Math.abs(x - piece.x) >= piece.halfX || Math.abs(z - piece.z) >= piece.halfZ) return false;
+	if (!from) return true;
+	const dx = from.x - piece.x, dz = from.z - piece.z;
+	const toXEdge = piece.halfX - Math.abs(dx), toZEdge = piece.halfZ - Math.abs(dz);
+	if (toXEdge <= 0 || toZEdge <= 0) return true;
+	// Stay on the same side of the centre even when one long frame would
+	// put the next sample beyond it and closer to the opposite edge.
+	const outwardX = x !== from.x && (x - from.x) * dx >= 0;
+	const outwardZ = z !== from.z && (z - from.z) * dz >= 0;
+	return !(toXEdge <= toZEdge && outwardX || toZEdge <= toXEdge && outwardZ);
 }

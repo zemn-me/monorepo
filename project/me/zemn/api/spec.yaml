@@ -1049,13 +1049,30 @@ components:
           type: array
           items: {$ref: '#/components/schemas/JournalTimelineEntry'}
         next: {type: string, description: Exclusive cursor for older entries.}
+    JournalPrintMeasure:
+      type: object
+      required: [id, revision, recordedAt, wordRuns]
+      properties:
+        id: {type: string}
+        revision: {type: string, description: Source revision of the complete recording.}
+        recordedAt: {type: string, format: date-time}
+        wordRuns:
+          type: array
+          description: For each word, consecutive runs of Unicode scalars. Positive counts denote Latin-1 scalars and negative counts denote other scalars.
+          items: {type: array, items: {type: integer}}
     JournalPrintedEntry:
       type: object
-      required: [recordedAt, title, pages]
+      required: [id, revision, recordedAt, title, paragraphs]
       properties:
+        id: {type: string}
+        revision: {type: string, description: Source revision of the complete recording.}
         recordedAt: {type: string, format: date-time}
         title: {type: string}
-        pages: {type: array, items: {type: array, items: {type: string}}}
+        paragraphs: {type: array, items: {type: string}}
+        pages:
+          type: array
+          description: Facing pages of typeset lines for deployed print=true day clients.
+          items: {type: array, items: {type: string}}
     JournalBrowsePeriod:
       type: object
       required: [id, period, start, end]
@@ -1071,13 +1088,20 @@ components:
       properties:
         timeline:
           $ref: '#/components/schemas/JournalTimelinePage'
+        inventoryRevision: {type: string, description: Revision of the authorised volume inventory.}
+        nextInventory: {type: string, description: Exclusive cursor for the next page of recording measurements.}
         printedDays:
           type: object
-          description: Printed transcript page counts by local recording date, for the book inventory.
+          description: Printed page counts by local recording date for deployed print=true overview clients.
           additionalProperties: {type: integer}
+        printInventory:
+          description: Complete recording measurements. Pages target 512 KiB. A single larger recording occupies its own page.
+          type: array
+          items: {$ref: '#/components/schemas/JournalPrintMeasure'}
+        nextRecording: {type: string, description: First selected recording omitted from this pickup response. Request the remaining IDs starting at offset zero.}
         printedEntries:
           type: array
-          description: Typeset transcripts for the selected local day.
+          description: Each selected recording carries its ID and current revision, including an empty slice with an empty paragraphs array. Segment edges follow the first and last selected non-whitespace characters. In unusually large segments, runs of whitespace may be represented by a single space.
           items: {$ref: '#/components/schemas/JournalPrintedEntry'}
         recordingDaysByMonth:
           type: object
@@ -2983,11 +3007,35 @@ paths:
       parameters:
         - name: view
           in: query
-          schema: {type: string, enum: [overview, year, month, week, day]}
+          description: The volumes view returns recording measurements or the raw text between the requested boundaries.
+          schema: {type: string, enum: [overview, year, month, week, day, volumes]}
         - name: print
           in: query
-          description: Return the print inventory for an overview or typeset entries for one day.
+          deprecated: true
+          description: Return legacy local-date page counts with view=overview or facing pages with view=day. New clients use view=volumes.
           schema: {type: boolean}
+        - name: inventoryRevision
+          in: query
+          description: Revision of the complete shelf, required for inventory continuation.
+          schema: {type: string}
+        - name: inventoryAfter
+          in: query
+          description: Resume the volumes inventory at its nextInventory cursor.
+          schema: {type: string}
+        - name: recordingIds
+          in: query
+          description: Comma-separated recording IDs in a single query value, in reading order. Pickup returns each current source revision for comparison with the shelf.
+          style: form
+          explode: false
+          schema: {type: array, minItems: 1, maxItems: 100, uniqueItems: true, items: {type: string, format: uuid}}
+        - name: firstCharacter
+          in: query
+          description: Inclusive offset in the first recording, counting non-whitespace Unicode scalars.
+          schema: {type: integer, minimum: 0}
+        - name: endCharacter
+          in: query
+          description: Exclusive offset in the last recording, counting non-whitespace Unicode scalars.
+          schema: {type: integer, minimum: 0}
         - name: at
           in: query
           schema: {type: string, format: date-time}
@@ -3000,6 +3048,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Journal'
+        "400":
+          description: Volume parameters require the volumes view. Pickup requires the selected recording IDs and both character offsets.
+        "409":
+          description: The volume inventory changed. Fetch fresh measurements.
+        "413":
+          description: The selected recording range or legacy print response exceeds the delivery limit.
   /journal/timeline:
     get:
       summary: Read the next page of the caller's journal timeline.

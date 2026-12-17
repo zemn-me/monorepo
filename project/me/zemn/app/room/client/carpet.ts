@@ -1,8 +1,10 @@
-import { domeMedallion, oaxacanFlatweave, weave } from './woven-rugs.js';
+import { animalCarpet } from './animal-carpet.js';
+import { domeMedallion, hearthCartouches, oaxacanFlatweave, weave } from './woven-rugs.js';
 import {
 	centralRug as footprint,
 	deskRug,
 	bookcaseRug,
+	hearthRug,
 } from './room-dimensions.js';
 import { soundsLike } from './contact-material.js';
 import * as T from 'three';
@@ -67,38 +69,9 @@ function warpEnds(
 	threads.castShadow = false;
 }
 
-export function layCarpet(
-	workshop: SceneWorkshop,
-	rugPhoto: T.Texture<HTMLImageElement>
-) {
+export function layCarpet(workshop: SceneWorkshop) {
 	const { surface, picture } = workshop;
-	// Preserve the knotted pile and borders at full resolution, including contact under the furniture.
-	const carpet = surface(2048, 1320, (c, w, h) => {
-		c.drawImage(rugPhoto.image, 0, 0, w, h);
-		function occlusion(
-			x: number,
-			z: number,
-			rx: number,
-			rz: number,
-			opacity: number
-		) {
-			c.save();
-			c.translate(
-				((x - footprint.x) / footprint.width + 0.5) * w,
-				((z - footprint.z) / footprint.depth + 0.5) * h
-			);
-			c.scale((rx * w) / footprint.width, (rz * h) / footprint.depth);
-			const shadow = c.createRadialGradient(0, 0, 0, 0, 0, 1);
-			shadow.addColorStop(0, 'rgba(24,15,12,' + opacity + ')');
-			shadow.addColorStop(1, 'rgba(24,15,12,0)');
-			c.fillStyle = shadow;
-			c.fillRect(-1, -1, 2, 2);
-			c.restore();
-		}
-		occlusion(0, -0.75, 1.75, 1.12, 0.56);
-		for (const x of [-1.12, 1.12])
-			for (const z of [-1.13, -0.37]) occlusion(x, z, 0.18, 0.15, 0.82);
-	}).texture;
+	const carpet = surface(2048, 1320, animalCarpet).texture;
 	const finish = workshop.furniture.begin('centralRug');
 	const rug = picture(
 		footprint.x,
@@ -109,21 +82,26 @@ export function layCarpet(
 		carpet,
 		-Math.PI / 2
 	);
+	rug.material.userData.pileHeight = 0.006;
 	soundsLike(rug.material, 'fabric');
 	finish();
-	for (const [area, pattern] of [
-		[deskRug, domeMedallion],
-		[bookcaseRug, oaxacanFlatweave],
+	const rugs = [rug];
+	for (const [area, pattern, kind, name] of [
+		[deskRug, domeMedallion, 'domeRug', 'Qom dome rug'],
+		[bookcaseRug, oaxacanFlatweave, 'flatweave', 'Oaxacan flatweave'],
+		[hearthRug, hearthCartouches, 'hearthRug', 'Wool hearth rug'],
 	] as const) {
-		const map = surface(
-			Math.round(area.width * 670),
-			Math.round(area.depth * 670),
-			(c, w, h) => {
-				pattern(c, w, h);
-				weave(c, w, h, pattern === oaxacanFlatweave);
-			}
-		).texture;
-		const finishRug = workshop.furniture.begin(pattern === domeMedallion ? 'domeRug' : 'flatweave');
+		// The textile painters trace thousands of yarns. Make their full
+		// close-view impression once, while building the room. Keep the
+		// original pattern coordinates and let mipmaps select the distance.
+		const width=Math.round(area.width*670), height=Math.round(area.depth*670);
+		const scale=2048/Math.max(width,height);
+		const map=surface(Math.round(width*scale),Math.round(height*scale),(c,w,h)=>{
+			c.scale(w/width,h/height);
+			pattern(c,width,height);
+			weave(c,width,height,pattern===oaxacanFlatweave);
+		}).texture;
+		const finishRug = workshop.furniture.begin(kind);
 		const textile = picture(
 			area.x,
 			0.008,
@@ -133,11 +111,13 @@ export function layCarpet(
 			map,
 			-Math.PI / 2
 		);
-		textile.name =
-			pattern === domeMedallion ? 'Qom dome rug' : 'Oaxacan flatweave';
+		textile.name = name;
 		textile.material.roughness = pattern === domeMedallion ? 0.68 : 0.96;
+		textile.material.userData.pileHeight = pattern === oaxacanFlatweave ? 0.001 : 0.004;
 		soundsLike(textile.material, 'fabric');
-		warpEnds(workshop, area, pattern === oaxacanFlatweave);
+		if (area !== hearthRug) warpEnds(workshop, area, pattern === oaxacanFlatweave);
+		rugs.push(textile);
 		finishRug();
 	}
+	return rugs;
 }

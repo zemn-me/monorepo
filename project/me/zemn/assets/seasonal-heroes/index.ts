@@ -30,7 +30,8 @@ interface Hero {
 	readonly poster:
 		typeof kenwood.poster | typeof snow.poster | typeof mist.poster;
 	readonly VideoSources: typeof kenwood.VideoSources;
-	readonly caption: string;
+	readonly caption: 'Kenwood House' | 'East Devon AONB' | 'Kenwood House Gardens';
+	readonly date?: { readonly iso: string; readonly basis: 'Archive date' | 'Recorded' };
 	readonly latLng?: LatLng;
 }
 const gardens: Hero = {
@@ -42,9 +43,12 @@ export const seasonalHeroes: Readonly<Record<Season, Hero>> = {
 	[winter]: {
 		...snow,
 		caption: 'Kenwood House',
+		// The winter poster is cut from video/2017/08/27/Clip109.mp4.
+		date: { iso: '2017-08-27', basis: 'Archive date' },
 		latLng: [51.57122281677411, -0.16746393741998228],
 	},
-	[spring]: { ...mist, caption: 'East Devon AONB' },
+	// The camera's QuickTime creationdate is 2024-12-25T12:11:41+0000.
+	[spring]: { ...mist, caption: 'East Devon AONB', date: { iso: '2024-12-25', basis: 'Recorded' } },
 	[summer]: gardens,
 	[autumn]: gardens,
 };

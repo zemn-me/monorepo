@@ -1,3 +1,4 @@
+import type { StepMotion } from './walking-motion.js';
 import { rainExposure, type HearthDraught, type Wind } from './wind.js';
 import type { ContactMaterial } from './contact-material.js';
 import { shell, studyWindows } from './room-dimensions.js';
@@ -77,7 +78,7 @@ export function createStudyAudio() {
 
 	function play(
 		generate: () => Float32Array,
-		pos: Point,
+		pos: Point & {openAir?:boolean},
 		profile: SoundLevel,
 		gain = 1,
 		rate = 1,
@@ -154,7 +155,7 @@ export function createStudyAudio() {
 		ms: number
 	) {
 		if (closed || ctx?.state !== 'running' || document.hidden) return;
-		acoustics?.update(eye);
+		acoustics?.update(eye, forward, up);
 		updateBlower(unit, load);
 		if (fireLevel > 0 && !draft)
 			draft = play(synth.fireDraft, hearth, soundLevels.fireDraft, 0, 1, 0, true);
@@ -173,21 +174,6 @@ export function createStudyAudio() {
 		if (fireLevel > 0.1 && ctx.currentTime >= nextCrackle) {
 			play(synth.fireCrackle, hearth, soundLevels.fireCrackle, fireLevel);
 			nextCrackle = ctx.currentTime + (0.22 + Math.random() * 1.7) / (1 + 0.5 * draught.heat);
-		}
-		const l = ctx.listener;
-		if (l.positionX) {
-			for (const [axis, k] of [
-				['X', 'x'],
-				['Y', 'y'],
-				['Z', 'z'],
-			] as const) {
-				l[`position${axis}`].value = eye[k];
-				l[`forward${axis}`].value = forward[k];
-				l[`up${axis}`].value = up[k];
-			}
-		} else {
-			l.setPosition(eye.x, eye.y, eye.z);
-			l.setOrientation(forward.x, forward.y, forward.z, up.x, up.y, up.z);
 		}
 		const beat = Math.ceil(ms / 1000),
 			delay = beat - ms / 1000;
@@ -227,8 +213,10 @@ export function createStudyAudio() {
 			}
 		}
 	}
-	function step(pos: Point, material: 'fabric' | 'wood') {
-		play(() => synth.footfall(material), pos, soundLevels.footstep[material]);
+	const footfall = synth.createStudyWalker();
+	function step(pos: Point, material: synth.WalkingMaterial, openAir: boolean, side: 1 | -1, motion?: StepMotion) {
+		const profile=openAir && material==='wood' ? soundLevels.outdoorBoards : soundLevels.footstep[material];
+		play(() => footfall(material, side, motion), {...pos,openAir}, profile);
 	}
 	function tap(pos: Point, material: ContactMaterial) {
 		play(() => synth.surfaceTap(material), pos, soundLevels.tap[material]);
@@ -283,6 +271,10 @@ export function createStudyAudio() {
 			);
 		}
 	}
+	function hood(pos: Point, opening: boolean) {
+		if (opening) switchSound(pos, false);
+		play(synth.runner, pos, soundLevels.drawerSlide, 0.4, 2.6);
+	}
 	function lockedDrawer(pos: Point) {
 		play(synth.lockedDrawerPull, pos, soundLevels.lockedDrawer);
 	}
@@ -310,6 +302,7 @@ export function createStudyAudio() {
 		paper,
 		book,
 		drawer,
+		hood,
 		lockedDrawer,
 		switchSound,
 		close,

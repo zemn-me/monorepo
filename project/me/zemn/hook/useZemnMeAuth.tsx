@@ -32,9 +32,15 @@ export function useZemnMeAuth() {
 		})
 	);
 
+	// Validate exchanged and restored site tokens at the same boundary as SSR.
 	const exchangedTokenRsp = useQueryFuture(
 		useQuery({
 			gcTime: Infinity, // don't evict auth tokens
+			select: data => {
+				if (!watchOutParseIdToken.safeParse(data.access_token).data?.jti)
+					throw new Error('The site token is missing its identifier');
+				return data;
+			},
 			queryKey: ['zemn-me-oidc-id-token', ...cacheKey],
 			queryFn: request_body(
 				body => () =>

@@ -4,12 +4,8 @@ load("//md:rules.bzl", "md_files")
 md_files(
     name = "md",
     srcs = ["SOURCES.md"],
+    refs = ["//project/me/zemn/app/room/client:sound-levels.ts"],
     visibility = ["//:__subpackages__"],
-)
-
-exports_files(
-    glob(["*.jpg"]),
-    visibility = ["//project/me/zemn/app/room:__pkg__"],
 )
 
 bazel_lint(

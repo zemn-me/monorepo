@@ -1,4 +1,4 @@
-export function touchSticks(stage: HTMLElement, signal: AbortSignal, toggleCrouch: () => void) {
+export function touchSticks(stage: HTMLElement, signal: AbortSignal, toggleCrouch: (time: number) => void, change: (time: number, side: 'move' | 'look', x: number, y: number) => void) {
 	const options = { signal };
 	const overlay = document.createElement('div');
 	overlay.dataset.roomSticks = '';
@@ -13,7 +13,8 @@ export function touchSticks(stage: HTMLElement, signal: AbortSignal, toggleCrouc
 		overlay.append(base);
 		const axis = { x: 0, y: 0 };
 		let pointer: number | undefined;
-		function reset() {
+		function reset(time = performance.now()) {
+			if (axis.x || axis.y) change(time, side, 0, 0);
 			const id = pointer;
 			pointer = undefined;
 			if (id !== undefined && base.hasPointerCapture(id))
@@ -35,6 +36,7 @@ export function touchSticks(stage: HTMLElement, signal: AbortSignal, toggleCrouc
 			const gain = length > 0.12
 				? (Math.min(1, length) - 0.12) / (0.88 * Math.min(1, length))
 				: 0;
+			if (axis.x !== x * gain || axis.y !== y * gain) change(e.timeStamp, side, x * gain, y * gain);
 			axis.x = x * gain;
 			axis.y = y * gain;
 		}
@@ -43,7 +45,7 @@ export function touchSticks(stage: HTMLElement, signal: AbortSignal, toggleCrouc
 		base.addEventListener('pointerup', e => {
 			if (pointer !== e.pointerId || side !== 'move' || !centered) return;
 			if (e.timeStamp - lastTap < 350) {
-				toggleCrouch();
+				toggleCrouch(e.timeStamp);
 				lastTap = -Infinity;
 			} else lastTap = e.timeStamp;
 		}, options);
@@ -60,24 +62,23 @@ export function touchSticks(stage: HTMLElement, signal: AbortSignal, toggleCrouc
 		}, options);
 		for (const event of ['pointerup', 'pointercancel', 'lostpointercapture'] as const)
 			base.addEventListener(event, e => {
-				if (e.pointerId === pointer) reset();
+				if (e.pointerId === pointer) reset(e.timeStamp);
 			}, options);
-		return { axis, reset };
+		return reset;
 	}
 	const move = stick('move'), look = stick('look');
-	function reset() {
-		move.reset();
-		look.reset();
+	function reset(time = performance.now()) {
+		move(time);
+		look(time);
 	}
-	window.addEventListener('blur', reset, options);
-	document.addEventListener('visibilitychange', reset, options);
-	window.addEventListener('resize', reset, options);
+	window.addEventListener('blur', e => reset(e.timeStamp), options);
+	document.addEventListener('visibilitychange', e => reset(e.timeStamp), options);
+	window.addEventListener('resize', e => reset(e.timeStamp), options);
 	signal.addEventListener('abort', () => { reset(); overlay.remove(); }, { once: true });
 	return {
-		move: move.axis, look: look.axis,
-		setReading(reading: boolean) {
+		setReading(reading: boolean, time: number) {
 			if (overlay.hidden === reading) return;
-			reset();
+			reset(time);
 			overlay.hidden = reading;
 		},
 	};

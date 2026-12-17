@@ -2,6 +2,7 @@ import type { BookSpread } from './book-layout.js';
 import { wrap } from './book-layout.js';
 
 export interface PrintedLink {
+	label: string;
 	x: number;
 	y: number;
 	width: number;
@@ -92,6 +93,7 @@ export function printBookMatter(
 			for (const [k, t] of row.targets.entries()) {
 				c.fillText(folios[k]!, refX, y);
 				links?.push({
+					label: row.label + ' · ' + folios[k],
 					x: refX - 6,
 					y: y - 30,
 					width: fields[k]!,
@@ -100,6 +102,7 @@ export function printBookMatter(
 				refX += fields[k]!;
 			}
 			links?.push({
+				label: row.label,
 				x,
 				y: y - 30,
 				width: textWidth,

@@ -1,3 +1,4 @@
+import type { StepMotion } from './walking-motion.js';
 import type { ContactMaterial } from './contact-material.js';
 // The material models use the same 24 kHz bandwidth as the reference comparisons.
 // Web Audio resamples these mono pressure signals to the output device's rate.
@@ -37,7 +38,8 @@ function contact(
 	time: number,
 	level: number,
 	decay: number,
-	cutoff: number
+	cutoff: number,
+	random = Math.random
 ) {
 	const start = Math.round(time * sampleRate);
 	const end = Math.min(
@@ -49,7 +51,7 @@ function contact(
 	let low = 0,
 		smooth = 0;
 	for (let i = start; i < end; i++) {
-		low += alpha * (between(-1, 1) - low);
+		low += alpha * ((2 * random() - 1) - low);
 		smooth += 0.055 * (low - smooth);
 		out[i] = out[i]! + level * (low - smooth);
 		level *= fall;
@@ -61,7 +63,8 @@ function rub(
 	time: number,
 	duration: number,
 	level: number,
-	cutoff: number
+	cutoff: number,
+	random = Math.random
 ) {
 	const alpha = 1 - Math.exp((-tau * cutoff) / sampleRate);
 	const start = Math.round(time * sampleRate),
@@ -69,7 +72,7 @@ function rub(
 	let low = 0,
 		previous = 0;
 	for (let i = 0; i < count; i++) {
-		const noise = between(-1, 1);
+		const noise = (2 * random() - 1);
 		low += alpha * (noise - low);
 		const pressure = Math.sin((Math.PI * i) / count) ** 1.4;
 		out[start + i] =
@@ -214,26 +217,62 @@ export function surfaceTap(
 	return out;
 }
 
-export function footfall(material: ContactMaterial) {
-	const { modes, cutoff, level } = tapProfiles[material];
-	const toe = between(0.075, 0.105);
-	const out = samples(
-		toe + 0.1 + 6 * Math.max(...modes.map(mode => mode[1]))
-	);
-	const force = level * between(0.87, 1.1);
-	// A shoe loads the surface at the heel, rolls forward, then brushes the sole.
-	for (const [time, weight] of [
-		[0, 1],
-		[toe, 0.28],
-	] as const) {
-		impact(out, time, modes, force * weight);
-		if (time === 0)
-			impact(out, time, [[between(70, 92), 0.016, 0.16]], force);
-		contact(out, time, force * weight, 0.005, cutoff);
-	}
-	rub(out, toe * 0.65, 0.078, force * 0.22, cutoff * 0.55);
-	damper(cutoff * 0.78)(out);
-	return out;
+export type WalkingMaterial = 'wood' | 'fabric' | 'grass' | 'gravel' | 'stone';
+
+// The study walker wears indoor shoes with a resilient rubber heel and a thin,
+// flexible rubber sole. Heel compression rounds the strike; the sole uncurls
+// over the floor and brushes it briefly as the toes leave.
+const studyShoe = { heelDecay: 0.006, heelBandwidth: 2600, soleBandwidth: 1600 };
+
+export function createStudyWalker(random = Math.random) {
+	let weightShift = 0;
+	const range = (low: number, high: number) => low + random() * (high - low);
+	return (material: WalkingMaterial, side: 1 | -1, motion?: StepMotion) => {
+		const speed = Math.min(2.2, Math.max(0.25, motion?.speed ?? 1.35));
+		const interval = Math.min(1, Math.max(0.29, motion?.interval ?? 0.46));
+		weightShift = 0.72 * weightShift + range(-0.045, 0.045);
+		const weight = 1 + weightShift + 0.025 * side;
+		const drive = 1 + 0.30 * (speed - 1.35) + 0.11 * (0.46 / interval - 1);
+		const heel = weight * drive * range(0.96, 1.04);
+		const roll = interval * (0.21 + weightShift * 0.12 + side * 0.006);
+		const release = roll + interval * range(0.21, 0.25);
+		const toe = weight * (0.27 + 0.13 * (drive - 1) - 0.018 * side);
+		const out = samples(release + 0.18);
+
+		if (material === 'grass' || material === 'gravel') {
+			impact(out, 0, [[range(68, 94), 0.028, 0.32], [155, 0.018, 0.09]], heel);
+			for (const [at, load] of [[0, heel], [roll, weight * 0.48], [release, toe]] as const) {
+				if (material === 'grass') {
+					rub(out, at, range(0.07, 0.105), 0.085 * load, 1200, random);
+					for (let i = 0; i < 6; i++)
+						contact(out, at + range(0.006, 0.078), range(0.018, 0.05) * load, 0.006, range(1100, 3100), random);
+				} else {
+					// Loose stones shift under load, with fewer settling at toe-off.
+					const grains = Math.round(range(7, 12) * Math.sqrt(load));
+					for (let i = 0; i < grains; i++) {
+						const t = at + range(0.001, 0.08), size = range(0.75, 1.5);
+						const energy = load * range(0.06, 0.16);
+						contact(out, t, energy, 0.0024 * size, 3000 / size, random);
+						impact(out, t, [[1100 / size, 0.0038 * size, 0.61], [2350 / size, 0.002, 0.20]], energy);
+					}
+					rub(out, at + 0.012, 0.082, load * 0.05, studyShoe.soleBandwidth, random);
+				}
+			}
+			return out;
+		}
+
+		const { modes, cutoff, level } = tapProfiles[material === 'stone' ? 'solid' : material];
+		const heelCutoff = Math.min(cutoff, studyShoe.heelBandwidth * drive);
+		impact(out, 0, modes, level * heel);
+		impact(out, 0, [[range(70, 92), 0.016, 0.16]], level * weight);
+		contact(out, 0, level * heel, studyShoe.heelDecay / drive, heelCutoff, random);
+		impact(out, roll, modes, level * weight * 0.29);
+		const soleCutoff = Math.min(cutoff * 0.55, studyShoe.soleBandwidth);
+		rub(out, roll * 0.65, release - roll * 0.65, level * toe * 0.65, soleCutoff, random);
+		contact(out, release, level * toe, 0.006, soleCutoff, random);
+		damper(heelCutoff * 0.78)(out);
+		return out;
+	};
 }
 
 export function escapement(tock: boolean) {

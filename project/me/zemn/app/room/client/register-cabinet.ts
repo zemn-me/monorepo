@@ -1,9 +1,10 @@
+import { visitorLayer } from './visitor-layer.js';
 import { letterFrontBoard } from './book-binding.js';
 import * as T from 'three';
 import type { GetCallboxEventsSuccessResponse } from '#root/project/me/zemn/hook/useZemnMeApi.js';
 import type { CalendarEvent } from '#root/project/me/zemn/app/availability/ical.js';
 import { diaryPages } from './appointment-diary.js';
-import type { JournalInventory } from './journal-volume.js';
+import { JournalInventoryChanged, sameJournalContents, journalSpreads, type Transcript, type JournalInventory, type JournalVolume } from './journal-volume.js';
 import { cabinetBinding, type CabinetVolume } from './cupboard-layout.js';
 import { edition, type BookSpread } from './book-layout.js';
 import { cabinetKey } from './cabinet-key.js';
@@ -13,11 +14,12 @@ import type { SceneWorkshop } from './scene-workshop.js';
 export interface RegisterAccess extends DrawerAccess {
 	journal: JournalInventory | undefined;
 	canReadJournal(owner: string): boolean;
-	journalDay(at: string): Promise<readonly { recordedAt: string; title: string; pages: string[][] }[]>;
-	appointments(): Promise<readonly CalendarEvent[]>;
+	refreshJournal(): void;
+	journalRange(volume: JournalVolume, signal: AbortSignal): Promise<readonly Transcript[]>;
+	appointments(signal: AbortSignal): Promise<readonly CalendarEvent[]>;
 	zone(): string;
-	canReadLog(): boolean;
-	keyEvents(cursor?: string): Promise<GetCallboxEventsSuccessResponse>;
+	logCredential(): object | undefined;
+	keyEvents(cursor: string | undefined, signal: AbortSignal): Promise<GetCallboxEventsSuccessResponse>;
 }
 
 export function fitRegisterCabinet(w: SceneWorkshop, targets: T.Object3D[], access: RegisterAccess,
@@ -26,12 +28,15 @@ export function fitRegisterCabinet(w: SceneWorkshop, targets: T.Object3D[], acce
 	group.name = 'Register cabinet';
 	group.position.set(x, bottom, front);
 	w.scene.add(group);
+	let activeJournal: JournalVolume | undefined;
 	let owner = access.visitor(), open = false, angle = 0;
 	const doors: T.Group[] = [];
 	function toggle() {
 		sync();
 		if (!owner) return false;
 		open = !open;
+		if (open && access.canReadJournal(owner) && !access.journal?.recordings.length) access.refreshJournal();
+		for (const book of books) book.update();
 		return true;
 	}
 	const { lock, key, suspension } = cabinetKey(w, 'Register cabinet key');
@@ -63,101 +68,103 @@ export function fitRegisterCabinet(w: SceneWorkshop, targets: T.Object3D[], acce
 	function register(volume: CabinetVolume, offset: number) {
 		const journal = typeof volume === 'string' ? undefined : volume;
 		const dates = journal && new Intl.DateTimeFormat(w.languages, { timeZone: journal.zone, dateStyle: 'medium' });
-		const range = dates && journal ? dates.formatRange(new Date(journal.days[0]!), new Date(journal.days.at(-1)!)) : '';
-		const title = typeof volume === 'string' ? w.text(volume) : w.text('Journal');
+		const range = dates && journal ? dates.formatRange(new Date(journal.recordings[0]!.recordedAt), new Date(journal.recordings.at(-1)!.recordedAt)) : '';
+		const title = typeof volume === 'string' ? w.text(volume) : w.text('Journal') + ' · ' + volume.number;
 		const log = volume === 'Key register';
 		const book = new T.Mesh(w.cube, log ? w.dark : w.leather);
 		book.name = journal ? title + ' · ' + range : log ? 'Key register' : 'Appointment diary';
-		const { depth, spineOut, width: displayedWidth, reach } = cabinetBinding(volume);
-		const height = 0.19, foreEdge = front - 0.024;
+		const { format, spineOut, shelfWidth: displayedWidth, reach } = cabinetBinding(volume);
+		const { height } = format;
+		const foreEdge = front - 0.024;
 		book.scale.set(displayedWidth, height, reach);
 		book.position.set(x + offset, bottom + height / 2, foreEdge - reach / 2);
 		book.userData.shelved = true;
 		book.userData.spineOut = spineOut;
 		book.userData.body = book;
+		book.userData.printLayer = visitorLayer;
 		// A brass divider supports the binding and stays behind its lettered edge.
-		w.box(w.brass, x + offset - displayedWidth / 2 - 0.001, bottom + 0.055,
-			foreEdge - 0.082, 0.002, 0.11, 0.10);
-		const density = 4096;
-		const { texture } = w.surface(Math.ceil(displayedWidth * density), Math.ceil(height * density), (c, width, h) => {
-			c.fillStyle = log ? '#30453f' : '#71443a';
-			c.fillRect(0, 0, width, h);
-			c.strokeStyle = c.fillStyle = '#efdbab';
-			for (const y of [0.045, 0.055, 0.945, 0.955])
-				c.fillRect(width * 0.1, h * y, width * 0.8, 2);
-			c.translate(width / 2, h / 2);
-			if (spineOut) c.rotate(Math.PI / 2);
-			const length = (spineOut ? h : width) * 0.85;
-			const typeSize = Math.min(46, (spineOut ? width : h) * 0.69);
-			c.textAlign = 'center';
-			c.textBaseline = 'middle';
-			c.font = 'bold ' + typeSize + 'px Georgia';
-			c.fillText(range ? title + ' · ' + range : title, 0, 0, length);
-		});
-		const label = new T.Mesh(new T.PlaneGeometry(1, 1), w.mat(0xffffff, { map: texture }));
-		label.position.z = 0.5 + 0.0001 / reach;
-		book.add(label);
-		if (spineOut) book.userData.coverMaterial = letterFrontBoard(w, book, book.name);
+		const divider = new T.Mesh(w.cube, w.brass);
+		divider.position.set(offset - displayedWidth / 2 - 0.001, 0.055, -0.106);
+		divider.scale.set(0.002, 0.11, 0.10);
+		group.add(divider);
+		divider.castShadow = divider.receiveShadow = true;
+		book.castShadow = book.receiveShadow = true;
+		function letterShelfLabel() {
+			const density = 4096;
+			const { texture } = w.surface(Math.ceil(displayedWidth * density), Math.ceil(height * density), (c, width, h) => {
+				c.fillStyle = log ? '#30453f' : '#71443a';
+				c.fillRect(0, 0, width, h);
+				c.strokeStyle = c.fillStyle = '#efdbab';
+				for (const y of [0.045, 0.055, 0.945, 0.955])
+					c.fillRect(width * 0.1, h * y, width * 0.8, 2);
+				c.translate(width / 2, h / 2);
+				if (spineOut) c.rotate(Math.PI / 2);
+				const length = (spineOut ? h : width) * 0.85;
+				const typeSize = Math.min(46, (spineOut ? width : h) * 0.69);
+				c.textAlign = 'center';
+				c.textBaseline = 'middle';
+				c.font = 'bold ' + typeSize + 'px Georgia';
+				c.fillText(range ? title + ' · ' + range : title, 0, 0, length);
+			});
+			const label = new T.Mesh(new T.PlaneGeometry(1, 1), w.mat(0xffffff, { map: texture }));
+			label.layers.set(visitorLayer);
+			label.position.z = 0.5 + 0.0001 / reach;
+			label.castShadow = label.receiveShadow = true;
+			book.add(label);
+		}
 		w.scene.add(book);
 		targets.push(book);
-		let enabled = false, generation = 0;
-		let cursor: string | undefined, pending = false;
-		let pages: BookSpread[] = [];
-		let nextDay = 0;
+		const shelfZ = book.position.z;
+		let pickup: AbortController | undefined;
+		let retired = false;
+		let logCredential: object | undefined;
 		function clear() {
-			generation++;
-			nextDay = 0;
-			pages = [];
-			cursor = undefined;
-			pending = false;
+			if (activeJournal === journal) activeJournal = undefined;
+			pickup?.abort();
+			pickup = undefined;
+			logCredential = undefined;
+			book.position.z = shelfZ;
 			delete book.userData.edition;
+			delete book.userData.readRegisterPage;
 		}
-		function readable() {
-			return !!owner && access.visitor() === owner && open && angle > 1.3 && (!log || access.canReadLog())
+		function authorized() {
+			return !retired && !!owner && access.visitor() === owner && (!log || !!access.logCredential())
 				&& (!journal || (owner === journal.owner && access.canReadJournal(owner)));
 		}
-		function update() {
-			const allowed = readable();
-			if (enabled !== allowed) {
-				clear();
-				enabled = allowed;
-				book.visible = allowed;
-			}
+		function readable() {
+			return authorized() && (!log || !pickup || logCredential === access.logCredential()) && open && angle > 1.3;
 		}
-		book.visible = false;
+		let stocked = false, accessible = false;
+		function update() {
+			const allowed = authorized();
+			// Closed doors hide the lettering. Paint only the first time this tray is revealed.
+			if (allowed && open && book.children.length === 0) letterShelfLabel();
+			if (allowed !== stocked) {
+				stocked = allowed;
+				book.visible = divider.visible = allowed;
+			}
+			if (accessible && !readable()) clear();
+			accessible = readable();
+		}
+		book.visible = divider.visible = false;
 		book.userData.canRead = readable;
+		book.userData.stocked = authorized;
 		book.userData.closeRegister = clear;
 		const message = (line: string): BookSpread => ({ label: title, pages: [[line], []] });
 		function bind(spreads: BookSpread[]) {
-			const id = journal ? `journal/${journal.owner}/${journal.days[0]}` : `register/${volume}`;
-			book.userData.edition = { ...edition(id, spreads, 'hardcover'), ...(journal && { pages: journal.pages + 4 }), width: 0.145,
-				height: 0.19, trimWidth: 0.14, trimHeight: 0.185, depth,
-				grams: journal ? (Math.ceil(journal.pages / 2) + 2) * 0.14 * 0.185 * 85 + 0.005 * 0.145 * 0.19 * 700000 : 210 };
+			const id = journal ? 'journal/' + journal.recordings[0]!.id + '/' + journal.recordings[0]!.firstCharacter : 'register/' + title;
+			const bound = edition(id, spreads, 'journal');
+			book.userData.edition = { ...bound, ...format, pages: journal?.pages ?? bound.pages };
 		}
-		async function load() {
-			const request = generation;
-			pending = true;
-			try {
-				if (journal) {
-					const at = journal.days[nextDay]!;
-					const entries = await access.journalDay(at);
-					if (request !== generation || !readable()) return;
-					const stamp = new Intl.DateTimeFormat(w.languages, { timeZone: journal.zone, dateStyle: 'long' });
-					const date = stamp.format(new Date(at));
-					for (const entry of [...entries].sort((a, b) => a.recordedAt.localeCompare(b.recordedAt))) {
-						const label = [date, entry.title].filter(Boolean).join(' · ');
-						for (let i = 0; i < entry.pages.length; i += 2)
-							pages.push({ label, pages: entry.pages.slice(i, i + 2) });
-					}
-					if (!entries.length) pages.push(message(date));
-					nextDay++;
-					bind(nextDay < journal.days.length ? [...pages, message(w.text('Reading journal…'))] : [...pages]);
-				} else if (log) {
-					const batch = await access.keyEvents(cursor);
-					if (request !== generation || !readable()) return;
-					cursor = batch.nextCursor;
-					const zone = access.zone();
-					const stamp = new Intl.DateTimeFormat(w.languages, { timeZone: zone, dateStyle: 'medium', timeStyle: 'short' });
+		async function openHistory(signal: AbortSignal, current: () => boolean) {
+			const zone = access.zone();
+			const stamp = new Intl.DateTimeFormat(w.languages, { timeZone: zone, dateStyle: 'medium', timeStyle: 'short' });
+			const pages: BookSpread[] = [];
+			async function load(cursor?: string) {
+				delete book.userData.readRegisterPage;
+				try {
+					const batch = await access.keyEvents(cursor, signal);
+					if (!current()) return false;
 					const lines = batch.events.map(event => {
 						const name = [event.actorGivenName, event.actorFamilyName].filter(Boolean).join(' ') || event.actor;
 						return [stamp.format(new Date(event.when)), name + ' · ' + w.text(event.action)];
@@ -165,35 +172,80 @@ export function fitRegisterCabinet(w: SceneWorkshop, targets: T.Object3D[], acce
 					for (let i = 0; i < lines.length; i += 10)
 						pages.push({ diary: true, label: title + ' · ' + zone,
 							pages: [0, 5].map(n => ['', ...lines.slice(i+n, i+n+5).flat()]) });
-					if (!pages.length && !cursor) pages.push(message(w.text('No key history yet.')));
-					bind(cursor ? [...pages, message(w.text('Reading key history…'))] : [...pages]);
-				} else {
-					const events = await access.appointments();
-					if (request === generation && readable()) bind(diaryPages(events, access.zone(), w.languages));
+					if (batch.nextCursor) {
+						bind([...pages, { ...message(w.text('Reading key history…')), loading: true }]);
+						book.userData.readRegisterPage = (index: number) => {
+							if (current() && index === pages.length + 1) return load(batch.nextCursor);
+						};
+					} else bind(pages.length ? pages : [message(w.text('No key history yet.'))]);
+				} catch (error) {
+					if (!current()) return false;
+					if (error instanceof DOMException && error.name === 'NotAllowedError') {
+						clear();
+						return false;
+					}
+					bind([...pages, message(w.text('Key history unavailable. Reopen to retry.'))]);
 				}
-			} catch {
-				if (request === generation && readable()) {
-					cursor = undefined;
-					if (journal) nextDay = journal.days.length;
-					bind([message(w.text(journal ? 'Journal unavailable. Reopen to retry.' : log ? 'Key history unavailable. Reopen to retry.' : 'Calendar unavailable. Reopen to retry.'))]);
-				}
-			} finally {
-				if (request === generation) pending = false;
+				return true;
 			}
+			return load();
 		}
-		book.userData.openRegister = () => {
+		book.userData.openRegister = async () => {
 			if (!readable()) return false;
 			clear();
-			bind([message(w.text(journal ? 'Reading journal…' : log ? 'Reading key history…' : 'Consulting the calendar…'))]);
-			void load();
+			accessible = true;
+			activeJournal = journal;
+			logCredential = log ? access.logCredential() : undefined;
+			pickup = new AbortController();
+			const { signal } = pickup;
+			// Pull the selected binding forward while the complete volume is fetched.
+			if (spineOut) book.userData.coverMaterial ??= letterFrontBoard(w, book, book.name);
+			book.position.z = shelfZ + 0.035;
+			const reader = owner;
+			const current = () => !signal.aborted && reader === owner && readable();
+			let spreads: BookSpread[];
+			try {
+				if (journal) {
+					const entries = await access.journalRange(journal, signal);
+					if (!current()) return false;
+					spreads = journalSpreads(journal, entries, w.languages);
+				} else if (log) return await openHistory(signal, current);
+				else spreads = diaryPages(await access.appointments(signal), access.zone(), w.languages);
+			} catch (error) {
+				if (!current()) return false;
+				activeJournal = undefined;
+				if (error instanceof JournalInventoryChanged) {
+					clear();
+					access.refreshJournal();
+					return false;
+				}
+				spreads = [message(w.text(journal ? 'Journal unavailable. Reopen to retry.' : log ? 'Key history unavailable. Reopen to retry.' : 'Calendar unavailable. Reopen to retry.'))];
+			} finally {
+				if (!signal.aborted) book.position.z = shelfZ;
+			}
+			if (!current()) return false;
+			bind(spreads);
 			return true;
 		};
-		book.userData.readRegisterPage = (index: number) => {
-			if (readable() && (cursor || (journal && nextDay < journal.days.length)) && !pending && index === pages.length + 1) void load();
-		};
-		return update;
+		return { journal, update, moveTo(offset: number) {
+			book.position.x = x + offset;
+			divider.position.x = offset - displayedWidth / 2 - 0.001;
+		}, remove() {
+			retired = true;
+			book.visible = false;
+			clear();
+			book.removeFromParent();
+			divider.removeFromParent();
+			targets.splice(targets.indexOf(book), 1);
+			for (const face of book.children) {
+				if (!(face instanceof T.Mesh)) continue;
+				face.geometry.dispose();
+				face.material.map.dispose();
+				face.material.dispose();
+			}
+		} };
 	}
-	const books = volumes.map(({ book, offset }) => register(book, offset));
+	let books = volumes.map(({ book, offset }) => register(book, offset));
 	function sync() {
 		const visitor = access.visitor();
 		if (visitor !== owner) {
@@ -204,13 +256,34 @@ export function fitRegisterCabinet(w: SceneWorkshop, targets: T.Object3D[], acce
 		key.visible = !!owner;
 		key.rotation.z = open ? Math.PI / 2 : 0;
 		suspension.rotation.z = -key.rotation.z;
-		for (const update of books) update();
+		for (const book of books) book.update();
 	}
 	sync();
-	return (dt: number) => {
+	function advance(dt: number) {
 		sync();
 		angle = T.MathUtils.damp(angle, open ? 1.75 : 0, 9, dt);
 		doors[0]!.rotation.y = -angle;
 		doors[1]!.rotation.y = angle;
-	};
+	}
+	return Object.assign(advance, {
+		activeJournal: () => activeJournal,
+		restock(places: typeof volumes, keep?: JournalVolume) {
+			const held = keep && books.find(binding => binding.journal === keep);
+			if (held && keep) {
+				for (const binding of books) if (binding !== held) binding.remove();
+				books = places.map(({ book, offset }) => {
+					if (typeof book !== 'string' && sameJournalContents(keep, book)) {
+						held.moveTo(offset);
+						return held;
+					}
+					return register(book, offset);
+				});
+				sync();
+				return;
+			}
+			for (const book of books) book.remove();
+			books = places.map(({ book, offset }) => register(book, offset));
+			advance(0);
+		},
+	});
 }

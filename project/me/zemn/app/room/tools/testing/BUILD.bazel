@@ -1,0 +1,39 @@
+load("//bzl:rules.bzl", "bazel_lint")
+load("//ts:rules.bzl", "jest_test", "ts_project")
+
+# gazelle:resolve typescript ../material-fields.js //project/me/zemn/app/room/tools:material_map_generator
+
+bazel_lint(
+    name = "bazel_lint",
+    srcs = ["BUILD.bazel"],
+)
+
+ts_project(
+    name = "testing",
+    srcs = ["material_fields_test.ts"],
+    visibility = ["//:__subpackages__"],
+    deps = [
+        "//:node_modules/@jest/globals",
+        "//:node_modules/@types/node",
+        "//:node_modules/@types/sharp",
+        "//:node_modules/sharp",
+        "//project/me/zemn/app/room/tools:material_map_generator",
+    ],
+)
+
+filegroup(
+    name = "all_ts_srcs",
+    srcs = ["material_fields_test.ts"],
+    visibility = ["//:__subpackages__"],
+)
+
+jest_test(
+    name = "tests",
+    srcs = ["material_fields_test.js"],
+    data = [
+        "//project/me/zemn/app/room:generated/orchard-brick-normal.jpg",
+        "//project/me/zemn/app/room/terrain:farway-fieldwork.webp",
+        "//project/me/zemn/app/room/terrain:farway-haycut.webp",
+    ],
+    deps = [":testing"],
+)

@@ -1,4 +1,4 @@
-import { bureauTop, bureauX, bureauZ } from './room-dimensions.js';
+import { bureauTop, bureauX, bureauZ, shell, skirtingProjection } from './room-dimensions.js';
 import { connectAppliance } from './light-switch.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
@@ -41,8 +41,30 @@ export function buildBureauLight(
 		elbow = A(bureauX - 0.04, 1.18, bureauZ - 0.54),
 		socket = A(bureauX - 0.14, 1.22, bureauZ - 0.26);
 	const foot = A(bracket.x, bureauTop, bracket.z);
-	const base = tubeBetween(foot, A(foot.x, 0.79, foot.z), 0.08, brass);
-	tubeBetween(A(foot.x, 0.79, foot.z), bracket, 0.015, brass);
+	// A cast, weighted foot has a rolled skirt, a domed shoulder and a
+	// threaded neck for the upright. Wax and oxide collect in its rebates.
+	const profile = [
+		[0,0,0.48], [0.076,0,0.48], [0.080,0.002,0.70], [0.082,0.005,1],
+		[0.082,0.008,0.90], [0.079,0.010,0.68], [0.077,0.011,0.54],
+		[0.077,0.014,0.85], [0.075,0.016,1], [0.071,0.017,0.94],
+		[0.066,0.022,0.93], [0.055,0.029,0.95], [0.043,0.032,0.96],
+		[0.029,0.034,0.82], [0.024,0.037,0.70], [0.023,0.040,0.90],
+		[0.026,0.042,1], [0.026,0.045,0.91], [0.022,0.047,0.77],
+		[0.020,0.051,0.90], [0.020,0.061,0.97], [0.017,0.063,0.83], [0,0.063,0.78],
+	] as const;
+	const casting = new T.LatheGeometry(profile.map(([r,h]) => new T.Vector2(r,h)), 72);
+	const finish: number[] = [];
+	for (let j = 0; j < casting.getAttribute('position').count; j++) {
+		const tone = profile[j % profile.length]![2];
+		finish.push(tone, tone * (0.89 + 0.11*tone), tone * (0.80 + 0.20*tone));
+	}
+	casting.setAttribute('color', new T.Float32BufferAttribute(finish, 3));
+	const agedBrass = brass.clone();
+	agedBrass.color.setHex(0xb39058);
+	agedBrass.vertexColors = true;
+	agedBrass.roughness = 0.34;
+	const base = mesh(casting, agedBrass, foot.x, foot.y, foot.z);
+	tubeBetween(A(foot.x, foot.y + 0.061, foot.z), bracket, 0.013, brass);
 	tubeBetween(bracket, A(bureauX + 0.071, 1.105, bracket.z), 0.012, brass);
 	tubeBetween(bracket, elbow, 0.011, brass);
 	tubeBetween(elbow, socket, 0.01, brass);
@@ -144,16 +166,31 @@ export function buildBureauLight(
 		o.userData.action = 'bureau-light';
 		targets.push(o);
 	}
+	// Cross the curtain track below the hem, directly behind the table.
+	// The long run is held against the skirting above the rug.
+	const skirtingX = shell.west - skirtingProjection;
+	const cableHeight = 0.065;
+	const outletZ = bureauZ + 1.78;
+	const staple = new T.TorusGeometry(0.012, 0.0014, 5, 12, Math.PI);
+	staple.rotateZ(Math.PI / 2);
+	const clips = new T.InstancedMesh(staple, brass, 5);
+	for (let i = 0; i < clips.count; i++) {
+		const z = T.MathUtils.lerp(foot.z, outletZ, (i + 0.5) / clips.count);
+		clips.setMatrixAt(i, new T.Matrix4().makeTranslation(skirtingX + 0.007, cableHeight, z));
+	}
+	scene.add(clips);
 	const switchPower = connectAppliance(workshop, targets, {
-		socket: { name: 'Bureau lamp socket', wall: 'west', along: bureauZ + 1.78, height: 0.45 },
+		socket: { name: 'Bureau lamp socket', wall: 'west', along: outletZ, height: 0.45 },
 		device: base,
-		inlet: [0.079, 0, 0],
+		inlet: [0.080, 0.007, 0],
 		via: plug => [
 			[bureauX + 0.40, 0.761, foot.z],
 			[bureauX + 0.45, 0.71, foot.z],
-			[bureauX + 0.46, 0.016, foot.z + 0.09],
-			[bureauX + 0.46, 0.016, bureauZ + 1.60],
-			[plug.x - 0.025, 0.016, plug.z],
+			[bureauX + 0.46, 0.0135, foot.z],
+			[skirtingX - 0.09, 0.0135, foot.z],
+			[skirtingX, cableHeight, foot.z],
+			[skirtingX, cableHeight, plug.z],
+			[skirtingX, 0.12, plug.z],
 			[plug.x, 0.18, plug.z],
 		],
 		setPowered(on) {

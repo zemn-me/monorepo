@@ -1,5 +1,6 @@
 import { fetchCalendarICal } from './calendar_ical.js';
 import {
+	type QueryClient,
 	useInfiniteQuery,
 	useMutation,
 	useQueries,
@@ -184,6 +185,20 @@ export function useGetAdminAnalyticsEvents(
 	});
 }
 
+class ServiceUnavailable extends Error {}
+
+function checkAvailability(status: number | undefined) {
+	if (status !== undefined && (status >= 500 || status === 429 || status === 408)) throw new ServiceUnavailable();
+}
+
+function transientReadFailure(error: unknown) {
+	return error instanceof ServiceUnavailable || error instanceof TypeError;
+}
+
+function accessDenied(status: number | undefined) {
+	return status === 401 || status === 403;
+}
+
 export function useGetMeScopes<L, E>(id_token: Future<string, L, E>) {
 	const token = id_token(
 		value => value,
@@ -193,18 +208,23 @@ export function useGetMeScopes<L, E>(id_token: Future<string, L, E>) {
 	const claims = useSessionClaims(id_token);
 	const { session } = useServerSession();
 	const fetchClient = useFetchClient(token);
+	const jti = claims?.jti;
 	const qr = useQuery({
-		queryKey: ['get', '/me/scopes', claims?.jti],
-		initialData:
-			claims?.jti === session?.claims.jti ? session?.scopes : undefined,
+		queryKey: ['get', '/me/scopes', jti],
+		initialData: !!jti && session && jti === session.claims.jti
+			? session.scopes : undefined,
 		queryFn: async () => {
 			const resp = await fetchClient.GET('/me/scopes');
+			if (accessDenied(resp.response?.status)) return [];
+			checkAvailability(resp.response?.status);
 			if (!resp.data)
 				throw new Error('/me/scopes returned unexpected payload');
 			return resp.data.scopes;
 		},
-		enabled: token !== undefined,
+		enabled: !!token && !!jti,
 	});
+	if (token && claims && claims.exp * 1000 > Date.now() && qr.isRefetchError && transientReadFailure(qr.error))
+		return resolve(qr.data);
 	return claims
 		? useQueryFuture(qr)
 		: future_declare_dependency(id_token, useQueryFuture(qr));
@@ -741,10 +761,58 @@ export function useGetMinecraftStatus<A, B>(id_token: Future<string, A, B>) {
 	return future_declare_dependency(id_token, useQueryFuture(q));
 }
 
+
+export async function readJournalVolume(client: ReturnType<typeof useFetchClient>, cache: QueryClient,
+	queryKey: readonly unknown[], selection: {
+		recordingIds: string[]; firstCharacter: number; endCharacter: number;
+	}, signal: AbortSignal) {
+	const entries: components['schemas']['JournalPrintedEntry'][] = [];
+	let { recordingIds, firstCharacter } = selection;
+	while (recordingIds.length) {
+		const result = await client.GET('/journal', {
+			signal,
+			querySerializer: { array: { style: 'form', explode: false } },
+			params: { query: { view: 'volumes', recordingIds, firstCharacter, endCharacter: selection.endCharacter } },
+		});
+		if (accessDenied(result.response.status)) {
+			await cache.cancelQueries({ queryKey, exact: true });
+			cache.setQueryData(queryKey, { entries: [], summaries: [] });
+		}
+		if (result.response.status === 409) return [];
+		const page = result.data?.browse;
+		if (!page?.printedEntries) throw new Error('Journal volume unavailable');
+		entries.push(...page.printedEntries);
+		if (!page.nextRecording) break;
+		const next = recordingIds.indexOf(page.nextRecording);
+		if (next <= 0) throw new Error('Invalid journal pickup continuation');
+		recordingIds = recordingIds.slice(next);
+		firstCharacter = 0;
+	}
+	return entries;
+}
+
+type JournalQuery = NonNullable<paths['/journal']['get']['parameters']['query']>;
+type JournalCalendarQuery = {
+	view: Exclude<JournalQuery['view'], 'volumes' | undefined>;
+	at?: JournalQuery['at'];
+};
+
 export function useGetJournal<A, B>(
 	id_token: Future<string, A, B>,
 	enabled = true,
-	browse?: paths['/journal']['get']['parameters']['query']
+	browse?: JournalCalendarQuery
+) {
+	return useJournalRequest(id_token, enabled, browse && { view: browse.view, at: browse.at }).result;
+}
+
+export function useJournalVolumes<A,B>(token: Future<string,A,B>, enabled: boolean) {
+	return useJournalRequest(token,enabled,{view: 'volumes'});
+}
+
+function useJournalRequest<A, B>(
+	id_token: Future<string, A, B>,
+	enabled = true,
+	browse?: JournalQuery
 ) {
 	const token = id_token(
 		value => value,
@@ -753,22 +821,53 @@ export function useGetJournal<A, B>(
 	);
 	const claims = useSessionClaims(id_token);
 	const fetchClient = useFetchClient(token);
+	const volumes = browse?.view === 'volumes';
+	const queryKey = ['get', '/journal', claims?.jti, ...(browse ? [browse] : [])];
 	const query = useQuery({
-		queryKey: ['get', '/journal', claims?.jti, ...(browse ? [browse] : [])],
+		queryKey,
 		staleTime: 10_000,
 		queryFn: async ({ signal }) => {
-			const response = await fetchClient.GET('/journal', {
-				signal,
-				params: { query: browse },
-			});
-			if (!response.data) {
-				throw new Error('/journal returned unexpected payload');
+			const read = async (query: typeof browse) => {
+				const result = await fetchClient.GET('/journal', { signal, params: { query } });
+				checkAvailability(result.response?.status);
+				return result;
+			};
+			// Restart once from a fresh manifest if a recording changes during
+			// collection. Only publish a complete inventory to the room.
+			for (let attempt = 0; attempt < 2; attempt++) {
+				const response = await read(browse);
+				if (browse?.view === 'volumes' && accessDenied(response.response?.status))
+					return { entries: [], summaries: [] } as components['schemas']['Journal'];
+				const first = response.data;
+				if (volumes && response.response.status === 409) continue;
+				if (!first) throw new Error('/journal returned unexpected payload');
+				let next: string | undefined = first.browse?.nextInventory;
+				if (!next) return first;
+				const inventoryRevision = first.browse?.inventoryRevision;
+				if (!inventoryRevision || !first.browse?.printInventory) throw new Error('Invalid journal inventory');
+				let latest = first.browse;
+				const inventory = [...first.browse.printInventory];
+				const seen = new Set<string>();
+				while (next) {
+					if (seen.has(next)) throw new Error('Repeated journal inventory cursor');
+					seen.add(next);
+					const result: Awaited<ReturnType<typeof read>> = await read({ ...browse, inventoryAfter: next, inventoryRevision });
+					if (result.response.status === 409) break;
+					if (accessDenied(result.response.status))
+						return { entries: [], summaries: [] } as components['schemas']['Journal'];
+					const page: components['schemas']['JournalBrowse'] | undefined = result.data?.browse;
+					if (!page?.printInventory || page.inventoryRevision !== inventoryRevision) throw new Error('Invalid journal inventory page');
+					for (const entry of page.printInventory) inventory.push(entry);
+					latest = page;
+					next = page.nextInventory;
+				}
+				if (!next) return { ...first, browse: { ...latest, printInventory: inventory, nextInventory: undefined } };
 			}
-			return response.data;
+			throw new Error('Journal inventory changed during collection');
 		},
-		enabled: enabled && token !== undefined,
+		enabled: enabled && token !== undefined && !!claims?.jti,
 		refetchInterval: query => {
-			if (browse?.print) return false;
+			if (browse?.view === 'volumes') return false;
 			const value = query.state.data;
 			return value?.entries.some(entry =>
 				['awaiting_upload', 'processing'].includes(entry.status)
@@ -779,9 +878,11 @@ export function useGetJournal<A, B>(
 					10000;
 		},
 	});
-	return claims
-		? useQueryFuture(query)
-		: future_declare_dependency(id_token, useQueryFuture(query));
+	// A network failure leaves the last complete shelf usable in this session.
+	// An explicit denial replaces that inventory with an empty response above.
+	if (browse?.view === 'volumes' && enabled && token && claims && query.isRefetchError &&
+		transientReadFailure(query.error)) return { queryKey, result: resolve(query.data) };
+	return { queryKey, result: claims ? useQueryFuture(query) : future_declare_dependency(id_token, useQueryFuture(query)) };
 }
 
 type TimelinePage = components['schemas']['JournalTimelinePage'];
@@ -1251,6 +1352,8 @@ export async function fetchCallboxEvents(
 	client: ReturnType<typeof useFetchClient>, cursor: string | undefined, limit: number, signal?: AbortSignal
 ) {
 	const response = await client.GET('/callbox/events', { params: { query: { cursor, limit } }, signal });
+	if (accessDenied(response.response?.status))
+		throw new DOMException('Key history denied (HTTP ' + response.response.status + ')', 'NotAllowedError');
 	if (!response.data) throw new Error('Could not load key history');
 	return response.data;
 }

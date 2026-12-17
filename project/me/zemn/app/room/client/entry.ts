@@ -1,6 +1,7 @@
 export interface CatalogueEntry {
 	id: string;
 	year: string;
+	date?: string;
 	dateLabel: string;
 	title: string;
 	description: string;
@@ -18,4 +19,8 @@ export interface RoomProfile {
 	host: string;
 	skills: string;
 	email: string;
+}
+
+export function correspondenceAddress(addresses: readonly string[]) {
+	return addresses[0]?.trim() ?? '';
 }

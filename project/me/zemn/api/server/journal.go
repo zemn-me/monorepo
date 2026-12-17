@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -260,10 +261,117 @@ func (s *Server) publishedJournalRecords(ctx context.Context) ([]JournalStoredRe
 	return applyJournalGeneration(records, generation), generation, state, nil
 }
 
+func (s *Server) continueJournalInventory(ctx context.Context, subject string, params GetJournalParams) (GetJournalResponseObject, error) {
+	parts := strings.SplitN(*params.InventoryAfter, "~", 4)
+	if len(parts) != 4 {
+		return GetJournal409Response{}, nil
+	}
+	id, prefix, zone := parts[0], parts[1], parts[2]
+	focus, err := time.Parse(time.RFC3339Nano, parts[3])
+	var digest inventoryDigest
+	if err != nil || len(zone) == 0 || len(zone) > 128 || uuid.Validate(id) != nil || len(prefix) != hex.EncodedLen(len(digest)) || params.InventoryRevision == nil || len(*params.InventoryRevision) != len(prefix) {
+		return GetJournal409Response{}, nil
+	}
+	if _, err := hex.Decode(digest[:], []byte(prefix)); err != nil {
+		return GetJournal409Response{}, nil
+	}
+	owner := &types.AttributeValueMemberS{Value: subject}
+	page, err := s.ddb.Query(ctx, &dynamodb.QueryInput{
+		TableName: aws.String(s.journalTableName), ConsistentRead: aws.Bool(true),
+		KeyConditionExpression:    aws.String("id = :id AND begins_with(#when, :prefix)"),
+		ExpressionAttributeNames:  map[string]string{"#when": "when"},
+		ExpressionAttributeValues: map[string]types.AttributeValue{":id": owner, ":prefix": &types.AttributeValueMemberS{Value: journalEntryRecordKey("")}},
+		ExclusiveStartKey:         map[string]types.AttributeValue{"id": owner, "when": &types.AttributeValueMemberS{Value: journalEntryRecordKey(id)}},
+	})
+	if err != nil {
+		return nil, err
+	}
+	var records []JournalStoredRecord
+	if err := attributevalue.UnmarshalListOfMaps(page.Items, &records); err != nil {
+		return nil, err
+	}
+	generation, _, err := s.journalPublishedGeneration(ctx, records)
+	if err != nil {
+		return nil, err
+	}
+	records = applyJournalGeneration(records, generation)
+	nextID := ""
+	if key, ok := page.LastEvaluatedKey["when"].(*types.AttributeValueMemberS); ok {
+		nextID = strings.TrimPrefix(key.Value, journalEntryRecordKey(""))
+	}
+	now := time.Now().UTC()
+	result := inventoryPage(volumeResponse(focus, zone), readyRecordings(records), nil, digest, nextID, *params.InventoryRevision)
+	if completed, ok := result.(GetJournal200JSONResponse); ok && completed.Browse.NextInventory == nil {
+		// The rolling digest validates the pages actually delivered. Before
+		// publishing them, also check for edits behind a consumed storage key.
+		current, _, _, err := s.publishedJournalRecords(ctx)
+		if err != nil {
+			return nil, err
+		}
+		_, zone := journalFocus(current, now)
+		_, revision, _ := journalManifest(readyRecordings(current), zone.String())
+		if revision != *params.InventoryRevision {
+			return GetJournal409Response{}, nil
+		}
+	}
+	return result, nil
+}
+
 func (s *Server) GetJournal(ctx context.Context, request GetJournalRequestObject) (GetJournalResponseObject, error) {
+	params := request.Params
+	volumes := params.View != nil && *params.View == "volumes"
+	pickup := params.RecordingIds != nil || params.FirstCharacter != nil || params.EndCharacter != nil
+	if !volumes && (params.InventoryAfter != nil || params.InventoryRevision != nil || pickup) {
+		return GetJournal400Response{}, nil
+	}
+	if pickup && (params.RecordingIds == nil || len(*params.RecordingIds) == 0 || len(*params.RecordingIds) > 100 || params.FirstCharacter == nil || params.EndCharacter == nil ||
+		*params.FirstCharacter < 0 || *params.EndCharacter < 0 || params.InventoryAfter != nil || params.InventoryRevision != nil) {
+		return GetJournal400Response{}, nil
+	}
+	if volumes && params.Print != nil && *params.Print {
+		return GetJournal400Response{}, nil
+	}
+	if pickup {
+		subject, err := journalSubject(ctx)
+		if err != nil {
+			return nil, err
+		}
+		ids := make(map[string]bool, len(*params.RecordingIds))
+		for _, recording := range *params.RecordingIds {
+			id := recording.String()
+			if ids[id] {
+				return GetJournal400Response{}, nil
+			}
+			ids[id] = true
+		}
+		// Validate the whole selection but read only this response's window.
+		ordered := *params.RecordingIds
+		for _, id := range ordered[min(len(ordered), pickupReadLimit):] {
+			delete(ids, id.String())
+		}
+		records, err := s.journalSourceRecords(ctx, subject, ids)
+		if err != nil {
+			return nil, err
+		}
+		generation, _, err := s.journalPublishedGeneration(ctx, records)
+		if err != nil {
+			return nil, err
+		}
+		return selectedJournalVolume(applyJournalGeneration(records, generation), params), nil
+	}
+	if volumes && params.InventoryAfter != nil {
+		subject, err := journalSubject(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return s.continueJournalInventory(ctx, subject, params)
+	}
 	records, generation, curationState, err := s.publishedJournalRecords(ctx)
 	if err != nil {
 		return nil, err
+	}
+	if volumes {
+		return printedJournal(records, params, time.Now().UTC()), nil
 	}
 	var browse *JournalBrowse
 	var start, end time.Time
@@ -274,8 +382,8 @@ func (s *Server) GetJournal(ctx context.Context, request GetJournalRequestObject
 
 		selection, from, to := journalBrowse(records, view, request.Params.At, time.Now().UTC())
 		browse, start, end = &selection, from, to
-		if request.Params.Print != nil && *request.Params.Print && (view == "overview" || view == "day") {
-			return printedJournal(records, selection, view, from, to), nil
+		if params.Print != nil && *params.Print && (view == "overview" || view == "day") {
+			return legacyPrintedJournal(records, selection, view, from, to), nil
 		}
 		if view == "overview" {
 			page := timelinePage(records, time.Time{}, "")

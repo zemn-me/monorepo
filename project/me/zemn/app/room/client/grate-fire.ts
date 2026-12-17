@@ -1,3 +1,4 @@
+import { indexSurface } from './rigid-parts.js';
 import { fireSurface } from './fire-surfaces.js';
 import type { HearthDraught } from './wind.js';
 import * as T from 'three';
@@ -44,6 +45,7 @@ export function buildGrateFire(w: SceneWorkshop, x: number, front: number) {
 			pts.setXYZ(n, r * a, r * b, r * c);
 		}
 		// Preserve the continuous pre-deformation normals across the UV seams.
+		indexSurface(shape);
 		return shape;
 	});
 	let seed = 621;
@@ -191,7 +193,8 @@ export function buildGrateFire(w: SceneWorkshop, x: number, front: number) {
 	spill.shadow.bias = -0.0003;
 	spill.shadow.autoUpdate = false;
 	spill.shadow.needsUpdate = true;
-	spill.visible = false;
+	// Extinguish via intensity. Removing a light from the scene light list
+	// would relink every lit material while the visitor is moving.
 	flame.addEventListener('dispose', () => spill.dispose());
 	w.scene.add(spill, spill.target);
 	let shadowLit = false;
@@ -210,7 +213,7 @@ export function buildGrateFire(w: SceneWorkshop, x: number, front: number) {
 			flame.uniforms.lean!.value.set(draught.leanX, draught.leanZ);
 			flame.uniforms.draw!.value = draught.draw;
 			const time = (flame.uniforms.time!.value += dt * (1 + 0.3 * draught.draw));
-			tongues.visible = glow.visible = strength > 0;
+			tongues.visible = strength > 0;
 			flame.uniforms.strength!.value = strength;
 			embers.emissiveIntensity =
 				strength * (1 + 0.18 * draught.heat) * (1.35 + 0.12 * Math.sin(time * 1.9));
@@ -221,7 +224,6 @@ export function buildGrateFire(w: SceneWorkshop, x: number, front: number) {
 				(1.6 + 0.22 * draught.heat +
 					0.23 * Math.sin(time * 7.1) +
 					0.13 * Math.sin(time * 12.7));
-			spill.visible = glow.visible;
 			spill.intensity = glow.intensity * 0.75;
 			return strength;
 		},

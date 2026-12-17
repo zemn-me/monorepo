@@ -88,6 +88,15 @@ function diffuseResponse(ctx: BaseAudioContext) {
 	return buffer;
 }
 
+// Equal-power panning uses horizontal azimuth only. Fold the vertical and
+// fore/aft components into the median plane so the ear axis and the actual
+// propagation distance are preserved, including for a shoe beneath the ear.
+export function positionAcousticPath(pan: Pick<PannerNode, 'setPosition'>, point: Point, ear: Point, right: Point) {
+	const x = point.x - ear.x, y = point.y - ear.y, z = point.z - ear.z;
+	const lateral = x * right.x + y * right.y + z * right.z;
+	pan.setPosition(lateral, 0, -Math.sqrt(Math.max(0, x*x + y*y + z*z - lateral*lateral)));
+}
+
 export function createRoomAcoustics(ctx: BaseAudioContext) {
 	const late = ctx.createConvolver();
 	late.normalize = false;
@@ -100,13 +109,21 @@ export function createRoomAcoustics(ctx: BaseAudioContext) {
 	pathsOutput.gain.value = 1 / nearDistance;
 	pathsOutput.connect(ctx.destination);
 	let listener: Point = { x: -1.6, y: 1.65, z: 2.08 };
+	const right = {x: 1, y: 0, z: 0};
+	const pathPositions = new Map<PannerNode, Point>();
 	function panner(point: Point) {
 		const pan = ctx.createPanner();
 		pan.panningModel = 'equalpower';
 		pan.refDistance = nearDistance;
 		pan.rolloffFactor = 1;
-		pan.setPosition(point.x, point.y, point.z);
+		const source = {...point};
+		positionAcousticPath(pan, source, listener, right);
+		pathPositions.set(pan, source);
 		return pan;
+	}
+	function disconnectPath(pan: PannerNode) {
+		pathPositions.delete(pan);
+		pan.disconnect();
 	}
 	function emitter(position: Point) {
 		const source = { ...position };
@@ -155,9 +172,13 @@ export function createRoomAcoustics(ctx: BaseAudioContext) {
 			},
 			disconnect() {
 				input.disconnect();
-				direct.disconnect();
-				for (const path of paths)
-					for (const node of Object.values(path)) node.disconnect();
+				disconnectPath(direct);
+				for (const {delay, filter, gain, pan} of paths) {
+					delay.disconnect();
+					filter.disconnect();
+					gain.disconnect();
+					disconnectPath(pan);
+				}
 			},
 			voices: 0,
 			releaseAt: Infinity,
@@ -165,7 +186,12 @@ export function createRoomAcoustics(ctx: BaseAudioContext) {
 	}
 	const emitters = new Map<string, ReturnType<typeof emitter>>();
 	return {
-		connect(node: AudioNode, point: Point) {
+		connect(node: AudioNode, point: Point & {openAir?:boolean}) {
+			if(point.openAir) {
+				const direct=panner(point);
+				node.connect(direct).connect(pathsOutput);
+				return () => disconnectPath(direct);
+			}
 			const key = [point.x, point.y, point.z].join(',');
 			const bus = emitters.get(key) ?? emitter(point);
 			emitters.set(key, bus);
@@ -177,9 +203,18 @@ export function createRoomAcoustics(ctx: BaseAudioContext) {
 				bus.releaseAt = ctx.currentTime + 0.12;
 			};
 		},
-		update(eye: Point) {
+		update(eye: Point, forward: Point, up: Point) {
+			// The room camera supplies an orthonormal basis for the listener.
+			const rx = forward.y*up.z - forward.z*up.y;
+			const ry = forward.z*up.x - forward.x*up.z;
+			const rz = forward.x*up.y - forward.y*up.x;
+			const turned = Math.hypot(rx-right.x, ry-right.y, rz-right.z) > 0.002;
 			const moved = distance(listener, eye) > 0.012;
 			if (moved) listener = { ...eye };
+			if (turned) { right.x = rx; right.y = ry; right.z = rz; }
+			if (moved || turned) {
+				for (const [pan, source] of pathPositions) positionAcousticPath(pan, source, listener, right);
+			}
 			for (const [key, bus] of emitters) {
 				if (!bus.voices && ctx.currentTime >= bus.releaseAt) {
 					bus.disconnect();
@@ -190,6 +225,7 @@ export function createRoomAcoustics(ctx: BaseAudioContext) {
 		close() {
 			for (const bus of emitters.values()) bus.disconnect();
 			emitters.clear();
+			for (const pan of pathPositions.keys()) disconnectPath(pan);
 			late.disconnect();
 			pathsOutput.disconnect();
 		},

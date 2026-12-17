@@ -1,0 +1,44 @@
+load("//bzl:rules.bzl", "bazel_lint")
+load("//ts:rules.bzl", "ts_project")
+
+genrule(
+    name = "elevation_angles",
+    srcs = [
+        "@farway_terrain_1005_687//file",
+        "@farway_terrain_1006_687//file",
+        "@farway_terrain_1005_688//file",
+        "@farway_terrain_1006_688//file",
+        "@farway_sentinel_spring//file",
+        "@farway_sentinel_summer//file",
+        "farway-crop.png",
+        "farway-parcels.geojson",
+    ],
+    outs = [
+        "farway-relief.ts",
+        "farway-fieldwork.webp",
+        "farway-haycut.webp",
+    ],
+    cmd = 'BAZEL_BINDIR=$(BINDIR) $(execpath //project/me/zemn/app/room/tools:terrain) "$$PWD/$(location @farway_terrain_1005_687//file)" "$$PWD/$(location @farway_terrain_1006_687//file)" "$$PWD/$(location @farway_terrain_1005_688//file)" "$$PWD/$(location @farway_terrain_1006_688//file)" "$$PWD/$(location farway-crop.png)" "$$PWD/$(location farway-parcels.geojson)" "$$PWD/$(location @farway_sentinel_spring//file)" "$$PWD/$(location @farway_sentinel_summer//file)" "$$PWD/$(RULEDIR)" > "$(location farway-relief.ts)"',
+    tools = ["//project/me/zemn/app/room/tools:terrain"],
+    visibility = [
+        "//project/me/zemn/app/room:__pkg__",
+        "//project/me/zemn/app/room/tools/testing:__pkg__",
+    ],
+)
+
+ts_project(
+    name = "terrain",
+    srcs = [":farway-relief.ts"],
+    visibility = ["//project/me/zemn/app/room/client:__pkg__"],
+)
+
+filegroup(
+    name = "all_ts_srcs",
+    srcs = [":farway-relief.ts"],
+    visibility = ["//:__subpackages__"],
+)
+
+bazel_lint(
+    name = "bazel_lint",
+    srcs = ["BUILD.bazel"],
+)

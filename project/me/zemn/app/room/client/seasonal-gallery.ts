@@ -1,8 +1,9 @@
-import { pictureFrame } from './picture-frame.js';
+import { batchRigidParts } from './rigid-parts.js';
+import { mountPhotograph } from './picture-frame.js';
 import * as T from 'three';
 import { seasonalHeroes } from '#root/project/me/zemn/assets/seasonal-heroes/index.js';
 import { entryLightSwitch } from './light-switch.js';
-import { hangFromRail } from './picture-rail.js';
+import { hangFromRail, railBottom } from './picture-rail.js';
 import { shell } from './room-dimensions.js';
 import type { SceneWorkshop } from './scene-workshop.js';
 
@@ -10,6 +11,7 @@ export async function loadGalleryPrints(loader: T.TextureLoader) {
 	return Promise.all(
 		[...new Set(Object.values(seasonalHeroes))].map(async hero => ({
 			caption: hero.caption,
+			date: hero.date,
 			texture: await loader.loadAsync(hero.poster.src),
 		}))
 	);
@@ -20,57 +22,28 @@ export function hangSeasonalGallery(
 	targets: T.Object3D[],
 	prints: Awaited<ReturnType<typeof loadGalleryPrints>>
 ) {
-	const { scene, dark, brass, paper, mat, surface, cube } = workshop;
+	const { scene, brass, mat } = workshop;
 	const lamps: T.SpotLight[] = [];
 	const lining = mat(0xffe4b6, {
 		emissive: 0xffce8c,
 		emissiveIntensity: 0.35,
 	});
-	for (const [index, { caption, texture }] of prints.entries()) {
-		texture.colorSpace = T.SRGBColorSpace;
-		texture.anisotropy = 8;
+	// Moreau’s apartment groups engravings and photographs closely above the furniture.
+	// https://musee-moreau.fr/en/gustave-moreaus-apartment
+	const centreZ = -1.25;
+	const dateFormat = new Intl.DateTimeFormat(workshop.languages, { dateStyle: 'long', timeZone: 'UTC' });
+	const finishPlate = prints.length ? workshop.furniture.begin('gallery') : undefined;
+	for (const [index, { caption, date, texture }] of prints.entries()) {
 		const frame = new T.Group();
 		frame.name = caption;
-		frame.position.set(shell.east + 0.038, 1.8, 2.44 - index * 1.6);
+		const kenwood = caption !== 'East Devon AONB';
+		frame.position.set(shell.east + 0.038, 1.56, centreZ + ((prints.length - 1) / 2 - index) * 0.99);
 		frame.rotation.y = Math.PI / 2;
 		scene.add(frame);
-		const width = 0.82,
-			height = (width * texture.image.height) / texture.image.width;
-		function piece(
-			geometry: T.BufferGeometry,
-			material: T.Material,
-			x: number,
-			y: number,
-			z: number
-		) {
-			const mesh = new T.Mesh(geometry, material);
-			mesh.position.set(x, y, z);
-			frame.add(mesh);
-			return mesh;
-		}
-		function board(
-			material: T.Material,
-			y: number,
-			z: number,
-			w: number,
-			h: number,
-			d: number
-		) {
-			piece(cube, material, 0, y, z).scale.set(w, h, d);
-		}
-		const sightW = width + 0.077,
-			sightH = height + 0.092,
-			breadth = 0.061;
-		const outerH = sightH + 2 * breadth;
-		pictureFrame(workshop, frame, sightW, sightH, breadth, true);
-		board(dark, 0, -0.017, sightW + 0.005, sightH + 0.005, 0.026);
-		board(paper, 0, 0.003, sightW + 0.002, sightH + 0.002, 0.006);
-		const print = piece(
-			new T.PlaneGeometry(width, height),
-			mat(0xffffff, { map: texture, roughness: 0.92 }),
-			0,
-			0.006,
-			0.007
+		const dateLabel = date && `${workshop.text(date.basis)} · ${dateFormat.format(new Date(date.iso))}`;
+		const { sightW, outerH, print, piece, board } = mountPhotograph(
+			workshop, frame, texture, kenwood ? 0.56 : 0.78, kenwood ? 'ruled' : 'floral',
+			workshop.text(caption), dateLabel
 		);
 		print.name = 'Seasonal hero poster';
 		hangFromRail(
@@ -79,36 +52,16 @@ export function hangSeasonalGallery(
 			'east',
 			[-1, 1].map(
 				side =>
-					new T.Vector3(side * 0.36, outerH / 2 - 0.02, -0.016)
+					new T.Vector3(side * (sightW / 2 - 0.025), outerH / 2 - 0.02, -0.016)
 			)
 		);
-		const engraving = surface(960, 106, (c, w, h) => {
-			c.fillStyle = '#c6a76b';
-			c.fillRect(0, 0, w, h);
-			c.strokeStyle = '#7d623b';
-			c.lineWidth = 3;
-			c.strokeRect(8, 8, w - 16, h - 16);
-			c.fillStyle = '#2c2115';
-			c.textAlign = 'center';
-			c.textBaseline = 'middle';
-			c.font = '54px Georgia';
-			c.fillText(caption, w / 2, h / 2, w - 42);
-		});
-		const plateY = -sightH / 2 - breadth * 0.54;
-		board(brass, plateY, 0.026, 0.257, 0.03, 0.012);
-		piece(
-			new T.PlaneGeometry(0.253, 0.028),
-			mat(0xffffff, {
-				map: engraving.texture,
-				metalness: 0.24,
-				roughness: 0.48,
-			}),
-			0,
-			plateY,
-			0.0325
-		);
-		const y = outerH / 2 + 0.094;
-		board(brass, y, -0.014, 0.092, 0.075, 0.047);
+		const railY = railBottom - frame.position.y;
+		const y = outerH / 2 + 0.105;
+		const plateHeight = 0.075;
+		board(brass, y, -0.014, 0.092, plateHeight, 0.047).name = 'Picture light mounting plate';
+		const plateTop = y + plateHeight / 2;
+		piece(new T.CylinderGeometry(0.003, 0.003, railY - plateTop, 8), workshop.dark,
+			0.025, (railY + plateTop) / 2, -0.032).name = 'Picture light conduit';
 		for (const side of [-1, 1]) {
 			const arm = piece(
 				new T.CylinderGeometry(0.006, 0.006, 0.23, 12),
@@ -149,7 +102,9 @@ export function hangSeasonalGallery(
 		lamp.target.position.set(0, -0.07, 0.03);
 		frame.add(lamp, lamp.target);
 		lamps.push(lamp);
+		batchRigidParts(frame);
 	}
+	finishPlate?.();
 	entryLightSwitch(
 		workshop,
 		targets,

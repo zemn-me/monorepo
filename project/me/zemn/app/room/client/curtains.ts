@@ -1,4 +1,5 @@
 import { shell, studyWindows, windowHead } from './room-dimensions.js';
+import type { Wind } from './wind.js';
 import { soundsLike } from './contact-material.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
@@ -57,11 +58,12 @@ export function hangCurtains(workshop: SceneWorkshop, targets: T.Object3D[], key
 	const sweptCloth: T.Box3[] = [];
 	const switches = keyboardHost?.ownerDocument.createElement('div');
 	if (switches) {
-		switches.dataset.curtainControls = '';
+		switches.dataset.roomFittings = '';
 		keyboardHost!.append(switches);
 	}
+	const reducedMotion = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)');
 	const windows = studyWindows.map(window => {
-		let closed = false, travel = 0;
+		let closed = false, travel = 0, pressure = 0, phase = 0;
 		const button = switches?.ownerDocument.createElement('button');
 		function toggle() {
 			closed = !closed;
@@ -75,7 +77,7 @@ export function hangCurtains(workshop: SceneWorkshop, targets: T.Object3D[], key
 			switches!.append(button);
 		}
 		const panels: T.Mesh[] = [];
-		const slides: { ring: T.Group; parked: number; drawn: number }[] = [];
+		const slides: { parked: number; drawn: number }[] = [];
 		const across = window.wall === 'south';
 		const leftSpace = across ? window.x - shell.east : window.z - shell.south;
 		const rightSpace = across ? shell.west - window.x : shell.north - window.z;
@@ -103,7 +105,7 @@ export function hangCurtains(workshop: SceneWorkshop, targets: T.Object3D[], key
 			[poleRight - endSpace, -1, 0.245 - gather],
 		] as const) {
 			const pleats = 5;
-			const geometry = new T.PlaneGeometry(1, 1, 104, 44);
+			const geometry = new T.PlaneGeometry(1, 1, 70, 40);
 			const positions = geometry.getAttribute('position'),
 				uv = geometry.getAttribute('uv');
 			const drawn = geometry.clone();
@@ -112,60 +114,39 @@ export function hangCurtains(workshop: SceneWorkshop, targets: T.Object3D[], key
 			for (let i = 0; i < positions.count; i++) {
 				const u = side > 0 ? uv.getX(i) : 1 - uv.getX(i),
 					drop = 1 - uv.getY(i);
-				// At the heading each pinch hangs from a ring. Further down, neighbouring
-				// pleats fall into broad rolls; the doubled hem spreads and weighs them down.
-				const release = Math.sin((drop * Math.PI) / 2);
-				const wave = Math.PI * 2 * pleats * u;
-				const phase =
-					wave +
-					release *
-						(1.2 * Math.sin(5 * u + side + 2 * drop) +
-							0.55 * Math.sin(13 * u - 3 * drop));
-				const pinch = (1 - Math.cos(phase)) / 2;
-				const roll =
-					(1 -
-						Math.cos(
-							Math.PI *
-								2 *
-								(2.65 * u +
-									0.17 * Math.sin(4 * u + side + 1.7 * drop) +
-									0.07 * side)
-						)) /
-					2;
-				const prominence = 0.5 + 0.5 * Math.sin(12 * u + side);
-				const narrow = (1 - 0.84 * release) * pinch;
-				const broad = release * (0.52 + 0.48 * prominence) * roll;
-				const fold = narrow + broad;
-				const hemTurn = Math.exp(-(((1 - drop) / 0.026) ** 2));
-				const z =
-					poleZ -
-					0.016 +
-					0.097 * narrow +
-					0.066 * broad +
-					0.004 * hemTurn +
-					0.005 * release * Math.sin(9 * u + side);
-				const bias = Math.sin(Math.PI * drop);
-				const lead = side > 0 ? 0.067 : 0.041;
-				const x =
-					outer +
-					side *
-						(u * (width + (side > 0 ? 0.065 : 0.058) * drop) -
-							lead * bias * (0.3 + 0.7 * u) +
-							0.022 * release * Math.sin(7 * u + 2.5 * drop + side));
-				const sag = (0.011 * (1 - Math.cos(wave))) / 2;
-				const y =
-					heading +
-					drop * (hem - heading) -
-					sag * (1 - drop) ** 5 +
-					drop ** 3 * (0.006 * Math.sin(8 * u + side) + 0.004 * roll);
+				const hand = side * (across ? 1 : 2.4);
+				const release = 1 - (1 - drop) ** 3;
+				const waist = Math.sin(Math.PI * drop);
+				const fan = Math.sin(Math.PI * u);
+				// The stitched heading keeps five bays on their hooks. Below it
+				// the narrow tucks open out and the longer folds lean past them.
+				const drift = 0.43 * Math.sin(8 * u + hand + 2.2 * drop) +
+					0.25 * Math.sin(3.8 * u - hand - 3.6 * drop);
+				const angle = 2 * Math.PI * (pleats * u + release * drift);
+				const loop = (1 - Math.cos(angle)) / 2;
+				const tuck = loop * (0.68 + 0.32 * Math.cos(2 * angle));
+				const roll = (1 - Math.cos(angle / 2 + 0.45 * Math.sin(5 * u + hand))) / 2;
+				const strength = 0.5 + 0.5 * Math.sin(9 * u + hand + 2 * drop);
+				const relief = (1 - release) * tuck +
+					release * (0.68 * roll + (0.08 + 0.22 * strength) * loop);
+				// The leading edge swings back under the heading, then flares
+				// again where the extra cloth in the turned hem holds it open.
+				const spread = width + (side > 0 ? 0.13 : 0.11) * drop ** 1.4;
+				const sweep = (0.077 + 0.015 * Math.sin(hand)) * waist;
+				const x = outer + side * (u * spread - sweep * (0.27 + 0.73 * u) +
+					0.045 * release * fan * Math.sin(6 * u + hand + 3 * drop));
+				const headingSag = 0.014 * (1 - Math.cos(2 * Math.PI * pleats * u)) / 2;
+				const hemLift = 0.024 * roll + 0.005 * Math.sin(9 * u + hand);
+				const y = heading + drop * (hem - heading) -
+					headingSag * (1 - drop) ** 5 + hemLift * drop ** 4;
+				const hemTurn = Math.max(0, 1 - (1 - drop) / 0.045);
+				const z = poleZ - 0.016 + 0.104 * relief +
+					0.008 * release * Math.sin(6 * u + hand + 3 * drop) + 0.006 * hemTurn;
 				positions.setXYZ(i, x, y, z);
-				// The outside edge stays put. The leading edges meet along the
-				// drop; folds retain a shallow relief when the fabric is spread.
-				extended.setXYZ(i, outer * (1 - u), y,
-					poleZ - 0.016 + (1 - 0.58 * release) * pinch * 0.036);
-				// Ambient occlusion between the compressed folds; direct light still
-				// follows the cloth normals as the weather and room lighting change.
-				const shade = 0.69 + 0.31 * Math.min(1, fold);
+				// The leading edges meet when drawn. The stretched heading and
+				// the long rolls retain some fullness even across the glazing.
+				extended.setXYZ(i, outer * (1 - u), y, poleZ - 0.016 + 0.037 * relief);
+				const shade = 0.69 + 0.31 * relief;
 				colours.set([shade, shade, shade], i * 3);
 			}
 			geometry.setAttribute('color', new T.BufferAttribute(colours, 3));
@@ -173,8 +154,17 @@ export function hangCurtains(workshop: SceneWorkshop, targets: T.Object3D[], key
 			geometry.applyMatrix4(frame.matrix);
 			drawn.computeVertexNormals();
 			drawn.applyMatrix4(frame.matrix);
-			geometry.morphAttributes.position = [extended];
-			geometry.morphAttributes.normal = [drawn.getAttribute('normal') as T.BufferAttribute];
+			const billowed = geometry.clone();
+			const blown = billowed.getAttribute('position');
+			for (let i = 0; i < blown.count; i++) {
+				const drop = 1 - uv.getY(i);
+				const lift = drop * drop * (0.084 + 0.028 * Math.sin(7 * uv.getX(i) + side));
+				blown.setXYZ(i, positions.getX(i) + Math.sin(window.yaw) * lift,
+					positions.getY(i) + 0.14 * lift, positions.getZ(i) + Math.cos(window.yaw) * lift);
+			}
+			billowed.computeVertexNormals();
+			geometry.morphAttributes.position = [extended, blown];
+			geometry.morphAttributes.normal = [drawn.getAttribute('normal') as T.BufferAttribute, billowed.getAttribute('normal') as T.BufferAttribute];
 			// Absolute morph bounds enclose both the parked and drawn cloth.
 			geometry.computeBoundingBox();
 			sweptCloth.push(geometry.boundingBox!.clone().expandByScalar(0.12));
@@ -186,18 +176,7 @@ export function hangCurtains(workshop: SceneWorkshop, targets: T.Object3D[], key
 			targets.push(panel);
 			for (let i = 0; i <= pleats; i++) {
 				const parked = outer + side * width * i / pleats;
-				const carrier = new T.Group();
-				carrier.position.set(parked, poleY, poleZ).applyMatrix4(frame.matrix);
-				carrier.quaternion.copy(frame.quaternion);
-				const loop = new T.Mesh(ring, brass);
-				loop.rotation.y = Math.PI / 2;
-				const hook = new T.Mesh(cube, brass);
-				hook.position.set(0, -0.036, -0.009);
-				hook.scale.set(0.004, 0.023, 0.004);
-				hook.rotation.x = Math.PI / 4;
-				carrier.add(loop, hook);
-				workshop.scene.add(carrier);
-				slides.push({ ring: carrier, parked, drawn: outer * (1 - i / pleats) - side * 0.006 * i / pleats });
+				slides.push({ parked, drawn: outer * (1 - i / pleats) - side * 0.006 * i / pleats });
 			}
 		}
 		solid(
@@ -257,25 +236,63 @@ export function hangCurtains(workshop: SceneWorkshop, targets: T.Object3D[], key
 				Math.PI / 2
 			);
 		}
-		return (dt: number) => {
-			const next = T.MathUtils.clamp(travel + (closed ? dt : -dt) / 0.85, 0, 1);
+		// Both lengths of curtain run along the same rod. Submit the
+		// brass carriers together in each eye, reflection and shadow pass.
+		const loops = new T.InstancedMesh(ring, brass, slides.length);
+		const hooks = new T.InstancedMesh(cube, brass, slides.length);
+		frame.add(loops, hooks);
+		workshop.scene.add(frame);
+		const loopPose = new T.Object3D(), hookPose = new T.Object3D();
+		loopPose.rotation.y = Math.PI / 2;
+		hookPose.rotation.x = Math.PI / 4;
+		hookPose.scale.set(0.004, 0.023, 0.004);
+		function placeCarriers(travel: number) {
+			slides.forEach(({parked, drawn}, index) => {
+				const x = T.MathUtils.lerp(parked, drawn, travel);
+				loopPose.position.set(x, poleY, poleZ);
+				hookPose.position.set(x, poleY - 0.036, poleZ - 0.009);
+				loopPose.updateMatrix();
+				hookPose.updateMatrix();
+				loops.setMatrixAt(index, loopPose.matrix);
+				hooks.setMatrixAt(index, hookPose.matrix);
+			});
+			for (const hardware of [loops, hooks]) {
+				hardware.instanceMatrix.needsUpdate = true;
+				hardware.computeBoundingSphere();
+			}
+		}
+		placeCarriers(0);
+		return (dt: number, wind: Wind, area: number) => {
+			const still = reducedMotion?.matches;
+			if (still) pressure = 0;
+			else {
+				const incident = wind.x * Math.sin(window.yaw) + wind.z * Math.cos(window.yaw);
+				pressure += (Math.tanh(Math.max(0, incident) * area) - pressure) * -Math.expm1(-3 * dt);
+				phase += dt * 2.8;
+			}
+			panels.forEach((panel, i) => {
+				panel.morphTargetInfluences![1] = pressure * (0.76 + 0.24 * Math.sin(phase + i * 1.7));
+			});
+			const next = still ? Number(closed) : T.MathUtils.clamp(travel + (closed ? dt : -dt) / 0.85, 0, 1);
 			if (next !== travel) {
 				travel = next;
 				const t = travel * travel * (3 - 2 * travel);
 				for (const panel of panels) panel.morphTargetInfluences![0] = t;
-				for (const slide of slides) {
-					const x = T.MathUtils.lerp(slide.parked, slide.drawn, t);
-					slide.ring.position.set(x, poleY, poleZ).applyMatrix4(frame.matrix);
-				}
+				placeCarriers(t);
 			}
 			return travel * travel * (3 - 2 * travel) * window.width;
 		};
 	});
-	const totalWidth = studyWindows.reduce((sum, window) => sum + window.width, 0);
-	return {
+	const uncovered: number[] = studyWindows.map(window => window.width);
+	const advance = (dt: number, wind: Wind = {x: 0, z: 0}, vents: readonly {openArea: number}[] = []) => {
+		windows.forEach((advance,i) => {
+			uncovered[i] = studyWindows[i]!.width - advance(dt,wind,vents[i]?.openArea ?? 0);
+		});
+		return uncovered;
+	};
+	return Object.assign(advance, {
 		disconnect: () => switches?.remove(),
-		advance: (dt: number) => 1 - windows.reduce((sum, advance) => sum + advance(dt), 0) / totalWidth,
 		blocksVisitor: (x: number, z: number) => sweptCloth.some(({ min, max }) =>
 			x >= min.x && x <= max.x && z >= min.z && z <= max.z),
-	};
+	});
 }

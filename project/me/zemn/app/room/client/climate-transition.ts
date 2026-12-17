@@ -50,7 +50,10 @@ export function climateTransition() {
 				'windZ',
 				'gustPhase',
 				'winter',
+				'spring',
+				'summer',
 				'autumn',
+				'leafCover',
 				'fallenLeafCover',
 			] as const)
 				current[key] = T.MathUtils.lerp(start[key], target[key], mix);

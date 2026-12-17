@@ -30,7 +30,9 @@ test('only the room route mounts the reading room', async () => {
 	assert.doesNotMatch(await home.text(), /<dialog[^>]*aria-label="Reading room"/);
 	const response = await request('/room');
 	assert.equal(response.status, 200);
-	assert.match(await response.text(), /<dialog[^>]*aria-label="Reading room"/);
+	const html = await response.text();
+	assert.match(html, /<dialog[^>]*aria-label="Reading room"/);
+	assert.match(html, /role="status"[^>]*>.*?Opening the study…/s);
 });
 
 test('the room can load its catalogue on demand', async () => {

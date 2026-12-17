@@ -13,9 +13,7 @@ func journalRecordingTitle(entry *JournalStoredEntry) *string {
 	return entry.Title
 }
 
-// Calendar choices carry no transcripts or summary bodies. Only the selected
-// period is expanded; changing the URL requests a new bounded content window.
-func journalBrowse(records []JournalStoredRecord, view string, at *time.Time, now time.Time) (JournalBrowse, time.Time, time.Time) {
+func journalFocus(records []JournalStoredRecord, now time.Time) (time.Time, *time.Location) {
 	focus := now
 	location := time.UTC
 	var newest time.Time
@@ -28,6 +26,13 @@ func journalBrowse(records []JournalStoredRecord, view string, at *time.Time, no
 			}
 		}
 	}
+	return focus, location
+}
+
+// Calendar choices carry no transcripts or summary bodies. Only the selected
+// period is expanded; changing the URL requests a new bounded content window.
+func journalBrowse(records []JournalStoredRecord, view string, at *time.Time, now time.Time) (JournalBrowse, time.Time, time.Time) {
+	focus, location := journalFocus(records, now)
 	if at != nil {
 		focus = *at
 	}

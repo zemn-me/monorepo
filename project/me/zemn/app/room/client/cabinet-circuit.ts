@@ -1,3 +1,4 @@
+import { cableRoute } from './cable-route.js';
 import * as T from 'three';
 import { shell, skirtingProjection, writingDeskCentre } from './room-dimensions.js';
 import type { SceneWorkshop } from './scene-workshop.js';
@@ -7,19 +8,7 @@ const dz = writingDeskCentre.z;
 const terminal: Point = [0.37, 0.65, dz - 0.19];
 
 function lead(parent: T.Object3D, material: T.Material, points: Point[], radius: number) {
-	const bends = points.map(p => new T.Vector3(...p));
-	const route = new T.CurvePath<T.Vector3>();
-	let start = bends[0]!;
-	for (let i = 1; i < bends.length - 1; i++) {
-		const corner = bends[i]!, next = bends[i + 1]!;
-		const turn = Math.min(3 * radius, start.distanceTo(corner) / 2, corner.distanceTo(next) / 2);
-		const before = corner.clone().lerp(start, turn / corner.distanceTo(start));
-		const after = corner.clone().lerp(next, turn / corner.distanceTo(next));
-		route.add(new T.LineCurve3(start, before));
-		route.add(new T.QuadraticBezierCurve3(before, corner, after));
-		start = after;
-	}
-	route.add(new T.LineCurve3(start, bends[bends.length - 1]!));
+	const route = cableRoute(points.map(p => new T.Vector3(...p)), 3 * radius);
 	parent.add(new T.Mesh(new T.TubeGeometry(route, points.length * 5, radius, 8), material));
 }
 

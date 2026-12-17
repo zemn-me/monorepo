@@ -1,5 +1,6 @@
+import { batchRigidParts } from './rigid-parts.js';
 import { buildTassel } from './tassel.js';
-import { soundsLike } from './contact-material.js';
+import { cutGlass } from './cut-glass.js';
 import * as T from 'three';
 
 // Dimensions in millimetres. Yale's 1917 catalogue, p. 194, shows a 2¼-inch
@@ -11,17 +12,13 @@ export function buildDoorHandle(brass: T.MeshStandardMaterial) {
 	fitting.scale.setScalar(0.001);
 	fitting.rotation.x = -Math.PI / 2;
 
-	function turn(
-		profile: [number, number][],
-		material: T.Material,
-		sides = 48
-	) {
+	function turn(profile: [number, number][]) {
 		const mesh = new T.Mesh(
 			new T.LatheGeometry(
 				profile.map(([r, h]) => new T.Vector2(r, h)),
-				sides
+				48
 			),
-			material
+			brass
 		);
 		fitting.add(mesh);
 		return mesh;
@@ -34,8 +31,7 @@ export function buildDoorHandle(brass: T.MeshStandardMaterial) {
 			[27.7, 1.6],
 			[26.8, 2],
 			[0, 2],
-		],
-		brass
+		]
 	).scale.set(0.72, 1, 1.28);
 	turn(
 		[
@@ -46,8 +42,7 @@ export function buildDoorHandle(brass: T.MeshStandardMaterial) {
 			[11, 7.5],
 			[10.5, 8],
 			[0, 8],
-		],
-		brass
+		]
 	);
 	turn(
 		[
@@ -60,8 +55,7 @@ export function buildDoorHandle(brass: T.MeshStandardMaterial) {
 			[8.1, 29.5],
 			[10, 32],
 			[0, 32],
-		],
-		brass
+		]
 	);
 	// A metal cup is visible through the cut glass where it seats on the shank.
 	turn(
@@ -70,34 +64,17 @@ export function buildDoorHandle(brass: T.MeshStandardMaterial) {
 			[14, 31],
 			[14, 34],
 			[0, 34],
-		],
-		brass
-	);
-	const glass = soundsLike(
-		new T.MeshPhysicalMaterial({
-			color: 0xf6f5eb,
-			roughness: 0.09,
-			transmission: 0.91,
-			ior: 1.52,
-			thickness: 25,
-			flatShading: true,
-		}),
-		'glass'
+		]
 	);
 	const radius = 57.15 / 2;
-	turn(
-		[
-			[11, 33],
-			[18, 35],
-			[radius, 43],
-			[radius, 51],
-			[23, 58],
-			[15, 60],
-			[0, 60],
-		],
-		glass,
-		8
-	).name = 'Octagonal glass grip';
+	const grip = new T.LatheGeometry([
+		[11, 33], [18, 35], [radius, 43], [radius, 51], [23, 58], [15, 60], [0, 60],
+	].map(([r, h]) => new T.Vector2(r, h)), 8);
+	const finish = { color: 0xf6f5eb, roughness: 0.09, ior: 1.52, flatShading: true };
+	fitting.add(cutGlass(grip, 'Octagonal glass grip',
+		new T.MeshPhysicalMaterial({ ...finish, transmission: 0.91, thickness: 25 }),
+		new T.MeshPhysicalMaterial({ ...finish, color: 0xefeee2, transparent: true, opacity: 0.32, depthWrite: false }),
+		1.65));
 
 	// Two circular segments leave a recessed screwdriver slot in each head.
 	const head = new T.Shape();
@@ -122,5 +99,6 @@ export function buildDoorHandle(brass: T.MeshStandardMaterial) {
 	tassel.name = 'Passementerie door tassel';
 	tassel.position.y = 21;
 	fitting.add(tassel);
+	batchRigidParts(fitting);
 	return fitting;
 }

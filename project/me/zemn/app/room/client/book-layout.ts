@@ -3,7 +3,9 @@ export interface BookSpread {
 	pages: string[][];
 	titleLeaf?: boolean;
 	diary?: boolean;
+	loading?: boolean;
 	reference?: { label: string; href: string } | undefined;
+	links?: { page: number; line: number; label: string; href: string }[];
 	plate?: () => HTMLCanvasElement;
 	endpaper?: boolean;
 	directory?: { label: string; detail?: string; targets: number[] }[][];
@@ -50,55 +52,85 @@ export const spineMargin = 0.00025;
 export const minSpine = 0.0025 + 2 * spineMargin;
 
 const bindings = {
-	leaflet: { board: 0.00016, square: 0 },
 	pamphlet: { board: 0.00055, square: 0 },
 	hardcover: { board: 0.098 * inch, square: inch / 8 },
 };
 export function paginate(
 	c: CanvasRenderingContext2D,
 	label: string,
-	paragraphs: string[]
-) {
+	paragraphs: (string | { label: string; href: string })[]
+): BookSpread[] {
 	c.font = '35px Georgia';
-	const lines = paragraphs.flatMap(p => [...wrap(c, p, 643), '']);
-	const pages = [];
-	for (let i = 0; i < lines.length; i += 14)
-		pages.push(lines.slice(i, i + 14));
-	const result = [];
-	for (let i = 0; i < pages.length; i += 2)
-		result.push({ label, pages: pages.slice(i, i + 2) });
+	const result: BookSpread[] = [];
+	let position = 0;
+	for (const paragraph of paragraphs) {
+		const link = typeof paragraph === 'string' ? undefined : paragraph;
+		for (const line of [...wrap(c, typeof paragraph === 'string' ? paragraph : paragraph.label, 643), '']) {
+			const page = Math.floor(position / 14) % 2;
+			const row = position++ % 14;
+			if (page === 0 && row === 0) result.push({ label, pages: [] });
+			const spread = result.at(-1)!;
+			if (row === 0) spread.pages.push([]);
+			spread.pages[page]!.push(line);
+			if (line && link) (spread.links ??= []).push({ ...link, page, line: row });
+		}
+	}
 	return result;
 }
 export function endpaper(): BookSpread {
 	return { label: '', pages: [[], []], endpaper: true };
 }
 
-export function edition(id: string, contents: BookSpread[], binding: keyof typeof bindings) {
+function dimensions(pages: number, trimWidth: number, trimHeight: number, width: number, height: number, board: number) {
+	const leaves = Math.ceil(pages / 2);
+	const depth = 2 * board + leaves * leafCaliper;
+	// 85 g/m² paper and an estimated 700 kg/m³ cover stock.
+	const grams = leaves * trimWidth * trimHeight * 85 + 2 * width * height * board * 700000;
+	return { board, width, height, trimWidth, trimHeight, depth, grams };
+}
+
+export function journalFormat(pages: number) {
+	return dimensions(pages, 0.14, 0.185, 0.145, 0.19, 0.0025);
+}
+
+export function edition(id: string, contents: BookSpread[], binding: keyof typeof bindings | 'journal') {
 	const spreads = [
 		...(contents[0]?.endpaper ? [] : [endpaper()]),
 		...contents,
 		...(contents.at(-1)?.endpaper ? [] : [endpaper()]),
 	];
-	const pages = spreads.reduce((sum, spread) => sum + spread.pages.length, 0);
+	const pages = 2 * spreads.length;
+	const book = { id, spreads, pages };
+	if (binding === 'journal') return { ...book, ...journalFormat(pages) };
 	const { board, square } = bindings[binding];
-	const leaves = Math.ceil(pages / 2);
-	const width = trimWidth + square,
-		height = trimHeight + 2 * square;
-	const depth = 2 * board + leaves * leafCaliper;
-	// 85 g/m² paper and an estimated 700 kg/m³ cover stock.
-	const grams =
-		leaves * trimWidth * trimHeight * 85 +
-		2 * width * height * board * 700000;
-	return {
-		id,
-		spreads,
-		pages,
-		board,
-		width,
-		height,
-		trimWidth,
-		trimHeight,
-		depth,
-		grams,
-	};
+	return { ...book, ...dimensions(pages, trimWidth, trimHeight, trimWidth + square, trimHeight + 2 * square, board) };
+}
+
+// About 12 mm of paper in a hand-sized journal, including its endpapers.
+export const journalPageTarget = 192;
+
+// Keep records together where possible. Measure the finished candidate so that
+// changing the contents or index can itself move an entry to the next volume.
+export function collate<T>(items: readonly T[], pages: (group: T[]) => number) {
+	const volumes: T[][] = [];
+	let current: T[] = [];
+	for (const item of items) {
+		const candidate = [...current, item];
+		if (current.length && pages(candidate) > journalPageTarget) {
+			volumes.push(current);
+			current = [item];
+		} else current = candidate;
+	}
+	if (current.length) volumes.push(current);
+	// Share the short final gathering with its neighbours, preserving date order.
+	for (let i = volumes.length - 1; i > 0; i--) {
+		const left = volumes[i - 1]!, right = volumes[i]!;
+		while (left.length > 1) {
+			const next = [left.at(-1)!, ...right];
+			const nextPages = pages(next);
+			if (nextPages > journalPageTarget || Math.abs(pages(left.slice(0, -1)) - nextPages) >= pages(left) - pages(right)) break;
+			right.unshift(left.pop()!);
+		}
+	}
+	return volumes;
 }

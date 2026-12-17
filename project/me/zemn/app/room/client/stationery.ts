@@ -3,7 +3,7 @@ import * as T from 'three';
 
 // A tapered willow basket, with each horizontal ribbon crossing the uprights
 // on alternating sides. Gather all the strips into one draw call.
-export function wastepaperBasket() {
+export function wastepaperBasket({surface}: SceneWorkshop) {
 	const basket = new T.Group();
 	basket.name = 'Willow wastepaper basket';
 	const positions: number[] = [],
@@ -94,40 +94,70 @@ export function wastepaperBasket() {
 	base.position.y = 0.006;
 	base.scale.z = 0.85;
 	basket.add(base);
+	// Creased drafts retain stiff facets between pinches and dog-eared corners.
+	const draft = surface(256, 320, (c, width, height) => {
+		c.fillStyle = '#e1dac7';
+		c.fillRect(0, 0, width, height);
+		c.strokeStyle = 'rgba(55,55,60,.58)';
+		c.lineWidth = 1.2;
+		for (let line = 0; line < 8; line++) {
+			const y = 47 + 16 * line, end = 138 + (line * 37) % 72;
+			c.beginPath();
+			c.moveTo(24, y);
+			for (let x = 24; x < end; x += 4) {
+				const k = x * 0.71 + line;
+				c.quadraticCurveTo(x + 1, y - 4 - 3 * Math.cos(k), x + 4, y + Math.sin(k));
+			}
+			c.stroke();
+		}
+		c.beginPath();
+		c.moveTo(22, 79); c.lineTo(197, 77); c.stroke();
+	}).texture;
 	const paper = new T.MeshStandardMaterial({
-		color: 0xeadfc4,
-		side: T.DoubleSide,
-		roughness: 1,
-		flatShading: true,
+		map: draft, side: T.DoubleSide, roughness: 0.95,
 	});
-	// Angular, partly folded sheets with free edges, rather than solid balls.
-	for (const [x, y, z, angle] of [
-		[-0.052, 0.285, -0.035, 0.3],
-		[0.028, 0.3, -0.052, 2.1],
-		[-0.024, 0.31, 0.038, 1.2],
-		[0.056, 0.29, 0.025, 4.2],
+	// A fist draws the edges of a sheet toward the palm. The paper buckles
+	// into a pocket, leaving a narrow opening and several rounded ridges.
+	// Lay each wad on a different side so the exposed edges settle together.
+	for (const [x, y, z, radius, phase, tilt] of [
+		[-0.054, 0.293, -0.043, 0.055, 0.62, 1.02],
+		[0.042, 0.294, 0.021, 0.051, 2.71, -0.74],
+		[-0.041, 0.300, 0.049, 0.042, 4.13, 1.93],
 	] as const) {
-		const sheet = new T.PlaneGeometry(0.18, 0.19, 5, 5);
+		const sheet = new T.PlaneGeometry(1, 1, 36, 24);
 		const points = sheet.getAttribute('position');
 		for (let i = 0; i < points.count; i++) {
-			const u = points.getX(i),
-				v = points.getY(i);
-			const wrinkle =
-				0.012 * Math.sin(i * 1.82 + angle) + 0.008 * Math.cos(i * 2.57);
-			points.setXYZ(
-				i,
-				u * 0.71 + wrinkle,
-				0.52 * Math.abs(u - v) +
-					wrinkle +
-					0.028 * Math.sin(55 * u + angle),
-				v * 0.68
-			);
+			const u = points.getX(i), v = points.getY(i);
+			const turn = 2 * Math.PI * (0.93 * u + 0.10 * v) + phase;
+			const latitude = 2.38 * v + 0.18 * Math.sin(turn * 2 - phase);
+			const pinch = 4 * turn + 2.9 * v + 0.8 * Math.sin(3 * v + turn);
+			const tucked = Math.exp(-((Math.sin(pinch) / 0.28) ** 2));
+			const crossCrease = 3 * latitude - 1.4 * turn + phase;
+			const hollow = 0.24 * tucked + 0.12 * Math.exp(-((Math.sin(crossCrease) / 0.34) ** 2));
+			const rim = Math.cos(latitude) * (1 - hollow + 0.08 * Math.sin(3 * turn - phase));
+			// A free corner springs back after the fingers release it.
+			const corner = T.MathUtils.smoothstep(u, 0.18, 0.5) *
+				T.MathUtils.smoothstep(v, 0.08, 0.5);
+			points.setXYZ(i, radius * (rim * Math.cos(turn) + 0.42 * corner),
+				radius * (0.66 * Math.sin(latitude) + 0.09 * Math.sin(pinch + latitude) + 0.30 * corner),
+				radius * (rim * Math.sin(turn) + 0.22 * corner));
 		}
 		sheet.computeVertexNormals();
-		const scrap = new T.Mesh(sheet, paper);
-		scrap.position.set(x, y, z);
-		scrap.rotation.y = angle;
-		basket.add(scrap);
+		// The visible drafts rest on earlier ones down to the willow base.
+		// Each layer turns as the basket fills and compresses the sheets below.
+		const scraps = new T.InstancedMesh(sheet, paper, 4);
+		const pose = new T.Object3D();
+		for (let layer = 0; layer < scraps.count; layer++) {
+			const twist = (3 - layer) * 1.87;
+			pose.position.set(x * Math.cos(twist) - z * Math.sin(twist),
+				0.044 + layer * (y - 0.044) / 3,
+				x * Math.sin(twist) + z * Math.cos(twist));
+			pose.rotation.set(tilt, phase + twist, 0.43 * tilt);
+			pose.scale.set(1 + (3 - layer) * 0.07, 0.92, 1);
+			pose.updateMatrix();
+			scraps.setMatrixAt(layer, pose.matrix);
+		}
+		basket.add(scraps);
 	}
 	return basket;
 }

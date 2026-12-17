@@ -18,7 +18,10 @@ export function sourceGain({ targetDbA, measuredDbFSA }: SoundLevel) {
 }
 
 export const soundLevels = {
-	footstep: { wood: level(40, -29.4), fabric: level(29, -57.6) },
+	// Median of 128 alternating neutral strides at 1.35 m/s.
+	footstep: { wood: level(40, -29.3), fabric: level(29, -57.7),
+		grass: level(34, -38.5), gravel: level(56, -32.2), stone: level(46, -34.5) },
+	outdoorBoards: level(47, -29.3),
 	tap: {
 		fabric: level(19, -59.4), drapery: level(27, -23.4),
 		leather: level(28, -46.9), paper: level(31, -43.3),

@@ -13,7 +13,6 @@ export function createBookHandling(
 	targets: T.Object3D[],
 	bookcaseBounds: T.Box3,
 	session: XRSession | undefined,
-	renderer: T.WebGLRenderer,
 	camera: T.PerspectiveCamera,
 	sound: StudyAudio,
 	rig: T.Object3D,
@@ -55,12 +54,26 @@ export function createBookHandling(
 
 	const endpapers = createEndpaperPrinter();
 	const linkAreas: PrintedLink[] = [];
+	let keyboardLinks: PrintedLink[] = [];
+	let selectedLink = -1;
 	function printHeld() {
 		if (!source) return;
 		binding.configure(source as T.Mesh, spreadIndex);
 		sheet.redraw(c => {
 			linkAreas.length = 0;
 			drawSpread(c, spreadIndex, linkAreas);
+			const unique = new Map<string | number, PrintedLink>();
+			for (const area of linkAreas) {
+				const address = area.target ?? area.href;
+				if (address !== undefined && !unique.has(address)) unique.set(address, area);
+			}
+			keyboardLinks = [...unique.values()];
+			const selected = keyboardLinks[selectedLink];
+			if (selected) {
+				c.strokeStyle = '#234f79';
+				c.lineWidth = 3;
+				c.strokeRect(selected.x - 2, selected.y - 2, selected.width + 4, 46);
+			}
 		});
 		source.userData.readRegisterPage?.(spreadIndex);
 	}
@@ -91,7 +104,7 @@ export function createBookHandling(
 			c.fillText(label, 826, 750);
 			const width = c.measureText(label).width;
 			c.fillRect(826, 755, width, 1);
-			links?.push({ x: 826, y: 722, width, href });
+			links?.push({ label, x: 826, y: 722, width, href });
 		}
 		for (let j = 0; j < entry.pages.length; j++) {
 			if (!entry.pages[j]!.length) continue;
@@ -109,18 +122,16 @@ export function createBookHandling(
 			entry.pages[j]!.forEach((line, i) => {
 				const baseline = 152 + i * 45;
 				c.fillText(line, x, baseline, 645);
-				const link = (
-					source?.userData.links as
-						{ label: string; href: string }[] | undefined
-				)?.find(l => l.label === line);
+				const link = entry.links?.find(link => link.page === j && link.line === i);
 				if (link) {
-					const width = c.measureText(line).width;
+					const width = Math.min(645, c.measureText(line).width);
 					c.fillRect(x, baseline + 5, width, 1.5);
 					links?.push({
 						x,
 						y: baseline - 32,
 						width,
 						href: link.href,
+						label: link.label,
 					});
 				}
 			});
@@ -134,10 +145,11 @@ export function createBookHandling(
 		leaf = null;
 	}
 	function turnPaper(next: number, direction: number) {
+		selectedLink = -1;
 		const previous = spreadIndex;
 		const before = (c: CanvasRenderingContext2D) => drawSpread(c, previous);
 		const after = (c: CanvasRenderingContext2D) => drawSpread(c, next);
-		leaf = turningLeaf(workshop, openFormat, sheet.width / 2, sheet.height, before, after, direction);
+		leaf = turningLeaf(workshop, openFormat, sheet.width / 2, sheet.height, before, after, direction, source?.userData.printLayer);
 		sheet.redraw(c => {
 			before(c);
 			c.save();
@@ -203,7 +215,7 @@ export function createBookHandling(
 		}
 		return T.MathUtils.clamp(fraction, 0.1, 1);
 	}
-	function openItem(obj: T.Object3D, controller: T.Object3D | null) {
+	function openItem(obj: T.Object3D, controller: T.Object3D | null, eye: T.Object3D = camera) {
 		returnItem();
 		source = obj;
 		endpapers.prepare(obj.userData.edition.id);
@@ -221,10 +233,10 @@ export function createBookHandling(
 		else cleared.y += 0.14;
 		const ed = obj.userData.edition;
 		spreadIndex = 0;
+		selectedLink = -1;
 		held.visible = true;
 		printHeld();
 		held.scale.setScalar(1);
-		const eye = session ? renderer.xr.getCamera() : camera;
 		const width = 2 * ed.width,
 			height = ed.height;
 		let inHand = false;
@@ -266,6 +278,9 @@ export function createBookHandling(
 			);
 			held.position.lerp(origin, 1 - clearance);
 			held.scale.setScalar(clearance);
+			// A world-locked XR book moves with virtual locomotion while
+			// the reader can still lean and look around it.
+			if (session) rig.attach(held);
 		}
 		openFormat.visible = false;
 		binding.fold(0);
@@ -315,21 +330,18 @@ export function createBookHandling(
 		if (!sound) return;
 		const { edition: ed } = obj.userData;
 		obj.getWorldPosition(contact);
-		if (ed.kind === 'leaflet') sound.paper(contact);
-		else sound.book(contact, ed.grams, settingDown);
+		sound.book(contact, ed.grams, settingDown);
 	}
 	function animate(now: number) {
 		if (source?.userData.canRead) {
-			if (!source.userData.canRead()) {
+			if (!source.userData.canRead() || !source.userData.edition) {
 				const book = source;
 				returnItem();
-				book.visible = false;
+				book.visible = book.userData.stocked?.() ?? false;
 				return;
 			}
-			const updated = source.userData.edition.spreads;
-			if (spreads !== updated) {
-				finishLeaf();
-				spreads = updated;
+			if (!leaf && spreads !== source.userData.edition.spreads) {
+				spreads = source.userData.edition.spreads;
 				spreadIndex = Math.min(spreadIndex, spreads.length - 1);
 				printHeld();
 			}
@@ -385,36 +397,15 @@ export function createBookHandling(
 			}
 		}
 	}
-	function readSpread(u: number, v: number) {
+	function turnPage(direction: number) {
 		if (!source || leaf) return;
 		if (phase === 'cover') {
 			phase = 'opening';
 			phaseStart = performance.now();
 			return;
 		}
-		if (phase !== 'reading') return;
-		const x = u * sheet.width,
-			y = (1 - v) * sheet.height;
-		const link = linkAreas.find(
-			area =>
-				x >= area.x &&
-				x <= area.x + area.width &&
-				y >= area.y &&
-				y <= area.y + 42
-		);
-		if (link) {
-			if (link.target !== undefined)
-				turnPaper(link.target, Math.sign(link.target - spreadIndex));
-			else if (link.href)
-				window.open(link.href, '_blank', 'noopener,noreferrer');
-			return;
-		}
-		if (Math.abs(u - 0.5) < 0.095) {
-			shelve();
-			return;
-		}
-		const direction = u > 0.5 ? 1 : -1,
-			next = spreadIndex + direction;
+		if (phase !== 'reading' || (direction > 0 && spreads[spreadIndex]?.loading)) return;
+		const next = spreadIndex + direction;
 		if (next < 0) {
 			phase = 'closing';
 			phaseStart = performance.now();
@@ -425,6 +416,48 @@ export function createBookHandling(
 			return;
 		}
 		turnPaper(next, direction);
+	}
+	function follow(link: PrintedLink) {
+		if (link.target !== undefined) turnPaper(link.target, Math.sign(link.target - spreadIndex));
+		else if (link.href) window.open(link.href, '_blank', 'noopener,noreferrer');
+	}
+	function readKey(key: string) {
+		if (!source || leaf || phase !== 'reading' || !keyboardLinks.length) return false;
+		if (key === 'Enter' && keyboardLinks[selectedLink]) {
+			follow(keyboardLinks[selectedLink]!);
+			return true;
+		}
+		if (key !== 'ArrowUp' && key !== 'ArrowDown') return false;
+		const count = keyboardLinks.length;
+		selectedLink = key === 'ArrowDown' ? (selectedLink + 1) % count :
+			(selectedLink < 0 ? count - 1 : (selectedLink + count - 1) % count);
+		printHeld();
+		return keyboardLinks[selectedLink]!.label;
+	}
+	function readSpread(u: number, v: number) {
+		if (phase !== 'reading') {
+			turnPage(u > 0.5 ? 1 : -1);
+			return;
+		}
+		if (!source || leaf) return;
+		const x = u * sheet.width,
+			y = (1 - v) * sheet.height;
+		const link = linkAreas.find(
+			area =>
+				x >= area.x &&
+				x <= area.x + area.width &&
+				y >= area.y &&
+				y <= area.y + 42
+		);
+		if (link) {
+			follow(link);
+			return;
+		}
+		if (Math.abs(u - 0.5) < 0.095) {
+			shelve();
+			return;
+		}
+		turnPage(u > 0.5 ? 1 : -1);
 	}
 	return {
 		held,
@@ -438,8 +471,9 @@ export function createBookHandling(
 			return true;
 		},
 		openItem,
-		shelve,
 		readSpread,
+		readKey,
+		turnPage,
 		close() {
 			finishLeaf();
 			returnItem();

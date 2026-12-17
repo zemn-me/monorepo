@@ -21,18 +21,22 @@ export function createSillRain({ frame, opening, lights }: Casement, random = Ma
 		blending: T.AdditiveBlending, depthWrite: false, toneMapped: false });
 	const rain = new T.LineSegments(geometry, material);
 	rain.name = 'Falling rain and sill splashes';
-	rain.frustumCulled = false;
+	// Include both ends of the live streaks, including indoor rebounds.
+	// The shafts and spray move independently of the hinged glass.
+	const localBounds = new T.Box3(), worldBounds = new T.Box3(), endpoint = new T.Vector3();
+	rain.intersectsFrustum = frustum =>
+		frustum.intersectsBox(worldBounds.copy(localBounds).applyMatrix4(rain.matrixWorld));
 	rain.raycast = () => {};
 	frame.add(rain);
 	const drops: Drop[] = [];
 	const pitch = opening.width / lights.length;
 	const cos = Math.cos(opening.yaw), sin = Math.sin(opening.yaw);
 	let carry = 0;
+	const hinges = lights.map(({hinge, leaf, width}) =>
+		({ hinge, leaf, width, angle: Number.NaN, nx: 0, nz: 1 }));
 
 	function hitsCasement(d: Drop, dx: number, dz: number) {
-		for (const { hinge, leaf, width } of lights) {
-			const angle = hinge.rotation.y;
-			const nx = Math.sin(angle), nz = Math.cos(angle);
+		for (const { hinge, leaf, width, nx, nz } of hinges) {
 			const from = (d.x - hinge.position.x) * nx + (d.z - hinge.position.z) * nz;
 			const through = dx * nx + dz * nz;
 			if (!through) continue;
@@ -94,6 +98,13 @@ export function createSillRain({ frame, opening, lights }: Casement, random = Ma
 		}
 	}
 	return function update(elapsed: number, wet: number, daylight: number, lamp: number, wind: Wind) {
+		// All rain trajectories in this tick meet the same casement planes.
+		for (const h of hinges) {
+			if (h.angle === h.hinge.rotation.y) continue;
+			h.angle = h.hinge.rotation.y;
+			h.nx = Math.sin(h.angle);
+			h.nz = Math.cos(h.angle);
+		}
 		const vx = (wind.x * cos - wind.z * sin) * 0.65;
 		const vz = (wind.x * sin + wind.z * cos) * 0.65;
 		for (let left = Math.min(elapsed, 0.12); left > 0; left -= 1 / 60)
@@ -101,15 +112,23 @@ export function createSillRain({ frame, opening, lights }: Casement, random = Ma
 		rain.visible = drops.length > 0;
 		geometry.setDrawRange(0, drops.length * 2);
 		if (!rain.visible) return;
-		for (const [i, d] of drops.entries()) {
+		localBounds.makeEmpty();
+		for (let i = 0; i < drops.length; i++) {
+			const d = drops[i]!;
 			const streak = d.spray ? 0.009 : 0.008;
 			const spill = Math.max(0, 1 - Math.max(0, outerWall - d.z) / 0.56);
 			const light = (0.29 * daylight + 0.09 * spill * lamp) * (d.spray ? 1.65 : 1);
 			positions.setXYZ(2*i, d.x, d.y, d.z);
 			positions.setXYZ(2*i+1, d.x - d.vx * streak, d.y - d.vy * streak, d.z - d.vz * streak);
+			localBounds.expandByPoint(endpoint.fromBufferAttribute(positions, 2*i));
+			localBounds.expandByPoint(endpoint.fromBufferAttribute(positions, 2*i+1));
 			colours.setXYZ(2*i, light * 0.85, light * 0.92, light);
 			colours.setXYZ(2*i+1, light * 0.18, light * 0.20, light * 0.22);
 		}
-		positions.needsUpdate = colours.needsUpdate = true;
+		for (const attribute of [positions,colours]) {
+			attribute.clearUpdateRanges();
+			attribute.addUpdateRange(0,drops.length * 6);
+			attribute.needsUpdate = true;
+		}
 	};
 }

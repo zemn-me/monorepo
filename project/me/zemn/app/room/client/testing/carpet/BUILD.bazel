@@ -1,0 +1,35 @@
+load("//bzl:rules.bzl", "bazel_lint")
+load("//js:rules.bzl", "js_test")
+load("//ts:rules.bzl", "ts_project")
+
+js_test(
+    name = "artwork_test",
+    size = "small",
+    data = [
+        ":carpet",
+        "//project/me/zemn/app/room/client:animal-carpet.js",
+    ],
+    entry_point = "artwork_test.js",
+)
+
+bazel_lint(
+    name = "bazel_lint",
+    srcs = ["BUILD.bazel"],
+)
+
+ts_project(
+    name = "carpet",
+    srcs = ["artwork_test.ts"],
+    visibility = ["//:__subpackages__"],
+    deps = [
+        "//:node_modules/@types/node",
+        "//:node_modules/puppeteer",
+        "//ts/bin/host/chromium",
+    ],
+)
+
+filegroup(
+    name = "all_ts_srcs",
+    srcs = ["artwork_test.ts"],
+    visibility = ["//:__subpackages__"],
+)

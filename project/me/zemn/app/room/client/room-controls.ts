@@ -1,4 +1,6 @@
-import { desktopWalk } from './desktop-walk.js';
+import type { createLetterEditor } from './letter-editor.js';
+import { createTrackedStride, type StepMotion } from './walking-motion.js';
+import { desktopWalk, frameTime } from './desktop-walk.js';
 import type { buildBureauLight } from './bureau-light.js';
 import type { buildReadingLights } from './reading-lights.js';
 import type { placeChairs } from './chairs.js';
@@ -7,15 +9,16 @@ import type { buildWritingDesk } from './writing-desk.js';
 import type { buildBookcase } from './bookcase.js';
 import type { createBookHandling } from './book-handling.js';
 import type { StudyAudio } from './room-audio.js';
-import { bureauX, bureauZ, floorMaterialAt, shell } from './room-dimensions.js';
+import { blocksFootprint, bureauX, bureauZ, floorMaterialAt, shell } from './room-dimensions.js';
 import { contactMaterial } from './contact-material.js';
 import { firstSolidHit } from './room-raycast.js';
 import * as T from 'three';
 
-import { gardenHeight } from './garden.js';
+import type { buildGarden } from './garden.js';
 
 export function createRoomControls({
 	ground,
+	surfaceAt,
 	curtainBlocksVisitor,
 	scene,
 	session,
@@ -26,12 +29,14 @@ export function createRoomControls({
 	sound,
 	targets,
 	floorTarget,
+	letter,
 	reading,
 	bookcase,
 	desk,
 	basket,
 	terrestrial,
 	seats,
+	fixtures,
 	lighting,
 	bureauLight,
 	leave,
@@ -46,66 +51,171 @@ export function createRoomControls({
 	targets: T.Object3D[];
 	floorTarget: T.Object3D;
 	ground: T.Object3D;
+	surfaceAt: ReturnType<typeof buildGarden>['surfaceAt'];
 	curtainBlocksVisitor: (x: number, z: number) => boolean;
 	leave: () => void;
+	letter?: ReturnType<typeof createLetterEditor>;
 	reading: ReturnType<typeof createBookHandling>;
 	bookcase: ReturnType<typeof buildBookcase>;
 	desk: ReturnType<typeof buildWritingDesk>;
 	basket: T.Object3D;
 	terrestrial: ReturnType<typeof buildTerrestrialGlobe>;
 	seats: ReturnType<typeof placeChairs>;
+	fixtures: ReturnType<typeof placeChairs>;
 	lighting: ReturnType<typeof buildReadingLights>;
 	bureauLight: ReturnType<typeof buildBureauLight>;
 }) {
 	const { bookcaseBounds } = bookcase;
 	const { drawers } = desk;
 	const contact = new T.Vector3();
+	let tracking = false;
+	let viewerAvailable = false;
 	let rigHeight = 0;
+	let onGardenGround = false;
+	// Controller selections happen between animation frames. Resolve the
+	// destination with the first visible viewer pose, including at startup.
+	let pendingRead: {time: number; open: () => void} | undefined;
+	function readReserved(time: number) {
+		return !!pendingRead && frameTime(time) >= pendingRead.time;
+	}
+	type Placement = {x: number; z: number; elevation: number; yaw?: number; footfall: boolean; seat?: (typeof seats)[number]};
+	let doorway: Placement | undefined, destination: Placement | undefined;
+	let placementRevision = 0;
 	function enterDoorway() {
+		onGardenGround = false;
+		tracking = false;
+		occupiedSeat = undefined;
 		const eye = [-1.25, 1.65, shell.north - 0.70] as const,
 			at = [0.1, 1.35, -1.49] as const;
 		if (session) {
-			rig.position.set(eye[0], rigHeight, eye[2]);
-			rig.rotation.y = Math.atan2(eye[0] - at[0], eye[2] - at[2]);
+			destination = undefined;
+			doorway = {
+				x: eye[0], z: eye[2], elevation: 0,
+				yaw: Math.atan2(eye[0] - at[0], eye[2] - at[2]), footfall: false,
+			};
 		} else {
+			// A desktop spread is placed in world space. Carry its current
+			// reader-relative pose through the doorway relocation.
+			const carried = reading.isReading && held.parent === scene;
+			if (carried) camera.attach(held);
+			placementRevision++;
 			desktop?.stand();
 			camera.position.fromArray(eye);
 			camera.rotation.order = 'YXZ';
 			camera.lookAt(...at);
+			if (carried) scene.attach(held);
 		}
 	}
-	const { held, spread, openItem, shelve } = reading;
+	const { held, spread, openItem } = reading;
 	const ray = new T.Raycaster();
-	const localHead = new T.Vector3();
-	const lastStep = new T.Vector2();
-	let tracking = false;
-	function stepAt(x: number, z: number) {
-		if (
-			x < shell.east ||
-			x > shell.west ||
-			z < shell.south ||
-			z > shell.north
-		)
-			return;
-		sound?.step({ x, y: 0.012, z }, floorMaterialAt(x, z));
+	// Three's stereo render camera is still in reference-space coordinates
+	// before render(). Keep the centre viewer pose under the locomotion rig.
+	const viewer = session ? new T.Object3D() : camera;
+	if (session) rig.add(viewer);
+	const headings: {time: number; rotation: T.Quaternion}[] = [];
+	function footing(x:number,z:number) {
+		if(inHouse(x,z)) return {height:0,material:floorMaterialAt(x,z),outdoors:false} as const;
+		return {...surfaceAt(x,z),outdoors:true};
 	}
-	function trackSteps(frame: XRFrame) {
+	const footOffset=new T.Vector3(), footOrientation=new T.Quaternion();
+	let footSide: 1 | -1 = 1;
+	const trackedStride = createTrackedStride();
+	function stepAt(x: number, z: number, motion?: StepMotion, heading = viewer.getWorldQuaternion(footOrientation)) {
+		// The shoe lands to either side of the head, including while sidestepping.
+		footOffset.set(1,0,0).applyQuaternion(heading);
+		footOffset.y=0;
+		footOffset.normalize().multiplyScalar(0.085*footSide);
+		const side = footSide;
+		footSide = side === 1 ? -1 : 1;
+		x+=footOffset.x;
+		z+=footOffset.z;
+		if(!(session ? exploring() : walkingGrounds) && !inHouse(x,z)) return;
+		const floor=footing(x,z);
+		sound?.step({x,y:floor.height+0.012,z},floor.material,floor.outdoors,side,motion);
+	}
+	let trackedSpace: XRReferenceSpace | null = null;
+	function resetTracking() {
+		viewerAvailable = tracking = false;
+		cancelPickup();
+	}
+	function observeSpace(space: XRReferenceSpace | null) {
+		if (space === trackedSpace) return;
+		trackedSpace?.removeEventListener('reset', resetTracking);
+		trackedSpace = space;
+		trackedSpace?.addEventListener('reset', resetTracking);
+		resetTracking();
+	}
+	function placeTrackedViewer(move: Placement) {
+		occupiedSeat = move.seat;
+		const previous = rig.localToWorld(contact.copy(viewer.position));
+		const moved = Math.hypot(previous.x - move.x, previous.z - move.z) > 0.025;
+		if (move.yaw !== undefined) rig.rotation.y = move.yaw;
+		// Rotate the tracked offset with the destination yaw. The head,
+		// rather than the tracking origin, lands over the chosen spot.
+		contact.copy(viewer.position).applyQuaternion(rig.quaternion);
+		rig.position.set(move.x - contact.x, rigHeight + move.elevation, move.z - contact.z);
+		onGardenGround = !inHouse(move.x, move.z);
+		if (moved || move.yaw !== undefined) tracking = false;
+		if (move.footfall && moved) stepAt(move.x, move.z);
+	}
+	function trackSteps(timestampMs: number, frame?: XRFrame) {
 		const space = renderer.xr.getReferenceSpace();
-		const pose = space && frame.getViewerPose(space);
+		observeSpace(space);
+		const pose = space && frame?.getViewerPose(space);
 		if (!pose || session?.visibilityState !== 'visible') {
+			resetTracking();
+			return;
+		}
+		viewerAvailable = true;
+		const { x, y, z } = pose.transform.position;
+		const movedInSpace = x !== viewer.position.x || z !== viewer.position.z;
+		const localHead = viewer.position.set(x, y, z);
+		const q = pose.transform.orientation;
+		viewer.quaternion.set(q.x, q.y, q.z, q.w);
+		if (doorway || destination) {
+			if (doorway) placeTrackedViewer(doorway);
+			if (destination) placeTrackedViewer(destination);
+			doorway = destination = undefined;
+		} else if(exploring()) {
+			const foot=rig.localToWorld(contact.copy(localHead));
+			const outside=!inHouse(foot.x,foot.z);
+			if(outside || onGardenGround) rig.position.y=rigHeight+footing(foot.x,foot.z).height;
+			onGardenGround=outside;
+		}
+		if (letter?.active) {
+			for (let i = 0; i < 2; i++) {
+				const hand = renderer.xr.getController(i);
+				hand.updateWorldMatrix(true, false);
+				letter.aim(i, hand.visible ? ray.setFromXRController(hand) : undefined);
+			}
+		}
+		if (session) pendingRead?.open();
+		if (!sound || pose.emulatedPosition) {
 			tracking = false;
 			return;
 		}
-		const { x, y, z } = pose.transform.position;
-		localHead.set(x, y, z);
-		if (tracking && Math.hypot(x - lastStep.x, z - lastStep.y) < 0.62)
-			return;
-		lastStep.set(x, z);
-		if (tracking) {
-			const foot = rig.localToWorld(contact.copy(localHead));
-			stepAt(foot.x, foot.z);
-		}
+		const now = timestampMs / 1000;
+		if (!tracking) headings.length = 0;
+		const heading = viewer.getWorldQuaternion(footOrientation);
+		const previous = headings.at(-1), before = headings.at(-2);
+		if (previous && before && previous.rotation.equals(heading) && before.rotation.equals(heading))
+			previous.time = now;
+		else headings.push({time: now, rotation: heading.clone()});
+		const landing = trackedStride(x, z, timestampMs, tracking);
 		tracking = true;
+		if (landing) {
+			if (landing.skipped % 2 === 1) footSide = footSide === 1 ? -1 : 1;
+			const foot = rig.localToWorld(contact.set(landing.x, 0, landing.z));
+			// Rotation may update between position samples. Locate the
+			// orientation interval containing the inferred contact time.
+			const i = headings.findLastIndex(sample => sample.time <= landing.time);
+			const from = headings[Math.max(0, i)]!, to = headings[i + 1] ?? from;
+			const fraction = to.time > from.time ? (landing.time - from.time) / (to.time - from.time) : 0;
+			footOrientation.slerpQuaternions(from.rotation, to.rotation, fraction);
+			stepAt(foot.x, foot.z, landing.motion, footOrientation);
+		}
+		if (movedInSpace) headings.splice(0, headings.length - 1);
+		else if (headings.length > 256) headings.splice(1, 1);
 	}
 	function southLimit(x: number) {
 		return x > bookcaseBounds.min.x - 0.45 &&
@@ -113,33 +223,61 @@ export function createRoomControls({
 			? bookcaseBounds.max.z + 0.75
 			: shell.south + 0.68;
 	}
+	let occupiedSeat: (typeof seats)[number] | undefined;
 	function occupied(x: number, z: number, walking = false) {
+		const from = walking ? camera.position : undefined;
 		return (
 			curtainBlocksVisitor(x, z) ||
 			Math.hypot(x - basket.position.x, z - basket.position.z) < 0.31 ||
 			(Math.abs(x) < 1.45 && z > -1.38 && z < -0.12) ||
 			(x > bureauX - 0.5 && x < bureauX + 0.52 && Math.abs(z - bureauZ) < 1.19) ||
+			fixtures.some(piece => blocksFootprint(piece, x, z, from)) ||
 			seats.some(seat => {
-				const inside = (px: number, pz: number) =>
-					Math.abs(px - seat.x) < seat.halfX &&
-					Math.abs(pz - seat.z) < seat.halfZ;
-				// Allow someone sitting in this chair to stand up and step away.
-				return (
-					inside(x, z) &&
-					!(walking && inside(camera.position.x, camera.position.z))
-				);
+				// Sitting puts the eye inside that specific seat's footprint.
+				if (seat === occupiedSeat && from && blocksFootprint(seat, from.x, from.z)) return false;
+				return blocksFootprint(seat, x, z, from);
 			})
 		);
 	}
 	const exploring = () => desk.instruments.travel.value === 'Grounds';
-	let wasExploring = false;
+	let walkingGrounds = exploring();
+	// A selection can withdraw an earlier placement before either is rendered.
+	// Resolve its access at the selection time, including delayed frame events.
+	let passageOrder = 0;
+	const passage = new Array<{time: number; order: number; grounds: boolean}>();
+	function groundsAt(time: number, order: number) {
+		return passage.findLast(change => change.time < time ||
+			(change.time === time && change.order <= order))?.grounds ?? walkingGrounds;
+	}
+	function passageChanged(event: Event) {
+		const grounds = exploring(), time = frameTime((event as CustomEvent<number>).detail);
+		// An already-indoor dial can have a future return waiting for replay.
+		// Only desktop history needs reconciliation in that case.
+		if (event.type === 'revoke' && !passage.some(change => change.time > time)) return;
+		if (desktop) {
+			const next = passage.findLastIndex(change => change.time <= time) + 1;
+			// Discard later-dated dial input already superseded by this change.
+			passage.splice(next);
+			if (groundsAt(time, passageOrder) === grounds) return;
+			const transition = {time, order: ++passageOrder, grounds};
+			passage.push(transition);
+			const applies = () => passage.includes(transition);
+			if (!grounds) desktop.cancelPlacements(time, applies);
+			desktop.interactAt(time, () => {
+				if (!applies()) return;
+				walkingGrounds = grounds;
+				if (!grounds) enterDoorway();
+			});
+		} else if (!grounds) enterDoorway();
+	}
 	const inHouse = (x: number, z: number) =>
 		x > shell.east - 0.07 && x < shell.west + 0.07 && z >= shell.south - 0.07 && z <= shell.north + 0.07;
 	function withinGrounds(x: number, z: number) {
-		return inHouse(x, z) || (Math.abs(x) <= 72 && z <= 0 && z >= -75);
+		// Leave room to walk around the west meadow’s far bank at z = 34 m.
+		return Math.abs(x) <= 72 && z >= -75 && z <= 40;
 	}
 	function canStand(x: number, z: number) {
-		if (exploring()) return withinGrounds(x, z);
+		if (walkingGrounds) return withinGrounds(x, z);
 		return (
 			x >= shell.east + 0.24 && x <= shell.west - 0.24 &&
 			z >= southLimit(x) &&
@@ -147,32 +285,43 @@ export function createRoomControls({
 			!occupied(x, z, true)
 		);
 	}
-	function walk(point: T.Vector3) {
-		const free = exploring();
-		if (free && !withinGrounds(point.x, point.z)) return;
-		const x = free ? point.x : T.MathUtils.clamp(point.x, shell.east + 0.24, shell.west - 0.24);
-		const z = free
-			? point.z
-			: T.MathUtils.clamp(point.z, southLimit(x), shell.north - 0.24);
-		if (!free && occupied(x, z)) return;
-		const elevation = free && !inHouse(x, z) ? gardenHeight(x, z) : 0;
-		placeViewer(x, z, elevation);
-	}
-	function placeViewer(x: number, z: number, elevation: number) {
-		const old = session
-			? rig.localToWorld(contact.copy(localHead))
-			: camera.position;
-		const moved = Math.hypot(old.x - x, old.z - z) > 0.025;
+	function walk(point: T.Vector3, time: number, requiresGrounds: boolean) {
+		function targetFor(grounds: boolean) {
+			if (grounds) return withinGrounds(point.x, point.z)
+				? {x: point.x, z: point.z, elevation: footing(point.x, point.z).height} : undefined;
+			if (requiresGrounds) return;
+			const x = T.MathUtils.clamp(point.x, shell.east + 0.24, shell.west - 0.24);
+			const z = T.MathUtils.clamp(point.z, southLimit(x), shell.north - 0.24);
+			if (!occupied(x, z)) return {x, z, elevation: 0};
+		}
+		const eye = viewer.getWorldPosition(contact);
+		const underfoot = (target: ReturnType<typeof targetFor>) =>
+			!!target && !occupiedSeat && Math.hypot(eye.x - target.x, eye.z - target.z) <= 0.025;
 		if (session) {
-			// Place the tracked viewer, including their offset from the XR origin, at the destination.
-			rig.position.set(
-				rig.position.x + x - old.x,
-				rigHeight + elevation,
-				rig.position.z + z - old.z
-			);
-			tracking = false;
-		} else camera.position.set(x, (desktop?.eyeHeight ?? 1.61) + elevation, z);
-		if (moved) stepAt(x, z);
+			const target = targetFor(exploring());
+			if (target) destination = underfoot(target) ? undefined : {...target, footfall: true};
+			return;
+		}
+		// Capture intent against the displayed viewer before replay moves it.
+		const study = targetFor(false), grounds = targetFor(true);
+		const stayInStudy = underfoot(study), stayInGrounds = underfoot(grounds);
+		if (!grounds && !study) return;
+		const displayedPlacement = placementRevision;
+		const order = passageOrder, timestamp = frameTime(time);
+		desktop?.placeAt(time, () => {
+			const target = walkingGrounds ? grounds : study;
+			if (!target) return;
+			// A click under the displayed feet preserves continuous walking. If
+			// another placement was shown since the click, return to its point.
+			if (displayedPlacement === placementRevision && (walkingGrounds ? stayInGrounds : stayInStudy)) return;
+			placementRevision++;
+			const {x, z, elevation} = target;
+			occupiedSeat = undefined;
+			const moved = Math.hypot(camera.position.x - x, camera.position.z - z) > 0.025;
+			if (moved) desktop?.resetStride();
+			camera.position.set(x, (desktop?.eyeHeight ?? 1.61) + elevation, z);
+			if (moved) stepAt(x, z);
+		}, () => groundsAt(timestamp, order) ? stayInGrounds : stayInStudy);
 	}
 	function availableTarget(obj: T.Object3D) {
 		if (obj === spread || (obj === ground && !exploring())) return false;
@@ -180,8 +329,8 @@ export function createRoomControls({
 			if (!p.visible) return false;
 		return true;
 	}
-	function mechanismAtRay() {
-		if (reading.isReading) return null;
+	function mechanismAtRay(time = performance.now()) {
+		if (readReserved(time) || reading.isReading) return null;
 		const hit = ray.intersectObjects(
 			targets.filter(availableTarget),
 			false
@@ -221,26 +370,83 @@ export function createRoomControls({
 		}
 		return false;
 	}
-	function moveDrawer(hit: T.Intersection, open: boolean) {
-		const result = desk.setDrawerOpen(hit.object.userData.drawer, open);
+	function moveDrawer(hit: T.Intersection, open: boolean, time: number) {
+		const result = desk.setDrawerOpen(hit.object.userData.drawer, open, time);
 		if (result === 'locked') sound?.lockedDrawer(hit.point);
 		return result;
 	}
+	let pendingPickup: { book: T.Object3D } | undefined;
+	function tapSolid(hit: T.Intersection | undefined) {
+		if (!(hit?.object instanceof T.Mesh)) return;
+		const materials = hit.object.material;
+		const material = Array.isArray(materials) ? materials[hit.face?.materialIndex ?? 0] : materials;
+		if (material) sound?.tap(hit.point, contactMaterial(material));
+	}
+	function cancelPickup() {
+		if (!pendingPickup) return false;
+		pendingPickup.book.userData.closeRegister();
+		pendingPickup = undefined;
+		return true;
+	}
+	function readSelection(obj: T.Object3D, controller: T.Object3D | null, time: number) {
+		if (obj.userData.canRead && !obj.userData.canRead()) return;
+		const open = () => {
+			if (pendingRead?.open !== open) return;
+			pendingRead = undefined;
+			if (reading.isReading || (obj.userData.canRead && !obj.userData.canRead())) return;
+			if (!obj.userData.openRegister) { openItem(obj, controller, viewer); return; }
+			const request = { book: obj };
+			pendingPickup = request;
+			void obj.userData.openRegister().then((loaded: boolean) => {
+				if (pendingPickup !== request) return;
+				pendingPickup = undefined;
+				if (loaded && obj.userData.canRead()) openItem(obj, controller?.visible ? controller : null, viewer);
+			});
+		};
+		// Reserve the selection until earlier travel has placed the viewer.
+		// The selected register still checks its live access when it opens.
+		pendingRead = {time: frameTime(time), open};
+		if (desktop) {
+			desktop.releaseForReading(time);
+			desktop.interactAt(time, open);
+		}
+		else if (!doorway && !destination) open();
+	}
+	function putDownBook() {
+		if (cancelPickup()) return true;
+		if (!pendingRead) return reading.putDownBook();
+		pendingRead = undefined;
+		return true;
+	}
 	function pick(
 		controller: T.Object3D | null = null,
-		selectedHit: T.Intersection | null = null
+		selectedHit: T.Intersection | null = null,
+		time = performance.now()
 	) {
+		if (readReserved(time) || (session && !viewerAvailable)) return;
+		if (letter?.active) { letter.pick(ray); return; }
 		const hit =
 			selectedHit ||
 			ray.intersectObjects(
 				reading.isReading ? [spread] : targets.filter(availableTarget),
 				false
 			)[0];
+		if (pendingPickup && pendingPickup.book === hit?.object && pendingPickup.book.userData.canRead()) return;
+		cancelPickup();
 		if (!reading.isReading) {
 			// Prevent reaching through a desk or a shelf to an object on the far side.
 			const solidHit = firstSolidHit(ray, scene, rig, held, floorTarget);
 			const blocked =
 				solidHit && hit && solidHit.distance + 0.018 < hit.distance;
+			if (hit && !blocked && hit.object.userData.writeLetter && letter) {
+				desktop?.releaseForReading(time);
+				letter.open(viewer);
+				return;
+			}
+			if (hit && !blocked && hit.object.userData.useFitting) {
+				if (hit.object.userData.useFitting(hit.point) !== true) tapSolid(solidHit);
+				return;
+			}
 			if (hit && !blocked && hit.object.userData.toggleCurtain) {
 				hit.object.userData.toggleCurtain();
 				sound?.tap(hit.point, 'drapery');
@@ -252,27 +458,14 @@ export function createRoomControls({
 				return;
 			}
 			const drawer = hit && drawers[hit.object.userData.drawer];
-			if (hit && drawer && !blocked && moveDrawer(hit, !drawer.open) === 'locked')
+			if (hit && drawer && !blocked && moveDrawer(hit, !drawer.open, time) === 'locked')
 				return;
-			if (
-				solidHit?.object instanceof T.Mesh &&
-				(hit?.object !== floorTarget || blocked)
-			) {
-				const materials = solidHit.object.material;
-				const material = Array.isArray(materials)
-					? materials[solidHit.face?.materialIndex ?? 0]
-					: materials;
-				if (material)
-					sound?.tap(solidHit.point, contactMaterial(material));
+			if (hit?.object !== floorTarget || blocked) tapSolid(solidHit);
+			if (hit && (hit.object === floorTarget || hit.object === ground)) {
+				if (!blocked || exploring()) walk(hit.point, time, Boolean(blocked) || hit.object === ground);
+				return;
 			}
-			if (
-				blocked &&
-				!(
-					exploring() &&
-					(hit.object === ground || hit.object === floorTarget)
-				)
-			)
-				return;
+			if (blocked) return;
 		}
 		if (!hit) return;
 		if (reading.isReading) {
@@ -282,15 +475,8 @@ export function createRoomControls({
 		}
 		const obj = hit.object,
 			data = obj.userData;
-		if (data.useFitting) {
-			data.useFitting();
-			return;
-		}
 		if (data.openRegister) {
-			if (data.openRegister()) {
-				desktop?.release();
-				openItem(obj, controller);
-			}
+			readSelection(obj, controller, time);
 			return;
 		}
 		if (data.toggleSash) {
@@ -301,27 +487,23 @@ export function createRoomControls({
 			data.chartDrawer.open = !data.chartDrawer.open;
 			return;
 		}
-		if (obj === floorTarget || obj === ground) {
-			walk(hit.point);
-			return;
-		}
 		if (data.drawer !== undefined) return;
 		if (data.year || data.title) {
-			desktop?.release();
-			openItem(obj, controller);
+			readSelection(obj, controller, time);
 			return;
 		}
 		if (data.action === 'sit') {
 			const { x, z, angle, lookAt } = data.seat;
+			const seat = seats.find(seat => blocksFootprint(seat, x, z));
 			if (session) {
-				tracking = false;
-				rig.position.set(x, rigHeight - 0.43, z);
-				rig.rotation.y = angle;
-			} else {
+				destination = {x, z, elevation: -0.43, yaw: angle, footfall: false, seat};
+			} else desktop?.placeAt(time, () => {
+				placementRevision++;
+				occupiedSeat = seat;
 				desktop?.stand();
 				camera.position.set(x, 1.21, z);
 				camera.lookAt(lookAt);
-			}
+			});
 			return;
 		}
 		if (data.action === 'leave') {
@@ -331,7 +513,7 @@ export function createRoomControls({
 		}
 		if (data.pressSwitch) {
 			sound?.switchSound(obj.getWorldPosition(contact), false);
-			data.pressSwitch();
+			data.pressSwitch(time);
 			return;
 		}
 
@@ -353,6 +535,8 @@ export function createRoomControls({
 	let desktop: ReturnType<typeof desktopWalk> | undefined;
 	let observer: ResizeObserver | undefined;
 	async function connect(close: () => void) {
+		desk.instruments.passageChanges.addEventListener('change', passageChanged);
+		desk.instruments.passageChanges.addEventListener('revoke', passageChanged);
 		if (session) {
 			renderer.xr.enabled = true;
 			let space: XRReferenceSpaceType = 'local-floor';
@@ -394,13 +578,13 @@ export function createRoomControls({
 					mechanism = null;
 				});
 				hand.addEventListener('squeeze', () => {
-					if (reading.isReading) shelve();
-					else {
+					if (!putDownBook()) {
 						ray.setFromXRController(hand);
 						pick(hand);
 					}
 				});
 			}
+			session.addEventListener('visibilitychange', resetTracking);
 			session.addEventListener('end', close, { once: true });
 			await renderer.xr.setSession(session);
 		} else {
@@ -417,31 +601,48 @@ export function createRoomControls({
 			observer.observe(stage);
 			resize();
 			const el = renderer.domElement;
+			const centre = new T.Vector2();
+			el.setAttribute('aria-label', stage.closest('dialog')?.getAttribute('aria-label') ?? 'Reading room');
+			el.setAttribute('aria-keyshortcuts', 'ArrowLeft ArrowRight ArrowUp ArrowDown Enter');
 			desktop = desktopWalk(
 				el,
 				camera,
-				() => reading.isReading,
+				time => reading.isReading || !!pendingPickup || !!letter?.active || (time !== undefined && readReserved(time)),
 				canStand,
-				stepAt
+				(x, z) => {
+					if (occupiedSeat && !blocksFootprint(occupiedSeat, x, z)) occupiedSeat = undefined;
+					return walkingGrounds && !inHouse(x, z) ? surfaceAt(x, z).height : 0;
+				},
+				stepAt,
+				key => {
+					if (!reading.isReading || letter?.active) return false;
+					if (key !== 'ArrowLeft' && key !== 'ArrowRight') return reading.readKey(key);
+					reading.turnPage(key === 'ArrowRight' ? 1 : -1);
+					return true;
+				},
+				time => { desktop!.aim(ray, centre, time); pick(null, null, time); }
 			);
-			const centre = new T.Vector2();
+			letter?.onShortcut(() => {
+				putDownBook();
+				desktop?.releaseForReading(performance.now());
+				letter.open(viewer);
+			});
 			let start: {
 				x: number;
 				y: number;
-				yaw: number;
-				pitch: number;
-				lastX?: number;
+				lastX: number;
+				lastY: number;
+				turn: ReturnType<ReturnType<typeof desktopWalk>['beginDrag']>;
 				leaf: ReturnType<typeof paperAtRay>;
 				mechanism: ReturnType<typeof mechanismAtRay>;
 			} | null = null;
 			function aim(e: PointerEvent) {
 				const r = el.getBoundingClientRect();
-				ray.setFromCamera(
+				desktop?.aim(ray,
 					new T.Vector2(
 						((e.clientX - r.left) / r.width) * 2 - 1,
 						1 - ((e.clientY - r.top) / r.height) * 2
-					),
-					camera
+					), e.timeStamp
 				);
 			}
 			el.onpointerdown = e => {
@@ -450,10 +651,12 @@ export function createRoomControls({
 					desktop?.capture();
 					return;
 				}
-				if (desktop?.locked()) {
+				const mode = desktop?.pointerMode();
+				if (mode === 'releasing') return;
+				if (desktop && mode === 'look') {
 					if (e.button === 0) {
-						ray.setFromCamera(centre, camera);
-						pick();
+						desktop.aim(ray, centre, e.timeStamp);
+						pick(null, null, e.timeStamp);
 					}
 					return;
 				}
@@ -461,16 +664,18 @@ export function createRoomControls({
 				start = {
 					x: e.clientX,
 					y: e.clientY,
-					yaw: camera.rotation.y,
-					pitch: camera.rotation.x,
+					lastX: e.clientX,
+					lastY: e.clientY,
+					turn: desktop!.beginDrag(e.timeStamp),
 					leaf: paperAtRay(),
-					mechanism: mechanismAtRay(),
+					mechanism: mechanismAtRay(e.timeStamp),
 				};
 				el.setPointerCapture(e.pointerId);
 			};
 			el.onpointermove = e => {
+				if (readReserved(e.timeStamp)) return;
 				if (start?.mechanism?.object.userData.action === 'globe') {
-					const dx = e.clientX - (start.lastX ?? start.x);
+					const dx = e.clientX - start.lastX;
 					terrestrial.spin(dx * 0.012);
 					start.lastX = e.clientX;
 					return;
@@ -482,19 +687,16 @@ export function createRoomControls({
 					start.mechanism
 				)
 					return;
-				const yaw = start.yaw - (e.clientX - start.x) * 0.004;
-				const pitch = T.MathUtils.clamp(
-					start.pitch - (e.clientY - start.y) * 0.004,
-					-1.49,
-					1.49
-				);
-				camera.rotation.set(pitch, yaw, 0, 'YXZ');
+				start.turn(e.timeStamp, (start.y - start.lastY) * 0.004, (start.y - e.clientY) * 0.004, (start.lastX - e.clientX) * 0.004);
+				start.lastX = e.clientX;
+				start.lastY = e.clientY;
 			};
 			el.onpointercancel = () => {
 				start = null;
 			};
 			el.onpointerup = e => {
 				if (!start) return;
+				if (readReserved(e.timeStamp)) { start = null; return; }
 				const drag = Math.hypot(
 					e.clientX - start.x,
 					e.clientY - start.y
@@ -508,41 +710,33 @@ export function createRoomControls({
 						const data = mechanism.object.userData;
 						if (data.chartDrawer) data.chartDrawer.open = dy > 0;
 						else if (data.drawer !== undefined)
-							moveDrawer(mechanism, dy > 0);
+							moveDrawer(mechanism, dy > 0, e.timeStamp);
 						else if (data.action === 'lamp' && dy > 0)
 							pick(null, mechanism);
 					} else dragLeaf(touch);
 					return;
 				}
-				const r = el.getBoundingClientRect();
-				ray.setFromCamera(
-					new T.Vector2(
-						((e.clientX - r.left) / r.width) * 2 - 1,
-						1 - ((e.clientY - r.top) / r.height) * 2
-					),
-					camera
-				);
-				pick();
+				pick(null, null, e.timeStamp);
 			};
 		}
 	}
 	return {
-		connect,
+		connect, putDownBook,
+		get bookInUse() { return !!pendingRead || !!pendingPickup || reading.isReading; },
+		get viewer() { return !session || viewerAvailable ? viewer : undefined; },
 		trackSteps,
-		advance(dt: number) {
-			const free = exploring();
-			if (wasExploring && !free) enterDoorway();
-			wasExploring = free;
-			desktop?.advance(dt);
-			if (
-				free &&
-				!session &&
-				!inHouse(camera.position.x, camera.position.z)
-			)
-				camera.position.y =
-					(desktop?.eyeHeight ?? 1.61) + gardenHeight(camera.position.x, camera.position.z);
+		advance(dt: number, elapsed: number, timestampMs: number) {
+			desktop?.advance(dt, elapsed, timestampMs);
+			const last = passage.findLastIndex(change => change.time <= timestampMs);
+			if (last >= 0) passage.splice(0, last + 1);
 		},
 		disconnect() {
+			cancelPickup();
+			desk.instruments.passageChanges.removeEventListener('change', passageChanged);
+			desk.instruments.passageChanges.removeEventListener('revoke', passageChanged);
+			pendingRead = undefined;
+			session?.removeEventListener('visibilitychange', resetTracking);
+			observeSpace(null);
 			observer?.disconnect();
 			desktop?.disconnect();
 		},

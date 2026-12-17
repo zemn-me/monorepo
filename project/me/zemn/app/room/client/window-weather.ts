@@ -1,3 +1,8 @@
+import { seededRandom } from '#root/ts/math/random/seeded.js';
+import { cullGardenForViewer } from './garden-visibility.js';
+import { captureReflectionFace } from './cube-reflection.js';
+import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js';
+import { windowSill, windowHead } from './room-dimensions.js';
 import { createSillRain } from './sill-rain.js';
 import type { Wind } from './wind.js';
 import type { buildSashWindow } from './sash-window.js';
@@ -5,9 +10,33 @@ import { climateTransition } from './climate-transition.js';
 import type { Climate, LocalEnvironment } from './weather.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
-import { buildGarden } from './garden.js';
+import { type GardenSurfaces, type GardenSpecimens, buildGarden } from './garden.js';
 import { studyClimate } from './weather.js';
 import { createWindowRain } from './window-rain.js';
+
+const coolWindowSky = new T.Color(0xdceaff);
+const lastLight = new T.Color(1.0, 0.46, 0.20);
+
+// The horizon glow is a broad source, still visible for a while after
+// the direct beam drops below the sill. Cloud scatters it across the sky.
+function lightAperture(light: T.RectAreaLight, horizonBearing: T.Vector3, sun: T.Vector3, weather: Climate) {
+	const horizontal = Math.hypot(sun.x,sun.z);
+	const facing = horizontal ? horizonBearing.dot(sun)/horizontal : 0;
+	const toward = (1+facing)*0.5;
+	const twilight = weather.twilight * (1-0.80*weather.cloud);
+	const glow = twilight * (0.12+0.80*toward*toward);
+	light.color.copy(coolWindowSky).lerp(lastLight,glow);
+	light.intensity = weather.daylight*(5.5+2*weather.cloud) * (1+twilight*(2.8*toward*toward-0.45));
+}
+
+export function windowReflection(opening: { x: number; z: number; yaw: number }) {
+	const normal = new T.Vector3(Math.sin(opening.yaw), 0, Math.cos(opening.yaw));
+	const camera = new T.PerspectiveCamera(100, 4 / 3, 0.04, 30);
+	camera.position.set(opening.x, 1.8, opening.z).addScaledVector(normal, 0.07);
+	camera.lookAt(camera.position.clone().add(normal));
+	const target = new T.WebGLRenderTarget(1024, 768, { type: T.HalfFloatType });
+	return { camera, normal, target };
+}
 
 export function buildWindowWeather(
 	workshop: SceneWorkshop,
@@ -18,76 +47,147 @@ export function buildWindowWeather(
 	skyLight: T.HemisphereLight,
 	skyColour: T.Color,
 	windows: readonly ReturnType<typeof buildSashWindow>[],
-	targets: T.Object3D[]
+	targets: T.Object3D[],
+	orchardSpecimen: GardenSpecimens,
+	gardenSurfaces: GardenSurfaces
 ) {
-	const { scene, mesh } = workshop;
-	function snowflakes(window: (typeof windows)[number], index: number) {
-		const vertices = [],
-			indices = [];
-		let seed = 131 + 71 * index;
-		const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-		for (let i = 0; i < 125; i++) {
-			const x = (random() - 0.5) * (window.opening.width + 1.2),
-				y = random() * 3.2,
-				z = -random() * 0.78;
-			const radius = 0.004 + random() * 0.006,
-				length = radius * 1.7;
-			const k = vertices.length / 3;
-			vertices.push(
-				x - radius,
-				y,
-				z,
-				x + radius,
-				y,
-				z,
-				x + radius,
-				y + length,
-				z,
-				x - radius,
-				y + length,
-				z
-			);
-			indices.push(k, k + 1, k + 2, k, k + 2, k + 3);
+	const { scene } = workshop;
+	// The sky subtends a different solid angle at each work surface. The
+	// luminous rectangles fill the clear openings between the curtain edges.
+	RectAreaLightUniformsLib.init();
+	const apertures = windows.map(({opening}) => {
+		const light = new T.RectAreaLight(0xdceaff,0,opening.width,windowHead-windowSill);
+		light.position.set(opening.x, (windowHead+windowSill)/2, opening.z);
+		light.rotation.y = Math.PI + opening.yaw;
+		scene.add(light);
+		return light;
+	});
+	const horizonBearings = windows.map(({opening})=>new T.Vector3(-Math.sin(opening.yaw),0,-Math.cos(opening.yaw)));
+	const glassWidth = windows.reduce((sum,{opening})=>sum+opening.width,0);
+	// Brass and polished hide reflect the lit furniture around them. The
+	// exterior probe belongs to the sash and cannot describe the room interior.
+	const roomReflection = new T.WebGLCubeRenderTarget(128, {type: T.HalfFloatType});
+	const roomProbe = new T.CubeCamera(0.10, 55, roomReflection);
+	roomProbe.position.set(-0.65, 1.35, 0.05);
+	const snowGeometries: T.BufferGeometry[] = [];
+	function snowflakes({ opening }: (typeof windows)[number], index: number) {
+		const random = seededRandom(131 + 71 * index);
+		const count = 240, width = opening.width + 3, height = 4, depth = 3.8;
+		const positions = new Float32Array(count * 3);
+		const speeds = new Float32Array(count);
+		for (let i = 0; i < count; i++) {
+			positions[3*i] = (random() - 0.5) * width;
+			positions[3*i+1] = random() * height;
+			positions[3*i+2] = -0.3 - random() * depth;
+			speeds[i] = 0.35 + random() * 0.65;
 		}
-		const geo = new T.BufferGeometry();
-		geo.setAttribute('position', new T.Float32BufferAttribute(vertices, 3));
-		geo.setIndex(indices);
-		geo.computeVertexNormals();
-		const material = new T.MeshBasicMaterial({
-			color: 0xc6d5dd,
-			side: T.DoubleSide,
+		// Keep one trajectory array. Rotating the GPU buffers lets a queued
+		// WebGL draw finish reading a previous frame while this one uploads.
+		const buffers = Array.from({ length: 3 }, () => {
+			const geometry = new T.BufferGeometry();
+			geometry.setAttribute('position', new T.BufferAttribute(positions, 3).setUsage(T.DynamicDrawUsage));
+			return geometry;
 		});
-		return [0, 1].map(() => {
-			const o = mesh(geo, material, 0, 0, 0);
-			o.rotation.y = window.opening.yaw;
-			o.visible = false;
-			o.castShadow = o.receiveShadow = false;
-			return o;
+		snowGeometries.push(...buffers);
+		let slot = 0;
+		const material = new T.PointsMaterial({
+			size: 0.011, color: 0xffffff, transparent: true, depthWrite: false,
+			map: workshop.surface(32, 32, (c) => {
+				const flake = c.createRadialGradient(16,16,0,16,16,15);
+				flake.addColorStop(0, 'white');
+				flake.addColorStop(1, 'rgba(255,255,255,0)');
+				c.fillStyle = flake;
+				c.fillRect(0,0,32,32);
+			}).texture,
 		});
+		const flakes = new T.Points(buffers[slot]!, material);
+		flakes.position.set(opening.x, 0, opening.z);
+		flakes.rotation.y = opening.yaw;
+		flakes.visible = false;
+		scene.add(flakes);
+		const cos = Math.cos(opening.yaw), sin = Math.sin(opening.yaw);
+		return (now: number, dt: number, wind: Wind, w: Climate) => {
+			flakes.visible = w.kind === 'snow';
+			if (!flakes.visible) return;
+			material.opacity = 0.08 + w.daylight * 0.84;
+			const along = wind.x * cos - wind.z * sin, inward = wind.x * sin + wind.z * cos;
+			for (let i = 0; i < count; i++) {
+				const k = i * 3;
+				positions[k] = T.MathUtils.euclideanModulo(positions[k]! + width/2
+					+ dt * (0.5 * along + 0.16 * Math.sin(now*0.0016 + i)), width) - width/2;
+				positions[k+1] = T.MathUtils.euclideanModulo(positions[k+1]! - dt * speeds[i]!, height);
+				positions[k+2] = -0.3 - T.MathUtils.euclideanModulo(-0.3 - positions[k+2]! - dt * 0.5 * inward, depth);
+			}
+			slot = (slot + 1) % buffers.length;
+			const next = buffers[slot]!;
+			// Share the first rendered field's culling bound across all slots.
+			next.boundingSphere = flakes.geometry.boundingSphere;
+			flakes.geometry = next;
+			next.getAttribute('position').needsUpdate = true;
+		};
 	}
 	const snow = windows.map(snowflakes);
-	// Capture each wall's view of the room before either pane is glazed.
-	const probes = windows.map(({ opening }) => {
-		const normal = new T.Vector3(Math.sin(opening.yaw), 0, Math.cos(opening.yaw));
-		const camera = new T.PerspectiveCamera(100, 4 / 3, 0.04, 30);
-		camera.position.set(opening.x, 1.8, opening.z).addScaledVector(normal, 0.07);
-		camera.lookAt(camera.position.clone().add(normal));
-		const target = new T.WebGLRenderTarget(1024, 768, { samples: 2 });
-		renderer.setRenderTarget(target);
-		renderer.render(scene, camera);
-		return { camera, normal, target };
-	});
-	renderer.setRenderTarget(null);
-	const garden = buildGarden(scene);
+	// Each sash has a room-facing view at its installed position.
+	const probes = windows.map(({ opening }) => windowReflection(opening));
+	const garden = buildGarden(scene, orchardSpecimen, gardenSurfaces);
 	const rain = windows.flatMap((window, index) => {
 		const { target, camera, normal } = probes[index]!;
-		return window.lights.map(light =>
+		// The separate casements keep the same 30 Hz physical step. Offset
+		// their phases so their collision work and uploads are spread out.
+		return window.lights.map((light, pane) =>
 			createWindowRain(
 				light, garden.target.texture, target.texture,
-				camera.position, normal, lights, targets
+				camera.position, normal, targets, (pane + 0.5 * index) / window.lights.length
 			)
 		);
 	});
+	const captureCount = 6 + probes.length;
+	let reflectionKey = '', nextProbeCheck = 0, nextFace = captureCount;
+	function updateRoomReflection(now: number, initial = false) {
+		if (nextFace === captureCount) {
+			if ((!initial && transition.moving) || now < nextProbeCheck) return;
+			nextProbeCheck = now + 250;
+			const state = [Math.round(diffuseSky * 30), ...apertures.map(light => Math.round(light.width * 12)),
+				...windows.flatMap(window => window.lights.map(light => Math.round(light.hinge.rotation.y * 4))),
+				...lights.map(light => Math.round(light.intensity * 10)),
+				Math.round(transition.sun.x * 20), Math.round(transition.sun.z * 20)].join('/');
+			if (state === reflectionKey) return;
+			reflectionKey = state;
+			nextFace = 0;
+		}
+		// Spread the six views across animation frames. Standard materials
+		// keep their previous filtered reflection until the cube is complete.
+		if (nextFace < 6) {
+			const environment = scene.environment;
+			scene.environment = null;
+			try {
+				captureReflectionFace(renderer, scene, roomProbe, nextFace);
+			} finally {
+				scene.environment = environment;
+			}
+			if (++nextFace === 6) scene.environment = roomReflection.texture;
+			return;
+		}
+		const probe = probes[nextFace - 6]!;
+		const target = renderer.getRenderTarget(), face = renderer.getActiveCubeFace();
+		const mip = renderer.getActiveMipmapLevel(), xr = renderer.xr.enabled;
+		try {
+			// Capture first-bounce radiance. Keep the iron, leading and view
+			// outdoors in the adjacent opening, and avoid sampling our target.
+			for (const pane of rain) pane.setGlazingVisible(false);
+			renderer.xr.enabled = false;
+			renderer.setRenderTarget(probe.target);
+			renderer.render(scene, probe.camera);
+		} finally {
+			renderer.setRenderTarget(target, face, mip);
+			renderer.xr.enabled = xr;
+			for (const pane of rain) pane.setGlazingVisible(true);
+		}
+		nextFace++;
+	}
+	function primeReflection(now: number) {
+		for (let face = 0; face < captureCount; face++) updateRoomReflection(now, true);
+	}
 	const sillRain = windows.map(window => createSillRain(window));
 	const transition = climateTransition();
 	let climate: Climate, climateDate: Date;
@@ -110,6 +210,7 @@ export function buildWindowWeather(
 	function applyClimate() {
 		const w = transition.current;
 		setWeatherInstruments(w);
+		apertures.forEach((light,i)=>lightAperture(light,horizonBearings[i]!,transition.sun,w));
 		// The hemisphere light represents diffuse sky through the window.
 		diffuseSky = 0.14 + w.daylight * (0.52 + 0.34 * w.cloud);
 		garden.setWindowLight(skyLight, diffuseSky, uncovered);
@@ -118,7 +219,7 @@ export function buildWindowWeather(
 			0.0015 + 0.27 * w.daylight,
 			0.003 + 0.34 * w.daylight
 		);
-		scene.environmentIntensity = 0.12 + 0.26 * w.daylight;
+		scene.environmentIntensity = 1;
 		sun.color.setRGB(1, 0.91 - 0.29 * w.twilight, 0.79 - 0.34 * w.twilight);
 		garden.update(
 			w,
@@ -132,35 +233,49 @@ export function buildWindowWeather(
 	}
 	function falling(now: number, elapsed: number, wind: Wind) {
 		const w = transition.current;
+		garden.sway(now, wind);
 		const lamp = Math.min(1, lights.reduce((sum, light) => sum + light.intensity, 0));
 		for (const update of sillRain) update(elapsed, w.kind === 'rain' ? w.wet : 0, w.daylight, lamp, wind);
 		for (const pane of rain) pane.update(elapsed, transition.current, wind);
-		snow.forEach((flakes, index) => {
-			const { opening } = windows[index]!;
-			const { normal } = probes[index]!;
-			for (const [i, o] of flakes.entries()) {
-				o.visible = climate.kind === 'snow';
-				o.position.set(opening.x, 0.9 - ((now * 0.00041) % 3.2) + i * 3.2, opening.z);
-				o.position.addScaledVector(normal, -0.49);
-				o.translateX(0.075 * Math.sin(now * 0.0008 + i + index));
-			}
-		});
+		for (const update of snow) update(now, Math.min(elapsed, 0.1), wind, w);
 	}
 	return {
 		updateClimate,
-		advance(now: number, openFraction: number) {
-			const curtainsMoved = uncovered !== openFraction;
-			uncovered = openFraction;
+		primeReflection,
+		restoreLighting(now: number) {
+			garden.restoreLighting(renderer);
+			reflectionKey = '';
+			nextProbeCheck = -Infinity;
+			nextFace = captureCount;
+			if (climate) primeReflection(now);
+		},
+		advance(now: number, widths: readonly number[]) {
+			const previousUncovered = uncovered;
+			uncovered = widths.reduce((sum, width) => sum + width, 0) / glassWidth;
 			if (transition.moving) {
 				progress = transition.sample(now);
 				applyClimate();
-			} else if (curtainsMoved) garden.setWindowLight(skyLight, diffuseSky, uncovered);
+			} else if (uncovered !== previousUncovered) {
+				garden.setWindowLight(skyLight, diffuseSky, uncovered);
+			}
+			apertures.forEach((light,i) => {
+				light.width = Math.max(0.001,widths[i]!);
+			});
+			if (!garden.advanceReflection(renderer)) updateRoomReflection(now);
 			return transition.current;
 		},
 		falling,
+		cullGardenForViewer(viewer: T.Camera) {
+			cullGardenForViewer(renderer, scene, garden.objects, viewer, () => sun.shadow.needsUpdate || garden.sunShadow.needsUpdate ||
+				lights.some(light => (light instanceof T.SpotLight || light instanceof T.PointLight) && light.shadow.needsUpdate));
+		},
+		snowGeometries,
+		gardenShadow: garden.sunShadow,
 		exterior: garden.target,
-		ground: garden.turf,
-		reflections: probes.map(probe => probe.target),
+		ground: garden.groundTarget,
+		setPassage: garden.setPassage,
+		surfaceAt: garden.surfaceAt,
+		reflections: [roomReflection, ...probes.map(probe => probe.target)],
 		get progress() {
 			return progress;
 		},

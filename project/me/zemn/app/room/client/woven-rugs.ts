@@ -218,6 +218,90 @@ export function oaxacanFlatweave(c: Loom, w: number, h: number) {
 	c.restore();
 }
 
+// Browns of Chester, NT 1151851. The wool field alternates squares and
+// floral cartouches. Two patterned guards nest between the narrower borders.
+export function hearthCartouches(c: Loom, w: number, h: number) {
+	const ink = '#323341', madder = '#883f35', russet = '#ac6544';
+	const cream = '#d7bf94', green = '#5e7254', blue = '#475d6a';
+	const length = w / h;
+	c.save();
+	c.scale(h, h);
+	let edge = 0;
+	for (const [colour, width] of [
+		[ink, 0.010], [cream, 0.007], [russet, 0.020], [ink, 0.007],
+		[blue, 0.069], [cream, 0.009], [madder, 0.023],
+	] as const) {
+		c.fillStyle = colour;
+		c.fillRect(edge, edge, length - 2 * edge, 1 - 2 * edge);
+		if (width >= 0.02) {
+			const inset = edge + width / 2;
+			// Each border turns a whole repeat at the corners.
+			for (let side = 0; side < 4; side++) {
+				c.save();
+				c.translate(side < 2 ? inset : length - inset, side % 3 === 0 ? inset : 1 - inset);
+				c.rotate([0, -Math.PI / 2, Math.PI, Math.PI / 2][side]!);
+				const run = (side % 2 === 0 ? length : 1) - 2 * inset;
+				const repeats = Math.round(run / (width * 1.15));
+				for (let j = 0; j < repeats; j++) {
+					const x = run * (j + 0.5) / repeats;
+					if (width > 0.05 && j % 2 === 0) rosette(c, x, 0, width * 0.39, cream);
+					else {
+						c.fillStyle = j % 2 ? green : cream;
+						c.beginPath();
+						c.ellipse(x, 0, width * 0.36, width * 0.14, j % 2 ? -0.58 : 0.58, 0, 2 * Math.PI);
+						c.fill();
+					}
+				}
+				c.restore();
+			}
+		}
+		edge += width;
+	}
+	const field = 1 - edge * 2;
+	c.fillStyle = madder;
+	c.fillRect(edge, edge, length - 2 * edge, field);
+	let rowTop = edge;
+	for (const [fraction, square] of [[0.28, true], [0.44, false], [0.28, true]] as const) {
+		const cell = field * fraction;
+		const columns = Math.round((length - 2 * edge) / (cell * (square ? 1 : 1.52)));
+		const pitch = (length - 2 * edge) / columns;
+		for (let col = 0; col < columns; col++) {
+			c.save();
+			c.translate(edge + (col + 0.5) * pitch, rowTop + cell / 2);
+			c.scale(pitch, cell);
+			const corner = square ? 0.045 : 0.19;
+			c.beginPath();
+			const radius = 0.46;
+			const flat = radius - corner;
+			c.moveTo(-flat, -radius);
+			c.lineTo(flat, -radius); c.lineTo(radius, -flat); c.lineTo(radius, flat);
+			c.lineTo(flat, radius); c.lineTo(-flat, radius); c.lineTo(-radius, flat); c.lineTo(-radius, -flat);
+			c.closePath();
+			c.fillStyle = square ? (col % 2 ? blue : '#65674e') : (col % 2 ? '#915243' : blue);
+			c.fill();
+			c.strokeStyle = ink; c.lineWidth = 0.032; c.stroke();
+			c.strokeStyle = '#c8a26c'; c.lineWidth = 0.010; c.stroke();
+			// Four mirrored floral sprays join a small centre bloom to the panel corners.
+			if (square && col % 2) c.rotate(Math.PI / 4);
+			for (let stem = 0; stem < 4; stem++) {
+				c.rotate(Math.PI / 2);
+				c.strokeStyle = cream;
+				c.lineWidth = 0.021; c.beginPath(); c.moveTo(0, -0.07);
+				c.quadraticCurveTo(0.12, -0.10, 0.26, -0.25); c.stroke();
+				for (const [x, y, angle] of [[0.11, -0.16, -1.3], [0.18, -0.14, 0.2], [0.22, -0.23, -1.1]] as const) {
+					c.fillStyle = stem % 2 ? '#a4a076' : '#a5a88a';
+					c.beginPath(); c.ellipse(x, y, 0.061, 0.025, angle, 0, 2 * Math.PI); c.fill();
+				}
+				rosette(c, 0.26, -0.25, 0.060, square ? russet : '#d9a183');
+			}
+			rosette(c, 0, 0, 0.135, square ? '#cfab78' : cream);
+			c.restore();
+		}
+		rowTop += cell;
+	}
+	c.restore();
+}
+
 export function weave(c: Loom, w: number, h: number, flat: boolean) {
 	const { width, height } = c.canvas;
 	const cloth = c.getImageData(0, 0, width, height);
