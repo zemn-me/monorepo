@@ -1,16 +1,27 @@
 package apiserver
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
 	"unicode"
 	"unicode/utf8"
 )
+
+var printedLink = regexp.MustCompile(`\[([^\]]+)\]\([^)]+\)`)
+
+func printedSummary(entry *JournalStoredEntry) string {
+	if entry.Summary == nil {
+		return ""
+	}
+	return printedLink.ReplaceAllString(summaryText(*entry.Summary), "$1")
+}
 
 // The pickup revision covers the heading and source text, including portions
 // outside the selected slice. Curation fingerprints have a separate lifetime.
@@ -21,8 +32,9 @@ func journalPrintRecord(entry *JournalStoredEntry) JournalPrintedEntry {
 	}
 	data, _ := json.Marshal(struct {
 		Title      string
+		Summary    string
 		Transcript []JournalTranscriptSegment
-	}{book.Title, entry.Transcript})
+	}{book.Title, printedSummary(entry), entry.Transcript})
 	book.Revision = fmt.Sprintf("%x", sha256.Sum256(data))
 	return book
 }
@@ -30,24 +42,73 @@ func journalPrintRecord(entry *JournalStoredEntry) JournalPrintedEntry {
 func journalMeasurement(entry *JournalStoredEntry, record JournalPrintedEntry) JournalPrintMeasure {
 	measure := JournalPrintMeasure{Revision: record.Revision, Id: record.Id, RecordedAt: record.RecordedAt}
 	for _, segment := range entry.Transcript {
-		for _, word := range strings.Fields(segment.Text) {
-			var runs []int
-			for _, r := range word {
-				unit := 1
-				if r > 255 {
-					unit = -1
-				}
-				last := len(runs) - 1
-				if last < 0 || (runs[last] > 0) != (unit > 0) {
-					runs = append(runs, unit)
-				} else {
-					runs[last] += unit
-				}
-			}
-			measure.WordRuns = append(measure.WordRuns, runs)
-		}
+		measure.WordRuns = append(measure.WordRuns, printWordRuns(segment.Text)...)
+	}
+	if summary := printWordRuns(printedSummary(entry)); len(summary) > 0 {
+		measure.SummaryWordRuns = &summary
 	}
 	return measure
+}
+
+func printWordRuns(text string) [][]int {
+	var words [][]int
+	for _, word := range strings.Fields(text) {
+		var runs []int
+		for _, r := range word {
+			unit := 1
+			if r > 255 {
+				unit = -1
+			}
+			last := len(runs) - 1
+			if last < 0 || (runs[last] > 0) != (unit > 0) {
+				runs = append(runs, unit)
+			} else {
+				runs[last] += unit
+			}
+		}
+		words = append(words, runs)
+	}
+	return words
+}
+
+// Validate the same summary blocks as the journal UI, even when their evidence
+// is on a different shelf. Only the selected records enter the print response.
+func (s *Server) publishedPrintRecords(ctx context.Context, subject string, selected []JournalStoredRecord) ([]JournalStoredRecord, error) {
+	generation, _, err := s.loadPublishedGeneration(ctx)
+	if err != nil {
+		return nil, err
+	}
+	present, cited := map[string]bool{}, map[string]bool{}
+	collect := func(blocks []JournalSummaryBlock) {
+		for _, block := range blocks {
+			for _, citation := range block.Citations {
+				cited[citation.EntryId] = true
+			}
+		}
+	}
+	for _, record := range selected {
+		if entry := record.Entry; entry != nil {
+			present[entry.Id] = true
+			if entry.Summary != nil {
+				collect(entry.Summary.Blocks)
+			}
+		}
+	}
+	for _, analysis := range generation.Result.Entries {
+		if present[analysis.EntryId.String()] {
+			collect(analysis.Blocks)
+		}
+	}
+	for id := range present {
+		delete(cited, id)
+	}
+	evidence, err := s.journalSourceRecords(ctx, subject, cited)
+	if err != nil {
+		return nil, err
+	}
+	records := append(selected, evidence...)
+	validated := applyJournalGeneration(records, validatePublishedGeneration(generation, records))
+	return validated[:len(selected)], nil
 }
 
 type inventoryDigest [sha256.Size]byte
@@ -88,7 +149,7 @@ func inventoryPage(result GetJournal200JSONResponse, entries []*JournalStoredEnt
 			edition = journalPrintRecord(entry)
 		}
 		measure := journalMeasurement(entry, edition)
-		if len(measure.WordRuns) > 0 {
+		if len(measure.WordRuns) > 0 || measure.SummaryWordRuns != nil {
 			encoded, _ := json.Marshal(measure)
 			if len(inventory) > 0 && len(encoded)+1 > remaining {
 				nextID = consumed
@@ -168,7 +229,11 @@ func selectedJournalVolume(records []JournalStoredRecord, params GetJournalParam
 		if index == len(*params.RecordingIds)-1 {
 			until = *params.EndCharacter
 		}
-		paragraphs, valid := transcriptRange(entry.Transcript, from, until)
+		segments := entry.Transcript
+		if params.IncludeSummaries != nil && *params.IncludeSummaries {
+			segments = append([]JournalTranscriptSegment{{Text: printedSummary(entry)}}, segments...)
+		}
+		paragraphs, valid := transcriptRange(segments, from, until)
 		if !valid {
 			return GetJournal409Response{}
 		}

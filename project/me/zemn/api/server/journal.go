@@ -290,11 +290,10 @@ func (s *Server) continueJournalInventory(ctx context.Context, subject string, p
 	if err := attributevalue.UnmarshalListOfMaps(page.Items, &records); err != nil {
 		return nil, err
 	}
-	generation, _, err := s.journalPublishedGeneration(ctx, records)
+	records, err = s.publishedPrintRecords(ctx, subject, records)
 	if err != nil {
 		return nil, err
 	}
-	records = applyJournalGeneration(records, generation)
 	nextID := ""
 	if key, ok := page.LastEvaluatedKey["when"].(*types.AttributeValueMemberS); ok {
 		nextID = strings.TrimPrefix(key.Value, journalEntryRecordKey(""))
@@ -353,11 +352,11 @@ func (s *Server) GetJournal(ctx context.Context, request GetJournalRequestObject
 		if err != nil {
 			return nil, err
 		}
-		generation, _, err := s.journalPublishedGeneration(ctx, records)
+		records, err = s.publishedPrintRecords(ctx, subject, records)
 		if err != nil {
 			return nil, err
 		}
-		return selectedJournalVolume(applyJournalGeneration(records, generation), params), nil
+		return selectedJournalVolume(records, params), nil
 	}
 	if volumes && params.InventoryAfter != nil {
 		subject, err := journalSubject(ctx)

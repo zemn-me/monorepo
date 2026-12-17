@@ -192,6 +192,14 @@ func decodeJournalCurationJSON(reader io.Reader, target any) error {
 // date corrections or new recordings. Only blocks whose quoted primary evidence
 // was deleted or changed are removed; metadata edits never clear the diary.
 func (s *Server) journalPublishedGeneration(ctx context.Context, records []JournalStoredRecord) (journalGeneration, journalCurationState, error) {
+	generation, state, err := s.loadPublishedGeneration(ctx)
+	if err != nil {
+		return generation, state, err
+	}
+	return validatePublishedGeneration(generation, records), state, nil
+}
+
+func (s *Server) loadPublishedGeneration(ctx context.Context) (journalGeneration, journalCurationState, error) {
 	state, err := s.readJournalCurationState(ctx)
 	var generation journalGeneration
 	if err != nil || state.PublishedKey == "" {
@@ -200,6 +208,10 @@ func (s *Server) journalPublishedGeneration(ctx context.Context, records []Journ
 	if err := s.readJournalCurationJSON(ctx, state.PublishedKey, &generation); err != nil {
 		return journalGeneration{}, state, err
 	}
+	return generation, state, nil
+}
+
+func validatePublishedGeneration(generation journalGeneration, records []JournalStoredRecord) journalGeneration {
 	corpus := journalCorpusFromRecords(records)
 	allowed := journalAllowedCitations(journalCorpusSources(corpus))
 	current := map[string]bool{}
@@ -226,7 +238,7 @@ func (s *Server) journalPublishedGeneration(ctx context.Context, records []Journ
 		}
 	}
 	generation.Result = result
-	return generation, state, nil
+	return generation
 }
 
 func filterJournalBlocks(blocks []JournalSummaryBlock, allowed map[JournalCitation]struct{}) []JournalSummaryBlock {
