@@ -265,6 +265,7 @@ ts_project(
         "//:node_modules/@types/node",
         "//:node_modules/@types/three",
         "//:node_modules/three",
+        "//ts/time",
     ],
 )
 

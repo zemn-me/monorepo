@@ -45,6 +45,7 @@ export function fitDrawerLock(
 			!turned &&
 			(instruments.time.value !== 'Local' ||
 				instruments.sky.value !== 'Local' ||
+				instruments.season.value !== 'Local' ||
 				instruments.travel.value !== 'Study')
 		)
 			instruments.reset();

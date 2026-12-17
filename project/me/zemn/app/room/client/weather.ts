@@ -1,12 +1,12 @@
 import { climateForTimeZone } from '#root/ts/time/climate/index.js';
 import { Temporal } from 'temporal-polyfill';
-import type { Season } from '#root/ts/time/season.js';
+import { dateInSeason, type Season } from '#root/ts/time/season.js';
 import { coordinatesForTimeZone } from '#root/ts/time/coordinates/index.js';
 export interface LocalEnvironment {
 	zone: string;
 	season: Season;
 }
-const seasonNames = ['Winter', 'Spring', 'Summer', 'Autumn'] as const;
+export const seasonNames = ['Winter', 'Spring', 'Summer', 'Autumn'] as const;
 
 // Solve the same solar path used by the garden at the apparent horizon.
 // Select crossings inside the local civil day, including 23- and 25-hour days.
@@ -68,11 +68,16 @@ export const studyClimate = (() => {
 		date: Date,
 		{ zone, season }: LocalEnvironment,
 		time: 'Local' | 'Noon' | 'Midnight' = 'Local',
-		sky: 'Local' | 'Clear' | 'Overcast' | 'Rain' | 'Snow' | 'Mist' = 'Local'
+		sky: 'Local' | 'Clear' | 'Overcast' | 'Rain' | 'Snow' | 'Mist' = 'Local',
+		seasonSetting: 'Local' | (typeof seasonNames)[number] = 'Local'
 	) {
 		let local = Temporal.Instant.fromEpochMilliseconds(
 			date.getTime()
 		).toZonedDateTimeISO(zone);
+		if (seasonSetting !== 'Local') {
+			local = dateInSeason(local, seasonNames.indexOf(seasonSetting) as Season);
+			date = new Date(local.epochMilliseconds);
+		}
 		if (time !== 'Local') {
 			local = local.with({
 				hour: time === 'Noon' ? 12 : 0,
@@ -172,6 +177,7 @@ export const studyClimate = (() => {
 		const direct = daylight * (1 - smooth((cloud - 0.23) / 0.55));
 		const mode =
 			daylight < 0.21 ? 'Night' : direct < 0.34 ? 'Cloud' : 'Sun';
+		const gardenSeason = seasonSetting === 'Local' ? seasonNames[season] : seasonSetting;
 		const sun = sunTimes(local, lat, longitude, dec, equation);
 		function civilMinute(instant: number | null) {
 			if (instant === null) return null;
@@ -211,7 +217,10 @@ export const studyClimate = (() => {
 			elevation,
 			ha,
 			dec,
-			season: seasonNames[season],
+			season: gardenSeason,
+			winter: Number(gardenSeason === 'Winter'),
+			autumn: Number(gardenSeason === 'Autumn'),
+			fallenLeafCover: Number(kind !== 'snow' && (gardenSeason === 'Winter' || gardenSeason === 'Autumn')),
 			localHour: local.hour,
 			localMinute: local.minute,
 		};

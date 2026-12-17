@@ -235,13 +235,15 @@ export function buildGarden(scene: T.Scene) {
 		name: string,
 		geo: T.BufferGeometry,
 		mat: T.MeshLambertMaterial,
-		matrices: T.Matrix4[]
+		matrices: T.Matrix4[],
+		slots?: number[]
 	) {
 		const mesh = new T.InstancedMesh(geo, mat, matrices.length);
 		mesh.name = name;
 		matrices.forEach((m, i) => {
-			mesh.setMatrixAt(i, m);
-			mesh.setColorAt(i, new T.Color().setScalar(0.7 + 0.3 * random()));
+			const slot = slots?.[i] ?? i;
+			mesh.setMatrixAt(slot, m);
+			mesh.setColorAt(slot, new T.Color().setScalar(0.7 + 0.3 * random()));
 		});
 		mesh.castShadow = mesh.receiveShadow = true;
 		garden.add(mesh);
@@ -263,11 +265,23 @@ export function buildGarden(scene: T.Scene) {
 		color: 0x6e8549,
 		flatShading: true,
 	});
+	// Crown clusters are generated one tree at a time. Scatter their draw
+	// slots so changing the instance count affects the whole orchard.
+	const crownSlots = Array.from(crowns.keys());
+	const shuffleSeed = seed;
+	for (let i = crownSlots.length - 1; i > 0; i--) {
+		const j = Math.floor(random() * (i + 1));
+		[crownSlots[i], crownSlots[j]] = [crownSlots[j]!, crownSlots[i]!];
+	}
+	seed = shuffleSeed;
+	const green = new T.Color(0x748b55);
+	const russet = new T.Color(0xb0803e);
 	const foliage = batch(
 		'Orchard foliage',
 		new T.IcosahedronGeometry(1, 1),
 		leaves,
-		crowns
+		crowns,
+		crownSlots
 	);
 
 	// Evergreen hedging shelters the near orchard even after the fruit trees drop their leaves.
@@ -336,6 +350,10 @@ export function buildGarden(scene: T.Scene) {
 		litter
 	);
 	fallen.castShadow = false;
+	// Three computes bounds lazily from the active instances. Cache the full
+	// extents before the first season can reduce either batch to zero.
+	foliage.computeBoundingSphere();
+	fallen.computeBoundingSphere();
 	// The indoor pendant's diffuse fill must not light the grounds after sunset.
 	const outdoorColours = new Map<T.MeshLambertMaterial, T.Color>();
 	garden.traverse(part => {
@@ -473,12 +491,12 @@ export function buildGarden(scene: T.Scene) {
 				lawn.vertexColors = w.kind !== 'snow';
 				lawn.needsUpdate = true;
 			}
-			foliage.visible = w.season !== 'Winter';
-			fallen.visible =
-				w.kind !== 'snow' &&
-				(w.season === 'Autumn' || w.season === 'Winter');
+			foliage.count = Math.round(foliage.instanceMatrix.count * (1 - w.winter));
+			fallen.count = Math.round(fallen.instanceMatrix.count * w.fallenLeafCover);
+			foliage.visible = foliage.count > 0;
+			fallen.visible = fallen.count > 0;
 			leaves.color
-				.set(w.season === 'Autumn' ? 0xb0803e : 0x748b55)
+				.lerpColors(green, russet, w.autumn)
 				.multiplyScalar(outdoorLight);
 			fog.color.setRGB(
 				0.001 + w.daylight * 0.56,

@@ -2,6 +2,8 @@ import type { Inscription } from './language.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
 
+import { seasonNames } from './weather.js';
+
 const daylight = ['Local', 'Noon', 'Midnight'] as const;
 const weather = ['Local', 'Clear', 'Overcast', 'Rain', 'Snow', 'Mist'] as const;
 const passage = ['Study', 'Grounds'] as const;
@@ -18,7 +20,7 @@ export function cabinetInstruments(
 	panel.add(plate);
 	function selector<TValue extends Inscription>(
 		x: number,
-		title: 'Time' | 'Weather' | 'Passage',
+		title: 'Time' | 'Weather' | 'Season' | 'Passage',
 		values: readonly TValue[]
 	) {
 		let index = 0;
@@ -43,14 +45,14 @@ export function cabinetInstruments(
 			});
 		});
 		const dial = new T.Mesh(
-			new T.PlaneGeometry(0.132, 0.149),
+			new T.PlaneGeometry(0.101, 0.119),
 			mat(0xffffff, { map: face.texture })
 		);
 		dial.rotation.x = -Math.PI / 2;
 		dial.position.set(x, 0.005, 0);
 		panel.add(dial);
 		const knob = new T.Group();
-		knob.position.set(x, 0.005, 0.034);
+		knob.position.set(x, 0.005, 0.027);
 		panel.add(knob);
 		const boss = new T.Mesh(
 			new T.CylinderGeometry(0.022, 0.024, 0.015, 28),
@@ -80,17 +82,20 @@ export function cabinetInstruments(
 			reset: () => select(0),
 		};
 	}
-	const time = selector(-0.143, 'Time', daylight),
-		sky = selector(0, 'Weather', weather),
-		travel = selector(0.143, 'Passage', passage);
+	const time = selector(-0.159, 'Time', daylight),
+		sky = selector(-0.053, 'Weather', weather),
+		season = selector(0.053, 'Season', ['Local', ...seasonNames] as const),
+		travel = selector(0.159, 'Passage', passage);
 	return {
 		panel,
 		time,
 		sky,
+		season,
 		travel,
 		reset() {
 			time.reset();
 			sky.reset();
+			season.reset();
 			travel.reset();
 		},
 	};

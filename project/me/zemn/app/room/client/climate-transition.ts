@@ -49,6 +49,9 @@ export function climateTransition() {
 				'windX',
 				'windZ',
 				'gustPhase',
+				'winter',
+				'autumn',
+				'fallenLeafCover',
 			] as const)
 				current[key] = T.MathUtils.lerp(start[key], target[key], mix);
 			current.hour = aroundDial(start.hour, target.hour, 12, mix);
