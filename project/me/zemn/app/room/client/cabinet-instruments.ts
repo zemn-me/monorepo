@@ -2,7 +2,7 @@ import type { Inscription } from './language.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
 
-import { passDuration } from './railway.js';
+import { passDuration, whistleAt } from './railway.js';
 import { seasonNames } from './weather.js';
 
 const daylight = ['Local', 'Noon', 'Midnight'] as const;
@@ -122,7 +122,7 @@ export function cabinetInstruments(
 		dispatchedSeconds(frameTime: number) {
 			if (dispatchedAt === undefined) return;
 			// An input delivered during a frame can be newer than its RAF timestamp.
-			const elapsed = Math.max(0,(frameTime-dispatchedAt)/1000);
+			const elapsed = whistleAt - 3.5 + Math.max(0,(frameTime-dispatchedAt)/1000);
 			if (elapsed < passDuration) return elapsed;
 			dispatchedAt = undefined;
 		},

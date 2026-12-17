@@ -2,6 +2,7 @@ import * as T from 'three';
 import { batchRigidParts } from './rigid-parts.js';
 
 export const passDuration = 116;
+export const whistleAt = 24;
 // The west hillside is about 500 m from the house in the relief survey.
 export const railwayScale = 0.14;
 const speed = 0.60; // compressed scene metres per second

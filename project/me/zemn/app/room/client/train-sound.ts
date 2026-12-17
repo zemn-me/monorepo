@@ -1,6 +1,6 @@
 import type { createRoomAcoustics, Point } from './room-acoustics.js';
 import { shell } from './room-dimensions.js';
-import { passDuration, railwayScale } from './railway.js';
+import { passDuration, railwayScale, whistleAt } from './railway.js';
 import { soundLevels, sourceGain } from './sound-levels.js';
 import { sampleRate } from './synthesis.js';
 
@@ -33,7 +33,6 @@ export function soundTrain(ctx: BaseAudioContext, acoustics: ReturnType<typeof c
 		return source;
 	}
 	const exhaust = voice(buffers.exhaust,seconds,0,true);
-	const whistleAt = 24;
 	if (seconds < whistleAt+buffers.whistle.duration) voice(buffers.whistle,Math.max(0,seconds-whistleAt),Math.max(0,whistleAt-seconds),false);
 	return {
 		startSeconds: seconds,

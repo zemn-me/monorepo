@@ -58,37 +58,46 @@ export function createStudyAudio() {
 		document.addEventListener(type, unlock, { signal: events.signal });
 	let passing: ReturnType<typeof soundTrain> | undefined;
 	let buffers: ReturnType<typeof trainBuffers> | undefined;
-	let trainWorker: Worker | undefined, requestedTrain = false;
+	let pressure: ReturnType<typeof synth.trainPressure> | undefined;
+	let preparation: MessageChannel | undefined;
+	function stopPreparing() {
+		preparation?.port1.close();
+		preparation?.port2.close();
+		preparation = undefined;
+	}
 	function prepareTrain(context: AudioContext) {
-		if (requestedTrain) return;
-		requestedTrain = true;
-		try {
-			const worker = new Worker(new URL('./train-worker.js',import.meta.url), {type:'module'});
-			trainWorker = worker;
-			worker.onmessage = (event: MessageEvent<Parameters<typeof trainBuffers>[1]>) => {
-				if (!closed) buffers = trainBuffers(context,event.data);
-				worker.terminate();
-				trainWorker = undefined;
-			};
-			worker.onerror = () => {
-				worker.terminate();
-				trainWorker = undefined;
-			};
-		} catch {
-			// A disabled worker leaves the visual service running.
-		}
+		if (preparation !== undefined) return;
+		const render = pressure ??= synth.trainPressure();
+		const channel = preparation = new MessageChannel();
+		// Posting a task yields to rendering without the minimum delay that
+		// browsers impose on a chain of nested timers.
+		channel.port1.onmessage = () => {
+			if (preparation !== channel) return;
+			if (closed || document.hidden || context.state !== 'running') {
+				stopPreparing();
+				return;
+			}
+			const pcm = render();
+			if (pcm) {
+				buffers = trainBuffers(context,pcm);
+				pressure = undefined;
+				stopPreparing();
+			} else channel.port2.postMessage(null);
+		};
+		channel.port2.postMessage(null);
 	}
 	function stopTrain() {
+		stopPreparing();
 		passing?.close();
 		passing = undefined;
 	}
 	function train(seconds: number | undefined, position: Point | undefined, ear: Point, openArea: number) {
 		if (!ctx || !acoustics || closed || ctx.state !== 'running' || document.hidden ||
 			seconds === undefined || !position) {
-			if (passing) stopTrain();
+			if (passing || preparation !== undefined) stopTrain();
 			return;
 		}
-		// A late worker, gesture or page resume joins the current pass. The
+		// Late preparation, a gesture or a page resume joins the current pass. The
 		// completion callback never starts a whistle belonging to a past frame.
 		if (!buffers) {
 			prepareTrain(ctx);
@@ -330,7 +339,7 @@ export function createStudyAudio() {
 		if (closed) return;
 		closed = true;
 		events.abort();
-		trainWorker?.terminate();
+		pressure = undefined;
 		buffers = undefined;
 		stopTrain();
 		draft?.source.stop();

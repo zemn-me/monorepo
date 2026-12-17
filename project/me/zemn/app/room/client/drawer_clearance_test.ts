@@ -382,10 +382,10 @@ test('cabinet controls require the open keyed drawer and reset when the visitor 
 	press('Weather');
 	press('Time');
 	dispatch();
-	expect(dispatchedSeconds(launched-8)).toBe(0);
-	expect(dispatchedSeconds(launched+16)).toBe(0.016);
-	expect(dispatchedSeconds(launched+68000)).toBe(68);
-	expect(dispatchedSeconds(launched+117000)).toBeUndefined();
+	expect(dispatchedSeconds(launched-8)).toBe(20.5);
+	expect(dispatchedSeconds(launched+16)).toBeCloseTo(20.516,3);
+	expect(dispatchedSeconds(launched+68000)).toBe(88.5);
+	expect(dispatchedSeconds(launched+95500)).toBeUndefined();
 	expect([travel.value, sky.value, time.value]).toEqual([
 		'Grounds',
 		'Clear',
