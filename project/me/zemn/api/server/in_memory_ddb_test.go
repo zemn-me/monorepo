@@ -2,8 +2,10 @@ package apiserver
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"sort"
+	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/feature/dynamodb/attributevalue"
@@ -49,6 +51,9 @@ func (db *inMemoryDDB) Query(ctx context.Context, in *dynamodb.QueryInput, optFn
 		}
 		items := make([]map[string]types.AttributeValue, 0, len(db.journal))
 		for _, item := range db.journal {
+			if prefix, ok := in.ExpressionAttributeValues[":prefix"].(*types.AttributeValueMemberS); ok && !strings.HasPrefix(keyTableRecordWhen(item), prefix.Value) {
+				continue
+			}
 			if id == "" || keyTableRecordID(item) == id {
 				items = append(items, copyDynamoItem(item))
 			}
@@ -191,6 +196,45 @@ func (db *inMemoryDDB) Query(ctx context.Context, in *dynamodb.QueryInput, optFn
 	return &dynamodb.QueryOutput{Items: []map[string]types.AttributeValue{item}}, nil
 }
 
+// Journal transactions roll back all writes on condition failure.
+func (db *inMemoryDDB) TransactWriteItems(ctx context.Context, in *dynamodb.TransactWriteItemsInput, opts ...func(*dynamodb.Options)) (*dynamodb.TransactWriteItemsOutput, error) {
+	original := append([]map[string]types.AttributeValue(nil), db.journal...)
+	for index, op := range in.TransactItems {
+		var err error
+		if put := op.Put; put != nil {
+			_, err = db.PutItem(ctx, &dynamodb.PutItemInput{TableName: put.TableName, Item: put.Item, ConditionExpression: put.ConditionExpression, ExpressionAttributeNames: put.ExpressionAttributeNames, ExpressionAttributeValues: put.ExpressionAttributeValues})
+		} else {
+			_, err = db.DeleteItem(ctx, &dynamodb.DeleteItemInput{TableName: op.Delete.TableName, Key: op.Delete.Key, ConditionExpression: op.Delete.ConditionExpression, ExpressionAttributeNames: op.Delete.ExpressionAttributeNames, ExpressionAttributeValues: op.Delete.ExpressionAttributeValues})
+		}
+		if err != nil {
+			db.journal = original
+			var failed *types.ConditionalCheckFailedException
+			if errors.As(err, &failed) {
+				reasons := make([]types.CancellationReason, len(in.TransactItems))
+				for i := range reasons {
+					reasons[i].Code = aws.String("None")
+				}
+				reasons[index].Code = aws.String("ConditionalCheckFailed")
+				if op.Put != nil && op.Put.ReturnValuesOnConditionCheckFailure == types.ReturnValuesOnConditionCheckFailureAllOld {
+					old, err := db.GetItem(ctx, &dynamodb.GetItemInput{TableName: op.Put.TableName, Key: op.Put.Item})
+					if err != nil {
+						return nil, err
+					}
+					reasons[index].Item = old.Item
+				}
+				return nil, &types.TransactionCanceledException{CancellationReasons: reasons}
+			}
+			return nil, err
+		}
+	}
+	return &dynamodb.TransactWriteItemsOutput{}, nil
+}
+
+func journalHashOwnedBy(item map[string]types.AttributeValue, owner types.AttributeValue) bool {
+	hash, ok := item["content_hash"].(*types.AttributeValueMemberM)
+	return ok && reflect.DeepEqual(hash.Value["entry_id"], owner)
+}
+
 func (db *inMemoryDDB) PutItem(ctx context.Context, in *dynamodb.PutItemInput, optFns ...func(*dynamodb.Options)) (*dynamodb.PutItemOutput, error) {
 	if in.TableName != nil && *in.TableName == "journal" {
 		when := keyTableRecordWhen(in.Item)
@@ -198,8 +242,16 @@ func (db *inMemoryDDB) PutItem(ctx context.Context, in *dynamodb.PutItemInput, o
 		for index, existing := range db.journal {
 			if keyTableRecordID(existing) == id && keyTableRecordWhen(existing) == when {
 				if in.ConditionExpression != nil {
-					if expected, checksEntry := in.ExpressionAttributeValues[":previousEntry"]; checksEntry {
-						if !reflect.DeepEqual(expected, existing["entry"]) {
+					if revision := in.ExpressionAttributeValues[":expected"]; in.ExpressionAttributeNames["#revision"] == "revision" {
+						if !reflect.DeepEqual(revision, existing["revision"]) {
+							return nil, &types.ConditionalCheckFailedException{}
+						}
+					} else if expected, checksEntry := in.ExpressionAttributeValues[":previousEntry"]; checksEntry {
+						if !reflect.DeepEqual(expected, existing["entry"]) || (in.ExpressionAttributeNames["#deleting"] != "" && existing["deleting"] != nil) {
+							return nil, &types.ConditionalCheckFailedException{}
+						}
+					} else if owner := in.ExpressionAttributeValues[":entry_id"]; owner != nil {
+						if !journalHashOwnedBy(existing, owner) {
 							return nil, &types.ConditionalCheckFailedException{}
 						}
 					} else {
@@ -213,6 +265,9 @@ func (db *inMemoryDDB) PutItem(ctx context.Context, in *dynamodb.PutItemInput, o
 				db.journal[index] = copyDynamoItem(in.Item)
 				return &dynamodb.PutItemOutput{}, nil
 			}
+		}
+		if in.ExpressionAttributeNames["#revision"] == "revision" && aws.ToString(in.ConditionExpression) == "#revision = :expected" {
+			return nil, &types.ConditionalCheckFailedException{}
 		}
 		if _, checksEntry := in.ExpressionAttributeValues[":previousEntry"]; checksEntry {
 			return nil, &types.ConditionalCheckFailedException{}
@@ -318,6 +373,11 @@ func (db *inMemoryDDB) DeleteItem(ctx context.Context, in *dynamodb.DeleteItemIn
 		when := keyTableRecordWhen(in.Key)
 		for index, item := range db.journal {
 			if keyTableRecordID(item) == id && keyTableRecordWhen(item) == when {
+				if owner := in.ExpressionAttributeValues[":entry_id"]; owner != nil {
+					if !journalHashOwnedBy(item, owner) {
+						return nil, &types.ConditionalCheckFailedException{}
+					}
+				}
 				db.journal = append(db.journal[:index], db.journal[index+1:]...)
 				break
 			}

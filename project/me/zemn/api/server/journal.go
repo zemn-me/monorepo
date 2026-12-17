@@ -10,7 +10,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"reflect"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -22,6 +24,8 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
+	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
+	"github.com/aws/smithy-go"
 	"github.com/google/uuid"
 	"github.com/zemn-me/monorepo/project/me/zemn/api/server/auth"
 )
@@ -50,6 +54,12 @@ func journalCitationReferenceIndexes(markdown string) ([]int, error) {
 }
 
 type JournalObjectStore interface {
+	ListParts(context.Context, *s3.ListPartsInput, ...func(*s3.Options)) (*s3.ListPartsOutput, error)
+	CreateMultipartUpload(context.Context, *s3.CreateMultipartUploadInput, ...func(*s3.Options)) (*s3.CreateMultipartUploadOutput, error)
+	UploadPart(context.Context, *s3.UploadPartInput, ...func(*s3.Options)) (*s3.UploadPartOutput, error)
+	CompleteMultipartUpload(context.Context, *s3.CompleteMultipartUploadInput, ...func(*s3.Options)) (*s3.CompleteMultipartUploadOutput, error)
+	AbortMultipartUpload(context.Context, *s3.AbortMultipartUploadInput, ...func(*s3.Options)) (*s3.AbortMultipartUploadOutput, error)
+	HeadObject(context.Context, *s3.HeadObjectInput, ...func(*s3.Options)) (*s3.HeadObjectOutput, error)
 	DeleteObject(context.Context, *s3.DeleteObjectInput, ...func(*s3.Options)) (*s3.DeleteObjectOutput, error)
 	GetObject(context.Context, *s3.GetObjectInput, ...func(*s3.Options)) (*s3.GetObjectOutput, error)
 	PutObject(context.Context, *s3.PutObjectInput, ...func(*s3.Options)) (*s3.PutObjectOutput, error)
@@ -93,6 +103,10 @@ func journalEntryIDFromKey(key string) (string, bool) {
 	return parts[1], true
 }
 
+func visibleJournalItems(items []map[string]types.AttributeValue) []map[string]types.AttributeValue {
+	return slices.DeleteFunc(items, func(item map[string]types.AttributeValue) bool { return item["deleting"] != nil })
+}
+
 func (s *Server) listJournalRecords(ctx context.Context, subject string) ([]JournalStoredRecord, error) {
 	input := &dynamodb.QueryInput{
 		TableName:              aws.String(s.journalTableName),
@@ -109,7 +123,7 @@ func (s *Server) listJournalRecords(ctx context.Context, subject string) ([]Jour
 			return nil, err
 		}
 		var page []JournalStoredRecord
-		if err := attributevalue.UnmarshalListOfMaps(out.Items, &page); err != nil {
+		if err := attributevalue.UnmarshalListOfMaps(visibleJournalItems(out.Items), &page); err != nil {
 			return nil, err
 		}
 		records = append(records, page...)
@@ -126,6 +140,9 @@ func (s *Server) putJournalRecord(ctx context.Context, record JournalStoredRecor
 	if err != nil {
 		return err
 	}
+	if record.Entry != nil {
+		return s.writeJournalSource(ctx, record.Id, types.TransactWriteItem{Put: &types.Put{TableName: &s.journalTableName, Item: item}})
+	}
 	_, err = s.ddb.PutItem(ctx, &dynamodb.PutItemInput{
 		TableName: aws.String(s.journalTableName),
 		Item:      item,
@@ -134,17 +151,30 @@ func (s *Server) putJournalRecord(ctx context.Context, record JournalStoredRecor
 }
 
 func (s *Server) putJournalJSON(ctx context.Context, key string, value any) error {
+	return s.putJournalJSONIfMatch(ctx, key, value, nil)
+}
+
+func encodeJournalJSON(value any) ([]byte, error) {
+	body, err := json.MarshalIndent(value, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return append(body, '\n'), nil
+}
+
+func (s *Server) putJournalJSONIfMatch(ctx context.Context, key string, value any, etag *string) error {
 	if s.journalObjects == nil || s.journalBucketName == "" {
 		return errors.New("journal object storage is not configured")
 	}
-	body, err := json.MarshalIndent(value, "", "  ")
+	body, err := encodeJournalJSON(value)
 	if err != nil {
 		return err
 	}
 	_, err = s.journalObjects.PutObject(ctx, &s3.PutObjectInput{
 		Bucket:      aws.String(s.journalBucketName),
 		Key:         aws.String(key),
-		Body:        bytes.NewReader(append(body, '\n')),
+		Body:        bytes.NewReader(body),
+		IfMatch:     etag,
 		ContentType: aws.String("application/json"),
 	})
 	return err
@@ -172,24 +202,136 @@ func journalEntryMetadata(entry JournalStoredEntry) JournalEntryMetadata {
 	return metadata
 }
 
-func (s *Server) writeJournalEntryFiles(ctx context.Context, entry JournalStoredEntry) error {
-	prefix := "entries/" + entry.Id + "/"
-	if err := s.putJournalJSON(ctx, prefix+"metadata.json", journalEntryMetadata(entry)); err != nil {
+func (s *Server) journalEntryTransition(subject string, previous, corrected JournalStoredEntry) (*types.Put, error) {
+	next := JournalStoredRecord{Id: subject, When: journalEntryRecordKey(corrected.Id), Kind: JournalStoredRecordKindEntry, Entry: &corrected}
+	item, err := attributevalue.MarshalMap(next)
+	if err != nil {
+		return nil, err
+	}
+	expected, err := attributevalue.Marshal(previous)
+	if err != nil {
+		return nil, err
+	}
+	return &types.Put{
+		TableName: &s.journalTableName, Item: item, ConditionExpression: aws.String("#entry = :previousEntry AND attribute_not_exists(#deleting)"),
+		ExpressionAttributeNames: map[string]string{"#entry": "entry", "#deleting": "deleting"}, ExpressionAttributeValues: map[string]types.AttributeValue{":previousEntry": expected},
+	}, nil
+}
+func (s *Server) replaceJournalSource(ctx context.Context, subject string, previous, corrected JournalStoredEntry, related ...types.TransactWriteItem) error {
+	put, err := s.journalEntryTransition(subject, previous, corrected)
+	if err != nil {
 		return err
 	}
-	if len(entry.Transcript) > 0 {
-		if err := s.putJournalJSON(ctx, prefix+"transcript.json", JournalTranscriptFile{
-			SchemaVersion: 1,
-			EntryId:       entry.Id,
-			Segments:      entry.Transcript,
-		}); err != nil {
+	return s.writeJournalSource(ctx, subject, types.TransactWriteItem{Put: put}, related...)
+}
+
+func (s *Server) correctJournalDate(ctx context.Context, subject string, previous, corrected JournalStoredEntry) error {
+	// Schedule repair in the same transaction as the new date. A curator
+	// publication can become stale before it gets a chance to resume.
+	job := journalDateRefresh{Id: journalDateRefreshPartition, When: corrected.Id + "#" + uuid.NewString(),
+		Previous: previous.RecordedAt, Current: corrected.RecordedAt, Zone: corrected.TimeZone}
+	item, err := attributevalue.MarshalMap(job)
+	if err != nil {
+		return err
+	}
+	if err := s.replaceJournalSource(ctx, subject, previous, corrected, types.TransactWriteItem{Put: &types.Put{TableName: &s.journalTableName, Item: item}}); err != nil {
+		return err
+	}
+	return s.completeJournalDateRefresh(ctx, corrected.Id)
+}
+
+// Capture all mirror versions before checking the source. The source check
+// catches a newer edit already present when HEAD ran; If-Match catches
+// replacements and deletions after HEAD.
+func (s *Server) replaceJournalDateMirrors(ctx context.Context, subject string, entry JournalStoredEntry) error {
+	return s.replaceJournalMirrors(ctx, subject, entry, false)
+}
+func (s *Server) replaceJournalMirrors(ctx context.Context, subject string, entry JournalStoredEntry, includeTranscript bool) error {
+	type mirror struct {
+		key   string
+		value any
+		etag  *string
+	}
+	prefix := "entries/" + entry.Id + "/"
+	// If a date is changed and then restored, the new JSON must still get a
+	// different ETag. Otherwise an older conditional writer can undo the undo.
+	publication := journalMirrorPublication{uuid.NewString()}
+	metadata := struct {
+		JournalEntryMetadata
+		journalMirrorPublication
+	}{journalEntryMetadata(entry), publication}
+	mirrors := []mirror{{key: prefix + "metadata.json", value: metadata}}
+	if includeTranscript && len(entry.Transcript) > 0 {
+		transcript := struct {
+			JournalTranscriptFile
+			journalMirrorPublication
+		}{JournalTranscriptFile{SchemaVersion: 1, EntryId: entry.Id, Segments: entry.Transcript}, publication}
+		mirrors = append(mirrors, mirror{key: prefix + "transcript.json", value: transcript})
+	}
+	if entry.Summary != nil {
+		mirrors = append(mirrors, mirror{key: prefix + "summary.json", value: journalSummaryMirror{entry.Summary, publication}})
+	}
+	for i, m := range mirrors {
+		head, err := s.journalObjects.HeadObject(ctx, &s3.HeadObjectInput{Bucket: &s.journalBucketName, Key: &m.key})
+		if journalObjectHeadMissing(err) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if aws.ToString(head.ETag) == "" {
+			return errors.New("missing journal object ETag")
+		}
+		mirrors[i].etag = head.ETag
+	}
+	if err := s.checkJournalMirrorSource(ctx, subject, entry); err != nil {
+		return err
+	}
+	classifyWrite := func(err error) error {
+		var serviceErr smithy.APIError
+		if !errors.As(err, &serviceErr) {
+			return err
+		}
+		switch serviceErr.ErrorCode() {
+		case "PreconditionFailed", "ConditionalRequestConflict":
+			return &types.ConditionalCheckFailedException{Message: aws.String("recording mirror changed during publication")}
+		case "NoSuchUpload", "NoSuchKey", "NotFound":
+			// DELETE can revoke registered uploads or remove an If-Match
+			// target. A missing object alone does not establish a source race.
+			if sourceErr := s.checkJournalMirrorSource(ctx, subject, entry); sourceErr != nil {
+				return sourceErr
+			}
+		}
+		return err
+	}
+	for _, m := range mirrors {
+		var err error
+		if m.etag == nil {
+			err = s.createJournalMirror(ctx, subject, entry, m.key, m.value, classifyWrite)
+		} else {
+			err = s.putJournalJSONIfMatch(ctx, m.key, m.value, m.etag)
+			if err != nil {
+				err = classifyWrite(err)
+			}
+		}
+		if err != nil {
 			return err
 		}
 	}
-	if entry.Summary != nil {
-		if err := s.putJournalJSON(ctx, prefix+"summary.json", entry.Summary); err != nil {
-			return err
-		}
+	return nil
+}
+
+func (s *Server) checkJournalMirrorSource(ctx context.Context, subject string, entry JournalStoredEntry) error {
+	source, err := s.ddb.GetItem(ctx, &dynamodb.GetItemInput{TableName: &s.journalTableName, ConsistentRead: aws.Bool(true), Key: map[string]types.AttributeValue{"id": &types.AttributeValueMemberS{Value: subject}, "when": &types.AttributeValueMemberS{Value: journalEntryRecordKey(entry.Id)}}, ProjectionExpression: aws.String("#entry, #deleting"), ExpressionAttributeNames: map[string]string{"#entry": "entry", "#deleting": "deleting"}})
+	if err != nil {
+		return err
+	}
+	expected, err := attributevalue.Marshal(entry)
+	if err != nil {
+		return err
+	}
+	if source.Item["deleting"] != nil || !reflect.DeepEqual(source.Item["entry"], expected) {
+		return &types.ConditionalCheckFailedException{Message: aws.String("recording changed during date edit")}
 	}
 	return nil
 }
@@ -315,6 +457,60 @@ func (s *Server) continueJournalInventory(ctx context.Context, subject string, p
 		}
 	}
 	return result, nil
+}
+
+// The aggregate repair pass uses this revision to fence its source snapshot.
+// Advance it atomically with each source mutation.
+func journalRevisionKey(subject string) map[string]types.AttributeValue {
+	return map[string]types.AttributeValue{"id": &types.AttributeValueMemberS{Value: "JOURNAL_SOURCE_REVISION"}, "when": &types.AttributeValueMemberS{Value: subject}}
+}
+
+func (s *Server) writeJournalSource(ctx context.Context, subject string, change types.TransactWriteItem, related ...types.TransactWriteItem) error {
+	revision := uuid.NewString()
+	marker := journalRevisionKey(subject)
+	marker["revision"] = &types.AttributeValueMemberS{Value: revision}
+	tx := &dynamodb.TransactWriteItemsInput{
+		ClientRequestToken: &revision,
+		TransactItems:      append([]types.TransactWriteItem{change, {Put: &types.Put{TableName: &s.journalTableName, Item: marker}}}, related...),
+	}
+	for attempt := 0; ; attempt++ {
+		_, err := s.ddb.TransactWriteItems(ctx, tx)
+		var cancelled *types.TransactionCanceledException
+		if !errors.As(err, &cancelled) {
+			return err
+		}
+		if len(cancelled.CancellationReasons) > 0 && aws.ToString(cancelled.CancellationReasons[0].Code) == "ConditionalCheckFailed" {
+			return &types.ConditionalCheckFailedException{Message: cancelled.CancellationReasons[0].Message}
+		}
+		// Concurrent writes to different recordings can contend for the shared marker.
+		collision := false
+		for _, reason := range cancelled.CancellationReasons {
+			if aws.ToString(reason.Code) == "TransactionConflict" {
+				collision = true
+			}
+		}
+		if !collision || attempt >= 4 {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After((10 * time.Millisecond) << attempt):
+		}
+	}
+}
+
+func (s *Server) journalSourceRevision(ctx context.Context, subject string) (string, error) {
+	out, err := s.ddb.GetItem(ctx, &dynamodb.GetItemInput{TableName: &s.journalTableName, ConsistentRead: aws.Bool(true), Key: journalRevisionKey(subject)})
+	// Older diaries acquire a marker on their first edit.
+	if err != nil || len(out.Item) == 0 {
+		return "", err
+	}
+	revision, ok := out.Item["revision"].(*types.AttributeValueMemberS)
+	if !ok {
+		return "", errors.New("invalid journal source revision")
+	}
+	return revision.Value, nil
 }
 
 func (s *Server) GetJournal(ctx context.Context, request GetJournalRequestObject) (GetJournalResponseObject, error) {
@@ -650,6 +846,13 @@ func monthJournalSummarySources(records []JournalStoredRecord, start, end time.T
 			return nil, err
 		}
 		monthStart, monthEnd := periodBounds(entry.RecordedAt, location, string(JournalSummaryPeriodMonth))
+		// At a mixed-zone new year this recording's month can start before
+		// the enclosing year's boundary. Its monthly row is not a child of
+		// that year; use the in-period recording directly.
+		if monthStart.Before(start) {
+			sources = append(sources, journalSummarySource(*entry.Summary))
+			continue
+		}
 		missingMonths[monthStart.Format(time.RFC3339)] = monthBounds{start: monthStart, end: monthEnd}
 	}
 	keys := make([]string, 0, len(missingMonths))
@@ -764,17 +967,6 @@ func journalSummaryRecordKey(period JournalSummaryPeriod, start time.Time) strin
 	return "SUMMARY#" + string(period) + "#" + start.Format(time.RFC3339)
 }
 
-func replaceJournalSummary(records []JournalStoredRecord, subject string, summary JournalSummary) []JournalStoredRecord {
-	key := journalSummaryRecordKey(summary.Period, summary.Start)
-	for i := range records {
-		if records[i].When == key {
-			records[i].Summary = &summary
-			return records
-		}
-	}
-	return append(records, JournalStoredRecord{Id: subject, When: key, Kind: JournalStoredRecordKindSummary, Summary: &summary})
-}
-
 func removeJournalSummary(records []JournalStoredRecord, key string) []JournalStoredRecord {
 	result := records[:0]
 	for _, record := range records {
@@ -792,42 +984,7 @@ func journalAggregateObjectKey(period JournalSummaryPeriod, start time.Time) str
 	return fmt.Sprintf("aggregates/%s/%s.json", period, start.Format("2006-01-02"))
 }
 
-func (s *Server) deleteJournalSummary(ctx context.Context, subject, key string, period JournalSummaryPeriod, start time.Time, records []JournalStoredRecord) ([]JournalStoredRecord, error) {
-	found := false
-	for _, record := range records {
-		if record.When == key && record.Summary != nil {
-			found = true
-			break
-		}
-	}
-	if !found {
-		return records, nil
-	}
-	if _, err := s.journalObjects.DeleteObject(ctx, &s3.DeleteObjectInput{
-		Bucket: aws.String(s.journalBucketName),
-		Key:    aws.String(journalAggregateObjectKey(period, start)),
-	}); err != nil {
-		return records, err
-	}
-	if _, err := s.ddb.DeleteItem(ctx, &dynamodb.DeleteItemInput{
-		TableName: aws.String(s.journalTableName),
-		Key: map[string]types.AttributeValue{
-			"id":   &types.AttributeValueMemberS{Value: subject},
-			"when": &types.AttributeValueMemberS{Value: key},
-		},
-	}); err != nil {
-		return records, err
-	}
-	return removeJournalSummary(records, key), nil
-}
-
-func (s *Server) refreshJournalSummary(ctx context.Context, subject string, period JournalSummaryPeriod, at time.Time, location *time.Location, records []JournalStoredRecord) ([]JournalStoredRecord, error) {
-	var start, end time.Time
-	if period == JournalSummaryPeriodJournal {
-		start, end = journalBounds(records)
-	} else {
-		start, end = periodBounds(at, location, string(period))
-	}
+func (s *Server) refreshJournalSummary(ctx context.Context, subject string, period JournalSummaryPeriod, start, end time.Time, records []JournalStoredRecord, revision *string) ([]JournalStoredRecord, error) {
 	sources, err := summarySources(records, period, start, end)
 	if err != nil {
 		return records, err
@@ -845,38 +1002,58 @@ func (s *Server) refreshJournalSummary(ctx context.Context, subject string, peri
 			minimumSources = 1
 		}
 	}
-	if len(sources) < minimumSources {
-		return s.deleteJournalSummary(ctx, subject, key, period, start, records)
-	}
-	sourceFingerprint, err := summarySourceFingerprint(sources)
-	if err != nil {
-		return records, err
-	}
-	for _, record := range records {
-		if record.When == key && record.Summary != nil && record.Summary.SourceFingerprint == sourceFingerprint {
-			return records, nil
+	row := JournalStoredRecord{Id: subject, When: key, Kind: JournalStoredRecordKindSummary}
+	index := -1
+	for i, record := range records {
+		if record.When == key {
+			row, index = record, i
+			break
 		}
 	}
-	result, err := s.journalAI.Summarize(ctx, string(period), sources)
-	if err != nil {
+	previous := row.Summary
+	var desired *JournalSummary
+	if len(sources) >= minimumSources {
+		fingerprint, err := summarySourceFingerprint(sources)
+		if err != nil {
+			return records, err
+		}
+		desired = previous
+		if previous == nil || previous.SourceFingerprint != fingerprint {
+			result, err := s.journalAI.Summarize(ctx, string(period), sources)
+			if err != nil {
+				return records, err
+			}
+			id := string(period) + ":" + start.Format(time.RFC3339)
+			if period == JournalSummaryPeriodJournal {
+				id = "journal"
+			}
+			desired = ptr(summaryRecord(id, period, start, end, result, fingerprint))
+		} else if !previous.Start.Equal(start) || !previous.End.Equal(end) {
+			updated := *previous
+			updated.Start, updated.End = start, end
+			desired = &updated
+		}
+	}
+	if previous != desired {
+		row.Summary = desired
+		if err := s.commitJournalAggregate(ctx, &row, revision); err != nil {
+			return records, err
+		}
+	}
+	if desired == nil {
+		records = removeJournalSummary(records, key)
+	} else if index >= 0 {
+		records[index] = row
+	} else {
+		records = append(records, row)
+	}
+	if err := s.syncJournalPeriodMirrors(ctx, subject, period, start, *revision, row, records); err != nil {
 		return records, err
 	}
-	summaryID := string(period) + ":" + start.Format(time.RFC3339)
-	if period == JournalSummaryPeriodJournal {
-		summaryID = "journal"
+	if desired == nil && index >= 0 {
+		return records, s.finishJournalAggregateRemoval(ctx, subject, key, *revision)
 	}
-	summary := summaryRecord(summaryID, period, start, end, result, sourceFingerprint)
-	record := JournalStoredRecord{
-		Id: subject, When: key, Kind: JournalStoredRecordKindSummary, Summary: &summary,
-	}
-	if err := s.putJournalRecord(ctx, record); err != nil {
-		return records, err
-	}
-	objectKey := journalAggregateObjectKey(period, start)
-	if err := s.putJournalJSON(ctx, objectKey, summary); err != nil {
-		return records, err
-	}
-	return replaceJournalSummary(records, subject, summary), nil
+	return records, nil
 }
 
 func requestHeaders(headers http.Header) map[string]string {
@@ -930,7 +1107,7 @@ func (s *Server) PostJournalEntries(ctx context.Context, request PostJournalEntr
 	}); err != nil {
 		return nil, err
 	}
-	if err := s.writeJournalEntryFiles(ctx, entry); err != nil {
+	if err := s.replaceJournalDateMirrors(ctx, subject, entry); err != nil {
 		return nil, err
 	}
 	upload, err := s.journalPresigner.PresignPutObject(ctx, &s3.PutObjectInput{
@@ -982,21 +1159,109 @@ func (s *Server) PatchJournalEntriesEntryId(ctx context.Context, request PatchJo
 		entry.Title = ptr(title)
 	}
 	if entry.RecordedAt.Equal(previous.RecordedAt) {
-		return PatchJournalEntriesEntryId200JSONResponse(s.apiJournalEntry(ctx, *entry)), nil
+		// The title shown to the caller may be curated. Repair only the actual
+		// stored snapshot; a prior PATCH may have committed before S3 was updated.
+		err = s.replaceJournalDateMirrors(ctx, subject, previous)
+		if err == nil {
+			err = s.completeJournalDateRefresh(ctx, entry.Id)
+		}
+	} else {
+		entry.OwnerDateRevision++
+		if entry.Summary != nil {
+			summary := *entry.Summary
+			summary.Start = entry.RecordedAt
+			summary.End = entry.RecordedAt.Add(time.Duration(entry.DurationMs) * time.Millisecond)
+			entry.Summary = &summary
+		}
+		err = s.correctJournalDate(ctx, subject, previous, *entry)
 	}
-	if entry.Summary != nil {
-		summary := *entry.Summary
-		summary.Start = entry.RecordedAt
-		summary.End = entry.RecordedAt.Add(time.Duration(entry.DurationMs) * time.Millisecond)
-		entry.Summary = &summary
-	}
-	if err := s.updateJournalEntry(ctx, subject, *entry); err != nil {
-		return nil, err
-	}
-	if err := s.refreshJournalSummariesForEntries(ctx, previous, *entry); err != nil {
+	if err != nil {
+		var stale *types.ConditionalCheckFailedException
+		if errors.As(err, &stale) {
+			return PatchJournalEntriesEntryId409JSONResponse{Cause: "recording changed during date edit"}, nil
+		}
 		return nil, err
 	}
 	return PatchJournalEntriesEntryId200JSONResponse(s.apiJournalEntry(ctx, *entry)), nil
+}
+
+type journalDateRefresh struct {
+	Id       string    `dynamodbav:"id"`
+	When     string    `dynamodbav:"when"`
+	Previous time.Time `dynamodbav:"previous"`
+	Current  time.Time `dynamodbav:"current"`
+	Zone     string    `dynamodbav:"zone"`
+}
+
+// All outstanding corrections share a partition so a fresh worker can find
+// them. An entry-specific prefix lets PATCH and DELETE finish their own work.
+const journalDateRefreshPartition = "PENDING_DATE_REFRESH#" + journalOwnerSubject
+
+func (s *Server) completeJournalDateRefresh(ctx context.Context, id string) error {
+	query := &dynamodb.QueryInput{
+		TableName: &s.journalTableName, ConsistentRead: aws.Bool(true),
+		KeyConditionExpression:    aws.String("id = :id"),
+		ExpressionAttributeValues: map[string]types.AttributeValue{":id": &types.AttributeValueMemberS{Value: journalDateRefreshPartition}},
+	}
+	if id != "" {
+		query.KeyConditionExpression = aws.String("id = :id AND begins_with(#when, :prefix)")
+		query.ExpressionAttributeNames = map[string]string{"#when": "when"}
+		query.ExpressionAttributeValues[":prefix"] = &types.AttributeValueMemberS{Value: id + "#"}
+	}
+	pages := dynamodb.NewQueryPaginator(s.ddb, query)
+	var failures error
+	for pages.HasMorePages() {
+		page, err := pages.NextPage(ctx)
+		if err != nil {
+			return errors.Join(failures, err)
+		}
+		for _, item := range page.Items {
+			var job journalDateRefresh
+			if err := attributevalue.UnmarshalMap(item, &job); err != nil {
+				failures = errors.Join(failures, err)
+				continue
+			}
+			failures = errors.Join(failures, s.reconcileJournalDateRefresh(ctx, job))
+		}
+	}
+	return failures
+}
+
+func (s *Server) reconcileJournalDateRefresh(ctx context.Context, job journalDateRefresh) error {
+	id, _, ok := strings.Cut(job.When, "#")
+	if !ok || uuid.Validate(id) != nil {
+		return errors.New("invalid pending journal date correction")
+	}
+	entry, deleting, err := s.journalEntryForWrite(ctx, journalOwnerSubject, id)
+	if err != nil {
+		return err
+	}
+	// Another edit may have superseded this job. Publish only the current
+	// source. A tombstone still needs its former periods reconciled.
+	if entry != nil && !deleting {
+		if err := s.replaceJournalDateMirrors(ctx, journalOwnerSubject, *entry); err != nil {
+			return err
+		}
+	}
+	if err := s.repairJournalChangedPeriods(ctx, id, JournalStoredEntry{RecordedAt: job.Previous, TimeZone: job.Zone}, JournalStoredEntry{RecordedAt: job.Current, TimeZone: job.Zone}); err != nil {
+		return err
+	}
+	_, err = s.ddb.DeleteItem(ctx, &dynamodb.DeleteItemInput{TableName: &s.journalTableName, Key: map[string]types.AttributeValue{"id": &types.AttributeValueMemberS{Value: job.Id}, "when": &types.AttributeValueMemberS{Value: job.When}}})
+	return err
+}
+
+// A deletion claim remains on the source until every registered S3 upload
+// and object is gone. A repeated DELETE can therefore finish partial cleanup.
+func (s *Server) journalEntryForWrite(ctx context.Context, subject, id string) (*JournalStoredEntry, bool, error) {
+	out, err := s.ddb.GetItem(ctx, &dynamodb.GetItemInput{TableName: &s.journalTableName, ConsistentRead: aws.Bool(true), Key: map[string]types.AttributeValue{"id": &types.AttributeValueMemberS{Value: subject}, "when": &types.AttributeValueMemberS{Value: journalEntryRecordKey(id)}}})
+	if err != nil {
+		return nil, false, err
+	}
+	var record JournalStoredRecord
+	if err := attributevalue.UnmarshalMap(out.Item, &record); err != nil {
+		return nil, false, err
+	}
+	return record.Entry, out.Item["deleting"] != nil, nil
 }
 
 func (s *Server) DeleteJournalEntriesEntryId(ctx context.Context, request DeleteJournalEntriesEntryIdRequestObject) (DeleteJournalEntriesEntryIdResponseObject, error) {
@@ -1004,34 +1269,24 @@ func (s *Server) DeleteJournalEntriesEntryId(ctx context.Context, request Delete
 	if err != nil {
 		return nil, err
 	}
-	records, err := s.listJournalRecords(ctx, subject)
+	entry, deleting, err := s.journalEntryForWrite(ctx, subject, request.EntryId.String())
 	if err != nil {
 		return nil, err
-	}
-	entryID := request.EntryId.String()
-	var entry *JournalStoredEntry
-	for _, record := range records {
-		if record.When == journalEntryRecordKey(entryID) && record.Entry != nil {
-			value := *record.Entry
-			entry = &value
-			break
-		}
 	}
 	if entry == nil {
 		return DeleteJournalEntriesEntryId204Response{}, nil
 	}
-	if entry.Status == JournalEntryStatusProcessing {
+	if entry.Status == JournalEntryStatusProcessing && !deleting {
 		return DeleteJournalEntriesEntryId409JSONResponse{
 			Cause: "an entry cannot be deleted while it is being processed",
 		}, nil
 	}
 	if err := s.deleteJournalEntry(ctx, subject, *entry); err != nil {
-		return nil, err
-	}
-	if entry.Status == JournalEntryStatusReady {
-		if err := s.refreshJournalSummariesForEntry(ctx, *entry); err != nil {
-			return nil, err
+		var stale *types.ConditionalCheckFailedException
+		if errors.As(err, &stale) {
+			return DeleteJournalEntriesEntryId409JSONResponse{Cause: "recording changed during deletion"}, nil
 		}
+		return nil, err
 	}
 	return DeleteJournalEntriesEntryId204Response{}, nil
 }
@@ -1046,85 +1301,139 @@ func (s *Server) findJournalEntry(records []JournalStoredRecord, entryID string)
 	return nil, fmt.Errorf("journal entry %s was not initialized", entryID)
 }
 
-func (s *Server) updateJournalEntry(ctx context.Context, subject string, entry JournalStoredEntry) error {
-	if err := s.putJournalRecord(ctx, JournalStoredRecord{
-		Id: subject, When: journalEntryRecordKey(entry.Id), Kind: JournalStoredRecordKindEntry, Entry: &entry,
-	}); err != nil {
+// A progress callback changes only the processing counters. Fence the
+// existing entry so a stale worker cannot restore a deleted or edited source.
+func (s *Server) updateJournalProgress(ctx context.Context, entry *JournalStoredEntry, completed, total int) error {
+	next := *entry
+	next.ProcessingProgress = &JournalProcessingProgress{Stage: JournalProcessingProgressStageTranscribing, CompletedChunks: completed, TotalChunks: total}
+	put, err := s.journalEntryTransition(journalOwnerSubject, *entry, next)
+	if err != nil {
 		return err
 	}
-	return s.writeJournalEntryFiles(ctx, entry)
+	_, err = s.ddb.PutItem(ctx, &dynamodb.PutItemInput{TableName: put.TableName, Item: put.Item, ConditionExpression: put.ConditionExpression, ExpressionAttributeNames: put.ExpressionAttributeNames, ExpressionAttributeValues: put.ExpressionAttributeValues})
+	if err != nil {
+		return err
+	}
+	*entry = next
+	return s.replaceJournalDateMirrors(ctx, journalOwnerSubject, next)
 }
 
-func (s *Server) claimJournalContentHash(ctx context.Context, subject, entryID, contentSHA256 string) (bool, error) {
+// attributevalue encodes the OpenAPI UUID ([16]byte) in content_hash.entry_id as binary.
+func journalHashOwner(entryID string) types.AttributeValue {
+	id := openapiUUID(entryID)
+	return &types.AttributeValueMemberB{Value: id[:]}
+}
+
+// Claim the bytes in the same transaction that records their hash on the
+// source. A stopped worker therefore always leaves enough state for DELETE.
+func (s *Server) startJournalProcessing(ctx context.Context, subject string, previous, entry JournalStoredEntry) (bool, error) {
 	record := JournalStoredRecord{
-		Id:   journalContentHashRecordKey(contentSHA256),
-		When: subject,
-		Kind: JournalStoredRecordKindContentHash,
-		ContentHash: &JournalContentHashReservation{
-			Sha256:  contentSHA256,
-			EntryId: openapiUUID(entryID),
-		},
+		Id: journalContentHashRecordKey(entry.ContentSha256), When: subject, Kind: JournalStoredRecordKindContentHash,
+		ContentHash: &JournalContentHashReservation{Sha256: entry.ContentSha256, EntryId: openapiUUID(entry.Id)},
 	}
 	item, err := attributevalue.MarshalMap(record)
 	if err != nil {
 		return false, err
 	}
-	_, err = s.ddb.PutItem(ctx, &dynamodb.PutItemInput{
-		TableName:           aws.String(s.journalTableName),
-		Item:                item,
-		ConditionExpression: aws.String("attribute_not_exists(#id)"),
-		ExpressionAttributeNames: map[string]string{
-			"#id": "id",
-		},
-	})
-	if err == nil {
-		return true, nil
+	claim := &types.Put{
+		TableName: &s.journalTableName, Item: item,
+		ConditionExpression:                 aws.String("attribute_not_exists(#id) OR #content_hash.#entry_id = :entry_id"),
+		ExpressionAttributeNames:            map[string]string{"#id": "id", "#content_hash": "content_hash", "#entry_id": "entry_id"},
+		ExpressionAttributeValues:           map[string]types.AttributeValue{":entry_id": journalHashOwner(entry.Id)},
+		ReturnValuesOnConditionCheckFailure: types.ReturnValuesOnConditionCheckFailureAllOld,
 	}
-	var conditionFailed *types.ConditionalCheckFailedException
-	if !errors.As(err, &conditionFailed) {
-		return false, err
+	for {
+		err := s.replaceJournalSource(ctx, subject, previous, entry, types.TransactWriteItem{Put: claim})
+		if err == nil {
+			return true, nil
+		}
+		var cancelled *types.TransactionCanceledException
+		if !errors.As(err, &cancelled) {
+			return false, err
+		}
+		// Only the claim requests the conflicting row. Source conflicts and other
+		// transaction failures must never be treated as duplicate recordings.
+		var holder JournalStoredRecord
+		for _, reason := range cancelled.CancellationReasons {
+			if aws.ToString(reason.Code) == "ConditionalCheckFailed" && len(reason.Item) > 0 {
+				if err := attributevalue.UnmarshalMap(reason.Item, &holder); err != nil {
+					return false, err
+				}
+			}
+		}
+		if holder.ContentHash == nil || holder.ContentHash.Sha256 != entry.ContentSha256 {
+			return false, err
+		}
+		ownerID := holder.ContentHash.EntryId.String()
+		owner, deleting, err := s.journalEntryForWrite(ctx, subject, ownerID)
+		if err != nil {
+			return false, err
+		}
+		expiredLegacyOwner := owner != nil && owner.Status == JournalEntryStatusAwaitingUpload &&
+			owner.ContentSha256 == "" && owner.UploadExpiresAt != nil && !time.Now().Before(*owner.UploadExpiresAt)
+		if expiredLegacyOwner {
+			// Older workers could reserve a hash before attaching it to the entry.
+			// Retire an expired, hashless owner through the normal deletion fence.
+			// If its delivery resumed meanwhile, recheck who owns these bytes.
+			if err := s.deleteJournalEntry(ctx, subject, *owner); err != nil {
+				var changed *types.ConditionalCheckFailedException
+				if errors.As(err, &changed) {
+					continue
+				}
+				return false, err
+			}
+		} else if owner != nil && !deleting && owner.Status == JournalEntryStatusFailed {
+			// Older workers committed failure before releasing the hash. A retry
+			// of that recording may already have reclaimed it since our read.
+			err := s.replaceJournalSource(ctx, subject, *owner, *owner, types.TransactWriteItem{Delete: s.journalHashRelease(subject, ownerID, entry.ContentSha256)})
+			var changed *types.ConditionalCheckFailedException
+			if err != nil && !errors.As(err, &changed) && !journalHashReleaseConflict(err) {
+				return false, err
+			}
+			continue
+		} else if owner != nil && !deleting {
+			return false, nil
+		}
+		// Release the orphan only if it still belongs to the departed owner.
+		if err := s.releaseJournalContentHash(ctx, subject, ownerID, entry.ContentSha256); err != nil {
+			return false, err
+		}
 	}
-	existing, err := s.ddb.GetItem(ctx, &dynamodb.GetItemInput{
+}
+
+// The source and inventory marker precede the hash operation in replaceJournalSource.
+func journalHashReleaseConflict(err error) bool {
+	var canceled *types.TransactionCanceledException
+	return errors.As(err, &canceled) && len(canceled.CancellationReasons) == 3 &&
+		aws.ToString(canceled.CancellationReasons[2].Code) == "ConditionalCheckFailed"
+}
+
+func (s *Server) journalHashRelease(subject, entryID, contentSHA256 string) *types.Delete {
+	return &types.Delete{
 		TableName: aws.String(s.journalTableName),
 		Key: map[string]types.AttributeValue{
-			"id":   &types.AttributeValueMemberS{Value: record.Id},
-			"when": &types.AttributeValueMemberS{Value: record.When},
+			"id":   &types.AttributeValueMemberS{Value: journalContentHashRecordKey(contentSHA256)},
+			"when": &types.AttributeValueMemberS{Value: subject},
 		},
-	})
-	if err != nil {
-		return false, err
+		ConditionExpression: aws.String("attribute_not_exists(#id) OR #content_hash.#entry_id = :entry_id"),
+		ExpressionAttributeNames: map[string]string{
+			"#id": "id", "#content_hash": "content_hash",
+			"#entry_id": "entry_id",
+		},
+		ExpressionAttributeValues: map[string]types.AttributeValue{
+			":entry_id": journalHashOwner(entryID),
+		},
 	}
-	var reservation JournalStoredRecord
-	if len(existing.Item) == 0 {
-		return false, errors.New("journal content hash reservation disappeared")
-	}
-	if err := attributevalue.UnmarshalMap(existing.Item, &reservation); err != nil {
-		return false, err
-	}
-	if reservation.ContentHash == nil {
-		return false, errors.New("journal content hash key contains an invalid record")
-	}
-	return reservation.ContentHash.EntryId == openapiUUID(entryID), nil
 }
 
 func (s *Server) releaseJournalContentHash(ctx context.Context, subject, entryID, contentSHA256 string) error {
 	if contentSHA256 == "" {
 		return nil
 	}
+	release := s.journalHashRelease(subject, entryID, contentSHA256)
 	_, err := s.ddb.DeleteItem(ctx, &dynamodb.DeleteItemInput{
-		TableName: aws.String(s.journalTableName),
-		Key: map[string]types.AttributeValue{
-			"id":   &types.AttributeValueMemberS{Value: journalContentHashRecordKey(contentSHA256)},
-			"when": &types.AttributeValueMemberS{Value: subject},
-		},
-		ConditionExpression: aws.String("#content_hash.#entry_id = :entry_id"),
-		ExpressionAttributeNames: map[string]string{
-			"#content_hash": "content_hash",
-			"#entry_id":     "entry_id",
-		},
-		ExpressionAttributeValues: map[string]types.AttributeValue{
-			":entry_id": &types.AttributeValueMemberS{Value: entryID},
-		},
+		TableName: release.TableName, Key: release.Key, ConditionExpression: release.ConditionExpression,
+		ExpressionAttributeNames: release.ExpressionAttributeNames, ExpressionAttributeValues: release.ExpressionAttributeValues,
 	})
 	var conditionFailed *types.ConditionalCheckFailedException
 	if errors.As(err, &conditionFailed) {
@@ -1133,9 +1442,104 @@ func (s *Server) releaseJournalContentHash(ctx context.Context, subject, entryID
 	return err
 }
 
+// The API and worker can list the journal bucket, so HeadObject distinguishes a
+// missing object from a denied read. Only a confirmed absence permits cleanup.
+func journalObjectHeadMissing(err error) bool {
+	var missing *s3types.NotFound
+	return errors.As(err, &missing)
+}
+
+// Browser uploads are signed with If-None-Match: *. An empty current object
+// erases the live audio and blocks PUTs already in flight when DELETE returns.
+func (s *Server) fenceJournalAudio(ctx context.Context, key string) error {
+	head, err := s.journalObjects.HeadObject(ctx, &s3.HeadObjectInput{Bucket: &s.journalBucketName, Key: &key})
+	if err != nil && !journalObjectHeadMissing(err) {
+		return err
+	}
+	if err == nil && head.ContentLength != nil && *head.ContentLength == 0 {
+		// Retried cleanup, including an S3 event for the fence itself, must
+		// not produce another notification.
+		return nil
+	}
+	_, err = s.journalObjects.PutObject(ctx, &s3.PutObjectInput{
+		Bucket: &s.journalBucketName, Key: &key, Body: strings.NewReader(""),
+	})
+	return err
+}
+
+// Keep pending deletions discoverable without reading the owner's transcripts on
+// every schedule tick. The source tombstone and its queue key share a transaction.
+func journalDeletionPartition(subject string) string { return "PENDING_DELETIONS#" + subject }
+func journalDeletionKey(subject, id string) map[string]types.AttributeValue {
+	return map[string]types.AttributeValue{
+		"id":   &types.AttributeValueMemberS{Value: journalDeletionPartition(subject)},
+		"when": &types.AttributeValueMemberS{Value: id},
+	}
+}
+
+func (s *Server) retryJournalDeletions(ctx context.Context) error {
+	subject := journalOwnerSubject
+	pages := dynamodb.NewQueryPaginator(s.ddb, &dynamodb.QueryInput{
+		TableName: &s.journalTableName, ConsistentRead: aws.Bool(true), KeyConditionExpression: aws.String("id = :id"),
+		ExpressionAttributeValues: map[string]types.AttributeValue{":id": &types.AttributeValueMemberS{Value: journalDeletionPartition(subject)}},
+	})
+	var failures error
+	for pages.HasMorePages() {
+		page, err := pages.NextPage(ctx)
+		if err != nil {
+			return errors.Join(failures, err)
+		}
+		for _, item := range page.Items {
+			id, ok := item["when"].(*types.AttributeValueMemberS)
+			if !ok || uuid.Validate(id.Value) != nil {
+				failures = errors.Join(failures, errors.New("invalid pending journal deletion"))
+				continue
+			}
+			entry, deleting, err := s.journalEntryForWrite(ctx, subject, id.Value)
+			if err == nil && entry != nil {
+				if deleting && entry.Id == id.Value {
+					err = s.finishJournalEntryDeletion(ctx, subject, *entry)
+				} else {
+					err = errors.New("pending journal deletion does not match its source")
+				}
+			}
+			// An absent source means another worker finished after the queue query.
+			if err != nil {
+				failures = errors.Join(failures, err)
+			}
+		}
+	}
+	return failures
+}
+
 func (s *Server) deleteJournalEntry(ctx context.Context, subject string, entry JournalStoredEntry) error {
+	record := JournalStoredRecord{Id: subject, When: journalEntryRecordKey(entry.Id), Kind: JournalStoredRecordKindEntry, Entry: &entry}
+	item, err := attributevalue.MarshalMap(record)
+	if err != nil {
+		return err
+	}
+	expected := item["entry"]
+	item["deleting"] = &types.AttributeValueMemberBOOL{Value: true}
+	mark := types.TransactWriteItem{Put: &types.Put{
+		TableName: &s.journalTableName, Item: item, ConditionExpression: aws.String("#entry = :previousEntry"),
+		ExpressionAttributeNames: map[string]string{"#entry": "entry"}, ExpressionAttributeValues: map[string]types.AttributeValue{":previousEntry": expected},
+	}}
+	enqueue := types.TransactWriteItem{Put: &types.Put{TableName: &s.journalTableName, Item: journalDeletionKey(subject, entry.Id)}}
+	err = s.writeJournalSource(ctx, subject, mark, enqueue)
+	if err != nil {
+		return err
+	}
+	return s.finishJournalEntryDeletion(ctx, subject, entry)
+}
+
+func (s *Server) finishJournalEntryDeletion(ctx context.Context, subject string, entry JournalStoredEntry) error {
+	if err := s.cancelJournalMirrorUploads(ctx, entry.Id); err != nil {
+		return err
+	}
+	if err := s.fenceJournalAudio(ctx, entry.AudioKey); err != nil {
+		return err
+	}
 	for _, key := range []string{
-		entry.AudioKey,
 		"entries/" + entry.Id + "/metadata.json",
 		"entries/" + entry.Id + "/transcript.json",
 		"entries/" + entry.Id + "/summary.json",
@@ -1150,14 +1554,20 @@ func (s *Server) deleteJournalEntry(ctx context.Context, subject string, entry J
 	if err := s.releaseJournalContentHash(ctx, subject, entry.Id, entry.ContentSha256); err != nil {
 		return err
 	}
-	_, err := s.ddb.DeleteItem(ctx, &dynamodb.DeleteItemInput{
-		TableName: aws.String(s.journalTableName),
-		Key: map[string]types.AttributeValue{
-			"id":   &types.AttributeValueMemberS{Value: subject},
-			"when": &types.AttributeValueMemberS{Value: journalEntryRecordKey(entry.Id)},
-		},
-	})
-	return err
+	if err := s.completeJournalDateRefresh(ctx, entry.Id); err != nil {
+		return err
+	}
+	// Retain the claim until both the entry objects and its calendar aggregates are clean.
+	if entry.Status == JournalEntryStatusReady {
+		if err := s.repairJournalChangedPeriods(ctx, entry.Id, entry); err != nil {
+			return err
+		}
+	}
+	remove := types.TransactWriteItem{Delete: &types.Delete{TableName: &s.journalTableName, Key: map[string]types.AttributeValue{
+		"id": &types.AttributeValueMemberS{Value: subject}, "when": &types.AttributeValueMemberS{Value: journalEntryRecordKey(entry.Id)},
+	}}}
+	dequeue := types.TransactWriteItem{Delete: &types.Delete{TableName: &s.journalTableName, Key: journalDeletionKey(subject, entry.Id)}}
+	return s.writeJournalSource(ctx, subject, remove, dequeue)
 }
 
 func (s *Server) journalObjectSHA256(ctx context.Context, bucket, key string, size int64) (string, error) {
@@ -1182,16 +1592,6 @@ func (s *Server) journalObjectSHA256(ctx context.Context, bucket, key string, si
 	return fmt.Sprintf("%x", hash.Sum(nil)), nil
 }
 
-func (s *Server) failJournalEntry(ctx context.Context, subject string, entry JournalStoredEntry, cause error) error {
-	entry.Status = JournalEntryStatusFailed
-	entry.ProcessingProgress = nil
-	entry.Error = cause.Error()
-	if err := s.updateJournalEntry(ctx, subject, entry); err != nil {
-		return err
-	}
-	return s.releaseJournalContentHash(ctx, subject, entry.Id, entry.ContentSha256)
-}
-
 func journalTimestampOnLocalDate(timestamp time.Time, timeZone, localDate string) (time.Time, error) {
 	date, err := time.Parse(time.DateOnly, localDate)
 	if err != nil {
@@ -1209,11 +1609,6 @@ func journalTimestampOnLocalDate(timestamp time.Time, timeZone, localDate string
 	).UTC(), nil
 }
 
-type journalSummaryCandidate struct {
-	at       time.Time
-	location *time.Location
-}
-
 var journalAggregatePeriods = []JournalSummaryPeriod{
 	JournalSummaryPeriodDay,
 	JournalSummaryPeriodWeek,
@@ -1222,84 +1617,157 @@ var journalAggregatePeriods = []JournalSummaryPeriod{
 	JournalSummaryPeriodJournal,
 }
 
+func (s *Server) repairJournalChangedPeriods(ctx context.Context, id string, dates ...JournalStoredEntry) error {
+	if !s.journalCurationEnabled {
+		if err := s.refreshJournalPeriods(ctx, dates, time.Time{}); err != nil {
+			return err
+		}
+	}
+	return retryJournalAggregate(ctx, func() error { return s.repairLegacyJournalAggregates(ctx, id, dates) })
+}
+
 func (s *Server) refreshJournalSummariesForEntries(ctx context.Context, entries ...JournalStoredEntry) error {
 	if s.journalCurationEnabled {
 		return nil
 	}
-	s.journalHierarchyMu.Lock()
-	defer s.journalHierarchyMu.Unlock()
-	records, err := s.listJournalRecords(ctx, journalOwnerSubject)
-	if err != nil {
-		return err
-	}
-	for _, entry := range entries {
-		location, err := time.LoadLocation(entry.TimeZone)
-		if err != nil {
-			return err
-		}
-		for _, period := range journalAggregatePeriods {
-			records, err = s.refreshJournalSummary(ctx, journalOwnerSubject, period, entry.RecordedAt, location, records)
-			if err != nil {
-				return err
-			}
-		}
-	}
-	return nil
+	return s.refreshJournalPeriods(ctx, entries, time.Time{})
 }
 
 func (s *Server) refreshJournalSummariesForEntry(ctx context.Context, entry JournalStoredEntry) error {
 	return s.refreshJournalSummariesForEntries(ctx, entry)
 }
 
-// RefreshJournalSummaries backfills elapsed calendar periods and the current
-// whole-journal overview without regenerating unchanged source material.
+// RefreshJournalSummaries backfills elapsed periods and the whole-journal overview.
 func (s *Server) RefreshJournalSummaries(ctx context.Context, now time.Time) error {
 	if s.journalCurationEnabled {
 		return s.RefreshJournalKnowledge(ctx, now)
 	}
-	s.journalHierarchyMu.Lock()
-	defer s.journalHierarchyMu.Unlock()
+	return errors.Join(s.retryJournalDeletions(ctx), s.completeJournalDateRefresh(ctx, ""), s.refreshJournalPeriods(ctx, nil, now))
+}
+
+func (s *Server) refreshJournalPeriods(ctx context.Context, changed []JournalStoredEntry, elapsedBy time.Time) error {
+	return retryJournalAggregate(ctx, func() error {
+		s.journalHierarchyMu.Lock()
+		defer s.journalHierarchyMu.Unlock()
+		return s.refreshJournalPeriodsSnapshot(ctx, changed, elapsedBy)
+	})
+}
+
+func (s *Server) refreshJournalPeriodsSnapshot(ctx context.Context, changed []JournalStoredEntry, elapsedBy time.Time) error {
+	revision, err := s.journalSourceRevision(ctx, journalOwnerSubject)
+	if err != nil {
+		return err
+	}
 	records, err := s.listJournalRecords(ctx, journalOwnerSubject)
 	if err != nil {
 		return err
 	}
-	candidates := make(map[JournalSummaryPeriod]map[string]journalSummaryCandidate, len(journalAggregatePeriods))
+	calendars := make(map[JournalSummaryPeriod]map[time.Time]time.Time)
 	for _, period := range journalAggregatePeriods {
-		candidates[period] = map[string]journalSummaryCandidate{}
+		calendars[period] = make(map[time.Time]time.Time)
 	}
-	for _, record := range records {
-		if record.Entry == nil || record.Entry.Status != JournalEntryStatusReady {
+	for _, row := range records {
+		entry := row.Entry
+		if entry == nil || entry.Status != JournalEntryStatusReady {
 			continue
 		}
-		entry := record.Entry
 		location, err := time.LoadLocation(entry.TimeZone)
 		if err != nil {
 			return err
 		}
 		for _, period := range journalAggregatePeriods {
 			if period == JournalSummaryPeriodJournal {
-				candidates[period]["journal"] = journalSummaryCandidate{at: entry.RecordedAt, location: location}
 				continue
 			}
 			start, end := periodBounds(entry.RecordedAt, location, string(period))
-			if now.Before(end) {
-				continue
+			// Equal local midnights can have different ends across a DST change.
+			// Their shared row covers the union of the live calendar periods.
+			if end.After(calendars[period][start]) {
+				calendars[period][start] = end
 			}
-			candidates[period][start.Format(time.RFC3339)] = journalSummaryCandidate{at: entry.RecordedAt, location: location}
 		}
 	}
-	for _, period := range journalAggregatePeriods {
-		keys := make([]string, 0, len(candidates[period]))
-		for key := range candidates[period] {
-			keys = append(keys, key)
+	affected := map[time.Time]bool{}
+	for _, row := range records {
+		if row.Kind != JournalStoredRecordKindSummary {
+			continue
 		}
-		sort.Strings(keys)
-		for _, key := range keys {
-			candidate := candidates[period][key]
-			records, err = s.refreshJournalSummary(ctx, journalOwnerSubject, period, candidate.at, candidate.location, records)
+		if summary := row.Summary; summary != nil {
+			calendar := calendars[summary.Period]
+			if calendar != nil && summary.Period != JournalSummaryPeriodJournal {
+				start := summary.Start.UTC()
+				if end, live := calendar[start]; !live {
+					calendar[start] = summary.End.UTC()
+				} else if !end.Equal(summary.End) {
+					// A removed anchor may lie outside the remaining interval.
+					affected[start] = true
+				}
+			}
+			continue
+		}
+		// A row with no summary tracks an interrupted mirror removal. Its last
+		// recording may have been the only anchor in the original time zone.
+		parts := strings.Split(row.When, "#")
+		if len(parts) != 3 || parts[0] != "SUMMARY" {
+			continue
+		}
+		start, err := time.Parse(time.RFC3339, parts[2])
+		if err != nil {
+			return err
+		}
+		calendar := calendars[JournalSummaryPeriod(parts[1])]
+		if _, anchored := calendar[start]; !anchored && calendar != nil {
+			calendar[start] = time.Time{}
+		}
+	}
+	for _, entry := range changed {
+		affected[entry.RecordedAt.UTC()] = true
+		location, err := time.LoadLocation(entry.TimeZone)
+		if err != nil {
+			return err
+		}
+		for period, calendar := range calendars {
+			if period == JournalSummaryPeriodJournal {
+				continue
+			}
+			start, _ := periodBounds(entry.RecordedAt, location, string(period))
+			// The departed recording may be the only way to locate a legacy
+			// mirror with no summary row. A zero end schedules removal.
+			if _, known := calendar[start]; !known {
+				calendar[start] = time.Time{}
+			}
+		}
+	}
+	start, end := journalBounds(records)
+	calendars[JournalSummaryPeriodJournal][start] = end
+	// A child summary contributes to a parent by its start, which may lie
+	// across midnight from the changed recording in another time zone.
+	for _, period := range journalAggregatePeriods {
+		candidates := calendars[period]
+		var starts []time.Time
+		for start, end := range candidates {
+			selected := period == JournalSummaryPeriodJournal || end.IsZero()
+			if len(changed) == 0 {
+				selected = selected || !elapsedBy.Before(end)
+			} else {
+				for at := range affected {
+					if !at.Before(start) && at.Before(end) {
+						selected = true
+						break
+					}
+				}
+			}
+			if selected {
+				starts = append(starts, start)
+			}
+		}
+		sort.Slice(starts, func(i, j int) bool { return starts[i].Before(starts[j]) })
+		for _, start := range starts {
+			records, err = s.refreshJournalSummary(ctx, journalOwnerSubject, period, start, candidates[start], records, &revision)
 			if err != nil {
 				return err
 			}
+			affected[start] = true
 		}
 	}
 	return nil
@@ -1315,54 +1783,85 @@ func (s *Server) ProcessJournalUpload(ctx context.Context, bucket, key string, s
 	if !ok {
 		return nil
 	}
-	records, err := s.listJournalRecords(ctx, journalOwnerSubject)
+	entry, deleting, err := s.journalEntryForWrite(ctx, journalOwnerSubject, entryID)
 	if err != nil {
 		return err
 	}
-	entry, err := s.findJournalEntry(records, entryID)
-	if err != nil {
-		return err
+	if entry == nil {
+		// The source row precedes the signed upload. Notifications delivered
+		// after its deletion (including the empty fence) are terminal.
+		return nil
+	}
+	if deleting {
+		// The fence notification can race DELETE. Resume the existing claim
+		// without advancing the revision simply to claim it a second time.
+		return s.finishJournalEntryDeletion(ctx, journalOwnerSubject, *entry)
 	}
 	if entry.Status == JournalEntryStatusReady {
+		if err := s.replaceJournalMirrors(ctx, journalOwnerSubject, *entry, true); err != nil {
+			return err
+		}
 		return s.refreshJournalSummariesForEntry(ctx, *entry)
+	}
+	previous := *entry
+	persist := func(related ...types.TransactWriteItem) error {
+		if err := s.replaceJournalSource(ctx, journalOwnerSubject, previous, *entry, related...); err != nil {
+			return err
+		}
+		previous = *entry
+		return s.replaceJournalMirrors(ctx, journalOwnerSubject, *entry, true)
+	}
+	fail := func(cause error) error {
+		entry.Status = JournalEntryStatusFailed
+		entry.ProcessingProgress = nil
+		entry.Error = cause.Error()
+		if entry.ContentSha256 != "" {
+			err := persist(types.TransactWriteItem{Delete: s.journalHashRelease(journalOwnerSubject, entry.Id, entry.ContentSha256)})
+			if !journalHashReleaseConflict(err) {
+				return err
+			}
+			// A previously failed recording can be redelivered after another
+			// recording claimed its bytes. Only its own source needs updating.
+		}
+		return persist()
 	}
 	entry.ByteLength = size
 	if size <= 0 || size > maxJournalAudioBytes {
 		cause := fmt.Errorf("uploaded audio length %d is outside the allowed range of 1 byte to 256 MiB", size)
-		_ = s.failJournalEntry(ctx, journalOwnerSubject, *entry, cause)
+		_ = fail(cause)
 		return cause
 	}
 	contentSHA256, err := s.journalObjectSHA256(ctx, bucket, key, size)
 	if err != nil {
-		_ = s.failJournalEntry(ctx, journalOwnerSubject, *entry, err)
+		_ = fail(err)
 		return err
 	}
 	entry.ContentSha256 = contentSHA256
-	owned, err := s.claimJournalContentHash(ctx, journalOwnerSubject, entry.Id, contentSHA256)
-	if err != nil {
-		_ = s.failJournalEntry(ctx, journalOwnerSubject, *entry, err)
-		return err
-	}
-	if !owned {
-		return s.deleteJournalEntry(ctx, journalOwnerSubject, *entry)
-	}
 	entry.Status = JournalEntryStatusProcessing
 	entry.ProcessingProgress = &JournalProcessingProgress{Stage: JournalProcessingProgressStageTranscribing}
 	entry.Error = ""
-	if err := s.updateJournalEntry(ctx, journalOwnerSubject, *entry); err != nil {
+	owned, err := s.startJournalProcessing(ctx, journalOwnerSubject, previous, *entry)
+	if err != nil {
+		return err
+	}
+	if !owned {
+		return s.deleteJournalEntry(ctx, journalOwnerSubject, previous)
+	}
+	previous = *entry
+	if err := s.replaceJournalMirrors(ctx, journalOwnerSubject, *entry, true); err != nil {
 		return err
 	}
 	object, err := s.journalObjects.GetObject(ctx, &s3.GetObjectInput{
 		Bucket: aws.String(bucket), Key: aws.String(key),
 	})
 	if err != nil {
-		_ = s.failJournalEntry(ctx, journalOwnerSubject, *entry, err)
+		_ = fail(err)
 		return err
 	}
 	defer object.Body.Close()
 	if object.ContentLength != nil && *object.ContentLength != size {
 		cause := fmt.Errorf("downloaded audio length %d does not match S3 event length %d", *object.ContentLength, size)
-		_ = s.failJournalEntry(ctx, journalOwnerSubject, *entry, cause)
+		_ = fail(cause)
 		return cause
 	}
 	audio := io.Reader(io.LimitReader(object.Body, size))
@@ -1375,15 +1874,20 @@ func (s *Server) ProcessJournalUpload(ctx context.Context, bucket, key string, s
 		TranscribeWithProgress(context.Context, io.Reader, string, func(int, int) error) (JournalTranscriptionResult, error)
 	}); ok {
 		transcription, err = ai.TranscribeWithProgress(ctx, audio, entry.ContentType, func(completed, total int) error {
-			entry.ProcessingProgress = &JournalProcessingProgress{Stage: JournalProcessingProgressStageTranscribing, CompletedChunks: completed, TotalChunks: total}
-			return s.updateJournalEntry(ctx, journalOwnerSubject, *entry)
+			err := s.updateJournalProgress(ctx, entry, completed, total)
+			previous = *entry
+			return err
 		})
 	} else {
 		transcription, err = s.journalAI.Transcribe(ctx, audio, entry.ContentType)
 	}
 	embeddedRecordedAt, hasEmbeddedRecordedAt := finishMetadata()
 	if err != nil {
-		_ = s.failJournalEntry(ctx, journalOwnerSubject, *entry, err)
+		var stale *types.ConditionalCheckFailedException
+		if errors.As(err, &stale) {
+			return err
+		} // A stale callback must not mark the replacement source as failed.
+		_ = fail(err)
 		return err
 	}
 	if hasEmbeddedRecordedAt && entry.RecordingStartedAt == nil {
@@ -1395,30 +1899,32 @@ func (s *Server) ProcessJournalUpload(ctx context.Context, bucket, key string, s
 		// The scheduled curator owns diary prose; uploads only transcribe.
 		entry.Status = JournalEntryStatusReady
 		entry.ProcessingProgress = nil
-		return s.updateJournalEntry(ctx, journalOwnerSubject, *entry)
+		return persist()
 	} else {
-		entry.ProcessingProgress.Stage = JournalProcessingProgressStageSummarizing
+		progress := *entry.ProcessingProgress
+		progress.Stage = JournalProcessingProgressStageSummarizing
+		entry.ProcessingProgress = &progress
 	}
-	if err := s.updateJournalEntry(ctx, journalOwnerSubject, *entry); err != nil {
+	if err := persist(); err != nil {
 		return err
 	}
 	sources := transcriptSources(entry.Id, transcription.Segments)
 	analysis, err := s.journalAI.AnalyzeEntry(ctx, entry.RecordedAt, entry.TimeZone, sources)
 	if err != nil {
-		_ = s.failJournalEntry(ctx, journalOwnerSubject, *entry, err)
+		_ = fail(err)
 		return err
 	}
 	if analysis.RecordedDate != "" {
 		entry.RecordedAt, err = journalTimestampOnLocalDate(entry.RecordedAt, entry.TimeZone, analysis.RecordedDate)
 		if err != nil {
-			_ = s.failJournalEntry(ctx, journalOwnerSubject, *entry, err)
+			_ = fail(err)
 			return err
 		}
 	}
 	entry.Transcript = transcription.Segments
 	sourceFingerprint, err := summarySourceFingerprint(sources)
 	if err != nil {
-		_ = s.failJournalEntry(ctx, journalOwnerSubject, *entry, err)
+		_ = fail(err)
 		return err
 	}
 	entry.Summary = ptr(summaryRecord(
@@ -1431,7 +1937,7 @@ func (s *Server) ProcessJournalUpload(ctx context.Context, bucket, key string, s
 	))
 	entry.Status = JournalEntryStatusReady
 	entry.ProcessingProgress = nil
-	if err := s.updateJournalEntry(ctx, journalOwnerSubject, *entry); err != nil {
+	if err := persist(); err != nil {
 		return err
 	}
 	return s.refreshJournalSummariesForEntry(ctx, *entry)

@@ -379,8 +379,14 @@ func TestVolumeInventoryContinuationIncludesEveryRecording(t *testing.T) {
 	}
 	view := GetJournalParamsView("volumes")
 	params := GetJournalParams{View: &view}
+	storage := s.ddb
+	paged := &journalInventoryPageDB{DynamoDBClient: storage}
 	read := func() GetJournalResponseObject {
 		t.Helper()
+		if params.InventoryAfter != nil {
+			s.ddb = paged
+			defer func() { s.ddb = storage }()
+		}
 		result, err := s.GetJournal(ctx, GetJournalRequestObject{Params: params})
 		if err != nil {
 			t.Fatal(err)
@@ -388,7 +394,6 @@ func TestVolumeInventoryContinuationIncludesEveryRecording(t *testing.T) {
 		return result
 	}
 	initial := read().(GetJournal200JSONResponse).Browse
-	s.ddb = &journalInventoryPageDB{DynamoDBClient: s.ddb}
 	params.InventoryRevision = initial.InventoryRevision
 	seen := []string{}
 	page := initial
