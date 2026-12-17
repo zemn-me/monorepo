@@ -158,6 +158,7 @@ filegroup(
         "correspondence.ts",
         "cupboard-layout.ts",
         "cupboard_layout_test.ts",
+        "curtain_keyboard_test.ts",
         "curtains.ts",
         "desktop-walk.ts",
         "door-handle.ts",
@@ -244,6 +245,7 @@ ts_project(
         "book_dimensions_test.ts",
         "climate_transition_test.ts",
         "cupboard_layout_test.ts",
+        "curtain_keyboard_test.ts",
         "drawer_clearance_test.ts",
         "footstep_level_test.ts",
         "furniture_plates_test.ts",
@@ -282,5 +284,14 @@ jest_test(
         "wind_test.js",
     ],
     visibility = ["//:__subpackages__"],
+    deps = [":client_tests"],
+)
+
+jest_test(
+    name = "curtain_keyboard_test",
+    srcs = [
+        "curtain_keyboard_test.js",
+    ],
+    jsdom = True,
     deps = [":client_tests"],
 )

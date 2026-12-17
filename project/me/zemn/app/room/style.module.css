@@ -76,3 +76,24 @@
 		pointer-events: none;
 	}
 }
+
+.stage [data-curtain-controls] {
+	position: absolute;
+	top: 0.75rem;
+	left: 0.75rem;
+	z-index: 1;
+	display: flex;
+	gap: 0.5rem;
+}
+.stage [data-curtain-controls]:not(:focus-within) {
+	clip-path: inset(50%);
+	pointer-events: none;
+}
+.stage [data-curtain-controls] button {
+	padding: 0.4rem 0.7rem;
+	color: #302e25;
+	background: #ead9a8;
+}
+.stage [data-curtain-controls] button[aria-pressed='true'] {
+	font-weight: bold;
+}

@@ -175,7 +175,7 @@ export async function createReadingRoom(
 	sun.shadow.camera.updateProjectionMatrix();
 	sun.shadow.normalBias = 0.012;
 	sun.shadow.bias = -0.00012;
-	const curtains = hangCurtains(workshop, targets);
+	const curtains = hangCurtains(workshop, targets, session ? undefined : stage);
 	record('table', () => buildWritingTable(workshop, hide, targets));
 	layCabinetCable(workshop);
 	const instruments = buildInstrumentPanel(workshop, targets);
@@ -355,6 +355,7 @@ export async function createReadingRoom(
 		reading.close();
 		renderer.setAnimationLoop(null);
 		input.disconnect();
+		curtains.disconnect();
 		const resources = new Set<{ dispose(): void }>([
 			weather.exterior,
 			oak,

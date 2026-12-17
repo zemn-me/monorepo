@@ -1,6 +1,8 @@
 import { Text, selectText } from '#root/ts/react/lang/index.js';
 
 const inscriptions = {
+	'South window curtains': '南窗窗帘',
+	'West window curtains': '西窗窗帘',
 	Time: '时间',
 	Weather: '天气',
 	Passage: '通行',

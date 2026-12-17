@@ -3,7 +3,7 @@ import { soundsLike } from './contact-material.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
 
-export function hangCurtains(workshop: SceneWorkshop, targets: T.Object3D[]) {
+export function hangCurtains(workshop: SceneWorkshop, targets: T.Object3D[], keyboardHost?: HTMLElement) {
 	const { mat, dark, brass, cylinder, cube, sphere, surface } = workshop;
 	// The rods project far enough to let the hanging cloth clear the sill noses.
 	const poleY = windowHead + 0.102, poleZ = 0.358, heading = poleY - 0.044;
@@ -55,8 +55,25 @@ export function hangCurtains(workshop: SceneWorkshop, targets: T.Object3D[]) {
 	});
 	soundsLike(curtain, 'drapery');
 	const sweptCloth: T.Box3[] = [];
+	const switches = keyboardHost?.ownerDocument.createElement('div');
+	if (switches) {
+		switches.dataset.curtainControls = '';
+		keyboardHost!.append(switches);
+	}
 	const windows = studyWindows.map(window => {
 		let closed = false, travel = 0;
+		const button = switches?.ownerDocument.createElement('button');
+		function toggle() {
+			closed = !closed;
+			button?.setAttribute('aria-pressed', String(closed));
+		}
+		if (button) {
+			button.type = 'button';
+			button.textContent = workshop.text(window.wall === 'south' ? 'South window curtains' : 'West window curtains');
+			button.setAttribute('aria-pressed', 'false');
+			button.addEventListener('click', toggle);
+			switches!.append(button);
+		}
 		const panels: T.Mesh[] = [];
 		const slides: { ring: T.Group; parked: number; drawn: number }[] = [];
 		const across = window.wall === 'south';
@@ -164,7 +181,7 @@ export function hangCurtains(workshop: SceneWorkshop, targets: T.Object3D[]) {
 			const panel = workshop.mesh(geometry, curtain, 0, 0, 0);
 			panel.name = 'Drawn window curtain';
 			panel.castShadow = panel.receiveShadow = true;
-			panel.userData.toggleCurtain = () => { closed = !closed; };
+			panel.userData.toggleCurtain = toggle;
 			panels.push(panel);
 			targets.push(panel);
 			for (let i = 0; i <= pleats; i++) {
@@ -256,6 +273,7 @@ export function hangCurtains(workshop: SceneWorkshop, targets: T.Object3D[]) {
 	});
 	const totalWidth = studyWindows.reduce((sum, window) => sum + window.width, 0);
 	return {
+		disconnect: () => switches?.remove(),
 		advance: (dt: number) => 1 - windows.reduce((sum, advance) => sum + advance(dt), 0) / totalWidth,
 		blocksVisitor: (x: number, z: number) => sweptCloth.some(({ min, max }) =>
 			x >= min.x && x <= max.x && z >= min.z && z <= max.z),
