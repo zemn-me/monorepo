@@ -40,7 +40,7 @@ func journalPrintRecord(entry *JournalStoredEntry) JournalPrintedEntry {
 }
 
 func journalMeasurement(entry *JournalStoredEntry, record JournalPrintedEntry) JournalPrintMeasure {
-	measure := JournalPrintMeasure{Revision: record.Revision, Id: record.Id, RecordedAt: record.RecordedAt}
+	measure := JournalPrintMeasure{WordRuns: [][]int{}, Revision: record.Revision, Id: record.Id, RecordedAt: record.RecordedAt}
 	for _, segment := range entry.Transcript {
 		measure.WordRuns = append(measure.WordRuns, printWordRuns(segment.Text)...)
 	}
