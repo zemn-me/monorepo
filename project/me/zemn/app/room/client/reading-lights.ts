@@ -4,7 +4,7 @@ import { shell, writingDeskCentre } from './room-dimensions.js';
 import { entryLightSwitch, connectAppliance } from './light-switch.js';
 import type { StudyAudio } from './room-audio.js';
 import * as T from 'three';
-import type { SceneWorkshop } from './scene-workshop.js';
+import { intensityPerCandlepower, type SceneWorkshop } from './scene-workshop.js';
 
 export function buildReadingLights(
 	workshop: SceneWorkshop,
@@ -16,7 +16,7 @@ export function buildReadingLights(
 	// Banker's lamp with green glass shade, polished stem and warm pool of light.
 	// Render exposure is shared. Model one 16-candlepower carbon lamp in each fitting.
 	// Shade transmission is an estimate: green shade .65, opal globe .52, open reflector .80.
-	const electric = 16 * 0.085;
+	const electric = 16 * intensityPerCandlepower;
 	const lx = -0.23,
 		lz = -0.99;
 	const { lamp: body, chain, setLit } = workshop.furniture.record('deskLamp', () =>
@@ -82,10 +82,25 @@ export function buildReadingLights(
 	disc(brass, px, shell.ceiling - 0.025, pz, 0.1, 0.06);
 	disc(brass, px, shell.ceiling - 0.27, pz, 0.011, 0.44);
 	disc(brass, px, shell.ceiling - 0.49, pz, 0.066, 0.055);
-	const opal = mat(0xffebc6, { emissive: 0xffdb9c, emissiveIntensity: 0.65 });
+	// The filament sits high in the shade. More milk glass lies between
+	// the source and the lower lip, with a narrow shadow at the brass cap.
+	const opalGlow = workshop.surface(64, 128, (ctx, w, h) => {
+		const glow = ctx.createLinearGradient(0, 0, 0, h);
+		for (const [at, tint] of [[0, '#685741'], [0.14, '#dfd1af'], [0.38, '#fff8df'],
+			[0.68, '#e5d8b8'], [1, '#a28d72']] as const) glow.addColorStop(at, tint);
+		ctx.fillStyle = glow;
+		ctx.fillRect(0, 0, w, h);
+	}).texture;
+	const opal = mat(0xc6bdad, { emissive: 0xffdb9c, emissiveMap: opalGlow, emissiveIntensity: 0.65 });
 	ball(opal, px, shell.ceiling - 0.63, pz, 0.17, 0.15, 0.17);
 	disc(brass, px, shell.ceiling - 0.63, pz, 0.172, 0.012);
 	const pendant = new T.PointLight(0xffcf9d, electric * 0.52, 0);
+	pendant.castShadow = true;
+	pendant.shadow.mapSize.set(256, 256);
+	// The shadow rays emerge from the opal globe rather than its enclosed filament.
+	pendant.shadow.camera.near = 0.19;
+	pendant.shadow.camera.far = 9;
+	pendant.shadow.normalBias = 0.004;
 	pendant.position.set(px, shell.ceiling - 0.63, pz);
 	// Approximate the opal pendant's first diffuse bounce from ceiling plaster.
 	const bounce = new T.HemisphereLight(0xffddb8, 0xad8463, 0.2);

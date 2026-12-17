@@ -41,3 +41,20 @@ test('the summer front clears the live grate, then returns after the fire dies a
 	expect(light.intensity).toBe(0);
 	expect(cover.visible).toBe(true);
 });
+
+test('the single mantel wick stays lit and leans into the room draught with a cold grate', () => {
+	const scene = new T.Scene();
+	const surface = new T.Texture();
+	const hearth = buildHearth(createSceneWorkshop(scene, surface, surface, surface));
+	const flames = scene.getObjectsByProperty('name', 'Mantel candle flame') as T.Mesh[];
+	const lights = scene.getObjectsByProperty('name', 'Mantel candlelight') as T.PointLight[];
+	expect(flames).toHaveLength(1);
+	expect(lights).toHaveLength(1);
+	hearth.advance(false, 0.1, { draw: 0.8, heat: 0, leanX: 0.16, leanZ: 0 });
+	const flame = flames[0]!;
+	const light = lights[0]!;
+	expect(flame.material).toBeInstanceOf(T.MeshBasicMaterial);
+	expect(flame.rotation.z).toBeLessThan(-0.1);
+	expect(light.intensity).toBeGreaterThan(0);
+	expect(light.position.distanceTo(flame.position)).toBeLessThan(0.02);
+});

@@ -94,6 +94,7 @@ export const studyClimate = (() => {
 		];
 		const day = Date.UTC(local.year, local.month - 1, local.day) / 86400000;
 		const doy = local.dayOfYear;
+		const localSeason = seasonSetting === 'Local' ? seasonNames[season] : seasonSetting;
 		const hour = local.hour + local.minute / 60;
 		const phase =
 				((doy - 200) * 2 * Math.PI) / 365.2425 +
@@ -177,7 +178,6 @@ export const studyClimate = (() => {
 		const direct = daylight * (1 - smooth((cloud - 0.23) / 0.55));
 		const mode =
 			daylight < 0.21 ? 'Night' : direct < 0.34 ? 'Cloud' : 'Sun';
-		const gardenSeason = seasonSetting === 'Local' ? seasonNames[season] : seasonSetting;
 		const sun = sunTimes(local, lat, longitude, dec, equation);
 		function civilMinute(instant: number | null) {
 			if (instant === null) return null;
@@ -217,10 +217,16 @@ export const studyClimate = (() => {
 			elevation,
 			ha,
 			dec,
-			season: gardenSeason,
-			winter: Number(gardenSeason === 'Winter'),
-			autumn: Number(gardenSeason === 'Autumn'),
-			fallenLeafCover: Number(kind !== 'snow' && (gardenSeason === 'Winter' || gardenSeason === 'Autumn')),
+			season: localSeason,
+			// March and September are the first month of northern and southern
+			// spring respectively. The visitor's local season selects the hemisphere.
+			leafCover: Number(localSeason !== 'Winter' &&
+				!(localSeason === 'Spring' && (local.month === 3 || local.month === 9))),
+			winter: Number(localSeason === 'Winter'),
+			spring: Number(localSeason === 'Spring'),
+			summer: Number(localSeason === 'Summer'),
+			autumn: Number(localSeason === 'Autumn'),
+			fallenLeafCover: Number(kind !== 'snow' && (localSeason === 'Winter' || localSeason === 'Autumn')),
 			localHour: local.hour,
 			localMinute: local.minute,
 		};

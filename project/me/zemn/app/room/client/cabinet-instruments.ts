@@ -11,8 +11,9 @@ const passage = ['Study', 'Grounds'] as const;
 export function cabinetInstruments(
 	{ brass, black, mat, surface, text }: SceneWorkshop,
 	targets: T.Object3D[],
-	permitted: () => boolean
+	permitted: (time?: number) => boolean
 ) {
+	const passageChanges = new EventTarget();
 	const panel = new T.Group();
 	panel.name = 'Cabinet of conditions';
 	panel.position.set(0.084, -0.046, -0.108);
@@ -63,15 +64,17 @@ export function cabinetInstruments(
 		const hand = new T.Mesh(new T.BoxGeometry(0.005, 0.004, 0.036), brass);
 		hand.position.set(0, 0.016, -0.012);
 		knob.add(hand);
-		function select(i: number) {
+		function select(i: number, time = performance.now()) {
+			const changed = index !== i;
 			index = i;
 			knob.rotation.y = -angle(i);
+			if (changed && title === 'Passage') passageChanges.dispatchEvent(new CustomEvent('change', {detail: time}));
 		}
 		select(0);
 		for (const mesh of [boss, hand, dial]) {
 			mesh.name = title + ' selector';
-			mesh.userData.pressSwitch = () => {
-				if (permitted()) select((index + 1) % values.length);
+			mesh.userData.pressSwitch = (time?: number) => {
+				if (permitted(time)) select((index + 1) % values.length, time);
 			};
 			targets.push(mesh);
 		}
@@ -79,7 +82,7 @@ export function cabinetInstruments(
 			get value() {
 				return values[index]!;
 			},
-			reset: () => select(0),
+			reset: (timestamp?: number) => select(0, timestamp),
 		};
 	}
 	const time = selector(-0.159, 'Time', daylight),
@@ -91,12 +94,12 @@ export function cabinetInstruments(
 		time,
 		sky,
 		season,
-		travel,
-		reset() {
-			time.reset();
-			sky.reset();
-			season.reset();
-			travel.reset();
+		travel, passageChanges,
+		reset(timestamp?: number) {
+			time.reset(timestamp);
+			sky.reset(timestamp);
+			season.reset(timestamp);
+			travel.reset(timestamp);
 		},
 	};
 }

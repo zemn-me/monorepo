@@ -1052,6 +1052,83 @@ http_archive(
 )
 
 http_file(
+    name = "tevy_apple_tree_v1_lod0",
+    downloaded_file_path = "apple-tree-v1.glb",
+    sha256 = "ff3495c993bdc682981760ad5cce0d3794c3d324015895553d60e1a405407adc",
+    urls = ["https://tevy.dev/models/apple-tree/v1/lod0.glb"],
+)
+
+http_file(
+    name = "tevy_norway_spruce_v1_lod1",
+    downloaded_file_path = "norway-spruce-v1.glb",
+    sha256 = "1a99b9b1d8c5307337c204e4db26cecaf6493e4c2e11f51f6254d822dd1e6d07",
+    urls = ["https://tevy.dev/models/norway-spruce/v1/lod1.glb"],
+)
+
+http_file(
+    name = "tevy_silver_birch_v1_lod1",
+    downloaded_file_path = "silver-birch-v1.glb",
+    sha256 = "ba9ccd03ba2d0ad21f82eb6fd9934712822946b6c869069a17f3d5580b7ddedc",
+    urls = ["https://tevy.dev/models/silver-birch/v1/lod1.glb"],
+)
+
+http_file(
+    name = "farway_sentinel_spring",
+    downloaded_file_path = "farway-fields.png",
+    sha256 = "7e7077fabda03bf2665af67e413d2994637af4a01fd9d078bb6dea08903e9c9b",
+    urls = ["https://planetarycomputer.microsoft.com/api/data/v1/item/bbox/-3.2352,50.7145,-3.1472,50.7705/640x640.png?collection=sentinel-2-l2a&item=S2A_MSIL2A_20250405T112131_R037_T30UVB_20250405T182117&assets=visual"],
+)
+
+http_file(
+    name = "farway_sentinel_summer",
+    downloaded_file_path = "farway-hay.png",
+    sha256 = "88444247430ab2c6d68bbaea8e77081a7cd4beba428165cec16411962dd6d28e",
+    urls = ["https://planetarycomputer.microsoft.com/api/data/v1/item/bbox/-3.2352,50.7145,-3.1472,50.7705/640x640.png?collection=sentinel-2-l2a&item=S2C_MSIL2A_20250712T112141_R037_T30UVB_20250712T145514&assets=visual"],
+)
+
+http_file(
+    name = "tevy_dairy_cow_v2_lod1",
+    downloaded_file_path = "dairy-cow-near-v2.glb",
+    sha256 = "4dd5e3d6770f7c262fbe775a8c0a9e83112d9978d2349f82938fba1de58dc8db",
+    urls = ["https://tevy.dev/models/dairy-cow/v2/lod1.glb"],
+)
+
+http_file(
+    name = "tevy_dairy_cow_v2_lod2",
+    downloaded_file_path = "dairy-cow-far-v2.glb",
+    sha256 = "8f18d6d4b7c9c49ba5292f4c7096589d8a50832e71bab4d9ab863f0b9d9920c0",
+    urls = ["https://tevy.dev/models/dairy-cow/v2/lod2.glb"],
+)
+
+http_file(
+    name = "farway_terrain_1005_687",
+    downloaded_file_path = "terrain-11-1005-687.png",
+    sha256 = "6e321fe6e983ddf8fd537e4a5cdaa3c632d0782d054141aade7cf64bb73712ac",
+    urls = ["https://s3.amazonaws.com/elevation-tiles-prod/terrarium/11/1005/687.png"],
+)
+
+http_file(
+    name = "farway_terrain_1006_687",
+    downloaded_file_path = "terrain-11-1006-687.png",
+    sha256 = "3699599a3f98b6115ab98a5cb5c382d5f755b466e65d327a011407d7d8f155c9",
+    urls = ["https://s3.amazonaws.com/elevation-tiles-prod/terrarium/11/1006/687.png"],
+)
+
+http_file(
+    name = "farway_terrain_1005_688",
+    downloaded_file_path = "terrain-11-1005-688.png",
+    sha256 = "dc9668831b3fdb2066cd41b3e36a01244500bc7456c943d31dafcdade10f2ade",
+    urls = ["https://s3.amazonaws.com/elevation-tiles-prod/terrarium/11/1005/688.png"],
+)
+
+http_file(
+    name = "farway_terrain_1006_688",
+    downloaded_file_path = "terrain-11-1006-688.png",
+    sha256 = "86355b4603bac2ce91e7569a28c8a32bf0fa2d0aa91b967517eedac83eb89973",
+    urls = ["https://s3.amazonaws.com/elevation-tiles-prod/terrarium/11/1006/688.png"],
+)
+
+http_file(
     name = "natural_earth_land",
     downloaded_file_path = "ne_110m_land.geojson",
     sha256 = "9e0729ee253ca7d7a5c4ae9395fb1902264c5377c52e224d13dd85010e2835d9",

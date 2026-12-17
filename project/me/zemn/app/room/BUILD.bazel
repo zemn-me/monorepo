@@ -18,12 +18,113 @@ genrule(
     tools = ["//project/me/zemn/app/room/tools:surfaces"],
 )
 
+MATERIAL_MAPS = {
+    "generated/bank-stone-normal.jpg": "bankStoneNormal",
+    "generated/bank-stone.jpg": "bankStone",
+    "generated/barn-boards.jpg": "barnBoards",
+    "generated/barn-slate.jpg": "barnSlate",
+    "generated/gate-sandstone.jpg": "gateSandstone",
+    "generated/hide-nor_gl.jpg": "hideNormal",
+    "generated/hide-rough.jpg": "hideRoughness",
+    "generated/orchard-brick-normal.jpg": "orchardBrickNormal",
+    "generated/orchard-brick.jpg": "orchardBrick",
+    "generated/orchard-grass-normal.jpg": "orchardGrassNormal",
+    "generated/orchard-grass.jpg": "orchardGrass",
+    "generated/orchard-path-normal.jpg": "orchardPathNormal",
+    "generated/orchard-path.jpg": "orchardPath",
+    "generated/plotting-oak.jpg": "plottingOak",
+    "generated/walnut-veneer.jpg": "cabinetWalnut",
+    "generated/weathered-shed-wood.jpg": "shedWood",
+}
+
+genrule(
+    name = "material_maps",
+    outs = MATERIAL_MAPS.keys(),
+    cmd = 'BAZEL_BINDIR=$(BINDIR) $(execpath //project/me/zemn/app/room/tools:material_maps) "$$PWD/$(RULEDIR)/generated"',
+    tools = ["//project/me/zemn/app/room/tools:material_maps"],
+    visibility = ["//project/me/zemn/app/room/tools/testing:__pkg__"],
+)
+
+genrule(
+    name = "woodland_sprays",
+    outs = [
+        "thorn-leaves.png",
+        "woodland-bare.png",
+        "woodland-leaf.png",
+    ],
+    cmd = 'BAZEL_BINDIR=$(BINDIR) $(execpath //project/me/zemn/app/room/tools:crown) "$$PWD/$(RULEDIR)"',
+    tools = ["//project/me/zemn/app/room/tools:crown"],
+)
+
+MODEL_MAPS = {
+    "apple-tree": (
+        "@tevy_apple_tree_v1_lod0//file",
+        [
+            "apple_bark_color",
+            "apple_skin",
+            "apple_leaves_color",
+        ],
+    ),
+    "norway-spruce": (
+        "@tevy_norway_spruce_v1_lod1//file",
+        [
+            "spruce_bark_color_128",
+            "spruce_needles_color_1024",
+        ],
+    ),
+    "silver-birch": (
+        "@tevy_silver_birch_v1_lod1//file",
+        [
+            "birch_bark_color_256",
+            "birch_leaves_color_1024",
+        ],
+    ),
+    "dairy-cow-near": (
+        "@tevy_dairy_cow_v2_lod1//file",
+        ["dairy_cow_color1"],
+    ),
+    "dairy-cow-far": (
+        "@tevy_dairy_cow_v2_lod2//file",
+        ["dairy_cow_color2"],
+    ),
+}
+
+[
+    genrule(
+        name = model + "_model",
+        srcs = [
+            source,
+            "//project/me/zemn/app/room/tools:basis_transcoder.cjs",
+            "//:node_modules/three/dir",
+        ],
+        outs = [model + ".glb"] + [name + ".webp" for name in maps],
+        cmd = 'BAZEL_BINDIR=$(BINDIR) $(execpath //project/me/zemn/app/room/tools:orchard) "$$PWD/$(location ' + source + ')" "$$PWD/$(location //project/me/zemn/app/room/tools:basis_transcoder.cjs)" "$$PWD/$(location //:node_modules/three/dir)/examples/jsm/libs/basis/basis_transcoder.wasm" "$$PWD/$(RULEDIR)"',
+        tools = ["//project/me/zemn/app/room/tools:orchard"],
+    )
+    for model, (source, maps) in MODEL_MAPS.items()
+]
+
 hashed_public_assets(
     name = "content_addressed",
     outs = ["assets.ts"],
-    assets = {
+    assets = MATERIAL_MAPS | {
         "@natural_earth_land//file": "globeLand",
-        "//project/me/zemn/app/room/materials:silk-carpet.jpg": "rug",
+        ":apple-tree.glb": "appleTree",
+        ":dairy-cow-near.glb": "dairyCowNear",
+        ":dairy-cow-far.glb": "dairyCowFar",
+        "@farway_sentinel_spring//file": "farwayFields",
+        "@farway_sentinel_summer//file": "farwayHay",
+        "//project/me/zemn/app/room/terrain:farway-fieldwork.webp": "farwayFieldwork",
+        "//project/me/zemn/app/room/terrain:farway-haycut.webp": "farwayHaycut",
+        ":thorn-leaves.png": "thornLeaves",
+        ":woodland-bare.png": "woodlandBare",
+        ":woodland-leaf.png": "woodlandLeaf",
+        ":norway-spruce.glb": "norwaySpruce",
+        ":silver-birch.glb": "silverBirch",
+    } | {
+        ":" + image + ".webp": image
+        for _, maps in MODEL_MAPS.values()
+        for image in maps
     } | {
         "generated/" + n + ".png": n
         for n in SURFACES
@@ -51,6 +152,7 @@ ts_project(
     visibility = ["//:__subpackages__"],
     deps = [
         ":style_module_css",
+        "//:node_modules/@tanstack/react-query",
         "//:node_modules/@types/node",
         "//:node_modules/@types/react",
         "//:node_modules/@types/react-dom",

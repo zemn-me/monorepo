@@ -1,5 +1,6 @@
 import * as T from 'three';
-import { chimneyBreast, masonryDepth, shell, studyWindows, windowHead, windowSill } from './room-dimensions.js';
+import { batchRigidParts } from './rigid-parts.js';
+import { flue, masonryDepth, shell, studyWindows, windowHead, windowSill } from './room-dimensions.js';
 
 // The study is on the raised ground floor. A projecting entrance wing to its
 // east turns its garden door towards the study, across the forecourt.
@@ -16,7 +17,7 @@ export const footOfSteps = new T.Vector2(
 	doorZ
 );
 
-export function buildGardenEntrance(garden: T.Group, grade: number) {
+export function buildGardenEntrance(garden: T.Group, grade: number, sandstone?: T.Texture) {
 	const wing = new T.Group();
 	wing.name = 'Garden entrance';
 	garden.add(wing);
@@ -204,9 +205,9 @@ export function buildGardenEntrance(garden: T.Group, grade: number) {
 		] as const)
 			block(joinery, doorX - 0.04, y, z, 0.045, h, 0.4);
 	block(stone, doorX - 0.005, 1.04, doorZ + 0.42, 0.055, 0.05, 0.105);
-	const nosing = new T.MeshLambertMaterial({ color: 0xa39887 });
-	nosing.map = gritstone;
-	const iron = new T.MeshLambertMaterial({ color: 0x31372f });
+	const flags = new T.MeshLambertMaterial({color: 0xd3c7ae, map: sandstone ?? gritstone, vertexColors: true});
+	const iron = new T.MeshLambertMaterial({color: 0x454b44});
+	const collars = new T.MeshLambertMaterial({color: 0x646557});
 	// The exposed chase and condenser share the service wall's outdoor light.
 	const serviceX = wingServiceWallX - 0.055, condenserZ = serviceLineZ + 0.28;
 	const grille = new T.Mesh(new T.CircleGeometry(0.22, 48), iron);
@@ -246,28 +247,40 @@ export function buildGardenEntrance(garden: T.Group, grade: number) {
 	const ridgeZ = (shell.north + shell.south) / 2;
 	const gableRun = (north - outerSouth) / 2;
 	const roofRun = gableRun + 0.265, roofRise = roofRun / 2, roofEdge = plate + 0.055;
-	const slope = new T.Shape();
-	slope.moveTo(-roofRun, 0);
-	slope.lineTo(0, roofRise);
-	slope.lineTo(roofRun, 0);
-	slope.lineTo(roofRun, 0.075);
-	slope.lineTo(0, roofRise + 0.075);
-	slope.lineTo(-roofRun, 0.075);
-	slope.closePath();
 	const roofEnd = outerRight + 0.165;
-	const mainGeometry = new T.ExtrudeGeometry(slope, {
-		depth: roofEnd - centreX, bevelEnabled: false,
-	});
-	const vertices = mainGeometry.getAttribute('position');
-	const slateUV = mainGeometry.getAttribute('uv');
-	for (let i = 0; i < vertices.count; i++)
-		slateUV.setXY(i, vertices.getZ(i) / 1.12, Math.abs(vertices.getX(i)) / 0.68);
-	const mainRoof = new T.Mesh(mainGeometry, slate);
-	mainRoof.name = 'Study slate roof';
-	mainRoof.rotation.y = Math.PI / 2;
-	mainRoof.position.set(centreX, roofEdge, ridgeZ);
-	mainRoof.castShadow = mainRoof.receiveShadow = true;
-	wing.add(mainRoof);
+	const stackHalfWidth = 0.315, stackHalfDepth = 0.27;
+	for (const side of [-1, 1]) {
+		// Draw each pitch in plan, leaving the stack footprint open on the north slope.
+		const plan = new T.Shape();
+		plan.moveTo(centreX, 0);
+		plan.lineTo(roofEnd, 0);
+		plan.lineTo(roofEnd, side * roofRun);
+		plan.lineTo(centreX, side * roofRun);
+		plan.closePath();
+		if (side === -1) {
+			const opening = new T.Path();
+			const v = ridgeZ - flue.z;
+			opening.moveTo(flue.x - stackHalfWidth, v - stackHalfDepth);
+			opening.lineTo(flue.x + stackHalfWidth, v - stackHalfDepth);
+			opening.lineTo(flue.x + stackHalfWidth, v + stackHalfDepth);
+			opening.lineTo(flue.x - stackHalfWidth, v + stackHalfDepth);
+			opening.closePath();
+			plan.holes.push(opening);
+		}
+		const geometry = new T.ExtrudeGeometry(plan, { depth: 0.075, bevelEnabled: false });
+		const positions = geometry.getAttribute('position'), uv = geometry.getAttribute('uv');
+		for (let i = 0; i < positions.count; i++) {
+			const x = positions.getX(i), v = positions.getY(i);
+			const y = roofEdge + roofRise - Math.abs(v) / 2 + positions.getZ(i);
+			uv.setXY(i, (x - centreX) / 1.12, Math.abs(v) / 0.68);
+			positions.setXYZ(i, x, y, ridgeZ - v);
+		}
+		geometry.computeVertexNormals();
+		const roof = new T.Mesh(geometry, slate);
+		roof.name = 'Study slate roof';
+		roof.castShadow = roof.receiveShadow = true;
+		wing.add(roof);
+	}
 	const gableShape = new T.Shape();
 	gableShape.moveTo(-gableRun, 0);
 	gableShape.lineTo(gableRun, 0);
@@ -318,64 +331,158 @@ export function buildGardenEntrance(garden: T.Group, grade: number) {
 	for (const y of [0.17, plate / 2, plate - 0.58])
 		block(iron, pipeX, y, outerSouth - 0.042, 0.13, 0.028, 0.064);
 	// The chimney stack rises above the north-wall fireplace.
-	const stackX = chimneyBreast.x, stackZ = shell.north - 0.25;
 	const flaunching = roofEdge + roofRise + 0.27;
-	block(brick, stackX, (plate + flaunching) / 2, stackZ, 0.63, flaunching - plate, 0.54);
-	block(brick, stackX, flaunching, stackZ, 0.71, 0.11, 0.62);
+	const stackHeight = flaunching - plate, stackY = plate + stackHeight / 2;
+	for (const side of [-1, 1]) {
+		const cheek = stackHalfWidth - flue.halfWidth, face = stackHalfDepth - flue.halfDepth;
+		block(brick, flue.x + side * (flue.halfWidth + cheek / 2), stackY, flue.z,
+			cheek, stackHeight, 2 * stackHalfDepth);
+		block(brick, flue.x, stackY, flue.z + side * (flue.halfDepth + face / 2),
+			2 * flue.halfWidth, stackHeight, face);
+	}
+	const crown = new T.Shape();
+	crown.moveTo(-0.355, -0.31);
+	crown.lineTo(0.355, -0.31);
+	crown.lineTo(0.355, 0.31);
+	crown.lineTo(-0.355, 0.31);
+	crown.closePath();
+	const bore = new T.Path();
+	bore.absarc(0, 0, 0.085, 0, 2 * Math.PI, true);
+	crown.holes.push(bore);
+	const cap = new T.Mesh(new T.ExtrudeGeometry(crown, { depth: 0.11, bevelEnabled: false }), brick);
+	cap.rotation.x = -Math.PI / 2;
+	cap.position.set(flue.x, flaunching, flue.z);
+	cap.castShadow = cap.receiveShadow = true;
+	wing.add(cap);
 	const pot = new T.Mesh(new T.LatheGeometry([
 		new T.Vector2(0.131, -0.185), new T.Vector2(0.105, 0.15),
 		new T.Vector2(0.12, 0.16), new T.Vector2(0.12, 0.185),
 		new T.Vector2(0.085, 0.185), new T.Vector2(0.085, -0.185),
 	], 24),
 		new T.MeshLambertMaterial({ color: 0xa66246 }));
-	pot.position.set(stackX, flaunching + 0.24, stackZ);
+	pot.position.set(flue.x, flaunching + 0.11 + 0.185, flue.z);
 	pot.castShadow = true;
 	wing.add(pot);
+	// Cull each facade independently through the study windows. Combining
+	// perpendicular walls would give the masonry a bound enclosing the room.
+	const elevations = { east: new T.Group(), west: new T.Group(), south: new T.Group(),
+		north: new T.Group(), roof: new T.Group() };
+	const bounds = new T.Box3();
+	for (const part of [...wing.children]) {
+		bounds.setFromObject(part);
+		const elevation = bounds.max.x < shell.east ? elevations.east
+			: bounds.min.x > shell.west ? elevations.west
+			: bounds.max.z < shell.south ? elevations.south
+			: bounds.min.z > shell.north ? elevations.north
+			: bounds.min.y > shell.ceiling ? elevations.roof : undefined;
+		elevation?.add(part);
+	}
+	for (const elevation of Object.values(elevations)) {
+		batchRigidParts(elevation);
+		wing.add(elevation);
+	}
+	const paving: T.Mesh[] = [];
+	const mortarTop:number[]=[], mortarFaces:number[]=[];
 	const rise = -grade / risers;
 	for (let i = 0; i < risers; i++) {
 		const length = i === 0 ? landingDepth : tread;
 		const start = i === 0 ? doorX : doorX + landingDepth + (i - 1) * tread;
 		const top = -i * rise;
-		block(
-			nosing,
-			start + length - 0.016,
-			top - 0.015,
-			doorZ,
-			0.07,
-			0.032,
-			1.71
-		);
-		if (i === 0 || i === risers - 1)
-			block(
-				iron,
-				start + length - 0.12,
-				top + 0.43,
-				doorZ - 0.77,
-				0.029,
-				0.86,
-				0.029
-			);
-		block(
-			stone,
-			start + length / 2,
-			(top + base) / 2,
-			doorZ,
-			length,
-			top - base,
-			1.68
-		);
+		const bed = top - 0.092;
+		block(stone, start + length/2, (bed+base)/2, doorZ, length, bed-base, 1.68);
+		// Each flag’s eased nose projects beyond its bed joint. Winter
+		// damp hangs in the joints while boots hollow the centre of the tread.
+		const cuts = [-0.853, i % 2 ? -0.247 : 0.132, 0.853];
+		const depth = length + 0.019;
+		function flagSurface(x:number,cross:number) {
+			const walking=Math.exp(-(((cross+0.10)/0.47)**2));
+			const weather=0.5+0.5*Math.sin(8.5*cross+3*i+Math.cos(17*x));
+			return {weather,walking,wear:0.0024*weather+walking*0.009*T.MathUtils.smoothstep(x,-depth/2,depth/2)};
+		}
+		// Point the joint along the entire tread, including the projecting
+		// nose. Its recessed mortar follows the worn top of the adjacent flags.
+		const first=mortarTop.length/3;
+		for(let col=0;col<=12;col++) {
+			const x=depth*(col/12-0.5), nose=Math.max(0,0.009-(depth/2-Math.abs(x)));
+			for(const side of [-1,1]) {
+				const cross=cuts[1]!+side*0.012;
+				mortarTop.push(start+depth/2+x,top-0.005-nose-flagSurface(x,cross).wear,doorZ+cross);
+			}
+			if(col) {
+				const k=first+col*2;
+				mortarFaces.push(k-2,k-1,k,k,k-1,k+1);
+			}
+		}
+		for (let j = 1; j < cuts.length; j++) {
+			const left = cuts[j-1]! + 0.0016, right = cuts[j]! - 0.0016;
+			const width = right-left, mid = (left+right)/2;
+			const geometry = new T.BoxGeometry(depth, 0.09, width, 12, 4, 18);
+			const pos = geometry.getAttribute('position'), uv = geometry.getAttribute('uv');
+			const normal = geometry.getAttribute('normal'), tint: number[] = [];
+			const inner = new T.Vector3(), corner = new T.Vector3();
+			for (let k=0; k<pos.count; k++) {
+				let x=pos.getX(k), y=pos.getY(k), z=pos.getZ(k);
+				inner.set(T.MathUtils.clamp(x, -depth/2+0.011, depth/2-0.011),
+					T.MathUtils.clamp(y, -0.034,0.034), T.MathUtils.clamp(z,-width/2+0.011,width/2-0.011));
+				corner.set(x,y,z).sub(inner).setLength(0.011).add(inner);
+				x=corner.x; y=corner.y; z=corner.z;
+				const cross = mid+z;
+				const topFace = T.MathUtils.smoothstep(y, 0.014,0.043);
+				const {weather,walking,wear}=flagSurface(x,cross);
+				pos.setXYZ(k,x,y-topFace*wear,z);
+				const end = Math.abs(normal.getX(k)) > 0.5, up = Math.abs(normal.getY(k)) > 0.5;
+				uv.setXY(k,(end ? cross : x+start)*1.65+i*0.21,
+					(up ? cross : y)*1.65+j*0.23);
+				const shade = 0.65 + 0.20*topFace + 0.16*walking*topFace + 0.065*weather;
+				tint.push(shade,shade*(0.97+0.03*walking),shade*0.95);
+			}
+			geometry.setAttribute('color', new T.Float32BufferAttribute(tint,3));
+			geometry.computeVertexNormals();
+			const flag = new T.Mesh(geometry,flags);
+			flag.position.set(start+depth/2,top-0.045,doorZ+mid);
+			flag.castShadow=flag.receiveShadow=true;
+			wing.add(flag);
+			paving.push(flag);
+		}
 	}
-	const railSpan = (risers - 1) * tread;
-	const rail = block(
-		iron,
-		doorX + landingDepth - 0.12 + railSpan / 2,
-		0.86 - ((risers - 1) * rise) / 2,
-		doorZ - 0.77,
-		Math.hypot(railSpan, (risers - 1) * rise) + 0.09,
-		0.039,
-		0.046
-	);
-	rail.rotation.z = -Math.atan2(rise, tread);
+	const joints=new T.BufferGeometry();
+	joints.setAttribute('position',new T.Float32BufferAttribute(mortarTop,3));
+	joints.setIndex(mortarFaces);
+	joints.computeVertexNormals();
+	const mortar=new T.Mesh(joints,new T.MeshLambertMaterial({color:0x817d6b}));
+	mortar.name='Pointed joints between entrance flags';
+	mortar.receiveShadow=true;
+	wing.add(mortar);
+	paving.push(mortar);
+	const lowerX = doorX+landingDepth+(risers-1)*tread-0.12;
+	const upperX = doorX+landingDepth-0.12, railZ = doorZ-0.77;
+	const high = 0.86, low = high-(risers-1)*rise;
+	const rails = new T.Group();
+	wing.add(rails);
+	function roundIron(x:number, y:number, radius:number, length:number, material:T.Material) {
+		const post = new T.Mesh(new T.CylinderGeometry(radius,radius,length,16),material);
+		post.position.set(x,y,railZ);
+		post.castShadow=post.receiveShadow=true;
+		rails.add(post);
+	}
+	for (const i of [0,risers-1]) {
+		const x = upperX + i*tread, ground = -i*rise;
+		roundIron(x,ground+0.426,0.018,0.85,iron);
+		roundIron(x,ground+0.005,0.039,0.014,collars);
+		roundIron(x,ground+0.022,0.027,0.022,iron);
+		roundIron(x,ground+0.817,0.024,0.021,collars);
+	}
+	// A smith bends the ends back towards the stair. The horizontal grip
+	// extends over the landing before it returns, leaving no sharp cut end.
+	const bends = [[upperX-0.26,high-0.058],[upperX-0.268,high-0.027],
+		[upperX-0.243,high],[upperX-0.18,high+0.004],[upperX-0.03,high+0.004],
+		[upperX+0.025,high-0.012],[lowerX-0.037,low+0.022],[lowerX+0.012,low],
+		[lowerX+0.069,low-0.002],[lowerX+0.093,low-0.024],[lowerX+0.085,low-0.052]];
+	const handrail = new T.Mesh(new T.TubeGeometry(new T.CatmullRomCurve3(
+		bends.map(([x,y])=>new T.Vector3(x,y,railZ))),64,0.022,12,false),iron);
+	handrail.castShadow=handrail.receiveShadow=true;
+	rails.add(handrail);
+	batchRigidParts(rails);
 	// Extrude the complete slate section so the two pitches share one ridge
 	// and each verge has a single face.
 	const run = span / 2 + 0.18,
@@ -411,4 +518,5 @@ export function buildGardenEntrance(garden: T.Group, grade: number) {
 		end.position.set(centreX, eaves, z);
 		wing.add(end);
 	}
+	return paving;
 }

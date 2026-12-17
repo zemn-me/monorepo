@@ -1,6 +1,5 @@
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
-import { leafCaliper } from './book-layout.js';
 
 // A spine-out binding carries its front board on the right face of the shelf mesh.
 export function letterFrontBoard(workshop: SceneWorkshop, body: T.Mesh, title: string) {
@@ -15,6 +14,9 @@ export function letterFrontBoard(workshop: SceneWorkshop, body: T.Mesh, title: s
 		ctx.fillText(title, w / 2, h * 0.42, w - 72);
 	});
 	const cover = new T.Mesh(new T.PlaneGeometry(1, 1), workshop.mat(0xffffff, { map: texture }));
+	cover.layers.set(body.userData.printLayer ?? 0);
+	cover.castShadow = body.castShadow;
+	cover.receiveShadow = body.receiveShadow;
 	cover.rotation.y = Math.PI / 2;
 	cover.position.x = 0.5 + 0.0001 / body.scale.x;
 	body.add(cover);
@@ -38,7 +40,7 @@ export function createReadingBinding(workshop: SceneWorkshop, ink: T.Material) {
 		block.position.x = side * 0.155;
 		format.add(hinge);
 		hinge.add(board, block, page);
-		return { hinge, board, block };
+		return { hinge, board, block, page };
 	}
 	const left = half(-1),
 		right = half(1);
@@ -49,14 +51,19 @@ export function createReadingBinding(workshop: SceneWorkshop, ink: T.Material) {
 		closedHalfWidth = 0;
 	function configure(body: T.Mesh, index: number) {
 		const ed = body.userData.edition;
+		const printLayer = body.userData.printLayer ?? 0;
+		left.page.layers.set(printLayer);
+		right.page.layers.set(printLayer);
+		decoration.layers.set(printLayer);
 		format.scale.set(ed.trimWidth / 0.31, ed.trimHeight / 0.35, 1);
 		const width = ed.width / format.scale.x,
 			height = ed.height / format.scale.y;
 		closedHalfWidth = ed.width / 2;
 		decoration.scale.set(width / 0.32, height / 0.37, 1);
 		decoration.position.x = -width / 2;
-		closedGutterZ = ed.depth / 2 - index * leafCaliper - ed.board;
 		const leaves = Math.ceil(ed.pages / 2);
+		const leafCaliper = (ed.depth - 2 * ed.board) / leaves;
+		closedGutterZ = ed.depth / 2 - index * leafCaliper - ed.board;
 		for (const [part, count] of [
 			[left, index],
 			[right, leaves - index],

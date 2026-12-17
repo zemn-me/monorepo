@@ -1,13 +1,15 @@
+import { placeInkwell } from './inkwell.js';
 import { bureauX, bureauZ } from './room-dimensions.js';
 import * as T from 'three';
 import { soundsLike } from './contact-material.js';
 import type { SceneWorkshop } from './scene-workshop.js';
 
-// Register each exposed part so a touch or controller ray can operate the object.
+// Register each exposed part for touch and controller picks. A fitting that plays
+// its own sound returns true to suppress the generic material tap.
 export function movableFitting(
 	group: T.Group,
 	targets: T.Object3D[],
-	activate: () => void
+	activate: (point: T.Vector3) => boolean | void
 ) {
 	group.traverse(part => {
 		if (part instanceof T.Mesh) {
@@ -19,30 +21,15 @@ export function movableFitting(
 
 export function furnishWritingDesk(w: SceneWorkshop, targets: T.Object3D[]) {
 	const top = 0.869;
-	const wellX = 0.93,
-		wellZ = -0.63;
-	const glass = soundsLike(
-		w.mat(0xa2beb2, { transparent: true, opacity: 0.49, roughness: 0.14 }),
-		'glass'
-	);
-	w.box(glass, wellX, top + 0.038, wellZ, 0.082, 0.076, 0.082);
-	w.box(w.mat(0x19222e), wellX, top + 0.028, wellZ, 0.065, 0.049, 0.065);
-	w.torus(wellX, top + 0.078, wellZ, 0.024, 0.004, Math.PI / 2, 0, 0);
-	const hinge = new T.Group();
-	hinge.name = 'Inkwell lid';
-	hinge.position.set(wellX, top + 0.081, wellZ - 0.027);
-	w.scene.add(hinge);
-	const lid = new T.Mesh(w.cylinder, w.brass);
-	lid.position.z = 0.027;
-	lid.scale.set(0.029, 0.006, 0.029);
-	hinge.add(lid);
+	const { hinge, inkWall, meniscus } = placeInkwell(w, top);
 	movableFitting(hinge, targets, () => {
 		hinge.rotation.x = hinge.rotation.x ? 0 : -1.8;
 	});
 
 	const x = 0.86,
 		z = -1.04;
-	w.box(w.dark, x, top + 0.012, z, 0.29, 0.024, 0.14);
+	const scaleBase=w.mesh(w.boardGeometry(0.29,0.024,0.14),w.dark,x,top+0.012,z);
+	scaleBase.scale.set(0.29,0.024,0.14);
 	w.disc(w.brass, x, top + 0.082, z, 0.013, 0.118);
 	const beam = new T.Group();
 	beam.name = 'Postal balance';
@@ -169,6 +156,7 @@ export function furnishWritingDesk(w: SceneWorkshop, targets: T.Object3D[]) {
 		part.userData.useFitting = weigh;
 		targets.push(part);
 	}
+	return { inkReservoir: inkWall, contactCasters: [inkWall, meniscus, scaleBase] };
 }
 
 export function layBoxwoodRule(

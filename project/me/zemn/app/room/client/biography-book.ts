@@ -31,13 +31,12 @@ export function placeBiography(
 		...paginate(
 			measure,
 			workshop.text('Correspondence'),
-			profile.links.map(link => link.label)
+			profile.links
 		),
 		endpaper(),
 	];
 	const ed = {
 		...edition('biography', spreads, 'hardcover'),
-		kind: 'book',
 	};
 	const body = mesh(cube, leather, 0.04, 0.8685 + ed.depth / 2, -0.64);
 	body.name = title;
@@ -53,7 +52,6 @@ export function placeBiography(
 		title,
 		body,
 		edition: ed,
-		links: profile.links,
 	});
 	targets.push(body);
 }

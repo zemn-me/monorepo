@@ -1,6 +1,6 @@
-import { annualMatter, titleLeaf } from './book-matter.js';
+import { annualMatter, annualVolumes, titleLeaf } from './book-matter.js';
 import { expect, test } from '@jest/globals';
-import { edition } from './book-layout.js';
+import { edition, journalPageTarget } from './book-layout.js';
 
 test('a 200-page casebound volume includes 100 leaves and both boards', () => {
 	const spreads = Array.from({ length: 98 }, () => ({
@@ -13,10 +13,10 @@ test('a 200-page casebound volume includes 100 leaves and both boards', () => {
 	expect(book.height * 1000).toBeCloseTo(285.75, 3);
 });
 
-test('the last printed side of a leaflet still takes a whole leaf', () => {
-	const book = edition('test', [{ label: '', pages: [[]] }], 'leaflet');
+test('the last printed side of a pamphlet still takes a whole leaf', () => {
+	const book = edition('test', [{ label: '', pages: [[]] }], 'pamphlet');
 	expect(book.spreads.map(s => !!s.endpaper)).toEqual([true, false, true]);
-	expect(book.depth * 1000).toBeCloseTo(3 * 0.127 + 2 * 0.16, 4);
+	expect(book.depth * 1000).toBeCloseTo(3 * 0.127 + 2 * 0.55, 4);
 	expect(book.height).toBe(book.trimHeight);
 });
 
@@ -46,4 +46,39 @@ test('contents and subject locators still reach their entries across multiple di
 		contents.map(row => row.targets[0])
 	);
 	expect(book.at(-1)?.endpaper).toBe(true);
+});
+
+test('annual bindings follow recording dates across years and count their finished directories', () => {
+	const measure = { measureText: (line: string) => ({ width: line.length * 18 }) } as CanvasRenderingContext2D;
+	const entries = Array.from({ length: 100 }, (_, i) => {
+		const date = new Date(Date.UTC(2019, 0, i * 10 + 1));
+		return { id: String(i), date: date.toISOString(), year: String(date.getUTCFullYear()),
+			dateLabel: date.toISOString().slice(0, 10), title: 'Record ' + i, description: 'Body ' + i,
+			subjects: ['Journal'], manuscript: null };
+	});
+	const books = annualVolumes([...entries].reverse(), measure, 'Author', key => key, ['en']);
+	expect(books).toHaveLength(2);
+	expect(books[0]!.year).toMatch(/^2019.*2020/);
+	for (const book of books) {
+		expect(book.width).toBe(0.145);
+		expect(book.height).toBe(0.19);
+		expect(book.pages).toBe(2 * book.spreads.length);
+		expect(book.pages).toBeLessThanOrEqual(journalPageTarget);
+	}
+	const pages = books.flatMap(book => book.spreads.filter(s => /^20/.test(s.label)).flatMap(s => s.pages.flat()));
+	expect(pages.filter(line => line.startsWith('Record '))).toEqual(entries.map(e => e.title));
+	expect(pages.filter(line => line.startsWith('Body '))).toEqual(entries.map(e => e.description));
+});
+
+test('a catalogue from the previous server binds its dated entries in reading order', () => {
+	const measure = {measureText: (line: string) => ({width: line.length * 18})} as CanvasRenderingContext2D;
+	const archive = [
+		{id: 'a', year: '2020', dateLabel: 'March 2020', title: 'Spring planting', description: '', manuscript: null},
+		{id: 'z', year: '2020', dateLabel: 'January 2020', title: 'Winter pruning', description: '', manuscript: null},
+		{id: 'b', year: '2019', dateLabel: 'December 2019', title: 'Orchard plan', description: '', manuscript: null},
+	];
+	const [volume] = annualVolumes(archive, measure, 'Author', text => text, ['en']);
+	expect(volume!.year).toBe('December 2019 – March 2020');
+	const contents = volume!.spreads.filter(page => page.label === 'Contents').flatMap(page => page.directory!.flat());
+	expect(contents.map(row => row.label)).toEqual(['Orchard plan', 'Winter pruning', 'Spring planting']);
 });

@@ -49,14 +49,14 @@ test('a polar winter day has no fabricated sunrise or sunset', () => {
 test.each([
 	{ zone: 'Europe/London', season: 0 as const },
 	{ zone: 'Australia/Sydney', season: 2 as const },
-])('the season dial changes daylight and the garden season while preserving civil time in $zone', environment => {
+])('the season dial changes daylight and foliage while preserving civil time in $zone', environment => {
 	const date = new Date('2026-12-16T12:30:00Z');
 	const climate = (setting: 'Winter' | 'Summer' | 'Local') =>
 		studyClimate.state(date, environment, 'Noon', 'Clear', setting);
 	const summer = climate('Summer'), winter = climate('Winter');
 	expect(summer.daylightHours).toBeGreaterThan(winter.daylightHours);
-	expect(summer.season).toBe('Summer');
-	expect(winter.season).toBe('Winter');
+	expect(summer.leafCover).toBe(1);
+	expect(winter.leafCover).toBe(0);
 	expect(summer.hour).toBe(12);
 	expect(climate('Local')).toEqual(studyClimate.state(date, environment, 'Noon', 'Clear'));
 });
@@ -76,62 +76,42 @@ test('the orchard changes gradually and can return to winter mid-transition', ()
 	const local = { zone: 'UTC', season: 0 } as const;
 	const winter = studyClimate.state(date, local, 'Noon', 'Snow', 'Winter');
 	const autumn = studyClimate.state(date, local, 'Noon', 'Clear', 'Autumn');
-	const scene = new T.Scene();
-	const garden = buildGarden(scene);
-	const crowns = scene.getObjectByName('Orchard foliage') as T.InstancedMesh<T.BufferGeometry, T.MeshLambertMaterial>;
+	const scene = new T.Scene(), texture = new T.Texture();
+	const garden = buildGarden(scene, {}, {
+		grass: texture, fields: texture, hay: texture, fieldwork: texture, haycut: texture,
+		bankStone: texture, bankStoneNormal: texture, grassNormal: texture, pathNormal: texture,
+		path: texture, boards: texture, slate: texture, stone: texture, wood: texture,
+		brick: texture, brickNormal: texture, woodland: { bare: texture, leaf: texture, thorn: texture },
+	});
+	const crown = scene.getObjectByName('Orchard foliage') as T.InstancedMesh<T.BufferGeometry, T.MeshLambertMaterial>;
 	const litter = scene.getObjectByName('Leaves on the orchard walk') as T.InstancedMesh;
 	const sun = new T.DirectionalLight(), sky = new T.HemisphereLight();
 	const transition = climateTransition();
 	function draw(now: number) {
 		transition.sample(now);
 		garden.update(transition.current, date, {} as T.WebGLRenderer, sun, sky, transition.sun, false);
-		return [crowns.count, litter.count, crowns.material.color.getHex()];
+		return [crown.count, litter.count, crown.material.color.getHex()];
 	}
 
 	transition.set(winter, 0);
 	const bare = draw(0);
-	expect(bare).toEqual([0, 0, 0x748b55]);
+	expect(bare).toEqual([0, 0, 0xe1e8c7]);
 	transition.set(autumn, 0);
 	expect(draw(0)).toEqual(bare);
 	const halfway = transitionMilliseconds / 2;
 	const middle = draw(halfway);
 	expect(middle).toEqual([
-		Math.round(crowns.instanceMatrix.count / 2),
-		Math.round(litter.instanceMatrix.count / 2),
-		new T.Color(0x748b55).lerp(new T.Color(0xb0803e), 0.5).getHex(),
+		Math.round(crown.instanceMatrix.count / 2), Math.round(litter.instanceMatrix.count / 2),
+		new T.Color(0xe1e8c7).lerp(new T.Color(0xd8a567), 0.5).getHex(),
 	]);
-	expect(crowns.visible && litter.visible).toBe(true);
+	expect(crown.visible && litter.parent!.visible).toBe(true);
 
 	transition.set(winter, halfway);
 	expect(draw(halfway)).toEqual(middle);
 	expect(draw(halfway + transitionMilliseconds)).toEqual(bare);
-	expect(crowns.visible || litter.visible).toBe(false);
+	expect(crown.visible || litter.parent!.visible).toBe(false);
 	transition.set(autumn, 2 * transitionMilliseconds);
 	expect(draw(3 * transitionMilliseconds)).toEqual([
-		crowns.instanceMatrix.count, litter.instanceMatrix.count, 0xb0803e,
+		crown.instanceMatrix.count, litter.instanceMatrix.count, 0xd8a567,
 	]);
-});
-
-test('drawing the curtains reduces indoor fill while the lawn and condenser retain the outdoor hemisphere', () => {
-	const scene = new T.Scene();
-	const garden = buildGarden(scene);
-	const light = new T.HemisphereLight(0xffecce, 0xa38f78);
-	const grille = scene.getObjectByName('Service garden condenser grille') as T.Mesh<T.CircleGeometry, T.MeshLambertMaterial>;
-	const outdoorShaders = [garden.turf.material, grille.material].map(material => {
-		const shader = { ...T.ShaderLib.lambert, uniforms: {} } as T.WebGLProgramParametersWithUniforms;
-		material.onBeforeCompile(shader, {} as T.WebGLRenderer);
-		return shader;
-	});
-	for (const uncovered of [1, 0.5, 0, 1]) {
-		garden.setWindowLight(light, 0.8, uncovered);
-		expect(light.intensity).toBeCloseTo(0.8 * (0.18 + 0.82 * uncovered));
-		for (const shader of outdoorShaders) for (const [incident, blocked] of [
-			[light.color, shader.uniforms.blockedSky!.value],
-			[light.groundColor, shader.uniforms.blockedGround!.value],
-		] as const) {
-			const exterior = incident.clone().multiplyScalar(light.intensity).add(blocked);
-			expect(exterior.toArray()).toEqual(incident.clone().multiplyScalar(0.8).toArray().map(
-				channel => expect.closeTo(channel, 10)));
-		}
-	}
 });

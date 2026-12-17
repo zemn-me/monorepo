@@ -22,13 +22,14 @@ export function fitDrawerLock(
 	const instruments = cabinetInstruments(
 		workshop,
 		targets,
-		() => unlocked() && drawer.open && drawer.travel > 0.24
+		time => unlocked(time) && drawer.open && drawer.travel > 0.24
 	);
 	drawer.drawer.add(instruments.panel);
 	fitCabinetCircuit(workshop, drawer.drawer, instruments.panel);
-	function sync() {
+	function sync(time?: number, relocked = false) {
 		const visitor = access.visitor();
-		if (holder !== visitor) {
+		const holderChanged = holder !== visitor;
+		if (holderChanged) {
 			holder = visitor;
 			turned = false;
 			drawer.open = false;
@@ -41,6 +42,8 @@ export function fitDrawerLock(
 		key.rotation.z = turned ? Math.PI / 2 : 0;
 		suspension.rotation.z = -key.rotation.z;
 		instruments.panel.visible = turned;
+		if ((holderChanged || relocked) && instruments.travel.value === 'Study')
+			instruments.passageChanges.dispatchEvent(new CustomEvent('revoke', {detail: time ?? performance.now()}));
 		if (
 			!turned &&
 			(instruments.time.value !== 'Local' ||
@@ -48,17 +51,17 @@ export function fitDrawerLock(
 				instruments.season.value !== 'Local' ||
 				instruments.travel.value !== 'Study')
 		)
-			instruments.reset();
+			instruments.reset(time);
 	}
-	function unlocked() {
-		sync();
+	function unlocked(time?: number) {
+		sync(time);
 		return turned;
 	}
-	function turn() {
-		sync();
+	function turn(time?: number) {
+		sync(time);
 		if (!key.visible || drawer.open || drawer.travel > 0) return;
 		turned = !turned;
-		sync();
+		sync(time, !turned);
 	}
 	for (const part of parts) {
 		part.userData.pressSwitch = turn;

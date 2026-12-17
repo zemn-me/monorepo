@@ -1,3 +1,4 @@
+import { cableRoute } from './cable-route.js';
 import { doorway } from './doorway.js';
 import { panelFieldDepth, shell } from './room-dimensions.js';
 import * as T from 'three';
@@ -134,20 +135,7 @@ export function connectAppliance(
 	const end = boot.localToWorld(new T.Vector3(0, -0.011, 0));
 	const start = device.localToWorld(new T.Vector3(...inlet));
 	const points = [start, ...via(end).map(p => new T.Vector3(...p)), end];
-	// Round each corner locally so long runs beside the skirting cannot bow
-	// through the floor or panelling.
-	const route = new T.CurvePath<T.Vector3>();
-	let last = start;
-	for (let i = 1; i < points.length - 1; i++) {
-		const here = points[i]!, before = points[i - 1]!, after = points[i + 1]!;
-		const bend = Math.min(0.035, here.distanceTo(before) / 3, here.distanceTo(after) / 3);
-		const approach = here.clone().addScaledVector(before.clone().sub(here).normalize(), bend);
-		const departure = here.clone().addScaledVector(after.clone().sub(here).normalize(), bend);
-		route.add(new T.LineCurve3(last, approach));
-		route.add(new T.QuadraticBezierCurve3(approach, here, departure));
-		last = departure;
-	}
-	route.add(new T.LineCurve3(last, end));
+	const route = cableRoute(points, 0.035);
 	const cord = workshop.mesh(new T.TubeGeometry(route, Math.ceil(route.getLength() / 0.012), 0.004, 8, false),
 		workshop.black, 0, 0, 0);
 	cord.name = socket.name + ' flex';

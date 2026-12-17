@@ -202,3 +202,98 @@ export function pictureFrame(
 	glass.position.z = 0.018;
 	mount.add(glass);
 }
+
+export function mountPhotograph(
+	workshop: SceneWorkshop,
+	frame: T.Group,
+	texture: T.Texture<HTMLImageElement>,
+	width: number,
+	finish: 'ruled' | 'floral',
+	caption: string,
+	date?: string,
+) {
+	const { dark, brass, paper, mat, surface, cube } = workshop;
+	const ruled = finish === 'ruled';
+	const height = width * texture.image.height / texture.image.width;
+	texture.colorSpace = T.SRGBColorSpace;
+	texture.anisotropy = 8;
+	function piece(
+		geometry: T.BufferGeometry,
+		material: T.Material,
+		x: number,
+		y: number,
+		z: number
+	) {
+		const mesh = new T.Mesh(geometry, material);
+		mesh.position.set(x, y, z);
+		frame.add(mesh);
+		return mesh;
+	}
+	function board(
+		material: T.Material,
+		y: number,
+		z: number,
+		w: number,
+		h: number,
+		d: number
+	) {
+		const panel = piece(cube, material, 0, y, z);
+		panel.scale.set(w, h, d);
+		return panel;
+	}
+	const sightW = width + (ruled ? 0.115 : 0.062),
+		sightH = height + (ruled ? 0.13 : 0.078),
+		breadth = ruled ? 0.032 : 0.061;
+	const outerH = sightH + 2 * breadth;
+	pictureFrame(workshop, frame, sightW, sightH, breadth, !ruled);
+	board(dark, 0, -0.017, sightW + 0.005, sightH + 0.005, 0.026);
+	board(paper, 0, 0.003, sightW + 0.002, sightH + 0.002, 0.006);
+	const printY = ruled ? 0.018 : 0.006;
+	// A ruled washline and a bottom-weighted opening set off the photographic print.
+	if (ruled) {
+		board(brass, printY, 0.0063, width + 0.043, height + 0.043, 0.001);
+		board(paper, printY, 0.0073, width + 0.039, height + 0.039, 0.001);
+	}
+	const print = piece(
+		new T.PlaneGeometry(width, height),
+		mat(0xffffff, { map: texture, roughness: 0.92 }),
+		0,
+		printY,
+		0.009
+	);
+	print.name = caption;
+	const engraving = surface(960, 132, (c, w, h) => {
+		c.fillStyle = '#c6a76b';
+		c.fillRect(0, 0, w, h);
+		c.strokeStyle = '#7d623b';
+		c.lineWidth = 3;
+		c.strokeRect(8, 8, w - 16, h - 16);
+		c.fillStyle = '#2c2115';
+		c.textAlign = 'center';
+		c.textBaseline = 'middle';
+		c.font = '52px Georgia';
+		c.fillText(caption, w / 2, date ? h * 0.33 : h / 2, w - 42);
+		if (date) {
+			c.font = '38px Georgia';
+			c.fillText(date, w / 2, h * 0.73, w - 42);
+		}
+	});
+	// The ruled mounts carry their label in the wider lower mat margin.
+	const plateY = ruled ? -sightH / 2 + 0.032 : -sightH / 2 - breadth * 0.54;
+	const plateBack = ruled ? 0.006 : 0.02;
+	const plateDepth = ruled ? 0.002 : 0.012;
+	board(brass, plateY, plateBack + plateDepth / 2, 0.34, 0.047, plateDepth);
+	const plaque = piece(
+		new T.PlaneGeometry(0.336, 0.045),
+		mat(0xffffff, {
+			map: engraving.texture,
+			metalness: 0.24,
+			roughness: 0.48,
+		}),
+		0,
+		plateY,
+		plateBack + plateDepth + 0.0005
+	);
+	plaque.name = 'Gallery engraving';
+	return { sightW, outerH, print, piece, board };
+}

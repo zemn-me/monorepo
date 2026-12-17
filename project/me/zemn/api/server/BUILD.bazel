@@ -62,6 +62,7 @@ go_library(
         "journal_browse.go",
         "journal_cleanup.go",
         "journal_curation.go",
+        "journal_legacy_print.go",
         "journal_manual.go",
         "journal_mcp.go",
         "journal_openai.go",

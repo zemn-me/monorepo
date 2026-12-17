@@ -1,3 +1,4 @@
+import { batchRigidParts } from './rigid-parts.js';
 import * as T from 'three';
 import { soundsLike } from './contact-material.js';
 import type { SceneWorkshop } from './scene-workshop.js';
@@ -186,6 +187,8 @@ export function buildEmeralite(w: SceneWorkshop, targets: T.Object3D[], x: numbe
 		opal.emissiveIntensity = lit ? 0.48 : 0;
 		bulb.emissiveIntensity = lit ? 0.48 : 0;
 	}
+	batchRigidParts(chain);
+	batchRigidParts(lamp);
 	setLit(true);
 	return { lamp, chain, setLit };
 }

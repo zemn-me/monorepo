@@ -10,7 +10,8 @@ export function turningLeaf(
 	pageHeight: number,
 	before: (c: CanvasRenderingContext2D) => void,
 	after: (c: CanvasRenderingContext2D) => void,
-	direction: number
+	direction: number,
+	printLayer = 0
 ) {
 	const width = 0.31,
 		height = 0.35,
@@ -35,6 +36,7 @@ export function turningLeaf(
 			side: reverse ? T.BackSide : T.FrontSide,
 		});
 		const mesh = new T.Mesh(geometry, material);
+		mesh.layers.set(printLayer);
 		mesh.frustumCulled = false;
 		leaf.add(mesh);
 		return material;

@@ -2,9 +2,10 @@ import * as T from 'three';
 
 type Paint = (ctx: CanvasRenderingContext2D, width: number, height: number) => void;
 interface Artwork {
+	readonly enlarged: boolean;
 	width: number;
 	height: number;
-	adapt(density: number, limit: number, now: number): void;
+	adapt(density: number, limit: number, now: number): boolean;
 }
 const surfaces = new WeakMap<T.Texture, Artwork>();
 
@@ -33,10 +34,10 @@ export function paintedSurface(width: number, height: number, initial: Paint) {
 	redraw();
 	function adapt(density: number, limit: number, now: number) {
 		if (density > scale / 3) lastNeeded = now;
-		if (density <= scale && (scale === 1 || now - lastNeeded < 1000)) return;
+		if (density <= scale && (scale === 1 || now - lastNeeded < 1000)) return false;
 		const next = Math.min(Math.max(1, limit / Math.max(width, height)),
 			2 ** Math.ceil(Math.log2(Math.max(1, density))));
-		if (next === scale) return;
+		if (next === scale) return false;
 		// Release GPU storage before changing dimensions. All materials keep
 		// the same texture, sampler settings and UV transform.
 		texture.dispose();
@@ -45,8 +46,9 @@ export function paintedSurface(width: number, height: number, initial: Paint) {
 		scale = next;
 		lastNeeded = now;
 		redraw();
+		return true;
 	}
-	surfaces.set(texture, { width, height, adapt });
+	surfaces.set(texture, { width, height, adapt, get enlarged() { return scale > 1; } });
 	return { texture, width, height, redraw };
 }
 
@@ -88,7 +90,61 @@ export function adaptPaintedSurfaces(renderer: T.WebGLRenderer) {
 	const eye = new T.Vector3(), near = new T.Vector3(), sizes = new T.Vector3(), axis = new T.Vector3();
 	const limit = Math.min(2048, renderer.capabilities.maxTextureSize);
 	const slots = new WeakMap<T.Material, string[]>();
+	// Observe one eighth of the visible objects per simulation frame. Both
+	// eyes contribute to the same maximum for textures used in stereo.
+	let frame = 0, settledFrames = 0, lastPoseTime = 0, settleAt = 0;
+	const position = new T.Vector3(), previousPosition = new T.Vector3();
+	const rotation = new T.Quaternion(), previousRotation = new T.Quaternion();
+	const frustum = new T.Frustum(), projection = new T.Matrix4(), bounds = new T.Box3();
+	const observed = new Map<Artwork, number>(), pending = new Map<Artwork, number>();
+	const enlarged = new Set<Artwork>();
+	function nextFrame(now: number, viewer: T.Object3D) {
+		viewer.getWorldPosition(position);
+		viewer.getWorldQuaternion(rotation);
+		// Compare against the last stable pose. Frame-to-frame speed drops
+		// to zero when a visitor reverses direction, even mid-approach.
+		// Let submillimetre headset jitter through while accumulating a
+		// slow camera drift over several frames.
+		if (!lastPoseTime || position.distanceToSquared(previousPosition)>0.004**2 ||
+			rotation.angleTo(previousRotation)>0.008) {
+			// Keep the existing print sharpness while the reader turns. A new
+			// high-resolution impression is worthwhile once a view settles.
+			settleAt = now + 450;
+			settledFrames = 0;
+			pending.clear();
+			observed.clear();
+			previousPosition.copy(position);
+			previousRotation.copy(rotation);
+		}
+		lastPoseTime = now;
+		frame++;
+		if (now < settleAt) return;
+		if (settledFrames >= 8) {
+			// A stowed book stops submitting its pages. After observing every
+			// draw bucket, allow its enlarged canvases to return to their base size.
+			for (const art of enlarged) if (!observed.has(art)) pending.set(art, 0);
+			for (const [art, density] of observed) pending.set(art, density);
+			observed.clear();
+			settledFrames = 0;
+		}
+		settledFrames++;
+		// Repaint at most one canvas before the main draw. Shared surfaces
+		// use the highest density of all their instances in the sample.
+		for (const [art, density] of pending) {
+			pending.delete(art);
+			if (art.adapt(density, limit, now)) {
+				if (art.enlarged) enlarged.add(art);
+				else enlarged.delete(art);
+				break;
+			}
+		}
+	}
 	renderer.renderBufferDirect = (camera, scene, g, material, obj, group) => {
+		if (lastPoseTime < settleAt || obj.id % 8 !== frame % 8 || !(camera instanceof T.PerspectiveCamera) ||
+			(renderer.getRenderTarget() && !(renderer.xr.isPresenting && renderer.xr.getCamera().cameras.some(eyeCamera => eyeCamera === camera)))) {
+			draw(camera, scene, g, material, obj, group);
+			return;
+		}
 		let keys = slots.get(material);
 		if (!keys) {
 			keys = Object.keys(material).filter(key => key === 'map' || key.endsWith('Map'));
@@ -97,9 +153,7 @@ export function adaptPaintedSurfaces(renderer: T.WebGLRenderer) {
 		for (const key of keys) {
 			const map = (material as unknown as Record<string, T.Texture | null>)[key];
 			const art = map && surfaces.get(map);
-			if (!art || !(camera instanceof T.PerspectiveCamera) ||
-				(renderer.getRenderTarget() && !renderer.xr.isPresenting) ||
-				Math.max(art.width, art.height) >= limit) continue;
+			if (!art || Math.max(art.width, art.height) >= limit) continue;
 			const axes = textureAxes(g);
 			if (!g.boundingBox) g.computeBoundingBox();
 			renderer.getCurrentViewport(viewport);
@@ -107,11 +161,14 @@ export function adaptPaintedSurfaces(renderer: T.WebGLRenderer) {
 			const focal = viewport.w * camera.projectionMatrix.elements[5] / 2;
 			let demand = 0;
 			const instanced = obj instanceof T.InstancedMesh;
+			frustum.setFromProjectionMatrix(projection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
 			for (let i = 0; i < (instanced ? obj.count : 1); i++) {
 				if (instanced) {
 					obj.getMatrixAt(i, world);
 					world.premultiply(obj.matrixWorld);
 				} else world.copy(obj.matrixWorld);
+				// A nearby dial can lie behind the eye while its bounding sphere still straddles the frustum.
+				if (!frustum.intersectsBox(bounds.copy(g.boundingBox!).applyMatrix4(world))) continue;
 				near.copy(eye).applyMatrix4(inverse.copy(world).invert());
 				g.boundingBox!.clampPoint(near, near);
 				near.applyMatrix4(world).applyMatrix4(camera.matrixWorldInverse);
@@ -122,8 +179,9 @@ export function adaptPaintedSurfaces(renderer: T.WebGLRenderer) {
 				);
 				demand = Math.max(demand, focal * texel / Math.max(camera.near, -near.z));
 			}
-			art.adapt(demand, limit, performance.now());
+			observed.set(art, Math.max(observed.get(art) ?? 0, demand));
 		}
 		draw(camera, scene, g, material, obj, group);
 	};
+	return nextFrame;
 }

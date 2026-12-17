@@ -1,4 +1,5 @@
 import { bureauX, bureauZ } from './room-dimensions.js';
+import { batchRigidParts } from './rigid-parts.js';
 import { soundsLike } from './contact-material.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
@@ -144,6 +145,7 @@ export function buildChartBureau({
 				hit.userData.chartDrawer = record;
 				targets.push(hit);
 			}
+			batchRigidParts(drawer);
 		}
 	}
 	return {

@@ -1,6 +1,15 @@
 package apiserver
 
 import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
+	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
+	"github.com/google/uuid"
+	"slices"
+	"sort"
+	"strings"
 	"testing"
 	"time"
 )
@@ -201,11 +210,10 @@ func TestOverviewMapsVisibleUnfinishedRecordings(t *testing.T) {
 	}
 }
 
-func TestPrintedJournalInventoryMatchesSelectedPages(t *testing.T) {
+func TestPrintInventoryAndWholeVolumeAcrossDates(t *testing.T) {
 	s, _, ctx, entries, _ := journalKnowledgeFixture(t)
-	view, print := GetJournalParamsView("overview"), true
-	at := entries[0].RecordedAt
-	params := GetJournalParams{View: &view, Print: &print, At: &at}
+	view := GetJournalParamsView("volumes")
+	params := GetJournalParams{View: &view}
 	read := func() GetJournal200JSONResponse {
 		t.Helper()
 		response, err := s.GetJournal(ctx, GetJournalRequestObject{Params: params})
@@ -214,47 +222,317 @@ func TestPrintedJournalInventoryMatchesSelectedPages(t *testing.T) {
 		}
 		return response.(GetJournal200JSONResponse)
 	}
+	if _, err := s.GetJournal(t.Context(), GetJournalRequestObject{Params: params}); err == nil {
+		t.Fatal("anonymous caller could read the print inventory")
+	}
 	index := read()
 	if len(index.Entries) != 0 || len(index.Summaries) != 0 || index.Browse.PrintedEntries != nil {
 		t.Fatal("inventory returned journal text")
 	}
-	view = "day"
-	day := read()
-	zone, err := time.LoadLocation(day.Browse.TimeZone)
-	if err != nil {
+	measures := *index.Browse.PrintInventory
+	sort.Slice(measures, func(i, j int) bool { return measures[i].RecordedAt.Before(measures[j].RecordedAt) })
+	if len(measures) != 2 || measures[0].Id != entries[0].Id || measures[1].Id != entries[1].Id {
+		t.Fatal("missing chronological inventory")
+	}
+	params.RecordingIds = &[]uuid.UUID{uuid.MustParse(entries[0].Id), uuid.MustParse(entries[1].Id)}
+	start, end := 0, 0
+	for _, word := range strings.Fields(entries[1].Transcript[0].Text) {
+		end += len([]rune(word))
+	}
+	params.FirstCharacter, params.EndCharacter = &start, &end
+	volume := read()
+	printed := *volume.Browse.PrintedEntries
+	if len(printed) != 2 || volume.Browse.PrintInventory != nil {
+		t.Fatal("missing whole volume")
+	}
+	for i, entry := range printed {
+		if entry.Revision == "" || entry.Revision != measures[i].Revision || entry.Id != entries[i].Id || !slices.Equal(entry.Paragraphs, []string{entries[i].Transcript[0].Text}) {
+			t.Fatal("volume changed recording order or content")
+		}
+		for j, word := range strings.Fields(entry.Paragraphs[0]) {
+			if !slices.Equal(measures[i].WordRuns[j], []int{len([]rune(word))}) {
+				t.Fatal("recording measurement disagrees with transcript")
+			}
+		}
+	}
+	end = 0
+	if selected := *read().Browse.PrintedEntries; len(selected) != 2 || selected[0].Id != entries[0].Id || !slices.Equal(selected[0].Paragraphs, []string{entries[0].Transcript[0].Text}) || selected[1].Id != entries[1].Id || selected[1].Revision != measures[1].Revision || len(selected[1].Paragraphs) != 0 {
+		t.Fatal("range ending at the start of the next recording lost the preceding text")
+	}
+	end = 8
+	params.RecordingIds = &[]uuid.UUID{uuid.MustParse(entries[1].Id)}
+	db := &wikiReadDDB{DynamoDBClient: s.ddb, allowed: map[string]bool{entries[1].Id: true}, entries: map[string]bool{}}
+	s.ddb = db
+	if selected := *read().Browse.PrintedEntries; len(selected) != 1 || selected[0].Id != entries[1].Id {
+		t.Fatal("returned an adjacent recording")
+	}
+	start, end = 2, 8
+	if selected := *read().Browse.PrintedEntries; len(selected) != 1 || !slices.Equal(selected[0].Paragraphs, []string{"simir i"}) {
+		t.Fatal("pickup did not cut the selected recording at its character boundaries")
+	}
+	entries[1].Title = ptr("Revised heading")
+	if err := s.updateJournalEntry(ctx, journalOwnerSubject, entries[1]); err != nil {
 		t.Fatal(err)
 	}
-	var pages int
-	for _, entry := range *day.Browse.PrintedEntries {
-		if entry.RecordedAt.In(zone).Format(time.DateOnly) != at.In(zone).Format(time.DateOnly) {
-			t.Fatal("unexpected date")
-		}
-		pages += len(entry.Pages)
+	renamed := (*read().Browse.PrintedEntries)[0]
+	if renamed.Revision == measures[1].Revision || renamed.Title != "Revised heading" {
+		t.Fatal("title-only edit did not revise the printed volume")
 	}
-	if pages == 0 || pages != (*index.Browse.PrintedDays)[at.In(zone).Format(time.DateOnly)] {
-		t.Fatal("shelf inventory did not match the printed pages")
+	entries[1].Transcript[0].Text += " More words."
+	if err := s.updateJournalEntry(ctx, journalOwnerSubject, entries[1]); err != nil {
+		t.Fatal(err)
+	}
+	if selected := *read().Browse.PrintedEntries; len(selected) != 1 || selected[0].Revision == renamed.Revision || !slices.Equal(selected[0].Paragraphs, []string{"simir i"}) {
+		t.Fatal("a matching text prefix concealed an edited recording")
+	}
+	if db.queries != 0 || len(db.entries) != 1 || !db.entries[entries[1].Id] {
+		t.Fatal("pickup did not restrict storage reads to its selected recording")
+	}
+	entries[1].Status = JournalEntryStatusProcessing
+	if err := s.updateJournalEntry(ctx, journalOwnerSubject, entries[1]); err != nil {
+		t.Fatal(err)
+	}
+	response, err := s.GetJournal(ctx, GetJournalRequestObject{Params: params})
+	if _, conflict := response.(GetJournal409Response); err != nil || !conflict {
+		t.Fatalf("unavailable recording returned %T, %v", response, err)
 	}
 }
 
-func TestShortJournalRecordingsEachOccupyOneSpread(t *testing.T) {
-	at := time.Date(2026, 1, 2, 12, 0, 0, 0, time.UTC)
-	var records []JournalStoredRecord
-	for _, text := range []string{"first", "second", "third", "fourth"} {
-		records = append(records, JournalStoredRecord{Entry: &JournalStoredEntry{
-			Status: JournalEntryStatusReady, RecordedAt: at,
-			Transcript: []JournalTranscriptSegment{{Text: text}},
-		}})
+func TestVolumePickupRequiresVolumesView(t *testing.T) {
+	s, _, ctx, entries, _ := journalKnowledgeFixture(t)
+	params := GetJournalParams{RecordingIds: &[]uuid.UUID{uuid.MustParse(entries[0].Id)},
+		FirstCharacter: ptr(0), EndCharacter: ptr(4), InventoryRevision: ptr("prior inventory")}
+	response, err := s.GetJournal(ctx, GetJournalRequestObject{Params: params})
+	if _, bad := response.(GetJournal400Response); err != nil || !bad {
+		t.Fatalf("misdirected pickup returned %T, %v", response, err)
 	}
-	calendar := JournalBrowse{TimeZone: "UTC"}
-	end := at.Add(time.Hour)
-	index := printedJournal(records, calendar, "overview", at, end)
-	if n := (*index.Browse.PrintedDays)["2026-01-02"]; n != 8 {
-		t.Fatalf("four spreads need eight pages, got %d", n)
+}
+
+func TestVolumePickupRejectsOffsetWithoutRecordingRange(t *testing.T) {
+	s, _, ctx, _, _ := journalKnowledgeFixture(t)
+	view := GetJournalParamsView("volumes")
+	result, err := s.GetJournal(ctx, GetJournalRequestObject{Params: GetJournalParams{View: &view, FirstCharacter: ptr(0)}})
+	if _, bad := result.(GetJournal400Response); err != nil || !bad {
+		t.Fatalf("offset-only pickup returned %T, %v", result, err)
 	}
-	day := printedJournal(records, calendar, "day", at, end)
-	for _, entry := range *day.Browse.PrintedEntries {
-		if len(entry.Pages) != 2 || len(entry.Pages[1]) != 0 {
-			t.Fatalf("expected a blank facing page, got %v", entry.Pages)
+}
+
+func TestVolumeInventoryDescribesMixedScriptWordRuns(t *testing.T) {
+	view := GetJournalParamsView("volumes")
+	entry := JournalStoredEntry{Id: "mixed", TimeZone: "UTC", Status: JournalEntryStatusReady, Transcript: []JournalTranscriptSegment{{Text: "é語🎵a"}}}
+	response := printedJournal([]JournalStoredRecord{{Entry: &entry}}, GetJournalParams{View: &view}, time.Now())
+	runs := (*response.(GetJournal200JSONResponse).Browse.PrintInventory)[0].WordRuns
+	if len(runs) != 1 || !slices.Equal(runs[0], []int{1, -2, 1}) {
+		t.Fatalf("mixed-script inventory = %v", runs)
+	}
+}
+
+// Model DynamoDB's exclusive start key and allow snapshot verification only
+// after the final storage page.
+type journalInventoryPageDB struct {
+	DynamoDBClient
+	lastPage bool
+}
+
+func (db *journalInventoryPageDB) Query(ctx context.Context, in *dynamodb.QueryInput, options ...func(*dynamodb.Options)) (*dynamodb.QueryOutput, error) {
+	after := keyTableRecordWhen(in.ExclusiveStartKey)
+	if after == "" && db.lastPage {
+		db.lastPage = false
+		return db.DynamoDBClient.Query(ctx, in, options...)
+	}
+	if !strings.HasPrefix(after, "ENTRY#") || !strings.Contains(*in.KeyConditionExpression, "begins_with") || keyTableRecordID(in.ExclusiveStartKey) != journalOwnerSubject {
+		return nil, fmt.Errorf("unbounded continuation")
+	}
+	out, err := db.DynamoDBClient.Query(ctx, in, options...)
+	if err != nil {
+		return nil, err
+	}
+	var items []map[string]types.AttributeValue
+	for _, item := range out.Items {
+		key := keyTableRecordWhen(item)
+		if strings.HasPrefix(key, "ENTRY#") && key > after {
+			items = append(items, item)
 		}
+	}
+	sort.Slice(items, func(i, j int) bool { return keyTableRecordWhen(items[i]) < keyTableRecordWhen(items[j]) })
+	out.Items = items
+	db.lastPage = len(items) <= 1
+	if len(items) > 1 {
+		out.Items = items[:1]
+		out.LastEvaluatedKey = map[string]types.AttributeValue{"when": items[0]["when"], "id": items[0]["id"]}
+	}
+	return out, nil
+}
+
+func TestVolumeInventoryContinuationIncludesEveryRecording(t *testing.T) {
+	s, _, ctx, entries, _ := journalKnowledgeFixture(t)
+	third := entries[0]
+	third.TimeZone = "Europe/London"
+	third.RecordedAt = entries[1].RecordedAt.Add(time.Hour)
+	third.Id = "ffffffff-ffff-4fff-afff-ffffffffffff"
+	entries = append(entries, third)
+	for i := range entries {
+		entries[i].Transcript[0].Text = strings.Repeat("w ", 140000)
+		if err := s.updateJournalEntry(ctx, journalOwnerSubject, entries[i]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	view := GetJournalParamsView("volumes")
+	params := GetJournalParams{View: &view}
+	read := func() GetJournalResponseObject {
+		t.Helper()
+		result, err := s.GetJournal(ctx, GetJournalRequestObject{Params: params})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	initial := read().(GetJournal200JSONResponse).Browse
+	s.ddb = &journalInventoryPageDB{DynamoDBClient: s.ddb}
+	params.InventoryRevision = initial.InventoryRevision
+	seen := []string{}
+	page := initial
+	for {
+		if page.TimeZone != "Europe/London" || !page.Focus.Equal(third.RecordedAt) {
+			t.Fatal("continuation changed inventory metadata")
+		}
+		if len(*page.PrintInventory) != 1 || len((*page.PrintInventory)[0].WordRuns) != 140000 {
+			t.Fatal("expected one complete recording per page")
+		}
+		seen = append(seen, (*page.PrintInventory)[0].Id)
+		if page.NextInventory == nil {
+			break
+		}
+		params.InventoryAfter = page.NextInventory
+		page = read().(GetJournal200JSONResponse).Browse
+	}
+	expected := []string{entries[0].Id, entries[1].Id, third.Id}
+	sort.Strings(expected)
+	if !slices.Equal(seen, expected) {
+		t.Fatalf("read %v, expected %v", seen, expected)
+	}
+	// Removing text already returned on the first page must also invalidate
+	// the otherwise unchanged last page.
+	if err := s.deleteJournalEntry(ctx, journalOwnerSubject, entries[0]); err != nil {
+		t.Fatal(err)
+	}
+	if _, conflict := read().(GetJournal409Response); !conflict {
+		t.Fatal("completed obsolete prefix after deletion")
+	}
+	if err := s.updateJournalEntry(ctx, journalOwnerSubject, entries[0]); err != nil {
+		t.Fatal(err)
+	}
+	third.RecordedAt = third.RecordedAt.Add(-time.Hour)
+	if err := s.updateJournalEntry(ctx, journalOwnerSubject, third); err != nil {
+		t.Fatal(err)
+	}
+	if _, conflict := read().(GetJournal409Response); !conflict {
+		t.Fatal("changed snapshot completed successfully")
+	}
+}
+
+func TestSelectedVolumeBoundsLargeResponsesAndPreservesOrder(t *testing.T) {
+	const count = 100
+	s, _, ctx, samples, _ := journalKnowledgeFixture(t)
+	ids := make([]uuid.UUID, count)
+	text := strings.Repeat("a", 140*1024)
+	for i := range ids {
+		ids[i] = uuid.MustParse(fmt.Sprintf("%08x-0000-4000-8000-000000000001", i))
+		entry := samples[0]
+		entry.Id = ids[i].String()
+		entry.Transcript = []JournalTranscriptSegment{{Text: text}}
+		if err := s.updateJournalEntry(ctx, journalOwnerSubject, entry); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db := &wikiReadDDB{DynamoDBClient: s.ddb}
+	s.ddb = db
+	view := GetJournalParamsView("volumes")
+	first, end := 5, 17
+	pages, read := 0, 0
+	for read < count {
+		remaining := ids[read:]
+		params := GetJournalParams{View: &view, RecordingIds: &remaining, FirstCharacter: &first, EndCharacter: &end}
+		db.allowed, db.entries = map[string]bool{}, map[string]bool{}
+		for _, id := range remaining[:min(4, len(remaining))] {
+			db.allowed[id.String()] = true
+		}
+		res, err := s.GetJournal(ctx, GetJournalRequestObject{Params: params})
+		if err != nil {
+			t.Fatal(err)
+		}
+		response := res.(GetJournal200JSONResponse)
+		if len(db.entries) > 4 || db.queries != 0 {
+			t.Fatal("pickup read outside its storage window")
+		}
+		encoded, err := json.Marshal(response)
+		if err != nil || len(encoded) > 513*1024 {
+			t.Fatalf("pickup page used %d bytes: %v", len(encoded), err)
+		}
+		printed := *response.Browse.PrintedEntries
+		if len(printed) == 0 {
+			t.Fatal("pickup did not make progress")
+		}
+		for _, item := range printed {
+			expected := text
+			if read == 0 {
+				expected = text[first:]
+			}
+			if read == count-1 {
+				expected = text[:end]
+			}
+			if item.Id != ids[read].String() || !slices.Equal(item.Paragraphs, []string{expected}) {
+				t.Fatalf("incorrect selection at %d", read)
+			}
+			read++
+		}
+		if read < count && (response.Browse.NextRecording == nil || *response.Browse.NextRecording != ids[read].String()) {
+			t.Fatal("incorrect continuation")
+		}
+		if read == count && response.Browse.NextRecording != nil {
+			t.Fatal("unexpected final continuation")
+		}
+		first = 0
+		pages++
+	}
+	if pages < 2 {
+		t.Fatal("large pickup returned one response")
+	}
+}
+
+func TestPickupBoundsOneRecordingWithoutDiscardingTypesetWords(t *testing.T) {
+	entry := JournalStoredEntry{Id: uuid.NewString(), Status: JournalEntryStatusReady,
+		Transcript: []JournalTranscriptSegment{{Text: "a" + strings.Repeat(" ", 3<<20) + "b"}}}
+	ids := []uuid.UUID{uuid.MustParse(entry.Id)}
+	start, end := 0, 2
+	params := GetJournalParams{RecordingIds: &ids, FirstCharacter: &start, EndCharacter: &end}
+	pick := func() GetJournalResponseObject {
+		return selectedJournalVolume([]JournalStoredRecord{{Entry: &entry}}, params)
+	}
+	printed := *pick().(GetJournal200JSONResponse).Browse.PrintedEntries
+	if len(printed) != 1 || !slices.Equal(printed[0].Paragraphs, []string{"a b"}) {
+		t.Fatal("lost printable words")
+	}
+	entry.Transcript[0].Text = strings.Repeat("x", 3<<20)
+	end = len(entry.Transcript[0].Text)
+	if _, ok := pick().(GetJournal413Response); !ok {
+		t.Fatal("unbounded single selection")
+	}
+	end = 2
+	if got := (*pick().(GetJournal200JSONResponse).Browse.PrintedEntries)[0].Paragraphs; !slices.Equal(got, []string{"xx"}) {
+		t.Fatal("shorter selection failed")
+	}
+}
+
+func TestLegacyPrintRefusesOversizedDayInsteadOfReturningPartialPages(t *testing.T) {
+	at := time.Date(2025, 12, 2, 7, 59, 0, 0, time.UTC)
+	records := make([]JournalStoredRecord, 24)
+	text := strings.Repeat("a", 300<<10)
+	for i := range records {
+		records[i].Entry = &JournalStoredEntry{Id: uuid.NewString(), RecordedAt: at, Status: JournalEntryStatusReady, Transcript: []JournalTranscriptSegment{{Text: text}}}
+	}
+	calendar := JournalBrowse{TimeZone: "UTC", Focus: at}
+	if _, ok := legacyPrintedJournal(records, calendar, "day", at, at.Add(time.Hour)).(GetJournal413Response); !ok {
+		t.Fatal("oversized legacy day returned partial or undeliverable pages")
 	}
 }

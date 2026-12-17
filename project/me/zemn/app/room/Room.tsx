@@ -1,4 +1,6 @@
-import { callboxLogsScope, fetchCallboxEvents, useGetJournal, useFetchClient, useGetMeScopes } from '#root/project/me/zemn/hook/useZemnMeApi.js';
+import { VisitorLetterDraft } from './client/letter-draft.js';
+import { useQueryClient } from '@tanstack/react-query';
+import { callboxLogsScope, fetchCallboxEvents, readJournalVolume, useJournalVolumes, useFetchClient, useGetMeScopes } from '#root/project/me/zemn/hook/useZemnMeApi.js';
 import { enteredRoomHeadsets } from '#root/project/me/zemn/navigation/room-headset.js';
 import { useZemnMeAuth } from '#root/project/me/zemn/hook/useZemnMeAuth.js';
 import { useSessionClaims } from '#root/project/me/zemn/hook/server_session.js';
@@ -12,7 +14,7 @@ import {
 import { useLocale } from '#root/ts/react/lang/useLocale.js';
 import { roomLanguages, roomText } from './client/language.js';
 import type { LocalEnvironment } from './client/weather.js';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { HeraldicShield } from '#root/project/me/zemn/components/Glade/heraldic_shield.js';
 import { TimeEye } from '#root/project/me/zemn/components/TimeEye/TimeEye.js';
@@ -24,7 +26,15 @@ import style from './style.module.css';
 export function Room() {
 	const navigate = useNavigate();
 	const fromHomepage = useLocation().state?.fromHomepage === true;
+	const returnToSite = useCallback(() => {
+		if (navigator.xr) enteredRoomHeadsets.add(navigator.xr);
+		if (fromHomepage) void navigate(-1);
+		else void navigate('/', { replace: true });
+	}, [fromHomepage, navigate]);
+	const [entrance, setEntrance] = useState<'page' | 'dialog' | 'ready'>('page');
 	const dialog = useRef<HTMLDialogElement>(null);
+	const overlay = useRef<HTMLDivElement>(null);
+	const [draft] = useState(() => new VisitorLetterDraft());
 	const stage = useRef<HTMLDivElement>(null);
 	const headsetButton = useRef<HTMLButtonElement>(null);
 	const shield = useRef<SVGSVGElement>(null);
@@ -34,26 +44,33 @@ export function Room() {
 	const claims = useSessionClaims(token);
 	const idToken = token(value => value, () => undefined, () => undefined);
 	const client = useFetchClient(idToken);
+	const queryClient = useQueryClient();
 	const scopes = useGetMeScopes(token);
 	const logs = !!idToken && scopes(values => values.includes(callboxLogsScope), () => false, () => false);
 	const journalOwner = idToken && scopes(values => values.includes('journal_read'), () => false, () => false)
 		? claims?.sub : undefined;
-	const overview = useGetJournal(token, !!journalOwner, { view: 'overview', print: true });
-	const journal = overview(data => data.browse?.printedDays && journalOwner
-		? { counts: data.browse.printedDays, zone: data.browse.timeZone, owner: journalOwner } : undefined,
-		() => undefined, () => undefined);
-	// Fit the shelves once on entry. Refetching a catalogue must never tear down an XR session.
-	const [shelvesReady, setShelvesReady] = useState(false);
-	const awaitingScopes = !!idToken && scopes(() => false, () => true, () => false);
-	const awaitingOverview = !!journalOwner && overview(() => false, () => true, () => false);
-	const restoringToken = !!claims && token(() => false, () => true, () => false);
-	useEffect(() => {
-		if (!restoringToken && !awaitingScopes && !awaitingOverview) setShelvesReady(true);
-	}, [restoringToken, awaitingScopes, awaitingOverview]);
-	const identity = useRef({ claims, client, logs, journalOwner, journal });
-	useEffect(() => {
-		identity.current = { claims, client, logs, journalOwner, journal };
-	}, [claims, client, logs, journalOwner, journal]);
+	const { result: overview, queryKey: volumeKey } = useJournalVolumes(token, !!journalOwner);
+	const recordings = overview(data => data.browse?.printInventory, () => undefined, () => undefined);
+	const journalZone = overview(data => data.browse?.timeZone, () => undefined, () => undefined);
+	const revision = overview(data => data.browse?.inventoryRevision, () => undefined, () => undefined);
+	const journal = useMemo(() => recordings && revision && journalZone && journalOwner
+		? { recordings, revision, zone: journalZone, owner: journalOwner } : undefined, [recordings, revision, journalZone, journalOwner]);
+	const identity = useRef({ claims: idToken ? claims : undefined, client, volumeKey, logs, journalOwner, journal });
+	useLayoutEffect(() => {
+		identity.current = { claims: idToken ? claims : undefined, client, volumeKey, logs, journalOwner, journal };
+	}, [idToken, claims, client, volumeKey, logs, journalOwner, journal]);
+	const subject = idToken ? claims?.sub : undefined;
+	const expiry = idToken ? claims?.exp : undefined;
+	useLayoutEffect(() => {
+		let timeout: ReturnType<typeof setTimeout>;
+		function updateVisitor() {
+			const remaining = (expiry ?? 0) * 1000 - Date.now();
+			draft.setVisitor(remaining > 0 ? subject : undefined);
+			if (subject && remaining > 0) timeout = setTimeout(updateVisitor, Math.min(remaining, 2 ** 31 - 1));
+		}
+		updateVisitor();
+		return () => clearTimeout(timeout);
+	}, [draft, subject, expiry]);
 	const zone = useLocalTimeZone();
 	const season = useSeason();
 	const languages = roomLanguages(useLocale(), zone);
@@ -67,10 +84,17 @@ export function Room() {
 			environment.current = { zone, season };
 	}, [zone, season]);
 
-	const ready = shelvesReady && zone !== undefined && season !== undefined;
+	const ready = zone !== undefined && season !== undefined;
 	useEffect(() => {
+		if (!ready) {
+			const exitWhileLocating = (event: KeyboardEvent) => {
+				if (event.key === 'Escape' && !event.repeat) returnToSite();
+			};
+			window.addEventListener('keydown', exitWhileLocating);
+			return () => window.removeEventListener('keydown', exitWhileLocating);
+		}
 		const initial = environment.current;
-		if (!ready || !initial) return;
+		if (!initial) return;
 		const getEnvironment = () => environment.current ?? initial;
 		const viewer = dialog.current!;
 		const headsetEntry = headsetButton.current!;
@@ -85,10 +109,8 @@ export function Room() {
 		let immersive = false;
 		let putDownBook: (() => boolean) | undefined;
 		const leave = () => {
-			if (xr) enteredRoomHeadsets.add(xr);
 			active?.abort();
-			if (fromHomepage) void navigate(-1);
-			else void navigate('/', { replace: true });
+			returnToSite();
 		};
 		const escape = () => {
 			if (!putDownBook?.()) leave();
@@ -99,6 +121,7 @@ export function Room() {
 			const attempt = new AbortController();
 			const { signal } = attempt;
 			active = attempt;
+			setEntrance(session ? 'page' : 'dialog');
 			immersive = !!session;
 			let room: { close(): void; putDownBook(): boolean } | undefined;
 			let audio: ReturnType<typeof createStudyAudio>;
@@ -157,6 +180,8 @@ export function Room() {
 					return;
 				room = await createReadingRoom(session, audio, data.entries, {
 					stage: stage.current,
+					letterRoot: session ? overlay.current! : stage.current,
+					draft,
 					signal,
 					clockMark: clockMark.current,
 					shield: shield.current,
@@ -164,6 +189,9 @@ export function Room() {
 					languages,
 					motionPermission,
 					getEnvironment,
+					onFirstFrame: () => {
+						if (!signal.aborted) setEntrance('ready');
+					},
 					drawerAccess: {
 						visitor: () => {
 							const current = identity.current.claims;
@@ -171,17 +199,24 @@ export function Room() {
 								? current.sub
 								: undefined;
 						},
-						canReadLog: () => identity.current.logs,
-						journal: identity.current.journal,
-						canReadJournal: owner => identity.current.journalOwner === owner,
-						journalDay: async at => {
-							const result = await identity.current.client.GET('/journal', { signal, params: { query: { view: 'day', at, print: true } } });
-							if (!result.data) throw new Error('Journal day unavailable');
-							return result.data.browse?.printedEntries ?? [];
+						logCredential: () => identity.current.logs ? identity.current.client : undefined,
+						get journal() { return identity.current.journal; },
+						refreshJournal: () => {
+							void queryClient.invalidateQueries({
+								queryKey: identity.current.volumeKey, exact: true,
+							});
 						},
-						keyEvents: cursor => fetchCallboxEvents(identity.current.client, cursor, 20, signal),
-						appointments: async () => (await Promise.all(CALENDAR_EMAILS.map(async email =>
-							parseICalEvents(await fetchCalendarICal(email, signal))
+						canReadJournal: owner => identity.current.journalOwner === owner,
+						journalRange: async (volume, pickup) => {
+							const first = volume.recordings[0]!, last = volume.recordings.at(-1)!;
+							return readJournalVolume(identity.current.client, queryClient, identity.current.volumeKey, {
+								recordingIds: volume.recordings.map(recording => recording.id),
+								firstCharacter: first.firstCharacter, endCharacter: last.endCharacter,
+							}, AbortSignal.any([signal, pickup]));
+						},
+						keyEvents: (cursor, pickup) => fetchCallboxEvents(identity.current.client, cursor, 20, AbortSignal.any([signal, pickup])),
+						appointments: async pickup => (await Promise.all(CALENDAR_EMAILS.map(async email =>
+							parseICalEvents(await fetchCalendarICal(email, AbortSignal.any([signal, pickup])))
 						))).flat(),
 						zone: () => getEnvironment().zone,
 					},
@@ -213,7 +248,8 @@ export function Room() {
 			requestingSession = true;
 			try {
 				const session = await xr.requestSession('immersive-vr', {
-					optionalFeatures: ['local-floor'],
+					optionalFeatures: ['local-floor', 'dom-overlay'],
+					domOverlay: { root: overlay.current! },
 				});
 				if (lifetime.signal.aborted) {
 					await session.end();
@@ -263,8 +299,14 @@ export function Room() {
 			lifetime.abort();
 			active?.abort();
 		};
-	}, [ready, fromHomepage, navigate]);
+	}, [ready, returnToSite, queryClient, draft]);
 
+	const loading = (
+		<div className={style.loading} role="status">
+			<HeraldicShield aria-hidden="true" />
+			<span>{roomText(languages)('Opening the study…')}</span>
+		</div>
+	);
 	return (
 		<>
 			<div hidden className={style.clockMark}>
@@ -275,12 +317,16 @@ export function Room() {
 					fieldColor="#ead9a8"
 				/>
 			</div>
+			<div ref={overlay} data-letter-overlay="">{entrance === 'page' && loading}</div>
 			<dialog
 				ref={dialog}
 				aria-label={roomText(languages)('Reading room')}
 				className={style.viewer}
 			>
-				<div ref={stage} className={style.stage} />
+				<div ref={stage} className={style.stage}
+					data-reading-help={roomText(languages)('Left and right turn pages. Up and down select links. Enter follows a link.')}
+					data-keyboard-help={roomText(languages)('WASD to walk. Arrow keys to aim. Enter to use.')} />
+				{entrance === 'dialog' && loading}
 				<button type="button" ref={headsetButton} hidden>
 					{roomText(languages)('Enter with headset')}
 				</button>

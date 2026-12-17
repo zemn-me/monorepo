@@ -5,10 +5,12 @@ import { serviceLineZ, wingServiceWallX } from './garden-entrance.js';
 
 type Mode = 'heating' | 'cooling' | 'idle';
 
+const defaultTemperature = 22;
+
 export function heatPumpMode(
 	temp: number,
 	previous: Mode,
-	setpoint = 22
+	setpoint = defaultTemperature
 ): Mode {
 	if (temp <= setpoint - 1 || (previous === 'heating' && temp < setpoint))
 		return 'heating';
@@ -17,7 +19,8 @@ export function heatPumpMode(
 	return 'idle';
 }
 
-export function buildHeatPump({ scene, box, mat, black }: SceneWorkshop) {
+export function buildHeatPump({ scene, box, mat, black, furniture }: SceneWorkshop) {
+	const finishPlate = furniture.begin('heatPump');
 	const x = shell.west - 0.98,
 		y = shell.ceiling - 0.47,
 		wall = shell.south;
@@ -47,6 +50,31 @@ export function buildHeatPump({ scene, box, mat, black }: SceneWorkshop) {
 	housing.position.set(x, y, wall + 0.01);
 	scene.add(housing);
 	const face = wall + 0.203;
+	// The filter cover lifts away from the fixed end caps. Its rolled lip
+	// stands proud of a narrow reveal along the vane and both end cheeks.
+	const cover = new T.Shape();
+	cover.moveTo(-0.455, -0.041);
+	cover.quadraticCurveTo(0, -0.052, 0.455, -0.041);
+	cover.lineTo(0.455, 0.089);
+	cover.quadraticCurveTo(0.455, 0.119, 0.429, 0.119);
+	cover.lineTo(-0.429, 0.119);
+	cover.quadraticCurveTo(-0.455, 0.119, -0.455, 0.089);
+	cover.closePath();
+	const coverGeometry = new T.ExtrudeGeometry(cover, {
+		depth: 0.007, bevelThickness: 0.003, bevelSize: 0.004, bevelSegments: 3, steps: 1,
+	});
+	const reveal = new T.Mesh(coverGeometry, mat(0x827e70, { roughness: 0.78 }));
+	reveal.scale.set(1.009, 1.05, 0.65);
+	reveal.position.set(x, y, face - 0.004);
+	scene.add(reveal);
+	const lid = new T.Mesh(coverGeometry, mat(0xe2ded1, { roughness: 0.39 }));
+	lid.position.set(x, y, face + 0.002);
+	scene.add(lid);
+	// A continuous return across the crown supplies air behind the filter.
+	box(black, x, y + 0.137, face - 0.0004, 0.818, 0.019, 0.003);
+	for (let i = -12; i <= 12; i++)
+		box(enamel, x + i * 0.032, y + 0.137, face + 0.003, 0.004, 0.019, 0.005, 0, 0, -0.12);
+	box(enamel, x, y + 0.139, face + 0.003, 0.819, 0.004, 0.005);
 	box(black, x, y - 0.092, face, 0.84, 0.079, 0.009);
 	for (let i = -5; i <= 5; i++)
 		box(bezel, x + i * 0.074, y - 0.092, face + 0.006, 0.007, 0.069, 0.008);
@@ -58,6 +86,8 @@ export function buildHeatPump({ scene, box, mat, black }: SceneWorkshop) {
 	hinge.add(vane);
 	for (let i = 0; i < 5; i++)
 		box(bezel, x, y + 0.165, wall + 0.034 + i * 0.023, 0.77, 0.003, 0.009);
+
+	finishPlate();
 
 	// A concealed line set rises behind the head and crosses above the ceiling
 	// into the entrance wing. Only its final drop is exposed on the service wall.
@@ -90,10 +120,11 @@ export function buildHeatPump({ scene, box, mat, black }: SceneWorkshop) {
 		timer = 0;
 	let demand: Mode = 'idle';
 	let cooling = false;
+	let fireLit = false;
 	const settings = {
 		power: true,
 		mode: modes[0] as (typeof modes)[number],
-		temperature: 22,
+		temperature: defaultTemperature,
 		speed: speeds[0] as (typeof speeds)[number],
 		swing: false,
 		quiet: false,
@@ -102,7 +133,7 @@ export function buildHeatPump({ scene, box, mat, black }: SceneWorkshop) {
 	return {
 		position: hinge.position,
 		get fireLit() {
-			return demand === 'heating';
+			return fireLit;
 		},
 		settings,
 		press(key: RemoteKey) {
@@ -156,10 +187,14 @@ export function buildHeatPump({ scene, box, mat, black }: SceneWorkshop) {
 				(settings.mode === 'Cool'
 					? delta > (cooling ? 0 : 0.5)
 					: settings.mode === 'Auto' && demand === 'cooling');
-			const running =
+			const heating =
 				settings.power &&
-				demand !== 'heating' &&
-				(cooling || settings.mode === 'Fan');
+				demand === 'heating' &&
+				(settings.mode === 'Heat' ||
+					(settings.mode === 'Auto' && settings.temperature > defaultTemperature));
+			fireLit = demand === 'heating' && !heating;
+			const running =
+				heating || cooling || (settings.power && settings.mode === 'Fan');
 			const automatic =
 				settings.mode === 'Fan'
 					? 0.5

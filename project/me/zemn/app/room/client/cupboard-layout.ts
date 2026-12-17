@@ -1,24 +1,23 @@
-import { minSpine } from './book-layout.js';
-import { journalDepth, type JournalVolume } from './journal-volume.js';
+import { journalFormat, minSpine } from './book-layout.js';
+import type { JournalVolume } from './journal-volume.js';
 
 export type CabinetVolume = 'Appointments' | 'Key register' | JournalVolume;
 const gap = 0.006, endMargin = 0.012;
 
 export function cabinetBinding(book: CabinetVolume) {
-	const depth = typeof book === 'string' ? 0.018 : journalDepth(book.pages);
-	const spineOut = depth >= minSpine;
-	return { depth, spineOut, width: spineOut ? depth : 0.145, reach: spineOut ? 0.145 : depth };
+	const format = typeof book === 'string'
+		? { ...journalFormat(0), depth: 0.018, grams: 210 }
+		: journalFormat(book.pages);
+	const spineOut = format.depth >= minSpine;
+	return {
+		format, spineOut, shelfWidth: spineOut ? format.depth : format.width,
+		reach: spineOut ? format.width : format.depth,
+	};
 }
 
-// Estimate the number of ordinary hardbacks for the journal binder. The
-// finished bindings below are packed using their individual measurements.
-export function cupboardCapacity(width: number) {
-	return Math.floor((width - 2 * endMargin + gap) / (cabinetBinding('Appointments').width + gap));
-}
-
-export function allocateCupboards(books: readonly CabinetVolume[], width: number) {
-	const bays: { book: CabinetVolume; offset: number }[][] = [];
-	let row: { book: CabinetVolume; offset: number }[] = [];
+export function allocateCupboards<V extends CabinetVolume>(books: readonly V[], width: number) {
+	const bays: { book: V; offset: number }[][] = [];
+	let row: { book: V; offset: number }[] = [];
 	let used = 0;
 	function finishRow() {
 		// Centre a short run between the open doors, keeping both ends within reach.
@@ -30,9 +29,9 @@ export function allocateCupboards(books: readonly CabinetVolume[], width: number
 	}
 	for (const book of books) {
 		const binding = cabinetBinding(book);
-		if (row.length && used + binding.width > width - 2 * endMargin) finishRow();
-		row.push({ book, offset: used + binding.width / 2 });
-		used += binding.width + gap;
+		if (row.length && used + binding.shelfWidth > width - 2 * endMargin) finishRow();
+		row.push({ book, offset: used + binding.shelfWidth / 2 });
+		used += binding.shelfWidth + gap;
 	}
 	if (row.length) finishRow();
 	return bays;

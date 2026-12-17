@@ -1,5 +1,5 @@
 import * as T from 'three';
-import type { FurnitureKind } from './furniture-notes.js';
+import { type FurnitureKind, isRug } from './furniture-notes.js';
 
 export interface FurnitureSubject {
 	kind: FurnitureKind;
@@ -29,7 +29,18 @@ export function recordFurniture(scene: T.Scene) {
 			for (const root of scene.children.slice(first)) {
 				root.updateWorldMatrix(true, true);
 				root.traverseVisible(node => {
-					if (node instanceof T.Mesh) add(node.geometry, node.material, node.matrixWorld);
+					if (node instanceof T.InstancedMesh) {
+						// Plates keep rendering data only. Live fittings can point back to
+						// their owning drawer through userData.
+						const copy = new T.InstancedMesh(node.geometry, node.material, node.count);
+						copy.instanceMatrix = node.instanceMatrix.clone() as T.InstancedBufferAttribute;
+						copy.instanceColor = (node.instanceColor?.clone() as T.InstancedBufferAttribute | undefined) ?? null;
+						copy.matrixAutoUpdate = false;
+						copy.matrix.copy(node.matrixWorld);
+						portrait.model.add(copy);
+					} else if (node instanceof T.Mesh) {
+						add(node.geometry, node.material, node.matrixWorld);
+					}
 				});
 			}
 			portrait.model.updateMatrixWorld(true);
@@ -55,8 +66,7 @@ export function createPlatePrinter(renderer: T.WebGLRenderer) {
 		studio.background = new T.Color(0xffffff);
 		studio.add(...pieces.map(piece => piece.model), new T.HemisphereLight(0xfffaf1, 0xa7a39e, 1.8));
 		const key = new T.DirectionalLight(0xffffff, 2.7);
-		key.position.set(-3, 6, 4);
-		studio.add(key);
+		studio.add(key, key.target);
 		const bounds = new T.Box3();
 		for (const piece of pieces) bounds.union(piece.bounds);
 		const centre = bounds.getCenter(new T.Vector3());
@@ -65,8 +75,8 @@ export function createPlatePrinter(renderer: T.WebGLRenderer) {
 		if (subject.kind === 'clock' || subject.kind === 'bureau' || subject.kind === 'table')
 			direction.set(-1, 0.38, 0.45);
 		if (subject.kind === 'sofa' || subject.kind === 'bureauChair') direction.set(1, 0.34, 0.45);
-		if (subject.kind === 'irons' || subject.kind === 'deskChair') direction.z = -1;
-		if (subject.kind === 'centralRug' || subject.kind === 'domeRug' || subject.kind === 'flatweave') direction.set(0, 1, elevation ? 0.01 : 0.72);
+		if (['irons', 'deskChair', 'door', 'mantel', 'settle', 'highgate', 'wainscot'].includes(subject.kind)) direction.z = -1;
+		if (isRug(subject.kind)) direction.set(0, 1, elevation ? 0.01 : 0.72);
 		else if (elevation) {
 			if (Math.abs(direction.x) > Math.abs(direction.z)) direction.z = 0;
 			else direction.x = 0;
@@ -76,6 +86,10 @@ export function createPlatePrinter(renderer: T.WebGLRenderer) {
 		camera.position.copy(centre).addScaledVector(direction.normalize(), radius * 4);
 		camera.lookAt(centre);
 		camera.updateMatrixWorld();
+		// Rake the front mouldings from the upper left, regardless of which wall
+		// the joiner fitted the piece to.
+		key.target.position.copy(centre);
+		key.position.set(-3, 4, 3).applyQuaternion(camera.quaternion).add(centre);
 		// Fit the projected corners, leaving the same margin on tall and wide pieces.
 		const frame = new T.Box3();
 		for (const x of [bounds.min.x, bounds.max.x])

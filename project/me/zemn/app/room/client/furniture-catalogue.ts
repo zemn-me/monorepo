@@ -17,11 +17,11 @@ export function furnitureCatalogue(
 	measure.font = '35px Georgia';
 	const print = createPlatePrinter(renderer);
 	const entries = subjects.map(subject => {
-		const { title: name, provenance, use, reference, includes } = noteFor(subject.kind);
+		const { title: name, provenance, use, reference, useReference, includes } = noteFor(subject.kind);
 		const pieces = [subject, ...subjects.filter(piece => includes?.includes(piece.kind))];
 		const spreads: BookSpread[] = [provenance, use].map((paragraph, i) => ({
 			label: name[lang],
-			reference: i === 0 ? reference : undefined,
+			reference: i === 0 ? reference : useReference,
 			pages: [[], wrap(measure, paragraph[lang], 643)],
 			plate: () => print(pieces, i === 1),
 		}));
@@ -29,5 +29,5 @@ export function furnitureCatalogue(
 	});
 	const spreads = annualMatter(entries, titleLeaf(title, '', ['An illustrated inventory', '图录'][lang]),
 		text('Contents'), text('Index'), languages);
-	return { ...edition('furniture-catalogue', spreads, 'hardcover'), title, year: '', kind: 'catalogue', letter: false };
+	return { ...edition('furniture-catalogue', spreads, 'hardcover'), title, year: '', letter: false };
 }

@@ -1,3 +1,4 @@
+import { batchRigidParts } from './rigid-parts.js';
 import type { SceneWorkshop } from './scene-workshop.js';
 import type { Climate } from './weather.js';
 import * as T from 'three';
@@ -182,6 +183,8 @@ export function buildTerrestrialGlobe({
 	horizon.rotation.x = -Math.PI / 2;
 	horizon.position.y = sphereHeight + 0.0045;
 	stand.add(horizon);
+	// The frame and horizon are fixed; the meridian and its bearings follow latitude.
+	batchRigidParts(stand);
 	const atlas = new T.Group();
 	atlas.position.y = sphereHeight;
 	stand.add(atlas);

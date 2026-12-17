@@ -1,27 +1,165 @@
+import * as T from 'three';
+import { createSceneWorkshop } from './scene-workshop.js';
+import { buildBookcase } from './bookcase.js';
 import { expect, test } from '@jest/globals';
-import { allocateCupboards } from './cupboard-layout.js';
-import { journalDepth, journalVolumes } from './journal-volume.js';
+import { allocateCupboards, cabinetBinding } from './cupboard-layout.js';
+import { edition, leafCaliper } from './book-layout.js';
+import { journalSpreads, journalVolumes, type JournalInventory, type JournalVolume } from './journal-volume.js';
 
-test('date ranges cross New Year and the short tail joins the last full binding', () => {
-	const books = journalVolumes({ counts: {
-		'2025-12-31': 90, '2026-01-02': 101, '2026-03-08': 190, '2026-08-09': 7,
-	}, zone: 'America/Los_Angeles', owner: 'reader' }, 10);
-	expect(books.map(v => v.pages)).toEqual([191, 197]);
-	expect(journalDepth(books[0]!.pages)).toBeGreaterThanOrEqual(0.017);
-	expect(books[0]!.days).toEqual(['2025-12-31T20:00:00Z', '2026-01-02T20:00:00Z']);
-	expect(books[1]!.days[0]).toBe('2026-03-08T19:00:00Z');
-	const bays = allocateCupboards(['Appointments', 'Key register', ...books], 0.484);
-	expect(bays.map(row => row.length)).toEqual([4]);
-	const journalSpacing = bays[0]![3]!.offset - bays[0]![2]!.offset;
-	expect(journalSpacing).toBeCloseTo((journalDepth(191) + journalDepth(197)) / 2 + 0.006, 6);
-	expect(allocateCupboards(Array(24).fill(books[0]!), 0.484).map(row => row.length)).toEqual([19, 5]);
+test('the shelf measurement matches both endpapers and every recording opening across New Year', () => {
+	const entries = [
+		{ id: 'a', revision: 'a-1', recordedAt: '2025-12-31T12:00:00Z', title: 'First', words: ['short'] },
+		{ id: 'b', revision: 'b-1', recordedAt: '2026-01-02T12:00:00Z', title: 'Second', words: ['語'.repeat(15 * 28), '🎵'] },
+	];
+	const transcripts = entries.map(e => ({ ...e, paragraphs: [e.words.join(' ')] }));
+	const recordings = entries.map(e => ({ ...e, wordRuns: e.id === 'a' ? [[5]] : [[-15 * 28], [-1]] }));
+	const [book] = journalVolumes({ revision: 'shelf', recordings: recordings.reverse(), zone: 'UTC', owner: 'reader' });
+	const spreads = journalSpreads(book!, transcripts, ['en-GB']);
+	expect(spreads.map(s => s.label)).toEqual(['31 December 2025 · First', '2 January 2026 · Second', '2 January 2026 · Second']);
+	expect(spreads[1]!.pages[0]).toEqual(Array(14).fill('語'.repeat(15)));
+	expect(spreads.at(-1)!.pages).toEqual([['🎵'], []]);
+	expect(book!.pages).toBe(10);
+	expect(edition('voice', spreads, 'journal').pages).toBe(book!.pages);
+	expect(cabinetBinding(book!).format.depth).toBeCloseTo(0.005 + 5 * leafCaliper, 8);
+	expect(allocateCupboards(Array(100).fill(book), 0.484).length).toBeGreaterThan(1);
+	expect(allocateCupboards([book!], 0.484)).toHaveLength(1);
 });
 
-test('a short journal gets one volume and a large journal fits the available places', () => {
-	const inventory = { counts: { '2025-04-04': 2 }, zone: 'UTC', owner: 'reader' };
-	expect(journalVolumes(inventory, 4)[0]?.pages).toBe(2);
-	expect(journalVolumes({ ...inventory, counts: {} }, 4)).toEqual([]);
-	expect(journalVolumes({ ...inventory, counts: {
-		'2025-01-01': 200, '2025-02-02': 200, '2025-03-03': 200, '2025-04-04': 200,
-	} }, 2).map(v => v.pages)).toEqual([400, 400]);
+test('a long recording continues into the next volume without dropping or duplicating a word', () => {
+	const words = Array.from({ length: 28 * 95 }, (_, i) => String(i).padStart(30, 'x'));
+	const entry = { id: 'long', revision: 'long-1', recordedAt: '2026-01-01T00:00:00Z', title: '', paragraphs: [words.join(' ')] };
+	const books = journalVolumes({ revision: 'shelf', recordings: [{ ...entry, wordRuns: words.map(w => [w.length]) }], zone: 'UTC', owner: 'reader' });
+	expect(books.map(book => book.number)).toEqual([1, 2]);
+	const read = books.flatMap(book => {
+		const { firstCharacter, endCharacter } = book.recordings[0]!;
+		const selected = words.slice(firstCharacter / 30, endCharacter / 30);
+		expect(selected.length).toBeLessThan(words.length);
+		return journalSpreads(book, [{ ...entry, paragraphs: [selected.join(' ')] }], ['en']).flatMap(s => s.pages.flat());
+	});
+	expect(read).toEqual(words);
+	const first = books[0]!;
+	const prefix = words.slice(0, first.recordings[0]!.endCharacter / 30).join(' ');
+	expect(() => journalSpreads(first, [{ ...entry, revision: 'edited', paragraphs: [prefix] }], ['en'])).toThrow();
+});
+
+test('shelf tabs exchange every tray within reach as the authorised collection grows during a visit', async () => {
+	const scene = new T.Scene();
+	const w = createSceneWorkshop(scene, new T.Texture(), new T.Texture(), new T.Texture());
+	w.surface = (width, height) => ({ width, height, redraw() {}, texture: new T.CanvasTexture({} as HTMLCanvasElement) });
+	const targets: T.Object3D[] = [];
+	const measure = { measureText: (line: string) => ({ width: line.length * 18 }) } as CanvasRenderingContext2D;
+	const profile = { author: 'A', role: '', host: '', skills: '', email: '', biography: [], links: [] };
+	const archive = Array.from({ length: 110 }, (_, i) => ({
+		id: String(i), date: '2026-01-01', dateLabel: 'January', year: '2026', title: 'Letter ' + i,
+		description: '', manuscript: { letter: true, paragraphs: ['Hello'] },
+	}));
+	let journal: JournalInventory | undefined = { revision: 'empty', owner: 'reader', zone: 'UTC', recordings: [] };
+	let readyRecordings: JournalInventory['recordings'] = [];
+	let logs = true, staleInventory = false;
+	const replacement = { id: 'replacement', revision: 'replacement-1', recordedAt: '2026-01-02T12:00:00Z', title: '', paragraphs: ['Current'] };
+	const access = {
+		get journal() { return journal; },
+		visitor: () => 'reader', canReadJournal: () => true, logCredential: () => logs ? scene : undefined,
+		zone: () => 'UTC',
+		refreshJournal() {
+			journal = { revision: 'shelf', owner: 'reader', zone: 'UTC', recordings: staleInventory ? [{ ...replacement, wordRuns: [[7]] }] : readyRecordings };
+		},
+		journalRange: async (volume: JournalVolume) => {
+			const part = volume.recordings[0]!;
+			if (part.id === replacement.id) return [replacement];
+			return staleInventory ? [] : [{ ...part, title: 'Early recording', paragraphs: ['w'.repeat(part.endCharacter)] }];
+		}, keyEvents: async () => ({ events: [] }), appointments: async () => [],
+	};
+	const shelves = buildBookcase(w, archive, profile, targets, {} as T.WebGLRenderer, measure, access);
+	const [privateTab, publicTab] = targets.filter(t => t.name === 'Next shelf tray');
+	expect(privateTab!.parent!.visible).toBe(false);
+	const seen = new Set<string>();
+	const first = targets.find(t => t.userData.letter)!.userData.title;
+	for (let bank = 0; bank < archive.length; bank++) {
+		for (const book of targets.filter(t => t.userData.letter)) {
+			expect(book.position.y).toBeLessThan(1.85);
+			seen.add(book.userData.title);
+		}
+		publicTab!.userData.useFitting();
+		if (targets.some(t => t.userData.title === first)) break;
+	}
+	expect(seen.size).toBe(archive.length);
+
+	const doors = [...new Set(targets.map(t => t.userData.toggleCabinet).filter(Boolean))];
+	doors[0]();
+	shelves.advance(1, () => {});
+	const diary = targets.find(t => t.name === 'Appointment diary')!;
+	expect(await diary.userData.openRegister()).toBe(true);
+	const appointmentPages = diary.userData.edition;
+	const recordings = Array.from({ length: 130 }, (_, i) => ({
+		id: String(i), revision: String(i), recordedAt: new Date(Date.UTC(2026, 0, i + 1)).toISOString(),
+		wordRuns: [[30 * 28 * 94]],
+	}));
+	readyRecordings = recordings;
+	shelves.advance(0, () => {});
+	expect(privateTab!.parent!.visible).toBe(false);
+	doors[1]!();
+	shelves.advance(0, () => {});
+	expect(privateTab!.parent!.visible).toBe(true);
+	expect(targets).toContain(diary);
+	expect(diary.userData.canRead()).toBe(true);
+	expect(diary.userData.edition).toBe(appointmentPages);
+	const cabinet = scene.getObjectByName('Register cabinet');
+	shelves.advance(1, () => {});
+	const names = new Set<string>();
+	for (let i = 0; i < recordings.length; i++) {
+		const volumes = targets.filter(t => t.name.startsWith('Journal ·'));
+		for (const book of volumes) {
+			expect(book.position.y).toBeLessThan(1.85);
+			expect(book.name).toMatch(/^Journal · \d+ · /);
+			names.add(book.name);
+		}
+		privateTab!.userData.useFitting();
+		if (i === 0) {
+			const next = targets.find(t => t.name.startsWith('Journal ·'))!;
+			expect(await next.userData.openRegister()).toBe(true);
+			expect(next.userData.edition.spreads[1].label).toContain('Early recording');
+			next.userData.closeRegister();
+		}
+		if (targets.some(t => t.name.startsWith('Journal · 1 ·'))) break;
+	}
+	expect(names.size).toBe(recordings.length);
+	expect(scene.getObjectByName('Register cabinet')).toBe(cabinet);
+	staleInventory = true;
+	const stale = targets.find(t => t.name.startsWith('Journal ·'))!;
+	expect(await stale.userData.openRegister()).toBe(false);
+	expect(stale.userData.edition).toBeUndefined();
+	shelves.advance(0, () => {});
+	expect(targets).not.toContain(stale);
+	const current = targets.find(t => t.name.startsWith('Journal ·'))!;
+	expect(await current.userData.openRegister()).toBe(true);
+	expect(current.userData.edition.spreads[1].pages[0]).toEqual(['Current']);
+	const pages = current.userData.edition;
+	journal = { revision: 'shelf', owner: 'reader', zone: 'UTC', recordings: [
+		{ ...replacement, wordRuns: [[7]] },
+		{ id: 'later', revision: 'later-1', recordedAt: '2026-03-01T12:00:00Z', wordRuns: [[30 * 28 * 94]] },
+	] };
+	shelves.advance(0, () => {});
+	expect(targets).toContain(current);
+	expect(current.userData.edition).toBe(pages);
+	const neighbor = targets.find(t => t.name.startsWith('Journal · 2 ·'));
+	expect(neighbor).toBeDefined();
+	journal = { ...journal, recordings: journal.recordings.slice(0, 1) };
+	shelves.advance(0, () => {});
+	expect(targets).not.toContain(neighbor);
+	expect(targets).toContain(current);
+	logs = false;
+	shelves.advance(0, () => {});
+	expect(current.userData.canRead()).toBe(true);
+	expect(current.userData.edition.spreads[1].pages[0]).toEqual(['Current']);
+	expect(current.children.every(face => face.receiveShadow)).toBe(true);
+	journal = { ...journal, recordings: journal.recordings.map(r =>
+		r.id === replacement.id ? { ...r, recordedAt: '2026-01-03T12:00:00Z' } : r) };
+	shelves.advance(0, () => {});
+	expect(current.userData.canRead()).toBe(false);
+	expect(targets).not.toContain(current);
+	journal = undefined;
+	shelves.advance(0, () => {});
+	expect(privateTab!.parent!.visible).toBe(false);
+	expect(targets.some(t => t.name.startsWith('Journal ·'))).toBe(false);
 });

@@ -1,7 +1,19 @@
-import { studyWindows } from './room-dimensions.js';
+import { coverHalfSpan, fieldworkHalfSpan } from '#root/project/me/zemn/app/room/terrain/farway-relief.js';
+import { grazingHerd } from './grazing-herd.js';
+import { bankShelter, fieldSurvey, meadowGate, plantValley, stockGate, stockLaneSurvey, valleyHeight, woodlandShade } from './coly-landscape.js';
+import { seededRandom } from '#root/ts/math/random/seeded.js';
+import { captureReflectionFace } from './cube-reflection.js';
+import { branchWood } from './branch-wood.js';
+import { fruitShootLeaves, growEspalier, growFruitTree, orchardSpan } from './orchard-growth.js';
+import { fruitStore, fruitStoreYaw } from './fruit-store.js';
+import { plantBayHedge } from './bay-hedge.js';
+import { fieldHedges } from './field-hedge.js';
+import { studyViewDistance, studyWindows } from './room-dimensions.js';
 import { buildGardenEntrance, footOfSteps } from './garden-entrance.js';
-import { gardenGate, gravelSurface } from './garden-path.js';
+import { gardenGate, groundMeshSurface, gravelMargin, gravelSurface, travelledGravel } from './garden-path.js';
 import * as T from 'three';
+import { ImprovedNoise } from 'three/addons/math/ImprovedNoise.js';
+import type { Wind } from './wind.js';
 import type { Climate } from './weather.js';
 
 // Looking out through the sash faces south. World +X is west and +Z is north.
@@ -16,193 +28,443 @@ export function solarDirection(latitude: number, dec: number, ha: number) {
 	);
 }
 
-export const gardenHeight = (x: number, z: number) =>
+const height = (x: number, z: number) => valleyHeight(x,z,
 	-0.74 +
 	0.12 * Math.sin(x * 0.3 + z * 0.14) +
 	0.07 * Math.cos(z * 0.47 - x * 0.23) +
-	Math.max(0, -z - 30) * (0.12 + 0.07 * Math.sin(x * 0.1 + z * 0.09));
+	0.98 * T.MathUtils.smoothstep(-z, 13, 31) +
+	Math.max(0, -z - 30) * (0.105 + 0.037 * Math.sin(x * 0.084 + z * 0.049)) +
+	Math.max(0, x - 25) * (0.10 + 0.05 * Math.cos(z * 0.11 + x * 0.06)));
 
-export function buildGarden(scene: T.Scene) {
-	const garden = new T.Group();
-	garden.name = 'South garden';
-	scene.add(garden);
-	let seed = 14281;
-	const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-	const height = gardenHeight;
+export interface GardenSurfaces {
+	grass: T.Texture;
+	fields: T.Texture;
+	hay: T.Texture;
+	fieldwork: T.Texture;
+	haycut: T.Texture;
+	bankStone: T.Texture;
+	bankStoneNormal: T.Texture;
+	grassNormal: T.Texture;
+	pathNormal: T.Texture;
+	path: T.Texture;
+	boards: T.Texture;
+	slate: T.Texture;
+	stone: T.Texture;
+	wood: T.Texture;
+	brick: T.Texture;
+	brickNormal: T.Texture;
+	woodland:{bare:T.Texture;leaf:T.Texture;thorn:T.Texture};
+}
+
+export type GardenSpecimens = Partial<Record<'apple' | 'spruce' | 'birch', T.Group | undefined>> & {cattle?:Parameters<typeof grazingHerd>[1]};
+
+export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, surfaces: GardenSurfaces) {
+	const grounds = new T.Group(), garden = new T.Group();
+	grounds.name = 'South garden';
+	grounds.add(garden);
+	scene.add(grounds);
+	const random = seededRandom(14281);
 	const wallZ = -13,
 		gateX = 0.45;
-	const approach = new T.CubicBezierCurve(
-		footOfSteps,
-		new T.Vector2(gateX - 0.3, footOfSteps.y),
-		new T.Vector2(gateX, wallZ + 2.7),
-		new T.Vector2(gateX, wallZ)
+	// From the stair foot the walk turns a quarter circle into the gate.
+	// Its inner shoulder still has a positive radius at the bend.
+	const approach = new T.CurvePath<T.Vector2>();
+	const turnRadius = gateX-footOfSteps.x, turnZ = footOfSteps.y-turnRadius;
+	approach.add(new T.EllipseCurve(footOfSteps.x,turnZ,turnRadius,turnRadius,Math.PI/2,0,true));
+	approach.add(new T.LineCurve(new T.Vector2(gateX,turnZ),new T.Vector2(gateX,wallZ)));
+	// The main gravel walk leads through the working orchard. A cart can
+	// turn off it to the raised door of the fruit store without blocking it.
+	const walkEnd = -49, forkZ = -16, storeThreshold = -26, storeX = 10.8;
+	const orchardPathX = (z: number) => {
+		const run = Math.max(0,wallZ-z);
+		if(run<=16) return gateX-0.025*run**2;
+		return T.MathUtils.lerp(gateX-0.025*16**2,meadowGate.centre.x,(run-16)/(wallZ-16-meadowGate.centre.y));
+	};
+	function sampleOrchard(z:number) {
+		const x=orchardPathX(z);
+		return {centre:new T.Vector2(x,z),tangent:new T.Vector2(orchardPathX(z-0.01)-x,-0.01).normalize()};
+	}
+	// One third of the run puts the control points at equal depth intervals.
+	// The spur leaves the existing track tangentially and ends normal to the door.
+	const thirdRun = (forkZ-storeThreshold)/3, fork = sampleOrchard(forkZ);
+	const storeWalk = new T.CubicBezierCurve(
+		fork.centre, fork.centre.clone().addScaledVector(fork.tangent,-thirdRun/fork.tangent.y),
+		new T.Vector2(storeX+Math.tan(fruitStoreYaw)*thirdRun,storeThreshold+thirdRun), new T.Vector2(storeX,storeThreshold)
 	);
-	const orchardPathX = (z: number) =>
-		gateX +
-		1.6 * (1 - Math.cos((z - wallZ) * 0.17)) +
-		0.001 * (z - wallZ) ** 2;
-	buildGardenEntrance(garden, height(footOfSteps.x, footOfSteps.y) + 0.045);
+	function sampleWalk(section:'approach'|'orchard'|'store', t:number) {
+		if (section==='orchard') return sampleOrchard(T.MathUtils.lerp(wallZ,walkEnd,t));
+		const curve = section==='store' ? storeWalk : approach;
+		return {centre:curve.getPoint(t),tangent:curve.getTangent(t)};
+	}
+	const storeWalkX = (z:number) => storeWalk.getPoint((forkZ-z)/(forkZ-storeThreshold)).x;
+	const storeLane = (x: number,z: number,margin: number) =>
+		z<=forkZ && z>=storeThreshold && Math.abs(x-storeWalkX(z))<margin;
+	const walkWidth = (z:number,spur:boolean) => {
+		if (spur) {
+			const t=(forkZ-z)/(forkZ-storeThreshold);
+			return 0.86 + 0.36*T.MathUtils.smoothstep(t,0,1/3) + 0.48*T.MathUtils.smoothstep(t,0.6,1);
+		}
+		return 0.86 + 0.36*T.MathUtils.smoothstep(-z,13,17) - 0.48*T.MathUtils.smoothstep(-z,-forkZ,35);
+	};
+	const paving = buildGardenEntrance(garden, height(footOfSteps.x, footOfSteps.y) + 0.045, surfaces.stone);
 	const grit = gravelSurface(random);
-	const lawn = new T.MeshLambertMaterial({ vertexColors: true, map: grit });
-	const soil = new T.PlaneGeometry(154, 140, 120, 150);
+	const grasses = surfaces.grass;
+	const store = fruitStore(garden, storeX, height(storeX, storeThreshold), storeThreshold, grit, surfaces);
+	const lawn = new T.MeshLambertMaterial({ vertexColors: true, map: grasses, normalMap: surfaces.grassNormal });
+	// Sample both wall faces and the penumbra along the foot. The pasture's
+	// ordinary one-metre spacing can otherwise miss the contact band entirely.
+	const groundRows = Array.from({length:193}, (_,i) => -129+i*212/192);
+	for (const inset of [-1.65,-0.75,-0.38,-0.20,-0.13,0.13,0.20,0.38,0.75,1.65])
+		groundRows.push(wallZ+inset);
+	groundRows.sort((a,b)=>a-b);
+	const soil = new T.PlaneGeometry(220, 212, 168, groundRows.length-1);
 	soil.rotateX(-Math.PI / 2);
-	soil.translate(0, 0, -10);
+	soil.translate(0, 0, -23);
+	// Preserve the working garden's original sample spacing. Give every
+	// bearing coverage of the measured rings, then take the outermost
+	// strip beyond the far clip even for an eye on the last ridge.
+	soil.computeBoundingBox();
+	const nativeBounds=soil.boundingBox!.clone();
+	const spacingX=soil.parameters.width/soil.parameters.widthSegments;
+	const spacingZ=212/192;
+	function extendGround(v:number,min:number,max:number,spacing:number) {
+		const distance=Math.abs(v), edge=v<0 ? -min : max;
+		if (distance<=55) return v;
+		if (distance>edge-spacing/2) return Math.sign(v)*310;
+		const innerEdge=edge-spacing;
+		const t=(distance-55)/(innerEdge-55);
+		return Math.sign(v)*(distance+(145-innerEdge)*t*t);
+	}
 	const vertices = soil.getAttribute('position'),
-		colors = [];
+		colors = [], survey = [], fieldLane = [];
 	const color = new T.Color();
+	const pastureNoise = new ImprovedNoise();
 	for (let i = 0; i < vertices.count; i++) {
-		const x = vertices.getX(i),
-			z = vertices.getZ(i);
-		vertices.setY(i, height(x, z));
-		soil.getAttribute('uv').setXY(i, x * 0.7, z * 0.7);
-		color
-			.setRGB(0.13, 0.21, 0.068)
-			.multiplyScalar(
-				0.72 + 0.18 * Math.sin(z * 0.28 + x * 0.5) + random() * 0.22
-			);
+		const x=extendGround(vertices.getX(i),nativeBounds.min.x,nativeBounds.max.x,spacingX);
+		const z=extendGround(groundRows[Math.floor(i/(soil.parameters.widthSegments+1))]!,nativeBounds.min.z,nativeBounds.max.z,spacingZ);
+		vertices.setXYZ(i,x,height(x,z),z);
+		soil.getAttribute('uv').setXY(i,x/1.95+0.12*pastureNoise.noise(x*0.23,z*0.23,12),
+			z/1.95+0.12*pastureNoise.noise(x*0.23,z*0.23,37));
+		// Moss, dormant grass and grazing form irregular patches at several
+		// scales. Large parallel swaths belong only to the summer mowing parcel.
+		const thatch=0.55*pastureNoise.noise(x*0.24,z*0.24,5)+0.45*pastureNoise.noise(x*0.72,z*0.72,82);
+		color.setRGB(0.92+0.26*thatch,0.98-0.08*thatch,0.86-0.11*thatch);
+		survey.push(...fieldSurvey(x,z));
+		fieldLane.push(...stockLaneSurvey(x,z),0);
 		colors.push(color.r, color.g, color.b);
 	}
+	soil.setAttribute('stockLane',new T.Float32BufferAttribute(fieldLane,3));
+	soil.setAttribute('survey', new T.Float32BufferAttribute(survey, 4));
 	soil.setAttribute('color', new T.Float32BufferAttribute(colors, 3));
+	soil.computeBoundingBox();
 	soil.computeVertexNormals();
 	const turf = new T.Mesh(soil, lawn);
+	turf.name = 'Estate pasture';
 	turf.receiveShadow = true;
 	garden.add(turf);
-	const pathUV = [];
+	const soilCols = soil.parameters.widthSegments + 1;
+	// Sample the same two triangles per grid cell that the renderer draws.
+	function groundCell(value:number, count:number, coordinate:(i:number)=>number) {
+		let low=0, high=count-1;
+		while(high-low>1) {
+			const mid=(low+high)>>>1;
+			if(coordinate(mid)<=value) low=mid;
+			else high=mid;
+		}
+		return low;
+	}
+	const columnX=(i:number)=>vertices.getX(i), rowZ=(i:number)=>vertices.getZ(i*soilCols);
+	// Barycentric weights for the installed pasture triangles, shared by
+	// ground contacts and the turf draped over the raised hedge banks.
+	function locatePasture(x:number,z:number) {
+		const col=groundCell(x,soilCols,columnX), row=groundCell(z,groundRows.length,rowZ);
+		const u=(x-columnX(col))/(columnX(col+1)-columnX(col));
+		const v=(z-rowZ(row))/(rowZ(row+1)-rowZ(row));
+		const i=row*soilCols+col;
+		const lower=u+v<=1;
+		return {corner:lower ? i : i+soilCols+1, across:lower ? i+1 : i+soilCols, down:lower ? i+soilCols : i+1,
+			u:lower ? u : 1-u,v:lower ? v : 1-v};
+	}
+	function pastureComponent(sample:ReturnType<typeof locatePasture>,attr:T.BufferAttribute|T.InterleavedBufferAttribute,c:number) {
+		const a=attr.getComponent(sample.corner,c);
+		return a+(attr.getComponent(sample.across,c)-a)*sample.u+(attr.getComponent(sample.down,c)-a)*sample.v;
+	}
+	function pastureHeight(x:number,z:number) {
+		return pastureComponent(locatePasture(x,z),vertices,1);
+	}
+	// A straight footing and a pasture triangle are both linear. The greatest
+	// clearance along the footing occurs at an end or a crossed triangle edge.
+	function footClearance(a:T.Vector3,b:T.Vector3) {
+		const cuts=[0,1], dx=b.x-a.x, dz=b.z-a.z, dy=b.y-a.y;
+		function gridCuts(from:number,to:number,count:number,coordinate:(i:number)=>number) {
+			const first=groundCell(Math.min(from,to),count,coordinate)+1;
+			for(let i=first;i<count && coordinate(i)<Math.max(from,to);i++)
+				cuts.push((coordinate(i)-from)/(to-from));
+		}
+		gridCuts(a.x,b.x,soilCols,columnX);
+		gridCuts(a.z,b.z,groundRows.length,rowZ);
+		cuts.sort((a,b)=>a-b);
+		const gap=(t:number)=>a.y+t*dy-pastureHeight(a.x+t*dx,a.z+t*dz);
+		let highest=gap(0);
+		for(let i=1;i<cuts.length;i++) {
+			const start=cuts[i-1]!,end=cuts[i]!,mid=(start+end)/2;
+			highest=Math.max(highest,gap(end));
+			const col=groundCell(a.x+mid*dx,soilCols,columnX),row=groundCell(a.z+mid*dz,groundRows.length,rowZ);
+			const x=columnX(col),z=rowZ(row),width=columnX(col+1)-x,depth=rowZ(row+1)-z;
+			const diagonal=(t:number)=>(a.x+t*dx-x)/width+(a.z+t*dz-z)/depth-1;
+			const left=diagonal(start),right=diagonal(end);
+			if(left*right<0) highest=Math.max(highest,gap(start+(end-start)*left/(left-right)));
+		}
+		return highest;
+	}
+	const {season:colourWoods,thornFoliage,bankMesh,bankTufts,groundHeight} = plantValley(garden,pastureHeight,footClearance,surfaces.woodland,lawn.clone());
+
+	const herd=treesBySpecies.cattle && grazingHerd(garden,treesBySpecies.cattle,groundHeight);
+
+	const pathUV = [], marginUV = [];
+	const crossSections = 13;
+	let walked = 0;
+	const lastCentre = footOfSteps.clone();
 	const points = [],
 		indices = [];
-	for (let i = 0; i <= 170; i++) {
-		const t = Math.min(i / 24, 1);
-		const centre = approach.getPoint(t);
-		const tangent = approach.getTangent(t);
-		if (i > 24) {
-			centre.y = wallZ - (i - 24) * 0.44;
-			centre.x = orchardPathX(centre.y);
-			tangent
-				.set(orchardPathX(centre.y - 0.01) - centre.x, -0.01)
-				.normalize();
-		}
-		const width =
-			0.78 + 0.045 * Math.sin(i * 0.17) + 0.035 * Math.cos(i * 0.71);
-		for (const edge of [-1, 1]) {
-			const offset = edge * (width + random() * 0.065);
+	const walkSegments = 64;
+	const spurSegments = 30;
+	const spurStart = 25+walkSegments;
+	for (let i = 0; i <= spurStart + spurSegments; i++) {
+		const {centre,tangent} = i>=spurStart ? sampleWalk('store',(i-spurStart)/spurSegments) :
+			i>24 ? sampleWalk('orchard',(i-24)/walkSegments) : sampleWalk('approach',i/24);
+		walked += centre.distanceTo(lastCentre);
+		lastCentre.copy(centre);
+		// A handcart needs turning space at the loading sill. The secondary
+		// track narrows as it crosses the worked rows into the hedge.
+		const width = walkWidth(centre.y,i>=spurStart) + 0.045*Math.sin(i*0.17) + 0.035*Math.cos(i*0.71);
+		// Keep an irregular shoulder on each side of the trodden centre.
+		const left = width + random() * 0.065, right = width + random() * 0.065;
+		for (let lane = 0; lane < crossSections; lane++) {
+			const edge = 2*lane/(crossSections-1)-1;
+			const offset = edge * (edge < 0 ? left : right) * (1 + 0.74 * edge ** 4);
 			const x = centre.x - tangent.y * offset,
 				z = centre.y + tangent.x * offset;
-			points.push(x, height(x, z) + 0.045, z);
+			// Shallow wheel marks follow the walk, with a grassy, raised crown
+			// between them. Keep the gravel bed above the underlying soil.
+			const rut = Math.exp(-((Math.abs(offset) - 0.42 - 0.035*Math.sin(walked*0.92))**2)/0.018);
+			const crown = (1-edge**4)*(0.065 - 0.039*rut + 0.009*Math.sin(walked*2+offset*8));
+			points.push(x, pastureHeight(x,z) + 0.008 + crown, z);
 			pathUV.push(x * 0.9, z * 0.9);
-		}
-		if (i) {
-			const k = i * 2;
-			indices.push(k - 2, k - 1, k, k, k - 1, k + 1);
+			marginUV.push(lane/(crossSections-1),walked/3.2);
+			if (i && i !== spurStart && lane) {
+				const k = i * crossSections + lane, previous = k-crossSections;
+				indices.push(previous-1, previous, k-1, k-1, previous, k);
+			}
 		}
 	}
 	const gravel = new T.BufferGeometry();
 	gravel.setAttribute('position', new T.Float32BufferAttribute(points, 3));
 	gravel.setAttribute('uv', new T.Float32BufferAttribute(pathUV, 2));
+	gravel.setAttribute('uv1',new T.Float32BufferAttribute(marginUV,2));
 	gravel.setIndex(indices);
+	// The pier blocks diffuse sky down to its footing even under cloud.
+	function pierSky(x:number,z:number) {
+		const dx=Math.max(0,Math.abs(Math.abs(x-gateX)-1.22)-0.225);
+		const dz=Math.max(0,Math.abs(z-wallZ)-0.225);
+		const distance=Math.hypot(dx,dz);
+		return 1-0.47*Math.exp(-distance/0.32);
+	}
+	const snowyPath = [], wornPath = [];
+	for (let i = 0; i < points.length / 3; i++) {
+		const row = Math.floor(i / crossSections);
+		const shoulder = Math.abs(2*(i % crossSections)/(crossSections-1)-1);
+		const x = points[i * 3]!, z = points[i * 3 + 2]!;
+		const mottling = 0.14 * Math.sin(0.65 * z + 2.7*x) + 0.08 * Math.sin(3.7*z + 7*x);
+		const wear = row>=spurStart || z>forkZ ? 0.21 : 0.03;
+		const coverage = shoulder === 1 ? 0 : 1;
+		const soilAtEdge = shoulder ** 1.8 * (0.40 + 0.13 * Math.sin(z * 2.3));
+		const wheel = row>=spurStart || z>forkZ ? 0.13*Math.max(0,1-3*Math.abs(shoulder-1/3)) : 0;
+		wornPath.push(0.92 + wear + wheel + mottling*0.55 - soilAtEdge, 0.89 + wear + wheel + mottling*0.55 - soilAtEdge * 0.87,
+			0.84 + wear + wheel + mottling*0.55 - soilAtEdge, coverage);
+		const drift = shoulder ** 2 * (0.76 + 0.21 * Math.sin(row * 1.83 + i % 7));
+		color.setRGB(0.30 + drift * 0.53, 0.25 + drift * 0.59, 0.20 + drift * 0.65);
+		snowyPath.push(color.r, color.g, color.b, coverage);
+	}
+	for (let i=0;i<points.length/3;i++) {
+		const contact=pierSky(points[i*3]!,points[i*3+2]!);
+		for(let c=0;c<3;c++) {
+			wornPath[i*4+c]!*=contact;
+			snowyPath[i*4+c]!*=contact;
+		}
+	}
+	const gravelColour = new T.Float32BufferAttribute(wornPath, 4);
+	const snowOnGravel = new T.Float32BufferAttribute(snowyPath, 4);
+	gravel.setAttribute('color', gravelColour);
 	gravel.computeVertexNormals();
 	const walk = new T.Mesh(
 		gravel,
-		new T.MeshLambertMaterial({ color: 0xbcae91, map: grit })
+		new T.MeshLambertMaterial({ map: surfaces.path, normalMap: surfaces.pathNormal, alphaMap: gravelMargin(), vertexColors: true, transparent: true, depthWrite: false })
 	);
+	walk.name = 'Orchard gravel walks';
 	walk.receiveShadow = true;
 	garden.add(walk);
 
-	// Batch individual limbs, crown clusters and bricks by geometry.
-	const pose = new T.Object3D(),
-		up = new T.Vector3(0, 1, 0);
-	const limbs: T.Matrix4[] = [],
-		crowns: T.Matrix4[] = [],
-		bricks: T.Matrix4[] = [];
-	function branch(
-		start: T.Vector3,
-		direction: T.Vector3,
-		length: number,
-		radius: number,
-		depth: number
-	) {
-		const tip = start.clone().addScaledVector(direction, length);
-		// Side shoots break the silhouette between major scaffold forks.
-		if (depth > 0 && depth < 4) {
-			const from = start.clone().lerp(tip, 0.3 + 0.35 * random());
-			const shoot = direction
-				.clone()
-				.multiplyScalar(0.4)
-				.add(
-					new T.Vector3(
-						random() - 0.5,
-						0.3 + random() * 0.6,
-						random() - 0.5
-					)
-				)
-				.normalize();
-			branch(from, shoot, length * 0.54, radius * 0.34, 0);
+	// Collect leaf positions for each rigid woody crown.
+	const pose = new T.Object3D();
+	const crowns: T.Matrix4[] = [];
+	const trunks: T.Vector3[] = [];
+	const specimens: T.Group[] = [], seasonal: T.Mesh[] = [];
+	// The worked orchard gives way to taller standards on the field boundary.
+	const plantingSites = {
+		apple: [[-4.4,-19.8,1.3,0.86],[13.8,7.6,-0.34,0.91]],
+		birch: [[7.3,-36,0.6,0.88],[8.0,-36.4,2.4,0.64],[-16,-47,2.4,0.62],[27,-29,1.3,0.81],[33,16,-1.5,0.74]],
+		spruce: [[-28,-52,1.8,0.91],[40,-14,0.6,0.69]],
+	} as const;
+	for (const species of ['apple','birch','spruce'] as const) {
+		const original = treesBySpecies[species];
+		if (!original) continue;
+		if (species === 'spruce') {
+			original.traverse(part => {
+				if (part instanceof T.Mesh && part.material.alphaTest > 0) {
+					// Mip filtering mixes gaps with needles at the field boundary.
+					part.material.alphaTest = 0.24;
+					part.material.alphaToCoverage = true;
+				}
+			});
 		}
-		pose.position.copy(start).lerp(tip, 0.5);
-		pose.quaternion.setFromUnitVectors(up, direction);
-		pose.scale.set(radius, length, radius);
-		pose.updateMatrix();
-		limbs.push(pose.matrix.clone());
-		if (!depth) {
-			pose.position.copy(tip);
-			pose.scale.set(
-				0.77 + random() * 0.53,
-				0.61 + random() * 0.45,
-				0.81 + random() * 0.4
-			);
-			pose.rotation.set(random(), random() * 6, random());
-			pose.updateMatrix();
-			crowns.push(pose.matrix.clone());
-			return;
-		}
-		const phase = random() * 6;
-		const forks = depth < 3 || random() < 0.46 ? 2 : 3;
-		for (let j = 0; j < forks; j++) {
-			const a = phase + j * 2.39 + random() * 0.95;
-			const next = direction
-				.clone()
-				.multiplyScalar(0.44 + random() * 0.62)
-				.add(
-					new T.Vector3(
-						Math.cos(a) * 0.78,
-						-0.4 + random() * 0.85,
-						Math.sin(a) * 0.78
-					)
-				)
-				.normalize();
-			branch(
-				tip,
-				next,
-				length * (0.61 + random() * 0.16),
-				radius * 0.55,
-				depth - 1
-			);
+		for (const [x,z,yaw,size] of plantingSites[species]) {
+			const tree = original.clone(true);
+			tree.position.set(x, groundHeight(x, z), z);
+			tree.scale.setScalar(size);
+			tree.rotation.y = yaw;
+			tree.traverse(node => { if (node instanceof T.Mesh && node.userData.orchardPart && node.userData.orchardPart !== 'wood') seasonal.push(node); });
+			garden.add(tree);
+			specimens.push(tree);
+			trunks.push(tree.position);
 		}
 	}
-	const trunks: T.Vector3[] = [];
-	for (let i = 0; i < 65; i++) {
+	const driftPositions: number[] = [], driftIndices: number[] = [], driftUVs: number[] = [], driftColours: number[] = [];
+	const trees: { root: T.Vector3; wood: T.BufferGeometry; crownEnd: number; closeView?: boolean; trained?: boolean }[] = [];
+	// Leave the west lawn open between its widely spaced standards.
+	for (let i = 0; i < 56; i++) {
 		const westOrchard = i >= 46;
 		const z = westOrchard ? -12 + random() * 36 : -10 - random() * 55;
 		const x = westOrchard ? 11 + random() * 21 : (random() - 0.5) * (18 - z * 0.65);
 		if (
-			Math.abs(x - orchardPathX(z)) < 3.9 ||
+			(!westOrchard && z > wallZ - 3.1) ||
+			specimens.some(tree => Math.hypot(tree.position.x - x, tree.position.z - z) < 4.9) ||
+			(z> -32 && z< -26 && x>0.8 && x<9.7) ||
+			Math.abs(x - orchardPathX(z)) < 3.3 || storeLane(x,z,3.6) ||
+			(Math.abs(storeX - x) < 4 && Math.abs(z - storeThreshold + 2) < 5) ||
 			(z > -27 && Math.abs(x + 2) < 7)
 		)
 			continue;
-		const root = new T.Vector3(x, height(x, z), z);
+		const root = new T.Vector3(x, groundHeight(x, z), z);
 		trunks.push(root);
 		const lean = new T.Vector3(
 			random() * 0.38 - 0.19,
 			1,
 			random() * 0.38 - 0.19
 		).normalize();
-		branch(root, lean, 0.95 + random() * 2.9, 0.1 + random() * 0.18, 5);
+		// Half-standards and standards leave 1.2–2.1 m of clear trunk.
+		// https://www.rhs.org.uk/fruit/apples/pruning-new-trees
+		const planting = random(), girth = 0.048 + 0.15 * planting;
+		const trunkLength = planting < 0.24 ? 0.72 + 0.18*random() :
+			planting < 0.68 ? 1.21+0.28*random() : 1.8+0.3*random();
+		const wood = branchWood(Math.hypot(x,z)<35 ? 5 : 3);
+		const closeView = westOrchard && Math.abs(z) < 8;
+		growFruitTree(root,lean,trunkLength,girth,i%5===0||i%5===3,random,wood,crowns,closeView);
+		// A fruit tree flares into roots before the wood disappears below grade.
+		for (let j = 0; j < 5; j++) {
+			const angle = j * 2.4 + root.x, radius = girth * (1.6 + 0.36 * Math.cos(j + root.z));
+			const foot = root.clone().add(new T.Vector3(radius * Math.cos(angle), -0.13, radius * Math.sin(angle)));
+			const throat = root.clone().addScaledVector(lean, girth * 1.48);
+			wood.limb(foot, throat, girth * 0.62, girth * 0.48);
+		}
+		// Low irregular banks of snow overlap the flared roots. The outer
+		// ring passes below the terrain so there is no raised circular rim.
+		const first = driftPositions.length / 3, sides = 14;
+		for (let ring = 0; ring < 3; ring++) {
+			for (let j = 0; j < sides; j++) {
+				const angle = j * Math.PI * 2 / sides;
+				const scallop = 1 + 0.16 * Math.sin(3 * angle + x) + 0.08 * Math.cos(5 * angle + z);
+				const r = girth * [0.14, 1.65, 3.9][ring]! * scallop;
+				const dx = x + Math.cos(angle) * r, dz = z + Math.sin(angle) * r;
+				const lift = [0.14, 0.075, -0.065][ring]! + 0.027 * Math.cos(angle - 1.4);
+				driftPositions.push(dx, groundHeight(dx, dz) + lift, dz);
+				driftUVs.push(dx * 0.7, dz * 0.7);
+				const shade = 0.47 + ring * 0.077 + 0.035 * Math.cos(angle + x);
+				driftColours.push(shade * 0.97, shade, shade * 1.025);
+				if (ring) {
+					const a = first + (ring-1)*sides+j, b = first + (ring-1)*sides+(j+1)%sides;
+					driftIndices.push(a, b, a+sides, a+sides, b, b+sides);
+				}
+			}
+		}
+		trees.push({ root, wood: wood.geometry(), crownEnd: crowns.length, closeView });
+	}
+	// A short line of espalier pears flanks the loading spur. The stays,
+	// wires and trained arms run obliquely across the view from the house.
+	const railStart=new T.Vector3(1.7,0,-27.8), railAxis=new T.Vector3(0.98,0,-0.19).normalize();
+	const postMatrices: T.Matrix4[] = [], wireMatrices: T.Matrix4[] = [];
+	// Hinge the leaf between two posts on the cartway. The short returns
+	// follow the bank line from the posts to the surviving hedge ends.
+	const across=meadowGate.right.clone().sub(meadowGate.left).normalize();
+	const halfSpan=1.27;
+	function gatePoint(run:number,rise:number) {
+		const x=meadowGate.centre.x+across.x*run, z=meadowGate.centre.y+across.y*run;
+		return new T.Vector3(x,groundHeight(x,z)+rise,z);
+	}
+	for(const [side,end] of [[-1,meadowGate.left],[1,meadowGate.right]] as const) {
+		const bankEnd=meadowGate.centre.distanceTo(end);
+		for(const run of [side*halfSpan,side*bankEnd])
+			postMatrices.push(orchardSpan(gatePoint(run,-0.06),gatePoint(run,1.34),0.077));
+		for(const rise of [0.57,1.02])
+			postMatrices.push(orchardSpan(gatePoint(side*halfSpan,rise),gatePoint(side*bankEnd,rise),0.043));
+	}
+	const hinge=gatePoint(-halfSpan,0);
+	const gateRails:T.Matrix4[]=[];
+	function rail(from:number,to:number,radius:number) {
+		gateRails.push(orchardSpan(gatePoint(-halfSpan,from).sub(hinge),gatePoint(halfSpan,to).sub(hinge),radius));
+	}
+	for(const rise of [0.30,0.58,0.86,1.16]) rail(rise,rise,0.043);
+	rail(0.27,1.18,0.046);
+	for(const run of [-halfSpan+0.09,halfSpan-0.09])
+		gateRails.push(orchardSpan(gatePoint(run,0.20).sub(hinge),gatePoint(run,1.23).sub(hinge),0.049));
+	const timberAt=(run: number,rise: number) => {
+		const p=railStart.clone().addScaledVector(railAxis,run);
+		p.y=groundHeight(p.x,p.z)+rise;
+		return p;
+	};
+
+	for (const run of [0,3.3,6.6]) postMatrices.push(orchardSpan(timberAt(run,-0.08),timberAt(run,2.52),0.046));
+	for (const rise of [0.68,1.21,1.74,2.27])
+		wireMatrices.push(orchardSpan(timberAt(0,rise),timberAt(6.6,rise),0.0045));
+	for (const [run,tiers] of [[1.65,4],[4.95,3]] as const) {
+		const root=timberAt(run,0);
+		root.z+=0.085;
+		const wood = branchWood(4);
+		growEspalier(root,railAxis,tiers,run,wood,crowns);
+		trees.push({root,wood:wood.geometry(),crownEnd:crowns.length,trained:true});
+		trunks.push(root);
 	}
 	// Contact shade anchors the trees beyond the indoor shadow map's coverage.
 	const grass = soil.getAttribute('color');
+	const terrainContact:number[]=[];
+	const snowCover: number[] = [];
+	const hayColour = grass.clone();
+	// Estimate curvature from the sampled terrain itself. Interpolate the
+	// chord at the middle sample so a sloping but planar field stays neutral.
+	function sag(i: number, stride: number, axis: 0 | 2) {
+		const lo=i-stride, hi=i+stride, a=vertices.getComponent(lo,axis), b=vertices.getComponent(hi,axis);
+		return T.MathUtils.lerp(vertices.getY(lo),vertices.getY(hi),(vertices.getComponent(i,axis)-a)/(b-a))-vertices.getY(i);
+	}
 	for (let i = 0; i < vertices.count; i++) {
 		const x = vertices.getX(i),
 			z = vertices.getZ(i);
-		let shade = 1;
+		const pastWall = Math.max(0, Math.abs(x)-22.45, 1.0-Math.abs(x-gateX));
+		const wallDistance = Math.hypot(pastWall, Math.max(0,Math.abs(z-wallZ)-0.13));
+		const wallHeight = Math.max(0, -height(x,wallZ));
+		// View factor of a vertical obstruction above a diffuse, level receiver.
+		// The narrow sod at the foot receives roughly half the open sky.
+		const wallShade = 0.5 + 0.5*wallDistance/Math.hypot(wallDistance,wallHeight || 0.001);
+		let shade = woodlandShade(x,z)*Math.min(wallShade,pierSky(x,z));
 		for (const root of trunks) {
 			const dx = x - root.x,
 				dz = z - root.z;
@@ -212,133 +474,470 @@ export function buildGarden(scene: T.Scene) {
 					1 - 0.46 * Math.exp(-(dx * dx + dz * dz) * 0.51)
 				);
 		}
-		grass.setXYZ(
-			i,
-			grass.getX(i) * shade,
-			grass.getY(i) * shade,
-			grass.getZ(i) * shade
-		);
+		terrainContact.push(shade);
+		const undulation = 0.73 + 0.06 * Math.sin(2.3*x + 0.8*z) + 0.03 * Math.sin(3*z - x);
+		const mantle = undulation * shade * shade;
+		snowCover.push(mantle * 0.97, mantle, mantle * 1.025);
+		const col=i%soilCols, row=Math.floor(i/soilCols);
+		const field=T.MathUtils.smoothstep(Math.hypot(x,z),15,32);
+		const hollow=col>=5 && col<soilCols-5 && row>=5 && row<groundRows.length-5 ?
+			T.MathUtils.clamp(0.5*(sag(i,5,0)+sag(i,5*soilCols,2)),-0.55,0.82)*field : 0;
+		const verge=bankShelter(x,z);
+		soil.getAttribute('stockLane').setZ(i,verge);
+		// Moist bottoms and the sheltered strip beneath thorn keep a
+		// greener sward than the shoulders of the same field.
+		const red=grass.getX(i)*shade*(1-0.32*hollow-0.36*verge);
+		const green=grass.getY(i)*shade*(1-0.19*hollow-0.24*verge);
+		const blue=grass.getZ(i)*shade*(1-0.12*hollow-0.23*verge);
+		grass.setXYZ(i,red,green,blue);
+		// Cut grass dries in curved swaths in the mowing field. Shorter
+		// grazing beside it and the uncut headland against the bank stay green.
+		const ley=survey[4*i+3];
+		const mowing=ley===0.35 || ley===0.75 ? 1-verge : 0;
+		const cross=x*0.74+z*0.67+0.011*(z+8)**2+0.52*Math.sin(0.085*x);
+		const rows=0.5+0.5*Math.cos(cross*1.46);
+		hayColour.setXYZ(i,red*(1+mowing*(0.03+0.26*rows)),green*(1+mowing*(-0.08+0.11*rows)),
+			blue*(1-mowing*(0.13+0.14*rows)));
 	}
-	const opening = gateX;
-	gardenGate(garden, opening, wallZ);
-	for (let row = 0; row < 8; row++)
-		for (let i = -53; i < 54; i++) {
-			const x = i * 0.42 + (row % 2) * 0.21;
-			if (Math.abs(x - opening) < 1.22) continue;
-			pose.position.set(x, -0.86 + 0.113 * row, wallZ);
-			pose.rotation.set(0, 0, 0);
-			pose.scale.set(0.414, 0.109, 0.26);
-			pose.updateMatrix();
-			bricks.push(pose.matrix.clone());
+	soil.setAttribute('skyContact',new T.Float32BufferAttribute(terrainContact,1));
+	const snowColour = new T.Float32BufferAttribute(snowCover, 3);
+	// Sample the actual shaded pasture, including its surveyed field and UV
+	// coordinates, beneath every bank vertex. The same cover switch can then
+	// continue grass, cut hay or snow up from the foot of the bank.
+	const bankGeometry=bankMesh.geometry, bankPoints=bankGeometry.getAttribute('position');
+	const bankSamples=Array.from({length:bankPoints.count},(_,i)=>locatePasture(bankPoints.getX(i),bankPoints.getZ(i)));
+	function bankAttribute(source:T.BufferAttribute|T.InterleavedBufferAttribute) {
+		const result=new Float32Array(bankPoints.count*source.itemSize);
+		for(let i=0;i<bankPoints.count;i++) {
+			for(let c=0;c<source.itemSize;c++) result[i*source.itemSize+c]=pastureComponent(bankSamples[i]!,source,c);
 		}
-	function batch(
+		return new T.BufferAttribute(result,source.itemSize);
+	}
+	for(const name of ['uv','survey','skyContact','stockLane'])
+		bankGeometry.setAttribute(name,bankAttribute(soil.getAttribute(name)));
+	const bankGrass=bankAttribute(grass),bankHay=bankAttribute(hayColour),bankSnow=bankAttribute(snowColour);
+	bankGeometry.setAttribute('color',bankGrass);
+	bankGeometry.setAttribute('cutColour',bankHay);
+	soil.setAttribute('cutColour',hayColour);
+
+	const banks = new T.BufferGeometry();
+	banks.setAttribute('position', new T.Float32BufferAttribute(driftPositions, 3));
+	banks.setAttribute('uv', new T.Float32BufferAttribute(driftUVs, 2));
+	banks.setAttribute('color', new T.Float32BufferAttribute(driftColours, 3));
+	banks.setIndex(driftIndices);
+	banks.computeVertexNormals();
+	const rootSnow = new T.Mesh(banks, new T.MeshLambertMaterial({color: 0xe6e8e4, vertexColors: true, map: grit}));
+	rootSnow.name = 'Orchard root snow';
+	rootSnow.receiveShadow = true;
+	garden.add(rootSnow);
+	const opening = gateX;
+	gardenGate(garden, opening, wallZ, surfaces.stone);
+	function instanceBatch(
 		name: string,
 		geo: T.BufferGeometry,
 		mat: T.MeshLambertMaterial,
-		matrices: T.Matrix4[],
-		slots?: number[]
+		matrices: T.Matrix4[], tone = random, slots?: number[]
 	) {
 		const mesh = new T.InstancedMesh(geo, mat, matrices.length);
 		mesh.name = name;
 		matrices.forEach((m, i) => {
 			const slot = slots?.[i] ?? i;
 			mesh.setMatrixAt(slot, m);
-			mesh.setColorAt(slot, new T.Color().setScalar(0.7 + 0.3 * random()));
+			mesh.setColorAt(slot, new T.Color().setScalar(0.7 + 0.3 * tone()));
 		});
 		mesh.castShadow = mesh.receiveShadow = true;
 		garden.add(mesh);
 		return mesh;
 	}
-	batch(
-		'Garden wall',
-		new T.BoxGeometry(),
-		new T.MeshLambertMaterial({ color: 0xaf7960 }),
-		bricks
-	);
-	batch(
-		'Orchard branches',
-		new T.CylinderGeometry(0.58, 1, 1, 7),
-		new T.MeshLambertMaterial({ color: 0x675447 }),
-		limbs
-	);
-	const leaves = new T.MeshLambertMaterial({
-		color: 0x6e8549,
-		flatShading: true,
-	});
-	// Crown clusters are generated one tree at a time. Scatter their draw
-	// slots so changing the instance count affects the whole orchard.
-	const crownSlots = Array.from(crowns.keys());
-	const shuffleSeed = seed;
-	for (let i = crownSlots.length - 1; i > 0; i--) {
-		const j = Math.floor(random() * (i + 1));
-		[crownSlots[i], crownSlots[j]] = [crownSlots[j]!, crownSlots[i]!];
+	// Keep distant ground cover outside the view from contributing vertices.
+	function batch(name: string, geo: T.BufferGeometry, mat: T.MeshLambertMaterial, matrices: T.Matrix4[]) {
+		const cells = new Map<string,T.Matrix4[]>();
+		for (const matrix of matrices) {
+			const cell = Math.floor(matrix.elements[12]/10)+','+Math.floor(matrix.elements[14]/10);
+			const group = cells.get(cell) ?? [];
+			group.push(matrix);
+			cells.set(cell,group);
+		}
+		const result = new T.Group();
+		garden.add(result);
+		for (const group of cells.values()) {
+			result.add(instanceBatch(name,geo,mat,group));
+		}
+		return result;
 	}
-	seed = shuffleSeed;
-	const green = new T.Color(0x748b55);
-	const russet = new T.Color(0xb0803e);
-	const foliage = batch(
-		'Orchard foliage',
-		new T.IcosahedronGeometry(1, 1),
-		leaves,
-		crowns,
-		crownSlots
-	);
-
-	// Evergreen hedging shelters the near orchard even after the fruit trees drop their leaves.
-	const boxwood: T.Matrix4[] = [];
-	for (let i = 0; i < 190; i++) {
-		const x = -14 + random() * 30;
-		if (Math.abs(x - gateX) < 1.65) continue;
-		const z = wallZ - 0.8 - random() * 0.78;
-		const radius = 0.28 + random() * 0.45;
-		pose.position.set(x, height(x, z) + 0.32 + random() * 0.45, z);
-		pose.rotation.set(random(), random() * Math.PI, random());
-		pose.scale.set(radius, radius * 1.22, radius * 0.82);
-		pose.updateMatrix();
-		boxwood.push(pose.matrix.clone());
-		const centre = pose.position.clone();
-		for (let j = 0; j < 14; j++) {
-			const az = random() * Math.PI * 2,
-				rise = random() * 1.8 - 0.8;
-			const side = Math.sqrt(1 - rise * rise);
-			pose.position.set(
-				centre.x + Math.cos(az) * side * radius,
-				centre.y + rise * radius * 1.18,
-				centre.z + Math.sin(az) * side * radius * 0.85
-			);
-			const tuft = radius * (0.12 + random() * 0.22);
-			pose.scale.set(tuft, tuft * 1.1, tuft);
+	// Wrap the brick courses and their matching relief around the wall ends.
+	const brickwork = new T.MeshLambertMaterial({
+		map: surfaces.brick, normalMap: surfaces.brickNormal, vertexColors: true,
+		color: 0xe5decd,
+	});
+	for (const [left,right] of [[-22.45,opening-1.22],[opening+1.22,22.45]] as const) {
+		const width=right-left, mid=(left+right)/2, bottom=-0.94, top=-0.015;
+		const masonry=new T.BoxGeometry(width,top-bottom,0.26,Math.ceil(width/0.58),5,1);
+		const pos=masonry.getAttribute('position'), norm=masonry.getAttribute('normal'), uv=masonry.getAttribute('uv');
+		const colours:number[]=[];
+		for (let i=0;i<pos.count;i++) {
+			const x=mid+pos.getX(i), y=pos.getY(i)+(bottom+top)/2, z=pos.getZ(i);
+			const along=Math.abs(norm.getX(i))>0.5?z:x;
+			uv.setXY(i,along/3, (Math.abs(norm.getY(i))>0.5?z:y)/3);
+			// Rain splash darkens the foot above the soil; the exposed upper
+			// courses dry first. Keep the variation continuous across the joints.
+			const wet=1-T.MathUtils.smoothstep(y-height(x,wallZ),0,0.36+0.06*Math.sin(x));
+			colours.push(1-0.42*wet,1-0.34*wet,1-0.40*wet);
+		}
+		masonry.setAttribute('color',new T.Float32BufferAttribute(colours,3));
+		const bed=new T.Mesh(masonry,brickwork);
+		bed.name='Garden wall';
+		bed.position.set(mid,(bottom+top)/2,wallZ);
+		bed.castShadow=bed.receiveShadow=true;
+		garden.add(bed);
+	}
+	// Short, twice-weathered clay copings shed rain to both faces. The shoulder
+	// projects beyond the brickwork and the bed joints show between the ridges.
+	const capSection = new T.Shape();
+	capSection.moveTo(-0.19, 0);
+	capSection.lineTo(-0.19, 0.055);
+	capSection.lineTo(-0.028, 0.123);
+	capSection.lineTo(0.028, 0.123);
+	capSection.lineTo(0.19, 0.055);
+	capSection.lineTo(0.19, 0);
+	capSection.closePath();
+	const cap = new T.ExtrudeGeometry(capSection, { depth: 1, bevelEnabled: false });
+	cap.translate(0, 0, -0.5).rotateY(Math.PI / 2);
+	const copings: T.Matrix4[] = [];
+	for (const [start, end] of [[-22.45, opening - 1.44], [opening + 1.44, 22.45]] as const) {
+		const count = Math.ceil((end - start) / 0.44);
+		const length = (end - start) / count;
+		for (let i = 0; i < count; i++) {
+			const x = start + (i + 0.5) * length;
+			pose.position.set(x, -0.016 + 0.004 * Math.sin(4.7 * x), wallZ);
+			pose.rotation.set(0.014 * Math.sin(2.8 * x), 0, 0);
+			pose.scale.set(length - 0.008, 1, 1);
 			pose.updateMatrix();
-			boxwood.push(pose.matrix.clone());
+			copings.push(pose.matrix.clone());
 		}
 	}
-	batch(
-		'Evergreen shelter hedge',
-		new T.IcosahedronGeometry(1, 1),
-		new T.MeshLambertMaterial({ color: 0x52613c }),
-		boxwood
-	);
+	instanceBatch('Saddleback clay coping', cap,
+		new T.MeshLambertMaterial({ color: 0x967a69, map: grit }), copings);
+	const bark = new T.MeshLambertMaterial({color: 0x716051});
+	const chestnut=new T.MeshLambertMaterial({color:0x937e60});
+	const splitTimber=new T.CylinderGeometry(0.9,1,1,6);
+	instanceBatch('Orchard posts and gate returns',splitTimber,chestnut,postMatrices);
+	// The stock lane enters the upper hayfield at a braced timber gate.
+	// Bed its posts independently on the slope and hang the rails level.
+	const [hingeSide,latchSide]=stockGate;
+	const stockBase=Math.max(pastureHeight(hingeSide.x,hingeSide.y),pastureHeight(latchSide.x,latchSide.y));
+	const stockRails:T.Matrix4[]=[];
+	function stockPoint(at:T.Vector2,rise:number) { return new T.Vector3(at.x,stockBase+rise,at.y); }
+	for(const end of stockGate) {
+		const base=new T.Vector3(end.x,pastureHeight(end.x,end.y)-0.08,end.y);
+		stockRails.push(orchardSpan(base,stockPoint(end,1.07),0.062));
+	}
+	for(const rise of [0.22,0.43,0.65,0.91])
+		stockRails.push(orchardSpan(stockPoint(hingeSide,rise),stockPoint(latchSide,rise),0.033));
+	stockRails.push(orchardSpan(stockPoint(hingeSide,0.18),stockPoint(latchSide,0.95),0.04));
+	instanceBatch('Upper hayfield gate',splitTimber,chestnut,stockRails,seededRandom(58311));
+	// Three finished rolls stand in the cut upper field. The inner rings
+	// of the end grain meet the rough shoulder of the bound cylinder.
+	const baleRadius=0.35;
+	const profile=[0,0.24,0.44,0.63,0.82,0.96,1];
+	const endProfile=profile.map(f=>new T.Vector2(f*baleRadius,0.32-0.035*f*f));
+	const baleShape=new T.LatheGeometry([...endProfile.map(p=>new T.Vector2(p.x,-p.y)),...endProfile.reverse()],16);
+	const balePoints=baleShape.getAttribute('position'), straw:number[]=[];
+	for(let i=0;i<balePoints.count;i++) {
+		const x=balePoints.getX(i), y=balePoints.getY(i), z=balePoints.getZ(i);
+		const ring=Math.hypot(x,z)/baleRadius, bearing=Math.atan2(z,x);
+		const light=0.83+0.11*Math.cos(39*ring+bearing)+0.065*Math.sin(7*bearing+11*y);
+		straw.push(light,light*(0.92+0.05*ring),light*0.78);
+	}
+	baleShape.setAttribute('color',new T.Float32BufferAttribute(straw,3));
+	baleShape.rotateX(Math.PI/2);
+	const rolled:T.Matrix4[]=[];
+	for(const [x,z,yaw] of [[61.2,3.8,0.78],[62.7,9.4,-0.37],[60.6,15.4,0.18]] as const) {
+		const normal=new T.Vector3(pastureHeight(x-0.25,z)-pastureHeight(x+0.25,z),0.5,
+			pastureHeight(x,z-0.25)-pastureHeight(x,z+0.25)).normalize();
+		pose.position.set(x,pastureHeight(x,z),z).addScaledVector(normal,baleRadius-0.015);
+		pose.quaternion.setFromUnitVectors(new T.Vector3(0,1,0),normal);
+		pose.rotateY(yaw); pose.scale.setScalar(1); pose.updateMatrix();
+		rolled.push(pose.matrix.clone());
+	}
+	const bales=instanceBatch('Rolled hay in the upper field',baleShape,
+		new T.MeshLambertMaterial({color:0xc6a36e,vertexColors:true}),rolled,seededRandom(574313));
+
+	const gateLeaf=instanceBatch('Meadow field gate',splitTimber,chestnut,gateRails);
+	gateLeaf.position.copy(hinge);
+	instanceBatch('Espalier wires',new T.CylinderGeometry(1,1,1,4,1,true),new T.MeshLambertMaterial({color:0x595954}),wireMatrices);
+
+	let appleSprays:T.Texture|undefined;
+	treesBySpecies.apple?.traverse(part=>{
+		if(part instanceof T.Mesh && part.userData.orchardPart==='leaves' && part.material.map)
+			appleSprays=part.material.map;
+	});
+	const leaves=new T.MeshLambertMaterial({map:appleSprays??surfaces.woodland.leaf,
+		side:T.DoubleSide,alphaTest:0.29,alphaToCoverage:true});
+	// Each annual shoot bends towards three sides of the bud. The Tevy
+	// apple atlas supplies the individual leaves and the gaps between them.
+	const blades:number[]=[], bladeUV:number[]=[], bladeFaces:number[]=[];
+	for(const [j,tile] of [0,4,8].entries()) {
+		const az=j*2.4, dx=Math.cos(az), dz=Math.sin(az), offset=blades.length/3;
+		for(const [t,rise,width] of [[0,0,0.15],[0.50,0.78,0.22],[1,1.18,0.23]] as const) {
+			for(const side of [-1,1]) {
+				const reach=t*(0.16+0.20*t);
+				blades.push(dx*reach-side*dz*width,rise+j*0.10,dz*reach+side*dx*width);
+				const u=side<0 ? 0.02 : 0.98;
+				bladeUV.push(appleSprays ? (tile%3+u)/3 : u,appleSprays ? (Math.floor(tile/3)+0.98-0.96*t)/3 : t);
+			}
+		}
+		bladeFaces.push(offset,offset+2,offset+1,offset+1,offset+2,offset+3,
+			offset+2,offset+4,offset+3,offset+3,offset+4,offset+5);
+	}
+	const leafGeometry=new T.BufferGeometry();
+	leafGeometry.setAttribute('position',new T.Float32BufferAttribute(blades,3));
+	leafGeometry.setAttribute('uv',new T.Float32BufferAttribute(bladeUV,2));
+	leafGeometry.setIndex(bladeFaces);
+	leafGeometry.computeVertexNormals();
+	// Each woody crown and its leaf instances move together. A shear around its
+	// planted root bends the whole crown without uploading every twig again.
+	let crownStart = 0;
+	const closeLeaves=fruitShootLeaves();
+	const closeMaterial=new T.MeshLambertMaterial({vertexColors:true,side:T.DoubleSide});
+	const scatter = seededRandom(29381);
+	const green = new T.Color(0xe1e8c7), russet = new T.Color(0xd8a567), bud = new T.Color(0xdbeaab);
+	const tint = new T.Color();
+	const orchard = trees.map(({root, wood, crownEnd, closeView, trained}) => {
+		const branches = new T.Mesh(wood,bark);
+		branches.name = 'Orchard branches';
+		branches.castShadow = branches.receiveShadow = true;
+		// A partial draw should reveal shoots across the tree, even though growth
+		// generated all the shoots from each branch together.
+		const shoots = crowns.slice(crownStart, crownEnd);
+		const slots = Array.from(shoots.keys());
+		for (let i = slots.length - 1; i > 0; i--) {
+			const j = Math.floor(scatter() * (i + 1));
+			[slots[i], slots[j]] = [slots[j]!, slots[i]!];
+		}
+		const foliage = instanceBatch('Orchard foliage', closeView ? closeLeaves : leafGeometry,
+			closeView ? closeMaterial : leaves, shoots, random, slots);
+		// Both the renderer and the window aperture culler need the full crown.
+		foliage.computeBoundingSphere();
+		foliage.computeBoundingBox();
+		crownStart = crownEnd;
+		const tree = new T.Group();
+		garden.add(tree);
+		tree.add(branches, foliage);
+		tree.matrixAutoUpdate = false;
+		return {root, tree, foliage, trained};
+	});
+	const leafWind={value:new T.Vector2()};
+	let nextSway = 0, still = true;
+	function sway(now: number, wind: Wind) {
+		herd?.advance(now);
+		const calm = Math.hypot(wind.x, wind.z) < 0.01;
+		if (now < nextSway || (calm && still)) return;
+		still = calm;
+		nextSway = now + 50;
+		leafWind.value.set(wind.x,wind.z).multiplyScalar(calm ? 0 : 0.0017*(1+0.24*Math.sin(now*0.002)));
+		for (const tree of specimens) {
+			const gust = calm ? 0 : 0.0018 * (1 + 0.22 * Math.sin(now * 0.0018 + tree.position.x));
+			tree.rotation.z = -gust * wind.x;
+			tree.rotation.x = gust * wind.z;
+		}
+		for (const {root, tree, trained} of orchard) {
+			if (trained) continue;
+			const phase = root.x * 0.31 + root.z * 0.24;
+			const response = calm ? 0 : 0.005 + 0.002 * Math.sin(now * 0.0018 + phase);
+			const x = response * wind.x, z = response * wind.z;
+			tree.matrix.set(1,x,0,-x*root.y, 0,1,0,0, 0,z,1,-z*root.y, 0,0,0,1);
+			tree.matrixWorldNeedsUpdate = true;
+		}
+	}
+
+	plantBayHedge(garden,gateX,wallZ,groundHeight,seededRandom(31841));
+	const updateHedges = fieldHedges(garden,groundHeight,random);
 
 	// Fallen orchard leaves gather in the lee of the wall and along the gravel verge.
-	const litter: T.Matrix4[] = [];
-	for (let i = 0; i < 1800; i++) {
-		const t = random();
-		const edge = approach.getPoint(t),
-			tangent = approach.getTangent(t);
-		const offset =
-			(random() < 0.5 ? -1 : 1) * (0.74 + random() ** 1.8 * 0.58);
-		const x = edge.x - tangent.y * offset;
-		const z = edge.y + tangent.x * offset;
-		pose.position.set(
-			x,
-			height(x, z) + (Math.abs(offset) < 0.85 ? 0.052 : 0.018),
-			z
-		);
-		pose.rotation.set(-Math.PI / 2 + random() * 0.25, 0, random() * 6.28);
-		pose.scale.set(0.012 + random() * 0.022, 0.018 + random() * 0.036, 1);
-		pose.updateMatrix();
-		litter.push(pose.matrix.clone());
+	const bedAt = groundMeshSurface(gravel);
+	const pavingBounds = new T.Box3();
+	for (const flag of paving) pavingBounds.expandByObject(flag);
+	const underfoot = new T.Raycaster(new T.Vector3(),new T.Vector3(0,-1,0));
+	function surfaceAt(x:number,z:number) {
+		let surfaceY = groundHeight(x,z);
+		const bed=bedAt(x,z);
+		const gravelTop=bed.walkable>=surfaceY;
+		if(gravelTop) surfaceY=bed.walkable;
+		const deck=store.surfaceAt(x,z);
+		if(deck && deck.height>=surfaceY) return deck;
+		if(x>=pavingBounds.min.x && x<=pavingBounds.max.x && z>=pavingBounds.min.z && z<=pavingBounds.max.z) {
+			underfoot.ray.origin.set(x,pavingBounds.max.y+1,z);
+			const hit=underfoot.intersectObjects(paving,false).find(h=>h.face && h.face.normal.y>0);
+			if(hit && hit.point.y>=surfaceY) return {height:hit.point.y, material:'stone' as const};
+		}
+		return {height:surfaceY,material:gravelTop ? 'gravel' as const : 'grass' as const};
 	}
+	// Expose one selection target to the controls. The target is outside the
+	// render tree so ordinary scene traversal never triggers this extra ray.
+	const groundTarget=new T.Object3D();
+	const surfacesToPick:T.Object3D[]=[turf,bankMesh,walk,...paving,store.groundTarget];
+	groundTarget.raycast=(ray,hits)=>{
+		const exposed=ray.intersectObjects(surfacesToPick,false).find(hit=>{
+			if(hit.object!==store.groundTarget && !(hit.face && hit.face.normal.y>0)) return false;
+			if(hit.object===walk && !(hit.uv1 && travelledGravel(hit.uv1.x))) return false;
+			const {x,y,z}=hit.point;
+			// A grazing ray can pass through a riser and hit a covered top.
+			// Use the support under the visitor's foot at this same location.
+			return Math.abs(y-surfaceAt(x,z).height)<1e-5;
+		});
+		if(exposed) hits.push({...exposed,object:groundTarget});
+	};
+	function scatterSurface(x:number,z:number) {
+		const bed = bedAt(x,z);
+		return {surfaceY:Math.max(groundHeight(x,z),bed.y), onWalk:Number.isFinite(bed.walkable)};
+	}
+	const litter: T.Matrix4[] = [];
+	const tufts: T.Matrix4[] = [], pebbles: T.Matrix4[] = [];
+	for (let i = 0; i < 7200; i++) {
+		const t = random();
+		const section = i%3===0 ? 'approach' : i%5===0 ? 'store' : 'orchard';
+		const {centre:edge,tangent} = sampleWalk(section,t);
+		const pebble = i % 7 === 0;
+		const offset = (random() < 0.5 ? -1 : 1) * (pebble ?
+			walkWidth(edge.y,section==='store')*(0.48 + random()**1.7*0.86) : random() ** 1.55 * 14);
+		const x = edge.x - tangent.y * offset, z = edge.y + tangent.x * offset;
+		const {surfaceY,onWalk} = scatterSurface(x,z);
+		const patch = Math.sin(x * 1.3 + z * 0.7) + Math.sin(x * 2.1 - z * 1.9) * 0.52;
+		if (!pebble && patch + random() < 0.24) continue;
+		pose.position.set(x, surfaceY + (pebble ? 0 : 0.006), z);
+		if (pebble) {
+			const size = 0.008 + random() ** 2 * 0.026;
+			pose.rotation.set(0, random()*6.28, 0);
+			pose.scale.set(size * 1.45, size * 0.63, size);
+			pose.updateMatrix();
+			pebbles.push(pose.matrix.clone());
+		} else if (i % 4 && !onWalk) {
+			const size = 0.04 + random() ** 2 * 0.17;
+			pose.rotation.set(0, random()*6.28, 0);
+			pose.scale.set(size, size * (z < wallZ ? 1 : 0.58), size);
+			pose.updateMatrix();
+			tufts.push(pose.matrix.clone());
+		} else if (!onWalk || random() < 0.22) {
+			pose.rotation.set(-Math.PI / 2 + random() * 0.25, 0, random() * 6.28);
+			pose.scale.set(0.015 + random() * 0.022, 0.025 + random() * 0.035, 1);
+			pose.updateMatrix();
+			litter.push(pose.matrix.clone());
+		}
+	}
+	// Rough grass survives the mower around the fruit-tree roots. Vary the
+	// breadth and height of each island, leaving lanes for the gardener.
+	for (const root of trunks) {
+		const reach = 0.7 + random() * 1.6, phase = random() * Math.PI * 2;
+		for (let i = 0; i < 92; i++) {
+			const a = random() * Math.PI * 2, r = reach * Math.sqrt(random());
+			// Flattened leaves catch among the stems on the lee of the bole.
+			const leaf = i%4===0;
+			const x = root.x + (leaf ? 0.70*r*Math.cos(a)+reach*0.19 : r*Math.cos(a));
+			const z = root.z + r*Math.sin(a);
+			const {surfaceY,onWalk} = scatterSurface(x,z);
+			if (onWalk) continue;
+			const size = (0.10 + 0.20*random()) * (1.13 - 0.57*r/reach);
+			pose.position.set(x,surfaceY + (leaf ? 0.014 : 0),z);
+			if (leaf) {
+				pose.rotation.set(-Math.PI/2 + 0.34*(random()-0.5),0,a+phase);
+				pose.scale.set(size*0.16,size*0.31,1);
+			} else {
+				pose.rotation.set(0,a+phase,0);
+				pose.scale.set(size,size*(0.75+random()),size);
+			}
+			pose.updateMatrix();
+			(leaf ? litter : tufts).push(pose.matrix.clone());
+		}
+	}
+	// The short turf creeps between stones in irregular colonies along the
+	// moist margins. Only the centre receives enough feet to keep it bare.
+	for (let patch=0;patch<86;patch++) {
+		const {centre,tangent} = sampleWalk('approach',(patch+0.5)/86);
+		const side=patch%2 ? 1 : -1, offset=side*(0.61+0.37*(0.5+0.5*Math.sin(patch*6.77)));
+		for (let stem=0;stem<5;stem++) {
+			const run=0.19*Math.sin(stem*2.5+patch), cross=offset+0.11*Math.cos(stem*3.2+patch);
+			const x=centre.x+tangent.x*run-tangent.y*cross, z=centre.y+tangent.y*run+tangent.x*cross;
+			const size=0.05+0.075*Math.abs(Math.sin(patch+stem*1.4));
+			const {surfaceY,onWalk} = scatterSurface(x,z);
+			if (onWalk) continue;
+			pose.position.set(x,surfaceY,z);
+			pose.rotation.set(0,2.39*(patch+stem),0);
+			pose.scale.set(size*1.65,size*0.62,size*1.65);
+			pose.updateMatrix(); tufts.push(pose.matrix.clone());
+		}
+	}
+	// The mower leaves a narrow bank at the foot of the wall. Root each clump
+	// outside the brick face and keep the break between the gateposts open.
+	const verge = seededRandom(5913);
+	for (let x=-22.38; x<22.38; x+=0.055+verge()*0.085) {
+		if (Math.abs(x-gateX)<1.47) continue;
+		const patch = 0.5+0.5*Math.sin(1.7*x+2*Math.sin(0.73*x));
+		for (let clump=0;clump<2+4*patch;clump++) {
+			const z=wallZ+0.135+0.048*verge()+0.26*verge()**3;
+			const xx=x+0.09*(verge()-0.5), size=0.035+(0.027+0.11*patch)*verge();
+			const {surfaceY,onWalk}=scatterSurface(xx,z);
+			if(onWalk) continue;
+			pose.position.set(xx,surfaceY,z);
+			pose.rotation.set(0,2*Math.PI*verge(),0);
+			pose.scale.set(size*0.91,size,size);
+			pose.updateMatrix();
+			tufts.push(pose.matrix.clone());
+		}
+	}
+	// Short irregular groups interrupt the west lawn. The mower passes
+	// farther from masonry, leaving taller leaves along the stair cheeks.
+	for(let clump=0;clump<610;clump++) {
+		const nearSteps=clump<62;
+		const x=nearSteps ? footOfSteps.x-verge()*1.75 : 3.6+verge()*15;
+		const z=nearSteps ? footOfSteps.y+(clump%2 ? -1 : 1)*(0.85+verge()*0.23) : -11+verge()*23;
+		for(let shoot=0;shoot<3;shoot++) {
+			const xx=x+0.15*(verge()-0.5), zz=z+0.15*(verge()-0.5);
+			const {surfaceY,onWalk}=scatterSurface(xx,zz);
+			if(onWalk || (nearSteps && Math.abs(zz-footOfSteps.y)<0.86)) continue;
+			const size=0.07+0.095*verge();
+			pose.position.set(xx,surfaceY,zz);
+			pose.rotation.set(0,2*Math.PI*verge(),0);
+			pose.scale.set(size*1.35,size*(nearSteps?0.86:0.42),size*1.35);
+			pose.updateMatrix(); tufts.push(pose.matrix.clone());
+		}
+	}
+	for(const [x,z,size] of bankTufts) {
+		const y=groundHeight(x,z);
+		pose.position.set(x,y,z);
+		pose.rotation.set(0,2*Math.PI*verge(),0);
+		pose.scale.set(size,size*1.35,size);
+		pose.updateMatrix(); tufts.push(pose.matrix.clone());
+	}
+	const grassBlades: number[] = [], bladeTones: number[] = [];
+	// Two older leaves bend out of each tussock; three short young blades
+	// stand between them and can each use a single triangle.
+	for (let i = 0; i < 5; i++) {
+		const angle = i*2.4, x = Math.cos(angle), z = Math.sin(angle);
+		const h = 0.48+0.40*random(), spread = 0.36+0.24*random();
+		const blade = (run: number, rise: number, width: number, light: number) => {
+			grassBlades.push(x*run-z*width,rise,z*run+x*width);
+			bladeTones.push(light*0.96,light,light*0.87);
+		};
+		const base = (side: number) => blade(0.05,0,side*0.025,0.68);
+		const joint = (side: number) => blade(spread*0.46,h*0.81,side*0.021,0.88);
+		if (i<2) {
+			base(-1); base(1); joint(-1);
+			joint(-1); base(1); joint(1);
+			joint(-1); joint(1); blade(spread,h*0.68,0,0.86);
+		} else {
+			base(-1); base(1); blade(spread*0.42,h,0,0.91);
+		}
+	}
+	const tuftGeometry = new T.BufferGeometry();
+	tuftGeometry.setAttribute('position', new T.Float32BufferAttribute(grassBlades, 3));
+	tuftGeometry.setAttribute('color',new T.Float32BufferAttribute(bladeTones,3));
+	tuftGeometry.computeVertexNormals();
+	const grassTufts = batch('Meadow grasses', tuftGeometry,
+		new T.MeshLambertMaterial({color: 0x838852, vertexColors:true, side: T.DoubleSide}), tufts);
+	batch('Verge gravel', new T.IcosahedronGeometry(1, 0),
+		new T.MeshLambertMaterial({color: 0x988d76}), pebbles);
+
 	const leafShape = new T.Shape();
 	leafShape.moveTo(0, -1);
 	leafShape.quadraticCurveTo(-1, 0, 0, 1);
@@ -346,53 +945,206 @@ export function buildGarden(scene: T.Scene) {
 	const fallen = batch(
 		'Leaves on the orchard walk',
 		new T.ShapeGeometry(leafShape, 3),
-		new T.MeshLambertMaterial({ color: 0x986e40, side: T.DoubleSide }),
+		new T.MeshLambertMaterial({ color: 0x795737, side: T.DoubleSide }),
 		litter
 	);
-	fallen.castShadow = false;
-	// Three computes bounds lazily from the active instances. Cache the full
-	// extents before the first season can reduce either batch to zero.
-	foliage.computeBoundingSphere();
-	fallen.computeBoundingSphere();
-	// The indoor pendant's diffuse fill must not light the grounds after sunset.
-	const outdoorColours = new Map<T.MeshLambertMaterial, T.Color>();
+	const litterCells = fallen.children.filter((part): part is T.InstancedMesh => part instanceof T.InstancedMesh);
+	for (const mesh of litterCells) {
+		mesh.castShadow = false;
+		mesh.computeBoundingSphere();
+		mesh.computeBoundingBox();
+	}
+	// The study sun has a tightly framed shadow map for the window muntins.
+	// A zero-radiance directional light records the larger outdoor shadow field
+	// without adding a second source of sunlight inside the room.
+	const gardenSun = new T.DirectionalLight(0x000000, 0);
+	gardenSun.name = 'Garden sun shadows';
+	gardenSun.target.position.set(0, 0, -16);
+	gardenSun.castShadow = true;
+	// Centimetre-scale ironwork at the wicket disappears into a pasture-wide
+	// PCF kernel. Centre the retained map over the two nearest orchard rows.
+	gardenSun.shadow.mapSize.set(2048, 2048);
+	gardenSun.shadow.radius = 0.6;
+	Object.assign(gardenSun.shadow.camera, { left: -18, right: 18, top: 16, bottom: -16, near: 0.1, far: 94 });
+	gardenSun.shadow.camera.updateProjectionMatrix();
+	gardenSun.shadow.normalBias = 0.006;
+	gardenSun.shadow.bias = -0.00015;
+	gardenSun.shadow.autoUpdate = false;
+	grounds.add(gardenSun, gardenSun.target);
+	let shadowSeason = '', shadowLeafCover:number|undefined;
+	const shadowDirection = new T.Vector3();
+
+	const outdoorMaterials = new Set<T.MeshLambertMaterial | T.MeshBasicMaterial>();
 	garden.traverse(part => {
 		if (
 			part instanceof T.Mesh &&
-			part.material instanceof T.MeshLambertMaterial
+			(part.material instanceof T.MeshLambertMaterial || part.material instanceof T.MeshBasicMaterial)
 		)
-			outdoorColours.set(part.material, part.material.color.clone());
+			outdoorMaterials.add(part.material);
 	});
-	// Integrate the visible sky hemisphere on the grounds and exterior. These
-	// surfaces share indoor scene lights, which have no view of the night sky.
-	// Preserve the brick and slate maps and distinguish the two wall normals.
-	const blockedSky = { value: new T.Color(0) };
-	const blockedGround = { value: new T.Color(0) };
-	const skyIrradiance = { value: 0 };
-	for (const material of outdoorColours.keys()) {
-		material.onBeforeCompile = shader => {
-			shader.uniforms.blockedSky = blockedSky;
-			shader.uniforms.blockedGround = blockedGround;
-			shader.uniforms.studySkyIrradiance = skyIrradiance;
+	// Linear radiance of the moonless sky. The same hemisphere is visible
+	// above the skyline, illuminates the ground and scatters through distant air.
+	const nightSky = { value: new T.Color() }, daylight = { value: 1 };
+	const gardenSolar = { value: new T.Vector3() }, beamColour = { value: new T.Color() };
+	const fieldImage={value:surfaces.fields}, fieldwork={value:surfaces.fieldwork}, haySeason={value:0};
+	const daySky = { value: 1 }, exposedFields = {value: 1}, leyTone = {value:new T.Color()};
+	lawn.customProgramCacheKey = () => 'Coly Valley pasture';
+	bankMesh.material.customProgramCacheKey = () => 'Devon bank facing';
+	thornFoliage.customProgramCacheKey=()=>'Hawthorn in wind';
+	for (const material of outdoorMaterials) {
+		const customize = material.onBeforeCompile.bind(material);
+		material.onBeforeCompile = (shader, renderer) => {
+			customize(shader, renderer);
+			if(material===thornFoliage) {
+				shader.uniforms.leafWind=leafWind;
+				shader.vertexShader='uniform vec2 leafWind;\n'+shader.vertexShader.replace('#include <begin_vertex>',
+					'#include <begin_vertex>\ntransformed.xz += uv.y*uv.y*leafWind*(0.8+0.2*sin(position.z));');
+			}
+			shader.uniforms.nightSky = nightSky;
+			shader.uniforms.daylight = daylight;
+			// Three applies fog after grading. Convert the night horizon with the
+			// current target's transform, including the linear reflection cubes.
+			shader.fragmentShader = shader.fragmentShader.replace('#include <fog_fragment>', `
+				#ifdef USE_FOG
+					vec3 exteriorHaze = fogColor;
+					if (daylight < 1.0) {
+						vec3 horizon = nightSky;
+						#ifdef TONE_MAPPING
+							horizon = toneMapping(horizon);
+						#endif
+						exteriorHaze = mix(linearToOutputTexel(vec4(horizon,1.0)).rgb,fogColor,daylight);
+					}
+					${T.ShaderChunk.fog_fragment.replace('fogColor','exteriorHaze')}
+				#endif`);
+			if (material instanceof T.MeshBasicMaterial) {
+				// The only unlit ground surface is the herd's painted contact shade.
+				// Its daytime tint must not emit light against the moonless pasture.
+				shader.fragmentShader = 'uniform vec3 nightSky; uniform float daylight;\n' + shader.fragmentShader.replace(
+					'#include <opaque_fragment>', 'outgoingLight *= daylight;\n#include <opaque_fragment>'
+				);
+				return;
+			}
+			shader.uniforms.gardenSolar = gardenSolar;
+			shader.uniforms.beamColour = beamColour;
+			shader.uniforms.daySky = daySky;
 			shader.vertexShader = 'varying vec3 exteriorNormal;\n' + shader.vertexShader.replace(
 				'#include <defaultnormal_vertex>',
 				'#include <defaultnormal_vertex>\nexteriorNormal = inverseTransformDirection(transformedNormal, viewMatrix);'
 			);
-			shader.fragmentShader = 'varying vec3 exteriorNormal; uniform float studySkyIrradiance; uniform vec3 blockedSky, blockedGround;\n' + shader.fragmentShader.replace(
-				'#include <lights_fragment_end>',
-				`irradiance += mix(blockedGround, blockedSky, 0.5 + 0.5 * dot(geometryNormal, viewMatrix[1].xyz));
-				#include <lights_fragment_end>`
-			).replace(
+			shader.fragmentShader = 'varying vec3 exteriorNormal; uniform float daylight, daySky; uniform vec3 nightSky, gardenSolar, beamColour;\n' + shader.fragmentShader.replace(
 				'#include <opaque_fragment>',
-				`float skyView = 0.19 + 0.81 * max(0.0, dot(normalize(exteriorNormal), normalize(vec3(0.68, 0.72, -0.12))));
-				outgoingLight += diffuseColor.rgb * vec3(0.58, 0.77, 1.0) * studySkyIrradiance * skyView;
+				`float sunVisibility = 1.0;
+				#if defined(USE_SHADOWMAP) && NUM_DIR_LIGHT_SHADOWS > 0
+				#pragma unroll_loop_start
+				for ( int i = 0; i < NUM_DIR_LIGHT_SHADOWS; i ++ ) {
+					if (receiveShadow && dot(directionalLights[ i ].color, vec3(1.0)) == 0.0) {
+						DirectionalLightShadow shade = directionalLightShadows[ i ];
+						vec4 coord = vDirectionalShadowCoord[ i ];
+						vec2 uv = coord.xy / coord.w;
+						float border = min(min(uv.x, uv.y), min(1.0-uv.x, 1.0-uv.y));
+						sunVisibility = mix(1.0, getShadow(directionalShadowMap[ i ], shade.shadowMapSize,
+							shade.shadowIntensity, shade.shadowBias, shade.shadowRadius, coord), smoothstep(0.0,0.06,border));
+					}
+				}
+				#pragma unroll_loop_end
+				#endif
+				#if defined(FLAT_SHADED) || defined(USE_NORMALMAP_TANGENTSPACE)
+				vec3 n = inverseTransformDirection(normal * faceDirection, viewMatrix);
+				#else
+				vec3 n = normalize(exteriorNormal);
+				#endif
+				// Cosine-weighted fraction of the upper hemisphere seen by this face.
+				float skyView = 0.5 + 0.5 * clamp(n.y,-1.0,1.0);
+				outgoingLight = diffuseColor.rgb * (daySky * mix(vec3(0.30,0.28,0.23),vec3(0.80,0.89,1.0),0.5+0.5*n.y) + sunVisibility * beamColour * max(dot(n,gardenSolar),0.0));
+				// Downward-facing surfaces receive the weaker ground bounce.
+				outgoingLight += clamp(diffuseColor.rgb,0.0,1.0) * nightSky * (1.0-daylight) * mix(0.14,1.0,skyView);
 				#include <opaque_fragment>`
 			);
+			if (material===lawn || material===bankMesh.material) {
+				shader.uniforms.fieldImage = fieldImage;
+				shader.uniforms.fieldwork = fieldwork;
+				shader.uniforms.hayImage = {value:surfaces.hay};
+				shader.uniforms.hayWork = {value:surfaces.haycut};
+				shader.uniforms.haySeason = haySeason;
+				shader.uniforms.exposedFields = exposedFields;
+				shader.uniforms.leyTone = leyTone;
+				shader.vertexShader = 'attribute vec3 cutColour; uniform float haySeason, exposedFields; attribute float skyContact; varying float fieldContact; attribute vec4 survey; attribute vec3 stockLane; varying float fieldVerge; varying vec4 fieldSurvey, meadowGround;\n'+shader.vertexShader.replace(
+					'#include <begin_vertex>','#include <begin_vertex>\nfieldSurvey=survey; fieldContact=skyContact; meadowGround=vec4(position.xz,stockLane.xy); fieldVerge=stockLane.z;').replace(
+					'#include <color_vertex>', '#include <color_vertex>\nif (haySeason > 0.0 && haySeason < 1.0) vColor.rgb = mix(vColor.rgb,cutColour,haySeason*exposedFields);');
+				shader.fragmentShader = 'varying float fieldContact, fieldVerge; varying vec4 fieldSurvey, meadowGround; uniform vec3 leyTone; uniform sampler2D fieldImage, fieldwork, hayImage, hayWork; uniform float exposedFields, haySeason;\n'+shader.fragmentShader.replace(
+					'#include <map_fragment>', `#include <map_fragment>
+					// A midspring observation retains field boundaries without long winter
+					// shadows. Unlit turf in shaded pixels still returns diffuse skylight.
+					if(exposedFields>0.0 && fieldSurvey.z>0.0) {
+						vec4 field = texture2D(fieldImage, fieldSurvey.xy);
+						// The detailed 1.8 km survey uses the same centre and axes as
+						// the full Sentinel observation. Fade out before its outer rim.
+						vec2 closeUV=(fieldSurvey.xy-0.5)*vec2(${coverHalfSpan[0]/fieldworkHalfSpan},${coverHalfSpan[1]/fieldworkHalfSpan})+0.5;
+						float reach=max(abs(closeUV.x-0.5),abs(closeUV.y-0.5));
+						vec2 parcelUV=clamp(closeUV,0.0,1.0);
+						vec3 parcels=texture2D(fieldwork,parcelUV).rgb;
+						if(haySeason>0.0 && haySeason<1.0) {
+							field=mix(field,texture2D(hayImage,fieldSurvey.xy),haySeason);
+							parcels=mix(parcels,texture2D(hayWork,parcelUV).rgb,haySeason);
+						}
+						field.rgb=mix(field.rgb,parcels,1.0-smoothstep(0.43,0.49,reach));
+						vec3 albedo = vec3(0.019,0.029,0.015) + 3.7 * field.rgb;
+						float sward=dot(diffuseColor.rgb,vec3(0.21,0.72,0.07));
+						albedo *= 0.78 + 0.58*smoothstep(0.045,0.48,sward);
+						// Interpolated weights on a triangle straddling the imagery edge
+						// may still be positive outside the surveyed rectangle.
+						vec2 edge = min(fieldSurvey.xy, vec2(1.0)-fieldSurvey.xy);
+						float inside = step(0.0,min(edge.x,edge.y));
+						diffuseColor.rgb = mix(diffuseColor.rgb, diffuse * albedo * fieldContact, 0.91 * inside * field.a * fieldSurvey.z * exposedFields);
+						// The cattle graze one sward, while hay lies in windrows on
+						// the neighbouring plot.
+						float localField=smoothstep(0.06,0.13,fieldSurvey.w)*smoothstep(0.0,0.53,fieldSurvey.z);
+						float upperHay=1.0-smoothstep(0.015,0.11,abs(fieldSurvey.w-0.75));
+						float lowerHay=1.0-smoothstep(0.015,0.11,abs(fieldSurvey.w-0.35));
+						float hayfield=max(lowerHay,upperHay)*haySeason*(1.0-smoothstep(0.2,0.82,fieldVerge));
+						float localGrain=clamp(2.85*sward+0.67,0.71,1.31);
+						float across=dot(meadowGround.xy,vec2(0.74,0.67))+0.011*pow(abs(meadowGround.y+8.0),2.0)+0.52*sin(meadowGround.x*0.085);
+						across=mix(across,meadowGround.x-0.33*meadowGround.y+0.009*meadowGround.y*meadowGround.y,upperHay);
+						float passes=across/mix(0.96,0.71,upperHay);
+						float ridge=0.5+0.5*cos(6.283*passes);
+						float rowContrast=1.0-smoothstep(0.23,0.77,fwidth(passes));
+						float turned=0.5+0.5*cos(6.283*passes/3.0);
+						vec3 meadow=mix(vec3(0.105,0.154,0.054),vec3(0.234,0.197,0.090),hayfield);
+						meadow*=localGrain*(1.0+hayfield*(rowContrast*(0.56*pow(ridge,3.0)-0.16)+0.15*(turned-0.5)));
+						diffuseColor.rgb=mix(diffuseColor.rgb,meadow*fieldContact,localField*0.54);
+						// Two wheel marks follow the downhill side of the bank.
+						// The grass remains between the wheels and at the field gate.
+						float wheel=abs(abs(meadowGround.z-1.24)-0.36);
+						float worn=(1.0-smoothstep(0.055,0.18+0.04*localGrain,wheel))*smoothstep(0.45,1.8,meadowGround.w);
+						diffuseColor.rgb=mix(diffuseColor.rgb,vec3(0.161,0.129,0.080)*localGrain*fieldContact,0.80*worn);
+					}
+					diffuseColor.rgb *= mix(vec3(1.0),leyTone,(0.42+0.58*fieldSurvey.w)*exposedFields);`);
+			}
+			if(material===bankMesh.material) {
+				shader.uniforms.bankStone={value:surfaces.bankStone};
+				shader.uniforms.bankStoneNormal={value:surfaces.bankStoneNormal};
+				shader.vertexShader='attribute vec2 stoneUV; attribute vec4 stoneFacing; varying vec2 rockUV; varying vec4 facing;\n'+shader.vertexShader.replace(
+					'#include <begin_vertex>','#include <begin_vertex>\nrockUV=stoneUV; facing=stoneFacing;');
+				shader.fragmentShader='varying vec2 rockUV; varying vec4 facing; uniform sampler2D bankStone,bankStoneNormal;\n'+shader.fragmentShader.replace(
+					'#include <color_fragment>',`#include <color_fragment>
+					float mantle=(1.0-exposedFields)*smoothstep(0.37,0.88,normalize(exteriorNormal).y);
+					float rockWeight=facing.w*(1.0-mantle);
+					vec3 stone=texture2D(bankStone,rockUV).rgb*diffuse*facing.rgb;
+					diffuseColor.rgb=mix(diffuseColor.rgb,stone,rockWeight);`).replace(
+					'#include <normal_fragment_maps>',`#include <normal_fragment_maps>
+					#ifdef USE_NORMALMAP_TANGENTSPACE
+						vec3 rockNormal=texture2D(bankStoneNormal,rockUV).xyz*2.0-1.0;
+						rockNormal.xy*=0.53;
+						mat3 rockFrame=getTangentFrame(-vViewPosition,nonPerturbedNormal,rockUV);
+						normal=normalize(mix(normal,normalize(rockFrame*rockNormal),rockWeight));
+					#endif`);
+			}
 		};
 	}
 	const uniforms = {
 		solar: { value: new T.Vector3() },
-		day: { value: 1 },
+		day: daylight,
+		nightSky,
 		cloud: { value: 0 },
 		warm: { value: 0 },
 		beam: { value: 1 },
@@ -405,7 +1157,7 @@ export function buildGarden(scene: T.Scene) {
 			depthWrite: false,
 			uniforms,
 			vertexShader: `varying vec3 sight; void main(){sight=position;vec4 p=projectionMatrix*vec4(mat3(viewMatrix)*position,1.);gl_Position=p.xyww;}`,
-			fragmentShader: `varying vec3 sight;uniform vec3 solar;uniform float day,cloud,warm,beam,drift;
+			fragmentShader: `varying vec3 sight;uniform vec3 solar,nightSky;uniform float day,cloud,warm,beam,drift;
 		float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
 		float noise(vec2 p){vec2 i=floor(p),u=fract(p);u=u*u*(3.-2.*u);return mix(mix(hash(i),hash(i+vec2(1,0)),u.x),mix(hash(i+vec2(0,1)),hash(i+1.),u.x),u.y);}
 		void main(){vec3 d=normalize(sight);float alt=max(d.y,0.);vec3 sky=mix(vec3(.61,.74,.84),vec3(.105,.32,.68),sqrt(alt));
@@ -414,9 +1166,22 @@ export function buildGarden(scene: T.Scene) {
 		float field=.57*noise(p)+.28*noise(2.*p)+.15*noise(4.*p);
 		float cover=smoothstep(.86-cloud*.78,1.06-cloud*.78,field);
 		sky=mix(sky,mix(vec3(.32,.39,.46),vec3(.9,.89,.84),field),cover);
-		float separation=length(d-solar);float disc=1.-smoothstep(.00465-fwidth(separation)*.5,.00465+fwidth(separation)*.5,separation);
-		vec3 sunColor=mix(vec3(1.,.91,.68),vec3(1.,.45,.16),warm);
-		vec3 light=mix(vec3(.00045,.0009,.0025),sky,day)+sunColor*(18.*disc+.34*exp(-separation*20.))*beam*(1.-cover);
+		// Chord distance on the celestial sphere. The solar radius subtends 16 arcminutes.
+		float angle=length(d-solar), radius=.00465;
+		float pixel=max(fwidth(angle),.00001);
+		float disc=1.-smoothstep(radius-.5*pixel,radius+.5*pixel,angle);
+		float mu=sqrt(max(0.,1.-angle*angle/(radius*radius)));
+		vec3 sunColor=mix(vec3(1.,.94,.80),vec3(1.,.49,.22),warm);
+		// Forward scattering by aerosols has a narrow peak and a broader tail.
+		// The longer path towards the horizon and thin cloud broaden the aureole.
+		float haze=.55*(1.-smoothstep(.02,.45,solar.y))+.45*cloud;
+		float inner=angle/mix(.012,.021,haze), outer=angle/mix(.055,.095,haze);
+		float wing=1./(1.+outer*outer);
+		float aureole=2.8/(1.+inner*inner)+(.65+.3*haze)*wing*sqrt(wing);
+		float clearSky=1.-cover;
+		vec3 light=mix(nightSky,sky,day);
+		light+=beam*sunColor*(12.*disc*(.42+.58*mu)*clearSky*clearSky+
+			aureole*clearSky);
 		gl_FragColor=vec4(light,1.);
 		#include <tonemapping_fragment>
 		#include <colorspace_fragment>
@@ -437,22 +1202,53 @@ export function buildGarden(scene: T.Scene) {
 		probeSky = new T.HemisphereLight();
 	probeScene.add(probeSun, probeSky);
 	const target = new T.WebGLCubeRenderTarget(128, {
+		type: T.HalfFloatType,
 		generateMipmaps: true,
 		minFilter: T.LinearMipmapLinearFilter,
 	});
-	const probe = new T.CubeCamera(0.05, 120, target);
+	const probe = new T.CubeCamera(0.05, studyViewDistance, target);
 	probe.position.set(studyWindows[0].x, 1.8, -3.5);
-	let previousProbe = '';
+	let previousProbe = '', nextFace = 6;
+	function advanceReflection(renderer: T.WebGLRenderer) {
+		if (nextFace >= 6) return false;
+		probeScene.add(grounds);
+		try {
+			captureReflectionFace(renderer, probeScene, probe, nextFace++);
+		} finally {
+			scene.add(grounds);
+		}
+		return true;
+	}
 	return {
 		target,
-		turf,
-		// Both scene and probe carry the transmitted hemisphere. Exterior materials
-		// receive the blocked portion too, before the usual Lambert response.
+		groundTarget,
+		setPassage(open:boolean) {
+			const angle=open ? -Math.PI/2 : 0;
+			if(gateLeaf.rotation.y===angle) return;
+			gateLeaf.rotation.y=angle;
+			nextFace=0;
+			// A change in darkness will be included in the next sunlit map.
+			gardenSun.shadow.needsUpdate = !gardenSun.shadow.map || shadowLeafCover !== undefined;
+		},
+		restoreLighting(renderer: T.WebGLRenderer) {
+			// Context loss freed the old handles. Disposing this target would pass
+			// those handles to the restored context through Three’s dispose listeners.
+			gardenSun.shadow.map = null;
+			gardenSun.shadow.needsUpdate = true;
+			if (previousProbe) {
+				nextFace = 0;
+				while (nextFace < 6) advanceReflection(renderer);
+			}
+		},
+		surfaceAt,
+		sway,
+		advanceReflection,
+		objects: garden,
+		sunShadow: gardenSun.shadow,
+		// The curtains limit the indoor fill. Outdoor diffuse light comes directly from the sky.
 		setWindowLight(light: T.HemisphereLight, diffuse: number, uncovered: number) {
 			light.intensity = diffuse * (0.18 + 0.82 * uncovered);
-			const blocked = diffuse - light.intensity;
-			blockedSky.value.copy(light.color).multiplyScalar(blocked);
-			blockedGround.value.copy(light.groundColor).multiplyScalar(blocked);
+			probeSky.intensity = light.intensity;
 		},
 		update(
 			w: Climate,
@@ -474,36 +1270,81 @@ export function buildGarden(scene: T.Scene) {
 				.copy(sun.target.position)
 				.addScaledVector(direction, 14);
 			sun.intensity = 4 * uniforms.beam.value;
-			// Skylight already falls with solar elevation. Suppress the shared
-			// indoor fill at night without multiplying dusk illumination twice.
-			const skyShare = w.daylight / (w.daylight + 0.10 * (1 - w.daylight));
-			// Brick, foliage and ground still return a little diffuse night sky.
-			// The scene hemisphere already attenuates with solar elevation.
-			const nightReflectance = 0.12 - 0.045 * w.cloud;
-			const outdoorLight = T.MathUtils.lerp(nightReflectance, 1, skyShare);
-			skyIrradiance.value = (1 - skyShare) * (0.24 - 0.085 * w.cloud) / outdoorLight;
-			for (const [material, colour] of outdoorColours)
-				material.color.copy(colour).multiplyScalar(outdoorLight);
-			lawn.color
-				.set(w.kind === 'snow' ? 0xe6e8e4 : 0xffffff)
-				.multiplyScalar(outdoorLight);
-			if (lawn.vertexColors !== (w.kind !== 'snow')) {
-				lawn.vertexColors = w.kind !== 'snow';
-				lawn.needsUpdate = true;
+			// The registered light needs a complete comparison texture even in
+			// darkness. Once allocated, its depth only matters under direct sun.
+			if (sun.intensity === 0 && gardenSun.shadow.map) {
+				gardenSun.shadow.needsUpdate = false;
+				shadowLeafCover = undefined;
+			} else if (shadowDirection.distanceToSquared(direction) > 0.000004 || shadowSeason !== w.season || shadowLeafCover!==w.leafCover) {
+				gardenSun.position.copy(gardenSun.target.position).addScaledVector(direction, 48);
+				gardenSun.shadow.needsUpdate = true;
+				shadowSeason = w.season;
+				shadowLeafCover=w.leafCover;
+				shadowDirection.copy(direction);
 			}
-			foliage.count = Math.round(foliage.instanceMatrix.count * (1 - w.winter));
-			fallen.count = Math.round(fallen.instanceMatrix.count * w.fallenLeafCover);
-			foliage.visible = foliage.count > 0;
-			fallen.visible = fallen.count > 0;
-			leaves.color
-				.lerpColors(green, russet, w.autumn)
-				.multiplyScalar(outdoorLight);
-			fog.color.setRGB(
-				0.001 + w.daylight * 0.56,
-				0.002 + w.daylight * 0.65,
-				0.004 + w.daylight * 0.71
+			gardenSolar.value.copy(direction);
+			beamColour.value.copy(sun.color).multiplyScalar(sun.intensity / Math.PI);
+			daySky.value = w.daylight * (0.50 + 0.28 * w.cloud);
+			nightSky.value.setRGB(0.012, 0.018, 0.032).multiplyScalar(1 - 0.35 * w.cloud);
+			lawn.color.set(w.kind === 'snow' ? 0xe6e8e4 : 0xffffff);
+			const snowy = w.kind === 'snow';
+			bales.visible=w.season==='Summer' && !snowy;
+			herd?.turnOut(!snowy && !(w.season==='Winter' && w.kind==='rain'));
+			exposedFields.value = snowy ? 0 : 1;
+			haySeason.value=Math.min(1,w.summer+w.autumn);
+			fieldImage.value=haySeason.value===1 ? surfaces.hay : surfaces.fields;
+			fieldwork.value=haySeason.value===1 ? surfaces.haycut : surfaces.fieldwork;
+			// Spring pasture greens before the hayfield ripens and is cut in summer.
+			const dormant=w.winter+w.autumn;
+			leyTone.value.setRGB(
+				0.84*w.spring+1.23*w.summer+1.19*dormant,
+				1.42*w.spring+1.32*w.summer+1.06*dormant,
+				0.73*w.spring+0.79*w.summer+0.85*dormant
 			);
-			fog.far = 76 - w.mist * 43 - w.wet * 13;
+			lawn.map = snowy ? grit : grasses;
+			lawn.normalScale.setScalar(snowy ? 0.15 : 0.66);
+			bankMesh.material.map=lawn.map;
+			bankMesh.material.color.copy(lawn.color);
+			bankMesh.material.normalScale.copy(lawn.normalScale);
+			walk.material.normalScale.setScalar(snowy ? 0.24 : 1);
+			rootSnow.visible = snowy;
+			grassTufts.visible = !snowy;
+			const cover = snowy ? snowColour : haySeason.value===1 ? hayColour : grass;
+			if (soil.getAttribute('color') !== cover) {
+				soil.setAttribute('color',cover);
+				bankGeometry.setAttribute('color',cover===snowColour ? bankSnow : cover===hayColour ? bankHay : bankGrass);
+			}
+			const pathCover = snowy ? snowOnGravel : gravelColour;
+			if (gravel.getAttribute('color') !== pathCover) gravel.setAttribute('color', pathCover);
+			walk.material.map = snowy ? grit : surfaces.path;
+			updateHedges(w);
+			colourWoods(w);
+			for (const {foliage} of orchard) {
+				foliage.count = Math.round(foliage.instanceMatrix.count * w.leafCover);
+				foliage.visible = foliage.count > 0;
+			}
+			for (const mesh of seasonal) {
+				const cover = mesh.userData.orchardPart === 'fruit' ? w.autumn : w.leafCover;
+				mesh.visible = cover > 0;
+				const geometry = mesh.geometry;
+				const vertices = geometry.index?.count ?? geometry.getAttribute('position').count;
+				geometry.setDrawRange(0, 3 * Math.round(vertices * cover / 3));
+			}
+			for (const mesh of litterCells) mesh.count = Math.round(mesh.instanceMatrix.count * w.fallenLeafCover);
+			fallen.visible = w.fallenLeafCover > 0;
+			leaves.color.copy(green).multiplyScalar(w.winter + w.summer)
+				.add(tint.copy(bud).multiplyScalar(w.spring))
+				.add(tint.copy(russet).multiplyScalar(w.autumn));
+			closeMaterial.color.copy(leaves.color);
+			fog.color.setRGB(
+				0.001 + w.daylight * (0.39 + 0.17*w.mist),
+				0.002 + w.daylight * (0.50 + 0.15*w.mist),
+				0.004 + w.daylight * (0.60 + 0.11*w.mist)
+			);
+			// Keep relief across the working orchard on a clear day. Rain
+			// and mist progressively close down visibility across the far fields.
+			fog.near = 21 - 11*w.mist - 6*w.wet;
+			fog.far = 153 - 86*w.mist - 26*w.wet;
 			const key = [
 				Math.floor(date.getTime() / 900000),
 				w.zone,
@@ -511,8 +1352,8 @@ export function buildGarden(scene: T.Scene) {
 				w.latitude,
 				w.longitude,
 				w.kind,
-				w.daylight,
-				w.cloud,
+				Math.round(w.daylight * 40),
+				Math.round(w.cloud * 30),
 			].join('/');
 			if (refreshProbe && previousProbe !== key) {
 				probeSun.position.copy(direction);
@@ -521,13 +1362,9 @@ export function buildGarden(scene: T.Scene) {
 				probeSky.color.copy(skyLight.color);
 				probeSky.groundColor.copy(skyLight.groundColor);
 				probeSky.intensity = skyLight.intensity;
-				probeScene.add(garden);
-				try {
-					probe.update(renderer, probeScene);
-				} finally {
-					scene.add(garden);
-				}
-				scene.environment = target.texture;
+				nextFace = 0;
+				// Put a complete exterior in the window glass before the first frame.
+				if (!previousProbe) while (nextFace < 6) advanceReflection(renderer);
 				previousProbe = key;
 			}
 		},

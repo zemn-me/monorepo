@@ -21,7 +21,7 @@ jest.unstable_mockModule('openapi-fetch', () => ({
 	default: () => ({ POST: exchange }),
 }));
 const { useZemnMeAuth } = await import('./useZemnMeAuth.js');
-const tokenFor = (jti: string) =>
+const tokenFor = (jti?: string) =>
 	`header.${btoa(JSON.stringify({ iss: 'https://api.zemn.me', sub: 'alice', aud: 'zemn.me', iat: 1, exp: 9999999999, jti }))}.signature`;
 function Consumer() {
 	return useZemnMeAuth()[0](
@@ -80,6 +80,15 @@ it('mirrors restored and refreshed Query credentials without blocking auth on a 
 		});
 		expect(container.querySelector('output')?.textContent).toBe(second);
 		expect(writes).toEqual([first, second]);
+		await act(async () => {
+			queryClient.setQueryData(authKey, { access_token: tokenFor(), expires_in: 3600 });
+		});
+		await act(async () => {
+			await new Promise(resolve => setTimeout(resolve, 10));
+		});
+		expect(Array.from(container.querySelectorAll('p'), message => message.textContent)).toEqual(['Error', 'Error']);
+		expect(writes).toEqual([first, second]);
+
 	} finally {
 		await act(async () => root.unmount());
 		queryClient.clear();

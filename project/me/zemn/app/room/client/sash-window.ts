@@ -1,3 +1,4 @@
+import { batchRigidParts } from './rigid-parts.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
 import { soundsLike } from './contact-material.js';
@@ -7,10 +8,11 @@ export const quarryColumns = 3;
 export const quarryRows = 8;
 
 export function buildSashWindow(
-	{ scene, mat, brass, cube }: SceneWorkshop,
+	{ scene, mat, brass, cube, furniture }: SceneWorkshop,
 	targets: T.Object3D[],
 	opening: StudyWindow
 ) {
+	const finishPlate = opening.wall === 'south' ? furniture.begin('casements') : undefined;
 	const frame = new T.Group();
 	frame.name = `${opening.wall} mullioned window`;
 	frame.position.set(opening.x, windowSill, opening.z);
@@ -68,20 +70,33 @@ export function buildSashWindow(
 		hinge.add(leaf);
 		let open = false;
 		const toggle = () => { open = !open; };
-		for (const side of [-1, 1])
-			bar(leaf, iron, side * (leafWidth - 0.021) / 2, leafHeight / 2, 0,
-				0.021, leafHeight, 0.024);
-		for (const y of [0.011, leafHeight - 0.011])
-			bar(leaf, iron, 0, y, 0, leafWidth - 0.042, 0.022, 0.024);
-		for (const y of [0.18, leafHeight - 0.18])
-			bar(leaf, iron, -direction * (leafWidth / 2 - 0.012), y, -0.015,
-				0.025, 0.064, 0.024);
+		const pose = new T.Object3D();
+		function ironwork(material: T.Material, pieces: readonly number[][]) {
+			const bars = new T.InstancedMesh(cube, material, pieces.length);
+			pieces.forEach((dimensions, index) => {
+				pose.position.fromArray(dimensions);
+				pose.scale.fromArray(dimensions, 3);
+				pose.updateMatrix();
+				bars.setMatrixAt(index, pose.matrix);
+			});
+			leaf.add(bars);
+		}
+		const stile = (leafWidth - 0.021) / 2, pin = -direction * (leafWidth / 2 - 0.012);
+		ironwork(iron, [
+			[-stile, leafHeight/2, 0, 0.021, leafHeight, 0.024],
+			[stile, leafHeight/2, 0, 0.021, leafHeight, 0.024],
+			[0, 0.011, 0, leafWidth-0.042, 0.022, 0.024],
+			[0, leafHeight-0.011, 0, leafWidth-0.042, 0.022, 0.024],
+			[pin, 0.18, -0.015, 0.025, 0.064, 0.024],
+			[pin, leafHeight-0.18, -0.015, 0.025, 0.064, 0.024],
+		]);
 		const handleX = direction * (leafWidth / 2 - 0.014);
-		bar(leaf, brass, handleX, leafHeight * 0.42, 0.02, 0.018, 0.034, 0.033);
-		bar(leaf, brass, handleX, leafHeight * 0.42 - 0.028, 0.04, 0.012, 0.076, 0.011);
+		ironwork(brass, [
+			[handleX, leafHeight*0.42, 0.02, 0.018, 0.034, 0.033],
+			[handleX, leafHeight*0.42-0.028, 0.04, 0.012, 0.076, 0.011],
+		]);
 		// All rectangular lead cames in a moving light share one draw call.
 		const cames = new T.InstancedMesh(cube, lead, quarryColumns + quarryRows - 2);
-		const pose = new T.Object3D();
 		let next = 0;
 		function came(x: number, y: number, z: number, width: number, tall: number) {
 			pose.position.set(x, y, z);
@@ -109,6 +124,8 @@ export function buildSashWindow(
 			},
 		};
 	});
+	batchRigidParts(frame);
+	finishPlate?.();
 	return {
 		frame, opening,
 		get openArea() {

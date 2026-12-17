@@ -128,9 +128,9 @@ func (s *Server) readJournalWikiPage(ctx context.Context, state journalCurationS
 	return document, false, nil
 }
 
-// Read only recordings cited by the requested wiki content. Primary evidence is
+// Read only the selected recordings. Primary evidence is
 // checked on every read so deletion or transcription changes remove stale blocks.
-func (s *Server) journalWikiRecords(ctx context.Context, subject string, ids map[string]bool) ([]JournalStoredRecord, error) {
+func (s *Server) journalSourceRecords(ctx context.Context, subject string, ids map[string]bool) ([]JournalStoredRecord, error) {
 	ordered := make([]string, 0, len(ids))
 	for id := range ids {
 		ordered = append(ordered, id)
@@ -147,8 +147,8 @@ func (s *Server) journalWikiRecords(ctx context.Context, subject string, ids map
 			result, err := s.ddb.GetItem(readContext, &dynamodb.GetItemInput{
 				TableName: aws.String(s.journalTableName), ConsistentRead: aws.Bool(true),
 				Key:                      map[string]types.AttributeValue{"id": &types.AttributeValueMemberS{Value: subject}, "when": &types.AttributeValueMemberS{Value: journalEntryRecordKey(id)}},
-				ProjectionExpression:     aws.String("#entry.#id, #entry.#recorded, #entry.#zone, #entry.#status, #entry.#transcript, #entry.#title"),
-				ExpressionAttributeNames: map[string]string{"#entry": "entry", "#id": "id", "#recorded": "recorded_at", "#zone": "time_zone", "#status": "status", "#transcript": "transcript", "#title": "title"},
+				ProjectionExpression:     aws.String("#entry.#id, #entry.#recorded, #entry.#zone, #entry.#status, #entry.#transcript, #entry.#title, #entry.#summary.#title"),
+				ExpressionAttributeNames: map[string]string{"#entry": "entry", "#id": "id", "#recorded": "recorded_at", "#zone": "time_zone", "#status": "status", "#transcript": "transcript", "#title": "title", "#summary": "summary"},
 			})
 			if err != nil {
 				return err
@@ -186,7 +186,7 @@ func (s *Server) GetJournalWiki(ctx context.Context, _ GetJournalWikiRequestObje
 			}
 		}
 	}
-	records, err := s.journalWikiRecords(ctx, subject, ids)
+	records, err := s.journalSourceRecords(ctx, subject, ids)
 	if err != nil {
 		return nil, err
 	}
@@ -265,7 +265,7 @@ func (s *Server) GetJournalWikiPageId(ctx context.Context, request GetJournalWik
 			ids[citation.EntryId] = true
 		}
 	}
-	records, err := s.journalWikiRecords(ctx, subject, ids)
+	records, err := s.journalSourceRecords(ctx, subject, ids)
 	if err != nil {
 		return nil, err
 	}

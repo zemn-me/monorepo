@@ -1,16 +1,18 @@
-import { shell as plaster } from './room-dimensions.js';
+import { chimneyBreast, shell as plaster } from './room-dimensions.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
 
 // The top bead clears the window head and leaves room for a hook below the cornice.
 export const railTop = plaster.ceiling - 0.173;
+const beadHeight = 0.046;
+export const railBottom = railTop - beadHeight;
 
 export function buildPictureRail({ mesh, cream }: SceneWorkshop) {
 	// Sweep the section around four mitred corners. Each ring follows the
 	// plaster at a constant offset, including across the head of the window.
 	const section = [
-		[0, -0.046],
-		[0.009, -0.046],
+		[0, -beadHeight],
+		[0.009, -beadHeight],
 		[0.012, -0.043],
 		[0.012, -0.039],
 		[0.008, -0.037],
@@ -67,16 +69,16 @@ export function buildPictureRail({ mesh, cream }: SceneWorkshop) {
 export function hangFromRail(
 	{ brass, dark }: SceneWorkshop,
 	mount: T.Object3D,
-	wall: 'south' | 'west' | 'east',
+	wall: 'south' | 'west' | 'east' | 'chimney',
 	eyes: T.Vector3[]
 ) {
 	const origin = mount.getWorldPosition(new T.Vector3());
-	const wallZ =
-		wall === 'south'
-			? plaster.south - origin.z
-			: wall === 'east'
-				? plaster.east - origin.x
-				: origin.x - plaster.west;
+	const wallZ = {
+		south: plaster.south - origin.z,
+		east: plaster.east - origin.x,
+		west: origin.x - plaster.west,
+		chimney: origin.z - (plaster.north - chimneyBreast.projection),
+	}[wall];
 	const hookX = eyes.reduce((sum, eye) => sum + eye.x, 0) / eyes.length;
 	const hookPoint = (depth: number, dy: number) =>
 		new T.Vector3(hookX, railTop - origin.y + dy, wallZ + depth);

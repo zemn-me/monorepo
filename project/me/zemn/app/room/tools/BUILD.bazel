@@ -1,5 +1,7 @@
 load("//bzl:rules.bzl", "bazel_lint")
+load("//js:rules.bzl", "js_binary")
 load("//py:rules.bzl", "py_binary", "py_library")
+load("//ts:rules.bzl", "ts_project")
 
 py_binary(
     name = "surfaces",
@@ -16,4 +18,97 @@ py_library(
 bazel_lint(
     name = "bazel_lint",
     srcs = ["BUILD.bazel"],
+)
+
+genrule(
+    name = "basis_library",
+    srcs = ["//:node_modules/three/dir"],
+    outs = ["basis_transcoder.cjs"],
+    cmd = "cp $(location //:node_modules/three/dir)/examples/jsm/libs/basis/basis_transcoder.js $@",
+    visibility = ["//project/me/zemn/app/room:__pkg__"],
+)
+
+ts_project(
+    name = "orchard_converter",
+    srcs = ["orchard.ts"],
+    deps = [
+        "//:node_modules/@types/node",
+        "//:node_modules/@types/sharp",
+        "//:node_modules/sharp",
+    ],
+)
+
+js_binary(
+    name = "orchard",
+    data = [":orchard_converter"],
+    entry_point = "orchard.js",
+    visibility = ["//project/me/zemn/app/room:__pkg__"],
+)
+
+filegroup(
+    name = "all_ts_srcs",
+    srcs = [
+        "crown.ts",
+        "material-fields.ts",
+        "material-maps.ts",
+        "orchard.ts",
+        "terrain.ts",
+    ],
+    visibility = ["//:__subpackages__"],
+)
+
+ts_project(
+    name = "terrain_sampler",
+    srcs = ["terrain.ts"],
+    deps = [
+        "//:node_modules/@types/node",
+        "//:node_modules/@types/sharp",
+        "//:node_modules/sharp",
+    ],
+)
+
+js_binary(
+    name = "terrain",
+    data = [":terrain_sampler"],
+    entry_point = "terrain.js",
+    visibility = ["//project/me/zemn/app/room/terrain:__pkg__"],
+)
+
+ts_project(
+    name = "woodland_crown",
+    srcs = ["crown.ts"],
+    deps = [
+        "//:node_modules/@types/node",
+        "//:node_modules/@types/sharp",
+        "//:node_modules/sharp",
+        "//ts/math/random",
+    ],
+)
+
+js_binary(
+    name = "crown",
+    data = [":woodland_crown"],
+    entry_point = "crown.js",
+    visibility = ["//project/me/zemn/app/room:__pkg__"],
+)
+
+ts_project(
+    name = "material_map_generator",
+    srcs = [
+        "material-fields.ts",
+        "material-maps.ts",
+    ],
+    visibility = ["//project/me/zemn/app/room/tools/testing:__pkg__"],
+    deps = [
+        "//:node_modules/@types/node",
+        "//:node_modules/@types/sharp",
+        "//:node_modules/sharp",
+    ],
+)
+
+js_binary(
+    name = "material_maps",
+    data = [":material_map_generator"],
+    entry_point = "material-maps.js",
+    visibility = ["//project/me/zemn/app/room:__pkg__"],
 )

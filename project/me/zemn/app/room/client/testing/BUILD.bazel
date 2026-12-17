@@ -1,0 +1,59 @@
+load("//bzl:rules.bzl", "bazel_lint")
+
+# gazelle:resolve typescript ../desktop-walk.js //project/me/zemn/app/room/client
+# gazelle:resolve typescript ../drawer-lock.js //project/me/zemn/app/room/client
+# gazelle:resolve typescript ../journal-volume.js //project/me/zemn/app/room/client
+# gazelle:resolve typescript ../register-cabinet.js //project/me/zemn/app/room/client
+# gazelle:resolve typescript ../room-controls.js //project/me/zemn/app/room/client
+# gazelle:resolve typescript ../room-dimensions.js //project/me/zemn/app/room/client
+# gazelle:resolve typescript ../room-raycast.js //project/me/zemn/app/room/client
+# gazelle:resolve typescript ../scene-workshop.js //project/me/zemn/app/room/client
+# gazelle:resolve typescript ../walking-motion.js //project/me/zemn/app/room/client
+
+load("//ts:rules.bzl", "jest_test", "ts_project")
+
+ts_project(
+    name = "testing",
+    srcs = ["installed-solids.ts"],
+    visibility = ["//project/me/zemn/app/room/client:__pkg__"],
+    deps = [
+        "//:node_modules/@types/node",
+        "//project/me/zemn/app/room/client",
+    ],
+)
+
+bazel_lint(
+    name = "bazel_lint",
+    srcs = ["BUILD.bazel"],
+)
+
+filegroup(
+    name = "all_ts_srcs",
+    srcs = [
+        "desktop_walk_test.ts",
+        "installed-solids.ts",
+    ],
+    visibility = ["//:__subpackages__"],
+)
+
+ts_project(
+    name = "testing_tests",
+    srcs = ["desktop_walk_test.ts"],
+    visibility = ["//:__subpackages__"],
+    deps = [
+        ":testing",
+        "//:node_modules/@jest/globals",
+        "//:node_modules/@types/node",
+        "//:node_modules/@types/three",
+        "//:node_modules/three",
+        "//project/me/zemn/app/room/client",
+    ],
+)
+
+jest_test(
+    name = "tests",
+    srcs = ["desktop_walk_test.js"],
+    jsdom = True,
+    visibility = ["//:__subpackages__"],
+    deps = [":testing_tests"],
+)
