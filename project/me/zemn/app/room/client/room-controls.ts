@@ -614,12 +614,7 @@ export function createRoomControls({
 					return walkingGrounds && !inHouse(x, z) ? surfaceAt(x, z).height : 0;
 				},
 				stepAt,
-				key => {
-					if (!reading.isReading || letter?.active) return false;
-					if (key !== 'ArrowLeft' && key !== 'ArrowRight') return reading.readKey(key);
-					reading.turnPage(key === 'ArrowRight' ? 1 : -1);
-					return true;
-				},
+				(key, repeating) => !letter?.active && reading.readKey(key, repeating),
 				time => { desktop!.aim(ray, centre, time); pick(null, null, time); }
 			);
 			letter?.onShortcut(() => {
