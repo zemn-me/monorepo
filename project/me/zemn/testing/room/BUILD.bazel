@@ -1,0 +1,58 @@
+load("@io_bazel_rules_go//go:def.bzl", "go_test")
+load("@rules_itest//private:itest.bzl", "itest_service", "service_test")
+load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
+load("//bzl:rules.bzl", "bazel_lint")
+
+itest_service(
+    name = "site",
+    args = [
+        "--port",
+        "$${PORT}",
+    ],
+    autoassign_port = True,
+    exe = "//project/me/zemn:start",
+    http_health_check_address = "http://localhost:$${PORT}/room",
+)
+
+sh_binary(
+    name = "system_webdriver",
+    srcs = ["system_webdriver.sh"],
+)
+
+itest_service(
+    name = "webdriver",
+    args = [
+        "-p",
+        "$${PORT}",
+    ],
+    autoassign_port = True,
+    exe = ":system_webdriver",
+    http_health_check_address = "http://localhost:$${PORT}/status",
+)
+
+service_test(
+    name = "webkit_test",
+    size = "large",
+    services = [
+        ":site",
+        ":webdriver",
+    ],
+    # Presubmit runs this on its host display with the installed WebKit browser.
+    tags = [
+        "local",
+        "manual",
+    ],
+    test = ":room_test",
+)
+
+go_test(
+    name = "room_test",
+    srcs = ["room_test.go"],
+    tags = ["manual"],  # keep; needs the site and WebDriver services.
+    deps = ["@com_github_tebeka_selenium//:selenium"],
+)
+
+bazel_lint(
+    name = "bazel_lint",
+    srcs = ["BUILD.bazel"],
+)
