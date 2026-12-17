@@ -324,7 +324,9 @@ export function createRoomControls({
 		}, () => groundsAt(timestamp, order) ? stayInGrounds : stayInStudy);
 	}
 	function availableTarget(obj: T.Object3D) {
-		if (obj === spread || (obj === ground && !exploring())) return false;
+		return obj !== spread && (obj !== ground || exploring()) && visible(obj);
+	}
+	function visible(obj: T.Object3D) {
 		for (let p: T.Object3D | null = obj; p; p = p.parent)
 			if (!p.visible) return false;
 		return true;
@@ -345,7 +347,7 @@ export function createRoomControls({
 			: null;
 	}
 	function paperAtRay() {
-		return reading.isReading
+		return reading.isReading && visible(spread)
 			? ray.intersectObject(spread, false)[0]
 			: undefined;
 	}
@@ -425,12 +427,9 @@ export function createRoomControls({
 	) {
 		if (readReserved(time) || (session && !viewerAvailable)) return;
 		if (letter?.active) { letter.pick(ray); return; }
-		const hit =
-			selectedHit ||
-			ray.intersectObjects(
-				reading.isReading ? [spread] : targets.filter(availableTarget),
-				false
-			)[0];
+		const hit = selectedHit ?? (reading.isReading
+			? paperAtRay()
+			: ray.intersectObjects(targets.filter(availableTarget), false)[0]);
 		if (pendingPickup && pendingPickup.book === hit?.object && pendingPickup.book.userData.canRead()) return;
 		cancelPickup();
 		if (!reading.isReading) {
