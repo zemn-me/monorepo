@@ -151,6 +151,11 @@ test('cached window glass retains public print while a key register is read and 
 		frame();
 		reader.turnPage(1); frame();
 		reader.turnPage(1); frame();
+		expect(ink).toContain('Key register');
+		reader.turnPage(1); frame();
+		expect(ink).toContain('Index');
+		reader.readKey('ArrowDown');
+		reader.readKey('Enter'); frame();
 		expect(ink).toContain('Private visitor · unlocked');
 		reader.turnPage(1);
 		expect(reader.held.getObjectByName('Turning leaf')).toBeDefined();
