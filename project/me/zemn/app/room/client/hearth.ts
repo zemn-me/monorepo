@@ -325,7 +325,35 @@ export function buildHearth(w: SceneWorkshop, targets: T.Object3D[] = []) {
 	const cover = new T.SphereGeometry(1, 96, 48);
 	const vertices = cover.getAttribute('position');
 	const signedRoot = (v: number) => Math.sign(v) * Math.abs(v) ** 0.48;
-	const stripes: number[] = [];
+	const clothUV = cover.getAttribute('uv');
+	const brocade = w.surface(256, 256, (c, width, height) => {
+		c.scale(width / 256, height / 256);
+		c.fillStyle = '#733e43';
+		c.fillRect(0, 0, 256, 256);
+		// A half-drop repeat of willow sprigs, woven in two shades of silk.
+		for (let row = -1; row <= 2; row++) for (let col = -1; col <= 2; col++) {
+			c.save();
+			c.translate(col * 128 + (row & 1) * 64, row * 128);
+			c.strokeStyle = '#b69469';
+			c.lineWidth = 2.5;
+			c.beginPath();
+			c.moveTo(-13, 55);
+			c.bezierCurveTo(24, 13, -20, -13, 12, -52);
+			c.stroke();
+			for (const [x, y, side] of [[-2, 35, 1], [2, 19, -1], [0, 3, 1], [-1, -12, -1], [2, -29, 1]] as const) {
+				c.fillStyle = side === 1 ? '#b49b72' : '#989775';
+				c.beginPath();
+				c.moveTo(x, y);
+				c.quadraticCurveTo(x + side * 4, y - 15, x + side * 24, y - 20);
+				c.quadraticCurveTo(x + side * 17, y - 3, x, y);
+				c.fill();
+			}
+			c.restore();
+		}
+		c.fillStyle = 'rgba(240,220,193,0.07)';
+		for (let y = 0; y < 256; y += 3) c.fillRect(0, y, 256, 1);
+	}).texture;
+	brocade.wrapS = brocade.wrapT = T.RepeatWrapping;
 	for (let i = 0; i < vertices.count; i++) {
 		const px = signedRoot(vertices.getX(i)) * (span - 0.096) / 2;
 		const pz = signedRoot(vertices.getZ(i)) * 0.185;
@@ -333,12 +361,10 @@ export function buildHearth(w: SceneWorkshop, targets: T.Object3D[] = []) {
 		const tuft = Math.exp(-(((Math.abs(px) - 0.14) / 0.035) ** 2
 			+ ((Math.abs(pz) - 0.085) / 0.031) ** 2));
 		vertices.setXYZ(i, px, crown * 0.041 - 0.014 * Math.max(0, crown) * tuft, pz);
-		const stripe = 0.5 + 0.5 * Math.cos(px * 136);
-		stripes.push(0.28 + stripe * 0.14, 0.34 + stripe * 0.12, 0.22 + stripe * 0.09);
+		clothUV.setXY(i, px / 0.19, (pz + crown * 0.015) / 0.19);
 	}
-	cover.setAttribute('color', new T.Float32BufferAttribute(stripes, 3));
 	cover.computeVertexNormals();
-	const seat = w.mesh(cover, soundsLike(w.mat(0xffffff, { vertexColors: true, roughness: 1 }), 'fabric'),
+	const seat = w.mesh(cover, soundsLike(w.mat(0xffffff, { map: brocade, roughness: 0.93 }), 'fabric'),
 		seatX, 0.499, seatZ - 0.028);
 	seat.name = 'Fireside settle cushion';
 	seat.userData.action = 'sit';

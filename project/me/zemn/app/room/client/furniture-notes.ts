@@ -54,7 +54,7 @@ const furnitureNotes = {
 	},
 	settle: {
 		title: ['The fireside settle', '炉旁长椅'],
-		provenance: ['The oak seat is fitted to the recess beside the chimney breast. A loose striped cushion fits between the armrests.', '橡木座椅依烟囱凸墙旁的壁龛而设，条纹软垫恰好嵌在两侧扶手之间。'],
+		provenance: ['The oak seat is fitted to the recess beside the chimney breast. A loose claret cushion woven with willow sprigs fits between the armrests.', '橡木座椅依烟囱凸墙旁的壁龛而设，酒红色柳枝纹软垫恰好嵌在两侧扶手之间。'],
 		use: ['Sit on the cushion. Four tufting stitches hold the filling in place.', '点选坐垫即可落座。四处绗缝固定着垫芯。'],
 	},
 	highgate: {
