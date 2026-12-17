@@ -913,7 +913,9 @@ test('a visitor joining the local quarter-past service sees the moving engine ac
 	expect(train.visible).toBe(true);
 	const approach = engine.position.clone();
 	visit('2026-08-01T06:31:10Z','Asia/Kathmandu');
-	expect(engine.position.z - approach.z).toBeCloseTo(18);
+	// The engine comes out of the cutting and gathers speed across the field.
+	expect(engine.position.z-approach.z).toBeGreaterThan(20);
+	expect(engine.position.z-approach.z).toBeLessThan(23);
 	const eye = new T.Vector3(0,1.64,0.5);
 	const line = engine.position.clone().add(new T.Vector3(0,0.43,0)).sub(eye);
 	const jamb = eye.clone().addScaledVector(line,3/line.x);

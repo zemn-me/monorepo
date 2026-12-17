@@ -1,3 +1,4 @@
+import { exhaustsPerTurn, referenceExhaustHz } from './train-motion.js';
 import type { StepMotion } from './walking-motion.js';
 import type { ContactMaterial } from './contact-material.js';
 // The material models use the same 24 kHz bandwidth as the reference comparisons.
@@ -626,11 +627,11 @@ export function fireCrackle() {
 	return out;
 }
 
-// Four admissions per revolution of a two-cylinder engine. At about
-// 4.3 m/s with 1.55 m drivers this is 3.5 exhausts per second.
+// The reference pressure trace contains four exhaust strokes for each
+// turn of the two-cylinder engine. Playback follows the driving wheels.
 export function trainPressure() {
 	const revolutions = 12;
-	const exhaust = samples(revolutions * 4 / 3.5), whistle = samples(2.3);
+	const exhaust = samples(revolutions * exhaustsPerTurn / referenceExhaustHz), whistle = samples(2.3);
 	let low = 0, hiss = 0, rumble = 0, phase = 0;
 	let exhausted = 0, whistled = 0;
 	// Yield between blocks even on a fast device. The room can suspend and
@@ -641,7 +642,7 @@ export function trainPressure() {
 			const end = Math.min(exhaust.length,exhausted+block);
 			for (; exhausted < end; exhausted++) {
 				const turn = exhausted * revolutions / exhaust.length;
-				const beat = 4*turn + 0.046*Math.sin(tau*turn) + 0.055*Math.sin(tau*turn/3);
+				const beat = exhaustsPerTurn*turn + 0.046*Math.sin(tau*turn) + 0.055*Math.sin(tau*turn/3);
 				const pair = beat % 2;
 				// The strong blast leaves a tail of turbulent exhaust under its partner.
 				const strong = (pair/0.35)*Math.exp(1-pair/0.35);

@@ -2,7 +2,7 @@ import type { Inscription } from './language.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
 
-import { passDuration, whistleAt } from './railway.js';
+import { passDuration, whistleAt } from './train-motion.js';
 import { seasonNames } from './weather.js';
 
 const daylight = ['Local', 'Noon', 'Midnight'] as const;

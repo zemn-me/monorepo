@@ -104,8 +104,8 @@ export function createStudyAudio() {
 			return;
 		}
 		if (passing && Math.abs(seconds-passing.startSeconds-(ctx.currentTime-passing.started)) > 0.25) stopTrain();
-		passing ??= soundTrain(ctx,acoustics,seconds,position,buffers);
-		passing.update(seconds,position,ear,openArea);
+		passing ??= soundTrain(ctx,acoustics,seconds,ear,buffers);
+		passing.update(seconds,ear,openArea);
 	}
 	function pause() {
 		stopTrain();

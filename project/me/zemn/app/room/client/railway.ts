@@ -1,11 +1,8 @@
 import * as T from 'three';
 import { batchRigidParts } from './rigid-parts.js';
 
-export const passDuration = 116;
-export const whistleAt = 24;
-// The west hillside is about 500 m from the house in the relief survey.
-export const railwayScale = 0.14;
-const speed = 0.60; // compressed scene metres per second
+import { driverCircumference, driverRadius, passDuration, railHeight, railwayScale, railPosition,
+	trackX, trainDistance, trainTime } from './train-motion.js';
 
 export function trainSeconds(hour: number, minute: number, ms: number) {
 	if (hour % 3 || minute < 15 || minute > 16) return undefined;
@@ -13,13 +10,6 @@ export function trainSeconds(hour: number, minute: number, ms: number) {
 	return seconds < passDuration ? seconds : undefined;
 }
 
-// Follow the 6 m contour on the compressed field model. Beyond the two
-// cuttings the formation disappears into the rising ground.
-function trackX(z: number) {
-	return 65.8 - 3.05 * Math.tanh((z - 12) / 13)
-		+ 0.12 * (Math.max(0, -20-z)**2 + Math.max(0, z-28)**2);
-}
-const railHeight = 6.19;
 export function buildRailway(garden: T.Group, ground: (x: number, z: number) => number) {
 	const bed: number[] = [], faces: number[] = [], colours: number[] = [];
 	const ballastTint = new T.Color(0x71695a), ironTint = new T.Color(0x393831);
@@ -70,11 +60,11 @@ export function buildRailway(garden: T.Group, ground: (x: number, z: number) => 
 		locomotive.add(mesh);
 	}
 	box(locomotive,iron,1.18,0,2.48,0.56,8.2);
-	const driver = new T.CylinderGeometry(0.775,0.775,2.36,12);
+	const driver = new T.CylinderGeometry(driverRadius,driverRadius,2.36,12);
 	for (const z of [-2.1,-0.4,1.3]) {
 		const wheelset = new T.Mesh(driver,iron);
 		wheelset.rotation.z = Math.PI/2;
-		wheelset.position.set(0,0.775,z);
+		wheelset.position.set(0,driverRadius,z);
 		locomotive.add(wheelset);
 	}
 	round(0.91,5.5,2.25,0.9,true);
@@ -111,20 +101,24 @@ export function buildRailway(garden: T.Group, ground: (x: number, z: number) => 
 	return function advance(seconds: number | undefined) {
 		train.visible = seconds !== undefined;
 		if (seconds === undefined) return;
-		const engineZ = -32 + speed * seconds;
+		const distance = trainDistance(seconds);
 		for (const [body,behind] of vehicles) {
-			const z = engineZ - railwayScale * behind;
+			const {x,z,heading} = railPosition(distance-behind);
 			body.visible = z > -26 && z < 34;
-			body.position.set(trackX(z),railHeight+0.012,z);
-			body.rotation.y = Math.atan2(trackX(z+0.1)-trackX(z-0.1),0.2);
+			body.position.set(x,railHeight+0.012,z);
+			body.rotation.y = heading;
 		}
 		for (const [i,puff] of plume.entries()) {
-			const age = (seconds + i*0.42) % (plume.length*0.42);
-			const z = engineZ + 2.9*railwayScale - speed*age;
-			puff.position.set(trackX(z)-age*0.13,railHeight+0.54+age*0.46,z);
+			// The visible condensate merges each pair of cylinder exhausts.
+			const spacing = driverCircumference/2;
+			const born = (Math.floor(distance/spacing)-i)*spacing;
+			const age = seconds-trainTime(born);
+			const {x,z} = railPosition(born+2.9);
+			puff.visible = age < 3.36 && z > -24 && z < 32;
+			if (!puff.visible) continue;
+			puff.position.set(x-age*0.13,railHeight+0.54+age*0.46,z);
 			const radius = (0.072+age*0.13)*Math.min(1,(3.36-age)/0.7);
 			puff.scale.set(radius*1.25,radius*0.84,radius*1.38);
-			puff.visible = z > -24 && z < 32;
 		}
 		return locomotive.position;
 	};

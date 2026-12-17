@@ -1,3 +1,5 @@
+import { driverCircumference, exhaustsPerTurn, railPosition, railwayScale, trainDistance, trainSpeed, trainTime } from './train-motion.js';
+import { heardTrain } from './train-sound.js';
 import { expect, test } from '@jest/globals';
 import { centralRug, deskRug } from './room-dimensions.js';
 import { firstReflections, positionAcousticPath } from './room-acoustics.js';
@@ -30,4 +32,38 @@ test('a footfall retains its source distance and changes sides when the listener
 	positionAcousticPath(pan, {x: 1, y: ear.y, z: 0}, ear, {x: 1, y: 0, z: 0});
 	expect(x).toBe(1);
 	expect(z).toBeCloseTo(0);
+});
+
+test('the engine accelerates along track chainage and its four exhaust strokes follow each axle turn', () => {
+	const speedAt = (t: number) => {
+		const a = railPosition(trainDistance(t-0.1)), b = railPosition(trainDistance(t+0.1));
+		return Math.hypot(b.x-a.x,b.z-a.z)/(0.2*railwayScale);
+	};
+	expect(speedAt(18)).toBeCloseTo(trainSpeed(18),1);
+	expect(speedAt(90)).toBeCloseTo(trainSpeed(90),1);
+	expect(speedAt(90)).toBeGreaterThan(2*speedAt(18));
+	const turn = trainTime(trainDistance(70)+driverCircumference)-70;
+	expect(exhaustsPerTurn/turn).toBeCloseTo(4.8,1);
+	expect(trainTime(trainDistance(35))).toBeCloseTo(35,8);
+});
+
+test('arrival phase and Doppler agree for approach, recession and a walking listener', () => {
+	const ear = {x:0,y:1.64,z:0.5};
+	const approaching = heardTrain(24,ear), receding = heardTrain(105,ear);
+	expect(approaching.doppler).toBeGreaterThan(1);
+	expect(receding.doppler).toBeLessThan(1);
+	expect(approaching.emitted+approaching.range/343).toBeCloseTo(24,5);
+	expect(receding.emitted+receding.range/343).toBeCloseTo(105,5);
+	const besideTrack = railPosition(trainDistance(70)+2.9);
+	const nearby = heardTrain(70,{x:besideTrack.x+1,y:6.73,z:besideTrack.z});
+	expect(nearby.range).toBeLessThan(8);
+	const walking = {x:1.4,y:0,z:0}, dt = 0.01;
+	const a = heardTrain(24,ear,walking);
+	const b = heardTrain(24+dt,{...ear,x:walking.x*dt},walking);
+	expect(a.doppler).toBeGreaterThan(approaching.doppler);
+	expect((b.emitted-a.emitted)/dt).toBeCloseTo(a.doppler,3);
+	// An engine already under way has covered the same number of axle turns
+	// whether the listener joined this frame or heard the preceding frame.
+	const beats = (trainDistance(b.emitted)-trainDistance(a.emitted))*exhaustsPerTurn/driverCircumference;
+	expect(beats/dt).toBeCloseTo(a.speed*exhaustsPerTurn/driverCircumference*a.doppler,2);
 });
