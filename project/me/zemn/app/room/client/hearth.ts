@@ -1,3 +1,4 @@
+import { knitMantelStocking } from './mantel-stockings.js';
 import { cabinetCornice, furnishHearth } from './hearth-furniture.js';
 import { fireSurface } from './fire-surfaces.js';
 import type { HearthDraught } from './wind.js';
@@ -413,7 +414,12 @@ export function buildHearth(w: SceneWorkshop, targets: T.Object3D[] = []) {
 	w.furniture.record('irons', () => furnishHearth(w, x, front));
 	let candleTime = 0;
 	const fire = buildGrateFire(w, x, front);
+	let stockings: T.Group | undefined;
 	return {
+		showStockings(visible: boolean, initials: string) {
+			if (visible) stockings ??= knitMantelStocking(w, initials, x, shelfY - 0.04, front - 0.172);
+			if (stockings) stockings.visible = visible;
+		},
 		position: fire.position,
 		slate,
 		settle: { x: seatX, z: seatZ, halfX: span / 2 + 0.1, halfZ: 0.33 },

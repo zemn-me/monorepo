@@ -64,7 +64,7 @@ export async function createReadingRoom(
 		signal: AbortSignal;
 		clockMark: SVGSVGElement;
 		shield: SVGSVGElement;
-		profile: RoomProfile;
+		profile: RoomProfile & { initials: string };
 		languages: readonly string[];
 		motionPermission: Promise<boolean>;
 		getEnvironment: () => LocalEnvironment;
@@ -355,6 +355,7 @@ export async function createReadingRoom(
 			lastEnvironment = environment;
 			const previous = weather.climate;
 			weather.updateClimate(date, environment, now, time, sky, season);
+			hearth.showStockings(weather.climate.christmasStockings, profile.initials);
 			if (
 				previous &&
 				(previous.latitude !== weather.climate.latitude ||
@@ -527,6 +528,7 @@ export async function createReadingRoom(
 		lastSky = desk.instruments.sky.value;
 		lastSeason = desk.instruments.season.value;
 		weather.updateClimate(entered,lastEnvironment,now,lastTime,lastSky,lastSeason);
+		hearth.showStockings(weather.climate.christmasStockings, profile.initials);
 		await renderer.compileAsync(scene,camera);
 		if (closed) return {close, putDownBook};
 		weather.advance(now,studyWindows.map(window => window.width));

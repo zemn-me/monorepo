@@ -74,6 +74,7 @@ export const studyClimate = (() => {
 		let local = Temporal.Instant.fromEpochMilliseconds(
 			date.getTime()
 		).toZonedDateTimeISO(zone);
+		const christmasStockings = local.month === 12 && local.day >= 10 && local.day < 27;
 		if (seasonSetting !== 'Local') {
 			local = dateInSeason(local, seasonNames.indexOf(seasonSetting) as Season);
 			date = new Date(local.epochMilliseconds);
@@ -227,6 +228,7 @@ export const studyClimate = (() => {
 			summer: Number(localSeason === 'Summer'),
 			autumn: Number(localSeason === 'Autumn'),
 			fallenLeafCover: Number(kind !== 'snow' && (localSeason === 'Winter' || localSeason === 'Autumn')),
+			christmasStockings,
 			localHour: local.hour,
 			localMinute: local.minute,
 		};
