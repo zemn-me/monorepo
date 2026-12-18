@@ -30,6 +30,7 @@ export async function catalogue(now: Date, languages: readonly string[] = []) {
 			!(event.until instanceof Date && event.until <= now)
 	);
 	const profile = {
+		initials: Bio.who.fullName.text.split(/\s+/).map(part => part[0]).join(''),
 		author: [Bio.who.firstName.text, Bio.who.lastName.text].join(' '),
 		host: Bio.officialWebsite.host,
 		biography: (inscriptionLanguage(languages) === 'zh'

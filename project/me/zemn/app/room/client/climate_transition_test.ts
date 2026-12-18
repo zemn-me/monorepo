@@ -53,3 +53,13 @@ test('clock hands and solar readings cross midnight and can change destination m
 	t.sample(100 + 1.5 * transitionMilliseconds);
 	expect(t.current).toEqual(initial);
 });
+
+test('mantel stockings follow the local civil date from December 10 through December 26', () => {
+	const london = { zone: 'Europe/London', season: 0 as const };
+	const ny = { ...london, zone: 'America/New_York' };
+	for (const date of ['2026-12-10', '2026-12-27']) {
+		const midnight = new Date(date + 'T00:00:00Z');
+		expect(studyClimate.state(midnight, london).christmasStockings).toBe(date.endsWith('10'));
+		expect(studyClimate.state(midnight, ny).christmasStockings).toBe(date.endsWith('27'));
+	}
+});
