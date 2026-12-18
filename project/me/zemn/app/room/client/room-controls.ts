@@ -1,3 +1,4 @@
+import { visitorLayer } from './visitor-layer.js';
 import type { createLetterEditor } from './letter-editor.js';
 import { createTrackedStride, type StepMotion } from './walking-motion.js';
 import { desktopWalk, frameTime } from './desktop-walk.js';
@@ -11,6 +12,7 @@ import type { createBookHandling } from './book-handling.js';
 import type { StudyAudio } from './room-audio.js';
 import { blocksFootprint, bureauX, bureauZ, floorMaterialAt, shell } from './room-dimensions.js';
 import { contactMaterial } from './contact-material.js';
+import { holdHeatPumpRemote } from './heat-pump-remote.js';
 import { firstSolidHit } from './room-raycast.js';
 import * as T from 'three';
 
@@ -66,7 +68,8 @@ export function createRoomControls({
 	bureauLight: ReturnType<typeof buildBureauLight>;
 }) {
 	const { bookcaseBounds } = bookcase;
-	const { drawers } = desk;
+	const { drawers, remote } = desk;
+	let handset: ReturnType<typeof holdHeatPumpRemote> | undefined;
 	const contact = new T.Vector3();
 	let tracking = false;
 	let viewerAvailable = false;
@@ -334,7 +337,7 @@ export function createRoomControls({
 		return true;
 	}
 	function mechanismAtRay(time = performance.now()) {
-		if (readReserved(time) || reading.isReading) return null;
+		if (readReserved(time) || handset || reading.isReading) return null;
 		const hit = ray.intersectObjects(
 			targets.filter(availableTarget),
 			false
@@ -420,10 +423,19 @@ export function createRoomControls({
 		else if (!doorway && !destination) open();
 	}
 	function putDownBook() {
+		if (handset) {
+			handset.putDown();
+			handset = undefined;
+			return true;
+		}
 		if (cancelPickup()) return true;
 		if (!pendingRead) return reading.putDownBook();
 		pendingRead = undefined;
 		return true;
+	}
+	function pressSwitch(obj: T.Object3D, time: number) {
+		sound?.switchSound(obj.getWorldPosition(contact), false);
+		obj.userData.pressSwitch(time);
 	}
 	function pick(
 		controller: T.Object3D | null = null,
@@ -432,6 +444,15 @@ export function createRoomControls({
 	) {
 		if (readReserved(time) || (session && !viewerAvailable)) return;
 		if (letter?.active) { letter.pick(ray); return; }
+		if (handset) {
+			remote.updateWorldMatrix(true, true);
+			ray.layers.set(visitorLayer);
+			const hit = ray.intersectObjects(remote.children, false)[0];
+			ray.layers.set(0);
+			if (hit?.object.userData.pressSwitch) pressSwitch(hit.object, time);
+			else if (!hit) putDownBook();
+			return;
+		}
 		const hit = selectedHit ?? (reading.isReading
 			? paperAtRay()
 			: ray.intersectObjects(targets.filter(availableTarget), false)[0]);
@@ -442,6 +463,13 @@ export function createRoomControls({
 			const solidHit = firstSolidHit(ray, scene, rig, held, floorTarget);
 			const blocked =
 				hit && blockedBySolid(hit, solidHit);
+			if (hit && !blocked && hit.object.parent === remote) {
+				desktop?.releaseForReading(time);
+				const hand = controller && session && [...session.inputSources].filter(source =>
+					source.targetRayMode === 'tracked-pointer').length > 1 ? controller : undefined;
+				handset = holdHeatPumpRemote(remote, camera, stage, session ? { viewer, rig, hand } : undefined);
+				return;
+			}
 			if (hit && !blocked && hit.object.userData.writeLetter && letter) {
 				desktop?.releaseForReading(time);
 				letter.open(viewer);
@@ -516,8 +544,7 @@ export function createRoomControls({
 			return;
 		}
 		if (data.pressSwitch) {
-			sound?.switchSound(obj.getWorldPosition(contact), false);
-			data.pressSwitch(time);
+			pressSwitch(obj, time);
 			return;
 		}
 
@@ -582,6 +609,9 @@ export function createRoomControls({
 					touch = undefined;
 					mechanism = null;
 				});
+				hand.addEventListener('disconnected', () => {
+					if (handset && remote.parent === hand) putDownBook();
+				});
 				hand.addEventListener('squeeze', () => {
 					if (!putDownBook()) {
 						ray.setFromXRController(hand);
@@ -601,6 +631,7 @@ export function createRoomControls({
 				renderer.setSize(w, h, false);
 				camera.aspect = w / h;
 				camera.updateProjectionMatrix();
+				handset?.fit();
 			};
 			observer = new ResizeObserver(resize);
 			observer.observe(stage);
@@ -627,21 +658,23 @@ export function createRoomControls({
 			desktop = desktopWalk(
 				el,
 				camera,
-				time => reading.isReading || !!pendingPickup || !!letter?.active || (time !== undefined && readReserved(time)),
+				time => !!handset || reading.isReading || !!pendingPickup || !!letter?.active || (time !== undefined && readReserved(time)),
 				canStand,
 				(x, z) => {
 					if (occupiedSeat && !blocksFootprint(occupiedSeat, x, z)) occupiedSeat = undefined;
 					return walkingGrounds && !inHouse(x, z) ? surfaceAt(x, z).height : 0;
 				},
 				stepAt,
-				(key, repeating) => !letter?.active && reading.readKey(key, repeating),
+				(key, repeating) => handset ? handset.key(key, button => pressSwitch(button, performance.now())) :
+					!letter?.active && reading.readKey(key, repeating),
 				time => { desktop!.aim(ray, centre, time); pick(null, null, time); },
 				event => {
 					if (!globeDrag) return false;
 					if (!(event.buttons & 1)) { cancelGlobe(); return false; }
 					moveGlobe(event.movementX, event.movementY);
 					return true;
-				}
+				},
+				() => handset ? stage.dataset.remoteHelp : stage.dataset.readingHelp
 			);
 			letter?.onShortcut(() => {
 				putDownBook();
@@ -704,8 +737,9 @@ export function createRoomControls({
 			};
 			el.onpointermove = e => {
 				if (readReserved(e.timeStamp)) return;
-				if (start && reading.isReading && Math.hypot(e.clientX - start.x, e.clientY - start.y) > 6 &&
-					reading.panBook(e.clientX - start.lastX, e.clientY - start.lastY)) {
+				if (start && Math.hypot(e.clientX - start.x, e.clientY - start.y) > 6 &&
+					(handset?.pan(e.clientX - start.lastX, e.clientY - start.lastY) ||
+						(reading.isReading && reading.panBook(e.clientX - start.lastX, e.clientY - start.lastY)))) {
 					start.panned = true;
 					start.lastX = e.clientX;
 					start.lastY = e.clientY;
@@ -721,6 +755,7 @@ export function createRoomControls({
 				}
 				if (
 					!start ||
+					handset ||
 					reading.isReading ||
 					start.leaf ||
 					start.mechanism
@@ -758,6 +793,7 @@ export function createRoomControls({
 				start = null;
 				aim(e);
 				if (drag > 6) {
+					if (handset) return;
 					if (mechanism) {
 						const data = mechanism.object.userData;
 						if (data.chartDrawer) data.chartDrawer.open = dy > 0;
@@ -774,7 +810,7 @@ export function createRoomControls({
 	}
 	return {
 		connect, putDownBook,
-		get bookInUse() { return !!pendingRead || !!pendingPickup || reading.isReading; },
+		get bookInUse() { return !!handset || !!pendingRead || !!pendingPickup || reading.isReading; },
 		get viewer() { return !session || viewerAvailable ? viewer : undefined; },
 		trackSteps,
 		advance(dt: number, elapsed: number, timestampMs: number) {
@@ -783,6 +819,8 @@ export function createRoomControls({
 			if (last >= 0) passage.splice(0, last + 1);
 		},
 		disconnect() {
+			handset?.putDown();
+			handset = undefined;
 			pointerEvents.abort();
 			cancelPickup();
 			desk.instruments.passageChanges.removeEventListener('change', passageChanged);
