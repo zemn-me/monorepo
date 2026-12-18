@@ -51,7 +51,7 @@ export async function openWikiBook(wiki: Wiki, signal: AbortSignal, current: () 
 	const measure = document.createElement('canvas').getContext('2d')!;
 	const titles = new Map(index.pages.map(page => [page.id, page.title]));
 	const chapters = index.pages.map(({ id, title }) => ({
-		id, title, requested: false, pages: [{ label: title, loading: true, pages: [[text('Reading article…')]] }] as BookSpread[],
+		id, title, requested: false, pages: [{ label: title, loading: 'continuation', pages: [[text('Reading article…')]] }] as BookSpread[],
 	}));
 	let openings: BookSpread[] = [];
 	function bindChapters() {

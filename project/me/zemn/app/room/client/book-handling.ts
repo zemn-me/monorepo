@@ -47,6 +47,7 @@ export function createBookHandling(
 	let framedOpening: BookSpread | undefined;
 	const pan = new T.Vector2();
 	const pendingSpreads: number[] = [];
+	let waitingForNextSpread = false;
 	const rapidLeafSeconds = 0.08;
 	let referenceFolio: number | undefined;
 	function referencedSpread() {
@@ -203,6 +204,7 @@ export function createBookHandling(
 			sheet.redraw(() => {});
 		}
 		pendingSpreads.length = 0;
+		waitingForNextSpread = false;
 		linkAreas.length = 0;
 		keyboardLinks = [];
 		selectedLink = -1;
@@ -466,6 +468,10 @@ export function createBookHandling(
 				spreads = next;
 				spreadIndex = Math.min(spreadIndex, spreads.length - 1);
 				printHeld();
+				if (waitingForNextSpread && !returnRequested) {
+					waitingForNextSpread = false;
+					turnPage(1);
+				}
 			}
 		}
 		if (screenFrame && (camera.aspect !== screenAspect || Math.max(1, viewport.clientHeight) !== screenHeight))
@@ -551,6 +557,13 @@ export function createBookHandling(
 			referenceFolio = undefined;
 			return;
 		}
+		if (direction > 0 && spreads[next]?.loading === 'continuation') {
+			source?.userData.readRegisterPage?.(next);
+			waitingForNextSpread = true;
+			pendingSpreads.length = 0;
+			referenceFolio = undefined;
+			return;
+		}
 		turnPaper(next, direction, now, rapid);
 		return true;
 	}
@@ -570,6 +583,7 @@ export function createBookHandling(
 		if (phase !== 'reading' && phase !== 'opening' && phase !== 'approach') return;
 		// A manual turn takes over from the leaf currently in flight.
 		referenceFolio = undefined;
+		if (direction < 0) waitingForNextSpread = false;
 		const previous = pendingSpreads.at(-1) ?? spreadIndex;
 		const next = previous + direction;
 		if (direction > 0 && spreads[previous]?.loading) return;
