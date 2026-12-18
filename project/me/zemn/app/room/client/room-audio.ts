@@ -6,7 +6,9 @@ import type { ContactMaterial } from './contact-material.js';
 import { shell, studyWindows } from './room-dimensions.js';
 import type { Climate } from './weather.js';
 import { createRoomAcoustics, type Point } from './room-acoustics.js';
-import * as synth from './synthesis.js';
+import { sampleRate, type WalkingMaterial } from './synthesis.js';
+import { audioBuffer, createSoundRenderer } from './sound-renderer.js';
+import type { SoundRequest } from './sound-worker.js';
 import { soundLevels, sourceGain, type SoundLevel } from './sound-levels.js';
 
 export function createStudyAudio() {
@@ -14,6 +16,11 @@ export function createStudyAudio() {
 	if (!Context) return null;
 	let ctx: AudioContext | undefined;
 	let acoustics: ReturnType<typeof createRoomAcoustics> | undefined;
+	let renderer: ReturnType<typeof createSoundRenderer> | undefined;
+	let responseReady = false;
+	const retryLoops = new Set<() => void>();
+	let epoch = 0;
+	let active = !document.hidden;
 	let closed = false,
 		lastBeat = -1,
 		nextRain = 0,
@@ -23,7 +30,7 @@ export function createStudyAudio() {
 		...studyWindows.map(({x, z, yaw, width}) => ({
 			position: { x, y: 1.55, z },
 			normal: [Math.sin(yaw), Math.cos(yaw)] as const,
-			render: synth.rainOnGlass(),
+			glass: true,
 			profile: soundLevels.rainGlass,
 			gain: Math.sqrt(width / studyWindows.reduce((total, w) => total + w.width, 0)),
 		})),
@@ -37,18 +44,29 @@ export function createStudyAudio() {
 		).map(([position, normal]) => ({
 			normal,
 			position,
-			render: synth.rainThroughWall(),
+			glass: false,
 			profile: soundLevels.rainWall,
 			gain: 1,
 		})),
 	];
 	const events = new AbortController();
 	async function unlock() {
-		if (closed || document.hidden) return;
+		if (closed || !active || document.hidden) return;
 		try {
 			if (!ctx) {
 				ctx = new Context();
 				acoustics = createRoomAcoustics(ctx);
+			}
+			if (!renderer || renderer.closed) {
+				renderer = createSoundRenderer();
+				const context = ctx;
+				if (!responseReady) renderer.request(['reverb', ctx.sampleRate], channels => {
+					if (closed || !channels) return;
+					acoustics!.setResponse(audioBuffer(context, channels, context.sampleRate));
+					responseReady = true;
+				});
+				for (const retry of retryLoops) retry();
+				retryLoops.clear();
 			}
 			if (ctx.state !== 'running') await ctx.resume();
 		} catch {
@@ -59,42 +77,23 @@ export function createStudyAudio() {
 		document.addEventListener(type, unlock, { signal: events.signal });
 	let passing: ReturnType<typeof soundTrain> | undefined;
 	let buffers: ReturnType<typeof trainBuffers> | undefined;
-	let pressure: ReturnType<typeof synth.trainPressure> | undefined;
-	let preparation: MessageChannel | undefined;
-	function stopPreparing() {
-		preparation?.port1.close();
-		preparation?.port2.close();
-		preparation = undefined;
-	}
+	let preparation: number | undefined;
 	function prepareTrain(context: AudioContext) {
-		if (preparation !== undefined) return;
-		const render = pressure ??= synth.trainPressure();
-		const channel = preparation = new MessageChannel();
-		// Posting a task yields to rendering without the minimum delay that
-		// browsers impose on a chain of nested timers.
-		channel.port1.onmessage = () => {
-			if (preparation !== channel) return;
-			if (closed || document.hidden || context.state !== 'running') {
-				stopPreparing();
-				return;
-			}
-			const pcm = render();
-			if (pcm) {
-				buffers = trainBuffers(context,pcm);
-				pressure = undefined;
-				stopPreparing();
-			} else channel.port2.postMessage(null);
-		};
-		channel.port2.postMessage(null);
+		if (preparation !== undefined || !renderer || renderer.closed) return;
+		preparation = renderer.request(['train', context.sampleRate], channels => {
+			preparation = undefined;
+			if (channels) buffers = trainBuffers(context, channels);
+		});
 	}
 	function stopTrain() {
-		stopPreparing();
+		if (preparation !== undefined) renderer?.pauseTrain(preparation);
+		preparation = undefined;
 		passing?.close();
 		passing = undefined;
 	}
 	function train(seconds: number | undefined, ear: Point, openArea: number,
 		weather: TrainWeather, terrain: TerrainHeight) {
-		if (!ctx || !acoustics || closed || ctx.state !== 'running' || document.hidden ||
+		if (!ctx || !acoustics || !active || closed || ctx.state !== 'running' || document.hidden ||
 			seconds === undefined) {
 			if (passing || preparation !== undefined) stopTrain();
 			return;
@@ -110,6 +109,9 @@ export function createStudyAudio() {
 		passing.update(seconds,ear,openArea,weather,terrain);
 	}
 	function pause() {
+		active = false;
+		epoch++;
+		rainPending = false;
 		stopTrain();
 		if (ctx?.state === 'running') ctx.suspend().catch(() => {});
 	}
@@ -117,7 +119,7 @@ export function createStudyAudio() {
 		'visibilitychange',
 		() => {
 			if (document.hidden) pause();
-			else if (ctx) unlock();
+			else { active = true; if (ctx) unlock(); }
 		},
 		{ signal: events.signal }
 	);
@@ -125,47 +127,77 @@ export function createStudyAudio() {
 	window.addEventListener(
 		'pageshow',
 		() => {
+			active = !document.hidden;
 			if (ctx) unlock();
 		},
 		{ signal: events.signal }
 	);
-	if (navigator.userActivation?.isActive) unlock();
 
+	// Callers can automate gain and pitch while the PCM is in flight. Releasing
+	// a drawer or extinguishing a fire before its loop arrives cancels the start.
 	function play(
-		generate: () => Float32Array,
+		sound: SoundRequest | Float32Array,
 		pos: Point & {openAir?:boolean},
 		profile: SoundLevel,
 		gain = 1,
 		rate = 1,
-		when = 0,
+		when?: number,
 		loop = false
 	) {
-		if (closed || ctx?.state !== 'running' || !acoustics) return;
-		const source = ctx.createBufferSource(),
-			volume = ctx.createGain();
-		const samples = generate();
-		const buffer = ctx.createBuffer(1, samples.length, synth.sampleRate);
-		buffer.getChannelData(0).set(samples);
-		source.buffer = buffer;
+		if (closed || !active || document.hidden || ctx?.state !== 'running' || !acoustics || !renderer || (!loop && renderer.closed)) return;
+		const context = ctx, room = acoustics, requested = epoch;
+		const requestedAt = when ?? context.currentTime;
+		const source = context.createBufferSource(), volume = context.createGain();
+		const position = {...pos};
 		source.playbackRate.value = rate;
 		source.loop = loop;
 		volume.gain.value = gain;
-		const calibration = ctx.createGain();
-		calibration.gain.value = sourceGain(profile);
-		source.connect(calibration).connect(volume);
-		const release = acoustics.connect(volume, pos);
-		source.onended = () => {
-			source.disconnect();
-			calibration.disconnect();
-			volume.disconnect();
-			release();
+		let started = false, cancelled = false;
+		function start(samples?: Float32Array) {
+			if (!samples || cancelled || closed) return;
+			if (!loop && (requested !== epoch || document.hidden || context.state !== 'running' ||
+				context.currentTime - requestedAt >= samples.length / (sampleRate * rate))) return;
+			source.buffer = audioBuffer(context, [samples], sampleRate);
+			const calibration = context.createGain();
+			calibration.gain.value = sourceGain(profile);
+			source.connect(calibration).connect(volume);
+			const release = room.connect(volume, position);
+			source.onended = () => {
+				source.disconnect();
+				calibration.disconnect();
+				volume.disconnect();
+				release();
+			};
+			// A scheduled clock stroke belongs to its beat even when synthesis
+			// finishes late. Unscheduled gestures retain their initial attack.
+			const now = context.currentTime;
+			const offset = !loop && when !== undefined ? Math.max(0, now - when) * rate : 0;
+			source.start(Math.max(now, when ?? now), offset);
+			started = true;
+		}
+		function render() {
+			if (sound instanceof Float32Array) start(sound);
+			else renderer!.request(sound, channels => {
+				// A failed worker can be reopened on a gesture. Only voices
+				// still held open by the scene should be retried then.
+				if (!channels && loop && !closed && !cancelled) retryLoops.add(render);
+				else start(channels?.[0]);
+			});
+		}
+		render();
+		return {
+			source, volume,
+			stop(at = 0) {
+				cancelled = true;
+				retryLoops.delete(render);
+				if (started) source.stop(at);
+			},
 		};
-		source.start(when);
-		return { source, volume };
 	}
 	let draft: ReturnType<typeof play>;
 	let blower: ReturnType<typeof play>;
 	let blowerLevel = 0;
+	let rainPending = false;
 	function updateBlower(position: Point, load: number) {
 		if (!ctx) return;
 		const level = Math.round(load * 40) / 40;
@@ -173,7 +205,7 @@ export function createStudyAudio() {
 		blowerLevel = level;
 		const now = ctx.currentTime;
 		if (level && !blower)
-			blower = play(synth.blower, position, soundLevels.blowerHigh, 0, 0.72, now, true);
+			blower = play(['blower'], position, soundLevels.blowerHigh, 0, 0.72, now, true);
 		if (!blower) return;
 		// The remote requests quiet, low and high at loads .22, .35 and 1.
 		const dbA =
@@ -191,7 +223,7 @@ export function createStudyAudio() {
 			0.45
 		);
 		if (!level) {
-			blower.source.stop(now + 1.8);
+			blower.stop(now + 1.8);
 			blower = undefined;
 		}
 	}
@@ -209,11 +241,11 @@ export function createStudyAudio() {
 		wind: Wind,
 		ms: number
 	) {
-		if (closed || ctx?.state !== 'running' || document.hidden) return;
+		if (closed || !active || ctx?.state !== 'running' || document.hidden || !renderer) return;
 		acoustics?.update(eye, forward, up);
 		updateBlower(unit, load);
 		if (fireLevel > 0 && !draft)
-			draft = play(synth.fireDraft, hearth, soundLevels.fireDraft, 0, 1, 0, true);
+			draft = play(['fireDraft'], hearth, soundLevels.fireDraft, 0, 1, 0, true);
 		if (draft) {
 			draft.source.playbackRate.setTargetAtTime(1 + 0.15 * draught.draw, ctx.currentTime, 0.18);
 			draft.volume.gain.setTargetAtTime(
@@ -222,12 +254,12 @@ export function createStudyAudio() {
 				0.12
 			);
 			if (!fireLevel) {
-				draft.source.stop(ctx.currentTime + 0.6);
+				draft.stop(ctx.currentTime + 0.6);
 				draft = undefined;
 			}
 		}
 		if (fireLevel > 0.1 && ctx.currentTime >= nextCrackle) {
-			play(synth.fireCrackle, hearth, soundLevels.fireCrackle, fireLevel);
+			play(['fireCrackle'], hearth, soundLevels.fireCrackle, fireLevel);
 			nextCrackle = ctx.currentTime + (0.22 + Math.random() * 1.7) / (1 + 0.5 * draught.heat);
 		}
 		const beat = Math.ceil(ms / 1000),
@@ -235,7 +267,7 @@ export function createStudyAudio() {
 		if (beat !== lastBeat) {
 			// Schedule ahead on the audio clock, including when a visual frame runs long.
 			play(
-				() => synth.escapement(beat % 2 === 0),
+				['clock', beat % 2 === 0],
 				clock,
 				soundLevels.clock,
 				1,
@@ -246,49 +278,42 @@ export function createStudyAudio() {
 		}
 		const level =
 			weather.kind === 'rain' ? 10 ** (((weather.wet - 0.6) * 12) / 20) : 0;
-		if (level && nextRain < ctx.currentTime + 0.15) {
-			const when = Math.max(ctx.currentTime + 0.015, nextRain);
-			for (const {
-				position,
-				render,
-				profile,
-				gain,
-				normal,
-			} of rainSurfaces) {
-				const exposure = rainExposure(wind, normal[0], normal[1]);
-				const voice = play(
-					() => render(weather.wet * exposure),
-					position,
-					profile,
-					level * gain * Math.sqrt(exposure),
-					1,
-					when
-				);
-				if (voice) nextRain = when + voice.source.buffer!.duration;
-			}
+		if (level && !renderer.closed && !rainPending && nextRain < ctx.currentTime + 0.15) {
+			const context = ctx, requested = epoch;
+			const exposure = rainSurfaces.map(({normal}) => rainExposure(wind, normal[0], normal[1]));
+			rainPending = true;
+			renderer.request(['rain', rainSurfaces.map(({glass}, i) => ({glass, wet: weather.wet * exposure[i]!}))], channels => {
+				if (requested !== epoch) return;
+				rainPending = false;
+				if (!channels || closed || !active || document.hidden || context.state !== 'running') return;
+				const when = Math.max(context.currentTime + 0.015, nextRain);
+				for (const [i, {position, profile, gain}] of rainSurfaces.entries()) {
+					play(channels[i]!, position, profile, level * gain * Math.sqrt(exposure[i]!), 1, when);
+				}
+				nextRain = when + channels[0]!.length / sampleRate;
+			});
 		}
 	}
-	const footfall = synth.createStudyWalker();
-	function step(pos: Point, material: synth.WalkingMaterial, openAir: boolean, side: 1 | -1, motion?: StepMotion) {
+	function step(pos: Point, material: WalkingMaterial, openAir: boolean, side: 1 | -1, motion?: StepMotion) {
 		const profile=openAir && material==='wood' ? soundLevels.outdoorBoards : soundLevels.footstep[material];
-		play(() => footfall(material, side, motion), {...pos,openAir}, profile);
+		play(['step', material, side, motion], {...pos,openAir}, profile);
 	}
 	function tap(pos: Point, material: ContactMaterial) {
-		play(() => synth.surfaceTap(material), pos, soundLevels.tap[material]);
+		play(['tap', material], pos, soundLevels.tap[material]);
 	}
 	function paper(pos: Point, durationSeconds = 0.36) {
-		play(() => synth.pageTurn(durationSeconds), pos, soundLevels.page);
+		play(['paper', durationSeconds], pos, soundLevels.page);
 	}
 	function book(pos: Point, grams: number, settingDown: boolean) {
 		const profile = settingDown ? soundLevels.bookDown : soundLevels.bookUp;
 		play(
-			() => synth.binding(grams, settingDown),
+			['book', grams, settingDown],
 			pos,
 			profile,
 			Math.min(1.5, Math.sqrt(grams / 140))
 		);
 	}
-	const sliding = new Map();
+	const sliding = new Map<object, NonNullable<ReturnType<typeof play>>>();
 	function drawer(
 		key: object,
 		pos: Point,
@@ -304,7 +329,7 @@ export function createStudyAudio() {
 		const level = Math.sqrt(span);
 
 		if (moving) {
-			const slide = play(synth.runner, pos, soundLevels.drawerSlide, level, pitch, 0, true);
+			const slide = play(['runner'], pos, soundLevels.drawerSlide, level, pitch, 0, true);
 			if (slide) {
 				slide.volume.gain.setValueAtTime(0, ctx.currentTime);
 				slide.volume.gain.linearRampToValueAtTime(
@@ -313,12 +338,12 @@ export function createStudyAudio() {
 				);
 				sliding.set(key, slide);
 			}
-		} else {
+		} else if (track) {
 			track.volume.gain.setTargetAtTime(0, ctx.currentTime, 0.009);
-			track.source.stop(ctx.currentTime + 0.05);
+			track.stop(ctx.currentTime + 0.05);
 			sliding.delete(key);
 			play(
-				synth.drawerStop,
+				['drawerStop'],
 				pos,
 				closing ? soundLevels.drawerClose : soundLevels.drawerOpen,
 				level,
@@ -328,30 +353,32 @@ export function createStudyAudio() {
 	}
 	function hood(pos: Point, opening: boolean) {
 		if (opening) switchSound(pos, false);
-		play(synth.runner, pos, soundLevels.drawerSlide, 0.4, 2.6);
+		play(['runner'], pos, soundLevels.drawerSlide, 0.4, 2.6);
 	}
 	function lockedDrawer(pos: Point) {
-		play(synth.lockedDrawerPull, pos, soundLevels.lockedDrawer);
+		play(['lockedDrawerPull'], pos, soundLevels.lockedDrawer);
 	}
 	function switchSound(pos: Point, chain: boolean) {
 		const profile = chain ? soundLevels.chain : soundLevels.wallSwitch;
-		play(() => synth.lightSwitch(chain), pos, profile);
+		play(['switch', chain], pos, profile);
 	}
 	function close() {
 		if (closed) return;
 		closed = true;
 		events.abort();
-		pressure = undefined;
+		renderer?.close();
+		retryLoops.clear();
 		buffers = undefined;
 		stopTrain();
-		draft?.source.stop();
-		blower?.source.stop();
+		draft?.stop();
+		blower?.stop();
 		acoustics?.close();
 		if (ctx) {
 			ctx.onstatechange = null;
 			ctx.close().catch(() => {});
 		}
 	}
+	if (navigator.userActivation?.isActive) unlock();
 	return {
 		train, stopTrain,
 		unlock,

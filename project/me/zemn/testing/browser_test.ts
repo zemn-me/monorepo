@@ -25,7 +25,7 @@ function serviceOrigin(service: string) {
 }
 
 describe('zemn.me website', () => {
-	it('plays the west valley whistle through the deployed room content security policy', async () => {
+	it('plays the west valley whistle and schedules fresh clock strokes in the deployed room', async () => {
 		// This test measures audio. Skip drawing pixels on the GPU-less CI runner
 		// while keeping the real renderer, frame loop and deployed script policy.
 		const browser = Driver('--use-angle=swiftshader','--enable-unsafe-swiftshader','--disable-gl-drawing-for-tests')
@@ -41,6 +41,11 @@ describe('zemn.me website', () => {
 				const start = AudioBufferSourceNode.prototype.start;
 				AudioBufferSourceNode.prototype.start = function (when, ...args) {
 					const result = start.call(this, when, ...args);
+					if (!this.loop && this.buffer?.duration === 0.25) {
+						const samples = this.buffer.getChannelData(0);
+						const energy = samples.reduce((sum, value) => sum + value * value, 0);
+						if (energy > 0 && when >= this.context.currentTime) performance.mark('study clock stroke', {detail: {when, energy}});
+					}
 					// Unfreeze the test's civil clock once the synthesized whistle is ready.
 					if (!this.loop && this.buffer?.duration === 2.3 && !performance.getEntriesByName('valley whistle started').length)
 						performance.mark('valley whistle started');
@@ -107,6 +112,19 @@ describe('zemn.me website', () => {
 			await browser.wait(() => browser.executeScript<boolean>(
 				"return performance.getEntriesByName('heard valley whistle').length > 0;"
 			), 45000, 'No whistle reached the destination through the west window');
+			// The civil clock advances from the first whistle. Software rendering
+			// can skip a visual second, but the next stroke still falls on a beat.
+			await browser.wait(() => browser.executeScript<boolean>(`
+				const heard = performance.getEntriesByName('heard valley whistle')[0];
+				const strokes = performance.getEntriesByName('study clock stroke')
+					.filter(mark => mark.startTime > heard.startTime);
+				return strokes.some(({detail}, index) => {
+					const previous = strokes[index - 1]?.detail;
+					if (!previous || previous.energy === detail.energy) return false;
+					const elapsed = detail.when - previous.when;
+					return elapsed > 0.8 && Math.abs(elapsed - Math.round(elapsed)) < 0.1;
+				});
+			`), 45000, 'Fresh clock strokes were not scheduled on successive audible beats');
 		} finally {
 			await browser.quit();
 		}

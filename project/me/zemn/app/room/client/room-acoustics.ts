@@ -1,4 +1,4 @@
-import { floorMaterialAt, rugs, shell, studyWindows, windowHead, windowSill } from './room-dimensions.js';
+import { floorMaterialAt, shell, studyWindows, windowHead, windowSill } from './room-dimensions.js';
 
 export type Point = { x: number; y: number; z: number };
 const planes = [
@@ -52,42 +52,6 @@ export function firstReflections(source: Point, listener: Point) {
 	});
 }
 
-function diffuseResponse(ctx: BaseAudioContext) {
-	const width = shell.west - shell.east,
-		depth = shell.north - shell.south;
-	const volume = width * depth * shell.ceiling;
-	const area = 2 * (width * depth + (width + depth) * shell.ceiling);
-	// Sabine decay with estimated furnished-room absorption, including the rug.
-	const absorption =
-		0.13 * area +
-		0.35 * rugs.reduce((sum, rug) => sum + rug.width * rug.depth, 0) +
-		13;
-	const rt60 = (0.161 * volume) / absorption;
-	const onset = (2 * ((4 * volume) / area)) / 343;
-	const rate = ctx.sampleRate;
-	const buffer = ctx.createBuffer(2, Math.ceil((onset + rt60) * rate), rate);
-	for (let ch = 0; ch < 2; ch++) {
-		const out = buffer.getChannelData(ch);
-		let low = 0,
-			energy = 0;
-		const alpha = 1 - Math.exp((-2 * Math.PI * 1900) / rate);
-		for (let i = Math.ceil(onset * rate); i < out.length; i++) {
-			const t = i / rate - onset;
-			const noise = Math.random() * 2 - 1;
-			low += alpha * (noise - low);
-			const sample =
-				Math.min(1, t / 0.016) *
-				(low * 10 ** ((-3 * t) / rt60) +
-					(noise - low) * 10 ** ((-3 * t) / (0.55 * rt60)));
-			out[i] = sample;
-			energy += sample * sample;
-		}
-		const gain = 0.15 / Math.sqrt(energy);
-		for (let i = 0; i < out.length; i++) out[i] = out[i]! * gain;
-	}
-	return buffer;
-}
-
 // Equal-power panning uses horizontal azimuth only. Fold the vertical and
 // fore/aft components into the median plane so the ear axis and the actual
 // propagation distance are preserved, including for a shoe beneath the ear.
@@ -100,7 +64,6 @@ export function positionAcousticPath(pan: Pick<PannerNode, 'setPosition'>, point
 export function createRoomAcoustics(ctx: BaseAudioContext) {
 	const late = ctx.createConvolver();
 	late.normalize = false;
-	late.buffer = diffuseResponse(ctx);
 	late.connect(ctx.destination);
 	// The inverse panner is unity at its near limit. Reference the mix
 	// to one metre while allowing a held page to grow louder at the ear.
@@ -186,6 +149,9 @@ export function createRoomAcoustics(ctx: BaseAudioContext) {
 	}
 	const emitters = new Map<string, ReturnType<typeof emitter>>();
 	return {
+		setResponse(buffer: AudioBuffer) {
+			late.buffer = buffer;
+		},
 		movingDirect(node: AudioNode, point: Point) {
 			const direct = panner(point);
 			const source = pathPositions.get(direct)!;
