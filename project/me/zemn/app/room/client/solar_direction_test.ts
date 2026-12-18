@@ -1,5 +1,6 @@
 import { getSeason } from '#root/ts/time/season.js';
 import { expect, test } from '@jest/globals';
+import { localSky } from './night-sky.js';
 import { studyClimate } from './weather.js';
 import * as T from 'three';
 import { buildGarden, solarDirection } from './garden.js';
@@ -114,4 +115,29 @@ test('the orchard changes gradually and can return to winter mid-transition', ()
 	expect(draw(3 * transitionMilliseconds)).toEqual([
 		crown.instanceMatrix.count, litter.instanceMatrix.count, 0xd8a567,
 	]);
+});
+
+test('the Dallas eclipse places the lunar disc high in the south-southwest', () => {
+	// Maximum totality in Dallas, 2024 April 8, 13:42 CDT.
+	const sky = localSky(new Date('2024-04-08T18:42:26Z'), 32.78, -96.8);
+	expect(T.MathUtils.radToDeg(Math.asin(sky.moon.y))).toBeCloseTo(64.6, 1);
+	const bearing = T.MathUtils.euclideanModulo(Math.atan2(-sky.moon.x, sky.moon.z), 2*Math.PI);
+	expect(T.MathUtils.radToDeg(bearing)).toBeCloseTo(187.9, 1);
+	expect(T.MathUtils.radToDeg(2*sky.moonRadius)).toBeCloseTo(.56, 2);
+});
+
+test('the celestial north pole rises above London and falls below the Sydney horizon', () => {
+	const date = new Date('2026-12-18T00:00:00Z');
+	function poleAltitude(latitude: number, longitude: number) {
+		const pole = new T.Vector3(0,0,1).applyMatrix3(localSky(date, latitude, longitude).horizon);
+		return T.MathUtils.radToDeg(Math.asin(pole.y));
+	}
+	expect(poleAltitude(51.5, -.1)).toBeCloseTo(51.5, 0);
+	expect(poleAltitude(-33.87, 151.21)).toBeCloseTo(-33.87, 0);
+});
+
+test('the midnight dial selects the sky for local midnight across the date line', () => {
+	const date = new Date('2026-12-17T18:00:00Z');
+	const w = studyClimate.state(date, {zone: 'Pacific/Auckland', season: 2}, 'Midnight');
+	expect(new Date(w.skyEpoch).toISOString()).toBe('2026-12-17T11:00:00.000Z');
 });
