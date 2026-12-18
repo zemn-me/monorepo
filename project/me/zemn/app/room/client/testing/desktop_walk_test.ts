@@ -576,6 +576,28 @@ test('dragging the globe in mouse-look rotates it while the view stays fixed', a
 	}
 });
 
+test('dragging vertically away from the globe consumes the gesture', async () => {
+	const {globe, canvas, camera, scene, targets, advance, close} = await desktopRoom();
+	try {
+		camera.position.set(0, 1.61, 1);
+		camera.rotation.set(0, 0, 0);
+		globe.position.set(0, 1.61, 0);
+		scene.add(globe);
+		targets.push(globe);
+		scene.updateMatrixWorld(true);
+		const point = (y: number) => new MouseEvent('pointermove', {clientX: 50, clientY: y}) as PointerEvent;
+		canvas.onpointerdown!.call(canvas, point(50));
+		canvas.onpointermove!.call(canvas, point(95));
+		canvas.onpointermove!.call(canvas, point(50));
+		canvas.onpointerup!.call(canvas, point(50));
+		advance(0.05, 0.05);
+		expect(globe.rotation.y).toBe(0);
+		expect(camera.rotation.x).toBe(0);
+	} finally {
+		close();
+	}
+});
+
 test('a solid desk panel blocks dragging and tapping the globe behind it', async () => {
 	const {globe, canvas, camera, scene, targets, close} = await desktopRoom();
 	try {
