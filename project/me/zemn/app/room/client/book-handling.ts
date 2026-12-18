@@ -448,33 +448,34 @@ export function createBookHandling(
 		obj.getWorldPosition(contact);
 		sound.book(contact, ed.grams, settingDown);
 	}
+	function syncRegisterPages(now: number) {
+		if (!source?.userData.canRead || spreads === source.userData.edition.spreads) return;
+		// Keep the reader on the same leaf when a chapter or its index grows.
+		const next: BookSpread[] = source.userData.edition.spreads;
+		const firstContent = (book: BookSpread[]) => book.findIndex(s => !s.endpaper && !s.titleLeaf && !s.directory);
+		const first = firstContent(spreads);
+		function relocate(index: number) {
+			const leaf = spreads[index];
+			const retained = leaf ? next.indexOf(leaf) : -1;
+			return retained >= 0 ? retained : first >= 0 && index >= first ? index + firstContent(next) - first : index;
+		}
+		const shifted = relocate(spreadIndex) - spreadIndex;
+		spreadIndex += shifted;
+		for (let i = 0; i < pendingSpreads.length; i++) pendingSpreads[i] = pendingSpreads[i]! + shifted;
+		if (referenceFolio !== undefined)
+			referenceFolio = 2 * relocate(Math.floor(referenceFolio / 2)) + referenceFolio % 2;
+		spreads = next;
+		spreadIndex = Math.min(spreadIndex, spreads.length - 1);
+		printHeld();
+		if (waitingForNextSpread && !returnRequested) {
+			waitingForNextSpread = false;
+			if (referenceFolio !== undefined) startNextLeaf(now, true);
+			else turnPage(1);
+		}
+	}
 	function animate(now: number) {
 		if (!retainReadableBook()) return;
-		if (source?.userData.canRead) {
-			if (!leaf && spreads !== source.userData.edition.spreads) {
-				// A key-history continuation can grow the index before the held page.
-				const next: BookSpread[] = source.userData.edition.spreads;
-				const firstContent = (book: BookSpread[]) => book.findIndex(s => !s.endpaper && !s.titleLeaf && !s.directory);
-				const first = firstContent(spreads);
-				function relocate(index: number) {
-					const leaf = spreads[index];
-					const retained = leaf ? next.indexOf(leaf) : -1;
-					return retained >= 0 ? retained : first >= 0 && index >= first ? index + firstContent(next) - first : index;
-				}
-				spreadIndex = relocate(spreadIndex);
-				for (const [i, target] of pendingSpreads.entries()) pendingSpreads[i] = relocate(target);
-				if (referenceFolio !== undefined)
-					referenceFolio = 2 * relocate(Math.floor(referenceFolio / 2)) + referenceFolio % 2;
-				spreads = next;
-				spreadIndex = Math.min(spreadIndex, spreads.length - 1);
-				printHeld();
-				if (waitingForNextSpread && !returnRequested) {
-					waitingForNextSpread = false;
-					if (referenceFolio !== undefined) startNextLeaf(now, true);
-					else turnPage(1);
-				}
-			}
-		}
+		if (!leaf) syncRegisterPages(now);
 		if (screenFrame && (camera.aspect !== screenAspect || Math.max(1, viewport.clientHeight) !== screenHeight))
 			frameScreenBook();
 		if (source) {
@@ -534,6 +535,7 @@ export function createBookHandling(
 			leaf.bend(t);
 			if (t > 0) leafBent = true;
 			if (t === 1) {
+				syncRegisterPages(now);
 				const riffleContinues = referenceFolio !== undefined && referencedSpread() !== spreadIndex;
 				if (source && (pendingSpreads.length || riffleContinues)) {
 					binding.configure(source, spreadIndex);

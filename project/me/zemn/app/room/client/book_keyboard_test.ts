@@ -177,6 +177,26 @@ test('the private wiki opens selected articles, follows printed references and d
 	} finally { close(); }
 });
 
+test('queued manual turns traverse newly printed leaves in order', () => {
+	const { book, reader, ink, openToFirstSpread, close } = readingDesk();
+	const index = { label: 'Index', pages: [['Directory']] };
+	const first = { label: 'Garden', pages: [['Garden starts']] };
+	const last = { label: 'Library', pages: [['Library starts']] };
+	book.userData.canRead = () => true;
+	book.userData.edition = edition('wiki', [index, first, last], 'journal');
+	try {
+		openToFirstSpread();
+		reader.turnPage(1);
+		const second = { label: 'Garden', pages: [['Garden continues']] };
+		book.userData.edition = edition('wiki', [index, first, second, last], 'journal');
+		reader.turnPage(1);
+		const now = performance.now();
+		for (let i = 1; i <= 8; i++) reader.animate(now + i * 100);
+		expect(ink).toContain('Garden continues');
+		expect(ink).not.toContain('Library starts');
+	} finally { close(); }
+});
+
 test('a folio jump resumes past a slowly printed intervening wiki chapter', () => {
 	const { book, reader, ink, openToFirstSpread, frame, close } = readingDesk();
 	const directory = { label: 'Index', pages: [[]], directory: [[{ label: 'Final article', targets: [3] }]] };
