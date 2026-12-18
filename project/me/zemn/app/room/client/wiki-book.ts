@@ -63,7 +63,8 @@ export async function openWikiBook(wiki: Wiki, signal: AbortSignal, current: () 
 		});
 		if (!contents.length) contents.push(...paginate(measure, text('Index'), [text('No wiki articles yet.')]));
 		openings = indexedCabinetBook(front, text('Index'), contents, rows);
-		const folios = new Map(chapters.map(chapter => [chapter.id, 2 * openings.indexOf(chapter.pages[0]!) ]));
+		const firstArticle = openings.indexOf(contents[0]!);
+		const folios = new Map(chapters.map((chapter, i) => [chapter.id, 2 * (firstArticle + rows[i]!.spread)]));
 		const directory = 2 * openings.findIndex(s => s.directory);
 		for (const spread of contents) {
 			for (const link of spread.links ?? []) {

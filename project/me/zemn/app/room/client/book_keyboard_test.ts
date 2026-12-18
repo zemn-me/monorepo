@@ -146,7 +146,7 @@ test('the private wiki opens selected articles, follows printed references and d
 		reader.openItem(book, null); frame();
 		reader.turnPage(1); frame(); reader.turnPage(1); frame(); reader.turnPage(1); frame();
 		await Promise.resolve(); frame();
-		expect(requests).toEqual(['garden', 'library']);
+		expect(requests).toEqual(['garden']);
 		expect(reader.readKey('ArrowDown')).toBe('Garden · 6');
 		reader.turnPage(1); frame();
 		expect(ink).toContain('Beyond the stacks.');
@@ -154,6 +154,7 @@ test('the private wiki opens selected articles, follows printed references and d
 			reader.turnPage(1); frame();
 		}
 		expect(ink).toContain('See also');
+		await Promise.resolve(); frame();
 		const [x, y] = positions.get('Library')!;
 		reader.readSpread((x + 5) / 1536, 1 - (y - 8) / 864);
 		frame();
@@ -162,7 +163,8 @@ test('the private wiki opens selected articles, follows printed references and d
 		ink.length = 0;
 		delay = true;
 		expect(await book.userData.openRegister()).toBe(true);
-		book.userData.readRegisterPage(2);
+		const directory = book.userData.edition.spreads[2].directory;
+		book.userData.readRegisterPage(directory[0][1].targets[0]);
 		await awaitingArticle;
 		expect(requests).toHaveLength(4);
 		credential = { ...wiki };
