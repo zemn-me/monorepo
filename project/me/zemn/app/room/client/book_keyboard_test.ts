@@ -563,14 +563,15 @@ test('a short viewport keeps the held print visible between the eye and a close 
 
 test('magnification on a narrow screen opens right-hand prose at the start of its first line', () => {
 	const viewport = { clientHeight: 568 };
-	const { book, eye, reader, workshop, positions, openToFirstSpread, close } = readingDesk(viewport);
+	const { book, eye, reader, workshop, positions, canvas, openToFirstSpread, close } = readingDesk(viewport);
 	eye.aspect = 320 / viewport.clientHeight;
 	eye.updateProjectionMatrix();
 	book.userData.edition = edition('right', [{ label: 'Letter', pages: [[], ['Dear friend,']] }], 'journal');
 	try {
 		openToFirstSpread();
 		workshop.scene.updateMatrixWorld(true);
-		reader.readKey('+');
+		canvas.focus();
+		canvas.dispatchEvent(new KeyboardEvent('keydown', { key: '+', shiftKey: true, bubbles: true }));
 		workshop.scene.updateMatrixWorld(true);
 		const [x, y] = positions.get('Dear friend,')!;
 		const start = reader.spread.localToWorld(new T.Vector3((x / 1536 - 0.5) * 0.62, (0.5 - y / 864) * 0.35, 0)).project(eye);

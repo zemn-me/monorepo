@@ -145,7 +145,8 @@ export function desktopWalk(
 	window.addEventListener(
 		'keydown',
 		e => {
-			if (e.defaultPrevented || e.isComposing || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+			if (e.defaultPrevented || e.isComposing || e.ctrlKey || e.metaKey || e.altKey ||
+				(e.shiftKey && !(e.key === '+' && isReading()))) return;
 			if (e.target instanceof Element && e.target !== canvas && e.target !== document.body &&
 				e.target !== canvas.closest('dialog') && e.target !== canvas.parentElement) return;
 			if (!isReading(e.timeStamp) && e.target === canvas) {
