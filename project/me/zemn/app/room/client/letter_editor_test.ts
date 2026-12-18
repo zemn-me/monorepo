@@ -59,7 +59,7 @@ test('a dated sheet carries editable correspondence and dispatches only when sea
 		const at = sheet.localToWorld(new T.Vector3(0.11, -0.165, 0));
 		editor.pick(new T.Raycaster(viewer.position, at.clone().sub(viewer.position).normalize()));
 		expect(editor.active).toBe(false);
-		expect(handoffs[0]?.searchParams.get('body')).toBe(new Intl.DateTimeFormat(w.languages, {dateStyle:'long'}).format(new Date()) + '\r\n\r\n' + draft.body.replaceAll('\n', '\r\n'));
+		expect(handoffs[0]?.searchParams.get('body')).toBe(new Intl.DateTimeFormat(w.languages, {dateStyle:'long'}).format(new Date()) + '\r\n\r\n' + body.value.replaceAll('\n', '\r\n'));
 	} finally { editor.dispose(); root.remove(); }
 });
 
@@ -311,5 +311,31 @@ test('dragging in either direction selects a passage across a soft wrap and keep
 		body.dispatchEvent(new Event('input'));
 		expect(draft.body).toBe('a'.repeat(36) + 'ink' + 'b'.repeat(37));
 		expect(editor.active).toBe(true);
+	} finally { editor.dispose(); root.remove(); }
+});
+
+test('a deliberately blank letter survives laying it aside and replacing the editor until the visitor changes', () => {
+	const {w, root} = writingDesk();
+	const draft = new VisitorLetterDraft();
+	const makeEditor = () => createLetterEditor(w, root, draft, 'owner@example.org', undefined);
+	let editor = makeEditor();
+	const viewer = new T.PerspectiveCamera();
+	try {
+		editor.open(viewer);
+		const body = root.querySelector('textarea')!;
+		expect(body.value).toContain('Dear Thomas,');
+		body.value = '';
+		body.dispatchEvent(new Event('input'));
+		editor.close();
+		editor.open(viewer);
+		expect(body.value).toBe('');
+		editor.dispose();
+		editor = makeEditor();
+		editor.open(viewer);
+		const replacement = root.querySelector('textarea')!;
+		expect(replacement.value).toBe('');
+		draft.setVisitor('new writer');
+		editor.open(viewer);
+		expect(replacement.value).toContain('Dear Thomas,');
 	} finally { editor.dispose(); root.remove(); }
 });

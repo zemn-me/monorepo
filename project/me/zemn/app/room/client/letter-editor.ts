@@ -8,7 +8,7 @@ export function mailDraft(recipient: string, draft: LetterDraft) {
 	const address = recipient.split('@').map(encodeURIComponent).join('@');
 	const encode = (s: string) => encodeURIComponent(s.toWellFormed());
 	return 'mailto:' + address + '?subject=' + encode(draft.subject.replace(/[\r\n]+/g, ' ')) +
-		'&body=' + encode(draft.body.replace(/\r\n|\r|\n/g, '\r\n'));
+		'&body=' + encode((draft.body ?? '').replace(/\r\n|\r|\n/g, '\r\n'));
 }
 
 function manuscriptKey(e: KeyboardEvent, apple: boolean) {
@@ -72,7 +72,7 @@ export function createLetterEditor(w: SceneWorkshop, root: HTMLElement, draft: L
 		keyboard?.reset();
 	}
 	if (draft instanceof VisitorLetterDraft) draft.addEventListener('change', reset);
-	function updateAddress() { done.href = mailDraft(recipient, { subject: draft.subject, body: date + '\n\n' + draft.body }); }
+	function updateAddress() { done.href = mailDraft(recipient, { subject: draft.subject, body: date + '\n\n' + body.value }); }
 	function finish() {
 		if (!active || !recipient) return;
 		updateAddress();
@@ -114,9 +114,10 @@ export function createLetterEditor(w: SceneWorkshop, root: HTMLElement, draft: L
 			invoker = focused instanceof HTMLElement && focused !== document.body ? focused : root.querySelector('canvas');
 			date ||= new Intl.DateTimeFormat(w.languages, {dateStyle: 'long'}).format(new Date());
 			const greeting = w.text('Dear Thomas,') + '\n\n';
-			if (!draft.body) draft.body = greeting + '\n\n' + w.text('Yours,') + '\n';
+			const template = greeting + '\n\n' + w.text('Yours,') + '\n';
+			draft.body ??= template;
 			body.value = draft.body;
-			const insertion = body.value === greeting + '\n\n' + w.text('Yours,') + '\n' ? greeting.length : body.value.length;
+			const insertion = draft.body === template ? greeting.length : body.value.length;
 			body.setSelectionRange(insertion, insertion);
 			updateAddress();
 			paper ??= letterPaper(w, body, back, done, close, finish);
