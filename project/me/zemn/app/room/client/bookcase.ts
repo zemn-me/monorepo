@@ -104,7 +104,7 @@ export function buildBookcase(
 	const cabinet = fitCabinet(reserved);
 	// Photograph the fixed joinery before stocking or labelling the trays.
 	finishBookcase();
-	registers.restock(allocateCupboards(['Appointments', 'Key register'], campaignBay.width)[0]!);
+	registers.restock(allocateCupboards(['Appointments', 'Key register', 'Diary wiki'], campaignBay.width)[0]!);
 
 	// Pairs of brass index tabs on the shelf lips exchange the removable trays.
 	const shelfControls = keyboardHost?.ownerDocument.createElement('div');

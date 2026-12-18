@@ -1,5 +1,6 @@
 load("//bzl:rules.bzl", "bazel_lint")
 
+# gazelle:resolve typescript mdast //:node_modules/@types/mdast
 # gazelle:resolve typescript #root/project/me/zemn/app/room/terrain/farway-relief.js //project/me/zemn/app/room/terrain
 # gazelle:resolve typescript #root/project/me/zemn/app/experiments/freecad/modular_campaign_bookcase.json //project/me/zemn/app/experiments/freecad:meshes
 # gazelle:resolve typescript ../assets.js //project/me/zemn/app/room:asset_urls
@@ -125,6 +126,7 @@ ts_project(
         "walking-motion.ts",
         "wall-art.ts",
         "weather.ts",
+        "wiki-book.ts",
         "wind.ts",
         "window-rain.ts",
         "window-weather.ts",
@@ -136,8 +138,10 @@ ts_project(
     visibility = ["//:__subpackages__"],
     deps = [
         "//:node_modules/@fortawesome/free-solid-svg-icons",
+        "//:node_modules/@types/mdast",
         "//:node_modules/@types/node",
         "//:node_modules/@types/three",
+        "//:node_modules/remark",
         "//:node_modules/temporal-polyfill",
         "//:node_modules/three",
         "//project/me/zemn/api:ts_client_dts",
@@ -303,6 +307,7 @@ filegroup(
         "walking-motion.ts",
         "wall-art.ts",
         "weather.ts",
+        "wiki-book.ts",
         "wind.ts",
         "wind_test.ts",
         "window-rain.ts",

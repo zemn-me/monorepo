@@ -1,7 +1,7 @@
 import { journalFormat, minSpine } from './book-layout.js';
 import type { JournalVolume } from './journal-volume.js';
 
-export type CabinetVolume = 'Appointments' | 'Key register' | JournalVolume;
+export type CabinetVolume = 'Appointments' | 'Key register' | 'Diary wiki' | JournalVolume;
 const gap = 0.003, endMargin = 0.012;
 
 export function cabinetBinding(book: CabinetVolume) {

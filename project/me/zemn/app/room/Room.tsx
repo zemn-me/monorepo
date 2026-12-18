@@ -1,6 +1,6 @@
 import { VisitorLetterDraft } from './client/letter-draft.js';
 import { useQueryClient } from '@tanstack/react-query';
-import { callboxLogsScope, fetchCallboxEvents, readJournalVolume, useJournalVolumes, useFetchClient, useGetMeScopes } from '#root/project/me/zemn/hook/useZemnMeApi.js';
+import { callboxLogsScope, fetchCallboxEvents, journalWikiReader, readJournalVolume, useJournalVolumes, useFetchClient, useGetMeScopes } from '#root/project/me/zemn/hook/useZemnMeApi.js';
 import { enteredRoomHeadsets } from '#root/project/me/zemn/navigation/room-headset.js';
 import { useZemnMeAuth } from '#root/project/me/zemn/hook/useZemnMeAuth.js';
 import { useSessionClaims } from '#root/project/me/zemn/hook/server_session.js';
@@ -87,10 +87,11 @@ export function Room({ createReadingRoom, createStudyAudio }: {
 	const revision = overview(data => data.browse?.inventoryRevision, () => undefined, () => undefined);
 	const journal = useMemo(() => recordings && revision && journalZone && journalOwner
 		? { recordings, revision, zone: journalZone, owner: journalOwner } : undefined, [recordings, revision, journalZone, journalOwner]);
-	const identity = useRef({ claims: idToken ? claims : undefined, client, volumeKey, logs, journalOwner, journal });
+	const wiki = useMemo(() => journalOwner ? journalWikiReader(client) : undefined, [client, journalOwner]);
+	const identity = useRef({ claims: idToken ? claims : undefined, client, volumeKey, logs, journalOwner, journal, wiki });
 	useLayoutEffect(() => {
-		identity.current = { claims: idToken ? claims : undefined, client, volumeKey, logs, journalOwner, journal };
-	}, [idToken, claims, client, volumeKey, logs, journalOwner, journal]);
+		identity.current = { claims: idToken ? claims : undefined, client, volumeKey, logs, journalOwner, journal, wiki };
+	}, [idToken, claims, client, volumeKey, logs, journalOwner, journal, wiki]);
 	const subject = idToken ? claims?.sub : undefined;
 	const expiry = idToken ? claims?.exp : undefined;
 	useLayoutEffect(() => {
@@ -218,6 +219,7 @@ export function Room({ createReadingRoom, createStudyAudio }: {
 								: undefined;
 						},
 						logCredential: () => identity.current.logs ? identity.current.client : undefined,
+						get wiki() { return identity.current.wiki; },
 						get journal() { return identity.current.journal; },
 						refreshJournal: () => {
 							void queryClient.invalidateQueries({
