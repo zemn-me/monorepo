@@ -53,7 +53,7 @@ test.each([[0.25, 1], [1, 0.25]])(
 	}
 );
 
-async function desktopRoom(remote?: Group) {
+async function desktopRoom(remote?: Group, letter?: Parameters<typeof createRoomControls>[0]['letter']) {
 	const stage = document.createElement('div'), canvas = document.createElement('canvas');
 	const camera = new PerspectiveCamera();
 	const contacts: {z: number; material: string; motion?: StepMotion}[] = [];
@@ -116,7 +116,7 @@ async function desktopRoom(remote?: Group) {
 	globe.userData.action = 'globe';
 	const fixture = {
 		terrestrial: {spin(angle: number) { globe.rotation.y += angle; }},
-		stage, camera, scene, rig, floorTarget, targets, curtainBlocksVisitor: () => false, surfaceAt: () => ({height: 1.4, material: 'grass'}), renderer: {domElement: canvas, setSize() {}},
+		stage, camera, scene, rig, floorTarget, targets, letter, curtainBlocksVisitor: () => false, surfaceAt: () => ({height: 1.4, material: 'grass'}), renderer: {domElement: canvas, setSize() {}},
 		seats: [{x: -1, z: 0, halfX: 0.20, halfZ: 0.20}], fixtures: [], basket: new Object3D(), bookcase: {bookcaseBounds: {min: {x: 1.2}, max: {x: 2.7, z: -2.75}}}, reading, desk: {drawers: [], instruments, remote},
 		sound: {unlock() {}, tap() {}, switchSound() {}, step: (at: {z: number}, material: string, _outside: boolean, _side: number, motion?: StepMotion) => {
 			contacts.push({z: at.z, material, motion});
@@ -1516,4 +1516,36 @@ test('picking up the handset exposes working buttons and an outside tap returns 
 	} finally {
 		close();
 	}
+});
+
+test('a sheet opened during a drawer drag prevents that drag and subsequent drags from opening the drawer', async () => {
+	const letter = {active: false, beginPointer() { return undefined; }, resize() {}, onShortcut() {}, open() { this.active = true; }, close() { return false; }, aim() {}, pick() {}, dispose() {}};
+	const {canvas, camera, scene, targets, close} = await desktopRoom(undefined, letter);
+	try {
+		camera.position.set(0, 1.6, 0);
+		camera.rotation.set(0, 0, 0);
+		const front = new Mesh(new PlaneGeometry(1, 1), new MeshBasicMaterial());
+		const drawer = {open: false};
+		front.userData.chartDrawer = drawer;
+		front.position.set(0, 1.6, -0.24);
+		scene.add(front);
+		targets.push(front);
+		scene.updateMatrixWorld(true);
+		const down = () => {
+			const event = new MouseEvent('pointerdown', {clientX: 50, clientY: 50, cancelable: true}) as PointerEvent;
+			canvas.onpointerdown!.call(canvas, event);
+			return event;
+		};
+		const release = () => canvas.onpointerup!.call(canvas, new MouseEvent('pointerup', {clientX: 50, clientY: 72}) as PointerEvent);
+		down(); release();
+		expect(drawer.open).toBe(true);
+		drawer.open = false;
+		down();
+		letter.open();
+		release();
+		expect(drawer.open).toBe(false);
+		expect(down().defaultPrevented).toBe(true);
+		release();
+		expect(drawer.open).toBe(false);
+	} finally { close(); }
 });

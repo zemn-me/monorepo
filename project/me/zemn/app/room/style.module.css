@@ -92,40 +92,25 @@
 }
 
 [data-letter-overlay] { pointer-events: none; }
-.stage [data-room-letter],
-[data-letter-overlay] [data-room-letter] {
+/* Native input supplies IME, selection and the mobile keyboard for the ink on the 3D sheet. */
+:is(.stage, [data-letter-overlay]) [data-room-letter] {
+	position: absolute;
+	inset: 0 auto auto 0;
+	width: 1px;
+	height: 1px;
+	padding: 0;
+	margin: 0;
+	border: 0;
+	overflow: hidden;
+	clip-path: inset(50%);
+	pointer-events: none;
+}
+[data-letter-overlay] [data-letter-keyboard] {
+	position: absolute;
+	bottom: 1rem;
+	right: 1rem;
 	pointer-events: auto;
-	box-sizing: border-box;
-	width: min(30rem, 94vw);
-	max-height: 90dvh;
-	overflow: auto;
-	margin: auto;
-	inset: 0;
-	padding: 1.25rem;
-	border: 1px solid #876d46;
-	background: #f5ecd8;
-	color: #382d24;
-	font: 1rem Georgia, serif;
 }
-:is(.stage, [data-letter-overlay]) [data-room-letter] :is(input, textarea) {
-	display: block;
-	box-sizing: border-box;
-	width: 100%;
-	min-height: 44px;
-	margin: .25rem 0 .75rem;
-	padding: .5rem;
-	color: #30271f;
-	background: #fffaf0;
-	font: inherit;
-}
-:is(.stage, [data-letter-overlay]) [data-room-letter] textarea { height: min(11rem, 30dvh); }
-:is(.stage, [data-letter-overlay]) [data-room-letter] :is(button, a) {
-	display: inline-flex;
-	align-items: center;
-	min-height: 44px;
-	margin-right: .5rem;
-}
-:is(.stage, [data-letter-overlay]) [data-room-letter] a { color: #49351d; }
 .stage [data-letter-shortcut] {
 	position: absolute;
 	top: .75rem;
