@@ -451,7 +451,18 @@ test('south-wall pictures and their rail cords clear the heat pump and each othe
 	workshop.surface = (width, height) => ({ width, height, texture, redraw() {} });
 	buildHeatPump(workshop);
 	const photograph = new T.Texture({width: 1600, height: 1066} as HTMLImageElement);
-	hangWallArt(workshop, {} as HTMLImageElement, photograph);
+	const cat = new T.Texture({width: 1024, height: 683} as HTMLImageElement);
+	hangWallArt(workshop, {} as HTMLImageElement, photograph, cat);
+	const catFrame = scene.getObjectByName('Highgate Cemetery, Cat, Reclining')!;
+	expect(catFrame.getObjectByName('Picture cord')).toBeDefined();
+	const catBounds = new T.Box3().setFromObject(catFrame);
+	expect(catBounds.min.x).toBeGreaterThanOrEqual(shell.east - 0.001);
+	expect(catBounds.max.x).toBeLessThan(shell.east + 0.10);
+	expect(catBounds.max.z).toBeLessThan(shell.north);
+	expect(catBounds.min.z).toBeGreaterThan(1.8); // Past the palm table.
+	const catPrint = catFrame.children.find(part => part instanceof T.Mesh && part.material.map === cat) as T.Mesh<T.PlaneGeometry>;
+	expect(catPrint.geometry.parameters.height).toBeCloseTo(0.51, 6);
+	expect(catPrint.geometry.parameters.width).toBeCloseTo(0.765, 3);
 	scene.updateMatrixWorld(true);
 	const overmantel = scene.children.find(object => object.position.z > 0 && object.getObjectByName('Picture cord'))!;
 	const print = overmantel.children.find(part =>

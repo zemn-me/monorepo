@@ -63,6 +63,12 @@ const furnitureNotes = {
 		use: ['The night view hangs above the mantel in a ruled mount with a brass title plate.', '这幅夜景照片悬在壁炉台的烛光上方，衬卡带有细金线，下缘嵌有黄铜题签。'],
 		reference: { label: 'Zemn.me · Highgate', href: 'https://zemn.me/wallpaper.jpg' },
 	},
+	highgateCat: {
+		title: ['Highgate Cemetery, Cat, Reclining', '海格特公墓里的卧猫'],
+		provenance: ['Photographed by zemnmez at Highgate Cemetery.', 'zemnmez 摄于海格特公墓。'],
+		use: ['This companion to the Highgate night view hangs on the return wall to the left as you enter the study.', '这张照片挂在进入书房时左手边的墙上，与海格特夜景相伴。'],
+		reference: { label: 'zemnmez · Flickr', href: 'https://www.flickr.com/photos/zemnmez/14425518739/' },
+	},
 	sideTable: {
 		title: ['The cricket table', '三足圆几'],
 		provenance: ['The cricket table at Plas yn Rhiw, made about 1750–90, has a round top on three legs. This smaller version stands beside the sofa.', '普拉斯恩里乌庄园收藏的三足圆几制于约1750至1790年。沙发旁的小几沿用三足圆面的形制。'],
