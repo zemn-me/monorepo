@@ -376,6 +376,9 @@ export function createRoomControls({
 		return result;
 	}
 	let pendingPickup: { book: T.Object3D } | undefined;
+	function blockedBySolid(hit: T.Intersection, solid: T.Intersection | undefined) {
+		return !!solid && solid.distance + 0.018 < hit.distance;
+	}
 	function tapSolid(hit: T.Intersection | undefined) {
 		if (!(hit?.object instanceof T.Mesh)) return;
 		const materials = hit.object.material;
@@ -437,7 +440,7 @@ export function createRoomControls({
 			// Prevent reaching through a desk or a shelf to an object on the far side.
 			const solidHit = firstSolidHit(ray, scene, rig, held, floorTarget);
 			const blocked =
-				solidHit && hit && solidHit.distance + 0.018 < hit.distance;
+				hit && blockedBySolid(hit, solidHit);
 			if (hit && !blocked && hit.object.userData.writeLetter && letter) {
 				desktop?.releaseForReading(time);
 				letter.open(viewer);
@@ -673,7 +676,8 @@ export function createRoomControls({
 				if (mode === 'look') desktop!.aim(ray, centre, e.timeStamp);
 				else aim(e);
 				const mechanism = mechanismAtRay(e.timeStamp);
-				if (e.button === 0 && mechanism?.object.userData.action === 'globe') {
+				if (e.button === 0 && !letter?.active && !pendingPickup && mechanism?.object.userData.action === 'globe' &&
+					!blockedBySolid(mechanism, firstSolidHit(ray, scene, rig, held, floorTarget))) {
 					start = null;
 					globeDrag = {pointer: e.pointerId, lastX: e.clientX, offset: 0, moved: false};
 					if (mode !== 'look') el.setPointerCapture(e.pointerId);
@@ -722,7 +726,11 @@ export function createRoomControls({
 				if (globeDrag) {
 					if (globeDrag.pointer !== e.pointerId) return;
 					if (desktop?.pointerMode() === 'free') moveGlobe(e.clientX - globeDrag.lastX);
-					if (!globeDrag.moved && !readReserved(e.timeStamp)) terrestrial.spin(Math.PI / 9);
+					if (!globeDrag.moved) {
+						if (desktop?.pointerMode() === 'look') desktop.aim(ray, centre, e.timeStamp);
+						else aim(e);
+						pick(null, null, e.timeStamp);
+					}
 					cancelGlobe();
 					return;
 				}

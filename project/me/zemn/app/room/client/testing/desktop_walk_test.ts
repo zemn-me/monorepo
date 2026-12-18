@@ -576,6 +576,30 @@ test('dragging the globe in mouse-look rotates it while the view stays fixed', a
 	}
 });
 
+test('a solid desk panel blocks dragging and tapping the globe behind it', async () => {
+	const {globe, canvas, camera, scene, targets, close} = await desktopRoom();
+	try {
+		camera.position.set(0, 1.61, 1);
+		camera.rotation.set(0, 0, 0);
+		globe.position.set(0, 1.61, 0);
+		const panel = new Mesh(new PlaneGeometry(1, 1), new MeshBasicMaterial());
+		panel.position.set(0, 1.61, 0.5);
+		scene.add(globe, panel);
+		targets.push(globe);
+		scene.updateMatrixWorld(true);
+		const point = (x: number) => new MouseEvent('pointermove', {clientX: x, clientY: 50}) as PointerEvent;
+		canvas.onpointerdown!.call(canvas, point(50));
+		canvas.onpointermove!.call(canvas, point(65));
+		canvas.onpointerup!.call(canvas, point(65));
+		expect(globe.rotation.y).toBe(0);
+		canvas.onpointerdown!.call(canvas, point(50));
+		canvas.onpointerup!.call(canvas, point(50));
+		expect(globe.rotation.y).toBe(0);
+	} finally {
+		close();
+	}
+});
+
 test('a desktop selection releases an existing lock and late grants respect selection, editing and teardown', async () => {
 	const stage = document.createElement('div'), canvas = document.createElement('canvas');
 	stage.append(canvas);
