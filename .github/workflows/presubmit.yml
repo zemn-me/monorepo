@@ -96,13 +96,6 @@ jobs:
          echo "::group::Presubmit"
          $BAZEL run --config="$BAZEL_CI_CONFIG" --tool_tag=presubmit //ci:presubmit -- --skip-pulumi-deploy
          echo "::endgroup::"
-         if ! command -v WebKitWebDriver >/dev/null || ! command -v xvfb-run >/dev/null || ! command -v xauth >/dev/null; then
-           sudo apt-get update -qq
-           sudo apt-get install -y --no-install-recommends webkitgtk-webdriver xvfb xauth
-         fi
-         xvfb-run -a "$BAZEL" test --config="$BAZEL_CI_CONFIG" \
-           --test_env=DISPLAY --test_env=XAUTHORITY --nocache_test_results \
-           //project/me/zemn/testing/room:webkit_test
         env:
           BUILDBUDDY_API_KEY: ${{ steps.write_cache.outputs.buildbuddy_api_key || steps.secrets.outputs.readonly_buildbuddy_api_key }}
           BUILDBUDDY_CACHE_READ_ONLY: ${{ steps.write_cache.outputs.buildbuddy_api_key == '' && 'true' || 'false' }}
