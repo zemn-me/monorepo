@@ -92,6 +92,25 @@ function furniture(
 	};
 }
 
+test('the pocket timetable unfolds in the public drawer and folds before the drawer slides shut', () => {
+	const { desk, targets, advance } = furniture();
+	const drawer = desk.drawers[0]!;
+	const cover = drawer.drawer.getObjectByName('Pocket railway timetable')!;
+	expect(targets).toContain(cover);
+	desk.setDrawerOpen(0, true);
+	for (let i = 0; i < 16; i++) advance();
+	const folded = cover.getWorldPosition(new T.Vector3());
+	cover.userData.useFitting();
+	for (let i = 0; i < 12; i++) advance();
+	expect(cover.getWorldPosition(new T.Vector3()).x).toBeLessThan(folded.x - 0.13);
+	desk.setDrawerOpen(0, false);
+	advance();
+	expect(drawer.travel).toBeCloseTo(0.34);
+	for (let i = 0; i < 30; i++) advance();
+	expect(drawer.travel).toBe(0);
+	expect(cover.getWorldPosition(new T.Vector3()).x).toBeCloseTo(folded.x);
+});
+
 function clearanceFixture() {
 	const fixed: T.Box3[] = [];
 	const fixedBoards: T.Box3[] = [];
