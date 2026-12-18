@@ -450,7 +450,13 @@ test('south-wall pictures and their rail cords clear the heat pump and each othe
 	workshop.surface = (width, height) => ({ width, height, texture, redraw() {} });
 	buildHeatPump(workshop);
 	const photograph = new T.Texture({width: 1600, height: 1066} as HTMLImageElement);
-	hangWallArt(workshop, {} as HTMLImageElement, photograph);
+	const cat = new T.Texture({width: 1024, height: 683} as HTMLImageElement);
+	hangWallArt(workshop, {} as HTMLImageElement, photograph, cat);
+	const catFrame = scene.getObjectByName('Highgate Cemetery, Cat, Reclining')!;
+	expect(catFrame.getObjectByName('Picture cord')).toBeDefined();
+	const catBounds = new T.Box3().setFromObject(catFrame);
+	expect(catBounds.min.x).toBeGreaterThan(chimneyBreast.x + chimneyBreast.width / 2);
+	expect(catBounds.max.x).toBeLessThan(shell.west);
 	scene.updateMatrixWorld(true);
 	const overmantel = scene.children.find(object => object.position.z > 0 && object.getObjectByName('Picture cord'))!;
 	const print = overmantel.children.find(part =>
