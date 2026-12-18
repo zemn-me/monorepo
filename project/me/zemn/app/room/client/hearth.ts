@@ -1,4 +1,4 @@
-import { knitMantelStockings } from './mantel-stockings.js';
+import { knitMantelStocking } from './mantel-stockings.js';
 import { cabinetCornice, furnishHearth } from './hearth-furniture.js';
 import { fireSurface } from './fire-surfaces.js';
 import type { HearthDraught } from './wind.js';
@@ -417,7 +417,7 @@ export function buildHearth(w: SceneWorkshop, targets: T.Object3D[] = []) {
 	let stockings: T.Group | undefined;
 	return {
 		showStockings(visible: boolean, initials: string) {
-			if (visible) stockings ??= knitMantelStockings(w, initials, x, shelfY - 0.04, front - 0.172);
+			if (visible) stockings ??= knitMantelStocking(w, initials, x, shelfY - 0.04, front - 0.172);
 			if (stockings) stockings.visible = visible;
 		},
 		position: fire.position,

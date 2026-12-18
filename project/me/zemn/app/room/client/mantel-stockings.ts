@@ -2,12 +2,12 @@ import * as T from 'three';
 import { soundsLike } from './contact-material.js';
 import type { SceneWorkshop } from './scene-workshop.js';
 
-// Pendants hang in front of the oak jambs, clear of the grate and its hot opening.
-export function knitMantelStockings(w: SceneWorkshop, initials: string, x: number, y: number, z: number) {
-	const pair = new T.Group();
-	pair.name = 'Christmas stockings';
-	pair.position.set(x, y, z);
-	pair.rotation.y = Math.PI;
+// The stocking hangs in front of the oak jamb, clear of the grate and its hot opening.
+export function knitMantelStocking(w: SceneWorkshop, initials: string, x: number, y: number, z: number) {
+	const mount = new T.Group();
+	mount.name = 'Christmas stocking';
+	mount.position.set(x, y, z);
+	mount.rotation.y = Math.PI;
 	const stocking = new T.Shape();
 	stocking.moveTo(-0.052, -0.034);
 	stocking.lineTo(0.047, -0.034);
@@ -34,28 +34,26 @@ export function knitMantelStockings(w: SceneWorkshop, initials: string, x: numbe
 	});
 	const cuffFace = soundsLike(w.mat(0xffffff, { map: cuff.texture, roughness: 1 }), 'fabric');
 	const cuffEdge = soundsLike(w.mat(0xd1bc93, { roughness: 1 }), 'fabric');
-	for (const [side, colour] of [[-1, 0x882a32], [1, 0x395841]] as const) {
-		const yarn = soundsLike(w.mat(colour, { roughness: 1 }), 'fabric');
-		const pin = new T.Mesh(w.sphere, w.brass);
-		pin.position.set(side * 0.56, 0, 0);
-		pin.scale.set(0.008, 0.008, 0.016);
-		pair.add(pin);
-		const sock = new T.Group();
-		sock.position.copy(pin.position);
-		sock.rotation.z = side * 0.055;
-		pair.add(sock);
-		const loop = new T.Mesh(new T.TorusGeometry(0.014, 0.0025, 6, 18), yarn);
-		loop.position.set(-0.002, -0.019, 0.006);
-		loop.scale.y = 1.7;
-		sock.add(loop);
-		const body = new T.Mesh(leg, yarn);
-		body.position.x = 0.03;
-		sock.add(body);
-		const welt = new T.Mesh(new T.BoxGeometry(0.116, 0.058, 0.034),
-			[cuffEdge, cuffEdge, cuffEdge, cuffEdge, cuffFace, cuffEdge]);
-		welt.position.set(0.029, -0.066, 0.009);
-		sock.add(welt);
-	}
-	w.scene.add(pair);
-	return pair;
+	const yarn = soundsLike(w.mat(0x882a32, { roughness: 1 }), 'fabric');
+	const pin = new T.Mesh(w.sphere, w.brass);
+	pin.position.set(-0.56, 0, 0);
+	pin.scale.set(0.008, 0.008, 0.016);
+	mount.add(pin);
+	const sock = new T.Group();
+	sock.position.copy(pin.position);
+	sock.rotation.z = -0.055;
+	mount.add(sock);
+	const loop = new T.Mesh(new T.TorusGeometry(0.014, 0.0025, 6, 18), yarn);
+	loop.position.set(-0.002, -0.019, 0.006);
+	loop.scale.y = 1.7;
+	sock.add(loop);
+	const body = new T.Mesh(leg, yarn);
+	body.position.x = 0.03;
+	sock.add(body);
+	const welt = new T.Mesh(new T.BoxGeometry(0.116, 0.058, 0.034),
+		[cuffEdge, cuffEdge, cuffEdge, cuffEdge, cuffFace, cuffEdge]);
+	welt.position.set(0.029, -0.066, 0.009);
+	sock.add(welt);
+	w.scene.add(mount);
+	return mount;
 }
