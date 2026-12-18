@@ -91,7 +91,8 @@ export function letterPaper(w: SceneWorkshop, body: HTMLTextAreaElement, back: H
 		c.fillText(back.textContent, left, height - 35);
 		if (document.activeElement === back) c.fillRect(left, height - 30, c.measureText(back.textContent).width, 2);
 		c.textAlign = 'center';
-		c.fillText('‹   ' + (page + 1) + ' / ' + Math.ceil(lines.length / rows) + '   ›', width / 2, height - 35);
+		const total = Math.ceil(lines.length / rows);
+		c.fillText((page > 0 ? '‹   ' : '') + (page + 1) + ' / ' + total + (page + 1 < total ? '   ›' : ''), width / 2, height - 35);
 		c.textAlign = 'right';
 		c.fillStyle = '#772f2b';
 		c.fillText(done.textContent, right, height - 35);
@@ -209,6 +210,7 @@ export function letterPaper(w: SceneWorkshop, body: HTMLTextAreaElement, back: H
 					else if (footer === 'seal') seal();
 					else {
 						const target = T.MathUtils.clamp(page + (footer === 'previous' ? -1 : 1), 0, Math.ceil(lines.length / rows) - 1);
+						if (target === page) return;
 						setCaret(target * rows, 0, lines[target * rows]!.start);
 						body.focus({preventScroll: true});
 						stationery.redraw();

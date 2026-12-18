@@ -63,6 +63,29 @@ test('a dated sheet carries editable correspondence and dispatches only when sea
 	} finally { editor.dispose(); root.remove(); }
 });
 
+test('unavailable manuscript page arrows preserve the native selection', () => {
+	const {w, root, ink} = writingDesk();
+	const editor = createLetterEditor(w, root, new VisitorLetterDraft(), 'owner@example.org', undefined);
+	const viewer = new T.PerspectiveCamera();
+	try {
+		editor.open(viewer);
+		const body = root.querySelector('textarea')!;
+		const sheet = w.scene.getObjectByName('Correspondence paper')!;
+		function clickFooter(x: number) {
+			const at = sheet.localToWorld(new T.Vector3(x, -0.165, 0));
+			editor.pick(new T.Raycaster(viewer.position, at.sub(viewer.position).normalize()));
+		}
+		body.value = 'A short letter';
+		body.setSelectionRange(2, 8, 'backward');
+		body.dispatchEvent(new Event('input'));
+		expect(ink.has('1 / 1')).toBe(true);
+		for (const x of [-0.018, 0.018]) {
+			clickFooter(x);
+			expect([body.selectionStart, body.selectionEnd, body.selectionDirection]).toEqual([2, 8, 'backward']);
+		}
+	} finally { editor.dispose(); root.remove(); }
+});
+
 test('the sheet follows the moving end of a selection across a page break', () => {
 	const {w, root, ink} = writingDesk();
 	const editor = createLetterEditor(w, root, new VisitorLetterDraft(), 'owner@example.org', undefined);
