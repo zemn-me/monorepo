@@ -496,6 +496,8 @@ test('the register cabinet guards both books and discards a late key-history res
 	expect(register.userData.edition.spreads[1].pages[1][0]).toBe('Key register');
 	expect(register.userData.edition.spreads[2].directory[0][0].targets).toEqual([3]);
 	expect(register.userData.edition.spreads[3].pages.flat()).toContain('Sample visitor · unlocked');
+	await register.userData.readRegisterPage(0);
+	expect(cursors).toEqual([undefined]);
 	await register.userData.readRegisterPage(1);
 	expect(register.userData.edition.spreads[3].pages.flat()).toContain('Sample visitor · unlocked');
 	expect(register.userData.edition.spreads[4].pages.flat()).toContain('Key history unavailable. Reopen to retry.');
