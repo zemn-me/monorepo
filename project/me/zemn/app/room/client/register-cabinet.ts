@@ -93,7 +93,7 @@ export function fitRegisterCabinet(w: SceneWorkshop, targets: T.Object3D[], acce
 		book.userData.printLayer = visitorLayer;
 		// A brass divider supports the binding and stays behind its lettered edge.
 		const divider = new T.Mesh(w.cube, w.brass);
-		divider.position.set(offset - displayedWidth / 2 - 0.001, 0.055, -0.106);
+		divider.position.set(offset + displayedWidth / 2 + 0.001, 0.055, -0.106);
 		divider.scale.set(0.002, 0.11, 0.10);
 		group.add(divider);
 		divider.castShadow = divider.receiveShadow = true;
@@ -238,7 +238,7 @@ export function fitRegisterCabinet(w: SceneWorkshop, targets: T.Object3D[], acce
 		};
 		return { journal, update, moveTo(offset: number) {
 			book.position.x = x + offset;
-			divider.position.x = offset - displayedWidth / 2 - 0.001;
+			divider.position.x = offset + displayedWidth / 2 + 0.001;
 		}, remove() {
 			retired = true;
 			book.visible = false;
