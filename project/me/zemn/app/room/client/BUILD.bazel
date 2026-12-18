@@ -201,6 +201,7 @@ filegroup(
         "climate-transition.ts",
         "climate_transition_test.ts",
         "clock.ts",
+        "clock_audio_timing_test.ts",
         "clock_hood_test.ts",
         "coly-landscape.ts",
         "connection-indicator.ts",
@@ -332,6 +333,7 @@ ts_project(
         "book_keyboard_test.ts",
         "carpet_pile_test.ts",
         "climate_transition_test.ts",
+        "clock_audio_timing_test.ts",
         "clock_hood_test.ts",
         "correspondence_test.ts",
         "cupboard_layout_test.ts",
@@ -432,4 +434,11 @@ jest_test(
 exports_files(
     ["sound-levels.ts"],
     visibility = ["//project/me/zemn/app/room/materials:__pkg__"],
+)
+
+jest_test(
+    name = "clock_audio_timing_test",
+    srcs = ["clock_audio_timing_test.js"],
+    jsdom = True,
+    deps = [":client_tests"],
 )

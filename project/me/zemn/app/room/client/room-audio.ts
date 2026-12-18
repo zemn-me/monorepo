@@ -141,12 +141,12 @@ export function createStudyAudio() {
 		profile: SoundLevel,
 		gain = 1,
 		rate = 1,
-		when = 0,
+		when?: number,
 		loop = false
 	) {
 		if (closed || !active || document.hidden || ctx?.state !== 'running' || !acoustics || !renderer || (!loop && renderer.closed)) return;
 		const context = ctx, room = acoustics, requested = epoch;
-		const requestedAt = when || context.currentTime;
+		const requestedAt = when ?? context.currentTime;
 		const source = context.createBufferSource(), volume = context.createGain();
 		const position = {...pos};
 		source.playbackRate.value = rate;
@@ -168,7 +168,11 @@ export function createStudyAudio() {
 				volume.disconnect();
 				release();
 			};
-			source.start(when);
+			// A scheduled clock stroke belongs to its beat even when synthesis
+			// finishes late. Unscheduled gestures retain their initial attack.
+			const now = context.currentTime;
+			const offset = !loop && when !== undefined ? Math.max(0, now - when) * rate : 0;
+			source.start(Math.max(now, when ?? now), offset);
 			started = true;
 		}
 		function render() {
