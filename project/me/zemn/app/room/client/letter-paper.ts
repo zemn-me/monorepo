@@ -83,7 +83,10 @@ export function letterPaper(w: SceneWorkshop, body: HTMLTextAreaElement, back: H
 	}
 	geometry.computeVertexNormals();
 	const sheet = new T.Mesh(geometry,
-		new T.MeshStandardMaterial({map: stationery.texture, roughness: 0.94, side: T.DoubleSide}));
+		new T.MeshStandardMaterial({map: stationery.texture, roughness: 0.94, side: T.DoubleSide,
+			transparent: true, depthTest: false, depthWrite: false}));
+	// Held stationery and its XR keyboard draw after the room, including window glass.
+	sheet.renderOrder = 999;
 	sheet.name = 'Correspondence paper';
 	sheet.layers.set(visitorLayer);
 	sheet.visible = false;

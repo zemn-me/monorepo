@@ -146,3 +146,28 @@ test('tabbing through the letter underlines the selected action on paper and wra
 		expect(tab(true)).toBe(body);
 	} finally { editor.dispose(); root.remove(); }
 });
+
+test('held writing paper composes in front of opaque walls and window glazing at close range', () => {
+	const {w, root} = writingDesk();
+	const editor = createLetterEditor(w, root, new VisitorLetterDraft(), 'owner@example.org', undefined);
+	const viewer = new T.PerspectiveCamera();
+	const wall = new T.Mesh(new T.PlaneGeometry(1, 1), new T.MeshStandardMaterial());
+	const glass = new T.Mesh(wall.geometry, new T.MeshStandardMaterial({transparent: true, opacity: 0.6}));
+	wall.position.z = -0.24;
+	glass.position.z = -0.23;
+	glass.renderOrder = 2;
+	w.scene.add(wall, glass);
+	try {
+		editor.open(viewer);
+		w.scene.updateMatrixWorld(true);
+		const sheet = w.scene.getObjectByName('Correspondence paper') as T.Mesh<T.PlaneGeometry, T.MeshStandardMaterial>;
+		const ray = new T.Raycaster(new T.Vector3(), new T.Vector3(0, 0, -1));
+		ray.layers.enable(visitorLayer);
+		const hits = ray.intersectObjects([wall, glass, sheet]);
+		expect(hits[0]?.object).toBe(glass);
+		expect(hits.at(-1)?.object).toBe(sheet);
+		expect(sheet.material.transparent).toBe(true);
+		expect(sheet.material.depthTest).toBe(false);
+		expect(sheet.renderOrder).toBeGreaterThan(glass.renderOrder);
+	} finally { editor.dispose(); root.remove(); }
+});

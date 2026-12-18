@@ -51,7 +51,7 @@ test.each([[0.25, 1], [1, 0.25]])(
 	}
 );
 
-async function desktopRoom() {
+async function desktopRoom(letter?: Parameters<typeof createRoomControls>[0]['letter']) {
 	const stage = document.createElement('div'), canvas = document.createElement('canvas');
 	const camera = new PerspectiveCamera();
 	const contacts: {z: number; material: string; motion?: StepMotion}[] = [];
@@ -110,7 +110,7 @@ async function desktopRoom() {
 		},
 	};
 	const fixture = {
-		stage, camera, scene, rig, floorTarget, targets, curtainBlocksVisitor: () => false, surfaceAt: () => ({height: 1.4, material: 'grass'}), renderer: {domElement: canvas, setSize() {}},
+		stage, camera, scene, rig, floorTarget, targets, letter, curtainBlocksVisitor: () => false, surfaceAt: () => ({height: 1.4, material: 'grass'}), renderer: {domElement: canvas, setSize() {}},
 		seats: [{x: -1, z: 0, halfX: 0.20, halfZ: 0.20}], fixtures: [], basket: new Object3D(), bookcase: {bookcaseBounds: {min: {x: 3}, max: {x: 3.5, z: 0}}}, reading, desk: {drawers: [], instruments},
 		sound: {unlock() {}, tap() {}, switchSound() {}, step: (at: {z: number}, material: string, _outside: boolean, _side: number, motion?: StepMotion) => {
 			contacts.push({z: at.z, material, motion});
@@ -1331,4 +1331,32 @@ test('a later underfoot click leaves the chair in place on an earlier frame', as
 	} finally {
 		close();
 	}
+});
+
+
+test('a sheet opened during a drawer drag prevents that drag and subsequent drags from opening the drawer', async () => {
+	const letter = {active: false, resize() {}, onShortcut() {}, open() { this.active = true; }, close() { return false; }, aim() {}, pick() {}, dispose() {}};
+	const {canvas, camera, scene, targets, close} = await desktopRoom(letter);
+	try {
+		camera.position.set(0, 1.6, 0);
+		camera.rotation.set(0, 0, 0);
+		const front = new Mesh(new PlaneGeometry(1, 1), new MeshBasicMaterial());
+		const drawer = {open: false};
+		front.userData.chartDrawer = drawer;
+		front.position.set(0, 1.6, -0.24);
+		scene.add(front);
+		targets.push(front);
+		scene.updateMatrixWorld(true);
+		const down = () => canvas.onpointerdown!.call(canvas, new MouseEvent('pointerdown', {clientX: 50, clientY: 50}) as PointerEvent);
+		const release = () => canvas.onpointerup!.call(canvas, new MouseEvent('pointerup', {clientX: 50, clientY: 72}) as PointerEvent);
+		down(); release();
+		expect(drawer.open).toBe(true);
+		drawer.open = false;
+		down();
+		letter.open();
+		release();
+		expect(drawer.open).toBe(false);
+		down(); release();
+		expect(drawer.open).toBe(false);
+	} finally { close(); }
 });

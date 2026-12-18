@@ -330,7 +330,7 @@ export function createRoomControls({
 		return true;
 	}
 	function mechanismAtRay(time = performance.now()) {
-		if (readReserved(time) || reading.isReading) return null;
+		if (letter?.active || readReserved(time) || reading.isReading) return null;
 		const hit = ray.intersectObjects(
 			targets.filter(availableTarget),
 			false
@@ -644,7 +644,7 @@ export function createRoomControls({
 			el.onpointerdown = e => {
 				sound?.unlock();
 				if (e.pointerType === 'mouse' && e.button === 2) {
-					desktop?.capture();
+					if (!letter?.active) desktop?.capture();
 					return;
 				}
 				const mode = desktop?.pointerMode();
@@ -669,7 +669,7 @@ export function createRoomControls({
 				el.setPointerCapture(e.pointerId);
 			};
 			el.onpointermove = e => {
-				if (readReserved(e.timeStamp)) return;
+				if (letter?.active || readReserved(e.timeStamp)) return;
 				if (start?.mechanism?.object.userData.action === 'globe') {
 					const dx = e.clientX - start.lastX;
 					terrestrial.spin(dx * 0.012);
@@ -702,6 +702,7 @@ export function createRoomControls({
 				start = null;
 				aim(e);
 				if (drag > 6) {
+					if (letter?.active) return;
 					if (mechanism) {
 						const data = mechanism.object.userData;
 						if (data.chartDrawer) data.chartDrawer.open = dy > 0;
