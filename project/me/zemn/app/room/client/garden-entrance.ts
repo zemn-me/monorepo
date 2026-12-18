@@ -1,3 +1,4 @@
+import { buildCountryHouse } from './country-house.js';
 import * as T from 'three';
 import { batchRigidParts } from './rigid-parts.js';
 import { flue, masonryDepth, shell, studyWindows, windowHead, windowSill } from './room-dimensions.js';
@@ -130,22 +131,29 @@ export function buildGardenEntrance(garden: T.Group, grade: number, sandstone?: 
 		depth = north - south;
 	const eaves = Math.max(2.4, shell.ceiling - 0.4),
 		base = -1.1;
-	// Masonry returns with a full-height opening at the garden door.
-	for (const [from, to] of [
-		[south, doorZ - 0.56],
-		[doorZ + 0.56, north],
-	] as const)
-		block(
-			brick,
-			centreX,
-			(base + eaves) / 2,
-			(from + to) / 2,
-			span,
-			eaves - base,
-			to - from
-		);
-	block(brick, centreX, (2.19 + eaves) / 2, doorZ, span, eaves - 2.19, 1.12);
-	block(brick, centreX, -0.55, doorZ, span, 1.1, 1.12);
+	// The garden lobby runs through to the gallery behind the study.
+	const leaf = 0.28;
+	for (const [from,to] of [[south,doorZ-0.56],[doorZ+0.56,north]] as const)
+		block(brick,doorX-leaf/2,eaves/2,(from+to)/2,leaf,eaves,to-from);
+	block(brick,doorX-leaf/2,(2.19+eaves)/2,doorZ,leaf,eaves-2.19,1.12);
+	const lobbyX = wingServiceWallX+leaf/2;
+	const lobbyGlass = new T.MeshLambertMaterial({color:0x394b4f});
+	block(brick,lobbyX,0.46,(south+north)/2,leaf,0.92,depth);
+	block(brick,lobbyX,2.29,(south+north)/2,leaf,0.22,depth);
+	let jamb = south;
+	for (const centre of [south+1.7,south+4.1,north-3.9,north-1.5]) {
+		const width = centre-0.76-jamb;
+		block(brick,lobbyX,1.55,jamb+width/2,leaf,1.26,width);
+		block(lobbyGlass,lobbyX,1.55,centre,0.035,1.26,1.52);
+		block(stone,lobbyX-0.046,0.89,centre,0.33,0.096,1.74);
+		block(stone,lobbyX-0.022,2.24,centre,0.31,0.12,1.74);
+		for (let i=-3; i<=3; i++) block(joinery,lobbyX-0.067,1.55,centre+i*0.25,0.092,i%2 ? 1.26 : 1.2,i%2 ? 0.065 : 0.019);
+		for (let i=-2; i<=2; i++) block(joinery,lobbyX-0.077,1.55+i*0.3,centre,0.088,i===1 ? 0.061 : 0.02,1.52);
+		jamb=centre+0.76;
+	}
+	block(brick,lobbyX,1.55,(jamb+north)/2,leaf,1.26,north-jamb);
+	block(brick,centreX,eaves/2,south+leaf/2,span-2*leaf,eaves,leaf);
+	block(brick,centreX,base/2,(south+north)/2,span,-base,depth);
 	block(
 		brick,
 		(shell.east - masonryDepth + doorX) / 2,
@@ -331,7 +339,7 @@ export function buildGardenEntrance(garden: T.Group, grade: number, sandstone?: 
 	for (const y of [0.17, plate / 2, plate - 0.58])
 		block(iron, pipeX, y, outerSouth - 0.042, 0.13, 0.028, 0.064);
 	// The chimney stack rises above the north-wall fireplace.
-	const flaunching = roofEdge + roofRise + 0.27;
+	const flaunching = 7.42;
 	const stackHeight = flaunching - plate, stackY = plate + stackHeight / 2;
 	for (const side of [-1, 1]) {
 		const cheek = stackHalfWidth - flue.halfWidth, face = stackHalfDepth - flue.halfDepth;
@@ -507,16 +515,17 @@ export function buildGardenEntrance(garden: T.Group, grade: number, sandstone?: 
 	roof.position.set(centreX, eaves, south - 0.18);
 	roof.castShadow = roof.receiveShadow = true;
 	wing.add(roof);
-	for (const z of [south, north]) {
+	{
 		const gable = new T.Shape();
 		gable.moveTo(-span / 2, 0);
 		gable.lineTo(span / 2, 0);
 		gable.lineTo(0, (Math.tan(pitch) * span) / 2);
 		gable.closePath();
 		const end = new T.Mesh(new T.ShapeGeometry(gable), brick);
-		end.rotation.y = z === south ? Math.PI : 0;
-		end.position.set(centreX, eaves, z);
+		end.rotation.y = Math.PI;
+		end.position.set(centreX, eaves, south);
 		wing.add(end);
 	}
+	buildCountryHouse(garden, { slate, stone, joinery, iron });
 	return paving;
 }

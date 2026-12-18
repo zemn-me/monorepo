@@ -1,3 +1,4 @@
+import { hallDepth, hallWidth, houseOrigin } from './country-house-plan.js';
 import { climateTransition } from './climate-transition.js';
 import { cloudShader, nightSky as nightSkyRenderer } from './night-sky.js';
 import { coverHalfSpan, fieldworkHalfSpan } from '#root/project/me/zemn/app/room/terrain/farway-relief.js';
@@ -1051,6 +1052,7 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 				outgoingLight = diffuseColor.rgb * (daySky * mix(vec3(0.30,0.28,0.23),vec3(0.80,0.89,1.0),0.5+0.5*n.y) + sunVisibility * beamColour * max(dot(n,gardenSolar),0.0));
 				// Downward-facing surfaces receive the weaker ground bounce.
 				outgoingLight += clamp(diffuseColor.rgb,0.0,1.0) * nightSky * (1.0-daylight) * mix(0.14,1.0,skyView);
+				outgoingLight += totalEmissiveRadiance * (1.0-daylight);
 				#include <opaque_fragment>`
 			);
 			if (material===lawn || material===bankMesh.material) {
@@ -1110,6 +1112,23 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 						float wheel=abs(abs(meadowGround.z-1.24)-0.36);
 						float worn=(1.0-smoothstep(0.055,0.18+0.04*localGrain,wheel))*smoothstep(0.45,1.8,meadowGround.w);
 						diffuseColor.rgb=mix(diffuseColor.rgb,vec3(0.161,0.129,0.080)*localGrain*fieldContact,0.80*worn);
+					}
+					// Carry the gravel drive over the same triangles as the lawn so it
+					// follows the contours all the way from the turning circle to the gate.
+					if (meadowGround.y>6.0 && meadowGround.y<32.0 && exposedFields>0.0) {
+						vec2 court=meadowGround.xy-vec2(${houseOrigin.x-hallWidth/2},${houseOrigin.z+hallDepth+8});
+						float turn=abs(length(court*vec2(0.74,1.0))-5.7)-1.74;
+						float porch=max(abs(court.x)-2.3,abs(court.y+5.5)-2.3);
+						float t=clamp(court.x/65.0,0.0,1.0);
+						float bend=4.8*sin(t*4.8)-7.6*t*t;
+						float approach=max(abs(court.y-bend)-1.58,max(5.1-court.x,court.x-65.0));
+						float spur=max(abs(court.y-0.23*court.x)-1.4,max(-18.0-court.x,court.x+6.0));
+						float yard=max(abs(court.x+16.75)-2.3,abs(court.y+5.5)-2.9);
+						float edge=min(min(turn,porch),min(approach,min(spur,yard)));
+						float grain=texture2D(map,meadowGround.xy*1.9).g;
+						vec3 grit=vec3(0.51+0.22*grain);
+						float cover=1.0-smoothstep(-0.18,0.12,edge+0.18*(grit.r-0.5));
+						diffuseColor.rgb=mix(diffuseColor.rgb,grit*vec3(0.73,0.66,0.54)*fieldContact,cover*exposedFields);
 					}
 					diffuseColor.rgb *= mix(vec3(1.0),leyTone,(0.42+0.58*fieldSurvey.w)*exposedFields);`);
 			}
