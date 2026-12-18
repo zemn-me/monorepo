@@ -14,6 +14,7 @@ export function mailDraft(recipient: string, draft: LetterDraft) {
 export function createLetterEditor(w: SceneWorkshop, root: HTMLElement, draft: LetterDraft,
 	recipient: string, session: XRSession | undefined) {
 	let active = false, date = '';
+	let invoker: HTMLElement | null = null;
 	let keyboard: ReturnType<typeof createLetterKeyboard> | undefined;
 	let paper: ReturnType<typeof letterPaper> | undefined;
 	const dialog = document.createElement('dialog');
@@ -48,6 +49,8 @@ export function createLetterEditor(w: SceneWorkshop, root: HTMLElement, draft: L
 		keyboard?.hide();
 		paper?.hide();
 		dialog.open = false;
+		if (invoker?.isConnected) invoker.focus({preventScroll: true});
+		invoker = null;
 		return true;
 	}
 	function reset() {
@@ -90,6 +93,8 @@ export function createLetterEditor(w: SceneWorkshop, root: HTMLElement, draft: L
 		open(viewer: T.Object3D) {
 			if (active || !recipient) return;
 			active = true;
+			const focused = document.activeElement;
+			invoker = focused instanceof HTMLElement && focused !== document.body ? focused : root.querySelector('canvas');
 			date ||= new Intl.DateTimeFormat(w.languages, {dateStyle: 'long'}).format(new Date());
 			const greeting = w.text('Dear Thomas,') + '\n\n';
 			if (!draft.body) draft.body = greeting + '\n\n' + w.text('Yours,') + '\n';

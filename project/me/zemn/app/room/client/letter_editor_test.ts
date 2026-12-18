@@ -30,6 +30,10 @@ test('a dated sheet carries editable correspondence and dispatches only when sea
 	const editor = createLetterEditor(w, root, draft, 'owner@example.org', undefined);
 	const viewer = new T.PerspectiveCamera();
 	const body = root.querySelector('textarea')!;
+	const canvas = document.createElement('canvas');
+	canvas.tabIndex = 0;
+	root.append(canvas);
+	canvas.focus();
 	const handoffs: URL[] = [];
 	root.addEventListener('click', event => {
 		if (event.target instanceof HTMLAnchorElement) { event.preventDefault(); handoffs.push(new URL(event.target.href)); }
@@ -46,6 +50,7 @@ test('a dated sheet carries editable correspondence and dispatches only when sea
 		expect(ink.has('Tuesday at three?')).toBe(true);
 		body.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', bubbles:true}));
 		expect(sheet.visible).toBe(false);
+		expect(document.activeElement).toBe(canvas);
 		expect(handoffs).toHaveLength(0);
 		editor.open(viewer);
 		expect(body.value).toContain('Tuesday at three?');
