@@ -24,13 +24,15 @@ test('only unmodified reading arrows turn a held book, leaving form and browser 
 	const controls = desktopWalk(canvas, camera, () => reading,
 		() => true, () => 0, () => {}, direction => { turns.push(direction); return true; }, () => { activations++; });
 	function key(target: Element, key: string, options: KeyboardEventInit = {}) {
-		return target.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key, ...options }));
+		const event = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key, ...options });
+		Object.defineProperty(event, 'timeStamp', { value: 100 });
+		return target.dispatchEvent(event);
 	}
 	try {
 		canvas.focus();
 		expect(document.activeElement).toBe(canvas);
 		expect(key(canvas, 'ArrowRight')).toBe(false);
-		controls.advance(0, 0, performance.now());
+		controls.advance(0, 0, 100);
 		expect(camera.rotation.y).toBeLessThan(0);
 		expect(key(canvas, 'Enter')).toBe(false);
 		expect(key(canvas, 'Enter', { repeat: true })).toBe(false);
@@ -782,10 +784,10 @@ test('portrait turns skip a paragraph separator and clear links on the hidden pa
 	} finally { open.mockRestore(); close(); }
 });
 
-test('a portrait tablet that fits both pages advances directly to the next spread', () => {
-	const { book, eye, reader, frame, openToFirstSpread, close } = readingDesk({ clientHeight: 1366 });
+test.each([[1024, 1366], [1080, 1920]])('a portrait tablet at %i × %i that fits both pages advances directly to the next spread', (width, height) => {
+	const { book, eye, reader, frame, openToFirstSpread, close } = readingDesk({ clientHeight: height });
 	eye.fov = 60;
-	eye.aspect = 1024 / 1366;
+	eye.aspect = width / height;
 	eye.updateProjectionMatrix();
 	book.userData.edition = edition('tablet', [
 		{ label: 'Letter', pages: [['A'], ['B']] },

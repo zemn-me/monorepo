@@ -34,7 +34,7 @@ export function frameReadingSurface({
 	return {
 		nearLimit: scale * (distance - edgeDepth) - nearMargin,
 		distance: scale * distance, pitch: Math.sign(pitch) * tilt, scale,
-		panX: wholeSpread ? 0 : scale * Math.max(0, width / 2 - halfVisible * aspect),
+		panX: wholeSpread || distance >= fitWidth ? 0 : scale * Math.max(0, width / 2 - halfVisible * aspect),
 		panY: wholeSpread ? 0 : scale * Math.max(0, height * cosine / 2 - halfVisible),
 	};
 }
