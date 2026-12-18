@@ -349,17 +349,22 @@ func TestVolumePickupPrintsPublishedSummaryBeforeItsRecording(t *testing.T) {
 func TestVolumePrintsSummaryWithoutTranscriptText(t *testing.T) {
 	id := uuid.New()
 	entry := JournalStoredEntry{Id: id.String(), Status: JournalEntryStatusReady, Summary: &JournalSummary{
-		Blocks: []JournalSummaryBlock{{Markdown: "A synopsis."}},
+		Blocks: []JournalSummaryBlock{{Markdown: "A **map** &amp; `key` for [the desk](/wiki/desk).[^1]"}},
 	}}
 	records := []JournalStoredRecord{{Entry: &entry}}
 	inventory := printedJournal(records, GetJournalParams{}, time.Now()).(GetJournal200JSONResponse)
-	encoded, err := json.Marshal((*inventory.Browse.PrintInventory)[0])
+	measure := (*inventory.Browse.PrintInventory)[0]
+	wantWords := [][]int{{1}, {3}, {1}, {3}, {3}, {3}, {5}}
+	if measure.SummaryWordRuns == nil || !slices.EqualFunc(*measure.SummaryWordRuns, wantWords, slices.Equal[[]int]) {
+		t.Fatalf("summary word measurements: %v", measure.SummaryWordRuns)
+	}
+	encoded, err := json.Marshal(measure)
 	if err != nil || !strings.Contains(string(encoded), `"wordRuns":[]`) {
 		t.Fatalf("invalid empty transcript: %s %v", encoded, err)
 	}
 	pickup := selectedJournalVolume(records, GetJournalParams{RecordingIds: &[]uuid.UUID{id},
-		IncludeSummaries: ptr(true), FirstCharacter: ptr(0), EndCharacter: ptr(10)}).(GetJournal200JSONResponse)
-	if got := (*pickup.Browse.PrintedEntries)[0].Paragraphs; !slices.Equal(got, []string{"A synopsis."}) {
+		IncludeSummaries: ptr(true), FirstCharacter: ptr(0), EndCharacter: ptr(19)}).(GetJournal200JSONResponse)
+	if got := (*pickup.Browse.PrintedEntries)[0].Paragraphs; !slices.Equal(got, []string{"A map & key for the desk."}) {
 		t.Fatal(got)
 	}
 }
