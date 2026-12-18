@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"net/http"
 	"reflect"
@@ -27,6 +28,7 @@ import (
 	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/aws/smithy-go"
 	"github.com/google/uuid"
+	"github.com/russross/blackfriday/v2"
 	"github.com/zemn-me/monorepo/project/me/zemn/api/server/auth"
 )
 
@@ -432,11 +434,10 @@ func (s *Server) continueJournalInventory(ctx context.Context, subject string, p
 	if err := attributevalue.UnmarshalListOfMaps(visibleJournalItems(page.Items), &records); err != nil {
 		return nil, err
 	}
-	generation, _, err := s.journalPublishedGeneration(ctx, records)
+	records, err = s.publishedPrintRecords(ctx, subject, records)
 	if err != nil {
 		return nil, err
 	}
-	records = applyJournalGeneration(records, generation)
 	nextID := ""
 	if key, ok := page.LastEvaluatedKey["when"].(*types.AttributeValueMemberS); ok {
 		nextID = strings.TrimPrefix(key.Value, journalEntryRecordKey(""))
@@ -549,11 +550,11 @@ func (s *Server) GetJournal(ctx context.Context, request GetJournalRequestObject
 		if err != nil {
 			return nil, err
 		}
-		generation, _, err := s.journalPublishedGeneration(ctx, records)
+		records, err = s.publishedPrintRecords(ctx, subject, records)
 		if err != nil {
 			return nil, err
 		}
-		return selectedJournalVolume(applyJournalGeneration(records, generation), params), nil
+		return selectedJournalVolume(records, params), nil
 	}
 	if volumes && params.InventoryAfter != nil {
 		subject, err := journalSubject(ctx)
@@ -742,6 +743,33 @@ func summaryText(summary JournalSummary) string {
 		parts = append(parts, strings.TrimSpace(journalCitationReferencePattern.ReplaceAllString(block.Markdown, "")))
 	}
 	return strings.Join(parts, "\n\n")
+}
+
+// plainSummaryText keeps the words readers see, without link targets or citation marks.
+func plainSummaryText(summary *JournalSummary) string {
+	if summary == nil {
+		return ""
+	}
+	var text strings.Builder
+	doc := blackfriday.New(blackfriday.WithExtensions(blackfriday.CommonExtensions)).Parse([]byte(summaryText(*summary)))
+	doc.Walk(func(node *blackfriday.Node, entering bool) blackfriday.WalkStatus {
+		if !entering {
+			return blackfriday.GoToNext
+		}
+		switch node.Type {
+		case blackfriday.Text:
+			text.WriteString(html.UnescapeString(string(node.Literal)))
+		case blackfriday.Code:
+			text.Write(node.Literal)
+		case blackfriday.CodeBlock:
+			text.WriteByte(' ')
+			text.Write(node.Literal)
+		case blackfriday.Paragraph, blackfriday.Heading, blackfriday.Item, blackfriday.TableCell, blackfriday.Softbreak, blackfriday.Hardbreak:
+			text.WriteByte(' ')
+		}
+		return blackfriday.GoToNext
+	})
+	return strings.Join(strings.Fields(text.String()), " ")
 }
 
 func summaryCitations(summary JournalSummary) []JournalCitation {

@@ -298,6 +298,77 @@ func TestPrintInventoryAndWholeVolumeAcrossDates(t *testing.T) {
 	}
 }
 
+func TestVolumePickupPrintsPublishedSummaryBeforeItsRecording(t *testing.T) {
+	s, curator, ctx, entries, now := journalKnowledgeFixture(t)
+	if err := s.RefreshJournalKnowledge(ctx, now); err != nil {
+		t.Fatal(err)
+	}
+	result := journalKnowledgeResult(entries)
+	curator.result = &result
+	if err := s.RefreshJournalKnowledge(ctx, now.Add(10*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	params := GetJournalParams{View: ptr(GetJournalParamsView("volumes"))}
+	read := func() *JournalBrowse {
+		t.Helper()
+		response, err := s.GetJournal(ctx, GetJournalRequestObject{Params: params})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return response.(GetJournal200JSONResponse).Browse
+	}
+	index := read()
+	var revision string
+	for _, measure := range *index.PrintInventory {
+		if measure.Id == entries[0].Id && measure.SummaryWordRuns != nil {
+			revision = measure.Revision
+		}
+	}
+	if revision == "" || index.PrintedEntries != nil {
+		t.Fatal("missing summary measurement")
+	}
+	params.RecordingIds = &[]uuid.UUID{uuid.MustParse(entries[0].Id)}
+	params.IncludeSummaries = ptr(true)
+	summary := "The move involved Kasimir. The following day's recording clarified the name."
+	end := len(strings.Join(strings.Fields(summary), ""))
+	params.FirstCharacter, params.EndCharacter = ptr(0), ptr(end+1)
+	entry := (*read().PrintedEntries)[0]
+	if entry.Revision != revision || !slices.Equal(entry.Paragraphs, []string{summary, "I"}) {
+		t.Fatalf("picked up %#v", entry)
+	}
+	if err := s.deleteJournalEntry(ctx, journalOwnerSubject, entries[1]); err != nil {
+		t.Fatal(err)
+	}
+	params.EndCharacter = ptr(1)
+	entry = (*read().PrintedEntries)[0]
+	if entry.Revision == revision || !slices.Equal(entry.Paragraphs, []string{"I"}) {
+		t.Fatal("deleted evidence remained in print")
+	}
+}
+
+func TestVolumePrintsSummaryWithoutTranscriptText(t *testing.T) {
+	id := uuid.New()
+	entry := JournalStoredEntry{Id: id.String(), Status: JournalEntryStatusReady, Summary: &JournalSummary{
+		Blocks: []JournalSummaryBlock{{Markdown: "A **map** &amp; `key` for [the desk](/wiki/desk).[^1]"}},
+	}}
+	records := []JournalStoredRecord{{Entry: &entry}}
+	inventory := printedJournal(records, GetJournalParams{}, time.Now()).(GetJournal200JSONResponse)
+	measure := (*inventory.Browse.PrintInventory)[0]
+	wantWords := [][]int{{1}, {3}, {1}, {3}, {3}, {3}, {5}}
+	if measure.SummaryWordRuns == nil || !slices.EqualFunc(*measure.SummaryWordRuns, wantWords, slices.Equal[[]int]) {
+		t.Fatalf("summary word measurements: %v", measure.SummaryWordRuns)
+	}
+	encoded, err := json.Marshal(measure)
+	if err != nil || !strings.Contains(string(encoded), `"wordRuns":[]`) {
+		t.Fatalf("invalid empty transcript: %s %v", encoded, err)
+	}
+	pickup := selectedJournalVolume(records, GetJournalParams{RecordingIds: &[]uuid.UUID{id},
+		IncludeSummaries: ptr(true), FirstCharacter: ptr(0), EndCharacter: ptr(19)}).(GetJournal200JSONResponse)
+	if got := (*pickup.Browse.PrintedEntries)[0].Paragraphs; !slices.Equal(got, []string{"A map & key for the desk."}) {
+		t.Fatal(got)
+	}
+}
+
 func TestVolumePickupRequiresVolumesView(t *testing.T) {
 	s, _, ctx, entries, _ := journalKnowledgeFixture(t)
 	params := GetJournalParams{RecordingIds: &[]uuid.UUID{uuid.MustParse(entries[0].Id)},

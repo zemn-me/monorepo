@@ -772,7 +772,7 @@ export async function readJournalVolume(client: ReturnType<typeof useFetchClient
 		const result = await client.GET('/journal', {
 			signal,
 			querySerializer: { array: { style: 'form', explode: false } },
-			params: { query: { view: 'volumes', recordingIds, firstCharacter, endCharacter: selection.endCharacter } },
+			params: { query: { view: 'volumes', includeSummaries: true, recordingIds, firstCharacter, endCharacter: selection.endCharacter } },
 		});
 		if (accessDenied(result.response.status)) {
 			await cache.cancelQueries({ queryKey, exact: true });
