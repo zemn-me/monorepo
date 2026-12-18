@@ -5,7 +5,7 @@ import type { StudyAudio } from './room-audio.js';
 import { frameReadingSurface } from './reading-distance.js';
 import { firstSolidHit } from './room-raycast.js';
 import { turningLeaf } from './page-turn.js';
-import { createReadingBinding } from './book-binding.js';
+import { type BoundBook, createReadingBinding } from './book-binding.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
 
@@ -34,7 +34,7 @@ export function createBookHandling(
 	held.add(openFormat);
 	openFormat.add(spread);
 	targets.push(spread);
-	let source: T.Object3D | null = null,
+	let source: BoundBook | null = null,
 		spreads: BookSpread[] = [],
 		spreadIndex = 0,
 		leaf: ReturnType<typeof turningLeaf> | null = null,
@@ -70,7 +70,7 @@ export function createBookHandling(
 	let selectedLink = -1;
 	function printHeld() {
 		if (!source) return;
-		binding.configure(source as T.Mesh, spreadIndex);
+		binding.configure(source, spreadIndex);
 		let smallestType = detailTypePixels;
 		sheet.redraw(c => {
 			linkAreas.length = 0;
@@ -309,7 +309,7 @@ export function createBookHandling(
 	}
 	function openItem(obj: T.Object3D, controller: T.Object3D | null, eye: T.Object3D = camera) {
 		returnItem();
-		source = obj;
+		source = obj as BoundBook;
 		endpapers.prepare(obj.userData.edition.id);
 		handling(obj, false);
 		const { body } = obj.userData;
@@ -499,7 +499,7 @@ export function createBookHandling(
 			if (t > 0) leafBent = true;
 			if (t === 1) {
 				if (source && (pendingSpreads.length || referenceTarget !== undefined)) {
-					binding.configure(source as T.Mesh, spreadIndex);
+					binding.configure(source, spreadIndex);
 					source.userData.readRegisterPage?.(spreadIndex);
 					if (startNextLeaf(now, true)) return;
 				}
@@ -636,8 +636,17 @@ export function createBookHandling(
 		get isReading() {
 			return source !== null;
 		},
-		putDownBook() {
+		putDownBook(outsideClick?: T.Raycaster) {
 			if (!source || returnRequested) return false;
+			if (outsideClick) {
+				// The covers, exposed page blocks and a curling leaf extend past the printed spread.
+				const book = source.visible ? source : held;
+				if (outsideClick.intersectObject(book, true).some(({ object }) => {
+					for (let part: T.Object3D | null = object; part; part = part.parent)
+						if (!part.visible) return false;
+					return true;
+				})) return false;
+			}
 			shelve();
 			return true;
 		},

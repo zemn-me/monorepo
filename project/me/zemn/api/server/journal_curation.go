@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"net/url"
 	"regexp"
 	"sort"
@@ -60,19 +61,22 @@ type journalCurationState struct {
 	InputKey              string        `dynamodbav:"input_key"`
 	Fingerprint           string        `dynamodbav:"fingerprint"`
 	PublishedKey          string        `dynamodbav:"published_key"`
-	PublishedWikiKey      string        `dynamodbav:"published_wiki_key"`
-	PublishedFingerprint  string        `dynamodbav:"published_fingerprint"`
-	PublishedAt           time.Time     `dynamodbav:"published_at"`
-	Failed                bool          `dynamodbav:"failed"`
-	Cleaning              bool          `dynamodbav:"cleaning"`
+	Publishing            bool          `dynamodbav:"publishing,omitempty"`
+
+	PublishedWikiKey     string    `dynamodbav:"published_wiki_key"`
+	PublishedFingerprint string    `dynamodbav:"published_fingerprint"`
+	PublishedAt          time.Time `dynamodbav:"published_at"`
+	Failed               bool      `dynamodbav:"failed"`
+	Cleaning             bool      `dynamodbav:"cleaning"`
 }
 
 type journalCorpusEntry struct {
-	ID         string                     `json:"id"`
-	RecordedAt time.Time                  `json:"recordedAt"`
-	TimeZone   string                     `json:"timeZone"`
-	Transcript []JournalTranscriptSegment `json:"transcript"`
-	Summary    *JournalSummary            `json:"summary,omitempty"`
+	ID                string                     `json:"id"`
+	RecordedAt        time.Time                  `json:"recordedAt"`
+	OwnerDateRevision int64                      `json:"ownerDateRevision,omitempty"`
+	TimeZone          string                     `json:"timeZone"`
+	Transcript        []JournalTranscriptSegment `json:"transcript"`
+	Summary           *JournalSummary            `json:"summary,omitempty"`
 }
 
 type journalCorpus struct {
@@ -94,7 +98,7 @@ func journalCorpusFromRecords(records []JournalStoredRecord) journalCorpus {
 	corpus := journalCorpus{Version: journalCurationVersion, Entries: []journalCorpusEntry{}, Summaries: []JournalSummary{}}
 	for _, record := range records {
 		if e := record.Entry; e != nil && e.Status == JournalEntryStatusReady {
-			corpus.Entries = append(corpus.Entries, journalCorpusEntry{ID: e.Id, RecordedAt: e.RecordedAt, TimeZone: e.TimeZone, Transcript: e.Transcript, Summary: e.Summary})
+			corpus.Entries = append(corpus.Entries, journalCorpusEntry{ID: e.Id, RecordedAt: e.RecordedAt, OwnerDateRevision: e.OwnerDateRevision, TimeZone: e.TimeZone, Transcript: e.Transcript, Summary: e.Summary})
 		}
 		if record.Summary != nil {
 			corpus.Summaries = append(corpus.Summaries, *record.Summary)
@@ -407,7 +411,7 @@ func applyJournalGeneration(records []JournalStoredRecord, generation journalGen
 // work starts once per 24 hours, with at most two retries after failure.
 // Conditional state versions fence concurrent calls.
 func (s *Server) RefreshJournalKnowledge(ctx context.Context, now time.Time) error {
-	return s.refreshJournalKnowledge(ctx, now, "")
+	return errors.Join(s.retryJournalDeletions(ctx), s.completeJournalDateRefresh(ctx, ""), s.refreshJournalKnowledge(ctx, now, ""))
 }
 
 func (s *Server) refreshJournalKnowledge(ctx context.Context, now time.Time, manualRequestID string) error {
@@ -549,6 +553,33 @@ func (s *Server) advanceJournalCuration(ctx context.Context, state *journalCurat
 			return err
 		}
 	}
+	key := "curation/generations/" + state.RunID + ".json"
+	if state.Publishing {
+		var generation journalGeneration
+		if err := s.readJournalCurationJSON(ctx, key, &generation); err != nil {
+			return err
+		}
+		// A previous attempt may have applied some of this run's dates. Every
+		// current recording must still match either its original or its final hash.
+		if fingerprint != state.Fingerprint && !maps.Equal(hashes, generation.Sources) {
+			var original journalCorpus
+			if err := s.readJournalCurationJSON(ctx, state.InputKey, &original); err != nil {
+				return err
+			}
+			before, _ := journalCorpusHashes(original)
+			if len(hashes) != len(before) {
+				state.Cleaning, state.Failed = true, true
+				return nil
+			}
+			for id, hash := range hashes {
+				if hash != before[id] && hash != generation.Sources[id] {
+					state.Cleaning, state.Failed = true, true
+					return nil
+				}
+			}
+		}
+		return s.publishCollectedJournal(ctx, state, records, key, generation, now)
+	}
 	// Deletion, date correction or another upload must not be overwritten by
 	// an agent that worked on an older snapshot.
 	if state.Fingerprint != fingerprint {
@@ -625,43 +656,82 @@ func (s *Server) advanceJournalCuration(ctx context.Context, state *journalCurat
 		state.Cleaning, state.Failed = true, true
 		return fmt.Errorf("invalid journal curation: %w", err)
 	}
-	// Apply only validated, evidence-backed changes to the snapshot. A conditional
-	// write refuses a concurrent user edit or deletion without resurrecting it.
-	for _, correction := range result.DateCorrections {
-		for i := range records {
-			entry := records[i].Entry
-			if entry == nil || entry.Id != correction.EntryId.String() {
-				continue
-			}
-			corrected := *entry
-			corrected.RecordedAt, err = journalTimestampOnLocalDate(entry.RecordedAt, entry.TimeZone, correction.RecordedDate)
-			if err != nil {
-				return err
-			}
-			if corrected.RecordedAt.Equal(entry.RecordedAt) {
-				continue
-			}
-			if corrected.Summary != nil {
-				summary := *corrected.Summary
-				summary.Start = corrected.RecordedAt
-				summary.End = corrected.RecordedAt.Add(time.Duration(corrected.DurationMs) * time.Millisecond)
-				corrected.Summary = &summary
-			}
-			if err := s.correctJournalCuratorDate(ctx, records[i], corrected); err != nil {
-				state.Cleaning, state.Failed = true, true
-				return err
-			}
-			records[i].Entry = &corrected
-		}
-	}
-	// Include the agent's own corrections in the published fingerprint so they
-	// do not schedule a redundant curation run for the same generated knowledge.
-	hashes, fingerprint = journalCorpusHashes(journalCorpusFromRecords(records))
-	key := "curation/generations/" + state.RunID + ".json"
-	if err := s.putJournalJSON(ctx, key, journalGeneration{Sources: hashes, Result: *result}); err != nil {
+	// Freeze the completed result and expected source hashes before the first
+	// recording changes. A retry can finish without contacting the curator.
+	target, err := journalCorrectedRecords(records, result.DateCorrections)
+	if err != nil {
 		return err
 	}
-	wikiKey, err := s.writeJournalWikiGeneration(ctx, key, *result)
+	hashes, _ = journalCorpusHashes(journalCorpusFromRecords(target))
+	generation := journalGeneration{Sources: hashes, Result: *result}
+	if err := s.putJournalJSON(ctx, key, generation); err != nil {
+		return err
+	}
+	state.Publishing = true
+	if err := s.saveJournalCurationState(ctx, state); err != nil {
+		return err
+	}
+	return s.publishCollectedJournal(ctx, state, records, key, generation, now)
+}
+
+func journalCorrectedRecords(records []JournalStoredRecord, corrections []JournalCuratedDateCorrection) ([]JournalStoredRecord, error) {
+	dates := map[string]string{}
+	for _, correction := range corrections {
+		dates[correction.EntryId.String()] = correction.RecordedDate
+	}
+	target := append([]JournalStoredRecord(nil), records...)
+	for i, record := range records {
+		entry := record.Entry
+		if entry == nil {
+			continue
+		}
+		day, ok := dates[entry.Id]
+		if !ok {
+			continue
+		}
+		corrected := *entry
+		when, err := journalTimestampOnLocalDate(entry.RecordedAt, entry.TimeZone, day)
+		if err != nil {
+			return nil, err
+		}
+		corrected.RecordedAt = when
+		if corrected.Summary != nil {
+			summary := *corrected.Summary
+			summary.Start = when
+			summary.End = when.Add(time.Duration(corrected.DurationMs) * time.Millisecond)
+			corrected.Summary = &summary
+		}
+		target[i].Entry = &corrected
+	}
+	return target, nil
+}
+
+func (s *Server) publishCollectedJournal(ctx context.Context, state *journalCurationState, records []JournalStoredRecord, key string, generation journalGeneration, now time.Time) error {
+	target, err := journalCorrectedRecords(records, generation.Result.DateCorrections)
+	if err != nil {
+		return err
+	}
+	for i, next := range target {
+		previous := records[i]
+		if next.Entry == previous.Entry {
+			continue
+		}
+		if previous.Entry.RecordedAt.Equal(next.Entry.RecordedAt) {
+			// The DynamoDB change may already have succeeded when its S3 mirror failed.
+			if err := s.replaceJournalDateMirrors(ctx, previous.Id, *previous.Entry); err != nil {
+				return err
+			}
+			continue
+		}
+		if err := s.correctJournalDate(ctx, previous.Id, *previous.Entry, *next.Entry); err != nil {
+			var conflict *types.ConditionalCheckFailedException
+			if errors.As(err, &conflict) {
+				state.Cleaning, state.Failed = true, true
+			}
+			return err
+		}
+	}
+	wikiKey, err := s.writeJournalWikiGeneration(ctx, key, generation.Result)
 	if err != nil {
 		return err
 	}
@@ -671,37 +741,15 @@ func (s *Server) advanceJournalCuration(ctx context.Context, state *journalCurat
 	if err != nil {
 		return err
 	}
-	_, current := journalCorpusHashes(journalCorpusFromRecords(records))
-	if current != fingerprint {
+	current, fingerprint := journalCorpusHashes(journalCorpusFromRecords(records))
+	if !maps.Equal(current, generation.Sources) {
 		state.Cleaning = true
 		return nil
 	}
+	state.Publishing = false
 	state.PublishedKey, state.PublishedWikiKey, state.PublishedFingerprint, state.PublishedAt = key, wikiKey, fingerprint, now
 	state.Cleaning, state.Failed = true, false
 	return nil
-}
-
-func (s *Server) correctJournalCuratorDate(ctx context.Context, previous JournalStoredRecord, corrected JournalStoredEntry) error {
-	next := previous
-	next.Entry = &corrected
-	item, err := attributevalue.MarshalMap(next)
-	if err != nil {
-		return err
-	}
-	expected, err := attributevalue.Marshal(previous.Entry)
-	if err != nil {
-		return err
-	}
-	_, err = s.ddb.PutItem(ctx, &dynamodb.PutItemInput{
-		TableName: aws.String(s.journalTableName), Item: item,
-		ConditionExpression:       aws.String("#entry = :previousEntry"),
-		ExpressionAttributeNames:  map[string]string{"#entry": "entry"},
-		ExpressionAttributeValues: map[string]types.AttributeValue{":previousEntry": expected},
-	})
-	if err != nil {
-		return err
-	}
-	return s.writeJournalEntryFiles(ctx, corrected)
 }
 
 func (s *Server) submitJournalContinuation(ctx context.Context, state *journalCurationState) error {
@@ -726,6 +774,7 @@ func (s *Server) cleanupJournalCuration(ctx context.Context, state *journalCurat
 		}
 		log.Printf("deferred deletion of unsettled journal run %s", job.RunID)
 	}
+	state.Publishing = false
 	state.RunID, state.SessionID, state.InputKey = "", "", ""
 	state.Submitted, state.Cleaning = false, false
 	state.ManualRequestID = ""

@@ -6,7 +6,7 @@ import { hangFromRail } from './picture-rail.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
 
-export function hangWallArt(workshop: SceneWorkshop, arms: HTMLImageElement, highgate: T.Texture<HTMLImageElement>) {
+export function hangWallArt(workshop: SceneWorkshop, arms: HTMLImageElement, highgate: T.Texture<HTMLImageElement>, cat: T.Texture<HTMLImageElement>) {
 	const { mat, dark, mesh, surface, picture, rand } = workshop;
 	// Framed celestial print, drawn as an engraved polar chart on paper.
 	const stars = Array.from({ length: 480 }, () => {
@@ -80,17 +80,23 @@ export function hangWallArt(workshop: SceneWorkshop, arms: HTMLImageElement, hig
 	}
 	frame(-2.03, 1.6, 0.6, 0.79, chart);
 
-	workshop.furniture.record('highgate', () => {
-		const mount = new T.Group();
-		mount.position.set(chimneyBreast.x, 1.62, shell.north - chimneyBreast.projection - 0.037);
-		mount.rotation.y = Math.PI;
-		workshop.scene.add(mount);
-		const caption = noteFor('highgate').title[inscriptionLanguage(workshop.languages) === 'zh' ? 1 : 0];
-		mount.name = caption;
-		const { sightW, outerH } = mountPhotograph(workshop, mount, highgate, 0.58, 'ruled', caption);
-		hangFromRail(workshop, mount, 'chimney', [-1, 1].map(side =>
-			new T.Vector3(side * sightW * 0.4, outerH / 2 + 0.003, -0.012)));
-	});
+	function hangPrint(kind: 'highgate' | 'highgateCat', texture: T.Texture<HTMLImageElement>,
+		x: number, z: number, wall: 'chimney' | 'east', width: number) {
+		workshop.furniture.record(kind, () => {
+			const mount = new T.Group();
+			mount.position.set(x, 1.62, z);
+			mount.rotation.y = wall === 'east' ? Math.PI / 2 : Math.PI;
+			workshop.scene.add(mount);
+			const caption = noteFor(kind).title[inscriptionLanguage(workshop.languages) === 'zh' ? 1 : 0];
+			mount.name = caption;
+			const { sightW, outerH } = mountPhotograph(workshop, mount, texture, width, 'ruled', caption);
+			hangFromRail(workshop, mount, wall, [-1, 1].map(side =>
+				new T.Vector3(side * sightW * 0.4, outerH / 2 + 0.003, -0.012)));
+		});
+	}
+	hangPrint('highgate', highgate, chimneyBreast.x, shell.north - chimneyBreast.projection - 0.037, 'chimney', 0.58);
+	const catWidth = 0.51 * cat.image.width / cat.image.height;
+	hangPrint('highgateCat', cat, shell.east + 0.037, 2.65, 'east', catWidth);
 
 	// Baggott & Co., Oxford armorial shield, c. 1910–30, 19 × 15 cm.
 	// https://www.bada.org/object/oak-shield-painted-armorial-crest
