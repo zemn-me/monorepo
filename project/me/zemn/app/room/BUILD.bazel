@@ -109,6 +109,7 @@ hashed_public_assets(
     outs = ["assets.ts"],
     assets = MATERIAL_MAPS | {
         "@natural_earth_land//file": "globeLand",
+        "highgate-cat.jpg": "highgateCat",
         ":apple-tree.glb": "appleTree",
         ":dairy-cow-near.glb": "dairyCowNear",
         ":dairy-cow-far.glb": "dairyCowFar",
