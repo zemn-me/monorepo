@@ -26,6 +26,15 @@ export function createLetterEditor(w: SceneWorkshop, root: HTMLElement, draft: L
 	done.textContent = w.text('Seal letter');
 	dialog.append(body, back, done);
 	root.append(dialog);
+	const nativeKeyboard = document.createElement('button');
+	if (session?.domOverlayState) {
+		nativeKeyboard.dataset.letterKeyboard = '';
+		nativeKeyboard.hidden = true;
+		nativeKeyboard.textContent = w.text('Use system keyboard');
+		nativeKeyboard.onclick = () => body.focus({preventScroll: true});
+		nativeKeyboard.addEventListener('beforexrselect', e => e.preventDefault());
+		root.append(nativeKeyboard);
+	}
 	body.oninput = () => { draft.body = body.value; updateAddress(); paper?.redraw(); };
 	body.addEventListener('selectionchange', () => { if (active) paper?.redraw(); });
 	const shortcut = document.createElement('button');
@@ -35,6 +44,7 @@ export function createLetterEditor(w: SceneWorkshop, root: HTMLElement, draft: L
 	function close() {
 		if (!active) return false;
 		active = false;
+		nativeKeyboard.hidden = true;
 		keyboard?.hide();
 		paper?.hide();
 		dialog.open = false;
@@ -84,7 +94,9 @@ export function createLetterEditor(w: SceneWorkshop, root: HTMLElement, draft: L
 			if (session) {
 				keyboard ??= createLetterKeyboard(w, body, close, finish);
 				keyboard.show(viewer);
-			} else {
+			}
+			if (!session || session.domOverlayState) {
+				nativeKeyboard.hidden = !session;
 				dialog.open = true;
 				body.focus({preventScroll: true});
 			}
@@ -94,7 +106,7 @@ export function createLetterEditor(w: SceneWorkshop, root: HTMLElement, draft: L
 		pick(ray: T.Raycaster) { if (!paper?.pick(ray)) keyboard?.pick(ray); },
 		dispose() {
 			if (draft instanceof VisitorLetterDraft) draft.removeEventListener('change', reset);
-			close(); paper?.dispose(); keyboard?.dispose(); dialog.remove(); shortcut.remove();
+			close(); paper?.dispose(); keyboard?.dispose(); dialog.remove(); nativeKeyboard.remove(); shortcut.remove();
 		},
 	};
 }

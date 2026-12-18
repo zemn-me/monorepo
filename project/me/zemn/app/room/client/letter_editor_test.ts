@@ -96,3 +96,22 @@ test('controller keys write on the same sheet and can lay it aside', () => {
 		expect(editor.active).toBe(false);
 	} finally { editor.dispose(); root.remove(); }
 });
+
+test('an overlay-capable headset can compose characters with the native keyboard', () => {
+	const {w, root, ink} = writingDesk();
+	const draft = new VisitorLetterDraft();
+	const editor = createLetterEditor(w, root, draft, 'owner@example.org', {domOverlayState: {type: 'screen'}} as XRSession);
+	try {
+		editor.open(new T.Object3D());
+		const button = root.querySelector<HTMLButtonElement>('[data-letter-keyboard]')!;
+		expect(button.hidden).toBe(false);
+		button.click();
+		const body = root.querySelector('textarea')!;
+		expect(document.activeElement).toBe(body);
+		body.setRangeText('晚安', body.selectionStart, body.selectionEnd, 'end');
+		body.dispatchEvent(new Event('input'));
+		expect(ink.has('晚安')).toBe(true);
+		editor.close();
+		expect(button.hidden).toBe(true);
+	} finally { editor.dispose(); root.remove(); }
+});

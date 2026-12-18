@@ -105,6 +105,12 @@
 	clip-path: inset(50%);
 	pointer-events: none;
 }
+[data-letter-overlay] [data-letter-keyboard] {
+	position: absolute;
+	bottom: 1rem;
+	right: 1rem;
+	pointer-events: auto;
+}
 .stage [data-letter-shortcut] {
 	position: absolute;
 	top: .75rem;
