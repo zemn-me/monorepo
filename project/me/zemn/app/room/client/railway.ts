@@ -1,12 +1,13 @@
 import * as T from 'three';
+import { passingHours, passingMinute } from './railway-timetable.js';
 import { batchRigidParts } from './rigid-parts.js';
 
 import { driverCircumference, driverRadius, passDuration, railHeight, railwayScale, railPosition,
 	trackX, trainDistance, trainTime } from './train-motion.js';
 
 export function trainSeconds(hour: number, minute: number, ms: number, stillArriving?: (seconds: number) => boolean) {
-	if (hour % 3 || minute < 15 || minute > 16) return undefined;
-	const seconds = (minute - 15) * 60 + (ms % 60000) / 1000;
+	if (!passingHours.some(scheduled => scheduled === hour) || minute < passingMinute || minute > passingMinute + 1) return undefined;
+	const seconds = (minute - passingMinute) * 60 + (ms % 60000) / 1000;
 	return seconds < passDuration || stillArriving?.(seconds) ? seconds : undefined;
 }
 

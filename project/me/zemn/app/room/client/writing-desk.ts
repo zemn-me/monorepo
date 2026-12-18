@@ -6,6 +6,7 @@ import { soundsLike } from './contact-material.js';
 import type { RoomProfile } from './entry.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
+import { placeTimetable } from './timetable-leaflet.js';
 import { gardenSurvey } from './stationery.js';
 
 export function buildWritingDesk(
@@ -341,7 +342,10 @@ export function buildWritingDesk(
 		);
 		slip.position.set(0, -0.0505, -0.2);
 		slip.rotation.x = -Math.PI / 2;
-		if (i === 1) {
+		if (i === 0) {
+			slip.scale.setScalar(0.37);
+			slip.position.x = -0.21;
+		} else if (i === 1) {
 			slip.scale.setScalar(0.68);
 			slip.position.z = -0.288;
 			slip.position.x = 0.085;
@@ -386,6 +390,8 @@ export function buildWritingDesk(
 			turning.setAttribute('color', new T.Float32BufferAttribute(tones, 3));
 			solid(turning, framed, x, 0, z, 1, 1, 1);
 		}
+	const stationeryDrawer = drawers[0]!;
+	const foldTimetable = placeTimetable(workshop, stationeryDrawer.drawer, targets);
 	const privateDrawer = drawers[1]!;
 	const lock = fitDrawerLock(workshop, privateDrawer, targets, access);
 	function setDrawerOpen(index: number, open: boolean, time?: number) {
@@ -396,7 +402,9 @@ export function buildWritingDesk(
 	}
 	function animateDrawers(dt: number, drawerMotion: DrawerMotion, time?: number) {
 		lock.sync(time);
+		const folded = foldTimetable(dt, stationeryDrawer.open && stationeryDrawer.travel >= 0.34);
 		for (const d of drawers) {
+			if (d === stationeryDrawer && !d.open && !folded) continue;
 			const to = d.open ? 0.34 : 0;
 			d.travel +=
 				Math.sign(to - d.travel) *
