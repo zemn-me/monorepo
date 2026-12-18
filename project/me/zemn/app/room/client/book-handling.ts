@@ -203,6 +203,7 @@ export function createBookHandling(
 			sheet.redraw(() => {});
 		}
 		pendingSpreads.length = 0;
+		waitingForNextSpread = false;
 		linkAreas.length = 0;
 		keyboardLinks = [];
 		selectedLink = -1;
@@ -330,7 +331,6 @@ export function createBookHandling(
 	function openItem(obj: T.Object3D, controller: T.Object3D | null, eye: T.Object3D = camera) {
 		returnItem();
 		if (!readable(obj)) return;
-		waitingForNextSpread = false;
 		source = obj as BoundBook;
 		endpapers.prepare(obj.userData.edition.id);
 		handling(obj, false);
