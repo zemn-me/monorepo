@@ -12,6 +12,8 @@ import { floorLampBase } from './floor-lamp.js';
 import { hangSeasonalGallery, loadGalleryPrints } from './seasonal-gallery.js';
 import { createHearthDraught, indoorWindAt, windAt } from './wind.js';
 import { studyViewDistance, studyWindows } from './room-dimensions.js';
+import { lastTrainArrival } from './train-sound.js';
+import { trainSeconds } from './railway.js';
 import { buildSashWindow } from './sash-window.js';
 import type { Land } from './globe.js';
 import type { DrawerMotion } from './writing-desk.js';
@@ -378,11 +380,17 @@ export async function createReadingRoom(
 		terrestrial.orient(weather.progress);
 		if (session) input.trackSteps(now, frame);
 		const viewer = input.viewer;
+		if (sound && viewer) viewer.getWorldPosition(ear);
+		const stillArriving = (t: number) => !!sound && !!viewer && t < lastTrainArrival(ear,displayed.temp);
+		const seconds = desk.instruments.dispatchedSeconds(now,stillArriving) ?? (time === 'Local'
+			? trainSeconds(weather.climate.localHour, weather.climate.localMinute, date.getTime(),stillArriving)
+			: undefined);
+		weather.advanceTrain(seconds);
 		if (sound && viewer) {
-			viewer.getWorldPosition(ear);
 			viewer.getWorldQuaternion(orientation);
 			forward.set(0, 0, -1).applyQuaternion(orientation);
 			up.set(0, 1, 0).applyQuaternion(orientation);
+			sound.train(seconds, ear, windows[1]!.openArea, displayed, weather.terrainHeight);
 			sound.update(
 				ear,
 				forward,

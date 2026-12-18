@@ -1,3 +1,5 @@
+import type { TerrainHeight, TrainWeather } from './train-propagation.js';
+import { soundTrain, trainBuffers } from './train-sound.js';
 import type { StepMotion } from './walking-motion.js';
 import { rainExposure, type HearthDraught, type Wind } from './wind.js';
 import type { ContactMaterial } from './contact-material.js';
@@ -55,7 +57,60 @@ export function createStudyAudio() {
 	}
 	for (const type of ['pointerup', 'keydown'])
 		document.addEventListener(type, unlock, { signal: events.signal });
+	let passing: ReturnType<typeof soundTrain> | undefined;
+	let buffers: ReturnType<typeof trainBuffers> | undefined;
+	let pressure: ReturnType<typeof synth.trainPressure> | undefined;
+	let preparation: MessageChannel | undefined;
+	function stopPreparing() {
+		preparation?.port1.close();
+		preparation?.port2.close();
+		preparation = undefined;
+	}
+	function prepareTrain(context: AudioContext) {
+		if (preparation !== undefined) return;
+		const render = pressure ??= synth.trainPressure();
+		const channel = preparation = new MessageChannel();
+		// Posting a task yields to rendering without the minimum delay that
+		// browsers impose on a chain of nested timers.
+		channel.port1.onmessage = () => {
+			if (preparation !== channel) return;
+			if (closed || document.hidden || context.state !== 'running') {
+				stopPreparing();
+				return;
+			}
+			const pcm = render();
+			if (pcm) {
+				buffers = trainBuffers(context,pcm);
+				pressure = undefined;
+				stopPreparing();
+			} else channel.port2.postMessage(null);
+		};
+		channel.port2.postMessage(null);
+	}
+	function stopTrain() {
+		stopPreparing();
+		passing?.close();
+		passing = undefined;
+	}
+	function train(seconds: number | undefined, ear: Point, openArea: number,
+		weather: TrainWeather, terrain: TerrainHeight) {
+		if (!ctx || !acoustics || closed || ctx.state !== 'running' || document.hidden ||
+			seconds === undefined) {
+			if (passing || preparation !== undefined) stopTrain();
+			return;
+		}
+		// Late preparation, a gesture or a page resume joins the current pass. The
+		// completion callback never starts a whistle belonging to a past frame.
+		if (!buffers) {
+			prepareTrain(ctx);
+			return;
+		}
+		if (passing && Math.abs(seconds-passing.startSeconds-(ctx.currentTime-passing.started)) > 0.25) stopTrain();
+		passing ??= soundTrain(ctx,acoustics,seconds,ear,buffers,weather.temp);
+		passing.update(seconds,ear,openArea,weather,terrain);
+	}
 	function pause() {
+		stopTrain();
 		if (ctx?.state === 'running') ctx.suspend().catch(() => {});
 	}
 	document.addEventListener(
@@ -286,6 +341,9 @@ export function createStudyAudio() {
 		if (closed) return;
 		closed = true;
 		events.abort();
+		pressure = undefined;
+		buffers = undefined;
+		stopTrain();
 		draft?.source.stop();
 		blower?.source.stop();
 		acoustics?.close();
@@ -295,6 +353,7 @@ export function createStudyAudio() {
 		}
 	}
 	return {
+		train, stopTrain,
 		unlock,
 		update,
 		step,

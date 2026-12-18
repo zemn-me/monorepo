@@ -12,6 +12,7 @@ import { studyViewDistance, studyWindows } from './room-dimensions.js';
 import { buildGardenEntrance, footOfSteps } from './garden-entrance.js';
 import { gardenGate, groundMeshSurface, gravelMargin, gravelSurface, travelledGravel } from './garden-path.js';
 import * as T from 'three';
+import { buildRailway } from './railway.js';
 import { ImprovedNoise } from 'three/addons/math/ImprovedNoise.js';
 import type { Wind } from './wind.js';
 import type { Climate } from './weather.js';
@@ -219,6 +220,7 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 	}
 	const {season:colourWoods,thornFoliage,bankMesh,bankTufts,groundHeight} = plantValley(garden,pastureHeight,footClearance,surfaces.woodland,lawn.clone());
 
+	const advanceTrain = buildRailway(garden,pastureHeight);
 	const herd=treesBySpecies.cattle && grazingHerd(garden,treesBySpecies.cattle,groundHeight);
 
 	const pathUV = [], marginUV = [];
@@ -1221,6 +1223,8 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 	}
 	return {
 		target,
+		advanceTrain,
+		terrainHeight: groundHeight,
 		groundTarget,
 		setPassage(open:boolean) {
 			const angle=open ? -Math.PI/2 : 0;

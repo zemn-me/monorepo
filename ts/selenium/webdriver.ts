@@ -26,10 +26,10 @@ export const chromeService = (): Chrome.ServiceBuilder =>
  * Returns a Selenium WebDriver set up with defaults.
  *
  */
-export const Driver = (): Selenium.Builder => {
+export const Driver = (...chromeArguments: string[]): Selenium.Builder => {
 	const options = new Chrome.Options();
 	options.setChromeBinaryPath(chromiumPath);
-	options.addArguments('--disable-dev-shm-usage', '--headless', '--no-sandbox');
+	options.addArguments('--disable-dev-shm-usage', '--headless', '--no-sandbox', ...chromeArguments);
 
 	return new Selenium.Builder()
 		.setChromeService(chromeService())

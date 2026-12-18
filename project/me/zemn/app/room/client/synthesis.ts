@@ -1,3 +1,4 @@
+import { exhaustsPerTurn, referenceExhaustHz } from './train-motion.js';
 import type { StepMotion } from './walking-motion.js';
 import type { ContactMaterial } from './contact-material.js';
 // The material models use the same 24 kHz bandwidth as the reference comparisons.
@@ -624,4 +625,46 @@ export function fireCrackle() {
 		start += Math.round(between(0.009, 0.043) * sampleRate);
 	}
 	return out;
+}
+
+// The reference pressure trace contains four exhaust strokes for each
+// turn of the two-cylinder engine. Playback follows the driving wheels.
+export function trainPressure() {
+	const revolutions = 12;
+	const exhaust = samples(revolutions * exhaustsPerTurn / referenceExhaustHz), whistle = samples(2.3);
+	let low = 0, hiss = 0, rumble = 0, phase = 0;
+	let exhausted = 0, whistled = 0;
+	// Yield between blocks even on a fast device. The room can suspend and
+	// resume preparation without discarding pressure history or noise samples.
+	const block = 1536;
+	return () => {
+		if (exhausted < exhaust.length) {
+			const end = Math.min(exhaust.length,exhausted+block);
+			for (; exhausted < end; exhausted++) {
+				const turn = exhausted * revolutions / exhaust.length;
+				const beat = exhaustsPerTurn*turn + 0.046*Math.sin(tau*turn) + 0.055*Math.sin(tau*turn/3);
+				const pair = beat % 2;
+				// The strong blast leaves a tail of turbulent exhaust under its partner.
+				const strong = (pair/0.35)*Math.exp(1-pair/0.35);
+				const offbeat = Math.max(0,pair-1.04);
+				const weak = Math.min(offbeat/0.09,1)*Math.exp(-5.4*offbeat);
+				const flow = strong*(1+0.11*Math.sin(tau*turn/4)) + 0.18*weak;
+				const noise = 2*Math.random()-1;
+				low += 0.086*(noise-low);
+				hiss += 0.36*(noise-hiss);
+				rumble += 0.025*(noise-rumble);
+				exhaust[exhausted] = (0.20+0.18*flow)*rumble + (0.045+flow)*(1.1*low + 0.53*hiss)
+					+ 0.025*strong*Math.sin(tau*16*pair);
+			}
+			return;
+		}
+		const end = Math.min(whistle.length,whistled+block);
+		for (; whistled < end; whistled++) {
+			const t = whistled / sampleRate, pressure = Math.min(1,t/0.18,(2.3-t)/0.31);
+			phase += tau*(803 + 38*pressure + 2.2*Math.sin(tau*3.7*t))/sampleRate;
+			whistle[whistled] = pressure*(0.53*Math.sin(phase)+0.14*Math.sin(2*phase)+0.046*Math.sin(3*phase))
+				* (0.97+0.03*Math.sin(tau*6.7*t));
+		}
+		if (whistled === whistle.length) return {exhaust,whistle};
+	};
 }
