@@ -217,11 +217,13 @@ export function createRoomControls({
 		if (movedInSpace) headings.splice(0, headings.length - 1);
 		else if (headings.length > 256) headings.splice(1, 1);
 	}
+	// Keep the same standing clearance at the joinery as at the room walls.
+	const visitorRadius = 0.24;
 	function southLimit(x: number) {
-		return x > bookcaseBounds.min.x - 0.45 &&
-			x < bookcaseBounds.max.x + 0.45
-			? bookcaseBounds.max.z + 0.75
-			: shell.south + 0.68;
+		const wall = shell.south + 0.68;
+		const side = Math.max(bookcaseBounds.min.x - x, x - bookcaseBounds.max.x, 0);
+		if (side >= visitorRadius) return wall;
+		return Math.max(wall, bookcaseBounds.max.z + Math.sqrt(visitorRadius ** 2 - side ** 2));
 	}
 	let occupiedSeat: (typeof seats)[number] | undefined;
 	function occupied(x: number, z: number, walking = false) {
@@ -279,9 +281,9 @@ export function createRoomControls({
 	function canStand(x: number, z: number) {
 		if (walkingGrounds) return withinGrounds(x, z);
 		return (
-			x >= shell.east + 0.24 && x <= shell.west - 0.24 &&
+			x >= shell.east + visitorRadius && x <= shell.west - visitorRadius &&
 			z >= southLimit(x) &&
-			z <= shell.north - 0.24 &&
+			z <= shell.north - visitorRadius &&
 			!occupied(x, z, true)
 		);
 	}
@@ -290,8 +292,8 @@ export function createRoomControls({
 			if (grounds) return withinGrounds(point.x, point.z)
 				? {x: point.x, z: point.z, elevation: footing(point.x, point.z).height} : undefined;
 			if (requiresGrounds) return;
-			const x = T.MathUtils.clamp(point.x, shell.east + 0.24, shell.west - 0.24);
-			const z = T.MathUtils.clamp(point.z, southLimit(x), shell.north - 0.24);
+			const x = T.MathUtils.clamp(point.x, shell.east + visitorRadius, shell.west - visitorRadius);
+			const z = T.MathUtils.clamp(point.z, southLimit(x), shell.north - visitorRadius);
 			if (!occupied(x, z)) return {x, z, elevation: 0};
 		}
 		const eye = viewer.getWorldPosition(contact);
@@ -651,6 +653,7 @@ export function createRoomControls({
 				y: number;
 				lastX: number;
 				lastY: number;
+				panned: boolean;
 				turn: ReturnType<ReturnType<typeof desktopWalk>['beginDrag']>;
 				leaf: ReturnType<typeof paperAtRay>;
 				mechanism: ReturnType<typeof mechanismAtRay>;
@@ -692,6 +695,7 @@ export function createRoomControls({
 					y: e.clientY,
 					lastX: e.clientX,
 					lastY: e.clientY,
+					panned: false,
 					turn: desktop!.beginDrag(e.timeStamp),
 					leaf: paperAtRay(),
 					mechanism,
@@ -700,6 +704,13 @@ export function createRoomControls({
 			};
 			el.onpointermove = e => {
 				if (readReserved(e.timeStamp)) return;
+				if (start && reading.isReading && Math.hypot(e.clientX - start.x, e.clientY - start.y) > 6 &&
+					reading.panBook(e.clientX - start.lastX, e.clientY - start.lastY)) {
+					start.panned = true;
+					start.lastX = e.clientX;
+					start.lastY = e.clientY;
+					return;
+				}
 				if (globeDrag) {
 					if (globeDrag.pointer === e.pointerId && desktop?.pointerMode() === 'free') {
 						moveGlobe(e.clientX - globeDrag.lastX, e.clientY - globeDrag.lastY);
@@ -737,7 +748,7 @@ export function createRoomControls({
 					return;
 				}
 				if (!start) return;
-				if (readReserved(e.timeStamp)) { start = null; return; }
+				if (start.panned || readReserved(e.timeStamp)) { start = null; return; }
 				const drag = Math.hypot(
 					e.clientX - start.x,
 					e.clientY - start.y
