@@ -1,5 +1,5 @@
 import { createEndpaperPrinter } from './endpaper.js';
-import type { BookSpread } from './book-layout.js';
+import { bodyTypePixels, type BookSpread } from './book-layout.js';
 import { detailTypePixels, printBookMatter, type PrintedLink } from './book-printing.js';
 import type { StudyAudio } from './room-audio.js';
 import { frameReadingSurface } from './reading-distance.js';
@@ -9,6 +9,10 @@ import { turningLeaf } from './page-turn.js';
 import { type BoundBook, createReadingBinding } from './book-binding.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
+
+function hasText(page: string[] | undefined) {
+	return page?.some(line => line.trim().length > 0) ?? false;
+}
 
 export function createBookHandling(
 	workshop: SceneWorkshop,
@@ -43,7 +47,9 @@ export function createBookHandling(
 		leafBent = false,
 		leafDurationSeconds = 0;
 	let screenFrame: ReturnType<typeof frameReadingSurface> | undefined;
-	let magnified = false;
+	let framing: 'auto' | 'spread' | 'zoom' = 'auto';
+	let focusPage = false;
+	let preferRight = false;
 	let screenCentreY = 0, screenClearance = 1, roomNear = camera.near;
 	let screenHeight = 0, screenAspect = 0, printedType = detailTypePixels;
 	let framedOpening: BookSpread | undefined;
@@ -90,13 +96,9 @@ export function createBookHandling(
 				c.strokeRect(selected.x - 2, selected.y - 2, selected.width + 4, 46);
 			}
 		});
-		if (smallestType !== printedType) {
+		if (smallestType !== printedType || framedOpening !== spreads[spreadIndex]) {
 			printedType = smallestType;
 			if (screenFrame) frameScreenBook();
-		}
-		if (screenFrame && framedOpening !== spreads[spreadIndex]) {
-			alignOpening();
-			if (screenFrame.panX || screenFrame.panY) screenPose();
 		}
 		source.userData.readRegisterPage?.(spreadIndex);
 	}
@@ -141,7 +143,7 @@ export function createBookHandling(
 			c.lineTo(x + 645, 83);
 			c.stroke();
 			c.fillStyle = '#292b25';
-			c.font = '35px Georgia';
+			c.font = bodyTypePixels + 'px Georgia';
 			entry.pages[j]!.forEach((line, i) => {
 				const baseline = 152 + i * 45;
 				c.fillText(line, x, baseline, 645);
@@ -185,6 +187,7 @@ export function createBookHandling(
 			c.restore();
 		});
 		spreadIndex = next;
+		framedOpening = undefined;
 		leafDurationSeconds = rapid ? rapidLeafSeconds : 0.53 + (Math.random() - 0.5) * 0.08;
 		sound?.paper(openFormat.getWorldPosition(contact), leafDurationSeconds);
 		leafTime = now;
@@ -284,7 +287,7 @@ export function createBookHandling(
 		// at the start of a right-only opening, with the outer edge a drag away.
 		const halfView = source.userData.edition.width * scale - panX;
 		const rightPage = referencedSpread() === spreadIndex
-			? referenceFolio! % 2 === 1 : !left?.length && right?.length;
+			? referenceFolio! % 2 === 1 : (!hasText(left) || preferRight) && hasText(right);
 		pan.set(rightPage ? -Math.min(panX, halfView) : panX, -panY);
 	}
 	function setNear(near: number) {
@@ -292,15 +295,25 @@ export function createBookHandling(
 		camera.near = near;
 		camera.updateProjectionMatrix();
 	}
+	function layoutOpening(book: BoundBook, opening: BookSpread | undefined) {
+		const ed = book.userData.edition;
+		const single = framing === 'auto' && screenAspect < 1 && !!opening &&
+			!opening.titleLeaf && !opening.plate && !opening.directory && opening.pages.some(hasText);
+		const frame = frameReadingSurface({
+			width: 2 * ed.width, height: ed.height, typeHeight: ed.trimHeight * (single && !opening.diary ? bodyTypePixels : printedType) / sheet.height,
+			mode: single ? 'page' : framing === 'zoom' ? 'zoom' : 'fit',
+			pitch: single ? -0.08 : -0.48, fov: camera.getEffectiveFOV(), aspect: camera.aspect, viewportHeight: screenHeight, near: roomNear,
+		});
+		return { frame, single: single && frame.panX > 0 };
+	}
 	function frameScreenBook() {
 		if (!source) return;
 		const ed = source.userData.edition;
 		screenHeight = Math.max(1, viewport.clientHeight);
 		screenAspect = camera.aspect;
-		screenFrame = frameReadingSurface({
-			width: 2 * ed.width, height: ed.height, typeHeight: ed.trimHeight * printedType / sheet.height,
-			pitch: -0.48, fov: camera.getEffectiveFOV(), aspect: camera.aspect, viewportHeight: screenHeight, near: roomNear, wholeSpread: !magnified,
-		});
+		const layout = layoutOpening(source, spreads[spreadIndex]);
+		screenFrame = layout.frame;
+		focusPage = layout.single;
 		// Probe the far face of the entire pan envelope once. Every pose during
 		// a drag shares the resulting clearance and the same apparent type size.
 		const { distance, scale, pitch, panX, panY } = screenFrame;
@@ -308,7 +321,7 @@ export function createBookHandling(
 		const edgeDepth = halfHeight * Math.abs(Math.sin(pitch));
 		// Centre the projected outline of the tilted spread. Its nearer foot
 		// projects larger than its head. Probe the same shifted envelope.
-		screenCentreY = magnified ? 0 : -(halfHeight ** 2) * Math.sin(pitch) * Math.cos(pitch) / distance;
+		screenCentreY = framing === 'zoom' || focusPage ? 0 : -(halfHeight ** 2) * Math.sin(pitch) * Math.cos(pitch) / distance;
 		const center = camera.localToWorld(new T.Vector3(0, screenCentreY, -distance - edgeDepth));
 		screenClearance = readingClearance(camera, center, camera.getWorldQuaternion(new T.Quaternion()),
 			2 * (ed.width * scale + panX), 2 * (halfHeight * Math.cos(pitch) + panY));
@@ -318,10 +331,15 @@ export function createBookHandling(
 		alignOpening();
 		screenPose();
 	}
+	function clearLink() {
+		if (selectedLink < 0) return;
+		selectedLink = -1;
+		printHeld();
+	}
 	function panBook(dx: number, dy: number) {
 		if (!retainReadableBook() || phase !== 'reading' || !screenFrame) return false;
-		if (!magnified) {
-			magnified = true;
+		if (!focusPage && framing !== 'zoom') {
+			framing = 'zoom';
 			frameScreenBook();
 		}
 		if (!(screenFrame.panX || screenFrame.panY)) return false;
@@ -330,6 +348,7 @@ export function createBookHandling(
 		const y = T.MathUtils.clamp(pan.y - dy * unitsPerPixel, -screenFrame.panY, screenFrame.panY);
 		// A sideways swipe can turn a leaf once that edge is in view.
 		if (x === pan.x && (y === pan.y || Math.abs(dx) > Math.abs(dy))) return false;
+		clearLink();
 		pan.set(x, y);
 		screenPose();
 		return true;
@@ -337,7 +356,8 @@ export function createBookHandling(
 	function openItem(obj: T.Object3D, controller: T.Object3D | null, eye: T.Object3D = camera) {
 		returnItem();
 		if (!readable(obj)) return;
-		magnified = false;
+		framing = 'auto';
+		preferRight = false;
 		source = obj as BoundBook;
 		endpapers.prepare(obj.userData.edition.id);
 		handling(obj, false);
@@ -459,8 +479,10 @@ export function createBookHandling(
 	function animate(now: number) {
 		if (!retainReadableBook()) return;
 		if (!leaf) syncRegisterPages(now);
-		if (screenFrame && (camera.aspect !== screenAspect || Math.max(1, viewport.clientHeight) !== screenHeight))
+		if (screenFrame && (camera.aspect !== screenAspect || Math.max(1, viewport.clientHeight) !== screenHeight)) {
+			clearLink();
 			frameScreenBook();
+		}
 		if (source) {
 			const back = endpapers.advance();
 			if (back !== undefined && !leaf && spreads[spreadIndex]?.endpaper &&
@@ -570,6 +592,22 @@ export function createBookHandling(
 		referenceFolio = undefined;
 		if (direction < 0) waitingForNextSpread = false;
 		const previous = pendingSpreads.at(-1) ?? spreadIndex;
+		const opening = spreads[previous];
+		if (source && screenFrame && opening && hasText(opening.pages[0]) && hasText(opening.pages[1]) &&
+			layoutOpening(source, opening).single) {
+			const moving = leaf || pendingSpreads.length || phase !== 'reading';
+			if (moving && repeating) return;
+			const right = moving ? preferRight : pan.x < 0;
+			if (right !== (direction > 0)) {
+				preferRight = direction > 0;
+				if (!moving) {
+					clearLink();
+					alignOpening();
+					screenPose();
+				}
+				return;
+			}
+		}
 		const next = previous + direction;
 		if (direction > 0 && spreads[previous]?.loading) return;
 		// Auto-repeat never accumulates a backlog or walks out of the binding.
@@ -584,6 +622,7 @@ export function createBookHandling(
 			shelve();
 			return;
 		}
+		preferRight = direction < 0;
 		pendingSpreads.push(next);
 		if (leaf && leafDurationSeconds > rapidLeafSeconds) {
 			const progress = T.MathUtils.clamp((now - leafTime) / (1000 * leafDurationSeconds), 0, 1);
@@ -597,6 +636,7 @@ export function createBookHandling(
 			waitingForNextSpread = false;
 			referenceFolio = link.folio;
 			if (referencedSpread() === spreadIndex) {
+				clearLink();
 				if (screenFrame) { alignOpening(); screenPose(); }
 				return;
 			}
@@ -611,7 +651,12 @@ export function createBookHandling(
 		}
 		if (source && screenFrame && !returnRequested) {
 			if (key === '+' || key === '=' || key === '-') {
-				magnified = key !== '-';
+				if (!leaf && screenFrame.panX && pan.x) {
+					preferRight = pan.x < 0;
+					referenceFolio = undefined;
+				}
+				clearLink();
+				framing = key === '-' ? 'spread' : 'zoom';
 				frameScreenBook();
 				return true;
 			}
@@ -645,9 +690,12 @@ export function createBookHandling(
 	}
 	function readSpread(u: number, v: number) {
 		if (!retainReadableBook()) return;
+		const forward = focusPage && source && screenFrame
+			? (u - 0.5) * 2 * source.userData.edition.width * screenFrame.scale + pan.x > 0
+			: u > 0.5;
 		if (phase !== 'reading' || leaf) {
-			if (leaf && Math.abs(u - 0.5) < 0.095) return;
-			turnPage(u > 0.5 ? 1 : -1);
+			if (!focusPage && leaf && Math.abs(u - 0.5) < 0.095) return;
+			turnPage(forward ? 1 : -1);
 			return;
 		}
 		if (!source) return;
@@ -664,11 +712,11 @@ export function createBookHandling(
 			follow(link);
 			return;
 		}
-		if (Math.abs(u - 0.5) < 0.095) {
+		if (!focusPage && Math.abs(u - 0.5) < 0.095) {
 			shelve();
 			return;
 		}
-		turnPage(u > 0.5 ? 1 : -1);
+		turnPage(forward ? 1 : -1);
 	}
 	return {
 		held,

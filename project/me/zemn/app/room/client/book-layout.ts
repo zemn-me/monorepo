@@ -55,12 +55,13 @@ const bindings = {
 	pamphlet: { board: 0.00055, square: 0 },
 	hardcover: { board: 0.098 * inch, square: inch / 8 },
 };
+export const bodyTypePixels = 35;
 export function paginate(
 	c: CanvasRenderingContext2D,
 	label: string,
 	paragraphs: (string | { label: string; href: string })[]
 ): BookSpread[] {
-	c.font = '35px Georgia';
+	c.font = bodyTypePixels + 'px Georgia';
 	const result: BookSpread[] = [];
 	let position = 0;
 	for (const paragraph of paragraphs) {

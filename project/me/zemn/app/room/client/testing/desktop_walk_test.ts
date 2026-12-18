@@ -95,6 +95,7 @@ async function desktopRoom(remote?: Group, letter?: Parameters<typeof createRoom
 		held, spread,
 		get page() { return page; },
 		readSpread() { page++; },
+		turnPage(direction: number) { page += direction; },
 		panBook() { return false; },
 		readKey() { return false; },
 		isReading: false,
@@ -172,6 +173,19 @@ test.each([
 	} finally {
 		close();
 	}
+});
+
+test.each([[35, 55, -1], [65, 45, 1]])('a leaf drag from %i to %i turns by swipe direction', async (from, to, direction) => {
+	const { canvas, camera, scene, reading, close } = await desktopRoom();
+	try {
+		reading.openItem(new Group(), null, camera);
+		scene.updateMatrixWorld(true);
+		const point = (clientX: number) => at(new MouseEvent('pointer', {clientX, clientY: 50}), 120) as PointerEvent;
+		canvas.onpointerdown!.call(canvas, point(from));
+		canvas.onpointermove!.call(canvas, point(to));
+		canvas.onpointerup!.call(canvas, point(to));
+		expect(reading.page).toBe(direction);
+	} finally { close(); }
 });
 
 test('a turning 10 fps walker lands on the rug before the frame ends', async () => {

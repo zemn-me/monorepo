@@ -9,7 +9,7 @@ import { createRoomControls } from './room-controls.js';
 async function trackedRoom() {
 	const rig = new T.Group(), scene = new T.Scene(), camera = new T.PerspectiveCamera();
 	scene.add(rig);
-	const hand = new T.Group<T.Object3DEventMap & {select: object}>();
+	const hand = new T.Group<T.Object3DEventMap & {select: object; selectstart: object}>();
 	const otherHand = new T.Group<T.Object3DEventMap & {select: object}>();
 	const hands = [hand, otherHand];
 	const openedAt = new T.Vector3();
@@ -29,10 +29,14 @@ async function trackedRoom() {
 			getController: (i: number) => hands[i],
 		}},
 		desk: {drawers: [], instruments: {travel: {value: 'Study'}, passageChanges: new EventTarget()}},
-		basket: new T.Object3D(), bookcase: {bookcaseBounds: new T.Box3()}, reading: {openItem(_book: T.Object3D, _controller: T.Object3D, eye: T.Object3D) {
-			eye.getWorldPosition(openedAt);
-		}}, seats: [{x: -1, z: 1, halfX: 0.3, halfZ: 0.3}], fixtures: [],
-		sound: {switchSound() {}, stopTrain() { trainAudible = false; }, step: (shoe, _material, _outside, side, motion) => contacts.push({shoe, side, motion})} satisfies Pick<Audio, 'switchSound' | 'step' | 'stopTrain'>,
+		basket: new T.Object3D(), bookcase: {bookcaseBounds: new T.Box3()}, reading: {
+			isReading: false, spread: new T.Mesh(new T.PlaneGeometry()), page: 0,
+			turnPage(direction: number) { this.page += direction; },
+			openItem(_book: T.Object3D, _controller: T.Object3D, eye: T.Object3D) {
+				eye.getWorldPosition(openedAt);
+			},
+		}, seats: [{x: -1, z: 1, halfX: 0.3, halfZ: 0.3}], fixtures: [],
+		sound: {async unlock() {}, switchSound() {}, stopTrain() { trainAudible = false; }, step: (shoe, _material, _outside, side, motion) => contacts.push({shoe, side, motion})} satisfies Pick<Audio, 'unlock' | 'switchSound' | 'step' | 'stopTrain'>,
 	};
 	const input = createRoomControls(fixture as unknown as Parameters<typeof createRoomControls>[0]);
 	await input.connect(() => {});
@@ -46,8 +50,24 @@ async function trackedRoom() {
 			getViewerPose: () => ({transform: {position, orientation}, emulatedPosition}) } as unknown as XRFrame);
 	}
 	return {get trainAudible() { return trainAudible; }, startTrain() { trainAudible = true; },
-		input, advance, position, orientation, contacts, space, session, targets, hand, otherHand, openedAt, scene, desk: fixture.desk};
+		input, advance, position, orientation, contacts, space, session, targets, hand, otherHand, openedAt, scene, desk: fixture.desk, reading: fixture.reading};
 }
+
+test.each([true, false])('XR page drag requires tracking at release (lost pose %s)', async lost => {
+	const {advance, input, hand, reading} = await trackedRoom();
+	advance(0);
+	reading.isReading = true;
+	hand.parent!.add(reading.spread);
+	reading.spread.position.z = -1;
+	hand.position.x = 0.3;
+	hand.parent!.updateWorldMatrix(true, true);
+	hand.dispatchEvent({type: 'selectstart'});
+	hand.position.x = 0.05;
+	hand.updateWorldMatrix(true, false);
+	if (lost) input.trackSteps(1, {getViewerPose: () => null} as unknown as XRFrame);
+	hand.dispatchEvent({type: 'select'});
+	expect(reading.page).toBe(lost ? 0 : 1);
+});
 
 test('XR shoes follow the tracked head through rig transforms, sparse frames and reacquisition', async () => {
 	const {input, advance, position, orientation, contacts} = await trackedRoom();
