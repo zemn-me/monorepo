@@ -17,7 +17,9 @@ export function letterPaper(w: SceneWorkshop, body: HTMLTextAreaElement, back: H
 	}
 	function rowAt(offset: number) {
 		// A soft wrap shares an offset between the end of one line and the next.
-		return placement?.caret === offset ? placement.row : Math.max(0, lines.findLastIndex(line => line.start <= offset));
+		if (placement?.caret === offset) return placement.row;
+		placement = undefined;
+		return Math.max(0, lines.findLastIndex(line => line.start <= offset));
 	}
 	function setCaret(row: number, x: number, caret: number, anchor = caret) {
 		// Record the visual row before the textarea notifies selection listeners.
@@ -128,18 +130,25 @@ export function letterPaper(w: SceneWorkshop, body: HTMLTextAreaElement, back: H
 	return {
 		redraw: stationery.redraw,
 		resetColumn() { placement = undefined; },
-		moveVertical(direction: 1 | -1, extend: boolean) {
-			const offset = caret(), row = rowAt(offset);
+		moveCaret(key: 'ArrowUp' | 'ArrowDown' | 'Home' | 'End', extend: boolean) {
+			const offset = caret(), row = rowAt(offset), line = lines[row]!;
 			const anchor = body.selectionDirection === 'backward' ? body.selectionEnd : body.selectionStart;
-			const target = Math.max(0, Math.min(lines.length - 1, row + direction));
 			const c = stationery.texture.image.getContext('2d')!;
 			c.save(); c.font = hand;
-			const x = placement?.caret === offset && placement.anchor === anchor ? placement.x :
-				c.measureText(lines[row]!.value.slice(0, offset - lines[row]!.start)).width;
-			const next = row === target ? (direction < 0 ? 0 : body.value.length) :
-				lines[target]!.start + nearestOffset(c, lines[target]!.value, x);
+			if (key === 'Home' || key === 'End') {
+				const end = key === 'End';
+				const next = line.start + (end ? line.value.length : 0);
+				setCaret(row, end ? c.measureText(line.value).width : 0, next, extend ? anchor : next);
+			} else {
+				const up = key === 'ArrowUp';
+				const target = Math.max(0, Math.min(lines.length - 1, row + (up ? -1 : 1)));
+				const x = placement?.caret === offset && placement.anchor === anchor ? placement.x :
+					c.measureText(line.value.slice(0, offset - line.start)).width;
+				const next = row === target ? (up ? 0 : body.value.length) :
+					lines[target]!.start + nearestOffset(c, lines[target]!.value, x);
+				setCaret(target, x, next, extend ? anchor : next);
+			}
 			c.restore();
-			setCaret(target, x, next, extend ? anchor : next);
 			stationery.redraw();
 		},
 		place,

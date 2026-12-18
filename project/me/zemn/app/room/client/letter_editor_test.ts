@@ -246,3 +246,38 @@ test('clicking after the last glyph on a wrapped page keeps the caret on that ro
 		expect(marks).toContainEqual([580, 148, 1.5, 26]);
 	} finally { editor.dispose(); root.remove(); }
 });
+
+test.each(['Win32', 'MacIntel'])('line-boundary keys select the painted line on %s', platform => {
+	const original = Object.getOwnPropertyDescriptor(navigator, 'platform');
+	Object.defineProperty(navigator, 'platform', {configurable: true, value: platform});
+	const {w, root, marks} = writingDesk();
+	const draft = new VisitorLetterDraft();
+	draft.body = 'm'.repeat(200);
+	const editor = createLetterEditor(w, root, draft, 'owner@example.org', undefined);
+	const body = root.querySelector('textarea')!;
+	const apple = platform === 'MacIntel';
+	const key = (name: string, modifiers: KeyboardEventInit = {}) => {
+		const e = new KeyboardEvent('keydown', {key: name, bubbles: true, cancelable: true, ...modifiers});
+		body.dispatchEvent(e);
+		return e.defaultPrevented;
+	};
+	try {
+		editor.open(new T.PerspectiveCamera());
+		body.cols = 9;
+		body.setSelectionRange(55, 55);
+		expect(key(apple ? 'ArrowRight' : 'End', {metaKey: apple})).toBe(true);
+		expect(body.selectionEnd).toBe(88);
+		expect(marks).toContainEqual([580, 186, 1.5, 26]);
+		expect(key(apple ? 'ArrowLeft' : 'Home', {shiftKey: true, metaKey: apple})).toBe(true);
+		expect([body.selectionStart, body.selectionEnd, body.selectionDirection]).toEqual([44, 88, 'backward']);
+		expect(key(apple ? 'ArrowRight' : 'End', {shiftKey: true, metaKey: apple})).toBe(true);
+		expect([body.selectionStart, body.selectionEnd]).toEqual([88, 88]);
+		expect(key(apple ? 'ArrowUp' : 'Home', apple ? {metaKey: true} : {ctrlKey: true})).toBe(false);
+		expect(key('ArrowLeft', {altKey: true})).toBe(false);
+		if (apple) expect(key('End')).toBe(false);
+	} finally {
+		editor.dispose(); root.remove();
+		if (original) Object.defineProperty(navigator, 'platform', original);
+		else Reflect.deleteProperty(navigator, 'platform');
+	}
+});

@@ -11,6 +11,16 @@ export function mailDraft(recipient: string, draft: LetterDraft) {
 		'&body=' + encode(draft.body.replace(/\r\n|\r|\n/g, '\r\n'));
 }
 
+function manuscriptKey(e: KeyboardEvent, apple: boolean) {
+	if (e.altKey || e.ctrlKey || e.isComposing) return;
+	if (!e.metaKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) return e.key;
+	if (!apple && !e.metaKey && (e.key === 'Home' || e.key === 'End')) return e.key;
+	if (apple && e.metaKey) {
+		if (e.key === 'ArrowLeft') return 'Home';
+		if (e.key === 'ArrowRight') return 'End';
+	}
+}
+
 export function createLetterEditor(w: SceneWorkshop, root: HTMLElement, draft: LetterDraft,
 	recipient: string, session: XRSession | undefined) {
 	let active = false, date = '';
@@ -73,15 +83,15 @@ export function createLetterEditor(w: SceneWorkshop, root: HTMLElement, draft: L
 	dialog.oncancel = e => { e.preventDefault(); close(); };
 	dialog.addEventListener('focusin', () => paper?.redraw());
 	dialog.addEventListener('focusout', () => paper?.redraw());
+	const appleKeyboard = /^(Mac|iPhone|iPad|iPod)/.test(navigator.platform);
 	dialog.addEventListener('keydown', e => {
 		e.stopPropagation();
-		if (e.target === body && !e.altKey && !e.ctrlKey && !e.metaKey && !e.isComposing &&
-			(e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+		const key = e.target === body ? manuscriptKey(e, appleKeyboard) : undefined;
+		if (key && paper) {
 			e.preventDefault();
-			paper?.moveVertical(e.key === 'ArrowUp' ? -1 : 1, e.shiftKey);
+			paper.moveCaret(key, e.shiftKey);
 			return;
 		}
-		if (e.key !== 'Shift') paper?.resetColumn();
 		if (e.key === 'Tab' && !e.altKey && !e.ctrlKey && !e.metaKey && !e.isComposing) {
 			const controls: HTMLElement[] = [body, back, done];
 			const current = controls.indexOf(e.target as HTMLElement);
