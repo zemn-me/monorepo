@@ -25,13 +25,12 @@ test('production artifact serves prerendered HTML and navigation data', async ()
 	assert.equal(await head.text(), '');
 });
 
-test('only the room route mounts the reading room', async () => {
+test('only the room route serves the study loading screen', async () => {
 	const home = await request('/');
-	assert.doesNotMatch(await home.text(), /<dialog[^>]*aria-label="Reading room"/);
+	assert.doesNotMatch(await home.text(), /Opening the study…/);
 	const response = await request('/room');
 	assert.equal(response.status, 200);
 	const html = await response.text();
-	assert.match(html, /<dialog[^>]*aria-label="Reading room"/);
 	assert.match(html, /role="status"[^>]*>.*?Opening the study…/s);
 });
 

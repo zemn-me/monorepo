@@ -134,14 +134,14 @@
 	min-height: 44px;
 }
 .stage [data-letter-shortcut]:not(:focus-visible) { clip-path: inset(100%); pointer-events: none; }
-.stage [data-clock-hood] {
+.stage [data-clock-door] {
 	position: absolute;
 	top: .75rem;
 	right: .75rem;
 	z-index: 1;
 	min-height: 44px;
 }
-.stage [data-clock-hood]:not(:focus-visible) { clip-path: inset(100%); pointer-events: none; }
+.stage [data-clock-door]:not(:focus-visible) { clip-path: inset(100%); pointer-events: none; }
 
 .stage [data-room-fittings] {
 	position: absolute;

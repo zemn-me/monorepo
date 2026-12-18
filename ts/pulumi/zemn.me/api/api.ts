@@ -221,6 +221,27 @@ export class ApiZemnMe extends Pulumi.ComponentResource {
 			{ parent: this, protect: args.protectDatabases }
 		);
 
+		// A terminated worker can leave an empty multipart upload before its ID
+		// is registered in DynamoDB. No private parts are sent before registration.
+		new aws.s3.BucketLifecycleConfigurationV2(
+			`${name}-journal-incomplete-mirrors`,
+			{
+				bucket: journalBucket.id,
+				rules: [{
+					id: 'AbortIncompleteEntryUploads',
+					status: 'Enabled',
+					filter: { prefix: 'entries/' },
+					abortIncompleteMultipartUpload: { daysAfterInitiation: 1 },
+				}, {
+					id: 'AbortIncompleteAggregateUploads',
+					status: 'Enabled',
+					filter: { prefix: 'aggregates/' },
+					abortIncompleteMultipartUpload: { daysAfterInitiation: 1 },
+				}],
+			},
+			{ parent: journalBucket }
+		);
+
 		new aws.s3.BucketServerSideEncryptionConfigurationV2(
 			`${name}-journal-audio-encryption`,
 			{
@@ -277,6 +298,14 @@ export class ApiZemnMe extends Pulumi.ComponentResource {
 			},
 			{ parent: journalBucket }
 		);
+
+		// S3 returns a distinct NotFound for missing journal objects only when
+		// the caller can list this bucket. Mirror cleanup must propagate AccessDenied.
+		const journalBucketLookup = (arn: string) => ({
+			Action: ['s3:ListBucket'],
+			Effect: 'Allow',
+			Resource: arn,
+		});
 
 		const lambdaRole = new aws.iam.Role(
 			`${name}-lambda-role`,
@@ -342,6 +371,7 @@ export class ApiZemnMe extends Pulumi.ComponentResource {
 							JSON.stringify({
 								Version: '2012-10-17',
 								Statement: [
+									journalBucketLookup(arn),
 									{
 										Action: [
 											's3:GetObject',
@@ -349,6 +379,16 @@ export class ApiZemnMe extends Pulumi.ComponentResource {
 										],
 										Effect: 'Allow',
 										Resource: `${arn}/*`,
+									},
+									{
+										Action: ['s3:AbortMultipartUpload', 's3:ListMultipartUploadParts'],
+										Effect: 'Allow',
+										Resource: [`${arn}/entries/*`, `${arn}/aggregates/*`],
+									},
+									{
+										Action: ['s3:DeleteObject'],
+										Effect: 'Allow',
+										Resource: [`${arn}/entries/*`, `${arn}/aggregates/*`],
 									},
 								],
 							})
@@ -488,6 +528,7 @@ export class ApiZemnMe extends Pulumi.ComponentResource {
 							JSON.stringify({
 								Version: '2012-10-17',
 								Statement: [
+									journalBucketLookup(arn),
 									{
 										Action: [
 											's3:GetObject',
@@ -496,6 +537,11 @@ export class ApiZemnMe extends Pulumi.ComponentResource {
 										],
 										Effect: 'Allow',
 										Resource: `${arn}/*`,
+									},
+									{
+										Action: ['s3:AbortMultipartUpload', 's3:ListMultipartUploadParts'],
+										Effect: 'Allow',
+										Resource: [`${arn}/entries/*`, `${arn}/aggregates/*`],
 									},
 								],
 							})
