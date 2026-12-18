@@ -378,6 +378,9 @@ export function createRoomControls({
 		return result;
 	}
 	let pendingPickup: { book: T.Object3D } | undefined;
+	function blockedBySolid(hit: T.Intersection, solid: T.Intersection | undefined) {
+		return !!solid && solid.distance + 0.018 < hit.distance;
+	}
 	function tapSolid(hit: T.Intersection | undefined) {
 		if (!(hit?.object instanceof T.Mesh)) return;
 		const materials = hit.object.material;
@@ -436,7 +439,7 @@ export function createRoomControls({
 			// Prevent reaching through a desk or a shelf to an object on the far side.
 			const solidHit = firstSolidHit(ray, scene, rig, held, floorTarget);
 			const blocked =
-				solidHit && hit && solidHit.distance + 0.018 < hit.distance;
+				hit && blockedBySolid(hit, solidHit);
 			if (hit && !blocked && hit.object.userData.writeLetter && letter) {
 				desktop?.releaseForReading(time);
 				letter.open(viewer);
@@ -531,6 +534,7 @@ export function createRoomControls({
 			return;
 		}
 	}
+	const pointerEvents = new AbortController();
 	let desktop: ReturnType<typeof desktopWalk> | undefined;
 	let observer: ResizeObserver | undefined;
 	async function connect(close: () => void) {
@@ -603,6 +607,21 @@ export function createRoomControls({
 			const centre = new T.Vector2();
 			el.setAttribute('aria-label', stage.closest('dialog')?.getAttribute('aria-label') ?? 'Reading room');
 			el.setAttribute('aria-keyshortcuts', 'ArrowLeft ArrowRight ArrowUp ArrowDown Enter');
+			let globeDrag: {pointer: number; lastX: number; lastY: number; offsetX: number; offsetY: number; moved: boolean} | undefined;
+			function moveGlobe(dx: number, dy: number) {
+				if (!globeDrag) return;
+				globeDrag.offsetX += dx;
+				globeDrag.offsetY += dy;
+				if (!globeDrag.moved && Math.hypot(globeDrag.offsetX, globeDrag.offsetY) <= 3) return;
+				terrestrial.spin((globeDrag.moved ? dx : globeDrag.offsetX) * 0.012);
+				globeDrag.moved = true;
+			}
+			const cancelGlobe = () => { globeDrag = undefined; };
+			for (const [target, event] of [[document, 'pointerlockchange'], [window, 'blur']] as const)
+				target.addEventListener(event, cancelGlobe, {signal: pointerEvents.signal});
+			el.addEventListener('lostpointercapture', e => {
+				if (e.pointerId === globeDrag?.pointer) cancelGlobe();
+			}, {signal: pointerEvents.signal});
 			desktop = desktopWalk(
 				el,
 				camera,
@@ -614,7 +633,13 @@ export function createRoomControls({
 				},
 				stepAt,
 				(key, repeating) => !letter?.active && reading.readKey(key, repeating),
-				time => { desktop!.aim(ray, centre, time); pick(null, null, time); }
+				time => { desktop!.aim(ray, centre, time); pick(null, null, time); },
+				event => {
+					if (!globeDrag) return false;
+					if (!(event.buttons & 1)) { cancelGlobe(); return false; }
+					moveGlobe(event.movementX, event.movementY);
+					return true;
+				}
 			);
 			letter?.onShortcut(() => {
 				putDownBook();
@@ -640,6 +665,7 @@ export function createRoomControls({
 				);
 			}
 			el.onpointerdown = e => {
+				if (globeDrag) return;
 				sound?.unlock();
 				if (e.pointerType === 'mouse' && e.button === 2) {
 					desktop?.capture();
@@ -647,14 +673,20 @@ export function createRoomControls({
 				}
 				const mode = desktop?.pointerMode();
 				if (mode === 'releasing') return;
-				if (desktop && mode === 'look') {
-					if (e.button === 0) {
-						desktop.aim(ray, centre, e.timeStamp);
-						pick(null, null, e.timeStamp);
-					}
+				if (mode === 'look') desktop!.aim(ray, centre, e.timeStamp);
+				else aim(e);
+				const mechanism = mechanismAtRay(e.timeStamp);
+				if (e.button === 0 && !letter?.active && !pendingPickup && mechanism?.object.userData.action === 'globe' &&
+					!blockedBySolid(mechanism, firstSolidHit(ray, scene, rig, held, floorTarget))) {
+					start = null;
+					globeDrag = {pointer: e.pointerId, lastX: e.clientX, lastY: e.clientY, offsetX: 0, offsetY: 0, moved: false};
+					if (mode !== 'look') el.setPointerCapture(e.pointerId);
 					return;
 				}
-				aim(e);
+				if (mode === 'look') {
+					if (e.button === 0) pick(null, null, e.timeStamp);
+					return;
+				}
 				start = {
 					x: e.clientX,
 					y: e.clientY,
@@ -662,16 +694,18 @@ export function createRoomControls({
 					lastY: e.clientY,
 					turn: desktop!.beginDrag(e.timeStamp),
 					leaf: paperAtRay(),
-					mechanism: mechanismAtRay(e.timeStamp),
+					mechanism,
 				};
 				el.setPointerCapture(e.pointerId);
 			};
 			el.onpointermove = e => {
 				if (readReserved(e.timeStamp)) return;
-				if (start?.mechanism?.object.userData.action === 'globe') {
-					const dx = e.clientX - start.lastX;
-					terrestrial.spin(dx * 0.012);
-					start.lastX = e.clientX;
+				if (globeDrag) {
+					if (globeDrag.pointer === e.pointerId && desktop?.pointerMode() === 'free') {
+						moveGlobe(e.clientX - globeDrag.lastX, e.clientY - globeDrag.lastY);
+						globeDrag.lastX = e.clientX;
+						globeDrag.lastY = e.clientY;
+					}
 					return;
 				}
 				if (
@@ -685,10 +719,23 @@ export function createRoomControls({
 				start.lastX = e.clientX;
 				start.lastY = e.clientY;
 			};
-			el.onpointercancel = () => {
+			el.onpointercancel = e => {
+				if (globeDrag?.pointer === e.pointerId) cancelGlobe();
 				start = null;
 			};
 			el.onpointerup = e => {
+				if (globeDrag) {
+					if (globeDrag.pointer !== e.pointerId) return;
+					if (desktop?.pointerMode() === 'free') moveGlobe(e.clientX - globeDrag.lastX, e.clientY - globeDrag.lastY);
+					if (!globeDrag.moved) {
+						if (desktop?.pointerMode() === 'look') desktop.aim(ray, centre, e.timeStamp);
+						else aim(e);
+						const target = mechanismAtRay(e.timeStamp);
+						if (target?.object.userData.action === 'globe') pick(null, target, e.timeStamp);
+					}
+					cancelGlobe();
+					return;
+				}
 				if (!start) return;
 				if (readReserved(e.timeStamp)) { start = null; return; }
 				const drag = Math.hypot(
@@ -725,6 +772,7 @@ export function createRoomControls({
 			if (last >= 0) passage.splice(0, last + 1);
 		},
 		disconnect() {
+			pointerEvents.abort();
 			cancelPickup();
 			desk.instruments.passageChanges.removeEventListener('change', passageChanged);
 			desk.instruments.passageChanges.removeEventListener('revoke', passageChanged);
