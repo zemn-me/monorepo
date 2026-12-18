@@ -1092,6 +1092,11 @@ test.each([false, true])('a public book selected before access expires stays ope
 		canvas.onpointerdown!.call(canvas, turnPage);
 		canvas.onpointerup!.call(canvas, turnPage);
 		expect(reading.page).toBe(1);
+		const outside = at(new MouseEvent('click', {clientX: 2, clientY: 2}), 125) as PointerEvent;
+		canvas.onpointerdown!.call(canvas, outside);
+		canvas.onpointerup!.call(canvas, outside);
+		expect(reading.isReading).toBe(false);
+		expect(reading.page).toBe(1);
 	} finally {
 		close();
 	}

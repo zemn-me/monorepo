@@ -6,6 +6,21 @@ import { graduations } from '#root/ts/math/graduations/index.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
 
+function swingingDoor(group: T.Group) {
+	let open = false;
+	return {
+		group,
+		toggle() { open = !open; return open; },
+		advance(dt: number, reducedMotion = false) {
+			const goal = open ? -Math.PI / 2 : 0;
+			if (group.rotation.y === goal) return false;
+			const angle = reducedMotion ? goal : T.MathUtils.damp(group.rotation.y, goal, 8, dt);
+			group.rotation.y = Math.abs(angle - goal) < 0.001 ? goal : angle;
+			return !open && group.rotation.y === 0;
+		},
+	};
+}
+
 export function buildClock(workshop: SceneWorkshop, logo: HTMLImageElement, veneer?: T.Texture) {
 	const { scene, brass, black } = workshop;
 	// A local-time clock with the site's Time Eye engraved below its hands.
@@ -72,11 +87,12 @@ export function buildClock(workshop: SceneWorkshop, logo: HTMLImageElement, vene
 	timber.roughness = 0.36;
 	trim.roughness = 0.32;
 	function board(x: number, y: number, z: number, width: number, height: number,
-		depth: number, material = timber) {
+		depth: number, material = timber, parent = furniture) {
 		const mesh = new T.Mesh(workshop.boardGeometry(width, height, depth), material);
 		mesh.scale.set(width, height, depth);
 		mesh.position.set(x, y, z);
-		furniture.add(mesh);
+		parent.add(mesh);
+		if (parent !== furniture) mesh.position.sub(parent.position);
 	}
 	board(0, 0.0375, 0, 0.51, 0.075, 0.37, dark);
 	board(0, 0.244, 0, 0.46, 0.338, 0.32);
@@ -94,38 +110,47 @@ export function buildClock(workshop: SceneWorkshop, logo: HTMLImageElement, vene
 		board(0, 0.244 + side * 0.122, 0.178, 0.363, 0.012, 0.008, dark);
 	}
 	// Boxwood stringing set into the plinth and waist of the walnut case.
+	const trunk = new T.Group();
+	trunk.name = 'Pendulum case door';
+	trunk.position.set(-0.178, 1.03, 0.162);
+	furniture.add(trunk);
 	const stringing = timber.clone();
 	stringing.color.setHex(0xe5ce98);
 	stringing.map = null;
 	for (const side of [-1, 1]) {
 		board(side * 0.165, 0.244, 0.176, 0.0025, 0.208, 0.002, stringing);
 		board(0, 0.244 + side * 0.103, 0.176, 0.327, 0.0025, 0.002, stringing);
-		board(side * 0.16, 1.032, 0.158, 0.0023, 1.048, 0.002, stringing);
+		board(side * 0.16, 1.032, 0.158, 0.0023, 1.048, 0.002, stringing, trunk);
 	}
 	board(0, 1.036, -0.115, 0.39, 1.17, 0.047, timber);
 	for (const side of [-1, 1]) {
 		board(side * 0.186, 1.036, 0, 0.027, 1.17, 0.263);
-		board(side * 0.165, 1.036, 0.14, 0.052, 1.17, 0.035, trim);
+		board(side * 0.165, 1.036, 0.14, 0.052, 1.12, 0.035, trim, trunk);
 	}
-	for (const y of [0.49, 1.57])
-		board(0, y, 0.14, 0.32, 0.085, 0.035, trim);
+	for (const y of [0.492, 1.563])
+		board(0, y, 0.14, 0.32, 0.072, 0.035, trim, trunk);
 	const glass = new T.Mesh(new T.PlaneGeometry(0.278, 1.0),
 		new T.MeshPhysicalMaterial({ color: 0xc7d6cf, roughness: 0.065, metalness: 0, specularIntensity: 1, clearcoat: 1, transparent: true, opacity: 0.16, depthWrite: false }));
 	glass.position.set(0, 1.03, 0.142);
-	furniture.add(glass);
+	glass.position.sub(trunk.position);
+	glass.material.side = T.DoubleSide;
+	glass.userData.castsShadow = false;
+	trunk.add(glass);
 
 	// Glazing beads retain the pane. A pair of butt hinges and a catch
 	// identify the opening through which the weights are wound.
 	for (const side of [-1, 1]) {
-		board(side * 0.139, 1.03, 0.146, 0.008, 1.002, 0.009, dark);
-		board(0, 1.03 + side * 0.50, 0.146, 0.28, 0.009, 0.009, dark);
+		board(side * 0.139, 1.03, 0.146, 0.008, 1.002, 0.009, dark, trunk);
+		board(0, 1.03 + side * 0.50, 0.146, 0.28, 0.009, 0.009, dark, trunk);
 		const hinge = new T.Mesh(new T.CylinderGeometry(0.004, 0.004, 0.041, 12), brass);
 		hinge.position.set(-0.178, 1.03 + side * 0.33, 0.162);
 		furniture.add(hinge);
 	}
 	const latch = new T.Mesh(new T.SphereGeometry(0.009, 12, 8), brass);
 	latch.position.set(0.16, 1.03, 0.163);
-	furniture.add(latch);
+	latch.position.sub(trunk.position);
+	trunk.add(latch);
+	batchRigidParts(trunk);
 
 	function cylinder(parent: T.Object3D, x: number, y: number, z: number, radius: number, height: number) {
 		const part = new T.Mesh(new T.CylinderGeometry(radius, radius, height, 24), brass);
@@ -210,14 +235,6 @@ export function buildClock(workshop: SceneWorkshop, logo: HTMLImageElement, vene
 		strap.scale.set(0.018, 0.008, 0.004);
 		hood.add(strap);
 	}
-	let open = false;
-	function advanceHood(dt: number, reducedMotion = false) {
-		const goal = open ? -Math.PI / 2 : 0;
-		if (hood.rotation.y === goal) return false;
-		const angle = reducedMotion ? goal : T.MathUtils.damp(hood.rotation.y, goal, 8, dt);
-		hood.rotation.y = Math.abs(angle - goal) < 0.001 ? goal : angle;
-		return !open && hood.rotation.y === 0;
-	}
 	function hand(length: number, width: number) {
 		const pivot = new T.Group();
 		const blade = new T.Shape();
@@ -246,38 +263,40 @@ export function buildClock(workshop: SceneWorkshop, logo: HTMLImageElement, vene
 	}
 	// Reserve toe clearance for the case and the door swinging into the room.
 	const bounds = new T.Box3().setFromObject(furniture);
-	hood.rotation.y = -Math.PI / 2;
-	bounds.expandByObject(hood);
-	hood.rotation.y = 0;
-	hood.updateMatrixWorld(true);
+	for (const leaf of [hood, trunk]) {
+		leaf.rotation.y = -Math.PI / 2;
+		bounds.expandByObject(leaf);
+		leaf.rotation.y = 0;
+		leaf.updateMatrixWorld(true);
+	}
 	const { min, max } = bounds;
 	const clearance = 0.08;
-	return { movementPosition, setTime, advanceHood, hood, toggleHood() { open = !open; return open; }, footprint: {
+	return { movementPosition, setTime, hood: swingingDoor(hood), trunk: swingingDoor(trunk), footprint: {
 		x: (min.x + max.x) / 2, z: (min.z + max.z) / 2,
 		halfX: (max.x - min.x) / 2 + clearance, halfZ: (max.z - min.z) / 2 + clearance,
 	} };
 }
 
-export function connectClockHood(clock: ReturnType<typeof buildClock>, targets: T.Object3D[], stage: HTMLElement | undefined,
+export function connectClockDoor(door: ReturnType<typeof swingingDoor>, targets: T.Object3D[], stage: HTMLElement | undefined,
 	label: string, play: (point: T.Vector3, opening: boolean) => void) {
 	const button = stage && document.createElement('button');
 	function toggle(point: T.Vector3) {
-		const open = clock.toggleHood();
+		const open = door.toggle();
 		button?.setAttribute('aria-pressed', String(open));
 		play(point, open);
 	}
-	movableFitting(clock.hood, targets, point => {
+	movableFitting(door.group, targets, point => {
 		toggle(point);
 		return true;
 	});
 	if (button && stage) {
 		button.type = 'button';
-		button.dataset.clockHood = '';
+		button.dataset.clockDoor = '';
 		button.textContent = label;
 		button.setAttribute('aria-pressed', 'false');
 		button.onclick = event => {
 			event.stopPropagation();
-			toggle(clock.movementPosition);
+			toggle(door.group.getWorldPosition(new T.Vector3()));
 		};
 		stage.append(button);
 	}

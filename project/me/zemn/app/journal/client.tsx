@@ -524,8 +524,8 @@ function SwipeToDelete({
 					aria-valuenow={Math.round(progress)}
 					aria-valuetext={
 						progress >= deleteThreshold
-							? 'Release to permanently delete'
-							: 'Slide all the way right to permanently delete'
+							? 'Release to remove from the journal'
+							: 'Slide all the way right to remove from the journal'
 					}
 					className={style.deleteThumb}
 					data-journal-delete-thumb={entryID}

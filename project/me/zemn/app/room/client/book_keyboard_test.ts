@@ -275,6 +275,26 @@ test('the keyboard follows a printed contents reference to a nonadjacent spread'
 	}
 });
 
+test('outside clicks return the book while the visible binding stays selectable during pickup', () => {
+	const { book, reader, workshop, close } = readingDesk();
+	book.position.set(2, 0, -2);
+	book.scale.set(0.12, 0.2, 0.025);
+	book.userData.edition = edition('annual', [{ label: 'Record', pages: [['Entry']] }], 'hardcover');
+	try {
+		reader.openItem(book, null);
+		workshop.scene.updateMatrixWorld(true);
+		const atCover = new T.Raycaster(new T.Vector3(2.05, 0, 0), new T.Vector3(0, 0, -1));
+		expect(reader.putDownBook(atCover)).toBe(false);
+		const outside = new T.Raycaster(new T.Vector3(0, 0, 0), new T.Vector3(0, 0, -1));
+		expect(reader.putDownBook(outside)).toBe(true);
+		const now = performance.now();
+		reader.animate(now + 1000);
+		reader.animate(now + 2000);
+		expect(reader.isReading).toBe(false);
+		expect(book.position.toArray()).toEqual([2, 0, -2]);
+	} finally { close(); }
+});
+
 test('rapid edge taps during opening and a turn land on every leaf in input order', () => {
 	const { book, reader, ink, frame, turningFaces, close } = readingDesk();
 	book.userData.edition = edition('letters', Array.from({length: 6}, (_, i) => ({

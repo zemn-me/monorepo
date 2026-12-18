@@ -89,12 +89,12 @@ jobs:
             readonly_buildbuddy_api_key:extreme-cycling-441523-a9/github-actions-readonly-buildbuddy-api-key
       - name: Presubmit
         run: |
-         ./.github/workflows/prepare_ci.sh && \
-         echo "::group::Presubmit prep" && \
-         $BAZEL build --config="$BAZEL_CI_CONFIG" --tool_tag=presubmit //ci:presubmit && \
-         echo "::endgroup::" && \
-         echo "::group::Presubmit" && \
-         $BAZEL run --config="$BAZEL_CI_CONFIG" --tool_tag=presubmit //ci:presubmit -- --skip-pulumi-deploy && \
+         ./.github/workflows/prepare_ci.sh
+         echo "::group::Presubmit prep"
+         $BAZEL build --config="$BAZEL_CI_CONFIG" --tool_tag=presubmit //ci:presubmit
+         echo "::endgroup::"
+         echo "::group::Presubmit"
+         $BAZEL run --config="$BAZEL_CI_CONFIG" --tool_tag=presubmit //ci:presubmit -- --skip-pulumi-deploy
          echo "::endgroup::"
         env:
           BUILDBUDDY_API_KEY: ${{ steps.write_cache.outputs.buildbuddy_api_key || steps.secrets.outputs.readonly_buildbuddy_api_key }}
