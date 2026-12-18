@@ -1,3 +1,5 @@
+import * as T from 'three';
+import { closedCase } from './book-binding.js';
 import { annualMatter, annualVolumes, titleLeaf } from './book-matter.js';
 import { expect, test } from '@jest/globals';
 import { edition, journalPageTarget } from './book-layout.js';
@@ -11,6 +13,27 @@ test('a 200-page casebound volume includes 100 leaves and both boards', () => {
 	expect(book.depth * 1000).toBeCloseTo(12.7 + 2 * 2.4892, 4);
 	expect(book.width * 1000).toBeCloseTo(219.075, 3);
 	expect(book.height * 1000).toBeCloseTo(285.75, 3);
+});
+
+test.each([4, 98])('the exposed head of a spine-out volume shows paper between both cloth boards (%i spreads)', count => {
+	const format = edition('shelf', Array.from({ length: count }, () => ({ label: '', pages: [[], []] })), 'hardcover');
+	const cloth = new T.MeshStandardMaterial(), paper = new T.MeshStandardMaterial();
+	const book = new T.Mesh(closedCase(format, true), [cloth, paper]);
+	book.scale.set(format.depth, format.height, format.width);
+	book.updateMatrixWorld();
+	const topHit = (x: number) => new T.Raycaster(new T.Vector3(x, 1, 0), new T.Vector3(0, -1, 0)).intersectObject(book)[0]!;
+	const pages = topHit(0);
+	expect(book.material[pages.face!.materialIndex]).toBe(paper);
+	expect(pages.point.y).toBeCloseTo(format.trimHeight / 2, 6);
+	for (const side of [-1, 1]) {
+		const board = topHit(side * (format.depth - format.board) / 2);
+		expect(book.material[board.face!.materialIndex]).toBe(cloth);
+		expect(board.point.y).toBeCloseTo(format.height / 2, 6);
+	}
+	const spine = new T.Raycaster(new T.Vector3(0, 0, 1), new T.Vector3(0, 0, -1)).intersectObject(book)[0]!;
+	expect(book.material[spine.face!.materialIndex]).toBe(cloth);
+	const foreEdge = new T.Raycaster(new T.Vector3(0, 0, -1), new T.Vector3(0, 0, 1)).intersectObject(book)[0]!;
+	expect(book.material[foreEdge.face!.materialIndex]).toBe(paper);
 });
 
 test('the last printed side of a pamphlet still takes a whole leaf', () => {

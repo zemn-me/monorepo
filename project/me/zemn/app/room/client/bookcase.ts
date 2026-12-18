@@ -1,6 +1,6 @@
 import { fitWritingCase } from './writing-case.js';
 import type { DrawerMotion } from './writing-desk.js';
-import { letterFrontBoard } from './book-binding.js';
+import { closedCase, letterFrontBoard } from './book-binding.js';
 import { journalVolumes, sameJournalContents, type JournalVolume } from './journal-volume.js';
 import { allocateCupboards } from './cupboard-layout.js';
 import { fitRegisterCabinet, type RegisterAccess } from './register-cabinet.js';
@@ -255,8 +255,9 @@ export function buildBookcase(
 			};
 			const boardRatio = ed.board / depth;
 			const frontGeometry = faceOut ? curl(new T.BoxGeometry(1,1,1,10,6,1)
-				.scale(1,1,boardRatio).translate(0,0,(1-boardRatio)/2)) : cube;
-			const binding = new T.Mesh(frontGeometry, cloth[bookIndex % cloth.length]!);
+				.scale(1,1,boardRatio).translate(0,0,(1-boardRatio)/2)) : closedCase(ed, true);
+			const cover = cloth[bookIndex % cloth.length]!;
+			const binding = new T.Mesh(frontGeometry, faceOut ? cover : [cover, paper]);
 			binding.position.set(x, y, z);
 			(tray ?? workshop.scene).add(binding);
 			binding.rotation.copy(orientation);
@@ -322,14 +323,14 @@ export function buildBookcase(
 				faceOut ? curl(new T.PlaneGeometry(1,1,10,6)) : new T.PlaneGeometry(1, 1),
 				soundsLike(
 					mat(0xffffff, { map: texture }),
-					contactMaterial(binding.material)
+					contactMaterial(cover)
 				)
 			);
 			label.position.z = 0.5 + 0.0001 / depth;
 			binding.add(label);
 			if (faceOut) {
 				const rear = new T.Mesh(curl(new T.BoxGeometry(1,1,1,10,6,1)
-					.scale(1,1,boardRatio).translate(0,0,(boardRatio-1)/2)),binding.material);
+					.scale(1,1,boardRatio).translate(0,0,(boardRatio-1)/2)),cover);
 				const block = new T.Mesh(curl(new T.BoxGeometry(1,1,1,10,6,1)
 					.scale(ed.trimWidth/ed.width,ed.trimHeight/ed.height,1-2*boardRatio)),paper);
 				binding.add(rear,block);
@@ -363,9 +364,10 @@ export function buildBookcase(
 				if (!(part instanceof T.Mesh)) return;
 				if (part.userData.shelved) targets.splice(targets.indexOf(part), 1);
 				if (part.geometry !== cube) part.geometry.dispose();
-				if (!shared.has(part.material)) {
-					part.material.map?.dispose();
-					part.material.dispose();
+				for (const material of Array.isArray(part.material) ? part.material : [part.material]) {
+					if (shared.has(material)) continue;
+					material.map?.dispose();
+					material.dispose();
 				}
 			});
 			tray.clear();

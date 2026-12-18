@@ -25,6 +25,7 @@ test('the summer front clears the live grate, then returns after the fire dies a
 	const scene = new T.Scene();
 	const surface = new T.Texture();
 	const workshop = createSceneWorkshop(scene, surface, surface, surface);
+	workshop.surface = (width, height) => ({ width, height, texture: new T.CanvasTexture({} as HTMLCanvasElement), redraw() {} });
 	const fire = buildHearth(workshop);
 	const calm = { draw: 0, heat: 0, leanX: 0, leanZ: 0 };
 	const cover = scene.getObjectByName('Cast-iron summer front')!;
@@ -45,7 +46,9 @@ test('the summer front clears the live grate, then returns after the fire dies a
 test('the single mantel wick stays lit and leans into the room draught with a cold grate', () => {
 	const scene = new T.Scene();
 	const surface = new T.Texture();
-	const hearth = buildHearth(createSceneWorkshop(scene, surface, surface, surface));
+	const workshop = createSceneWorkshop(scene, surface, surface, surface);
+	workshop.surface = (width, height) => ({ width, height, texture: new T.CanvasTexture({} as HTMLCanvasElement), redraw() {} });
+	const hearth = buildHearth(workshop);
 	const flames = scene.getObjectsByProperty('name', 'Mantel candle flame') as T.Mesh[];
 	const lights = scene.getObjectsByProperty('name', 'Mantel candlelight') as T.PointLight[];
 	expect(flames).toHaveLength(1);

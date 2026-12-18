@@ -97,8 +97,8 @@
     "https://bcr.bazel.build/modules/bazel_features/1.42.1/MODULE.bazel": "275a59b5406ff18c01739860aa70ad7ccb3cfb474579411decca11c93b951080",
     "https://bcr.bazel.build/modules/bazel_features/1.50.0/MODULE.bazel": "2083ef9c7a469f520890483ccf8e0189d6e71e2117e7752e15e6554433d5ae3e",
     "https://bcr.bazel.build/modules/bazel_features/1.55.0/MODULE.bazel": "6cd2e9a25e1f28957c87c94ebf7a5a730d2312582d97c24ec1e1e9a5e6aca596",
-    "https://bcr.bazel.build/modules/bazel_features/1.57.0/MODULE.bazel": "2e55e441cc5d6a0963ab56e05f5cde72d5dae8d01c1f4959efadf0af7da2d0b0",
-    "https://bcr.bazel.build/modules/bazel_features/1.57.0/source.json": "7ae140a351fa66825b65a296c8958ef606a8d2df36814515575d0379802bd2cc",
+    "https://bcr.bazel.build/modules/bazel_features/1.58.0/MODULE.bazel": "3b831c6cd20f8e5120447e074c2310a4e7930010b392401b4a537fa6a64bb94f",
+    "https://bcr.bazel.build/modules/bazel_features/1.58.0/source.json": "2bad6a438fc2fb09a164b72cf508a41acd6f2b1122409a821046540577be1117",
     "https://bcr.bazel.build/modules/bazel_features/1.9.0/MODULE.bazel": "885151d58d90d8d9c811eb75e3288c11f850e1d6b481a8c9f766adee4712358b",
     "https://bcr.bazel.build/modules/bazel_features/1.9.1/MODULE.bazel": "8f679097876a9b609ad1f60249c49d68bfab783dd9be012faf9d82547b14815a",
     "https://bcr.bazel.build/modules/bazel_lib/3.0.0-beta.1/MODULE.bazel": "407729e232f611c3270005b016b437005daa7b1505826798ea584169a476e878",
@@ -623,7 +623,7 @@
     },
     "@@aspect_rules_js+//npm:extensions.bzl%pnpm": {
       "general": {
-        "bzlTransitiveDigest": "8dUGaJ7dEdnUb9D3d5XV0IpTIz4zR6XVTe3Qzvce06U=",
+        "bzlTransitiveDigest": "21tfGulPWES4MzotTQPMyE+mvdxlV3P8x3kGc71moVQ=",
         "usagesDigest": "bvewNId77p2eFFORUOhZe9lfiIsXWqBxKpr3+Q1XhvE=",
         "recordedInputs": [
           "REPO_MAPPING:aspect_bazel_lib+,bazel_lib bazel_lib+",
@@ -976,7 +976,7 @@
     },
     "@@emsdk+//:emscripten_deps.bzl%emscripten_deps": {
       "general": {
-        "bzlTransitiveDigest": "BijoSPv9UCKMGg8RhKl+lVrIqT2ZaWNq98adStUNIgU=",
+        "bzlTransitiveDigest": "7o2CdWmQeIETpZXfiPVrW1fpol5sI9667tQUAugjyiI=",
         "usagesDigest": "4V1E/rjyp00a+GmGNu6kphKh03Sn0HSNf2yCqUwcOuA=",
         "recordedInputs": [
           "REPO_MAPPING:bazel_features+,bazel_features_globals bazel_features++version_extension+bazel_features_globals",
@@ -6513,7 +6513,7 @@
     },
     "@@rules_multitool+//multitool:extension.bzl%multitool": {
       "general": {
-        "bzlTransitiveDigest": "/g4fgGG33oHUlGF6Ash5QKjM4Swg7cl4n2e7zTNfStY=",
+        "bzlTransitiveDigest": "DI/LadmLcr4CgEd4Xk7a76Gd+7Bcb8fl7DnfA4Yo2fA=",
         "usagesDigest": "SrPW/7S5cPCFU/aBTjncJPBVfspfbKrn+DTtv5DBo1Q=",
         "recordedInputs": [
           "REPO_MAPPING:bazel_features+,bazel_features_globals bazel_features++version_extension+bazel_features_globals",
@@ -6694,7 +6694,7 @@
     },
     "@@rules_rust+//crate_universe:extension.bzl%crate": {
       "general": {
-        "bzlTransitiveDigest": "oyxn/GEhiBqcZK8YRrNaLw60er5LAuQ73C+A/+e4SfU=",
+        "bzlTransitiveDigest": "vdaW/Us99A5DZB5l+lo0fipcPeeUqd9RrwXIYw3nJRk=",
         "usagesDigest": "ti4L0bo/lm0by7cQjpmWn5+/fbhGgdqFiEXnvwEOdf4=",
         "recordedInputs": [
           "ENV:CARGO_BAZEL_DEBUG \\0",
@@ -13744,7 +13744,7 @@
     },
     "@@rules_rust+//crate_universe:extensions.bzl%crate": {
       "general": {
-        "bzlTransitiveDigest": "OCcuSiao98s+w/18vYxDudkddVsvKjtPrOS6wEBezjo=",
+        "bzlTransitiveDigest": "DjH28CyVzkIU5G67599CU9v2w/V/7wKzPsV9SoUelEg=",
         "usagesDigest": "4vToZIb6RQPzsbqSTe5ZjZ9QP7zMhL1yMJO4TXj4lyI=",
         "recordedInputs": [
           "ENV:CARGO_BAZEL_DEBUG \\0",
@@ -14465,7 +14465,7 @@
     },
     "@@rules_rust+//crate_universe/private:internal_extensions.bzl%cu_nr": {
       "general": {
-        "bzlTransitiveDigest": "AR9QUcOw6fFhu4mUsePppqaFEj/JS9JbCTFSgNSPB6k=",
+        "bzlTransitiveDigest": "LjfcN+gPrcLTyNoOJFltbdF5O4igk2SubWMRd8nB+CQ=",
         "usagesDigest": "/bGmDj4Nr856OGWTjcSOPnxG0gSTFtYse380wG1a98A=",
         "recordedInputs": [
           "REPO_MAPPING:apple_support+,bazel_skylib bazel_skylib+",
@@ -16702,6 +16702,11 @@
           "version": "v1.56.1"
         },
         {
+          "importpath": "github.com/aws/smithy-go",
+          "sha256": "77bb1f126ec520dade5c97d14a05deb9696fc29a853520b943aecd3849219e81",
+          "version": "v1.29.0"
+        },
+        {
           "importpath": "github.com/awslabs/aws-lambda-go-api-proxy",
           "sha256": "5f5b37fd94546110a217fae5298646e31763e7088836d28a2065a8e261860ea9",
           "version": "v0.16.2"
@@ -16987,11 +16992,6 @@
           "version": "v1.45.0"
         },
         {
-          "importpath": "github.com/aws/smithy-go",
-          "sha256": "77bb1f126ec520dade5c97d14a05deb9696fc29a853520b943aecd3849219e81",
-          "version": "v1.29.0"
-        },
-        {
           "importpath": "github.com/bahlo/generic-list-go",
           "sha256": "963215560d40b8b6b6363b343e042a84389b76ec6ca6ff4b1322038f42ee95de",
           "version": "v0.2.0"
@@ -17249,7 +17249,7 @@
         {
           "importpath": "github.com/itchyny/gojq",
           "sha256": "faf173abf8c2ca0481fe7ffbe38927fefcdd428b3f5b676b838d2b7d37b0d0b9",
-          "version": "v0.12.20"
+          "version": "v0.12.21"
         },
         {
           "importpath": "github.com/itchyny/timefmt-go",

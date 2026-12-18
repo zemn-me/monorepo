@@ -1,5 +1,5 @@
 import { visitorLayer } from './visitor-layer.js';
-import { letterFrontBoard } from './book-binding.js';
+import { closedCase, letterFrontBoard } from './book-binding.js';
 import * as T from 'three';
 import type { GetCallboxEventsSuccessResponse } from '#root/project/me/zemn/hook/useZemnMeApi.js';
 import type { CalendarEvent } from '#root/project/me/zemn/app/availability/ical.js';
@@ -80,9 +80,10 @@ export function fitRegisterCabinet(w: SceneWorkshop, targets: T.Object3D[], acce
 		const range = dates && journal ? dates.formatRange(new Date(journal.recordings[0]!.recordedAt), new Date(journal.recordings.at(-1)!.recordedAt)) : '';
 		const title = typeof volume === 'string' ? w.text(volume) : w.text('Journal') + ' · ' + volume.number;
 		const log = volume === 'Key register';
-		const book = new T.Mesh(w.cube, log ? w.dark : w.leather);
-		book.name = journal ? title + ' · ' + range : log ? 'Key register' : 'Appointment diary';
 		const { format, spineOut, shelfWidth: displayedWidth, reach } = cabinetBinding(volume);
+		const cloth = w.cloth[log ? 1 : 0]!;
+		const book = new T.Mesh(closedCase(format, spineOut), [cloth, w.paper]);
+		book.name = journal ? title + ' · ' + range : log ? 'Key register' : 'Appointment diary';
 		const { height } = format;
 		const foreEdge = front - 0.024;
 		book.scale.set(displayedWidth, height, reach);
@@ -93,7 +94,7 @@ export function fitRegisterCabinet(w: SceneWorkshop, targets: T.Object3D[], acce
 		book.userData.printLayer = visitorLayer;
 		// A brass divider supports the binding and stays behind its lettered edge.
 		const divider = new T.Mesh(w.cube, w.brass);
-		divider.position.set(offset - displayedWidth / 2 - 0.001, 0.055, -0.106);
+		divider.position.set(offset + displayedWidth / 2 + 0.001, 0.055, -0.106);
 		divider.scale.set(0.002, 0.11, 0.10);
 		group.add(divider);
 		divider.castShadow = divider.receiveShadow = true;
@@ -101,7 +102,7 @@ export function fitRegisterCabinet(w: SceneWorkshop, targets: T.Object3D[], acce
 		function letterShelfLabel() {
 			const density = 4096;
 			const { texture } = w.surface(Math.ceil(displayedWidth * density), Math.ceil(height * density), (c, width, h) => {
-				c.fillStyle = log ? '#30453f' : '#71443a';
+				c.fillStyle = '#' + cloth.color.getHexString();
 				c.fillRect(0, 0, width, h);
 				c.strokeStyle = c.fillStyle = '#efdbab';
 				for (const y of [0.045, 0.055, 0.945, 0.955])
@@ -238,12 +239,13 @@ export function fitRegisterCabinet(w: SceneWorkshop, targets: T.Object3D[], acce
 		};
 		return { journal, update, moveTo(offset: number) {
 			book.position.x = x + offset;
-			divider.position.x = offset - displayedWidth / 2 - 0.001;
+			divider.position.x = offset + displayedWidth / 2 + 0.001;
 		}, remove() {
 			retired = true;
 			book.visible = false;
 			clear();
 			book.removeFromParent();
+			book.geometry.dispose();
 			divider.removeFromParent();
 			targets.splice(targets.indexOf(book), 1);
 			for (const face of book.children) {
