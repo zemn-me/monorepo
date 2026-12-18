@@ -109,7 +109,10 @@ async function desktopRoom() {
 			held.visible = true;
 		},
 	};
+	const globe = new Mesh(new PlaneGeometry(0.4, 0.4), material);
+	globe.userData.action = 'globe';
 	const fixture = {
+		terrestrial: {spin(angle: number) { globe.rotation.y += angle; }},
 		stage, camera, scene, rig, floorTarget, targets, curtainBlocksVisitor: () => false, surfaceAt: () => ({height: 1.4, material: 'grass'}), renderer: {domElement: canvas, setSize() {}},
 		seats: [{x: -1, z: 0, halfX: 0.20, halfZ: 0.20}], fixtures: [], basket: new Object3D(), bookcase: {bookcaseBounds: {min: {x: 3}, max: {x: 3.5, z: 0}}}, reading, desk: {drawers: [], instruments},
 		sound: {unlock() {}, tap() {}, switchSound() {}, step: (at: {z: number}, material: string, _outside: boolean, _side: number, motion?: StepMotion) => {
@@ -132,7 +135,7 @@ async function desktopRoom() {
 			time += elapsed * 1000;
 			input.advance(dt, elapsed, time);
 		}
-		return {stage, canvas, camera, scene, input, advance, contacts, close, targets, reading, openedAt, setPassage, selector, key, drawer, access, sync, travel};
+		return {globe, stage, canvas, camera, scene, input, advance, contacts, close, targets, reading, openedAt, setPassage, selector, key, drawer, access, sync, travel};
 	} catch (error) {
 		close();
 		throw error;
@@ -542,6 +545,36 @@ function deferredPointerLock(canvas: HTMLCanvasElement) {
 		},
 	};
 }
+
+test('dragging the globe in mouse-look rotates it while the view stays fixed', async () => {
+	const {globe, canvas, camera, scene, targets, advance, close} = await desktopRoom();
+	const lock = deferredPointerLock(canvas);
+	try {
+		camera.position.set(0, 1.61, 1);
+		camera.rotation.set(0, 0, 0);
+		globe.position.set(0, 1.61, 0);
+		scene.add(globe);
+		targets.push(globe);
+		scene.updateMatrixWorld(true);
+		canvas.requestPointerLock();
+		lock.grant();
+		const press = at(new MouseEvent('pointerdown'), 5) as PointerEvent;
+		canvas.onpointerdown!.call(canvas, press);
+		document.dispatchEvent(at(Object.assign(new MouseEvent('mousemove', {buttons: 1}), {movementX: 20, movementY: 5}), 10));
+		expect(globe.rotation.y).toBeGreaterThan(0);
+		const firstAngle = globe.rotation.y;
+		document.dispatchEvent(at(Object.assign(new MouseEvent('mousemove', {buttons: 1}), {movementX: -10, movementY: 0}), 20));
+		canvas.onpointerup!.call(canvas, press);
+		advance(0.05, 0.05);
+		expect(globe.rotation.y).toBeCloseTo(firstAngle / 2);
+		expect(camera.rotation.y).toBe(0);
+		expect(camera.rotation.x).toBe(0);
+	} finally {
+		lock.unlock();
+		close();
+		lock.restore();
+	}
+});
 
 test('a desktop selection releases an existing lock and late grants respect selection, editing and teardown', async () => {
 	const stage = document.createElement('div'), canvas = document.createElement('canvas');

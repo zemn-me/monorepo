@@ -532,6 +532,7 @@ export function createRoomControls({
 			return;
 		}
 	}
+	const pointerEvents = new AbortController();
 	let desktop: ReturnType<typeof desktopWalk> | undefined;
 	let observer: ResizeObserver | undefined;
 	async function connect(close: () => void) {
@@ -604,6 +605,20 @@ export function createRoomControls({
 			const centre = new T.Vector2();
 			el.setAttribute('aria-label', stage.closest('dialog')?.getAttribute('aria-label') ?? 'Reading room');
 			el.setAttribute('aria-keyshortcuts', 'ArrowLeft ArrowRight ArrowUp ArrowDown Enter');
+			let globeDrag: {pointer: number; lastX: number; offset: number; moved: boolean} | undefined;
+			function moveGlobe(dx: number) {
+				if (!globeDrag) return;
+				globeDrag.offset += dx;
+				if (!globeDrag.moved && Math.abs(globeDrag.offset) <= 3) return;
+				terrestrial.spin((globeDrag.moved ? dx : globeDrag.offset) * 0.012);
+				globeDrag.moved = true;
+			}
+			const cancelGlobe = () => { globeDrag = undefined; };
+			for (const [target, event] of [[document, 'pointerlockchange'], [window, 'blur']] as const)
+				target.addEventListener(event, cancelGlobe, {signal: pointerEvents.signal});
+			el.addEventListener('lostpointercapture', e => {
+				if (e.pointerId === globeDrag?.pointer) cancelGlobe();
+			}, {signal: pointerEvents.signal});
 			desktop = desktopWalk(
 				el,
 				camera,
@@ -615,7 +630,13 @@ export function createRoomControls({
 				},
 				stepAt,
 				(key, repeating) => !letter?.active && reading.readKey(key, repeating),
-				time => { desktop!.aim(ray, centre, time); pick(null, null, time); }
+				time => { desktop!.aim(ray, centre, time); pick(null, null, time); },
+				event => {
+					if (!globeDrag) return false;
+					if (!(event.buttons & 1)) { cancelGlobe(); return false; }
+					moveGlobe(event.movementX);
+					return true;
+				}
 			);
 			letter?.onShortcut(() => {
 				putDownBook();
@@ -641,6 +662,7 @@ export function createRoomControls({
 				);
 			}
 			el.onpointerdown = e => {
+				if (globeDrag) return;
 				sound?.unlock();
 				if (e.pointerType === 'mouse' && e.button === 2) {
 					desktop?.capture();
@@ -648,14 +670,19 @@ export function createRoomControls({
 				}
 				const mode = desktop?.pointerMode();
 				if (mode === 'releasing') return;
-				if (desktop && mode === 'look') {
-					if (e.button === 0) {
-						desktop.aim(ray, centre, e.timeStamp);
-						pick(null, null, e.timeStamp);
-					}
+				if (mode === 'look') desktop!.aim(ray, centre, e.timeStamp);
+				else aim(e);
+				const mechanism = mechanismAtRay(e.timeStamp);
+				if (e.button === 0 && mechanism?.object.userData.action === 'globe') {
+					start = null;
+					globeDrag = {pointer: e.pointerId, lastX: e.clientX, offset: 0, moved: false};
+					if (mode !== 'look') el.setPointerCapture(e.pointerId);
 					return;
 				}
-				aim(e);
+				if (mode === 'look') {
+					if (e.button === 0) pick(null, null, e.timeStamp);
+					return;
+				}
 				start = {
 					x: e.clientX,
 					y: e.clientY,
@@ -663,16 +690,17 @@ export function createRoomControls({
 					lastY: e.clientY,
 					turn: desktop!.beginDrag(e.timeStamp),
 					leaf: paperAtRay(),
-					mechanism: mechanismAtRay(e.timeStamp),
+					mechanism,
 				};
 				el.setPointerCapture(e.pointerId);
 			};
 			el.onpointermove = e => {
 				if (readReserved(e.timeStamp)) return;
-				if (start?.mechanism?.object.userData.action === 'globe') {
-					const dx = e.clientX - start.lastX;
-					terrestrial.spin(dx * 0.012);
-					start.lastX = e.clientX;
+				if (globeDrag) {
+					if (globeDrag.pointer === e.pointerId && desktop?.pointerMode() === 'free') {
+						moveGlobe(e.clientX - globeDrag.lastX);
+						globeDrag.lastX = e.clientX;
+					}
 					return;
 				}
 				if (
@@ -686,10 +714,18 @@ export function createRoomControls({
 				start.lastX = e.clientX;
 				start.lastY = e.clientY;
 			};
-			el.onpointercancel = () => {
+			el.onpointercancel = e => {
+				if (globeDrag?.pointer === e.pointerId) cancelGlobe();
 				start = null;
 			};
 			el.onpointerup = e => {
+				if (globeDrag) {
+					if (globeDrag.pointer !== e.pointerId) return;
+					if (desktop?.pointerMode() === 'free') moveGlobe(e.clientX - globeDrag.lastX);
+					if (!globeDrag.moved && !readReserved(e.timeStamp)) terrestrial.spin(Math.PI / 9);
+					cancelGlobe();
+					return;
+				}
 				if (!start) return;
 				if (readReserved(e.timeStamp)) { start = null; return; }
 				const drag = Math.hypot(
@@ -726,6 +762,7 @@ export function createRoomControls({
 			if (last >= 0) passage.splice(0, last + 1);
 		},
 		disconnect() {
+			pointerEvents.abort();
 			cancelPickup();
 			desk.instruments.passageChanges.removeEventListener('change', passageChanged);
 			desk.instruments.passageChanges.removeEventListener('revoke', passageChanged);
