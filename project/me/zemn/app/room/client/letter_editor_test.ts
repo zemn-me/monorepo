@@ -117,6 +117,26 @@ test('controller keys write on the same sheet and can lay it aside', () => {
 		press('h'); press('i');
 		expect(draft.body).toContain('\nhi\n');
 		expect(ink.has('hi')).toBe(true);
+		const body = root.querySelector('textarea')!;
+		body.value = 'abcdef';
+		for (const direction of ['forward', 'backward'] as const) {
+			body.setSelectionRange(1, 4, direction);
+			press('←');
+			expect([body.selectionStart, body.selectionEnd]).toEqual([1, 1]);
+			body.setSelectionRange(1, 4, direction);
+			press('→');
+			expect([body.selectionStart, body.selectionEnd]).toEqual([4, 4]);
+		}
+		press('→');
+		expect(body.selectionStart).toBe(5);
+		press('←');
+		expect(body.selectionStart).toBe(4);
+		body.setSelectionRange(1, 4, 'backward');
+		press('h');
+		expect(draft.body).toBe('ahef');
+		body.setSelectionRange(1, 3);
+		press('⌫');
+		expect(draft.body).toBe('af');
 		press('Lay aside');
 		expect(editor.active).toBe(false);
 	} finally { editor.dispose(); root.remove(); }

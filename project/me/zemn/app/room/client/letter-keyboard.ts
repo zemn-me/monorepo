@@ -9,7 +9,13 @@ export function createLetterKeyboard(w: SceneWorkshop, body: HTMLTextAreaElement
 	type Key = { press(): void; x: number; y: number; width: number; height: number };
 	const keys: Key[] = [];
 	function move(direction: number) {
-		const pos = body.selectionEnd;
+		const { selectionStart, selectionEnd } = body;
+		if (selectionStart !== selectionEnd) {
+			const edge = direction < 0 ? selectionStart : selectionEnd;
+			body.setSelectionRange(edge, edge);
+			return;
+		}
+		const pos = selectionEnd;
 		const ch = direction < 0 ? Array.from(body.value.slice(0, pos)).at(-1) : Array.from(body.value.slice(pos))[0];
 		const next = pos + direction * (ch?.length ?? 0);
 		body.setSelectionRange(next, next);
