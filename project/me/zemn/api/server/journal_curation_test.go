@@ -247,15 +247,25 @@ func TestJournalKnowledgeDeletionHidesDerivedContentEverywhere(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := s.DeleteJournalEntriesEntryId(ctx, DeleteJournalEntriesEntryIdRequestObject{EntryId: uuid.MustParse(entries[0].Id)}); err != nil {
+	s.journalObjects = interruptedJournalDelete{s.journalObjects, "entries/" + entries[0].Id + "/metadata.json"}
+	id := uuid.MustParse(entries[0].Id)
+	if _, err := s.DeleteJournalEntriesEntryId(ctx, DeleteJournalEntriesEntryIdRequestObject{EntryId: id}); err == nil {
+		t.Fatal("expected interrupted mirror deletion")
+	}
+	status, err := s.GetJournalEntries(ctx, GetJournalEntriesRequestObject{})
+	if err != nil {
 		t.Fatal(err)
+	}
+	metadata := status.(GetJournalEntries200JSONResponse)
+	if len(metadata.Entries) != 1 || metadata.Entries[0].Id == id {
+		t.Fatal("retiring recording remains in upload status")
 	}
 	response, err := s.GetJournal(ctx, GetJournalRequestObject{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	journal := response.(GetJournal200JSONResponse)
-	if len(*journal.Wiki) != 0 || journal.Entries[0].Summary != nil {
+	if len(journal.Entries) != 1 || journal.Entries[0].Id == id || len(*journal.Wiki) != 0 || journal.Entries[0].Summary != nil {
 		t.Fatal("deleted evidence remains visible")
 	}
 	page, err := s.GetJournalWikiPageId(ctx, GetJournalWikiPageIdRequestObject{PageId: result.Pages[0].Id})
@@ -369,9 +379,7 @@ func TestJournalKnowledgeBackfillPreservesExistingDiary(t *testing.T) {
 					t.Fatal(err)
 				}
 				objects.objects[entry.AudioKey] = []byte{0, 1, 2, byte(i), 255}
-				if owned, err := s.claimJournalContentHash(ctx, journalOwnerSubject, entry.Id, entry.ContentSha256); err != nil || !owned {
-					t.Fatalf("seed content hash: %v %v", owned, err)
-				}
+				seedJournalHashReservation(t, s, ctx, entry.Id, entry.ContentSha256)
 			}
 			legacy := *entries[0].Summary
 			legacy.Id, legacy.Period = "old-day-summary", JournalSummaryPeriodDay
@@ -919,13 +927,13 @@ type racingJournalCuratorDateDB struct {
 	race func()
 }
 
-func (db *racingJournalCuratorDateDB) PutItem(ctx context.Context, input *dynamodb.PutItemInput, opts ...func(*dynamodb.Options)) (*dynamodb.PutItemOutput, error) {
-	if _, correction := input.ExpressionAttributeValues[":previousEntry"]; correction && db.race != nil {
+func (db *racingJournalCuratorDateDB) TransactWriteItems(ctx context.Context, input *dynamodb.TransactWriteItemsInput, opts ...func(*dynamodb.Options)) (*dynamodb.TransactWriteItemsOutput, error) {
+	if put := input.TransactItems[0].Put; db.race != nil && put != nil && put.ExpressionAttributeValues[":previousEntry"] != nil {
 		race := db.race
 		db.race = nil
 		race()
 	}
-	return db.inMemoryDDB.PutItem(ctx, input, opts...)
+	return db.inMemoryDDB.TransactWriteItems(ctx, input, opts...)
 }
 
 func TestJournalCuratorDateCorrectionCannotOverwriteConcurrentEditOrDeletion(t *testing.T) {
@@ -954,8 +962,10 @@ func TestJournalCuratorDateCorrectionCannotOverwriteConcurrentEditOrDeletion(t *
 			if err := s.RefreshJournalKnowledge(ctx, now); err != nil {
 				t.Fatal(err)
 			}
-			if err := s.RefreshJournalKnowledge(ctx, now.Add(5*time.Minute)); err == nil {
-				t.Fatal("concurrent change was overwritten")
+			err := s.RefreshJournalKnowledge(ctx, now.Add(5*time.Minute))
+			var conditional *types.ConditionalCheckFailedException
+			if !errors.As(err, &conditional) {
+				t.Fatalf("stale curator write returned %v, expected a conditional failure", err)
 			}
 			records, err := s.listJournalRecords(ctx, journalOwnerSubject)
 			if err != nil {
@@ -1084,5 +1094,322 @@ func TestJournalKnowledgeCollectsCompletedResultAtDeadline(t *testing.T) {
 	state, err := s.readJournalCurationState(ctx)
 	if err != nil || state.PublishedKey == "" || state.Failed || curator.starts != 1 {
 		t.Fatalf("discarded completed output at deadline: %#v %v", state, err)
+	}
+}
+
+type interruptedPublicationObjects struct {
+	JournalObjectStore
+	failSuffix string
+}
+
+func (store *interruptedPublicationObjects) PutObject(ctx context.Context, input *s3.PutObjectInput, opts ...func(*s3.Options)) (*s3.PutObjectOutput, error) {
+	if store.failSuffix != "" && strings.HasSuffix(*input.Key, store.failSuffix) {
+		store.failSuffix = ""
+		return nil, errors.New("interrupted artifact write")
+	}
+	return store.JournalObjectStore.PutObject(ctx, input, opts...)
+}
+
+func TestCollectedCurationSurvivesPartialDatesAndWikiPublication(t *testing.T) {
+	for _, edit := range []string{"no owner edit", "different date", "undo"} {
+		t.Run(edit, func(t *testing.T) {
+			s, curator, ctx, entries, now := journalKnowledgeFixture(t)
+			result := journalKnowledgeResult(entries)
+			for _, entry := range entries {
+				result.DateCorrections = append(result.DateCorrections, JournalCuratedDateCorrection{EntryId: uuid.MustParse(entry.Id), RecordedDate: "2026-06-12", Citations: []JournalCitation{{EntryId: entry.Id, SegmentId: "s0", Quote: entry.Transcript[0].Text}}})
+			}
+			if err := s.RefreshJournalKnowledge(ctx, now); err != nil {
+				t.Fatal(err)
+			}
+			curator.result = &result
+			objects := s.journalObjects.(*fakeJournalObjects)
+			store := &interruptedPublicationObjects{JournalObjectStore: objects, failSuffix: "/metadata.json"}
+			s.journalObjects = store
+			if err := s.RefreshJournalKnowledge(ctx, now.Add(5*time.Minute)); err == nil {
+				t.Fatal("missing mirror interruption")
+			}
+			records, err := s.listJournalRecords(ctx, journalOwnerSubject)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var corrected []JournalStoredEntry
+			for _, record := range records {
+				if entry := record.Entry; entry != nil && entry.RecordedAt.Format(time.DateOnly) == "2026-06-12" {
+					corrected = append(corrected, *entry)
+				}
+			}
+			if len(corrected) != 1 {
+				t.Fatalf("expected one durable date, got %d", len(corrected))
+			}
+			// A restarted worker must recover the saved result, even if the external
+			// session is unavailable beyond its original half-hour budget.
+			curator.result = nil
+			curator.failure = errors.New("completed session is no longer available")
+			worker := &Server{ddb: s.ddb, journalCurator: curator, journalObjects: store, journalTableName: s.journalTableName, journalBucketName: s.journalBucketName}
+			if edit != "no owner edit" {
+				entry := corrected[0]
+				date := now.AddDate(0, 0, -50).Format(time.DateOnly)
+				if edit == "undo" {
+					for _, original := range entries {
+						if original.Id == entry.Id {
+							date = original.RecordedAt.Format(time.DateOnly)
+						}
+					}
+				}
+				response, err := s.PatchJournalEntriesEntryId(ctx, PatchJournalEntriesEntryIdRequestObject{
+					EntryId: uuid.MustParse(entry.Id), Body: &JournalEntryDateUpdate{RecordedDate: date},
+				})
+				if _, ok := response.(PatchJournalEntriesEntryId200JSONResponse); !ok || err != nil {
+					t.Fatalf("owner edit returned %T, %v", response, err)
+				}
+				if err := worker.RefreshJournalKnowledge(ctx, now.Add(40*time.Minute)); err != nil {
+					t.Fatal(err)
+				}
+				saved, _, err := worker.journalEntryForWrite(ctx, journalOwnerSubject, entry.Id)
+				if err != nil || saved == nil {
+					t.Fatalf("missing recording after curator restart: %v", err)
+				}
+				if got := saved.RecordedAt.Format(time.DateOnly); got != date {
+					t.Fatalf("restarted curator replaced owner's date %s with %s", date, got)
+				}
+				var metadata JournalEntryMetadata
+				if err := json.Unmarshal(objects.objects["entries/"+entry.Id+"/metadata.json"], &metadata); err != nil || metadata.RecordedAt.Format(time.DateOnly) != date {
+					t.Fatalf("restarted curator replaced owner's metadata date %s: got %v, %v", date, metadata.RecordedAt, err)
+				}
+				state, err := worker.readJournalCurationState(ctx)
+				if err != nil || !state.Failed || state.PublishedKey != "" {
+					t.Fatal("external correction escaped snapshot validation")
+				}
+				return
+			}
+			store.failSuffix = "/wiki/index.json"
+			if err := worker.RefreshJournalKnowledge(ctx, now.Add(40*time.Minute)); err == nil {
+				t.Fatal("missing wiki interruption")
+			}
+			if err := worker.RefreshJournalKnowledge(ctx, now.Add(45*time.Minute)); err != nil {
+				t.Fatal(err)
+			}
+			state, err := worker.readJournalCurationState(ctx)
+			if err != nil || state.PublishedKey == "" || state.Failed {
+				t.Fatal("restarted curator failed to publish")
+			}
+			page, err := worker.GetJournalWikiPageId(ctx, GetJournalWikiPageIdRequestObject{PageId: result.Pages[0].Id})
+			if _, ok := page.(GetJournalWikiPageId200JSONResponse); err != nil || !ok {
+				t.Fatal("published wiki unavailable")
+			}
+			if err := worker.RefreshJournalKnowledge(ctx, now.Add(50*time.Minute)); err != nil {
+				t.Fatal(err)
+			}
+			if curator.starts != 1 || curator.prepares != 1 {
+				t.Fatal("retry repeated paid curator work")
+			}
+		})
+	}
+}
+
+type deleteBeforeDateMirror struct {
+	JournalObjectStore
+	metadata string
+	remove   func() error
+}
+
+func (s *deleteBeforeDateMirror) PutObject(ctx context.Context, in *s3.PutObjectInput, opts ...func(*s3.Options)) (*s3.PutObjectOutput, error) {
+	if s.remove != nil && *in.Key == s.metadata {
+		remove := s.remove
+		s.remove = nil
+		if err := remove(); err != nil {
+			return nil, err
+		}
+	}
+	return s.JournalObjectStore.PutObject(ctx, in, opts...)
+}
+
+func TestDeletionFencesDateMirrorWrites(t *testing.T) {
+	for _, mode := range []string{"curator", "retry", "owner"} {
+		t.Run(mode, func(t *testing.T) {
+			s, curator, ctx, entries, now := journalKnowledgeFixture(t)
+			entry := entries[0]
+			entry.Summary = &JournalSummary{Title: "Private recording"}
+			if err := s.updateJournalEntry(ctx, journalOwnerSubject, entry); err != nil {
+				t.Fatal(err)
+			}
+			store := s.journalObjects.(*fakeJournalObjects)
+			prefix := "entries/" + entry.Id + "/"
+			if mode != "owner" {
+				result := journalKnowledgeResult(entries)
+				result.DateCorrections = []JournalCuratedDateCorrection{{EntryId: uuid.MustParse(entry.Id), RecordedDate: "2026-06-12", Citations: []JournalCitation{{EntryId: entry.Id, SegmentId: "s0", Quote: entry.Transcript[0].Text}}}}
+				curator.result = &result
+				if err := s.RefreshJournalKnowledge(ctx, now); err != nil {
+					t.Fatal(err)
+				}
+				if mode == "retry" {
+					s.journalObjects = &interruptedPublicationObjects{JournalObjectStore: store, failSuffix: "/metadata.json"}
+					if err := s.RefreshJournalKnowledge(ctx, now.Add(5*time.Minute)); err == nil {
+						t.Fatal("expected interrupted date mirror")
+					}
+				}
+			}
+			deleted := false
+			s.journalObjects = &deleteBeforeDateMirror{JournalObjectStore: store, metadata: prefix + "metadata.json", remove: func() error {
+				response, err := s.DeleteJournalEntriesEntryId(ctx, DeleteJournalEntriesEntryIdRequestObject{EntryId: uuid.MustParse(entry.Id)})
+				_, deleted = response.(DeleteJournalEntriesEntryId204Response)
+				return err
+			}}
+			if mode == "owner" {
+				_, _ = s.PatchJournalEntriesEntryId(ctx, PatchJournalEntriesEntryIdRequestObject{EntryId: uuid.MustParse(entry.Id), Body: &PatchJournalEntriesEntryIdJSONRequestBody{RecordedDate: "2026-06-12"}})
+			} else {
+				_ = s.RefreshJournalKnowledge(ctx, now.Add(10*time.Minute))
+			}
+			if !deleted {
+				t.Fatal("deletion did not complete before the mirror write")
+			}
+			for _, name := range []string{"metadata.json", "transcript.json", "summary.json"} {
+				if _, ok := store.objects[prefix+name]; ok {
+					t.Errorf("deleted %s was restored", name)
+				}
+			}
+			records, err := s.listJournalRecords(ctx, journalOwnerSubject)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.findJournalEntry(records, entry.Id); err == nil {
+				t.Fatal("deleted source row was restored")
+			}
+		})
+	}
+}
+
+type editBeforeDateHead struct {
+	JournalObjectStore
+	edit func() error
+}
+
+func (s *editBeforeDateHead) HeadObject(ctx context.Context, in *s3.HeadObjectInput, opts ...func(*s3.Options)) (*s3.HeadObjectOutput, error) {
+	if s.edit != nil {
+		edit := s.edit
+		s.edit = nil
+		if err := edit(); err != nil {
+			return nil, err
+		}
+	}
+	return s.JournalObjectStore.HeadObject(ctx, in, opts...)
+}
+
+func TestNewerDateEditBeforeRetryHeadKeepsItsMirrors(t *testing.T) {
+	s, curator, ctx, entries, now := journalKnowledgeFixture(t)
+	entry := entries[0]
+	entry.Summary = &JournalSummary{Title: "Private recording"}
+	if err := s.updateJournalEntry(ctx, journalOwnerSubject, entry); err != nil {
+		t.Fatal(err)
+	}
+	result := journalKnowledgeResult(entries)
+	result.DateCorrections = []JournalCuratedDateCorrection{{EntryId: uuid.MustParse(entry.Id), RecordedDate: "2026-06-12", Citations: []JournalCitation{{EntryId: entry.Id, SegmentId: "s0", Quote: entry.Transcript[0].Text}}}}
+	curator.result = &result
+	if err := s.RefreshJournalKnowledge(ctx, now); err != nil {
+		t.Fatal(err)
+	}
+	store := s.journalObjects.(*fakeJournalObjects)
+	s.journalObjects = &interruptedPublicationObjects{JournalObjectStore: store, failSuffix: "/metadata.json"}
+	if err := s.RefreshJournalKnowledge(ctx, now.Add(5*time.Minute)); err == nil {
+		t.Fatal("expected interrupted mirror")
+	}
+	newer := "2026-08-23"
+	s.journalObjects = &editBeforeDateHead{JournalObjectStore: store, edit: func() error {
+		res, err := s.PatchJournalEntriesEntryId(ctx, PatchJournalEntriesEntryIdRequestObject{EntryId: uuid.MustParse(entry.Id), Body: &JournalEntryDateUpdate{RecordedDate: newer}})
+		if _, ok := res.(PatchJournalEntriesEntryId200JSONResponse); err != nil || !ok {
+			return fmt.Errorf("newer edit failed: %v", err)
+		}
+		return nil
+	}}
+	_ = s.RefreshJournalKnowledge(ctx, now.Add(10*time.Minute))
+	prefix := "entries/" + entry.Id + "/"
+	var metadata JournalEntryMetadata
+	var summary JournalSummary
+	if err := json.Unmarshal(store.objects[prefix+"metadata.json"], &metadata); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(store.objects[prefix+"summary.json"], &summary); err != nil {
+		t.Fatal(err)
+	}
+	if metadata.RecordedAt.Format(time.DateOnly) != newer || summary.Start.Format(time.DateOnly) != newer {
+		t.Fatal("stale retry replaced newer date mirrors")
+	}
+}
+
+func TestUndoDateEditFencesOlderEntryMirror(t *testing.T) {
+	for _, tc := range []struct {
+		name, key           string
+		missing, registered bool
+	}{
+		{"existing metadata", "metadata.json", false, false},
+		{"existing summary", "summary.json", false, false},
+		{"missing metadata", "metadata.json", true, false},
+		{"missing summary", "summary.json", true, false},
+		{"registered metadata", "metadata.json", true, true},
+		{"registered summary", "summary.json", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, _, ctx, entries, _ := journalKnowledgeFixture(t)
+			entry := entries[0]
+			entry.Summary = &JournalSummary{Title: "Private recording", Start: entry.RecordedAt, End: entry.RecordedAt.Add(time.Duration(entry.DurationMs) * time.Millisecond)}
+			// The original files predate publication revisions.
+			if err := s.updateJournalEntry(ctx, journalOwnerSubject, entry); err != nil {
+				t.Fatal(err)
+			}
+			edit := func(date string) (PatchJournalEntriesEntryIdResponseObject, error) {
+				return s.PatchJournalEntriesEntryId(ctx, PatchJournalEntriesEntryIdRequestObject{
+					EntryId: uuid.MustParse(entry.Id), Body: &JournalEntryDateUpdate{RecordedDate: date},
+				})
+			}
+			store := s.journalObjects.(*fakeJournalObjects)
+			mirror := &lifecycleObjects{JournalObjectStore: store}
+			s.journalObjects = mirror
+			prefix := "entries/" + entry.Id + "/"
+			undo := func(key string) {
+				if key != prefix+tc.key {
+					return
+				}
+				// The older editor has read its source and is about to register
+				// a first upload or conditionally replace an existing object.
+				// Finish the undo on the same backing stores before it resumes.
+				mirror.beforePut = nil
+				mirror.afterCreate = nil
+				mirror.beforeComplete = nil
+				response, err := edit(entry.RecordedAt.Format(time.DateOnly))
+				if _, ok := response.(PatchJournalEntriesEntryId200JSONResponse); !ok || err != nil {
+					t.Fatalf("undo returned %T, %v", response, err)
+				}
+			}
+			if tc.missing {
+				delete(store.objects, prefix+tc.key)
+				if tc.registered {
+					mirror.beforeComplete = func(key string) error { undo(key); return nil }
+				} else {
+					mirror.afterCreate = undo
+				}
+			} else {
+				mirror.beforePut = func(key string) error {
+					undo(key)
+					return nil
+				}
+			}
+			response, err := edit("2026-06-12")
+			if _, ok := response.(PatchJournalEntriesEntryId409JSONResponse); !ok || err != nil {
+				t.Errorf("superseded edit returned %T, %v", response, err)
+			}
+
+			source, deleting, err := s.journalEntryForWrite(ctx, journalOwnerSubject, entry.Id)
+			if err != nil || deleting || source == nil || !source.RecordedAt.Equal(entry.RecordedAt) {
+				t.Fatal("canonical recording lost the undo", err)
+			}
+			var metadata JournalEntryMetadata
+			if err := json.Unmarshal(store.objects[prefix+"metadata.json"], &metadata); err != nil || !reflect.DeepEqual(metadata, journalEntryMetadata(entry)) {
+				t.Fatalf("metadata after undo = %+v, %v", metadata, err)
+			}
+			var summary JournalSummary
+			if err := json.Unmarshal(store.objects[prefix+"summary.json"], &summary); err != nil || !reflect.DeepEqual(summary, *entry.Summary) {
+				t.Fatalf("summary after undo = %+v, %v", summary, err)
+			}
+		})
 	}
 }
