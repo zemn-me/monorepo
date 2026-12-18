@@ -64,6 +64,13 @@ export const studyClimate = (() => {
 			w = smooth(t - i);
 		return hash(i + seed) * (1 - w) + hash(i + seed + 1) * w;
 	}
+	function sunlight(elevation: number, cloud: number) {
+		const daylight = smooth((elevation + 0.118) / 0.42);
+		const twilight = Math.exp(-Math.pow((elevation - 0.025) / 0.135, 2));
+		const direct = daylight * (1 - smooth((cloud - 0.23) / 0.55));
+		const mode = daylight < 0.21 ? 'Night' : direct < 0.34 ? 'Cloud' : 'Sun';
+		return { elevation, daylight, twilight, direct, mode };
+	}
 	function state(
 		date: Date,
 		{ zone, season }: LocalEnvironment,
@@ -117,8 +124,6 @@ export const studyClimate = (() => {
 			Math.sin(lat) * Math.sin(dec) +
 				Math.cos(lat) * Math.cos(dec) * Math.cos(ha)
 		);
-		const daylight = smooth((elevation + 0.118) / 0.42),
-			twilight = Math.exp(-Math.pow((elevation - 0.025) / 0.135, 2));
 		const t = date.getTime() / 3600000 + longitude * 0.47 + latitude * 0.61,
 			front = 0.76 * noise(t / 22, 34) + 0.24 * noise(t / 5, 127);
 		let cloud = clamp((front - 0.18) * 1.29 + 0.08 * (1 - Math.cos(phase)));
@@ -142,6 +147,7 @@ export const studyClimate = (() => {
 				Snow: 0.93,
 				Mist: 0.62,
 			}[sky];
+		const light = sunlight(elevation, cloud);
 		const wet =
 				sky === 'Rain' || sky === 'Snow'
 					? 0.91
@@ -153,7 +159,7 @@ export const studyClimate = (() => {
 					? 0.92
 					: sky !== 'Local'
 						? 0
-						: clamp((0.27 - daylight) * 1.4 + 0.45 * cloud) *
+						: clamp((0.27 - light.daylight) * 1.4 + 0.45 * cloud) *
 							Math.exp(-Math.pow((solarHour - 6.6) / 3.0, 2));
 		const kind =
 			sky !== 'Local'
@@ -176,9 +182,6 @@ export const studyClimate = (() => {
 		const windAngle = 2 * Math.PI * noise(t / 9, 233);
 		const windSpeed =
 			10 * smooth((noise(t / 4, 91) + front * 0.28 - 0.34) / 0.69);
-		const direct = daylight * (1 - smooth((cloud - 0.23) / 0.55));
-		const mode =
-			daylight < 0.21 ? 'Night' : direct < 0.34 ? 'Cloud' : 'Sun';
 		const sun = sunTimes(local, lat, longitude, dec, equation);
 		function civilMinute(instant: number | null) {
 			if (instant === null) return null;
@@ -212,11 +215,7 @@ export const studyClimate = (() => {
 						? Math.max(3, temp)
 						: temp,
 			kind,
-			daylight,
-			twilight,
-			direct,
-			mode,
-			elevation,
+			...light,
 			season: localSeason,
 			// March and September are the first month of northern and southern
 			// spring respectively. The visitor's local season selects the hemisphere.
@@ -232,7 +231,7 @@ export const studyClimate = (() => {
 			localMinute: local.minute,
 		};
 	}
-	return { state };
+	return { state, sunlight };
 })();
 
 export type Climate = ReturnType<typeof studyClimate.state>;
