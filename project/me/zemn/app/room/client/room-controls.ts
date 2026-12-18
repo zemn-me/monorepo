@@ -373,7 +373,7 @@ export function createRoomControls({
 			(from.uv.x > 0.55 && to.uv.x < from.uv.x) ||
 			(from.uv.x < 0.45 && to.uv.x > from.uv.x)
 		) {
-			pick(controller, from);
+			pick(controller, from, performance.now(), to.uv.x < from.uv.x ? 1 : -1);
 			return true;
 		}
 		return false;
@@ -440,7 +440,8 @@ export function createRoomControls({
 	function pick(
 		controller: T.Object3D | null = null,
 		selectedHit: T.Intersection | null = null,
-		time = performance.now()
+		time = performance.now(),
+		pageTurn?: 1 | -1
 	) {
 		if (readReserved(time) || (session && !viewerAvailable)) return;
 		if (letter?.active) { letter.pick(ray); return; }
@@ -500,7 +501,8 @@ export function createRoomControls({
 			if (blocked) return;
 		}
 		if (reading.isReading) {
-			if (hit?.uv) reading.readSpread(hit.uv.x, hit.uv.y);
+			if (pageTurn) reading.turnPage(pageTurn);
+			else if (hit?.uv) reading.readSpread(hit.uv.x, hit.uv.y);
 			else if (!hit) reading.putDownBook(ray);
 			return;
 		}

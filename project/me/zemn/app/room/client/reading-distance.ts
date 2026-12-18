@@ -4,9 +4,9 @@ const readingPixels = 16;
 const nearMargin = 0.01;
 
 export function frameReadingSurface({
-	width, height, typeHeight, pitch, fov, aspect, viewportHeight, near, wholeSpread = false, restingDistance = 0.42, minimumMagnification = 1,
+	width, visibleWidth = width, height, typeHeight, pitch, fov, aspect, viewportHeight, near, wholeSpread = false, restingDistance = 0.42, minimumMagnification = 1,
 }: {
-	width: number; height: number; typeHeight: number; pitch: number;
+	width: number; visibleWidth?: number; height: number; typeHeight: number; pitch: number;
 	fov: number; aspect: number; viewportHeight: number; near: number; wholeSpread?: boolean; restingDistance?: number; minimumMagnification?: number;
 }) {
 	const tangent = Math.tan(fov * Math.PI / 360);
@@ -21,7 +21,7 @@ export function frameReadingSurface({
 	// At the far edge, even with the centre panned by half the sheet height,
 	// an em projects to at least focal * em * cos * (d-edge)/(d+edge)^2.
 	const readable = (limit - 2 * edgeDepth + Math.sqrt(limit * (limit - 8 * edgeDepth))) / 2;
-	const fit = Math.max(restingDistance, edgeDepth + Math.max(width / aspect, height * cosine) * 0.56 / tangent);
+	const fit = Math.max(restingDistance, edgeDepth + Math.max(visibleWidth / aspect, height * cosine) * 0.56 / tangent);
 	const distance = wholeSpread ? fit : Math.min(readable, fit / minimumMagnification);
 	const halfVisible = (distance - edgeDepth) * tangent / 1.12;
 	// For very short viewports enlarge the physical prop and distance together
