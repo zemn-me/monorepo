@@ -1,8 +1,9 @@
 import type { BookSpread } from './book-layout.js';
 import { wrap } from './book-layout.js';
 
-// Directory entries are the smallest principal reading type in the book.
-export const directoryTypePixels = 27;
+// All fixed-size inscriptions are at least as large as the index details.
+export const detailTypePixels = 22;
+const directoryTypePixels = 27;
 
 export interface PrintedLink {
 	label: string;
@@ -19,6 +20,7 @@ export function printBookMatter(
 	drawEndpaper: () => void,
 	links?: PrintedLink[]
 ) {
+	let smallestType = detailTypePixels;
 	c.save();
 	if (spread.diary) {
 		for (const [side, page] of spread.pages.entries()) {
@@ -75,13 +77,14 @@ export function printBookMatter(
 			const refWidth = fields.reduce((sum, w) => sum + w, 0);
 			const textWidth = 632 - refWidth - 22;
 			const lines = wrap(c, row.label, textWidth);
-			const fontSize = Math.min(directoryTypePixels, Math.floor(54 / lines.length));
+			const fontSize = Math.max(1, Math.min(directoryTypePixels, Math.floor(54 / lines.length)));
+			smallestType = Math.min(smallestType, fontSize);
 			c.font = fontSize + 'px Georgia';
 			lines.forEach((line, j) =>
 				c.fillText(line, x, y + j * (fontSize + 2), textWidth)
 			);
 			if (row.detail) {
-				c.font = 'italic 22px Georgia';
+				c.font = 'italic ' + detailTypePixels + 'px Georgia';
 				c.fillStyle = '#655748';
 				c.fillText(
 					row.detail,
@@ -114,5 +117,5 @@ export function printBookMatter(
 		});
 	});
 	c.restore();
-	return !!(spread.diary || spread.endpaper || spread.titleLeaf || spread.directory);
+	return spread.diary || spread.endpaper || spread.titleLeaf || spread.directory ? smallestType : undefined;
 }

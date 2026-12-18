@@ -1,6 +1,6 @@
 import { createEndpaperPrinter } from './endpaper.js';
 import type { BookSpread } from './book-layout.js';
-import { directoryTypePixels, printBookMatter, type PrintedLink } from './book-printing.js';
+import { detailTypePixels, printBookMatter, type PrintedLink } from './book-printing.js';
 import type { StudyAudio } from './room-audio.js';
 import { frameReadingSurface } from './reading-distance.js';
 import { firstSolidHit } from './room-raycast.js';
@@ -42,7 +42,7 @@ export function createBookHandling(
 		leafBent = false,
 		leafDurationSeconds = 0;
 	let screenFrame: ReturnType<typeof frameReadingSurface> | undefined;
-	let screenHeight = 0, screenAspect = 0;
+	let screenHeight = 0, screenAspect = 0, printedType = detailTypePixels;
 	let framedOpening: BookSpread | undefined;
 	const pan = new T.Vector2();
 	const pendingSpreads: number[] = [];
@@ -70,9 +70,10 @@ export function createBookHandling(
 	function printHeld() {
 		if (!source) return;
 		binding.configure(source as T.Mesh, spreadIndex);
+		let smallestType = detailTypePixels;
 		sheet.redraw(c => {
 			linkAreas.length = 0;
-			drawSpread(c, spreadIndex, linkAreas);
+			smallestType = drawSpread(c, spreadIndex, linkAreas) ?? detailTypePixels;
 			const unique = new Map<string | number, PrintedLink>();
 			for (const area of linkAreas) {
 				const address = area.target ?? area.href;
@@ -86,6 +87,10 @@ export function createBookHandling(
 				c.strokeRect(selected.x - 2, selected.y - 2, selected.width + 4, 46);
 			}
 		});
+		if (smallestType !== printedType) {
+			printedType = smallestType;
+			if (screenFrame) frameScreenBook();
+		}
 		if (screenFrame && (screenFrame.panX || screenFrame.panY) && framedOpening !== spreads[spreadIndex]) {
 			framedOpening = spreads[spreadIndex];
 			const rightOnly = !framedOpening?.pages[0]?.length && !!framedOpening?.pages[1]?.length;
@@ -111,8 +116,8 @@ export function createBookHandling(
 		c.fillStyle = gradient;
 		c.fillRect(695, 0, 109, 864);
 		const editionId: string = source.userData.edition.id;
-		if (printBookMatter(c, entry, () => endpapers.draw(c, editionId, index === spreads.length - 1), links))
-			return;
+		const matterType = printBookMatter(c, entry, () => endpapers.draw(c, editionId, index === spreads.length - 1), links);
+		if (matterType !== undefined) return matterType;
 		if (entry.plate) c.drawImage(entry.plate(), 77, 128, 614, 614);
 		if (entry.reference) {
 			const { label, href } = entry.reference;
@@ -257,7 +262,7 @@ export function createBookHandling(
 		screenHeight = viewport?.clientHeight || window.innerHeight;
 		screenAspect = camera.aspect;
 		screenFrame = frameReadingSurface({
-			width: 2 * ed.width, height: ed.height, typeHeight: ed.trimHeight * directoryTypePixels / sheet.height,
+			width: 2 * ed.width, height: ed.height, typeHeight: ed.trimHeight * printedType / sheet.height,
 			pitch: -0.48, fov: camera.getEffectiveFOV(), aspect: camera.aspect, viewportHeight: screenHeight, near: camera.near,
 		});
 		pan.clamp(new T.Vector2(-screenFrame.panX, -screenFrame.panY), new T.Vector2(screenFrame.panX, screenFrame.panY));

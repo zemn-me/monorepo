@@ -300,14 +300,17 @@ test('the tilted binding transfers visible paper thickness across the gutter', (
 test('the far edge of the tilted print stays at least 16 CSS pixels high after resizing and panning', () => {
 	const viewport = { clientHeight: 768 };
 	const { book, eye, reader, workshop, fonts, frame, openToFirstSpread, close } = readingDesk(viewport);
+	const title = 'First chapter of the collected annual records of the study and its grounds, with the appointments, letters and journals bound into a single volume for the year';
 	book.userData.edition = edition('index', [
-		{ label: 'Index', pages: [[], []], directory: [[{ label: 'First chapter', targets: [2] }]] },
+		{ label: 'Index', pages: [[], []], directory: [[{ label: title, targets: [2] }]] },
 		{ label: 'First chapter', pages: [['Text']] },
 	], 'journal');
 	try {
 		openToFirstSpread();
-		const em = Number.parseFloat(fonts.get('First chapter')!);
+		const firstLine = [...fonts.keys()].find(line => line.startsWith('First chapter'))!;
+		const em = Number.parseFloat(fonts.get(firstLine)!);
 		expect(em).toBeGreaterThan(0);
+		expect(em).toBeLessThan(22);
 		for (const [width, height] of [[1440, 900], [320, 568], [568, 320]] as const) {
 			viewport.clientHeight = height;
 			eye.aspect = width / height;
