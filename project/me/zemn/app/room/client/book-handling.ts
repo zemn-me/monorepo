@@ -91,11 +91,9 @@ export function createBookHandling(
 			printedType = smallestType;
 			if (screenFrame) frameScreenBook();
 		}
-		if (screenFrame && (screenFrame.panX || screenFrame.panY) && framedOpening !== spreads[spreadIndex]) {
-			framedOpening = spreads[spreadIndex];
-			const rightOnly = !framedOpening?.pages[0]?.length && !!framedOpening?.pages[1]?.length;
-			pan.set(rightOnly ? -screenFrame.panX : screenFrame.panX, -screenFrame.panY);
-			screenPose();
+		if (screenFrame && framedOpening !== spreads[spreadIndex]) {
+			alignOpening();
+			if (screenFrame.panX || screenFrame.panY) screenPose();
 		}
 		source.userData.readRegisterPage?.(spreadIndex);
 	}
@@ -256,6 +254,20 @@ export function createBookHandling(
 		held.position.lerp(origin, 1 - clearance);
 		held.scale.setScalar(frame.scale * clearance);
 	}
+	function alignOpening() {
+		if (!screenFrame || !source) return;
+		framedOpening = spreads[spreadIndex];
+		if (!framedOpening || framedOpening.endpaper) {
+			pan.set(0, 0);
+			return;
+		}
+		const [left, right] = framedOpening.pages;
+		const { panX, panY, scale } = screenFrame;
+		// When one page is wider than the display, expose its inner margin
+		// at the start of a right-only opening, with the outer edge a drag away.
+		const halfView = source.userData.edition.width * scale - panX;
+		pan.set(!left?.length && right?.length ? -Math.min(panX, halfView) : panX, -panY);
+	}
 	function frameScreenBook() {
 		if (!source) return;
 		const ed = source.userData.edition;
@@ -265,7 +277,7 @@ export function createBookHandling(
 			width: 2 * ed.width, height: ed.height, typeHeight: ed.trimHeight * printedType / sheet.height,
 			pitch: -0.48, fov: camera.getEffectiveFOV(), aspect: camera.aspect, viewportHeight: screenHeight, near: camera.near,
 		});
-		pan.clamp(new T.Vector2(-screenFrame.panX, -screenFrame.panY), new T.Vector2(screenFrame.panX, screenFrame.panY));
+		alignOpening();
 		screenPose();
 	}
 	function panBook(dx: number, dy: number) {

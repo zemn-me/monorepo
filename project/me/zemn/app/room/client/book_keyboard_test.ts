@@ -332,6 +332,23 @@ test('the far edge of the tilted print stays at least 16 CSS pixels high after r
 	} finally { close(); }
 });
 
+test('a narrow screen opens right-hand prose at the start of its first line', () => {
+	const viewport = { clientHeight: 568 };
+	const { book, eye, reader, workshop, positions, openToFirstSpread, close } = readingDesk(viewport);
+	eye.aspect = 320 / viewport.clientHeight;
+	eye.updateProjectionMatrix();
+	book.userData.edition = edition('right', [{ label: 'Letter', pages: [[], ['Dear friend,']] }], 'journal');
+	try {
+		openToFirstSpread();
+		workshop.scene.updateMatrixWorld(true);
+		const [x, y] = positions.get('Dear friend,')!;
+		const start = reader.spread.localToWorld(new T.Vector3((x / 1536 - 0.5) * 0.62, (0.5 - y / 864) * 0.35, 0)).project(eye);
+		expect(start.x).toBeGreaterThan(-1);
+		expect(start.x).toBeLessThan(0);
+		expect(Math.abs(start.y)).toBeLessThan(1);
+	} finally { close(); }
+});
+
 test('held arrows accelerate after a delay, stop on release and blur, and stay in the binding', () => {
 	const { book, canvas, reader, controls, openToFirstSpread, close } = readingDesk();
 	book.userData.edition = edition('letters', Array.from({length: 60}, (_, i) => ({
