@@ -365,7 +365,7 @@ single_version_override(
     patches = ["//bzl:rules_lint_format_test_attrs.patch"],
 )
 
-bazel_dep(name = "bazel_features", version = "1.57.0")
+bazel_dep(name = "bazel_features", version = "1.58.0")
 bazel_dep(name = "rules_go", version = "0.65.0", repo_name = "io_bazel_rules_go")
 bazel_dep(name = "gazelle", version = "0.55.0", repo_name = "bazel_gazelle")
 
@@ -1570,11 +1570,11 @@ aws_emulator = use_repo_rule("//bzl/aws_emulator:repositories.bzl", "aws_emulato
 # versioning = semver
 # depName = aws/aws-emulator
 # extractVersion = ^v(?<version>.*)$
-AWS_EMULATOR_VERSION = "1.0.1204"
+AWS_EMULATOR_VERSION = "1.0.1237"
 
 aws_emulator(
     name = "aws_emulator_linux_amd64",
-    sha256 = "db334fc1424215ecd735c30c0da61e9b9892143cca6b93f1b07e6ef9f1e5f32b",
+    sha256 = "b3c732e917a9a449192f408ff81ef7cf229b57ab379b8270cfc53c625cf8924b",
     # auto-integrity
     url = "https://downloads.aws.com/aws-emulator/packages/aws-emulator/LTS/aws-emulator_" + AWS_EMULATOR_VERSION + "-1_amd64.deb",
 )

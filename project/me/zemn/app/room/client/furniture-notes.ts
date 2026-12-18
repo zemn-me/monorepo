@@ -54,7 +54,7 @@ const furnitureNotes = {
 	},
 	settle: {
 		title: ['The fireside settle', '炉旁长椅'],
-		provenance: ['The oak seat is fitted to the recess beside the chimney breast. A loose striped cushion fits between the armrests.', '橡木座椅依烟囱凸墙旁的壁龛而设，条纹软垫恰好嵌在两侧扶手之间。'],
+		provenance: ['The oak seat is fitted to the recess beside the chimney breast. A loose claret cushion woven with willow sprigs fits between the armrests.', '橡木座椅依烟囱凸墙旁的壁龛而设，酒红色柳枝纹软垫恰好嵌在两侧扶手之间。'],
 		use: ['Sit on the cushion. Four tufting stitches hold the filling in place.', '点选坐垫即可落座。四处绗缝固定着垫芯。'],
 	},
 	highgate: {
@@ -62,6 +62,12 @@ const furnitureNotes = {
 		provenance: ['Photograph by Thomas Neil James Shadwell. Its title and credit are recorded in the original photograph used as the site’s wallpaper.', '托马斯·尼尔·詹姆斯·沙德韦尔摄。标题及作者署名取自网站壁纸原图所附的信息。'],
 		use: ['The night view hangs above the mantel in a ruled mount with a brass title plate.', '这幅夜景照片悬在壁炉台的烛光上方，衬卡带有细金线，下缘嵌有黄铜题签。'],
 		reference: { label: 'Zemn.me · Highgate', href: 'https://zemn.me/wallpaper.jpg' },
+	},
+	highgateCat: {
+		title: ['Highgate Cemetery, Cat, Reclining', '海格特公墓里的卧猫'],
+		provenance: ['Photographed by zemnmez at Highgate Cemetery.', 'zemnmez 摄于海格特公墓。'],
+		use: ['This companion to the Highgate night view hangs on the return wall to the left as you enter the study.', '这张照片挂在进入书房时左手边的墙上，与海格特夜景相伴。'],
+		reference: { label: 'zemnmez · Flickr', href: 'https://www.flickr.com/photos/zemnmez/14425518739/' },
 	},
 	sideTable: {
 		title: ['The cricket table', '三足圆几'],
