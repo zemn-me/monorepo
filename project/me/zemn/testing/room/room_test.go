@@ -33,6 +33,11 @@ func TestReadingRoomInWebKit(t *testing.T) {
 			t.Error(err)
 		}
 	})
+	// The native WebKit test renders pixels and compiles the full scene on
+	// a software GPU in CI. Keep its drawable size independent of the host display.
+	if err := driver.ResizeWindow("", 640, 480); err != nil {
+		t.Fatal(err)
+	}
 	origin := "http://localhost:" + ports.Site
 	if err := driver.Get(origin + "/room"); err != nil {
 		t.Fatal(err)
@@ -41,7 +46,7 @@ func TestReadingRoomInWebKit(t *testing.T) {
 		ready, err := w.ExecuteScript(`const room = document.querySelector('dialog[open][aria-label="Reading room"]');
 			return !!room?.querySelector('canvas') && !room.querySelector('[role=status]');`, nil)
 		return ready == true, err
-	}, 2*time.Minute); err != nil {
+	}, 5*time.Minute); err != nil {
 		t.Fatalf("reading room did not reach its first frame: %v", err)
 	}
 
