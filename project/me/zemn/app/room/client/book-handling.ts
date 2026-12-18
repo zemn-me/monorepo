@@ -48,7 +48,10 @@ export function createBookHandling(
 	const pan = new T.Vector2();
 	const pendingSpreads: number[] = [];
 	const rapidLeafSeconds = 0.08;
-	let referenceTarget: number | undefined;
+	let referenceFolio: number | undefined;
+	function referencedSpread() {
+		return referenceFolio === undefined ? undefined : Math.floor(referenceFolio / 2);
+	}
 	let openRequested = false;
 	type Phase = 'approach' | 'cover' | 'opening' | 'reading' | 'closing' | 'returning';
 	let phase: Phase = 'reading',
@@ -77,7 +80,7 @@ export function createBookHandling(
 			smallestType = drawSpread(c, spreadIndex, linkAreas) ?? detailTypePixels;
 			const unique = new Map<string | number, PrintedLink>();
 			for (const area of linkAreas) {
-				const address = area.target ?? area.href;
+				const address = area.folio ?? area.href;
 				if (address !== undefined && !unique.has(address)) unique.set(address, area);
 			}
 			keyboardLinks = [...unique.values()];
@@ -199,7 +202,7 @@ export function createBookHandling(
 			sheet.redraw(() => {});
 		}
 		pendingSpreads.length = 0;
-		referenceTarget = undefined;
+		referenceFolio = undefined;
 		openRequested = false;
 		spreads = [];
 		source = null;
@@ -266,7 +269,9 @@ export function createBookHandling(
 		// When one page is wider than the display, expose its inner margin
 		// at the start of a right-only opening, with the outer edge a drag away.
 		const halfView = source.userData.edition.width * scale - panX;
-		pan.set(!left?.length && right?.length ? -Math.min(panX, halfView) : panX, -panY);
+		const rightPage = referencedSpread() === spreadIndex
+			? referenceFolio! % 2 === 1 : !left?.length && right?.length;
+		pan.set(rightPage ? -Math.min(panX, halfView) : panX, -panY);
 	}
 	function setNear(near: number) {
 		if (camera.near === near) return;
@@ -386,7 +391,7 @@ export function createBookHandling(
 		if (!source) return;
 		returnRequested = true;
 		pendingSpreads.length = 0;
-		referenceTarget = undefined;
+		referenceFolio = undefined;
 		if (phase === 'cover') {
 			openFormat.visible = false;
 			source.visible = true;
@@ -503,7 +508,8 @@ export function createBookHandling(
 			leaf.bend(t);
 			if (t > 0) leafBent = true;
 			if (t === 1) {
-				if (source && (pendingSpreads.length || referenceTarget !== undefined)) {
+				const riffleContinues = referenceFolio !== undefined && referencedSpread() !== spreadIndex;
+				if (source && (pendingSpreads.length || riffleContinues)) {
 					binding.configure(source, spreadIndex);
 					source.userData.readRegisterPage?.(spreadIndex);
 					if (startNextLeaf(now, true)) return;
@@ -516,16 +522,16 @@ export function createBookHandling(
 	}
 	function startNextLeaf(now: number, rapid: boolean) {
 		if (phase !== 'reading') return;
-		const destination = pendingSpreads.shift() ?? referenceTarget;
+		const destination = pendingSpreads.shift() ?? referencedSpread();
 		if (destination === undefined) return;
 		const direction = Math.sign(destination - spreadIndex);
 		const next = spreadIndex + direction;
-		if (!direction || next < 0 || next >= spreads.length || (direction > 0 && spreads[spreadIndex]?.loading)) {
+		if (!direction) return;
+		if (next < 0 || next >= spreads.length || (direction > 0 && spreads[spreadIndex]?.loading)) {
 			pendingSpreads.length = 0;
-			referenceTarget = undefined;
+			referenceFolio = undefined;
 			return;
 		}
-		if (next === referenceTarget) referenceTarget = undefined;
 		turnPaper(next, direction, now, rapid);
 		return true;
 	}
@@ -544,7 +550,7 @@ export function createBookHandling(
 		}
 		if (phase !== 'reading' && phase !== 'opening' && phase !== 'approach') return;
 		// A manual turn takes over from the leaf currently in flight.
-		referenceTarget = undefined;
+		referenceFolio = undefined;
 		const previous = pendingSpreads.at(-1) ?? spreadIndex;
 		const next = previous + direction;
 		if (direction > 0 && spreads[previous]?.loading) return;
@@ -569,9 +575,12 @@ export function createBookHandling(
 		if (!leaf) startNextLeaf(now, repeating);
 	}
 	function follow(link: PrintedLink) {
-		if (link.target !== undefined) {
-			if (link.target === spreadIndex) return;
-			referenceTarget = link.target;
+		if (link.folio !== undefined) {
+			referenceFolio = link.folio;
+			if (referencedSpread() === spreadIndex) {
+				if (screenFrame) { alignOpening(); screenPose(); }
+				return;
+			}
 			startNextLeaf(performance.now(), true);
 		} else if (link.href) window.open(link.href, '_blank', 'noopener,noreferrer');
 	}
