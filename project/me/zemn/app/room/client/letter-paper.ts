@@ -11,6 +11,24 @@ export function letterPaper(w: SceneWorkshop, body: HTMLTextAreaElement, back: H
 	let readingFrom: T.Object3D | undefined;
 	let immersive = false;
 	let lines: {start: number; value: string}[] = [];
+	let vertical: {x: number; row: number; caret: number; anchor: number} | undefined;
+	function caret() {
+		return body.selectionDirection === 'backward' ? body.selectionStart : body.selectionEnd;
+	}
+	function rowAt(offset: number) {
+		// A soft wrap shares an offset between the end of one line and the next.
+		return vertical?.caret === offset ? vertical.row : Math.max(0, lines.findLastIndex(line => line.start <= offset));
+	}
+	function nearestOffset(c: CanvasRenderingContext2D, text: string, x: number) {
+		let prefix = '', before = 0;
+		for (const ch of text) {
+			const after = c.measureText(prefix + ch).width;
+			if ((before + after) / 2 > x) break;
+			prefix += ch;
+			before = after;
+		}
+		return prefix.length;
+	}
 	const stationery = w.surface(width, height, c => {
 		c.fillStyle = '#f4ebd5';
 		c.fillRect(0, 0, width, height);
@@ -42,8 +60,8 @@ export function letterPaper(w: SceneWorkshop, body: HTMLTextAreaElement, back: H
 			if (/\s/u.test(ch)) space = value.length;
 		}
 		lines.push({start, value});
-		const caret = body.selectionDirection === 'backward' ? body.selectionStart : body.selectionEnd;
-		const caretLine = lines.findLastIndex(line => line.start <= caret);
+		const offset = caret();
+		const caretLine = rowAt(offset);
 		page = Math.floor(Math.max(0, caretLine) / rows);
 		for (const [i, line] of lines.slice(page * rows, (page + 1) * rows).entries()) {
 			const y = top + i * leading;
@@ -57,7 +75,7 @@ export function letterPaper(w: SceneWorkshop, body: HTMLTextAreaElement, back: H
 			}
 			c.fillText(line.value, left, y);
 			if (i + page * rows === caretLine && document.activeElement !== back && document.activeElement !== done) {
-				const x = left + c.measureText(line.value.slice(0, caret - line.start)).width;
+				const x = left + c.measureText(line.value.slice(0, offset - line.start)).width;
 				c.fillRect(x, y - 21, 1.5, 26);
 			}
 		}
@@ -104,8 +122,26 @@ export function letterPaper(w: SceneWorkshop, body: HTMLTextAreaElement, back: H
 	}
 	return {
 		redraw: stationery.redraw,
+		resetColumn() { vertical = undefined; },
+		moveVertical(direction: 1 | -1, extend: boolean) {
+			const offset = caret(), row = rowAt(offset);
+			const anchor = body.selectionDirection === 'backward' ? body.selectionEnd : body.selectionStart;
+			const target = Math.max(0, Math.min(lines.length - 1, row + direction));
+			const c = stationery.texture.image.getContext('2d')!;
+			c.save(); c.font = hand;
+			const x = vertical?.caret === offset && vertical.anchor === anchor ? vertical.x :
+				c.measureText(lines[row]!.value.slice(0, offset - lines[row]!.start)).width;
+			const next = row === target ? (direction < 0 ? 0 : body.value.length) :
+				lines[target]!.start + nearestOffset(c, lines[target]!.value, x);
+			c.restore();
+			const fixed = extend ? anchor : next;
+			vertical = {x, row: target, caret: next, anchor: fixed};
+			body.setSelectionRange(Math.min(fixed, next), Math.max(fixed, next), next < fixed ? 'backward' : 'forward');
+			stationery.redraw();
+		},
 		place,
 		show(viewer: T.Object3D, xr: boolean, heading: string) {
+			vertical = undefined;
 			readingFrom = viewer;
 			immersive = xr;
 			date = heading;
@@ -119,6 +155,7 @@ export function letterPaper(w: SceneWorkshop, body: HTMLTextAreaElement, back: H
 			sheet.raycast(ray, hits);
 			const uv = hits[0]?.uv;
 			if (!uv) return false;
+			vertical = undefined;
 			const x = uv.x * width, y = (1 - uv.y) * height;
 			if (y > height - 70 && x < width / 3) aside();
 			else if (y > height - 70 && x > width * 2 / 3) seal();
@@ -131,11 +168,7 @@ export function letterPaper(w: SceneWorkshop, body: HTMLTextAreaElement, back: H
 					const line = lines[Math.min(page * rows + index, lines.length - 1)]!;
 					const c = stationery.texture.image.getContext('2d')!;
 					c.save(); c.font = hand;
-					let offset = 0, prefix = '';
-					for (const ch of line.value) {
-						if (c.measureText(prefix + ch).width - c.measureText(ch).width / 2 > x - left) break;
-						prefix += ch; offset += ch.length;
-					}
+					const offset = nearestOffset(c, line.value, x - left);
 					c.restore();
 					body.setSelectionRange(line.start + offset, line.start + offset);
 				}

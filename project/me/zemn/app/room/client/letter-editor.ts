@@ -36,7 +36,7 @@ export function createLetterEditor(w: SceneWorkshop, root: HTMLElement, draft: L
 		nativeKeyboard.addEventListener('beforexrselect', e => e.preventDefault());
 		root.append(nativeKeyboard);
 	}
-	body.oninput = () => { draft.body = body.value; updateAddress(); paper?.redraw(); };
+	body.oninput = () => { paper?.resetColumn(); draft.body = body.value; updateAddress(); paper?.redraw(); };
 	body.addEventListener('selectionchange', () => { if (active) paper?.redraw(); });
 	const shortcut = document.createElement('button');
 	shortcut.textContent = w.text('Write a letter');
@@ -75,6 +75,13 @@ export function createLetterEditor(w: SceneWorkshop, root: HTMLElement, draft: L
 	dialog.addEventListener('focusout', () => paper?.redraw());
 	dialog.addEventListener('keydown', e => {
 		e.stopPropagation();
+		if (e.target === body && !e.altKey && !e.ctrlKey && !e.metaKey && !e.isComposing &&
+			(e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+			e.preventDefault();
+			paper?.moveVertical(e.key === 'ArrowUp' ? -1 : 1, e.shiftKey);
+			return;
+		}
+		if (e.key !== 'Shift') paper?.resetColumn();
 		if (e.key === 'Tab' && !e.altKey && !e.ctrlKey && !e.metaKey && !e.isComposing) {
 			const controls: HTMLElement[] = [body, back, done];
 			const current = controls.indexOf(e.target as HTMLElement);

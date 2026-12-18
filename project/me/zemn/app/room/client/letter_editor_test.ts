@@ -14,12 +14,14 @@ function writingDesk() {
 	const marks: number[][] = [];
 	w.surface = (width, height, paint) => {
 		const ctx = {
-			fillRect(...rect: number[]) { marks.push(rect); }, strokeRect() {}, measureText(text: string) { return {width: text.length * 12}; },
+			save() {}, restore() {}, fillRect(...rect: number[]) { marks.push(rect); }, strokeRect() {}, measureText(text: string) { return {width: text.length * 12}; },
 			fillText(text: string, x: number, y: number) { ink.set(text, new T.Vector2(x / width, y / height)); },
 		} as unknown as CanvasRenderingContext2D;
 		const redraw = () => { marks.length = 0; paint(ctx, width, height); };
 		redraw();
-		return { width, height, redraw, texture: new T.CanvasTexture() };
+		const canvas = document.createElement('canvas');
+		Object.defineProperty(canvas, 'getContext', {value: () => ctx});
+		return { width, height, redraw, texture: new T.CanvasTexture(canvas) };
 	};
 	return {w, root, ink, marks};
 }
@@ -191,5 +193,32 @@ test('held writing paper composes in front of opaque walls and window glazing at
 		expect(sheet.material.transparent).toBe(true);
 		expect(sheet.material.depthTest).toBe(false);
 		expect(sheet.renderOrder).toBeGreaterThan(glass.renderOrder);
+	} finally { editor.dispose(); root.remove(); }
+});
+
+test('vertical keys follow soft manuscript wraps and carry a selection across a short row', () => {
+	const {w, root} = writingDesk();
+	const draft = new VisitorLetterDraft();
+	draft.body = 'a'.repeat(60) + '\nXY\n' + 'b'.repeat(60);
+	const editor = createLetterEditor(w, root, draft, 'owner@example.org', undefined);
+	const body = root.querySelector('textarea')!;
+	const press = (key: string, shiftKey = false) => {
+		const event = new KeyboardEvent('keydown', {key, shiftKey, bubbles: true, cancelable: true});
+		body.dispatchEvent(event);
+		expect(event.defaultPrevented).toBe(true);
+		return [body.selectionStart, body.selectionEnd, body.selectionDirection];
+	};
+	try {
+		editor.open(new T.PerspectiveCamera());
+		body.setSelectionRange(10, 10);
+		// The paper holds 44 glyphs per line at the fixture's measured width.
+		expect(press('ArrowDown').slice(0, 2)).toEqual([54, 54]);
+		expect(press('ArrowDown').slice(0, 2)).toEqual([63, 63]);
+		expect(press('ArrowDown').slice(0, 2)).toEqual([74, 74]);
+		expect(press('ArrowUp', true)).toEqual([63, 74, 'backward']);
+		expect(press('ArrowUp', true)).toEqual([54, 74, 'backward']);
+		expect(press('ArrowDown', true)).toEqual([63, 74, 'backward']);
+		expect(press('ArrowDown', true).slice(0, 2)).toEqual([74, 74]);
+		expect(press('ArrowDown', true)).toEqual([74, 118, 'forward']);
 	} finally { editor.dispose(); root.remove(); }
 });
