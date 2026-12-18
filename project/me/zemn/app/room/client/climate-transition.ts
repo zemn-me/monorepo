@@ -1,5 +1,5 @@
 import * as T from 'three';
-import type { Climate } from './weather.js';
+import { type Climate, studyClimate } from './weather.js';
 import type { nightSky } from './night-sky.js';
 
 // A fixed duration gives the same arrival time at every display refresh rate.
@@ -20,9 +20,10 @@ export function climateTransition(sky: ReturnType<typeof nightSky>) {
 	function illuminate(mix: number) {
 		sky.update(target, mix);
 		const visible = sky.uniforms.solarVisibility.value;
-		illuminated = visible === 1 ? current : {
-			...current, daylight: current.daylight * T.MathUtils.lerp(.014, 1, visible),
-		};
+		const elevation = Math.asin(T.MathUtils.clamp(sky.uniforms.solar.value.y, -1, 1));
+		const light = studyClimate.sunlight(elevation, current.cloud);
+		light.daylight *= T.MathUtils.lerp(.014, 1, visible);
+		illuminated = { ...current, ...light };
 	}
 	function sample(now: number) {
 		if (!moving) return 1;
@@ -38,11 +39,8 @@ export function climateTransition(sky: ReturnType<typeof nightSky>) {
 		} else {
 			for (const key of [
 				'latitude',
-				'daylight',
 				'daylightHours',
 				'cloud',
-				'direct',
-				'twilight',
 				'wet',
 				'mist',
 				'temp',
