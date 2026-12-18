@@ -147,11 +147,14 @@ func (s *Server) journalSourceRecords(ctx context.Context, subject string, ids m
 			result, err := s.ddb.GetItem(readContext, &dynamodb.GetItemInput{
 				TableName: aws.String(s.journalTableName), ConsistentRead: aws.Bool(true),
 				Key:                      map[string]types.AttributeValue{"id": &types.AttributeValueMemberS{Value: subject}, "when": &types.AttributeValueMemberS{Value: journalEntryRecordKey(id)}},
-				ProjectionExpression:     aws.String("#entry.#id, #entry.#recorded, #entry.#zone, #entry.#status, #entry.#transcript, #entry.#title, #entry.#summary.#title"),
-				ExpressionAttributeNames: map[string]string{"#entry": "entry", "#id": "id", "#recorded": "recorded_at", "#zone": "time_zone", "#status": "status", "#transcript": "transcript", "#title": "title", "#summary": "summary"},
+				ProjectionExpression:     aws.String("#deleting, #entry.#id, #entry.#recorded, #entry.#zone, #entry.#status, #entry.#transcript, #entry.#title, #entry.#summary.#title"),
+				ExpressionAttributeNames: map[string]string{"#deleting": "deleting", "#entry": "entry", "#id": "id", "#recorded": "recorded_at", "#zone": "time_zone", "#status": "status", "#transcript": "transcript", "#title": "title", "#summary": "summary"},
 			})
 			if err != nil {
 				return err
+			}
+			if result.Item["deleting"] != nil {
+				return nil
 			}
 			return attributevalue.UnmarshalMap(result.Item, &records[i])
 		})

@@ -29,7 +29,7 @@ func (db *wikiReadDDB) GetItem(ctx context.Context, input *dynamodb.GetItemInput
 		if !db.allowed[id] {
 			return nil, fmt.Errorf("wiki read unrelated recording %s", id)
 		}
-		if input.ProjectionExpression == nil || !strings.Contains(*input.ProjectionExpression, "#entry.#transcript") {
+		if input.ProjectionExpression == nil || (!strings.Contains(*input.ProjectionExpression, "#entry.#transcript") || !strings.Contains(*input.ProjectionExpression, "#deleting")) {
 			return nil, fmt.Errorf("wiki did not project citation evidence")
 		}
 		db.mu.Lock()

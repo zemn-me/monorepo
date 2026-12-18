@@ -4,15 +4,19 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"encoding/xml"
 	"errors"
 	"fmt"
+	"hash/crc32"
 	"io"
 	"maps"
 	"mime"
 	"mime/multipart"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -20,38 +24,230 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/aws/signer/v4"
+	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/feature/dynamodb/attributevalue"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
+	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/aws/aws-sdk-go-v2/service/sts"
+	"github.com/aws/smithy-go"
+	smithyhttp "github.com/aws/smithy-go/transport/http"
 	"github.com/zemn-me/monorepo/project/me/zemn/api/server/auth"
 )
 
 type fakeJournalObjects struct {
-	objects map[string][]byte
+	abortErr       error
+	uploads        map[string][]byte
+	uploadMetadata map[string]map[string]string
+	nextUpload     int
+	objects        map[string][]byte
+	metadata       map[string]map[string]string
+}
+
+type interruptedJournalDelete struct {
+	JournalObjectStore
+	key string
+}
+
+func (o interruptedJournalDelete) DeleteObject(ctx context.Context, in *s3.DeleteObjectInput, opts ...func(*s3.Options)) (*s3.DeleteObjectOutput, error) {
+	if *in.Key == o.key {
+		return nil, errors.New("interrupted deletion")
+	}
+	return o.JournalObjectStore.DeleteObject(ctx, in, opts...)
+}
+
+type deniedJournalHead struct {
+	JournalObjectStore
+	key string
+}
+
+func (o deniedJournalHead) HeadObject(ctx context.Context, in *s3.HeadObjectInput, opts ...func(*s3.Options)) (*s3.HeadObjectOutput, error) {
+	if *in.Key == o.key {
+		return nil, &smithyhttp.ResponseError{
+			Response: &smithyhttp.Response{Response: &http.Response{StatusCode: http.StatusForbidden}},
+			Err:      &smithy.GenericAPIError{Code: "Forbidden"},
+		}
+	}
+	return o.JournalObjectStore.HeadObject(ctx, in, opts...)
+}
+
+func (f *fakeJournalObjects) CreateMultipartUpload(_ context.Context, in *s3.CreateMultipartUploadInput, _ ...func(*s3.Options)) (*s3.CreateMultipartUploadOutput, error) {
+	if f.uploads == nil {
+		f.uploads = map[string][]byte{}
+	}
+	if f.uploadMetadata == nil {
+		f.uploadMetadata = map[string]map[string]string{}
+	}
+	f.nextUpload++
+	id := fmt.Sprint(f.nextUpload)
+	f.uploads[id] = nil
+	f.uploadMetadata[id] = in.Metadata
+	return &s3.CreateMultipartUploadOutput{UploadId: &id}, nil
+}
+func (f *fakeJournalObjects) UploadPart(_ context.Context, in *s3.UploadPartInput, _ ...func(*s3.Options)) (*s3.UploadPartOutput, error) {
+	if _, ok := f.uploads[*in.UploadId]; !ok {
+		return nil, &s3types.NoSuchUpload{}
+	}
+	data, err := io.ReadAll(in.Body)
+	if err != nil {
+		return nil, err
+	}
+	f.uploads[*in.UploadId] = data
+	return &s3.UploadPartOutput{ETag: aws.String("part"), ChecksumCRC32: aws.String(base64.StdEncoding.EncodeToString(binary.BigEndian.AppendUint32(nil, crc32.ChecksumIEEE(data))))}, nil
+}
+func (f *fakeJournalObjects) CompleteMultipartUpload(_ context.Context, in *s3.CompleteMultipartUploadInput, _ ...func(*s3.Options)) (*s3.CompleteMultipartUploadOutput, error) {
+	data, ok := f.uploads[*in.UploadId]
+	if !ok {
+		return nil, &s3types.NoSuchUpload{}
+	}
+	if _, exists := f.objects[*in.Key]; exists && in.IfNoneMatch != nil {
+		return nil, &smithy.GenericAPIError{Code: "PreconditionFailed"}
+	}
+	if f.objects == nil {
+		f.objects = map[string][]byte{}
+	}
+	f.objects[*in.Key] = data
+	if f.metadata == nil {
+		f.metadata = map[string]map[string]string{}
+	}
+	f.metadata[*in.Key] = f.uploadMetadata[*in.UploadId]
+	delete(f.uploadMetadata, *in.UploadId)
+	delete(f.uploads, *in.UploadId)
+	return &s3.CompleteMultipartUploadOutput{}, nil
+}
+func TestPatchJournalDatePropagatesCleanupFailureAfterConditionalCompletion(t *testing.T) {
+	s, _, ctx, entries, _ := journalKnowledgeFixture(t)
+	entry := entries[0]
+	store := s.journalObjects.(*fakeJournalObjects)
+	key := "entries/" + entry.Id + "/metadata.json"
+	delete(store.objects, key)
+	store.abortErr = errors.New("multipart cleanup unavailable")
+	s.journalObjects = &lifecycleObjects{JournalObjectStore: store, beforeComplete: func(object string) error {
+		if key == object {
+			return &smithy.GenericAPIError{Code: "PreconditionFailed"}
+		}
+		return nil
+	}}
+	response, err := s.PatchJournalEntriesEntryId(ctx, PatchJournalEntriesEntryIdRequestObject{EntryId: openapiUUID(entry.Id), Body: &JournalEntryDateUpdate{RecordedDate: "2026-06-12"}})
+	if response != nil || !errors.Is(err, store.abortErr) {
+		t.Fatalf("failed cleanup = %T, %v", response, err)
+	}
+}
+
+func TestPatchJournalDateClassifiesMissingUploadOnlyForRevokedSource(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		remove bool
+	}{
+		{"source deleted", true}, {"source still present", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, _, ctx, entries, _ := journalKnowledgeFixture(t)
+			entry := entries[0]
+			id := openapiUUID(entry.Id)
+			store := s.journalObjects.(*fakeJournalObjects)
+			key := "entries/" + entry.Id + "/metadata.json"
+			delete(store.objects, key)
+			mirror := &lifecycleObjects{JournalObjectStore: store}
+			s.journalObjects = mirror
+			mirror.beforeComplete = func(object string) error {
+				if object != key {
+					return nil
+				}
+				mirror.beforeComplete = nil
+				if !tc.remove {
+					return &s3types.NoSuchUpload{}
+				}
+				result, err := s.DeleteJournalEntriesEntryId(ctx, DeleteJournalEntriesEntryIdRequestObject{EntryId: id})
+				if _, ok := result.(DeleteJournalEntriesEntryId204Response); !ok || err != nil {
+					t.Fatalf("delete = %T, %v", result, err)
+				}
+				return nil
+			}
+			result, err := s.PatchJournalEntriesEntryId(ctx, PatchJournalEntriesEntryIdRequestObject{EntryId: id, Body: &JournalEntryDateUpdate{RecordedDate: "2026-06-12"}})
+			if tc.remove {
+				if _, ok := result.(PatchJournalEntriesEntryId409JSONResponse); !ok || err != nil {
+					t.Fatalf("superseded edit = %T, %v", result, err)
+				}
+				if _, exists := store.objects[key]; exists {
+					t.Fatal("removed mirror was restored")
+				}
+			} else if result != nil || !journalMirrorUploadMissing(err) {
+				t.Fatalf("lost upload for unchanged source = %T, %v", result, err)
+			}
+		})
+	}
+}
+
+func (f *fakeJournalObjects) AbortMultipartUpload(_ context.Context, in *s3.AbortMultipartUploadInput, _ ...func(*s3.Options)) (*s3.AbortMultipartUploadOutput, error) {
+	if f.abortErr != nil {
+		return nil, f.abortErr
+	}
+	if _, ok := f.uploads[*in.UploadId]; !ok {
+		return nil, &s3types.NoSuchUpload{}
+	}
+	delete(f.uploads, *in.UploadId)
+	delete(f.uploadMetadata, *in.UploadId)
+	return &s3.AbortMultipartUploadOutput{}, nil
+}
+func (f *fakeJournalObjects) ListParts(_ context.Context, in *s3.ListPartsInput, _ ...func(*s3.Options)) (*s3.ListPartsOutput, error) {
+	if _, ok := f.uploads[*in.UploadId]; !ok {
+		return nil, &smithy.GenericAPIError{Code: "NoSuchUpload"}
+	}
+	return &s3.ListPartsOutput{}, nil
 }
 
 func (f *fakeJournalObjects) DeleteObject(_ context.Context, input *s3.DeleteObjectInput, _ ...func(*s3.Options)) (*s3.DeleteObjectOutput, error) {
+	if match := aws.ToString(input.IfMatch); match != "" {
+		if old, ok := f.objects[*input.Key]; ok && match != fmt.Sprintf("%x", sha256.Sum256(old)) {
+			return nil, &smithy.GenericAPIError{Code: "PreconditionFailed"}
+		}
+	}
 	delete(f.objects, *input.Key)
+	delete(f.metadata, *input.Key)
 	return &s3.DeleteObjectOutput{}, nil
+}
+
+func (f *fakeJournalObjects) HeadObject(_ context.Context, in *s3.HeadObjectInput, _ ...func(*s3.Options)) (*s3.HeadObjectOutput, error) {
+	body, ok := f.objects[*in.Key]
+	if !ok {
+		return nil, &s3types.NotFound{}
+	}
+	return &s3.HeadObjectOutput{Metadata: f.metadata[*in.Key], ContentLength: aws.Int64(int64(len(body))), ETag: aws.String(fmt.Sprintf("%x", sha256.Sum256(body)))}, nil
 }
 
 func (f *fakeJournalObjects) PutObject(_ context.Context, input *s3.PutObjectInput, _ ...func(*s3.Options)) (*s3.PutObjectOutput, error) {
 	if f.objects == nil {
 		f.objects = map[string][]byte{}
 	}
+	if _, exists := f.objects[*input.Key]; exists && aws.ToString(input.IfNoneMatch) == "*" {
+		return nil, &smithy.GenericAPIError{Code: "PreconditionFailed"}
+	}
+	if input.IfMatch != nil {
+		old, exists := f.objects[*input.Key]
+		if !exists || *input.IfMatch != fmt.Sprintf("%x", sha256.Sum256(old)) {
+			return nil, &smithy.GenericAPIError{Code: "PreconditionFailed"}
+		}
+	}
 	body, err := io.ReadAll(input.Body)
 	if err != nil {
 		return nil, err
 	}
 	f.objects[*input.Key] = body
+	if f.metadata == nil {
+		f.metadata = map[string]map[string]string{}
+	}
+	f.metadata[*input.Key] = input.Metadata
 	return &s3.PutObjectOutput{}, nil
 }
 
 func (f *fakeJournalObjects) GetObject(_ context.Context, input *s3.GetObjectInput, _ ...func(*s3.Options)) (*s3.GetObjectOutput, error) {
-	body := f.objects[*input.Key]
+	body, ok := f.objects[*input.Key]
+	if !ok {
+		return nil, &s3types.NoSuchKey{}
+	}
 	length := int64(len(body))
 	return &s3.GetObjectOutput{
-		Body: io.NopCloser(strings.NewReader(string(body))), ContentLength: &length,
+		Body: io.NopCloser(strings.NewReader(string(body))), ContentLength: &length, ETag: aws.String(fmt.Sprintf("%x", sha256.Sum256(body))),
 	}, nil
 }
 
@@ -1139,7 +1335,10 @@ func TestJournalDuplicateAudioHashKeepsSingleEntry(t *testing.T) {
 	if got := len(ai.periods); got != 1 || ai.periods[0] != "entry" {
 		t.Fatalf("AI summary calls = %v, want one entry call", ai.periods)
 	}
-	for _, suffix := range []string{"source", "metadata.json", "transcript.json", "summary.json"} {
+	if body, ok := objects.objects[journalEntryKey(entryIDs[1])]; !ok || len(body) != 0 {
+		t.Fatal("duplicate recording did not leave an empty source fence")
+	}
+	for _, suffix := range []string{"metadata.json", "transcript.json", "summary.json"} {
 		key := "entries/" + entryIDs[1] + "/" + suffix
 		if _, ok := objects.objects[key]; ok {
 			t.Errorf("duplicate object %s was not removed", key)
@@ -1275,8 +1474,21 @@ func TestDeleteJournalEntryDeletesAwaitingUpload(t *testing.T) {
 	if len(records) != 0 {
 		t.Fatalf("records after abandoning upload = %#v, want none", records)
 	}
-	if len(objects.objects) != 0 {
-		t.Fatalf("objects after abandoning upload = %#v, want none", objects.objects)
+	key := journalEntryKey(created.Entry.Id.String())
+	if body, ok := objects.objects[key]; !ok || len(body) != 0 || len(objects.objects) != 1 {
+		t.Fatalf("objects after abandoning upload = %#v, want only the empty source fence", objects.objects)
+	}
+	// The browser can still hold its upload request when DELETE completes.
+	precondition := created.Upload.Headers["If-None-Match"]
+	_, err = objects.PutObject(ctx, &s3.PutObjectInput{Key: &key, IfNoneMatch: &precondition, Body: strings.NewReader("late audio")})
+	var serviceErr smithy.APIError
+	if !errors.As(err, &serviceErr) || serviceErr.ErrorCode() != "PreconditionFailed" {
+		t.Fatalf("late upload: %v, want PreconditionFailed", err)
+	}
+	for _, size := range []int64{0, 10} {
+		if err := server.ProcessJournalUpload(ctx, server.journalBucketName, key, size); err != nil {
+			t.Fatalf("redelivery with size %d: %v", size, err)
+		}
 	}
 }
 
@@ -1355,16 +1567,42 @@ func TestPatchJournalEntryDateMovesEntryAndRebuildsDaySummaries(t *testing.T) {
 		}
 	}
 
-	response, err := server.PatchJournalEntriesEntryId(ctx, PatchJournalEntriesEntryIdRequestObject{
-		EntryId: openapiUUID(entryIDs[1]),
-		Body:    &JournalEntryDateUpdate{RecordedDate: "2026-08-20"},
-	})
-	if err != nil {
+	server.journalObjects = &interruptedPublicationObjects{JournalObjectStore: objects, failSuffix: "/metadata.json"}
+	handler := Handler(NewStrictHandler(server, nil))
+	patch := func() *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPatch, "/journal/entries/"+entryIDs[1], strings.NewReader(`{"recordedDate":"2026-08-20"}`)).WithContext(ctx)
+		req.Header.Set("Content-Type", "application/json")
+		handler.ServeHTTP(w, req)
+		return w
+	}
+	if first := patch(); first.Code < 500 {
+		t.Fatalf("interrupted PATCH returned %d", first.Code)
+	}
+	// A later worker shares durable stores, with no request or process state
+	// from the interrupted edit. The new calendar day has not yet elapsed.
+	server = &Server{
+		ddb: db, journalTableName: "journal", journalBucketName: "journal-audio",
+		journalObjects: objects, journalPresigner: fakeJournalPresigner{}, journalAI: &recordingJournalAI{},
+	}
+	worker := JournalWorker{server: server}
+	if err := worker.RefreshSummaries(t.Context(), recordedTimes[2]); err != nil {
 		t.Fatal(err)
 	}
-	updated, ok := response.(PatchJournalEntriesEntryId200JSONResponse)
-	if !ok {
-		t.Fatalf("patch response = %#v, want 200", response)
+	updated, _, err := server.journalEntryForWrite(ctx, journalOwnerSubject, entryIDs[1])
+	if err != nil || updated == nil {
+		t.Fatalf("corrected source missing after scheduled recovery: %v", err)
+	}
+	var meta JournalEntryMetadata
+	var sum JournalSummary
+	if err := json.Unmarshal(objects.objects["entries/"+entryIDs[1]+"/metadata.json"], &meta); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(objects.objects["entries/"+entryIDs[1]+"/summary.json"], &sum); err != nil {
+		t.Fatal(err)
+	}
+	if !updated.RecordedAt.Equal(meta.RecordedAt) || !updated.RecordedAt.Equal(sum.Start) {
+		t.Fatal("scheduled recovery left a stale S3 mirror")
 	}
 	wantRecordedAt := time.Date(2026, time.August, 20, 20, 16, 0, 0, time.UTC)
 	if !updated.RecordedAt.Equal(wantRecordedAt) {
@@ -1393,6 +1631,16 @@ func TestPatchJournalEntryDateMovesEntryAndRebuildsDaySummaries(t *testing.T) {
 	}
 	if _, ok := objects.objects[journalAggregateObjectKey(JournalSummaryPeriodDay, wantRecordedAt)]; !ok {
 		t.Error("new day aggregate object was not written after its source count became two")
+	}
+
+	// Once acknowledged, the next schedule must not republish the recording.
+	metadataKey := "entries/" + entryIDs[1] + "/metadata.json"
+	repaired := objects.objects[metadataKey]
+	if err := worker.RefreshSummaries(t.Context(), recordedTimes[2]); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(repaired, objects.objects[metadataKey]) {
+		t.Fatal("scheduled refresh republished an already repaired recording")
 	}
 }
 
@@ -1455,14 +1703,27 @@ func TestDeleteReadyJournalEntryRemovesFilesHashAndAggregateSummary(t *testing.T
 	if deletedContentSHA256 == "" {
 		t.Fatal("ready entry has no stored content hash")
 	}
-	responseObject, err := server.DeleteJournalEntriesEntryId(ctx, DeleteJournalEntriesEntryIdRequestObject{
-		EntryId: deleted.Id,
-	})
-	if err != nil {
-		t.Fatal(err)
+	request := DeleteJournalEntriesEntryIdRequestObject{EntryId: deleted.Id}
+	server.journalObjects = interruptedJournalDelete{objects, journalAggregateObjectKey(JournalSummaryPeriodDay, recordedAt)}
+	if _, err := server.DeleteJournalEntriesEntryId(ctx, request); err == nil {
+		t.Fatal("expected interrupted aggregate deletion")
 	}
-	if _, ok := responseObject.(DeleteJournalEntriesEntryId204Response); !ok {
-		t.Fatalf("delete response = %#v, want 204", responseObject)
+	key := journalAggregateObjectKey(JournalSummaryPeriodDay, recordedAt)
+	server.journalObjects = deniedJournalHead{objects, key}
+	if _, err := server.DeleteJournalEntriesEntryId(ctx, request); err == nil {
+		t.Fatal("delete acknowledged while the aggregate could not be inspected")
+	}
+	if _, exists := objects.objects[key]; !exists {
+		t.Fatal("aggregate disappeared during a denied read")
+	}
+	server.journalObjects = &lifecycleObjects{JournalObjectStore: objects, beforePut: func(key string) error {
+		if key == journalEntryKey(deleted.Id.String()) {
+			t.Fatal("handling the fence notification emitted another source PUT")
+		}
+		return nil
+	}}
+	if err := server.ProcessJournalUpload(ctx, server.journalBucketName, journalEntryKey(deleted.Id.String()), 0); err != nil {
+		t.Fatal(err)
 	}
 
 	response, err = server.GetJournal(ctx, GetJournalRequestObject{})
@@ -1476,8 +1737,10 @@ func TestDeleteReadyJournalEntryRemovesFilesHashAndAggregateSummary(t *testing.T
 	if len(journal.Summaries) != 0 {
 		t.Fatalf("summaries after deletion = %#v, want no singleton aggregate", journal.Summaries)
 	}
+	if body, ok := objects.objects[journalEntryKey(deleted.Id.String())]; !ok || len(body) != 0 {
+		t.Fatal("completed recording still contains audio or allows another upload")
+	}
 	for _, key := range []string{
-		journalEntryKey(deleted.Id.String()),
 		"entries/" + deleted.Id.String() + "/metadata.json",
 		"entries/" + deleted.Id.String() + "/transcript.json",
 		"entries/" + deleted.Id.String() + "/summary.json",
@@ -1495,7 +1758,7 @@ func TestDeleteReadyJournalEntryRemovesFilesHashAndAggregateSummary(t *testing.T
 		t.Error("deleted day aggregate object remains")
 	}
 
-	responseObject, err = server.DeleteJournalEntriesEntryId(ctx, DeleteJournalEntriesEntryIdRequestObject{
+	responseObject, err := server.DeleteJournalEntriesEntryId(ctx, DeleteJournalEntriesEntryIdRequestObject{
 		EntryId: deleted.Id,
 	})
 	if err != nil {
@@ -1503,6 +1766,392 @@ func TestDeleteReadyJournalEntryRemovesFilesHashAndAggregateSummary(t *testing.T
 	}
 	if _, ok := responseObject.(DeleteJournalEntriesEntryId204Response); !ok {
 		t.Fatalf("repeated delete response = %#v, want idempotent 204", responseObject)
+	}
+}
+
+type pausedAggregateAI struct {
+	fakeJournalAI
+	beforeSummary func()
+}
+
+func (ai pausedAggregateAI) Summarize(ctx context.Context, period string, sources []JournalSummarySource) (JournalSummaryResult, error) {
+	ai.beforeSummary()
+	return ai.fakeJournalAI.Summarize(ctx, period, sources)
+}
+
+func TestDeletedJournalSourceCannotReturnThroughLegacyAggregate(t *testing.T) {
+	for _, boundary := range []string{"summarization", "revision read", "mirror registration", "mirror completion", "orphaned legacy mirror"} {
+		t.Run(boundary, func(t *testing.T) {
+			api, _, ctx, entries, now := journalKnowledgeFixture(t)
+			api.journalCurationEnabled = false
+			for i := range entries {
+				entry := &entries[i]
+				entry.RecordedAt = now.Add(-48 * time.Hour)
+				entry.Summary = &JournalSummary{Id: "entry:" + entry.Id, Title: entry.Transcript[0].Text, Blocks: []JournalSummaryBlock{{Markdown: entry.Transcript[0].Text, Citations: []JournalCitation{{EntryId: entry.Id, SegmentId: "s0", Quote: entry.Transcript[0].Text}}}}}
+				if err := api.updateJournalEntry(ctx, journalOwnerSubject, *entry); err != nil {
+					t.Fatal(err)
+				}
+			}
+			store := api.journalObjects.(*fakeJournalObjects)
+			worker := &Server{ddb: api.ddb, journalTableName: api.journalTableName, journalBucketName: api.journalBucketName, journalObjects: store, journalAI: fakeJournalAI{}}
+			deleted := false
+			remove := func() {
+				if deleted {
+					t.Fatal("unexpected second deletion")
+				}
+				response, err := api.DeleteJournalEntriesEntryId(ctx, DeleteJournalEntriesEntryIdRequestObject{EntryId: openapiUUID(entries[0].Id)})
+				if _, ok := response.(DeleteJournalEntriesEntryId204Response); !ok || err != nil {
+					t.Fatalf("delete: %T, %v", response, err)
+				}
+				deleted = true
+			}
+			key := journalAggregateObjectKey(JournalSummaryPeriodDay, entries[0].RecordedAt)
+			switch boundary {
+			case "summarization":
+				worker.journalAI = pausedAggregateAI{beforeSummary: remove}
+			case "revision read":
+				worker.journalObjects = &editBeforeDateHead{JournalObjectStore: store, edit: func() error { remove(); return nil }}
+			case "mirror registration":
+				worker.journalObjects = &lifecycleObjects{JournalObjectStore: store, afterCreate: func(name string) {
+					if name == key {
+						remove()
+					}
+				}}
+			case "mirror completion":
+				worker.journalObjects = &lifecycleObjects{JournalObjectStore: store, beforeComplete: func(name string) error {
+					if key == name {
+						remove()
+					}
+					return nil
+				}}
+			case "orphaned legacy mirror":
+				// Older writers put S3 first. A failed DynamoDB write left no day row.
+				if err := api.putJournalJSON(ctx, key, entries[0].Summary); err != nil {
+					t.Fatal(err)
+				}
+				remove()
+			}
+			if !deleted {
+				if err := worker.RefreshJournalSummaries(ctx, now); err != nil {
+					t.Fatalf("worker failed to reconcile the new snapshot: %v", err)
+				}
+			}
+			if !deleted {
+				t.Fatal("worker did not reach deletion")
+			}
+			response, err := api.GetJournal(ctx, GetJournalRequestObject{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			journal := response.(GetJournal200JSONResponse)
+			if len(journal.Entries) != 1 || len(journal.Summaries) != 0 {
+				t.Fatalf("live journal has %d entries and %d summaries", len(journal.Entries), len(journal.Summaries))
+			}
+			for name := range store.objects {
+				if strings.HasPrefix(name, "aggregates/") {
+					t.Fatalf("live aggregate remains at %s", name)
+				}
+			}
+		})
+	}
+}
+
+func TestDepartedJournalDayCleansOrphanedLegacyMirror(t *testing.T) {
+	for _, action := range []string{"delete", "change date"} {
+		t.Run(action, func(t *testing.T) {
+			api, _, ctx, entries, _ := journalKnowledgeFixture(t)
+			api.journalCurationEnabled = false
+			entries[0].RecordedAt = time.Date(2026, 1, 2, 1, 0, 0, 0, time.UTC)
+			entries[0].TimeZone = "Australia/Sydney"
+			entries[1].RecordedAt = time.Date(2026, 1, 2, 10, 0, 0, 0, time.UTC)
+			entries[1].TimeZone = "America/Los_Angeles"
+			for _, entry := range entries {
+				if err := api.updateJournalEntry(ctx, journalOwnerSubject, entry); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// Both recordings fell on January 2 in Sydney. Its day began on
+			// January 1 UTC, whereas the surviving Los Angeles day began January 2 UTC.
+			const oldKey = "aggregates/day/2026-01-01.json"
+			if err := api.putJournalJSON(ctx, oldKey, JournalSummary{Title: entries[0].Transcript[0].Text}); err != nil {
+				t.Fatal(err)
+			}
+			id := openapiUUID(entries[0].Id)
+			if action == "delete" {
+				response, err := api.DeleteJournalEntriesEntryId(ctx, DeleteJournalEntriesEntryIdRequestObject{EntryId: id})
+				if _, ok := response.(DeleteJournalEntriesEntryId204Response); !ok || err != nil {
+					t.Fatalf("delete: %T, %v", response, err)
+				}
+			} else {
+				response, err := api.PatchJournalEntriesEntryId(ctx, PatchJournalEntriesEntryIdRequestObject{EntryId: id, Body: &JournalEntryDateUpdate{RecordedDate: "2026-01-04"}})
+				if _, ok := response.(PatchJournalEntriesEntryId200JSONResponse); !ok || err != nil {
+					t.Fatalf("change date: %T, %v", response, err)
+				}
+			}
+			if _, present := api.journalObjects.(*fakeJournalObjects).objects[oldKey]; present {
+				t.Fatalf("old Sydney day is still available at %s", oldKey)
+			}
+		})
+	}
+}
+
+func TestScheduledJournalRefreshKeepsUnchangedHistoricalObjectVersions(t *testing.T) {
+	api, _, ctx, entries, now := journalKnowledgeFixture(t)
+	api.journalCurationEnabled = false
+	at := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	for i := range entries {
+		entry := &entries[i]
+		entry.RecordedAt = at.Add(time.Duration(i) * time.Hour)
+		entry.Summary = &JournalSummary{Title: entry.Id, Blocks: []JournalSummaryBlock{{Markdown: entry.Transcript[0].Text,
+			Citations: []JournalCitation{{EntryId: entry.Id, SegmentId: "s0", Quote: entry.Transcript[0].Text}}}}}
+		if err := api.updateJournalEntry(ctx, journalOwnerSubject, *entry); err != nil {
+			t.Fatal(err)
+		}
+	}
+	store := api.journalObjects.(*fakeJournalObjects)
+	const exact = "aggregates/day/2026-01-01T00:00:00Z.json"
+	const alias = "aggregates/day/2026-01-01.json"
+	interrupted := errors.New("interrupted alias publication")
+	api.journalObjects = &lifecycleObjects{JournalObjectStore: store, beforeComplete: func(key string) error {
+		if key == alias {
+			return interrupted
+		}
+		return nil
+	}}
+	worker := JournalWorker{server: api}
+	if err := worker.RefreshSummaries(t.Context(), now); !errors.Is(err, interrupted) {
+		t.Fatalf("expected interrupted alias publication: %v", err)
+	}
+	exactVersion := store.objects[exact]
+	if len(exactVersion) == 0 || len(store.objects[alias]) != 0 {
+		t.Fatal("expected only the exact mirror")
+	}
+	var writes []string
+	api.journalObjects = &lifecycleObjects{JournalObjectStore: store, beforeComplete: func(key string) error {
+		if key == exact || key == alias {
+			writes = append(writes, key)
+		}
+		return nil
+	}}
+	if err := worker.RefreshSummaries(t.Context(), now); err != nil {
+		t.Fatal(err)
+	}
+	aliasVersion := store.objects[alias]
+	if !slices.Equal(writes, []string{alias}) || len(aliasVersion) == 0 {
+		t.Fatal("retry must repair only the missing alias")
+	}
+	writes = nil
+	// This source changes the global revision without changing the old day.
+	if _, err := api.PostJournalEntries(ctx, PostJournalEntriesRequestObject{Body: &JournalEntryCreate{
+		ContentType: "audio/wav", RecordedAt: now, TimeZone: "UTC",
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := worker.RefreshSummaries(t.Context(), now); err != nil {
+		t.Fatal(err)
+	}
+	if len(writes) != 0 {
+		t.Fatal("an unrelated source change published another version of the historical day")
+	}
+
+	// Recreating even identical prose is a new canonical publication. A delete
+	// holding the old ETag must be unable to remove the recreated object.
+	if err := api.deleteJournalEntry(ctx, journalOwnerSubject, entries[1]); err != nil {
+		t.Fatal(err)
+	}
+	if len(store.objects[exact]) != 0 || len(store.objects[alias]) != 0 {
+		t.Fatal("retired day still has a mirror")
+	}
+	if err := api.updateJournalEntry(ctx, journalOwnerSubject, entries[1]); err != nil {
+		t.Fatal(err)
+	}
+	if err := worker.RefreshSummaries(t.Context(), now); err != nil {
+		t.Fatal(err)
+	}
+	for key, previous := range map[string][]byte{exact: exactVersion, alias: aliasVersion} {
+		if len(store.objects[key]) == 0 || bytes.Equal(previous, store.objects[key]) {
+			t.Fatalf("recreated day lacks a fresh ETag at %s", key)
+		}
+	}
+}
+
+func TestMixedZoneJournalAggregateMirrors(t *testing.T) {
+	api, _, ctx, entries, _ := journalKnowledgeFixture(t)
+	api.journalCurationEnabled = false
+	store := api.journalObjects.(*fakeJournalObjects)
+	day := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	save := func(entry JournalStoredEntry, hours int, zone string) JournalStoredEntry {
+		t.Helper()
+		entry.RecordedAt, entry.TimeZone = day.Add(time.Duration(hours)*time.Hour), zone
+		entry.AudioKey = journalEntryKey(entry.Id)
+		entry.Summary = &JournalSummary{Id: "entry:" + entry.Id, Title: entry.Id, Blocks: []JournalSummaryBlock{{Markdown: entry.Transcript[0].Text, Citations: []JournalCitation{{EntryId: entry.Id, SegmentId: "s0", Quote: entry.Transcript[0].Text}}}}}
+		if err := api.updateJournalEntry(ctx, journalOwnerSubject, entry); err != nil {
+			t.Fatal(err)
+		}
+		if err := api.refreshJournalSummariesForEntry(ctx, entry); err != nil {
+			key := journalAggregateObjectKey(JournalSummaryPeriodDay, entry.RecordedAt)
+			_, present := store.objects[key]
+			t.Fatalf("refresh %s in %s: %v (%s present: %v)", entry.RecordedAt, zone, err, key, present)
+		}
+		return entry
+	}
+	check := func(path string, ids ...string) {
+		t.Helper()
+		data, exists := store.objects["aggregates/day/"+path+".json"]
+		if len(ids) == 0 {
+			if exists {
+				t.Fatalf("unexpected day mirror %s", path)
+			}
+			return
+		}
+		var summary JournalSummary
+		if err := json.Unmarshal(data, &summary); err != nil {
+			t.Fatalf("day mirror %s: %v", path, err)
+		}
+		got := map[string]bool{}
+		for _, block := range summary.Blocks {
+			for _, citation := range block.Citations {
+				got[citation.EntryId] = true
+			}
+		}
+		if len(got) != len(ids) {
+			t.Fatalf("%s cites %v, want %v", path, got, ids)
+		}
+		for _, id := range ids {
+			if !got[id] {
+				t.Fatalf("%s omitted %s", path, id)
+			}
+		}
+	}
+	first := save(entries[0], 1, "UTC")
+	second := save(entries[1], 2, "UTC")
+	add := func(hours int, zone string) JournalStoredEntry {
+		entry := entries[0]
+		entry.Id = fmt.Sprintf("00000000-0000-4000-8000-%012d", hours)
+		return save(entry, hours, zone)
+	}
+	west := add(20, "America/Los_Angeles")
+	check("2026-01-01", first.Id, second.Id, west.Id)
+	check("2026-01-01T08:00:00Z")
+	next := add(25, "UTC")
+	check("2026-01-01T00:00:00Z", first.Id, second.Id, west.Id)
+	check("2026-01-01T08:00:00Z", west.Id, next.Id)
+	third := add(68, "America/Los_Angeles")
+	edit := PatchJournalEntriesEntryIdRequestObject{EntryId: openapiUUID(next.Id), Body: &JournalEntryDateUpdate{RecordedDate: "2026-01-04"}}
+	api.journalObjects = interruptedJournalDelete{store, "aggregates/day/2026-01-01T08:00:00Z.json"}
+	if _, err := api.PatchJournalEntriesEntryId(ctx, edit); err == nil {
+		t.Fatal("expected interrupted old-date mirror removal")
+	}
+	api.journalObjects = store
+	response, err := api.PatchJournalEntriesEntryId(ctx, edit)
+	if _, ok := response.(PatchJournalEntriesEntryId200JSONResponse); !ok || err != nil {
+		t.Fatalf("date edit: %T, %v", response, err)
+	}
+	check("2026-01-01T08:00:00Z")
+	check("2026-01-01", first.Id, second.Id, west.Id)
+	check("2026-01-03T08:00:00Z", third.Id, next.Id)
+	check("2026-01-03", third.Id, next.Id)
+	remove := func(entry JournalStoredEntry) {
+		t.Helper()
+		deleted, err := api.DeleteJournalEntriesEntryId(ctx, DeleteJournalEntriesEntryIdRequestObject{EntryId: openapiUUID(entry.Id)})
+		if _, ok := deleted.(DeleteJournalEntriesEntryId204Response); !ok || err != nil {
+			t.Fatalf("delete: %T, %v", deleted, err)
+		}
+	}
+	remove(next)
+	check("2026-01-03T08:00:00Z")
+	check("2026-01-03")
+	check("2026-01-01", first.Id, second.Id, west.Id)
+	for key, data := range store.objects {
+		if strings.HasPrefix(key, "aggregates/") && bytes.Contains(data, []byte(next.Id)) {
+			t.Fatalf("deleted citation in %s", key)
+		}
+	}
+	// The date-only direct reader follows the remaining Los Angeles period
+	// when the earlier UTC summary falls below its two-source threshold.
+	late := add(26, "UTC")
+	remove(first)
+	remove(second)
+	check("2026-01-01T00:00:00Z")
+	check("2026-01-01T08:00:00Z", west.Id, late.Id)
+	check("2026-01-01", west.Id, late.Id)
+
+}
+
+func TestJournalDayWithSharedMidnightAcrossDST(t *testing.T) {
+	start := time.Date(2026, 3, 8, 7, 0, 0, 0, time.UTC)
+	denverEnd, phoenixEnd := start.Add(23*time.Hour), start.Add(24*time.Hour)
+	for _, first := range []string{"Denver", "Phoenix"} {
+		t.Run(first+"First", func(t *testing.T) {
+			objects := &fakeJournalObjects{}
+			s := &Server{ddb: &inMemoryDDB{}, journalTableName: "journal", journalBucketName: "journal", journalObjects: objects, journalAI: fakeJournalAI{}}
+			ctx := t.Context()
+			makeEntry := func(index int, zone string, at time.Time) JournalStoredEntry {
+				id := fmt.Sprintf("00000000-0000-4000-8000-%012d", index)
+				return JournalStoredEntry{Id: id, RecordedAt: at, TimeZone: "America/" + zone, Status: JournalEntryStatusReady,
+					AudioKey: journalEntryKey(id), Summary: &JournalSummary{Id: "entry:" + id, Blocks: []JournalSummaryBlock{{Markdown: id, Citations: []JournalCitation{{EntryId: id}}}}}}
+			}
+			save := func(entry JournalStoredEntry) {
+				t.Helper()
+				if err := s.updateJournalEntry(ctx, journalOwnerSubject, entry); err != nil {
+					t.Fatal(err)
+				}
+				if err := s.refreshJournalSummariesForEntry(ctx, entry); err != nil {
+					t.Fatal(err)
+				}
+			}
+			check := func(end time.Time, entries ...JournalStoredEntry) string {
+				t.Helper()
+				var published JournalSummary
+				for _, key := range []string{"aggregates/day/2026-03-08.json", "aggregates/day/2026-03-08T07:00:00Z.json"} {
+					if err := json.Unmarshal(objects.objects[key], &published); err != nil {
+						t.Fatalf("%s: %v", key, err)
+					}
+					got := map[string]int{}
+					for _, citation := range summaryCitations(published) {
+						got[citation.EntryId]++
+					}
+					want := map[string]int{}
+					for _, entry := range entries {
+						want[entry.Id]++
+					}
+					if !published.Start.Equal(start) || !published.End.Equal(end) || !maps.Equal(got, want) {
+						t.Fatalf("%s: period [%v, %v) citations %v, want [%v, %v) citations %v", key, published.Start, published.End, got, start, end, want)
+					}
+				}
+				return published.SourceFingerprint
+			}
+			daytime := makeEntry(2, "Denver", start.Add(9*time.Hour))
+			denverID, phoenixID := 1, 3
+			if first == "Phoenix" {
+				denverID, phoenixID = phoenixID, denverID
+			}
+			denver := makeEntry(denverID, "Denver", start.Add(12*time.Hour))
+			phoenix := makeEntry(phoenixID, "Phoenix", denverEnd.Add(30*time.Minute))
+			save(daytime)
+			if first == "Denver" {
+				save(denver)
+				check(denverEnd, daytime, denver)
+				save(phoenix)
+			} else {
+				save(phoenix)
+				save(denver)
+			}
+			check(phoenixEnd, daytime, denver, phoenix)
+			if err := s.RefreshJournalSummaries(ctx, phoenixEnd.AddDate(1, 0, 0)); err != nil {
+				t.Fatal(err)
+			}
+			check(phoenixEnd, daytime, denver, phoenix)
+			if err := s.deleteJournalEntry(ctx, journalOwnerSubject, phoenix); err != nil {
+				t.Fatal(err)
+			}
+			fingerprint := check(denverEnd, daytime, denver)
+			daytime.TimeZone = "America/Phoenix"
+			save(daytime)
+			if got := check(phoenixEnd, daytime, denver); got != fingerprint {
+				t.Fatalf("same evidence acquired a new fingerprint: %s, want %s", got, fingerprint)
+			}
+		})
 	}
 }
 
@@ -1616,5 +2265,110 @@ func TestJournalTimelinePagesTiedRecordings(t *testing.T) {
 	}
 	if last.Entries[0].Excerpt != wantExcerpt {
 		t.Fatalf("older page summary = %q, want %q", last.Entries[0].Excerpt, wantExcerpt)
+	}
+}
+
+func (s *Server) updateJournalEntry(ctx context.Context, subject string, entry JournalStoredEntry) error {
+	if err := s.putJournalRecord(ctx, JournalStoredRecord{
+		Id: subject, When: journalEntryRecordKey(entry.Id), Kind: JournalStoredRecordKindEntry, Entry: &entry,
+	}); err != nil {
+		return err
+	}
+	return s.writeJournalEntryFiles(ctx, entry)
+}
+
+func (s *Server) writeJournalEntryFiles(ctx context.Context, entry JournalStoredEntry) error {
+	prefix := "entries/" + entry.Id + "/"
+	if err := s.putJournalJSON(ctx, prefix+"metadata.json", journalEntryMetadata(entry)); err != nil {
+		return err
+	}
+	if len(entry.Transcript) > 0 {
+		if err := s.putJournalJSON(ctx, prefix+"transcript.json", JournalTranscriptFile{
+			SchemaVersion: 1,
+			EntryId:       entry.Id,
+			Segments:      entry.Transcript,
+		}); err != nil {
+			return err
+		}
+	}
+	if entry.Summary != nil {
+		if err := s.putJournalJSON(ctx, prefix+"summary.json", entry.Summary); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func TestJournalMirrorMultipartS3WireChecksum(t *testing.T) {
+	server, _, ctx, entries, _ := journalKnowledgeFixture(t)
+	var checksum string
+	const etag = `"part-etag"`
+	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasPrefix(r.Header.Get("Authorization"), "AWS4-HMAC-SHA256 ") {
+			t.Error("unsigned S3 request")
+		}
+		query := r.URL.Query()
+		switch {
+		case r.Method == "POST" && query.Has("uploads"):
+			algorithm, mode := r.Header.Get("X-Amz-Checksum-Algorithm"), r.Header.Get("X-Amz-Checksum-Type")
+			t.Logf("CreateMultipartUpload algorithm=%q mode=%q", algorithm, mode)
+			if algorithm != "CRC32" || mode != "COMPOSITE" {
+				t.Errorf("unexpected initiation algorithm %q mode %q", algorithm, mode)
+			}
+			io.WriteString(w, "<InitiateMultipartUploadResult><UploadId>local</UploadId></InitiateMultipartUploadResult>")
+		case r.Method == "PUT" && query.Get("partNumber") == "1":
+			data, err := io.ReadAll(r.Body)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			checksum = base64.StdEncoding.EncodeToString(binary.BigEndian.AppendUint32(nil, crc32.ChecksumIEEE(data)))
+			got := r.Header.Get("X-Amz-Checksum-Crc32")
+			t.Logf("UploadPart algorithm=%q CRC32=%q computed=%q", r.Header.Get("X-Amz-Sdk-Checksum-Algorithm"), got, checksum)
+			if got != checksum {
+				t.Errorf("uploaded bytes have checksum %q, header %q", checksum, got)
+			}
+			w.Header().Set("ETag", etag)
+			w.Header().Set("X-Amz-Checksum-Crc32", checksum)
+		case r.Method == "POST" && query.Get("uploadId") == "local":
+			var manifest struct {
+				Parts []struct {
+					Number int    `xml:"PartNumber"`
+					ETag   string `xml:"ETag"`
+					CRC32  string `xml:"ChecksumCRC32"`
+				} `xml:"Part"`
+			}
+			if err := xml.NewDecoder(r.Body).Decode(&manifest); err != nil {
+				t.Error(err)
+				return
+			}
+			t.Logf("CompleteMultipartUpload parts=%+v", manifest.Parts)
+			if len(manifest.Parts) != 1 || manifest.Parts[0].Number != 1 || manifest.Parts[0].ETag != etag || manifest.Parts[0].CRC32 != checksum || checksum == "" {
+				w.WriteHeader(http.StatusBadRequest)
+				io.WriteString(w, "<Error><Code>InvalidPart</Code><Message>Wrong part checksum</Message></Error>")
+				return
+			}
+			io.WriteString(w, "<CompleteMultipartUploadResult><ETag>done</ETag></CompleteMultipartUploadResult>")
+		case r.Method == "DELETE":
+			w.WriteHeader(http.StatusNoContent)
+		case r.Method == "GET":
+			w.WriteHeader(http.StatusNotFound)
+			io.WriteString(w, "<Error><Code>NoSuchUpload</Code></Error>")
+		default:
+			t.Errorf("unexpected S3 request %s %s", r.Method, r.URL)
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	}))
+	defer endpoint.Close()
+	cfg, err := config.LoadDefaultConfig(ctx, config.WithRegion("us-east-1"), config.WithSharedConfigFiles([]string{}), config.WithSharedCredentialsFiles([]string{}), config.WithCredentialsProvider(aws.CredentialsProviderFunc(func(context.Context) (aws.Credentials, error) {
+		return aws.Credentials{AccessKeyID: "local", SecretAccessKey: "test-only"}, nil
+	})))
+	if err != nil {
+		t.Fatal(err)
+	}
+	server.journalObjects = s3.NewFromConfig(cfg, func(o *s3.Options) { o.BaseEndpoint = &endpoint.URL; o.UsePathStyle = true })
+	entry := entries[0]
+	if err := server.createJournalMirror(ctx, journalOwnerSubject, entry, "entries/"+entry.Id+"/metadata.json", journalEntryMetadata(entry), nil); err != nil {
+		t.Fatal(err)
 	}
 }
