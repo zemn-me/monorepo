@@ -11,13 +11,18 @@ export function letterPaper(w: SceneWorkshop, body: HTMLTextAreaElement, back: H
 	let readingFrom: T.Object3D | undefined;
 	let immersive = false;
 	let lines: {start: number; value: string}[] = [];
-	let vertical: {x: number; row: number; caret: number; anchor: number} | undefined;
+	let placement: {x: number; row: number; caret: number; anchor: number} | undefined;
 	function caret() {
 		return body.selectionDirection === 'backward' ? body.selectionStart : body.selectionEnd;
 	}
 	function rowAt(offset: number) {
 		// A soft wrap shares an offset between the end of one line and the next.
-		return vertical?.caret === offset ? vertical.row : Math.max(0, lines.findLastIndex(line => line.start <= offset));
+		return placement?.caret === offset ? placement.row : Math.max(0, lines.findLastIndex(line => line.start <= offset));
+	}
+	function setCaret(row: number, x: number, caret: number, anchor = caret) {
+		// Record the visual row before the textarea notifies selection listeners.
+		placement = {row, x, caret, anchor};
+		body.setSelectionRange(Math.min(anchor, caret), Math.max(anchor, caret), caret < anchor ? 'backward' : 'forward');
 	}
 	function nearestOffset(c: CanvasRenderingContext2D, text: string, x: number) {
 		let prefix = '', before = 0;
@@ -122,26 +127,24 @@ export function letterPaper(w: SceneWorkshop, body: HTMLTextAreaElement, back: H
 	}
 	return {
 		redraw: stationery.redraw,
-		resetColumn() { vertical = undefined; },
+		resetColumn() { placement = undefined; },
 		moveVertical(direction: 1 | -1, extend: boolean) {
 			const offset = caret(), row = rowAt(offset);
 			const anchor = body.selectionDirection === 'backward' ? body.selectionEnd : body.selectionStart;
 			const target = Math.max(0, Math.min(lines.length - 1, row + direction));
 			const c = stationery.texture.image.getContext('2d')!;
 			c.save(); c.font = hand;
-			const x = vertical?.caret === offset && vertical.anchor === anchor ? vertical.x :
+			const x = placement?.caret === offset && placement.anchor === anchor ? placement.x :
 				c.measureText(lines[row]!.value.slice(0, offset - lines[row]!.start)).width;
 			const next = row === target ? (direction < 0 ? 0 : body.value.length) :
 				lines[target]!.start + nearestOffset(c, lines[target]!.value, x);
 			c.restore();
-			const fixed = extend ? anchor : next;
-			vertical = {x, row: target, caret: next, anchor: fixed};
-			body.setSelectionRange(Math.min(fixed, next), Math.max(fixed, next), next < fixed ? 'backward' : 'forward');
+			setCaret(target, x, next, extend ? anchor : next);
 			stationery.redraw();
 		},
 		place,
 		show(viewer: T.Object3D, xr: boolean, heading: string) {
-			vertical = undefined;
+			placement = undefined;
 			readingFrom = viewer;
 			immersive = xr;
 			date = heading;
@@ -155,22 +158,24 @@ export function letterPaper(w: SceneWorkshop, body: HTMLTextAreaElement, back: H
 			sheet.raycast(ray, hits);
 			const uv = hits[0]?.uv;
 			if (!uv) return false;
-			vertical = undefined;
+			placement = undefined;
 			const x = uv.x * width, y = (1 - uv.y) * height;
 			if (y > height - 70 && x < width / 3) aside();
 			else if (y > height - 70 && x > width * 2 / 3) seal();
 			else {
 				if (y > height - 70) {
 					const target = T.MathUtils.clamp(page + (x < width / 2 ? -1 : 1), 0, Math.ceil(lines.length / rows) - 1);
-					body.setSelectionRange(lines[target * rows]!.start, lines[target * rows]!.start);
+					setCaret(target * rows, 0, lines[target * rows]!.start);
 				} else {
 					const index = T.MathUtils.clamp(Math.round((y - top) / leading), 0, rows - 1);
-					const line = lines[Math.min(page * rows + index, lines.length - 1)]!;
+					const row = Math.min(page * rows + index, lines.length - 1);
+					const line = lines[row]!;
 					const c = stationery.texture.image.getContext('2d')!;
 					c.save(); c.font = hand;
 					const offset = nearestOffset(c, line.value, x - left);
+					const column = c.measureText(line.value.slice(0, offset)).width;
 					c.restore();
-					body.setSelectionRange(line.start + offset, line.start + offset);
+					setCaret(row, column, line.start + offset);
 				}
 				body.focus({preventScroll: true});
 				stationery.redraw();

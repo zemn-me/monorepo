@@ -222,3 +222,27 @@ test('vertical keys follow soft manuscript wraps and carry a selection across a 
 		expect(press('ArrowDown', true)).toEqual([74, 118, 'forward']);
 	} finally { editor.dispose(); root.remove(); }
 });
+
+test('clicking after the last glyph on a wrapped page keeps the caret on that row until ArrowDown', () => {
+	const {w, root, marks} = writingDesk();
+	const draft = new VisitorLetterDraft();
+	draft.body = 'a'.repeat(44 * 17);
+	const editor = createLetterEditor(w, root, draft, 'owner@example.org', undefined);
+	const body = root.querySelector('textarea')!;
+	const viewer = new T.PerspectiveCamera();
+	try {
+		editor.open(viewer);
+		body.setSelectionRange(0, 0);
+		body.dispatchEvent(new Event('selectionchange'));
+		const sheet = w.scene.getObjectByName('Correspondence paper')!;
+		// Aim at the outer margin alongside row 14 (baseline 663 on the 640×790 sheet).
+		const at = sheet.localToWorld(new T.Vector3((605 - 320) * .29 / 640, (395 - 663) * .29 / 640, 0));
+		editor.pick(new T.Raycaster(viewer.position, at.sub(viewer.position).normalize()));
+		body.dispatchEvent(new Event('selectionchange'));
+		expect(body.selectionStart).toBe(44 * 14);
+		expect(marks).toContainEqual([580, 642, 1.5, 26]);
+		body.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowDown', bubbles: true, cancelable: true}));
+		expect(body.selectionStart).toBe(44 * 15);
+		expect(marks).toContainEqual([580, 148, 1.5, 26]);
+	} finally { editor.dispose(); root.remove(); }
+});
