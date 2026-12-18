@@ -6,7 +6,7 @@ const width = 640, height = 790, left = 52, right = width - left;
 const top = 169, leading = 38, rows = 14;
 const hand = 'italic 27px "Snell Roundhand", "Segoe Print", "Bradley Hand", "Kaiti SC", Georgia, cursive';
 
-export function letterPaper(w: SceneWorkshop, body: HTMLTextAreaElement, aside: () => void, seal: () => void) {
+export function letterPaper(w: SceneWorkshop, body: HTMLTextAreaElement, back: HTMLButtonElement, done: HTMLAnchorElement, aside: () => void, seal: () => void) {
 	let date = '', page = 0;
 	let readingFrom: T.Object3D | undefined;
 	let immersive = false;
@@ -56,19 +56,24 @@ export function letterPaper(w: SceneWorkshop, body: HTMLTextAreaElement, aside: 
 				c.fillStyle = '#263447';
 			}
 			c.fillText(line.value, left, y);
-			if (i + page * rows === caretLine) {
+			if (i + page * rows === caretLine && document.activeElement !== back && document.activeElement !== done) {
 				const x = left + c.measureText(line.value.slice(0, caret - line.start)).width;
 				c.fillRect(x, y - 21, 1.5, 26);
 			}
 		}
 		c.font = '17px Georgia';
 		c.fillStyle = '#574735';
-		c.fillText(w.text('Lay aside'), left, height - 35);
+		c.fillText(back.textContent, left, height - 35);
+		if (document.activeElement === back) c.fillRect(left, height - 30, c.measureText(back.textContent).width, 2);
 		c.textAlign = 'center';
 		c.fillText('‹   ' + (page + 1) + ' / ' + Math.ceil(lines.length / rows) + '   ›', width / 2, height - 35);
 		c.textAlign = 'right';
 		c.fillStyle = '#772f2b';
-		c.fillText(w.text('Seal letter'), right, height - 35);
+		c.fillText(done.textContent, right, height - 35);
+		if (document.activeElement === done) {
+			const labelWidth = c.measureText(done.textContent).width;
+			c.fillRect(right - labelWidth, height - 30, labelWidth, 2);
+		}
 	});
 	const geometry = new T.PlaneGeometry(0.29, 0.29 * height / width, 12, 1);
 	const vertices = geometry.getAttribute('position');

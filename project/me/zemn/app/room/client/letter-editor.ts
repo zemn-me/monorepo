@@ -68,8 +68,16 @@ export function createLetterEditor(w: SceneWorkshop, root: HTMLElement, draft: L
 	back.onclick = close;
 	done.onclick = () => { close(); };
 	dialog.oncancel = e => { e.preventDefault(); close(); };
+	dialog.addEventListener('focusin', () => paper?.redraw());
+	dialog.addEventListener('focusout', () => paper?.redraw());
 	dialog.addEventListener('keydown', e => {
 		e.stopPropagation();
+		if (e.key === 'Tab' && !e.altKey && !e.ctrlKey && !e.metaKey && !e.isComposing) {
+			const controls: HTMLElement[] = [body, back, done];
+			const current = controls.indexOf(e.target as HTMLElement);
+			e.preventDefault();
+			controls[(current + (e.shiftKey ? -1 : 1) + controls.length) % controls.length]!.focus({preventScroll: true});
+		}
 		if (e.key === 'Escape' && !e.isComposing) { e.preventDefault(); close(); }
 	});
 	dialog.addEventListener('click', e => e.stopPropagation());
@@ -89,7 +97,7 @@ export function createLetterEditor(w: SceneWorkshop, root: HTMLElement, draft: L
 			const insertion = body.value === greeting + '\n\n' + w.text('Yours,') + '\n' ? greeting.length : body.value.length;
 			body.setSelectionRange(insertion, insertion);
 			updateAddress();
-			paper ??= letterPaper(w, body, close, finish);
+			paper ??= letterPaper(w, body, back, done, close, finish);
 			paper.show(viewer, !!session, date);
 			if (session) {
 				keyboard ??= createLetterKeyboard(w, body, close, finish);

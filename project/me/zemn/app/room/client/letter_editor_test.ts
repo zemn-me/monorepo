@@ -11,16 +11,17 @@ function writingDesk() {
 	const texture = new T.Texture();
 	const w = createSceneWorkshop(new T.Scene(), texture, texture, texture);
 	const ink = new Map<string, T.Vector2>();
+	const marks: number[][] = [];
 	w.surface = (width, height, paint) => {
 		const ctx = {
-			fillRect() {}, strokeRect() {}, measureText(text: string) { return {width: text.length * 12}; },
+			fillRect(...rect: number[]) { marks.push(rect); }, strokeRect() {}, measureText(text: string) { return {width: text.length * 12}; },
 			fillText(text: string, x: number, y: number) { ink.set(text, new T.Vector2(x / width, y / height)); },
 		} as unknown as CanvasRenderingContext2D;
-		const redraw = () => paint(ctx, width, height);
+		const redraw = () => { marks.length = 0; paint(ctx, width, height); };
 		redraw();
 		return { width, height, redraw, texture: new T.CanvasTexture() };
 	};
-	return {w, root, ink};
+	return {w, root, ink, marks};
 }
 
 test('a dated sheet carries editable correspondence and dispatches only when sealed', () => {
@@ -113,5 +114,35 @@ test('an overlay-capable headset can compose characters with the native keyboard
 		expect(ink.has('晚安')).toBe(true);
 		editor.close();
 		expect(button.hidden).toBe(true);
+	} finally { editor.dispose(); root.remove(); }
+});
+
+
+test('tabbing through the letter underlines the selected action on paper and wraps in both directions', () => {
+	const {w, root, marks} = writingDesk();
+	const editor = createLetterEditor(w, root, new VisitorLetterDraft(), 'owner@example.org', undefined);
+	try {
+		editor.open(new T.PerspectiveCamera());
+		const body = root.querySelector('textarea')!;
+		const back = root.querySelector('dialog button')!, done = root.querySelector('a')!;
+		const tab = (shiftKey = false) => {
+			const event = new KeyboardEvent('keydown', {key: 'Tab', shiftKey, bubbles: true, cancelable: true});
+			document.activeElement!.dispatchEvent(event);
+			expect(event.defaultPrevented).toBe(true);
+			return document.activeElement;
+		};
+		const asideMark = [52, 760, 'Lay aside'.length * 12, 2];
+		const sealWidth = 'Seal letter'.length * 12;
+		const sealMark = [588 - sealWidth, 760, sealWidth, 2];
+		expect(tab()).toBe(back);
+		expect(marks).toContainEqual(asideMark);
+		expect(tab()).toBe(done);
+		expect(marks).toContainEqual(sealMark);
+		expect(marks).not.toContainEqual(asideMark);
+		expect(tab()).toBe(body);
+		expect(marks).not.toContainEqual(sealMark);
+		expect(tab(true)).toBe(done);
+		expect(tab(true)).toBe(back);
+		expect(tab(true)).toBe(body);
 	} finally { editor.dispose(); root.remove(); }
 });
