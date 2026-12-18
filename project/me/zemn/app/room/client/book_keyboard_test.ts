@@ -48,7 +48,7 @@ test('only unmodified reading arrows turn a held book, leaving form and browser 
 	}
 });
 
-function readingDesk(viewport?: { clientHeight: number }) {
+function readingDesk(viewport = { clientHeight: 768 }) {
 	const stage = document.createElement('div');
 	const canvas = document.createElement('canvas');
 	stage.append(canvas);

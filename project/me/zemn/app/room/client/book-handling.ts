@@ -18,7 +18,7 @@ export function createBookHandling(
 	sound: StudyAudio,
 	rig: T.Object3D,
 	floorTarget: T.Object3D,
-	viewport?: Pick<HTMLElement, 'clientHeight'>
+	viewport: Pick<HTMLElement, 'clientHeight'>
 ) {
 	const { scene, mat, surface } = workshop;
 	const held = new T.Group();
@@ -271,7 +271,7 @@ export function createBookHandling(
 	function frameScreenBook() {
 		if (!source) return;
 		const ed = source.userData.edition;
-		screenHeight = viewport?.clientHeight || window.innerHeight;
+		screenHeight = Math.max(1, viewport.clientHeight);
 		screenAspect = camera.aspect;
 		screenFrame = frameReadingSurface({
 			width: 2 * ed.width, height: ed.height, typeHeight: ed.trimHeight * printedType / sheet.height,
@@ -419,7 +419,7 @@ export function createBookHandling(
 				printHeld();
 			}
 		}
-		if (screenFrame && (camera.aspect !== screenAspect || (viewport?.clientHeight || window.innerHeight) !== screenHeight))
+		if (screenFrame && (camera.aspect !== screenAspect || Math.max(1, viewport.clientHeight) !== screenHeight))
 			frameScreenBook();
 		if (source) {
 			const back = endpapers.advance();
