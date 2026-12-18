@@ -82,21 +82,22 @@ export function hangWallArt(workshop: SceneWorkshop, arms: HTMLImageElement, hig
 
 	function hangPrint(kind: 'highgate' | 'highgateCat', texture: T.Texture<HTMLImageElement>,
 		x: number, z: number, wall: 'chimney' | 'east', width: number) {
-		workshop.furniture.record(kind, () => {
+		return workshop.furniture.record(kind, () => {
 			const mount = new T.Group();
 			mount.position.set(x, 1.62, z);
 			mount.rotation.y = wall === 'east' ? Math.PI / 2 : Math.PI;
 			workshop.scene.add(mount);
 			const caption = noteFor(kind).title[inscriptionLanguage(workshop.languages) === 'zh' ? 1 : 0];
 			mount.name = caption;
-			const { sightW, outerH } = mountPhotograph(workshop, mount, texture, width, 'ruled', caption);
+			const { sightW, outerH, print } = mountPhotograph(workshop, mount, texture, width, 'ruled', caption);
 			hangFromRail(workshop, mount, wall, [-1, 1].map(side =>
 				new T.Vector3(side * sightW * 0.4, outerH / 2 + 0.003, -0.012)));
+			return print;
 		});
 	}
 	hangPrint('highgate', highgate, chimneyBreast.x, shell.north - chimneyBreast.projection - 0.037, 'chimney', 0.58);
 	const catWidth = 0.51 * cat.image.width / cat.image.height;
-	hangPrint('highgateCat', cat, shell.east + 0.037, 2.65, 'east', catWidth);
+	const catPrint = hangPrint('highgateCat', cat, shell.east + 0.037, 2.65, 'east', catWidth);
 
 	// Baggott & Co., Oxford armorial shield, c. 1910–30, 19 × 15 cm.
 	// https://www.bada.org/object/oak-shield-painted-armorial-crest
@@ -182,4 +183,5 @@ export function hangWallArt(workshop: SceneWorkshop, arms: HTMLImageElement, hig
 	hangFromRail(workshop, plaque, 'south', [
 		new T.Vector3(0, height / 2 + 0.003, 0.0025),
 	]);
+	return catPrint;
 }

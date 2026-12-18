@@ -149,7 +149,7 @@ export async function createReadingRoom(
 	const hearth = buildHearth(workshop, targets);
 	const updateDraught = createHearthDraught();
 	const windows = studyWindows.map(opening => buildSashWindow(workshop, targets, opening));
-	hangWallArt(workshop, arms, highgate, cat);
+	const catPrint = hangWallArt(workshop, arms, highgate, cat);
 	hangSeasonalGallery(workshop, targets, prints);
 	record('sideTable', () => placeSideTable(workshop));
 	const { inkReservoir, contactCasters } = furnishWritingDesk(workshop, targets);
@@ -444,6 +444,26 @@ export async function createReadingRoom(
 	});
 	const putDownBook = () => letter.close() || input.putDownBook();
 	let closed = false;
+	// Keep the small print on the entry path. A close view can resolve the
+	// source photograph, including when only part of the mount is in frame.
+	const catPosition = catPrint.getWorldPosition(new T.Vector3());
+	const eyePosition = new T.Vector3();
+	let nextDetailAttempt = 0;
+	catPrint.onBeforeRender = (_renderer, _scene, eye) => {
+		if (performance.now() < nextDetailAttempt || renderer.capabilities.maxTextureSize <= cat.image.width) return;
+		if (eye.getWorldPosition(eyePosition).distanceToSquared(catPosition) > 1.5 ** 2) return;
+		nextDetailAttempt = Infinity;
+		loader.load(assets.highgateCatDetail, detail => {
+			if (closed) {
+				detail.dispose();
+				return;
+			}
+			detail.colorSpace = T.SRGBColorSpace;
+			detail.anisotropy = renderer.capabilities.getMaxAnisotropy();
+			catPrint.material.map = detail;
+			cat.dispose();
+		}, undefined, () => { nextDetailAttempt = performance.now() + 30_000; });
+	};
 	function close() {
 		if (closed) return;
 		closed = true;

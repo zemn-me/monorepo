@@ -1,5 +1,6 @@
 load("//bzl:rules.bzl", "bazel_lint")
 load("//css/module:rules.bzl", "css_module")
+load("//image:transcode.bzl", "transcode_img")
 load("//md:rules.bzl", "md_files")
 load("//ts:rules.bzl", "ts_project")
 load("//ts/remix:public_assets.bzl", "hashed_public_assets")
@@ -104,12 +105,20 @@ MODEL_MAPS = {
     for model, (source, maps) in MODEL_MAPS.items()
 ]
 
+transcode_img(
+    name = "cat_detail",
+    src = "//project/me/zemn:assets/highgate-cat/original.jpg",
+    output_file_name = "highgate-cat-detail.jpg",
+    quality = 95,
+)
+
 hashed_public_assets(
     name = "content_addressed",
     outs = ["assets.ts"],
     assets = MATERIAL_MAPS | {
         "@natural_earth_land//file": "globeLand",
         "highgate-cat.jpg": "highgateCat",
+        ":cat_detail": "highgateCatDetail",
         ":apple-tree.glb": "appleTree",
         ":dairy-cow-near.glb": "dairyCowNear",
         ":dairy-cow-far.glb": "dairyCowFar",

@@ -217,9 +217,9 @@ export function mountPhotograph(
 	const height = width * texture.image.height / texture.image.width;
 	texture.colorSpace = T.SRGBColorSpace;
 	texture.anisotropy = 8;
-	function piece(
+	function piece<M extends T.Material>(
 		geometry: T.BufferGeometry,
-		material: T.Material,
+		material: M,
 		x: number,
 		y: number,
 		z: number

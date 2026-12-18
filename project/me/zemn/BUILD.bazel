@@ -6,6 +6,11 @@ load("//ts/remix:rules.bzl", "remix_itest_service", "remix_itest_service_dev", "
 
 package(default_visibility = ["//visibility:public"])
 
+exports_files(
+    ["assets/highgate-cat/original.jpg"],
+    visibility = ["//project/me/zemn/app/room:__pkg__"],
+)
+
 # gazelle:exclude index.ts
 
 ts_project(
