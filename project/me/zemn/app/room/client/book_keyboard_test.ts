@@ -336,6 +336,7 @@ test('two days on one opening have distinct index links that frame the selected 
 	}
 	try {
 		openToFirstSpread();
+		reader.readKey('+');
 		expect(reader.readKey('ArrowDown')).toBe('Monday · 4');
 		expect(reader.readKey('ArrowDown')).toBe('Tuesday · 5');
 		expect(reader.readKey('ArrowDown')).toBe('Monday · 4');
@@ -466,6 +467,34 @@ test('the tilted binding transfers visible paper thickness across the gutter', (
 	} finally { close(); }
 });
 
+test('the whole journal index opens centred with clearance around every corner after resizing', () => {
+	const viewport = { clientHeight: 820 };
+	const { book, eye, reader, workshop, frame, openToFirstSpread, close } = readingDesk(viewport);
+	book.userData.edition = edition('journal', [{ label: 'Index', pages: [[], []],
+		directory: [[{ label: 'A long entry in the private journal', targets: [2] }]] }], 'journal');
+	try {
+		openToFirstSpread();
+		for (const [width, height] of [[1323, 820], [390, 844]] as const) {
+			viewport.clientHeight = height;
+			eye.aspect = width / height;
+			eye.updateProjectionMatrix();
+			frame();
+			workshop.scene.updateMatrixWorld(true);
+			const bounds = new T.Box2();
+			reader.held.traverse(part => {
+				if (!(part instanceof T.Mesh) || !part.visible || !part.parent?.visible) return;
+				const vertices = part.geometry.getAttribute('position');
+				for (let i = 0; i < vertices.count; i++) {
+					const point = new T.Vector3().fromBufferAttribute(vertices, i).applyMatrix4(part.matrixWorld).project(eye);
+					bounds.expandByPoint(new T.Vector2(point.x, point.y));
+				}
+			});
+			expect(Math.max(-bounds.min.x, -bounds.min.y, bounds.max.x, bounds.max.y)).toBeLessThan(0.94);
+			expect(bounds.getCenter(new T.Vector2()).length()).toBeLessThan(0.05);
+		}
+	} finally { close(); }
+});
+
 test('the far edge of the tilted print stays at least 16 CSS pixels high after resizing and panning', () => {
 	const viewport = { clientHeight: 768 };
 	const { book, eye, reader, workshop, fonts, frame, openToFirstSpread, close } = readingDesk(viewport);
@@ -532,14 +561,17 @@ test('a short viewport keeps the held print visible between the eye and a close 
 	} finally { close(); }
 });
 
-test('a narrow screen opens right-hand prose at the start of its first line', () => {
+test('magnification on a narrow screen opens right-hand prose at the start of its first line', () => {
 	const viewport = { clientHeight: 568 };
-	const { book, eye, reader, workshop, positions, openToFirstSpread, close } = readingDesk(viewport);
+	const { book, eye, reader, workshop, positions, canvas, openToFirstSpread, close } = readingDesk(viewport);
 	eye.aspect = 320 / viewport.clientHeight;
 	eye.updateProjectionMatrix();
 	book.userData.edition = edition('right', [{ label: 'Letter', pages: [[], ['Dear friend,']] }], 'journal');
 	try {
 		openToFirstSpread();
+		workshop.scene.updateMatrixWorld(true);
+		canvas.focus();
+		canvas.dispatchEvent(new KeyboardEvent('keydown', { key: '+', shiftKey: true, bubbles: true }));
 		workshop.scene.updateMatrixWorld(true);
 		const [x, y] = positions.get('Dear friend,')!;
 		const start = reader.spread.localToWorld(new T.Vector3((x / 1536 - 0.5) * 0.62, (0.5 - y / 864) * 0.35, 0)).project(eye);

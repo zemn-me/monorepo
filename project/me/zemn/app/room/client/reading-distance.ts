@@ -4,10 +4,10 @@ const readingPixels = 16;
 const nearMargin = 0.01;
 
 export function frameReadingSurface({
-	width, height, typeHeight, pitch, fov, aspect, viewportHeight, near,
+	width, height, typeHeight, pitch, fov, aspect, viewportHeight, near, wholeSpread = false,
 }: {
 	width: number; height: number; typeHeight: number; pitch: number;
-	fov: number; aspect: number; viewportHeight: number; near: number;
+	fov: number; aspect: number; viewportHeight: number; near: number; wholeSpread?: boolean;
 }) {
 	const tangent = Math.tan(fov * Math.PI / 360);
 	const focal = viewportHeight / (2 * tangent);
@@ -22,7 +22,7 @@ export function frameReadingSurface({
 	// an em projects to at least focal * em * cos * (d-edge)/(d+edge)^2.
 	const readable = (limit - 2 * edgeDepth + Math.sqrt(limit * (limit - 8 * edgeDepth))) / 2;
 	const fit = edgeDepth + Math.max(width / aspect, height * cosine) * 0.56 / tangent;
-	const distance = Math.min(readable, Math.max(0.42, fit));
+	const distance = wholeSpread ? Math.max(0.42, fit) : Math.min(readable, Math.max(0.42, fit));
 	const halfVisible = (distance - edgeDepth) * tangent / 1.12;
 	// For very short viewports enlarge the physical prop and distance together
 	// to keep the near edge outside the camera's clipping plane.
@@ -30,7 +30,7 @@ export function frameReadingSurface({
 	return {
 		nearLimit: scale * (distance - edgeDepth) - nearMargin,
 		distance: scale * distance, pitch: Math.sign(pitch) * tilt, scale,
-		panX: scale * Math.max(0, width / 2 - halfVisible * aspect),
-		panY: scale * Math.max(0, height * cosine / 2 - halfVisible),
+		panX: wholeSpread ? 0 : scale * Math.max(0, width / 2 - halfVisible * aspect),
+		panY: wholeSpread ? 0 : scale * Math.max(0, height * cosine / 2 - halfVisible),
 	};
 }

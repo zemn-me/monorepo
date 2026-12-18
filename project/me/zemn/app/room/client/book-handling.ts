@@ -42,7 +42,8 @@ export function createBookHandling(
 		leafBent = false,
 		leafDurationSeconds = 0;
 	let screenFrame: ReturnType<typeof frameReadingSurface> | undefined;
-	let screenClearance = 1, roomNear = camera.near;
+	let magnified = false;
+	let screenCentreY = 0, screenClearance = 1, roomNear = camera.near;
 	let screenHeight = 0, screenAspect = 0, printedType = detailTypePixels;
 	let framedOpening: BookSpread | undefined;
 	const pan = new T.Vector2();
@@ -266,7 +267,7 @@ export function createBookHandling(
 		const frame = screenFrame;
 		const origin = camera.getWorldPosition(new T.Vector3());
 		camera.getWorldQuaternion(held.quaternion);
-		held.position.set(pan.x, pan.y, -frame.distance).multiplyScalar(screenClearance)
+		held.position.set(pan.x, pan.y + screenCentreY, -frame.distance).multiplyScalar(screenClearance)
 			.applyQuaternion(held.quaternion).add(origin);
 		held.rotateX(frame.pitch);
 		held.scale.setScalar(frame.scale * screenClearance);
@@ -299,14 +300,17 @@ export function createBookHandling(
 		screenAspect = camera.aspect;
 		screenFrame = frameReadingSurface({
 			width: 2 * ed.width, height: ed.height, typeHeight: ed.trimHeight * printedType / sheet.height,
-			pitch: -0.48, fov: camera.getEffectiveFOV(), aspect: camera.aspect, viewportHeight: screenHeight, near: roomNear,
+			pitch: -0.48, fov: camera.getEffectiveFOV(), aspect: camera.aspect, viewportHeight: screenHeight, near: roomNear, wholeSpread: !magnified,
 		});
 		// Probe the far face of the entire pan envelope once. Every pose during
 		// a drag shares the resulting clearance and the same apparent type size.
 		const { distance, scale, pitch, panX, panY } = screenFrame;
 		const halfHeight = ed.height * scale / 2;
 		const edgeDepth = halfHeight * Math.abs(Math.sin(pitch));
-		const center = camera.localToWorld(new T.Vector3(0, 0, -distance - edgeDepth));
+		// Centre the projected outline of the tilted spread. Its nearer foot
+		// projects larger than its head. Probe the same shifted envelope.
+		screenCentreY = magnified ? 0 : -(halfHeight ** 2) * Math.sin(pitch) * Math.cos(pitch) / distance;
+		const center = camera.localToWorld(new T.Vector3(0, screenCentreY, -distance - edgeDepth));
 		screenClearance = readingClearance(camera, center, camera.getWorldQuaternion(new T.Quaternion()),
 			2 * (ed.width * scale + panX), 2 * (halfHeight * Math.cos(pitch) + panY));
 		// If the room forces the book inside the usual near plane, retain
@@ -316,7 +320,12 @@ export function createBookHandling(
 		screenPose();
 	}
 	function panBook(dx: number, dy: number) {
-		if (!retainReadableBook() || phase !== 'reading' || !screenFrame || !(screenFrame.panX || screenFrame.panY)) return false;
+		if (!retainReadableBook() || phase !== 'reading' || !screenFrame) return false;
+		if (!magnified) {
+			magnified = true;
+			frameScreenBook();
+		}
+		if (!(screenFrame.panX || screenFrame.panY)) return false;
 		const unitsPerPixel = 2 * screenFrame.distance * Math.tan(T.MathUtils.degToRad(camera.getEffectiveFOV() / 2)) / screenHeight;
 		const x = T.MathUtils.clamp(pan.x + dx * unitsPerPixel, -screenFrame.panX, screenFrame.panX);
 		const y = T.MathUtils.clamp(pan.y - dy * unitsPerPixel, -screenFrame.panY, screenFrame.panY);
@@ -329,6 +338,7 @@ export function createBookHandling(
 	function openItem(obj: T.Object3D, controller: T.Object3D | null, eye: T.Object3D = camera) {
 		returnItem();
 		if (!readable(obj)) return;
+		magnified = false;
 		source = obj as BoundBook;
 		endpapers.prepare(obj.userData.edition.id);
 		handling(obj, false);
@@ -609,6 +619,11 @@ export function createBookHandling(
 			return true;
 		}
 		if (source && screenFrame && !returnRequested) {
+			if (key === '+' || key === '=' || key === '-') {
+				magnified = key !== '-';
+				frameScreenBook();
+				return true;
+			}
 			const step = screenHeight / 4;
 			switch (key.toLowerCase()) {
 				case 'a': return panBook(step, 0);

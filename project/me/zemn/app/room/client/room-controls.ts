@@ -705,6 +705,11 @@ export function createRoomControls({
 				);
 			}
 			el.onpointerdown = e => {
+				if (e.pointerType === 'touch' && !e.isPrimary && reading.isReading) {
+					start = null;
+					reading.readKey('-');
+					return;
+				}
 				if (letter?.active) {
 					e.preventDefault();
 					if (e.button === 0 && !writing) {
