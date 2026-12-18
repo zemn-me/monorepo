@@ -340,7 +340,7 @@ export function Room({ createReadingRoom, createStudyAudio }: {
 			>
 				<div ref={stage} className={style.stage}
 					data-reading-help={roomText(languages)('Left and right turn pages. Up and down select links. Enter follows a link. Drag or use WASD to read closer. Plus magnifies. Minus or a two-finger tap fits the whole book.')}
-					data-remote-help={roomText(languages)('Arrow keys select a remote button. Enter presses it. Escape or tap outside to put it back.')}
+					data-remote-help={roomText(languages)('Arrow keys select a button. Enter presses it. Drag or press + to magnify. Press − or tap with two fingers to fit. Escape or tap outside to put it back.')}
 					data-keyboard-help={roomText(languages)('WASD to walk. Arrow keys to aim. Enter to use.')} />
 				{entrance === 'dialog' && loading}
 				<button type="button" ref={headsetButton} hidden>

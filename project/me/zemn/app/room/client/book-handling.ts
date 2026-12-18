@@ -4,6 +4,7 @@ import { detailTypePixels, printBookMatter, type PrintedLink } from './book-prin
 import type { StudyAudio } from './room-audio.js';
 import { frameReadingSurface } from './reading-distance.js';
 import { firstSolidHit } from './room-raycast.js';
+import { carryItem, carrySeconds, ease } from './held-item.js';
 import { turningLeaf } from './page-turn.js';
 import { type BoundBook, createReadingBinding } from './book-binding.js';
 import * as T from 'three';
@@ -58,11 +59,7 @@ export function createBookHandling(
 	let phase: Phase = 'reading',
 		phaseStart = 0,
 		returnRequested = false;
-	const home = new T.Object3D();
-	const cleared = new T.Vector3(),
-		destination = new T.Vector3();
-	const orientation = new T.Quaternion(),
-		parentRotation = new T.Quaternion();
+	let carry: ReturnType<typeof carryItem> | undefined;
 	const spineRotation = new T.Quaternion().setFromAxisAngle(
 		new T.Vector3(0, 1, 0),
 		-Math.PI / 2
@@ -193,9 +190,8 @@ export function createBookHandling(
 	}
 	function returnItem() {
 		if (!source) return;
-		source.position.copy(home.position);
-		source.quaternion.copy(home.quaternion);
-		source.scale.copy(home.scale);
+		carry?.(0);
+		carry = undefined;
 		finishLeaf();
 		source.visible = source.userData.body.visible = true;
 		if (source.userData.closeRegister) {
@@ -345,14 +341,11 @@ export function createBookHandling(
 		const { body } = obj.userData;
 		obj.visible = body.visible = false;
 		spreads = obj.userData.edition.spreads;
-		home.position.copy(obj.position);
-		home.quaternion.copy(obj.quaternion);
-		home.scale.copy(obj.scale);
-		cleared.copy(home.position);
+		const cleared = obj.position.clone();
 		if (obj.userData.shelved)
-			cleared.z =
-				bookcaseBounds.max.z + obj.userData.edition.width / 2 + 0.02;
+			cleared.z = bookcaseBounds.max.z + obj.userData.edition.width / 2 + 0.02;
 		else cleared.y += 0.14;
+		carry = carryItem(obj, held, cleared, obj.userData.spineOut ? spineRotation : undefined);
 		const ed = obj.userData.edition;
 		spreadIndex = 0;
 		selectedLink = -1;
@@ -428,26 +421,6 @@ export function createBookHandling(
 		phase = 'closing';
 		phaseStart = performance.now();
 	}
-	function ease(t: number) {
-		const u = T.MathUtils.clamp(t, 0, 1);
-		return u * u * (3 - 2 * u);
-	}
-	function carry(book: T.Object3D, progress: number) {
-		const parent = book.parent!;
-		parent.worldToLocal(held.getWorldPosition(destination));
-		parent.getWorldQuaternion(parentRotation).invert();
-		held.getWorldQuaternion(orientation).premultiply(parentRotation);
-		if (book.userData.spineOut) orientation.multiply(spineRotation);
-		// Withdraw the binding past its neighbours before turning it broadside.
-		const reach = ease((progress - 0.25) / 0.75);
-		book.position
-			.lerpVectors(home.position, cleared, ease(progress / 0.25))
-			.lerp(destination, reach);
-		book.quaternion.slerpQuaternions(home.quaternion, orientation, reach);
-		book.scale
-			.copy(home.scale)
-			.multiplyScalar(T.MathUtils.lerp(1, held.scale.x, reach));
-	}
 	const contact = new T.Vector3();
 	function handling(obj: T.Object3D, settingDown: boolean) {
 		if (!sound) return;
@@ -479,11 +452,11 @@ export function createBookHandling(
 		if (source && phase !== 'reading' && phase !== 'cover') {
 			const travel = phase === 'approach' || phase === 'returning';
 			const t = T.MathUtils.clamp(
-				(now - phaseStart) / (travel ? 560 : 420),
+				(now - phaseStart) / (travel ? carrySeconds * 1000 : 420),
 				0,
 				1
 			);
-			if (travel) carry(source, phase === 'approach' ? t : 1 - t);
+			if (travel) carry?.(phase === 'approach' ? t : 1 - t);
 			else {
 				const openness = ease(phase === 'opening' ? t : 1 - t);
 				binding.fold(openness);
