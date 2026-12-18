@@ -5,156 +5,94 @@ import { visitorLayer } from './visitor-layer.js';
 import { createLetterEditor } from './letter-editor.js';
 import { createSceneWorkshop } from './scene-workshop.js';
 
-test('editing, changing focus and returning to the desk preserve a letter until an explicit mail handoff', () => {
+function writingDesk() {
 	const root = document.createElement('div');
 	document.body.append(root);
-	const tex = new T.Texture();
-	const w = createSceneWorkshop(new T.Scene(), tex, tex, tex);
-	const editor = createLetterEditor(w, root, { subject: '', body: '' }, 'owner@example.org', undefined);
-	const dialog = root.querySelector('dialog')!;
-	// jsdom has no top layer. Keep the substitute local to this dialog.
-	dialog.showModal = () => { dialog.open = true; };
-	dialog.close = () => { dialog.open = false; };
-	const opened: URL[] = [];
-	root.addEventListener('click', event => {
-		if (event.target instanceof HTMLAnchorElement) {
-			event.preventDefault();
-			opened.push(new URL(event.target.href));
-		}
-	}, true);
-	try {
-		const viewer = new T.Object3D();
-		editor.open(viewer);
-		const subject = dialog.querySelector('input')!, body = dialog.querySelector('textarea')!;
-		subject.focus();
-		subject.value = 'Coffee & tea?';
-		subject.dispatchEvent(new Event('input'));
-		body.focus();
-		body.value = 'Tuesday\n三点';
-		body.dispatchEvent(new Event('input'));
-		dialog.querySelector('button')!.click();
-		expect(editor.active).toBe(false);
-		expect(opened).toHaveLength(0);
-		editor.open(viewer);
-		expect(subject.value).toBe('Coffee & tea?');
-		expect(body.value).toBe('Tuesday\n三点');
-		body.value += '!';
-		body.dispatchEvent(new Event('input'));
-		body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-		expect(editor.active).toBe(false);
-		expect(opened).toHaveLength(0);
-		editor.open(viewer);
-		dialog.querySelector('a')!.click();
-		expect(editor.active).toBe(false);
-		expect(opened).toHaveLength(1);
-		expect(opened[0]!.pathname).toBe('owner@example.org');
-		expect(opened[0]!.searchParams.get('body')).toBe('Tuesday\r\n三点!');
-	} finally {
-		editor.dispose();
-		root.remove();
-	}
-});
-
-test('changing visitor closes the desktop letter and clears its fields and mail handoff', () => {
-	const root = document.createElement('div');
-	const tex = new T.Texture();
-	const workshop = createSceneWorkshop(new T.Scene(), tex, tex, tex);
-	const draft = new VisitorLetterDraft();
-	const editor = createLetterEditor(workshop, root, draft, 'owner@example.org', undefined);
-	const dialog = root.querySelector('dialog')!;
-	dialog.showModal = () => { dialog.open = true; };
-	dialog.close = () => { dialog.open = false; };
-	const subject = dialog.querySelector('input')!, body = dialog.querySelector('textarea')!;
-	const finish = dialog.querySelector('a')!, viewer = new T.Object3D();
-	try {
-		for (const [from, to] of [[undefined, 'Alice'], ['Alice', 'Bob'], ['Bob', undefined]] as const) {
-			draft.setVisitor(from);
-			editor.open(viewer);
-			expect(subject.value).toBe('');
-			expect(body.value).toBe('');
-			subject.value = 'Plans';
-			body.value = 'A personal note';
-			subject.dispatchEvent(new Event('input'));
-			body.dispatchEvent(new Event('input'));
-			draft.setVisitor(from);
-			expect(dialog.open).toBe(true);
-			expect(new URL(finish.href).searchParams.get('body')).toBe('A personal note');
-			draft.setVisitor(to);
-			expect(editor.active).toBe(false);
-			expect(dialog.open).toBe(false);
-			expect([subject.value, body.value, draft.subject, draft.body]).toEqual(['', '', '', '']);
-			expect(finish.hasAttribute('href')).toBe(false);
-		}
-	} finally { editor.dispose(); }
-});
-
-test('a controller ray can edit either field, put the letter down and finish it without a DOM overlay', () => {
-	const root = document.createElement('div');
-	document.body.append(root);
-	const tex = new T.Texture(), w = createSceneWorkshop(new T.Scene(), tex, tex, tex);
-	const viewer = new T.Object3D();
-	viewer.position.set(-0.8, 1.64, 2.3);
-	viewer.rotation.y = 0.75;
-	const labels = new Map<string, T.Vector2>();
+	const texture = new T.Texture();
+	const w = createSceneWorkshop(new T.Scene(), texture, texture, texture);
+	const ink = new Map<string, T.Vector2>();
 	w.surface = (width, height, paint) => {
-		const redraw = () => {
-			labels.clear();
-			paint({
-				fillRect() {}, strokeRect() {},
-				fillText(label: string, x: number, y: number) { labels.set(label, new T.Vector2(x / width, y / height)); },
-			} as unknown as CanvasRenderingContext2D, width, height);
-		};
+		const ctx = {
+			fillRect() {}, strokeRect() {}, measureText(text: string) { return {width: text.length * 12}; },
+			fillText(text: string, x: number, y: number) { ink.set(text, new T.Vector2(x / width, y / height)); },
+		} as unknown as CanvasRenderingContext2D;
+		const redraw = () => paint(ctx, width, height);
 		redraw();
-		return { width, height, redraw, texture: new T.CanvasTexture({} as HTMLCanvasElement) };
+		return { width, height, redraw, texture: new T.CanvasTexture() };
 	};
+	return {w, root, ink};
+}
+
+test('a dated sheet carries editable correspondence and dispatches only when sealed', () => {
+	const {w, root, ink} = writingDesk();
 	const draft = new VisitorLetterDraft();
-	const editor = createLetterEditor(w, root, draft, 'owner@example.org', {} as XRSession);
-	const opened: URL[] = [];
-	root.addEventListener('click', e => {
-		if (e.target instanceof HTMLAnchorElement) { e.preventDefault(); opened.push(new URL(e.target.href)); }
+	const editor = createLetterEditor(w, root, draft, 'owner@example.org', undefined);
+	const viewer = new T.PerspectiveCamera();
+	const body = root.querySelector('textarea')!;
+	const handoffs: URL[] = [];
+	root.addEventListener('click', event => {
+		if (event.target instanceof HTMLAnchorElement) { event.preventDefault(); handoffs.push(new URL(event.target.href)); }
 	}, true);
-	function press(label: string) {
-		const key = labels.get(label)!;
-		const panel = w.scene.children.find(child => child instanceof T.Mesh) as T.Mesh<T.PlaneGeometry>;
-		const { width, height } = panel.geometry.parameters;
-		const at = panel.localToWorld(new T.Vector3((key.x - 0.5) * width, (0.5 - key.y) * height, 0));
-		const ray = new T.Raycaster(viewer.position, at.clone().sub(viewer.position).normalize());
-		editor.aim(0, ray);
-		const pointer = panel.children.find(part => part.visible)!;
-		expect(pointer.getWorldPosition(new T.Vector3()).distanceTo(at)).toBeLessThan(1e-6);
-		editor.pick(ray);
-	}
 	try {
 		editor.open(viewer);
-		const panel = w.scene.children.find(child => child instanceof T.Mesh)!;
-		const probe = new T.PerspectiveCamera();
-		expect(probe.layers.test(panel.layers)).toBe(false);
-		const visitor = new T.PerspectiveCamera();
-		visitor.layers.enable(visitorLayer);
-		expect(visitor.layers.test(panel.layers)).toBe(true);
-		press('h'); press('o'); press('←'); press('i'); press('→'); press('⌫');
-		press('Return to desk');
-		expect(editor.active).toBe(false);
-		expect(opened).toHaveLength(0);
+		const sheet = w.scene.getObjectByName('Correspondence paper')!;
+		expect(sheet.visible).toBe(true);
+		expect(ink.has('Dear Thomas,')).toBe(true);
+		expect(ink.has('Yours,')).toBe(true);
+		expect(document.activeElement).toBe(body);
+		body.setRangeText('Tuesday at three?', body.selectionStart, body.selectionEnd, 'end');
+		body.dispatchEvent(new Event('input'));
+		expect(ink.has('Tuesday at three?')).toBe(true);
+		body.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', bubbles:true}));
+		expect(sheet.visible).toBe(false);
+		expect(handoffs).toHaveLength(0);
 		editor.open(viewer);
-		press('Subject · '); press('⇧'); press('A');
-		press('Finish in mail app');
+		expect(body.value).toContain('Tuesday at three?');
+		const at = sheet.localToWorld(new T.Vector3(0.11, -0.165, 0));
+		editor.pick(new T.Raycaster(viewer.position, at.clone().sub(viewer.position).normalize()));
 		expect(editor.active).toBe(false);
-		expect(opened.map(url => [...url.searchParams])).toEqual([[['subject', 'A'], ['body', 'hi']]]);
-		editor.open(viewer);
-		draft.setVisitor(undefined);
-		expect(editor.active).toBe(true);
-		expect([...labels.keys()].join(' ')).toContain('hi');
+		expect(handoffs[0]?.searchParams.get('body')).toBe(new Intl.DateTimeFormat(w.languages, {dateStyle:'long'}).format(new Date()) + '\r\n\r\n' + draft.body.replaceAll('\n', '\r\n'));
+	} finally { editor.dispose(); root.remove(); }
+});
+
+test('a visitor change clears the private sheet and the prepared mail handoff', () => {
+	const {w, root} = writingDesk();
+	const draft = new VisitorLetterDraft();
+	const editor = createLetterEditor(w, root, draft, 'owner@example.org', undefined);
+	try {
+		editor.open(new T.Object3D());
+		const body = root.querySelector('textarea')!;
+		body.value = 'A private note';
+		body.dispatchEvent(new Event('input'));
 		draft.setVisitor('Alice');
 		expect(editor.active).toBe(false);
-		expect(panel.visible).toBe(false);
-		expect(labels.has('Subject · ')).toBe(true);
-		expect([...labels.keys()].some(key => key.includes('hi'))).toBe(false);
+		expect(body.value).toBe('');
+		expect(root.querySelector('a')!.hasAttribute('href')).toBe(false);
+		editor.open(new T.Object3D());
+		expect(body.value).not.toContain('A private note');
+	} finally { editor.dispose(); root.remove(); }
+});
+
+test('controller keys write on the same sheet and can lay it aside', () => {
+	const {w, root, ink} = writingDesk();
+	const viewer = new T.Object3D(), draft = new VisitorLetterDraft();
+	const editor = createLetterEditor(w, root, draft, 'owner@example.org', {} as XRSession);
+	try {
 		editor.open(viewer);
-		press('Finish in mail app');
-		expect([...opened[1]!.searchParams]).toEqual([['subject', ''], ['body', '']]);
-	} finally {
-		editor.dispose();
-		root.remove();
-	}
+		const keys = w.scene.children.find(o => o instanceof T.Mesh && o.children.length === 2) as T.Mesh<T.PlaneGeometry>;
+		expect(keys.layers.isEnabled(visitorLayer)).toBe(true);
+		const press = (label: string) => {
+			const uv = ink.get(label)!;
+			const {width, height} = keys.geometry.parameters;
+			const at = keys.localToWorld(new T.Vector3((uv.x - 0.5)*width, (0.5 - uv.y)*height, 0));
+			const ray = new T.Raycaster(viewer.position, at.clone().sub(viewer.position).normalize());
+			editor.aim(0, ray);
+			editor.pick(ray);
+		};
+		press('h'); press('i');
+		expect(draft.body).toContain('\nhi\n');
+		expect(ink.has('hi')).toBe(true);
+		press('Lay aside');
+		expect(editor.active).toBe(false);
+	} finally { editor.dispose(); root.remove(); }
 });

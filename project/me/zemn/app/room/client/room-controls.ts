@@ -596,6 +596,7 @@ export function createRoomControls({
 				renderer.setSize(w, h, false);
 				camera.aspect = w / h;
 				camera.updateProjectionMatrix();
+				letter?.resize();
 			};
 			observer = new ResizeObserver(resize);
 			observer.observe(stage);
