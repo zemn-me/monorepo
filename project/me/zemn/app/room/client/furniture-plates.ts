@@ -74,8 +74,8 @@ export function createPlatePrinter(renderer: T.WebGLRenderer) {
 		const direction = new T.Vector3(0.48, 0.32, 1);
 		if (subject.kind === 'clock' || subject.kind === 'bureau' || subject.kind === 'table')
 			direction.set(-1, 0.38, 0.45);
-		if (subject.kind === 'sofa' || subject.kind === 'bureauChair') direction.set(1, 0.34, 0.45);
-		if (['irons', 'deskChair', 'door', 'mantel', 'settle', 'highgate', 'highgateCat', 'wainscot'].includes(subject.kind)) direction.z = -1;
+		if (subject.kind === 'sofa' || subject.kind === 'bureauChair' || subject.kind === 'highgateCat') direction.set(1, 0.34, 0.45);
+		if (['irons', 'deskChair', 'door', 'mantel', 'settle', 'highgate', 'wainscot'].includes(subject.kind)) direction.z = -1;
 		if (isRug(subject.kind)) direction.set(0, 1, elevation ? 0.01 : 0.72);
 		else if (elevation) {
 			if (Math.abs(direction.x) > Math.abs(direction.z)) direction.z = 0;
