@@ -107,9 +107,6 @@ runs:
 	} {
 		require.NoError(t, writeFile(path, "#!/bin/sh\nexec \"$FIXTURE_BIN\" --service "+service+" \"$@\"\n", 0755))
 	}
-	// Exercise the WebKit test command without installing a browser on the fixture host.
-	require.NoError(t, writeFile(filepath.Join(root, "bin/sudo"), "#!/bin/sh\n[ \"$1\" = apt-get ]\n", 0755))
-	require.NoError(t, writeFile(filepath.Join(root, "bin/xvfb-run"), "#!/bin/sh\nshift\nexec \"$@\"\n", 0755))
 	binary, err := os.Executable()
 	require.NoError(t, err)
 	require.NoError(t, os.Symlink(binary, filepath.Join(root, "bin/node")))
