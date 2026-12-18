@@ -599,17 +599,19 @@ test('held arrows accelerate after a delay, stop on release and blur, and stay i
 	} finally { jest.useRealTimers(); close(); }
 });
 
-test('advancing at a loading spread waits for the first new key history', () => {
+test('turning past the printed register waits on paper and resumes when the next batch arrives', () => {
 	const { book, reader, ink, frame, openToFirstSpread, close } = readingDesk();
 	book.userData.canRead = () => true;
-	book.userData.edition = edition('keys', [{ label: 'Key register', loading: true, pages: [['Loading older events']] }], 'journal');
+	book.userData.edition = edition('keys', [{ label: 'Key register', pages: [['First visitor']] }, { label: 'Key register', loading: true, pages: [['Loading older events']] }], 'journal');
 	try {
 		openToFirstSpread();
-		expect(ink).toContain('Loading older events');
+		expect(ink).toContain('First visitor');
 		reader.turnPage(1);
 		frame();
+		expect(ink).not.toContain('Loading older events');
 		ink.length = 0;
-		book.userData.edition = edition('keys', [{ label: 'Key register', pages: [['Older visitor']] }], 'journal');
+		book.userData.edition = edition('keys', [{ label: 'Key register', pages: [['First visitor']] }, { label: 'Key register', pages: [['Older visitor']] }], 'journal');
+		frame();
 		frame();
 		expect(ink).toContain('Older visitor');
 	} finally {

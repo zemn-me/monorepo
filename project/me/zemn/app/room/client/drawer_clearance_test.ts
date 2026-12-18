@@ -496,7 +496,7 @@ test('the register cabinet guards both books and discards a late key-history res
 	expect(register.userData.edition.spreads[1].pages[1][0]).toBe('Key register');
 	expect(register.userData.edition.spreads[2].directory[0][0].targets).toEqual([3]);
 	expect(register.userData.edition.spreads[3].pages.flat()).toContain('Sample visitor · unlocked');
-	await register.userData.readRegisterPage(4);
+	await register.userData.readRegisterPage(1);
 	expect(register.userData.edition.spreads[3].pages.flat()).toContain('Sample visitor · unlocked');
 	expect(register.userData.edition.spreads[4].pages.flat()).toContain('Key history unavailable. Reopen to retry.');
 	continuationError = new DOMException('HTTP 403', 'NotAllowedError');
@@ -511,7 +511,7 @@ test('the register cabinet guards both books and discards a late key-history res
 	expect(register.userData.edition).toBeUndefined();
 	continuationError = undefined;
 	expect(await register.userData.openRegister()).toBe(true);
-	const pending = register.userData.readRegisterPage(4);
+	const pending = register.userData.readRegisterPage(1);
 	expect(cursors).toEqual([undefined, 'older', undefined, 'older', undefined, 'older']);
 	credential = {};
 	advance(0);

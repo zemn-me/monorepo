@@ -205,8 +205,10 @@ export function fitRegisterCabinet(w: SceneWorkshop, targets: T.Object3D[], acce
 						const loading = { ...message(w.text('Reading key history…')), loading: true };
 						const contents = indexed([...pages, loading], rows, zone);
 						bind(contents);
+						// Begin fetching six printed pages before the unbound leaves.
+						const fetchAt = contents.indexOf(loading) - 3;
 						book.userData.readRegisterPage = (index: number) => {
-							if (current() && contents[index] === loading) return load(batch.nextCursor);
+							if (current() && index >= fetchAt) return load(batch.nextCursor);
 						};
 					} else bind(indexed(pages.length ? pages : [message(w.text('No key history yet.'))], rows, zone));
 				} catch (error) {
