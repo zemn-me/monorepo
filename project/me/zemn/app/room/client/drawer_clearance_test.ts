@@ -368,7 +368,7 @@ test('cabinet controls require the open keyed drawer and reset when the visitor 
 	const d = room.desk.drawers[1]!.drawer;
 	const { time, sky, travel, dispatchedSeconds } = room.desk.instruments;
 	const launched = 2000;
-	const dispatch = () => d.getObjectByName('Dispatch train')!.userData.pressSwitch(launched);
+	const dispatch = () => d.getObjectByName('Dispatch train')!.userData.pressSwitch(performance.timeOrigin + launched);
 	dispatch();
 	expect(dispatchedSeconds(launched)).toBeUndefined();
 	const press = (name: string) =>
