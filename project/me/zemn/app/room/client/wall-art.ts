@@ -99,7 +99,8 @@ export function hangWallArt(workshop: SceneWorkshop, arms: HTMLImageElement, hig
 	hangNorthPrint('highgate', highgate, chimneyBreast.x, 'chimney', 0.58);
 	// Centre the companion print in the open wall between the door and the corner.
 	const outerCasing = doorway.x - doorway.casingWidth / 2;
-	hangNorthPrint('highgateCat', cat, (shell.east + outerCasing) / 2, 'north', 0.84);
+	const catWidth = 0.51 * cat.image.width / cat.image.height;
+	hangNorthPrint('highgateCat', cat, (shell.east + outerCasing) / 2, 'north', catWidth);
 
 	// Baggott & Co., Oxford armorial shield, c. 1910–30, 19 × 15 cm.
 	// https://www.bada.org/object/oak-shield-painted-armorial-crest

@@ -460,7 +460,8 @@ test('south-wall pictures and their rail cords clear the heat pump and each othe
 	expect(catBounds.min.x - shell.east).toBeCloseTo(casing - catBounds.max.x, 2);
 	expect(catBounds.max.x).toBeLessThan(casing);
 	const catPrint = catFrame.children.find(part => part instanceof T.Mesh && part.material.map === cat) as T.Mesh<T.PlaneGeometry>;
-	expect(catPrint.geometry.parameters.width).toBeCloseTo(0.84);
+	expect(catPrint.geometry.parameters.height).toBeCloseTo(0.51, 6);
+	expect(catPrint.geometry.parameters.width).toBeCloseTo(0.765, 3);
 	scene.updateMatrixWorld(true);
 	const overmantel = scene.children.find(object => object.position.z > 0 && object.getObjectByName('Picture cord'))!;
 	const print = overmantel.children.find(part =>
