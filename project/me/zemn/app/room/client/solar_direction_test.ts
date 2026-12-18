@@ -1,18 +1,21 @@
 import { getSeason } from '#root/ts/time/season.js';
 import { expect, test } from '@jest/globals';
-import { localSky } from './night-sky.js';
+import { localSky, nightSky } from './night-sky.js';
 import { studyClimate } from './weather.js';
 import * as T from 'three';
-import { buildGarden, solarDirection } from './garden.js';
-import { climateTransition, transitionMilliseconds } from './climate-transition.js';
+import { buildGarden } from './garden.js';
+import { transitionMilliseconds } from './climate-transition.js';
+
 test('at the equinox the sun rises to the left of a south-facing window and sets to the right', () => {
-	expect(solarDirection(45, 0, -Math.PI / 2).x).toBeCloseTo(-1);
-	expect(solarDirection(45, 0, Math.PI / 2).x).toBeCloseTo(1);
-	const noon = solarDirection(45, 0, 0);
+	const sun = (hour: number, latitude = 45) =>
+		localSky(new Date(Date.UTC(2026, 2, 20, hour, 7)), latitude, 0).solar;
+	expect(sun(6).x).toBeCloseTo(-1);
+	expect(sun(18).x).toBeCloseTo(1);
+	const noon = sun(12);
 	expect(noon.z).toBeCloseTo(-Math.SQRT1_2);
 	expect(noon.y).toBeCloseTo(Math.SQRT1_2);
-	expect(solarDirection(-45, 0, 0).z).toBeGreaterThan(0);
-	expect(solarDirection(45, 0, Math.PI).y).toBeLessThan(0);
+	expect(sun(12, -45).z).toBeGreaterThan(0);
+	expect(sun(0).y).toBeLessThan(0);
 });
 
 test('Shanghai winter daylight spans a local morning and evening', () => {
@@ -87,10 +90,10 @@ test('the orchard changes gradually and can return to winter mid-transition', ()
 	const crown = scene.getObjectByName('Orchard foliage') as T.InstancedMesh<T.BufferGeometry, T.MeshLambertMaterial>;
 	const litter = scene.getObjectByName('Leaves on the orchard walk') as T.InstancedMesh;
 	const sun = new T.DirectionalLight(), sky = new T.HemisphereLight();
-	const transition = climateTransition();
+	const { transition } = garden;
 	function draw(now: number) {
 		transition.sample(now);
-		garden.update(transition.current, date, {} as T.WebGLRenderer, sun, sky, transition.sun, false);
+		garden.update(date, {} as T.WebGLRenderer, sun, sky, false);
 		return [crown.count, litter.count, crown.material.color.getHex()];
 	}
 
@@ -140,4 +143,42 @@ test('the midnight dial selects the sky for local midnight across the date line'
 	const date = new Date('2026-12-17T18:00:00Z');
 	const w = studyClimate.state(date, {zone: 'Pacific/Auckland', season: 2}, 'Midnight');
 	expect(new Date(w.skyEpoch).toISOString()).toBe('2026-12-17T11:00:00.000Z');
+});
+
+test('the Sun disappears at totality and a ring remains at an annular eclipse', () => {
+	const sky = nightSky();
+	function sunlight(instant: string, latitude: number, longitude: number) {
+		const climate = studyClimate.state(new Date(instant), {zone: 'UTC', season: 0});
+		sky.update({...climate, latitude, longitude}, 1);
+		return sky.uniforms.solarVisibility.value;
+	}
+	// Indianapolis before first contact, during partial eclipse and at totality.
+	expect(sunlight('2024-04-08T17:40:00Z', 39.77, -86.15)).toBe(1);
+	const partial = sunlight('2024-04-08T18:30:00Z', 39.77, -86.15);
+	expect(partial).toBeGreaterThan(.4);
+	expect(partial).toBeLessThan(.8);
+	expect(sunlight('2024-04-08T19:07:58Z', 39.77, -86.15)).toBe(0);
+	expect(sunlight('2023-10-14T16:36:54Z', 35.08, -106.65)).toBeCloseTo(.10, 1);
+});
+
+test('the moon and star field move continuously through an interrupted dial change', () => {
+	const sky = nightSky();
+	const date = new Date('2026-12-18T12:00:00Z');
+	const start = studyClimate.state(date, {zone: 'Europe/London', season: 0}, 'Noon');
+	const end = studyClimate.state(date, {zone: 'Australia/Sydney', season: 2}, 'Midnight');
+	const pole = () => new T.Vector3(0, 0, 1).applyMatrix3(sky.uniforms.horizon.value);
+	sky.update(start, 1);
+	const firstMoon = sky.uniforms.moon.value.clone(), firstPole = pole();
+	sky.update(end, 0);
+	expect(sky.uniforms.moon.value.distanceTo(firstMoon)).toBeLessThan(1e-6);
+	sky.update(end, .5);
+	const midMoon = sky.uniforms.moon.value.clone(), midPole = pole();
+	expect(midMoon.angleTo(firstMoon)).toBeGreaterThan(.2);
+	expect(midPole.angleTo(firstPole)).toBeGreaterThan(.2);
+	sky.update(start, 0);
+	expect(sky.uniforms.moon.value.distanceTo(midMoon)).toBeLessThan(1e-6);
+	expect(pole().distanceTo(midPole)).toBeLessThan(1e-6);
+	sky.update(start, 1);
+	expect(sky.uniforms.moon.value.distanceTo(firstMoon)).toBeLessThan(1e-6);
+	expect(pole().distanceTo(firstPole)).toBeLessThan(1e-6);
 });

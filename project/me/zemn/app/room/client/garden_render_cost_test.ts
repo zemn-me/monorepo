@@ -9,12 +9,20 @@ import { branchWood } from './branch-wood.js';
 import { lastYearsWood } from './orchard-growth.js';
 import { fieldHedges } from './field-hedge.js';
 import { createRoomControls } from './room-controls.js';
-import { buildGarden, solarDirection } from './garden.js';
+import { buildGarden } from './garden.js';
+import { transitionMilliseconds } from './climate-transition.js';
 import { gardenGate } from './garden-path.js';
 import { studyClimate } from './weather.js';
 import { getSeason } from '#root/ts/time/season.js';
 import { studyViewDistance } from './room-dimensions.js';
 import { bankShelter, fieldSurvey, meadowGate, outerSurveyRadius, valleyHeight, woodlandShade } from './coly-landscape.js';
+
+function showClimate(garden: ReturnType<typeof buildGarden>, climate: ReturnType<typeof studyClimate.state>, date: Date,
+	sun = new T.DirectionalLight(), sky = new T.HemisphereLight()) {
+	garden.transition.set(climate, 0);
+	garden.transition.sample(transitionMilliseconds);
+	garden.update(date, {} as T.WebGLRenderer, sun, sky, false);
+}
 
 function plantedGarden() {
 	const scene = new T.Scene();
@@ -27,7 +35,6 @@ function plantedGarden() {
 test('orchard leaf-out follows local spring through UTC month boundaries in either hemisphere', () => {
 	const {scene,garden}=plantedGarden();
 	const canopy=scene.getObjectByName('Orchard foliage')!;
-	const sun=new T.DirectionalLight(), sky=new T.HemisphereLight(), direction=new T.Vector3(0,1,0);
 	for(const [zone,instants] of [
 		['Asia/Tokyo',['2026-02-28T23:00Z','2026-03-01T00:00Z','2026-03-31T14:59Z','2026-03-31T15:00Z']],
 		['America/Los_Angeles',['2026-03-01T00:00Z','2026-03-01T08:00Z','2026-04-01T06:59Z','2026-04-01T07:00Z']],
@@ -36,7 +43,7 @@ test('orchard leaf-out follows local spring through UTC month boundaries in eith
 		for(const [i,instant] of instants.entries()) {
 			const date=new Date(instant);
 			const climate=studyClimate.state(date,{zone,season:getSeason(date,zone)});
-			garden.update(climate,date,{} as T.WebGLRenderer,sun,sky,direction,false);
+			showClimate(garden, climate, date);
 			expect(canopy.visible).toBe(i===3);
 		}
 	}
@@ -49,8 +56,7 @@ test('the garden shadow waits for direct sun through a snowy minute and gate mov
 		const date=new Date(Date.UTC(2026,0,8,12,minute));
 		const zone='Europe/London';
 		const climate=studyClimate.state(date,{zone,season:getSeason(date,zone)},'Local',clear ? 'Clear' : 'Local');
-		const direction=solarDirection(climate.latitude,climate.dec,climate.ha);
-		garden.update(climate,date,{} as T.WebGLRenderer,sun,sky,direction,false);
+		showClimate(garden, climate, date, sun, sky);
 		return sun.intensity;
 	}
 	expect(illuminate(8)).toBe(0);
@@ -129,7 +135,7 @@ test('summer thorn follows the low bend of the west paddock and opens up again i
 	function daylight(date:Date, weights:Partial<{autumn:number;winter:number;leafCover:number}>={}) {
 		const zone='Europe/London';
 		const state=studyClimate.state(date,{zone,season:getSeason(date,zone)});
-		garden.update({...state,...weights},date,{} as T.WebGLRenderer,sun,sky,new T.Vector3(0,1,0),false);
+		showClimate(garden, {...state,...weights}, date, sun, sky);
 	}
 	daylight(new Date('2026-06-15T11:00Z'));
 	const down=new T.Raycaster(new T.Vector3(), new T.Vector3(0,-1,0));
@@ -260,8 +266,7 @@ test('the west paddock bank continues the pasture texture and seasonal cover up 
 	for(const [instant,sky] of [['2026-04-11T12:00Z','Clear'],['2026-07-11T12:00Z','Clear'],['2026-12-11T12:00Z','Snow']] as const) {
 		const date=new Date(instant),zone='Europe/London';
 		const climate=studyClimate.state(date,{zone,season:getSeason(date,zone)},'Local',sky);
-		garden.update(climate,date,{} as T.WebGLRenderer,new T.DirectionalLight(),new T.HemisphereLight(),
-			solarDirection(climate.latitude,climate.dec,climate.ha),false);
+		showClimate(garden, climate, date);
 		expect(bank.material.map).toBe(lawn.material.map);
 		expect(bank.material.color.toArray()).toEqual(lawn.material.color.toArray());
 		const cover=lawn.geometry.getAttribute('color'), foot=bank.geometry.getAttribute('color');
@@ -280,8 +285,7 @@ test('the hay cut follows the mowing parcel and leaves the adjoining pasture and
 	function grassAt(instant: string) {
 		const date=new Date(instant), zone='Europe/London';
 		const climate=studyClimate.state(date,{zone,season:getSeason(date,zone)},'Local','Clear');
-		garden.update(climate,date,{} as T.WebGLRenderer,new T.DirectionalLight(),new T.HemisphereLight(),
-			solarDirection(climate.latitude,climate.dec,climate.ha),false);
+		showClimate(garden, climate, date);
 		return soil.getAttribute('color');
 	}
 	const spring=grassAt('2026-04-11T12:00Z');
@@ -853,8 +857,7 @@ test('the visible night sky lights the pasture and condenser independently of th
 	function illuminate(instant: string, sky: 'Clear' | 'Overcast') {
 		const date = new Date(instant), zone = 'Europe/London';
 		const climate = studyClimate.state(date, {zone,season:getSeason(date,zone)}, 'Local', sky);
-		garden.update(climate,date,{} as T.WebGLRenderer,sun,light,
-			solarDirection(climate.latitude,climate.dec,climate.ha),false);
+		showClimate(garden, climate, date, sun, light);
 	}
 	illuminate('2026-12-15T22:00Z','Clear');
 	const clearNight = dome.material.uniforms.nightSky!.value.clone() as T.Color;
@@ -878,14 +881,47 @@ test('the visible night sky lights the pasture and condenser independently of th
 	for (const outdoor of uniforms) expect(outdoor.daylight!.value).toBe(1);
 });
 
+test('the shadow light tracks the solar disc halfway from summer noon to midnight', () => {
+	const {garden, scene} = plantedGarden();
+	const date = new Date('2026-06-21T12:00Z');
+	const local = {zone: 'Europe/London', season: 2} as const;
+	const sun = new T.DirectionalLight();
+	garden.transition.set(studyClimate.state(date, local, 'Noon', 'Clear'), 0);
+	garden.transition.set(studyClimate.state(date, local, 'Midnight', 'Clear'), 0);
+	garden.transition.sample(transitionMilliseconds / 2);
+	garden.update(date, {} as T.WebGLRenderer, sun, new T.HemisphereLight(), false);
+	const dome = scene.getObjectByName('Solar sky') as T.Mesh<T.BufferGeometry, T.ShaderMaterial>;
+	const beam = sun.position.clone().sub(sun.target.position).normalize();
+	expect(beam.distanceTo(dome.material.uniforms.solar!.value)).toBeLessThan(1e-6);
+	expect(Math.abs(beam.x)).toBeGreaterThan(.8);
+});
+
+test('totality extinguishes the direct beam, dims daylight and reveals stars', () => {
+	const {garden, scene} = plantedGarden();
+	const sun = new T.DirectionalLight();
+	const stars = scene.getObjectByName('Catalogue stars and planets')!;
+	function illuminate(instant: string) {
+		const date = new Date(instant);
+		const climate = studyClimate.state(date, {zone: 'America/Indiana/Indianapolis', season: 1}, 'Local', 'Clear');
+		showClimate(garden, {...climate, latitude: 39.77, longitude: -86.15}, date, sun);
+	}
+	illuminate('2024-04-08T17:40:00Z');
+	expect(sun.intensity).toBeGreaterThan(0);
+	expect(garden.transition.current.daylight).toBe(1);
+	expect(stars.visible).toBe(false);
+	illuminate('2024-04-08T19:07:58Z');
+	expect(sun.intensity).toBe(0);
+	expect(garden.transition.current.daylight).toBeLessThan(.02);
+	expect(stars.visible).toBe(true);
+});
+
 test('a cloudy Indian night keeps stars available through openings until sunrise', () => {
 	const {garden, scene} = plantedGarden();
 	const catalogue = scene.getObjectByName('Catalogue stars and planets')!;
 	function lookAtSky(instant: string) {
 		const date = new Date(instant), zone = 'Asia/Kolkata';
 		const climate = studyClimate.state(date, {zone, season: getSeason(date, zone)});
-		garden.update(climate, date, {} as T.WebGLRenderer, new T.DirectionalLight(),
-			new T.HemisphereLight(), solarDirection(climate.latitude, climate.dec, climate.ha), false);
+		showClimate(garden, climate, date);
 		return climate;
 	}
 	const night = lookAtSky('2026-12-18T19:42:00Z');

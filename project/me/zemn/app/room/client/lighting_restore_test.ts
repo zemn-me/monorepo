@@ -46,6 +46,7 @@ test('fixed lighting repaints both contact fields, both sash images and every re
 	const widths = studyWindows.map(opening => opening.width);
 	weather.updateClimate(new Date('2026-06-14T12:00Z'), {zone:'Europe/London',season:summer}, 0, 'Local', 'Clear');
 	weather.advance(0, widths);
+	expect(weather.progress).toBe(1);
 	weather.primeReflection(0);
 	function check() {
 		expect([target, face, level, adapter.xr.enabled]).toEqual([bound,4,1,true]);

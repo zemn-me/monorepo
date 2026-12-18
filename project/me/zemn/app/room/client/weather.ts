@@ -217,8 +217,6 @@ export const studyClimate = (() => {
 			direct,
 			mode,
 			elevation,
-			ha,
-			dec,
 			season: localSeason,
 			// March and September are the first month of northern and southern
 			// spring respectively. The visitor's local season selects the hemisphere.
