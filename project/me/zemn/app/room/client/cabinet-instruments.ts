@@ -2,6 +2,7 @@ import type { Inscription } from './language.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
 
+import { frameTime } from './desktop-walk.js';
 import { passDuration, whistleAt } from './train-motion.js';
 import { seasonNames } from './weather.js';
 
@@ -38,7 +39,8 @@ export function cabinetInstruments(
 	for (const part of [label,button]) {
 		part.name = 'Dispatch train';
 		part.userData.pressSwitch = (time = performance.now()) => {
-			if (permitted(time)) dispatchedAt = time;
+			const pressedAt = frameTime(time);
+			if (permitted(pressedAt)) dispatchedAt = pressedAt;
 		};
 		panel.add(part);
 		targets.push(part);
