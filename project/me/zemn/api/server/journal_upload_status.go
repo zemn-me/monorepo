@@ -15,7 +15,7 @@ func (s *Server) journalMetadataQuery(subject string) *dynamodb.QueryInput {
 	return &dynamodb.QueryInput{
 		TableName: aws.String(s.journalTableName), ConsistentRead: aws.Bool(true),
 		KeyConditionExpression:    aws.String("#id = :id AND begins_with(#when, :prefix)"),
-		ExpressionAttributeNames:  map[string]string{"#id": "id", "#when": "when", "#entry": "entry", "#status": "status"},
+		ExpressionAttributeNames:  map[string]string{"#deleting": "deleting", "#id": "id", "#when": "when", "#entry": "entry", "#status": "status"},
 		ExpressionAttributeValues: map[string]types.AttributeValue{":id": &types.AttributeValueMemberS{Value: subject}, ":prefix": &types.AttributeValueMemberS{Value: "ENTRY#"}},
 	}
 }
@@ -23,14 +23,14 @@ func (s *Server) journalMetadataQuery(subject string) *dynamodb.QueryInput {
 func (s *Server) journalHasEntries(ctx context.Context, subject string) (bool, error) {
 	input := s.journalMetadataQuery(subject)
 	input.Limit = aws.Int32(1)
-	input.ProjectionExpression = aws.String("#entry.#status, #entry.upload_expires_at")
+	input.ProjectionExpression = aws.String("#deleting, #entry.#status, #entry.upload_expires_at")
 	now := time.Now().UTC()
 	for {
 		result, err := s.ddb.Query(ctx, input)
 		if err != nil {
 			return false, err
 		}
-		for _, item := range result.Items {
+		for _, item := range visibleJournalItems(result.Items) {
 			var record JournalStoredRecord
 			if err := attributevalue.UnmarshalMap(item, &record); err != nil {
 				return false, err
@@ -55,7 +55,7 @@ func (s *Server) GetJournalEntries(ctx context.Context, _ GetJournalEntriesReque
 	input.ExpressionAttributeNames["#progress"] = "processing_progress"
 	input.ExpressionAttributeNames["#error"] = "error"
 	input.ExpressionAttributeNames["#title"] = "title"
-	input.ProjectionExpression = aws.String("#entry.schema_version, #entry.#id, #entry.recorded_at, #entry.recording_started_at, #entry.time_zone, #entry.content_type, #entry.byte_length, #entry.content_sha256, #entry.#status, #entry.upload_expires_at, #entry.#progress, #entry.#error, #entry.#title")
+	input.ProjectionExpression = aws.String("#deleting, #entry.schema_version, #entry.#id, #entry.recorded_at, #entry.recording_started_at, #entry.time_zone, #entry.content_type, #entry.byte_length, #entry.content_sha256, #entry.#status, #entry.upload_expires_at, #entry.#progress, #entry.#error, #entry.#title")
 	entries := []JournalEntry{}
 	now := time.Now().UTC()
 	for {
@@ -63,7 +63,7 @@ func (s *Server) GetJournalEntries(ctx context.Context, _ GetJournalEntriesReque
 		if err != nil {
 			return nil, err
 		}
-		for _, item := range result.Items {
+		for _, item := range visibleJournalItems(result.Items) {
 			var record JournalStoredRecord
 			if err := attributevalue.UnmarshalMap(item, &record); err != nil {
 				return nil, err

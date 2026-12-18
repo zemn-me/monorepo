@@ -109,7 +109,10 @@ async function desktopRoom(letter?: Parameters<typeof createRoomControls>[0]['le
 			held.visible = true;
 		},
 	};
+	const globe = new Mesh(new PlaneGeometry(0.4, 0.4), material);
+	globe.userData.action = 'globe';
 	const fixture = {
+		terrestrial: {spin(angle: number) { globe.rotation.y += angle; }},
 		stage, camera, scene, rig, floorTarget, targets, letter, curtainBlocksVisitor: () => false, surfaceAt: () => ({height: 1.4, material: 'grass'}), renderer: {domElement: canvas, setSize() {}},
 		seats: [{x: -1, z: 0, halfX: 0.20, halfZ: 0.20}], fixtures: [], basket: new Object3D(), bookcase: {bookcaseBounds: {min: {x: 3}, max: {x: 3.5, z: 0}}}, reading, desk: {drawers: [], instruments},
 		sound: {unlock() {}, tap() {}, switchSound() {}, step: (at: {z: number}, material: string, _outside: boolean, _side: number, motion?: StepMotion) => {
@@ -132,7 +135,7 @@ async function desktopRoom(letter?: Parameters<typeof createRoomControls>[0]['le
 			time += elapsed * 1000;
 			input.advance(dt, elapsed, time);
 		}
-		return {stage, canvas, camera, scene, input, advance, contacts, close, targets, reading, openedAt, setPassage, selector, key, drawer, access, sync, travel};
+		return {globe, stage, canvas, camera, scene, input, advance, contacts, close, targets, reading, openedAt, setPassage, selector, key, drawer, access, sync, travel};
 	} catch (error) {
 		close();
 		throw error;
@@ -542,6 +545,82 @@ function deferredPointerLock(canvas: HTMLCanvasElement) {
 		},
 	};
 }
+
+test('dragging the globe in mouse-look rotates it while the view stays fixed', async () => {
+	const {globe, canvas, camera, scene, targets, advance, close} = await desktopRoom();
+	const lock = deferredPointerLock(canvas);
+	try {
+		camera.position.set(0, 1.61, 1);
+		camera.rotation.set(0, 0, 0);
+		globe.position.set(0, 1.61, 0);
+		scene.add(globe);
+		targets.push(globe);
+		scene.updateMatrixWorld(true);
+		canvas.requestPointerLock();
+		lock.grant();
+		const press = at(new MouseEvent('pointerdown'), 5) as PointerEvent;
+		canvas.onpointerdown!.call(canvas, press);
+		document.dispatchEvent(at(Object.assign(new MouseEvent('mousemove', {buttons: 1}), {movementX: 20, movementY: 5}), 10));
+		expect(globe.rotation.y).toBeGreaterThan(0);
+		const firstAngle = globe.rotation.y;
+		document.dispatchEvent(at(Object.assign(new MouseEvent('mousemove', {buttons: 1}), {movementX: -10, movementY: 0}), 20));
+		canvas.onpointerup!.call(canvas, press);
+		advance(0.05, 0.05);
+		expect(globe.rotation.y).toBeCloseTo(firstAngle / 2);
+		expect(camera.rotation.y).toBe(0);
+		expect(camera.rotation.x).toBe(0);
+	} finally {
+		lock.unlock();
+		close();
+		lock.restore();
+	}
+});
+
+test('dragging vertically away from the globe consumes the gesture', async () => {
+	const {globe, canvas, camera, scene, targets, advance, close} = await desktopRoom();
+	try {
+		camera.position.set(0, 1.61, 1);
+		camera.rotation.set(0, 0, 0);
+		globe.position.set(0, 1.61, 0);
+		scene.add(globe);
+		targets.push(globe);
+		scene.updateMatrixWorld(true);
+		const point = (y: number) => new MouseEvent('pointermove', {clientX: 50, clientY: y}) as PointerEvent;
+		canvas.onpointerdown!.call(canvas, point(50));
+		canvas.onpointermove!.call(canvas, point(95));
+		canvas.onpointermove!.call(canvas, point(50));
+		canvas.onpointerup!.call(canvas, point(50));
+		advance(0.05, 0.05);
+		expect(globe.rotation.y).toBe(0);
+		expect(camera.rotation.x).toBe(0);
+	} finally {
+		close();
+	}
+});
+
+test('a solid desk panel blocks dragging and tapping the globe behind it', async () => {
+	const {globe, canvas, camera, scene, targets, close} = await desktopRoom();
+	try {
+		camera.position.set(0, 1.61, 1);
+		camera.rotation.set(0, 0, 0);
+		globe.position.set(0, 1.61, 0);
+		const panel = new Mesh(new PlaneGeometry(1, 1), new MeshBasicMaterial());
+		panel.position.set(0, 1.61, 0.5);
+		scene.add(globe, panel);
+		targets.push(globe);
+		scene.updateMatrixWorld(true);
+		const point = (x: number) => new MouseEvent('pointermove', {clientX: x, clientY: 50}) as PointerEvent;
+		canvas.onpointerdown!.call(canvas, point(50));
+		canvas.onpointermove!.call(canvas, point(65));
+		canvas.onpointerup!.call(canvas, point(65));
+		expect(globe.rotation.y).toBe(0);
+		canvas.onpointerdown!.call(canvas, point(50));
+		canvas.onpointerup!.call(canvas, point(50));
+		expect(globe.rotation.y).toBe(0);
+	} finally {
+		close();
+	}
+});
 
 test('a desktop selection releases an existing lock and late grants respect selection, editing and teardown', async () => {
 	const stage = document.createElement('div'), canvas = document.createElement('canvas');
@@ -1091,6 +1170,11 @@ test.each([false, true])('a public book selected before access expires stays ope
 		const turnPage = at(new MouseEvent('click', {clientX: 50, clientY: 50}), 110) as PointerEvent;
 		canvas.onpointerdown!.call(canvas, turnPage);
 		canvas.onpointerup!.call(canvas, turnPage);
+		expect(reading.page).toBe(1);
+		const outside = at(new MouseEvent('click', {clientX: 2, clientY: 2}), 125) as PointerEvent;
+		canvas.onpointerdown!.call(canvas, outside);
+		canvas.onpointerup!.call(canvas, outside);
+		expect(reading.isReading).toBe(false);
 		expect(reading.page).toBe(1);
 	} finally {
 		close();

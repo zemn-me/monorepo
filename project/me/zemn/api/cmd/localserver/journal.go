@@ -15,8 +15,11 @@ import (
 	"sync"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/aws/signer/v4"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/aws/aws-sdk-go-v2/service/s3/types"
+	"github.com/aws/smithy-go"
 )
 
 const (
@@ -30,12 +33,13 @@ type localJournalUploadProcessor func(context.Context, string, string, int64) er
 // localJournalStore supplies the S3-shaped interface used by the API while
 // keeping development data ephemeral and private to the dev-server process.
 type localJournalStore struct {
-	baseURL      string
-	directory    string
-	logger       *log.Logger
-	mu           sync.RWMutex
-	contentTypes map[string]string
-	processor    localJournalUploadProcessor
+	baseURL   string
+	directory string
+	logger    *log.Logger
+	mu        sync.RWMutex
+	objects   map[string]journalObject
+	uploads   map[string]*journalMultipart
+	processor localJournalUploadProcessor
 }
 
 func newLocalJournalStore(baseURL string, logger *log.Logger) (*localJournalStore, error) {
@@ -44,7 +48,7 @@ func newLocalJournalStore(baseURL string, logger *log.Logger) (*localJournalStor
 		return nil, err
 	}
 	return &localJournalStore{
-		baseURL: baseURL, directory: directory, logger: logger, contentTypes: map[string]string{},
+		baseURL: baseURL, directory: directory, logger: logger, objects: map[string]journalObject{}, uploads: map[string]*journalMultipart{},
 	}, nil
 }
 
@@ -65,59 +69,82 @@ func (s *localJournalStore) objectURL(bucket, key string) string {
 	return s.baseURL + localJournalObjectPath + "?" + values.Encode()
 }
 
-func (s *localJournalStore) writeObject(bucket, key, contentType string, body io.Reader, overwrite bool) (int64, error) {
-	temporary, err := os.CreateTemp(s.directory, ".upload-")
-	if err != nil {
-		return 0, err
-	}
-	temporaryName := temporary.Name()
-	keep := false
-	defer func() {
-		_ = temporary.Close()
-		if !keep {
-			_ = os.Remove(temporaryName)
-		}
-	}()
+type journalObject struct {
+	contentType, etag string
+	metadata          map[string]string
+	size              int64
+}
 
-	size, err := io.Copy(temporary, body)
+// The temporary file and its digest describe the same bytes even when the upload
+// is overwritten concurrently. Only a completed stage can replace an object.
+func (s *localJournalStore) stage(write func(io.Writer) (int64, error)) (string, journalObject, error) {
+	tmp, err := os.CreateTemp(s.directory, ".upload-")
 	if err != nil {
-		return 0, err
+		return "", journalObject{}, err
 	}
-	if err := temporary.Close(); err != nil {
-		return 0, err
+	hash := sha256.New()
+	n, err := write(io.MultiWriter(tmp, hash))
+	closeErr := tmp.Close()
+	if err == nil {
+		err = closeErr
 	}
+	if err != nil {
+		_ = os.Remove(tmp.Name())
+		return "", journalObject{}, err
+	}
+	return tmp.Name(), journalObject{size: n, etag: fmt.Sprintf("\"%x\"", hash.Sum(nil))}, nil
+}
 
-	id := localJournalObjectID(bucket, key)
-	destination := filepath.Join(s.directory, id)
+func (s *localJournalStore) publishLocked(id, path string, obj journalObject, match, none string) error {
+	old, exists := s.objects[id]
+	if (match != "" && (!exists || match != "*" && match != old.etag)) ||
+		(none != "" && exists && (none == "*" || none == old.etag)) {
+		return &smithy.GenericAPIError{Code: "PreconditionFailed", Message: "object write condition did not match"}
+	}
+	if err := os.Rename(path, filepath.Join(s.directory, id)); err != nil {
+		return err
+	}
+	s.objects[id] = obj
+	return nil
+}
+
+func (s *localJournalStore) writeObject(bucket, key, contentType string, body io.Reader, match, none string) (journalObject, error) {
+	path, obj, err := s.stage(func(dst io.Writer) (int64, error) { return io.Copy(dst, body) })
+	if err != nil {
+		return obj, err
+	}
+	defer os.Remove(path)
+	obj.contentType = contentType
+	if obj.contentType == "" {
+		obj.contentType = "application/octet-stream"
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !overwrite {
-		if _, err := os.Stat(destination); err == nil {
-			return 0, os.ErrExist
-		} else if !errors.Is(err, os.ErrNotExist) {
-			return 0, err
-		}
-	}
-	if err := os.Rename(temporaryName, destination); err != nil {
-		return 0, err
-	}
-	keep = true
-	s.contentTypes[id] = contentType
-	return size, nil
+	return obj, s.publishLocked(localJournalObjectID(bucket, key), path, obj, match, none)
 }
 
 func (s *localJournalStore) PutObject(_ context.Context, input *s3.PutObjectInput, _ ...func(*s3.Options)) (*s3.PutObjectOutput, error) {
 	if input.Bucket == nil || input.Key == nil || input.Body == nil {
 		return nil, errors.New("bucket, key, and body are required")
 	}
-	contentType := "application/octet-stream"
-	if input.ContentType != nil {
-		contentType = *input.ContentType
-	}
-	if _, err := s.writeObject(*input.Bucket, *input.Key, contentType, input.Body, true); err != nil {
+	obj, err := s.writeObject(*input.Bucket, *input.Key, aws.ToString(input.ContentType), input.Body, aws.ToString(input.IfMatch), aws.ToString(input.IfNoneMatch))
+	if err != nil {
 		return nil, err
 	}
-	return &s3.PutObjectOutput{}, nil
+	return &s3.PutObjectOutput{ETag: &obj.etag}, nil
+}
+
+func (s *localJournalStore) HeadObject(_ context.Context, in *s3.HeadObjectInput, _ ...func(*s3.Options)) (*s3.HeadObjectOutput, error) {
+	if in.Bucket == nil || in.Key == nil {
+		return nil, errors.New("bucket and key are required")
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	obj, ok := s.objects[localJournalObjectID(*in.Bucket, *in.Key)]
+	if !ok {
+		return nil, &types.NotFound{}
+	}
+	return &s3.HeadObjectOutput{ETag: &obj.etag, ContentLength: &obj.size, ContentType: &obj.contentType, Metadata: obj.metadata}, nil
 }
 
 func (s *localJournalStore) DeleteObject(_ context.Context, input *s3.DeleteObjectInput, _ ...func(*s3.Options)) (*s3.DeleteObjectOutput, error) {
@@ -127,39 +154,39 @@ func (s *localJournalStore) DeleteObject(_ context.Context, input *s3.DeleteObje
 	id := localJournalObjectID(*input.Bucket, *input.Key)
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if inMatch := aws.ToString(input.IfMatch); inMatch != "" {
+		if obj, exists := s.objects[id]; exists && obj.etag != inMatch {
+			return nil, &smithy.GenericAPIError{Code: "PreconditionFailed", Message: "object delete condition did not match"}
+		}
+	}
 	if err := os.Remove(filepath.Join(s.directory, id)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
-	delete(s.contentTypes, id)
+	delete(s.objects, id)
 	return &s3.DeleteObjectOutput{}, nil
 }
 
-func (s *localJournalStore) openObject(bucket, key string) (*os.File, string, error) {
+func (s *localJournalStore) openObject(bucket, key string) (*os.File, journalObject, error) {
 	id := localJournalObjectID(bucket, key)
 	s.mu.RLock()
 	file, err := os.Open(filepath.Join(s.directory, id))
-	contentType := s.contentTypes[id]
+	obj := s.objects[id]
 	s.mu.RUnlock()
-	return file, contentType, err
+	return file, obj, err
 }
 
 func (s *localJournalStore) GetObject(_ context.Context, input *s3.GetObjectInput, _ ...func(*s3.Options)) (*s3.GetObjectOutput, error) {
 	if input.Bucket == nil || input.Key == nil {
 		return nil, errors.New("bucket and key are required")
 	}
-	file, contentType, err := s.openObject(*input.Bucket, *input.Key)
+	file, obj, err := s.openObject(*input.Bucket, *input.Key)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, &types.NoSuchKey{}
+	}
 	if err != nil {
 		return nil, err
 	}
-	info, err := file.Stat()
-	if err != nil {
-		_ = file.Close()
-		return nil, err
-	}
-	length := info.Size()
-	return &s3.GetObjectOutput{
-		Body: file, ContentLength: &length, ContentType: &contentType,
-	}, nil
+	return &s3.GetObjectOutput{Body: file, ETag: &obj.etag, ContentLength: &obj.size, ContentType: &obj.contentType, Metadata: obj.metadata}, nil
 }
 
 func (s *localJournalStore) PresignPutObject(_ context.Context, input *s3.PutObjectInput, _ ...func(*s3.PresignOptions)) (*v4.PresignedHTTPRequest, error) {
@@ -169,6 +196,9 @@ func (s *localJournalStore) PresignPutObject(_ context.Context, input *s3.PutObj
 	headers := http.Header{}
 	if input.ContentType != nil {
 		headers.Set("Content-Type", *input.ContentType)
+	}
+	if input.IfMatch != nil {
+		headers.Set("If-Match", *input.IfMatch)
 	}
 	if input.IfNoneMatch != nil {
 		headers.Set("If-None-Match", *input.IfNoneMatch)
@@ -197,8 +227,8 @@ func (s *localJournalStore) PresignGetObject(_ context.Context, input *s3.GetObj
 
 func (s *localJournalStore) ServeHTTP(response http.ResponseWriter, request *http.Request) {
 	response.Header().Set("Access-Control-Allow-Origin", "*")
-	response.Header().Set("Access-Control-Allow-Methods", "GET, PUT, OPTIONS")
-	response.Header().Set("Access-Control-Allow-Headers", "Content-Type, If-None-Match")
+	response.Header().Set("Access-Control-Allow-Methods", "GET, HEAD, PUT, OPTIONS")
+	response.Header().Set("Access-Control-Allow-Headers", "Content-Type, If-Match, If-None-Match")
 	if request.Method == http.MethodOptions {
 		response.WriteHeader(http.StatusNoContent)
 		return
@@ -212,40 +242,43 @@ func (s *localJournalStore) ServeHTTP(response http.ResponseWriter, request *htt
 	switch request.Method {
 	case http.MethodPut:
 		body := http.MaxBytesReader(response, request.Body, localJournalMaxBytes)
-		size, err := s.writeObject(bucket, key, request.Header.Get("Content-Type"), body, request.Header.Get("If-None-Match") != "*")
-		if errors.Is(err, os.ErrExist) {
-			http.Error(response, "object already exists", http.StatusPreconditionFailed)
+		obj, err := s.writeObject(bucket, key, request.Header.Get("Content-Type"), body, request.Header.Get("If-Match"), request.Header.Get("If-None-Match"))
+		var api smithy.APIError
+		if errors.As(err, &api) && api.ErrorCode() == "PreconditionFailed" {
+			http.Error(response, "object write condition did not match", http.StatusPreconditionFailed)
 			return
 		}
 		if err != nil {
 			http.Error(response, err.Error(), http.StatusBadRequest)
 			return
 		}
+		response.Header().Set("ETag", obj.etag)
 		response.WriteHeader(http.StatusNoContent)
 		if s.processor != nil {
 			go func() {
 				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 				defer cancel()
-				if err := s.processor(ctx, bucket, key, size); err != nil {
+				if err := s.processor(ctx, bucket, key, obj.size); err != nil {
 					s.logger.Printf("process local journal upload %q: %v", key, err)
 				}
 			}()
 		}
-	case http.MethodGet:
+	case http.MethodGet, http.MethodHead:
 		if expiresAt, err := strconv.ParseInt(request.URL.Query().Get("expiresAt"), 10, 64); err == nil && time.Now().UnixMilli() >= expiresAt {
 			http.Error(response, "presigned URL has expired", http.StatusForbidden)
 			return
 		}
-		file, contentType, err := s.openObject(bucket, key)
+		file, obj, err := s.openObject(bucket, key)
 		if err != nil {
 			http.NotFound(response, request)
 			return
 		}
 		defer file.Close()
-		response.Header().Set("Content-Type", contentType)
+		response.Header().Set("Content-Type", obj.contentType)
+		response.Header().Set("ETag", obj.etag)
 		http.ServeContent(response, request, key, time.Time{}, file)
 	default:
-		response.Header().Set("Allow", "GET, PUT, OPTIONS")
+		response.Header().Set("Allow", "GET, HEAD, PUT, OPTIONS")
 		http.Error(response, "method not allowed", http.StatusMethodNotAllowed)
 	}
 }

@@ -1277,6 +1277,18 @@ describe('pulumi', () => {
 		);
 		expect(journalBucket).toBeDefined();
 		expect(journalBucket?.inputs['forceDestroy']).not.toBe(true);
+		for (const policySuffix of ['-journal-audio-inline-policy', '-journal-worker-audio-policy']) {
+			const policies = mockResources
+				.filter(resource => resource.type === 'aws:iam/role:Role')
+				.flatMap(resource => (resource.inputs['inlinePolicies'] ?? []) as {name: string; policy: string}[])
+				.filter(policy => policy.name.endsWith(policySuffix));
+			expect(policies).toHaveLength(1);
+			expect(JSON.parse(policies[0]!.policy).Statement).toContainEqual({
+				Action: ['s3:ListBucket'],
+				Effect: 'Allow',
+				Resource: `arn:aws:s3:::${journalBucket?.name}`,
+			});
+		}
 		const journalVersioning = mockResources.find(
 			resource =>
 				resource.type === 'aws:s3/bucketVersioningV2:BucketVersioningV2' &&
@@ -1285,13 +1297,28 @@ describe('pulumi', () => {
 		expect(journalVersioning?.inputs['versioningConfiguration']).toEqual({
 			status: 'Enabled',
 		});
-		expect(
-			mockResources.filter(
-				resource =>
-					resource.type.includes('bucketLifecycle') &&
-					resource.inputs['bucket'] === `${journalBucket?.name}-id`
-			)
-		).toHaveLength(0);
+		const journalLifecycle = mockResources.filter(
+			resource =>
+				resource.type.includes('bucketLifecycle') &&
+				resource.inputs['bucket'] === `${journalBucket?.name}-id`
+		);
+		expect(journalLifecycle).toHaveLength(1);
+		// Only abandoned multipart uploads expire. Completed recordings,
+		// published text and their historical versions must remain intact.
+		expect(journalLifecycle[0]?.inputs['rules']).toEqual([
+			{
+				id: 'AbortIncompleteEntryUploads',
+				status: 'Enabled',
+				filter: { prefix: 'entries/' },
+				abortIncompleteMultipartUpload: { daysAfterInitiation: 1 },
+			},
+			{
+				id: 'AbortIncompleteAggregateUploads',
+				status: 'Enabled',
+				filter: { prefix: 'aggregates/' },
+				abortIncompleteMultipartUpload: { daysAfterInitiation: 1 },
+			},
+		]);
 		const uploadNotification = mockResources.find(
 			resource =>
 				resource.type === 'aws:s3/bucketNotification:BucketNotification' &&

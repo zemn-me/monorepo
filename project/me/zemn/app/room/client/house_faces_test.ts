@@ -212,6 +212,7 @@ function house(separateSolids = false) {
 		new T.Texture(),
 		new T.Texture()
 	);
+	workshop.surface = (width, height) => ({ width, height, texture: new T.CanvasTexture({} as HTMLCanvasElement), redraw() {} });
 	const solids = separateSolids ? individualSolids(workshop) : undefined;
 	buildArchitecture(workshop, floor, []);
 	buildHearth(workshop);
@@ -450,7 +451,18 @@ test('south-wall pictures and their rail cords clear the heat pump and each othe
 	workshop.surface = (width, height) => ({ width, height, texture, redraw() {} });
 	buildHeatPump(workshop);
 	const photograph = new T.Texture({width: 1600, height: 1066} as HTMLImageElement);
-	hangWallArt(workshop, {} as HTMLImageElement, photograph);
+	const cat = new T.Texture({width: 1024, height: 683} as HTMLImageElement);
+	hangWallArt(workshop, {} as HTMLImageElement, photograph, cat);
+	const catFrame = scene.getObjectByName('Highgate Cemetery, Cat, Reclining')!;
+	expect(catFrame.getObjectByName('Picture cord')).toBeDefined();
+	const catBounds = new T.Box3().setFromObject(catFrame);
+	expect(catBounds.min.x).toBeGreaterThanOrEqual(shell.east - 0.001);
+	expect(catBounds.max.x).toBeLessThan(shell.east + 0.10);
+	expect(catBounds.max.z).toBeLessThan(shell.north);
+	expect(catBounds.min.z).toBeGreaterThan(1.8); // Past the palm table.
+	const catPrint = catFrame.children.find(part => part instanceof T.Mesh && part.material.map === cat) as T.Mesh<T.PlaneGeometry>;
+	expect(catPrint.geometry.parameters.height).toBeCloseTo(0.51, 6);
+	expect(catPrint.geometry.parameters.width).toBeCloseTo(0.765, 3);
 	scene.updateMatrixWorld(true);
 	const overmantel = scene.children.find(object => object.position.z > 0 && object.getObjectByName('Picture cord'))!;
 	const print = overmantel.children.find(part =>
@@ -488,7 +500,7 @@ test('south-wall pictures and their rail cords clear the heat pump and each othe
 test('two occupied bays share one campaign case', () => {
 	const texture = new T.Texture();
 	const workshop = createSceneWorkshop(new T.Scene(), texture, texture, texture);
-	workshop.surface = (width, height) => ({ width, height, texture: new T.CanvasTexture(), redraw() {} });
+	workshop.surface = (width, height) => ({ width, height, texture: new T.CanvasTexture({} as HTMLCanvasElement), redraw() {} });
 	const short = buildCampaignStacks(workshop, 2);
 	expect(short.bays).toHaveLength(2);
 	expect(new Set(short.bays.map(bay => bay.x)).size).toBe(1);
@@ -614,7 +626,7 @@ test('each portable lamp has a continuous cord and a visible switched plug', () 
 test('the reading bulb fits inside the reflector and its filament follows both switches', () => {
 	const scene = new T.Scene(), texture = new T.Texture(), targets: T.Object3D[] = [];
 	const shop = createSceneWorkshop(scene, texture, texture, texture);
-	shop.surface = (width, height) => ({width, height, texture: new T.CanvasTexture(), redraw() {}});
+	shop.surface = (width, height) => ({width, height, texture: new T.CanvasTexture({} as HTMLCanvasElement), redraw() {}});
 	const lamp = buildFloorLamp(shop, targets, 1);
 	shop.finishStaticMeshes();
 	scene.updateMatrixWorld(true);
@@ -766,7 +778,7 @@ test.each([
 test('the gallery approach has clear sightlines past the palm and standard lamp', () => {
 	const scene = new T.Scene(), texture = new T.Texture({width: 1920, height: 1080} as HTMLImageElement);
 	const shop = createSceneWorkshop(scene, texture, texture, texture);
-	shop.surface = (width, height) => ({width, height, texture: new T.CanvasTexture(), redraw() {}});
+	shop.surface = (width, height) => ({width, height, texture: new T.CanvasTexture({} as HTMLCanvasElement), redraw() {}});
 	buildFloorLamp(shop, [], 1);
 	placeParlourPlants(shop, new T.Vector3());
 	const furnishings = scene.children.slice();

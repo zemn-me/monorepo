@@ -85,6 +85,7 @@ test('rigid batches keep distinct finishes, exact occupied positions and the ide
 test('architectural plates isolate the fitted joinery from the room shell', () => {
 	const finish = new T.Texture();
 	const shop = createSceneWorkshop(new T.Scene(), finish, finish, finish);
+	shop.surface = (width, height) => ({ width, height, texture: new T.CanvasTexture({} as HTMLCanvasElement), redraw() {} });
 	buildArchitecture(shop, finish, []);
 	buildHearth(shop);
 	for (const opening of studyWindows) buildSashWindow(shop, [], opening);
