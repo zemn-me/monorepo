@@ -490,7 +490,7 @@ test('the register cabinet guards both books and discards a late key-history res
 	continuationError = new DOMException('HTTP 403', 'NotAllowedError');
 	expect(await register.userData.openRegister()).toBe(true);
 	const held = createBookHandling(workshop, [], new T.Box3(), undefined,
-		new T.PerspectiveCamera(), null, new T.Group(), new T.Object3D());
+		new T.PerspectiveCamera(), null, new T.Group(), new T.Object3D(), { clientHeight: 768 });
 	held.openItem(register, null);
 	expect(held.isReading).toBe(true);
 	expect(await register.userData.readRegisterPage(4)).toBe(false);
@@ -507,7 +507,7 @@ test('the register cabinet guards both books and discards a late key-history res
 	expect(await pending).toBe(false);
 	expect(register.userData.edition).toBeUndefined();
 	const reader = createBookHandling(workshop, [], new T.Box3(), undefined,
-		new T.PerspectiveCamera(), null, new T.Group(), new T.Object3D());
+		new T.PerspectiveCamera(), null, new T.Group(), new T.Object3D(), { clientHeight: 768 });
 	reader.openItem(diary, null);
 	visitor = undefined;
 	advance(1);
