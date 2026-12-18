@@ -1,3 +1,4 @@
+import { doorway } from './doorway.js';
 import { noteFor } from './furniture-notes.js';
 import { inscriptionLanguage } from './language.js';
 import { chimneyBreast, shell } from './room-dimensions.js';
@@ -96,8 +97,9 @@ export function hangWallArt(workshop: SceneWorkshop, arms: HTMLImageElement, hig
 		});
 	}
 	hangNorthPrint('highgate', highgate, chimneyBreast.x, 'chimney', 0.58);
-	const alcoveCentre = (chimneyBreast.x + chimneyBreast.width / 2 + shell.west) / 2;
-	hangNorthPrint('highgateCat', cat, alcoveCentre, 'north', 0.40);
+	// Facing the door from inside, the latch and switches are on the left.
+	const latchCasing = doorway.x + doorway.casingWidth / 2;
+	hangNorthPrint('highgateCat', cat, latchCasing + 0.29, 'north', 0.31);
 
 	// Baggott & Co., Oxford armorial shield, c. 1910–30, 19 × 15 cm.
 	// https://www.bada.org/object/oak-shield-painted-armorial-crest

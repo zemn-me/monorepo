@@ -66,7 +66,7 @@ const furnitureNotes = {
 	highgateCat: {
 		title: ['Highgate Cemetery, Cat, Reclining', '海格特公墓里的卧猫'],
 		provenance: ['Photographed by zemnmez at Highgate Cemetery.', 'zemnmez 摄于海格特公墓。'],
-		use: ['This companion to the Highgate night view hangs beside the fireplace.', '这张照片挂在壁炉旁，与海格特夜景相伴。'],
+		use: ['This companion to the Highgate night view hangs above the switches beside the study door.', '这张照片挂在书房门旁的开关上方，与海格特夜景相伴。'],
 		reference: { label: 'zemnmez · Flickr', href: 'https://www.flickr.com/photos/zemnmez/14425518739/' },
 	},
 	sideTable: {

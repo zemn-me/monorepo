@@ -1,3 +1,4 @@
+import { doorway } from './doorway.js';
 import { indexSurface } from './rigid-parts.js';
 import { seasonalHeroes } from '#root/project/me/zemn/assets/seasonal-heroes/index.js';
 import { seededRandom } from '#root/ts/math/random/seeded.js';
@@ -455,8 +456,9 @@ test('south-wall pictures and their rail cords clear the heat pump and each othe
 	const catFrame = scene.getObjectByName('Highgate Cemetery, Cat, Reclining')!;
 	expect(catFrame.getObjectByName('Picture cord')).toBeDefined();
 	const catBounds = new T.Box3().setFromObject(catFrame);
-	expect(catBounds.min.x).toBeGreaterThan(chimneyBreast.x + chimneyBreast.width / 2);
-	expect(catBounds.max.x).toBeLessThan(shell.west);
+	expect(catBounds.min.x).toBeGreaterThan(doorway.x + doorway.casingWidth / 2);
+	expect(catBounds.max.x).toBeLessThan(0.08); // Near edge of the longcase clock.
+	expect(catBounds.min.y).toBeGreaterThan(1.30); // Above the entry switches.
 	scene.updateMatrixWorld(true);
 	const overmantel = scene.children.find(object => object.position.z > 0 && object.getObjectByName('Picture cord'))!;
 	const print = overmantel.children.find(part =>
