@@ -104,8 +104,23 @@ function readingDesk(viewport = { clientHeight: 768 }) {
 	return { book, stage, canvas, context, eye, ink, positions, fonts, turningFaces, frame, controls, reader, workshop: w, openToFirstSpread, close };
 }
 
+function expectReadingSize(reader: ReturnType<typeof createBookHandling>, eye: T.PerspectiveCamera, scene: T.Scene) {
+	scene.updateMatrixWorld(true);
+	const corners = new T.Box2();
+	for (const x of [-0.31, 0.31]) for (const y of [-0.175, 0.175]) {
+		const point = reader.spread.localToWorld(new T.Vector3(x, y, 0)).project(eye);
+		corners.expandByPoint(new T.Vector2(point.x, point.y));
+	}
+	const size = corners.getSize(new T.Vector2());
+	expect(Math.max(size.x, size.y) / 2).toBeGreaterThan(0.8);
+	expect(Math.max(-corners.min.x, -corners.min.y, corners.max.x, corners.max.y)).toBeLessThan(0.94);
+}
+
 test('the private wiki opens selected articles, follows printed references and discards late print on credential change', async () => {
-	const { reader, ink, positions, frame, workshop, close } = readingDesk();
+	const { reader, ink, positions, frame, workshop, eye, close } = readingDesk({clientHeight: 820});
+	eye.fov = 60;
+	eye.aspect = 1323 / 820;
+	eye.updateProjectionMatrix();
 	const pages = [
 		{ id: 'garden', title: 'Garden', kind: 'place' as const, aliases: [] },
 		{ id: 'library', title: 'Library', kind: 'place' as const, aliases: [] },
@@ -148,9 +163,11 @@ test('the private wiki opens selected articles, follows printed references and d
 		reader.turnPage(1); frame(); reader.turnPage(1); frame(); reader.turnPage(1); frame();
 		await Promise.resolve(); frame();
 		expect(requests).toEqual(['garden']);
+		expectReadingSize(reader, eye, workshop.scene);
 		expect(reader.readKey('ArrowDown')).toBe('Garden · 6');
 		reader.turnPage(1); frame();
 		expect(ink).toContain('Beyond the stacks.');
+		expectReadingSize(reader, eye, workshop.scene);
 		for (let i = 0; i < book.userData.edition.spreads.length && !ink.includes('See also'); i++) {
 			reader.turnPage(1); frame();
 		}
@@ -557,19 +574,20 @@ test('the tilted binding transfers visible paper thickness across the gutter', (
 	} finally { close(); }
 });
 
-test('the whole journal index opens centred with clearance around every corner after resizing', () => {
+test.each(['journal', 'hardcover'] as const)('the %s index fills the viewport with clearance around every corner after resizing', binding => {
 	const viewport = { clientHeight: 820 };
 	const { book, eye, reader, workshop, frame, openToFirstSpread, close } = readingDesk(viewport);
 	book.userData.edition = edition('journal', [{ label: 'Index', pages: [[], []],
-		directory: [[{ label: 'A long entry in the private journal', targets: [2] }]] }], 'journal');
+		directory: [[{ label: 'A long entry in the private journal', targets: [2] }]] }], binding);
+	eye.fov = 60;
 	try {
 		openToFirstSpread();
-		for (const [width, height] of [[1323, 820], [390, 844]] as const) {
+		for (const [width, height] of [[1323, 820], [1920, 1080], [390, 844]] as const) {
 			viewport.clientHeight = height;
 			eye.aspect = width / height;
 			eye.updateProjectionMatrix();
 			frame();
-			workshop.scene.updateMatrixWorld(true);
+			expectReadingSize(reader, eye, workshop.scene);
 			const bounds = new T.Box2();
 			reader.held.traverse(part => {
 				if (!(part instanceof T.Mesh) || !part.visible || !part.parent?.visible) return;
