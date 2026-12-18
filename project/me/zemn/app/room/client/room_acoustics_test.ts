@@ -5,7 +5,7 @@ import { trainSeconds } from './railway.js';
 import { emissionGain, heardTrain, lastTrainArrival } from './train-sound.js';
 import { expect, test } from '@jest/globals';
 import { centralRug, deskRug } from './room-dimensions.js';
-import { firstReflections, positionAcousticPath } from './room-acoustics.js';
+import { createRoomAcoustics, firstReflections, positionAcousticPath } from './room-acoustics.js';
 test('a floor reflection travels the mirrored path and is damped where it crosses the carpet', () => {
 	const overFloor = (x: number) =>
 		firstReflections({ x, y: 1, z: 0 }, { x, y: 1, z: 1 }).find(
@@ -131,4 +131,64 @@ test('the diffuse field keeps its stereo energy and reflection onset at device s
 			expect(Math.sqrt(energy)).toBeCloseTo(0.15, 5);
 		}
 	}
+});
+
+
+function spatialFixture() {
+	const pans: {panningModel: string; xyz: number[]}[] = [];
+	function node() {
+		return {connect<T>(target: T) { return target; }, disconnect() {}};
+	}
+	const parameter = () => ({value:0, setTargetAtTime() {}});
+	const context = {
+		currentTime:0,
+		destination:node(),
+		createConvolver:node,
+		createGain:() => ({...node(),gain:parameter()}),
+		createDelay:() => ({...node(),delayTime:parameter()}),
+		createBiquadFilter:() => ({...node(),Q:parameter(),frequency:parameter()}),
+		createPanner() {
+			const pan = {...node(),panningModel:'equalpower',xyz:[0,0,0],
+				setPosition(x:number,y:number,z:number) { this.xyz=[x,y,z]; }};
+			pans.push(pan);
+			return pan;
+		},
+	};
+	const room = createRoomAcoustics(context as unknown as BaseAudioContext);
+	const ear = {x:1,y:1,z:1}, front = {x:0,y:0,z:-1}, up = {x:0,y:1,z:0};
+	room.update(ear,front,up);
+	return {room,pans,ear,front,up,input:node() as unknown as AudioNode,context};
+}
+
+test('a nod changes direct elevation without turning the six reflection paths into HRTF filters', () => {
+	const {room,pans,ear,input,up} = spatialFixture();
+	const source = {x:2,y:3,z:4};
+	room.connect(input,source);
+	room.connect(input,source);
+	expect(pans).toHaveLength(7);
+	expect(pans[0]!.panningModel).toBe('HRTF');
+	expect(pans[0]!.xyz).toEqual([1,2,3]);
+	expect(pans.slice(1).every(p => p.panningModel==='equalpower')).toBe(true);
+	room.update(ear,up,{x:0,y:0,z:1});
+	expect(pans[0]!.xyz).toEqual([1,3,-2]);
+	room.close();
+});
+
+test('direct sound retains spatial playback at capacity and releases HRTF slots', () => {
+	const {room,pans,input,ear,front,up,context} = spatialFixture();
+	room.connect(input,{...ear,diffuse:true});
+	expect(pans.every(p => p.panningModel==='equalpower')).toBe(true);
+	const release = room.connect(input,{x:2,y:1,z:1});
+	for (let i=0;i<8;i++) room.connect(input,{x:i,y:0,z:2,openAir:true});
+	expect(pans.filter(p => p.panningModel==='HRTF')).toHaveLength(8);
+	expect(pans.at(-1)!.panningModel).toBe('equalpower');
+	release();
+	context.currentTime=0.2;
+	room.update(ear,front,up);
+	const train = room.movingDirect(input,ear);
+	train.move({x:3,y:0,z:-5});
+	expect(pans.at(-1)!.panningModel).toBe('HRTF');
+	expect(pans.at(-1)!.xyz).toEqual([2,-1,-6]);
+	train.disconnect();
+	room.close();
 });
