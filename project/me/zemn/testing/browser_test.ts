@@ -38,6 +38,14 @@ describe('zemn.me website', () => {
 			await (browser as unknown as ChromeDriver).sendDevToolsCommand('Emulation.setTimezoneOverride', { timezoneId: 'UTC' });
 			// Meter the browser's destination mix, including the closed casement.
 			await (browser as unknown as ChromeDriver).sendDevToolsCommand('Page.addScriptToEvaluateOnNewDocument', {source: `
+				const start = AudioBufferSourceNode.prototype.start;
+				AudioBufferSourceNode.prototype.start = function (when, ...args) {
+					const result = start.call(this, when, ...args);
+					// Unfreeze the test's civil clock once the synthesized whistle is ready.
+					if (!this.loop && this.buffer?.duration === 2.3 && !performance.getEntriesByName('valley whistle started').length)
+						performance.mark('valley whistle started');
+					return result;
+				};
 				const connect = AudioNode.prototype.connect;
 				const meters = new WeakMap();
 				AudioNode.prototype.connect = function (destination, ...rest) {
@@ -48,6 +56,7 @@ describe('zemn.me website', () => {
 							meter = this.context.createAnalyser();
 							meters.set(this.context,meter);
 							meter.fftSize = 4096;
+							meter.smoothingTimeConstant = 0;
 							const bins = new Float32Array(meter.frequencyBinCount);
 							const peak = (low,high) => Math.max(...bins.subarray(
 								Math.ceil(low*meter.fftSize/meter.context.sampleRate),
@@ -57,9 +66,12 @@ describe('zemn.me website', () => {
 								const whistle = peak(805,870);
 								if (whistle > -80 && whistle > Math.max(peak(650,750),peak(950,1050))+12) {
 									performance.mark('heard valley whistle');
-								} else if (meter.context.state !== 'closed') requestAnimationFrame(listen);
+								} else if (meter.context.state !== 'closed') {
+									// Sample overlapping audio windows independently of the software-rendered room.
+									setTimeout(listen, 500 * meter.fftSize / meter.context.sampleRate);
+								}
 							}
-							requestAnimationFrame(listen);
+							listen();
 						}
 						connect.call(this,meter);
 					}
@@ -71,11 +83,15 @@ describe('zemn.me website', () => {
 			await browser.wait(until.elementLocated(By.css(room + ' canvas')), 120000, 'The reading room canvas did not mount');
 			await browser.wait(async () => (await browser.findElements(By.css(room + ' [role="status"]'))).length === 0,
 				240000, 'The reading room did not finish preparing its first frame');
-			// Join a whistle already in flight. Holding this instant keeps a slow
-			// software-rendered frame from skipping the 2.3-second call entirely.
+			// Join mid-whistle after the real synth is ready, then advance normally so
+			// the train never has to resynchronise to a frozen audio position.
 			await browser.executeScript(`
 				const NativeDate = Date;
-				const clock = () => NativeDate.UTC(2026,5,15,12,15,26,300);
+				const fixed = NativeDate.UTC(2026,5,15,12,15,26,300);
+				const clock = () => {
+					const started = performance.getEntriesByName('valley whistle started')[0];
+					return fixed + (started ? performance.now() - started.startTime : 0);
+				};
 				window.Date = new Proxy(NativeDate, {
 					construct(target, args) { return Reflect.construct(target, args.length ? args : [clock()]); },
 					get(target, key) { return key === 'now' ? clock : Reflect.get(target,key); }
@@ -85,6 +101,9 @@ describe('zemn.me website', () => {
 			// Modifier-only WebDriver input leaves the audio clock suspended.
 			await browser.actions().sendKeys('q').perform();
 			expect(await browser.executeScript('return navigator.userActivation.hasBeenActive')).toBe(true);
+			await browser.wait(() => browser.executeScript<boolean>(
+				"return performance.getEntriesByName('valley whistle started').length > 0;"
+			), 45000, 'The train did not schedule the whistle after audio activation');
 			await browser.wait(() => browser.executeScript<boolean>(
 				"return performance.getEntriesByName('heard valley whistle').length > 0;"
 			), 45000, 'No whistle reached the destination through the west window');
