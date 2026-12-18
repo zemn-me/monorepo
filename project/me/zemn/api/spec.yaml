@@ -1071,6 +1071,10 @@ components:
         id: {type: string}
         revision: {type: string, description: Source revision of the complete recording.}
         recordedAt: {type: string, format: date-time}
+        summaryWordRuns:
+          type: array
+          description: Word measurements of the published entry summary, in the same format as wordRuns.
+          items: {type: array, items: {type: integer}}
         wordRuns:
           type: array
           description: For each word, consecutive runs of Unicode scalars. Positive counts denote Latin-1 scalars and negative counts denote other scalars.
@@ -3043,6 +3047,10 @@ paths:
           style: form
           explode: false
           schema: {type: array, minItems: 1, maxItems: 100, uniqueItems: true, items: {type: string, format: uuid}}
+        - name: includeSummaries
+          in: query
+          description: For volume pickup, count and return the published summary before the transcript. Without this option offsets address only the transcript.
+          schema: {type: boolean}
         - name: firstCharacter
           in: query
           description: Inclusive offset in the first recording, counting non-whitespace Unicode scalars.

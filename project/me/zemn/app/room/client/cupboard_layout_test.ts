@@ -25,6 +25,18 @@ test('the shelf measurement matches both endpapers and every recording opening a
 	expect(allocateCupboards([book!], 0.484)).toHaveLength(1);
 });
 
+test('a measured summary starts its own spread before the transcript', () => {
+	const entry = { id: 'one', revision: 'r', recordedAt: '2026-01-01T12:00:00Z', title: 'Walk',
+		paragraphs: ['Résumé 語', 'Original words'] };
+	const [volume] = journalVolumes({ revision: 'shelf', zone: 'UTC', owner: 'reader',
+		recordings: [{ ...entry, summaryWordRuns: [[6], [-1]], wordRuns: [[8], [5]] }] });
+	const pages = journalSpreads(volume!, [entry], ['en-GB']);
+	expect(pages[0]!.label).toContain('AI-generated summary');
+	expect(pages[0]!.pages).toEqual([['Résumé 語'], []]);
+	expect(pages[1]!.pages).toEqual([['Original words'], []]);
+	expect(edition('one', pages, 'journal').pages).toBe(volume!.pages);
+});
+
 test('a long recording continues into the next volume without dropping or duplicating a word', () => {
 	const words = Array.from({ length: 28 * 95 }, (_, i) => String(i).padStart(30, 'x'));
 	const entry = { id: 'long', revision: 'long-1', recordedAt: '2026-01-01T00:00:00Z', title: '', paragraphs: [words.join(' ')] };
