@@ -470,7 +470,8 @@ export function createBookHandling(
 				printHeld();
 				if (waitingForNextSpread && !returnRequested) {
 					waitingForNextSpread = false;
-					turnPage(1);
+					if (referenceFolio !== undefined) startNextLeaf(now, true);
+					else turnPage(1);
 				}
 			}
 		}
@@ -561,7 +562,6 @@ export function createBookHandling(
 			source?.userData.readRegisterPage?.(next);
 			waitingForNextSpread = true;
 			pendingSpreads.length = 0;
-			referenceFolio = undefined;
 			return;
 		}
 		turnPaper(next, direction, now, rapid);

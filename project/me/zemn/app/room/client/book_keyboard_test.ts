@@ -7,7 +7,7 @@ import { buildBookcase } from './bookcase.js';
 import { createBookHandling } from './book-handling.js';
 import { createSceneWorkshop } from './scene-workshop.js';
 import { annualVolumes } from './book-matter.js';
-import { edition, paginate } from './book-layout.js';
+import { edition, paginate, type BookSpread } from './book-layout.js';
 import { desktopWalk } from './desktop-walk.js';
 
 test('only unmodified reading arrows turn a held book, leaving form and browser navigation available', () => {
@@ -174,6 +174,27 @@ test('the private wiki opens selected articles, follows printed references and d
 		await Promise.resolve(); frame();
 		expect(book.userData.edition).toBeUndefined();
 		expect(ink).not.toContain('Late private text');
+	} finally { close(); }
+});
+
+test('a folio jump resumes past a slowly printed intervening wiki chapter', () => {
+	const { book, reader, ink, openToFirstSpread, frame, close } = readingDesk();
+	const directory = { label: 'Index', pages: [[]], directory: [[{ label: 'Final article', targets: [3] }]] };
+	const waiting: BookSpread = { label: 'Earlier article', pages: [[]], loading: 'continuation' };
+	const last = { label: 'Final article', pages: [['The destination.']] };
+	book.userData.canRead = () => true;
+	book.userData.edition = edition('wiki', [directory, waiting, last], 'journal');
+	try {
+		openToFirstSpread();
+		reader.readKey('ArrowDown'); reader.readKey('Enter');
+		expect(reader.held.getObjectByName('Turning leaf')).toBeUndefined();
+		waiting.loading = false;
+		book.userData.edition = edition('wiki', [directory, waiting,
+			{ label: 'Earlier article', pages: [['New second spread']] }, last], 'journal');
+		frame();
+		const now = performance.now() + 1100;
+		for (let i = 0; i < 10; i++) reader.animate(now + i * 100);
+		expect(ink).toContain('The destination.');
 	} finally { close(); }
 });
 
