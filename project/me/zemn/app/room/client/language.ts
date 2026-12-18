@@ -58,6 +58,7 @@ const inscriptions = {
 	Summer: '夏季',
 	Autumn: '秋季',
 	'WASD to walk. Arrow keys to aim. Enter to use.': 'WASD 移动，方向键瞄准，回车键使用。',
+	'Arrow keys select a remote button. Enter presses it. Escape or tap outside to put it back.': '方向键选择遥控器按钮，回车键按下。按 Esc 键或轻点遥控器外侧将其放回。',
 	'Enter with headset': '使用头显进入',
 	'Left and right turn pages. Up and down select links. Enter follows a link. Drag or use WASD to pan a close page.': '左右键翻页，上下键选择链接，回车键打开链接。拖动或使用 WASD 键移动近处的书页。',
 	'Reading room': '书房',

@@ -261,6 +261,7 @@ export function buildWritingDesk(
 			workshop.text('See the dates on each spine.'),
 		],
 	];
+	const remote = placeHeatPumpRemote(workshop, targets, heatPump);
 	for (const [i, x] of [-0.78, 0, 0.78].entries()) {
 		const drawer = new T.Group();
 		scene.add(drawer);
@@ -347,7 +348,6 @@ export function buildWritingDesk(
 		}
 		drawer.add(slip);
 		if (i === 2) {
-			const remote = placeHeatPumpRemote(workshop, targets, heatPump);
 			remote.position.set(0.285, -0.051, -0.139);
 			drawer.add(remote);
 		}
@@ -409,6 +409,7 @@ export function buildWritingDesk(
 	}
 	return {
 		drawers,
+		remote,
 		blotter: {
 			material: insert.material,
 			width: insertWidth, depth: insertDepth, height: insertHeight,

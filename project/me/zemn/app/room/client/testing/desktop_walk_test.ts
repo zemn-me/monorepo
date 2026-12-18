@@ -1,6 +1,8 @@
 /** @jest-environment jsdom */
 import { expect, jest, test } from '@jest/globals';
-import { Group, Mesh, MeshBasicMaterial, Object3D, PerspectiveCamera, PlaneGeometry, Scene, CanvasTexture, Texture, Vector3 } from 'three';
+import { Group, Mesh, MeshBasicMaterial, Object3D, PerspectiveCamera, PlaneGeometry, Scene, CanvasTexture, Texture, Vector3, type WebGLRenderer } from 'three';
+import { buildHeatPump } from '../heat-pump.js';
+import { placeHeatPumpRemote } from '../heat-pump-remote.js';
 import { fitRegisterCabinet } from '../register-cabinet.js';
 import { journalVolumes } from '../journal-volume.js';
 import { createSceneWorkshop } from '../scene-workshop.js';
@@ -51,7 +53,7 @@ test.each([[0.25, 1], [1, 0.25]])(
 	}
 );
 
-async function desktopRoom(letter?: Parameters<typeof createRoomControls>[0]['letter']) {
+async function desktopRoom(remote?: Group, letter?: Parameters<typeof createRoomControls>[0]['letter']) {
 	const stage = document.createElement('div'), canvas = document.createElement('canvas');
 	const camera = new PerspectiveCamera();
 	const contacts: {z: number; material: string; motion?: StepMotion}[] = [];
@@ -59,7 +61,7 @@ async function desktopRoom(letter?: Parameters<typeof createRoomControls>[0]['le
 	scene.add(rig);
 	rig.add(camera);
 	const floorTarget = createFloorTarget(scene, targets);
-	Object.defineProperties(stage, {clientWidth: {value: 100}, clientHeight: {value: 100}});
+	Object.defineProperties(stage, {clientWidth: {value: remote ? 720 : 100}, clientHeight: {value: remote ? 720 : 100}});
 	canvas.getBoundingClientRect = () => new DOMRect(0, 0, 100, 100);
 	canvas.setPointerCapture = () => {};
 	let time = 0;
@@ -115,7 +117,7 @@ async function desktopRoom(letter?: Parameters<typeof createRoomControls>[0]['le
 	const fixture = {
 		terrestrial: {spin(angle: number) { globe.rotation.y += angle; }},
 		stage, camera, scene, rig, floorTarget, targets, letter, curtainBlocksVisitor: () => false, surfaceAt: () => ({height: 1.4, material: 'grass'}), renderer: {domElement: canvas, setSize() {}},
-		seats: [{x: -1, z: 0, halfX: 0.20, halfZ: 0.20}], fixtures: [], basket: new Object3D(), bookcase: {bookcaseBounds: {min: {x: 1.2}, max: {x: 2.7, z: -2.75}}}, reading, desk: {drawers: [], instruments},
+		seats: [{x: -1, z: 0, halfX: 0.20, halfZ: 0.20}], fixtures: [], basket: new Object3D(), bookcase: {bookcaseBounds: {min: {x: 1.2}, max: {x: 2.7, z: -2.75}}}, reading, desk: {drawers: [], instruments, remote},
 		sound: {unlock() {}, tap() {}, switchSound() {}, step: (at: {z: number}, material: string, _outside: boolean, _side: number, motion?: StepMotion) => {
 			contacts.push({z: at.z, material, motion});
 		}},
@@ -1447,10 +1449,78 @@ test('a later underfoot click leaves the chair in place on an earlier frame', as
 	}
 });
 
+test('picking up the handset exposes working buttons and an outside tap returns it to the drawer', async () => {
+	const workshop = createSceneWorkshop(new Scene(), new Texture(), new Texture(), new Texture());
+	workshop.surface = (width, height) => ({ width, height, redraw() {}, texture: new CanvasTexture(document.createElement('canvas')) });
+	const pump = buildHeatPump(workshop), parts: Object3D[] = [];
+	const remote = placeHeatPumpRemote(workshop, parts, pump);
+	const {stage, canvas, camera, scene, input, targets, advance, close} = await desktopRoom(remote);
+	const drawer = new Group();
+	scene.add(drawer);
+	drawer.add(remote);
+	remote.position.set(0.02, 0.3, -0.5);
+	const home = remote.position.clone(), warmer = remote.getObjectByName('Temp +')!;
+	targets.push(...parts);
+	function tap(point: Vector3) {
+		scene.updateMatrixWorld(true);
+		const p = point.clone().project(camera);
+		const event = new MouseEvent('click', {clientX: (p.x + 1) * 50, clientY: (1 - p.y) * 50}) as PointerEvent;
+		canvas.onpointerdown!.call(canvas, event);
+		canvas.onpointerup!.call(canvas, event);
+	}
+	try {
+		camera.position.set(0, 0.7, 0);
+		camera.lookAt(home);
+		const initial = pump.settings.temperature;
+		tap(warmer.getWorldPosition(new Vector3()));
+		expect(remote.parent).toBe(camera);
+		expect(pump.settings.temperature).toBe(initial);
+		// The physical button is behind this wall. Its held rendering must
+		// win the depth test at the same pixel that receives the tap.
+		if (!(warmer instanceof Mesh)) throw new Error('Expected a temperature button mesh');
+		const cap: Mesh = warmer;
+		if (Array.isArray(cap.material)) throw new Error('Expected one material on the temperature button');
+		const wall = new Mesh(new PlaneGeometry(2, 2), new MeshBasicMaterial());
+		camera.add(wall);
+		const buttonPoint = warmer.getWorldPosition(new Vector3());
+		wall.position.z = (camera.worldToLocal(buttonPoint.clone()).z - camera.near) / 2;
+		const wallDepth = (wall.getWorldPosition(new Vector3()).project(camera).z + 1) / 2;
+		const buttonDepth = (buttonPoint.clone().project(camera).z + 1) / 2;
+		expect(buttonDepth).toBeGreaterThan(wallDepth);
+		let min = 0, max = 1;
+		const renderer = {getContext: () => ({depthRange(lo: number, hi: number) { min = lo; max = hi; }})} as unknown as WebGLRenderer;
+		const draw = [renderer, scene, camera, cap.geometry, cap.material, new Group()] as const;
+		cap.onBeforeRender(...draw);
+		expect(min + buttonDepth * (max - min)).toBeLessThan(wallDepth);
+		cap.onAfterRender(...draw);
+		expect([min, max]).toEqual([0, 1]);
+		tap(buttonPoint);
+		expect(pump.settings.temperature).toBe(initial + 1);
+		window.dispatchEvent(at(new KeyboardEvent('keydown', {key: 'ArrowRight'}), 0));
+		expect(stage.querySelector('output')?.textContent).toBe('Power');
+		advance(0.5, 0.5);
+		window.dispatchEvent(at(new KeyboardEvent('keyup', {key: 'ArrowRight'}), 500));
+		const power = pump.settings.power;
+		window.dispatchEvent(at(new KeyboardEvent('keydown', {key: 'Enter'}), 501));
+		expect(pump.settings.power).toBe(!power);
+		const behind = new Mesh(new PlaneGeometry(10, 10), new MeshBasicMaterial());
+		camera.add(behind);
+		behind.position.z = -1;
+		behind.userData.pressSwitch = jest.fn();
+		targets.push(behind);
+		tap(camera.localToWorld(new Vector3(0.40, 0, -1)));
+		expect(behind.userData.pressSwitch).not.toHaveBeenCalled();
+		expect(remote.parent).toBe(drawer);
+		expect(remote.position.toArray()).toEqual(home.toArray());
+		expect(input.bookInUse).toBe(false);
+	} finally {
+		close();
+	}
+});
 
 test('a sheet opened during a drawer drag prevents that drag and subsequent drags from opening the drawer', async () => {
 	const letter = {active: false, beginPointer() { return undefined; }, resize() {}, onShortcut() {}, open() { this.active = true; }, close() { return false; }, aim() {}, pick() {}, dispose() {}};
-	const {canvas, camera, scene, targets, close} = await desktopRoom(letter);
+	const {canvas, camera, scene, targets, close} = await desktopRoom(undefined, letter);
 	try {
 		camera.position.set(0, 1.6, 0);
 		camera.rotation.set(0, 0, 0);

@@ -328,7 +328,7 @@ export async function createReadingRoom(
 		weather.setPassage(desk.instruments.travel.value==='Grounds');
 		bookcase.advance(dt, drawerMotion);
 		reading.animate(now);
-		for (const control of clockControls) control.setReading(reading.isReading);
+		for (const control of clockControls) control.setReading(input.bookInUse);
 		lighting.animate(now);
 		for (const sashWindow of windows) sashWindow.advance(dt);
 		instruments.advance(dt);
