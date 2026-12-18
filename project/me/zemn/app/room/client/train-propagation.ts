@@ -9,10 +9,11 @@ export const bands = [125,250,500,1000,2000,4000,8000] as const;
 // Pilkington Optiphon, "Sound insulation data for standard products":
 // Modern 4 mm float glass approximates the historic panes. Hold the 4 kHz value beyond the published bands.
 const glassLoss = [17,20,26,32,33,26,26];
-const westArea = studyWindows[1].width*(windowHead-windowSill);
 
-export function sashTransmission(band: number, openArea: number) {
-	const open = Math.min(1,Math.max(0,openArea/westArea));
+
+export function sashTransmission(band: number, openArea: number, width: number = studyWindows[1].width) {
+	const area = width*(windowHead-windowSill);
+	const open = Math.min(1,Math.max(0,openArea/area));
 	// Assume 0.4% equivalent open area at the joints of the old iron casements.
 	const leakage = 0.004;
 	const closed = leakage + (1-leakage)*10**(-glassLoss[band]!/10);

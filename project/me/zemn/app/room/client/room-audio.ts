@@ -1,4 +1,5 @@
-import type { TerrainHeight, TrainWeather } from './train-propagation.js';
+import { birdActivity } from './garden-birds.js';
+import { atmosphericLoss, sashTransmission, type TerrainHeight, type TrainWeather } from './train-propagation.js';
 import { soundTrain, trainBuffers } from './train-sound.js';
 import type { StepMotion } from './walking-motion.js';
 import { rainExposure, type HearthDraught, type Wind } from './wind.js';
@@ -113,6 +114,10 @@ export function createStudyAudio() {
 		epoch++;
 		rainPending = false;
 		stopTrain();
+		for (const perch of perches) {
+			perch.voice?.stop();
+			perch.voice = undefined;
+		}
 		if (ctx?.state === 'running') ctx.suspend().catch(() => {});
 	}
 	document.addEventListener(
@@ -227,6 +232,43 @@ export function createStudyAudio() {
 			blower = undefined;
 		}
 	}
+	// Treat each window as the radiating aperture. The room handles the
+	// remaining distance, panning and reflections from the inside face.
+	const perches = ([
+		['robin',0,15,5], ['blackbird',1,21,4], ['chiffchaff',0,29,5],
+	] as const).map(([bird,side,range,band]) => ({
+		bird, side, range, band, voice: undefined as ReturnType<typeof play>,
+		until: 0, wait: 1+Math.random()*5, air: 1,
+	}));
+	let lastListen = 0;
+	function listen(now: number, weather: Climate, wind: Wind, windows: readonly {openArea: number}[]) {
+		const dt = Math.min(0.25, now-lastListen);
+		lastListen = now;
+		for (const perch of perches) {
+			const {bird,side,band,range} = perch;
+			const activity = birdActivity(bird,weather,wind);
+			const sash = studyWindows[side];
+			const transmission = sashTransmission(band,windows[side]!.openArea,sash.width);
+			if (perch.voice && (now >= perch.until || !activity)) {
+				perch.voice.volume.gain.setTargetAtTime(0,now,0.04);
+				perch.voice.stop(now+0.2);
+				perch.voice = undefined;
+			}
+			if (!activity) continue;
+			if (perch.voice) {
+				perch.voice.volume.gain.setTargetAtTime(perch.air*transmission,now,0.06);
+				continue;
+			}
+			perch.wait -= dt*activity;
+			if (perch.wait>0) continue;
+			perch.wait = 2+Math.random()*6;
+			perch.until = now+4;
+			const absorption = atmosphericLoss(weather)[band]!;
+			perch.air = (0.72+Math.random()*0.28)*10**(-absorption*range/20)/range;
+			perch.voice = play(['bird',bird],{x:sash.x,y:1.88,z:sash.z},
+				soundLevels.birds[bird],perch.air*transmission);
+		}
+	}
 	function update(
 		eye: Point,
 		forward: Point,
@@ -239,10 +281,12 @@ export function createStudyAudio() {
 		draught: HearthDraught,
 		weather: Climate,
 		wind: Wind,
-		ms: number
+		ms: number,
+		windows?: readonly {openArea: number}[]
 	) {
 		if (closed || !active || ctx?.state !== 'running' || document.hidden || !renderer) return;
 		acoustics?.update(eye, forward, up);
+		if (windows) listen(ctx.currentTime, weather, wind, windows);
 		updateBlower(unit, load);
 		if (fireLevel > 0 && !draft)
 			draft = play(['fireDraft'], hearth, soundLevels.fireDraft, 0, 1, 0, true);

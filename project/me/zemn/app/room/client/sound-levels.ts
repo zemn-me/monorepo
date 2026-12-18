@@ -28,6 +28,9 @@ export const soundLevels = {
 		plaster: level(35, -39.7), solid: level(38, -37.1),
 		wood: level(40, -32.4), glass: level(42, -27), metal: level(44, -27.5),
 	} satisfies Record<ContactMaterial, SoundLevel>,
+	// Approximate one-metre source levels from Beason (2020), p. 56,
+	// used as mix targets before outdoor propagation and glazing loss.
+	birds: {robin: level(90,-13.8), blackbird: level(87,-11.8), chiffchaff: level(80,-15.3)},
 	train: level(98, -17.6),
 	rainGlass: level(36, -34),
 	rainWall: level(25, -40.7),

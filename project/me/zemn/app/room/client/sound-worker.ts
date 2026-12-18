@@ -1,8 +1,10 @@
+import { birdCall, type GardenBird } from './garden-birds.js';
 import { diffuseResponse } from './diffuse-response.js';
 import { octaveImpulses } from './train-propagation.js';
 import * as synth from './synthesis.js';
 
 type OneShot =
+	| ['bird', GardenBird]
 	| [name: 'step', ...args: Parameters<ReturnType<typeof synth.createStudyWalker>>]
 	| [name: 'tap', material: Parameters<typeof synth.surfaceTap>[0]]
 	| [name: 'paper', duration: number]
@@ -26,6 +28,7 @@ function render(request: Exclude<SoundRequest, ['train', rate: number]>) {
 			const surface = rain[i] ??= glass ? synth.rainOnGlass() : synth.rainThroughWall();
 			return surface(wet);
 		});
+		case 'bird': return [birdCall(request[1])];
 		case 'step': return [walk(request[1], request[2], request[3])];
 		case 'tap': return [synth.surfaceTap(request[1])];
 		case 'paper': return [synth.pageTurn(request[1])];

@@ -1,11 +1,13 @@
+import { birdCall, birdActivity } from './garden-birds.js';
+import { sashTransmission } from './train-propagation.js';
 import { seededRandom } from '#root/ts/math/random/seeded.js';
 import { expect, test } from '@jest/globals';
 import { soundLevels, sourceGain } from './sound-levels.js';
 import { createStudyWalker, sampleRate } from './synthesis.js';
 
 // Cascade the six real poles of the A-weighting curve using a bilinear
-// transform. Normalize at 1 kHz, then meter the loudest 125 ms of the step.
-function meterStep(samples: Float32Array, gain: number) {
+// transform. Normalize at 1 kHz, then meter the loudest 125 ms of the sound.
+function meterSound(samples: Float32Array, gain: number) {
 	const signal = Float64Array.from(samples);
 	let reference = 1;
 	const omega = 2 * Math.PI * 1000 / sampleRate;
@@ -38,7 +40,7 @@ test.each([['wood', 40], ['fabric', 29], ['grass',34], ['stone',46], ['gravel',5
 	(material, target) => {
 		const gain = sourceGain(soundLevels.footstep[material]);
 		const walk = createStudyWalker(seededRandom(157));
-		const levels = Array.from({ length: 25 }, (_, i) => meterStep(walk(material, i % 2 ? -1 : 1), gain));
+		const levels = Array.from({ length: 25 }, (_, i) => meterSound(walk(material, i % 2 ? -1 : 1), gain));
 		const median = levels.sort((a, b) => a - b)[12]!;
 		expect(Math.abs(median - target)).toBeLessThan(2);
 		// Central contacts vary audibly without large jumps in modeled level.
@@ -51,7 +53,7 @@ test.each([['wood', 40], ['fabric', 29], ['grass',34], ['stone',46], ['gravel',5
 test('approach speed controls heel force at a fixed stride interval', () => {
 	const careful = createStudyWalker(seededRandom(73))('wood', 1, { speed: 0.70, interval: 0.38 });
 	const brisk = createStudyWalker(seededRandom(73))('wood', 1, { speed: 1.65, interval: 0.38 });
-	const heel = (pcm: Float32Array) => meterStep(pcm.subarray(0, sampleRate * 0.06), 1);
+	const heel = (pcm: Float32Array) => meterSound(pcm.subarray(0, sampleRate * 0.06), 1);
 	expect(heel(brisk) - heel(careful)).toBeGreaterThan(2);
 });
 
@@ -59,7 +61,7 @@ test('stride interval controls release timing at a fixed approach speed', () => 
 	const careful = createStudyWalker(seededRandom(73))('wood', 1, { speed: 1.35, interval: 0.89 });
 	const brisk = createStudyWalker(seededRandom(73))('wood', 1, { speed: 1.35, interval: 0.38 });
 	// By 260 ms the brisk shoe has lifted while the careful sole is still rolling.
-	const lateContact = (pcm: Float32Array) => meterStep(pcm.subarray(sampleRate * 0.26), 1);
+	const lateContact = (pcm: Float32Array) => meterSound(pcm.subarray(sampleRate * 0.26), 1);
 	expect(lateContact(careful) - lateContact(brisk)).toBeGreaterThan(10);
 });
 
@@ -75,4 +77,26 @@ test('rug pile absorbs more of the heel transient than bare boards', () => {
 		return difference / energy;
 	};
 	expect(heelBrightness('fabric')).toBeLessThan(0.5 * heelBrightness('wood'));
+});
+
+test.each(['robin','blackbird','chiffchaff'] as const)('%s calls vary without losing calibration', bird => {
+	const rng = seededRandom(427);
+	const profile = soundLevels.birds[bird];
+	const readings = Array.from({length:12}, () => meterSound(birdCall(bird,rng),sourceGain(profile))).sort((a,b)=>a-b);
+	expect(readings[11]! - readings[0]!).toBeGreaterThan(0.1);
+	expect(Math.abs(readings[6]!-profile.targetDbA)).toBeLessThan(1.5);
+});
+
+test('the Devon chorus tracks the displayed sun, season, weather and individual casements', () => {
+	const dawn = {season:'Spring',elevation:0.055,kind:'fair',wet:0} as const;
+	const calm = {x:0,z:0};
+	expect(birdActivity('robin',dawn,calm)).toBeGreaterThan(birdActivity('robin',{...dawn,elevation:0.9},calm));
+	expect(birdActivity('robin',{...dawn,season:'Winter'},calm)).toBeGreaterThan(0);
+	expect(birdActivity('chiffchaff',{...dawn,season:'Winter'},calm)).toBe(0);
+	expect(birdActivity('chiffchaff',dawn,calm)).toBeGreaterThan(0);
+	expect(birdActivity('blackbird',{...dawn,elevation:-0.4},calm)).toBe(0);
+	expect(birdActivity('robin',{...dawn,kind:'rain',wet:1},calm)).toBe(0);
+	expect(birdActivity('blackbird',dawn,{x:8,z:5})).toBe(0);
+	expect(sashTransmission(5,1,2.2)).toBeGreaterThan(sashTransmission(5,1,2.72));
+	expect(sashTransmission(5,1,2.2)).toBeGreaterThan(5*sashTransmission(5,0,2.2));
 });
