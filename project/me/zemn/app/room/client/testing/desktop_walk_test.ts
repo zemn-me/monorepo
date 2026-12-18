@@ -1530,6 +1530,31 @@ test('picking up the handset exposes working buttons and an outside tap returns 
 	}
 });
 
+test.each([[390, 844], [1440, 900]])('the handset magnifies and returns to fit at %i × %i', (width, height) => {
+	const camera = new PerspectiveCamera(60, width / height, 0.035, 160);
+	const stage = document.createElement('div');
+	Object.defineProperties(stage, {clientWidth: {value: width}, clientHeight: {value: height}});
+	const remote = new Group(), drawer = new Group();
+	drawer.add(remote);
+	const handset = holdHeatPumpRemote(remote, camera, stage);
+	handset.advance(1);
+	function projectedHeight() {
+		const top = remote.localToWorld(new Vector3(0, 0.0182, -0.085)).project(camera);
+		const foot = remote.localToWorld(new Vector3(0, 0.0182, 0.085)).project(camera);
+		return (top.y - foot.y) * height / 2;
+	}
+	const fitted = projectedHeight();
+	handset.key('+', () => {});
+	expect(projectedHeight()).toBeGreaterThan(fitted * 1.49);
+	handset.key('-', () => {});
+	expect(projectedHeight()).toBeCloseTo(fitted);
+	handset.pan(0, 20);
+	expect(projectedHeight()).toBeGreaterThan(fitted * 1.49);
+	handset.fitWhole();
+	expect(projectedHeight()).toBeCloseTo(fitted);
+	handset.close();
+});
+
 test.each([true, false])('an XR handset follows its holding hand or the visitor rig (holding hand: %s)', twoHands => {
 	const rig = new Group(), camera = new PerspectiveCamera(), controller = new Group();
 	rig.add(camera, controller);
