@@ -26,7 +26,7 @@ export function createLetterKeyboard(w: SceneWorkshop, body: HTMLTextAreaElement
 		c.fillRect(0, 0, 800, 480);
 		c.fillStyle = '#382d24';
 		c.font = '26px Georgia';
-		
+
 		function key(label: string, press: () => void, x: number, y: number, width: number, height: number) {
 			keys.push({press, x, y, width, height});
 			c.strokeStyle = '#8f7954';

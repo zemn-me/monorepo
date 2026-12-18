@@ -1431,7 +1431,11 @@ test('a sheet opened during a drawer drag prevents that drag and subsequent drag
 		scene.add(front);
 		targets.push(front);
 		scene.updateMatrixWorld(true);
-		const down = () => canvas.onpointerdown!.call(canvas, new MouseEvent('pointerdown', {clientX: 50, clientY: 50}) as PointerEvent);
+		const down = () => {
+			const event = new MouseEvent('pointerdown', {clientX: 50, clientY: 50, cancelable: true}) as PointerEvent;
+			canvas.onpointerdown!.call(canvas, event);
+			return event;
+		};
 		const release = () => canvas.onpointerup!.call(canvas, new MouseEvent('pointerup', {clientX: 50, clientY: 72}) as PointerEvent);
 		down(); release();
 		expect(drawer.open).toBe(true);
@@ -1440,7 +1444,8 @@ test('a sheet opened during a drawer drag prevents that drag and subsequent drag
 		letter.open();
 		release();
 		expect(drawer.open).toBe(false);
-		down(); release();
+		expect(down().defaultPrevented).toBe(true);
+		release();
 		expect(drawer.open).toBe(false);
 	} finally { close(); }
 });

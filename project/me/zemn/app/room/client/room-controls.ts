@@ -666,6 +666,8 @@ export function createRoomControls({
 				);
 			}
 			el.onpointerdown = e => {
+				// Keep native text input focused when a gesture misses the sheet.
+				if (letter?.active) e.preventDefault();
 				if (globeDrag) return;
 				sound?.unlock();
 				if (e.pointerType === 'mouse' && e.button === 2) {
