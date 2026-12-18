@@ -48,7 +48,7 @@ test('only unmodified reading arrows turn a held book, leaving form and browser 
 	}
 });
 
-function readingDesk() {
+function readingDesk(viewport?: { clientHeight: number }) {
 	const stage = document.createElement('div');
 	const canvas = document.createElement('canvas');
 	stage.append(canvas);
@@ -56,9 +56,10 @@ function readingDesk() {
 	document.body.append(stage);
 	const ink: string[] = [];
 	const positions = new Map<string, [number, number]>();
+	const fonts = new Map<string, string>();
 	const context = new Proxy({
 		getTransform: () => ({ a: 1, b: 0, c: 0, d: 1 }),
-		fillText: (text: string, x: number, y: number) => { ink.push(text); positions.set(text, [x, y]); },
+		fillText: (text: string, x: number, y: number) => { ink.push(text); positions.set(text, [x, y]); fonts.set(text, context.font); },
 		measureText: (text: string) => ({ width: text.length * 12 }),
 		createLinearGradient: () => ({ addColorStop() {} }),
 	}, { get: (target, key) => Reflect.get(target, key) ?? (() => {}) }) as unknown as CanvasRenderingContext2D;
@@ -74,7 +75,7 @@ function readingDesk() {
 		} };
 	};
 	const eye = new T.PerspectiveCamera();
-	const reader = createBookHandling(w, [], new T.Box3(), undefined, eye, null, new T.Group(), new T.Object3D());
+	const reader = createBookHandling(w, [], new T.Box3(), undefined, eye, null, new T.Group(), new T.Object3D(), viewport);
 	function turningFaces() {
 		const leaf = reader.held.getObjectByName('Turning leaf');
 		return leaf?.children.map(face => printed.get(((face as T.Mesh).material as T.MeshStandardMaterial).map!)!);
@@ -99,7 +100,7 @@ function readingDesk() {
 		getContext.mockRestore();
 		stage.remove();
 	}
-	return { book, stage, canvas, context, eye, ink, positions, turningFaces, frame, controls, reader, workshop: w, openToFirstSpread, close };
+	return { book, stage, canvas, context, eye, ink, positions, fonts, turningFaces, frame, controls, reader, workshop: w, openToFirstSpread, close };
 }
 
 test('cached window glass retains public print while a key register is read and revoked', async () => {
@@ -263,7 +264,7 @@ test('printed contents and individual index folios riffle through adjacent leave
 	} finally { close(); }
 });
 
-test('the tilted binding fits a portrait camera and transfers visible paper thickness across the gutter', () => {
+test('the tilted binding transfers visible paper thickness across the gutter', () => {
 	const { book, eye, reader, workshop, frame, openToFirstSpread, close } = readingDesk();
 	eye.aspect = 0.52;
 	eye.updateProjectionMatrix();
@@ -275,7 +276,9 @@ test('the tilted binding fits a portrait camera and transfers visible paper thic
 		workshop.scene.updateMatrixWorld(true);
 		const foot = reader.spread.localToWorld(new T.Vector3(0, -0.175, 0));
 		const head = reader.spread.localToWorld(new T.Vector3(0, 0.175, 0));
-		expect(foot.z - head.z).toBeGreaterThan(0.04);
+		expect(foot.z - head.z).toBeGreaterThan(0.01);
+		reader.panBook(-5000, -5000);
+		workshop.scene.updateMatrixWorld(true);
 		const point = new T.Vector3(0.3, -0.17, 0);
 		const projected = reader.spread.localToWorld(point).project(eye);
 		expect(Math.abs(projected.x)).toBeLessThan(1);
@@ -291,6 +294,38 @@ test('the tilted binding fits a portrait camera and transfers visible paper thic
 		expect(blocks[0]!.scale.z).toBeGreaterThan(thickness[0]! + 0.004);
 		expect(blocks[1]!.scale.z).toBeLessThan(thickness[1]! - 0.004);
 		expect(blocks[0]!.scale.z + blocks[1]!.scale.z).toBeCloseTo(thickness[0]! + thickness[1]!, 6);
+	} finally { close(); }
+});
+
+test('the far edge of the tilted print stays at least 16 CSS pixels high after resizing and panning', () => {
+	const viewport = { clientHeight: 768 };
+	const { book, eye, reader, workshop, fonts, frame, openToFirstSpread, close } = readingDesk(viewport);
+	book.userData.edition = edition('index', [
+		{ label: 'Index', pages: [[], []], directory: [[{ label: 'First chapter', targets: [2] }]] },
+		{ label: 'First chapter', pages: [['Text']] },
+	], 'journal');
+	try {
+		openToFirstSpread();
+		const em = Number.parseFloat(fonts.get('First chapter')!);
+		expect(em).toBeGreaterThan(0);
+		for (const [width, height] of [[1440, 900], [320, 568], [568, 320]] as const) {
+			viewport.clientHeight = height;
+			eye.aspect = width / height;
+			eye.updateProjectionMatrix();
+			frame();
+			for (const side of [-1, 1]) {
+				for (const edge of [-1, 1]) {
+					reader.panBook(-side * 5000, edge * 5000);
+					workshop.scene.updateMatrixWorld(true);
+					const corner = reader.spread.localToWorld(new T.Vector3(side * 0.31, edge * 0.175, 0)).project(eye);
+					expect(Math.abs(corner.x)).toBeLessThan(1);
+					expect(Math.abs(corner.y)).toBeLessThan(1);
+					const head = reader.spread.localToWorld(new T.Vector3(side * 0.31, 0.175, 0)).project(eye);
+					const baseline = reader.spread.localToWorld(new T.Vector3(side * 0.31, 0.175 - 0.35 * em / 864, 0)).project(eye);
+					expect((head.y - baseline.y) * height / 2).toBeGreaterThanOrEqual(16);
+				}
+			}
+		}
 	} finally { close(); }
 });
 

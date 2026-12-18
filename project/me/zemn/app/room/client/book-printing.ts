@@ -1,6 +1,9 @@
 import type { BookSpread } from './book-layout.js';
 import { wrap } from './book-layout.js';
 
+// Directory entries are the smallest principal reading type in the book.
+export const directoryTypePixels = 27;
+
 export interface PrintedLink {
 	label: string;
 	x: number;
@@ -66,13 +69,13 @@ export function printBookMatter(
 		c.textAlign = 'left';
 		rows.forEach((row, i) => {
 			const y = 164 + i * 108;
-			c.font = '27px Georgia';
+			c.font = directoryTypePixels + 'px Georgia';
 			const folios = row.targets.map(t => String(2 * t));
 			const fields = folios.map(f => c.measureText(f).width + 20);
 			const refWidth = fields.reduce((sum, w) => sum + w, 0);
 			const textWidth = 632 - refWidth - 22;
 			const lines = wrap(c, row.label, textWidth);
-			const fontSize = Math.min(27, Math.floor(54 / lines.length));
+			const fontSize = Math.min(directoryTypePixels, Math.floor(54 / lines.length));
 			c.font = fontSize + 'px Georgia';
 			lines.forEach((line, j) =>
 				c.fillText(line, x, y + j * (fontSize + 2), textWidth)
@@ -89,7 +92,7 @@ export function printBookMatter(
 				c.fillStyle = '#362e23';
 			}
 			let refX = x + 640 - refWidth;
-			c.font = '27px Georgia';
+			c.font = directoryTypePixels + 'px Georgia';
 			for (const [k, t] of row.targets.entries()) {
 				c.fillText(folios[k]!, refX, y);
 				links?.push({

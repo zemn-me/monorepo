@@ -244,7 +244,8 @@ export async function createReadingRoom(
 		camera,
 		sound,
 		rig,
-		floorTarget
+		floorTarget,
+		stage
 	);
 	const bureauLight = buildBureauLight(workshop, targets, lighting.electric);
 	const [grass, path, grassNormal, pathNormal, boards, slate, stone, wood, brick, brickNormal, bare, leaf, fields, hay, bankStone, bankStoneNormal, thornLeaves, fieldwork, haycut] = outdoorMaps;

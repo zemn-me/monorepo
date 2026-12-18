@@ -93,6 +93,7 @@ async function desktopRoom() {
 		held, spread,
 		get page() { return page; },
 		readSpread() { page++; },
+		panBook() { return false; },
 		readKey() { return false; },
 		isReading: false,
 		putDownBook() {

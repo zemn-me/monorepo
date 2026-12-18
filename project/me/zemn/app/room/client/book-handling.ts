@@ -1,7 +1,8 @@
 import { createEndpaperPrinter } from './endpaper.js';
 import type { BookSpread } from './book-layout.js';
-import { printBookMatter, type PrintedLink } from './book-printing.js';
+import { directoryTypePixels, printBookMatter, type PrintedLink } from './book-printing.js';
 import type { StudyAudio } from './room-audio.js';
+import { frameReadingSurface } from './reading-distance.js';
 import { firstSolidHit } from './room-raycast.js';
 import { turningLeaf } from './page-turn.js';
 import { createReadingBinding } from './book-binding.js';
@@ -16,7 +17,8 @@ export function createBookHandling(
 	camera: T.PerspectiveCamera,
 	sound: StudyAudio,
 	rig: T.Object3D,
-	floorTarget: T.Object3D
+	floorTarget: T.Object3D,
+	viewport?: Pick<HTMLElement, 'clientHeight'>
 ) {
 	const { scene, mat, surface } = workshop;
 	const held = new T.Group();
@@ -39,6 +41,10 @@ export function createBookHandling(
 		leafTime = 0,
 		leafBent = false,
 		leafDurationSeconds = 0;
+	let screenFrame: ReturnType<typeof frameReadingSurface> | undefined;
+	let screenHeight = 0, screenAspect = 0;
+	let framedOpening: BookSpread | undefined;
+	const pan = new T.Vector2();
 	const pendingSpreads: number[] = [];
 	const rapidLeafSeconds = 0.08;
 	let referenceTarget: number | undefined;
@@ -80,6 +86,12 @@ export function createBookHandling(
 				c.strokeRect(selected.x - 2, selected.y - 2, selected.width + 4, 46);
 			}
 		});
+		if (screenFrame && (screenFrame.panX || screenFrame.panY) && framedOpening !== spreads[spreadIndex]) {
+			framedOpening = spreads[spreadIndex];
+			const rightOnly = !framedOpening?.pages[0]?.length && !!framedOpening?.pages[1]?.length;
+			pan.set(rightOnly ? -screenFrame.panX : screenFrame.panX, -screenFrame.panY);
+			screenPose();
+		}
 		source.userData.readRegisterPage?.(spreadIndex);
 	}
 	function drawSpread(
@@ -187,6 +199,8 @@ export function createBookHandling(
 		openRequested = false;
 		spreads = [];
 		source = null;
+		screenFrame = undefined;
+		framedOpening = undefined;
 		held.visible = false;
 		scene.attach(held);
 	}
@@ -224,6 +238,38 @@ export function createBookHandling(
 			}
 		}
 		return T.MathUtils.clamp(fraction, 0.1, 1);
+	}
+	function screenPose() {
+		if (!source || !screenFrame) return;
+		const frame = screenFrame;
+		const ed = source.userData.edition;
+		const origin = camera.getWorldPosition(new T.Vector3());
+		camera.getWorldQuaternion(held.quaternion);
+		held.position.set(pan.x, pan.y, -frame.distance).applyQuaternion(held.quaternion).add(origin);
+		held.rotateX(frame.pitch);
+		const clearance = readingClearance(camera, held.position, held.quaternion, 2 * ed.width * frame.scale, ed.height * frame.scale);
+		held.position.lerp(origin, 1 - clearance);
+		held.scale.setScalar(frame.scale * clearance);
+	}
+	function frameScreenBook() {
+		if (!source) return;
+		const ed = source.userData.edition;
+		screenHeight = viewport?.clientHeight || window.innerHeight;
+		screenAspect = camera.aspect;
+		screenFrame = frameReadingSurface({
+			width: 2 * ed.width, height: ed.height, typeHeight: ed.trimHeight * directoryTypePixels / sheet.height,
+			pitch: -0.48, fov: camera.getEffectiveFOV(), aspect: camera.aspect, viewportHeight: screenHeight, near: camera.near,
+		});
+		pan.clamp(new T.Vector2(-screenFrame.panX, -screenFrame.panY), new T.Vector2(screenFrame.panX, screenFrame.panY));
+		screenPose();
+	}
+	function panBook(dx: number, dy: number) {
+		if (phase !== 'reading' || !screenFrame || !(screenFrame.panX || screenFrame.panY)) return false;
+		const unitsPerPixel = 2 * screenFrame.distance * Math.tan(T.MathUtils.degToRad(camera.getEffectiveFOV() / 2)) / screenHeight;
+		pan.x = T.MathUtils.clamp(pan.x + dx * unitsPerPixel, -screenFrame.panX, screenFrame.panX);
+		pan.y = T.MathUtils.clamp(pan.y - dy * unitsPerPixel, -screenFrame.panY, screenFrame.panY);
+		screenPose();
+		return true;
 	}
 	function openItem(obj: T.Object3D, controller: T.Object3D | null, eye: T.Object3D = camera) {
 		returnItem();
@@ -263,21 +309,15 @@ export function createBookHandling(
 					height
 				) === 1;
 		}
-		if (!inHand) {
+		if (!session) {
+			scene.add(held);
+			pan.set(0, 0);
+			frameScreenBook();
+		} else if (!inHand) {
 			scene.add(held);
 			eye.getWorldQuaternion(held.quaternion);
 			const origin = eye.getWorldPosition(new T.Vector3());
-			// Tip the head away from the eye to expose the bottom edges of both stacks.
-			const pitch = -0.48;
-			const nearEdge = height / 2 * Math.sin(-pitch);
-			const halfFov = Math.tan(T.MathUtils.degToRad(camera.fov / 2));
-			const distance = session
-				? 0.48
-				: Math.max(
-						0.42,
-						nearEdge + (width * 0.56) / (halfFov * camera.aspect),
-						nearEdge + (0.018 + height * 0.56 * Math.cos(pitch)) / halfFov
-					);
+			const pitch = -0.48, distance = 0.48;
 			held.position
 				.set(0, -0.018, -distance)
 				.applyQuaternion(held.quaternion)
@@ -294,7 +334,7 @@ export function createBookHandling(
 			held.scale.setScalar(clearance);
 			// A world-locked XR book moves with virtual locomotion while
 			// the reader can still lean and look around it.
-			if (session) rig.attach(held);
+			rig.attach(held);
 		}
 		openFormat.visible = false;
 		binding.fold(0);
@@ -362,6 +402,8 @@ export function createBookHandling(
 				printHeld();
 			}
 		}
+		if (screenFrame && (camera.aspect !== screenAspect || (viewport?.clientHeight || window.innerHeight) !== screenHeight))
+			frameScreenBook();
 		if (source) {
 			const back = endpapers.advance();
 			if (back !== undefined && !leaf && spreads[spreadIndex]?.endpaper &&
@@ -496,6 +538,15 @@ export function createBookHandling(
 			turnPage(key === 'ArrowRight' ? 1 : -1, repeating);
 			return true;
 		}
+		if (source && screenFrame && !returnRequested) {
+			const step = screenHeight / 4;
+			switch (key.toLowerCase()) {
+				case 'a': return panBook(step, 0);
+				case 'd': return panBook(-step, 0);
+				case 'w': return panBook(0, step);
+				case 's': return panBook(0, -step);
+			}
+		}
 		if (!source || leaf || phase !== 'reading' || !keyboardLinks.length) return false;
 		if (key === 'Enter' && keyboardLinks[selectedLink]) {
 			follow(keyboardLinks[selectedLink]!);
@@ -506,7 +557,15 @@ export function createBookHandling(
 		selectedLink = key === 'ArrowDown' ? (selectedLink + 1) % count :
 			(selectedLink < 0 ? count - 1 : (selectedLink + count - 1) % count);
 		printHeld();
-		return keyboardLinks[selectedLink]!.label;
+		const selected = keyboardLinks[selectedLink]!;
+		if (screenFrame && (screenFrame.panX || screenFrame.panY)) {
+			const edition = source.userData.edition;
+			const x = (0.5 - (selected.x + selected.width / 2) / sheet.width) * 2 * edition.trimWidth * screenFrame.scale;
+			const y = (selected.y / sheet.height - 0.5) * edition.trimHeight * Math.cos(screenFrame.pitch) * screenFrame.scale;
+			pan.set(T.MathUtils.clamp(x, -screenFrame.panX, screenFrame.panX), T.MathUtils.clamp(y, -screenFrame.panY, screenFrame.panY));
+			screenPose();
+		}
+		return selected.label;
 	}
 	function readSpread(u: number, v: number) {
 		if (phase !== 'reading' || leaf) {
@@ -546,6 +605,7 @@ export function createBookHandling(
 			return true;
 		},
 		openItem,
+		panBook,
 		readSpread,
 		readKey,
 		turnPage,

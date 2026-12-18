@@ -337,7 +337,7 @@ export function Room({ createReadingRoom, createStudyAudio }: {
 				className={style.viewer}
 			>
 				<div ref={stage} className={style.stage}
-					data-reading-help={roomText(languages)('Left and right turn pages. Up and down select links. Enter follows a link.')}
+					data-reading-help={roomText(languages)('Left and right turn pages. Up and down select links. Enter follows a link. Drag or use WASD to pan a close page.')}
 					data-keyboard-help={roomText(languages)('WASD to walk. Arrow keys to aim. Enter to use.')} />
 				{entrance === 'dialog' && loading}
 				<button type="button" ref={headsetButton} hidden>
