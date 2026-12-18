@@ -326,8 +326,8 @@ export function Room({ createReadingRoom, createStudyAudio }: {
 				<TimeEye ref={clockMark} />
 				<HeraldicShield
 					ref={shield}
-					fill="#302e25"
-					fieldColor="#ead9a8"
+					fill="#000"
+					fieldColor="#fff"
 				/>
 			</div>
 			<div ref={overlay} data-letter-overlay="">{entrance === 'page' && loading}</div>
