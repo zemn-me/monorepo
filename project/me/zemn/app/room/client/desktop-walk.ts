@@ -13,7 +13,8 @@ export function desktopWalk(
 	step: (x: number, z: number, motion: StepMotion, heading: T.Quaternion) => void,
 	readKey: (key: string, repeating?: boolean) => boolean | string,
 	activate: (time: number) => void,
-	moveHeldObject?: (event: MouseEvent) => boolean
+	moveHeldObject?: (event: MouseEvent) => boolean,
+	readingHelp = () => canvas.parentElement?.dataset.readingHelp
 ) {
 	canvas.tabIndex = 0;
 	const stage = canvas.parentElement!;
@@ -21,13 +22,13 @@ export function desktopWalk(
 	selection.dataset.printedLink = '';
 	selection.setAttribute('aria-live', 'polite');
 	stage.append(selection);
-	let readingMode: boolean | undefined;
+	let previousHelp: string | undefined;
 	let heldArrow: {key: string; start: number; next: number} | undefined;
 	function updateHelp(reading: boolean) {
-		if (readingMode === reading) return;
-		readingMode = reading;
+		const help = reading ? readingHelp() : stage.dataset.keyboardHelp;
+		if (help === previousHelp) return;
+		previousHelp = help;
 		selection.textContent = '';
-		const help = reading ? stage.dataset.readingHelp : stage.dataset.keyboardHelp;
 		if (help) canvas.setAttribute('aria-description', help);
 	}
 	updateHelp(isReading());
@@ -170,7 +171,7 @@ export function desktopWalk(
 				}
 				const result = readKey(e.key);
 				if (result) {
-					if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+					if (result === true && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
 						const start = frameTime(e.timeStamp);
 						heldArrow = { key: e.key, start, next: start + 400 };
 					}
