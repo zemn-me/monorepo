@@ -43,7 +43,7 @@ export function createBookHandling(
 		leafDurationSeconds = 0;
 	let screenFrame: ReturnType<typeof frameReadingSurface> | undefined;
 	let magnified = false;
-	let screenClearance = 1, roomNear = camera.near;
+	let screenCentreY = 0, screenClearance = 1, roomNear = camera.near;
 	let screenHeight = 0, screenAspect = 0, printedType = detailTypePixels;
 	let framedOpening: BookSpread | undefined;
 	const pan = new T.Vector2();
@@ -267,11 +267,7 @@ export function createBookHandling(
 		const frame = screenFrame;
 		const origin = camera.getWorldPosition(new T.Vector3());
 		camera.getWorldQuaternion(held.quaternion);
-		// Perspective enlarges the nearer foot of the tilted spread. Centre
-		// its projected outline rather than its physical midpoint.
-		const halfHeight = source.userData.edition.height * frame.scale / 2;
-		const centreY = magnified ? 0 : -(halfHeight ** 2) * Math.sin(frame.pitch) * Math.cos(frame.pitch) / frame.distance;
-		held.position.set(pan.x, pan.y + centreY, -frame.distance).multiplyScalar(screenClearance)
+		held.position.set(pan.x, pan.y + screenCentreY, -frame.distance).multiplyScalar(screenClearance)
 			.applyQuaternion(held.quaternion).add(origin);
 		held.rotateX(frame.pitch);
 		held.scale.setScalar(frame.scale * screenClearance);
@@ -311,7 +307,10 @@ export function createBookHandling(
 		const { distance, scale, pitch, panX, panY } = screenFrame;
 		const halfHeight = ed.height * scale / 2;
 		const edgeDepth = halfHeight * Math.abs(Math.sin(pitch));
-		const center = camera.localToWorld(new T.Vector3(0, 0, -distance - edgeDepth));
+		// Centre the projected outline of the tilted spread. Its nearer foot
+		// projects larger than its head. Probe the same shifted envelope.
+		screenCentreY = magnified ? 0 : -(halfHeight ** 2) * Math.sin(pitch) * Math.cos(pitch) / distance;
+		const center = camera.localToWorld(new T.Vector3(0, screenCentreY, -distance - edgeDepth));
 		screenClearance = readingClearance(camera, center, camera.getWorldQuaternion(new T.Quaternion()),
 			2 * (ed.width * scale + panX), 2 * (halfHeight * Math.cos(pitch) + panY));
 		// If the room forces the book inside the usual near plane, retain
