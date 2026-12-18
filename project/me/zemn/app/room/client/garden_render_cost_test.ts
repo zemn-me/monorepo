@@ -1,3 +1,4 @@
+import { terrainEdge, diffractionLoss } from './train-propagation.js';
 import { trainSeconds } from './railway.js';
 import { gardenWindowView } from './garden-visibility.js';
 import { banks } from '#root/project/me/zemn/app/room/terrain/farway-relief.js';
@@ -611,6 +612,23 @@ test('annual fruiting wood tapers from its branch collar to the terminal buds', 
 		}
 	}
 	expect(lateralCount).toBeGreaterThan(0);
+});
+
+test('a listener behind the surveyed Devon hedge bank hears its extra diffraction', () => {
+	const {scene,garden} = plantedGarden();
+	scene.updateMatrixWorld(true);
+	const turf = scene.getObjectByName('Estate pasture')!;
+	const ray = new T.Raycaster(new T.Vector3(),new T.Vector3(0,-1,0));
+	const pasture = (x:number,z:number) => {
+		ray.ray.origin.set(x,100,z);
+		return ray.intersectObject(turf)[0]!.point.y;
+	};
+	const x = 31, z = -49;
+	const ear = {x:x-2,y:pasture(x-2,z)+0.25,z};
+	const chimney = {x:x+2,y:pasture(x+2,z)+0.25,z};
+	const withoutBank = diffractionLoss(terrainEdge(ear,chimney,pasture),1000,343);
+	const withBank = diffractionLoss(terrainEdge(ear,chimney,garden.terrainHeight),1000,343);
+	expect(withBank).toBeGreaterThan(withoutBank+3);
 });
 
 test('walking samples the installed tread, deck, path and pasture under the shoe', () => {
