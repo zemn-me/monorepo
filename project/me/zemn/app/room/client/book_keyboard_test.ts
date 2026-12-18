@@ -1,5 +1,6 @@
 import { visitorLayer } from './visitor-layer.js';
 import { windowReflection } from './window-weather.js';
+import { openWikiBook } from './wiki-book.js';
 import { fitRegisterCabinet } from './register-cabinet.js';
 import { expect, jest, test } from '@jest/globals';
 import * as T from 'three';
@@ -174,6 +175,56 @@ test('the private wiki opens selected articles, follows printed references and d
 		await Promise.resolve(); frame();
 		expect(book.userData.edition).toBeUndefined();
 		expect(ink).not.toContain('Late private text');
+	} finally { close(); }
+});
+
+test.each(['missing', 'failed'])('a %s wiki article links back to its printed index', async failure => {
+	const { book, reader, frame, openToFirstSpread, close } = readingDesk();
+	const wiki = {
+		async index() { return { pages: [{ id: 'garden', title: 'Garden', kind: 'place' as const, aliases: [] }], hasEntries: true }; },
+		async page() {
+			if (failure === 'failed') throw new Error('Offline');
+			return null;
+		},
+	};
+	try {
+		const prefetch = await openWikiBook(wiki, new AbortController().signal, () => true,
+			spreads => { book.userData.edition = edition('wiki', spreads, 'journal'); }, () => {}, key => key, ['en']);
+		prefetch!(0);
+		await Promise.resolve();
+		openToFirstSpread();
+		reader.turnPage(1); frame();
+		reader.turnPage(1); frame();
+		expect(reader.readKey('ArrowDown')).toBe('Index');
+		reader.readKey('Enter'); frame(); frame();
+		expect(reader.readKey('ArrowDown')).toBe('Garden · 6');
+	} finally { close(); }
+});
+
+test('a backward index jump cancels a pending forward turn when the next chapter arrives', () => {
+	const { book, reader, turningFaces, frame, openToFirstSpread, close } = readingDesk();
+	const waiting: BookSpread = { label: 'Later article', pages: [[]], loading: 'continuation' };
+	const contents: BookSpread[] = [
+		{ label: 'Index', pages: [['Directory']] },
+		{ label: 'Earlier article', pages: [['Earlier text']] },
+		{ label: 'Current article', pages: [['Index']], links: [{ page: 0, line: 0, label: 'Index', href: 'all', folio: 2 }] },
+		waiting,
+	];
+	book.userData.canRead = () => true;
+	book.userData.edition = edition('wiki', contents, 'journal');
+	try {
+		openToFirstSpread();
+		reader.turnPage(1); frame(); reader.turnPage(1); frame();
+		reader.turnPage(1);
+		expect(reader.readKey('ArrowDown')).toBe('Index');
+		reader.readKey('Enter');
+		expect(turningFaces()?.[1]?.[0]).toBe('Earlier article');
+		const now = performance.now();
+		reader.animate(now + 40);
+		waiting.loading = false;
+		book.userData.edition = edition('wiki', contents, 'journal');
+		reader.animate(now + 100);
+		expect(turningFaces()?.[1]?.[0]).toBe('Index');
 	} finally { close(); }
 });
 

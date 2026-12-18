@@ -9,7 +9,9 @@ type Wiki = ReturnType<typeof journalWikiReader>;
 type Article = NonNullable<Awaited<ReturnType<Wiki['page']>>>;
 type Paragraph = string | { label: string; href: string };
 
-function articleParagraphs(page: Article, titles: Map<string, string>, text: (key: Inscription) => string, languages: readonly string[]) {
+function articleParagraphs(page: Article | null, titles: Map<string, string>, text: (key: Inscription) => string, languages: readonly string[]) {
+	const back = { label: text('Index'), href: 'all' };
+	if (!page) return [text('Article unavailable.'), back];
 	const paragraphs: Paragraph[] = [page.title];
 	if (page.aliases.length) paragraphs.push(text('Also known as') + ' · ' + page.aliases.join(', '));
 	const references = new Set<string>();
@@ -39,7 +41,7 @@ function articleParagraphs(page: Article, titles: Map<string, string>, text: (ke
 	}
 	if (references.size) paragraphs.push(text('See also'));
 	for (const id of references) paragraphs.push({ label: titles.get(id)!, href: id });
-	paragraphs.push({ label: text('Index'), href: 'all' });
+	paragraphs.push(back);
 	return paragraphs;
 }
 
@@ -79,12 +81,11 @@ export async function openWikiBook(wiki: Wiki, signal: AbortSignal, current: () 
 		try {
 			const article = await wiki.page(chapter.id, signal);
 			if (!current()) return;
-			pages = paginate(measure, chapter.title, article
-				? articleParagraphs(article, titles, text, languages) : [text('Article unavailable.')]);
+			pages = paginate(measure, chapter.title, articleParagraphs(article, titles, text, languages));
 		} catch (error) {
 			if (!current()) return;
 			if (error instanceof DOMException && error.name === 'NotAllowedError') { clear(); return; }
-			pages = paginate(measure, chapter.title, [text('Article unavailable.')]);
+			pages = paginate(measure, chapter.title, articleParagraphs(null, titles, text, languages));
 		}
 		// Keep the first leaf's identity so a held opening or a folio in flight
 		// follows its chapter when another article gains continuation leaves.

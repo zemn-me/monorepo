@@ -611,6 +611,7 @@ export function createBookHandling(
 	}
 	function follow(link: PrintedLink) {
 		if (link.folio !== undefined) {
+			waitingForNextSpread = false;
 			referenceFolio = link.folio;
 			if (referencedSpread() === spreadIndex) {
 				if (screenFrame) { alignOpening(); screenPose(); }
