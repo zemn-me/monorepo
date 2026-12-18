@@ -42,6 +42,7 @@ export function createBookHandling(
 		leafBent = false,
 		leafDurationSeconds = 0;
 	let screenFrame: ReturnType<typeof frameReadingSurface> | undefined;
+	let screenClearance = 1;
 	let screenHeight = 0, screenAspect = 0, printedType = detailTypePixels;
 	let framedOpening: BookSpread | undefined;
 	const pan = new T.Vector2();
@@ -245,14 +246,12 @@ export function createBookHandling(
 	function screenPose() {
 		if (!source || !screenFrame) return;
 		const frame = screenFrame;
-		const ed = source.userData.edition;
 		const origin = camera.getWorldPosition(new T.Vector3());
 		camera.getWorldQuaternion(held.quaternion);
-		held.position.set(pan.x, pan.y, -frame.distance).applyQuaternion(held.quaternion).add(origin);
+		held.position.set(pan.x, pan.y, -frame.distance).multiplyScalar(screenClearance)
+			.applyQuaternion(held.quaternion).add(origin);
 		held.rotateX(frame.pitch);
-		const clearance = readingClearance(camera, held.position, held.quaternion, 2 * ed.width * frame.scale, ed.height * frame.scale);
-		held.position.lerp(origin, 1 - clearance);
-		held.scale.setScalar(frame.scale * clearance);
+		held.scale.setScalar(frame.scale * screenClearance);
 	}
 	function alignOpening() {
 		if (!screenFrame || !source) return;
@@ -277,6 +276,13 @@ export function createBookHandling(
 			width: 2 * ed.width, height: ed.height, typeHeight: ed.trimHeight * printedType / sheet.height,
 			pitch: -0.48, fov: camera.getEffectiveFOV(), aspect: camera.aspect, viewportHeight: screenHeight, near: camera.near,
 		});
+		// Probe the far face of the entire pan envelope once. Every pose during
+		// a drag shares the resulting clearance and the same apparent type size.
+		const { distance, scale, pitch, panX, panY } = screenFrame;
+		const halfHeight = ed.height * scale / 2;
+		const center = camera.localToWorld(new T.Vector3(0, 0, -distance - halfHeight * Math.abs(Math.sin(pitch))));
+		screenClearance = readingClearance(camera, center, camera.getWorldQuaternion(new T.Quaternion()),
+			2 * (ed.width * scale + panX), 2 * (halfHeight * Math.cos(pitch) + panY));
 		alignOpening();
 		screenPose();
 	}
