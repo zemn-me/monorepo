@@ -42,7 +42,7 @@ export function letterPaper(w: SceneWorkshop, body: HTMLTextAreaElement, back: H
 			if (/\s/u.test(ch)) space = value.length;
 		}
 		lines.push({start, value});
-		const caret = body.selectionEnd;
+		const caret = body.selectionDirection === 'backward' ? body.selectionStart : body.selectionEnd;
 		const caretLine = lines.findLastIndex(line => line.start <= caret);
 		page = Math.floor(Math.max(0, caretLine) / rows);
 		for (const [i, line] of lines.slice(page * rows, (page + 1) * rows).entries()) {

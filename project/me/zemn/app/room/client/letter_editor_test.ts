@@ -61,6 +61,23 @@ test('a dated sheet carries editable correspondence and dispatches only when sea
 	} finally { editor.dispose(); root.remove(); }
 });
 
+test('the sheet follows the moving end of a selection across a page break', () => {
+	const {w, root, ink} = writingDesk();
+	const editor = createLetterEditor(w, root, new VisitorLetterDraft(), 'owner@example.org', undefined);
+	try {
+		editor.open(new T.PerspectiveCamera());
+		const body = root.querySelector('textarea')!;
+		body.value = Array.from({length: 20}, (_, i) => 'Line ' + (i + 1)).join('\n');
+		for (const direction of ['forward', 'backward'] as const) {
+			ink.clear();
+			body.setSelectionRange(0, body.value.length, direction);
+			body.dispatchEvent(new Event('selectionchange'));
+			expect(ink.has('Line 1')).toBe(direction === 'backward');
+			expect(ink.has('Line 20')).toBe(direction === 'forward');
+		}
+	} finally { editor.dispose(); root.remove(); }
+});
+
 test('a visitor change clears the private sheet and the prepared mail handoff', () => {
 	const {w, root} = writingDesk();
 	const draft = new VisitorLetterDraft();
