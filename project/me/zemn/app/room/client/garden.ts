@@ -1,3 +1,4 @@
+import { climateTransition } from './climate-transition.js';
 import { cloudShader, nightSky as nightSkyRenderer } from './night-sky.js';
 import { coverHalfSpan, fieldworkHalfSpan } from '#root/project/me/zemn/app/room/terrain/farway-relief.js';
 import { grazingHerd } from './grazing-herd.js';
@@ -17,18 +18,6 @@ import { buildRailway } from './railway.js';
 import { ImprovedNoise } from 'three/addons/math/ImprovedNoise.js';
 import type { Wind } from './wind.js';
 import type { Climate } from './weather.js';
-
-// Looking out through the sash faces south. World +X is west and +Z is north.
-export function solarDirection(latitude: number, dec: number, ha: number) {
-	const lat = (latitude * Math.PI) / 180;
-	return new T.Vector3(
-		Math.cos(dec) * Math.sin(ha),
-		Math.sin(lat) * Math.sin(dec) +
-			Math.cos(lat) * Math.cos(dec) * Math.cos(ha),
-		Math.cos(lat) * Math.sin(dec) -
-			Math.sin(lat) * Math.cos(dec) * Math.cos(ha)
-	);
-}
 
 const height = (x: number, z: number) => valleyHeight(x,z,
 	-0.74 +
@@ -1146,9 +1135,9 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 		};
 	}
 	const celestial = nightSkyRenderer();
+	const transition = climateTransition(celestial);
 	const uniforms = {
 		...celestial.uniforms,
-		solar: { value: new T.Vector3() },
 		day: daylight,
 		nightSky,
 		warm: { value: 0 },
@@ -1161,7 +1150,7 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 			depthWrite: false,
 			uniforms,
 			vertexShader: `varying vec3 sight; void main(){sight=position;vec4 p=projectionMatrix*vec4(mat3(viewMatrix)*position,1.);gl_Position=p.xyww;}`,
-			fragmentShader: `varying vec3 sight;uniform vec3 solar,nightSky;uniform float day,warm,beam,night,moonRadius,meteorLight;
+			fragmentShader: `varying vec3 sight;uniform vec3 solar,nightSky;uniform float day,warm,beam,night,solarRadius,solarVisibility,moonRadius,meteorLight;
 		uniform vec3 moon,moonSun,meteorHead,meteorTail;
 		${cloudShader}
 		void main(){vec3 d=normalize(sight);float alt=max(d.y,0.);vec3 sky=mix(vec3(.61,.74,.84),vec3(.105,.32,.68),sqrt(alt));
@@ -1169,9 +1158,9 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 		sky=mix(sky,vec3(1.,.46,.20),warm*exp(-5.*alt)*(.12+.8*towardsSun*towardsSun));float field=cloudField(d);
 		float cover=cloudCover(field);
 		sky=mix(sky,mix(vec3(.32,.39,.46),vec3(.9,.89,.84),field),cover);
-		// Chord distance on the celestial sphere. The solar radius subtends 16 arcminutes.
-		float angle=length(d-solar), radius=.00465;
-		float pixel=max(fwidth(angle),.00001);
+		// Chord distance on the celestial sphere. Both apparent radii vary with observer distance.
+		float angle=length(d-solar), radius=solarRadius;
+		float pixel=max(length(fwidth(d)),.00001);
 		float disc=1.-smoothstep(radius-.5*pixel,radius+.5*pixel,angle);
 		float mu=sqrt(max(0.,1.-angle*angle/(radius*radius)));
 		vec3 sunColor=mix(vec3(1.,.94,.80),vec3(1.,.49,.22),warm);
@@ -1187,12 +1176,16 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 		float moonlight=max(0.,moon.y)*(.5-.5*dot(moon,moonSun));
 		vec3 cloudGlow=vec3(.012,.013,.015)*(.6+.8*field+2.*moonlight);
 		vec3 light=mix(nightSky+cover*cloudGlow,sky,day);
-		light+=beam*sunColor*(12.*disc*(.42+.58*mu)*clearSky*clearSky+
-			aureole*clearSky);
 		// Project the visible lunar hemisphere and light its surface from the Sun.
 		vec3 offset=d-moon;
-		float lunarAngle=length(offset), lunarPixel=max(fwidth(lunarAngle),.00001);
-		float lunarDisc=1.-smoothstep(moonRadius-.5*lunarPixel,moonRadius+.5*lunarPixel,lunarAngle);
+		float lunarAngle=length(offset);
+		float lunarDisc=1.-smoothstep(moonRadius-.5*pixel,moonRadius+.5*pixel,lunarAngle);
+		// At totality the subpixel edges can overlap in a wide-angle view.
+		float visibleDisc=solarVisibility>0. ? max(disc-lunarDisc,0.) : 0.;
+		light+=beam*sunColor*(12.*visibleDisc*(.42+.58*mu)*clearSky*clearSky+
+			aureole*clearSky*solarVisibility);
+		// During totality the faint outer corona remains beyond the lunar limb.
+		if(solarVisibility<1.) light+=beam*sunColor*.18*(1.-solarVisibility)*(1.-lunarDisc)*clearSky*exp(-max(0.,angle/radius-1.)*2.);
 		float above=smoothstep(-.002,.025,d.y);
 		if(lunarDisc>0.){
 			vec3 radial=(offset-moon*dot(offset,moon))/max(.0001,moonRadius);
@@ -1247,6 +1240,7 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 	return {
 		target,
 		advanceTrain,
+		transition,
 		terrainHeight: groundHeight,
 		groundTarget,
 		setPassage(open:boolean) {
@@ -1278,18 +1272,17 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 			probeSky.intensity = light.intensity;
 		},
 		update(
-			w: Climate,
 			date: Date,
 			renderer: T.WebGLRenderer,
 			sun: T.DirectionalLight,
 			skyLight: T.HemisphereLight,
-			direction: T.Vector3,
 			refreshProbe: boolean
 		) {
-			celestial.update(w.skyEpoch, w.latitude, w.longitude);
-			uniforms.night.value = (1-T.MathUtils.smoothstep(direction.y, -.22, -.025)) * (1-.9*w.mist);
+			const {current: w, sun: direction} = transition;
+			const darkness = 1 - T.MathUtils.smoothstep(direction.y, -.22, -.025);
+			const totality = 1 - T.MathUtils.smoothstep(uniforms.solarVisibility.value, 0, .02);
+			uniforms.night.value = Math.max(darkness, .35 * totality) * (1-.9*w.mist);
 			celestial.points.visible = uniforms.night.value > .002;
-			uniforms.solar.value.copy(direction);
 			uniforms.day.value = w.daylight;
 			uniforms.cloud.value = w.cloud;
 			uniforms.warm.value = w.twilight;
@@ -1299,7 +1292,7 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 			sun.position
 				.copy(sun.target.position)
 				.addScaledVector(direction, 14);
-			sun.intensity = 4 * uniforms.beam.value;
+			sun.intensity = 4 * uniforms.beam.value * uniforms.solarVisibility.value;
 			// The registered light needs a complete comparison texture even in
 			// darkness. Once allocated, its depth only matters under direct sun.
 			if (sun.intensity === 0 && gardenSun.shadow.map) {

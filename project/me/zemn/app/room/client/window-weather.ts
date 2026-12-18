@@ -6,7 +6,6 @@ import { windowSill, windowHead } from './room-dimensions.js';
 import { createSillRain } from './sill-rain.js';
 import type { Wind } from './wind.js';
 import type { buildSashWindow } from './sash-window.js';
-import { climateTransition } from './climate-transition.js';
 import type { Climate, LocalEnvironment } from './weather.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
@@ -189,7 +188,7 @@ export function buildWindowWeather(
 		for (let face = 0; face < captureCount; face++) updateRoomReflection(now, true);
 	}
 	const sillRain = windows.map(window => createSillRain(window));
-	const transition = climateTransition();
+	const { transition } = garden;
 	let climate: Climate, climateDate: Date;
 	let progress = 1;
 	function updateClimate(
@@ -221,15 +220,7 @@ export function buildWindowWeather(
 		);
 		scene.environmentIntensity = 1;
 		sun.color.setRGB(1, 0.91 - 0.29 * w.twilight, 0.79 - 0.34 * w.twilight);
-		garden.update(
-			w,
-			climateDate,
-			renderer,
-			sun,
-			skyLight,
-			transition.sun,
-			!transition.moving
-		);
+		garden.update(climateDate, renderer, sun, skyLight, !transition.moving);
 	}
 	function falling(now: number, elapsed: number, wind: Wind) {
 		const w = transition.current;

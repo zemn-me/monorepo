@@ -1,10 +1,9 @@
 import * as T from 'three';
 import type { Climate } from './weather.js';
-import { solarDirection } from './garden.js';
+import type { nightSky } from './night-sky.js';
 
 // A fixed duration gives the same arrival time at every display refresh rate.
 export const transitionMilliseconds = 1600;
-const identity = new T.Quaternion();
 
 function aroundDial(from: number, to: number, period: number, mix: number) {
 	const delta =
@@ -13,15 +12,18 @@ function aroundDial(from: number, to: number, period: number, mix: number) {
 	return T.MathUtils.euclideanModulo(from + mix * delta, period);
 }
 
-export function climateTransition() {
+export function climateTransition(sky: ReturnType<typeof nightSky>) {
 	let start: Climate, target: Climate, current: Climate;
 	let since: number,
 		moving = false;
-	const sun = new T.Vector3(),
-		fromSun = new T.Vector3(),
-		toSun = new T.Vector3();
-	const arc = new T.Quaternion(),
-		rotation = new T.Quaternion();
+	let illuminated: Climate;
+	function illuminate(mix: number) {
+		sky.update(target, mix);
+		const visible = sky.uniforms.solarVisibility.value;
+		illuminated = visible === 1 ? current : {
+			...current, daylight: current.daylight * T.MathUtils.lerp(.014, 1, visible),
+		};
+	}
 	function sample(now: number) {
 		if (!moving) return 1;
 		const t = T.MathUtils.clamp(
@@ -32,12 +34,10 @@ export function climateTransition() {
 		const mix = t * t * (3 - 2 * t);
 		if (t === 1) {
 			current = target;
-			sun.copy(toSun);
 			moving = false;
 		} else {
 			for (const key of [
 				'latitude',
-				'dec',
 				'daylight',
 				'daylightHours',
 				'cloud',
@@ -83,38 +83,32 @@ export function climateTransition() {
 					start.longitude + delta * mix + 180,
 					360
 				) - 180;
-			sun.copy(fromSun).applyQuaternion(
-				rotation.slerpQuaternions(identity, arc, mix)
-			);
 		}
+		illuminate(mix);
 		return mix;
 	}
 	return {
 		set(next: Climate, now: number) {
-			const direction = solarDirection(next.latitude, next.dec, next.ha);
 			if (!target) {
 				target = current = next;
-				sun.copy(direction);
+				illuminate(1);
 				return;
 			}
 			sample(now);
 			start = current;
 			target = next;
 			current = { ...next };
-			fromSun.copy(sun);
-			toSun.copy(direction);
-			arc.setFromUnitVectors(fromSun, toSun);
 			since = now;
 			moving = true;
 			sample(now);
 		},
 		sample,
 		get current() {
-			return current;
+			return illuminated;
 		},
 		get moving() {
 			return moving;
 		},
-		sun,
+		sun: sky.uniforms.solar.value,
 	};
 }

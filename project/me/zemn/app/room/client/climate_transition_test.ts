@@ -4,6 +4,7 @@ import {
 	transitionMilliseconds,
 } from './climate-transition.js';
 import { studyClimate } from './weather.js';
+import { nightSky } from './night-sky.js';
 
 test('a changing location crosses the date line smoothly and can reverse in flight', () => {
 	const start = {
@@ -12,10 +13,9 @@ test('a changing location crosses the date line smoothly and can reverse in flig
 			season: 0,
 		}),
 		longitude: 179,
-		ha: 0,
 	};
-	const end = { ...start, longitude: -179, ha: Math.PI };
-	const t = climateTransition();
+	const end = { ...start, longitude: -179, skyEpoch: start.skyEpoch + 12 * 3600000 };
+	const t = climateTransition(nightSky());
 	t.set(start, 0);
 	const firstSun = t.sun.clone();
 	t.set(end, 100);
@@ -39,7 +39,7 @@ test('clock hands and solar readings cross midnight and can change destination m
 		season: 0,
 	});
 	const next = studyClimate.state(date, { zone: 'Asia/Kolkata', season: 0 });
-	const t = climateTransition();
+	const t = climateTransition(nightSky());
 	t.set({ ...initial, sunriseMinute: 1430 }, 0);
 	t.set({ ...next, sunriseMinute: 10 }, 100);
 	t.sample(100 + transitionMilliseconds / 2);

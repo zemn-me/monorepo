@@ -2,6 +2,7 @@ import {
 	Body, Equator, Illumination, KM_PER_AU, MakeTime, Observer, Rotation_EQJ_HOR,
 } from 'astronomy-engine';
 import * as T from 'three';
+import type { Climate } from './weather.js';
 import { brightStars } from '#root/project/me/zemn/app/room/sky/bright-stars.js';
 
 const planets = [Body.Mercury, Body.Venus, Body.Mars, Body.Jupiter, Body.Saturn];
@@ -21,10 +22,12 @@ export function localSky(date: Date, latitude: number, longitude: number) {
 		return new T.Vector3(vec.x, vec.y, vec.z);
 	}
 	const moon = equatorial(Body.Moon).applyMatrix3(horizon);
-	const moonSun = equatorial(Body.Sun).applyMatrix3(horizon).sub(moon).normalize();
+	const solar = equatorial(Body.Sun).applyMatrix3(horizon);
+	const solarRadius = 695700 / (KM_PER_AU * solar.length());
+	const moonSun = solar.clone().sub(moon).normalize();
 	const moonRadius = 1737.4 / (KM_PER_AU * moon.length());
 	return {
-		horizon, moonRadius, moonSun, moon: moon.normalize(),
+		horizon, solarRadius, solar: solar.normalize(), moonRadius, moonSun, moon: moon.normalize(),
 		planets: planets.map(body => ({
 			direction: equatorial(body).normalize(), magnitude: Illumination(body, time).mag,
 		})),
@@ -42,10 +45,32 @@ float cloudField(vec3 d){
 float cloudCover(float field){return smoothstep(.86-cloud*.78,1.06-cloud*.78,field);}
 `;
 
+// Fraction of the photosphere outside the lunar silhouette. Between contacts
+// the overlap is the sum of a circular segment from each disc.
+function visibleSun(sun: number, moon: number, separation: number) {
+	if (separation >= sun + moon) return 1;
+	if (separation <= Math.abs(sun - moon)) return Math.max(0, 1 - (moon/sun)**2);
+	const chord = (separation**2 + sun**2 - moon**2) / (2*separation);
+	function segment(radius: number, distance: number) {
+		const angle = Math.acos(T.MathUtils.clamp(distance / radius, -1, 1));
+		return radius**2 * (angle - Math.sin(angle)*Math.cos(angle));
+	}
+	return T.MathUtils.clamp(1 - (segment(sun, chord) + segment(moon, separation-chord)) / (Math.PI*sun**2), 0, 1);
+}
+
+// Interpolate on the unit sphere, including half-turns between opposite directions.
+function directionTrack(from: T.Vector3, to: T.Vector3) {
+	const start = from.clone();
+	const arc = new T.Quaternion().setFromUnitVectors(start, to);
+	const turn = new T.Quaternion();
+	return (amount: number, out: T.Vector3) =>
+		out.copy(start).applyQuaternion(turn.identity().slerp(arc, amount));
+}
+
 export function nightSky() {
 	const uniforms = {
 		horizon: {value: new T.Matrix3()}, moon: {value: new T.Vector3()}, moonRadius: {value: 0},
-		moonSun: {value: new T.Vector3()},
+		moonSun: {value: new T.Vector3()}, solar: {value: new T.Vector3()}, solarRadius: {value: 0}, solarVisibility: {value: 1},
 		night: {value: 0}, cloud: {value: 0}, drift: {value: 0}, pixelRatio: {value: 1},
 		meteorHead: {value: new T.Vector3()}, meteorTail: {value: new T.Vector3()}, meteorLight: {value: 0},
 	};
@@ -101,21 +126,56 @@ export function nightSky() {
 	points.raycast = () => {};
 	points.renderOrder = -99;
 
-	let lastMinute = NaN, lastLat = NaN, lastLon = NaN;
-	function update(epoch: number, latitude: number, longitude: number) {
-		const minute = Math.floor(epoch / 60000);
-		if (minute === lastMinute && latitude === lastLat && longitude === lastLon) return;
-		lastMinute = minute; lastLat = latitude; lastLon = longitude;
-		const sky = localSky(new Date(epoch), latitude, longitude);
-		uniforms.horizon.value.copy(sky.horizon);
-		uniforms.moon.value.copy(sky.moon);
-		uniforms.moonSun.value.copy(sky.moonSun);
-		uniforms.moonRadius.value = sky.moonRadius;
-		sky.planets.forEach(({direction, magnitude}, i) => {
-			positions.setXYZ(count+i, direction.x, direction.y, direction.z);
-			magnitudes.setX(count+i, magnitude);
-		});
-		positions.needsUpdate = magnitudes.needsUpdate = true;
+	// Sample the ephemeris only at dial destinations. Interpolate orbital
+	// motion in J2000 separately from the shared rotation of the whole sky.
+	let destination: Climate | undefined;
+	let sample: ((amount: number) => void) | undefined;
+	const frame = new T.Matrix4(), orientation = new T.Quaternion();
+	const direction = new T.Vector3();
+	function update(target: Climate, amount: number) {
+		if (target !== destination) {
+			const sky = localSky(new Date(target.skyEpoch), target.latitude, target.longitude);
+			const prior = !!destination;
+			destination = target;
+			const from = orientation.clone();
+			const to = new T.Quaternion().setFromRotationMatrix(frame.setFromMatrix3(sky.horizon));
+			const inverseFrom = from.clone().invert(), inverseTo = to.clone().invert();
+			const tracks = (['solar', 'moon', 'moonSun'] as const).map(key => {
+				const end = sky[key].clone().applyQuaternion(inverseTo);
+				const start = prior ? uniforms[key].value.clone().applyQuaternion(inverseFrom) : end;
+				return {out: uniforms[key].value, at: directionTrack(start, end)};
+			});
+			const solarRadius = prior ? uniforms.solarRadius.value : sky.solarRadius;
+			const moonRadius = prior ? uniforms.moonRadius.value : sky.moonRadius;
+			const planetTracks = sky.planets.map(({direction: end, magnitude}, i) => ({
+				at: directionTrack(prior ? direction.fromBufferAttribute(positions, count+i).normalize() : end, end),
+				fromMagnitude: prior ? magnitudes.getX(count+i) : magnitude,
+				magnitude,
+			}));
+			sample = mix => {
+				orientation.slerpQuaternions(prior ? from : to, to, mix);
+				uniforms.horizon.value.setFromMatrix4(frame.makeRotationFromQuaternion(orientation));
+				for (const track of tracks) track.at(mix, track.out).applyQuaternion(orientation);
+				uniforms.solarRadius.value = T.MathUtils.lerp(solarRadius, sky.solarRadius, mix);
+				uniforms.moonRadius.value = T.MathUtils.lerp(moonRadius, sky.moonRadius, mix);
+				uniforms.solarVisibility.value = visibleSun(uniforms.solarRadius.value, uniforms.moonRadius.value,
+					uniforms.solar.value.distanceTo(uniforms.moon.value));
+				planetTracks.forEach((track, i) => {
+					track.at(mix, direction);
+					positions.setXYZ(count+i, direction.x, direction.y, direction.z);
+					magnitudes.setX(count+i, T.MathUtils.lerp(track.fromMagnitude, track.magnitude, mix));
+				});
+				// The star catalogue occupies the unchanged prefix of both attributes.
+				positions.clearUpdateRanges();
+				magnitudes.clearUpdateRanges();
+				positions.addUpdateRange(3*count, 3*planets.length);
+				magnitudes.addUpdateRange(count, planets.length);
+				positions.needsUpdate = magnitudes.needsUpdate = true;
+			};
+		}
+		if (amount === 0 && uniforms.solarRadius.value > 0) return;
+		sample?.(amount);
+		if (amount === 1) sample = undefined;
 	}
 
 	// Sporadic meteors have no predictable ephemeris. Pick a new atmospheric
