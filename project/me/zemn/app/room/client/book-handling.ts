@@ -540,8 +540,17 @@ export function createBookHandling(
 		get isReading() {
 			return source !== null;
 		},
-		putDownBook() {
+		putDownBook(outsideClick?: T.Raycaster) {
 			if (!source || returnRequested) return false;
+			if (outsideClick) {
+				// The covers, exposed page blocks and a curling leaf extend past the printed spread.
+				const book = source.visible ? source : held;
+				if (outsideClick.intersectObject(book, true).some(({ object }) => {
+					for (let part: T.Object3D | null = object; part; part = part.parent)
+						if (!part.visible) return false;
+					return true;
+				})) return false;
+			}
 			shelve();
 			return true;
 		},
