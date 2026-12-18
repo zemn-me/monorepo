@@ -13,7 +13,11 @@ import {
 } from '@fortawesome/free-solid-svg-icons';
 import type { HeatPump, RemoteKey } from './heat-pump.js';
 import * as T from 'three';
+import { visitorLayer } from './visitor-layer.js';
+import { frameReadingSurface } from './reading-distance.js';
 import type { SceneWorkshop } from './scene-workshop.js';
+
+const width = 0.056, length = 0.17;
 
 const symbols = {
 	Power: faPowerOff,
@@ -54,9 +58,7 @@ export function placeHeatPumpRemote(
 	const remote = new T.Group();
 	remote.name = 'Heat pump remote';
 	const outline = new T.Shape();
-	const width = 0.056,
-		length = 0.17,
-		radius = 0.008;
+	const radius = 0.008;
 	const x = width / 2,
 		y = length / 2;
 	outline.moveTo(-x + radius, -y);
@@ -80,10 +82,11 @@ export function placeHeatPumpRemote(
 	body.rotation.x = -Math.PI / 2;
 	body.position.y = 0.002;
 	remote.add(body);
+	targets.push(body);
 	function face(width: number, depth: number, texture: T.Texture) {
 		const mesh = new T.Mesh(
 			new T.PlaneGeometry(width, depth),
-			mat(0xffffff, { map: texture })
+			mat(0xffffff, { map: texture, emissiveMap: texture })
 		);
 		mesh.rotation.x = -Math.PI / 2;
 		remote.add(mesh);
@@ -126,6 +129,7 @@ export function placeHeatPumpRemote(
 		}
 	});
 	const lcd = face(0.048, 0.034, display.texture);
+	targets.push(lcd);
 	lcd.position.set(0, 0.0182, -0.06);
 	let lastReading = '';
 	lcd.onBeforeRender = () => {
@@ -182,4 +186,116 @@ export function placeHeatPumpRemote(
 		}
 	});
 	return remote;
+}
+
+export function holdHeatPumpRemote(
+	remote: T.Group, camera: T.PerspectiveCamera, stage: HTMLElement,
+	xr?: { viewer: T.Object3D; rig: T.Object3D; hand?: T.Object3D }
+) {
+	const drawer = remote.parent!;
+	const home = remote.position.clone(), orientation = remote.quaternion.clone(), size = remote.scale.clone();
+	let frame: ReturnType<typeof frameReadingSurface> | undefined;
+	const pan = new T.Vector2();
+	function position() {
+		if (!frame) return;
+		pan.clamp(new T.Vector2(-frame.panX, -frame.panY), new T.Vector2(frame.panX, frame.panY));
+		// The LCD sits 18.2 mm above the model origin, facing local +Y.
+		remote.position.set(pan.x, pan.y, -frame.distance - 0.0182 * frame.scale);
+		remote.updateWorldMatrix(true, true);
+	}
+	function fit() {
+		if (xr || !stage.clientHeight || !stage.clientWidth) return;
+		frame = frameReadingSurface({
+			width: width + 0.004, height: length + 0.004,
+			typeHeight: 0.034 * 29 / 244, pitch: 0, fov: camera.getEffectiveFOV(),
+			aspect: camera.aspect, viewportHeight: stage.clientHeight, near: camera.near,
+		});
+		remote.scale.setScalar(frame.scale);
+		position();
+	}
+	if (xr) {
+		const anchor = xr.hand ?? xr.viewer;
+		anchor.add(remote);
+		remote.rotation.set(xr.hand ? 0.62 : Math.PI / 2, 0, 0);
+		remote.position.set(0, xr.hand ? 0.055 : -0.04, xr.hand ? -0.10 : -0.28);
+		// A lone controller needs to be free to point at the buttons.
+		if (!xr.hand) xr.rig.attach(remote);
+	} else {
+		camera.add(remote);
+		remote.rotation.set(Math.PI / 2, 0, 0);
+		fit();
+	}
+	remote.updateWorldMatrix(true, true);
+	// A little fill on the held handset keeps the LCD and molded legends
+	// distinguishable even when the desk lamp and ceiling lights are off.
+	const parts = remote.children.filter((child): child is T.Mesh<T.BufferGeometry, T.MeshStandardMaterial> =>
+		child instanceof T.Mesh && child.material instanceof T.MeshStandardMaterial);
+	function lightFace(part: typeof parts[number]) {
+		part.material.emissive.copy(part.material.color).multiplyScalar(0.35);
+	}
+	// Draw the held handset after the room, in the nearest slice of the
+	// depth buffer. Its keys still occlude one another as the XR hand turns.
+	const order = remote.renderOrder;
+	remote.renderOrder = 1000;
+	const restore = parts.map(part => {
+		lightFace(part);
+		const before = part.onBeforeRender, after = part.onAfterRender;
+		part.layers.set(visitorLayer);
+		part.material.transparent = true;
+		part.onBeforeRender = function (...args) {
+			before.apply(this, args);
+			const [renderer, , eye] = args;
+			renderer.getContext().depthRange(eye.reversedDepth ? 0.99 : 0, eye.reversedDepth ? 1 : 0.01);
+		};
+		part.onAfterRender = function (...args) {
+			args[0].getContext().depthRange(0, 1);
+			after.apply(this, args);
+		};
+		return () => {
+			part.onBeforeRender = before;
+			part.onAfterRender = after;
+			part.material.emissive.setHex(0);
+			part.material.transparent = false;
+			part.layers.set(0);
+		};
+	});
+	const buttons = parts.filter(child => child.name && child.userData.pressSwitch);
+	let selected = -1;
+	function select(index: number) {
+		if (selected >= 0) lightFace(buttons[selected]!);
+		selected = index;
+		const button = buttons[index]!;
+		button.material.emissive.setHex(0x4880a8);
+		if (frame) {
+			pan.set(-button.position.x, button.position.z).multiplyScalar(frame.scale);
+			position();
+		}
+		return button.name;
+	}
+	return {
+		fit,
+		pan(dx: number, dy: number) {
+			if (!frame || !(frame.panX || frame.panY)) return false;
+			const metresPerPixel = 2 * frame.distance * Math.tan(T.MathUtils.degToRad(camera.getEffectiveFOV() / 2)) / stage.clientHeight;
+			pan.x += dx * metresPerPixel;
+			pan.y -= dy * metresPerPixel;
+			position();
+			return true;
+		},
+		key(key: string, press: (button: T.Object3D) => void) {
+			if (key === 'Enter' && selected >= 0) { press(buttons[selected]!); return true; }
+			const step = key === 'ArrowDown' ? 2 : key === 'ArrowUp' ? -2 :
+				key === 'ArrowRight' ? 1 : key === 'ArrowLeft' ? -1 : 0;
+			return step && buttons.length ? select(selected < 0 ? 0 : (selected + step + buttons.length) % buttons.length) ?? false : false;
+		},
+		putDown() {
+			remote.renderOrder = order;
+			for (const reset of restore) reset();
+			drawer.add(remote);
+			remote.position.copy(home);
+			remote.quaternion.copy(orientation);
+			remote.scale.copy(size);
+			remote.updateWorldMatrix(true, true);
+		},
+	};
 }
