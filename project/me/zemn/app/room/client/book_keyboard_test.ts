@@ -145,6 +145,7 @@ test('the private wiki opens selected articles, follows printed references and d
 		expect(await book.userData.openRegister()).toBe(true);
 		reader.openItem(book, null); frame();
 		reader.turnPage(1); frame(); reader.turnPage(1); frame(); reader.turnPage(1); frame();
+		await Promise.resolve(); frame();
 		expect(requests).toEqual(['garden', 'library']);
 		expect(reader.readKey('ArrowDown')).toBe('Garden · 6');
 		reader.turnPage(1); frame();
@@ -160,14 +161,15 @@ test('the private wiki opens selected articles, follows printed references and d
 		reader.putDownBook(); frame(); frame();
 		ink.length = 0;
 		delay = true;
-		const reopening = book.userData.openRegister();
+		expect(await book.userData.openRegister()).toBe(true);
+		book.userData.readRegisterPage(2);
 		await awaitingArticle;
 		expect(requests).toHaveLength(4);
 		credential = { ...wiki };
 		advance(0);
 		expect(pending?.aborted).toBe(true);
 		release();
-		expect(await reopening).toBe(false);
+		await Promise.resolve(); frame();
 		expect(book.userData.edition).toBeUndefined();
 		expect(ink).not.toContain('Late private text');
 	} finally { close(); }

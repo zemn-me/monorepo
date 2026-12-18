@@ -454,7 +454,15 @@ export function createBookHandling(
 				const next: BookSpread[] = source.userData.edition.spreads;
 				const firstContent = (book: BookSpread[]) => book.findIndex(s => !s.endpaper && !s.titleLeaf && !s.directory);
 				const first = firstContent(spreads);
-				if (first >= 0 && spreadIndex >= first) spreadIndex += firstContent(next) - first;
+				function relocate(index: number) {
+					const leaf = spreads[index];
+					const retained = leaf ? next.indexOf(leaf) : -1;
+					return retained >= 0 ? retained : first >= 0 && index >= first ? index + firstContent(next) - first : index;
+				}
+				spreadIndex = relocate(spreadIndex);
+				for (const [i, target] of pendingSpreads.entries()) pendingSpreads[i] = relocate(target);
+				if (referenceFolio !== undefined)
+					referenceFolio = 2 * relocate(Math.floor(referenceFolio / 2)) + referenceFolio % 2;
 				spreads = next;
 				spreadIndex = Math.min(spreadIndex, spreads.length - 1);
 				printHeld();

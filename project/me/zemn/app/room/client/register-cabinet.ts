@@ -238,9 +238,11 @@ export function fitRegisterCabinet(w: SceneWorkshop, targets: T.Object3D[], acce
 				if (wiki) {
 					const { openWikiBook } = await import('./wiki-book.js');
 					if (!current() || !access.wiki) return false;
-					const volume = await openWikiBook(access.wiki, signal, current, w.text, w.languages);
-					if (!volume || !current()) return false;
-					spreads = volume;
+					const prefetch = await openWikiBook(access.wiki, signal, current, bind, clear, w.text, w.languages);
+					if (!prefetch || !current()) return false;
+					book.userData.readRegisterPage = prefetch;
+					prefetch(0);
+					return true;
 				} else if (journal) {
 					const entries = await access.journalRange(journal, signal);
 					if (!current()) return false;

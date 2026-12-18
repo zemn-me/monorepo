@@ -2,7 +2,7 @@ import type { Nodes } from 'mdast';
 import { remark } from 'remark';
 import type { journalWikiReader } from '#root/project/me/zemn/hook/useZemnMeApi.js';
 import { paginate, type BookSpread } from './book-layout.js';
-import { directorySpreads, indexedCabinetBook, titleLeaf, type CabinetIndexRow } from './book-matter.js';
+import { indexedCabinetBook, titleLeaf } from './book-matter.js';
 import type { Inscription } from './language.js';
 
 type Wiki = ReturnType<typeof journalWikiReader>;
@@ -44,39 +44,59 @@ function articleParagraphs(page: Article, titles: Map<string, string>, text: (ke
 }
 
 export async function openWikiBook(wiki: Wiki, signal: AbortSignal, current: () => boolean,
-	text: (key: Inscription) => string, languages: readonly string[]) {
+	bind: (spreads: BookSpread[]) => void, clear: () => void, text: (key: Inscription) => string, languages: readonly string[]) {
 	const index = await wiki.index(signal);
 	if (!current()) return;
 	const front = titleLeaf(text('Diary wiki'), '');
 	const measure = document.createElement('canvas').getContext('2d')!;
 	const titles = new Map(index.pages.map(page => [page.id, page.title]));
-	const contents: BookSpread[] = [], rows: CabinetIndexRow[] = [];
-	const folios = new Map<string, number>();
-	const firstArticle = 2 + directorySpreads(index.pages.length);
-	// Keep pickup latency bounded per batch without issuing a request for every
-	// entry at once. Promise.all preserves the printed order of the index.
-	const batchSize = 4;
-	for (let start = 0; start < index.pages.length; start += batchSize) {
-		const entries = index.pages.slice(start, start + batchSize);
-		const articles = await Promise.all(entries.map(({ id }) => wiki.page(id, signal).catch(error => {
-			if (signal.aborted || (error instanceof DOMException && error.name === 'NotAllowedError')) throw error;
-			return null;
-		})));
+	const chapters = index.pages.map(({ id, title }) => ({
+		id, title, requested: false, pages: [{ label: title, loading: true, pages: [[text('Reading article…')]] }] as BookSpread[],
+	}));
+	let openings: BookSpread[] = [];
+	function bindChapters() {
+		const contents: BookSpread[] = [];
+		const rows = chapters.map(chapter => {
+			const spread = contents.length;
+			contents.push(...chapter.pages);
+			return { label: chapter.title, spread };
+		});
+		if (!contents.length) contents.push(...paginate(measure, text('Index'), [text('No wiki articles yet.')]));
+		openings = indexedCabinetBook(front, text('Index'), contents, rows);
+		const folios = new Map(chapters.map(chapter => [chapter.id, 2 * openings.indexOf(chapter.pages[0]!) ]));
+		const directory = 2 * openings.findIndex(s => s.directory);
+		for (const spread of contents) {
+			for (const link of spread.links ?? []) {
+				link.folio = link.href === 'all' ? directory : folios.get(link.href!);
+			}
+		}
+		bind(openings);
+	}
+	async function print(chapter: typeof chapters[number]) {
+		chapter.requested = true;
+		let pages: BookSpread[];
+		try {
+			const article = await wiki.page(chapter.id, signal);
+			if (!current()) return;
+			pages = paginate(measure, chapter.title, article
+				? articleParagraphs(article, titles, text, languages) : [text('Article unavailable.')]);
+		} catch (error) {
+			if (!current()) return;
+			if (error instanceof DOMException && error.name === 'NotAllowedError') { clear(); return; }
+			pages = paginate(measure, chapter.title, [text('Article unavailable.')]);
+		}
+		// Keep the first leaf's identity so a held opening or a folio in flight
+		// follows its chapter when another article gains continuation leaves.
+		Object.assign(chapter.pages[0]!, pages[0], { loading: false });
+		chapter.pages.push(...pages.slice(1));
+		bindChapters();
+	}
+	bindChapters();
+	return (spread: number) => {
 		if (!current()) return;
-		for (const [i, { id, title }] of entries.entries()) {
-			rows.push({ label: title, spread: contents.length });
-			folios.set(id, 2 * (firstArticle + contents.length));
-			const page = articles[i];
-			const paragraphs = page ? articleParagraphs(page, titles, text, languages) : [text('Article unavailable.')];
-			contents.push(...paginate(measure, title, paragraphs));
+		const upcoming = openings.slice(spread, spread + 4);
+		for (const chapter of chapters) {
+			if (!chapter.requested && upcoming.includes(chapter.pages[0]!)) void print(chapter);
 		}
-	}
-	for (const spread of contents) {
-		for (const link of spread.links ?? []) {
-			link.folio = link.href === 'all' ? 4 : folios.get(link.href!);
-			delete link.href;
-		}
-	}
-	if (!contents.length) contents.push(...paginate(measure, text('Index'), [text('No wiki articles yet.')]));
-	return indexedCabinetBook(front, text('Index'), contents, rows);
+	};
 }
