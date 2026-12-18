@@ -5,7 +5,7 @@ export interface BookSpread {
 	diary?: boolean;
 	loading?: boolean | 'continuation';
 	reference?: { label: string; href: string } | undefined;
-	links?: { page: number; line: number; label: string; href: string }[];
+	links?: { page: number; line: number; label: string; href: string; folio?: number | undefined }[];
 	plate?: () => HTMLCanvasElement;
 	endpaper?: boolean;
 	directory?: { label: string; detail?: string; side?: number; targets: number[] }[][];

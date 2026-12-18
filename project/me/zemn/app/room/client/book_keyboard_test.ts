@@ -1,5 +1,6 @@
 import { visitorLayer } from './visitor-layer.js';
 import { windowReflection } from './window-weather.js';
+import { openWikiBook } from './wiki-book.js';
 import { fitRegisterCabinet } from './register-cabinet.js';
 import { expect, jest, test } from '@jest/globals';
 import * as T from 'three';
@@ -7,7 +8,7 @@ import { buildBookcase } from './bookcase.js';
 import { createBookHandling } from './book-handling.js';
 import { createSceneWorkshop } from './scene-workshop.js';
 import { annualVolumes } from './book-matter.js';
-import { edition, paginate } from './book-layout.js';
+import { edition, paginate, type BookSpread } from './book-layout.js';
 import { desktopWalk } from './desktop-walk.js';
 
 test('only unmodified reading arrows turn a held book, leaving form and browser navigation available', () => {
@@ -112,6 +113,9 @@ test('the private wiki opens selected articles, follows printed references and d
 	const requests: string[] = [];
 	let release = () => {};
 	let pending: AbortSignal | undefined;
+	let delay = false;
+	let started = () => {};
+	const awaitingArticle = new Promise<void>(resolve => { started = resolve; });
 	const wiki = {
 		async index() { return { pages, hasEntries: true }; },
 		page(id: string, signal: AbortSignal) {
@@ -120,7 +124,7 @@ test('the private wiki opens selected articles, follows printed references and d
 			const article = { ...pages.find(p => p.id === id)!, sources: [], blocks: [{ citations: [],
 				markdown: id === 'garden' ? 'Beyond the *[stacks](/journal?wiki=library)*.' + '\n\nPlanting notes.'.repeat(35) : 'Late private text',
 			}] };
-			return new Promise<typeof article>(resolve => { release = () => resolve(article); });
+			return id === 'garden' || !delay ? Promise.resolve(article) : new Promise<typeof article>(resolve => { started(); release = () => resolve(article); });
 		},
 	};
 	let credential: typeof wiki | undefined;
@@ -142,40 +146,126 @@ test('the private wiki opens selected articles, follows printed references and d
 		expect(await book.userData.openRegister()).toBe(true);
 		reader.openItem(book, null); frame();
 		reader.turnPage(1); frame(); reader.turnPage(1); frame(); reader.turnPage(1); frame();
-		expect(requests).toEqual([]);
-		expect(reader.readKey('ArrowDown')).toBe('Garden');
-		reader.readKey('Enter');
-		reader.readKey('ArrowRight'); frame();
-		reader.readSpread(0.92, 0.5); frame();
-		expect(reader.held.getObjectByName('Turning leaf')).toBeUndefined();
-		ink.length = 0;
-		release(); await Promise.resolve(); frame();
+		await Promise.resolve(); frame();
+		expect(requests).toEqual(['garden']);
+		expect(reader.readKey('ArrowDown')).toBe('Garden · 6');
+		reader.turnPage(1); frame();
 		expect(ink).toContain('Beyond the stacks.');
-		expect(ink).not.toContain('See also');
-		const spreads = book.userData.edition.spreads.length;
-		for (let i = 0; i < spreads && !ink.includes('See also'); i++) {
+		for (let i = 0; i < book.userData.edition.spreads.length && !ink.includes('See also'); i++) {
 			reader.turnPage(1); frame();
 		}
 		expect(ink).toContain('See also');
+		await Promise.resolve(); frame();
 		const [x, y] = positions.get('Library')!;
 		reader.readSpread((x + 5) / 1536, 1 - (y - 8) / 864);
-		expect(requests).toEqual(['garden', 'library']);
-		expect(reader.readKey('ArrowDown')).toBe('Index');
-		reader.readKey('Enter');
-		expect(pending?.aborted).toBe(true);
-		release(); await Promise.resolve(); frame();
-		expect(ink).not.toContain('Late private text');
-		reader.readKey('ArrowDown');
-		expect(reader.readKey('ArrowDown')).toBe('Library');
-		reader.readKey('Enter');
+		frame();
+		expect(ink).toContain('Late private text');
+		reader.putDownBook(); frame(); frame();
+		ink.length = 0;
+		delay = true;
+		expect(await book.userData.openRegister()).toBe(true);
+		const directory = book.userData.edition.spreads[2].directory;
+		book.userData.readRegisterPage(directory[0][1].targets[0]);
+		await awaitingArticle;
+		expect(requests).toHaveLength(4);
 		credential = { ...wiki };
-		// Input can arrive after credentials change but before the cabinet or reader advances.
-		expect(reader.readKey('ArrowDown')).toBe(false);
+		advance(0);
 		expect(pending?.aborted).toBe(true);
-		release(); await Promise.resolve(); frame();
-		expect(reader.isReading).toBe(false);
+		release();
+		await Promise.resolve(); frame();
 		expect(book.userData.edition).toBeUndefined();
 		expect(ink).not.toContain('Late private text');
+	} finally { close(); }
+});
+
+test.each(['missing', 'failed'])('a %s wiki article links back to its printed index', async failure => {
+	const { book, reader, frame, openToFirstSpread, close } = readingDesk();
+	const wiki = {
+		async index() { return { pages: [{ id: 'garden', title: 'Garden', kind: 'place' as const, aliases: [] }], hasEntries: true }; },
+		async page() {
+			if (failure === 'failed') throw new Error('Offline');
+			return null;
+		},
+	};
+	try {
+		const prefetch = await openWikiBook(wiki, new AbortController().signal, () => true,
+			spreads => { book.userData.edition = edition('wiki', spreads, 'journal'); }, () => {}, key => key, ['en']);
+		prefetch!(0);
+		await Promise.resolve();
+		openToFirstSpread();
+		reader.turnPage(1); frame();
+		reader.turnPage(1); frame();
+		expect(reader.readKey('ArrowDown')).toBe('Index');
+		reader.readKey('Enter'); frame(); frame();
+		expect(reader.readKey('ArrowDown')).toBe('Garden · 6');
+	} finally { close(); }
+});
+
+test('a backward index jump cancels a pending forward turn when the next chapter arrives', () => {
+	const { book, reader, turningFaces, frame, openToFirstSpread, close } = readingDesk();
+	const waiting: BookSpread = { label: 'Later article', pages: [[]], loading: 'continuation' };
+	const contents: BookSpread[] = [
+		{ label: 'Index', pages: [['Directory']] },
+		{ label: 'Earlier article', pages: [['Earlier text']] },
+		{ label: 'Current article', pages: [['Index']], links: [{ page: 0, line: 0, label: 'Index', href: 'all', folio: 2 }] },
+		waiting,
+	];
+	book.userData.canRead = () => true;
+	book.userData.edition = edition('wiki', contents, 'journal');
+	try {
+		openToFirstSpread();
+		reader.turnPage(1); frame(); reader.turnPage(1); frame();
+		reader.turnPage(1);
+		expect(reader.readKey('ArrowDown')).toBe('Index');
+		reader.readKey('Enter');
+		expect(turningFaces()?.[1]?.[0]).toBe('Earlier article');
+		const now = performance.now();
+		reader.animate(now + 40);
+		waiting.loading = false;
+		book.userData.edition = edition('wiki', contents, 'journal');
+		reader.animate(now + 100);
+		expect(turningFaces()?.[1]?.[0]).toBe('Index');
+	} finally { close(); }
+});
+
+test('queued manual turns traverse newly printed leaves in order', () => {
+	const { book, reader, ink, openToFirstSpread, close } = readingDesk();
+	const index = { label: 'Index', pages: [['Directory']] };
+	const first = { label: 'Garden', pages: [['Garden starts']] };
+	const last = { label: 'Library', pages: [['Library starts']] };
+	book.userData.canRead = () => true;
+	book.userData.edition = edition('wiki', [index, first, last], 'journal');
+	try {
+		openToFirstSpread();
+		reader.turnPage(1);
+		const second = { label: 'Garden', pages: [['Garden continues']] };
+		book.userData.edition = edition('wiki', [index, first, second, last], 'journal');
+		reader.turnPage(1);
+		const now = performance.now();
+		for (let i = 1; i <= 8; i++) reader.animate(now + i * 100);
+		expect(ink).toContain('Garden continues');
+		expect(ink).not.toContain('Library starts');
+	} finally { close(); }
+});
+
+test('a folio jump resumes past a slowly printed intervening wiki chapter', () => {
+	const { book, reader, ink, openToFirstSpread, frame, close } = readingDesk();
+	const directory = { label: 'Index', pages: [[]], directory: [[{ label: 'Final article', targets: [3] }]] };
+	const waiting: BookSpread = { label: 'Earlier article', pages: [[]], loading: 'continuation' };
+	const last = { label: 'Final article', pages: [['The destination.']] };
+	book.userData.canRead = () => true;
+	book.userData.edition = edition('wiki', [directory, waiting, last], 'journal');
+	try {
+		openToFirstSpread();
+		reader.readKey('ArrowDown'); reader.readKey('Enter');
+		expect(reader.held.getObjectByName('Turning leaf')).toBeUndefined();
+		waiting.loading = false;
+		book.userData.edition = edition('wiki', [directory, waiting,
+			{ label: 'Earlier article', pages: [['New second spread']] }, last], 'journal');
+		frame();
+		const now = performance.now() + 1100;
+		for (let i = 0; i < 10; i++) reader.animate(now + i * 100);
+		expect(ink).toContain('The destination.');
 	} finally { close(); }
 });
 
