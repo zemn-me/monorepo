@@ -1,9 +1,40 @@
 import * as T from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import type { journalFormat } from './book-layout.js';
 import type { SceneWorkshop } from './scene-workshop.js';
 
+// Build in cover coordinates (the fold is on the left), then turn the
+// complete case spine-out when it goes on a shelf. The root remains pickable
+// through the paper as well as the cloth, including during the pickup tween.
+export function closedCase(format: ReturnType<typeof journalFormat>, spineOut: boolean) {
+	const board = format.board / format.depth;
+	const back = format.board / format.width;
+	const blockWidth = format.trimWidth / format.width - back;
+	const blockHeight = format.trimHeight / format.height;
+	const blockDepth = 1 - 2 * board;
+	const pieces = [
+		new T.BoxGeometry(1, 1, board).translate(0, 0, (1 - board) / 2),
+		new T.BoxGeometry(1, 1, board).translate(0, 0, (board - 1) / 2),
+		new T.BoxGeometry(back, 1, blockDepth).translate((back - 1) / 2, 0, 0),
+		new T.BoxGeometry(blockWidth, blockHeight, blockDepth).translate(-0.5 + back + blockWidth / 2, 0, 0),
+	];
+	const geometry = mergeGeometries(pieces)!;
+	const clothIndices = pieces.slice(0, 3).reduce((n, piece) => n + piece.index!.count, 0);
+	geometry.addGroup(0, clothIndices, 0);
+	geometry.addGroup(clothIndices, pieces[3]!.index!.count, 1);
+	if (spineOut) geometry.rotateY(Math.PI / 2);
+	return geometry;
+}
+
+export type BoundBook = T.Mesh<T.BufferGeometry, T.MeshStandardMaterial | T.MeshStandardMaterial[]>;
+
+function coverCloth(body: BoundBook) {
+	return Array.isArray(body.material) ? body.material[0]! : body.material;
+}
+
 // A spine-out binding carries its front board on the right face of the shelf mesh.
-export function letterFrontBoard(workshop: SceneWorkshop, body: T.Mesh, title: string) {
-	const material = body.material as T.MeshStandardMaterial;
+export function letterFrontBoard(workshop: SceneWorkshop, body: BoundBook, title: string) {
+	const material = coverCloth(body);
 	const { texture } = workshop.surface(560, 800, (ctx, w, h) => {
 		ctx.fillStyle = '#' + material.color.getHexString();
 		ctx.fillRect(0, 0, w, h);
@@ -49,7 +80,7 @@ export function createReadingBinding(workshop: SceneWorkshop, ink: T.Material) {
 	decoration.rotation.y = Math.PI;
 	let closedGutterZ = 0,
 		closedHalfWidth = 0;
-	function configure(body: T.Mesh, index: number) {
+	function configure(body: BoundBook, index: number) {
 		const ed = body.userData.edition;
 		const printLayer = body.userData.printLayer ?? 0;
 		left.page.layers.set(printLayer);
@@ -69,7 +100,7 @@ export function createReadingBinding(workshop: SceneWorkshop, ink: T.Material) {
 			[right, leaves - index],
 		] as const) {
 			const depth = Math.max(0, count) * leafCaliper;
-			part.board.material = body.material as typeof leather;
+			part.board.material = coverCloth(body);
 			part.board.scale.set(width, height, ed.board);
 			part.board.position.x = ((part === left ? -1 : 1) * width) / 2;
 			part.board.position.z = -depth - ed.board / 2;

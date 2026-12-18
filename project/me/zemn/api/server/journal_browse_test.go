@@ -349,17 +349,22 @@ func TestVolumePickupPrintsPublishedSummaryBeforeItsRecording(t *testing.T) {
 func TestVolumePrintsSummaryWithoutTranscriptText(t *testing.T) {
 	id := uuid.New()
 	entry := JournalStoredEntry{Id: id.String(), Status: JournalEntryStatusReady, Summary: &JournalSummary{
-		Blocks: []JournalSummaryBlock{{Markdown: "A synopsis."}},
+		Blocks: []JournalSummaryBlock{{Markdown: "A **map** &amp; `key` for [the desk](/wiki/desk).[^1]"}},
 	}}
 	records := []JournalStoredRecord{{Entry: &entry}}
 	inventory := printedJournal(records, GetJournalParams{}, time.Now()).(GetJournal200JSONResponse)
-	encoded, err := json.Marshal((*inventory.Browse.PrintInventory)[0])
+	measure := (*inventory.Browse.PrintInventory)[0]
+	wantWords := [][]int{{1}, {3}, {1}, {3}, {3}, {3}, {5}}
+	if measure.SummaryWordRuns == nil || !slices.EqualFunc(*measure.SummaryWordRuns, wantWords, slices.Equal[[]int]) {
+		t.Fatalf("summary word measurements: %v", measure.SummaryWordRuns)
+	}
+	encoded, err := json.Marshal(measure)
 	if err != nil || !strings.Contains(string(encoded), `"wordRuns":[]`) {
 		t.Fatalf("invalid empty transcript: %s %v", encoded, err)
 	}
 	pickup := selectedJournalVolume(records, GetJournalParams{RecordingIds: &[]uuid.UUID{id},
-		IncludeSummaries: ptr(true), FirstCharacter: ptr(0), EndCharacter: ptr(10)}).(GetJournal200JSONResponse)
-	if got := (*pickup.Browse.PrintedEntries)[0].Paragraphs; !slices.Equal(got, []string{"A synopsis."}) {
+		IncludeSummaries: ptr(true), FirstCharacter: ptr(0), EndCharacter: ptr(19)}).(GetJournal200JSONResponse)
+	if got := (*pickup.Browse.PrintedEntries)[0].Paragraphs; !slices.Equal(got, []string{"A map & key for the desk."}) {
 		t.Fatal(got)
 	}
 }
@@ -445,8 +450,14 @@ func TestVolumeInventoryContinuationIncludesEveryRecording(t *testing.T) {
 	}
 	view := GetJournalParamsView("volumes")
 	params := GetJournalParams{View: &view}
+	storage := s.ddb
+	paged := &journalInventoryPageDB{DynamoDBClient: storage}
 	read := func() GetJournalResponseObject {
 		t.Helper()
+		if params.InventoryAfter != nil {
+			s.ddb = paged
+			defer func() { s.ddb = storage }()
+		}
 		result, err := s.GetJournal(ctx, GetJournalRequestObject{Params: params})
 		if err != nil {
 			t.Fatal(err)
@@ -454,7 +465,6 @@ func TestVolumeInventoryContinuationIncludesEveryRecording(t *testing.T) {
 		return result
 	}
 	initial := read().(GetJournal200JSONResponse).Browse
-	s.ddb = &journalInventoryPageDB{DynamoDBClient: s.ddb}
 	params.InventoryRevision = initial.InventoryRevision
 	seen := []string{}
 	page := initial
@@ -494,6 +504,56 @@ func TestVolumeInventoryContinuationIncludesEveryRecording(t *testing.T) {
 	}
 	if _, conflict := read().(GetJournal409Response); !conflict {
 		t.Fatal("changed snapshot completed successfully")
+	}
+}
+
+func TestVolumeInventoryContinuationSkipsPendingDeletion(t *testing.T) {
+	s, _, ctx, examples, _ := journalKnowledgeFixture(t)
+	s.ddb = &inMemoryDDB{}
+	var ids []string
+	for n := 1; n <= 3; n++ {
+		e := examples[0]
+		e.Id = fmt.Sprintf("00000000-0000-4000-8000-%012d", n)
+		e.AudioKey = journalEntryKey(e.Id)
+		e.Transcript = []JournalTranscriptSegment{{Text: strings.Repeat("w ", 140000)}}
+		if err := s.updateJournalEntry(ctx, journalOwnerSubject, e); err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, e.Id)
+	}
+	s.journalObjects = interruptedJournalDelete{s.journalObjects, "entries/" + ids[1] + "/metadata.json"}
+	response, err := s.DeleteJournalEntriesEntryId(ctx, DeleteJournalEntriesEntryIdRequestObject{EntryId: openapiUUID(ids[1])})
+	if response != nil || err == nil {
+		t.Fatalf("DELETE should leave a pending tombstone: %T, %v", response, err)
+	}
+	view := GetJournalParamsView("volumes")
+	params := GetJournalParams{View: &view}
+	read := func() *JournalBrowse {
+		t.Helper()
+		result, err := s.GetJournal(ctx, GetJournalRequestObject{Params: params})
+		page, ok := result.(GetJournal200JSONResponse)
+		if !ok || err != nil {
+			t.Fatalf("inventory returned %T, %v", result, err)
+		}
+		return page.Browse
+	}
+	initial := read()
+	if len(*initial.PrintInventory) != 1 || (*initial.PrintInventory)[0].Id != ids[0] || initial.NextInventory == nil {
+		t.Fatal("expected first live recording and continuation")
+	}
+	s.ddb = &journalInventoryPageDB{DynamoDBClient: s.ddb}
+	params.InventoryRevision, params.InventoryAfter = initial.InventoryRevision, initial.NextInventory
+	hidden := read()
+	if len(*hidden.PrintInventory) != 0 || hidden.NextInventory == nil {
+		t.Fatal("tombstoned storage page disclosed an inventory measure or stopped early")
+	}
+	if !strings.HasPrefix(*hidden.NextInventory, ids[1]+"~") {
+		t.Fatal("continuation did not advance over the hidden storage row")
+	}
+	params.InventoryAfter = hidden.NextInventory
+	final := read()
+	if len(*final.PrintInventory) != 1 || (*final.PrintInventory)[0].Id != ids[2] || final.NextInventory != nil {
+		t.Fatal("final inventory did not deliver the remaining live recording")
 	}
 }
 

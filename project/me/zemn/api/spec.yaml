@@ -860,6 +860,14 @@ components:
           format: date-time
           x-oapi-codegen-extra-tags:
             dynamodbav: recorded_at
+        ownerDateRevision:
+          type: integer
+          format: int64
+          description: Advances on each owner date edit so a pending curator can distinguish an undo from an unapplied correction.
+          x-go-type-skip-optional-pointer: true
+          x-omitempty: true
+          x-oapi-codegen-extra-tags:
+            dynamodbav: 'owner_date_revision,omitempty'
         location:
           $ref: '#/components/schemas/JournalLocation'
           x-oapi-codegen-extra-tags:
@@ -968,6 +976,13 @@ components:
           $ref: '#/components/schemas/JournalSummary'
           x-oapi-codegen-extra-tags:
             dynamodbav: 'summary,omitempty'
+        aggregateRevision:
+          type: string
+          description: Publication identity of this canonical aggregate, renewed on each replacement.
+          x-go-type-skip-optional-pointer: true
+          x-omitempty: true
+          x-oapi-codegen-extra-tags:
+            dynamodbav: 'aggregate_revision,omitempty'
         contentHash:
           $ref: '#/components/schemas/JournalContentHashReservation'
           x-oapi-codegen-extra-tags:
@@ -3200,7 +3215,7 @@ paths:
                 $ref: '#/components/schemas/Error'
     delete:
       summary: Delete a voice journal entry.
-      description: Permanently remove an awaiting-upload or completed entry, its private audio, transcript, summary, and aggregate references. Entries actively being processed cannot be deleted.
+      description: Remove an entry and its audio, transcript, summary, and aggregate references from the live journal. Historical storage versions and provider retention copies may remain. Entries actively being processed cannot be deleted.
       security:
         - OIDC: [journal_write]
       parameters:
@@ -3212,7 +3227,7 @@ paths:
             format: uuid
       responses:
         "204":
-          description: The entry was permanently removed or no longer exists.
+          description: The entry was removed from the live journal or was already absent.
         "409":
           description: The entry is actively being processed.
           content:

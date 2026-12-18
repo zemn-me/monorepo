@@ -19,6 +19,9 @@ void pulumi.runtime.setMocks({
 			id: `${args.name}-id`,
 			state: {
 				...args.inputs,
+				...(args.type === 'aws:s3/bucketV2:BucketV2'
+					? { arn: `arn:aws:s3:::${args.name}` }
+					: {}),
 				...(args.type === 'aws:ses/domainDkim:DomainDkim'
 					? { dkimTokens: ['test-a', 'test-b', 'test-c'] }
 					: {}),

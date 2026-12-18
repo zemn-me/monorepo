@@ -17,6 +17,7 @@ const inscriptions = {
 	'Finish in mail app': '在邮件应用中打开草稿',
 	Space: '空格',
 	'New line': '换行',
+	'Pendulum case door': '钟摆柜门',
 	'Glazed clock hood': '钟盘玻璃门',
 	Time: '时间',
 	Weather: '天气',

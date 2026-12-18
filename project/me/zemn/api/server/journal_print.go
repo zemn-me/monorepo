@@ -6,22 +6,12 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"regexp"
 	"sort"
 	"strings"
 	"time"
 	"unicode"
 	"unicode/utf8"
 )
-
-var printedLink = regexp.MustCompile(`\[([^\]]+)\]\([^)]+\)`)
-
-func printedSummary(entry *JournalStoredEntry) string {
-	if entry.Summary == nil {
-		return ""
-	}
-	return printedLink.ReplaceAllString(summaryText(*entry.Summary), "$1")
-}
 
 // The pickup revision covers the heading and source text, including portions
 // outside the selected slice. Curation fingerprints have a separate lifetime.
@@ -34,7 +24,7 @@ func journalPrintRecord(entry *JournalStoredEntry) JournalPrintedEntry {
 		Title      string
 		Summary    string
 		Transcript []JournalTranscriptSegment
-	}{book.Title, printedSummary(entry), entry.Transcript})
+	}{book.Title, plainSummaryText(entry.Summary), entry.Transcript})
 	book.Revision = fmt.Sprintf("%x", sha256.Sum256(data))
 	return book
 }
@@ -44,7 +34,7 @@ func journalMeasurement(entry *JournalStoredEntry, record JournalPrintedEntry) J
 	for _, segment := range entry.Transcript {
 		measure.WordRuns = append(measure.WordRuns, printWordRuns(segment.Text)...)
 	}
-	if summary := printWordRuns(printedSummary(entry)); len(summary) > 0 {
+	if summary := printWordRuns(plainSummaryText(entry.Summary)); len(summary) > 0 {
 		measure.SummaryWordRuns = &summary
 	}
 	return measure
@@ -231,7 +221,7 @@ func selectedJournalVolume(records []JournalStoredRecord, params GetJournalParam
 		}
 		segments := entry.Transcript
 		if params.IncludeSummaries != nil && *params.IncludeSummaries {
-			segments = append([]JournalTranscriptSegment{{Text: printedSummary(entry)}}, segments...)
+			segments = append([]JournalTranscriptSegment{{Text: plainSummaryText(entry.Summary)}}, segments...)
 		}
 		paragraphs, valid := transcriptRange(segments, from, until)
 		if !valid {
