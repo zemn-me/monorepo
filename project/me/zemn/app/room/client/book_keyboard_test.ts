@@ -277,7 +277,8 @@ test('the tilted binding transfers visible paper thickness across the gutter', (
 		const foot = reader.spread.localToWorld(new T.Vector3(0, -0.175, 0));
 		const head = reader.spread.localToWorld(new T.Vector3(0, 0.175, 0));
 		expect(foot.z - head.z).toBeGreaterThan(0.01);
-		reader.panBook(-5000, -5000);
+		expect(reader.panBook(-5000, -5000)).toBe(true);
+		expect(reader.panBook(-45, 1)).toBe(false);
 		workshop.scene.updateMatrixWorld(true);
 		const point = new T.Vector3(0.3, -0.17, 0);
 		const projected = reader.spread.localToWorld(point).project(eye);

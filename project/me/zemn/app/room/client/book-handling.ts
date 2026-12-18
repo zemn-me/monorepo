@@ -283,8 +283,11 @@ export function createBookHandling(
 	function panBook(dx: number, dy: number) {
 		if (phase !== 'reading' || !screenFrame || !(screenFrame.panX || screenFrame.panY)) return false;
 		const unitsPerPixel = 2 * screenFrame.distance * Math.tan(T.MathUtils.degToRad(camera.getEffectiveFOV() / 2)) / screenHeight;
-		pan.x = T.MathUtils.clamp(pan.x + dx * unitsPerPixel, -screenFrame.panX, screenFrame.panX);
-		pan.y = T.MathUtils.clamp(pan.y - dy * unitsPerPixel, -screenFrame.panY, screenFrame.panY);
+		const x = T.MathUtils.clamp(pan.x + dx * unitsPerPixel, -screenFrame.panX, screenFrame.panX);
+		const y = T.MathUtils.clamp(pan.y - dy * unitsPerPixel, -screenFrame.panY, screenFrame.panY);
+		// A sideways swipe can turn a leaf once that edge is in view.
+		if (x === pan.x && (y === pan.y || Math.abs(dx) > Math.abs(dy))) return false;
+		pan.set(x, y);
 		screenPose();
 		return true;
 	}
