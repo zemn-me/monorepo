@@ -127,6 +127,41 @@ export function letterPaper(w: SceneWorkshop, body: HTMLTextAreaElement, back: H
 		sheet.rotateX(-0.06);
 		sheet.updateMatrixWorld();
 	}
+	function pointOnPaper(ray: T.Raycaster, clampToSheet = false) {
+		const hits: T.Intersection[] = [];
+		sheet.raycast(ray, hits);
+		const uv = hits[0]?.uv;
+		if (uv) return {x: uv.x * width, y: (1 - uv.y) * height};
+		if (!clampToSheet) return;
+		// A captured drag can cross the sheet's physical edge between pointer samples.
+		const plane = new T.Plane(new T.Vector3(0, 0, 1), 0).applyMatrix4(sheet.matrixWorld);
+		const hit = ray.ray.intersectPlane(plane, new T.Vector3());
+		if (!hit) return;
+		sheet.worldToLocal(hit);
+		const scale = width / geometry.parameters.width;
+		return {x: T.MathUtils.clamp(width / 2 + hit.x * scale, 0, width),
+			y: T.MathUtils.clamp(height / 2 - hit.y * scale, 0, height)};
+	}
+	function footerAt(point: {x: number; y: number}) {
+		if (point.y <= height - 70) return;
+		if (point.x < width / 3) return 'aside';
+		if (point.x > width * 2 / 3) return 'seal';
+		return point.x < width / 2 ? 'previous' : 'next';
+	}
+	function selectAt(point: {x: number; y: number}, anchor?: number) {
+		const index = T.MathUtils.clamp(Math.round((point.y - top) / leading), 0, rows - 1);
+		const row = Math.min(page * rows + index, lines.length - 1);
+		const line = lines[row]!;
+		const c = stationery.texture.image.getContext('2d')!;
+		c.save(); c.font = hand;
+		const offset = nearestOffset(c, line.value, point.x - left);
+		const column = c.measureText(line.value.slice(0, offset)).width;
+		c.restore();
+		const next = line.start + offset;
+		setCaret(row, column, next, anchor);
+		stationery.redraw();
+		return next;
+	}
 	return {
 		redraw: stationery.redraw,
 		resetColumn() { placement = undefined; },
@@ -162,34 +197,33 @@ export function letterPaper(w: SceneWorkshop, body: HTMLTextAreaElement, back: H
 			stationery.redraw();
 		},
 		hide() { sheet.visible = false; readingFrom = undefined; },
-		pick(ray: T.Raycaster) {
-			const hits: T.Intersection[] = [];
-			sheet.raycast(ray, hits);
-			const uv = hits[0]?.uv;
-			if (!uv) return false;
-			placement = undefined;
-			const x = uv.x * width, y = (1 - uv.y) * height;
-			if (y > height - 70 && x < width / 3) aside();
-			else if (y > height - 70 && x > width * 2 / 3) seal();
-			else {
-				if (y > height - 70) {
-					const target = T.MathUtils.clamp(page + (x < width / 2 ? -1 : 1), 0, Math.ceil(lines.length / rows) - 1);
-					setCaret(target * rows, 0, lines[target * rows]!.start);
-				} else {
-					const index = T.MathUtils.clamp(Math.round((y - top) / leading), 0, rows - 1);
-					const row = Math.min(page * rows + index, lines.length - 1);
-					const line = lines[row]!;
-					const c = stationery.texture.image.getContext('2d')!;
-					c.save(); c.font = hand;
-					const offset = nearestOffset(c, line.value, x - left);
-					const column = c.measureText(line.value.slice(0, offset)).width;
-					c.restore();
-					setCaret(row, column, line.start + offset);
-				}
-				body.focus({preventScroll: true});
-				stationery.redraw();
+		beginPointer(ray: T.Raycaster, extend: boolean) {
+			const point = pointOnPaper(ray);
+			if (!point) return;
+			const footer = footerAt(point);
+			if (footer) return {
+				release(ray: T.Raycaster) {
+					const end = pointOnPaper(ray);
+					if (!end || footerAt(end) !== footer) return;
+					if (footer === 'aside') aside();
+					else if (footer === 'seal') seal();
+					else {
+						const target = T.MathUtils.clamp(page + (footer === 'previous' ? -1 : 1), 0, Math.ceil(lines.length / rows) - 1);
+						setCaret(target * rows, 0, lines[target * rows]!.start);
+						body.focus({preventScroll: true});
+						stationery.redraw();
+					}
+				},
+			};
+			const existing = body.selectionDirection === 'backward' ? body.selectionEnd : body.selectionStart;
+			body.focus({preventScroll: true});
+			const clicked = selectAt(point, extend ? existing : undefined);
+			const anchor = extend ? existing : clicked;
+			function move(ray: T.Raycaster) {
+				const at = pointOnPaper(ray, true);
+				if (at) selectAt(at, anchor);
 			}
-			return true;
+			return {move, release: move};
 		},
 		dispose() {
 			sheet.removeFromParent(); sheet.geometry.dispose(); sheet.material.dispose(); stationery.texture.dispose();

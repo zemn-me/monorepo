@@ -133,7 +133,12 @@ export function createLetterEditor(w: SceneWorkshop, root: HTMLElement, draft: L
 		},
 		close,
 		aim(index: number, ray?: T.Raycaster) { keyboard?.aim(index, ray); },
-		pick(ray: T.Raycaster) { if (!paper?.pick(ray)) keyboard?.pick(ray); },
+		beginPointer(ray: T.Raycaster, extend: boolean) { return paper?.beginPointer(ray, extend); },
+		pick(ray: T.Raycaster) {
+			const gesture = paper?.beginPointer(ray, false);
+			if (gesture) gesture.release(ray);
+			else keyboard?.pick(ray);
+		},
 		dispose() {
 			if (draft instanceof VisitorLetterDraft) draft.removeEventListener('change', reset);
 			close(); paper?.dispose(); keyboard?.dispose(); dialog.remove(); nativeKeyboard.remove(); shortcut.remove();

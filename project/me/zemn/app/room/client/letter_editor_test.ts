@@ -281,3 +281,35 @@ test.each(['Win32', 'MacIntel'])('line-boundary keys select the painted line on 
 		else Reflect.deleteProperty(navigator, 'platform');
 	}
 });
+
+test('dragging in either direction selects a passage across a soft wrap and keeps its native editing range', () => {
+	const {w, root} = writingDesk();
+	const draft = new VisitorLetterDraft();
+	draft.body = 'a'.repeat(44) + 'b'.repeat(44);
+	const editor = createLetterEditor(w, root, draft, 'owner@example.org', undefined);
+	const body = root.querySelector('textarea')!;
+	const viewer = new T.PerspectiveCamera();
+	try {
+		editor.open(viewer);
+		const sheet = w.scene.getObjectByName('Correspondence paper')!;
+		const ray = (x: number, y: number) => {
+			const at = sheet.localToWorld(new T.Vector3((x - 320) * .29 / 640, (395 - y) * .29 / 640, 0));
+			return new T.Raycaster(viewer.position, at.sub(viewer.position).normalize());
+		};
+		const first = ray(52 + 36 * 12, 169), last = ray(52 + 7 * 12, 207);
+		const forward = editor.beginPointer(first, false)!;
+		forward.move!(last);
+		expect([body.selectionStart, body.selectionEnd, body.selectionDirection]).toEqual([36, 51, 'forward']);
+		forward.release(last);
+		const backward = editor.beginPointer(last, false)!;
+		backward.move!(first);
+		backward.release(first);
+		expect([body.selectionStart, body.selectionEnd, body.selectionDirection]).toEqual([36, 51, 'backward']);
+		expect(editor.beginPointer(ray(-100, 207), false)).toBeUndefined();
+		expect(body.value.slice(body.selectionStart, body.selectionEnd)).toBe('a'.repeat(8) + 'b'.repeat(7));
+		body.setRangeText('ink', body.selectionStart, body.selectionEnd, 'end');
+		body.dispatchEvent(new Event('input'));
+		expect(draft.body).toBe('a'.repeat(36) + 'ink' + 'b'.repeat(37));
+		expect(editor.active).toBe(true);
+	} finally { editor.dispose(); root.remove(); }
+});

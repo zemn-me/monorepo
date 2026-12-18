@@ -1419,7 +1419,7 @@ test('a later underfoot click leaves the chair in place on an earlier frame', as
 
 
 test('a sheet opened during a drawer drag prevents that drag and subsequent drags from opening the drawer', async () => {
-	const letter = {active: false, resize() {}, onShortcut() {}, open() { this.active = true; }, close() { return false; }, aim() {}, pick() {}, dispose() {}};
+	const letter = {active: false, beginPointer() { return undefined; }, resize() {}, onShortcut() {}, open() { this.active = true; }, close() { return false; }, aim() {}, pick() {}, dispose() {}};
 	const {canvas, camera, scene, targets, close} = await desktopRoom(letter);
 	try {
 		camera.position.set(0, 1.6, 0);
