@@ -878,6 +878,23 @@ test('the visible night sky lights the pasture and condenser independently of th
 	for (const outdoor of uniforms) expect(outdoor.daylight!.value).toBe(1);
 });
 
+test('a cloudy Indian night keeps stars available through openings until sunrise', () => {
+	const {garden, scene} = plantedGarden();
+	const catalogue = scene.getObjectByName('Catalogue stars and planets')!;
+	function lookAtSky(instant: string) {
+		const date = new Date(instant), zone = 'Asia/Kolkata';
+		const climate = studyClimate.state(date, {zone, season: getSeason(date, zone)});
+		garden.update(climate, date, {} as T.WebGLRenderer, new T.DirectionalLight(),
+			new T.HemisphereLight(), solarDirection(climate.latitude, climate.dec, climate.ha), false);
+		return climate;
+	}
+	const night = lookAtSky('2026-12-18T19:42:00Z');
+	expect(night.cloud).toBeGreaterThan(.85);
+	expect(catalogue.visible).toBe(true);
+	lookAtSky('2026-12-19T06:30:00Z');
+	expect(catalogue.visible).toBe(false);
+});
+
 test('the sandstone grain keeps its scale around the gate cap bevel', () => {
 	const gate = new T.Group(), sandstone = new T.Texture();
 	gardenGate(gate, 0, -13, sandstone);

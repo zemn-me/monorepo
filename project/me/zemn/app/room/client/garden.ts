@@ -1,3 +1,4 @@
+import { cloudShader, nightSky as nightSkyRenderer } from './night-sky.js';
 import { coverHalfSpan, fieldworkHalfSpan } from '#root/project/me/zemn/app/room/terrain/farway-relief.js';
 import { grazingHerd } from './grazing-herd.js';
 import { bankShelter, fieldSurvey, meadowGate, plantValley, stockGate, stockLaneSurvey, valleyHeight, woodlandShade } from './coly-landscape.js';
@@ -732,6 +733,7 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 	const leafWind={value:new T.Vector2()};
 	let nextSway = 0, still = true;
 	function sway(now: number, wind: Wind) {
+		celestial.meteor(now);
 		herd?.advance(now);
 		const calm = Math.hypot(wind.x, wind.z) < 0.01;
 		if (now < nextSway || (calm && still)) return;
@@ -1143,14 +1145,14 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 			}
 		};
 	}
+	const celestial = nightSkyRenderer();
 	const uniforms = {
+		...celestial.uniforms,
 		solar: { value: new T.Vector3() },
 		day: daylight,
 		nightSky,
-		cloud: { value: 0 },
 		warm: { value: 0 },
 		beam: { value: 1 },
-		drift: { value: 0 },
 	};
 	const sky = new T.Mesh(
 		new T.SphereGeometry(1, 40, 20),
@@ -1159,14 +1161,13 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 			depthWrite: false,
 			uniforms,
 			vertexShader: `varying vec3 sight; void main(){sight=position;vec4 p=projectionMatrix*vec4(mat3(viewMatrix)*position,1.);gl_Position=p.xyww;}`,
-			fragmentShader: `varying vec3 sight;uniform vec3 solar,nightSky;uniform float day,cloud,warm,beam,drift;
-		float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
-		float noise(vec2 p){vec2 i=floor(p),u=fract(p);u=u*u*(3.-2.*u);return mix(mix(hash(i),hash(i+vec2(1,0)),u.x),mix(hash(i+vec2(0,1)),hash(i+1.),u.x),u.y);}
+			fragmentShader: `varying vec3 sight;uniform vec3 solar,nightSky;uniform float day,warm,beam,night,moonRadius,meteorLight;
+		uniform vec3 moon,moonSun,meteorHead,meteorTail;
+		${cloudShader}
 		void main(){vec3 d=normalize(sight);float alt=max(d.y,0.);vec3 sky=mix(vec3(.61,.74,.84),vec3(.105,.32,.68),sqrt(alt));
 		float towardsSun=dot(normalize(d.xz+vec2(.0001)),normalize(solar.xz+vec2(.0001)))*.5+.5;
-		sky=mix(sky,vec3(1.,.46,.20),warm*exp(-5.*alt)*(.12+.8*towardsSun*towardsSun));vec2 p=d.xz/(alt+.18)*1.45+vec2(drift,.0);
-		float field=.57*noise(p)+.28*noise(2.*p)+.15*noise(4.*p);
-		float cover=smoothstep(.86-cloud*.78,1.06-cloud*.78,field);
+		sky=mix(sky,vec3(1.,.46,.20),warm*exp(-5.*alt)*(.12+.8*towardsSun*towardsSun));float field=cloudField(d);
+		float cover=cloudCover(field);
 		sky=mix(sky,mix(vec3(.32,.39,.46),vec3(.9,.89,.84),field),cover);
 		// Chord distance on the celestial sphere. The solar radius subtends 16 arcminutes.
 		float angle=length(d-solar), radius=.00465;
@@ -1181,9 +1182,31 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 		float wing=1./(1.+outer*outer);
 		float aureole=2.8/(1.+inner*inner)+(.65+.3*haze)*wing*sqrt(wing);
 		float clearSky=1.-cover;
-		vec3 light=mix(nightSky,sky,day);
+		// The near sides of clouds scatter ambient and lunar light. Use the
+		// same patch of cloud that attenuates each star behind it.
+		float moonlight=max(0.,moon.y)*(.5-.5*dot(moon,moonSun));
+		vec3 cloudGlow=vec3(.012,.013,.015)*(.6+.8*field+2.*moonlight);
+		vec3 light=mix(nightSky+cover*cloudGlow,sky,day);
 		light+=beam*sunColor*(12.*disc*(.42+.58*mu)*clearSky*clearSky+
 			aureole*clearSky);
+		// Project the visible lunar hemisphere and light its surface from the Sun.
+		vec3 offset=d-moon;
+		float lunarAngle=length(offset), lunarPixel=max(fwidth(lunarAngle),.00001);
+		float lunarDisc=1.-smoothstep(moonRadius-.5*lunarPixel,moonRadius+.5*lunarPixel,lunarAngle);
+		float above=smoothstep(-.002,.025,d.y);
+		if(lunarDisc>0.){
+			vec3 radial=(offset-moon*dot(offset,moon))/max(.0001,moonRadius);
+			vec3 normal=normalize(radial-moon*sqrt(max(0.,1.-dot(radial,radial))));
+			float lit=max(0.,dot(normal,moonSun));
+			light+=above*lunarDisc*clearSky*vec3(1.,.95,.84)*(.014*night+2.8*pow(lit,.62));
+		}
+		if(meteorLight>0.){
+			vec3 trail=meteorHead-meteorTail;
+			float along=clamp(dot(d-meteorTail,trail)/max(dot(trail,trail),1.e-8),0.,1.);
+			float dist=length(d-mix(meteorTail,meteorHead,along));
+			float width=max(.0006,.65*fwidth(dist));
+			light+=above*clearSky*meteorLight*along*exp(-dist/width)*vec3(2.2,2.0,1.8);
+		}
 		gl_FragColor=vec4(light,1.);
 		#include <tonemapping_fragment>
 		#include <colorspace_fragment>
@@ -1194,7 +1217,7 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 	sky.frustumCulled = false;
 	sky.renderOrder = -100;
 	sky.raycast = () => {};
-	garden.add(sky);
+	garden.add(sky, celestial.points);
 	const fog = new T.Fog(new T.Color(), 14, 76);
 	scene.fog = fog;
 	// A window-height probe captures the same garden for refraction and polished fittings.
@@ -1263,6 +1286,9 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 			direction: T.Vector3,
 			refreshProbe: boolean
 		) {
+			celestial.update(w.skyEpoch, w.latitude, w.longitude);
+			uniforms.night.value = (1-T.MathUtils.smoothstep(direction.y, -.22, -.025)) * (1-.9*w.mist);
+			celestial.points.visible = uniforms.night.value > .002;
 			uniforms.solar.value.copy(direction);
 			uniforms.day.value = w.daylight;
 			uniforms.cloud.value = w.cloud;

@@ -190,6 +190,7 @@ export const studyClimate = (() => {
 		}
 		return {
 			...sun,
+			skyEpoch: date.getTime(),
 			sunriseMinute: civilMinute(sun.sunrise),
 			sunsetMinute: civilMinute(sun.sunset),
 			latitude,

@@ -4,6 +4,15 @@ load("//py:rules.bzl", "py_binary", "py_library")
 load("//ts:rules.bzl", "ts_project")
 
 py_binary(
+    name = "star_catalogue",
+    srcs = ["star_catalogue.py"],
+    visibility = [
+        "//:__pkg__",
+        "//project/me/zemn/app/room/sky:__pkg__",
+    ],
+)
+
+py_binary(
     name = "surfaces",
     srcs = ["surfaces.py"],
     visibility = ["//:__subpackages__"],
@@ -11,7 +20,10 @@ py_binary(
 
 py_library(
     name = "tools",
-    srcs = ["surfaces.py"],
+    srcs = [
+        "star_catalogue.py",
+        "surfaces.py",
+    ],
     visibility = ["//:__subpackages__"],
 )
 

@@ -1,5 +1,6 @@
 load("//bzl:rules.bzl", "bazel_lint")
 
+# gazelle:resolve typescript #root/project/me/zemn/app/room/sky/bright-stars.js //project/me/zemn/app/room/sky
 # gazelle:resolve typescript mdast //:node_modules/@types/mdast
 # gazelle:resolve typescript #root/project/me/zemn/app/room/terrain/farway-relief.js //project/me/zemn/app/room/terrain
 # gazelle:resolve typescript #root/project/me/zemn/app/experiments/freecad/modular_campaign_bookcase.json //project/me/zemn/app/experiments/freecad:meshes
@@ -86,6 +87,7 @@ ts_project(
         "mantel-stockings.ts",
         "marbled-paper.ts",
         "needlework-seat.ts",
+        "night-sky.ts",
         "open-sound-worker.ts",
         "orchard-growth.ts",
         "orchard-specimen.ts",
@@ -151,6 +153,7 @@ ts_project(
         "//:node_modules/@types/node",
         "//:node_modules/@types/three",
         "//:node_modules/@types/trusted-types",
+        "//:node_modules/astronomy-engine",
         "//:node_modules/remark",
         "//:node_modules/temporal-polyfill",
         "//:node_modules/three",
@@ -160,6 +163,7 @@ ts_project(
         "//project/me/zemn/app/experiments/freecad",
         "//project/me/zemn/app/experiments/freecad:meshes",
         "//project/me/zemn/app/room:asset_urls",
+        "//project/me/zemn/app/room/sky",
         "//project/me/zemn/app/room/terrain",
         "//project/me/zemn/assets/seasonal-heroes",
         "//project/me/zemn/hook",
@@ -275,6 +279,7 @@ filegroup(
         "mantel-stockings.ts",
         "marbled-paper.ts",
         "needlework-seat.ts",
+        "night-sky.ts",
         "open-sound-worker.ts",
         "orchard-growth.ts",
         "orchard-specimen.ts",
