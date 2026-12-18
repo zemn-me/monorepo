@@ -186,6 +186,18 @@ export function createRoomAcoustics(ctx: BaseAudioContext) {
 	}
 	const emitters = new Map<string, ReturnType<typeof emitter>>();
 	return {
+		movingDirect(node: AudioNode, point: Point) {
+			const direct = panner(point);
+			const source = pathPositions.get(direct)!;
+			node.connect(direct).connect(pathsOutput);
+			return {
+				move(next: Point) {
+					Object.assign(source,next);
+					positionAcousticPath(direct,source,listener,right);
+				},
+				disconnect: () => disconnectPath(direct),
+			};
+		},
 		connect(node: AudioNode, point: Point & {openAir?:boolean}) {
 			if(point.openAir) {
 				const direct=panner(point);

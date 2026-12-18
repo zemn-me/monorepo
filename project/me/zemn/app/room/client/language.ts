@@ -19,6 +19,7 @@ const inscriptions = {
 	'New line': '换行',
 	'Pendulum case door': '钟摆柜门',
 	'Glazed clock hood': '钟盘玻璃门',
+	'Dispatch train': '发车',
 	Time: '时间',
 	Weather: '天气',
 	Season: '季节',

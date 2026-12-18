@@ -935,12 +935,12 @@ http_file(
 #   versioning=semver
 #   depName=blender/blender
 #   extractVersion=^v(?<version>4\.5\.\d+)$
-BLENDER_VERSION = "4.5.17"
+BLENDER_VERSION = "4.5.18"
 
 http_file(
     name = "blender_linux_x86_64",
     downloaded_file_path = "blender-" + BLENDER_VERSION + "-linux-x64.tar.xz",
-    sha256 = "b7d09d1aa7c346fed1e56390e815dbf1589d47324734fbad9e2007fe75ca0b8d",
+    sha256 = "1109ac2261edee8d1074283ddefc6f150a7590e1d6c73ac00144ce64cc81ffad",
     # auto-integrity
     urls = [
         "https://mirrors.ocf.berkeley.edu/blender/release/Blender4.5/blender-" + BLENDER_VERSION + "-linux-x64.tar.xz",
@@ -952,7 +952,7 @@ http_file(
 http_file(
     name = "blender_macos_arm64",
     downloaded_file_path = "blender-" + BLENDER_VERSION + "-macos-arm64.dmg",
-    sha256 = "42e93c32d8c7a2eff057139de332fbab029ba21d08163b14269e7c342163e406",
+    sha256 = "b3d17097e7ae8550183897d4a7455cabb96cfb4dfe9c377d7a9085d23c6cf507",
     # auto-integrity
     urls = [
         "https://mirror.clarkson.edu/blender/release/Blender4.5/blender-" + BLENDER_VERSION + "-macos-arm64.dmg",
@@ -963,7 +963,7 @@ http_file(
 http_file(
     name = "blender_macos_x86_64",
     downloaded_file_path = "blender-" + BLENDER_VERSION + "-macos-x64.dmg",
-    sha256 = "52aacbe2adcde47d49634e48ae8097eab740a5522fb2c5ab76721753cb92cbba",
+    sha256 = "3a63826aa6611f00cfbd1dd6d5861af3c59559a45a7c233c53777b10924dee35",
     # auto-integrity
     urls = [
         "https://mirror.clarkson.edu/blender/release/Blender4.5/blender-" + BLENDER_VERSION + "-macos-x64.dmg",
@@ -974,7 +974,7 @@ http_file(
 http_file(
     name = "blender_windows_arm64",
     downloaded_file_path = "blender-" + BLENDER_VERSION + "-windows-arm64.zip",
-    sha256 = "300c2e1e4fb5c2bb8eefcc843169690e2787bd9495b38589d780bc37b5de7b72",
+    sha256 = "a714ee15dfb68b67a7bbec837229e00952a562a2e1446bfd153b09673db273d9",
     # auto-integrity
     urls = [
         "https://mirror.clarkson.edu/blender/release/Blender4.5/blender-" + BLENDER_VERSION + "-windows-arm64.zip",
@@ -985,7 +985,7 @@ http_file(
 http_file(
     name = "blender_windows_x86_64",
     downloaded_file_path = "blender-" + BLENDER_VERSION + "-windows-x64.zip",
-    sha256 = "282b9bfc14065d6341c0d70d83992f80bde09d99e0099bff260c94bbec93803d",
+    sha256 = "a30713554b8fe83e92114d7792a75cbc5204333b6edd886852c82195572a6c34",
     # auto-integrity
     urls = [
         "https://mirror.clarkson.edu/blender/release/Blender4.5/blender-" + BLENDER_VERSION + "-windows-x64.zip",
@@ -996,7 +996,7 @@ http_file(
 http_file(
     name = "blender_version_manifest",
     downloaded_file_path = "blender-" + BLENDER_VERSION + ".sha256",
-    sha256 = "c85b1f8373d3afa733a35e145d792732cbf46bf04be47a29b55e53c197afbead",
+    sha256 = "fba11b9d05d34947c14e327d091a57163807433873bacafa7d37cec3f87ce37c",
     # auto-integrity
     urls = [
         "https://mirror.clarkson.edu/blender/release/Blender4.5/blender-" + BLENDER_VERSION + ".sha256",

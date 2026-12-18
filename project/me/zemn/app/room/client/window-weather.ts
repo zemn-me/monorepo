@@ -274,6 +274,8 @@ export function buildWindowWeather(
 		exterior: garden.target,
 		ground: garden.groundTarget,
 		setPassage: garden.setPassage,
+		advanceTrain: garden.advanceTrain,
+		terrainHeight: garden.terrainHeight,
 		surfaceAt: garden.surfaceAt,
 		reflections: [roomReflection, ...probes.map(probe => probe.target)],
 		get progress() {
