@@ -11,7 +11,7 @@ export interface PrintedLink {
 	y: number;
 	width: number;
 	href?: string;
-	target?: number;
+	folio?: number;
 }
 
 export function printBookMatter(
@@ -75,8 +75,8 @@ export function printBookMatter(
 		rows.forEach((row, i) => {
 			const y = 164 + i * 108;
 			c.font = directoryTypePixels + 'px Georgia';
-			const folios = row.targets.map(t => String(2 * t + (row.side ?? 0)));
-			const fields = folios.map(f => c.measureText(f).width + 20);
+			const folios = row.targets.map(t => 2 * t + (row.side ?? 0));
+			const fields = folios.map(f => c.measureText(String(f)).width + 20);
 			const refWidth = fields.reduce((sum, w) => sum + w, 0);
 			const textWidth = 632 - refWidth - 22;
 			const lines = wrap(c, row.label, textWidth);
@@ -99,14 +99,14 @@ export function printBookMatter(
 			}
 			let refX = x + 640 - refWidth;
 			c.font = directoryTypePixels + 'px Georgia';
-			for (const [k, t] of row.targets.entries()) {
-				c.fillText(folios[k]!, refX, y);
+			for (const [k, folio] of folios.entries()) {
+				c.fillText(String(folio), refX, y);
 				links?.push({
-					label: row.label + ' · ' + folios[k],
+					label: row.label + ' · ' + folio,
 					x: refX - 6,
 					y: y - 30,
 					width: fields[k]!,
-					target: t,
+					folio,
 				});
 				refX += fields[k]!;
 			}
@@ -115,7 +115,7 @@ export function printBookMatter(
 				x,
 				y: y - 30,
 				width: textWidth,
-				target: row.targets[0]!,
+				folio: folios[0]!,
 			});
 		});
 	});
