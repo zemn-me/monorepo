@@ -41,6 +41,7 @@ const inscriptions = {
 	'East Devon AONB': '东德文杰出自然风景区',
 
 	Journal: '日记',
+	'AI-generated summary': '人工智能生成的摘要',
 	'Journal unavailable. Reopen to retry.': '无法读取日记，请合上后重试。',
 	Appointments: '预约簿',
 	'Key register': '钥匙登记簿',
