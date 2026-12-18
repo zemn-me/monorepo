@@ -202,7 +202,7 @@ export function fitRegisterCabinet(w: SceneWorkshop, targets: T.Object3D[], acce
 						pages.push({ diary: true, label: title + ' · ' + zone, pages: sides });
 					}
 					if (batch.nextCursor) {
-						const loading = { ...message(w.text('Reading key history…')), loading: true };
+						const loading: BookSpread = { ...message(w.text('Reading key history…')), loading: 'continuation' };
 						const contents = indexed([...pages, loading], rows, zone);
 						bind(contents);
 						// Begin fetching six printed pages before the unbound leaves.

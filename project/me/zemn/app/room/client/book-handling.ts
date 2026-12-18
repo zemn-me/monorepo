@@ -555,7 +555,7 @@ export function createBookHandling(
 			referenceFolio = undefined;
 			return;
 		}
-		if (direction > 0 && spreads[next]?.loading) {
+		if (direction > 0 && spreads[next]?.loading === 'continuation') {
 			source?.userData.readRegisterPage?.(next);
 			waitingForNextSpread = true;
 			pendingSpreads.length = 0;
