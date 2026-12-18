@@ -601,6 +601,17 @@ test.each(['journal', 'hardcover'] as const)('the %s index fills the viewport wi
 			});
 			expect(Math.max(-bounds.min.x, -bounds.min.y, bounds.max.x, bounds.max.y)).toBeLessThan(0.94);
 			expect(bounds.getCenter(new T.Vector2()).length()).toBeLessThan(0.05);
+			const emHeight = () => {
+				workshop.scene.updateMatrixWorld(true);
+				const top = reader.spread.localToWorld(new T.Vector3(-0.24, 0.12, 0)).project(eye);
+				const baseline = reader.spread.localToWorld(new T.Vector3(-0.24, 0.12 - 0.35 * 22 / 864, 0)).project(eye);
+				return (top.y - baseline.y) * height / 2;
+			};
+			const initial = emHeight();
+			reader.readKey('+');
+			expect(emHeight()).toBeGreaterThan(initial * 1.2);
+			reader.readKey('-');
+			expect(emHeight()).toBeCloseTo(initial);
 		}
 	} finally { close(); }
 });

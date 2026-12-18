@@ -299,11 +299,10 @@ export function createBookHandling(
 		const ed = book.userData.edition;
 		const single = framing === 'auto' && screenAspect < 1 && !!opening &&
 			!opening.titleLeaf && !opening.plate && !opening.directory && opening.pages.some(hasText);
-		const magnified = framing === 'zoom' || single;
 		const frame = frameReadingSurface({
 			width: 2 * ed.width, height: ed.height, typeHeight: ed.trimHeight * (single && !opening.diary ? bodyTypePixels : printedType) / sheet.height,
-			visibleWidth: single ? ed.width : 2 * ed.width,
-			pitch: single ? -0.08 : -0.48, fov: camera.getEffectiveFOV(), aspect: camera.aspect, viewportHeight: screenHeight, near: roomNear, wholeSpread: !magnified,
+			mode: single ? 'page' : framing === 'zoom' ? 'zoom' : 'fit',
+			pitch: single ? -0.08 : -0.48, fov: camera.getEffectiveFOV(), aspect: camera.aspect, viewportHeight: screenHeight, near: roomNear,
 		});
 		return { frame, single: single && frame.panX > 0 };
 	}

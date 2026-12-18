@@ -214,7 +214,7 @@ export function holdHeatPumpRemote(
 			width: width + 0.004, height: length + 0.004,
 			typeHeight: 0.034 * 29 / 244, pitch: 0, fov: camera.getEffectiveFOV(),
 			aspect: camera.aspect, viewportHeight: stage.clientHeight, near: camera.near,
-			wholeSpread: !magnified, minimumMagnification: 1.5,
+			mode: magnified ? 'zoom' : 'fit',
 		});
 		held.scale.setScalar(frame.scale);
 		position();
