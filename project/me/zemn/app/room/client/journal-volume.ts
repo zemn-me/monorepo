@@ -1,5 +1,6 @@
 import { Temporal } from 'temporal-polyfill';
 import type { components } from '#root/project/me/zemn/api/api_client.gen.js';
+import { roomText } from './language.js';
 import { collate, journalPageTarget, type BookSpread } from './book-layout.js';
 
 export interface JournalInventory {
@@ -10,7 +11,7 @@ export interface JournalInventory {
 }
 export interface JournalVolume {
 	number: number;
-	recordings: { id: string; revision: string; recordedAt: string; spreads: number; firstCharacter: number; endCharacter: number }[];
+	recordings: { id: string; revision: string; recordedAt: string; spreads: number; summarySpreads: number; firstCharacter: number; endCharacter: number }[];
 	pages: number;
 	zone: string;
 	owner: string;
@@ -46,23 +47,29 @@ export function journalVolumes({ recordings, zone, owner }: JournalInventory): J
 	const capacity = (journalPageTarget - 4) / 2;
 	const ordered = [...recordings].sort((a, b) => Temporal.Instant.compare(a.recordedAt, b.recordedAt) ||
 		(a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-	const parts = ordered.flatMap(({ id, revision, recordedAt, wordRuns }) => {
+	const parts = ordered.flatMap(({ id, revision, recordedAt, wordRuns, summaryWordRuns }) => {
 		// Addresses count non-whitespace Unicode scalars. The service can cut a
 		// recording at either edge of a volume without knowing the page layout.
 		const boundaries: number[] = [];
 		let characters = 0;
-		const lines = transcriptLines(wordRuns, (_word, _offset, count, line) => {
-			if (line % 28 === 0) boundaries[line / 28] ??= characters;
-			characters += count;
-		});
-		if (!lines) return [];
-		const spreads = Math.ceil(lines / 28);
+		function measure(words: number[][]) {
+			const first = boundaries.length;
+			transcriptLines(words, (_word, _offset, count, line) => {
+				if (line % 28 === 0) boundaries[first + line / 28] ??= characters;
+				characters += count;
+			});
+		}
+		measure(summaryWordRuns ?? []);
+		const summaryEnd = boundaries.length;
+		measure(wordRuns);
+		const spreads = boundaries.length;
+		if (!spreads) return [];
 		boundaries.push(characters);
 		const parts = [];
 		const span = Math.ceil(spreads / Math.ceil(spreads / capacity));
 		for (let start = 0; start < spreads; start += span) {
 			const end = Math.min(spreads, start + span);
-			parts.push({ id, revision, recordedAt, spreads: end - start, firstCharacter: boundaries[start]!, endCharacter: boundaries[end]! });
+			parts.push({ id, revision, recordedAt, spreads: end - start, summarySpreads: Math.max(0, Math.min(summaryEnd, end) - start), firstCharacter: boundaries[start]!, endCharacter: boundaries[end]! });
 		}
 		return parts;
 	});
@@ -89,6 +96,7 @@ export class JournalInventoryChanged extends Error {
 }
 
 export function journalSpreads(volume: JournalVolume, entries: readonly Transcript[], languages: readonly string[]) {
+	const translate = roomText(languages);
 	const stamp = new Intl.DateTimeFormat(languages, { timeZone: volume.zone, dateStyle: 'long' });
 	const spreads: BookSpread[] = [];
 	if (entries.length !== volume.recordings.length) throw new JournalInventoryChanged();
@@ -96,19 +104,30 @@ export function journalSpreads(volume: JournalVolume, entries: readonly Transcri
 		const part = volume.recordings[i]!;
 		if (entry.id !== part.id || entry.revision !== part.revision || entry.recordedAt !== part.recordedAt) throw new JournalInventoryChanged();
 		const label = [stamp.format(new Date(entry.recordedAt)), entry.title].filter(Boolean).join(' · ');
-		const words = entry.paragraphs.flatMap(p => p.match(/[^\p{White_Space}]+/gu) ?? []);
-		const runs = words.map(word => (word.match(/[\u0000-\u00ff]+|[^\u0000-\u00ff]+/gu) ?? []).map(run =>
-			run.charCodeAt(0) <= 255 ? run.length : -Array.from(run).length));
-		const characters = words.map(word => Array.from(word));
-		const lines: string[] = [];
-		const count = transcriptLines(runs, (word, offset, n, line) => {
-			const piece = characters[word]!.slice(offset, offset + n).join('');
-			lines[line] = (lines[line] ?? '') + (offset === 0 && lines[line] ? ' ' : '') + piece;
-		});
-		if (Math.ceil(count / 28) !== part.spreads ||
-			characters.reduce((total, word) => total + word.length, 0) !== part.endCharacter - part.firstCharacter) throw new JournalInventoryChanged();
-		for (let j = 0; j < lines.length; j += 28)
-			spreads.push({ label, pages: [lines.slice(j, j + 14), lines.slice(j + 14, j + 28)] });
+		const summary = part.summarySpreads ? entry.paragraphs.slice(0, 1) : [];
+		const text = part.summarySpreads ? entry.paragraphs.slice(1) : entry.paragraphs;
+		const summaryPages = printedSpreads(summary, label + ' · ' + translate('AI-generated summary'));
+		const body = printedSpreads(text, label);
+		const length = entry.paragraphs.reduce((n, p) => n + Array.from(p.replace(/\p{White_Space}/gu, '')).length, 0);
+		if (summaryPages.length !== part.summarySpreads || body.length + summaryPages.length !== part.spreads ||
+			length !== part.endCharacter - part.firstCharacter) throw new JournalInventoryChanged();
+		spreads.push(...summaryPages, ...body);
 	}
 	return spreads;
+}
+
+function printedSpreads(paragraphs: readonly string[], label: string) {
+	const result: BookSpread[] = [];
+	const words = paragraphs.flatMap(p => p.match(/[^\p{White_Space}]+/gu) ?? []);
+	const runs = words.map(word => (word.match(/[\u0000-\u00ff]+|[^\u0000-\u00ff]+/gu) ?? []).map(run =>
+		run.charCodeAt(0) <= 255 ? run.length : -Array.from(run).length));
+	const characters = words.map(word => Array.from(word));
+	const lines: string[] = [];
+	transcriptLines(runs, (word, offset, n, line) => {
+		const piece = characters[word]!.slice(offset, offset + n).join('');
+		lines[line] = (lines[line] ?? '') + (offset === 0 && lines[line] ? ' ' : '') + piece;
+	});
+	for (let j = 0; j < lines.length; j += 28)
+		result.push({ label, pages: [lines.slice(j, j + 14), lines.slice(j + 14, j + 28)] });
+	return result;
 }
