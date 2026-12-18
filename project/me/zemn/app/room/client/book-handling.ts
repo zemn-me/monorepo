@@ -202,6 +202,9 @@ export function createBookHandling(
 			sheet.redraw(() => {});
 		}
 		pendingSpreads.length = 0;
+		linkAreas.length = 0;
+		keyboardLinks = [];
+		selectedLink = -1;
 		referenceFolio = undefined;
 		openRequested = false;
 		spreads = [];
@@ -211,6 +214,17 @@ export function createBookHandling(
 		framedOpening = undefined;
 		held.visible = false;
 		scene.attach(held);
+	}
+	function readable(book: T.Object3D) {
+		return !!book.userData.edition && (!book.userData.canRead || book.userData.canRead());
+	}
+	function retainReadableBook() {
+		if (!source) return false;
+		if (readable(source)) return true;
+		const book = source;
+		returnItem();
+		book.visible = book.userData.stocked?.() ?? false;
+		return false;
 	}
 	// Check the whole spread, including the sightline to its edges. A centre ray
 	// alone misses a shelf lip or lamp crossing the corner of a readable page.
@@ -302,7 +316,7 @@ export function createBookHandling(
 		screenPose();
 	}
 	function panBook(dx: number, dy: number) {
-		if (phase !== 'reading' || !screenFrame || !(screenFrame.panX || screenFrame.panY)) return false;
+		if (!retainReadableBook() || phase !== 'reading' || !screenFrame || !(screenFrame.panX || screenFrame.panY)) return false;
 		const unitsPerPixel = 2 * screenFrame.distance * Math.tan(T.MathUtils.degToRad(camera.getEffectiveFOV() / 2)) / screenHeight;
 		const x = T.MathUtils.clamp(pan.x + dx * unitsPerPixel, -screenFrame.panX, screenFrame.panX);
 		const y = T.MathUtils.clamp(pan.y - dy * unitsPerPixel, -screenFrame.panY, screenFrame.panY);
@@ -314,6 +328,7 @@ export function createBookHandling(
 	}
 	function openItem(obj: T.Object3D, controller: T.Object3D | null, eye: T.Object3D = camera) {
 		returnItem();
+		if (!readable(obj)) return;
 		source = obj as BoundBook;
 		endpapers.prepare(obj.userData.edition.id);
 		handling(obj, false);
@@ -431,13 +446,8 @@ export function createBookHandling(
 		sound.book(contact, ed.grams, settingDown);
 	}
 	function animate(now: number) {
+		if (!retainReadableBook()) return;
 		if (source?.userData.canRead) {
-			if (!source.userData.canRead() || !source.userData.edition) {
-				const book = source;
-				returnItem();
-				book.visible = book.userData.stocked?.() ?? false;
-				return;
-			}
 			if (!leaf && spreads !== source.userData.edition.spreads) {
 				// A key-history continuation can grow the index before the held page.
 				const next: BookSpread[] = source.userData.edition.spreads;
@@ -536,7 +546,7 @@ export function createBookHandling(
 		return true;
 	}
 	function turnPage(direction: number, repeating = false) {
-		if (!source || returnRequested) return;
+		if (!retainReadableBook() || returnRequested) return;
 		const now = performance.now();
 		if (phase === 'approach' && !openRequested) {
 			openRequested = true;
@@ -575,7 +585,6 @@ export function createBookHandling(
 		if (!leaf) startNextLeaf(now, repeating);
 	}
 	function follow(link: PrintedLink) {
-		if (source?.userData.canRead && (!source.userData.canRead() || !source.userData.edition)) return;
 		if (link.folio !== undefined) {
 			referenceFolio = link.folio;
 			if (referencedSpread() === spreadIndex) {
@@ -594,6 +603,7 @@ export function createBookHandling(
 		} else if (link.href) window.open(link.href, '_blank', 'noopener,noreferrer');
 	}
 	function readKey(key: string, repeating = false) {
+		if (!retainReadableBook()) return false;
 		if (source && !returnRequested && phase !== 'closing' && phase !== 'returning' && (key === 'ArrowRight' || key === 'ArrowLeft')) {
 			turnPage(key === 'ArrowRight' ? 1 : -1, repeating);
 			return true;
@@ -628,6 +638,7 @@ export function createBookHandling(
 		return selected.label;
 	}
 	function readSpread(u: number, v: number) {
+		if (!retainReadableBook()) return;
 		if (phase !== 'reading' || leaf) {
 			if (leaf && Math.abs(u - 0.5) < 0.095) return;
 			turnPage(u > 0.5 ? 1 : -1);
@@ -660,7 +671,7 @@ export function createBookHandling(
 			return source !== null;
 		},
 		putDownBook(outsideClick?: T.Raycaster) {
-			if (!source || returnRequested) return false;
+			if (!source || !retainReadableBook() || returnRequested) return false;
 			if (outsideClick) {
 				// The covers, exposed page blocks and a curling leaf extend past the printed spread.
 				const book = source.visible ? source : held;

@@ -169,12 +169,40 @@ test('the private wiki opens selected articles, follows printed references and d
 		expect(reader.readKey('ArrowDown')).toBe('Library');
 		reader.readKey('Enter');
 		credential = { ...wiki };
-		advance(0); frame();
+		// Input can arrive after credentials change but before the cabinet or reader advances.
+		expect(reader.readKey('ArrowDown')).toBe(false);
 		expect(pending?.aborted).toBe(true);
 		release(); await Promise.resolve(); frame();
 		expect(reader.isReading).toBe(false);
 		expect(book.userData.edition).toBeUndefined();
 		expect(ink).not.toContain('Late private text');
+	} finally { close(); }
+});
+
+test.each(['keyboard', 'pointer', 'page turn'] as const)('%s input releases revoked private print before the next frame', input => {
+	const { reader, book, ink, positions, openToFirstSpread, close } = readingDesk();
+	let authorized = true;
+	book.userData.canRead = () => authorized;
+	book.userData.edition = edition('annual', [
+		{ label: 'Index', pages: [], directory: [[{ label: 'Private article title', targets: [2] }]] },
+		{ label: 'Private article', pages: [['Private article body']] },
+	], 'journal');
+	try {
+		openToFirstSpread();
+		const [x, y] = positions.get('Private article title')!;
+		ink.length = 0;
+		if (input === 'keyboard') {
+			// An HTTP denial can clear the edition while the local credential still exists.
+			delete book.userData.edition;
+			expect(reader.readKey('ArrowDown')).toBe(false);
+		} else {
+			authorized = false;
+			if (input === 'pointer') reader.readSpread((x + 2) / 1536, 1 - (y - 8) / 864);
+			else reader.turnPage(1);
+		}
+		expect(reader.isReading).toBe(false);
+		expect(reader.held.visible).toBe(false);
+		expect(ink).toEqual([]);
 	} finally { close(); }
 });
 
