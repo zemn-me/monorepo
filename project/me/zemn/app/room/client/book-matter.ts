@@ -3,7 +3,7 @@ import type { Inscription } from './language.js';
 import { collate, edition, endpaper, journalPageTarget, paginate } from './book-layout.js';
 import type { BookSpread } from './book-layout.js';
 
-export type Locator = { label: string; detail?: string; targets: number[] };
+export type Locator = NonNullable<BookSpread['directory']>[number][number];
 
 type Entry = {
 	title: string;
@@ -25,6 +25,22 @@ export function titleLeaf(
 		pages: [[], [title, subtitle, author]],
 		titleLeaf: true,
 	};
+}
+
+export function directorySpreads(rows: number) {
+	return Math.ceil(rows / (2 * rowsPerPage));
+}
+
+export interface CabinetIndexRow {
+	label: string;
+	spread: number;
+	side?: number;
+}
+
+export function indexedCabinetBook(title: BookSpread, heading: string, contents: BookSpread[], rows: CabinetIndexRow[]) {
+	const first = 2 + directorySpreads(rows.length);
+	return [endpaper(), title, ...directory(heading, rows.map(({ label, spread, side }) =>
+		({ label, targets: [first + spread], ...(side === undefined ? {} : { side }) }))), ...contents, endpaper()];
 }
 
 function directory(heading: string, rows: Locator[]): BookSpread[] {
@@ -50,7 +66,7 @@ export function annualMatter(
 	languages: readonly string[]
 ): BookSpread[] {
 	const front = [endpaper(), title];
-	let target = front.length + Math.ceil(entries.length / (2 * rowsPerPage));
+	let target = front.length + directorySpreads(entries.length);
 	const subjects = new Map<string, number[]>();
 	const titles = new Set<string>();
 	const repeated = new Set<string>();

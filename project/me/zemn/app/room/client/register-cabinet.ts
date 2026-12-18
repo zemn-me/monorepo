@@ -5,6 +5,7 @@ import type { GetCallboxEventsSuccessResponse } from '#root/project/me/zemn/hook
 import type { CalendarEvent } from '#root/project/me/zemn/app/availability/ical.js';
 import { diaryPages } from './appointment-diary.js';
 import { JournalInventoryChanged, sameJournalContents, journalSpreads, type Transcript, type JournalInventory, type JournalVolume } from './journal-volume.js';
+import { indexedCabinetBook, titleLeaf, type CabinetIndexRow } from './book-matter.js';
 import { cabinetBinding, type CabinetVolume } from './cupboard-layout.js';
 import { edition, type BookSpread } from './book-layout.js';
 import { cabinetKey } from './cabinet-key.js';
@@ -164,12 +165,18 @@ export function fitRegisterCabinet(w: SceneWorkshop, targets: T.Object3D[], acce
 		function bind(spreads: BookSpread[]) {
 			const id = journal ? 'journal/' + journal.recordings[0]!.id + '/' + journal.recordings[0]!.firstCharacter : 'register/' + title;
 			const bound = edition(id, spreads, 'journal');
-			book.userData.edition = { ...bound, ...format, pages: journal?.pages ?? bound.pages };
+			book.userData.edition = { ...bound, ...format };
+		}
+		function indexed(contents: BookSpread[], rows: CabinetIndexRow[], subtitle: string) {
+			const firstLine = contents[0]?.pages[0]?.[0];
+			const entries = !rows.length && firstLine ? [{ label: firstLine, spread: 0 }] : rows;
+			return indexedCabinetBook(titleLeaf(title, '', subtitle), w.text('Index'), contents, entries);
 		}
 		async function openHistory(signal: AbortSignal, current: () => boolean) {
 			const zone = access.zone();
 			const stamp = new Intl.DateTimeFormat(w.languages, { timeZone: zone, dateStyle: 'medium', timeStyle: 'short' });
 			const pages: BookSpread[] = [];
+			const rows: CabinetIndexRow[] = [];
 			async function load(cursor?: string) {
 				delete book.userData.readRegisterPage;
 				try {
@@ -179,22 +186,32 @@ export function fitRegisterCabinet(w: SceneWorkshop, targets: T.Object3D[], acce
 						const name = [event.actorGivenName, event.actorFamilyName].filter(Boolean).join(' ') || event.actor;
 						return [stamp.format(new Date(event.when)), name + ' · ' + w.text(event.action)];
 					});
-					for (let i = 0; i < lines.length; i += 10)
-						pages.push({ diary: true, label: title + ' · ' + zone,
-							pages: [0, 5].map(n => ['', ...lines.slice(i+n, i+n+5).flat()]) });
+					for (let i = 0; i < lines.length; i += 10) {
+						const sides = [0, 5].map((offset, side) => {
+							const events = lines.slice(i + offset, i + offset + 5);
+							if (events.length) {
+								const first = events[0]![0]!, last = events.at(-1)![0]!;
+								rows.push({ label: first === last ? first : first + ' – ' + last, spread: pages.length, side });
+							}
+							return ['', ...events.flat()];
+						});
+						pages.push({ diary: true, label: title + ' · ' + zone, pages: sides });
+					}
 					if (batch.nextCursor) {
-						bind([...pages, { ...message(w.text('Reading key history…')), loading: true }]);
+						const loading = { ...message(w.text('Reading key history…')), loading: true };
+						const contents = indexed([...pages, loading], rows, zone);
+						bind(contents);
 						book.userData.readRegisterPage = (index: number) => {
-							if (current() && index === pages.length + 1) return load(batch.nextCursor);
+							if (current() && contents[index] === loading) return load(batch.nextCursor);
 						};
-					} else bind(pages.length ? pages : [message(w.text('No key history yet.'))]);
+					} else bind(indexed(pages.length ? pages : [message(w.text('No key history yet.'))], rows, zone));
 				} catch (error) {
 					if (!current()) return false;
 					if (error instanceof DOMException && error.name === 'NotAllowedError') {
 						clear();
 						return false;
 					}
-					bind([...pages, message(w.text('Key history unavailable. Reopen to retry.'))]);
+					bind(indexed([...pages, message(w.text('Key history unavailable. Reopen to retry.'))], rows, zone));
 				}
 				return true;
 			}
@@ -220,7 +237,18 @@ export function fitRegisterCabinet(w: SceneWorkshop, targets: T.Object3D[], acce
 					if (!current()) return false;
 					spreads = journalSpreads(journal, entries, w.languages);
 				} else if (log) return await openHistory(signal, current);
-				else spreads = diaryPages(await access.appointments(signal), access.zone(), w.languages);
+				else {
+					const zone = access.zone();
+					const pages = diaryPages(await access.appointments(signal), zone, w.languages);
+					const rows: CabinetIndexRow[] = [];
+					for (const [spread, opening] of pages.entries()) {
+						for (const [side, page] of opening.pages.entries()) {
+							const day = page[0];
+							if (day && day !== rows.at(-1)?.label) rows.push({ label: day, spread, side });
+						}
+					}
+					spreads = indexed(pages, rows, zone);
+				}
 			} catch (error) {
 				if (!current()) return false;
 				activeJournal = undefined;
@@ -229,7 +257,7 @@ export function fitRegisterCabinet(w: SceneWorkshop, targets: T.Object3D[], acce
 					access.refreshJournal();
 					return false;
 				}
-				spreads = [message(w.text(journal ? 'Journal unavailable. Reopen to retry.' : log ? 'Key history unavailable. Reopen to retry.' : 'Calendar unavailable. Reopen to retry.'))];
+				spreads = indexed([message(w.text(journal ? 'Journal unavailable. Reopen to retry.' : log ? 'Key history unavailable. Reopen to retry.' : 'Calendar unavailable. Reopen to retry.'))], [], range || access.zone());
 			} finally {
 				if (!signal.aborted) book.position.z = shelfZ;
 			}

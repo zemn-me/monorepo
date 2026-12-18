@@ -8,7 +8,7 @@ export interface BookSpread {
 	links?: { page: number; line: number; label: string; href: string }[];
 	plate?: () => HTMLCanvasElement;
 	endpaper?: boolean;
-	directory?: { label: string; detail?: string; targets: number[] }[][];
+	directory?: { label: string; detail?: string; side?: number; targets: number[] }[][];
 }
 export function wrap(
 	c: CanvasRenderingContext2D,

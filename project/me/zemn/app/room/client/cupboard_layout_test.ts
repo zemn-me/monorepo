@@ -15,12 +15,14 @@ test('the shelf measurement matches both endpapers and every recording opening a
 	const recordings = entries.map(e => ({ ...e, wordRuns: e.id === 'a' ? [[5]] : [[-15 * 28], [-1]] }));
 	const [book] = journalVolumes({ revision: 'shelf', recordings: recordings.reverse(), zone: 'UTC', owner: 'reader' });
 	const spreads = journalSpreads(book!, transcripts, ['en-GB']);
-	expect(spreads.map(s => s.label)).toEqual(['31 December 2025 · First', '2 January 2026 · Second', '2 January 2026 · Second']);
-	expect(spreads[1]!.pages[0]).toEqual(Array(14).fill('語'.repeat(15)));
-	expect(spreads.at(-1)!.pages).toEqual([['🎵'], []]);
-	expect(book!.pages).toBe(10);
+	expect(spreads[1]!.pages[1]?.[0]).toBe('Journal · 1');
+	expect(spreads[2]!.directory?.flat().map(row => row.targets)).toEqual([[3], [4]]);
+	expect(spreads.slice(3, -1).map(s => s.label)).toEqual(['31 December 2025 · First', '2 January 2026 · Second', '2 January 2026 · Second']);
+	expect(spreads[4]!.pages[0]).toEqual(Array(14).fill('語'.repeat(15)));
+	expect(spreads.at(-2)!.pages).toEqual([['🎵'], []]);
+	expect(book!.pages).toBe(14);
 	expect(edition('voice', spreads, 'journal').pages).toBe(book!.pages);
-	expect(cabinetBinding(book!).format.depth).toBeCloseTo(0.005 + 5 * leafCaliper, 8);
+	expect(cabinetBinding(book!).format.depth).toBeCloseTo(0.005 + 7 * leafCaliper, 8);
 	expect(allocateCupboards(Array(100).fill(book), 0.484).length).toBeGreaterThan(1);
 	expect(allocateCupboards([book!], 0.484)).toHaveLength(1);
 });
@@ -31,9 +33,9 @@ test('a measured summary starts its own spread before the transcript', () => {
 	const [volume] = journalVolumes({ revision: 'shelf', zone: 'UTC', owner: 'reader',
 		recordings: [{ ...entry, summaryWordRuns: [[6], [-1]], wordRuns: [[8], [5]] }] });
 	const pages = journalSpreads(volume!, [entry], ['en-GB']);
-	expect(pages[0]!.label).toContain('AI-generated summary');
-	expect(pages[0]!.pages).toEqual([['Résumé 語'], []]);
-	expect(pages[1]!.pages).toEqual([['Original words'], []]);
+	expect(pages[3]!.label).toContain('AI-generated summary');
+	expect(pages[3]!.pages).toEqual([['Résumé 語'], []]);
+	expect(pages[4]!.pages).toEqual([['Original words'], []]);
 	expect(edition('one', pages, 'journal').pages).toBe(volume!.pages);
 });
 
@@ -46,7 +48,7 @@ test('a long recording continues into the next volume without dropping or duplic
 		const { firstCharacter, endCharacter } = book.recordings[0]!;
 		const selected = words.slice(firstCharacter / 30, endCharacter / 30);
 		expect(selected.length).toBeLessThan(words.length);
-		return journalSpreads(book, [{ ...entry, paragraphs: [selected.join(' ')] }], ['en']).flatMap(s => s.pages.flat());
+		return journalSpreads(book, [{ ...entry, paragraphs: [selected.join(' ')] }], ['en']).filter(s => !s.titleLeaf).flatMap(s => s.pages.flat());
 	});
 	expect(read).toEqual(words);
 	const first = books[0]!;
@@ -107,7 +109,7 @@ test('shelf tabs exchange every tray within reach as the authorised collection g
 	const appointmentPages = diary.userData.edition;
 	const recordings = Array.from({ length: 130 }, (_, i) => ({
 		id: String(i), revision: String(i), recordedAt: new Date(Date.UTC(2026, 0, i + 1)).toISOString(),
-		wordRuns: [[30 * 28 * 94]],
+		wordRuns: [[30 * 28 * 92]],
 	}));
 	readyRecordings = recordings;
 	shelves.advance(0, () => {});
@@ -134,7 +136,7 @@ test('shelf tabs exchange every tray within reach as the authorised collection g
 		if (i === 0) {
 			const next = targets.find(t => t.name.startsWith('Journal ·'))!;
 			expect(await next.userData.openRegister()).toBe(true);
-			expect(next.userData.edition.spreads[1].label).toContain('Early recording');
+			expect(next.userData.edition.spreads[3].label).toContain('Early recording');
 			next.userData.closeRegister();
 		}
 		if (targets.some(t => t.name.startsWith('Journal · 1 ·'))) break;
@@ -149,11 +151,11 @@ test('shelf tabs exchange every tray within reach as the authorised collection g
 	expect(targets).not.toContain(stale);
 	const current = targets.find(t => t.name.startsWith('Journal ·'))!;
 	expect(await current.userData.openRegister()).toBe(true);
-	expect(current.userData.edition.spreads[1].pages[0]).toEqual(['Current']);
+	expect(current.userData.edition.spreads[3].pages[0]).toEqual(['Current']);
 	const pages = current.userData.edition;
 	journal = { revision: 'shelf', owner: 'reader', zone: 'UTC', recordings: [
 		{ ...replacement, wordRuns: [[7]] },
-		{ id: 'later', revision: 'later-1', recordedAt: '2026-03-01T12:00:00Z', wordRuns: [[30 * 28 * 94]] },
+		{ id: 'later', revision: 'later-1', recordedAt: '2026-03-01T12:00:00Z', wordRuns: [[30 * 28 * 92]] },
 	] };
 	shelves.advance(0, () => {});
 	expect(targets).toContain(current);
@@ -167,7 +169,7 @@ test('shelf tabs exchange every tray within reach as the authorised collection g
 	logs = false;
 	shelves.advance(0, () => {});
 	expect(current.userData.canRead()).toBe(true);
-	expect(current.userData.edition.spreads[1].pages[0]).toEqual(['Current']);
+	expect(current.userData.edition.spreads[3].pages[0]).toEqual(['Current']);
 	expect(current.children.every(face => face.receiveShadow)).toBe(true);
 	journal = { ...journal, recordings: journal.recordings.map(r =>
 		r.id === replacement.id ? { ...r, recordedAt: '2026-01-03T12:00:00Z' } : r) };

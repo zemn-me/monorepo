@@ -152,6 +152,11 @@ test('cached window glass retains public print while a key register is read and 
 		frame();
 		reader.turnPage(1); frame();
 		reader.turnPage(1); frame();
+		expect(ink).toContain('Key register');
+		reader.turnPage(1); frame();
+		expect(ink).toContain('Index');
+		reader.readKey('ArrowDown');
+		reader.readKey('Enter'); frame();
 		expect(ink).toContain('Private visitor · unlocked');
 		reader.turnPage(1);
 		expect(reader.held.getObjectByName('Turning leaf')).toBeDefined();
@@ -202,6 +207,46 @@ test('the keyboard follows a printed contents reference to a nonadjacent spread'
 	} finally {
 		close();
 	}
+});
+
+test('two days on one opening have distinct index links that frame the selected folio on a phone', () => {
+	const { book, reader, eye, positions, workshop, openToFirstSpread, close } = readingDesk({ clientHeight: 568 });
+	eye.aspect = 320 / 568;
+	eye.updateProjectionMatrix();
+	book.userData.edition = edition('annual', [
+		{ label: 'Index', pages: [], directory: [[
+			{ label: 'Monday', targets: [2], side: 0 },
+			{ label: 'Tuesday', targets: [2], side: 1 },
+		]] },
+		{ label: 'Appointments', pages: [['Monday'], ['Tuesday']], diary: true },
+	], 'journal');
+	function finishTurn() {
+		const now = performance.now();
+		reader.animate(now + 50);
+		reader.animate(now + 1000);
+	}
+	function projectedHeadingX(side: number) {
+		workshop.scene.updateMatrixWorld(true);
+		// The diary writes each day at x = 58 on its 768px-wide page.
+		const x = 0.62 * ((58 + 768 * side) / 1536 - 0.5);
+		return reader.spread.localToWorld(new T.Vector3(x, 0.115, 0)).project(eye).x;
+	}
+	try {
+		openToFirstSpread();
+		expect(reader.readKey('ArrowDown')).toBe('Monday · 4');
+		expect(reader.readKey('ArrowDown')).toBe('Tuesday · 5');
+		expect(reader.readKey('ArrowDown')).toBe('Monday · 4');
+		reader.readKey('Enter');
+		finishTurn();
+		expect(Math.abs(projectedHeadingX(0))).toBeLessThan(1);
+		reader.turnPage(-1);
+		finishTurn();
+		const [x, y] = positions.get('5')!;
+		reader.readSpread((x + 2) / 1536, 1 - (y - 8) / 864);
+		finishTurn();
+		expect(Math.abs(projectedHeadingX(1))).toBeLessThan(1);
+		expect(projectedHeadingX(0)).toBeLessThan(-1);
+	} finally { close(); }
 });
 
 test('outside clicks return the book while the visible binding stays selectable during pickup', () => {
