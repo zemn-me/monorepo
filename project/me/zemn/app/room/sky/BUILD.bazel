@@ -1,0 +1,30 @@
+load("//bzl:rules.bzl", "bazel_lint")
+load("//ts:rules.bzl", "ts_project")
+
+genrule(
+    name = "naked_eye_catalogue",
+    srcs = [
+        "@d3_celestial//:LICENSE",
+        "@d3_celestial//:data/stars.6.json",
+    ],
+    outs = ["bright-stars.ts"],
+    cmd = "$(execpath //project/me/zemn/app/room/tools:star_catalogue) $(location @d3_celestial//:data/stars.6.json) $(location @d3_celestial//:LICENSE) > $@",
+    tools = ["//project/me/zemn/app/room/tools:star_catalogue"],
+)
+
+ts_project(
+    name = "sky",
+    srcs = [":bright-stars.ts"],
+    visibility = ["//project/me/zemn/app/room/client:__pkg__"],
+)
+
+filegroup(
+    name = "all_ts_srcs",
+    srcs = [":bright-stars.ts"],
+    visibility = ["//:__subpackages__"],
+)
+
+bazel_lint(
+    name = "bazel_lint",
+    srcs = ["BUILD.bazel"],
+)

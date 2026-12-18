@@ -538,6 +538,23 @@ http_archive(
     url = "https://github.com/openai/openai-openapi/archive/" + OPENAI_OPENAPI_COMMIT + ".zip",
 )
 
+# renovate:
+# 	datasource=git-refs
+# 	versioning=git
+# 	depName=https://github.com/ofrohn/d3-celestial
+# 	refs-from=master
+D3_CELESTIAL_COMMIT = "7e720a3de062059d4c5400a379146a601d9010e0"
+
+http_archive(
+    name = "d3_celestial",
+    build_file_content = """exports_files(["LICENSE", "data/stars.6.json"])""",
+    sha256 = "dc70c6826585d1108e882f0d7733c6e8ff54a50ca3e03419b41d2af6864700c4",
+    strip_prefix = "d3-celestial-" + D3_CELESTIAL_COMMIT,
+    type = "tar.gz",
+    # auto-integrity
+    url = "https://codeload.github.com/ofrohn/d3-celestial/tar.gz/" + D3_CELESTIAL_COMMIT,
+)
+
 chromium_buildfile = """
 load("@@//bin/host/chromium:linux_chromium.bzl", "linux_chromium")
 

@@ -2,7 +2,7 @@ import {
 	Body, Equator, Illumination, KM_PER_AU, MakeTime, Observer, Rotation_EQJ_HOR,
 } from 'astronomy-engine';
 import * as T from 'three';
-import { brightStars } from './bright-stars.js';
+import { brightStars } from '#root/project/me/zemn/app/room/sky/bright-stars.js';
 
 const planets = [Body.Mercury, Body.Venus, Body.Mars, Body.Jupiter, Body.Saturn];
 

@@ -1,5 +1,6 @@
 load("//bzl:rules.bzl", "bazel_lint")
 
+# gazelle:resolve typescript #root/project/me/zemn/app/room/sky/bright-stars.js //project/me/zemn/app/room/sky
 # gazelle:resolve typescript mdast //:node_modules/@types/mdast
 # gazelle:resolve typescript #root/project/me/zemn/app/room/terrain/farway-relief.js //project/me/zemn/app/room/terrain
 # gazelle:resolve typescript #root/project/me/zemn/app/experiments/freecad/modular_campaign_bookcase.json //project/me/zemn/app/experiments/freecad:meshes
@@ -25,7 +26,6 @@ ts_project(
         "bookcase.ts",
         "bookcase-joinery.ts",
         "branch-wood.ts",
-        "bright-stars.ts",
         "bureau.ts",
         "bureau-light.ts",
         "cabinet-circuit.ts",
@@ -159,6 +159,7 @@ ts_project(
         "//project/me/zemn/app/experiments/freecad",
         "//project/me/zemn/app/experiments/freecad:meshes",
         "//project/me/zemn/app/room:asset_urls",
+        "//project/me/zemn/app/room/sky",
         "//project/me/zemn/app/room/terrain",
         "//project/me/zemn/assets/seasonal-heroes",
         "//project/me/zemn/hook",
@@ -196,7 +197,6 @@ filegroup(
         "bookcase.ts",
         "bookcase-joinery.ts",
         "branch-wood.ts",
-        "bright-stars.ts",
         "bureau.ts",
         "bureau-light.ts",
         "cabinet-circuit.ts",
