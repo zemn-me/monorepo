@@ -20289,13 +20289,13 @@
             "https://files.pythonhosted.org/packages/26/5b/fcabf6028144a8723726318b07a32c2f3314acdff6265743cf08a344b18e/hpack-4.2.0.tar.gz": "sha256:0895cfa3b5531fc65fe439c05eb65144f123bf7a394fcaa56aa423548d8e45c0",
             "https://files.pythonhosted.org/packages/71/b4/4a9fcfb2aef6ba44d9073ecd301443aa00b3dac95de5619f2a7de7ec8a91/hpack-4.2.0-py3-none-any.whl": "sha256:858ac0b02280fa582b5080d68db0899c62a80375e0e5413a74970c5e518b6986"
           },
-          "httpcore": {
-            "https://files.pythonhosted.org/packages/06/94/82699a10bca87a5556c9c59b5963f2d039dbd239f25bc2a63907a05a14cb/httpcore-1.0.9.tar.gz": "sha256:6e34463af53fd2ab5d807f399a9b45ea31c3dfa2276f15a2c3f00afff6e176e8",
-            "https://files.pythonhosted.org/packages/7e/f5/f66802a942d491edb555dd61e3a9961140fd64c90bce1eafd741609d334d/httpcore-1.0.9-py3-none-any.whl": "sha256:2d400746a40668fc9dec9810239072b40b4484b640a8c38fd654a024c7a1bf55"
+          "httpcore2": {
+            "https://files.pythonhosted.org/packages/3a/99/f09b0debe5548a1c72bda118309d664b281d463670d7afc54094e21784ab/httpcore2-2.18.1-py3-none-any.whl": "sha256:7efa2a2bb6ee1c499859276252e65083b7ac434f9781a96c9a6d7178b9eec252",
+            "https://files.pythonhosted.org/packages/5b/0a/1876043c01e3b70e99f7191e7ee27d7814ce78c53bbd45192fe49b4b1f1d/httpcore2-2.18.1.tar.gz": "sha256:102fedc5041ea203b7776445c5a3a41566d8225b030a4bb33cd9c7486645cd5e"
           },
-          "httpx": {
-            "https://files.pythonhosted.org/packages/2a/39/e50c7c3a983047577ee07d2a9e53faf5a69493943ec3f6a384bdc792deb2/httpx-0.28.1-py3-none-any.whl": "sha256:d909fcccc110f8c7faf814ca82a9a4d816bc5a6dbfea25d6591d6985b8ba59ad",
-            "https://files.pythonhosted.org/packages/b1/df/48c586a5fe32a0f01324ee087459e112ebb7224f646c0b5023f5e79e9956/httpx-0.28.1.tar.gz": "sha256:75e98c5f16b0f35b567856f597f06ff2270a374470a5c2392242528e3e3e42fc"
+          "httpx2": {
+            "https://files.pythonhosted.org/packages/07/34/15ac43ec1628a2528169ae86189ebdfa59bf7987e75fe3060a858f3c0902/httpx2-2.18.1.tar.gz": "sha256:f88c9d269efd0b6ee4a8e646a58d2729e91deca8573c99b735de5c9623cb58d6",
+            "https://files.pythonhosted.org/packages/ec/bc/be583006efe6a5bd50d64d3bbbea90d2bd42a5541868eda4d13359e17d18/httpx2-2.18.1-py3-none-any.whl": "sha256:72412b3d2491b60287ed0d261b197e3b1b884212a2054925cc486a8f3d878372"
           },
           "hyperframe": {
             "https://files.pythonhosted.org/packages/02/e7/94f8232d4a74cc99514c13a9f995811485a6903d48e5d952771ef6322e30/hyperframe-6.1.0.tar.gz": "sha256:f630908a00854a7adeabd6382b43923a4c4cd4b821fcb527e6ab9e15382a3b08",
@@ -20398,8 +20398,8 @@
             "https://files.pythonhosted.org/packages/58/f3/af28ea964ab8bc1e472dba2e82627d36d470c51f5cd38c37502eeffaa25e/jupyter-1.1.1.tar.gz": "sha256:d55467bceabdea49d7e3624af7e33d59c37fff53ed3a350e1ac957bed731de7a"
           },
           "jupyter-builder": {
-            "https://files.pythonhosted.org/packages/75/3e/56f593e6a664cd14d441724654ce8243f3cac7d3e45867cf084749c8bc75/jupyter_builder-1.2.3.tar.gz": "sha256:01aba6794eb9b19e0e29ae21137ca60ba4135c70347d4b9f664a586822b8c809",
-            "https://files.pythonhosted.org/packages/84/aa/be79e87c50698673f196d0633fc1664607da2289f9688d1de7a1c9db9e71/jupyter_builder-1.2.3-py3-none-any.whl": "sha256:c5ea5a7190c2a7b082494abade98eece1b2b5bd5dbd7d610606cbcd10a1d08b3"
+            "https://files.pythonhosted.org/packages/09/6b/387457a46899524d2fb8ed7f03972b2037b37c34746dc84e7a58d78e539d/jupyter_builder-1.4.0-py3-none-any.whl": "sha256:ccf76aec76d30e3d70c959364a5827efeb027997caa24056f9746cae05d22d8a",
+            "https://files.pythonhosted.org/packages/a9/4f/d400e18e4755e129affa0019058b2e85d0a606129f14f9555fb8cc5ffe43/jupyter_builder-1.4.0.tar.gz": "sha256:55ca9b5fe7710065a43c8efa144ef648370319765810fe365355ec878c94b4ef"
           },
           "jupyter-client": {
             "https://files.pythonhosted.org/packages/0f/88/7c548de1f6c2ade7c931a3282da73f9274fa6a1531091be682f89c85efb9/jupyter_client-8.10.0-py3-none-any.whl": "sha256:5f73f24f22fa25192cfff6b23c051932a2473a797b05734aff495b392103e14e",
@@ -20430,16 +20430,16 @@
             "https://files.pythonhosted.org/packages/f4/a7/bcd0a9b0cbba88986fe944aaaf91bfda603e5a50bda8ed15123f381a3b2f/jupyter_server_terminals-0.5.4.tar.gz": "sha256:bbda128ed41d0be9020349f9f1f2a4ab9952a73ed5f5ac9f1419794761fb87f5"
           },
           "jupyterlab": {
-            "https://files.pythonhosted.org/packages/c6/90/fdf8e42a45a3ab61a94f5c10eb23781bb47ebec3c8547dbfe58b588e6e55/jupyterlab-4.6.7.tar.gz": "sha256:59fb3e05fbb1b3ec17f0c87c7bc6123777074b9d1447b60fa094ec67e0e0072f",
-            "https://files.pythonhosted.org/packages/d5/ee/3e7f0276e56285b948eade0fb4009299d9fc97e8fff657d4fd291b051df8/jupyterlab-4.6.7-py3-none-any.whl": "sha256:82e0cf5e5b6e84783712a72248439089f8405f3d78ccae02f3a4e38d63584af3"
+            "https://files.pythonhosted.org/packages/5a/6c/0d41e03cfe2040eacdab390a7218a4d4e010c942ca67189be93cdec8b6bf/jupyterlab-4.7.0-py3-none-any.whl": "sha256:90370f33a822029fb5729f40a392883088b416cad3ad4611f44893b87cd20f39",
+            "https://files.pythonhosted.org/packages/86/98/a3099f5ba780d180450e75e1719cecc1d194e9fb90a2f1a351c67fd57be8/jupyterlab-4.7.0.tar.gz": "sha256:e8b3b8fc9a95bfaaf8e25fea0d4bd5eb7735a62eab3cc13d54e04ff985486baf"
           },
           "jupyterlab-pygments": {
             "https://files.pythonhosted.org/packages/90/51/9187be60d989df97f5f0aba133fa54e7300f17616e065d1ada7d7646b6d6/jupyterlab_pygments-0.3.0.tar.gz": "sha256:721aca4d9029252b11cfa9d185e5b5af4d54772bb8072f9b7036f4170054d35d",
             "https://files.pythonhosted.org/packages/b1/dd/ead9d8ea85bf202d90cc513b533f9c363121c7792674f78e0d8a854b63b4/jupyterlab_pygments-0.3.0-py3-none-any.whl": "sha256:841a89020971da1d8693f1a99997aefc5dc424bb1b251fd6322462a1b8842780"
           },
           "jupyterlab-server": {
-            "https://files.pythonhosted.org/packages/16/c5/08946a10b81bd64408d8b78cb352e17fe52d3ee11c2aef00a0f06e506938/jupyterlab_server-2.28.1.tar.gz": "sha256:0c3c2418d51021ce280916e63dfe4cba8386b4e2787be5c25433c98f560ddb31",
-            "https://files.pythonhosted.org/packages/23/d3/996332fe24f3c2458b9c353b998570dfa2631763e9a8674ba3f94c0877d0/jupyterlab_server-2.28.1-py3-none-any.whl": "sha256:4bd36c7c11d872e15cefa4951e12380a47e6901687165332dd50a007cb367ad9"
+            "https://files.pythonhosted.org/packages/34/a2/750f1bbc5f022635bcb6f1aa249b481757d165276a0eeebd4a22ff083008/jupyterlab_server-2.29.0.tar.gz": "sha256:6253ab24fda184633dfbf12239a742e24a1f795eadf221f97032e1db0ce19b77",
+            "https://files.pythonhosted.org/packages/c9/bd/56c061ae28d90a062c6155a9a4932a2ecb6afb075674507344f2d1921be2/jupyterlab_server-2.29.0-py3-none-any.whl": "sha256:d2d164e8bc14340afc1dfcc6bddfb31165800af41d94cbf6cae29d1ad96eb993"
           },
           "jupyterlab-widgets": {
             "https://files.pythonhosted.org/packages/21/8b/e739cf9066ad5037a2d4b0a403f06da374fdccb9748221661c8b492d3dbc/jupyterlab_widgets-3.0.17.tar.gz": "sha256:6e61fe21ca8a66039180a5cc52a433e07279d2fee79c8be963e00d55193f17a8",
@@ -20958,8 +20958,8 @@
             "https://files.pythonhosted.org/packages/f9/70/e140dffff6e808dc6343598df76e7e2407fd0f581de3524c75fba2e0cf24/nh3-0.3.7-cp38-abi3-win_arm64.whl": "sha256:f04b7d333b27f13ca439da3cf1c75c2fba34f104969f6ce4ac8e7079699c2f4a"
           },
           "notebook": {
-            "https://files.pythonhosted.org/packages/72/aa/381e40beaf10e26f8f617c330deb9bc4a09edd1525a7ba3399359917bf71/notebook-7.6.6.tar.gz": "sha256:283dbbc719200315f2bba01f616a6eb0ee12438cde3a5689eaca8652be2fb6b0",
-            "https://files.pythonhosted.org/packages/fc/0f/08e3c64ef2f2a27d6d8956e792b5c2f1c94311553785f445ad31e9878bcb/notebook-7.6.6-py3-none-any.whl": "sha256:24af37c424a6591741f2859ce2f0a7a3bbbdde17dc9ec6f4a73cf5c26fcaa1e7"
+            "https://files.pythonhosted.org/packages/59/c0/636a0f46f50277e10042f0e20a73c6e05123ffd0782ac256b5d1a5fa7739/notebook-7.7.0-py3-none-any.whl": "sha256:57101923d0a2e5ab437b8debfecc4c9b5226e3b1b876c0fe7a35fc140e0043ef",
+            "https://files.pythonhosted.org/packages/7b/9f/ec80c46686bb47e0ac68a9335aa0b71cd8094525382d170ba5b5b021a0fe/notebook-7.7.0.tar.gz": "sha256:1d513b067d791010419cf343582ce7cb6e45a1555fc9fc7786286ebe3e83cb73"
           },
           "notebook-shim": {
             "https://files.pythonhosted.org/packages/54/d2/92fa3243712b9a3e8bafaf60aac366da1cada3639ca767ff4b5b3654ec28/notebook_shim-0.2.4.tar.gz": "sha256:b4b2cfa1b65d98307ca24361f5b30fe785b53c3fd07b7a47e89acb5e6ac638cb",
@@ -21804,6 +21804,10 @@
           "traitlets": {
             "https://files.pythonhosted.org/packages/2c/2e/a7fbfe268c8a3b32546930c0297c101d65a4a14c304ad5790a9f478f0e4e/traitlets-5.16.1.tar.gz": "sha256:ed900c2b631aa3a112811139fa97b8d2c3bad5e989656bba4b7e52c7852c18c1",
             "https://files.pythonhosted.org/packages/ad/66/0d785f0bc5e4315a96c989bb476d0fc07ea4f85132550c7b156ca2035d52/traitlets-5.16.1-py3-none-any.whl": "sha256:f775618166caa0396c8e337099240f2bd3e5e917d203b2e6fbe21a58d3cb1f6b"
+          },
+          "truststore": {
+            "https://files.pythonhosted.org/packages/51/e9/3a7820be2bb0fe53b6bc9c3be26d3d1158004e4c3ab953aa6840b955b1e9/truststore-0.10.5-py3-none-any.whl": "sha256:9aaaedaefaf06d8b206278cf8b5012bc897f485a874503501e12d776df78951c",
+            "https://files.pythonhosted.org/packages/ee/9f/c5201d42a484c061e528825fc8e2d565f5abd50a4ced6fb7d29c4ec99b2b/truststore-0.10.5.tar.gz": "sha256:30d36967ccaded5cbb38d602c433f53600036c79d502f4533a49b60a03bbefcd"
           },
           "turbohtml": {
             "https://files.pythonhosted.org/packages/01/37/cfc30edde1226affe56eb6daccc31b432fb6f770237533d2dc9fea93b588/turbohtml-1.17.3-cp314-cp314t-manylinux_2_28_aarch64.whl": "sha256:1cf319fcf134c0e08fc15bebec57c06514a3c7a2dd6d0fc282bc422a5e720449",

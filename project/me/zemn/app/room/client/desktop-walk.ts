@@ -11,7 +11,7 @@ export function desktopWalk(
 	canStand: (x: number, z: number) => boolean,
 	floorHeight: (x: number, z: number) => number,
 	step: (x: number, z: number, motion: StepMotion, heading: T.Quaternion) => void,
-	readKey: (key: string) => boolean | string,
+	readKey: (key: string, repeating?: boolean) => boolean | string,
 	activate: (time: number) => void
 ) {
 	canvas.tabIndex = 0;
@@ -21,6 +21,7 @@ export function desktopWalk(
 	selection.setAttribute('aria-live', 'polite');
 	stage.append(selection);
 	let readingMode: boolean | undefined;
+	let heldArrow: {key: string; start: number; next: number} | undefined;
 	function updateHelp(reading: boolean) {
 		if (readingMode === reading) return;
 		readingMode = reading;
@@ -162,9 +163,16 @@ export function desktopWalk(
 				}
 			}
 			if (isReading()) {
-				if (e.repeat) return;
+				if (e.repeat) {
+					if (heldArrow?.key === e.key) e.preventDefault();
+					return;
+				}
 				const result = readKey(e.key);
 				if (result) {
+					if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+						const start = frameTime(e.timeStamp);
+						heldArrow = { key: e.key, start, next: start + 400 };
+					}
 					selection.textContent = typeof result === 'string' ? result : '';
 					e.preventDefault();
 				}
@@ -186,13 +194,17 @@ export function desktopWalk(
 		options
 	);
 	window.addEventListener('keyup', e => {
+		if (heldArrow?.key === e.key) heldArrow = undefined;
 		const code = e.code;
 		if (directions.has(code)) remember(e.timeStamp, {input: true, action: () => keys.delete(code)});
 	}, options);
+	document.addEventListener('focusout', () => { heldArrow = undefined; }, options);
 	window.addEventListener('blur', e => {
+		heldArrow = undefined;
 		remember(e.timeStamp, {action: () => keys.clear()});
 	}, options);
 	document.addEventListener('visibilitychange', e => {
+		heldArrow = undefined;
 		remember(e.timeStamp, {action: () => keys.clear()});
 		resumeFrame = true;
 	}, options);
@@ -200,6 +212,13 @@ export function desktopWalk(
 	function advance(dt: number, elapsed: number, timestampMs: number) {
 		const reading = isReading();
 		updateHelp(reading);
+		if (!reading) heldArrow = undefined;
+		if (heldArrow && timestampMs >= heldArrow.next) {
+			if (readKey(heldArrow.key, true)) {
+				const seconds = (timestampMs - heldArrow.start - 400) / 1000;
+				heldArrow.next = timestampMs + Math.max(85, 300 * Math.exp(-seconds));
+			} else heldArrow = undefined;
+		}
 		sticks.setReading(isReading(Infinity), timestampMs);
 		const walking = !resumeFrame && !reading && dt > 0 && elapsed > 0;
 		resumeFrame = false;
@@ -276,6 +295,7 @@ export function desktopWalk(
 		resetStride,
 		capture,
 		releaseForReading(time: number) {
+			heldArrow = undefined;
 			const cutoff = frameTime(time);
 			// Cancel already-delivered gestures that belong after the book
 			// selection, even if a subsequent frame opens and closes the book.
@@ -291,6 +311,7 @@ export function desktopWalk(
 		},
 		pointerMode,
 		disconnect() {
+			heldArrow = undefined;
 			events.abort();
 			selection.remove();
 			changes.length = 0;

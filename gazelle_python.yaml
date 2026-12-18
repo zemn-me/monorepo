@@ -39,8 +39,8 @@ manifest:
     frozendict: frozendict
     genanki: genanki
     h11: h11
-    httpcore: httpcore
-    httpx: httpx
+    httpcore2: httpcore2
+    httpx2: httpx2
     idna: idna
     ipykernel: ipykernel
     ipykernel_launcher: ipykernel
@@ -123,6 +123,7 @@ manifest:
     terminado: terminado
     tornado: tornado
     traitlets: traitlets
+    truststore: truststore
     turbohtml: turbohtml
     typing_extensions: typing_extensions
     typing_inspection: typing_inspection
@@ -140,4 +141,4 @@ manifest:
     zmq: pyzmq
   pip_repository:
     name: pip
-integrity: c13d6cd241c4bb4f27856dd386a971d84448a15b00404392c12d4377633b842c
+integrity: 6cea78d493dc4b4f3e6e2c7b9e9f14747874203d6d23209bf9aa1d853f0388bc

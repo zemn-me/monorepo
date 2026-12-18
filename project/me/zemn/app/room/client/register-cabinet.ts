@@ -29,17 +29,24 @@ export function fitRegisterCabinet(w: SceneWorkshop, targets: T.Object3D[], acce
 	group.position.set(x, bottom, front);
 	w.scene.add(group);
 	let activeJournal: JournalVolume | undefined;
-	let owner = access.visitor(), open = false, angle = 0;
+	let owner: string | undefined;
+	let turned = false, open = false, angle = 0;
 	const doors: T.Group[] = [];
 	function toggle() {
 		sync();
-		if (!owner) return false;
+		if (!owner || !turned) return false;
 		open = !open;
 		if (open && access.canReadJournal(owner) && !access.journal?.recordings.length) access.refreshJournal();
 		for (const book of books) book.update();
 		return true;
 	}
-	const { lock, key, suspension } = cabinetKey(w, 'Register cabinet key');
+	const { lock, key, setTurned, parts, plate, keyhole } = cabinetKey(w, 'Register cabinet key');
+	function turnKey() {
+		sync();
+		if (!owner || open || angle > 0) return;
+		turned = !turned;
+		setTurned(turned);
+	}
 	for (const side of [-1, 1]) {
 		const hinge = new T.Group();
 		hinge.position.x = side * (width / 2 - 0.002);
@@ -58,12 +65,14 @@ export function fitRegisterCabinet(w: SceneWorkshop, targets: T.Object3D[], acce
 			hinge.add(lock);
 			lock.position.set(-span + 0.042, height / 2, 0.017);
 		}
-		hinge.traverse(part => {
-			if (part instanceof T.Mesh) {
-				part.userData.toggleCabinet = toggle;
-				targets.push(part);
-			}
-		});
+		for (const panel of [door, field]) {
+			panel.userData.toggleCabinet = toggle;
+			targets.push(panel);
+		}
+	}
+	for (const part of parts) {
+		part.userData.pressSwitch = turnKey;
+		targets.push(part);
 	}
 	function register(volume: CabinetVolume, offset: number) {
 		const journal = typeof volume === 'string' ? undefined : volume;
@@ -250,18 +259,26 @@ export function fitRegisterCabinet(w: SceneWorkshop, targets: T.Object3D[], acce
 		const visitor = access.visitor();
 		if (visitor !== owner) {
 			owner = visitor;
+			turned = false;
+			setTurned(false);
 			open = false;
 			angle = 0;
 		}
-		key.visible = !!owner;
-		key.rotation.z = open ? Math.PI / 2 : 0;
-		suspension.rotation.z = -key.rotation.z;
+		if (key.visible !== !!owner) {
+			key.visible = !!owner;
+			for (const part of [plate, keyhole]) {
+				if (key.visible) delete part.userData.toggleCabinet;
+				else part.userData.toggleCabinet = toggle;
+			}
+		}
 		for (const book of books) book.update();
 	}
 	sync();
 	function advance(dt: number) {
 		sync();
 		angle = T.MathUtils.damp(angle, open ? 1.75 : 0, 9, dt);
+		// Damping approaches the jamb asymptotically. Seat the doors before the key can turn.
+		if (!open && angle < 0.0001) angle = 0;
 		doors[0]!.rotation.y = -angle;
 		doors[1]!.rotation.y = angle;
 	}

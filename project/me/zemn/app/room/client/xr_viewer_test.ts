@@ -786,8 +786,6 @@ test('a second XR selection keeps the pending register pickup and opens it once'
 		zone: () => 'UTC', refreshJournal() {}, journalRange: async () => [], keyEvents: async () => ({ events: [] }),
 		appointments: pickup => { signal = pickup; requests++; return fetched.promise; },
 	}, 0, 1, 0, 1, 0.28, [{ book: 'Appointments', offset: 0 }]);
-	targets[0]!.userData.toggleCabinet();
-	cabinet(1);
 	const book = scene.getObjectByName('Appointment diary')!;
 	const shelfZ = book.position.z;
 	const space = new EventTarget();
@@ -804,10 +802,23 @@ test('a second XR selection keeps the pending register pickup and opens it once'
 	const tracked = { getViewerPose: () => ({ transform: { position: new T.Vector3(0, 1.6, 0),
 		orientation: new T.Quaternion() } }) } as unknown as XRFrame;
 	controls.trackSteps(performance.now(), tracked);
-	hand.position.copy(rig.worldToLocal(book.position.clone().add(new T.Vector3(0, 0, 0.5))));
-	hand.quaternion.copy(rig.quaternion).invert();
-	scene.updateMatrixWorld(true);
-	hand.dispatchEvent({ type: 'select' });
+	function selectAt(position: T.Vector3) {
+		hand.position.copy(rig.worldToLocal(position.clone().add(new T.Vector3(0, 0, 0.5))));
+		hand.quaternion.copy(rig.quaternion).invert();
+		scene.updateMatrixWorld(true);
+		hand.dispatchEvent({ type: 'select' });
+	}
+	const door = targets[0]!, key = scene.getObjectByName('Register cabinet key')!;
+	selectAt(door.getWorldPosition(new T.Vector3()));
+	cabinet(1);
+	expect(door.parent!.rotation.y).toBeCloseTo(0);
+	selectAt(key.getWorldPosition(new T.Vector3()));
+	cabinet(1);
+	expect(key.rotation.z).toBeCloseTo(Math.PI / 2);
+	expect(door.parent!.rotation.y).toBeCloseTo(0);
+	selectAt(door.getWorldPosition(new T.Vector3()));
+	cabinet(1);
+	selectAt(book.position);
 	expect(book.position.z).toBeGreaterThan(shelfZ);
 	scene.updateMatrixWorld(true);
 	hand.dispatchEvent({ type: 'select' });

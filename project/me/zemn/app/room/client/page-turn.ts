@@ -8,9 +8,6 @@ export function turningLeaf(
 	parent: T.Object3D,
 	half: number,
 	pageHeight: number,
-	before: (c: CanvasRenderingContext2D) => void,
-	after: (c: CanvasRenderingContext2D) => void,
-	direction: number,
 	printLayer = 0
 ) {
 	const width = 0.31,
@@ -21,16 +18,9 @@ export function turningLeaf(
 	const leaf = new T.Group();
 	leaf.name = 'Turning leaf';
 	parent.add(leaf);
-	function face(paint: (c: CanvasRenderingContext2D) => void, reverse: boolean) {
-		const right = reverse ? direction < 0 : direction > 0;
-		const image = surface(half, pageHeight, c => {
-			if (reverse) {
-				c.translate(half, 0);
-				c.scale(-1, 1);
-			}
-			if (right) c.translate(-half, 0);
-			paint(c);
-		});
+	let direction = 1;
+	function face(reverse: boolean) {
+		const image = surface(half, pageHeight, () => {});
 		const material = mat(0xffffff, {
 			map: image.texture,
 			side: reverse ? T.BackSide : T.FrontSide,
@@ -39,10 +29,23 @@ export function turningLeaf(
 		mesh.layers.set(printLayer);
 		mesh.frustumCulled = false;
 		leaf.add(mesh);
-		return material;
+		return {
+			material,
+			print(paint: (c: CanvasRenderingContext2D) => void) {
+				const right = reverse ? direction < 0 : direction > 0;
+				image.redraw(c => {
+					if (reverse) {
+						c.translate(half, 0);
+						c.scale(-1, 1);
+					}
+					if (right) c.translate(-half, 0);
+					paint(c);
+				});
+			},
+		};
 	}
-	const front = face(before, false),
-		back = face(after, true);
+	const front = face(false),
+		back = face(true);
 	function bend(progress: number) {
 		const t = progress * progress * (3 - 2 * progress);
 		const lift = Math.sin(Math.PI * t);
@@ -69,13 +72,18 @@ export function turningLeaf(
 		positions.needsUpdate = true;
 		geometry.computeVertexNormals();
 	}
-	bend(0);
 	return {
+		print(before: (c: CanvasRenderingContext2D) => void, after: (c: CanvasRenderingContext2D) => void, step: number) {
+			direction = step;
+			front.print(before);
+			back.print(after);
+			bend(0);
+		},
 		bend,
 		dispose() {
 			leaf.removeFromParent();
 			geometry.dispose();
-			for (const material of [front, back]) {
+			for (const {material} of [front, back]) {
 				material.map?.dispose();
 				material.dispose();
 			}

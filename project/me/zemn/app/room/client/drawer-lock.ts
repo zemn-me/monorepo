@@ -14,7 +14,7 @@ export function fitDrawerLock(
 	targets: T.Object3D[],
 	access: DrawerAccess
 ) {
-	const { lock, key, suspension, plate, keyhole, parts } = cabinetKey(workshop, 'Drawer key');
+	const { lock, key, setTurned, plate, keyhole, parts } = cabinetKey(workshop, 'Drawer key');
 	lock.position.set(0.135, 0.012, 0.018);
 	drawer.drawer.add(lock);
 	let holder: string | undefined;
@@ -39,8 +39,7 @@ export function fitDrawerLock(
 			if (key.visible) delete part.userData.drawer;
 			else part.userData.drawer = 1;
 		}
-		key.rotation.z = turned ? Math.PI / 2 : 0;
-		suspension.rotation.z = -key.rotation.z;
+		setTurned(turned);
 		instruments.panel.visible = turned;
 		if ((holderChanged || relocked) && instruments.travel.value === 'Study')
 			instruments.passageChanges.dispatchEvent(new CustomEvent('revoke', {detail: time ?? performance.now()}));
