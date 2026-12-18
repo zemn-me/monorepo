@@ -137,7 +137,6 @@ export function fitRegisterCabinet(w: SceneWorkshop, targets: T.Object3D[], acce
 			pickup?.abort();
 			pickup = undefined;
 			credential = undefined;
-			delete book.userData.followRegisterLink;
 			book.position.z = shelfZ;
 			delete book.userData.edition;
 			delete book.userData.readRegisterPage;
@@ -239,12 +238,10 @@ export function fitRegisterCabinet(w: SceneWorkshop, targets: T.Object3D[], acce
 				if (wiki) {
 					const { openWikiBook } = await import('./wiki-book.js');
 					if (!current() || !access.wiki) return false;
-					const follow = await openWikiBook(access.wiki, signal, current, bind, clear, w.text, w.languages);
-					if (!current()) return false;
-					book.userData.followRegisterLink = follow;
-					return true;
-				}
-				if (journal) {
+					const volume = await openWikiBook(access.wiki, signal, current, w.text, w.languages);
+					if (!volume || !current()) return false;
+					spreads = volume;
+				} else if (journal) {
 					const entries = await access.journalRange(journal, signal);
 					if (!current()) return false;
 					spreads = journalSpreads(journal, entries, w.languages);

@@ -2,7 +2,7 @@ import type { Nodes } from 'mdast';
 import { remark } from 'remark';
 import type { journalWikiReader } from '#root/project/me/zemn/hook/useZemnMeApi.js';
 import { paginate, type BookSpread } from './book-layout.js';
-import { titleLeaf } from './book-matter.js';
+import { directorySpreads, indexedCabinetBook, titleLeaf, type CabinetIndexRow } from './book-matter.js';
 import type { Inscription } from './language.js';
 
 type Wiki = ReturnType<typeof journalWikiReader>;
@@ -44,45 +44,39 @@ function articleParagraphs(page: Article, titles: Map<string, string>, text: (ke
 }
 
 export async function openWikiBook(wiki: Wiki, signal: AbortSignal, current: () => boolean,
-	bind: (spreads: BookSpread[]) => void, clear: () => void, text: (key: Inscription) => string, languages: readonly string[]) {
+	text: (key: Inscription) => string, languages: readonly string[]) {
 	const index = await wiki.index(signal);
 	if (!current()) return;
-	const title = text('Diary wiki');
-	const front = titleLeaf(title, '');
+	const front = titleLeaf(text('Diary wiki'), '');
 	const measure = document.createElement('canvas').getContext('2d')!;
 	const titles = new Map(index.pages.map(page => [page.id, page.title]));
-	const directory = paginate(measure, text('Index'), index.pages.length
-		? index.pages.map(page => ({ label: page.title, href: page.id }))
-		: [text('No wiki articles yet.')]);
-	bind([front, ...directory]);
-	let request: AbortController | undefined;
-	let returnSpread = 2;
-	let atIndex = true;
-
-	return (id: string, spread: number) => {
-		if (!current() || (id !== 'all' && !titles.has(id))) return;
-		request?.abort();
-		if (id === 'all') {
-			atIndex = true;
-			bind([front, ...directory]);
-			return returnSpread;
+	const contents: BookSpread[] = [], rows: CabinetIndexRow[] = [];
+	const folios = new Map<string, number>();
+	const firstArticle = 2 + directorySpreads(index.pages.length);
+	// Keep pickup latency bounded per batch without issuing a request for every
+	// entry at once. Promise.all preserves the printed order of the index.
+	const batchSize = 4;
+	for (let start = 0; start < index.pages.length; start += batchSize) {
+		const entries = index.pages.slice(start, start + batchSize);
+		const articles = await Promise.all(entries.map(({ id }) => wiki.page(id, signal).catch(error => {
+			if (signal.aborted || (error instanceof DOMException && error.name === 'NotAllowedError')) throw error;
+			return null;
+		})));
+		if (!current()) return;
+		for (const [i, { id, title }] of entries.entries()) {
+			rows.push({ label: title, spread: contents.length });
+			folios.set(id, 2 * (firstArticle + contents.length));
+			const page = articles[i];
+			const paragraphs = page ? articleParagraphs(page, titles, text, languages) : [text('Article unavailable.')];
+			contents.push(...paginate(measure, title, paragraphs));
 		}
-		if (atIndex) returnSpread = spread;
-		atIndex = false;
-		request = new AbortController();
-		const read = AbortSignal.any([signal, request.signal]);
-		const heading = titles.get(id)!;
-		const back = { label: text('Index'), href: 'all' };
-		const print = (paragraphs: Paragraph[]) => bind([front, ...paginate(measure, heading, paragraphs)]);
-		const pending = paginate(measure, heading, [text('Reading article…'), back]);
-		bind([front, ...pending.map(spread => ({ ...spread, loading: true }))]);
-		void wiki.page(id, read).then(page => {
-			if (!read.aborted && current()) print(page ? articleParagraphs(page, titles, text, languages) : [text('Article unavailable.'), back]);
-		}).catch(error => {
-			if (read.aborted || !current()) return;
-			if (error instanceof DOMException && error.name === 'NotAllowedError') clear();
-			else print([text('Article unavailable.'), back]);
-		});
-		return 2; // The front endpaper and title leaf precede either view.
-	};
+	}
+	for (const spread of contents) {
+		for (const link of spread.links ?? []) {
+			link.folio = link.href === 'all' ? 4 : folios.get(link.href!);
+			delete link.href;
+		}
+	}
+	if (!contents.length) contents.push(...paginate(measure, text('Index'), [text('No wiki articles yet.')]));
+	return indexedCabinetBook(front, text('Index'), contents, rows);
 }

@@ -155,6 +155,7 @@ export function createBookHandling(
 						y: baseline - 32,
 						width,
 						href: link.href,
+						folio: link.folio,
 						label: link.label,
 					});
 				}
@@ -592,14 +593,6 @@ export function createBookHandling(
 				return;
 			}
 			startNextLeaf(performance.now(), true);
-		} else if (link.href && source?.userData.followRegisterLink) {
-			const next = source.userData.followRegisterLink(link.href, spreadIndex);
-			if (next === undefined) return;
-			referenceFolio = undefined;
-			spreads = source.userData.edition.spreads;
-			spreadIndex = next;
-			selectedLink = -1;
-			printHeld();
 		} else if (link.href) window.open(link.href, '_blank', 'noopener,noreferrer');
 	}
 	function readKey(key: string, repeating = false) {

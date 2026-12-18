@@ -112,6 +112,9 @@ test('the private wiki opens selected articles, follows printed references and d
 	const requests: string[] = [];
 	let release = () => {};
 	let pending: AbortSignal | undefined;
+	let delay = false;
+	let started = () => {};
+	const awaitingArticle = new Promise<void>(resolve => { started = resolve; });
 	const wiki = {
 		async index() { return { pages, hasEntries: true }; },
 		page(id: string, signal: AbortSignal) {
@@ -120,7 +123,7 @@ test('the private wiki opens selected articles, follows printed references and d
 			const article = { ...pages.find(p => p.id === id)!, sources: [], blocks: [{ citations: [],
 				markdown: id === 'garden' ? 'Beyond the *[stacks](/journal?wiki=library)*.' + '\n\nPlanting notes.'.repeat(35) : 'Late private text',
 			}] };
-			return new Promise<typeof article>(resolve => { release = () => resolve(article); });
+			return id === 'garden' || !delay ? Promise.resolve(article) : new Promise<typeof article>(resolve => { started(); release = () => resolve(article); });
 		},
 	};
 	let credential: typeof wiki | undefined;
@@ -142,38 +145,29 @@ test('the private wiki opens selected articles, follows printed references and d
 		expect(await book.userData.openRegister()).toBe(true);
 		reader.openItem(book, null); frame();
 		reader.turnPage(1); frame(); reader.turnPage(1); frame(); reader.turnPage(1); frame();
-		expect(requests).toEqual([]);
-		expect(reader.readKey('ArrowDown')).toBe('Garden');
-		reader.readKey('Enter');
-		reader.readKey('ArrowRight'); frame();
-		reader.readSpread(0.92, 0.5); frame();
-		expect(reader.held.getObjectByName('Turning leaf')).toBeUndefined();
-		ink.length = 0;
-		release(); await Promise.resolve(); frame();
+		expect(requests).toEqual(['garden', 'library']);
+		expect(reader.readKey('ArrowDown')).toBe('Garden · 6');
+		reader.turnPage(1); frame();
 		expect(ink).toContain('Beyond the stacks.');
-		expect(ink).not.toContain('See also');
-		const spreads = book.userData.edition.spreads.length;
-		for (let i = 0; i < spreads && !ink.includes('See also'); i++) {
+		for (let i = 0; i < book.userData.edition.spreads.length && !ink.includes('See also'); i++) {
 			reader.turnPage(1); frame();
 		}
 		expect(ink).toContain('See also');
 		const [x, y] = positions.get('Library')!;
 		reader.readSpread((x + 5) / 1536, 1 - (y - 8) / 864);
-		expect(requests).toEqual(['garden', 'library']);
-		expect(reader.readKey('ArrowDown')).toBe('Index');
-		reader.readKey('Enter');
-		expect(pending?.aborted).toBe(true);
-		release(); await Promise.resolve(); frame();
-		expect(ink).not.toContain('Late private text');
-		reader.readKey('ArrowDown');
-		expect(reader.readKey('ArrowDown')).toBe('Library');
-		reader.readKey('Enter');
+		frame();
+		expect(ink).toContain('Late private text');
+		reader.putDownBook(); frame(); frame();
+		ink.length = 0;
+		delay = true;
+		const reopening = book.userData.openRegister();
+		await awaitingArticle;
+		expect(requests).toHaveLength(4);
 		credential = { ...wiki };
-		// Input can arrive after credentials change but before the cabinet or reader advances.
-		expect(reader.readKey('ArrowDown')).toBe(false);
+		advance(0);
 		expect(pending?.aborted).toBe(true);
-		release(); await Promise.resolve(); frame();
-		expect(reader.isReading).toBe(false);
+		release();
+		expect(await reopening).toBe(false);
 		expect(book.userData.edition).toBeUndefined();
 		expect(ink).not.toContain('Late private text');
 	} finally { close(); }
