@@ -114,15 +114,13 @@ test('the private wiki opens selected articles, follows printed references and d
 	let pending: AbortSignal | undefined;
 	const wiki = {
 		async index() { return { pages, hasEntries: true }; },
-		async page(id: string, signal: AbortSignal) {
+		page(id: string, signal: AbortSignal) {
 			requests.push(id);
-			if (id === 'library') {
-				pending = signal;
-				await new Promise<void>(resolve => { release = resolve; });
-			}
-			return { ...pages.find(p => p.id === id)!, sources: [], blocks: [{ citations: [],
-				markdown: id === 'garden' ? 'Beyond the *[stacks](/journal?wiki=library)*.' : 'Late private text',
+			pending = signal;
+			const article = { ...pages.find(p => p.id === id)!, sources: [], blocks: [{ citations: [],
+				markdown: id === 'garden' ? 'Beyond the *[stacks](/journal?wiki=library)*.' + '\n\nPlanting notes.'.repeat(35) : 'Late private text',
 			}] };
+			return new Promise<typeof article>(resolve => { release = () => resolve(article); });
 		},
 	};
 	let credential: typeof wiki | undefined;
@@ -147,8 +145,18 @@ test('the private wiki opens selected articles, follows printed references and d
 		expect(requests).toEqual([]);
 		expect(reader.readKey('ArrowDown')).toBe('Garden');
 		reader.readKey('Enter');
-		await Promise.resolve(); frame();
+		reader.readKey('ArrowRight'); frame();
+		reader.readSpread(0.92, 0.5); frame();
+		expect(reader.held.getObjectByName('Turning leaf')).toBeUndefined();
+		ink.length = 0;
+		release(); await Promise.resolve(); frame();
 		expect(ink).toContain('Beyond the stacks.');
+		expect(ink).not.toContain('See also');
+		const spreads = book.userData.edition.spreads.length;
+		for (let i = 0; i < spreads && !ink.includes('See also'); i++) {
+			reader.turnPage(1); frame();
+		}
+		expect(ink).toContain('See also');
 		const [x, y] = positions.get('Library')!;
 		reader.readSpread((x + 5) / 1536, 1 - (y - 8) / 864);
 		expect(requests).toEqual(['garden', 'library']);

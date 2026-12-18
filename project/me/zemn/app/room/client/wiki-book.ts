@@ -74,7 +74,8 @@ export async function openWikiBook(wiki: Wiki, signal: AbortSignal, current: () 
 		const heading = titles.get(id)!;
 		const back = { label: text('Index'), href: 'all' };
 		const print = (paragraphs: Paragraph[]) => bind([front, ...paginate(measure, heading, paragraphs)]);
-		print([text('Reading article…'), back]);
+		const pending = paginate(measure, heading, [text('Reading article…'), back]);
+		bind([front, ...pending.map(spread => ({ ...spread, loading: true }))]);
 		void wiki.page(id, read).then(page => {
 			if (!read.aborted && current()) print(page ? articleParagraphs(page, titles, text, languages) : [text('Article unavailable.'), back]);
 		}).catch(error => {
