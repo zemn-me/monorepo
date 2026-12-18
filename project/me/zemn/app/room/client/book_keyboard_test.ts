@@ -333,6 +333,37 @@ test('the far edge of the tilted print stays at least 16 CSS pixels high after r
 	} finally { close(); }
 });
 
+test('a short viewport keeps the held print visible between the eye and a close wall', () => {
+	const viewport = { clientHeight: 72 };
+	const { book, eye, reader, workshop, openToFirstSpread, frame, close } = readingDesk(viewport);
+	eye.near = 0.035;
+	eye.aspect = 320 / viewport.clientHeight;
+	eye.updateProjectionMatrix();
+	const wall = new T.Mesh(new T.PlaneGeometry(2, 2), new T.MeshBasicMaterial());
+	wall.position.z = -0.058;
+	workshop.scene.add(wall);
+	workshop.scene.updateMatrixWorld(true);
+	book.userData.edition = edition('right', [{ label: 'Letter', pages: [['Dear friend,']] }], 'journal');
+	try {
+		openToFirstSpread();
+		for (const edge of [-1, 1]) {
+			reader.panBook(0, edge * 5000);
+			workshop.scene.updateMatrixWorld(true);
+			const bounds = new T.Box3().setFromObject(reader.held, true);
+			expect(bounds.min.z).toBeGreaterThan(wall.position.z);
+			expect(bounds.max.clone().project(eye).z).toBeGreaterThan(-1);
+			expect(bounds.min.clone().project(eye).z).toBeLessThan(1);
+			const top = reader.spread.localToWorld(new T.Vector3(0, 0.175, 0)).project(eye);
+			const em = reader.spread.localToWorld(new T.Vector3(0, 0.175 - 0.35 * 22 / 864, 0)).project(eye);
+			expect((top.y - em.y) * viewport.clientHeight / 2).toBeGreaterThanOrEqual(16);
+		}
+		reader.putDownBook();
+		frame();
+		frame();
+		expect(eye.near).toBe(0.035);
+	} finally { close(); }
+});
+
 test('a narrow screen opens right-hand prose at the start of its first line', () => {
 	const viewport = { clientHeight: 568 };
 	const { book, eye, reader, workshop, positions, openToFirstSpread, close } = readingDesk(viewport);

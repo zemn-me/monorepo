@@ -1,6 +1,7 @@
 // USWDS recommends an effective 16 CSS pixels for running text.
 // https://designsystem.digital.gov/components/typography/
 const readingPixels = 16;
+const nearMargin = 0.01;
 
 export function frameReadingSurface({
 	width, height, typeHeight, pitch, fov, aspect, viewportHeight, near,
@@ -25,8 +26,9 @@ export function frameReadingSurface({
 	const halfVisible = (distance - edgeDepth) * tangent / 1.12;
 	// For very short viewports enlarge the physical prop and distance together
 	// to keep the near edge outside the camera's clipping plane.
-	const scale = Math.max(1, (near + 0.01) / (distance - edgeDepth));
+	const scale = Math.max(1, (near + nearMargin) / (distance - edgeDepth));
 	return {
+		nearLimit: scale * (distance - edgeDepth) - nearMargin,
 		distance: scale * distance, pitch: Math.sign(pitch) * tilt, scale,
 		panX: scale * Math.max(0, width / 2 - halfVisible * aspect),
 		panY: scale * Math.max(0, height * cosine / 2 - halfVisible),

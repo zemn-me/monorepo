@@ -42,7 +42,7 @@ export function createBookHandling(
 		leafBent = false,
 		leafDurationSeconds = 0;
 	let screenFrame: ReturnType<typeof frameReadingSurface> | undefined;
-	let screenClearance = 1;
+	let screenClearance = 1, roomNear = camera.near;
 	let screenHeight = 0, screenAspect = 0, printedType = detailTypePixels;
 	let framedOpening: BookSpread | undefined;
 	const pan = new T.Vector2();
@@ -203,6 +203,7 @@ export function createBookHandling(
 		openRequested = false;
 		spreads = [];
 		source = null;
+		if (screenFrame) setNear(roomNear);
 		screenFrame = undefined;
 		framedOpening = undefined;
 		held.visible = false;
@@ -267,6 +268,11 @@ export function createBookHandling(
 		const halfView = source.userData.edition.width * scale - panX;
 		pan.set(!left?.length && right?.length ? -Math.min(panX, halfView) : panX, -panY);
 	}
+	function setNear(near: number) {
+		if (camera.near === near) return;
+		camera.near = near;
+		camera.updateProjectionMatrix();
+	}
 	function frameScreenBook() {
 		if (!source) return;
 		const ed = source.userData.edition;
@@ -274,15 +280,19 @@ export function createBookHandling(
 		screenAspect = camera.aspect;
 		screenFrame = frameReadingSurface({
 			width: 2 * ed.width, height: ed.height, typeHeight: ed.trimHeight * printedType / sheet.height,
-			pitch: -0.48, fov: camera.getEffectiveFOV(), aspect: camera.aspect, viewportHeight: screenHeight, near: camera.near,
+			pitch: -0.48, fov: camera.getEffectiveFOV(), aspect: camera.aspect, viewportHeight: screenHeight, near: roomNear,
 		});
 		// Probe the far face of the entire pan envelope once. Every pose during
 		// a drag shares the resulting clearance and the same apparent type size.
 		const { distance, scale, pitch, panX, panY } = screenFrame;
 		const halfHeight = ed.height * scale / 2;
-		const center = camera.localToWorld(new T.Vector3(0, 0, -distance - halfHeight * Math.abs(Math.sin(pitch))));
+		const edgeDepth = halfHeight * Math.abs(Math.sin(pitch));
+		const center = camera.localToWorld(new T.Vector3(0, 0, -distance - edgeDepth));
 		screenClearance = readingClearance(camera, center, camera.getWorldQuaternion(new T.Quaternion()),
 			2 * (ed.width * scale + panX), 2 * (halfHeight * Math.cos(pitch) + panY));
+		// If the room forces the book inside the usual near plane, retain
+		// the framing margin at its reduced scale until it goes back.
+		setNear(Math.min(roomNear, screenFrame.nearLimit * screenClearance));
 		alignOpening();
 		screenPose();
 	}
@@ -336,6 +346,7 @@ export function createBookHandling(
 				) === 1;
 		}
 		if (!session) {
+			roomNear = camera.near;
 			scene.add(held);
 			pan.set(0, 0);
 			frameScreenBook();
