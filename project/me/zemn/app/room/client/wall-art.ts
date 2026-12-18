@@ -1,4 +1,3 @@
-import { doorway } from './doorway.js';
 import { noteFor } from './furniture-notes.js';
 import { inscriptionLanguage } from './language.js';
 import { chimneyBreast, shell } from './room-dimensions.js';
@@ -81,13 +80,12 @@ export function hangWallArt(workshop: SceneWorkshop, arms: HTMLImageElement, hig
 	}
 	frame(-2.03, 1.6, 0.6, 0.79, chart);
 
-	function hangNorthPrint(kind: 'highgate' | 'highgateCat', texture: T.Texture<HTMLImageElement>,
-		x: number, wall: 'chimney' | 'north', width: number) {
+	function hangPrint(kind: 'highgate' | 'highgateCat', texture: T.Texture<HTMLImageElement>,
+		x: number, z: number, wall: 'chimney' | 'east', width: number) {
 		workshop.furniture.record(kind, () => {
 			const mount = new T.Group();
-			const projection = wall === 'chimney' ? chimneyBreast.projection : 0;
-			mount.position.set(x, 1.62, shell.north - projection - 0.037);
-			mount.rotation.y = Math.PI;
+			mount.position.set(x, 1.62, z);
+			mount.rotation.y = wall === 'east' ? Math.PI / 2 : Math.PI;
 			workshop.scene.add(mount);
 			const caption = noteFor(kind).title[inscriptionLanguage(workshop.languages) === 'zh' ? 1 : 0];
 			mount.name = caption;
@@ -96,11 +94,9 @@ export function hangWallArt(workshop: SceneWorkshop, arms: HTMLImageElement, hig
 				new T.Vector3(side * sightW * 0.4, outerH / 2 + 0.003, -0.012)));
 		});
 	}
-	hangNorthPrint('highgate', highgate, chimneyBreast.x, 'chimney', 0.58);
-	// Centre the companion print in the open wall between the door and the corner.
-	const outerCasing = doorway.x - doorway.casingWidth / 2;
+	hangPrint('highgate', highgate, chimneyBreast.x, shell.north - chimneyBreast.projection - 0.037, 'chimney', 0.58);
 	const catWidth = 0.51 * cat.image.width / cat.image.height;
-	hangNorthPrint('highgateCat', cat, (shell.east + outerCasing) / 2, 'north', catWidth);
+	hangPrint('highgateCat', cat, shell.east + 0.037, 2.65, 'east', catWidth);
 
 	// Baggott & Co., Oxford armorial shield, c. 1910–30, 19 × 15 cm.
 	// https://www.bada.org/object/oak-shield-painted-armorial-crest

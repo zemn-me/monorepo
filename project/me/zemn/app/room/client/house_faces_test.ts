@@ -1,4 +1,3 @@
-import { doorway } from './doorway.js';
 import { indexSurface } from './rigid-parts.js';
 import { seasonalHeroes } from '#root/project/me/zemn/assets/seasonal-heroes/index.js';
 import { seededRandom } from '#root/ts/math/random/seeded.js';
@@ -456,9 +455,10 @@ test('south-wall pictures and their rail cords clear the heat pump and each othe
 	const catFrame = scene.getObjectByName('Highgate Cemetery, Cat, Reclining')!;
 	expect(catFrame.getObjectByName('Picture cord')).toBeDefined();
 	const catBounds = new T.Box3().setFromObject(catFrame);
-	const casing = doorway.x - doorway.casingWidth / 2;
-	expect(catBounds.min.x - shell.east).toBeCloseTo(casing - catBounds.max.x, 2);
-	expect(catBounds.max.x).toBeLessThan(casing);
+	expect(catBounds.min.x).toBeGreaterThanOrEqual(shell.east - 0.001);
+	expect(catBounds.max.x).toBeLessThan(shell.east + 0.10);
+	expect(catBounds.max.z).toBeLessThan(shell.north);
+	expect(catBounds.min.z).toBeGreaterThan(1.8); // Past the palm table.
 	const catPrint = catFrame.children.find(part => part instanceof T.Mesh && part.material.map === cat) as T.Mesh<T.PlaneGeometry>;
 	expect(catPrint.geometry.parameters.height).toBeCloseTo(0.51, 6);
 	expect(catPrint.geometry.parameters.width).toBeCloseTo(0.765, 3);
