@@ -19,7 +19,6 @@ import { useLocation, useNavigate } from 'react-router';
 import { HeraldicShield } from '#root/project/me/zemn/components/Glade/heraldic_shield.js';
 import { TimeEye } from '#root/project/me/zemn/components/TimeEye/TimeEye.js';
 import type { catalogue } from './catalogue.server.js';
-import { roomMotionPermission } from './motion-permission.js';
 import style from './style.module.css';
 
 function useReturnToSite() {
@@ -168,19 +167,15 @@ export function Room({ createReadingRoom, createStudyAudio }: {
 				{ once: true }
 			);
 			try {
-				let motionPermission: Promise<boolean>;
+				audio = createStudyAudio();
 				if (session) {
-					motionPermission = roomMotionPermission(signal, session);
 					headsetReady = false;
 					session.addEventListener('end', leave, { signal });
-					audio = createStudyAudio();
 					if (audio)
 						session.addEventListener('selectstart', audio.unlock, {
 							signal,
 						});
 				} else {
-					motionPermission = roomMotionPermission(signal);
-					audio = createStudyAudio();
 					viewer.showModal();
 				}
 				const languages = languageRef.current;
@@ -206,7 +201,6 @@ export function Room({ createReadingRoom, createStudyAudio }: {
 					shield: shield.current,
 					profile: data.profile,
 					languages,
-					motionPermission,
 					getEnvironment,
 					onFirstFrame: () => {
 						if (!signal.aborted) setEntrance('ready');

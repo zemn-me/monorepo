@@ -10,10 +10,9 @@ const entryCircuits = {
 	ceiling: 'Ceiling light switch',
 	gallery: 'Gallery lighting switch',
 	instruments: 'Panel light switch',
-	accelerometer: 'Accelerometer light switch',
 } as const;
 
-export type EntryCircuit = keyof typeof entryCircuits;
+type EntryCircuit = keyof typeof entryCircuits;
 
 export function entryLightSwitch(
 	workshop: SceneWorkshop,

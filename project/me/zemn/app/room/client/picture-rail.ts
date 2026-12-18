@@ -65,7 +65,6 @@ export function buildPictureRail({ mesh, cream }: SceneWorkshop) {
 }
 
 // Eyes are specified in the hanging object's local frame, with +z into the room.
-// Keeping the rigging on the object also hides it when a sensor panel disappears.
 export function hangFromRail(
 	{ brass, dark }: SceneWorkshop,
 	mount: T.Object3D,

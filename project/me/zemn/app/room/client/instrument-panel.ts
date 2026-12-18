@@ -24,7 +24,7 @@ export function buildInstrumentPanel(
 	scene.add(board);
 	for (const x of [-0.48, 0.48])
 		hangFromRail(workshop, board, 'west', [new T.Vector3(x, 0.438, 0)]);
-	buildPanelLight(workshop, targets, panelZ - 0.19, 'instruments', 2.17, 1.49);
+	buildPanelLight(workshop, targets, panelZ - 0.19, 2.17, 1.49);
 	function instrumentCase(z: number, name: string, open: boolean) {
 		const group = new T.Group();
 		scene.add(group);

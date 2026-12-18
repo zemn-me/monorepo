@@ -89,8 +89,6 @@ const inscriptions = {
 	'No reading': '无读数',
 	'DURATION OF DAYLIGHT': '日照时长',
 	h: '小时',
-	Accelerometer: '加速度计',
-	' AXIS': ' 轴',
 	'Annual record': '年度记录',
 	'CURRICULUM VITAE': '个人简历',
 	'West Valley Line': '西谷铁路',

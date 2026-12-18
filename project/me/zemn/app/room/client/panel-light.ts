@@ -1,5 +1,5 @@
 import { shell } from './room-dimensions.js';
-import { entryLightSwitch, type EntryCircuit } from './light-switch.js';
+import { entryLightSwitch } from './light-switch.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
 
@@ -7,7 +7,6 @@ export function buildPanelLight(
 	workshop: SceneWorkshop,
 	targets: T.Object3D[],
 	z: number,
-	circuit: Extract<EntryCircuit, 'instruments' | 'accelerometer'>,
 	mountHeight: number,
 	focusHeight: number
 ) {
@@ -67,11 +66,10 @@ export function buildPanelLight(
 		workshop,
 		targets,
 		fixture,
-		circuit,
+		'instruments',
 		on => {
 			panelLight.intensity = on ? intensity : 0;
 			diffuser.material.emissiveIntensity = on ? 0.45 : 0;
 		}
 	);
-	return fixture;
 }
