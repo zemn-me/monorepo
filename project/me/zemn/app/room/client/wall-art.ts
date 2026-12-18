@@ -97,9 +97,9 @@ export function hangWallArt(workshop: SceneWorkshop, arms: HTMLImageElement, hig
 		});
 	}
 	hangNorthPrint('highgate', highgate, chimneyBreast.x, 'chimney', 0.58);
-	// Facing the door from inside, the latch and switches are on the left.
-	const latchCasing = doorway.x + doorway.casingWidth / 2;
-	hangNorthPrint('highgateCat', cat, latchCasing + 0.29, 'north', 0.31);
+	// Centre the companion print in the open wall between the door and the corner.
+	const outerCasing = doorway.x - doorway.casingWidth / 2;
+	hangNorthPrint('highgateCat', cat, (shell.east + outerCasing) / 2, 'north', 0.84);
 
 	// Baggott & Co., Oxford armorial shield, c. 1910–30, 19 × 15 cm.
 	// https://www.bada.org/object/oak-shield-painted-armorial-crest

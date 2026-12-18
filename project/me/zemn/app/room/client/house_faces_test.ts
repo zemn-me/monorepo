@@ -456,9 +456,11 @@ test('south-wall pictures and their rail cords clear the heat pump and each othe
 	const catFrame = scene.getObjectByName('Highgate Cemetery, Cat, Reclining')!;
 	expect(catFrame.getObjectByName('Picture cord')).toBeDefined();
 	const catBounds = new T.Box3().setFromObject(catFrame);
-	expect(catBounds.min.x).toBeGreaterThan(doorway.x + doorway.casingWidth / 2);
-	expect(catBounds.max.x).toBeLessThan(0.08); // Near edge of the longcase clock.
-	expect(catBounds.min.y).toBeGreaterThan(1.30); // Above the entry switches.
+	const casing = doorway.x - doorway.casingWidth / 2;
+	expect(catBounds.min.x - shell.east).toBeCloseTo(casing - catBounds.max.x, 2);
+	expect(catBounds.max.x).toBeLessThan(casing);
+	const catPrint = catFrame.children.find(part => part instanceof T.Mesh && part.material.map === cat) as T.Mesh<T.PlaneGeometry>;
+	expect(catPrint.geometry.parameters.width).toBeCloseTo(0.84);
 	scene.updateMatrixWorld(true);
 	const overmantel = scene.children.find(object => object.position.z > 0 && object.getObjectByName('Picture cord'))!;
 	const print = overmantel.children.find(part =>
