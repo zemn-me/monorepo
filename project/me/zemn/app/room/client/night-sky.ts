@@ -78,7 +78,7 @@ export function nightSky() {
 			void main(){
 				vec3 d=horizon*position;
 				float clearSky=1.-cloudCover(cloudField(d));
-				intensity=night*clearSky*clearSky*smoothstep(0.,.15,d.y)*step(moonRadius,length(d-moon));
+				intensity=night*clearSky*smoothstep(0.,.15,d.y)*step(moonRadius,length(d-moon));
 				intensity*=clamp(1.45*exp2(-.48*(magnitude-1.)),.13,2.7);
 				starColour=tint;
 				gl_PointSize=pixelRatio*clamp(5.4-.55*magnitude,2.2,6.4);

@@ -1182,7 +1182,11 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 		float wing=1./(1.+outer*outer);
 		float aureole=2.8/(1.+inner*inner)+(.65+.3*haze)*wing*sqrt(wing);
 		float clearSky=1.-cover;
-		vec3 light=mix(nightSky,sky,day);
+		// The near sides of clouds scatter ambient and lunar light. Use the
+		// same patch of cloud that attenuates each star behind it.
+		float moonlight=max(0.,moon.y)*(.5-.5*dot(moon,moonSun));
+		vec3 cloudGlow=vec3(.012,.013,.015)*(.6+.8*field+2.*moonlight);
+		vec3 light=mix(nightSky+cover*cloudGlow,sky,day);
 		light+=beam*sunColor*(12.*disc*(.42+.58*mu)*clearSky*clearSky+
 			aureole*clearSky);
 		// Project the visible lunar hemisphere and light its surface from the Sun.
@@ -1283,8 +1287,7 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 			refreshProbe: boolean
 		) {
 			celestial.update(w.skyEpoch, w.latitude, w.longitude);
-			uniforms.night.value = (1-T.MathUtils.smoothstep(direction.y, -.22, -.025)) *
-				(1-T.MathUtils.smoothstep(w.cloud, .6, .85)) * (1-.9*w.mist);
+			uniforms.night.value = (1-T.MathUtils.smoothstep(direction.y, -.22, -.025)) * (1-.9*w.mist);
 			celestial.points.visible = uniforms.night.value > .002;
 			uniforms.solar.value.copy(direction);
 			uniforms.day.value = w.daylight;
