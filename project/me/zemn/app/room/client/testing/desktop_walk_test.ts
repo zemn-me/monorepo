@@ -2,7 +2,7 @@
 import { expect, jest, test } from '@jest/globals';
 import { Group, Mesh, MeshBasicMaterial, Object3D, PerspectiveCamera, PlaneGeometry, Scene, CanvasTexture, Texture, Vector3, type WebGLRenderer } from 'three';
 import { buildHeatPump } from '../heat-pump.js';
-import { placeHeatPumpRemote } from '../heat-pump-remote.js';
+import { holdHeatPumpRemote, placeHeatPumpRemote } from '../heat-pump-remote.js';
 import { fitRegisterCabinet } from '../register-cabinet.js';
 import { journalVolumes } from '../journal-volume.js';
 import { createSceneWorkshop } from '../scene-workshop.js';
@@ -1473,7 +1473,15 @@ test('picking up the handset exposes working buttons and an outside tap returns 
 		camera.lookAt(home);
 		const initial = pump.settings.temperature;
 		tap(warmer.getWorldPosition(new Vector3()));
-		expect(remote.parent).toBe(camera);
+		expect(remote.position.toArray()).toEqual(home.toArray());
+		advance(0.06, 0.14);
+		expect(remote.position.y).toBeCloseTo(home.y + 0.14);
+		expect(remote.position.z).toBeCloseTo(home.z);
+		advance(0.06, 0.43);
+		const outline = [-0.087, 0.087].map(z => remote.localToWorld(new Vector3(0, 0.0182, z)).project(camera).y);
+		expect(outline[0]).toBeGreaterThan(0.8);
+		expect(outline[0]).toBeLessThan(1);
+		expect(outline[1]).toBeCloseTo(-outline[0]!);
 		expect(pump.settings.temperature).toBe(initial);
 		// The physical button is behind this wall. Its held rendering must
 		// win the depth test at the same pixel that receives the tap.
@@ -1510,12 +1518,65 @@ test('picking up the handset exposes working buttons and an outside tap returns 
 		targets.push(behind);
 		tap(camera.localToWorld(new Vector3(0.40, 0, -1)));
 		expect(behind.userData.pressSwitch).not.toHaveBeenCalled();
+		expect(input.bookInUse).toBe(true);
+		advance(0.06, 0.42);
+		expect(remote.position.y).toBeCloseTo(home.y + 0.14);
+		advance(0.06, 0.15);
 		expect(remote.parent).toBe(drawer);
 		expect(remote.position.toArray()).toEqual(home.toArray());
 		expect(input.bookInUse).toBe(false);
 	} finally {
 		close();
 	}
+});
+
+test.each([[390, 844], [1440, 900]])('the handset magnifies and returns to fit at %i × %i', (width, height) => {
+	const camera = new PerspectiveCamera(60, width / height, 0.035, 160);
+	const stage = document.createElement('div');
+	Object.defineProperties(stage, {clientWidth: {value: width}, clientHeight: {value: height}});
+	const remote = new Group(), drawer = new Group();
+	drawer.add(remote);
+	const handset = holdHeatPumpRemote(remote, camera, stage);
+	handset.advance(1);
+	function projectedHeight() {
+		const top = remote.localToWorld(new Vector3(0, 0.0182, -0.085)).project(camera);
+		const foot = remote.localToWorld(new Vector3(0, 0.0182, 0.085)).project(camera);
+		return (top.y - foot.y) * height / 2;
+	}
+	const fitted = projectedHeight();
+	handset.key('+', () => {});
+	expect(projectedHeight()).toBeGreaterThan(fitted * 1.49);
+	handset.key('-', () => {});
+	expect(projectedHeight()).toBeCloseTo(fitted);
+	handset.pan(0, 20);
+	expect(projectedHeight()).toBeGreaterThan(fitted * 1.49);
+	handset.fitWhole();
+	expect(projectedHeight()).toBeCloseTo(fitted);
+	handset.close();
+});
+
+test.each([true, false])('an XR handset follows its holding hand or the visitor rig (holding hand: %s)', twoHands => {
+	const rig = new Group(), camera = new PerspectiveCamera(), controller = new Group();
+	rig.add(camera, controller);
+	const drawer = new Group(), remote = new Group();
+	drawer.position.set(0.7, 0.4, -1);
+	drawer.add(remote);
+	const handset = holdHeatPumpRemote(remote, camera, document.createElement('div'), {
+		rig, viewer: camera, hand: twoHands ? controller : undefined,
+	});
+	handset.advance(1);
+	const start = remote.getWorldPosition(new Vector3());
+	controller.position.x += 0.25;
+	camera.position.x += 0.75;
+	rig.position.z -= 1;
+	const movement = remote.getWorldPosition(new Vector3()).sub(start);
+	expect(movement.x).toBeCloseTo(twoHands ? 0.25 : 0);
+	expect(movement.z).toBeCloseTo(-1);
+	handset.putDown();
+	handset.advance(0.28);
+	drawer.position.x += 0.3;
+	handset.advance(0.3);
+	expect(remote.getWorldPosition(new Vector3()).toArray()).toEqual(drawer.position.toArray());
 });
 
 test('a sheet opened during a drawer drag prevents that drag and subsequent drags from opening the drawer', async () => {

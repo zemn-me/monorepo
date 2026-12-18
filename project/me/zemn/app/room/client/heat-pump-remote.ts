@@ -13,6 +13,7 @@ import {
 } from '@fortawesome/free-solid-svg-icons';
 import type { HeatPump, RemoteKey } from './heat-pump.js';
 import * as T from 'three';
+import { carryItem, carrySeconds } from './held-item.js';
 import { visitorLayer } from './visitor-layer.js';
 import { frameReadingSurface } from './reading-distance.js';
 import type { SceneWorkshop } from './scene-workshop.js';
@@ -193,15 +194,19 @@ export function holdHeatPumpRemote(
 	xr?: { viewer: T.Object3D; rig: T.Object3D; hand?: T.Object3D }
 ) {
 	const drawer = remote.parent!;
-	const home = remote.position.clone(), orientation = remote.quaternion.clone(), size = remote.scale.clone();
+	const held = new T.Object3D();
+	const cleared = remote.position.clone();
+	cleared.y += 0.14;
+	const carry = carryItem(remote, held, cleared);
+	const reducedMotion = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)');
+	let progress = 0, returning = false, magnified = false;
 	let frame: ReturnType<typeof frameReadingSurface> | undefined;
 	const pan = new T.Vector2();
 	function position() {
 		if (!frame) return;
 		pan.clamp(new T.Vector2(-frame.panX, -frame.panY), new T.Vector2(frame.panX, frame.panY));
 		// The LCD sits 18.2 mm above the model origin, facing local +Y.
-		remote.position.set(pan.x, pan.y, -frame.distance - 0.0182 * frame.scale);
-		remote.updateWorldMatrix(true, true);
+		held.position.set(pan.x, pan.y, -frame.distance - 0.0182 * frame.scale);
 	}
 	function fit() {
 		if (xr || !stage.clientHeight || !stage.clientWidth) return;
@@ -209,23 +214,24 @@ export function holdHeatPumpRemote(
 			width: width + 0.004, height: length + 0.004,
 			typeHeight: 0.034 * 29 / 244, pitch: 0, fov: camera.getEffectiveFOV(),
 			aspect: camera.aspect, viewportHeight: stage.clientHeight, near: camera.near,
+			wholeSpread: !magnified, restingDistance: 0, minimumMagnification: 1.5,
 		});
-		remote.scale.setScalar(frame.scale);
+		held.scale.setScalar(frame.scale);
 		position();
 	}
 	if (xr) {
 		const anchor = xr.hand ?? xr.viewer;
-		anchor.add(remote);
-		remote.rotation.set(xr.hand ? 0.62 : Math.PI / 2, 0, 0);
-		remote.position.set(0, xr.hand ? 0.055 : -0.04, xr.hand ? -0.10 : -0.28);
+		anchor.add(held);
+		held.rotation.set(xr.hand ? 0.62 : Math.PI / 2, 0, 0);
+		held.position.set(0, xr.hand ? 0.055 : -0.04, xr.hand ? -0.10 : -0.28);
 		// A lone controller needs to be free to point at the buttons.
-		if (!xr.hand) xr.rig.attach(remote);
+		if (!xr.hand) xr.rig.attach(held);
 	} else {
-		camera.add(remote);
-		remote.rotation.set(Math.PI / 2, 0, 0);
+		camera.add(held);
+		held.rotation.set(Math.PI / 2, 0, 0);
 		fit();
 	}
-	remote.updateWorldMatrix(true, true);
+	held.updateWorldMatrix(true, true);
 	// A little fill on the held handset keeps the LCD and molded legends
 	// distinguishable even when the desk lamp and ceiling lights are off.
 	const parts = remote.children.filter((child): child is T.Mesh<T.BufferGeometry, T.MeshStandardMaterial> =>
@@ -259,6 +265,14 @@ export function holdHeatPumpRemote(
 			part.layers.set(0);
 		};
 	});
+	function close() {
+		remote.renderOrder = order;
+		for (const reset of restore) reset();
+		drawer.add(remote);
+		carry(0);
+		held.removeFromParent();
+		remote.updateWorldMatrix(true, true);
+	}
 	const buttons = parts.filter(child => child.name && child.userData.pressSwitch);
 	let selected = -1;
 	function select(index: number) {
@@ -273,9 +287,23 @@ export function holdHeatPumpRemote(
 		return button.name;
 	}
 	return {
-		fit,
+		fit, close,
+		get ready() { return progress === 1 && !returning; },
+		get hand() { return xr?.hand; },
+		advance(elapsed: number) {
+			if (!returning && progress === 1) return false;
+			const step = reducedMotion?.matches ? 1 : elapsed / carrySeconds;
+			progress = T.MathUtils.clamp(progress + (returning ? -step : step), 0, 1);
+			carry(progress);
+			if (!returning && progress === 1) held.attach(remote);
+			if (returning && progress === 0) { close(); return true; }
+			return false;
+		},
+		fitWhole() { magnified = false; pan.set(0, 0); fit(); },
 		pan(dx: number, dy: number) {
-			if (!frame || !(frame.panX || frame.panY)) return false;
+			if (!frame || progress < 1 || returning) return false;
+			if (!magnified) { magnified = true; fit(); }
+			if (!(frame.panX || frame.panY)) return false;
 			const metresPerPixel = 2 * frame.distance * Math.tan(T.MathUtils.degToRad(camera.getEffectiveFOV() / 2)) / stage.clientHeight;
 			pan.x += dx * metresPerPixel;
 			pan.y -= dy * metresPerPixel;
@@ -283,19 +311,21 @@ export function holdHeatPumpRemote(
 			return true;
 		},
 		key(key: string, press: (button: T.Object3D) => void) {
+			if (progress < 1 || returning) return false;
+			if (frame && (key === '+' || key === '=' || key === '-')) {
+				magnified = key !== '-';
+				fit();
+				return true;
+			}
 			if (key === 'Enter' && selected >= 0) { press(buttons[selected]!); return true; }
 			const step = key === 'ArrowDown' ? 2 : key === 'ArrowUp' ? -2 :
 				key === 'ArrowRight' ? 1 : key === 'ArrowLeft' ? -1 : 0;
 			return step && buttons.length ? select(selected < 0 ? 0 : (selected + step + buttons.length) % buttons.length) ?? false : false;
 		},
 		putDown() {
-			remote.renderOrder = order;
-			for (const reset of restore) reset();
-			drawer.add(remote);
-			remote.position.copy(home);
-			remote.quaternion.copy(orientation);
-			remote.scale.copy(size);
-			remote.updateWorldMatrix(true, true);
+			if (returning) return;
+			returning = true;
+			drawer.attach(remote);
 		},
 	};
 }

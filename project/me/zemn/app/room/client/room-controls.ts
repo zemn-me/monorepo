@@ -426,7 +426,6 @@ export function createRoomControls({
 	function putDownBook() {
 		if (handset) {
 			handset.putDown();
-			handset = undefined;
 			return true;
 		}
 		if (cancelPickup()) return true;
@@ -450,7 +449,7 @@ export function createRoomControls({
 			ray.layers.set(visitorLayer);
 			const hit = ray.intersectObjects(remote.children, false)[0];
 			ray.layers.set(0);
-			if (hit?.object.userData.pressSwitch) pressSwitch(hit.object, time);
+			if (handset.ready && hit?.object.userData.pressSwitch) pressSwitch(hit.object, time);
 			else if (!hit) putDownBook();
 			return;
 		}
@@ -611,7 +610,7 @@ export function createRoomControls({
 					mechanism = null;
 				});
 				hand.addEventListener('disconnected', () => {
-					if (handset && remote.parent === hand) putDownBook();
+					if (handset?.hand === hand) putDownBook();
 				});
 				hand.addEventListener('squeeze', () => {
 					if (!putDownBook()) {
@@ -705,9 +704,10 @@ export function createRoomControls({
 				);
 			}
 			el.onpointerdown = e => {
-				if (e.pointerType === 'touch' && !e.isPrimary && reading.isReading) {
+				if (e.pointerType === 'touch' && !e.isPrimary && (reading.isReading || handset)) {
 					start = null;
-					reading.readKey('-');
+					if (handset) handset.fitWhole();
+					else reading.readKey('-');
 					return;
 				}
 				if (letter?.active) {
@@ -844,12 +844,13 @@ export function createRoomControls({
 		get viewer() { return !session || viewerAvailable ? viewer : undefined; },
 		trackSteps,
 		advance(dt: number, elapsed: number, timestampMs: number) {
+			if (handset?.advance(elapsed)) handset = undefined;
 			desktop?.advance(dt, elapsed, timestampMs);
 			const last = passage.findLastIndex(change => change.time <= timestampMs);
 			if (last >= 0) passage.splice(0, last + 1);
 		},
 		disconnect() {
-			handset?.putDown();
+			handset?.close();
 			handset = undefined;
 			pointerEvents.abort();
 			cancelPickup();
