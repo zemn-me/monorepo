@@ -93,6 +93,7 @@ async function desktopRoom(letter?: Parameters<typeof createRoomControls>[0]['le
 		held, spread,
 		get page() { return page; },
 		readSpread() { page++; },
+		panBook() { return false; },
 		readKey() { return false; },
 		isReading: false,
 		putDownBook() {

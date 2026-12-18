@@ -656,6 +656,7 @@ export function createRoomControls({
 				y: number;
 				lastX: number;
 				lastY: number;
+				panned: boolean;
 				turn: ReturnType<ReturnType<typeof desktopWalk>['beginDrag']>;
 				leaf: ReturnType<typeof paperAtRay>;
 				mechanism: ReturnType<typeof mechanismAtRay>;
@@ -706,6 +707,7 @@ export function createRoomControls({
 					y: e.clientY,
 					lastX: e.clientX,
 					lastY: e.clientY,
+					panned: false,
 					turn: desktop!.beginDrag(e.timeStamp),
 					leaf: paperAtRay(),
 					mechanism,
@@ -718,6 +720,13 @@ export function createRoomControls({
 					writing.gesture?.move?.(ray);
 				}
 				if (writing || letter?.active || readReserved(e.timeStamp)) return;
+				if (start && reading.isReading && Math.hypot(e.clientX - start.x, e.clientY - start.y) > 6 &&
+					reading.panBook(e.clientX - start.lastX, e.clientY - start.lastY)) {
+					start.panned = true;
+					start.lastX = e.clientX;
+					start.lastY = e.clientY;
+					return;
+				}
 				if (globeDrag) {
 					if (globeDrag.pointer === e.pointerId && desktop?.pointerMode() === 'free') {
 						moveGlobe(e.clientX - globeDrag.lastX, e.clientY - globeDrag.lastY);
@@ -763,7 +772,7 @@ export function createRoomControls({
 					return;
 				}
 				if (!start) return;
-				if (readReserved(e.timeStamp)) { start = null; return; }
+				if (start.panned || readReserved(e.timeStamp)) { start = null; return; }
 				const drag = Math.hypot(
 					e.clientX - start.x,
 					e.clientY - start.y

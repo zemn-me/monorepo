@@ -40,6 +40,7 @@ const inscriptions = {
 	'East Devon AONB': '东德文杰出自然风景区',
 
 	Journal: '日记',
+	'AI-generated summary': '人工智能生成的摘要',
 	'Journal unavailable. Reopen to retry.': '无法读取日记，请合上后重试。',
 	Appointments: '预约簿',
 	'Key register': '钥匙登记簿',
@@ -58,7 +59,7 @@ const inscriptions = {
 	Autumn: '秋季',
 	'WASD to walk. Arrow keys to aim. Enter to use.': 'WASD 移动，方向键瞄准，回车键使用。',
 	'Enter with headset': '使用头显进入',
-	'Left and right turn pages. Up and down select links. Enter follows a link.': '左右键翻页，上下键选择链接，回车键打开链接。',
+	'Left and right turn pages. Up and down select links. Enter follows a link. Drag or use WASD to pan a close page.': '左右键翻页，上下键选择链接，回车键打开链接。拖动或使用 WASD 键移动近处的书页。',
 	'Reading room': '书房',
 	'Opening the study…': '正在打开书房…',
 	Biography: '个人简介',
