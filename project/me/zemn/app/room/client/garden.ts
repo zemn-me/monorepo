@@ -1066,7 +1066,19 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 				shader.vertexShader = 'attribute vec3 cutColour; uniform float haySeason, exposedFields; attribute float skyContact; varying float fieldContact; attribute vec4 survey; attribute vec3 stockLane; varying float fieldVerge; varying vec4 fieldSurvey, meadowGround;\n'+shader.vertexShader.replace(
 					'#include <begin_vertex>','#include <begin_vertex>\nfieldSurvey=survey; fieldContact=skyContact; meadowGround=vec4(position.xz,stockLane.xy); fieldVerge=stockLane.z;').replace(
 					'#include <color_vertex>', '#include <color_vertex>\nif (haySeason > 0.0 && haySeason < 1.0) vColor.rgb = mix(vColor.rgb,cutColour,haySeason*exposedFields);');
-				shader.fragmentShader = 'varying float fieldContact, fieldVerge; varying vec4 fieldSurvey, meadowGround; uniform vec3 leyTone; uniform sampler2D fieldImage, fieldwork, hayImage, hayWork; uniform float exposedFields, haySeason;\n'+shader.fragmentShader.replace(
+				shader.fragmentShader = `
+					float driveJunction(float a,float b) {
+						float shoulder=max(1.0-abs(a-b),0.0);
+						return min(a,b)-0.25*shoulder*shoulder;
+					}
+					float gravelNoise(vec2 uv) {
+						vec2 cell=floor(uv),f=fract(uv);
+						f=f*f*(3.0-2.0*f);
+						vec4 h=dot(cell,vec2(127.1,311.7))+vec4(0.0,127.1,311.7,438.8);
+						vec4 grit=fract(sin(h)*43758.5453);
+						return mix(mix(grit.x,grit.y,f.x),mix(grit.z,grit.w,f.x),f.y)-0.5;
+					}
+				`+'varying float fieldContact, fieldVerge; varying vec4 fieldSurvey, meadowGround; uniform vec3 leyTone; uniform sampler2D fieldImage, fieldwork, hayImage, hayWork; uniform float exposedFields, haySeason;\n'+shader.fragmentShader.replace(
 					'#include <map_fragment>', `#include <map_fragment>
 					// A midspring observation retains field boundaries without long winter
 					// shadows. Unlit turf in shaded pixels still returns diffuse skylight.
@@ -1118,16 +1130,24 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 					if (meadowGround.y>6.0 && meadowGround.y<32.0 && exposedFields>0.0) {
 						vec2 court=meadowGround.xy-vec2(${houseOrigin.x-hallWidth/2},${houseOrigin.z+hallDepth+8});
 						float turn=abs(length(court*vec2(0.74,1.0))-5.7)-1.74;
-						float porch=max(abs(court.x)-2.3,abs(court.y+5.5)-2.3);
+						float porch=max(abs(court.x)-2.3,abs(court.y+5.88)-1.79);
 						float t=clamp(court.x/65.0,0.0,1.0);
 						float bend=4.8*sin(t*4.8)-7.6*t*t;
 						float approach=max(abs(court.y-bend)-1.58,max(5.1-court.x,court.x-65.0));
 						float spur=max(abs(court.y-0.23*court.x)-1.4,max(-18.0-court.x,court.x+6.0));
 						float yard=max(abs(court.x+16.75)-2.3,abs(court.y+5.5)-2.9);
-						float edge=min(min(turn,porch),min(approach,min(spur,yard)));
-						float grain=texture2D(map,meadowGround.xy*1.9).g;
-						vec3 grit=vec3(0.51+0.22*grain);
-						float cover=1.0-smoothstep(-0.18,0.12,edge+0.18*(grit.r-0.5));
+						float edge=driveJunction(driveJunction(turn,porch),driveJunction(approach,driveJunction(spur,yard)));
+						// Keep stone positions on the ground. Fade subpixel grains to their
+						// mean before they can sparkle as the viewer moves.
+						float footprint=length(fwidth(court));
+						float fine=gravelNoise(court*31.0)*(1.0-smoothstep(0.012,0.058,footprint));
+						float coarse=gravelNoise(court*9.0)*(1.0-smoothstep(0.05,0.18,footprint));
+						float drift=gravelNoise(court*1.8);
+						float wheel=min(abs(turn+1.02),min(abs(approach+0.86),abs(spur+0.68)));
+						float worn=(1.0-smoothstep(0.05,0.32,wheel+drift*0.12))*smoothstep(0.0,0.55,-edge);
+						float value=0.47+0.36*fine+0.21*coarse+0.09*drift-0.075*worn;
+						vec3 grit=vec3(value);
+						float cover=1.0-smoothstep(-0.13,0.12,edge+0.21*coarse+0.13*drift);
 						diffuseColor.rgb=mix(diffuseColor.rgb,grit*vec3(0.73,0.66,0.54)*fieldContact,cover*exposedFields);
 					}
 					diffuseColor.rgb *= mix(vec3(1.0),leyTone,(0.42+0.58*fieldSurvey.w)*exposedFields);`);
