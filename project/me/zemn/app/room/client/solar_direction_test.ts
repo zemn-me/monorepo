@@ -82,7 +82,7 @@ test('the orchard changes gradually and can return to winter mid-transition', ()
 	const autumn = studyClimate.state(date, local, 'Noon', 'Clear', 'Autumn');
 	const scene = new T.Scene(), texture = new T.Texture();
 	const garden = buildGarden(scene, {}, {
-		grass: texture, fields: texture, hay: texture, fieldwork: texture, haycut: texture,
+		grass: texture, fields: texture, hay: texture, fieldwork: texture, haycut: texture, lunarAlbedo: texture,
 		bankStone: texture, bankStoneNormal: texture, grassNormal: texture, pathNormal: texture,
 		path: texture, boards: texture, slate: texture, stone: texture, wood: texture,
 		brick: texture, brickNormal: texture, woodland: { bare: texture, leaf: texture, thorn: texture },
@@ -181,4 +181,47 @@ test('the moon and star field move continuously through an interrupted dial chan
 	sky.update(start, 1);
 	expect(sky.uniforms.moon.value.distanceTo(firstMoon)).toBeLessThan(1e-6);
 	expect(pole().distanceTo(firstPole)).toBeLessThan(1e-6);
+});
+
+test('the baked sky keeps faint stars and advances scintillation without uploading the catalogue', () => {
+	const sky = nightSky();
+	const climate = studyClimate.state(new Date('2026-12-14T18:00:00Z'), {zone:'Europe/London', season:0});
+	sky.update(climate, 1);
+	const positions = sky.points.geometry.getAttribute('position') as T.BufferAttribute;
+	const magnitudes = sky.points.geometry.getAttribute('magnitude') as T.BufferAttribute;
+	const stars = positions.count - 5;
+	expect(stars).toBeGreaterThan(15000);
+	expect(positions.updateRanges).toEqual([{start: 3 * stars, count: 15}]);
+	expect(magnitudes.updateRanges).toEqual([{start: stars, count: 5}]);
+	let faint = 0, brightest = 0, maxError = 0;
+	const direction = new T.Vector3();
+	for (let i = 0; i < stars; i++) {
+		if (magnitudes.getX(i) > 6) faint++;
+		if (magnitudes.getX(i) < magnitudes.getX(brightest)) brightest = i;
+		maxError = Math.max(maxError, Math.abs(direction.fromBufferAttribute(positions, i).length() - 1));
+	}
+	expect(faint).toBeGreaterThan(9500);
+	expect(maxError).toBeLessThan(0.00003);
+	// Sirius, J2000. A byte-order or coordinate error displaces it.
+	direction.fromBufferAttribute(positions, brightest);
+	expect(T.MathUtils.radToDeg(Math.atan2(direction.y, direction.x))).toBeCloseTo(101.29, 1);
+	expect(T.MathUtils.radToDeg(Math.asin(direction.z))).toBeCloseTo(-16.72, 1);
+	const versions = [positions.version, magnitudes.version];
+	sky.advance(1200);
+	expect(sky.uniforms.scintillationTime.value).toBeCloseTo(1.2);
+	sky.advance(1250);
+	expect(sky.uniforms.scintillationTime.value).toBeCloseTo(1.25);
+	expect([positions.version, magnitudes.version]).toEqual(versions);
+});
+
+test('the afternoon Moon keeps its true angular diameter and lunar north in the observer frame', () => {
+	const date = new Date('2026-07-20T15:00:00Z');
+	const sky = localSky(date, 51.5, -0.12);
+	expect(sky.solar.y).toBeGreaterThan(0);
+	expect(sky.moon.y).toBeGreaterThan(0);
+	expect(T.MathUtils.radToDeg(2 * sky.moonRadius)).toBeCloseTo(0.5, 1);
+	expect(sky.moonNorth.length()).toBeCloseTo(1);
+	const elsewhere = localSky(date, -33.87, 151.21);
+	const axis = sky.moonNorth.applyMatrix3(sky.horizon.clone().transpose());
+	expect(axis.applyMatrix3(elsewhere.horizon).distanceTo(elsewhere.moonNorth)).toBeLessThan(1e-6);
 });

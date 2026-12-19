@@ -27,7 +27,7 @@ function showClimate(garden: ReturnType<typeof buildGarden>, climate: ReturnType
 function plantedGarden() {
 	const scene = new T.Scene();
 	const texture = new T.Texture();
-	const garden=buildGarden(scene, {apple:new T.Group(), birch:new T.Group(), spruce:new T.Group()}, {grass:texture,fields:texture,hay:texture,fieldwork:texture,haycut:texture,bankStone:texture,bankStoneNormal:texture,path:texture,grassNormal:texture,pathNormal:texture,boards:texture,slate:texture,stone:texture,wood:texture,brick:texture,brickNormal:texture,woodland:{bare:texture,leaf:texture,thorn:texture}});
+	const garden=buildGarden(scene, {apple:new T.Group(), birch:new T.Group(), spruce:new T.Group()}, {grass:texture,fields:texture,hay:texture,fieldwork:texture,haycut:texture,lunarAlbedo:texture,bankStone:texture,bankStoneNormal:texture,path:texture,grassNormal:texture,pathNormal:texture,boards:texture,slate:texture,stone:texture,wood:texture,brick:texture,brickNormal:texture,woodland:{bare:texture,leaf:texture,thorn:texture}});
 	scene.updateMatrixWorld(true);
 	return {scene,garden};
 }

@@ -41,7 +41,7 @@ test('fixed lighting repaints both contact fields, both sash images and every re
 	const weather = buildWindowWeather(workshop, renderer, [new T.PointLight(),new T.PointLight(),new T.PointLight(),new T.PointLight()],
 		() => {}, new T.DirectionalLight(), new T.HemisphereLight(), new T.Color(), windows, targets,
 		{apple:new T.Group(),birch:new T.Group(),spruce:new T.Group()},
-		{grass:texture,fields:texture,hay:texture,fieldwork:texture,haycut:texture,bankStone:texture,bankStoneNormal:texture,path:texture,grassNormal:texture,pathNormal:texture,
+		{grass:texture,fields:texture,hay:texture,fieldwork:texture,haycut:texture,lunarAlbedo:texture,bankStone:texture,bankStoneNormal:texture,path:texture,grassNormal:texture,pathNormal:texture,
 			boards:texture,slate:texture,stone:texture,wood:texture,brick:texture,brickNormal:texture,woodland:{bare:texture,leaf:texture,thorn:texture}});
 	const widths = studyWindows.map(opening => opening.width);
 	weather.updateClimate(new Date('2026-06-14T12:00Z'), {zone:'Europe/London',season:summer}, 0, 'Local', 'Clear');

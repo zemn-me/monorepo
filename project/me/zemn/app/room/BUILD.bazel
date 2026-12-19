@@ -106,6 +106,14 @@ MODEL_MAPS = {
 ]
 
 transcode_img(
+    name = "lunar_albedo",
+    src = "@lroc_moon//file",
+    output_file_name = "lunar-albedo.jpg",
+    quality = 90,
+    width = 256,
+)
+
+transcode_img(
     name = "cat_detail",
     src = "//project/me/zemn:assets/highgate-cat/original.jpg",
     output_file_name = "highgate-cat-detail.jpg",
@@ -118,6 +126,7 @@ hashed_public_assets(
     assets = MATERIAL_MAPS | {
         "@natural_earth_land//file": "globeLand",
         "highgate-cat.jpg": "highgateCat",
+        ":lunar_albedo": "lunarAlbedo",
         ":cat_detail": "highgateCatDetail",
         ":apple-tree.glb": "appleTree",
         ":dairy-cow-near.glb": "dairyCowNear",

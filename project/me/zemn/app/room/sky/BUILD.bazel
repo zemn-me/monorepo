@@ -5,10 +5,10 @@ genrule(
     name = "naked_eye_catalogue",
     srcs = [
         "@d3_celestial//:LICENSE",
-        "@d3_celestial//:data/stars.6.json",
+        "@d3_celestial//:data/stars.8.json",
     ],
     outs = ["bright-stars.ts"],
-    cmd = "$(execpath //project/me/zemn/app/room/tools:star_catalogue) $(location @d3_celestial//:data/stars.6.json) $(location @d3_celestial//:LICENSE) > $@",
+    cmd = "$(execpath //project/me/zemn/app/room/tools:star_catalogue) $(location @d3_celestial//:data/stars.8.json) $(location @d3_celestial//:LICENSE) > $@",
     tools = ["//project/me/zemn/app/room/tools:star_catalogue"],
 )
 
