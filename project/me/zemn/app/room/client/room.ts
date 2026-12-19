@@ -404,7 +404,8 @@ export async function createReadingRoom(
 				draught,
 				displayed,
 				wind,
-				date.getTime()
+				date.getTime(),
+				windows
 			);
 		}
 		weather.falling(now, elapsed, wind);
