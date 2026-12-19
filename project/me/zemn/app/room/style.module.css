@@ -26,6 +26,9 @@
 	width: 100%;
 	height: 100%;
 	touch-action: none;
+	-webkit-touch-callout: none;
+	-webkit-user-select: none;
+	user-select: none;
 }
 .clockMark {
 	--foreground-color: #685b46;
@@ -77,8 +80,6 @@
 		background: rgb(30 25 18 / 32%);
 		pointer-events: auto;
 		touch-action: none;
-		user-select: none;
-		-webkit-user-select: none;
 	}
 	.stage [data-stick="move"] { left: max(16px, env(safe-area-inset-left)); }
 	.stage [data-stick="look"] { right: max(16px, env(safe-area-inset-right)); }
@@ -94,6 +95,9 @@
 [data-letter-overlay] { pointer-events: none; }
 /* Native input supplies IME, selection and the mobile keyboard for the ink on the 3D sheet. */
 :is(.stage, [data-letter-overlay]) [data-room-letter] {
+	-webkit-touch-callout: default;
+	-webkit-user-select: text;
+	user-select: text;
 	position: absolute;
 	inset: 0 auto auto 0;
 	width: 1px;
