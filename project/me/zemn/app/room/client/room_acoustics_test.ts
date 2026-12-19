@@ -1,10 +1,11 @@
+import { birdPath, choosePerches, routeBirdCall } from './bird-propagation.js';
 import { diffuseResponse } from './diffuse-response.js';
 import { driverCircumference, exhaustsPerTurn, passDuration, railHeight, railPosition, railwayScale, trainDistance, trainSpeed, trainTime } from './train-motion.js';
 import { atmosphericLoss, diffractionLoss, sashTransmission, speedOfSound, surveyPoint, terrainEdge } from './train-propagation.js';
 import { trainSeconds } from './railway.js';
 import { emissionGain, heardTrain, lastTrainArrival } from './train-sound.js';
 import { expect, test } from '@jest/globals';
-import { centralRug, deskRug } from './room-dimensions.js';
+import { centralRug, deskRug, studyWindows } from './room-dimensions.js';
 import { createRoomAcoustics, firstReflections, positionAcousticPath } from './room-acoustics.js';
 test('a floor reflection travels the mirrored path and is damped where it crosses the carpet', () => {
 	const overFloor = (x: number) =>
@@ -191,4 +192,39 @@ test('direct sound retains spatial playback at capacity and releases HRTF slots'
 	expect(pans.at(-1)!.xyz).toEqual([2,-1,-6]);
 	train.disconnect();
 	room.close();
+});
+
+test('each bird keeps a separate orchard fork and a distinct bearing through the same sash', () => {
+	const ear = {x:0,y:1.6,z:0};
+	const left = {x:-3,y:2.8,z:-15}, right = {x:3,y:1,z:-15};
+	expect(choosePerches([right,left],[[-4,-14],[-2,-14]])).toEqual([left,right]);
+	const route = (bird: typeof left, open = 4) => birdPath(bird,ear,studyWindows[0],open,5,0,343);
+	expect(route(left).point.x).toBeLessThan(0);
+	expect(route(right).point.x).toBeGreaterThan(0);
+	expect(route(left).point.y).toBeGreaterThan(ear.y);
+	expect(route(left).range).toBeCloseTo(Math.hypot(3,1.2,15));
+	expect(route(left,0).gain).toBeLessThan(route(left).gain/5);
+	const screened = birdPath(left,ear,studyWindows[1],4,5,0,343);
+	expect(screened.range).toBeGreaterThan(route(left).range);
+	expect(screened.gain).toBeLessThan(route(left).gain);
+});
+
+test('a single call follows the listener through both apertures and releases both sets of paths', () => {
+	const {room,pans,ear,front,up,input,context} = spatialFixture();
+	const call = routeBirdCall(context as unknown as BaseAudioContext,room,input,
+		{x:-3,y:2,z:-18},ear,[{openArea:2},{openArea:1}],5,0,343);
+	const direct = pans.filter(p=>p.panningModel==='HRTF');
+	expect(direct).toHaveLength(2);
+	const angle = () => direct[0]!.xyz[0]! / -direct[0]!.xyz[2]!;
+	expect(angle()).toBeCloseTo(-4/19);
+	ear.x = 0;
+	room.update(ear,front,up);
+	call.update();
+	expect(angle()).toBeCloseTo(-3/19);
+	room.update(ear,{x:0,y:0,z:1},up);
+	expect(direct[0]!.xyz[0]).toBeGreaterThan(0);
+	call.close();
+	const last = [...direct[0]!.xyz];
+	room.update(ear,front,up);
+	expect(direct[0]!.xyz).toEqual(last);
 });

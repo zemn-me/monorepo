@@ -108,8 +108,8 @@ export function createRoomAcoustics(ctx: BaseAudioContext) {
 		if (pan.panningModel === 'HRTF') binaural--;
 		pan.disconnect();
 	}
-	function emitter(position: Point, diffuse: boolean) {
-		const source = { ...position };
+	function emitter(origin: Point, diffuse: boolean) {
+		const source = { ...origin };
 		const input = ctx.createGain();
 		const direct = panner(source,!diffuse);
 		input.connect(direct).connect(pathsOutput);
@@ -134,12 +134,21 @@ export function createRoomAcoustics(ctx: BaseAudioContext) {
 		});
 		return {
 			input,
-			move() {
+			move(next?: Point) {
+				if (next) {
+					Object.assign(source,next);
+					Object.assign(pathPositions.get(direct)!,next);
+					position(direct,next);
+				}
 				for (const [i, r] of firstReflections(
 					source,
 					listener
 				).entries()) {
-					const { delay, filter, gain } = paths[i]!;
+					const { delay, filter, gain, pan } = paths[i]!;
+					if (next) {
+						Object.assign(pathPositions.get(pan)!,r.image);
+						position(pan,r.image);
+					}
 					delay.delayTime.setTargetAtTime(
 						r.delay,
 						ctx.currentTime,
@@ -171,6 +180,13 @@ export function createRoomAcoustics(ctx: BaseAudioContext) {
 	return {
 		setResponse(buffer: AudioBuffer) {
 			late.buffer = buffer;
+		},
+		// A travelling aperture has its own reflection paths, never a new
+		// entry in the fixed-emitter cache for each point along its track.
+		movingAperture(node: AudioNode, origin: Point) {
+			const bus = emitter(origin,false);
+			node.connect(bus.input);
+			return { move: bus.move, disconnect: bus.disconnect, nearDistance };
 		},
 		movingDirect(node: AudioNode, point: Point) {
 			const direct = panner(point);

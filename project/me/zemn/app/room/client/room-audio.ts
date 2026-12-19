@@ -1,5 +1,6 @@
+import { routeBirdCall, choosePerches } from './bird-propagation.js';
 import { birdActivity } from './garden-birds.js';
-import { atmosphericLoss, sashTransmission, type TerrainHeight, type TrainWeather } from './train-propagation.js';
+import { atmosphericLoss, speedOfSound, type TerrainHeight, type TrainWeather } from './train-propagation.js';
 import { soundTrain, trainBuffers } from './train-sound.js';
 import type { StepMotion } from './walking-motion.js';
 import { rainExposure, type HearthDraught, type Wind } from './wind.js';
@@ -142,7 +143,7 @@ export function createStudyAudio() {
 	// a drawer or extinguishing a fire before its loop arrives cancels the start.
 	function play(
 		sound: SoundRequest | Float32Array,
-		pos: Point & {openAir?:boolean; diffuse?:boolean},
+		pos: (Point & {openAir?:boolean; diffuse?:boolean}) | ((node: GainNode) => () => void),
 		profile: SoundLevel,
 		gain = 1,
 		rate = 1,
@@ -153,7 +154,7 @@ export function createStudyAudio() {
 		const context = ctx, room = acoustics, requested = epoch;
 		const requestedAt = when ?? context.currentTime;
 		const source = context.createBufferSource(), volume = context.createGain();
-		const position = {...pos};
+		const position = typeof pos === 'function' ? pos : {...pos};
 		source.playbackRate.value = rate;
 		source.loop = loop;
 		volume.gain.value = gain;
@@ -162,11 +163,14 @@ export function createStudyAudio() {
 			if (!samples || cancelled || closed) return;
 			if (!loop && (requested !== epoch || document.hidden || context.state !== 'running' ||
 				context.currentTime - requestedAt >= samples.length / (sampleRate * rate))) return;
-			source.buffer = audioBuffer(context, [samples], sampleRate);
+			// Keep the output connected while the last exterior path and its
+			// reflections drain (up to 65 m of orchard plus the room).
+			const tail = typeof position === 'function' ? Math.ceil(0.35*sampleRate) : 0;
+			source.buffer = audioBuffer(context, [samples], sampleRate, tail);
 			const calibration = context.createGain();
 			calibration.gain.value = sourceGain(profile);
 			source.connect(calibration).connect(volume);
-			const release = room.connect(volume, position);
+			const release = typeof position === 'function' ? position(volume) : room.connect(volume, position);
 			source.onended = () => {
 				source.disconnect();
 				calibration.disconnect();
@@ -232,23 +236,26 @@ export function createStudyAudio() {
 			blower = undefined;
 		}
 	}
-	// Treat each window as the radiating aperture. The room handles the
-	// remaining distance, panning and reflections from the inside face.
-	const perches = ([
-		['robin',0,15,5], ['blackbird',1,21,4], ['chiffchaff',0,29,5],
-	] as const).map(([bird,side,range,band]) => ({
-		bird, side, range, band, voice: undefined as ReturnType<typeof play>,
-		until: 0, wait: 1+Math.random()*5, air: 1,
+	const singers = [
+		['robin',5, -7,-16], ['blackbird',4, 16,1], ['chiffchaff',5, 9,-26],
+	] as const;
+	const perches = singers.map(([bird,band]) => ({
+		bird, band, voice: undefined as ReturnType<typeof play>,
+		until: 0, wait: 1+Math.random()*5, update: undefined as (() => void) | undefined,
 	}));
+	let trees: ReturnType<typeof choosePerches> | undefined;
 	let lastListen = 0;
-	function listen(now: number, weather: Climate, wind: Wind, windows: readonly {openArea: number}[]) {
+	const ear = { x:0, y:0, z:0 };
+	function listen(now: number, weather: Climate, wind: Wind, windows: readonly {openArea: number}[], forks: readonly Point[]) {
 		const dt = Math.min(0.25, now-lastListen);
+		if (dt < 0.03) return;
 		lastListen = now;
-		for (const perch of perches) {
-			const {bird,side,band,range} = perch;
+		trees ??= choosePerches(forks,singers.map(([, ,x,z]) => [x,z]));
+		for (const [index,perch] of perches.entries()) {
+			const tree = trees[index];
+			if (!tree) continue;
+			const {bird,band} = perch;
 			const activity = birdActivity(bird,weather,wind);
-			const sash = studyWindows[side];
-			const transmission = sashTransmission(band,windows[side]!.openArea,sash.width);
 			if (perch.voice && (now >= perch.until || !activity)) {
 				perch.voice.volume.gain.setTargetAtTime(0,now,0.04);
 				perch.voice.stop(now+0.2);
@@ -256,17 +263,24 @@ export function createStudyAudio() {
 			}
 			if (!activity) continue;
 			if (perch.voice) {
-				perch.voice.volume.gain.setTargetAtTime(perch.air*transmission,now,0.06);
+				perch.update?.();
 				continue;
 			}
 			perch.wait -= dt*activity;
 			if (perch.wait>0) continue;
 			perch.wait = 2+Math.random()*6;
 			perch.until = now+4;
-			const absorption = atmosphericLoss(weather)[band]!;
-			perch.air = (0.72+Math.random()*0.28)*10**(-absorption*range/20)/range;
-			perch.voice = play(['bird',bird],{x:sash.x,y:1.88,z:sash.z},
-				soundLevels.birds[bird],perch.air*transmission);
+			const absorption = atmosphericLoss(weather)[band]!, speed = speedOfSound(weather.temp);
+			// Split one synthesized call. Each aperture has its own travel time,
+			// glazing loss, apparent direction and room reflections.
+			perch.voice = play(['bird',bird],node => {
+				const paths = routeBirdCall(ctx!,acoustics!,node,tree,ear,windows,band,absorption,speed);
+				perch.update = paths.update;
+				return () => {
+					if (perch.update === paths.update) perch.update = undefined;
+					paths.close();
+				};
+			},soundLevels.birds[bird],0.72+Math.random()*0.28);
 		}
 	}
 	function update(
@@ -282,11 +296,13 @@ export function createStudyAudio() {
 		weather: Climate,
 		wind: Wind,
 		ms: number,
-		windows?: readonly {openArea: number}[]
+		windows?: readonly {openArea: number}[],
+		forks?: readonly Point[]
 	) {
 		if (closed || !active || ctx?.state !== 'running' || document.hidden || !renderer) return;
 		acoustics?.update(eye, forward, up);
-		if (windows) listen(ctx.currentTime, weather, wind, windows);
+		Object.assign(ear,eye);
+		if (windows && forks) listen(ctx.currentTime, weather, wind, windows, forks);
 		updateBlower(unit, load);
 		if (fireLevel > 0 && !draft)
 			draft = play(['fireDraft'], hearth, soundLevels.fireDraft, 0, 1, 0, true);

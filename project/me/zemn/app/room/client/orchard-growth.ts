@@ -325,6 +325,8 @@ export function growFruitTree(root: T.Vector3, lean: T.Vector3, trunkHeight: num
 			buds[firstBud+Math.floor(j*available/relocated)]=sprays[Math.floor(j*sprays.length/relocated)]!;
 		}
 	}
+	// A real fork in the crown, retained even when the leaves fall.
+	return nodes.reduce((a,b) => b.children > 1 && b.point.y > a.point.y ? b : a).point;
 }
 
 // Pears trained on wires carry short fruiting spurs along the older arms.

@@ -397,7 +397,8 @@ export async function createReadingRoom(
 				displayed,
 				wind,
 				date.getTime(),
-				windows
+				windows,
+				weather.birdPerches
 			);
 		}
 		weather.falling(now, elapsed, wind);

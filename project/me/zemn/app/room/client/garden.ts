@@ -303,6 +303,7 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 	const pose = new T.Object3D();
 	const crowns: T.Matrix4[] = [];
 	const trunks: T.Vector3[] = [];
+	const birdPerches: T.Vector3[] = [];
 	const specimens: T.Group[] = [], seasonal: T.Mesh[] = [];
 	// The worked orchard gives way to taller standards on the field boundary.
 	const plantingSites = {
@@ -363,7 +364,7 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 			planting < 0.68 ? 1.21+0.28*random() : 1.8+0.3*random();
 		const wood = branchWood(Math.hypot(x,z)<35 ? 5 : 3);
 		const closeView = westOrchard && Math.abs(z) < 8;
-		growFruitTree(root,lean,trunkLength,girth,i%5===0||i%5===3,random,wood,crowns,closeView);
+		birdPerches.push(growFruitTree(root,lean,trunkLength,girth,i%5===0||i%5===3,random,wood,crowns,closeView));
 		// A fruit tree flares into roots before the wood disappears below grade.
 		for (let j = 0; j < 5; j++) {
 			const angle = j * 2.4 + root.x, radius = girth * (1.6 + 0.36 * Math.cos(j + root.z));
@@ -1293,6 +1294,7 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 		advanceTrain,
 		transition,
 		terrainHeight: groundHeight,
+		birdPerches,
 		groundTarget,
 		setPassage(open:boolean) {
 			const angle=open ? -Math.PI/2 : 0;
