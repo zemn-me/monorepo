@@ -111,6 +111,11 @@ function dimensions(pages: number, trimWidth: number, trimHeight: number, width:
 	return { board, width, height, trimWidth, trimHeight, depth, grams };
 }
 
+export function foldedSheet(id: string, spread: BookSpread, width: number, height: number) {
+	// A single folded sheet has two panels of cover stock without a text block.
+	return { id, spreads: [spread], pages: 4, ...dimensions(0, width, height, width, height, leafCaliper) };
+}
+
 export function journalFormat(pages: number) {
 	return dimensions(pages, 0.14, 0.185, 0.145, 0.19, 0.0025);
 }

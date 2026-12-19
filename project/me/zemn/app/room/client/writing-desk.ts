@@ -391,7 +391,8 @@ export function buildWritingDesk(
 			solid(turning, framed, x, 0, z, 1, 1, 1);
 		}
 	const stationeryDrawer = drawers[0]!;
-	const foldTimetable = placeTimetable(workshop, stationeryDrawer.drawer, targets);
+	placeTimetable(workshop, stationeryDrawer.drawer, targets,
+		() => stationeryDrawer.open && stationeryDrawer.travel >= 0.34);
 	const privateDrawer = drawers[1]!;
 	const lock = fitDrawerLock(workshop, privateDrawer, targets, access);
 	function setDrawerOpen(index: number, open: boolean, time?: number) {
@@ -402,9 +403,7 @@ export function buildWritingDesk(
 	}
 	function animateDrawers(dt: number, drawerMotion: DrawerMotion, time?: number) {
 		lock.sync(time);
-		const folded = foldTimetable(dt, stationeryDrawer.open && stationeryDrawer.travel >= 0.34);
 		for (const d of drawers) {
-			if (d === stationeryDrawer && !d.open && !folded) continue;
 			const to = d.open ? 0.34 : 0;
 			d.travel +=
 				Math.sign(to - d.travel) *
