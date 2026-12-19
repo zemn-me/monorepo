@@ -2,61 +2,54 @@
 set -euo pipefail
 umask 077
 
-if [[ $# != 3 ]]; then
-  echo "Usage: $0 <staging|production> <pulumi-cloud-org> <verified-bundle-dir>" >&2
-  exit 2
-fi
-
-environment=$1
-org=$2
-bundle=$3
-case "$environment" in
-  staging) stack=staging ;;
-  production) stack=prod ;;
-  *) echo "Unknown environment: $environment" >&2; exit 2 ;;
-esac
-
+bundle=${1:?Supply the verified main bundle}
 : "${PULUMI_ACCESS_TOKEN:?Missing the Cloud checkpoint export token}"
-: "${RUNNER_TEMP:?Missing the runner temp directory}"
-if [[ "${PULUMI_CLOUD_WRITES_FENCED:-}" != true ]]; then
-  echo "Fence and drain external Pulumi writers before dispatching the cutover." >&2
-  exit 2
-fi
-if [[ ! "$org" =~ ^[a-zA-Z0-9_-]+$ ]]; then
-  echo "Expected a Pulumi organization slug." >&2
-  exit 2
-fi
-
-repo_root=$(cd "$(dirname "$0")/../.." && pwd)
-cd "$repo_root"
-route="/monorepo/pulumi/$environment/backend"
+cd "$(dirname "$0")/../.."
 fence=/monorepo/pulumi/cutover
-old_backend=$(ci/deploy/pulumi-route.sh "$environment")
-if [[ "$environment" == production && -z "$(ci/deploy/pulumi-route.sh staging)" ]]; then
-  echo "Cut over staging before production." >&2
-  exit 1
-fi
-if [[ -n "$old_backend" ]]; then
-  echo "$environment already uses $old_backend" >&2
-  exit 1
-fi
 
 output() {
-  aws cloudformation describe-stacks --stack-name "monorepo-pulumi-state-$stack" \
-    --query "Stacks[0].Outputs[?OutputKey=='$1'].OutputValue | [0]" --output text
+  aws cloudformation describe-stacks --stack-name "monorepo-pulumi-state-$1" \
+    --query "Stacks[0].Outputs[?OutputKey=='$2'].OutputValue | [0]" --output text
 }
-backend=$(output BackendUrl)
-secrets_provider=$(output SecretsProvider)
-if [[ "$backend" != s3://* || "$secrets_provider" != awskms://* ]]; then
-  echo "Missing the provisioned S3 URL or KMS key for $environment." >&2
-  exit 1
-fi
+cutover_stack() {
+  local environment=$1 stack=$2 current=$3 backend secrets_provider route
+  route="/monorepo/pulumi/$environment/backend"
+  backend=$(output "$stack" BackendUrl)
+  secrets_provider=$(output "$stack" SecretsProvider)
+  if [[ "$backend" != s3://* || "$secrets_provider" != awskms://* ]]; then
+    echo "Missing the provisioned S3 URL or KMS key for $environment." >&2
+    exit 1
+  fi
+  marker="$work/$environment-update-started"
+  if [[ -n "$current" ]]; then
+    if [[ "$current" != "$backend" ]]; then
+      echo "Unexpected existing route for $environment." >&2
+      exit 1
+    fi
+    echo "Rechecking $environment on its existing S3 backend."
+  else
+    PULUMI_BACKEND_URL="$backend" PULUMI_CUTOVER_SOURCE="Zemnmez/monorepo-2/$stack" \
+      PULUMI_CUTOVER_SECRETS_PROVIDER="$secrets_provider" \
+      ci/deploy/run.sh "$bundle" ci/deploy/deploy "cutover-$environment" "$marker"
+    test -e "$marker"
+  fi
 
+  # Repeat from a fresh workspace with only the credentials used after migration.
+  env -u PULUMI_ACCESS_TOKEN PULUMI_BACKEND_URL="$backend" \
+    ci/deploy/run.sh "$bundle" ci/deploy/deploy "verify-$environment"
+  if [[ -z "$current" ]]; then
+    aws ssm put-parameter --name "$route" --type String --no-overwrite --value "$backend" >/dev/null
+    [[ "$(aws ssm get-parameter --name "$route" --query Parameter.Value --output text)" == "$backend" ]]
+  fi
+  echo "Verified $environment on S3."
+}
+
+staging_backend=$(ci/deploy/pulumi-route.sh staging)
+production_backend=$(ci/deploy/pulumi-route.sh production)
 work=$(mktemp -d)
-marker="$work/update-started"
 aws ssm put-parameter --name "$fence" --type String --no-overwrite \
-  --value "$environment:$GITHUB_RUN_ID:$GITHUB_RUN_ATTEMPT" >/dev/null
-
+  --value "cutover:$GITHUB_RUN_ID:$GITHUB_RUN_ATTEMPT" >/dev/null
+marker=
 finish() {
   local status=$?
   trap - EXIT
@@ -65,7 +58,7 @@ finish() {
     echo "Reconcile the checkpoints and routing before unblocking deployments." >&2
     exit "$status"
   fi
-  aws ssm delete-parameter --name "$fence" || exit 1
+  aws ssm delete-parameter --name "$fence"
   rm -rf -- "$work"
   exit "$status"
 }
@@ -73,10 +66,5 @@ trap finish EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-PULUMI_BACKEND_URL="$backend" PULUMI_CUTOVER_SOURCE="$org/monorepo-2/$stack" \
-  PULUMI_CUTOVER_SECRETS_PROVIDER="$secrets_provider" \
-  ci/deploy/run.sh "$bundle" ci/deploy/deploy "cutover-$environment" "$marker"
-
-aws ssm put-parameter --name "$route" --type String --no-overwrite --value "$backend" >/dev/null
-[[ "$(aws ssm get-parameter --name "$route" --query Parameter.Value --output text)" == "$backend" ]]
-echo "Verified S3 deployment and switched $environment to its new backend."
+cutover_stack staging staging "$staging_backend"
+cutover_stack production prod "$production_backend"

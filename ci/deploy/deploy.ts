@@ -136,6 +136,18 @@ async function main() {
 				await cutover(home, revision === 'cutover-production', marker);
 				break;
 			}
+			case 'verify-staging':
+			case 'verify-production': {
+				if (!process.env.PULUMI_BACKEND_URL?.startsWith('s3://')) {
+					throw new Error('Expected a migrated S3 backend');
+				}
+				const stack = await (revision === 'verify-staging'
+					? Stack.staging()
+					: Stack.production());
+				await stack.preview({ expectNoChanges: true, refresh: true });
+				await stack.outputs();
+				break;
+			}
 			case 'production':
 				await deployToProduction();
 				break;
@@ -149,7 +161,7 @@ async function main() {
 				break;
 			default:
 				throw new Error(
-					'Expected main, candidate, production, cutover-staging, cutover-production, or verify'
+					'Expected main, candidate, production, cutover-staging, cutover-production, verify-staging, verify-production, or verify'
 				);
 		}
 	} finally {

@@ -114,34 +114,24 @@ Todo list
        will necessarily be privileged, so will need allowlisting for the renovate bot.
 ## Cut over Pulumi state to S3
 
-A repository administrator dispatches **Submit** on `main` for provisioning
-and cutover. It uses
-the existing GitHub OIDC role for AWS and receives the Pulumi token and
-provider credentials through the existing GCP setup.
+Run one **Submit** dispatch as a repository administrator after the new
+launcher has landed on main and older writers have drained. GitHub Actions
+is the sole writer for both stacks. Keep external Cloud jobs and direct
+updates paused. Leave `PULUMI_PARALLEL_DEPLOYS` unset during migration.
 
-1. Dispatch `provision-backends`. This applies the [standalone backend template](../../ci/deploy/pulumi-state.md)
-   for both environments. Wait for S3 versioning to propagate before migrating
-   a checkpoint.
-2. Confirm both deployment workflows use this revision of the launcher.
-   Drain old workflow revisions and leave `PULUMI_PARALLEL_DEPLOYS` unset so
-   Staging, Submit, and cutover share the same Actions concurrency group.
-3. Fence writers outside these two workflows. Pause Pulumi Cloud schedules
-   and automatic deployments for both stacks. Remove or coordinate direct
-   write access, including inherited roles and admin tokens, and wait for
-   active Pulumi operations. Keep the GitHub Cloud token able to export and
-   decrypt the source state. Check for ESC imports or extra stack config
-   needed by the deploy bundle before proceeding.
-4. Dispatch `cutover-staging`, supply the Pulumi Cloud organization slug,
-   and check `cloud-writers-fenced` after completing the freeze. The job
-   uses the verified main bundle. Staging must already match that revision
-   for the no-change check to pass.
-5. Verify a normal Staging job completes both updates against S3, then repeat
-   with `cutover-production`. Production verifies that staging has a route
-   before attempting to migrate.
-6. After both stacks deploy successfully, verify they can update independently.
-   Drain both queues, then set `PULUMI_PARALLEL_DEPLOYS=true` in repository
-   variables to split the concurrency groups. Keep the old Cloud write paths
-   fenced.
+```bash
+gh workflow run submit.yml --ref main -f operation=cutover
+```
+
+The shared deploy job provisions both [state backends](../../ci/deploy/pulumi-state.md)
+through AWS OIDC and waits for initial bucket versioning. It uses the verified
+main bundle and the existing GCP secrets to migrate `Zemnmez/monorepo-2/staging`.
+A fresh process opens the S3 stack without a Cloud token, checks a refresh
+preview for zero changes and reads the outputs. Only then does the job switch
+the staging route and repeat the process for `Zemnmez/monorepo-2/prod`.
+A retry verifies any already-routed stack against its provisioned bucket
+before continuing. After both succeed, drain the shared queue and set
+`PULUMI_PARALLEL_DEPLOYS=true` to split the deployment groups.
 
 The cutover job creates an AWS Systems Manager Parameter Store fence at
 `/monorepo/pulumi/cutover` while it owns the shared GitHub concurrency group.
@@ -150,7 +140,7 @@ the Cloud checkpoint in temporary runner storage, copies it to S3 with its
 existing stack name and the new KMS secrets provider, then previews and
 applies the saved no-change plan. It checks the original Cloud checkpoint
 again. Only after success does it write `/monorepo/pulumi/staging/backend`
-or `/monorepo/pulumi/production/backend` and remove the fence. State exports
+or `/monorepo/pulumi/production/backend` and remove the fence after both stacks pass. State exports
 and plans stay off Git and out of Actions artifacts.
 
 ### Rollback and recovery

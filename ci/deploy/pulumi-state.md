@@ -1,11 +1,6 @@
 # Provision Pulumi state storage
 
-As a repository administrator, dispatch the **Submit** workflow on `main`
-from the repository root.
-
-```bash
-gh workflow run submit.yml --ref main -f operation=provision-backends
-```
+The Submit cutover dispatch provisions both backends automatically.
 
 The workflow uses GitHub OIDC to deploy `pulumi-state.yml` as two standalone
 CloudFormation stacks in `us-east-1`. It enables termination protection on
