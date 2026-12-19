@@ -99,7 +99,7 @@ export function createBookHandling(
 		const index = spreads.findIndex(s => s.directory && s.label === heading);
 		directory = index < 0 ? spreads.findIndex(s => s.directory) : index;
 	}
-	function printHeld() {
+	function printHeld(restore?: string | number) {
 		if (!source) return;
 		binding.configure(source, spreadIndex, spreads.length);
 		let smallestType = detailTypePixels;
@@ -113,6 +113,10 @@ export function createBookHandling(
 				if (address !== undefined && !unique.has(address)) unique.set(address, area);
 			}
 			keyboardLinks = [...unique.values()];
+			if (restore !== undefined) {
+				selectedLink = keyboardLinks.findIndex(area => (area.folio ?? area.href) === restore);
+				restore = undefined;
+			}
 			const selected = keyboardLinks[selectedLink];
 			if (selected) {
 				c.strokeStyle = '#234f79';
@@ -546,12 +550,16 @@ export function createBookHandling(
 		const shifted = relocate(spreadIndex) - spreadIndex;
 		spreadIndex += shifted;
 		for (let i = 0; i < pendingSpreads.length; i++) pendingSpreads[i] = pendingSpreads[i]! + shifted;
-		if (referenceFolio !== undefined)
-			referenceFolio = 2 * relocate(Math.floor(referenceFolio / 2)) + referenceFolio % 2;
+		const relocateFolio = (folio: number) => 2 * relocate(Math.floor(folio / 2)) + folio % 2;
+		if (referenceFolio !== undefined) referenceFolio = relocateFolio(referenceFolio);
+		const selected = keyboardLinks[selectedLink];
+		const restore = selected?.folio === undefined ? selected?.href : relocateFolio(selected.folio);
 		selectedLink = -1;
 		spreadIndex = Math.min(spreadIndex, spreads.length - 1);
-		framedOpening = undefined;
-		printHeld();
+		// A background reprint can replace the page object without moving
+		// the reader. Keep the current pan unless the type or viewport changes.
+		framedOpening = !resized && framedOpening ? spreads[spreadIndex] : undefined;
+		printHeld(restore);
 		if (waitingForNextSpread && !returnRequested) {
 			waitingForNextSpread = false;
 			startNextLeaf(now, referenceFolio !== undefined || pendingSpreads.length > 1);
@@ -642,7 +650,8 @@ export function createBookHandling(
 		const gap = Math.abs(destination - spreadIndex);
 		const stride = manual === undefined && gap > 8 ? Math.ceil(gap / 2) : 1;
 		let next = spreadIndex + direction * stride;
-		if (stride > 1 && (spreads[next]?.loading || spreads[destination]?.loading)) next = destination;
+		// Reference jumps only need the destination, even on short hops.
+		if (manual === undefined && (spreads[next]?.loading || spreads[destination]?.loading)) next = destination;
 		if (!direction) return;
 		if (next < 0 || next >= spreads.length || (direction > 0 && spreads[spreadIndex]?.loading)) {
 			pendingSpreads.length = 0;

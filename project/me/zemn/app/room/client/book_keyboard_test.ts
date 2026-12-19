@@ -278,24 +278,30 @@ test('queued manual turns traverse newly printed leaves in order', () => {
 	} finally { close(); }
 });
 
-test('a folio jump resumes past a slowly printed intervening wiki chapter', () => {
-	const { book, reader, ink, openToFirstSpread, frame, close } = readingDesk();
+test('a wiki folio and Home skip an intervening article that has not loaded', () => {
+	const { book, reader, ink, openToFirstSpread, close } = readingDesk();
 	const directory = { label: 'Index', pages: [[]], directory: [[{ label: 'Final article', targets: [3] }]] };
 	const waiting: BookSpread = { label: 'Earlier article', pages: [[]], loading: 'continuation' };
 	const last = { label: 'Final article', pages: [['The destination.']] };
 	book.userData.canRead = () => true;
 	book.userData.edition = edition('wiki', [directory, waiting, last], 'journal');
+	let current = 0;
+	book.userData.readRegisterPage = (index: number) => { current = index; };
+	function settle() {
+		const now = performance.now();
+		reader.animate(now + 30);
+		reader.animate(now + 100);
+	}
 	try {
 		openToFirstSpread();
 		reader.readKey('ArrowDown'); reader.readKey('Enter');
-		expect(reader.held.getObjectByName('Turning leaf')).toBeUndefined();
-		waiting.loading = false;
-		book.userData.edition = edition('wiki', [directory, waiting,
-			{ label: 'Earlier article', pages: [['New second spread']] }, last], 'journal');
-		frame();
-		const now = performance.now() + 1100;
-		for (let i = 0; i < 10; i++) reader.animate(now + i * 100);
+		settle();
+		expect(current).toBe(3);
 		expect(ink).toContain('The destination.');
+		expect(reader.readKey('Home')).toBe(true);
+		settle();
+		expect(current).toBe(1);
+		expect(reader.held.getObjectByName('Turning leaf')).toBeUndefined();
 	} finally { close(); }
 });
 
@@ -1189,4 +1195,34 @@ test('spring pickup clears the desk before turning, and the leaf settles on the 
 		expect(book.position.equals(home)).toBe(true);
 		expect(book.quaternion.angleTo(rotation)).toBeCloseTo(0);
 	} finally { jest.useRealTimers(); close(); }
+});
+
+test('an index selection follows its article when a wiki prefetch renumbers the folios', () => {
+	const { book, reader, ink, eye, workshop, openToFirstSpread, frame, close } = readingDesk({ clientHeight: 844 });
+	eye.aspect = 390 / 844;
+	eye.updateProjectionMatrix();
+	const index = (destination: number) => ({
+		label: 'Index', pages: [], directory: [[], [{ label: 'Garden', targets: [destination] }]],
+	});
+	const garden = { label: 'Garden', pages: [['Glasshouse']] };
+	const earlier = { label: 'Library', pages: [['Shelves']] };
+	book.userData.canRead = () => true;
+	book.userData.edition = edition('wiki', [index(3), earlier, garden], 'journal');
+	try {
+		openToFirstSpread();
+		reader.readKey('+');
+		expect(reader.readKey('ArrowDown')).toBe('Garden · 6');
+		frame();
+		const selectedPosition = reader.held.position.clone();
+		book.userData.edition = edition('wiki', [index(4), earlier, {label: 'Library', pages: [['Desk']]}, garden], 'journal');
+		frame();
+		workshop.scene.updateMatrixWorld(true);
+		expect(reader.held.position.distanceTo(selectedPosition)).toBeLessThan(0.0001);
+		const number = reader.spread.localToWorld(new T.Vector3(0.257, 0.11, 0)).project(eye);
+		expect(Math.abs(number.x)).toBeLessThan(1);
+		expect(reader.readKey('Enter')).toBe(true);
+		const now = performance.now();
+		for (let i = 1; i <= 20; i++) reader.animate(now + i * 20);
+		expect(ink).toContain('Glasshouse');
+	} finally { close(); }
 });
