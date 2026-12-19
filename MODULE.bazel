@@ -1596,11 +1596,11 @@ aws_emulator = use_repo_rule("//bzl/aws_emulator:repositories.bzl", "aws_emulato
 # versioning = semver
 # depName = aws/aws-emulator
 # extractVersion = ^v(?<version>.*)$
-AWS_EMULATOR_VERSION = "1.0.1241"
+AWS_EMULATOR_VERSION = "1.0.1289"
 
 aws_emulator(
     name = "aws_emulator_linux_amd64",
-    sha256 = "ade6f00e761c42ca62c383c70faad86edb1b4b94be3bfcc61ced13687f1807a0",
+    sha256 = "fff85696686783d7634c92d1eb92edc8c412a70cc8e8c75b23ae871bcc5d451c",
     # auto-integrity
     url = "https://downloads.aws.com/aws-emulator/packages/aws-emulator/LTS/aws-emulator_" + AWS_EMULATOR_VERSION + "-1_amd64.deb",
 )
