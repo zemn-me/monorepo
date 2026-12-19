@@ -117,7 +117,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           CUTOVER_OPERATION: ${{ inputs.operation }}
           CLOUD_WRITERS_FENCED: ${{ inputs.cloud-writers-fenced }}
-          PARALLEL_DEPLOYS: ${{ vars.PULUMI_PARALLEL_DEPLOYS }}
+          PARALLEL_DEPLOYS: ${{ vars.PULUMI_PARALLEL_DEPLOYS == 'true' }}
         run: |
           if [[ "$CUTOVER_OPERATION" == cutover-* ]]; then
             permission=$(gh api "repos/$GITHUB_REPOSITORY/collaborators/$GITHUB_TRIGGERING_ACTOR/permission" --jq .permission)
