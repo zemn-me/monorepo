@@ -61,6 +61,10 @@ export function positionAcousticPath(pan: Pick<PannerNode, 'setPosition'>, point
 	pan.setPosition(lateral, 0, -Math.sqrt(Math.max(0, x*x + y*y + z*z - lateral*lateral)));
 }
 
+// Only direct sound needs a pair of head-related filters. Bound the
+// convolution cost even when many independent contacts overlap.
+const maxBinauralPaths = 8;
+
 export function createRoomAcoustics(ctx: BaseAudioContext) {
 	const late = ctx.createConvolver();
 	late.normalize = false;
@@ -74,31 +78,47 @@ export function createRoomAcoustics(ctx: BaseAudioContext) {
 	let listener: Point = { x: -1.6, y: 1.65, z: 2.08 };
 	const right = {x: 1, y: 0, z: 0};
 	const pathPositions = new Map<PannerNode, Point>();
-	function panner(point: Point) {
+	const facing = {x:0,y:0,z:-1};
+	const vertical = {x:0,y:1,z:0};
+	let binaural = 0;
+	function position(pan: PannerNode, point: Point) {
+		if (pan.panningModel !== 'HRTF') return positionAcousticPath(pan,point,listener,right);
+		// Web Audio faces -Z. Project onto the full head basis so a nod
+		// changes elevation even when the ear-to-ear axis hasn't moved.
+		const x = point.x-listener.x, y = point.y-listener.y, z = point.z-listener.z;
+		pan.setPosition(x*right.x+y*right.y+z*right.z,
+			x*vertical.x+y*vertical.y+z*vertical.z,
+			-(x*facing.x+y*facing.y+z*facing.z));
+	}
+	function panner(point: Point, direct = true) {
 		const pan = ctx.createPanner();
-		pan.panningModel = 'equalpower';
+		if (direct && binaural < maxBinauralPaths) {
+			pan.panningModel = 'HRTF';
+			binaural++;
+		}
 		pan.refDistance = nearDistance;
 		pan.rolloffFactor = 1;
 		const source = {...point};
-		positionAcousticPath(pan, source, listener, right);
+		position(pan,source);
 		pathPositions.set(pan, source);
 		return pan;
 	}
 	function disconnectPath(pan: PannerNode) {
-		pathPositions.delete(pan);
+		if (!pathPositions.delete(pan)) return;
+		if (pan.panningModel === 'HRTF') binaural--;
 		pan.disconnect();
 	}
-	function emitter(position: Point) {
+	function emitter(position: Point, diffuse: boolean) {
 		const source = { ...position };
 		const input = ctx.createGain();
-		const direct = panner(source);
+		const direct = panner(source,!diffuse);
 		input.connect(direct).connect(pathsOutput);
 		input.connect(late);
 		const paths = firstReflections(source, listener).map(reflection => {
 			const delay = ctx.createDelay(0.1),
 				filter = ctx.createBiquadFilter(),
 				gain = ctx.createGain(),
-				pan = panner(reflection.image);
+				pan = panner(reflection.image,false);
 			filter.type = 'lowpass';
 			filter.Q.value = Math.SQRT1_2;
 			delay.delayTime.value = reflection.delay;
@@ -159,19 +179,19 @@ export function createRoomAcoustics(ctx: BaseAudioContext) {
 			return {
 				move(next: Point) {
 					Object.assign(source,next);
-					positionAcousticPath(direct,source,listener,right);
+					position(direct,source);
 				},
 				disconnect: () => disconnectPath(direct),
 			};
 		},
-		connect(node: AudioNode, point: Point & {openAir?:boolean}) {
+		connect(node: AudioNode, point: Point & {openAir?:boolean; diffuse?:boolean}) {
 			if(point.openAir) {
 				const direct=panner(point);
 				node.connect(direct).connect(pathsOutput);
 				return () => disconnectPath(direct);
 			}
-			const key = [point.x, point.y, point.z].join(',');
-			const bus = emitters.get(key) ?? emitter(point);
+			const key = [point.x, point.y, point.z, !!point.diffuse].join(',');
+			const bus = emitters.get(key) ?? emitter(point,!!point.diffuse);
 			emitters.set(key, bus);
 			bus.voices++;
 			node.connect(bus.input);
@@ -187,11 +207,17 @@ export function createRoomAcoustics(ctx: BaseAudioContext) {
 			const ry = forward.z*up.x - forward.x*up.z;
 			const rz = forward.x*up.y - forward.y*up.x;
 			const turned = Math.hypot(rx-right.x, ry-right.y, rz-right.z) > 0.002;
+			const tilted = distance(facing,forward)>0.002 || distance(vertical,up)>0.002;
 			const moved = distance(listener, eye) > 0.012;
 			if (moved) listener = { ...eye };
 			if (turned) { right.x = rx; right.y = ry; right.z = rz; }
-			if (moved || turned) {
-				for (const [pan, source] of pathPositions) positionAcousticPath(pan, source, listener, right);
+			if (turned || tilted) {
+				Object.assign(facing,forward);
+				Object.assign(vertical,up);
+			}
+			if (moved || turned || tilted) {
+				for (const [pan, source] of pathPositions)
+					if (moved || turned || pan.panningModel === 'HRTF') position(pan,source);
 			}
 			for (const [key, bus] of emitters) {
 				if (!bus.voices && ctx.currentTime >= bus.releaseAt) {

@@ -44,7 +44,7 @@ export function createStudyAudio() {
 			] as const
 		).map(([position, normal]) => ({
 			normal,
-			position,
+			position: {...position, diffuse:true},
 			glass: false,
 			profile: soundLevels.rainWall,
 			gain: 1,
@@ -142,7 +142,7 @@ export function createStudyAudio() {
 	// a drawer or extinguishing a fire before its loop arrives cancels the start.
 	function play(
 		sound: SoundRequest | Float32Array,
-		pos: Point & {openAir?:boolean},
+		pos: Point & {openAir?:boolean; diffuse?:boolean},
 		profile: SoundLevel,
 		gain = 1,
 		rate = 1,
