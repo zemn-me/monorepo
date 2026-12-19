@@ -20,7 +20,7 @@ export class __ClassName extends ComponentResource {
 	// __BINARY_RUNTIME
 	static digestPath: string = '__DIGEST';
 	constructor(name: string, args: Args, opts?: ComponentResourceOptions) {
-		super('__TYPE', name, args, opts);
+		super('__TYPE', name, { repository: args.repository }, opts);
 
 		this.url = new OCIImage(
 			`${name}_oci_image`,

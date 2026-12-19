@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -32,62 +32,33 @@ export interface OciImageArgs {
 	digest: Input<string>;
 }
 
-/**
- * Filename picked up by crane when discovering
- * the auth file.
- */
-const authConfigFilename = 'config.json';
-
-interface ImageAuthObject {
-	auths: {
-		[uri: string]: {
-			auth: string;
-		};
-	};
-}
-
-/**
- * Creates a standard "config.json" file that can be picked up by Crane,
- * PodMan, Docker etc.
- *
- * The config.json is placed in a temporary directory, and the directory path
- * is returned.
- */
+// The token is used only to write Crane's private config. Registering it
+// (or a path derived from it) makes every preview propose a new image push.
 async function createImageAuthFile(
-	/**
-	 * Auth token.
-	 */
+	name: string,
 	token: string,
-	/**
-	 * Registry to auth to.
-	 */
 	registry: string
 ): Promise<string> {
-	const authData: ImageAuthObject = {
-		auths: {
-			[`https://${registry}`]: {
-				auth: token,
-			},
-			// i dont know which is right so im just trying both
-			[`${registry}`]: {
-				auth: token,
-			},
-		},
+	const root = process.env['PULUMI_OCI_AUTH_DIR'];
+	const key = createHash('sha256')
+		.update(JSON.stringify([name, registry]))
+		.digest('hex');
+	const directory = root
+		? path.join(root, key)
+		: await mkdtemp(path.join(tmpdir(), 'pulumi-oci-'));
+	if (root) await mkdir(directory, { recursive: true, mode: 0o700 });
+	const auths = {
+		[`https://${registry}`]: { auth: token },
+		[registry]: { auth: token },
 	};
-
-	const fileContent = JSON.stringify(authData);
-
-	const hash = createHash('sha256').update(fileContent).digest('hex');
-
-	const tempDir = tmpdir();
-	const contentBasedDirName = hash;
-	const configDir = path.join(tempDir, contentBasedDirName);
-	await mkdir(configDir, { recursive: true });
-	const filePath = path.join(configDir, authConfigFilename);
-
-	await writeFile(filePath, JSON.stringify(authData));
-
-	return path.resolve(configDir);
+	await writeFile(
+		path.join(directory, 'config.json'),
+		JSON.stringify({ auths }),
+		{
+			mode: 0o600,
+		}
+	);
+	return directory;
 }
 
 function imagePushInterpreter(
@@ -150,12 +121,18 @@ export class OCIImage extends ComponentResource {
 		args: OciImageArgs,
 		opts?: ComponentResourceOptions
 	) {
-		super('ts:pulumi:lib:oci:ociimage', name, args, opts);
+		const { push, repository, digest } = args;
+		super(
+			'ts:pulumi:lib:oci:ociimage',
+			name,
+			{ push, repository, digest },
+			opts
+		);
 
-		const authFile = all([args.token, args.repository]).apply(
+		const authFile = all([args.token, repository]).apply(
 			([token, registry]) => {
 				if (!token || !registry) return;
-				return createImageAuthFile(token, registry);
+				return createImageAuthFile(name, token, registry);
 			}
 		);
 
@@ -189,12 +166,8 @@ export class OCIImage extends ComponentResource {
 					if (runfilesDir) environment.RUNFILES_DIR = runfilesDir;
 					return environment;
 				}),
-				interpreter: imagePushInterpreter(
-					args.push,
-					args.repository,
-					args.digest
-				),
-				triggers: [args.digest],
+				interpreter: imagePushInterpreter(push, repository, digest),
+				triggers: [digest],
 			},
 			{ parent: this }
 		);
