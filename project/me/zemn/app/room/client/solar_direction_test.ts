@@ -1,5 +1,5 @@
 import { getSeason } from '#root/ts/time/season.js';
-import { expect, test } from '@jest/globals';
+import { expect, jest, test } from '@jest/globals';
 import { localSky, nightSky } from './night-sky.js';
 import { studyClimate } from './weather.js';
 import * as T from 'three';
@@ -224,4 +224,25 @@ test('the afternoon Moon keeps its true angular diameter and lunar north in the 
 	const elsewhere = localSky(date, -33.87, 151.21);
 	const axis = sky.moonNorth.applyMatrix3(sky.horizon.clone().transpose());
 	expect(axis.applyMatrix3(elsewhere.horizon).distanceTo(elsewhere.moonNorth)).toBeLessThan(1e-6);
+});
+
+test('a meteor retains its sampled brightness through the flight and the next one can be brighter', () => {
+	const sky = nightSky();
+	sky.uniforms.night.value = 1;
+	const random = jest.spyOn(Math, 'random').mockReturnValue(0.5);
+	try {
+		sky.advance(0);
+		random.mockReturnValue(0);
+		sky.advance(38000 + 375);
+		const median = sky.uniforms.meteorLight.value;
+		expect(median).toBeCloseTo(1 / 50.5, 6);
+		sky.advance(38000 + 562.5);
+		expect(sky.uniforms.meteorLight.value).toBeCloseTo(median * Math.SQRT1_2, 6);
+		sky.advance(39000);
+		expect(sky.uniforms.meteorLight.value).toBe(0);
+		sky.advance(39000 + 16000 + 375);
+		expect(sky.uniforms.meteorLight.value).toBe(1);
+	} finally {
+		random.mockRestore();
+	}
 });

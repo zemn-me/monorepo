@@ -211,13 +211,17 @@ export function nightSky() {
 	// track after each passage, in monotonic time so the midnight dial can hold.
 	const reducedMotion = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : undefined;
 	const start = new T.Vector3(), tangent = new T.Vector3();
-	let next = 0;
+	let next = 0, peak = 0;
 	function advance(now: number) {
 		uniforms.scintillationTime.value = reducedMotion?.matches ? 0 : now / 1000;
 		uniforms.meteorLight.value = 0;
 		if (!points.visible || reducedMotion?.matches) return;
 		if (!next || now > next+750) {
 			next = now + 16000 + 44000*Math.random();
+			// Model five visual magnitudes, with about 2.512 times as many
+			// meteors per fainter magnitude (IMO population index). Since flux
+			// falls by that same factor, inverse peak flux is uniform in [1, 100].
+			peak = 1 / (1 + 99 * Math.random());
 			const az = 2*Math.PI*Math.random(), alt = .28 + .92*Math.random();
 			start.set(Math.cos(az)*Math.cos(alt), Math.sin(alt), Math.sin(az)*Math.cos(alt));
 			const side = Math.random() < .5 ? -1 : 1;
@@ -228,7 +232,7 @@ export function nightSky() {
 		if (t<0) return;
 		uniforms.meteorHead.value.copy(start).addScaledVector(tangent,.32*t).normalize();
 		uniforms.meteorTail.value.copy(start).addScaledVector(tangent,.32*Math.max(0,t-.30)).normalize();
-		uniforms.meteorLight.value = Math.sin(Math.PI*t)*uniforms.night.value;
+		uniforms.meteorLight.value = peak*Math.sin(Math.PI*t)*uniforms.night.value;
 	}
 	return {points, uniforms, update, advance};
 }
