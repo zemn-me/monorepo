@@ -71,11 +71,11 @@ export function createEndpaperPrinter() {
 	}
 	let pending: ReturnType<typeof job>[] = [];
 	return {
-		prepare(id: string) {
+		prepare(id: string | undefined) {
 			if (binding === id) return;
 			binding = id;
 			sheets.clear();
-			pending = [false, true].map(back => job(id, back, logicalWidth, logicalHeight));
+			pending = id === undefined ? [] : [false, true].map(back => job(id, back, logicalWidth, logicalHeight));
 		},
 		advance() {
 			const next = pending[0];

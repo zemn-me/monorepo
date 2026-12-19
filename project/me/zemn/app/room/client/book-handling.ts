@@ -435,11 +435,12 @@ export function createBookHandling(
 		framing = 'auto';
 		preferRight = false;
 		source = obj as BoundBook;
-		endpapers.prepare(obj.userData.edition.id);
 		handling(obj, false);
 		const { body } = obj.userData;
 		obj.visible = body.visible = false;
 		bindSpreads(obj.userData.edition.spreads);
+		openRequested = spreads.length === 1;
+		endpapers.prepare(spreads.some(s => s.endpaper) ? obj.userData.edition.id : undefined);
 		const cleared = obj.position.clone();
 		if (obj.userData.shelved)
 			cleared.z = bookcaseBounds.max.z + obj.userData.edition.width / 2 + 0.02;

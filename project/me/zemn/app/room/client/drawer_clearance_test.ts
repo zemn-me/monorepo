@@ -78,6 +78,7 @@ function furniture(
 	}
 	workshop.finishStaticMeshes();
 	return {
+		workshop,
 		scene,
 		heatPump,
 		drawers,
@@ -92,23 +93,35 @@ function furniture(
 	};
 }
 
-test('the pocket timetable unfolds in the public drawer and folds before the drawer slides shut', () => {
-	const { desk, targets, advance } = furniture();
+test('the pocket timetable lifts out of the open drawer for reading and returns folded', () => {
+	const { desk, targets, advance, workshop } = furniture();
 	const drawer = desk.drawers[0]!;
 	const cover = drawer.drawer.getObjectByName('Pocket railway timetable')!;
+	const reader = createBookHandling(workshop, [], new T.Box3(), undefined,
+		new T.PerspectiveCamera(), null, new T.Group(), new T.Object3D(), { clientHeight: 768 });
 	expect(targets).toContain(cover);
+	reader.openItem(cover, null);
+	expect(reader.isReading).toBe(false);
 	desk.setDrawerOpen(0, true);
 	for (let i = 0; i < 16; i++) advance();
-	const folded = cover.getWorldPosition(new T.Vector3());
-	cover.userData.useFitting();
-	for (let i = 0; i < 12; i++) advance();
-	expect(cover.getWorldPosition(new T.Vector3()).x).toBeLessThan(folded.x - 0.13);
-	desk.setDrawerOpen(0, false);
-	advance();
-	expect(drawer.travel).toBeCloseTo(0.34);
-	for (let i = 0; i < 30; i++) advance();
-	expect(drawer.travel).toBe(0);
-	expect(cover.getWorldPosition(new T.Vector3()).x).toBeCloseTo(folded.x);
+	const origin = cover.position.clone();
+	reader.openItem(cover, null);
+	const now = performance.now();
+	reader.animate(now + 1000);
+	reader.animate(now + 2000);
+	expect(reader.isReading).toBe(true);
+	expect(cover.visible).toBe(false);
+	expect(reader.held.visible).toBe(true);
+	expect(reader.spread.scale.x).toBeCloseTo(1);
+	expect(cover.userData.edition.spreads[0].pages).toEqual([
+		['00.15', '03.15', '06.15', '09.15'], ['12.15', '15.15', '18.15', '21.15'],
+	]);
+	reader.putDownBook();
+	reader.animate(now + 3000);
+	reader.animate(now + 4000);
+	expect(reader.isReading).toBe(false);
+	expect(cover.visible).toBe(true);
+	expect(cover.position.equals(origin)).toBe(true);
 });
 
 function clearanceFixture() {
