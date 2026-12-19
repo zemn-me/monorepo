@@ -34,6 +34,7 @@ export interface GardenSurfaces {
 	hay: T.Texture;
 	fieldwork: T.Texture;
 	haycut: T.Texture;
+	lunarAlbedo: T.Texture;
 	bankStone: T.Texture;
 	bankStoneNormal: T.Texture;
 	grassNormal: T.Texture;
@@ -723,7 +724,7 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 	const leafWind={value:new T.Vector2()};
 	let nextSway = 0, still = true;
 	function sway(now: number, wind: Wind) {
-		celestial.meteor(now);
+		celestial.advance(now);
 		herd?.advance(now);
 		const calm = Math.hypot(wind.x, wind.z) < 0.01;
 		if (now < nextSway || (calm && still)) return;
@@ -1177,6 +1178,7 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 	const transition = climateTransition(celestial);
 	const uniforms = {
 		...celestial.uniforms,
+		lunarAlbedo: {value: surfaces.lunarAlbedo},
 		day: daylight,
 		nightSky,
 		warm: { value: 0 },
@@ -1190,7 +1192,8 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 			uniforms,
 			vertexShader: `varying vec3 sight; void main(){sight=position;vec4 p=projectionMatrix*vec4(mat3(viewMatrix)*position,1.);gl_Position=p.xyww;}`,
 			fragmentShader: `varying vec3 sight;uniform vec3 solar,nightSky;uniform float day,warm,beam,night,solarRadius,solarVisibility,moonRadius,meteorLight;
-		uniform vec3 moon,moonSun,meteorHead,meteorTail;
+		uniform vec3 moon,moonSun,moonNorth,meteorHead,meteorTail;
+		uniform sampler2D lunarAlbedo;
 		${cloudShader}
 		void main(){vec3 d=normalize(sight);float alt=max(d.y,0.);vec3 sky=mix(vec3(.61,.74,.84),vec3(.105,.32,.68),sqrt(alt));
 		float towardsSun=dot(normalize(d.xz+vec2(.0001)),normalize(solar.xz+vec2(.0001)))*.5+.5;
@@ -1230,7 +1233,16 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 			vec3 radial=(offset-moon*dot(offset,moon))/max(.0001,moonRadius);
 			vec3 normal=normalize(radial-moon*sqrt(max(0.,1.-dot(radial,radial))));
 			float lit=max(0.,dot(normal,moonSun));
-			light+=above*lunarDisc*clearSky*vec3(1.,.95,.84)*(.014*night+2.8*pow(lit,.62));
+			// NASA LROC equirectangular colour, centred on the near side.
+			vec3 east=normalize(cross(moon,moonNorth));
+			vec3 north=cross(east,moon);
+			vec2 uv=vec2(.5+atan(dot(normal,east),-dot(normal,moon))/6.2831853,
+				.5+asin(clamp(dot(normal,north),-1.,1.))/3.14159265);
+			float lod=log2(max(1.,float(textureSize(lunarAlbedo,0).x)*pixel/(6.2831853*moonRadius)));
+			// Divide by the projected near-side mean in linear RGB to retain
+			// the disc's existing exposure and tint across phases.
+			vec3 albedo=textureLod(lunarAlbedo,uv,lod).rgb/vec3(.413,.391,.383);
+			light+=above*lunarDisc*clearSky*albedo*vec3(1.,.95,.84)*(.014*night+2.8*pow(lit,.62));
 		}
 		if(meteorLight>0.){
 			vec3 trail=meteorHead-meteorTail;

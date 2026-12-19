@@ -92,7 +92,7 @@ export async function createReadingRoom(
 				.loadAsync(assets.globeLand),
 			loadGalleryPrints(loader),
 			loadGardenSpecimens(),
-			Promise.all([assets.orchardGrass, assets.orchardPath, assets.orchardGrassNormal, assets.orchardPathNormal, assets.barnBoards, assets.barnSlate, assets.gateSandstone, assets.shedWood, assets.orchardBrick, assets.orchardBrickNormal, assets.woodlandBare, assets.woodlandLeaf, assets.farwayFields, assets.farwayHay, assets.bankStone, assets.bankStoneNormal, assets.thornLeaves, assets.farwayFieldwork, assets.farwayHaycut].map(url => loader.loadAsync(url))),
+			Promise.all([assets.orchardGrass, assets.orchardPath, assets.orchardGrassNormal, assets.orchardPathNormal, assets.barnBoards, assets.barnSlate, assets.gateSandstone, assets.shedWood, assets.orchardBrick, assets.orchardBrickNormal, assets.woodlandBare, assets.woodlandLeaf, assets.farwayFields, assets.farwayHay, assets.bankStone, assets.bankStoneNormal, assets.thornLeaves, assets.farwayFieldwork, assets.farwayHaycut, assets.lunarAlbedo].map(url => loader.loadAsync(url))),
 		]);
 	controls.signal.throwIfAborted();
 	const renderer = new T.WebGLRenderer({
@@ -244,10 +244,10 @@ export async function createReadingRoom(
 		stage
 	);
 	const bureauLight = buildBureauLight(workshop, targets, lighting.electric);
-	const [grass, path, grassNormal, pathNormal, boards, slate, stone, wood, brick, brickNormal, bare, leaf, fields, hay, bankStone, bankStoneNormal, thornLeaves, fieldwork, haycut] = outdoorMaps;
+	const [grass, path, grassNormal, pathNormal, boards, slate, stone, wood, brick, brickNormal, bare, leaf, fields, hay, bankStone, bankStoneNormal, thornLeaves, fieldwork, haycut, lunarAlbedo] = outdoorMaps;
 	for (const texture of outdoorMaps) {
 		texture.colorSpace = [brickNormal, grassNormal, pathNormal, bankStoneNormal].includes(texture) ? T.NoColorSpace : T.SRGBColorSpace;
-		if (texture !== bare && texture !== leaf && texture !== fields && texture !== hay && texture !== fieldwork && texture !== haycut) texture.wrapS = texture.wrapT = T.RepeatWrapping;
+		if (texture !== bare && texture !== leaf && texture !== fields && texture !== hay && texture !== fieldwork && texture !== haycut && texture !== lunarAlbedo) texture.wrapS = texture.wrapT = T.RepeatWrapping;
 		texture.anisotropy = Math.min(8,renderer.capabilities.getMaxAnisotropy());
 	}
 	// A shadow map describes the light and its casters; walking the camera
@@ -274,7 +274,7 @@ export async function createReadingRoom(
 		targets,
 		orchardSpecimen,
 		{ grass: grass!, path: path!, grassNormal: grassNormal!, pathNormal: pathNormal!, boards: boards!, slate: slate!, stone: stone!, wood: wood!,
-			brick: brick!, brickNormal: brickNormal!, fields: fields!, hay: hay!, fieldwork: fieldwork!, haycut: haycut!, bankStone: bankStone!, bankStoneNormal: bankStoneNormal!, woodland: { bare: bare!, leaf: leaf!, thorn: thornLeaves! } }
+			brick: brick!, brickNormal: brickNormal!, fields: fields!, hay: hay!, fieldwork: fieldwork!, haycut: haycut!, lunarAlbedo: lunarAlbedo!, bankStone: bankStone!, bankStoneNormal: bankStoneNormal!, woodland: { bare: bare!, leaf: leaf!, thorn: thornLeaves! } }
 	);
 	weather.cullGardenForViewer(camera);
 	function restoreLighting() {

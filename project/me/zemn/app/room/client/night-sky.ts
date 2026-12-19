@@ -1,5 +1,5 @@
 import {
-	Body, Equator, Illumination, KM_PER_AU, MakeTime, Observer, Rotation_EQJ_HOR,
+	Body, Equator, Illumination, KM_PER_AU, MakeTime, Observer, RotationAxis, Rotation_EQJ_HOR,
 } from 'astronomy-engine';
 import * as T from 'three';
 import type { Climate } from './weather.js';
@@ -24,10 +24,12 @@ export function localSky(date: Date, latitude: number, longitude: number) {
 	const moon = equatorial(Body.Moon).applyMatrix3(horizon);
 	const solar = equatorial(Body.Sun).applyMatrix3(horizon);
 	const solarRadius = 695700 / (KM_PER_AU * solar.length());
+	const pole = RotationAxis(Body.Moon, time).north;
+	const moonNorth = new T.Vector3(pole.x, pole.y, pole.z).applyMatrix3(horizon);
 	const moonSun = solar.clone().sub(moon).normalize();
 	const moonRadius = 1737.4 / (KM_PER_AU * moon.length());
 	return {
-		horizon, solarRadius, solar: solar.normalize(), moonRadius, moonSun, moon: moon.normalize(),
+		horizon, solarRadius, solar: solar.normalize(), moonRadius, moonSun, moonNorth, moon: moon.normalize(),
 		planets: planets.map(body => ({
 			direction: equatorial(body).normalize(), magnitude: Illumination(body, time).mag,
 		})),
@@ -70,21 +72,21 @@ function directionTrack(from: T.Vector3, to: T.Vector3) {
 export function nightSky() {
 	const uniforms = {
 		horizon: {value: new T.Matrix3()}, moon: {value: new T.Vector3()}, moonRadius: {value: 0},
+		moonNorth: {value: new T.Vector3()}, scintillationTime: {value: 0},
 		moonSun: {value: new T.Vector3()}, solar: {value: new T.Vector3()}, solarRadius: {value: 0}, solarVisibility: {value: 1},
 		night: {value: 0}, cloud: {value: 0}, drift: {value: 0}, pixelRatio: {value: 1},
 		meteorHead: {value: new T.Vector3()}, meteorTail: {value: new T.Vector3()}, meteorLight: {value: 0},
 	};
-	const count = brightStars.length / 4;
+	const records = new DataView(Uint8Array.from(atob(brightStars), c => c.charCodeAt(0)).buffer);
+	const count = records.byteLength / 8;
 	const positions = new T.Float32BufferAttribute(new Float32Array(3*(count+planets.length)), 3);
 	const magnitudes = new T.Float32BufferAttribute(new Float32Array(count+planets.length), 1);
 	const colours = new T.Float32BufferAttribute(new Float32Array(3*(count+planets.length)), 3);
 	for (let i = 0; i < count; i++) {
-		const offset = 4*i;
-		const ra = T.MathUtils.degToRad(brightStars[offset]!);
-		const dec = T.MathUtils.degToRad(brightStars[offset+1]!);
-		positions.setXYZ(i, Math.cos(dec)*Math.cos(ra), Math.cos(dec)*Math.sin(ra), Math.sin(dec));
-		magnitudes.setX(i, brightStars[offset+2]!);
-		const bv = T.MathUtils.clamp(brightStars[offset+3]!, -0.4, 1.8);
+		const offset = 8*i;
+		positions.setXYZ(i, records.getInt16(offset)/32767, records.getInt16(offset+2)/32767, records.getInt16(offset+4)/32767);
+		magnitudes.setX(i, records.getInt8(offset+6)/16);
+		const bv = records.getInt8(offset+7)/64;
 		colours.setXYZ(i, 1+0.15*bv, 1-0.08*Math.max(bv,0), 1.05-0.24*bv);
 	}
 	// Mercury, Venus, Mars, Jupiter and Saturn.
@@ -97,16 +99,40 @@ export function nightSky() {
 		uniforms, transparent: true, depthWrite: false,
 		vertexShader: `
 			${cloudShader}
+			uniform vec3 solar;
+			uniform float scintillationTime;
+			// Independent turbulent layers sampled at different crossing rates.
+			// Interpolated noise changes flux without shifting stellar positions.
+			float fluctuation(float seed,float t){
+				float f=fract(t);
+				vec2 k=vec2(seed,floor(t));
+				return mix(hash(k),hash(k+vec2(0.,1.)),f*f*(3.-2.*f))-.5;
+			}
 			attribute float magnitude; attribute vec3 tint;
 			uniform mat3 horizon; uniform vec3 moon; uniform float moonRadius,night,pixelRatio;
 			varying vec3 starColour; varying float intensity;
 			void main(){
 				vec3 d=horizon*position;
 				float clearSky=1.-cloudCover(cloudField(d));
-				intensity=night*clearSky*smoothstep(0.,.15,d.y)*step(moonRadius,length(d-moon));
-				intensity*=clamp(1.45*exp2(-.48*(magnitude-1.)),.13,2.7);
+				float airMass=1./max(.1,d.y);
+				float extinction=.16*(airMass-1.);
+				float phase=.5-.5*dot(moon,normalize(solar));
+				float glare=phase*max(moon.y,0.)*(.4+2.*pow(max(0.,dot(d,moon)),16.));
+				float apparent=magnitude+extinction+glare;
+				intensity=night*clearSky*smoothstep(0.,.09,d.y)*step(moonRadius,length(d-moon));
+				intensity*=1.1*exp2(-.56*(apparent-1.))*(1.-smoothstep(6.7,7.8,apparent));
+				if(gl_VertexID<${count} && scintillationTime>0.){
+					float seed=float(gl_VertexID);
+					float t=scintillationTime+hash(vec2(seed,4.));
+					float signal=fluctuation(seed,t*4.3)+.7*fluctuation(seed+13.,t*11.7)+.35*fluctuation(seed+29.,t*21.);
+					// Point sources scintillate more through a longer atmospheric
+					// path. Extended planetary discs average out the fluctuations.
+					intensity*=1.+min(.72,.24*pow(airMass,.82))*signal;
+				}
 				starColour=tint;
-				gl_PointSize=pixelRatio*clamp(5.4-.55*magnitude,2.2,6.4);
+				// Unresolved sources share one optical footprint. Allow enough
+				// samples for subpixel motion even on a single-density display.
+				gl_PointSize=max(4.,3.*pixelRatio);
 				vec4 p=projectionMatrix*vec4(mat3(viewMatrix)*d,1.);
 				gl_Position=p.xyww;
 			}`,
@@ -114,8 +140,11 @@ export function nightSky() {
 			varying vec3 starColour; varying float intensity;
 			void main(){
 				vec2 r=2.*gl_PointCoord-1.;
-				float opacity=intensity*exp(-2.4*dot(r,r))*(1.-smoothstep(.65,1.,length(r)));
-				gl_FragColor=vec4(starColour,min(1.,opacity));
+				// A narrow Gaussian point spread, with a soft brightness shoulder
+				// so bright stars never clip into flat, Moon-bright discs.
+				float peak=.82*intensity/(.82+intensity);
+				float opacity=peak*exp(-8.*dot(r,r));
+				gl_FragColor=vec4(starColour,opacity);
 				#include <tonemapping_fragment>
 				#include <colorspace_fragment>
 			}`,
@@ -140,7 +169,7 @@ export function nightSky() {
 			const from = orientation.clone();
 			const to = new T.Quaternion().setFromRotationMatrix(frame.setFromMatrix3(sky.horizon));
 			const inverseFrom = from.clone().invert(), inverseTo = to.clone().invert();
-			const tracks = (['solar', 'moon', 'moonSun'] as const).map(key => {
+			const tracks = (['solar', 'moon', 'moonSun', 'moonNorth'] as const).map(key => {
 				const end = sky[key].clone().applyQuaternion(inverseTo);
 				const start = prior ? uniforms[key].value.clone().applyQuaternion(inverseFrom) : end;
 				return {out: uniforms[key].value, at: directionTrack(start, end)};
@@ -182,12 +211,17 @@ export function nightSky() {
 	// track after each passage, in monotonic time so the midnight dial can hold.
 	const reducedMotion = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : undefined;
 	const start = new T.Vector3(), tangent = new T.Vector3();
-	let next = 0;
-	function meteor(now: number) {
+	let next = 0, peak = 0;
+	function advance(now: number) {
+		uniforms.scintillationTime.value = reducedMotion?.matches ? 0 : now / 1000;
 		uniforms.meteorLight.value = 0;
 		if (!points.visible || reducedMotion?.matches) return;
 		if (!next || now > next+750) {
 			next = now + 16000 + 44000*Math.random();
+			// Model five visual magnitudes, with about 2.512 times as many
+			// meteors per fainter magnitude (IMO population index). Since flux
+			// falls by that same factor, inverse peak flux is uniform in [1, 100].
+			peak = 1 / (1 + 99 * Math.random());
 			const az = 2*Math.PI*Math.random(), alt = .28 + .92*Math.random();
 			start.set(Math.cos(az)*Math.cos(alt), Math.sin(alt), Math.sin(az)*Math.cos(alt));
 			const side = Math.random() < .5 ? -1 : 1;
@@ -198,7 +232,7 @@ export function nightSky() {
 		if (t<0) return;
 		uniforms.meteorHead.value.copy(start).addScaledVector(tangent,.32*t).normalize();
 		uniforms.meteorTail.value.copy(start).addScaledVector(tangent,.32*Math.max(0,t-.30)).normalize();
-		uniforms.meteorLight.value = Math.sin(Math.PI*t)*uniforms.night.value;
+		uniforms.meteorLight.value = peak*Math.sin(Math.PI*t)*uniforms.night.value;
 	}
-	return {points, uniforms, update, meteor};
+	return {points, uniforms, update, advance};
 }
