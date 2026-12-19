@@ -66,10 +66,9 @@ jobs:
         id: revision
         env:
           GH_TOKEN: ${{ github.token }}
-          CUTOVER_OPERATION: ${{ inputs.operation }}
           PARALLEL_DEPLOYS: ${{ vars.PULUMI_PARALLEL_DEPLOYS == 'true' }}
         run: |
-          if [[ "$CUTOVER_OPERATION" == cutover ]]; then
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
             permission=$(gh api "repos/$GITHUB_REPOSITORY/collaborators/$GITHUB_TRIGGERING_ACTOR/permission" --jq .permission)
             if [[ "$permission" != admin ]]; then
               echo "Backend cutover requires a repository administrator." >&2
@@ -83,7 +82,7 @@ jobs:
           main_sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
           if [[ "$main_sha" == "$GITHUB_SHA" ]]; then
             echo "current=true" >> "$GITHUB_OUTPUT"
-          elif [[ "$CUTOVER_OPERATION" == cutover ]]; then
+          elif [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
             echo "Dispatch cutover again from the current main revision." >&2
             exit 1
           else
