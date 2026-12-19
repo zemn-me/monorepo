@@ -620,8 +620,10 @@ test.each(['journal', 'hardcover'] as const)('the %s index stays centred with cl
 			};
 			const initial = emHeight();
 			reader.readKey('+');
+			frame();
 			expect(emHeight()).toBeGreaterThan(initial * 1.2);
 			reader.readKey('-');
+			frame();
 			expect(emHeight()).toBeCloseTo(initial);
 		}
 	} finally { close(); }
@@ -677,6 +679,7 @@ test('a short viewport keeps the held print visible between the eye and a close 
 	try {
 		openToFirstSpread();
 		reader.readKey('+');
+		frame();
 		for (const edge of [-1, 1]) {
 			reader.panBook(0, edge * 5000);
 			workshop.scene.updateMatrixWorld(true);
@@ -733,12 +736,15 @@ test.each(['tap', 'key', 'repeat'])('portrait reading follows each populated pag
 		expect(Math.abs(project(0.25, 152).x)).toBeLessThan(0.3);
 		step(0.38, 'ArrowRight');
 		reader.readKey('+');
+		frame();
 		expect(Math.abs(project(0.55, 152).x)).toBeLessThan(1);
 		expect(project(0.05, 152).x).toBeLessThan(-1);
 		reader.readKey('-');
 		reader.readKey('+');
+		frame();
 		expect(Math.abs(project(0.55, 152).x)).toBeLessThan(1);
 		reader.readKey('-');
+		frame();
 		expect(project(0, 864).x).toBeGreaterThan(-1);
 		expect(project(1, 864).x).toBeLessThan(1);
 	} finally { close(); }
@@ -833,7 +839,7 @@ test.each([[1024, 1366], [1080, 1920]])('a portrait tablet at %i × %i that fits
 
 test('magnification on a narrow screen opens right-hand prose at the start of its first line', () => {
 	const viewport = { clientHeight: 568 };
-	const { book, eye, reader, workshop, positions, canvas, openToFirstSpread, close } = readingDesk(viewport);
+	const { book, eye, reader, workshop, positions, canvas, frame, openToFirstSpread, close } = readingDesk(viewport);
 	eye.aspect = 320 / viewport.clientHeight;
 	eye.updateProjectionMatrix();
 	book.userData.edition = edition('right', [{ label: 'Letter', pages: [[], ['Dear friend,']] }], 'journal');
@@ -842,6 +848,7 @@ test('magnification on a narrow screen opens right-hand prose at the start of it
 		workshop.scene.updateMatrixWorld(true);
 		canvas.focus();
 		canvas.dispatchEvent(new KeyboardEvent('keydown', { key: '+', shiftKey: true, bubbles: true }));
+		frame();
 		workshop.scene.updateMatrixWorld(true);
 		const [x, y] = positions.get('Dear friend,')!;
 		const start = reader.spread.localToWorld(new T.Vector3((x / 1536 - 0.5) * 0.62, (0.5 - y / 864) * 0.35, 0)).project(eye);
@@ -1114,4 +1121,30 @@ test('a wider display reflows a chapter, preserves the current passage and renum
 		expect(ink).toContain('Final passage');
 		expect(book.userData.edition.spreads[1].directory[0][0].targets).toEqual([final]);
 	} finally { close(); }
+});
+
+test('book zoom moves continuously, reverses mid-flight and settles without bouncing', () => {
+	const { reader, book, openToFirstSpread, close } = readingDesk();
+	book.userData.edition = edition('letters', [{ label: 'Letter', pages: [['Dear reader']] }], 'journal');
+	jest.useFakeTimers();
+	try {
+		openToFirstSpread();
+		const depth = () => -reader.held.position.z;
+		const original = depth();
+		function step(ms: number) {
+			jest.advanceTimersByTime(ms);
+			reader.animate(performance.now());
+			return depth();
+		}
+		reader.readKey('+');
+		expect(depth()).toBe(original);
+		const moving = step(60);
+		expect(moving).toBeLessThan(original);
+		reader.readKey('-');
+		expect(depth()).toBe(moving);
+		expect(step(5)).toBeLessThan(moving);
+		expect(step(120)).toBeGreaterThan(moving);
+		expect(depth()).toBeLessThan(original);
+		expect(step(800)).toBe(original);
+	} finally { jest.useRealTimers(); close(); }
 });

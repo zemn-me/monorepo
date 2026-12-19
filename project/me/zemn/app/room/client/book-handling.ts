@@ -1,4 +1,5 @@
 import { createEndpaperPrinter } from './endpaper.js';
+import { readingMotion } from './reading-motion.js';
 import { layoutBook } from './reading-layout.js';
 import { bodyTypePixels, lineHeight, type BookSpread } from './book-layout.js';
 import { detailTypePixels, directoryTypePixels, printBookMatter, type PrintedLink } from './book-printing.js';
@@ -261,6 +262,7 @@ export function createBookHandling(
 		spreads = layout.spreads;
 		source = null;
 		if (screenFrame) setNear(roomNear);
+		motion.reset();
 		screenFrame = undefined;
 		framedOpening = undefined;
 		held.visible = false;
@@ -312,15 +314,31 @@ export function createBookHandling(
 		}
 		return T.MathUtils.clamp(fraction, 0.1, 1);
 	}
-	function screenPose() {
-		if (!source || !screenFrame) return;
-		const frame = screenFrame;
-		const origin = camera.getWorldPosition(new T.Vector3());
+	const motion = readingMotion();
+	const cameraOrigin = new T.Vector3();
+	function applyPose() {
+		if (!screenFrame) return;
+		camera.getWorldPosition(cameraOrigin);
 		camera.getWorldQuaternion(held.quaternion);
-		held.position.set(pan.x, pan.y + screenCentreY, -frame.distance).multiplyScalar(screenClearance)
-			.applyQuaternion(held.quaternion).add(origin);
-		held.rotateX(frame.pitch);
-		held.scale.setScalar(frame.scale * screenClearance);
+		const depth = motion.distance.value;
+		held.position.set(motion.x.value * depth, motion.y.value * depth, -depth)
+			.applyQuaternion(held.quaternion).add(cameraOrigin);
+		held.rotateX(motion.pitch.value);
+		held.scale.setScalar(motion.scale.value);
+		const near = Math.min(roomNear, screenFrame.nearLimit * screenClearance);
+		setNear(motion.moving ? Math.min(camera.near, near) : near);
+	}
+	function screenPose(dragging = false) {
+		if (!screenFrame) return;
+		// Keep pan in projected units so dragging tracks the pointer during zoom.
+		motion.aim({
+			x: pan.x / screenFrame.distance,
+			y: (pan.y + screenCentreY) / screenFrame.distance,
+			distance: screenFrame.distance * screenClearance,
+			pitch: screenFrame.pitch,
+			scale: screenFrame.scale * screenClearance,
+		}, dragging);
+		applyPose();
 	}
 	function alignOpening() {
 		if (!screenFrame || !source) return;
@@ -386,9 +404,6 @@ export function createBookHandling(
 		const center = camera.localToWorld(new T.Vector3(0, screenCentreY, -distance - edgeDepth));
 		screenClearance = readingClearance(camera, center, camera.getWorldQuaternion(new T.Quaternion()),
 			2 * (ed.width * scale + panX), 2 * (halfHeight * Math.cos(pitch) + panY));
-		// If the room forces the book inside the usual near plane, retain
-		// the framing margin at its reduced scale until it goes back.
-		setNear(Math.min(roomNear, screenFrame.nearLimit * screenClearance));
 		alignOpening();
 		screenPose();
 	}
@@ -407,7 +422,7 @@ export function createBookHandling(
 		if (x === pan.x && (y === pan.y || Math.abs(dx) > Math.abs(dy))) return false;
 		clearLink();
 		pan.set(x, y);
-		screenPose();
+		screenPose(true);
 		return true;
 	}
 	function openItem(obj: T.Object3D, controller: T.Object3D | null, eye: T.Object3D = camera) {
@@ -834,6 +849,9 @@ export function createBookHandling(
 			finishLeaf();
 			returnItem();
 		},
-		animate,
+		animate(now: number) {
+			animate(now);
+			if (motion.advance(now)) applyPose();
+		},
 	};
 }
