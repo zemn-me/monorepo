@@ -120,7 +120,7 @@ export function nightSky() {
 				float glare=phase*max(moon.y,0.)*(.4+2.*pow(max(0.,dot(d,moon)),16.));
 				float apparent=magnitude+extinction+glare;
 				intensity=night*clearSky*smoothstep(0.,.09,d.y)*step(moonRadius,length(d-moon));
-				intensity*=min(2.7,1.45*exp2(-.48*(apparent-1.)))*(1.-smoothstep(6.7,7.8,apparent));
+				intensity*=1.1*exp2(-.56*(apparent-1.))*(1.-smoothstep(6.7,7.8,apparent));
 				if(gl_VertexID<${count} && scintillationTime>0.){
 					float seed=float(gl_VertexID);
 					float t=scintillationTime+hash(vec2(seed,4.));
@@ -130,7 +130,9 @@ export function nightSky() {
 					intensity*=1.+min(.72,.24*pow(airMass,.82))*signal;
 				}
 				starColour=tint;
-				gl_PointSize=pixelRatio*clamp(5.4-.49*apparent,2.,6.4);
+				// Unresolved sources share one optical footprint. Allow enough
+				// samples for subpixel motion even on a single-density display.
+				gl_PointSize=max(4.,3.*pixelRatio);
 				vec4 p=projectionMatrix*vec4(mat3(viewMatrix)*d,1.);
 				gl_Position=p.xyww;
 			}`,
@@ -138,8 +140,11 @@ export function nightSky() {
 			varying vec3 starColour; varying float intensity;
 			void main(){
 				vec2 r=2.*gl_PointCoord-1.;
-				float opacity=intensity*exp(-2.4*dot(r,r))*(1.-smoothstep(.65,1.,length(r)));
-				gl_FragColor=vec4(starColour,min(1.,opacity));
+				// A narrow Gaussian point spread, with a soft brightness shoulder
+				// so bright stars never clip into flat, Moon-bright discs.
+				float peak=.82*intensity/(.82+intensity);
+				float opacity=peak*exp(-8.*dot(r,r));
+				gl_FragColor=vec4(starColour,opacity);
 				#include <tonemapping_fragment>
 				#include <colorspace_fragment>
 			}`,
