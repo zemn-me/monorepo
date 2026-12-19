@@ -11,13 +11,44 @@ export const singers = [
 ] as const;
 export type GardenBird = typeof singers[number][0];
 
-// RSPB Bird Song Identifier and Devon Wildlife Trust's chiffchaff account.
-// Use the displayed season and sun, including the visitor's dial settings.
-export function birdActivity(bird: GardenBird, sky: Pick<Climate,'season'|'elevation'|'kind'|'wet'>, wind: Wind) {
-	const height = sky.elevation;
-	if (!(height > -0.085)) return 0;
-	const daylight = Math.min(1,(height+0.085)/0.11);
-	const twilight = Math.exp(-(((height-0.055)/0.19)**2));
+// Cornell Lab of Ornithology, eBird Observation Dataset via GBIF (CC BY 4.0),
+// https://doi.org/10.15468/aomfnb. Inland East Devon around Farway, 2015–25.
+// For each month count distinct eventIDs with PRESENT records, then repeat
+// per scientificName. Includes incidental visits, so these are reporting
+// rates, not a census or the probability of hearing a song.
+// https://api.gbif.org/v1/occurrence/search?datasetKey=4fa7b334-ce0d-4e88-aaae-2e0c138d049e&decimalLatitude=50.72,50.88&decimalLongitude=-3.35,-2.95&year=2015,2025&occurrenceStatus=PRESENT&facet=eventID&facetLimit=1000&limit=0&month=1
+const visits = [295,224,278,267,279,270,269,224,172,215,246,295] as const;
+const reports = {
+	robin:      [189,139,188,164,144,117,115,127,105,150,144,179],
+	blackbird:  [186,127,149,152,169,168,111, 76, 40, 82,114,164],
+	chiffchaff: [ 14,  9, 98,144,111,116, 71, 49, 55, 22,  4, 10],
+	greatTit:   [162,129,157,134,111,109,104, 97, 73,113,138,173],
+	blueTit:    [192,135,170,146,122,127,123,116, 84,131,163,190],
+	chaffinch:  [140,129,150,125,121,130, 85, 83, 44, 86,109,126],
+} as const satisfies Record<GardenBird, readonly number[] & {length: typeof visits.length}>;
+
+export function reportingRate(bird: GardenBird, month: number) {
+	return reports[bird][month]! / visits[month]!;
+}
+
+// Minutes relative to sunrise and sunset, rounded from Da Silva et al.
+// https://pubmed.ncbi.nlm.nih.gov/25780238/ (European field sites).
+// Chiffchaff was not studied there. Use a conservative daylight window.
+const songWindow = {
+	robin: [-58,30], blackbird: [-53,19], greatTit: [-31,-16],
+	blueTit: [-16,-20], chaffinch: [-9,-26], chiffchaff: [0,0],
+} as const;
+
+// Model singing conditional on presence. Fade over ten minutes around
+// each mean crossing, retaining a quieter interval around solar noon.
+export function birdActivity(bird: GardenBird,
+	sky: Pick<Climate,'season'|'elevation'|'kind'|'wet'|'solarHour'|'daylightHours'>, wind: Wind) {
+	if (sky.daylightHours <= 0 || sky.elevation < -0.21) return 0;
+	const [start,end] = songWindow[bird];
+	const fromNoon = (sky.solarHour-12)*60, halfDay = sky.daylightHours*30;
+	const singing = Math.min(fromNoon+halfDay-start, halfDay+end-fromNoon);
+	const daylight = sky.daylightHours >= 24 ? 1 : Math.min(1,Math.max(0,0.5+singing/10));
+	const twilight = Math.exp(-(((sky.elevation-0.055)/0.19)**2));
 	const shelter = Math.max(0,1-Math.hypot(wind.x,wind.z)/9) *
 		(sky.kind === 'rain' ? Math.max(0,1-sky.wet*1.35) : 1);
 	const spring = sky.season==='Spring', summer = sky.season==='Summer';

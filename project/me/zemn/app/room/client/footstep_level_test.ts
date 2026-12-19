@@ -1,4 +1,4 @@
-import { birdCall, birdActivity, singers } from './garden-birds.js';
+import { birdCall, birdActivity, reportingRate, singers } from './garden-birds.js';
 import { sashTransmission } from './train-propagation.js';
 import { seededRandom } from '#root/ts/math/random/seeded.js';
 import { expect, test } from '@jest/globals';
@@ -88,7 +88,7 @@ test.each(singers.map(([bird])=>bird))('%s calls vary without losing calibration
 });
 
 test('the Devon chorus tracks the displayed sun, season, weather and individual casements', () => {
-	const dawn = {season:'Spring',elevation:0.055,kind:'fair',wet:0} as const;
+	const dawn = {season:'Spring',solarHour:6.5,daylightHours:12,elevation:0.055,kind:'fair',wet:0} as const;
 	const calm = {x:0,z:0};
 	expect(birdActivity('robin',dawn,calm)).toBeGreaterThan(birdActivity('robin',{...dawn,elevation:0.9},calm));
 	expect(birdActivity('robin',{...dawn,season:'Winter'},calm)).toBeGreaterThan(0);
@@ -106,4 +106,24 @@ test('the Devon chorus tracks the displayed sun, season, weather and individual 
 	expect(birdActivity('blackbird',dawn,{x:8,z:5})).toBe(0);
 	expect(sashTransmission(5,1,2.2)).toBeGreaterThan(sashTransmission(5,1,2.72));
 	expect(sashTransmission(5,1,2.2)).toBeGreaterThan(5*sashTransmission(5,0,2.2));
+});
+
+test('inland Devon sightings are normalized by visits separately from singing', () => {
+	expect(reportingRate('chiffchaff',0)).toBeCloseTo(14/295);
+	expect(reportingRate('chiffchaff',3)).toBeCloseTo(144/267);
+	for (const [bird] of singers) for (let month=0; month<12; month++) {
+		expect(reportingRate(bird,month)).toBeGreaterThanOrEqual(0);
+		expect(reportingRate(bird,month)).toBeLessThanOrEqual(1);
+	}
+});
+
+test('robins sing before the tits arrive and after the chaffinch falls silent', () => {
+	const dawn = {season:'Spring',solarHour:5.25,daylightHours:12,elevation:-0.13,kind:'fair',wet:0} as const;
+	const calm = {x:0,z:0};
+	expect(birdActivity('robin',dawn,calm)).toBeGreaterThan(0);
+	expect(birdActivity('greatTit',dawn,calm)).toBe(0);
+	const dusk = {...dawn,solarHour:18.1,elevation:-0.03};
+	expect(birdActivity('robin',dusk,calm)).toBeGreaterThan(0);
+	expect(birdActivity('chaffinch',dusk,calm)).toBe(0);
+	expect(birdActivity('robin',{...dawn,daylightHours:0},calm)).toBe(0);
 });

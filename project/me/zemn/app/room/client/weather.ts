@@ -1,3 +1,4 @@
+import { isSouthernHemisphere } from '#root/ts/time/hemisphere.js';
 import { climateForTimeZone } from '#root/ts/time/climate/index.js';
 import { Temporal } from 'temporal-polyfill';
 import { dateInSeason, type Season } from '#root/ts/time/season.js';
@@ -217,6 +218,9 @@ export const studyClimate = (() => {
 			kind,
 			...light,
 			season: localSeason,
+			// The equivalent northern month (January = 0) follows the displayed
+			// season, including the southern hemisphere and season dial.
+			orchardMonth: (local.month - 1 + (isSouthernHemisphere(zone) ? 6 : 0)) % 12,
 			// March and September are the first month of northern and southern
 			// spring respectively. The visitor's local season selects the hemisphere.
 			leafCover: Number(localSeason !== 'Winter' &&
