@@ -1,3 +1,4 @@
+import { directoryTypePixels } from './book-printing.js';
 import { visitorLayer } from './visitor-layer.js';
 import { windowReflection } from './window-weather.js';
 import { openWikiBook } from './wiki-book.js';
@@ -106,16 +107,23 @@ function readingDesk(viewport = { clientHeight: 768 }) {
 	return { book, stage, canvas, context, eye, ink, positions, fonts, turningFaces, frame, controls, reader, workshop: w, openToFirstSpread, close };
 }
 
-function expectReadingSize(reader: ReturnType<typeof createBookHandling>, eye: T.PerspectiveCamera, scene: T.Scene) {
+function expectReadingSize(reader: ReturnType<typeof createBookHandling>, eye: T.PerspectiveCamera, scene: T.Scene, height: number, type: number) {
 	scene.updateMatrixWorld(true);
 	const corners = new T.Box2();
 	for (const x of [-0.31, 0.31]) for (const y of [-0.175, 0.175]) {
 		const point = reader.spread.localToWorld(new T.Vector3(x, y, 0)).project(eye);
 		corners.expandByPoint(new T.Vector2(point.x, point.y));
 	}
-	const size = corners.getSize(new T.Vector2());
-	// Full spreads stop growing when the running type reaches the CSS cap.
-	expect(Math.max(size.x, size.y) / 2).toBeGreaterThan(0.5);
+	if (eye.aspect >= 1) {
+		// Measure the type directly. A fixed viewport fraction over-enlarges
+		// the text as the display grows.
+		const y = (v: number) => reader.spread.localToWorld(new T.Vector3(0, v, 0)).project(eye).y;
+		const em = (y(0) - y(-0.35 * type / 864)) * height / 2;
+		expect(Math.abs(em - 16)).toBeLessThan(0.5);
+	} else {
+		const size = corners.getSize(new T.Vector2());
+		expect(Math.max(size.x, size.y) / 2).toBeGreaterThan(0.8);
+	}
 	expect(Math.max(-corners.min.x, -corners.min.y, corners.max.x, corners.max.y)).toBeLessThan(0.94);
 }
 
@@ -166,11 +174,11 @@ test('the private wiki opens selected articles, follows printed references and d
 		reader.turnPage(1); frame(); reader.turnPage(1); frame(); reader.turnPage(1); frame();
 		await Promise.resolve(); frame();
 		expect(requests).toEqual(['garden']);
-		expectReadingSize(reader, eye, workshop.scene);
+		expectReadingSize(reader, eye, workshop.scene, 820, directoryTypePixels);
 		expect(reader.readKey('ArrowDown')).toBe('Garden · 6');
 		reader.turnPage(1); frame();
 		expect(ink).toContain('Beyond the stacks.');
-		expectReadingSize(reader, eye, workshop.scene);
+		expectReadingSize(reader, eye, workshop.scene, 820, bodyTypePixels);
 		for (let i = 0; i < book.userData.edition.spreads.length && !ink.includes('See also'); i++) {
 			reader.turnPage(1); frame();
 		}
@@ -590,7 +598,7 @@ test.each(['journal', 'hardcover'] as const)('the %s index stays centred with cl
 			eye.aspect = width / height;
 			eye.updateProjectionMatrix();
 			frame();
-			expectReadingSize(reader, eye, workshop.scene);
+			expectReadingSize(reader, eye, workshop.scene, height, directoryTypePixels);
 			const bounds = new T.Box2();
 			reader.held.traverse(part => {
 				if (!(part instanceof T.Mesh) || !part.visible || !part.parent?.visible) return;
@@ -1000,10 +1008,10 @@ test('a keyboard shelf control exchanges the visible public volumes', () => {
 	expect(host.querySelector('button')).toBeNull();
 });
 
-test.each([16, 20])('large-screen type follows a %i px root without drag magnification', root => {
+test.each([16, 20])('large-screen type follows a %i px site body without drag magnification', root => {
 	const viewport = { clientHeight: 2160 };
 	const { book, eye, reader, workshop, frame, openToFirstSpread, close } = readingDesk(viewport);
-	const style = document.documentElement.style;
+	const style = document.body.style;
 	const previous = style.fontSize;
 	style.fontSize = root + 'px';
 	eye.aspect = 16 / 9;
@@ -1017,8 +1025,7 @@ test.each([16, 20])('large-screen type follows a %i px root without drag magnifi
 			return (y(0) - y(-0.35 * bodyTypePixels / 864)) * viewport.clientHeight / 2;
 		}
 		const initial = bodyHeight();
-		expect(initial).toBeGreaterThan(root);
-		expect(initial).toBeLessThan(root * 1.5);
+		expect(Math.abs(initial - root)).toBeLessThan(0.5);
 		expect(reader.panBook(30, 20)).toBe(false);
 		frame();
 		expect(bodyHeight()).toBeCloseTo(initial);

@@ -3,7 +3,7 @@ import { wrap } from './book-layout.js';
 
 // All fixed-size inscriptions are at least as large as the index details.
 export const detailTypePixels = 22;
-const directoryTypePixels = 27;
+export const directoryTypePixels = 27;
 
 export interface PrintedLink {
 	label: string;

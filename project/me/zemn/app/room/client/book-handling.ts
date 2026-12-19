@@ -1,6 +1,6 @@
 import { createEndpaperPrinter } from './endpaper.js';
 import { bodyTypePixels, type BookSpread } from './book-layout.js';
-import { detailTypePixels, printBookMatter, type PrintedLink } from './book-printing.js';
+import { detailTypePixels, directoryTypePixels, printBookMatter, type PrintedLink } from './book-printing.js';
 import type { StudyAudio } from './room-audio.js';
 import { frameReadingSurface } from './reading-distance.js';
 import { firstSolidHit } from './room-raycast.js';
@@ -332,7 +332,8 @@ export function createBookHandling(
 		const single = framing === 'auto' && screenAspect < 1 && !!opening &&
 			!opening.titleLeaf && !opening.plate && !opening.directory && opening.pages.some(hasText);
 		const mode = single ? 'page' : framing === 'zoom' ? 'zoom' : 'fit';
-		const type = mode === 'fit' || (single && !opening.diary) ? bodyTypePixels : printedType;
+		const runningType = opening?.directory ? directoryTypePixels : bodyTypePixels;
+		const type = mode === 'fit' || (single && !opening.diary) ? runningType : printedType;
 		const frame = frameReadingSurface({
 			width: 2 * ed.width, height: ed.height, typeHeight: ed.trimHeight * type / sheet.height, mode,
 			maxTypePixels: screenAspect >= 1 ? maxBodyPixels : undefined,
@@ -347,7 +348,8 @@ export function createBookHandling(
 		if (!screenFrame || resized) {
 			// Preserve folios, bound thickness and links across displays. Size the
 			// printed sheet in CSS units, independently of device pixel ratio.
-			maxBodyPixels = 1.4 * (parseFloat(globalThis.getComputedStyle?.(document.documentElement).fontSize) || 16);
+			maxBodyPixels = parseFloat(globalThis.getComputedStyle?.(document.body).fontSize)
+				|| parseFloat(globalThis.getComputedStyle?.(document.documentElement).fontSize) || 16;
 		}
 		screenHeight = Math.max(1, viewport.clientHeight);
 		screenAspect = camera.aspect;
