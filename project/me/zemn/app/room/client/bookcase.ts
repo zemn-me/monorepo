@@ -99,8 +99,11 @@ export function buildBookcase(
 		return fitRegisterCabinet(workshop, targets, access, bay.x, bay.bottom,
 			bay.front - 0.016, campaignBay.width, campaignBay.height, []);
 	}
-	const registers = fitCabinet(bays.shift()!);
-	const reserved = bays.shift()!;
+	// Stack the two locked bays so the doors and projecting keys have
+	// independent sweeps even when both cupboards are open.
+	const registerBay = bays.shift()!;
+	const registers = fitCabinet(registerBay);
+	const reserved = bays.splice(bays.findIndex(bay => bay.x === registerBay.x), 1)[0]!;
 	const cabinet = fitCabinet(reserved);
 	// Photograph the fixed joinery before stocking or labelling the trays.
 	finishBookcase();

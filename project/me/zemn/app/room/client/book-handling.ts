@@ -52,11 +52,13 @@ export function createBookHandling(
 	let preferRight = false;
 	let screenCentreY = 0, screenClearance = 1, roomNear = camera.near;
 	let screenHeight = 0, screenAspect = 0, printedType = detailTypePixels;
+	let maxBodyPixels = 0;
 	let framedOpening: BookSpread | undefined;
 	const pan = new T.Vector2();
 	const pendingSpreads: number[] = [];
 	let waitingForNextSpread = false;
-	const rapidLeafSeconds = 0.08;
+	const rapidLeafSeconds = 0.055;
+	let lastTap = -Infinity;
 	let referenceFolio: number | undefined;
 	function referencedSpread() {
 		return referenceFolio === undefined ? undefined : Math.floor(referenceFolio / 2);
@@ -76,6 +78,13 @@ export function createBookHandling(
 	const linkAreas: PrintedLink[] = [];
 	let keyboardLinks: PrintedLink[] = [];
 	let selectedLink = -1;
+	let directory = -1;
+	function bindSpreads(next: BookSpread[]) {
+		spreads = next;
+		const heading = workshop.text('Index');
+		const index = spreads.findIndex(s => s.directory && s.label === heading);
+		directory = index < 0 ? spreads.findIndex(s => s.directory) : index;
+	}
 	function printHeld() {
 		if (!source) return;
 		binding.configure(source, spreadIndex);
@@ -85,6 +94,7 @@ export function createBookHandling(
 			smallestType = drawSpread(c, spreadIndex, linkAreas) ?? detailTypePixels;
 			const unique = new Map<string | number, PrintedLink>();
 			for (const area of linkAreas) {
+				if (area.shortcut) continue; // Home goes directly to the index.
 				const address = area.folio ?? area.href;
 				if (address !== undefined && !unique.has(address)) unique.set(address, area);
 			}
@@ -118,6 +128,24 @@ export function createBookHandling(
 		gradient.addColorStop(1, '#0000');
 		c.fillStyle = gradient;
 		c.fillRect(695, 0, 109, 864);
+		const type = drawContents(c, entry, index, links);
+		if (directory >= 0 && directory !== index && !entry.endpaper) {
+			const label = spreads[directory]!.label;
+			c.save();
+			c.font = 'italic 27px Georgia';
+			c.fillStyle = '#685333';
+			c.textAlign = 'center';
+			for (const x of [168, 1368]) {
+				c.fillText(label, x, 821, 120);
+				c.fillRect(x - 48, 829, 96, 1);
+				links?.push({ label, x: x - 68, y: 790, width: 136, folio: 2 * directory, shortcut: true });
+			}
+			c.restore();
+		}
+		return type;
+	}
+	function drawContents(c: CanvasRenderingContext2D, entry: BookSpread, index: number, links?: PrintedLink[]) {
+		if (!source) return;
 		const editionId: string = source.userData.edition.id;
 		const matterType = printBookMatter(c, entry, index, () => endpapers.draw(c, editionId, index === spreads.length - 1), links);
 		if (matterType !== undefined) return matterType;
@@ -161,6 +189,9 @@ export function createBookHandling(
 					});
 				}
 			});
+			if (entry.closingRule && !entry.pages[j + 1]?.length) {
+				c.fillRect(x + 219, 152 + (entry.pages[j]!.length - 1) * 45 + 26, 207, 2);
+			}
 			c.font = '23px Georgia';
 			if (spreads.length > 1 && 2 * index + j > 0)
 				c.fillText(String(2 * index + j), j ? x + 615 : x, 821);
@@ -210,6 +241,7 @@ export function createBookHandling(
 		selectedLink = -1;
 		referenceFolio = undefined;
 		openRequested = false;
+		lastTap = -Infinity;
 		spreads = [];
 		source = null;
 		if (screenFrame) setNear(roomNear);
@@ -299,21 +331,38 @@ export function createBookHandling(
 		const ed = book.userData.edition;
 		const single = framing === 'auto' && screenAspect < 1 && !!opening &&
 			!opening.titleLeaf && !opening.plate && !opening.directory && opening.pages.some(hasText);
+		const mode = single ? 'page' : framing === 'zoom' ? 'zoom' : 'fit';
+		const type = mode === 'fit' || (single && !opening.diary) ? bodyTypePixels : printedType;
 		const frame = frameReadingSurface({
-			width: 2 * ed.width, height: ed.height, typeHeight: ed.trimHeight * (single && !opening.diary ? bodyTypePixels : printedType) / sheet.height,
-			mode: single ? 'page' : framing === 'zoom' ? 'zoom' : 'fit',
-			pitch: single ? -0.08 : -0.48, fov: camera.getEffectiveFOV(), aspect: camera.aspect, viewportHeight: screenHeight, near: roomNear,
+			width: 2 * ed.width, height: ed.height, typeHeight: ed.trimHeight * type / sheet.height, mode,
+			maxTypePixels: screenAspect >= 1 ? maxBodyPixels : undefined,
+			pitch: single ? -0.08 : -0.57, fov: camera.getEffectiveFOV(), aspect: camera.aspect, viewportHeight: screenHeight, near: roomNear,
 		});
 		return { frame, single: single && frame.panX > 0 };
 	}
 	function frameScreenBook() {
 		if (!source) return;
 		const ed = source.userData.edition;
+		const resized = screenAspect !== camera.aspect || screenHeight !== viewport.clientHeight;
+		if (!screenFrame || resized) {
+			// Preserve folios, bound thickness and links across displays. Size the
+			// printed sheet in CSS units, independently of device pixel ratio.
+			maxBodyPixels = 1.4 * (parseFloat(globalThis.getComputedStyle?.(document.documentElement).fontSize) || 16);
+		}
 		screenHeight = Math.max(1, viewport.clientHeight);
 		screenAspect = camera.aspect;
 		const layout = layoutOpening(source, spreads[spreadIndex]);
-		screenFrame = layout.frame;
 		focusPage = layout.single;
+		// Turning another leaf of the same size does not move the reader.
+		// Avoid nine scene-wide raycasts on every turn.
+		if (!resized && screenFrame && layout.frame.distance === screenFrame.distance &&
+			layout.frame.pitch === screenFrame.pitch && layout.frame.panX === screenFrame.panX &&
+			layout.frame.panY === screenFrame.panY && layout.frame.scale === screenFrame.scale) {
+			alignOpening();
+			screenPose();
+			return;
+		}
+		screenFrame = layout.frame;
 		// Probe the far face of the entire pan envelope once. Every pose during
 		// a drag shares the resulting clearance and the same apparent type size.
 		const { distance, scale, pitch, panX, panY } = screenFrame;
@@ -338,10 +387,6 @@ export function createBookHandling(
 	}
 	function panBook(dx: number, dy: number) {
 		if (!retainReadableBook() || phase !== 'reading' || !screenFrame) return false;
-		if (!focusPage && framing !== 'zoom') {
-			framing = 'zoom';
-			frameScreenBook();
-		}
 		if (!(screenFrame.panX || screenFrame.panY)) return false;
 		const unitsPerPixel = 2 * screenFrame.distance * Math.tan(T.MathUtils.degToRad(camera.getEffectiveFOV() / 2)) / screenHeight;
 		const x = T.MathUtils.clamp(pan.x + dx * unitsPerPixel, -screenFrame.panX, screenFrame.panX);
@@ -363,7 +408,7 @@ export function createBookHandling(
 		handling(obj, false);
 		const { body } = obj.userData;
 		obj.visible = body.visible = false;
-		spreads = obj.userData.edition.spreads;
+		bindSpreads(obj.userData.edition.spreads);
 		const cleared = obj.position.clone();
 		if (obj.userData.shelved)
 			cleared.z = bookcaseBounds.max.z + obj.userData.edition.width / 2 + 0.02;
@@ -467,13 +512,12 @@ export function createBookHandling(
 		for (let i = 0; i < pendingSpreads.length; i++) pendingSpreads[i] = pendingSpreads[i]! + shifted;
 		if (referenceFolio !== undefined)
 			referenceFolio = 2 * relocate(Math.floor(referenceFolio / 2)) + referenceFolio % 2;
-		spreads = next;
+		bindSpreads(next);
 		spreadIndex = Math.min(spreadIndex, spreads.length - 1);
 		printHeld();
 		if (waitingForNextSpread && !returnRequested) {
 			waitingForNextSpread = false;
-			if (referenceFolio !== undefined) startNextLeaf(now, true);
-			else turnPage(1);
+			startNextLeaf(now, referenceFolio !== undefined || pendingSpreads.length > 1);
 		}
 	}
 	function animate(now: number) {
@@ -555,26 +599,32 @@ export function createBookHandling(
 	}
 	function startNextLeaf(now: number, rapid: boolean) {
 		if (phase !== 'reading') return;
-		const destination = pendingSpreads.shift() ?? referencedSpread();
+		const manual = pendingSpreads[0];
+		const destination = manual ?? referencedSpread();
 		if (destination === undefined) return;
 		const direction = Math.sign(destination - spreadIndex);
-		const next = spreadIndex + direction;
+		// A long index jump lifts a section at a time, then individual
+		// leaves at the destination. Manual clicks always turn one leaf.
+		const gap = Math.abs(destination - spreadIndex);
+		const stride = manual === undefined && gap > 8 ? Math.ceil(gap / 2) : 1;
+		let next = spreadIndex + direction * stride;
+		if (stride > 1 && (spreads[next]?.loading || spreads[destination]?.loading)) next = destination;
 		if (!direction) return;
 		if (next < 0 || next >= spreads.length || (direction > 0 && spreads[spreadIndex]?.loading)) {
 			pendingSpreads.length = 0;
 			referenceFolio = undefined;
 			return;
 		}
-		if (direction > 0 && spreads[next]?.loading === 'continuation') {
+		if (spreads[next]?.loading === 'continuation') {
 			source?.userData.readRegisterPage?.(next);
 			waitingForNextSpread = true;
-			pendingSpreads.length = 0;
 			return;
 		}
+		pendingSpreads.shift();
 		turnPaper(next, direction, now, rapid);
 		return true;
 	}
-	function turnPage(direction: number, repeating = false) {
+	function turnPage(direction: number, repeating = false, successive = false) {
 		if (!retainReadableBook() || returnRequested) return;
 		const now = performance.now();
 		if (phase === 'approach' && !openRequested) {
@@ -590,7 +640,10 @@ export function createBookHandling(
 		if (phase !== 'reading' && phase !== 'opening' && phase !== 'approach') return;
 		// A manual turn takes over from the leaf currently in flight.
 		referenceFolio = undefined;
-		if (direction < 0) waitingForNextSpread = false;
+		if (waitingForNextSpread && direction < 0) {
+			waitingForNextSpread = false;
+			pendingSpreads.length = 0;
+		}
 		const previous = pendingSpreads.at(-1) ?? spreadIndex;
 		const opening = spreads[previous];
 		if (source && screenFrame && opening && hasText(opening.pages[0]) && hasText(opening.pages[1]) &&
@@ -609,6 +662,10 @@ export function createBookHandling(
 			}
 		}
 		const next = previous + direction;
+		if (direction > 0 && (waitingForNextSpread || spreads[previous]?.loading === 'continuation')) {
+			if (!repeating) pendingSpreads.push(next);
+			return;
+		}
 		if (direction > 0 && spreads[previous]?.loading) return;
 		// Auto-repeat never accumulates a backlog or walks out of the binding.
 		if (repeating && pendingSpreads.length) return;
@@ -629,11 +686,12 @@ export function createBookHandling(
 			leafDurationSeconds = rapidLeafSeconds;
 			leafTime = now - progress * 1000 * rapidLeafSeconds;
 		}
-		if (!leaf) startNextLeaf(now, repeating);
+		if (!leaf) startNextLeaf(now, repeating || successive);
 	}
-	function follow(link: PrintedLink) {
+	function follow(link: Pick<PrintedLink, 'folio' | 'href'>) {
 		if (link.folio !== undefined) {
 			waitingForNextSpread = false;
+			pendingSpreads.length = 0;
 			referenceFolio = link.folio;
 			if (referencedSpread() === spreadIndex) {
 				clearLink();
@@ -650,6 +708,11 @@ export function createBookHandling(
 			return true;
 		}
 		if (source && screenFrame && !returnRequested) {
+			if (key === 'Home' && !leaf && phase === 'reading') {
+				if (directory < 0) return false;
+				follow({ folio: 2 * directory });
+				return true;
+			}
 			if (key === '+' || key === '=' || key === '-') {
 				if (!leaf && screenFrame.panX && pan.x) {
 					preferRight = pan.x < 0;
@@ -688,6 +751,12 @@ export function createBookHandling(
 		}
 		return selected.label;
 	}
+	function tapPage(direction: number) {
+		const now = performance.now();
+		const successive = now - lastTap < 350;
+		lastTap = now;
+		turnPage(direction, false, successive);
+	}
 	function readSpread(u: number, v: number) {
 		if (!retainReadableBook()) return;
 		const forward = focusPage && source && screenFrame
@@ -695,7 +764,7 @@ export function createBookHandling(
 			: u > 0.5;
 		if (phase !== 'reading' || leaf) {
 			if (!focusPage && leaf && Math.abs(u - 0.5) < 0.095) return;
-			turnPage(forward ? 1 : -1);
+			tapPage(forward ? 1 : -1);
 			return;
 		}
 		if (!source) return;
@@ -716,7 +785,7 @@ export function createBookHandling(
 			shelve();
 			return;
 		}
-		turnPage(forward ? 1 : -1);
+		tapPage(forward ? 1 : -1);
 	}
 	return {
 		held,

@@ -3,6 +3,7 @@ export interface BookSpread {
 	pages: string[][];
 	titleLeaf?: boolean;
 	diary?: boolean;
+	closingRule?: boolean;
 	loading?: boolean | 'continuation';
 	reference?: { label: string; href: string } | undefined;
 	links?: { page: number; line: number; label: string; href: string; folio?: number | undefined }[];

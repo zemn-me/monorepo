@@ -33,7 +33,9 @@ test('a measured summary starts its own spread before the transcript', () => {
 	const [volume] = journalVolumes({ revision: 'shelf', zone: 'UTC', owner: 'reader',
 		recordings: [{ ...entry, summaryWordRuns: [[6], [-1]], wordRuns: [[8], [5]] }] });
 	const pages = journalSpreads(volume!, [entry], ['en-GB']);
-	expect(pages[3]!.label).toContain('AI-generated summary');
+	expect(pages[3]!.label).toBe('1 January 2026 · Walk · Summary');
+	expect(pages[3]!.closingRule).toBe(true);
+	expect(pages[4]!.closingRule).toBeUndefined();
 	expect(pages[3]!.pages).toEqual([['Résumé 語'], []]);
 	expect(pages[4]!.pages).toEqual([['Original words'], []]);
 	expect(edition('one', pages, 'journal').pages).toBe(volume!.pages);
@@ -124,6 +126,9 @@ test('shelf tabs exchange every tray within reach as the authorised collection g
 	expect(diary.userData.edition).toBe(appointmentPages);
 	const cabinet = scene.getObjectByName('Register cabinet');
 	shelves.advance(1, () => {});
+	const [firstCabinet, secondCabinet] = scene.getObjectsByProperty('name', 'Register cabinet');
+	const doorsAt = (cabinet: T.Object3D) => new T.Box3().setFromObject(cabinet, true);
+	expect(doorsAt(firstCabinet!).intersectsBox(doorsAt(secondCabinet!))).toBe(false);
 	const names = new Set<string>();
 	for (let i = 0; i < recordings.length; i++) {
 		const volumes = targets.filter(t => t.name.startsWith('Journal ·'));

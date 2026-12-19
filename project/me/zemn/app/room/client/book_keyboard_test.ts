@@ -8,7 +8,7 @@ import { buildBookcase } from './bookcase.js';
 import { createBookHandling } from './book-handling.js';
 import { createSceneWorkshop } from './scene-workshop.js';
 import { annualVolumes } from './book-matter.js';
-import { edition, paginate, type BookSpread } from './book-layout.js';
+import { bodyTypePixels, edition, paginate, type BookSpread } from './book-layout.js';
 import { desktopWalk } from './desktop-walk.js';
 
 test('only unmodified reading arrows turn a held book, leaving form and browser navigation available', () => {
@@ -114,7 +114,8 @@ function expectReadingSize(reader: ReturnType<typeof createBookHandling>, eye: T
 		corners.expandByPoint(new T.Vector2(point.x, point.y));
 	}
 	const size = corners.getSize(new T.Vector2());
-	expect(Math.max(size.x, size.y) / 2).toBeGreaterThan(0.8);
+	// Full spreads stop growing when the running type reaches the CSS cap.
+	expect(Math.max(size.x, size.y) / 2).toBeGreaterThan(0.5);
 	expect(Math.max(-corners.min.x, -corners.min.y, corners.max.x, corners.max.y)).toBeLessThan(0.94);
 }
 
@@ -576,7 +577,7 @@ test('the tilted binding transfers visible paper thickness across the gutter', (
 	} finally { close(); }
 });
 
-test.each(['journal', 'hardcover'] as const)('the %s index fills the viewport with clearance around every corner after resizing', binding => {
+test.each(['journal', 'hardcover'] as const)('the %s index stays centred with clearance around every corner after resizing', binding => {
 	const viewport = { clientHeight: 820 };
 	const { book, eye, reader, workshop, frame, openToFirstSpread, close } = readingDesk(viewport);
 	book.userData.edition = edition('journal', [{ label: 'Index', pages: [[], []],
@@ -616,7 +617,7 @@ test.each(['journal', 'hardcover'] as const)('the %s index fills the viewport wi
 	} finally { close(); }
 });
 
-test('the far edge of the tilted print stays at least 16 CSS pixels high after resizing and panning', () => {
+test('the far edge of explicitly magnified print stays at least 16 CSS pixels high after resizing and panning', () => {
 	const viewport = { clientHeight: 768 };
 	const { book, eye, reader, workshop, fonts, frame, openToFirstSpread, close } = readingDesk(viewport);
 	const title = 'First chapter of the collected annual records of the study and its grounds, with the appointments, letters and journals bound into a single volume for the year';
@@ -626,6 +627,7 @@ test('the far edge of the tilted print stays at least 16 CSS pixels high after r
 	], 'journal');
 	try {
 		openToFirstSpread();
+		reader.readKey('+');
 		const firstLine = [...fonts.keys()].find(line => line.startsWith('First chapter'))!;
 		const em = Number.parseFloat(fonts.get(firstLine)!);
 		expect(em).toBeGreaterThan(0);
@@ -664,6 +666,7 @@ test('a short viewport keeps the held print visible between the eye and a close 
 	book.userData.edition = edition('right', [{ label: 'Letter', pages: [['Dear friend,']] }], 'journal');
 	try {
 		openToFirstSpread();
+		reader.readKey('+');
 		for (const edge of [-1, 1]) {
 			reader.panBook(0, edge * 5000);
 			workshop.scene.updateMatrixWorld(true);
@@ -995,4 +998,77 @@ test('a keyboard shelf control exchanges the visible public volumes', () => {
 	shelves.disconnect();
 	close();
 	expect(host.querySelector('button')).toBeNull();
+});
+
+test.each([16, 20])('large-screen type follows a %i px root without drag magnification', root => {
+	const viewport = { clientHeight: 2160 };
+	const { book, eye, reader, workshop, frame, openToFirstSpread, close } = readingDesk(viewport);
+	const style = document.documentElement.style;
+	const previous = style.fontSize;
+	style.fontSize = root + 'px';
+	eye.aspect = 16 / 9;
+	eye.updateProjectionMatrix();
+	book.userData.edition = edition('reading', [{ label: 'Letter', pages: [['First line']] }], 'journal');
+	try {
+		openToFirstSpread();
+		function bodyHeight() {
+			workshop.scene.updateMatrixWorld(true);
+			const y = (v: number) => reader.spread.localToWorld(new T.Vector3(0, v, 0)).project(eye).y;
+			return (y(0) - y(-0.35 * bodyTypePixels / 864)) * viewport.clientHeight / 2;
+		}
+		const initial = bodyHeight();
+		expect(initial).toBeGreaterThan(root);
+		expect(initial).toBeLessThan(root * 1.5);
+		expect(reader.panBook(30, 20)).toBe(false);
+		frame();
+		expect(bodyHeight()).toBeCloseTo(initial);
+	} finally { style.fontSize = previous; close(); }
+});
+
+test('four taps survive a register fetch and turn four leaves', () => {
+	const { book, reader, openToFirstSpread, frame, close } = readingDesk();
+	const sheets = Array.from({length: 8}, (_, i) => ({ label: 'Diary', pages: [['Day ' + i]] }));
+	book.userData.canRead = () => true;
+	book.userData.edition = edition('keys', [sheets[0]!, { label: 'More', pages: [[]], loading: 'continuation' }], 'journal');
+	let current = 0;
+	book.userData.readRegisterPage = (index: number) => { current = index; };
+	try {
+		openToFirstSpread();
+		for (let i = 0; i < 4; i++) reader.readSpread(0.9, 0.5);
+		book.userData.edition = edition('keys', sheets, 'journal');
+		frame();
+		const start = performance.now() + 1000;
+		for (let i = 1; i <= 30; i++) reader.animate(start + i * 16);
+		expect(current).toBe(5);
+		expect(reader.held.getObjectByName('Turning leaf')).toBeUndefined();
+	} finally { close(); }
+});
+
+test('a corner index link returns across a long book within a second', () => {
+	const { book, reader, openToFirstSpread, positions, close } = readingDesk();
+	book.userData.edition = edition('diary', [
+		{ label: 'Index', pages: [], directory: [[{ label: 'December', targets: [181] }]] },
+		...Array.from({length: 180}, (_, i) => ({ label: 'Diary', pages: [['Day ' + i]] })),
+	], 'journal');
+	let current = 0;
+	book.userData.readRegisterPage = (index: number) => { current = index; };
+	function click(label: string) {
+		const [x, y] = positions.get(label)!;
+		reader.readSpread(x / 1536, 1 - (y - 10) / 864);
+		const now = performance.now();
+		for (let i = 1; i < 60; i++) reader.animate(now + 16 * i);
+	}
+	try {
+		openToFirstSpread();
+		click('December');
+		expect(current).toBe(181);
+		click('Index');
+		expect(current).toBe(1);
+		click('December');
+		expect(current).toBe(181);
+		expect(reader.readKey('Home')).toBe(true);
+		const now = performance.now();
+		for (let i = 1; i < 60; i++) reader.animate(now + 16 * i);
+		expect(current).toBe(1);
+	} finally { close(); }
 });

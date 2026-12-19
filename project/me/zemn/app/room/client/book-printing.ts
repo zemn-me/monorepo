@@ -12,6 +12,7 @@ export interface PrintedLink {
 	width: number;
 	href?: string;
 	folio?: number;
+	shortcut?: boolean;
 }
 
 export function printBookMatter(
