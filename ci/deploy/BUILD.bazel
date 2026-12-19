@@ -5,6 +5,11 @@ load("//md:rules.bzl", "md_files")
 load("//ts:rules.bzl", "ts_project")
 load(":bundle.bzl", "deploy_bundle")
 
+exports_files(
+    ["pulumi-state.md"],
+    visibility = ["//.github/workflows:__pkg__"],
+)
+
 ts_project(
     name = "production",
     srcs = ["production.ts"],
