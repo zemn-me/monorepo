@@ -96,10 +96,10 @@ jobs:
       actions: read
       contents: read
       id-token: write
-    # Keep the main -> candidate state transition atomic with respect to Submit
-    # and other merge groups.
+    # Keep both staging updates under one lock. Share the lock with Submit
+    # until both backend cutovers and the parallel rollout are complete.
     concurrency:
-      group: pulumi_deploy
+      group: ${{ vars.PULUMI_PARALLEL_DEPLOYS == 'true' && 'pulumi_deploy_staging' || 'pulumi_deploy' }}
       cancel-in-progress: false
       queue: max
     runs-on: ubuntu-latest
@@ -126,18 +126,35 @@ jobs:
           run-id: ${{ needs.PinMain.outputs.candidate-run }}
           artifact-ids: ${{ inputs.artifact-id }}
           path: ${{ runner.temp }}/bundles/staging-candidate
+      - name: Configure AWS credentials via OIDC (staging)
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739  # v6.3.3
+        with:
+          role-to-assume: arn:aws:iam::658613637108:role/monorepo_github_actions_role-4ad3390
+          role-session-name: github-actions-${{ github.run_id }}
+          aws-region: us-east-1
+      - name: Read staging Pulumi backend
+        id: backend
+        run: |
+          backend=$(ci/deploy/pulumi-route.sh staging)
+          echo "url=$backend" >> "$GITHUB_OUTPUT"
       - uses: 'google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093'  # v3.0.0
         name: Acquire federated GCloud credentials for secrets.
         with:
           project_id: 'extreme-cycling-441523-a9'
           workload_identity_provider: 'projects/845702659200/locations/global/workloadIdentityPools/github/providers/my-repo'
       - uses: 'google-github-actions/get-secretmanager-secrets@bc9c54b29fdffb8a47776820a7d26e77b379d262'  # v3.0.0
+        name: Read the Pulumi Cloud token
+        id: pulumi_cloud
+        if: steps.backend.outputs.url == ''
+        with:
+          secrets: |-
+            pulumi_access_token:extreme-cycling-441523-a9/github-actions-pulumi-access-token
+      - uses: 'google-github-actions/get-secretmanager-secrets@bc9c54b29fdffb8a47776820a7d26e77b379d262'  # v3.0.0
         name: Read CI secrets from Secret Manager
         id: secrets
         with:
           secrets: |-
             personal_phone_number:extreme-cycling-441523-a9/github-actions-personal-phone-number
-            pulumi_access_token:extreme-cycling-441523-a9/github-actions-pulumi-access-token
             twilio_account_sid:extreme-cycling-441523-a9/github-actions-twilio-account-sid
             twilio_api_key_sid:extreme-cycling-441523-a9/github-actions-twilio-api-key-sid
             twilio_auth_token:extreme-cycling-441523-a9/github-actions-twilio-auth-token
@@ -147,16 +164,11 @@ jobs:
           project_id: 'extreme-cycling-441523-a9'
           workload_identity_provider: 'projects/845702659200/locations/global/workloadIdentityPools/github/providers/my-repo'
           service_account: monorepo-root@extreme-cycling-441523-a9.iam.gserviceaccount.com
-      - name: Configure AWS credentials via OIDC (staging)
-        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739  # v6.3.3
-        with:
-          role-to-assume: arn:aws:iam::658613637108:role/monorepo_github_actions_role-4ad3390
-          role-session-name: github-actions-${{ github.run_id }}
-          aws-region: us-east-1
       - name: Deploy main to staging
         run: ci/deploy/run.sh "$RUNNER_TEMP/bundles/staging-main" ci/deploy/deploy main
         env:
-          PULUMI_ACCESS_TOKEN: ${{ steps.secrets.outputs.pulumi_access_token }}
+          PULUMI_ACCESS_TOKEN: ${{ steps.pulumi_cloud.outputs.pulumi_access_token }}
+          PULUMI_BACKEND_URL: ${{ steps.backend.outputs.url }}
           TWILIO_ACCOUNT_SID: ${{ steps.secrets.outputs.twilio_account_sid }}
           TWILIO_API_KEY_SID: ${{ steps.secrets.outputs.twilio_api_key_sid }}
           TWILIO_AUTH_TOKEN: ${{ steps.secrets.outputs.twilio_auth_token }}
@@ -176,7 +188,8 @@ jobs:
       - name: Deploy candidate branch to Staging
         run: ci/deploy/run.sh "$RUNNER_TEMP/bundles/staging-candidate" ci/deploy/deploy candidate
         env:
-          PULUMI_ACCESS_TOKEN: ${{ steps.secrets.outputs.pulumi_access_token }}
+          PULUMI_ACCESS_TOKEN: ${{ steps.pulumi_cloud.outputs.pulumi_access_token }}
+          PULUMI_BACKEND_URL: ${{ steps.backend.outputs.url }}
           TWILIO_ACCOUNT_SID: ${{ steps.secrets.outputs.twilio_account_sid }}
           TWILIO_API_KEY_SID: ${{ steps.secrets.outputs.twilio_api_key_sid }}
           TWILIO_AUTH_TOKEN: ${{ steps.secrets.outputs.twilio_auth_token }}

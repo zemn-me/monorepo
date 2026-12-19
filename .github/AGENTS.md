@@ -15,9 +15,12 @@ Keep the new scope out of service-account impersonation and deployment grants.
 
 Production and staging reuse the verified main merge-queue candidate by exact
 SHA and immutable artifact ID. Fall back to a matching Submit push bundle or
-build outside `pulumi_deploy` when neither is available.
+build outside the deploy lock when neither is available.
 Under that lock, production checks the SHA is still current before deploying.
-Staging deploys main and then the candidate while holding the same lock.
+Staging holds one lock for its main and candidate deployments. The locks are
+shared until both stacks use S3 and parallel deploys are enabled. Submit on
+main owns the cutover dispatch. Regular deploy jobs read the SSM fence and
+route after acquiring their concurrency group.
 Recheck the merge-group ref on acquiring the lock because cleanup preserves
 Staging runs already in progress.
 Keep `cancel-obsolete-staging.yml` outside the lock and execute only trusted

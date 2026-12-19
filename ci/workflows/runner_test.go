@@ -88,6 +88,7 @@ runs:
 		".github/actions/build-deploy-bundle/action.yml",
 		".github/actions/build-deploy-bundle/build.sh",
 		".github/actions/upload-deploy-bundle/action.yml",
+		"ci/deploy/pulumi-route.sh",
 		"py/__init__.py",
 		"py/ci/__init__.py",
 		"py/ci/check_provider_rollback.py",
@@ -101,6 +102,7 @@ runs:
 		require.NoError(t, writeFile(filepath.Join(f.repo, rel), readFile(t, filepath.Join(src, rel)), mode))
 	}
 	for path, service := range map[string]string{
+		filepath.Join(root, "bin/aws"):            "aws",
 		filepath.Join(root, "bin/gh"):             "gh",
 		filepath.Join(f.repo, "sh/bin/bazel"):     "bazel",
 		filepath.Join(f.repo, "ci/deploy/run.sh"): "deploy",

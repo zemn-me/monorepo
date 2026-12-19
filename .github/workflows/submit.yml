@@ -9,10 +9,18 @@ on:   # yamllint disable-line rule:truthy
   push:
     branches:
       - main
-
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Pulumi state operation
+        required: true
+        type: choice
+        options:
+          - cutover
 
 jobs:
   PublishBundle:
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.operation == 'cutover')
     name: Publish main deployment bundle
     outputs:
       run-id: ${{ steps.published.outputs.run-id || github.run_id }}
@@ -47,10 +55,10 @@ jobs:
       contents: read
       id-token: write
     concurrency:
-      group: pulumi_deploy
+      group: ${{ github.event_name == 'push' && vars.PULUMI_PARALLEL_DEPLOYS == 'true' && 'pulumi_deploy_production' || 'pulumi_deploy' }}
       cancel-in-progress: false
       queue: max
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.operation == 'cutover')
     # Attempts to submit changes to production.
     runs-on: ubuntu-latest
     steps:
@@ -58,10 +66,25 @@ jobs:
         id: revision
         env:
           GH_TOKEN: ${{ github.token }}
+          PARALLEL_DEPLOYS: ${{ vars.PULUMI_PARALLEL_DEPLOYS == 'true' }}
         run: |
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            permission=$(gh api "repos/$GITHUB_REPOSITORY/collaborators/$GITHUB_TRIGGERING_ACTOR/permission" --jq .permission)
+            if [[ "$permission" != admin ]]; then
+              echo "Backend cutover requires a repository administrator." >&2
+              exit 1
+            fi
+            if [[ "$PARALLEL_DEPLOYS" == true ]]; then
+              echo "Keep the shared deployment group before cutover." >&2
+              exit 1
+            fi
+          fi
           main_sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
           if [[ "$main_sha" == "$GITHUB_SHA" ]]; then
             echo "current=true" >> "$GITHUB_OUTPUT"
+          elif [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            echo "Dispatch cutover again from the current main revision." >&2
+            exit 1
           else
             echo "Skipped production deploy of $GITHUB_SHA. The head of main is $main_sha." >> "$GITHUB_STEP_SUMMARY"
           fi
@@ -79,6 +102,32 @@ jobs:
           run-id: ${{ needs.PublishBundle.outputs.run-id }}
           artifact-ids: ${{ needs.PublishBundle.outputs.artifact-id }}
           path: ${{ runner.temp }}/bundle
+      - name: Configure AWS credentials via OIDC
+        if: steps.revision.outputs.current == 'true'
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: arn:aws:iam::658613637108:role/monorepo_github_actions_role-4ad3390
+          role-session-name: github-actions-${{ github.run_id }}
+          aws-region: us-east-1
+      - name: Provision per-stack backends
+        if: steps.revision.outputs.current == 'true' && github.event_name == 'workflow_dispatch'
+        run: |
+          ci/deploy/pulumi-route.sh staging > /dev/null
+          for stack in staging prod; do
+            bootstrap="monorepo-pulumi-state-$stack"
+            aws cloudformation deploy --stack-name "$bootstrap" \
+              --template-file ci/deploy/pulumi-state.yml --no-fail-on-empty-changeset
+            aws cloudformation update-termination-protection \
+              --stack-name "$bootstrap" --enable-termination-protection
+          done
+          # Allow initial versioning to propagate, including on a replacement bucket.
+          sleep 900
+      - name: Read production Pulumi backend
+        id: backend
+        if: steps.revision.outputs.current == 'true' && github.event_name == 'push'
+        run: |
+          backend=$(ci/deploy/pulumi-route.sh production)
+          echo "url=$backend" >> "$GITHUB_OUTPUT"
       - uses: 'google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093' # v3.0.0
         name: Acquire federated GCloud credentials for secrets...
         id: secret_auth
@@ -87,6 +136,13 @@ jobs:
           project_id: 'extreme-cycling-441523-a9'
           workload_identity_provider: 'projects/845702659200/locations/global/workloadIdentityPools/github/providers/my-repo'
       - uses: 'google-github-actions/get-secretmanager-secrets@bc9c54b29fdffb8a47776820a7d26e77b379d262' # v3.0.0
+        name: Read the Pulumi Cloud token
+        id: pulumi_cloud
+        if: steps.revision.outputs.current == 'true' && (github.event_name == 'workflow_dispatch' || steps.backend.outputs.url == '')
+        with:
+          secrets: |-
+            pulumi_access_token:extreme-cycling-441523-a9/github-actions-pulumi-access-token
+      - uses: 'google-github-actions/get-secretmanager-secrets@bc9c54b29fdffb8a47776820a7d26e77b379d262' # v3.0.0
         name: Read CI secrets from Secret Manager
         id: secrets
         if: steps.revision.outputs.current == 'true'
@@ -94,7 +150,6 @@ jobs:
           secrets: |-
             personal_phone_number:extreme-cycling-441523-a9/github-actions-personal-phone-number
             openai_curator_api_key:extreme-cycling-441523-a9/github-actions-openai-curator-api-key
-            pulumi_access_token:extreme-cycling-441523-a9/github-actions-pulumi-access-token
             twilio_account_sid:extreme-cycling-441523-a9/github-actions-twilio-account-sid
             twilio_api_key_sid:extreme-cycling-441523-a9/github-actions-twilio-api-key-sid
             twilio_auth_token:extreme-cycling-441523-a9/github-actions-twilio-auth-token
@@ -106,23 +161,28 @@ jobs:
           project_id: 'extreme-cycling-441523-a9'
           workload_identity_provider: 'projects/845702659200/locations/global/workloadIdentityPools/github/providers/my-repo'
           service_account: monorepo-root@extreme-cycling-441523-a9.iam.gserviceaccount.com
-      - name: Configure AWS credentials via OIDC
-        if: steps.revision.outputs.current == 'true'
-        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
-        with:
-          role-to-assume: arn:aws:iam::658613637108:role/monorepo_github_actions_role-4ad3390
-          role-session-name: github-actions-${{ github.run_id }}
-          aws-region: us-east-1
       - name: Submit
-        if: steps.revision.outputs.current == 'true'
+        if: steps.revision.outputs.current == 'true' && github.event_name == 'push'
         run: ci/deploy/run.sh "$RUNNER_TEMP/bundle" ci/deploy/deploy production
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          PULUMI_ACCESS_TOKEN: ${{ steps.secrets.outputs.pulumi_access_token }}
+          PULUMI_ACCESS_TOKEN: ${{ steps.pulumi_cloud.outputs.pulumi_access_token }}
+          PULUMI_BACKEND_URL: ${{ steps.backend.outputs.url }}
           TWILIO_ACCOUNT_SID: ${{ steps.secrets.outputs.twilio_account_sid }}
           TWILIO_API_KEY_SID: ${{ steps.secrets.outputs.twilio_api_key_sid }}
           TWILIO_AUTH_TOKEN: ${{ steps.secrets.outputs.twilio_auth_token }}
           # i guess if you exfil this secret you can also call me instead
           # of making a security report 🤣
+          PERSONAL_PHONE_NUMBER: ${{ steps.secrets.outputs.personal_phone_number }}
+          OPENAI_CURATOR_API_KEY: ${{ steps.secrets.outputs.openai_curator_api_key }}
+      - name: Migrate and verify Pulumi state
+        if: steps.revision.outputs.current == 'true' && github.event_name == 'workflow_dispatch'
+        run: ci/deploy/cutover-pulumi.sh "$RUNNER_TEMP/bundle"
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PULUMI_ACCESS_TOKEN: ${{ steps.pulumi_cloud.outputs.pulumi_access_token }}
+          TWILIO_ACCOUNT_SID: ${{ steps.secrets.outputs.twilio_account_sid }}
+          TWILIO_API_KEY_SID: ${{ steps.secrets.outputs.twilio_api_key_sid }}
+          TWILIO_AUTH_TOKEN: ${{ steps.secrets.outputs.twilio_auth_token }}
           PERSONAL_PHONE_NUMBER: ${{ steps.secrets.outputs.personal_phone_number }}
           OPENAI_CURATOR_API_KEY: ${{ steps.secrets.outputs.openai_curator_api_key }}

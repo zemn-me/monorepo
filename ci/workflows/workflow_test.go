@@ -306,6 +306,23 @@ func TestProductionChecksMainBeforeDeploying(t *testing.T) {
 	}
 }
 
+func TestSubmitFailsClosedWhenPulumiRouteCannotBeUsed(t *testing.T) {
+	f := newFixture(t)
+	f.publishMain(t, f.sha)
+	for _, tc := range []struct {
+		name string
+		env  map[string]string
+	}{
+		{"cutover fenced", map[string]string{"FIXTURE_SSM_PARAMETERS": "/monorepo/pulumi/cutover\tstaging:42:1"}},
+		{"routing unavailable", map[string]string{"FIXTURE_SSM_ERROR": "denied"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f.run(t, "submit", "push", "Submit", "failure", tc.env)
+			require.Empty(t, f.deployments(t))
+		})
+	}
+}
+
 func TestHostedRunnerContracts(t *testing.T) {
 	// GitHub controls permissions, the deploy lock, and which jobs satisfy a required check.
 	dir := filepath.Join(sourceRoot(t), ".github/workflows")
@@ -346,7 +363,11 @@ func TestHostedRunnerContracts(t *testing.T) {
 					concurrency.Group = job.Concurrency.Value
 				}
 				if id == deploy {
-					require.Equal(t, "pulumi_deploy", concurrency.Group)
+					group := map[string]string{
+						"staging": "${{ vars.PULUMI_PARALLEL_DEPLOYS == 'true' && 'pulumi_deploy_staging' || 'pulumi_deploy' }}",
+						"submit":  "${{ github.event_name == 'push' && vars.PULUMI_PARALLEL_DEPLOYS == 'true' && 'pulumi_deploy_production' || 'pulumi_deploy' }}",
+					}[name]
+					require.Equal(t, group, concurrency.Group)
 					require.Equal(t, "max", concurrency.Queue)
 				} else {
 					require.NotEqual(t, "pulumi_deploy", concurrency.Group)

@@ -35,6 +35,7 @@ bazel_lint(
 md_files(
     name = "github_workflows",
     srcs = ["README.md"],
+    refs = ["//ci/deploy:pulumi-state.md"],
     visibility = ["//:__subpackages__"],
 )
 

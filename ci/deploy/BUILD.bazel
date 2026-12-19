@@ -1,8 +1,19 @@
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
 load("//bzl:rules.bzl", "bazel_lint")
 load("//js:rules.bzl", "js_binary")
+load("//md:rules.bzl", "md_files")
 load("//ts:rules.bzl", "ts_project")
 load(":bundle.bzl", "deploy_bundle")
+
+exports_files(
+    ["pulumi-state.md"],
+    visibility = ["//.github/workflows:__pkg__"],
+)
+
+exports_files(
+    ["pulumi-route.sh"],
+    visibility = ["//ci/workflows:__pkg__"],
+)
 
 ts_project(
     name = "production",
@@ -78,5 +89,11 @@ filegroup(
         "production.ts",
         "verify.ts",
     ],
+    visibility = ["//:__subpackages__"],
+)
+
+md_files(
+    name = "md",
+    srcs = ["pulumi-state.md"],
     visibility = ["//:__subpackages__"],
 )
