@@ -1,3 +1,5 @@
+import { firstFloor, groundFloor, hallDepth, hallWidth, houseOrigin, partitions, roomAt, storey } from './country-house-plan.js';
+import { doorway } from './doorway.js';
 import { indexSurface } from './rigid-parts.js';
 import { seasonalHeroes } from '#root/project/me/zemn/assets/seasonal-heroes/index.js';
 import { seededRandom } from '#root/ts/math/random/seeded.js';
@@ -811,4 +813,70 @@ test('the gallery approach has clear sightlines past the palm and standard lamp'
 			}
 		}
 	}
+});
+
+test.each([groundFloor, firstFloor])('every chamber has a route to the main stair', plan => {
+	const runs = partitions(plan).filter(run => run.door !== undefined);
+	expect(runs).toHaveLength(plan.doors.length);
+	const reached = new Set(['Stair']);
+	for (const _ of plan.rooms) for (const run of runs) {
+		expect(Math.min(run.door!-run.low,run.high-run.door!)).toBeGreaterThan(0.51);
+		if (reached.has(run.a)) reached.add(run.b);
+		if (reached.has(run.b)) reached.add(run.a);
+	}
+	expect(reached).toEqual(new Set(plan.rooms.map(([name])=>name)));
+	for (const [i,a] of plan.rooms.entries()) for (const b of plan.rooms.slice(i+1))
+		expect(a[3]<=b[1] || a[1]>=b[3] || a[4]<=b[2] || a[2]>=b[4]).toBe(true);
+});
+
+test('the study threshold opens into the gallery and the upstairs stairwell stays open', () => {
+	const exterior = new T.Group();
+	buildGardenEntrance(exterior, -0.78);
+	exterior.updateMatrixWorld(true);
+	const ray = new T.Raycaster(new T.Vector3(doorway.x,1.6,shell.north),new T.Vector3(0,0,1),0,2);
+	expect(ray.intersectObject(exterior,true)).toHaveLength(0);
+	ray.ray.origin.set(houseOrigin.x-6.75,2.6,houseOrigin.z+4.3);
+	ray.ray.direction.set(0,1,0);
+	expect(ray.intersectObject(exterior,true)).toHaveLength(0);
+});
+
+test('the nursery, bedroom and guest room windows clear the adjoining roofs', () => {
+	const garden = new T.Group();
+	buildGardenEntrance(garden,-0.78);
+	garden.updateMatrixWorld(true);
+	const openings = [
+		{east:hallWidth,north:3.4,width:2.17,side:true},
+		{east:hallWidth,north:7.9,width:2.17,side:true},
+		{east:hallWidth/2,north:hallDepth,width:1.65,side:false},
+	];
+	for (const {east,north,width,side} of openings) {
+		const outward = new T.Vector3(side ? -1 : 0,0,side ? 0 : 1);
+		for (let i=0; i<=24; i++) {
+			const offset = width*(i/24-0.5);
+			const sill = new T.Vector3(houseOrigin.x-east+(side ? 0 : offset),storey+0.86,
+				houseOrigin.z+north+(side ? offset : 0));
+			// Start beyond the projecting stone sill and check the first metre
+			// of outlook, including the ridge where the porch meets the wall.
+			const ray = new T.Raycaster(sill.addScaledVector(outward,0.12),outward,0,1);
+			expect(ray.intersectObject(garden,true)).toHaveLength(0);
+		}
+	}
+});
+
+test('the first-floor deck stays recessed behind the garden render', () => {
+	const garden = new T.Group();
+	buildGardenEntrance(garden,-0.78);
+	garden.updateMatrixWorld(true);
+	const floors = garden.getObjectByName('Hall and landing')!;
+	for (const x of [12,15,18,21]) {
+		const ray = new T.Raycaster(new T.Vector3(houseOrigin.x-x,storey-0.08,houseOrigin.z-1),
+			new T.Vector3(0,0,1));
+		expect(ray.intersectObject(floors,true)[0]!.distance).toBeCloseTo(1.15,3);
+	}
+});
+
+test('both faces of the drawing room share its lighting', () => {
+	for (const [x,z] of [[3,10.75],[0.35,3.4],[0.35,7.9]] as const)
+		expect(roomAt(groundFloor,x,z)).toBe('Drawing room');
+	expect(roomAt(firstFloor,0.35,7.9)).toBe('Principal bedroom');
 });
