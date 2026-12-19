@@ -114,22 +114,15 @@ jobs:
         if: steps.revision.outputs.current == 'true' && github.event_name == 'workflow_dispatch'
         run: |
           ci/deploy/pulumi-route.sh staging > /dev/null
-          ready_at=0
           for stack in staging prod; do
             bootstrap="monorepo-pulumi-state-$stack"
             aws cloudformation deploy --stack-name "$bootstrap" \
               --template-file ci/deploy/pulumi-state.yml --no-fail-on-empty-changeset
             aws cloudformation update-termination-protection \
               --stack-name "$bootstrap" --enable-termination-protection
-            created=$(aws cloudformation describe-stacks --stack-name "$bootstrap" --query 'Stacks[0].CreationTime' --output text)
-            deadline=$(( $(date -d "$created" +%s) + 900 ))
-            if (( deadline > ready_at )); then ready_at=$deadline; fi
           done
-          remaining=$((ready_at - $(date +%s)))
-          if (( remaining > 0 )); then
-            echo "Waiting $remaining seconds for initial bucket versioning."
-            sleep "$remaining"
-          fi
+          # Allow initial versioning to propagate, including on a replacement bucket.
+          sleep 900
       - name: Read production Pulumi backend
         id: backend
         if: steps.revision.outputs.current == 'true' && github.event_name == 'push'
