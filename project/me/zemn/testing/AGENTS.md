@@ -37,3 +37,7 @@
   invocation to the native executable declared by `pulumi_binary_image`. The
   runner supplies its Lambda Runtime API and Bazel runfiles. Declare runtime
   tools such as FFmpeg in the worker binary’s `data`.
+
+- To capture the journal review images, run `//project/me/zemn/testing/journal_access:journal_access_test`
+  with `--test_env=JOURNAL_REVIEW_SCREENSHOTS=1`. The journal interaction and layout assertions
+  run in presubmit without writing screenshots on success.

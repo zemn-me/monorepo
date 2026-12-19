@@ -16,3 +16,5 @@
 - `benchmark:benchmark_test` measures real loopback WebRTC with the production adapter, without engine assets. Never use virtual timers for throughput or latency measurements.
 
 - Normal integration runs use virtual time. Native Chromium background-throttling measurement is opt-in through `testing:background_scheduling_benchmark`; it is excluded from the normal integration target.
+- To stress timing-sensitive engine changes, run `testing:integration_test`
+  with `--runs_per_test=5 --nocache_test_results`.

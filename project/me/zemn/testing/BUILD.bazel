@@ -61,16 +61,11 @@ bazel_lint(
 ts_project(
     name = "ts",
     srcs = ["browser_test.ts"],
-    data = [
-        "//project/me/zemn:build",
-    ],
     deps = [
-        "//:node_modules/@bazel/runfiles",
         "//:node_modules/@jest/globals",
         "//:node_modules/@types/jest",
         "//:node_modules/@types/node",
         "//:node_modules/@types/selenium-webdriver",
-        "//:node_modules/fast-glob",
         "//:node_modules/jose",
         "//:node_modules/selenium-webdriver",
         "//ts/selenium",

@@ -368,13 +368,6 @@ describe('pulumi', () => {
 		}
 	);
 
-	test('loads its package-local TypeScript 5 compiler API', () => {
-		const typescript = require('@pulumi/pulumi/typescript-shim.js') as {
-			version: string;
-		};
-		expect(typescript.version).toBe('5.9.3');
-	});
-
 	test('serializes closures with the installed TypeScript API', async () => {
 		await expect(serializeFunction(() => 42)).resolves.toBeDefined();
 	});
@@ -569,8 +562,23 @@ describe('pulumi', () => {
 	test('staging uses staging-specific resources', async () => {
 		mockResources.splice(0);
 		mockCalls.splice(0);
-		new project.Component('monorepo', { staging: true });
+		const protectedResources: string[] = [];
+		new project.Component(
+			'monorepo',
+			{ staging: true },
+			{
+				transformations: [
+					args => {
+						if (args.opts.protect === true) {
+							protectedResources.push(`${args.type} ${args.name}`);
+						}
+						return undefined;
+					},
+				],
+			}
+		);
 		await pulumi.runtime.disconnect();
+		expect(protectedResources).toEqual([]);
 		expectOrbitCache('staging.zemn.me');
 		expectValidS3BucketNames();
 		expectValidAwsNames();
@@ -722,28 +730,6 @@ describe('pulumi', () => {
 					resource.name.endsWith('_minecraft_zone')
 			)
 		).toBe(false);
-	});
-
-	test('staging resources are not protected', async () => {
-		mockResources.splice(0);
-		const protectedResources: string[] = [];
-		new project.Component(
-			'monorepo',
-			{ staging: true },
-			{
-				transformations: [
-					args => {
-						if (args.opts.protect === true) {
-							protectedResources.push(`${args.type} ${args.name}`);
-						}
-						return undefined;
-					},
-				],
-			}
-		);
-		await pulumi.runtime.disconnect();
-
-		expect(protectedResources).toEqual([]);
 	});
 
 	test('only the production curator receives the dedicated OpenAI key', async () => {

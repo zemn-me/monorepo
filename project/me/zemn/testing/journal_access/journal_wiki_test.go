@@ -400,6 +400,7 @@ func TestJournalDayNavigationLoadsWithRoute(t *testing.T) {
 // These screenshots use authored fictional content through the normal local
 // sample-data flow, so UI reviews do not require a paid model or private diary.
 func TestJournalReviewScreenshots(t *testing.T) {
+	writeScreenshots := os.Getenv("JOURNAL_REVIEW_SCREENSHOTS") == "1"
 	if err := seedJournalWikiFixture(); err != nil {
 		t.Fatal(err)
 	}
@@ -510,6 +511,9 @@ func TestJournalReviewScreenshots(t *testing.T) {
 		}
 		if overflow, err := driver.ExecuteScript(`return document.documentElement.scrollWidth > innerWidth`, nil); err != nil || overflow == true {
 			t.Fatalf("overflow in %s: %v %v", name, overflow, err)
+		}
+		if !writeScreenshots {
+			return
 		}
 		var data []byte
 		var err error
