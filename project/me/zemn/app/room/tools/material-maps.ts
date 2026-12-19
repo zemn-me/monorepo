@@ -19,7 +19,10 @@ async function writeMaps(folder:string, name:MaterialName) {
 	}
 	const raw={width:size,height:size,channels:3 as const};
 	async function save(file:string) {
-		await sharp(pixels,{raw}).jpeg({quality:88,chromaSubsampling:'4:4:4'}).toFile(join(folder,file+'.jpg'));
+		// Subsampling blends adjacent normal vectors and blunts raised edges.
+		await sharp(pixels,{raw})
+			.avif({ quality: 82, effort: 4, chromaSubsampling: '4:4:4' })
+			.toFile(join(folder,file+'.avif'));
 	}
 	await save(name==='hide'?'hide-rough':name);
 	if(!heights) return;

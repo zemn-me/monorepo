@@ -36,13 +36,14 @@ test('the dressed gate cap has continuous mineral grain across its face', () => 
 });
 
 test('the exported brick normals lean away from the raised face on both texture axes', async () => {
-	const path = fileURLToPath(new URL('../../generated/orchard-brick-normal.jpg', import.meta.url));
+	const path = fileURLToPath(new URL('../../generated/orchard-brick-normal.avif', import.meta.url));
 	const { data, info } = await sharp(path).raw().toBuffer({ resolveWithObject: true });
+	expect([info.width, info.height]).toEqual([1024, 1024]);
 	const height = (x: number, y: number) =>
 		sampleMaterial('orchard-brick', x / info.width, y / info.height).height;
 
 	// Compare opposite sides of a vertical and a horizontal mortar joint.
-	// Image rows increase towards negative V. JPEG loss can perturb neutral
+	// Image rows increase towards negative V. Compression can perturb neutral
 	// channels, so check the direction and a substantial tilt at each edge.
 	for (const [x, y] of [[84, 11], [87, 14], [11, 27], [21, 30]] as const) {
 		const normalX = height(x - 1, y) - height(x + 1, y);

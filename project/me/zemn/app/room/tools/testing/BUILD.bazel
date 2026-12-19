@@ -31,7 +31,7 @@ jest_test(
     name = "tests",
     srcs = ["material_fields_test.js"],
     data = [
-        "//project/me/zemn/app/room:generated/orchard-brick-normal.jpg",
+        "//project/me/zemn/app/room:generated/orchard-brick-normal.avif",
         "//project/me/zemn/app/room/terrain:farway-fieldwork.webp",
         "//project/me/zemn/app/room/terrain:farway-haycut.webp",
     ],

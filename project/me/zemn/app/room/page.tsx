@@ -1,9 +1,16 @@
 import { Suspense } from 'react';
 import { Await, type ClientLoaderFunctionArgs, useLoaderData } from 'react-router';
+import * as assets from './assets.js';
 import { Room, RoomFallback } from './Room.js';
 
 export { ErrorBoundary } from '#root/ts/remix/error.js';
 export { RoomFallback as HydrateFallback } from './Room.js';
+
+// Start the largest material downloads while the renderer and catalogue load.
+export function links() {
+	return [assets.hideNormal, assets.orchardGrassNormal, assets.orchardPathNormal, assets.orchardBrickNormal]
+		.map(href => ({ rel: 'preload', as: 'image', fetchPriority: 'low', crossOrigin: 'anonymous', href } as const));
+}
 
 async function prepareRoom(signal: AbortSignal) {
 	const [{ createReadingRoom }, { createStudyAudio }] = await Promise.all([

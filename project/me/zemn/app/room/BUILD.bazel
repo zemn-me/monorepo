@@ -5,6 +5,8 @@ load("//md:rules.bzl", "md_files")
 load("//ts:rules.bzl", "ts_project")
 load("//ts/remix:public_assets.bzl", "hashed_public_assets")
 
+# gazelle:resolve typescript ./assets.js //project/me/zemn/app/room:asset_urls
+
 SURFACES = [
     "floorboards",
     "leather",
@@ -20,22 +22,22 @@ genrule(
 )
 
 MATERIAL_MAPS = {
-    "generated/bank-stone-normal.jpg": "bankStoneNormal",
-    "generated/bank-stone.jpg": "bankStone",
-    "generated/barn-boards.jpg": "barnBoards",
-    "generated/barn-slate.jpg": "barnSlate",
-    "generated/gate-sandstone.jpg": "gateSandstone",
-    "generated/hide-nor_gl.jpg": "hideNormal",
-    "generated/hide-rough.jpg": "hideRoughness",
-    "generated/orchard-brick-normal.jpg": "orchardBrickNormal",
-    "generated/orchard-brick.jpg": "orchardBrick",
-    "generated/orchard-grass-normal.jpg": "orchardGrassNormal",
-    "generated/orchard-grass.jpg": "orchardGrass",
-    "generated/orchard-path-normal.jpg": "orchardPathNormal",
-    "generated/orchard-path.jpg": "orchardPath",
-    "generated/plotting-oak.jpg": "plottingOak",
-    "generated/walnut-veneer.jpg": "cabinetWalnut",
-    "generated/weathered-shed-wood.jpg": "shedWood",
+    "generated/bank-stone-normal.avif": "bankStoneNormal",
+    "generated/bank-stone.avif": "bankStone",
+    "generated/barn-boards.avif": "barnBoards",
+    "generated/barn-slate.avif": "barnSlate",
+    "generated/gate-sandstone.avif": "gateSandstone",
+    "generated/hide-nor_gl.avif": "hideNormal",
+    "generated/hide-rough.avif": "hideRoughness",
+    "generated/orchard-brick-normal.avif": "orchardBrickNormal",
+    "generated/orchard-brick.avif": "orchardBrick",
+    "generated/orchard-grass-normal.avif": "orchardGrassNormal",
+    "generated/orchard-grass.avif": "orchardGrass",
+    "generated/orchard-path-normal.avif": "orchardPathNormal",
+    "generated/orchard-path.avif": "orchardPath",
+    "generated/plotting-oak.avif": "plottingOak",
+    "generated/walnut-veneer.avif": "cabinetWalnut",
+    "generated/weathered-shed-wood.avif": "shedWood",
 }
 
 genrule(
@@ -122,8 +124,8 @@ hashed_public_assets(
         ":apple-tree.glb": "appleTree",
         ":dairy-cow-near.glb": "dairyCowNear",
         ":dairy-cow-far.glb": "dairyCowFar",
-        "@farway_sentinel_spring//file": "farwayFields",
-        "@farway_sentinel_summer//file": "farwayHay",
+        "//project/me/zemn/app/room/terrain:farway-spring.avif": "farwayFields",
+        "//project/me/zemn/app/room/terrain:farway-summer.avif": "farwayHay",
         "//project/me/zemn/app/room/terrain:farway-fieldwork.webp": "farwayFieldwork",
         "//project/me/zemn/app/room/terrain:farway-haycut.webp": "farwayHaycut",
         ":thorn-leaves.png": "thornLeaves",
@@ -161,6 +163,7 @@ ts_project(
     assets = ["style.module.css"],
     visibility = ["//:__subpackages__"],
     deps = [
+        ":asset_urls",
         ":style_module_css",
         "//:node_modules/@tanstack/react-query",
         "//:node_modules/@types/node",
