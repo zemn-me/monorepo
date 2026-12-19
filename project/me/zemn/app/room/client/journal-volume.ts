@@ -135,5 +135,6 @@ function printedSpreads(paragraphs: readonly string[], label: string) {
 	});
 	for (let j = 0; j < lines.length; j += 28)
 		result.push({ label, pages: [lines.slice(j, j + 14), lines.slice(j + 14, j + 28)] });
+	if (result.length) result[0]!.flow = { paragraphs, count: result.length };
 	return result;
 }

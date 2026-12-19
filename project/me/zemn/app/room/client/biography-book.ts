@@ -27,12 +27,11 @@ export function placeBiography(
 	const spreads = [
 		endpaper(),
 		titleLeaf(workshop.text('Biography'), profile.author),
-		...paginate(measure, profile.author, profile.biography),
-		...paginate(
-			measure,
-			workshop.text('Correspondence'),
-			profile.links
-		),
+		...paginate(measure, profile.author, [
+			...profile.biography,
+			{ heading: workshop.text('Correspondence') },
+			...profile.links,
+		]),
 		endpaper(),
 	];
 	const ed = {

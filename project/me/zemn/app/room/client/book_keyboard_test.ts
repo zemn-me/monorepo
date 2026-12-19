@@ -128,7 +128,7 @@ function expectReadingSize(reader: ReturnType<typeof createBookHandling>, eye: T
 }
 
 test('the private wiki opens selected articles, follows printed references and discards late print on credential change', async () => {
-	const { reader, ink, positions, frame, workshop, eye, close } = readingDesk({clientHeight: 820});
+	const { reader, ink, positions, fonts, frame, workshop, eye, close } = readingDesk({clientHeight: 820});
 	eye.fov = 60;
 	eye.aspect = 1323 / 820;
 	eye.updateProjectionMatrix();
@@ -174,11 +174,13 @@ test('the private wiki opens selected articles, follows printed references and d
 		reader.turnPage(1); frame(); reader.turnPage(1); frame(); reader.turnPage(1); frame();
 		await Promise.resolve(); frame();
 		expect(requests).toEqual(['garden']);
-		expectReadingSize(reader, eye, workshop.scene, 820, directoryTypePixels);
+		expectReadingSize(reader, eye, workshop.scene, 820, Number.parseFloat(fonts.get('Garden')!));
 		expect(reader.readKey('ArrowDown')).toBe('Garden · 6');
 		reader.turnPage(1); frame();
 		expect(ink).toContain('Beyond the stacks.');
-		expectReadingSize(reader, eye, workshop.scene, 820, bodyTypePixels);
+		const type = Number.parseFloat(fonts.get('Beyond the stacks.')!);
+		expect(type).toBeLessThan(bodyTypePixels);
+		expectReadingSize(reader, eye, workshop.scene, 820, type);
 		for (let i = 0; i < book.userData.edition.spreads.length && !ink.includes('See also'); i++) {
 			reader.turnPage(1); frame();
 		}
@@ -1077,5 +1079,39 @@ test('a corner index link returns across a long book within a second', () => {
 		const now = performance.now();
 		for (let i = 1; i < 60; i++) reader.animate(now + 16 * i);
 		expect(current).toBe(1);
+	} finally { close(); }
+});
+
+test('a wider display reflows a chapter, preserves the current passage and renumbers its index', () => {
+	const viewport = { clientHeight: 844 };
+	const { book, context, eye, reader, frame, openToFirstSpread, ink, positions, close } = readingDesk(viewport);
+	const paragraphs = Array.from({ length: 130 }, (_, i) => 'Paragraph ' + i);
+	const chapter = paginate(context, 'Letters', paragraphs);
+	const final = 2 + chapter.length;
+	const contents = [{ label: 'Index', pages: [], directory: [[{ label: 'Afterword', targets: [final] }]] },
+		...chapter, { label: 'Afterword', pages: [['Final passage']] }];
+	book.userData.edition = edition('letters', contents, 'journal');
+	eye.aspect = 390 / 844;
+	eye.updateProjectionMatrix();
+	try {
+		openToFirstSpread();
+		for (let i = 0; i < 4; i++) { reader.turnPage(1); frame(); }
+		ink.length = 0;
+		viewport.clientHeight = 1080;
+		eye.aspect = 1920 / 1080;
+		eye.updateProjectionMatrix();
+		frame();
+		const visible = ink.filter(s => s.startsWith('Paragraph'));
+		expect(visible.length).toBeGreaterThan(14);
+		expect(visible).toContain('Paragraph 14');
+		reader.readKey('Home');
+		const now = performance.now();
+		for (let i = 1; i <= 60; i++) reader.animate(now + i * 16);
+		const [x, y] = positions.get('Afterword')!;
+		expect(Number(ink.at(-1))).toBeLessThan(2 * final);
+		reader.readSpread((x + 2) / 1536, 1 - (y - 5) / 864);
+		for (let i = 1; i <= 60; i++) reader.animate(now + 1000 + i * 16);
+		expect(ink).toContain('Final passage');
+		expect(book.userData.edition.spreads[1].directory[0][0].targets).toEqual([final]);
 	} finally { close(); }
 });

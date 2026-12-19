@@ -1,5 +1,6 @@
 import { createEndpaperPrinter } from './endpaper.js';
-import { bodyTypePixels, type BookSpread } from './book-layout.js';
+import { layoutBook } from './reading-layout.js';
+import { bodyTypePixels, lineHeight, type BookSpread } from './book-layout.js';
 import { detailTypePixels, directoryTypePixels, printBookMatter, type PrintedLink } from './book-printing.js';
 import type { StudyAudio } from './room-audio.js';
 import { frameReadingSurface } from './reading-distance.js';
@@ -79,15 +80,27 @@ export function createBookHandling(
 	let keyboardLinks: PrintedLink[] = [];
 	let selectedLink = -1;
 	let directory = -1;
+	let layout = layoutBook([], bodyTypePixels);
+	function displayType() {
+		if (session) return bodyTypePixels;
+		maxBodyPixels = parseFloat(globalThis.getComputedStyle?.(document.body).fontSize)
+			|| parseFloat(globalThis.getComputedStyle?.(document.documentElement).fontSize) || 16;
+		if (camera.aspect < 1) return bodyTypePixels;
+		// Reserve margins for the binding and the foreshortened far edge.
+		// Limit line length on very large monitors.
+		const pageHeight = Math.max(1, viewport.clientHeight * Math.min(0.78, camera.aspect * 0.48));
+		return T.MathUtils.clamp(Math.ceil(maxBodyPixels * sheet.height / pageHeight), 16, bodyTypePixels);
+	}
 	function bindSpreads(next: BookSpread[]) {
-		spreads = next;
+		layout = layoutBook(next, displayType());
+		spreads = layout.spreads;
 		const heading = workshop.text('Index');
 		const index = spreads.findIndex(s => s.directory && s.label === heading);
 		directory = index < 0 ? spreads.findIndex(s => s.directory) : index;
 	}
 	function printHeld() {
 		if (!source) return;
-		binding.configure(source, spreadIndex);
+		binding.configure(source, spreadIndex, spreads.length);
 		let smallestType = detailTypePixels;
 		sheet.redraw(c => {
 			linkAreas.length = 0;
@@ -103,14 +116,14 @@ export function createBookHandling(
 			if (selected) {
 				c.strokeStyle = '#234f79';
 				c.lineWidth = 3;
-				c.strokeRect(selected.x - 2, selected.y - 2, selected.width + 4, 46);
+				c.strokeRect(selected.x - 2, selected.y - 2, selected.width + 4, (selected.height ?? 42) + 4);
 			}
 		});
 		if (smallestType !== printedType || framedOpening !== spreads[spreadIndex]) {
 			printedType = smallestType;
 			if (screenFrame) frameScreenBook();
 		}
-		source.userData.readRegisterPage?.(spreadIndex);
+		source.userData.readRegisterPage?.(layout.original[spreadIndex]);
 	}
 	function drawSpread(
 		c: CanvasRenderingContext2D,
@@ -147,7 +160,7 @@ export function createBookHandling(
 	function drawContents(c: CanvasRenderingContext2D, entry: BookSpread, index: number, links?: PrintedLink[]) {
 		if (!source) return;
 		const editionId: string = source.userData.edition.id;
-		const matterType = printBookMatter(c, entry, index, () => endpapers.draw(c, editionId, index === spreads.length - 1), links);
+		const matterType = printBookMatter(c, entry, index, () => endpapers.draw(c, editionId, index === spreads.length - 1), links, Math.min(directoryTypePixels, layout.runningType));
 		if (matterType !== undefined) return matterType;
 		if (entry.plate) c.drawImage(entry.plate(), 77, 128, 614, 614);
 		if (entry.reference) {
@@ -164,16 +177,18 @@ export function createBookHandling(
 			const x = 58 + j * 768;
 			c.fillStyle = '#756348';
 			c.font = '24px Georgia';
-			c.fillText(entry.label, x, 62, 648);
+			c.fillText(j ? entry.rightLabel ?? entry.label : entry.label, x, 62, 648);
 			c.strokeStyle = '#b29e79';
 			c.beginPath();
 			c.moveTo(x, 83);
 			c.lineTo(x + 645, 83);
 			c.stroke();
 			c.fillStyle = '#292b25';
-			c.font = bodyTypePixels + 'px Georgia';
+			const typeSize = entry.typeSize ?? bodyTypePixels;
+			const leading = lineHeight(typeSize);
+			c.font = typeSize + 'px Georgia';
 			entry.pages[j]!.forEach((line, i) => {
-				const baseline = 152 + i * 45;
+				const baseline = 152 + i * leading;
 				c.fillText(line, x, baseline, 645);
 				const link = entry.links?.find(link => link.page === j && link.line === i);
 				if (link) {
@@ -181,7 +196,7 @@ export function createBookHandling(
 					c.fillRect(x, baseline + 5, width, 1.5);
 					links?.push({
 						x,
-						y: baseline - 32,
+						y: baseline - typeSize, height: leading,
 						width,
 						href: link.href,
 						folio: link.folio,
@@ -190,7 +205,7 @@ export function createBookHandling(
 				}
 			});
 			if (entry.closingRule && !entry.pages[j + 1]?.length) {
-				c.fillRect(x + 219, 152 + (entry.pages[j]!.length - 1) * 45 + 26, 207, 2);
+				c.fillRect(x + 219, 152 + (entry.pages[j]!.length - 1) * leading + 26, 207, 2);
 			}
 			c.font = '23px Georgia';
 			if (spreads.length > 1 && 2 * index + j > 0)
@@ -242,7 +257,8 @@ export function createBookHandling(
 		referenceFolio = undefined;
 		openRequested = false;
 		lastTap = -Infinity;
-		spreads = [];
+		layout = layoutBook([], bodyTypePixels);
+		spreads = layout.spreads;
 		source = null;
 		if (screenFrame) setNear(roomNear);
 		screenFrame = undefined;
@@ -332,7 +348,7 @@ export function createBookHandling(
 		const single = framing === 'auto' && screenAspect < 1 && !!opening &&
 			!opening.titleLeaf && !opening.plate && !opening.directory && opening.pages.some(hasText);
 		const mode = single ? 'page' : framing === 'zoom' ? 'zoom' : 'fit';
-		const runningType = opening?.directory ? directoryTypePixels : bodyTypePixels;
+		const runningType = opening?.directory ? Math.min(directoryTypePixels, layout.runningType) : layout.runningType;
 		const type = mode === 'fit' || (single && !opening.diary) ? runningType : printedType;
 		const frame = frameReadingSurface({
 			width: 2 * ed.width, height: ed.height, typeHeight: ed.trimHeight * type / sheet.height, mode,
@@ -345,26 +361,20 @@ export function createBookHandling(
 		if (!source) return;
 		const ed = source.userData.edition;
 		const resized = screenAspect !== camera.aspect || screenHeight !== viewport.clientHeight;
-		if (!screenFrame || resized) {
-			// Preserve folios, bound thickness and links across displays. Size the
-			// printed sheet in CSS units, independently of device pixel ratio.
-			maxBodyPixels = parseFloat(globalThis.getComputedStyle?.(document.body).fontSize)
-				|| parseFloat(globalThis.getComputedStyle?.(document.documentElement).fontSize) || 16;
-		}
 		screenHeight = Math.max(1, viewport.clientHeight);
 		screenAspect = camera.aspect;
-		const layout = layoutOpening(source, spreads[spreadIndex]);
-		focusPage = layout.single;
+		const opening = layoutOpening(source, spreads[spreadIndex]);
+		focusPage = opening.single;
 		// Turning another leaf of the same size does not move the reader.
 		// Avoid nine scene-wide raycasts on every turn.
-		if (!resized && screenFrame && layout.frame.distance === screenFrame.distance &&
-			layout.frame.pitch === screenFrame.pitch && layout.frame.panX === screenFrame.panX &&
-			layout.frame.panY === screenFrame.panY && layout.frame.scale === screenFrame.scale) {
+		if (!resized && screenFrame && opening.frame.distance === screenFrame.distance &&
+			opening.frame.pitch === screenFrame.pitch && opening.frame.panX === screenFrame.panX &&
+			opening.frame.panY === screenFrame.panY && opening.frame.scale === screenFrame.scale) {
 			alignOpening();
 			screenPose();
 			return;
 		}
-		screenFrame = layout.frame;
+		screenFrame = opening.frame;
 		// Probe the far face of the entire pan envelope once. Every pose during
 		// a drag shares the resulting clearance and the same apparent type size.
 		const { distance, scale, pitch, panX, panY } = screenFrame;
@@ -499,23 +509,33 @@ export function createBookHandling(
 		sound.book(contact, ed.grams, settingDown);
 	}
 	function syncRegisterPages(now: number) {
-		if (!source?.userData.canRead || spreads === source.userData.edition.spreads) return;
-		// Keep the reader on the same leaf when a chapter or its index grows.
+		if (!source) return;
 		const next: BookSpread[] = source.userData.edition.spreads;
-		const firstContent = (book: BookSpread[]) => book.findIndex(s => !s.endpaper && !s.titleLeaf && !s.directory);
-		const first = firstContent(spreads);
+		const resized = screenFrame && (camera.aspect !== screenAspect || Math.max(1, viewport.clientHeight) !== screenHeight);
+		if (!resized && layout.source === next) return;
+		const previous = layout;
+		bindSpreads(next);
+		// Keep the opening containing the old first character. Dynamically
+		// printed chapters retain their first leaf even when the index grows.
 		function relocate(index: number) {
-			const leaf = spreads[index];
-			const retained = leaf ? next.indexOf(leaf) : -1;
-			return retained >= 0 ? retained : first >= 0 && index >= first ? index + firstContent(next) - first : index;
+			const anchor = previous.anchors[index];
+			if (!anchor) return index;
+			const retained = layout.anchors.findLastIndex(a =>
+				a.section === anchor.section && a.offset <= anchor.offset);
+			if (retained >= 0) return retained;
+			// The key register can replace every object when adding index rows.
+			const firstContent = (book: BookSpread[]) => book.findIndex(s => !s.endpaper && !s.titleLeaf && !s.directory);
+			const first = firstContent(previous.spreads);
+			return first >= 0 && index >= first ? index + firstContent(spreads) - first : index;
 		}
 		const shifted = relocate(spreadIndex) - spreadIndex;
 		spreadIndex += shifted;
 		for (let i = 0; i < pendingSpreads.length; i++) pendingSpreads[i] = pendingSpreads[i]! + shifted;
 		if (referenceFolio !== undefined)
 			referenceFolio = 2 * relocate(Math.floor(referenceFolio / 2)) + referenceFolio % 2;
-		bindSpreads(next);
+		selectedLink = -1;
 		spreadIndex = Math.min(spreadIndex, spreads.length - 1);
+		framedOpening = undefined;
 		printHeld();
 		if (waitingForNextSpread && !returnRequested) {
 			waitingForNextSpread = false;
@@ -525,10 +545,6 @@ export function createBookHandling(
 	function animate(now: number) {
 		if (!retainReadableBook()) return;
 		if (!leaf) syncRegisterPages(now);
-		if (screenFrame && (camera.aspect !== screenAspect || Math.max(1, viewport.clientHeight) !== screenHeight)) {
-			clearLink();
-			frameScreenBook();
-		}
 		if (source) {
 			const back = endpapers.advance();
 			if (back !== undefined && !leaf && spreads[spreadIndex]?.endpaper &&
@@ -589,8 +605,8 @@ export function createBookHandling(
 				syncRegisterPages(now);
 				const riffleContinues = referenceFolio !== undefined && referencedSpread() !== spreadIndex;
 				if (source && (pendingSpreads.length || riffleContinues)) {
-					binding.configure(source, spreadIndex);
-					source.userData.readRegisterPage?.(spreadIndex);
+					binding.configure(source, spreadIndex, spreads.length);
+					source.userData.readRegisterPage?.(layout.original[spreadIndex]);
 					if (startNextLeaf(now, true)) return;
 				}
 				finishLeaf();
@@ -618,7 +634,7 @@ export function createBookHandling(
 			return;
 		}
 		if (spreads[next]?.loading === 'continuation') {
-			source?.userData.readRegisterPage?.(next);
+			source?.userData.readRegisterPage?.(layout.original[next]);
 			waitingForNextSpread = true;
 			return;
 		}
@@ -777,7 +793,7 @@ export function createBookHandling(
 				x >= area.x &&
 				x <= area.x + area.width &&
 				y >= area.y &&
-				y <= area.y + 42
+				y <= area.y + (area.height ?? 42)
 		);
 		if (link) {
 			follow(link);
