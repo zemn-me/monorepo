@@ -43,7 +43,6 @@ import { buildReadingLights } from './reading-lights.js';
 import { buildBureauLight } from './bureau-light.js';
 import { buildBookcase } from './bookcase.js';
 import { buildWritingTable } from './writing-table.js';
-import { connectAccelerometer } from './accelerometer.js';
 import { buildInstrumentPanel } from './instrument-panel.js';
 import { rasterizeSvg } from './svg-image.js';
 import { buildClock, connectClockDoor } from './clock.js';
@@ -66,7 +65,6 @@ export async function createReadingRoom(
 		shield: SVGSVGElement;
 		profile: RoomProfile & { initials: string };
 		languages: readonly string[];
-		motionPermission: Promise<boolean>;
 		getEnvironment: () => LocalEnvironment;
 		onFirstFrame: () => void;
 		drawerAccess: RegisterAccess;
@@ -212,11 +210,6 @@ export async function createReadingRoom(
 	record('table', () => buildWritingTable(workshop, hide, targets, plottingOak));
 	layCabinetCable(workshop);
 	const instruments = buildInstrumentPanel(workshop, targets);
-	const accelerometer = connectAccelerometer(
-		workshop,
-		targets,
-		controls.motionPermission
-	);
 	const clock = record('clock', () => buildClock(workshop, logo, cabinetWalnut));
 	const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 	const clockControls: ReturnType<typeof connectClockDoor>[] = [];
@@ -334,7 +327,6 @@ export async function createReadingRoom(
 		lighting.animate(now);
 		for (const sashWindow of windows) sashWindow.advance(dt);
 		instruments.advance(dt);
-		accelerometer?.animate(dt);
 		const date = new Date(),
 			tick = Math.floor(date.getTime() / 60000);
 		const environment = controls.getEnvironment();
@@ -475,7 +467,6 @@ export async function createReadingRoom(
 		disconnectShadows();
 		for (const control of clockControls) control.disconnect();
 		instruments.disconnect();
-		accelerometer?.disconnect();
 		sound?.close();
 		reading.close();
 		letter.dispose();

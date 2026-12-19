@@ -12,7 +12,6 @@ load("//ts:rules.bzl", "jest_test", "ts_project")
 ts_project(
     name = "client",
     srcs = [
-        "accelerometer.ts",
         "animal-carpet.ts",
         "appointment-diary.ts",
         "architecture.ts",
@@ -185,7 +184,6 @@ bazel_lint(
 filegroup(
     name = "all_ts_srcs",
     srcs = [
-        "accelerometer.ts",
         "animal-carpet.ts",
         "appointment-diary.ts",
         "appointment_diary_test.ts",
