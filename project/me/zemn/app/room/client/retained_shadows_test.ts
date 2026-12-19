@@ -337,7 +337,7 @@ test('a scissored shadow redraw exposes the receiver and preserves the rest of t
 	}
 	caster(29,9,-7,16,8);
 	const moving = caster(26,9,-3,4,4);
-	caster(5,24,-5,6,4);
+	const second = caster(5,24,-5,6,4);
 	const wideRail = caster(30,23,-5,56,1);
 
 	// Model the framebuffer operations used by Three's PCF pass. Binding a
@@ -400,6 +400,8 @@ test('a scissored shadow redraw exposes the receiver and preserves the rest of t
 	}
 
 	const retained = framebuffer(), full = framebuffer();
+	retained.renderer.shadowMap.autoUpdate = true;
+	light.shadow.autoUpdate = false;
 	retainRoomShadows(retained.renderer,scene,[light]);
 	retained.render();
 	const oldPixel = 9*width+26, newPixel = 9*width+33, untouched = 24*width+5;
@@ -415,5 +417,15 @@ test('a scissored shadow redraw exposes the receiver and preserves the rest of t
 	expect(retained.clears[untouched]).toBe(0);
 	expect(full.draws.has(wideRail)).toBe(true);
 	expect(retained.draws.has(wideRail)).toBe(false);
+	expect(retained.depths).toEqual(full.depths);
+
+	// Two distant motions leave the static depth columns between them intact.
+	second.position.x += 2;
+	moving.position.x -= 3;
+	retained.render();
+	full.render();
+	expect(retained.clears[16*width+20]).toBe(0);
+	expect(retained.clears[untouched]).toBe(1);
+	expect(retained.clears[newPixel]).toBe(1);
 	expect(retained.depths).toEqual(full.depths);
 });
