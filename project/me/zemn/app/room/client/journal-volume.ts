@@ -109,8 +109,10 @@ export function journalSpreads(volume: JournalVolume, entries: readonly Transcri
 		rows.push({ label, spread: spreads.length });
 		const summary = part.summarySpreads ? entry.paragraphs.slice(0, 1) : [];
 		const text = part.summarySpreads ? entry.paragraphs.slice(1) : entry.paragraphs;
-		const summaryPages = printedSpreads(summary, label + ' · ' + translate('AI-generated summary'));
+		const summaryPages = printedSpreads(summary, label + ' · ' + translate('Summary'));
 		const body = printedSpreads(text, label);
+		const finalSummary = summaryPages.at(-1);
+		if (finalSummary && body.length) finalSummary.closingRule = true;
 		const length = entry.paragraphs.reduce((n, p) => n + Array.from(p.replace(/\p{White_Space}/gu, '')).length, 0);
 		if (summaryPages.length !== part.summarySpreads || body.length + summaryPages.length !== part.spreads ||
 			length !== part.endCharacter - part.firstCharacter) throw new JournalInventoryChanged();
@@ -133,5 +135,6 @@ function printedSpreads(paragraphs: readonly string[], label: string) {
 	});
 	for (let j = 0; j < lines.length; j += 28)
 		result.push({ label, pages: [lines.slice(j, j + 14), lines.slice(j + 14, j + 28)] });
+	if (result.length) result[0]!.flow = { paragraphs, count: result.length };
 	return result;
 }

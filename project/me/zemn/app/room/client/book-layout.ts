@@ -1,8 +1,15 @@
+type Paragraph = string | { label: string; href: string } | { heading: string };
+
 export interface BookSpread {
+	// Only the first spread carries the source of a complete section.
+	flow?: { paragraphs: readonly Paragraph[]; count: number };
+	typeSize?: number;
+	rightLabel?: string;
 	label: string;
 	pages: string[][];
 	titleLeaf?: boolean;
 	diary?: boolean;
+	closingRule?: boolean;
 	loading?: boolean | 'continuation';
 	reference?: { label: string; href: string } | undefined;
 	links?: { page: number; line: number; label: string; href: string; folio?: number | undefined }[];
@@ -59,24 +66,38 @@ export const bodyTypePixels = 35;
 export function paginate(
 	c: CanvasRenderingContext2D,
 	label: string,
-	paragraphs: (string | { label: string; href: string })[]
+	paragraphs: readonly Paragraph[],
+	typeSize = bodyTypePixels
 ): BookSpread[] {
-	c.font = bodyTypePixels + 'px Georgia';
+	c.font = typeSize + 'px Georgia';
+	const rows = Math.floor(610 / lineHeight(typeSize)) + 1;
 	const result: BookSpread[] = [];
 	let position = 0;
 	for (const paragraph of paragraphs) {
+		if (typeof paragraph !== 'string' && 'heading' in paragraph) {
+			position = Math.ceil(position / rows) * rows;
+			label = paragraph.heading;
+			continue;
+		}
 		const link = typeof paragraph === 'string' ? undefined : paragraph;
 		for (const line of [...wrap(c, typeof paragraph === 'string' ? paragraph : paragraph.label, 643), '']) {
-			const page = Math.floor(position / 14) % 2;
-			const row = position++ % 14;
-			if (page === 0 && row === 0) result.push({ label, pages: [] });
+			const page = Math.floor(position / rows) % 2;
+			const row = position++ % rows;
+			if (page === 0 && row === 0) result.push({ label, pages: [], typeSize });
 			const spread = result.at(-1)!;
-			if (row === 0) spread.pages.push([]);
+			if (row === 0) {
+				spread.pages.push([]);
+				if (page && label !== spread.label) spread.rightLabel = label;
+			}
 			spread.pages[page]!.push(line);
 			if (line && link) (spread.links ??= []).push({ ...link, page, line: row });
 		}
 	}
+	if (result.length) result[0]!.flow = { paragraphs, count: result.length };
 	return result;
+}
+export function lineHeight(typeSize: number) {
+	return Math.ceil(45 * typeSize / bodyTypePixels);
 }
 export function endpaper(): BookSpread {
 	return { label: '', pages: [[], []], endpaper: true };

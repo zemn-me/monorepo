@@ -3,15 +3,17 @@ import { wrap } from './book-layout.js';
 
 // All fixed-size inscriptions are at least as large as the index details.
 export const detailTypePixels = 22;
-const directoryTypePixels = 27;
+export const directoryTypePixels = 27;
 
 export interface PrintedLink {
 	label: string;
 	x: number;
 	y: number;
 	width: number;
+	height?: number;
 	href?: string;
 	folio?: number;
+	shortcut?: boolean;
 }
 
 export function printBookMatter(
@@ -19,7 +21,8 @@ export function printBookMatter(
 	spread: BookSpread,
 	index: number,
 	drawEndpaper: () => void,
-	links?: PrintedLink[]
+	links?: PrintedLink[],
+	directorySize = directoryTypePixels,
 ) {
 	let smallestType = detailTypePixels;
 	c.save();
@@ -74,13 +77,13 @@ export function printBookMatter(
 		c.textAlign = 'left';
 		rows.forEach((row, i) => {
 			const y = 164 + i * 108;
-			c.font = directoryTypePixels + 'px Georgia';
+			c.font = directorySize + 'px Georgia';
 			const folios = row.targets.map(t => 2 * t + (row.side ?? 0));
 			const fields = folios.map(f => c.measureText(String(f)).width + 20);
 			const refWidth = fields.reduce((sum, w) => sum + w, 0);
 			const textWidth = 632 - refWidth - 22;
 			const lines = wrap(c, row.label, textWidth);
-			const fontSize = Math.max(1, Math.min(directoryTypePixels, Math.floor(54 / lines.length)));
+			const fontSize = Math.max(1, Math.min(directorySize, Math.floor(54 / lines.length)));
 			smallestType = Math.min(smallestType, fontSize);
 			c.font = fontSize + 'px Georgia';
 			lines.forEach((line, j) =>
@@ -98,7 +101,7 @@ export function printBookMatter(
 				c.fillStyle = '#362e23';
 			}
 			let refX = x + 640 - refWidth;
-			c.font = directoryTypePixels + 'px Georgia';
+			c.font = directorySize + 'px Georgia';
 			for (const [k, folio] of folios.entries()) {
 				c.fillText(String(folio), refX, y);
 				links?.push({

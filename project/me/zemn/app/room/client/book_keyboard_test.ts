@@ -1,3 +1,4 @@
+import { directoryTypePixels } from './book-printing.js';
 import { visitorLayer } from './visitor-layer.js';
 import { windowReflection } from './window-weather.js';
 import { openWikiBook } from './wiki-book.js';
@@ -8,7 +9,7 @@ import { buildBookcase } from './bookcase.js';
 import { createBookHandling } from './book-handling.js';
 import { createSceneWorkshop } from './scene-workshop.js';
 import { annualVolumes } from './book-matter.js';
-import { edition, paginate, type BookSpread } from './book-layout.js';
+import { bodyTypePixels, edition, paginate, type BookSpread } from './book-layout.js';
 import { desktopWalk } from './desktop-walk.js';
 
 test('only unmodified reading arrows turn a held book, leaving form and browser navigation available', () => {
@@ -106,20 +107,28 @@ function readingDesk(viewport = { clientHeight: 768 }) {
 	return { book, stage, canvas, context, eye, ink, positions, fonts, turningFaces, frame, controls, reader, workshop: w, openToFirstSpread, close };
 }
 
-function expectReadingSize(reader: ReturnType<typeof createBookHandling>, eye: T.PerspectiveCamera, scene: T.Scene) {
+function expectReadingSize(reader: ReturnType<typeof createBookHandling>, eye: T.PerspectiveCamera, scene: T.Scene, height: number, type: number) {
 	scene.updateMatrixWorld(true);
 	const corners = new T.Box2();
 	for (const x of [-0.31, 0.31]) for (const y of [-0.175, 0.175]) {
 		const point = reader.spread.localToWorld(new T.Vector3(x, y, 0)).project(eye);
 		corners.expandByPoint(new T.Vector2(point.x, point.y));
 	}
-	const size = corners.getSize(new T.Vector2());
-	expect(Math.max(size.x, size.y) / 2).toBeGreaterThan(0.8);
+	if (eye.aspect >= 1) {
+		// Measure the type directly. A fixed viewport fraction over-enlarges
+		// the text as the display grows.
+		const y = (v: number) => reader.spread.localToWorld(new T.Vector3(0, v, 0)).project(eye).y;
+		const em = (y(0) - y(-0.35 * type / 864)) * height / 2;
+		expect(Math.abs(em - 16)).toBeLessThan(0.5);
+	} else {
+		const size = corners.getSize(new T.Vector2());
+		expect(Math.max(size.x, size.y) / 2).toBeGreaterThan(0.8);
+	}
 	expect(Math.max(-corners.min.x, -corners.min.y, corners.max.x, corners.max.y)).toBeLessThan(0.94);
 }
 
 test('the private wiki opens selected articles, follows printed references and discards late print on credential change', async () => {
-	const { reader, ink, positions, frame, workshop, eye, close } = readingDesk({clientHeight: 820});
+	const { reader, ink, positions, fonts, frame, workshop, eye, close } = readingDesk({clientHeight: 820});
 	eye.fov = 60;
 	eye.aspect = 1323 / 820;
 	eye.updateProjectionMatrix();
@@ -165,11 +174,13 @@ test('the private wiki opens selected articles, follows printed references and d
 		reader.turnPage(1); frame(); reader.turnPage(1); frame(); reader.turnPage(1); frame();
 		await Promise.resolve(); frame();
 		expect(requests).toEqual(['garden']);
-		expectReadingSize(reader, eye, workshop.scene);
+		expectReadingSize(reader, eye, workshop.scene, 820, Number.parseFloat(fonts.get('Garden')!));
 		expect(reader.readKey('ArrowDown')).toBe('Garden · 6');
 		reader.turnPage(1); frame();
 		expect(ink).toContain('Beyond the stacks.');
-		expectReadingSize(reader, eye, workshop.scene);
+		const type = Number.parseFloat(fonts.get('Beyond the stacks.')!);
+		expect(type).toBeLessThan(bodyTypePixels);
+		expectReadingSize(reader, eye, workshop.scene, 820, type);
 		for (let i = 0; i < book.userData.edition.spreads.length && !ink.includes('See also'); i++) {
 			reader.turnPage(1); frame();
 		}
@@ -267,24 +278,30 @@ test('queued manual turns traverse newly printed leaves in order', () => {
 	} finally { close(); }
 });
 
-test('a folio jump resumes past a slowly printed intervening wiki chapter', () => {
-	const { book, reader, ink, openToFirstSpread, frame, close } = readingDesk();
+test('a wiki folio and Home skip an intervening article that has not loaded', () => {
+	const { book, reader, ink, openToFirstSpread, close } = readingDesk();
 	const directory = { label: 'Index', pages: [[]], directory: [[{ label: 'Final article', targets: [3] }]] };
 	const waiting: BookSpread = { label: 'Earlier article', pages: [[]], loading: 'continuation' };
 	const last = { label: 'Final article', pages: [['The destination.']] };
 	book.userData.canRead = () => true;
 	book.userData.edition = edition('wiki', [directory, waiting, last], 'journal');
+	let current = 0;
+	book.userData.readRegisterPage = (index: number) => { current = index; };
+	function settle() {
+		const now = performance.now();
+		reader.animate(now + 30);
+		reader.animate(now + 100);
+	}
 	try {
 		openToFirstSpread();
 		reader.readKey('ArrowDown'); reader.readKey('Enter');
-		expect(reader.held.getObjectByName('Turning leaf')).toBeUndefined();
-		waiting.loading = false;
-		book.userData.edition = edition('wiki', [directory, waiting,
-			{ label: 'Earlier article', pages: [['New second spread']] }, last], 'journal');
-		frame();
-		const now = performance.now() + 1100;
-		for (let i = 0; i < 10; i++) reader.animate(now + i * 100);
+		settle();
+		expect(current).toBe(3);
 		expect(ink).toContain('The destination.');
+		expect(reader.readKey('Home')).toBe(true);
+		settle();
+		expect(current).toBe(1);
+		expect(reader.held.getObjectByName('Turning leaf')).toBeUndefined();
 	} finally { close(); }
 });
 
@@ -576,7 +593,7 @@ test('the tilted binding transfers visible paper thickness across the gutter', (
 	} finally { close(); }
 });
 
-test.each(['journal', 'hardcover'] as const)('the %s index fills the viewport with clearance around every corner after resizing', binding => {
+test.each(['journal', 'hardcover'] as const)('the %s index stays centred with clearance around every corner after resizing', binding => {
 	const viewport = { clientHeight: 820 };
 	const { book, eye, reader, workshop, frame, openToFirstSpread, close } = readingDesk(viewport);
 	book.userData.edition = edition('journal', [{ label: 'Index', pages: [[], []],
@@ -589,7 +606,7 @@ test.each(['journal', 'hardcover'] as const)('the %s index fills the viewport wi
 			eye.aspect = width / height;
 			eye.updateProjectionMatrix();
 			frame();
-			expectReadingSize(reader, eye, workshop.scene);
+			expectReadingSize(reader, eye, workshop.scene, height, directoryTypePixels);
 			const bounds = new T.Box2();
 			reader.held.traverse(part => {
 				if (!(part instanceof T.Mesh) || !part.visible || !part.parent?.visible) return;
@@ -609,14 +626,16 @@ test.each(['journal', 'hardcover'] as const)('the %s index fills the viewport wi
 			};
 			const initial = emHeight();
 			reader.readKey('+');
+			frame();
 			expect(emHeight()).toBeGreaterThan(initial * 1.2);
 			reader.readKey('-');
+			frame();
 			expect(emHeight()).toBeCloseTo(initial);
 		}
 	} finally { close(); }
 });
 
-test('the far edge of the tilted print stays at least 16 CSS pixels high after resizing and panning', () => {
+test('the far edge of explicitly magnified print stays at least 16 CSS pixels high after resizing and panning', () => {
 	const viewport = { clientHeight: 768 };
 	const { book, eye, reader, workshop, fonts, frame, openToFirstSpread, close } = readingDesk(viewport);
 	const title = 'First chapter of the collected annual records of the study and its grounds, with the appointments, letters and journals bound into a single volume for the year';
@@ -626,6 +645,7 @@ test('the far edge of the tilted print stays at least 16 CSS pixels high after r
 	], 'journal');
 	try {
 		openToFirstSpread();
+		reader.readKey('+');
 		const firstLine = [...fonts.keys()].find(line => line.startsWith('First chapter'))!;
 		const em = Number.parseFloat(fonts.get(firstLine)!);
 		expect(em).toBeGreaterThan(0);
@@ -664,6 +684,8 @@ test('a short viewport keeps the held print visible between the eye and a close 
 	book.userData.edition = edition('right', [{ label: 'Letter', pages: [['Dear friend,']] }], 'journal');
 	try {
 		openToFirstSpread();
+		reader.readKey('+');
+		frame();
 		for (const edge of [-1, 1]) {
 			reader.panBook(0, edge * 5000);
 			workshop.scene.updateMatrixWorld(true);
@@ -720,12 +742,15 @@ test.each(['tap', 'key', 'repeat'])('portrait reading follows each populated pag
 		expect(Math.abs(project(0.25, 152).x)).toBeLessThan(0.3);
 		step(0.38, 'ArrowRight');
 		reader.readKey('+');
+		frame();
 		expect(Math.abs(project(0.55, 152).x)).toBeLessThan(1);
 		expect(project(0.05, 152).x).toBeLessThan(-1);
 		reader.readKey('-');
 		reader.readKey('+');
+		frame();
 		expect(Math.abs(project(0.55, 152).x)).toBeLessThan(1);
 		reader.readKey('-');
+		frame();
 		expect(project(0, 864).x).toBeGreaterThan(-1);
 		expect(project(1, 864).x).toBeLessThan(1);
 	} finally { close(); }
@@ -820,7 +845,7 @@ test.each([[1024, 1366], [1080, 1920]])('a portrait tablet at %i × %i that fits
 
 test('magnification on a narrow screen opens right-hand prose at the start of its first line', () => {
 	const viewport = { clientHeight: 568 };
-	const { book, eye, reader, workshop, positions, canvas, openToFirstSpread, close } = readingDesk(viewport);
+	const { book, eye, reader, workshop, positions, canvas, frame, openToFirstSpread, close } = readingDesk(viewport);
 	eye.aspect = 320 / viewport.clientHeight;
 	eye.updateProjectionMatrix();
 	book.userData.edition = edition('right', [{ label: 'Letter', pages: [[], ['Dear friend,']] }], 'journal');
@@ -829,6 +854,7 @@ test('magnification on a narrow screen opens right-hand prose at the start of it
 		workshop.scene.updateMatrixWorld(true);
 		canvas.focus();
 		canvas.dispatchEvent(new KeyboardEvent('keydown', { key: '+', shiftKey: true, bubbles: true }));
+		frame();
 		workshop.scene.updateMatrixWorld(true);
 		const [x, y] = positions.get('Dear friend,')!;
 		const start = reader.spread.localToWorld(new T.Vector3((x / 1536 - 0.5) * 0.62, (0.5 - y / 864) * 0.35, 0)).project(eye);
@@ -995,4 +1021,208 @@ test('a keyboard shelf control exchanges the visible public volumes', () => {
 	shelves.disconnect();
 	close();
 	expect(host.querySelector('button')).toBeNull();
+});
+
+test.each([16, 20])('large-screen type follows a %i px site body without drag magnification', root => {
+	const viewport = { clientHeight: 2160 };
+	const { book, eye, reader, workshop, frame, openToFirstSpread, close } = readingDesk(viewport);
+	const style = document.body.style;
+	const previous = style.fontSize;
+	style.fontSize = root + 'px';
+	eye.aspect = 16 / 9;
+	eye.updateProjectionMatrix();
+	book.userData.edition = edition('reading', [{ label: 'Letter', pages: [['First line']] }], 'journal');
+	try {
+		openToFirstSpread();
+		function bodyHeight() {
+			workshop.scene.updateMatrixWorld(true);
+			const y = (v: number) => reader.spread.localToWorld(new T.Vector3(0, v, 0)).project(eye).y;
+			return (y(0) - y(-0.35 * bodyTypePixels / 864)) * viewport.clientHeight / 2;
+		}
+		const initial = bodyHeight();
+		expect(Math.abs(initial - root)).toBeLessThan(0.5);
+		expect(reader.panBook(30, 20)).toBe(false);
+		frame();
+		expect(bodyHeight()).toBeCloseTo(initial);
+	} finally { style.fontSize = previous; close(); }
+});
+
+test('four taps survive a register fetch and turn four leaves', () => {
+	const { book, reader, openToFirstSpread, frame, close } = readingDesk();
+	const sheets = Array.from({length: 8}, (_, i) => ({ label: 'Diary', pages: [['Day ' + i]] }));
+	book.userData.canRead = () => true;
+	book.userData.edition = edition('keys', [sheets[0]!, { label: 'More', pages: [[]], loading: 'continuation' }], 'journal');
+	let current = 0;
+	book.userData.readRegisterPage = (index: number) => { current = index; };
+	try {
+		openToFirstSpread();
+		for (let i = 0; i < 4; i++) reader.readSpread(0.9, 0.5);
+		book.userData.edition = edition('keys', sheets, 'journal');
+		frame();
+		const start = performance.now() + 1000;
+		for (let i = 1; i <= 30; i++) reader.animate(start + i * 16);
+		expect(current).toBe(5);
+		expect(reader.held.getObjectByName('Turning leaf')).toBeUndefined();
+	} finally { close(); }
+});
+
+test('a corner index link returns across a long book within a second', () => {
+	const { book, reader, openToFirstSpread, positions, close } = readingDesk();
+	book.userData.edition = edition('diary', [
+		{ label: 'Index', pages: [], directory: [[{ label: 'December', targets: [181] }]] },
+		...Array.from({length: 180}, (_, i) => ({ label: 'Diary', pages: [['Day ' + i]] })),
+	], 'journal');
+	let current = 0;
+	book.userData.readRegisterPage = (index: number) => { current = index; };
+	function click(label: string) {
+		const [x, y] = positions.get(label)!;
+		reader.readSpread(x / 1536, 1 - (y - 10) / 864);
+		const now = performance.now();
+		for (let i = 1; i < 60; i++) reader.animate(now + 16 * i);
+	}
+	try {
+		openToFirstSpread();
+		click('December');
+		expect(current).toBe(181);
+		click('Index');
+		expect(current).toBe(1);
+		click('December');
+		expect(current).toBe(181);
+		expect(reader.readKey('Home')).toBe(true);
+		const now = performance.now();
+		for (let i = 1; i < 60; i++) reader.animate(now + 16 * i);
+		expect(current).toBe(1);
+	} finally { close(); }
+});
+
+test('a wider display reflows a chapter, preserves the current passage and renumbers its index', () => {
+	const viewport = { clientHeight: 844 };
+	const { book, context, eye, reader, frame, openToFirstSpread, ink, positions, close } = readingDesk(viewport);
+	const paragraphs = Array.from({ length: 130 }, (_, i) => 'Paragraph ' + i);
+	const chapter = paginate(context, 'Letters', paragraphs);
+	const final = 2 + chapter.length;
+	const contents = [{ label: 'Index', pages: [], directory: [[{ label: 'Afterword', targets: [final] }]] },
+		...chapter, { label: 'Afterword', pages: [['Final passage']] }];
+	book.userData.edition = edition('letters', contents, 'journal');
+	eye.aspect = 390 / 844;
+	eye.updateProjectionMatrix();
+	try {
+		openToFirstSpread();
+		for (let i = 0; i < 4; i++) { reader.turnPage(1); frame(); }
+		ink.length = 0;
+		viewport.clientHeight = 1080;
+		eye.aspect = 1920 / 1080;
+		eye.updateProjectionMatrix();
+		frame();
+		const visible = ink.filter(s => s.startsWith('Paragraph'));
+		expect(visible.length).toBeGreaterThan(14);
+		expect(visible).toContain('Paragraph 14');
+		reader.readKey('Home');
+		const now = performance.now();
+		for (let i = 1; i <= 60; i++) reader.animate(now + i * 16);
+		const [x, y] = positions.get('Afterword')!;
+		expect(Number(ink.at(-1))).toBeLessThan(2 * final);
+		reader.readSpread((x + 2) / 1536, 1 - (y - 5) / 864);
+		for (let i = 1; i <= 60; i++) reader.animate(now + 1000 + i * 16);
+		expect(ink).toContain('Final passage');
+		expect(book.userData.edition.spreads[1].directory[0][0].targets).toEqual([final]);
+	} finally { close(); }
+});
+
+test('book zoom moves continuously, reverses mid-flight and settles without bouncing', () => {
+	const { reader, book, openToFirstSpread, close } = readingDesk();
+	book.userData.edition = edition('letters', [{ label: 'Letter', pages: [['Dear reader']] }], 'journal');
+	jest.useFakeTimers();
+	try {
+		openToFirstSpread();
+		const depth = () => -reader.held.position.z;
+		const original = depth();
+		function step(ms: number) {
+			jest.advanceTimersByTime(ms);
+			reader.animate(performance.now());
+			return depth();
+		}
+		reader.readKey('+');
+		expect(depth()).toBe(original);
+		const moving = step(60);
+		expect(moving).toBeLessThan(original);
+		reader.readKey('-');
+		expect(depth()).toBe(moving);
+		expect(step(5)).toBeLessThan(moving);
+		expect(step(120)).toBeGreaterThan(moving);
+		expect(depth()).toBeLessThan(original);
+		expect(step(800)).toBe(original);
+	} finally { jest.useRealTimers(); close(); }
+});
+
+test('spring pickup clears the desk before turning, and the leaf settles on the opposite side', () => {
+	const { book, reader, close } = readingDesk();
+	book.userData.edition = edition('letters', [{ label: 'Letter', pages: [['Dear reader']] }], 'journal');
+	book.position.set(0.2, -0.25, -1);
+	book.rotation.x = -Math.PI / 2;
+	const home = book.position.clone(), rotation = book.quaternion.clone();
+	jest.useFakeTimers();
+	function step(ms: number) {
+		jest.advanceTimersByTime(ms);
+		reader.animate(performance.now());
+	}
+	try {
+		reader.openItem(book, null);
+		step(70);
+		expect(book.position.y).toBeGreaterThan(home.y + 0.07);
+		expect(book.position.z).toBe(home.z);
+		expect(book.quaternion.angleTo(rotation)).toBeCloseTo(0);
+		step(70);
+		expect(book.position.y).toBeCloseTo(home.y + 0.14);
+		step(210);
+		expect(book.quaternion.angleTo(reader.held.quaternion)).toBeLessThan(rotation.angleTo(reader.held.quaternion) / 2);
+		step(210);
+		expect(book.visible).toBe(false);
+		reader.turnPage(1);
+		step(420);
+		reader.turnPage(1);
+		step(265);
+		const leaf = reader.held.getObjectByName('Turning leaf')!;
+		const vertices = (leaf.children[0] as T.Mesh).geometry.getAttribute('position');
+		expect(vertices.getX(0)).toBeCloseTo(0);
+		expect(vertices.getX(32)).toBeLessThan(0);
+		expect(vertices.getZ(32)).toBeGreaterThan(0.01);
+		step(310);
+		expect(leaf.parent).toBeNull();
+		reader.putDownBook();
+		step(420);
+		step(560);
+		expect(book.position.equals(home)).toBe(true);
+		expect(book.quaternion.angleTo(rotation)).toBeCloseTo(0);
+	} finally { jest.useRealTimers(); close(); }
+});
+
+test('an index selection follows its article when a wiki prefetch renumbers the folios', () => {
+	const { book, reader, ink, eye, workshop, openToFirstSpread, frame, close } = readingDesk({ clientHeight: 844 });
+	eye.aspect = 390 / 844;
+	eye.updateProjectionMatrix();
+	const index = (destination: number) => ({
+		label: 'Index', pages: [], directory: [[], [{ label: 'Garden', targets: [destination] }]],
+	});
+	const garden = { label: 'Garden', pages: [['Glasshouse']] };
+	const earlier = { label: 'Library', pages: [['Shelves']] };
+	book.userData.canRead = () => true;
+	book.userData.edition = edition('wiki', [index(3), earlier, garden], 'journal');
+	try {
+		openToFirstSpread();
+		reader.readKey('+');
+		expect(reader.readKey('ArrowDown')).toBe('Garden · 6');
+		frame();
+		const selectedPosition = reader.held.position.clone();
+		book.userData.edition = edition('wiki', [index(4), earlier, {label: 'Library', pages: [['Desk']]}, garden], 'journal');
+		frame();
+		workshop.scene.updateMatrixWorld(true);
+		expect(reader.held.position.distanceTo(selectedPosition)).toBeLessThan(0.0001);
+		const number = reader.spread.localToWorld(new T.Vector3(0.257, 0.11, 0)).project(eye);
+		expect(Math.abs(number.x)).toBeLessThan(1);
+		expect(reader.readKey('Enter')).toBe(true);
+		const now = performance.now();
+		for (let i = 1; i <= 20; i++) reader.animate(now + i * 20);
+		expect(ink).toContain('Glasshouse');
+	} finally { close(); }
 });

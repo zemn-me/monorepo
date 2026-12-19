@@ -80,7 +80,7 @@ export function createReadingBinding(workshop: SceneWorkshop, ink: T.Material) {
 	decoration.rotation.y = Math.PI;
 	let closedGutterZ = 0,
 		closedHalfWidth = 0;
-	function configure(body: BoundBook, index: number) {
+	function configure(body: BoundBook, index: number, leaves: number) {
 		const ed = body.userData.edition;
 		const printLayer = body.userData.printLayer ?? 0;
 		left.page.layers.set(printLayer);
@@ -92,7 +92,6 @@ export function createReadingBinding(workshop: SceneWorkshop, ink: T.Material) {
 		closedHalfWidth = ed.width / 2;
 		decoration.scale.set(width / 0.32, height / 0.37, 1);
 		decoration.position.x = -width / 2;
-		const leaves = Math.ceil(ed.pages / 2);
 		const leafCaliper = (ed.depth - 2 * ed.board) / leaves;
 		closedGutterZ = ed.depth / 2 - index * leafCaliper - ed.board;
 		for (const [part, count] of [

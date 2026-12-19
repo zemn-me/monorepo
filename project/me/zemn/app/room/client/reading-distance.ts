@@ -4,11 +4,12 @@ const readingPixels = 16;
 const nearMargin = 0.01;
 
 export function frameReadingSurface({
-	width, height, typeHeight, pitch, fov, aspect, viewportHeight, near, mode,
+	width, height, typeHeight, pitch, fov, aspect, viewportHeight, near, mode, maxTypePixels,
 }: {
 	width: number; height: number; typeHeight: number; pitch: number;
 	fov: number; aspect: number; viewportHeight: number; near: number;
 	mode: 'fit' | 'page' | 'zoom';
+	maxTypePixels?: number | undefined;
 }) {
 	const tangent = Math.tan(fov * Math.PI / 360);
 	const focal = viewportHeight / (2 * tangent);
@@ -26,7 +27,10 @@ export function frameReadingSurface({
 	const fitHeight = height * cosine * 0.56 / tangent;
 	const fit = Math.max(fitWidth, fitHeight);
 	const page = fitWidth <= readable ? fit : edgeDepth + Math.max(width / (2 * aspect), height * cosine) * 0.56 / tangent;
-	const distance = mode === 'fit' ? fit : Math.min(readable, mode === 'zoom' ? fit / 1.5 : page);
+	// Cap the projected em at the centre of a full spread. Explicit
+	// magnification and single-page reading still use the available screen.
+	const typeDistance = maxTypePixels ? focal * typeHeight * cosine / maxTypePixels : 0;
+	const distance = mode === 'fit' ? Math.max(fit, typeDistance) : Math.min(readable, mode === 'zoom' ? fit / 1.5 : page);
 	const halfVisible = (distance - edgeDepth) * tangent / 1.12;
 	// For very short viewports enlarge the physical prop and distance together
 	// to keep the near edge outside the camera's clipping plane.
