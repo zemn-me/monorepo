@@ -52,8 +52,8 @@ export function createSoundRenderer() {
 	};
 }
 
-export function audioBuffer(context: BaseAudioContext, channels: Float32Array[], rate: number) {
-	const buffer = context.createBuffer(channels.length, channels[0]!.length, rate);
+export function audioBuffer(context: BaseAudioContext, channels: Float32Array[], rate: number, trailingFrames = 0) {
+	const buffer = context.createBuffer(channels.length, channels[0]!.length + trailingFrames, rate);
 	for (const [i, channel] of channels.entries()) buffer.getChannelData(i).set(channel);
 	return buffer;
 }
