@@ -178,7 +178,16 @@ async function generate() {
 	console.log('export const coverData = '+JSON.stringify(cover.toString('base64'))+';');
 	const {lines,parcels}=parcelSurvey(centres);
 	console.log('export const banks: readonly (readonly [number,number,number,number])[] = '+JSON.stringify(lines)+';');
-	await Promise.all([paintFields(process.argv[8]!,join(process.argv[10]!,'farway-fieldwork.webp'),parcels,false),
-		paintFields(process.argv[9]!,join(process.argv[10]!,'farway-haycut.webp'),parcels,true)]);
+	const output = process.argv[10]!;
+	const seasons = [
+		{ source: process.argv[8]!, season: 'spring', sheet: 'fieldwork', cut: false },
+		{ source: process.argv[9]!, season: 'summer', sheet: 'haycut', cut: true },
+	];
+	await Promise.all(seasons.flatMap(({ source, season, sheet, cut }) => [
+		sharp(source)
+			.avif({ quality: 94, effort: 4, chromaSubsampling: '4:4:4' })
+			.toFile(join(output, 'farway-' + season + '.avif')),
+		paintFields(source, join(output, 'farway-' + sheet + '.webp'), parcels, cut),
+	]));
 }
 void generate();

@@ -27,10 +27,17 @@ test('production artifact serves prerendered HTML and navigation data', async ()
 
 test('only the room route serves the study loading screen', async () => {
 	const home = await request('/');
-	assert.doesNotMatch(await home.text(), /Opening the study…/);
+	const homeHtml = await home.text();
+	assert.doesNotMatch(homeHtml, /Opening the study…/);
 	const response = await request('/room');
 	assert.equal(response.status, 200);
 	const html = await response.text();
+	const maps = html.match(/<link\b[^>]*rel="preload"[^>]*as="image"[^>]*\.avif"[^>]*>/g) ?? [];
+	assert.equal(maps.length, 4);
+	for (const map of maps) {
+		assert.match(map, /crossorigin="anonymous"/);
+		assert.ok(!homeHtml.includes(map.match(/href="([^"]+)"/)[1]));
+	}
 	assert.match(html, /role="status"[^>]*>.*?Opening the study…/s);
 });
 
