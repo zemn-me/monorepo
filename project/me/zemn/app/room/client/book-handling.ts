@@ -4,7 +4,7 @@ import { layoutBook } from './reading-layout.js';
 import { bodyTypePixels, lineHeight, type BookSpread } from './book-layout.js';
 import { detailTypePixels, directoryTypePixels, printBookMatter, type PrintedLink } from './book-printing.js';
 import type { StudyAudio } from './room-audio.js';
-import { frameReadingSurface } from './reading-distance.js';
+import { frameReadingSurface, readingFontPixels } from './reading-distance.js';
 import { firstSolidHit } from './room-raycast.js';
 import { carryItem, carrySeconds } from './held-item.js';
 import { turningLeaf } from './page-turn.js';
@@ -84,8 +84,7 @@ export function createBookHandling(
 	let layout = layoutBook([], bodyTypePixels);
 	function displayType() {
 		if (session) return bodyTypePixels;
-		maxBodyPixels = parseFloat(globalThis.getComputedStyle?.(document.body).fontSize)
-			|| parseFloat(globalThis.getComputedStyle?.(document.documentElement).fontSize) || 16;
+		maxBodyPixels = readingFontPixels();
 		if (camera.aspect < 1) return bodyTypePixels;
 		// Reserve margins for the binding and the foreshortened far edge.
 		// Limit line length on very large monitors.

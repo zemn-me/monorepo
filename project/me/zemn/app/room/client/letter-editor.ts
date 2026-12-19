@@ -120,7 +120,7 @@ export function createLetterEditor(w: SceneWorkshop, root: HTMLElement, draft: L
 			const insertion = draft.body === template ? greeting.length : body.value.length;
 			body.setSelectionRange(insertion, insertion);
 			updateAddress();
-			paper ??= letterPaper(w, body, back, done, close, finish);
+			paper ??= letterPaper(w, root, body, back, done, close, finish);
 			paper.show(viewer, !!session, date);
 			if (session) {
 				keyboard ??= createLetterKeyboard(w, body, close, finish);

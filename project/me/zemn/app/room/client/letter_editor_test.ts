@@ -12,10 +12,11 @@ function writingDesk() {
 	const w = createSceneWorkshop(new T.Scene(), texture, texture, texture);
 	const ink = new Map<string, T.Vector2>();
 	const marks: number[][] = [];
+	const fonts = new Map<string, string>();
 	w.surface = (width, height, paint) => {
 		const ctx = {
 			save() {}, restore() {}, fillRect(...rect: number[]) { marks.push(rect); }, strokeRect() {}, measureText(text: string) { return {width: text.length * 12}; },
-			fillText(text: string, x: number, y: number) { ink.set(text, new T.Vector2(x / width, y / height)); },
+			fillText(text: string, x: number, y: number) { fonts.set(text, ctx.font); ink.set(text, new T.Vector2(x / width, y / height)); },
 		} as unknown as CanvasRenderingContext2D;
 		const redraw = () => { marks.length = 0; paint(ctx, width, height); };
 		redraw();
@@ -23,7 +24,7 @@ function writingDesk() {
 		Object.defineProperty(canvas, 'getContext', {value: () => ctx});
 		return { width, height, redraw, texture: new T.CanvasTexture(canvas) };
 	};
-	return {w, root, ink, marks};
+	return {w, root, ink, marks, fonts};
 }
 
 test('a dated sheet carries editable correspondence and dispatches only when sealed', () => {
@@ -381,4 +382,38 @@ test('a deliberately blank letter survives laying it aside and replacing the edi
 		editor.open(viewer);
 		expect(replacement.value).toContain('Dear Thomas,');
 	} finally { editor.dispose(); root.remove(); }
+});
+
+test('the manuscript reflows above a phone keyboard at a readable projected size', () => {
+	const {w, root, fonts} = writingDesk();
+	Object.defineProperties(root, { clientWidth: {value: 390}, clientHeight: {value: 844} });
+	const camera = new T.PerspectiveCamera(60, 390 / 844, 0.01, 100);
+	const editor = createLetterEditor(w, root, new VisitorLetterDraft(), 'owner@example.org', undefined);
+	const original = Object.getOwnPropertyDescriptor(window, 'visualViewport');
+	const viewport = Object.assign(new EventTarget(), {height: 844, offsetTop: 0});
+	Object.defineProperty(window, 'visualViewport', {value: viewport, configurable: true});
+	try {
+		editor.open(camera);
+		const sheet = w.scene.getObjectByName('Correspondence paper') as T.Mesh<T.PlaneGeometry>;
+		const body = root.querySelector('textarea')!;
+		const caret = body.selectionStart;
+		for (const height of [844, 320, 844]) {
+			viewport.height = height;
+			viewport.dispatchEvent(new Event('resize'));
+			const point = (y: number) => {
+				const p = new T.Vector3(0, y * sheet.geometry.parameters.height, 0);
+				return (1 - sheet.localToWorld(p).project(camera).y) * 422;
+			};
+			expect(point(0.5)).toBeGreaterThan(0);
+			expect(point(-0.5)).toBeLessThan(height);
+			const size = Number(fonts.get('Dear Thomas,')?.match(/(\d+)px/)?.[1]);
+			expect(size * (point(-0.5) - point(0.5)) / 790).toBeGreaterThanOrEqual(16);
+			expect(body.selectionStart).toBe(caret);
+		}
+	} finally {
+		editor.dispose();
+		root.remove();
+		if (original) Object.defineProperty(window, 'visualViewport', original);
+		else Reflect.deleteProperty(window, 'visualViewport');
+	}
 });
