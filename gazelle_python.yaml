@@ -6,7 +6,6 @@
 ---
 manifest:
   modules_mapping:
-    6ec57f84c680d3a3778b__mypyc: mypy
     IPython: ipython
     annotated_types: annotated_types
     anyio: anyio
@@ -20,6 +19,7 @@ manifest:
     babel: babel
     bs4: beautifulsoup4
     build: build
+    c3c6d6eb3d8a84a684cb__mypyc: mypy
     cached_property: cached_property
     certifi: certifi
     cffi: cffi
@@ -141,4 +141,4 @@ manifest:
     zmq: pyzmq
   pip_repository:
     name: pip
-integrity: 6cea78d493dc4b4f3e6e2c7b9e9f14747874203d6d23209bf9aa1d853f0388bc
+integrity: ea90c5388f57e269b282103c45196d94ffea71b52d690fa66547e0474608f6f0
