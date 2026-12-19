@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -8,9 +8,11 @@ import * as pulumi from '@pulumi/pulumi';
 
 import { OCIImage } from './image.js';
 
+const images: pulumi.runtime.MockResourceArgs[] = [];
 const commands: pulumi.runtime.MockResourceArgs[] = [];
 void pulumi.runtime.setMocks({
 	newResource: args => {
+		if (args.type === 'ts:pulumi:lib:oci:ociimage') images.push(args);
 		if (args.type === 'command:local:Command') commands.push(args);
 		return { id: args.name, state: { ...args.inputs, stdout: '' } };
 	},
@@ -239,5 +241,45 @@ test.each([
 		}
 	} finally {
 		rmSync(directory, { recursive: true, force: true });
+	}
+});
+
+test('rotating registry credentials preserves push inputs but updates the Docker config', async () => {
+	const root = mkdtempSync(
+		path.join(process.env['TEST_TMPDIR'] ?? tmpdir(), 'oci-auth-')
+	);
+	const previous = process.env['PULUMI_OCI_AUTH_DIR'];
+	process.env['PULUMI_OCI_AUTH_DIR'] = root;
+	try {
+		async function deploy(token: string, imageDigest: string) {
+			const image = new OCIImage('rotation', {
+				push: 'push.sh',
+				repository,
+				digest: imageDigest,
+				token,
+			});
+			await new Promise<void>(resolve =>
+				image.uri.apply(() => resolve())
+			);
+			const command = commands.at(-1)!;
+			expect(command.name).toBe('rotation_push');
+			expect(images.at(-1)!.inputs).not.toHaveProperty('token');
+			const config = command.inputs['environment']['DOCKER_CONFIG'];
+			expect(path.dirname(config)).toBe(root);
+			const file = readFileSync(path.join(config, 'config.json'), 'utf8');
+			expect(JSON.parse(file).auths[repository].auth).toBe(token);
+			return command.inputs;
+		}
+		const initial = await deploy('first-token', digest);
+		expect(await deploy('second-token', digest)).toEqual(initial);
+		const changed = await deploy(
+			'second-token',
+			`sha256:${'1'.repeat(64)}`
+		);
+		expect(changed['triggers']).not.toEqual(initial['triggers']);
+	} finally {
+		if (previous === undefined) delete process.env['PULUMI_OCI_AUTH_DIR'];
+		else process.env['PULUMI_OCI_AUTH_DIR'] = previous;
+		rmSync(root, { recursive: true, force: true });
 	}
 });
