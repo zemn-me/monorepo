@@ -38,6 +38,7 @@
   runner supplies its Lambda Runtime API and Bazel runfiles. Declare runtime
   tools such as FFmpeg in the worker binary’s `data`.
 
-- To capture the journal review images, run `//project/me/zemn/testing/journal_access:journal_access_test`
-  with `--test_env=JOURNAL_REVIEW_SCREENSHOTS=1`. The journal interaction and layout assertions
-  run in presubmit without writing screenshots on success.
+- To capture images from `TestJournalReviewScreenshots`, run
+  `//project/me/zemn/testing/journal_access:journal_access_test` with
+  `--test_env=JOURNAL_REVIEW_SCREENSHOTS=1`. The test's interaction and layout
+  assertions run in presubmit without writing screenshots on success.

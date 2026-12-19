@@ -599,11 +599,13 @@ func TestJournalReviewScreenshots(t *testing.T) {
 		t.Fatal(err)
 	}
 	find(selenium.ByCSSSelector, "[role='tooltip']")
-	data, err := driver.Screenshot()
-	if err != nil {
-		t.Fatal(err)
+	if writeScreenshots {
+		data, err := driver.Screenshot()
+		if err != nil {
+			t.Fatal(err)
+		}
+		save("08-citation-preview-desktop", data)
 	}
-	save("08-citation-preview-desktop", data)
 	click(selenium.ByLinkText, "Days")
 	find(selenium.ByXPATH, "//article/header/h3[normalize-space()='A quieter kind of launch']")
 	capture("09-launch-day-desktop", "[data-journal-page]", 1440, 1000, false)
@@ -702,11 +704,13 @@ func TestJournalReviewScreenshots(t *testing.T) {
 		}
 		if size.width == 390 {
 			waitForWaveform()
-			shot, err := driver.Screenshot()
-			if err != nil {
-				t.Fatal(err)
+			if writeScreenshots {
+				shot, err := driver.Screenshot()
+				if err != nil {
+					t.Fatal(err)
+				}
+				save("18-pinned-player-phone", shot)
 			}
-			save("18-pinned-player-phone", shot)
 		}
 	}
 	if err := driver.ExecuteChromiumCommand("Emulation.clearDeviceMetricsOverride", map[string]any{}); err != nil {
