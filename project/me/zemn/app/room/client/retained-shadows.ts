@@ -269,6 +269,42 @@ export function shadowRectangle() {
 	};
 }
 
+// The two plants and the clock can move at opposite ends of the study.
+// One bounding rectangle then clears most of the sun map. Partition across
+// the projected room only when the second traversal saves at least half the area.
+function sunlightRegions() {
+	const clip = new T.Matrix4(), total = new T.Box3();
+	const halves = [new T.Box3(), new T.Box3()] as const;
+	const groups: [T.Box3[], T.Box3[]] = [[], []];
+	const boxes: T.Box3[] = [];
+	const cube = new T.Box3(new T.Vector3(-1,-1,-1), new T.Vector3(1,1,1));
+	const area = (b: T.Box3) => (b.max.x-b.min.x)*(b.max.y-b.min.y);
+	return (camera: T.OrthographicCamera, changes: T.Box3[]) => {
+		clip.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
+		total.makeEmpty();
+		let count = 0;
+		for (const box of changes) {
+			const projected = boxes[count++] ??= new T.Box3();
+			projected.copy(box).applyMatrix4(clip).intersect(cube);
+			total.union(projected);
+		}
+		// The full map spans four square units in normalized device coordinates.
+		if (total.isEmpty() || area(total) < 4 / 16) return;
+		const middle = total.min.y + total.max.y;
+		for (const half of halves) half.makeEmpty();
+		for (const group of groups) group.length = 0;
+		for (let i=0; i<changes.length; i++) {
+			const box = changes[i]!;
+			const bounds = boxes[i]!;
+			const side = bounds.min.y + bounds.max.y < middle ? 0 : 1;
+			groups[side].push(box);
+			halves[side].union(bounds);
+		}
+		if (!halves[0].isEmpty() && !halves[1].isEmpty() &&
+			area(halves[0]) + area(halves[1]) < area(total) / 2) return groups;
+	};
+}
+
 // The minimum view-space z is attained at a corner of the local bounds.
 // Preserve the orientation of a tilted fitting when testing its light's near plane.
 export function behindLightNearPlane(box: T.Box3, modelView: T.Matrix4, near: number) {
@@ -314,7 +350,8 @@ export function scheduleRoomShadows(lights: RoomLight[], sun: T.DirectionalLight
 
 export function retainRoomShadows(renderer: T.WebGLRenderer, scene: T.Scene, lights: RoomLight[]) {
 	const states = lights.map(light => ({
-		light, cube: light instanceof T.PointLight ? new T.Box3() : undefined,
+		light, splitSun: light instanceof T.DirectionalLight ? sunlightRegions() : undefined,
+		cube: light instanceof T.PointLight ? new T.Box3() : undefined,
 		spot: light instanceof T.SpotLight ? new T.Sphere() : undefined, scan: shadowChanges(), scanned: false, projection: '', map: light.shadow.map, changes: [] as T.Box3[] | undefined,
 	}));
 	const calculate = shadowRectangle(), oldScissor = new T.Vector4();
@@ -370,7 +407,19 @@ export function retainRoomShadows(renderer: T.WebGLRenderer, scene: T.Scene, lig
 				state.scanned = true;
 				if (changes && retained) {
 					if (!changes.length) shadow.needsUpdate = false;
-					else state.changes = changes;
+					else {
+						const regions = state.splitSun && light instanceof T.DirectionalLight && renderer.shadowMap.autoUpdate &&
+							shadow.autoUpdate === false && shadow.map && shadow.map.width === shadow.mapSize.x &&
+							shadow.map.height === shadow.mapSize.y && state.splitSun(light.shadow.camera, changes);
+						if (regions) {
+							// Render one crop alone, then the other in the normal pass.
+							// Each clears and repaints the complete depth column.
+							state.changes = regions[0];
+							renderShadows([light],targetScene,eye);
+							shadow.needsUpdate = true;
+							state.changes = regions[1];
+						} else state.changes = changes;
+					}
 				}
 				state.projection = view;
 			}
