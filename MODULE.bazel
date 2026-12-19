@@ -779,12 +779,12 @@ filegroup(
 # 	datasource=github-releases
 # 	versioning=semver
 # 	depName=pulumi/pulumi
-PULUMI_CLI_VERSION_LINUX_X64 = "3.279.0"
+PULUMI_CLI_VERSION_LINUX_X64 = "3.280.0"
 
 http_archive(
     name = "pulumi_cli_linux_x64",
     build_file_content = PULUMI_CLI_BUILD_FILE,
-    sha256 = "4aefe85aec249a7bfe6b6e49b89563cad2405b67eae91e2e45c6b1ce735d54b0",
+    sha256 = "f964ca7f939b6a991ed69708f8635b873bcebdef5b0e4d01f7fcf50a87d89642",
     # auto-integrity
     urls = [
         "https://github.com/pulumi/pulumi/releases/download/v" + PULUMI_CLI_VERSION_LINUX_X64 + "/pulumi-v" + PULUMI_CLI_VERSION_LINUX_X64 + "-linux-x64.tar.gz",
@@ -795,12 +795,12 @@ http_archive(
 # 	datasource=github-releases
 # 	versioning=semver
 # 	depName=pulumi/pulumi
-PULUMI_CLI_VERSION_DARWIN_ARM64 = "3.279.0"
+PULUMI_CLI_VERSION_DARWIN_ARM64 = "3.280.0"
 
 http_archive(
     name = "pulumi_cli_darwin_arm64",
     build_file_content = PULUMI_CLI_BUILD_FILE,
-    sha256 = "7d2f8818e50a16c746a661fd15687f883e3aa45a4121c2af972c37d2d9de3998",
+    sha256 = "2c030e91da7ca666ba636063ec7f8bc7ad2d43281e4ed5594dc8609a54ad24a7",
     # auto-integrity
     urls = [
         "https://github.com/pulumi/pulumi/releases/download/v" + PULUMI_CLI_VERSION_DARWIN_ARM64 + "/pulumi-v" + PULUMI_CLI_VERSION_DARWIN_ARM64 + "-darwin-arm64.tar.gz",
@@ -811,12 +811,12 @@ http_archive(
 # 	datasource=github-releases
 # 	versioning=semver
 # 	depName=pulumi/pulumi
-PULUMI_CLI_VERSION_DARWIN_X64 = "3.279.0"
+PULUMI_CLI_VERSION_DARWIN_X64 = "3.280.0"
 
 http_archive(
     name = "pulumi_cli_darwin_x64",
     build_file_content = PULUMI_CLI_BUILD_FILE,
-    sha256 = "f01f3be35b0fce11b2778121d7dc4080d68c5d2339d75d28c217b372b45fe27b",
+    sha256 = "de55ebcf5943dd406b7f6cc88f686d108ac586dafda96fecdb1508a1bda4f4eb",
     # auto-integrity
     urls = [
         "https://github.com/pulumi/pulumi/releases/download/v" + PULUMI_CLI_VERSION_DARWIN_X64 + "/pulumi-v" + PULUMI_CLI_VERSION_DARWIN_X64 + "-darwin-x64.tar.gz",
@@ -827,12 +827,12 @@ http_archive(
 # 	datasource=github-releases
 # 	versioning=semver
 # 	depName=pulumi/pulumi
-PULUMI_CLI_VERSION_LINUX_ARM64 = "3.279.0"
+PULUMI_CLI_VERSION_LINUX_ARM64 = "3.280.0"
 
 http_archive(
     name = "pulumi_cli_linux_arm64",
     build_file_content = PULUMI_CLI_BUILD_FILE,
-    sha256 = "b7072aee58e0310bcd71cd848f8d2340258199d07b4e65657aa2d22ab598fbd9",
+    sha256 = "8fb82055a68840ff14fa65360817a5b68985bec4c3b0019c1a2cacd0963141d9",
     # auto-integrity
     urls = [
         "https://github.com/pulumi/pulumi/releases/download/v" + PULUMI_CLI_VERSION_LINUX_ARM64 + "/pulumi-v" + PULUMI_CLI_VERSION_LINUX_ARM64 + "-linux-arm64.tar.gz",
@@ -843,12 +843,12 @@ http_archive(
 # 	datasource=github-releases
 # 	versioning=semver
 # 	depName=pulumi/pulumi
-PULUMI_CLI_VERSION_WINDOWS_ARM64 = "3.279.0"
+PULUMI_CLI_VERSION_WINDOWS_ARM64 = "3.280.0"
 
 http_archive(
     name = "pulumi_cli_windows_arm64",
     build_file_content = PULUMI_CLI_BUILD_FILE,
-    sha256 = "7a1f1679b8b1a9e9b21a8a24efe860894fbd7a50faf60f5950d00ec392805479",
+    sha256 = "9cfc10460b2013a5148bd1b4e5f0eeff9aba86f205f628f19a4605be07d0883c",
     # auto-integrity
     urls = [
         "https://github.com/pulumi/pulumi/releases/download/v" + PULUMI_CLI_VERSION_WINDOWS_ARM64 + "/pulumi-v" + PULUMI_CLI_VERSION_WINDOWS_ARM64 + "-windows-arm64.zip",
@@ -859,12 +859,12 @@ http_archive(
 # 	datasource=github-releases
 # 	versioning=semver
 # 	depName=pulumi/pulumi
-PULUMI_CLI_VERSION_WINDOWS_X64 = "3.279.0"
+PULUMI_CLI_VERSION_WINDOWS_X64 = "3.280.0"
 
 http_archive(
     name = "pulumi_cli_windows_x64",
     build_file_content = PULUMI_CLI_BUILD_FILE,
-    sha256 = "cfecdfe63e7cbaf8b006bb53d185c0264c64ae226084b1d4927fd98df977a8b0",
+    sha256 = "fa28892459e464947084328cf03c2565236700634bec1e8e1343e309356a8db6",
     # auto-integrity
     urls = [
         "https://github.com/pulumi/pulumi/releases/download/v" + PULUMI_CLI_VERSION_WINDOWS_X64 + "/pulumi-v" + PULUMI_CLI_VERSION_WINDOWS_X64 + "-windows-x64.zip",

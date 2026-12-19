@@ -337,8 +337,8 @@ importers:
         specifier: 5.3.4
         version: 5.3.4(typescript@7.0.2)
       '@pulumi/pulumi':
-        specifier: 3.279.0
-        version: 3.279.0(typescript@7.0.2)
+        specifier: 3.280.0
+        version: 3.280.0(typescript@7.0.2)
       '@react-router/dev':
         specifier: 8.5.4
         version: 8.5.4(react-router@8.5.4(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(typescript@7.0.2)(vite@8.4.4(@types/node@26.6.12)(esbuild@0.28.2)(terser@5.51.2)(yaml@2.9.1))
@@ -2616,8 +2616,8 @@ packages:
   '@pulumi/gcp@10.6.0':
     resolution: {integrity: sha512-MvNKv+Mjz2J8viEeXJ15xDJ/XMQoQV00/rU7B4yx6eBYQfh8VqkONmiUz4U4STiW2Tsd+i2g7VEubimoSpDA8g==}
 
-  '@pulumi/pulumi@3.279.0':
-    resolution: {integrity: sha512-KcUrOZUKIniGJd9vnJThDXSGW24HRW2AexquhXeJLdRNz+GXwB0C/C1wtSVh2Xzjiway1DFgkpjmWrgTQUiozQ==}
+  '@pulumi/pulumi@3.280.0':
+    resolution: {integrity: sha512-pbY/etNqDail4iyjhPZKQ/M+VWtnmVEugPbHHgik48OPk0wBo1TDe2H7DilykYfKsMvCd2l02s29xWu7/Bnrcw==}
     engines: {node: '>=22'}
     peerDependencies:
       ts-node: '>= 7.0.1 < 12'
@@ -11471,7 +11471,7 @@ snapshots:
 
   '@pulumi/aws@7.56.0(typescript@7.0.2)':
     dependencies:
-      '@pulumi/pulumi': 3.279.0(typescript@7.0.2)
+      '@pulumi/pulumi': 3.280.0(typescript@7.0.2)
       mime: 2.6.0
     transitivePeerDependencies:
       - supports-color
@@ -11484,7 +11484,7 @@ snapshots:
       '@pulumi/aws': 7.56.0(typescript@7.0.2)
       '@pulumi/docker': 4.11.2(typescript@7.0.2)
       '@pulumi/docker-build': 0.0.14(typescript@7.0.2)
-      '@pulumi/pulumi': 3.279.0(typescript@7.0.2)
+      '@pulumi/pulumi': 3.280.0(typescript@7.0.2)
       '@types/aws-lambda': 8.10.164
       docker-classic: '@pulumi/docker@3.6.1(typescript@7.0.2)'
       mime: 2.6.0
@@ -11495,7 +11495,7 @@ snapshots:
 
   '@pulumi/command@4.5.0(typescript@7.0.2)':
     dependencies:
-      '@pulumi/pulumi': 3.279.0(typescript@7.0.2)
+      '@pulumi/pulumi': 3.280.0(typescript@7.0.2)
     transitivePeerDependencies:
       - supports-color
       - ts-node
@@ -11503,7 +11503,7 @@ snapshots:
 
   '@pulumi/dnsimple@5.3.4(typescript@7.0.2)':
     dependencies:
-      '@pulumi/pulumi': 3.279.0(typescript@7.0.2)
+      '@pulumi/pulumi': 3.280.0(typescript@7.0.2)
     transitivePeerDependencies:
       - supports-color
       - ts-node
@@ -11511,7 +11511,7 @@ snapshots:
 
   '@pulumi/docker-build@0.0.14(typescript@7.0.2)':
     dependencies:
-      '@pulumi/pulumi': 3.279.0(typescript@7.0.2)
+      '@pulumi/pulumi': 3.280.0(typescript@7.0.2)
     transitivePeerDependencies:
       - supports-color
       - ts-node
@@ -11519,7 +11519,7 @@ snapshots:
 
   '@pulumi/docker@3.6.1(typescript@7.0.2)':
     dependencies:
-      '@pulumi/pulumi': 3.279.0(typescript@7.0.2)
+      '@pulumi/pulumi': 3.280.0(typescript@7.0.2)
       semver: 5.7.2
     transitivePeerDependencies:
       - supports-color
@@ -11528,7 +11528,7 @@ snapshots:
 
   '@pulumi/docker@4.11.2(typescript@7.0.2)':
     dependencies:
-      '@pulumi/pulumi': 3.279.0(typescript@7.0.2)
+      '@pulumi/pulumi': 3.280.0(typescript@7.0.2)
       semver: 5.7.2
     transitivePeerDependencies:
       - supports-color
@@ -11537,14 +11537,14 @@ snapshots:
 
   '@pulumi/gcp@10.6.0(typescript@7.0.2)':
     dependencies:
-      '@pulumi/pulumi': 3.279.0(typescript@7.0.2)
+      '@pulumi/pulumi': 3.280.0(typescript@7.0.2)
       '@types/express': 4.17.25
     transitivePeerDependencies:
       - supports-color
       - ts-node
       - typescript
 
-  '@pulumi/pulumi@3.279.0(typescript@7.0.2)':
+  '@pulumi/pulumi@3.280.0(typescript@7.0.2)':
     dependencies:
       '@grpc/grpc-js': 1.14.5
       '@logdna/tail-file': 2.2.0
@@ -11578,7 +11578,7 @@ snapshots:
 
   '@pulumi/random@4.21.6(typescript@7.0.2)':
     dependencies:
-      '@pulumi/pulumi': 3.279.0(typescript@7.0.2)
+      '@pulumi/pulumi': 3.280.0(typescript@7.0.2)
     transitivePeerDependencies:
       - supports-color
       - ts-node
