@@ -34,41 +34,67 @@ describe('zemn.me website', () => {
 						if (energy > 0 && when >= this.context.currentTime) performance.mark('study clock stroke', {detail: {when, energy}});
 					}
 					// Unfreeze the test's civil clock once the synthesized whistle is ready.
-					if (!this.loop && this.buffer?.duration === 2.3 && !performance.getEntriesByName('valley whistle started').length)
+					if (this.context instanceof AudioContext && !this.loop && this.buffer?.duration === 2.3 &&
+						!performance.getEntriesByName('valley whistle started').length) {
 						performance.mark('valley whistle started');
-					return result;
-				};
-				const connect = AudioNode.prototype.connect;
-				const meters = new WeakMap();
-				AudioNode.prototype.connect = function (destination, ...rest) {
-					const result = connect.call(this,destination,...rest);
-					if (destination === this.context.destination) {
-						let meter = meters.get(this.context);
-						if (!meter) {
-							meter = this.context.createAnalyser();
-							meters.set(this.context,meter);
-							meter.fftSize = 4096;
-							meter.smoothingTimeConstant = 0;
-							const bins = new Float32Array(meter.frequencyBinCount);
-							const peak = (low,high) => Math.max(...bins.subarray(
-								Math.ceil(low*meter.fftSize/meter.context.sampleRate),
-								Math.floor(high*meter.fftSize/meter.context.sampleRate)+1));
-							function listen() {
-								meter.getFloatFrequencyData(bins);
-								const whistle = peak(805,870);
-								if (whistle > -80 && whistle > Math.max(peak(650,750),peak(950,1050))+12) {
-									performance.mark('heard valley whistle');
-								} else if (meter.context.state !== 'closed') {
-									// Sample overlapping audio windows independently of the software-rendered room.
-									setTimeout(listen, 500 * meter.fftSize / meter.context.sampleRate);
-								}
-							}
-							listen();
-						}
-						connect.call(this,meter);
+						listen(this.context,this.buffer.duration).then(
+							heard => performance.mark('valley whistle checked', {detail: {heard}}),
+							error => performance.mark('valley whistle checked', {detail: {error: String(error)}})
+						);
 					}
 					return result;
 				};
+				const connect = AudioNode.prototype.connect;
+				const taps = new WeakMap();
+				AudioNode.prototype.connect = function (destination, ...rest) {
+					const result = connect.call(this,destination,...rest);
+					if (this.context instanceof AudioContext && destination === this.context.destination) {
+						if (!taps.has(this.context)) taps.set(this.context,this.context.createMediaStreamDestination());
+						connect.call(this,taps.get(this.context));
+					}
+					return result;
+				};
+				// Keep the destination mix even if software rendering blocks the main thread
+				// for the entire whistle. Replay overlapping FFT windows on the audio clock.
+				async function listen(context, duration) {
+					const recorder = new MediaRecorder(taps.get(context).stream, {mimeType:'audio/webm;codecs=pcm'});
+					const recorded = new Promise((resolve,reject) => {
+						recorder.ondataavailable = event => resolve(event.data);
+						recorder.onerror = event => reject(event.error);
+					});
+					recorder.start();
+					// An unconnected source signals completion without adding sound.
+					const end = context.createConstantSource();
+					end.onended = () => recorder.stop();
+					end.start();
+					end.stop(context.currentTime + duration);
+					const data = await recorded;
+					const buffer = await context.decodeAudioData(await data.arrayBuffer());
+					const replay = new OfflineAudioContext(1,buffer.length,buffer.sampleRate);
+					const source = replay.createBufferSource();
+					source.buffer = buffer;
+					const meter = replay.createAnalyser();
+					meter.fftSize = 4096;
+					meter.smoothingTimeConstant = 0;
+					source.connect(meter).connect(replay.destination);
+					source.start();
+					const bins = new Float32Array(meter.frequencyBinCount);
+					const peak = (low,high) => Math.max(...bins.subarray(
+						Math.ceil(low*meter.fftSize/replay.sampleRate),
+						Math.floor(high*meter.fftSize/replay.sampleRate)+1));
+					let heard = false;
+					for (let frame = meter.fftSize; frame < buffer.length; frame += meter.fftSize/2) {
+						replay.suspend(frame/replay.sampleRate).then(() => {
+							meter.getFloatFrequencyData(bins);
+							const whistle = peak(805,870);
+							if (whistle > -80 && whistle > Math.max(peak(650,750),peak(950,1050))+12)
+								heard = true;
+							replay.resume();
+						});
+					}
+					await replay.startRendering();
+					return heard;
+				}
 			`});
 			await browser.get(`${origin}/room`);
 			const room = 'dialog[open][aria-label="Reading room"]';
@@ -96,15 +122,17 @@ describe('zemn.me website', () => {
 			await browser.wait(() => browser.executeScript<boolean>(
 				"return performance.getEntriesByName('valley whistle started').length > 0;"
 			), 45000, 'The train did not schedule the whistle after audio activation');
-			await browser.wait(() => browser.executeScript<boolean>(
-				"return performance.getEntriesByName('heard valley whistle').length > 0;"
-			), 45000, 'No whistle reached the destination through the west window');
+			const result = await browser.wait(() => browser.executeScript<{heard?: boolean; error?: string}>(
+				"return performance.getEntriesByName('valley whistle checked')[0]?.detail;"
+			), 45000, 'The destination recording did not finish');
+			if (result.error) throw new Error(result.error);
+			if (!result.heard) throw new Error('No whistle reached the destination through the west window');
 			// The civil clock advances from the first whistle. Software rendering
 			// can skip a visual second, but the next stroke still falls on a beat.
 			await browser.wait(() => browser.executeScript<boolean>(`
-				const heard = performance.getEntriesByName('heard valley whistle')[0];
+				const checked = performance.getEntriesByName('valley whistle checked')[0];
 				const strokes = performance.getEntriesByName('study clock stroke')
-					.filter(mark => mark.startTime > heard.startTime);
+					.filter(mark => mark.startTime > checked.startTime);
 				return strokes.some(({detail}, index) => {
 					const previous = strokes[index - 1]?.detail;
 					if (!previous || previous.energy === detail.energy) return false;
