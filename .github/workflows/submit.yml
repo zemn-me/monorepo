@@ -9,10 +9,58 @@ on:   # yamllint disable-line rule:truthy
   push:
     branches:
       - main
-
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Pulumi state operation
+        required: true
+        type: choice
+        options:
+          - provision-backends
 
 jobs:
+  ProvisionPulumiBackends:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.operation == 'provision-backends'
+    permissions:
+      contents: read
+      id-token: write
+    concurrency:
+      group: pulumi_backend_provision
+      cancel-in-progress: false
+      queue: max
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require a repository administrator
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          permission=$(gh api "repos/$GITHUB_REPOSITORY/collaborators/$GITHUB_TRIGGERING_ACTOR/permission" --jq .permission)
+          if [[ "$permission" != admin ]]; then
+            echo "Backend provisioning requires a repository administrator." >&2
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          sparse-checkout: ci/deploy
+          persist-credentials: false
+      - name: Configure AWS credentials via OIDC
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: arn:aws:iam::658613637108:role/monorepo_github_actions_role-4ad3390
+          role-session-name: github-actions-${{ github.run_id }}
+          aws-region: us-east-1
+      - name: Provision per-stack backends
+        run: |
+          for stack in staging prod; do
+            bootstrap="monorepo-pulumi-state-$stack"
+            aws cloudformation deploy --stack-name "$bootstrap" \
+              --template-file ci/deploy/pulumi-state.yml --no-fail-on-empty-changeset
+            aws cloudformation update-termination-protection \
+              --stack-name "$bootstrap" --enable-termination-protection
+          done
+
   PublishBundle:
+    if: github.event_name == 'push'
     name: Publish main deployment bundle
     outputs:
       run-id: ${{ steps.published.outputs.run-id || github.run_id }}
