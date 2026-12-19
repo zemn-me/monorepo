@@ -1,3 +1,5 @@
+import { singers } from './garden-birds.js';
+import { choosePerches } from './bird-propagation.js';
 import { terrainEdge, diffractionLoss } from './train-propagation.js';
 import { trainSeconds } from './railway.js';
 import { gardenWindowView } from './garden-visibility.js';
@@ -31,6 +33,16 @@ function plantedGarden() {
 	scene.updateMatrixWorld(true);
 	return {scene,garden};
 }
+
+test('the orchard seats the whole chorus on separate branches above the ground', () => {
+	const {garden} = plantedGarden();
+	const perches = choosePerches(garden.birdPerches,singers.map(([, ,x,z]) => [x,z]));
+	expect(new Set(perches).size).toBe(singers.length);
+	for (const perch of perches) {
+		expect(perch).toBeDefined();
+		expect(perch!.y).toBeGreaterThan(garden.terrainHeight(perch!.x,perch!.z));
+	}
+});
 
 test('orchard leaf-out follows local spring through UTC month boundaries in either hemisphere', () => {
 	const {scene,garden}=plantedGarden();

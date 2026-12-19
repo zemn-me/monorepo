@@ -55,6 +55,7 @@ export function climateTransition(sky: ReturnType<typeof nightSky>) {
 				'fallenLeafCover',
 			] as const)
 				current[key] = T.MathUtils.lerp(start[key], target[key], mix);
+			current.solarHour = aroundDial(start.solarHour,target.solarHour,24,mix);
 			current.hour = aroundDial(start.hour, target.hour, 12, mix);
 			current.localMinute = aroundDial(
 				start.localMinute,

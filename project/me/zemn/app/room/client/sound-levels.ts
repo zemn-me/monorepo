@@ -30,7 +30,12 @@ export const soundLevels = {
 	} satisfies Record<ContactMaterial, SoundLevel>,
 	// Approximate one-metre source levels from Beason (2020), p. 56,
 	// used as mix targets before outdoor propagation and glazing loss.
-	birds: {robin: level(90,-13.8), blackbird: level(87,-11.8), chiffchaff: level(80,-15.3)},
+	birds: {
+		robin: level(90,-13.8), blackbird: level(87,-11.8), chiffchaff: level(80,-15.3),
+		// Brumm et al. (2025), table 1, https://doi.org/10.1098/rspb.2025.1088
+		// One-metre means paired with medians of 128 synthesized phrases.
+		greatTit: level(82.6,-14), blueTit: level(77.7,-19.9), chaffinch: level(82.9,-12.7),
+	},
 	train: level(98, -17.6),
 	rainGlass: level(36, -34),
 	rainWall: level(25, -40.7),

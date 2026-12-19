@@ -61,6 +61,9 @@ test.each([
 	expect(summer.daylightHours).toBeGreaterThan(winter.daylightHours);
 	expect(summer.leafCover).toBe(1);
 	expect(winter.leafCover).toBe(0);
+	// The dial preserves progress through unequal seasons (summer starts in May).
+	expect(winter.orchardMonth).toBe(environment.zone === 'Europe/London' ? 11 : 0);
+	expect(summer.orchardMonth).toBe(environment.zone === 'Europe/London' ? 4 : 5);
 	expect(summer.hour).toBe(12);
 	expect(climate('Local')).toEqual(studyClimate.state(date, environment, 'Noon', 'Clear'));
 });

@@ -1,5 +1,5 @@
 import { routeBirdCall, choosePerches } from './bird-propagation.js';
-import { birdActivity } from './garden-birds.js';
+import { birdActivity, reportingRate, singers } from './garden-birds.js';
 import { atmosphericLoss, speedOfSound, type TerrainHeight, type TrainWeather } from './train-propagation.js';
 import { soundTrain, trainBuffers } from './train-sound.js';
 import type { StepMotion } from './walking-motion.js';
@@ -236,10 +236,10 @@ export function createStudyAudio() {
 			blower = undefined;
 		}
 	}
-	const singers = [
-		['robin',5, -7,-16], ['blackbird',4, 16,1], ['chiffchaff',5, 9,-26],
-	] as const;
 	const perches = singers.map(([bird,band]) => ({
+		// One draw per species per visit. Moving the dials changes the
+		// conditions without rerolling the garden every frame.
+		encounter: Math.random(),
 		bird, band, voice: undefined as ReturnType<typeof play>,
 		until: 0, wait: 1+Math.random()*5, update: undefined as (() => void) | undefined,
 	}));
@@ -255,7 +255,8 @@ export function createStudyAudio() {
 			const tree = trees[index];
 			if (!tree) continue;
 			const {bird,band} = perch;
-			const activity = birdActivity(bird,weather,wind);
+			const present = perch.encounter < reportingRate(bird,weather.orchardMonth);
+			const activity = present ? birdActivity(bird,weather,wind) : 0;
 			if (perch.voice && (now >= perch.until || !activity)) {
 				perch.voice.volume.gain.setTargetAtTime(0,now,0.04);
 				perch.voice.stop(now+0.2);
@@ -268,6 +269,12 @@ export function createStudyAudio() {
 			}
 			perch.wait -= dt*activity;
 			if (perch.wait>0) continue;
+			// Bound the chorus to the original three simultaneous calls (six
+			// apertures). Stagger the next attempt instead of queuing a burst.
+			if (perches.filter(other => other.voice).length >= 3) {
+				perch.wait = 0.25+Math.random();
+				continue;
+			}
 			perch.wait = 2+Math.random()*6;
 			perch.until = now+4;
 			const absorption = atmosphericLoss(weather)[band]!, speed = speedOfSound(weather.temp);
