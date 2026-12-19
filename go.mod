@@ -30,10 +30,10 @@ require (
 	github.com/aws/aws-sdk-go-v2/config v1.34.1
 	github.com/aws/aws-sdk-go-v2/credentials v1.22.1
 	github.com/aws/aws-sdk-go-v2/feature/dynamodb/attributevalue v1.21.31
-	github.com/aws/aws-sdk-go-v2/service/cloudwatchlogs v1.94.1
+	github.com/aws/aws-sdk-go-v2/service/cloudwatchlogs v1.95.0
 	github.com/aws/aws-sdk-go-v2/service/dynamodb v1.76.1
 	github.com/aws/aws-sdk-go-v2/service/kms v1.65.1
-	github.com/aws/aws-sdk-go-v2/service/lambda v1.121.1
+	github.com/aws/aws-sdk-go-v2/service/lambda v1.122.0
 	github.com/aws/aws-sdk-go-v2/service/s3 v1.119.1
 	github.com/aws/aws-sdk-go-v2/service/sqs v1.55.1
 	github.com/aws/aws-sdk-go-v2/service/sts v1.57.1
