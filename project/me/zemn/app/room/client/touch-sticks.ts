@@ -4,6 +4,9 @@ export function touchSticks(stage: HTMLElement, signal: AbortSignal, toggleCrouc
 	overlay.dataset.roomSticks = '';
 	overlay.setAttribute('aria-hidden', 'true');
 	stage.append(overlay);
+	// A long press can hand the gesture to native selection despite pointer capture.
+	for (const event of ['selectstart', 'contextmenu'])
+		overlay.addEventListener(event, e => e.preventDefault(), options);
 
 	function stick(side: 'move' | 'look') {
 		const base = document.createElement('div');
@@ -50,7 +53,9 @@ export function touchSticks(stage: HTMLElement, signal: AbortSignal, toggleCrouc
 			} else lastTap = e.timeStamp;
 		}, options);
 		base.addEventListener('pointerdown', e => {
-			if (pointer !== undefined || e.button !== 0) return;
+			if (e.button !== 0) return;
+			e.preventDefault();
+			if (pointer !== undefined) return;
 			pointer = e.pointerId;
 			base.setPointerCapture(pointer);
 			update(e);

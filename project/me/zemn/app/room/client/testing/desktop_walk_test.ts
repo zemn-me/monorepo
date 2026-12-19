@@ -18,6 +18,26 @@ function at<T extends Event>(event: T, time: number): T {
 	return event;
 }
 
+test('holding either stick suppresses page selection and callouts only on the controls', async () => {
+	const { stage, close } = await desktopRoom();
+	try {
+		for (const side of ['move', 'look']) {
+			const stick = stage.querySelector<HTMLElement>(`[data-stick="${side}"]`)!;
+			stick.setPointerCapture = () => {};
+			stick.hasPointerCapture = () => false;
+			const down = Object.assign(new MouseEvent('pointerdown', { cancelable: true }), { pointerId: 1 });
+			expect(stick.dispatchEvent(down)).toBe(false);
+			for (const type of ['selectstart', 'contextmenu']) {
+				const event = () => new Event(type, { bubbles: true, cancelable: true });
+				expect(stick.dispatchEvent(event())).toBe(false);
+				expect(stage.dispatchEvent(event())).toBe(true);
+			}
+		}
+	} finally {
+		close();
+	}
+});
+
 test.each([[0.25, 1], [1, 0.25]])(
 	'touch stride keeps cadence when stick travel changes from %s to %s',
 	(first, last) => {
