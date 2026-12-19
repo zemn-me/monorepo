@@ -1,10 +1,11 @@
-import { mkdtemp, rm, symlink } from 'node:fs/promises';
+import { mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 import { runfiles } from '@bazel/runfiles';
 
 import deployToStaging from '#root/ts/pulumi/deploy_to_staging.js';
+import * as Stack from '#root/ts/pulumi/stack.js';
 import { deployToProduction } from './production.js';
 import { verifyProviders } from './verify.js';
 
@@ -21,6 +22,29 @@ async function main() {
 			case 'verify':
 				await verifyProviders(home);
 				break;
+			case 'cutover-staging':
+			case 'cutover-production': {
+				const marker = process.argv[3];
+				if (!marker || !path.isAbsolute(marker)) {
+					throw new Error(
+						'Cutover requires an absolute update marker path'
+					);
+				}
+				const stack = await (revision === 'cutover-staging'
+					? Stack.staging()
+					: Stack.production());
+				const plan = path.join(home, 'cutover.plan');
+				const onOutput = (output: string) =>
+					process.stdout.write(`${output}\n`);
+				await stack.preview({
+					expectNoChanges: true,
+					onOutput,
+					plan,
+				});
+				await writeFile(marker, '', { flag: 'wx', mode: 0o600 });
+				await stack.up({ expectNoChanges: true, onOutput, plan });
+				break;
+			}
 			case 'production':
 				await deployToProduction();
 				break;
@@ -34,7 +58,7 @@ async function main() {
 				break;
 			default:
 				throw new Error(
-					'Expected main, candidate, production, or verify'
+					'Expected main, candidate, production, cutover-staging, cutover-production, or verify'
 				);
 		}
 	} finally {

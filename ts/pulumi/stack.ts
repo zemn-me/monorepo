@@ -1,4 +1,8 @@
-import { LocalWorkspace, Stack } from '@pulumi/pulumi/automation/index.js';
+import {
+	type InlineProgramArgs,
+	LocalWorkspace,
+	Stack,
+} from '@pulumi/pulumi/automation/index.js';
 
 import { pulumiCommand } from '#root/ts/pulumi/cli.js';
 import * as monorepo from '#root/ts/pulumi/index.js';
@@ -10,10 +14,19 @@ export async function program() {
 
 export const projectName = 'monorepo-2';
 
-async function provisionStack(s: Promise<Stack>): Promise<Stack> {
-	await (await s).setConfig('aws:region', { value: 'us-east-1' });
+async function openStack(args: InlineProgramArgs): Promise<Stack> {
+	const options = { pulumiCommand: await pulumiCommand() };
+	const useS3Backend = process.env.PULUMI_BACKEND_URL?.startsWith('s3://');
+	// Deployment bundles start without a stack config file. Recover the KMS
+	// provider from the migrated checkpoint before running Pulumi operations.
+	if (useS3Backend)
+		process.env.PULUMI_FALLBACK_TO_STATE_SECRETS_MANAGER = 'true';
 
-	return s;
+	const stack = useS3Backend
+		? await LocalWorkspace.selectStack(args, options)
+		: await LocalWorkspace.createOrSelectStack(args, options);
+	await stack.setConfig('aws:region', { value: 'us-east-1' });
+	return stack;
 }
 
 const baseComponentName = 'monorepo';
@@ -50,49 +63,33 @@ function exportOpenAIWorkloadIdentityOutputs(component: monorepo.Component) {
 }
 
 export async function production(): Promise<Stack> {
-	return provisionStack(
-		LocalWorkspace.createOrSelectStack(
-			{
-				stackName: 'prod',
-				projectName,
-				async program() {
-					const openAI = openAIWorkloadIdentityConfig('production');
-					const component = new monorepo.Component(
-						baseComponentName,
-						{
-							staging: false,
-							openAIIdentityProviderId: openAI.identityProviderId,
-							openAIServiceAccountId: openAI.serviceAccountId,
-						}
-					);
-					return exportOpenAIWorkloadIdentityOutputs(component);
-				},
-			},
-			{ pulumiCommand: await pulumiCommand() }
-		)
-	);
+	return openStack({
+		stackName: 'prod',
+		projectName,
+		async program() {
+			const openAI = openAIWorkloadIdentityConfig('production');
+			const component = new monorepo.Component(baseComponentName, {
+				staging: false,
+				openAIIdentityProviderId: openAI.identityProviderId,
+				openAIServiceAccountId: openAI.serviceAccountId,
+			});
+			return exportOpenAIWorkloadIdentityOutputs(component);
+		},
+	});
 }
 
 export async function staging(): Promise<Stack> {
-	return provisionStack(
-		LocalWorkspace.createOrSelectStack(
-			{
-				stackName: 'staging',
-				projectName,
-				async program() {
-					const openAI = openAIWorkloadIdentityConfig('staging');
-					const component = new monorepo.Component(
-						baseComponentName,
-						{
-							staging: true,
-							openAIIdentityProviderId: openAI.identityProviderId,
-							openAIServiceAccountId: openAI.serviceAccountId,
-						}
-					);
-					return exportOpenAIWorkloadIdentityOutputs(component);
-				},
-			},
-			{ pulumiCommand: await pulumiCommand() }
-		)
-	);
+	return openStack({
+		stackName: 'staging',
+		projectName,
+		async program() {
+			const openAI = openAIWorkloadIdentityConfig('staging');
+			const component = new monorepo.Component(baseComponentName, {
+				staging: true,
+				openAIIdentityProviderId: openAI.identityProviderId,
+				openAIServiceAccountId: openAI.serviceAccountId,
+			});
+			return exportOpenAIWorkloadIdentityOutputs(component);
+		},
+	});
 }

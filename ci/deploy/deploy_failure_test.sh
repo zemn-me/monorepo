@@ -12,9 +12,9 @@ touch "$backend"
 export PULUMI_BACKEND_URL="file://$backend"
 
 failed=0
-for revision in main candidate production; do
+for revision in main candidate production cutover-staging cutover-production; do
   status=0
-  "$@" "$revision" > "$TEST_TMPDIR/output" 2>&1 || status=$?
+  "$@" "$revision" "$TEST_TMPDIR/cutover-update-started" > "$TEST_TMPDIR/output" 2>&1 || status=$?
   if ! grep -Fq "$backend is not a directory" "$TEST_TMPDIR/output"; then
     cat "$TEST_TMPDIR/output" >&2
     exit 1
@@ -24,4 +24,5 @@ for revision in main candidate production; do
     failed=1
   fi
 done
+test ! -e "$TEST_TMPDIR/cutover-update-started"
 exit "$failed"

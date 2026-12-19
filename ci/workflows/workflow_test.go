@@ -346,7 +346,9 @@ func TestHostedRunnerContracts(t *testing.T) {
 					concurrency.Group = job.Concurrency.Value
 				}
 				if id == deploy {
-					require.Equal(t, "pulumi_deploy", concurrency.Group)
+					environment := map[string]string{"staging": "staging", "submit": "production"}[name]
+					require.Equal(t, "${{ vars.PULUMI_PARALLEL_DEPLOYS == 'true' && vars.PULUMI_STAGING_BACKEND_URL"+
+						" && vars.PULUMI_PRODUCTION_BACKEND_URL && 'pulumi_deploy_"+environment+"' || 'pulumi_deploy' }}", concurrency.Group)
 					require.Equal(t, "max", concurrency.Queue)
 				} else {
 					require.NotEqual(t, "pulumi_deploy", concurrency.Group)
