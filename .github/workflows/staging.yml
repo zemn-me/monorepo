@@ -92,14 +92,16 @@ jobs:
 
   Deploy:
     needs: [PinMain, MainBundle]
+    if: vars.PULUMI_CUTOVER_LOCK == ''
     permissions:
       actions: read
       contents: read
       id-token: write
-    # Keep the main -> candidate state transition atomic with respect to Submit
-    # and other merge groups.
+    # Keep both staging updates under one lock. Share the lock with Submit
+    # until both backend cutovers and the parallel rollout are complete.
     concurrency:
-      group: pulumi_deploy
+      group: ${{ vars.PULUMI_PARALLEL_DEPLOYS == 'true' && vars.PULUMI_STAGING_BACKEND_URL
+        && vars.PULUMI_PRODUCTION_BACKEND_URL && 'pulumi_deploy_staging' || 'pulumi_deploy' }}
       cancel-in-progress: false
       queue: max
     runs-on: ubuntu-latest
@@ -132,12 +134,18 @@ jobs:
           project_id: 'extreme-cycling-441523-a9'
           workload_identity_provider: 'projects/845702659200/locations/global/workloadIdentityPools/github/providers/my-repo'
       - uses: 'google-github-actions/get-secretmanager-secrets@bc9c54b29fdffb8a47776820a7d26e77b379d262'  # v3.0.0
+        name: Read the Pulumi Cloud token
+        id: pulumi_cloud
+        if: vars.PULUMI_STAGING_BACKEND_URL == ''
+        with:
+          secrets: |-
+            pulumi_access_token:extreme-cycling-441523-a9/github-actions-pulumi-access-token
+      - uses: 'google-github-actions/get-secretmanager-secrets@bc9c54b29fdffb8a47776820a7d26e77b379d262'  # v3.0.0
         name: Read CI secrets from Secret Manager
         id: secrets
         with:
           secrets: |-
             personal_phone_number:extreme-cycling-441523-a9/github-actions-personal-phone-number
-            pulumi_access_token:extreme-cycling-441523-a9/github-actions-pulumi-access-token
             twilio_account_sid:extreme-cycling-441523-a9/github-actions-twilio-account-sid
             twilio_api_key_sid:extreme-cycling-441523-a9/github-actions-twilio-api-key-sid
             twilio_auth_token:extreme-cycling-441523-a9/github-actions-twilio-auth-token
@@ -156,7 +164,8 @@ jobs:
       - name: Deploy main to staging
         run: ci/deploy/run.sh "$RUNNER_TEMP/bundles/staging-main" ci/deploy/deploy main
         env:
-          PULUMI_ACCESS_TOKEN: ${{ steps.secrets.outputs.pulumi_access_token }}
+          PULUMI_ACCESS_TOKEN: ${{ steps.pulumi_cloud.outputs.pulumi_access_token }}
+          PULUMI_BACKEND_URL: ${{ vars.PULUMI_STAGING_BACKEND_URL }}
           TWILIO_ACCOUNT_SID: ${{ steps.secrets.outputs.twilio_account_sid }}
           TWILIO_API_KEY_SID: ${{ steps.secrets.outputs.twilio_api_key_sid }}
           TWILIO_AUTH_TOKEN: ${{ steps.secrets.outputs.twilio_auth_token }}
@@ -176,7 +185,8 @@ jobs:
       - name: Deploy candidate branch to Staging
         run: ci/deploy/run.sh "$RUNNER_TEMP/bundles/staging-candidate" ci/deploy/deploy candidate
         env:
-          PULUMI_ACCESS_TOKEN: ${{ steps.secrets.outputs.pulumi_access_token }}
+          PULUMI_ACCESS_TOKEN: ${{ steps.pulumi_cloud.outputs.pulumi_access_token }}
+          PULUMI_BACKEND_URL: ${{ vars.PULUMI_STAGING_BACKEND_URL }}
           TWILIO_ACCOUNT_SID: ${{ steps.secrets.outputs.twilio_account_sid }}
           TWILIO_API_KEY_SID: ${{ steps.secrets.outputs.twilio_api_key_sid }}
           TWILIO_AUTH_TOKEN: ${{ steps.secrets.outputs.twilio_auth_token }}
