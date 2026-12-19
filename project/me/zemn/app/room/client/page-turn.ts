@@ -46,8 +46,7 @@ export function turningLeaf(
 	}
 	const front = face(false),
 		back = face(true);
-	function bend(progress: number) {
-		const t = progress * progress * (3 - 2 * progress);
+	function bend(t: number) {
 		const lift = Math.sin(Math.PI * t);
 		const positions = geometry.getAttribute('position');
 		for (let row = 0; row <= rows; row++) {

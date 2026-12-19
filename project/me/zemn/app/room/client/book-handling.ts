@@ -1,12 +1,12 @@
 import { createEndpaperPrinter } from './endpaper.js';
-import { readingMotion } from './reading-motion.js';
+import { readingMotion, springReturn, springTravel } from './reading-motion.js';
 import { layoutBook } from './reading-layout.js';
 import { bodyTypePixels, lineHeight, type BookSpread } from './book-layout.js';
 import { detailTypePixels, directoryTypePixels, printBookMatter, type PrintedLink } from './book-printing.js';
 import type { StudyAudio } from './room-audio.js';
 import { frameReadingSurface } from './reading-distance.js';
 import { firstSolidHit } from './room-raycast.js';
-import { carryItem, carrySeconds, ease } from './held-item.js';
+import { carryItem, carrySeconds } from './held-item.js';
 import { turningLeaf } from './page-turn.js';
 import { type BoundBook, createReadingBinding } from './book-binding.js';
 import * as T from 'three';
@@ -567,14 +567,15 @@ export function createBookHandling(
 		}
 		if (source && phase !== 'reading' && phase !== 'cover') {
 			const travel = phase === 'approach' || phase === 'returning';
-			const t = T.MathUtils.clamp(
+			const t = motion.reducedMotion ? 1 : T.MathUtils.clamp(
 				(now - phaseStart) / (travel ? carrySeconds * 1000 : 420),
 				0,
 				1
 			);
-			if (travel) carry?.(phase === 'approach' ? t : 1 - t);
+			if (phase === 'approach') carry?.(t, springTravel);
+			else if (phase === 'returning') carry?.(1 - t, springReturn);
 			else {
-				const openness = ease(phase === 'opening' ? t : 1 - t);
+				const openness = phase === 'opening' ? springTravel(t) : 1 - springTravel(t);
 				binding.fold(openness);
 				// Match the projected fore-edge as the left board swings open.
 				const left = Math.min(0, 0.31 * Math.cos(Math.PI * openness));
@@ -603,18 +604,18 @@ export function createBookHandling(
 			}
 		}
 		if (leaf) {
-			const t = T.MathUtils.clamp(
+			const t = motion.reducedMotion ? 1 : T.MathUtils.clamp(
 				(now - leafTime) / (1000 * leafDurationSeconds),
 				0,
 				1
 			);
 			// Even a slow frame must show the lifted leaf before the next spread.
-			if (leafDurationSeconds === rapidLeafSeconds && t === 1 && !leafBent) {
+			if (!motion.reducedMotion && leafDurationSeconds === rapidLeafSeconds && t === 1 && !leafBent) {
 				leaf.bend(0.5);
 				leafBent = true;
 				return;
 			}
-			leaf.bend(t);
+			leaf.bend(springTravel(t));
 			if (t > 0) leafBent = true;
 			if (t === 1) {
 				syncRegisterPages(now);

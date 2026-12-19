@@ -1148,3 +1148,45 @@ test('book zoom moves continuously, reverses mid-flight and settles without boun
 		expect(step(800)).toBe(original);
 	} finally { jest.useRealTimers(); close(); }
 });
+
+test('spring pickup clears the desk before turning, and the leaf settles on the opposite side', () => {
+	const { book, reader, close } = readingDesk();
+	book.userData.edition = edition('letters', [{ label: 'Letter', pages: [['Dear reader']] }], 'journal');
+	book.position.set(0.2, -0.25, -1);
+	book.rotation.x = -Math.PI / 2;
+	const home = book.position.clone(), rotation = book.quaternion.clone();
+	jest.useFakeTimers();
+	function step(ms: number) {
+		jest.advanceTimersByTime(ms);
+		reader.animate(performance.now());
+	}
+	try {
+		reader.openItem(book, null);
+		step(70);
+		expect(book.position.y).toBeGreaterThan(home.y + 0.07);
+		expect(book.position.z).toBe(home.z);
+		expect(book.quaternion.angleTo(rotation)).toBeCloseTo(0);
+		step(70);
+		expect(book.position.y).toBeCloseTo(home.y + 0.14);
+		step(210);
+		expect(book.quaternion.angleTo(reader.held.quaternion)).toBeLessThan(rotation.angleTo(reader.held.quaternion) / 2);
+		step(210);
+		expect(book.visible).toBe(false);
+		reader.turnPage(1);
+		step(420);
+		reader.turnPage(1);
+		step(265);
+		const leaf = reader.held.getObjectByName('Turning leaf')!;
+		const vertices = (leaf.children[0] as T.Mesh).geometry.getAttribute('position');
+		expect(vertices.getX(0)).toBeCloseTo(0);
+		expect(vertices.getX(32)).toBeLessThan(0);
+		expect(vertices.getZ(32)).toBeGreaterThan(0.01);
+		step(310);
+		expect(leaf.parent).toBeNull();
+		reader.putDownBook();
+		step(420);
+		step(560);
+		expect(book.position.equals(home)).toBe(true);
+		expect(book.quaternion.angleTo(rotation)).toBeCloseTo(0);
+	} finally { jest.useRealTimers(); close(); }
+});
