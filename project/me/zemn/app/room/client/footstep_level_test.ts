@@ -1,4 +1,4 @@
-import { birdCall, birdActivity } from './garden-birds.js';
+import { birdCall, birdActivity, singers } from './garden-birds.js';
 import { sashTransmission } from './train-propagation.js';
 import { seededRandom } from '#root/ts/math/random/seeded.js';
 import { expect, test } from '@jest/globals';
@@ -79,7 +79,7 @@ test('rug pile absorbs more of the heel transient than bare boards', () => {
 	expect(heelBrightness('fabric')).toBeLessThan(0.5 * heelBrightness('wood'));
 });
 
-test.each(['robin','blackbird','chiffchaff'] as const)('%s calls vary without losing calibration', bird => {
+test.each(singers.map(([bird])=>bird))('%s calls vary without losing calibration', bird => {
 	const rng = seededRandom(427);
 	const profile = soundLevels.birds[bird];
 	const readings = Array.from({length:12}, () => meterSound(birdCall(bird,rng),sourceGain(profile))).sort((a,b)=>a-b);
@@ -94,6 +94,13 @@ test('the Devon chorus tracks the displayed sun, season, weather and individual 
 	expect(birdActivity('robin',{...dawn,season:'Winter'},calm)).toBeGreaterThan(0);
 	expect(birdActivity('chiffchaff',{...dawn,season:'Winter'},calm)).toBe(0);
 	expect(birdActivity('chiffchaff',dawn,calm)).toBeGreaterThan(0);
+	for (const bird of ['greatTit','blueTit','chaffinch'] as const) {
+		const spring = birdActivity(bird,dawn,calm);
+		const winter = birdActivity(bird,{...dawn,season:'Winter'},calm);
+		expect(spring).toBeGreaterThan(winter);
+		if (bird==='chaffinch') expect(winter).toBe(0);
+		else expect(winter).toBeGreaterThan(0);
+	}
 	expect(birdActivity('blackbird',{...dawn,elevation:-0.4},calm)).toBe(0);
 	expect(birdActivity('robin',{...dawn,kind:'rain',wet:1},calm)).toBe(0);
 	expect(birdActivity('blackbird',dawn,{x:8,z:5})).toBe(0);
