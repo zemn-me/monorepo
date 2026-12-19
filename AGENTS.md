@@ -56,12 +56,20 @@ If changes are dependent, they should be merged using a native GitHub merge stac
 - Drive integration-test delays with virtual clocks or observable completion;
   do not add wall-clock sleeps. Keep measurements of native scheduling or
   throughput in explicit, opt-in performance targets.
-- For features, prefer integration tests of user-visible behaviour.
-  Types can cover invariants they enforce. Observe the DOM, network, or
-  existing APIs instead of adding custom `window.*` globals for tests.
-- Assert observable results through public interfaces. Avoid source-text
-  checks and mock call sequences that merely restate the implementation;
-  behaviour-preserving refactors should not require rewriting expectations.
+- Add or update a test when it catches a plausible, consequential regression
+  that existing tests, types, or lint would miss. If those checks already cover
+  the failure, skip the new test. For a bug fix, verify the regression test
+  fails with the bug present where practical.
+- Assert observable behaviour through a public interface. Avoid tests that
+  only check that exports or elements exist, pin incidental copy or dependency
+  versions, inspect source text, or repeat the implementation in expectations.
+  Check for presence when it is itself a meaningful contract, such as an
+  accessible control needed to complete a flow.
+- Use the cheapest test that can reproduce the failure. Use browser and service
+  integration tests for failures that depend on those boundaries. Reuse a
+  suitable scenario before adding another expensive setup, and keep screenshot
+  capture for visual review opt-in.
+  See [Testing on the Toilet](https://testing.googleblog.com/2014/04/testing-on-toilet-test-behaviors-not.html).
 - Keep each test's inputs, action, and expected results easy to read together.
   Prefer explicit examples and modest duplication over shared fixtures,
   loops, or helpers that hide what the scenario proves.

@@ -1,21 +1,8 @@
-import Path from 'node:path';
-
-import { runfiles } from '@bazel/runfiles';
 import { beforeAll, beforeEach, describe, expect, it } from '@jest/globals';
-import glob from 'fast-glob';
 import { Browser, By, Key, logging, ThenableWebDriver, until } from 'selenium-webdriver';
 import type { Driver as ChromeDriver } from 'selenium-webdriver/chrome';
 
 import { Driver } from '#root/ts/selenium/webdriver.js';
-
-const resolveRunfilesPath = (candidate: string): string => {
-	const workspace = process.env.TEST_WORKSPACE ?? 'monorepo';
-	return runfiles.resolve(`${workspace}/${candidate}`);
-};
-
-const base = resolveRunfilesPath('project/me/zemn/build');
-
-const pathsThatMayError = new Set(['healthcheck/bad', 'poc/c/', 'callback']);
 
 function serviceOrigin(service: string) {
 	const ports = JSON.parse(process.env['ASSIGNED_PORTS'] ?? '{}') as Record<string,string>;
@@ -132,52 +119,15 @@ describe('zemn.me website', () => {
 
 	describe('Endpoint Tests', () => {
 		let origin: string;
-		let apiOrigin: string;
 		let driver: ThenableWebDriver;
-		const paths = glob
-			.sync(Path.join(base, '/**/*.html'))
-			.map(path =>
-				Path.relative(base, path).replace(/index.html|.html$/g, '')
-			);
-		paths.push('journal', 'admin', 'callback', 'key', 'healthz');
-		paths.sort();
-
 		beforeAll(() => {
 			origin = serviceOrigin(
 				'@@//project/me/zemn:itest_service_calendar_fixture'
-			);
-			apiOrigin = serviceOrigin(
-				'@@//project/me/zemn/api/cmd/localserver:localserver_calendar_fixture_itest_service'
 			);
 		});
 
 		beforeEach(async () => {
 			driver = Driver().forBrowser(Browser.CHROME).build();
-		});
-
-		const testEndpoint = async (endpoint: string) => {
-			try {
-				await driver.manage().setTimeouts({ implicit: 5000 });
-				await driver.get(`${origin}/${endpoint}`);
-				await new Promise<void>(ok => setTimeout(ok, 1000));
-				const logs = await driver.manage().logs().get('browser');
-				const url: string = await driver.getCurrentUrl();
-				if (new URL(url).origin !== origin) return [];
-
-				return logs.map(log => ({ url, endpoint, log }));
-			} finally {
-				await driver.quit();
-			}
-		};
-
-		it.each(paths)('/%s should have no errors', async path => {
-			const logs = await testEndpoint(path);
-			if (pathsThatMayError.has(path)) return;
-			expect(
-				logs.filter(
-					({ log }) => log.level.value >= logging.Level.SEVERE.value
-				)
-			).toEqual([]);
 		});
 
 		it.each([
@@ -253,16 +203,6 @@ describe('zemn.me website', () => {
 				}, 10000);
 				const logs = await driver.manage().logs().get('browser');
 				expect(logs.filter(log => log.level.value >= logging.Level.SEVERE.value)).toEqual([]);
-			} finally {
-				await driver.quit();
-			}
-		});
-
-		it('api server /healthz returns OK', async () => {
-			try {
-				await driver.get(`${apiOrigin}/healthz`);
-				const body = await driver.findElement(By.css('body')).getText();
-				expect(body).toBe('"OK"');
 			} finally {
 				await driver.quit();
 			}

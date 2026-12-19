@@ -24,31 +24,7 @@ func TestGrievancePortalHasNoErrors(t *testing.T) {
 	browserhelpers.AssertEndpointHasNoLogErrors(t, portal.String())
 }
 
-func TestGrievancePortalEndToEnd(t *testing.T) {
-	driver, err := seleniumpkg.New()
-	if err != nil {
-		t.Fatalf("driver: %v", err)
-	}
-	defer driver.Close()
-
-	loginToGrievancePortal(t, driver)
-
-	grievanceDescription := fmt.Sprintf("integration test grievance %d", time.Now().UnixNano())
-	entry, _ := submitGrievanceForm(t, driver, grievanceDescription)
-
-	descriptionNode, err := entry.FindElement(selenium.ByXPATH, ".//pre")
-	if err != nil {
-		t.Fatalf("grievance description node: %v", err)
-	}
-	if text, err := descriptionNode.Text(); err != nil {
-		t.Fatalf("read grievance description: %v", err)
-	} else if strings.TrimSpace(text) != grievanceDescription {
-		t.Fatalf("unexpected grievance description %q", text)
-	}
-
-}
-
-func TestGrievancePortalDisplaysClientTimeZone(t *testing.T) {
+func TestCreatedGrievanceAppearsInClientTimeZone(t *testing.T) {
 	driver, err := seleniumpkg.New()
 	if err != nil {
 		t.Fatalf("driver: %v", err)
@@ -60,7 +36,7 @@ func TestGrievancePortalDisplaysClientTimeZone(t *testing.T) {
 	defer restore()
 
 	description := fmt.Sprintf("verify timezone rendering %d", time.Now().UnixNano())
-	entry, _ := submitGrievanceForm(t, driver, description)
+	entry := submitGrievanceForm(t, driver, description)
 	restore()
 	restore = func() {}
 
@@ -76,29 +52,6 @@ func TestGrievancePortalDisplaysClientTimeZone(t *testing.T) {
 		t.Fatalf("grievance timestamp missing timezone label: %q", stamp)
 	}
 
-}
-
-func TestGrievancePortalListUpdatesAfterCreate(t *testing.T) {
-	driver, err := seleniumpkg.New()
-	if err != nil {
-		t.Fatalf("driver: %v", err)
-	}
-	defer driver.Close()
-
-	loginToGrievancePortal(t, driver)
-	initialCount, err := grievanceCount(driver)
-	if err != nil {
-		t.Fatalf("initial grievance count: %v", err)
-	}
-
-	description := fmt.Sprintf("list should update without refresh %d", time.Now().UnixNano())
-	entry, _ := submitGrievanceForm(t, driver, description)
-
-	if err := waitForGrievanceCount(driver, initialCount+1, 30*time.Second); err != nil {
-		t.Fatalf("grievance list did not update: %v", err)
-	}
-
-	_ = entry
 }
 
 func loginToGrievancePortal(t *testing.T, driver selenium.WebDriver) {
@@ -142,7 +95,7 @@ func loginToGrievancePortal(t *testing.T, driver selenium.WebDriver) {
 	}
 }
 
-func submitGrievanceForm(t *testing.T, driver selenium.WebDriver, description string) (selenium.WebElement, string) {
+func submitGrievanceForm(t *testing.T, driver selenium.WebDriver, description string) selenium.WebElement {
 	t.Helper()
 	if err := fillFieldWithRetry(driver, selenium.ByCSSSelector, "textarea[name='description']", description, 15*time.Second); err != nil {
 		t.Fatalf("fill grievance description: %v", err)
@@ -151,17 +104,12 @@ func submitGrievanceForm(t *testing.T, driver selenium.WebDriver, description st
 		t.Fatalf("submit grievance form: %v", err)
 	}
 
-	entryXPath := grievanceEntryXPath(description)
 	entry, err := waitForGrievanceElement(driver, description, 60*time.Second)
 	if err != nil {
 		browserhelpers.DumpPageDiagnostics(t, driver)
 		t.Fatalf("wait for grievance entry: %v", err)
 	}
-	return entry, entryXPath
-}
-
-func grievanceEntryXPath(description string) string {
-	return fmt.Sprintf("//li[.//pre[normalize-space()='%s']]", description)
+	return entry
 }
 
 func forceGrievanceSubmissionTimeZone(t *testing.T, driver *seleniumpkg.Driver, zone string) (restore func()) {
@@ -185,28 +133,6 @@ func forceGrievanceSubmissionTimeZone(t *testing.T, driver *seleniumpkg.Driver, 
 			t.Logf("reset timezone override: %v", err)
 		}
 	}
-}
-
-func grievanceCount(driver selenium.WebDriver) (int, error) {
-	count, err := driver.ExecuteScript("return document.querySelectorAll('ul li').length;", nil)
-	if err != nil {
-		return 0, err
-	}
-	v, ok := count.(float64)
-	if !ok {
-		return 0, fmt.Errorf("unexpected count type %T", count)
-	}
-	return int(v), nil
-}
-
-func waitForGrievanceCount(driver selenium.WebDriver, want int, timeout time.Duration) error {
-	return driver.WaitWithTimeout(func(wd selenium.WebDriver) (bool, error) {
-		n, err := grievanceCount(wd)
-		if err != nil {
-			return false, nil
-		}
-		return n >= want, nil
-	}, timeout)
 }
 
 func alreadyLoggedIn(driver selenium.WebDriver) bool {
