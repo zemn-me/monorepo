@@ -1,13 +1,116 @@
-import { mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
+import { mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { promisify } from 'node:util';
 
 import { runfiles } from '@bazel/runfiles';
 
+import { pulumiCommand } from '#root/ts/pulumi/cli.js';
 import deployToStaging from '#root/ts/pulumi/deploy_to_staging.js';
 import * as Stack from '#root/ts/pulumi/stack.js';
 import { deployToProduction } from './production.js';
 import { verifyProviders } from './verify.js';
+
+const exec = promisify(execFile);
+
+async function cutover(home: string, production: boolean, marker: string) {
+	const source = process.env.PULUMI_CUTOVER_SOURCE;
+	const provider = process.env.PULUMI_CUTOVER_SECRETS_PROVIDER;
+	const backend = process.env.PULUMI_BACKEND_URL;
+	const stackName = production ? 'prod' : 'staging';
+	if (
+		!source?.endsWith(`/${Stack.projectName}/${stackName}`) ||
+		!provider?.startsWith('awskms://') ||
+		!backend?.startsWith('s3://') ||
+		!process.env.PULUMI_ACCESS_TOKEN
+	) {
+		throw new Error(
+			'Cutover requires a Cloud source, an S3 backend, and a KMS provider'
+		);
+	}
+	const cloud = 'https://api.pulumi.com';
+	const cloudEnv = { ...process.env, PULUMI_BACKEND_URL: cloud };
+	const { command } = await pulumiCommand();
+	const checkpoint = path.join(home, 'source.json');
+	await writeFile(
+		path.join(home, 'Pulumi.yaml'),
+		`name: ${Stack.projectName}\nruntime: nodejs\n`
+	);
+
+	const exportSource = async () => {
+		await exec(
+			command,
+			['stack', 'export', '--stack', source, '--file', checkpoint],
+			{
+				cwd: home,
+				env: cloudEnv,
+			}
+		);
+		return readFile(checkpoint, 'utf8');
+	};
+	const original = await exportSource();
+	const { deployment } = JSON.parse(original) as {
+		deployment: { resources: unknown[]; pending_operations?: unknown[] };
+	};
+	if (!deployment.resources.length || deployment.pending_operations?.length) {
+		throw new Error('Source checkpoint is empty or has pending operations');
+	}
+	await exec(
+		command,
+		[
+			'stack',
+			'migrate',
+			cloud,
+			source,
+			'--target',
+			stackName,
+			'--secrets-provider',
+			provider,
+			'--yes',
+		],
+		{ cwd: home }
+	);
+	delete process.env.PULUMI_ACCESS_TOKEN;
+
+	const plan = path.join(home, 'cutover.plan');
+	const onOutput = (output: string) => process.stdout.write(`${output}\n`);
+	const stack = await (async () => {
+		try {
+			const destination = await (production
+				? Stack.production()
+				: Stack.staging());
+			await destination.preview({
+				expectNoChanges: true,
+				onOutput,
+				plan,
+			});
+			return destination;
+		} catch (previewError) {
+			try {
+				// Discard only the state copy created above. No deployment has run.
+				await exec(
+					command,
+					['stack', 'rm', stackName, '--force', '--yes'],
+					{ cwd: home }
+				);
+			} catch (cleanupError) {
+				throw new AggregateError(
+					[previewError, cleanupError],
+					'Cutover preview and checkpoint cleanup both failed'
+				);
+			}
+			throw previewError;
+		}
+	})();
+	await writeFile(marker, '', { flag: 'wx', mode: 0o600 });
+	await stack.up({ expectNoChanges: true, onOutput, plan });
+	if (original !== (await exportSource())) {
+		throw new Error(
+			'The Cloud checkpoint changed during cutover. Reconcile it before routing to S3.'
+		);
+	}
+}
 
 async function main() {
 	const plugins = runfiles.resolveWorkspaceRelative(
@@ -30,19 +133,7 @@ async function main() {
 						'Cutover requires an absolute update marker path'
 					);
 				}
-				const stack = await (revision === 'cutover-staging'
-					? Stack.staging()
-					: Stack.production());
-				const plan = path.join(home, 'cutover.plan');
-				const onOutput = (output: string) =>
-					process.stdout.write(`${output}\n`);
-				await stack.preview({
-					expectNoChanges: true,
-					onOutput,
-					plan,
-				});
-				await writeFile(marker, '', { flag: 'wx', mode: 0o600 });
-				await stack.up({ expectNoChanges: true, onOutput, plan });
+				await cutover(home, revision === 'cutover-production', marker);
 				break;
 			}
 			case 'production':

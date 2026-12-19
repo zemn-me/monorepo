@@ -23,6 +23,7 @@ go_test(
         "actions.lock.json",
         ":action_cache",
         "//.github/workflows:workflow_test_files",
+        "//ci/deploy:pulumi-route.sh",
         "//py",
         "//py/ci",
     ],

@@ -386,6 +386,15 @@ func service(name string, args []string) error {
 	switch name {
 	case "gh":
 		return github(args)
+	case "aws":
+		if len(args) < 2 || args[0] != "ssm" || args[1] != "get-parameters" {
+			return fmt.Errorf("unexpected AWS invocation: %v", args)
+		}
+		if os.Getenv("FIXTURE_SSM_ERROR") != "" {
+			return fmt.Errorf("fixture AWS API failure")
+		}
+		fmt.Print(os.Getenv("FIXTURE_SSM_PARAMETERS"))
+		return nil
 	case "bazel":
 		return bazel(args)
 	case "deploy":

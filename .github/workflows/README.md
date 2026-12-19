@@ -114,91 +114,62 @@ Todo list
        will necessarily be privileged, so will need allowlisting for the renovate bot.
 ## Cut over Pulumi state to S3
 
-Provision the [state backends](../../ci/deploy/pulumi-state.md) first. Land this
-workflow and verify a normal Cloud-backed deployment before the staging cutover.
-Keep `PULUMI_PARALLEL_DEPLOYS` unset until both stacks are on S3.
+A repository administrator dispatches **Submit** on `main` for provisioning
+and cutover. It uses
+the existing GitHub OIDC role for AWS and receives the Pulumi token and
+provider credentials through the existing GCP setup.
 
-### Fence writers
+1. Dispatch `provision-backends`. This applies the [standalone backend template](../../ci/deploy/pulumi-state.md)
+   for both environments. Wait for S3 versioning to propagate before migrating
+   a checkpoint.
+2. Confirm both deployment workflows use this revision of the launcher.
+   Drain old workflow revisions and leave `PULUMI_PARALLEL_DEPLOYS` unset so
+   Staging, Submit, and cutover share the same Actions concurrency group.
+3. Fence writers outside these two workflows. Pause Pulumi Cloud schedules
+   and automatic deployments for both stacks. Remove or coordinate direct
+   write access, including inherited roles and admin tokens, and wait for
+   active Pulumi operations. Keep the GitHub Cloud token able to export and
+   decrypt the source state. Check for ESC imports or extra stack config
+   needed by the deploy bundle before proceeding.
+4. Dispatch `cutover-staging`, supply the Pulumi Cloud organization slug,
+   and check `cloud-writers-fenced` after completing the freeze. The job
+   uses the verified main bundle. Staging must already match that revision
+   for the no-change check to pass.
+5. Verify a normal Staging job completes both updates against S3, then repeat
+   with `cutover-production`. Production verifies that staging has a route
+   before attempting to migrate.
+6. After both stacks deploy successfully, verify they can update independently.
+   Drain both queues, then set `PULUMI_PARALLEL_DEPLOYS=true` in repository
+   variables to split the concurrency groups. Keep the old Cloud write paths
+   fenced.
 
-Use an operator session with GitHub repository administration, Pulumi Cloud
-stack export access, and AWS/GCP credentials for the deployment. Supply the
-same runtime secrets as the existing deploy job. Use the Pulumi and provider
-versions pinned by the deploy bundle.
+The cutover job creates an AWS Systems Manager Parameter Store fence at
+`/monorepo/pulumi/cutover` while it owns the shared GitHub concurrency group.
+The regular deploys refuse to run while the fence exists. The job exports
+the Cloud checkpoint in temporary runner storage, copies it to S3 with its
+existing stack name and the new KMS secrets provider, then previews and
+applies the saved no-change plan. It checks the original Cloud checkpoint
+again. Only after success does it write `/monorepo/pulumi/staging/backend`
+or `/monorepo/pulumi/production/backend` and remove the fence. State exports
+and plans stay off Git and out of Actions artifacts.
 
-The cutover command disables Staging and Submit and waits for their existing
-runs to drain. It also takes a repository-wide lock variable which gates both
-deploy jobs. GitHub cannot block direct Pulumi CLI calls or Pulumi Cloud
-Deployments. Before running the command, use the Pulumi Cloud admin account to
-pause schedules and automatic deployments for **both** stacks. Remove write
-access from other people, teams, and automation where your Cloud plan supports
-it, including inherited grants. Check effective permissions and wait for any
-in-flight Cloud operations. Keep the operator session as the sole writer. If
-another administrator or token can still write, coordinate a freeze with its
-owner before proceeding. Record the previous grants and trigger settings for
-recovery.
+### Rollback and recovery
 
-Export the migration token as `PULUMI_ACCESS_TOKEN` in the operator shell.
-Use a temporary token with stack read, export, and decryption access where
-available. The deploy bundle gets AWS/GCP credentials and runs without the
-Cloud token.
-
-### Stage the handoff
-
-Use the verified Linux x86-64 deployment bundle for the last successfully
-deployed revision, including the changes that introduced the cutover entry
-point. Start with staging. The bundle directory must contain
-`layers_bundle.tar.gz` and `runfile_aliases.tar`. Use the same absolute
-`RUNNER_TEMP` path as the normal deploy runner because some resource inputs
-include runfile paths.
-
-```bash
-export RUNNER_TEMP=/home/runner/work/_temp
-export PULUMI_CLOUD_WRITES_FENCED=true
-ci/deploy/cutover-pulumi.sh staging '<pulumi-org>/monorepo-2/staging' \
-  "$backend_url" "$secrets_provider" /absolute/path/to/verified/bundle
-```
-
-The command exports the source checkpoint privately for validation, copies it
-to S3 with the stack name unchanged, and runs a saved no-change plan against
-S3 using the Bazel bundle. Only after the deployment succeeds does it set
-`PULUMI_STAGING_BACKEND_URL` and restore the prior Actions workflow enablement.
-The Cloud checkpoint remains frozen. Keep the exported checkpoint, temporary
-stack settings, and plan data out of Git. Audit any extra Pulumi stack config
-or ESC imports before migration. The bundled program currently sets
-`aws:region` itself.
-
-Verify a normal Staging job uses S3 and completes both updates. Repeat with
-`production`, the `<pulumi-org>/monorepo-2/prod` source, the production bundle,
-and its own backend and key. The command sets `PULUMI_PRODUCTION_BACKEND_URL`
-after its deployment succeeds.
-
-Once both stacks have deployed successfully, check that they can update their
-resources independently. Drain both workflows again and set the repository
-variable `PULUMI_PARALLEL_DEPLOYS=true` so new jobs use separate queues.
-Re-enable only the triggers that should use S3. Keep old Cloud writers fenced.
-
-### Rollback and interrupted cutovers
-
-- **Before apply starts:** The route remains on Cloud. The command restores
-  both workflows to their previous enablement and releases the GitHub lock.
-  Restore the relevant Cloud grants and triggers if you want to resume those
-  writers. If a copy reached S3, keep it for diagnosis. Before retrying, verify
-  that no S3 update ran and remove or archive the unused destination checkpoint,
-  or bootstrap a fresh backend. Never run `pulumi destroy` for this.
-- **After apply starts, or if the route is uncertain:** The command preserves
-  the lock, prior workflow enablement list, and private checkpoint files. Keep
-  the workflows and external writers fenced. Inspect both backends, pending
-  operations, the live resources, and the repository route. If the S3
-  deployment succeeded and another no-change preview passes, finish setting
-  the route to S3. If S3 may have changed infrastructure, reconcile the latest
-  S3 checkpoint and finish forward, or migrate that checkpoint back to a
-  fresh Cloud stack with the original stack name after archiving the frozen
-  Cloud stack. Adjust any stack references for the recovery path. Clearing the
-  route alone can leave Cloud using stale state.
-- **Release the fence after recovery:** While writers are still paused, check
-  the active backend and verify a no-change preview for the selected
-  checkpoint. Restore only workflow enablements recorded in
-  `previously-active`, then remove the `PULUMI_CUTOVER_LOCK` repository
-  variable. Restore Pulumi Cloud write grants only for a stack that is
-  returning to Cloud. Remove temporary operator credentials after confirming
-  the deployment path is healthy.
+- **Before apply starts:** The previous route remains authoritative. A
+  failed preview removes the temporary S3 stack checkpoint that the job
+  just migrated, and the fence is released. If checkpoint cleanup also
+  failed, verify that no S3 apply ran before discarding an unused copy or
+  rebuilding the destination. Stack removal is for state cleanup. A
+  resource destroy would delete the shared live infrastructure.
+- **After apply starts, or if routing is uncertain:** The job retains the
+  SSM fence even when the runner exits. The fence records the Actions run
+  and attempt for inspection. Keep all writers fenced. Inspect both
+  checkpoints, pending operations, live resources, and the current SSM
+  route. Fix forward using S3 if appropriate. To return after S3 may have
+  changed live infrastructure, migrate the authoritative checkpoint back
+  to Cloud in a controlled recovery before clearing its S3 route.
+- **Release the fence after recovery:** Use an authorized AWS operator
+  session or the AWS console to verify the SSM route and remove
+  `/monorepo/pulumi/cutover` only after the selected checkpoint has passed
+  a fresh preview. Restore Cloud write grants only for a stack that is
+  returning to Cloud.

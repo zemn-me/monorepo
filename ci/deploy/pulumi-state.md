@@ -1,34 +1,18 @@
 # Provision Pulumi state storage
 
-Deploy `pulumi-state.yml` as a separate CloudFormation stack for each
-environment. This provisions S3 and KMS without interacting with either Pulumi
-stack. Use an operator identity in the AWS deployment account.
-
-From the repository root, run the following for `staging` and again for `prod`.
+As a repository administrator, dispatch the **Submit** workflow on `main`
+from the repository root.
 
 ```bash
-stack=staging
-region=us-east-1
-bootstrap="monorepo-pulumi-state-$stack"
-
-aws cloudformation deploy --region "$region" --stack-name "$bootstrap" \
-  --template-file ci/deploy/pulumi-state.yml
-aws cloudformation update-termination-protection --region "$region" \
-  --stack-name "$bootstrap" --enable-termination-protection
-
-output() {
-  aws cloudformation describe-stacks --region "$region" \
-    --stack-name "$bootstrap" \
-    --query "Stacks[0].Outputs[?OutputKey=='$1'].OutputValue | [0]" \
-    --output text
-}
-backend_url=$(output BackendUrl)
-secrets_provider=$(output SecretsProvider)
+gh workflow run submit.yml --ref main -f operation=provision-backends
 ```
 
-Record the two outputs per environment for the cutover. The bucket versioning
-setting can take up to 15 minutes to propagate on first enablement. Allow for
-that before writing a checkpoint.
+The workflow uses GitHub OIDC to deploy `pulumi-state.yml` as two standalone
+CloudFormation stacks in `us-east-1`. It enables termination protection on
+`monorepo-pulumi-state-staging` and `monorepo-pulumi-state-prod`. The
+CloudFormation outputs provide the backend URL and secrets provider used by
+the cutover job. The bucket versioning setting can take up to 15 minutes to
+propagate after first enablement. Allow for that before writing a checkpoint.
 
 The existing AWS deployment credentials require `s3:ListBucket` on the state
 bucket and `s3:GetObject`, `s3:PutObject`, and `s3:DeleteObject` on its
