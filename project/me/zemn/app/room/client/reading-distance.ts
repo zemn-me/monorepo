@@ -1,6 +1,11 @@
 // USWDS recommends an effective 16 CSS pixels for running text.
 // https://designsystem.digital.gov/components/typography/
 const readingPixels = 16;
+export function readingFontPixels() {
+	return parseFloat(globalThis.getComputedStyle?.(document.body).fontSize)
+		|| parseFloat(globalThis.getComputedStyle?.(document.documentElement).fontSize) || readingPixels;
+}
+
 const nearMargin = 0.01;
 
 export function frameReadingSurface({

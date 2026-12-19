@@ -1,12 +1,14 @@
+import { frameReadingSurface, readingFontPixels } from './reading-distance.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
 import { visitorLayer } from './visitor-layer.js';
 
 const width = 640, height = 790, left = 52, right = width - left;
-const top = 169, leading = 38, rows = 14;
-const hand = 'italic 27px "Snell Roundhand", "Segoe Print", "Bradley Hand", "Kaiti SC", Georgia, cursive';
+const top = 169;
+const handwriting = (size: number) => 'italic ' + size + 'px "Snell Roundhand", "Segoe Print", "Bradley Hand", "Kaiti SC", Georgia, cursive';
 
-export function letterPaper(w: SceneWorkshop, body: HTMLTextAreaElement, back: HTMLButtonElement, done: HTMLAnchorElement, aside: () => void, seal: () => void) {
+export function letterPaper(w: SceneWorkshop, stage: HTMLElement, body: HTMLTextAreaElement, back: HTMLButtonElement, done: HTMLAnchorElement, aside: () => void, seal: () => void) {
+	let size = 27, hand = handwriting(size), leading = 38, rows = 14;
 	let date = '', page = 0;
 	let readingFrom: T.Object3D | undefined;
 	let immersive = false;
@@ -49,7 +51,7 @@ export function letterPaper(w: SceneWorkshop, body: HTMLTextAreaElement, back: H
 		c.fillStyle = '#263447';
 		c.font = hand;
 		c.textAlign = 'right';
-		c.fillText(date, right, 68);
+		c.fillText(date, right, 68, right - left);
 		c.textAlign = 'left';
 		lines = [];
 		let start = 0, value = '', space = 0;
@@ -77,25 +79,25 @@ export function letterPaper(w: SceneWorkshop, body: HTMLTextAreaElement, back: H
 			if (from < to) {
 				c.fillStyle = '#d9c9a5';
 				const before = c.measureText(line.value.slice(0, from)).width;
-				c.fillRect(left + before, y - 24, c.measureText(line.value.slice(0, to)).width - before, 31);
+				c.fillRect(left + before, y - size * 0.89, c.measureText(line.value.slice(0, to)).width - before, size * 1.15);
 				c.fillStyle = '#263447';
 			}
 			c.fillText(line.value, left, y);
 			if (i + page * rows === caretLine && document.activeElement !== back && document.activeElement !== done) {
 				const x = left + c.measureText(line.value.slice(0, offset - line.start)).width;
-				c.fillRect(x, y - 21, 1.5, 26);
+				c.fillRect(x, y - Math.round(size * 0.78), size / 18, Math.round(size * 0.96));
 			}
 		}
-		c.font = '17px Georgia';
+		c.font = Math.min(32, Math.round(size * 0.75)) + 'px Georgia';
 		c.fillStyle = '#574735';
-		c.fillText(back.textContent, left, height - 35);
+		c.fillText(back.textContent, left, height - 35, width / 3 - left);
 		if (document.activeElement === back) c.fillRect(left, height - 30, c.measureText(back.textContent).width, 2);
 		c.textAlign = 'center';
 		const total = Math.ceil(lines.length / rows);
-		c.fillText((page > 0 ? '‹   ' : '') + (page + 1) + ' / ' + total + (page + 1 < total ? '   ›' : ''), width / 2, height - 35);
+		c.fillText((page > 0 ? '‹   ' : '') + (page + 1) + ' / ' + total + (page + 1 < total ? '   ›' : ''), width / 2, height - 35, width / 3 - left);
 		c.textAlign = 'right';
 		c.fillStyle = '#772f2b';
-		c.fillText(done.textContent, right, height - 35);
+		c.fillText(done.textContent, right, height - 35, width / 3 - left);
 		if (document.activeElement === done) {
 			const labelWidth = c.measureText(done.textContent).width;
 			c.fillRect(right - labelWidth, height - 30, labelWidth, 2);
@@ -121,13 +123,48 @@ export function letterPaper(w: SceneWorkshop, body: HTMLTextAreaElement, back: H
 		if (!readingFrom) return;
 		const camera = readingFrom instanceof T.PerspectiveCamera ? readingFrom : undefined;
 		const tangent = Math.tan((camera?.fov ?? 60) * Math.PI / 360);
-		const distance = Math.max(0.4, 0.17 / (tangent * (camera?.aspect || 1)), 0.215 / tangent);
+		let distance = Math.max(0.4, 0.17 / (tangent * (camera?.aspect || 1)), 0.215 / tangent);
+		let y = immersive ? 0.15 : 0, pitch = -0.06;
+
+		if (!immersive && camera && stage.clientHeight && stage.clientWidth) {
+			// The on-screen keyboard can shrink the visible area without resizing the canvas.
+			const viewport = window.visualViewport;
+			const visible = Math.min(stage.clientHeight, viewport?.height || stage.clientHeight);
+			const focal = stage.clientHeight / (2 * Math.tan(camera.getEffectiveFOV() * Math.PI / 360));
+			const unit = geometry.parameters.width / width;
+			// Roundhand has a smaller x-height than the roman type used in books.
+			const pixels = 1.25 * Math.max(16, readingFontPixels());
+			const frame = frameReadingSurface({
+				width: geometry.parameters.width, height: geometry.parameters.height,
+				typeHeight: 27 * unit, maxTypePixels: pixels, pitch: 0,
+				fov: 2 * Math.atan(visible / (2 * focal)) * 180 / Math.PI,
+				aspect: stage.clientWidth / visible, viewportHeight: visible, near: camera.near, mode: 'fit',
+			});
+			distance = frame.distance;
+			pitch = frame.pitch;
+			sheet.scale.setScalar(frame.scale);
+			const offset = viewport ? viewport.offsetTop - stage.getBoundingClientRect().top : 0;
+			y = ((stage.clientHeight - visible) / 2 - offset) * distance / focal;
+			// Include the curled edges in the projected em, then reflow around the caret.
+			const next = Math.min(72, Math.ceil(pixels * (distance / frame.scale + 0.003) / (unit * focal)));
+			if (next !== size) {
+				size = next;
+				hand = handwriting(size);
+				leading = Math.round(size * 1.4);
+				rows = 1 + Math.floor((height - 85 - top - size / 4) / leading);
+				placement = undefined;
+				stationery.redraw();
+			}
+		}
 		readingFrom.getWorldQuaternion(sheet.quaternion);
-		sheet.position.set(0, immersive ? 0.15 : 0, -distance).applyQuaternion(sheet.quaternion)
+		sheet.position.set(0, y, -distance).applyQuaternion(sheet.quaternion)
 			.add(readingFrom.getWorldPosition(new T.Vector3()));
-		sheet.rotateX(-0.06);
+		sheet.rotateX(pitch);
 		sheet.updateMatrixWorld();
 	}
+	const viewport = window.visualViewport;
+	viewport?.addEventListener('resize', place);
+	viewport?.addEventListener('scroll', place);
 	function pointOnPaper(ray: T.Raycaster, clampToSheet = false) {
 		const hits: T.Intersection[] = [];
 		sheet.raycast(ray, hits);
@@ -228,6 +265,8 @@ export function letterPaper(w: SceneWorkshop, body: HTMLTextAreaElement, back: H
 			return {move, release: move};
 		},
 		dispose() {
+			viewport?.removeEventListener('resize', place);
+			viewport?.removeEventListener('scroll', place);
 			sheet.removeFromParent(); sheet.geometry.dispose(); sheet.material.dispose(); stationery.texture.dispose();
 		},
 	};
