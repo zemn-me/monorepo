@@ -45,11 +45,17 @@ cutover_stack() {
       exit 1
     fi
     echo "Rechecking $environment on its existing S3 backend."
-  else
+  elif [[ "$recovery" == false ]]; then
     PULUMI_BACKEND_URL="$backend" PULUMI_CUTOVER_SOURCE="Zemnmez/monorepo-2/$stack" \
       PULUMI_CUTOVER_SECRETS_PROVIDER="$secrets_provider" \
       ci/deploy/run.sh "$bundle" ci/deploy/deploy "cutover-$environment" "$marker"
     test -e "$marker"
+  fi
+
+  if [[ "$recovery" == true ]]; then
+    check_owner
+    env -u PULUMI_ACCESS_TOKEN PULUMI_BACKEND_URL="$backend" \
+      ci/deploy/run.sh "$bundle" ci/deploy/deploy "repair-$environment"
   fi
 
   # Repeat from a fresh workspace with only the credentials used after migration.
@@ -65,8 +71,8 @@ cutover_stack() {
 
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
-if [[ "${CUTOVER_OPERATION:-cutover}" == finish-production ]]; then
-  # Run 50577473448 verified and routed staging before production preview failed.
+if [[ "${CUTOVER_OPERATION:-cutover}" == reconcile-production ]]; then
+  # Run 50581814120 applied production on S3 with zero changes. Only staging is routed.
   recovery=true
   owner=cutover:50559047522:1
   check_owner

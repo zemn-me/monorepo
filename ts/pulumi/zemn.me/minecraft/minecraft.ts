@@ -1016,9 +1016,12 @@ export class MinecraftOnDemand extends Pulumi.ComponentResource {
 		const historyLogPolicy = new aws.cloudwatch.LogResourcePolicy(
 			resourceName('history_log_policy'),
 			{
-				policyName: sanitizeAwsLambdaStatementId(
-					resourceName('history_log_policy')
-				),
+				// Both stacks use the same account and region. Keep the legacy
+				// name in production and give staging its own policy.
+				policyName:
+					args.environmentName === 'staging'
+						? `${alphaNumericPhysicalNamePrefix}_history_log_policy`
+						: sanitizeAwsLambdaStatementId(resourceName('history_log_policy')),
 				policyDocument: Pulumi.all([
 					taskLogGroup.arn,
 					historyRule.arn,
