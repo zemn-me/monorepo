@@ -1,4 +1,4 @@
-import { execFile, spawn } from 'node:child_process';
+import { execFile, fork } from 'node:child_process';
 import { mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -40,11 +40,13 @@ function inventory(snapshot: Snapshot) {
 // The inline program caches Pulumi resources at module scope. Running it
 // twice in one process skips registrations and can plan unintended deletes.
 async function preview(production: boolean, plan: string) {
-	const launcher = process.env.PULUMI_DEPLOY_LAUNCHER;
-	if (!launcher) throw new Error('Missing deployment launcher');
+	// Re-enter the Node module directly. The Bazel launcher would prepend
+	// its wrapper to PATH again, changing the OCI push command inputs.
+	const entry = process.argv[1];
+	if (!entry) throw new Error('Missing deployment entry point');
 	const revision = production ? 'preview-production' : 'preview-staging';
 	await new Promise<void>((resolve, reject) => {
-		const child = spawn(launcher, [revision, plan], { stdio: 'inherit' });
+		const child = fork(entry, [revision, plan]);
 		child.once('error', reject);
 		child.once('exit', code => {
 			if (code === 0) resolve();
