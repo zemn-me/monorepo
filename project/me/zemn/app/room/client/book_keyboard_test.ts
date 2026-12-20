@@ -601,7 +601,7 @@ test.each(['journal', 'hardcover'] as const)('the %s index stays centred with cl
 	eye.fov = 60;
 	try {
 		openToFirstSpread();
-		for (const [width, height] of [[1323, 820], [1920, 1080], [390, 844]] as const) {
+		for (const [width, height] of [[1323, 820], [1920, 1080]] as const) {
 			viewport.clientHeight = height;
 			eye.aspect = width / height;
 			eye.updateProjectionMatrix();
@@ -635,6 +635,44 @@ test.each(['journal', 'hardcover'] as const)('the %s index stays centred with cl
 	} finally { close(); }
 });
 
+test.each([[320, 568], [390, 844]])('index numbers fit on each phone page at %i × %i and taps reach the intended entry', (width, height) => {
+	const { book, eye, reader, workshop, frame, positions, fonts, openToFirstSpread, close } = readingDesk({ clientHeight: height });
+	eye.aspect = width / height;
+	eye.updateProjectionMatrix();
+	book.userData.edition = edition('journal', [
+		{ label: 'Index', pages: [[], []], directory: [
+			[{ label: 'Garden', targets: [1] }],
+			[{ label: 'Works', targets: [1, 2], side: 1 }],
+		] },
+		{ label: 'Garden', pages: [['Garden']] },
+		{ label: 'Works', pages: [['Works']] },
+	], 'journal');
+	let current = 0;
+	book.userData.readRegisterPage = (index: number) => { current = index; };
+	try {
+		openToFirstSpread();
+		for (const number of ['2', '5']) {
+			workshop.scene.updateMatrixWorld(true);
+			const [x, y] = positions.get(number)!;
+			const project = (v: number) => reader.spread.localToWorld(new T.Vector3((x / 1536 - 0.5) * 0.62, (0.5 - v / 864) * 0.35, 0)).project(eye);
+			expect(Math.abs(project(y).x)).toBeLessThan(0.95);
+			expect((project(y - parseFloat(fonts.get(number)!)).y - project(y).y) * height / 2).toBeGreaterThanOrEqual(16);
+			if (number === '2') reader.readKey('ArrowRight');
+			else reader.readSpread(x / 1536, 1 - (y + 35) / 864);
+			frame();
+		}
+		// Each rapid turn shows its lifted leaf before settling.
+		for (let i = 0; i < 4; i++) frame();
+		expect(current).toBe(2);
+		reader.readKey('Home');
+		for (let i = 0; i < 4; i++) frame();
+		reader.readSpread(100 / 1536, 1 - (positions.get('Garden')![1] + 35) / 864);
+		frame();
+		frame();
+		expect(current).toBe(1);
+	} finally { close(); }
+});
+
 test('the far edge of explicitly magnified print stays at least 16 CSS pixels high after resizing and panning', () => {
 	const viewport = { clientHeight: 768 };
 	const { book, eye, reader, workshop, fonts, frame, openToFirstSpread, close } = readingDesk(viewport);
@@ -646,15 +684,16 @@ test('the far edge of explicitly magnified print stays at least 16 CSS pixels hi
 	try {
 		openToFirstSpread();
 		reader.readKey('+');
-		const firstLine = [...fonts.keys()].find(line => line.startsWith('First chapter'))!;
-		const em = Number.parseFloat(fonts.get(firstLine)!);
-		expect(em).toBeGreaterThan(0);
-		expect(em).toBeLessThan(22);
 		for (const [width, height] of [[1440, 900], [320, 568], [568, 320]] as const) {
 			viewport.clientHeight = height;
 			eye.aspect = width / height;
 			eye.updateProjectionMatrix();
+			fonts.clear();
 			frame();
+			const firstLine = [...fonts.keys()].find(line => line.startsWith('First chapter'))!;
+			const em = Number.parseFloat(fonts.get(firstLine)!);
+			expect(em).toBeGreaterThan(0);
+			if (width > height) expect(em).toBeLessThan(22);
 			for (const side of [-1, 1]) {
 				for (const edge of [-1, 1]) {
 					reader.panBook(-side * 5000, edge * 5000);
