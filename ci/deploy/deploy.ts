@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -13,6 +13,45 @@ import { deployToProduction } from './production.js';
 import { verifyProviders } from './verify.js';
 
 const exec = promisify(execFile);
+
+interface Snapshot {
+	resources: {
+		urn: string;
+		custom?: boolean;
+		id?: string;
+		delete?: boolean;
+	}[];
+	pending_operations?: unknown[];
+}
+
+// Compare physical identities independently of order and secrets encryption.
+// Never print the checkpoint contents, even on a mismatch.
+function inventory(snapshot: Snapshot) {
+	if (!snapshot?.resources?.length || snapshot.pending_operations?.length) {
+		throw new Error('Empty checkpoint or pending operations');
+	}
+	const resources = snapshot.resources.filter(resource => resource.custom);
+	if (!resources.length || resources.some(r => !r.urn || !r.id || r.delete)) {
+		throw new Error('Incomplete or pending resource in checkpoint');
+	}
+	return resources.map(r => JSON.stringify([r.urn, r.id])).sort();
+}
+
+// The inline program caches Pulumi resources at module scope. Running it
+// twice in one process skips registrations and can plan unintended deletes.
+async function preview(production: boolean, plan: string) {
+	const launcher = process.env.PULUMI_DEPLOY_LAUNCHER;
+	if (!launcher) throw new Error('Missing deployment launcher');
+	const revision = production ? 'preview-production' : 'preview-staging';
+	await new Promise<void>((resolve, reject) => {
+		const child = spawn(launcher, [revision, plan], { stdio: 'inherit' });
+		child.once('error', reject);
+		child.once('exit', code => {
+			if (code === 0) resolve();
+			else reject(new Error('Isolated cutover preview failed'));
+		});
+	});
+}
 
 async function cutover(home: string, production: boolean, marker: string) {
 	const source = process.env.PULUMI_CUTOVER_SOURCE;
@@ -50,11 +89,22 @@ async function cutover(home: string, production: boolean, marker: string) {
 		return readFile(checkpoint, 'utf8');
 	};
 	const original = await exportSource();
-	const { deployment } = JSON.parse(original) as {
-		deployment: { resources: unknown[]; pending_operations?: unknown[] };
-	};
-	if (!deployment.resources.length || deployment.pending_operations?.length) {
-		throw new Error('Source checkpoint is empty or has pending operations');
+	const { deployment } = JSON.parse(original) as { deployment: Snapshot };
+	const ids = inventory(deployment);
+	const failed = process.env.PULUMI_RECOVERY_CHECKPOINT;
+	if (failed) {
+		const { checkpoint } = JSON.parse(await readFile(failed, 'utf8')) as {
+			checkpoint: { latest: Snapshot };
+		};
+		if (
+			production ||
+			JSON.stringify(inventory(checkpoint.latest)) !== JSON.stringify(ids)
+		) {
+			throw new Error('Failed S3 and Cloud resource identities differ');
+		}
+		process.stdout.write(
+			'Staging resource identities match. No pending operations.\n'
+		);
 	}
 	await exec(
 		command,
@@ -75,34 +125,25 @@ async function cutover(home: string, production: boolean, marker: string) {
 
 	const plan = path.join(home, 'cutover.plan');
 	const onOutput = (output: string) => process.stdout.write(`${output}\n`);
-	const stack = await (async () => {
+	try {
+		await preview(production, plan);
+	} catch (previewError) {
 		try {
-			const destination = await (production
-				? Stack.production()
-				: Stack.staging());
-			await destination.preview({
-				expectNoChanges: true,
-				onOutput,
-				plan,
-			});
-			return destination;
-		} catch (previewError) {
-			try {
-				// Discard only the state copy created above. No deployment has run.
-				await exec(
-					command,
-					['stack', 'rm', stackName, '--force', '--yes'],
-					{ cwd: home }
-				);
-			} catch (cleanupError) {
-				throw new AggregateError(
-					[previewError, cleanupError],
-					'Cutover preview and checkpoint cleanup both failed'
-				);
-			}
-			throw previewError;
+			// Discard only the state copy created above. No deployment has run.
+			await exec(
+				command,
+				['stack', 'rm', stackName, '--force', '--yes'],
+				{ cwd: home }
+			);
+		} catch (cleanupError) {
+			throw new AggregateError(
+				[previewError, cleanupError],
+				'Cutover preview and checkpoint cleanup both failed'
+			);
 		}
-	})();
+		throw previewError;
+	}
+	const stack = await (production ? Stack.production() : Stack.staging());
 	await writeFile(marker, '', { flag: 'wx', mode: 0o600 });
 	await stack.up({ expectNoChanges: true, onOutput, plan });
 	if (original !== (await exportSource())) {
@@ -136,6 +177,29 @@ async function main() {
 				await cutover(home, revision === 'cutover-production', marker);
 				break;
 			}
+			case 'preview-staging':
+			case 'preview-production': {
+				const plan = process.argv[3];
+				if (
+					!plan ||
+					!path.isAbsolute(plan) ||
+					!process.env.PULUMI_BACKEND_URL?.startsWith('s3://') ||
+					process.env.PULUMI_ACCESS_TOKEN
+				) {
+					throw new Error(
+						'Expected an isolated S3 preview and plan path'
+					);
+				}
+				const stack = await (revision === 'preview-staging'
+					? Stack.staging()
+					: Stack.production());
+				await stack.preview({
+					expectNoChanges: true,
+					plan,
+					onOutput: output => process.stdout.write(output),
+				});
+				break;
+			}
 			case 'verify-staging':
 			case 'verify-production': {
 				if (!process.env.PULUMI_BACKEND_URL?.startsWith('s3://')) {
@@ -144,7 +208,11 @@ async function main() {
 				const stack = await (revision === 'verify-staging'
 					? Stack.staging()
 					: Stack.production());
-				await stack.preview({ expectNoChanges: true, refresh: true });
+				await stack.preview({
+					expectNoChanges: true,
+					refresh: true,
+					onOutput: output => process.stdout.write(output),
+				});
 				await stack.outputs();
 				break;
 			}

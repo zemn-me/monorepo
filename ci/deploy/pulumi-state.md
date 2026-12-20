@@ -15,3 +15,17 @@ bucket and `s3:GetObject`, `s3:PutObject`, and `s3:DeleteObject` on its
 secrets key. The key policy delegates access control to account IAM. Staging and
 production currently share a deployment role. The separate buckets and keys
 provide separate state and recovery histories.
+
+## Recovery for staging run 50559047522
+
+The first staging apply reused resources cached by its inline preview. Pulumi
+rejected a deletion and saved an invalid checkpoint. Run the administrator-only
+Submit operation `recover-staging` on main with the original fence intact.
+It requires that exact attempt's fence and two absent routes. It compares
+physical IDs and pending operations with Cloud and retains the original S3
+objects. The replacement staging backend uses the `recovered-50559047522`
+prefix in the same bucket. Production uses its original bucket root.
+
+The launcher runs preview and apply in separate processes with a shared saved
+plan. Each new route requires a fresh credential-independent S3 verification
+and readback. Any recovery failure retains the fence for inspection.
