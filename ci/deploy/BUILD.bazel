@@ -42,8 +42,11 @@ ts_project(
 )
 
 ts_project(
-    name = "reconciliation_tests",
+    name = "deploy_tests",
     srcs = ["reconciliation_test.ts"],
+    visibility = ["//:__subpackages__"],
+    # :deploy is the launcher. TypeScript tests need its library.
+    # keep
     deps = [
         ":deploy_lib",
         "//:node_modules/@jest/globals",
@@ -54,7 +57,8 @@ ts_project(
 jest_test(
     name = "reconciliation_test",
     srcs = ["reconciliation_test.js"],
-    deps = [":reconciliation_tests"],
+    visibility = ["//:__subpackages__"],
+    deps = [":deploy_tests"],
 )
 
 js_binary(
@@ -103,8 +107,8 @@ filegroup(
     name = "all_ts_srcs",
     srcs = [
         "deploy.ts",
-        "reconciliation.ts",
         "production.ts",
+        "reconciliation.ts",
         "reconciliation_test.ts",
         "verify.ts",
     ],

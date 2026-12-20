@@ -8,13 +8,15 @@ import * as pulumi from '@pulumi/pulumi';
 
 import { OCIImage } from './image.js';
 
+const fixtureRef = `127.0.0.1:5000/test@sha256:${'a'.repeat(64)}`;
 const images: pulumi.runtime.MockResourceArgs[] = [];
 const commands: pulumi.runtime.MockResourceArgs[] = [];
 void pulumi.runtime.setMocks({
 	newResource: args => {
 		if (args.type === 'ts:pulumi:lib:oci:ociimage') images.push(args);
 		if (args.type === 'command:local:Command') commands.push(args);
-		return { id: args.name, state: { ...args.inputs, stdout: '' } };
+		const stdout = args.name === 'fixture_push' ? fixtureRef : '';
+		return { id: args.name, state: { ...args.inputs, stdout } };
 	},
 	call: args => args.inputs,
 });
@@ -241,6 +243,27 @@ test.each([
 		}
 	} finally {
 		rmSync(directory, { recursive: true, force: true });
+	}
+});
+
+test('the emulator uses the published fixture digest while real deployments tolerate missing stdout', async () => {
+	const previous = process.env['EMULATOR_SCENARIO'];
+	try {
+		const uri = (name: string, repo: string) => {
+			const image = new OCIImage(name, {
+				push: 'push.sh',
+				repository: repo,
+				digest: `${digest}\n`,
+			});
+			return new Promise<string>(resolve => image.uri.apply(resolve));
+		};
+		process.env['EMULATOR_SCENARIO'] = 'staging';
+		expect(await uri('fixture', '127.0.0.1:5000/test')).toBe(fixtureRef);
+		delete process.env['EMULATOR_SCENARIO'];
+		expect(await uri('refreshed', repository)).toBe(imageRef);
+	} finally {
+		if (previous === undefined) delete process.env['EMULATOR_SCENARIO'];
+		else process.env['EMULATOR_SCENARIO'] = previous;
 	}
 });
 
