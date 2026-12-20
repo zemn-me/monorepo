@@ -1603,3 +1603,38 @@ func TestJournalDailyCorrectionOntoExistingDay(t *testing.T) {
 		t.Fatal("the moved recording displaced the existing daily summary")
 	}
 }
+
+func TestJournalDailyProcessingBackfillDoesNotRemovePublishedDay(t *testing.T) {
+	s, curator, ctx, entries, now := journalKnowledgeFixture(t)
+	result := journalKnowledgeResult(entries)
+	curator.result = &result
+	tick := func(at time.Time) {
+		t.Helper()
+		if err := s.RefreshJournalKnowledge(ctx, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, d := range []time.Duration{0, 5 * time.Minute, 10 * time.Minute} {
+		tick(now.Add(d))
+	}
+	late := entries[0]
+	late.Id = uuid.NewString()
+	late.Status = JournalEntryStatusProcessing
+	late.UploadExpiresAt = ptr(now.Add(25 * time.Hour))
+	if err := s.updateJournalEntry(ctx, journalOwnerSubject, late); err != nil {
+		t.Fatal(err)
+	}
+	tick(now.Add(24 * time.Hour))
+	tick(now.Add(26 * time.Hour))
+	if curator.starts != 1 {
+		t.Fatal("processing backfill invalidated the previous day")
+	}
+	late.Status = JournalEntryStatusReady
+	if err := s.updateJournalEntry(ctx, journalOwnerSubject, late); err != nil {
+		t.Fatal(err)
+	}
+	tick(now.Add(27 * time.Hour))
+	if curator.starts != 2 || len(curator.corpus.Entries) != 3 || len(curator.corpus.Days) != 2 {
+		t.Fatal("completed backfill did not join its original date")
+	}
+}

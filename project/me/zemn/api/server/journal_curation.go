@@ -115,9 +115,9 @@ func journalDay(at time.Time, zone string) string {
 func closedJournalRecords(records []JournalStoredRecord, cutoff time.Time) []JournalStoredRecord {
 	open := map[string]bool{}
 	for _, r := range records {
-		if e := r.Entry; e != nil && journalEntryIsVisible(*e, cutoff) {
+		if e := r.Entry; e != nil && e.Status == JournalEntryStatusReady {
 			day := journalDay(e.RecordedAt, e.TimeZone)
-			if day >= journalDay(cutoff, e.TimeZone) || e.Status == JournalEntryStatusProcessing {
+			if day >= journalDay(cutoff, e.TimeZone) {
 				open[day] = true
 			}
 		}
@@ -646,6 +646,25 @@ func (s *Server) advanceJournalCuration(ctx context.Context, state *journalCurat
 			return nil
 		}
 		if state.ManualRequestID == "" {
+			// Never drop a published date just because a late recording is
+			// processing. Allow the upload window and one Lambda timeout to
+			// finish, without letting an abandoned worker block future days.
+			for _, r := range records {
+				e := r.Entry
+				if e == nil || e.Status != JournalEntryStatusProcessing {
+					continue
+				}
+				_, end := periodBounds(e.RecordedAt, journalZone(e.TimeZone), "day")
+				if now.Before(end) && len(corpus.Days[journalDay(e.RecordedAt, e.TimeZone)]) == 0 {
+					continue
+				}
+				if e.UploadExpiresAt != nil && e.UploadExpiresAt.After(end) {
+					end = *e.UploadExpiresAt
+				}
+				if now.Before(end.Add(15 * time.Minute)) {
+					return nil
+				}
+			}
 			if fingerprint == state.PublishedFingerprint || (state.Failed && now.Before(state.StartedAt.Add(time.Hour))) {
 				return nil
 			}

@@ -11,7 +11,9 @@ individual recordings.
 The coordinator runs every five minutes with a two-minute Lambda timeout and
 reserved concurrency of one. Each recording belongs to its original local
 calendar date. When a date spans multiple zones, the worker waits until that
-date has ended in all represented zones and transcription has finished.
+date has ended in all represented zones. An active transcription can defer
+the run through the upload window plus 15 minutes. A stuck worker cannot
+block future days.
 A new day's uploads stay out of the active snapshot. Late uploads and date
 corrections join the next eligible generation. No recording means no summary.
 
