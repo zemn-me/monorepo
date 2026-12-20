@@ -1890,9 +1890,9 @@ function JournalBrowser({
 		[journal.entries]
 	);
 	const focus =
-		(at && Number.isFinite(Date.parse(at)) ? at : undefined) ??
 		legacyFocus ??
 		journal.browse?.focus ??
+		(at && Number.isFinite(Date.parse(at)) ? at : undefined) ??
 		newestEntry?.recordedAt ??
 		new Date(renderTime).toISOString();
 

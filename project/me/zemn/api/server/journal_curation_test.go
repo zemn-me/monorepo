@@ -1487,6 +1487,17 @@ func TestJournalDailyTravelAndMidnight(t *testing.T) {
 		if len(j.Entries) != 2 || len(j.Summaries) != 1 || j.Summaries[0].Id != "day:2026-09-28" || len(j.Summaries[0].Blocks[0].Citations) != 2 {
 			t.Fatal("timeline link did not load both recordings and their shared summary")
 		}
+		if j.Browse.Next == nil {
+			t.Fatal("missing next day")
+		}
+		later, err := s.GetJournal(ctx, GetJournalRequestObject{Params: GetJournalParams{View: &view, At: j.Browse.Next}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		following := later.(GetJournal200JSONResponse)
+		if len(following.Entries) != 1 || following.Entries[0].Id.String() != next.Id || len(following.Summaries) != 0 {
+			t.Fatal("next link changed zones or repeated the previous day")
+		}
 		for _, recording := range j.Entries {
 			if recording.Summary != nil || recording.Id.String() == next.Id {
 				t.Fatal("wrong day or duplicate summary")

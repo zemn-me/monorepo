@@ -34,7 +34,9 @@ func journalFocus(records []JournalStoredRecord, now time.Time) (time.Time, *tim
 	return focus, location
 }
 
-func journalBrowseFocus(records []JournalStoredRecord, view string, at *time.Time, now time.Time) (time.Time, *time.Location) {
+// Calendar choices carry no transcripts or summary bodies. Only the selected
+// period is expanded; changing the URL requests a new bounded content window.
+func journalBrowse(records []JournalStoredRecord, view string, at *time.Time, now time.Time) (JournalBrowse, time.Time, time.Time) {
 	focus, location := journalFocus(records, now)
 	if at != nil {
 		focus = *at
@@ -42,19 +44,12 @@ func journalBrowseFocus(records []JournalStoredRecord, view string, at *time.Tim
 		if view == "day" {
 			for _, r := range records {
 				if e := r.Entry; e != nil && e.RecordedAt.Equal(*at) {
-					location = journalZone(e.TimeZone)
+					focus = journalCalendarTime(e, location)
 					break
 				}
 			}
 		}
 	}
-	return focus, location
-}
-
-// Calendar choices carry no transcripts or summary bodies. Only the selected
-// period is expanded; changing the URL requests a new bounded content window.
-func journalBrowse(records []JournalStoredRecord, view string, at *time.Time, now time.Time) (JournalBrowse, time.Time, time.Time) {
-	focus, location := journalBrowseFocus(records, view, at, now)
 	start, end := periodBounds(focus, location, view)
 	yearStart, yearEnd := periodBounds(focus, location, "year")
 	monthStart, monthEnd := periodBounds(focus, location, "month")

@@ -573,7 +573,7 @@ func (s *Server) GetJournal(ctx context.Context, request GetJournalRequestObject
 	now := time.Now().UTC()
 	var calendar *time.Location
 	if params.View != nil {
-		_, calendar = journalBrowseFocus(records, string(*params.View), params.At, now)
+		_, calendar = journalFocus(records, now)
 	}
 	records = journalCalendarRecords(records, generation, calendar)
 	var browse *JournalBrowse
