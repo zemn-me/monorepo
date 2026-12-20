@@ -4,7 +4,6 @@ export const studyViewDistance = 160;
 // 6.92 m crosswing between two 0.46 m walls. Depth is estimated from the
 // parlour below in How Houses Evolved, fig. 4.98b. Storey height is the
 // 2.77 m reported by the Archaeology South-East survey (report 165, p. 3).
-export const reflectionCentre = { x: -0.65, y: 1.35, z: 0.05 };
 export const skirtingProjection = 0.085;
 export const chimneyBreast = { x: 1.46, width: 1.25, projection: 0.335 };
 export const panelFieldDepth = 0.048;

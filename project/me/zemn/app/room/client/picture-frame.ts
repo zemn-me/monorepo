@@ -1,5 +1,3 @@
-import { soundsLike } from './contact-material.js';
-import { reflectionCentre, shell } from './room-dimensions.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
 
@@ -194,36 +192,17 @@ export function pictureFrame(
 }
 
 function glaze(mount: T.Group, w: number, h: number) {
-	// Trace the reflected sightline to the room shell, then sample that
-	// point from the existing room probe. No extra scene passes per frame.
-	const pane = soundsLike(new T.MeshStandardMaterial({
-		transparent: true, depthWrite: false, metalness: 1, roughness: 0.085,
-	}), 'glass');
-	pane.onBeforeCompile = shader => {
-		shader.uniforms.probeCentre = { value: new T.Vector3(reflectionCentre.x, reflectionCentre.y, reflectionCentre.z) };
-		shader.uniforms.roomMin = { value: new T.Vector3(shell.east, 0, shell.south) };
-		shader.uniforms.roomMax = { value: new T.Vector3(shell.west, shell.ceiling, shell.north) };
-		shader.fragmentShader = 'uniform vec3 probeCentre, roomMin, roomMax;\n' + shader.fragmentShader.replace(
-			'#include <opaque_fragment>', `
-			#ifdef ENVMAP_TYPE_PMREM
-				vec3 eye = normalize(vViewPosition);
-				vec3 ray = transformDirectionByInverseViewMatrix(reflect(-eye, normal), viewMatrix);
-				vec3 point = cameraPosition - transformDirectionByInverseViewMatrix(eye, viewMatrix) * length(vViewPosition);
-				vec3 wall = mix(roomMin, roomMax, step(vec3(0.0), ray));
-				vec3 travel = abs(wall - point) / max(abs(ray), vec3(0.00001));
-				vec3 sampleRay = point + ray * min(travel.x, min(travel.y, travel.z)) - probeCentre;
-				outgoingLight = textureLod(envMap, envMapRotation * normalize(sampleRay), roughnessToMip(roughnessFactor)).rgb * envMapIntensity
-					+ reflectedLight.directSpecular;
-				// Fresnel reflection from both surfaces of uncoated glass.
-				float r = 0.04 + 0.96 * pow(1.0 - saturate(dot(eye, normal)), 5.0);
-				diffuseColor.a = 2.0 * r / (1.0 + r);
-			#else
-				diffuseColor.a = 0.0;
-			#endif
-			#include <opaque_fragment>`);
-	};
-	const glass = new T.Mesh(new T.PlaneGeometry(w, h), pane);
-	glass.name = 'Picture glass';
+	const glass = new T.Mesh(
+		new T.PlaneGeometry(w, h),
+		new T.MeshPhysicalMaterial({
+			color: 0xffffff,
+			transparent: true,
+			opacity: 0.038,
+			roughness: 0.11,
+			clearcoat: 1,
+			depthWrite: false,
+		})
+	);
 	glass.position.z = 0.018;
 	mount.add(glass);
 }
