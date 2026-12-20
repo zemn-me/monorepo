@@ -19,10 +19,6 @@ void pulumi.runtime.setMocks({
 		if (args.type === 'aws:ecr/repository:Repository') {
 			state['repositoryUrl'] = 'registry.example.test/minecraft';
 		}
-		if (args.type === 'command:local:Command') {
-			const command = args.inputs['interpreter'] as string[];
-			state['stdout'] = `${command.at(-2)}@${command.at(-1)}`;
-		}
 		return { id: args.name, state };
 	},
 	call: args => args.inputs,
@@ -35,6 +31,22 @@ test('ECS deploys the Bazel image digest without overriding its Minecraft versio
 		zoneId: 'test-zone',
 	});
 	await pulumi.runtime.disconnect();
+	const bridge = resources.find(
+		r => r.name === 'test_minecraft_rcon_bridge_sg'
+	);
+	expect(bridge).toBeDefined();
+	expect(bridge!.inputs['egress']).toBeUndefined();
+	expect(
+		resources.find(r => r.name === 'test_minecraft_rcon_bridge_egress')
+			?.inputs
+	).toMatchObject({
+		securityGroupId: bridge!.name,
+		type: 'egress',
+		protocol: 'tcp',
+		fromPort: 25575,
+		toPort: 25575,
+		cidrBlocks: ['10.42.0.0/16'],
+	});
 	const digest = (
 		await readFile(MinecraftServerImage.digestPath, 'utf8')
 	).trim();

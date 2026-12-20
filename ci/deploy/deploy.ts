@@ -93,36 +93,41 @@ async function cutover(home: string, production: boolean, marker: string) {
 	const original = await exportSource();
 	const { deployment } = JSON.parse(original) as { deployment: Snapshot };
 	const ids = inventory(deployment);
-	const failed = process.env.PULUMI_RECOVERY_CHECKPOINT;
-	if (failed) {
-		const { checkpoint } = JSON.parse(await readFile(failed, 'utf8')) as {
+	const recovered = process.env.PULUMI_RECOVERY_CHECKPOINT;
+	if (recovered) {
+		const { checkpoint } = JSON.parse(
+			await readFile(recovered, 'utf8')
+		) as {
 			checkpoint: { latest: Snapshot };
 		};
 		if (
 			production ||
 			JSON.stringify(inventory(checkpoint.latest)) !== JSON.stringify(ids)
 		) {
-			throw new Error('Failed S3 and Cloud resource identities differ');
+			throw new Error(
+				'Recovered S3 and Cloud resource identities differ'
+			);
 		}
 		process.stdout.write(
 			'Staging resource identities match. No pending operations.\n'
 		);
+	} else {
+		await exec(
+			command,
+			[
+				'stack',
+				'migrate',
+				cloud,
+				source,
+				'--target',
+				stackName,
+				'--secrets-provider',
+				provider,
+				'--yes',
+			],
+			{ cwd: home }
+		);
 	}
-	await exec(
-		command,
-		[
-			'stack',
-			'migrate',
-			cloud,
-			source,
-			'--target',
-			stackName,
-			'--secrets-provider',
-			provider,
-			'--yes',
-		],
-		{ cwd: home }
-	);
 	delete process.env.PULUMI_ACCESS_TOKEN;
 
 	const plan = path.join(home, 'cutover.plan');
@@ -130,6 +135,7 @@ async function cutover(home: string, production: boolean, marker: string) {
 	try {
 		await preview(production, plan);
 	} catch (previewError) {
+		if (recovered) throw previewError;
 		try {
 			// Discard only the state copy created above. No deployment has run.
 			await exec(

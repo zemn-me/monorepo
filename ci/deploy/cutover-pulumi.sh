@@ -36,9 +36,11 @@ cutover_stack() {
     [[ "$backend" == *'?'* || "$recovery" == false ]] || exit 1
     local clean="${backend%%\?*}/recovered-50559047522?${backend#*\?}"
     if [[ "$recovery" == true ]]; then
-      recovery_checkpoint="$work/failed.json"
-      aws s3 cp "${backend%%\?*}/.pulumi/stacks/monorepo-2/staging.json" "$recovery_checkpoint" --only-show-errors
+      # Run 50566961105 applied the saved plan with all 1,151 unchanged.
+      # Resume that unrouted copy only after checking it against Cloud again.
       backend=$clean
+      recovery_checkpoint="$work/recovered.json"
+      aws s3 cp "${backend%%\?*}/.pulumi/stacks/monorepo-2/staging.json" "$recovery_checkpoint" --only-show-errors
     elif [[ "$current" == "$clean" ]]; then
       backend=$clean
     fi
