@@ -455,6 +455,21 @@ test('south-wall pictures and their rail cords clear the heat pump and each othe
 	const photograph = new T.Texture({width: 1600, height: 1066} as HTMLImageElement);
 	const cat = new T.Texture({width: 1024, height: 683} as HTMLImageElement);
 	hangWallArt(workshop, {} as HTMLImageElement, photograph, cat);
+	const dish = scene.getObjectByName('OpenAI anniversary plate')!;
+	const bounds = new T.Box3().setFromObject(dish, true);
+	expect(bounds.max.x - bounds.min.x).toBeCloseTo(0.30, 4);
+	expect(bounds.min.x).toBeGreaterThan(doorway.x + doorway.casingWidth / 2);
+	expect(bounds.max.z).toBeLessThan(shell.north);
+	const centre = bounds.getCenter(new T.Vector3());
+	function faceAt(height: number) {
+		const origin = new T.Vector3(centre.x, centre.y + height, shell.north - 0.5);
+		return new T.Raycaster(origin, new T.Vector3(0, 0, 1)).intersectObject(dish)[0]!;
+	}
+	const top = faceAt(0.143), bottom = faceAt(-0.143);
+	expect(top.point.z).toBeLessThan(bottom.point.z);
+	expect(faceAt(0).point.z - (top.point.z + bottom.point.z) / 2).toBeGreaterThan(0.01);
+	expect(top.uv!.y).toBeGreaterThan(0.95);
+	expect(bottom.uv!.y).toBeLessThan(0.05);
 	const catFrame = scene.getObjectByName('Highgate Cemetery, Cat, Reclining')!;
 	expect(catFrame.getObjectByName('Picture cord')).toBeDefined();
 	const catBounds = new T.Box3().setFromObject(catFrame);

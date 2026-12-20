@@ -13,6 +13,7 @@ ts_project(
     name = "client",
     srcs = [
         "animal-carpet.ts",
+        "anniversary-plate.ts",
         "appointment-diary.ts",
         "architecture.ts",
         "bay-hedge.ts",
@@ -191,6 +192,7 @@ filegroup(
     name = "all_ts_srcs",
     srcs = [
         "animal-carpet.ts",
+        "anniversary-plate.ts",
         "appointment-diary.ts",
         "appointment_diary_test.ts",
         "architecture.ts",

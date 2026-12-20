@@ -68,13 +68,14 @@ export function buildPictureRail({ mesh, cream }: SceneWorkshop) {
 export function hangFromRail(
 	{ brass, dark }: SceneWorkshop,
 	mount: T.Object3D,
-	wall: 'south' | 'west' | 'east' | 'chimney',
+	wall: 'south' | 'west' | 'east' | 'north' | 'chimney',
 	eyes: T.Vector3[]
 ) {
 	const origin = mount.getWorldPosition(new T.Vector3());
 	const wallZ = {
 		south: plaster.south - origin.z,
 		east: plaster.east - origin.x,
+		north: origin.z - plaster.north,
 		west: origin.x - plaster.west,
 		chimney: origin.z - (plaster.north - chimneyBreast.projection),
 	}[wall];
