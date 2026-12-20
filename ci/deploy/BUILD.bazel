@@ -2,7 +2,7 @@ load("@rules_shell//shell:sh_test.bzl", "sh_test")
 load("//bzl:rules.bzl", "bazel_lint")
 load("//js:rules.bzl", "js_binary")
 load("//md:rules.bzl", "md_files")
-load("//ts:rules.bzl", "jest_test", "ts_project")
+load("//ts:rules.bzl", "ts_project")
 load(":bundle.bzl", "deploy_bundle")
 
 exports_files(
@@ -18,7 +18,6 @@ exports_files(
 ts_project(
     name = "production",
     srcs = ["production.ts"],
-    visibility = ["//ci:__pkg__"],
     deps = [
         "//ts/github/actions",
         "//ts/pulumi",
@@ -29,7 +28,6 @@ ts_project(
     name = "deploy_lib",
     srcs = [
         "deploy.ts",
-        "reconciliation.ts",
         "verify.ts",
     ],
     deps = [
@@ -39,22 +37,6 @@ ts_project(
         "//ts/pulumi",
         "//ts/pulumi:cli",
     ],
-)
-
-ts_project(
-    name = "reconciliation_tests",
-    srcs = ["reconciliation_test.ts"],
-    deps = [
-        ":deploy_lib",
-        "//:node_modules/@jest/globals",
-        "//:node_modules/@types/node",
-    ],
-)
-
-jest_test(
-    name = "reconciliation_test",
-    srcs = ["reconciliation_test.js"],
-    deps = [":reconciliation_tests"],
 )
 
 js_binary(
@@ -103,9 +85,7 @@ filegroup(
     name = "all_ts_srcs",
     srcs = [
         "deploy.ts",
-        "reconciliation.ts",
         "production.ts",
-        "reconciliation_test.ts",
         "verify.ts",
     ],
     visibility = ["//:__subpackages__"],

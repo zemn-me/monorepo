@@ -1,36 +1,31 @@
-# Provision Pulumi state storage
+# Pulumi state storage
 
-The Submit cutover dispatch provisions both backends automatically.
+Deployments use the existing stacks in the `monorepo-2` project. Each job
+reads its backend URL from AWS Systems Manager Parameter Store in
+`us-east-1` after acquiring its environment's deployment lock.
 
-The workflow uses GitHub OIDC to deploy `pulumi-state.yml` as two standalone
-CloudFormation stacks in `us-east-1`. It enables termination protection on
-`monorepo-pulumi-state-staging` and `monorepo-pulumi-state-prod`. The
-CloudFormation outputs provide the backend URL and secrets provider used by
-the cutover job. The bucket versioning setting can take up to 15 minutes to
-propagate after first enablement. Allow for that before writing a checkpoint.
+| Environment | Stack | Backend parameter | CloudFormation stack |
+| --- | --- | --- | --- |
+| Staging | `staging` | `/monorepo/pulumi/staging/backend` | `monorepo-pulumi-state-staging` |
+| Production | `prod` | `/monorepo/pulumi/production/backend` | `monorepo-pulumi-state-prod` |
 
-The existing AWS deployment credentials require `s3:ListBucket` on the state
-bucket and `s3:GetObject`, `s3:PutObject`, and `s3:DeleteObject` on its
-`.pulumi/` objects. They also need `kms:Encrypt` and `kms:Decrypt` on the stack
-secrets key. The key policy delegates access control to account IAM. Staging and
-production currently share a deployment role. The separate buckets and keys
-provide separate state and recovery histories.
+Use the complete parameter value. Staging uses the `recovered-50559047522`
+prefix. Its bucket root contains an invalid historical checkpoint.
+Production uses its bucket root. A missing or invalid route stops deployment.
+The launcher selects an existing stack and reads the KMS secrets provider
+from its checkpoint.
 
-## Reconcile the two migrated stacks
+## Storage and recovery
 
-Staging uses the verified `recovered-50559047522` prefix. The original invalid
-checkpoint remains at the bucket root. Run 50581814120 applied the production
-checkpoint on S3 with all 1,218 resources unchanged. A live refresh then
-found a missing Minecraft bridge rule and a shared CloudWatch Logs policy.
-The production route remains unpublished.
+The standalone CloudFormation stacks use `pulumi-state.yml`. Keep termination
+protection, bucket versioning and KMS keys intact. The GitHub Actions role
+needs list access to each bucket, read, write and delete access to the
+active prefix's `.pulumi/` objects, and access to its KMS key for encryption
+and decryption.
 
-The administrator-only `reconcile-production` operation requires the original
-fence, the recovered staging route and no production route. It retains the
-production policy when assigning a separate policy to staging and restricts
-production repairs to the history policy and RCON egress rule. These repairs
-can change AWS permissions. Each targets the existing S3 stack and uses a
-saved plan. Do not repeat the migration.
-
-Both stacks must pass a fresh zero-change refresh preview without a Cloud
-token. The workflow reads back the production route and releases the fence
-only on success. On failure the fence stays in place.
+The presence of `/monorepo/pulumi/cutover` pauses new deployments in both
+environments. In-flight jobs may already have read their routes. Let those
+jobs finish before inspecting or restoring state. Preserve the current
+object versions, verify the stack and prefix, and reconcile any pending
+operations with live resources. Confirm a fresh refresh preview before
+lifting the pause.

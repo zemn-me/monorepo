@@ -1,14 +1,5 @@
 /* biome-ignore-all lint/suspicious/noConsole: this file intentionally writes to the console */
-/**
- * @fileoverview a test binary which deploys the Pulumi configuration
- * to staging and then destroys it.
- *
- * It can only be run with the proper tokens and an internet connection.
- *
- * Because this causes a bunch of important state changes in external state
- * and most importantly requires punching through the sandbox in various ways
- * to work, this is not exposed as a normal jest test.
- */
+// Deploy pinned main and the merge candidate to the persistent staging stack.
 import * as pulumi from '@pulumi/pulumi/automation/index.js';
 
 import { Command, Summarize } from '#root/ts/github/actions/index.js';
@@ -116,13 +107,7 @@ class MultiError extends Error {
 }
 
 interface Args {
-	/**
-	 * Don't destroy the infra once it's turned up.
-	 */
-	doNotTearDown: boolean;
-	/**
-	 * Destroy existing state before doing Pulumi up.
-	 */
+	/** Retry a failed main deployment after destroying the staging resources. */
 	overwrite: boolean;
 	/**
 	 * Reuse state from a staging deployment that just completed.
@@ -169,7 +154,7 @@ export async function main(args: Args) {
 		if (!(e2 instanceof Error)) {
 			e2 = await waitForLock(
 				async () => s.then(v => v.up(baseConfig)),
-				'redeploying after destroy (due to --overwrite)'
+				'redeploying main after destroy'
 			);
 		}
 	}
@@ -177,20 +162,15 @@ export async function main(args: Args) {
 		const stack = await s;
 		await stack.outputs();
 	})('outputs testing');
-	const e5 = !args.doNotTearDown
-		? await waitForLockTask(async () => s.then(v => v.destroy(baseConfig)))(
-				'destroy new state'
-			)
-		: undefined;
 
-	const errors = [e1, e2, e3, e4, e5].filter(
+	const errors = [e1, e2, e3, e4].filter(
 		<T>(v: T | Error): v is Error => v instanceof Error
 	);
 
 	if (errors.length > 0) throw new MultiError(errors);
 
 	await Summarize(
-		[e1, e2, e3, e4, e5]
+		[e1, e2, e3, e4]
 			.filter(<T>(v: T | Error): v is T => !(v instanceof Error))
 			.map(v => v?.summary.message)
 			.join(' ')

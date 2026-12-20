@@ -9,26 +9,22 @@ esac
 prefix=/monorepo/pulumi
 fence="$prefix/cutover"
 route="$prefix/$environment/backend"
-# GetParameters omits absent entries from Parameters. An API failure propagates
-# through set -e and prevents the caller from falling back to Pulumi Cloud.
+# Read the emergency stop and the route together. A missing route must fail closed.
 parameters=$(aws ssm get-parameters --names "$fence" "$route" \
   --query 'Parameters[*].[Name,Value]' --output text)
 backend=
 while IFS=$'\t' read -r name value; do
   case "$name" in
     "$fence")
-      echo "Pulumi is fenced. Resolve the interrupted cutover before deploying." >&2
+      echo "Pulumi deployments are paused by the SSM fence." >&2
       exit 1 ;;
     "$route")
-      if [[ -z "$value" ]]; then
-        echo "Empty backend URL stored in $route" >&2
-        exit 1
-      fi
       backend=$value ;;
   esac
 done <<< "$parameters"
 
-case "$backend" in
-  ''|s3://*) printf '%s\n' "$backend" ;;
-  *) echo "Unexpected backend URL stored in $route" >&2; exit 1 ;;
-esac
+if [[ ! "$backend" =~ ^s3://[a-z0-9.-]+(/[a-zA-Z0-9_./-]+)?\?region=us-east-1$ ]]; then
+  echo "Missing or invalid S3 backend in $route" >&2
+  exit 1
+fi
+printf '%s\n' "$backend"

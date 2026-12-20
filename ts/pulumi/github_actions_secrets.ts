@@ -261,7 +261,13 @@ export class GitHubActionsSecrets extends pulumi.ComponentResource {
 								}
 							: {}),
 						parent: this,
-						protect: true,
+						// Persist retention before retiring this protected secret in the next deployment.
+						retainOnDelete:
+							secretId ===
+							githubActionsSecretIds.pulumiAccessToken,
+						protect:
+							secretId !==
+							githubActionsSecretIds.pulumiAccessToken,
 					}
 				);
 
@@ -308,7 +314,13 @@ export class GitHubActionsSecrets extends pulumi.ComponentResource {
 						role: 'roles/secretmanager.secretAccessor',
 						secretId: secret.id,
 					},
-					{ dependsOn: provider, parent: secret, protect: true }
+					{
+						dependsOn: provider,
+						parent: secret,
+						protect:
+							secretId !==
+							githubActionsSecretIds.pulumiAccessToken,
+					}
 				);
 			}
 		}

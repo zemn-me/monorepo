@@ -9,8 +9,6 @@ var SuppressGazelleTypescriptFor = map[string]bool{
 	"ci/bazel_test.ts":                                        true,
 	"ci/postsubmit.ts":                                        true,
 	"ci/presubmit.ts":                                         true,
-	"ci/rollback.ts":                                          true,
-	"ci/submit.ts":                                            true,
 	"esbuild.config.mjs":                                      true,
 	"go/gazelle/js/example/node/a.js":                         true,
 	"go/gazelle/js/example/node/inner/b.js":                   true,

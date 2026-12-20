@@ -5,7 +5,6 @@ import { Command } from '@commander-js/extra-typings';
 
 import * as Bazel from '#root/ci/bazel.js';
 import { Command as WorkflowCommand } from '#root/ts/github/actions/index.js';
-import deploy_to_staging from '#root/ts/pulumi/deploy_to_staging.js';
 
 const Task =
 	(name: string) =>
@@ -17,37 +16,7 @@ const Task =
 const cmd = new Command('presubmit')
 	.option(
 		'--skip-bazel-tests',
-		`${
-			'Skip doing the traditional (and very important!) bazel presubmit tests. ' +
-			'Typically this is just useful for testing pulumi deploys.' +
-			"Skips the other tests that wouldn't fit into bazel, also."
-		}`,
-		false
-	)
-	.option(
-		'--dirty',
-		`${
-			'Do not tear down the staging environment after deploy completion. ' +
-			"I'm still in two minds about if this should be the case or not."
-		}`,
-		false
-	)
-	.option(
-		'--overwrite',
-		`${'Tear down the existing Pulumi state before performing Pulumi up.'}`,
-		false
-	)
-	.option(
-		'--skip-pulumi-refresh',
-		'Skip refreshing Pulumi state when staging was just deployed in the same workflow.',
-		false
-	)
-	.option(
-		'--skip-pulumi-deploy',
-		`${
-			'Skip doing the pulumi deploy once bazel testing is completed. ' +
-			'This is used for GitHub concurrency groups (since only one deploy may happen at a time).'
-		}`,
+		'Run only the Go module and Gazelle checks.',
 		false
 	)
 	.action(async o => {
@@ -82,7 +51,10 @@ const cmd = new Command('presubmit')
 					// Request the manual archive target as a top-level output so RBE
 					// downloads both files. Later Bazel runs update the default symlinks.
 					...(process.env['GITHUB_EVENT_NAME'] === 'merge_group'
-						? ['//ci/deploy:bundle', '--symlink_prefix=dist/candidate-']
+						? [
+								'//ci/deploy:bundle',
+								'--symlink_prefix=dist/candidate-',
+							]
 						: []),
 					`--config=${process.env['BAZEL_CI_CONFIG'] ?? 'ci'}`,
 					...(process.env['BAZEL_TEST_UNCACHED'] === 'true'
@@ -166,17 +138,6 @@ const cmd = new Command('presubmit')
 					)
 			)
 		);
-
-		// attempt a deploy of pulumi to staging, and tear it down.
-		if (!o.skipPulumiDeploy) {
-			await Task('Deploy pulumi to the staging environment.')(
-				deploy_to_staging({
-					overwrite: o.overwrite,
-					doNotTearDown: o.dirty,
-					skipRefresh: o.skipPulumiRefresh,
-				})
-			);
-		}
 	});
 
 cmd.parseAsync(process.argv).catch(e => {
