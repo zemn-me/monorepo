@@ -13,6 +13,8 @@ import (
 	"testing"
 )
 
+const stagingBackend = "s3://test-staging/stacks?region=us-east-1"
+const productionBackend = "s3://test-production?region=us-east-1"
 const marker = "test-only-cache-credential"
 const writableMarker = marker + "-writable"
 const queueBranch = "gh-readonly-queue/main/pr-1"
@@ -110,6 +112,8 @@ func nodeAction(args []string) error {
 		for line := range strings.SplitSeq(os.Getenv("INPUT_SECRETS"), "\n") {
 			alias, _, _ := strings.Cut(line, ":")
 			switch alias {
+			case "pulumi_access_token":
+				return fmt.Errorf("deployment requested obsolete Cloud credentials")
 			case "buildbuddy_api_key":
 				if os.Getenv("CACHE_SECRET") == "readonly-only" {
 					return fmt.Errorf("fixture writable cache key unavailable")
@@ -335,9 +339,8 @@ func bazel(args []string) error {
 		fmt.Println(dir)
 		return nil
 	case "run":
-		separator := slices.Index(args, "--")
-		if separator < 0 || !slices.Contains(args[:separator], "//ci:presubmit") || !slices.Contains(args[separator+1:], "--skip-pulumi-deploy") {
-			return fmt.Errorf("expected a presubmit run with deployment disabled, got %q", args)
+		if !slices.Contains(args, "//ci:presubmit") {
+			return fmt.Errorf("expected a presubmit run, got %q", args)
 		}
 		if os.Getenv("FAIL_PRESUBMIT") == "true" {
 			return fmt.Errorf("fixture presubmit failed")
@@ -393,11 +396,28 @@ func service(name string, args []string) error {
 		if os.Getenv("FIXTURE_SSM_ERROR") != "" {
 			return fmt.Errorf("fixture AWS API failure")
 		}
-		fmt.Print(os.Getenv("FIXTURE_SSM_PARAMETERS"))
-		return nil
+		if parameters, ok := os.LookupEnv("FIXTURE_SSM_PARAMETERS"); ok {
+			fmt.Print(parameters)
+			return nil
+		}
+		for environment, backend := range map[string]string{"production": productionBackend, "staging": stagingBackend} {
+			route := "/monorepo/pulumi/" + environment + "/backend"
+			if slices.Contains(args, route) {
+				fmt.Printf("%s\t%s\n", route, backend)
+				return nil
+			}
+		}
+		return fmt.Errorf("no backend requested")
 	case "bazel":
 		return bazel(args)
 	case "deploy":
+		backend := stagingBackend
+		if args[2] == "production" {
+			backend = productionBackend
+		}
+		if os.Getenv("PULUMI_BACKEND_URL") != backend {
+			return fmt.Errorf("wrong backend for %s", args[2])
+		}
 		if args[1] != "ci/deploy/deploy" {
 			return fmt.Errorf("unexpected launcher %s", args[1])
 		}

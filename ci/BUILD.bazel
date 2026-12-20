@@ -14,10 +14,8 @@ ts_project(
         "//:node_modules/@types/node",
         "//:node_modules/commander",
         "//:node_modules/mime",
-        "//ci/deploy:production",
         "//ts",
         "//ts/github/actions",
-        "//ts/pulumi",
     ],
 )
 
@@ -53,21 +51,6 @@ js_binary(
         "//VERSION",
     ],
     entry_point = "postsubmit.js",
-)
-
-js_binary(
-    name = "submit",
-    data = [
-        ":ci",
-        "//VERSION",
-    ],
-    entry_point = "submit.js",
-)
-
-js_binary(
-    name = "rollback",
-    data = [":ci"],
-    entry_point = "rollback.js",
 )
 
 bazel_lint(

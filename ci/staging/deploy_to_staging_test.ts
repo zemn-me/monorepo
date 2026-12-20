@@ -6,7 +6,7 @@ const stack = {
 		version: 3,
 		deployment: { resources: [] },
 	})),
-	importStack: jest.fn(async () => {}),
+	importStack: jest.fn(async () => undefined),
 	refresh: jest.fn(async () => result),
 	up: jest.fn(async () => result),
 	destroy: jest.fn(async () => result),
@@ -26,7 +26,7 @@ beforeEach(() => {
 });
 
 test('staging refreshes before deploying by default', async () => {
-	await deployToStaging({ overwrite: false, doNotTearDown: true });
+	await deployToStaging({ overwrite: false });
 
 	expect(stack.refresh).toHaveBeenCalledTimes(1);
 	expect(stack.up).toHaveBeenCalledTimes(1);
@@ -39,7 +39,6 @@ test('staging refreshes before deploying by default', async () => {
 test('candidate deployment reuses state without refreshing', async () => {
 	await deployToStaging({
 		overwrite: false,
-		doNotTearDown: true,
 		skipRefresh: true,
 	});
 

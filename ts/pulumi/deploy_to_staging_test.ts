@@ -4,14 +4,17 @@ import { expect, jest, test } from '@jest/globals';
 const outputs = jest.fn<() => Promise<Record<string, never>>>();
 jest.unstable_mockModule('#root/ts/pulumi/stack.js', () => ({
 	staging: async () => ({
-		exportStack: async () => ({ version: 3, deployment: { resources: [] } }),
+		exportStack: async () => ({
+			version: 3,
+			deployment: { resources: [] },
+		}),
 		up: async () => ({ summary: { message: 'Update complete' } }),
 		outputs,
 	}),
 }));
 
 const { main } = await import('./deploy_to_staging.js');
-const candidate = { doNotTearDown: true, overwrite: false, skipRefresh: true };
+const candidate = { overwrite: false, skipRefresh: true };
 
 test('finishes the output read before the caller cleans up the Pulumi home', async () => {
 	let readComplete = false;

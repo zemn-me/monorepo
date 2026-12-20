@@ -7,24 +7,17 @@ import {
 import { pulumiCommand } from '#root/ts/pulumi/cli.js';
 import * as monorepo from '#root/ts/pulumi/index.js';
 
-export async function program() {
-	// biome-ignore lint/style/noCommonJs: this needs runtime require
-	require('ts/pulumi/index');
-}
-
-export const projectName = 'monorepo-2';
+const projectName = 'monorepo-2';
 
 async function openStack(args: InlineProgramArgs): Promise<Stack> {
-	const options = { pulumiCommand: await pulumiCommand() };
-	const useS3Backend = process.env.PULUMI_BACKEND_URL?.startsWith('s3://');
-	// Deployment bundles start without a stack config file. Recover the KMS
-	// provider from the migrated checkpoint before running Pulumi operations.
-	if (useS3Backend)
-		process.env.PULUMI_FALLBACK_TO_STATE_SECRETS_MANAGER = 'true';
-
-	const stack = useS3Backend
-		? await LocalWorkspace.selectStack(args, options)
-		: await LocalWorkspace.createOrSelectStack(args, options);
+	if (!process.env.PULUMI_BACKEND_URL?.startsWith('s3://')) {
+		throw new Error('An explicit S3 Pulumi backend is required');
+	}
+	// Bundles have no stack config file. Read the KMS provider from state.
+	process.env.PULUMI_FALLBACK_TO_STATE_SECRETS_MANAGER = 'true';
+	const stack = await LocalWorkspace.selectStack(args, {
+		pulumiCommand: await pulumiCommand(),
+	});
 	await stack.setConfig('aws:region', { value: 'us-east-1' });
 	return stack;
 }

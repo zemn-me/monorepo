@@ -313,7 +313,9 @@ func TestSubmitFailsClosedWhenPulumiRouteCannotBeUsed(t *testing.T) {
 		name string
 		env  map[string]string
 	}{
-		{"cutover fenced", map[string]string{"FIXTURE_SSM_PARAMETERS": "/monorepo/pulumi/cutover\tstaging:42:1"}},
+		{"fenced", map[string]string{"FIXTURE_SSM_PARAMETERS": "/monorepo/pulumi/production/backend\t" + productionBackend + "\n/monorepo/pulumi/cutover\tmaintenance"}},
+		{"missing route", map[string]string{"FIXTURE_SSM_PARAMETERS": ""}},
+		{"wrong backend", map[string]string{"FIXTURE_SSM_PARAMETERS": "/monorepo/pulumi/production/backend\thttps://example.invalid"}},
 		{"routing unavailable", map[string]string{"FIXTURE_SSM_ERROR": "denied"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -354,6 +356,7 @@ func TestHostedRunnerContracts(t *testing.T) {
 		}
 		if deploy, ok := map[string]string{"staging": "Deploy", "submit": "Submit"}[name]; ok {
 			require.Contains(t, workflow.Jobs, deploy)
+			group := map[string]string{"staging": "pulumi_deploy_staging", "submit": "pulumi_deploy_production"}[name]
 			for id, job := range workflow.Jobs {
 				var concurrency struct{ Group, Queue string }
 				switch job.Concurrency.Kind {
@@ -363,18 +366,15 @@ func TestHostedRunnerContracts(t *testing.T) {
 					concurrency.Group = job.Concurrency.Value
 				}
 				if id == deploy {
-					group := map[string]string{
-						"staging": "${{ vars.PULUMI_PARALLEL_DEPLOYS == 'true' && 'pulumi_deploy_staging' || 'pulumi_deploy' }}",
-						"submit":  "${{ github.event_name == 'push' && vars.PULUMI_PARALLEL_DEPLOYS == 'true' && 'pulumi_deploy_production' || 'pulumi_deploy' }}",
-					}[name]
 					require.Equal(t, group, concurrency.Group)
 					require.Equal(t, "max", concurrency.Queue)
 				} else {
-					require.NotEqual(t, "pulumi_deploy", concurrency.Group)
+					require.NotEqual(t, group, concurrency.Group)
 				}
 			}
 		}
 		if name == "submit" {
+			require.Equal(t, []string{"push"}, (&model.Workflow{RawOn: workflow.On}).On())
 			require.NotContains(t, workflow.Jobs, "UploadToBazelRemoteCache")
 		}
 		if name == "staging" {
