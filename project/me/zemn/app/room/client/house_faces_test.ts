@@ -454,7 +454,24 @@ test('south-wall pictures and their rail cords clear the heat pump and each othe
 	buildHeatPump(workshop);
 	const photograph = new T.Texture({width: 1600, height: 1066} as HTMLImageElement);
 	const cat = new T.Texture({width: 1024, height: 683} as HTMLImageElement);
-	hangWallArt(workshop, {} as HTMLImageElement, photograph, cat);
+	const fresco = new T.Texture({width: 5230, height: 3043} as HTMLImageElement);
+	hangWallArt(workshop, {} as HTMLImageElement, photograph, cat, fresco);
+	const pompeii = scene.getObjectByName('Temple of Isis, Pompeii')!;
+	const frame = new T.Box3();
+	for (const child of pompeii.children) {
+		if (child instanceof T.Mesh && child.geometry === workshop.cube) frame.expandByObject(child);
+	}
+	expect(frame.max.y - frame.min.y).toBeCloseTo(0.4064, 4);
+	expect(frame.max.z - frame.min.z).toBeCloseTo(0.508, 4);
+	expect(frame.min.x).toBeGreaterThan(shell.east);
+	expect(frame.max.z).toBeLessThan(shell.north);
+	expect(pompeii.getObjectByName('Gallery engraving')).toBeDefined();
+	const panes = scene.getObjectsByProperty('name', 'Picture glass');
+	expect(panes).toHaveLength(4);
+	for (const pane of panes) {
+		expect(pane.position.z).toBeGreaterThan(0.009);
+		expect((pane as T.Mesh<T.PlaneGeometry, T.Material>).material.depthWrite).toBe(false);
+	}
 	const dish = scene.getObjectByName('OpenAI anniversary plate')!;
 	const bounds = new T.Box3().setFromObject(dish, true);
 	expect(bounds.max.x - bounds.min.x).toBeCloseTo(0.30, 4);
@@ -475,7 +492,7 @@ test('south-wall pictures and their rail cords clear the heat pump and each othe
 	const catBounds = new T.Box3().setFromObject(catFrame);
 	expect(catBounds.min.x).toBeGreaterThanOrEqual(shell.east - 0.001);
 	expect(catBounds.max.x).toBeLessThan(shell.east + 0.10);
-	expect(catBounds.max.z).toBeLessThan(shell.north);
+	expect(catBounds.max.z).toBeLessThan(frame.min.z);
 	expect(catBounds.min.z).toBeGreaterThan(1.8); // Past the palm table.
 	const catPrint = catFrame.children.find(part => part instanceof T.Mesh && part.material.map === cat) as T.Mesh<T.PlaneGeometry>;
 	expect(catPrint.geometry.parameters.height).toBeCloseTo(0.51, 6);
@@ -776,6 +793,7 @@ test.each([
 	const frames = titles.map(title => scene.getObjectByName(title)!);
 	const middle = frames[1]!.position.z;
 	for (const frame of frames) {
+		expect(frame.getObjectByName('Picture glass')).toBeDefined();
 		const centre = frame.getObjectByName('Seasonal hero poster')!.getWorldPosition(new T.Vector3());
 		expect(centre.y).toBeGreaterThan(1.45);
 		expect(centre.y).toBeLessThan(1.65);

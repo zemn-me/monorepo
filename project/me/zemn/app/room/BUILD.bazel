@@ -116,6 +116,14 @@ transcode_img(
 )
 
 transcode_img(
+    name = "pompeii_print",
+    src = "@pompeii_osiris//file",
+    output_file_name = "pompeii.jpg",
+    quality = 90,
+    width = 1536,
+)
+
+transcode_img(
     name = "cat_detail",
     src = "//project/me/zemn:assets/highgate-cat/original.jpg",
     output_file_name = "highgate-cat-detail.jpg",
@@ -129,6 +137,7 @@ hashed_public_assets(
         "@natural_earth_land//file": "globeLand",
         "highgate-cat.jpg": "highgateCat",
         ":lunar_albedo": "lunarAlbedo",
+        ":pompeii_print": "pompeii",
         ":cat_detail": "highgateCatDetail",
         ":apple-tree.glb": "appleTree",
         ":dairy-cow-near.glb": "dairyCowNear",

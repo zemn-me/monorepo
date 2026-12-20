@@ -2,7 +2,7 @@ import { seededRandom } from '#root/ts/math/random/seeded.js';
 import { cullGardenForViewer } from './garden-visibility.js';
 import { captureReflectionFace } from './cube-reflection.js';
 import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js';
-import { windowSill, windowHead } from './room-dimensions.js';
+import { reflectionCentre, windowSill, windowHead } from './room-dimensions.js';
 import { createSillRain } from './sill-rain.js';
 import type { Wind } from './wind.js';
 import type { buildSashWindow } from './sash-window.js';
@@ -67,7 +67,7 @@ export function buildWindowWeather(
 	// exterior probe belongs to the sash and cannot describe the room interior.
 	const roomReflection = new T.WebGLCubeRenderTarget(128, {type: T.HalfFloatType});
 	const roomProbe = new T.CubeCamera(0.10, 55, roomReflection);
-	roomProbe.position.set(-0.65, 1.35, 0.05);
+	roomProbe.position.set(reflectionCentre.x, reflectionCentre.y, reflectionCentre.z);
 	const snowGeometries: T.BufferGeometry[] = [];
 	function snowflakes({ opening }: (typeof windows)[number], index: number) {
 		const random = seededRandom(131 + 71 * index);

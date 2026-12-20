@@ -1090,6 +1090,14 @@ http_file(
     urls = ["https://tevy.dev/models/silver-birch/v1/lod1.glb"],
 )
 
+# Photograph of MANN 8570 by ArchaiOptix, CC BY-SA 4.0. Credit and links in the study catalogue.
+http_file(
+    name = "pompeii_osiris",
+    downloaded_file_path = "pompeii.jpg",
+    sha256 = "472340baa16cb1fdd23f4986027a7ac5efc8b080763592553d060625e3c81918",
+    urls = ["https://upload.wikimedia.org/wikipedia/commons/thumb/3/35/Wall_painting_-_idyllic_landscape_with_sarcophagus_of_Osiris_-_Pompeii_%28VIII_7_28_-_sanctuary_of_Isis_-_ekklesiasterion%29_-_Napoli_MAN_8570_-_01.jpg/1920px-Wall_painting_-_idyllic_landscape_with_sarcophagus_of_Osiris_-_Pompeii_%28VIII_7_28_-_sanctuary_of_Isis_-_ekklesiasterion%29_-_Napoli_MAN_8570_-_01.jpg"],
+)
+
 # NASA Scientific Visualization Studio, CGI Moon Kit (2025), NASA/GSFC/Arizona State University.
 # https://svs.gsfc.nasa.gov/4720/
 http_file(

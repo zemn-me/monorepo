@@ -1,3 +1,5 @@
+import { soundsLike } from './contact-material.js';
+import { reflectionCentre, shell } from './room-dimensions.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
 
@@ -188,17 +190,40 @@ export function pictureFrame(
 			mount.add(relief);
 		}
 	}
-	const glass = new T.Mesh(
-		new T.PlaneGeometry(w, h),
-		new T.MeshPhysicalMaterial({
-			color: 0xffffff,
-			transparent: true,
-			opacity: 0.038,
-			roughness: 0.11,
-			clearcoat: 1,
-			depthWrite: false,
-		})
-	);
+	glaze(mount, w, h);
+}
+
+function glaze(mount: T.Group, w: number, h: number) {
+	// Trace the reflected sightline to the room shell, then sample that
+	// point from the existing room probe. No extra scene passes per frame.
+	const pane = soundsLike(new T.MeshStandardMaterial({
+		transparent: true, depthWrite: false, metalness: 1, roughness: 0.085,
+	}), 'glass');
+	pane.onBeforeCompile = shader => {
+		shader.uniforms.probeCentre = { value: new T.Vector3(reflectionCentre.x, reflectionCentre.y, reflectionCentre.z) };
+		shader.uniforms.roomMin = { value: new T.Vector3(shell.east, 0, shell.south) };
+		shader.uniforms.roomMax = { value: new T.Vector3(shell.west, shell.ceiling, shell.north) };
+		shader.fragmentShader = 'uniform vec3 probeCentre, roomMin, roomMax;\n' + shader.fragmentShader.replace(
+			'#include <opaque_fragment>', `
+			#ifdef ENVMAP_TYPE_PMREM
+				vec3 eye = normalize(vViewPosition);
+				vec3 ray = transformDirectionByInverseViewMatrix(reflect(-eye, normal), viewMatrix);
+				vec3 point = cameraPosition - transformDirectionByInverseViewMatrix(eye, viewMatrix) * length(vViewPosition);
+				vec3 wall = mix(roomMin, roomMax, step(vec3(0.0), ray));
+				vec3 travel = abs(wall - point) / max(abs(ray), vec3(0.00001));
+				vec3 sampleRay = point + ray * min(travel.x, min(travel.y, travel.z)) - probeCentre;
+				outgoingLight = textureLod(envMap, envMapRotation * normalize(sampleRay), roughnessToMip(roughnessFactor)).rgb * envMapIntensity
+					+ reflectedLight.directSpecular;
+				// Fresnel reflection from both surfaces of uncoated glass.
+				float r = 0.04 + 0.96 * pow(1.0 - saturate(dot(eye, normal)), 5.0);
+				diffuseColor.a = 2.0 * r / (1.0 + r);
+			#else
+				diffuseColor.a = 0.0;
+			#endif
+			#include <opaque_fragment>`);
+	};
+	const glass = new T.Mesh(new T.PlaneGeometry(w, h), pane);
+	glass.name = 'Picture glass';
 	glass.position.z = 0.018;
 	mount.add(glass);
 }
@@ -208,12 +233,12 @@ export function mountPhotograph(
 	frame: T.Group,
 	texture: T.Texture<HTMLImageElement>,
 	width: number,
-	finish: 'ruled' | 'floral',
+	finish: 'ruled' | 'floral' | 'ebony',
 	caption: string,
 	date?: string,
 ) {
 	const { dark, brass, paper, mat, surface, cube } = workshop;
-	const ruled = finish === 'ruled';
+	const ruled = finish === 'ruled', ebony = finish === 'ebony';
 	const height = width * texture.image.height / texture.image.width;
 	texture.colorSpace = T.SRGBColorSpace;
 	texture.anisotropy = 8;
@@ -241,11 +266,19 @@ export function mountPhotograph(
 		panel.scale.set(w, h, d);
 		return panel;
 	}
-	const sightW = width + (ruled ? 0.115 : 0.062),
-		sightH = height + (ruled ? 0.13 : 0.078),
-		breadth = ruled ? 0.032 : 0.061;
+	// The Pompeii print sits in a 20 × 16 inch black frame.
+	const breadth = ebony ? 0.02 : ruled ? 0.032 : 0.061;
+	const sightW = ebony ? 0.508 - 2 * breadth : width + (ruled ? 0.115 : 0.062);
+	const sightH = ebony ? 0.4064 - 2 * breadth : height + (ruled ? 0.13 : 0.078);
 	const outerH = sightH + 2 * breadth;
-	pictureFrame(workshop, frame, sightW, sightH, breadth, !ruled);
+	if (ebony) {
+		const black = mat(0x171619, { roughness: 0.42 });
+		for (const sign of [-1, 1]) {
+			board(black, sign * (sightH + breadth) / 2, -0.005, sightW + 2 * breadth, breadth, 0.056);
+			piece(cube, black, sign * (sightW + breadth) / 2, 0, -0.005).scale.set(breadth, sightH, 0.056);
+		}
+		glaze(frame, sightW, sightH);
+	} else pictureFrame(workshop, frame, sightW, sightH, breadth, !ruled);
 	board(dark, 0, -0.017, sightW + 0.005, sightH + 0.005, 0.026);
 	board(paper, 0, 0.003, sightW + 0.002, sightH + 0.002, 0.006);
 	const printY = ruled ? 0.018 : 0.006;
@@ -279,12 +312,13 @@ export function mountPhotograph(
 		}
 	});
 	// The ruled mounts carry their label in the wider lower mat margin.
-	const plateY = ruled ? -sightH / 2 + 0.032 : -sightH / 2 - breadth * 0.54;
-	const plateBack = ruled ? 0.006 : 0.02;
-	const plateDepth = ruled ? 0.002 : 0.012;
-	board(brass, plateY, plateBack + plateDepth / 2, 0.34, 0.047, plateDepth);
+	const plateY = ruled || ebony ? -sightH / 2 + 0.032 : -sightH / 2 - breadth * 0.54;
+	const plateBack = ruled || ebony ? 0.006 : 0.02;
+	const plateDepth = ruled || ebony ? 0.002 : 0.012;
+	const plaqueW = ebony ? 0.22 : 0.34, plaqueH = ebony ? 0.031 : 0.047;
+	board(brass, plateY, plateBack + plateDepth / 2, plaqueW, plaqueH, plateDepth);
 	const plaque = piece(
-		new T.PlaneGeometry(0.336, 0.045),
+		new T.PlaneGeometry(plaqueW - 0.004, plaqueH - 0.002),
 		mat(0xffffff, {
 			map: engraving.texture,
 			metalness: 0.24,
