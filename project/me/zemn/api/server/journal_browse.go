@@ -13,6 +13,13 @@ func journalRecordingTitle(entry *JournalStoredEntry) *string {
 	return entry.Title
 }
 
+// Project a civil date into the calendar's navigation zone without changing
+// the real recording timestamp used for playback and citations.
+func journalCalendarTime(e *JournalStoredEntry, location *time.Location) time.Time {
+	at := e.RecordedAt.In(journalZone(e.TimeZone))
+	return time.Date(at.Year(), at.Month(), at.Day(), 12, 0, 0, 0, location)
+}
+
 func journalFocus(records []JournalStoredRecord, now time.Time) (time.Time, *time.Location) {
 	focus := now
 	location := time.UTC
@@ -21,8 +28,23 @@ func journalFocus(records []JournalStoredRecord, now time.Time) (time.Time, *tim
 		if entry := record.Entry; entry != nil && entry.Status != JournalEntryStatusFailed && journalEntryIsVisible(*entry, now) && entry.RecordedAt.After(newest) {
 			newest = entry.RecordedAt
 			focus = newest
-			if zone, err := time.LoadLocation(entry.TimeZone); err == nil {
-				location = zone
+			location = journalZone(entry.TimeZone)
+		}
+	}
+	return focus, location
+}
+
+func journalBrowseFocus(records []JournalStoredRecord, view string, at *time.Time, now time.Time) (time.Time, *time.Location) {
+	focus, location := journalFocus(records, now)
+	if at != nil {
+		focus = *at
+		// Timeline and citation links use an exact recording timestamp.
+		if view == "day" {
+			for _, r := range records {
+				if e := r.Entry; e != nil && e.RecordedAt.Equal(*at) {
+					location = journalZone(e.TimeZone)
+					break
+				}
 			}
 		}
 	}
@@ -32,10 +54,7 @@ func journalFocus(records []JournalStoredRecord, now time.Time) (time.Time, *tim
 // Calendar choices carry no transcripts or summary bodies. Only the selected
 // period is expanded; changing the URL requests a new bounded content window.
 func journalBrowse(records []JournalStoredRecord, view string, at *time.Time, now time.Time) (JournalBrowse, time.Time, time.Time) {
-	focus, location := journalFocus(records, now)
-	if at != nil {
-		focus = *at
-	}
+	focus, location := journalBrowseFocus(records, view, at, now)
 	start, end := periodBounds(focus, location, view)
 	yearStart, yearEnd := periodBounds(focus, location, "year")
 	monthStart, monthEnd := periodBounds(focus, location, "month")
@@ -65,7 +84,7 @@ func journalBrowse(records []JournalStoredRecord, view string, at *time.Time, no
 	seenDates := map[string]bool{}
 	for _, record := range records {
 		if entry := record.Entry; entry != nil && entry.Status != JournalEntryStatusFailed && journalEntryIsVisible(*entry, now) {
-			local := entry.RecordedAt.In(location)
+			local := journalCalendarTime(entry, location)
 			date := local.Format(time.DateOnly)
 			if !seenDates[date] {
 				seenDates[date] = true
@@ -80,7 +99,7 @@ func journalBrowse(records []JournalStoredRecord, view string, at *time.Time, no
 						title = &entry.Summary.Title
 					}
 				}
-				add(period, entry.RecordedAt, title)
+				add(period, local, title)
 			}
 		}
 		if summary := record.Summary; summary != nil && summary.Period != JournalSummaryPeriodEntry && summary.Period != JournalSummaryPeriodJournal {
@@ -100,7 +119,8 @@ func journalBrowse(records []JournalStoredRecord, view string, at *time.Time, no
 			if entry == nil || entry.Location == nil || !journalEntryIsVisible(*entry, now) {
 				continue
 			}
-			if view != "overview" && (entry.Status != JournalEntryStatusReady || entry.RecordedAt.Before(start) || !entry.RecordedAt.Before(end)) {
+			local := journalCalendarTime(entry, location)
+			if view != "overview" && (entry.Status != JournalEntryStatusReady || local.Before(start) || !local.Before(end)) {
 				continue
 			}
 			result.Locations = append(result.Locations, JournalEntry{

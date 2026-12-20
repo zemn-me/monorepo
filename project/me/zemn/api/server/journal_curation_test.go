@@ -130,7 +130,7 @@ func journalKnowledgeResult(entries []JournalStoredEntry) JournalCurationResult 
 	return result
 }
 
-func TestJournalKnowledgePublishesCrossDateWikiAndAnalyses(t *testing.T) {
+func TestJournalKnowledgePublishesCrossDateWikiAndDailySummaries(t *testing.T) {
 	s, curator, ctx, entries, now := journalKnowledgeFixture(t)
 	if err := s.RefreshJournalKnowledge(ctx, now); err != nil {
 		t.Fatal(err)
@@ -168,12 +168,17 @@ func TestJournalKnowledgePublishesCrossDateWikiAndAnalyses(t *testing.T) {
 	if journal.Curation.Status != "ready" || journal.Wiki == nil || len(*journal.Wiki) != 1 {
 		t.Fatalf("not published: %#v", journal)
 	}
-	if len(journal.Summaries) != 0 {
-		t.Fatal("curation published calendar articles")
+	if len(journal.Summaries) != 2 {
+		t.Fatal("missing daily summaries")
+	}
+	for _, summary := range journal.Summaries {
+		if summary.Period != JournalSummaryPeriodDay || len(summary.Blocks[0].Citations) != 2 {
+			t.Fatal("day lacks cross-date evidence")
+		}
 	}
 	for _, entry := range journal.Entries {
-		if entry.Summary == nil || len(entry.Summary.Blocks[0].Citations) != 2 {
-			t.Fatal("entry lacks cross-date analysis")
+		if entry.Summary != nil {
+			t.Fatal("recording duplicated the day summary")
 		}
 	}
 	page, err := s.GetJournalWikiPageId(ctx, GetJournalWikiPageIdRequestObject{PageId: result.Pages[0].Id})
@@ -188,8 +193,12 @@ func TestJournalKnowledgePublishesCrossDateWikiAndAnalyses(t *testing.T) {
 		t.Fatalf("wiki MCP search: %#v %v", search, err)
 	}
 	_, mcpEntry, err := s.getJournalEntryMCP(ctx, nil, journalMCPEntryArgs{ID: entries[0].Id})
-	if err != nil || mcpEntry.Summary == nil || len(mcpEntry.Summary.Blocks[0].Citations) != 2 {
-		t.Fatalf("MCP analysis: %#v %v", mcpEntry, err)
+	if err != nil || mcpEntry.Summary != nil || len(mcpEntry.Transcript) == 0 {
+		t.Fatalf("MCP recording: %#v %v", mcpEntry, err)
+	}
+	_, daily, err := s.listJournalSummariesMCP(ctx, nil, journalMCPSummaryArgs{Period: "day"})
+	if err != nil || !reflect.DeepEqual(daily.Summaries, journal.Summaries) {
+		t.Fatal("MCP and calendar summaries differ")
 	}
 	if err := s.RefreshJournalKnowledge(ctx, now.Add(15*time.Minute)); err != nil {
 		t.Fatal(err)
@@ -572,8 +581,8 @@ func TestJournalPublishesWhileFailedSessionAwaitsDeletion(t *testing.T) {
 		t.Fatal(err)
 	}
 	journal := response.(GetJournal200JSONResponse)
-	if journal.Wiki == nil || len(*journal.Wiki) != 1 || len(journal.Entries) != len(entries) || journal.Entries[0].Summary == nil {
-		t.Fatal("replacement run did not publish the wiki and entry analyses")
+	if journal.Wiki == nil || len(*journal.Wiki) != 1 || len(journal.Entries) != len(entries) || len(journal.Summaries) != 2 {
+		t.Fatal("replacement run did not publish the wiki and daily summaries")
 	}
 	tick(70 * time.Minute) // Retire the successful session.
 	tick(71 * time.Minute) // The old session still refuses deletion.
@@ -724,15 +733,16 @@ func TestJournalKnowledgeSuccessWaitsUntilNextDay(t *testing.T) {
 			if err := s.updateJournalEntry(ctx, journalOwnerSubject, entries[0]); err != nil {
 				t.Fatal(err)
 			}
-			for tick := now.Add(2 * time.Hour); tick.Before(now.Add(24 * time.Hour)); tick = tick.Add(5 * time.Minute) {
+			_, midnight := periodBounds(now, time.UTC, "day")
+			for tick := now.Add(2 * time.Hour); tick.Before(midnight); tick = tick.Add(5 * time.Minute) {
 				if err := s.RefreshJournalKnowledge(ctx, tick); err != nil {
 					t.Fatal(err)
 				}
 			}
 			if curator.starts != starts {
-				t.Fatal("changed sources triggered another run after success")
+				t.Fatal("changed sources triggered another run before midnight")
 			}
-			if err := s.RefreshJournalKnowledge(ctx, now.Add(24*time.Hour)); err != nil {
+			if err := s.RefreshJournalKnowledge(ctx, midnight); err != nil {
 				t.Fatal(err)
 			}
 			if curator.starts != starts+1 {
@@ -817,10 +827,8 @@ func TestJournalKnowledgeSourceChangePreservesUnrelatedBlocks(t *testing.T) {
 			if journal.Wiki == nil || len(*journal.Wiki) != 1 {
 				t.Fatal("one changed source cleared the diary wiki")
 			}
-			for _, entry := range journal.Entries {
-				if entry.Id.String() == entries[1].Id && (entry.Summary == nil || !reflect.DeepEqual(entry.Summary.Blocks, blocks[1:])) {
-					t.Fatal("unrelated recording analysis was discarded")
-				}
+			if len(journal.Summaries) == 0 || journal.Summaries[0].Id != "day:2026-09-28" || !reflect.DeepEqual(journal.Summaries[0].Blocks, blocks[1:]) {
+				t.Fatal("unrelated daily summary was discarded")
 			}
 			pageResponse, err := s.GetJournalWikiPageId(ctx, GetJournalWikiPageIdRequestObject{PageId: result.Pages[0].Id})
 			if err != nil {
@@ -1118,6 +1126,9 @@ func TestCollectedCurationSurvivesPartialDatesAndWikiPublication(t *testing.T) {
 			for _, entry := range entries {
 				result.DateCorrections = append(result.DateCorrections, JournalCuratedDateCorrection{EntryId: uuid.MustParse(entry.Id), RecordedDate: "2026-06-12", Citations: []JournalCitation{{EntryId: entry.Id, SegmentId: "s0", Quote: entry.Transcript[0].Text}}})
 			}
+			// Both corrected recordings belong to a single daily narrative.
+			result.Entries = result.Entries[:1]
+			result.Entries[0].EntryId = uuid.MustParse(min(entries[0].Id, entries[1].Id))
 			if err := s.RefreshJournalKnowledge(ctx, now); err != nil {
 				t.Fatal(err)
 			}
@@ -1411,5 +1422,162 @@ func TestUndoDateEditFencesOlderEntryMirror(t *testing.T) {
 				t.Fatalf("summary after undo = %+v, %v", summary, err)
 			}
 		})
+	}
+}
+
+func TestJournalDailyTravelAndMidnight(t *testing.T) {
+	s, curator, ctx, entries, _ := journalKnowledgeFixture(t)
+	// The first note is on the previous UTC date, the last on the next.
+	for i, zone := range []string{"Asia/Tokyo", "America/Los_Angeles"} {
+		entries[i].TimeZone = zone
+		entries[i].RecordedAt = time.Date(2026, 9, 28, 1+22*i, 15, 0, 0, journalZone(zone))
+		if err := s.updateJournalEntry(ctx, journalOwnerSubject, entries[i]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	midnight := time.Date(2026, 9, 29, 7, 0, 0, 0, time.UTC)
+	tick := func(at time.Time) {
+		t.Helper()
+		if err := s.RefreshJournalKnowledge(ctx, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tick(midnight.Add(-time.Minute))
+	if curator.starts != 0 {
+		t.Fatal("started before the last local midnight")
+	}
+	tick(midnight)
+	group := curator.corpus.Days["2026-09-28"]
+	if len(group) != 2 || len(curator.corpus.Days) != 1 || curator.starts != 1 {
+		t.Fatal("travel split the day or skipped the midnight run")
+	}
+	result := journalKnowledgeResult(entries)
+	if validateJournalCuration(result, curator.corpus) == nil {
+		t.Fatal("accepted two summaries for one day")
+	}
+	result.Entries = result.Entries[:1]
+	result.Entries[0].EntryId = uuid.MustParse(group[0])
+	original := result.Entries[0].Blocks
+	result.Entries[0].Blocks = []JournalSummaryBlock{{Markdown: "One recording.[^1]", Citations: original[0].Citations[:1]}}
+	if validateJournalCuration(result, curator.corpus) == nil {
+		t.Fatal("accepted a summary omitting one recording")
+	}
+	result.Entries[0].Blocks = original
+	curator.result = &result
+	// Today's upload must not restart or invalidate yesterday's paid work.
+	next := entries[1]
+	next.Id = uuid.NewString()
+	next.RecordedAt = midnight.Add(time.Minute)
+	if err := s.updateJournalEntry(ctx, journalOwnerSubject, next); err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []time.Duration{5 * time.Minute, 10 * time.Minute, 2 * time.Hour} {
+		tick(midnight.Add(d))
+	}
+	if curator.starts != 1 {
+		t.Fatal("started twice")
+	}
+	for _, e := range entries {
+		view := GetJournalParamsView("day")
+		response, err := s.GetJournal(ctx, GetJournalRequestObject{Params: GetJournalParams{View: &view, At: &e.RecordedAt}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		j := response.(GetJournal200JSONResponse)
+		if len(j.Entries) != 2 || len(j.Summaries) != 1 || j.Summaries[0].Id != "day:2026-09-28" || len(j.Summaries[0].Blocks[0].Citations) != 2 {
+			t.Fatal("timeline link did not load both recordings and their shared summary")
+		}
+		for _, recording := range j.Entries {
+			if recording.Summary != nil || recording.Id.String() == next.Id {
+				t.Fatal("wrong day or duplicate summary")
+			}
+		}
+	}
+	tick(midnight.Add(24 * time.Hour))
+	if curator.starts != 2 || len(curator.corpus.Days) != 2 {
+		t.Fatal("new day was not admitted")
+	}
+}
+
+func TestJournalDailyDST(t *testing.T) {
+	zone := journalZone("America/New_York")
+	for _, tc := range []struct {
+		month      time.Month
+		day, hours int
+	}{{time.March, 8, 23}, {time.November, 1, 25}} {
+		s, curator, ctx, entries, _ := journalKnowledgeFixture(t)
+		start := time.Date(2026, tc.month, tc.day, 0, 0, 0, 0, zone)
+		for i := range entries {
+			entries[i].TimeZone = zone.String()
+			entries[i].RecordedAt = start.AddDate(0, 0, i-1).Add(time.Hour)
+			if err := s.updateJournalEntry(ctx, journalOwnerSubject, entries[i]); err != nil {
+				t.Fatal(err)
+			}
+		}
+		tick := func(at time.Time) {
+			t.Helper()
+			if err := s.RefreshJournalKnowledge(ctx, at); err != nil {
+				t.Fatal(err)
+			}
+		}
+		tick(start)
+		if len(curator.corpus.Entries) != 1 {
+			t.Fatal("included open day")
+		}
+		citation := JournalCitation{EntryId: entries[0].Id, SegmentId: "s0", Quote: entries[0].Transcript[0].Text}
+		curator.result = &JournalCurationResult{
+			Entries: []JournalCuratedEntry{{
+				EntryId: uuid.MustParse(entries[0].Id),
+				Title:   "Yesterday",
+				Blocks:  []JournalSummaryBlock{{Markdown: "Yesterday.[^1]", Citations: []JournalCitation{citation}}},
+			}},
+			Pages: []JournalWikiPage{},
+		}
+		tick(start.Add(5 * time.Minute))
+		tick(start.Add(10 * time.Minute))
+		end := start.Add(time.Duration(tc.hours) * time.Hour)
+		tick(end.Add(-time.Minute))
+		if curator.starts != 1 {
+			t.Fatal("started before midnight")
+		}
+		tick(end)
+		if curator.starts != 2 || len(curator.corpus.Entries) != 2 {
+			t.Fatalf("missed %d-hour day", tc.hours)
+		}
+	}
+}
+
+func TestJournalDailyDeletionKeepsUnrelatedEvidence(t *testing.T) {
+	_, _, _, entries, _ := journalKnowledgeFixture(t)
+	entries[1].RecordedAt = entries[0].RecordedAt.Add(time.Hour)
+	records := []JournalStoredRecord{{Entry: &entries[0]}, {Entry: &entries[1]}}
+	corpus := journalCorpusFromRecords(records)
+	ids := corpus.Days["2026-09-27"]
+	if len(ids) != 2 {
+		t.Fatal("missing date members")
+	}
+	result := journalKnowledgeResult(entries)
+	result.Entries = result.Entries[:1]
+	result.Entries[0].EntryId = uuid.MustParse(ids[0])
+	result.Entries[0].Blocks = nil
+	var survivor JournalStoredRecord
+	for _, record := range records {
+		e := record.Entry
+		if e.Id == ids[1] {
+			survivor = record
+		}
+		result.Entries[0].Blocks = append(result.Entries[0].Blocks, JournalSummaryBlock{
+			Markdown:  e.Transcript[0].Text + "[^1]",
+			Citations: []JournalCitation{{EntryId: e.Id, SegmentId: "s0", Quote: e.Transcript[0].Text}},
+		})
+	}
+	if err := validateJournalCuration(result, corpus); err != nil {
+		t.Fatal(err)
+	}
+	remaining := []JournalStoredRecord{survivor}
+	generation := validatePublishedGeneration(journalGeneration{Days: corpus.Days, Result: result}, remaining)
+	rows := journalCalendarRecords(applyJournalGeneration(remaining, generation), generation, nil)
+	if len(rows) != 2 || rows[0].Summary == nil || len(rows[0].Summary.Blocks) != 1 || rows[0].Summary.Blocks[0].Citations[0].EntryId != ids[1] {
+		t.Fatal("deleting the day key should retain only surviving evidence")
 	}
 }

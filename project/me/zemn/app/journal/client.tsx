@@ -791,9 +791,6 @@ function EntryCard({
 					{entry.error || 'Could not process this voice note.'}
 				</p>
 			)}
-			{entry.status === 'ready' && !entry.summary && (
-				<p className={style.wikiKind}>Analysis pending</p>
-			)}
 			{entry.summary && (
 				<SummaryCard
 					playback={playback}
@@ -1323,7 +1320,7 @@ function PeriodList({
 		? journal.entries.filter(
 				entry =>
 					entry.status === 'ready' &&
-					periodContains(node, entry.recordedAt)
+					(journal.browse || periodContains(node, entry.recordedAt))
 			)
 		: [];
 	if (!node) return <p className={style.empty}>No entries in this period.</p>;
