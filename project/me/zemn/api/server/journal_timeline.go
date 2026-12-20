@@ -69,10 +69,11 @@ func (s *Server) GetJournalTimeline(ctx context.Context, request GetJournalTimel
 	if err != nil || uuid.Validate(id) != nil {
 		return GetJournalTimeline400Response{}, nil
 	}
-	records, _, _, err := s.publishedJournalRecords(ctx)
+	records, generation, _, err := s.publishedJournalRecords(ctx)
 	if err != nil {
 		return nil, err
 	}
+	records = journalCalendarRecords(records, generation, nil)
 	sortJournalRecords(records)
 	return GetJournalTimeline200JSONResponse(timelinePage(records, before, id)), nil
 }

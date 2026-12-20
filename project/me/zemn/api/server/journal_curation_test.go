@@ -1638,3 +1638,50 @@ func TestJournalDailyProcessingBackfillDoesNotRemovePublishedDay(t *testing.T) {
 		t.Fatal("completed backfill did not join its original date")
 	}
 }
+
+func TestJournalDailySummaryStaysOffLaterTimelinePages(t *testing.T) {
+	s, curator, ctx, entries, now := journalKnowledgeFixture(t)
+	entries[1].RecordedAt = entries[0].RecordedAt.Add(time.Hour)
+	if err := s.updateJournalEntry(ctx, journalOwnerSubject, entries[1]); err != nil {
+		t.Fatal(err)
+	}
+	result := journalKnowledgeResult(entries)
+	result.Entries = result.Entries[:1]
+	result.Entries[0].EntryId = uuid.MustParse(min(entries[0].Id, entries[1].Id))
+	curator.result = &result
+	for _, at := range []time.Time{now, now.Add(5 * time.Minute)} {
+		if err := s.RefreshJournalKnowledge(ctx, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 24 {
+		newer := entries[0]
+		newer.Id = uuid.NewString()
+		newer.RecordedAt = now
+		if err := s.updateJournalEntry(ctx, journalOwnerSubject, newer); err != nil {
+			t.Fatal(err)
+		}
+	}
+	view := GetJournalParamsView("overview")
+	overview, err := s.GetJournal(ctx, GetJournalRequestObject{Params: GetJournalParams{View: &view}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cursor := overview.(GetJournal200JSONResponse).Browse.Timeline.Next
+	if cursor == nil {
+		t.Fatal("missing second page")
+	}
+	page, err := s.GetJournalTimeline(ctx, GetJournalTimelineRequestObject{Params: GetJournalTimelineParams{Before: *cursor}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	items := page.(GetJournalTimeline200JSONResponse).Entries
+	if len(items) != 2 {
+		t.Fatal("missing the two older notes")
+	}
+	for _, item := range items {
+		if item.Excerpt != "" || item.Title != nil {
+			t.Fatal("shared summary leaked into a recording preview")
+		}
+	}
+}
