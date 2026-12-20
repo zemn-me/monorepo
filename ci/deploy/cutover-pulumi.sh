@@ -22,7 +22,7 @@ output() {
     --query "Stacks[0].Outputs[?OutputKey=='$2'].OutputValue | [0]" --output text
 }
 cutover_stack() {
-  local environment=$1 stack=$2 current=$3 backend secrets_provider route recovery_checkpoint=
+  local environment=$1 stack=$2 current=$3 backend secrets_provider route
   route="/monorepo/pulumi/$environment/backend"
   backend=$(output "$stack" BackendUrl)
   secrets_provider=$(output "$stack" SecretsProvider)
@@ -30,18 +30,11 @@ cutover_stack() {
     echo "Missing the provisioned S3 URL or KMS key for $environment." >&2
     exit 1
   fi
-  # Preserve the invalid staging checkpoint from 50559047522 for inspection.
-  # The clean prefix shares the bucket's versioning and KMS configuration.
-  if [[ "$environment" == staging ]]; then
-    [[ "$backend" == *'?'* || "$recovery" == false ]] || exit 1
+  if [[ "$environment" == staging && ( "$recovery" == true || -n "$current" ) ]]; then
+    # Only accept the provisioned backend or its verified recovery prefix.
     local clean="${backend%%\?*}/recovered-50559047522?${backend#*\?}"
-    if [[ "$recovery" == true ]]; then
-      # Run 50566961105 applied the saved plan with all 1,151 unchanged.
-      # Resume that unrouted copy only after checking it against Cloud again.
-      backend=$clean
-      recovery_checkpoint="$work/recovered.json"
-      aws s3 cp "${backend%%\?*}/.pulumi/stacks/monorepo-2/staging.json" "$recovery_checkpoint" --only-show-errors
-    elif [[ "$current" == "$clean" ]]; then
+    if [[ "$recovery" == true || "$current" == "$clean" ]]; then
+      [[ -n "$current" && "$backend" == *'?'* ]] || exit 1
       backend=$clean
     fi
   fi
@@ -53,8 +46,7 @@ cutover_stack() {
     fi
     echo "Rechecking $environment on its existing S3 backend."
   else
-    PULUMI_RECOVERY_CHECKPOINT="$recovery_checkpoint" \
-      PULUMI_BACKEND_URL="$backend" PULUMI_CUTOVER_SOURCE="Zemnmez/monorepo-2/$stack" \
+    PULUMI_BACKEND_URL="$backend" PULUMI_CUTOVER_SOURCE="Zemnmez/monorepo-2/$stack" \
       PULUMI_CUTOVER_SECRETS_PROVIDER="$secrets_provider" \
       ci/deploy/run.sh "$bundle" ci/deploy/deploy "cutover-$environment" "$marker"
     test -e "$marker"
@@ -73,15 +65,15 @@ cutover_stack() {
 
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
-if [[ "${CUTOVER_OPERATION:-cutover}" == recover-staging ]]; then
-  # Only this failed attempt stopped before either route was published.
+if [[ "${CUTOVER_OPERATION:-cutover}" == finish-production ]]; then
+  # Run 50577473448 verified and routed staging before production preview failed.
   recovery=true
   owner=cutover:50559047522:1
   check_owner
-  routes=$(aws ssm get-parameters --names /monorepo/pulumi/{staging,production}/backend \
+  staging_backend=$(aws ssm get-parameter --name /monorepo/pulumi/staging/backend --query Parameter.Value --output text)
+  routes=$(aws ssm get-parameters --names /monorepo/pulumi/production/backend \
     --query 'length(Parameters)' --output text)
-  [[ "$routes" == 0 ]] || { echo 'Recovery requires both routes to be absent.' >&2; exit 1; }
-  staging_backend=
+  [[ "$routes" == 0 ]] || { echo 'Production already has a route.' >&2; exit 1; }
   production_backend=
 else
   staging_backend=$(ci/deploy/pulumi-route.sh staging)

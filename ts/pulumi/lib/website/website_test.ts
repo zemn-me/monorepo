@@ -105,7 +105,7 @@ test('hybrid hosting keeps static sites intact and separates asset caching from 
 		email: false,
 		noIndex: false,
 	};
-	new Website('static', args, options);
+	new Website('static', { ...args, noIndex: true }, options);
 	new Website(
 		'hybrid.zemn.me',
 		{
@@ -124,6 +124,26 @@ test('hybrid hosting keeps static sites intact and separates asset caching from 
 		expect(value).toBeDefined();
 		return value!.inputs;
 	};
+	const policyFor = (name: string) => {
+		const distribution = resource(
+			'aws:cloudfront/distribution:Distribution',
+			name
+		);
+		return resource(
+			'aws:cloudfront/responseHeadersPolicy:ResponseHeadersPolicy',
+			distribution['defaultCacheBehavior'].responseHeadersPolicyId
+		);
+	};
+	expect(
+		policyFor('static_cloudfront_distribution')['customHeadersConfig']
+	).toEqual({
+		items: [{ header: 'x-robots-tag', value: 'noindex', override: false }],
+	});
+	expect(
+		policyFor('hybrid.zemn.me_cloudfront_distribution')[
+			'customHeadersConfig'
+		]
+	).toBeUndefined();
 	// Retained objects require a retained bucket to avoid BucketNotEmpty during
 	// stack removal. Check both hosting modes, shared by staging and production.
 	for (const name of ['static-bucket', 'hybrid.zemn.me-bucket']) {
