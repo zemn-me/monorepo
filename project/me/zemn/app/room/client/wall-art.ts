@@ -1,3 +1,4 @@
+import { hangAnniversaryPlate } from './anniversary-plate.js';
 import { noteFor } from './furniture-notes.js';
 import { inscriptionLanguage } from './language.js';
 import { chimneyBreast, shell } from './room-dimensions.js';
@@ -98,6 +99,8 @@ export function hangWallArt(workshop: SceneWorkshop, arms: HTMLImageElement, hig
 	hangPrint('highgate', highgate, chimneyBreast.x, shell.north - chimneyBreast.projection - 0.037, 'chimney', 0.58);
 	const catWidth = 0.51 * cat.image.width / cat.image.height;
 	const catPrint = hangPrint('highgateCat', cat, shell.east + 0.037, 2.65, 'east', catWidth);
+
+	workshop.furniture.record('anniversaryPlate', () => hangAnniversaryPlate(workshop));
 
 	// Baggott & Co., Oxford armorial shield, c. 1910–30, 19 × 15 cm.
 	// https://www.bada.org/object/oak-shield-painted-armorial-crest
