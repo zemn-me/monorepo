@@ -481,8 +481,8 @@ importers:
         specifier: 0.14.1
         version: 0.14.1
       renovate:
-        specifier: 45.40.1
-        version: 45.40.1(typanion@3.14.0)
+        specifier: 45.40.2
+        version: 45.40.2(typanion@3.14.0)
       sharp:
         specifier: 0.35.6
         version: 0.35.6(@types/node@26.6.12)
@@ -1141,15 +1141,6 @@ packages:
     resolution: {integrity: sha512-FsI7l5tFON52RyyDKyCkvwFl+peHZuP5TZ7AhxbDFGo/5T6KQd4+KE48aJ8jrDSSAQDvZ8hYKX47fmwZ5bGFNw==}
     peerDependencies:
       commander: ~15.1.0
-
-  '@containerbase/base@15.1.37':
-    resolution: {integrity: sha512-2YTAcyUAtr7aiAYeYqnwBqkLAuRMZ+liS+YpgJTjdB8tVcFfgekFPQ2ZZ+F2z0Y8baDmBL6X93sYTUZDrlroTA==}
-    engines: {node: '>=24.10.0'}
-    peerDependencies:
-      zod: ^4.0.0
-    peerDependenciesMeta:
-      zod:
-        optional: true
 
   '@containerbase/base@15.1.41':
     resolution: {integrity: sha512-7SoT8Gf/UFoGK0PDoIj69J3WE6JY+nHVoT792AWDsr8OmpN7BHKMZIrVrlmP/ZjtJCmyXLbgZaXVwkkMOcG9YA==}
@@ -8054,8 +8045,8 @@ packages:
   remove-accents@0.5.0:
     resolution: {integrity: sha512-8g3/Otx1eJaVD12e31UbJj1YzdtVvzH85HV7t+9MJYk/u3XmkOUJ5Ys9wQrf9PCPK8+xn4ymzqYCiZl6QWKn+A==}
 
-  renovate@45.40.1:
-    resolution: {integrity: sha512-dtbVoSzyhSeFj4HGDvL2WYzGBNnVjbY/rBFewP0bYYDjClcDQs4orctrl3fknTFrV15UgBZM1R3CplXiF+8OcQ==}
+  renovate@45.40.2:
+    resolution: {integrity: sha512-JFPpK5y+RqiCKcl4Wn416NzGTGBIbJ8vBIEM4WiqflT3Ylkh4cYkkuKirOaB489G46CEb7LA4O4gmNGlnLFKDg==}
     engines: {node: ^24.22.3 || ^26.13.1, pnpm: ^11.0.0}
     hasBin: true
 
@@ -10087,12 +10078,6 @@ snapshots:
     dependencies:
       commander: 15.1.0
 
-  '@containerbase/base@15.1.37(zod@4.6.7)':
-    dependencies:
-      semver: 7.8.6
-    optionalDependencies:
-      zod: 4.6.7
-
   '@containerbase/base@15.1.41(zod@4.6.7)':
     dependencies:
       semver: 7.8.6
@@ -11996,7 +11981,7 @@ snapshots:
 
   '@renovatebot/osv-offline-db@4.5.13(zod@4.6.7)':
     dependencies:
-      '@containerbase/base': 15.1.37(zod@4.6.7)
+      '@containerbase/base': 15.1.41(zod@4.6.7)
       debug: 4.4.3(supports-color@10.2.2)
     transitivePeerDependencies:
       - supports-color
@@ -17738,7 +17723,7 @@ snapshots:
 
   remove-accents@0.5.0: {}
 
-  renovate@45.40.1(typanion@3.14.0):
+  renovate@45.40.2(typanion@3.14.0):
     dependencies:
       '@aws-sdk/client-codecommit': 3.1176.0
       '@aws-sdk/client-ec2': 3.1176.0
