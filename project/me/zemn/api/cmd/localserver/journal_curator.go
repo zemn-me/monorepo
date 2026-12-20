@@ -105,7 +105,8 @@ func reviewPageID(key string) uuid.UUID {
 
 func (c *localJournalCurator) Prepare(_ context.Context, runID string, data []byte) (string, error) {
 	var corpus struct {
-		Entries []reviewEntry `json:"entries"`
+		Entries []reviewEntry       `json:"entries"`
+		Days    map[string][]string `json:"days"`
 	}
 	if err := json.Unmarshal(data, &corpus); err != nil {
 		return "", err
@@ -160,19 +161,32 @@ func (c *localJournalCurator) Prepare(_ context.Context, runID string, data []by
 		return result, nil
 	}
 	result := apiserver.JournalCurationResult{Entries: []apiserver.JournalCuratedEntry{}, Pages: []apiserver.JournalWikiPage{}}
+	byID := map[string]reviewEntry{}
 	for _, entry := range corpus.Entries {
-		if entry.Summary == nil {
-			return "", errors.New("local wiki fixtures require entry summaries")
-		}
-		blocks := entry.Summary.Blocks
-		if index := fixtureFor(entry); index >= 0 {
-			var err error
-			blocks, err = render(reviewAnalyses[index], &entry)
-			if err != nil {
-				return "", err
+		byID[entry.ID] = entry
+	}
+	for _, ids := range corpus.Days {
+		var narrative apiserver.JournalCuratedEntry
+		for i, id := range ids {
+			entry := byID[id]
+			if entry.Summary == nil {
+				return "", errors.New("local wiki fixtures require entry summaries")
 			}
+			blocks := entry.Summary.Blocks
+			if index := fixtureFor(entry); index >= 0 {
+				var err error
+				blocks, err = render(reviewAnalyses[index], &entry)
+				if err != nil {
+					return "", err
+				}
+			}
+			if i == 0 {
+				narrative.EntryId = uuid.MustParse(entry.ID)
+				narrative.Title = entry.Summary.Title
+			}
+			narrative.Blocks = append(narrative.Blocks, blocks...)
 		}
-		result.Entries = append(result.Entries, apiserver.JournalCuratedEntry{EntryId: uuid.MustParse(entry.ID), Title: entry.Summary.Title, Blocks: blocks})
+		result.Entries = append(result.Entries, narrative)
 	}
 	for _, page := range reviewPages {
 		blocks, err := render(page.blocks, nil)

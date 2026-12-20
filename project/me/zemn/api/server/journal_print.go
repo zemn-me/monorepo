@@ -84,8 +84,18 @@ func (s *Server) publishedPrintRecords(ctx context.Context, subject string, sele
 			}
 		}
 	}
+	// A surviving member can carry the day's summary after a deletion.
+	needed := map[string]bool{}
+	for _, ids := range generation.Days {
+		for _, id := range ids {
+			if present[id] {
+				needed[ids[0]] = true
+				break
+			}
+		}
+	}
 	for _, analysis := range generation.Result.Entries {
-		if present[analysis.EntryId.String()] {
+		if present[analysis.EntryId.String()] || needed[analysis.EntryId.String()] {
 			collect(analysis.Blocks)
 		}
 	}
