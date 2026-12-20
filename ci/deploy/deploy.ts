@@ -14,29 +14,6 @@ import { verifyProviders } from './verify.js';
 
 const exec = promisify(execFile);
 
-interface Snapshot {
-	resources: {
-		urn: string;
-		custom?: boolean;
-		id?: string;
-		delete?: boolean;
-	}[];
-	pending_operations?: unknown[];
-}
-
-// Compare physical identities independently of order and secrets encryption.
-// Never print the checkpoint contents, even on a mismatch.
-function inventory(snapshot: Snapshot) {
-	if (!snapshot?.resources?.length || snapshot.pending_operations?.length) {
-		throw new Error('Empty checkpoint or pending operations');
-	}
-	const resources = snapshot.resources.filter(resource => resource.custom);
-	if (!resources.length || resources.some(r => !r.urn || !r.id || r.delete)) {
-		throw new Error('Incomplete or pending resource in checkpoint');
-	}
-	return resources.map(r => JSON.stringify([r.urn, r.id])).sort();
-}
-
 // The inline program caches Pulumi resources at module scope. Running it
 // twice in one process skips registrations and can plan unintended deletes.
 async function preview(production: boolean, plan: string) {
@@ -91,43 +68,27 @@ async function cutover(home: string, production: boolean, marker: string) {
 		return readFile(checkpoint, 'utf8');
 	};
 	const original = await exportSource();
-	const { deployment } = JSON.parse(original) as { deployment: Snapshot };
-	const ids = inventory(deployment);
-	const recovered = process.env.PULUMI_RECOVERY_CHECKPOINT;
-	if (recovered) {
-		const { checkpoint } = JSON.parse(
-			await readFile(recovered, 'utf8')
-		) as {
-			checkpoint: { latest: Snapshot };
-		};
-		if (
-			production ||
-			JSON.stringify(inventory(checkpoint.latest)) !== JSON.stringify(ids)
-		) {
-			throw new Error(
-				'Recovered S3 and Cloud resource identities differ'
-			);
-		}
-		process.stdout.write(
-			'Staging resource identities match. No pending operations.\n'
-		);
-	} else {
-		await exec(
-			command,
-			[
-				'stack',
-				'migrate',
-				cloud,
-				source,
-				'--target',
-				stackName,
-				'--secrets-provider',
-				provider,
-				'--yes',
-			],
-			{ cwd: home }
-		);
+	const { deployment } = JSON.parse(original) as {
+		deployment: { resources: unknown[]; pending_operations?: unknown[] };
+	};
+	if (!deployment.resources.length || deployment.pending_operations?.length) {
+		throw new Error('Source checkpoint is empty or has pending operations');
 	}
+	await exec(
+		command,
+		[
+			'stack',
+			'migrate',
+			cloud,
+			source,
+			'--target',
+			stackName,
+			'--secrets-provider',
+			provider,
+			'--yes',
+		],
+		{ cwd: home }
+	);
 	delete process.env.PULUMI_ACCESS_TOKEN;
 
 	const plan = path.join(home, 'cutover.plan');
@@ -135,7 +96,6 @@ async function cutover(home: string, production: boolean, marker: string) {
 	try {
 		await preview(production, plan);
 	} catch (previewError) {
-		if (recovered) throw previewError;
 		try {
 			// Discard only the state copy created above. No deployment has run.
 			await exec(

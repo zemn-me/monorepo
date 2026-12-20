@@ -164,19 +164,18 @@ function responseHeadersPolicy(name: string, noIndex: boolean) {
 					preload: true,
 				},
 			},
-			customHeadersConfig: {
-				items: [
-					...(noIndex
-						? [
-								{
-									header: 'x-robots-tag',
-									value: 'noindex',
-									override: false,
-								},
-							]
-						: []),
-				],
-			},
+			// CloudFront omits this block when the policy has no custom headers.
+			customHeadersConfig: noIndex
+				? {
+						items: [
+							{
+								header: 'x-robots-tag',
+								value: 'noindex',
+								override: false,
+							},
+						],
+					}
+				: undefined,
 		}
 	);
 }
