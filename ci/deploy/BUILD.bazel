@@ -103,8 +103,8 @@ filegroup(
     name = "all_ts_srcs",
     srcs = [
         "deploy.ts",
-        "reconciliation.ts",
         "production.ts",
+        "reconciliation.ts",
         "reconciliation_test.ts",
         "verify.ts",
     ],
