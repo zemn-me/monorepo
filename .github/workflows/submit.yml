@@ -17,10 +17,11 @@ on:   # yamllint disable-line rule:truthy
         type: choice
         options:
           - cutover
+          - recover-staging
 
 jobs:
   PublishBundle:
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.operation == 'cutover')
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.operation == 'cutover' || inputs.operation == 'recover-staging')
     name: Publish main deployment bundle
     outputs:
       run-id: ${{ steps.published.outputs.run-id || github.run_id }}
@@ -58,7 +59,7 @@ jobs:
       group: ${{ github.event_name == 'push' && vars.PULUMI_PARALLEL_DEPLOYS == 'true' && 'pulumi_deploy_production' || 'pulumi_deploy' }}
       cancel-in-progress: false
       queue: max
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.operation == 'cutover')
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.operation == 'cutover' || inputs.operation == 'recover-staging')
     # Attempts to submit changes to production.
     runs-on: ubuntu-latest
     steps:
@@ -110,7 +111,7 @@ jobs:
           role-session-name: github-actions-${{ github.run_id }}
           aws-region: us-east-1
       - name: Provision per-stack backends
-        if: steps.revision.outputs.current == 'true' && github.event_name == 'workflow_dispatch'
+        if: steps.revision.outputs.current == 'true' && inputs.operation == 'cutover'
         run: |
           ci/deploy/pulumi-route.sh staging > /dev/null
           for stack in staging prod; do
@@ -179,6 +180,7 @@ jobs:
         if: steps.revision.outputs.current == 'true' && github.event_name == 'workflow_dispatch'
         run: ci/deploy/cutover-pulumi.sh "$RUNNER_TEMP/bundle"
         env:
+          CUTOVER_OPERATION: ${{ inputs.operation }}
           GITHUB_TOKEN: ${{ github.token }}
           PULUMI_ACCESS_TOKEN: ${{ steps.pulumi_cloud.outputs.pulumi_access_token }}
           TWILIO_ACCOUNT_SID: ${{ steps.secrets.outputs.twilio_account_sid }}

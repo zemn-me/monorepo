@@ -15,6 +15,7 @@ mkdir -m 700 "$PULUMI_OCI_AUTH_DIR"
 program="$directory/$2"
 shift 2
 launcher="$directory/ci/deploy/deploy"
+export PULUMI_DEPLOY_LAUNCHER="$launcher"
 export RUNFILES_DIR="$launcher.runfiles"
 cd "$RUNFILES_DIR/_main"
 "$program" "$@"
