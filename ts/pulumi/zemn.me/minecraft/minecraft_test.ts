@@ -30,7 +30,19 @@ test('ECS deploys the Bazel image digest without overriding its Minecraft versio
 		environmentName: 'staging',
 		zoneId: 'test-zone',
 	});
+	new MinecraftOnDemand('production_minecraft', {
+		domain: 'production.example.test',
+		environmentName: 'production',
+		zoneId: 'prod-zone',
+	});
 	await pulumi.runtime.disconnect();
+	const policies = resources.filter(r =>
+		r.name.endsWith('_history_log_policy')
+	);
+	expect(policies.map(r => r.inputs['policyName']).sort()).toEqual([
+		'production_minecraft_history_log_policy',
+		'zemn_me_minecraft_staging_history_log_policy',
+	]);
 	const bridge = resources.find(
 		r => r.name === 'test_minecraft_rcon_bridge_sg'
 	);
@@ -52,7 +64,7 @@ test('ECS deploys the Bazel image digest without overriding its Minecraft versio
 	).trim();
 	expect(digest).toMatch(/^sha256:[a-f0-9]{64}$/);
 	const task = resources.find(
-		resource => resource.type === 'aws:ecs/taskDefinition:TaskDefinition'
+		resource => resource.name === 'test_minecraft_task'
 	);
 	expect(task).toBeDefined();
 	const containers = JSON.parse(

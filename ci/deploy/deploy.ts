@@ -10,18 +10,18 @@ import { pulumiCommand } from '#root/ts/pulumi/cli.js';
 import deployToStaging from '#root/ts/pulumi/deploy_to_staging.js';
 import * as Stack from '#root/ts/pulumi/stack.js';
 import { deployToProduction } from './production.js';
+import { isBridgeEgress } from './reconciliation.js';
 import { verifyProviders } from './verify.js';
 
 const exec = promisify(execFile);
 
 // The inline program caches Pulumi resources at module scope. Running it
 // twice in one process skips registrations and can plan unintended deletes.
-async function preview(production: boolean, plan: string) {
+async function isolatedPreview(revision: string, plan: string) {
 	// Re-enter the Node module directly. The Bazel launcher would prepend
 	// its wrapper to PATH again, changing the OCI push command inputs.
 	const entry = process.argv[1];
 	if (!entry) throw new Error('Missing deployment entry point');
-	const revision = production ? 'preview-production' : 'preview-staging';
 	await new Promise<void>((resolve, reject) => {
 		const child = fork(entry, [revision, plan]);
 		child.once('error', reject);
@@ -94,7 +94,10 @@ async function cutover(home: string, production: boolean, marker: string) {
 	const plan = path.join(home, 'cutover.plan');
 	const onOutput = (output: string) => process.stdout.write(`${output}\n`);
 	try {
-		await preview(production, plan);
+		await isolatedPreview(
+			production ? 'preview-production' : 'preview-staging',
+			plan
+		);
 	} catch (previewError) {
 		try {
 			// Discard only the state copy created above. No deployment has run.
@@ -119,6 +122,147 @@ async function cutover(home: string, production: boolean, marker: string) {
 			'The Cloud checkpoint changed during cutover. Reconcile it before routing to S3.'
 		);
 	}
+}
+
+interface CheckpointResource {
+	type: string;
+	urn: string;
+	id?: string;
+	retainOnDelete?: boolean;
+	inputs: Record<string, unknown>;
+}
+
+// Reconcile only the two resources exposed by the live production refresh.
+// Staging and production previously registered the same account-wide policy.
+async function reconcile(
+	home: string,
+	production: boolean,
+	previewPlan?: string
+) {
+	if (
+		process.env.PULUMI_ACCESS_TOKEN ||
+		!process.env.PULUMI_BACKEND_URL?.startsWith('s3://')
+	) {
+		throw new Error('Reconciliation requires S3 without Cloud credentials');
+	}
+	const stack = await (production ? Stack.production() : Stack.staging());
+	const state = await stack.exportStack();
+	const resources: CheckpointResource[] = state.deployment.resources;
+	if (
+		state.version !== 3 ||
+		!Array.isArray(resources) ||
+		state.deployment.pending_operations?.length
+	) {
+		throw new Error('Unexpected checkpoint format or pending operations');
+	}
+	function find(type: string, suffix: string) {
+		const matches = resources.filter(
+			r =>
+				r.type === type &&
+				r.urn.endsWith('::monorepo_zemn.me_minecraft_' + suffix)
+		);
+		if (matches.length !== 1 || !matches[0]?.id)
+			throw new Error(
+				'Missing or ambiguous Minecraft resource: ' + suffix
+			);
+		return matches[0];
+	}
+	const policy = find(
+		'aws:cloudwatch/logResourcePolicy:LogResourcePolicy',
+		'history_log_policy'
+	);
+	const shared = 'monorepo_zemn_me_minecraft_history_log_policy';
+	const separate = 'zemn_me_minecraft_staging_history_log_policy';
+	if (!production && policy.id === separate) return;
+	if (policy.id !== shared || policy.inputs['policyName'] !== shared)
+		throw new Error('Unexpected CloudWatch policy identity');
+	const target = [policy.urn];
+	let bridge: string | undefined;
+	if (production) {
+		const rule = find(
+			'aws:ec2/securityGroupRule:SecurityGroupRule',
+			'rcon_bridge_egress'
+		);
+		const group = find(
+			'aws:ec2/securityGroup:SecurityGroup',
+			'rcon_bridge_sg'
+		);
+		bridge = group.id;
+		if (!isBridgeEgress(rule.inputs, bridge)) {
+			throw new Error('Unexpected bridge rule');
+		}
+		target.push(rule.urn);
+	} else if (!policy.retainOnDelete) {
+		// Do not let replacing staging's reference delete production's policy.
+		if (previewPlan) throw new Error('Original policy was not retained');
+		policy.retainOnDelete = true;
+		await stack.importStack(state);
+	}
+	const onOutput = (line: string) => process.stdout.write(line);
+	if (previewPlan) {
+		let unexpected = false;
+		let allowedCreates = 0;
+		const result = await stack.preview({
+			target,
+			refresh: true,
+			plan: previewPlan,
+			onOutput,
+			onEvent(event) {
+				const step = event.resourcePreEvent?.metadata;
+				if (
+					!step ||
+					step.op === 'same' ||
+					step.op === 'refresh' ||
+					step.op === 'read'
+				)
+					return;
+				if (production) {
+					if (
+						step.urn === policy.urn &&
+						step.op === 'update' &&
+						step.diffs?.length === 1 &&
+						step.diffs[0] === 'policyDocument'
+					)
+						return;
+					if (
+						step.urn === target[1] &&
+						step.op === 'create' &&
+						isBridgeEgress(step.new?.inputs, bridge)
+					) {
+						allowedCreates++;
+						return;
+					}
+				} else if (
+					step.urn === policy.urn &&
+					[
+						'replace',
+						'create-replacement',
+						'delete-replaced',
+					].includes(step.op)
+				)
+					return;
+				unexpected = true;
+			},
+		});
+		const changes = result.changeSummary;
+		if (
+			unexpected ||
+			(changes.create ?? 0) !== allowedCreates ||
+			changes.delete ||
+			(production ? changes.replace : changes.replace !== 1)
+		) {
+			throw new Error(
+				'Unexpected operations in Minecraft reconciliation'
+			);
+		}
+		return;
+	}
+	const plan = path.join(home, 'minecraft.plan');
+	await isolatedPreview(
+		production ? 'plan-repair-production' : 'plan-repair-staging',
+		plan
+	);
+	await stack.up({ target, refresh: true, plan, onOutput });
 }
 
 async function main() {
@@ -168,6 +312,22 @@ async function main() {
 				});
 				break;
 			}
+			case 'plan-repair-staging':
+			case 'plan-repair-production': {
+				const plan = process.argv[3];
+				if (!plan || !path.isAbsolute(plan))
+					throw new Error('Missing repair plan path');
+				await reconcile(
+					home,
+					revision === 'plan-repair-production',
+					plan
+				);
+				break;
+			}
+			case 'repair-staging':
+			case 'repair-production':
+				await reconcile(home, revision === 'repair-production');
+				break;
 			case 'verify-staging':
 			case 'verify-production': {
 				if (!process.env.PULUMI_BACKEND_URL?.startsWith('s3://')) {

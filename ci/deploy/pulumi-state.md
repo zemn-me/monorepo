@@ -16,15 +16,21 @@ secrets key. The key policy delegates access control to account IAM. Staging and
 production currently share a deployment role. The separate buckets and keys
 provide separate state and recovery histories.
 
-## Finish production after staging recovery
+## Reconcile the two migrated stacks
 
-Run 50577473448 verified and routed staging at the `recovered-50559047522`
-prefix in its bucket. The earlier invalid checkpoint remains at the bucket
-root. Production failed its preview before apply. The original fence remains.
+Staging uses the verified `recovered-50559047522` prefix. The original invalid
+checkpoint remains at the bucket root. Run 50581814120 applied the production
+checkpoint on S3 with all 1,218 resources unchanged. A live refresh then
+found a missing Minecraft bridge rule and a shared CloudWatch Logs policy.
+The production route remains unpublished.
 
-Use `gh workflow run submit.yml --ref main -f operation=finish-production`.
-This admin-only operation requires the original fence, the exact staging
-route and no production route. It rechecks staging in a fresh process before
-migrating production. Preview and apply run in separate processes with a
-shared saved plan. Both S3 stacks must pass a fresh refresh preview without
-a Cloud token before the job releases the fence. Recovery failures keep it.
+The administrator-only `reconcile-production` operation requires the original
+fence, the recovered staging route and no production route. It retains the
+production policy when assigning a separate policy to staging and restricts
+production repairs to the history policy and RCON egress rule. These repairs
+can change AWS permissions. Each targets the existing S3 stack and uses a
+saved plan. Do not repeat the migration.
+
+Both stacks must pass a fresh zero-change refresh preview without a Cloud
+token. The workflow reads back the production route and releases the fence
+only on success. On failure the fence stays in place.
