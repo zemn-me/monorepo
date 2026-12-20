@@ -469,7 +469,8 @@ export class MinecraftOnDemand extends Pulumi.ComponentResource {
 			{
 				description: 'Minecraft RCON bridge Lambda egress',
 				vpcId: vpc.id,
-				egress: [],
+				// The standalone rule below owns egress. An empty inline list
+				// asks Pulumi to revoke that rule after every refresh.
 				tags,
 			},
 			{ parent: this }

@@ -24,7 +24,9 @@ Submit operation `recover-staging` on main with the original fence intact.
 It requires that exact attempt's fence and two absent routes. It compares
 physical IDs and pending operations with Cloud and retains the original S3
 objects. The replacement staging backend uses the `recovered-50559047522`
-prefix in the same bucket. Production uses its original bucket root.
+prefix in the same bucket. Run 50566961105 applied this copy with zero changes.
+Recovery now reuses and verifies it without overwriting it from Cloud or
+removing it on preview failure. Production uses its original bucket root.
 
 The launcher runs preview and apply in separate processes with a shared saved
 plan. Each new route requires a fresh credential-independent S3 verification

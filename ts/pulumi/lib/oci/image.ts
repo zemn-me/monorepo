@@ -172,7 +172,11 @@ export class OCIImage extends ComponentResource {
 			{ parent: this }
 		);
 
-		this.uri = upload.stdout;
+		// A refresh can lose the local command's stdout. The digest is already
+		// known from Bazel. Keep the dependency so consumers wait for the push.
+		this.uri = all([repository, digest, upload.urn]).apply(
+			([repo, sha]) => `${repo}@${sha.trim()}`
+		);
 
 		this.registerOutputs({ upload });
 	}
