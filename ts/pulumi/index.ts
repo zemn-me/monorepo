@@ -376,6 +376,7 @@ export class Component extends Pulumi.ComponentResource {
 			{
 				zoneId: Pulumi.output(zone.im.shadwell.then(z => z.id)),
 				domain: stage('shadwell.im'),
+				redirectDomain: stage('zemn.me'),
 				noIndex: args.staging,
 				tags,
 			},

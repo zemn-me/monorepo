@@ -490,6 +490,42 @@ describe('pulumi', () => {
 		expect(sanitizeAwsLambdaStatementId('x'.repeat(101))).toHaveLength(100);
 	});
 
+	function expectApexRedirect(domain: string, destination: string) {
+		const records = mockResources.filter(
+			r =>
+				r.type === 'aws:route53/record:Record' &&
+				r.inputs.name === domain
+		);
+		expect(records.map(r => r.inputs.type).sort()).toEqual(['A', 'AAAA']);
+
+		const edge = mockResources.find(
+			r =>
+				r.type === 'aws:cloudfront/distribution:Distribution' &&
+				r.inputs.aliases?.includes(domain)
+		);
+		const association =
+			edge?.inputs.defaultCacheBehavior.functionAssociations[0];
+		expect(association?.eventType).toBe('viewer-request');
+		const redirect = mockResources.find(
+			r =>
+				r.type === 'aws:cloudfront/function:Function' &&
+				association.functionArn.endsWith(`/${r.name}`)
+		);
+		expect(redirect?.inputs.publish).toBe(true);
+		const request = {
+			uri: '/old',
+			querystring: { token: { value: 'private' } },
+		};
+		const response = runInNewContext(
+			`${redirect!.inputs.code}\nhandler(event)`,
+			{ event: { request } }
+		);
+		expect(response).toMatchObject({
+			statusCode: 301,
+			headers: { location: { value: destination } },
+		});
+	}
+
 	function expectOrbitCache(siteDomain: string) {
 		const domain = `api.${siteDomain}`;
 		const api = mockResources.find(
@@ -579,6 +615,7 @@ describe('pulumi', () => {
 		);
 		await pulumi.runtime.disconnect();
 		expect(protectedResources).toEqual([]);
+		expectApexRedirect('staging.shadwell.im', 'https://staging.zemn.me/');
 		expectOrbitCache('staging.zemn.me');
 		expectValidS3BucketNames();
 		expectValidAwsNames();
@@ -782,6 +819,7 @@ describe('pulumi', () => {
 			openAIServiceAccountId: 'openai-production-service-account',
 		});
 		await pulumi.runtime.disconnect();
+		expectApexRedirect('shadwell.im', 'https://zemn.me/');
 		expectOrbitCache('zemn.me');
 		expectValidS3BucketNames();
 		expectValidAwsNames();
