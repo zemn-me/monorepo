@@ -570,6 +570,12 @@ func (s *Server) GetJournal(ctx context.Context, request GetJournalRequestObject
 	if volumes {
 		return printedJournal(records, params, time.Now().UTC()), nil
 	}
+	now := time.Now().UTC()
+	var calendar *time.Location
+	if params.View != nil {
+		_, calendar = journalFocus(records, now)
+	}
+	records = journalCalendarRecords(records, generation, calendar)
 	var browse *JournalBrowse
 	var start, end time.Time
 	view := ""
@@ -577,7 +583,7 @@ func (s *Server) GetJournal(ctx context.Context, request GetJournalRequestObject
 		view = string(*request.Params.View)
 		sortJournalRecords(records)
 
-		selection, from, to := journalBrowse(records, view, request.Params.At, time.Now().UTC())
+		selection, from, to := journalBrowse(records, view, request.Params.At, now)
 		browse, start, end = &selection, from, to
 		if params.Print != nil && *params.Print && (view == "overview" || view == "day") {
 			return legacyPrintedJournal(records, selection, view, from, to), nil
@@ -589,10 +595,9 @@ func (s *Server) GetJournal(ctx context.Context, request GetJournalRequestObject
 	}
 	entries := make([]JournalEntry, 0)
 	summaries := make([]JournalSummary, 0)
-	now := time.Now().UTC()
 	for _, record := range records {
 		if record.Entry != nil && journalEntryIsVisible(*record.Entry, now) {
-			if browse == nil || (view == "day" && !record.Entry.RecordedAt.Before(start) && record.Entry.RecordedAt.Before(end)) || (view == "overview" && len(entries) < 5) || record.Entry.Status != JournalEntryStatusReady {
+			if browse == nil || (view == "day" && journalDay(record.Entry.RecordedAt, record.Entry.TimeZone) == journalDay(browse.Focus, browse.TimeZone)) || (view == "overview" && len(entries) < 5) || record.Entry.Status != JournalEntryStatusReady {
 				if browse != nil && view == "overview" && record.Entry.Status == JournalEntryStatusReady {
 					entry := journalEntryContent(*record.Entry)
 					entry.Transcript = []JournalTranscriptSegment{}

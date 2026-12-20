@@ -54,7 +54,7 @@ func (s *Server) journalMCPHandler() http.Handler {
 		Name: "search_journal", Description: "Search completed voice diary entries by text and recording time. An empty query lists entries, newest first. Use get_journal_entry for full transcripts and citations.", Annotations: annotations,
 	}, s.searchJournalMCP)
 	mcp.AddTool(server, &mcp.Tool{
-		Name: "get_journal_entry", Description: "Read a completed voice diary entry's transcript and citation-preserving summary by entry ID.", Annotations: annotations,
+		Name: "get_journal_entry", Description: "Read a voice recording transcript by ID. Use list_journal_summaries for daily narratives.", Annotations: annotations,
 	}, s.getJournalEntryMCP)
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "list_journal_summaries", Description: "Read citation-preserving diary summaries for days, weeks, months, years, or the entire journal. Results are ordered newest first.", Annotations: annotations,
@@ -159,7 +159,7 @@ func (s *Server) journalMCPRecords(ctx context.Context) ([]JournalStoredRecord, 
 	if err != nil {
 		return nil, errors.New("unable to read journal knowledge")
 	}
-	return applyJournalGeneration(records, generation), nil
+	return journalCalendarRecords(applyJournalGeneration(records, generation), generation, nil), nil
 }
 
 type journalMCPMatch struct {

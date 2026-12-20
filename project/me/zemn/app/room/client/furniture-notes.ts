@@ -69,6 +69,11 @@ const furnitureNotes = {
 		use: ['This companion to the Highgate night view hangs on the return wall to the left as you enter the study.', '这张照片挂在进入书房时左手边的墙上，与海格特夜景相伴。'],
 		reference: { label: 'zemnmez · Flickr', href: 'https://www.flickr.com/photos/zemnmez/14425518739/' },
 	},
+	anniversaryPlate: {
+		title: ['The anniversary plate', '十周年纪念盘'],
+		provenance: ['The owner’s commemorative plate marks ten years of research at OpenAI. A dark blue knot and two lines of lettering sit inside the rolled rim.', '这只纪念盘为主人收藏，纪念 OpenAI 十年的研究历程。圆唇内侧饰有深蓝色绳结和两行弧形文字。'],
+		use: ['Four brass clips grip the rim. A wire loop on the back carries the weight to the picture rail above the switches.', '四枚黄铜夹扣住盘沿。盘背的金属环通过挂绳将盘子悬在开关上方的挂画轨道上。'],
+	},
 	sideTable: {
 		title: ['The cricket table', '三足圆几'],
 		provenance: ['The cricket table at Plas yn Rhiw, made about 1750–90, has a round top on three legs. This smaller version stands beside the sofa.', '普拉斯恩里乌庄园收藏的三足圆几制于约1750至1790年。沙发旁的小几沿用三足圆面的形制。'],

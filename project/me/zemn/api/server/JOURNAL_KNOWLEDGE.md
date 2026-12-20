@@ -1,29 +1,36 @@
 # Diary knowledge curation
 
-The scheduled worker builds contextual entry analyses and a human-readable wiki
-from the entire completed diary. Original audio and transcript segments remain
-the source of truth. Uploads only transcribe; the scheduled agent supplies entry
-prose. Recording timestamps come from upload metadata or embedded audio metadata,
-without a separate spoken-date inference call. The recursive day/week/month/year
-summary pipeline does not run in production.
-Existing aggregate summaries remain readable when their evidence is still valid.
+The scheduled worker writes one cited narrative for each local date with
+completed recordings and maintains a wiki across dates. Uploads transcribe
+audio immediately. The journal shows the narrative above the day's recordings
+and the printed edition includes it once. Readers can still play and cite
+individual recordings.
 
 ## Runtime
 
-Pulumi provisions a separate coordinator Lambda with a five-minute EventBridge
-schedule, a two-minute invocation timeout, and reserved concurrency of one.
-The coordinator starts one initial run per 24-hour window, only after source
-changes. Failed attempts count toward a maximum of three attempts in that window
-(one initial attempt and two retries), spaced at least an hour apart. Success
-prevents further starts until the window expires, even if new recordings arrive.
-The window starts with the initial attempt and survives cleanup and restarts.
+The coordinator runs every five minutes with a two-minute Lambda timeout and
+reserved concurrency of one. Each recording belongs to its original local
+calendar date. When a date spans multiple zones, the worker waits until that
+date has ended in all represented zones. An active transcription can defer
+the run through the upload window plus 15 minutes. A stuck worker cannot
+block future days.
+A new day's uploads stay out of the active snapshot. Late uploads and date
+corrections join the next eligible generation. No recording means no summary.
+
+The coordinator checks the closed corpus fingerprint before starting paid
+work. A successful run resets eligibility at the next local midnight, including
+on 23- and 25-hour days. Failure retries are at least an hour apart and share
+a durable limit of three attempts per 24-hour window. Explicit manual runs
+also use closed dates and do not consume scheduled attempts.
+
 It submits an asynchronous hosted session through the beta OpenAI Agents API,
 then returns. Later invocations collect the output and retire the session.
 No diary contents are committed to Git or attached to a coding repository.
 
-Each immutable corpus contains all ready transcripts, valid provisional and
-legacy summaries, the previous published wiki and analyses, and the output
-schema. The sandbox can search this file with shell/Python. Network access and
+Each snapshot includes closed transcripts, validated older summaries, the
+previous wiki and narratives, and the output schema. The `days` map groups
+recording UUIDs by local date. Each output `entries` item uses the first
+sorted UUID on its date as a stable key. Regroup after date corrections. The sandbox can search this file with shell/Python. Network access and
 subagents are disabled; it receives no application credentials. It can accumulate JSON batches under `/workspace/outputs/journal-parts/` across
 turns, then commit the complete generation with `journal-manifest.json`. The
 coordinator combines the listed parts before full validation and publication.
@@ -38,10 +45,10 @@ links mentions to `/journal?wiki=UUID`. This is a model heuristic, not a hard
 entity-count rule. Quotes always retain the original transcription, even when
 the prose explains a likely transcription error.
 
-The importer checks complete entry coverage, unique IDs, page kinds, links,
+The importer checks complete day coverage, unique IDs, page kinds, links,
 footnote indices, and exact `(entryId, segmentId, quote)` evidence against all
-original segments. Every entry must cite its own recording and may cite any
-other date. Citation validation proves provenance, not that a model's inference
+original segments. Each day must cite all its recordings and can cite other dates
+for context. Citation validation proves provenance, not that a model's inference
 is correct. Invalid or partial output is never published.
 
 ## Writing guidance
@@ -81,8 +88,8 @@ from Wikipedia's core content policies and article structure guidance:
   summarize and link related subjects without duplicating whole accounts. Short pages
   do not need artificial sections.
 
-The evidence and attribution guidance also applies to contextual entry analyses;
-the page structure guidance does not replace their narrative form. These rules do
+The evidence and attribution guidance also applies to daily summaries.
+The page structure guidance does not replace their narrative form. These rules do
 not impose public notability thresholds or permit outside research. They preserve
 the journal's existing page-eligibility heuristic, exact quotes, and personal scope.
 
@@ -107,7 +114,7 @@ Persist the run and session IDs before sending an input event. Input events
 use a durable `Idempotency-Key` through the SDK; session creation sends no
 input, so recovering an uncertain creation does not duplicate inference.
 Cleanup includes sessions recovered by run metadata, cancels active work, and
-deletes sessions. Runs time out after two hours. Transport failures retry the
+deletes sessions. Runs time out after 30 minutes. Transport failures retry the
 same run without reserving another attempt; terminal/invalid runs are cleaned up
 before a retry within the daily budget. Source changes and timeouts also consume
 the reserved attempt.
@@ -120,12 +127,11 @@ can continue. Idle ticks retry one due cleanup at a time, at most hourly per run
 The record remains until the provider session and temporary snapshot are retired.
 
 Validated generations live in S3; one DynamoDB pointer publishes the complete
-generation. Both publication and all read surfaces check source fingerprints.
-New recordings can coexist with the previous generation. Deleting a source or
-correcting its date hides the entire previous generation until rebuilt, because
-even uncited prose might depend on the changed source. Legacy summaries with
-invalid citations are filtered too. Transcripts stay available if analysis
-fails. The website and read-only MCP tools use the same publication checks.
+generation. Before publication the worker checks the original snapshot's
+closed sources again. Date edits preserve published knowledge. Deleted or
+changed quotes remove the affected blocks. The remaining recordings can
+still carry a day's narrative if its original key was deleted.
+The website and read-only MCP tools use the same publication checks.
 
 Input snapshots are deleted after cleanup; older output generations are kept
 for diagnosis/recovery and are never served without source checks. S3 versioning
@@ -137,8 +143,8 @@ read surfaces, not every historical storage version or provider retention copy.
 The first backfill reads existing ready entries and writes only new `curation/`
 objects and the `CURATION` checkpoint. It does not retranscribe audio, update
 entry rows, replace stored summaries, or delete original objects. Published
-analyses overlay summaries on reads. Legacy calendar summaries remain stored
-but are hidden by the calendar UI when curation is enabled.
+daily summaries replace older day and recording summaries on reads. Older
+generations remain readable until a complete daily generation is published.
 
 Cleanup accepts only `curation/runs/<run UUID>/input.json` for its own run;
 unexpected checkpoint keys fail before any cleanup. Regression tests compare

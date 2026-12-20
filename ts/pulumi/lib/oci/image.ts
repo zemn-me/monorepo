@@ -172,11 +172,13 @@ export class OCIImage extends ComponentResource {
 			{ parent: this }
 		);
 
-		// A refresh can lose the local command's stdout. The digest is already
-		// known from Bazel. Keep the dependency so consumers wait for the push.
-		this.uri = all([repository, digest, upload.urn]).apply(
-			([repo, sha]) => `${repo}@${sha.trim()}`
-		);
+		// The emulator publishes a synthetic manifest with its own ECR digest.
+		// Real deployments must survive refresh losing the command's stdout.
+		this.uri = process.env['EMULATOR_SCENARIO']
+			? upload.stdout.apply(ref => ref.trim())
+			: all([repository, digest, upload.urn]).apply(
+					([repo, sha]) => `${repo}@${sha.trim()}`
+				);
 
 		this.registerOutputs({ upload });
 	}

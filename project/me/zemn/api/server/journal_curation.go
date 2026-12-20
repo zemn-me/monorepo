@@ -28,7 +28,7 @@ const journalCurationMaxBytes = 48 * 1024 * 1024
 const journalCurationRunBudget = 30 * time.Minute
 
 // Bump when the output contract or writing policy changes so unchanged diaries refresh.
-const journalCurationVersion = "8"
+const journalCurationVersion = "9"
 
 func journalCurationInputKey(runID string) string {
 	return "curation/runs/" + runID + "/input.json"
@@ -80,6 +80,7 @@ type journalCorpusEntry struct {
 }
 
 type journalCorpus struct {
+	Days         map[string][]string   `json:"days"`
 	Version      string                `json:"version"`
 	Entries      []journalCorpusEntry  `json:"entries"`
 	Summaries    []JournalSummary      `json:"summaries"`
@@ -88,10 +89,62 @@ type journalCorpus struct {
 }
 
 type journalGeneration struct {
+	// Older generations had one analysis per recording and no date groups.
+	Days map[string][]string `json:"days,omitempty"`
 	// Recording labels remain available independently of filtered prose.
 	Titles  map[string]string     `json:"-"`
 	Sources map[string]string     `json:"sources"`
 	Result  JournalCurationResult `json:"result"`
+}
+
+func journalZone(name string) *time.Location {
+	zone, err := time.LoadLocation(name)
+	if err != nil {
+		return time.UTC
+	}
+	return zone
+}
+
+// A recording stays on the civil date it was made, even after travel.
+func journalDay(at time.Time, zone string) string {
+	return at.In(journalZone(zone)).Format(time.DateOnly)
+}
+
+// Wait for every represented zone to finish the date. A new day's recordings
+// must neither enter yesterday's input nor invalidate a run already in flight.
+func closedJournalRecords(records []JournalStoredRecord, cutoff time.Time) []JournalStoredRecord {
+	open := map[string]bool{}
+	for _, r := range records {
+		if e := r.Entry; e != nil && e.Status == JournalEntryStatusReady {
+			day := journalDay(e.RecordedAt, e.TimeZone)
+			if day >= journalDay(cutoff, e.TimeZone) {
+				open[day] = true
+			}
+		}
+	}
+	closed := make([]JournalStoredRecord, 0, len(records))
+	for _, r := range records {
+		if e := r.Entry; e == nil || !open[journalDay(e.RecordedAt, e.TimeZone)] {
+			closed = append(closed, r)
+		}
+	}
+	return closed
+}
+
+func journalDays(entries []journalCorpusEntry, corrections []JournalCuratedDateCorrection) map[string][]string {
+	dates := map[string]string{}
+	for _, c := range corrections {
+		dates[c.EntryId.String()] = c.RecordedDate
+	}
+	days := map[string][]string{}
+	for _, e := range entries {
+		date := dates[e.ID]
+		if date == "" {
+			date = journalDay(e.RecordedAt, e.TimeZone)
+		}
+		days[date] = append(days[date], e.ID)
+	}
+	return days
 }
 
 func journalCorpusFromRecords(records []JournalStoredRecord) journalCorpus {
@@ -105,6 +158,7 @@ func journalCorpusFromRecords(records []JournalStoredRecord) journalCorpus {
 		}
 	}
 	sort.Slice(corpus.Entries, func(i, j int) bool { return corpus.Entries[i].ID < corpus.Entries[j].ID })
+	corpus.Days = journalDays(corpus.Entries, nil)
 	return corpus
 }
 
@@ -215,25 +269,67 @@ func (s *Server) loadPublishedGeneration(ctx context.Context) (journalGeneration
 	return generation, state, nil
 }
 
+// A shared title may describe any contributor. Never copy it to a
+// recording label, which can outlive the group in mirrors and wiki pages.
+func (g journalGeneration) recordingTitles() map[string]string {
+	titles := map[string]string{}
+	for _, item := range g.Result.Entries {
+		titles[item.EntryId.String()] = item.Title
+	}
+	for _, ids := range g.Days {
+		if len(ids) > 1 {
+			delete(titles, ids[0])
+		}
+	}
+	return titles
+}
+
 func validatePublishedGeneration(generation journalGeneration, records []JournalStoredRecord) journalGeneration {
 	corpus := journalCorpusFromRecords(records)
 	allowed := journalAllowedCitations(journalCorpusSources(corpus))
-	current := map[string]bool{}
-	for _, entry := range corpus.Entries {
-		current[entry.ID] = true
+	current := map[string]string{}
+	for date, ids := range corpus.Days {
+		for _, id := range ids {
+			current[id] = date
+		}
+	}
+	// Preserve surviving evidence after deletion. Prefer the original day's
+	// members over an entry moved to another date. Solo recordings can
+	// carry their narrative to a new date without displacing an existing one.
+	anchors := map[string]string{}
+	for day, ids := range generation.Days {
+		for _, id := range ids {
+			if current[id] == day {
+				anchors[ids[0]] = id
+				break
+			}
+		}
 	}
 	result := JournalCurationResult{Entries: []JournalCuratedEntry{}, Pages: []JournalWikiPage{}}
-	generation.Titles = map[string]string{}
+	generation.Titles = generation.recordingTitles()
 	for _, analysis := range generation.Result.Entries {
-		id := analysis.EntryId.String()
-		if !current[id] {
+		key := analysis.EntryId.String()
+		id := key
+		if len(generation.Days) > 0 {
+			if replacement := anchors[key]; replacement != "" {
+				id = replacement
+				analysis.EntryId = openapiUUID(id)
+			} else if len(generation.Days[current[id]]) != 0 || len(corpus.Days[current[id]]) != 1 {
+				continue
+			}
+		}
+		if current[id] == "" {
 			continue
 		}
-		generation.Titles[id] = analysis.Title
-		analysis.Blocks = filterJournalBlocks(analysis.Blocks, allowed)
-		if len(analysis.Blocks) > 0 {
-			result.Entries = append(result.Entries, analysis)
+		blocks := filterJournalBlocks(analysis.Blocks, allowed)
+		if len(blocks) == 0 {
+			continue
 		}
+		if len(generation.Days) > 0 && len(blocks) != len(analysis.Blocks) {
+			analysis.Title = current[id]
+		}
+		analysis.Blocks = blocks
+		result.Entries = append(result.Entries, analysis)
 	}
 	for _, page := range generation.Result.Pages {
 		page.Blocks = filterJournalBlocks(page.Blocks, allowed)
@@ -332,29 +428,36 @@ func validateJournalCuration(result JournalCurationResult, corpus journalCorpus)
 		}
 		pages[id] = true
 	}
-	if len(result.Entries) != len(entries) {
-		return errors.New("curation must account for every completed entry")
+	// The first ID in each sorted date group keys one narrative. The ID
+	// also gives printed volumes a stable place to insert that narrative.
+	days := journalDays(corpus.Entries, result.DateCorrections)
+	required := map[string][]string{}
+	for _, ids := range days {
+		required[ids[0]] = ids
+	}
+	if len(result.Entries) != len(days) {
+		return errors.New("curation must contain one summary per recording date")
 	}
 	for _, entry := range result.Entries {
 		id := entry.EntryId.String()
-		if !entries[id] {
-			return errors.New("unknown or duplicate curated entry")
+		members, ok := required[id]
+		if !ok {
+			return errors.New("unknown or duplicate daily summary")
 		}
-		delete(entries, id)
+		delete(required, id)
 		if err := validateJournalSummaryEvidence(JournalSummaryResult{Title: entry.Title, Blocks: entry.Blocks}, allowed); err != nil {
 			return err
 		}
-		// An entry analysis must describe the entry itself, not only other dates.
-		cited := false
+		cited := map[string]bool{}
 		for _, block := range entry.Blocks {
 			for _, citation := range block.Citations {
-				if citation.EntryId == id {
-					cited = true
-				}
+				cited[citation.EntryId] = true
 			}
 		}
-		if !cited {
-			return errors.New("entry analysis does not cite its own recording")
+		for _, member := range members {
+			if !cited[member] {
+				return errors.New("daily summary omits a recording")
+			}
 		}
 		if err := validateJournalWikiLinks(entry.Blocks, pages); err != nil {
 			return err
@@ -407,20 +510,55 @@ func applyJournalGeneration(records []JournalStoredRecord, generation journalGen
 			continue
 		}
 		entry := *record.Entry
-		if title, ok := generation.Titles[entry.Id]; ok {
+		if title, ok := generation.Titles[entry.Id]; ok && (entry.Title == nil || len(generation.Days) == 0) {
 			entry.Title = ptr(title)
+		}
+		if len(generation.Days) > 0 {
+			entry.Summary = nil
 		}
 		if analysis, ok := analyses[entry.Id]; ok {
 			entry.Summary = ptr(summaryRecord("entry:"+entry.Id, JournalSummaryPeriodEntry, entry.RecordedAt, entry.RecordedAt.Add(time.Duration(entry.DurationMs)*time.Millisecond), JournalSummaryResult{Title: analysis.Title, Blocks: analysis.Blocks}, generation.Sources[entry.Id]))
+			if len(generation.Days) > 0 {
+				day := journalDay(entry.RecordedAt, entry.TimeZone)
+				entry.Summary.Id = "day:" + day
+				entry.Summary.Period = JournalSummaryPeriodDay
+				entry.Summary.Start, entry.Summary.End = periodBounds(entry.RecordedAt, journalZone(entry.TimeZone), "day")
+			}
 		}
 		result[i].Entry = &entry
 	}
 	return result
 }
 
+// Print editions keep the summary alongside one recording. Browsing and
+// MCP expose it once as a calendar item, never on individual recordings.
+func journalCalendarRecords(records []JournalStoredRecord, generation journalGeneration, calendar *time.Location) []JournalStoredRecord {
+	if len(generation.Days) == 0 {
+		return records
+	}
+	result := make([]JournalStoredRecord, 0, len(records))
+	for _, r := range records {
+		if r.Summary != nil && r.Summary.Period == JournalSummaryPeriodDay {
+			continue
+		}
+		if e := r.Entry; e != nil && e.Summary != nil {
+			entry := *e
+			entry.Summary = nil
+			r.Entry = &entry
+			summary := *e.Summary
+			if calendar != nil {
+				summary.Start, summary.End = periodBounds(journalCalendarTime(e, calendar), calendar, "day")
+			}
+			result = append(result, JournalStoredRecord{Id: r.Id, When: journalSummaryRecordKey(JournalSummaryPeriodDay, summary.Start), Kind: JournalStoredRecordKindSummary, Summary: &summary})
+		}
+		result = append(result, r)
+	}
+	return result
+}
+
 // RefreshJournalKnowledge advances one durable run without holding a Lambda
 // open for the cloud agent. A five-minute schedule reconciles work; new paid
-// work starts once per 24 hours, with at most two retries after failure.
+// work starts after local midnight, with at most two retries after failure.
 // Conditional state versions fence concurrent calls.
 func (s *Server) RefreshJournalKnowledge(ctx context.Context, now time.Time) error {
 	return errors.Join(s.retryJournalDeletions(ctx), s.completeJournalDateRefresh(ctx, ""), s.refreshJournalKnowledge(ctx, now, ""))
@@ -492,6 +630,11 @@ func (s *Server) advanceJournalCuration(ctx context.Context, state *journalCurat
 	if err != nil {
 		return err
 	}
+	cutoff := now
+	if state.RunID != "" {
+		cutoff = state.StartedAt
+	}
+	records = closedJournalRecords(records, cutoff)
 	corpus := journalCorpusFromRecords(filterJournalLegacyEvidence(records))
 	hashes, fingerprint := journalCorpusHashes(corpus)
 	if state.RunID == "" {
@@ -503,14 +646,40 @@ func (s *Server) advanceJournalCuration(ctx context.Context, state *journalCurat
 			return nil
 		}
 		if state.ManualRequestID == "" {
-			if fingerprint == state.PublishedFingerprint || now.Before(state.StartedAt.Add(time.Hour)) {
+			// Never drop a published date just because a late recording is
+			// processing. Allow the upload window and one Lambda timeout to
+			// finish, without letting an abandoned worker block future days.
+			for _, r := range records {
+				e := r.Entry
+				if e == nil || e.Status != JournalEntryStatusProcessing {
+					continue
+				}
+				_, end := periodBounds(e.RecordedAt, journalZone(e.TimeZone), "day")
+				if now.Before(end) && len(corpus.Days[journalDay(e.RecordedAt, e.TimeZone)]) == 0 {
+					continue
+				}
+				if e.UploadExpiresAt != nil && e.UploadExpiresAt.After(end) {
+					end = *e.UploadExpiresAt
+				}
+				if now.Before(end.Add(15 * time.Minute)) {
+					return nil
+				}
+			}
+			if fingerprint == state.PublishedFingerprint || (state.Failed && now.Before(state.StartedAt.Add(time.Hour))) {
 				return nil
 			}
 			// Count the last run from checkpoints predating the daily budget.
 			if state.AttemptWindowStart.IsZero() && !state.StartedAt.IsZero() && !state.LastRunManual {
 				state.AttemptWindowStart, state.Attempts = state.StartedAt, 1
 			}
-			if !state.AttemptWindowStart.IsZero() && now.Before(state.AttemptWindowStart.Add(24*time.Hour)) {
+			// Use a local calendar boundary for successful runs, including 23-hour
+			// DST days. A failed run retains its original rolling retry budget.
+			_, zone := journalFocus(records, now)
+			_, next := periodBounds(state.AttemptWindowStart, zone, "day")
+			if state.Failed {
+				next = state.AttemptWindowStart.Add(24 * time.Hour)
+			}
+			if !state.AttemptWindowStart.IsZero() && now.Before(next) {
 				if state.Attempts > 0 && (!state.Failed || state.Attempts >= 3) {
 					return nil
 				}
@@ -674,8 +843,13 @@ func (s *Server) advanceJournalCuration(ctx context.Context, state *journalCurat
 	if err != nil {
 		return err
 	}
-	hashes, _ = journalCorpusHashes(journalCorpusFromRecords(target))
-	generation := journalGeneration{Sources: hashes, Result: *result}
+	corrected := journalCorpusFromRecords(closedJournalRecords(target, state.StartedAt))
+	if len(corrected.Entries) != len(corpus.Entries) {
+		state.Cleaning, state.Failed = true, true
+		return errors.New("date correction would publish an unfinished day")
+	}
+	hashes, _ = journalCorpusHashes(corrected)
+	generation := journalGeneration{Days: corrected.Days, Sources: hashes, Result: *result}
 	if err := s.putJournalJSON(ctx, key, generation); err != nil {
 		return err
 	}
@@ -743,7 +917,7 @@ func (s *Server) publishCollectedJournal(ctx context.Context, state *journalCura
 			return err
 		}
 	}
-	wikiKey, err := s.writeJournalWikiGeneration(ctx, key, generation.Result)
+	wikiKey, err := s.writeJournalWikiGeneration(ctx, key, generation)
 	if err != nil {
 		return err
 	}
@@ -753,7 +927,7 @@ func (s *Server) publishCollectedJournal(ctx context.Context, state *journalCura
 	if err != nil {
 		return err
 	}
-	current, fingerprint := journalCorpusHashes(journalCorpusFromRecords(records))
+	current, fingerprint := journalCorpusHashes(journalCorpusFromRecords(closedJournalRecords(records, state.StartedAt)))
 	if !maps.Equal(current, generation.Sources) {
 		state.Cleaning = true
 		return nil

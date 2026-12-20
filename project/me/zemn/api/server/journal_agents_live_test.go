@@ -69,9 +69,12 @@ func TestJournalAgentsLiveSyntheticSchema(t *testing.T) {
 				t.Fatal("generation was not published to the journal API")
 			}
 			for _, entry := range journal.Entries {
-				if entry.Summary == nil {
-					t.Fatal("published entry lacks an analysis")
+				if entry.Summary != nil {
+					t.Fatal("unexpected per-recording summary")
 				}
+			}
+			if len(journal.Summaries) != 2 {
+				t.Fatal("missing daily summaries")
 			}
 			t.Logf("hosted generation validated and published: %d entries, %d pages", len(journal.Entries), len(*journal.Wiki))
 			return

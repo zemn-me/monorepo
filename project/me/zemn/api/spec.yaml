@@ -622,6 +622,7 @@ components:
           items:
             type: string
     JournalCuratedEntry:
+      description: One narrative per recording-local calendar date. Use the lexicographically first recording UUID on the date as entryId.
       type: object
       required: [entryId, title, blocks]
       properties:

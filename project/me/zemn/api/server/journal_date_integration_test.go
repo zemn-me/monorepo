@@ -48,19 +48,22 @@ func TestJournalDateCorrectionPreservesPublishedKnowledge(t *testing.T) {
 		Transcript []JournalTranscriptSegment `json:"transcript"`
 	}
 	type diary struct {
-		Entries []recording             `json:"entries"`
-		Wiki    []JournalWikiIndexEntry `json:"wiki"`
+		Summaries []JournalSummary        `json:"summaries"`
+		Entries   []recording             `json:"entries"`
+		Wiki      []JournalWikiIndexEntry `json:"wiki"`
 	}
 	var before diary
 	request(http.MethodGet, "/journal", "", &before)
 	wantTitles := map[string]string{}
 	wantBlocks := map[string][]JournalSummaryBlock{}
+	for _, day := range before.Summaries {
+		wantBlocks[day.Title] = day.Blocks
+	}
 	for _, entry := range before.Entries {
-		if entry.Summary == nil {
-			t.Fatal("fixture did not publish a titled analysis")
+		if entry.Title == nil || len(wantBlocks[*entry.Title]) == 0 {
+			t.Fatal("fixture did not publish a titled day")
 		}
-		wantTitles[entry.ID] = entry.Summary.Title
-		wantBlocks[entry.ID] = entry.Summary.Blocks
+		wantTitles[entry.ID] = *entry.Title
 	}
 	for _, date := range []string{"2026-09-26", "2026-09-25"} {
 		var edited recording
@@ -83,11 +86,17 @@ func TestJournalDateCorrectionPreservesPublishedKnowledge(t *testing.T) {
 			if title != wantTitles[entry.ID] {
 				t.Fatalf("after editing %s, recording %s became %q; want %q", entries[0].Id, entry.ID, title, wantTitles[entry.ID])
 			}
-			if entry.Summary == nil || !reflect.DeepEqual(entry.Summary.Blocks, wantBlocks[entry.ID]) {
-				t.Fatal("date correction discarded published recording analysis")
+			if entry.Summary != nil {
+				t.Fatal("unexpected per-recording summary")
 			}
-			if !entry.Summary.Start.Equal(entry.RecordedAt) {
-				t.Fatal("preserved analysis did not follow the corrected recording date")
+			found := false
+			for _, day := range after.Summaries {
+				if day.Id == "day:"+entry.RecordedAt.Format(time.DateOnly) && day.Title == title && reflect.DeepEqual(day.Blocks, wantBlocks[title]) {
+					found = true
+				}
+			}
+			if !found {
+				t.Fatal("daily summary did not follow the corrected recording")
 			}
 			if len(entry.Transcript) == 0 {
 				t.Fatal("date correction removed the original transcript")
@@ -113,8 +122,8 @@ func TestJournalDateCorrectionPreservesPublishedKnowledge(t *testing.T) {
 				t.Fatalf("MCP recording title = %q, want %q", match.Title, wantTitles[match.ID])
 			}
 			_, recording, err := server.getJournalEntryMCP(ctx, nil, journalMCPEntryArgs{ID: match.ID})
-			if err != nil || recording.Title == nil || *recording.Title != match.Title || recording.Summary == nil || !reflect.DeepEqual(recording.Summary.Blocks, wantBlocks[match.ID]) {
-				t.Fatalf("MCP recording did not retain its published analysis: %#v %v", recording, err)
+			if err != nil || recording.Title == nil || *recording.Title != match.Title || recording.Summary != nil || len(recording.Transcript) == 0 {
+				t.Fatalf("MCP recording lost its title or transcript: %#v %v", recording, err)
 			}
 		}
 	}
@@ -166,11 +175,18 @@ func TestJournalCuratorCorrectsRecordingDateWithoutLosingKnowledge(t *testing.T)
 		t.Fatal("curator correction lost published knowledge")
 	}
 	for _, entry := range diary.Entries {
-		if entry.Summary == nil || entry.Title == nil || *entry.Title != "The move" || len(entry.Summary.Blocks) == 0 {
-			t.Fatal("curator correction lost a recording's analysis or title")
+		if entry.Summary != nil || entry.Title == nil || *entry.Title != "The move" {
+			t.Fatal("incorrect corrected recording metadata")
 		}
-		if !entry.Summary.Start.Equal(entry.RecordedAt) {
-			t.Fatal("analysis period did not follow date correction")
+		start, end := periodBounds(entry.RecordedAt, journalZone(entry.TimeZone), "day")
+		found := false
+		for _, day := range diary.Summaries {
+			if day.Start.Equal(start) && day.End.Equal(end) && len(day.Blocks) > 0 {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatal("summary did not follow corrected local day")
 		}
 		if entry.Id.String() == entries[0].Id {
 			location, err := time.LoadLocation("America/Los_Angeles")
