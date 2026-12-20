@@ -76,18 +76,34 @@ export function printBookMatter(
 		c.fillText(spread.label, x + 320, 92);
 		c.textAlign = 'left';
 		rows.forEach((row, i) => {
-			const y = 164 + i * 108;
+			const rowHeight = 108;
+			const y = 164 + i * rowHeight;
+			const rowTop = y - Math.max(32, directorySize);
 			c.font = directorySize + 'px Georgia';
 			const folios = row.targets.map(t => 2 * t + (row.side ?? 0));
-			const fields = folios.map(f => c.measureText(String(f)).width + 20);
+			const fields = folios.map(f => Math.max(directorySize * 2, c.measureText(String(f)).width + 20));
 			const refWidth = fields.reduce((sum, w) => sum + w, 0);
 			const textWidth = 632 - refWidth - 22;
-			const lines = wrap(c, row.label, textWidth);
-			const fontSize = Math.max(1, Math.min(directorySize, Math.floor(54 / lines.length)));
+			// Rewrap at the smaller size so long titles use the available width.
+			let fontSize = directorySize;
+			let lines = wrap(c, row.label, textWidth);
+			const available = directorySize <= directoryTypePixels ? 58 : row.detail ? 72 : 96;
+			if ((fontSize + 2) * lines.length > available) {
+				let low = 1, high = fontSize;
+				while (high - low > 1) {
+					const size = Math.floor((low + high) / 2);
+					c.font = size + 'px Georgia';
+					if ((size + 2) * wrap(c, row.label, textWidth).length <= available) low = size;
+					else high = size;
+				}
+				fontSize = low;
+				c.font = fontSize + 'px Georgia';
+				lines = wrap(c, row.label, textWidth);
+			}
+			const baseline = Math.min(y, rowTop + fontSize + 5);
 			smallestType = Math.min(smallestType, fontSize);
-			c.font = fontSize + 'px Georgia';
 			lines.forEach((line, j) =>
-				c.fillText(line, x, y + j * (fontSize + 2), textWidth)
+				c.fillText(line, x, baseline + j * (fontSize + 2), textWidth)
 			);
 			if (row.detail) {
 				c.font = 'italic ' + detailTypePixels + 'px Georgia';
@@ -95,7 +111,7 @@ export function printBookMatter(
 				c.fillText(
 					row.detail,
 					x,
-					y + lines.length * (fontSize + 2),
+					baseline + (lines.length - 1) * (fontSize + 2) + detailTypePixels + 3,
 					textWidth
 				);
 				c.fillStyle = '#362e23';
@@ -106,8 +122,9 @@ export function printBookMatter(
 				c.fillText(String(folio), refX, y);
 				links?.push({
 					label: row.label + ' · ' + folio,
-					x: refX - 6,
-					y: y - 30,
+					x: refX - 10,
+					y: rowTop,
+					height: rowHeight,
 					width: fields[k]!,
 					folio,
 				});
@@ -116,8 +133,9 @@ export function printBookMatter(
 			links?.push({
 				label: row.label,
 				x,
-				y: y - 30,
-				width: textWidth,
+				y: rowTop,
+				height: rowHeight,
+				width: 640 - refWidth - 10,
 				folio: folios[0]!,
 			});
 		});

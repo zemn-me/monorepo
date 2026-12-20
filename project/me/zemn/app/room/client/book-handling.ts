@@ -12,8 +12,9 @@ import { type BoundBook, createReadingBinding } from './book-binding.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
 
-function hasText(page: string[] | undefined) {
-	return page?.some(line => line.trim().length > 0) ?? false;
+function populated(opening: BookSpread, side: number) {
+	if (opening.directory) return !!opening.directory[side]?.length;
+	return opening.pages[side]?.some(line => line.trim().length > 0) ?? false;
 }
 
 export function createBookHandling(
@@ -91,6 +92,13 @@ export function createBookHandling(
 		const pageHeight = Math.max(1, viewport.clientHeight * Math.min(0.78, camera.aspect * 0.48));
 		return T.MathUtils.clamp(Math.ceil(maxBodyPixels * sheet.height / pageHeight), 16, bodyTypePixels);
 	}
+	function directorySize() {
+		if (session || camera.aspect >= 1) return Math.min(directoryTypePixels, layout.runningType);
+		// Keep the number column on screen alongside the label. Allow for
+		// the binding margins and perspective at the top of a single page.
+		const width = viewport.clientHeight * camera.aspect;
+		return T.MathUtils.clamp(Math.ceil(maxBodyPixels * sheet.width / 2 * 1.2 / width), directoryTypePixels, 48);
+	}
 	function bindSpreads(next: BookSpread[]) {
 		layout = layoutBook(next, displayType());
 		spreads = layout.spreads;
@@ -164,7 +172,7 @@ export function createBookHandling(
 	function drawContents(c: CanvasRenderingContext2D, entry: BookSpread, index: number, links?: PrintedLink[]) {
 		if (!source) return;
 		const editionId: string = source.userData.edition.id;
-		const matterType = printBookMatter(c, entry, index, () => endpapers.draw(c, editionId, index === spreads.length - 1), links, Math.min(directoryTypePixels, layout.runningType));
+		const matterType = printBookMatter(c, entry, index, () => endpapers.draw(c, editionId, index === spreads.length - 1), links, directorySize());
 		if (matterType !== undefined) return matterType;
 		if (entry.plate) c.drawImage(entry.plate(), 77, 128, 614, 614);
 		if (entry.reference) {
@@ -350,13 +358,13 @@ export function createBookHandling(
 			pan.set(0, 0);
 			return;
 		}
-		const [left, right] = framedOpening.pages;
+		const left = populated(framedOpening, 0), right = populated(framedOpening, 1);
 		const { panX, panY, scale } = screenFrame;
 		// When one page is wider than the display, expose its inner margin
 		// at the start of a right-only opening, with the outer edge a drag away.
 		const halfView = source.userData.edition.width * scale - panX;
-		const rightPage = referencedSpread() === spreadIndex
-			? referenceFolio! % 2 === 1 : (!hasText(left) || preferRight) && hasText(right);
+		const rightPage = right && (!left || (referencedSpread() === spreadIndex
+			? referenceFolio! % 2 === 1 : preferRight));
 		pan.set(rightPage ? -Math.min(panX, halfView) : panX, -panY);
 	}
 	function setNear(near: number) {
@@ -367,9 +375,9 @@ export function createBookHandling(
 	function layoutOpening(book: BoundBook, opening: BookSpread | undefined) {
 		const ed = book.userData.edition;
 		const single = framing === 'auto' && screenAspect < 1 && !!opening &&
-			!opening.titleLeaf && !opening.plate && !opening.directory && opening.pages.some(hasText);
+			!opening.titleLeaf && !opening.plate && (populated(opening, 0) || populated(opening, 1));
 		const mode = single ? 'page' : framing === 'zoom' ? 'zoom' : 'fit';
-		const runningType = opening?.directory ? Math.min(directoryTypePixels, layout.runningType) : layout.runningType;
+		const runningType = opening?.directory ? directorySize() : layout.runningType;
 		const type = mode === 'fit' || (single && !opening.diary) ? runningType : printedType;
 		const frame = frameReadingSurface({
 			width: 2 * ed.width, height: ed.height, typeHeight: ed.trimHeight * type / sheet.height, mode,
@@ -689,7 +697,7 @@ export function createBookHandling(
 		}
 		const previous = pendingSpreads.at(-1) ?? spreadIndex;
 		const opening = spreads[previous];
-		if (source && screenFrame && opening && hasText(opening.pages[0]) && hasText(opening.pages[1]) &&
+		if (source && screenFrame && opening && populated(opening, 0) && populated(opening, 1) &&
 			layoutOpening(source, opening).single) {
 			const moving = leaf || pendingSpreads.length || phase !== 'reading';
 			if (moving && repeating) return;
