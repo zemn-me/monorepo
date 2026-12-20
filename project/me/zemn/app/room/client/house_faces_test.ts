@@ -470,6 +470,13 @@ test('south-wall pictures and their rail cords clear the heat pump and each othe
 	expect(faceAt(0).point.z - (top.point.z + bottom.point.z) / 2).toBeGreaterThan(0.01);
 	expect(top.uv!.y).toBeGreaterThan(0.95);
 	expect(bottom.uv!.y).toBeLessThan(0.05);
+	const panes = scene.getObjectsByProperty('name', 'Picture glass');
+	expect(panes.length).toBeGreaterThanOrEqual(3);
+	for (const pane of panes) {
+		expect(pane.position.z).toBeGreaterThan(0.009);
+		expect((pane as T.Mesh<T.PlaneGeometry, T.Material>).material.userData.contactMaterial).toBe('glass');
+		expect((pane as T.Mesh<T.PlaneGeometry, T.Material>).material.depthWrite).toBe(false);
+	}
 	const catFrame = scene.getObjectByName('Highgate Cemetery, Cat, Reclining')!;
 	expect(catFrame.getObjectByName('Picture cord')).toBeDefined();
 	const catBounds = new T.Box3().setFromObject(catFrame);
@@ -776,6 +783,7 @@ test.each([
 	const frames = titles.map(title => scene.getObjectByName(title)!);
 	const middle = frames[1]!.position.z;
 	for (const frame of frames) {
+		expect(frame.getObjectByName('Picture glass')).toBeDefined();
 		const centre = frame.getObjectByName('Seasonal hero poster')!.getWorldPosition(new T.Vector3());
 		expect(centre.y).toBeGreaterThan(1.45);
 		expect(centre.y).toBeLessThan(1.65);
