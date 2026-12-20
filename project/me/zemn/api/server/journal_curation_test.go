@@ -1559,6 +1559,7 @@ func TestJournalDailyDeletionKeepsUnrelatedEvidence(t *testing.T) {
 	result := journalKnowledgeResult(entries)
 	result.Entries = result.Entries[:1]
 	result.Entries[0].EntryId = uuid.MustParse(ids[0])
+	result.Entries[0].Title = "Private detail from the deleted recording"
 	result.Entries[0].Blocks = nil
 	var survivor JournalStoredRecord
 	for _, record := range records {
@@ -1579,5 +1580,26 @@ func TestJournalDailyDeletionKeepsUnrelatedEvidence(t *testing.T) {
 	rows := journalCalendarRecords(applyJournalGeneration(remaining, generation), generation, nil)
 	if len(rows) != 2 || rows[0].Summary == nil || len(rows[0].Summary.Blocks) != 1 || rows[0].Summary.Blocks[0].Citations[0].EntryId != ids[1] {
 		t.Fatal("deleting the day key should retain only surviving evidence")
+	}
+	if rows[0].Summary.Title != "2026-09-27" || rows[1].Entry.Title != nil || len(generation.Titles) != 0 {
+		t.Fatal("a deleted source left a private title on the remaining day")
+	}
+}
+
+func TestJournalDailyCorrectionOntoExistingDay(t *testing.T) {
+	_, _, _, entries, _ := journalKnowledgeFixture(t)
+	records := []JournalStoredRecord{{Entry: &entries[0]}, {Entry: &entries[1]}}
+	g := journalGeneration{Days: journalCorpusFromRecords(records).Days, Result: journalKnowledgeResult(entries)}
+	g.Result.Entries[0].Title = "Moved recording"
+	g.Result.Entries[1].Title = "Original day"
+	entries[0].RecordedAt = entries[1].RecordedAt.Add(time.Hour)
+	g = validatePublishedGeneration(g, records)
+	printed := applyJournalGeneration(records, g)
+	if printed[0].Entry.Summary != nil || printed[0].Entry.Title == nil || *printed[0].Entry.Title != "Moved recording" || printed[1].Entry.Summary == nil {
+		t.Fatal("two narratives would print for one date or the recording lost its label")
+	}
+	rows := journalCalendarRecords(printed, g, nil)
+	if len(rows) != 3 || rows[1].Summary == nil || rows[1].Summary.Title != "Original day" {
+		t.Fatal("the moved recording displaced the existing daily summary")
 	}
 }

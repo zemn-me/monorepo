@@ -57,26 +57,24 @@ func wikiIndexDocument(result JournalCurationResult) journalWikiIndexDocument {
 	return index
 }
 
-func wikiPageDocument(page JournalWikiPage, result JournalCurationResult) journalWikiPageDocument {
+func wikiPageDocument(page JournalWikiPage, titles map[string]string) journalWikiPageDocument {
 	document := journalWikiPageDocument{Page: page, Titles: map[string]string{}}
-	cited := map[string]bool{}
 	for _, block := range page.Blocks {
 		for _, citation := range block.Citations {
-			cited[citation.EntryId] = true
-		}
-	}
-	for _, entry := range result.Entries {
-		if id := entry.EntryId.String(); cited[id] {
-			document.Titles[id] = entry.Title
+			if title, ok := titles[citation.EntryId]; ok {
+				document.Titles[citation.EntryId] = title
+			}
 		}
 	}
 	return document
 }
 
-func (s *Server) writeJournalWikiGeneration(ctx context.Context, generationKey string, result JournalCurationResult) (string, error) {
+func (s *Server) writeJournalWikiGeneration(ctx context.Context, generationKey string, generation journalGeneration) (string, error) {
+	result := generation.Result
+	titles := generation.recordingTitles()
 	prefix := strings.TrimSuffix(generationKey, ".json") + "/wiki"
 	for _, page := range result.Pages {
-		if err := s.putJournalJSON(ctx, prefix+"/"+page.Id.String()+".json", wikiPageDocument(page, result)); err != nil {
+		if err := s.putJournalJSON(ctx, prefix+"/"+page.Id.String()+".json", wikiPageDocument(page, titles)); err != nil {
 			return "", err
 		}
 	}
@@ -121,7 +119,7 @@ func (s *Server) readJournalWikiPage(ctx context.Context, state journalCurationS
 		}
 		for _, page := range generation.Result.Pages {
 			if page.Id.String() == pageID {
-				return wikiPageDocument(page, generation.Result), true, nil
+				return wikiPageDocument(page, generation.recordingTitles()), true, nil
 			}
 		}
 	}

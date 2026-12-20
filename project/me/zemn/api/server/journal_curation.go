@@ -269,6 +269,21 @@ func (s *Server) loadPublishedGeneration(ctx context.Context) (journalGeneration
 	return generation, state, nil
 }
 
+// A shared title may describe any contributor. Never copy it to a
+// recording label, which can outlive the group in mirrors and wiki pages.
+func (g journalGeneration) recordingTitles() map[string]string {
+	titles := map[string]string{}
+	for _, item := range g.Result.Entries {
+		titles[item.EntryId.String()] = item.Title
+	}
+	for _, ids := range g.Days {
+		if len(ids) > 1 {
+			delete(titles, ids[0])
+		}
+	}
+	return titles
+}
+
 func validatePublishedGeneration(generation journalGeneration, records []JournalStoredRecord) journalGeneration {
 	corpus := journalCorpusFromRecords(records)
 	allowed := journalAllowedCitations(journalCorpusSources(corpus))
@@ -278,8 +293,9 @@ func validatePublishedGeneration(generation journalGeneration, records []Journal
 			current[id] = date
 		}
 	}
-	// If the original anchor was deleted or moved, keep the remaining
-	// evidence on its original day. A solo recording follows a date edit.
+	// Preserve surviving evidence after deletion. Prefer the original day's
+	// members over an entry moved to another date. Solo recordings can
+	// carry their narrative to a new date without displacing an existing one.
 	anchors := map[string]string{}
 	for day, ids := range generation.Days {
 		for _, id := range ids {
@@ -290,21 +306,30 @@ func validatePublishedGeneration(generation journalGeneration, records []Journal
 		}
 	}
 	result := JournalCurationResult{Entries: []JournalCuratedEntry{}, Pages: []JournalWikiPage{}}
-	generation.Titles = map[string]string{}
+	generation.Titles = generation.recordingTitles()
 	for _, analysis := range generation.Result.Entries {
-		id := analysis.EntryId.String()
-		if replacement := anchors[id]; replacement != "" {
-			id = replacement
-			analysis.EntryId = openapiUUID(id)
+		key := analysis.EntryId.String()
+		id := key
+		if len(generation.Days) > 0 {
+			if replacement := anchors[key]; replacement != "" {
+				id = replacement
+				analysis.EntryId = openapiUUID(id)
+			} else if len(generation.Days[current[id]]) != 0 || len(corpus.Days[current[id]]) != 1 {
+				continue
+			}
 		}
 		if current[id] == "" {
 			continue
 		}
-		generation.Titles[id] = analysis.Title
-		analysis.Blocks = filterJournalBlocks(analysis.Blocks, allowed)
-		if len(analysis.Blocks) > 0 {
-			result.Entries = append(result.Entries, analysis)
+		blocks := filterJournalBlocks(analysis.Blocks, allowed)
+		if len(blocks) == 0 {
+			continue
 		}
+		if len(generation.Days) > 0 && len(blocks) != len(analysis.Blocks) {
+			analysis.Title = current[id]
+		}
+		analysis.Blocks = blocks
+		result.Entries = append(result.Entries, analysis)
 	}
 	for _, page := range generation.Result.Pages {
 		page.Blocks = filterJournalBlocks(page.Blocks, allowed)
@@ -512,7 +537,6 @@ func journalCalendarRecords(records []JournalStoredRecord, generation journalGen
 		return records
 	}
 	result := make([]JournalStoredRecord, 0, len(records))
-	seen := map[string]bool{}
 	for _, r := range records {
 		if r.Summary != nil && r.Summary.Period == JournalSummaryPeriodDay {
 			continue
@@ -521,14 +545,11 @@ func journalCalendarRecords(records []JournalStoredRecord, generation journalGen
 			entry := *e
 			entry.Summary = nil
 			r.Entry = &entry
-			if !seen[e.Summary.Id] {
-				seen[e.Summary.Id] = true
-				summary := *e.Summary
-				if calendar != nil {
-					summary.Start, summary.End = periodBounds(journalCalendarTime(e, calendar), calendar, "day")
-				}
-				result = append(result, JournalStoredRecord{Id: r.Id, When: journalSummaryRecordKey(JournalSummaryPeriodDay, summary.Start), Kind: JournalStoredRecordKindSummary, Summary: &summary})
+			summary := *e.Summary
+			if calendar != nil {
+				summary.Start, summary.End = periodBounds(journalCalendarTime(e, calendar), calendar, "day")
 			}
+			result = append(result, JournalStoredRecord{Id: r.Id, When: journalSummaryRecordKey(JournalSummaryPeriodDay, summary.Start), Kind: JournalStoredRecordKindSummary, Summary: &summary})
 		}
 		result = append(result, r)
 	}
@@ -877,7 +898,7 @@ func (s *Server) publishCollectedJournal(ctx context.Context, state *journalCura
 			return err
 		}
 	}
-	wikiKey, err := s.writeJournalWikiGeneration(ctx, key, generation.Result)
+	wikiKey, err := s.writeJournalWikiGeneration(ctx, key, generation)
 	if err != nil {
 		return err
 	}
