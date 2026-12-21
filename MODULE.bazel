@@ -886,11 +886,11 @@ single_version_override(
 # 	datasource=github-releases
 # 	versioning=semver
 # 	depName=bazelbuild/bazel
-BAZEL_SOURCE_VERSION = "9.3.3"
+BAZEL_SOURCE_VERSION = "9.4.0"
 
 http_archive(
     name = "bazel_source",
-    integrity = "sha256-3FR+R283v/N1tPNAu/j293mwUi4kYW0wz1n3ah4PaKw=",
+    integrity = "sha256-JhqRgRBn/lCOwL8Lrx/gmj2OpZnsx8OB0Zf4KleSxuc=",
     strip_prefix = "bazel-" + BAZEL_SOURCE_VERSION,
     # auto-integrity
     url = "https://github.com/bazelbuild/bazel/archive/refs/tags/" + BAZEL_SOURCE_VERSION + ".zip",
