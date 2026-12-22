@@ -2220,12 +2220,56 @@ func TestJournalProcessingProgressLifecycle(t *testing.T) {
 	}
 }
 
-func TestJournalTimelinePagesTiedRecordings(t *testing.T) {
+func TestJournalTimelineLegacyDayAfterTravel(t *testing.T) {
+	s, _, ctx, entries, now := journalKnowledgeFixture(t)
+	tokyo := journalZone("Asia/Tokyo")
+	start := time.Date(2026, 9, 28, 0, 0, 0, 0, tokyo)
+	var citations []JournalCitation
+	for i, entry := range entries {
+		entry.TimeZone = "Asia/Tokyo"
+		entry.RecordedAt = start.Add(time.Duration(8+i) * time.Hour).UTC()
+		if err := s.updateJournalEntry(ctx, journalOwnerSubject, entry); err != nil {
+			t.Fatal(err)
+		}
+		segment := entry.Transcript[0]
+		citations = append(citations, JournalCitation{EntryId: entry.Id, SegmentId: segment.Id, Quote: segment.Text})
+	}
+	for i, at := range []time.Time{now.AddDate(0, 0, -2), now} {
+		note := entries[0]
+		note.Id = fmt.Sprintf("00000000-0000-4000-8000-%012d", i)
+		note.RecordedAt, note.TimeZone = at, "America/Los_Angeles"
+		if err := s.updateJournalEntry(ctx, journalOwnerSubject, note); err != nil {
+			t.Fatal(err)
+		}
+	}
+	summary := JournalSummary{
+		Id: "day:" + start.UTC().Format(time.RFC3339), Period: JournalSummaryPeriodDay,
+		Start: start.UTC(), End: start.AddDate(0, 0, 1).UTC(), Title: "Tokyo",
+		Blocks: []JournalSummaryBlock{{Markdown: "A move.[^1][^2]", Citations: citations}},
+	}
+	if err := s.putJournalRecord(ctx, JournalStoredRecord{
+		Id: journalOwnerSubject, When: journalSummaryRecordKey(summary.Period, summary.Start),
+		Kind: JournalStoredRecordKindSummary, Summary: &summary,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	view := GetJournalParamsView("overview")
+	response, err := s.GetJournal(ctx, GetJournalRequestObject{Params: GetJournalParams{View: &view}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	days := response.(GetJournal200JSONResponse).Browse.Timeline.Entries
+	if len(days) != 3 || days[1].RecordingCount != 2 || days[1].Title == nil || *days[1].Title != "Tokyo" || days[2].Title != nil {
+		t.Fatalf("Tokyo summary moved to the previous date in Los Angeles: %+v", days)
+	}
+}
+
+func TestJournalTimelinePagesByLocalDay(t *testing.T) {
 	s, _, ctx, original, now := journalKnowledgeFixture(t)
 	for i := range 25 {
 		entry := original[0]
 		entry.Id = fmt.Sprintf("00000000-0000-4000-8000-%012d", i)
-		entry.RecordedAt = now
+		entry.RecordedAt = now.AddDate(0, 0, 24-i)
 		entry.Transcript = []JournalTranscriptSegment{{Id: "s0", Text: "  two\nwords "}, {Id: "s1", Text: "spoken words"}}
 		if i == 0 || i == 24 {
 			citation := JournalCitation{EntryId: entry.Id, SegmentId: "s1", Quote: "spoken words"}
@@ -2249,11 +2293,19 @@ func TestJournalTimelinePagesTiedRecordings(t *testing.T) {
 	}
 	first := page.Entries[0]
 	wantExcerpt := "Coffee with Jo. " + strings.Repeat("é", 365)
-	if first.WordCount != 4 || first.Excerpt != wantExcerpt {
+	if first.RecordingCount != 1 || first.WordCount != 4 || first.Excerpt != wantExcerpt {
 		t.Fatalf("incorrect word count or excerpt: %#v", first)
 	}
 	if unsummarized := page.Entries[1]; unsummarized.Excerpt != "" || unsummarized.WordCount != 4 {
 		t.Fatalf("unexpected preview for an entry awaiting its summary: %#v", unsummarized)
+	}
+	// A late note on the boundary day belongs to the first page even if
+	// its timestamp is older than the note which previously closed it.
+	late := original[0]
+	late.Id = "00000000-0000-4000-8000-000000000025"
+	late.RecordedAt = now.AddDate(0, 0, 1).Add(-time.Hour)
+	if err := s.updateJournalEntry(ctx, journalOwnerSubject, late); err != nil {
+		t.Fatal(err)
 	}
 	older, err := s.GetJournalTimeline(ctx, GetJournalTimelineRequestObject{Params: GetJournalTimelineParams{Before: *page.Next}})
 	if err != nil {
@@ -2261,7 +2313,7 @@ func TestJournalTimelinePagesTiedRecordings(t *testing.T) {
 	}
 	last := older.(GetJournalTimeline200JSONResponse)
 	if len(last.Entries) != 3 || last.Next != nil || last.Entries[0].Id.String() != "00000000-0000-4000-8000-000000000024" || last.Entries[2].Id.String() != original[0].Id {
-		t.Fatalf("timeline lost its position among equal timestamps: %#v", last)
+		t.Fatalf("timeline lost its position among recording days: %#v", last)
 	}
 	if last.Entries[0].Excerpt != wantExcerpt {
 		t.Fatalf("older page summary = %q, want %q", last.Entries[0].Excerpt, wantExcerpt)

@@ -31,38 +31,21 @@ function tileWeight(words: number, median: number) {
 }
 
 export function layoutJournalTimeline(entries: readonly TimelineEntry[]) {
-	const dated = entries.map(entry => {
-		const date = journalEntryDate(entry);
+	const dated = entries.map(entry => ({
+		entry,
+		date: journalEntryDate(entry).toPlainDate(),
+	}));
+	const months = Map.groupBy(dated, item =>
+		item.date.toPlainYearMonth().toString()
+	);
+	return Array.from(months, ([month, days]) => {
+		const median = medianWordCount(days);
 		return {
-			entry,
-			date,
-			month: date.toPlainDate().toPlainYearMonth().toString(),
+			month,
+			items: days.map(day => ({
+				...day,
+				weight: tileWeight(day.entry.wordCount, median),
+			})),
 		};
 	});
-	const medians = new Map<string, number>();
-	for (const [month, items] of Map.groupBy(dated, item => item.month)) {
-		medians.set(month, medianWordCount(items));
-	}
-
-	// Travel across time zones can split a local month into several runs.
-	// Keep chronological order while sharing its baseline across all runs.
-	const groups: {
-		month: string;
-		items: {
-			entry: TimelineEntry;
-			date: Temporal.ZonedDateTime;
-			weight: number;
-		}[];
-	}[] = [];
-	for (const { entry, date, month } of dated) {
-		const item = {
-			entry,
-			date,
-			weight: tileWeight(entry.wordCount, medians.get(month)!),
-		};
-		const previous = groups.at(-1);
-		if (previous?.month === month) previous.items.push(item);
-		else groups.push({ month, items: [item] });
-	}
-	return groups;
 }

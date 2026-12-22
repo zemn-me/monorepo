@@ -20,6 +20,42 @@ func journalCalendarTime(e *JournalStoredEntry, location *time.Location) time.Ti
 	return time.Date(at.Year(), at.Month(), at.Day(), 12, 0, 0, 0, location)
 }
 
+// Legacy daily aggregates are keyed by the UTC instant of a recording's
+// local midnight. Recover the original date before changing calendar zones.
+// A shared midnight can span two dates across the international date line.
+func legacyJournalCalendarDays(records []JournalStoredRecord, calendar *time.Location) []JournalStoredRecord {
+	dates := map[time.Time]time.Time{}
+	for _, r := range records {
+		e := r.Entry
+		if e == nil || e.Status != JournalEntryStatusReady {
+			continue
+		}
+		start, _ := periodBounds(e.RecordedAt, journalZone(e.TimeZone), "day")
+		date := journalCalendarTime(e, calendar)
+		if previous, ok := dates[start]; ok && !previous.Equal(date) {
+			date = time.Time{}
+		}
+		dates[start] = date
+	}
+	result := make([]JournalStoredRecord, 0, len(records))
+	for _, r := range records {
+		if r.Summary != nil && r.Summary.Period == JournalSummaryPeriodDay {
+			// Without a surviving midnight anchor, keep the original bounds
+			// for the calendar's existing midpoint-based selection.
+			if date, found := dates[r.Summary.Start.UTC()]; found {
+				if date.IsZero() {
+					continue
+				}
+				summary := *r.Summary
+				summary.Start, summary.End = periodBounds(date, calendar, "day")
+				r.Summary = &summary
+			}
+		}
+		result = append(result, r)
+	}
+	return result
+}
+
 func journalFocus(records []JournalStoredRecord, now time.Time) (time.Time, *time.Location) {
 	focus := now
 	location := time.UTC
@@ -36,11 +72,13 @@ func journalFocus(records []JournalStoredRecord, now time.Time) (time.Time, *tim
 
 // Calendar choices carry no transcripts or summary bodies. Only the selected
 // period is expanded; changing the URL requests a new bounded content window.
-func journalBrowse(records []JournalStoredRecord, view string, at *time.Time, now time.Time) (JournalBrowse, time.Time, time.Time) {
+func journalBrowse(records []JournalStoredRecord, view string, at, localDate *time.Time, now time.Time) (JournalBrowse, time.Time, time.Time) {
 	focus, location := journalFocus(records, now)
-	if at != nil {
+	if localDate != nil {
+		focus = time.Date(localDate.Year(), localDate.Month(), localDate.Day(), 12, 0, 0, 0, location)
+	} else if at != nil {
 		focus = *at
-		// Timeline and citation links use an exact recording timestamp.
+		// Citation links use an exact recording timestamp.
 		if view == "day" {
 			for _, r := range records {
 				if e := r.Entry; e != nil && e.RecordedAt.Equal(*at) {

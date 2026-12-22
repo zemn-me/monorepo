@@ -534,6 +534,9 @@ func applyJournalGeneration(records []JournalStoredRecord, generation journalGen
 // MCP expose it once as a calendar item, never on individual recordings.
 func journalCalendarRecords(records []JournalStoredRecord, generation journalGeneration, calendar *time.Location) []JournalStoredRecord {
 	if len(generation.Days) == 0 {
+		if calendar != nil {
+			return legacyJournalCalendarDays(records, calendar)
+		}
 		return records
 	}
 	result := make([]JournalStoredRecord, 0, len(records))

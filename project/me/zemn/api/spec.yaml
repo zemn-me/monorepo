@@ -1047,16 +1047,18 @@ components:
           $ref: '#/components/schemas/JournalSummary'
     JournalTimelineEntry:
       type: object
-      required: [id, recordedAt, timeZone, wordCount, excerpt]
+      description: One local recording day. The ID, timestamp and time zone identify its newest ready recording for calendar navigation.
+      required: [id, recordedAt, timeZone, recordingCount, wordCount, excerpt]
       properties:
         id: {type: string, format: uuid}
         recordedAt: {type: string, format: date-time}
         timeZone: {type: string}
         title: {type: string}
-        wordCount: {type: integer, minimum: 0, description: Number of words in the recording transcript.}
+        recordingCount: {type: integer, minimum: 1, description: Number of ready recordings on this local date.}
+        wordCount: {type: integer, minimum: 0, description: Total words in the day's transcripts.}
         excerpt:
           type: string
-          description: Full plain text of the published entry summary for display in a timeline tile. Empty when no summary is available.
+          description: Plain text of the daily summary or a lone recording’s legacy summary. Empty when unavailable.
     JournalTimelinePage:
       type: object
       required: [entries]
@@ -1064,7 +1066,7 @@ components:
         entries:
           type: array
           items: {$ref: '#/components/schemas/JournalTimelineEntry'}
-        next: {type: string, description: Exclusive cursor for older entries.}
+        next: {type: string, description: Exclusive local date cursor for older recording days.}
     JournalPrintMeasure:
       type: object
       required: [id, revision, recordedAt, wordRuns]
@@ -3063,6 +3065,10 @@ paths:
         - name: at
           in: query
           schema: {type: string, format: date-time}
+        - name: localDate
+          in: query
+          description: Select a recording date (YYYY-MM-DD) with view=day instead of a timestamp.
+          schema: {type: string}
       security:
         - OIDC: [journal_read]
       responses:
@@ -3073,7 +3079,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Journal'
         "400":
-          description: Volume parameters require the volumes view. Pickup requires the selected recording IDs and both character offsets.
+          description: A local date requires the day view without a timestamp. Volume parameters require the volumes view. Pickup requires the selected recording IDs and both character offsets.
         "409":
           description: The volume inventory changed. Fetch fresh measurements.
         "413":
@@ -3090,7 +3096,7 @@ paths:
           schema: {type: string}
       responses:
         "200":
-          description: Older entry titles and summary previews, newest first.
+          description: Older recording days and summary previews, newest local date first.
           content:
             application/json:
               schema:

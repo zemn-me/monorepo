@@ -1595,7 +1595,7 @@ function EntryTimeline({
 									<Link
 										styleless
 										className={style.timelineTile}
-										href={journalEntryHref(entry, 0)}
+										href={journalHref('day', date.toString())}
 									>
 										{/* ICU punctuation can vary between the server and browser. */}
 										<time
@@ -1605,12 +1605,16 @@ function EntryTimeline({
 											{date.toLocaleString(language, {
 												month: 'short',
 												day: 'numeric',
-												hour: '2-digit',
-												minute: '2-digit',
 											})}
+											{entry.title &&
+												entry.recordingCount > 1 &&
+												` · ${entry.recordingCount} notes`}
 										</time>
 										<strong>
-											{entry.title ?? 'Untitled entry'}
+											{entry.title ??
+												(entry.recordingCount === 1
+													? '1 voice note'
+													: `${entry.recordingCount} voice notes`)}
 										</strong>
 										{entry.excerpt && (
 											<p>{entry.excerpt}</p>
@@ -1901,7 +1905,11 @@ function JournalBrowser({
 			entry => entry.status === 'ready'
 		);
 		const timeline = journal.browse?.timeline;
-		const readyCount = timeline?.entries.length ?? readyEntries.length;
+		const readyCount =
+			timeline?.entries.reduce(
+				(count, entry) => count + entry.recordingCount,
+				0
+			) ?? readyEntries.length;
 		const summary = journal.curation
 			? undefined
 			: (journal.summaries.find(value => value.period === 'journal') ??

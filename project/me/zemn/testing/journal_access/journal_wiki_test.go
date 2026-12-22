@@ -329,7 +329,7 @@ func TestJournalDayNavigationLoadsWithRoute(t *testing.T) {
 	if err := browserhelpers.PerformOIDCLogin(driver, "Login as local subject"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := browserhelpers.WaitForElement(driver, selenium.ByCSSSelector, "section[aria-label='Journal entries'] a[href*='entry=']"); err != nil {
+	if _, err := browserhelpers.WaitForElement(driver, selenium.ByCSSSelector, "section[aria-label='Journal entries'] a[href^='/journal/day?at=']"); err != nil {
 		t.Fatal(err)
 	}
 	waitForJournalSessionCookie(t, driver)
@@ -348,7 +348,7 @@ func TestJournalDayNavigationLoadsWithRoute(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, step := range []struct{ link, title string }{
-		{"section[aria-label='Journal entries'] a[href*='entry=']", "A quieter kind of launch"},
+		{"section[aria-label='Journal entries'] a[href^='/journal/day?at=']", "A quieter kind of launch"},
 		{"a[aria-label='Previous day']", "The rehearsal found the wrong problem"},
 	} {
 		link, err := browserhelpers.WaitForElement(driver, selenium.ByCSSSelector, step.link)
@@ -534,11 +534,11 @@ func TestJournalReviewScreenshots(t *testing.T) {
 	find(selenium.ByCSSSelector, "section[aria-label='Journal entries']")
 	capture("01-overview-desktop", "[data-journal-page]", 1440, 1000, false)
 	capture("01-overview-phone", "[data-journal-page]", 390, 844, false)
-	recentLink := find(selenium.ByCSSSelector, "section[aria-label='Journal entries'] a[href*='entry=']")
-	recentTitle := find(selenium.ByCSSSelector, "section[aria-label='Journal entries'] a strong")
-	wantTitle, err := recentTitle.Text()
-	if err != nil {
-		t.Fatal(err)
+	recentLink := find(selenium.ByCSSSelector, "section[aria-label='Journal entries'] a[href^='/journal/day?at=']")
+	// The eight sample recordings cover seven dates, including two on the latest day.
+	tiles, err := driver.FindElements(selenium.ByCSSSelector, "section[aria-label='Journal entries'] ol > li")
+	if err != nil || len(tiles) != 7 {
+		t.Fatalf("expected seven daily cards, got %d: %v", len(tiles), err)
 	}
 	if err := browserhelpers.ClickElementInView(driver, recentLink); err != nil {
 		t.Fatal(err)
@@ -549,17 +549,12 @@ func TestJournalReviewScreenshots(t *testing.T) {
 		t.Fatal(err)
 	}
 	selected, err := url.Parse(address)
-	if err != nil || selected.Fragment == "" || selected.Fragment != "entry-"+selected.Query().Get("entry") {
-		t.Fatalf("recent entry destination: %s %v", address, err)
+	if err != nil || selected.Path != "/journal/day" || selected.Query().Get("at") == "" || selected.Query().Has("entry") || selected.Fragment != "" {
+		t.Fatalf("recent day destination: %s %v", address, err)
 	}
-	selectedArticle := find(selenium.ByID, selected.Fragment)
-	selectedTitle, err := selectedArticle.FindElement(selenium.ByCSSSelector, "header h3")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got, err := selectedTitle.Text(); err != nil || got != wantTitle {
-		t.Fatalf("recent entry opened %q, want %q: %v", got, wantTitle, err)
-	}
+	find(selenium.ByXPATH, "//*[@aria-label='Journal day']//article/header/h3[normalize-space()='Coffee with Maya before the pilot']")
+	const wantTitle = "A quieter kind of launch"
+	click(selenium.ByXPATH, "//*[@aria-label='Journal day']//article/header/h3/a[normalize-space()='"+wantTitle+"']")
 	find(selenium.ByXPATH, "//*[@aria-label='Journal player']//strong/a[normalize-space()='"+wantTitle+"']")
 	click(selenium.ByCSSSelector, "button[aria-label='Close player']")
 	click(selenium.ByLinkText, "Wiki")

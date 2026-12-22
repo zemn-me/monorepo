@@ -211,7 +211,7 @@ export function useGetMeScopes<L, E>(id_token: Future<string, L, E>) {
 	const jti = claims?.jti;
 	const qr = useQuery({
 		queryKey: ['get', '/me/scopes', jti],
-		initialData: !!jti && session && jti === session.claims.jti
+		initialData: jti && session && jti === session.claims.jti
 			? session.scopes : undefined,
 		queryFn: async () => {
 			const resp = await fetchClient.GET('/me/scopes');
@@ -795,6 +795,7 @@ type JournalQuery = NonNullable<paths['/journal']['get']['parameters']['query']>
 type JournalCalendarQuery = {
 	view: Exclude<JournalQuery['view'], 'volumes' | undefined>;
 	at?: JournalQuery['at'];
+	localDate?: JournalQuery['localDate'];
 };
 
 export function useGetJournal<A, B>(
@@ -802,7 +803,11 @@ export function useGetJournal<A, B>(
 	enabled = true,
 	browse?: JournalCalendarQuery
 ) {
-	return useJournalRequest(id_token, enabled, browse && { view: browse.view, at: browse.at }).result;
+	return useJournalRequest(
+		id_token,
+		enabled,
+		browse && { view: browse.view, at: browse.at, localDate: browse.localDate }
+	).result;
 }
 
 export function useJournalVolumes<A,B>(token: Future<string,A,B>, enabled: boolean) {

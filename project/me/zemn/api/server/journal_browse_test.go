@@ -72,6 +72,37 @@ func TestJournalCalendarLoadsOnlySelectedDay(t *testing.T) {
 	}
 }
 
+func TestJournalCalendarDateIsNotARecordingInstant(t *testing.T) {
+	s, _, ctx, entries, _ := journalKnowledgeFixture(t)
+	// Los Angeles noon on November 1 is already November 2 in Tokyo.
+	entries[0].RecordedAt = time.Date(2026, 11, 1, 20, 0, 0, 0, time.UTC)
+	entries[0].TimeZone = "Asia/Tokyo"
+	entries[1].RecordedAt = entries[0].RecordedAt.Add(time.Hour)
+	entries[1].TimeZone = "America/Los_Angeles"
+	for _, entry := range entries {
+		if err := s.updateJournalEntry(ctx, journalOwnerSubject, entry); err != nil {
+			t.Fatal(err)
+		}
+	}
+	view, date := GetJournalParamsView("day"), "2026-11-01"
+	for _, tc := range []struct {
+		params GetJournalParams
+		want   string
+	}{
+		{GetJournalParams{View: &view, LocalDate: &date}, entries[1].Id},
+		{GetJournalParams{View: &view, At: &entries[0].RecordedAt}, entries[0].Id},
+	} {
+		response, err := s.GetJournal(ctx, GetJournalRequestObject{Params: tc.params})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := response.(GetJournal200JSONResponse).Entries
+		if len(got) != 1 || got[0].Id.String() != tc.want {
+			t.Fatalf("expected recording %s, got %+v", tc.want, got)
+		}
+	}
+}
+
 func TestJournalCalendarWeekIncludesBothMonths(t *testing.T) {
 	s, _, ctx, entries, now := journalKnowledgeFixture(t)
 	for i := range entries {
@@ -84,7 +115,7 @@ func TestJournalCalendarWeekIncludesBothMonths(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	browse, _, _ := journalBrowse(records, "week", &entries[0].RecordedAt, now)
+	browse, _, _ := journalBrowse(records, "week", &entries[0].RecordedAt, nil, now)
 	days := 0
 	for _, choice := range browse.Periods {
 		if choice.Period == "day" {
@@ -107,7 +138,7 @@ func TestJournalCalendarDayBoundsRespectDST(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	browse, start, end := journalBrowse(records, "day", &at, now)
+	browse, start, end := journalBrowse(records, "day", &at, nil, now)
 	if end.Sub(start) != 25*time.Hour || browse.TimeZone != "America/Los_Angeles" {
 		t.Fatalf("DST day bounds: %s to %s, %s", start, end, browse.TimeZone)
 	}
@@ -144,7 +175,7 @@ func TestJournalCalendarMonthNavigationCrossesYearBoundary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	browse, _, _ := journalBrowse(records, "month", &entries[1].RecordedAt, now)
+	browse, _, _ := journalBrowse(records, "month", &entries[1].RecordedAt, nil, now)
 	if browse.Previous == nil || browse.Previous.Year() != 2025 || browse.Previous.Month() != time.December || browse.Next != nil {
 		t.Fatalf("month navigation lost the previous year: %#v", browse)
 	}
@@ -156,7 +187,7 @@ func TestJournalCalendarMonthNavigationCrossesYearBoundary(t *testing.T) {
 	if len(browse.Locations) != 1 || len(browse.Locations[0].Transcript) != 0 || browse.Locations[0].AudioUrl != nil {
 		t.Fatalf("map loaded recording payloads: %#v", browse.Locations)
 	}
-	overview, _, _ := journalBrowse(records, "overview", nil, now)
+	overview, _, _ := journalBrowse(records, "overview", nil, nil, now)
 	if len(overview.Locations) != 2 {
 		t.Fatalf("overview map omitted the prior year's recording: %#v", overview.Locations)
 	}
@@ -199,7 +230,7 @@ func TestOverviewMapsVisibleUnfinishedRecordings(t *testing.T) {
 		{Entry: &JournalStoredEntry{Id: "00000000-0000-4000-8000-000000000003", TimeZone: "UTC", RecordedAt: now, Location: location, Status: JournalEntryStatusAwaitingUpload, UploadExpiresAt: &future}},
 		{Entry: &JournalStoredEntry{Id: "00000000-0000-4000-8000-000000000004", TimeZone: "UTC", RecordedAt: now, Location: location, Status: JournalEntryStatusAwaitingUpload, UploadExpiresAt: &past}},
 	}
-	overview, _, _ := journalBrowse(records, "overview", nil, now)
+	overview, _, _ := journalBrowse(records, "overview", nil, nil, now)
 	if len(overview.Locations) != 3 {
 		t.Fatalf("expected three visible recording locations: %#v", overview.Locations)
 	}

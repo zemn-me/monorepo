@@ -49,7 +49,9 @@ it('keeps the verified SSR journal mounted for its restored token and isolates a
 	fetchJournal.mockReturnValue(reply.promise);
 	const root = hydrateRoot(container, tree());
 	try {
-		await act(async () => {});
+		await act(async () => {
+			// Flush hydration before switching to the client token.
+		});
 		await act(async () => root.render(tree('test-token')));
 		expect(container.querySelector('article')).toBe(player);
 		await act(async () => root.render(tree('different-token')));
@@ -249,6 +251,7 @@ it('discards an older in-flight page when the first page changes and retries the
 		id,
 		recordedAt: '2026-12-01T00:00:00Z',
 		timeZone: 'UTC',
+		recordingCount: 1,
 		wordCount: 1,
 		excerpt: id,
 	});
@@ -282,20 +285,15 @@ it('discards an older in-flight page when the first page changes and retries the
 		act(async () => {
 			await jest.advanceTimersByTimeAsync(1);
 		});
-	let finishOld: (value: unknown) => void = () => {};
+	const oldPage = Promise.withResolvers<unknown>();
 	try {
 		await render('old');
-		fetchJournal.mockImplementationOnce(
-			() =>
-				new Promise(resolvePage => {
-					finishOld = resolvePage;
-				})
-		);
+		fetchJournal.mockReturnValueOnce(oldPage.promise);
 		await act(async () => {
 			container.querySelector('button')!.click();
 		});
 		await render('new');
-		finishOld({ data: { entries: [entry('obsolete')] } });
+		oldPage.resolve({ data: { entries: [entry('obsolete')] } });
 		await tick();
 		expect(container.querySelector('output')?.textContent).toBe('new');
 		fetchJournal.mockRejectedValueOnce(new Error('offline'));
