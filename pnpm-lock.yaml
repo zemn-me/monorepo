@@ -481,8 +481,8 @@ importers:
         specifier: 0.14.1
         version: 0.14.1
       renovate:
-        specifier: 45.43.4
-        version: 45.43.4(typanion@3.14.0)
+        specifier: 45.43.8
+        version: 45.43.8(typanion@3.14.0)
       sharp:
         specifier: 0.35.6
         version: 0.35.6(@types/node@26.6.12)
@@ -1144,6 +1144,15 @@ packages:
 
   '@containerbase/base@15.1.45':
     resolution: {integrity: sha512-fjSMRcMp9r76i2mmN6aOtYh8k6cFWe720HSq+ApQU4ru09NzbLq3Z4IPiXDElpX47ls32j3nAhxWzJvPOdKCSQ==}
+    engines: {node: '>=24.10.0'}
+    peerDependencies:
+      zod: ^4.0.0
+    peerDependenciesMeta:
+      zod:
+        optional: true
+
+  '@containerbase/base@15.1.47':
+    resolution: {integrity: sha512-IXwo003OnOeCkSqiFm9vaNJIXRayj08lpkU+Cv6UMMvOMoitrQnnR6bZgaJkbCOlwttD2aBA8UNFeJV2OIwURA==}
     engines: {node: '>=24.10.0'}
     peerDependencies:
       zod: ^4.0.0
@@ -3035,8 +3044,8 @@ packages:
   '@remix-run/route-pattern@0.22.1':
     resolution: {integrity: sha512-czdGJWh09Lapvcqt7Vb09KlrU2PhRJ8xQaI+AItTuD9aDJ5MAgxnS38lnys6Ll+6RJEqPiaUqTwIQhVLwFvv+w==}
 
-  '@renovatebot/base-image@14.16.5':
-    resolution: {integrity: sha512-CWS4eWdnnL6adnTUCcU9i28ukPsDi68gMOux1gkcW9owvAqLBCvyTUVpQYKExQpMRIN97AoixgC6mRAthyEcyg==}
+  '@renovatebot/base-image@14.16.8':
+    resolution: {integrity: sha512-MbpczCPNJS6+aM7Ij/GB08cYiwzm0ZU5/9Ju0HqQ7Oho0mmJIx+NNvy0ygBONhkCS07wgGjX5LZC8E/1OXRmYg==}
     engines: {node: '>=24.10.0'}
     peerDependencies:
       zod: ^4.0.0
@@ -4941,8 +4950,8 @@ packages:
     resolution: {integrity: sha512-M22AqGQpnUb35pzV2lu0VNH4M0DzUrcqzkI71K8u6OtbVmkIWH4Jkb+2jwqi1kAooaNezm5AbErJizspj6k4qw==}
     engines: {node: '>=18.0'}
 
-  cronstrue@3.67.0:
-    resolution: {integrity: sha512-CiIfTGC0/MZTw8HRg7sKcsCcm8ao06Q3sAWJv+gPDygS2QTFpU5GQytm+mEzLNENuq686yOhi1IP1uaH275LpQ==}
+  cronstrue@3.68.0:
+    resolution: {integrity: sha512-mXJX7U/+jedqeDYbMgVouTf6Xlj/tHXWG0626X+82CXrIzmYwyEdT6GIYSQduFk0g6OecYJT1uVYzx7Mlk09Hg==}
     hasBin: true
 
   cross-spawn@7.1.2:
@@ -5831,8 +5840,8 @@ packages:
     resolution: {integrity: sha512-DG+DAAkRtno+oDr/GBsliAkhN9+zczOPM5qXk3efDZY3qvyRnZU+NwQlb/IOY6cSnxxTR9z3aHCcShJyjb0hJA==}
     engines: {node: '>=22'}
 
-  got@16.2.0:
-    resolution: {integrity: sha512-aOgWdlVL/pipu3Cqr9okwOdRZPsWwntgTup+eTn2fE1k4vky6oybjVUZxCSdAfOJkSxoyGKcGlgxf2+LcPdgVg==}
+  got@16.3.1:
+    resolution: {integrity: sha512-H3SyD3m+Fi6JFZumyYcoFsHBwQe0XJCjehROEK58rG9RYsKDjdAafvCuLJUCN8UkmeRSlGbm+ggO5s6pcMs75Q==}
     engines: {node: '>=22'}
 
   graceful-fs@4.2.11:
@@ -8103,8 +8112,8 @@ packages:
   remove-accents@0.5.0:
     resolution: {integrity: sha512-8g3/Otx1eJaVD12e31UbJj1YzdtVvzH85HV7t+9MJYk/u3XmkOUJ5Ys9wQrf9PCPK8+xn4ymzqYCiZl6QWKn+A==}
 
-  renovate@45.43.4:
-    resolution: {integrity: sha512-WQDb5vaVhN/Oso7XnWEfBwoaqC+x5VwyRCzvjusDVOXH2GuaHaezZGO8xz69lIT0iEQBFjGHzfE07RNWUNkj9g==}
+  renovate@45.43.8:
+    resolution: {integrity: sha512-6L5h4LpqiUyMv4NJj6h3Y4ijfms3k/97AWTFT92R4wUFdrTbBVwkXN1inyjGF4wXrzTXutnsxlvcg9F8RwOFIQ==}
     engines: {node: ^24.22.3 || ^26.13.1, pnpm: ^11.0.0}
     hasBin: true
 
@@ -10142,6 +10151,12 @@ snapshots:
     optionalDependencies:
       zod: 4.6.7
 
+  '@containerbase/base@15.1.47(zod@4.6.7)':
+    dependencies:
+      semver: 7.8.6
+    optionalDependencies:
+      zod: 4.6.7
+
   '@corvu/utils@0.4.2(solid-js@1.9.20)':
     dependencies:
       '@floating-ui/dom': 1.8.0
@@ -12018,9 +12033,9 @@ snapshots:
 
   '@remix-run/route-pattern@0.22.1': {}
 
-  '@renovatebot/base-image@14.16.5(zod@4.6.7)':
+  '@renovatebot/base-image@14.16.8(zod@4.6.7)':
     dependencies:
-      '@containerbase/base': 15.1.45(zod@4.6.7)
+      '@containerbase/base': 15.1.47(zod@4.6.7)
     optionalDependencies:
       zod: 4.6.7
 
@@ -13991,7 +14006,7 @@ snapshots:
 
   croner@11.1.0: {}
 
-  cronstrue@3.67.0: {}
+  cronstrue@3.68.0: {}
 
   cross-spawn@7.1.2:
     dependencies:
@@ -15004,7 +15019,7 @@ snapshots:
       type-fest: 5.10.0
       uint8array-extras: 1.6.0
 
-  got@16.2.0:
+  got@16.3.1:
     dependencies:
       '@sindresorhus/is': 8.1.0
       byte-counter: 0.1.0
@@ -17823,7 +17838,7 @@ snapshots:
 
   remove-accents@0.5.0: {}
 
-  renovate@45.43.4(typanion@3.14.0):
+  renovate@45.43.8(typanion@3.14.0):
     dependencies:
       '@aws-sdk/client-codecommit': 3.1176.0
       '@aws-sdk/client-ec2': 3.1176.0
@@ -17856,7 +17871,7 @@ snapshots:
       '@pnpm/parse-overrides': 1001.0.4
       '@qnighy/marshal': 0.1.3
       '@redis/client': 6.4.0(@opentelemetry/api@1.10.0)
-      '@renovatebot/base-image': 14.16.5(zod@4.6.7)
+      '@renovatebot/base-image': 14.16.8(zod@4.6.7)
       '@renovatebot/detect-tools': 5.0.0
       '@renovatebot/good-enough-parser': 4.0.3
       '@renovatebot/osv-offline': 4.5.13(zod@4.6.7)
@@ -17879,7 +17894,7 @@ snapshots:
       commander: 15.1.0
       common-tags: 1.8.2
       croner: 11.1.0
-      cronstrue: 3.67.0
+      cronstrue: 3.68.0
       deepmerge: 4.3.1
       dequal: 2.0.3
       detect-indent: 7.0.2
@@ -17898,7 +17913,7 @@ snapshots:
       glob: 14.0.9
       global-agent: 3.0.0
       google-auth-library: 11.4.0
-      got: 16.2.0
+      got: 16.3.1
       graph-data-structure: 4.5.0
       handlebars: 4.7.10
       ignore: 7.0.17
