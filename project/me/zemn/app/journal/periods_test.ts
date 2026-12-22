@@ -10,6 +10,10 @@ test('server and client calendar requests select the same bounded view', () => {
 		view: 'day',
 		at: '2026-03-08T12:00:00Z',
 	});
+	expect(journalBrowseQuery('/journal/day', '2026-03-08')).toEqual({
+		view: 'day',
+		localDate: '2026-03-08',
+	});
 	expect(journalBrowseQuery('/journal/month', null)).toEqual({
 		view: 'month',
 	});

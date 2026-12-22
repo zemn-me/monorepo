@@ -1595,10 +1595,7 @@ function EntryTimeline({
 									<Link
 										styleless
 										className={style.timelineTile}
-										href={journalHref(
-											'day',
-											entry.recordedAt
-										)}
+										href={journalHref('day', date.toString())}
 									>
 										{/* ICU punctuation can vary between the server and browser. */}
 										<time

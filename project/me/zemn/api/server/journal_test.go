@@ -2220,6 +2220,50 @@ func TestJournalProcessingProgressLifecycle(t *testing.T) {
 	}
 }
 
+func TestJournalTimelineLegacyDayAfterTravel(t *testing.T) {
+	s, _, ctx, entries, now := journalKnowledgeFixture(t)
+	tokyo := journalZone("Asia/Tokyo")
+	start := time.Date(2026, 9, 28, 0, 0, 0, 0, tokyo)
+	var citations []JournalCitation
+	for i, entry := range entries {
+		entry.TimeZone = "Asia/Tokyo"
+		entry.RecordedAt = start.Add(time.Duration(8+i) * time.Hour).UTC()
+		if err := s.updateJournalEntry(ctx, journalOwnerSubject, entry); err != nil {
+			t.Fatal(err)
+		}
+		segment := entry.Transcript[0]
+		citations = append(citations, JournalCitation{EntryId: entry.Id, SegmentId: segment.Id, Quote: segment.Text})
+	}
+	for i, at := range []time.Time{now.AddDate(0, 0, -2), now} {
+		note := entries[0]
+		note.Id = fmt.Sprintf("00000000-0000-4000-8000-%012d", i)
+		note.RecordedAt, note.TimeZone = at, "America/Los_Angeles"
+		if err := s.updateJournalEntry(ctx, journalOwnerSubject, note); err != nil {
+			t.Fatal(err)
+		}
+	}
+	summary := JournalSummary{
+		Id: "day:" + start.UTC().Format(time.RFC3339), Period: JournalSummaryPeriodDay,
+		Start: start.UTC(), End: start.AddDate(0, 0, 1).UTC(), Title: "Tokyo",
+		Blocks: []JournalSummaryBlock{{Markdown: "A move.[^1][^2]", Citations: citations}},
+	}
+	if err := s.putJournalRecord(ctx, JournalStoredRecord{
+		Id: journalOwnerSubject, When: journalSummaryRecordKey(summary.Period, summary.Start),
+		Kind: JournalStoredRecordKindSummary, Summary: &summary,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	view := GetJournalParamsView("overview")
+	response, err := s.GetJournal(ctx, GetJournalRequestObject{Params: GetJournalParams{View: &view}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	days := response.(GetJournal200JSONResponse).Browse.Timeline.Entries
+	if len(days) != 3 || days[1].RecordingCount != 2 || days[1].Title == nil || *days[1].Title != "Tokyo" || days[2].Title != nil {
+		t.Fatalf("Tokyo summary moved to the previous date in Los Angeles: %+v", days)
+	}
+}
+
 func TestJournalTimelinePagesByLocalDay(t *testing.T) {
 	s, _, ctx, original, now := journalKnowledgeFixture(t)
 	for i := range 25 {

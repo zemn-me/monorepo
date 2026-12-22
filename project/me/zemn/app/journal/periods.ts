@@ -24,6 +24,8 @@ export function journalBrowseQuery(pathname: string, at: string | null) {
 		route === 'day'
 			? route
 			: 'overview';
+	if (view === 'day' && at && /^\d{4}-\d{2}-\d{2}$/.test(at))
+		return { view, localDate: at } as const;
 	return {
 		view,
 		...(at && Number.isFinite(Date.parse(at)) ? { at } : {}),

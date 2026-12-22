@@ -148,8 +148,11 @@ func TestJournalSelectedDayNavigation(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		at, err := time.Parse(time.RFC3339Nano, link.Query().Get("at"))
-		if err != nil || link.Path != "/journal/day" || at.In(location).Format(time.DateOnly) != dates[index].Format(time.DateOnly) {
+		at := link.Query().Get("at")
+		if instant, err := time.Parse(time.RFC3339Nano, at); err == nil {
+			at = instant.In(location).Format(time.DateOnly)
+		}
+		if link.Path != "/journal/day" || at != dates[index].Format(time.DateOnly) {
 			t.Fatalf("selected day lost its linked date: %s %v", address, err)
 		}
 	}

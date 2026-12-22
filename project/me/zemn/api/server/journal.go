@@ -516,6 +516,14 @@ func (s *Server) journalSourceRevision(ctx context.Context, subject string) (str
 
 func (s *Server) GetJournal(ctx context.Context, request GetJournalRequestObject) (GetJournalResponseObject, error) {
 	params := request.Params
+	var localDate *time.Time
+	if params.LocalDate != nil {
+		date, err := time.Parse(time.DateOnly, *params.LocalDate)
+		if err != nil || params.View == nil || *params.View != "day" || params.At != nil {
+			return GetJournal400Response{}, nil
+		}
+		localDate = &date
+	}
 	volumes := params.View != nil && *params.View == "volumes"
 	pickup := params.RecordingIds != nil || params.FirstCharacter != nil || params.EndCharacter != nil
 	if !volumes && (params.InventoryAfter != nil || params.InventoryRevision != nil || pickup) {
@@ -583,7 +591,7 @@ func (s *Server) GetJournal(ctx context.Context, request GetJournalRequestObject
 		view = string(*request.Params.View)
 		sortJournalRecords(records)
 
-		selection, from, to := journalBrowse(records, view, request.Params.At, now)
+		selection, from, to := journalBrowse(records, view, params.At, localDate, now)
 		browse, start, end = &selection, from, to
 		if params.Print != nil && *params.Print && (view == "overview" || view == "day") {
 			return legacyPrintedJournal(records, selection, view, from, to), nil

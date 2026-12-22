@@ -3065,6 +3065,10 @@ paths:
         - name: at
           in: query
           schema: {type: string, format: date-time}
+        - name: localDate
+          in: query
+          description: Select a recording date (YYYY-MM-DD) with view=day instead of a timestamp.
+          schema: {type: string}
       security:
         - OIDC: [journal_read]
       responses:
@@ -3075,7 +3079,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Journal'
         "400":
-          description: Volume parameters require the volumes view. Pickup requires the selected recording IDs and both character offsets.
+          description: A local date requires the day view without a timestamp. Volume parameters require the volumes view. Pickup requires the selected recording IDs and both character offsets.
         "409":
           description: The volume inventory changed. Fetch fresh measurements.
         "413":

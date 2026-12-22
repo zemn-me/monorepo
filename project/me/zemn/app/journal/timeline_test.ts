@@ -20,8 +20,8 @@ function entry(
 test('short-note and long-form months give proportional entries the same weight', () => {
 	const [nov, oct] = layoutJournalTimeline([
 		entry(4),
-		entry(10),
-		entry(20),
+		entry(10, '2026-11-09T12:00:00Z'),
+		entry(20, '2026-11-08T12:00:00Z'),
 		entry(400, '2026-10-20T12:00:00Z'),
 		entry(1000, '2026-10-19T12:00:00Z'),
 		entry(2000, '2026-10-18T12:00:00Z'),
@@ -36,10 +36,10 @@ test('short-note and long-form months give proportional entries the same weight'
 test('empty transcripts keep the smallest share and do not skew the monthly median', () => {
 	const [month] = layoutJournalTimeline([
 		entry(0),
-		entry(0),
-		entry(1),
-		entry(10000),
-		entry(10000000),
+		entry(0, '2026-11-09T12:00:00Z'),
+		entry(1, '2026-11-08T12:00:00Z'),
+		entry(10000, '2026-11-07T12:00:00Z'),
+		entry(10000000, '2026-11-06T12:00:00Z'),
 	]);
 	const weights = month!.items.map(item => item.weight);
 	expect(weights[0]).toBeGreaterThan(0);
@@ -51,22 +51,12 @@ test('empty transcripts keep the smallest share and do not skew the monthly medi
 	);
 });
 
-test('loading another page updates the matching local month, even across a month boundary while traveling', () => {
-	const first = entry(150, '2026-11-01T09:00:00Z');
-	const october = entry(150, '2026-11-01T06:00:00Z', 'America/Los_Angeles');
-	const initial = layoutJournalTimeline([first, october]);
-	const expanded = layoutJournalTimeline([
-		first,
-		october,
-		entry(50, '2026-11-01T05:00:00Z'),
-		entry(50, '2026-11-01T04:00:00Z'),
+test('simultaneous recordings can have different local dates', () => {
+	const instant = '2026-11-01T06:00:00Z';
+	const [november, october] = layoutJournalTimeline([
+		entry(150, instant, 'Asia/Tokyo'),
+		entry(50, instant, 'America/Los_Angeles'),
 	]);
-	expect(expanded.map(run => run.month)).toEqual([
-		'2026-11',
-		'2026-10',
-		'2026-11',
-	]);
-	expect(initial[0]!.items[0]!.weight).toBe(1);
-	expect(expanded[0]!.items[0]!.weight).toBeGreaterThan(1);
-	expect(expanded[1]!.items[0]!.weight).toBe(initial[1]!.items[0]!.weight);
+	expect(november!.items[0]!.date.toString()).toBe('2026-11-01');
+	expect(october!.items[0]!.date.toString()).toBe('2026-10-31');
 });

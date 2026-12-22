@@ -57,7 +57,12 @@ func timelinePage(records []JournalStoredRecord, calendar *time.Location, before
 	for _, record := range records {
 		if summary := record.Summary; summary != nil && summary.Period == JournalSummaryPeriodDay {
 			midpoint := summary.Start.Add(summary.End.Sub(summary.Start) / 2)
-			summaries[midpoint.In(calendar).Format(time.DateOnly)] = summary
+			date := midpoint.In(calendar).Format(time.DateOnly)
+			// Several legacy aggregates can cover parts of a single travel day.
+			if _, duplicate := summaries[date]; duplicate {
+				summary = nil
+			}
+			summaries[date] = summary
 		}
 		entry := record.Entry
 		if entry == nil || entry.Status != JournalEntryStatusReady {
