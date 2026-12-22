@@ -1,6 +1,10 @@
 import { expect, test } from '@jest/globals';
 
-import { diffCSP, expandCSP } from '#root/ts/csp-diff/index.js';
+import {
+	diffCSP,
+	expandCSP,
+	serializeExpandedCSP,
+} from '#root/ts/csp-diff/index.js';
 
 test('worker fallback searches original directives in order', () => {
 	const start = "default-src 'none'; script-src 'self'";
@@ -130,4 +134,43 @@ test('a worker falling back to a script check can apply strict-dynamic', () => {
 			row => row.directive
 		)
 	).toEqual(['worker-src']);
+});
+
+test('maximal serialisation resolves the whole fallback chain before writing any overrides', () => {
+	const source =
+		"default-src 'none'; script-src 'self'; style-src-attr; img-src https:; base-uri 'self'; sandbox";
+	const expanded = serializeExpandedCSP(source);
+	expect(expanded).toBe(
+		[
+			"base-uri 'self'",
+			"child-src 'none'",
+			"connect-src 'none'",
+			"default-src 'none'",
+			"font-src 'none'",
+			"frame-src 'none'",
+			'img-src https:',
+			"manifest-src 'none'",
+			"media-src 'none'",
+			"object-src 'none'",
+			'sandbox',
+			"script-src 'self'",
+			"script-src-attr 'self'",
+			"script-src-elem 'self'",
+			"style-src 'none'",
+			'style-src-attr',
+			"style-src-elem 'none'",
+			"worker-src 'self'",
+		].join('; ')
+	);
+	expect(serializeExpandedCSP(expanded)).toBe(expanded);
+	expect(diffCSP(source, expanded).changed).toBe(false);
+});
+
+test('serialisation retains independent headers, empty overrides and extension values', () => {
+	const source =
+		"Content-Security-Policy: CHILD-src https:; worker-src; child-src *; report-to Log\nContent-Security-Policy: x-test ABC; style-src 'self'";
+	expect(serializeExpandedCSP(source)).toBe(
+		"child-src https:; frame-src https:; report-to Log; worker-src, style-src 'self'; style-src-attr 'self'; style-src-elem 'self'; x-test ABC"
+	);
+	expect(serializeExpandedCSP(' ; ')).toBe('');
 });

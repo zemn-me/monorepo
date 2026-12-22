@@ -7,7 +7,10 @@ npm install @zemnmez/csp-diff
 ```
 
 ```ts
-import { diffCSP, expandCSP } from '@zemnmez/csp-diff';
+import { diffCSP, expandCSP, serializeExpandedCSP } from '@zemnmez/csp-diff';
+
+serializeExpandedCSP("style-src 'self'");
+// "style-src 'self'; style-src-attr 'self'; style-src-elem 'self'"
 
 const before = "default-src 'none'; script-src 'self'";
 const after = before + '; child-src https:';
@@ -26,6 +29,13 @@ Pass enforced header values or full Content-Security-Policy fields, one per line
 Commas also separate policies. An empty string means no policy. Report-only
 fields and malformed directive names throw. The first occurrence of a directive
 in each policy wins, even when its value is empty.
+
+`serializeExpandedCSP` returns a single header value with the original
+directives and every applicable fallback spelled out in alphabetical order.
+It retains extension and reporting directives. A comma separates independent
+policies. Use this representation for inspection. Making an inherited list
+explicit can change how a browser checks it, especially when workers inherit
+a script list containing `'strict-dynamic'`.
 
 `expandCSP` returns a map of directive names to the rules supplying their
 values in header order. Each rule retains its original directive name.

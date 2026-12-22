@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import styles from '#root/project/me/zemn/app/experiments/csp/page.module.css';
 import {
 	checkRequest,
@@ -6,19 +6,17 @@ import {
 } from '#root/project/me/zemn/app/experiments/csp/policy.js';
 import study from '#root/project/me/zemn/app/experiments/study.module.css';
 import {
-	diffCSP,
 	effective,
-	expandCSP,
 	minify,
 	parseHeaders,
-	type Rule,
+	serializeExpandedCSP,
 } from '#root/ts/csp-diff/index.js';
 
 export const handle = {
 	metadata: {
-		title: 'CSP diff',
+		title: 'CSP expander',
 		description:
-			'Compare Content Security Policy headers and test request sources.',
+			'Expand a Content Security Policy into its explicit directives.',
 	},
 };
 
@@ -32,12 +30,11 @@ function httpURL(text: string, base?: URL) {
 	}
 }
 
-function Analysis({ before, after }: { before: string; after: string }) {
-	const [side, setSide] = useState('After');
+function Analysis({ headers }: { headers: string }) {
 	const [origin, setOrigin] = useState('https://app.example/');
 	const [resource, setResource] = useState('https://images.example/logo.svg');
 	const [type, setType] = useState('img-src');
-	const policies = parseHeaders(side === 'After' ? after : before);
+	const policies = parseHeaders(headers);
 	const documentURL = httpURL(origin);
 	const url = httpURL(resource, documentURL);
 	const verdicts =
@@ -52,13 +49,6 @@ function Analysis({ before, after }: { before: string; after: string }) {
 	return (
 		<details className={styles.tools}>
 			<summary>Test a request or minify headers</summary>
-			<label className={styles.fields}>
-				Policies to test
-				<select value={side} onChange={e => setSide(e.target.value)}>
-					<option>Before</option>
-					<option>After</option>
-				</select>
-			</label>
 			{policies.length === 0 ? (
 				<p>No enforced policies.</p>
 			) : (
@@ -139,193 +129,121 @@ function Analysis({ before, after }: { before: string; after: string }) {
 	);
 }
 
-function Rules({
-	rules,
-	directive,
-}: {
-	rules: readonly Rule[];
-	directive: string;
-}) {
-	if (!rules.length) return <em>Unrestricted</em>;
-	return rules.map(({ name, value }, i) => (
-		<div key={i}>
-			<code>{value || '(empty)'}</code>
-			{name !== directive && <small>from {name}</small>}
-		</div>
-	));
-}
-
-function expand(headers: string) {
+function Expanded({ headers }: { headers: string }) {
+	const [copy, setCopy] = useState<{ value: string; success: boolean }>();
+	let value: string;
 	try {
-		return { rules: expandCSP(headers) };
+		value = serializeExpandedCSP(headers);
 	} catch (error) {
-		return {
-			error: error instanceof Error ? error.message : String(error),
-		};
+		return (
+			<p role="alert">
+				{error instanceof Error ? error.message : String(error)}
+			</p>
+		);
 	}
-}
 
-function Editor({
-	label,
-	value,
-	onChange,
-	error,
-}: {
-	label: string;
-	value: string;
-	onChange: (value: string) => void;
-	error?: string;
-}) {
+	async function copyValue() {
+		try {
+			await navigator.clipboard.writeText(value);
+			setCopy({ value, success: true });
+		} catch {
+			setCopy({ value, success: false });
+		}
+	}
+
 	return (
-		<div>
-			<label className={styles.fields}>
-				{label}
-				<textarea
-					rows={4}
-					spellCheck={false}
-					value={value}
-					onChange={e => onChange(e.target.value)}
-					aria-invalid={!!error}
-					aria-describedby={error ? label + '-error' : undefined}
-				/>
-			</label>
-			{error && (
-				<p id={label + '-error'} role="alert">
-					{error}
+		<>
+			<div className={styles.toolbar}>
+				<h2 id="expanded">Expanded CSP</h2>
+				<button type="button" disabled={!value} onClick={copyValue}>
+					{copy?.value === value && copy.success
+						? 'Copied'
+						: 'Copy header value'}
+				</button>
+			</div>
+			{copy?.value === value && !copy.success && (
+				<p role="status">
+					Select the expanded policy and copy it manually.
 				</p>
 			)}
-		</div>
+			{value ? (
+				<>
+					<pre
+						className={styles.expanded}
+						aria-labelledby="expanded"
+						tabIndex={0}
+					>
+						<code>
+							{value.split(/(?<=[;,] )/).map((part, i) => {
+								const name = part.split(/[ ;,]/, 1)[0]!;
+								return (
+									<span key={i}>
+										<strong>{name}</strong>
+										{part.slice(name.length)}
+									</span>
+								);
+							})}
+						</code>
+					</pre>
+					{/'strict-dynamic'/i.test(headers) && (
+						<p className={styles.note}>
+							For inspection only. An explicit worker-src can
+							behave differently from a script-src fallback
+							containing <code>'strict-dynamic'</code>.
+						</p>
+					)}
+					<Analysis headers={headers} />
+				</>
+			) : (
+				<p className={styles.note}>
+					Enter a policy to see its expansion.
+				</p>
+			)}
+		</>
 	);
 }
 
-const example = "default-src 'none'; script-src 'self'; img-src https:";
-
 export default function Page() {
-	const [before, setBefore] = useState(example);
-	const [after, setAfter] = useState(
-		example + '; child-src https://embed.example'
+	const [input, setInput] = useState(
+		"default-src 'none'; script-src 'self'; img-src https:"
 	);
-	const [changesOnly, setChangesOnly] = useState(false);
-	const previous = useMemo(() => expand(before), [before]);
-	const next = useMemo(() => expand(after), [after]);
-	const valid = !!previous.rules && !!next.rules;
-	const changed = new Set(
-		valid ? diffCSP(before, after).changes.map(row => row.directive) : []
-	);
-	const directives = new Set([
-		...changed,
-		...(previous.rules?.keys() ?? []),
-		...(next.rules?.keys() ?? []),
-	]);
-	const filtered = valid && changesOnly;
-	const rows = filtered ? changed : directives;
+	// A pasted policy can wrap across lines. A new HTTP field starts a new policy.
+	const headers = input
+		.trim()
+		.replace(
+			/\r?\n(?![ \t]*content-security-policy(?:-report-only)?:)/gi,
+			' '
+		);
 	return (
 		<main className={study.page}>
-			<h1>CSP diff</h1>
+			<h1>CSP expander</h1>
 			<p>
-				Compare Content Security Policies after applying CSP3 fallbacks.
-				Enter one enforced header per line. Leave a side blank for no
-				policy.
+				Type a policy to spell out its inherited directives. Explicit
+				rules take precedence.
 			</p>
-			<div className={styles.editors}>
-				<Editor
-					label="Before"
-					value={before}
-					onChange={setBefore}
-					error={previous.error}
-				/>
-				<Editor
-					label="After"
-					value={after}
-					onChange={setAfter}
-					error={next.error}
-				/>
-			</div>
 			<div className={styles.toolbar}>
-				<h2>Expanded directives</h2>
-				<label>
-					<input
-						type="checkbox"
-						checked={filtered}
-						disabled={!valid}
-						onChange={e => setChangesOnly(e.target.checked)}
-					/>
-					Changes only
-				</label>
-			</div>
-			<p className={styles.status} role="status">
-				{!valid
-					? 'Fix the highlighted input to compare policies.'
-					: changed.size === 0
-						? 'No effective directive changes'
-						: changed.size +
-							(changed.size === 1
-								? ' directive changed'
-								: ' directives changed')}
-			</p>
-			{rows.size > 0 && (
-				<table
-					className={styles.comparison}
-					aria-label="Expanded directives"
+				<label htmlFor="policy">Content Security Policy</label>
+				<button
+					type="button"
+					disabled={!input}
+					onClick={() => setInput('')}
 				>
-					<thead>
-						<tr>
-							<th scope="col">Directive</th>
-							<th scope="col">Before</th>
-							<th scope="col">After</th>
-						</tr>
-					</thead>
-					<tbody>
-						{[...rows].map(directive => (
-							<tr
-								key={directive}
-								className={
-									changed.has(directive)
-										? styles.changed
-										: undefined
-								}
-							>
-								<th scope="row">
-									<code>{directive}</code>
-									{changed.has(directive) && (
-										<small>Changed</small>
-									)}
-									{directive === 'child-src' && (
-										<small>Fallback</small>
-									)}
-									{(directive === 'script-src' ||
-										directive === 'style-src') && (
-										<small>Evaluation</small>
-									)}
-								</th>
-								{[previous, next].map((side, i) => (
-									<td key={i}>
-										{side.rules ? (
-											<Rules
-												rules={
-													side.rules.get(directive) ??
-													[]
-												}
-												directive={directive}
-											/>
-										) : (
-											'—'
-										)}
-									</td>
-								))}
-							</tr>
-						))}
-					</tbody>
-				</table>
-			)}
-			{valid && <Analysis before={before} after={after} />}
-			<p className={styles.note}>
-				<a href="https://github.com/zemn-me/monorepo/tree/main/ts/csp-diff">
-					@zemnmez/csp-diff
-				</a>{' '}
-				compares effective lists. Different lists can still allow the
-				same requests. Reporting and unknown directives are ignored.
-			</p>
+					Clear
+				</button>
+			</div>
+			<div className={styles.fields}>
+				<textarea
+					id="policy"
+					rows={3}
+					placeholder="default-src 'self'"
+					autoCapitalize="off"
+					autoCorrect="off"
+					spellCheck={false}
+					value={input}
+					onChange={e => setInput(e.target.value)}
+				/>
+			</div>
+			<Expanded headers={headers} />
 		</main>
 	);
 }

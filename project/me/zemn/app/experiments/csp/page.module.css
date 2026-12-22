@@ -1,12 +1,3 @@
-.editors {
-	align-items: start;
-	display: grid;
-	grid-template-columns: repeat(2, minmax(0, 1fr));
-	gap: 1rem;
-	margin-block: 1.5rem;
-	font: var(--controls);
-}
-
 .fields {
 	display: grid;
 	gap: 0.6rem;
@@ -42,38 +33,6 @@
 	outline-offset: 2px;
 }
 
-.comparison {
-	width: 100%;
-	table-layout: fixed;
-	border-collapse: collapse;
-	overflow-wrap: anywhere;
-	font: var(--controls);
-	margin-bottom: 1rem;
-}
-
-.comparison :is(th, td) {
-	text-align: start;
-	vertical-align: top;
-	padding: 0.45rem 0.4rem;
-	border-bottom: 1px solid var(--line);
-}
-
-.comparison thead {
-	background: color-mix(in srgb, currentcolor 6%, transparent);
-}
-
-.comparison small {
-	display: block;
-	margin-top: 0.1rem;
-	color: var(--muted);
-}
-
-.comparison td div + div {
-	margin-top: 0.5rem;
-	padding-top: 0.5rem;
-	border-top: 1px dotted var(--line);
-}
-
 .tools {
 	border-top: 1px solid var(--line);
 	padding-block: 0.25rem;
@@ -90,24 +49,6 @@
 	overflow-wrap: anywhere;
 }
 
-@media (width <= 38rem) {
-	.editors {
-		grid-template-columns: minmax(0, 1fr);
-	}
-
-	.fields textarea {
-		height: 7rem;
-	}
-
-	.comparison {
-		font-size: 0.875rem;
-	}
-
-	.comparison :is(th, td) {
-		padding-inline: 0.2rem;
-	}
-}
-
 .toolbar {
 	display: flex;
 	align-items: center;
@@ -122,33 +63,43 @@
 }
 
 .toolbar label {
-	display: flex;
-	align-items: center;
-	gap: 0.4rem;
-	min-height: 44px;
-	cursor: pointer;
 	font: var(--controls);
+	font-weight: 600;
 }
 
-.toolbar input {
-	width: 1rem;
-	margin: 0;
+.toolbar h2 {
+	padding-block: 0.75rem;
 }
 
-.status {
-	margin: 0 0 0.8rem;
-	font: var(--controls);
+.toolbar button {
+	font-size: 0.875rem;
+	text-decoration: underline;
+	text-underline-offset: 0.25em;
 }
 
-.changed {
-	background: color-mix(in srgb, var(--highlight-color) 15%, transparent);
+.expanded {
+	margin: 0 0 1rem;
+	padding: 0.8rem 1rem;
+	font-size: 1rem;
+	line-height: 1.55;
+	background: color-mix(in srgb, currentcolor 5%, transparent);
+	border-inline-start: 3px solid var(--foreground-color);
+	overflow-wrap: anywhere;
+	white-space: pre-wrap;
+	user-select: all;
 }
 
-.comparison .changed th {
-	box-shadow: inset 3px 0 currentcolor;
-	padding-left: 0.65rem;
+.expanded:focus-visible {
+	outline: 2px solid currentcolor;
+	outline-offset: 2px;
 }
 
-.fields textarea[aria-invalid="true"] {
-	border: 2px solid var(--error-color);
+.expanded span {
+	display: block;
+	padding-inline-start: 1.5rem;
+	text-indent: -1.5rem;
+}
+
+.expanded strong {
+	font-weight: 600;
 }

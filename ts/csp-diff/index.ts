@@ -67,6 +67,30 @@ export function effective(policy: Policy, directive: string): Rule | undefined {
 		: { name, value: policy.get(name) ?? '' };
 }
 
+function serializeDirective(name: string, value: string) {
+	return value ? name + ' ' + value : name;
+}
+
+/** Spell out inherited lists in a single CSP header value for inspection. */
+export function serializeExpandedCSP(headers: string): string {
+	return parseHeaders(headers)
+		.map(policy => {
+			const expanded = new Map(policy);
+			// Resolve against the original map. An inferred child-src would
+			// otherwise take precedence over script-src for workers.
+			for (const directive of fallbacks.keys()) {
+				const rule = effective(policy, directive);
+				if (rule) expanded.set(directive, rule.value);
+			}
+			return [...expanded.keys()]
+				.sort()
+				.map(name => serializeDirective(name, expanded.get(name)!))
+				.join('; ');
+		})
+		.filter(Boolean)
+		.join(', ');
+}
+
 function uniqueSources(value: string) {
 	return [...new Set(value.split(' '))].sort().join(' ');
 }
@@ -83,7 +107,7 @@ export function minify(policy: Policy) {
 			if (parent && value === uniqueSources(policy.get(parent)!))
 				continue;
 		}
-		parts.push(value ? name + ' ' + value : name);
+		parts.push(serializeDirective(name, value));
 	}
 	return parts.join(';');
 }
