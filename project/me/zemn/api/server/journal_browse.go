@@ -40,13 +40,16 @@ func legacyJournalCalendarDays(records []JournalStoredRecord, calendar *time.Loc
 	result := make([]JournalStoredRecord, 0, len(records))
 	for _, r := range records {
 		if r.Summary != nil && r.Summary.Period == JournalSummaryPeriodDay {
-			date := dates[r.Summary.Start.UTC()]
-			if date.IsZero() {
-				continue
+			// Without a surviving midnight anchor, keep the original bounds
+			// for the calendar's existing midpoint-based selection.
+			if date, found := dates[r.Summary.Start.UTC()]; found {
+				if date.IsZero() {
+					continue
+				}
+				summary := *r.Summary
+				summary.Start, summary.End = periodBounds(date, calendar, "day")
+				r.Summary = &summary
 			}
-			summary := *r.Summary
-			summary.Start, summary.End = periodBounds(date, calendar, "day")
-			r.Summary = &summary
 		}
 		result = append(result, r)
 	}
