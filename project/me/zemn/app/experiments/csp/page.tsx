@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import styles from '#root/project/me/zemn/app/experiments/csp/page.module.css';
 import {
 	checkRequest,
@@ -6,9 +6,9 @@ import {
 } from '#root/project/me/zemn/app/experiments/csp/policy.js';
 import study from '#root/project/me/zemn/app/experiments/study.module.css';
 import {
-	type DirectiveComparison,
 	diffCSP,
 	effective,
+	expandCSP,
 	minify,
 	parseHeaders,
 	type Rule,
@@ -155,72 +155,46 @@ function Rules({
 	));
 }
 
-function Comparison({ rows }: { rows: readonly DirectiveComparison[] }) {
-	return (
-		<table className={styles.comparison}>
-			<thead>
-				<tr>
-					<th scope="col">Directive</th>
-					<th scope="col">Before</th>
-					<th scope="col">After</th>
-				</tr>
-			</thead>
-			<tbody>
-				{rows.map(({ directive, before, after }) => (
-					<tr key={directive}>
-						<th scope="row">
-							<code>{directive}</code>
-							{(directive === 'script-src' ||
-								directive === 'style-src') && (
-								<small>Evaluation</small>
-							)}
-						</th>
-						<td>
-							<Rules rules={before} directive={directive} />
-						</td>
-						<td>
-							<Rules rules={after} directive={directive} />
-						</td>
-					</tr>
-				))}
-			</tbody>
-		</table>
-	);
+function expand(headers: string) {
+	try {
+		return { rules: expandCSP(headers) };
+	} catch (error) {
+		return {
+			error: error instanceof Error ? error.message : String(error),
+		};
+	}
 }
 
-function Results({ before, after }: { before: string; after: string }) {
-	let diff;
-	try {
-		diff = diffCSP(before, after);
-	} catch (error) {
-		return (
-			<p role="alert">
-				{error instanceof Error ? error.message : String(error)}
-			</p>
-		);
-	}
-	const count = diff.changes.length;
+function Editor({
+	label,
+	value,
+	onChange,
+	error,
+}: {
+	label: string;
+	value: string;
+	onChange: (value: string) => void;
+	error?: string;
+}) {
 	return (
-		<>
-			<h2 aria-live="polite">
-				{diff.changed
-					? count +
-						(count === 1
-							? ' directive changed'
-							: ' directives changed')
-					: 'No effective directive changes'}
-			</h2>
-			{diff.changed && <Comparison rows={diff.changes} />}
-			{diff.unchanged.length > 0 && (
-				<details className={styles.tools}>
-					<summary>
-						Unchanged directives ({diff.unchanged.length})
-					</summary>
-					<Comparison rows={diff.unchanged} />
-				</details>
+		<div>
+			<label className={styles.fields}>
+				{label}
+				<textarea
+					rows={4}
+					spellCheck={false}
+					value={value}
+					onChange={e => onChange(e.target.value)}
+					aria-invalid={!!error}
+					aria-describedby={error ? label + '-error' : undefined}
+				/>
+			</label>
+			{error && (
+				<p id={label + '-error'} role="alert">
+					{error}
+				</p>
 			)}
-			<Analysis before={before} after={after} />
-		</>
+		</div>
 	);
 }
 
@@ -231,6 +205,20 @@ export default function Page() {
 	const [after, setAfter] = useState(
 		example + '; child-src https://embed.example'
 	);
+	const [changesOnly, setChangesOnly] = useState(false);
+	const previous = useMemo(() => expand(before), [before]);
+	const next = useMemo(() => expand(after), [after]);
+	const valid = !!previous.rules && !!next.rules;
+	const changed = new Set(
+		valid ? diffCSP(before, after).changes.map(row => row.directive) : []
+	);
+	const directives = new Set([
+		...changed,
+		...(previous.rules?.keys() ?? []),
+		...(next.rules?.keys() ?? []),
+	]);
+	const filtered = valid && changesOnly;
+	const rows = filtered ? changed : directives;
 	return (
 		<main className={study.page}>
 			<h1>CSP diff</h1>
@@ -240,26 +228,97 @@ export default function Page() {
 				policy.
 			</p>
 			<div className={styles.editors}>
-				<label className={styles.fields}>
-					Before
-					<textarea
-						rows={5}
-						spellCheck={false}
-						value={before}
-						onChange={e => setBefore(e.target.value)}
+				<Editor
+					label="Before"
+					value={before}
+					onChange={setBefore}
+					error={previous.error}
+				/>
+				<Editor
+					label="After"
+					value={after}
+					onChange={setAfter}
+					error={next.error}
+				/>
+			</div>
+			<div className={styles.toolbar}>
+				<h2>Expanded directives</h2>
+				<label>
+					<input
+						type="checkbox"
+						checked={filtered}
+						disabled={!valid}
+						onChange={e => setChangesOnly(e.target.checked)}
 					/>
-				</label>
-				<label className={styles.fields}>
-					After
-					<textarea
-						rows={5}
-						spellCheck={false}
-						value={after}
-						onChange={e => setAfter(e.target.value)}
-					/>
+					Changes only
 				</label>
 			</div>
-			<Results before={before} after={after} />
+			<p className={styles.status} role="status">
+				{!valid
+					? 'Fix the highlighted input to compare policies.'
+					: changed.size === 0
+						? 'No effective directive changes'
+						: changed.size +
+							(changed.size === 1
+								? ' directive changed'
+								: ' directives changed')}
+			</p>
+			{rows.size > 0 && (
+				<table
+					className={styles.comparison}
+					aria-label="Expanded directives"
+				>
+					<thead>
+						<tr>
+							<th scope="col">Directive</th>
+							<th scope="col">Before</th>
+							<th scope="col">After</th>
+						</tr>
+					</thead>
+					<tbody>
+						{[...rows].map(directive => (
+							<tr
+								key={directive}
+								className={
+									changed.has(directive)
+										? styles.changed
+										: undefined
+								}
+							>
+								<th scope="row">
+									<code>{directive}</code>
+									{changed.has(directive) && (
+										<small>Changed</small>
+									)}
+									{directive === 'child-src' && (
+										<small>Fallback</small>
+									)}
+									{(directive === 'script-src' ||
+										directive === 'style-src') && (
+										<small>Evaluation</small>
+									)}
+								</th>
+								{[previous, next].map((side, i) => (
+									<td key={i}>
+										{side.rules ? (
+											<Rules
+												rules={
+													side.rules.get(directive) ??
+													[]
+												}
+												directive={directive}
+											/>
+										) : (
+											'—'
+										)}
+									</td>
+								))}
+							</tr>
+						))}
+					</tbody>
+				</table>
+			)}
+			{valid && <Analysis before={before} after={after} />}
 			<p className={styles.note}>
 				<a href="https://github.com/zemn-me/monorepo/tree/main/ts/csp-diff">
 					@zemnmez/csp-diff
