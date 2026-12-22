@@ -554,8 +554,8 @@ importers:
         specifier: 7.0.2
         version: 7.0.2
       '@typescript/typescript-linux-riscv64':
-        specifier: 7.0.2
-        version: 7.0.2
+        specifier: 7.1.2
+        version: 7.1.2
       '@typescript/typescript-linux-s390x':
         specifier: 7.1.2
         version: 7.1.2
@@ -4066,12 +4066,6 @@ packages:
     resolution: {integrity: sha512-39qp4v0NxL4XMmTpFks6IMSgsDmJnXKXCF7X/QQav3saRdETDIqd2CVN+z3zr/h9xywlwSt3/d+Wf7lmcn3Yow==}
     engines: {node: '>=16.20.0'}
     cpu: [ppc64]
-    os: [linux]
-
-  '@typescript/typescript-linux-riscv64@7.0.2':
-    resolution: {integrity: sha512-wf0jqEDOjrPRnKwYRyyJDRo11KMbvMFrU+q4zqKyChODBzvlkbhNQfKvLxQCcwTpdDaXSHZTVuh0JoCrKCUMHQ==}
-    engines: {node: '>=16.20.0'}
-    cpu: [riscv64]
     os: [linux]
 
   '@typescript/typescript-linux-riscv64@7.1.2':
@@ -13106,9 +13100,6 @@ snapshots:
     optional: true
 
   '@typescript/typescript-linux-ppc64@7.1.2':
-    optional: true
-
-  '@typescript/typescript-linux-riscv64@7.0.2':
     optional: true
 
   '@typescript/typescript-linux-riscv64@7.1.2':
