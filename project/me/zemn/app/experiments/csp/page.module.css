@@ -1,11 +1,22 @@
+.editors {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 1rem;
+	margin-block: 1.5rem;
+	font: var(--controls);
+}
+
 .fields {
 	display: grid;
 	gap: 0.6rem;
+	min-width: 0;
 }
+
 .fields label {
 	display: grid;
 	gap: 0.25rem;
 }
+
 .fields :is(input, select, textarea) {
 	box-sizing: border-box;
 	width: 100%;
@@ -14,29 +25,84 @@
 	font: inherit;
 	color: inherit;
 	background: var(--background-color);
-	border: 1px solid currentColor;
+	border: 1px solid currentcolor;
 }
-.fields textarea,
-.output {
-	font-family: monospace;
+
+.fields textarea {
+	resize: vertical;
+	font: 1rem / 1.5 monospace;
+	padding: 0.75rem;
+	border-color: var(--muted);
+	scroll-margin-block: calc(var(--glade-bar-block-size, 4rem) + 0.5rem);
 }
-.scroll {
-	overflow: auto;
+
+.fields :is(textarea, select):focus-visible {
+	outline: 2px solid currentcolor;
+	outline-offset: 2px;
 }
-.scroll table {
+
+.comparison {
 	width: 100%;
+	table-layout: fixed;
 	border-collapse: collapse;
+	overflow-wrap: anywhere;
+	font: var(--controls);
+	margin-bottom: 1rem;
 }
-.scroll :is(th, td) {
+
+.comparison :is(th, td) {
 	text-align: start;
 	vertical-align: top;
-	padding: 0.4rem;
+	padding: 0.75rem 0.4rem;
 	border-bottom: 1px solid var(--line);
 }
-.scroll small {
-	display: block;
+
+.comparison thead {
+	background: color-mix(in srgb, currentcolor 6%, transparent);
 }
+
+.comparison small {
+	display: block;
+	margin-top: 0.25rem;
+	color: var(--muted);
+}
+
+.comparison td div + div {
+	margin-top: 0.5rem;
+	padding-top: 0.5rem;
+	border-top: 1px dotted var(--line);
+}
+
+.tools {
+	border-top: 1px solid var(--line);
+	padding-block: 0.25rem;
+}
+
+.note {
+	font: var(--controls);
+	line-height: 1.5;
+	color: var(--muted);
+}
+
 .output {
 	white-space: pre-wrap;
 	overflow-wrap: anywhere;
+}
+
+@media (width <= 38rem) {
+	.editors {
+		grid-template-columns: minmax(0, 1fr);
+	}
+
+	.fields textarea {
+		height: 7rem;
+	}
+
+	.comparison {
+		font-size: 0.875rem;
+	}
+
+	.comparison :is(th, td) {
+		padding-inline: 0.2rem;
+	}
 }

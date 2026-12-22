@@ -52,8 +52,8 @@ export const experimentGroups: readonly ExperimentGroup[] = [
 			},
 			{
 				href: '/experiments/csp',
-				title: 'CSP policy comparison',
-				description: 'Compare effective directives and test request URLs against multiple policies.',
+				title: 'CSP diff',
+				description: 'Compare effective Content Security Policy directives and test request URLs.',
 			},
 			{
 				href: '/experiments/elastictabs',

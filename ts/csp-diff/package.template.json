@@ -1,0 +1,14 @@
+{
+	"$schema": "https://json.schemastore.org/package.json",
+	"name": "@zemnmez/csp-diff",
+	"description": "Expand and compare effective Content Security Policy directives",
+	"main": "index.js",
+	"type": "module",
+	"author": "zemnmez",
+	"license": "MIT",
+	"keywords": ["csp", "content-security-policy", "diff", "typescript"],
+	"sideEffects": false,
+	"publishConfig": {
+		"access": "public"
+	}
+}

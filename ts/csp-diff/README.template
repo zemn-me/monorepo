@@ -1,0 +1,50 @@
+# @zemnmez/csp-diff
+
+Compare the effective directives of two Content Security Policies in Node or a browser.
+
+```sh
+npm install @zemnmez/csp-diff
+```
+
+```ts
+import { diffCSP, expandCSP } from '@zemnmez/csp-diff';
+
+const before = "default-src 'none'; script-src 'self'";
+const after = before + '; child-src https:';
+
+expandCSP(before).get('worker-src');
+// [{ name: 'script-src', value: "'self'" }]
+
+const { changed, changes } = diffCSP(before, after);
+changed; // true
+changes.map(row => row.directive); // ['frame-src', 'worker-src']
+
+diffCSP(before, before + "; img-src 'none'").changed; // false
+```
+
+Pass enforced header values or full Content-Security-Policy fields, one per line.
+Commas also separate policies. An empty string means no policy. Report-only
+fields and malformed directive names throw. The first occurrence of a directive
+in each policy wins, even when its value is empty.
+
+`expandCSP` returns a map of directive names to the rules supplying their
+values in header order. Each rule retains its original directive name.
+An absent entry is unrestricted. An empty source list blocks all sources.
+The [CSP3 fallback order](https://www.w3.org/TR/CSP3/#directive-fallback-list)
+is applied independently to each policy.
+
+`diffCSP` returns a boolean `changed` and arrays `changes` and `unchanged`.
+Each row contains `directive`, `before` and `after`. The latter two are
+arrays of rules. Every list on a side applies. Reordering or repeating
+policies or source expressions, spelling out an inherited value, and changes
+to reporting alone do not count. Changes to default-src and child-src
+appear under the directives they affect. The script-src and style-src rows
+compare evaluation permissions. Elements, attributes and workers have their
+own rows. Values retain their original spelling for inspection.
+
+The comparison covers CSP3 fetch directives, base-uri, frame-ancestors,
+form-action, sandbox, upgrade-insecure-requests and Trusted Types.
+Unknown directives are ignored. This compares effective lists. It does
+not prove that two different lists allow different requests, solve
+overlap between hosts or policies, validate every source expression,
+or simulate browser-specific behaviour.
