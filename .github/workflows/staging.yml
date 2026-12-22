@@ -136,7 +136,7 @@ jobs:
         run: |
           backend=$(ci/deploy/pulumi-route.sh staging)
           echo "url=$backend" >> "$GITHUB_OUTPUT"
-      - uses: 'google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093'  # v3.0.0
+      - uses: 'google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77'  # v3.1.0
         name: Acquire federated GCloud credentials for secrets.
         with:
           project_id: 'extreme-cycling-441523-a9'
@@ -150,7 +150,7 @@ jobs:
             twilio_account_sid:extreme-cycling-441523-a9/github-actions-twilio-account-sid
             twilio_api_key_sid:extreme-cycling-441523-a9/github-actions-twilio-api-key-sid
             twilio_auth_token:extreme-cycling-441523-a9/github-actions-twilio-auth-token
-      - uses: 'google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093'  # v3.0.0
+      - uses: 'google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77'  # v3.1.0
         name: Acquire GCloud credentials for staging.
         with:
           project_id: 'extreme-cycling-441523-a9'
@@ -164,7 +164,7 @@ jobs:
           TWILIO_API_KEY_SID: ${{ steps.secrets.outputs.twilio_api_key_sid }}
           TWILIO_AUTH_TOKEN: ${{ steps.secrets.outputs.twilio_auth_token }}
           PERSONAL_PHONE_NUMBER: ${{ steps.secrets.outputs.personal_phone_number }}
-      - uses: 'google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093'  # v3.0.0
+      - uses: 'google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77'  # v3.1.0
         name: Refresh GCloud credentials for the candidate
         with:
           project_id: 'extreme-cycling-441523-a9'
