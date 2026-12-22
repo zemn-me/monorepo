@@ -1477,6 +1477,19 @@ func TestJournalDailyTravelAndMidnight(t *testing.T) {
 	if curator.starts != 1 {
 		t.Fatal("started twice")
 	}
+	overview := GetJournalParamsView("overview")
+	home, err := s.GetJournal(ctx, GetJournalRequestObject{Params: GetJournalParams{View: &overview}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	days := home.(GetJournal200JSONResponse).Browse.Timeline.Entries
+	if len(days) != 2 || days[0].RecordingCount != 1 || days[0].Title != nil || days[0].Excerpt != "" {
+		t.Fatalf("expected a separate day awaiting curation: %+v", days)
+	}
+	day := days[1]
+	if day.RecordingCount != 2 || day.WordCount != 19 || day.Title == nil || *day.Title != "The move" || day.Excerpt == "" {
+		t.Fatalf("missing shared preview for the travel day: %+v", day)
+	}
 	for _, e := range entries {
 		view := GetJournalParamsView("day")
 		response, err := s.GetJournal(ctx, GetJournalRequestObject{Params: GetJournalParams{View: &view, At: &e.RecordedAt}})
@@ -1650,7 +1663,7 @@ func TestJournalDailyProcessingBackfillDoesNotRemovePublishedDay(t *testing.T) {
 	}
 }
 
-func TestJournalDailySummaryStaysOffLaterTimelinePages(t *testing.T) {
+func TestJournalDailySummaryOnLaterTimelinePage(t *testing.T) {
 	s, curator, ctx, entries, now := journalKnowledgeFixture(t)
 	entries[1].RecordedAt = entries[0].RecordedAt.Add(time.Hour)
 	if err := s.updateJournalEntry(ctx, journalOwnerSubject, entries[1]); err != nil {
@@ -1665,10 +1678,10 @@ func TestJournalDailySummaryStaysOffLaterTimelinePages(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for range 24 {
+	for i := range 24 {
 		newer := entries[0]
 		newer.Id = uuid.NewString()
-		newer.RecordedAt = now
+		newer.RecordedAt = now.AddDate(0, 0, i)
 		if err := s.updateJournalEntry(ctx, journalOwnerSubject, newer); err != nil {
 			t.Fatal(err)
 		}
@@ -1687,12 +1700,10 @@ func TestJournalDailySummaryStaysOffLaterTimelinePages(t *testing.T) {
 		t.Fatal(err)
 	}
 	items := page.(GetJournalTimeline200JSONResponse).Entries
-	if len(items) != 2 {
-		t.Fatal("missing the two older notes")
+	if len(items) != 1 || items[0].RecordingCount != 2 || items[0].Title == nil || *items[0].Title != "The move" {
+		t.Fatalf("expected one older day with its published title: %+v", items)
 	}
-	for _, item := range items {
-		if item.Excerpt != "" || item.Title != nil {
-			t.Fatal("shared summary leaked into a recording preview")
-		}
+	if items[0].Excerpt != "The move involved Kasimir. The following day's recording clarified the name." {
+		t.Fatalf("unexpected daily excerpt: %q", items[0].Excerpt)
 	}
 }

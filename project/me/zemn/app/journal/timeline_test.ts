@@ -11,6 +11,7 @@ function entry(
 		id: recordedAt + wordCount,
 		recordedAt,
 		timeZone,
+		recordingCount: 1,
 		wordCount,
 		excerpt: '',
 	};

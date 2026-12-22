@@ -5,12 +5,9 @@ import (
 	"sort"
 	"strings"
 	"time"
-
-	"github.com/google/uuid"
 )
 
-// A timestamp and immutable ID give equal-time entries distinct positions.
-// The boundary remains usable if its recording is deleted between requests.
+// Break ties deterministically when two recordings have the same timestamp.
 func sortJournalRecords(records []JournalStoredRecord) {
 	sort.SliceStable(records, func(i, j int) bool {
 		a, b := records[i].Entry, records[j].Entry
@@ -27,53 +24,78 @@ func sortJournalRecords(records []JournalStoredRecord) {
 	})
 }
 
-func timelinePreview(entry *JournalStoredEntry) JournalTimelineEntry {
+func timelinePreview(entries []*JournalStoredEntry, summary *JournalSummary) JournalTimelineEntry {
+	latest := entries[0]
 	preview := JournalTimelineEntry{
-		Id: openapiUUID(entry.Id), RecordedAt: entry.RecordedAt,
-		TimeZone: entry.TimeZone, Title: journalRecordingTitle(entry),
+		Id: openapiUUID(latest.Id), RecordedAt: latest.RecordedAt,
+		TimeZone: latest.TimeZone, RecordingCount: len(entries),
 	}
-	for _, segment := range entry.Transcript {
-		for range strings.FieldsSeq(segment.Text) {
-			preview.WordCount++
+	if summary != nil {
+		preview.Title = &summary.Title
+	} else if len(entries) == 1 {
+		// Older journals can have a recording summary but no daily narrative.
+		preview.Title = journalRecordingTitle(latest)
+		summary = latest.Summary
+	}
+	preview.Excerpt = plainSummaryText(summary)
+	for _, entry := range entries {
+		for _, segment := range entry.Transcript {
+			for range strings.FieldsSeq(segment.Text) {
+				preview.WordCount++
+			}
 		}
 	}
-	preview.Excerpt = plainSummaryText(entry.Summary)
 	return preview
 }
 
-func timelinePage(records []JournalStoredRecord, before time.Time, beforeID string) JournalTimelinePage {
-	page := JournalTimelinePage{Entries: []JournalTimelineEntry{}}
-	const pageSize = 24
+// Group before paging. Travel can interleave local dates in timestamp order,
+// and a late recording must not move a day across a page boundary.
+func timelinePage(records []JournalStoredRecord, calendar *time.Location, before string) JournalTimelinePage {
+	days := map[string][]*JournalStoredEntry{}
+	summaries := map[string]*JournalSummary{}
+	var dates []string
 	for _, record := range records {
+		if summary := record.Summary; summary != nil && summary.Period == JournalSummaryPeriodDay {
+			midpoint := summary.Start.Add(summary.End.Sub(summary.Start) / 2)
+			summaries[midpoint.In(calendar).Format(time.DateOnly)] = summary
+		}
 		entry := record.Entry
 		if entry == nil || entry.Status != JournalEntryStatusReady {
 			continue
 		}
-		if beforeID != "" && (entry.RecordedAt.After(before) || entry.RecordedAt.Equal(before) && entry.Id <= beforeID) {
+		day := journalDay(entry.RecordedAt, entry.TimeZone)
+		if before != "" && day >= before {
 			continue
 		}
-		if len(page.Entries) == pageSize {
-			last := page.Entries[pageSize-1]
-			cursor := last.RecordedAt.UTC().Format(time.RFC3339Nano) + "~" + last.Id.String()
-			page.Next = &cursor
-			break
+		if len(days[day]) == 0 {
+			dates = append(dates, day)
 		}
-		page.Entries = append(page.Entries, timelinePreview(entry))
+		days[day] = append(days[day], entry)
+	}
+	sort.Sort(sort.Reverse(sort.StringSlice(dates)))
+	const pageSize = 24
+	page := JournalTimelinePage{Entries: []JournalTimelineEntry{}}
+	if len(dates) > pageSize {
+		page.Next = &dates[pageSize-1]
+		dates = dates[:pageSize]
+	}
+	for _, day := range dates {
+		page.Entries = append(page.Entries, timelinePreview(days[day], summaries[day]))
 	}
 	return page
 }
 
 func (s *Server) GetJournalTimeline(ctx context.Context, request GetJournalTimelineRequestObject) (GetJournalTimelineResponseObject, error) {
-	timestamp, id, _ := strings.Cut(request.Params.Before, "~")
-	before, err := time.Parse(time.RFC3339Nano, timestamp)
-	if err != nil || uuid.Validate(id) != nil {
+	before := request.Params.Before
+	if _, err := time.Parse(time.DateOnly, before); err != nil {
 		return GetJournalTimeline400Response{}, nil
 	}
 	records, generation, _, err := s.publishedJournalRecords(ctx)
 	if err != nil {
 		return nil, err
 	}
-	records = journalCalendarRecords(records, generation, nil)
+	_, calendar := journalFocus(records, time.Now().UTC())
+	records = journalCalendarRecords(records, generation, calendar)
 	sortJournalRecords(records)
-	return GetJournalTimeline200JSONResponse(timelinePage(records, before, id)), nil
+	return GetJournalTimeline200JSONResponse(timelinePage(records, calendar, before)), nil
 }

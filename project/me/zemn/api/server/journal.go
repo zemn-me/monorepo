@@ -589,7 +589,7 @@ func (s *Server) GetJournal(ctx context.Context, request GetJournalRequestObject
 			return legacyPrintedJournal(records, selection, view, from, to), nil
 		}
 		if view == "overview" {
-			page := timelinePage(records, time.Time{}, "")
+			page := timelinePage(records, calendar, "")
 			browse.Timeline = &page
 		}
 	}
