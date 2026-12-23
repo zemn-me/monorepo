@@ -107,7 +107,7 @@ func TestJournalMCPAuthentication(t *testing.T) {
 				}
 				wantScope := `scope="journal_read"`
 				if test.status == http.StatusUnauthorized {
-					wantScope = `scope="journal_read journal_interview"`
+					wantScope = `scope="journal_read journal_write"`
 				}
 				challenge := recorder.Header().Get("WWW-Authenticate")
 				if !strings.HasPrefix(challenge, "Bearer ") || !strings.Contains(challenge, wantScope) {

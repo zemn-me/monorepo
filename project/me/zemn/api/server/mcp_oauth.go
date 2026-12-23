@@ -21,29 +21,31 @@ const oauthTokenPath = "/oauth2/mcp/token"
 const oauthRequestPath = "/oauth2/requests/"
 const oauthResourceMetadataPath = "/.well-known/oauth-protected-resource/journal/mcp"
 
-const interviewScope = "journal_interview"
+const journalWriteScope = "journal_write"
 
-func journalScopes(interviews bool) string {
-	if interviews {
-		return "journal_read " + interviewScope
+func journalScopes(write bool) string {
+	if write {
+		return "journal_read " + journalWriteScope
 	}
 	return "journal_read"
 }
 
-// Preserve the signed scope on renewal, including for existing journal_read grants.
-func requestedJournalScopes(scope string) (interviews, valid bool) {
+// Omitted scopes request both permissions at authorization. Token exchange
+// and refresh only compare explicit scopes and otherwise retain the grant.
+func requestedJournalScopes(scope string) (write, valid bool) {
 	switch scope {
-	case "", "journal_read":
+	case "journal_read":
 		return false, true
-	case journalScopes(true), interviewScope + " journal_read":
+	case "", journalScopes(true), journalWriteScope + " journal_read":
 		return true, true
 	default:
 		return false, false
 	}
 }
 
+// Keep the stored "interviews" key for pending codes and grants issued before the rename.
 type oauthAuthorization struct {
-	Interviews  bool        `json:"interviews,omitempty"`
+	Write       bool        `json:"interviews,omitempty"`
 	Client      oauthClient `json:"client"`
 	RedirectURI string      `json:"redirect_uri"`
 	State       string      `json:"state"`
@@ -52,7 +54,7 @@ type oauthAuthorization struct {
 	Subject     string      `json:"subject,omitempty"`
 }
 type oauthGrant struct {
-	Interviews  bool      `json:"interviews,omitempty"`
+	Write       bool      `json:"interviews,omitempty"`
 	ClientID    string    `json:"client_id"`
 	Subject     string    `json:"subject"`
 	RefreshHash string    `json:"refresh_hash"`
@@ -102,11 +104,11 @@ func (s *Server) oauthAuthorize(ctx context.Context, q AuthorizeMCPClientParams)
 	if q.Resource != oauthURL(journalMCPPath) {
 		return oauthFail[string](400, "invalid_target", "The journal MCP resource is required")
 	}
-	interviews, valid := requestedJournalScopes(q.Scope)
+	write, valid := requestedJournalScopes(q.Scope)
 	if !valid {
-		return oauthFail[string](400, "invalid_scope", "Request journal_read with optional journal_interview")
+		return oauthFail[string](400, "invalid_scope", "Request journal_read with optional journal_write")
 	}
-	request := oauthAuthorization{Interviews: interviews, Client: client, RedirectURI: q.RedirectUri, State: q.State, Challenge: q.CodeChallenge, Resource: q.Resource}
+	request := oauthAuthorization{Write: write, Client: client, RedirectURI: q.RedirectUri, State: q.State, Challenge: q.CodeChallenge, Resource: q.Resource}
 	id := oauthRandom()
 	if err = s.oauthPut(ctx, "request", id, request, time.Now().Add(10*time.Minute), ""); err != nil {
 		return oauthFail[string](503, "temporarily_unavailable", "Authorization unavailable")
@@ -163,9 +165,9 @@ func (s *Server) oauthToken(ctx context.Context, f MCPOAuthTokenRequest) (MCPOAu
 	if f.Resource != oauthURL(journalMCPPath) {
 		return oauthFail[MCPOAuthTokenResponse](400, "invalid_target", "The journal MCP resource is required")
 	}
-	interviews, valid := requestedJournalScopes(f.Scope)
+	write, valid := requestedJournalScopes(f.Scope)
 	if !valid {
-		return oauthFail[MCPOAuthTokenResponse](400, "invalid_scope", "Request journal_read with optional journal_interview")
+		return oauthFail[MCPOAuthTokenResponse](400, "invalid_scope", "Request journal_read with optional journal_write")
 	}
 	if f.ClientSecret != "" || f.ClientAssertion != "" || f.ClientAssertionType != "" || protocolRequest(ctx).Header.Get("Authorization") != "" {
 		return oauthFail[MCPOAuthTokenResponse](400, "invalid_client", "Public clients use PKCE without client secrets or assertions")
@@ -178,7 +180,7 @@ func (s *Server) oauthToken(ctx context.Context, f MCPOAuthTokenRequest) (MCPOAu
 		if err != nil || code.Client.ClientId != f.ClientId || code.RedirectURI != f.RedirectUri || code.Resource != f.Resource || !oauthVerifierValid(verifier) || subtle.ConstantTimeCompare([]byte(oauthHash(verifier)), []byte(code.Challenge)) != 1 {
 			return oauthFail[MCPOAuthTokenResponse](400, "invalid_grant", "Invalid authorization code or PKCE verifier")
 		}
-		if f.Scope != "" && interviews != code.Interviews {
+		if f.Scope != "" && write != code.Write {
 			return oauthFail[MCPOAuthTokenResponse](400, "invalid_scope", "Scope differs from consent")
 		}
 		if !s.oauthSubjectAllowed(ctx, code.Subject) {
@@ -192,7 +194,7 @@ func (s *Server) oauthToken(ctx context.Context, f MCPOAuthTokenRequest) (MCPOAu
 		if refresh {
 			lifetime = 30 * 24 * time.Hour
 		}
-		grant := oauthGrant{Interviews: code.Interviews, Subject: code.Subject, ClientID: code.Client.ClientId, Expires: time.Now().Add(lifetime)}
+		grant := oauthGrant{Write: code.Write, Subject: code.Subject, ClientID: code.Client.ClientId, Expires: time.Now().Add(lifetime)}
 		return s.oauthIssueTokens(ctx, oauthRandom(), grant, "", refresh)
 	case "refresh_token":
 		claims, err := s.oauthParseToken(f.RefreshToken, "refresh")
@@ -201,7 +203,7 @@ func (s *Server) oauthToken(ctx context.Context, f MCPOAuthTokenRequest) (MCPOAu
 		}
 		var grant oauthGrant
 		previous, err := s.oauthGet(ctx, "grant", claims.Grant, &grant)
-		if err != nil || grant.ClientID != claims.ClientID || grant.Subject != claims.Subject || claims.Scope != journalScopes(grant.Interviews) || !s.oauthSubjectAllowed(ctx, grant.Subject) {
+		if err != nil || grant.ClientID != claims.ClientID || grant.Subject != claims.Subject || claims.Scope != journalScopes(grant.Write) || !s.oauthSubjectAllowed(ctx, grant.Subject) {
 			return oauthFail[MCPOAuthTokenResponse](400, "invalid_grant", "Authorization expired or revoked")
 		}
 		if subtle.ConstantTimeCompare([]byte(grant.RefreshHash), []byte(oauthHash(f.RefreshToken))) != 1 {
@@ -211,7 +213,7 @@ func (s *Server) oauthToken(ctx context.Context, f MCPOAuthTokenRequest) (MCPOAu
 			}
 			return oauthFail[MCPOAuthTokenResponse](400, "invalid_grant", "Refresh token reuse revoked this connection")
 		}
-		if f.Scope != "" && interviews != grant.Interviews {
+		if f.Scope != "" && write != grant.Write {
 			return oauthFail[MCPOAuthTokenResponse](400, "invalid_scope", "Scope differs from consent")
 		}
 		return s.oauthIssueTokens(ctx, claims.Grant, grant, previous, true)
@@ -233,7 +235,7 @@ func oauthVerifierValid(value string) bool {
 func (s *Server) oauthSubjectAllowed(ctx context.Context, subject string) bool {
 	scopes, err := s.resolveScopes(ctx, oauthURL(""), subject)
 	_, ownerErr := journalSubject(context.WithValue(ctx, auth.IDTokenKey, &auth.IDToken{Subject: subject}))
-	return err == nil && ownerErr == nil && slices.Contains(scopes, "journal_read") && slices.Contains(scopes, "journal_write")
+	return err == nil && ownerErr == nil && slices.Contains(scopes, "journal_read") && slices.Contains(scopes, journalWriteScope)
 }
 func (s *Server) oauthIssueTokens(ctx context.Context, id string, grant oauthGrant, previous string, refresh bool) (MCPOAuthTokenResponse, *oauthFailure) {
 	now := time.Now()
@@ -248,7 +250,7 @@ func (s *Server) oauthIssueTokens(ctx context.Context, id string, grant oauthGra
 			IssuedAt: jwt.NewNumericDate(now), Expiry: jwt.NewNumericDate(accessExpiry),
 			ID: oauthRandom(),
 		},
-		ClientID: grant.ClientID, Grant: id, Scope: journalScopes(grant.Interviews), Use: "access",
+		ClientID: grant.ClientID, Grant: id, Scope: journalScopes(grant.Write), Use: "access",
 	}
 	access, err := s.IssueJWT(ctx, claims)
 	var renewal string
@@ -288,6 +290,11 @@ func (s *Server) oauthParseToken(raw, use string) (oauthTokenClaims, error) {
 	if err = token.Claims(s.keySet().Keys[0].Key, &claims); err != nil {
 		return claims, err
 	}
+	// Honor previously signed tokens until expiry. New requests and tokens
+	// use journal_write for the same MCP interview operations.
+	if claims.Scope == "journal_read journal_interview" {
+		claims.Scope = journalScopes(true)
+	}
 	if claims.Use != use || claims.Grant == "" || (claims.Scope != journalScopes(false) && claims.Scope != journalScopes(true)) || claims.Expiry == nil || claims.Subject == "" || claims.ValidateWithLeeway(jwt.Expected{Issuer: oauthURL(""), AnyAudience: jwt.Audience{oauthURL(journalMCPPath)}, Time: time.Now()}, 0) != nil {
 		return claims, errors.New("invalid OAuth token")
 	}
@@ -299,7 +306,7 @@ func (s *Server) verifyJournalMCPToken(ctx context.Context, raw string, _ *http.
 		return nil, mcpauth.ErrInvalidToken
 	}
 	var grant oauthGrant
-	if _, err = s.oauthGet(ctx, "grant", claims.Grant, &grant); err != nil || grant.ClientID != claims.ClientID || grant.Subject != claims.Subject || claims.Scope != journalScopes(grant.Interviews) {
+	if _, err = s.oauthGet(ctx, "grant", claims.Grant, &grant); err != nil || grant.ClientID != claims.ClientID || grant.Subject != claims.Subject || claims.Scope != journalScopes(grant.Write) {
 		return nil, mcpauth.ErrInvalidToken
 	}
 	info := &mcpauth.TokenInfo{UserID: claims.Subject, Expiration: claims.Expiry.Time()}

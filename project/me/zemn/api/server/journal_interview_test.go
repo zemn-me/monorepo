@@ -8,13 +8,16 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-const testInterviewScopes = "journal_read journal_interview"
+const testWriteScopes = "journal_read journal_write"
 
 func TestJournalInterview(t *testing.T) {
 	s := newJournalMCPTestServer(t)
 	client := oauthTestClient(t, s)
-	form := oauthTestCodeForScope(t, s, client, strings.Repeat("x", 43), testInterviewScopes)
+	form := oauthTestCodeForScope(t, s, client, strings.Repeat("x", 43), "")
 	tokens := oauthTestJSON(t, oauthTestRequest(s, "POST", oauthTokenPath, form.Encode(), ""), 200)
+	if tokens["scope"] != testWriteScopes {
+		t.Fatalf("default scope: %v", tokens["scope"])
+	}
 	session := journalMCPTestSession(t, s, tokens["access_token"].(string))
 	prompt, err := session.GetPrompt(t.Context(), &mcp.GetPromptParams{Name: "journal_interview"})
 	if err != nil || len(prompt.Messages) != 1 || prompt.Messages[0].Role != "user" {
@@ -58,7 +61,7 @@ func TestJournalInterview(t *testing.T) {
 	// The original connection can keep writing after token rotation.
 	refresh := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {tokens["refresh_token"].(string)}, "client_id": {client}, "resource": {oauthURL(journalMCPPath)}}
 	fresh := oauthTestJSON(t, oauthTestRequest(s, "POST", oauthTokenPath, refresh.Encode(), ""), 200)
-	if fresh["scope"] != testInterviewScopes {
+	if fresh["scope"] != testWriteScopes {
 		t.Fatal("lost interview permission")
 	}
 	call = journalMCPCaller(t, journalMCPTestSession(t, s, fresh["access_token"].(string)))
@@ -81,7 +84,7 @@ func TestJournalInterview(t *testing.T) {
 
 	// Reconsenting allows the same client to reference history but never write into it.
 	again := func(client string) *mcp.ClientSession {
-		form := oauthTestCodeForScope(t, s, client, strings.Repeat("z", 43), testInterviewScopes)
+		form := oauthTestCodeForScope(t, s, client, strings.Repeat("z", 43), testWriteScopes)
 		tokens := oauthTestJSON(t, oauthTestRequest(s, "POST", oauthTokenPath, form.Encode(), ""), 200)
 		return journalMCPTestSession(t, s, tokens["access_token"].(string))
 	}
@@ -113,13 +116,15 @@ func TestJournalReadIncludesInterviews(t *testing.T) {
 	s := newJournalMCPTestServer(t)
 	client := oauthTestClient(t, s)
 	code := oauthTestCode(t, s, client, strings.Repeat("q", 43))
-	code.Set("scope", testInterviewScopes)
+	code.Set("scope", testWriteScopes)
 	oauthTestJSON(t, oauthTestRequest(s, "POST", oauthTokenPath, code.Encode(), ""), 400)
 	code.Del("scope")
 	tokens := oauthTestJSON(t, oauthTestRequest(s, "POST", oauthTokenPath, code.Encode(), ""), 200)
-	refresh := url.Values{"grant_type": {"refresh_token"}, "scope": {testInterviewScopes}, "refresh_token": {tokens["refresh_token"].(string)}, "client_id": {client}, "resource": {oauthURL(journalMCPPath)}}
+	refresh := url.Values{"grant_type": {"refresh_token"}, "scope": {testWriteScopes}, "refresh_token": {tokens["refresh_token"].(string)}, "client_id": {client}, "resource": {oauthURL(journalMCPPath)}}
 	oauthTestJSON(t, oauthTestRequest(s, "POST", oauthTokenPath, refresh.Encode(), ""), 400)
-	if tokens["scope"] != "journal_read" {
+	refresh.Del("scope")
+	renewed := oauthTestJSON(t, oauthTestRequest(s, "POST", oauthTokenPath, refresh.Encode(), ""), 200)
+	if tokens["scope"] != "journal_read" || renewed["scope"] != "journal_read" {
 		t.Fatal("unexpected change to issued scope")
 	}
 	session := journalMCPTestSession(t, s, tokens["access_token"].(string))

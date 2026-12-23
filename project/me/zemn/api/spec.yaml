@@ -165,8 +165,8 @@ components:
         expires_in: { type: integer, minimum: 0 }
         scope:
           type: string
-          description: Space-separated journal_read and optional journal_interview scopes.
-          pattern: '^journal_read( journal_interview)?$'
+          description: Space-separated journal_read and optional journal_write scopes.
+          pattern: '^journal_read( journal_write)?$'
         refresh_token:
           type: string
           x-go-type-skip-optional-pointer: true
@@ -263,8 +263,8 @@ components:
           type: string
         scope:
           type: string
-          description: Space-separated journal_read and optional journal_interview scopes.
-          pattern: '^journal_read( journal_interview)?$'
+          description: Space-separated journal_read and optional journal_write scopes.
+          pattern: '^journal_read( journal_write)?$'
     OAuthConsentResult:
       type: object
       required: [redirect_uri]

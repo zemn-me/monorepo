@@ -108,6 +108,10 @@ func oauthTestCode(t *testing.T, s *Server, client, verifier string) url.Values 
 func oauthTestCodeForScope(t *testing.T, s *Server, client, verifier, scope string) url.Values {
 	t.Helper()
 	params := url.Values{"client_id": {client}, "response_type": {"code"}, "redirect_uri": {"https://client.example/callback"}, "resource": {oauthURL(journalMCPPath)}, "scope": {scope}, "state": {"client-state"}, "code_challenge_method": {"S256"}, "code_challenge": {oauthHash(verifier)}}
+	if scope == "" {
+		params.Del("scope")
+		scope = "journal_read journal_write"
+	}
 	params.Set("redirect_uri", "https://client.example/unregistered")
 	oauthTestJSON(t, oauthTestRequest(s, "GET", "/oauth2/authorize?"+params.Encode(), "", ""), 400)
 	params.Set("redirect_uri", "https://client.example/callback")
@@ -220,6 +224,12 @@ func TestMCPOAuthDiscoveryAndValidation(t *testing.T) {
 		t.Fatal(metadata)
 	}
 	resource := oauthTestJSON(t, oauthTestRequest(s, "GET", oauthResourceMetadataPath, "", ""), 200)
+	for _, doc := range []map[string]any{metadata, resource} {
+		scopes, ok := doc["scopes_supported"].([]any)
+		if !ok || len(scopes) != 2 || scopes[0] != "journal_read" || scopes[1] != "journal_write" {
+			t.Fatalf("unexpected journal scopes: %v", doc)
+		}
+	}
 	if resource["resource"] != oauthURL(journalMCPPath) {
 		t.Fatal(resource)
 	}

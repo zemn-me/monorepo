@@ -30,7 +30,7 @@ sharing private entries.
   `authorization_code` and optionally `refresh_token` from those capabilities.
   Other grants remain unsupported at registration and token exchange.
 - Authorization: `GET /oauth2/authorize`, with `response_type=code`, a registered
-  `redirect_uri`, `scope=journal_read` or `scope=journal_read journal_interview`, and mandatory S256 PKCE. Redirect URIs
+  `redirect_uri`, `scope=journal_read` or `scope=journal_read journal_write`, and mandatory S256 PKCE. Redirect URIs
   match exactly and must use HTTPS or HTTP loopback for local clients.
 - Both authorization and token requests must include
   `resource=https://api.zemn.me/journal/mcp`.
@@ -98,7 +98,10 @@ are marked `private, no-store`; cross-origin browser requests are rejected.
 
 Approve **Allow journal access and interviews**. All connections, including
 existing `journal_read` grants, can save interviews. The owner must have both
-journal read and write access. Token renewal preserves the issued scopes.
+journal read and write access. Omitting `scope` at authorization requests
+`journal_read journal_write`. An explicit `journal_read` request retains that
+scope on renewal. MCP write access only saves interview turns. It cannot
+edit recordings or use the website API.
 Refresh the client's tool list if the interview tools are missing.
 
 The `journal_interview` prompt introduces the Humanist. Each interview starts
