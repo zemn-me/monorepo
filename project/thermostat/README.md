@@ -14,9 +14,13 @@ firmware to restore power after an outage. Enable the AirGradient local
 HTTP API, reserve DHCP addresses for the sensor and AC, and put both on
 a trusted LAN. Check the sensor at its intended location away from vents.
 
-1. Wait for the first successful **Thermostat image** publish on main.
-   The workflow checks anonymous access. If GitHub creates a private package,
-   set the thermostat package to public once and rerun the workflow.
+1. Wait for the production Pulumi deployment on main. Make the
+   `thermostat` package public once if GitHub created it as private.
+   Check anonymous access before installing. On a machine with Docker,
+   use an empty credentials directory for this check.
+
+       docker --config "$(mktemp -d)" manifest inspect ghcr.io/zemn-me/thermostat:stable
+
    Site configuration and credentials stay outside the image.
 2. On a computer on the same LAN, use the repository’s Bazel wrapper,
    [Butane](https://coreos.github.io/butane/) and, for a customised USB,
@@ -57,12 +61,10 @@ a trusted LAN. Check the sensor at its intended location away from vents.
 
 ## Operation and recovery
 
-- The main workflow builds on project changes, weekly and on manual dispatch.
-  A network-isolated image test exercises the installed SDK. Only main
-  publishes to GHCR under the Git revision and `stable`. Bazel layers the
-  Python interpreter, locked dependencies and relay over a digest-pinned
-  distroless base.
-  Renovate can advance those pins via PRs. A rebuild alone keeps the pins.
+- Bazel layers the Python interpreter, locked dependencies and relay over
+  a digest-pinned distroless base. Renovate can update those pins via PRs.
+  When the image digest changes, the production Pulumi stack publishes
+  it to GHCR and advances `stable`. Staging never moves the tag.
 - Podman checks `stable` daily. The root filesystem is read-only and the
   process runs as UID 65532. A new instance must read both devices and, when
   actively reporting, verify the external temperature before announcing
@@ -128,8 +130,10 @@ A mismatch is inconclusive. The probe runs independently of the service.
     docker run --rm -i --network=none --read-only --cap-drop=ALL thermostat:test - < project/thermostat/image_test.py
 
 The image targets Linux x86-64. Bazel builds it without a container daemon.
-The last two commands load and test it with Docker. CI runs these tests
-before publishing the same image with `//project/thermostat:push`.
+The last two commands load and test it with Docker. The Thermostat image
+workflow runs these tests on pull requests with networking disabled.
+The Submit workflow deploys `//project/thermostat:published_image` through
+the existing Pulumi stack with its short-lived GitHub token.
 The separate Bazel target `//project/thermostat:ir_image` is experimental.
 The Wi-Fi workflow never publishes it.
 

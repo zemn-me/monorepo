@@ -3,17 +3,13 @@ import { readFile } from 'node:fs/promises';
 import {
 	ComponentResource,
 	ComponentResourceOptions,
-	Input,
 	Output,
 	output,
 } from '@pulumi/pulumi';
 
-import { OCIImage } from '#root/ts/pulumi/lib/oci/image.js';
+import { OCIImage, type OciImageArgs } from '#root/ts/pulumi/lib/oci/image.js';
 
-export interface Args {
-	repository: Input<string>;
-	token?: Input<string | undefined>;
-}
+export type Args = Omit<OciImageArgs, 'digest' | 'push'>;
 
 export class __ClassName extends ComponentResource {
 	url: Output<string>;

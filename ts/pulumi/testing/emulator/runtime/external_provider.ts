@@ -51,6 +51,8 @@ async function createOutputs(urn: string, inputs: Record<string, unknown>) {
 		throw new Error(`Invalid image publisher interpreter: ${urn}`);
 	}
 	const repository = new URL(`https://${interpreter[5]}`);
+	// External GHCR publication has no emulated AWS resources to seed.
+	if (repository.href === 'https://ghcr.io/zemn-me/thermostat') return result;
 	if (
 		repository.hostname !== '127.0.0.1' &&
 		!/^\d{12}\.dkr\.ecr\.us-east-1\.localhost$/.test(repository.host)

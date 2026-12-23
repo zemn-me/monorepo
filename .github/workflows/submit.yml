@@ -45,6 +45,7 @@ jobs:
       actions: read
       contents: read
       id-token: write
+      packages: write
     concurrency:
       group: pulumi_deploy_production
       cancel-in-progress: false

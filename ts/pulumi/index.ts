@@ -8,6 +8,7 @@ import { CostAllocationTag } from '@pulumi/aws/costexplorer/index.js';
 import * as Pulumi from '@pulumi/pulumi';
 import * as random from '@pulumi/random';
 
+import { ThermostatImage } from '#root/project/thermostat/ThermostatImage.js';
 import * as Baby from '#root/ts/pulumi/baby.computer/index.js';
 import * as EggsDogs from '#root/ts/pulumi/eggsfordogs.com/index.js';
 import { GitHubActionsSecrets } from '#root/ts/pulumi/github_actions_secrets.js';
@@ -196,6 +197,21 @@ export class Component extends Pulumi.ComponentResource {
 			openAIOutboundIdentity?.issuerIdentifier;
 
 		if (!args.staging) {
+			const token = process.env['GITHUB_TOKEN'];
+			const actor = process.env['GITHUB_ACTOR'];
+			new ThermostatImage(
+				`${name}_thermostat`,
+				{
+					repository: 'ghcr.io/zemn-me/thermostat',
+					tag: 'stable',
+					token:
+						token && actor
+							? Buffer.from(`${actor}:${token}`).toString('base64')
+							: undefined,
+				},
+				{ parent: this }
+			);
+
 			const publisher = runfiles.resolve(
 				'monorepo/js/npm/publish_/publish'
 			);

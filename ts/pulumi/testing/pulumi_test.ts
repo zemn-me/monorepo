@@ -617,6 +617,11 @@ describe('pulumi', () => {
 		expect(protectedResources).toEqual([]);
 		expectApexRedirect('staging.shadwell.im', 'https://staging.zemn.me/');
 		expectOrbitCache('staging.zemn.me');
+		expect(
+			mockResources.some(
+				resource => resource.name === 'monorepo_thermostat_oci_image_push'
+			)
+		).toBe(false);
 		expectValidS3BucketNames();
 		expectValidAwsNames();
 		expect(await lambdaArchiveViolations(mockResources)).toEqual([]);
@@ -848,6 +853,14 @@ describe('pulumi', () => {
 					'monorepo_waxingincandescent_website_distribution_record'
 			)?.inputs.name
 		).toBe('waxingincandescent.com');
+
+		expect(
+			mockResources.find(
+				resource => resource.name === 'monorepo_thermostat_oci_image_push'
+			)?.inputs['interpreter']
+		).toEqual(
+			expect.arrayContaining(['ghcr.io/zemn-me/thermostat', 'stable'])
+		);
 
 		const npmPublishCommands = mockResources
 			.filter(resource => resource.type === 'command:local:Command')
