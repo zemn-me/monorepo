@@ -1,10 +1,12 @@
 --- a/warn/warn.go
 +++ b/warn/warn.go
-@@ -24,2 +24,3 @@
+@@ -23,3 +23,5 @@
+ 	"os"
++	"path/filepath"
  	"sort"
 +	"strings"
  
-@@ -115,2 +116,26 @@
+@@ -115,2 +117,65 @@
  var RuleWarningMap = map[string]func(call *build.CallExpr, pkg string) *LinterFinding{}
 +
 +// Match Gazelle's keep directives on parsed comments, never inside strings.
@@ -30,17 +32,61 @@
 +	})
 +	return findings
 +}
++
++// Reject a package whose only target checks the BUILD file that defines it.
++func selfLintOnlyWarning(f *build.File) []*LinterFinding {
++	if f.Type != build.TypeBuild {
++		return nil
++	}
++	var rule *build.Rule
++	for _, r := range f.Rules("") {
++		if r.Kind() == "package" {
++			continue
++		}
++		if rule != nil {
++			return nil
++		}
++		rule = r
++	}
++	if rule == nil {
++		return nil
++	}
++	srcs := rule.AttrStrings("srcs")
++	name := filepath.Base(f.Path)
++	if len(srcs) != 1 || (strings.TrimPrefix(srcs[0], ":") != name && srcs[0] != "//"+f.Pkg+":"+name) {
++		return nil
++	}
++	for _, stmt := range f.Stmt {
++		load, ok := stmt.(*build.LoadStmt)
++		if !ok || load.Module.Value != "//bzl:rules.bzl" {
++			continue
++		}
++		for i, from := range load.From {
++			if from.Name == "bazel_lint" && load.To[i].Name == rule.Kind() {
++				finding := makeLinterFinding(rule.Call, "This BUILD file only lints itself. Remove it or include the Starlark sources it should check.")
++				finding.URL = "https://github.com/zemn-me/monorepo/blob/main/AGENTS.md#build-and-test"
++				return []*LinterFinding{finding}
++			}
++		}
++	}
++	return nil
++}
  
-@@ -144,2 +169,3 @@
+@@ -144,2 +209,3 @@
  	"function-docstring-return":     functionDocstringReturnWarning,
 +	"gazelle-keep":                  gazelleKeepWarning,
  	"integer-division":              integerDivisionWarning,
-@@ -227,2 +253,3 @@
+@@ -163,2 +229,3 @@
+ 	"return-value":                  missingReturnValueWarning,
++	"self-lint-only":                selfLintOnlyWarning,
+ 	"skylark-comment":               skylarkCommentWarning,
+@@ -227,2 +294,4 @@
  var nonDefaultWarnings = map[string]bool{
 +	"gazelle-keep":        true,
++	"self-lint-only":      true,
  	"unsorted-dict-items": true, // dict items should be sorted
-@@ -280,3 +307,3 @@
+@@ -280,3 +349,3 @@
  	for _, w := range fct(f, f.Pkg, fileReader) {
 -		if !DisabledWarning(f, w.Start.Line, category) {
-+		if category == "gazelle-keep" || !DisabledWarning(f, w.Start.Line, category) {
++		if category == "gazelle-keep" || category == "self-lint-only" || !DisabledWarning(f, w.Start.Line, category) {
  			finding := makeFinding(f, w.Start, w.End, category, w.URL, w.Message, true, len(w.Replacement) > 0, nil)

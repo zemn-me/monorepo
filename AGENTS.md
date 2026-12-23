@@ -51,6 +51,8 @@ If changes are dependent, they should be merged using a native GitHub merge stac
   Prefer narrow Gazelle directives or explicit BUILD metadata over
   `# gazelle:ignore` for new code. Bazel lint bans `# keep`. Use the canonical
   layout, a targeted `# gazelle:resolve` or fix the language extension.
+  Remove BUILD files whose only target is a `bazel_lint` that checks just
+  that same file. Packages that lint reusable `.bzl` files are fine.
 - Validate affected packages with `bazel test //path/to/changes/...`.
   Use `bazel query` to select narrower relevant targets when needed;
   let slow Bazel runs finish or time out naturally.
