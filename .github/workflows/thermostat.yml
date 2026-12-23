@@ -2,28 +2,43 @@
 ---
 name: Thermostat image
 on:  # yamllint disable-line rule:truthy
+  pull_request:
+    paths:
+      - project/thermostat/**
+      - .github/workflows/thermostat.yml
   push:
     branches: [main]
     paths:
       - project/thermostat/**
       - .github/workflows/thermostat.yml
-      - MODULE.bazel
-      - go/rules.bzl
   schedule:
     - cron: '37 9 * * 1'
   workflow_dispatch:
 
-concurrency:
-  group: thermostat-image
-  cancel-in-progress: false
+permissions:
+  contents: read
 
 jobs:
+  check:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - run: docker build --platform linux/amd64 project/thermostat
+
   publish:
     if: github.ref == 'refs/heads/main' && github.repository == 'zemn-me/monorepo'
     runs-on: ubuntu-latest
+    concurrency:
+      group: thermostat-image
+      cancel-in-progress: false
     permissions:
       contents: read
       packages: write
+    env:
+      IMAGE: ghcr.io/zemn-me/thermostat
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -32,12 +47,22 @@ jobs:
       - name: Test and build
         run: |
           ./sh/bin/bazel test --config=ci-local //project/thermostat/...
-          ./sh/bin/bazel build --config=ci-local //project/thermostat:push
+          docker build --platform linux/amd64 --pull \
+            --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" \
+            -t "$IMAGE:$(git rev-parse HEAD)" project/thermostat
       - name: Publish the tested image
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           unset GH_TOKEN
-          ./sh/bin/bazel run --config=ci-local //project/thermostat:push -- \
-            --tag "$(git rev-parse HEAD)" --tag stable
+          revision="$IMAGE:$(git rev-parse HEAD)"
+          docker push "$revision"
+          docker tag "$revision" "$IMAGE:stable"
+          docker push "$IMAGE:stable"
+      - name: Check that an appliance can pull without credentials
+        run: |
+          if ! docker --config "$(mktemp -d)" manifest inspect "$IMAGE:stable" >/dev/null; then
+            echo "::error::Check the thermostat package visibility in GHCR and retry."
+            exit 1
+          fi

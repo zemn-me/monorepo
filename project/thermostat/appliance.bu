@@ -28,12 +28,13 @@ storage:
           ReadOnly=true
           NoNewPrivileges=true
           DropCapability=all
-          Volume=/etc/pki/tls/certs/ca-bundle.crt:/etc/ssl/certs/ca-certificates.crt:ro
+          StopTimeout=80
 
           [Service]
           Restart=always
           RestartSec=30
           TimeoutStartSec=300
+          TimeoutStopSec=100
 
           [Install]
           WantedBy=multi-user.target

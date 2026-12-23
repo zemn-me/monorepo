@@ -44,6 +44,10 @@ async def connect(ip):
             print("Requesting LAN credentials via Midea cloud for this run.")
             if not await Discover.connect(ac):
                 raise Stop("Midea LAN authentication failed.")
+    return preserve_fan_speed(ac)
+
+
+def preserve_fan_speed(ac):
     # Preserve exact fan speeds such as 50 instead of rounding to a preset.
     ac.override_capabilities(
         {"additional_capabilities": ["CUSTOM_FAN_SPEED"]}, merge=True
@@ -56,11 +60,11 @@ async def read(ac):
 
     # In this SDK refresh() can silently retain cached state after an invalid reply.
     # Require an actual state packet, including after sending a temperature.
-    state = await ac._send_command_get_response_with_class(
-        GetStateCommand(), StateResponse
-    )
-    if state is None:
+    # The transport can prepend queued unsolicited packets to the reply.
+    replies = await ac._send_commands_get_responses(GetStateCommand())
+    if not replies or not isinstance(replies[-1], StateResponse):
         raise Stop("No fresh AC state received.")
+    state = replies[-1]
     ac._update_state(state)
     if (ac.fan_speed, ac.swing_mode, ac.operational_mode) != (
         state.fan_speed,
@@ -76,12 +80,14 @@ def settings(ac):
     return ac.power_state, ac.operational_mode, ac.target_temperature
 
 
-async def reset(ac, refresh):
+async def reset(ac, refresh, *, only_if_on=False):
     # Re-read even after a timeout. Never replay an old power state during cleanup.
     for _ in range(2):
         try:
             async with asyncio.timeout(15):
                 await refresh(ac)
+                if only_if_on and not ac.power_state:
+                    return
                 if ac.follow_me:
                     ac.follow_me = False
                     await ac.apply()
@@ -153,9 +159,19 @@ async def probe(ac, action, refresh=read, pause=asyncio.sleep):
     print("Both readings matched. Regulation still needs a separate check.")
 
 
+def lan_ip(value):
+    ip = ipaddress.IPv4Address(value)
+    if not any(
+        ip in ipaddress.IPv4Network(net)
+        for net in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")
+    ):
+        raise ValueError("Use a private LAN address.")
+    return str(ip)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--ip", type=ipaddress.IPv4Address, help="AC LAN address")
+    parser.add_argument("--ip", type=lan_ip, help="AC LAN address")
     actions = parser.add_mutually_exclusive_group()
     actions.add_argument(
         "--test",
@@ -173,16 +189,11 @@ def main():
     )
     parser.set_defaults(action="read")
     args = parser.parse_args()
-    if args.ip and not any(
-        args.ip in ipaddress.IPv4Network(net)
-        for net in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")
-    ):
-        parser.error("Use a private LAN address.")
     logging.disable(logging.CRITICAL)
 
     async def run():
         async with asyncio.timeout(45):
-            ac = await connect(str(args.ip) if args.ip else None)
+            ac = await connect(args.ip)
         await probe(ac, args.action)
 
     try:

@@ -23,7 +23,7 @@ pkg_tar(
 )
 
 oci_image(
-    name = "image",
+    name = "ir_image",
     architecture = "amd64",
     entrypoint = ["/thermostat"],
     labels = {"org.opencontainers.image.source": "https://github.com/zemn-me/monorepo"},
@@ -33,9 +33,9 @@ oci_image(
 )
 
 oci_push(
-    name = "push",
-    image = ":image",
-    repository = "ghcr.io/zemn-me/thermostat",
+    name = "ir_push",
+    image = ":ir_image",
+    repository = "ghcr.io/zemn-me/thermostat-ir",
 )
 
 go_library(
@@ -64,7 +64,7 @@ md_files(
 )
 
 # gazelle:python_extension disabled
-# uv supplies the pinned SDK only for the standalone LAN probe.
+# uv supplies the pinned SDK to the installer and Docker build.
 py_test(
     name = "wifi_probe_test",
     srcs = [
@@ -72,4 +72,15 @@ py_test(
         "wifi_probe_test.py",
     ],
     main = "wifi_probe_test.py",
+)
+
+py_test(
+    name = "relay_test",
+    srcs = [
+        "provision.py",
+        "relay.py",
+        "relay_test.py",
+        "wifi_probe.py",
+    ],
+    main = "relay_test.py",
 )

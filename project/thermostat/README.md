@@ -1,6 +1,94 @@
 # Midea room temperature relay
 
-## Try Wi-Fi first
+The Wi-Fi service sends a fresh AirGradient ONE reading directly to the
+AC every two minutes. The AC keeps its own target, operating mode and
+compressor control. The service owns Follow Me while enabled. Avoid another
+controller sending sensor readings or changing settings at the same time.
+No HomeKit access, button presses, IR emitter or inbound application port
+are required. Wi-Fi regulation on the MAW12HV1CWT remains unverified.
+
+## Provision once
+
+Use a dedicated **x86-64 UEFI machine** with an SSD and Ethernet. Set the
+firmware to restore power after an outage. Enable the AirGradient local
+HTTP API, reserve DHCP addresses for the sensor and AC, and put both on
+a trusted LAN. Check the sensor at its intended location away from vents.
+
+1. Wait for the first successful **Thermostat image** publish on main.
+   The workflow checks anonymous access. If GitHub creates a private package,
+   set the thermostat package to public once and rerun the workflow.
+   Site configuration and credentials stay outside the image.
+2. On a computer on the same LAN, install [uv](https://docs.astral.sh/uv/),
+   [Butane](https://coreos.github.io/butane/) and, for a customised USB,
+   [coreos-installer](https://coreos.github.io/coreos-installer/).
+   Download the stable Fedora CoreOS x86-64 bare-metal live ISO. From
+   the repository root, substitute the sensor IP and ISO path below.
+
+       uv run --locked --project project/thermostat -m project.thermostat.provision \
+         --monitor 192.168.1.80 --iso ~/Downloads/fcos-live.iso \
+         --out ~/thermostat-install --transmit
+
+   This reads the AC and prepares files locally. It does not run the probe
+   or change the AC. Supply `--ip 192.168.1.81` if discovery is ambiguous.
+   The SSH key defaults to `~/.ssh/id_ed25519.pub`. Use `--ssh-key` for
+   another public key. Omit `--transmit` for a read-only first boot.
+   Omit `--iso` for just `config.ign` with a standard CoreOS installer.
+
+   For V3 the SDK obtains a token and key from Midea during provisioning,
+   or uses hex MIDEA_TOKEN and MIDEA_KEY from the environment. The service
+   reuses the credentials locally across reboots. Set HEARTBEAT_URL to
+   a private HTTPS monitoring endpoint during provisioning for optional
+   successful-cycle pings. Treat the output directory and USB as secrets.
+3. Write `installer.iso` to a USB drive and boot it. At the live console
+   use `lsblk -o NAME,SIZE,MODEL,SERIAL` to identify the dedicated SSD.
+   **Installation erases the selected disk.** Substitute the actual device.
+
+       sudo coreos-installer install /dev/REPLACE_ME --ignition-file /etc/thermostat.ign
+
+   After a successful installation remove the USB and reboot. Fedora CoreOS
+   creates the core user, installs the Quadlet and starts the update timer.
+   Keep a protected backup of the configuration for reprovisioning.
+4. SSH as core and check the first cycle and updates.
+
+       sudo journalctl -u thermostat -n 30
+       systemctl list-timers podman-auto-update.timer
+       systemctl status zincati
+       sudo podman auto-update --dry-run
+
+## Operation and recovery
+
+- The main workflow builds on project changes, weekly and on manual dispatch.
+  A network-isolated image test exercises the installed SDK. Only main
+  publishes to GHCR under the Git revision and `stable`. The Dockerfile pins
+  both base images by digest and uv locks the SDK and transitive dependencies.
+  Renovate can advance those pins via PRs. A rebuild alone keeps the pins.
+- Podman checks `stable` daily. The root filesystem is read-only and the
+  process runs as UID 65532. A new instance must read both devices and, when
+  actively reporting, verify the external temperature before announcing
+  readiness. Podman can roll back a failed service restart. This does not
+  detect subsequent failures or prove compressor regulation. The host
+  updates separately through Zincati with a daily 04:00–05:00 Pacific
+  reboot window. Ignition provisions the host once. Later changes to the
+  host files require a separate migration or reprovisioning.
+- The relay reads `atmpCompensated` over HTTP on TCP 80, accepts 5–37 °C
+  and rounds to half a degree. A frozen but plausible sensor reading is
+  undetectable. Off, fan and dry modes are idle. Live idle cycles still
+  check both devices and send a heartbeat. Allow ten minutes before alerting.
+  Failed reads suppress heartbeats and trigger retries. Three consecutive
+  failures restart the process. On sensor loss or shutdown the relay tries to
+  disable Follow Me while the AC is on. A power or network failure can prevent
+  cleanup. Verify actual signal-loss behaviour before relying on the system.
+- Stop with `sudo systemctl stop thermostat`. For a persistent dry run set
+  TRANSMIT=false with `sudoedit /etc/thermostat.env`, then run
+  `sudo systemctl restart thermostat`. Keep the file root-only. Use the
+  probe's `--reset` if necessary after restoring connectivity.
+- For manual rollback edit `/etc/containers/systemd/thermostat.container`.
+  Replace the image tag with a known good digest such as
+  `ghcr.io/zemn-me/thermostat@sha256:…` and remove `AutoUpdate=registry`.
+  Run `sudo systemctl daemon-reload` and `sudo systemctl restart thermostat`.
+  Restore the original settings and repeat both commands to resume updates.
+
+## Optional Wi-Fi probe
 
 Run the standalone [probe](wifi_probe.py) with [uv](https://docs.astral.sh/uv/)
 from a computer on the AC's trusted LAN. No extra sensor, home hub, physical
@@ -29,11 +117,22 @@ confirmation, reconnect and run the recovery command on the same unit.
 
 Matching readings establish that the AC reports them. Confirm actual
 regulation and loss-of-signal behaviour separately before relying on this.
-A mismatch is inconclusive. The Wi-Fi experiment does not install a service.
+A mismatch is inconclusive. The probe runs independently of the service.
 
-## Infrared fallback
+## Development
 
-Keep using the AC's controls or Apple Home for the target temperature. Every
+    ./sh/bin/bazel test //project/thermostat/...
+    docker build --platform linux/amd64 -t thermostat:test project/thermostat
+
+The Docker build runs the SDK tests without network access after installing
+dependencies. The standalone probe has its own inline dependency pin for
+single-file use. Keep it aligned with the service when upgrading the SDK.
+The separate Bazel target `//project/thermostat:ir_image` is experimental.
+The Wi-Fi workflow never publishes it.
+
+## Optional infrared fallback
+
+The separate Go relay uses an iTach. Every
 two minutes this service reads a front-room thermometer over the LAN and sends
 the rounded Celsius reading to the AC as a Midea Follow Me infrared message.
 The only outgoing AC message is a temperature report. No mains switching,
@@ -81,62 +180,7 @@ generic Midea frame, supports it in Auto or times out when reports stop.
    Keep both endpoints on a trusted LAN. Restrict access to TCP 80 on the
    sensor and TCP 4998 on the emitter. Neither protocol authenticates peers.
 
-## Install on a dedicated x86-64 host
-
-An Ethernet-connected UEFI mini PC with an SSD, two Ethernet leads in total
-and a USB installer suffice. Enable automatic power-on after AC loss.
-The image contains no site configuration.
-
-1. After merge, the Thermostat image workflow tests and publishes
-   `ghcr.io/zemn-me/thermostat:stable` on relevant main changes and weekly.
-   Check that the package is public and pulls anonymously before provisioning.
-   New GHCR packages can start private. The draft PR itself publishes nothing.
-2. Install Butane 0.25.1 or later and prepare a private directory outside
-   the checkout. Substitute your SSH public key and DHCP reservations.
-   The optional heartbeat is an HTTPS GET to a private dead-man's switch
-   URL after each acknowledged transmission. Configure a ten-minute alert
-   window. Keep this URL out of source control and logs.
-
-       umask 077
-       cfg=$(mktemp -d)
-       cp ~/.ssh/id_ed25519.pub "$cfg/admin.pub"
-       printf '%s\n' MONITOR_IP=192.168.1.80 ITACH_IP=192.168.1.81 TRANSMIT=false > "$cfg/thermostat.env"
-       butane --strict --files-dir "$cfg" project/thermostat/appliance.bu -o "$cfg/config.ign"
-
-3. Follow the [Fedora CoreOS bare metal installation guide](https://docs.fedoraproject.org/en-US/fedora-coreos/bare-metal/).
-   Boot the stable x86-64 live ISO, verify the dedicated target disk with
-   `lsblk`, and supply the private config.ign to coreos-installer via
-   `--ignition-file`. Installation erases the selected disk. Protect the
-   Ignition file like a credential. Boot the installed OS and SSH as core.
-4. Check dry-run logs with `sudo journalctl -u thermostat -f`. Only after
-   the tests above, change TRANSMIT to true in `sudoedit /etc/thermostat.env`
-   and optionally add `HEARTBEAT_URL=https://…`. Run
-   `sudo systemctl restart thermostat`. Verify the logs, heartbeat and
-   observed behaviour. Unplug the monitor and confirm reports cease, then
-   reconnect it and check recovery.
-
-## Maintenance and recovery
-
-Zincati may reboot for OS updates between 04:00 and 05:00 Pacific each day.
-Podman checks the stable tag daily. Check `systemctl list-timers podman-auto-update.timer`
-and `sudo podman auto-update --dry-run`. Quadlet waits for the first valid
-sensor read and, in live mode, the emitter acknowledgement before signalling
-readiness. If a new image fails startup, Podman can restore the previous one.
-An offline device can also delay startup. Later failures skip reports and
-suppress heartbeats. An obscured IR emitter will still acknowledge sends.
-
-Stop immediately with `sudo systemctl stop thermostat`. To keep it silent
-across reboots set TRANSMIT=false. To pin a known good published revision,
-replace the stable tag in `/etc/containers/systemd/thermostat.container` with
-its full Git commit tag, remove AutoUpdate, then run `sudo systemctl daemon-reload`
-and `sudo systemctl restart thermostat`. Restore the original settings after
-verifying a fix.
-
-## Development
-
-Run `./sh/bin/bazel test //project/thermostat/...` and
-`./sh/bin/bazel build //project/thermostat:push`. The push target only
-publishes when run. Protocol references include the
+Protocol references include the
 [AirGradient local API](https://github.com/Open-Air-Foundation/firmware-one-openair/blob/master/docs/local-server.md),
 [Midea field layout](https://api-docs.esphome.io/midea__data_8h_source),
 [IR encoding](https://api-docs.esphome.io/midea__protocol_8cpp_source) and
