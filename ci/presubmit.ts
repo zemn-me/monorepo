@@ -33,19 +33,6 @@ const cmd = new Command('presubmit')
 		// this is placed first since it builds everything in parallel
 		// so serial operations coming after take 0 time to build.
 		if (!o.skipBazelTests) {
-			await Task('Verify all ten journal browser runs before removing this temporary check.')(
-				Bazel.Bazel(
-					cwd,
-					'test',
-					`--config=${process.env['BAZEL_CI_CONFIG'] ?? 'ci'}`,
-					'--runs_per_test=10',
-					'--nocache_test_results',
-					'--flaky_test_attempts=1',
-					'--noruns_per_test_detects_flakes',
-					'--test_summary=detailed',
-					'//project/me/zemn/testing/journal:journal_test'
-				)
-			);
 			await Task('Test all bazel code works.')(
 				Bazel.Bazel(
 					cwd,
