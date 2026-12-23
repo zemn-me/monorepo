@@ -152,6 +152,7 @@ try {
 		AWS_CA_BUNDLE: config.certificate,
 		SSL_CERT_FILE: config.certificate,
 		AWS_ENDPOINT_URL: gateway.endpoint,
+		AWS_EMULATOR_HOST: new URL(config.endpoint).host,
 		AWS_EC2_METADATA_DISABLED: 'true',
 		AWS_REGION: 'us-east-1',
 		AWS_DEFAULT_REGION: 'us-east-1',

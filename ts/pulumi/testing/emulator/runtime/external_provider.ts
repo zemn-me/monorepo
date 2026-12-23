@@ -46,18 +46,21 @@ async function createOutputs(urn: string, inputs: Record<string, unknown>) {
 	const interpreter = inputs['interpreter'];
 	if (
 		!Array.isArray(interpreter) ||
-		!interpreter.every(value => typeof value === 'string')
+		!interpreter.every(value => typeof value === 'string') ||
+		!interpreter[5] ||
+		!interpreter[6]
 	) {
 		throw new Error(`Invalid image publisher interpreter: ${urn}`);
 	}
 	const repository = new URL(`https://${interpreter[5]}`);
-	// External GHCR publication has no emulated AWS resources to seed.
-	if (repository.origin === 'https://ghcr.io') return result;
-	if (
-		repository.hostname !== '127.0.0.1' &&
-		!/^\d{12}\.dkr\.ecr\.us-east-1\.localhost$/.test(repository.host)
-	)
-		throw new Error('Expected emulator registry');
+	const endpoint = URL.parse(process.env['AWS_ENDPOINT_URL'] ?? '');
+	// ECR can advertise its local registry name, the gateway or the upstream.
+	const isEmulatedEcr =
+		/^\d{12}\.dkr\.ecr\.us-east-1\.localhost$/.test(repository.host) ||
+		repository.host === endpoint?.host ||
+		repository.host === process.env['AWS_EMULATOR_HOST'];
+	if (!isEmulatedEcr) return result;
+	if (!endpoint) throw new Error('Missing AWS emulator endpoint');
 	// The emulator cannot accept OCI uploads. Seed its real ECR metadata with a
 	// synthetic manifest so Lambda provisioning still uses the real AWS provider.
 	const configBlob = JSON.stringify({
@@ -81,8 +84,6 @@ async function createOutputs(urn: string, inputs: Record<string, unknown>) {
 		},
 		layers: [],
 	});
-	const endpoint = new URL(process.env['AWS_ENDPOINT_URL'] ?? '');
-
 	const date = new Date().toISOString().replace(/[:-]|\.\d{3}/g, '');
 	const day = date.slice(0, 8);
 	const api = async (action: string, input: unknown) => {
