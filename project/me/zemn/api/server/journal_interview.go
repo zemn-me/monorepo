@@ -29,6 +29,7 @@ You have a long memory for the people in my stories. You’re as curious about w
 Please save both sides of this interview in my journal.`
 
 func (s *Server) addInterviewTools(server *mcp.Server) {
+	s.addInterviewRecordingTools(server)
 	server.AddPrompt(&mcp.Prompt{
 		Name: "journal_interview", Description: "Meet the Humanist for a new oral history interview and save both speakers’ words.",
 	}, func(context.Context, *mcp.GetPromptRequest) (*mcp.GetPromptResult, error) {
@@ -42,7 +43,7 @@ func (s *Server) addInterviewTools(server *mcp.Server) {
 	}, s.startInterview)
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "append_interview_turn", Annotations: &mcp.ToolAnnotations{DestructiveHint: ptr(false), IdempotentHint: true, OpenWorldHint: ptr(false)},
-		Description: "Save the next on-record utterance verbatim using the returned id and next_turn as number. Omit off-record speech and tool output. Retry with the identical number and words. Stop appending when done.",
+		Description: "Save the next on-record utterance verbatim using the returned id and next_turn as number. Omit off-record speech and tool output. Retry with the identical number and words. Stop appending when done. For paired audio, also call stop_interview_recording and check for acknowledgement.",
 	}, s.appendInterviewTurn)
 }
 

@@ -795,6 +795,10 @@ components:
       description: Versioned metadata document stored alongside journal audio. Browser recordingStartedAt takes precedence over container metadata.
       required: [schemaVersion, id, recordedAt, timeZone, contentType, audioKey, status]
       properties:
+        stereoInterview:
+          type: boolean
+          description: Microphone on the left and interviewer on the right. Only the microphone is used for diary transcription.
+          x-go-type-skip-optional-pointer: true
         recordingStartedAt:
           type: string
           format: date-time
@@ -847,6 +851,12 @@ components:
           description: Recording label, retained across recording-date corrections independently of generated analysis.
           x-oapi-codegen-extra-tags:
             dynamodbav: 'title,omitempty'
+        stereoInterview:
+          type: boolean
+          description: Microphone on the left and interviewer on the right. Only the microphone is used for diary transcription.
+          x-go-type-skip-optional-pointer: true
+          x-oapi-codegen-extra-tags:
+            dynamodbav: 'stereo_interview,omitempty'
         recordingStartedAt:
           type: string
           format: date-time
@@ -1001,6 +1011,10 @@ components:
         title:
           type: string
           description: Recording label, retained across recording-date corrections independently of generated analysis.
+        stereoInterview:
+          type: boolean
+          description: Microphone on the left and interviewer on the right. Only the microphone is used for diary transcription.
+          x-go-type-skip-optional-pointer: true
         recordingStartedAt:
           type: string
           format: date-time
@@ -1170,10 +1184,34 @@ components:
             $ref: '#/components/schemas/JournalWikiIndexEntry'
         curation:
           $ref: '#/components/schemas/JournalCurationStatus'
+    InterviewRecorderReport:
+      type: object
+      required: [requestId, recorderId, phase, bytes, micSignal, tabSignal]
+      properties:
+        requestId:
+          type: string
+          format: uuid
+        recorderId:
+          type: string
+          format: uuid
+        phase:
+          type: string
+          enum: [starting, recording, paused, stopped, discarded, failed]
+        bytes:
+          type: integer
+          minimum: 0
+        micSignal:
+          type: boolean
+        tabSignal:
+          type: boolean
     JournalEntryCreate:
       type: object
       required: [contentType, recordedAt, timeZone]
       properties:
+        stereoInterview:
+          type: boolean
+          description: Microphone on the left and interviewer on the right. Only the microphone is used for diary transcription.
+          x-go-type-skip-optional-pointer: true
         recordingStartedAt:
           type: string
           format: date-time
@@ -3146,6 +3184,26 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+  /journal/interview/recorder:
+    post:
+      summary: Report browser capture health and check for a stop request.
+      security:
+        - OIDC: [journal_write]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InterviewRecorderReport'
+      responses:
+        "200":
+          description: True when the browser must stop capturing and retain the recording.
+          content:
+            application/json:
+              schema:
+                type: boolean
+        "409":
+          description: Recording link expired or claimed by another recorder.
   /journal/entries:
     get:
       summary: List upload confirmation and processing metadata without journal content.

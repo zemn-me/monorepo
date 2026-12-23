@@ -137,6 +137,7 @@ export function useRecordingQueue(options: QueueOptions) {
 						try {
 							const entry = await current.current.upload({
 								recordingStartedAt: draft.recordingStartedAt,
+								stereoInterview: draft.stereoInterview,
 								file,
 								contentType: draft.contentType,
 								recordedAt: draft.recordedAt,

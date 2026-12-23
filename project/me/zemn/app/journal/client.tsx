@@ -4,6 +4,7 @@ import {
 	faBookOpen,
 	faCalendarDays,
 	faChevronDown,
+	faComments,
 	faEllipsis,
 	faMicrophone,
 	faPause,
@@ -85,6 +86,7 @@ import { ZEMN_ME_API_BASE } from '#root/project/me/zemn/constants/constants.js';
 import { useSessionClaims } from '#root/project/me/zemn/hook/server_session.js';
 import {
 	useDeleteJournalEntry,
+	useFetchClient,
 	useGetJournal,
 	useGetJournalUploads,
 	useGetJournalWikiIndex,
@@ -679,7 +681,10 @@ function EntryCard({
 		recordedDate: string
 	) => Promise<void>;
 }) {
-	const title = entry.title ?? entry.summary?.title ?? 'Voice note';
+	const title =
+		entry.title ??
+		entry.summary?.title ??
+		(entry.stereoInterview ? 'Interview' : 'Voice note');
 	return (
 		<article
 			aria-labelledby={`entry-title-${entry.id}`}
@@ -2232,6 +2237,7 @@ export function JournalReaderLayout() {
 		[updateEntryDate]
 	);
 	const resetCreateEntry = createEntry.reset;
+	const interviewDialog = useRef<HTMLDialogElement>(null);
 	const recorder = useRef<RecordingSession | undefined>(undefined);
 	const [recordingBusy, setRecordingBusy] = useState(false);
 	const [recordingElapsed, setRecordingElapsed] = useState(0);
@@ -2413,7 +2419,27 @@ export function JournalReaderLayout() {
 		};
 	}, [hasWriteScope, submitFiles]);
 
-	const startRecording = async () => {
+	const requestedRecording = selection.get('recordInterview');
+	const [pairedRequest, setPairedRequest] = useState<string>();
+	const api = useFetchClient(
+		idToken(
+			value => value,
+			() => undefined,
+			() => undefined
+		)
+	);
+	const latestAPI = useRef(api);
+	latestAPI.current = api;
+	useEffect(() => {
+		if (!requestedRecording || !hasWriteScope || !owner || recorder.current)
+			return;
+		setPairedRequest(requestedRecording);
+		interviewDialog.current?.showModal();
+	}, [requestedRecording, hasWriteScope, owner]);
+	const startRecording = async (
+		mode: 'note' | 'interview',
+		requestId?: string
+	) => {
 		resetSubmission();
 		setRecordingLocationError(undefined);
 		if (!owner) {
@@ -2423,26 +2449,48 @@ export function JournalReaderLayout() {
 		setRecordingBusy(true);
 		let session: RecordingSession | undefined;
 		try {
-			session = await startLocalRecording(owner, {
-				tick: (elapsed, paused) => {
-					setRecordingElapsed(elapsed);
-					setRecordingPaused(paused);
+			session = await startLocalRecording(
+				owner,
+				{
+					report: requestId
+						? async health => {
+								if (currentOwner.current !== owner) return true;
+								const result = await latestAPI.current.POST(
+									'/journal/interview/recorder',
+									{
+										body: { requestId, ...health },
+										signal: AbortSignal.timeout(4000),
+									}
+								);
+								if (result.response.status === 409) return true;
+								if (typeof result.data !== 'boolean')
+									throw new Error(
+										'Could not contact the interview recorder. Request a fresh link and try again.'
+									);
+								return result.data;
+							}
+						: undefined,
+					tick: (elapsed, paused) => {
+						setRecordingElapsed(elapsed);
+						setRecordingPaused(paused);
+					},
+					locationError: message => {
+						if (currentOwner.current === owner)
+							setRecordingLocationError(message);
+					},
+					finished: (draft, durable, message) => {
+						if (recorder.current === session) {
+							recorder.current = undefined;
+							setRecordingStream(undefined);
+							setRecordingBusy(false);
+						}
+						if (message) setRecordingError(message);
+						if (draft) void keepRecording(draft, durable);
+						else void refreshRecordings();
+					},
 				},
-				locationError: message => {
-					if (currentOwner.current === owner)
-						setRecordingLocationError(message);
-				},
-				finished: (draft, durable, message) => {
-					if (recorder.current === session) {
-						recorder.current = undefined;
-						setRecordingStream(undefined);
-						setRecordingBusy(false);
-					}
-					if (message) setRecordingError(message);
-					if (draft) void keepRecording(draft, durable);
-					else void refreshRecordings();
-				},
-			});
+				mode
+			);
 			if (currentOwner.current !== owner) {
 				session.stop();
 				return;
@@ -2482,6 +2530,23 @@ export function JournalReaderLayout() {
 			data-uploading={queue.syncing ? '' : undefined}
 		>
 			{!recordingStream && (
+				<button
+					aria-haspopup="dialog"
+					aria-label="Record interview"
+					className={style.interviewButton}
+					disabled={recordingBusy}
+					onClick={() => {
+						setPairedRequest(undefined);
+						interviewDialog.current?.showModal();
+					}}
+					title="Record interview"
+					type="button"
+				>
+					<FontAwesomeIcon aria-hidden="true" icon={faComments} />
+					<span>Record interview</span>
+				</button>
+			)}
+			{!recordingStream && (
 				<label className={style.uploadButton} title="Import voice memo">
 					<FontAwesomeIcon icon={faUpload} />
 					{queue.syncing && (
@@ -2519,7 +2584,9 @@ export function JournalReaderLayout() {
 				className={`${style.recordButton} ${recording ? style.submitButton : ''}`}
 				disabled={recordingBusy}
 				onClick={
-					recording ? () => endRecording('submit') : startRecording
+					recording
+						? () => endRecording('submit')
+						: () => void startRecording('note')
 				}
 				title={recording ? 'Stop and upload' : 'Record a note'}
 				type="button"
@@ -2587,6 +2654,58 @@ export function JournalReaderLayout() {
 			data-journal-drop-active={draggingFile || undefined}
 			data-journal-page=""
 		>
+			{hasWriteScope && (
+				<dialog
+					className={style.interviewDialog}
+					ref={interviewDialog}
+					onClose={() => setPairedRequest(undefined)}
+					aria-labelledby="interview-title"
+				>
+					<h2 id="interview-title">Record interview</h2>
+					<p>
+						Open ChatGPT Voice in another tab in desktop Chrome.
+						Wear headphones so your microphone only picks up your
+						voice.
+					</p>
+					<p>
+						Choose the ChatGPT tab, turn on{' '}
+						<strong>Share tab audio</strong> and allow microphone
+						access. Recording starts as soon as you grant access.
+					</p>
+					<p>
+						The journal saves audio only. Your microphone is on the
+						left, the tab on the right. Only the microphone goes
+						into your diary transcript.
+					</p>
+					{pairedRequest && (
+						<p>
+							<strong>Paired with your interviewer.</strong> It
+							can see recording status, byte count and whether
+							each input has made sound, and can stop this
+							recording. If the journal loses contact, recording
+							stops automatically.
+						</p>
+					)}
+					<div>
+						<button
+							type="button"
+							className={style.cancelButton}
+							onClick={() => interviewDialog.current?.close()}
+						>
+							Cancel
+						</button>
+						<button
+							type="button"
+							onClick={() => {
+								interviewDialog.current?.close();
+								void startRecording('interview', pairedRequest);
+							}}
+						>
+							Choose tab
+						</button>
+					</div>
+				</dialog>
+			)}
 			{draggingFile && (
 				<div className={style.dropOverlay} role="status">
 					<FontAwesomeIcon icon={faUpload} />

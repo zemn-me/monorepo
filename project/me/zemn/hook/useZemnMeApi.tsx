@@ -1,4 +1,3 @@
-import { fetchCalendarICal } from './calendar_ical.js';
 import {
 	type QueryClient,
 	useInfiniteQuery,
@@ -29,6 +28,7 @@ import {
 import { useQueryFuture } from '#root/ts/future/react-query/useQuery.js';
 import { noop } from '#root/ts/noop.js';
 import { watchOutParseIdToken } from '#root/ts/oidc/oidc.js';
+import { fetchCalendarICal } from './calendar_ical.js';
 
 export type AnalyticsEvent =
 	paths['/analytics/beacon']['post']['requestBody']['content']['application/json'];
@@ -1053,6 +1053,7 @@ export function useGetJournalWikiPage<A, B>(
 
 export interface JournalAudioUpload {
 	readonly recordingStartedAt?: string;
+	readonly stereoInterview?: boolean;
 	readonly file: Blob;
 	readonly onProgress?: (progress: number | undefined) => void;
 	readonly contentType: components['schemas']['JournalEntryCreate']['contentType'];
@@ -1073,6 +1074,7 @@ export function usePostJournalEntry<A, B>(id_token: Future<string, A, B>) {
 					signal: AbortSignal.timeout(30_000),
 					body: {
 						recordingStartedAt: upload.recordingStartedAt,
+						stereoInterview: upload.stereoInterview,
 						contentType: upload.contentType,
 						recordedAt: upload.recordedAt,
 						location: upload.location,

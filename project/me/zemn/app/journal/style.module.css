@@ -270,6 +270,7 @@ details[open] > .mapPin > b {
 }
 
 .recorder button,
+.interviewDialog button,
 .signIn,
 .uploadButton {
 	align-items: center;
@@ -298,6 +299,7 @@ details[open] > .mapPin > b {
 }
 
 .recorder button,
+.interviewDialog button,
 .uploadButton {
 	block-size: max(44px, 2.75rem);
 	border-radius: 999px;
@@ -318,10 +320,73 @@ details[open] > .mapPin > b {
 	color: white;
 }
 
-.recorder .cancelButton {
+.recorder .cancelButton,
+.interviewDialog .cancelButton {
 	background: transparent;
 	border-color: currentColor;
 	color: inherit;
+}
+
+.recorder .interviewButton {
+	background: transparent;
+	border-color: var(--journal-line);
+	color: var(--foreground-color);
+}
+
+.interviewButton:hover {
+	background: var(--journal-surface);
+}
+
+.interviewDialog {
+	background: var(--background-color);
+	border: 1px solid var(--journal-line);
+	border-radius: 1rem;
+	box-sizing: border-box;
+	color: var(--foreground-color);
+	inline-size: min(26rem, 92vw);
+	padding: 1.5rem;
+}
+
+.interviewDialog::backdrop {
+	background: rgb(0 0 0 / 45%);
+}
+
+.interviewDialog h2 {
+	font-size: 1.25rem;
+	margin: 0;
+}
+
+.interviewDialog p {
+	color: var(--journal-muted);
+	font-size: 1rem;
+	line-height: 1.5;
+	margin-block: 1rem;
+	max-width: none;
+}
+
+.interviewDialog > div {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.5rem;
+	justify-content: flex-end;
+}
+
+.interviewDialog button {
+	inline-size: auto;
+	padding-inline: 1rem;
+}
+
+@media (min-width: 45rem) {
+	.recorder .interviewButton {
+		inline-size: auto;
+		padding-inline: 1rem;
+	}
+}
+
+@media (width < 45rem) {
+	.interviewButton span {
+		display: none;
+	}
 }
 
 .recordButton {

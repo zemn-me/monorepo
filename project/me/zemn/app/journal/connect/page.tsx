@@ -113,6 +113,9 @@ export default function JournalConnectPage() {
 									and read interviews saved under its client
 									ID. It supplies the speaker labels. Saved
 									turns cannot be edited or deleted here.
+									This connection can request, monitor and
+									stop a recording you pair in the journal.
+									You choose what to share each time.
 								</p>
 							) : null}
 							<p>
