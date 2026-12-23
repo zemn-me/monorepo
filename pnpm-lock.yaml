@@ -551,8 +551,8 @@ importers:
         specifier: 7.1.2
         version: 7.1.2
       '@typescript/typescript-linux-ppc64':
-        specifier: 7.0.2
-        version: 7.0.2
+        specifier: 7.1.2
+        version: 7.1.2
       '@typescript/typescript-linux-riscv64':
         specifier: 7.1.2
         version: 7.1.2
@@ -4045,12 +4045,6 @@ packages:
     resolution: {integrity: sha512-XOOBsphHfdsTli6N7YE7NjkEVimdEABnlM1uebgI7nkmPJfJNjWcx9+y90UnKL/vY6w84XriVtClZySTb4VUTQ==}
     engines: {node: '>=16.20.0'}
     cpu: [mips64el]
-    os: [linux]
-
-  '@typescript/typescript-linux-ppc64@7.0.2':
-    resolution: {integrity: sha512-DORx5b3sd/4S7eayxm4FQv+A7CrkUIGRaHiwI8oiHTAI1fAPWhF4J0vAlkC8biAlHSVVwxMQ3tjZ2/DVbnQiiA==}
-    engines: {node: '>=16.20.0'}
-    cpu: [ppc64]
     os: [linux]
 
   '@typescript/typescript-linux-ppc64@7.1.2':
@@ -13082,9 +13076,6 @@ snapshots:
     optional: true
 
   '@typescript/typescript-linux-mips64el@7.1.2':
-    optional: true
-
-  '@typescript/typescript-linux-ppc64@7.0.2':
     optional: true
 
   '@typescript/typescript-linux-ppc64@7.1.2':
