@@ -18,7 +18,10 @@ class Appliance:
         self.state[:4] = bytes([0xC0, 1, 0x45, 50])
         self.state[11] = 98
         self.requests = []
-        self.bad_poll = False
+        self.next_poll = None
+
+    def state_frame(self):
+        return Command(FrameType.QUERY).tobytes(bytes(self.state))
 
     async def send(self, data):
         cmd = data[10:]
@@ -28,10 +31,10 @@ class Appliance:
         elif cmd[4] == 1:
             self.requests.append(("temperature", cmd[5]))
             self.state[11] = cmd[5]
-        elif self.bad_poll:
-            self.bad_poll = False
-            return [b"invalid"]
-        return [Command(FrameType.QUERY).tobytes(bytes(self.state))]
+        elif self.next_poll is not None:
+            frames, self.next_poll = self.next_poll, None
+            return frames
+        return [self.state_frame()]
 
 
 class ImageTest(unittest.IsolatedAsyncioTestCase):
@@ -72,6 +75,20 @@ class ImageTest(unittest.IsolatedAsyncioTestCase):
             await relay.release()
             self.assertEqual(appliance.state[8], 0)
 
+    async def test_cleanup_rejects_queued_state_before_invalid_reply(self):
+        ac = await local_ac(
+            dict(AC_IP="192.168.1.2", AC_ID="1", AC_VERSION="2", AC_PORT="6444")
+        )
+        device = ac._lan = Appliance()
+        relay = Relay(ac, True, pause=lambda _: asyncio.sleep(0))
+        await relay.report(22.5)
+        device.requests.clear()
+        # A power-on state was queued before the user switched the unit off.
+        device.next_poll = [device.state_frame(), b"invalid"]
+        device.state[1] = 0
+        await relay.release()
+        self.assertEqual(device.requests, [])
+
     async def test_local_session(self):
         logging.disable(logging.CRITICAL)
         ac = await local_ac(
@@ -81,7 +98,7 @@ class ImageTest(unittest.IsolatedAsyncioTestCase):
         relay = Relay(ac, True, pause=lambda _: asyncio.sleep(0))
         await relay.report(22.5)
         await relay.report(23)
-        device.bad_poll = True
+        device.next_poll = [b"invalid"]
         with self.assertRaises(Stop):
             await relay.report(24)
         await relay.release()

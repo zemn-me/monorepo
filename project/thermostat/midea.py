@@ -49,15 +49,23 @@ def preserve_fan_speed(ac):
 
 
 async def read(ac):
-    from msmart.device.AC.command import GetStateCommand, StateResponse
+    from msmart.device.AC.command import (
+        GetStateCommand,
+        InvalidResponseException,
+        Response,
+        StateResponse,
+    )
+    from msmart.frame import InvalidFrameException
 
-    # In this SDK refresh() can silently retain cached state after an invalid reply.
-    # Require an actual state packet, including after sending a temperature.
-    # The transport can prepend queued unsolicited packets to the reply.
-    replies = await ac._send_commands_get_responses(GetStateCommand())
-    if not replies or not isinstance(replies[-1], StateResponse):
+    # The SDK prepends queued frames and its high-level helper drops invalid
+    # replies. Never fall back to a queued power state when the poll failed.
+    frames = await ac._send_command(GetStateCommand())
+    try:
+        state = Response.construct(frames[-1])
+    except (IndexError, InvalidFrameException, InvalidResponseException):
+        raise Stop("No fresh AC state received.") from None
+    if not isinstance(state, StateResponse):
         raise Stop("No fresh AC state received.")
-    state = replies[-1]
     ac._update_state(state)
     if (ac.fan_speed, ac.swing_mode, ac.operational_mode) != (
         state.fan_speed,
