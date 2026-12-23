@@ -94,3 +94,7 @@ class ImageTest(unittest.IsolatedAsyncioTestCase):
                 ("settings", 1, 0x45, 50, 0),
             ],
         )
+
+
+if __name__ == "__main__":
+    unittest.main()

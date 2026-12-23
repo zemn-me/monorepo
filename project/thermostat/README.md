@@ -18,13 +18,13 @@ a trusted LAN. Check the sensor at its intended location away from vents.
    The workflow checks anonymous access. If GitHub creates a private package,
    set the thermostat package to public once and rerun the workflow.
    Site configuration and credentials stay outside the image.
-2. On a computer on the same LAN, install [uv](https://docs.astral.sh/uv/),
+2. On a computer on the same LAN, use the repository’s Bazel wrapper,
    [Butane](https://coreos.github.io/butane/) and, for a customised USB,
    [coreos-installer](https://coreos.github.io/coreos-installer/).
    Download the stable Fedora CoreOS x86-64 bare-metal live ISO. From
    the repository root, substitute the sensor IP and ISO path below.
 
-       uv run --locked --project project/thermostat -m project.thermostat.provision \
+       ./sh/bin/bazel run //project/thermostat:provision -- \
          --monitor 192.168.1.80 --iso ~/Downloads/fcos-live.iso \
          --out ~/thermostat-install --transmit
 
@@ -59,8 +59,9 @@ a trusted LAN. Check the sensor at its intended location away from vents.
 
 - The main workflow builds on project changes, weekly and on manual dispatch.
   A network-isolated image test exercises the installed SDK. Only main
-  publishes to GHCR under the Git revision and `stable`. The Dockerfile pins
-  both base images by digest and uv locks the SDK and transitive dependencies.
+  publishes to GHCR under the Git revision and `stable`. Bazel layers the
+  Python interpreter, locked dependencies and relay over a digest-pinned
+  distroless base.
   Renovate can advance those pins via PRs. A rebuild alone keeps the pins.
 - Podman checks `stable` daily. The root filesystem is read-only and the
   process runs as UID 65532. A new instance must read both devices and, when
@@ -90,12 +91,12 @@ a trusted LAN. Check the sensor at its intended location away from vents.
 
 ## Optional Wi-Fi probe
 
-Run the standalone [probe](wifi_probe.py) with [uv](https://docs.astral.sh/uv/)
+Run the [probe](wifi_probe.py) with Bazel
 from a computer on the AC's trusted LAN. No extra sensor, home hub, physical
 buttons or infrared equipment are needed. The AC must already be on Wi-Fi.
 
-    uv run project/thermostat/wifi_probe.py
-    uv run project/thermostat/wifi_probe.py --test
+    ./sh/bin/bazel run //project/thermostat:wifi_probe
+    ./sh/bin/bazel run //project/thermostat:wifi_probe -- --test
 
 The first command reads state only. The second also reads state before
 testing. Use it while present with the AC already running in Cool, Heat or
@@ -113,7 +114,7 @@ in a single command, so avoid concurrent changes. The probe attempts to
 switch Follow Me back off and verifies the result. If interrupted without
 confirmation, reconnect and run the recovery command on the same unit.
 
-    uv run project/thermostat/wifi_probe.py --reset
+    ./sh/bin/bazel run //project/thermostat:wifi_probe -- --reset
 
 Matching readings establish that the AC reports them. Confirm actual
 regulation and loss-of-signal behaviour separately before relying on this.
@@ -122,11 +123,13 @@ A mismatch is inconclusive. The probe runs independently of the service.
 ## Development
 
     ./sh/bin/bazel test //project/thermostat/...
-    docker build --platform linux/amd64 -t thermostat:test project/thermostat
+    ./sh/bin/bazel build //project/thermostat:image
+    ./sh/bin/bazel run //project/thermostat:load
+    docker run --rm -i --network=none --read-only --cap-drop=ALL thermostat:test - < project/thermostat/image_test.py
 
-The Docker build runs the SDK tests without network access after installing
-dependencies. The standalone probe has its own inline dependency pin for
-single-file use. Keep it aligned with the service when upgrading the SDK.
+The image targets Linux x86-64. Bazel builds it without a container daemon.
+The last two commands load and test it with Docker. CI runs these tests
+before publishing the same image with `//project/thermostat:push`.
 The separate Bazel target `//project/thermostat:ir_image` is experimental.
 The Wi-Fi workflow never publishes it.
 

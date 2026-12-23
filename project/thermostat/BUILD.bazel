@@ -1,10 +1,11 @@
 load("@io_bazel_rules_go//go:def.bzl", "go_test")
-load("@rules_oci//oci:defs.bzl", "oci_image", "oci_push")
+load("@rules_oci//oci:defs.bzl", "oci_image", "oci_load", "oci_push")
 load("@rules_pkg//pkg:tar.bzl", "pkg_tar")
 load("//bzl:rules.bzl", "bazel_lint")
 load("//go:rules.bzl", "go_binary", "go_library")
 load("//md:rules.bzl", "md_files")
-load("//py:rules.bzl", "py_test")
+load("//oci:py_layer.bzl", "py_oci_image")
+load("//py:rules.bzl", "py_binary", "py_library", "py_test")
 
 go_binary(
     name = "thermostat",
@@ -64,23 +65,96 @@ md_files(
 )
 
 # gazelle:python_extension disabled
-# uv supplies the pinned SDK to the installer and Docker build.
+# Keep the CLI entry points separate from the library used by the SDK tests.
+py_library(
+    name = "midea",
+    srcs = ["wifi_probe.py"],
+    deps = ["@pip//msmart_ng"],
+)
+
+py_library(
+    name = "relay_lib",
+    srcs = ["relay.py"],
+    deps = [
+        ":midea",
+        "@pip//httpx",
+        "@pip//msmart_ng",
+    ],
+)
+
+py_binary(
+    name = "relay",
+    srcs = ["relay.py"],
+    main = "relay.py",
+    deps = [":relay_lib"],
+)
+
+py_binary(
+    name = "provision",
+    srcs = ["provision.py"],
+    data = ["appliance.bu"],
+    main = "provision.py",
+    deps = [":midea"],
+)
+
+py_binary(
+    name = "wifi_probe",
+    srcs = ["wifi_probe.py"],
+    main = "wifi_probe.py",
+    deps = ["@pip//msmart_ng"],
+)
+
 py_test(
     name = "wifi_probe_test",
-    srcs = [
-        "wifi_probe.py",
-        "wifi_probe_test.py",
-    ],
-    main = "wifi_probe_test.py",
+    srcs = ["wifi_probe_test.py"],
+    deps = [":midea"],
 )
 
 py_test(
     name = "relay_test",
     srcs = [
         "provision.py",
-        "relay.py",
         "relay_test.py",
-        "wifi_probe.py",
     ],
     main = "relay_test.py",
+    deps = [
+        ":midea",
+        ":relay_lib",
+    ],
+)
+
+py_test(
+    name = "image_test",
+    srcs = ["image_test.py"],
+    deps = [
+        ":midea",
+        ":relay_lib",
+        "@pip//httpx",
+        "@pip//msmart_ng",
+    ],
+)
+
+py_oci_image(
+    name = "image",
+    base = "@distroless_cc_debian12_linux_amd64",
+    binary = ":relay",
+    labels = {"org.opencontainers.image.source": "https://github.com/zemn-me/monorepo"},
+    main_module = "project.thermostat.relay",
+    target_compatible_with = [
+        "@platforms//os:linux",
+        "@platforms//cpu:x86_64",
+    ],
+    user = "65532:65532",
+)
+
+oci_load(
+    name = "load",
+    image = ":image",
+    repo_tags = ["thermostat:test"],
+)
+
+oci_push(
+    name = "push",
+    image = ":image",
+    repository = "ghcr.io/zemn-me/thermostat",
 )

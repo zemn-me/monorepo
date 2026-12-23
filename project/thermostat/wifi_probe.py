@@ -1,7 +1,3 @@
-# /// script
-# requires-python = ">=3.11"
-# dependencies = ["msmart-ng==2026.11.1"]
-# ///
 """Check whether a Midea AC reports external temperatures over its LAN interface."""
 
 import argparse
