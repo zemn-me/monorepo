@@ -17,6 +17,7 @@ go_binary(
 pkg_tar(
     name = "rootfs",
     srcs = [":thermostat"],
+    extension = "tar.gz",
     mode = "0555",
 )
 
