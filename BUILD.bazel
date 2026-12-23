@@ -97,8 +97,8 @@ ts_config(
 
 js_library(
     name = "base_defs",
-    srcs = ["Global.d.ts"],  # keep
-    deps = [],  # keep
+    srcs = ["Global.d.ts"],
+    deps = [],
 )
 
 exports_files(
@@ -307,6 +307,13 @@ py_venv(
         "//project/thermostat:provision",
         "//project/thermostat:relay",
         "//project/thermostat:wifi_probe",
+        "//project/tiberian_sun/assets:package_data",
+        "//project/tiberian_sun/assets:package_data_lib",
+        "//project/tiberian_sun/web:build_engine",
+        "//project/tiberian_sun/web:build_engine_lib",
+        "//project/vanilla_conquer/assets:package_cinematics",
+        "//project/vanilla_conquer/assets:package_data",
+        "//project/vanilla_conquer/web:build_engine",
         "//py",
         "//py/ci",
         "//py/ci:check_provider_rollback",

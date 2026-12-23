@@ -6,7 +6,10 @@ package(default_visibility = ["//ts/pulumi/shadwell.im:__subpackages__"])
 
 remix_project(
     name = "remix",
-    srcs = ["//project/im/shadwell/luke/app"],
+    srcs = [
+        "//project/im/shadwell/luke/app",
+        "//project/im/shadwell/luke/app/wikitree",
+    ],
 )
 
 # bazel run //project/im/shadwell/luke

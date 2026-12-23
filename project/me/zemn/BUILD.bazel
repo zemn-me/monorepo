@@ -12,6 +12,7 @@ exports_files(
 )
 
 # gazelle:exclude index.ts
+# gazelle:resolve typescript #root/project/me/zemn/bio/priority.json //project/me/zemn/bio:priority_json
 
 ts_project(
     name = "ts",

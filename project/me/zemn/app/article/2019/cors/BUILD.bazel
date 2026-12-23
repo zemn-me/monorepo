@@ -13,7 +13,7 @@ ts_project(
         "//:node_modules/@types/node",
         "//:node_modules/@types/react",
         "//:node_modules/react",
-        "//mdx/article/2019/cors:cors_js",  # keep
+        "//mdx/article/2019/cors:cors_js",
         "//project/me/zemn/components/Article",
         "//ts/remix",
     ],

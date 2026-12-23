@@ -1,6 +1,6 @@
-# gazelle:exclude build_engine.py
-# gazelle:exclude reproducibility_test.py
 # gazelle:resolve py project.tiberian_sun.web.build_engine //project/tiberian_sun/web:build_engine_lib
+# gazelle:python_library_naming_convention build_engine_lib
+# gazelle:exclude reproducibility_test.py
 
 load("//bzl:rules.bzl", "bazel_lint")
 load("//py:rules.bzl", "py_binary", "py_library", "py_test")
@@ -35,14 +35,15 @@ config_setting(
 
 py_binary(
     name = "build_engine",
-    srcs = ["build_engine.py"],  # keep
+    srcs = ["build_engine.py"],
     main = "build_engine.py",
     visibility = ["//:__subpackages__"],
 )
 
 py_library(
     name = "build_engine_lib",
-    srcs = ["build_engine.py"],  # keep
+    srcs = ["build_engine.py"],
+    visibility = ["//:__subpackages__"],
 )
 
 py_test(

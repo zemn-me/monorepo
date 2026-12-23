@@ -245,7 +245,7 @@ go_test(
     srcs = [
         "ddb_contract_test.go",
         "in_memory_ddb_test.go",
-    ],  # keep
+    ],
     embed = [":server"],
     tags = ["manual"],
     deps = [
@@ -268,7 +268,7 @@ quiet_service_test(
 
 go_test(
     name = "journal_worker_integration_bin",
-    srcs = ["journal_worker_integration_test.go"],  # keep
+    srcs = ["journal_worker_integration_test.go"],
     embed = [":server"],
     tags = ["manual"],
     deps = [

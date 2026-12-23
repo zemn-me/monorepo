@@ -1,4 +1,4 @@
-# gazelle:exclude build_engine.py
+# gazelle:python_generation_mode file
 # gazelle:exclude reproducibility_test.py
 load("//bzl:rules.bzl", "bazel_lint")
 load("//py:rules.bzl", "py_binary")
@@ -33,7 +33,7 @@ config_setting(
 
 py_binary(
     name = "build_engine",
-    srcs = ["build_engine.py"],  # keep
+    srcs = ["build_engine.py"],
     main = "build_engine.py",
     visibility = ["//:__subpackages__"],
 )
