@@ -101,12 +101,13 @@ access and interviews** on a new connection. Read-only grants cannot discover
 or invoke the interview tools. The account must still have both journal read
 and write access. The client gains no permission to edit source recordings.
 
-Choose the `journal_interview` MCP prompt in a client that supports prompts.
-Otherwise ask the client to interview you using the following steps.
+The `journal_interview` prompt introduces an oral historian with a long memory,
+a dry wit and an interest in what the diarist leaves unsaid. The tool
+descriptions handle persistence independently of the interviewer's persona.
+Clients can also use the tools directly.
 
 1. Call `resume_interview` with `{}`. Read the latest state and up to six recent
-   turns. Check the open question against newer diary entries before asking it.
-   Start with one concrete detail and give the speaker time to answer.
+   turns. The state includes the revision for the next write.
 2. Call `append_interview_turn` for each on-record utterance, supplying the
    current `revision`, a `speaker` of `user` or `interviewer`, and `text` up to
    16 KiB. Each successful write returns the updated state. Ask the speaker
