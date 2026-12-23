@@ -12,6 +12,7 @@ export interface LocalRecording {
 	readonly state: 'recording' | 'queued' | 'uploaded';
 	readonly remoteEntryID?: string;
 	readonly recordingStartedAt?: string;
+	readonly stereoInterview?: boolean;
 	readonly uploadedAt?: number;
 }
 

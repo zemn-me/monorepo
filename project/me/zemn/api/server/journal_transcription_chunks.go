@@ -25,17 +25,17 @@ const (
 // Small uploads retain their original format. Large containers must be decoded,
 // not sliced at byte offsets: later MediaRecorder fragments lack container headers.
 func (o *openAIJournalAI) Transcribe(ctx context.Context, audio io.Reader, contentType string) (JournalTranscriptionResult, error) {
-	return o.TranscribeWithProgress(ctx, audio, contentType, func(int, int) error { return nil })
+	return o.TranscribeWithProgress(ctx, audio, contentType, false, func(int, int) error { return nil })
 }
 
 // The callback is serialized, including when chunks finish out of order.
-func (o *openAIJournalAI) TranscribeWithProgress(ctx context.Context, audio io.Reader, contentType string, report func(completed, total int) error) (JournalTranscriptionResult, error) {
+func (o *openAIJournalAI) TranscribeWithProgress(ctx context.Context, audio io.Reader, contentType string, stereoInterview bool, report func(completed, total int) error) (JournalTranscriptionResult, error) {
 
 	prefix, err := io.ReadAll(io.LimitReader(audio, journalTranscriptionFileBytes+1))
 	if err != nil {
 		return JournalTranscriptionResult{}, err
 	}
-	if len(prefix) <= journalTranscriptionFileBytes {
+	if !stereoInterview && len(prefix) <= journalTranscriptionFileBytes {
 		result, err := o.transcribeFile(ctx, bytes.NewReader(prefix), contentType, false)
 		if err == nil {
 			err = report(1, 1)
@@ -59,7 +59,7 @@ func (o *openAIJournalAI) TranscribeWithProgress(ctx context.Context, audio io.R
 	if err := source.Close(); err != nil {
 		return JournalTranscriptionResult{}, err
 	}
-	return o.transcribeLargeFileWithProgress(ctx, source.Name(), report)
+	return o.transcribeLargeFileWithProgress(ctx, source.Name(), stereoInterview, report)
 }
 
 type journalChunkTranscript struct {
@@ -69,10 +69,10 @@ type journalChunkTranscript struct {
 }
 
 func (o *openAIJournalAI) transcribeLargeFile(ctx context.Context, source string) (JournalTranscriptionResult, error) {
-	return o.transcribeLargeFileWithProgress(ctx, source, func(int, int) error { return nil })
+	return o.transcribeLargeFileWithProgress(ctx, source, false, func(int, int) error { return nil })
 }
 
-func (o *openAIJournalAI) transcribeLargeFileWithProgress(ctx context.Context, source string, report func(completed, total int) error) (JournalTranscriptionResult, error) {
+func (o *openAIJournalAI) transcribeLargeFileWithProgress(ctx context.Context, source string, stereoInterview bool, report func(completed, total int) error) (JournalTranscriptionResult, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	executable := o.ffmpegPath
@@ -81,11 +81,17 @@ func (o *openAIJournalAI) transcribeLargeFileWithProgress(ctx context.Context, s
 	}
 	// The worker processes uploaded media only. Disable network protocols and
 	// playlist/concat demuxers so containers cannot fetch other resources.
+	filter := "aresample=async=1:first_pts=0"
+	if stereoInterview {
+		// Keep the original stereo object for playback. Never mix the interviewer's
+		// questions into diary evidence, even for a short recording.
+		filter = "pan=mono|c0=c0," + filter
+	}
 	command := exec.CommandContext(ctx, executable,
 		"-nostdin", "-hide_banner", "-loglevel", "error", "-xerror",
 		"-protocol_whitelist", "file,pipe", "-format_whitelist", "mov,matroska,webm,ogg,wav,mp3,aac",
 		"-i", source, "-map", "0:a:0", "-vn", "-threads", "1",
-		"-af", "aresample=async=1:first_pts=0",
+		"-af", filter,
 		"-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", "-f", "s16le", "pipe:1")
 	var diagnostic limitedJournalDiagnostic
 	command.Stderr = &diagnostic

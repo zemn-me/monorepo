@@ -34,7 +34,7 @@ class Recorder {
 	resume() {
 		this.state = 'recording';
 	}
-	requestData() {}
+	requestData() { /* Chunks are emitted explicitly by each test. */ }
 	chunk(text: string | Blob) {
 		this.ondataavailable?.({
 			data: typeof text === 'string' ? new Blob([text]) : text,
@@ -338,4 +338,138 @@ it('ignores location permission responses after a recording is discarded', async
 	} as GeolocationPosition);
 	await Promise.resolve();
 	expect(save.mock.calls).toHaveLength(count);
+});
+
+const originalContext = Object.getOwnPropertyDescriptor(
+	globalThis,
+	'AudioContext'
+);
+afterEach(() => restore(globalThis, 'AudioContext', originalContext));
+
+function interviewDevices(surface = 'browser', audio = true) {
+	const track = (kind: string) =>
+		Object.assign(new EventTarget(), {
+			kind,
+			enabled: true,
+			stop: jest.fn(),
+			getSettings: () => ({ displaySurface: surface }),
+		});
+	const video = track('video');
+	const tab = track('audio');
+	const mic = track('audio');
+	const output = track('audio');
+	const microphone = jest.fn(async () => ({ getTracks: () => [mic] }));
+	Object.assign(navigator.mediaDevices, {
+		getDisplayMedia: async () => ({
+			getVideoTracks: () => [video],
+			getAudioTracks: () => (audio ? [tab] : []),
+			getTracks: () => (audio ? [video, tab] : [video]),
+		}),
+		getUserMedia: microphone,
+	});
+	const close = jest.fn();
+	const connect = jest.fn();
+	const stereo = { connect: jest.fn() };
+	Object.defineProperty(globalThis, 'AudioContext', {
+		configurable: true,
+		value: class {
+			close = close;
+			createChannelMerger() {
+				return stereo;
+			}
+			createMediaStreamSource(source: { getTracks(): unknown[] }) {
+				return {
+					connect: (...args: unknown[]) =>
+						connect(source.getTracks().at(-1), ...args),
+				};
+			}
+			createMediaStreamDestination() {
+				return { stream: { getTracks: () => [output] } };
+			}
+		},
+	});
+	return { video, tab, mic, output, close, connect, stereo, microphone };
+}
+
+it('keeps mic left and tab right, pauses both, and saves when sharing ends', async () => {
+	const { video, tab, mic, output, close, connect, stereo } =
+		interviewDevices();
+	const finished = jest.fn();
+	const session = await startLocalRecording(
+		'owner',
+		{ tick: jest.fn(), finished },
+		'interview'
+	);
+	expect(session.stream.getTracks()).toEqual([output]);
+	expect(connect.mock.calls).toEqual([
+		[mic, stereo, 0, 0],
+		[tab, stereo, 0, 1],
+	]);
+	session.togglePause();
+	expect([mic.enabled, tab.enabled, video.enabled]).toEqual([
+		false,
+		false,
+		false,
+	]);
+	session.togglePause();
+	expect([mic.enabled, tab.enabled, video.enabled]).toEqual([
+		true,
+		true,
+		false,
+	]);
+	video.dispatchEvent(new Event('ended'));
+	await session.done;
+	expect(finished).toHaveBeenCalledWith(
+		expect.objectContaining({ stereoInterview: true, state: 'queued' }),
+		true,
+		expect.stringContaining('stopped')
+	);
+	for (const track of [mic, tab, video, output])
+		expect(track.stop).toHaveBeenCalledTimes(1);
+	expect(close).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+	['monitor', true],
+	['window', true],
+	['browser', false],
+] as const)(
+	'rejects %s with audio=%s before opening the microphone',
+	async (surface, audio) => {
+		const { video, microphone } = interviewDevices(surface, audio);
+		await expect(
+			startLocalRecording(
+				'owner',
+				{ tick: jest.fn(), finished: jest.fn() },
+				'interview'
+			)
+		).rejects.toThrow('Share tab audio');
+		expect(video.stop).toHaveBeenCalled();
+		expect(microphone).not.toHaveBeenCalled();
+		expect(save).not.toHaveBeenCalled();
+	}
+);
+
+it('releases tab sharing on mic denial and all inputs on discard', async () => {
+	const { video, tab, microphone } = interviewDevices();
+	microphone.mockRejectedValueOnce(
+		new DOMException('blocked', 'NotAllowedError')
+	);
+	const finished = jest.fn();
+	await expect(
+		startLocalRecording('owner', { tick: jest.fn(), finished }, 'interview')
+	).rejects.toThrow('Microphone access');
+	expect(tab.stop).toHaveBeenCalled();
+	expect(video.stop).toHaveBeenCalled();
+	const devices = interviewDevices();
+	const session = await startLocalRecording(
+		'owner',
+		{ tick: jest.fn(), finished },
+		'interview'
+	);
+	session.stop(true);
+	await session.done;
+	expect(devices.close).toHaveBeenCalled();
+	expect(finished).toHaveBeenCalledWith(undefined, false, undefined);
+	expect(remove).toHaveBeenCalled();
 });

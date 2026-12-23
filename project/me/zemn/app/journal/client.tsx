@@ -4,6 +4,7 @@ import {
 	faBookOpen,
 	faCalendarDays,
 	faChevronDown,
+	faComments,
 	faEllipsis,
 	faMicrophone,
 	faPause,
@@ -679,7 +680,10 @@ function EntryCard({
 		recordedDate: string
 	) => Promise<void>;
 }) {
-	const title = entry.title ?? entry.summary?.title ?? 'Voice note';
+	const title =
+		entry.title ??
+		entry.summary?.title ??
+		(entry.stereoInterview ? 'Interview' : 'Voice note');
 	return (
 		<article
 			aria-labelledby={`entry-title-${entry.id}`}
@@ -2232,6 +2236,7 @@ export function JournalReaderLayout() {
 		[updateEntryDate]
 	);
 	const resetCreateEntry = createEntry.reset;
+	const interviewDialog = useRef<HTMLDialogElement>(null);
 	const recorder = useRef<RecordingSession | undefined>(undefined);
 	const [recordingBusy, setRecordingBusy] = useState(false);
 	const [recordingElapsed, setRecordingElapsed] = useState(0);
@@ -2413,7 +2418,7 @@ export function JournalReaderLayout() {
 		};
 	}, [hasWriteScope, submitFiles]);
 
-	const startRecording = async () => {
+	const startRecording = async (mode: 'note' | 'interview') => {
 		resetSubmission();
 		setRecordingLocationError(undefined);
 		if (!owner) {
@@ -2423,26 +2428,30 @@ export function JournalReaderLayout() {
 		setRecordingBusy(true);
 		let session: RecordingSession | undefined;
 		try {
-			session = await startLocalRecording(owner, {
-				tick: (elapsed, paused) => {
-					setRecordingElapsed(elapsed);
-					setRecordingPaused(paused);
+			session = await startLocalRecording(
+				owner,
+				{
+					tick: (elapsed, paused) => {
+						setRecordingElapsed(elapsed);
+						setRecordingPaused(paused);
+					},
+					locationError: message => {
+						if (currentOwner.current === owner)
+							setRecordingLocationError(message);
+					},
+					finished: (draft, durable, message) => {
+						if (recorder.current === session) {
+							recorder.current = undefined;
+							setRecordingStream(undefined);
+							setRecordingBusy(false);
+						}
+						if (message) setRecordingError(message);
+						if (draft) void keepRecording(draft, durable);
+						else void refreshRecordings();
+					},
 				},
-				locationError: message => {
-					if (currentOwner.current === owner)
-						setRecordingLocationError(message);
-				},
-				finished: (draft, durable, message) => {
-					if (recorder.current === session) {
-						recorder.current = undefined;
-						setRecordingStream(undefined);
-						setRecordingBusy(false);
-					}
-					if (message) setRecordingError(message);
-					if (draft) void keepRecording(draft, durable);
-					else void refreshRecordings();
-				},
-			});
+				mode
+			);
 			if (currentOwner.current !== owner) {
 				session.stop();
 				return;
@@ -2482,6 +2491,63 @@ export function JournalReaderLayout() {
 			data-uploading={queue.syncing ? '' : undefined}
 		>
 			{!recordingStream && (
+				<>
+					<button
+						aria-haspopup="dialog"
+						aria-label="Record interview"
+						className={style.interviewButton}
+						disabled={recordingBusy}
+						onClick={() => interviewDialog.current?.showModal()}
+						title="Record interview"
+						type="button"
+					>
+						<FontAwesomeIcon aria-hidden="true" icon={faComments} />
+						<span>Record interview</span>
+					</button>
+					<dialog
+						className={style.interviewDialog}
+						ref={interviewDialog}
+						aria-labelledby="interview-title"
+					>
+						<h2 id="interview-title">Record interview</h2>
+						<p>
+							Open ChatGPT Voice in another tab in desktop Chrome.
+							Wear headphones so your microphone only picks up
+							your voice.
+						</p>
+						<p>
+							Choose the ChatGPT tab, turn on{' '}
+							<strong>Share tab audio</strong> and allow
+							microphone access. Recording starts as soon as you
+							grant access.
+						</p>
+						<p>
+							The journal saves audio only. Your microphone is on
+							the left, the tab on the right. Only the microphone
+							goes into your diary transcript.
+						</p>
+						<div>
+							<button
+								type="button"
+								className={style.cancelButton}
+								onClick={() => interviewDialog.current?.close()}
+							>
+								Cancel
+							</button>
+							<button
+								type="button"
+								onClick={() => {
+									interviewDialog.current?.close();
+									void startRecording('interview');
+								}}
+							>
+								Choose tab
+							</button>
+						</div>
+					</dialog>
+				</>
+			)}
+			{!recordingStream && (
 				<label className={style.uploadButton} title="Import voice memo">
 					<FontAwesomeIcon icon={faUpload} />
 					{queue.syncing && (
@@ -2519,7 +2585,9 @@ export function JournalReaderLayout() {
 				className={`${style.recordButton} ${recording ? style.submitButton : ''}`}
 				disabled={recordingBusy}
 				onClick={
-					recording ? () => endRecording('submit') : startRecording
+					recording
+						? () => endRecording('submit')
+						: () => void startRecording('note')
 				}
 				title={recording ? 'Stop and upload' : 'Record a note'}
 				type="button"

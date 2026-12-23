@@ -196,6 +196,7 @@ func journalEntryMetadata(entry JournalStoredEntry) JournalEntryMetadata {
 		AudioKey:      entry.AudioKey,
 		Status:        entry.Status,
 	}
+	metadata.StereoInterview = entry.StereoInterview
 	metadata.RecordingStartedAt = entry.RecordingStartedAt
 	if entry.Error != "" {
 		metadata.Error = &entry.Error
@@ -373,6 +374,7 @@ func journalEntryContent(entry JournalStoredEntry) JournalEntry {
 		Status:        JournalEntryStatus(entry.Status),
 		Transcript:    entry.Transcript,
 	}
+	result.StereoInterview = entry.StereoInterview
 	result.RecordingStartedAt = entry.RecordingStartedAt
 	if entry.Error != "" {
 		result.Error = &entry.Error
@@ -1139,6 +1141,7 @@ func (s *Server) PostJournalEntries(ctx context.Context, request PostJournalEntr
 		Status:          JournalEntryStatusAwaitingUpload,
 		Transcript:      []JournalTranscriptSegment{},
 	}
+	entry.StereoInterview = request.Body.StereoInterview
 	entry.RecordingStartedAt = request.Body.RecordingStartedAt
 	if entry.RecordingStartedAt != nil {
 		entry.RecordedAt = *entry.RecordingStartedAt
@@ -1912,13 +1915,15 @@ func (s *Server) ProcessJournalUpload(ctx context.Context, bucket, key string, s
 	}
 	var transcription JournalTranscriptionResult
 	if ai, ok := s.journalAI.(interface {
-		TranscribeWithProgress(context.Context, io.Reader, string, func(int, int) error) (JournalTranscriptionResult, error)
+		TranscribeWithProgress(context.Context, io.Reader, string, bool, func(int, int) error) (JournalTranscriptionResult, error)
 	}); ok {
-		transcription, err = ai.TranscribeWithProgress(ctx, audio, entry.ContentType, func(completed, total int) error {
+		transcription, err = ai.TranscribeWithProgress(ctx, audio, entry.ContentType, entry.StereoInterview, func(completed, total int) error {
 			err := s.updateJournalProgress(ctx, entry, completed, total)
 			previous = *entry
 			return err
 		})
+	} else if entry.StereoInterview {
+		err = errors.New("journal transcriber cannot isolate the interview microphone")
 	} else {
 		transcription, err = s.journalAI.Transcribe(ctx, audio, entry.ContentType)
 	}

@@ -21,7 +21,7 @@ type lifecycleJournalAI struct {
 	beforeReady    func()
 }
 
-func (ai lifecycleJournalAI) TranscribeWithProgress(ctx context.Context, r io.Reader, kind string, report func(int, int) error) (JournalTranscriptionResult, error) {
+func (ai lifecycleJournalAI) TranscribeWithProgress(ctx context.Context, r io.Reader, kind string, _ bool, report func(int, int) error) (JournalTranscriptionResult, error) {
 	if ai.beforeProgress != nil {
 		ai.beforeProgress()
 	}

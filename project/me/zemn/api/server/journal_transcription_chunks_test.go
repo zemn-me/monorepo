@@ -73,8 +73,8 @@ func (ai chunkedJournalTestAI) Transcribe(ctx context.Context, audio io.Reader, 
 	return ai.transcriber.Transcribe(ctx, audio, contentType)
 }
 
-func (ai chunkedJournalTestAI) TranscribeWithProgress(ctx context.Context, audio io.Reader, contentType string, report func(int, int) error) (JournalTranscriptionResult, error) {
-	return ai.transcriber.TranscribeWithProgress(ctx, audio, contentType, func(completed, total int) error {
+func (ai chunkedJournalTestAI) TranscribeWithProgress(ctx context.Context, audio io.Reader, contentType string, stereoInterview bool, report func(int, int) error) (JournalTranscriptionResult, error) {
+	return ai.transcriber.TranscribeWithProgress(ctx, audio, contentType, stereoInterview, func(completed, total int) error {
 		if err := report(completed, total); err != nil {
 			return err
 		}
@@ -269,5 +269,58 @@ func TestJournalSplittingPreservesGapsInThePlaybackTimeline(t *testing.T) {
 	}
 	if result.DurationMs < 2999 || result.DurationMs > 3001 {
 		t.Fatalf("recording timeline shortened: %d ms", result.DurationMs)
+	}
+}
+
+func TestJournalStereoInterviewTranscribesOnlyMicrophone(t *testing.T) {
+	// Distinct PCM values make both a swapped channel and a downmix observable.
+	pcm := make([]byte, 2*journalPCMBytesPerSecond)
+	for i := 0; i < len(pcm); i += 4 {
+		binary.LittleEndian.PutUint16(pcm[i:], 1234)
+		binary.LittleEndian.PutUint16(pcm[i+2:], 8000)
+	}
+	original, err := io.ReadAll(journalWAV(pcm))
+	if err != nil {
+		t.Fatal(err)
+	}
+	binary.LittleEndian.PutUint16(original[22:], 2)
+	binary.LittleEndian.PutUint32(original[28:], 2*journalPCMBytesPerSecond)
+	binary.LittleEndian.PutUint16(original[32:], 4)
+	ai := &openAIJournalAI{apiKey: "test", ffmpegPath: journalTestFFmpeg(t)}
+	ai.client = &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
+		body, err := journalMultipartAudio(request)
+		if err != nil {
+			return nil, err
+		}
+		if len(body) != 44+journalPCMBytesPerSecond {
+			return nil, fmt.Errorf("expected one second of mono WAV, got %d bytes", len(body))
+		}
+		for i := 44; i < len(body); i += 2 {
+			if sample := binary.LittleEndian.Uint16(body[i:]); sample != 1234 {
+				return nil, fmt.Errorf("unexpected microphone sample %d", sample)
+			}
+		}
+		return journalTranscriptionResponse(1, "my answer"), nil
+	})}
+	objects := &fakeJournalObjects{}
+	server := &Server{ddb: &inMemoryDDB{}, journalTableName: "journal", journalBucketName: "journal-audio", journalObjects: objects, journalPresigner: fakeJournalPresigner{}, journalAI: chunkedJournalTestAI{transcriber: ai}}
+	ctx := context.WithValue(t.Context(), auth.IDTokenKey, &auth.IDToken{Issuer: "https://api.zemn.me", Subject: journalOwnerSubject})
+	response, err := server.PostJournalEntries(ctx, PostJournalEntriesRequestObject{Body: &JournalEntryCreate{ContentType: "audio/wav", StereoInterview: true, RecordedAt: time.Now().UTC(), TimeZone: "UTC"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	created := response.(PostJournalEntries201JSONResponse).Entry
+	key := journalEntryKey(created.Id.String())
+	objects.objects[key] = bytes.Clone(original)
+	if err := server.ProcessJournalUpload(ctx, "journal-audio", key, int64(len(original))); err != nil {
+		t.Fatal(err)
+	}
+	result, err := server.GetJournal(ctx, GetJournalRequestObject{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := result.(GetJournal200JSONResponse).Entries[0]
+	if !entry.StereoInterview || len(entry.Transcript) != 1 || !bytes.Equal(objects.objects[key], original) {
+		t.Fatal("interview should retain stereo audio and a microphone transcript")
 	}
 }

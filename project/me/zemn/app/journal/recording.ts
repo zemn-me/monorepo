@@ -29,23 +29,95 @@ interface RecordingCallbacks {
 	): void;
 }
 
-async function capture(
-	owner: string,
-	callbacks: RecordingCallbacks
-): Promise<RecordingSession> {
-	const stream = await navigator.mediaDevices
-		.getUserMedia({ audio: true })
+const tabInstructions =
+	'Choose the ChatGPT browser tab and turn on “Share tab audio”. Windows and entire screens aren’t supported.';
+
+async function shareInterviewTab(): Promise<MediaStream> {
+	if (!navigator.mediaDevices?.getDisplayMedia || !window.AudioContext)
+		throw new Error(
+			'Interview recording needs tab audio sharing. Try desktop Chrome.'
+		);
+	const options = {
+		video: { displaySurface: 'browser' },
+		audio: { echoCancellation: false, suppressLocalAudioPlayback: false },
+		selfBrowserSurface: 'exclude',
+		surfaceSwitching: 'exclude',
+		systemAudio: 'exclude',
+		monitorTypeSurfaces: 'exclude',
+	} as const;
+	const tab = await navigator.mediaDevices
+		.getDisplayMedia(options)
 		.catch((error: unknown) => {
 			if (
 				error instanceof DOMException &&
 				error.name === 'NotAllowedError'
-			) {
+			)
 				throw new Error(
-					'Microphone access is blocked. Allow it in your browser’s website settings, then try again.'
+					'Tab sharing was cancelled or blocked. ' + tabInstructions
 				);
-			}
 			throw error;
 		});
+	// A picker hint is not a constraint. Fail closed before requesting the mic.
+	const video = tab.getVideoTracks()[0];
+	if (
+		video?.getSettings().displaySurface !== 'browser' ||
+		!tab.getAudioTracks().length
+	) {
+		for (const track of tab.getTracks()) track.stop();
+		throw new Error(tabInstructions);
+	}
+	// The picker requires video. Keep the share alive but never record frames.
+	video.enabled = false;
+	return tab;
+}
+
+async function recordingInput(interview: boolean) {
+	const tab = interview ? await shareInterviewTab() : undefined;
+	const tracks = new Set(tab?.getTracks());
+	let context: AudioContext | undefined;
+	const release = () => {
+		for (const track of tracks) track.stop();
+		if (context) void context.close();
+	};
+	try {
+		const mic = await navigator.mediaDevices
+			.getUserMedia({ audio: true })
+			.catch((error: unknown) => {
+				if (
+					error instanceof DOMException &&
+					error.name === 'NotAllowedError'
+				) {
+					throw new Error(
+						'Microphone access is blocked. Allow it in your browser’s website settings, then try again.'
+					);
+				}
+				throw error;
+			});
+		for (const track of mic.getTracks()) tracks.add(track);
+		if (!tab) return { stream: mic, tracks, release };
+		context = new AudioContext();
+		if (context.state === 'suspended') await context.resume();
+		// Each merger input downmixes to mono. The worker transcribes input 0.
+		// Do not monitor the mic through the speakers or replay the shared tab.
+		const stereo = context.createChannelMerger(2);
+		context.createMediaStreamSource(mic).connect(stereo, 0, 0);
+		context.createMediaStreamSource(tab).connect(stereo, 0, 1);
+		const output = context.createMediaStreamDestination();
+		stereo.connect(output);
+		for (const track of output.stream.getTracks()) tracks.add(track);
+		return { stream: output.stream, tracks, release };
+	} catch (error) {
+		release();
+		throw error;
+	}
+}
+
+async function capture(
+	owner: string,
+	callbacks: RecordingCallbacks,
+	interview: boolean
+): Promise<RecordingSession> {
+	const { stream, tracks, release } = await recordingInput(interview);
 	let recorder: MediaRecorder;
 	let draft: LocalRecording;
 	try {
@@ -60,7 +132,9 @@ async function capture(
 			);
 		recorder = new MediaRecorder(stream, {
 			mimeType,
-			audioBitsPerSecond: recordingBitrate,
+			audioBitsPerSecond: interview
+				? 2 * recordingBitrate
+				: recordingBitrate,
 		});
 		const contentType = recorder.mimeType.split(';')[0];
 		if (
@@ -78,15 +152,16 @@ async function capture(
 			owner,
 			recordedAt,
 			recordingStartedAt: recordedAt,
+			stereoInterview: interview || undefined,
 			timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
 			contentType,
-			name: `voice-note-${recordedAt.replaceAll(':', '-')}.${contentType === 'audio/mp4' ? 'm4a' : contentType.split('/')[1]}`,
+			name: `${interview ? 'interview' : 'voice-note'}-${recordedAt.replaceAll(':', '-')}.${contentType === 'audio/mp4' ? 'm4a' : contentType.split('/')[1]}`,
 			parts: [],
 			state: 'recording',
 		};
 		await saveRecording(draft);
 	} catch (error) {
-		stream.getTracks().forEach(track => track.stop());
+		release();
 		throw error;
 	}
 	let discard = false;
@@ -130,7 +205,9 @@ async function capture(
 			recorder.resume();
 			resumedAt = performance.now();
 		}
-		for (const track of stream.getAudioTracks()) track.enabled = !pausing;
+		for (const track of tracks) {
+			if (track.kind !== 'video') track.enabled = !pausing;
+		}
 		checkLimit();
 	};
 	const timer = window.setInterval(checkLimit, 250);
@@ -157,7 +234,7 @@ async function capture(
 	};
 	recorder.onstop = () => {
 		window.clearInterval(timer);
-		stream.getTracks().forEach(track => track.stop());
+		release();
 		void writes
 			.then(async () => {
 				const completed = {
@@ -186,10 +263,22 @@ async function capture(
 			.finally(finish);
 	};
 	try {
+		if (interview) {
+			const ended = () => {
+				message =
+					'An interview input stopped. Any audio captured so far has been kept.';
+				stop();
+			};
+			for (const track of tracks) {
+				if (track.readyState === 'ended')
+					throw new Error('Sharing ended before recording began.');
+				track.addEventListener('ended', ended, { once: true });
+			}
+		}
 		recorder.start(1000);
 	} catch (error) {
 		window.clearInterval(timer);
-		stream.getTracks().forEach(track => track.stop());
+		release();
 		await removeRecording(owner, draft.id);
 		throw error;
 	}
@@ -248,7 +337,8 @@ async function capture(
 // Keep other tabs from recovering or discarding a recording still being captured.
 export function startLocalRecording(
 	owner: string,
-	callbacks: RecordingCallbacks
+	callbacks: RecordingCallbacks,
+	mode: 'note' | 'interview' = 'note'
 ): Promise<RecordingSession> {
 	return new Promise((resolve, reject) => {
 		void navigator.locks
@@ -260,7 +350,11 @@ export function startLocalRecording(
 						throw new Error(
 							'A journal recording is already running in another tab.'
 						);
-					const session = await capture(owner, callbacks);
+					const session = await capture(
+						owner,
+						callbacks,
+						mode === 'interview'
+					);
 					resolve(session);
 					await session.done;
 				}
