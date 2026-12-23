@@ -407,12 +407,12 @@ go_deps.gazelle_override(
     path = "github.com/nyaruka/phonenumbers/v2",
 )
 
-# Buildifier's wrapper must handle regular runfiles on remote executors.
+# Add repository lint rules and support regular runfiles on remote executors.
 go_deps.module_override(
     patch_strip = 1,
     patches = [
-        "//bzl:buildifier_gazelle_keep.patch",
         "//bzl:buildifier_remote_runfiles.patch",
+        "//bzl:buildifier_warnings.patch",
     ],
     path = "github.com/bazelbuild/buildtools",
 )

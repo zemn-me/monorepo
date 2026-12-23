@@ -5,8 +5,8 @@ load(":ubuntu_fallback_test.bzl", "ubuntu_fallback_test_suite")
 
 exports_files([
     "bazel_watcher_proto_rule.patch",
-    "buildifier_gazelle_keep.patch",
     "buildifier_remote_runfiles.patch",
+    "buildifier_warnings.patch",
     "curl_sys_link_curl.patch",
     "gopls_x_tools.patch",
     "pulumi_typescript5.patch",

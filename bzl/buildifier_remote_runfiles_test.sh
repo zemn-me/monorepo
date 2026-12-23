@@ -68,6 +68,40 @@ EOF
       echo "Expected three Gazelle keep diagnostics with $layout runfiles" >&2
       exit 1
     fi
+    cat > BUILD.bazel <<'EOF'
+load("//bzl:rules.bzl", check = "bazel_lint")
+
+package(default_visibility = ["//visibility:private"])
+
+# buildifier: disable=self-lint-only
+check(
+    name = "bazel_lint",
+    srcs = ["BUILD.bazel"],
+)
+EOF
+    if bash runner.bash > output 2>&1 || ! grep -q 'self-lint-only:' output; then
+      cat output >&2
+      echo "Expected a self-lint diagnostic with $layout runfiles" >&2
+      exit 1
+    fi
+
+    # A second target or another lint input gives the package a purpose.
+    echo 'filegroup(name = "example")' >> BUILD.bazel
+    "$buildifier" -mode=fix BUILD.bazel
+    bash runner.bash
+    cat > BUILD.bazel <<'EOF'
+load("//bzl:rules.bzl", "bazel_lint")
+
+bazel_lint(
+    name = "bazel_lint",
+    srcs = [
+        "BUILD.bazel",
+        "rules.bzl",
+    ],
+)
+EOF
+    bash runner.bash
+
     echo 'filegroup(name = "example")' > BUILD.bazel
 
     # Visibility checks need a repository root even for external BUILD templates.
