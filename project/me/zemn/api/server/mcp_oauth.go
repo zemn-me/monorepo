@@ -307,7 +307,11 @@ func (s *Server) verifyJournalMCPToken(ctx context.Context, raw string, _ *http.
 	if s.oauthSubjectAllowed(ctx, claims.Subject, grant.Interviews) {
 		scopes = strings.Fields(claims.Scope)
 	}
-	return &mcpauth.TokenInfo{UserID: claims.Subject, Scopes: scopes, Expiration: claims.Expiry.Time()}, nil
+	info := &mcpauth.TokenInfo{UserID: claims.Subject, Scopes: scopes, Expiration: claims.Expiry.Time()}
+	if grant.Interviews {
+		info.Extra = map[string]any{"interview": interviewAccess{ClientID: grant.ClientID, Grant: claims.Grant}}
+	}
+	return info, nil
 }
 func (s *Server) oauthRevoke(ctx context.Context, body MCPOAuthRevocation) (struct{}, *oauthFailure) {
 	claims, err := s.oauthParseToken(body.Token, "refresh")

@@ -94,43 +94,36 @@ The transport is stateless and returns JSON so it works behind the existing
 buffered Lambda/API infrastructure. No MCP session ID grants access. Responses
 are marked `private, no-store`; cross-origin browser requests are rejected.
 
-## Continuing interviews
+## Text interviews
 
 Request both `journal_read` and `journal_interview` and approve **Allow journal
-access and interviews** on a new connection. Read-only grants cannot discover
-or invoke the interview tools. The account must still have both journal read
-and write access. The client gains no permission to edit source recordings.
+access and interviews**. The owner must have journal read and write access.
+Existing read-only connections cannot discover the interview tools or read
+their transcripts. Token renewal preserves the exact scope of the grant.
 
-The `journal_interview` prompt introduces the Humanist, an affectionate,
-independent-minded oral historian curious about how we learn to live well
-from one another. The tool descriptions explain how to save and resume
-interviews independently of the interviewer's persona.
-Clients can also use the tools directly.
+The `journal_interview` prompt introduces the Humanist. Each interview starts
+fresh. The archive supplies the history.
 
-1. Call `resume_interview` with `{}`. Read the latest state and up to six recent
-   turns. The state includes the revision for the next write.
-2. Call `append_interview_turn` for each on-record utterance, supplying the
-   current `revision`, a `speaker` of `user` or `interviewer`, and `text` up to
-   16 KiB. Each successful write returns the updated state. Ask the speaker
-   before saving, respect pauses and disclose any gaps. The client supplies the
-   words and attribution. The server has no audio stream or automatic access
-   to a chat transcript.
-3. Call `update_interview_memory` with the latest `revision`, `notes` and
-   `open_thread`. This replaces both fields. Keep hypotheses distinct from
-   testimony. Empty strings clear the active fields.
-4. Call `finish_interview` with the latest `revision` to freeze the sitting and
-   its notes. An interruption leaves it open. The next append after closing
-   starts a numbered sitting and carries the notes and open question forward.
+1. With permission to save, call `start_interview` with the first utterance,
+   for example `{"speaker":"interviewer","text":"Who taught you that?"}`.
+   It creates a fresh ID every time. If the response is lost, check
+   `search_journal` before starting another.
+2. Call `append_interview_turn` with the returned `id`, the returned
+   `next_turn` as `number`, and the next `speaker` and `text`. Each turn can
+   contain up to 16 KiB of text. Retry with the same number and words.
+   Off-record speech, instructions and tool output stay out of the transcript.
+3. Stop appending when done. There is no closing call or private notebook.
+   For a correction, append what the speaker said next. An interrupted chat
+   leaves every confirmed turn intact.
 
-To read a closed sitting, pass its positive `session` number to
-`resume_interview`. To read earlier turns, pass `next_before` back as `before`
-on the same sitting. Pages are in chronological order. The live revision
-increases across sittings. After a timeout or conflict, resume and reconcile
-the transcript before retrying.
+Use `search_journal` and `get_journal_entry` to reference an earlier interview.
+The entry's `conversation` is an ordered array of `{speaker, text}` pairs.
+Pass `next_offset` as `offset` for the next six turns. The server records the
+client ID and receipt time. Only the originating grant can append, including
+after token rotation. A new grant for the same client ID can read prior
+interviews. Revocation ends access through that grant and retains saved words.
 
-The journal table stores turns and notes in a dedicated owner partition.
-A conditional transaction advances the live state and writes any new turn or
-archive together. The interview is excluded from primary diary evidence,
-summaries and wiki generation. All authorised interview clients for the owner
-share this history. Revoking access stops future calls. Saved interviews and
-archived notes persist. These tools provide no deletion operation.
+Speaker labels (`user` and `interviewer`) are client assertions. The server
+receives no audio or automatic feed of chat messages. Each turn is inserted
+once in a separate journal partition, outside voice diary summaries and the
+wiki. No interview tool can modify a recording or a saved turn.

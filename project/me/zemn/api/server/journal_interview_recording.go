@@ -38,8 +38,8 @@ type interviewRecordingID struct {
 }
 
 type interviewRecordingStatus struct {
-	RequestID  string     `json:"request_id"`
-	Session    int        `json:"session"`
+	RequestID string `json:"request_id"`
+
 	Status     string     `json:"status"`
 	Link       string     `json:"link,omitempty"`
 	Bytes      int        `json:"bytes"`
@@ -53,7 +53,8 @@ type interviewRecordingStatus struct {
 type interviewRecorder struct {
 	Revision                       int `dynamodbav:"revision"`
 	RequestID, RecorderID, Phase   string
-	Session, Bytes                 int
+	Writer                         interviewAccess
+	Bytes                          int
 	Created, LastReport, LastChunk time.Time
 	Stop, MicSignal, TabSignal     bool
 }
@@ -63,7 +64,7 @@ func (r interviewRecorder) terminal() bool {
 }
 
 func (r interviewRecorder) status(now time.Time) interviewRecordingStatus {
-	result := interviewRecordingStatus{RequestID: r.RequestID, Session: r.Session, Status: r.Phase, Bytes: r.Bytes, MicSignal: r.MicSignal, TabSignal: r.TabSignal}
+	result := interviewRecordingStatus{RequestID: r.RequestID, Status: r.Phase, Bytes: r.Bytes, MicSignal: r.MicSignal, TabSignal: r.TabSignal}
 	if !r.LastReport.IsZero() {
 		result.LastReport = &r.LastReport
 	}
@@ -87,16 +88,11 @@ func (r interviewRecorder) status(now time.Time) interviewRecordingStatus {
 	return result
 }
 
-func (s *Server) loadRecorder(ctx context.Context, subject string, head interviewState) (interviewRecorder, error) {
+func (s *Server) loadRecorder(ctx context.Context, subject string) (interviewRecorder, error) {
 	var r interviewRecorder
 	out, err := s.ddb.GetItem(ctx, &dynamodb.GetItemInput{TableName: &s.journalTableName, Key: interviewKey(subject, "RECORDER"), ConsistentRead: aws.Bool(true)})
 	if err != nil || attributevalue.UnmarshalMap(out.Item, &r) != nil {
 		return r, errInterviewStorage
-	}
-	// Closing the transcript also stops its recorder, even if the model
-	// disconnects immediately after finish_interview returns.
-	if head.Session > r.Session || (head.Session == r.Session && head.FinishedAt != nil) {
-		r.Stop = true
 	}
 	return r, nil
 }
@@ -129,24 +125,27 @@ func (s *Server) saveRecorder(ctx context.Context, subject string, r interviewRe
 }
 
 func (s *Server) requestInterviewRecording(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, interviewRecordingStatus, error) {
-	subject, head, err := s.interviewHead(ctx, 0)
+	writer, ok := interviewPermission(ctx)
+	if !ok {
+		return nil, interviewRecordingStatus{}, errors.New("interview permission required")
+	}
+	subject, err := journalSubject(ctx)
 	if err != nil {
 		return nil, interviewRecordingStatus{}, err
 	}
-	r, err := s.loadRecorder(ctx, subject, head)
+	r, err := s.loadRecorder(ctx, subject)
 	if err != nil {
 		return nil, interviewRecordingStatus{}, err
 	}
 	now := time.Now().UTC()
 	status := r.status(now)
 	if status.Link != "" || (r.RecorderID != "" && !r.terminal() && now.Sub(r.LastReport) < time.Minute) {
+		if r.Writer != writer {
+			return nil, interviewRecordingStatus{}, errors.New("another connection has an active recording request")
+		}
 		return nil, status, nil
 	}
-	session := head.Session
-	if session == 0 || head.FinishedAt != nil {
-		session++
-	}
-	r = interviewRecorder{Revision: r.Revision, RequestID: uuid.NewString(), Phase: "waiting", Session: session, Created: now}
+	r = interviewRecorder{Revision: r.Revision, RequestID: uuid.NewString(), Phase: "waiting", Writer: writer, Created: now}
 	if err := s.saveRecorder(ctx, subject, r); err != nil {
 		return nil, interviewRecordingStatus{}, err
 	}
@@ -162,16 +161,20 @@ func (s *Server) stopInterviewRecording(ctx context.Context, _ *mcp.CallToolRequ
 }
 
 func (s *Server) recorderCommand(ctx context.Context, id interviewRecordingID, stop bool) (*mcp.CallToolResult, interviewRecordingStatus, error) {
-	subject, head, err := s.interviewHead(ctx, 0)
+	writer, ok := interviewPermission(ctx)
+	if !ok {
+		return nil, interviewRecordingStatus{}, errors.New("interview permission required")
+	}
+	subject, err := journalSubject(ctx)
 	if err != nil {
 		return nil, interviewRecordingStatus{}, err
 	}
 	for range 3 {
-		r, err := s.loadRecorder(ctx, subject, head)
+		r, err := s.loadRecorder(ctx, subject)
 		if err != nil {
 			return nil, interviewRecordingStatus{}, err
 		}
-		if id.RequestID == "" || r.RequestID != id.RequestID {
+		if r.Writer != writer || id.RequestID == "" || r.RequestID != id.RequestID {
 			return nil, interviewRecordingStatus{}, errors.New("unknown recording request")
 		}
 		if stop && !r.Stop && !r.terminal() {
@@ -200,12 +203,8 @@ func (s *Server) PostJournalInterviewRecorder(ctx context.Context, req PostJourn
 	if body == nil || body.RecorderId == uuid.Nil || body.Bytes < 0 {
 		return conflict, nil
 	}
-	_, head, err := s.readInterviewHead(ctx, subject, 0)
-	if err != nil {
-		return nil, err
-	}
 	for range 3 {
-		r, err := s.loadRecorder(ctx, subject, head)
+		r, err := s.loadRecorder(ctx, subject)
 		if err != nil {
 			return nil, err
 		}

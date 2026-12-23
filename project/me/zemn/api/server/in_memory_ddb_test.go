@@ -54,12 +54,6 @@ func (db *inMemoryDDB) Query(ctx context.Context, in *dynamodb.QueryInput, optFn
 			if prefix, ok := in.ExpressionAttributeValues[":prefix"].(*types.AttributeValueMemberS); ok && !strings.HasPrefix(keyTableRecordWhen(item), prefix.Value) {
 				continue
 			}
-			if first, bounded := in.ExpressionAttributeValues[":first"].(*types.AttributeValueMemberS); bounded {
-				key := keyTableRecordWhen(item)
-				if key < first.Value || key > in.ExpressionAttributeValues[":last"].(*types.AttributeValueMemberS).Value {
-					continue
-				}
-			}
 			if id == "" || keyTableRecordID(item) == id {
 				items = append(items, copyDynamoItem(item))
 			}
@@ -248,6 +242,9 @@ func (db *inMemoryDDB) PutItem(ctx context.Context, in *dynamodb.PutItemInput, o
 		for index, existing := range db.journal {
 			if keyTableRecordID(existing) == id && keyTableRecordWhen(existing) == when {
 				if in.ConditionExpression != nil {
+					if aws.ToString(in.ConditionExpression) == "attribute_not_exists(id)" && in.ReturnValuesOnConditionCheckFailure == types.ReturnValuesOnConditionCheckFailureAllOld {
+						return nil, &types.ConditionalCheckFailedException{Item: copyDynamoItem(existing)}
+					}
 					if revision := in.ExpressionAttributeValues[":expected"]; in.ExpressionAttributeNames["#revision"] == "revision" {
 						if !reflect.DeepEqual(revision, existing["revision"]) {
 							return nil, &types.ConditionalCheckFailedException{}
