@@ -18,7 +18,7 @@ ts_project(
 js_library(
     name = "bundle_source",
     srcs = ["bundle_benchmark.mjs"],
-    data = [":benchmark"],  # keep; esbuild resolves the entry point at runtime.
+    data = [":benchmark"],  # esbuild resolves the entry point at runtime.
     deps = ["//:node_modules/esbuild"],
 )
 
@@ -30,7 +30,7 @@ js_binary(
 
 js_run_binary(
     name = "bundle",
-    stdout = "network_benchmark_bundle.js",
+    out = "network_benchmark_bundle.js",
     tool = ":bundle_bin",
 )
 
@@ -38,8 +38,7 @@ go_test(
     name = "benchmark_test",
     size = "medium",
     srcs = ["network_test.go"],
-    # Gazelle cannot infer this generated go:embed input.
-    embedsrcs = [":bundle"],  # keep
+    embedsrcs = ["network_benchmark_bundle.js"],
     # Loopback WebRTC still needs an interface for ICE candidate gathering.
     exec_properties = {"test.network": "external"},
     deps = ["//go/seleniumutil"],

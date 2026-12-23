@@ -14,11 +14,14 @@ ts_project(
         "external_provider.ts",
         "service.ts",
     ],
+    # Provider metadata is read at runtime.
+    data = [
+        "//:node_modules/@pulumi/command",
+        "//:node_modules/@pulumi/gcp",
+    ],
     visibility = ["//:__subpackages__"],
     deps = [
         "//:node_modules/@bazel/runfiles",
-        "//:node_modules/@pulumi/command",  # keep: runtime provider metadata
-        "//:node_modules/@pulumi/gcp",  # keep: runtime provider metadata
         "//:node_modules/@pulumi/pulumi",
         "//:node_modules/@types/node",
     ],

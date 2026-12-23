@@ -68,7 +68,7 @@ go_test(
         "multiplayer_browser_test.go",
         "multiplayer_test.go",
     ],
-    tags = ["manual"],  # keep; requires the production site service.
+    tags = ["manual"],  # requires the production site service.
     deps = [
         "//go/seleniumutil",
         "@com_github_tebeka_selenium//:selenium",

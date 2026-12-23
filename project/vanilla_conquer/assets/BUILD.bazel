@@ -1,6 +1,5 @@
+# gazelle:python_generation_mode file
 # gazelle:resolve py project.vanilla_conquer.assets.package_data //project/vanilla_conquer/assets:package_data_lib
-# gazelle:exclude package_data.py
-# gazelle:exclude package_cinematics.py
 # gazelle:resolve py project.vanilla_conquer.assets.package_cinematics //project/vanilla_conquer/assets:package_cinematics_lib
 load("//bzl:rules.bzl", "bazel_lint")
 load("//py:rules.bzl", "py_binary", "py_library", "py_test")
@@ -11,16 +10,17 @@ package(default_visibility = ["//:__subpackages__"])
 
 py_binary(
     name = "package_cinematics",
-    srcs = ["package_cinematics.py"],  # keep
+    srcs = ["package_cinematics.py"],
     main = "package_cinematics.py",
-    deps = [":package_data_lib"],  # keep
+    visibility = ["//:__subpackages__"],
+    deps = ["//project/vanilla_conquer/assets:package_data_lib"],
 )
 
 py_library(
     name = "package_cinematics_lib",
     srcs = ["package_cinematics.py"],
     deps = [":package_data_lib"],
-)  # keep
+)
 
 cinematics(
     name = "ra_cinematics",
@@ -36,8 +36,9 @@ ts_project(
 
 py_binary(
     name = "package_data",
-    srcs = ["package_data.py"],  # keep
+    srcs = ["package_data.py"],
     main = "package_data.py",
+    visibility = ["//:__subpackages__"],
 )
 
 py_test(
@@ -108,7 +109,7 @@ bazel_lint(
 py_library(
     name = "package_data_lib",
     srcs = ["package_data.py"],
-)  # keep
+)
 
 py_test(
     name = "package_cinematics_test",

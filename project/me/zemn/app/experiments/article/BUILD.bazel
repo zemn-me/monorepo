@@ -1,3 +1,4 @@
+# gazelle:resolve typescript #root/project/me/zemn/app/experiments/article/testarticle.js :testarticle_js
 load("//bzl:rules.bzl", "bazel_lint")
 load("//mdx:rules.bzl", "mdx_files")
 load("//ts:rules.bzl", "ts_project")
@@ -15,7 +16,7 @@ ts_project(
     srcs = ["page.tsx"],
     visibility = ["//project/me/zemn:__subpackages__"],
     deps = [
-        ":testarticle_js",  # keep
+        ":testarticle_js",
         "//:node_modules/@types/node",
         "//:node_modules/@types/react",
         "//:node_modules/react",

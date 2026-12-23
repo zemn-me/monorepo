@@ -168,7 +168,7 @@ ts_project(
         "city_search_test.tsx",
         "use_debris_positions_test.tsx",
         "use_ruler_clock_test.tsx",
-        ":orbit_fixture.ts",  # keep
+        ":orbit_fixture.ts",
     ],
     visibility = ["//:__subpackages__"],
     deps = [

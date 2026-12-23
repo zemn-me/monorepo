@@ -1,3 +1,5 @@
+# gazelle:resolve typescript #root/mdx/article/2019/cors/cors //mdx/article/2019/cors:cors_js
+# gazelle:resolve typescript #root/mdx/article/2020/icloud/index //mdx/article/2020/icloud:icloud_js
 load("//bzl:rules.bzl", "bazel_lint")
 load("//css/module:rules.bzl", "css_module")
 load("//ts:rules.bzl", "ts_project")
@@ -18,7 +20,7 @@ ts_project(
         "//:node_modules/@types/node",
         "//:node_modules/@types/react",
         "//:node_modules/react",
-        "//mdx/article/2019/cors:cors_js",  # keep
+        "//mdx/article/2019/cors:cors_js",
         "//project/me/zemn/bio",
         "//project/me/zemn/components/DividerHeading",
         "//project/me/zemn/components/Link",

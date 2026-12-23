@@ -5,5 +5,7 @@ def bazel_lint(name = None, srcs = None, **kwargs):
         name = name,
         srcs = srcs,
         size = "small",
+        lint_mode = "warn",
+        lint_warnings = ["gazelle-keep"],
         **kwargs
     )

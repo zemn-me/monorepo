@@ -22,7 +22,7 @@ for layout in regular symlink; do
   directory="$TEST_TMPDIR/$layout"
   mkdir -p "$directory"
   sed -e 's|@@BUILDIFIER_SHORT_PATH@@|./buildifier|' \
-      -e "s|@@ARGS@@|('-mode=check')|" \
+      -e "s|@@ARGS@@|('-mode=diff' '-lint=warn' '-warnings=gazelle-keep')|" \
       -e 's|@@WORKSPACE@@||' \
       -e 's|@@EXCLUDE_PATTERNS@@||' "$template" > "$directory/runner.bash"
   source_file="$TEST_TMPDIR/$layout.BUILD"
@@ -42,6 +42,33 @@ for layout in regular symlink; do
     fi
     "$buildifier" -mode=fix BUILD.bazel
     bash runner.bash
+
+    # Check formatted input so a formatting error cannot mask a missed directive.
+    cat > BUILD.bazel <<'EOF'
+# keep this explanation
+filegroup(
+    name = "example",
+    srcs = ["# keep"],
+)
+EOF
+    bash runner.bash
+    cat > BUILD.bazel <<'EOF'
+# buildifier: disable=gazelle-keep
+# keep
+filegroup(
+    name = "example",
+    srcs = [
+        "a",  #keep
+    ],  # keep: generated input
+)
+EOF
+    "$buildifier" -mode=fix BUILD.bazel
+    if bash runner.bash > output 2>&1 || [[ $(grep -c 'gazelle-keep' output) != 3 ]]; then
+      cat output >&2
+      echo "Expected three Gazelle keep diagnostics with $layout runfiles" >&2
+      exit 1
+    fi
+    echo 'filegroup(name = "example")' > BUILD.bazel
 
     # The no-sandbox mode changes directory before invoking the same tool.
     mkdir nested

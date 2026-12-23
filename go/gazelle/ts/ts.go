@@ -1049,7 +1049,16 @@ func (Language) GenerateRules(args language.GenerateArgs) language.GenerateResul
 	if len(testSrcs) > 0 {
 		testProjectName = name + "_tests"
 		testRule := rule.NewRule("ts_project", testProjectName)
-		testRule.SetAttr("srcs", testSrcs)
+		// Generated fixtures belong in the compile inputs, not Jest's test list.
+		projectSrcs := testSrcs
+		if existing := findExistingRule(args, testProjectName); existing != nil {
+			for _, src := range existing.AttrStrings("srcs") {
+				if strings.HasPrefix(src, ":") || strings.HasPrefix(src, "//") {
+					projectSrcs = append(projectSrcs, src)
+				}
+			}
+		}
+		testRule.SetAttr("srcs", projectSrcs)
 		testRule.SetAttr("deps", []string{":" + name})
 		testRule.SetAttr("visibility", []string{"//:__subpackages__"})
 		testRule.SetPrivateAttr(testMainDepKey, ":"+name)

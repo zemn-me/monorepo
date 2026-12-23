@@ -62,7 +62,8 @@ If changes are dependent, they should be merged using a native GitHub merge stac
   `$(pwd)/path/to/file` to tools launched through Bazel.
 - Run `./sh/bin/gazelle` to update BUILD metadata before submitting.
   Prefer narrow Gazelle directives or explicit BUILD metadata over
-  `# gazelle:ignore` for new code.
+  `# gazelle:ignore` for new code. Bazel lint bans `# keep`. Use the canonical
+  layout, a targeted `# gazelle:resolve` or fix the language extension.
 - Validate affected packages with `bazel test //path/to/changes/...`.
   Use `bazel query` to select narrower relevant targets when needed;
   let slow Bazel runs finish or time out naturally.

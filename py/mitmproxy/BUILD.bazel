@@ -33,11 +33,11 @@ js_library(
 
 py_binary(
     name = "mitmproxy",
-    srcs = ["main.py"],  # keep
+    srcs = [":main.py"],
     main = "main.py",
     python_version = "3.14",
     visibility = ["//visibility:public"],
-    deps = ["@mitmproxy_pip//mitmproxy"],  # keep
+    deps = ["@mitmproxy_pip//mitmproxy"],
 )
 
 sh_test(
