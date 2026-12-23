@@ -1,0 +1,57 @@
+{
+  "name": "csp",
+  "extras": [{ "type": "PATTERN", "value": "[\\t\\n\\f\\r ]+" }],
+  "rules": {
+    "policy_list": {
+      "type": "SEQ",
+      "members": [
+        { "type": "CHOICE", "members": [{ "type": "SYMBOL", "name": "header" }, { "type": "BLANK" }] },
+        { "type": "CHOICE", "members": [{ "type": "SYMBOL", "name": "directive" }, { "type": "BLANK" }] },
+        {
+          "type": "REPEAT",
+          "content": {
+            "type": "SEQ",
+            "members": [
+              { "type": "SYMBOL", "name": "separator" },
+              { "type": "CHOICE", "members": [{ "type": "SYMBOL", "name": "directive" }, { "type": "BLANK" }] }
+            ]
+          }
+        }
+      ]
+    },
+    "header": { "type": "PATTERN", "value": "content-security-policy(-report-only)?:", "flags": "i" },
+    "separator": {
+      "type": "CHOICE",
+      "members": [
+        { "type": "STRING", "value": ";" },
+        { "type": "STRING", "value": "," },
+        { "type": "PATTERN", "value": "\\r?\\n[ \\t]*content-security-policy(-report-only)?:", "flags": "i" }
+      ]
+    },
+    "directive": {
+      "type": "SEQ",
+      "members": [
+        { "type": "SYMBOL", "name": "directive_name" },
+        {
+          "type": "REPEAT",
+          "content": {
+            "type": "CHOICE",
+            "members": [
+              { "type": "SYMBOL", "name": "nonce" },
+              { "type": "SYMBOL", "name": "hash" },
+              { "type": "SYMBOL", "name": "keyword" },
+              { "type": "SYMBOL", "name": "scheme" },
+              { "type": "SYMBOL", "name": "source" }
+            ]
+          }
+        }
+      ]
+    },
+    "directive_name": { "type": "PATTERN", "value": "[a-zA-Z0-9-]+" },
+    "nonce": { "type": "PATTERN", "value": "'nonce-[a-zA-Z0-9+/_-]+={0,2}'", "flags": "i" },
+    "hash": { "type": "PATTERN", "value": "'(url-)?sha(256|384|512)-[a-zA-Z0-9+/_-]+={0,2}'", "flags": "i" },
+    "keyword": { "type": "PATTERN", "value": "'[a-zA-Z0-9-]+'" },
+    "scheme": { "type": "PATTERN", "value": "[a-zA-Z][a-zA-Z0-9+.\\-]*:" },
+    "source": { "type": "PATTERN", "value": "[!-+\\x2D-:<-~]+" }
+  }
+}

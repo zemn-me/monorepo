@@ -4,6 +4,11 @@ import {
 	checkRequest,
 	requestTypes,
 } from '#root/project/me/zemn/app/experiments/csp/policy.js';
+import {
+	Editor,
+	Syntax,
+	useParser,
+} from '#root/project/me/zemn/app/experiments/csp/syntax.js';
 import study from '#root/project/me/zemn/app/experiments/study.module.css';
 import {
 	effective,
@@ -129,11 +134,18 @@ function Analysis({ headers }: { headers: string }) {
 	);
 }
 
-function Expanded({ headers }: { headers: string }) {
+function Expanded({
+	headers,
+	parser,
+}: {
+	headers: string;
+	parser: ReturnType<typeof useParser>;
+}) {
+	const warnings = new Set<string>();
 	const [copy, setCopy] = useState<{ value: string; success: boolean }>();
 	let value: string;
 	try {
-		value = serializeExpandedCSP(headers);
+		value = serializeExpandedCSP(headers, message => warnings.add(message));
 	} catch (error) {
 		return (
 			<p role="alert">
@@ -166,6 +178,11 @@ function Expanded({ headers }: { headers: string }) {
 					Select the expanded policy and copy it manually.
 				</p>
 			)}
+			{warnings.size > 0 && (
+				<p role="status" className={styles.note}>
+					{[...warnings].join(' ')}
+				</p>
+			)}
 			{value ? (
 				<>
 					<pre
@@ -174,15 +191,10 @@ function Expanded({ headers }: { headers: string }) {
 						tabIndex={0}
 					>
 						<code>
-							{value.split(/(?<=[;,] )/).map((part, i) => {
-								const name = part.split(/[ ;,]/, 1)[0]!;
-								return (
-									<span key={i}>
-										<strong>{name}</strong>
-										{part.slice(name.length)}
-									</span>
-								);
-							})}
+							<Syntax
+								text={value.replace(/([;,]) /g, '$1\n')}
+								parser={parser}
+							/>
 						</code>
 					</pre>
 					{/'strict-dynamic'/i.test(headers) && (
@@ -204,16 +216,15 @@ function Expanded({ headers }: { headers: string }) {
 }
 
 export default function Page() {
+	const parser = useParser();
 	const [input, setInput] = useState(
-		"default-src 'none'; script-src 'self'; img-src https:"
+		"default-src 'none';\nscript-src 'self' https://cdn.example;\nimg-src https: data:"
 	);
 	// A pasted policy can wrap across lines. A new HTTP field starts a new policy.
-	const headers = input
-		.trim()
-		.replace(
-			/\r?\n(?![ \t]*content-security-policy(?:-report-only)?:)/gi,
-			' '
-		);
+	const headers = input.replace(
+		/\r?\n(?![ \t]*content-security-policy(?:-report-only)?:)/gi,
+		' '
+	);
 	return (
 		<main className={study.page}>
 			<h1>CSP expander</h1>
@@ -231,19 +242,8 @@ export default function Page() {
 					Clear
 				</button>
 			</div>
-			<div className={styles.fields}>
-				<textarea
-					id="policy"
-					rows={3}
-					placeholder="default-src 'self'"
-					autoCapitalize="off"
-					autoCorrect="off"
-					spellCheck={false}
-					value={input}
-					onChange={e => setInput(e.target.value)}
-				/>
-			</div>
-			<Expanded headers={headers} />
+			<Editor text={input} parser={parser} onChange={setInput} />
+			<Expanded headers={headers} parser={parser} />
 		</main>
 	);
 }

@@ -9,7 +9,7 @@
 	gap: 0.25rem;
 }
 
-.fields :is(input, select, textarea) {
+.fields :is(input, select) {
 	box-sizing: border-box;
 	width: 100%;
 	min-height: 44px;
@@ -20,15 +20,72 @@
 	border: 1px solid currentcolor;
 }
 
-.fields textarea {
-	resize: vertical;
-	font: 1rem / 1.5 monospace;
+.editor {
+	position: relative;
+	background: var(--background-color);
+}
+
+.editor :is(pre, textarea) {
+	box-sizing: border-box;
+	width: 100%;
+	min-height: 6rem;
+	margin: 0;
 	padding: 0.75rem;
+	border: 1px solid transparent;
+	font:
+		1rem / 1.55 ui-monospace,
+		monospace;
+	font-variant-ligatures: none;
+	letter-spacing: normal;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	tab-size: 4;
+	scrollbar-gutter: stable;
+}
+
+.editor pre {
+	position: absolute;
+	inset: 0;
+	height: 100%;
+	overflow: hidden;
+	pointer-events: none;
+	user-select: none;
+}
+
+.editor textarea {
+	position: relative;
+	display: block;
+	resize: vertical;
+	color: inherit;
+	caret-color: var(--foreground-color);
+	background: transparent;
 	border-color: var(--muted);
 	scroll-margin-block: calc(var(--glade-bar-block-size, 4rem) + 0.5rem);
 }
 
-.fields :is(textarea, select):focus-visible {
+.editor pre + textarea {
+	-webkit-text-fill-color: transparent;
+}
+
+.editor textarea::selection {
+	-webkit-text-fill-color: var(--background-color);
+}
+
+.editor textarea::placeholder {
+	-webkit-text-fill-color: var(--muted);
+}
+
+@media (forced-colors: active) {
+	.editor pre {
+		display: none;
+	}
+	.editor pre + textarea {
+		-webkit-text-fill-color: currentColor;
+	}
+}
+
+.editor textarea:focus-visible,
+.fields select:focus-visible {
 	outline: 2px solid currentcolor;
 	outline-offset: 2px;
 }
@@ -94,12 +151,35 @@
 	outline-offset: 2px;
 }
 
-.expanded span {
-	display: block;
-	padding-inline-start: 1.5rem;
-	text-indent: -1.5rem;
+.expanded code {
+	font-family: ui-monospace, monospace;
 }
 
-.expanded strong {
+:is(.editor, .expanded) [data-token] {
+	color: var(--foreground-color);
+}
+
+:is(.editor, .expanded)
+	:is([data-token='directive_name'], [data-token='header']) {
+	color: light-dark(#164b87, #98cafa);
+}
+
+:is(.editor, .expanded) [data-token='keyword'] {
+	color: light-dark(#823b72, #f3abd7);
+}
+
+:is(.editor, .expanded) :is([data-token='hash'], [data-token='nonce']) {
+	color: light-dark(#99450b, #ffbc80);
+}
+
+:is(.editor, .expanded) [data-token='scheme'] {
+	color: light-dark(#006852, #7ddcc0);
+}
+
+.expanded [data-token='directive_name'] {
 	font-weight: 600;
+}
+
+.note {
+	overflow-wrap: anywhere;
 }

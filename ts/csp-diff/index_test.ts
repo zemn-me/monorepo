@@ -3,6 +3,8 @@ import { expect, test } from '@jest/globals';
 import {
 	diffCSP,
 	expandCSP,
+	parseHeaders,
+	parseSerializedCSP,
 	serializeExpandedCSP,
 } from '#root/ts/csp-diff/index.js';
 
@@ -173,4 +175,48 @@ test('serialisation retains independent headers, empty overrides and extension v
 		"child-src https:; frame-src https:; report-to Log; worker-src, style-src 'self'; style-src-attr 'self'; style-src-elem 'self'; x-test ABC"
 	);
 	expect(serializeExpandedCSP(' ; ')).toBe('');
+});
+
+test('CSP3 splits on ASCII whitespace and retains the case of directive values', () => {
+	expect(
+		parseSerializedCSP(
+			" \fIMG-SRC\t\r\nhttps://Example/Path\f'self'; sandbox;"
+		)
+	).toEqual(
+		new Map([
+			['img-src', "https://Example/Path 'self'"],
+			['sandbox', ''],
+		])
+	);
+});
+
+test('a non-ASCII directive is skipped before duplicate resolution', () => {
+	const warnings: string[] = [];
+	expect(
+		serializeExpandedCSP(
+			"img-src café; IMG-src https:; img-src *; font-src 'none'\u00a0; sandbox",
+			message => warnings.push(message)
+		)
+	).toBe('img-src https:; sandbox');
+	expect(warnings).toHaveLength(3);
+});
+
+test('a malformed ASCII name does not suppress valid neighbouring directives', () => {
+	expect(
+		parseSerializedCSP('IMG_SRC a; img-src; IMG-src https:; sandbox')
+	).toEqual(
+		new Map([
+			['img_src', 'a'],
+			['img-src', ''],
+			['sandbox', ''],
+		])
+	);
+});
+
+test('skip empty policies and separate HTTP fields before parsing directives', () => {
+	expect(
+		parseHeaders(
+			' ; ;, , img-src *, ;,\r\nContent-Security-Policy: font-src https:, ;'
+		)
+	).toEqual([new Map([['img-src', '*']]), new Map([['font-src', 'https:']])]);
 });

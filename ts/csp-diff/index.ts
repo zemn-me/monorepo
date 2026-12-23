@@ -27,31 +27,50 @@ export interface Rule {
 	readonly value: string;
 }
 
-export function parseHeaders(text: string): Policy[] {
+// CSP3 §2.2.1 parses a single policy, independently of HTTP field framing.
+// JavaScript trim() and \s also consume non-ASCII characters such as NBSP.
+export function parseSerializedCSP(
+	serialized: string,
+	warn?: (message: string) => void
+): Policy {
+	const policy = new Map<string, string>();
+	for (const section of serialized.split(';')) {
+		if (/[\x80-\uffff]/.test(section)) {
+			warn?.('Ignored a directive containing non-ASCII text.');
+			continue;
+		}
+		const [first, ...values] = section.match(/[^\t\n\f\r ]+/g) ?? [];
+		if (!first) continue;
+		const name = first.toLowerCase();
+		if (policy.has(name)) {
+			warn?.(`Ignored duplicate ${name}. The first occurrence wins.`);
+			continue;
+		}
+		// The parsing algorithm retains unknown names. The authoring grammar
+		// in §2.3 is narrower than the parser's error recovery rules.
+		if (!/^[a-z0-9-]+$/.test(name)) {
+			warn?.(`Invalid directive name “${first}”. Check the separators.`);
+		}
+		policy.set(name, values.join(' '));
+	}
+	return policy;
+}
+
+export function parseHeaders(
+	text: string,
+	warn?: (message: string) => void
+): Policy[] {
 	const policies: Policy[] = [];
 	for (const line of text.split(/\r?\n/)) {
-		const value = line.replace(
-			/^[\t ]*Content-Security-Policy:[\t ]*/i,
-			''
-		);
+		if (/^[\t ]*Content-Security-Policy-Report-Only:/i.test(line)) {
+			throw new Error(
+				'Report-only headers are not enforced. Enter an enforced policy.'
+			);
+		}
+		const value = line.replace(/^[\t ]*Content-Security-Policy:/i, '');
 		for (const header of value.split(',')) {
-			if (!header.trim()) continue;
-			const policy = new Map<string, string>();
-			for (const section of header.split(';')) {
-				const [name, ...tokens] = section.trim().split(/[\t ]+/);
-				if (!name) continue;
-				if (
-					!/^[a-z0-9-]+$/i.test(name) ||
-					/[^\t\x20-\x7e]/.test(section)
-				) {
-					throw new Error(
-						'Enter enforced Content-Security-Policy headers or their values, one per line.'
-					);
-				}
-				const key = name.toLowerCase();
-				if (!policy.has(key)) policy.set(key, tokens.join(' '));
-			}
-			policies.push(policy);
+			const policy = parseSerializedCSP(header, warn);
+			if (policy.size) policies.push(policy);
 		}
 	}
 	return policies;
@@ -72,8 +91,11 @@ function serializeDirective(name: string, value: string) {
 }
 
 /** Spell out inherited lists in a single CSP header value for inspection. */
-export function serializeExpandedCSP(headers: string): string {
-	return parseHeaders(headers)
+export function serializeExpandedCSP(
+	headers: string,
+	warn?: (message: string) => void
+): string {
+	return parseHeaders(headers, warn)
 		.map(policy => {
 			const expanded = new Map(policy);
 			// Resolve against the original map. An inferred child-src would

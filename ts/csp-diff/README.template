@@ -27,8 +27,16 @@ diffCSP(before, before + "; img-src 'none'").changed; // false
 
 Pass enforced header values or full Content-Security-Policy fields, one per line.
 Commas also separate policies. An empty string means no policy. Report-only
-fields and malformed directive names throw. The first occurrence of a directive
-in each policy wins, even when its value is empty.
+fields throw. The first occurrence of a directive wins, even when empty.
+Empty policies are skipped.
+
+`parseSerializedCSP(text)` parses one [serialised policy](https://www.w3.org/TR/CSP3/#parse-serialized-policy)
+without separating HTTP fields. It splits on semicolons and ASCII whitespace,
+ignores non-ASCII directives individually, and preserves unknown ASCII names
+and value spelling. Pass a second argument such as `console.warn` to this
+function, `parseHeaders` or `serializeExpandedCSP` for diagnostics about
+duplicates, non-ASCII directives and malformed names. Parsing does not
+validate individual source expressions.
 
 `serializeExpandedCSP` returns a single header value with the original
 directives and every applicable fallback spelled out in alphabetical order.

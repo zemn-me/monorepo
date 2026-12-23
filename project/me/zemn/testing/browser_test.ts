@@ -288,6 +288,30 @@ describe('zemn.me website', () => {
 			}
 		});
 
+		it('highlights live CSP input and resolves worker precedence in the output', async () => {
+			try {
+				await driver.get(`${origin}/experiments/csp`);
+				await driver.wait(
+					until.elementLocated(By.css('pre[aria-hidden] [data-token="directive_name"]')),
+					10000
+				);
+				const input = await driver.findElement(By.id('policy'));
+				await input.clear();
+				await input.sendKeys("script-src 'nonce-AbC='; child-src blob:");
+				const nonce = await driver.findElement(
+					By.css('pre[aria-hidden] [data-token="nonce"]')
+				);
+				expect(await nonce.getText()).toBe("'nonce-AbC='");
+				const output = await driver.findElement(By.css('pre[aria-labelledby="expanded"]'));
+				expect(await output.getText()).toContain('worker-src blob:');
+				const scheme = await output.findElement(By.css('[data-token="scheme"]'));
+				expect(await scheme.getText()).toBe('blob:');
+				expect(await scheme.getCssValue('color')).not.toBe(await nonce.getCssValue('color'));
+			} finally {
+				await driver.quit();
+			}
+		});
+
 		it('opens the birthday chart from the experiments index and scrubs its time ruler', async () => {
 			try {
 				await driver.manage().setTimeouts({ implicit: 5000 });
