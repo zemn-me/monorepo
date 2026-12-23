@@ -122,7 +122,7 @@ func (s *Server) authenticateAPI(ctx context.Context, input *openapi3filter.Auth
 		return failure
 	}
 	if scheme == "JournalMCPBearer" && slices.Contains(info.Scopes, interviewScope) {
-		ctx = context.WithValue(ctx, interviewAccessKey{}, true)
+		ctx = context.WithValue(ctx, interviewAccessKey{}, info.Extra["interview"])
 	}
 	*r = *r.WithContext(ctx)
 	return nil

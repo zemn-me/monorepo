@@ -109,10 +109,10 @@ export default function JournalConnectPage() {
 								<p>
 									<strong>Journal interviews</strong>
 									<br />
-									This client can also read previous
-									interviews, save both sides of a
-									conversation, update interviewer notes and
-									close a session.
+									This client can save both speakers’ words
+									and read interviews saved under its client
+									ID. It supplies the speaker labels. Saved
+									turns cannot be edited or deleted here.
 								</p>
 							) : null}
 							<p>

@@ -35,9 +35,9 @@ export function JournalMCPSetup() {
 				</li>
 			</ol>
 			<p>
-				For a continuing interview, request <code>journal_read</code>{' '}
+				For a new interview, request <code>journal_read</code>{' '}
 				and <code>journal_interview</code> in your client. Reconnect and
-				choose “Allow journal access and interviews”. Try “Resume my
+				choose “Allow journal access and interviews”. Try “Start a
 				journal interview and save both sides as we speak.”
 			</p>
 			<p>
