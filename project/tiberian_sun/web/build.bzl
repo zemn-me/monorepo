@@ -11,13 +11,13 @@ def _engine_impl(ctx):
     outputs = [ctx.actions.declare_file(ctx.label.name + "/opents." + extension) for extension in ["js", "wasm", "data"]]
     config = ctx.actions.declare_file(ctx.label.name + ".json")
     ctx.actions.write(config, json.encode({
-        "source": ctx.file.marker.dirname,
-        "overlay": ctx.file.overlay_marker.dirname,
-        "compiler": ctx.file.compiler.path,
         "cmake": cmake.env.get("CMAKE", cmake.path),
+        "compiler": ctx.file.compiler.path,
         "ninja": ninja.env.get("NINJA", ninja.path),
         "node": node.path,
         "outputs": [file.path for file in outputs],
+        "overlay": ctx.file.overlay_marker.dirname,
+        "source": ctx.file.marker.dirname,
     }))
     ctx.actions.run(
         executable = ctx.executable._builder,
@@ -37,12 +37,12 @@ def _engine_impl(ctx):
 _engine_build = rule(
     implementation = _engine_impl,
     attrs = {
-        "srcs": attr.label_list(allow_files = True),
+        "compiler": attr.label(allow_single_file = True, cfg = "exec"),
         "marker": attr.label(allow_single_file = True),
         "overlay": attr.label_list(allow_files = True),
         "overlay_marker": attr.label(allow_single_file = True),
-        "compiler": attr.label(allow_single_file = True, cfg = "exec"),
         "sdk": attr.label(cfg = "exec"),
+        "srcs": attr.label_list(allow_files = True),
         "_builder": attr.label(default = ":build_engine", executable = True, cfg = "exec"),
     },
     toolchains = [
@@ -53,7 +53,12 @@ _engine_build = rule(
 )
 
 def engine_build(name, **kwargs):
-    """Compile production outputs and independently rebuild them for presubmit."""
+    """Compare the production engine with an independent rebuild.
+
+    Args:
+        name: Production engine target.
+        **kwargs: Build inputs and settings shared by both compilations.
+    """
     _engine_build(name = name, **kwargs)
     rebuild = name + "_rebuild"
 

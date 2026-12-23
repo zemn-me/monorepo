@@ -1,7 +1,5 @@
 load("//bzl:rules.bzl", "bazel_lint")
 
-"JQ scripts."
-
 exports_files(
     srcs = [
         "upgrade_json_schema.jq",

@@ -1,3 +1,5 @@
+"""Expose a macOS Chromium executable with its application bundle intact."""
+
 load(
     "@aspect_bazel_lib//lib:copy_to_bin.bzl",
     "COPY_FILE_TO_BIN_TOOLCHAINS",

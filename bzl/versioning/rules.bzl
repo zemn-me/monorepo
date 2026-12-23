@@ -1,3 +1,5 @@
+"""Generate semantic versions and check release inputs against committed locks."""
+
 load("@bazel_skylib//rules:diff_test.bzl", "diff_test")
 load("@rules_python//python:defs.bzl", "py_binary", "py_test")
 load("//bzl/hash:rules.bzl", "hashes")
@@ -41,8 +43,8 @@ _semver_version = rule(
     attrs = {
         "major": attr.label(allow_single_file = True, mandatory = True),
         "minor": attr.label(allow_single_file = True, mandatory = True),
-        "patch": attr.label(allow_single_file = True, mandatory = True),
         "output": attr.output(mandatory = True),
+        "patch": attr.label(allow_single_file = True, mandatory = True),
     },
 )
 
@@ -71,6 +73,15 @@ def bump_bin(name, to_bump):
     )
 
 def bump_on_change_test(name, srcs = [], version_lock = None, version = None, run_on_main = False):
+    """Check the hashes of versioned files and add a .bump command.
+
+    Args:
+        name: Name of the version check.
+        srcs: Files covered by the lock.
+        version_lock: Checked-in checksum file.
+        version: Version file to hash and increment.
+        run_on_main: Whether to run the check on main.
+    """
     tags = []
 
     if not run_on_main:
@@ -138,14 +149,25 @@ _release_manifest = rule(
     attrs = {
         "api": attr.label_list(allow_files = True, mandatory = True),
         "dependencies": attr.label_list(allow_files = True, mandatory = True),
-        "package": attr.label_list(allow_files = True, mandatory = True),
-        "version": attr.label_list(allow_files = True, mandatory = True),
-        "tool": attr.label(default = "//bzl/versioning:release", executable = True, cfg = "exec"),
         "out": attr.output(mandatory = True),
+        "package": attr.label_list(allow_files = True, mandatory = True),
+        "tool": attr.label(default = "//bzl/versioning:release", executable = True, cfg = "exec"),
+        "version": attr.label_list(allow_files = True, mandatory = True),
     },
 )
 
 def release_on_change_test(name, api, dependencies, package, version, lock, run_on_main = False):
+    """Check the release manifest and provide a .fix command for version changes.
+
+    Args:
+        name: Name of the release check.
+        api: Public API reports.
+        dependencies: Dependency manifests.
+        package: Files included in the package fingerprint.
+        version: Major, minor and patch version files in order.
+        lock: Checked-in release manifest.
+        run_on_main: Whether to run the check on main.
+    """
     manifest = name + ".manifest.json"
     _release_manifest(
         name = name + "_manifest",

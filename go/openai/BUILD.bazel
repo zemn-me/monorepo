@@ -1,9 +1,6 @@
+load("//bzl:rules.bzl", "bazel_lint")
 load("//bzl/go:oapi_codegen.bzl", "go_oapi_codegen")
 load("//go:rules.bzl", "go_library")
-
-"Generated defs for the openai apis."
-
-load("//bzl:rules.bzl", "bazel_lint")
 
 # Code generation needs the full Go SDK, including on remote executors.
 go_oapi_codegen(

@@ -6,7 +6,7 @@ load("//js:rules.bzl", "js_library")
 load("//ts:rules.bzl", "ts_project")
 load(":assets.bzl", "gallery_assets")
 
-gallery_assets()
+gallery_assets(name = "design_catalog")
 
 ts_project(
     name = "catalog",

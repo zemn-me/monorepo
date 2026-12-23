@@ -27,9 +27,9 @@ hashed_public_assets(
     name = "content_addressed",
     outs = ["decks.ts"],
     assets = {
+        "//:sqljs_wasm": "sqlWasm",
         ":piano_keys_apkg": "pianoKeysDeck",
         ":pitch_classes_apkg": "pitchClassesDeck",
-        "//:sqljs_wasm": "sqlWasm",
     },
     public_dir = "sha256",
 )

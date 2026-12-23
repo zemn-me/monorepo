@@ -1,3 +1,5 @@
+"""Generate TypeScript declarations for CSS modules."""
+
 load("//js:rules.bzl", "js_library")
 
 def _css_module_types_impl(ctx):

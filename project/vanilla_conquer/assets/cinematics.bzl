@@ -29,8 +29,8 @@ cinematics = rule(
     implementation = _cinematics_impl,
     attrs = {
         "allied": attr.label(allow_single_file = True, mandatory = True),
-        "soviet": attr.label(allow_single_file = True, mandatory = True),
         "mixtool": attr.label(executable = True, cfg = "exec", mandatory = True),
+        "soviet": attr.label(allow_single_file = True, mandatory = True),
         "_packager": attr.label(default = ":package_cinematics", executable = True, cfg = "exec"),
     },
 )

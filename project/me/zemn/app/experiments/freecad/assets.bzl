@@ -54,8 +54,12 @@ _export_gallery = rule(
     },
 )
 
-def gallery_assets():
-    """Produce the native downloads, display meshes and their shared catalog."""
+def gallery_assets(name):
+    """Produce native downloads, display meshes and their shared catalog.
+
+    Args:
+        name: Target that writes the TypeScript design catalog.
+    """
     saves = []
     catalog = {}
     pages = []
@@ -74,12 +78,12 @@ def gallery_assets():
         assets[":" + doc] = package + "_document"
         slug = package.replace("_", "-")
         catalog[package] = {
-            "key": package,
-            "filename": doc,
-            "slug": slug,
-            "href": "/experiments/freecad/" + slug,
-            "title": title,
             "description": description,
+            "filename": doc,
+            "href": "/experiments/freecad/" + slug,
+            "key": package,
+            "slug": slug,
+            "title": title,
         }
         page = package + "_page.ts"
         pages.append(page)
@@ -121,7 +125,7 @@ def gallery_assets():
         public_dir = "sha256",
     )
     write_file(
-        name = "design_catalog",
+        name = name,
         out = "catalog.ts",
         content = [
             "export const catalog = " + json.encode(catalog) + " as const;",

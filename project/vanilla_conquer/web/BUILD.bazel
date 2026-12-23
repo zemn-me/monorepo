@@ -42,9 +42,9 @@ engine_build(
     name = "vanillara",
     srcs = ["@vanilla_conquer//:sources"],
     compiler = select({
+        ":linux_arm64": "@emscripten_bin_linux_arm64//:emscripten/emcc.py",
         ":mac_arm64": "@emscripten_bin_mac_arm64//:emscripten/emcc.py",
         ":mac_x86_64": "@emscripten_bin_mac//:emscripten/emcc.py",
-        ":linux_arm64": "@emscripten_bin_linux_arm64//:emscripten/emcc.py",
         "//conditions:default": "@emscripten_bin_linux//:emscripten/emcc.py",
     }),
     game = "vanillara",
@@ -56,9 +56,9 @@ engine_build(
     ],
     overlay_marker = "Web.cmake",
     sdk = select({
+        ":linux_arm64": "@emscripten_bin_linux_arm64//:all",
         ":mac_arm64": "@emscripten_bin_mac_arm64//:all",
         ":mac_x86_64": "@emscripten_bin_mac//:all",
-        ":linux_arm64": "@emscripten_bin_linux_arm64//:all",
         "//conditions:default": "@emscripten_bin_linux//:all",
     }),
     sdl = ["@vanilla_sdl2//:sources"],
@@ -69,9 +69,9 @@ engine_build(
     name = "vanillatd",
     srcs = ["@vanilla_conquer//:sources"],
     compiler = select({
+        ":linux_arm64": "@emscripten_bin_linux_arm64//:emscripten/emcc.py",
         ":mac_arm64": "@emscripten_bin_mac_arm64//:emscripten/emcc.py",
         ":mac_x86_64": "@emscripten_bin_mac//:emscripten/emcc.py",
-        ":linux_arm64": "@emscripten_bin_linux_arm64//:emscripten/emcc.py",
         "//conditions:default": "@emscripten_bin_linux//:emscripten/emcc.py",
     }),
     game = "vanillatd",
@@ -83,9 +83,9 @@ engine_build(
     ],
     overlay_marker = "Web.cmake",
     sdk = select({
+        ":linux_arm64": "@emscripten_bin_linux_arm64//:all",
         ":mac_arm64": "@emscripten_bin_mac_arm64//:all",
         ":mac_x86_64": "@emscripten_bin_mac//:all",
-        ":linux_arm64": "@emscripten_bin_linux_arm64//:all",
         "//conditions:default": "@emscripten_bin_linux//:all",
     }),
     sdl = ["@vanilla_sdl2//:sources"],

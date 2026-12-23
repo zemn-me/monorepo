@@ -1,8 +1,7 @@
-load("//md:rules.bzl", "md_files")
-
-"aliases for tasks so they dont get broken"
+"""Stable aliases for VS Code tasks."""
 
 load("//bzl:rules.bzl", "bazel_lint")
+load("//md:rules.bzl", "md_files")
 
 alias(
     name = "gen_rust_project",

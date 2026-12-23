@@ -2,7 +2,7 @@
 Stolen via https://github.com/bazel-contrib/io_bazel_rules_go/issues/4283#issuecomment-2682894008
 """
 
-load("@io_bazel_rules_go//go/private:context.bzl", "go_context")
+load("@io_bazel_rules_go//go:def.bzl", "go_context")
 
 GO_TOOLCHAIN = Label("@io_bazel_rules_go//go:toolchain")
 OAPI_CODEGEN_TOOL = Label("@com_github_oapi_codegen_oapi_codegen_v2//cmd/oapi-codegen:oapi-codegen")
@@ -48,9 +48,12 @@ def _go_oapi_codegen_impl(ctx):
 go_oapi_codegen = rule(
     _go_oapi_codegen_impl,
     attrs = {
-        "source": attr.label(
-            mandatory = True,
+        "codegen_tool": attr.label(
+            default = OAPI_CODEGEN_TOOL,
             allow_single_file = True,
+            executable = True,
+            cfg = "exec",
+            mandatory = False,
         ),
         "config": attr.label(
             allow_single_file = True,
@@ -60,19 +63,16 @@ go_oapi_codegen = rule(
             allow_files = True,
             doc = "Additional code generation inputs such as OpenAPI overlays.",
         ),
-        "out": attr.output(
-            mandatory = True,
-        ),
         "generate": attr.string_list(
             mandatory = False,
         ),
+        "out": attr.output(
+            mandatory = True,
+        ),
         "package": attr.string(),
-        "codegen_tool": attr.label(
-            default = OAPI_CODEGEN_TOOL,
+        "source": attr.label(
+            mandatory = True,
             allow_single_file = True,
-            executable = True,
-            cfg = "exec",
-            mandatory = False,
         ),
         "_go_context_data": attr.label(
             default = "@io_bazel_rules_go//:go_context_data",

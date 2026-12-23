@@ -1,8 +1,17 @@
+"""Generate npm package manifests from Bazel dependencies and bundle metadata."""
+
 load("//js:rules.bzl", "js_run_binary")
 
 def package_json(name, targets, template, version, depSpec, bundle_metafile):
-    """
-    Generate a package.json for a given target.
+    """Generate package.json and a separate manifest for dependency changes.
+
+    Args:
+        name: Manifest generation target.
+        targets: Roots of the Bazel dependency query.
+        template: Package fields to merge into the generated manifest.
+        version: File containing the package version.
+        depSpec: Output path for the dependency manifest.
+        bundle_metafile: Bundler metadata identifying external imports.
     """
     query_expression = "deps(set(" + " ".join([str(Label("//" + native.package_name()).relative(target)) for target in targets]) + "), 1)"
     genquery_name = name + "_deps"

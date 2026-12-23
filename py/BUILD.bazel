@@ -1,8 +1,6 @@
 load("//bzl:rules.bzl", "bazel_lint")
 load("//py:rules.bzl", "py_library")
 
-"Root for pure python projects."
-
 bazel_lint(
     name = "bazel_lint",
     srcs = [

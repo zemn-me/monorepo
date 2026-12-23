@@ -1,3 +1,5 @@
+"""Run YAML lint checks on the supplied files."""
+
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
 
 def yaml_lint_test(name, srcs = None, **kwargs):

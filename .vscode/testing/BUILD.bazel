@@ -15,9 +15,9 @@ sh_test(
         "//sh/bin:staticcheck",
     ],
     env = {
+        "DLV_BINARY": "$(rlocationpath //sh/bin:dlv)",
         "GO_BINARY": "$(rlocationpath //bin/host/go)",
         "STATICCHECK_BINARY": "$(rlocationpath //sh/bin:staticcheck)",
-        "DLV_BINARY": "$(rlocationpath //sh/bin:dlv)",
     },
     deps = [
         "@rules_shell//shell/runfiles",

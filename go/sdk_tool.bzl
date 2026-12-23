@@ -59,10 +59,10 @@ go_sdk_tool = rule(
     doc = "Declares a run target from the go SDK.",
     attrs = {
         "goroot_relative_path": attr.string(mandatory = True, doc = "Tool path relative to the go SDK root (GOROOT)"),
-        "_runfiles": attr.label(default = "@rules_shell//shell/runfiles"),
         "_go_context_data": attr.label(
             default = "@io_bazel_rules_go//:go_context_data",
         ),
+        "_runfiles": attr.label(default = "@rules_shell//shell/runfiles"),
     },
     implementation = _go_sdk_tool_impl,
     executable = True,

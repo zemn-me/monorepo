@@ -39,3 +39,20 @@
          sha256 = rctx.attr.sha256,
      )
  
+--- a/apt/defs.bzl
++++ b/apt/defs.bzl
+@@ -3,2 +3,3 @@
++load("//apt/private:deb_import.bzl", _deb_package_urls = "deb_package_urls")
+ load("//apt/private:dpkg_status.bzl", _dpkg_status = "dpkg_status")
+ load("//apt/private:dpkg_statusd.bzl", _dpkg_statusd = "dpkg_statusd")
+@@ -6,2 +7,3 @@
++deb_package_urls = _deb_package_urls
+ dpkg_status = _dpkg_status
+ dpkg_statusd = _dpkg_statusd
+--- a/apt/BUILD.bazel
++++ b/apt/BUILD.bazel
+@@ -11,3 +11,4 @@
+     deps = [
++        "//apt/private:deb_import",
+         "//apt/private:dpkg_status",
+         "//apt/private:dpkg_statusd",

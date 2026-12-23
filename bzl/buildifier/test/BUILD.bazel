@@ -2,5 +2,8 @@ load("//bzl:rules.bzl", "bazel_lint")
 
 bazel_lint(
     name = "bazel_lint",
-    srcs = ["buildifier_test.bzl"],
+    srcs = [
+        "BUILD.bazel",
+        "buildifier_test.bzl",
+    ],
 )

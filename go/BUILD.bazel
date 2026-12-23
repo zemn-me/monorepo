@@ -8,6 +8,5 @@ bazel_lint(
         "BUILD.bazel",
         "rules.bzl",
         "sdk_tool.bzl",
-        "version.module.bazel",
     ],
 )

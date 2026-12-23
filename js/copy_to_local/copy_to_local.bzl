@@ -1,3 +1,5 @@
+"""Copy JavaScript inputs into a local output directory, preserving their paths."""
+
 def _copy_to_local_impl(ctx):
     # Get the input filegroup
     inputs = depset(transitive = [src.files for src in ctx.attr.srcs]).to_list()
@@ -27,7 +29,7 @@ def _copy_to_local_impl(ctx):
 copy_to_local = rule(
     implementation = _copy_to_local_impl,
     attrs = {
-        "srcs": attr.label_list(allow_files = True),
         "out_dir": attr.string(),
+        "srcs": attr.label_list(allow_files = True),
     },
 )

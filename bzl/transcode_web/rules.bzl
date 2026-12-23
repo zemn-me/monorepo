@@ -3,6 +3,15 @@
 load("//image:transcode.bzl", "transcode_img")
 
 def transcode_web(name, src = None, out_base_name = "out", max_bitrate = "4.5M", video_scale = "1280:720"):
+    """Generate browser video formats and poster images.
+
+    Args:
+        name: Filegroup collecting the video and poster outputs.
+        src: Input video.
+        out_base_name: Output filename without the extension.
+        max_bitrate: FFmpeg video bitrate limit.
+        video_scale: Width and height for the FFmpeg scale filter.
+    """
     native.genrule(
         name = name + "_mp4",
         srcs = [src, "//bin/host/ffmpeg"],

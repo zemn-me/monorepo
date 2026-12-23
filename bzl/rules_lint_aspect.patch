@@ -1,0 +1,23 @@
+--- /dev/null
++++ b/lint/aspect.bzl
+@@ -0,0 +1,20 @@
++"""Shared helpers for custom linter aspects."""
++
++load(
++    "//lint/private:lint_aspect.bzl",
++    _LintOptionsInfo = "LintOptionsInfo",
++    _OUTFILE_FORMAT = "OUTFILE_FORMAT",
++    _filter_srcs = "filter_srcs",
++    _noop_lint_action = "noop_lint_action",
++    _output_files = "output_files",
++    _patch_and_output_files = "patch_and_output_files",
++    _should_visit = "should_visit",
++)
++
++LintOptionsInfo = _LintOptionsInfo
++OUTFILE_FORMAT = _OUTFILE_FORMAT
++filter_srcs = _filter_srcs
++noop_lint_action = _noop_lint_action
++output_files = _output_files
++patch_and_output_files = _patch_and_output_files
++should_visit = _should_visit

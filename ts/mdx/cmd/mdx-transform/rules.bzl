@@ -1,3 +1,5 @@
+"""Compile MDX into JavaScript, source maps and typed metadata modules."""
+
 load("@aspect_bazel_lib//lib:copy_file.bzl", "copy_file")
 load("@aspect_rules_js//js:defs.bzl", "js_library", "js_run_binary")
 load("@bazel_skylib//lib:paths.bzl", "paths")
@@ -6,6 +8,15 @@ load("@bazel_skylib//rules:write_file.bzl", "write_file")
 aspect_js_normalization_path = "../../../"
 
 def mdx_to_js(name = None, deps = [], assets = [], srcs = [], **kwargs):
+    """Compile articles and expose metadata separately for lazy loading.
+
+    Args:
+        name: JavaScript library target.
+        deps: Additional libraries imported by the compiled modules.
+        assets: Files referenced by the articles.
+        srcs: MDX files to compile.
+        **kwargs: Additional js_library attributes.
+    """
     input_files = srcs
     input_file_args = [["--input", aspect_js_normalization_path + "$(location " + s + ")"] for s in input_files]
 
@@ -66,7 +77,7 @@ def mdx_to_js(name = None, deps = [], assets = [], srcs = [], **kwargs):
 
     js_library(
         name = name,
-        deps = [
+        deps = deps + [
             "//:node_modules/react",
             "//:node_modules/@types/react",
         ],

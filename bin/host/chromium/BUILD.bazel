@@ -89,6 +89,7 @@ bazel_lint(
     srcs = [
         "BUILD.bazel",
         "linux_chromium.bzl",
+        "mac_chromium.bzl",
         "runtime.bzl",
     ],
 )

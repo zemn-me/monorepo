@@ -57,8 +57,8 @@ exec "$(dirname "$0")/%s" "$@"
 linux_chromium = rule(
     implementation = _linux_chromium_impl,
     attrs = {
-        "runtime": attr.label(allow_single_file = True, mandatory = True),
         "executable_src": attr.label(allow_single_file = True, mandatory = True),
+        "runtime": attr.label(allow_single_file = True, mandatory = True),
         "srcs": attr.label_list(allow_files = True, mandatory = True),
     },
     executable = True,

@@ -114,19 +114,19 @@ _mdx_format_test = rule(
     implementation = _mdx_format_test_impl,
     attrs = {
         "srcs": attr.label_list(allow_files = [".mdx"]),
-        "_prettier": attr.label(
-            default = "//mdx:prettier",
-            executable = True,
-            cfg = "exec",
+        "_editorconfig": attr.label(
+            default = "//:.editorconfig",
+            allow_single_file = True,
         ),
         "_format_headings": attr.label(
             default = "//mdx:format_headings",
             executable = True,
             cfg = "exec",
         ),
-        "_editorconfig": attr.label(
-            default = "//:.editorconfig",
-            allow_single_file = True,
+        "_prettier": attr.label(
+            default = "//mdx:prettier",
+            executable = True,
+            cfg = "exec",
         ),
         "_prettier_config": attr.label(
             default = "//:.prettierrc.json",
@@ -140,13 +140,13 @@ _mdx_format_fix = rule(
     implementation = _mdx_format_fix_impl,
     attrs = {
         "srcs": attr.label_list(allow_files = [".mdx"]),
-        "_prettier": attr.label(
-            default = "//mdx:prettier",
+        "_format_headings": attr.label(
+            default = "//mdx:format_headings",
             executable = True,
             cfg = "exec",
         ),
-        "_format_headings": attr.label(
-            default = "//mdx:format_headings",
+        "_prettier": attr.label(
+            default = "//mdx:prettier",
             executable = True,
             cfg = "exec",
         ),

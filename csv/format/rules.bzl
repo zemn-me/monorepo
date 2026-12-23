@@ -1,3 +1,5 @@
+"""Format delimited files with a configurable field separator."""
+
 def csv_format(name, src = None, out = None, separator = ",", **kwargs):
     if out == None:
         out = src + "_formatted.csv"

@@ -41,6 +41,16 @@ def readme(name, template, examples, out = "README.md", visibility = None):
     )
 
 def md_files(name, srcs = None, refs = [], visibility = None, lint = True, **kwargs):
+    """Collect Markdown sources and their referenced files for validation.
+
+    Args:
+        name: Filegroup name.
+        srcs: Markdown files, defaulting to all Markdown in this package.
+        refs: Other files linked from the sources.
+        visibility: Filegroup visibility.
+        lint: Whether to check the references.
+        **kwargs: Additional filegroup attributes.
+    """
     if srcs == None:
         srcs = native.glob(["**/*.md"], allow_empty = True)
 

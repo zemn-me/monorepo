@@ -1,6 +1,8 @@
+"""Test which Ubuntu package URLs qualify for checksum-pinned mirrors."""
+
 load("@bazel_skylib//lib:partial.bzl", "partial")
 load("@bazel_skylib//lib:unittest.bzl", "asserts", "unittest")
-load("@rules_distroless//apt/private:deb_import.bzl", "deb_package_urls")
+load("@rules_distroless//apt:defs.bzl", "deb_package_urls")
 
 def _policy_test_impl(ctx):
     env = unittest.begin(ctx)

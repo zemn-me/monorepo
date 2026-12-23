@@ -1,9 +1,4 @@
 load("//bzl:rules.bzl", "bazel_lint")
-
-"""
-Provides the rlocationpath of chromewebdriver to TypeScript
-"""
-
 load("//ts:rules.bzl", "ts_project")
 
 genrule(

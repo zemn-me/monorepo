@@ -1,6 +1,6 @@
 """A no-op rules_lint aspect for markdown reference filegroups."""
 
-load("@aspect_rules_lint//lint/private:lint_aspect.bzl", "LintOptionsInfo", "noop_lint_action", "output_files", "should_visit")
+load("@aspect_rules_lint//lint:aspect.bzl", "LintOptionsInfo", "noop_lint_action", "output_files", "should_visit")
 
 _MNEMONIC = "AspectRulesLintMarkdownReferences"
 
