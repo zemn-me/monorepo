@@ -142,6 +142,20 @@ py_oci_image(
     user = "65532:65532",
 )
 
+py_test(
+    name = "image_smoke_test",
+    srcs = ["image_smoke_test.py"],
+    args = [
+        "$(rootpath :image)",
+        "$(rootpath image_test.py)",
+    ],
+    data = [
+        "image_test.py",
+        ":image",
+    ],
+    tags = ["block-network"],
+)
+
 oci_load(
     name = "load",
     image = ":image",

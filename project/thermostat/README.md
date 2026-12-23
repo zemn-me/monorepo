@@ -129,13 +129,14 @@ A mismatch is inconclusive. The probe runs independently of the service.
     ./sh/bin/bazel run //project/thermostat:load
     docker run --rm -i --network=none --read-only --cap-drop=ALL thermostat:test - < project/thermostat/image_test.py
 
-The image targets Linux x86-64. Bazel builds it without a container daemon.
-The last two commands load and test it with Docker. The Thermostat image
-workflow runs these tests on pull requests with networking disabled.
-The Submit workflow deploys `//project/thermostat:published_image` through
-the existing Pulumi stack with its short-lived GitHub token.
-The separate Bazel target `//project/thermostat:ir_image` is experimental.
-The Wi-Fi workflow never publishes it.
+On Linux x86-64, Bazel presubmit runs the SDK tests using the interpreter
+and packages from the built image. The last two commands optionally repeat
+the tests inside Docker with a read-only filesystem and no network or
+capabilities.
+
+The production Pulumi stack publishes `//project/thermostat:published_image`
+using the Submit job’s short-lived GitHub token. The experimental
+`//project/thermostat:ir_image` stays local.
 
 ## Optional infrared fallback
 
