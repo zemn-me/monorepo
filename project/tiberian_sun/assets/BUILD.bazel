@@ -1,5 +1,5 @@
-# gazelle:exclude package_data.py
-# gazelle:exclude package_data_test.py
+# gazelle:resolve py project.tiberian_sun.assets.package_data //project/tiberian_sun/assets:package_data_lib
+# gazelle:python_library_naming_convention package_data_lib
 load("//bzl:rules.bzl", "bazel_lint")
 load("//py:rules.bzl", "py_binary", "py_library", "py_test")
 
@@ -7,8 +7,9 @@ package(default_visibility = ["//:__subpackages__"])
 
 py_binary(
     name = "package_data",
-    srcs = ["package_data.py"],  # keep
+    srcs = ["package_data.py"],
     main = "package_data.py",
+    visibility = ["//:__subpackages__"],
 )
 
 genrule(
@@ -27,8 +28,8 @@ genrule(
 
 py_test(
     name = "package_data_test",
-    srcs = ["package_data_test.py"],  # keep
-    deps = [":package_data_lib"],  # keep
+    srcs = ["package_data_test.py"],
+    deps = ["//project/tiberian_sun/assets:package_data_lib"],
 )
 
 bazel_lint(
@@ -38,7 +39,8 @@ bazel_lint(
 
 py_library(
     name = "package_data_lib",
-    srcs = ["package_data.py"],  # keep
+    srcs = ["package_data.py"],
+    visibility = ["//:__subpackages__"],
 )
 
 filegroup(

@@ -13,7 +13,7 @@ ts_project(
         "//:node_modules/@types/node",
         "//:node_modules/@types/react",
         "//:node_modules/react",
-        "//mdx/article/2020/icloud:icloud_js",  # keep
+        "//mdx/article/2020/icloud:icloud_js",
         "//project/me/zemn/components/Article",
         "//ts/remix",
     ],

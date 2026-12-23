@@ -18,7 +18,10 @@ def copy_to_bin(name, **kwargs):
 def pkg_npm(name, **kwargs):
     _pkg_npm(name = name, **kwargs)
 
-def js_run_binary(name, srcs = [], **kwargs):
+def js_run_binary(name, srcs = [], out = None, **kwargs):
+    # Gazelle indexes out and outs for generated go:embed inputs.
+    if out != None:
+        kwargs["stdout"] = out
     _js_run_binary(name = name, srcs = srcs + ["//js:mandatory_data"], **kwargs)
 
 def copy_to_local(name, **kwargs):

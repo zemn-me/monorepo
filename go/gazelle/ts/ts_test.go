@@ -60,7 +60,7 @@ func newTestConfig(t *testing.T) *config.Config {
 	return cfg
 }
 
-func generateRulesOnly(t *testing.T, rel string, files []string) language.GenerateResult {
+func generateRulesOnly(t *testing.T, rel string, files []string, existing *rule.File) language.GenerateResult {
 	t.Helper()
 
 	cfg := newTestConfig(t)
@@ -81,6 +81,7 @@ func generateRulesOnly(t *testing.T, rel string, files []string) language.Genera
 		Dir:          filepath.Join(cfg.RepoRoot, rel),
 		Rel:          rel,
 		RegularFiles: files,
+		File:         existing,
 	}
 
 	return lang.GenerateRules(args)
@@ -373,7 +374,7 @@ func TestGenerateRulesSuppressedPackage(t *testing.T) {
 	rel := "project/cultist"
 	files := []string{"action.ts"}
 
-	result := generateRulesOnly(t, rel, files)
+	result := generateRulesOnly(t, rel, files, nil)
 
 	if len(result.Gen) != 0 {
 		t.Fatalf("expected no rules for suppressed package %q, got %d", rel, len(result.Gen))
@@ -384,7 +385,7 @@ func TestGenerateRulesAddsJsdomAttributeWhenDirectivePresent(t *testing.T) {
 	rel := "go/gazelle/ts/testdata/jsdom"
 	files := []string{"foo.ts", "foo_test.ts"}
 
-	result := generateRulesOnly(t, rel, files)
+	result := generateRulesOnly(t, rel, files, nil)
 
 	var jestRule *rule.Rule
 	for _, generated := range result.Gen {
@@ -421,7 +422,13 @@ func TestGenerateRulesSeparatesTestSources(t *testing.T) {
 	rel := "ts/math/shape"
 	files := []string{"index.ts", "shape_test.tsx"}
 
-	result := generateRulesOnly(t, rel, files)
+	existing, err := rule.LoadData("BUILD.bazel", rel, []byte(`
+ts_project(name = "shape_tests", srcs = ["deleted_test.ts", ":generated.ts"])
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := generateRulesOnly(t, rel, files, existing)
 
 	var (
 		mainRule *rule.Rule
@@ -449,8 +456,8 @@ func TestGenerateRulesSeparatesTestSources(t *testing.T) {
 	}
 
 	testSrcs := testRule.AttrStrings("srcs")
-	if !reflect.DeepEqual(testSrcs, []string{"shape_test.tsx"}) {
-		t.Fatalf("shape_tests srcs mismatch: got %v want [shape_test.tsx]", testSrcs)
+	if !reflect.DeepEqual(testSrcs, []string{"shape_test.tsx", ":generated.ts"}) {
+		t.Fatalf("shape_tests srcs mismatch: got %v want [shape_test.tsx :generated.ts]", testSrcs)
 	}
 }
 

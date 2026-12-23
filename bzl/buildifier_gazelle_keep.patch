@@ -1,0 +1,46 @@
+--- a/warn/warn.go
++++ b/warn/warn.go
+@@ -24,2 +24,3 @@
+ 	"sort"
++	"strings"
+ 
+@@ -115,2 +116,26 @@
+ var RuleWarningMap = map[string]func(call *build.CallExpr, pkg string) *LinterFinding{}
++
++// Match Gazelle's keep directives on parsed comments, never inside strings.
++func gazelleKeepWarning(f *build.File) []*LinterFinding {
++	var findings []*LinterFinding
++	build.Walk(f, func(expr build.Expr, _ []build.Expr) {
++		comments := expr.Comment()
++		for _, group := range [][]build.Comment{comments.Before, comments.Suffix, comments.After} {
++			for _, c := range group {
++				text := strings.TrimSpace(strings.TrimPrefix(c.Token, "#"))
++				if text != "keep" && !strings.HasPrefix(text, "keep: ") {
++					continue
++				}
++				start, end := c.Span()
++				findings = append(findings, &LinterFinding{
++					Start:   start,
++					End:     end,
++					URL:     "https://github.com/zemn-me/monorepo/blob/main/AGENTS.md#build-and-test",
++					Message: "Gazelle # keep is forbidden. Use canonical sources, a gazelle:resolve directive or fix the language extension.",
++				})
++			}
++		}
++	})
++	return findings
++}
+ 
+@@ -144,2 +169,3 @@
+ 	"function-docstring-return":     functionDocstringReturnWarning,
++	"gazelle-keep":                  gazelleKeepWarning,
+ 	"integer-division":              integerDivisionWarning,
+@@ -227,2 +253,3 @@
+ var nonDefaultWarnings = map[string]bool{
++	"gazelle-keep":        true,
+ 	"unsorted-dict-items": true, // dict items should be sorted
+@@ -280,3 +307,3 @@
+ 	for _, w := range fct(f, f.Pkg, fileReader) {
+-		if !DisabledWarning(f, w.Start.Line, category) {
++		if category == "gazelle-keep" || !DisabledWarning(f, w.Start.Line, category) {
+ 			finding := makeFinding(f, w.Start, w.End, category, w.URL, w.Message, true, len(w.Replacement) > 0, nil)
