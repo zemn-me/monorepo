@@ -72,7 +72,7 @@ to the emulator and their failures remain test failures:
 | S3 Control             | Bucket tag reads, including the SDK's account-prefixed endpoint.                                                          |
 | EC2 security groups    | Reconcile only the default allow-all IPv4 egress rule's missing/duplicate errors.                                         |
 | EFS mount targets      | Read the security groups supplied to the real mount-target creation API.                                                  |
-| OCI publication        | Seed a synthetic image manifest through the emulator's real ECR `PutImage` API; no image layers are uploaded or executed. |
+| OCI publication        | Seed ECR via `PutImage` for local registries. For GHCR, return the requested digest without contacting the registry. |
 
 Asset uploads use small string payloads while preserving every declared S3 object,
 key, content type, cache control, and dependency. The emulator limits stored data
