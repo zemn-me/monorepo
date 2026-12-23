@@ -374,6 +374,13 @@ function interviewDevices(surface = 'browser', audio = true) {
 		configurable: true,
 		value: class {
 			close = close;
+			createAnalyser() {
+				return {
+					getFloatTimeDomainData(samples: Float32Array) {
+						samples[0] = 0.5;
+					},
+				};
+			}
 			createChannelMerger() {
 				return stereo;
 			}
@@ -472,4 +479,78 @@ it('releases tab sharing on mic denial and all inputs on discard', async () => {
 	expect(devices.close).toHaveBeenCalled();
 	expect(finished).toHaveBeenCalledWith(undefined, false, undefined);
 	expect(remove).toHaveBeenCalled();
+});
+
+it('reports actual chunk growth and acknowledges a paired stop after releasing the devices', async () => {
+	const { close } = interviewDevices();
+	const finished = jest.fn();
+	const report = jest.fn(async ({ phase }: { phase: string }) => {
+		if (phase === 'stopped') expect(close).toHaveBeenCalled();
+		return phase === 'recording';
+	});
+	const session = await startLocalRecording(
+		'owner',
+		{ tick: jest.fn(), finished, report },
+		'interview'
+	);
+	expect(report).toHaveBeenLastCalledWith(
+		expect.objectContaining({ phase: 'starting', bytes: 0 })
+	);
+	Recorder.latest.chunk('first');
+	await jest.advanceTimersByTimeAsync(2000);
+	await session.done;
+	expect(report).toHaveBeenCalledWith(
+		expect.objectContaining({
+			phase: 'recording',
+			recorderId: session.id,
+			bytes: 5,
+			micSignal: true,
+			tabSignal: true,
+		})
+	);
+	expect(report).toHaveBeenLastCalledWith(
+		expect.objectContaining({ phase: 'stopped', bytes: 10 })
+	);
+	expect(finished).toHaveBeenCalledWith(
+		expect.objectContaining({ state: 'queued' }),
+		true,
+		undefined
+	);
+});
+
+it('stops a paired capture after losing control, retaining local audio', async () => {
+	interviewDevices();
+	const report = jest
+		.fn<() => Promise<boolean>>()
+		.mockResolvedValueOnce(false)
+		.mockRejectedValue(new Error('offline'));
+	const finished = jest.fn();
+	const session = await startLocalRecording(
+		'owner',
+		{ tick: jest.fn(), finished, report },
+		'interview'
+	);
+	Recorder.latest.chunk('first');
+	await jest.advanceTimersByTimeAsync(16000);
+	expect(Recorder.latest.state).toBe('inactive');
+	await session.done;
+	expect(finished).toHaveBeenCalledWith(
+		expect.objectContaining({ state: 'queued' }),
+		true,
+		expect.stringContaining('Lost contact')
+	);
+});
+
+it('never starts the recorder on an expired or already claimed link', async () => {
+	const { close } = interviewDevices();
+	await expect(
+		startLocalRecording(
+			'owner',
+			{ tick: jest.fn(), finished: jest.fn(), report: async () => true },
+			'interview'
+		)
+	).rejects.toThrow('already ended');
+	expect(close).toHaveBeenCalled();
+	expect(remove).toHaveBeenCalled();
+	expect(Recorder.latest.state).toBe('inactive');
 });

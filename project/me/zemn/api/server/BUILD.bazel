@@ -64,6 +64,7 @@ go_library(
         "journal_cleanup.go",
         "journal_curation.go",
         "journal_interview.go",
+        "journal_interview_recording.go",
         "journal_legacy_print.go",
         "journal_manual.go",
         "journal_mcp.go",

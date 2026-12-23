@@ -112,7 +112,9 @@ export default function JournalConnectPage() {
 									This client can also read previous
 									interviews, save both sides of a
 									conversation, update interviewer notes and
-									close a session.
+									close a session. It can request, monitor and
+									stop a recording you explicitly pair in the
+									journal. You choose what to share each time.
 								</p>
 							) : null}
 							<p>

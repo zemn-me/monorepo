@@ -1,11 +1,15 @@
 package apiserver
 
 import (
+	"context"
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/google/uuid"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/zemn-me/monorepo/project/me/zemn/api/server/auth"
 )
 
 const testInterviewScopes = "journal_read journal_interview"
@@ -94,10 +98,97 @@ func TestJournalInterviewRequiresConsent(t *testing.T) {
 	if _, err := session.GetPrompt(t.Context(), &mcp.GetPromptParams{Name: "journal_interview"}); err == nil {
 		t.Fatal("read-only grant offered recording prompt")
 	}
-	for _, method := range []string{"resume_interview", "append_interview_turn", "update_interview_memory", "finish_interview"} {
+	for _, method := range []string{"resume_interview", "append_interview_turn", "update_interview_memory", "finish_interview", "request_interview_recording", "interview_recording_status", "stop_interview_recording"} {
 		result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: method, Arguments: map[string]any{"revision": 0, "speaker": "user", "text": "private"}})
 		if err == nil && !result.IsError {
 			t.Fatalf("read-only grant could call %s", method)
 		}
+	}
+}
+
+func TestInterviewRecordingControl(t *testing.T) {
+	t.Setenv("OAUTH_FRONTEND_ORIGIN", "https://staging.zemn.me")
+	s := newJournalMCPTestServer(t)
+	form := oauthTestCodeForScope(t, s, oauthTestClient(t, s), strings.Repeat("z", 43), testInterviewScopes)
+	tokens := oauthTestJSON(t, oauthTestRequest(s, "POST", oauthTokenPath, form.Encode(), ""), 200)
+	call := journalMCPCaller(t, journalMCPTestSession(t, s, tokens["access_token"].(string)))
+	ctx := context.WithValue(t.Context(), auth.IDTokenKey, &auth.IDToken{Issuer: "https://api.zemn.me", Subject: journalOwnerSubject})
+	var status interviewRecordingStatus
+	call("request_interview_recording", struct{}{}, &status)
+	if status.Status != "waiting" || status.Session != 1 || status.Link != "https://staging.zemn.me/journal?recordInterview="+status.RequestID {
+		t.Fatalf("request: %+v", status)
+	}
+	id := interviewRecordingID{RequestID: status.RequestID}
+	body := InterviewRecorderReport{RequestId: uuid.MustParse(id.RequestID), RecorderId: uuid.New(), Phase: "starting"}
+	report := func(b InterviewRecorderReport) PostJournalInterviewRecorderResponseObject {
+		t.Helper()
+		r, err := s.PostJournalInterviewRecorder(ctx, PostJournalInterviewRecorderRequestObject{Body: &b})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	if report(body) != PostJournalInterviewRecorder200JSONResponse(false) {
+		t.Fatal("could not pair")
+	}
+	other := body
+	other.RecorderId = uuid.New()
+	if report(other) != (PostJournalInterviewRecorder409Response{}) {
+		t.Fatal("second recorder took over")
+	}
+	body.Phase = "recording"
+	body.Bytes = 8192
+	body.MicSignal = true
+	if report(body) != PostJournalInterviewRecorder200JSONResponse(false) {
+		t.Fatal("heartbeat failed")
+	}
+	call("interview_recording_status", id, &status)
+	if status.Status != "recording" || !status.MicSignal || status.TabSignal || status.Bytes != 8192 {
+		t.Fatalf("unexpected status: %+v", status)
+	}
+	call("stop_interview_recording", id, &status)
+	if status.Status != "stopping" || report(body) != PostJournalInterviewRecorder200JSONResponse(true) {
+		t.Fatal("stop lost or acknowledged too early")
+	}
+	body.Phase = "stopped"
+	report(body)
+	call("interview_recording_status", id, &status)
+	if status.Status != "stopped" || report(body) != (PostJournalInterviewRecorder409Response{}) {
+		t.Fatal("terminal state not retained")
+	}
+	call("request_interview_recording", struct{}{}, &status)
+	if status.RequestID == id.RequestID || !call("stop_interview_recording", id, nil).IsError {
+		t.Fatal("stale stop affected next recording")
+	}
+	body = InterviewRecorderReport{RequestId: uuid.MustParse(status.RequestID), RecorderId: uuid.New(), Phase: "starting"}
+	if report(body) != PostJournalInterviewRecorder200JSONResponse(false) {
+		t.Fatal("second pairing failed")
+	}
+	var state interviewState
+	call("append_interview_turn", interviewAppend{Speaker: "user", Text: "Good night."}, &state)
+	call("finish_interview", interviewFinish{Revision: state.Revision}, &state)
+	if report(body) != PostJournalInterviewRecorder200JSONResponse(true) {
+		t.Fatal("closing a sitting must stop the paired recorder")
+	}
+}
+
+func TestInterviewRecordingExpiry(t *testing.T) {
+	now := time.Now()
+	r := interviewRecorder{Created: now.Add(-11 * time.Minute), Phase: "waiting"}
+	if status := r.status(now); status.Status != "expired" || status.Link != "" {
+		t.Fatal("expired pairing link is usable")
+	}
+	r.RecorderID = "paired"
+	r.Phase = "recording"
+	r.LastReport = now
+	r.Bytes = 1
+	r.LastChunk = now.Add(-time.Minute)
+	if r.status(now).Status != "unconfirmed" {
+		t.Fatal("reported stalled encoder as recording")
+	}
+	r.LastChunk = now
+	r.LastReport = now.Add(-time.Minute)
+	if r.status(now).Status != "unconfirmed" {
+		t.Fatal("reported disconnected recorder as recording")
 	}
 }

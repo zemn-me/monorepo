@@ -20,6 +20,19 @@ export interface RecordingSession {
 }
 
 interface RecordingCallbacks {
+	report?(health: {
+		recorderId: string;
+		phase:
+			| 'starting'
+			| 'recording'
+			| 'paused'
+			| 'stopped'
+			| 'discarded'
+			| 'failed';
+		bytes: number;
+		micSignal: boolean;
+		tabSignal: boolean;
+	}): Promise<boolean>;
 	tick(elapsed: number, paused: boolean): void;
 	locationError?(message: string): void;
 	finished(
@@ -71,7 +84,22 @@ async function shareInterviewTab(): Promise<MediaStream> {
 	return tab;
 }
 
-async function recordingInput(interview: boolean) {
+// Only send two booleans to the interviewer. No samples or device names.
+function signalDetector(
+	context: AudioContext,
+	source: MediaStreamAudioSourceNode
+) {
+	const analyser = context.createAnalyser();
+	analyser.fftSize = 8192;
+	source.connect(analyser);
+	const samples = new Float32Array(analyser.fftSize);
+	return () => {
+		analyser.getFloatTimeDomainData(samples);
+		return samples.some(sample => Math.abs(sample) > 0.01);
+	};
+}
+
+async function recordingInput(interview: boolean, monitor: boolean) {
 	const tab = interview ? await shareInterviewTab() : undefined;
 	const tracks = new Set(tab?.getTracks());
 	let context: AudioContext | undefined;
@@ -100,12 +128,20 @@ async function recordingInput(interview: boolean) {
 		// Each merger input downmixes to mono. The worker transcribes input 0.
 		// Do not monitor the mic through the speakers or replay the shared tab.
 		const stereo = context.createChannelMerger(2);
-		context.createMediaStreamSource(mic).connect(stereo, 0, 0);
-		context.createMediaStreamSource(tab).connect(stereo, 0, 1);
+		const left = context.createMediaStreamSource(mic);
+		const right = context.createMediaStreamSource(tab);
+		left.connect(stereo, 0, 0);
+		right.connect(stereo, 0, 1);
 		const output = context.createMediaStreamDestination();
 		stereo.connect(output);
 		for (const track of output.stream.getTracks()) tracks.add(track);
-		return { stream: output.stream, tracks, release };
+		return {
+			stream: output.stream,
+			tracks,
+			release,
+			micSound: monitor ? signalDetector(context, left) : undefined,
+			tabSound: monitor ? signalDetector(context, right) : undefined,
+		};
 	} catch (error) {
 		release();
 		throw error;
@@ -117,7 +153,9 @@ async function capture(
 	callbacks: RecordingCallbacks,
 	interview: boolean
 ): Promise<RecordingSession> {
-	const { stream, tracks, release } = await recordingInput(interview);
+	const report = interview ? callbacks.report : undefined;
+	const { stream, tracks, release, micSound, tabSound } =
+		await recordingInput(interview, !!report);
 	let recorder: MediaRecorder;
 	let draft: LocalRecording;
 	try {
@@ -181,11 +219,56 @@ async function capture(
 			recorder.stop();
 		}
 	};
+	let micSignal = false;
+	let tabSignal = false;
+	const health = () => ({
+		recorderId: draft.id,
+		bytes,
+		micSignal,
+		tabSignal,
+	});
+	let pending: Promise<void> | undefined;
+	let nextReport = 0;
+	let lastContact = performance.now();
+	const monitor = () => {
+		if (!report || recorder.state === 'inactive') return;
+		if (recorder.state === 'recording') {
+			micSignal ||= micSound?.() ?? false;
+			tabSignal ||= tabSound?.() ?? false;
+		}
+		const now = performance.now();
+		if (now - lastContact > 15_000) {
+			message =
+				'Lost contact with the interviewer. Recording stopped and the captured audio has been kept.';
+			stop();
+			return;
+		}
+		if (pending || now < nextReport) return;
+		nextReport = now + 2000;
+		const phase =
+			recorder.state === 'paused'
+				? 'paused'
+				: bytes > 0
+					? 'recording'
+					: 'starting';
+		pending = report({ ...health(), phase })
+			.then(shouldStop => {
+				lastContact = performance.now();
+				if (shouldStop) stop();
+			})
+			.catch(() => {
+				// Retry until the local deadline, even if the browser is offline.
+			})
+			.finally(() => {
+				pending = undefined;
+			});
+	};
 	const elapsedMs = () =>
 		recordedMs +
 		(recorder.state === 'recording' ? performance.now() - resumedAt : 0);
 	const checkLimit = () => {
 		if (recorder.state === 'inactive') return;
+		monitor();
 		callbacks.tick(elapsedMs(), recorder.state === 'paused');
 		if (bytes >= stopRecordingBytes) {
 			message =
@@ -235,6 +318,14 @@ async function capture(
 	recorder.onstop = () => {
 		window.clearInterval(timer);
 		release();
+		if (report) {
+			const phase = discard ? 'discarded' : bytes ? 'stopped' : 'failed';
+			void Promise.resolve(pending)
+				.then(() => report({ ...health(), phase }))
+				.catch(() => {
+					// Remote status expires independently. Never block local recovery.
+				});
+		}
 		void writes
 			.then(async () => {
 				const completed = {
@@ -263,6 +354,12 @@ async function capture(
 			.finally(finish);
 	};
 	try {
+		if (report) {
+			if (await report({ ...health(), phase: 'starting' }))
+				throw new Error('This interview has already ended.');
+			lastContact = performance.now();
+			nextReport = lastContact + 2000;
+		}
 		if (interview) {
 			const ended = () => {
 				message =
@@ -275,10 +372,15 @@ async function capture(
 				track.addEventListener('ended', ended, { once: true });
 			}
 		}
+		resumedAt = performance.now();
 		recorder.start(1000);
 	} catch (error) {
 		window.clearInterval(timer);
 		release();
+		if (report)
+			void report({ ...health(), phase: 'failed' }).catch(
+				() => undefined
+			);
 		await removeRecording(owner, draft.id);
 		throw error;
 	}

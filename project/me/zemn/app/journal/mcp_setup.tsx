@@ -41,6 +41,12 @@ export function JournalMCPSetup() {
 				journal interview and save both sides as we speak.”
 			</p>
 			<p>
+				For audio, ask the interviewer for a recording link. Open it in
+				desktop Chrome, choose the ChatGPT tab and share its audio.
+				The interviewer can check the recorder and stop it when you finish.
+				You can always stop sharing yourself.
+			</p>
+			<p>
 				Access requires the journal owner’s account and the same{' '}
 				<code>journal_read</code> permission used by the diary. Only
 				connect clients you trust with your private entries.

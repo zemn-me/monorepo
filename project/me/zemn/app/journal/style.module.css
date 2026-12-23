@@ -270,6 +270,7 @@ details[open] > .mapPin > b {
 }
 
 .recorder button,
+.interviewDialog button,
 .signIn,
 .uploadButton {
 	align-items: center;
@@ -298,6 +299,7 @@ details[open] > .mapPin > b {
 }
 
 .recorder button,
+.interviewDialog button,
 .uploadButton {
 	block-size: max(44px, 2.75rem);
 	border-radius: 999px;
@@ -318,7 +320,8 @@ details[open] > .mapPin > b {
 	color: white;
 }
 
-.recorder .cancelButton {
+.recorder .cancelButton,
+.interviewDialog .cancelButton {
 	background: transparent;
 	border-color: currentColor;
 	color: inherit;
@@ -354,6 +357,7 @@ details[open] > .mapPin > b {
 }
 
 .interviewDialog p {
+	color: var(--journal-muted);
 	font-size: 1rem;
 	line-height: 1.5;
 	margin-block: 1rem;
