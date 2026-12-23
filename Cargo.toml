@@ -22,4 +22,4 @@ swc_ecma_ast = "=31.0.1"
 swc_allocator = "=6.0.0"
 serenity = "=0.12.5"
 cargo = { version = "=0.101.0", features = ["vendored-openssl"] }
-tokio = { version = "=1.54.2", features = ["rt", "rt-multi-thread", "macros"] }
+tokio = { version = "=1.55.0", features = ["rt", "rt-multi-thread", "macros"] }
