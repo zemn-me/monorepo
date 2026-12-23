@@ -165,7 +165,8 @@ components:
         expires_in: { type: integer, minimum: 0 }
         scope:
           type: string
-          enum: [journal_read]
+          description: Space-separated journal_read and optional journal_interview scopes.
+          pattern: '^journal_read( journal_interview)?$'
         refresh_token:
           type: string
           x-go-type-skip-optional-pointer: true
@@ -183,6 +184,10 @@ components:
       required: [approve]
       properties:
         approve: { type: boolean }
+        interviews:
+          description: Explicitly approve the requested interview access.
+          type: boolean
+          x-go-type-skip-optional-pointer: true
     MCPResourceMetadata:
       type: object
       required: [resource, authorization_servers, scopes_supported, bearer_methods_supported, resource_name]
@@ -258,7 +263,8 @@ components:
           type: string
         scope:
           type: string
-          enum: [journal_read]
+          description: Space-separated journal_read and optional journal_interview scopes.
+          pattern: '^journal_read( journal_interview)?$'
     OAuthConsentResult:
       type: object
       required: [redirect_uri]

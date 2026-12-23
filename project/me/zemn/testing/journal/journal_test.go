@@ -2067,15 +2067,29 @@ func TestJournalRecordingControls(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	root.Path = "/journal/day"
-	query := root.Query()
-	query.Set("at", time.Now().UTC().Format(time.RFC3339))
-	root.RawQuery = query.Encode()
 	driver, err := seleniumpkg.NewWithChromeArguments("--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer driver.Close()
+	// An instant is interpreted in the newest entry's zone, which can differ
+	// from the recorder's. Select the recorder's civil date explicitly and
+	// keep midnight well outside the capture window.
+	now := time.Now().UTC()
+	if now.Hour() >= 12 {
+		location, err := time.LoadLocation("America/Los_Angeles")
+		if err != nil {
+			t.Fatal(err)
+		}
+		now = now.In(location)
+	}
+	if err := driver.SetTimezoneOverride(now.Location().String()); err != nil {
+		t.Fatalf("set recording time zone: %v", err)
+	}
+	root.Path = "/journal/day"
+	query := root.Query()
+	query.Set("at", now.Format(time.DateOnly))
+	root.RawQuery = query.Encode()
 	if err := driver.Get(root.String()); err != nil {
 		t.Fatal(err)
 	}
@@ -2178,7 +2192,8 @@ func TestJournalRecordingControls(t *testing.T) {
 		t.Fatalf("submitted recording upload did not finish: %v", err)
 	}
 	if err := waitForJournalRecordingCount(driver, baselineRecordingCount+1, 30*time.Second); err != nil {
-		t.Fatal(err)
+		browserhelpers.DumpPageDiagnostics(t, driver)
+		t.Fatalf("expected %d recordings on %s after upload: %v", baselineRecordingCount+1, query.Get("at"), err)
 	}
 }
 

@@ -103,7 +103,11 @@ func oauthTestClient(t *testing.T, s *Server) string {
 }
 func oauthTestCode(t *testing.T, s *Server, client, verifier string) url.Values {
 	t.Helper()
-	params := url.Values{"client_id": {client}, "response_type": {"code"}, "redirect_uri": {"https://client.example/callback"}, "resource": {oauthURL(journalMCPPath)}, "scope": {"journal_read"}, "state": {"client-state"}, "code_challenge_method": {"S256"}, "code_challenge": {oauthHash(verifier)}}
+	return oauthTestCodeForScope(t, s, client, verifier, "journal_read")
+}
+func oauthTestCodeForScope(t *testing.T, s *Server, client, verifier, scope string) url.Values {
+	t.Helper()
+	params := url.Values{"client_id": {client}, "response_type": {"code"}, "redirect_uri": {"https://client.example/callback"}, "resource": {oauthURL(journalMCPPath)}, "scope": {scope}, "state": {"client-state"}, "code_challenge_method": {"S256"}, "code_challenge": {oauthHash(verifier)}}
 	params.Set("redirect_uri", "https://client.example/unregistered")
 	oauthTestJSON(t, oauthTestRequest(s, "GET", "/oauth2/authorize?"+params.Encode(), "", ""), 400)
 	params.Set("redirect_uri", "https://client.example/callback")
@@ -114,14 +118,19 @@ func oauthTestCode(t *testing.T, s *Server, client, verifier string) url.Values 
 	location, _ := url.Parse(response.Header().Get("Location"))
 	requestID := location.Query().Get("request")
 	details := oauthTestJSON(t, oauthTestRequest(s, "GET", oauthRequestPath+requestID, "", ""), 200)
-	if details["client_name"] != "Diary test" || details["scope"] != "journal_read" {
+	if details["client_name"] != "Diary test" || details["scope"] != scope {
 		t.Fatalf("unexpected consent: %v", details)
 	}
 	identity, err := s.IssueJWT(t.Context(), jwt.Claims{Issuer: oauthURL(""), Subject: journalOwnerSubject, Audience: jwt.Audience{zemnMeClient}, Expiry: jwt.NewNumericDate(time.Now().Add(time.Hour))})
 	if err != nil {
 		t.Fatal(err)
 	}
-	result := oauthTestJSON(t, oauthTestRequest(s, "POST", oauthRequestPath+requestID, `{"approve":true}`, identity), 200)
+	decision := `{"approve":true}`
+	if scope != "journal_read" {
+		oauthTestJSON(t, oauthTestRequest(s, "POST", oauthRequestPath+requestID, decision, identity), 400)
+		decision = `{"approve":true,"interviews":true}`
+	}
+	result := oauthTestJSON(t, oauthTestRequest(s, "POST", oauthRequestPath+requestID, decision, identity), 200)
 	redirect, _ := url.Parse(result["redirect_uri"].(string))
 	if redirect.Query().Get("state") != "client-state" || redirect.Query().Get("iss") != oauthURL("") {
 		t.Fatal("lost state or issuer")

@@ -121,6 +121,9 @@ func (s *Server) authenticateAPI(ctx context.Context, input *openapi3filter.Auth
 		_, failure := oauthFail[struct{}](403, "insufficient_scope", "This account does not have journal access")
 		return failure
 	}
+	if scheme == "JournalMCPBearer" && slices.Contains(info.Scopes, interviewScope) {
+		ctx = context.WithValue(ctx, interviewAccessKey{}, info.Extra["interview"])
+	}
 	*r = *r.WithContext(ctx)
 	return nil
 }

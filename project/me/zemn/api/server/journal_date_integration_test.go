@@ -121,7 +121,7 @@ func TestJournalDateCorrectionPreservesPublishedKnowledge(t *testing.T) {
 			if match.Title != wantTitles[match.ID] {
 				t.Fatalf("MCP recording title = %q, want %q", match.Title, wantTitles[match.ID])
 			}
-			_, recording, err := server.getJournalEntryMCP(ctx, nil, journalMCPEntryArgs{ID: match.ID})
+			_, recording, err := server.getJournalEntryMCP(ctx, nil, journalMCPTranscriptArgs{ID: match.ID})
 			if err != nil || recording.Title == nil || *recording.Title != match.Title || recording.Summary != nil || len(recording.Transcript) == 0 {
 				t.Fatalf("MCP recording lost its title or transcript: %#v %v", recording, err)
 			}

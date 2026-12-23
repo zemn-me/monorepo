@@ -6,7 +6,7 @@ opens zemn.me for sign-in and consent, and completes PKCE automatically. No
 manual bearer token, client ID, or client secret is required.
 
 The consent page shows the client name, client identifier, return address, and
-`journal_read` permission. It reuses the website's existing Google sign-in and
+requested permissions. Existing connections retain read-only access. It reuses the website's existing Google sign-in and
 zemn.me token exchange. Approval requires the journal owner's current account
 permissions. Client names are self-declared; check the return address before
 sharing private entries.
@@ -30,7 +30,7 @@ sharing private entries.
   `authorization_code` and optionally `refresh_token` from those capabilities.
   Other grants remain unsupported at registration and token exchange.
 - Authorization: `GET /oauth2/authorize`, with `response_type=code`, a registered
-  `redirect_uri`, `scope=journal_read`, and mandatory S256 PKCE. Redirect URIs
+  `redirect_uri`, `scope=journal_read` or `scope=journal_read journal_interview`, and mandatory S256 PKCE. Redirect URIs
   match exactly and must use HTTPS or HTTP loopback for local clients.
 - Both authorization and token requests must include
   `resource=https://api.zemn.me/journal/mcp`.
@@ -49,7 +49,7 @@ revocation.
 
 The existing `/oauth2/token` website token exchange remains unchanged. Its broad
 website identity tokens are no longer accepted directly by MCP. MCP tokens are
-bound to the MCP resource, the consenting account, and `journal_read`, and cannot
+bound to the MCP resource, the consenting account and the approved scopes. They cannot
 be used as website identity tokens or refresh tokens. Every MCP request verifies
 the signature, issuer, audience, token purpose, expiry, active grant, current
 account permission, and diary ownership.
@@ -82,7 +82,7 @@ writes for code consumption and refresh rotation across Lambda instances.
 Use `list_journal_summaries` with `period=day` for the shared narrative of
 each completed recording date. Wiki pages and daily summaries
 share the source-validation rules described in `JOURNAL_KNOWLEDGE.md`.
-All tools remain read-only; curation publishes through the scheduled worker.
+These five tools remain read-only. Curation publishes through the scheduled worker.
 
 Pages default to 20 results and allow up to 50. Pass `next_offset` back as
 `offset` to continue. Offset pagination reflects the current journal, so records
@@ -93,3 +93,37 @@ DynamoDB, including all DynamoDB pages, rather than using a separate search inde
 The transport is stateless and returns JSON so it works behind the existing
 buffered Lambda/API infrastructure. No MCP session ID grants access. Responses
 are marked `private, no-store`; cross-origin browser requests are rejected.
+
+## Text interviews
+
+Request both `journal_read` and `journal_interview` and approve **Allow journal
+access and interviews**. The owner must have journal read and write access.
+Existing read-only connections cannot discover the interview tools or read
+their transcripts. Token renewal preserves the exact scope of the grant.
+
+The `journal_interview` prompt introduces the Humanist. Each interview starts
+fresh. The archive supplies the history.
+
+1. With permission to save, call `start_interview` with the first utterance,
+   for example `{"speaker":"interviewer","text":"Who taught you that?"}`.
+   It creates a fresh ID every time. If the response is lost, check
+   `search_journal` before starting another.
+2. Call `append_interview_turn` with the returned `id`, the returned
+   `next_turn` as `number`, and the next `speaker` and `text`. Each turn can
+   contain up to 16 KiB of text. Retry with the same number and words.
+   Off-record speech, instructions and tool output stay out of the transcript.
+3. Stop appending when done. There is no closing call or private notebook.
+   For a correction, append what the speaker said next. An interrupted chat
+   leaves every confirmed turn intact.
+
+Use `search_journal` and `get_journal_entry` to reference an earlier interview.
+The entry's `conversation` is an ordered array of `{speaker, text}` pairs.
+Pass `next_offset` as `offset` for the next six turns. The server records the
+client ID and receipt time. Only the originating grant can append, including
+after token rotation. A new grant for the same client ID can read prior
+interviews. Revocation ends access through that grant and retains saved words.
+
+Speaker labels (`user` and `interviewer`) are client assertions. The server
+receives no audio or automatic feed of chat messages. Each turn is inserted
+once in a separate journal partition, outside voice diary summaries and the
+wiki. No interview tool can modify a recording or a saved turn.

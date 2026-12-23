@@ -8,8 +8,8 @@ export function JournalMCPSetup() {
 			<summary>Connect your journal to an MCP client</summary>
 			<p>
 				Let a compatible AI client search your journal and read
-				transcripts and summaries with citations. The MCP tools are
-				read-only.
+				transcripts and summaries with citations. Connections are
+				read-only by default.
 			</p>
 			<ol>
 				<li>
@@ -26,14 +26,20 @@ export function JournalMCPSetup() {
 				</li>
 				<li>
 					Sign in to zemn.me in the browser window that opens. Check
-					the client name and return address, then choose “Allow
-					journal access”.
+					the client name, permissions and return address before
+					connecting.
 				</li>
 				<li>
 					Return to your client and try asking “What did I write about
 					last week?”
 				</li>
 			</ol>
+			<p>
+				For a new interview, request <code>journal_read</code>{' '}
+				and <code>journal_interview</code> in your client. Reconnect and
+				choose “Allow journal access and interviews”. Try “Start a
+				journal interview and save both sides as we speak.”
+			</p>
 			<p>
 				Access requires the journal owner’s account and the same{' '}
 				<code>journal_read</code> permission used by the diary. Only
