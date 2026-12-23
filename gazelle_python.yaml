@@ -6,6 +6,7 @@
 ---
 manifest:
   modules_mapping:
+    Crypto: pycryptodome
     IPython: ipython
     annotated_types: annotated_types
     anyio: anyio
@@ -39,7 +40,9 @@ manifest:
     frozendict: frozendict
     genanki: genanki
     h11: h11
+    httpcore: httpcore
     httpcore2: httpcore2
+    httpx: httpx
     httpx2: httpx2
     idna: idna
     ipykernel: ipykernel
@@ -79,6 +82,7 @@ manifest:
     matplotlib_inline: matplotlib_inline
     mistune: mistune
     mpmath: mpmath
+    msmart: msmart_ng
     mypy: mypy
     mypy_extensions: mypy_extensions
     mypyc: mypy
@@ -141,4 +145,4 @@ manifest:
     zmq: pyzmq
   pip_repository:
     name: pip
-integrity: d6f49c06d02cb4c9c38781f252e80b635e727026683dcd09845bcd6568f3df43
+integrity: b6223232b3181038dd1640e3dc03fc7ffc03f14b6c6aef5e4db25d9dad5c28df

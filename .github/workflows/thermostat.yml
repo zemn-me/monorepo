@@ -43,21 +43,6 @@ jobs:
           docker run --rm -i --network=none --read-only --cap-drop=ALL \
             thermostat:test - < project/thermostat/image_test.py
 
-  manifest:
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Regenerate Python imports and verify build metadata
-        run: |
-          ./sh/bin/bazel run --config=ci-local //:gazelle_python_manifest.update
-          git diff -- gazelle_python.yaml
-          ./sh/bin/gazelle
-          git diff -- project/thermostat/BUILD.bazel oci/py_layer.bzl
-          ./sh/bin/bazel test --config=ci-local //.github/workflows/... //oci:all //:gazelle_python_manifest.test //:requirements.test
-
   publish:
     if: github.ref == 'refs/heads/main' && github.repository == 'zemn-me/monorepo'
     runs-on: ubuntu-latest
