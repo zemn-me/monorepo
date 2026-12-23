@@ -101,9 +101,10 @@ access and interviews** on a new connection. Read-only grants cannot discover
 or invoke the interview tools. The account must still have both journal read
 and write access. The client gains no permission to edit source recordings.
 
-The `journal_interview` prompt introduces an oral historian with a long memory,
-a dry wit and an interest in what the diarist leaves unsaid. The tool
-descriptions handle persistence independently of the interviewer's persona.
+The `journal_interview` prompt introduces the Humanist, an affectionate,
+independent-minded oral historian curious about how we learn to live well
+from one another. The tool descriptions explain how to save and resume
+interviews independently of the interviewer's persona.
 Clients can also use the tools directly.
 
 1. Call `resume_interview` with `{}`. Read the latest state and up to six recent
