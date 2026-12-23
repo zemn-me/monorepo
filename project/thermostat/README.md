@@ -1,12 +1,45 @@
 # Midea room temperature relay
 
+## Try Wi-Fi first
+
+Run the standalone [probe](wifi_probe.py) with [uv](https://docs.astral.sh/uv/)
+from a computer on the AC's trusted LAN. No extra sensor, home hub, physical
+buttons or infrared equipment are needed. The AC must already be on Wi-Fi.
+
+    uv run project/thermostat/wifi_probe.py
+    uv run project/thermostat/wifi_probe.py --test
+
+The first command reads state only. The second also reads state before
+testing. Use it while present with the AC already running in Cool, Heat or
+Auto. Keep other controllers idle. If discovery fails or there are multiple
+ACs, append `--ip` and the unit's LAN address. For V3, the
+[SDK](https://pypi.org/project/msmart-ng/) contacts Midea for LAN credentials
+each run unless both MIDEA_TOKEN and MIDEA_KEY are supplied as hex in the
+environment. Keep these private. The probe does not save them.
+
+The test skips an active Follow Me session. Otherwise it enables Follow Me
+and sends two synthetic room readings near the starting temperature. These
+may affect heating or cooling. Each is checked with a separate state query
+four seconds later. Enabling or disabling Follow Me resends current settings
+in a single command, so avoid concurrent changes. The probe attempts to
+switch Follow Me back off and verifies the result. If interrupted without
+confirmation, reconnect and run the recovery command on the same unit.
+
+    uv run project/thermostat/wifi_probe.py --reset
+
+Matching readings establish that the AC reports them. Confirm actual
+regulation and loss-of-signal behaviour separately before relying on this.
+A mismatch is inconclusive. The Wi-Fi experiment does not install a service.
+
+## Infrared fallback
+
 Keep using the AC's controls or Apple Home for the target temperature. Every
 two minutes this service reads a front-room thermometer over the LAN and sends
 the rounded Celsius reading to the AC as a Midea Follow Me infrared message.
 The only outgoing AC message is a temperature report. No mains switching,
 setpoint changes or power commands. The service has no listening port.
 
-## Prove compatibility before installing
+### Prove infrared compatibility before installing
 
 This is an experimental protocol implementation. The MAW12HV1CWT remote
 lists Comfort Sense, but that does not prove that this firmware accepts the

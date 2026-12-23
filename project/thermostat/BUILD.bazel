@@ -4,6 +4,7 @@ load("@rules_pkg//pkg:tar.bzl", "pkg_tar")
 load("//bzl:rules.bzl", "bazel_lint")
 load("//go:rules.bzl", "go_binary", "go_library")
 load("//md:rules.bzl", "md_files")
+load("//py:rules.bzl", "py_test")
 
 go_binary(
     name = "thermostat",
@@ -58,5 +59,17 @@ bazel_lint(
 md_files(
     name = "md",
     srcs = ["README.md"],
+    refs = ["wifi_probe.py"],
     visibility = ["//:__subpackages__"],
+)
+
+# gazelle:python_extension disabled
+# uv supplies the pinned SDK only for the standalone LAN probe.
+py_test(
+    name = "wifi_probe_test",
+    srcs = [
+        "wifi_probe.py",
+        "wifi_probe_test.py",
+    ],
+    main = "wifi_probe_test.py",
 )
