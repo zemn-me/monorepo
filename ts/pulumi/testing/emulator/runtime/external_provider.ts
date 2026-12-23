@@ -55,12 +55,13 @@ async function createOutputs(urn: string, inputs: Record<string, unknown>) {
 	const repository = new URL(`https://${interpreter[5]}`);
 	const endpoint = URL.parse(process.env['AWS_ENDPOINT_URL'] ?? '');
 	// ECR can advertise its local registry name, the gateway or the upstream.
-	const isKnownEcr =
+	const isCandidateEcr =
 		/^\d{12}\.dkr\.ecr\.us-east-1\.localhost$/.test(repository.host) ||
 		repository.host === endpoint?.host ||
 		repository.host === process.env['AWS_EMULATOR_HOST'];
-	// A private registry may have a separately allocated loopback port.
-	if (!isKnownEcr && repository.hostname !== '127.0.0.1') return result;
+	// The gateway and the emulator's API, login and repository endpoints can
+	// all use different ports. Only ask the local ECR API about candidates.
+	if (!isCandidateEcr && repository.hostname !== '127.0.0.1') return result;
 	if (!endpoint) throw new Error('Missing AWS emulator endpoint');
 	// The emulator cannot accept OCI uploads. Seed its real ECR metadata with a
 	// synthetic manifest so Lambda provisioning still uses the real AWS provider.
@@ -124,25 +125,28 @@ async function createOutputs(urn: string, inputs: Record<string, unknown>) {
 				error.__type === 'LayerAlreadyExistsException'
 			)
 				return {};
+			if (
+				action === 'DescribeRepositories' &&
+				error.__type === 'RepositoryNotFoundException'
+			)
+				return { repositories: [] };
 			throw new Error(`ECR fixture ${action} failed: ${text}`);
 		}
 		return JSON.parse(text) as Record<string, unknown>;
 	};
-	if (!isKnownEcr) {
-		// Discover the actual registry endpoint, rather than accepting arbitrary
-		// loopback registries or assuming the registry shares the AWS API port.
-		const { authorizationData } = (await api('GetAuthorizationToken', {})) as {
-			authorizationData: { proxyEndpoint: string }[];
-		};
-		if (
-			!authorizationData.some(
-				({ proxyEndpoint }) =>
-					URL.parse(proxyEndpoint)?.host === repository.host
-			)
-		)
-			return result;
-	}
 	const repositoryName = repository.pathname.slice(1);
+	// DescribeRepositories returns the same repositoryUri as CreateRepository.
+	// Unlike the login proxy, this is the authoritative image reference host.
+	const { repositories } = (await api('DescribeRepositories', {
+		repositoryNames: [repositoryName],
+	})) as { repositories: { repositoryUri: string }[] };
+	if (
+		!repositories.some(
+			({ repositoryUri }) =>
+				URL.parse(`https://${repositoryUri}`)?.href === repository.href
+		)
+	)
+		return result;
 	const { uploadId } = await api('InitiateLayerUpload', { repositoryName });
 	await api('UploadLayerPart', {
 		repositoryName,
