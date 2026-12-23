@@ -43,10 +43,10 @@ func (s *Server) GetMCPConsent(ctx context.Context, request GetMCPConsentRequest
 		_, failure := oauthFail[struct{}](400, "invalid_request", "This connection request has expired. Start again from your MCP client.")
 		return failure, nil
 	}
-	return GetMCPConsent200JSONResponse{ClientId: pending.Client.ClientId, ClientName: pending.Client.ClientName, RedirectUri: pending.RedirectURI, Scope: "journal_read"}, nil
+	return GetMCPConsent200JSONResponse{ClientId: pending.Client.ClientId, ClientName: pending.Client.ClientName, RedirectUri: pending.RedirectURI, Scope: journalScopes(pending.Interviews)}, nil
 }
 func (s *Server) DecideMCPConsent(ctx context.Context, request DecideMCPConsentRequestObject) (DecideMCPConsentResponseObject, error) {
-	result, failure := s.oauthConsent(ctx, request.RequestId, request.Body.Approve)
+	result, failure := s.oauthConsent(ctx, request.RequestId, *request.Body)
 	if failure != nil {
 		return failure, nil
 	}
@@ -72,12 +72,12 @@ func (s *Server) GetMCPAuthorizationMetadata(context.Context, GetMCPAuthorizatio
 		RegistrationEndpoint: oauthURL("/oauth2/register"), RevocationEndpoint: oauthURL("/oauth2/mcp/revoke"),
 		ResponseTypesSupported: []string{"code"}, GrantTypesSupported: []string{"authorization_code", "refresh_token"},
 		TokenEndpointAuthMethodsSupported: []string{"none"}, RevocationEndpointAuthMethodsSupported: []string{"none"},
-		CodeChallengeMethodsSupported: []string{"S256"}, ScopesSupported: []string{"journal_read"},
+		CodeChallengeMethodsSupported: []string{"S256"}, ScopesSupported: []string{"journal_read", interviewScope},
 		ClientIdMetadataDocumentSupported: true, AuthorizationResponseIssParameterSupported: true,
 	}, nil
 }
 func journalResourceMetadata() MCPResourceMetadata {
-	return MCPResourceMetadata{Resource: oauthURL(journalMCPPath), AuthorizationServers: []string{oauthURL("")}, ScopesSupported: []string{"journal_read"}, BearerMethodsSupported: []string{"header"}, ResourceName: "Voice journal"}
+	return MCPResourceMetadata{Resource: oauthURL(journalMCPPath), AuthorizationServers: []string{oauthURL("")}, ScopesSupported: []string{"journal_read", interviewScope}, BearerMethodsSupported: []string{"header"}, ResourceName: "Voice journal"}
 }
 func (s *Server) GetMCPResourceMetadata(context.Context, GetMCPResourceMetadataRequestObject) (GetMCPResourceMetadataResponseObject, error) {
 	return GetMCPResourceMetadata200JSONResponse(journalResourceMetadata()), nil

@@ -192,7 +192,7 @@ func TestJournalKnowledgePublishesCrossDateWikiAndDailySummaries(t *testing.T) {
 	if err != nil || len(search.Pages) != 1 {
 		t.Fatalf("wiki MCP search: %#v %v", search, err)
 	}
-	_, mcpEntry, err := s.getJournalEntryMCP(ctx, nil, journalMCPEntryArgs{ID: entries[0].Id})
+	_, mcpEntry, err := s.getJournalEntryMCP(ctx, nil, journalMCPTranscriptArgs{ID: entries[0].Id})
 	if err != nil || mcpEntry.Summary != nil || len(mcpEntry.Transcript) == 0 {
 		t.Fatalf("MCP recording: %#v %v", mcpEntry, err)
 	}

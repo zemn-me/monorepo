@@ -242,6 +242,9 @@ func (db *inMemoryDDB) PutItem(ctx context.Context, in *dynamodb.PutItemInput, o
 		for index, existing := range db.journal {
 			if keyTableRecordID(existing) == id && keyTableRecordWhen(existing) == when {
 				if in.ConditionExpression != nil {
+					if aws.ToString(in.ConditionExpression) == "attribute_not_exists(id)" && in.ReturnValuesOnConditionCheckFailure == types.ReturnValuesOnConditionCheckFailureAllOld {
+						return nil, &types.ConditionalCheckFailedException{Item: copyDynamoItem(existing)}
+					}
 					if revision := in.ExpressionAttributeValues[":expected"]; in.ExpressionAttributeNames["#revision"] == "revision" {
 						if !reflect.DeepEqual(revision, existing["revision"]) {
 							return nil, &types.ConditionalCheckFailedException{}
