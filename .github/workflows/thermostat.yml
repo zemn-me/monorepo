@@ -1,0 +1,43 @@
+# yaml-language-server: $schema=https://json.schemastore.org/github-workflow.json
+---
+name: Thermostat image
+on:  # yamllint disable-line rule:truthy
+  push:
+    branches: [main]
+    paths:
+      - project/thermostat/**
+      - .github/workflows/thermostat.yml
+      - MODULE.bazel
+      - go/rules.bzl
+  schedule:
+    - cron: '37 9 * * 1'
+  workflow_dispatch:
+
+concurrency:
+  group: thermostat-image
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main' && github.repository == 'zemn-me/monorepo'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Test and build
+        run: |
+          ./sh/bin/bazel test --config=ci-local //project/thermostat/...
+          ./sh/bin/bazel build --config=ci-local //project/thermostat:push
+      - name: Publish the tested image
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          unset GH_TOKEN
+          ./sh/bin/bazel run --config=ci-local //project/thermostat:push -- \
+            --tag "$(git rev-parse HEAD)" --tag stable

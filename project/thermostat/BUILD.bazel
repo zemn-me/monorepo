@@ -1,0 +1,61 @@
+load("@io_bazel_rules_go//go:def.bzl", "go_test")
+load("@rules_oci//oci:defs.bzl", "oci_image", "oci_push")
+load("@rules_pkg//pkg:tar.bzl", "pkg_tar")
+load("//bzl:rules.bzl", "bazel_lint")
+load("//go:rules.bzl", "go_binary", "go_library")
+load("//md:rules.bzl", "md_files")
+
+go_binary(
+    name = "thermostat",
+    embed = [":thermostat_lib"],
+    goarch = "amd64",
+    goos = "linux",
+    pure = "on",
+    visibility = ["//visibility:public"],
+)
+
+pkg_tar(
+    name = "rootfs",
+    srcs = [":thermostat"],
+    mode = "0555",
+)
+
+oci_image(
+    name = "image",
+    architecture = "amd64",
+    entrypoint = ["/thermostat"],
+    labels = {"org.opencontainers.image.source": "https://github.com/zemn-me/monorepo"},
+    os = "linux",
+    tars = [":rootfs"],
+    user = "65532:65532",
+)
+
+oci_push(
+    name = "push",
+    image = ":image",
+    repository = "ghcr.io/zemn-me/thermostat",
+)
+
+go_library(
+    name = "thermostat_lib",
+    srcs = ["main.go"],
+    importpath = "github.com/zemn-me/monorepo/project/thermostat",
+    visibility = ["//visibility:private"],
+)
+
+go_test(
+    name = "thermostat_test",
+    srcs = ["main_test.go"],
+    embed = [":thermostat_lib"],
+)
+
+bazel_lint(
+    name = "bazel_lint",
+    srcs = ["BUILD.bazel"],
+)
+
+md_files(
+    name = "md",
+    srcs = ["README.md"],
+    visibility = ["//:__subpackages__"],
+)

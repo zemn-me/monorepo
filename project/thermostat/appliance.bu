@@ -1,0 +1,55 @@
+variant: fcos
+version: 1.6.0
+passwd:
+  users:
+    - name: core
+      ssh_authorized_keys_local:
+        - admin.pub
+storage:
+  files:
+    - path: /etc/thermostat.env
+      mode: 0600
+      contents:
+        local: thermostat.env
+    - path: /etc/containers/systemd/thermostat.container
+      mode: 0644
+      contents:
+        inline: |
+          [Unit]
+          Description=Relay room temperature to the AC
+          Wants=network-online.target
+          After=network-online.target
+
+          [Container]
+          Image=ghcr.io/zemn-me/thermostat:stable
+          AutoUpdate=registry
+          Notify=true
+          EnvironmentFile=/etc/thermostat.env
+          ReadOnly=true
+          NoNewPrivileges=true
+          DropCapability=all
+          Volume=/etc/pki/tls/certs/ca-bundle.crt:/etc/ssl/certs/ca-certificates.crt:ro
+
+          [Service]
+          Restart=always
+          RestartSec=30
+          TimeoutStartSec=300
+
+          [Install]
+          WantedBy=multi-user.target
+    - path: /etc/zincati/config.d/50-maintenance.toml
+      mode: 0644
+      contents:
+        inline: |
+          [updates]
+          strategy = "periodic"
+          [updates.periodic]
+          time_zone = "America/Los_Angeles"
+          [[updates.periodic.window]]
+          days = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+          start_time = "04:00"
+          length_minutes = 60
+systemd:
+  units:
+    - name: podman-auto-update.timer
+      enabled: true
