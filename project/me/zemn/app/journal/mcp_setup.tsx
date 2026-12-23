@@ -8,8 +8,8 @@ export function JournalMCPSetup() {
 			<summary>Connect your journal to an MCP client</summary>
 			<p>
 				Let a compatible AI client search your journal and read
-				transcripts and summaries with citations. Connections are
-				read-only by default.
+				transcripts and summaries with citations. All connected clients
+				can also save both sides of an interview.
 			</p>
 			<ol>
 				<li>
@@ -35,15 +35,12 @@ export function JournalMCPSetup() {
 				</li>
 			</ol>
 			<p>
-				For a new interview, request <code>journal_read</code>{' '}
-				and <code>journal_interview</code> in your client. Reconnect and
-				choose “Allow journal access and interviews”. Try “Start a
-				journal interview and save both sides as we speak.”
+				For a new interview, try “Start a journal interview and save
+				both sides as we speak.”
 			</p>
 			<p>
-				Access requires the journal owner’s account and the same{' '}
-				<code>journal_read</code> permission used by the diary. Only
-				connect clients you trust with your private entries.
+				Only the journal owner can connect. Choose clients you trust
+				with your private entries and interviews.
 			</p>
 			<p>
 				Connections can renew automatically for up to 30 days when the

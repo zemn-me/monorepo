@@ -9,8 +9,6 @@ import { useFetchClient } from '#root/project/me/zemn/hook/useZemnMeApi.js';
 import { useZemnMeAuth } from '#root/project/me/zemn/hook/useZemnMeAuth.js';
 import { useQueryFuture } from '#root/ts/future/react-query/useQuery.js';
 
-const interviewScope = 'journal_read journal_interview';
-
 export default function JournalConnectPage() {
 	const [request] = useQueryState('request', parseAsString);
 	const [identity, , login] = useZemnMeAuth();
@@ -41,11 +39,9 @@ export default function JournalConnectPage() {
 		mutationFn: async ({
 			token,
 			approve,
-			interviews = false,
 		}: {
 			token: string;
 			approve: boolean;
-			interviews?: boolean;
 		}) => {
 			const response = await api.POST('/oauth2/requests/{requestId}', {
 				params: { path: { requestId: request ?? '' } },
@@ -55,7 +51,7 @@ export default function JournalConnectPage() {
 					'Content-Type': 'application/json',
 					Authorization: `Bearer ${token}`,
 				},
-				body: { approve, interviews },
+				body: { approve, interviews: approve },
 			});
 			if (response.error !== undefined)
 				throw new Error(
@@ -105,16 +101,14 @@ export default function JournalConnectPage() {
 								read transcripts and summaries, including their
 								citations.
 							</p>
-							{client.scope === interviewScope ? (
-								<p>
-									<strong>Journal interviews</strong>
-									<br />
-									This client can save both speakers’ words
-									and read interviews saved under its client
-									ID. It supplies the speaker labels. Saved
-									turns cannot be edited or deleted here.
-								</p>
-							) : null}
+							<p>
+								<strong>Journal interviews</strong>
+								<br />
+								This client can save both speakers’ words and
+								read interviews saved under its client ID. It
+								supplies the speaker labels. Saved turns cannot
+								be edited or deleted here.
+							</p>
 							<p>
 								The client cannot change or delete your original
 								recordings. Only connect clients you trust with
@@ -142,16 +136,12 @@ export default function JournalConnectPage() {
 													decision.mutate({
 														token,
 														approve: true,
-														interviews:
-															client.scope ===
-															interviewScope,
 													})
 												}
 												type="button"
 											>
-												{client.scope === interviewScope
-													? 'Allow journal access and interviews'
-													: 'Allow journal access'}
+												Allow journal access and
+												interviews
 											</button>{' '}
 											<button
 												disabled={decision.isPending}

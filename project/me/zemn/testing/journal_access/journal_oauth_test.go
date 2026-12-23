@@ -81,7 +81,7 @@ func TestJournalMCPOAuthBrowserConnection(t *testing.T) {
 	if err = browserhelpers.PerformOIDCLogin(driver, "Login as local subject"); err != nil {
 		t.Fatal(err)
 	}
-	if err = browserhelpers.ClickElementWithRetry(driver, selenium.ByXPATH, "//button[normalize-space(.)='Allow journal access']"); err != nil {
+	if err = browserhelpers.ClickElementWithRetry(driver, selenium.ByXPATH, "//button[normalize-space(.)='Allow journal access and interviews']"); err != nil {
 		t.Fatal(err)
 	}
 	var code string
@@ -113,7 +113,7 @@ func TestJournalMCPOAuthBrowserConnection(t *testing.T) {
 	}
 	defer session.Close()
 	tools, err := session.ListTools(t.Context(), nil)
-	if err != nil || len(tools.Tools) != 5 {
+	if err != nil || len(tools.Tools) != 7 {
 		t.Fatalf("MCP tools unavailable: %v", err)
 	}
 	result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "search_journal", Arguments: map[string]any{}})

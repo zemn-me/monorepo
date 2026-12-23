@@ -6,7 +6,7 @@ opens zemn.me for sign-in and consent, and completes PKCE automatically. No
 manual bearer token, client ID, or client secret is required.
 
 The consent page shows the client name, client identifier, return address, and
-requested permissions. Existing connections retain read-only access. It reuses the website's existing Google sign-in and
+requested permissions. It reuses the website's existing Google sign-in and
 zemn.me token exchange. Approval requires the journal owner's current account
 permissions. Client names are self-declared; check the return address before
 sharing private entries.
@@ -15,7 +15,7 @@ sharing private entries.
 
 - Protected resource metadata: `/.well-known/oauth-protected-resource/journal/mcp`
   (also available at `/.well-known/oauth-protected-resource`). The MCP bearer
-  challenge points to it and requests `journal_read`.
+  challenge points to it and requests both supported scopes.
 - Authorization server metadata: `/.well-known/oauth-authorization-server`.
   The existing `/.well-known/openid-configuration` also advertises these
   endpoints, PKCE, and registration capabilities for clients using OIDC discovery.
@@ -96,10 +96,10 @@ are marked `private, no-store`; cross-origin browser requests are rejected.
 
 ## Text interviews
 
-Request both `journal_read` and `journal_interview` and approve **Allow journal
-access and interviews**. The owner must have journal read and write access.
-Existing read-only connections cannot discover the interview tools or read
-their transcripts. Token renewal preserves the exact scope of the grant.
+Approve **Allow journal access and interviews**. All connections, including
+existing `journal_read` grants, can save interviews. The owner must have both
+journal read and write access. Token renewal preserves the issued scopes.
+Refresh the client's tool list if the interview tools are missing.
 
 The `journal_interview` prompt introduces the Humanist. Each interview starts
 fresh. The archive supplies the history.

@@ -30,8 +30,7 @@ func journalScopes(interviews bool) string {
 	return "journal_read"
 }
 
-// Default to the original read-only grant, including records issued before
-// interviews existed. A token exchange may repeat but never expand its scope.
+// Preserve the signed scope on renewal, including for existing journal_read grants.
 func requestedJournalScopes(scope string) (interviews, valid bool) {
 	switch scope {
 	case "", "journal_read":
@@ -137,7 +136,7 @@ func (s *Server) oauthConsent(ctx context.Context, id string, decision OAuthCons
 	}
 
 	// A cached consent page that only knows about read access must fail closed.
-	if decision.Approve && decision.Interviews != request.Interviews {
+	if decision.Approve && !decision.Interviews {
 		return oauthFail[OAuthConsentResult](400, "invalid_scope", "Confirm the requested permissions")
 	}
 	if err = s.oauthDelete(ctx, "request", id, previous); err != nil {
@@ -182,7 +181,7 @@ func (s *Server) oauthToken(ctx context.Context, f MCPOAuthTokenRequest) (MCPOAu
 		if f.Scope != "" && interviews != code.Interviews {
 			return oauthFail[MCPOAuthTokenResponse](400, "invalid_scope", "Scope differs from consent")
 		}
-		if !s.oauthSubjectAllowed(ctx, code.Subject, code.Interviews) {
+		if !s.oauthSubjectAllowed(ctx, code.Subject) {
 			return oauthFail[MCPOAuthTokenResponse](400, "invalid_grant", "Journal access is no longer available")
 		}
 		if err = s.oauthDelete(ctx, "code", f.Code, previous); err != nil {
@@ -202,7 +201,7 @@ func (s *Server) oauthToken(ctx context.Context, f MCPOAuthTokenRequest) (MCPOAu
 		}
 		var grant oauthGrant
 		previous, err := s.oauthGet(ctx, "grant", claims.Grant, &grant)
-		if err != nil || grant.ClientID != claims.ClientID || grant.Subject != claims.Subject || claims.Scope != journalScopes(grant.Interviews) || !s.oauthSubjectAllowed(ctx, grant.Subject, grant.Interviews) {
+		if err != nil || grant.ClientID != claims.ClientID || grant.Subject != claims.Subject || claims.Scope != journalScopes(grant.Interviews) || !s.oauthSubjectAllowed(ctx, grant.Subject) {
 			return oauthFail[MCPOAuthTokenResponse](400, "invalid_grant", "Authorization expired or revoked")
 		}
 		if subtle.ConstantTimeCompare([]byte(grant.RefreshHash), []byte(oauthHash(f.RefreshToken))) != 1 {
@@ -231,10 +230,10 @@ func oauthVerifierValid(value string) bool {
 	}
 	return true
 }
-func (s *Server) oauthSubjectAllowed(ctx context.Context, subject string, interviews bool) bool {
+func (s *Server) oauthSubjectAllowed(ctx context.Context, subject string) bool {
 	scopes, err := s.resolveScopes(ctx, oauthURL(""), subject)
 	_, ownerErr := journalSubject(context.WithValue(ctx, auth.IDTokenKey, &auth.IDToken{Subject: subject}))
-	return err == nil && ownerErr == nil && slices.Contains(scopes, "journal_read") && (!interviews || slices.Contains(scopes, "journal_write"))
+	return err == nil && ownerErr == nil && slices.Contains(scopes, "journal_read") && slices.Contains(scopes, "journal_write")
 }
 func (s *Server) oauthIssueTokens(ctx context.Context, id string, grant oauthGrant, previous string, refresh bool) (MCPOAuthTokenResponse, *oauthFailure) {
 	now := time.Now()
@@ -303,12 +302,11 @@ func (s *Server) verifyJournalMCPToken(ctx context.Context, raw string, _ *http.
 	if _, err = s.oauthGet(ctx, "grant", claims.Grant, &grant); err != nil || grant.ClientID != claims.ClientID || grant.Subject != claims.Subject || claims.Scope != journalScopes(grant.Interviews) {
 		return nil, mcpauth.ErrInvalidToken
 	}
-	scopes := []string{}
-	if s.oauthSubjectAllowed(ctx, claims.Subject, grant.Interviews) {
-		scopes = strings.Fields(claims.Scope)
-	}
-	info := &mcpauth.TokenInfo{UserID: claims.Subject, Scopes: scopes, Expiration: claims.Expiry.Time()}
-	if grant.Interviews {
+	info := &mcpauth.TokenInfo{UserID: claims.Subject, Expiration: claims.Expiry.Time()}
+	// Existing journal_read connections may save interviews for the owner.
+	// Keep that capability bound to the verified MCP client and grant.
+	if s.oauthSubjectAllowed(ctx, claims.Subject) {
+		info.Scopes = strings.Fields(claims.Scope)
 		info.Extra = map[string]any{"interview": interviewAccess{ClientID: grant.ClientID, Grant: claims.Grant}}
 	}
 	return info, nil

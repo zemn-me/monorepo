@@ -125,11 +125,9 @@ func oauthTestCodeForScope(t *testing.T, s *Server, client, verifier, scope stri
 	if err != nil {
 		t.Fatal(err)
 	}
-	decision := `{"approve":true}`
-	if scope != "journal_read" {
-		oauthTestJSON(t, oauthTestRequest(s, "POST", oauthRequestPath+requestID, decision, identity), 400)
-		decision = `{"approve":true,"interviews":true}`
-	}
+	// A cached page describing only reading cannot approve interview writes.
+	oauthTestJSON(t, oauthTestRequest(s, "POST", oauthRequestPath+requestID, `{"approve":true}`, identity), 400)
+	decision := `{"approve":true,"interviews":true}`
 	result := oauthTestJSON(t, oauthTestRequest(s, "POST", oauthRequestPath+requestID, decision, identity), 200)
 	redirect, _ := url.Parse(result["redirect_uri"].(string))
 	if redirect.Query().Get("state") != "client-state" || redirect.Query().Get("iss") != oauthURL("") {

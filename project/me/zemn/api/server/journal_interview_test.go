@@ -109,7 +109,7 @@ func TestJournalInterview(t *testing.T) {
 	}
 }
 
-func TestJournalInterviewRequiresConsent(t *testing.T) {
+func TestJournalReadIncludesInterviews(t *testing.T) {
 	s := newJournalMCPTestServer(t)
 	client := oauthTestClient(t, s)
 	code := oauthTestCode(t, s, client, strings.Repeat("q", 43))
@@ -119,21 +119,13 @@ func TestJournalInterviewRequiresConsent(t *testing.T) {
 	tokens := oauthTestJSON(t, oauthTestRequest(s, "POST", oauthTokenPath, code.Encode(), ""), 200)
 	refresh := url.Values{"grant_type": {"refresh_token"}, "scope": {testInterviewScopes}, "refresh_token": {tokens["refresh_token"].(string)}, "client_id": {client}, "resource": {oauthURL(journalMCPPath)}}
 	oauthTestJSON(t, oauthTestRequest(s, "POST", oauthTokenPath, refresh.Encode(), ""), 400)
+	if tokens["scope"] != "journal_read" {
+		t.Fatal("unexpected change to issued scope")
+	}
 	session := journalMCPTestSession(t, s, tokens["access_token"].(string))
-	if _, err := session.GetPrompt(t.Context(), &mcp.GetPromptParams{Name: "journal_interview"}); err == nil {
-		t.Fatal("read-only grant offered recording prompt")
-	}
-	tools, err := session.ListTools(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, tool := range tools.Tools {
-		if tool.Name == "start_interview" || tool.Name == "append_interview_turn" {
-			t.Fatal("interview tool exposed to read-only client")
-		}
-	}
-	result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "start_interview", Arguments: interviewTurn{Speaker: "user", Text: "On the record."}})
-	if err == nil && !result.IsError {
-		t.Fatal("read-only grant started interview")
+	var receipt interviewReceipt
+	journalMCPCaller(t, session)("start_interview", interviewTurn{Speaker: "user", Text: "On the record."}, &receipt)
+	if receipt.ID == "" {
+		t.Fatal("missing interview receipt")
 	}
 }
