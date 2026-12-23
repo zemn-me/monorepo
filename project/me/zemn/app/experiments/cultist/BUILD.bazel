@@ -1,3 +1,4 @@
+# gazelle:resolve typescript #root/project/cultist/example/savestate.js //project/cultist/example
 load("//bzl:rules.bzl", "bazel_lint")
 load("//css/module:rules.bzl", "css_module")
 load("//ts:rules.bzl", "ts_project")
@@ -16,7 +17,7 @@ ts_project(
         "//:node_modules/@types/react",
         "//:node_modules/react",
         "//project/cultist:save",
-        "//project/cultist/example",  # keep
+        "//project/cultist/example",
         "//project/cultist/react",
         "//project/cultist/state",
         "//ts/remix",

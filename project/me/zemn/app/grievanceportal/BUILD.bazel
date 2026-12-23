@@ -15,7 +15,7 @@ ts_project(
     deps = [
         ":style_module_css",
         "//:node_modules/@hookform/resolvers",
-        "//:node_modules/@standard-schema/spec",  # keep
+        "//:node_modules/@standard-schema/spec",
         "//:node_modules/@types/node",
         "//:node_modules/@types/react",
         "//:node_modules/react",

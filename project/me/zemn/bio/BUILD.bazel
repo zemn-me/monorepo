@@ -1,3 +1,4 @@
+# gazelle:resolve typescript #root/mdx/article/2014/csp.js //mdx:mdx_js
 load("//bzl:rules.bzl", "bazel_lint")
 load("//js:rules.bzl", "js_binary", "js_library")
 load("//md:rules.bzl", "md_files")
@@ -18,13 +19,12 @@ ts_project(
     resolve_json_module = True,
     visibility = ["//:__subpackages__"],
     deps = [
-        ":priority_json",  #keep
         "//:node_modules/@types/node",
         "//:node_modules/@types/react",
         "//:node_modules/react",
         "//:node_modules/schema-dts",
         "//:node_modules/zod",
-        "//mdx:mdx_js",  #keep
+        "//mdx:mdx_js",
         "//project/me/zemn/components/Article/types",
         "//ts/iter",
         "//ts/option",
@@ -94,6 +94,7 @@ ts_project(
     visibility = ["//:__subpackages__"],
     deps = [
         ":bio",
+        ":priority_json",
         "//:node_modules/@jest/globals",
         "//:node_modules/@types/node",
     ],

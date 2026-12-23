@@ -1,3 +1,5 @@
+# gazelle:resolve typescript ./catalog.js :catalog
+# gazelle:resolve typescript ./gallery_metadata.json :meshes
 load("//bzl:rules.bzl", "bazel_lint")
 load("//css/module:rules.bzl", "css_module")
 load("//js:rules.bzl", "js_library")
@@ -34,8 +36,8 @@ ts_project(
     assets = ["style.module.css"],
     visibility = ["//:__subpackages__"],
     deps = [
-        ":catalog",  #keep
-        ":meshes",  #keep
+        ":catalog",
+        ":meshes",
         ":style_module_css",
         "//:node_modules/@types/node",
         "//:node_modules/@types/react",

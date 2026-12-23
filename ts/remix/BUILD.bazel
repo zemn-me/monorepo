@@ -29,8 +29,6 @@ ts_project(
 js_library(
     name = "tooling",
     srcs = ["vite.mjs"],
-
-    # keep
     data = [
         ":runner",
         ":server",

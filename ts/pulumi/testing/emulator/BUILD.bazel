@@ -118,14 +118,17 @@ ts_project(
         "driver.ts",
         "zemn.ts",
     ],
+    # Provider metadata is read at runtime.
+    data = [
+        "//:node_modules/@pulumi/command",
+        "//:node_modules/@pulumi/gcp",
+        "//:node_modules/@pulumi/random",
+    ],
     visibility = ["//:__subpackages__"],
     deps = [
         "//:node_modules/@bazel/runfiles",
         "//:node_modules/@pulumi/aws",
-        "//:node_modules/@pulumi/command",  # keep: runtime fixture provider metadata
-        "//:node_modules/@pulumi/gcp",  # keep: runtime fixture provider metadata
         "//:node_modules/@pulumi/pulumi",
-        "//:node_modules/@pulumi/random",  # keep: runtime provider metadata
         "//:node_modules/@types/node",
         "//ts/pulumi",
         "//ts/pulumi:cli",
