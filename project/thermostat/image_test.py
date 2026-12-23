@@ -7,8 +7,8 @@ import unittest
 import httpx
 from msmart.device.AC.command import Command, FrameType
 
-from project.thermostat.relay import Relay, local_ac, serve
-from project.thermostat.wifi_probe import Stop
+from project.thermostat.control import Relay, local_ac, serve
+from project.thermostat.midea import Stop
 
 
 class Appliance:

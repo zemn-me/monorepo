@@ -59,74 +59,86 @@ md_files(
     visibility = ["//:__subpackages__"],
 )
 
-# gazelle:python_extension disabled
-# Keep the CLI entry points separate from the library used by the SDK tests.
+# gazelle:python_generation_mode file
+
 py_library(
-    name = "midea",
-    srcs = ["wifi_probe.py"],
-    deps = ["@pip//msmart_ng"],
+    name = "config",
+    srcs = ["config.py"],
+    visibility = ["//:__subpackages__"],
+    deps = [":midea"],
 )
 
 py_library(
-    name = "relay_lib",
-    srcs = ["relay.py"],
+    name = "control",
+    srcs = ["control.py"],
+    visibility = ["//:__subpackages__"],
     deps = [
         ":midea",
-        "@pip//httpx",
         "@pip//msmart_ng",
     ],
 )
 
-py_binary(
-    name = "relay",
-    srcs = ["relay.py"],
-    main = "relay.py",
-    deps = [":relay_lib"],
+py_library(
+    name = "midea",
+    srcs = ["midea.py"],
+    visibility = ["//:__subpackages__"],
+    deps = ["@pip//msmart_ng"],
 )
 
 py_binary(
     name = "provision",
     srcs = ["provision.py"],
     data = ["appliance.bu"],
-    main = "provision.py",
-    deps = [":midea"],
+    visibility = ["//:__subpackages__"],
+    deps = [
+        ":config",
+        ":midea",
+    ],
+)
+
+py_binary(
+    name = "relay",
+    srcs = ["relay.py"],
+    visibility = ["//:__subpackages__"],
+    deps = [
+        ":control",
+        ":midea",
+        "@pip//httpx",
+    ],
 )
 
 py_binary(
     name = "wifi_probe",
     srcs = ["wifi_probe.py"],
-    main = "wifi_probe.py",
-    deps = ["@pip//msmart_ng"],
-)
-
-py_test(
-    name = "wifi_probe_test",
-    srcs = ["wifi_probe_test.py"],
+    visibility = ["//:__subpackages__"],
     deps = [":midea"],
-)
-
-py_test(
-    name = "relay_test",
-    srcs = [
-        "provision.py",
-        "relay_test.py",
-    ],
-    main = "relay_test.py",
-    deps = [
-        ":midea",
-        ":relay_lib",
-    ],
 )
 
 py_test(
     name = "image_test",
     srcs = ["image_test.py"],
     deps = [
+        ":control",
         ":midea",
-        ":relay_lib",
         "@pip//httpx",
         "@pip//msmart_ng",
     ],
+)
+
+py_test(
+    name = "relay_test",
+    srcs = ["relay_test.py"],
+    deps = [
+        ":config",
+        ":control",
+        ":midea",
+    ],
+)
+
+py_test(
+    name = "wifi_probe_test",
+    srcs = ["wifi_probe_test.py"],
+    deps = [":midea"],
 )
 
 py_oci_image(

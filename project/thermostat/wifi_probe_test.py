@@ -2,7 +2,7 @@ import asyncio
 import unittest
 from types import SimpleNamespace
 
-from project.thermostat.wifi_probe import Stop, probe
+from project.thermostat.midea import Stop, probe
 
 
 class Unit:

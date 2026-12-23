@@ -2,9 +2,9 @@ import asyncio
 import unittest
 from types import SimpleNamespace
 
-from project.thermostat.provision import environment
-from project.thermostat.relay import Relay, serve, temperature
-from project.thermostat.wifi_probe import Stop
+from project.thermostat.config import environment
+from project.thermostat.control import Relay, serve, temperature
+from project.thermostat.midea import Stop
 
 
 class Unit:
