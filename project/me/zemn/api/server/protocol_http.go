@@ -145,7 +145,10 @@ func protocolValidationError(ctx context.Context, err error, w http.ResponseWrit
 	failure.status = status
 	if r.URL.Path == journalMCPPath {
 		if status == 401 || status == 403 {
-			w.Header().Set("WWW-Authenticate", fmt.Sprintf(`Bearer error=%q, resource_metadata=%q, scope="journal_read"`, failure.body.Error, oauthURL(oauthResourceMetadataPath)))
+			// MCP clients prefer the challenge over discovery metadata. Offer interviews
+			// at sign-in, but only request read access for an insufficient-scope error.
+			scope := journalScopes(status == http.StatusUnauthorized)
+			w.Header().Set("WWW-Authenticate", fmt.Sprintf(`Bearer error=%q, resource_metadata=%q, scope=%q`, failure.body.Error, oauthURL(oauthResourceMetadataPath), scope))
 		}
 		http.Error(w, http.StatusText(status), status)
 		return

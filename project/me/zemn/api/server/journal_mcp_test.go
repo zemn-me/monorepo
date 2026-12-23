@@ -105,8 +105,13 @@ func TestJournalMCPAuthentication(t *testing.T) {
 				if recorder.Header().Get("Cache-Control") != "private, no-store" {
 					t.Fatal("private response is cacheable")
 				}
-				if test.status == 401 && !strings.Contains(recorder.Header().Get("WWW-Authenticate"), "Bearer") {
-					t.Fatal("missing bearer challenge")
+				wantScope := `scope="journal_read"`
+				if test.status == http.StatusUnauthorized {
+					wantScope = `scope="journal_read journal_interview"`
+				}
+				challenge := recorder.Header().Get("WWW-Authenticate")
+				if !strings.HasPrefix(challenge, "Bearer ") || !strings.Contains(challenge, wantScope) {
+					t.Fatalf("%s: expected bearer challenge with %s, got %q", method, wantScope, challenge)
 				}
 			}
 		})
