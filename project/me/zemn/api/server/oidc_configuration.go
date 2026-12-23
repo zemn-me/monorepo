@@ -50,7 +50,7 @@ func (s *Server) getOpenIDConnectRootConfiguration(
 		RequestObjectEncryptionEncValuesSupported:  emptyStrings,
 		RequestObjectSigningAlgValuesSupported:     emptyStrings,
 		ResponseModesSupported:                     &[]string{"query"},
-		ScopesSupported:                            &[]string{"journal_read"},
+		ScopesSupported:                            &[]string{"journal_read", interviewScope},
 		TokenEndpointAuthMethodsSupported:          publicAuth,
 		TokenEndpointAuthSigningAlgValuesSupported: emptyStrings,
 		UiLocalesSupported:                         emptyStrings,

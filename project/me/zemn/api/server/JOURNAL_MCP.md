@@ -6,7 +6,7 @@ opens zemn.me for sign-in and consent, and completes PKCE automatically. No
 manual bearer token, client ID, or client secret is required.
 
 The consent page shows the client name, client identifier, return address, and
-`journal_read` permission. It reuses the website's existing Google sign-in and
+requested permissions. Existing connections retain read-only access. It reuses the website's existing Google sign-in and
 zemn.me token exchange. Approval requires the journal owner's current account
 permissions. Client names are self-declared; check the return address before
 sharing private entries.
@@ -30,7 +30,7 @@ sharing private entries.
   `authorization_code` and optionally `refresh_token` from those capabilities.
   Other grants remain unsupported at registration and token exchange.
 - Authorization: `GET /oauth2/authorize`, with `response_type=code`, a registered
-  `redirect_uri`, `scope=journal_read`, and mandatory S256 PKCE. Redirect URIs
+  `redirect_uri`, `scope=journal_read` or `scope=journal_read journal_interview`, and mandatory S256 PKCE. Redirect URIs
   match exactly and must use HTTPS or HTTP loopback for local clients.
 - Both authorization and token requests must include
   `resource=https://api.zemn.me/journal/mcp`.
@@ -49,7 +49,7 @@ revocation.
 
 The existing `/oauth2/token` website token exchange remains unchanged. Its broad
 website identity tokens are no longer accepted directly by MCP. MCP tokens are
-bound to the MCP resource, the consenting account, and `journal_read`, and cannot
+bound to the MCP resource, the consenting account and the approved scopes. They cannot
 be used as website identity tokens or refresh tokens. Every MCP request verifies
 the signature, issuer, audience, token purpose, expiry, active grant, current
 account permission, and diary ownership.
@@ -82,7 +82,7 @@ writes for code consumption and refresh rotation across Lambda instances.
 Use `list_journal_summaries` with `period=day` for the shared narrative of
 each completed recording date. Wiki pages and daily summaries
 share the source-validation rules described in `JOURNAL_KNOWLEDGE.md`.
-All tools remain read-only; curation publishes through the scheduled worker.
+These five tools remain read-only. Curation publishes through the scheduled worker.
 
 Pages default to 20 results and allow up to 50. Pass `next_offset` back as
 `offset` to continue. Offset pagination reflects the current journal, so records
@@ -93,3 +93,42 @@ DynamoDB, including all DynamoDB pages, rather than using a separate search inde
 The transport is stateless and returns JSON so it works behind the existing
 buffered Lambda/API infrastructure. No MCP session ID grants access. Responses
 are marked `private, no-store`; cross-origin browser requests are rejected.
+
+## Continuing interviews
+
+Request both `journal_read` and `journal_interview` and approve **Allow journal
+access and interviews** on a new connection. Read-only grants cannot discover
+or invoke the interview tools. The account must still have both journal read
+and write access. The client gains no permission to edit source recordings.
+
+Choose the `journal_interview` MCP prompt in a client that supports prompts.
+Otherwise ask the client to interview you using the following steps.
+
+1. Call `resume_interview` with `{}`. Read the latest state and up to six recent
+   turns. Check the open question against newer diary entries before asking it.
+   Start with one concrete detail and give the speaker time to answer.
+2. Call `append_interview_turn` for each on-record utterance, supplying the
+   current `revision`, a `speaker` of `user` or `interviewer`, and `text` up to
+   16 KiB. Each successful write returns the updated state. Ask the speaker
+   before saving, respect pauses and disclose any gaps. The client supplies the
+   words and attribution. The server has no audio stream or automatic access
+   to a chat transcript.
+3. Call `update_interview_memory` with the latest `revision`, `notes` and
+   `open_thread`. This replaces both fields. Keep hypotheses distinct from
+   testimony. Empty strings clear the active fields.
+4. Call `finish_interview` with the latest `revision` to freeze the sitting and
+   its notes. An interruption leaves it open. The next append after closing
+   starts a numbered sitting and carries the notes and open question forward.
+
+To read a closed sitting, pass its positive `session` number to
+`resume_interview`. To read earlier turns, pass `next_before` back as `before`
+on the same sitting. Pages are in chronological order. The live revision
+increases across sittings. After a timeout or conflict, resume and reconcile
+the transcript before retrying.
+
+The journal table stores turns and notes in a dedicated owner partition.
+A conditional transaction advances the live state and writes any new turn or
+archive together. The interview is excluded from primary diary evidence,
+summaries and wiki generation. All authorised interview clients for the owner
+share this history. Revoking access stops future calls. Saved interviews and
+archived notes persist. These tools provide no deletion operation.

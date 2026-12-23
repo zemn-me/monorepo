@@ -54,6 +54,12 @@ func (db *inMemoryDDB) Query(ctx context.Context, in *dynamodb.QueryInput, optFn
 			if prefix, ok := in.ExpressionAttributeValues[":prefix"].(*types.AttributeValueMemberS); ok && !strings.HasPrefix(keyTableRecordWhen(item), prefix.Value) {
 				continue
 			}
+			if first, bounded := in.ExpressionAttributeValues[":first"].(*types.AttributeValueMemberS); bounded {
+				key := keyTableRecordWhen(item)
+				if key < first.Value || key > in.ExpressionAttributeValues[":last"].(*types.AttributeValueMemberS).Value {
+					continue
+				}
+			}
 			if id == "" || keyTableRecordID(item) == id {
 				items = append(items, copyDynamoItem(item))
 			}

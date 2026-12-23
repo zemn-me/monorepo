@@ -47,7 +47,7 @@ func (s *Server) verifyJournalIdentity(ctx context.Context, raw string, _ *http.
 	return &mcpauth.TokenInfo{UserID: claims.Subject, Scopes: scopes, Expiration: claims.Expiry.Time()}, nil
 }
 
-func (s *Server) journalMCPHandler() http.Handler {
+func (s *Server) journalReadServer() *mcp.Server {
 	server := mcp.NewServer(&mcp.Implementation{Name: "voice-diary", Version: "1.0.0"}, nil)
 	annotations := &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: ptr(false)}
 	mcp.AddTool(server, &mcp.Tool{
@@ -61,7 +61,18 @@ func (s *Server) journalMCPHandler() http.Handler {
 	}, s.listJournalSummariesMCP)
 	mcp.AddTool(server, &mcp.Tool{Name: "search_journal_wiki", Description: "Search cited wiki pages about people, places, projects and recurring subjects. Empty query lists pages.", Annotations: annotations}, s.searchJournalWikiMCP)
 	mcp.AddTool(server, &mcp.Tool{Name: "get_journal_wiki_page", Description: "Read a wiki page with original transcript citations across diary dates.", Annotations: annotations}, s.getJournalWikiMCP)
-	transport := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{
+	return server
+}
+
+func (s *Server) journalMCPHandler() http.Handler {
+	readOnly, interviews := s.journalReadServer(), s.journalReadServer()
+	s.addInterviewTools(interviews)
+	transport := mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server {
+		if r.Context().Value(interviewAccessKey{}) == true {
+			return interviews
+		}
+		return readOnly
+	}, &mcp.StreamableHTTPOptions{
 		Stateless: true, JSONResponse: true,
 		CrossOriginProtection: &http.CrossOriginProtection{},
 	})

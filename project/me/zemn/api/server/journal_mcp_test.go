@@ -141,19 +141,7 @@ func TestJournalMCPClient(t *testing.T) {
 		t.Fatal(err)
 	}
 	token := journalMCPTestToken(t, s, journalMCPTestClaims())
-	endpoint := httptest.NewServer(s)
-	defer endpoint.Close()
-	httpClient := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
-		clone := req.Clone(req.Context())
-		clone.Header.Set("Authorization", "Bearer "+token)
-		return http.DefaultTransport.RoundTrip(clone)
-	})}
-	client := mcp.NewClient(&mcp.Implementation{Name: "journal-test", Version: "1"}, nil)
-	session, err := client.Connect(t.Context(), &mcp.StreamableClientTransport{Endpoint: endpoint.URL + journalMCPPath, HTTPClient: httpClient, DisableStandaloneSSE: true}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer session.Close()
+	session := journalMCPTestSession(t, s, token)
 	tools, err := session.ListTools(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -166,26 +154,7 @@ func TestJournalMCPClient(t *testing.T) {
 			t.Fatalf("tool is not read-only: %s", tool.Name)
 		}
 	}
-	call := func(name string, args any, dest any) *mcp.CallToolResult {
-		t.Helper()
-		result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: name, Arguments: args})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if dest != nil {
-			if result.IsError {
-				t.Fatalf("%s: %+v", name, result.Content)
-			}
-			data, err := json.Marshal(result.StructuredContent)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := json.Unmarshal(data, dest); err != nil {
-				t.Fatal(err)
-			}
-		}
-		return result
-	}
+	call := journalMCPCaller(t, session)
 	var matches journalMCPSearchResult
 	call("search_journal", map[string]any{"query": "ROSEMARY"}, &matches)
 	if len(matches.Entries) != 1 || matches.Entries[0].ID != firstID {
@@ -234,8 +203,10 @@ func TestJournalMCPClient(t *testing.T) {
 			t.Fatalf("accepted invalid tool input: %+v", invalid)
 		}
 	}
-	// Removing authentication after initialization must deny the next call.
-	token = "invalid"
+	// Revoking the grant after initialization must deny the next call.
+	if _, failure := s.oauthRevoke(t.Context(), MCPOAuthRevocation{Token: token, ClientId: "test"}); failure != nil {
+		t.Fatal(failure)
+	}
 	if _, err := session.ListTools(t.Context(), nil); err == nil {
 		t.Fatal("MCP session bypassed authentication")
 	}
@@ -289,5 +260,47 @@ func TestJournalReadsAllDynamoDBPages(t *testing.T) {
 	}
 	if len(records) != 2 || records[1].When != "second" || db.calls != 2 {
 		t.Fatalf("records=%+v calls=%d", records, db.calls)
+	}
+}
+
+func journalMCPTestSession(t *testing.T, s *Server, token string) *mcp.ClientSession {
+	t.Helper()
+	endpoint := httptest.NewServer(s)
+	t.Cleanup(endpoint.Close)
+	httpClient := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		clone := req.Clone(req.Context())
+		clone.Header.Set("Authorization", "Bearer "+token)
+		return http.DefaultTransport.RoundTrip(clone)
+	})}
+	client := mcp.NewClient(&mcp.Implementation{Name: "journal-test", Version: "1"}, nil)
+	session, err := client.Connect(t.Context(), &mcp.StreamableClientTransport{Endpoint: endpoint.URL + journalMCPPath, HTTPClient: httpClient, DisableStandaloneSSE: true}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { session.Close() })
+	return session
+}
+
+func journalMCPCaller(t *testing.T, session *mcp.ClientSession) func(string, any, any) *mcp.CallToolResult {
+	t.Helper()
+	return func(name string, args any, dest any) *mcp.CallToolResult {
+		t.Helper()
+		result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: name, Arguments: args})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if dest != nil {
+			if result.IsError {
+				t.Fatalf("%s: %+v", name, result.Content)
+			}
+			data, err := json.Marshal(result.StructuredContent)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := json.Unmarshal(data, dest); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return result
 	}
 }
