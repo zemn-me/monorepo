@@ -22,6 +22,19 @@ When monitoring CI or a merge queue to ensure a PR merges, check every five
 to ten minutes rather than polling constantly. Use scheduled follow-ups or
 automation when the agent supports them.
 
+When a pre-existing flaky test fails a PR's CI, open a separate fix PR against
+main. If the change introduced the flake, fix it in the original PR.
+For the separate fix, rerun every affected Bazel test target with the same
+tag filters as the failing CI job.
+
+```sh
+./sh/bin/bazel test --runs_per_test=10 --nocache_test_results \
+  --flaky_test_attempts=1 --noruns_per_test_detects_flakes //pkg:affected_test
+```
+
+Require all ten runs of each target to pass. Record the command and results
+in the fix PR and enable auto-merge after review.
+
 When staging fails because a component is misconfigured (for example, an invalid
 AWS resource name or deployment archive), fix the configuration and follow up
 with a separate PR adding a regression test to the normal presubmit checks.
