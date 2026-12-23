@@ -7,7 +7,7 @@ import { hangFromRail } from './picture-rail.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
 
-export function hangWallArt(workshop: SceneWorkshop, arms: HTMLImageElement, highgate: T.Texture<HTMLImageElement>, cat: T.Texture<HTMLImageElement>) {
+export function hangWallArt(workshop: SceneWorkshop, arms: HTMLImageElement, highgate: T.Texture<HTMLImageElement>, cat: T.Texture<HTMLImageElement>, fresco: T.Texture<HTMLImageElement>) {
 	const { mat, dark, mesh, surface, picture, rand } = workshop;
 	// Framed celestial print, drawn as an engraved polar chart on paper.
 	const stars = Array.from({ length: 480 }, () => {
@@ -81,7 +81,7 @@ export function hangWallArt(workshop: SceneWorkshop, arms: HTMLImageElement, hig
 	}
 	frame(-2.03, 1.6, 0.6, 0.79, chart);
 
-	function hangPrint(kind: 'highgate' | 'highgateCat', texture: T.Texture<HTMLImageElement>,
+	function hangPrint(kind: 'highgate' | 'highgateCat' | 'pompeii', texture: T.Texture<HTMLImageElement>,
 		x: number, z: number, wall: 'chimney' | 'east', width: number) {
 		return workshop.furniture.record(kind, () => {
 			const mount = new T.Group();
@@ -90,13 +90,14 @@ export function hangWallArt(workshop: SceneWorkshop, arms: HTMLImageElement, hig
 			workshop.scene.add(mount);
 			const caption = noteFor(kind).title[inscriptionLanguage(workshop.languages) === 'zh' ? 1 : 0];
 			mount.name = caption;
-			const { sightW, outerH, print } = mountPhotograph(workshop, mount, texture, width, 'ruled', caption);
+			const { sightW, outerH, print } = mountPhotograph(workshop, mount, texture, width, kind === 'pompeii' ? 'ebony' : 'ruled', caption);
 			hangFromRail(workshop, mount, wall, [-1, 1].map(side =>
 				new T.Vector3(side * sightW * 0.4, outerH / 2 + 0.003, -0.012)));
 			return print;
 		});
 	}
 	hangPrint('highgate', highgate, chimneyBreast.x, shell.north - chimneyBreast.projection - 0.037, 'chimney', 0.58);
+	hangPrint('pompeii', fresco, shell.east + 0.037, 3.55, 'east', 0.41);
 	const catWidth = 0.51 * cat.image.width / cat.image.height;
 	const catPrint = hangPrint('highgateCat', cat, shell.east + 0.037, 2.65, 'east', catWidth);
 

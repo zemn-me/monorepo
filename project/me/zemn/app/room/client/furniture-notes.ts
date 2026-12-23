@@ -69,6 +69,13 @@ const furnitureNotes = {
 		use: ['This companion to the Highgate night view hangs on the return wall to the left as you enter the study.', '这张照片挂在进入书房时左手边的墙上，与海格特夜景相伴。'],
 		reference: { label: 'zemnmez · Flickr', href: 'https://www.flickr.com/photos/zemnmez/14425518739/' },
 	},
+	pompeii: {
+		title: ['Temple of Isis, Pompeii', '庞贝，伊西斯神庙'],
+		provenance: ['An offering before the sarcophagus of Osiris. This landscape once adorned the assembly hall of the Temple of Isis at Pompeii. The fresco is now in Naples, MANN 8570.', '祭司在奥西里斯的石棺前献祭。这幅风景壁画原饰于庞贝伊西斯神庙的集会厅，现藏于那不勒斯国家考古博物馆，编号 8570。'],
+		use: ['A black frame and ivory mount recall the owner’s print. Photograph by ArchaiOptix, resized for the study under CC BY-SA 4.0.', '黑框与象牙白衬卡取自主人的藏画。照片由 ArchaiOptix 拍摄，依 CC BY-SA 4.0 许可缩放。'],
+		reference: { label: 'ArchaiOptix · MANN 8570', href: 'https://commons.wikimedia.org/wiki/File:Wall_painting_-_idyllic_landscape_with_sarcophagus_of_Osiris_-_Pompeii_(VIII_7_28_-_sanctuary_of_Isis_-_ekklesiasterion)_-_Napoli_MAN_8570_-_01.jpg' },
+		useReference: { label: 'CC BY-SA 4.0', href: 'https://creativecommons.org/licenses/by-sa/4.0/' },
+	},
 	anniversaryPlate: {
 		title: ['The anniversary plate', '十周年纪念盘'],
 		provenance: ['The owner’s commemorative plate marks ten years of research at OpenAI. A dark blue knot and two lines of lettering sit inside the rolled rim.', '这只纪念盘为主人收藏，纪念 OpenAI 十年的研究历程。圆唇内侧饰有深蓝色绳结和两行弧形文字。'],

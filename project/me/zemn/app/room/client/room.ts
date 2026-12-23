@@ -73,7 +73,7 @@ export async function createReadingRoom(
 ) {
 	const { stage, profile } = controls;
 	const loader = new T.TextureLoader();
-	const [oak, cabinetWalnut, plottingOak, floorMap, plaster, hide, hideNormal, hideRoughness, logo, arms, highgate, cat, land, prints, orchardSpecimen, outdoorMaps] =
+	const [oak, cabinetWalnut, plottingOak, floorMap, plaster, hide, hideNormal, hideRoughness, logo, arms, highgate, cat, fresco, land, prints, orchardSpecimen, outdoorMaps] =
 		await Promise.all([
 			loader.loadAsync(assets.walnut),
 			loader.loadAsync(assets.cabinetWalnut),
@@ -87,6 +87,7 @@ export async function createReadingRoom(
 			rasterizeSvg(controls.shield, 600),
 			loader.loadAsync('/wallpaper.jpg'),
 			loader.loadAsync(assets.highgateCat),
+			loader.loadAsync(assets.pompeii),
 			new T.FileLoader<Land>()
 				.setResponseType('json')
 				.loadAsync(assets.globeLand),
@@ -147,7 +148,7 @@ export async function createReadingRoom(
 	const hearth = buildHearth(workshop, targets);
 	const updateDraught = createHearthDraught();
 	const windows = studyWindows.map(opening => buildSashWindow(workshop, targets, opening));
-	const catPrint = hangWallArt(workshop, arms, highgate, cat);
+	const catPrint = hangWallArt(workshop, arms, highgate, cat, fresco);
 	hangSeasonalGallery(workshop, targets, prints);
 	record('sideTable', () => placeSideTable(workshop));
 	const { inkReservoir, contactCasters } = furnishWritingDesk(workshop, targets);

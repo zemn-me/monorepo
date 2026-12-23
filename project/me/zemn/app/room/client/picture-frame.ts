@@ -222,6 +222,10 @@ export function pictureFrame(
 			mount.add(relief);
 		}
 	}
+	glaze(mount, w, h);
+}
+
+function glaze(mount: T.Group, w: number, h: number) {
 	const glass = new T.Mesh(
 		new T.PlaneGeometry(w, h),
 		pictureGlass()
@@ -236,12 +240,12 @@ export function mountPhotograph(
 	frame: T.Group,
 	texture: T.Texture<HTMLImageElement>,
 	width: number,
-	finish: 'ruled' | 'floral',
+	finish: 'ruled' | 'floral' | 'ebony',
 	caption: string,
 	date?: string,
 ) {
 	const { dark, brass, paper, mat, surface, cube } = workshop;
-	const ruled = finish === 'ruled';
+	const ruled = finish === 'ruled', ebony = finish === 'ebony';
 	const height = width * texture.image.height / texture.image.width;
 	texture.colorSpace = T.SRGBColorSpace;
 	texture.anisotropy = 8;
@@ -269,11 +273,19 @@ export function mountPhotograph(
 		panel.scale.set(w, h, d);
 		return panel;
 	}
-	const sightW = width + (ruled ? 0.115 : 0.062),
-		sightH = height + (ruled ? 0.13 : 0.078),
-		breadth = ruled ? 0.032 : 0.061;
+	// The Pompeii print sits in a 20 × 16 inch black frame.
+	const breadth = ebony ? 0.02 : ruled ? 0.032 : 0.061;
+	const sightW = ebony ? 0.508 - 2 * breadth : width + (ruled ? 0.115 : 0.062);
+	const sightH = ebony ? 0.4064 - 2 * breadth : height + (ruled ? 0.13 : 0.078);
 	const outerH = sightH + 2 * breadth;
-	pictureFrame(workshop, frame, sightW, sightH, breadth, !ruled);
+	if (ebony) {
+		const black = mat(0x171619, { roughness: 0.42 });
+		for (const sign of [-1, 1]) {
+			board(black, sign * (sightH + breadth) / 2, -0.005, sightW + 2 * breadth, breadth, 0.056);
+			piece(cube, black, sign * (sightW + breadth) / 2, 0, -0.005).scale.set(breadth, sightH, 0.056);
+		}
+		glaze(frame, sightW, sightH);
+	} else pictureFrame(workshop, frame, sightW, sightH, breadth, !ruled);
 	board(dark, 0, -0.017, sightW + 0.005, sightH + 0.005, 0.026);
 	board(paper, 0, 0.003, sightW + 0.002, sightH + 0.002, 0.006);
 	const printY = ruled ? 0.018 : 0.006;
@@ -307,12 +319,13 @@ export function mountPhotograph(
 		}
 	});
 	// The ruled mounts carry their label in the wider lower mat margin.
-	const plateY = ruled ? -sightH / 2 + 0.032 : -sightH / 2 - breadth * 0.54;
-	const plateBack = ruled ? 0.006 : 0.02;
-	const plateDepth = ruled ? 0.002 : 0.012;
-	board(brass, plateY, plateBack + plateDepth / 2, 0.34, 0.047, plateDepth);
+	const plateY = ruled || ebony ? -sightH / 2 + 0.032 : -sightH / 2 - breadth * 0.54;
+	const plateBack = ruled || ebony ? 0.006 : 0.02;
+	const plateDepth = ruled || ebony ? 0.002 : 0.012;
+	const plaqueW = ebony ? 0.22 : 0.34, plaqueH = ebony ? 0.031 : 0.047;
+	board(brass, plateY, plateBack + plateDepth / 2, plaqueW, plaqueH, plateDepth);
 	const plaque = piece(
-		new T.PlaneGeometry(0.336, 0.045),
+		new T.PlaneGeometry(plaqueW - 0.004, plaqueH - 0.002),
 		mat(0xffffff, {
 			map: engraving.texture,
 			metalness: 0.24,
