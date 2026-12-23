@@ -23,6 +23,15 @@ def remix_itest_service_dev(name, exe = None, args = [], **kwargs):
     )
 
 def remix_project(name, srcs, server_entry = None, server = False, **kwargs):
+    """Declare the React Router build and its development and production launchers.
+
+    Args:
+        name: Alias for the production build.
+        srcs: Application modules and assets.
+        server_entry: Custom server entry point to bundle.
+        server: Whether to build the shared server instead.
+        **kwargs: Additional attributes for the build alias.
+    """
     if server and server_entry:
         fail("Choose either the shared server or a custom server entry")
     native.filegroup(name = name + "_git_analysis_srcs", srcs = srcs)

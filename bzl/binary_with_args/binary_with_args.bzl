@@ -1,3 +1,5 @@
+"""Wrap a runfiles binary with fixed arguments for use as a command or test."""
+
 load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
 

@@ -12,7 +12,7 @@ source "${RUNFILES_DIR:-/dev/null}/$f" 2>/dev/null || \
   { echo>&2 "ERROR: cannot find $f"; exit 1; }; f=; set -e
 # --- end runfiles.bash initialization v3 ---
 
-runner="$(rlocation "$TEST_WORKSPACE/@@RUNNER@@")"
+runner="$(rlocation "$TEST_WORKSPACE/{{RUNNER}}")"
 # Interactive service runs need live output while waiting for a reload or a signal.
 if [[ "${IBAZEL_NOTIFY_CHANGES:-}" == y || "${SVCINIT_KEEP_SERVICES_UP:-}" == True ]]; then
   exec "$runner" "$@"

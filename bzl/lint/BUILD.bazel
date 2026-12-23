@@ -17,8 +17,8 @@ sh_test(
         "//:biome.json",
     ],
     env = {
-        "BIOME_RUNFILE": "$(rlocationpath :biome)",
         "BIOME_CONFIG": "$(rlocationpath //:biome.json)",
+        "BIOME_RUNFILE": "$(rlocationpath :biome)",
     },
     deps = ["@rules_shell//shell/runfiles"],
 )

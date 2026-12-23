@@ -3,11 +3,11 @@
 load("@aspect_rules_js//js:providers.bzl", "JsInfo")
 load("//js:rules.bzl", "js_run_binary")
 
-_Entry = provider(fields = ["module", "source", "template", "version"])
-_Entries = provider(fields = ["entries"])
+_EntryInfo = provider("An npm entry point and the inputs to its package manifest.", fields = ["module", "source", "template", "version"])
+_EntriesInfo = provider("Transitive npm entry points reachable from a project.", fields = ["entries"])
 
 def _entry_impl(ctx):
-    return [_Entry(
+    return [_EntryInfo(
         module = ctx.label.package + "/" + ctx.attr.module,
         source = ctx.label.package + "/" + ctx.attr.source,
         template = ctx.file.template,
@@ -25,11 +25,11 @@ npm_entry = rule(
 )
 
 def _project_entries_impl(ctx):
-    return [_Entries(entries = depset([entry[_Entry] for entry in ctx.attr.entries]))]
+    return [_EntriesInfo(entries = depset([entry[_EntryInfo] for entry in ctx.attr.entries]))]
 
 _project_entries = rule(
     implementation = _project_entries_impl,
-    attrs = {"entries": attr.label_list(providers = [_Entry])},
+    attrs = {"entries": attr.label_list(providers = [_EntryInfo])},
 )
 
 def _npm_project_hint_impl(name, visibility, project):
@@ -48,11 +48,11 @@ npm_project_hint = macro(
     finalizer = True,
 )
 
-def _collect_entries(target, ctx):
+def _collect_entries(_target, ctx):
     hints = getattr(ctx.rule.attr, "aspect_hints", [])
     deps = getattr(ctx.rule.attr, "deps", [])
-    return [_Entries(entries = depset(
-        transitive = [node[_Entries].entries for node in hints + deps if _Entries in node],
+    return [_EntriesInfo(entries = depset(
+        transitive = [node[_EntriesInfo].entries for node in hints + deps if _EntriesInfo in node],
     ))]
 
 _entries = aspect(implementation = _collect_entries, attr_aspects = ["deps"])
@@ -60,7 +60,7 @@ _entries = aspect(implementation = _collect_entries, attr_aspects = ["deps"])
 def _bundle_config_impl(ctx):
     files = []
     entries = {}
-    reachable = depset(transitive = [src[_Entries].entries for src in ctx.attr.srcs])
+    reachable = depset(transitive = [src[_EntriesInfo].entries for src in ctx.attr.srcs])
     for entry in reachable.to_list():
         entries[entry.module] = [entry.source, entry.template.short_path, entry.version.short_path]
         files.extend([entry.template, entry.version])
@@ -76,7 +76,7 @@ def _bundle_config_impl(ctx):
 _bundle_config = rule(
     implementation = _bundle_config_impl,
     attrs = {
-        "entry": attr.label(providers = [_Entry], mandatory = True),
+        "entry": attr.label(providers = [_EntryInfo], mandatory = True),
         "out": attr.output(mandatory = True),
         "srcs": attr.label_list(aspects = [_entries]),
     },

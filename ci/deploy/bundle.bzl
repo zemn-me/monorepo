@@ -24,8 +24,12 @@ _runfile_aliases = rule(
     attrs = {"binary": attr.label(mandatory = True)},
 )
 
-def deploy_bundle():
-    """Build and exercise the two archives published together as one Actions artifact."""
+def deploy_bundle(name = "bundle"):
+    """Build and test the two archives published as one Actions artifact.
+
+    Args:
+        name: Filegroup containing both archives.
+    """
     js_image_layer(
         name = "layers",
         binary = ":deploy",
@@ -48,12 +52,12 @@ def deploy_bundle():
         tags = ["manual"],
     )
     native.filegroup(
-        name = "bundle",
+        name = name,
         srcs = [":program_archive", ":runfile_aliases"],
         tags = ["manual"],
     )
     sh_test(
-        name = "bundle_test",
+        name = name + "_test",
         size = "large",
         srcs = ["bundle_test.sh"],
         args = [

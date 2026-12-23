@@ -25,5 +25,8 @@ go_test(
 
 bazel_lint(
     name = "bazel_lint",
-    srcs = ["BUILD.bazel"],
+    srcs = [
+        "BUILD.bazel",
+        "go_version_sync.bzl",
+    ],
 )

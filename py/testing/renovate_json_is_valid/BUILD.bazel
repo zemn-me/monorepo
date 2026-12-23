@@ -1,7 +1,4 @@
 load("//bzl:rules.bzl", "bazel_lint")
-
-"Tests if the Renovate global config is valid json."
-
 load("//py:rules.bzl", "py_test")
 
 py_test(

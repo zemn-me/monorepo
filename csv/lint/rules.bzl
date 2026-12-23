@@ -1,3 +1,5 @@
+"""Check CSV files against their formatted output."""
+
 load("@bazel_skylib//rules:diff_test.bzl", "diff_test")
 load("//csv/format:rules.bzl", "csv_format")
 

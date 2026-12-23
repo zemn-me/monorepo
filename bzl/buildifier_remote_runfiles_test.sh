@@ -22,7 +22,7 @@ for layout in regular symlink; do
   directory="$TEST_TMPDIR/$layout"
   mkdir -p "$directory"
   sed -e 's|@@BUILDIFIER_SHORT_PATH@@|./buildifier|' \
-      -e "s|@@ARGS@@|('-mode=diff' '-lint=warn' '-warnings=gazelle-keep')|" \
+      -e "s|@@ARGS@@|('-mode=diff' '-lint=warn' '-warnings=all')|" \
       -e 's|@@WORKSPACE@@||' \
       -e 's|@@EXCLUDE_PATTERNS@@||' "$template" > "$directory/runner.bash"
   source_file="$TEST_TMPDIR/$layout.BUILD"
@@ -69,6 +69,19 @@ EOF
       exit 1
     fi
     echo 'filegroup(name = "example")' > BUILD.bazel
+
+    # Visibility checks need a repository root even for external BUILD templates.
+    touch REPO.bazel
+    cat > example.BUILD.bazel <<'EOF'
+load("//other/private:rules.bzl", "custom_rule")
+
+custom_rule(name = "example")
+EOF
+    if bash runner.bash > output 2>&1 || ! grep -q 'bzl-visibility' output; then
+      cat output >&2
+      echo "Expected a private load diagnostic with $layout runfiles" >&2
+      exit 1
+    fi
 
     # The no-sandbox mode changes directory before invoking the same tool.
     mkdir nested

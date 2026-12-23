@@ -1,3 +1,5 @@
+"""Build and test TypeScript projects with shared compiler and runtime defaults."""
+
 load("@aspect_rules_swc//swc:defs.bzl", "swc")
 load("@aspect_rules_ts//ts:defs.bzl", _ts_config = "ts_config", _ts_project = "ts_project")
 load("@bazel_skylib//lib:partial.bzl", "partial")

@@ -2,12 +2,16 @@
 
 load("@rules_itest//private:itest.bzl", "service_test")
 
+def service_port(name):
+    """Use the same fully qualified label that rules_itest records for the service."""
+    return "$${%s}" % native.package_relative_label(name)
+
 def _quiet_test_impl(ctx):
     runner = ctx.executable.runner
     ctx.actions.expand_template(
         template = ctx.file._script,
         output = ctx.outputs.executable,
-        substitutions = {"@@RUNNER@@": runner.short_path},
+        substitutions = {"{{RUNNER}}": runner.short_path},
         is_executable = True,
     )
     runfiles = ctx.runfiles(files = [runner]).merge_all([

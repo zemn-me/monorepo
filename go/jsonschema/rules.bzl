@@ -5,10 +5,10 @@ def jsonschema_gen(name, src, package = None, outs = None):
     Generate Go types for a given JSON schema.
 
     Args:
-        name: tag name for output go_library
+        name: Name of the code generation target.
         src: the target JSON schema.
         package: the Go package name (defaults to same as name arg)
-        out: the output go file (defaults to name + ".go")
+        outs: Single output file, defaulting to [name + ".go"].
     """
     if package == None:
         package = name

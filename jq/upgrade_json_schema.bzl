@@ -1,3 +1,5 @@
+"""Upgrade JSON schemas with the shared jq transformation."""
+
 load("@aspect_bazel_lib//lib:jq.bzl", "jq")
 
 def upgrade_json_schema(name, src, out = None, **kwargs):

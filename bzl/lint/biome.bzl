@@ -1,6 +1,6 @@
 """API for declaring a Biome lint aspect."""
 
-load("@aspect_rules_lint//lint/private:lint_aspect.bzl", "LintOptionsInfo", "OUTFILE_FORMAT", "filter_srcs", "noop_lint_action", "output_files", "patch_and_output_files", "should_visit")
+load("@aspect_rules_lint//lint:aspect.bzl", "LintOptionsInfo", "OUTFILE_FORMAT", "filter_srcs", "noop_lint_action", "output_files", "patch_and_output_files", "should_visit")
 
 _MNEMONIC = "AspectRulesLintBiome"
 _CHECK_ARGS = [
@@ -53,12 +53,12 @@ def _biome_fix(ctx, executable, srcs, config, extra_inputs, patch, stdout, exit_
     ctx.actions.write(
         output = patch_cfg,
         content = json.encode({
-            "linter": executable.path,
             "args": _CHECK_ARGS + ["--write", "--config-path", config.path, "--no-errors-on-unmatched"] + [s.path for s in srcs],
             "env": dict(env, **{
                 "BAZEL_BINDIR": ".",
             }),
             "files_to_diff": [s.path for s in srcs],
+            "linter": executable.path,
             "output": patch.path,
         }),
     )
@@ -71,8 +71,8 @@ def _biome_fix(ctx, executable, srcs, config, extra_inputs, patch, stdout, exit_
         env = dict(env, **{
             "BAZEL_BINDIR": ".",
             "JS_BINARY__EXIT_CODE_OUTPUT_FILE": exit_code.path,
-            "JS_BINARY__STDOUT_OUTPUT_FILE": stdout.path,
             "JS_BINARY__SILENT_ON_SUCCESS": "1",
+            "JS_BINARY__STDOUT_OUTPUT_FILE": stdout.path,
         }),
         mnemonic = _MNEMONIC,
         progress_message = "Fixing %{label} with Biome",
@@ -115,10 +115,6 @@ def lint_biome_aspect(binary, config, extra_configs = [], rule_kinds = ["filegro
     return aspect(
         implementation = _biome_aspect_impl,
         attrs = {
-            "_options": attr.label(
-                default = "@aspect_rules_lint//lint:options",
-                providers = [LintOptionsInfo],
-            ),
             "_biome": attr.label(
                 default = binary,
                 executable = True,
@@ -131,6 +127,10 @@ def lint_biome_aspect(binary, config, extra_configs = [], rule_kinds = ["filegro
             "_extra_config_files": attr.label_list(
                 default = extra_configs,
                 allow_files = True,
+            ),
+            "_options": attr.label(
+                default = "@aspect_rules_lint//lint:options",
+                providers = [LintOptionsInfo],
             ),
             "_patcher": attr.label(
                 default = "@aspect_rules_lint//lint/private:patcher",

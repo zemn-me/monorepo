@@ -84,11 +84,11 @@ def _pulumi_image(name, src, component_name, out, visibility, entrypoint = None)
             src + ".digest",
         ] + ([entrypoint] if entrypoint else []),
         substitutions = {
-            "__ClassName": component_name,
             "// __BINARY_RUNTIME": 'readonly binary = "$(rlocationpath {})";'.format(entrypoint) if entrypoint else "",
-            "__TYPE": native.package_name().replace("/", ":"),
-            "__PUSH_BIN": "$(rootpath :" + name + "_push_bin" + ")",
+            "__ClassName": component_name,
             "__DIGEST": "$(rootpath " + src + ".digest)",
+            "__PUSH_BIN": "$(rootpath :" + name + "_push_bin" + ")",
+            "__TYPE": native.package_name().replace("/", ":"),
         },
     )
 

@@ -18,8 +18,8 @@ py_binary(
         "//etc:zone1970.tab",
     ],
     env = {
-        "TZ_BACKWARD": "$(rlocationpath //etc:backward)",
         "COUNTRY_ZONE_TAB": "$(rlocationpath //etc:zone.tab)",
+        "TZ_BACKWARD": "$(rlocationpath //etc:backward)",
         "ZONE_TAB": "$(rlocationpath //etc:zone1970.tab)",
     },
     main = "__main__.py",

@@ -1,6 +1,15 @@
+"""Validate batches of JSON files against a shared schema."""
+
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
 
 def jsonschema_test(name, srcs, schema):
+    """Split JSON validation into batches to limit each command line.
+
+    Args:
+        name: Test suite collecting the batches.
+        srcs: JSON files to validate.
+        schema: Schema applied to every file.
+    """
     test_names = []
     batch_size = 1000  # Number of srcs per batch
 

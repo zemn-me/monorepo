@@ -1,4 +1,14 @@
+"""Format Bazel cquery results by output group."""
+
 def format(target):
+    """List the files produced by a configured target.
+
+    Args:
+        target: Target supplied by cquery.
+
+    Returns:
+        One line per output group and file path.
+    """
     provider_map = providers(target)
     output_group_info = provider_map["OutputGroupInfo"]
 

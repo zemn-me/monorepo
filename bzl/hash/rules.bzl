@@ -1,3 +1,5 @@
+"""Generate file checksums for version locks."""
+
 def _impl(ctx):
     # Create actions to generate the three output files.
     # Actions are run only when the corresponding file is requested.
@@ -44,11 +46,11 @@ def _impl(ctx):
 _hashes = rule(
     implementation = _impl,
     attrs = {
-        "srcs": attr.label_list(mandatory = True, allow_files = True),
         "md5": attr.output(),
         "sha1": attr.output(),
         "sha256": attr.output(),
         "sha256_bin": attr.label(mandatory = True, executable = True, cfg = "target"),
+        "srcs": attr.label_list(mandatory = True, allow_files = True),
     },
 )
 

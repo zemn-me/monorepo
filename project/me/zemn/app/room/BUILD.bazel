@@ -68,6 +68,14 @@ MODEL_MAPS = {
             "apple_leaves_color",
         ],
     ),
+    "dairy-cow-far": (
+        "@tevy_dairy_cow_v2_lod2//file",
+        ["dairy_cow_color2"],
+    ),
+    "dairy-cow-near": (
+        "@tevy_dairy_cow_v2_lod1//file",
+        ["dairy_cow_color1"],
+    ),
     "norway-spruce": (
         "@tevy_norway_spruce_v1_lod1//file",
         [
@@ -81,14 +89,6 @@ MODEL_MAPS = {
             "birch_bark_color_256",
             "birch_leaves_color_1024",
         ],
-    ),
-    "dairy-cow-near": (
-        "@tevy_dairy_cow_v2_lod1//file",
-        ["dairy_cow_color1"],
-    ),
-    "dairy-cow-far": (
-        "@tevy_dairy_cow_v2_lod2//file",
-        ["dairy_cow_color2"],
     ),
 }
 
@@ -126,22 +126,22 @@ hashed_public_assets(
     name = "content_addressed",
     outs = ["assets.ts"],
     assets = MATERIAL_MAPS | {
-        "@natural_earth_land//file": "globeLand",
-        "highgate-cat.jpg": "highgateCat",
-        ":lunar_albedo": "lunarAlbedo",
-        ":cat_detail": "highgateCatDetail",
-        ":apple-tree.glb": "appleTree",
-        ":dairy-cow-near.glb": "dairyCowNear",
-        ":dairy-cow-far.glb": "dairyCowFar",
-        "//project/me/zemn/app/room/terrain:farway-spring.avif": "farwayFields",
-        "//project/me/zemn/app/room/terrain:farway-summer.avif": "farwayHay",
         "//project/me/zemn/app/room/terrain:farway-fieldwork.webp": "farwayFieldwork",
         "//project/me/zemn/app/room/terrain:farway-haycut.webp": "farwayHaycut",
+        "//project/me/zemn/app/room/terrain:farway-spring.avif": "farwayFields",
+        "//project/me/zemn/app/room/terrain:farway-summer.avif": "farwayHay",
+        ":apple-tree.glb": "appleTree",
+        ":cat_detail": "highgateCatDetail",
+        ":dairy-cow-far.glb": "dairyCowFar",
+        ":dairy-cow-near.glb": "dairyCowNear",
+        ":lunar_albedo": "lunarAlbedo",
+        ":norway-spruce.glb": "norwaySpruce",
+        ":silver-birch.glb": "silverBirch",
         ":thorn-leaves.png": "thornLeaves",
         ":woodland-bare.png": "woodlandBare",
         ":woodland-leaf.png": "woodlandLeaf",
-        ":norway-spruce.glb": "norwaySpruce",
-        ":silver-birch.glb": "silverBirch",
+        "@natural_earth_land//file": "globeLand",
+        "highgate-cat.jpg": "highgateCat",
     } | {
         ":" + image + ".webp": image
         for _, maps in MODEL_MAPS.values()

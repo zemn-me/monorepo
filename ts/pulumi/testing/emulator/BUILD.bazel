@@ -61,12 +61,12 @@ js_binary(
         ],
         entry_point = "driver.js",
         env = {
-            "EMULATOR_SCENARIO": scenario,
             "EMULATOR_GATEWAY": "$(rlocationpath //go/aws_emulator_gateway)",
+            "EMULATOR_SCENARIO": scenario,
             "PROVIDER_AWS": "$(rlocationpath :aws_provider)",
-            "PROVIDER_RANDOM": "$(rlocationpath :random_provider)",
-            "PROVIDER_GCP": "$(rlocationpath :gcp_fixture)",
             "PROVIDER_COMMAND": "$(rlocationpath :command_fixture)",
+            "PROVIDER_GCP": "$(rlocationpath :gcp_fixture)",
+            "PROVIDER_RANDOM": "$(rlocationpath :random_provider)",
         },
         tags = ["manual"],
         target_compatible_with = [

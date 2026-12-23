@@ -1,3 +1,5 @@
+"""Run Stylelint with the shared CSS configuration."""
+
 load("@npm//:stylelint/package_json.bzl", "bin")
 
 def css_lint(name = None, srcs = [], **kwargs):

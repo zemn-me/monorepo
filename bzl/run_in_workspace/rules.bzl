@@ -1,13 +1,8 @@
+"""Run a binary in the workspace with rootpath substitutions in its arguments."""
+
 load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
 
-"""
-Provider and macro to allow a binary to work in the
-working directory of the actual repo (for example for dev-time tooling).
-
-Macro works with $(rootpath) substitution and *only* rootpath substitution.
-"""
-
-def generate_run_in_workspace_script_impl(ctx):
+def _generate_run_in_workspace_script_impl(ctx):
     rootpath_mappings = {}
 
     # list of Targets
@@ -30,20 +25,20 @@ def generate_run_in_workspace_script_impl(ctx):
         template = ctx.file.script_template,
         output = ctx.outputs.output_script,
         substitutions = {
-            "$TARGET_PROGRAM": ctx.file.src.short_path,
             "$BUILD_TIME_ARGS": " ".join(ctx.attr.args) if ctx.attr.args != None else "",
             "$ROOTPATHS": rootpath_block,
+            "$TARGET_PROGRAM": ctx.file.src.short_path,
         },
     )
 
 generate_run_in_workspace_script = rule(
-    implementation = generate_run_in_workspace_script_impl,
+    implementation = _generate_run_in_workspace_script_impl,
     attrs = {
-        "src": attr.label(mandatory = True, allow_single_file = True),
+        "args": attr.string_list(),
+        "deps": attr.label_list(allow_files = True),
         "output_script": attr.output(mandatory = True),
         "script_template": attr.label(allow_single_file = True, mandatory = True),
-        "deps": attr.label_list(allow_files = True),
-        "args": attr.string_list(),
+        "src": attr.label(mandatory = True, allow_single_file = True),
     },
 )
 

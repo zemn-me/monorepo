@@ -1,3 +1,5 @@
+"""Expose MDX sources and their compiled JavaScript modules."""
+
 load("//ts/mdx/cmd/mdx-transform:rules.bzl", "mdx_to_js")
 
 def mdx_files(name, srcs = None, visibility = None, **kwargs):

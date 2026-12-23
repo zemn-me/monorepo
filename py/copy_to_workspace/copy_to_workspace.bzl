@@ -1,3 +1,5 @@
+"""Copy a generated file back to a workspace path with bazel run."""
+
 load("//bzl/binary_with_args:binary_with_args.bzl", "binary_with_args")
 
 def copy_to_workspace(

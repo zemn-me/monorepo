@@ -1,3 +1,5 @@
+"""Build npm packages and check their public API and release inputs."""
+
 load("@aspect_rules_js//js:defs.bzl", "js_info_files")
 load("@rules_pkg//pkg:pkg.bzl", "pkg_tar")
 load("//bzl/versioning:rules.bzl", "bump_on_change_test", "release_on_change_test", "semver_version")
@@ -67,6 +69,26 @@ def npm_pkg(
         # Whenever I finally refactor ts_project to use proper output types
         # this will be removable.
         visibility = None):
+    """Bundle a typed npm package and declare its release checks.
+
+    Args:
+        name: Publishable package target.
+        pkg_json_base: Template for package.json.
+        srcs: Compiled projects to bundle.
+        deps: Additional package dependencies.
+        files: Extra files to ship in the package.
+        readme: README displayed by npm.
+        version_lock: Package checksum file when using separate locks.
+        api_lock: API checksum file when using separate locks.
+        release_lock: Combined release manifest, if used.
+        major_version: File containing the major version.
+        minor_version: File containing the minor version.
+        patch_version: File containing the patch version.
+        test_version_on_main: Whether to run release checks on main.
+        entry_point: TypeScript source defining the public API.
+        tgz: Optional alias for the package tarball.
+        visibility: Visibility of the published targets.
+    """
     external_api_root = entry_point[:entry_point.rfind(".")]
     external_api_dts_root = external_api_root + ".d.ts"
 

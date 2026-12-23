@@ -329,7 +329,7 @@ use_repo(pnpm, "pnpm")
 npm = use_extension("@aspect_rules_js//npm:extensions.bzl", "npm", dev_dependency = True)
 npm.npm_translate_lock(
     name = "npm",
-    npmrc = "@@//:.npmrc",
+    npmrc = "//:.npmrc",
     patch_args = {
         "@pulumi/pulumi": ["-p0"],
         "openapi-typescript@7.13.0": ["-p0"],
@@ -362,7 +362,10 @@ bazel_dep(name = "aspect_rules_lint", version = "2.9.1")
 single_version_override(
     module_name = "aspect_rules_lint",
     patch_strip = 1,
-    patches = ["//bzl:rules_lint_format_test_attrs.patch"],
+    patches = [
+        "//bzl:rules_lint_aspect.patch",
+        "//bzl:rules_lint_format_test_attrs.patch",
+    ],
 )
 
 bazel_dep(name = "bazel_features", version = "1.59.0")
@@ -559,19 +562,19 @@ http_archive(
 )
 
 chromium_buildfile = """
-load("@@//bin/host/chromium:linux_chromium.bzl", "linux_chromium")
+load("@//bin/host/chromium:linux_chromium.bzl", "linux_chromium")
 
 linux_chromium(
     name = "in_bin",
     executable_src = "chrome-linux64/chrome",
-    runtime = "@@//bin/host/chromium:linux_runtime",
+    runtime = "@//bin/host/chromium:linux_runtime",
     srcs = glob(["chrome-linux64/**"], allow_empty=True),
     visibility = ["//visibility:public"],
 )
 """
 
 chromium_mac_arm64_buildfile = """
-load("@@//bin/host/chromium:mac_chromium.bzl", "mac_chromium")
+load("@//bin/host/chromium:mac_chromium.bzl", "mac_chromium")
 
 mac_chromium(
     name = "in_bin",
@@ -582,7 +585,7 @@ mac_chromium(
 """
 
 chromium_mac_x64_buildfile = """
-load("@@//bin/host/chromium:mac_chromium.bzl", "mac_chromium")
+load("@//bin/host/chromium:mac_chromium.bzl", "mac_chromium")
 
 mac_chromium(
     name = "in_bin",
@@ -643,12 +646,12 @@ visibility = [ "//visibility:public" ]
 """
 
 chromedriver_linux_buildfile = """
-load("@@//bin/host/chromium:linux_chromium.bzl", "linux_chromium")
+load("@//bin/host/chromium:linux_chromium.bzl", "linux_chromium")
 linux_chromium(
     name = "in_bin",
     executable_src = "chromedriver",
     srcs = glob(["chromedriver*"], allow_empty=True),
-    runtime = "@@//bin/host/chromium:linux_runtime",
+    runtime = "@//bin/host/chromium:linux_runtime",
     visibility = ["//visibility:public"],
 )
 """

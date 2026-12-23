@@ -34,23 +34,23 @@ def _transcode_img_impl(ctx):
 _transcode_img_rule = rule(
     implementation = _transcode_img_impl,
     attrs = {
-        "src": attr.label(doc = "Input image file.", mandatory = True, allow_single_file = True),
+        "crop_scale": attr.string(doc = "Optional inward crop factor for cover fit."),
+        "fit": attr.string(doc = "Optional resize fit mode: contain or cover."),
+        "height": attr.int(doc = "Optional output height in pixels."),
         "output": attr.output(doc = "Output image file."),
+        "quality": attr.int(doc = "Optional lossy output quality from 1 to 100."),
+        "src": attr.label(doc = "Input image file.", mandatory = True, allow_single_file = True),
         "transcode_bin": attr.label(doc = "Transcode binary.", mandatory = True, executable = True, cfg = "target"),
         "width": attr.int(doc = "Optional output width in pixels."),
-        "height": attr.int(doc = "Optional output height in pixels."),
-        "fit": attr.string(doc = "Optional resize fit mode: contain or cover."),
-        "crop_scale": attr.string(doc = "Optional inward crop factor for cover fit."),
-        "quality": attr.int(doc = "Optional lossy output quality from 1 to 100."),
     },
 )
 
 def transcode_img(name, src, output_file_name, width = None, height = None, fit = None, crop_scale = None, quality = None):
-    """
-    Transcode an image from one format to another.
+    """Transcode an image from one format to another.
 
-        name: Label name for the action
-        input: An input image.
+    Args:
+        name: Name of the transcoding target.
+        src: Input image.
         output_file_name: an output image. Format is determined by its extension.
         width: Optional output width in pixels.
         height: Optional output height in pixels.

@@ -8,19 +8,19 @@ load("//bzl/lint:biome.bzl", "lint_biome_aspect")
 load("//bzl/lint:markdown_references.bzl", "lint_markdown_references_aspect")
 
 biome = lint_biome_aspect(
-    binary = "@@//bzl/lint:biome",
-    config = "@@//:biome.json",
+    binary = Label("//bzl/lint:biome"),
+    config = Label("//:biome.json"),
     extra_configs = [
-        "@@//:.gitignore",
+        Label("//:.gitignore"),
     ],
 )
 
 markdown_references = lint_markdown_references_aspect()
 
 ruff = lint_ruff_aspect(
-    binary = "@@//bin/host/ruff",
+    binary = Label("//bin/host/ruff"),
     configs = [
-        "@@//:ruff.toml",
+        Label("//:ruff.toml"),
     ],
 )
 

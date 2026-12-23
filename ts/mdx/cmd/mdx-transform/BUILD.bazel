@@ -1,9 +1,4 @@
 load("//bzl:rules.bzl", "bazel_lint")
-
-"""
-Transform MDX files to .ts files.
-"""
-
 load("//js:rules.bzl", "js_binary")
 load("//ts:rules.bzl", "ts_project")
 
