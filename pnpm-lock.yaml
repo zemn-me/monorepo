@@ -481,8 +481,8 @@ importers:
         specifier: 0.14.1
         version: 0.14.1
       renovate:
-        specifier: 45.45.3
-        version: 45.45.3(typanion@3.14.0)
+        specifier: 45.47.1
+        version: 45.47.1(typanion@3.14.0)
       sharp:
         specifier: 0.35.6
         version: 0.35.6(@types/node@26.6.12)
@@ -1141,15 +1141,6 @@ packages:
     resolution: {integrity: sha512-FsI7l5tFON52RyyDKyCkvwFl+peHZuP5TZ7AhxbDFGo/5T6KQd4+KE48aJ8jrDSSAQDvZ8hYKX47fmwZ5bGFNw==}
     peerDependencies:
       commander: ~15.1.0
-
-  '@containerbase/base@15.1.52':
-    resolution: {integrity: sha512-FWUNFFFxbd3NkDf+jYsXEaffo18rnlGNXg9VSU4m3Ru/vZafruDWzwkFdFvryz+gOdLyX2Zc78F+AQNQN4oPaw==}
-    engines: {node: '>=24.10.0'}
-    peerDependencies:
-      zod: ^4.0.0
-    peerDependenciesMeta:
-      zod:
-        optional: true
 
   '@containerbase/base@15.1.53':
     resolution: {integrity: sha512-6lfPzZT621BLtueYs/c1LR3JBv5qEBc3AHIY36CTFZBIa8P0Y4Z8SEGnbwsyVg3XcC7iz2Rpgtm8E6Y7t1GsXg==}
@@ -3048,8 +3039,8 @@ packages:
   '@remix-run/route-pattern@0.22.1':
     resolution: {integrity: sha512-czdGJWh09Lapvcqt7Vb09KlrU2PhRJ8xQaI+AItTuD9aDJ5MAgxnS38lnys6Ll+6RJEqPiaUqTwIQhVLwFvv+w==}
 
-  '@renovatebot/base-image@14.16.16':
-    resolution: {integrity: sha512-86sUarV/kykZWan0jR5SBqZSxx+rsbNMHvLc8bGIGj9Wo14DsYFWhVbuK+bVIxokdtu0QI3xjmNz4cQ1f9ZtBQ==}
+  '@renovatebot/base-image@14.17.0':
+    resolution: {integrity: sha512-uyJH6NtFA9WbJzwK1Q0bUAInJ/sWhQB3BqALj3+McoiAH6JkE4Gnx142JhxbiM/u3nOmdiKwK/KhpVnmqWxsbA==}
     engines: {node: '>=24.10.0'}
     peerDependencies:
       zod: ^4.0.0
@@ -4952,8 +4943,8 @@ packages:
     resolution: {integrity: sha512-M22AqGQpnUb35pzV2lu0VNH4M0DzUrcqzkI71K8u6OtbVmkIWH4Jkb+2jwqi1kAooaNezm5AbErJizspj6k4qw==}
     engines: {node: '>=18.0'}
 
-  cronstrue@3.68.0:
-    resolution: {integrity: sha512-mXJX7U/+jedqeDYbMgVouTf6Xlj/tHXWG0626X+82CXrIzmYwyEdT6GIYSQduFk0g6OecYJT1uVYzx7Mlk09Hg==}
+  cronstrue@3.69.0:
+    resolution: {integrity: sha512-zn3jLjOzRZFiFRJTZpHqAoipzFDHo5VzvU3bUnfuh5DeKGk6LHzjYwyAoIz42FC4X/vi7C/26UDRrg1k588Xcg==}
     hasBin: true
 
   cross-spawn@7.1.2:
@@ -8113,8 +8104,8 @@ packages:
   remove-accents@0.5.0:
     resolution: {integrity: sha512-8g3/Otx1eJaVD12e31UbJj1YzdtVvzH85HV7t+9MJYk/u3XmkOUJ5Ys9wQrf9PCPK8+xn4ymzqYCiZl6QWKn+A==}
 
-  renovate@45.45.3:
-    resolution: {integrity: sha512-6JTeiqaGHlsGe/btibUEDdpRd/+MFNZUixkStFZaZUl0Wf9JUCWUPpQV2Rs++raf9CiGK+JaCxcqgRPrQrUp6w==}
+  renovate@45.47.1:
+    resolution: {integrity: sha512-kGt7t39Vd7yC6oKPNP8rSKZmdNVtHjEffa3itv2K+9fKscPaIsNkgrF3L9j3OQcSin89TKt+o3UrQuQRsZcoLQ==}
     engines: {node: ^24.22.3 || ^26.13.1, pnpm: ^11.0.0}
     hasBin: true
 
@@ -10146,12 +10137,6 @@ snapshots:
     dependencies:
       commander: 15.1.0
 
-  '@containerbase/base@15.1.52(zod@4.6.7)':
-    dependencies:
-      semver: 7.8.6
-    optionalDependencies:
-      zod: 4.6.7
-
   '@containerbase/base@15.1.53(zod@4.6.7)':
     dependencies:
       semver: 7.8.6
@@ -12042,7 +12027,7 @@ snapshots:
 
   '@remix-run/route-pattern@0.22.1': {}
 
-  '@renovatebot/base-image@14.16.16(zod@4.6.7)':
+  '@renovatebot/base-image@14.17.0(zod@4.6.7)':
     dependencies:
       '@containerbase/base': 15.1.53(zod@4.6.7)
     optionalDependencies:
@@ -12064,7 +12049,7 @@ snapshots:
 
   '@renovatebot/osv-offline-db@4.5.13(zod@4.6.7)':
     dependencies:
-      '@containerbase/base': 15.1.52(zod@4.6.7)
+      '@containerbase/base': 15.1.53(zod@4.6.7)
       debug: 4.4.3(supports-color@10.2.2)
     transitivePeerDependencies:
       - supports-color
@@ -14032,7 +14017,7 @@ snapshots:
 
   croner@11.1.0: {}
 
-  cronstrue@3.68.0: {}
+  cronstrue@3.69.0: {}
 
   cross-spawn@7.1.2:
     dependencies:
@@ -17867,7 +17852,7 @@ snapshots:
 
   remove-accents@0.5.0: {}
 
-  renovate@45.45.3(typanion@3.14.0):
+  renovate@45.47.1(typanion@3.14.0):
     dependencies:
       '@aws-sdk/client-codecommit': 3.1176.0
       '@aws-sdk/client-ec2': 3.1176.0
@@ -17900,7 +17885,7 @@ snapshots:
       '@pnpm/parse-overrides': 1001.0.4
       '@qnighy/marshal': 0.1.3
       '@redis/client': 6.4.0(@opentelemetry/api@1.10.0)
-      '@renovatebot/base-image': 14.16.16(zod@4.6.7)
+      '@renovatebot/base-image': 14.17.0(zod@4.6.7)
       '@renovatebot/detect-tools': 5.0.0
       '@renovatebot/good-enough-parser': 4.0.3
       '@renovatebot/osv-offline': 4.5.13(zod@4.6.7)
@@ -17923,7 +17908,7 @@ snapshots:
       commander: 15.1.0
       common-tags: 1.8.2
       croner: 11.1.0
-      cronstrue: 3.68.0
+      cronstrue: 3.69.0
       deepmerge: 4.3.1
       dequal: 2.0.3
       detect-indent: 7.0.2
