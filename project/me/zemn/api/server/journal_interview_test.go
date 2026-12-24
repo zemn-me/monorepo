@@ -65,8 +65,10 @@ func TestJournalInterview(t *testing.T) {
 		}
 	}
 
-	if !call("start_interview", interviewStart{interviewTurn: first, TimeZone: "Invalid/Zone"}, nil).IsError {
-		t.Fatal("accepted an invalid zone")
+	for _, zone := range []string{"Europe/Unknown", "Factory", "./UTC", "posix/Europe/London", "Asia//Tokyo"} {
+		if !call("start_interview", interviewStart{interviewTurn: first, TimeZone: zone}, nil).IsError {
+			t.Fatalf("accepted invalid zone %q", zone)
+		}
 	}
 	if !call("start_interview", interviewStart{interviewTurn: first, Location: &JournalLocation{Latitude: 91}}, nil).IsError {
 		t.Fatal("accepted an invalid fix")

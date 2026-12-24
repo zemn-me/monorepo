@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"regexp"
 	"strings"
 	"time"
 
@@ -145,11 +146,18 @@ func interviewKey(subject, key string) map[string]types.AttributeValue {
 	}
 }
 
+// LoadLocation alone also accepts host files and paths that cannot be
+// rendered as time zones by the browser.
+var interviewZone = regexp.MustCompile(`^(UTC|GMT|(Africa|America|Antarctica|Arctic|Asia|Atlantic|Australia|Europe|Indian|Pacific|Etc)(/[A-Za-z0-9_+-]+)+)$`)
+
 func (s *Server) startInterview(ctx context.Context, _ *mcp.CallToolRequest, first interviewStart) (*mcp.CallToolResult, interviewReceipt, error) {
 	if first.TimeZone == "" {
 		first.TimeZone = "UTC"
 	}
-	if _, err := time.LoadLocation(first.TimeZone); err != nil || first.TimeZone == "Local" {
+	if !interviewZone.MatchString(first.TimeZone) {
+		return nil, interviewReceipt{}, errors.New("expected UTC or an IANA region and city")
+	}
+	if _, err := time.LoadLocation(first.TimeZone); err != nil {
 		return nil, interviewReceipt{}, errors.New("invalid interview time zone")
 	}
 	first.Place = strings.TrimSpace(first.Place)
