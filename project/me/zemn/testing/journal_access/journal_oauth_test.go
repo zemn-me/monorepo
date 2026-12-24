@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 
@@ -113,8 +114,26 @@ func TestJournalMCPOAuthBrowserConnection(t *testing.T) {
 	}
 	defer session.Close()
 	tools, err := session.ListTools(t.Context(), nil)
-	if err != nil || len(tools.Tools) != 7 {
-		t.Fatalf("MCP tools unavailable: %v", err)
+	if err != nil {
+		t.Fatalf("list MCP tools: %v", err)
+	}
+	var got []string
+	for _, tool := range tools.Tools {
+		got = append(got, tool.Name)
+	}
+	slices.Sort(got)
+	want := []string{
+		"append_interview_turn",
+		"get_journal_entry",
+		"get_journal_wiki_page",
+		"list_journal_summaries",
+		"search_journal",
+		"search_journal_wiki",
+		"set_interview_place",
+		"start_interview",
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("MCP tools after consent = %v, want %v", got, want)
 	}
 	result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "search_journal", Arguments: map[string]any{}})
 	if err != nil || result.IsError {
