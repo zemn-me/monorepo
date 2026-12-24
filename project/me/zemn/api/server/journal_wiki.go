@@ -128,7 +128,7 @@ func (s *Server) readJournalWikiPage(ctx context.Context, state journalCurationS
 
 // Read only the selected recordings. Primary evidence is
 // checked on every read so deletion or transcription changes remove stale blocks.
-func (s *Server) journalSourceRecords(ctx context.Context, subject string, ids map[string]bool) ([]JournalStoredRecord, error) {
+func (s *Server) journalSourceRecords(ctx context.Context, subject string, ids map[string]bool, includeInterviews bool) ([]JournalStoredRecord, error) {
 	ordered := make([]string, 0, len(ids))
 	for id := range ids {
 		ordered = append(ordered, id)
@@ -154,7 +154,7 @@ func (s *Server) journalSourceRecords(ctx context.Context, subject string, ids m
 			if result.Item["deleting"] != nil {
 				return nil
 			}
-			if len(result.Item) == 0 {
+			if includeInterviews && len(result.Item) == 0 {
 				interviews, err := s.queryInterviews(readContext, subject, id, "")
 				if err != nil {
 					return err
@@ -197,7 +197,7 @@ func (s *Server) GetJournalWiki(ctx context.Context, _ GetJournalWikiRequestObje
 			}
 		}
 	}
-	records, err := s.journalSourceRecords(ctx, subject, ids)
+	records, err := s.journalSourceRecords(ctx, subject, ids, true)
 	if err != nil {
 		return nil, err
 	}
@@ -280,7 +280,7 @@ func (s *Server) journalWikiPage(ctx context.Context, subject string, state jour
 			ids[citation.EntryId] = true
 		}
 	}
-	records, err := s.journalSourceRecords(ctx, subject, ids)
+	records, err := s.journalSourceRecords(ctx, subject, ids, true)
 	if err != nil {
 		return nil, err
 	}

@@ -1397,7 +1397,7 @@ function PeriodList({
 					<>
 						{entries.length === 0 && (
 							<p className={style.empty}>
-								No recordings this day.
+								No entries this day.
 							</p>
 						)}
 						{entries.map(entry => (
@@ -1650,8 +1650,8 @@ function EntryTimeline({
 										<strong>
 											{entry.title ??
 												(entry.recordingCount === 1
-													? '1 voice note'
-													: `${entry.recordingCount} voice notes`)}
+													? '1 entry'
+													: `${entry.recordingCount} entries`)}
 										</strong>
 										{entry.excerpt && (
 											<p>{entry.excerpt}</p>

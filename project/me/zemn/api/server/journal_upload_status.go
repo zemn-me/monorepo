@@ -40,7 +40,14 @@ func (s *Server) journalHasEntries(ctx context.Context, subject string) (bool, e
 			}
 		}
 		if len(result.LastEvaluatedKey) == 0 {
-			return false, nil
+			// An interview-only diary has no recording metadata.
+			page, err := s.ddb.Query(ctx, &dynamodb.QueryInput{
+				TableName: &s.journalTableName, ConsistentRead: aws.Bool(true), Limit: aws.Int32(1),
+				KeyConditionExpression:    aws.String("id = :id"),
+				ExpressionAttributeValues: map[string]types.AttributeValue{":id": interviewKey(subject, "")["id"]},
+				ProjectionExpression:      aws.String("id"),
+			})
+			return err == nil && len(page.Items) > 0, err
 		}
 		input.ExclusiveStartKey = result.LastEvaluatedKey
 	}

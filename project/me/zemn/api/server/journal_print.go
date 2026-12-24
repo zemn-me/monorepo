@@ -102,7 +102,7 @@ func (s *Server) publishedPrintRecords(ctx context.Context, subject string, sele
 	for id := range present {
 		delete(cited, id)
 	}
-	evidence, err := s.journalSourceRecords(ctx, subject, cited)
+	evidence, err := s.journalSourceRecords(ctx, subject, cited, false)
 	if err != nil {
 		return nil, err
 	}

@@ -1810,3 +1810,61 @@ func TestInterviewDayAndWiki(t *testing.T) {
 		t.Fatal("late turn did not refresh the day with stable citations")
 	}
 }
+
+func TestInterviewExcludedFromPrintPickup(t *testing.T) {
+	s, curator, ctx, _, _ := journalKnowledgeFixture(t)
+	s.ddb = &inMemoryDDB{}
+	writer := context.WithValue(ctx, interviewAccessKey{}, interviewAccess{ClientID: "one", Grant: "grant"})
+	_, receipt, err := s.startInterview(writer, nil, interviewStart{interviewTurn: interviewTurn{Speaker: "user", Text: "New information."}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, saved, err := s.getJournalEntryMCP(writer, nil, journalMCPTranscriptArgs{ID: receipt.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	voice := JournalStoredEntry{
+		SchemaVersion: 1, Id: "00000000-0000-4000-8000-000000000001", RecordedAt: saved.RecordedAt,
+		TimeZone: "UTC", Status: JournalEntryStatusReady, ContentType: "audio/wav", AudioKey: "test",
+		Transcript: []JournalTranscriptSegment{{Id: "s0", Text: "Voice."}},
+	}
+	if err := s.updateJournalEntry(ctx, journalOwnerSubject, voice); err != nil {
+		t.Fatal(err)
+	}
+	result := JournalCurationResult{Pages: []JournalWikiPage{}}
+	result.Entries = append(result.Entries, JournalCuratedEntry{
+		EntryId: uuid.MustParse(voice.Id), Title: "Mixed day", Blocks: []JournalSummaryBlock{{
+			Markdown: "Combined.[^1][^2]", Citations: []JournalCitation{
+				{EntryId: voice.Id, SegmentId: "s0", Quote: "Voice."},
+				{EntryId: receipt.ID, SegmentId: "turn-user-1", Quote: "New information."},
+			},
+		}},
+	})
+	curator.result = &result
+	now := voice.RecordedAt.Add(24 * time.Hour)
+	for _, at := range []time.Time{now, now.Add(5 * time.Minute)} {
+		if err := s.RefreshJournalKnowledge(ctx, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	params := GetJournalParams{View: ptr(GetJournalParamsView("volumes"))}
+	read := func() GetJournalResponseObject {
+		t.Helper()
+		response, err := s.GetJournal(ctx, GetJournalRequestObject{Params: params})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return response
+	}
+	inventory := *read().(GetJournal200JSONResponse).Browse.PrintInventory
+	params.RecordingIds = &[]uuid.UUID{uuid.MustParse(voice.Id)}
+	params.FirstCharacter, params.EndCharacter, params.IncludeSummaries = ptr(0), ptr(1), ptr(true)
+	pickup := (*read().(GetJournal200JSONResponse).Browse.PrintedEntries)[0]
+	if len(inventory) != 1 || inventory[0].Id != voice.Id || inventory[0].Revision != pickup.Revision {
+		t.Fatal("mixed day changed print revision between inventory and pickup")
+	}
+	params.RecordingIds = &[]uuid.UUID{uuid.MustParse(receipt.ID)}
+	if _, conflict := read().(GetJournal409Response); !conflict {
+		t.Fatal("print pickup accepted an interview ID")
+	}
+}

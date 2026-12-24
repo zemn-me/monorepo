@@ -57,7 +57,7 @@ function RecordingCluster({
 			<summary
 				className={style.mapPin}
 				style={position}
-				aria-label={`Browse ${entries.length} recordings near ${latitude.toFixed(4)}, ${longitude.toFixed(4)}`}
+				aria-label={`Browse ${entries.length} entries near ${latitude.toFixed(4)}, ${longitude.toFixed(4)}`}
 			>
 				<b aria-hidden="true">{entries.length}</b>
 			</summary>
@@ -117,7 +117,7 @@ export function JournalMap({
 		<div
 			className={style.mapRegion}
 			role="region"
-			aria-label={`Recording locations: ${located.length} ${located.length === 1 ? 'voice note' : 'voice notes'}`}
+			aria-label={`Recording locations: ${located.length} ${located.length === 1 ? 'entry' : 'entries'}`}
 		>
 			<div ref={setContainer} className={style.locationMap}>
 				{visible && width > 0 && (

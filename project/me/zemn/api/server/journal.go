@@ -559,7 +559,7 @@ func (s *Server) GetJournal(ctx context.Context, request GetJournalRequestObject
 		for _, id := range ordered[min(len(ordered), pickupReadLimit):] {
 			delete(ids, id.String())
 		}
-		records, err := s.journalSourceRecords(ctx, subject, ids)
+		records, err := s.journalSourceRecords(ctx, subject, ids, false)
 		if err != nil {
 			return nil, err
 		}
@@ -576,7 +576,7 @@ func (s *Server) GetJournal(ctx context.Context, request GetJournalRequestObject
 		}
 		return s.continueJournalInventory(ctx, subject, params)
 	}
-	records, generation, curationState, err := s.publishedJournalRecords(ctx, !volumes)
+	records, generation, curationState, err := s.publishedJournalRecords(ctx, !volumes && (params.Print == nil || !*params.Print))
 	if err != nil {
 		return nil, err
 	}
