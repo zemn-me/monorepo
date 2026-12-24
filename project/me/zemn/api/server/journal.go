@@ -389,12 +389,17 @@ func openapiUUID(value string) uuid.UUID {
 	return parsed
 }
 
-func (s *Server) publishedJournalRecords(ctx context.Context) ([]JournalStoredRecord, journalGeneration, journalCurationState, error) {
+func (s *Server) publishedJournalRecords(ctx context.Context, includeInterviews bool) ([]JournalStoredRecord, journalGeneration, journalCurationState, error) {
 	subject, err := journalSubject(ctx)
 	if err != nil {
 		return nil, journalGeneration{}, journalCurationState{}, err
 	}
-	records, err := s.listJournalRecords(ctx, subject)
+	var records []JournalStoredRecord
+	if includeInterviews {
+		records, _, err = s.journalDiaryRecords(ctx, subject)
+	} else {
+		records, err = s.listJournalRecords(ctx, subject)
+	}
 	if err != nil {
 		return nil, journalGeneration{}, journalCurationState{}, err
 	}
@@ -447,7 +452,7 @@ func (s *Server) continueJournalInventory(ctx context.Context, subject string, p
 	if completed, ok := result.(GetJournal200JSONResponse); ok && completed.Browse.NextInventory == nil {
 		// The rolling digest validates the pages actually delivered. Before
 		// publishing them, also check for edits behind a consumed storage key.
-		current, _, _, err := s.publishedJournalRecords(ctx)
+		current, _, _, err := s.publishedJournalRecords(ctx, false)
 		if err != nil {
 			return nil, err
 		}
@@ -571,7 +576,7 @@ func (s *Server) GetJournal(ctx context.Context, request GetJournalRequestObject
 		}
 		return s.continueJournalInventory(ctx, subject, params)
 	}
-	records, generation, curationState, err := s.publishedJournalRecords(ctx)
+	records, generation, curationState, err := s.publishedJournalRecords(ctx, !volumes)
 	if err != nil {
 		return nil, err
 	}
@@ -678,6 +683,9 @@ func journalEntryIsVisible(entry JournalStoredEntry, now time.Time) bool {
 func transcriptSources(entryID string, segments []JournalTranscriptSegment) []JournalSummarySource {
 	sources := make([]JournalSummarySource, 0, len(segments))
 	for _, segment := range segments {
+		if strings.HasPrefix(segment.Id, "turn-interviewer-") {
+			continue
+		}
 		citation := JournalCitation{EntryId: entryID, SegmentId: segment.Id, Quote: segment.Text}
 		sources = append(sources, JournalSummarySource{
 			Label: fmt.Sprintf("%s#%s", entryID, segment.Id), Text: segment.Text, Citations: []JournalCitation{citation},

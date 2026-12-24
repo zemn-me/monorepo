@@ -29,7 +29,7 @@ type JournalEntry = components['schemas']['JournalEntry'];
 type JournalTranscriptSegment = JournalEntry['transcript'][number];
 const transcriptParagraphPauseMs = 3_000;
 
-function citationID(entryID: string, segmentID: string) {
+export function citationID(entryID: string, segmentID: string) {
 	return `transcript-${entryID}-${segmentID}`;
 }
 
@@ -39,6 +39,15 @@ function audioIsPlaying(audio: HTMLAudioElement) {
 
 function roundedMediaTime(time: number): number {
 	return Math.max(0, Math.round(time * 10) / 10);
+}
+
+export function interviewTurnLabel(segmentID: string) {
+	const match = /^turn-user-([1-9][0-9]*)$/.exec(segmentID);
+	return match ? `Turn ${match[1]}` : undefined;
+}
+
+export function interviewTurnHref(id: string, sid: string, at: string) {
+	return `/journal/day?${new URLSearchParams({ at })}#${citationID(id, sid)}`;
 }
 
 export function journalPlaybackHref(
@@ -609,6 +618,8 @@ export function JournalPlayerProvider({
 			playingSegmentID: playing ? segmentID : undefined,
 			hrefForSegment: (id, sid) => {
 				const at = find(id)?.recordedAt;
+				if (at && interviewTurnLabel(sid))
+					return interviewTurnHref(id, sid, at);
 				return journalPlaybackHref(
 					id,
 					(segment(id, sid)?.startMs ?? 0) / 1000,
@@ -618,7 +629,7 @@ export function JournalPlayerProvider({
 				);
 			},
 			labelForSegment: (id, sid) =>
-				mediaTimestamp(segment(id, sid)?.startMs ?? 0),
+				interviewTurnLabel(sid) ?? mediaTimestamp(segment(id, sid)?.startMs ?? 0),
 			quoteForSegment: (id, sid) => segment(id, sid)?.text ?? '',
 			titleForEntry: id => {
 				const track = find(id);

@@ -148,20 +148,49 @@ func journalMCPPage[T any](items []T, offset, limit int) ([]T, *int) {
 	return items[offset:end], next
 }
 
-func (s *Server) journalMCPRecords(ctx context.Context) ([]JournalStoredRecord, error) {
+// A client must be entitled to every interview used by the curator.
+// Filtering citations alone would still expose derived titles and aliases.
+func (state journalCurationState) permitsMCP(ctx context.Context) bool {
+	writer, ok := interviewPermission(ctx)
+	for _, client := range state.InterviewClients {
+		if !ok || writer.ClientID != client {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *Server) journalMCPRecords(ctx context.Context) ([]JournalStoredRecord, journalGeneration, error) {
 	subject, err := journalSubject(ctx)
 	if err != nil {
-		return nil, err
+		return nil, journalGeneration{}, err
 	}
 	records, err := s.listJournalRecords(ctx, subject)
 	if err != nil {
-		return nil, errors.New("unable to read journal")
+		return nil, journalGeneration{}, errors.New("unable to read journal")
 	}
-	generation, _, err := s.journalPublishedGeneration(ctx, records)
+	generation, state, err := s.loadPublishedGeneration(ctx)
 	if err != nil {
-		return nil, errors.New("unable to read journal knowledge")
+		return nil, journalGeneration{}, errors.New("unable to read journal knowledge")
 	}
-	return journalCalendarRecords(applyJournalGeneration(records, generation), generation, nil), nil
+	if !state.permitsMCP(ctx) {
+		generation = journalGeneration{}
+	} else if len(state.InterviewClients) != 0 {
+		interviews, err := s.readInterviews(ctx, "")
+		if err != nil {
+			return nil, journalGeneration{}, err
+		}
+		for _, interview := range interviews {
+			records = append(records, interview.interviewRecord(subject))
+		}
+	}
+	generation = validatePublishedGeneration(generation, records)
+	records = journalCalendarRecords(applyJournalGeneration(records, generation), generation, nil)
+	// The dedicated MCP reader enforces paging and supplies speaker labels.
+	records = slices.DeleteFunc(records, func(r JournalStoredRecord) bool {
+		return r.Entry != nil && r.Entry.ContentType == interviewContentType
+	})
+	return records, generation, nil
 }
 
 type journalMCPMatch struct {
@@ -182,7 +211,7 @@ func (s *Server) searchJournalMCP(ctx context.Context, _ *mcp.CallToolRequest, f
 	if err != nil {
 		return nil, result, err
 	}
-	records, err := s.journalMCPRecords(ctx)
+	records, _, err := s.journalMCPRecords(ctx)
 	if err != nil {
 		return nil, result, err
 	}
@@ -233,7 +262,7 @@ func (s *Server) searchJournalMCP(ctx context.Context, _ *mcp.CallToolRequest, f
 					if len(excerpt) > 400 {
 						excerpt = append(excerpt[:400], '…')
 					}
-					result.Entries = append(result.Entries, journalMCPMatch{ID: interview.ID, RecordedAt: interview.RecordedAt, Title: "Interview", Excerpt: string(excerpt)})
+					result.Entries = append(result.Entries, journalMCPMatch{ID: interview.ID, RecordedAt: interview.RecordedAt, Title: *interview.Title, Excerpt: string(excerpt)})
 					break
 				}
 			}
@@ -259,6 +288,7 @@ type journalMCPEntryArgs struct {
 	ID string `json:"id" jsonschema:"UUID returned by search_journal"`
 }
 type journalMCPEntry struct {
+	Location     *JournalLocation           `json:"location,omitempty"`
 	Conversation []interviewTurn            `json:"conversation,omitempty"`
 	NextOffset   *int                       `json:"next_offset,omitempty"`
 	ClientID     string                     `json:"client_id,omitempty"`
@@ -275,7 +305,7 @@ func (s *Server) getJournalEntryMCP(ctx context.Context, _ *mcp.CallToolRequest,
 	if _, err := uuid.Parse(args.ID); err != nil {
 		return nil, result, errors.New("id must be a UUID")
 	}
-	records, err := s.journalMCPRecords(ctx)
+	records, _, err := s.journalMCPRecords(ctx)
 	if err != nil {
 		return nil, result, err
 	}
@@ -319,7 +349,7 @@ func (s *Server) listJournalSummariesMCP(ctx context.Context, _ *mcp.CallToolReq
 	if !slices.Contains([]string{"", "day", "week", "month", "year", "journal"}, args.Period) {
 		return nil, result, errors.New("invalid summary period")
 	}
-	records, err := s.journalMCPRecords(ctx)
+	records, _, err := s.journalMCPRecords(ctx)
 	if err != nil {
 		return nil, result, err
 	}
@@ -355,11 +385,7 @@ func (s *Server) searchJournalWikiMCP(ctx context.Context, _ *mcp.CallToolReques
 	if err != nil {
 		return nil, result, err
 	}
-	records, err := s.journalMCPRecords(ctx)
-	if err != nil {
-		return nil, result, err
-	}
-	generation, _, err := s.journalPublishedGeneration(ctx, records)
+	_, generation, err := s.journalMCPRecords(ctx)
 	if err != nil {
 		return nil, result, err
 	}
@@ -382,7 +408,15 @@ func (s *Server) getJournalWikiMCP(ctx context.Context, _ *mcp.CallToolRequest, 
 	if err != nil {
 		return nil, result, errors.New("id must be a UUID")
 	}
-	response, err := s.GetJournalWikiPageId(ctx, GetJournalWikiPageIdRequestObject{PageId: id})
+	subject, err := journalSubject(ctx)
+	if err != nil {
+		return nil, result, err
+	}
+	state, err := s.readJournalCurationState(ctx)
+	if err != nil || !state.permitsMCP(ctx) {
+		return nil, result, errors.New("wiki page unavailable")
+	}
+	response, err := s.journalWikiPage(ctx, subject, state, id.String())
 	if err != nil {
 		return nil, result, err
 	}

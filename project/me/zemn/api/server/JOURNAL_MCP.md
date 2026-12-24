@@ -100,12 +100,17 @@ Approve **Allow journal access and interviews**. All connections, including
 existing `journal_read` grants, can save interviews. The owner must have both
 journal read and write access. Omitting `scope` at authorization requests
 `journal_read journal_write`. An explicit `journal_read` request retains that
-scope on renewal. MCP write access only saves interview turns. It cannot
+scope on renewal. MCP writes are limited to interview turns and capture metadata. It cannot
 edit recordings or use the website API.
 Refresh the client's tool list if the interview tools are missing.
 
 The `journal_interview` prompt introduces the Humanist. Each interview starts
-fresh. The archive supplies the history.
+with the day before drawing on the archive. Include a known IANA `timeZone`
+(UTC by default). With permission, supply a recent `location` with latitude,
+longitude, accuracyMeters and capturedAt, or ask once for an optional `place`
+such as a town. A place label is not a position. Only measured fixes get a pin.
+The original grant may fill an unlocated interview once with
+`set_interview_place` (`id`, `place`), without adding or changing a turn.
 
 1. With permission to save, call `start_interview` with the first utterance,
    for example `{"speaker":"interviewer","text":"Who taught you that?"}`.
@@ -128,5 +133,14 @@ interviews. Revocation ends access through that grant and retains saved words.
 
 Speaker labels (`user` and `interviewer`) are client assertions. The server
 receives no audio or automatic feed of chat messages. Each turn is inserted
-once in a separate journal partition, outside voice diary summaries and the
-wiki. No interview tool can modify a recording or a saved turn.
+once in a separate partition. The owner's timeline and day view include saved
+interviews. The daily curator uses both sides for context. Only user turns
+(`turn-user-N`, one-based across both speakers) can support a citation.
+The first receipt fixes the local date. New turns change the closed day's
+source fingerprint without a closing event. Interviews without answers wait.
+
+A generation may incorporate any source in its titles and prose. MCP only
+exposes curated results to a client entitled to all contributing interviews.
+With multiple contributing clients, the website remains the owner view of
+combined knowledge. Raw interviews remain scoped to their originating client.
+No interview tool can modify a recording or a saved turn.

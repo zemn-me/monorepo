@@ -151,11 +151,11 @@ func TestJournalMCPClient(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(tools.Tools) != 7 {
+	if len(tools.Tools) != 8 {
 		t.Fatalf("tools: %+v", tools.Tools)
 	}
 	for _, tool := range tools.Tools {
-		writes := tool.Name == "start_interview" || tool.Name == "append_interview_turn"
+		writes := tool.Name == "start_interview" || tool.Name == "append_interview_turn" || tool.Name == "set_interview_place"
 		if tool.Annotations == nil || tool.Annotations.ReadOnlyHint == writes {
 			t.Fatalf("incorrect read-only annotation: %s", tool.Name)
 		}

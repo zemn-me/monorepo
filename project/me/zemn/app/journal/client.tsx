@@ -43,7 +43,10 @@ import {
 	journalBrowseQuery,
 } from '#root/project/me/zemn/app/journal/periods.js';
 import {
+	citationID,
 	followsLinkNormally,
+	interviewTurnHref,
+	interviewTurnLabel,
 	type JournalCitationPlayback,
 	type JournalPlayback,
 	JournalPlayerProvider,
@@ -250,7 +253,11 @@ function SummaryBlock({
 					<sup className={style.citation}>
 						<Anchor
 							{...props}
-							aria-label={`Play source at ${link.label}`}
+							aria-label={
+								interviewTurnLabel(citation.segmentId)
+									? `Read interview ${link.label}`
+									: `Play source at ${link.label}`
+							}
 							data-citation-entry-id={citation.entryId}
 							data-citation-segment-id={citation.segmentId}
 							data-footnote-ref=""
@@ -665,6 +672,33 @@ function EntryDateEditor({
 	);
 }
 
+function InterviewTranscript({ entry }: { readonly entry: JournalEntry }) {
+	const { hash } = useLocation();
+	useEffect(() => {
+		if (!hash.startsWith(`#transcript-${entry.id}-`)) return;
+		const target = document.getElementById(hash.slice(1));
+		target?.focus({ preventScroll: true });
+		target?.scrollIntoView({ block: 'center' });
+	}, [entry.id, hash]);
+	return (
+		<section aria-label="Interview transcript">
+			{entry.transcript.map(turn => (
+				<p
+					id={citationID(entry.id, turn.id)}
+					key={turn.id}
+					style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}
+					tabIndex={-1}
+				>
+					<strong>
+						{interviewTurnLabel(turn.id) ? 'You' : 'Interviewer'}
+					</strong>{' '}
+					{turn.text}
+				</p>
+			))}
+		</section>
+	);
+}
+
 function EntryCard({
 	deleteEntry,
 	entry,
@@ -679,6 +713,7 @@ function EntryCard({
 		recordedDate: string
 	) => Promise<void>;
 }) {
+	const interview = entry.contentType === 'application/vnd.zemn.interview+json';
 	const title = entry.title ?? entry.summary?.title ?? 'Voice note';
 	return (
 		<article
@@ -733,6 +768,7 @@ function EntryCard({
 					date={journalEntryDate(entry)}
 				/>
 				{entry.status === 'ready' &&
+					!interview &&
 					(updateEntryDate || deleteEntry) && (
 						<details className={style.entryOptions}>
 							<summary
@@ -791,6 +827,7 @@ function EntryCard({
 					{entry.error || 'Could not process this voice note.'}
 				</p>
 			)}
+			{interview && <InterviewTranscript entry={entry} />}
 			{entry.summary && (
 				<SummaryCard
 					playback={playback}
@@ -1698,6 +1735,8 @@ function WikiArticle({ page }: { readonly page: JournalWikiPageView }) {
 		return {
 			hrefForSegment: (entryID, segmentID) => {
 				const source = sources.get(key(entryID, segmentID));
+				if (source && interviewTurnLabel(segmentID))
+					return interviewTurnHref(entryID, segmentID, source.recordedAt);
 				return journalPlaybackHref(
 					entryID,
 					(source?.startMs ?? 0) / 1000,
@@ -1705,6 +1744,7 @@ function WikiArticle({ page }: { readonly page: JournalWikiPageView }) {
 				);
 			},
 			labelForSegment: (entryID, segmentID) =>
+				interviewTurnLabel(segmentID) ??
 				mediaTimestamp(
 					sources.get(key(entryID, segmentID))?.startMs ?? 0
 				),

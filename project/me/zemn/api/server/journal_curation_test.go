@@ -1707,3 +1707,106 @@ func TestJournalDailySummaryOnLaterTimelinePage(t *testing.T) {
 		t.Fatalf("unexpected daily excerpt: %q", items[0].Excerpt)
 	}
 }
+
+func TestInterviewDayAndWiki(t *testing.T) {
+	s, curator, owner, _, _ := journalKnowledgeFixture(t)
+	s.ddb = &inMemoryDDB{}
+	writer := context.WithValue(owner, interviewAccessKey{}, interviewAccess{ClientID: "one", Grant: "grant"})
+	other := context.WithValue(owner, interviewAccessKey{}, interviewAccess{ClientID: "two", Grant: "other"})
+	fix := &JournalLocation{Latitude: 51, Longitude: 1, AccuracyMeters: 500, CapturedAt: time.Now().UTC()}
+	_, receipt, err := s.startInterview(writer, nil, interviewStart{
+		interviewTurn: interviewTurn{Speaker: "interviewer", Text: "A rainy day?"},
+		TimeZone: "Asia/Tokyo", Location: fix,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	answer := interviewAppend{ID: receipt.ID, Number: 2, interviewTurn: interviewTurn{Speaker: "user", Text: "It was sunny."}}
+	if _, _, err := s.appendInterviewTurn(writer, nil, answer); err != nil {
+		t.Fatal(err)
+	}
+	view := GetJournalParamsView("day")
+	response, err := s.GetJournal(owner, GetJournalRequestObject{Params: GetJournalParams{View: &view}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	day := response.(GetJournal200JSONResponse)
+	if len(day.Entries) != 1 {
+		t.Fatal("interview missing from day")
+	}
+	view = "overview"
+	response, err = s.GetJournal(owner, GetJournalRequestObject{Params: GetJournalParams{View: &view}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	browse := response.(GetJournal200JSONResponse).Browse
+	if len(browse.Locations) != 1 || browse.Locations[0].Location.AccuracyMeters != 500 || len(browse.Timeline.Entries) != 1 || browse.Timeline.Entries[0].Id.String() != receipt.ID {
+		t.Fatal("interview missing from timeline or map")
+	}
+	entry := day.Entries[0]
+	if entry.AudioUrl != nil || entry.TimeZone != "Asia/Tokyo" || entry.RecordedAt.IsZero() || len(entry.Transcript) != 2 || entry.Transcript[1].Text != answer.Text {
+		t.Fatal("interview did not preserve capture details and turns")
+	}
+	_, midnight := periodBounds(entry.RecordedAt, journalZone(entry.TimeZone), "day")
+	if err := s.RefreshJournalKnowledge(owner, midnight.Add(-time.Minute)); err != nil || curator.starts != 0 {
+		t.Fatalf("open day started curation: %v", err)
+	}
+	if err := s.RefreshJournalKnowledge(owner, midnight); err != nil || len(curator.corpus.Entries) != 1 {
+		t.Fatalf("missing interview in closed day: %v", err)
+	}
+	turns := curator.corpus.Entries[0].Transcript
+	if len(turns) != 2 || turns[0].Id != "turn-interviewer-1" || turns[1].Id != "turn-user-2" {
+		t.Fatal("lost speaker context")
+	}
+	quote := JournalCitation{EntryId: receipt.ID, SegmentId: turns[1].Id, Quote: answer.Text}
+	blocks := []JournalSummaryBlock{{Markdown: "It was sunny.[^1]", Citations: []JournalCitation{quote}}}
+	page := JournalWikiPage{Id: uuid.New(), Title: "Weather", Kind: "subject", Aliases: []string{}, Blocks: blocks}
+	result := JournalCurationResult{
+		Entries: []JournalCuratedEntry{{EntryId: entry.Id, Title: "Sun", Blocks: blocks}},
+		Pages:   []JournalWikiPage{page},
+	}
+	blocks[0].Citations[0] = JournalCitation{EntryId: receipt.ID, SegmentId: turns[0].Id, Quote: turns[0].Text}
+	if validateJournalCuration(result, curator.corpus) == nil {
+		t.Fatal("interviewer was accepted as evidence")
+	}
+	blocks[0].Citations[0] = quote
+	curator.result = &result
+	if err := s.RefreshJournalKnowledge(owner, midnight.Add(5*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	_, summaries, err := s.listJournalSummariesMCP(writer, nil, journalMCPSummaryArgs{Period: "day"})
+	if err != nil || len(summaries.Summaries) != 1 || summaries.Summaries[0].Blocks[0].Citations[0] != quote {
+		t.Fatalf("missing interview narrative: %v", err)
+	}
+	args := journalMCPEntryArgs{ID: page.Id.String()}
+	_, wiki, err := s.getJournalWikiMCP(writer, nil, args)
+	if err != nil || wiki.Blocks[0].Citations[0] != quote {
+		t.Fatalf("missing wiki evidence: %v", err)
+	}
+	for _, restricted := range []context.Context{other, owner} {
+		_, hidden, err := s.listJournalSummariesMCP(restricted, nil, journalMCPSummaryArgs{})
+		if err != nil || len(hidden.Summaries) != 0 {
+			t.Fatal("disclosed a derived summary")
+		}
+		_, search, err := s.searchJournalWikiMCP(restricted, nil, journalWikiMCPFilter{})
+		if err != nil || len(search.Pages) != 0 {
+			t.Fatal("disclosed a wiki title")
+		}
+		if _, _, err := s.getJournalWikiMCP(restricted, nil, args); err == nil {
+			t.Fatal("disclosed a wiki page")
+		}
+	}
+	answer.Number++
+	answer.Text = "Then it rained."
+	if _, _, err := s.appendInterviewTurn(writer, nil, answer); err != nil {
+		t.Fatal(err)
+	}
+	for _, at := range []time.Time{midnight.Add(10 * time.Minute), midnight.Add(25 * time.Hour)} {
+		if err := s.RefreshJournalKnowledge(owner, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if curator.starts != 2 || len(curator.corpus.Entries[0].Transcript) != 3 || curator.corpus.Entries[0].Transcript[1].Id != quote.SegmentId {
+		t.Fatal("late turn did not refresh the day with stable citations")
+	}
+}
