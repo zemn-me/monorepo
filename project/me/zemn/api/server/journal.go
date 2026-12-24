@@ -1200,12 +1200,15 @@ func (s *Server) PatchJournalEntriesEntryId(ctx context.Context, request PatchJo
 	if err != nil {
 		return PatchJournalEntriesEntryId400JSONResponse{Cause: "recordedDate must be a valid calendar date"}, nil
 	}
-	generation, _, err := s.journalPublishedGeneration(ctx, records)
+	generation, state, err := s.journalPublishedGeneration(ctx, records)
 	if err != nil {
 		return nil, err
 	}
-	if title, ok := generation.Titles[entry.Id]; ok {
-		entry.Title = ptr(title)
+	// A recording can be read by clients outside the curator's audience.
+	// Never promote an interview-informed title to raw recording metadata.
+	title, titled := generation.Titles[entry.Id]
+	if titled && len(state.InterviewClients) == 0 {
+		entry.Title = &title
 	}
 	if entry.RecordedAt.Equal(previous.RecordedAt) {
 		// The title shown to the caller may be curated. Repair only the actual
@@ -1230,6 +1233,9 @@ func (s *Server) PatchJournalEntriesEntryId(ctx context.Context, request PatchJo
 			return PatchJournalEntriesEntryId409JSONResponse{Cause: "recording changed during date edit"}, nil
 		}
 		return nil, err
+	}
+	if titled {
+		entry.Title = &title
 	}
 	return PatchJournalEntriesEntryId200JSONResponse(s.apiJournalEntry(ctx, *entry)), nil
 }

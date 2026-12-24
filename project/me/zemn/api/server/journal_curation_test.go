@@ -1868,3 +1868,37 @@ func TestInterviewExcludedFromPrintPickup(t *testing.T) {
 		t.Fatal("print pickup accepted an interview ID")
 	}
 }
+
+func TestInterviewTitleStaysPrivateAfterRecordingDateEdit(t *testing.T) {
+	s, curator, ctx, entries, now := journalKnowledgeFixture(t)
+	result := journalKnowledgeResult(entries)
+	result.Entries[0].Title = "A detail from a separate interview"
+	curator.result = &result
+	for _, at := range []time.Time{now, now.Add(5 * time.Minute)} {
+		if err := s.RefreshJournalKnowledge(ctx, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	state, err := s.readJournalCurationState(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state.InterviewClients = []string{"one"}
+	if err := s.saveJournalCurationState(ctx, &state); err != nil {
+		t.Fatal(err)
+	}
+	edited, err := s.PatchJournalEntriesEntryId(ctx, PatchJournalEntriesEntryIdRequestObject{
+		EntryId: openapiUUID(entries[0].Id), Body: &JournalEntryDateUpdate{RecordedDate: "2026-09-25"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if title := edited.(PatchJournalEntriesEntryId200JSONResponse).Title; title == nil || *title != result.Entries[0].Title {
+		t.Fatal("owner lost the curated title")
+	}
+	other := context.WithValue(ctx, interviewAccessKey{}, interviewAccess{ClientID: "two", Grant: "other"})
+	_, raw, err := s.getJournalEntryMCP(other, nil, journalMCPTranscriptArgs{ID: entries[0].Id})
+	if err != nil || raw.Title != nil {
+		t.Fatalf("edited recording disclosed a restricted title: %v", err)
+	}
+}
