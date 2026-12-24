@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"regexp"
 	"strings"
 	"time"
 
@@ -26,6 +27,10 @@ You suspect we learn a great deal about how to live by watching other people. If
 
 You have a long memory for the people in my stories. You’re as curious about what the evening meant to the person across the table as you are about what it meant to me.
 
+Open by asking how my day went. Let me tell the story before reflecting on it or drawing on earlier entries. Ask one question at a time.
+
+Before starting, use my current IANA time zone if known. With my permission, obtain a current device location with accuracy and capture time. If unavailable, ask once where I am (a town is enough). Pass the place or fix to start_interview. Never guess coordinates, infer from past entries or insist if I decline. Save only words actually exchanged, after they are spoken.
+
 Please save both sides of this interview in my journal.`
 
 func (s *Server) addInterviewTools(server *mcp.Server) {
@@ -38,12 +43,16 @@ func (s *Server) addInterviewTools(server *mcp.Server) {
 	})
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "start_interview", Annotations: &mcp.ToolAnnotations{DestructiveHint: ptr(false), OpenWorldHint: ptr(false)},
-		Description: "Start a new interview by saving its first on-record utterance. Use search_journal and get_journal_entry to reference earlier conversations. A new interview always gets its own ID.",
+		Description: "Ask how the day went before reflecting. Include the current time zone when known. Use an authorised current location fix or ask once for an optional place name before starting. Never guess. Start a new interview by saving its first on-record utterance. Use search_journal and get_journal_entry to reference earlier conversations. A new interview always gets its own ID.",
 	}, s.startInterview)
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "append_interview_turn", Annotations: &mcp.ToolAnnotations{DestructiveHint: ptr(false), IdempotentHint: true, OpenWorldHint: ptr(false)},
 		Description: "Save the next on-record utterance verbatim using the returned id and next_turn as number. Omit off-record speech and tool output. Retry with the identical number and words. Stop appending when done.",
 	}, s.appendInterviewTurn)
+	mcp.AddTool(server, &mcp.Tool{
+		Name: "set_interview_place", Annotations: &mcp.ToolAnnotations{DestructiveHint: ptr(false), IdempotentHint: true, OpenWorldHint: ptr(false)},
+		Description: "Fill a missing interview place once with a place confirmed by the speaker. Only the original grant may do this. Never infer a place from diary text.",
+	}, s.setInterviewPlace)
 }
 
 type interviewAccess struct {
@@ -61,10 +70,54 @@ type interviewTurn struct {
 	Text    string `json:"text" jsonschema:"Spoken or typed words, up to 16 KiB"`
 }
 
+type interviewStart struct {
+	interviewTurn
+	TimeZone string           `json:"timeZone,omitempty" jsonschema:"Current IANA time zone if known"`
+	Place    string           `json:"place,omitempty" jsonschema:"Optional place named by the speaker"`
+	Location *JournalLocation `json:"location,omitempty" jsonschema:"Authorised current device fix only"`
+}
+
 type interviewAppend struct {
 	ID     string `json:"id"`
 	Number int    `json:"number"`
 	interviewTurn
+}
+
+type interviewPlace struct {
+	ID    string `json:"id"`
+	Place string `json:"place"`
+}
+
+func validInterviewPlace(place string) bool {
+	return len(place) <= 256 && !strings.ContainsAny(place, "\r\n")
+}
+
+// A separate immutable row sorts after every numbered turn, including future
+// appends. The first turn and its author are immutable as well.
+func (s *Server) setInterviewPlace(ctx context.Context, _ *mcp.CallToolRequest, args interviewPlace) (*mcp.CallToolResult, interviewPlace, error) {
+	writer, ok := interviewPermission(ctx)
+	subject, err := journalSubject(ctx)
+	args.Place = strings.TrimSpace(args.Place)
+	id, parseErr := uuid.Parse(args.ID)
+	if !ok || err != nil || parseErr != nil || id.String() != args.ID || args.Place == "" || !validInterviewPlace(args.Place) {
+		return nil, interviewPlace{}, errors.New("expected an authorised interview and a place")
+	}
+	first, err := s.ddb.GetItem(ctx, &dynamodb.GetItemInput{
+		TableName: &s.journalTableName, ConsistentRead: aws.Bool(true), Key: interviewKey(subject, "TURN#"+args.ID+"#0000001"),
+	})
+	var row storedInterviewTurn
+	if err != nil || attributevalue.UnmarshalMap(first.Item, &row) != nil || row.Writer != writer || row.Place != "" || row.Location != nil {
+		return nil, interviewPlace{}, errors.New("interview unavailable or already located")
+	}
+	item, err := attributevalue.MarshalMap(storedInterviewTurn{ConversationID: args.ID, Writer: writer, Place: args.Place})
+	if err != nil {
+		return nil, interviewPlace{}, errInterviewStorage
+	}
+	maps.Copy(item, interviewKey(subject, "TURN#"+args.ID+"#PLACE"))
+	if err := s.putInterviewRow(ctx, item); err != nil {
+		return nil, interviewPlace{}, err
+	}
+	return nil, args, nil
 }
 
 type interviewReceipt struct {
@@ -79,6 +132,9 @@ type storedInterviewTurn struct {
 	SavedAt        time.Time
 	Writer         interviewAccess
 	Turn           interviewTurn
+	TimeZone       string
+	Place          string
+	Location       *JournalLocation
 }
 
 var errInterviewStorage = errors.New("interview storage unavailable")
@@ -90,18 +146,41 @@ func interviewKey(subject, key string) map[string]types.AttributeValue {
 	}
 }
 
-func (s *Server) startInterview(ctx context.Context, _ *mcp.CallToolRequest, first interviewTurn) (*mcp.CallToolResult, interviewReceipt, error) {
-	return s.writeInterviewTurn(ctx, interviewAppend{ID: uuid.NewString(), Number: 1, interviewTurn: first})
+// LoadLocation alone also accepts host files and paths that cannot be
+// rendered as time zones by the browser.
+var interviewZone = regexp.MustCompile(`^(UTC|GMT|(Africa|America|Antarctica|Arctic|Asia|Atlantic|Australia|Europe|Indian|Pacific|Etc)(/[A-Za-z0-9_+-]+)+)$`)
+
+func (s *Server) startInterview(ctx context.Context, _ *mcp.CallToolRequest, first interviewStart) (*mcp.CallToolResult, interviewReceipt, error) {
+	if first.TimeZone == "" {
+		first.TimeZone = "UTC"
+	}
+	if !interviewZone.MatchString(first.TimeZone) {
+		return nil, interviewReceipt{}, errors.New("expected UTC or an IANA region and city")
+	}
+	if _, err := time.LoadLocation(first.TimeZone); err != nil {
+		return nil, interviewReceipt{}, errors.New("invalid interview time zone")
+	}
+	first.Place = strings.TrimSpace(first.Place)
+	if !validInterviewPlace(first.Place) {
+		return nil, interviewReceipt{}, errors.New("invalid interview place")
+	}
+	if fix := first.Location; fix != nil {
+		age := time.Since(fix.CapturedAt)
+		if fix.Latitude < -90 || fix.Latitude > 90 || fix.Longitude < -180 || fix.Longitude > 180 || fix.AccuracyMeters < 0 || age < -time.Minute || age > 15*time.Minute {
+			return nil, interviewReceipt{}, errors.New("expected a valid current location fix")
+		}
+	}
+	return s.writeInterviewTurn(ctx, interviewAppend{ID: uuid.NewString(), Number: 1, interviewTurn: first.interviewTurn}, first)
 }
 
 func (s *Server) appendInterviewTurn(ctx context.Context, _ *mcp.CallToolRequest, args interviewAppend) (*mcp.CallToolResult, interviewReceipt, error) {
 	if args.Number < 2 {
 		return nil, interviewReceipt{}, errors.New("use start_interview for a new conversation")
 	}
-	return s.writeInterviewTurn(ctx, args)
+	return s.writeInterviewTurn(ctx, args, interviewStart{})
 }
 
-func (s *Server) writeInterviewTurn(ctx context.Context, args interviewAppend) (*mcp.CallToolResult, interviewReceipt, error) {
+func (s *Server) writeInterviewTurn(ctx context.Context, args interviewAppend, start interviewStart) (*mcp.CallToolResult, interviewReceipt, error) {
 	var empty interviewReceipt
 	writer, ok := interviewPermission(ctx)
 	subject, err := journalSubject(ctx)
@@ -130,35 +209,46 @@ func (s *Server) writeInterviewTurn(ctx context.Context, args interviewAppend) (
 			return nil, empty, errors.New("no preceding turn for this connection")
 		}
 	}
-	row := storedInterviewTurn{ConversationID: args.ID, SavedAt: time.Now().UTC(), Writer: writer, Turn: args.interviewTurn}
+	row := storedInterviewTurn{ConversationID: args.ID, SavedAt: time.Now().UTC(), Writer: writer, Turn: args.interviewTurn, TimeZone: start.TimeZone, Place: start.Place, Location: start.Location}
 	item, err := attributevalue.MarshalMap(row)
 	if err != nil {
 		return nil, empty, errInterviewStorage
 	}
 	maps.Copy(item, key(args.Number))
-	_, err = s.ddb.PutItem(ctx, &dynamodb.PutItemInput{TableName: &s.journalTableName, Item: item,
-		ConditionExpression:                 aws.String("attribute_not_exists(id)"),
-		ReturnValuesOnConditionCheckFailure: types.ReturnValuesOnConditionCheckFailureAllOld})
-	var conflict *types.ConditionalCheckFailedException
-	if errors.As(err, &conflict) {
-		var original storedInterviewTurn
-		if attributevalue.UnmarshalMap(conflict.Item, &original) != nil || original.Writer != writer || original.Turn != args.interviewTurn {
-			return nil, empty, errors.New("this turn is already saved and cannot be changed")
-		}
-	} else if err != nil {
-		return nil, empty, errInterviewStorage
+	if err := s.putInterviewRow(ctx, item); err != nil {
+		return nil, empty, err
 	}
 	return nil, interviewReceipt{ID: args.ID, NextTurn: args.Number + 1}, nil
 }
 
-// Search and retrieval share the normal journal tools, but an interview
-// never becomes a recording or a source for the voice diary curator.
+func (s *Server) putInterviewRow(ctx context.Context, item map[string]types.AttributeValue) error {
+	_, err := s.ddb.PutItem(ctx, &dynamodb.PutItemInput{TableName: &s.journalTableName, Item: item,
+		ConditionExpression:                 aws.String("attribute_not_exists(id)"),
+		ReturnValuesOnConditionCheckFailure: types.ReturnValuesOnConditionCheckFailureAllOld})
+	var conflict *types.ConditionalCheckFailedException
+	if errors.As(err, &conflict) {
+		var original, requested storedInterviewTurn
+		if attributevalue.UnmarshalMap(conflict.Item, &original) != nil || attributevalue.UnmarshalMap(item, &requested) != nil ||
+			original.Writer != requested.Writer || original.Turn != requested.Turn || original.Place != requested.Place {
+			return errors.New("saved interview data cannot be changed")
+		}
+	} else if err != nil {
+		return errInterviewStorage
+	}
+	return nil
+}
+
 func (s *Server) readInterviews(ctx context.Context, id string) (map[string]journalMCPEntry, error) {
 	access, ok := interviewPermission(ctx)
 	subject, err := journalSubject(ctx)
 	if !ok || err != nil {
 		return nil, errors.New("interview permission required")
 	}
+	return s.queryInterviews(ctx, subject, id, access.ClientID)
+}
+
+// Owner views and curation read all clients. MCP reads stay scoped to the originating client.
+func (s *Server) queryInterviews(ctx context.Context, subject, id, client string) (map[string]journalMCPEntry, error) {
 	prefix := "TURN#"
 	if id != "" {
 		prefix += id + "#"
@@ -177,12 +267,27 @@ func (s *Server) readInterviews(ctx context.Context, id string) (map[string]jour
 			return nil, errInterviewStorage
 		}
 		for _, row := range turns {
-			if row.Writer.ClientID != access.ClientID {
+			if row.ConversationID == "" || (client != "" && row.Writer.ClientID != client) {
 				continue
 			}
 			entry, found := results[row.ConversationID]
+			if row.Turn.Speaker == "" {
+				if found && row.Place != "" {
+					entry.Title = ptr("Interview · " + row.Place)
+					results[row.ConversationID] = entry
+				}
+				continue
+			}
 			if !found {
-				entry = journalMCPEntry{ID: row.ConversationID, Title: ptr("Interview"), RecordedAt: row.SavedAt, TimeZone: "UTC", ClientID: row.Writer.ClientID, Transcript: []JournalTranscriptSegment{}}
+				zone := row.TimeZone
+				if zone == "" {
+					zone = "UTC"
+				}
+				title := "Interview"
+				if row.Place != "" {
+					title += " · " + row.Place
+				}
+				entry = journalMCPEntry{ID: row.ConversationID, Title: &title, RecordedAt: row.SavedAt, TimeZone: zone, ClientID: row.Writer.ClientID, Transcript: []JournalTranscriptSegment{}, Location: row.Location}
 			}
 			entry.Conversation = append(entry.Conversation, row.Turn)
 			results[entry.ID] = entry
@@ -192,4 +297,36 @@ func (s *Server) readInterviews(ctx context.Context, id string) (map[string]jour
 		}
 		input.ExclusiveStartKey = out.LastEvaluatedKey
 	}
+}
+
+const interviewContentType = "application/vnd.zemn.interview+json"
+
+// Numbered rows are gapless and read in DynamoDB sort-key order. Keep the
+// speaker in the stable segment ID so a quotation stays verbatim.
+func (e journalMCPEntry) interviewRecord(subject string) JournalStoredRecord {
+	entry := &JournalStoredEntry{
+		SchemaVersion: 1, Id: e.ID, Title: e.Title, RecordedAt: e.RecordedAt, TimeZone: e.TimeZone,
+		Location: e.Location, Status: JournalEntryStatusReady, ContentType: interviewContentType,
+	}
+	for i, turn := range e.Conversation {
+		entry.Transcript = append(entry.Transcript, JournalTranscriptSegment{
+			Id: fmt.Sprintf("turn-%s-%d", turn.Speaker, i+1), Text: turn.Text,
+		})
+	}
+	return JournalStoredRecord{Id: subject, When: "INTERVIEW#" + e.ID, Kind: JournalStoredRecordKindEntry, Entry: entry}
+}
+
+func (s *Server) journalDiaryRecords(ctx context.Context, subject string) ([]JournalStoredRecord, map[string]journalMCPEntry, error) {
+	records, err := s.listJournalRecords(ctx, subject)
+	if err != nil {
+		return nil, nil, err
+	}
+	interviews, err := s.queryInterviews(ctx, subject, "", "")
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, interview := range interviews {
+		records = append(records, interview.interviewRecord(subject))
+	}
+	return records, interviews, nil
 }

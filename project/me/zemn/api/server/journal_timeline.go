@@ -95,7 +95,7 @@ func (s *Server) GetJournalTimeline(ctx context.Context, request GetJournalTimel
 	if _, err := time.Parse(time.DateOnly, before); err != nil {
 		return GetJournalTimeline400Response{}, nil
 	}
-	records, generation, _, err := s.publishedJournalRecords(ctx)
+	records, generation, _, err := s.publishedJournalRecords(ctx, true)
 	if err != nil {
 		return nil, err
 	}

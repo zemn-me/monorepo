@@ -11,6 +11,7 @@ import (
 	"maps"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -63,6 +64,7 @@ type journalCurationState struct {
 	PublishedKey          string        `dynamodbav:"published_key"`
 	Publishing            bool          `dynamodbav:"publishing,omitempty"`
 
+	InterviewClients     []string  `dynamodbav:"published_interview_clients,omitempty"`
 	PublishedWikiKey     string    `dynamodbav:"published_wiki_key"`
 	PublishedFingerprint string    `dynamodbav:"published_fingerprint"`
 	PublishedAt          time.Time `dynamodbav:"published_at"`
@@ -151,6 +153,11 @@ func journalCorpusFromRecords(records []JournalStoredRecord) journalCorpus {
 	corpus := journalCorpus{Version: journalCurationVersion, Entries: []journalCorpusEntry{}, Summaries: []JournalSummary{}}
 	for _, record := range records {
 		if e := record.Entry; e != nil && e.Status == JournalEntryStatusReady {
+			if e.ContentType == interviewContentType && !slices.ContainsFunc(e.Transcript, func(segment JournalTranscriptSegment) bool {
+				return strings.HasPrefix(segment.Id, "turn-user-")
+			}) {
+				continue
+			}
 			corpus.Entries = append(corpus.Entries, journalCorpusEntry{ID: e.Id, RecordedAt: e.RecordedAt, OwnerDateRevision: e.OwnerDateRevision, TimeZone: e.TimeZone, Transcript: e.Transcript, Summary: e.Summary})
 		}
 		if record.Summary != nil {
@@ -414,6 +421,9 @@ func validateJournalCuration(result JournalCurationResult, corpus journalCorpus)
 		}
 		for _, entry := range corpus.Entries {
 			if entry.ID == id {
+				if len(entry.Transcript) > 0 && strings.HasPrefix(entry.Transcript[0].Id, "turn-") {
+					return errors.New("interview dates are fixed at capture")
+				}
 				if _, err := journalTimestampOnLocalDate(entry.RecordedAt, entry.TimeZone, correction.RecordedDate); err != nil {
 					return err
 				}
@@ -629,7 +639,7 @@ func (s *Server) advanceJournalCuration(ctx context.Context, state *journalCurat
 		return s.cleanupJournalCuration(ctx, state, now)
 	}
 
-	records, err := s.listJournalRecords(ctx, journalOwnerSubject)
+	records, _, err := s.journalDiaryRecords(ctx, journalOwnerSubject)
 	if err != nil {
 		return err
 	}
@@ -926,7 +936,7 @@ func (s *Server) publishCollectedJournal(ctx context.Context, state *journalCura
 	}
 	// Recheck after artifact validation and date corrections. Concurrent source
 	// changes must not publish output built from an older snapshot.
-	records, err = s.listJournalRecords(ctx, journalOwnerSubject)
+	records, interviews, err := s.journalDiaryRecords(ctx, journalOwnerSubject)
 	if err != nil {
 		return err
 	}
@@ -934,6 +944,13 @@ func (s *Server) publishCollectedJournal(ctx context.Context, state *journalCura
 	if !maps.Equal(current, generation.Sources) {
 		state.Cleaning = true
 		return nil
+	}
+	// The whole corpus informs titles, aliases and prose, even where a block
+	// cites only one speaker. Keep the audience of previous generations too.
+	for id, interview := range interviews {
+		if _, used := current[id]; used && !slices.Contains(state.InterviewClients, interview.ClientID) {
+			state.InterviewClients = append(state.InterviewClients, interview.ClientID)
+		}
 	}
 	state.Publishing = false
 	state.PublishedKey, state.PublishedWikiKey, state.PublishedFingerprint, state.PublishedAt = key, wikiKey, fingerprint, now

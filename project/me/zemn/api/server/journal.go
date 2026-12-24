@@ -389,12 +389,17 @@ func openapiUUID(value string) uuid.UUID {
 	return parsed
 }
 
-func (s *Server) publishedJournalRecords(ctx context.Context) ([]JournalStoredRecord, journalGeneration, journalCurationState, error) {
+func (s *Server) publishedJournalRecords(ctx context.Context, includeInterviews bool) ([]JournalStoredRecord, journalGeneration, journalCurationState, error) {
 	subject, err := journalSubject(ctx)
 	if err != nil {
 		return nil, journalGeneration{}, journalCurationState{}, err
 	}
-	records, err := s.listJournalRecords(ctx, subject)
+	var records []JournalStoredRecord
+	if includeInterviews {
+		records, _, err = s.journalDiaryRecords(ctx, subject)
+	} else {
+		records, err = s.listJournalRecords(ctx, subject)
+	}
 	if err != nil {
 		return nil, journalGeneration{}, journalCurationState{}, err
 	}
@@ -447,7 +452,7 @@ func (s *Server) continueJournalInventory(ctx context.Context, subject string, p
 	if completed, ok := result.(GetJournal200JSONResponse); ok && completed.Browse.NextInventory == nil {
 		// The rolling digest validates the pages actually delivered. Before
 		// publishing them, also check for edits behind a consumed storage key.
-		current, _, _, err := s.publishedJournalRecords(ctx)
+		current, _, _, err := s.publishedJournalRecords(ctx, false)
 		if err != nil {
 			return nil, err
 		}
@@ -554,7 +559,7 @@ func (s *Server) GetJournal(ctx context.Context, request GetJournalRequestObject
 		for _, id := range ordered[min(len(ordered), pickupReadLimit):] {
 			delete(ids, id.String())
 		}
-		records, err := s.journalSourceRecords(ctx, subject, ids)
+		records, err := s.journalSourceRecords(ctx, subject, ids, false)
 		if err != nil {
 			return nil, err
 		}
@@ -571,7 +576,7 @@ func (s *Server) GetJournal(ctx context.Context, request GetJournalRequestObject
 		}
 		return s.continueJournalInventory(ctx, subject, params)
 	}
-	records, generation, curationState, err := s.publishedJournalRecords(ctx)
+	records, generation, curationState, err := s.publishedJournalRecords(ctx, !volumes && (params.Print == nil || !*params.Print))
 	if err != nil {
 		return nil, err
 	}
@@ -678,6 +683,9 @@ func journalEntryIsVisible(entry JournalStoredEntry, now time.Time) bool {
 func transcriptSources(entryID string, segments []JournalTranscriptSegment) []JournalSummarySource {
 	sources := make([]JournalSummarySource, 0, len(segments))
 	for _, segment := range segments {
+		if strings.HasPrefix(segment.Id, "turn-interviewer-") {
+			continue
+		}
 		citation := JournalCitation{EntryId: entryID, SegmentId: segment.Id, Quote: segment.Text}
 		sources = append(sources, JournalSummarySource{
 			Label: fmt.Sprintf("%s#%s", entryID, segment.Id), Text: segment.Text, Citations: []JournalCitation{citation},
@@ -1192,12 +1200,15 @@ func (s *Server) PatchJournalEntriesEntryId(ctx context.Context, request PatchJo
 	if err != nil {
 		return PatchJournalEntriesEntryId400JSONResponse{Cause: "recordedDate must be a valid calendar date"}, nil
 	}
-	generation, _, err := s.journalPublishedGeneration(ctx, records)
+	generation, state, err := s.journalPublishedGeneration(ctx, records)
 	if err != nil {
 		return nil, err
 	}
-	if title, ok := generation.Titles[entry.Id]; ok {
-		entry.Title = ptr(title)
+	// A recording can be read by clients outside the curator's audience.
+	// Never promote an interview-informed title to raw recording metadata.
+	title, titled := generation.Titles[entry.Id]
+	if titled && len(state.InterviewClients) == 0 {
+		entry.Title = &title
 	}
 	if entry.RecordedAt.Equal(previous.RecordedAt) {
 		// The title shown to the caller may be curated. Repair only the actual
@@ -1222,6 +1233,9 @@ func (s *Server) PatchJournalEntriesEntryId(ctx context.Context, request PatchJo
 			return PatchJournalEntriesEntryId409JSONResponse{Cause: "recording changed during date edit"}, nil
 		}
 		return nil, err
+	}
+	if titled {
+		entry.Title = &title
 	}
 	return PatchJournalEntriesEntryId200JSONResponse(s.apiJournalEntry(ctx, *entry)), nil
 }

@@ -37,6 +37,13 @@ func TestJournalInterview(t *testing.T) {
 	if !call("append_interview_turn", gap, nil).IsError {
 		t.Fatal("accepted out-of-order turn")
 	}
+	place := interviewPlace{ID: id, Place: "Example Town"}
+	var saved interviewPlace
+	call("set_interview_place", place, &saved)
+	call("set_interview_place", place, &saved)
+	if !call("set_interview_place", interviewPlace{ID: id, Place: "Elsewhere"}, nil).IsError {
+		t.Fatal("overwrote saved place")
+	}
 	call("append_interview_turn", answer, &receipt)
 	call("append_interview_turn", answer, &receipt)
 	if receipt.NextTurn != 3 {
@@ -56,6 +63,15 @@ func TestJournalInterview(t *testing.T) {
 		if !call("start_interview", bad, nil).IsError {
 			t.Fatal("accepted invalid first turn")
 		}
+	}
+
+	for _, zone := range []string{"Europe/Unknown", "Factory", "./UTC", "posix/Europe/London", "Asia//Tokyo"} {
+		if !call("start_interview", interviewStart{interviewTurn: first, TimeZone: zone}, nil).IsError {
+			t.Fatalf("accepted invalid zone %q", zone)
+		}
+	}
+	if !call("start_interview", interviewStart{interviewTurn: first, Location: &JournalLocation{Latitude: 91}}, nil).IsError {
+		t.Fatal("accepted an invalid fix")
 	}
 
 	// The original connection can keep writing after token rotation.
@@ -78,7 +94,7 @@ func TestJournalInterview(t *testing.T) {
 	}
 	var entry journalMCPEntry
 	call("get_journal_entry", journalMCPTranscriptArgs{ID: id}, &entry)
-	if entry.ClientID != client || len(entry.Transcript) != 0 || len(entry.Conversation) != 3 || entry.Conversation[0] != first || entry.Conversation[1] != answer.interviewTurn {
+	if entry.Title == nil || !strings.Contains(*entry.Title, place.Place) || entry.ClientID != client || len(entry.Transcript) != 0 || len(entry.Conversation) != 3 || entry.Conversation[0] != first || entry.Conversation[1] != answer.interviewTurn {
 		t.Fatalf("conversation: %+v", entry)
 	}
 
@@ -89,6 +105,9 @@ func TestJournalInterview(t *testing.T) {
 		return journalMCPTestSession(t, s, tokens["access_token"].(string))
 	}
 	reconnected := journalMCPCaller(t, again(client))
+	if !reconnected("set_interview_place", interviewPlace{ID: newInterview.ID, Place: "Elsewhere"}, nil).IsError {
+		t.Fatal("new grant located an existing interview")
+	}
 	var past journalMCPEntry
 	reconnected("get_journal_entry", journalMCPTranscriptArgs{ID: id}, &past)
 	if len(past.Conversation) != 3 {

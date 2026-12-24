@@ -128,7 +128,7 @@ func (s *Server) readJournalWikiPage(ctx context.Context, state journalCurationS
 
 // Read only the selected recordings. Primary evidence is
 // checked on every read so deletion or transcription changes remove stale blocks.
-func (s *Server) journalSourceRecords(ctx context.Context, subject string, ids map[string]bool) ([]JournalStoredRecord, error) {
+func (s *Server) journalSourceRecords(ctx context.Context, subject string, ids map[string]bool, includeInterviews bool) ([]JournalStoredRecord, error) {
 	ordered := make([]string, 0, len(ids))
 	for id := range ids {
 		ordered = append(ordered, id)
@@ -152,6 +152,16 @@ func (s *Server) journalSourceRecords(ctx context.Context, subject string, ids m
 				return err
 			}
 			if result.Item["deleting"] != nil {
+				return nil
+			}
+			if includeInterviews && len(result.Item) == 0 {
+				interviews, err := s.queryInterviews(readContext, subject, id, "")
+				if err != nil {
+					return err
+				}
+				if interview, found := interviews[id]; found {
+					records[i] = interview.interviewRecord(subject)
+				}
 				return nil
 			}
 			return attributevalue.UnmarshalMap(result.Item, &records[i])
@@ -187,7 +197,7 @@ func (s *Server) GetJournalWiki(ctx context.Context, _ GetJournalWikiRequestObje
 			}
 		}
 	}
-	records, err := s.journalSourceRecords(ctx, subject, ids)
+	records, err := s.journalSourceRecords(ctx, subject, ids, true)
 	if err != nil {
 		return nil, err
 	}
@@ -253,7 +263,11 @@ func (s *Server) GetJournalWikiPageId(ctx context.Context, request GetJournalWik
 	if err != nil {
 		return nil, err
 	}
-	document, found, err := s.readJournalWikiPage(ctx, state, request.PageId.String())
+	return s.journalWikiPage(ctx, subject, state, request.PageId.String())
+}
+
+func (s *Server) journalWikiPage(ctx context.Context, subject string, state journalCurationState, pageID string) (GetJournalWikiPageIdResponseObject, error) {
+	document, found, err := s.readJournalWikiPage(ctx, state, pageID)
 	if err != nil {
 		return nil, err
 	}
@@ -266,7 +280,7 @@ func (s *Server) GetJournalWikiPageId(ctx context.Context, request GetJournalWik
 			ids[citation.EntryId] = true
 		}
 	}
-	records, err := s.journalSourceRecords(ctx, subject, ids)
+	records, err := s.journalSourceRecords(ctx, subject, ids, true)
 	if err != nil {
 		return nil, err
 	}

@@ -58,6 +58,9 @@ func (db *inMemoryDDB) Query(ctx context.Context, in *dynamodb.QueryInput, optFn
 				items = append(items, copyDynamoItem(item))
 			}
 		}
+		sort.Slice(items, func(i, j int) bool {
+			return keyTableRecordWhen(items[i]) < keyTableRecordWhen(items[j])
+		})
 		return &dynamodb.QueryOutput{Items: items}, nil
 	}
 	if in.TableName != nil && *in.TableName == "analytics" {
