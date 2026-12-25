@@ -612,7 +612,12 @@ export function createRoomControls({
 		if(hit.distance>3) return;
 		if(door.toggle() && door.leaf.userData.washroom && upstairs)
 			washrooms.set(door,upstairs(door.leaf.userData.washroom));
-		movingFittings.set(door.leaf,door.advance);
+		const hinge=door.leaf.localToWorld(door.hingePoint.clone());
+		const edge=door.latchPoint.clone();
+		movingFittings.set(door.leaf,dt=>door.advance(dt,(speed,event)=>{
+			sound?.doorHinge(door,hinge,speed);
+			if(event) sound?.doorHardware(door.leaf.localToWorld(edge.copy(door.latchPoint)),event==='seat',door.width,speed);
+		}));
 		tapSolid(hit);
 	}
 	function pick(

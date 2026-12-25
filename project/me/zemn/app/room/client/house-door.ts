@@ -105,18 +105,22 @@ export function hangDoor(leaf:T.Group, dx:number, dz:number, swing:number, study
 	const motion=new Spring(), closed=leaf.rotation.y;
 	let opening=false;
 	const latch=new T.Vector3(dx,0,dz);
+	const width=latch.length();
 	const point=new T.Vector3();
 	const inverse=new T.Matrix4(), pose=new T.Matrix4();
 	const bolt=leaf.getObjectByName('Spring latch bolt');
 	const door={
-		leaf, study,
+		leaf, study, width,
+		hingePoint: new T.Vector3(0,1.4,0),
+		latchPoint: new T.Vector3(dx,1,dz),
 		get ajar(){return opening || motion.value>0;},
 		toggle(){
 			opening=!opening;
 			motion.aim(opening ? 1 : 0);
 			return opening;
 		},
-		advance(dt:number){
+		advance(dt:number, acoustics?:(speed:number,contact?:'release'|'seat')=>void){
+			const previous=motion.value;
 			const moving=motion.advance(dt,22), fraction=motion.value;
 			if(bolt) {
 				const release=Math.min(1,fraction/.025);
@@ -124,6 +128,15 @@ export function hangDoor(leaf:T.Group, dx:number, dz:number, swing:number, study
 			}
 			leaf.rotation.y=closed+swing*fraction;
 			leaf.updateWorldMatrix(true,false);
+			// Crossing the working throw of the bolt is a contact. Reversing
+			// halfway through the swing never strikes the frame.
+			const clearance=.012/(width*Math.abs(swing));
+			const contact=previous<=clearance && fraction>clearance ? 'release' :
+				previous>clearance && fraction<=clearance ? 'seat' : undefined;
+			if(dt>0 && acoustics) {
+				acoustics(Math.abs(swing*(fraction-previous))/dt,contact);
+				if(!moving) acoustics(0);
+			}
 			return moving;
 		},
 		blocks(x:number,y:number,z:number){

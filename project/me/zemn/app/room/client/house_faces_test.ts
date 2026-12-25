@@ -1,3 +1,4 @@
+import { hangDoor } from './house-door.js';
 import { joinBoxFaces } from './coplanar-boxes.js';
 import { installFixedLights } from './retained-shadows.js';
 import { Reflector } from 'three/addons/objects/Reflector.js';
@@ -1918,6 +1919,29 @@ test('a passage door carries its spring bolt past the strike on the fixed jamb',
 	door.toggle();
 	door.advance(1);
 	expect(bolt.getWorldPosition(new T.Vector3()).distanceTo(closed)).toBeCloseTo(0);
+});
+
+test('door audio follows hinge motion and contacts the keeper only at the frame',()=>{
+	const door=hangDoor(new T.Group(),.9,0,Math.PI/2);
+	const contacts:string[]=[];
+	let lastSpeed=0;
+	const listen=(speed:number,event?:string)=>{
+		lastSpeed=speed;
+		if(event) contacts.push(event);
+	};
+	door.toggle();
+	door.advance(.08,listen);
+	expect(lastSpeed).toBeGreaterThan(0);
+	door.toggle();
+	door.advance(.03,listen);
+	door.toggle();
+	door.advance(1,listen);
+	expect(lastSpeed).toBe(0);
+	expect(contacts).toEqual(['release']);
+	door.toggle();
+	for(let i=0;i<90;i++) door.advance(1/60,listen);
+	expect(contacts).toEqual(['release','seat']);
+	expect(lastSpeed).toBe(0);
 });
 
 test('bedroom door panels and pulls have distinct contact surfaces and return square to the frame',()=>{
