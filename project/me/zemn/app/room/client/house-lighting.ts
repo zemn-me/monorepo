@@ -1,7 +1,7 @@
 import { estateLamps } from './estate-lanterns.js';
 import { electricFittings } from './period-bulbs.js';
 import { DataTexture, FloatType, RGBAFormat } from 'three';
-import { washroomPlans, attic, backStair, bath, tower, hallAperture, type HouseWindow, toStudy, studySite, hallChimney, hallBay, openCourt, yardStore, passage, libraryScreen, libraryPartition, readingTable, wingWidth, courtLevel, westStack, axis, gardenFront, firstFloor, groundFloor, houseOrigin, storey } from './country-house-plan.js';
+import { washroomPlans, attic, backStair, bath, tower, hallAperture, type HouseWindow, toStudy, studySite, hallChimney, hallBay, hallBayPlanes, openCourt, yardStore, passage, libraryScreen, libraryPartition, readingTable, wingWidth, courtLevel, westStack, axis, gardenFront, firstFloor, groundFloor, houseOrigin, storey } from './country-house-plan.js';
 
 // The lamp positions drive both the visible pendants and the pool of
 // light below each one. Repeated runs share a single lighting calculation.
@@ -597,7 +597,8 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 			int k=${firstRoom}+5*id;
 			roomBounds=sourceData(k);
 			volume=sourceData(k+1);
-			bool bay=volume.w>0. && abs(p.x-${f(axis)})<3. && p.z>=${f(gardenFront-3)} && p.z<${f(gardenFront)};
+			bool bay=volume.w>0. && p.z<${f(gardenFront)} && ${hallBayPlanes.map(({east,north,offset})=>
+				`dot(p.xz,vec2(${f(east)},${f(north)}))>=${f(offset)}`).join(' && ')};
 			if((bay || (all(greaterThanEqual(p.xz,roomBounds.xy)) && all(lessThan(p.xz,roomBounds.zw)))) &&
 				p.y>=volume.x && p.y<volume.y){record=k;break;}
 		}

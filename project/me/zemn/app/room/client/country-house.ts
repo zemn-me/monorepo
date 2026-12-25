@@ -11,7 +11,7 @@ import { seededRandom } from '#root/ts/math/random/seeded.js';
 import { buildHousePartitions } from './country-house-interior.js';
 import * as T from 'three';
 import { batchRigidParts } from './rigid-parts.js';
-import { type HouseWindow, westStack, yardGate, yardStores, cellarStair, mainStair, hallChimney, hallBay, partitions, courtLevel, drawingRoomWindows, surveyGLSL, studyWidth, studyDepth, studySite, attic, bath, terraceWindow, porch, gardenPeakRise, hallPitch, roofProfile, wallPlate, axis, eastWing, gardenFront, passage, tower, firstFloor, gableFront, groundFloor, hallDepth, hallWidth, houseOrigin, roomAt, serviceEnd, storey, wingWidth } from './country-house-plan.js';
+import { type HouseWindow, westStack, yardGate, yardStores, cellarStair, mainStair, hallChimney, hallBay, hallBayGlazingInset, partitions, courtLevel, drawingRoomWindows, surveyGLSL, studyWidth, studyDepth, studySite, attic, bath, terraceWindow, porch, gardenPeakRise, hallPitch, roofProfile, wallPlate, axis, eastWing, gardenFront, passage, tower, firstFloor, gableFront, groundFloor, hallDepth, hallWidth, houseOrigin, roomAt, serviceEnd, storey, wingWidth } from './country-house-plan.js';
 import { flue } from './room-dimensions.js';
 
 export const gritNoise=`
@@ -738,6 +738,7 @@ export function buildCountryHouse(garden: T.Group, { walnut, slate, stone, joine
 			const north=gardenFront+(b+v)/2+(offset*(v-b)+inset*(u-a))/w;
 			const mesh=box(material,east,y,north,width,h,depth);
 			mesh.rotation.y=Math.atan2(v-b,u-a);
+			return mesh;
 		}
 		panel(facing,-0.15,1.9,0,w);
 		// Recess each light behind a pair of stone jambs. Shared lead
@@ -751,8 +752,8 @@ export function buildCountryHouse(garden: T.Group, { walnut, slate, stone, joine
 		panel(stone,3.13,4.66,0,0.064,-0.171,0.027);
 		// Glaze each stone opening separately. Each lead came straddles the
 		// glass and beds into the rebate at both ends, including on the splays.
-		const glazingPlane=0.112, jambEdge=w/2-0.176, mullionEdge=0.074;
-		panel(oriel,3.14,4.68,0,clear,glazingPlane,0.003);
+		const glazingPlane=hallBayGlazingInset, jambEdge=w/2-0.176, mullionEdge=0.074;
+		panel(oriel,3.14,4.68,0,clear,glazingPlane,0.003).castShadow=false;
 		const rebate=0.004, lightWidth=jambEdge-mullionEdge+2*rebate, pitch=1.17;
 		for(let j=0;j<=4;j++) panel(bayStone,0.8+j*pitch,0.076,0,w-0.18,0.02,0.235);
 		for(const side of [-1,1]) for(let row=0;row<4;row++) {

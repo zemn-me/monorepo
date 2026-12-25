@@ -66,6 +66,16 @@ export const gardenFront = 4.6;
 export type HouseWindow = readonly [east:number,y:number,north:number,area:number,width:number,alongX:number,sign:number];
 export const hallAperture:HouseWindow=[axis,3.13,gardenFront-2.45,23,5.2,1,-1];
 export const hallBay=[[-3,0],[-2.6,-1.8],[-1.2,-3],[1.2,-3],[2.6,-1.8],[3,0]] as const;
+export const hallBayGlazingInset=0.112;
+// Unit inward normals and glazing planes in survey coordinates. A point
+// inside the oriel lies on the hall side of every pane.
+export const hallBayPlanes=hallBay.slice(1).map(([x,z],i)=>{
+	const [a,b]=hallBay[i]!;
+	const length=Math.hypot(x-a,z-b);
+	const east=(b-z)/length, north=(x-a)/length;
+	return {east,north,offset:east*(axis+a)+north*(gardenFront+b)+hallBayGlazingInset};
+});
+
 // Keep the balcony approach west of the new attic stair and its flue clear of the roof walk.
 export const hallChimney = {east:16.13,north:11.8};
 export const terraceWindow = 22.7;
