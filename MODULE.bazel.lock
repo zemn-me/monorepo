@@ -480,8 +480,8 @@
     "https://bcr.bazel.build/modules/rules_python_gazelle_plugin/2.5.2/MODULE.bazel": "85c6460da402c31f542d297f8527e1a5babdc6e6ad998bbe6cd36e78792f8575",
     "https://bcr.bazel.build/modules/rules_python_gazelle_plugin/2.5.2/source.json": "67faf742ed42b707cfc4fdcfa3d78e71c209d90df6a4393673e0a01ba658955b",
     "https://bcr.bazel.build/modules/rules_rust/0.51.0/MODULE.bazel": "2b6d1617ac8503bfdcc0e4520c20539d4bba3a691100bee01afe193ceb0310f9",
-    "https://bcr.bazel.build/modules/rules_rust/0.76.1/MODULE.bazel": "01fbbca51fffef7b856ef7b8f5b76d676887f627f801eaa4785f25340eb5437f",
-    "https://bcr.bazel.build/modules/rules_rust/0.76.1/source.json": "dc89b239363dd2f8128923c09e1bdee2268152907de83880edcb7f818887caf5",
+    "https://bcr.bazel.build/modules/rules_rust/0.76.2/MODULE.bazel": "4d95e7ec3b3cd0dfa81fea9c088dea395cdfb828ae705ce733bafdc278962b26",
+    "https://bcr.bazel.build/modules/rules_rust/0.76.2/source.json": "710f7a61223e66c732c2acf56095e11347b3b4312196e9996e56915b006c8f2d",
     "https://bcr.bazel.build/modules/rules_shell/0.10.0/MODULE.bazel": "1cc312fe587a4ad879f67d6bf042d9b6ddce2c4498cff26e5016cb845ebd76dc",
     "https://bcr.bazel.build/modules/rules_shell/0.10.0/source.json": "d596343e614072e72488cb3e4fda224a1569025bed3bcba7bd283e889a16fa0c",
     "https://bcr.bazel.build/modules/rules_shell/0.2.0/MODULE.bazel": "fda8a652ab3c7d8fee214de05e7a9916d8b28082234e8d2c0094505c5268ed3c",
@@ -6695,7 +6695,7 @@
     },
     "@@rules_rust+//crate_universe:extensions.bzl%crate": {
       "general": {
-        "bzlTransitiveDigest": "XyempU6lyOJPEqKTtD2RAr9LCpGM891+ROjDvcIvjrE=",
+        "bzlTransitiveDigest": "6bNhUAAbOSiw/8mXCKlV3OYR+ul06eB7fqFqpKhZm3U=",
         "usagesDigest": "4vToZIb6RQPzsbqSTe5ZjZ9QP7zMhL1yMJO4TXj4lyI=",
         "recordedInputs": [
           "ENV:CARGO_BAZEL_DEBUG \\0",
@@ -7475,8 +7475,8 @@
     },
     "@@rules_rust+//crate_universe/private:internal_extensions.bzl%cu_nr": {
       "general": {
-        "bzlTransitiveDigest": "hrf2P/zfX0GXaXDwARiRwz0CFKRCcShIhopxjQSerdI=",
-        "usagesDigest": "VKZpXBBzQchbuVnmpbmhwLIz9ujDCo9e8RkPIZ0G+dk=",
+        "bzlTransitiveDigest": "h30ciVHbzyVER33oHGKZd4VqjrmywLbFFNXI8o2459Y=",
+        "usagesDigest": "UqrJmbzeN3T1/yshfeyxBTF/bdRs2MEaekx9FDQjQj0=",
         "recordedInputs": [
           "REPO_MAPPING:bazel_features+,bazel_features_globals bazel_features++version_extension+bazel_features_globals",
           "REPO_MAPPING:bazel_features+,bazel_features_version bazel_features++version_extension+bazel_features_version",
