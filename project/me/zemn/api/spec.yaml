@@ -457,6 +457,12 @@ components:
       type: object
       required: [id, startMs, endMs, text]
       properties:
+        savedAt:
+          type: string
+          format: date-time
+          description: Time the journal server saved this interview turn.
+          x-oapi-codegen-extra-tags:
+            dynamodbav: saved_at,omitempty
         id:
           type: string
           x-oapi-codegen-extra-tags:

@@ -70,6 +70,11 @@ type interviewTurn struct {
 	Text    string `json:"text" jsonschema:"Spoken or typed words, up to 16 KiB"`
 }
 
+type recordedInterviewTurn struct {
+	interviewTurn
+	SavedAt time.Time `json:"savedAt"`
+}
+
 type interviewStart struct {
 	interviewTurn
 	TimeZone string           `json:"timeZone,omitempty" jsonschema:"Current IANA time zone if known"`
@@ -289,7 +294,7 @@ func (s *Server) queryInterviews(ctx context.Context, subject, id, client string
 				}
 				entry = journalMCPEntry{ID: row.ConversationID, Title: &title, RecordedAt: row.SavedAt, TimeZone: zone, ClientID: row.Writer.ClientID, Transcript: []JournalTranscriptSegment{}, Location: row.Location}
 			}
-			entry.Conversation = append(entry.Conversation, row.Turn)
+			entry.Conversation = append(entry.Conversation, recordedInterviewTurn{interviewTurn: row.Turn, SavedAt: row.SavedAt})
 			results[entry.ID] = entry
 		}
 		if len(out.LastEvaluatedKey) == 0 {
@@ -310,7 +315,7 @@ func (e journalMCPEntry) interviewRecord(subject string) JournalStoredRecord {
 	}
 	for i, turn := range e.Conversation {
 		entry.Transcript = append(entry.Transcript, JournalTranscriptSegment{
-			Id: fmt.Sprintf("turn-%s-%d", turn.Speaker, i+1), Text: turn.Text,
+			Id: fmt.Sprintf("turn-%s-%d", turn.Speaker, i+1), Text: turn.Text, SavedAt: &turn.SavedAt,
 		})
 	}
 	return JournalStoredRecord{Id: subject, When: "INTERVIEW#" + e.ID, Kind: JournalStoredRecordKindEntry, Entry: entry}

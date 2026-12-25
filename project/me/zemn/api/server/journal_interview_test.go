@@ -94,8 +94,19 @@ func TestJournalInterview(t *testing.T) {
 	}
 	var entry journalMCPEntry
 	call("get_journal_entry", journalMCPTranscriptArgs{ID: id}, &entry)
-	if entry.Title == nil || !strings.Contains(*entry.Title, place.Place) || entry.ClientID != client || len(entry.Transcript) != 0 || len(entry.Conversation) != 3 || entry.Conversation[0] != first || entry.Conversation[1] != answer.interviewTurn {
+	if entry.Title == nil || !strings.Contains(*entry.Title, place.Place) || entry.ClientID != client || len(entry.Transcript) != 0 || len(entry.Conversation) != 3 || entry.Conversation[0].interviewTurn != first || entry.Conversation[1].interviewTurn != answer.interviewTurn {
 		t.Fatalf("conversation: %+v", entry)
+	}
+
+	if !entry.Conversation[0].SavedAt.Equal(entry.RecordedAt) || !entry.Conversation[1].SavedAt.After(entry.RecordedAt) {
+		t.Fatalf("expected each turn’s original save time: %+v", entry.Conversation)
+	}
+	record := entry.interviewRecord("test")
+	for i, turn := range entry.Conversation {
+		savedAt := record.Entry.Transcript[i].SavedAt
+		if turn.SavedAt.IsZero() || savedAt == nil || !savedAt.Equal(turn.SavedAt) {
+			t.Fatalf("turn %d timestamp: %+v", i+1, savedAt)
+		}
 	}
 
 	// Reconsenting allows the same client to reference history but never write into it.
