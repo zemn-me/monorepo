@@ -21,8 +21,8 @@ js_library(
     name = "visibility_test_mjs",
     srcs = ["visibility_test.mjs"],
     deps = [
-        ":visibility_mjs",
         "//:node_modules/three",
+        "@monorepo//project/me/zemn/app/room/lighting/baker:visibility_mjs",
     ],
 )
 
