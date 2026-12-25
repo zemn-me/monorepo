@@ -1180,6 +1180,7 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 	const uniforms = {
 		...celestial.uniforms,
 		lunarAlbedo: {value: surfaces.lunarAlbedo},
+		sunColor: {value:new T.Color()},
 		day: daylight,
 		nightSky,
 		warm: { value: 0 },
@@ -1192,13 +1193,13 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 			depthWrite: false,
 			uniforms,
 			vertexShader: `varying vec3 sight; void main(){sight=position;vec4 p=projectionMatrix*vec4(mat3(viewMatrix)*position,1.);gl_Position=p.xyww;}`,
-			fragmentShader: `varying vec3 sight;uniform vec3 solar,nightSky;uniform float day,warm,beam,night,solarRadius,solarVisibility,moonRadius,meteorLight;
+			fragmentShader: `varying vec3 sight;uniform vec3 solar,nightSky,sunColor;uniform float day,warm,beam,night,solarRadius,solarVisibility,moonRadius,meteorLight;
 		uniform vec3 moon,moonSun,moonNorth,meteorHead,meteorTail;
 		uniform sampler2D lunarAlbedo;
 		${cloudShader}
 		void main(){vec3 d=normalize(sight);float alt=max(d.y,0.);vec3 sky=mix(vec3(.61,.74,.84),vec3(.105,.32,.68),sqrt(alt));
 		float towardsSun=dot(normalize(d.xz+vec2(.0001)),normalize(solar.xz+vec2(.0001)))*.5+.5;
-		sky=mix(sky,vec3(1.,.46,.20),warm*exp(-5.*alt)*(.12+.8*towardsSun*towardsSun));float field=cloudField(d);
+		sky=mix(sky,sunColor,warm*exp(-5.*alt)*(.12+.8*towardsSun*towardsSun));float field=cloudField(d);
 		float cover=cloudCover(field);
 		sky=mix(sky,mix(vec3(.32,.39,.46),vec3(.9,.89,.84),field),cover);
 		// Chord distance on the celestial sphere. Both apparent radii vary with observer distance.
@@ -1206,7 +1207,6 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 		float pixel=max(length(fwidth(d)),.00001);
 		float disc=1.-smoothstep(radius-.5*pixel,radius+.5*pixel,angle);
 		float mu=sqrt(max(0.,1.-angle*angle/(radius*radius)));
-		vec3 sunColor=mix(vec3(1.,.94,.80),vec3(1.,.49,.22),warm);
 		// Forward scattering by aerosols has a narrow peak and a broader tail.
 		// The longer path towards the horizon and thin cloud broaden the aureole.
 		float haze=.55*(1.-smoothstep(.02,.45,solar.y))+.45*cloud;
@@ -1339,6 +1339,7 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 			uniforms.day.value = w.daylight;
 			uniforms.cloud.value = w.cloud;
 			uniforms.warm.value = w.twilight;
+			uniforms.sunColor.value.copy(sun.color);
 			uniforms.beam.value =
 				w.direct * T.MathUtils.smoothstep(direction.y, 0, 0.012);
 			uniforms.drift.value = ((date.getTime() / 3600000) % 4096) * 0.09;
