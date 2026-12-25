@@ -481,8 +481,8 @@ importers:
         specifier: 0.14.1
         version: 0.14.1
       renovate:
-        specifier: 45.48.4
-        version: 45.48.4(typanion@3.14.0)
+        specifier: 45.49.1
+        version: 45.49.1(typanion@3.14.0)
       sharp:
         specifier: 0.35.6
         version: 0.35.6(@types/node@26.6.12)
@@ -1144,6 +1144,15 @@ packages:
 
   '@containerbase/base@15.1.53':
     resolution: {integrity: sha512-6lfPzZT621BLtueYs/c1LR3JBv5qEBc3AHIY36CTFZBIa8P0Y4Z8SEGnbwsyVg3XcC7iz2Rpgtm8E6Y7t1GsXg==}
+    engines: {node: '>=24.10.0'}
+    peerDependencies:
+      zod: ^4.0.0
+    peerDependenciesMeta:
+      zod:
+        optional: true
+
+  '@containerbase/base@15.1.54':
+    resolution: {integrity: sha512-cm4cgvhggzWF4y9dgkvwMvXqs346Vnk3lAAjOr+iOm7yO5vlKXSW2TEta4WuMJtCyzsx/BKtaJYPpqQ43ws7gw==}
     engines: {node: '>=24.10.0'}
     peerDependencies:
       zod: ^4.0.0
@@ -3035,8 +3044,8 @@ packages:
   '@remix-run/route-pattern@0.22.1':
     resolution: {integrity: sha512-czdGJWh09Lapvcqt7Vb09KlrU2PhRJ8xQaI+AItTuD9aDJ5MAgxnS38lnys6Ll+6RJEqPiaUqTwIQhVLwFvv+w==}
 
-  '@renovatebot/base-image@14.18.3':
-    resolution: {integrity: sha512-2iPj5Tmszkv8WBEf4ygkX16JBaOIbo0oj0anwmRoz1D9IxL4Zk5Y6PDb60UHuvPuoJN3MtKFMgKm9YBvstDm4w==}
+  '@renovatebot/base-image@14.18.4':
+    resolution: {integrity: sha512-iQPB9dQ+ClZd2HciiPze6B+7yOvrC0noKVcysLsVSS+prmVLkdB+w1Xm/xDdfjGkg5+SI07GvrLTDoAI2BszhQ==}
     engines: {node: '>=24.10.0'}
     peerDependencies:
       zod: ^4.0.0
@@ -8075,8 +8084,8 @@ packages:
   remove-accents@0.5.0:
     resolution: {integrity: sha512-8g3/Otx1eJaVD12e31UbJj1YzdtVvzH85HV7t+9MJYk/u3XmkOUJ5Ys9wQrf9PCPK8+xn4ymzqYCiZl6QWKn+A==}
 
-  renovate@45.48.4:
-    resolution: {integrity: sha512-X0JGE+I1xYtUIN8TkNpoqa9iNQ9q1QoCOyWVbuXzgr7JwZ+yOO1z7kUrB4p/KkwBKv2YYsw7Jqamur6ANsmpZA==}
+  renovate@45.49.1:
+    resolution: {integrity: sha512-QiV0MI5Ad6ufIDc8axB7HUjIFGgz9n0RbYwqvW7n/2PTCwivoO3SHCg8KBZLWRpyeC24nqUJdR/NAHfiSPKGWg==}
     engines: {node: ^24.22.3 || ^26.13.1, pnpm: ^11.0.0}
     hasBin: true
 
@@ -8977,8 +8986,8 @@ packages:
   uri-js-replace@1.0.1:
     resolution: {integrity: sha512-W+C9NWNLFOoBI2QWDp4UT9pv65r2w5Cx+3sTYFvtMdDBxkKt1syCqsUdSFAChbEe1uK5TfS04wt/nGwmaeIQ0g==}
 
-  url-join@6.0.0:
-    resolution: {integrity: sha512-GrPbZO5/Il4fCWGbvu9nWsanTvCBOPluHf3lzCA+NlfTyObhpt4T6MufVyRj4HAkh3XARV1OTPGHmJfj6LI/jg==}
+  url-join@6.0.1:
+    resolution: {integrity: sha512-GnxPqmfpKlhsqkfIbSeVbQEHWMHAQdK04XAhPx+xIC8ysjS60n2TCfHl3ZV0McoeoMFEtxV0QSjFK/3GKWat4Q==}
     engines: {node: ^12.20.0 || ^14.13.1 || >=16.0.0}
 
   use-sync-external-store@1.7.0:
@@ -10109,6 +10118,12 @@ snapshots:
       commander: 15.1.0
 
   '@containerbase/base@15.1.53(zod@4.6.7)':
+    dependencies:
+      semver: 7.8.6
+    optionalDependencies:
+      zod: 4.6.7
+
+  '@containerbase/base@15.1.54(zod@4.6.7)':
     dependencies:
       semver: 7.8.6
     optionalDependencies:
@@ -11990,9 +12005,9 @@ snapshots:
 
   '@remix-run/route-pattern@0.22.1': {}
 
-  '@renovatebot/base-image@14.18.3(zod@4.6.7)':
+  '@renovatebot/base-image@14.18.4(zod@4.6.7)':
     dependencies:
-      '@containerbase/base': 15.1.53(zod@4.6.7)
+      '@containerbase/base': 15.1.54(zod@4.6.7)
     optionalDependencies:
       zod: 4.6.7
 
@@ -17777,7 +17792,7 @@ snapshots:
 
   remove-accents@0.5.0: {}
 
-  renovate@45.48.4(typanion@3.14.0):
+  renovate@45.49.1(typanion@3.14.0):
     dependencies:
       '@aws-sdk/client-codecommit': 3.1176.0
       '@aws-sdk/client-ec2': 3.1176.0
@@ -17810,7 +17825,7 @@ snapshots:
       '@pnpm/parse-overrides': 1001.0.4
       '@qnighy/marshal': 0.1.3
       '@redis/client': 6.4.0(@opentelemetry/api@1.10.0)
-      '@renovatebot/base-image': 14.18.3(zod@4.6.7)
+      '@renovatebot/base-image': 14.18.4(zod@4.6.7)
       '@renovatebot/detect-tools': 5.0.0
       '@renovatebot/good-enough-parser': 4.0.3
       '@renovatebot/osv-offline': 4.5.13(zod@4.6.7)
@@ -17895,7 +17910,7 @@ snapshots:
       tar: 8.1.8
       toml-eslint-parser: 1.0.3
       upath: 3.0.8
-      url-join: 6.0.0
+      url-join: 6.0.1
       validate-npm-package-name: 7.0.2
       xmldoc: 3.0.0
       yaml: 2.9.1
@@ -18908,7 +18923,7 @@ snapshots:
 
   uri-js-replace@1.0.1: {}
 
-  url-join@6.0.0: {}
+  url-join@6.0.1: {}
 
   use-sync-external-store@1.7.0(react@19.3.1):
     dependencies:
