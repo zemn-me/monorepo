@@ -20,8 +20,10 @@ ts_project(
         "//:node_modules/@react-router/dev",
         "//:node_modules/@types/node",
         "//:node_modules/@types/react",
+        "//:node_modules/@types/three",
         "//:node_modules/react",
         "//:node_modules/react-router",
+        "//:node_modules/three",
         "//ts/remix",
     ],
 )
