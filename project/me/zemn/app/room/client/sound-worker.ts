@@ -10,7 +10,8 @@ type OneShot =
 	| [name: 'paper', duration: number]
 	| [name: 'book', grams: number, landing: boolean]
 	| [name: 'clock' | 'switch', alternate: boolean]
-	| [name: 'runner' | 'drawerStop' | 'lockedDrawerPull' | 'fireCrackle' | 'fireDraft' | 'runningWater' | 'blower'];
+	| [name: 'doorHardware', closing: boolean, width: number]
+	| [name: 'hingeFriction' | 'runner' | 'drawerStop' | 'lockedDrawerPull' | 'fireCrackle' | 'fireDraft' | 'runningWater' | 'blower'];
 export type SoundRequest = OneShot
 	| ['reverb', rate: number]
 	| ['rain', surfaces: { glass: boolean; wet: number }[]]
@@ -33,6 +34,7 @@ function render(request: Exclude<SoundRequest, ['train', rate: number]>) {
 		case 'tap': return [synth.surfaceTap(request[1])];
 		case 'paper': return [synth.pageTurn(request[1])];
 		case 'book': return [synth.binding(request[1], request[2])];
+		case 'doorHardware': return [synth.doorHardware(request[1],request[2])];
 		case 'clock': return [synth.escapement(request[1])];
 		case 'switch': return [synth.lightSwitch(request[1])];
 		default: return [synth[request[0]]()];

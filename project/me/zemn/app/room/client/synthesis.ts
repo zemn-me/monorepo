@@ -400,6 +400,41 @@ export function runner() {
 	return finish(loop);
 }
 
+// Irregular stick-slip impulses excite the pin and hinge plate. Wrap the
+// resonator tails across the loop boundary so a held swing has no seam.
+export function hingeFriction() {
+	const out=samples(.5), length=Math.round(.4*sampleRate);
+	const pin=between(760,1060);
+	const modes:Mode[]=[[pin,.007,.5],[pin*1.91,.004,.21],[255,.009,.13]];
+	for(let t=0;t<.4;t+=between(.004,.011)) {
+		const load=(.65+.35*Math.cos(tau*t/.4))*between(.3,1);
+		impact(out,t,modes,load);
+		contact(out,t,.3*load,.002,2900);
+	}
+	for(let i=length;i<out.length;i++) out[i-length]=out[i-length]!+out[i]!;
+	return finish(out.subarray(0,length));
+}
+
+// The bevel scrapes across the keeper, then the spring drives the bolt
+// home just after the timber seats against the stop.
+export function doorHardware(closing:boolean,width:number) {
+	const out=samples(.37);
+	const metal:Mode[]=[[between(1400,1590),.008,.48],[between(2630,3020),.004,.23]];
+	if(closing) {
+		const scale=.9/Math.max(.55,Math.min(1.4,width));
+		const seat=between(.012,.024);
+		rub(out,0,seat,.20,3200);
+		impact(out,seat,[[93*scale,.031,.86],[192*scale,.021,.38],[410*scale,.014,.21]],1);
+		contact(out,seat,.8,.004,1600);
+		impact(out,seat+between(.009,.021),metal,.73);
+	} else {
+		impact(out,0,metal,.59);
+		rub(out,.003,.021,.26,2400);
+		impact(out,between(.018,.032),metal,.32);
+	}
+	return finish(out,6000);
+}
+
 export function drawerStop() {
 	const out = samples(0.33);
 	for (const [t, force] of [
