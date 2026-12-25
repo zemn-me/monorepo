@@ -7,7 +7,7 @@ import { buildPanelLight } from './panel-light.js';
 import { counterpane } from './house-textiles.js';
 import { buildObservatory, stormShutter } from './observatory.js';
 import { washroomAt, buildBathroom } from './bathroom.js';
-import { yardGate, openCourt, cellarStair, hallChimney, backStair, stairApproach, mainStair, courtLevel, eastWing, hallWidth, stairLanding, drawingRoomWindows, studyDoor, studyDepth, studyWidth, passage, fromStudy, placeAroundStudy, attic, wallPlate, roofProfile, gardenPeakRise, axis, porch, firstFloor, gableFront, gardenFront, groundFloor, hallDepth, wingWidth, houseOrigin, libraryPoint, tower, partitions, roomAt, storey } from './country-house-plan.js';
+import { hallBay, hallBayGlazingInset, hallBayPlanes, yardGate, openCourt, cellarStair, hallChimney, backStair, stairApproach, mainStair, courtLevel, eastWing, hallWidth, stairLanding, drawingRoomWindows, studyDoor, studyDepth, studyWidth, passage, fromStudy, placeAroundStudy, attic, wallPlate, roofProfile, gardenPeakRise, axis, porch, firstFloor, gableFront, gardenFront, groundFloor, hallDepth, wingWidth, houseOrigin, libraryPoint, tower, partitions, roomAt, storey } from './country-house-plan.js';
 import { doorway } from './doorway.js';
 import { indexSurface } from './rigid-parts.js';
 import { seasonalHeroes } from '#root/project/me/zemn/assets/seasonal-heroes/index.js';
@@ -668,6 +668,18 @@ test('installed lamps use shaded domestic candlepower at the shared study exposu
 	for (const press of switches) press();
 	for (const press of switches) press();
 	expect(effectiveCandlepowers()).toEqual(expected);
+});
+
+test('hall lighting begins on the inside of every projecting bay window',()=>{
+	const inside=(x:number,z:number)=>hallBayPlanes.every(({east,north,offset})=>east*x+north*z>=offset);
+	for(const [i,[endX,endZ]] of hallBay.slice(1).entries()) {
+		const [startX,startZ]=hallBay[i]!;
+		const {east,north}=hallBayPlanes[i]!;
+		const x=axis+(startX+endX)/2+east*hallBayGlazingInset;
+		const z=gardenFront+(startZ+endZ)/2+north*hallBayGlazingInset;
+		expect(inside(x-east*.02,z-north*.02)).toBe(false);
+		expect(inside(x+east*.02,z+north*.02)).toBe(true);
+	}
 });
 
 test('the installed pendant in each rendered chamber receives its rated bulb output', () => {
