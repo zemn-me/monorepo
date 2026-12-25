@@ -615,8 +615,8 @@ export function createRoomControls({
 		const hinge=door.leaf.localToWorld(door.hingePoint.clone());
 		const edge=door.latchPoint.clone();
 		movingFittings.set(door.leaf,dt=>door.advance(dt,(speed,event,opening)=>{
-			sound?.doorHinge(door,hinge,speed,!!opening);
-			if(event) sound?.doorHardware(door.leaf.localToWorld(edge.copy(door.latchPoint)),event==='seat',door.width,speed);
+			sound?.doorHinge(door,hinge,speed,!!opening,door.mechanics.mass);
+			if(event) sound?.doorHardware(door.leaf.localToWorld(edge.copy(door.latchPoint)),event==='seat',door.mechanics.width,door.mechanics.impactEnergy(speed),door.mechanics.mass);
 		}));
 		tapSolid(hit);
 	}

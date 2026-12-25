@@ -1,3 +1,4 @@
+import { oakLeafMass } from './door-mechanics.js';
 import { fitDoorLatch, hangDoor } from './house-door.js';
 import { batchRigidParts } from './rigid-parts.js';
 import * as T from 'three';
@@ -213,7 +214,7 @@ export function buildDoorway(
 	door.add(handle,reverse);
 	batchRigidParts(door);
 	fitDoorLatch(door,scene,0.45+width/2,0,1.05,brass,1);
-	hangDoor(door,0.91,0,Math.PI/2,true);
+	hangDoor(door,0.91,0,Math.PI/2,oakLeafMass(width,height,leafDepth,2*panelWidth*(.81+.915),.022),true);
 	door.traverse(part => {
 		if (!(part instanceof T.Mesh)) return;
 		part.receiveShadow = true;

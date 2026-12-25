@@ -1,3 +1,4 @@
+import { oakLeafMass } from './door-mechanics.js';
 import { soundsLike } from './contact-material.js';
 import { installPartitions, type HouseBake } from './partition-bake.js';
 import { joinBoxFaces } from './coplanar-boxes.js';
@@ -577,7 +578,7 @@ export function buildCountryHouse(garden: T.Group, { walnut, slate, stone, joine
 								strike.position.sub(leaf.position);
 								leaf.add(strike);
 							}
-							hangDoor(leaf,edge*w/2,0,edge*Math.PI/2);
+							hangDoor(leaf,edge*w/2,0,edge*Math.PI/2,oakLeafMass(w/2-.008,head-.014,.07));
 							house.add(leaf);
 						}
 						block(stone,s,head+0.072,-0.292,1.94,0.145,0.181);
@@ -602,7 +603,7 @@ export function buildCountryHouse(garden: T.Group, { walnut, slate, stone, joine
 						}
 						batchRigidParts(leaf);
 						fitDoorLatch(leaf,house,alongX ? -w : 0,alongX ? 0 : w,1.05,iron,sign);
-						hangDoor(leaf,alongX ? -w : 0,alongX ? 0 : w,(alongX ? -1 : 1)*sign*Math.PI/2);
+						hangDoor(leaf,alongX ? -w : 0,alongX ? 0 : w,(alongX ? -1 : 1)*sign*Math.PI/2,oakLeafMass(w,head-base,.07));
 						house.add(leaf);
 					}
 					for (const d of [-1,1]) block(stone, s+d*0.81, (base+head)/2, -0.07, 0.17, head-base, 0.32);

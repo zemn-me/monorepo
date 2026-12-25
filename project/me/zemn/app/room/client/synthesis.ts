@@ -437,27 +437,41 @@ export function hingeFriction() {
 
 // The bevel scrapes across the keeper, then the spring drives the bolt
 // home just after the timber seats against the stop.
-export function doorHardware(closing:boolean,width:number) {
+export function doorHardware(closing:boolean,width:number,energy:number,mass:number) {
 	const out=samples(.37);
 	const metal:Mode[]=[[between(1280,1570),.005,.36],[between(2540,3150),.003,.28]];
 	const scale=.9/Math.max(.55,Math.min(1.4,width));
 	const timber:Mode[]=[[between(97,123)*scale,.044,.86],[202*scale,.020,.31],[305*scale,.019,.4]];
 	if(closing) {
+		// At the free edge the effective mass is I / width² = mass / 3.
+		// With fixed stop compliance the compression time grows with sqrt(m).
+		const compression=Math.sqrt(mass/45);
 		const seat=between(.012,.024);
-		rub(out,0,seat,.20,3200);
+		const latch=samples(.37);
+		rub(latch,0,seat,.20,3200);
 		// A broad timber stop loads along its length. The initial crack
 		// excites the panel, then the jamb and the lock case answer it.
 		const jamb:Mode[]=[[between(76,91)*scale,.053,.60],[between(253,296)*scale,.032,.59],
 			[between(510,690)*scale,.020,.43],[between(830,980)*scale,.014,.26]];
 		impact(out,seat,timber,.62);
 		impact(out,seat,jamb,.85);
-		contact(out,seat,2.3,.007,8900);
+		contact(out,seat,2.3,.007*compression,Math.min(11000,8900/compression));
 		const bolt=seat+between(.023,.044);
-		impact(out,bolt,metal,.92);
-		contact(out,bolt,1.65,.004,8100);
+		impact(latch,bolt,metal,.92);
+		contact(latch,bolt,1.65,.004,8100);
 		const settle=bolt+between(.012,.036);
 		impact(out,settle,jamb,.45);
-		contact(out,settle,.85,.006,5700);
+		contact(out,settle,.85,.006*compression,5700/compression);
+		// Scale timber pressure by sqrt(impact energy) relative to a 45 kg
+		// leaf seating at 0.22 m/s at its edge. The latch has its own spring.
+		// Normalize at reference energy so normalization cannot erase mass.
+		damper(9600)(out);
+		damper(9600)(latch);
+		let peak=.001;
+		for(let i=0;i<out.length;i++) peak=Math.max(peak,Math.abs(out[i]!+latch[i]!));
+		const pressure=Math.sqrt(energy/(.5*(45/3)*.22**2));
+		for(let i=0;i<out.length;i++) out[i]=(.79/peak)*(pressure*out[i]!+latch[i]!);
+		return out;
 	} else {
 		// Play in the spindle comes up before the bright bolt release.
 		// The lightly loaded door panel receives very little impact here.
@@ -467,7 +481,8 @@ export function doorHardware(closing:boolean,width:number) {
 		rub(out,.004,release-.004,.23,4400);
 		impact(out,release,caseModes,1);
 		contact(out,release,1.15,.006,7800);
-		impact(out,release,timber,.078);
+		// For a given latch impulse the panel velocity scales as impulse / mass.
+		impact(out,release,timber,.078*45/mass);
 		for(let t=release+between(.018,.038),force=.43;force>.09;t+=between(.024,.054),force*=.56) {
 			impact(out,t,caseModes,force);
 			contact(out,t,force,.004,6200);

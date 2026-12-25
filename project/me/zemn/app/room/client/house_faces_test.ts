@@ -1,3 +1,4 @@
+import { doorMechanics, oakLeafMass } from './door-mechanics.js';
 import { hangDoor } from './house-door.js';
 import { joinBoxFaces } from './coplanar-boxes.js';
 import { installFixedLights } from './retained-shadows.js';
@@ -1526,11 +1527,16 @@ test('the bay has one walkable oak surface clear of the exterior flags',()=>{
 	expect(interior.floorAt(outside.x,outside.z,0)).toBeUndefined();
 });
 
+function settleDoor(door:ReturnType<typeof hangDoor>) {
+	for(let i=0;i<600;i++) if(!door.advance(1/60)) return;
+	throw new Error('Door spring did not settle');
+}
+
 function openDoor(part:T.Object3D) {
 	const door=part.userData.houseDoor;
 	if(door && !door.ajar) {
 		door.toggle();
-		door.advance(1);
+		settleDoor(door);
 	}
 }
 
@@ -1732,10 +1738,10 @@ test('bedrooms, reception rooms and service rooms have doors operable from eithe
 		const door=leaf.children[0]!.userData.houseDoor;
 		expect(door.ajar).toBe(false);
 		door.toggle();
-		door.advance(1);
+		settleDoor(door);
 		expect(Math.abs(leaf.rotation.y)).toBeCloseTo(Math.PI/2);
 		door.toggle();
-		door.advance(1);
+		settleDoor(door);
 		expect(leaf.rotation.y).toBeCloseTo(0);
 	}
 });
@@ -1921,8 +1927,24 @@ test('a passage door carries its spring bolt past the strike on the fixed jamb',
 	expect(bolt.getWorldPosition(new T.Vector3()).distanceTo(closed)).toBeCloseTo(0);
 });
 
+test('door audio uses hinge inertia and a frame-rate independent impact speed',()=>{
+	const width=.9, light=oakLeafMass(width,2,.03);
+	const thin=doorMechanics(width,light), heavy=doorMechanics(width,2*light);
+	expect(heavy.impactEnergy(1.2)).toBeCloseTo(2*thin.impactEnergy(1.2));
+	expect(heavy.frequencyRatio/thin.frequencyRatio).toBeCloseTo(1/Math.sqrt(2));
+	function seatSpeed(dt:number) {
+		const door=hangDoor(new T.Group(),width,0,Math.PI/2,light);
+		door.toggle(); door.advance(5); door.toggle();
+		let strike=0;
+		while(door.advance(dt,(speed,event)=>{if(event==='seat') strike=speed;})) {}
+		return strike;
+	}
+	expect(seatSpeed(1/30)).toBeGreaterThan(0);
+	expect(seatSpeed(1/30)).toBeCloseTo(seatSpeed(1/144),4);
+});
+
 test('door audio follows a fresh opening pace through the whole swing',()=>{
-	const leaf=new T.Group(), door=hangDoor(leaf,.9,0,Math.PI/2);
+	const leaf=new T.Group(), door=hangDoor(leaf,.9,0,Math.PI/2,45);
 	const random=jest.spyOn(Math,'random');
 	try {
 		for(const [draw,time] of [[0,.19],[.999,.55]] as const) {
@@ -1932,7 +1954,7 @@ test('door audio follows a fresh opening pace through the whole swing',()=>{
 			expect(leaf.rotation.y/(Math.PI/2)).toBeCloseTo(.9,2);
 			door.advance(3);
 			door.toggle();
-			door.advance(1);
+			settleDoor(door);
 		}
 		expect(random).toHaveBeenCalledTimes(2);
 	} finally {
@@ -1941,7 +1963,7 @@ test('door audio follows a fresh opening pace through the whole swing',()=>{
 });
 
 test('door audio follows hinge motion and contacts the keeper only at the frame',()=>{
-	const door=hangDoor(new T.Group(),.9,0,Math.PI/2);
+	const door=hangDoor(new T.Group(),.9,0,Math.PI/2,45);
 	const contacts:string[]=[];
 	let lastSpeed=0;
 	const listen=(speed:number,event?:string)=>{
