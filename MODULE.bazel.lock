@@ -9671,58 +9671,58 @@
         },
         {
           "importpath": "github.com/aws/aws-sdk-go-v2",
-          "sha256": "f29b2ac396cdf97f0d5e5e2acc66e9566f8b9926308089aaae5e2605cadf5164",
-          "version": "v1.51.1"
+          "sha256": "604e881e8a4a1a14eaaf947ebfa19e64ba2d43dcaccc789381311a7e8ecc4e65",
+          "version": "v1.51.2"
         },
         {
           "importpath": "github.com/aws/aws-sdk-go-v2/config",
-          "sha256": "8b95f4553f9df2ecd9aade15dfa262c663f8b4d2e273fbbcc608ade4441c1a32",
-          "version": "v1.34.2"
+          "sha256": "68351ee6ef3d8152172d6a066df6429c2916fe021c01ddcefe584e4e322e6d92",
+          "version": "v1.34.3"
         },
         {
           "importpath": "github.com/aws/aws-sdk-go-v2/credentials",
-          "sha256": "d12594ef821146018cf7b9f7785ce5ad34f2d70eec15a02f12218194bcb51247",
-          "version": "v1.22.2"
+          "sha256": "a257a69e47000089bbfb711582b39d8f7fcda31f48bcd907d944851662aba9ca",
+          "version": "v1.22.3"
         },
         {
           "importpath": "github.com/aws/aws-sdk-go-v2/feature/dynamodb/attributevalue",
-          "sha256": "37884122554e97d81f1737963915dc7b11e0d31afcb42dd2eef7396eb812343a",
-          "version": "v1.21.32"
+          "sha256": "3d0c073bd3819480a90e940256b5b62c9d24cc258af03e0caba8198a43d81ded",
+          "version": "v1.21.33"
         },
         {
           "importpath": "github.com/aws/aws-sdk-go-v2/service/cloudwatchlogs",
-          "sha256": "e692f0ee2674b054700f9e23446b2ff7be8840f925a3eb61e14553251e3a6710",
-          "version": "v1.96.0"
+          "sha256": "711e5417bfd4997832c6b69b1a06e0e4749763957b4769272fdef9797393f6ee",
+          "version": "v1.96.1"
         },
         {
           "importpath": "github.com/aws/aws-sdk-go-v2/service/dynamodb",
-          "sha256": "234f2e4294c9528fcec07c8eb3f3848ec6b2011f9fd2fbc5357fd29e3ebf4307",
-          "version": "v1.76.2"
+          "sha256": "66313a3a83b2a381947156e32b72750c6d9e6011592f473f054e3814b955f3a7",
+          "version": "v1.76.3"
         },
         {
           "importpath": "github.com/aws/aws-sdk-go-v2/service/kms",
-          "sha256": "115350cfbe60a59db578296f48eb2c4932bad7c2164c59dcdfa664e48624fe68",
-          "version": "v1.65.2"
+          "sha256": "5454ec5115a1f7f355c66f28adc91ab1e836a530fbe4611ce896980d73098883",
+          "version": "v1.66.0"
         },
         {
           "importpath": "github.com/aws/aws-sdk-go-v2/service/lambda",
-          "sha256": "389ceee55316d4f2a9f11b53391d5fc788bda56df8b95f955db2a9f5ca42cb69",
-          "version": "v1.122.1"
+          "sha256": "304ea66b751f45b2a2f1fc333da5ec5ee9f5d9deef2f9434c8df44bb27ccde44",
+          "version": "v1.122.2"
         },
         {
           "importpath": "github.com/aws/aws-sdk-go-v2/service/s3",
-          "sha256": "e069935906749cf32a002a8cda7aa1d0efb19d29f4ba94e7fdb416648b9f46c0",
-          "version": "v1.119.2"
+          "sha256": "aed0ca4fad311365260a9f8f04cbbdc9409c2737d5231422ad8d38eae9e5f27a",
+          "version": "v1.119.3"
         },
         {
           "importpath": "github.com/aws/aws-sdk-go-v2/service/sqs",
-          "sha256": "6cc72d8d7d58655d9bf425cca157f1ccb0b55511cd6fa6435ecfd6265a9a41eb",
-          "version": "v1.55.2"
+          "sha256": "9bf9d5d74d8b0b0b14c5a8a2d4ea750fb52f8db9125fde560a85e67e9393ab4f",
+          "version": "v1.55.3"
         },
         {
           "importpath": "github.com/aws/aws-sdk-go-v2/service/sts",
-          "sha256": "31760bd8346a543c942ea159cbbcda567f5ebbe41e7d0b5acfedb0f901ffee19",
-          "version": "v1.57.2"
+          "sha256": "5fedd910f473844fe3df5745854dfe46030a2ad932865b3afdf42d713e19bd53",
+          "version": "v1.57.3"
         },
         {
           "importpath": "github.com/aws/smithy-go",
@@ -9946,73 +9946,73 @@
         },
         {
           "importpath": "github.com/aws/aws-sdk-go-v2/aws/protocol/eventstream",
-          "sha256": "c83a71a6a86c1e5e021c80a6e479944636067d0b4f436081c0fef1d69a012e2b",
-          "version": "v1.8.1"
+          "sha256": "bd435756eb46ddb48e3678f0bf52a4a48d7b5ede712d064366cd273914cd2592",
+          "version": "v1.8.2"
         },
         {
           "importpath": "github.com/aws/aws-sdk-go-v2/feature/ec2/imds",
-          "sha256": "9df93e527076dcb52aaec04818d863bf726a6d001635a48718a7968480a8b83c",
-          "version": "v1.20.16"
+          "sha256": "477cd9b4fd3ec3f248dbb261fff8a0f2230dda52395e757717f405e9550c68de",
+          "version": "v1.20.17"
         },
         {
           "importpath": "github.com/aws/aws-sdk-go-v2/internal/configsources",
-          "sha256": "703f01f47894fddc00ffda0a0ed3e7d64e7d21167e239a095a1535dcb7acc115",
-          "version": "v1.5.19"
+          "sha256": "63b776c8a88871ef304e8848a73b682a2cffbc56198ea8b45b62cace7c655cc1",
+          "version": "v1.5.20"
         },
         {
           "importpath": "github.com/aws/aws-sdk-go-v2/internal/endpoints/v2",
-          "sha256": "aa8f8c3f41424e46b7a19f839e9fe3f77b3aef432185e1afe83adfeccd9e1013",
-          "version": "v2.8.19"
+          "sha256": "59d4657cc92e0437b179da8e9ebb969749037165bcc296e15ccec225e77fe500",
+          "version": "v2.8.20"
         },
         {
           "importpath": "github.com/aws/aws-sdk-go-v2/internal/v4a",
-          "sha256": "44a71d18bbd4a4a208c733c7fa93e1fd2b8be1dadb32103238bd2c7c8d05d70f",
-          "version": "v1.5.19"
+          "sha256": "cb1ba9a4d308e1b80c7c9f110d6dcdb017920c0158b2c62d3c1e632f8ed0b1a6",
+          "version": "v1.5.20"
         },
         {
           "importpath": "github.com/aws/aws-sdk-go-v2/service/dynamodbstreams",
-          "sha256": "54b1391f09a3ce5e1d94b305c7ffa9501f4fc5762998522bebfc3c3b0db128c2",
-          "version": "v1.50.2"
+          "sha256": "c38c6ec837cb3348cf586db2be13bd61c2d9bec5fc96cbfc9d000c5c751821ab",
+          "version": "v1.50.3"
         },
         {
           "importpath": "github.com/aws/aws-sdk-go-v2/service/internal/accept-encoding",
-          "sha256": "a9cbf60b897e32adfe415c8cf9b876ff8eed109c4fef324b734ea1b80cb6644f",
-          "version": "v1.13.31"
+          "sha256": "be53b75c59a8f187735be38a95cb86be527d320c710533a923c8daff954902bd",
+          "version": "v1.13.32"
         },
         {
           "importpath": "github.com/aws/aws-sdk-go-v2/service/internal/checksum",
-          "sha256": "d07810fe8bfc588976ac28303012568f8b8c96ad751d4f368d31d296aa1994af",
-          "version": "v1.11.20"
+          "sha256": "1e56c3fdcab0cee2ad0bb85e22cb4d6a1c2885b72ec54b098810e23472db1a1c",
+          "version": "v1.11.21"
         },
         {
           "importpath": "github.com/aws/aws-sdk-go-v2/service/internal/endpoint-discovery",
-          "sha256": "af192d49be13daa8a1454650a6388a1df0dcd389ec4829d142cbfcf4c89fee26",
-          "version": "v1.13.19"
+          "sha256": "9aee4d3fc6c78472e3b88382c417d2c4c86ffe7bc3ab6f5402eb3f161dfe6060",
+          "version": "v1.13.20"
         },
         {
           "importpath": "github.com/aws/aws-sdk-go-v2/service/internal/presigned-url",
-          "sha256": "e188e5a3b37f34f426dd7475f26997b9bb2d98009e31cf77b528445c434e9419",
-          "version": "v1.14.19"
+          "sha256": "23a134fba16a9ae79fbac2dd67d20ab6e06de0c7debb9caaa5d478e877b4869d",
+          "version": "v1.14.20"
         },
         {
           "importpath": "github.com/aws/aws-sdk-go-v2/service/internal/s3shared",
-          "sha256": "821e26c4a62b09428791878597add35574125e7f94e370cf04000213324a837e",
-          "version": "v1.21.1"
+          "sha256": "b568b82abcb3058cb67708127b78961b647556c496e429984d1c9ace13ae4e16",
+          "version": "v1.21.2"
         },
         {
           "importpath": "github.com/aws/aws-sdk-go-v2/service/signin",
-          "sha256": "7d31a6a220df82f9f7501ef69d1563f1a5f585e464855329691ae4b0f3d808c4",
-          "version": "v1.16.2"
+          "sha256": "72c867b892bf9d66733eb8b5f4963379ba6a9b2172fa40150f482a0b78e476d3",
+          "version": "v1.16.3"
         },
         {
           "importpath": "github.com/aws/aws-sdk-go-v2/service/sso",
-          "sha256": "872fec8c6ebe02c2f09cb2e578d9e7efc88d027638ee82767eb9b60d911eb6b9",
-          "version": "v1.41.2"
+          "sha256": "1ebaaf2378f98003fabc631baefd90cae76d9c3a553af45bca77ce8e9b10fa67",
+          "version": "v1.41.3"
         },
         {
           "importpath": "github.com/aws/aws-sdk-go-v2/service/ssooidc",
-          "sha256": "d5913601222ebaf6537aa2b1a2434e2063a0623f6473b6da1183012ca8d171bc",
-          "version": "v1.46.2"
+          "sha256": "945d52346671089df5ec7d12956d724f925912f60d973883ca1078a9557f5484",
+          "version": "v1.46.3"
         },
         {
           "importpath": "github.com/bahlo/generic-list-go",
