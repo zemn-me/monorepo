@@ -1,8 +1,7 @@
 import * as T from 'three';
 
 // Sources, optional six-coordinate bounds, and the grid use the same axes.
-export function bakeFixtureVisibility({scene, grid:g, sources, bits=sources.map((_,i)=>i),
-	spans=[], toGrid=p=>p, exclude=()=>false, excludeMaterial=()=>false}) {
+export function fixtureTracer({scene, toGrid=p=>p, exclude=()=>false, excludeMaterial=()=>false}) {
 	scene.updateMatrixWorld(true);
 	const triangles = [];
 	const matrix = new T.Matrix4();
@@ -23,6 +22,8 @@ export function bakeFixtureVisibility({scene, grid:g, sources, bits=sources.map(
 					const points = [0,1,2].map(j => verts[g.index ? g.index.getX(k+j) : k+j]);
 					const tri = new T.Triangle(...points);
 					if (tri.getArea() < 0.0001) continue;
+					const colour = part.material.color;
+					tri.albedo = colour ? Math.min(0.8,0.2126*colour.r+0.7152*colour.g+0.0722*colour.b) : 0.45;
 					tri.bounds = new T.Box3().setFromPoints(points);
 					tri.centre = tri.bounds.getCenter(new T.Vector3());
 					triangles.push(tri);
@@ -57,6 +58,35 @@ export function bakeFixtureVisibility({scene, grid:g, sources, bits=sources.map(
 		}
 		return false;
 	}
+	// Find the nearest fixed surface for diffuse transport. Keep segment
+	// visibility separate so direct shadow rays can still stop at the first hit.
+	function surface(origin,direction,range) {
+		ray.set(origin,direction);
+		let nearest=range*range, surface;
+		function search(node) {
+			if (!node.bounds.containsPoint(origin) && (!ray.intersectBox(node.bounds,hit) ||
+				hit.distanceToSquared(origin)>=nearest)) return;
+			if (!node.items) { search(node.left); search(node.right); return; }
+			for (const triangle of node.items) {
+				if (!ray.intersectTriangle(triangle.a,triangle.b,triangle.c,false,hit)) continue;
+				const distance=hit.distanceToSquared(origin);
+				if (distance<0.000001 || distance>=nearest) continue;
+				surface=triangle;
+				nearest=distance;
+			}
+		}
+		search(root);
+		if (!surface) return;
+		const normal=surface.getNormal(new T.Vector3());
+		if (normal.dot(direction)>0) normal.negate();
+		return {point:origin.clone().addScaledVector(direction,Math.sqrt(nearest)),normal,albedo:surface.albedo};
+	}
+	return {ray, blocked:distance=>blocked(root,distance), surface};
+}
+
+export function bakeFixtureVisibility(options) {
+	const {grid:g,sources,bits=sources.map((_,i)=>i),spans=[]}=options;
+	const {ray,blocked}=options.tracer ?? fixtureTracer(options);
 	const headers=g.columns*g.levels*g.rows, bricks=new Map();
 	if(Math.max(...bits)>=23) throw new Error('A chamber exceeds the 23 bits available per receiver');
 	const cellOrigin=[g.west,g.bottom,g.south], dimensions=[4*g.columns,4*g.levels,4*g.rows];
@@ -71,7 +101,7 @@ export function bakeFixtureVisibility({scene, grid:g, sources, bits=sources.map(
 			const d=ray.direction.lengthSq();
 			if(d<0.0001 || (!spans[i] && d>7.2**2)) continue;
 			ray.direction.divideScalar(Math.sqrt(d));
-			if(!blocked(root,d)) continue;
+			if(!blocked(d)) continue;
 			const index=(x>>2)+g.columns*((y>>2)+g.levels*(z>>2));
 			let brick=bricks.get(index);
 			if(!brick) bricks.set(index,brick=new Uint32Array(64));

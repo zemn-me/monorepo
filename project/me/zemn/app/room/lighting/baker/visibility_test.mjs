@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import * as T from 'three';
-import { bakeFixtureVisibility } from './visibility.mjs';
+import { bakeFixtureVisibility,fixtureTracer } from './visibility.mjs';
 
 const wall = new T.Mesh(new T.BoxGeometry(0.1,4,4),new T.MeshBasicMaterial());
 wall.position.set(2,2,2);
@@ -16,3 +16,10 @@ for (let z=0;z<4;z++) for (let y=0;y<4;y++) for (let x=0;x<4;x++) {
 	assert.equal(mask,x<2 ? 2 : 1);
 }
 assert.deepEqual(bakeFixtureVisibility({...config,exclude:p=>p===wall}),Buffer.alloc(4));
+
+const tracer=fixtureTracer({scene});
+const face=tracer.surface(new T.Vector3(0.5,1.5,1.5),new T.Vector3(1,0,0),4);
+assert.ok(Math.abs(face.point.x-1.95)<1e-6);
+assert.equal(face.normal.x,-1);
+assert.ok(face.albedo>0 && face.albedo<1);
+assert.equal(tracer.surface(new T.Vector3(0.5,1.5,1.5),new T.Vector3(-1,0,0),4),undefined);
