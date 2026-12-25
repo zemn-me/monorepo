@@ -5,7 +5,22 @@ import { studyWindows } from './room-dimensions.js';
 import { buildSashWindow } from './sash-window.js';
 import { createSceneWorkshop } from './scene-workshop.js';
 import { bakeStudyContacts } from './surface-contact.js';
-import { buildWindowWeather } from './window-weather.js';
+import { buildWindowWeather, directSunColour } from './window-weather.js';
+
+test('the direct beam reddens with atmospheric path length and aerosol loading',()=>{
+	const colour=(height:number,mist:number)=>directSunColour(new T.Color(),height,mist);
+	const noon=colour(1,0),low=colour(0.1,0),horizon=colour(0,0),hazy=colour(0.1,1);
+	for(const c of [noon,low,horizon,hazy]) {
+		expect(c.r).toBe(1);
+		expect(c.g).toBeLessThan(c.r);
+		expect(c.b).toBeLessThan(c.g);
+		expect(c.b).toBeGreaterThan(0);
+	}
+	expect(low.b).toBeLessThan(noon.b);
+	expect(horizon.b).toBeLessThan(low.b);
+	expect(hazy.g).toBeLessThan(low.g);
+	expect(colour(-1,0)).toEqual(horizon);
+});
 
 test('fixed lighting repaints both contact fields, both sash images and every reflection face after each loss', () => {
 	const scene = new T.Scene(), texture = new T.Texture();
@@ -38,8 +53,9 @@ test('fixed lighting repaints both contact fields, both sash images and every re
 	const contacts = bakeStudyContacts(renderer, workshop, [floor], {x:0, z:0, height:1, width:1, depth:1, material:blotter}, [inkstand], [foot]);
 	const finish = floor.onBeforeCompile;
 	const targets: T.Object3D[] = [], windows = studyWindows.map(opening => buildSashWindow(workshop, targets, opening));
+	const sun=new T.DirectionalLight();
 	const weather = buildWindowWeather(workshop, renderer, [new T.PointLight(),new T.PointLight(),new T.PointLight(),new T.PointLight()],
-		() => {}, new T.DirectionalLight(), new T.HemisphereLight(), new T.Color(), windows, targets,
+		() => {}, sun, new T.HemisphereLight(), new T.Color(), windows, targets,
 		{apple:new T.Group(),birch:new T.Group(),spruce:new T.Group()},
 		{grass:texture,fields:texture,hay:texture,fieldwork:texture,haycut:texture,lunarAlbedo:texture,bankStone:texture,bankStoneNormal:texture,path:texture,grassNormal:texture,pathNormal:texture,
 			boards:texture,slate:texture,stone:texture,wood:texture,brick:texture,brickNormal:texture,woodland:{bare:texture,leaf:texture,thorn:texture}});
@@ -80,6 +96,8 @@ test('fixed lighting repaints both contact fields, both sash images and every re
 		const date=new Date('2026-12-15T'+hour+'Z');
 		weather.updateClimate(date,{zone:'Europe/London',season:winter},now,'Local','Clear');
 		weather.advance(now+2000,widths);
+		const sky=scene.getObjectByName('Solar sky') as T.Mesh<T.BufferGeometry,T.ShaderMaterial>;
+		expect(sky.material.uniforms.sunColor!.value).toEqual(sun.color);
 		return windowsills.map(light=>({colour:light.color.clone(), intensity:light.intensity}));
 	}
 	const dawn=westernLight('07:55',10_000), dusk=westernLight('15:55',20_000);
