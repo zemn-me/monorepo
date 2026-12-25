@@ -18,8 +18,8 @@ importers:
         specifier: 15.1.0
         version: 15.1.0(commander@15.1.0)
       '@hookform/resolvers':
-        specifier: 7.0.25
-        version: 7.0.25(@standard-schema/spec@1.1.0)(ajv-formats@3.0.1(ajv@8.20.0))(ajv@8.20.0)(react-hook-form@7.94.0(@types/react@19.3.4)(react@19.3.1))(typanion@3.14.0)(valibot@1.5.0(typescript@7.1.2))(zod@4.6.7)
+        specifier: 7.0.26
+        version: 7.0.26(@standard-schema/spec@1.1.0)(ajv-formats@3.0.1(ajv@8.20.0))(ajv@8.20.0)(react-hook-form@7.94.0(@types/react@19.3.4)(react@19.3.1))(typanion@3.14.0)(valibot@1.5.0(typescript@7.1.2))(zod@4.6.7)
       '@jest/globals':
         specifier: 30.5.2
         version: 30.5.2
@@ -1470,8 +1470,8 @@ packages:
     resolution: {integrity: sha512-7bQW+gkKa2kKZPeJf6+c6gFK9ARxQfn+FKy9ScTBppyKRWH2KzsmweXUoklqeEiHiNVWaeP5csIdsNq6w7QhzA==}
     engines: {node: '>=12.20'}
 
-  '@hookform/resolvers@7.0.25':
-    resolution: {integrity: sha512-sC3RennrJRsos764wuWyEV59mgXaiGJHuBJmjqtjT8wEFsdBucNA9LGDzzjM5v61hSD5MfOGrPhuucZ5U53lnA==}
+  '@hookform/resolvers@7.0.26':
+    resolution: {integrity: sha512-vPU1hFNXVy3/5BVYpfSy2qyk0bbH+riBT5aDUcFBkaHpvcwjoLYkX+CGBgPEni4v1j1ARVBvquXRxHZd1twlFw==}
     peerDependencies:
       '@standard-schema/spec': ^1.0.0
       '@vinejs/vine': ^2.0.0 || ^3.0.0 || ^4.0.0
@@ -10335,7 +10335,7 @@ snapshots:
 
   '@gwhitney/detect-indent@7.0.1': {}
 
-  '@hookform/resolvers@7.0.25(@standard-schema/spec@1.1.0)(ajv-formats@3.0.1(ajv@8.20.0))(ajv@8.20.0)(react-hook-form@7.94.0(@types/react@19.3.4)(react@19.3.1))(typanion@3.14.0)(valibot@1.5.0(typescript@7.1.2))(zod@4.6.7)':
+  '@hookform/resolvers@7.0.26(@standard-schema/spec@1.1.0)(ajv-formats@3.0.1(ajv@8.20.0))(ajv@8.20.0)(react-hook-form@7.94.0(@types/react@19.3.4)(react@19.3.1))(typanion@3.14.0)(valibot@1.5.0(typescript@7.1.2))(zod@4.6.7)':
     dependencies:
       '@standard-schema/utils': 0.3.0
       react-hook-form: 7.94.0(@types/react@19.3.4)(react@19.3.1)
