@@ -404,12 +404,17 @@ export function runner() {
 // resonator tails across the loop boundary so a held swing has no seam.
 export function hingeFriction() {
 	const out=samples(.5), length=Math.round(.4*sampleRate);
-	const pin=between(760,1060);
-	const modes:Mode[]=[[pin,.007,.5],[pin*1.91,.004,.21],[255,.009,.13]];
-	for(let t=0;t<.4;t+=between(.004,.011)) {
-		const load=(.65+.35*Math.cos(tau*t/.4))*between(.3,1);
-		impact(out,t,modes,load);
-		contact(out,t,.3*load,.002,2900);
+	const pin=between(370,580);
+	const modes:Mode[]=[[pin,.004,.38],[pin*2.13,.002,.12],[between(160,220),.012,.48]];
+	// A worn patch grips for a few degrees, then releases. A steady
+	// pulse train throughout the swing sounds like a small motor.
+	for(let patch=between(.01,.06);patch<.4;patch+=between(.09,.17)) {
+		const duration=between(.024,.074);
+		for(let t=patch;t<Math.min(.4,patch+duration);t+=between(.003,.013)) {
+			const load=Math.sin(Math.PI*(t-patch)/duration)*between(.4,1);
+			impact(out,t,modes,load);
+			contact(out,t,load,.003,2100);
+		}
 	}
 	for(let i=length;i<out.length;i++) out[i-length]=out[i-length]!+out[i]!;
 	return finish(out.subarray(0,length));
@@ -419,18 +424,23 @@ export function hingeFriction() {
 // home just after the timber seats against the stop.
 export function doorHardware(closing:boolean,width:number) {
 	const out=samples(.37);
-	const metal:Mode[]=[[between(1400,1590),.008,.48],[between(2630,3020),.004,.23]];
+	const metal:Mode[]=[[between(1280,1570),.005,.36],[between(2540,3150),.003,.28]];
+	const scale=.9/Math.max(.55,Math.min(1.4,width));
+	const timber:Mode[]=[[between(97,123)*scale,.044,.86],[202*scale,.020,.31],[305*scale,.019,.4]];
 	if(closing) {
-		const scale=.9/Math.max(.55,Math.min(1.4,width));
 		const seat=between(.012,.024);
 		rub(out,0,seat,.20,3200);
-		impact(out,seat,[[93*scale,.031,.86],[192*scale,.021,.38],[410*scale,.014,.21]],1);
-		contact(out,seat,.8,.004,1600);
+		impact(out,seat,timber,1);
+		contact(out,seat,.94,.006,4400);
 		impact(out,seat+between(.009,.021),metal,.73);
 	} else {
-		impact(out,0,metal,.59);
-		rub(out,.003,.021,.26,2400);
-		impact(out,between(.018,.032),metal,.32);
+		const catchTime=between(.025,.052);
+		impact(out,0,timber,.39);
+		impact(out,0,metal,.48);
+		rub(out,.003,catchTime-.003,.33,3300);
+		impact(out,catchTime,metal,.64);
+		contact(out,catchTime,.86,.004,7300);
+		impact(out,catchTime+between(.006,.018),timber,.55);
 	}
 	return finish(out,6000);
 }
