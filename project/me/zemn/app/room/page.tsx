@@ -1,3 +1,4 @@
+import { fixtureDepth as fixtureDepthUrl } from './lighting/assets.js';
 import { Suspense } from 'react';
 import { Await, type ClientLoaderFunctionArgs, useLoaderData } from 'react-router';
 import * as assets from './assets.js';
@@ -13,12 +14,13 @@ export function links() {
 }
 
 async function prepareRoom(signal: AbortSignal) {
-	const [{ createReadingRoom }, { createStudyAudio }] = await Promise.all([
+	const [{ createReadingRoom }, { createStudyAudio },fixtureDepth] = await Promise.all([
 		import('./client/room.js'),
 		import('./client/room-audio.js'),
+		readBake(fixtureDepthUrl,signal),
 	]);
 	signal.throwIfAborted();
-	return { createReadingRoom, createStudyAudio };
+	return { createReadingRoom, createStudyAudio,fixtureDepth };
 }
 
 export function clientLoader({ request }: ClientLoaderFunctionArgs) {
@@ -37,4 +39,24 @@ export default function Page() {
 			<Await resolve={runtime}>{prepared => <Room {...prepared} />}</Await>
 		</Suspense>
 	);
+}
+async function readBake(url:string,signal:AbortSignal) {
+	const response=await fetch(url,{signal});
+	if(!response.ok) throw new Error('House bake unavailable');
+	// The build emits google.protobuf.BytesValue. Slice the Blob before
+	// materializing the aligned buffer used by the renderer's typed arrays.
+	const message=await response.blob();
+	const header=new Uint8Array(await message.slice(0,6).arrayBuffer());
+	if(header[0]===0x0a) {
+		let size=0;
+		for(let i=1;i<header.length;i++) {
+			const byte=header[i]!;
+			size+=(byte&127)*2**(7*(i-1));
+			if(byte<128) {
+				if(message.size===i+1+size) return message.slice(i+1).arrayBuffer();
+				break;
+			}
+		}
+	}
+	throw new Error('Invalid room bake message');
 }

@@ -57,8 +57,9 @@ export function RoomFallback() {
 	return <Loading languages={roomLanguages(useLocale(), useLocalTimeZone())} />;
 }
 
-export function Room({ createReadingRoom, createStudyAudio }: {
+export function Room({ createReadingRoom, createStudyAudio, fixtureDepth }: {
 	createReadingRoom: typeof import('./client/room.js').createReadingRoom;
+	fixtureDepth:ArrayBuffer;
 	createStudyAudio: typeof import('./client/room-audio.js').createStudyAudio;
 }) {
 	const returnToSite = useReturnToSite();
@@ -201,7 +202,7 @@ export function Room({ createReadingRoom, createStudyAudio }: {
 					shield: shield.current,
 					profile: data.profile,
 					languages,
-					getEnvironment,
+					fixtureDepth, getEnvironment,
 					onFirstFrame: () => {
 						if (!signal.aborted) setEntrance('ready');
 					},
@@ -313,7 +314,7 @@ export function Room({ createReadingRoom, createStudyAudio }: {
 			lifetime.abort();
 			active?.abort();
 		};
-	}, [ready, returnToSite, queryClient, draft, createReadingRoom, createStudyAudio]);
+	}, [ready, returnToSite, queryClient, draft, createReadingRoom, createStudyAudio, fixtureDepth]);
 
 	const loading = <Loading languages={languages} />;
 	return (

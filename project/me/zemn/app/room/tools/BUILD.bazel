@@ -4,6 +4,12 @@ load("//py:rules.bzl", "py_binary", "py_library")
 load("//ts:rules.bzl", "ts_project")
 
 py_binary(
+    name = "bake_message",
+    srcs = ["bake_message.py"],
+    visibility = ["//project/me/zemn/app/room/lighting:__pkg__"],
+)
+
+py_binary(
     name = "star_catalogue",
     srcs = ["star_catalogue.py"],
     visibility = [
@@ -21,6 +27,7 @@ py_binary(
 py_library(
     name = "tools",
     srcs = [
+        "bake_message.py",
         "star_catalogue.py",
         "surfaces.py",
     ],

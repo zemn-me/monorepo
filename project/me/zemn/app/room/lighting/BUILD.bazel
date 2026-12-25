@@ -1,0 +1,89 @@
+load("//bzl:rules.bzl", "bazel_lint")
+
+# gazelle:resolve typescript ../client/architecture.js //project/me/zemn/app/room/client
+# gazelle:resolve typescript ../client/baked-local-lights.js //project/me/zemn/app/room/client
+# gazelle:resolve typescript ../client/study-fittings.js //project/me/zemn/app/room/client
+# gazelle:resolve typescript ../client/seasonal-gallery.js //project/me/zemn/app/room/client
+# gazelle:resolve typescript ../client/scene-workshop.js //project/me/zemn/app/room/client
+
+load("//js:rules.bzl", "js_binary", "js_test")
+load("//ts:rules.bzl", "ts_project")
+load("//ts/remix:public_assets.bzl", "hashed_public_assets")
+
+js_binary(
+    name = "trace",
+    data = [
+        ":trace_sources",
+        "//:node_modules/sharp",
+        "//:node_modules/three",
+        "//project/me/zemn/app/room/client",
+        "//project/me/zemn/app/room/lighting/baker:visibility_mjs",
+    ],
+    entry_point = "trace.js",
+)
+
+genrule(
+    name = "bake",
+    srcs = [
+        "//project/me/zemn/assets/kenwood:kenwood_media_sources_jpg",
+        "//project/me/zemn/assets/kenwood_snow:kenwood_snow_video_sources_jpg",
+        "//project/me/zemn/assets/mist_on_the_hills:mist_on_the_hills_video_sources_jpg",
+    ],
+    outs = ["fixture-depth.bin"],
+    cmd = """
+        posters=()
+        for poster in $(SRCS); do posters+=("$$PWD/$$poster"); done
+        BAZEL_BINDIR=$(BINDIR) $(execpath :trace) "$${posters[@]}" > $@
+    """,
+    tools = [":trace"],
+)
+
+genrule(
+    name = "bake_message",
+    srcs = [":fixture-depth.bin"],
+    outs = ["fixture-depth.protobuf"],
+    cmd = "$(execpath //project/me/zemn/app/room/tools:bake_message) $< > $@",
+    tools = ["//project/me/zemn/app/room/tools:bake_message"],
+)
+
+hashed_public_assets(
+    name = "fixture_visibility",
+    outs = ["assets.ts"],
+    assets = {":fixture-depth.protobuf": "fixtureDepth"},
+    public_dir = "sha256",
+)
+
+ts_project(
+    name = "lighting",
+    srcs = [":fixture_visibility_generated"],
+    visibility = ["//project/me/zemn/app/room:__pkg__"],
+)
+
+js_test(
+    name = "depth_test",
+    data = [
+        ":trace_sources",
+        ":fixture-depth.bin",
+        "//:node_modules/three",
+        "//project/me/zemn/app/room/client",
+    ],
+    entry_point = "depth_test.js",
+)
+
+bazel_lint(
+    name = "bazel_lint",
+    srcs = ["BUILD.bazel"],
+)
+
+ts_project(
+    name = "trace_sources",
+    srcs = ["depth_test.ts", "lamp-depth.ts", "trace.ts"],
+    deps = [
+        "//:node_modules/@types/node",
+        "//:node_modules/@types/three",
+        "//:node_modules/sharp",
+        "//:node_modules/three",
+        "//project/me/zemn/app/room/client",
+        "//project/me/zemn/app/room/lighting/baker:visibility_mjs",
+    ],
+)

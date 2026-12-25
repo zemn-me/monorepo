@@ -187,18 +187,7 @@ export function buildGrateFire(w: SceneWorkshop, x: number, front: number) {
 	const spill = new T.SpotLight(0xff9c46, 0, 3.5, 1.22, 0.6, 1);
 	spill.position.copy(glow.position);
 	spill.target.position.set(x, 0.04, front - 0.52);
-	spill.castShadow = true;
-	spill.shadow.mapSize.set(512, 512);
-	spill.shadow.camera.near = 0.025;
-	spill.shadow.bias = -0.0003;
-	spill.shadow.autoUpdate = false;
-	spill.shadow.needsUpdate = true;
-	// Extinguish via intensity. Removing a light from the scene light list
-	// would relink every lit material while the visitor is moving.
-	flame.addEventListener('dispose', () => spill.dispose());
-	w.scene.add(spill, spill.target);
-	let shadowLit = false;
-	w.scene.add(glow);
+	w.scene.add(glow,spill,spill.target);
 	let strength = 0;
 	return {
 		position,
@@ -217,8 +206,6 @@ export function buildGrateFire(w: SceneWorkshop, x: number, front: number) {
 			flame.uniforms.strength!.value = strength;
 			embers.emissiveIntensity =
 				strength * (1 + 0.18 * draught.heat) * (1.35 + 0.12 * Math.sin(time * 1.9));
-			if (lit && !shadowLit) spill.shadow.needsUpdate = true;
-			shadowLit = lit;
 			glow.intensity =
 				strength *
 				(1.6 + 0.22 * draught.heat +

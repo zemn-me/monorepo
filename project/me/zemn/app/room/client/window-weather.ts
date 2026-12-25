@@ -289,6 +289,7 @@ export function buildWindowWeather(
 		terrainHeight: garden.terrainHeight,
 		birdPerches: garden.birdPerches,
 		surfaceAt: garden.surfaceAt,
+		solarGlare:garden.glare,
 		reflections: [roomReflection, ...probes.map(probe => probe.target)],
 		get progress() {
 			return progress;
