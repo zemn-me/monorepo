@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import * as T from 'three';
-import { bakeFixtureVisibility,fixtureTracer } from './visibility.mjs';
+import { bakeFixtureVisibility,fixtureTracer } from '#root/project/me/zemn/app/room/lighting/baker/visibility.mjs';
 
 const wall = new T.Mesh(new T.BoxGeometry(0.1,4,4),new T.MeshBasicMaterial());
 wall.position.set(2,2,2);
