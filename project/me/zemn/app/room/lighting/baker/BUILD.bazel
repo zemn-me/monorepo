@@ -1,0 +1,32 @@
+load("//bzl:rules.bzl", "bazel_lint")
+load("//js:rules.bzl", "js_library", "js_test")
+
+js_library(
+    name = "visibility_mjs",
+    srcs = ["visibility.mjs"],
+    visibility = ["//project/me/zemn/app/room:__subpackages__"],
+    deps = ["//:node_modules/three"],
+)
+
+js_test(
+    name = "visibility_test",
+    data = [
+        ":visibility_mjs",
+        "//:node_modules/three",
+    ],
+    entry_point = "visibility_test.mjs",
+)
+
+js_library(
+    name = "visibility_test_mjs",
+    srcs = ["visibility_test.mjs"],
+    deps = [
+        ":visibility_mjs",
+        "//:node_modules/three",
+    ],
+)
+
+bazel_lint(
+    name = "bazel_lint",
+    srcs = ["BUILD.bazel"],
+)
