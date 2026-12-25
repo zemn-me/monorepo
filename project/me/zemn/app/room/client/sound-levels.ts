@@ -50,7 +50,7 @@ export const soundLevels = {
 	// Median dry levels from 64 renders at a 0.90 m leaf width.
 	doorHinge: level(35,-27.0),
 	doorRelease: level(45,-22.9),
-	doorSeat: level(54,-28.1),
+	doorSeat: level(54,-24.1),
 	drawerSlide: level(39, -24),
 	drawerClose: level(51, -24.3),
 	drawerOpen: level(45, -24.3),
