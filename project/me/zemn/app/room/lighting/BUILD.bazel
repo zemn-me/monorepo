@@ -1,5 +1,7 @@
 load("//bzl:rules.bzl", "bazel_lint")
 
+# gazelle:resolve javascript ./diffuse.mjs //project/me/zemn/app/room/lighting:diffuse_mjs
+# gazelle:resolve javascript ./baker/visibility.mjs //project/me/zemn/app/room/lighting/baker:visibility_mjs
 # gazelle:resolve javascript ./trace/lamp-depth.js //project/me/zemn/app/room/lighting/trace
 # gazelle:resolve javascript ../client/architecture.js //project/me/zemn/app/room/client
 # gazelle:resolve javascript ../client/bathroom.js //project/me/zemn/app/room/client
@@ -22,11 +24,11 @@ js_binary(
     name = "trace",
     data = [
         ":diffuse_mjs",
-        "//project/me/zemn/app/room/lighting/trace",
         "//:node_modules/sharp",
         "//:node_modules/three",
         "//project/me/zemn/app/room/client",
         "//project/me/zemn/app/room/lighting/baker:visibility_mjs",
+        "//project/me/zemn/app/room/lighting/trace",
     ],
     entry_point = "trace.mjs",
 )
@@ -93,12 +95,12 @@ js_library(
     name = "trace_mjs",
     srcs = ["trace.mjs"],
     deps = [
-        ":diffuse_mjs",
-        "//project/me/zemn/app/room/lighting/trace",
         "//:node_modules/sharp",
         "//:node_modules/three",
         "//project/me/zemn/app/room/client",
+        "//project/me/zemn/app/room/lighting:diffuse_mjs",
         "//project/me/zemn/app/room/lighting/baker:visibility_mjs",
+        "//project/me/zemn/app/room/lighting/trace",
     ],
 )
 
