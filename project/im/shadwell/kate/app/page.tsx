@@ -61,6 +61,12 @@ export default function Main() {
 			<div className={styles.card}>
 				<header className={styles.header}>
 					<p className={styles.eyebrow}>Kate&apos;s art</p>
+					<p className={styles.lede}>
+						<a href="https://maryalicegreen.com/">
+							View the Mary Alice Green portfolio
+						</a>{' '}
+						(invited Netlify account required)
+					</p>
 					<h1 className={styles.title}>Native trees of the UK</h1>
 					<p className={styles.lede}>
 						A handful of well-loved species, each with a little
