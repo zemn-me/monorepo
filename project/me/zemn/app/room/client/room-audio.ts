@@ -423,7 +423,7 @@ export function createStudyAudio() {
 		}
 	}
 	const hinges=new Map<object,{voice:NonNullable<ReturnType<typeof play>>;opening:boolean}>();
-	function doorHinge(key:object,pos:Point,speed:number,opening:boolean) {
+	function doorHinge(key:object,pos:Point,speed:number,opening:boolean,mass:number) {
 		if(!ctx) return;
 		const held=hinges.get(key);
 		let voice=held?.voice;
@@ -441,12 +441,11 @@ export function createStudyAudio() {
 			if(!voice) return;
 			hinges.set(key,{voice,opening});
 		}
-		voice.volume.gain.setTargetAtTime(Math.min(1.25,Math.sqrt(speed/8)),ctx.currentTime,.014);
+		voice.volume.gain.setTargetAtTime(Math.min(2,Math.sqrt((mass/45)*(speed/8))),ctx.currentTime,.014);
 		voice.source.playbackRate.setTargetAtTime(opening ? .96+.08*Math.min(1,speed/8) : .76+.32*Math.min(1.5,speed/8),ctx.currentTime,.018);
 	}
-	function doorHardware(pos:Point,closing:boolean,width:number,speed:number) {
-		const gain=closing ? Math.min(1.3,.58+.48*Math.sqrt(width*speed)) : 1;
-		play(['doorHardware',closing,width],pos,closing ? soundLevels.doorSeat : soundLevels.doorRelease,gain);
+	function doorHardware(pos:Point,closing:boolean,width:number,energy:number,mass:number) {
+		play(['doorHardware',closing,width,energy,mass],pos,closing ? soundLevels.doorSeat : soundLevels.doorRelease);
 	}
 	function hood(pos: Point, opening: boolean) {
 		if (opening) switchSound(pos, false);

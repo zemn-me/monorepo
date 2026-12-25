@@ -1,3 +1,4 @@
+import { doorMechanics } from './door-mechanics.js';
 import { Spring } from './spring.js';
 import * as T from 'three';
 
@@ -101,16 +102,16 @@ export function fitDoorLatch(leaf:T.Group,frame:T.Object3D,dx:number,dz:number,h
 }
 
 // The latch vector runs from the hinge to the free edge in the closed pose.
-export function hangDoor(leaf:T.Group, dx:number, dz:number, swing:number, study=false) {
+export function hangDoor(leaf:T.Group, dx:number, dz:number, swing:number, mass:number, study=false) {
 	const motion=new Spring(), closed=leaf.rotation.y;
 	let opening=false, frequency=22;
 	const latch=new T.Vector3(dx,0,dz);
-	const width=latch.length();
+	const width=latch.length(), mechanics=doorMechanics(width,mass);
 	const point=new T.Vector3();
 	const inverse=new T.Matrix4(), pose=new T.Matrix4();
 	const bolt=leaf.getObjectByName('Spring latch bolt');
 	const door={
-		leaf, study, width,
+		leaf, study, mechanics,
 		hingePoint: new T.Vector3(0,1.4,0),
 		latchPoint: new T.Vector3(dx,1,dz),
 		get ajar(){return opening || motion.value>0;},
@@ -118,12 +119,12 @@ export function hangDoor(leaf:T.Group, dx:number, dz:number, swing:number, study
 			opening=!opening;
 			// A critically damped spring starting at rest reaches 90% of its
 			// travel at frequency * time ≈ 3.89. Draw once per opening.
-			frequency=opening ? 3.89/(.19+.36*Math.random()) : 22;
+			frequency=mechanics.frequencyRatio*(opening ? 3.89/(.19+.36*Math.random()) : 22);
 			motion.aim(opening ? 1 : 0);
 			return opening;
 		},
 		advance(dt:number, acoustics?:(speed:number,contact?:'release'|'seat',opening?:boolean)=>void){
-			const previous=motion.value;
+			const previous=motion.value, initialVelocity=motion.speed;
 			const moving=motion.advance(dt,frequency), fraction=motion.value;
 			if(bolt) {
 				const release=Math.min(1,fraction/.025);
@@ -137,7 +138,23 @@ export function hangDoor(leaf:T.Group, dx:number, dz:number, swing:number, study
 			const contact=previous<=clearance && fraction>clearance ? 'release' :
 				previous>clearance && fraction<=clearance ? 'seat' : undefined;
 			if(dt>0 && acoustics) {
-				acoustics(Math.abs(swing*(fraction-previous))/dt,contact,fraction>previous);
+				let speed=Math.abs(swing*(fraction-previous))/dt;
+				if(contact) {
+					// Recover velocity at the keeper inside this frame. Averaging a
+					// long frame would change the energy of the very same impact.
+					const target=opening ? 1 : 0, offset=previous-target;
+					const rate=initialVelocity+frequency*offset;
+					let lo=0, hi=dt;
+					for(let i=0;i<16;i++) {
+						const t=(lo+hi)/2;
+						const at=target+(offset+rate*t)*Math.exp(-frequency*t);
+						if((at<clearance)===(fraction>previous)) lo=t;
+						else hi=t;
+					}
+					const t=(lo+hi)/2;
+					speed=Math.abs(swing*(initialVelocity-frequency*rate*t)*Math.exp(-frequency*t));
+				}
+				acoustics(speed,contact,fraction>previous);
 				if(!moving) acoustics(0);
 			}
 			return moving;

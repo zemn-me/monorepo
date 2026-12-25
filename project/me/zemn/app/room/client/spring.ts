@@ -5,6 +5,8 @@ export class Spring {
 	private target = 0;
 	private velocity = 0;
 
+	get speed() { return this.velocity; }
+
 	aim(target: number, immediate = false) {
 		this.target = target;
 		if (immediate) {
