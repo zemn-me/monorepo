@@ -119,7 +119,7 @@ export function hangDoor(leaf:T.Group, dx:number, dz:number, swing:number, study
 			motion.aim(opening ? 1 : 0);
 			return opening;
 		},
-		advance(dt:number, acoustics?:(speed:number,contact?:'release'|'seat')=>void){
+		advance(dt:number, acoustics?:(speed:number,contact?:'release'|'seat',opening?:boolean)=>void){
 			const previous=motion.value;
 			const moving=motion.advance(dt,22), fraction=motion.value;
 			if(bolt) {
@@ -134,7 +134,7 @@ export function hangDoor(leaf:T.Group, dx:number, dz:number, swing:number, study
 			const contact=previous<=clearance && fraction>clearance ? 'release' :
 				previous>clearance && fraction<=clearance ? 'seat' : undefined;
 			if(dt>0 && acoustics) {
-				acoustics(Math.abs(swing*(fraction-previous))/dt,contact);
+				acoustics(Math.abs(swing*(fraction-previous))/dt,contact,fraction>previous);
 				if(!moving) acoustics(0);
 			}
 			return moving;

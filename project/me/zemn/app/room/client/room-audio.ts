@@ -422,25 +422,27 @@ export function createStudyAudio() {
 			);
 		}
 	}
-	const hinges=new Map<object,NonNullable<ReturnType<typeof play>>>();
-	function doorHinge(key:object,pos:Point,speed:number) {
+	const hinges=new Map<object,{voice:NonNullable<ReturnType<typeof play>>;opening:boolean}>();
+	function doorHinge(key:object,pos:Point,speed:number,opening:boolean) {
 		if(!ctx) return;
-		let voice=hinges.get(key);
-		if(speed<.08) {
+		const held=hinges.get(key);
+		let voice=held?.voice;
+		if(speed<.08 || held && held.opening!==opening) {
 			if(voice) {
 				voice.volume.gain.setTargetAtTime(0,ctx.currentTime,.008);
 				voice.stop(ctx.currentTime+.04);
 				hinges.delete(key);
+				voice=undefined;
 			}
-			return;
+			if(speed<.08) return;
 		}
 		if(!voice) {
-			voice=play(['hingeFriction'],pos,soundLevels.doorHinge,0,1,undefined,true);
+			voice=play([opening ? 'openingHinge' : 'hingeFriction'],pos,opening ? soundLevels.openingHinge : soundLevels.doorHinge,0,1,undefined,true);
 			if(!voice) return;
-			hinges.set(key,voice);
+			hinges.set(key,{voice,opening});
 		}
 		voice.volume.gain.setTargetAtTime(Math.min(1.25,Math.sqrt(speed/8)),ctx.currentTime,.014);
-		voice.source.playbackRate.setTargetAtTime(.76+.32*Math.min(1.5,speed/8),ctx.currentTime,.018);
+		voice.source.playbackRate.setTargetAtTime(opening ? 1 : .76+.32*Math.min(1.5,speed/8),ctx.currentTime,.018);
 	}
 	function doorHardware(pos:Point,closing:boolean,width:number,speed:number) {
 		const gain=closing ? Math.min(1.3,.58+.48*Math.sqrt(width*speed)) : 1;
@@ -474,7 +476,7 @@ export function createStudyAudio() {
 		buffers = undefined;
 		stopTrain();
 		draft?.stop();
-		for(const voice of hinges.values()) voice.stop();
+		for(const {voice} of hinges.values()) voice.stop();
 		hinges.clear();
 		blower?.stop();
 		acoustics?.close();

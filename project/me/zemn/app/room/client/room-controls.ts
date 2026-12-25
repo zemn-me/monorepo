@@ -614,8 +614,8 @@ export function createRoomControls({
 			washrooms.set(door,upstairs(door.leaf.userData.washroom));
 		const hinge=door.leaf.localToWorld(door.hingePoint.clone());
 		const edge=door.latchPoint.clone();
-		movingFittings.set(door.leaf,dt=>door.advance(dt,(speed,event)=>{
-			sound?.doorHinge(door,hinge,speed);
+		movingFittings.set(door.leaf,dt=>door.advance(dt,(speed,event,opening)=>{
+			sound?.doorHinge(door,hinge,speed,!!opening);
 			if(event) sound?.doorHardware(door.leaf.localToWorld(edge.copy(door.latchPoint)),event==='seat',door.width,speed);
 		}));
 		tapSolid(hit);
