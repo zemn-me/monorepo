@@ -103,7 +103,7 @@ export function fitDoorLatch(leaf:T.Group,frame:T.Object3D,dx:number,dz:number,h
 // The latch vector runs from the hinge to the free edge in the closed pose.
 export function hangDoor(leaf:T.Group, dx:number, dz:number, swing:number, study=false) {
 	const motion=new Spring(), closed=leaf.rotation.y;
-	let opening=false;
+	let opening=false, frequency=22;
 	const latch=new T.Vector3(dx,0,dz);
 	const width=latch.length();
 	const point=new T.Vector3();
@@ -116,12 +116,15 @@ export function hangDoor(leaf:T.Group, dx:number, dz:number, swing:number, study
 		get ajar(){return opening || motion.value>0;},
 		toggle(){
 			opening=!opening;
+			// A critically damped spring starting at rest reaches 90% of its
+			// travel at frequency * time ≈ 3.89. Draw once per opening.
+			frequency=opening ? 3.89/(.19+.36*Math.random()) : 22;
 			motion.aim(opening ? 1 : 0);
 			return opening;
 		},
 		advance(dt:number, acoustics?:(speed:number,contact?:'release'|'seat',opening?:boolean)=>void){
 			const previous=motion.value;
-			const moving=motion.advance(dt,22), fraction=motion.value;
+			const moving=motion.advance(dt,frequency), fraction=motion.value;
 			if(bolt) {
 				const release=Math.min(1,fraction/.025);
 				bolt.position.x=-.012*release*(1-T.MathUtils.smoothstep(fraction,.06,.18));
