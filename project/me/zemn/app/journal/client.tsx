@@ -674,6 +674,11 @@ function EntryDateEditor({
 
 function InterviewTranscript({ entry }: { readonly entry: JournalEntry }) {
 	const { hash } = useLocation();
+	const turnTime = new Intl.DateTimeFormat(undefined, {
+		dateStyle: 'medium',
+		timeStyle: 'medium',
+		timeZone: entry.timeZone,
+	});
 	useEffect(() => {
 		if (!hash.startsWith(`#transcript-${entry.id}-`)) return;
 		const target = document.getElementById(hash.slice(1));
@@ -692,6 +697,11 @@ function InterviewTranscript({ entry }: { readonly entry: JournalEntry }) {
 					<strong>
 						{interviewTurnLabel(turn.id) ? 'You' : 'Interviewer'}
 					</strong>{' '}
+					{turn.savedAt && (
+						<time dateTime={turn.savedAt}>
+							{turnTime.format(new Date(turn.savedAt))}{' '}
+						</time>
+					)}
 					{turn.text}
 				</p>
 			))}

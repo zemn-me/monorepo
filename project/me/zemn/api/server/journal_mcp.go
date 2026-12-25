@@ -289,7 +289,7 @@ type journalMCPEntryArgs struct {
 }
 type journalMCPEntry struct {
 	Location     *JournalLocation           `json:"location,omitempty"`
-	Conversation []interviewTurn            `json:"conversation,omitempty"`
+	Conversation []recordedInterviewTurn    `json:"conversation,omitempty"`
 	NextOffset   *int                       `json:"next_offset,omitempty"`
 	ClientID     string                     `json:"client_id,omitempty"`
 	Title        *string                    `json:"title,omitempty"`
