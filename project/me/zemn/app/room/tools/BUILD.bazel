@@ -8,6 +8,7 @@ py_binary(
     srcs = ["bake_message.py"],
     visibility = [
         "//:__pkg__",
+        "//project/me/zemn/app/room/architecture:__pkg__",
         "//project/me/zemn/app/room/lighting:__pkg__",
     ],
 )

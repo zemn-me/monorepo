@@ -1,23 +1,28 @@
 // Each stationary emitter has an octahedral depth map. Two 12-bit distances
-// fit exactly in one float of the fixture lighting atlas.
-export const lampMapSize=80, lampRange=32;
+// fit exactly in one float of the existing house lighting atlas.
+export const lampMapSize=80, lampRange=32, orbitSamples=12;
 
 import * as T from 'three';
 import { studyReflectionGLSL } from './room-dimensions.js';
-export function localLampRecords(data:Int32Array,end=data.length) {
+import { diffuseGrid, stairWallWords } from './house-lighting.js';
+
+export function localLampRecords(data:Int32Array) {
+	const end=data.length-diffuseGrid.width*diffuseGrid.height*diffuseGrid.depth-stairWallWords;
 	const count=data[end-1]!;
 	const start=end-1-4*count;
 	const offset=start-count*lampMapSize*lampMapSize/2;
 	if(!Number.isInteger(count) || count<1 || offset<0) throw Error('Missing local lamp shadow bake');
 	const records=Array.from({length:count},(_,i)=>({
-		index:i,point:new T.Vector3().fromArray(data,start+i*4).multiplyScalar(.001),
+		index:i,point:new T.Vector3().fromArray(data,start+i*4).multiplyScalar(.001),orbit:data[start+i*4+3]===1,
 	}));
 	return {records,offset};
 }
 
-export function installLocalLampBake(renderer:T.WebGLRenderer,scene:T.Scene,atlas:T.DataTexture,data:Int32Array,end=data.length) {
-	const {records,offset}=localLampRecords(data,end);
+export function installLocalLampBake(renderer:T.WebGLRenderer,scene:T.Scene,atlas:T.DataTexture,data:Int32Array) {
+	const {records,offset}=localLampRecords(data);
 	const row=atlas.image.height-Math.ceil(data.length/4096);
+	const gl=(p:T.Vector3)=>'vec3('+p.toArray().map(v=>v.toFixed(3)).join(',')+')';
+	const orbit=records.filter(r=>r.orbit);
 	const position=new T.Vector3();
 	scene.traverse(part=>{
 		if(!(part instanceof T.PointLight || part instanceof T.SpotLight)) return;
@@ -28,11 +33,7 @@ export function installLocalLampBake(renderer:T.WebGLRenderer,scene:T.Scene,atla
 	// Fixed source positions are uniforms, so every pixel in a draw takes
 	// the same branch. Three may reorder lights between reflection cameras.
 	function select(list:typeof records):string {
-		if(list.length===1) {
-			const {point,index}=list[0]!;
-			const source='vec3('+point.toArray().map(n=>n.toFixed(3)).join(',')+')';
-			return 'return distance(p,'+source+') < .002 ? '+index+' : -1;';
-		}
+		if(list.length===1)return 'return '+list[0]!.index+';';
 		const bounds=new T.Box3().setFromPoints(list.map(r=>r.point)).getSize(new T.Vector3());
 		const axis=bounds.x>bounds.y && bounds.x>bounds.z ? 'x' : bounds.y>bounds.z ? 'y' : 'z';
 		list.sort((a,b)=>a.point[axis]-b.point[axis]);
@@ -44,9 +45,16 @@ export function installLocalLampBake(renderer:T.WebGLRenderer,scene:T.Scene,atla
 		const boundary=(list[split-1]!.point[axis]+list[split]!.point[axis])/2;
 		return 'if(p.'+axis+'<'+boundary.toFixed(5)+'){'+select(list.slice(0,split))+'}else{'+select(list.slice(split))+'}';
 	}
+	const centre=orbit.reduce((sum,r)=>sum.add(r.point),new T.Vector3()).multiplyScalar(1/orbit.length);
+	const axis=orbit[0]!.point.clone().sub(centre).normalize(),quarter=orbit[orbitSamples/4]!.point.clone().sub(centre).normalize();
 	const shader=`
 	int localLampIndex(vec3 p){
-		${select(records)}
+		vec3 d=p-${gl(centre)};
+		if(abs(d.y)<.01 && abs(length(d.xz)-${orbit[0]!.point.distanceTo(centre).toFixed(3)})<.01){
+			float angle=atan(dot(d,${gl(quarter)}),dot(d,${gl(axis)}));
+			return ${orbit[0]!.index}+int(mod(floor(angle*${(orbitSamples/(2*Math.PI)).toFixed(8)}+.5),${orbitSamples}.));
+		}
+		${select(records.filter(r=>!r.orbit))}
 	}
 	float lampDepth(int lamp,ivec2 uv){
 		int pixel=uv.x+uv.y*${lampMapSize};
@@ -73,7 +81,6 @@ export function installLocalLampBake(renderer:T.WebGLRenderer,scene:T.Scene,atla
 		vec2 uv=clamp((dir*.5+.5)*${lampMapSize}.-.5,vec2(0.),vec2(${lampMapSize-1}.));
 		ivec2 a=ivec2(floor(uv)),b=min(a+1,ivec2(${lampMapSize-1}));
 		int lamp=localLampIndex(p);
-		if(lamp<0)return 1.;
 		vec4 depth=vec4(lampDepth(lamp,a),lampDepth(lamp,ivec2(b.x,a.y)),lampDepth(lamp,ivec2(a.x,b.y)),lampDepth(lamp,b));
 		vec3 normal=cross(dFdx(receiver),dFdy(receiver))*mat3(viewMatrix);
 		float plane=dot(ray,normal);
@@ -117,14 +124,4 @@ export function installLocalLampBake(renderer:T.WebGLRenderer,scene:T.Scene,atla
 		return render.call(this,camera,world,geometry,material,object,group);
 	};
 	return ()=>{renderer.renderBufferDirect=render;};
-}
-
-export function installStudyFixtureDepth(renderer:T.WebGLRenderer,scene:T.Scene,data:Int32Array) {
-	const height=Math.ceil(data.length/4096);
-	const pixels=new Float32Array(height*4096);
-	pixels.set(data);
-	const atlas=new T.DataTexture(pixels,1024,height,T.RGBAFormat,T.FloatType);
-	atlas.needsUpdate=true;
-	const disconnect=installLocalLampBake(renderer,scene,atlas,data);
-	return ()=>{disconnect();atlas.dispose();};
 }

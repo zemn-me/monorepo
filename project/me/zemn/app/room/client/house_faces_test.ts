@@ -1,5 +1,13 @@
-import { bathroomClear, bathroomEntry, buildBathroom } from './bathroom.js';
-import { firstFloor, groundFloor, hallDepth, hallWidth, houseOrigin, partitions, roomAt, storey } from './country-house-plan.js';
+import { joinBoxFaces } from './coplanar-boxes.js';
+import { installFixedLights } from './retained-shadows.js';
+import { Reflector } from 'three/addons/objects/Reflector.js';
+import { chamberLight, pendantRun } from './house-lighting.js';
+import { carbonBulbs, electricFittings } from './period-bulbs.js';
+import { buildPanelLight } from './panel-light.js';
+import { counterpane } from './house-textiles.js';
+import { buildObservatory, stormShutter } from './observatory.js';
+import { washroomAt, buildBathroom } from './bathroom.js';
+import { yardGate, openCourt, cellarStair, hallChimney, backStair, stairApproach, mainStair, courtLevel, eastWing, hallWidth, stairLanding, drawingRoomWindows, studyDoor, studyDepth, studyWidth, passage, fromStudy, placeAroundStudy, attic, wallPlate, roofProfile, gardenPeakRise, axis, porch, firstFloor, gableFront, gardenFront, groundFloor, hallDepth, wingWidth, houseOrigin, libraryPoint, tower, partitions, roomAt, storey } from './country-house-plan.js';
 import { doorway } from './doorway.js';
 import { indexSurface } from './rigid-parts.js';
 import { seasonalHeroes } from '#root/project/me/zemn/assets/seasonal-heroes/index.js';
@@ -224,6 +232,7 @@ function house(separateSolids = false) {
 	const exterior = new T.Group();
 	scene.add(exterior);
 	buildGardenEntrance(exterior, -0.78);
+	placeAroundStudy(exterior);
 	scene.updateMatrixWorld(true);
 	return scene;
 }
@@ -332,16 +341,31 @@ test('the firebox throat opens through the ceiling, roof and chimney pot', () =>
 test('exterior masonry stays behind the interior plaster', () => {
 	const garden = new T.Group();
 	buildGardenEntrance(garden, -0.78);
+	placeAroundStudy(garden);
 	garden.updateMatrixWorld(true);
 	const interior = new T.Box3(
 		new T.Vector3(shell.east - 0.001, 0, shell.south - 0.001),
 		new T.Vector3(shell.west + 0.001, shell.ceiling, shell.north + 0.001)
 	);
 	garden.traverse(o => {
-		if (o instanceof T.Mesh)
-			expect(
-				new T.Box3().setFromObject(o, true).intersectsBox(interior)
-			).toBe(false);
+		if (!(o instanceof T.Mesh)) return;
+		// A pitched tile's bounding box extends below the slope. Check
+		// the actual faces for each candidate, including batched tiles.
+		const {index,attributes}=o.geometry;
+		const positions=attributes.position!;
+		o.geometry.computeBoundingBox();
+		const transform=new T.Matrix4();
+		const vertex=(i:number)=>new T.Vector3()
+			.fromBufferAttribute(positions,index?.getX(i) ?? i).applyMatrix4(transform);
+		for(let instance=0;instance<(o instanceof T.InstancedMesh ? o.count : 1);instance++) {
+			if(o instanceof T.InstancedMesh) o.getMatrixAt(instance,transform);
+			transform.premultiply(o.matrixWorld);
+			if(!o.geometry.boundingBox!.clone().applyMatrix4(transform).intersectsBox(interior)) continue;
+			for(let i=0;i<(index?.count ?? positions.count);i+=3) {
+				const face=new T.Triangle(vertex(i),vertex(i+1),vertex(i+2));
+				if(interior.intersectsTriangle(face)) throw new Error(JSON.stringify(face));
+			}
+		}
 	});
 });
 
@@ -354,7 +378,12 @@ test('both windows have independent openings through the garden elevation', () =
 		ray.far = 1.4;
 		return ray.intersectObject(scene, true).length > 0;
 	}
-	expect(studyWindows.map(w => hitsWall(w.x, w.z, w.yaw))).toEqual([false, false]);
+	for(const w of studyWindows) {
+		for(const fraction of [-0.45,0,0.45]) {
+			const offset=fraction*w.width;
+			expect(hitsWall(w.x+offset*Math.cos(w.yaw),w.z-offset*Math.sin(w.yaw),w.yaw)).toBe(false);
+		}
+	}
 	expect(hitsWall(shell.west - 0.4, shell.south, 0)).toBe(true);
 	expect(hitsWall(shell.west, 2.14, -Math.PI / 2)).toBe(true);
 	const texture = new T.Texture();
@@ -447,7 +476,7 @@ test('wind-driven rain reaches the timber sill through an open casement', () => 
 	expect(streaks.geometry.drawRange.count).toBe(0);
 });
 
-test('south-wall pictures and their rail cords clear the heat pump and each other', () => {
+test('pictures and their rail cords clear the windows, curtains and heat pump', () => {
 	const scene = new T.Scene(), texture = new T.CanvasTexture({} as HTMLCanvasElement);
 	const workshop = createSceneWorkshop(scene, texture, texture, texture);
 	// A neutral image leaves the production carving, frame, cord and hook geometry intact.
@@ -507,7 +536,20 @@ test('south-wall pictures and their rail cords clear the heat pump and each othe
 		const end = cord.localToWorld(new T.Vector3(0, -cord.geometry.parameters.height / 2, 0));
 		expect(Math.abs(end.distanceTo(centre) - eye.geometry.parameters.radius)).toBeLessThan(eye.geometry.parameters.tube);
 	}
+	const chart=scene.getObjectByName('Celestial chart')!;
 	const pictures = scene.children.filter(object => object.position.z < 0 && object.getObjectByName('Picture cord'));
+	expect(pictures).toContain(chart);
+	const drapes=hangCurtains(workshop,[]);
+	drapes(1);
+	for(const panel of scene.children.filter(o=>o.name==='Drawn window curtain')) {
+		const bounds=new T.Box3().setFromObject(panel,true);
+		for(const art of pictures) {
+			const frame=new T.Box3().setFromObject(art,true);
+			if(art===chart) expect(frame.max.z).toBeLessThan(studyWindows[1].z-studyWindows[1].width/2);
+			else expect(frame.max.x).toBeLessThan(studyWindows[0].x-studyWindows[0].width/2);
+			expect(bounds.intersectsBox(frame)).toBe(false);
+		}
+	}
 	expect(pictures).toContain(scene.getObjectByName('Shadwell armorial plaque'));
 	// A picture directly behind the casing can be hidden even if their solids do not touch.
 	function elevation(object: T.Object3D) {
@@ -591,13 +633,72 @@ test('the curtain folds clear a full campaign bookcase and the swing of its cupb
 	}
 });
 
+test('installed lamps use shaded domestic candlepower at the shared study exposure', () => {
+	const texture = new T.CanvasTexture();
+	const shop = createSceneWorkshop(new T.Scene(), texture, texture, texture);
+	shop.surface = (width, height) => ({ width, height, texture, redraw() {} });
+	const targets: T.Object3D[] = [];
+	expect(Object.values(carbonBulbs).map(bulb => [bulb.watts, bulb.candlepower])).toEqual([
+		[28, 8], [56, 16], [112, 32],
+	]);
+	for (const fitting of Object.values(electricFittings)) {
+		expect(fitting.transmission).toBeGreaterThan(0);
+		expect(fitting.transmission).toBeLessThanOrEqual(1);
+		expect(fitting.intensity / 0.085).toBeCloseTo(carbonBulbs[fitting.bulb].candlepower * fitting.transmission);
+	}
+	for (const [beam, spill] of [[electricFittings.floor, electricFittings.floorSpill], [electricFittings.bureau, electricFittings.bureauSpill]] as const) {
+		expect(spill.bulb).toBe(beam.bulb);
+		expect(beam.transmission + spill.transmission).toBeLessThanOrEqual(1);
+	}
+	buildReadingLights(shop, targets, null);
+	buildBureauLight(shop, targets);
+	buildPanelLight(shop, targets, 0, 1.75, 1.5);
+	hangSeasonalGallery(shop, targets, galleryPrints());
+	const lights: (T.PointLight | T.SpotLight)[] = [];
+	shop.scene.traverse(object => {
+		if (object instanceof T.PointLight || object instanceof T.SpotLight) lights.push(object);
+	});
+	function effectiveCandlepowers() {
+		return lights.map(light => Number((light.intensity / 0.085).toFixed(2))).sort((a,b) => a-b);
+	}
+	const expected = [10.4, 8.32, 11.84, 2.72, 12.8, 1.6, 12.8,
+		8.8, 8.8, 8.8].sort((a,b) => a-b);
+	expect(effectiveCandlepowers()).toEqual(expected);
+	const switches = new Set(targets.map(target => target.userData.pressSwitch).filter(Boolean));
+	for (const press of switches) press();
+	for (const press of switches) press();
+	expect(effectiveCandlepowers()).toEqual(expected);
+});
+
+test('the installed pendant in each rendered chamber receives its rated bulb output', () => {
+	const lighting = chamberLight(new Map());
+	const packed = lighting.texture.image.data!;
+	let offset = lighting.roomDataOffset;
+	for (const [level, floor] of [groundFloor, firstFloor].entries()) {
+		for (const [room, west, south, east, north] of floor.rooms) {
+			if ((level && (room === 'Stair' || room === 'Lavatory')) || !pendantRun(room, east-west, north-south)) continue;
+			const candlepower = room === 'Hall' || room === 'Stair' ? 32 : 16;
+			const transmission = candlepower === 32 ? 0.65 : 0.52;
+			expect(packed[offset]).toBeCloseTo(west);
+			expect(packed[offset + 1]).toBeCloseTo(south);
+			expect(packed[offset + 6]! / 0.085).toBeCloseTo(candlepower * transmission);
+			offset += 20;
+		}
+	}
+	for(const room of lighting.rooms.slice(-2)) {
+		expect(room[6]).toBeCloseTo(electricFittings.opal.intensity);
+		expect(room[15]!-room[14]!).toBe(2);
+	}
+	lighting.texture.dispose();
+});
+
 test('each portable lamp has a continuous cord and a visible switched plug', () => {
 	const scene = new T.Scene(), texture = new T.CanvasTexture({} as HTMLCanvasElement), targets: T.Object3D[] = [];
 	const workshop = createSceneWorkshop(scene, texture, texture, texture);
 	workshop.surface = (width, height) => ({ width, height, texture, redraw() {} });
 	buildArchitecture(workshop, texture, targets);
 	const reading = buildReadingLights(workshop, targets, null);
-	const bureau = buildBureauLight(workshop, targets, reading.electric);
+	const bureau = buildBureauLight(workshop, targets);
 	scene.updateMatrixWorld(true);
 	const panelling = scene.children.filter(o => o.name === 'Painted frame-and-panel wainscot');
 	for (const [name, light] of [
@@ -652,7 +753,7 @@ test('the reading bulb fits inside the reflector and its filament follows both s
 	const scene = new T.Scene(), texture = new T.Texture(), targets: T.Object3D[] = [];
 	const shop = createSceneWorkshop(scene, texture, texture, texture);
 	shop.surface = (width, height) => ({width, height, texture: new T.CanvasTexture({} as HTMLCanvasElement), redraw() {}});
-	const lamp = buildFloorLamp(shop, targets, 1);
+	const lamp = buildFloorLamp(shop, targets);
 	shop.finishStaticMeshes();
 	scene.updateMatrixWorld(true);
 	const glass = scene.getObjectByName('Reading bulb envelope') as T.Mesh;
@@ -701,14 +802,14 @@ test('the campaign pedestal drawers travel separately along the original runners
 		if (!moving) stops.push(closing);
 	};
 	pull.userData.chartDrawer.open = true;
-	for (let i = 0; i < 30; i++) {
+	for (let i = 0; i < 60; i++) {
 		advanceDrawers(1 / 60, motion);
 		expect(new T.Box3().setFromObject(upper, true).intersectsBox(below)).toBe(false);
 	}
 	expect(new T.Box3().setFromObject(upper, true).min.z - start.min.z).toBeCloseTo(0.183, 5);
 	expect(new T.Box3().setFromObject(lower, true).equals(below)).toBe(true);
 	pull.userData.chartDrawer.open = false;
-	for (let i = 0; i < 30; i++) advanceDrawers(1 / 60, motion);
+	for (let i = 0; i < 60; i++) advanceDrawers(1 / 60, motion);
 	expect(new T.Box3().setFromObject(upper, true).equals(start)).toBe(true);
 	expect(stops).toEqual([false, true]);
 });
@@ -805,7 +906,7 @@ test('the gallery approach has clear sightlines past the palm and standard lamp'
 	const scene = new T.Scene(), texture = new T.Texture({width: 1920, height: 1080} as HTMLImageElement);
 	const shop = createSceneWorkshop(scene, texture, texture, texture);
 	shop.surface = (width, height) => ({width, height, texture: new T.CanvasTexture({} as HTMLCanvasElement), redraw() {}});
-	buildFloorLamp(shop, [], 1);
+	buildFloorLamp(shop, []);
 	placeParlourPlants(shop, new T.Vector3());
 	const furnishings = scene.children.slice();
 	const prints = galleryPrints();
@@ -853,75 +954,171 @@ test.each([groundFloor, firstFloor])('every chamber has a route to the main stai
 		expect(a[3]<=b[1] || a[1]>=b[3] || a[4]<=b[2] || a[2]>=b[4]).toBe(true);
 });
 
-test('the study threshold opens into the gallery and the upstairs stairwell stays open', () => {
+test('the library threshold enters the book passage and both stairs and the hall stay open', () => {
 	const exterior = new T.Group();
 	buildGardenEntrance(exterior, -0.78);
 	exterior.updateMatrixWorld(true);
-	const ray = new T.Raycaster(new T.Vector3(doorway.x,1.6,shell.north),new T.Vector3(0,0,1),0,2);
+	const threshold=fromStudy(doorway.x,shell.north);
+	const ray = new T.Raycaster(new T.Vector3(threshold.x,storey+1.6,threshold.z),new T.Vector3(1,0,0),0,2);
 	expect(ray.intersectObject(exterior,true)).toHaveLength(0);
-	ray.ray.origin.set(houseOrigin.x-6.75,2.6,houseOrigin.z+4.3);
+	expect(roomAt(firstFloor,threshold.z-houseOrigin.z,threshold.x+1-houseOrigin.x)).toBe('Book passage');
+	expect(roomAt(groundFloor,-houseOrigin.z,-houseOrigin.x)).toBe('Library');
+	expect(shell.west-shell.east).toBeCloseTo(6);
+	expect(shell.north-shell.south).toBeCloseTo(7.4);
+	const hall=groundFloor.rooms.find(([name])=>name==='Hall')!;
+	expect(tower.north).toBeCloseTo(hall[2]);
+	expect(tower.east).toBeCloseTo(axis);
+	for(const [east,north] of [[10,8],[18,8]] as const){
+		const {x,z}=libraryPoint(east,north);
+		ray.ray.origin.set(x,2.9,z);
+		ray.ray.direction.set(0,1,0);
+		expect(ray.intersectObject(exterior,true)).toHaveLength(0);
+	}
+	const arrival=libraryPoint(10,11.5);
+	ray.ray.origin.set(arrival.x,storey+1,arrival.z);
+	ray.ray.direction.set(0,-1,0);
+	expect(ray.intersectObject(exterior,true)[0]!.point.y).toBeCloseTo(storey,3);
 	ray.ray.direction.set(0,1,0);
-	expect(ray.intersectObject(exterior,true)).toHaveLength(0);
+	const floor=libraryPoint(18,hallDepth-2);
+	ray.ray.origin.set(floor.x,2.9,floor.z);
+	expect(ray.intersectObject(exterior,true)[0]!.point.y).toBeCloseTo(storey-0.19,3);
 });
 
-test('the nursery, bedroom and guest room windows clear the adjoining roofs', () => {
-	const garden = new T.Group();
-	buildGardenEntrance(garden,-0.78);
-	garden.updateMatrixWorld(true);
-	const openings = [
-		{east:hallWidth,north:3.4,width:2.17,side:true},
-		{east:hallWidth,north:7.9,width:2.17,side:true},
-		{east:hallWidth/2,north:hallDepth,width:1.65,side:false},
-	];
-	for (const {east,north,width,side} of openings) {
-		const outward = new T.Vector3(side ? -1 : 0,0,side ? 0 : 1);
-		for (let i=0; i<=24; i++) {
-			const offset = width*(i/24-0.5);
-			const sill = new T.Vector3(houseOrigin.x-east+(side ? 0 : offset),storey+0.86,
-				houseOrigin.z+north+(side ? offset : 0));
-			// Start beyond the projecting stone sill and check the first metre
-			// of outlook, including the ridge where the porch meets the wall.
-			const ray = new T.Raycaster(sill.addScaledVector(outward,0.12),outward,0,1);
-			expect(ray.intersectObject(garden,true)).toHaveLength(0);
-		}
-	}
+test('the drawing room and study share both window axes under the garden gable',()=>{
+	const [south,west]=studyWindows;
+	expect(drawingRoomWindows.south).toBeCloseTo(wingWidth/2);
+	expect(fromStudy(south.x,south.z).z-houseOrigin.z).toBeCloseTo(drawingRoomWindows.south);
+	expect(fromStudy(west.x,west.z).x-houseOrigin.x).toBeCloseTo(drawingRoomWindows.west);
 });
 
-test('the first-floor deck stays recessed behind the garden render', () => {
-	const garden = new T.Group();
-	buildGardenEntrance(garden,-0.78);
-	garden.updateMatrixWorld(true);
-	const floors = garden.getObjectByName('Hall and landing')!;
-	for (const x of [12,15,18,21]) {
-		const ray = new T.Raycaster(new T.Vector3(houseOrigin.x-x,storey-0.08,houseOrigin.z-1),
-			new T.Vector3(0,0,1));
-		expect(ray.intersectObject(floors,true)[0]!.distance).toBeCloseTo(1.15,3);
+test('the hall entrance, library approach and stair gallery have clear sightlines',()=>{
+	const house=new T.Group();
+	buildGardenEntrance(house,-0.78);
+	house.traverse(openDoor);
+	house.updateMatrixWorld(true);
+	function clear(east:number,north:number,height:number,along:number,across:number) {
+		const {x,z}=libraryPoint(east,north);
+		const direction=new T.Vector3(along,0,across);
+		const distance=direction.length();
+		const ray=new T.Raycaster(new T.Vector3(x,height,z),direction.normalize(),0,distance);
+		expect(ray.intersectObject(house,true).length).toBe(0);
 	}
+	for(const height of [0.3,1.6]) {
+		clear(axis,hallDepth+0.8,height,-2.6,0);
+		clear(hallChimney.east,14,storey+height,-4.25,0);
+		clear(14.29,10,height,-4,0);
+		clear(stairApproach,10,height,3,0);
+		clear(studyDoor,passage-stairLanding/2,storey+height,0,wingWidth-studyDoor+3);
+		clear(studyDoor,studyDepth-0.6,storey+height,passage-studyDepth+2,0);
+		clear((studyWidth+wingWidth)/2,studyDepth+1,storey+height,-studyDepth,0);
+	}
+	clear(wingWidth-0.45,7,storey+1.6,0,1.6);
 });
 
 test('both faces of the drawing room share its lighting', () => {
 	for (const [x,z] of [[3,10.75],[0.35,3.4],[0.35,7.9]] as const)
 		expect(roomAt(groundFloor,x,z)).toBe('Drawing room');
-	expect(roomAt(firstFloor,0.35,7.9)).toBe('Principal bedroom');
+	expect(roomAt(firstFloor,0.35,7.9)).toBe('Study');
 });
 
-test('the first floor bath has a clear approach, working taps and a bounded water level', () => {
+test('both staircases support a continuous walk up and back without jumping to a deck overhead',()=>{
+	const grounds=new T.Group();
+	const {interior}=buildGardenEntrance(grounds,-0.78);
+	grounds.updateMatrixWorld(true);
+	// At eye level the straight approaches must clear both openings.
+	for(const y of [1.6,storey+1.6]) {
+		const {x,z}=libraryPoint(stairApproach,11.35);
+		const ray=new T.Raycaster(new T.Vector3(x,y,z),new T.Vector3(1,0,0),0,1.35);
+		expect(ray.intersectObject(interior,true).length).toBe(0);
+	}
+	const {west,width,cross,turn,drawingDoor}=mainStair;
+	const first=west+width/2,last=first+width+cross,landing=turn+width/2;
+	const route=[[stairApproach,13],[stairApproach,drawingDoor],[first,drawingDoor],
+		[first,landing],[last,landing],[last,drawingDoor],[stairApproach,drawingDoor],
+		[stairApproach,14.6],[axis,14.6],[axis,17],
+		[axis,14.6],[24,14.6],[24,attic.north],[axis,attic.north],[axis,17]] as const;
+	let feet=0;
+	for(const waypoints of [route,[...route].reverse()]) {
+		for(let i=1;i<waypoints.length;i++) {
+			const [a,b]=waypoints[i-1]!,[c,d]=waypoints[i]!;
+			const steps=Math.ceil(Math.hypot(a-c,b-d)/0.045);
+			for(let j=1;j<=steps;j++) {
+				const {x,z}=libraryPoint(a+(c-a)*j/steps,b+(d-b)*j/steps);
+				const next=interior.floorAt(x,z,feet);
+				if(next===undefined || Math.abs(next-feet)>0.22) throw new Error(JSON.stringify({x,z,feet,next}));
+				feet=next;
+				if(a<13 && c<13 && j%5===1) {
+					const head=new T.Raycaster(new T.Vector3(x,feet+0.14,z),new T.Vector3(0,1,0),0,1.86);
+					if(head.intersectObject(grounds,true).length) throw Error('Low headroom '+JSON.stringify({x,z,feet}));
+				}
+			}
+			if(c===axis && d===14.6) expect(feet).toBeCloseTo(storey);
+			if(c===axis && d===attic.north) expect(feet).toBeCloseTo(attic.floor);
+		}
+	}
+	expect(feet).toBeCloseTo(0);
+});
+
+test('washroom doors and the observatory hatch preserve the world light list and fixture positions',()=>{
+	const scene=new T.Scene(),texture=new T.CanvasTexture({} as HTMLCanvasElement);
+	const shop=createSceneWorkshop(scene,texture,texture,texture);
+	shop.surface=(width,height)=>({width,height,texture,redraw() {}});
+	const grounds=new T.Group();
+	scene.add(grounds);
+	buildGardenEntrance(grounds,-0.78);
+	const rooms=[buildBathroom(shop),buildBathroom(shop,null,false),buildObservatory(shop)];
+	const positions=new Map<T.Light,T.Vector3>();
+	function visibleLights() {
+		const ids:number[]=[];
+		scene.traverseVisible(part=>{if(part instanceof T.Light) ids.push(part.id);});
+		return ids.sort((a,b)=>a-b);
+	}
+	for(const {room} of rooms) {
+		placeAroundStudy(room);
+		room.traverse(part=>{
+			if(part instanceof T.Light) positions.set(part,part.getWorldPosition(new T.Vector3()));
+		});
+		installFixedLights(scene,room);
+	}
+	expect(positions.size).toBe(2);
+	const installed=visibleLights();
+	for(const destination of rooms) {
+		destination.stop();
+		expect(visibleLights()).toEqual(installed);
+		destination.room.visible=true;
+		expect(visibleLights()).toEqual(installed);
+		destination.dispose();
+	}
+	for(const [light,position] of positions) expect(light.getWorldPosition(new T.Vector3()).distanceTo(position)).toBeLessThan(1e-8);
+});
+
+test('the second floor bath has a clear approach, working taps and a bounded water level', () => {
 	const texture = new T.CanvasTexture();
 	const shop = createSceneWorkshop(new T.Scene(), texture, texture, texture);
 	shop.surface = (width, height) => ({width, height, texture, redraw() {}});
 	const bathroom = buildBathroom(shop);
+	expect(bathroom.floorMaterial).toBe('stone');
 	try {
-		const {x,z,elevation} = bathroomEntry;
-		expect(roomAt(firstFloor,houseOrigin.x-x,z-houseOrigin.z)).toBe('Bath');
-		expect(bathroomClear(x,z)).toBe(true);
-		const water = bathroom.scene.getObjectByName('Bath water')!;
+		const {x,z,elevation} = bathroom.entry;
+		expect(washroomAt(x,z,elevation)).toBe('Bath Room');
+		expect(elevation).toBeCloseTo(attic.floor+0.018);
+		const wc=buildBathroom(shop,null,false);
+		expect(washroomAt(wc.entry.x,wc.entry.z,wc.entry.elevation)).toBe('Lavatory');
+		expect(wc.room.getObjectByName('Bath water')).toBeUndefined();
+		expect(wc.clear(wc.entry.x,wc.entry.z)).toBe(true);
+		wc.dispose();
+		expect(bathroom.room.parent).toBe(shop.scene);
+		expect(bathroom.supports(x,z)).toBe(true);
+		expect(bathroom.supports(x+10,z)).toBe(false);
+		expect(bathroom.clear(x,z)).toBe(true);
+		const water = bathroom.room.getObjectByName('Bath water')!;
 		const centre = water.getWorldPosition(new T.Vector3());
-		expect(bathroomClear(centre.x,centre.z)).toBe(false);
-		expect(bathroomClear(x,z+1.4)).toBe(true);
-		const eye = new T.Vector3(x, elevation+1.61, z+1.4);
-		const handle = new T.Vector3(x+0.092,elevation+0.839,centre.z+0.466);
+		expect(bathroom.clear(centre.x,centre.z)).toBe(false);
+		expect(bathroom.clear(x+1.4,z)).toBe(true);
+		const eye = new T.Vector3(x+1.4, elevation+1.61, z);
+		const handle = new T.Vector3(centre.x+0.466,elevation+0.839,z-0.092);
 		const ray = new T.Raycaster(eye,handle.sub(eye).normalize());
-		const tap = ray.intersectObjects(bathroom.scene.children,true)
+		const tap = ray.intersectObjects(bathroom.room.children,true)
 			.find(hit=>hit.object.visible)!.object;
 		expect(water.visible).toBe(false);
 		tap.userData.useFitting();
@@ -938,7 +1135,818 @@ test('the first floor bath has a clear approach, working taps and a bounded wate
 		water.userData.useFitting();
 		bathroom.advance(11);
 		expect(water.visible).toBe(false);
+		const shower=bathroom.room.getObjectByName('Shower rose')!;
+		shower.userData.useFitting();
+		bathroom.advance(1);
+		expect(water.visible).toBe(true);
+		shower.userData.useFitting();
 	} finally {
 		bathroom.dispose();
+	}
+});
+
+test('the entrance arch is recessed and supports the lavatory on one footprint', () => {
+	const grounds=new T.Group();
+	buildGardenEntrance(grounds,-0.78);
+	grounds.updateMatrixWorld(true);
+	const {x,z}=libraryPoint(axis,porch.north);
+	function depth(offset:number,y:number) {
+		const ray=new T.Raycaster(new T.Vector3(x+2,y,z+offset),new T.Vector3(-1,0,0));
+		return ray.intersectObject(grounds,true)[0]!.distance-2;
+	}
+	// At the low end of the sloping court, neither wing admits a ray
+	// beneath the front wall, even below the level of the gate.
+	for(const side of [-1,1]) {
+		const wing=libraryPoint(axis+side*(axis-wingWidth+0.7),gableFront);
+		const ray=new T.Raycaster(new T.Vector3(wing.x+0.5,-1.55,wing.z),new T.Vector3(-1,0,0),0,0.55);
+		expect(ray.intersectObject(grounds,true).length).toBeGreaterThan(0);
+	}
+	expect(depth(0,2.26)).toBeGreaterThan(0.4);
+	expect(depth(0.68,2.26)).toBeCloseTo(0.13,3);
+	expect(depth(0.82,2.26)).toBeCloseTo(-0.085,3);
+	expect(depth(1.4,1)).toBeCloseTo(depth(1.4,4),3);
+	const base=groundFloor.rooms.find(([name])=>name==='Porch')!;
+	const upper=firstFloor.rooms.find(([name])=>name==='Lavatory')!;
+	expect(upper.slice(1)).toEqual(base.slice(1));
+});
+
+test('the projecting hall floor reaches the glass below the open hall', () => {
+	const grounds=new T.Group();
+	buildGardenEntrance(grounds,-0.78);
+	grounds.updateMatrixWorld(true);
+	for(const [offset,depth] of [[0,2.86],[1.8,2.13],[2.6,0.93]] as const) {
+		for(const side of [-1,1]) {
+			const {x,z}=libraryPoint(axis+side*offset,gardenFront-depth);
+			const ray=new T.Raycaster(new T.Vector3(x,0.42,z),new T.Vector3(0,-1,0));
+			expect(ray.intersectObject(grounds,true)[0]?.point.y).toBeCloseTo(0,3);
+		}
+	}
+});
+
+test('attic panes remain visible in front of the gable masonry', () => {
+	const grounds=new T.Group();
+	buildGardenEntrance(grounds,-0.78);
+	grounds.updateMatrixWorld(true);
+	function pane(east:number,north:number,y:number,side:number) {
+		const {x,z}=libraryPoint(east+0.126,north);
+		const eye=new T.Vector3(x+side,y,z);
+		const ray=new T.Raycaster(eye,new T.Vector3(-side,0,0));
+		const hit=ray.intersectObject(grounds,true)[0]?.object;
+		expect(hit instanceof T.Mesh && hit.material.name).toBe('Leaded glass');
+	}
+	const inner=axis-3-wingWidth;
+	const spring=wallPlate+gardenPeakRise-inner*roofProfile.gardenPitch/2;
+	for(const side of [-1,1]) {
+		pane(axis+side*(axis-wingWidth/2),0,wallPlate+0.8,-1);
+		pane(axis+side*(3+inner/2),gardenFront,spring+0.8,-1);
+	}
+	pane(axis,porch.north,wallPlate+1.02,1);
+});
+
+test('four garden gables stand above the hall pitch and paired shafts crown the court wings', () => {
+	const grounds=new T.Group();
+	buildGardenEntrance(grounds,-0.78);
+	grounds.updateMatrixWorld(true);
+	function skyline(east:number,north:number) {
+		const {x,z}=libraryPoint(east,north);
+		const ray=new T.Raycaster(new T.Vector3(x,20,z),new T.Vector3(0,-1,0));
+		return ray.intersectObject(grounds,true)[0]!.point.y;
+	}
+	for(const side of [-1,1]) {
+		const wing=axis+side*(axis-wingWidth/2);
+		const inner=axis+side*(axis-wingWidth+3)/2;
+		for(const [x,n] of [[wing,1],[inner,gardenFront+1]] as const) {
+			const peak=skyline(x,n);
+			expect(peak).toBeCloseTo(x===wing ? 10.5 : 12.4,1);
+			for(const dx of [-2,2]) expect(skyline(x+dx,n)).toBeLessThan(peak-1.95);
+		}
+		const n=gableFront-0.47;
+		for(const dx of [-0.62,0.62]) expect(skyline(wing+dx,n)).toBeCloseTo(14.6,1);
+		expect(skyline(wing,n)).toBeLessThan(11);
+	}
+});
+
+test('the refractor turns the shutter above the roof access and leaves a clear route back', () => {
+	const scene=new T.Scene(), texture=new T.Texture();
+	const shop=createSceneWorkshop(scene,texture,texture,texture);
+	const grounds=new T.Group();
+	scene.add(grounds);
+	buildGardenEntrance(grounds,-0.78);
+	const sky=new T.Mesh(new T.SphereGeometry(),new T.ShaderMaterial({uniforms:{day:{value:0}}}));
+	sky.name='Solar sky';
+	const stars=new T.Points();
+	stars.name='Catalogue stars and planets';
+	scene.add(sky,stars);
+	const observatory=buildObservatory(shop);
+	expect(observatory.floorMaterial).toBe('wood');
+	const eyepiece=observatory.room.getObjectByName('Telescope eyepiece')!;
+	expect(typeof eyepiece.userData.eyepiece).toBe('function');
+	expect(eyepiece.userData.useFitting).toBeUndefined();
+	const eye=new T.Object3D();
+	eyepiece.getWorldPosition(eye.position);
+	const pose=eye.position.clone();
+	let rendered=0;
+	const renderer={
+		xr:{enabled:true},getRenderTarget:()=>null,setRenderTarget:()=>{},
+		render:(_scene:T.Scene,camera:T.PerspectiveCamera)=>{
+			expect(renderer.xr.enabled).toBe(false);
+			expect(camera.fov).toBeLessThan(12);
+			rendered++;
+		},
+	};
+	const project=(now:number)=>observatory.project(renderer as unknown as T.WebGLRenderer,eye,now);
+	project(1);
+	expect(rendered).toBe(0);
+	eyepiece.userData.eyepiece();
+	project(2);
+	project(7);
+	expect(rendered).toBe(1);
+	expect(renderer.xr.enabled).toBe(true);
+	expect(eye.position.equals(pose)).toBe(true);
+	eyepiece.userData.eyepiece();
+	project(61);
+	expect(rendered).toBe(1);
+	const shutter=scene.getObjectByName('Observatory shutter')!;
+	const centre=shutter.getWorldPosition(new T.Vector3());
+	expect(centre.z).toBeCloseTo(libraryPoint(axis,tower.north).z);
+	expect(centre.x).toBeCloseTo(libraryPoint(axis,tower.north).x);
+	grounds.updateMatrixWorld(true);
+	const landing=grounds.getObjectByName('Hall and landing')!;
+	for(const offset of [-1.8,0,1.8,4,6]) {
+		for(const side of [-1.5,0,1.5]) {
+			expect(roomAt(firstFloor,axis+side,gardenFront+offset)).toBeUndefined();
+			// The projecting balcony covers the fireplace at the west
+			// edge of this grid. Verify its deck and the void above it.
+			const balcony=offset===6 && side===-1.5;
+			const origin=new T.Vector3(centre.x+offset,balcony ? storey+0.05 : 0.2,centre.z+side);
+			if(balcony) {
+				const down=new T.Raycaster(origin,new T.Vector3(0,-1,0));
+				expect(down.intersectObject(landing,true)[0]!.point.y).toBeCloseTo(storey);
+				const lintel=new T.Raycaster(origin,new T.Vector3(0,1,0));
+				expect(lintel.intersectObject(landing,true)[0]!.point.y-storey).toBeGreaterThan(2.05);
+				// Step out from beneath the door head to sample the full vault.
+				origin.x-=0.6;
+			}
+			const up=new T.Raycaster(origin,new T.Vector3(0,1,0));
+			expect(up.intersectObject(grounds,true)[0]!.point.y).toBeCloseTo(wallPlate-0.18);
+		}
+	}
+	for(let i=0;i<attic.rises;i++) {
+		const east=axis+attic.width/2+(i-0.5)*attic.going;
+		const {x,z}=libraryPoint(east,attic.north);
+		const down=new T.Raycaster(new T.Vector3(x,attic.floor+0.1,z),new T.Vector3(0,-1,0));
+		const tread=down.intersectObject(landing,true)[0]!.point.y;
+		expect(tread).toBeCloseTo(attic.floor-i*(attic.floor-storey)/attic.rises);
+		for(const side of [-0.45,0.45]) {
+			const up=new T.Raycaster(new T.Vector3(x+side,tread+0.01,z),new T.Vector3(0,1,0),0,2);
+			expect(up.intersectObject(grounds,true).map(hit=>hit.point)).toHaveLength(0);
+		}
+	}
+	for(const side of [-0.42,0,0.42]) {
+		const origin=new T.Vector3(centre.x,attic.floor+2,centre.z+side);
+		const walk=new T.Raycaster(origin,new T.Vector3(1,0,0),0,attic.north-gardenFront);
+		expect(walk.intersectObject(grounds,true).map(hit=>hit.point)).toHaveLength(0);
+	}
+	// At standing eye height the exterior drum's outward-facing triangles
+	// cannot hide the grounds. The occupied lining must intercept these rays.
+	const landingEye=new T.Vector3(centre.x,attic.floor+1.61,centre.z);
+	for(const direction of [new T.Vector3(-1,0,0), new T.Vector3(0,0,1), new T.Vector3(0,0,-1)]) {
+		const ray=new T.Raycaster(landingEye,direction,0,tower.radius);
+		expect(ray.intersectObject(landing,true).length).toBeGreaterThan(0);
+	}
+	const hatch=observatory.room.getObjectByName('Library stair hatch')!;
+	const position=hatch.getWorldPosition(new T.Vector3());
+	expect(position.y).toBeCloseTo(tower.deck,1);
+	expect(position.z).toBeCloseTo(centre.z-1.48);
+	expect(hatch.userData.action).toBe('descendLadder');
+	for(const offset of [-0.37,0,0.37]) {
+		const origin=new T.Vector3(position.x,landingEye.y,position.z+offset);
+		const hit=new T.Raycaster(origin,new T.Vector3(0,1,0)).intersectObject(landing,true)[0]!;
+		expect(hit.object.userData.destination).toBe('Observatory');
+		expect(hit.object.userData.action).toBe('upstairs');
+	}
+	expect(observatory.clear(observatory.entry.x,observatory.entry.z)).toBe(true);
+	expect(observatory.clear(centre.x,centre.z)).toBe(false);
+	// The slit must look down onto the deck whatever the instrument bearing.
+	function expectDeck() {
+		grounds.updateMatrixWorld(true);
+		const through=new T.Vector3(-1.2,0,0).applyQuaternion(shutter.getWorldQuaternion(new T.Quaternion())).add(centre);
+		through.y+=4;
+		const ray=new T.Raycaster(through,new T.Vector3(0,-1,0));
+		expect(ray.intersectObject(grounds,true)[0]!.point.y).toBeCloseTo(tower.deck-0.012,3);
+	}
+	expectDeck();
+	expect(observatory.room.parent).toBe(scene);
+	expect(observatory.supports(observatory.entry.x,observatory.entry.z)).toBe(true);
+	expect(observatory.supports(centre.x-4,centre.z)).toBe(false);
+	const sight=new T.Raycaster(new T.Vector3(centre.x-1.6,tower.deck+1.6,centre.z),new T.Vector3(-1,0,0),0,3);
+	scene.updateMatrixWorld(true);
+	expect(sight.intersectObjects([grounds,observatory.room],true)).toHaveLength(0);
+	const weather=stormShutter(scene);
+	weather('rain',2);
+	scene.updateMatrixWorld(true);
+	expect(sight.intersectObject(grounds,true)[0]?.object.name).toBe('Storm shutter');
+	weather('fair',2);
+	const start=shutter.rotation.y;
+	eyepiece.parent!.children.find(part=>part.userData.useFitting)!.userData.useFitting();
+	observatory.advance(2);
+	expect(shutter.rotation.y-start).toBeCloseTo(Math.PI/12,3);
+	expectDeck();
+	const finder=observatory.room.getObjectByName('Lunar finder')!;
+	const tube=eyepiece.parent!;
+	expect(finder.userData.acquire()).toBe(false);
+	const moon=new T.Vector3(-0.7,0.5,0.3).normalize();
+	sky.material.uniforms.moon={value:moon};
+	expect(finder.userData.acquire()).toBe(true);
+	observatory.advance(4);
+	const aim=()=>new T.Vector3(-1,0,0).applyQuaternion(tube.getWorldQuaternion(new T.Quaternion()));
+	expect(aim().angleTo(moon)).toBeLessThan(0.00001);
+	observatory.room.getObjectByName('Altitude advance')!.userData.useFitting();
+	observatory.advance(4);
+	expect(aim().angleTo(moon)).toBeCloseTo(Math.PI/720,5);
+	tube.userData.slew(0.1,-Math.PI);
+	observatory.advance(4);
+	expect(aim().y).toBeCloseTo(Math.sin(Math.PI/60));
+	observatory.dispose();
+	observatory.stop();
+	expect(observatory.room.visible).toBe(false);
+});
+
+test('a sill and its backing have a single pickable finish across their lap',()=>{
+	const wall=new T.Group(), unit=new T.BoxGeometry();
+	const sill=new T.Mesh(unit), backing=new T.Mesh(unit);
+	sill.scale.set(0.9,0.1,0.4);
+	sill.position.y=0.45;
+	backing.scale.set(3,1,0.4);
+	wall.add(sill,backing);
+	joinBoxFaces(wall.children,unit);
+	wall.updateMatrixWorld(true);
+	const ray=new T.Raycaster();
+	for(const [x,y,expected] of [[0.1,0.47,sill],[0.7,0.46,backing],[0.2,0.24,backing]] as const) {
+		ray.set(new T.Vector3(x,y,1),new T.Vector3(0,0,-1));
+		expect(ray.intersectObject(wall,true).filter(hit=>hit.distance<0.81).map(hit=>hit.object)).toEqual([expected]);
+	}
+});
+
+test('all case drawers travel with their bodies and return independently to their runners',()=>{
+	const grounds=new T.Group();
+	const {interior}=buildGardenEntrance(grounds,-0.78);
+	interior.setOccupied(true);
+	for(const [name,count] of [['Map drawer',5],['Chest drawer',4],['Kitchen drawer',6],['Ash drawer',1],['Folio drawer',10]] as const) {
+		const drawers=interior.getObjectsByProperty('name',name);
+		expect(drawers).toHaveLength(count);
+		const rest=drawers.map(drawer=>drawer.position.clone());
+		for(const [i,drawer] of drawers.entries()) {
+			const orientation=drawer.quaternion.clone();
+			const events: [number,number,boolean,boolean][]=[];
+			const notify=(r:{width:number;depth:number}, moving:boolean, closing:boolean)=>events.push([r.width,r.depth,moving,closing]);
+			const advance=drawer.userData.operate(undefined,notify);
+			advance(1);
+			expect(drawer.position.distanceTo(rest[i]!)).toBeGreaterThan(0.18);
+			expect(drawer.quaternion.angleTo(orientation)).toBeCloseTo(0);
+			drawers.forEach((other,j)=>{if(j!==i) expect(other.position.equals(rest[j]!)).toBe(true);});
+			drawer.userData.operate(undefined,notify)(1);
+			expect(events.map(e=>e.slice(2))).toEqual([[true,false],[false,false],[true,true],[false,true]]);
+			const [width,depth]=events[0]!;
+			expect(width).toBeGreaterThan(.4);
+			expect(depth).toBeGreaterThan(.2);
+			expect(drawer.position.equals(rest[i]!)).toBe(true);
+		}
+	}
+});
+
+test('opening the house reveals furnishings and preserves the same leaded glass and shadows',()=>{
+	const grounds=new T.Group();
+	const {interior}=buildGardenEntrance(grounds,-0.78);
+	grounds.updateMatrixWorld(true);
+	const window=libraryPoint(drawingRoomWindows.south+0.26,1.8);
+	const ray=new T.Raycaster(new T.Vector3(window.x,1.53,window.z),new T.Vector3(-1,0,0),0,2);
+	const pane=ray.intersectObject(grounds,true).find(({object})=>object instanceof T.Mesh && object.material.userData.reflectingPane)?.object;
+	if(!(pane instanceof T.Mesh)) throw new Error('Missing drawing room window');
+	const glazing=pane.material;
+	expect(pane.castShadow).toBe(false);
+	interior.setOccupied(true);
+	expect(pane.material.userData.reflectingPane).toBe(true);
+	expect(pane.castShadow).toBe(false);
+	// Aim through a single light from the drawing room, then reach its
+	// swung glass from the side. Its neighbour stays shut throughout.
+	const picked=()=>ray.intersectObject(grounds,true).find(({object})=>object.userData.casementAt && object instanceof T.Mesh && object.material.userData.reflectingPane);
+	const closed=picked()!;
+	const movingPane=closed.object;
+	const light=movingPane.userData.casementAt(closed.instanceId);
+	const neighbour=libraryPoint(drawingRoomWindows.south-0.26,1.8);
+	const nextRay=new T.Raycaster(new T.Vector3(neighbour.x,1.53,neighbour.z),ray.ray.direction,0,2);
+	const adjoining=()=>nextRay.intersectObject(grounds,true).find(({object})=>object===movingPane)?.point.x;
+	const latched=adjoining();
+	expect(latched).toBeDefined();
+	light.toggle();
+	light.advance(2);
+	expect(picked()).toBeUndefined();
+	expect(adjoining()).toBe(latched);
+	const openRay=new T.Raycaster();
+	const glassPose=new T.Matrix4();
+	if(!(movingPane instanceof T.InstancedMesh)) throw new Error('Missing batched casement');
+	movingPane.getMatrixAt(closed.instanceId!,glassPose);
+	glassPose.premultiply(movingPane.matrixWorld);
+	const centre=new T.Vector3().setFromMatrixPosition(glassPose);
+	const normal=new T.Vector3().setFromMatrixColumn(glassPose,2).normalize();
+	openRay.set(centre.clone().addScaledVector(normal,0.08),normal.negate());
+	const swung=openRay.intersectObject(movingPane).find(hit=>hit.instanceId===closed.instanceId)!;
+	movingPane.userData.casementAt(swung.instanceId).toggle();
+	light.advance(2);
+	expect(picked()?.point.x).toBeCloseTo(closed.point.x,5);
+	// From the hall, the face of a lead came is only millimetres in front
+	// of the glass it holds, even when looking through a splayed facet.
+	for(const [a,b,u,v] of [[-1.2,-3,1.2,-3],[-2.6,-1.8,-1.2,-3]] as const) {
+		const width=Math.hypot(u-a,v-b), de=(u-a)/width, dn=(v-b)/width;
+		const along=(width/2-0.176+0.074)/2;
+		const start=libraryPoint(axis+(a+u)/2+along*de-0.4*dn,gardenFront+(b+v)/2+along*dn+0.4*de);
+		const through=new T.Raycaster(new T.Vector3(start.x,1.45,start.z),new T.Vector3(-de,0,dn),0,0.6);
+		const hits=through.intersectObject(grounds,true);
+		const glass=hits.find(({object})=>object instanceof T.Mesh && object.material.userData.reflectingPane);
+		expect(glass).toBeDefined();
+		expect(glass!.distance-hits[0]!.distance).toBeGreaterThan(0.001);
+		expect(glass!.distance-hits[0]!.distance).toBeLessThan(0.009);
+	}
+	for(const [level,plan] of [groundFloor,firstFloor].entries()) for(const [room] of plan.rooms) {
+		// The study and upper lavatory are built separately, the main stair spans both floors.
+		if(room==='Study' || level && (room==='Stair' || room==='Lavatory')) continue;
+		const furniture=interior.getObjectByName(room+' furnishings');
+		expect(furniture?.children.some(child=>child instanceof T.InstancedMesh)).toBe(true);
+		// Contact shadows are transparent decals. Every solid furnishing,
+		// including movable children, must use the study's physical lighting.
+		const flat=new Set<string>();
+		furniture?.traverse(part=>{
+			if(!(part instanceof T.Mesh)) return;
+			for(const material of Array.isArray(part.material) ? part.material : [part.material]) {
+				if(part instanceof Reflector) {
+					expect(['Dressing room','Lavatory']).toContain(room);
+					expect(material).toBeInstanceOf(T.ShaderMaterial);
+					expect((material as T.ShaderMaterial).uniforms.tDiffuse!.value).toBe(part.getRenderTarget().texture);
+					continue;
+				}
+				if(material instanceof T.MeshStandardMaterial) continue;
+				if(material instanceof T.MeshBasicMaterial && material.transparent && !material.depthWrite) continue;
+				flat.add(room+' / '+part.name+' / '+material.type);
+			}
+		});
+		expect([...flat]).toEqual([]);
+	}
+	interior.setOccupied(false);
+	expect(interior.visible).toBe(false);
+	expect(pane.material).toBe(glazing);
+	expect(pane.castShadow).toBe(false);
+});
+
+
+test('the bay has one walkable oak surface clear of the exterior flags',()=>{
+	const grounds=new T.Group();
+	const {interior}=buildGardenEntrance(grounds,-0.78);
+	grounds.updateMatrixWorld(true);
+	for(const north of [2.3,3.4,4.36,4.64]) {
+		const {x,z}=libraryPoint(axis+1.25,north);
+		const down=new T.Raycaster(new T.Vector3(x,0.01,z),new T.Vector3(0,-1,0),0,0.02);
+		expect(down.intersectObject(grounds,true)).toHaveLength(1);
+		expect(interior.floorAt(x,z,0)).toBeCloseTo(0);
+	}
+	const outside=libraryPoint(axis+2.5,2.3);
+	expect(interior.floorAt(outside.x,outside.z,0)).toBeUndefined();
+});
+
+function openDoor(part:T.Object3D) {
+	const door=part.userData.houseDoor;
+	if(door && !door.ajar) {
+		door.toggle();
+		door.advance(1);
+	}
+}
+
+test('oak lining leaves the hall doors open through the full reveal',()=>{
+	const grounds=new T.Group();
+	buildGardenEntrance(grounds,-0.78);
+	grounds.traverse(openDoor);
+	grounds.updateMatrixWorld(true);
+	for(const [east,north,direction,length] of [[14.49,10,-1,1.98],[14.49,mainStair.screenDoor,-1,1.98],[21,6,1,7]] as const) {
+		for(const y of [0.25,1.55,2.1]) for(const offset of [-0.4,0,0.4]) {
+			const {x,z}=libraryPoint(east,north+offset);
+			const across=new T.Raycaster(new T.Vector3(x,y,z),new T.Vector3(0,0,direction),0,length);
+			expect(across.intersectObject(grounds,true).map(hit=>hit.point)).toHaveLength(0);
+		}
+	}
+});
+
+test('the built shell leaves every internal doorway clear, including chimney breasts',()=>{
+	const house=new T.Group();
+	buildGardenEntrance(house,-0.78);
+	house.traverse(openDoor);
+	house.updateMatrixWorld(true);
+	for(const [level,plan] of [groundFloor,firstFloor].entries()) {
+		for(const {a,b,line,door,vertical} of partitions(plan)) {
+			// Exterior yard doors have closed leaves.
+			if(door===undefined || openCourt(a) || openCourt(b)) continue;
+			const {x,z}=libraryPoint(vertical ? line : door,vertical ? door : line);
+			for(const offset of [-0.38,0,0.38]) for(const height of [0.21,1.6,2.05]) {
+				const origin=new T.Vector3(x+(vertical ? offset : -0.7),level*storey+height,z+(vertical ? -0.7 : offset));
+				const ray=new T.Raycaster(origin,new T.Vector3(vertical ? 0 : 1,0,vertical ? 1 : 0),0,1.4);
+				if(ray.intersectObject(house,true).length) throw Error('Obstructed doorway between '+a+' and '+b);
+			}
+		}
+	}
+});
+
+test('the hall remains one full-height room up to the dining partition',()=>{
+	const grounds=new T.Group();
+	buildGardenEntrance(grounds,-0.78);
+	grounds.updateMatrixWorld(true);
+	const {x,z}=libraryPoint(axis+4,7.9);
+	// Check across the whole extension, away from the doorway and above chairs.
+	for(const height of [1.62,2.72,4.25]) {
+		const sight=new T.Raycaster(new T.Vector3(x,height,z),new T.Vector3(0,0,1),0,eastWing-axis-4.3);
+		expect(sight.intersectObject(grounds,true)).toHaveLength(0);
+	}
+	const up=new T.Raycaster(new T.Vector3(x,1.8,z+2.7),new T.Vector3(0,1,0));
+	expect(up.intersectObject(grounds,true)[0]!.distance).toBeGreaterThan(3.7);
+});
+
+test('the forecourt library, stair and kitchen routes follow the ground plan',()=>{
+	expect(roomAt(groundFloor,wingWidth/2,hallDepth+2)).toBe('Library');
+	const links=partitions(groundFloor).filter(p=>p.door!==undefined);
+	expect(links.filter(p=>p.a==='Drawing room' || p.b==='Drawing room')).toHaveLength(1);
+	expect(roomAt(groundFloor,wingWidth/2,passage+1)).toBe('Library');
+	for(const [a,b] of [['Drawing room','Stair'],['Library','Corridor'],['Hall','Dining room'],
+		['Kitchen','Back stair'],['Back stair','Larders']] as const) {
+		expect(links.some(p=>p.a===a && p.b===b || p.a===b && p.b===a)).toBe(true);
+	}
+});
+
+test('the main stair overlooks the hall above its rail while the nursery and landing remain enclosed',()=>{
+	const {interior}=buildGardenEntrance(new T.Group(),-0.78);
+	interior.updateWorldMatrix(true,true);
+	const stair=firstFloor.rooms.find(([name])=>name==='Stair')!;
+	for(const [edge,side] of [[stair[3],1],[eastWing,-1]] as const) {
+		for(const north of [gardenFront+0.15,6,9,passage-0.2]) {
+			const {x,z}=libraryPoint(edge-side*0.4,north);
+			const across=new T.Raycaster(new T.Vector3(x,storey+1.2,z),new T.Vector3(0,0,side),0,0.8);
+			if(edge===stair[3] && north===9) {
+				expect(across.intersectObject(interior,true)).toHaveLength(0);
+				across.ray.origin.y=storey+1.026;
+			}
+			expect(across.intersectObject(interior,true).length).toBeGreaterThan(0);
+			if(edge===stair[3] && north!==9) {
+				across.ray.origin.y=storey-0.095;
+				expect(across.intersectObject(interior,true).length).toBeGreaterThan(0);
+			}
+		}
+	}
+	const {x,z}=libraryPoint(eastWing-1,passage+0.4);
+	const back=new T.Raycaster(new T.Vector3(x,storey+1.2,z),new T.Vector3(-1,0,0),0,0.8);
+	expect(back.intersectObject(interior,true).length).toBeGreaterThan(0);
+});
+
+test('a cart can pass between the larder and the stores at courtyard level',()=>{
+	const house=new T.Group();
+	const {interior}=buildGardenEntrance(house,-0.78);
+	house.updateMatrixWorld(true);
+	for(const north of [26.36,27,27.64]) {
+		const {x,z}=libraryPoint(49.7,north);
+		for(const h of [0.05,0.31,0.73,1.57,1.98]) {
+			const ray=new T.Raycaster(new T.Vector3(x,courtLevel+h,z),new T.Vector3(0,0,1),0,4.58);
+			expect(ray.intersectObject(house,true).map(hit=>hit.point)).toHaveLength(0);
+		}
+		for(let d=0;d<4.3;d+=0.1) expect(interior.floorAt(x,z+d,courtLevel)).toBeCloseTo(courtLevel);
+	}
+});
+
+test('the coal store opens onto the cartway and the boiler steps descend from the yard',()=>{
+	const {interior}=buildGardenEntrance(new T.Group(),-0.78);
+	const links=partitions(groundFloor).filter(run=>run.door!==undefined);
+	expect(links.some(run=>run.a==='Cartway' && run.b==='Coal')).toBe(true);
+	expect(links.some(run=>run.a==='Yard WC' && run.b==='Coal')).toBe(false);
+	const {west,east,landing,drop,south,north}=cellarStair;
+	let feet=courtLevel;
+	for(const direction of [-1,1]) {
+		for(let j=0;j<=100;j++) {
+			const u=(direction===1 ? j : 100-j)/100;
+			const point=libraryPoint(west+landing/2+u*(east-west-landing/2+0.18),(south+north)/2+0.33);
+			const next=interior.floorAt(point.x,point.z,feet);
+			if(next===undefined || Math.abs(next-feet)>0.2) throw Error('Broken cellar flight at '+u);
+			feet=next;
+		}
+		expect(feet).toBeCloseTo(direction===1 ? courtLevel : courtLevel-drop);
+	}
+});
+
+test('the back stair supports a walk from the service floor to the loft and down',()=>{
+	const grounds=new T.Group();
+	const {interior}=buildGardenEntrance(grounds,-0.78);
+	grounds.updateMatrixWorld(true);
+	// Across the flight the inward faces should share one continuous
+	// soffit. The adjacent scullery roof used to cut across one side.
+	for(const north of [15.9,16.1,16.4,16.6]) {
+		const heights=[51.3,51.9,52.5,53.1,53.7].map(east=>{
+			const {x,z}=libraryPoint(east,north);
+			// Cast above the pitched string to sample the roof, not the stair underside.
+			const ray=new T.Raycaster(new T.Vector3(x,backStair.loft,z),new T.Vector3(0,1,0),0,3);
+			const hit=ray.intersectObject(grounds,true)[0];
+			if(!hit) throw Error('Open ceiling over back stair at '+[east,north]);
+			return hit.point.y;
+		});
+		expect(Math.max(...heights)-Math.min(...heights)).toBeLessThan(0.01);
+	}
+	const east=backStair.east-0.84;
+	let feet=0;
+	for(const direction of [-1,1]) {
+		for(let j=0;j<=90;j++) {
+			const north=backStair.south+1.1+0.05*(direction<0 ? 90-j : j);
+			const {x,z}=libraryPoint(east,north);
+			const next=interior.floorAt(x,z,feet);
+			if(next===undefined || Math.abs(next-feet)>0.21) throw Error('Gap in back stair at '+north);
+			feet=next;
+			const clearance=new T.Raycaster(new T.Vector3(x,feet+0.3,z),new T.Vector3(0,1,0),0,1.7);
+			if(clearance.intersectObject(grounds,true).length) throw Error('Low back stair soffit at '+north);
+		}
+		expect(feet).toBeCloseTo(direction<0 ? backStair.loft : 0);
+	}
+});
+
+test('furnishings leave a clear approach from both sides of every connecting door',()=>{
+	const grounds=new T.Group();
+	const {interior}=buildGardenEntrance(grounds,-0.78);
+	grounds.traverse(openDoor);
+	grounds.updateMatrixWorld(true);
+	const fittings=interior.children.filter(part=>part instanceof T.Group);
+	for(const [level,plan] of [groundFloor,firstFloor].entries()) {
+		for(const [east,north] of plan.doors) {
+			const {x,z}=libraryPoint(east,north);
+			const vertical=partitions(plan).some(p=>p.vertical && p.line===east && p.door===north);
+			for(const offset of [-0.48,-0.24,0,0.24,0.48]) {
+				const start=new T.Vector3(x+(vertical ? offset : -0.86),level*storey,z+(vertical ? -0.86 : offset));
+				const ray=new T.Raycaster(start,new T.Vector3(vertical ? 0 : 1,0,vertical ? 1 : 0),0,1.72);
+				for(const height of [0.16,0.43,0.77,1.1,1.6,2.02]) {
+					start.y=level*storey+height;
+					const hit=ray.intersectObjects(fittings,true)[0];
+					if(hit) throw Error(hit.object.parent?.name+' obstructs '+[east,north,height]);
+				}
+			}
+		}
+	}
+	// Include all of each room's instances, even those outside the
+	// camera frustum. A displaced sink must not end up in the passage.
+	for(const [name,w,s,e,n] of groundFloor.rooms) {
+		if(w<hallWidth && !['Porch','Cloakroom','Lavatory','WC','Pantry'].includes(name)) continue;
+		const room=interior.getObjectByName(name+' furnishings')!;
+		const bounds=new T.Box3().setFromObject(room);
+		const low=libraryPoint(w,s),high=libraryPoint(e,n);
+		expect(bounds.isEmpty()).toBe(false);
+		expect(bounds.min.x).toBeGreaterThanOrEqual(low.x-0.001);
+		expect(bounds.min.z).toBeGreaterThanOrEqual(low.z-0.001);
+		expect(bounds.max.x).toBeLessThanOrEqual(high.x+0.001);
+		expect(bounds.max.z).toBeLessThanOrEqual(high.z+0.001);
+	}
+	const yard=interior.getObjectByName('Paved court furnishings')!;
+	expect(new T.Box3().setFromObject(yard).min.y).toBeCloseTo(courtLevel,3);
+});
+
+test('bedrooms, reception rooms and service rooms have doors operable from either side',()=>{
+	const grounds=new T.Group();
+	const {interior}=buildGardenEntrance(grounds,-0.78);
+	grounds.updateMatrixWorld(true);
+	const rooms=['Guest room','Nursery','East bedroom','Kitchen','Store','Library','Drawing room',
+		'Dining room','Servants’ hall','Cloakroom','Pantry','Scullery','Lavatory','Bath Room'];
+	for(const room of rooms) {
+		const leaf=interior.children.find(part=>part.name.split(' / ').includes(room));
+		if(!leaf) throw Error('Missing door for '+room);
+		const door=leaf.children[0]!.userData.houseDoor;
+		expect(door.ajar).toBe(false);
+		door.toggle();
+		door.advance(1);
+		expect(Math.abs(leaf.rotation.y)).toBeCloseTo(Math.PI/2);
+		door.toggle();
+		door.advance(1);
+		expect(leaf.rotation.y).toBeCloseTo(0);
+	}
+});
+
+test('open privacy doors leave clear passage beside the brass knobs',()=>{
+	const grounds=new T.Group();
+	const {interior}=buildGardenEntrance(grounds,-0.78);
+	grounds.traverse(openDoor);
+	grounds.updateMatrixWorld(true);
+	for(const [level,plan] of [groundFloor,firstFloor].entries()) {
+		for(const {a,b,line,door,vertical} of partitions(plan)) {
+			if(door===undefined || !(level ? [a,b].some(name=>['Guest room','East bedroom','Nursery'].includes(name)) :
+				a==='Lavatory'||b==='Lavatory')) continue;
+			const {x,z}=libraryPoint(vertical ? line : door,vertical ? door : line);
+			for(const offset of [-0.41,0,0.41]) {
+				const origin=new T.Vector3(x+(vertical ? offset : -1.14),level*storey+1.023,z+(vertical ? -1.14 : offset));
+				const ray=new T.Raycaster(origin,new T.Vector3(vertical ? 0 : 1,0,vertical ? 1 : 0),0,2.28);
+				if(ray.intersectObject(interior,true).length) throw Error('Blocked door between '+a+' and '+b+' at '+offset);
+			}
+		}
+	}
+});
+
+test('hanging counterpane triangles clear both mattress and bedstead',()=>{
+	const cloth=counterpane(),indices=cloth.getIndex()!,points=cloth.getAttribute('position');
+	for(const width of [1.04,1.65]) {
+		const frame=new T.Box3(new T.Vector3(-width/2,0.25,-1.05),new T.Vector3(width/2,0.69,1.05));
+		const scale=new T.Vector3(width*1.245,1,1.91),centre=new T.Vector3(0,0.726,-0.26);
+		const vertex=(i:number)=>new T.Vector3().fromBufferAttribute(points,indices.getX(i)).multiply(scale).add(centre);
+		for(let i=0;i<indices.count;i+=3) {
+			if(frame.intersectsTriangle(new T.Triangle(vertex(i),vertex(i+1),vertex(i+2))))
+				throw Error('Counterpane intersects bed at triangle '+i/3+' for width '+width);
+		}
+	}
+	cloth.dispose();
+});
+
+test('the pump yard and boarded wicket screen service traffic from the forecourt',()=>{
+	const grounds=new T.Group();
+	buildGardenEntrance(grounds,-0.78);
+	grounds.updateMatrixWorld(true);
+	for(const north of [gableFront+0.24,25.4,yardGate.south+0.63]) {
+		const {x,z}=libraryPoint(hallWidth-0.64,north);
+		const ray=new T.Raycaster(new T.Vector3(x,1.28,z),new T.Vector3(0,0,1),0,0.98);
+		expect(ray.intersectObject(grounds,true).length).toBeGreaterThan(0);
+	}
+});
+
+test('the service WC has drawn blinds on both forecourt windows and a cistern on the solid east partition',()=>{
+	const house=new T.Group();
+	buildGardenEntrance(house,-0.78);
+	house.updateMatrixWorld(true);
+	function sightline(east:number,north:number,dx:number,dz:number) {
+		const {x,z}=libraryPoint(east,north);
+		const ray=new T.Raycaster(new T.Vector3(x,1.83,z),new T.Vector3(dx,0,dz),0,1);
+		return ray.intersectObject(house,true);
+	}
+	// Sample clear of the mullions. The cloth must intercept the ray
+	// before it reaches the glazing, even in the deeper northern reveal.
+	for(const [hits,glass] of [
+		[sightline(eastWing+1,21.13,0,-1),0.76],
+		[sightline(eastWing+1.47,gableFront-1,1,0),0.44],
+	] as const) {
+		expect(hits[0]!.distance).toBeLessThan(glass-0.03);
+		expect(hits[0]!.distance).toBeGreaterThan(glass-0.08);
+	}
+	const cistern=sightline(29.13,gableFront-1.32,0,1);
+	expect(cistern[0]!.object.parent?.name).toBe('WC furnishings');
+	expect(cistern.some(hit=>hit.object.parent?.name==='Hall and landing')).toBe(true);
+});
+
+test('the back handrail covers every turned baluster up to the loft',()=>{
+	const house=new T.Group();
+	const {interior}=buildGardenEntrance(house,-0.78);
+	house.updateMatrixWorld(true);
+	const {south,east,loft,steps,going}=backStair;
+	for(let i=1;i<steps-1;i++) for(const offset of [0.5,0.94]) {
+		const run=i-1+offset;
+		const {x,z}=libraryPoint(east-1.37,south+1.68+run*going);
+		const joint=loft+0.92-run*loft/steps;
+		// The exposed string must carry every tread, even between posts.
+		const side=new T.Raycaster(new T.Vector3(x,joint-1.14,z-0.18),new T.Vector3(0,0,1),0,0.18);
+		expect(side.intersectObject(interior,true).length).toBeGreaterThan(0);
+		const ray=new T.Raycaster(new T.Vector3(x,joint+0.16,z),new T.Vector3(0,-1,0),0,0.3);
+		const hit=ray.intersectObject(interior,true)[0]!;
+		expect(hit.point.y-joint).toBeGreaterThan(0.035);
+		expect(hit.point.y-joint).toBeLessThan(0.055);
+	}
+});
+
+test('the scullery board drains over the inside of the ceramic rim',()=>{
+	const house=new T.Group();
+	const {interior}=buildGardenEntrance(house,-0.78);
+	house.updateMatrixWorld(true);
+	const fittings=interior.getObjectByName('Scullery furnishings')!;
+	function surface(east:number) {
+		const {x,z}=libraryPoint(east,18.07);
+		const ray=new T.Raycaster(new T.Vector3(x,1.4,z),new T.Vector3(0,-1,0),0,1.5);
+		return ray.intersectObject(fittings,true).map(hit=>hit.point.y);
+	}
+	const [lip,bowl]=surface(38.87);
+	expect(bowl).toBeCloseTo(0.81);
+	expect(lip).toBeGreaterThan(0.948);
+	expect(surface(39.64)[0]!).toBeGreaterThan(lip!);
+});
+
+test('the fitted range swings into the kitchen and the nursery engine returns to its track start',()=>{
+	const grounds=new T.Group();
+	const {interior}=buildGardenEntrance(grounds,-0.78);
+	grounds.updateMatrixWorld(true);
+	// The two joined service roofs carry their gutters outside the
+	// scullery return, never below the kitchen's plaster ceiling.
+	for(const [east,north] of [[49.718,17.93],[48.31,18.282]] as const) {
+		const {x,z}=libraryPoint(east,north);
+		const ray=new T.Raycaster(new T.Vector3(x,2.75,z),new T.Vector3(0,1,0));
+		expect(ray.intersectObject(grounds,true)[0]!.point.y).toBeCloseTo(2.935);
+	}
+	const doors=interior.getObjectsByProperty('name','Range door');
+	expect(doors).toHaveLength(3);
+	for(const item of [...doors,interior.getObjectByName('Nursery locomotive')!]) {
+		const start=item.position.clone(),yaw=item.rotation.y;
+		const run=()=>{
+			const advance=item.userData.operate();
+			for(let frame=0;frame<150;frame++) if(!advance(1/60)) return;
+			throw new Error(item.name+' failed to settle');
+		};
+		run();
+		if(doors.includes(item)) expect(yaw-item.rotation.y).toBeCloseTo(1.52);
+		else expect(item.position.x-start.x).toBeCloseTo(1.34);
+		run();
+		expect(item.position.distanceTo(start)).toBeCloseTo(0);
+		expect(item.rotation.y).toBeCloseTo(yaw);
+	}
+});
+
+test('either curtain panel draws its pair across the glass and updates just that window in the light atlas',()=>{
+	const scene=new T.Group();
+	const {interior}=buildGardenEntrance(scene,-.78);
+	const lighting=chamberLight(interior.windows);
+	interior.curtainLighting.update=lighting.setOpening;
+	const fabric=scene.getObjectByName('Window curtains')!;
+	const [left,right]=fabric.children as T.Mesh[];
+	const gap=()=>right!.position.x-right!.scale.x/2-left!.position.x-left!.scale.x/2;
+	const initial=gap();
+	const advance=fabric.userData.operate();
+	expect(advance(.4)).toBe(true);
+	expect(gap()).toBeGreaterThan(0);
+	expect(gap()).toBeLessThan(initial);
+	const before=new Map(interior.curtainOpenings);
+	expect(advance(.8)).toBe(false);
+	expect(gap()).toBeCloseTo(0);
+	const changed=[...before].filter(([window,value])=>interior.curtainOpenings.get(window)!==value);
+	expect(changed).toHaveLength(1);
+	const window=changed[0]![0];
+	expect(interior.curtainOpenings.get(window)).toBe(0);
+	const records=lighting.texture.updateRanges.map(({start})=>start+3);
+	expect(records.length).toBeGreaterThan(0);
+	expect(records.filter(i=>lighting.texture.image.data![i]===0).length).toBeGreaterThanOrEqual(2);
+	expect(fabric.userData.operate()(1)).toBe(false);
+	expect(gap()).toBeCloseTo(initial);
+	expect(records.every(i=>Math.abs(lighting.texture.image.data![i]!)>0)).toBe(true);
+});
+
+test('a passage door carries its spring bolt past the strike on the fixed jamb',()=>{
+	const group=new T.Group();
+	const {interior}=buildGardenEntrance(group,-.78);
+	const leaf=interior.getObjectByName('Landing / Lavatory')!;
+	const bolt=leaf.getObjectByName('Spring latch bolt')!;
+	const closed=bolt.getWorldPosition(new T.Vector3());
+	const strikes=interior.children.filter(child=>child.name==='Latch strike');
+	const keeper=strikes.find(child=>child.getWorldPosition(new T.Vector3()).distanceTo(closed)<.025)!;
+	expect(keeper).toBeDefined();
+	const strike=keeper.getWorldPosition(new T.Vector3());
+	const door=bolt.userData.houseDoor;
+	door.toggle();
+	door.advance(.02);
+	expect(bolt.position.x).toBeLessThan(0);
+	door.advance(1);
+	expect(bolt.getWorldPosition(new T.Vector3()).distanceTo(strike)).toBeGreaterThan(1);
+	expect(keeper.getWorldPosition(new T.Vector3())).toEqual(strike);
+	door.toggle();
+	door.advance(1);
+	expect(bolt.getWorldPosition(new T.Vector3()).distanceTo(closed)).toBeCloseTo(0);
+});
+
+test('bedroom door panels and pulls have distinct contact surfaces and return square to the frame',()=>{
+	const group=new T.Group();
+	const {interior}=buildGardenEntrance(group,-.78);
+	group.updateMatrixWorld(true);
+	const leaf=interior.children.find(p=>p.name.includes('East bedroom') && p.getObjectByName('Spring latch bolt'))!;
+	const bolt=leaf.getObjectByName('Spring latch bolt')!;
+	const edge=bolt.parent!;
+	const along=new T.Vector3(1,0,0).applyQuaternion(edge.quaternion);
+	const normal=new T.Vector3(-along.z,0,along.x);
+	const closed=leaf.quaternion.clone();
+	const strike=edge.getWorldPosition(new T.Vector3());
+	const door=bolt.userData.houseDoor;
+	for(const [u,y,expected] of [[.30,1.07,'wood'],[.986,1.021,'metal']] as const) {
+		const start=edge.position.clone().addScaledVector(along,u-1.064).addScaledVector(normal,.2);
+		start.y=y;
+		leaf.localToWorld(start);
+		const direction=normal.clone().negate().transformDirection(leaf.matrixWorld);
+		const hit=new T.Raycaster(start,direction).intersectObject(leaf,true)[0]!;
+		expect((hit.object as T.Mesh<T.BufferGeometry,T.Material>).material.userData.contactMaterial).toBe(expected);
+	}
+	door.toggle();
+	door.advance(.12);
+	door.toggle();
+	for(let i=0;i<90;i++) door.advance(1/60);
+	expect(leaf.quaternion.angleTo(closed)).toBe(0);
+	expect(edge.getWorldPosition(new T.Vector3()).distanceTo(strike)).toBeLessThan(1e-8);
+});
+
+test('the washstand corridor plaster and mouldings meet flush across the pantry junction',()=>{
+	const {interior}=buildGardenEntrance(new T.Group(),-.78);
+	interior.updateWorldMatrix(true,true);
+	const east=groundFloor.rooms.find(([name])=>name==='Pantry')![1];
+	const ray=new T.Raycaster();
+	for(const [height,depth] of [[1.6,.14],[.86,.177],[2.47,.193]] as const) {
+		for(const offset of [-.02,-.004,.004,.02]) {
+			const origin=interior.localToWorld(new T.Vector3(-east-offset,height,hallDepth-.4));
+			ray.set(origin,new T.Vector3(0,0,1).transformDirection(interior.matrixWorld));
+			ray.far=.4;
+			expect(ray.intersectObjects(interior.children,false)[0]?.distance).toBeCloseTo(.4-depth/2,4);
+		}
 	}
 });

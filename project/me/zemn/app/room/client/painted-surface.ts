@@ -11,17 +11,17 @@ const surfaces = new WeakMap<T.Texture, Artwork>();
 
 // Painters work in logical coordinates at every resolution. A mutable surface
 // can replace its painter with redraw(), which also retains it for later zooms.
-export function paintedSurface(width: number, height: number, initial: Paint) {
+export function paintedSurface(width: number, height: number, initial: Paint, baseScale = 1) {
 	const canvas = document.createElement('canvas');
-	canvas.width = width;
-	canvas.height = height;
+	canvas.width = Math.ceil(width * baseScale);
+	canvas.height = Math.ceil(height * baseScale);
 	const context = canvas.getContext('2d');
 	if (!context) throw new Error('Canvas 2D is unavailable');
 	const ctx = context;
 	const texture = new T.CanvasTexture(canvas);
 	texture.colorSpace = T.SRGBColorSpace;
 	texture.anisotropy = 8;
-	let paint = initial, scale = 1, lastNeeded = 0;
+	let paint = initial, scale = baseScale, lastNeeded = 0;
 	function redraw(next = paint) {
 		paint = next;
 		ctx.clearRect(0, 0, canvas.width, canvas.height);
@@ -34,9 +34,9 @@ export function paintedSurface(width: number, height: number, initial: Paint) {
 	redraw();
 	function adapt(density: number, limit: number, now: number) {
 		if (density > scale / 3) lastNeeded = now;
-		if (density <= scale && (scale === 1 || now - lastNeeded < 1000)) return false;
+		if (density <= scale && (scale === baseScale || now - lastNeeded < 1000)) return false;
 		const next = Math.min(Math.max(1, limit / Math.max(width, height)),
-			2 ** Math.ceil(Math.log2(Math.max(1, density))));
+			2 ** Math.ceil(Math.log2(Math.max(baseScale, density))));
 		if (next === scale) return false;
 		// Release GPU storage before changing dimensions. All materials keep
 		// the same texture, sampler settings and UV transform.
@@ -48,7 +48,7 @@ export function paintedSurface(width: number, height: number, initial: Paint) {
 		redraw();
 		return true;
 	}
-	surfaces.set(texture, { width, height, adapt, get enlarged() { return scale > 1; } });
+	surfaces.set(texture, { width, height, adapt, get enlarged() { return scale > baseScale; } });
 	return { texture, width, height, redraw };
 }
 

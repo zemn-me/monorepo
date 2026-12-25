@@ -1,5 +1,13 @@
 import * as T from 'three';
 
+// Keep fitted sources in the world light list when their furnishings are occluded.
+// Three includes light counts in the program key for every lit material.
+export function installFixedLights(scene:T.Scene, furniture:T.Object3D) {
+	const lights:T.Light[]=[];
+	furniture.traverse(part=>{if(part instanceof T.Light) lights.push(part);});
+	for(const light of lights) scene.attach(light);
+}
+
 type RoomLight = T.SpotLight | T.PointLight | T.DirectionalLight;
 type Caster = {
 	matrix: T.Matrix4;
@@ -92,6 +100,11 @@ export function shadowChanges() {
 		const b = swept[changes.length] ??= new T.Box3();
 		changes.push(b.copy(box));
 	}
+	function removeMissing(record:Caster,part:T.Mesh) {
+		if(record.seen===sequence) return;
+		include(record.bounds);
+		previous.delete(part);
+	}
 	function displaced(material: T.Material) { return !!(material as T.MeshStandardMaterial).displacementMap; }
 	function scan(scene: T.Scene, camera: T.Camera, casterVolume?: T.Box3 | T.Sphere, shadowFace?: T.Frustum) {
 		clip = casterVolume;
@@ -176,10 +189,8 @@ export function shadowChanges() {
 			}
 			include(record.bounds);
 		});
-		for (const [part, record] of previous) if (record.seen !== sequence) {
-			include(record.bounds);
-			previous.delete(part);
-		}
+		// Avoid creating an iterator pair per caster on every light scan.
+		previous.forEach(removeMissing);
 		const full = unbounded || wasUnbounded;
 		wasUnbounded = unbounded;
 		return full ? undefined : changes;
@@ -352,7 +363,7 @@ export function retainRoomShadows(renderer: T.WebGLRenderer, scene: T.Scene, lig
 	const states = lights.map(light => ({
 		light, splitSun: light instanceof T.DirectionalLight ? sunlightRegions() : undefined,
 		cube: light instanceof T.PointLight ? new T.Box3() : undefined,
-		spot: light instanceof T.SpotLight ? new T.Sphere() : undefined, scan: shadowChanges(), scanned: false, projection: '', map: light.shadow.map, changes: [] as T.Box3[] | undefined,
+		spot: light instanceof T.SpotLight ? new T.Sphere() : undefined, scan: shadowChanges(), scanned: false, projection: [] as number[], map: light.shadow.map, changes: [] as T.Box3[] | undefined,
 	}));
 	const calculate = shadowRectangle(), oldScissor = new T.Vector4();
 	let active: ReturnType<typeof calculate>;
@@ -385,11 +396,26 @@ export function retainRoomShadows(renderer: T.WebGLRenderer, scene: T.Scene, lig
 				if (!partial || !shadow.needsUpdate || !requested.includes(light)) continue;
 				const camera = shadow.camera;
 				// Reprojection changes the location of every stored depth sample.
-				const view = [light.matrixWorld.elements, light instanceof T.PointLight ? '' : light.target.matrixWorld.elements,
-					eye.layers.mask, shadow.mapSize.x, shadow.mapSize.y, camera.near, camera.far,
-					camera.zoom, light instanceof T.SpotLight ? [light.angle,light.distance,light.shadow.focus,shadow.radius,shadow.bias,shadow.normalBias] :
-					light instanceof T.DirectionalLight ? [light.shadow.camera.left, light.shadow.camera.right,
-						light.shadow.camera.top, light.shadow.camera.bottom] : light.distance].join('/');
+				// Compare the projection numerically. Stringifying both matrices
+				// for every scan produced short-lived strings even for fixed lamps.
+				const view=state.projection;
+				let offset=0, sameProjection=view.length>0;
+				function component(value:number) {
+					if(view[offset]!==value) sameProjection=false;
+					view[offset++]=value;
+				}
+				for(const value of light.matrixWorld.elements) component(value);
+				if(!(light instanceof T.PointLight)) for(const value of light.target.matrixWorld.elements) component(value);
+				component(eye.layers.mask);
+				component(shadow.mapSize.x); component(shadow.mapSize.y);
+				component(camera.near); component(camera.far); component(camera.zoom);
+				if(light instanceof T.SpotLight) {
+					component(light.angle); component(light.distance); component(light.shadow.focus);
+					component(shadow.radius); component(shadow.bias); component(shadow.normalBias);
+				} else if(light instanceof T.DirectionalLight) {
+					component(light.shadow.camera.left); component(light.shadow.camera.right);
+					component(light.shadow.camera.top); component(light.shadow.camera.bottom);
+				} else component(light.distance);
 				// The six axis-aligned point faces have this exact union, even
 				// when the source has no attenuation cutoff or the visitor is outside.
 				const cube = state.cube;
@@ -399,7 +425,7 @@ export function retainRoomShadows(renderer: T.WebGLRenderer, scene: T.Scene, lig
 					cube.max.copy(cube.min).addScalar(far+1e-6);
 					cube.min.addScalar(-far-1e-6);
 				}
-				const retained = shadow.map && shadow.map === state.map && view === state.projection;
+				const retained = shadow.map && shadow.map === state.map && sameProjection;
 				// Only a previously rendered, identical projection supplies a valid
 				// spot frustum and PCF footprint for its old and new silhouettes.
 				const spot = retained && state.spot && !state.spot.isEmpty() ? state.spot : undefined;
@@ -421,7 +447,6 @@ export function retainRoomShadows(renderer: T.WebGLRenderer, scene: T.Scene, lig
 						} else state.changes = changes;
 					}
 				}
-				state.projection = view;
 			}
 			renderShadows(requested,targetScene,eye);
 			for (const state of states) state.map = state.light.shadow.map;
@@ -508,7 +533,7 @@ export function retainRoomShadows(renderer: T.WebGLRenderer, scene: T.Scene, lig
 	};
 	function invalidate() {
 		for (const state of states) {
-			state.projection = '';
+			state.projection.length = 0;
 			state.light.shadow.needsUpdate = true;
 		}
 	}

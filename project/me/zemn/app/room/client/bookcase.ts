@@ -1,5 +1,6 @@
+import { astronomicalAnnual } from './astronomical-annual.js';
 import { fitWritingCase } from './writing-case.js';
-import type { DrawerMotion } from './writing-desk.js';
+import type { DrawerMotion } from './drawer-runners.js';
 import { closedCase, letterFrontBoard } from './book-binding.js';
 import { journalVolumes, sameJournalContents, type JournalVolume } from './journal-volume.js';
 import { allocateCupboards } from './cupboard-layout.js';
@@ -60,7 +61,8 @@ export function buildBookcase(
 			];
 		}),
 	];
-	books.unshift(furnitureCatalogue(workshop.furniture.subjects, measure, renderer, workshop.languages));
+	const catalogue=furnitureCatalogue(workshop.furniture.subjects, measure, renderer, workshop.languages);
+	books.unshift(catalogue.volume);
 	// Oversize hardbacks lie spine-out in piles. Reserve the actual width of each
 	// pile and fill it vertically before taking another length of shelf.
 	const rows: { bookIndex: number; offset: number; lift: number; flat: boolean }[][] = [[]];
@@ -168,8 +170,11 @@ export function buildBookcase(
 	showPrivateTabs(cupboards.length > 1 && canIndex());
 	cabinet.restock(cupboards[0] ?? []);
 
-	function stockRow(rowIndex: number, bay: typeof reserved, tray?: T.Group) {
-		const row = rows[rowIndex]!;
+	function stockRow(...args:Parameters<typeof stockVolumes>) {
+		const row=stockVolumes(...args);
+		while(!row.next().done) { /* The study must be complete on entry. */ }
+	}
+	function* stockVolumes(rowIndex: number, bay: typeof reserved, tray?: T.Group, row=rows[rowIndex]!) {
 		function supportBlock(m: T.MeshStandardMaterial, x: number, y: number, z: number,
 			width: number, height: number, depth: number, rx = 0, ry = 0, rz = 0) {
 			if (!tray) {
@@ -340,6 +345,7 @@ export function buildBookcase(
 			}
 			Object.assign(binding.userData, {
 				shelved: true,
+				shelfFront: bay.front,
 				year: ed.title ? undefined : ed.year,
 				title: ed.title,
 				letter: ed.letter,
@@ -348,8 +354,9 @@ export function buildBookcase(
 				edition: ed,
 			});
 			if (!faceOut) binding.userData.coverMaterial = letterFrontBoard(workshop, binding,
-				ed.title || workshop.text('Annual record') + ' · ' + ed.year);
+				ed.title || workshop.text('Annual record') + ' · ' + ed.year, tray ? 0.25 : 1);
 			targets.push(binding);
+			yield;
 		}
 	}
 	if (rows.length <= bays.length) {
@@ -388,7 +395,89 @@ export function buildBookcase(
 		});
 		stockBank();
 	}
+	// Only the public rows feed the downstairs lending case. Bind
+	// these copies incrementally while the room is preparing.
+	let lending:T.Group|undefined;
+	let pending:Generator<void>|undefined;
+	function showLibrary(open:boolean,casework:{x:number;sill:number;front:number;clearWidth:number;levels:number;pitch:number;annuals?:{x:number;z:number;yaw:number;levels:number;count:number;first:number;width:number}[];display?:{x:number;z:number;span:number;offset:number;depth:number;bottom:number}},prepare=open) {
+		if(prepare && !lending) pending=stockLibrary(casework);
+		// Start binding while the reader is upstairs. Bound the work per
+		// slice even if the visitor arrives directly on the lower floor.
+		if(pending && (open || prepare)) {
+			const start=performance.now();
+			do {
+				if(pending.next().done) {
+					pending=undefined;
+					break;
+				}
+			} while(performance.now()-start<1.4);
+		}
+		if(lending) lending.visible=open;
+		return !!lending && !pending;
+	}
+	function* stockLibrary(casework:Parameters<typeof showLibrary>[1]) {
+		const {x,sill,front,clearWidth,levels,pitch}=casework;
+		lending=new T.Group();
+		lending.name='Library reading copies';
+		workshop.scene.add(lending);
+		const columns=Math.floor(clearWidth/campaignBay.width);
+		// Fill the shelves nearest eye level first.
+		for(let row=0;row<Math.min(rows.length,columns*levels);row++) {
+			const bottom=sill+(levels-1-Math.floor(row/columns))*pitch;
+			const centre=x+((row%columns)-(columns-1)/2)*campaignBay.width;
+			yield* stockVolumes(row,{x:centre,bottom,front},lending);
+		}
+		let issued=0;
+		for(const bay of casework.annuals ?? []) {
+			const tray=new T.Group();
+			tray.name='Observatory annuals';
+			tray.position.set(bay.x,0,bay.z);
+			tray.rotation.y=bay.yaw;
+			lending.add(tray);
+			for(let level=bay.levels-1;level>=0;level--) {
+				let offset=-bay.width/2+0.01;
+				const row=Array.from({length:bay.count},()=>{
+					const volume=astronomicalAnnual(bay.first+issued++);
+					const bookIndex=books.push(volume)-1;
+					const place={bookIndex,offset,lift:0,flat:false};
+					offset+=volume.depth+0.001;
+					return place;
+				});
+				yield* stockVolumes(level,{x:campaignBay.width/2-0.006,bottom:sill+level*pitch,front:0.58},tray,row);
+			}
+		}
+		const rack=casework.display;
+		if(rack) {
+			// Place a published essay at the entrance, using the same edition
+			// and publication year as its reading copy on the library shelves.
+			const essays=new Set(archive.filter(item=>item.manuscript && !item.manuscript.letter).map(item=>item.id));
+			const feature=books.find(book=>essays.has(book.id) && book.depth<minSpine);
+			const prints=catalogue.offprints();
+			const capacity=Math.floor((rack.span-0.15)/0.25);
+			const display=feature && prints.length<capacity*4 ? [feature,...prints] : prints;
+			const count=Math.min(display.length,capacity*4);
+			const start=books.length;
+			books.push(...display.slice(0,count));
+			for(let side=0;side<4 && side<count;side++) {
+				const face=side<2 ? -1 : 1;
+				const row=[];
+				const size=Math.ceil((count-side)/4);
+				for(let i=0;i<size;i++) {
+					const bookIndex=start+side+i*4;
+					const offset=(i-(size-1)/2)*0.25-books[bookIndex]!.width/2;
+					row.push({bookIndex,offset,lift:0,flat:false});
+				}
+				const tray=new T.Group();
+				tray.name='Illustrated offprints';
+				tray.position.set(rack.x+(side%2 ? 1 : -1)*rack.offset,0,rack.z);
+				tray.rotation.y=face<0 ? Math.PI : 0;
+				lending.add(tray);
+				yield* stockVolumes(side,{x:campaignBay.width/2-0.006,bottom:rack.bottom,front:rack.depth},tray,row);
+			}
+		}
+	}
 	return {
+		showLibrary,
 		disconnect: () => shelfControls?.remove(),
 		bookcaseBounds,
 		advance(dt: number, motion: DrawerMotion) {

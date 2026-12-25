@@ -1,10 +1,9 @@
 export const studyViewDistance = 160;
 
-// Inside plaster faces in metres. Bateman’s first-floor chamber fits the
-// 6.92 m crosswing between two 0.46 m walls. Depth is estimated from the
-// parlour below in How Houses Evolved, fig. 4.98b. Storey height is the
-// 2.77 m reported by the Archaeology South-East survey (report 165, p. 3).
 export const reflectionCentre = { x: -0.65, y: 1.35, z: 0.05 };
+// Joinery and control coordinates stay local to the library. The original
+// south face overlooks the garden, the desk faces the west valley.
+export const doorCentre = -1.03;
 export const skirtingProjection = 0.085;
 export const chimneyBreast = { x: 1.46, width: 1.25, projection: 0.335 };
 export const panelFieldDepth = 0.048;
@@ -39,15 +38,15 @@ vec3 studyReflectionRay(vec3 point,vec3 ray) {
 
 // Clear bore behind the mantel, aligned with the chimney pot.
 export const flue = { x: chimneyBreast.x, z: shell.north - 0.24, halfWidth: 0.14, halfDepth: 0.05 };
-// In fig. 4.98b the four-light front surround scales to about 2.35 m.
-// The return window spans the plotting table, with space for the gathered curtains.
-// Rotate the house to give our garden front its established southern aspect.
 // Centre of the plotting table, including a clear run for the full-length curtains.
 export const bureauX = shell.west - 0.96;
 export const bureauTop = 0.755;
 export const bureauZ = 0.5;
+// Centre the garden casement on the full gable, including the stair gallery.
+export const wingWidth=shell.north-shell.south+2*masonryDepth;
+export const studyWidth=shell.west-shell.east+2*masonryDepth;
 export const studyWindows = [
-	{ wall: 'south', x: 0, z: shell.south, yaw: 0, width: 2.2, lights: 4 },
+	{ wall: 'south', x: (studyWidth-wingWidth)/2, z: shell.south, yaw: 0, width: 2.2, lights: 4 },
 	{ wall: 'west', x: shell.west, z: bureauZ, yaw: -Math.PI / 2, width: 2.72, lights: 5 },
 ] as const;
 export type StudyWindow = (typeof studyWindows)[number];

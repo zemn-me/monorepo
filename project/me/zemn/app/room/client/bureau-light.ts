@@ -1,3 +1,4 @@
+import { electricFittings } from './period-bulbs.js';
 import { bureauTop, bureauX, bureauZ, shell, skirtingProjection } from './room-dimensions.js';
 import { connectAppliance } from './light-switch.js';
 import * as T from 'three';
@@ -5,8 +6,7 @@ import type { SceneWorkshop } from './scene-workshop.js';
 
 export function buildBureauLight(
 	workshop: SceneWorkshop,
-	targets: T.Object3D[],
-	electric: number
+	targets: T.Object3D[]
 ) {
 	const { scene, mat, brass, black, sphere, mesh, torus } = workshop;
 	// A weighted standard carries the swing arm above the plotting table.
@@ -131,7 +131,7 @@ export function buildBureauLight(
 	globe.castShadow = false;
 	const bureauLamp = new T.SpotLight(
 		0xffcf9d,
-		electric * 0.8,
+		electricFittings.bureau.intensity,
 		0,
 		Math.PI * 0.37,
 		0.6,
@@ -147,7 +147,7 @@ export function buildBureauLight(
 	bureauLamp.target.position.copy(lip).add(axis);
 	// The open reflector returns a small fraction of the bulb's output onto
 	// the cabinet and the bracket itself.
-	const spill = new T.PointLight(0xffd5a8, electric * 0.1, 2.1, 2);
+	const spill = new T.PointLight(0xffd5a8, electricFittings.bureauSpill.intensity, 2.1, 2);
 	spill.position.copy(lip).addScaledVector(axis, 0.05);
 	scene.add(bureauLamp, bureauLamp.target, spill);
 	const bureauKnob = tubeBetween(
@@ -194,9 +194,9 @@ export function buildBureauLight(
 			[plug.x, 0.18, plug.z],
 		],
 		setPowered(on) {
-			bureauLamp.intensity = on ? electric * 0.8 : 0;
+			bureauLamp.intensity = on ? electricFittings.bureau.intensity : 0;
 			glass.emissiveIntensity = on ? 0.48 : 0;
-			spill.intensity = on ? electric * 0.1 : 0;
+			spill.intensity = on ? electricFittings.bureauSpill.intensity : 0;
 		},
 	});
 	function switchBureau() {

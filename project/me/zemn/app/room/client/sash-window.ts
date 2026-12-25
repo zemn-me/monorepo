@@ -1,3 +1,4 @@
+import { casementSwing } from './casement-motion.js';
 import { batchRigidParts } from './rigid-parts.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
@@ -68,8 +69,7 @@ export function buildSashWindow(
 		leaf.name = `${opening.wall} casement ${i + 1}`;
 		leaf.position.x = direction * leafWidth / 2;
 		hinge.add(leaf);
-		let open = false;
-		const toggle = () => { open = !open; };
+		const {toggle,advance} = casementSwing(direction, angle => { hinge.rotation.y = angle; });
 		const pose = new T.Object3D();
 		function ironwork(material: T.Material, pieces: readonly number[][]) {
 			const bars = new T.InstancedMesh(cube, material, pieces.length);
@@ -116,12 +116,7 @@ export function buildSashWindow(
 			}
 		});
 		return {
-			hinge, leaf, width: leafWidth, height: leafHeight, toggle,
-			advance(dt: number) {
-				// Opening outwards keeps the moving ironwork clear of the inner sill and curtains.
-				const angle = direction * (open ? Math.PI * 0.485 : 0);
-				hinge.rotation.y = T.MathUtils.damp(hinge.rotation.y, angle, 5.6, dt);
-			},
+			hinge, leaf, width: leafWidth, height: leafHeight, toggle, advance,
 		};
 	});
 	batchRigidParts(frame);

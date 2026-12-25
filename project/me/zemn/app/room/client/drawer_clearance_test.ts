@@ -103,7 +103,7 @@ test('the pocket timetable lifts out of the open drawer for reading and returns 
 	reader.openItem(cover, null);
 	expect(reader.isReading).toBe(false);
 	desk.setDrawerOpen(0, true);
-	for (let i = 0; i < 16; i++) advance();
+	for (let i = 0; i < 30; i++) advance();
 	const origin = cover.position.clone();
 	reader.openItem(cover, null);
 	const now = performance.now();
@@ -155,7 +155,7 @@ test('all nine drawers clear the furniture and one another while opening, revers
 		[true, 6],
 		[false, 3],
 		[true, 20],
-		[false, 20],
+		[false, 30],
 	] as const) {
 		room.drawers.forEach(d => {
 			d.open = open;
@@ -182,7 +182,7 @@ test('all nine drawers clear the furniture and one another while opening, revers
 		}
 		room.drawers.forEach((d, i) => {
 			if (open) expect(d.drawer.position.z).toBeGreaterThan(closed[i]!);
-			else if (frames === 20)
+			else if (frames === 30)
 				expect(d.drawer.position.z).toBeCloseTo(closed[i]!, 6);
 		});
 	}
@@ -202,9 +202,13 @@ test('the six chart drawers retain both pick targets and their sound contact as 
 		hit.userData.chartDrawer.open = true;
 	}
 	expect(contacts.size).toBe(6);
-	room.advance();
-	for (const [bottom,closed] of contacts)
-		expect(bottom.getWorldPosition(new T.Vector3()).distanceTo(closed)).toBeCloseTo(0.025,6);
+	// At a tenth of a second the hand has started the pull, with most of it still to go.
+	for (let i = 0; i < 3; i++) room.advance();
+	for (const [bottom,closed] of contacts) {
+		const fraction = bottom.getWorldPosition(new T.Vector3()).distanceTo(closed) / 0.24;
+		expect(fraction).toBeGreaterThan(0.2);
+		expect(fraction).toBeLessThan(0.4);
+	}
 });
 
 test('drawer boards and cards clear overlapping depth planes throughout their travel', () => {

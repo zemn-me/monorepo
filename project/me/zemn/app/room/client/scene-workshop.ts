@@ -16,9 +16,6 @@ const bindingColours = [
 	'#8c7551',
 ];
 
-// The study's shared exposure maps a one-candlepower source to this renderer intensity.
-export const intensityPerCandlepower = 0.085;
-
 export function createSceneWorkshop(
 	scene: T.Scene,
 	oak: T.Texture,

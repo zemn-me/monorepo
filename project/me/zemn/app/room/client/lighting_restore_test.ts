@@ -104,4 +104,31 @@ test('fixed lighting repaints both contact fields, both sash images and every re
 	expect(dawn[1]!.colour.b / dawn[1]!.colour.r).toBeGreaterThan(dusk[1]!.colour.b / dusk[1]!.colour.r);
 	expect(dusk[1]!.intensity/dusk[0]!.intensity).toBeGreaterThan(dawn[1]!.intensity/dawn[0]!.intensity);
 
+	// Open the house and finish the fixed landing reflection.
+	// Opening the door again must never move the study's windows or
+	// replace the reflection used by the desk and other study furniture.
+	const fixedWindows = windowsills.map(light => {
+		light.updateMatrixWorld();
+		return light.matrixWorld.clone();
+	});
+	const studyEnvironment = scene.environment;
+	weather.setPassage(true);
+	writes.clear();
+	weather.advance(24_000, widths);
+	expect(writes.get(weather.houseReflection)).toBeUndefined();
+	for (let frame = 0; frame < 130; frame++) {
+		weather.advance(24_400 + frame * 17, widths);
+	}
+	expect(writes.get(weather.houseReflection)).toEqual([0, 1, 2, 3, 4, 5]);
+	writes.clear();
+	weather.setPassage(false);
+	weather.setPassage(true);
+	for(let frame=0;frame<60;frame++) weather.advance(28_000+17*frame,widths);
+	expect(writes.get(weather.houseReflection)).toBeUndefined();
+	expect(scene.environment).toBe(studyEnvironment);
+	windowsills.forEach((light, index) => {
+		light.updateMatrixWorld();
+		expect(light.matrixWorld.elements).toEqual(fixedWindows[index]!.elements);
+	});
+
 });

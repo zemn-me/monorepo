@@ -1,6 +1,7 @@
+import { fitDoorLatch, hangDoor } from './house-door.js';
 import { batchRigidParts } from './rigid-parts.js';
 import * as T from 'three';
-import { shell, skirtingProjection } from './room-dimensions.js';
+import { doorCentre, shell, skirtingProjection } from './room-dimensions.js';
 import { buildDoorHandle } from './door-handle.js';
 import type { SceneWorkshop } from './scene-workshop.js';
 
@@ -18,7 +19,7 @@ const jambCentre = shell.north + jambDepth / 2;
 const stopCentre = leafFace + leafDepth + 0.015;
 const casingWidth = 0.08;
 export const doorway = {
-	x: -1.03,
+	x: doorCentre,
 	casingWidth: width + 2 * (clearance + casingWidth),
 	openingWidth: width + 2 * (clearance + lining),
 	openingHeight: saddleHeight + undercut + height + clearance + lining,
@@ -205,12 +206,18 @@ export function buildDoorway(
 	const handle = buildDoorHandle(brass);
 	// A 60 mm latch backset puts the entire rose on the flat latch stile.
 	handle.position.set(0.85, 1.05, -leafDepth / 2);
-	door.add(handle);
+	const reverse=buildDoorHandle(brass);
+	reverse.position.set(0.85,1.05,leafDepth/2);
+	reverse.rotation.y=Math.PI;
+	door.name='Study door';
+	door.add(handle,reverse);
 	batchRigidParts(door);
+	fitDoorLatch(door,scene,0.45+width/2,0,1.05,brass,1);
+	hangDoor(door,0.91,0,Math.PI/2,true);
 	door.traverse(part => {
 		if (!(part instanceof T.Mesh)) return;
 		part.receiveShadow = true;
-		part.userData.action = 'leave';
+		part.userData.action = 'door';
 		targets.push(part);
 	});
 	finishPlate();

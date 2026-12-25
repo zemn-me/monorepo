@@ -187,7 +187,8 @@ export function buildGrateFire(w: SceneWorkshop, x: number, front: number) {
 	const spill = new T.SpotLight(0xff9c46, 0, 3.5, 1.22, 0.6, 1);
 	spill.position.copy(glow.position);
 	spill.target.position.set(x, 0.04, front - 0.52);
-	w.scene.add(glow,spill,spill.target);
+	// Both lobes originate in the grate and share its baked visibility.
+	w.scene.add(glow, spill, spill.target);
 	let strength = 0;
 	return {
 		position,

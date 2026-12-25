@@ -1,3 +1,5 @@
+import { astronomicalAnnual } from './astronomical-annual.js';
+import { annualRun } from './country-house-plan.js';
 import * as T from 'three';
 import { createSceneWorkshop } from './scene-workshop.js';
 import { buildBookcase } from './bookcase.js';
@@ -86,6 +88,7 @@ test('shelf tabs exchange every tray within reach as the authorised collection g
 			return staleInventory ? [] : [{ ...part, title: 'Early recording', paragraphs: ['w'.repeat(part.endCharacter)] }];
 		}, keyEvents: async () => ({ events: [] }), appointments: async () => [],
 	};
+	w.furniture.record('clock',()=>{});
 	const shelves = buildBookcase(w, archive, profile, targets, {} as T.WebGLRenderer, measure, access);
 	const [privateTab, publicTab] = targets.filter(t => t.name === 'Next shelf tray');
 	expect(privateTab!.parent!.visible).toBe(false);
@@ -100,6 +103,32 @@ test('shelf tabs exchange every tray within reach as the authorised collection g
 		if (targets.some(t => t.userData.title === first)) break;
 	}
 	expect(seen.size).toBe(archive.length);
+	const library={x:1,sill:-2,front:13,clearWidth:1.04,levels:3,pitch:0.37,
+		display:{x:0,z:16,bottom:-2,span:2.18,offset:2.48,depth:0.37}};
+	expect(scene.getObjectByName('Library reading copies')).toBeUndefined();
+	shelves.showLibrary(false,library,true);
+	const prepared=scene.getObjectByName('Library reading copies')!;
+	expect(prepared.visible).toBe(false);
+	while (!shelves.showLibrary(true,library)) { /* advance the binding queue */ }
+	expect(prepared.visible).toBe(true);
+	const copies=scene.getObjectByName('Library reading copies')!;
+	const display=copies.getObjectByName('Illustrated offprints')!;
+	const offprint=display.children.find(o=>o.userData.edition?.id==='study-plate-clock')!;
+	expect(targets.includes(offprint)).toBe(true);
+	expect(offprint.userData.shelfFront).toBe(library.display.depth);
+	expect(offprint.userData.edition.spreads.some((page:{plate?:unknown})=>page.plate)).toBe(true);
+	expect(offprint.getWorldPosition(new T.Vector3()).z).toBeLessThan(library.display.z);
+	const titles=copies.children.filter(book=>book.userData.edition);
+	expect(titles.length).toBeGreaterThan(0);
+	for(const copy of titles) {
+		expect(targets).toContain(copy);
+		expect(copy.userData.body).toBe(copy);
+		expect(copy.userData.shelfFront).toBe(library.front);
+		expect(copy.position.y).toBeLessThan(library.sill+library.levels*library.pitch);
+		expect(copy.userData.canRead).toBeUndefined();
+	}
+	shelves.showLibrary(false,library);
+	expect(copies.visible).toBe(false);
 
 	const doors = [...new Set(targets.map(t => t.userData.toggleCabinet).filter(Boolean))];
 	const keys = scene.getObjectsByProperty('name', 'Register cabinet key');
@@ -185,4 +214,18 @@ test('shelf tabs exchange every tray within reach as the authorised collection g
 	shelves.advance(0, () => {});
 	expect(privateTab!.parent!.visible).toBe(false);
 	expect(targets.some(t => t.name.startsWith('Journal ·'))).toBe(false);
+});
+
+test('the observatory run fits even at leap-year thickness and indexes March after the intercalary day', () => {
+	const annual = astronomicalAnnual(2024);
+	const common = astronomicalAnnual(2023);
+	expect(annual.spreads.length).toBe(common.spreads.length + 1);
+	for (const volume of [annual, common]) expect(volume.pages).toBe(volume.spreads.length * 2);
+	expect((annual.depth + 0.001) * annualRun.count + 0.01).toBeLessThan(annualRun.width);
+	const march = annual.spreads[2]!.directory![0]![2]!.targets[0]!;
+	expect(annual.spreads[march - 1]!.label).toBe('2024-02-29');
+	expect(annual.spreads[march]!.label).toBe('2024-03-01');
+	const [midnight, noon] = annual.spreads[march]!.pages;
+	expect(midnight![4]).toMatch(/^Moon/);
+	expect(noon![4]).not.toBe(midnight![4]);
 });

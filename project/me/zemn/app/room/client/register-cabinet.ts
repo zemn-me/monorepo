@@ -1,3 +1,4 @@
+import { Spring } from './spring.js';
 import { visitorLayer } from './visitor-layer.js';
 import { closedCase, letterFrontBoard } from './book-binding.js';
 import * as T from 'three';
@@ -32,6 +33,7 @@ export function fitRegisterCabinet(w: SceneWorkshop, targets: T.Object3D[], acce
 	w.scene.add(group);
 	let activeJournal: JournalVolume | undefined;
 	let owner: string | undefined;
+	const motion=new Spring();
 	let turned = false, open = false, angle = 0;
 	const doors: T.Group[] = [];
 	function toggle() {
@@ -309,6 +311,7 @@ export function fitRegisterCabinet(w: SceneWorkshop, targets: T.Object3D[], acce
 			turned = false;
 			setTurned(false);
 			open = false;
+			motion.aim(0,true);
 			angle = 0;
 		}
 		if (key.visible !== !!owner) {
@@ -323,9 +326,9 @@ export function fitRegisterCabinet(w: SceneWorkshop, targets: T.Object3D[], acce
 	sync();
 	function advance(dt: number) {
 		sync();
-		angle = T.MathUtils.damp(angle, open ? 1.75 : 0, 9, dt);
-		// Damping approaches the jamb asymptotically. Seat the doors before the key can turn.
-		if (!open && angle < 0.0001) angle = 0;
+		motion.aim(open ? 1 : 0);
+		motion.advance(dt,22);
+		angle=1.75*motion.value;
 		doors[0]!.rotation.y = -angle;
 		doors[1]!.rotation.y = angle;
 	}

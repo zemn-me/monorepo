@@ -1,41 +1,49 @@
+import { ChamberPartitions } from './chamber-visibility.js';
 import * as T from 'three';
-import { shell, studyWindows, windowHead, windowSill } from './room-dimensions.js';
+import { doorCentre, shell, studyWindows, windowHead, windowSill } from './room-dimensions.js';
 
 // The opening at the inner plaster face bounds every sightline through
 // the masonry reveal, including when the casements swing outwards.
 const jambAllowance = 0.14;
-const apertures = studyWindows.map(({x, z, width, wall}) => {
+const apertures = [...studyWindows,{x:doorCentre,z:shell.north,width:0.98,wall:'north'}].map(({x, z, width, wall}) => {
 	const halfWidth = width / 2 + jambAllowance;
-	const dx = wall === 'south' ? halfWidth : 0;
+	const dx = wall !== 'west' ? halfWidth : 0;
 	const dz = wall === 'west' ? halfWidth : 0;
-	const sill = windowSill - jambAllowance, head = windowHead + jambAllowance;
+	const sill = (wall==='north' ? 0 : windowSill) - jambAllowance;
+	const head = (wall==='north' ? 2.22 : windowHead) + jambAllowance;
 	const corners = [
 		new T.Vector3(x-dx, sill, z-dz), new T.Vector3(x+dx, sill, z+dz),
 		new T.Vector3(x+dx, head, z+dz), new T.Vector3(x-dx, head, z-dz),
 	];
 	const bounds = new T.Box3().setFromPoints(corners);
-	if (wall === 'south') { bounds.min.z -= jambAllowance; bounds.max.z += jambAllowance; }
+	if (wall !== 'west') { bounds.min.z -= jambAllowance; bounds.max.z += jambAllowance; }
 	else { bounds.min.x -= jambAllowance; bounds.max.x += jambAllowance; }
-	return {corners, bounds, centre: bounds.getCenter(new T.Vector3())};
+	return {wall,door:wall==='north',corners, bounds, centre: bounds.getCenter(new T.Vector3())};
 });
 
 // An indoor eye sees exterior geometry through the two glazed openings.
 // Keep anything touching a jamb, including swaying vegetation. Reflections
 // and shadow maps have their own viewpoints and do not use these planes.
-export function gardenWindowView() {
+export function gardenWindowView(lookingIntoStudy=false) {
 	const eye = new T.Vector3(), clip = new T.Matrix4(), frustum = new T.Frustum();
 	const windows = apertures.map(aperture => ({
 		...aperture, planes: aperture.corners.map(() => new T.Plane()), visible: false,
 	}));
-	let outdoors = true;
-	function update(camera: T.Camera) {
+	let unrestricted = true;
+	function update(camera: T.Camera,doorOpen=false) {
 		eye.setFromMatrixPosition(camera.matrixWorld);
-		outdoors = eye.x <= shell.east || eye.x >= shell.west - 0.15 || eye.z <= shell.south + 0.15 ||
+		const outdoors = eye.x <= shell.east || eye.x >= shell.west - 0.15 || eye.z <= shell.south + 0.15 ||
 			eye.z >= shell.north || eye.y <= 0 || eye.y >= shell.ceiling;
-		if (outdoors) return;
+		unrestricted = lookingIntoStudy ? eye.x>=shell.east-jambAllowance && eye.x<=shell.west+jambAllowance &&
+			eye.z>=shell.south-jambAllowance && eye.z<=shell.north+jambAllowance &&
+			eye.y>=-jambAllowance && eye.y<=shell.ceiling+jambAllowance : outdoors;
+		if (unrestricted) return;
 		frustum.setFromProjectionMatrix(clip.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
 		for (const window of windows) {
-			window.visible = frustum.intersectsBox(window.bounds);
+			// A ray entering a convex room can only enter a wall from its outer face.
+			const canEnter = !lookingIntoStudy || (window.wall==='west' ? eye.x>=shell.west-jambAllowance :
+				window.wall==='south' ? eye.z<=shell.south+jambAllowance : eye.z>=shell.north-jambAllowance);
+			window.visible = canEnter && (!window.door || doorOpen) && frustum.intersectsBox(window.bounds);
 			if (!window.visible) continue;
 			window.planes.forEach((plane,i) => {
 				plane.setFromCoplanarPoints(eye,window.corners[i]!,window.corners[(i+1)%4]!);
@@ -43,14 +51,22 @@ export function gardenWindowView() {
 			});
 		}
 	}
+	const interior = new T.Box3(new T.Vector3(shell.east,0,shell.south),new T.Vector3(shell.west,shell.ceiling,shell.north));
 	const extremity = new T.Vector3();
 	function admits(bounds: T.Box3) {
-		return outdoors || windows.some(window => window.visible && window.planes.every(plane => {
-			const n = plane.normal;
-			extremity.set(n.x>0 ? bounds.max.x : bounds.min.x, n.y>0 ? bounds.max.y : bounds.min.y,
-				n.z>0 ? bounds.max.z : bounds.min.z);
-			return plane.distanceToPoint(extremity) >= -0.3;
-		}));
+		if (unrestricted) return true;
+		for (const window of windows) {
+			if (!window.visible) continue;
+			let inside = true;
+			for (const plane of window.planes) {
+				const n = plane.normal;
+				extremity.set(n.x>0 ? bounds.max.x : bounds.min.x, n.y>0 ? bounds.max.y : bounds.min.y,
+					n.z>0 ? bounds.max.z : bounds.min.z);
+				if (plane.distanceToPoint(extremity) < -0.3) { inside=false; break; }
+			}
+			if (inside) return true;
+		}
+		return false;
 	}
 	// A moving eye changes the four jamb planes, but usually none of the
 	// hundreds of orchard, hedge and meadow boxes. Refresh an entry as soon
@@ -59,7 +75,7 @@ export function gardenWindowView() {
 	function admitsMesh(object: T.Mesh) {
 		// The sky projects to infinity in the vertex shader. Respect the
 		// same unbounded-mesh contract as the renderer for every such mesh.
-		if (outdoors) return true;
+		if (unrestricted) return true;
 		// The rig can move skinned vertices outside the geometry's bind-pose
 		// bounds. Submit these few animals whenever a window is in view.
 		if (object instanceof T.SkinnedMesh) return windows.some(window => window.visible);
@@ -77,26 +93,27 @@ export function gardenWindowView() {
 			box.matrix.copy(object.matrixWorld);
 			box.world.copy(local).applyMatrix4(box.matrix);
 		}
+		if (lookingIntoStudy && !interior.containsBox(box.world)) return true;
 		return admits(box.world);
 	}
 	return {
 		update, admits, admitsMesh,
-		get visible() { return outdoors || windows.some(window => window.visible); },
+		get visible() { return unrestricted || windows.some(window => window.visible); },
 	};
 }
 
-export function gardenVisibility() {
+export function gardenVisibility(lookingIntoStudy=false) {
 	const eyes = new WeakMap<T.Camera, ReturnType<typeof gardenWindowView>>();
-	function updateEye(camera: T.Camera) {
+	function updateEye(camera: T.Camera,doorOpen:boolean) {
 		let view = eyes.get(camera);
-		if (!view) { view = gardenWindowView(); eyes.set(camera,view); }
-		view.update(camera);
+		if (!view) { view = gardenWindowView(lookingIntoStudy); eyes.set(camera,view); }
+		view.update(camera,doorOpen);
 		return view.visible;
 	}
-	function update(camera: T.Camera) {
-		if (!(camera instanceof T.ArrayCamera)) return updateEye(camera);
+	function update(camera: T.Camera,doorOpen=false) {
+		if (!(camera instanceof T.ArrayCamera)) return updateEye(camera,doorOpen);
 		let visible = camera.cameras.length === 0;
-		for (const eye of camera.cameras) if (updateEye(eye)) visible = true;
+		for (const eye of camera.cameras) if (updateEye(eye,doorOpen)) visible = true;
 		return visible;
 	}
 	return {update, eye: (camera: T.Camera) => eyes.get(camera)};
@@ -108,15 +125,49 @@ export function cullGardenForViewer(renderer: T.WebGLRenderer, scene: T.Scene, g
 	viewer: T.Camera, needsGardenShadow: () => boolean) {
 	const sight = gardenVisibility(), parts = new WeakSet<T.Object3D>();
 	let mainView: ReturnType<typeof sight.eye>, mainTarget: T.WebGLRenderTarget | null = null;
+	const fabric=garden.getObjectByName('Hall and landing');
+	const partitions=fabric?.userData.chamberPartitions;
+	const chamberEyes:ReturnType<ChamberPartitions['forViewer']>[]=[];
+	let activeEyes=0;
+	function chamberVisible(mesh:T.Mesh,room:string|undefined) {
+		for(let i=0;i<activeEyes;i++) if(chamberEyes[i]!.admits(mesh,room)) return true;
+		return activeEyes===0;
+	}
+	const ownership=new WeakMap<T.Mesh,string>();
+	// The adopted partitions also occlude the walls and roof of the house
+	// itself. Leave landscape and vertex-animated vegetation to the window test.
+	const architecture=new WeakSet<T.Mesh>();
+	garden.getObjectByName('Little Thakeham')?.traverse(part=>{
+		if(part instanceof T.Mesh && !Array.isArray(part.material) &&
+			!part.material.userData.wind && !part.material.transparent) architecture.add(part);
+	});
+	fabric?.traverse(group=>{
+		const room=group.userData.furnishedChamber;
+		if(typeof room==='string') group.traverse(child=>{if(child instanceof T.Mesh) ownership.set(child,room);});
+	});
 	garden.traverse(part => {
 		if (!(part instanceof T.Mesh)) return;
 		parts.add(part);
+		const room=ownership.get(part),behindWalls=!!room || architecture.has(part);
 		const intersects = part.intersectsFrustum;
 		part.intersectsFrustum = function(frustum) {
 			if (!intersects.call(this, frustum)) return false;
 			// The shadow renderer binds the light's own target before testing
 			// casters. Its rays can reach indoors from beyond the visible sash.
-			return !mainView || renderer.getRenderTarget() !== mainTarget || mainView.admitsMesh(this);
+			if(renderer.getRenderTarget() !== mainTarget) return true;
+			return (!mainView || mainView.admitsMesh(this)) && (!behindWalls || chamberVisible(this,room));
+		};
+	});
+	// Furniture can move or be picked up. Use its current world bounds so a
+	// book carried out through the door stays visible throughout the house.
+	const studySight=gardenVisibility(true);
+	let studyVisible=true;
+	let studyView:ReturnType<typeof studySight.eye>;
+	scene.traverse(part=>{
+		if (!(part instanceof T.Mesh) || parts.has(part) || part instanceof T.SkinnedMesh || part instanceof T.BatchedMesh || part.morphTargetInfluences) return;
+		const intersects=part.intersectsFrustum;
+		part.intersectsFrustum=function(frustum) {
+			return intersects.call(this,frustum) && (!studyView || renderer.getRenderTarget()!==mainTarget || studyView.admitsMesh(this) && chamberVisible(this,undefined));
 		};
 	});
 	const draw = renderer.renderBufferDirect.bind(renderer);
@@ -134,15 +185,30 @@ export function cullGardenForViewer(renderer: T.WebGLRenderer, scene: T.Scene, g
 		before.apply(this, args);
 		const camera = args[2];
 		mainView = undefined;
+		studyView = undefined;
+		activeEyes=0;
 		if (camera !== viewer && !(camera instanceof T.ArrayCamera)) return;
-		const openView = sight.update(camera);
+		const openView = sight.update(camera,!!garden.userData.houseVisible);
 		mainView = sight.eye(camera);
+		studyVisible=studySight.update(camera,true);
+		studyView=studySight.eye(camera);
 		mainTarget = renderer.getRenderTarget();
+		if(fabric && partitions instanceof ChamberPartitions && garden.userData.houseVisible) {
+			const eyes=camera instanceof T.ArrayCamera ? camera.cameras : [camera];
+			for(const eye of eyes) {
+				const view=chamberEyes[activeEyes] ??= partitions.forViewer(fabric);
+				view.update(eye);
+				activeEyes++;
+			}
+		}
 		garden.visible = openView || needsGardenShadow();
 	};
 	scene.onAfterRender = function(...args) {
 		garden.visible = true;
 		mainView = undefined;
+		studyView = undefined;
+		activeEyes=0;
 		after.apply(this, args);
 	};
+	return () => studyVisible;
 }

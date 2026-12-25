@@ -1,4 +1,6 @@
 import { birdPath, choosePerches, routeBirdCall } from './bird-propagation.js';
+import { storey } from './country-house-plan.js';
+import { estateToStudy } from './estate-site.js';
 import { diffuseResponse } from './diffuse-response.js';
 import { driverCircumference, exhaustsPerTurn, passDuration, railHeight, railPosition, railwayScale, trainDistance, trainSpeed, trainTime } from './train-motion.js';
 import { atmosphericLoss, diffractionLoss, sashTransmission, speedOfSound, surveyPoint, terrainEdge } from './train-propagation.js';
@@ -61,11 +63,11 @@ test('arrival phase and Doppler agree for approach, recession and a walking list
 	expect(approaching.emitted+approaching.range/speedOfSound(20)).toBeCloseTo(24,5);
 	expect(receding.emitted+receding.range/speedOfSound(20)).toBeCloseTo(57,5);
 	const besideTrack = railPosition(trainDistance(40)+2.9);
-	const nearby = heardTrain(40,{x:besideTrack.x+1,y:6.73,z:besideTrack.z});
+	const nearby = heardTrain(40,{...estateToStudy(besideTrack.x+1,besideTrack.z),y:6.73-storey});
 	expect(nearby.range).toBeLessThan(8);
 	const walking = {x:1.4,y:0,z:0}, dt = 0.01;
 	const a = heardTrain(24,ear,walking);
-	const b = heardTrain(24+dt,{...ear,x:walking.x*dt},walking);
+	const b = heardTrain(24+dt,{...ear,x:ear.x+walking.x*dt},walking);
 	expect(a.doppler).toBeGreaterThan(approaching.doppler);
 	expect((b.emitted-a.emitted)/dt).toBeCloseTo(a.doppler,3);
 	// An engine already under way has covered the same number of axle turns
@@ -105,10 +107,10 @@ test('terrain diffraction follows the highest intervening ridge and its Fresnel 
 
 test('the first and last exhaust wavefronts reach two listeners at their respective flight times', () => {
 	const rail = railPosition(trainDistance(passDuration)+2.9);
-	for (const ear of [{x:0,y:1.64,z:0.5},{x:rail.x+1,y:6.73,z:rail.z}]) {
+	for (const ear of [{x:0,y:1.64,z:0.5},{...estateToStudy(rail.x+1,rail.z),y:6.73-storey}]) {
 		const at = (t: number) => emissionGain(heardTrain(t,ear,undefined,15).emitted);
 		const chimney = railPosition(2.9);
-		const a = surveyPoint({...chimney,y:railHeight+0.54}), b = surveyPoint(ear);
+		const a = surveyPoint({...estateToStudy(chimney.x,chimney.z),y:railHeight+0.54-storey}), b = surveyPoint(ear);
 		const first = Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z)/speedOfSound(15);
 		const last = lastTrainArrival(ear,15);
 		expect(at(first-0.01)).toBe(0);
@@ -140,13 +142,19 @@ function spatialFixture() {
 	function node() {
 		return {connect<T>(target: T) { return target; }, disconnect() {}};
 	}
-	const parameter = () => ({value:0, setTargetAtTime() {}});
+	const levels:number[]=[];
+	const delays:{value:number}[]=[];
+	const parameter = () => ({value:0, setTargetAtTime(value:number) {levels.push(value);}});
 	const context = {
 		currentTime:0,
 		destination:node(),
 		createConvolver:node,
 		createGain:() => ({...node(),gain:parameter()}),
-		createDelay:() => ({...node(),delayTime:parameter()}),
+		createDelay:() => {
+			const delayTime={value:0, setTargetAtTime(value:number) { this.value=value; }};
+			delays.push(delayTime);
+			return {...node(),delayTime};
+		},
 		createBiquadFilter:() => ({...node(),Q:parameter(),frequency:parameter()}),
 		createPanner() {
 			const pan = {...node(),panningModel:'equalpower',xyz:[0,0,0],
@@ -158,8 +166,45 @@ function spatialFixture() {
 	const room = createRoomAcoustics(context as unknown as BaseAudioContext);
 	const ear = {x:1,y:1,z:1}, front = {x:0,y:0,z:-1}, up = {x:0,y:1,z:0};
 	room.update(ear,front,up);
-	return {room,pans,ear,front,up,input:node() as unknown as AudioNode,context};
+	return {room,pans,ear,front,up,levels,delays,input:node() as unknown as AudioNode,context};
 }
+
+test('walking into a distant wing keeps study reflections in the delay nodes’ audible range', () => {
+	const {room, input, ear, front, up, delays} = spatialFixture();
+	const wing = {...ear, x: 80};
+	room.update(wing, front, up);
+	room.connect(input, wing);
+	expect(Math.max(...delays.slice(1).map(node => node.value))).toBe(0.1);
+	room.update({...wing, z: 2}, front, up);
+	expect(Math.max(...delays.slice(1).map(node => node.value))).toBe(0.1);
+	room.update(ear, front, up);
+	expect(delays.slice(1).every(node => node.value < 0.1)).toBe(true);
+	room.close();
+});
+
+test('changing upper rooms retimes the reflected path without opening the study mix',()=>{
+	const {room,ear,front,up,levels,delays}=spatialFixture();
+	room.update(ear,front,up,true);
+	expect(delays[0]!.value).toBeCloseTo(3.6/343,5);
+	room.update({...ear,y:8},front,up,true);
+	expect(delays[0]!.value).toBeCloseTo(8.4/343,5);
+	expect(levels).toEqual([0,2]);
+	room.close();
+});
+
+test('upstairs contacts bypass study reflections and the study mix returns on descent', () => {
+	const {room,pans,ear,front,up,levels,input}=spatialFixture();
+	room.update(ear,front,up,true);
+	expect(levels).toEqual([0,2]);
+	const release=room.connect(input,{...ear,upstairs:true});
+	expect(pans).toHaveLength(1);
+	release();
+	room.update(ear,front,up);
+	expect(levels.slice(-2)).toEqual([1,0]);
+	room.connect(input,ear);
+	expect(pans).toHaveLength(8);
+	room.close();
+});
 
 test('a nod changes direct elevation without turning the six reflection paths into HRTF filters', () => {
 	const {room,pans,ear,input,up} = spatialFixture();

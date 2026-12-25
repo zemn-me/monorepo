@@ -203,7 +203,7 @@ export function placeParlourPlants(
 			c.restore();
 		}
 	}).texture;
-	const soil = new T.MeshLambertMaterial({ map: compost, vertexColors: true });
+	const soil = new T.MeshStandardMaterial({ roughness: 1, map: compost, vertexColors: true });
 	const stems = mat(0x66733e);
 	const blade = surface(96, 256, (c, w, h) => {
 		const fold = c.createLinearGradient(0, 0, w, 0);

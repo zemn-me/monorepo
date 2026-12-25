@@ -1,6 +1,6 @@
+import { DrawerRunners, type DrawerMotion } from './drawer-runners.js';
 import { indexSurface } from './rigid-parts.js';
 import { furnishStorageBay, paperLeaf } from './shelf-storage.js';
-import type { DrawerMotion } from './writing-desk.js';
 import { shell } from './room-dimensions.js';
 import * as T from 'three';
 import cad from '#root/project/me/zemn/app/experiments/freecad/modular_campaign_bookcase.json';
@@ -229,7 +229,7 @@ export function buildCampaignStacks(w: SceneWorkshop, count: number, targets: T.
 	const bays: { x: number; bottom: number; front: number }[] = [];
 	const bookcaseBounds = new T.Box3();
 	const writingCase = new T.Vector3();
-	const slides: { drawer: T.Object3D; bottom: T.Mesh; open: boolean; moving: boolean }[] = [];
+	const slides: { drawer: T.Object3D; bottom: T.Mesh; open: boolean; runners: DrawerRunners }[] = [];
 	// Chain lines and the faint maker's mark show through the laid quarto stock.
 	const leafGeometry = paperLeaf(w.cube);
 	const writingStock = w.paper.clone();
@@ -279,7 +279,7 @@ export function buildCampaignStacks(w: SceneWorkshop, count: number, targets: T.
 					drawer.add(stock);
 				}
 			}
-			const record = { drawer, bottom, open: false, moving: false };
+			const record = { drawer, bottom, open: false, runners:new DrawerRunners(drawer,size.x*scale,size.z*scale,bottom) };
 			slides.push(record);
 			for (const part of drawer.children) {
 				if (!(part instanceof T.Mesh)) continue;
@@ -343,13 +343,8 @@ export function buildCampaignStacks(w: SceneWorkshop, count: number, targets: T.
 		bays, bookcaseBounds, writingCase,
 		advanceDrawers(dt: number, motion: DrawerMotion) {
 			for (const slide of slides) {
-				const position = slide.drawer.position;
-				const remaining = (slide.open ? 0.183 / scale : 0) - position.z;
-				const step = dt * 0.55 / scale;
-				position.z += Math.sign(remaining) * Math.min(Math.abs(remaining), step);
-				const moving = Math.abs(remaining) > step;
-				if (moving || slide.moving) motion(slide, moving, !slide.open);
-				slide.moving = moving;
+				slide.runners.advance(slide.open,dt,motion);
+				slide.drawer.position.z=0.183/scale*slide.runners.fraction;
 			}
 		},
 	};

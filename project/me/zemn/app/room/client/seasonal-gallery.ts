@@ -1,3 +1,4 @@
+import { electricFittings } from './period-bulbs.js';
 import { batchRigidParts } from './rigid-parts.js';
 import { mountPhotograph } from './picture-frame.js';
 import * as T from 'three';
@@ -99,7 +100,7 @@ export function hangSeasonalGallery(
 			0.208
 		);
 		tube.rotation.z = Math.PI / 2;
-		const lamp = new T.SpotLight(0xffdbac, 0.75, 1.55, 1.13, 0.7);
+		const lamp = new T.SpotLight(0xffdbac, electricFittings.picture.intensity, 1.55, 1.13, 0.7);
 		lamp.position.set(0, y - 0.038, 0.203);
 		lamp.target.position.set(0, -0.07, 0.03);
 		frame.add(lamp, lamp.target);
@@ -113,7 +114,7 @@ export function hangSeasonalGallery(
 		scene,
 		'gallery',
 		on => {
-			for (const light of lamps) light.intensity = on ? 0.75 : 0;
+			for (const light of lamps) light.intensity = on ? electricFittings.picture.intensity : 0;
 			lining.emissiveIntensity = on ? 0.35 : 0;
 		}
 	);

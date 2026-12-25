@@ -57,9 +57,10 @@ export function RoomFallback() {
 	return <Loading languages={roomLanguages(useLocale(), useLocalTimeZone())} />;
 }
 
-export function Room({ createReadingRoom, createStudyAudio, fixtureDepth }: {
+export function Room({ createReadingRoom, createStudyAudio, fixtureDepth, getHouseBake }: {
+	getHouseBake: () => ArrayBuffer | undefined;
+	fixtureDepth: ArrayBuffer;
 	createReadingRoom: typeof import('./client/room.js').createReadingRoom;
-	fixtureDepth:ArrayBuffer;
 	createStudyAudio: typeof import('./client/room-audio.js').createStudyAudio;
 }) {
 	const returnToSite = useReturnToSite();
@@ -81,12 +82,12 @@ export function Room({ createReadingRoom, createStudyAudio, fixtureDepth }: {
 	const logs = !!idToken && scopes(values => values.includes(callboxLogsScope), () => false, () => false);
 	const journalOwner = idToken && scopes(values => values.includes('journal_read'), () => false, () => false)
 		? claims?.sub : undefined;
-	const { result: overview, queryKey: volumeKey } = useJournalVolumes(token, !!journalOwner);
+	const { result: overview, queryKey: volumeKey } = useJournalVolumes(token, entrance === 'ready' && !!journalOwner);
 	const recordings = overview(data => data.browse?.printInventory, () => undefined, () => undefined);
 	const journalZone = overview(data => data.browse?.timeZone, () => undefined, () => undefined);
 	const revision = overview(data => data.browse?.inventoryRevision, () => undefined, () => undefined);
-	const journal = useMemo(() => recordings && revision && journalZone && journalOwner
-		? { recordings, revision, zone: journalZone, owner: journalOwner } : undefined, [recordings, revision, journalZone, journalOwner]);
+	const journal = useMemo(() => entrance === 'ready' && recordings && revision && journalZone && journalOwner
+		? { recordings, revision, zone: journalZone, owner: journalOwner } : undefined, [entrance, recordings, revision, journalZone, journalOwner]);
 	const wiki = useMemo(() => journalOwner ? journalWikiReader(client) : undefined, [client, journalOwner]);
 	const identity = useRef({ claims: idToken ? claims : undefined, client, volumeKey, logs, journalOwner, journal, wiki });
 	useLayoutEffect(() => {
@@ -194,6 +195,7 @@ export function Room({ createReadingRoom, createStudyAudio, fixtureDepth }: {
 				)
 					return;
 				room = await createReadingRoom(session, audio, data.entries, {
+					getHouseBake, fixtureDepth,
 					stage: stage.current,
 					letterRoot: session ? overlay.current! : stage.current,
 					draft,
@@ -202,7 +204,7 @@ export function Room({ createReadingRoom, createStudyAudio, fixtureDepth }: {
 					shield: shield.current,
 					profile: data.profile,
 					languages,
-					fixtureDepth, getEnvironment,
+					getEnvironment,
 					onFirstFrame: () => {
 						if (!signal.aborted) setEntrance('ready');
 					},
@@ -314,7 +316,7 @@ export function Room({ createReadingRoom, createStudyAudio, fixtureDepth }: {
 			lifetime.abort();
 			active?.abort();
 		};
-	}, [ready, returnToSite, queryClient, draft, createReadingRoom, createStudyAudio, fixtureDepth]);
+	}, [ready, returnToSite, queryClient, draft, createReadingRoom, createStudyAudio, fixtureDepth, getHouseBake]);
 
 	const loading = <Loading languages={languages} />;
 	return (
