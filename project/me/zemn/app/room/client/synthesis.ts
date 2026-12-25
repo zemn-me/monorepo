@@ -430,9 +430,19 @@ export function doorHardware(closing:boolean,width:number) {
 	if(closing) {
 		const seat=between(.012,.024);
 		rub(out,0,seat,.20,3200);
-		impact(out,seat,timber,1);
-		contact(out,seat,.94,.006,4400);
-		impact(out,seat+between(.009,.021),metal,.73);
+		// A broad timber stop loads along its length. The initial crack
+		// excites the panel, then the jamb and the lock case answer it.
+		const jamb:Mode[]=[[between(76,91)*scale,.053,.60],[between(253,296)*scale,.032,.59],
+			[between(510,690)*scale,.020,.43],[between(830,980)*scale,.014,.26]];
+		impact(out,seat,timber,.62);
+		impact(out,seat,jamb,.85);
+		contact(out,seat,2.3,.007,8900);
+		const bolt=seat+between(.023,.044);
+		impact(out,bolt,metal,.92);
+		contact(out,bolt,1.65,.004,8100);
+		const settle=bolt+between(.012,.036);
+		impact(out,settle,jamb,.45);
+		contact(out,settle,.85,.006,5700);
 	} else {
 		const catchTime=between(.025,.052);
 		impact(out,0,timber,.39);
@@ -442,7 +452,7 @@ export function doorHardware(closing:boolean,width:number) {
 		contact(out,catchTime,.86,.004,7300);
 		impact(out,catchTime+between(.006,.018),timber,.55);
 	}
-	return finish(out,6000);
+	return finish(out,closing ? 9600 : 6000);
 }
 
 export function drawerStop() {
