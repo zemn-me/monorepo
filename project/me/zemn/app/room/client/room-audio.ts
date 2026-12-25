@@ -442,7 +442,7 @@ export function createStudyAudio() {
 			hinges.set(key,{voice,opening});
 		}
 		voice.volume.gain.setTargetAtTime(Math.min(1.25,Math.sqrt(speed/8)),ctx.currentTime,.014);
-		voice.source.playbackRate.setTargetAtTime(opening ? 1 : .76+.32*Math.min(1.5,speed/8),ctx.currentTime,.018);
+		voice.source.playbackRate.setTargetAtTime(opening ? .96+.08*Math.min(1,speed/8) : .76+.32*Math.min(1.5,speed/8),ctx.currentTime,.018);
 	}
 	function doorHardware(pos:Point,closing:boolean,width:number,speed:number) {
 		const gain=closing ? Math.min(1.3,.58+.48*Math.sqrt(width*speed)) : 1;

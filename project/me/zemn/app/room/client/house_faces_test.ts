@@ -30,7 +30,7 @@ import { createSillRain } from './sill-rain.js';
 import { createWindowRain } from './window-rain.js';
 import { studyClimate } from './weather.js';
 import { getSeason } from '#root/ts/time/season.js';
-import { expect, test } from '@jest/globals';
+import { expect, jest, test } from '@jest/globals';
 import * as T from 'three';
 import { createSceneWorkshop, type SceneWorkshop } from './scene-workshop.js';
 import { buildSashWindow } from './sash-window.js';
@@ -1921,6 +1921,25 @@ test('a passage door carries its spring bolt past the strike on the fixed jamb',
 	expect(bolt.getWorldPosition(new T.Vector3()).distanceTo(closed)).toBeCloseTo(0);
 });
 
+test('door audio follows a fresh opening pace through the whole swing',()=>{
+	const leaf=new T.Group(), door=hangDoor(leaf,.9,0,Math.PI/2);
+	const random=jest.spyOn(Math,'random');
+	try {
+		for(const [draw,time] of [[0,.19],[.999,.55]] as const) {
+			random.mockReturnValue(draw);
+			door.toggle();
+			for(let i=0;i<10;i++) door.advance(time/10);
+			expect(leaf.rotation.y/(Math.PI/2)).toBeCloseTo(.9,2);
+			door.advance(3);
+			door.toggle();
+			door.advance(1);
+		}
+		expect(random).toHaveBeenCalledTimes(2);
+	} finally {
+		random.mockRestore();
+	}
+});
+
 test('door audio follows hinge motion and contacts the keeper only at the frame',()=>{
 	const door=hangDoor(new T.Group(),.9,0,Math.PI/2);
 	const contacts:string[]=[];
@@ -1935,7 +1954,7 @@ test('door audio follows hinge motion and contacts the keeper only at the frame'
 	door.toggle();
 	door.advance(.03,listen);
 	door.toggle();
-	door.advance(1,listen);
+	door.advance(3,listen);
 	expect(lastSpeed).toBe(0);
 	expect(contacts).toEqual(['release']);
 	door.toggle();
