@@ -481,8 +481,8 @@ importers:
         specifier: 0.14.1
         version: 0.14.1
       renovate:
-        specifier: 45.47.3
-        version: 45.47.3(typanion@3.14.0)
+        specifier: 45.47.6
+        version: 45.47.6(typanion@3.14.0)
       sharp:
         specifier: 0.35.6
         version: 0.35.6(@types/node@26.6.12)
@@ -3035,8 +3035,8 @@ packages:
   '@remix-run/route-pattern@0.22.1':
     resolution: {integrity: sha512-czdGJWh09Lapvcqt7Vb09KlrU2PhRJ8xQaI+AItTuD9aDJ5MAgxnS38lnys6Ll+6RJEqPiaUqTwIQhVLwFvv+w==}
 
-  '@renovatebot/base-image@14.17.1':
-    resolution: {integrity: sha512-PgvFea585FyJmBlu/YiDnWc1Jhyaj6DyDbWqvYWlmsco8Pe94jYyTRXEzHfVFfk6sHIAAZChEaKKQ714/dHI3w==}
+  '@renovatebot/base-image@14.17.3':
+    resolution: {integrity: sha512-H28CJ8DJpFptF0DqmhFkjMHd7anK2MyHa5AFtkMWb8dUX6NZ9yBOcmWin5gjAoJrFK+sOwgmFpoSZkt2Kyfcpg==}
     engines: {node: '>=24.10.0'}
     peerDependencies:
       zod: ^4.0.0
@@ -6637,8 +6637,8 @@ packages:
   lines-and-columns@1.2.4:
     resolution: {integrity: sha512-7ylylesZQ/PV29jhEDl3Ufjo6ZX7gCqJr5F7PKrqc93v7fzSymt1BpwEU8nAUXs8qzzvqhbjhK5QZg6Mt/HkBg==}
 
-  linkify-it@6.1.0:
-    resolution: {integrity: sha512-wJ/TwpSDTLepCrQoYWYIExIKg5Zchex2Nn5yk2mFnB+6PtdkHtyLx742md9csRjjOnGkKIS/RrbY7l8D6gT9Vw==}
+  linkify-it@6.1.2:
+    resolution: {integrity: sha512-cSnsAHdN6l53Dnq8OWZhivjOtShE/c39QDt891RYmA8KLN9Wt8szHE63V8Z7b2tTADnFnp5/i/Y07DHRzEUnTQ==}
 
   locate-path@5.0.0:
     resolution: {integrity: sha512-t7hw9pI+WvuwNJXwk5zVHpyhIqzg2qTlklJOf0mVxGSbe3Fp2VieZcduNYjaLDoy6p9uGpQEGWG87WpMKlNq8g==}
@@ -6744,8 +6744,8 @@ packages:
     resolution: {integrity: sha512-o5vL7aDWatOTX8LzaS1WMoaoxIiLRQJuIKKe2wAw6IeULDHaqbiqiggmx+pKvZDb1Sj+pE46Sn1T7lCqfFtg1Q==}
     engines: {node: '>=16'}
 
-  markdown-it@15.0.3:
-    resolution: {integrity: sha512-+Az7Ojz3iRGu8KYMvJ6xVhvrxP3eE+vEtJX75Ow88XBpcQNV/0lGX5ZynIIBftREo4DC2jsveAMDaeltmm8QvQ==}
+  markdown-it@15.1.0:
+    resolution: {integrity: sha512-E6taz2PK9J4gjjLUWLEbUO3l6wnlxUMY4rD221N9SQgusthhVyumVewMFdH+qSnIvD6y4Gq5pcEpIhUCeVnsCQ==}
     hasBin: true
 
   markdown-table@3.1.0:
@@ -8070,8 +8070,8 @@ packages:
   remove-accents@0.5.0:
     resolution: {integrity: sha512-8g3/Otx1eJaVD12e31UbJj1YzdtVvzH85HV7t+9MJYk/u3XmkOUJ5Ys9wQrf9PCPK8+xn4ymzqYCiZl6QWKn+A==}
 
-  renovate@45.47.3:
-    resolution: {integrity: sha512-MRjig6vnPADNPIVm47ibaYvigixJFwFGu3p9s/3cFm3+zSySdNIkGelhAobVPizbct3Pl38sLTpzZOHIThfrMg==}
+  renovate@45.47.6:
+    resolution: {integrity: sha512-9+l2KWBK/f+WCjZqXWFXWz/OrdBTU1hzneCihjvh/ELosEmHj4TCTMB3yRiDHskLw7YOWWDDHH0fFaRj7ohH6w==}
     engines: {node: ^24.22.3 || ^26.13.1, pnpm: ^11.0.0}
     hasBin: true
 
@@ -11985,7 +11985,7 @@ snapshots:
 
   '@remix-run/route-pattern@0.22.1': {}
 
-  '@renovatebot/base-image@14.17.1(zod@4.6.7)':
+  '@renovatebot/base-image@14.17.3(zod@4.6.7)':
     dependencies:
       '@containerbase/base': 15.1.53(zod@4.6.7)
     optionalDependencies:
@@ -15998,7 +15998,7 @@ snapshots:
 
   lines-and-columns@1.2.4: {}
 
-  linkify-it@6.1.0:
+  linkify-it@6.1.2:
     dependencies:
       uc.micro: 3.0.0
 
@@ -16080,11 +16080,11 @@ snapshots:
 
   markdown-extensions@2.0.0: {}
 
-  markdown-it@15.0.3:
+  markdown-it@15.1.0:
     dependencies:
       argparse: 3.0.4
       entities: 8.1.0
-      linkify-it: 6.1.0
+      linkify-it: 6.1.2
       mdurl: 2.1.0
       punycode.js: 2.3.1
       uc.micro: 3.0.0
@@ -17769,7 +17769,7 @@ snapshots:
 
   remove-accents@0.5.0: {}
 
-  renovate@45.47.3(typanion@3.14.0):
+  renovate@45.47.6(typanion@3.14.0):
     dependencies:
       '@aws-sdk/client-codecommit': 3.1176.0
       '@aws-sdk/client-ec2': 3.1176.0
@@ -17802,7 +17802,7 @@ snapshots:
       '@pnpm/parse-overrides': 1001.0.4
       '@qnighy/marshal': 0.1.3
       '@redis/client': 6.4.0(@opentelemetry/api@1.10.0)
-      '@renovatebot/base-image': 14.17.1(zod@4.6.7)
+      '@renovatebot/base-image': 14.17.3(zod@4.6.7)
       '@renovatebot/detect-tools': 5.0.0
       '@renovatebot/good-enough-parser': 4.0.3
       '@renovatebot/osv-offline': 4.5.13(zod@4.6.7)
@@ -17856,7 +17856,7 @@ snapshots:
       jsonc-weaver: 0.3.1
       klona: 2.0.6
       luxon: 3.7.2
-      markdown-it: 15.0.3
+      markdown-it: 15.1.0
       markdown-table: 3.1.0
       minimatch: 11.0.13
       moo: 0.5.3
