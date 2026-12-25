@@ -259,8 +259,9 @@ test('glare leaves multisampled XR eyes and reflection captures untouched', () =
 	const eye = new T.PerspectiveCamera(60,1,0.1,100);
 	const scene = new T.Scene(), target = new T.WebGLRenderTarget(64,64,{samples:4});
 	const copyFramebufferToTexture = jest.fn();
+	let layer:object={textureWidth:64};
 	const renderer = {
-		xr:{enabled:true,isPresenting:true,getCamera:()=>({cameras:[eye]})},
+		xr:{enabled:true,isPresenting:true,getBaseLayer:()=>layer,getCamera:()=>({cameras:[eye]})},
 		getRenderTarget:()=>target,
 		getCurrentViewport:(v:T.Vector4)=>v.set(0,0,64,64),
 		copyFramebufferToTexture,
@@ -268,10 +269,13 @@ test('glare leaves multisampled XR eyes and reflection captures untouched', () =
 	};
 	function draw(camera:T.PerspectiveCamera) {
 		sun.glare.onBeforeRender(renderer as unknown as T.WebGLRenderer,scene,camera,
-			sun.glare.geometry,sun.glare.material,{start:0,count:6,materialIndex:0});
+			sun.glare.geometry,sun.glare.material,new T.Group());
 	}
 	draw(eye);
 	target.samples=0;
+	layer={};
+	draw(eye);
+	layer={textureWidth:64};
 	draw(new T.PerspectiveCamera());
 	expect(copyFramebufferToTexture).not.toHaveBeenCalled();
 	draw(eye);

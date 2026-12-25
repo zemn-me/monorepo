@@ -83,7 +83,13 @@ export function solarGlare(sky:{
 		// WebGL cannot copyTexSubImage2D from a multisampled user framebuffer.
 		// The atmospheric aureole still renders as part of the sky in those eyes.
 		if(target && target.samples>0) return;
-		if(target && !(renderer.xr.enabled && renderer.xr.isPresenting && renderer.xr.getCamera().cameras.includes(camera))) return;
+		if(target) {
+			if(!renderer.xr.enabled || !renderer.xr.isPresenting) return;
+			const layer=renderer.xr.getBaseLayer();
+			// Legacy XRWebGLLayer framebuffers may be multisampled even if the
+			// Three render target wrapping them reports zero samples.
+			if(!layer || !('textureWidth' in layer) || !renderer.xr.getCamera().cameras.some(eye=>eye===camera)) return;
+		}
 		direction.copy(sun).transformDirection(camera.matrixWorldInverse);
 		if(direction.z>=0) return;
 		direction.multiplyScalar(camera.far*.98).applyMatrix4(camera.projectionMatrix);

@@ -1,5 +1,5 @@
 import { Vector3 } from 'three';
-import { lampMapSize, lampRange } from '../client/baked-local-lights.js';
+import { lampMapSize, lampRange } from '../../client/baked-local-lights.js';
 
 // Directions are in the shader's world frame. The scene adapter performs
 // any conversion to bake coordinates before tracing the ray.

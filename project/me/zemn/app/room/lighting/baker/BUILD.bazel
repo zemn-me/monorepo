@@ -3,7 +3,8 @@ load("//js:rules.bzl", "js_library", "js_test")
 
 js_library(
     name = "visibility_mjs",
-    srcs = ["visibility.mjs", "visibility.d.mts"],
+    srcs = ["visibility.mjs"],
+    types = ["visibility.d.mts"],
     visibility = ["//project/me/zemn/app/room:__subpackages__"],
     deps = ["//:node_modules/three"],
 )

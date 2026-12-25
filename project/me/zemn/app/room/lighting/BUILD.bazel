@@ -1,26 +1,7 @@
 load("//bzl:rules.bzl", "bazel_lint")
-
-# gazelle:resolve typescript ../client/architecture.js //project/me/zemn/app/room/client
-# gazelle:resolve typescript ../client/baked-local-lights.js //project/me/zemn/app/room/client
-# gazelle:resolve typescript ../client/study-fittings.js //project/me/zemn/app/room/client
-# gazelle:resolve typescript ../client/seasonal-gallery.js //project/me/zemn/app/room/client
-# gazelle:resolve typescript ../client/scene-workshop.js //project/me/zemn/app/room/client
-
-load("//js:rules.bzl", "js_binary", "js_test")
+load("//js:rules.bzl", "js_test")
 load("//ts:rules.bzl", "ts_project")
 load("//ts/remix:public_assets.bzl", "hashed_public_assets")
-
-js_binary(
-    name = "trace",
-    data = [
-        ":trace_sources",
-        "//:node_modules/sharp",
-        "//:node_modules/three",
-        "//project/me/zemn/app/room/client",
-        "//project/me/zemn/app/room/lighting/baker:visibility_mjs",
-    ],
-    entry_point = "trace.js",
-)
 
 genrule(
     name = "bake",
@@ -33,9 +14,9 @@ genrule(
     cmd = """
         posters=()
         for poster in $(SRCS); do posters+=("$$PWD/$$poster"); done
-        BAZEL_BINDIR=$(BINDIR) $(execpath :trace) "$${posters[@]}" > $@
+        BAZEL_BINDIR=$(BINDIR) $(execpath //project/me/zemn/app/room/lighting/trace:generate) "$${posters[@]}" > $@
     """,
-    tools = [":trace"],
+    tools = ["//project/me/zemn/app/room/lighting/trace:generate"],
 )
 
 genrule(
@@ -62,28 +43,13 @@ ts_project(
 js_test(
     name = "depth_test",
     data = [
-        ":trace_sources",
         ":fixture-depth.bin",
-        "//:node_modules/three",
-        "//project/me/zemn/app/room/client",
+        "//project/me/zemn/app/room/lighting/trace",
     ],
-    entry_point = "depth_test.js",
+    entry_point = "//project/me/zemn/app/room/lighting/trace:check-depth.js",
 )
 
 bazel_lint(
     name = "bazel_lint",
     srcs = ["BUILD.bazel"],
-)
-
-ts_project(
-    name = "trace_sources",
-    srcs = ["depth_test.ts", "lamp-depth.ts", "trace.ts"],
-    deps = [
-        "//:node_modules/@types/node",
-        "//:node_modules/@types/three",
-        "//:node_modules/sharp",
-        "//:node_modules/three",
-        "//project/me/zemn/app/room/client",
-        "//project/me/zemn/app/room/lighting/baker:visibility_mjs",
-    ],
 )

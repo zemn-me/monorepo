@@ -2,13 +2,13 @@ import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import sharp from 'sharp';
 import { bakeLampDepth } from './lamp-depth.js';
-import { lampRange } from '../client/baked-local-lights.js';
-import { buildStudyFittings } from '../client/study-fittings.js';
-import { gallerySubjects } from '../client/seasonal-gallery.js';
+import { lampRange } from '../../client/baked-local-lights.js';
+import { buildStudyFittings } from '../../client/study-fittings.js';
+import { gallerySubjects } from '../../client/seasonal-gallery.js';
 import * as T from 'three';
-import { fixtureTracer } from './baker/visibility.mjs';
-import { buildArchitecture } from '../client/architecture.js';
-import { createSceneWorkshop } from '../client/scene-workshop.js';
+import { fixtureTracer } from '../baker/visibility.mjs';
+import { buildArchitecture } from '../../client/architecture.js';
+import { createSceneWorkshop } from '../../client/scene-workshop.js';
 
 const scene=new T.Scene();
 const texture=new T.Texture();
@@ -24,7 +24,7 @@ function modellingWorkshop(root:T.Scene) {
 	return w;
 }
 const lamps=modellingWorkshop(fittings);
-const prints=new Map<string,T.Texture>();
+const prints=new Map<string,T.Texture<HTMLImageElement>>();
 for(const path of process.argv.slice(2)){
 	const bytes=readFileSync(path);
 	const {width,height}=await sharp(bytes).metadata();
@@ -34,7 +34,7 @@ for(const path of process.argv.slice(2)){
 const gallery=gallerySubjects().map(hero=>{
 	const image=prints.get(hero.poster.src.split('/').pop()!.split('.')[0]!);
 	if(!image) throw Error('Missing gallery image dimensions for '+hero.caption);
-	return {...hero,texture:image};
+	return {caption:hero.caption,date:hero.date,texture:image};
 });
 const hearth=modellingWorkshop(hearthScene);
 const {hearth:fireplace}=buildStudyFittings(hearth,[],gallery,null,lamps);

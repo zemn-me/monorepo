@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { localLampRecords, lampMapSize, lampRange } from '../client/baked-local-lights.js';
-import { chimneyBreast, shell } from '../client/room-dimensions.js';
-const data=readFileSync(new URL('./fixture-depth.bin',import.meta.url));
+import { localLampRecords, lampMapSize, lampRange } from '../../client/baked-local-lights.js';
+import { chimneyBreast, shell } from '../../client/room-dimensions.js';
+const data=readFileSync(new URL('../fixture-depth.bin',import.meta.url));
 const atlas=new Int32Array(data.buffer,data.byteOffset,data.length/4);
 // Native point and spot lobes at the grate share the same depth map. The
 // masonry must block the rear hemisphere while the open mouth lights the rug.
