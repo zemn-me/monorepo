@@ -1,0 +1,112 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { chamberLight, diffuseGrid, fixtureGrid as g, stairWalls, stairWallWords, stairWallScale } from '../client/house-lighting.js';
+import { groundFloor } from '../client/country-house-plan.js';
+import { localLampRecords, lampRange, lampMapSize, orbitSamples } from '../client/baked-local-lights.js';
+import { chimneyBreast, shell } from '../client/room-dimensions.js';
+import { estateLamps } from '../client/estate-lanterns.js';
+
+const data=readFileSync(new URL('./fixture-depth.bin',import.meta.url));
+const atlas=new Int32Array(data.buffer,data.byteOffset,data.length/4);
+const {sources,rooms,primaryOffset,extraOffset}=chamberLight(new Map());
+function blocked(lamp,dx,dy,dz,bit=lamp) {
+	const [east,height,north]=sources[lamp];
+	const x=Math.floor((east+dx-g.west)*g.scale);
+	const y=Math.floor((height+dy-g.bottom)*g.scale);
+	const z=Math.floor((north+dz-g.south)*g.scale);
+	let record=(x>>2)+g.columns*((y>>2)+g.levels*(z>>2));
+	const head=atlas[record];
+	if(head<0) record=-head+(x&3)+4*(y&3)+16*(z&3);
+	return !!(atlas[record] & (1<<bit));
+}
+// Each porch bracket projects 39 cm. Check receivers on either side of
+// the masonry as well as the clear path from each lamp to the forecourt.
+for(const i of [0,1]) {
+	assert.equal(blocked(i,0,0,-0.2),false);
+	assert.equal(blocked(i,0,0,-0.8),true);
+	assert.equal(blocked(i,0,0,3),false);
+}
+for(const i of [estateLamps.length,estateLamps.length+1]) {
+	assert.ok([[0.6,0,0],[-0.6,0,0],[0,0,0.6],[0,0,-0.6]].some(v=>!blocked(i,...v)),
+		'The roof lamps should cast beyond their own glass');
+}
+
+// The main pendant sees the top of the stair flight. A receiver below the
+// same treads must be in shadow even though both points are in one chamber.
+const [,west,south]=groundFloor.rooms.find(([name])=>name==='Stair');
+const stair=rooms.findIndex(room=>room[0]===west && room[1]===south && room[4]===0);
+assert.ok(stair>=0);
+assert.equal(blocked(primaryOffset+stair,0,-1,0,primaryOffset),false);
+assert.equal(blocked(primaryOffset+stair,0,-4,0,primaryOffset),true);
+
+// Light must escape both opal globes and wash across both basins. The
+// fixed pipework below the far bracket interrupts its downward light.
+const washrooms=rooms.filter(room=>room[7]===-4);
+assert.equal(washrooms.length,2);
+for(const room of washrooms) {
+	const pendant=primaryOffset+rooms.indexOf(room);
+	assert.equal(blocked(pendant,0,-0.6,0,primaryOffset),false);
+	for(let i=room[14];i<room[15];i++) {
+		const bit=primaryOffset+1+i-room[14];
+		assert.equal(blocked(extraOffset+i,-0.4,0,0,bit),false);
+	}
+	assert.equal(blocked(extraOffset+room[14]+1,0,-0.3,0,primaryOffset+2),true);
+}
+
+// The undercroft is lit by a finite diffuse return. It must not inherit
+// the direct ceiling-pendant contribution or the full outdoor sky.
+const field=atlas.subarray(-diffuseGrid.width*diffuseGrid.height*diffuseGrid.depth);
+function sampleRoom(x,y,z) {
+	const cell=Math.floor(x)+diffuseGrid.width*(Math.floor(y)-diffuseGrid.bottom+diffuseGrid.height*Math.floor(z));
+	const packed=field[cell];
+	return {bounce:(packed&65535)/65535,sky:(packed>>>16)/127};
+}
+const [east,height,north]=sources[primaryOffset+stair];
+const under=sampleRoom(east,height-4,north);
+const beside=sampleRoom(east-1,height-4,north);
+assert.ok(beside.bounce>0 && beside.bounce<0.12 && under.bounce<beside.bounce,'Expected only a modest one-bounce return under the flight: '+JSON.stringify(under));
+assert.ok(under.sky<1,'The treads should obscure part of the stair window');
+
+// Each stairwell must have penumbrae and fine shadow detail within the
+// footprint of one coarse cell. Read the actual records served to the GPU.
+let offset=atlas.length-field.length-stairWallWords;
+for(const room of ['Stair','Back stair']){
+	let partial=0,subcellChanges=0;
+	for(const wall of stairWalls.filter(w=>w.room===room)){
+		function sample(x,y){
+			const pixel=x+wall.width*y;
+			return (atlas[offset+(pixel>>1)]>>((pixel%2)*12))&4095;
+		}
+		for(let y=0;y<wall.height;y++) for(let x=0;x<wall.width;x++){
+			const value=sample(x,y);
+			for(let shift=0;shift<12;shift+=3){
+				const coverage=(value>>shift)&7;
+				assert.ok(coverage<=4);
+				if(coverage>0 && coverage<4) partial++;
+			}
+			if(x%(stairWallScale/g.scale)!==0 && value!==sample(x-1,y)) subcellChanges++;
+		}
+		offset+=Math.ceil(wall.width*wall.height/2);
+	}
+	assert.ok(partial>0,room+' has no partially visible lamp samples');
+	assert.ok(subcellChanges>0,room+' has no subcell shadow detail');
+}
+assert.equal(offset,atlas.length-field.length);
+
+// Native point and spot lobes at the grate share the same depth map. The
+// masonry must block the rear hemisphere while the open mouth lights the rug.
+const native=localLampRecords(atlas);
+const grate=native.records.find(r=>Math.abs(r.point.x-chimneyBreast.x)<.01 && r.point.y<.30 && r.point.z>shell.north-.5);
+assert.ok(grate,'Missing firelight bake');
+function lampDepth(x,y){
+	const pixel=x+y*lampMapSize;
+	const packed=atlas[native.offset+grate.index*lampMapSize**2/2+(pixel>>1)];
+	return ((packed>>((pixel%2)*12))&4095)*lampRange/4095;
+}
+for(const x of [lampMapSize/2-1,lampMapSize/2]) for(const y of [lampMapSize/2-1,lampMapSize/2]){
+	const depth=lampDepth(x,y);
+	assert.ok(depth>.06 && depth<shell.north-grate.point.z,'Fire shines through its back wall: '+depth);
+}
+for(const x of [0,lampMapSize-1]) for(const y of [0,lampMapSize-1])
+	assert.ok(lampDepth(x,y)>.5,'Firelight cannot reach the room through the mouth');
+assert.equal(native.records.filter(r=>r.orbit).length,orbitSamples);

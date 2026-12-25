@@ -2,53 +2,42 @@ import { plumbing } from './bathroom-plumbing.js';
 import type { StudyAudio } from './room-audio.js';
 import * as T from 'three';
 import { Reflector } from 'three/addons/objects/Reflector.js';
-import { firstFloor, houseOrigin, storey } from './country-house-plan.js';
-import { doorway } from './doorway.js';
-import { shell } from './room-dimensions.js';
+import { axis, libraryPoint, washroomPlans } from './country-house-plan.js';
 import { batchRigidParts } from './rigid-parts.js';
 import { bathroomFinishes, lilyPanel } from './bathroom-finishes.js';
 import type { SceneWorkshop } from './scene-workshop.js';
 
-const [,west,south,east,north] = firstFloor.rooms.find(([name]) => name==='Bath')!;
-const width=east-west-0.14, depth=north-south-0.14, height=storey-0.19;
-const x0=houseOrigin.x-(east+west)/2, z0=houseOrigin.z+(north+south)/2;
-const tileHeight=1.28, floorHeight=storey+0.018;
-export const bathroomEntry={x:x0,z:z0-depth/2+0.37,elevation:floorHeight,yaw:Math.PI};
-
-export function bathroomClear(x:number,z:number) {
-	const u=x-x0, v=z-z0;
-	// Allow standing room beside the bath, lavatory, basin and towel rail.
-	return Math.abs(u)<width/2-0.23 && Math.abs(v)<depth/2-0.23 &&
-		!(Math.abs(u)<1.17 && v>0.51) && !(u< -0.55 && v<0.8) && !(u>0.96 && v> -0.82);
+export function washroomAt(x:number,z:number,feet:number) {
+	for (const full of [true,false]) {
+		const {plan,floorHeight}=full ? washroomPlans.bathroom : washroomPlans.lavatory;
+		if(Math.abs(feet-floorHeight)>0.05) continue;
+		const corner=libraryPoint(plan.west,plan.south);
+		if(x>=corner.x && x<=corner.x+plan.north-plan.south &&
+			z>=corner.z && z<=corner.z+plan.east-plan.west) return full ? 'Bath Room' : 'Lavatory';
+	}
 }
 
-export function bathPlaque(w:SceneWorkshop, targets:T.Object3D[]) {
-	const {texture}=w.surface(768,240,(c,a,b)=>{
-		c.fillStyle='#aa8749'; c.fillRect(0,0,a,b);
-		c.strokeStyle=c.fillStyle='#2e2019'; c.lineWidth=6; c.strokeRect(14,14,a-28,b-28);
-		c.textAlign='center'; c.font='bold 83px Georgia, serif';
-		c.fillText(w.text('Bath Room'),a/2,151,570);
-		for(const x of [49,a-49]) {
-			c.beginPath(); c.arc(x,b/2,13,0,2*Math.PI); c.fill();
-			c.fillStyle='#e3c286'; c.fillRect(x-9,b/2-2,18,4); c.fillStyle='#2e2019';
-		}
-	});
-	const sign=new T.Mesh(new T.BoxGeometry(0.36,0.112,0.013),w.mat(0xffffff,{map:texture,metalness:0.4,roughness:0.38}));
-	sign.name='Bath Room';
-	sign.position.set(doorway.x,1.57,shell.north-0.006);
-	sign.rotation.y=Math.PI;
-	sign.userData.action='upstairs';
-	w.scene.add(sign);
-	targets.push(sign);
-}
-
-// This enclosed first-floor chamber has its own light pass. Its lights and
-// reflections cost nothing in the study, and its walls screen the orchard.
-export function buildBathroom(w:SceneWorkshop,sound:StudyAudio = null) {
-	const scene=new T.Scene(), room=new T.Group();
+export function buildBathroom(w:SceneWorkshop,sound:StudyAudio = null, full=true) {
+	const {plan,height,floorHeight,basin,pendant,brackets}=full ? washroomPlans.bathroom : washroomPlans.lavatory;
+	const width=plan.east-plan.west, depth=plan.north-plan.south;
+	const {x:x0,z:z0}=libraryPoint(axis,(plan.north+plan.south)/2);
+	const tileHeight=1.28;
+	const entry={x:x0-depth/2+0.37,z:z0,elevation:floorHeight,yaw:-Math.PI/2,pitch:-0.17};
+	function supports(x:number,z:number) {
+		return Math.abs(x-x0)<=depth/2 && Math.abs(z-z0)<=width/2;
+	}
+	function clear(x:number,z:number) {
+		const u=z0-z, v=x-x0;
+		return Math.abs(u)<width/2-0.23 && Math.abs(v)<depth/2-0.23 &&
+			!(full && Math.abs(u)<1.17 && v>depth/2-1.18) &&
+			!(u< -width/2+0.75 && v<0.8) && !(u>width/2-0.34 && v> -0.82);
+	}
+	const room=new T.Group();
 	room.position.set(x0,floorHeight,z0);
-	scene.add(room);
-	const {mat,brass,timber}=w;
+	room.rotation.y=Math.PI/2;
+	w.scene.add(room);
+	const {mat}=w;
+	const brass=w.brass.clone(), timber=w.timber.clone();
 	const {wall,dado,paving}=bathroomFinishes(w);
 	const porcelain=mat(0xfffae7,{roughness:0.2}), cream=mat(0xe6dbbf), dark=mat(0x163f3c);
 	const enamel=mat(0x174744,{roughness:0.22}), iron=mat(0x272927);
@@ -93,50 +82,82 @@ export function buildBathroom(w:SceneWorkshop,sound:StudyAudio = null) {
 			[cream,height-0.11,0.17,0.055],[cream,height-0.19,0.032,0.082],
 			[cream,height-0.05,0.088,0.16],
 		] as const) {
-			box(finish,0,y,sign*(depth-projection)/2,width,h,projection);
-			box(finish,sign*(width-projection)/2,y,0,projection,h,depth);
+			const z=sign*(depth-projection)/2;
+			if(sign<0 && y-h/2<2.22) {
+				for(const side of [-1,1]) box(finish,side*(width+1.02)/4,y,z,(width-1.02)/2,h,projection);
+				const above=y+h/2-2.22;
+				if(above>0) box(finish,0,2.22+above/2,z,1.02,above,projection);
+			} else box(finish,0,y,z,width,h,projection);
+			// Return each moulding between the two end lengths at the corners.
+			box(finish,sign*(width-projection)/2,y,0,projection,h,depth-2*projection);
 		}
 	}
 	const back=depth/2;
-	box(dark,0,2.016,back-0.046,1.84,1.238,0.062);
-	box(brass,0,2.016,back-0.081,1.79,1.19,0.013);
-	mesh(new T.PlaneGeometry(1.75,1.15),lilyPanel(w),0,2.016,back-0.09).rotation.y=Math.PI;
+	// Centre the framed panel between the dado cap and cornice.
+	const bottom=1.37, top=height-0.25;
+	const panelY=(top+bottom)/2, scale=Math.min(1,(top-bottom)/1.238);
+	box(dark,0,panelY,back-0.046,1.84*scale,1.238*scale,0.062);
+	box(brass,0,panelY,back-0.081,1.79*scale,1.19*scale,0.013);
+	mesh(new T.PlaneGeometry(1.75*scale,1.15*scale),lilyPanel(w),0,panelY,back-0.09).rotation.y=Math.PI;
 
-	// Cast iron roll-top. The two profiles meet on the underside of the lip.
-	const bathZ=1.11;
-	function tub(m:T.Material,profile:number[][]) {
-		const part=spindle(m,0,bathZ,profile);
-		part.scale.x=2.12;
-		return part;
-	}
-	tub(enamel,[[0,0.15],[0.25,0.15],[0.308,0.18],[0.345,0.25],[0.4,0.585],[0.43,0.596]]);
-	tub(porcelain,[[0.43,0.596],[0.438,0.61],[0.437,0.628],[0.422,0.642],[0.39,0.64],
-		[0.372,0.622],[0.315,0.29],[0.283,0.231],[0.24,0.217],[0,0.217]]);
-	for(const x of [-0.5,0.5]) for(const dz of [-0.16,0.16]) {
-		const z=bathZ+dz;
-		ball(brass,x,0.121,z,0.055,0.082,0.054);
-		ball(brass,x,0.045,z,0.062,0.045,0.065);
-		for(const toe of [-1,0,1])ball(brass,x+toe*0.032,0.03,z-0.033,0.023,0.029,0.046);
-	}
-	rod(brass,-0.42,0.219,bathZ,0.044,0.006);
-	const water=mesh(new T.CircleGeometry(1,64),mat(0x88c4bd,{transparent:true,opacity:0.65,roughness:0.1}),0,0.22,bathZ);
-	water.rotation.x=-Math.PI/2;
-	water.name='Bath water';
-	water.castShadow=false;
-	const side=-width/2, basin=0.165, wc=-0.93;
+	const side=-width/2, wc=full ? -0.93 : -0.73;
 	const pull=ball(porcelain,side+0.246,1.15,wc+0.424,0.023,0.065,0.023);
+	const water=full ? mesh(new T.CircleGeometry(1,64),mat(0x88c4bd,{transparent:true,opacity:0.65,roughness:0.1}),0,0.22,0) : undefined;
 	const pipes=plumbing(sound,water,pull);
 	const flow=mat(0xbbe3dc,{transparent:true,opacity:0.63});
-	for(const x of [-0.092,0.092]) {
-		const pipeZ=bathZ+0.466;
-		rod(brass,x,0.395,pipeZ,0.017,0.79);
-		pipes.tap([
-			rod(brass,x,0.75,pipeZ-0.112,0.022,0.224,'z'),
-			rod(brass,x,0.727,pipeZ-0.224,0.023,0.074),
-			ball(brass,x,0.757,pipeZ,0.04,0.053,0.04),
-			rod(brass,x,0.83,pipeZ,0.012,0.108,'x'),rod(brass,x,0.83,pipeZ,0.012,0.108,'z'),
-			ball(porcelain,x,0.839,pipeZ,0.021,0.015,0.021),
-		],rod(flow,x,0.5,pipeZ-0.224,0.011,1),0.694);
+	if(water) {
+		// Cast iron roll-top. The two profiles meet on the underside of the lip.
+		const bathZ=back-0.58;
+		function tub(m:T.Material,profile:number[][]) {
+			const part=spindle(m,0,bathZ,profile);
+			part.scale.x=2.12;
+			return part;
+		}
+		tub(enamel,[[0,0.15],[0.25,0.15],[0.308,0.18],[0.345,0.25],[0.4,0.585],[0.43,0.596]]);
+		tub(porcelain,[[0.43,0.596],[0.438,0.61],[0.437,0.628],[0.422,0.642],[0.39,0.64],
+			[0.372,0.622],[0.315,0.29],[0.283,0.231],[0.24,0.217],[0,0.217]]);
+		for(const x of [-0.5,0.5]) for(const dz of [-0.16,0.16]) {
+			const z=bathZ+dz;
+			ball(brass,x,0.121,z,0.055,0.082,0.054);
+			ball(brass,x,0.045,z,0.062,0.045,0.065);
+			for(const toe of [-1,0,1])ball(brass,x+toe*0.032,0.03,z-0.033,0.023,0.029,0.046);
+		}
+		rod(brass,-0.42,0.219,bathZ,0.044,0.006);
+		water.position.z=bathZ;
+		water.rotation.x=-Math.PI/2;
+		water.name='Bath water';
+		water.castShadow=false;
+		for(const x of [-0.092,0.092]) {
+			const pipeZ=bathZ+0.466;
+			rod(brass,x,0.395,pipeZ,0.017,0.79);
+			pipes.tap([
+				rod(brass,x,0.75,pipeZ-0.112,0.022,0.224,'z'),
+				rod(brass,x,0.727,pipeZ-0.224,0.023,0.074),
+				ball(brass,x,0.757,pipeZ,0.04,0.053,0.04),
+				rod(brass,x,0.83,pipeZ,0.012,0.108,'x'),rod(brass,x,0.83,pipeZ,0.012,0.108,'z'),
+				ball(porcelain,x,0.839,pipeZ,0.021,0.015,0.021),
+			],rod(flow,x,0.5,pipeZ-0.224,0.011,1),0.694);
+		}
+
+		// A wall-fed rose at the end of the roll-top shares the drain and
+		// overflow limit with the bath taps. Draw the jets in one batch.
+		const riser=width/2-0.18;
+		for(const y of [0.96,1.96]) rod(brass,riser+0.08,y,bathZ,0.024,0.16,'x');
+		rod(brass,riser,1.52,bathZ,0.016,1.1);
+		rod(brass,(riser+0.53)/2,2.07,bathZ,0.016,riser-0.53,'x');
+		rod(brass,0.53,2.024,bathZ,0.018,0.098);
+		const rose=mesh(new T.CylinderGeometry(0.032,0.108,0.061,24),brass,0.53,1.951,bathZ);
+		rose.name='Shower rose';
+		const valve=ball(porcelain,riser-0.05,1.08,bathZ,0.054,0.037,0.037);
+		rod(brass,riser-0.026,1.08,bathZ,0.022,0.052,'x');
+		const spray=new T.InstancedMesh(new T.CylinderGeometry(0.0014,0.0021,1,5),flow,29);
+		for(let i=0;i<spray.count;i++) {
+			const r=0.094*Math.sqrt(i/spray.count);
+			spray.setMatrixAt(i,new T.Matrix4().makeTranslation(r*Math.cos(2.4*i),0,r*Math.sin(2.4*i)));
+		}
+		spray.position.set(0.53,0,bathZ);
+		room.add(spray);
+		pipes.tap([rose,valve],spray,1.92);
 	}
 
 	// Pedestal washbasin and bevelled looking glass on the east wall.
@@ -203,40 +224,29 @@ export function buildBathroom(w:SceneWorkshop,sound:StudyAudio = null) {
 	for(const x of [-0.54,-0.51,0.51,0.54])box(stripe,x,0.011,0.263,0.014,0.002,0.572).userData.action='mat';
 
 	const doorZ=-depth/2+0.078;
-	const leaf=box(timber,0,1.103,doorZ,1,2.206,0.053);
-	leaf.name='Return to study';
 	for (const x of [-0.54,0.54])box(cream,x,1.139,doorZ,0.092,2.278,0.12);
 	box(cream,0,2.254,doorZ,1.18,0.098,0.12);
-	const doorParts=[leaf,ball(brass,0.416,1.046,doorZ+0.088,0.044,0.044,0.044),
-		rod(brass,0.416,1.046,doorZ+0.044,0.024,0.057,'z')];
-	for(const x of [-0.216,0.216])for(const y of [0.56,1.616])
-		doorParts.push(box(timber,x,y,doorZ+0.033,0.355,0.901,0.027));
-	for(const part of doorParts)part.userData.action='study';
-
 	const opal=new T.MeshBasicMaterial({color:0xffedbd,toneMapped:false});
-	rod(brass,0,2.748,0,0.013,0.446);
-	rod(brass,0,2.938,0,0.085,0.04);
-	rod(brass,0,2.54,0,0.085,0.052);
-	ball(opal,0,2.431,0,0.155,0.143,0.155).castShadow=false;
-	const lamp=new T.PointLight(0xffdeb3,5.2,6);
-	lamp.position.set(0,2.425,0);
-	lamp.castShadow=true;
-	lamp.shadow.mapSize.set(512,512);
-	lamp.shadow.normalBias=0.005;
-	lamp.shadow.bias=-0.0004;
-	lamp.shadow.autoUpdate=false;
-	lamp.shadow.needsUpdate=true;
-	room.add(lamp,new T.HemisphereLight(0xfff4de,0xd2bb9a,0.57));
-	for(const z of [basin-0.49,basin+0.49]) {
+	rod(brass,0,height-0.16,0,0.013,0.32);
+	rod(brass,0,height-0.03,0,0.085,0.04);
+	rod(brass,0,height-0.32,0,0.085,0.052);
+	opal.userData.lampHousing=true;
+	ball(opal,...pendant,0.155,0.143,0.155).castShadow=false;
+	for(const [x,y,z] of brackets) {
 		rod(brass,side+0.128,1.63,z,0.013,0.177,'x');
 		rod(brass,side+0.216,1.69,z,0.019,0.135);
-		ball(opal,side+0.216,1.81,z,0.072,0.104,0.072).castShadow=false;
-		const light=new T.PointLight(0xffe1b6,0.66,2.7);
-		light.position.set(side+0.216,1.81,z);
-		room.add(light);
+		ball(opal,x,y,z,0.072,0.104,0.072).castShadow=false;
 	}
 	pipes.advance(0);
 	batchRigidParts(room);
-	scene.updateMatrixWorld(true);
-	return {scene, floor, advance:pipes.advance, stop:pipes.stop, dispose() { pipes.stop(); mirror.dispose(); lamp.shadow.dispose(); }};
+	room.updateWorldMatrix(true,true);
+	function preview(visible:boolean) {
+		room.visible=visible;
+	}
+	return {room, supports, preview, floor, floorMaterial:'stone' as const, entry,clear, advance(dt:number) {
+		pipes.advance(dt);
+	}, stop() {
+		room.visible=false;
+		pipes.stop();
+	}, dispose() { pipes.stop(); mirror.dispose(); }};
 }

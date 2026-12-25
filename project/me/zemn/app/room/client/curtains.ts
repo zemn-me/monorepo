@@ -1,3 +1,4 @@
+import { Spring } from './spring.js';
 import { shell, studyWindows, windowHead } from './room-dimensions.js';
 import type { Wind } from './wind.js';
 import { soundsLike } from './contact-material.js';
@@ -262,6 +263,7 @@ export function hangCurtains(workshop: SceneWorkshop, targets: T.Object3D[], key
 			}
 		}
 		placeCarriers(0);
+		const motion=new Spring();
 		return (dt: number, wind: Wind, area: number) => {
 			const still = reducedMotion?.matches;
 			if (still) pressure = 0;
@@ -273,14 +275,16 @@ export function hangCurtains(workshop: SceneWorkshop, targets: T.Object3D[], key
 			panels.forEach((panel, i) => {
 				panel.morphTargetInfluences![1] = pressure * (0.76 + 0.24 * Math.sin(phase + i * 1.7));
 			});
-			const next = still ? Number(closed) : T.MathUtils.clamp(travel + (closed ? dt : -dt) / 0.85, 0, 1);
+			motion.aim(Number(closed),still);
+			if (travel !== Number(closed)) motion.advance(dt,20);
+			const next=motion.value;
 			if (next !== travel) {
 				travel = next;
-				const t = travel * travel * (3 - 2 * travel);
+				const t = travel;
 				for (const panel of panels) panel.morphTargetInfluences![0] = t;
 				placeCarriers(t);
 			}
-			return travel * travel * (3 - 2 * travel) * window.width;
+			return travel * window.width;
 		};
 	});
 	const uncovered: number[] = studyWindows.map(window => window.width);

@@ -127,10 +127,13 @@ export function edition(id: string, contents: BookSpread[], binding: keyof typeo
 		...(contents.at(-1)?.endpaper ? [] : [endpaper()]),
 	];
 	const pages = 2 * spreads.length;
-	const book = { id, spreads, pages };
-	if (binding === 'journal') return { ...book, ...journalFormat(pages) };
+	return { id, spreads, pages, ...boundFormat(pages,binding) };
+}
+
+export function boundFormat(pages:number,binding:keyof typeof bindings | 'journal') {
+	if (binding === 'journal') return journalFormat(pages);
 	const { board, square } = bindings[binding];
-	return { ...book, ...dimensions(pages, trimWidth, trimHeight, trimWidth + square, trimHeight + 2 * square, board) };
+	return dimensions(pages, trimWidth, trimHeight, trimWidth + square, trimHeight + 2 * square, board);
 }
 
 // About 12 mm of paper in a hand-sized journal, including its endpapers.

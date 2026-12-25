@@ -101,7 +101,27 @@ test('the door fields, rails and stiles have independently cut, lengthwise grain
 	expect(sample(-0.42, 1.10).y).toBeCloseTo(stile.y);
 });
 
-test('the upper door preserves the trunk sightline and the room exit target', () => {
+test('the study door blocks the threshold only while closed and can reverse mid-swing',()=>{
+	const {w}=workshop(),targets:T.Object3D[]=[];
+	buildDoorway(w,targets);
+	w.scene.updateMatrixWorld(true);
+	const door=targets[0]!.userData.houseDoor;
+	const crossing=()=>door.blocks(doorway.x,0,door.leaf.position.z);
+	expect(crossing()).toBe(true);
+	expect(door.toggle()).toBe(true);
+	expect(door.advance(0.24)).toBe(true);
+	expect(door.toggle()).toBe(false);
+	expect(door.advance(0.25)).toBe(true);
+	expect(door.advance(1)).toBe(false);
+	expect(door.leaf.rotation.y).toBe(0);
+	expect(crossing()).toBe(true);
+	door.toggle();
+	door.advance(1);
+	expect(crossing()).toBe(false);
+	expect(door.blocks(door.leaf.position.x,0,door.leaf.position.z-0.45)).toBe(true);
+});
+
+test('the upper door preserves the trunk sightline and the study door target', () => {
 	const { w } = workshop(), targets: T.Object3D[] = [];
 	const clock = buildClock(w, {} as HTMLImageElement);
 	buildDoorway(w, targets);
@@ -118,7 +138,7 @@ test('the upper door preserves the trunk sightline and the room exit target', ()
 		w.scene.updateMatrixWorld(true);
 		expect(trunk.intersectObjects(w.scene.children, true)[0]!.object).toBe(lowerPane);
 		expect(trunk.intersectObjects(hoodTargets)).toHaveLength(0);
-		expect(exit.intersectObjects(targets)[0]?.object.userData.action).toBe('leave');
+		expect(exit.intersectObjects(targets)[0]?.object.userData.action).toBe('door');
 	}
 });
 

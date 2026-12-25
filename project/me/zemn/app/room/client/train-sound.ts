@@ -1,3 +1,5 @@
+import { storey, studyYaw } from './country-house-plan.js';
+import { estateToStudy, siteYaw } from './estate-site.js';
 import type { createRoomAcoustics, Point } from './room-acoustics.js';
 import { shell } from './room-dimensions.js';
 import { driverCircumference, exhaustsPerTurn, passDuration, railHeight, railPosition,
@@ -18,7 +20,7 @@ export function trainBuffers(ctx: BaseAudioContext, channels: Float32Array[]) {
 const still = {x:0,y:0,z:0};
 function chimneyAt(emission: number) {
 	const rail = railPosition(trainDistance(emission)+2.9);
-	return {x:rail.x,y:railHeight+0.54,z:rail.z,heading:rail.heading};
+	return {...estateToStudy(rail.x,rail.z),y:railHeight+0.54-storey,heading:rail.heading+siteYaw-studyYaw};
 }
 const finalChimney = surveyPoint(chimneyAt(passDuration));
 export function lastTrainArrival(ear: Point, celsius: number) {

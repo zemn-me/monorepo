@@ -449,9 +449,11 @@ export function createBookHandling(
 		openRequested = spreads.length === 1;
 		endpapers.prepare(spreads.some(s => s.endpaper) ? obj.userData.edition.id : undefined);
 		const cleared = obj.position.clone();
-		if (obj.userData.shelved)
-			cleared.z = bookcaseBounds.max.z + obj.userData.edition.width / 2 + 0.02;
-		else cleared.y += 0.14;
+		if (obj.userData.shelved) {
+			// The library screen carries trays facing in opposite directions.
+			// carryItem interpolates in each tray's own coordinates.
+			cleared.z = (obj.userData.shelfFront ?? bookcaseBounds.max.z) + obj.userData.edition.width / 2 + 0.02;
+		} else cleared.y += 0.14;
 		carry = carryItem(obj, held, cleared, obj.userData.spineOut ? spineRotation : undefined);
 		const ed = obj.userData.edition;
 		spreadIndex = 0;

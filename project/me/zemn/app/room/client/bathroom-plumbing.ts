@@ -1,7 +1,7 @@
 import * as T from 'three';
 import type { StudyAudio } from './room-audio.js';
 
-export function plumbing(sound:StudyAudio, water:T.Mesh, pull:T.Mesh) {
+export function plumbing(sound:StudyAudio, water:T.Mesh|undefined, pull:T.Mesh) {
 	const taps: {stream:T.Mesh; outlet:number; basin:boolean; close:()=>void}[]=[];
 	const resting=pull.position.y;
 	let flushTime=0, stopFlush:(()=>void)|undefined;
@@ -35,7 +35,7 @@ export function plumbing(sound:StudyAudio, water:T.Mesh, pull:T.Mesh) {
 	function closeBath() {
 		for(const tap of taps)if(!tap.basin)tap.close();
 	}
-	water.userData.useFitting=()=>{
+	if(water) water.userData.useFitting=()=>{
 		closeBath();
 		draining=true;
 	};
@@ -49,12 +49,14 @@ export function plumbing(sound:StudyAudio, water:T.Mesh, pull:T.Mesh) {
 		for(const tap of taps)if(!tap.basin && tap.stream.visible)flow+=0.05;
 		level=T.MathUtils.clamp(level+dt*(draining ? -0.1 : flow),0,1);
 		if(level>=1 && flow)closeBath();
-		water.visible=level>0;
-		water.position.y=0.22+level*0.33;
-		const radius=0.25+0.065*Math.min(1,level*5)+0.048*level;
-		water.scale.set(2.12*radius,radius,1);
+		if(water) {
+			water.visible=level>0;
+			water.position.y=0.22+level*0.33;
+			const radius=0.25+0.065*Math.min(1,level*5)+0.048*level;
+			water.scale.set(2.12*radius,radius,1);
+		}
 		for(const {stream,outlet,basin} of taps) {
-			const bottom=basin ? 0.726 : water.position.y;
+			const bottom=basin || !water ? 0.726 : water.position.y;
 			stream.scale.y=outlet-bottom;
 			stream.position.y=(outlet+bottom)/2;
 		}

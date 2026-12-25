@@ -1,3 +1,4 @@
+import { Spring } from './spring.js';
 import { batchRigidParts } from './rigid-parts.js';
 import { movableFitting } from './correspondence.js';
 import { cabinetCornice } from './hearth-furniture.js';
@@ -7,6 +8,7 @@ import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
 
 function swingingDoor(group: T.Group) {
+	const motion = new Spring();
 	let open = false;
 	return {
 		group,
@@ -14,8 +16,9 @@ function swingingDoor(group: T.Group) {
 		advance(dt: number, reducedMotion = false) {
 			const goal = open ? -Math.PI / 2 : 0;
 			if (group.rotation.y === goal) return false;
-			const angle = reducedMotion ? goal : T.MathUtils.damp(group.rotation.y, goal, 8, dt);
-			group.rotation.y = Math.abs(angle - goal) < 0.001 ? goal : angle;
+			motion.aim(goal,reducedMotion);
+			motion.advance(dt,18);
+			group.rotation.y=motion.value;
 			return !open && group.rotation.y === 0;
 		},
 	};

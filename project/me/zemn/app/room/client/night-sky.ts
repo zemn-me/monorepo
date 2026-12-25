@@ -8,7 +8,7 @@ import { brightStars } from '#root/project/me/zemn/app/room/sky/bright-stars.js'
 const planets = [Body.Mercury, Body.Venus, Body.Mars, Body.Jupiter, Body.Saturn];
 
 // The astronomy library uses north, west, zenith. The room uses west, up, north.
-export function localSky(date: Date, latitude: number, longitude: number) {
+export function localSky(date: Date, latitude: number, longitude: number, yaw=0) {
 	const time = MakeTime(date);
 	const observer = new Observer(latitude, longitude, 0);
 	const [x, y, z] = Rotation_EQJ_HOR(time, observer).rot;
@@ -17,6 +17,7 @@ export function localSky(date: Date, latitude: number, longitude: number) {
 		x![2]!, y![2]!, z![2]!,
 		x![0]!, y![0]!, z![0]!,
 	);
+	if(yaw) horizon.premultiply(new T.Matrix3().setFromMatrix4(new T.Matrix4().makeRotationY(yaw)));
 	function equatorial(body: Body) {
 		const { vec } = Equator(body, time, observer, false, true);
 		return new T.Vector3(vec.x, vec.y, vec.z);
@@ -69,7 +70,7 @@ function directionTrack(from: T.Vector3, to: T.Vector3) {
 		out.copy(start).applyQuaternion(turn.identity().slerp(arc, amount));
 }
 
-export function nightSky() {
+export function nightSky(yaw=0) {
 	const uniforms = {
 		horizon: {value: new T.Matrix3()}, moon: {value: new T.Vector3()}, moonRadius: {value: 0},
 		moonNorth: {value: new T.Vector3()}, scintillationTime: {value: 0},
@@ -163,7 +164,7 @@ export function nightSky() {
 	const direction = new T.Vector3();
 	function update(target: Climate, amount: number) {
 		if (target !== destination) {
-			const sky = localSky(new Date(target.skyEpoch), target.latitude, target.longitude);
+			const sky = localSky(new Date(target.skyEpoch), target.latitude, target.longitude,yaw);
 			const prior = !!destination;
 			destination = target;
 			const from = orientation.clone();

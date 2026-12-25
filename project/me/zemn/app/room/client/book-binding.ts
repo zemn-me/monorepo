@@ -33,7 +33,7 @@ function coverCloth(body: BoundBook) {
 }
 
 // A spine-out binding carries its front board on the right face of the shelf mesh.
-export function letterFrontBoard(workshop: SceneWorkshop, body: BoundBook, title: string) {
+export function letterFrontBoard(workshop: SceneWorkshop, body: BoundBook, title: string, baseScale = 1) {
 	const material = coverCloth(body);
 	const { texture } = workshop.surface(560, 800, (ctx, w, h) => {
 		ctx.fillStyle = '#' + material.color.getHexString();
@@ -43,7 +43,7 @@ export function letterFrontBoard(workshop: SceneWorkshop, body: BoundBook, title
 		ctx.textAlign = 'center';
 		ctx.font = 'small-caps 42px Georgia';
 		ctx.fillText(title, w / 2, h * 0.42, w - 72);
-	});
+	}, baseScale);
 	const cover = new T.Mesh(new T.PlaneGeometry(1, 1), workshop.mat(0xffffff, { map: texture }));
 	cover.layers.set(body.userData.printLayer ?? 0);
 	cover.castShadow = body.castShadow;

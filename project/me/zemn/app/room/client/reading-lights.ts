@@ -1,10 +1,11 @@
+import { electricFittings } from './period-bulbs.js';
 import { buildEmeralite } from './emeralite.js';
 import { buildFloorLamp } from './floor-lamp.js';
 import { shell, writingDeskCentre } from './room-dimensions.js';
 import { entryLightSwitch, connectAppliance } from './light-switch.js';
 import type { StudyAudio } from './room-audio.js';
 import * as T from 'three';
-import { intensityPerCandlepower, type SceneWorkshop } from './scene-workshop.js';
+import type { SceneWorkshop } from './scene-workshop.js';
 
 export function buildReadingLights(
 	workshop: SceneWorkshop,
@@ -16,13 +17,12 @@ export function buildReadingLights(
 	// Banker's lamp with green glass shade, polished stem and warm pool of light.
 	// Render exposure is shared. Model one 16-candlepower carbon lamp in each fitting.
 	// Shade transmission is an estimate: green shade .65, opal globe .52, open reflector .80.
-	const electric = 16 * intensityPerCandlepower;
 	const lx = -0.23,
 		lz = -0.99;
 	const { lamp: body, chain, setLit } = workshop.furniture.record('deskLamp', () =>
 		buildEmeralite(workshop, targets, lx, lz)
 	);
-	const lamp = new T.SpotLight(0xffd4a7, electric * 0.65, 3, 1.08, 0.86, 2);
+	const lamp = new T.SpotLight(0xffd4a7, electricFittings.desk.intensity, 3, 1.08, 0.86, 2);
 	lamp.name = 'Desk light';
 	lamp.castShadow = true;
 	lamp.shadow.mapSize.set(512, 512);
@@ -73,7 +73,7 @@ export function buildReadingLights(
 			[plug.x, 0.4, plug.z],
 		],
 		setPowered(on) {
-			lamp.intensity = on ? electric * 0.65 : 0;
+			lamp.intensity = on ? electricFittings.desk.intensity : 0;
 			setLit(on);
 		},
 	});
@@ -94,7 +94,7 @@ export function buildReadingLights(
 	const opal = mat(0xc6bdad, { emissive: 0xffdb9c, emissiveMap: opalGlow, emissiveIntensity: 0.65 });
 	ball(opal, px, shell.ceiling - 0.63, pz, 0.17, 0.15, 0.17);
 	disc(brass, px, shell.ceiling - 0.63, pz, 0.172, 0.012);
-	const pendant = new T.PointLight(0xffcf9d, electric * 0.52, 0);
+	const pendant = new T.PointLight(0xffcf9d, electricFittings.opal.intensity, 0);
 	pendant.castShadow = true;
 	pendant.shadow.mapSize.set(256, 256);
 	// The shadow rays emerge from the opal globe rather than its enclosed filament.
@@ -103,7 +103,9 @@ export function buildReadingLights(
 	pendant.shadow.normalBias = 0.004;
 	pendant.position.set(px, shell.ceiling - 0.63, pz);
 	// Approximate the opal pendant's first diffuse bounce from ceiling plaster.
-	const bounce = new T.HemisphereLight(0xffddb8, 0xad8463, 0.2);
+	const bounce = new T.PointLight(0xffddb8, 0.2, 6, 0.25);
+	bounce.name = 'Pendant ceiling reflection';
+	bounce.position.set(px, shell.ceiling - 0.12, pz);
 	scene.add(pendant, bounce);
 	entryLightSwitch(
 		workshop,
@@ -111,7 +113,7 @@ export function buildReadingLights(
 		scene,
 		'ceiling',
 		on => {
-			pendant.intensity = on ? electric * 0.52 : 0;
+			pendant.intensity = on ? electricFittings.opal.intensity : 0;
 			opal.emissiveIntensity = on ? 0.65 : 0;
 			bounce.intensity = on ? 0.2 : 0;
 		}
@@ -135,6 +137,6 @@ export function buildReadingLights(
 			if (t === 1) pullTime = 0;
 		}
 	}
-	const floorLamp = buildFloorLamp(workshop, targets, electric);
-	return { electric, lamp, pendant, floorLamp, pullChain, animate };
+	const floorLamp = buildFloorLamp(workshop, targets);
+	return { lamp, pendant, floorLamp, pullChain, animate };
 }

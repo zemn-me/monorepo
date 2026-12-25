@@ -4,7 +4,8 @@ import { fireSurface } from './fire-surfaces.js';
 import type { HearthDraught } from './wind.js';
 import * as T from 'three';
 import { buildGrateFire } from './grate-fire.js';
-import { intensityPerCandlepower, type SceneWorkshop } from './scene-workshop.js';
+import { intensityPerCandlepower } from './period-bulbs.js';
+import type { SceneWorkshop } from './scene-workshop.js';
 import { railTop } from './picture-rail.js';
 import { chimneyBreast, flue, shell } from './room-dimensions.js';
 import { soundsLike } from './contact-material.js';
@@ -42,8 +43,16 @@ export function buildHearth(w: SceneWorkshop, targets: T.Object3D[] = []) {
 	const petal = w.mat(0xdcc9a3, { roughness: 0.29 });
 	const oak = w.timber.clone(), fumedOak = w.dark.clone();
 	oak.color.setHex(0xe6c999);
+	// Wax rubbed smooth on the projecting arms and crest of the settle.
+	const rubbed = soundsLike(new T.MeshPhysicalMaterial({
+		color: oak.color, map: oak.map, roughness: 0.32,
+		clearcoat: 0.62, clearcoatRoughness: 0.21,
+	}), 'wood');
+	oak.roughness = 0.39;
+	oak.bumpMap = fumedOak.bumpMap = oak.map;
+	oak.bumpScale = fumedOak.bumpScale = 0.00019;
 	fumedOak.color.setHex(0x8a8171);
-	fumedOak.roughness = 0.49;
+	fumedOak.roughness = 0.34;
 	const lintel = 0.85, shaftBase = 1.12;
 	// A hollow breast leaves an open throat behind the mantel.
 	const upperHeight = shell.ceiling - lintel;
@@ -300,7 +309,10 @@ export function buildHearth(w: SceneWorkshop, targets: T.Object3D[] = []) {
 		w.box(oak, end, 0.258, seatZ, 0.034, 0.28, 0.316);
 		w.box(fumedOak, end, 0.13, seatZ, 0.041, 0.04, 0.327);
 		w.box(oak, end, 0.57, seatZ + 0.065, 0.043, 0.29, 0.225);
-		w.box(fumedOak, end, 0.716, seatZ + 0.051, 0.061, 0.035, 0.27);
+		w.box(rubbed, end, 0.716, seatZ + 0.051, 0.061, 0.035, 0.27);
+		// A half-round bead catches the window along the hand rest.
+		w.solid(w.cylinder, rubbed, end, 0.731, seatZ + 0.051,
+			0.029, 0.264, 0.009, Math.PI / 2, 0, 0);
 	}
 	w.box(fumedOak, seatX, 0.366, seatZ - 0.162, span - 0.08, 0.096, 0.039);
 	const backZ = seatZ + 0.185;
@@ -319,7 +331,9 @@ export function buildHearth(w: SceneWorkshop, targets: T.Object3D[] = []) {
 	w.box(fumedOak, seatX, 0.659, backZ, 0.043, 0.429, 0.043);
 	for (const y of [0.475, 0.848])
 		w.box(fumedOak, seatX, y, backZ, span - 0.101, 0.042, 0.043);
-	w.box(oak, seatX, 0.875, backZ, span, 0.045, 0.058);
+	w.box(rubbed, seatX, 0.875, backZ, span, 0.045, 0.058);
+	w.solid(w.cylinder, rubbed, seatX, 0.888, backZ - 0.028,
+		0.009, span - 0.006, 0.009, 0, 0, Math.PI / 2);
 	w.box(oak, seatX, 0.438, seatZ, span, 0.042, 0.43);
 	// The loose squab fits between the stiles. Four stitched depressions pull
 	// the ticking into the filling while the front edge keeps its soft crown.
@@ -365,7 +379,10 @@ export function buildHearth(w: SceneWorkshop, targets: T.Object3D[] = []) {
 		clothUV.setXY(i, px / 0.19, (pz + crown * 0.015) / 0.19);
 	}
 	cover.computeVertexNormals();
-	const seat = w.mesh(cover, soundsLike(w.mat(0xffffff, { map: brocade, roughness: 0.93 }), 'fabric'),
+	const seat = w.mesh(cover, soundsLike(new T.MeshPhysicalMaterial({
+		map: brocade, roughness: 0.59, bumpMap: brocade, bumpScale: 0.00023,
+		sheen: 0.52, sheenColor: 0xd6a973, sheenRoughness: 0.55,
+	}), 'fabric'),
 		seatX, 0.499, seatZ - 0.028);
 	seat.name = 'Fireside settle cushion';
 	seat.userData.action = 'sit';

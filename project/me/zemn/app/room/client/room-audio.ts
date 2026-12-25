@@ -17,6 +17,7 @@ export function createStudyAudio() {
 	const Context = window.AudioContext;
 	if (!Context) return null;
 	let ctx: AudioContext | undefined;
+	let upstairs=false;
 	let acoustics: ReturnType<typeof createRoomAcoustics> | undefined;
 	let renderer: ReturnType<typeof createSoundRenderer> | undefined;
 	let responseReady = false;
@@ -154,7 +155,7 @@ export function createStudyAudio() {
 		const context = ctx, room = acoustics, requested = epoch;
 		const requestedAt = when ?? context.currentTime;
 		const source = context.createBufferSource(), volume = context.createGain();
-		const position = typeof pos === 'function' ? pos : {...pos};
+		const position = typeof pos === 'function' ? pos : {...pos,upstairs};
 		source.playbackRate.value = rate;
 		source.loop = loop;
 		volume.gain.value = gain;
@@ -304,10 +305,13 @@ export function createStudyAudio() {
 		wind: Wind,
 		ms: number,
 		windows?: readonly {openArea: number}[],
-		forks?: readonly Point[]
+		forks?: readonly Point[],
+		above=false
 	) {
 		if (closed || !active || ctx?.state !== 'running' || document.hidden || !renderer) return;
-		acoustics?.update(eye, forward, up);
+		upstairs=above;
+		acoustics?.update(eye, forward, up,above);
+		if(above) return;
 		Object.assign(ear,eye);
 		if (windows && forks) listen(ctx.currentTime, weather, wind, windows, forks);
 		updateBlower(unit, load);
@@ -352,7 +356,7 @@ export function createStudyAudio() {
 			renderer.request(['rain', rainSurfaces.map(({glass}, i) => ({glass, wet: weather.wet * exposure[i]!}))], channels => {
 				if (requested !== epoch) return;
 				rainPending = false;
-				if (!channels || closed || !active || document.hidden || context.state !== 'running') return;
+				if (upstairs || !channels || closed || !active || document.hidden || context.state !== 'running') return;
 				const when = Math.max(context.currentTime + 0.015, nextRain);
 				for (const [i, {position, profile, gain}] of rainSurfaces.entries()) {
 					play(channels[i]!, position, profile, level * gain * Math.sqrt(exposure[i]!), 1, when);

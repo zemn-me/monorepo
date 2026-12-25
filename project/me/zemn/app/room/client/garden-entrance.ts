@@ -1,15 +1,16 @@
-import { buildCountryHouse } from './country-house.js';
+import { type HouseBake } from './partition-bake.js';
+import { generateStone, heights } from './stone-pixels.js';
+import { onEstate, fromEstate, siteYaw } from './estate-site.js';
+import { surveyGLSL, studySite, studyYaw, studyWidth, gableFront, tower, terraceWindow, libraryPoint, axis, gardenPeakRise, roofProfile, gardenFront, houseOrigin, storey, wallPlate, hallDepth, wingWidth } from './country-house-plan.js';
+import { buildCountryHouse, gritNoise } from './country-house.js';
 import * as T from 'three';
 import { batchRigidParts } from './rigid-parts.js';
 import { flue, masonryDepth, shell, studyWindows, windowHead, windowSill } from './room-dimensions.js';
 
-// The study is on the raised ground floor. A projecting entrance wing to its
-// east turns its garden door towards the study, across the forecourt.
-const doorX = shell.east - 0.57;
-const doorZ = shell.south - 3.18;
-const wingSpan = 3.4;
-export const wingServiceWallX = doorX - wingSpan;
-export const serviceLineZ = shell.south + 1.35;
+// The garden steps descend from the flagged terrace into the orchard.
+const doorX = -3.57, doorZ = -6.51;
+export const wingServiceWallX = studyWidth/2-wingWidth;
+export const serviceLineZ = 3.6-(studySite.x-houseOrigin.x);
 const landingDepth = 0.92;
 const tread = 0.31;
 const risers = 4;
@@ -18,14 +19,280 @@ export const footOfSteps = new T.Vector2(
 	doorZ
 );
 
-export function buildGardenEntrance(garden: T.Group, grade: number, sandstone?: T.Texture) {
+// Keep horizontal beds level across corners and across the separate
+// meshes above and below each opening, including instanced wall panels.
+function coursed(map: T.Texture, width: number, height: number, brick=false, terrace=false) {
+	const finish = new T.MeshStandardMaterial({map,roughness:brick ? 0.83 : 0.9});
+	finish.userData.stoneRelief=!brick;
+	finish.userData.masonry=true;
+	finish.customProgramCacheKey = () => 'masonry-' + width + '-' + height + '-' + terrace;
+	finish.onBeforeCompile = shader => {
+		shader.vertexShader = 'varying vec3 coursePoint;\n'+shader.vertexShader.replace('#include <uv_vertex>', `
+			#include <uv_vertex>
+			vec4 stonePoint = vec4(position, 1.0);
+			#ifdef USE_INSTANCING
+				stonePoint = instanceMatrix * stonePoint;
+			#endif
+			vec3 site = (modelMatrix * stonePoint).xyz;
+			site=${surveyGLSL("site")};
+			coursePoint=site;
+			// The two gate piers were laid separately from the main walls.
+			if(site.x>${hallDepth+houseOrigin.x+17} && site.z>${axis+houseOrigin.z}) site.z+=2.76;
+			// Shift bonded lengths independently on the service and court walls.
+			if(site.x>13.) site.z+=floor(site.z*0.24)*1.83;
+			// Map an oblique pier along its own horizontal tangent. Adding
+			// world X and Z collapses to zero on a 45 degree return.
+			vec3 face=normal;
+			#ifdef USE_INSTANCING
+				face=mat3(instanceMatrix)*face;
+			#endif
+			vec3 outward=normalize(mat3(modelMatrix)*face);
+			outward=vec3(outward.z,outward.y,-outward.x);
+			vec2 tangent=vec2(-outward.z,outward.x);
+			float distanceAlong=length(tangent)>0.5 ? dot(site.xz,normalize(tangent)) : site.x+site.z;
+			vMapUv=vec2(distanceAlong/${width},site.y/${height});
+		`);
+		shader.fragmentShader=(terrace ? '#define TERRACE_MASONRY\n' : '')+gritNoise+'varying vec3 coursePoint;\n'+shader.fragmentShader.replace('#include <map_fragment>',`
+			#include <map_fragment>
+			// Alternate quarry runs vertically without changing the scale
+			// of the blocks. Each texture repeat starts on a mortar bed.
+			${brick ? "" : `vec2 bedUv=vMapUv;
+			// Distort the beds in world space so adjoining faces share
+			// their course heights at every return.
+			bedUv.y+=0.014*(gritNoise(coursePoint*1.37)-0.5)+0.007*(gritNoise(coursePoint*6.5)-0.5);
+			// Offset courses independently on parallel elevations. The wall plane
+			// stays constant across the panels between adjacent openings.
+			#ifdef TERRACE_MASONRY
+			// Wrap one bond round the right angle between stair and landing.
+			vec2 run=mat2(${Math.cos(siteYaw)},${Math.sin(siteYaw)},${-Math.sin(siteYaw)},${Math.cos(siteYaw)})*coursePoint.xz;
+			bedUv.x=(run.x-run.y)/${width};
+			float plane=0.;
+			#elif defined(ROUND_MASONRY)
+			float plane=0.;
+			#else
+			float plane=floor(4.*dot(coursePoint.xz,vec2(exteriorNormal.z,-exteriorNormal.x))+0.5);
+			#endif
+			// Reopen the bond every five courses. The cuts must coincide
+			// with generated mortar beds, including on the curved drum.
+			vec3 cuts=step(vec3(${courseCuts.join(',')}),vec3(fract(bedUv.y)));
+			float lift=4.*floor(bedUv.y)+dot(cuts,vec3(1.));
+			#if !defined(ROUND_MASONRY) && !defined(TERRACE_MASONRY)
+			float stretch=gritHash(vec3(plane,lift,2.86));
+			bedUv.x*=mix(0.87,1.15,stretch)*sign(stretch-0.5);
+			#endif
+			bedUv.x+=gritHash(vec3(lift,plane,3.71));
+			bedUv.x+=0.007*(gritNoise(coursePoint*0.43)-0.5);
+			vec4 rock=textureGrad(map,bedUv,dFdx(vMapUv),dFdy(vMapUv));
+			diffuseColor.a=opacity;
+			diffuseColor.rgb=mix(diffuseColor.rgb,rock.rgb,0.92);
+			// Reconstruct the surface gradient in world space. The alpha
+			// channel encodes a centimetre of relief above the mortar.
+			vec3 worldPoint=vec3(-coursePoint.z,coursePoint.y,coursePoint.x);
+			vec3 dx=dFdx(worldPoint),dy=dFdy(worldPoint);
+			vec3 rx=cross(dy,exteriorNormal),ry=cross(exteriorNormal,dx);
+			float area=dot(dx,rx);
+			float depth=textureGrad(map,bedUv,1.7*dFdx(vMapUv),1.7*dFdy(vMapUv)).a;
+			vec3 relief=0.009*sign(area)*(rx*dFdx(depth)+ry*dFdy(depth))/max(abs(area),0.0000001);
+			relief/=1.+1.85*length(relief);
+			float recess=1.-smoothstep(0.03,0.43,rock.a);
+			diffuseColor.rgb=mix(diffuseColor.rgb,vec3(0.43,0.36,0.27),0.18)*(1.-0.21*recess);`}
+			// Skylight is occluded at the foot of the wall and beneath the eaves.
+			// The approach falls away to the west. Measure damp above
+			// the sloping ground rather than the level hall floor.
+			float courseHeight=coursePoint.y;
+			float approach=coursePoint.x-(${hallDepth+houseOrigin.x});
+			float west=${axis+houseOrigin.z}-coursePoint.z;
+			courseHeight+=smoothstep(14.,18.,approach)*smoothstep(0.,9.,west)*1.15;
+			// Weather the beds differently along each run of wall.
+
+			// Wind-driven rain leaves uneven runs of pale wash and dark
+			// mineral deposits across courses, independent of the stone map.
+			float runnel=gritNoise(coursePoint*vec3(2.87,0.32,2.87));
+			float mineralWash=gritNoise(coursePoint*vec3(0.43,0.28,0.43)+vec3(7.2,3.3,4.1));
+			float stain=0.056*(gritNoise(coursePoint*0.77)-0.5);
+			diffuseColor.rgb*=vec3(1.0)+vec3(0.67,0.72,0.79)*stain + vec3(0.09,0.11,0.12)*(gritNoise(coursePoint*vec3(0.31,0.16,0.31))-0.5);
+			// Vary the mineral colour on the scale of individual wall runs.
+			diffuseColor.rgb*=mix(vec3(0.92,0.92,0.88),vec3(1.04,1.04,1.02),smoothstep(0.2,0.74,mineralWash*0.72+0.28*runnel));
+			float quarry=gritNoise(coursePoint*vec3(0.194,0.21,0.194)+vec3(2.7,0.,1.3));
+			diffuseColor.rgb*=mix(vec3(0.69,0.76,0.85),vec3(1.21,1.12,0.99),smoothstep(0.22,0.78,quarry));
+			float grain=texture2D(map,mat2(0.23,0.18,-0.18,0.23)*vMapUv+0.12).r;
+			float bloom=texture2D(map,mat2(0.54,-0.38,0.38,0.54)*vMapUv).g;
+			float moss=smoothstep(0.27,0.41,bloom+0.4*grain+0.04*stain);
+			diffuseColor.rgb*=mix(vec3(0.92,0.93,0.88),vec3(1.02),moss);
+			float damp=(1.0-smoothstep(-0.64,0.19,courseHeight+grain))*(0.31+0.27*bloom);
+			diffuseColor.rgb*=mix(vec3(1.0),vec3(0.35,0.44,0.26),damp)*(0.91+0.23*grain);
+			// The garden and building transforms cancel in library world space.
+			float east=abs(coursePoint.z-${axis+houseOrigin.z});
+			float north=coursePoint.x-(${hallDepth+houseOrigin.x});
+			float cheek=abs(east-${axis-wingWidth/2});
+			// Alternate headers and stretchers down the wing corners.
+			if(cheek>3.51 && cheek<4.2 && courseHeight>0. && courseHeight<${wallPlate} && ${brick ? "false" : "true"}) {
+				float end=min(abs(north+${hallDepth}.),abs(north-${gableFront-hallDepth}));
+				float across=abs(cheek-${wingWidth/2});
+				float row=courseHeight/0.297;
+				float reach=mix(0.34,0.59,mod(floor(row)+step(across,end),2.));
+				float run=max(across,end);
+				if(run<reach) {
+					float joint=min(reach-run,0.297*min(fract(row),1.-fract(row)));
+					float colour=gritHash(vec3(floor(row),floor(east),floor(north)));
+					diffuseColor.rgb=mix(diffuseColor.rgb,vec3(0.49,0.41,0.31)*(0.84+0.27*colour),0.68)
+						*mix(0.58,1.,smoothstep(0.001,0.013,joint));
+				}
+			}
+			float wingRise=${roofProfile.wing}*max(0.0,1.0-cheek/${wingWidth/2});
+			float porchRise=max(0.0,${roofProfile.porch}-east*${roofProfile.porchPitch});
+			float soffit=${wallPlate}+max(wingRise,porchRise*step(2.9,north))-courseHeight;
+			// The cross-gable rakes stop at the springing of the bay.
+			if(north<${gardenFront-hallDepth+0.1} && east>=3.0 && east<${axis-wingWidth}) {
+				float rake=abs(east-${(axis-wingWidth+3)/2})*${roofProfile.gardenPitch};
+				soffit=${wallPlate+gardenPeakRise}-rake-courseHeight;
+			}
+			if(east<3.0 && north<${gardenFront-hallDepth+0.1}) soffit=4.0;
+			float exposure=gritNoise(coursePoint*vec3(1.13,0.47,1.13));
+			float sheltered=1.0-smoothstep(0.055,0.41+0.55*exposure,abs(soffit));
+			sheltered*=0.39+0.79*exposure;
+			float wash=gritNoise(coursePoint*vec3(4.9,0.63,4.9));
+			// Shade the returns behind trained ivy and trap dirt against the
+			// eaves. Use the front corners as plant origins.
+			float root=length(vec2(east-${(axis-wingWidth+0.32).toFixed(3)},north+${hallDepth}.));
+			float canopy=(1.-smoothstep(0.55,2.03,root+0.39*wash))*(1.-smoothstep(2.,4.3,courseHeight));
+			diffuseColor.rgb*=mix(vec3(1.),vec3(0.48,0.55,0.38),canopy);
+			diffuseColor.rgb*=1.-0.26*sheltered*smoothstep(0.26,0.71,mineralWash);
+			float streak=${brick ? "0.12" : "1.0"}*smoothstep(0.47,0.78,wash)*(0.74*sheltered+0.06*smoothstep(0.38,0.75,grain));
+			// Limit run-off to the two ends of projecting sills on the
+			// wing fronts. There are no attic lights on the north gables.
+			float underSill=0.;
+			if(abs(north+${hallDepth}.)<0.18 || abs(north-${gableFront-hallDepth})<0.18) {
+				float level=courseHeight>5.7 ? 6.59 : courseHeight>2.7 ? 4.04 : 0.77;
+				float distanceToEnd=abs(cheek-(level>5.7 ? 0.67 : level>2.7 ? 1.18 : 1.82));
+				if(north>0.) distanceToEnd=level>5.7 ? 9. : abs(abs(cheek-${wingWidth/2-1.65})-0.88);
+				float drop=level-courseHeight;
+				underSill=step(0.,drop)*(1.-smoothstep(0.,0.31,distanceToEnd))*(1.-smoothstep(0.12,1.19,drop));
+			}
+			if(abs(north+${hallDepth-gardenFront})<0.19 && east>3. && east<${axis-wingWidth}) {
+				float drop=(courseHeight>2.7 ? 4.04 : 0.77)-courseHeight;
+				float end=abs(abs(east-6.2)-1.18);
+				if(coursePoint.z>${axis+houseOrigin.z}) end=min(abs(abs(east-4.7)-1.14),abs(abs(east-7.8)-1.14));
+				underSill=step(0.,drop)*(1.-smoothstep(0.,0.32,end))*(1.-smoothstep(0.09,1.04,drop));
+			}
+			underSill*=smoothstep(0.23,0.81,0.57*exposure+0.43*quarry);
+			diffuseColor.rgb*=1.-0.49*streak-0.56*underSill*smoothstep(0.31,0.76,wash);
+			// Ferruginous runoff collects in hollows beside the sill ends and at grade.
+			float seep=max(underSill*(0.7+0.8*runnel),max(sheltered*(0.57+1.23*exposure),1.-smoothstep(0.,0.61,courseHeight)));
+			diffuseColor.rgb*=mix(vec3(1.),vec3(0.83,0.68,0.51),clamp(seep*wash*(1.-grain),0.,1.));
+			if(courseHeight>6. && ${brick ? "false" : "true"}) {
+				// Water tracks the rakes and vertical arrises. The centre stays dry.
+				float edgeWet=1.-smoothstep(0.05,0.95, min(abs(soffit),abs(cheek-${wingWidth/2})));
+				float erosion=gritNoise(coursePoint*vec3(0.63,0.47,0.63));
+				diffuseColor.rgb*=1.-edgeWet*(0.09+0.34*wash)*smoothstep(0.23,0.57,exposure);
+				diffuseColor.rgb*=mix(vec3(0.88,0.88,0.86),vec3(1.04),smoothstep(0.22,0.69,erosion));
+			}
+			if(north<16. && courseHeight<8.) {
+				float mineral=0.62*gritNoise(coursePoint*1.4)+0.38*gritNoise(coursePoint*5.7);
+				diffuseColor.rgb*=mix(vec3(0.95,0.95,0.93),vec3(1.045,1.035,1.03),smoothstep(0.24,0.74,mineral));
+			}
+			float gateMoss=0.;
+			if(north>16.) {
+				float spores=0.51*gritNoise(coursePoint*2.6)+0.31*gritNoise(coursePoint*8.)+0.18*gritNoise(coursePoint*24.);
+				float moisture=gritNoise(coursePoint*vec3(0.38,0.8,0.38)+vec3(3.4,0.21,2.7));
+				gateMoss=smoothstep(0.54,0.86,spores-0.085*courseHeight+0.39*(moisture-0.5));
+			}
+			diffuseColor.rgb*=mix(vec3(1.),vec3(0.43,0.51,0.25),gateMoss);
+
+			float corner=length(vec2(min(abs(east-2.5),abs(east-${axis-wingWidth})),north));
+			float gardenReturn=length(vec2(east-${axis-wingWidth},north+${hallDepth-gardenFront}));
+			float shelteredFoot=1.-smoothstep(0.,1.1,min(corner,gardenReturn));
+			float moisture=gritNoise(coursePoint*0.22+vec3(3.1,8.3,0.5));
+			if(coursePoint.z>${houseOrigin.z+axis*2} && courseHeight<1.4) {
+				float splashWear=1.-smoothstep(-0.45,0.7+0.6*runnel,courseHeight);
+				diffuseColor.rgb*=mix(vec3(1.),vec3(0.62,0.64,0.51),splashWear*exposure);
+			}
+			float splash=-0.58+0.63*moisture+0.65*shelteredFoot;
+			diffuseColor.rgb*=mix(vec3(1.12,1.09,1.05),vec3(0.81,0.84,0.82),smoothstep(0.2,0.79,moisture));
+			float creeping=smoothstep(0.38,0.75,exposure+0.12*grain)*smoothstep(0.33,0.65,moisture)*(1.-smoothstep(splash,splash+0.32,courseHeight));
+			diffuseColor.rgb*=mix(vec3(1.),vec3(0.54,0.69,0.42),creeping);
+			float returnShade=mix(0.26,1.0,smoothstep(0.0,2.18,min(corner,gardenReturn)));
+			float eave=1.-smoothstep(0.0,0.18+0.41*exposure,abs(soffit));
+			float pipeEnd=min(abs(north+${hallDepth-0.46}),abs(north-${gableFront-hallDepth-0.46}));
+			float pipeSplash=1.-smoothstep(0.12,1.18,length(vec2(east-${axis.toFixed(3)},pipeEnd)));
+			float grade=courseHeight+0.69*(moisture-0.5)+0.38*(exposure-0.5)-0.48*pipeSplash;
+			float footing=1.-smoothstep(-0.47,0.43,grade);
+			if(east<3.1 && north<${gardenFront-hallDepth} && courseHeight<0.81) {
+				float drip=1.-smoothstep(0.55,0.8,courseHeight);
+				diffuseColor.rgb*=mix(0.55,1.,drip)*(0.83+0.23*exposure);
+			}
+			returnShade*=(1.-0.27*eave)*(1.-(0.31+0.28*pipeSplash)*footing);
+			float arch=length(vec2(east,max(0.0,courseHeight-1.68)));
+			float reveal=(1.0-smoothstep(1.08,1.31,arch))*smoothstep(2.5,2.9,north)*(1.-smoothstep(3.3,4.,north));
+			diffuseColor.rgb*=returnShade*(1.0-0.49*sheltered)*(1.0-0.59*reveal)
+				*mix(0.69,1.0,smoothstep(-1.2,0.58,grade));
+		`);
+	};
+	return finish;
+}
+
+// Soft Hythe sandstone in irregular lengths and twenty unequal courses.
+// https://historicengland.org.uk/listing/the-list/list-entry/1027209
+// One complete circuit keeps horizontal scale consistent between the drum and walls.
+const stoneRun=2*Math.PI*tower.radius;
+const stoneWidth=Math.round(stoneRun*160);
+let stonePixels:Uint8Array<ArrayBuffer> | undefined;
+const courseCuts=[5,10,15].map(i=>heights.slice(0,i).reduce((sum,h)=>sum+h,0)/512);
+export async function prepareHouseStone(signal:AbortSignal) {
+	try {
+		await loadStonePixels(signal);
+	} catch(error) {
+		signal.throwIfAborted();
+		// The synchronous builder also supports environments without module workers.
+		console.warn('Generating masonry locally because the worker failed',error);
+	}
+}
+
+async function loadStonePixels(signal:AbortSignal) {
+	if(stonePixels) return;
+	const { openStoneWorker }=await import('./open-stone-worker.js');
+	signal.throwIfAborted();
+	const worker=await openStoneWorker();
+	try {
+		await new Promise<void>((resolve,reject)=>{
+			const abort=()=>reject(signal.reason);
+			if(signal.aborted) return abort();
+			signal.addEventListener('abort',abort,{once:true});
+			worker.onmessage=(event:MessageEvent<Uint8Array<ArrayBuffer>>)=>{
+				signal.removeEventListener('abort',abort);
+				stonePixels=event.data;
+				resolve();
+			};
+			worker.onerror=event=>{
+				signal.removeEventListener('abort',abort);
+				reject(new Error(event.message));
+			};
+			worker.postMessage(stoneWidth);
+		});
+	} finally {
+		worker.terminate();
+	}
+}
+
+function hytheStone() {
+	stonePixels??=generateStone(stoneWidth);
+	const map=new T.DataTexture(stonePixels,stoneWidth,512);
+	map.colorSpace=T.SRGBColorSpace;
+	map.wrapS=map.wrapT=T.RepeatWrapping;
+	map.generateMipmaps=true;
+	map.minFilter=T.LinearMipmapLinearFilter;
+	map.magFilter=T.LinearFilter;
+	map.needsUpdate=true;
+	return coursed(map,stoneRun,2.72);
+}
+
+export function buildGardenEntrance(garden: T.Group, grade: number, building=garden, ground?:(east:number,north:number)=>number, walnut?:T.Texture,bake?:HouseBake) {
 	const wing = new T.Group();
-	wing.name = 'Garden entrance';
-	garden.add(wing);
-	const brick = new T.MeshLambertMaterial({ color: 0x92634f });
-	const stone = new T.MeshLambertMaterial({ color: 0xb5aa93 });
-	const joinery = new T.MeshLambertMaterial({ color: 0x3f5149 });
-	const slate = new T.MeshLambertMaterial({ color: 0xffffff });
+	wing.name = 'Library masonry';
+	building.add(wing);
+	const stone = new T.MeshStandardMaterial({ color: 0xb5aa93 });
+	const joinery = new T.MeshStandardMaterial({ color: 0x3f5149, roughness:0.42 });
+	const slate = new T.MeshStandardMaterial({ color: 0xffffff });
 	const unit = new T.BoxGeometry();
 	// Mottled gritstone with pale quartz flecks. The path and tread use
 	// different aggregate scales so the masonry remains legible at the sash.
@@ -47,6 +314,82 @@ export function buildGardenEntrance(garden: T.Group, grade: number, sandstone?: 
 	gritstone.generateMipmaps = true;
 	gritstone.needsUpdate = true;
 	stone.map = gritstone;
+	// Continuous weathering across cap stones, with staggered flag joints
+	// only on broad upward-facing surfaces below the thresholds.
+	stone.customProgramCacheKey=()=> 'exposed-dressings';
+	stone.onBeforeCompile=shader=>{
+		shader.vertexShader='varying vec3 ashlar;\n'+shader.vertexShader.replace('#include <begin_vertex>', `
+			#include <begin_vertex>
+			vec4 pt=vec4(position,1.);
+			#ifdef USE_INSTANCING
+				pt=instanceMatrix*pt;
+			#endif
+			ashlar=(modelMatrix*pt).xyz;
+			ashlar=${surveyGLSL("ashlar")};
+		`);
+		shader.fragmentShader=`
+			varying vec3 ashlar;
+			${gritNoise}
+		`+shader.fragmentShader.replace('#include <map_fragment>', `
+			vec2 p=ashlar.xz+vec2(0.26,0.83)*ashlar.y;
+			// Use continuous site coordinates for the cap blocks as well as
+			// the piers so each face has its own inclusions.
+			diffuseColor.rgb*=texture2D(map,p*0.23).rgb;
+			// Dressed jambs take taller stones than rubble infill.
+			vec2 bayOffset=abs(ashlar.zx-vec2(${(axis+houseOrigin.z).toFixed(3)},${(gardenFront+houseOrigin.x).toFixed(3)}));
+			if(bayOffset.x<3.2 && bayOffset.y<3.3 && ashlar.y>0.8 && ashlar.y<5.46) {
+				float bed=fract((ashlar.y-0.8)/0.39);
+				float seam=min(bed,1.-bed);
+				float wear=gritHash(vec3(floor(bayOffset+0.5),floor((ashlar.y-0.8)/0.39)));
+				vec2 cut=vec2(ashlar.x+0.69*ashlar.z,ashlar.y)+wear;
+				diffuseColor.rgb=diffuse*texture2D(map,cut*0.68).rgb;
+				diffuseColor.rgb*=mix(vec3(0.63,0.54,0.42),vec3(0.86,0.79,0.67),smoothstep(0.18,0.81,wear))
+					*mix(0.43,1.,smoothstep(0.008,0.061,seam));
+			}
+			float fleck=texture2D(map,p*0.12).r;
+			float wash=texture2D(map,p*0.032).r;
+			diffuseColor.rgb*=clamp(1.2*fleck+1.3*wash-0.90,0.66,1.18);
+			if(ashlar.x>13.) {
+				float pits=0.55*gritNoise(ashlar*13.)+0.30*gritNoise(ashlar*32.)+0.15*gritNoise(ashlar*74.);
+				float joint=min(abs(ashlar.y-1.35),min(abs(ashlar.y-1.74),abs(ashlar.y-0.36)));
+				float shelter=1.-smoothstep(0.,0.085,joint);
+				float seep=gritNoise(ashlar*vec3(0.46,0.71,0.46));
+				float runoff=smoothstep(0.47,0.76,seep)*(0.26+0.74*shelter);
+				diffuseColor.rgb*=mix(0.51,1.,smoothstep(-0.84,0.51,ashlar.y))*(1.-0.34*runoff-0.24*shelter);
+				float patina=smoothstep(0.63,0.84,pits+0.13*shelter+0.21*(gritNoise(ashlar*2.3)-0.5));
+				diffuseColor.rgb*=mix(vec3(0.81+0.32*pits),vec3(0.46,0.51,0.31),patina);
+			}
+			if(ashlar.y<0.01 && inverseTransformDirection(normalize(vNormal),viewMatrix).y>0.95) {
+				vec2 course=ashlar.xz/vec2(0.83,0.55);
+				course.x+=0.5*mod(floor(course.y),2.);
+				vec2 edge=abs(fract(course)-0.5);
+				float gap=0.5-max(edge.x,edge.y);
+				float stepEdge=abs(ashlar.x-(${doorX}));
+				if(abs(ashlar.z-(${doorZ}))<4. && stepEdge<2.) {
+					float worn=gritNoise(ashlar*2.7);
+					diffuseColor.rgb*=mix(0.67,1.,smoothstep(0.,0.075,gap+0.025*worn));
+					diffuseColor.rgb*=mix(0.68+0.39*worn,1.,smoothstep(0.,1.8,stepEdge));
+				}
+				float footprint=max(fwidth(course.x),fwidth(course.y));
+				float closeDetail=1.-smoothstep(0.036,0.13,footprint);
+				vec2 site=ashlar.zx-vec2(${houseOrigin.z},${houseOrigin.x});
+				if(site.x>=36. && site.y>=19.) {
+					float jamb=min(site.x-36.,min(abs(site.y-28.),abs(site.y-(site.x<41. ? 19. : 20.))));
+					if(site.y<26.) jamb=min(jamb,abs(site.x-50.));
+					diffuseColor.rgb*=mix(0.51,1.,smoothstep(0.,0.57,jamb));
+				}
+				float tint=fract(583.*sin(dot(floor(course),vec2(12.4,55.7))));
+				float growing=gritNoise(ashlar*1.45);
+				float rim=gritNoise(ashlar*vec3(14.,0.3,14.));
+				diffuseColor.rgb*=mix(vec3(0.76,0.75,0.66),vec3(1.),smoothstep(-0.06,0.09,gap+0.068*(rim-0.61)));
+				float wear=gap+0.025*(rim-0.5);
+				diffuseColor.rgb*=1.-0.34*closeDetail*(1.-smoothstep(0.003,0.025,wear));
+				float dirt=(1.-smoothstep(0.0,0.15,gap))*smoothstep(0.23,0.74,growing);
+				diffuseColor.rgb*=mix(vec3(0.87+0.21*growing),vec3(0.74,0.77,0.63),dirt);
+				diffuseColor.rgb*=(0.61+0.34*tint)*mix(0.81,1.,smoothstep(-0.33*fwidth(gap),0.018+0.62*fwidth(gap),gap));
+			}
+		`);
+	};
 	const pixels = new Uint8Array(256 * 128 * 4);
 	for (let y = 0; y < 128; y++) {
 		const course = Math.floor(y / 32);
@@ -70,24 +413,29 @@ export function buildGardenEntrance(garden: T.Group, grade: number, sandstone?: 
 	brickwork.needsUpdate = true;
 	brickwork.colorSpace = T.SRGBColorSpace;
 	brickwork.wrapS = brickwork.wrapT = T.RepeatWrapping;
-	brick.map = brickwork;
-	brick.color.set(0xffffff);
+	const brick = coursed(brickwork,0.88,0.3,true);
 
-	// Half-lapped slates, with narrow bed joints and a darker exposed tail.
-	const slates = new Uint8Array(256 * 128 * 4);
-	for (let y = 0; y < 128; y++) {
-		const row = Math.floor(y / 32);
-		for (let x = 0; x < 256; x++) {
-			const stagger = (x + 32 * (row % 2)) % 256;
-			const joint = stagger % 64 < 2 || y % 32 < 2;
-			const tone = joint ? 43 : 81 +
-				5 * Math.sin(15 * row + 217 * Math.floor(stagger / 64)) +
-				3 * Math.sin(0.37 * x + 0.78 * y) + 4 * (y % 32) / 32;
-			slates.set([tone - 3, tone + 1, tone + 5, 255], 4 * (y * 256 + x));
+	// Half-lapped clay tiles, with narrow bed joints and a darker exposed tail.
+	// Sixteen courses share the same pitch. Vary firing by tile and
+	// broad patches of weathering independently of the staggered bond.
+	const slates = new Uint8Array(512 * 256 * 4);
+	for (let y = 0; y < 256; y++) {
+		const row = Math.floor(y / 16);
+		for (let x = 0; x < 512; x++) {
+			const stagger = (x + 16 * (row % 2)) % 512;
+			const joint = stagger % 32 === 0 || y % 16 === 0;
+			const firing=Math.sin(83*row+53*Math.floor(stagger/32))*971;
+			const stain=Math.sin(x*Math.PI/256+Math.sin(y*Math.PI/128))*Math.cos(y*Math.PI/64);
+			const lap=y%16;
+			const grain=Math.sin(43*x+79*y)*179;
+			const tone = joint ? 33 : 71 + 24*(firing-Math.floor(firing)) + 2*stain+1.5*Math.sin(0.4*row+0.03*x)
+				+ 9*(grain-Math.floor(grain)) + (lap<=2 ? 19 : 0) - 58*Math.exp((lap-16)*0.36);
+			slates.set([tone * 1.34, tone * 0.94, tone * 0.76, 255], 4 * (y * 512 + x));
 		}
 	}
-	const slateMap = new T.DataTexture(slates, 256, 128);
+	const slateMap = new T.DataTexture(slates, 512, 256);
 	slateMap.wrapS = slateMap.wrapT = T.RepeatWrapping;
+	slateMap.anisotropy = 8;
 	slateMap.generateMipmaps = true;
 	slateMap.minFilter = T.LinearMipmapLinearFilter;
 	slateMap.magFilter = T.LinearFilter;
@@ -104,94 +452,47 @@ export function buildGardenEntrance(garden: T.Group, grade: number, sandstone?: 
 		h: number,
 		d: number
 	) {
-		const geometry = material === brick ? unit.clone() : unit;
-		if (material === brick) {
-			const uv = geometry.getAttribute('uv'),
-				normal = geometry.getAttribute('normal');
-			const positions = geometry.getAttribute('position');
-			for (let i = 0; i < uv.count; i++) {
-				const u =
-					Math.abs(normal.getX(i)) > 0.5
-						? z + positions.getZ(i) * d
-						: x + positions.getX(i) * w;
-				uv.setXY(i, u / 0.88, (y + positions.getY(i) * h) / 0.3);
-			}
-		}
-		const part = new T.Mesh(geometry, material);
+		const part = new T.Mesh(unit, material);
 		part.position.set(x, y, z);
 		part.scale.set(w, h, d);
 		part.castShadow = part.receiveShadow = true;
 		wing.add(part);
 		return part;
 	}
-	const south = doorZ - 1.55,
-		north = shell.north + masonryDepth;
-	const span = wingSpan,
-		centreX = (doorX + wingServiceWallX) / 2,
-		depth = north - south;
-	const eaves = Math.max(2.4, shell.ceiling - 0.4),
-		base = -1.1;
-	// The garden lobby runs through to the gallery behind the study.
-	const leaf = 0.28;
-	for (const [from,to] of [[south,doorZ-0.56],[doorZ+0.56,north]] as const)
-		block(brick,doorX-leaf/2,eaves/2,(from+to)/2,leaf,eaves,to-from);
-	block(brick,doorX-leaf/2,(2.19+eaves)/2,doorZ,leaf,eaves-2.19,1.12);
-	const lobbyX = wingServiceWallX+leaf/2;
-	const lobbyGlass = new T.MeshLambertMaterial({color:0x394b4f});
-	block(brick,lobbyX,0.46,(south+north)/2,leaf,0.92,depth);
-	block(brick,lobbyX,2.29,(south+north)/2,leaf,0.22,depth);
-	let jamb = south;
-	for (const centre of [south+1.7,south+4.1,north-3.9,north-1.5]) {
-		const width = centre-0.76-jamb;
-		block(brick,lobbyX,1.55,jamb+width/2,leaf,1.26,width);
-		block(lobbyGlass,lobbyX,1.55,centre,0.035,1.26,1.52);
-		block(stone,lobbyX-0.046,0.89,centre,0.33,0.096,1.74);
-		block(stone,lobbyX-0.022,2.24,centre,0.31,0.12,1.74);
-		for (let i=-3; i<=3; i++) block(joinery,lobbyX-0.067,1.55,centre+i*0.25,0.092,i%2 ? 1.26 : 1.2,i%2 ? 0.065 : 0.019);
-		for (let i=-2; i<=2; i++) block(joinery,lobbyX-0.077,1.55+i*0.3,centre,0.088,i===1 ? 0.061 : 0.02,1.52);
-		jamb=centre+0.76;
-	}
-	block(brick,lobbyX,1.55,(jamb+north)/2,leaf,1.26,north-jamb);
-	block(brick,centreX,eaves/2,south+leaf/2,span-2*leaf,eaves,leaf);
-	block(brick,centreX,base/2,(south+north)/2,span,-base,depth);
-	block(
-		brick,
-		(shell.east - masonryDepth + doorX) / 2,
-		(base + shell.ceiling) / 2,
-		(shell.north + shell.south) / 2,
-		shell.east - masonryDepth - doorX,
-		shell.ceiling - base,
-		shell.north - shell.south
-	);
-	// The return elevation meets the projecting entrance wing at the garden corner.
+	const north = shell.north + masonryDepth;
+	const corner = shell.east-masonryDepth;
 	const outerRight = shell.west + masonryDepth;
 	const outerSouth = shell.south - masonryDepth;
 	// Brick backs onto the plaster shell; exposed jambs show the entire reveal.
+	const facing = hytheStone();
 	const skin = masonryDepth - 0.14, front = outerSouth + skin / 2;
-	const breast = windowSill - 0.028, head = windowHead + 0.027, plate = shell.ceiling + 0.12;
-	const plinthTop = -0.071;
-	// Projecting brick plinth and a weathered stone water table at floor level.
-	block(brick, (doorX + outerRight) / 2, (base + plinthTop) / 2, front - 0.021,
-		outerRight - doorX, plinthTop - base, skin + 0.042);
-	block(stone, (doorX + outerRight) / 2, -0.058, outerSouth - 0.012,
-		outerRight - doorX, 0.037, 0.117).rotation.x = -0.11;
+	const breast = windowSill - 0.028, head = windowHead + 0.027, plate = wallPlate-storey;
 	for (const window of studyWindows) {
 		const frontWall = window.wall === 'south';
 		const centre = frontWall ? window.x : window.z;
-		const left = frontWall ? doorX : front + skin / 2;
+		const left = frontWall ? corner : front + skin / 2;
 		const right = frontWall ? outerRight : north;
 		function facade(start: number, end: number, low: number, high: number) {
 			const mid = (start + end) / 2, span = end - start;
-			block(brick, frontWall ? mid : outerRight - skin / 2, (low + high) / 2,
+			block(facing, frontWall ? mid : outerRight - skin / 2, (low + high) / 2,
 				frontWall ? front : mid, frontWall ? span : skin, high - low, frontWall ? skin : span);
 		}
-		facade(left, right, frontWall ? -0.058 : base, breast);
+		facade(left, right, 0, breast);
 		facade(left, centre - (window.width + 0.06) / 2, breast, head);
 		facade(centre + (window.width + 0.06) / 2, right, breast, head);
 		facade(left, right, head, plate);
+		// Dressed jambs stand proud of the outer skin and stop at the
+		// reveal, clear of the opening casements.
+		for(const side of [-1,1]) {
+			const along=centre+side*(window.width/2+0.094);
+			const face=masonryDepth+0.038;
+			block(stone,frontWall ? along : window.x+face,(head+breast)/2,
+				frontWall ? window.z-face : along,frontWall ? 0.128 : 0.082,
+				head-breast,frontWall ? 0.082 : 0.128);
+		}
 		for (const [y, projection, width, height, tilt] of [
-			[windowSill - 0.067, 0.065, window.width + 0.24, 0.085, 0.034],
-			[windowHead + 0.104, 0.024, window.width + 0.26, 0.15, 0],
+			[windowSill - 0.094, 0.151, window.width + 0.39, 0.126, 0.034],
+			[windowHead + 0.124, 0.112, window.width + 0.37, 0.19, 0],
 		] as const) {
 			const depth = masonryDepth + projection - 0.11;
 			const outset = 0.11 + depth / 2;
@@ -202,20 +503,12 @@ export function buildGardenEntrance(garden: T.Group, grade: number, sandstone?: 
 			else stonework.rotation.z = -tilt;
 		}
 	}
-	block(brick, (doorX + centreX) / 2, (eaves + plate) / 2, front - 0.001,
-		doorX - centreX, plate - eaves, skin);
-	block(stone, doorX - 0.045, 2.26, doorZ, 0.2, 0.14, 1.38);
-	block(joinery, doorX - 0.1, 1.09, doorZ, 0.09, 2.18, 1.12);
-	for (const z of [doorZ - 0.25, doorZ + 0.25])
-		for (const [y, h] of [
-			[0.52, 0.72],
-			[1.57, 0.92],
-		] as const)
-			block(joinery, doorX - 0.04, y, z, 0.045, h, 0.4);
-	block(stone, doorX - 0.005, 1.04, doorZ + 0.42, 0.055, 0.05, 0.105);
-	const flags = new T.MeshLambertMaterial({color: 0xd3c7ae, map: sandstone ?? gritstone, vertexColors: true});
-	const iron = new T.MeshLambertMaterial({color: 0x454b44});
-	const collars = new T.MeshLambertMaterial({color: 0x646557});
+	const flags = stone.clone();
+	flags.onBeforeCompile=stone.onBeforeCompile;
+	flags.customProgramCacheKey=stone.customProgramCacheKey;
+	flags.vertexColors=true;
+	const iron = new T.MeshStandardMaterial({roughness:0.44,metalness:0.56,color: 0x454b44});
+	const collars = new T.MeshStandardMaterial({color: 0x646557});
 	// The exposed chase and condenser share the service wall's outdoor light.
 	const serviceX = wingServiceWallX - 0.055, condenserZ = serviceLineZ + 0.28;
 	const grille = new T.Mesh(new T.CircleGeometry(0.22, 48), iron);
@@ -244,103 +537,18 @@ export function buildGardenEntrance(garden: T.Group, grade: number, sandstone?: 
 		casing(0x676964, grille.position.x - 0.004, grille.position.y + dy, grille.position.z,
 			0.01, 0.009, 2 * Math.sqrt(0.22 ** 2 - dy ** 2));
 	}
-	const condenser = new T.InstancedMesh(unit, new T.MeshLambertMaterial(), boxes.length);
+	const condenser = new T.InstancedMesh(unit, new T.MeshStandardMaterial(), boxes.length);
 	boxes.forEach(({ matrix, colour }, i) => {
 		condenser.setMatrixAt(i, matrix);
 		condenser.setColorAt(i, colour);
 	});
 	condenser.castShadow = condenser.receiveShadow = true;
 	wing.add(condenser);
-	// A cross roof covers the study and dies into the existing gable above the wing.
-	const ridgeZ = (shell.north + shell.south) / 2;
-	const gableRun = (north - outerSouth) / 2;
-	const roofRun = gableRun + 0.265, roofRise = roofRun / 2, roofEdge = plate + 0.055;
-	const roofEnd = outerRight + 0.165;
 	const stackHalfWidth = 0.315, stackHalfDepth = 0.27;
-	for (const side of [-1, 1]) {
-		// Draw each pitch in plan, leaving the stack footprint open on the north slope.
-		const plan = new T.Shape();
-		plan.moveTo(centreX, 0);
-		plan.lineTo(roofEnd, 0);
-		plan.lineTo(roofEnd, side * roofRun);
-		plan.lineTo(centreX, side * roofRun);
-		plan.closePath();
-		if (side === -1) {
-			const opening = new T.Path();
-			const v = ridgeZ - flue.z;
-			opening.moveTo(flue.x - stackHalfWidth, v - stackHalfDepth);
-			opening.lineTo(flue.x + stackHalfWidth, v - stackHalfDepth);
-			opening.lineTo(flue.x + stackHalfWidth, v + stackHalfDepth);
-			opening.lineTo(flue.x - stackHalfWidth, v + stackHalfDepth);
-			opening.closePath();
-			plan.holes.push(opening);
-		}
-		const geometry = new T.ExtrudeGeometry(plan, { depth: 0.075, bevelEnabled: false });
-		const positions = geometry.getAttribute('position'), uv = geometry.getAttribute('uv');
-		for (let i = 0; i < positions.count; i++) {
-			const x = positions.getX(i), v = positions.getY(i);
-			const y = roofEdge + roofRise - Math.abs(v) / 2 + positions.getZ(i);
-			uv.setXY(i, (x - centreX) / 1.12, Math.abs(v) / 0.68);
-			positions.setXYZ(i, x, y, ridgeZ - v);
-		}
-		geometry.computeVertexNormals();
-		const roof = new T.Mesh(geometry, slate);
-		roof.name = 'Study slate roof';
-		roof.castShadow = roof.receiveShadow = true;
-		wing.add(roof);
-	}
-	const gableShape = new T.Shape();
-	gableShape.moveTo(-gableRun, 0);
-	gableShape.lineTo(gableRun, 0);
-	gableShape.lineTo(gableRun, roofEdge - plate + 0.1325);
-	gableShape.lineTo(0, roofEdge - plate + roofRise);
-	gableShape.lineTo(-gableRun, roofEdge - plate + 0.1325);
-	gableShape.closePath();
-	for (const x of [centreX, outerRight]) {
-		const geometry = new T.ShapeGeometry(gableShape);
-		const pos = geometry.getAttribute('position'), uv = geometry.getAttribute('uv');
-		for (let i = 0; i < pos.count; i++)
-			uv.setXY(i, pos.getX(i) / 0.88, (pos.getY(i) + plate) / 0.3);
-		const end = new T.Mesh(geometry, brick);
-		end.rotation.y = x === outerRight ? Math.PI / 2 : -Math.PI / 2;
-		end.position.set(x, plate, ridgeZ);
-		wing.add(end);
-	}
-	const barge = new T.MeshLambertMaterial({ color: 0x493e34 });
-	const eavesLength = roofEnd - centreX;
-	block(barge, (roofEnd + centreX) / 2, roofEdge - 0.053, outerSouth - 0.225, eavesLength, 0.13, 0.085);
-	block(barge, (roofEnd + centreX) / 2, roofEdge - 0.075, outerSouth - 0.098, eavesLength, 0.04, 0.18);
-	// An open half-round iron gutter with a slight fall to the rainwater head.
-	const trough = new T.Shape(), radius = 0.064;
-	trough.absarc(0, 0, radius, Math.PI, 2 * Math.PI, false);
-	trough.absarc(0, 0, radius - 0.006, 0, -Math.PI, true);
-	trough.closePath();
-	const gutter = new T.Mesh(new T.ExtrudeGeometry(trough, {
-		depth: eavesLength, bevelEnabled: false,
-	}), iron);
-	gutter.rotation.set(0, Math.PI / 2, 0);
-	gutter.position.set(centreX, roofEdge - 0.046, outerSouth - 0.309);
-	gutter.rotateX(0.0018);
-	wing.add(gutter);
-	const pipeX = outerRight - 0.41;
-	const pipe = new T.CurvePath<T.Vector3>();
-	const points = [
-		new T.Vector3(pipeX, roofEdge - 0.086, outerSouth - 0.305),
-		new T.Vector3(pipeX, roofEdge - 0.211, outerSouth - 0.305),
-		new T.Vector3(pipeX, roofEdge - 0.394, outerSouth - 0.085),
-		new T.Vector3(pipeX, grade + 0.19, outerSouth - 0.085),
-		new T.Vector3(pipeX, grade + 0.1, outerSouth - 0.156),
-	];
-	for (let i = 1; i < points.length; i++)
-		pipe.add(new T.LineCurve3(points[i - 1]!, points[i]!));
-	const downpipe = new T.Mesh(new T.TubeGeometry(pipe, 144, 0.044, 10, false), iron);
-	downpipe.castShadow = true;
-	wing.add(downpipe);
-	for (const y of [0.17, plate / 2, plate - 0.58])
-		block(iron, pipeX, y, outerSouth - 0.042, 0.13, 0.028, 0.064);
 	// The chimney stack rises above the north-wall fireplace.
-	const flaunching = 7.42;
-	const stackHeight = flaunching - plate, stackY = plate + stackHeight / 2;
+	const flaunching = 10.22-storey;
+	const shaftTop=shell.ceiling+0.12;
+	const stackHeight = flaunching - shaftTop, stackY = shaftTop + stackHeight / 2;
 	for (const side of [-1, 1]) {
 		const cheek = stackHalfWidth - flue.halfWidth, face = stackHalfDepth - flue.halfDepth;
 		block(brick, flue.x + side * (flue.halfWidth + cheek / 2), stackY, flue.z,
@@ -367,7 +575,7 @@ export function buildGardenEntrance(garden: T.Group, grade: number, sandstone?: 
 		new T.Vector2(0.12, 0.16), new T.Vector2(0.12, 0.185),
 		new T.Vector2(0.085, 0.185), new T.Vector2(0.085, -0.185),
 	], 24),
-		new T.MeshLambertMaterial({ color: 0xa66246 }));
+		new T.MeshStandardMaterial({ color: 0xa66246 }));
 	pot.position.set(flue.x, flaunching + 0.11 + 0.185, flue.z);
 	pot.castShadow = true;
 	wing.add(pot);
@@ -389,15 +597,26 @@ export function buildGardenEntrance(garden: T.Group, grade: number, sandstone?: 
 		batchRigidParts(elevation);
 		wing.add(elevation);
 	}
+	wing.position.set(studySite.x,storey,studySite.z);
+	wing.rotation.y=studyYaw;
+	const steps = new T.Group();
+	steps.name = 'Garden entrance';
+	if(building===garden){
+		const origin=fromEstate(0,0);
+		steps.rotation.y=siteYaw;
+		steps.position.set(origin.x,0,origin.z);
+	}
+	garden.add(steps);
 	const paving: T.Mesh[] = [];
+	const terraceStone=coursed(facing.map!,stoneRun,2.72,false,true);
 	const mortarTop:number[]=[], mortarFaces:number[]=[];
-	const rise = -grade / risers;
+	const base=-1.1, rise = -grade / risers;
 	for (let i = 0; i < risers; i++) {
 		const length = i === 0 ? landingDepth : tread;
 		const start = i === 0 ? doorX : doorX + landingDepth + (i - 1) * tread;
 		const top = -i * rise;
 		const bed = top - 0.092;
-		block(stone, start + length/2, (bed+base)/2, doorZ, length, bed-base, 1.68);
+		steps.add(block(terraceStone, start + length/2, (bed+base)/2, doorZ, length, bed-base, 1.68));
 		// Each flag’s eased nose projects beyond its bed joint. Winter
 		// damp hangs in the joints while boots hollow the centre of the tread.
 		const cuts = [-0.853, i % 2 ? -0.247 : 0.132, 0.853];
@@ -449,7 +668,7 @@ export function buildGardenEntrance(garden: T.Group, grade: number, sandstone?: 
 			const flag = new T.Mesh(geometry,flags);
 			flag.position.set(start+depth/2,top-0.045,doorZ+mid);
 			flag.castShadow=flag.receiveShadow=true;
-			wing.add(flag);
+			steps.add(flag);
 			paving.push(flag);
 		}
 	}
@@ -457,16 +676,16 @@ export function buildGardenEntrance(garden: T.Group, grade: number, sandstone?: 
 	joints.setAttribute('position',new T.Float32BufferAttribute(mortarTop,3));
 	joints.setIndex(mortarFaces);
 	joints.computeVertexNormals();
-	const mortar=new T.Mesh(joints,new T.MeshLambertMaterial({color:0x817d6b}));
+	const mortar=new T.Mesh(joints,new T.MeshStandardMaterial({color:0x817d6b}));
 	mortar.name='Pointed joints between entrance flags';
 	mortar.receiveShadow=true;
-	wing.add(mortar);
+	steps.add(mortar);
 	paving.push(mortar);
 	const lowerX = doorX+landingDepth+(risers-1)*tread-0.12;
 	const upperX = doorX+landingDepth-0.12, railZ = doorZ-0.77;
 	const high = 0.86, low = high-(risers-1)*rise;
 	const rails = new T.Group();
-	wing.add(rails);
+	steps.add(rails);
 	function roundIron(x:number, y:number, radius:number, length:number, material:T.Material) {
 		const post = new T.Mesh(new T.CylinderGeometry(radius,radius,length,16),material);
 		post.position.set(x,y,railZ);
@@ -488,44 +707,34 @@ export function buildGardenEntrance(garden: T.Group, grade: number, sandstone?: 
 		[lowerX+0.069,low-0.002],[lowerX+0.093,low-0.024],[lowerX+0.085,low-0.052]];
 	const handrail = new T.Mesh(new T.TubeGeometry(new T.CatmullRomCurve3(
 		bends.map(([x,y])=>new T.Vector3(x,y,railZ))),64,0.022,12,false),iron);
+	iron.shadowSide=T.DoubleSide;
 	handrail.castShadow=handrail.receiveShadow=true;
 	rails.add(handrail);
 	batchRigidParts(rails);
-	// Extrude the complete slate section so the two pitches share one ridge
-	// and each verge has a single face.
-	const run = span / 2 + 0.18,
-		pitch = 0.46,
-		riseToRidge = Math.tan(pitch) * run;
-	const halfThickness = 0.055 / Math.cos(pitch);
-	const section = new T.Shape();
-	section.moveTo(-run, -halfThickness);
-	section.lineTo(0, riseToRidge - halfThickness);
-	section.lineTo(run, -halfThickness);
-	section.lineTo(run, halfThickness);
-	section.lineTo(0, riseToRidge + halfThickness);
-	section.lineTo(-run, halfThickness);
-	section.closePath();
-	const roof = new T.Mesh(
-		new T.ExtrudeGeometry(section, {
-			depth: depth + 0.36,
-			bevelEnabled: false,
-		}),
-		slate
-	);
-	roof.position.set(centreX, eaves, south - 0.18);
-	roof.castShadow = roof.receiveShadow = true;
-	wing.add(roof);
-	{
-		const gable = new T.Shape();
-		gable.moveTo(-span / 2, 0);
-		gable.lineTo(span / 2, 0);
-		gable.lineTo(0, (Math.tan(pitch) * span) / 2);
-		gable.closePath();
-		const end = new T.Mesh(new T.ShapeGeometry(gable), brick);
-		end.rotation.y = Math.PI;
-		end.position.set(centreX, eaves, south);
-		wing.add(end);
+	// Keep a level route from the orchard steps around the projecting
+	// bay to the east hall window. The steps use garden coordinates and
+	// the threshold follows the house axes.
+	const terrace=new T.Shape();
+	terrace.moveTo(doorX,doorZ-0.90);
+	terrace.lineTo(doorX-4.66,doorZ-0.90);
+	for(const east of [terraceWindow+1.28,terraceWindow-1.52]) {
+		const site=libraryPoint(east,gardenFront-0.02);
+		const threshold=onEstate(site.x,site.z);
+		terrace.lineTo(threshold.x,threshold.z);
 	}
-	buildCountryHouse(garden, { slate, stone, joinery, iron });
-	return paving;
+	terrace.lineTo(doorX,doorZ+3.70);
+	terrace.closePath();
+	// Set the exterior flags 18 mm below the oak threshold where the
+	// oblique terrace passes underneath the projecting hall bay.
+	for(const [material,depth,top] of [[terraceStone,1.01,-0.09],[stone,0.072,-0.018]] as const) {
+		const geometry=new T.ExtrudeGeometry(terrace,{depth,bevelEnabled:false});
+		geometry.rotateX(Math.PI/2);
+		const slab=new T.Mesh(geometry,material);
+		slab.position.y=top;
+		slab.receiveShadow=true;
+		steps.add(slab);
+		paving.push(slab);
+	}
+	const interior=buildCountryHouse(building, { walnut, slate, stone, joinery, iron, facing, brick },ground,bake);
+	return {paving,interior};
 }

@@ -29,5 +29,13 @@ export function furnitureCatalogue(
 	});
 	const spreads = annualMatter(entries, titleLeaf(title, '', ['An illustrated inventory', '图录'][lang]),
 		text('Contents'), text('Index'), languages);
-	return { ...edition('furniture-catalogue', spreads, 'hardcover'), title, year: '', letter: false };
+	return {
+		volume: { ...edition('furniture-catalogue', spreads, 'hardcover'), title, year: '', letter: false },
+		// The screen carries individual illustrated offprints. Keep the plates
+		// lazy and share the same captions and sources as the bound inventory.
+		offprints: () => entries.map((entry,i) => ({
+			...edition('study-plate-'+subjects[i]!.kind,[titleLeaf(entry.title,''),...entry.spreads],'pamphlet'),
+			title: entry.title, year: '', letter: false,
+		})),
+	};
 }

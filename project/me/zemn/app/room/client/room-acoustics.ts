@@ -65,16 +65,34 @@ export function positionAcousticPath(pan: Pick<PannerNode, 'setPosition'>, point
 // convolution cost even when many independent contacts overlap.
 const maxBinauralPaths = 8;
 
+// The study models the first 100 ms of reflections. Bound outlying paths
+// before scheduling them so a listener elsewhere in the house has the same
+// audible delay without flooding the browser console on each footstep.
+const earlyReflectionLimit = 0.1;
+
 export function createRoomAcoustics(ctx: BaseAudioContext) {
 	const late = ctx.createConvolver();
 	late.normalize = false;
-	late.connect(ctx.destination);
+	// Gate the entire study including the convolver tail. Upstairs
+	// contacts keep their direct binaural path without study reflections.
+	const study=ctx.createGain(), upper=ctx.createGain();
+	study.gain.value=1;
+	upper.gain.value=0;
+	study.connect(ctx.destination);
+	upper.connect(ctx.destination);
+	// A short tiled-room slap or the longer, softer return from the dome.
+	// One stereo path preserves the binaural bearing of the direct sound.
+	const bounce=ctx.createDelay(0.04), reflected=ctx.createGain();
+	upper.connect(bounce).connect(reflected).connect(ctx.destination);
+	let dome=false;
+	late.connect(study);
+	let upstairs=false;
 	// The inverse panner is unity at its near limit. Reference the mix
 	// to one metre while allowing a held page to grow louder at the ear.
 	const nearDistance = 0.5;
 	const pathsOutput = ctx.createGain();
 	pathsOutput.gain.value = 1 / nearDistance;
-	pathsOutput.connect(ctx.destination);
+	pathsOutput.connect(study);
 	let listener: Point = { x: -1.6, y: 1.65, z: 2.08 };
 	const right = {x: 1, y: 0, z: 0};
 	const pathPositions = new Map<PannerNode, Point>();
@@ -115,13 +133,13 @@ export function createRoomAcoustics(ctx: BaseAudioContext) {
 		input.connect(direct).connect(pathsOutput);
 		input.connect(late);
 		const paths = firstReflections(source, listener).map(reflection => {
-			const delay = ctx.createDelay(0.1),
+			const delay = ctx.createDelay(earlyReflectionLimit),
 				filter = ctx.createBiquadFilter(),
 				gain = ctx.createGain(),
 				pan = panner(reflection.image,false);
 			filter.type = 'lowpass';
 			filter.Q.value = Math.SQRT1_2;
-			delay.delayTime.value = reflection.delay;
+			delay.delayTime.value = Math.min(reflection.delay, earlyReflectionLimit);
 			filter.frequency.value = reflection.cutoff;
 			gain.gain.value = reflection.gain;
 			input
@@ -150,7 +168,7 @@ export function createRoomAcoustics(ctx: BaseAudioContext) {
 						position(pan,r.image);
 					}
 					delay.delayTime.setTargetAtTime(
-						r.delay,
+						Math.min(r.delay, earlyReflectionLimit),
 						ctx.currentTime,
 						0.018
 					);
@@ -200,10 +218,10 @@ export function createRoomAcoustics(ctx: BaseAudioContext) {
 				disconnect: () => disconnectPath(direct),
 			};
 		},
-		connect(node: AudioNode, point: Point & {openAir?:boolean; diffuse?:boolean}) {
-			if(point.openAir) {
+		connect(node: AudioNode, point: Point & {openAir?:boolean; diffuse?:boolean; upstairs?:boolean}) {
+			if(point.openAir || point.upstairs) {
 				const direct=panner(point);
-				node.connect(direct).connect(pathsOutput);
+				node.connect(direct).connect(point.upstairs ? upper : pathsOutput);
 				return () => disconnectPath(direct);
 			}
 			const key = [point.x, point.y, point.z, !!point.diffuse].join(',');
@@ -217,7 +235,17 @@ export function createRoomAcoustics(ctx: BaseAudioContext) {
 				bus.releaseAt = ctx.currentTime + 0.12;
 			};
 		},
-		update(eye: Point, forward: Point, up: Point) {
+		update(eye: Point, forward: Point, up: Point, above=false) {
+			if(above && (!upstairs || dome!==(eye.y>6))) {
+				dome=eye.y>6;
+				bounce.delayTime.value=(dome ? 8.4 : 3.6)/343;
+				reflected.gain.value=dome ? 0.13 : 0.24;
+			}
+			if(above!==upstairs) {
+				upstairs=above;
+				study.gain.setTargetAtTime(above ? 0 : 1,ctx.currentTime,0.032);
+				upper.gain.setTargetAtTime(above ? 1/nearDistance : 0,ctx.currentTime,0.032);
+			}
 			// The room camera supplies an orthonormal basis for the listener.
 			const rx = forward.y*up.z - forward.z*up.y;
 			const ry = forward.z*up.x - forward.x*up.z;
@@ -248,6 +276,10 @@ export function createRoomAcoustics(ctx: BaseAudioContext) {
 			for (const pan of pathPositions.keys()) disconnectPath(pan);
 			late.disconnect();
 			pathsOutput.disconnect();
+			study.disconnect();
+			upper.disconnect();
+			bounce.disconnect();
+			reflected.disconnect();
 		},
 	};
 }

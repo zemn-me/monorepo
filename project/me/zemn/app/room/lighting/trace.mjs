@@ -1,0 +1,163 @@
+import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import sharp from 'sharp';
+import { lampRange, orbitSamples } from '../client/baked-local-lights.js';
+import { buildStudyFittings } from '../client/study-fittings.js';
+import { gallerySubjects } from '../client/seasonal-gallery.js';
+import { buildObservatory } from '../client/observatory.js';
+import { bakeLampDepth } from './trace/lamp-depth.js';
+import { bakeRoomReturn } from './diffuse.mjs';
+// Build the same fixed architecture as the house renderer in site coordinates.
+import * as T from 'three';
+import { bakeFixtureVisibility,fixtureTracer } from './baker/visibility.mjs';
+import { buildBathroom } from '../client/bathroom.js';
+import { buildCountryHouse } from '../client/country-house.js';
+import { chamberLight, fixtureGrid, diffuseGrid, stairWalls, stairWallScale } from '../client/house-lighting.js';
+import { buildArchitecture } from '../client/architecture.js';
+import { createSceneWorkshop } from '../client/scene-workshop.js';
+import { groundFloor, placeAroundStudy, houseOrigin, studySite, studyYaw, storey } from '../client/country-house-plan.js';
+
+const scene = new T.Group();
+const finishes = Object.fromEntries(['slate','stone','joinery','iron','facing','brick']
+	.map(name => [name, new T.MeshStandardMaterial()]));
+const interior = buildCountryHouse(scene, finishes);
+interior.setOccupied(true);
+const studyScene = new T.Scene();
+const texture = new T.Texture();
+const workshop = createSceneWorkshop(studyScene,texture,texture,texture);
+workshop.surface = (width,height) => ({width,height,texture,redraw() {}});
+buildArchitecture(workshop,texture,[]);
+workshop.finishStaticMeshes();
+studyScene.rotation.y = studyYaw;
+studyScene.position.set(studySite.x,storey,studySite.z);
+scene.add(studyScene);
+const washrooms=new T.Scene();
+const bathroomWorkshop=createSceneWorkshop(washrooms,texture,texture,texture);
+bathroomWorkshop.surface=workshop.surface;
+for(const full of [true,false]) buildBathroom(bathroomWorkshop,null,full);
+scene.add(washrooms);
+const {sources,rooms,primaryOffset,extraOffset,windowData,fixtureData}=chamberLight(interior.windows);
+const spans=[],bits=sources.map((_,i)=>i);
+for(const [r,room] of rooms.entries()) {
+	const bounds=[room[0],room[4],room[1]-(room[7]===1 ? 3 : 0),
+		room[2],room[5],room[3]];
+	spans[primaryOffset+r]=bounds;
+	bits[primaryOffset+r]=primaryOffset;
+	for(let i=room[14];i<room[15];i++) {
+		spans[extraOffset+i]=bounds;
+		bits[extraOffset+i]=primaryOffset+1+i-room[14];
+	}
+}
+const tracer=fixtureTracer({
+	scene,
+	toGrid:p=>new T.Vector3(p.z-houseOrigin.z,p.y,p.x-houseOrigin.x),
+	exclude:part=>part.userData.houseDoor || part.userData.operate || part.userData.lampHousing ||
+		part.userData.casementAt || part.userData.furnishedChamber,
+	excludeMaterial:material=>material.userData.lampHousing || material.userData.leadedPane,
+});
+
+// Instantiate the same fittings as the viewer. Collect native point and spot
+// emitters after their parent transforms, including secondary spill lobes.
+const fittings=new T.Scene(),hearthScene=new T.Scene();
+function modellingWorkshop(root) {
+	const w=createSceneWorkshop(root,texture,texture,texture);
+	w.surface=workshop.surface;
+	return w;
+}
+const lamps=modellingWorkshop(fittings);
+const prints=new Map();
+for(const path of process.argv.slice(2)){
+	const bytes=readFileSync(path);
+	const {width,height}=await sharp(bytes).metadata();
+	const digest=createHash('sha256').update(bytes).digest('hex');
+	prints.set(digest,new T.Texture({width,height}));
+}
+const gallery=gallerySubjects().map(hero=>{
+	const image=prints.get(hero.poster.src.split('/').pop().split('.')[0]);
+	if(!image) throw Error('Missing gallery image dimensions for '+hero.caption);
+	return {...hero,texture:image};
+});
+const hearth=modellingWorkshop(hearthScene);
+const {hearth:fireplace}=await buildStudyFittings(hearth,[],gallery,null,undefined,lamps);
+// The summer front hangs shut only while the fire is out.
+fireplace.advance(true,1,{draw:0,heat:0,leanX:0,leanZ:0});
+hearth.finishStaticMeshes();
+const observatory=buildObservatory(modellingWorkshop(scene));
+placeAroundStudy(observatory.room);
+fittings.add(observatory.room);
+const emitters=[];
+function collect(light) {
+	if(!(light.isPointLight || light.isSpotLight)) return;
+	const p=light.getWorldPosition(new T.Vector3());
+	const radius=light.userData.orbitRadius;
+	for(let i=0;i<(radius ? orbitSamples : 1);i++){
+		const source=p.clone();
+		if(radius){
+			const angle=2*Math.PI*i/orbitSamples;
+			source.copy(light.parent.localToWorld(new T.Vector3(-radius*Math.cos(angle),light.position.y,radius*Math.sin(angle))));
+		}
+		if(!emitters.some(e=>e.source.distanceToSquared(source)<1e-8)) emitters.push({source,orbit:!!radius});
+	}
+}
+fittings.traverse(collect);
+hearthScene.traverse(collect);
+process.stdout.write(bakeFixtureVisibility({tracer,grid:fixtureGrid,sources,bits,spans}));
+studyScene.add(hearthScene);
+// Lamp housings are emitters. The fireback, walls, floors and chimney are
+// occluders; the luminous coals must not enclose their own light source.
+const lampTracer=fixtureTracer({scene,toGrid:p=>new T.Vector3(p.z-houseOrigin.z,p.y,p.x-houseOrigin.x),
+	exclude:part=>part.userData.emitsLight || part.userData.houseDoor || part.userData.operate || part.userData.lampHousing ||
+		part.userData.casementAt || part.userData.furnishedChamber,
+	excludeMaterial:m=>m.userData.lampHousing || m.userData.leadedPane || m.emissiveMap});
+const metadata=[];
+for(const {source,orbit} of emitters){
+	metadata.push(...source.toArray().map(v=>Math.round(v*1000)),Number(orbit));
+	const origin=new T.Vector3(studySite.z-houseOrigin.z-source.x,source.y+storey,source.z+studySite.x-houseOrigin.x);
+	process.stdout.write(bakeLampDepth(direction=>{
+		direction.x=-direction.x;
+		const hit=lampTracer.surface(origin,direction,lampRange);
+		return hit ? origin.distanceTo(hit.point) : lampRange;
+	}));
+}
+process.stdout.write(Buffer.from(new Int32Array([...metadata,emitters.length]).buffer));
+// Integrate the apparent luminous disc from each plaster sample. The ray
+// starts just proud of the finish so the wall cannot shadow itself.
+for(const wall of stairWalls) {
+	const room=groundFloor.rooms.find(([name])=>name===wall.room);
+	const index=rooms.findIndex(r=>r[0]===room[1] && r[1]===room[2] && r[4]===0);
+	const record=rooms[index];
+	const lights=[sources[primaryOffset+index],...sources.slice(extraOffset+record[14],extraOffset+record[15])];
+	if(lights.length>4) throw Error('Stair wall bake exceeds four fixtures');
+	const samples=new Int32Array(Math.ceil(wall.width*wall.height/2));
+	const {ray,blocked}=tracer;
+	const receiver=new T.Vector3(),across=new T.Vector3(),up=new T.Vector3(),axis=new T.Vector3();
+	const centres=lights.map(v=>new T.Vector3(...v));
+	for(let y=0;y<wall.height;y++) for(let x=0;x<wall.width;x++){
+		const run=wall.start+(x+.5)/stairWallScale,line=wall.line+.003*wall.sign;
+		receiver.set(wall.alongZ ? line : run,(y+.5)/stairWallScale,wall.alongZ ? run : line);
+		let value=0;
+		for(const [slot,centre] of centres.entries()) {
+			axis.subVectors(centre,receiver).normalize();
+			across.set(0,1,0);
+			if(Math.abs(axis.y)>.99) across.set(1,0,0);
+			across.cross(axis).normalize();
+			up.crossVectors(axis,across);
+			// The stair pendants are 290 mm across; bracket globes are 193 mm.
+			const radius=slot===0 ? .145 : .0965;
+			let clear=0;
+			for(let i=0;i<4;i++){
+				ray.origin.copy(receiver);
+				ray.direction.copy(centre).addScaledVector(across,(i&1 ? radius : -radius)*.5)
+					.addScaledVector(up,(i&2 ? radius : -radius)*.5).sub(receiver);
+				const d=ray.direction.lengthSq();
+				ray.direction.normalize();
+				if(!blocked(d)) clear++;
+			}
+			value|=clear<<(slot*3);
+		}
+		const pixel=x+y*wall.width;
+		samples[pixel>>1]|=value<<((pixel%2)*12);
+	}
+	process.stdout.write(Buffer.from(samples.buffer));
+}
+process.stdout.write(bakeRoomReturn(tracer,diffuseGrid,rooms,windowData,fixtureData));
