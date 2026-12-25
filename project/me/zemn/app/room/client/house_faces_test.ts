@@ -1,3 +1,4 @@
+import { bathroomClear, bathroomEntry, buildBathroom } from './bathroom.js';
 import { firstFloor, groundFloor, hallDepth, hallWidth, houseOrigin, partitions, roomAt, storey } from './country-house-plan.js';
 import { doorway } from './doorway.js';
 import { indexSurface } from './rigid-parts.js';
@@ -902,4 +903,42 @@ test('both faces of the drawing room share its lighting', () => {
 	for (const [x,z] of [[3,10.75],[0.35,3.4],[0.35,7.9]] as const)
 		expect(roomAt(groundFloor,x,z)).toBe('Drawing room');
 	expect(roomAt(firstFloor,0.35,7.9)).toBe('Principal bedroom');
+});
+
+test('the first floor bath has a clear approach, working taps and a bounded water level', () => {
+	const texture = new T.CanvasTexture();
+	const shop = createSceneWorkshop(new T.Scene(), texture, texture, texture);
+	shop.surface = (width, height) => ({width, height, texture, redraw() {}});
+	const bathroom = buildBathroom(shop);
+	try {
+		const {x,z,elevation} = bathroomEntry;
+		expect(roomAt(firstFloor,houseOrigin.x-x,z-houseOrigin.z)).toBe('Bath');
+		expect(bathroomClear(x,z)).toBe(true);
+		const water = bathroom.scene.getObjectByName('Bath water')!;
+		const centre = water.getWorldPosition(new T.Vector3());
+		expect(bathroomClear(centre.x,centre.z)).toBe(false);
+		expect(bathroomClear(x,z+1.4)).toBe(true);
+		const eye = new T.Vector3(x, elevation+1.61, z+1.4);
+		const handle = new T.Vector3(x+0.092,elevation+0.839,centre.z+0.466);
+		const ray = new T.Raycaster(eye,handle.sub(eye).normalize());
+		const tap = ray.intersectObjects(bathroom.scene.children,true)
+			.find(hit=>hit.object.visible)!.object;
+		expect(water.visible).toBe(false);
+		tap.userData.useFitting();
+		bathroom.advance(5);
+		const partway = water.position.y;
+		expect(water.visible).toBe(true);
+		tap.userData.useFitting();
+		bathroom.advance(1);
+		expect(water.position.y).toBe(partway);
+		tap.userData.useFitting();
+		bathroom.advance(120);
+		expect(water.position.y).toBeGreaterThan(partway);
+		expect(water.position.y).toBeLessThan(0.6);
+		water.userData.useFitting();
+		bathroom.advance(11);
+		expect(water.visible).toBe(false);
+	} finally {
+		bathroom.dispose();
+	}
 });

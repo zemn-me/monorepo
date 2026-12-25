@@ -422,6 +422,14 @@ export function createStudyAudio() {
 		if (opening) switchSound(pos, false);
 		play(['runner'], pos, soundLevels.drawerSlide, 0.4, 2.6);
 	}
+	function runningWater(pos: Point, rate: number) {
+		const stream = play(['runningWater'],pos,soundLevels.runningWater,1,rate,undefined,true);
+		return () => {
+			if (!stream || !ctx) return;
+			stream.volume.gain.setTargetAtTime(0,ctx.currentTime,0.035);
+			stream.stop(ctx.currentTime+0.19);
+		};
+	}
 	function lockedDrawer(pos: Point) {
 		play(['lockedDrawerPull'], pos, soundLevels.lockedDrawer);
 	}
@@ -456,6 +464,7 @@ export function createStudyAudio() {
 		book,
 		drawer,
 		hood,
+		runningWater,
 		lockedDrawer,
 		switchSound,
 		close,
