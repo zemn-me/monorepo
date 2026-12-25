@@ -13,6 +13,15 @@ ts_project(
     assets = [
         "base.css",
         "page.module.css",
+        "paintings/fenton-house.jpg",
+        "paintings/fire-station.jpg",
+        "paintings/flask-walk.jpg",
+        "paintings/hampstead-high-street.jpg",
+        "paintings/highgate-cat.jpg",
+        "paintings/highgate-wood.jpg",
+        "paintings/holly-bush.jpg",
+        "paintings/keats-house.jpg",
+        "paintings/kenwood.jpg",
     ],
     visibility = ["//project/im/shadwell/kate:__pkg__"],
     deps = [

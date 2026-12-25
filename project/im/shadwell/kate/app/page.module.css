@@ -36,8 +36,7 @@
 	margin: 0.8rem 0;
 	color: #546054;
 }
-.stage,
-.empty {
+.stage {
 	width: 100%;
 	height: 60svh;
 	border: 0;
@@ -49,13 +48,7 @@
 	cursor: zoom-in;
 	overflow: hidden;
 }
-.empty {
-	display: grid;
-	place-content: center;
-	cursor: auto;
-	padding: 1rem;
-	box-sizing: border-box;
-}
+
 .frame {
 	left: 0;
 	top: 0;
@@ -80,8 +73,7 @@
 	margin: auto;
 	padding-bottom: 0;
 }
-.page nav button,
-.page label {
+.page nav button {
 	border: 1px solid #a3aa9d;
 	background: transparent;
 	color: inherit;
@@ -96,26 +88,6 @@
 	opacity: 0.4;
 	cursor: default;
 }
-.page label {
-	display: inline-block;
-	position: relative;
-	background: #27372e;
-	color: white;
-	padding-inline: 26px;
-}
-.page label:focus-within {
-	outline: 3px solid #ac652a;
-}
-.page input {
-	position: absolute;
-	inset: 0;
-	width: 100%;
-	opacity: 0;
-	cursor: pointer;
-}
-.page footer {
-	margin-top: 24px;
-}
 .description {
 	position: absolute;
 	clip-path: inset(50%);
@@ -125,4 +97,23 @@
 }
 .stage > div {
 	height: 100%;
+}
+
+@media (max-width: 600px) {
+	.page header {
+		flex-direction: column;
+		padding: 16px;
+	}
+	.page nav {
+		display: grid;
+		grid-template-columns: 1fr 1fr;
+		padding-top: 14px;
+	}
+	.page nav div {
+		grid-column: 1/-1;
+		grid-row: 1;
+	}
+	.stage {
+		height: 54svh;
+	}
 }

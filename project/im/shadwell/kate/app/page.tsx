@@ -7,9 +7,20 @@ import {
 
 import { Metadata } from '#root/ts/remix/metadata.js';
 
+import fentonHouse from './paintings/fenton-house.jpg';
+import fireStation from './paintings/fire-station.jpg';
+import flaskWalk from './paintings/flask-walk.jpg';
+import hampsteadHighStreet from './paintings/hampstead-high-street.jpg';
+import highgateCat from './paintings/highgate-cat.jpg';
+import highgateWood from './paintings/highgate-wood.jpg';
+import hollyBush from './paintings/holly-bush.jpg';
+import keatsHouse from './paintings/keats-house.jpg';
+import kenwood from './paintings/kenwood.jpg';
 import styles from './page.module.css';
 
-export const metadata: Metadata = { title: "Kate's art" };
+export const metadata: Metadata = {
+	title: 'Kate Shadwell | Hampstead & Highgate',
+};
 
 interface Work {
 	readonly title: string;
@@ -17,7 +28,53 @@ interface Work {
 	readonly alt: string;
 }
 
-const collection: readonly Work[] = [];
+const collection: readonly Work[] = [
+	{
+		src: highgateCat,
+		title: 'Cat in a Bicycle Basket, Highgate',
+		alt: 'A tabby curls up in a wicker basket on a turquoise bicycle outside the Prince of Wales.',
+	},
+	{
+		src: flaskWalk,
+		title: 'Flask Walk, Hampstead',
+		alt: 'Sunlight crosses the pavement in front of a grey shopfront with a black bollard.',
+	},
+	{
+		src: keatsHouse,
+		title: 'Front Garden, Keats House',
+		alt: 'Pale blue flowers cast long shadows beside a sunlit window.',
+	},
+	{
+		src: hampsteadHighStreet,
+		title: 'Hampstead High Street',
+		alt: 'A row of red and ochre shopfronts rises against a turquoise sky.',
+	},
+	{
+		src: highgateWood,
+		title: 'Highgate Wood Playground',
+		alt: 'Children swing and cartwheel under a canopy of green leaves.',
+	},
+	{
+		src: hollyBush,
+		title: 'The Holly Bush, Hampstead',
+		alt: 'A vintage car faces a white pub with hanging flower baskets.',
+	},
+	{
+		src: fentonHouse,
+		title: 'Fenton House',
+		alt: 'A red brick house glows amid a circular border of flowers against deep blue.',
+	},
+	{
+		src: fireStation,
+		title: 'Hampstead Fire Station',
+		alt: 'A clock tower and steep red brick gable stand against a blue-grey sky.',
+	},
+	{
+		src: kenwood,
+		title: 'Kenwood Bath House',
+		alt: 'Green leaves frame a view over black railings towards brick buildings.',
+	},
+];
 
 function Gallery({ works }: { readonly works: readonly Work[] }) {
 	const wall = useRef<HTMLDivElement>(null);
@@ -38,7 +95,7 @@ function Gallery({ works }: { readonly works: readonly Work[] }) {
 			const image = document.createElement('img');
 			image.className = styles.frame ?? '';
 			image.alt = '';
-			image.src = item.src;
+			image.decoding = 'async';
 			image.draggable = false;
 			const frame = new CSS3DObject(image);
 			scene.add(frame);
@@ -65,6 +122,10 @@ function Gallery({ works }: { readonly works: readonly Work[] }) {
 			frames.forEach((frame, i) => {
 				const angle = (i - position) * 0.98;
 				frame.visible = Math.abs(angle) < 1.55;
+				if (frame.visible && !frame.element.hasAttribute('src')) {
+					const work = works[i];
+					if (work) frame.element.setAttribute('src', work.src);
+				}
 				frame.position.set(
 					950 * Math.sin(angle),
 					0,
@@ -165,60 +226,13 @@ function Gallery({ works }: { readonly works: readonly Work[] }) {
 }
 
 export default function Main() {
-	const [works, setWorks] = useState(collection);
-	useEffect(
-		() => () => {
-			if (works !== collection)
-				works.forEach((item) => URL.revokeObjectURL(item.src));
-		},
-		[works],
-	);
 	return (
 		<main className={styles.page}>
 			<header>
 				<h1>Kate Shadwell</h1>
-				<span>Paintings</span>
+				<span>Hampstead &amp; Highgate</span>
 			</header>
-			{works.length > 0 ? (
-				<Gallery key={works[0]?.src} works={works} />
-			) : (
-				<div className={styles.empty}>
-					<h2>Exhibition in preparation</h2>
-					<p>
-						Preview your own selection of paintings on this device.
-					</p>
-				</div>
-			)}
-			{collection.length === 0 && (
-				<footer>
-					<label>
-						Choose paintings
-						<input
-							type="file"
-							multiple
-							accept="image/jpeg,image/png,image/webp"
-							onChange={(event) => {
-								const files = Array.from(
-									event.currentTarget.files ?? [],
-								);
-								if (files.length)
-									setWorks(
-										files.map((file) => ({
-											src: URL.createObjectURL(file),
-											title: file.name.replace(
-												/\.[^.]+$/,
-												'',
-											),
-											alt: file.name,
-										})),
-									);
-								event.currentTarget.value = '';
-							}}
-						/>
-					</label>
-					<p>Private preview · Images stay on this device</p>
-				</footer>
-			)}
+			<Gallery works={collection} />
 		</main>
 	);
 }
