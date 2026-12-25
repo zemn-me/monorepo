@@ -11,7 +11,7 @@ type OneShot =
 	| [name: 'book', grams: number, landing: boolean]
 	| [name: 'clock' | 'switch', alternate: boolean]
 	| [name: 'doorHardware', closing: boolean, width: number]
-	| [name: 'hingeFriction' | 'runner' | 'drawerStop' | 'lockedDrawerPull' | 'fireCrackle' | 'fireDraft' | 'runningWater' | 'blower'];
+	| [name: 'openingHinge' | 'hingeFriction' | 'runner' | 'drawerStop' | 'lockedDrawerPull' | 'fireCrackle' | 'fireDraft' | 'runningWater' | 'blower'];
 export type SoundRequest = OneShot
 	| ['reverb', rate: number]
 	| ['rain', surfaces: { glass: boolean; wet: number }[]]

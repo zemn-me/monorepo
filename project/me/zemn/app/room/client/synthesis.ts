@@ -402,6 +402,21 @@ export function runner() {
 
 // Irregular stick-slip impulses excite the pin and hinge plate. Wrap the
 // resonator tails across the loop boundary so a held swing has no seam.
+export function openingHinge() {
+	const out=hingeFriction();
+	// Local pin friction sings briefly over the quieter bearing noise.
+	const start=between(.08,.15), duration=between(.11,.16), hz=between(3380,3480);
+	let phase=0;
+	for(let i=0;i<out.length;i++) {
+		out[i]=out[i]!*0.18;
+		const t=(i/sampleRate-start)/duration;
+		if(t<0 || t>=1) continue;
+		phase+=tau*(hz+90*t+10*Math.sin(12*t))/sampleRate;
+		out[i]=out[i]!+.62*Math.sin(Math.PI*t)**2*(Math.sin(phase)+.08*Math.sin(2*phase));
+	}
+	return finish(out);
+}
+
 export function hingeFriction() {
 	const out=samples(.5), length=Math.round(.4*sampleRate);
 	const pin=between(370,580);
@@ -444,15 +459,21 @@ export function doorHardware(closing:boolean,width:number) {
 		impact(out,settle,jamb,.45);
 		contact(out,settle,.85,.006,5700);
 	} else {
-		const catchTime=between(.025,.052);
-		impact(out,0,timber,.39);
-		impact(out,0,metal,.48);
-		rub(out,.003,catchTime-.003,.33,3300);
-		impact(out,catchTime,metal,.64);
-		contact(out,catchTime,.86,.004,7300);
-		impact(out,catchTime+between(.006,.018),timber,.55);
+		// Play in the spindle comes up before the bright bolt release.
+		// The lightly loaded door panel receives very little impact here.
+		const release=between(.052,.092);
+		const caseModes:Mode[]=[[between(825,980),.012,.29],[between(2950,3220),.008,.76],[between(4950,5350),.005,.34]];
+		impact(out,0,caseModes,.22);
+		rub(out,.004,release-.004,.23,4400);
+		impact(out,release,caseModes,1);
+		contact(out,release,1.15,.006,7800);
+		impact(out,release,timber,.078);
+		for(let t=release+between(.018,.038),force=.43;force>.09;t+=between(.024,.054),force*=.56) {
+			impact(out,t,caseModes,force);
+			contact(out,t,force,.004,6200);
+		}
 	}
-	return finish(out,closing ? 9600 : 6000);
+	return finish(out,9600);
 }
 
 export function drawerStop() {
