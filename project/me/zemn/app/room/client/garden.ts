@@ -1368,6 +1368,7 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 					).replace('RE_Direct_RectArea( rectAreaLight,',
 						'if(any(greaterThan(rectAreaLight.color,vec3(0.)))) RE_Direct_RectArea( rectAreaLight,'
 					)).replace('#include <lights_fragment_maps>', `
+						vec3 beforeEnvironment=irradiance;
 						#include <lights_fragment_maps>
 
 						if(daylight<0.45) irradiance+=estateLight(${surveyGLSL("world")},vec3(n.z,n.y,-n.x))*(1.-smoothstep(0.02,0.45,daylight));
@@ -1398,10 +1399,9 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 								// and specular fill by the solid angle of sky visible locally.
 								{
 									float exposure=contact*(0.10+0.60*windowWash/(0.62+windowWash));
-									iblIrradiance*=exposure;
+									irradiance=contact*(PI*sky+lamps)+(irradiance-beforeEnvironment)*exposure;
 									radiance*=0.12+0.88*exposure;
 								}
-								irradiance=contact*(PI*sky+lamps);
 							} else {
 								vec3 site=${surveyGLSL("world")};
 								irradiance+=vec3(1.,.65,.35)*roomTransport(vec3(site.z-(${houseOrigin.z.toFixed(4)}),site.y,site.x-(${houseOrigin.x.toFixed(4)}))).x;
