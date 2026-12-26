@@ -46,16 +46,23 @@ async function createOutputs(urn: string, inputs: Record<string, unknown>) {
 	const interpreter = inputs['interpreter'];
 	if (
 		!Array.isArray(interpreter) ||
-		!interpreter.every(value => typeof value === 'string')
+		!interpreter.every(value => typeof value === 'string') ||
+		!interpreter[5] ||
+		!interpreter[6]
 	) {
 		throw new Error(`Invalid image publisher interpreter: ${urn}`);
 	}
 	const repository = new URL(`https://${interpreter[5]}`);
-	if (
-		repository.hostname !== '127.0.0.1' &&
-		!/^\d{12}\.dkr\.ecr\.us-east-1\.localhost$/.test(repository.host)
-	)
-		throw new Error('Expected emulator registry');
+	const endpoint = URL.parse(process.env['AWS_ENDPOINT_URL'] ?? '');
+	// ECR can advertise its local registry name, the gateway or the upstream.
+	const isCandidateEcr =
+		/^\d{12}\.dkr\.ecr\.us-east-1\.localhost$/.test(repository.host) ||
+		repository.host === endpoint?.host ||
+		repository.host === process.env['AWS_EMULATOR_HOST'];
+	// The gateway and the emulator's API, login and repository endpoints can
+	// all use different ports. Only ask the local ECR API about candidates.
+	if (!isCandidateEcr && repository.hostname !== '127.0.0.1') return result;
+	if (!endpoint) throw new Error('Missing AWS emulator endpoint');
 	// The emulator cannot accept OCI uploads. Seed its real ECR metadata with a
 	// synthetic manifest so Lambda provisioning still uses the real AWS provider.
 	const configBlob = JSON.stringify({
@@ -79,8 +86,6 @@ async function createOutputs(urn: string, inputs: Record<string, unknown>) {
 		},
 		layers: [],
 	});
-	const endpoint = new URL(process.env['AWS_ENDPOINT_URL'] ?? '');
-
 	const date = new Date().toISOString().replace(/[:-]|\.\d{3}/g, '');
 	const day = date.slice(0, 8);
 	const api = async (action: string, input: unknown) => {
@@ -120,11 +125,28 @@ async function createOutputs(urn: string, inputs: Record<string, unknown>) {
 				error.__type === 'LayerAlreadyExistsException'
 			)
 				return {};
+			if (
+				action === 'DescribeRepositories' &&
+				error.__type === 'RepositoryNotFoundException'
+			)
+				return { repositories: [] };
 			throw new Error(`ECR fixture ${action} failed: ${text}`);
 		}
 		return JSON.parse(text) as Record<string, unknown>;
 	};
 	const repositoryName = repository.pathname.slice(1);
+	// DescribeRepositories returns the same repositoryUri as CreateRepository.
+	// Unlike the login proxy, this is the authoritative image reference host.
+	const { repositories } = (await api('DescribeRepositories', {
+		repositoryNames: [repositoryName],
+	})) as { repositories: { repositoryUri: string }[] };
+	if (
+		!repositories.some(
+			({ repositoryUri }) =>
+				URL.parse(`https://${repositoryUri}`)?.href === repository.href
+		)
+	)
+		return result;
 	const { uploadId } = await api('InitiateLayerUpload', { repositoryName });
 	await api('UploadLayerPart', {
 		repositoryName,

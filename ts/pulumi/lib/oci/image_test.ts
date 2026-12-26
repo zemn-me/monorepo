@@ -246,6 +246,43 @@ test.each([
 	}
 });
 
+test('a failed tag update fails publication even when the digest already exists', async () => {
+	const directory = mkdtempSync(
+		path.join(process.env['TEST_TMPDIR'] ?? tmpdir(), 'oci-tag-')
+	);
+	try {
+		const push = path.join(directory, 'push.sh');
+		writeFileSync(
+			push,
+			[
+				'#!/bin/sh',
+				'printf "%s\\n" "$@"',
+				'echo "blob already exists" >&2',
+				'echo "tag denied" >&2',
+				'exit 23',
+			].join('\n'),
+			{ mode: 0o755 }
+		);
+		const image = new OCIImage('tagged', {
+			push,
+			repository,
+			digest,
+			tag: 'stable',
+		});
+		await new Promise<void>(resolve => image.uri.apply(() => resolve()));
+		const command = commands.find(item => item.name === 'tagged_push')!;
+		const [executable, ...args] = command.inputs['interpreter'] as string[];
+		const result = spawnSync(executable!, args, { encoding: 'utf8' });
+		expect(result.status).toBe(23);
+		expect(result.stderr).toContain(
+			`--repository\n${repository}\n--tag\nstable\n`
+		);
+		expect(result.stderr).toContain('tag denied');
+	} finally {
+		rmSync(directory, { recursive: true, force: true });
+	}
+});
+
 test('the emulator uses the published fixture digest while real deployments tolerate missing stdout', async () => {
 	const previous = process.env['EMULATOR_SCENARIO'];
 	try {
@@ -290,7 +327,9 @@ test('rotating registry credentials preserves push inputs but updates the Docker
 			const config = command.inputs['environment']['DOCKER_CONFIG'];
 			expect(path.dirname(config)).toBe(root);
 			const file = readFileSync(path.join(config, 'config.json'), 'utf8');
-			expect(JSON.parse(file).auths[repository].auth).toBe(token);
+			expect(JSON.parse(file).auths['example.invalid'].auth).toBe(
+				token
+			);
 			return command.inputs;
 		}
 		const initial = await deploy('first-token', digest);
