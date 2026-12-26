@@ -37,7 +37,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/s3 v1.119.3
 	github.com/aws/aws-sdk-go-v2/service/sqs v1.55.3
 	github.com/aws/aws-sdk-go-v2/service/sts v1.57.3
-	github.com/aws/smithy-go v1.32.0
+	github.com/aws/smithy-go v1.32.1
 	github.com/awslabs/aws-lambda-go-api-proxy v0.16.2
 	github.com/bazel-contrib/bcr-frontend v0.0.0-20261113223230-c7a1a2ca5c6e
 	github.com/bazelbuild/bazel-gazelle v0.55.0
