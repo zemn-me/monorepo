@@ -4,7 +4,7 @@ import { type HouseBake } from './partition-bake.js';
 import { railHeight, trackX } from './train-motion.js';
 import { fixtureGrid, fixtureShadowShader, chamberLight, locateAperture } from './house-lighting.js';
 import { fromEstate, librarySite, onEstate, siteYaw, skyYaw } from './estate-site.js';
-import { buildEstateLanterns, lanternLight, shadeTerrain, terrainVisibility } from './estate-lanterns.js';
+import { buildEstateLanterns, estateLamps, lanternLight, shadeTerrain, terrainVisibility } from './estate-lanterns.js';
 import { cellarStair, courtLevel, fromStudy, placeAroundStudy, storey, toStudy, surveyGLSL, axis, gableFront, hallWidth, serviceEnd, groundFloor, hallDepth, houseOrigin, libraryPoint } from './country-house-plan.js';
 import { climateTransition } from './climate-transition.js';
 import { cloudShader, nightSky as nightSkyRenderer } from './night-sky.js';
@@ -1716,9 +1716,11 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 						float stores=max(abs(office.x-45.)-9.,abs(office.y-29.5)-1.5);
 						float kitchen=max(abs(office.x-50.)-14.,abs(office.y-14.6)-3.4);
 						float margin=0.43+0.18*sin(office.x*1.16)+0.19*gravelNoise(office*2.3);
-						float ironFoot=min(length(office-vec2(55.42,28.41)),min(length(office-vec2(16.46,25.4)),length(office-vec2(19.54,32.2))));
-						vec2 lampBase=meadowGround.xy-vec2(-2.01,-7.79);
-						ironFoot=min(ironFoot,min(length(lampBase),length(meadowGround.xy-vec2(1.73,-13.))));
+						float ironFoot=1.;
+						${estateLamps.filter(lamp=>!lamp.projection).map(lamp=>{
+							const base=onEstate(lamp.x,lamp.z);
+							return `ironFoot=min(ironFoot,length(meadowGround.xy-vec2(${base.x.toFixed(4)},${base.z.toFixed(4)})));`;
+						}).join('\n')}
 						diffuseColor.rgb*=mix(0.42,1.,smoothstep(0.06,0.53,ironFoot+0.04*drift));
 						float dampSoil=1.-smoothstep(-0.21,0.79,min(roots,shrubs)+0.32*drift);
 						diffuseColor.rgb=mix(diffuseColor.rgb,vec3(0.054,0.064,0.024)*(0.87+0.38*coarse),0.55*dampSoil*exposedFields);
