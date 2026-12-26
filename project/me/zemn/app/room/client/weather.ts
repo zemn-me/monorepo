@@ -145,23 +145,28 @@ export const studyClimate = (() => {
 				Clear: 0.07,
 				Overcast: 0.85,
 				Rain: 0.96,
-				Snow: 0.93,
+				// Falling flakes can be seen beneath a broken cloud deck.
+				Snow: 0.60,
 				Mist: 0.62,
 			}[sky];
-		const light = sunlight(elevation, cloud);
 		const wet =
-				sky === 'Rain' || sky === 'Snow'
-					? 0.91
-					: sky !== 'Local'
-						? 0
-						: smooth((cloud - 0.61) / 0.2),
-			mist =
-				sky === 'Mist'
-					? 0.92
-					: sky !== 'Local'
-						? 0
-						: clamp((0.27 - light.daylight) * 1.4 + 0.45 * cloud) *
-							Math.exp(-Math.pow((solarHour - 6.6) / 3.0, 2));
+			sky === 'Rain' || sky === 'Snow'
+				? 0.91
+				: sky !== 'Local'
+					? 0
+					: smooth((cloud - 0.61) / 0.2);
+		// Snowfall follows the weather front, while gaps in the overhead deck
+		// move through it. Use the resulting cover for both the sky and shadows.
+		if (sky === 'Local' && wet > 0.19 && temp < 1)
+			cloud *= 1 - 0.4 * smooth(noise(t / 3, 417));
+		const light = sunlight(elevation, cloud);
+		const mist =
+			sky === 'Mist'
+				? 0.92
+				: sky !== 'Local'
+					? 0
+					: clamp((0.27 - light.daylight) * 1.4 + 0.45 * cloud) *
+						Math.exp(-Math.pow((solarHour - 6.6) / 3.0, 2));
 		const kind =
 			sky !== 'Local'
 				? {

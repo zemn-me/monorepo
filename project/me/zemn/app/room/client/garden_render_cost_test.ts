@@ -133,13 +133,13 @@ test('orchard leaf-out follows local spring through UTC month boundaries in eith
 	}
 });
 
-test('the garden shadow waits for direct sun through a snowy minute and gate movement', () => {
+test('the garden shadow waits for direct sun through an overcast minute and gate movement', () => {
 	const {garden}=plantedGarden();
 	const sun=new T.DirectionalLight(), sky=new T.HemisphereLight();
 	function illuminate(minute:number,clear=false) {
 		const date=new Date(Date.UTC(2026,0,8,12,minute));
 		const zone='Europe/London';
-		const climate=studyClimate.state(date,{zone,season:getSeason(date,zone)},'Local',clear ? 'Clear' : 'Local');
+		const climate=studyClimate.state(date,{zone,season:getSeason(date,zone)},'Local',clear ? 'Clear' : 'Overcast');
 		showClimate(garden, climate, date, sun, sky);
 		return sun.intensity;
 	}
@@ -173,6 +173,24 @@ test('the garden shadow waits for direct sun through a snowy minute and gate mov
 	expect(garden.sunShadow.needsUpdate).toBe(false);
 	garden.setPassage(false);
 	expect(garden.sunShadow.needsUpdate).toBe(true);
+});
+
+test('a snow shower casts daylight shadows and loses its solar beam at night', () => {
+	const {garden}=plantedGarden();
+	const sun=new T.DirectionalLight(), sky=new T.HemisphereLight();
+	const date=new Date('2026-01-08T12:00:00Z');
+	const zone='Europe/London';
+	const location={zone,season:getSeason(date,zone)};
+	function beam(time:'Noon'|'Midnight', weather:'Snow'|'Clear') {
+		const climate=studyClimate.state(date,location,time,weather);
+		showClimate(garden,climate,date,sun,sky);
+		return sun.intensity;
+	}
+	const clear=beam('Noon','Clear');
+	const snowy=beam('Noon','Snow');
+	expect(snowy).toBeGreaterThan(clear*0.1);
+	expect(snowy).toBeLessThan(clear*0.5);
+	expect(beam('Midnight','Snow')).toBe(0);
 });
 
 test('hidden house interiors submit no room fittings, on arrival or after a visit', () => {
