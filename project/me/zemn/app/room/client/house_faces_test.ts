@@ -2102,7 +2102,9 @@ test('opposite-handed study casements report their own hinge through a complete 
 		for(const opening of [true,false]) {
 			leaf.toggle();
 			const speeds:number[]=[];
-			for(let i=0;i<120;i++) sash.advance(1/60,(_key,point,speed,isOpening,mass)=>{
+			for(let i=0;i<120;i++) sash.advance(1/60,(_key,point,speed,isOpening,mass,kind,material)=>{
+				expect(kind).toBe('window');
+				expect(material).toBe('glazed');
 				expect(point.distanceTo(pivot)).toBeLessThan(1e-6);
 				expect(mass).toBeGreaterThan(0);
 				if(speed>0) expect(isOpening).toBe(opening);

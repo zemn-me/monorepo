@@ -409,7 +409,7 @@ export async function createReadingRoom(
 		reading.animate(now);
 		for (const control of clockControls) control.setReading(input.bookInUse);
 		lighting.animate(now);
-		for (const sashWindow of windows) sashWindow.advance(dt,sound?.windowHinge);
+		for (const sashWindow of windows) sashWindow.advance(dt,sound?.hinge);
 		instruments.advance(dt);
 		const date = new Date(),
 			tick = Math.floor(date.getTime() / 60000);

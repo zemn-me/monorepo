@@ -1,4 +1,5 @@
-import { casementSwing, type CasementSound } from './casement-motion.js';
+import { casementSwing } from './casement-motion.js';
+import type { HingeSound } from './house-door.js';
 import { batchRigidParts } from './rigid-parts.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
@@ -130,7 +131,7 @@ export function buildSashWindow(
 				* (1 - Math.cos(light.hinge.rotation.y)), 0);
 		},
 		lights,
-		advance(dt: number,sound?:CasementSound) {
+		advance(dt: number,sound?:HingeSound) {
 			for (const light of lights) light.advance(dt,sound);
 		},
 	};

@@ -101,7 +101,7 @@ export function fitDoorLatch(leaf:T.Group,frame:T.Object3D,dx:number,dz:number,h
 	return keeper;
 }
 
-export type HingeSound = (leaf:T.Object3D, position:T.Vector3, speed:number, opening:boolean,
+export type HingeSound = (leaf:object, position:T.Vector3, speed:number, opening:boolean,
 	mass:number, kind:HingeLeaf, material:HingeMaterial)=>void;
 
 interface HingeInstallation {
@@ -116,9 +116,16 @@ type HingeContact = (speed:number,contact?:'release'|'seat',opening?:boolean)=>v
 // The same spring drives the mesh and the audible motion. Positive progress
 // always means opening, including on a left-handed leaf with a negative swing.
 export function hingedLeaf(leaf:T.Group,swing:number,installation:HingeInstallation) {
-	const {width,mass,pivotHeight,kind,material}=installation;
+	const closed=leaf.rotation.y, point=new T.Vector3();
+	return {leaf,...hingedMotion(swing,installation,angle=>{leaf.rotation.y=closed+angle;},
+		()=>leaf.localToWorld(point.set(0,installation.pivotHeight,0)),leaf)};
+}
+
+export function hingedMotion(swing:number,installation:Omit<HingeInstallation,'pivotHeight'>,
+	setAngle:(angle:number)=>void,worldPivot:()=>T.Vector3,key:object={}) {
+	const {width,mass,kind,material}=installation;
 	const mechanics=doorMechanics(width,mass);
-	const motion=new Spring(), closed=leaf.rotation.y, position=new T.Vector3();
+	const motion=new Spring();
 	let opening=false, frequency=22, sounding=false;
 	function setOpen(open:boolean,immediate=false) {
 		if(open!==opening) {
@@ -130,10 +137,10 @@ export function hingedLeaf(leaf:T.Group,swing:number,installation:HingeInstallat
 			if(kind==='cupboard') frequency=Math.min(21,frequency);
 		}
 		motion.aim(open ? 1 : 0,immediate);
-		if(immediate) leaf.rotation.y=closed+swing*motion.value;
+		if(immediate) setAngle(swing*motion.value);
 	}
 	return {
-		leaf, mechanics, setOpen,
+		mechanics, setOpen,
 		get ajar(){return opening || motion.value>0;},
 		get progress(){return motion.value;},
 		toggle(){setOpen(!opening);return opening;},
@@ -141,11 +148,10 @@ export function hingedLeaf(leaf:T.Group,swing:number,installation:HingeInstallat
 			if(!sounding && motion.speed===0 && motion.value===(opening ? 1 : 0)) return false;
 			const previous=motion.value, initialVelocity=motion.speed;
 			const moving=motion.advance(dt,frequency), fraction=motion.value;
-			leaf.rotation.y=closed+swing*fraction;
+			setAngle(swing*fraction);
 			if(dt>0 && sound && (moving || sounding)) {
 				sounding=moving;
-				leaf.localToWorld(position.set(0,pivotHeight,0));
-				sound(leaf,position,Math.abs(swing*motion.speed),motion.speed>0,mass,kind,material);
+				sound(key,worldPivot(),Math.abs(swing*motion.speed),motion.speed>0,mass,kind,material);
 			}
 			if(dt>0 && contact) {
 				const clearance=.012/(width*Math.abs(swing));
