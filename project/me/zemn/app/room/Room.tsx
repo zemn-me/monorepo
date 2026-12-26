@@ -57,12 +57,14 @@ export function RoomFallback() {
 	return <Loading languages={roomLanguages(useLocale(), useLocalTimeZone())} />;
 }
 
-export function Room({ createReadingRoom, createStudyAudio, fixtureDepth, getHouseBake }: {
-	getHouseBake: () => ArrayBuffer | undefined;
-	fixtureDepth: ArrayBuffer;
+type RoomRuntime = {
+	houseBake: Promise<ArrayBuffer | undefined>;
+	fixtureDepth: Promise<ArrayBuffer>;
 	createReadingRoom: typeof import('./client/room.js').createReadingRoom;
 	createStudyAudio: typeof import('./client/room-audio.js').createStudyAudio;
-}) {
+};
+
+export function Room({ runtime }: { runtime: Promise<RoomRuntime> }) {
 	const returnToSite = useReturnToSite();
 	const [entrance, setEntrance] = useState<'page' | 'dialog' | 'ready'>('page');
 	const dialog = useRef<HTMLDialogElement>(null);
@@ -82,12 +84,12 @@ export function Room({ createReadingRoom, createStudyAudio, fixtureDepth, getHou
 	const logs = !!idToken && scopes(values => values.includes(callboxLogsScope), () => false, () => false);
 	const journalOwner = idToken && scopes(values => values.includes('journal_read'), () => false, () => false)
 		? claims?.sub : undefined;
-	const { result: overview, queryKey: volumeKey } = useJournalVolumes(token, entrance === 'ready' && !!journalOwner);
+	const { result: overview, queryKey: volumeKey } = useJournalVolumes(token, !!journalOwner);
 	const recordings = overview(data => data.browse?.printInventory, () => undefined, () => undefined);
 	const journalZone = overview(data => data.browse?.timeZone, () => undefined, () => undefined);
 	const revision = overview(data => data.browse?.inventoryRevision, () => undefined, () => undefined);
-	const journal = useMemo(() => entrance === 'ready' && recordings && revision && journalZone && journalOwner
-		? { recordings, revision, zone: journalZone, owner: journalOwner } : undefined, [entrance, recordings, revision, journalZone, journalOwner]);
+	const journal = useMemo(() => recordings && revision && journalZone && journalOwner
+		? { recordings, revision, zone: journalZone, owner: journalOwner } : undefined, [recordings, revision, journalZone, journalOwner]);
 	const wiki = useMemo(() => journalOwner ? journalWikiReader(client) : undefined, [client, journalOwner]);
 	const identity = useRef({ claims: idToken ? claims : undefined, client, volumeKey, logs, journalOwner, journal, wiki });
 	useLayoutEffect(() => {
@@ -153,7 +155,7 @@ export function Room({ createReadingRoom, createStudyAudio, fixtureDepth, getHou
 			setEntrance(session ? 'page' : 'dialog');
 			immersive = !!session;
 			let room: { close(): void; putDownBook(): boolean } | undefined;
-			let audio: ReturnType<typeof createStudyAudio>;
+			let audio: ReturnType<RoomRuntime['createStudyAudio']>;
 
 			signal.addEventListener(
 				'abort',
@@ -169,14 +171,9 @@ export function Room({ createReadingRoom, createStudyAudio, fixtureDepth, getHou
 				{ once: true }
 			);
 			try {
-				audio = createStudyAudio();
 				if (session) {
 					headsetReady = false;
 					session.addEventListener('end', leave, { signal });
-					if (audio)
-						session.addEventListener('selectstart', audio.unlock, {
-							signal,
-						});
 				} else {
 					viewer.showModal();
 				}
@@ -184,9 +181,13 @@ export function Room({ createReadingRoom, createStudyAudio, fixtureDepth, getHou
 				const query = new URLSearchParams();
 				for (const language of languages)
 					query.append('lang', language);
-				const response = await fetch('/resources/room-catalogue.json?' + query, { signal });
-				if (!response.ok) throw Error('Could not load the archive');
-				const data: Awaited<ReturnType<typeof catalogue>> = await response.json();
+				const books = fetch('/resources/room-catalogue.json?' + query, { signal }).then(async response => {
+					if (!response.ok) throw Error('Could not load the archive');
+					return await response.json() as Awaited<ReturnType<typeof catalogue>>;
+				});
+				// Observe failures even if the visitor leaves before the renderer arrives.
+				void books.catch(() => {});
+				const { createReadingRoom, createStudyAudio, houseBake, fixtureDepth } = await runtime;
 				if (
 					signal.aborted ||
 					!stage.current ||
@@ -194,15 +195,16 @@ export function Room({ createReadingRoom, createStudyAudio, fixtureDepth, getHou
 					!shield.current
 				)
 					return;
-				room = await createReadingRoom(session, audio, data.entries, {
-					getHouseBake, fixtureDepth,
+				audio = createStudyAudio();
+				if (session && audio) session.addEventListener('selectstart', audio.unlock, { signal });
+				room = await createReadingRoom(session, audio, books, {
+					houseBake, fixtureDepth,
 					stage: stage.current,
 					letterRoot: session ? overlay.current! : stage.current,
 					draft,
 					signal,
 					clockMark: clockMark.current,
 					shield: shield.current,
-					profile: data.profile,
 					languages,
 					getEnvironment,
 					onFirstFrame: () => {
@@ -316,7 +318,7 @@ export function Room({ createReadingRoom, createStudyAudio, fixtureDepth, getHou
 			lifetime.abort();
 			active?.abort();
 		};
-	}, [ready, returnToSite, queryClient, draft, createReadingRoom, createStudyAudio, fixtureDepth, getHouseBake]);
+	}, [ready, returnToSite, queryClient, draft, runtime]);
 
 	const loading = <Loading languages={languages} />;
 	return (

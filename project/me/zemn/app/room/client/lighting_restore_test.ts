@@ -22,7 +22,7 @@ test('the direct beam reddens with atmospheric path length and aerosol loading',
 	expect(colour(-1,0)).toEqual(horizon);
 });
 
-test('fixed lighting repaints both contact fields, both sash images and every reflection face after each loss', () => {
+test('fixed lighting repaints both contact fields, both sash images and every reflection face after each loss', async () => {
 	const scene = new T.Scene(), texture = new T.Texture();
 	const workshop = createSceneWorkshop(scene, texture, texture, texture);
 	workshop.surface = (width, height) => ({width, height, redraw() {}, texture: new T.CanvasTexture({} as HTMLCanvasElement)});
@@ -60,10 +60,11 @@ test('fixed lighting repaints both contact fields, both sash images and every re
 		{grass:texture,fields:texture,hay:texture,fieldwork:texture,haycut:texture,lunarAlbedo:texture,bankStone:texture,bankStoneNormal:texture,path:texture,grassNormal:texture,pathNormal:texture,
 			boards:texture,slate:texture,stone:texture,wood:texture,brick:texture,brickNormal:texture,woodland:{bare:texture,leaf:texture,thorn:texture}});
 	const widths = studyWindows.map(opening => opening.width);
-	weather.updateClimate(new Date('2026-06-14T12:00Z'), {zone:'Europe/London',season:summer}, 0, 'Local', 'Clear');
-	weather.advance(0, widths);
+	weather.updateClimate(new Date('2026-06-14T12:00Z'), {zone:'Europe/London',season:summer}, 0, 'Local', 'Clear', 'Local', true);
+	expect(writes.has(weather.exterior)).toBe(false);
 	expect(weather.progress).toBe(1);
-	weather.primeReflection(0);
+	await weather.prepareStudyReflections(0, async () => {});
+	expect(writes.has(weather.houseReflection)).toBe(false);
 	function check() {
 		expect([target, face, level, adapter.xr.enabled]).toEqual([bound,4,1,true]);
 		expect([floor.aoMap, blotter.aoMap]).toEqual(contacts.targets.map(t => t.texture));

@@ -275,16 +275,10 @@ export function buildWindowWeather(
 	return {
 		updateClimate,
 		primeReflection,
-		async prepareHouseReflection(yieldToBrowser:()=>Promise<void>) {
-			for(let face=0;face<6;face++) {
-				updateHouseReflection();
-				await yieldToBrowser();
-			}
-		},
-		async prepareReflections(now:number,yieldToBrowser:()=>Promise<void>) {
-			while(garden.advanceReflection(renderer)) await yieldToBrowser();
-			for(let face=0;face<captureCount;face++) {
-				updateRoomReflection(now,true);
+		async prepareStudyReflections(now: number, yieldToBrowser: () => Promise<void>) {
+			while (garden.advanceReflection(renderer)) await yieldToBrowser();
+			for (let face = 0; face < captureCount; face++) {
+				updateRoomReflection(now, true);
 				await yieldToBrowser();
 			}
 		},
