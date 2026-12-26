@@ -2025,14 +2025,18 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 		map.anisotropy=4;
 		return map;
 	}
-	return function weaveCarpets(gallery:readonly Photograph[]=[]) {
+	return async function weaveCarpets(gallery:readonly Photograph[], signal:AbortSignal, upload:(texture:T.Texture)=>void) {
 		if(typeof document==='undefined') return;
+		const pause=async()=>{
+			await new Promise<void>(resolve=>setTimeout(resolve,0));
+			signal.throwIfAborted();
+		};
 		labels.paint();
 		const impressions=new Map<Photograph,T.Texture>();
 		let seed=1;
 		for(const ink of prints.values()) {
 			if(!ink.map) {
-				if(ink===roseLinen) { ink.map=roseHanging(); ink.needsUpdate=true; continue; }
+				if(ink===roseLinen) { ink.map=roseHanging(); ink.needsUpdate=true; if(ink.map) upload(ink.map); await pause(); continue; }
 				const index=photographs.get(ink);
 				const photo=index===undefined ? undefined : gallery[index];
 				if(photo) {
@@ -2042,6 +2046,8 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 				ink.needsUpdate=true;
 			}
 			seed++;
+			if(ink.map) upload(ink.map);
+			await pause();
 		}
 		if(!plaques.map) {
 			const face=document.createElement('canvas');
@@ -2056,27 +2062,58 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 				plaques.map=new T.CanvasTexture(face);
 				plaques.alphaTest=0.35;
 				plaques.needsUpdate=true;
+				upload(plaques.map);
 			}
 		}
-		for(const {design,aspect,wool} of carpets.values()) {
-			if(wool.map) continue;
-			const canvas=document.createElement('canvas');
-			const repeat=runner(design) ? Math.max(1,Math.round(aspect)) : 1;
-			canvas.width=runner(design) ? 512 : 1024;
-			canvas.height=Math.round(canvas.width*repeat/aspect);
-			const c=canvas.getContext('2d');
-			if(!c) continue;
-			paintHouseCarpet(design,c);
-			wool.color.setHex(0xffffff);
-			wool.map=new T.CanvasTexture(canvas);
-			if(repeat>1) {
-				wool.map.wrapS=T.RepeatWrapping;
-				wool.map.repeat.x=repeat;
+		let worker:Worker|undefined;
+		try {
+			if(typeof OffscreenCanvas!=='undefined') {
+				const {openStoneWorker}=await import('./open-stone-worker.js');
+				worker=await openStoneWorker('House rugs');
 			}
-			wool.map.colorSpace=T.SRGBColorSpace;
-			wool.map.anisotropy=4;
-			wool.needsUpdate=true;
-		}
+		} catch(error) { console.warn('Using local rug canvas',error); }
+		try {
+			for(const {design,aspect,wool} of carpets.values()) {
+				signal.throwIfAborted();
+				if(wool.map) continue;
+				const canvas=document.createElement('canvas');
+				const repeat=runner(design) ? Math.max(1,Math.round(aspect)) : 1;
+				canvas.width=runner(design) ? 512 : 1024;
+				canvas.height=Math.round(canvas.width*repeat/aspect);
+				const c=canvas.getContext('2d');
+				if(!c) continue;
+				if(worker) {
+					try {
+						const active=worker;
+						const image=await new Promise<ImageData>((resolve,reject)=>{
+							const abort=()=>reject(signal.reason);
+							active.onmessage=e=>{signal.removeEventListener('abort',abort);resolve(e.data);};
+							active.onerror=e=>{signal.removeEventListener('abort',abort);reject(Error(e.message));};
+							signal.addEventListener('abort',abort,{once:true});
+							active.postMessage({design,width:canvas.width,height:canvas.height});
+						});
+						c.putImageData(image,0,0);
+					} catch(error) {
+						signal.throwIfAborted();
+						worker.terminate();
+						worker=undefined;
+						console.warn('Using local rug canvas',error);
+					}
+				}
+				if(!worker) paintHouseCarpet(design,c);
+				wool.color.setHex(0xffffff);
+				wool.map=new T.CanvasTexture(canvas);
+				if(repeat>1) {
+					wool.map.wrapS=T.RepeatWrapping;
+					wool.map.repeat.x=repeat;
+				}
+				wool.map.colorSpace=T.SRGBColorSpace;
+				wool.map.anisotropy=4;
+				wool.needsUpdate=true;
+				upload(wool.map);
+				await pause();
+			}
+		} finally {worker?.terminate();}
 	};
 }
 

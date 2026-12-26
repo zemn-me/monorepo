@@ -1088,5 +1088,5 @@ export function buildHousePartitions(house: T.Group, plaster: T.Material, timber
 		initialized=true;
 		skipped=false;
 	};
-	return Object.assign(fabric,{boards,fires:grates.fires,floorAt,floorSurfaceAt,weaveCarpets(prints?:Parameters<typeof furnish>[0]) { chart.print(); furnish(prints); }});
+	return Object.assign(fabric,{boards,fires:grates.fires,floorAt,floorSurfaceAt,weaveCarpets(...args:Parameters<typeof furnish>) { chart.print(); return furnish(...args); }});
 }

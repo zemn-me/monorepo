@@ -1,6 +1,6 @@
 // Original drawings. All motifs use one scale in both axes, measured in
 // thousandths of the carpet's short side. Only the repeat spacing varies.
-type Loom = CanvasRenderingContext2D;
+type Loom = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 const outlines = new Map<string, Path2D>();
 const ink = '#3e3831', flax = '#e4c894', ochre = '#c79b50';
 const sage = '#909666', myrtle = '#526953', indigo = '#364c59';

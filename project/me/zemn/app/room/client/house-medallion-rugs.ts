@@ -1,4 +1,4 @@
-type Loom = CanvasRenderingContext2D;
+type Loom = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 const tau = Math.PI * 2;
 
 // Drawn in units of 1/1000 of the short side so flowers remain round.
