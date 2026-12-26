@@ -1,5 +1,5 @@
 import { doorMechanics, oakLeafMass } from './door-mechanics.js';
-import { hangDoor } from './house-door.js';
+import { cupboardHinge, type CupboardSound, hangDoor, hingePanel } from './house-door.js';
 import { joinBoxFaces } from './coplanar-boxes.js';
 import { installFixedLights } from './retained-shadows.js';
 import { Reflector } from 'three/addons/objects/Reflector.js';
@@ -2025,5 +2025,31 @@ test('the washstand corridor plaster and mouldings meet flush across the pantry 
 			ray.far=.4;
 			expect(ray.intersectObjects(interior.children,false)[0]?.distance).toBeCloseTo(.4-depth/2,4);
 		}
+	}
+});
+
+test('cupboard hinges squeak at the pivot during both swings and fall silent at rest',()=>{
+	const panel=new T.Group();
+	panel.position.set(3,1,-2);
+	hingePanel(panel,-1.5,cupboardHinge(panel,0.5,0.8,0.028,0.4));
+	const swings:boolean[]=[];
+	const speeds:number[]=[];
+	const sound:CupboardSound=(leaf,position,speed,opening,mass)=>{
+		expect(leaf).toBe(panel);
+		expect(position.toArray()).toEqual([3,1.4,-2]);
+		expect(mass).toBeCloseTo(7.56);
+		speeds.push(speed);
+		if (speed>0) swings.push(opening);
+	};
+	for (const opening of [true,false]) {
+		const step=panel.userData.operate(undefined,undefined,sound);
+		while (step(1/60)) { /* advance to rest */ }
+		expect(swings.length).toBeGreaterThan(1);
+		expect(swings.every(direction=>direction===opening)).toBe(true);
+		expect(speeds.at(-1)).toBe(0);
+		const count=speeds.length;
+		step(1/60);
+		expect(speeds).toHaveLength(count);
+		swings.length=0;
 	}
 });

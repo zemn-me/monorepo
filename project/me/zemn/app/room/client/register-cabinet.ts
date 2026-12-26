@@ -1,3 +1,4 @@
+import { cupboardHinge, type CupboardSound } from './house-door.js';
 import { Spring } from './spring.js';
 import { visitorLayer } from './visitor-layer.js';
 import { closedCase, letterFrontBoard } from './book-binding.js';
@@ -324,13 +325,15 @@ export function fitRegisterCabinet(w: SceneWorkshop, targets: T.Object3D[], acce
 		for (const book of books) book.update();
 	}
 	sync();
-	function advance(dt: number) {
+	const hinges=doors.map(leaf=>cupboardHinge(leaf,width/2-0.004,height-0.005,0.018,height/2));
+	function advance(dt: number,sound?:CupboardSound) {
 		sync();
 		motion.aim(open ? 1 : 0);
 		motion.advance(dt,22);
 		angle=1.75*motion.value;
 		doors[0]!.rotation.y = -angle;
 		doors[1]!.rotation.y = angle;
+		for (const hinge of hinges) hinge(1.75*motion.speed,sound);
 	}
 	return Object.assign(advance, {
 		activeJournal: () => activeJournal,

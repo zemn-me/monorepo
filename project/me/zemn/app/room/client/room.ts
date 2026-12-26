@@ -398,7 +398,7 @@ export async function createReadingRoom(
 		weather.setPassage(exploring,prints,desk.instruments.travel.value==='Grounds', input.viewer?.getWorldPosition(eyePosition));
 		// Upstairs, the solid floor hides the lending shelves completely.
 		if (!onFirstFrame) bookcase.showLibrary(exploring && input.downstairs,library,true);
-		bookcase.advance(dt, drawerMotion);
+		bookcase.advance(dt, drawerMotion,sound?.cupboardHinge);
 		reading.animate(now);
 		for (const control of clockControls) control.setReading(input.bookInUse);
 		lighting.animate(now);

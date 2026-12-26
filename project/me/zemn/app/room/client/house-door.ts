@@ -1,4 +1,4 @@
-import { doorMechanics } from './door-mechanics.js';
+import { doorMechanics, oakLeafMass } from './door-mechanics.js';
 import { Spring } from './spring.js';
 import * as T from 'three';
 
@@ -180,15 +180,30 @@ export function hangDoor(leaf:T.Group, dx:number, dz:number, swing:number, mass:
 }
 export type HouseDoor=ReturnType<typeof hangDoor>;
 
-export function hingePanel(panel:T.Group,angle:number) {
+export type CupboardSound = (leaf:T.Object3D, position:T.Vector3, speed:number, opening:boolean, mass:number)=>void;
+
+export function cupboardHinge(leaf:T.Group,width:number,height:number,thickness:number,pivotHeight:number) {
+	const mass=oakLeafMass(width,height,thickness);
+	const position=new T.Vector3();
+	let sounding=false;
+	return (velocity:number, sound?:CupboardSound)=>{
+		if (!sound || (!sounding && velocity===0)) return;
+		sounding=velocity!==0;
+		leaf.localToWorld(position.set(0,pivotHeight,0));
+		sound(leaf,position,Math.abs(velocity),velocity>0,mass);
+	};
+}
+
+export function hingePanel(panel:T.Group,angle:number,hinge?:ReturnType<typeof cupboardHinge>) {
 	const motion=new Spring(), closed=panel.rotation.y;
 	let opened=false;
-	panel.userData.operate=()=>{
+	panel.userData.operate=(_point:unknown,_drawer:unknown,sound?:CupboardSound)=>{
 		opened=!opened;
 		motion.aim(opened ? 1 : 0);
 		return (dt:number)=>{
 			const moving=motion.advance(dt,22);
 			panel.rotation.y=closed+angle*motion.value;
+			hinge?.(Math.abs(angle)*motion.speed,sound);
 			return moving;
 		};
 	};

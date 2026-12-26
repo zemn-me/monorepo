@@ -4,7 +4,7 @@ import { joinPartitions, type FinishPartitions } from './partition-bake.js';
 import { ChamberPartitions } from './chamber-visibility.js';
 import { polarChart } from './polar-chart.js';
 import { roofLamps } from './house-lighting.js';
-import { fitDoorLatch, hangDoor, hingePanel, raisedDoorPanel, turnedDoorKnob } from './house-door.js';
+import { cupboardHinge, fitDoorLatch, hangDoor, hingePanel, raisedDoorPanel, turnedDoorKnob } from './house-door.js';
 import { furnishHouse, joineryFinish } from './country-house-furnishings.js';
 import { masonryDepth } from './room-dimensions.js';
 import * as T from 'three';
@@ -768,7 +768,7 @@ export function buildHousePartitions(house: T.Group, plaster: T.Material, timber
 				panel.add(part);
 			}
 			batchRigidParts(panel);
-			hingePanel(panel,side*1.52);
+			hingePanel(panel,side*1.52,cupboardHinge(panel,0.477,2.06,0.047,1.06));
 			fabric.add(panel);
 		}
 		// Ramped panelling closes the narrow well to the underside of the cross flight.
