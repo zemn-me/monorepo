@@ -8,7 +8,8 @@ import { climateTransition } from './climate-transition.js';
 import { cloudShader, nightSky as nightSkyRenderer } from './night-sky.js';
 import { coverHalfSpan, fieldworkHalfSpan } from '#root/project/me/zemn/app/room/terrain/farway-relief.js';
 import { grazingHerd } from './grazing-herd.js';
-import { bankShelter, fieldSurvey, meadowGate, plantValley, stockGate, stockLaneSurvey, valleyHeight, woodlandShade } from './coly-landscape.js';
+import { buildValleyCottages } from './valley-cottages.js';
+import { valleyScale, bankShelter, fieldSurvey, meadowGate, plantValley, stockGate, stockLaneSurvey, valleyHeight, woodlandShade } from './coly-landscape.js';
 import { seededRandom } from '#root/ts/math/random/seeded.js';
 import { solarGlare } from './solar-glare.js';
 import { captureReflectionFace } from './cube-reflection.js';
@@ -276,6 +277,8 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 		return highest;
 	}
 	const {season:colourWoods,thornFoliage,bankMesh,bankTufts,groundHeight} = plantValley(garden,pastureHeight,footClearance,surfaces.woodland,lawn.clone());
+
+	buildValleyCottages(garden,pastureHeight,valleyScale);
 
 	const advanceTrain = buildRailway(garden,pastureHeight);
 	const herd=treesBySpecies.cattle && grazingHerd(garden,treesBySpecies.cattle,groundHeight);
