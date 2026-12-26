@@ -5,7 +5,7 @@ import { turnedDoorKnob, type HingeSound, hangDoor, hingePanel } from './house-d
 import { joinBoxFaces } from './coplanar-boxes.js';
 import { installFixedLights } from './retained-shadows.js';
 import { Reflector } from 'three/addons/objects/Reflector.js';
-import { chamberLight, pendantRun } from './house-lighting.js';
+import { chamberLight, pendantRun, tableLamps } from './house-lighting.js';
 import { carbonBulbs, electricFittings } from './period-bulbs.js';
 import { buildPanelLight } from './panel-light.js';
 import { counterpane } from './house-textiles.js';
@@ -730,6 +730,38 @@ test('the installed pendant in each rendered chamber receives its rated bulb out
 	for(const room of lighting.rooms.slice(-2)) {
 		expect(room[6]).toBeCloseTo(electricFittings.opal.intensity);
 		expect(room[15]!-room[14]!).toBe(2);
+	}
+	lighting.texture.dispose();
+});
+
+test('house lamp cords finish at independently switched sockets on the finished walls', () => {
+	const world=new T.Group();
+	const {interior}=buildGardenEntrance(world,-.78);
+	world.updateMatrixWorld(true);
+	const lighting=chamberLight(interior.windows);
+	interior.userData.setLampPower=lighting.setLampPower;
+	for(const plan of [groundFloor,firstFloor]) for(const [name,w,s,e,n] of plan.rooms) {
+		const room=interior.getObjectByName(name+' furnishings')!;
+		for(const index of tableLamps(name,e-w,n-s).keys()) {
+			const label=name==='Book passage' ? 'Passage lamp switch' : name+' lamp '+(index+1)+' socket';
+			const plate=room.getObjectByName(label)!;
+			const cord=room.getObjectByName(label+' flex') as T.Mesh<T.TubeGeometry>;
+			const boot=plate.getObjectByName(label+' cord grip')!;
+			const end=cord.localToWorld(cord.geometry.parameters.path.getPoint(1));
+			expect(end.distanceTo(boot.localToWorld(new T.Vector3(0,-.011,0)))).toBeLessThan(.001);
+			const outward=new T.Vector3(0,0,1).transformDirection(plate.matrixWorld);
+			const eye=plate.getWorldPosition(new T.Vector3()).addScaledVector(outward,.08);
+			const backing=new T.Raycaster(eye,outward.negate(),0,.15).intersectObject(world,true)
+				.find(hit=>hit.object.parent!==plate && hit.object!==cord);
+			expect(backing?.distance).toBeCloseTo(.08,2);
+			const values=lighting.texture.image.data!;
+			const before=values.slice();
+			plate.userData.operate();
+			const changed=values.filter((value,i)=>value!==before[i]);
+			expect(Array.from(changed)).toEqual([-1]);
+			plate.userData.operate();
+			expect(values.every((value,i)=>value===before[i])).toBe(true);
+		}
 	}
 	lighting.texture.dispose();
 });

@@ -6,6 +6,8 @@ import type { SceneWorkshop } from './scene-workshop.js';
 
 type Point = [number, number, number];
 
+type SwitchFinishes = Record<'dark' | 'black' | 'brass', T.Material>;
+
 const entryCircuits = {
 	ceiling: 'Ceiling light switch',
 	gallery: 'Gallery lighting switch',
@@ -30,7 +32,7 @@ export function entryLightSwitch(
 
 /** A surface-mounted brass plate. Local +Z points out into the room. */
 function wallSwitch(
-	workshop: SceneWorkshop,
+	workshop: SwitchFinishes,
 	targets: T.Object3D[],
 	parent: T.Object3D,
 	position: Point,
@@ -96,6 +98,21 @@ function wallSwitch(
 	return plate;
 }
 
+export function switchedSocket(workshop: SwitchFinishes, targets: T.Object3D[], parent: T.Object3D,
+	position: Point, yaw: number, name: string, setPower: (on: boolean) => void) {
+	const plate = wallSwitch(workshop, targets, parent, position, yaw, name, setPower, true);
+	const plug = new T.Mesh(new T.CylinderGeometry(0.028, 0.03, 0.039, 32), workshop.black);
+	plug.name = name + ' plug';
+	plug.position.set(0.036, 0, 0.046);
+	plug.rotation.x = Math.PI / 2;
+	plate.add(plug);
+	const boot = new T.Mesh(new T.CylinderGeometry(0.009, 0.006, 0.025, 12), workshop.black);
+	boot.name = name + ' cord grip';
+	boot.position.set(0.036, -0.035, 0.05);
+	plate.add(boot);
+	return { plate, boot, toggle:plate.children[0]!.userData.pressSwitch as () => void };
+}
+
 // Corded appliances specify a physical inlet, a socket on the finished
 // panelling, and the intervening route. Both switches control one supply.
 export function connectAppliance(
@@ -118,19 +135,10 @@ export function connectAppliance(
 	} satisfies Record<typeof socket.wall, { position: Point; yaw: number }>;
 	const mount = mounts[socket.wall];
 	let supplied = true, switchedOn = true;
-	const plate = wallSwitch(workshop, targets, workshop.scene, mount.position, mount.yaw, socket.name, on => {
+	const { boot } = switchedSocket(workshop, targets, workshop.scene, mount.position, mount.yaw, socket.name, on => {
 		supplied = on;
 		setPowered(supplied && switchedOn);
-	}, true);
-	const plug = new T.Mesh(new T.CylinderGeometry(0.028, 0.03, 0.039, 32), workshop.black);
-	plug.name = socket.name + ' plug';
-	plug.position.set(0.036, 0, 0.046);
-	plug.rotation.x = Math.PI / 2;
-	plate.add(plug);
-	const boot = new T.Mesh(new T.CylinderGeometry(0.009, 0.006, 0.025, 12), workshop.black);
-	boot.name = socket.name + ' cord grip';
-	boot.position.set(0.036, -0.035, 0.05);
-	plate.add(boot);
+	});
 	const end = boot.localToWorld(new T.Vector3(0, -0.011, 0));
 	const start = device.localToWorld(new T.Vector3(...inlet));
 	const points = [start, ...via(end).map(p => new T.Vector3(...p)), end];
