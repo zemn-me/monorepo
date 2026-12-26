@@ -286,7 +286,7 @@ function hytheStone() {
 	return coursed(map,stoneRun,2.72);
 }
 
-export function buildGardenEntrance(garden: T.Group, grade: number, building=garden, ground?:(east:number,north:number)=>number, walnut?:T.Texture,bake?:HouseBake) {
+export function buildGardenEntrance(garden: T.Group, grade: number, building=garden, ground?:(east:number,north:number)=>number, walnut?:T.Texture,bake?:HouseBake,wallPaper?:T.Texture) {
 	const wing = new T.Group();
 	wing.name = 'Library masonry';
 	building.add(wing);
@@ -735,6 +735,6 @@ export function buildGardenEntrance(garden: T.Group, grade: number, building=gar
 		steps.add(slab);
 		paving.push(slab);
 	}
-	const interior=buildCountryHouse(building, { walnut, slate, stone, joinery, iron, facing, brick },ground,bake);
+	const interior=buildCountryHouse(building, { wallPaper, walnut, slate, stone, joinery, iron, facing, brick },ground,bake);
 	return {paving,interior};
 }

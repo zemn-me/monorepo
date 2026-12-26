@@ -477,16 +477,14 @@ export function buildHousePartitions(house: T.Group, plaster: T.Material, timber
 				if(b-a<0.15 || (!level && line===passage && mid>13 && mid<eastWing)) return;
 				const rail=(y:number,h:number,d:number)=>block(timber,vertical ? line : mid,base+y,
 					vertical ? mid : line,vertical ? d : b-a,h,vertical ? b-a : d);
-				if(sill) {
-					if(neighbours.includes('Nursery')) rail(2.47,0.046,0.193);
-					return;
-				}
+				const moulded=(mid<hallWidth && line<hallWidth) || neighbours.includes('Nursery');
+				if(moulded && sill<2.447) rail(2.47,0.046,0.193);
+				if(sill) return;
 				rail(0.083,0.16,0.18);
 				rail(0.171,0.02,0.173);
-				if((mid<hallWidth && line<hallWidth) || neighbours.includes('Nursery')) {
+				if(moulded) {
 					rail(0.86,0.069,0.177);
 					rail(0.909,0.031,0.201);
-					rail(2.47,0.046,0.193);
 				}
 			}
 			if (door === undefined) span(low,high,0);
@@ -917,6 +915,9 @@ export function buildHousePartitions(house: T.Group, plaster: T.Material, timber
 		}
 	}
 	const atticCeiling=atticHeight+attic.headroom;
+	// Low painted matchboarding protects the narrow roof passage from
+	// baskets and luggage. The limewashed upper field lends it borrowed light.
+	const atticBoards=soundsLike(new T.MeshStandardMaterial({color:0x99a394,roughness:.54}),'wood');
 	for(const side of [-1,1]) {
 		const east=tower.east+side*(flightWidth/2+0.045);
 		// The top tread meets the east side. Keep the full stair width open.
@@ -924,7 +925,11 @@ export function buildHousePartitions(house: T.Group, plaster: T.Material, timber
 		for(const [from,to] of spans) {
 			const length=to-from,middle=(to+from)/2;
 			block(plaster,east,(atticHeight+atticCeiling)/2,middle,0.09,attic.headroom,length);
-			block(timber,east-side*0.051,atticHeight+0.071,middle,0.03,0.142,length);
+			const count=Math.ceil(length/.115), pitch=length/count;
+			for(let i=0;i<count;i++)
+				block(atticBoards,east-side*.05,atticHeight+.45,from+(i+.5)*pitch,.014,.85,pitch-.002);
+			block(atticBoards,east-side*.057,atticHeight+.887,middle,.035,.034,length);
+			block(timber,east-side*0.061,atticHeight+0.071,middle,0.03,0.142,length);
 		}
 	}
 	block(plaster,tower.east,atticCeiling+0.037,(join+end)/2,flightWidth+0.18,0.074,end-join);
