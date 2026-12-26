@@ -1,9 +1,8 @@
-import { Suspense } from 'react';
-import { Await, type ClientLoaderFunctionArgs, useLoaderData } from 'react-router';
+import { type ClientLoaderFunctionArgs, useLoaderData } from 'react-router';
 import { partitionData } from './architecture/assets.js';
 import { fixtureDepthA, fixtureDepthB } from './lighting/assets.js';
 import * as assets from './assets.js';
-import { Room, RoomFallback } from './Room.js';
+import { Room } from './Room.js';
 
 export { ErrorBoundary } from '#root/ts/remix/error.js';
 export { RoomFallback as HydrateFallback } from './Room.js';
@@ -15,18 +14,19 @@ export function links() {
 }
 
 async function prepareRoom(signal: AbortSignal) {
-	// The packet is an accelerator. On a slow link the procedural builder
-	// can finish the shell before the transfer, and has identical geometry.
-	let houseBake: ArrayBuffer | undefined;
-	void readBake(partitionData,signal,'low').then(data=>{houseBake=data;}).catch(()=>{});
-	const [{ createReadingRoom }, { createStudyAudio }, fixtureDepth] = await Promise.all([
+	// Start the precomputed partitions with the light bake. The scene consumes
+	// them alongside its textures so a slow transfer cannot trigger a local bake.
+	const houseBake = readBake(partitionData, signal).catch(() => undefined);
+	const fixtureDepth = Promise.all([fixtureDepthA, fixtureDepthB].map(url => readBake(url, signal)))
+		.then(parts => new Blob(parts).arrayBuffer());
+	// The renderer awaits this alongside its textures. It may never mount if navigation is cancelled.
+	void fixtureDepth.catch(() => {});
+	const [{ createReadingRoom }, { createStudyAudio }] = await Promise.all([
 		import('./client/room.js'),
 		import('./client/room-audio.js'),
-		Promise.all([fixtureDepthA,fixtureDepthB].map(url=>readBake(url,signal)))
-			.then(parts=>new Blob(parts).arrayBuffer()),
 	]);
 	signal.throwIfAborted();
-	return { createReadingRoom, createStudyAudio, fixtureDepth, getHouseBake:()=>houseBake };
+	return { createReadingRoom, createStudyAudio, fixtureDepth, houseBake };
 }
 
 async function readBake(url:string,signal:AbortSignal,priority:RequestPriority='auto') {
@@ -61,9 +61,5 @@ export function shouldRevalidate() {
 
 export default function Page() {
 	const { runtime } = useLoaderData<typeof clientLoader>();
-	return (
-		<Suspense fallback={<RoomFallback />}>
-			<Await resolve={runtime}>{prepared => <Room {...prepared} />}</Await>
-		</Suspense>
-	);
+	return <Room runtime={runtime} />;
 }

@@ -2,7 +2,7 @@ import { installLocalLampBake } from './baked-local-lights.js';
 import { readPartitionBake } from './partition-bake.js';
 import { measureRefresh, walkingPixelRatio } from './frame-budget.js';
 import { prepareHouseStone } from './garden-entrance.js';
-import { hallDepth, mainStair, annualCases, annualRun, displayRack, libraryScreen, passage, wingWidth, libraryCase, libraryPoint, fromStudy, placeAroundStudy, storey, studyYaw, toStudy } from './country-house-plan.js';
+import { annualCases, annualRun, displayRack, libraryScreen, passage, wingWidth, libraryCase, libraryPoint, fromStudy, placeAroundStudy, storey, studyYaw, toStudy } from './country-house-plan.js';
 import { buildObservatory, stormShutter } from './observatory.js';
 import { buildBathroom } from './bathroom.js';
 import { visitorLayer } from './visitor-layer.js';
@@ -18,7 +18,7 @@ import { placeSideTable, sofaTable } from './keepsake.js';
 import { floorLampBase } from './floor-lamp.js';
 import { loadGalleryPrints } from './seasonal-gallery.js';
 import { createHearthDraught, indoorWindAt, windAt } from './wind.js';
-import { doorCentre, shell, studyViewDistance, studyWindows } from './room-dimensions.js';
+import { studyViewDistance, studyWindows } from './room-dimensions.js';
 import { lastTrainArrival } from './train-sound.js';
 import { trainSeconds } from './railway.js';
 import { buildSashWindow } from './sash-window.js';
@@ -61,17 +61,16 @@ import { createBookHandling } from './book-handling.js';
 export async function createReadingRoom(
 	session: XRSession | undefined,
 	sound: StudyAudio,
-	archive: CatalogueEntry[],
+	catalogue: Promise<{ entries: CatalogueEntry[]; profile: RoomProfile & { initials: string } }>,
 	controls: {
-		getHouseBake: () => ArrayBuffer | undefined;
-		fixtureDepth: ArrayBuffer;
+		houseBake: Promise<ArrayBuffer | undefined>;
+		fixtureDepth: Promise<ArrayBuffer>;
 		stage: HTMLElement;
 		letterRoot: HTMLElement;
 		draft: LetterDraft;
 		signal: AbortSignal;
 		clockMark: SVGSVGElement;
 		shield: SVGSVGElement;
-		profile: RoomProfile & { initials: string };
 		languages: readonly string[];
 		getEnvironment: () => LocalEnvironment;
 		onFirstFrame: () => void;
@@ -79,10 +78,11 @@ export async function createReadingRoom(
 		leave: () => void;
 	}
 ) {
-	const { stage, profile } = controls;
+	const { stage } = controls;
+	const assetsStarted = performance.now();
 	const displayInterval = session ? undefined : measureRefresh(controls.signal);
 	const loader = new T.TextureLoader();
-	const [oak, cabinetWalnut, plottingOak, floorMap, plaster, hide, hideNormal, hideRoughness, logo, arms, highgate, cat, land, prints, orchardSpecimen, outdoorMaps] =
+	const [oak, cabinetWalnut, plottingOak, floorMap, plaster, hide, hideNormal, hideRoughness, logo, arms, highgate, cat, land, prints, orchardSpecimen, outdoorMaps, partitionData, depthBytes, { entries: archive, profile }] =
 		await Promise.all([
 			loader.loadAsync(assets.walnut),
 			loader.loadAsync(assets.cabinetWalnut),
@@ -102,9 +102,14 @@ export async function createReadingRoom(
 			loadGalleryPrints(loader),
 			loadGardenSpecimens(),
 			Promise.all([assets.orchardGrass, assets.orchardPath, assets.orchardGrassNormal, assets.orchardPathNormal, assets.barnBoards, assets.barnSlate, assets.gateSandstone, assets.shedWood, assets.orchardBrick, assets.orchardBrickNormal, assets.woodlandBare, assets.woodlandLeaf, assets.farwayFields, assets.farwayHay, assets.bankStone, assets.bankStoneNormal, assets.thornLeaves, assets.farwayFieldwork, assets.farwayHaycut, assets.lunarAlbedo].map(url => loader.loadAsync(url))),
+			controls.houseBake,
+			controls.fixtureDepth,
+			catalogue,
 			prepareHouseStone(controls.signal),
 		]);
 	controls.signal.throwIfAborted();
+	performance.measure('room:entry assets', { start: assetsStarted });
+	const assemblyStarted = performance.now();
 	const renderer = new T.WebGLRenderer({
 		antialias: true,
 		powerPreference: 'high-performance',
@@ -170,7 +175,7 @@ export async function createReadingRoom(
 	const windows = studyWindows.map(opening => buildSashWindow(workshop, targets, opening));
 	const catPrint = hangWallArt(workshop, arms, highgate, cat);
 	record('sideTable', () => placeSideTable(workshop));
-	const { inkReservoir, contactCasters } = furnishWritingDesk(workshop, targets);
+	const { contactCasters } = furnishWritingDesk(workshop, targets);
 	const heatPump = buildHeatPump(workshop);
 	const terrestrial = record('globe', () => buildTerrestrialGlobe({
 		scene,
@@ -309,8 +314,7 @@ export async function createReadingRoom(
 	const disconnectShadows = retainRoomShadows(renderer, scene, lights);
 	let lastDrawerMotion = -Infinity;
 	await yieldDuringLoad();
-	const partitionData=controls.getHouseBake();
-	const fixtureDepth=new Int32Array(controls.fixtureDepth);
+	const fixtureDepth=new Int32Array(depthBytes);
 	const lavatory=locate(buildBathroom(workshop,sound,false));
 	await yieldDuringLoad();
 	const bathroom=locate(buildBathroom(workshop,sound));
@@ -373,6 +377,7 @@ export async function createReadingRoom(
 	let wind = { x: 0, z: 0 };
 	let previousOpening = 0, lastWindowMotion = -Infinity;
 	let onFirstFrame: (() => void) | undefined = controls.onFirstFrame;
+	let entranceDrawStarted = 0;
 	let lastTick: number | undefined;
 	let minute = -1;
 	const previousEye = camera.position.clone(), previousLook = camera.quaternion.clone();
@@ -492,6 +497,7 @@ export async function createReadingRoom(
 		if (viewer) advancePaint(now, viewer);
 		renderer.render(scene,camera);
 		if (onFirstFrame) {
+			performance.measure('room:entrance draw', { start: entranceDrawStarted });
 			onFirstFrame();
 			onFirstFrame = undefined;
 		}
@@ -606,8 +612,6 @@ export async function createReadingRoom(
 		if (closed) return {close, putDownBook};
 		studyShadowsVisible = weather.cullGardenForViewer(camera);
 
-		// Warm both reflection and visitor material variants while entering.
-		// Otherwise turning toward an unseen wall links its programs mid-frame.
 		const now = performance.now();
 		const entered = new Date();
 		minute = Math.floor(entered.getTime()/60000);
@@ -617,89 +621,18 @@ export async function createReadingRoom(
 		lastSeason = desk.instruments.season.value;
 		weather.updateClimate(entered,lastEnvironment,now,lastTime,lastSky,lastSeason,true);
 		hearth.showStockings(weather.climate.christmasStockings, profile.initials);
-		// Warm the material variants seen through the study door alongside
-		// the study itself. Leave the field gate closed.
-		weather.setPassage(true,prints,false);
-		await renderer.compileAsync(scene,camera);
-		for(const destination of [lavatory,bathroom,observatory]) destination.room.visible=false;
-		if (closed) return {close, putDownBook};
+		// Three's compileAsync traverses hidden meshes too. Let the first
+		// visitor draw compile the visible materials through normal culling.
+		for (const destination of [lavatory, bathroom, observatory]) destination.room.visible = false;
 		weather.setPassage(false,prints,false);
-		weather.advance(now,studyWindows.map(window => window.width));
-		await weather.prepareReflections(now,async()=>{
+		performance.measure('room:scene assembly', { start: assemblyStarted });
+		const reflectionsStarted = performance.now();
+		await weather.prepareStudyReflections(now, async () => {
 			await yieldDuringLoad();
 			controls.signal.throwIfAborted();
 		});
-		weather.setPassage(true,prints,false);
-		// Approaching cut glass adds a linear HDR transmission pass for
-		// the entire visible room. Warm that variant before the first turn.
-		const target = renderer.getRenderTarget();
-		const toneMapping = renderer.toneMapping;
-		try {
-			renderer.setRenderTarget(weather.exterior);
-			renderer.toneMapping = T.NoToneMapping;
-			await renderer.compileAsync(scene,camera);
-		} finally {
-			renderer.toneMapping = toneMapping;
-			if (!closed) renderer.setRenderTarget(target);
-		}
-		if (!closed) await renderer.compileAsync(scene,camera);
-		if (!closed && !session) {
-			// Linking the glass program does not allocate its multisampled
-			// framebuffer. Draw a close view once at the real visitor viewport.
-			const eye = camera.position.clone(), facing = camera.quaternion.clone();
-			const ink = inkReservoir.getWorldPosition(new T.Vector3());
-			camera.position.copy(ink).add(new T.Vector3(0.22, 0.14, 0.25));
-			camera.lookAt(ink);
-			try {
-				renderer.render(scene, camera);
-				await yieldDuringLoad();
-				if(closed) return {close,putDownBook};
-				// Submit the door view once to allocate vertex buffers and upload
-				// its maps before input starts. The loading screen still covers it.
-				camera.position.set(doorCentre,1.61,shell.north-1.75);
-				camera.lookAt(doorCentre,1.12,shell.north);
-				renderer.render(scene,camera);
-				await yieldDuringLoad();
-				if (closed) return {close,putDownBook};
-				// Warm the lower-floor architecture. Reading copies bind in slices after entry.
-				const views=[
-					[mainStair.west+mainStair.width/2,mainStair.turn,13,mainStair.screenDoor],
-					[wingWidth/2,passage+1,wingWidth/2,passage+6],
-					[24,(passage+hallDepth)/2,wingWidth,(passage+hallDepth)/2],
-					[24,(passage+hallDepth)/2,36,(passage+hallDepth)/2],
-				] as const;
-				for(const [i,[east,north,lookEast,lookNorth]] of views.entries()) {
-					const site=libraryPoint(east,north),target=libraryPoint(lookEast,lookNorth);
-					const eye=toStudy(site.x,site.z),aim=toStudy(target.x,target.z);
-					camera.position.set(eye.x,1.61-storey,eye.z);
-					camera.lookAt(aim.x,1.25-storey,aim.z);
-					if(i===0) {
-						await weather.prepareHouseReflection(async()=>{
-							await yieldDuringLoad();
-							controls.signal.throwIfAborted();
-						});
-						// The occupied rooms now have their own environment map.
-						// Link this material variant even for furniture out of view.
-						await renderer.compileAsync(scene,camera);
-						if(closed) return {close,putDownBook};
-					}
-					renderer.render(scene,camera);
-					await yieldDuringLoad();
-					if(closed) return {close,putDownBook};
-				}
-				// The doorway hides the valley. Upload the landscape and the
-				// study-facing glass at display resolution before the first turn.
-				weather.setPassage(false,prints,false);
-				camera.position.set(0,1.61,0);
-				camera.lookAt(shell.west,1.42,shell.south);
-				renderer.render(scene,camera);
-			} finally {
-				camera.position.copy(eye);
-				camera.quaternion.copy(facing);
-			}
-			renderer.render(scene, camera);
-		}
-		if(!closed) weather.setPassage(false,prints,false);
+		performance.measure('room:study reflections', { start: reflectionsStarted });
+		entranceDrawStarted = performance.now();
 		if (!closed) renderer.setAnimationLoop(animate);
 	} catch (error) {
 		close();
