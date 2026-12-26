@@ -102,7 +102,16 @@ type interviewTurnTime struct {
 }
 
 func validInterviewModelTime(t *time.Time, receipt time.Time) bool {
-	return t == nil || (!t.IsZero() && !t.After(receipt.Add(time.Minute)))
+	if t == nil {
+		return true
+	}
+	if t.IsZero() || t.After(receipt.Add(time.Minute)) {
+		return false
+	}
+	// The JSON decoder accepts some offsets its encoder cannot emit.
+	// Reject those before writing data that a later read cannot encode.
+	_, err := t.MarshalJSON()
+	return err == nil
 }
 
 func equalInterviewModelTime(a, b *time.Time) bool {
@@ -130,7 +139,7 @@ func (s *Server) setInterviewTurnTime(ctx context.Context, _ *mcp.CallToolReques
 		return nil, interviewTurnTime{}, errors.New("interview turn unavailable")
 	}
 	if !validInterviewModelTime(&args.ModelTime, row.SavedAt) {
-		return nil, interviewTurnTime{}, errors.New("original utterance time is later than receipt")
+		return nil, interviewTurnTime{}, errors.New("invalid original utterance time")
 	}
 	if row.ModelTime != nil {
 		if row.ModelTime.Equal(args.ModelTime) {
