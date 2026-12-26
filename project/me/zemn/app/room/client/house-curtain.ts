@@ -60,3 +60,44 @@ export function drawCurtains(width:number,height:number,cloth:T.Material,brass:T
 	update();
 	return group;
 }
+
+// A spring roller pays the linen out from a fixed head, with the lath
+// following the lower hem. The pull cord stays within reach when raised.
+export function rollerBlind(width:number,height:number,linen:T.Material,wood:T.Material,metal:T.Material,onOpening:(fraction:number)=>void) {
+	const group=new T.Group();
+	group.name='WC roller blind';
+	group.userData.windowCurtain=true;
+	const sheet=new T.Mesh(new T.BoxGeometry(width,1,.018),linen);
+	const hem=new T.Mesh(new T.BoxGeometry(width,.037,.032),wood);
+	const roll=new T.Mesh(new T.CylinderGeometry(1,1,width,16),linen);
+	roll.rotation.z=Math.PI/2;
+	const cord=new T.Mesh(new T.CylinderGeometry(.004,.004,height*.70,8),metal);
+	cord.position.set(width/2-.065,-height*.35,.043);
+	const pull=new T.Mesh(new T.SphereGeometry(1,12,8),wood);
+	pull.scale.set(.019,.038,.019);
+	pull.position.set(cord.position.x,-height*.70,cord.position.z);
+	group.add(sheet,hem,roll,cord,pull);
+	const motion=new CurtainMotion(height,height);
+	let raised=false;
+	function update() {
+		const drop=.06+(height-.06)*(1-motion.value);
+		sheet.scale.y=drop;
+		sheet.position.y=-drop/2;
+		hem.position.y=-drop+.02;
+		const radius=Math.sqrt(.023**2+(height-drop)*.001/Math.PI);
+		roll.scale.set(radius,1,radius);
+		onOpening(1-drop/height);
+	}
+	group.userData.operate=(sound?:CurtainSound)=>{
+		raised=!raised;
+		motion.pull(raised,!!globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches,
+			group.getWorldPosition(new T.Vector3()),sound);
+		return (dt:number)=>{
+			const moving=motion.step(dt);
+			update();
+			return moving;
+		};
+	};
+	update();
+	return group;
+}
