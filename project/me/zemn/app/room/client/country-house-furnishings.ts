@@ -10,7 +10,7 @@ import { drawerChest, folioStand, linenPress } from './house-casework.js';
 import { roseHanging, drawingRoomWorsted, foldedTowel, towelling, foldedTravellingRug, featherPillow, gatheredBolster, buttonedBack, counterpane, stuffedCushion, paintLandscape } from './house-textiles.js';
 import { bayBrackets, bayDrop, stairLights, hearthLamp, hearthMount, pendantRun, tableShade, tableLamps } from './house-lighting.js';
 import { fitServiceRoom, pantryLabels, wood, type Finish } from './service-rooms.js';
-import { domeMedallion, hearthCartouches, oaxacanFlatweave, weave } from './woven-rugs.js';
+import { paintHouseCarpet, runner, type HouseCarpet } from './house-carpets.js';
 import * as T from 'three';
 import { Reflector } from 'three/addons/objects/Reflector.js';
 import { hallDepth, wallPlate, type HouseWindow, drawingTeaTable, drawingRoomWindows, annualCases, annualRun, passage, openCourt, yardStore, hallChimney, libraryScreen, libraryPartition, displayRack, readingTable, libraryCase, westStack, courtLevel, firstFloor, groundFloor, storey, studyDoor, studyWidth, wingWidth } from './country-house-plan.js';
@@ -212,7 +212,7 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 	const globe=new T.SphereGeometry(0.5,16,10);
 	const calls=['Drawing room','Library','Hall','Dining room','Guest room','East bedroom'];
 	const plaques=new T.MeshStandardMaterial();
-	const carpets=new Map<number,T.MeshStandardMaterial>();
+	const carpets=new Map<string,{design:HouseCarpet; aspect:number; wool:T.MeshStandardMaterial}>();
 	// Diffuse contact under furniture, independent of the garden sun map.
 	const contact=new T.PlaneGeometry(),penumbra=new T.PlaneGeometry(),furnitureShade=new T.PlaneGeometry(),openFrameShade=new T.PlaneGeometry();
 	const shadeFloor=new T.MeshBasicMaterial({color:0x110705,transparent:true,depthWrite:false});
@@ -654,16 +654,17 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 				grates.fit(room,0,.47,-.39,.94,.40,.32,placement);
 				for(let j=0;j<3;j++) part(0x503125,0,0.352+j*0.11,-0.39,0.128,1.02-j*0.13,0.124,turned,0,Math.PI/2);
 			}
-			function rug(x:number,z:number,a:number,b:number,field=claret) {
+			function rug(x:number,z:number,a:number,b:number,design:HouseCarpet) {
 				room.userData.absorptionArea+=.34*a*b;
-				const ratio=Math.max(a,b)/Math.min(a,b);
-				const pattern=name==='Dining room' ? 1.29 : name==='Hall' ? 1.65 : ratio>4 ? 7 : name==='Nursery' ? 1.04 : name==='East bedroom' ? 1.19 :
-					name==='Library' ? 1.08 : ratio>1.5 ? 1.75 : 1.12;
-				let wool=carpets.get(pattern);
-				if(!wool) {
-					wool=soundsLike(new T.MeshStandardMaterial({roughness:0.94,color:field}),'fabric');
-					carpets.set(pattern,wool);
+				const aspect=Math.max(a,b)/Math.min(a,b);
+				const key=design+'-'+aspect;
+				let carpet=carpets.get(key);
+				if(!carpet) {
+					const wool=soundsLike(new T.MeshStandardMaterial({roughness:.95,color:0x785442}),'fabric');
+					carpet={design,aspect,wool};
+					carpets.set(key,carpet);
 				}
+				const {wool}=carpet;
 				const mat=new T.Mesh(box,wool);
 				mat.scale.set(Math.max(a,b),0.018,Math.min(a,b));
 				mat.rotation.y=a<b ? Math.PI/2 : 0;
@@ -1189,7 +1190,7 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 					break;
 				case 'Library': {
 					const x=width/2,z=readingTable;
-					rug(x,z,3.64,3.43);
+					rug(x,z,3.64,3.43,'garden');
 					table(x,z,2.18,1.22);
 					// Stringing inside the moulded edge, paired inkstands and
 					// an engraved brass scale alongside each writing slope.
@@ -1246,7 +1247,7 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 					}
 					const u=width-1.62;
 					drawerChest(bench,u,0.435,2.32,0.88,5,true);
-					rug(x,2.15,3.28,2.41,blue);
+					rug(x,2.15,3.28,2.41,'hearth');
 					against(0.93,2.27,Math.PI/2,()=>seat(0,0,1,moss));
 					table(1.59,2.91,0.61,0.62);
 					flowers(1.59,2.91);
@@ -1335,7 +1336,7 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 						placement!.scale(new T.Vector3(hearthMount.westScale,hearthMount.westHeight,1));
 						inglenook(false);
 					});
-					rug(x,z,4.6,4.7);
+					rug(x,z,4.6,4.7,'bouquet');
 					// A visitor can take tea within arm's reach of the settee.
 					table(drawingTeaTable.east-w,drawingTeaTable.north-s,drawingTeaTable.width,drawingTeaTable.depth);
 					const teaX=x+.81,teaZ=z-.41;
@@ -1383,7 +1384,7 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 						};
 					};
 					press(2,depth-0.48,2.37,1,-1);
-					rug(2.1,2.47,2.7,2.55,blue);
+					rug(2.1,2.47,2.7,2.55,'garden');
 					against(2.1,2.47,0,()=>{
 						// A deeper top leaves a lamp shelf beyond the active board.
 						table(0,.18,1.14,1.50);
@@ -1415,7 +1416,7 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 						part(brassFinish,x,y-.081,z,.113,.035,.113,turned);
 						part(linen,x,y,z,.183,.18,.183,roomGlobe);
 					}
-					rug(5,3.6,3.4,5.66);
+					rug(5,3.6,3.4,5.66,'ushak');
 					// Round pedestal table in the bowed window, as in the hall photographs.
 					part(0xffffff,5,0.013,-1.0,1.3,1.3,1,penumbra,0,0,-Math.PI/2);
 					part(walnut,5,0.708,-1.0,1.464,0.088,1.464,roundTop);
@@ -1459,7 +1460,7 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 					// Leave the hearth apron bare and keep the settee inside the
 					// panelled return. There is room for irons at the left jamb.
 					const wallSeat=width-0.79;
-					rug(width-2.17,4.04,3.36,3.87,blue);
+					rug(width-2.17,4.04,3.36,3.87,'hearth');
 					seat(wallSeat,4.01,1,moss,1.84);
 					table(width-2.18,4.01,0.81,1.28);
 					table(width-0.92,5.39,0.66,0.64);
@@ -1491,7 +1492,7 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 						}
 					}
 					if(formal) {
-						rug(x,z,4.8,6.2);
+						rug(x,z,4.8,6.2,'lotus');
 						against(width/2,0.355,0,()=>panelling(width-0.78));
 						against(0.356,2.27,-Math.PI/2,()=>panelling(3.78));
 						against(0.11,9.18,-Math.PI/2,()=>panelling(5.12));
@@ -1608,7 +1609,7 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 					// A jar of cut flowers stands on a saucer over the oak stool.
 					part(0xffffff,0.397,0.922,2.62,0.246,0.019,0.246,plate);
 					flowers(0.397,2.62,0.94);
-					rug(width/2,depth/2,width-1.35,1.43);
+					rug(width/2,depth/2,width-1.35,1.43,'mossRunner');
 					table(1.16,depth/2,0.69,1.96);
 					seat(1.84,depth/2,1,moss);
 					part(moss,1.16,0.765,depth/2,0.49,0.009,0.68);
@@ -1616,7 +1617,7 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 					break;
 				case 'Stair gallery':
 					against(width/2,0.51,-Math.PI/2,()=>seat(0,0,1,moss,0.94));
-					rug(width/2,depth/2,0.88,depth-1.2);
+					rug(width/2,depth/2,0.88,depth-1.2,'roseRunner');
 					for(let i=0;i<4;i++) {
 						const z=1.37+i*1.84;
 						// Pressed specimens in gilt slips on the library partition.
@@ -1638,9 +1639,9 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 						for(let i=0;i<=12;i++) if(Math.abs(13.07+0.82*i-hallChimney.east)>0.6) part(oak,13.07+0.82*i,1.27,0.093,0.07,2.54,0.06);
 						for(const [a,b] of [[13.04,hallChimney.east-0.55],[hallChimney.east+0.55,22.96]] as const)
 							for(const y of [0.09,0.83,2.39,2.49]) part(walnut,(a+b)/2,y,0.106,b-a,0.077,0.078);
-						rug(8.54,2,15.4,1.48,blue);
-						rug(29.44,2,10.56,1.48,blue);
-					} else for(const x of [width/4,3*width/4]) rug(x,2,width/2-0.6,1.52,blue);
+						rug(8.54,2,15.4,1.48,'roseRunner');
+						rug(29.44,2,10.56,1.48,'roseRunner');
+					} else for(const x of [width/4,3*width/4]) rug(x,2,width/2-0.6,1.52,'mossRunner');
 					if(name==='Corridor') {
 						// Framed fern studies above the pair of hall chairs.
 						for(const x of [16.42-w,19.58-w]) {
@@ -1767,7 +1768,7 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 					part(blue,3.711,1.097,depth-1.58,0.121,0.019,0.121,turned);
 					part(blue,3.811,0.976,depth-1.58,0.108,0.166,0.027,rim,0,0,Math.PI/2);
 					for(let i=0;i<2;i++) part(linen,4.485,0.796+i*0.06,depth-1.59,0.221,0.067,0.402,pad,i*0.05);
-					rug(4,5,4,4,moss);
+					rug(4,5,4,4,'flatweave');
 					table(4,5,1.32,0.86);
 					// A village under construction beside the pull-along locomotive.
 					for(const [x,z,tone] of [[3.71,5.18,linen],[4.06,5.18,brass],[4.25,4.86,linen]] as const) {
@@ -1844,7 +1845,7 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 						part(0x442938,x,0.381,z,0.218,0.031,0.198,turned);
 
 					}
-					rug(width/2,depth-3.28,3.92,3.3,blue);
+					rug(width/2,depth-3.28,3.92,3.3,name==='East bedroom' ? 'garden' : 'blossom');
 					for(const side of [-1,1]) {
 						const x=width/2+1.32*side;
 						table(x,depth-1.55,0.63,0.56);
@@ -1942,48 +1943,21 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 				plaques.needsUpdate=true;
 			}
 		}
-		for(const [aspect,wool] of carpets) {
+		for(const {design,aspect,wool} of carpets.values()) {
 			if(wool.map) continue;
 			const canvas=document.createElement('canvas');
-			canvas.width=1024;
-			canvas.height=Math.round(canvas.width/aspect);
+			const repeat=runner(design) ? Math.max(1,Math.round(aspect)) : 1;
+			canvas.width=runner(design) ? 512 : 1024;
+			canvas.height=Math.round(canvas.width*repeat/aspect);
 			const c=canvas.getContext('2d');
 			if(!c) continue;
-			if(aspect===1.29 || aspect===1.65) {
-				const w=canvas.width,h=canvas.height;
-				c.fillStyle=aspect===1.29 ? '#652522' : '#21393c';
-				c.fillRect(0,0,w,h);
-				for(const [i,ink] of ['#c39958','#31242a','#bc9049','#914430','#cfb783'].entries()) {
-					c.strokeStyle=ink;
-					c.lineWidth=i===2 ? 21 : 5;
-					const d=9+i*13;
-					c.strokeRect(d,d,w-2*d,h-2*d);
-				}
-				for(let row=0;row<9;row++) for(let col=0;col<15;col++) {
-					const u=91+(w-182)*col/14,v=88+(h-176)*row/8;
-					c.save(); c.translate(u,v); c.rotate(Math.PI*0.25);
-					c.fillStyle=(row+col)%2 ? '#ae5e36' : '#dfbb77';
-					if(aspect===1.29) c.fillRect(-12,-12,24,24);
-					else for(let k=0;k<8;k++){c.rotate(Math.PI/4);c.fillRect(2,-3,15,6);}
-					c.fillStyle='#303133';c.fillRect(-6,-6,12,12);
-					c.restore();
-				}
-			} else if(aspect===1.04 || aspect===1.19) {
-				oaxacanFlatweave(c,canvas.width,canvas.height);
-				if(aspect===1.04) {
-					// A sun-faded flatweave beneath the play table.
-					c.fillStyle='rgba(170, 146, 120, 0.38)';
-					c.fillRect(0,0,canvas.width,canvas.height);
-				}
-			} else if(aspect===1.12) {
-				c.translate(canvas.width,0);
-				c.rotate(Math.PI/2);
-				domeMedallion(c,canvas.height,canvas.width);
-				c.resetTransform();
-			} else hearthCartouches(c,canvas.width,canvas.height);
-			weave(c,canvas.width,canvas.height,aspect===1.04 || aspect===1.19);
-			wool.color.setHex(aspect===1.19 ? 0xabc8de : 0xffffff);
+			paintHouseCarpet(design,c);
+			wool.color.setHex(0xffffff);
 			wool.map=new T.CanvasTexture(canvas);
+			if(repeat>1) {
+				wool.map.wrapS=T.RepeatWrapping;
+				wool.map.repeat.x=repeat;
+			}
 			wool.map.colorSpace=T.SRGBColorSpace;
 			wool.map.anisotropy=4;
 			wool.needsUpdate=true;
