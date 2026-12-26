@@ -37,7 +37,7 @@ export function pantryLabels() {
 	return {faces,paper,paint};
 }
 
-export type Finish=number | {surface:'timber'|'copper'|'bread'|'stone'|'weatheredStone'|'glaze'|'gilt'|'casting';colour:number};
+export type Finish=number | {surface:'fabric'|'timber'|'copper'|'bread'|'stone'|'weatheredStone'|'glaze'|'gilt'|'casting';colour:number};
 export const wood=(colour:number):Finish=>({surface:'timber',colour});
 export interface Workshop {
 	footShadow(x:number,z:number,y:number,size:number):void;

@@ -1,3 +1,4 @@
+import { soundsLike } from './contact-material.js';
 import { soapBar, soapDish } from './soap-dish.js';
 import { plumbing } from './bathroom-plumbing.js';
 import type { StudyAudio } from './room-audio.js';
@@ -42,7 +43,7 @@ export function buildBathroom(w:SceneWorkshop,sound:StudyAudio = null, inAttic=t
 	const {wall,dado,paving}=bathroomFinishes(w);
 	const porcelain=mat(0xfffae7,{roughness:0.2}), cream=mat(0xe6dbbf), dark=mat(0x163f3c);
 	const enamel=mat(0x174744,{roughness:0.22}), iron=mat(0x272927);
-	const linen=mat(0xf1e7d1), stripe=mat(0x913b32);
+	const linen=soundsLike(mat(0xf1e7d1),'fabric'), stripe=soundsLike(mat(0x913b32),'fabric');
 	const unit=new T.BoxGeometry(), sphere=new T.SphereGeometry(1,24,16);
 	function mesh(geo:T.BufferGeometry,finish:T.Material,x:number,y:number,z:number) {
 		const part=new T.Mesh(geo,finish);

@@ -1,3 +1,4 @@
+import { soundsLike } from './contact-material.js';
 import type { houseGrates } from './grate-fire.js';
 import { slideOnRunners } from './case-drawer.js';
 import { cutHellebores } from './cut-hellebores.js';
@@ -368,7 +369,7 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 			roughnessFactor-=.17*damp;
 		`);
 	};
-	const surfaces={timber,copper,bread,stone,weatheredStone,glaze,gilt,casting};
+	const surfaces={fabric:ticking,timber,copper,bread,stone,weatheredStone,glaze,gilt,casting};
 	const passagePower={value:1};
 	parent.userData.passagePower=passagePower;
 	const passageShade=shade.clone();
@@ -395,6 +396,8 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 	woolFinish.vertexColors=true;
 	woolFinish.onBeforeCompile=ticking.onBeforeCompile;
 	woolFinish.customProgramCacheKey=ticking.customProgramCacheKey;
+	for (const fabric of [ticking,worsted,towelCloth,woolFinish,roseLinen]) soundsLike(fabric,'fabric');
+	soundsLike(timber,'wood');
 	const glow=new T.MeshStandardMaterial({emissive:0xffbc61});
 	glow.userData.lampHousing=true;
 	const defaults=new Map<T.BufferGeometry,T.Material>([
@@ -653,7 +656,7 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 					name==='Library' ? 1.08 : ratio>1.5 ? 1.75 : 1.12;
 				let wool=carpets.get(pattern);
 				if(!wool) {
-					wool=new T.MeshStandardMaterial({roughness:0.94,color:field});
+					wool=soundsLike(new T.MeshStandardMaterial({roughness:0.94,color:field}),'fabric');
 					carpets.set(pattern,wool);
 				}
 				const mat=new T.Mesh(box,wool);
@@ -938,7 +941,7 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 					part(walnut,x+side*a*0.229,1.023,z+0.989,a*0.421,0.309,0.026,eased);
 					part(oak,x+side*a*0.229,1.023,z+0.973,a*0.38,0.257,0.014,eased);
 				}
-				part(linen,x,0.575,z,a,0.23,2);
+				part({surface:'fabric',colour:linen},x,0.575,z,a,0.23,2);
 				const colour=name==='East bedroom' ? blue : name==='Nursery' ? (x<4 ? claret : blue) : moss;
 				const thrownBack=name==='East bedroom' || (name==='Nursery' && x<4);
 				part(colour,x,0.726,z-0.26,a*1.245,1,1.91,thrownBack ? turnedQuilt : quilt);
