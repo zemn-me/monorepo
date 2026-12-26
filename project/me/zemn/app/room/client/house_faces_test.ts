@@ -1,5 +1,6 @@
 import { hingeRadiation, hingeProfile, doorMechanics, hingePitch, oakLeafMass } from './door-mechanics.js';
-import { type HingeSound, hangDoor, hingePanel } from './house-door.js';
+import { bootPress } from './boot-press.js';
+import { turnedDoorKnob, type HingeSound, hangDoor, hingePanel } from './house-door.js';
 import { joinBoxFaces } from './coplanar-boxes.js';
 import { installFixedLights } from './retained-shadows.js';
 import { Reflector } from 'three/addons/objects/Reflector.js';
@@ -2055,6 +2056,31 @@ test('the washstand corridor plaster and mouldings meet flush across the pantry 
 			expect(ray.intersectObjects(interior.children,false)[0]?.distance).toBeCloseTo(.4-depth/2,4);
 		}
 	}
+});
+
+test('both boot press pulls open the picked leaf and the meeting stiles reseat',()=>{
+	const wood=new T.MeshStandardMaterial(),brass=new T.MeshStandardMaterial();
+	const press=bootPress(mainStair.cross,{oak:wood,joinery:wood,timber:wood,edge:wood,brass},new T.BoxGeometry(),turnedDoorKnob());
+	const ray=new T.Raycaster(new T.Vector3(),new T.Vector3(0,0,1),0,2);
+	const pick=(x:number)=>{
+		press.updateMatrixWorld(true);
+		ray.ray.origin.set(x,1.025,-1);
+		return ray.intersectObject(press,true)[0]!.object;
+	};
+	const leaves=[-1,1].map(side=>pick(side*.064).parent!);
+	expect(new Set(leaves).size).toBe(2);
+	for(const leaf of leaves) {
+		expect(leaf.name).toBe('Under-stair press');
+		for(const open of [true,false]) {
+			const advance=leaf.userData.operate();
+			for(let i=0;i<240;i++) advance(1/60);
+			expect(Math.abs(leaf.rotation.y)).toBeCloseTo(open ? 1.52 : 0);
+			expect(pick(Math.sign(leaf.position.x)*.064).parent===leaf).toBe(!open);
+		}
+	}
+	// On each side of the narrow meeting gap there must be timber.
+	expect(pick(-.003).parent).toBe(leaves[0]);
+	expect(pick(.003).parent).toBe(leaves[1]);
 });
 
 test('cupboard hinges squeak at the pivot during both swings and fall silent at rest',()=>{

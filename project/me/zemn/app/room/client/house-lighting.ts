@@ -70,7 +70,7 @@ export const roofLamps=[
 	{east:tower.east-attic.width/2+0.13,north:attic.north-0.82,height:attic.floor+1.26,angle:-Math.PI/2},
 ] as const;
 export const backStairLight=[backStair.east-backStair.west-0.36,2.81,4.02] as const;
-export const stairLights=[[0.32,2.91,4.88],[3.64,2.13,3.51],[1.73,2.2,1.76]] as const;
+export const stairLights=[[0.32,2.91,4.88],[3.64,2.13,3.51],[1.73,2.415,1.77]] as const;
 
 // Feed Three's area-light BRDF from the window belonging to the surface.
 function chamberApertures(windows:ReadonlyMap<string,HouseWindow[]>, roomSources:readonly number[], rooms:readonly number[][]) {
