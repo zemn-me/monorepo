@@ -1,3 +1,4 @@
+import { houseGrates } from './grate-fire.js';
 import { oakLeafMass } from './door-mechanics.js';
 import { soundsLike } from './contact-material.js';
 import { joinPartitions, type FinishPartitions } from './partition-bake.js';
@@ -967,7 +968,8 @@ export function buildHousePartitions(house: T.Group, plaster: T.Material, timber
 	for(const side of [-1,1]) ladder(atticHeight+height/2,tower.north+side*0.28,0.075,height,0.055);
 	for(let i=1;i<10;i++) ladder(atticHeight+i*height/10,tower.north,0.08,0.04,0.52);
 	finish(fabric,unit);
-	const furnish=furnishHouse(fabric,walnut,windows);
+	const grates=houseGrates();
+	const furnish=furnishHouse(fabric,grates,walnut,windows);
 	// Three normally propagates the scene transform through every room
 	// even while the entire furnished interior is hidden. Initialise once,
 	// then catch up on the first frame in which the interior is visible.
@@ -982,5 +984,5 @@ export function buildHousePartitions(house: T.Group, plaster: T.Material, timber
 		initialized=true;
 		skipped=false;
 	};
-	return Object.assign(fabric,{floorAt,weaveCarpets(prints?:Parameters<typeof furnish>[0]) { chart.print(); furnish(prints); }});
+	return Object.assign(fabric,{fires:grates.fires,floorAt,weaveCarpets(prints?:Parameters<typeof furnish>[0]) { chart.print(); furnish(prints); }});
 }

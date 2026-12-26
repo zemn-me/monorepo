@@ -99,6 +99,12 @@ function collect(light) {
 		if(!emitters.some(e=>e.source.distanceToSquared(source)<1e-8)) emitters.push({source,orbit:!!radius});
 	}
 }
+// The other grates are modelled in survey space. The lookup table uses
+// study coordinates just like the runtime camera and the study fireplace.
+for(const fire of interior.fires) {
+	const p=fire.source.getWorldPosition(new T.Vector3());
+	emitters.push({source:new T.Vector3(studySite.z-p.z,p.y-storey,p.x-studySite.x),orbit:false});
+}
 fittings.traverse(collect);
 hearthScene.traverse(collect);
 process.stdout.write(bakeFixtureVisibility({tracer,grid:fixtureGrid,sources,bits,spans}));

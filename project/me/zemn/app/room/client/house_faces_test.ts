@@ -684,6 +684,23 @@ test('hall lighting begins on the inside of every projecting bay window',()=>{
 	}
 });
 
+test('every open house grate kindles and extinguishes on the study heating demand',()=>{
+	const {interior}=buildGardenEntrance(new T.Group(),-.78);
+	const draught={draw:0,heat:0,leanX:0,leanZ:0};
+	expect(interior.fires.map(fire=>fire.source.name).sort()).toEqual(
+		['Dining room','Drawing room','Hall','Library'].map(name=>name+' furnishings firelight'));
+	for(const fire of interior.fires) {
+		const flame=fire.source.parent!.children.find(child=>child instanceof T.Mesh && child.material instanceof T.ShaderMaterial)!;
+		expect(flame.visible).toBe(false);
+		fire.advance(true,1,draught);
+		expect(flame.visible).toBe(true);
+		expect(fire.source.intensity).toBeGreaterThan(0);
+		fire.advance(false,3,draught);
+		expect(flame.visible).toBe(false);
+		expect(fire.source.intensity).toBe(0);
+	}
+});
+
 test('the installed pendant in each rendered chamber receives its rated bulb output', () => {
 	const lighting = chamberLight(new Map());
 	const packed = lighting.texture.image.data!;

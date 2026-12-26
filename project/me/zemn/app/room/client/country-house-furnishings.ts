@@ -1,3 +1,4 @@
+import type { houseGrates } from './grate-fire.js';
 import { slideOnRunners } from './case-drawer.js';
 import { cutHellebores } from './cut-hellebores.js';
 import { drawerChest, folioStand, linenPress } from './house-casework.js';
@@ -88,7 +89,7 @@ export function joineryFinish(grain?:T.Texture) {
 
 // Place furniture in metres from the south-west corner of each chamber.
 // Each room shares a small set of instanced shapes, culled with the room.
-export function furnishHouse(parent:T.Group,grain?:T.Texture,windows?:ReadonlyMap<string,HouseWindow[]>) {
+export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates>,grain?:T.Texture,windows?:ReadonlyMap<string,HouseWindow[]>) {
 	const box=new T.BoxGeometry(), oval=new T.SphereGeometry(0.5,12,8);
 	const fan=new T.RingGeometry(0.21,1,4,1,0,Math.PI/16-0.005).rotateX(-Math.PI/2);
 	const billet=new T.CylinderGeometry(0.47,0.5,1,11,5);
@@ -638,6 +639,7 @@ export function furnishHouse(parent:T.Group,grain?:T.Texture,windows?:ReadonlyMa
 				part(0xffffff,0,0.102,-0.451,2.39,1.179,1,contact,0,0,-Math.PI/2);
 				part(ebony,0,0.206,-0.38,1.22,0.19,0.67);
 				for(let j=-5;j<=5;j++) part(0x342e29,0.1*j,0.36,-0.714,0.029,0.26,0.03);
+				grates.fit(room,0,.47,-.39,.94,.40,.32,placement);
 				for(let j=0;j<3;j++) part(0x503125,0,0.352+j*0.11,-0.39,0.128,1.02-j*0.13,0.124,turned,0,Math.PI/2);
 			}
 			function rug(x:number,z:number,a:number,b:number,field=claret) {
@@ -1230,6 +1232,7 @@ export function furnishHouse(parent:T.Group,grain?:T.Texture,windows?:ReadonlyMa
 					}
 					part(walnut,x,1.314,back-0.221,2.024,0.102,0.492,eased);
 					part(oak,x,1.375,back-0.229,2.086,0.044,0.524,eased);
+					grates.fit(room,x,.31,back-.375,.85,.36,.18);
 					// Fireclay back, splayed cheeks, ash drawer and a bank of cold coal.
 					for(let row=0;row<8;row++) for(let column=-2;column<=2;column++) {
 						const u=column*0.162+(row%2 ? 0.038 : -0.038);
@@ -1290,6 +1293,7 @@ export function furnishHouse(parent:T.Group,grain?:T.Texture,windows?:ReadonlyMa
 					break;
 				}
 				case 'Hall': {
+					grates.fit(room,hallChimney.east-w,.26,hallChimney.north-1.94+.42-s,1.04,.49,.30);
 					const dropX=bayDrop.east-w,dropZ=bayDrop.north-s,bulb=bayDrop.height;
 					const ceiling=wallPlate-.18, gallery=bulb+.125;
 					part(brassFinish,dropX,ceiling-.024,dropZ,.16,.056,.16,turned);
