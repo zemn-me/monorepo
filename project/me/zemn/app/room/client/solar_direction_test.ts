@@ -1,7 +1,8 @@
+import { leaveEyepiece, sightThrough } from './telescope-optics.js';
 import { solarGlare } from './solar-glare.js';
 import { getSeason } from '#root/ts/time/season.js';
 import { expect, jest, test } from '@jest/globals';
-import { localSky, nightSky } from './night-sky.js';
+import { localSky, lunarIlluminance, nightSky } from './night-sky.js';
 import { studyClimate } from './weather.js';
 import * as T from 'three';
 import { buildGarden } from './garden.js';
@@ -17,6 +18,16 @@ test('at the equinox the sun rises to the left of a south-facing window and sets
 	expect(noon.y).toBeCloseTo(Math.SQRT1_2);
 	expect(sun(12, -45).z).toBeGreaterThan(0);
 	expect(sun(0).y).toBeLessThan(0);
+});
+
+test('direct lunar lux follows phase, atmospheric path and both orbital distances',()=>{
+	const full=lunarIlluminance(1,0,384400,1);
+	expect(full).toBeCloseTo(.27,2);
+	expect(lunarIlluminance(1,90,384400,1)).toBeCloseTo(.025,3);
+	expect(lunarIlluminance(0,0,384400,1)).toBe(0);
+	expect(lunarIlluminance(.10,0,384400,1)).toBeLessThan(full/2);
+	expect(lunarIlluminance(1,0,363300,.983)/lunarIlluminance(1,0,405500,1.017))
+		.toBeCloseTo((405500/363300)**2*(1.017/.983)**2,6);
 });
 
 test('Shanghai winter daylight spans a local morning and evening', () => {
@@ -282,4 +293,28 @@ test('glare leaves multisampled XR eyes and reflection captures untouched', () =
 	expect(copyFramebufferToTexture).toHaveBeenCalledTimes(2);
 	sun.dispose();
 	target.dispose();
+});
+
+test('the telescope follows its objective and collects faint starlight only in its own view', () => {
+	const sky=nightSky(), tube=new T.Group(), rig=new T.Group();
+	tube.position.set(14,8,-12);
+	tube.rotation.set(.1,1.3,-.4);
+	rig.position.set(-2,3,17);
+	rig.rotation.y=-.7;
+	const camera=new T.PerspectiveCamera();
+	rig.add(camera);
+	sightThrough(tube,camera);
+	const objective=tube.localToWorld(new T.Vector3(-1.27,0,0));
+	expect(camera.getWorldPosition(new T.Vector3()).distanceTo(objective)).toBeLessThan(1e-6);
+	const axis=new T.Vector3(-1,0,0).transformDirection(tube.matrixWorld);
+	expect(camera.getWorldDirection(new T.Vector3()).dot(axis)).toBeCloseTo(1,8);
+	const renderer={getPixelRatio:()=>1} as T.WebGLRenderer;
+	function gain(view:T.Camera) {
+		sky.points.onBeforeRender(renderer,new T.Scene(),view,sky.points.geometry,sky.points.material,new T.Group());
+		return sky.uniforms.stellarGain.value;
+	}
+	expect(gain(camera)).toBeGreaterThan(1);
+	expect(gain(new T.PerspectiveCamera())).toBe(1);
+	leaveEyepiece(camera);
+	expect(gain(camera)).toBe(1);
 });

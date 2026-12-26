@@ -1,3 +1,5 @@
+import { hingedLeaf, type HingeSound } from './house-door.js';
+import { oakLeafMass } from './door-mechanics.js';
 import { visitorLayer } from './visitor-layer.js';
 import { closedCase, letterFrontBoard } from './book-binding.js';
 import * as T from 'three';
@@ -309,6 +311,7 @@ export function fitRegisterCabinet(w: SceneWorkshop, targets: T.Object3D[], acce
 			turned = false;
 			setTurned(false);
 			open = false;
+			for(const hinge of hinges) hinge.setOpen(false,true);
 			angle = 0;
 		}
 		if (key.visible !== !!owner) {
@@ -320,14 +323,18 @@ export function fitRegisterCabinet(w: SceneWorkshop, targets: T.Object3D[], acce
 		}
 		for (const book of books) book.update();
 	}
+	const span=width/2-.004;
+	const hinges=doors.map((leaf,i)=>hingedLeaf(leaf,i===0 ? -1.75 : 1.75,{
+		width:span,mass:oakLeafMass(span,height-.005,.018),pivotHeight:height/2,kind:'cupboard',material:'timber',
+	}));
 	sync();
-	function advance(dt: number) {
+	function advance(dt:number,sound?:HingeSound) {
 		sync();
-		angle = T.MathUtils.damp(angle, open ? 1.75 : 0, 9, dt);
-		// Damping approaches the jamb asymptotically. Seat the doors before the key can turn.
-		if (!open && angle < 0.0001) angle = 0;
-		doors[0]!.rotation.y = -angle;
-		doors[1]!.rotation.y = angle;
+		for(const hinge of hinges) {
+			hinge.setOpen(open);
+			hinge.advance(dt,sound);
+		}
+		angle=1.75*(open ? Math.min : Math.max)(hinges[0]!.progress,hinges[1]!.progress);
 	}
 	return Object.assign(advance, {
 		activeJournal: () => activeJournal,

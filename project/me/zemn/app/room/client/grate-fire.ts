@@ -1,10 +1,11 @@
+import type { HearthRoom } from './country-house-plan.js';
 import { indexSurface } from './rigid-parts.js';
 import { fireSurface } from './fire-surfaces.js';
 import type { HearthDraught } from './wind.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
 
-export function buildGrateFire(w: SceneWorkshop, x: number, front: number) {
+export function buildGrateFire(w: SceneWorkshop, x: number, front: number, targets:T.Object3D[] = []) {
 	const position = new T.Vector3(x, 0.24, front + 0.055);
 	const iron = w.mat(0x353432);
 	for (const dx of [-0.24, 0.24])
@@ -93,8 +94,21 @@ export function buildGrateFire(w: SceneWorkshop, x: number, front: number) {
 		);
 	}
 	embers.addEventListener('dispose', () => maps.heat?.dispose());
+	const flame = flameMaterial();
+	const tongues = w.mesh(w.cube, flame, x, 0.359, position.z);
+	tongues.name = 'Coal fire';
+	tongues.scale.set(0.5, 0.38, 0.145);
+
+	const fire=fireController(position,tongues,embers,w.scene,new T.Vector3(x,.27,front+.042),
+		new T.Vector3(x,.04,front-.52),'Firelight');
+	const damper=grateDamper(w.scene,x+.20,.118,front-.048,iron,fire.setOpen);
+	targets.push(...damper.children);
+	return fire;
+}
+
+function flameMaterial() {
 	// Integrate moving wisps through a single small volume, sampled along each eye's ray.
-	const flame = new T.ShaderMaterial({
+	return new T.ShaderMaterial({
 		uniforms: {
 			time: { value: 0 },
 			strength: { value: 0 },
@@ -174,23 +188,54 @@ export function buildGrateFire(w: SceneWorkshop, x: number, front: number) {
                 #include <colorspace_fragment>
 			}`,
 	});
-	const tongues = w.mesh(w.cube, flame, x, 0.359, position.z);
-	tongues.name = 'Coal fire';
-	tongues.userData.emitsLight = true;
-	tongues.scale.set(0.5, 0.38, 0.145);
+}
 
-	const glow = new T.PointLight(0xff9c46, 0, 3.5, 0.7);
-	glow.name = 'Firelight';
-	glow.position.set(x, 0.27, front + 0.042);
-	glow.castShadow = false;
-	// The mouth admits firelight onto the hearthstone through the front bars.
-	const spill = new T.SpotLight(0xff9c46, 0, 3.5, 1.22, 0.6, 1);
-	spill.position.copy(glow.position);
-	spill.target.position.set(x, 0.04, front - 0.52);
-	w.scene.add(glow,spill,spill.target);
+function grateDamper(parent:T.Object3D,x:number,y:number,z:number,iron:T.Material,setOpen:(open:boolean)=>void) {
+	const pull=new T.Group();
+	pull.name='Grate draught control';
+	pull.position.set(x,y,z);
+	const handle=new T.Mesh(new T.SphereGeometry(.025,12,8),iron);
+	handle.scale.set(1.35,.68,.82);
+	pull.add(handle);
+	parent.add(pull);
+	let open=true;
+	pull.userData.operate=()=>{
+		open=!open;
+		handle.position.y=open ? 0 : -.02;
+		setOpen(open);
+	};
+	handle.userData.pressSwitch=pull.userData.operate;
+	return pull;
+}
+
+function fireController(position:T.Vector3,tongues:T.Mesh<T.BufferGeometry,T.ShaderMaterial>,
+	embers:T.MeshStandardMaterial,parent:T.Object3D,centre:T.Vector3,hearthstone:T.Vector3,name:string) {
+	// Both lobes originate in the flame and share its ray-traced visibility.
+	tongues.userData.emitsLight=true;
+	const glow=new T.PointLight(0xff9c46,0,3.5,.7);
+	glow.name=name;
+	glow.position.copy(centre);
+	const spill=new T.SpotLight(0xff9c46,0,3.5,1.22,.6,1);
+	spill.name=name+' hearth spill';
+	spill.position.copy(centre);
+	spill.target.position.copy(hearthstone);
+	parent.add(glow,spill,spill.target);
+	let open=true;
+	let radiance=0,emberRadiance=0;
+	const flame=tongues.material;
+	tongues.visible=false;
+	embers.emissiveIntensity=0;
 	let strength = 0;
 	return {
 		position,
+		source: glow, spill,
+		setOpen(value:boolean) {
+			open=value;
+			tongues.visible=open && strength>0;
+			glow.intensity=open ? radiance : 0;
+			spill.intensity=.75*glow.intensity;
+			embers.emissiveIntensity=open ? emberRadiance : 0;
+		},
 		advance(lit: boolean, dt: number, draught: HearthDraught) {
 			strength = T.MathUtils.damp(
 				strength,
@@ -202,17 +247,53 @@ export function buildGrateFire(w: SceneWorkshop, x: number, front: number) {
 			flame.uniforms.lean!.value.set(draught.leanX, draught.leanZ);
 			flame.uniforms.draw!.value = draught.draw;
 			const time = (flame.uniforms.time!.value += dt * (1 + 0.3 * draught.draw));
-			tongues.visible = strength > 0;
+			tongues.visible = open && strength > 0;
 			flame.uniforms.strength!.value = strength;
-			embers.emissiveIntensity =
+			emberRadiance =
 				strength * (1 + 0.18 * draught.heat) * (1.35 + 0.12 * Math.sin(time * 1.9));
-			glow.intensity =
+			embers.emissiveIntensity=open ? emberRadiance : 0;
+			radiance =
 				strength *
 				(1.6 + 0.22 * draught.heat +
 					0.23 * Math.sin(time * 7.1) +
 					0.13 * Math.sin(time * 12.7));
+			glow.intensity=open ? radiance : 0;
 			spill.intensity = glow.intensity * 0.75;
-			return strength;
+			return open ? strength : 0;
 		},
 	};
+}
+
+// Fit the same volumetric flame to the fuel bed of an existing open grate.
+export function houseGrates() {
+	const maps=fireSurface('coal');
+	const lump=new T.IcosahedronGeometry(1,1), box=new T.BoxGeometry();
+	const fires:(ReturnType<typeof fireController> & {room:Exclude<HearthRoom,'Study'>})[]=[];
+	function fit(room:Exclude<HearthRoom,'Study'>,parent:T.Group, x:number,bed:number,z:number,width:number,height:number,depth:number,placement?:T.Matrix4) {
+		const grate=new T.Group();
+		grate.position.set(-x,bed,z);
+		if(placement) grate.applyMatrix4(placement);
+		parent.add(grate);
+		const material=new T.MeshStandardMaterial({color:0xffffff,map:maps.skin,roughness:.95,emissive:0xffffff,emissiveMap:maps.heat});
+		const coal=new T.InstancedMesh(lump,material,27), pose=new T.Object3D();
+		for(let i=0;i<coal.count;i++){
+			pose.position.set(((i%9-4)+.17*Math.sin(3*i))*width/9,.014*Math.sin(i),
+				(Math.floor(i/9)-1)*depth*.27);
+			pose.rotation.set(i*.73,i*1.27,i*.31);
+			pose.scale.set(width*.075,.047+.008*Math.sin(i),depth*.24);
+			pose.updateMatrix();
+			coal.setMatrixAt(i,pose.matrix);
+		}
+		grate.add(coal);
+		const tongues=new T.Mesh(box,flameMaterial());
+		tongues.scale.set(width,height,depth);
+		tongues.position.y=height/2;
+		tongues.material.uniforms.time!.value=17.3*fires.length;
+		grate.add(tongues);
+		const fire=fireController(new T.Vector3(),tongues,material,grate,new T.Vector3(0,height*.54,-depth*.22),
+			new T.Vector3(0,-bed+.04,-depth/2-.52),parent.name+' firelight');
+		grateDamper(grate,width*.38,-.055,-depth*.56,new T.MeshStandardMaterial({color:0x423c33,metalness:.56,roughness:.48}),fire.setOpen);
+		fires.push(Object.assign(fire,{room}));
+	}
+	return {fit,fires};
 }

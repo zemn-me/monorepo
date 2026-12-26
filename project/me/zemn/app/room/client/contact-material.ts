@@ -9,6 +9,7 @@ export type ContactMaterial =
 	| 'drapery'
 	| 'leather'
 	| 'paper'
+	| 'stone'
 	| 'solid';
 
 export function soundsLike<M extends Material>(

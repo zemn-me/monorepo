@@ -1,16 +1,24 @@
-import { hallDepth, hallWidth, houseOrigin } from './country-house-plan.js';
+import { bakeChamberDecays } from './house-acoustics.js';
+import type { ChamberPartitions } from './chamber-visibility.js';
+import { type HouseBake } from './partition-bake.js';
+import { estateHeight as height } from './estate-height.js';
+import { fixtureGrid, diffuseTransportShader, fixtureShadowShader, chamberLight, locateAperture } from './house-lighting.js';
+import { fromEstate, librarySite, onEstate, siteYaw, skyYaw } from './estate-site.js';
+import { buildEstateLanterns, estateLamps, lanternLight, shadeTerrain, terrainVisibility } from './estate-lanterns.js';
+import { type HearthRoom, fromStudy, placeAroundStudy, storey, toStudy, surveyGLSL, axis, gableFront, hallWidth, groundFloor, hallDepth, houseOrigin, libraryPoint } from './country-house-plan.js';
 import { climateTransition } from './climate-transition.js';
 import { cloudShader, nightSky as nightSkyRenderer } from './night-sky.js';
 import { coverHalfSpan, fieldworkHalfSpan } from '#root/project/me/zemn/app/room/terrain/farway-relief.js';
 import { grazingHerd } from './grazing-herd.js';
-import { bankShelter, fieldSurvey, meadowGate, plantValley, stockGate, stockLaneSurvey, valleyHeight, woodlandShade } from './coly-landscape.js';
+import { chimneySmoke, buildValleyCottages } from './valley-cottages.js';
+import { valleyScale, bankShelter, fieldSurvey, meadowGate, plantValley, stockGate, stockLaneSurvey, woodlandShade } from './coly-landscape.js';
 import { seededRandom } from '#root/ts/math/random/seeded.js';
 import { solarGlare } from './solar-glare.js';
 import { captureReflectionFace } from './cube-reflection.js';
 import { branchWood } from './branch-wood.js';
 import { fruitShootLeaves, growEspalier, growFruitTree, orchardSpan } from './orchard-growth.js';
 import { fruitStore, fruitStoreYaw } from './fruit-store.js';
-import { plantBayHedge } from './bay-hedge.js';
+import { birdBath, flowerDrift, plantBayHedge, plantedBorder } from './bay-hedge.js';
 import { fieldHedges } from './field-hedge.js';
 import { studyViewDistance, studyWindows } from './room-dimensions.js';
 import { buildGardenEntrance, footOfSteps } from './garden-entrance.js';
@@ -21,15 +29,14 @@ import { ImprovedNoise } from 'three/addons/math/ImprovedNoise.js';
 import type { Wind } from './wind.js';
 import type { Climate } from './weather.js';
 
-const height = (x: number, z: number) => valleyHeight(x,z,
-	-0.74 +
-	0.12 * Math.sin(x * 0.3 + z * 0.14) +
-	0.07 * Math.cos(z * 0.47 - x * 0.23) +
-	0.98 * T.MathUtils.smoothstep(-z, 13, 31) +
-	Math.max(0, -z - 30) * (0.105 + 0.037 * Math.sin(x * 0.084 + z * 0.049)) +
-	Math.max(0, x - 25) * (0.10 + 0.05 * Math.cos(z * 0.11 + x * 0.06)));
-
 export interface GardenSurfaces {
+	washrooms?: readonly T.Object3D[];
+	houseBake?: HouseBake | undefined;
+	fixtureDepth?: Int32Array;
+	walnut?: T.Texture;
+	wallPaper?: T.Texture;
+	floorboards?: T.Texture;
+	bathroomPlate?: T.Texture;
 	grass: T.Texture;
 	fields: T.Texture;
 	hay: T.Texture;
@@ -100,7 +107,13 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 		}
 		return 0.86 + 0.36*T.MathUtils.smoothstep(-z,13,17) - 0.48*T.MathUtils.smoothstep(-z,-forkZ,35);
 	};
-	const paving = buildGardenEntrance(garden, height(footOfSteps.x, footOfSteps.y) + 0.045, surfaces.stone);
+	const building = new T.Group();
+	building.position.set(librarySite.x,0,librarySite.z);
+	building.rotation.y=-siteYaw;
+	garden.add(building);
+	const lanterns=buildEstateLanterns(building);
+	const porch=libraryPoint(axis,hallDepth+8);
+	const court=onEstate(porch.x,porch.z);
 	const grit = gravelSurface(random);
 	const grasses = surfaces.grass;
 	const store = fruitStore(garden, storeX, height(storeX, storeThreshold), storeThreshold, grit, surfaces);
@@ -186,6 +199,31 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 	function pastureHeight(x:number,z:number) {
 		return pastureComponent(locatePasture(x,z),vertices,1);
 	}
+	const {paving,interior} = buildGardenEntrance(garden, height(footOfSteps.x, footOfSteps.y) + 0.045, building,
+		(east,north)=>{
+			const point=libraryPoint(east,north);
+			const at=onEstate(point.x,point.z);
+			return pastureHeight(at.x,at.z);
+		},surfaces.walnut,surfaces.houseBake,surfaces.wallPaper,surfaces.bathroomPlate);
+	if(surfaces.floorboards) {
+		interior.boards.map=surfaces.floorboards;
+		interior.boards.color.setHex(0xc2ac92);
+	}
+	// Opaque walls screen the partitions from both library windows.
+	interior.visible=false;
+	// Three updates matrices even under invisible groups, including during
+	// shadow and reflection draws. Retain the hidden fittings' world poses
+	// until their parent moves, then refresh every child on re-entry.
+	const studyDoorLeaf=scene.getObjectByName('Study door');
+	const updateInteriorMatrices=interior.updateMatrixWorld;
+	const hiddenParentMatrix=new T.Matrix4();
+	let retainedInterior=false;
+	interior.updateMatrixWorld=function(force) {
+		if(!this.visible && retainedInterior && this.parent && hiddenParentMatrix.equals(this.parent.matrixWorld)) return;
+		updateInteriorMatrices.call(this,force || retainedInterior);
+		retainedInterior=!this.visible;
+		if(retainedInterior && this.parent) hiddenParentMatrix.copy(this.parent.matrixWorld);
+	};
 	// A straight footing and a pasture triangle are both linear. The greatest
 	// clearance along the footing occurs at an end or a crossed triangle edge.
 	function footClearance(a:T.Vector3,b:T.Vector3) {
@@ -213,6 +251,18 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 	}
 	const {season:colourWoods,thornFoliage,bankMesh,bankTufts,groundHeight} = plantValley(garden,pastureHeight,footClearance,surfaces.woodland,lawn.clone());
 
+	const cottages=buildValleyCottages(garden,pastureHeight,valleyScale);
+
+	const fireSmoke=new Map<HearthRoom,ReturnType<typeof chimneySmoke>>();
+	for(const [room,mouth] of interior.flueMouths) {
+		const plume=chimneySmoke([{mouth,scale:1}]);
+		plume.mesh.name=room+' chimney smoke';
+		building.add(plume.mesh);
+		fireSmoke.set(room,plume);
+	}
+	function advanceFireSmoke(room:HearthRoom,level:number,now:number,wind:Wind) {
+		fireSmoke.get(room)!.advance(now,wind,level,transition.current.daylight);
+	}
 	const advanceTrain = buildRailway(garden,pastureHeight);
 	const herd=treesBySpecies.cattle && grazingHerd(garden,treesBySpecies.cattle,groundHeight);
 
@@ -273,10 +323,10 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 		const mottling = 0.14 * Math.sin(0.65 * z + 2.7*x) + 0.08 * Math.sin(3.7*z + 7*x);
 		const wear = row>=spurStart || z>forkZ ? 0.21 : 0.03;
 		const coverage = shoulder === 1 ? 0 : 1;
-		const soilAtEdge = shoulder ** 1.8 * (0.40 + 0.13 * Math.sin(z * 2.3));
+		const soilAtEdge = shoulder ** 1.45 * (0.63 + 0.13 * Math.sin(z * 2.3));
 		const wheel = row>=spurStart || z>forkZ ? 0.13*Math.max(0,1-3*Math.abs(shoulder-1/3)) : 0;
-		wornPath.push(0.92 + wear + wheel + mottling*0.55 - soilAtEdge, 0.89 + wear + wheel + mottling*0.55 - soilAtEdge * 0.87,
-			0.84 + wear + wheel + mottling*0.55 - soilAtEdge, coverage);
+		wornPath.push(0.92 + wear + wheel + mottling*0.29 - soilAtEdge, 0.89 + wear + wheel + mottling*0.29 - soilAtEdge * 0.87,
+			0.84 + wear + wheel + mottling*0.29 - soilAtEdge, coverage);
 		const drift = shoulder ** 2 * (0.76 + 0.21 * Math.sin(row * 1.83 + i % 7));
 		color.setRGB(0.30 + drift * 0.53, 0.25 + drift * 0.59, 0.20 + drift * 0.65);
 		snowyPath.push(color.r, color.g, color.b, coverage);
@@ -296,6 +346,18 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 		gravel,
 		new T.MeshLambertMaterial({ map: surfaces.path, normalMap: surfaces.pathNormal, alphaMap: gravelMargin(), vertexColors: true, transparent: true, depthWrite: false })
 	);
+	walk.material.customProgramCacheKey=()=> 'compacted-gravel';
+	walk.material.onBeforeCompile=shader=>{
+		shader.fragmentShader=shader.fragmentShader.replace('#include <alphamap_fragment>',`
+			#include <alphamap_fragment>
+			float edge=abs(vAlphaMapUv.x-0.5)*2.;
+			float pressed=1.-smoothstep(0.22,0.48,edge);
+			float grit=fract(513.92*sin(dot(floor(vMapUv*43.),vec2(45.3,28.1))))-0.5;
+			diffuseColor.rgb=mix(diffuseColor.rgb,vec3(0.39,0.33,0.23),0.36*pressed);
+			diffuseColor.rgb*=1.+grit*0.39*(1.-smoothstep(0.017,0.062,length(fwidth(vMapUv))));
+			diffuseColor.a=mix(diffuseColor.a,1.,pressed);
+		`);
+	};
 	walk.name = 'Orchard gravel walks';
 	walk.receiveShadow = true;
 	garden.add(walk);
@@ -307,9 +369,40 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 	const birdPerches: T.Vector3[] = [];
 	const specimens: T.Group[] = [], seasonal: T.Mesh[] = [];
 	// The worked orchard gives way to taller standards on the field boundary.
+	// Keep the crown as well as the trunk outside the occupied plan.
+	function clearPlantingSite(x:number,z:number) {
+		const site=fromEstate(x,z);
+		const east=site.z-houseOrigin.z, north=site.x-houseOrigin.x;
+		const spread=4.5;
+		const local=toStudy(site.x,site.z);
+		const westRun=local.x-studyWindows[1].x;
+		if(westRun>0 && westRun<24 && Math.abs(local.z-studyWindows[1].z)<3.6+westRun*0.25) return false;
+		const southRun=studyWindows[0].z-local.z;
+		if(southRun>0 && southRun<16 && Math.abs(local.x-studyWindows[0].x)<2.9+southRun*0.22) return false;
+		return !groundFloor.rooms.some(([,w,s,e,n]) =>
+			east>w-spread && east<e+spread && north>s-spread && north<n+spread);
+	}
+	// Keep standards on the grass flanking the west approach. Project
+	// to the same curved centreline used to shade the carriage drive.
+	function driveVerge(x:number,z:number) {
+		const c=Math.cos(siteYaw), s=Math.sin(siteYaw);
+		const west=(x-court.x)*s-(z-court.z)*c;
+		const north=(x-court.x)*c+(z-court.z)*s;
+		const lane=16.5-4.1*T.MathUtils.smoothstep(west,5,19)-0.10*Math.max(0,west-19);
+		const shift=west>5 && west<65 && Math.abs(north-lane)<2.8 ? lane+3.6-north : 0;
+		return {x:x+shift*c,z:z+shift*s};
+	}
+	// Deciduous standards beyond the north gate frame the view out from the
+	// porch. Register their trunks and seasonal crowns with the other trees.
+	const gateStandards=([[-4.6,38,1.7,1.35],[3.8,42.8,-0.6,1.52],[-9.5,45.2,0.28,1.18]] as const)
+		.map(([offset,north,yaw,size])=>{
+			const site=libraryPoint(axis+offset,north);
+			const {x,z}=onEstate(site.x,site.z);
+			return [x,z,yaw,size] as const;
+		});
 	const plantingSites = {
-		apple: [[-4.4,-19.8,1.3,0.86],[13.8,7.6,-0.34,0.91]],
-		birch: [[7.3,-36,0.6,0.88],[8.0,-36.4,2.4,0.64],[-16,-47,2.4,0.62],[27,-29,1.3,0.81],[33,16,-1.5,0.74]],
+		apple: [[-10.4,-19.8,1.3,0.86],[25,-2,-0.34,0.91]],
+		birch: [...gateStandards,[7.3,-36,0.6,0.88],[8.0,-36.4,2.4,0.64],[-16,-47,2.4,0.62],[27,-29,1.3,0.81],[33,16,-1.5,0.74]],
 		spruce: [[-28,-52,1.8,0.91],[40,-14,0.6,0.69]],
 	} as const;
 	for (const species of ['apple','birch','spruce'] as const) {
@@ -324,12 +417,23 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 				}
 			});
 		}
-		for (const [x,z,yaw,size] of plantingSites[species]) {
+		for (const [u,v,yaw,size] of plantingSites[species]) {
+			const {x,z}=driveVerge(u,v);
+			if(!clearPlantingSite(x,z)) continue;
 			const tree = original.clone(true);
 			tree.position.set(x, groundHeight(x, z), z);
 			tree.scale.setScalar(size);
 			tree.rotation.y = yaw;
-			tree.traverse(node => { if (node instanceof T.Mesh && node.userData.orchardPart && node.userData.orchardPart !== 'wood') seasonal.push(node); });
+			tree.traverse(node => {
+				if(!(node instanceof T.Mesh)) return;
+				node.castShadow=true;
+				if(node.userData.orchardPart==='leaves' && species==='apple' && node.material.map) {
+					node.material.alphaTest=0.53;
+					node.material.userData.orchardLeaf=true;
+					node.material.alphaToCoverage=true;
+				}
+				if(node.userData.orchardPart && node.userData.orchardPart !== 'wood') seasonal.push(node);
+			});
 			garden.add(tree);
 			specimens.push(tree);
 			trunks.push(tree.position);
@@ -340,10 +444,11 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 	// Leave the west lawn open between its widely spaced standards.
 	for (let i = 0; i < 56; i++) {
 		const westOrchard = i >= 46;
-		const z = westOrchard ? -12 + random() * 36 : -10 - random() * 55;
-		const x = westOrchard ? 11 + random() * 21 : (random() - 0.5) * (18 - z * 0.65);
+		const v = westOrchard ? -12 + random() * 36 : -10 - random() * 55;
+		const u = westOrchard ? 11 + random() * 21 : (random() - 0.5) * (18 - v * 0.65);
+		const {x,z}=driveVerge(u,v);
 		if (
-			(!westOrchard && z > wallZ - 3.1) ||
+			(!westOrchard && z > wallZ - 3.1) || !clearPlantingSite(x,z) ||
 			specimens.some(tree => Math.hypot(tree.position.x - x, tree.position.z - z) < 4.9) ||
 			(z> -32 && z< -26 && x>0.8 && x<9.7) ||
 			Math.abs(x - orchardPathX(z)) < 3.3 || storeLane(x,z,3.6) ||
@@ -467,7 +572,7 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 			if (Math.abs(dx) < 4 && Math.abs(dz) < 4)
 				shade = Math.min(
 					shade,
-					1 - 0.46 * Math.exp(-(dx * dx + dz * dz) * 0.51)
+					1 - 0.53 * Math.exp(-(dx * dx + dz * dz) * 0.51) - 0.29*Math.exp(-(dx*dx+dz*dz)*3.4)
 				);
 		}
 		terrainContact.push(shade);
@@ -615,6 +720,15 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 	instanceBatch('Saddleback clay coping', cap,
 		new T.MeshLambertMaterial({ color: 0x967a69, map: grit }), copings);
 	const bark = new T.MeshLambertMaterial({color: 0x716051});
+	bark.customProgramCacheKey=()=> 'orchard-bark';
+	bark.onBeforeCompile=shader=>{
+		shader.fragmentShader=shader.fragmentShader.replace('#include <map_fragment>',`
+			vec3 p=cameraPosition-(vec4(vViewPosition,0.)*viewMatrix).xyz;
+			float furrow=sin(129.*p.x+103.*p.z+2.*sin(3.*p.y+14.*p.x));
+			float patches=cos(17.*p.x+22.*p.z+6.*p.y);
+			diffuseColor.rgb*=0.83+0.17*patches+0.22*furrow*(1.-smoothstep(0.3,1.,fwidth(furrow)));
+		`);
+	};
 	const chestnut=new T.MeshLambertMaterial({color:0x937e60});
 	const splitTimber=new T.CylinderGeometry(0.9,1,1,6);
 	instanceBatch('Orchard posts and gate returns',splitTimber,chestnut,postMatrices);
@@ -669,13 +783,13 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 			appleSprays=part.material.map;
 	});
 	const leaves=new T.MeshLambertMaterial({map:appleSprays??surfaces.woodland.leaf,
-		side:T.DoubleSide,alphaTest:0.29,alphaToCoverage:true});
+		side:T.DoubleSide,alphaTest:0.45,alphaToCoverage:true});
 	// Each annual shoot bends towards three sides of the bud. The Tevy
 	// apple atlas supplies the individual leaves and the gaps between them.
 	const blades:number[]=[], bladeUV:number[]=[], bladeFaces:number[]=[];
 	for(const [j,tile] of [0,4,8].entries()) {
 		const az=j*2.4, dx=Math.cos(az), dz=Math.sin(az), offset=blades.length/3;
-		for(const [t,rise,width] of [[0,0,0.15],[0.50,0.78,0.22],[1,1.18,0.23]] as const) {
+		for(const [t,rise,width] of [[0,0,0.12],[0.50,0.78,0.24],[1,1.18,0.15]] as const) {
 			for(const side of [-1,1]) {
 				const reach=t*(0.16+0.20*t);
 				blades.push(dx*reach-side*dz*width,rise+j*0.10,dz*reach+side*dx*width);
@@ -696,6 +810,7 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 	let crownStart = 0;
 	const closeLeaves=fruitShootLeaves();
 	const closeMaterial=new T.MeshLambertMaterial({vertexColors:true,side:T.DoubleSide});
+	leaves.userData.orchardLeaf=closeMaterial.userData.orchardLeaf=true;
 	const scatter = seededRandom(29381);
 	const green = new T.Color(0xe1e8c7), russet = new T.Color(0xd8a567), bud = new T.Color(0xdbeaab);
 	const tint = new T.Color();
@@ -726,7 +841,8 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 	const leafWind={value:new T.Vector2()};
 	let nextSway = 0, still = true;
 	function sway(now: number, wind: Wind) {
-		celestial.advance(now);
+		const climate=transition.current;
+		cottages.advanceSmoke(now,wind,climate.temp,climate.daylight);
 		herd?.advance(now);
 		const calm = Math.hypot(wind.x, wind.z) < 0.01;
 		if (now < nextSway || (calm && still)) return;
@@ -749,22 +865,150 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 	}
 
 	plantBayHedge(garden,gateX,wallZ,groundHeight,seededRandom(31841));
+	const borders=seededRandom(12731);
+	function rooted(x:number,z:number) {
+		return new T.Vector3(x,pastureHeight(x,z),z);
+	}
+	for(const side of [-1,1]) {
+		// Alternate drifts of high and low growth with breaks for maintenance.
+		const groups=side<0 ? [[0,4.7,1.61],[5.1,2.2,0.89],[7.7,6.3,1.27],[15,4.5,0.79]] as const
+			: [[0,2.9,0.93],[3.2,5.1,1.55],[9.6,4.9,0.84],[14.9,4.6,1.43]] as const;
+		for(const [start,length,height] of groups) {
+			plantedBorder(garden,length,(offset,across)=>{
+				const along=start+offset+0.14*Math.sin(offset*4.1+side);
+				const centre=wallZ-1.09-0.51*Math.sin(1.52*along+side)-0.32*Math.cos(along*0.61);
+				return rooted(gateX+side*(1.76+along),centre+across*(0.97+0.51*Math.sin(2.4*along+side)));
+			},borders,height);
+		}
+	}
+	for(const side of [-1,1]) {
+		for(const [east,north,span] of [[side>0 ? 7.18 : 6.12,1.53,2.58],[9.72,-1.33,7.76]] as const) {
+			plantedBorder(garden,span,(along,across)=>{
+				const p=libraryPoint(axis+side*(east+along),north+across+0.19*Math.cos(along*2.3));
+				const v=onEstate(p.x,p.z);
+				return rooted(v.x,v.z);
+			},borders);
+		}
+	}
+	plantedBorder(garden,14,(along,across)=>{
+		const p=libraryPoint(-4.15+across-0.38*Math.cos(along*1.46),hallDepth-7+along);
+		const v=onEstate(p.x,p.z);
+		return rooted(v.x,v.z);
+	},borders);
+	// Shrubs stand behind the lower flowers in staggered bays.
+	const bankGrowth=seededRandom(8126);
+	const westBank=seededRandom(2885);
+	for(const [start,north,span,size] of [[0.12,-0.41,3.74,1.14],[6.38,-1.04,3.28,1.52],[25.7,-1.5,4.5,1.69],[32.87,-1.48,3.5,1.22]] as const) {
+		plantedBorder(garden,span,(along,across)=>{
+			const p=libraryPoint(start+along,north+across+0.47*Math.sin(along*2.6));
+			const site=onEstate(p.x,p.z);
+			return rooted(site.x,site.z);
+		},westBank,size);
+	}
+	for(const [offset,span,reach,vigour] of [[-7.4,2.7,1.4,1.47],[-4.4,2,0.82,1.13],[1.8,3.7,1.5,1.45],[5.2,2.6,1.12,1.71]] as const) {
+		plantedBorder(garden,span,(along,across)=>{
+			const p=libraryPoint(-3.6-reach*Math.sin(Math.PI*along/span)+across,hallDepth+offset+along);
+			const v=onEstate(p.x,p.z);
+			return rooted(v.x,v.z);
+		},westBank,vigour);
+	}
+	for(const [centre,depth] of [[-13,1.34],[-9,1.76],[-4,1.27],[6.2,1.53],[12.8,1.21]] as const) {
+		plantedBorder(garden,2.9,(along,across)=>rooted(gateX+centre+along-1.45,wallZ+depth*1.77+across+0.54*Math.cos(along*2.1)),bankGrowth,1.51+0.32*Math.sin(centre));
+	}
+	// Drift low herbs out from the wall around the established shrubs.
+	const herbs=seededRandom(7829);
+	// Bring shrubs forward in loose groups at the ends of the long beds.
+	const thickets=seededRandom(7306);
+	for(const [east,north,span,depth] of [[57.8,18.6,5.7,1.54],[49.2,31.8,4.1,1.45],[38.8,8.14,4.6,2.1],[51.1,8.96,3.2,1.2],[58.3,7.64,5.8,2.2],[61.6,7.12,3.3,1.43],[59.4,6.88,2.14,0.87]] as const) {
+		plantedBorder(garden,span,(along,across)=>{
+			const point=libraryPoint(east+along,north+0.56*Math.cos(along*1.53)+across*depth);
+			const site=onEstate(point.x,point.z);
+			return rooted(site.x,site.z);
+		},thickets,depth);
+	}
+	// Kitchen herbs against the warm wall, with gaps to reach the
+	// scullery and narrow grass alleys between the long beds.
+	for(const [start,span,depth] of [[36.6,6.2,1.24],[43.8,3.4,0.8],[48,7.6,1.32],[57.1,5.9,1.04]] as const) {
+		plantedBorder(garden,span,(along,across)=>{
+			const point=libraryPoint(start+along,10.7-depth*0.58+across*depth+0.23*Math.sin(along+start));
+			const site=onEstate(point.x,point.z);
+			return rooted(site.x,site.z);
+		},herbs);
+	}
+	for(const [start,span,edge] of [[-8.88,1.8,-8.48],[-6.77,2.4,-8.51],[-7.79,2.7,-0.93]] as const) {
+		plantedBorder(garden,span,(along,across)=>rooted(start+along,edge+across+0.26*Math.cos(along*3.07)),herbs);
+	}
+	for(const [start,span,offset] of [[-15,3.2,1.8],[-6,3,1.56],[3.25,2.9,1.65],[9,4.3,1.91]] as const) {
+		plantedBorder(garden,span,(along,across)=>rooted(gateX+start+along,wallZ-offset+across+0.23*Math.cos(along*2.5)),herbs);
+	}
+	// Clumps of perennials below the hall lights and at the garden returns.
+	const drifts=seededRandom(1562);
+	for(const [east,north,span] of [[9,17.4,2.9],[12.5,17.8,2.4],[21.3,17.5,3.1],[25.2,17.2,1.8],
+		[9,2.15,3.1],[10.4,1.1,1.6],[24.8,1.4,2.6],[25.7,2.6,1.6]] as const) {
+		plantedBorder(garden,span,(along,across)=>{
+			const point=libraryPoint(east+along,north+across+0.28*Math.cos(3*along+east));
+			const site=onEstate(point.x,point.z);
+			return rooted(site.x,site.z);
+		},drifts);
+	}
+	// Low planting along the fuel store, leaving the cartway open.
+	for(const start of [36.8,42.7,48.9]) {
+		plantedBorder(garden,4.5,(along,across)=>{
+			const point=libraryPoint(start+along,31.74+across+0.12*Math.cos(2*along));
+			const site=onEstate(point.x,point.z);
+			return rooted(site.x,site.z);
+		},herbs);
+	}
+	// Continue the clipped field bank as a looser hawthorn margin.
+	for(let i=0;i<6;i++) {
+		plantedBorder(garden,3.54,(along,across)=>{
+			const point=libraryPoint(68.4+0.55*Math.sin(i+along*0.32)+across,10.5+i*3.2+along);
+			const site=onEstate(point.x,point.z);
+			return rooted(site.x,site.z);
+		},herbs);
+	}
+	// Follow the three free edges of the landing. Leave the handrail
+	// and the approach on its east side accessible.
+	plantedBorder(garden,6.2,(along,across)=>rooted(-9.18-0.27*along+across,-7.57+along),borders);
+	plantedBorder(garden,5.6,(along,across)=>rooted(-8.79+along,-7.87+across),borders);
+	// Set out the near garden on the window axes without obscuring the valley.
+	function lawnPoint(x:number,z:number) {
+		const site=fromStudy(x,z);
+		const at=onEstate(site.x,site.z);
+		return rooted(at.x,at.z);
+	}
+	const bloomSeed=seededRandom(1903);
+	const west=studyWindows[1].z+0.8;
+	birdBath(garden,lawnPoint(11,west),surfaces.stone);
+	const flowerBeds=[
+		flowerDrift(garden,6.7,(along,across)=>{
+			const theta=(along-3.35)/2.25;
+			return lawnPoint(11+(2.25+across)*Math.cos(theta),west+(2.25+across)*Math.sin(theta));
+		},bloomSeed),
+		flowerDrift(garden,5.7,(along,across)=>lawnPoint(0.85+along,-10.3+across-0.17*along+0.25*Math.cos(along)),bloomSeed),
+	];
 	const updateHedges = fieldHedges(garden,groundHeight,random);
 
 	// Fallen orchard leaves gather in the lee of the wall and along the gravel verge.
 	const bedAt = groundMeshSurface(gravel);
 	const pavingBounds = new T.Box3();
-	for (const flag of paving) pavingBounds.expandByObject(flag);
+	for (const flag of paving) {
+		flag.updateWorldMatrix(true,false);
+		pavingBounds.expandByObject(flag);
+	}
 	const underfoot = new T.Raycaster(new T.Vector3(),new T.Vector3(0,-1,0));
-	function surfaceAt(x:number,z:number) {
+	const surveyPosition=new T.Vector3();
+	function surfaceAt(localX:number,localZ:number) {
+		const {x,z}=garden.worldToLocal(surveyPosition.set(localX,0,localZ));
 		let surfaceY = groundHeight(x,z);
 		const bed=bedAt(x,z);
 		const gravelTop=bed.walkable>=surfaceY;
 		if(gravelTop) surfaceY=bed.walkable;
-		const deck=store.surfaceAt(x,z);
+		surfaceY+=garden.position.y;
+		const deck=store.surfaceAt(localX,localZ);
 		if(deck && deck.height>=surfaceY) return deck;
 		if(x>=pavingBounds.min.x && x<=pavingBounds.max.x && z>=pavingBounds.min.z && z<=pavingBounds.max.z) {
-			underfoot.ray.origin.set(x,pavingBounds.max.y+1,z);
+			underfoot.ray.origin.set(localX,pavingBounds.max.y+1,localZ);
 			const hit=underfoot.intersectObjects(paving,false).find(h=>h.face && h.face.normal.y>0);
 			if(hit && hit.point.y>=surfaceY) return {height:hit.point.y, material:'stone' as const};
 		}
@@ -772,9 +1016,27 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 	}
 	// Expose one selection target to the controls. The target is outside the
 	// render tree so ordinary scene traversal never triggers this extra ray.
+	function floorSurfaceAt(x:number,z:number,feet:number) {
+		const site=fromStudy(x,z);
+		// Preserve grade-to-threshold transitions elsewhere. In the sunken
+		// court a zero clamp would let a visitor skip several treads.
+		const y=feet+storey;
+		const surface=interior.floorSurfaceAt(site.x,site.z,site.z-houseOrigin.z<hallWidth ? Math.max(0,y) : y);
+		return surface && {height:surface.height-storey,material:surface.material};
+	}
+	function floorAt(x:number,z:number,feet:number) {
+		return floorSurfaceAt(x,z,feet)?.height;
+	}
 	const groundTarget=new T.Object3D();
 	const surfacesToPick:T.Object3D[]=[turf,bankMesh,walk,...paving,store.groundTarget];
 	groundTarget.raycast=(ray,hits)=>{
+		if(interior.visible) {
+			const floor=ray.intersectObject(interior,true).find(hit=>{
+				const {x,y,z}=hit.point;
+				return hit.face && hit.face.normal.y>0.99 && Math.abs(y-(floorAt(x,z,y) ?? Infinity))<0.001;
+			});
+			if(floor) hits.push({...floor,object:groundTarget});
+		}
 		const exposed=ray.intersectObjects(surfacesToPick,false).find(hit=>{
 			if(hit.object!==store.groundTarget && !(hit.face && hit.face.normal.y>0)) return false;
 			if(hit.object===walk && !(hit.uv1 && travelledGravel(hit.uv1.x))) return false;
@@ -956,31 +1218,54 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 	// without adding a second source of sunlight inside the room.
 	const gardenSun = new T.DirectionalLight(0x000000, 0);
 	gardenSun.name = 'Garden sun shadows';
-	gardenSun.target.position.set(0, 0, -16);
+	const focus=toStudy(-3,25);
+	gardenSun.target.position.set(focus.x,3-storey,focus.z);
 	gardenSun.castShadow = true;
 	// Centimetre-scale ironwork at the wicket disappears into a pasture-wide
-	// PCF kernel. Centre the retained map over the two nearest orchard rows.
-	gardenSun.shadow.mapSize.set(2048, 2048);
-	gardenSun.shadow.radius = 0.6;
-	Object.assign(gardenSun.shadow.camera, { left: -18, right: 18, top: 16, bottom: -16, near: 0.1, far: 94 });
+	// PCF kernel. Cover the east wing and orchard within the same shadow texture.
+	gardenSun.shadow.mapSize.set(3072, 3072);
+	gardenSun.shadow.radius = 0.42;
+	Object.assign(gardenSun.shadow.camera, { left: -42, right: 42, top: 40, bottom: -40, near: 0.1, far: 104 });
 	gardenSun.shadow.camera.updateProjectionMatrix();
-	gardenSun.shadow.normalBias = 0.006;
-	gardenSun.shadow.bias = -0.00015;
+	gardenSun.shadow.normalBias = 0.011;
+	gardenSun.shadow.bias = -0.00009;
 	gardenSun.shadow.autoUpdate = false;
 	grounds.add(gardenSun, gardenSun.target);
 	let shadowSeason = '', shadowLeafCover:number|undefined;
 	const shadowDirection = new T.Vector3();
 
-	const outdoorMaterials = new Set<T.MeshLambertMaterial | T.MeshBasicMaterial>();
+	const houseMaterials=new Set<T.Material>();
+	building.traverse(part=>{
+		if(part instanceof T.Mesh && part.material instanceof T.MeshStandardMaterial) houseMaterials.add(part.material);
+	});
+	shadeTerrain(turf,surfaces.fixtureDepth,fixtureGrid);
+	shadeTerrain(bankMesh,surfaces.fixtureDepth,fixtureGrid);
+	const {shader:houseLighting,texture:apertureLighting,depthRow,sourcePower,primaryOffset,setOpening,setLampPower,setRoomPower}=chamberLight(interior.windows,surfaces.fixtureDepth);
+	interior.userData.setLampPower=setLampPower;
+	interior.userData.setRoomPower=setRoomPower;
+	interior.userData.setEstatePower=lanterns.setPower;
+	for(const washroom of surfaces.washrooms ?? []) washroom.userData.setRoomPower=setRoomPower;
+	interior.curtainLighting.update=setOpening;
+	for(const [window,fraction] of interior.curtainOpenings) setOpening(window,fraction);
+	// The first GPU upload must include the complete architectural light atlas.
+	apertureLighting.clearUpdateRanges();
+	const outdoorMaterials = new Set<T.MeshLambertMaterial | T.MeshBasicMaterial | T.MeshStandardMaterial>();
 	garden.traverse(part => {
 		if (
 			part instanceof T.Mesh &&
-			(part.material instanceof T.MeshLambertMaterial || part.material instanceof T.MeshBasicMaterial)
+			(part.material instanceof T.MeshLambertMaterial || part.material instanceof T.MeshBasicMaterial || (part.material instanceof T.MeshStandardMaterial && (houseMaterials.has(part.material) || part.material.userData.masonry)))
 		)
 			outdoorMaterials.add(part.material);
 	});
+	for(const room of surfaces.washrooms ?? []) room.traverse(part=>{
+		if(part instanceof T.Mesh && part.material instanceof T.MeshStandardMaterial) {
+			houseMaterials.add(part.material);
+			outdoorMaterials.add(part.material);
+		}
+	});
 	// Linear radiance of the moonless sky. The same hemisphere is visible
 	// above the skyline, illuminates the ground and scatters through distant air.
+	const rainWet = interior.paneWetness;
 	const nightSky = { value: new T.Color() }, daylight = { value: 1 };
 	const gardenSolar = { value: new T.Vector3() }, beamColour = { value: new T.Color() };
 	const fieldImage={value:surfaces.fields}, fieldwork={value:surfaces.fieldwork}, haySeason={value:0};
@@ -989,9 +1274,24 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 	bankMesh.material.customProgramCacheKey = () => 'Devon bank facing';
 	thornFoliage.customProgramCacheKey=()=>'Hawthorn in wind';
 	for (const material of outdoorMaterials) {
+		const indoors=houseMaterials.has(material);
+		if(indoors) {
+			const originalKey=material.customProgramCacheKey();
+			material.customProgramCacheKey=()=>originalKey+'-house';
+		}
+		if(material.userData.exposed) {
+			const key=material.customProgramCacheKey();
+			material.customProgramCacheKey=()=>key+(material.userData.orchardLeaf ? '-leaf-snow' : '-snow');
+		}
 		const customize = material.onBeforeCompile.bind(material);
 		material.onBeforeCompile = (shader, renderer) => {
 			customize(shader, renderer);
+			if (material===walk.material || material===lawn || material.userData.exposed) {
+				shader.uniforms.rainWet=rainWet;
+				shader.fragmentShader='uniform float rainWet;\n'+shader.fragmentShader;
+			}
+			shader.uniforms.estatePower=lanterns.power;
+			shader.uniforms.roofPower=interior.userData.roofPower;
 			if(material===thornFoliage) {
 				shader.uniforms.leafWind=leafWind;
 				shader.vertexShader='uniform vec2 leafWind;\n'+shader.vertexShader.replace('#include <begin_vertex>',
@@ -1014,13 +1314,19 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 					${T.ShaderChunk.fog_fragment.replace('fogColor','exteriorHaze')}
 				#endif`);
 			if (material instanceof T.MeshBasicMaterial) {
-				// The only unlit ground surface is the herd's painted contact shade.
+				// Contact shading under furniture and cattle is unlit.
 				// Its daytime tint must not emit light against the moonless pasture.
 				shader.fragmentShader = 'uniform vec3 nightSky; uniform float daylight;\n' + shader.fragmentShader.replace(
 					'#include <opaque_fragment>', 'outgoingLight *= daylight;\n#include <opaque_fragment>'
 				);
 				return;
 			}
+			if(material.userData.exposed) {
+				shader.uniforms.bareSurface=exposedFields;
+				shader.fragmentShader='uniform float bareSurface;\n'+shader.fragmentShader;
+			}
+			shader.uniforms.houseApertures={value:apertureLighting};
+			const visibility=fixtureShadowShader(depthRow,!!surfaces.fixtureDepth,surfaces.fixtureDepth?.length);
 			shader.uniforms.gardenSolar = gardenSolar;
 			shader.uniforms.beamColour = beamColour;
 			shader.uniforms.daySky = daySky;
@@ -1028,13 +1334,108 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 				'#include <defaultnormal_vertex>',
 				'#include <defaultnormal_vertex>\nexteriorNormal = inverseTransformDirection(transformedNormal, viewMatrix);'
 			);
-			shader.fragmentShader = 'varying vec3 exteriorNormal; uniform float daylight, daySky; uniform vec3 nightSky, gardenSolar, beamColour;\n' + shader.fragmentShader.replace(
+			if(material instanceof T.MeshStandardMaterial) {
+
+				shader.uniforms.houseApertures={value:apertureLighting};
+				// Supply the local irradiance before Three evaluates its physical BRDF.
+				// The study and the rest of the house share specular, roughness,
+				// metalness, sheen and the filtered room environment.
+				if(material.userData.stoneRelief) {
+					shader.fragmentShader=shader.fragmentShader.replace('#include <normal_fragment_maps>',`
+						#include <normal_fragment_maps>
+						normal=normalize(normal-mat3(viewMatrix)*relief);
+					`);
+				}
+				if(material.userData.exposed) {
+					shader.fragmentShader=shader.fragmentShader.replace('#include <color_fragment>',`
+						#include <color_fragment>
+						float snow=(1.-bareSurface)*smoothstep(0.45,0.97,normalize(exteriorNormal).y);
+						diffuseColor.rgb=mix(diffuseColor.rgb,vec3(0.79,0.83,0.89),snow);
+						diffuseColor.rgb*=1.-.28*rainWet*smoothstep(.5,.97,normalize(exteriorNormal).y);
+					`).replace('#include <roughnessmap_fragment>',`
+						#include <roughnessmap_fragment>
+						roughnessFactor=mix(roughnessFactor,.22,rainWet*smoothstep(.5,.97,normalize(exteriorNormal).y));
+					`);
+				}
+				shader.fragmentShader=visibility+lanternLight(false)+houseLighting+
+					'varying vec3 exteriorNormal; uniform float daylight,daySky; uniform vec3 nightSky,gardenSolar,beamColour;\n'+
+					shader.fragmentShader.replace('void main() {',locateAperture+'void main() {')
+					.replace('#include <lights_fragment_begin>', `
+						vec3 world=cameraPosition-(vec4(vViewPosition,0.)*viewMatrix).xyz;
+						vec3 n=inverseTransformDirection(normal,viewMatrix);
+							float contact,windowWash,shaft;
+							vec3 lamps=roomLight(${surveyGLSL("world")},vec3(-n.x,n.y,n.z),vec3(-gardenSolar.x,gardenSolar.y,gardenSolar.z),shaft,contact,windowWash);
+					`+T.ShaderChunk.lights_fragment_begin
+						// Most study spotlights contribute exactly zero beyond their
+						// beam. Skip their BRDF, including fully shadowed fragments.
+						.replaceAll('RE_Direct( directLight,','if(any(notEqual(directLight.color,vec3(0.)))) RE_Direct( directLight,')
+						.replace(
+						'getDirectionalLightInfo( directionalLight, directLight );',
+						'getDirectionalLightInfo( directionalLight, directLight ); if(lamps.r>0.) directLight.color*=reededAperture ? shaft : min(1.,shaft);'
+					).replace(
+						'rectAreaLight = rectAreaLights[ i ];',
+						'rectAreaLight = rectAreaLights[ i ]; if(roofInterior) rectAreaLight.color=vec3(0.); else locateAperture(rectAreaLight,UNROLLED_LOOP_INDEX,-vViewPosition,n);'
+					).replace('RE_Direct_RectArea( rectAreaLight,',
+						'if(any(greaterThan(rectAreaLight.color,vec3(0.)))) RE_Direct_RectArea( rectAreaLight,'
+					)).replace('#include <lights_fragment_maps>', `
+						vec3 beforeEnvironment=irradiance;
+						#include <lights_fragment_maps>
+
+						if(daylight<0.45) irradiance+=estateLight(${surveyGLSL("world")},vec3(n.z,n.y,-n.x))*(1.-smoothstep(0.02,0.45,daylight));
+						{
+
+							if(lamps.r>0.) {
+								// Catalogue output is constant while the fitting is switched on.
+								vec3 sky=(roofInterior ? 0. : daySky)*vec3(0.87,0.94,1.)*(0.13*roomExposure*mix(.18,1.,roomSkyFraction)+windowWash/(1.+0.22*windowWash));
+								if(hallInterior || furnishedInterior || hearthShade<1.) {
+									reflectedLight.directDiffuse*=contact;
+									reflectedLight.directSpecular*=contact;
+								}
+								// Each installed source makes a continuous highlight across the surface.
+								for(int i=fixtureSpan.x-1;i<fixtureSpan.y;i++) {
+									vec4 lamp=fittedHighlight(i);
+									if(lamp.w<=0.) continue;
+									IncidentLight fixture;
+									fixture.direction=normalize(mat3(viewMatrix)*vec3(-lamp.x,lamp.y,lamp.z));
+									fixture.color=vec3(1.,0.74,0.48)*lamp.w/(0.18+dot(lamp.xyz,lamp.xyz));
+									fixture.visible=true;
+									ReflectedLight highlight=ReflectedLight(vec3(0.),vec3(0.),vec3(0.),vec3(0.));
+									RE_Direct_Physical(fixture,geometryPosition,geometryNormal,geometryViewDir,geometryClearcoatNormal,material,highlight);
+									reflectedLight.directSpecular+=highlight.directSpecular;
+								}
+								// The environment probe includes open sky. Reduce its diffuse
+								// and specular fill by the solid angle of sky visible locally.
+								{
+									float exposure=contact*(0.10+0.60*windowWash/(0.62+windowWash));
+									irradiance=contact*(PI*sky+lamps)+(irradiance-beforeEnvironment)*exposure;
+									radiance*=0.12+0.88*exposure;
+								}
+							} else {
+								vec3 site=${surveyGLSL("world")};
+								irradiance+=vec3(1.,.65,.35)*roomTransport(vec3(site.z-(${houseOrigin.z.toFixed(4)}),site.y,site.x-(${houseOrigin.x.toFixed(4)}))).x;
+							}
+						}
+						totalEmissiveRadiance*=roofInterior ? 1. : 1.-daylight;
+					`);
+				return;
+			}
+			const terrainShadows=material===lawn || material===bankMesh.material;
+			if(terrainShadows) {
+				const transport=diffuseTransportShader(depthRow,!!surfaces.fixtureDepth,surfaces.fixtureDepth?.length);
+				shader.vertexShader=transport+'\nvarying float terrainReturn;\n'+terrainVisibility+'attribute vec4 lampMask0,lampMask1,lampMask2;\n'+shader.vertexShader.replace(
+					'#include <begin_vertex>', '#include <begin_vertex>\ngroundLampMask[0]=lampMask0;groundLampMask[1]=lampMask1;groundLampMask[2]=lampMask2;').replace('#include <project_vertex>',`
+						#include <project_vertex>
+						vec3 site=${surveyGLSL('(modelMatrix*vec4(transformed,1.)).xyz')};
+						terrainReturn=roomTransport(vec3(site.z-(${houseOrigin.z}),site.y,site.x-(${houseOrigin.x}))).x;
+					`);
+			}
+			shader.fragmentShader = (terrainShadows ? 'varying float terrainReturn;\n'+terrainVisibility+lanternLight(true) : visibility+lanternLight(false))+'varying vec3 exteriorNormal; uniform float daylight, daySky; uniform vec3 nightSky, gardenSolar, beamColour;\n' + shader.fragmentShader.replace(
 				'#include <opaque_fragment>',
 				`float sunVisibility = 1.0;
 				#if defined(USE_SHADOWMAP) && NUM_DIR_LIGHT_SHADOWS > 0
 				#pragma unroll_loop_start
 				for ( int i = 0; i < NUM_DIR_LIGHT_SHADOWS; i ++ ) {
-					if (receiveShadow && dot(directionalLights[ i ].color, vec3(1.0)) == 0.0) {
+					if (${material.userData.reflectingPane ? "false" : "receiveShadow"} && dot(directionalLights[ i ].color, vec3(1.0)) == 0.0) {
 						DirectionalLightShadow shade = directionalLightShadows[ i ];
 						vec4 coord = vDirectionalShadowCoord[ i ];
 						vec2 uv = coord.xy / coord.w;
@@ -1047,15 +1448,35 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 				#endif
 				#if defined(FLAT_SHADED) || defined(USE_NORMALMAP_TANGENTSPACE)
 				vec3 n = inverseTransformDirection(normal * faceDirection, viewMatrix);
+				${material===lawn ? 'n=normalize(mix(n,exteriorNormal,0.72*turfBlend));' : ''}
 				#else
 				vec3 n = normalize(exteriorNormal);
 				#endif
+				${material.userData.exposed ? `
+					float snow=(1.0-bareSurface)*smoothstep(0.45,0.97,n.y);
+					diffuseColor.rgb=mix(diffuseColor.rgb,vec3(0.79,0.83,0.89),snow);
+				` : ''}
 				// Cosine-weighted fraction of the upper hemisphere seen by this face.
 				float skyView = 0.5 + 0.5 * clamp(n.y,-1.0,1.0);
-				outgoingLight = diffuseColor.rgb * (daySky * mix(vec3(0.30,0.28,0.23),vec3(0.80,0.89,1.0),0.5+0.5*n.y) + sunVisibility * beamColour * max(dot(n,gardenSolar),0.0));
+				outgoingLight = diffuseColor.rgb * (daySky * mix(vec3(0.30,0.28,0.23),vec3(0.80,0.89,1.0),0.5+0.5*n.y) + sunVisibility * beamColour * max(dot(n,gardenSolar),0.0) * ${material.userData.leadedPane ? '0.12' : '1.0'});
+				${material.userData.orchardLeaf ? 'outgoingLight+=diffuseColor.rgb*daySky*vec3(0.19,0.25,0.14)*skyView;' : ''}
+				${material===walk.material || material===lawn || (material.userData.exposed && !material.userData.orchardLeaf) ? `
+				// A wet film darkens the substrate and reflects more of the
+				// overcast sky at grazing angles. Only upward faces retain it.
+				float film=rainWet*smoothstep(.50,.97,n.y)*${material===lawn ? 'roadFilm' : '1.'};
+				float grazing=1.-abs(dot(normalize(vViewPosition),normal));
+				outgoingLight=outgoingLight*(1.-.37*film)+vec3(.71,.78,.83)*daySky*film*(.021+.979*pow(grazing,5.));
+				` : ''}
 				// Downward-facing surfaces receive the weaker ground bounce.
 				outgoingLight += clamp(diffuseColor.rgb,0.0,1.0) * nightSky * (1.0-daylight) * mix(0.14,1.0,skyView);
 				outgoingLight += totalEmissiveRadiance * (1.0-daylight);
+				${material instanceof T.MeshLambertMaterial ? `
+					vec3 sitePoint=cameraPosition-(vec4(vViewPosition,0.)*viewMatrix).xyz;
+					vec3 bounceSite=${surveyGLSL("sitePoint")};
+					float electricReturn=${terrainShadows ? 'terrainReturn' : `roomTransport(vec3(bounceSite.z-(${houseOrigin.z}),bounceSite.y,bounceSite.x-(${houseOrigin.x}))).x`};
+					outgoingLight+=(diffuseColor.rgb/PI)*vec3(1.,.65,.35)*electricReturn;
+					if(daylight<.45) outgoingLight+=(diffuseColor.rgb/PI)*estateLight(${surveyGLSL("sitePoint")},vec3(n.z,n.y,-n.x))*(1.-smoothstep(0.02,0.45,daylight));
+				` : ''}
 				#include <opaque_fragment>`
 			);
 			if (material===lawn || material===bankMesh.material) {
@@ -1070,6 +1491,11 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 					'#include <begin_vertex>','#include <begin_vertex>\nfieldSurvey=survey; fieldContact=skyContact; meadowGround=vec4(position.xz,stockLane.xy); fieldVerge=stockLane.z;').replace(
 					'#include <color_vertex>', '#include <color_vertex>\nif (haySeason > 0.0 && haySeason < 1.0) vColor.rgb = mix(vColor.rgb,cutColour,haySeason*exposedFields);');
 				shader.fragmentShader = `
+					float cartTrack(vec2 p,vec2 start,vec2 end) {
+						vec2 line=end-start;
+						float t=clamp(dot(p-start,line)/dot(line,line),0.,1.);
+						return length(p-start-t*line)-1.22;
+					}
 					float driveJunction(float a,float b) {
 						float shoulder=max(1.0-abs(a-b),0.0);
 						return min(a,b)-0.25*shoulder*shoulder;
@@ -1081,7 +1507,7 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 						vec4 grit=fract(sin(h)*43758.5453);
 						return mix(mix(grit.x,grit.y,f.x),mix(grit.z,grit.w,f.x),f.y)-0.5;
 					}
-				`+'varying float fieldContact, fieldVerge; varying vec4 fieldSurvey, meadowGround; uniform vec3 leyTone; uniform sampler2D fieldImage, fieldwork, hayImage, hayWork; uniform float exposedFields, haySeason;\n'+shader.fragmentShader.replace(
+				`+'float roadFilm=0.0; float turfBlend=0.0; varying float fieldContact, fieldVerge; varying vec4 fieldSurvey, meadowGround; uniform vec3 leyTone; uniform sampler2D fieldImage, fieldwork, hayImage, hayWork; uniform float exposedFields, haySeason;\n'+shader.fragmentShader.replace(
 					'#include <map_fragment>', `#include <map_fragment>
 					// A midspring observation retains field boundaries without long winter
 					// shadows. Unlit turf in shaded pixels still returns diffuse skylight.
@@ -1128,30 +1554,156 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 						float worn=(1.0-smoothstep(0.055,0.18+0.04*localGrain,wheel))*smoothstep(0.45,1.8,meadowGround.w);
 						diffuseColor.rgb=mix(diffuseColor.rgb,vec3(0.161,0.129,0.080)*localGrain*fieldContact,0.80*worn);
 					}
+					if(abs(meadowGround.x)<26.0 && abs(meadowGround.y)<32.0) {
+						float growth=gravelNoise(meadowGround.xy*0.43)+0.42*gravelNoise(meadowGround.xy*2.3);
+						float edgeFade=1.-smoothstep(0.77,1.,max(abs(meadowGround.x)/26.,abs(meadowGround.y)/32.));
+						diffuseColor.rgb*=1.+edgeFade*exposedFields*growth*vec3(0.45,0.32,0.17);
+					}
 					// Carry the gravel drive over the same triangles as the lawn so it
-					// follows the contours all the way from the turning circle to the gate.
-					if (meadowGround.y>6.0 && meadowGround.y<32.0 && exposedFields>0.0) {
-						vec2 court=meadowGround.xy-vec2(${houseOrigin.x-hallWidth/2},${houseOrigin.z+hallDepth+8});
-						float turn=abs(length(court*vec2(0.74,1.0))-5.7)-1.74;
-						float porch=max(abs(court.x)-2.3,abs(court.y+5.88)-1.79);
-						float t=clamp(court.x/65.0,0.0,1.0);
-						float bend=4.8*sin(t*4.8)-7.6*t*t;
-						float approach=max(abs(court.y-bend)-1.58,max(5.1-court.x,court.x-65.0));
-						float spur=max(abs(court.y-0.23*court.x)-1.4,max(-18.0-court.x,court.x+6.0));
-						float yard=max(abs(court.x+16.75)-2.3,abs(court.y+5.5)-2.9);
-						float edge=driveJunction(driveJunction(turn,porch),driveJunction(approach,driveJunction(spur,yard)));
+					// follows the contours all the way from the drive to the gate.
+					if (meadowGround.y>-32.0 && meadowGround.y<62.0) {
+						vec2 court=mat2(${Math.sin(siteYaw)},${Math.cos(siteYaw)},-${Math.cos(siteYaw)},${Math.sin(siteYaw)})*(meadowGround.xy-vec2(${court.x},${court.z}));
+						// The yard opens eastward onto a gravel return. Preserve the
+						// original turf inside the bench instead of the distant hay rows.
+						vec2 office=vec2(18.-court.x,24.+court.y);
+						vec2 limits=abs(office-vec2(50.,21.))-vec2(15.,13.);
+						float yardGrass=1.-smoothstep(0.,24.,length(max(vec2(0.),limits))+0.82*gravelNoise(office*0.54));
+						vec2 turf=office*mat2(0.37,0.51,-0.51,0.37);
+						vec2 warp=vec2(gravelNoise(turf),gravelNoise(turf.yx+2.7));
+						turfBlend=yardGrass;
+						float lawnTone=0.89+0.12*warp.x+0.17*gravelNoise(6.7*turf+1.9*warp)
+							+0.23*gravelNoise(office*mat2(8.7,-5.4,5.4,8.7)+warp);
+						float grassGrain=gravelNoise(office*vec2(25.,16.)+2.7*warp);
+						lawnTone*=0.92+0.17*grassGrain+0.11*gravelNoise(office*4.8);
+						float meadow=gravelNoise(office*0.21+warp*0.29);
+						lawnTone*=1.+0.31*meadow+0.16*gravelNoise(office*1.6+0.68*warp);
+						float shoulder=1.-smoothstep(8.,31.,length(max(vec2(0.),limits)));
+						diffuseColor.rgb*=1.+shoulder*(0.37*grassGrain+0.075*warp.x);
+						diffuseColor.rgb=mix(diffuseColor.rgb,vec3(0.09,0.132,0.046)*lawnTone*fieldContact,yardGrass*exposedFields);
+						// Pass through the central gate before turning west.
+						// Measure across one continuous centreline so verge and wheel
+						// wear never cross the joins between the straights and arc.
+						vec2 elbow=court-vec2(5.0,11.5);
+						float lane=court.y-16.5+4.1*smoothstep(5.0,19.0,court.x)+0.10*max(0.0,court.x-19.0);
+						float across=elbow.y<0. && elbow.x<0. ? -court.x :
+							(elbow.x<0. ? length(elbow)-5.0 : lane);
+						float approach=max(abs(across)-1.58,max(10.5-court.y,court.x-65.0));
+						float spur=max(abs(court.y+0.14*court.x)-1.35,max(-20.0-court.x,court.x+6.0));
+						float yard=max(abs(court.x+21.0)-2.8,abs(court.y-1.1)-2.4);
+						float edge=driveJunction(approach,driveJunction(spur,yard));
 						// Keep stone positions on the ground. Fade subpixel grains to their
 						// mean before they can sparkle as the viewer moves.
+						vec2 courtMouth=vec2(55.95,27.);
+						vec2 turnOut=vec2(57.6,28.2);
+						vec2 eastBend=vec2(57.45,33.97);
+						vec2 westBend=vec2(36.3,34.7);
+						float returnLane=cartTrack(office,turnOut,eastBend);
+						float crossLane=cartTrack(office,eastBend,westBend);
+						// Join the approach beyond the gate. The turnout curves
+						// clear of the coping before running along the north lawn.
+						vec2 fork=vec2(34.8,39.7);
+						float junction=cartTrack(office,westBend,fork);
+						float northLane=cartTrack(office,fork,vec2(12.95,40.5));
+						junction=driveJunction(junction,northLane);
+						float entry=cartTrack(office,courtMouth,turnOut);
+						edge=driveJunction(edge,driveJunction(driveJunction(entry,returnLane),driveJunction(crossLane,junction)));
+						// A narrow gravel walk from the west terrace steps,
+						// along the inside of the garden wall to the wicket.
+						// The garden wall runs on the orchard axes, oblique to the house.
+						vec2 wicket=vec2(${gateX},${wallZ+1.14});
+						vec2 bend=vec2(15.49,wicket.y);
+						float westWalk=min(cartTrack(meadowGround.xy,vec2(17.47,-2.99),bend),
+							cartTrack(meadowGround.xy,bend,wicket));
+						edge=min(edge,westWalk+0.59);
+						// Fan the orchard walk out to the straight steps beside the bay.
+						float apron=cartTrack(office,vec2(13.73,1.71),vec2(15.94,1.18));
+						edge=min(edge,apron);
 						float footprint=length(fwidth(court));
 						float fine=gravelNoise(court*31.0)*(1.0-smoothstep(0.012,0.058,footprint));
-						float coarse=gravelNoise(court*9.0)*(1.0-smoothstep(0.05,0.18,footprint));
+						float coarse=gravelNoise(court*16.0)*(1.0-smoothstep(0.05,0.18,footprint));
 						float drift=gravelNoise(court*1.8);
-						float wheel=min(abs(turn+1.02),min(abs(approach+0.86),abs(spur+0.68)));
+						float wheel=min(abs(approach+0.86),abs(spur+0.68));
+						wheel=min(wheel,abs(min(min(crossLane,returnLane),junction)+0.61));
+						edge+=0.083*warp.x+0.13*coarse;
 						float worn=(1.0-smoothstep(0.05,0.32,wheel+drift*0.12))*smoothstep(0.0,0.55,-edge);
 						float value=0.47+0.36*fine+0.21*coarse+0.09*drift-0.075*worn;
-						vec3 grit=vec3(value);
+						float verge=smoothstep(-0.55,-0.04,edge+0.14*drift);
+						vec3 grit=vec3(max(0.09,value*0.78+0.04*coarse+0.025*drift))*(1.-0.46*verge);
 						float cover=1.0-smoothstep(-0.13,0.12,edge+0.21*coarse+0.13*drift);
-						diffuseColor.rgb=mix(diffuseColor.rgb,grit*vec3(0.73,0.66,0.54)*fieldContact,cover*exposedFields);
+						diffuseColor.rgb=mix(diffuseColor.rgb,grit*vec3(0.77,0.65,0.52)*fieldContact,cover*exposedFields);
+						// The axial flag walk continues across the lawn to the gate.
+						float axial=max(abs(court.x)-1.06,abs(court.y-2.85)-7.85);
+						float crossWalk=max(abs(court.y-2.6)-0.87,abs(court.x)-15.9);
+						float path=min(axial,crossWalk);
+						vec2 course=vec2(court.x/0.71,court.y/0.58);
+						course.x+=0.5*mod(floor(course.y),2.);
+						vec2 flag=fract(course+0.013*coarse);
+						float ageing=fract(413.71*sin(dot(floor(course),vec2(5.72,13.36))));
+						// Filter each mortar bed separately at grazing angles. Derive
+						// the footprint before the discontinuous half-bond offset.
+						vec2 widthUV=fwidth(vec2(court.x/0.71,court.y/0.58));
+						vec2 gapUV=min(flag,1.-flag);
+						vec2 mortar=mix(1.-smoothstep(vec2(0.014),vec2(0.053),gapUV),vec2(0.067),
+							smoothstep(vec2(0.022),vec2(0.17),widthUV));
+						float joint=(1.-mortar.x)*(1.-mortar.y);
+						// Damp gravel scatters the reflection. Water on the flags
+						// retains a smoother sky image, broken at mortar joints.
+						roadFilm=exposedFields*max(.25*cover,(1.-smoothstep(-.025,.025,path))*joint*(.80+.28*drift+.12*ageing));
+						vec3 paving=vec3(0.42,0.37,0.30)*(0.38+0.45*joint+0.19*coarse+0.13*fine+0.18*drift+0.21*ageing);
+						diffuseColor.rgb=mix(diffuseColor.rgb,paving*(0.79-0.31*smoothstep(-0.24,0.,path))*fieldContact,exposedFields*(1.0-smoothstep(-0.025,0.025,path)));
+						vec2 tree=abs(court-vec2(13.775,5.07))-vec2(3.625,1.95);
+						// The library shadow map covers the orchard. Bake the
+						// blocked skylight along the more distant court footings.
+						float gate=max(abs(abs(court.x)-9.1)-6.9,abs(court.y-10.2)-0.6);
+						float wing=max(abs(abs(court.x)-13.84)-4.16,max(court.y+1.08,-office.y));
+						float bed=max(abs(abs(court.x)-13.8)-4.12,abs(office.y+1.)-0.43);
+						wing=min(wing,bed+0.31+0.38*drift);
+						float border=abs(abs(court.x)-9.1)-6.9;
+						float hedge=max(border,abs(court.y-11.0)-0.65);
+						vec2 pierEdge=abs(vec2(abs(court.x)-2.21,court.y-10.6))-0.505;
+						float pier=max(pierEdge.x,pierEdge.y);
+						diffuseColor.rgb*=mix(0.27,1.,smoothstep(-0.05,0.63,pier));
+						float offset=abs(court.x);
+						float cluster=min(abs(offset-3.6),min(abs(offset-7.9),abs(offset-13.8)));
+						float roots=length(vec2(max(0.,cluster-1.12),court.y-11.36))-0.24;
+						vec2 bank=meadowGround.xy-vec2(${gateX},${wallZ});
+						float shrubs=max(abs(abs(bank.x)-11.2)-9.58,abs(bank.y+0.62+0.17*sin(bank.x*1.52))-0.72);
+						float wallBase=max(abs(bank.x)-22.45,max(1.04-abs(bank.x),abs(bank.y)-0.14));
+						diffuseColor.rgb*=mix(0.31,1.,smoothstep(-0.03,0.93,wallBase+0.13*drift));
+						float vergeShade=max(abs(abs(office.x-18.)-13.96)-4.06,abs(office.y+1.12)-0.84);
+						float frontBed=max(abs(abs(office.x-18.)-13.96)-4.06,abs(office.y-${(gableFront+0.91).toFixed(3)})-0.72);
+						shrubs=min(shrubs,min(frontBed,vergeShade)+0.24*drift);
+						float bedOffset=abs(office.x-18.);
+						float clump=min(abs(bedOffset-10.9),min(abs(bedOffset-13.4),abs(bedOffset-16.7)));
+						shrubs=min(shrubs,length(vec2(clump,office.y-24.8))-0.98+0.19*drift);
+						vec2 landing=abs(meadowGround.xy-vec2(-6.06,-5.36))-vec2(2.55,2.14);
+						float terraceEdge=max(landing.x,landing.y);
+						float westPaving=max(abs(office.x+1.72)-1.72,abs(office.y-16.)-6.85);
+						float marginBed=min(min(terraceEdge,westPaving),min(max(abs(office.x-50.)-14.38,abs(office.y-14.6)-3.75),abs(office.x+0.55)+max(0.,abs(office.y-4.3)-4.)));
+						float hedgeBed=max(abs(abs(bank.x)-11.3)-9.25,abs(bank.y+0.37)-1.43-0.54*sin(bank.x*1.22));
+						marginBed=min(marginBed,hedgeBed+0.28*warp.x);
+						// Sweep the kitchen border out beneath both outer shrub groups.
+						vec2 herbBed=(office-vec2(61.8,8.7))/vec2(3.43,3.01);
+						vec2 herbReturn=(office-vec2(41.,9.5))/vec2(3.54,3.87);
+						float kitchenBed=max(abs(office.x-50.)-14.2,abs(office.y-10.9)-2.79-0.52*cos(office.x*0.49));
+						marginBed=min(marginBed,kitchenBed);
+						marginBed=min(marginBed,2.6*(min(length(herbBed),length(herbReturn))-1.));
+						float soilBand=(1.-smoothstep(-0.33,1.04,marginBed+0.64*drift+0.29*grassGrain-0.17*coarse))*smoothstep(-0.79,-0.47,westWalk);
+						diffuseColor.rgb=mix(diffuseColor.rgb,vec3(0.113,0.084,0.046)*(0.73+0.38*coarse+0.29*fine),soilBand*0.73*exposedFields);
+						terraceEdge=min(terraceEdge,westPaving);
+						float stores=max(abs(office.x-45.)-9.,abs(office.y-29.5)-1.5);
+						float kitchen=max(abs(office.x-50.)-14.,abs(office.y-14.6)-3.4);
+						float margin=0.43+0.18*sin(office.x*1.16)+0.19*gravelNoise(office*2.3);
+						float ironFoot=1.;
+						${estateLamps.filter(lamp=>!lamp.projection).map(lamp=>{
+							const base=onEstate(lamp.x,lamp.z);
+							return `ironFoot=min(ironFoot,length(meadowGround.xy-vec2(${base.x.toFixed(4)},${base.z.toFixed(4)})));`;
+						}).join('\n')}
+						diffuseColor.rgb*=mix(0.42,1.,smoothstep(0.06,0.53,ironFoot+0.04*drift));
+						float dampSoil=1.-smoothstep(-0.21,0.79,min(roots,shrubs)+0.32*drift);
+						diffuseColor.rgb=mix(diffuseColor.rgb,vec3(0.054,0.064,0.024)*(0.87+0.38*coarse),0.55*dampSoil*exposedFields);
+						float shadow=min(min(stores,kitchen)-1.42*margin,min(min(terraceEdge,shrubs),min(min(pier,roots),min(length(tree)-0.66,min(hedge,min(gate,wing))))));
+						diffuseColor.rgb*=mix(0.37,1.0,smoothstep(-0.21,1.23,shadow+0.09*coarse));
 					}
 					diffuseColor.rgb *= mix(vec3(1.0),leyTone,(0.42+0.58*fieldSurvey.w)*exposedFields);`);
 			}
@@ -1176,7 +1728,7 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 			}
 		};
 	}
-	const celestial = nightSkyRenderer();
+	const celestial = nightSkyRenderer(skyYaw);
 	const transition = climateTransition(celestial);
 	const uniforms = {
 		...celestial.uniforms,
@@ -1196,7 +1748,7 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 			depthWrite: false,
 			uniforms,
 			vertexShader: `varying vec3 sight; void main(){sight=position;vec4 p=projectionMatrix*vec4(mat3(viewMatrix)*position,1.);gl_Position=p.xyww;}`,
-			fragmentShader: `varying vec3 sight;uniform vec3 solar,nightSky,sunColor;uniform float day,warm,beam,night,solarRadius,solarVisibility,moonRadius,meteorLight;
+			fragmentShader: `varying vec3 sight;uniform vec3 solar,nightSky,sunColor;uniform float day,warm,beam,night,solarRadius,solarVisibility,moonRadius,lunarLux,meteorLight;
 		uniform vec3 moon,moonSun,moonNorth,meteorHead,meteorTail;
 		uniform sampler2D lunarAlbedo;
 		${cloudShader}
@@ -1239,7 +1791,7 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 		float clearSky=1.-cover;
 		// The near sides of clouds scatter ambient and lunar light. Use the
 		// same patch of cloud that attenuates each star behind it.
-		float moonlight=max(0.,moon.y)*(.5-.5*dot(moon,moonSun));
+		float moonlight=max(0.,moon.y)*lunarLux/.27;
 		vec3 cloudGlow=vec3(.012,.013,.015)*(.6+.8*field+2.*moonlight);
 		vec3 light=mix(nightSky+cover*cloudGlow,sky,day);
 		// Project the visible lunar hemisphere and light its surface from the Sun.
@@ -1286,6 +1838,10 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 	sky.renderOrder = -100;
 	sky.raycast = () => {};
 	garden.add(sky, celestial.points);
+	const origin=fromEstate(0,0);
+	garden.position.set(origin.x,0,origin.z);
+	garden.rotation.y=siteYaw;
+	placeAroundStudy(garden);
 	const fog = new T.Fog(new T.Color(), 14, 76);
 	scene.fog = fog;
 	// A window-height probe captures the same garden for refraction and polished fittings.
@@ -1314,14 +1870,38 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 	}
 	return {
 		target,
+		fixturePower(index:number):number {
+			if(index<estateLamps.length) return lanterns.power.value*(1-T.MathUtils.smoothstep(daylight.value,.02,.45));
+			if(index<primaryOffset) return interior.userData.roofPower.value;
+			return sourcePower[index]!;
+		},
+		apertureLighting,
 		glare,
+		setHouseReflection(texture:T.Texture) {
+			for(const material of houseMaterials) if(material instanceof T.MeshStandardMaterial)
+				material.envMap=texture;
+		},
 		advanceTrain,
+		estatePower:lanterns.power,
+		advanceSky:celestial.advance,
 		transition,
-		terrainHeight: groundHeight,
-		birdPerches,
+		acousticRooms:surfaces.houseBake?.acoustics ?? bakeChamberDecays(interior),
+		wallLoss:(interior.userData.chamberPartitions as ChamberPartitions).acousticLoss(studyDoorLeaf && (()=>Math.abs(studyDoorLeaf.rotation.y)<.08)),
+		fires:interior.fires,advanceFireSmoke,
+		birdPerches:birdPerches.map(point=>garden.localToWorld(point.clone())),
+		terrainHeight(x:number,z:number) {
+			const point=garden.worldToLocal(surveyPosition.set(x,0,z));
+			return groundHeight(point.x,point.z)+garden.position.y;
+		},
 		groundTarget,
-		setPassage(open:boolean) {
-			const angle=open ? -Math.PI/2 : 0;
+		floorAt,floorSurfaceAt,
+		prepareFurnishings:interior.weaveCarpets,
+		setPassage(open:boolean,gateOpen=open, eye?:T.Vector3) {
+
+			garden.userData.houseVisible=open;
+			if(interior.visible!==open) interior.setOccupied(open);
+			if(open && eye) interior.showCasements(open,eye);
+			const angle=gateOpen ? -Math.PI/2 : 0;
 			if(gateLeaf.rotation.y===angle) return;
 			gateLeaf.rotation.y=angle;
 			nextFace=0;
@@ -1353,43 +1933,59 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 			renderer: T.WebGLRenderer,
 			sun: T.DirectionalLight,
 			skyLight: T.HemisphereLight,
-			refreshProbe: boolean
+			refreshProbe: boolean,
+			deferFirstProbe=false
 		) {
 			const {current: w, sun: direction} = transition;
+			cottages.lightWindows(w.day*1440+w.localHour*60+Math.floor(w.localMinute));
 			const darkness = 1 - T.MathUtils.smoothstep(direction.y, -.22, -.025);
 			const totality = 1 - T.MathUtils.smoothstep(uniforms.solarVisibility.value, 0, .02);
 			uniforms.night.value = Math.max(darkness, .35 * totality) * (1-.9*w.mist);
 			celestial.points.visible = uniforms.night.value > .002;
 			uniforms.day.value = w.daylight;
 			uniforms.cloud.value = w.cloud;
+			rainWet.value = w.kind==='rain' ? w.wet : 0;
 			uniforms.warm.value = w.twilight;
 			uniforms.sunColor.value.copy(sun.color);
 			uniforms.beam.value =
 				w.direct * T.MathUtils.smoothstep(direction.y, 0, 0.012);
 			uniforms.drift.value = ((date.getTime() / 3600000) % 4096) * 0.09;
-			sun.position
-				.copy(sun.target.position)
-				.addScaledVector(direction, 14);
-			sun.intensity = 4 * uniforms.beam.value * uniforms.solarVisibility.value;
+			// Reuse the shadowed directional light after sunset. Keep the Sun's
+			// true position and colour on the sky dome throughout twilight.
+			const moonlit=direction.y<=0 && uniforms.lunarLux.value>0;
+			const beamDirection=moonlit ? uniforms.moon.value : direction;
+			sun.position.copy(sun.target.position).addScaledVector(beamDirection,14);
+			if(moonlit) {
+				const transmission=1-T.MathUtils.smoothstep(w.cloud,.23,.78);
+				const twilight=1-T.MathUtils.smoothstep(direction.y,-.10,0);
+				sun.intensity=uniforms.lunarLux.value*transmission*twilight;
+				sun.color.setRGB(1,1,1);
+			} else sun.intensity=4*uniforms.beam.value*uniforms.solarVisibility.value;
 			glare.update(uniforms.beam.value*uniforms.solarVisibility.value);
 			// The registered light needs a complete comparison texture even in
 			// darkness. Once allocated, its depth only matters under direct sun.
 			if (sun.intensity === 0 && gardenSun.shadow.map) {
 				gardenSun.shadow.needsUpdate = false;
 				shadowLeafCover = undefined;
-			} else if (shadowDirection.distanceToSquared(direction) > 0.000004 || shadowSeason !== w.season || shadowLeafCover!==w.leafCover) {
-				gardenSun.position.copy(gardenSun.target.position).addScaledVector(direction, 48);
+			} else if (shadowDirection.distanceToSquared(beamDirection) > 0.000004 || shadowSeason !== w.season || shadowLeafCover!==w.leafCover) {
+				gardenSun.position.copy(gardenSun.target.position).addScaledVector(beamDirection, 52);
 				gardenSun.shadow.needsUpdate = true;
 				shadowSeason = w.season;
 				shadowLeafCover=w.leafCover;
-				shadowDirection.copy(direction);
+				shadowDirection.copy(beamDirection);
 			}
-			gardenSolar.value.copy(direction);
+			// A broad sun behind thin cloud softens the penumbra on the
+			// drive and lawn alike. Sample the same stored depth map.
+			const haze=T.MathUtils.smoothstep(w.cloud,0.08,0.72);
+			gardenSun.shadow.radius=0.42+7.3*haze;
+			gardenSun.shadow.intensity=1-0.48*haze;
+			gardenSolar.value.copy(beamDirection);
 			beamColour.value.copy(sun.color).multiplyScalar(sun.intensity / Math.PI);
 			daySky.value = w.daylight * (0.50 + 0.28 * w.cloud);
 			nightSky.value.setRGB(0.012, 0.018, 0.032).multiplyScalar(1 - 0.35 * w.cloud);
 			lawn.color.set(w.kind === 'snow' ? 0xe6e8e4 : 0xffffff);
 			const snowy = w.kind === 'snow';
+			for(const bed of flowerBeds) bed.visible=!snowy && (w.season==='Spring' || w.season==='Summer');
 			bales.visible=w.season==='Summer' && !snowy;
 			herd?.turnOut(!snowy && !(w.season==='Winter' && w.kind==='rain'));
 			exposedFields.value = snowy ? 0 : 1;
@@ -1428,6 +2024,10 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 			for (const mesh of seasonal) {
 				const cover = mesh.userData.orchardPart === 'fruit' ? w.autumn : w.leafCover;
 				mesh.visible = cover > 0;
+				if(mesh instanceof T.InstancedMesh) {
+					mesh.count=Math.round(mesh.instanceMatrix.count*cover);
+					continue;
+				}
 				const geometry = mesh.geometry;
 				const vertices = geometry.index?.count ?? geometry.getAttribute('position').count;
 				geometry.setDrawRange(0, 3 * Math.round(vertices * cover / 3));
@@ -1458,7 +2058,7 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 				Math.round(w.cloud * 30),
 			].join('/');
 			if (refreshProbe && previousProbe !== key) {
-				probeSun.position.copy(direction);
+				probeSun.position.copy(beamDirection);
 				probeSun.intensity = sun.intensity;
 				probeSun.color.copy(sun.color);
 				probeSky.color.copy(skyLight.color);
@@ -1466,7 +2066,7 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 				probeSky.intensity = skyLight.intensity;
 				nextFace = 0;
 				// Put a complete exterior in the window glass before the first frame.
-				if (!previousProbe) while (nextFace < 6) advanceReflection(renderer);
+				if (!previousProbe && !deferFirstProbe) while (nextFace < 6) advanceReflection(renderer);
 				previousProbe = key;
 			}
 		},

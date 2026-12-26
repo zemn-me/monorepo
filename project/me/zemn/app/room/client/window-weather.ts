@@ -1,8 +1,10 @@
+import { libraryPoint, mainStair, storey, toStudy } from './country-house-plan.js';
 import { seededRandom } from '#root/ts/math/random/seeded.js';
 import { cullGardenForViewer } from './garden-visibility.js';
 import { captureReflectionFace } from './cube-reflection.js';
 import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js';
 import { reflectionCentre, windowSill, windowHead } from './room-dimensions.js';
+import { createEstateRain } from './estate-rain.js';
 import { createSillRain } from './sill-rain.js';
 import type { Wind } from './wind.js';
 import type { buildSashWindow } from './sash-window.js';
@@ -87,7 +89,13 @@ export function buildWindowWeather(
 	// exterior probe belongs to the sash and cannot describe the room interior.
 	const roomReflection = new T.WebGLCubeRenderTarget(128, {type: T.HalfFloatType});
 	const roomProbe = new T.CubeCamera(0.10, 55, roomReflection);
-	roomProbe.position.set(reflectionCentre.x, reflectionCentre.y, reflectionCentre.z);
+	const houseReflection=new T.WebGLCubeRenderTarget(128,{type:T.HalfFloatType});
+	const houseProbe=new T.CubeCamera(0.1,55,houseReflection);
+	const studyProbe=new T.Vector3(reflectionCentre.x,reflectionCentre.y,reflectionCentre.z);
+	const stair=libraryPoint(mainStair.west+mainStair.width/2,mainStair.turn);
+	const landing=toStudy(stair.x,stair.z);
+	houseProbe.position.set(landing.x,1.61-storey,landing.z);
+	roomProbe.position.copy(studyProbe);
 	const snowGeometries: T.BufferGeometry[] = [];
 	function snowflakes({ opening }: (typeof windows)[number], index: number) {
 		const random = seededRandom(131 + 71 * index);
@@ -162,15 +170,30 @@ export function buildWindowWeather(
 	});
 	const captureCount = 6 + probes.length;
 	let reflectionKey = '', nextProbeCheck = 0, nextFace = captureCount;
+	let houseKey='', houseFace=6;
+	function updateHouseReflection() {
+		if(houseKey!==reflectionKey) {
+			houseKey=reflectionKey;
+			houseFace=0;
+		}
+		if(houseFace>=6) return false;
+		captureReflectionFace(renderer,scene,houseProbe,houseFace++);
+		if(houseFace===6) garden.setHouseReflection(houseReflection.texture);
+		return true;
+	}
 	function updateRoomReflection(now: number, initial = false) {
 		if (nextFace === captureCount) {
 			if ((!initial && transition.moving) || now < nextProbeCheck) return;
 			nextProbeCheck = now + 250;
+			// Refresh fixed architectural probes when their illumination changes.
 			const state = [Math.round(diffuseSky * 30), ...apertures.map(light => Math.round(light.width * 12)),
 				...windows.flatMap(window => window.lights.map(light => Math.round(light.hinge.rotation.y * 4))),
 				...lights.map(light => Math.round(light.intensity * 10)),
 				Math.round(transition.sun.x * 20), Math.round(transition.sun.z * 20)].join('/');
-			if (state === reflectionKey) return;
+			if (state === reflectionKey) {
+				if(garden.objects.userData.houseVisible) updateHouseReflection();
+				return;
+			}
 			reflectionKey = state;
 			nextFace = 0;
 		}
@@ -184,7 +207,7 @@ export function buildWindowWeather(
 			} finally {
 				scene.environment = environment;
 			}
-			if (++nextFace === 6) scene.environment = roomReflection.texture;
+			if (++nextFace === 6) scene.environment=roomReflection.texture;
 			return;
 		}
 		const probe = probes[nextFace - 6]!;
@@ -207,6 +230,8 @@ export function buildWindowWeather(
 	function primeReflection(now: number) {
 		for (let face = 0; face < captureCount; face++) updateRoomReflection(now, true);
 	}
+	const estateRain = createEstateRain(garden.estatePower);
+	scene.add(estateRain.mesh);
 	const sillRain = windows.map(window => createSillRain(window));
 	const { transition } = garden;
 	let climate: Climate, climateDate: Date;
@@ -217,16 +242,17 @@ export function buildWindowWeather(
 		now: number,
 		time: Parameters<typeof studyClimate.state>[2],
 		sky: Parameters<typeof studyClimate.state>[3],
-		season: Parameters<typeof studyClimate.state>[4] = 'Local'
+		season: Parameters<typeof studyClimate.state>[4] = 'Local',
+		deferFirstProbe=false
 	) {
 		climate = studyClimate.state(date, environment, time, sky, season);
 		climateDate = date;
 		transition.set(climate, now);
 		scene.userData.climate = climate;
-		if (!transition.moving) applyClimate();
+		if (!transition.moving) applyClimate(deferFirstProbe);
 	}
 	let diffuseSky = skyLight.intensity, uncovered = 1;
-	function applyClimate() {
+	function applyClimate(deferFirstProbe=false) {
 		const w = transition.current;
 		setWeatherInstruments(w);
 		directSunColour(sun.color,transition.sun.y,w.mist);
@@ -240,11 +266,13 @@ export function buildWindowWeather(
 			0.003 + 0.34 * w.daylight
 		);
 		scene.environmentIntensity = 1;
-		garden.update(climateDate, renderer, sun, skyLight, !transition.moving);
+		garden.update(climateDate, renderer, sun, skyLight, !transition.moving,deferFirstProbe);
 	}
-	function falling(now: number, elapsed: number, wind: Wind) {
+	function falling(now: number, elapsed: number, wind: Wind, studyEffects: boolean) {
 		const w = transition.current;
 		garden.sway(now, wind);
+		estateRain.update(now,elapsed,wind,w);
+		if (!studyEffects) return;
 		const lamp = Math.min(1, lights.reduce((sum, light) => sum + light.intensity, 0));
 		for (const update of sillRain) update(elapsed, w.kind === 'rain' ? w.wet : 0, w.daylight, lamp, wind);
 		for (const pane of rain) pane.update(elapsed, transition.current, wind);
@@ -253,8 +281,28 @@ export function buildWindowWeather(
 	return {
 		updateClimate,
 		primeReflection,
+		async prepareStudyReflections(now: number, yieldToBrowser: () => Promise<void>, prepareEntrance?: () => Promise<void>, onProgress?: (fraction:number)=>void) {
+			const units=1+6+probes.length+1; // garden, cube faces, sash views, screen programs
+			let completed=0;
+			const finished=()=>onProgress?.(++completed/units);
+			while (garden.advanceReflection(renderer)) await yieldToBrowser();
+			finished();
+			async function capture(count:number) {
+				for(let face=0;face<count;face++){
+					updateRoomReflection(now,true);
+					finished();
+					await yieldToBrowser();
+				}
+			}
+			// The sixth cube face installs the final environment map. Link the
+			// screen programs while the two sash cameras finish their renders.
+			await capture(6);
+			await Promise.all([Promise.resolve(prepareEntrance?.()).then(finished),capture(probes.length)]);
+		},
 		restoreLighting(now: number) {
 			garden.restoreLighting(renderer);
+			houseKey='';
+			houseFace=0;
 			reflectionKey = '';
 			nextProbeCheck = -Infinity;
 			nextFace = captureCount;
@@ -269,27 +317,35 @@ export function buildWindowWeather(
 			} else if (uncovered !== previousUncovered) {
 				garden.setWindowLight(skyLight, diffuseSky, uncovered);
 			}
-			apertures.forEach((light,i) => {
-				light.width = Math.max(0.001,widths[i]!);
-			});
+			apertures.forEach((light,i)=>{light.width=Math.max(0.001,widths[i]!);});
+			garden.advanceSky(now);
 			if (!garden.advanceReflection(renderer)) updateRoomReflection(now);
 			return transition.current;
 		},
 		falling,
 		cullGardenForViewer(viewer: T.Camera) {
-			cullGardenForViewer(renderer, scene, garden.objects, viewer, () => sun.shadow.needsUpdate || garden.sunShadow.needsUpdate ||
+			const studyVisible=cullGardenForViewer(renderer, scene, garden.objects, viewer, () => sun.shadow.needsUpdate || garden.sunShadow.needsUpdate ||
 				lights.some(light => (light instanceof T.SpotLight || light instanceof T.PointLight) && light.shadow.needsUpdate));
+			return () => garden.sunShadow.needsUpdate || studyVisible();
 		},
 		snowGeometries,
 		gardenShadow: garden.sunShadow,
+		solarGlare:garden.glare,
 		exterior: garden.target,
 		ground: garden.groundTarget,
 		setPassage: garden.setPassage,
+		prepareFurnishings:garden.prepareFurnishings,
+		advanceHouseReflection:updateHouseReflection,
 		advanceTrain: garden.advanceTrain,
 		terrainHeight: garden.terrainHeight,
+		fires:garden.fires,advanceFireSmoke:garden.advanceFireSmoke,
 		birdPerches: garden.birdPerches,
+		acousticRooms:garden.acousticRooms,wallLoss:garden.wallLoss,
 		surfaceAt: garden.surfaceAt,
-		solarGlare:garden.glare,
+		floorSurfaceAt: garden.floorSurfaceAt,
+		houseReflection,
+		fixturePower:garden.fixturePower,
+		apertureLighting:garden.apertureLighting,
 		reflections: [roomReflection, ...probes.map(probe => probe.target)],
 		get progress() {
 			return progress;

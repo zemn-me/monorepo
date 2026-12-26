@@ -1,4 +1,12 @@
-import { bathroomClear, bathroomEntry, type buildBathroom } from './bathroom.js';
+import { flushCistern } from './bathroom-plumbing.js';
+import type { DrawerMotion } from './drawer-runners.js';
+import type { ElevationCasement } from './casement-motion.js';
+import type { HouseDoor } from './house-door.js';
+import { attic, tower, libraryPoint, toStudy, fromStudy, storey, partitions, firstFloor, groundFloor, houseOrigin, openCourt } from './country-house-plan.js';
+import { onEstate } from './estate-site.js';
+import { eyepieceField, leaveEyepiece, sightThrough } from './telescope-optics.js';
+import type { buildObservatory } from './observatory.js';
+import { type buildBathroom, washroomAt } from './bathroom.js';
 import { visitorLayer } from './visitor-layer.js';
 import type { createLetterEditor } from './letter-editor.js';
 import { createTrackedStride, type StepMotion } from './walking-motion.js';
@@ -11,7 +19,7 @@ import type { buildWritingDesk } from './writing-desk.js';
 import type { buildBookcase } from './bookcase.js';
 import type { createBookHandling } from './book-handling.js';
 import type { StudyAudio } from './room-audio.js';
-import { blocksFootprint, bureauX, bureauZ, floorMaterialAt, shell } from './room-dimensions.js';
+import { doorCentre, blocksFootprint, bureauX, bureauZ, floorMaterialAt, shell } from './room-dimensions.js';
 import { contactMaterial } from './contact-material.js';
 import { holdHeatPumpRemote } from './heat-pump-remote.js';
 import { firstSolidHit } from './room-raycast.js';
@@ -20,8 +28,10 @@ import * as T from 'three';
 import type { buildGarden } from './garden.js';
 
 export function createRoomControls({
+	drawerMotion,
 	ground,
 	surfaceAt,
+	floorSurfaceAt,
 	curtainBlocksVisitor,
 	scene,
 	session,
@@ -51,12 +61,14 @@ export function createRoomControls({
 	rig: T.Group;
 	camera: T.PerspectiveCamera;
 	stage: HTMLElement;
+	drawerMotion?: DrawerMotion;
 	sound: StudyAudio;
 	targets: T.Object3D[];
 	floorTarget: T.Object3D;
-	upstairs?: () => ReturnType<typeof buildBathroom>;
+	upstairs?: (destination:string) => Omit<ReturnType<typeof buildBathroom>,'dispose'> | ReturnType<typeof buildObservatory>;
 	ground: T.Object3D;
 	surfaceAt: ReturnType<typeof buildGarden>['surfaceAt'];
+	floorSurfaceAt: ReturnType<typeof buildGarden>['floorSurfaceAt'];
 	curtainBlocksVisitor: (x: number, z: number) => boolean;
 	leave: () => void;
 	letter?: ReturnType<typeof createLetterEditor>;
@@ -77,32 +89,49 @@ export function createRoomControls({
 	let tracking = false;
 	let viewerAvailable = false;
 	let rigHeight = 0;
-	let onGardenGround = false;
 	// Controller selections happen between animation frames. Resolve the
 	// destination with the first visible viewer pose, including at startup.
 	let pendingRead: {time: number; open: () => void} | undefined;
 	function readReserved(time: number) {
 		return !!pendingRead && frameTime(time) >= pendingRead.time;
 	}
-	type Placement = {x: number; z: number; elevation: number; yaw?: number; footfall: boolean; seat?: (typeof seats)[number]};
+	type Placement = {seated?:boolean; x: number; z: number; elevation: number; yaw?: number; footfall: boolean; seat?: (typeof seats)[number]};
 	let doorway: Placement | undefined, destination: Placement | undefined;
 	let placementRevision = 0;
-	let bath: ReturnType<typeof buildBathroom> | undefined;
-	function enterDoorway() {
-		if (bath) {
-			bath.stop();
-			scene.add(rig);
-			bath = undefined;
+	let upperRoom: ReturnType<NonNullable<typeof upstairs>> | undefined;
+	let trackedSeat:Placement|undefined;
+	let feet=0;
+	function arrive(x:number,z:number,height:number) {
+		feet=height;
+		if (upperRoom && !upperRoom.supports(x,z)) {
+			upperRoom.stop();
+			upperRoom = undefined;
 		}
-		onGardenGround = false;
+		if (!upperRoom && upstairs) {
+			const site=fromStudy(x,z);
+			const name=washroomAt(site.x,site.z,height+storey);
+			if (name) {
+				upperRoom=upstairs(name);
+				upperRoom.room.visible=true;
+				feet=upperRoom.entry.elevation;
+			}
+		}
+		return feet;
+	}
+	function enterDoorway(fromLadder=false) {
+		feet=fromLadder ? attic.floor-storey : 0;
+		upperRoom?.stop();
+		upperRoom = undefined;
 		tracking = false;
 		occupiedSeat = undefined;
-		const eye = [-1.25, 1.65, shell.north - 0.70] as const,
-			at = [0.1, 1.35, -1.49] as const;
+		const site=libraryPoint(tower.east-1.17,tower.north);
+		const landing=toStudy(site.x,site.z);
+		const eye: [number,number,number]=fromLadder ? [landing.x,feet+1.61,landing.z] : [-1.25,1.65,shell.north-0.70];
+		const at: [number,number,number]=fromLadder ? [landing.x-1.17,eye[1],landing.z+2] : [0.1,1.35,-1.49];
 		if (session) {
 			destination = undefined;
 			doorway = {
-				x: eye[0], z: eye[2], elevation: 0,
+				x: eye[0], z: eye[2], elevation: feet,
 				yaw: Math.atan2(eye[0] - at[0], eye[2] - at[2]), footfall: false,
 			};
 		} else {
@@ -125,9 +154,13 @@ export function createRoomControls({
 	const viewer = session ? new T.Object3D() : camera;
 	if (session) rig.add(viewer);
 	const headings: {time: number; rotation: T.Quaternion}[] = [];
-	function footing(x:number,z:number) {
-		if (bath) return {height:bathroomEntry.elevation,material:'stone',outdoors:false} as const;
-		if(inHouse(x,z)) return {height:0,material:floorMaterialAt(x,z),outdoors:false} as const;
+	function footing(x:number,z:number,level=feet) {
+		if (upperRoom?.supports(x,z)) return {height:upperRoom.entry.elevation,material:upperRoom.floorMaterial,outdoors:false} as const;
+		// A landing may be directly above the study or another flight.
+		if(level>=-0.22 && level<storey-0.22 && inHouse(x,z))
+			return {height:0,material:floorMaterialAt(x,z),outdoors:false} as const;
+		const deck=floorSurfaceAt?.(x,z,level);
+		if(deck!==undefined) return {...deck,outdoors:false} as const;
 		return {...surfaceAt(x,z),outdoors:true};
 	}
 	const footOffset=new T.Vector3(), footOrientation=new T.Quaternion();
@@ -142,7 +175,7 @@ export function createRoomControls({
 		footSide = side === 1 ? -1 : 1;
 		x+=footOffset.x;
 		z+=footOffset.z;
-		if(!bath && !(session ? exploring() : walkingGrounds) && !inHouse(x,z)) return;
+		if(!upperRoom && !houseVisible() && !(session ? exploring() : walkingGrounds) && !inHouse(x,z)) return;
 		const floor=footing(x,z);
 		sound?.step({x,y:floor.height+0.012,z},floor.material,floor.outdoors,side,motion);
 	}
@@ -161,14 +194,14 @@ export function createRoomControls({
 	}
 	function placeTrackedViewer(move: Placement) {
 		occupiedSeat = move.seat;
+		trackedSeat=move.seated ? move : undefined;
 		const previous = rig.localToWorld(contact.copy(viewer.position));
 		const moved = Math.hypot(previous.x - move.x, previous.z - move.z) > 0.025;
 		if (move.yaw !== undefined) rig.rotation.y = move.yaw;
 		// Rotate the tracked offset with the destination yaw. The head,
 		// rather than the tracking origin, lands over the chosen spot.
 		contact.copy(viewer.position).applyQuaternion(rig.quaternion);
-		rig.position.set(move.x - contact.x, rigHeight + move.elevation, move.z - contact.z);
-		onGardenGround = !inHouse(move.x, move.z);
+		rig.position.set(move.x - contact.x, rigHeight + move.elevation-(move.seated ? 0.4 : 0), move.z - contact.z);
 		if (moved || move.yaw !== undefined) tracking = false;
 		if (move.footfall && moved) stepAt(move.x, move.z);
 	}
@@ -188,13 +221,16 @@ export function createRoomControls({
 		viewer.quaternion.set(q.x, q.y, q.z, q.w);
 		if (doorway || destination) {
 			if (doorway) placeTrackedViewer(doorway);
-			if (destination) placeTrackedViewer(destination);
+			if (destination) {
+				if (visiting()) destination.elevation=arrive(destination.x,destination.z,destination.elevation);
+				placeTrackedViewer(destination);
+			}
 			doorway = destination = undefined;
-		} else if(!bath && exploring()) {
+		} else if(visiting()) {
 			const foot=rig.localToWorld(contact.copy(localHead));
-			const outside=!inHouse(foot.x,foot.z);
-			if(outside || onGardenGround) rig.position.y=rigHeight+footing(foot.x,foot.z).height;
-			onGardenGround=outside;
+			const height=footing(foot.x,foot.z).height;
+			if(trackedSeat && Math.hypot(foot.x-trackedSeat.x,foot.z-trackedSeat.z)>0.32) trackedSeat=undefined;
+			rig.position.y=rigHeight+arrive(foot.x,foot.z,height)-(trackedSeat ? 0.4 : 0);
 		}
 		if (letter?.active) {
 			for (let i = 0; i < 2; i++) {
@@ -257,6 +293,99 @@ export function createRoomControls({
 	}
 	const exploring = () => desk.instruments.travel.value === 'Grounds';
 	let walkingGrounds = exploring();
+	const doors=new Set<HouseDoor>();
+	const studyDoor:HouseDoor|undefined=targets.find(part=>part.userData.houseDoor?.study)?.userData.houseDoor;
+	if(studyDoor) doors.add(studyDoor);
+	const eyePosition=new T.Vector3();
+	const houseVisible=()=>{
+		if(!studyDoor) return false;
+		const eye=session ? viewer.getWorldPosition(eyePosition) : camera.position;
+		return studyDoor.ajar || !inHouse(eye.x,eye.z) || Math.abs(feet)>0.2;
+	};
+	const visiting=()=>exploring() || houseVisible();
+	const walls=[groundFloor,firstFloor].map(plan=>partitions(plan).filter(({a,b})=>
+		!openCourt(a) && !openCourt(b) && !(a==='Stair' && b==='Hall')));
+	let fittingsReady=false;
+	const doorTargets:T.Object3D[]=[], casementTargets:T.Object3D[]=[], curtainTargets:T.Object3D[]=[];
+	const washrooms=new Map<HouseDoor,ReturnType<NonNullable<typeof upstairs>>>();
+	const cisterns:ReturnType<typeof flushCistern>[]=[];
+	const movingFittings=new Map<T.Object3D | ElevationCasement,(dt:number)=>boolean>();
+	const released=new Map<T.Object3D,number>();
+	function registerHouseFittings() {
+		if(fittingsReady) return;
+		fittingsReady=true;
+		scene.traverse(obj=>{
+			if(obj.userData.houseDoor && !obj.userData.houseDoor.study) {
+				doors.add(obj.userData.houseDoor);
+				doorTargets.push(obj);
+				targets.push(obj);
+			}
+			if(obj.userData.casementAt) { casementTargets.push(obj); targets.push(obj); }
+			if(obj.userData.action==='upstairs') targets.push(obj);
+			if(obj.name==='Seat cushions') targets.push(obj);
+			if(obj.parent?.name.endsWith('correspondence') && obj.userData.writeLetter) targets.push(obj);
+			if(obj.name==='Boot scraper') {
+				targets.push(obj);
+				obj.userData.useFitting=(point:T.Vector3)=>{
+					if(visiting() && point.distanceTo(ray.ray.origin)<=2) sound?.bootScrape(point);
+					return true;
+				};
+			}
+			if(obj.userData.flushBowl) {
+				const cistern=flushCistern(sound,obj,()=>obj.localToWorld(obj.userData.flushBowl.clone()));
+				cisterns.push(cistern);
+				for(const part of obj.children) {
+					targets.push(part);
+					part.userData.useFitting=(point:T.Vector3)=>{
+						if(visiting() && point.distanceTo(ray.ray.origin)<=2) {
+							cistern.start(point);
+							movingFittings.set(obj,cistern.advance);
+						}
+						return true;
+					};
+				}
+			}
+			const fitting=obj.parent;
+			if(fitting?.userData.outlet) {
+				const outlet=fitting.userData.outlet;
+				targets.push(obj);
+				obj.userData.useFitting=(point:T.Vector3)=>{
+					if(!visiting() || point.distanceTo(ray.ray.origin)>2) return true;
+					const {stream,valve}=outlet;
+					stream.visible=!stream.visible;
+					valve.rotation.y=stream.visible ? Math.PI/2 : 0;
+					outlet.voice?.stop();
+					const bottom=stream.getWorldPosition(new T.Vector3());
+					const spout=bottom.clone();
+					spout.y+=outlet.fall;
+					outlet.voice=stream.visible ? sound?.runningWater(spout,bottom,outlet.span,8) : undefined;
+					return true;
+				};
+			}
+			if(fitting?.userData.windowCurtain) curtainTargets.push(obj);
+			if(fitting?.userData.operate) {
+				targets.push(obj);
+				obj.userData.useFitting=(point:T.Vector3)=>{
+					if(!visiting() || point.distanceTo(ray.ray.origin)>2) return true;
+					const step=fitting.userData.windowCurtain ? fitting.userData.operate(sound?.curtain) :
+						fitting.userData.operate(point,drawerMotion,sound?.hinge);
+					if(step) movingFittings.set(fitting.userData.movementOwner ?? fitting,step);
+					return !!fitting.userData.windowCurtain;
+				};
+			}
+			if(obj.userData.call===undefined) return;
+			targets.push(obj);
+			obj.userData.useFitting=(point:T.Vector3)=>{
+				if(point.distanceTo(ray.ray.origin)>2) return true;
+				if(!released.has(obj)) released.set(obj,obj.position.y);
+				obj.position.y=released.get(obj)!-0.09;
+				sound?.tap(point,'fabric');
+				const board=scene.getObjectByName('Passage furnishings');
+				if(board) sound?.tap(board.localToWorld(new T.Vector3(-6.12-obj.userData.call*0.35,1.94,1.99)),'metal');
+				return true;
+			};
+		});
+	}
 	// A selection can withdraw an earlier placement before either is rendered.
 	// Resolve its access at the selection time, including delayed frame events.
 	let passageOrder = 0;
@@ -290,11 +419,30 @@ export function createRoomControls({
 		x > shell.east - 0.07 && x < shell.west + 0.07 && z >= shell.south - 0.07 && z <= shell.north + 0.07;
 	function withinGrounds(x: number, z: number) {
 		// Leave room to walk around the west meadow’s far bank at z = 34 m.
-		return Math.abs(x) <= 72 && z >= -75 && z <= 40;
+		const house=fromStudy(x,z);
+		const site=onEstate(house.x,house.z);
+		return Math.abs(site.x) <= 72 && site.z >= -75 && site.z <= 40;
 	}
-	function canStand(x: number, z: number) {
-		if (bath) return bathroomClear(x,z);
+	function canStand(x: number, z: number, elevation=feet) {
 		if (walkingGrounds) return withinGrounds(x, z);
+		for(const door of doors) if(door.blocks(x,elevation,z)) return false;
+		if(houseVisible()) {
+			const next=footing(x,z,elevation);
+			if(Math.abs(next.height-elevation)>0.24) return false;
+			if(Math.abs(elevation)<0.22 && Math.abs(z-shell.north)<0.36 && Math.abs(x-doorCentre)<0.22) return true;
+			if(Math.abs(elevation)>0.22 || !inHouse(x,z)) {
+				const site=fromStudy(x,z),east=site.z-houseOrigin.z,north=site.x-houseOrigin.x;
+				const level=Math.round(elevation/storey)+1;
+				for(const wall of walls[level] ?? []) {
+					if(wall.a==='Book passage' && wall.b==='Landing' && east>3.54) continue;
+					const along=wall.vertical ? north : east;
+					if(Math.abs((wall.vertical ? east : north)-wall.line)>0.27 || along<wall.low || along>wall.high) continue;
+					if(wall.door===undefined || Math.abs(wall.door-along)>0.27) return false;
+				}
+				return withinGrounds(x,z);
+			}
+		}
+		if (upperRoom) return upperRoom.clear(x,z);
 		return (
 			x >= shell.east + visitorRadius && x <= shell.west - visitorRadius &&
 			z >= southLimit(x) &&
@@ -304,10 +452,14 @@ export function createRoomControls({
 	}
 	function walk(point: T.Vector3, time: number, requiresGrounds: boolean) {
 		function targetFor(grounds: boolean) {
-			if (bath) return bathroomClear(point.x,point.z) ?
-				{x:point.x,z:point.z,elevation:bathroomEntry.elevation} : undefined;
+			// Walking can climb one riser at a time. A picked tread already
+			// identifies its storey, including where flights overlap in plan.
+			if(!grounds && houseVisible() && requiresGrounds && canStand(point.x,point.z,point.y))
+				return {x:point.x,z:point.z,elevation:footing(point.x,point.z,point.y).height};
+			if (upperRoom && !grounds) return upperRoom.clear(point.x,point.z) ?
+				{x:point.x,z:point.z,elevation:upperRoom.entry.elevation} : undefined;
 			if (grounds) return withinGrounds(point.x, point.z)
-				? {x: point.x, z: point.z, elevation: footing(point.x, point.z).height} : undefined;
+				? {x: point.x, z: point.z, elevation: footing(point.x, point.z,point.y).height} : undefined;
 			if (requiresGrounds) return;
 			const x = T.MathUtils.clamp(point.x, shell.east + visitorRadius, shell.west - visitorRadius);
 			const z = T.MathUtils.clamp(point.z, southLimit(x), shell.north - visitorRadius);
@@ -315,7 +467,8 @@ export function createRoomControls({
 		}
 		const eye = viewer.getWorldPosition(contact);
 		const underfoot = (target: ReturnType<typeof targetFor>) =>
-			!!target && !occupiedSeat && Math.hypot(eye.x - target.x, eye.z - target.z) <= 0.025;
+			!!target && !occupiedSeat && Math.abs(feet - target.elevation) <= 0.025 &&
+			Math.hypot(eye.x - target.x, eye.z - target.z) <= 0.025;
 		if (session) {
 			const target = targetFor(exploring());
 			if (target) destination = underfoot(target) ? undefined : {...target, footfall: true};
@@ -334,7 +487,8 @@ export function createRoomControls({
 			// another placement was shown since the click, return to its point.
 			if (displayedPlacement === placementRevision && (walkingGrounds ? stayInGrounds : stayInStudy)) return;
 			placementRevision++;
-			const {x, z, elevation} = target;
+			const {x, z} = target;
+			const elevation=walkingGrounds || houseVisible() ? arrive(x,z,target.elevation) : target.elevation;
 			occupiedSeat = undefined;
 			const moved = Math.hypot(camera.position.x - x, camera.position.z - z) > 0.025;
 			if (moved) desktop?.resetStride();
@@ -343,7 +497,7 @@ export function createRoomControls({
 		}, () => groundsAt(timestamp, order) ? stayInGrounds : stayInStudy);
 	}
 	function availableTarget(obj: T.Object3D) {
-		return obj !== spread && (obj !== ground || exploring()) && visible(obj);
+		return obj !== spread && (obj !== ground || visiting()) && visible(obj);
 	}
 	function visible(obj: T.Object3D) {
 		for (let p: T.Object3D | null = obj; p; p = p.parent)
@@ -351,7 +505,7 @@ export function createRoomControls({
 		return true;
 	}
 	function mechanismAtRay(time = performance.now()) {
-		if (bath || letter?.active || readReserved(time) || handset || reading.isReading) return null;
+		if (upperRoom || letter?.active || readReserved(time) || handset || reading.isReading) return null;
 		const hit = ray.intersectObjects(
 			targets.filter(availableTarget),
 			false
@@ -360,6 +514,7 @@ export function createRoomControls({
 		const data = hit.object.userData;
 		return data.chartDrawer ||
 			data.drawer !== undefined ||
+			(hit.object.parent?.userData.flushBowl && !blockedBySolid(hit,firstSolidHit(ray,scene,rig,held,floorTarget))) ||
 			data.action === 'globe' ||
 			data.action === 'lamp'
 			? hit
@@ -436,7 +591,32 @@ export function createRoomControls({
 		}
 		else if (!doorway && !destination) open();
 	}
+	let followTube:(()=>void)|undefined;
+	let stopObserving:(()=>void)|undefined;
+	let aimScope:((dx:number,dy:number)=>void)|undefined;
+	function observe(tube:T.Object3D) {
+		aimScope=(dx,dy)=>{
+			const radians=2*Math.tan(camera.fov*Math.PI/360)/(camera.zoom*Math.max(1,stage.clientHeight));
+			tube.userData.slew(dx*radians/Math.max(0.2,Math.cos(tube.rotation.z)),dy*radians);
+		};
+		const position=camera.position.clone(), orientation=camera.quaternion.clone(), zoom=camera.zoom;
+		stopObserving=()=>{
+			leaveEyepiece(camera);
+			camera.position.copy(position);
+			camera.quaternion.copy(orientation);
+			camera.zoom=zoom;
+			camera.updateProjectionMatrix();
+			followTube=undefined;
+			aimScope=undefined;
+			stopObserving=undefined;
+		};
+		followTube=()=>sightThrough(tube,camera);
+		followTube();
+		camera.zoom=Math.tan(camera.fov*Math.PI/360)/Math.tan(eyepieceField*Math.PI/360);
+		camera.updateProjectionMatrix();
+	}
 	function putDownBook() {
+		if(stopObserving) { stopObserving(); return true; }
 		if (handset) {
 			handset.putDown();
 			return true;
@@ -450,6 +630,23 @@ export function createRoomControls({
 		sound?.switchSound(obj.getWorldPosition(contact), false);
 		obj.userData.pressSwitch(time);
 	}
+	function swingCasement(hit:T.Intersection) {
+		if(hit.distance>2.5 || hit.instanceId===undefined) return;
+		const leaf:ElevationCasement=hit.object.userData.casementAt(hit.instanceId);
+		leaf.toggle();
+		movingFittings.set(leaf,dt=>leaf.advance(dt,sound?.hinge));
+		sound?.tap(hit.point,'metal');
+	}
+	function swing(door:HouseDoor,hit:T.Intersection) {
+		if(hit.distance>3) return;
+		if(door.toggle() && door.leaf.userData.washroom && upstairs)
+			washrooms.set(door,upstairs(door.leaf.userData.washroom));
+		const edge=door.latchPoint.clone();
+		movingFittings.set(door.leaf,dt=>door.advance(dt,(speed,event)=>{
+			if(event) sound?.doorHardware(door.leaf.localToWorld(edge.copy(door.latchPoint)),event==='seat',door.mechanics.width,door.mechanics.impactEnergy(speed),door.mechanics.mass);
+		},sound?.hinge));
+		tapSolid(hit);
+	}
 	function pick(
 		controller: T.Object3D | null = null,
 		selectedHit: T.Intersection | null = null,
@@ -457,16 +654,49 @@ export function createRoomControls({
 		pageTurn?: 1 | -1
 	) {
 		if (readReserved(time) || (session && !viewerAvailable)) return;
-		if (bath) {
-			const hit = ray.intersectObjects(bath.scene.children,true).find(({object}) =>
+		if(stopObserving) { stopObserving(); return; }
+		if(visiting()) registerHouseFittings();
+		if (upperRoom) {
+			const hit = ray.intersectObjects(upperRoom.room.children,true).find(({object}) =>
 				object instanceof T.Mesh && visible(object));
+			const casement=ray.intersectObjects(casementTargets.filter(visible),false)[0];
+			const door=ray.intersectObjects(doorTargets,false)[0];
+			const curtain=ray.intersectObjects(curtainTargets.filter(visible),false)[0];
+			if(curtain && curtain.distance<=2 && (!hit || curtain.distance<=hit.distance) &&
+				(!casement || curtain.distance<casement.distance) && (!door || curtain.distance<door.distance)) {
+				curtain.object.userData.useFitting(curtain.point);
+				return;
+			}
+			if(casement && (!hit || casement.distance<hit.distance) && (!door || casement.distance<door.distance)) {
+				swingCasement(casement);
+				return;
+			}
+			if(door && (!hit || door.distance<hit.distance)) {
+				swing(door.object.userData.houseDoor,door);
+				return;
+			}
+			if (!hit && visiting()) {
+				const outside=ray.intersectObject(ground,false)[0];
+				if (outside) walk(outside.point,time,true);
+			}
 			if (!hit) return;
-			if (hit.object.userData.action === 'study') {
-				if (session) enterDoorway();
-				else desktop?.placeAt(time,enterDoorway);
-			} else if (hit.object === bath.floor || hit.object.userData.action === 'mat') walk(hit.point,time,false);
+			if(hit.object.userData.pressSwitch && hit.distance<=2) {
+				pressSwitch(hit.object,time);
+				return;
+			}
+			if(hit.object.userData.acquire) {
+				if(hit.object.userData.acquire() && !session) observe(hit.object.parent!);
+			} else if(hit.object.userData.eyepiece) {
+				if(session) hit.object.userData.eyepiece();
+				else observe(hit.object.parent!);
+			}
+			else if (hit.object.userData.action === 'study' || hit.object.userData.action === 'descendLadder') {
+				const descend = () => enterDoorway(hit.object.userData.action === 'descendLadder');
+				if (session) descend();
+				else desktop?.placeAt(time,descend);
+			} else if (hit.object === upperRoom.floor || hit.object.userData.action === 'mat') walk(hit.point,time,false);
 			else {
-				hit.object.userData.useFitting?.();
+				hit.object.userData.useFitting?.(hit.point);
 				tapSolid(hit);
 			}
 			return;
@@ -503,18 +733,25 @@ export function createRoomControls({
 				letter.open(viewer);
 				return;
 			}
+			if(hit && !blocked && hit.object.userData.casementAt) {
+				swingCasement(hit);
+				return;
+			}
+			const door:HouseDoor|undefined=hit?.object.userData.houseDoor;
+			if(hit && !blocked && door) {
+				swing(door,hit);
+				return;
+			}
 			if (hit && !blocked && hit.object.userData.useFitting) {
 				if (hit.object.userData.useFitting(hit.point) !== true) tapSolid(solidHit);
 				return;
 			}
 			if (hit && !blocked && hit.object.userData.toggleCurtain) {
 				hit.object.userData.toggleCurtain();
-				sound?.tap(hit.point, 'drapery');
 				return;
 			}
 			if (hit && !blocked && hit.object.userData.toggleCabinet) {
-				if (hit.object.userData.toggleCabinet()) sound?.switchSound(hit.point, false);
-				else sound?.lockedDrawer(hit.point);
+				if (!hit.object.userData.toggleCabinet()) sound?.lockedDrawer(hit.point);
 				return;
 			}
 			const drawer = hit && drawers[hit.object.userData.drawer];
@@ -553,6 +790,35 @@ export function createRoomControls({
 			readSelection(obj, controller, time);
 			return;
 		}
+		if(obj instanceof T.InstancedMesh && obj.name==='Seat cushions' && hit.instanceId!==undefined && visiting()) {
+			// The cushion instance is also the seat anchor. Its local +X
+			// points toward the table even when the entire suite is rotated.
+			const pose=new T.Matrix4();
+			obj.getMatrixAt(hit.instanceId,pose);
+			const localZ=pose.elements[14];
+			pose.premultiply(obj.matrixWorld);
+			const centre=new T.Vector3().setFromMatrixPosition(pose);
+			const forward=new T.Vector3(1,0,0).transformDirection(pose);
+			const floor=centre.y-0.43;
+			const {x,z}=centre;
+			const board=obj.parent?.getObjectByName('Draughts')?.getWorldPosition(new T.Vector3());
+			const playing=board && Math.hypot(board.x-x,board.z-z)<1.1;
+			const bay=obj.parent?.name==='Hall furnishings' && localZ<0;
+			const lookAt=centre.clone().addScaledVector(forward,playing ? 0.96 : 3.8);
+			lookAt.y=floor+(playing ? 0.79 : 1.34);
+			if(bay) lookAt.z-=2.4;
+			if(session) {
+				destination={x,z,elevation:floor,seated:true,yaw:Math.atan2(x-lookAt.x,z-lookAt.z),footfall:false};
+			} else desktop?.placeAt(time,()=>{
+				if(!walkingGrounds && !houseVisible()) return;
+				placementRevision++;
+				occupiedSeat=undefined;
+				desktop?.stand();
+				camera.position.set(x,arrive(x,z,floor)+1.21,z);
+				camera.lookAt(lookAt);
+			});
+			return;
+		}
 		if (data.action === 'sit') {
 			const { x, z, angle, lookAt } = data.seat;
 			const seat = seats.find(seat => blocksFootprint(seat, x, z));
@@ -569,17 +835,18 @@ export function createRoomControls({
 		}
 		if (data.action === 'upstairs' && upstairs) {
 			const enter = () => {
-				bath = upstairs();
-				bath.scene.add(rig);
+				upperRoom = upstairs(data.destination);
+				feet=upperRoom.entry.elevation;
+				upperRoom.room.visible=true;
 				occupiedSeat = undefined;
 				placementRevision++;
 				if (session) {
-					destination = {...bathroomEntry,footfall:true};
+					destination = {...upperRoom.entry,footfall:true};
 				} else {
 					desktop?.stand();
-					const {x,z,yaw,elevation} = bathroomEntry;
+					const {x,z,yaw,elevation} = upperRoom.entry;
 					camera.position.set(x,1.61+elevation,z);
-					camera.rotation.set(-0.17,yaw,0,'YXZ');
+					camera.rotation.set(upperRoom.entry.pitch,yaw,0,'YXZ');
 					stepAt(x,z);
 				}
 			};
@@ -714,8 +981,8 @@ export function createRoomControls({
 				canStand,
 				(x, z) => {
 					if (occupiedSeat && !blocksFootprint(occupiedSeat, x, z)) occupiedSeat = undefined;
-					if (bath) return bathroomEntry.elevation;
-					return walkingGrounds && !inHouse(x, z) ? surfaceAt(x, z).height : 0;
+					if (walkingGrounds || houseVisible()) return arrive(x,z,footing(x,z).height);
+					return upperRoom?.entry.elevation ?? 0;
 				},
 				stepAt,
 				(key, repeating) => handset ? handset.key(key, button => pressSwitch(button, performance.now())) :
@@ -730,7 +997,7 @@ export function createRoomControls({
 				() => handset ? stage.dataset.remoteHelp : stage.dataset.readingHelp
 			);
 			letter?.onShortcut(() => {
-				if (bath) return;
+				if (upperRoom) return;
 				putDownBook();
 				desktop?.releaseForReading(performance.now());
 				letter.open(viewer);
@@ -810,6 +1077,15 @@ export function createRoomControls({
 					writing.gesture?.move?.(ray);
 				}
 				if (writing || letter?.active || readReserved(e.timeStamp)) return;
+				if(start && aimScope) {
+					if(start.panned || Math.hypot(e.clientX-start.x,e.clientY-start.y)>6) {
+						aimScope(e.clientX-start.lastX,e.clientY-start.lastY);
+						start.panned=true;
+						start.lastX=e.clientX;
+						start.lastY=e.clientY;
+					}
+					return;
+				}
 				if (start && Math.hypot(e.clientX - start.x, e.clientY - start.y) > 6 &&
 					(handset?.pan(e.clientX - start.lastX, e.clientY - start.lastY) ||
 						(reading.isReading && reading.panBook(e.clientX - start.lastX, e.clientY - start.lastY)))) {
@@ -877,7 +1153,9 @@ export function createRoomControls({
 					if (handset || letter?.active) return;
 					if (mechanism) {
 						const data = mechanism.object.userData;
-						if (data.chartDrawer) data.chartDrawer.open = dy > 0;
+						if(mechanism.object.parent?.userData.flushBowl) {
+							if(dy>6) data.useFitting(mechanism.point);
+						} else if (data.chartDrawer) data.chartDrawer.open = dy > 0;
 						else if (data.drawer !== undefined)
 							moveDrawer(mechanism, dy > 0, e.timeStamp);
 						else if (data.action === 'lamp' && dy > 0)
@@ -891,17 +1169,31 @@ export function createRoomControls({
 	}
 	return {
 		connect, putDownBook,
-		get bathroom() { return bath; },
+		get downstairs(){return feet < -1.35;},
+		get houseVisible(){return houseVisible();},
+		get upperRoom() { return upperRoom; },
 		get bookInUse() { return !!handset || !!pendingRead || !!pendingPickup || reading.isReading; },
 		get viewer() { return !session || viewerAvailable ? viewer : undefined; },
 		trackSteps,
 		advance(dt: number, elapsed: number, timestampMs: number) {
+			if(visiting()) registerHouseFittings();
 			if (handset?.advance(elapsed)) handset = undefined;
-			desktop?.advance(dt, elapsed, timestampMs);
+			for(const [fitting,step] of movingFittings) if(!step(dt)) movingFittings.delete(fitting);
+			for(const [door,room] of washrooms) {
+				if('preview' in room) room.preview(room===upperRoom || (door.ajar && visiting()));
+			}
+			for(const [pull,y] of released) {
+				pull.position.y+=(y-pull.position.y)*(1-Math.exp(-11*dt));
+				if(y-pull.position.y<0.001) { pull.position.y=y; released.delete(pull); }
+			}
+			if(followTube) followTube();
+			else desktop?.advance(dt, elapsed, timestampMs);
 			const last = passage.findLastIndex(change => change.time <= timestampMs);
 			if (last >= 0) passage.splice(0, last + 1);
 		},
 		disconnect() {
+			for(const cistern of cisterns) cistern.stop();
+			stopObserving?.();
 			handset?.close();
 			handset = undefined;
 			pointerEvents.abort();

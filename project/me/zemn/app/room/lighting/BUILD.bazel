@@ -1,7 +1,40 @@
 load("//bzl:rules.bzl", "bazel_lint")
-load("//js:rules.bzl", "js_test")
+
+# gazelle:resolve javascript ./diffuse.mjs //project/me/zemn/app/room/lighting:diffuse_mjs
+# gazelle:resolve javascript ./baker/visibility.mjs //project/me/zemn/app/room/lighting/baker:visibility_mjs
+# gazelle:resolve javascript ./trace/lamp-depth.js //project/me/zemn/app/room/lighting/trace
+# gazelle:resolve javascript ../client/architecture.js //project/me/zemn/app/room/client
+# gazelle:resolve javascript ../client/bathroom.js //project/me/zemn/app/room/client
+# gazelle:resolve javascript ../client/country-house-plan.js //project/me/zemn/app/room/client
+# gazelle:resolve javascript ../client/baked-local-lights.js //project/me/zemn/app/room/client
+# gazelle:resolve javascript ../client/study-fittings.js //project/me/zemn/app/room/client
+# gazelle:resolve javascript ../client/seasonal-gallery.js //project/me/zemn/app/room/client
+# gazelle:resolve javascript ../client/observatory.js //project/me/zemn/app/room/client
+# gazelle:resolve javascript ../client/country-house.js //project/me/zemn/app/room/client
+# gazelle:resolve javascript ../client/estate-height.js //project/me/zemn/app/room/client
+# gazelle:resolve javascript ../client/estate-site.js //project/me/zemn/app/room/client
+# gazelle:resolve javascript ../client/estate-lanterns.js //project/me/zemn/app/room/client
+# gazelle:resolve javascript ../client/period-bulbs.js //project/me/zemn/app/room/client
+# gazelle:resolve javascript ../client/house-lighting.js //project/me/zemn/app/room/client
+# gazelle:resolve javascript ../client/room-dimensions.js //project/me/zemn/app/room/client
+# gazelle:resolve javascript ../client/scene-workshop.js //project/me/zemn/app/room/client
+
+load("//js:rules.bzl", "js_binary", "js_library", "js_test")
 load("//ts:rules.bzl", "ts_project")
 load("//ts/remix:public_assets.bzl", "hashed_public_assets")
+
+js_binary(
+    name = "trace",
+    data = [
+        ":diffuse_mjs",
+        "//:node_modules/sharp",
+        "//:node_modules/three",
+        "//project/me/zemn/app/room/client",
+        "//project/me/zemn/app/room/lighting/baker:visibility_mjs",
+        "//project/me/zemn/app/room/lighting/trace",
+    ],
+    entry_point = "trace.mjs",
+)
 
 genrule(
     name = "bake",
@@ -14,23 +47,41 @@ genrule(
     cmd = """
         posters=()
         for poster in $(SRCS); do posters+=("$$PWD/$$poster"); done
-        BAZEL_BINDIR=$(BINDIR) $(execpath //project/me/zemn/app/room/lighting/trace:generate) "$${posters[@]}" > $@
+        BAZEL_BINDIR=$(BINDIR) $(execpath :trace) "$${posters[@]}" > $@
     """,
-    tools = ["//project/me/zemn/app/room/lighting/trace:generate"],
+    tools = [":trace"],
 )
 
 genrule(
     name = "bake_message",
     srcs = [":fixture-depth.bin"],
-    outs = ["fixture-depth.protobuf"],
-    cmd = "$(execpath //project/me/zemn/app/room/tools:bake_message) $< > $@",
+    outs = [
+        "fixture-depth-a.protobuf",
+        "fixture-depth-b.protobuf",
+        "fixture-depth-c.protobuf",
+        "fixture-depth-d.protobuf",
+        "fixture-depth-e.protobuf",
+        "fixture-depth-f.protobuf",
+        "fixture-depth-g.protobuf",
+        "fixture-depth-h.protobuf",
+    ],
+    cmd = "$(execpath //project/me/zemn/app/room/tools:bake_message) $< $(OUTS)",
     tools = ["//project/me/zemn/app/room/tools:bake_message"],
 )
 
 hashed_public_assets(
     name = "fixture_visibility",
     outs = ["assets.ts"],
-    assets = {":fixture-depth.protobuf": "fixtureDepth"},
+    assets = {
+        ":fixture-depth-a.protobuf": "fixtureDepthA",
+        ":fixture-depth-b.protobuf": "fixtureDepthB",
+        ":fixture-depth-c.protobuf": "fixtureDepthC",
+        ":fixture-depth-d.protobuf": "fixtureDepthD",
+        ":fixture-depth-e.protobuf": "fixtureDepthE",
+        ":fixture-depth-f.protobuf": "fixtureDepthF",
+        ":fixture-depth-g.protobuf": "fixtureDepthG",
+        ":fixture-depth-h.protobuf": "fixtureDepthH",
+    },
     public_dir = "sha256",
 )
 
@@ -43,13 +94,49 @@ ts_project(
 js_test(
     name = "depth_test",
     data = [
+        ":diffuse_mjs",
         ":fixture-depth.bin",
-        "//project/me/zemn/app/room/lighting/trace",
+        "//:node_modules/three",
+        "//project/me/zemn/app/room/client",
+        "//project/me/zemn/app/room/lighting/baker:visibility_mjs",
     ],
-    entry_point = "//project/me/zemn/app/room/lighting/trace:check-depth.js",
+    entry_point = "depth_test.mjs",
 )
 
 bazel_lint(
     name = "bazel_lint",
     srcs = ["BUILD.bazel"],
+)
+
+js_library(
+    name = "depth_test_mjs",
+    srcs = ["depth_test.mjs"],
+    deps = [
+        "//:node_modules/three",
+        "//project/me/zemn/app/room/client",
+        "//project/me/zemn/app/room/lighting:diffuse_mjs",
+        "//project/me/zemn/app/room/lighting/baker:visibility_mjs",
+    ],
+)
+
+js_library(
+    name = "trace_mjs",
+    srcs = ["trace.mjs"],
+    deps = [
+        "//:node_modules/sharp",
+        "//:node_modules/three",
+        "//project/me/zemn/app/room/client",
+        "//project/me/zemn/app/room/lighting:diffuse_mjs",
+        "//project/me/zemn/app/room/lighting/baker:visibility_mjs",
+        "//project/me/zemn/app/room/lighting/trace",
+    ],
+)
+
+js_library(
+    name = "diffuse_mjs",
+    srcs = ["diffuse.mjs"],
+    deps = [
+        "//:node_modules/three",
+        "//project/me/zemn/app/room/client",
+    ],
 )

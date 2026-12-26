@@ -59,27 +59,30 @@ export function hangWallArt(workshop: SceneWorkshop, arms: HTMLImageElement, hig
 		);
 	}).texture;
 	function frame(
-		x: number,
+		z: number,
 		y: number,
 		w: number,
 		h: number,
 		texture: T.Texture
 	) {
 		const mount = new T.Group();
-		mount.position.set(x, y, -3.293);
+		mount.name='Celestial chart';
+		mount.position.set(shell.west-0.037, y, z);
+		mount.rotation.y=-Math.PI/2;
 		workshop.scene.add(mount);
 		pictureFrame(workshop, mount, w, h, 0.036, false);
-		picture(x, y, mount.position.z + 0.009, w + 0.001, h + 0.001, texture);
+		const print=picture(0,0,0.009,w+0.001,h+0.001,texture);
+		mount.add(print);
 		hangFromRail(
 			workshop,
 			mount,
-			'south',
+			'west',
 			[-1, 1].map(
 				side => new T.Vector3(side * w * 0.42, h / 2 + 0.025, -0.029)
 			)
 		);
 	}
-	frame(-2.03, 1.6, 0.6, 0.79, chart);
+	frame(-1.83, 1.6, 0.6, 0.79, chart);
 
 	function hangPrint(kind: 'highgate' | 'highgateCat', texture: T.Texture<HTMLImageElement>,
 		x: number, z: number, wall: 'chimney' | 'east', width: number) {

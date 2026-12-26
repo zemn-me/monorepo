@@ -1,6 +1,6 @@
 import { seededRandom } from '#root/ts/math/random/seeded.js';
 import { branchWood } from './branch-wood.js';
-import { lastYearsWood } from './orchard-growth.js';
+import { fruitShootLeaves, lastYearsWood } from './orchard-growth.js';
 import * as T from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
@@ -13,6 +13,17 @@ const publicAssets: Readonly<Record<string, string>> = assets;
 function extendAppleSpurs(tree:T.Group, scaffold:T.Mesh[]) {
 	tree.updateMatrixWorld(true);
 	const tips:T.Vector3[] = [];
+	const shoots:T.Matrix4[]=[];
+	function leafOut(start:T.Vector3,end:T.Vector3) {
+		const growth=end.clone().sub(start);
+		const pose=new T.Object3D();
+		pose.position.copy(start);
+		pose.scale.set(0.61,growth.length(),0.61);
+		pose.quaternion.setFromUnitVectors(up,growth.normalize());
+		pose.rotateY(shoots.length*2.4);
+		pose.updateMatrix();
+		shoots.push(pose.matrix);
+	}
 	const wood=branchWood(4), random=seededRandom(3307);
 	const crownOrigin=new T.Vector3(0,0.7,0), up=new T.Vector3(0,1,0);
 	for(const branch of scaffold) {
@@ -35,18 +46,27 @@ function extendAppleSpurs(tree:T.Group, scaffold:T.Mesh[]) {
 			const direction=root.clone().sub(crownOrigin).normalize();
 			direction.y=0.05+0.72*random();
 			direction.applyAxisAngle(up,0.62*(random()-0.5)).normalize();
-			const {elbow}=lastYearsWood(wood,root,direction,0.017+0.012*random(),random);
+			const {elbow,tip}=lastYearsWood(wood,root,direction,0.017+0.012*random(),random);
+			leafOut(elbow,tip);
 			for(let j=0;j<2;j++) {
 				const side=direction.clone().applyAxisAngle(up,(j?1:-1)*(0.44+random()));
 				side.y+=0.32*random();
 				const at=root.clone().lerp(elbow,0.35+0.5*random());
-				lastYearsWood(wood,at,side.normalize(),0.007+0.004*random(),random);
+				const twig=lastYearsWood(wood,at,side.normalize(),0.007+0.004*random(),random);
+				leafOut(twig.elbow,twig.tip);
 			}
 		}
 	}
 	const growth=new T.Mesh(wood.geometry(),new T.MeshLambertMaterial({color:0x655240}));
 	growth.castShadow=growth.receiveShadow=true;
 	tree.add(growth);
+	const leaf=new T.MeshLambertMaterial({vertexColors:true,side:T.DoubleSide});
+	leaf.userData.orchardLeaf=true;
+	const foliage=new T.InstancedMesh(fruitShootLeaves(),leaf,shoots.length);
+	shoots.forEach((matrix,i)=>foliage.setMatrixAt(i,matrix));
+	foliage.userData.orchardPart='leaves';
+	foliage.receiveShadow=true;
+	tree.add(foliage);
 }
 
 // A leaf card carries several leaves facing different directions. Shade them

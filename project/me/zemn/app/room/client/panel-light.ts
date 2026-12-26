@@ -1,3 +1,4 @@
+import { electricFittings } from './period-bulbs.js';
 import { shell } from './room-dimensions.js';
 import { entryLightSwitch } from './light-switch.js';
 import * as T from 'three';
@@ -53,7 +54,7 @@ export function buildPanelLight(
 	fixture.add(diffuser);
 	const panelLight = new T.SpotLight(
 		0xffdfb0,
-		16 * 0.085 * 0.8,
+		electricFittings.instrument.intensity,
 		2,
 		0.94,
 		0.35

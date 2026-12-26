@@ -203,7 +203,7 @@ export function fruitStore(garden: T.Group, x: number, y: number, z: number, gra
 		store.worldToLocal(site.set(x,y,z));
 		for(const [index,bounds] of floorBounds.entries()) {
 			if(containsXZ(bounds))
-				return {height:y+bounds.max.y, material:index===0 ? 'wood' as const : 'stone' as const};
+				return {height:store.matrixWorld.elements[13]+bounds.max.y, material:index===0 ? 'wood' as const : 'stone' as const};
 		}
 	}
 	// The floor, raised plinth and sill are horizontal rectangles in the
@@ -213,7 +213,7 @@ export function fruitStore(garden: T.Group, x: number, y: number, z: number, gra
 	groundTarget.raycast=(ray,hits)=>{
 		if(ray.ray.direction.y>=0) return;
 		for(const bounds of floorBounds) {
-			plane.constant=-(y+bounds.max.y);
+			plane.constant=-(store.matrixWorld.elements[13]+bounds.max.y);
 			if(!ray.ray.intersectPlane(plane,site)) continue;
 			const distance=site.distanceTo(ray.ray.origin);
 			if(distance<ray.near || distance>ray.far) continue;

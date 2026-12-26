@@ -6,7 +6,10 @@ load("//ts:rules.bzl", "ts_project")
 py_binary(
     name = "bake_message",
     srcs = ["bake_message.py"],
-    visibility = ["//project/me/zemn/app/room/lighting:__pkg__"],
+    visibility = [
+        "//project/me/zemn/app/room/architecture:__pkg__",
+        "//project/me/zemn/app/room/lighting:__pkg__",
+    ],
 )
 
 py_binary(

@@ -1,5 +1,11 @@
+import { chimneySmoke, buildValleyCottages } from './valley-cottages.js';
+import { createEstateRain } from './estate-rain.js';
 import { singers } from './garden-birds.js';
 import { choosePerches } from './bird-propagation.js';
+import { prepareView } from './prepare-view.js';
+import { walkingPixelRatio } from './frame-budget.js';
+import { axis, porch, fromStudy, libraryPoint, mainStair, stairCrossHead, gardenFront, passage, toStudy, storey, houseOrigin, hallWidth, serviceEnd } from './country-house-plan.js';
+import { estateToStudy } from './estate-site.js';
 import { terrainEdge, diffractionLoss } from './train-propagation.js';
 import { trainSeconds } from './railway.js';
 import { gardenWindowView } from './garden-visibility.js';
@@ -19,6 +25,66 @@ import { getSeason } from '#root/ts/time/season.js';
 import { studyViewDistance } from './room-dimensions.js';
 import { bankShelter, fieldSurvey, meadowGate, outerSurveyRadius, valleyHeight, woodlandShade } from './coly-landscape.js';
 
+test('estate rain uses static geometry and shelters occupied rooms while leaving the court open', () => {
+	const {mesh,update}=createEstateRain();
+	const date=new Date('2026-06-21T12:00Z'), zone='Europe/London';
+	const environment={zone,season:getSeason(date,zone)};
+	const rain=studyClimate.state(date,environment,'Local','Rain');
+	const positions=mesh.geometry.getAttribute('position') as T.BufferAttribute;
+	const mask=mesh.material.uniforms.shelter!.value as T.DataTexture;
+	const region=mesh.material.uniforms.region!.value as T.Vector4;
+	const {width,height}=mask.image;
+	const data=mask.image.data as Uint8Array;
+	const sheltered=(east:number,north:number)=>data[Math.floor((north-region.y)*height/region.w)*width+
+		Math.floor((east-region.x)*width/region.z)]!;
+	expect(sheltered(18,3)).toBeGreaterThan(90); // Great Hall bay and observatory
+	expect(sheltered(3,4)).toBeGreaterThan(60); // study above drawing room
+	expect(sheltered(45,24)).toBe(0); // paved court open to the sky
+	update(1000,1/60,{x:2,z:0},rain);
+	expect(mesh.visible).toBe(true);
+	expect(mesh.geometry.drawRange.count).toBeGreaterThan(0);
+	update(1016,1/60,{x:3,z:1},rain);
+	expect(positions.version).toBe(0);
+	update(1032,1/60,{x:0,z:0},studyClimate.state(date,environment,'Local','Clear'));
+	expect(mesh.visible).toBe(false);
+});
+
+test('parallel shader preparation uses only drawables in the entrance view and preserves scene ownership',async()=>{
+	const scene=new T.Scene(), camera=new T.PerspectiveCamera(60,1,0.1,100);
+	const front=new T.Mesh(new T.BoxGeometry()), behind=front.clone(), otherLayer=front.clone();
+	front.position.z=otherLayer.position.z=-3;
+	behind.position.z=3;
+	otherLayer.layers.set(1);
+	const hidden=new T.Group();
+	hidden.visible=false;
+	hidden.add(front.clone());
+	const invisible=front.clone();
+	invisible.material=new T.MeshBasicMaterial({visible:false});
+	scene.add(front,behind,otherLayer,hidden,invisible);
+	const prepared:T.Object3D[]=[];
+	let parallel=true;
+	const renderer={
+		extensions:{has:()=>parallel},
+		compileAsync:async (batch:T.Object3D,view:T.Camera,lights:T.Scene)=>{
+			expect(view).toBe(camera);
+			expect(lights).toBe(scene);
+			batch.traverse(part=>prepared.push(part));
+		},
+	} as unknown as T.WebGLRenderer;
+	const signal=new AbortController().signal;
+	await prepareView(renderer,scene,camera,signal);
+	expect(prepared).toEqual([front]);
+	expect(front.parent).toBe(scene);
+	prepared.length=0;
+	hidden.visible=true;
+	await prepareView(renderer,scene,camera,signal,hidden);
+	expect(prepared).toEqual([hidden.children[0]]);
+	prepared.length=0;
+	parallel=false;
+	await prepareView(renderer,scene,camera,signal);
+	expect(prepared).toEqual([]);
+});
+
 function showClimate(garden: ReturnType<typeof buildGarden>, climate: ReturnType<typeof studyClimate.state>, date: Date,
 	sun = new T.DirectionalLight(), sky = new T.HemisphereLight()) {
 	garden.transition.set(climate, 0);
@@ -26,16 +92,23 @@ function showClimate(garden: ReturnType<typeof buildGarden>, climate: ReturnType
 	garden.update(date, {} as T.WebGLRenderer, sun, sky, false);
 }
 
-function plantedGarden() {
+function plantedGarden(frame: "survey" | "library" = "survey") {
 	const scene = new T.Scene();
 	const texture = new T.Texture();
-	const garden=buildGarden(scene, {apple:new T.Group(), birch:new T.Group(), spruce:new T.Group()}, {grass:texture,fields:texture,hay:texture,fieldwork:texture,haycut:texture,lunarAlbedo:texture,bankStone:texture,bankStoneNormal:texture,path:texture,grassNormal:texture,pathNormal:texture,boards:texture,slate:texture,stone:texture,wood:texture,brick:texture,brickNormal:texture,woodland:{bare:texture,leaf:texture,thorn:texture}});
+	const apple=new T.Group();
+	apple.name='Apple standard';
+	const garden=buildGarden(scene, {apple, birch:new T.Group(), spruce:new T.Group()}, {grass:texture,fields:texture,hay:texture,fieldwork:texture,haycut:texture,lunarAlbedo:texture,bankStone:texture,bankStoneNormal:texture,path:texture,grassNormal:texture,pathNormal:texture,boards:texture,slate:texture,stone:texture,wood:texture,brick:texture,brickNormal:texture,woodland:{bare:texture,leaf:texture,thorn:texture}});
+	// Field and orchard fixtures below are sampled in surveyed coordinates.
+	if(frame==="survey") {
+		garden.objects.position.setScalar(0);
+		garden.objects.rotation.y=0;
+	}
 	scene.updateMatrixWorld(true);
 	return {scene,garden};
 }
 
 test('the orchard seats the whole chorus on separate branches above the ground', () => {
-	const {garden} = plantedGarden();
+	const {garden} = plantedGarden("library");
 	const perches = choosePerches(garden.birdPerches,singers.map(([, ,x,z]) => [x,z]));
 	expect(new Set(perches).size).toBe(singers.length);
 	for (const perch of perches) {
@@ -61,13 +134,80 @@ test('orchard leaf-out follows local spring through UTC month boundaries in eith
 	}
 });
 
-test('the garden shadow waits for direct sun through a snowy minute and gate movement', () => {
+test('chimney smoke responds independently to the firing level of each grate',()=>{
+	const plumes=[0,1].map(x=>chimneySmoke([{mouth:new T.Vector3(x,12,0),scale:1}]));
+	const wind={x:3,z:-2};
+	for(const plume of plumes) plume.advance(0,wind,0,1);
+	plumes[0]!.advance(5000,wind,.8,1);
+	expect(plumes[0]!.mesh.visible).toBe(true);
+	expect(plumes[1]!.mesh.visible).toBe(false);
+	expect(plumes[0]!.mesh.material.uniforms.wind!.value.toArray()).toEqual([3,-2]);
+	plumes[0]!.advance(30000,wind,0,1);
+	expect(plumes[0]!.mesh.visible).toBe(false);
+});
+
+test('cottage smoke rises from all three stacks only during heating demand', () => {
+	const group=new T.Group();
+	const {advanceSmoke}=buildValleyCottages(group,()=>0,()=>1);
+	const smoke=group.getObjectByName('Cottage chimney smoke') as T.Mesh<T.BufferGeometry,T.ShaderMaterial>;
+	const mouths=smoke.geometry.getAttribute('position');
+	const stacks=new Set<string>();
+	for(let i=0;i<mouths.count;i++) {
+		expect(mouths.getY(i)).toBeCloseTo(7.3);
+		stacks.add(mouths.getX(i)+','+mouths.getZ(i));
+	}
+	expect(stacks.size).toBe(3);
+	const wind={x:3,z:-2};
+	advanceSmoke(0,wind,2,1);
+	expect(smoke.visible).toBe(true);
+	expect(smoke.material.uniforms.wind!.value.toArray()).toEqual([3,-2]);
+	advanceSmoke(30000,wind,25,1);
+	expect(smoke.visible).toBe(false);
+});
+
+test('valley window lights follow a repeatable local schedule with quieter nights', () => {
+	const group=new T.Group();
+	const {lightWindows:update}=buildValleyCottages(group,()=>0,()=>1);
+	const windows=group.children[0]!.children[1] as T.Mesh<T.BufferGeometry,T.MeshLambertMaterial>;
+	const map=windows.material.emissiveMap as T.DataTexture;
+	const panes=map.image.data as Uint8Array;
+	const lit=()=>Array.from(panes).filter((v,i)=>i%4===0 && v>0).length;
+	let evening=0, overnight=0;
+	for(let day=0;day<30;day++) {
+		update(day*1440+19*60);
+		evening+=lit();
+		update(day*1440+3*60);
+		overnight+=lit();
+	}
+	expect(evening).toBeGreaterThan(overnight*4);
+	update(19*60);
+	const first=Array.from(panes), version=map.version;
+	update(19*60);
+	expect(map.version).toBe(version);
+	update(22*60);
+	expect(Array.from(panes)).not.toEqual(first);
+	update(19*60);
+	expect(Array.from(panes)).toEqual(first);
+});
+
+test('opening and closing the study door never prepares furnishing textures', () => {
+	const {garden}=plantedGarden();
+	const hall=garden.objects.getObjectByName('Hall and landing');
+	if(!hall || !('weaveCarpets' in hall)) throw new Error('Missing furnished hall');
+	hall.weaveCarpets=()=>{ throw new Error('Painted the house during a passage transition'); };
+	for(const open of [true,false,true,false]) {
+		garden.setPassage(open,false);
+		expect(hall.visible).toBe(open);
+	}
+});
+
+test('the garden shadow waits for direct sun through an overcast minute and gate movement', () => {
 	const {garden}=plantedGarden();
 	const sun=new T.DirectionalLight(), sky=new T.HemisphereLight();
 	function illuminate(minute:number,clear=false) {
 		const date=new Date(Date.UTC(2026,0,8,12,minute));
 		const zone='Europe/London';
-		const climate=studyClimate.state(date,{zone,season:getSeason(date,zone)},'Local',clear ? 'Clear' : 'Local');
+		const climate=studyClimate.state(date,{zone,season:getSeason(date,zone)},'Local',clear ? 'Clear' : 'Overcast');
 		showClimate(garden, climate, date, sun, sky);
 		return sun.intensity;
 	}
@@ -101,6 +241,67 @@ test('the garden shadow waits for direct sun through a snowy minute and gate mov
 	expect(garden.sunShadow.needsUpdate).toBe(false);
 	garden.setPassage(false);
 	expect(garden.sunShadow.needsUpdate).toBe(true);
+});
+
+test('a snow shower casts daylight shadows and loses its solar beam at night', () => {
+	const {garden}=plantedGarden();
+	const sun=new T.DirectionalLight(), sky=new T.HemisphereLight();
+	const date=new Date('2026-01-08T12:00:00Z');
+	const zone='Europe/London';
+	const location={zone,season:getSeason(date,zone)};
+	function beam(time:'Noon'|'Midnight', weather:'Snow'|'Clear'|'Overcast') {
+		const climate=studyClimate.state(date,location,time,weather);
+		showClimate(garden,climate,date,sun,sky);
+		return sun.intensity;
+	}
+	const clear=beam('Noon','Clear');
+	const snowy=beam('Noon','Snow');
+	expect(snowy).toBeGreaterThan(clear*0.1);
+	expect(snowy).toBeLessThan(clear*0.5);
+	expect(beam('Midnight','Snow')).toBeLessThan(.3);
+	expect(beam('Midnight','Overcast')).toBe(0);
+});
+
+test('hidden house interiors submit no room fittings, on arrival or after a visit', () => {
+	const {garden,scene}=plantedGarden();
+	const house=scene.getObjectByName('Little Thakeham')!;
+	function visibleMeshes() {
+		const meshes=new Set<T.Mesh>();
+		house.traverseVisible(object=>{if(object instanceof T.Mesh) meshes.add(object);});
+		return meshes;
+	}
+	const onArrival=visibleMeshes();
+	garden.setPassage(true);
+	const occupied=visibleMeshes();
+	const fittings=new Set<T.Mesh>();
+	// Discover fixtures across the whole building, including misplaced siblings
+	// of the interior root. A hidden parent still has individually visible children.
+	house.traverse(group=>{
+		if(group.name!=='Hall and landing' && !group.userData.furnishedChamber && !group.userData.windowCurtain) return;
+		group.traverse(child=>{if(child instanceof T.Mesh) fittings.add(child);});
+	});
+	const panels=house.getObjectsByProperty('name','Window curtains');
+	expect(panels.length).toBeGreaterThan(0);
+	for(const pair of panels) expect(pair.children.every(child=>occupied.has(child as T.Mesh))).toBe(true);
+	expect([...occupied].filter(mesh=>fittings.has(mesh)).length).toBeGreaterThan(panels.length*3);
+	garden.setPassage(false);
+	const afterVisit=visibleMeshes();
+	expect([...afterVisit].filter(mesh=>!onArrival.has(mesh)).map(mesh=>mesh.name || mesh.type)).toEqual([]);
+	for(const outside of [onArrival,afterVisit]) {
+		const leaks=[...outside].filter(object=>fittings.has(object));
+		expect(leaks.map(mesh=>mesh.name || mesh.parent?.name || mesh.type)).toEqual([]);
+		// Count the entire shell before camera culling, including anonymous
+		// meshes folded into exterior batches and every instanced copy.
+		let triangles=0;
+		for(const mesh of outside) {
+			const geometry=mesh.geometry;
+			const elements=geometry.index?.count ?? geometry.getAttribute('position').count;
+			const copies=mesh instanceof T.InstancedMesh ? mesh.count : 1;
+			triangles+=copies*Math.min(elements-geometry.drawRange.start,geometry.drawRange.count)/3;
+		}
+		expect(triangles).toBeGreaterThan(0);
+		expect(triangles).toBeLessThanOrEqual(386_102);
+	}
 });
 
 test('garden instances, orchard wood and hedge cells fit the visitor triangle budget', () => {
@@ -152,7 +353,7 @@ test('summer thorn follows the low bend of the west paddock and opens up again i
 	daylight(new Date('2026-06-15T11:00Z'));
 	const down=new T.Raycaster(new T.Vector3(), new T.Vector3(0,-1,0));
 	const visible=crowns.filter(mesh=>mesh.visible);
-	for(const [x,z] of [[20,-9],[17,-6],[19,-3]] as const) {
+	for(const [x,z] of [[20,-9],[19.8,-6],[21,-3]] as const) {
 		down.ray.origin.set(x,20,z);
 		const bottom=down.intersectObject(bank)[0]!.point.y;
 		let top=-Infinity;
@@ -163,6 +364,12 @@ test('summer thorn follows the low bend of the west paddock and opens up again i
 		}
 		expect(top).toBeGreaterThan(bottom);
 		expect(top-bottom).toBeLessThan(1.4);
+	}
+	// Keep the bank and its thorn clear of the gravel below the west steps.
+	for(const x of [16.3,17,17.7]) {
+		down.ray.origin.set(x,20,-6);
+		expect(down.intersectObject(bank)).toHaveLength(0);
+		expect(down.intersectObjects(visible)).toHaveLength(0);
 	}
 	down.ray.origin.set(14,20,-6);
 	expect(down.intersectObjects(visible)).toHaveLength(0);
@@ -689,11 +896,13 @@ test('walking samples the installed tread, deck, path and pasture under the shoe
 });
 
 
-test.each([[31, -49], [48, 34]])('an oblique Grounds selection lands on the meadow bank at (%i, %i) before the pasture behind it', async (x, z) => {
-	const {garden,scene}=plantedGarden();
+test.each([[31, -49], [48, 34]])('an oblique Grounds selection lands on the meadow bank at (%i, %i) before the pasture behind it', async (west, north) => {
+	const {garden,scene}=plantedGarden('library');
+	const {x,z}=estateToStudy(west,north);
 	const bank=scene.getObjectByName('Devon hedge banks')!, turf=scene.getObjectByName('Estate pasture')!;
 	const point=new T.Vector3(x,garden.surfaceAt(x,z).height,z);
-	const origin=point.clone().add(new T.Vector3(4,1.7,2));
+	const offset=estateToStudy(west+4,north+2);
+	const origin=new T.Vector3(offset.x,point.y+1.7,offset.z);
 	const direction=point.clone().sub(origin).normalize();
 	const ray=new T.Raycaster(origin,direction);
 	const crest=ray.intersectObject(bank)[0]!, pasture=ray.intersectObject(turf)[0]!;
@@ -732,6 +941,112 @@ test.each([[31, -49], [48, 34]])('an oblique Grounds selection lands on the mead
 	expect(arrived.x).toBeCloseTo(crest.point.x,5);
 	expect(arrived.z).toBeCloseTo(crest.point.z,5);
 	expect(arrived.y).toBeCloseTo(crest.point.y+1.62,5);
+});
+
+test('a visitor can select treads, the balcony and both stair returns with ordinary passage',async()=>{
+	const {scene,garden}=plantedGarden('library');
+	garden.setPassage(true);
+	const rig=new T.Group(), camera=new T.PerspectiveCamera(), hands=[new T.Group(),new T.Group()];
+	scene.add(rig);
+	const door=new T.Object3D();
+	door.userData.houseDoor={study:true,ajar:true,blocks:()=>false};
+	const space=new EventTarget();
+	const controls=createRoomControls({
+		scene,rig,camera,ground:garden.groundTarget,targets:[door,garden.groundTarget],
+		surfaceAt:garden.surfaceAt,floorSurfaceAt:garden.floorSurfaceAt,
+		session:{visibilityState:'visible',requestReferenceSpace(){},addEventListener(){}},
+		renderer:{xr:{getReferenceSpace:()=>space,setReferenceSpaceType(){},setSession(){},getController:(i:number)=>hands[i]}},
+		desk:{drawers:[],instruments:{travel:{value:'Study'},passageChanges:new EventTarget()}},
+		bookcase:{},reading:{},seats:[],fixtures:[],curtainBlocksVisitor:()=>false,
+	} as unknown as Parameters<typeof createRoomControls>[0]);
+	await controls.connect(()=>{});
+	const frame={getViewerPose:()=>({transform:{position:new T.Vector3(0,1.62,0),orientation:new T.Quaternion()}})} as unknown as XRFrame;
+	controls.trackSteps(0,frame);
+	const {west,width,balconyWest,balconyEast,returnHead,returnWidth,foot,turn,lower,middle,upper}=mainStair;
+	const rise=storey/(lower+middle+upper);
+	const steps=[
+		[west+width/2,foot+(turn-foot)/2,4],
+		[west+width/2,turn+width/2,lower],
+		[(west+width+stairCrossHead)/2,turn+width/2,lower+3],
+		[(stairCrossHead+balconyWest)/2,turn+width/2,lower+middle],
+		[(balconyWest+balconyEast)/2,turn+width+.15,lower+middle],
+		[(returnHead+balconyWest)/2,gardenFront+.14+returnWidth/2,lower+middle+2],
+		[(returnHead+balconyWest)/2,passage-.07-returnWidth/2,lower+middle+2],
+	] as const;
+	for(const [east,north,step] of [...steps,...steps.slice().reverse()]){
+		const site=libraryPoint(east,north), {x,z}=toStudy(site.x,site.z);
+		const target=new T.Vector3(x,step*rise-storey,z);
+		const origin=target.clone().add(new T.Vector3(0,.55,.08));
+		const direction=target.clone().sub(origin).normalize();
+		const ray=new T.Raycaster(origin,direction);
+		expect(ray.intersectObject(garden.groundTarget)[0]!.point.distanceTo(target)).toBeLessThan(.001);
+		const hand=hands[0]!;
+		hand.position.copy(rig.worldToLocal(origin));
+		hand.quaternion.setFromUnitVectors(new T.Vector3(0,0,-1),direction)
+			.premultiply(rig.getWorldQuaternion(new T.Quaternion()).invert());
+		scene.updateMatrixWorld(true);
+		(hand as unknown as T.EventDispatcher<{select:object}>).dispatchEvent({type:'select'});
+		controls.trackSteps(performance.now(),frame);
+		expect(controls.viewer!.getWorldPosition(new T.Vector3()).distanceTo(target.add(new T.Vector3(0,1.62,0)))).toBeLessThan(.001);
+	}
+});
+
+test('the downstairs cistern flushes from the porcelain handle or the chain and resets after refill',()=>{
+	const {scene,garden}=plantedGarden('library');
+	garden.setPassage(true);
+	const pull=scene.getObjectByName('WC furnishings')!.getObjectByName('Cistern pull')!;
+	// Put the chain within the selection ray's two-metre reach.
+	scene.position.sub(pull.getWorldPosition(new T.Vector3()));
+	scene.updateMatrixWorld(true);
+	const hits:T.Vector3[]=[];
+	const targets:T.Object3D[]=[];
+	const controls=createRoomControls({
+		scene,targets,camera:new T.PerspectiveCamera(),rig:new T.Group(),bookcase:{},reading:{},
+		desk:{drawers:[],instruments:{travel:{value:'Grounds'}}},
+		sound:{switchSound(){},cisternFlush:(point:T.Vector3)=>{hits.push(point);}},
+	} as unknown as Parameters<typeof createRoomControls>[0]);
+	controls.advance(0,0,0);
+	const resting=pull.position.y;
+	const bowl=pull.localToWorld(pull.userData.flushBowl.clone());
+	for(const height of [1.165,1.666]) {
+		const at=pull.localToWorld(new T.Vector3(0,height-2.111,0));
+		const origin=pull.localToWorld(new T.Vector3(-.3,height-2.111,0));
+		const ray=new T.Raycaster(origin,at.clone().sub(origin).normalize());
+		const picked=ray.intersectObjects(targets,false)[0]!;
+		expect(picked.object.parent).toBe(pull);
+		const count=hits.length;
+		picked.object.userData.useFitting(picked.point);
+		picked.object.userData.useFitting(picked.point);
+		expect(hits.length).toBe(count+1);
+		expect(hits[count]!.distanceTo(bowl)).toBeLessThan(.001);
+		controls.advance(.3,0,0);
+		expect(pull.position.y).toBeCloseTo(resting-.068);
+		controls.advance(8,0,0);
+		expect(pull.position.y).toBeCloseTo(resting);
+	}
+});
+
+test('the porch and garden doors have continuous footing out to the grounds and back', () => {
+	const {garden}=plantedGarden('library');
+	for(const [east,threshold,outward] of [[axis,porch.north,1],[mainStair.gardenDoor,gardenFront,-1]] as const) {
+		let feet=-storey;
+		const route=Array.from({length:81},(_,i)=>-0.4+0.05*i);
+		for(const distance of [...route,...route.reverse()]) {
+			const site=libraryPoint(east,threshold+outward*distance);
+			const {x,z}=toStudy(site.x,site.z);
+			const height=garden.floorAt(x,z,feet) ?? garden.surfaceAt(x,z).height;
+			expect(Math.abs(height-feet)).toBeLessThan(0.24);
+			if(distance>0.1 && distance<0.8) {
+				expect(height).toBeCloseTo(-storey,5);
+				expect(garden.surfaceAt(x,z).material).toBe('stone');
+			}
+			if(distance>0.1) {
+				const ray=new T.Raycaster(new T.Vector3(x,height+0.4,z),new T.Vector3(0,-1,0));
+				expect(ray.intersectObject(garden.groundTarget)[0]!.point.y).toBeCloseTo(height,5);
+			}
+			feet=height;
+		}
+	}
 });
 
 test('oblique garden picks meet the gravel, tread, deck and stone sill at their rendered tops', () => {
@@ -893,6 +1208,20 @@ test('the visible night sky lights the pasture and condenser independently of th
 	for (const outdoor of uniforms) expect(outdoor.daylight!.value).toBe(1);
 });
 
+test('the clear night beam comes from the visible Moon at its calculated illuminance',()=>{
+	const {garden,scene}=plantedGarden();
+	const date=new Date('2026-01-03T00:00Z');
+	const climate=studyClimate.state(date,{zone:'Europe/London',season:getSeason(date,'Europe/London')},'Local','Clear');
+	const light=new T.DirectionalLight();
+	showClimate(garden,climate,date,light);
+	const dome=scene.getObjectByName('Solar sky') as T.Mesh<T.BufferGeometry,T.ShaderMaterial>;
+	const sky=dome.material.uniforms;
+	expect(sky.moon!.value.y).toBeGreaterThan(.5);
+	expect(light.intensity).toBeGreaterThan(.1);
+	expect(light.intensity).toBeCloseTo(sky.lunarLux!.value,6);
+	expect(light.position.clone().sub(light.target.position).normalize().distanceTo(sky.moon!.value)).toBeLessThan(1e-6);
+});
+
 test('the shadow light tracks the solar disc halfway from summer noon to midnight', () => {
 	const {garden, scene} = plantedGarden();
 	const date = new Date('2026-06-21T12:00Z');
@@ -980,9 +1309,23 @@ test('the sandstone grain keeps its scale around the gate cap bevel', () => {
 	expect(greatestStretch).toBeCloseTo(1, 3);
 });
 
+test('the study floor connects to the landing above the drawing room',()=>{
+	const {garden}=plantedGarden('library');
+	for(let z=0;z<11;z+=0.05) {
+		expect(garden.floorAt(-1.03,z,0)).toBeCloseTo(0);
+		expect(garden.floorAt(-1.03,z,-storey)).toBeCloseTo(-storey);
+	}
+});
+
 test('a visitor joining the local quarter-past service sees the moving engine across the west window', () => {
-	const {scene,garden} = plantedGarden();
+	const {scene,garden} = plantedGarden('library');
 	const engine = scene.getObjectByName('Steam locomotive')!;
+	const apples=scene.getObjectsByProperty('name','Apple standard');
+	expect(apples).toHaveLength(2);
+	for(const apple of apples){
+		const root=apple.getWorldPosition(new T.Vector3());
+		expect(Math.hypot(root.x,root.z)).toBeGreaterThan(8);
+	}
 	const train = engine.parent!;
 	const visit = (iso: string, zone: string) => {
 		const date = new Date(iso);
@@ -1000,10 +1343,10 @@ test('a visitor joining the local quarter-past service sees the moving engine ac
 	expect(engine.position.z-approach.z).toBeGreaterThan(17);
 	expect(engine.position.z-approach.z).toBeLessThan(20);
 	const eye = new T.Vector3(0,1.64,0.5);
-	const line = engine.position.clone().add(new T.Vector3(0,0.43,0)).sub(eye);
+	const line = engine.getWorldPosition(new T.Vector3()).add(new T.Vector3(0,0.43,0)).sub(eye);
 	const jamb = eye.clone().addScaledVector(line,3/line.x);
-	expect(jamb.z).toBeGreaterThan(-0.86);
-	expect(jamb.z).toBeLessThan(1.86);
+	expect(jamb.z).toBeGreaterThan(0.5-1.36);
+	expect(jamb.z).toBeLessThan(0.5+1.36);
 	expect(jamb.y).toBeGreaterThan(0.92);
 	expect(jamb.y).toBeLessThan(2.4);
 	const ground = scene.getObjectByName('Estate pasture')!;
@@ -1015,4 +1358,39 @@ test('a visitor joining the local quarter-past service sees the moving engine ac
 	expect(train.visible).toBe(false);
 	visit('2026-08-01T09:30:30Z','Asia/Kathmandu');
 	expect(train.visible).toBe(true);
+});
+
+test('the hillside stays below the paved court and service buildings', () => {
+	const {scene}=plantedGarden('library');
+	const ground=scene.getObjectByName('Estate pasture') as T.Mesh;
+	const positions=ground.geometry.getAttribute('position');
+	const v=new T.Vector3();
+	let count=0;
+	let highest=-Infinity;
+	for(let i=0;i<positions.count;i++) {
+		v.fromBufferAttribute(positions,i).applyMatrix4(ground.matrixWorld);
+		const site=fromStudy(v.x,v.z);
+		const east=site.z-houseOrigin.z, north=site.x-houseOrigin.x;
+		if(east<hallWidth-1 || east>serviceEnd+1 || north<10 || north>32) continue;
+		highest=Math.max(highest,v.y+storey);
+		count++;
+	}
+	expect(count).toBeGreaterThan(100);
+	expect(highest).toBeLessThan(-0.75);
+});
+
+test('adjusts supersampling for sustained missed frames and restores native detail with headroom', () => {
+	const adapt=walkingPixelRatio(2,1000/120);
+	let now=0;
+	const step=(dt:number)=>adapt(now+=dt,dt);
+	for(let i=0;i<90;i++) expect(step(1000/120)).toBe(2);
+	expect(step(180)).toBe(2);
+	for(let i=0;i<180;i++) step(20);
+	expect(step(20)).toBe(1.75);
+	expect(adapt(now+1,20,false)).toBe(2);
+	for(let i=0;i<3000;i++) step(1000/120);
+	expect(step(1000/120)).toBe(2);
+
+	const sixtyHz=walkingPixelRatio(2,1000/60);
+	for(let i=1;i<120;i++) expect(sixtyHz(i*1000/60,1000/60)).toBe(2);
 });

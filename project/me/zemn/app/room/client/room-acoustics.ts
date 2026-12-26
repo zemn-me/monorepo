@@ -1,3 +1,4 @@
+import { chamberAt, type WallLoss } from './house-acoustics.js';
 import { floorMaterialAt, shell, studyWindows, windowHead, windowSill } from './room-dimensions.js';
 
 export type Point = { x: number; y: number; z: number };
@@ -65,17 +66,28 @@ export function positionAcousticPath(pan: Pick<PannerNode, 'setPosition'>, point
 // convolution cost even when many independent contacts overlap.
 const maxBinauralPaths = 8;
 
+// The study models the first 100 ms of reflections. Bound outlying paths
+// before scheduling them so a listener elsewhere in the house has the same
+// audible delay without flooding the browser console on each footstep.
+const earlyReflectionLimit = 0.1;
+
 export function createRoomAcoustics(ctx: BaseAudioContext) {
 	const late = ctx.createConvolver();
 	late.normalize = false;
-	late.connect(ctx.destination);
+	const wet=ctx.createGain();
+	wet.connect(late).connect(ctx.destination);
+	let wallLoss:WallLoss=()=>0;
 	// The inverse panner is unity at its near limit. Reference the mix
 	// to one metre while allowing a held page to grow louder at the ear.
 	const nearDistance = 0.5;
 	const pathsOutput = ctx.createGain();
 	pathsOutput.gain.value = 1 / nearDistance;
 	pathsOutput.connect(ctx.destination);
+	pathsOutput.connect(wet);
 	let listener: Point = { x: -1.6, y: 1.65, z: 2.08 };
+	let listeningRoom=chamberAt(listener);
+	const moving=new Set<() => void>();
+	let checkedAt=-Infinity;
 	const right = {x: 1, y: 0, z: 0};
 	const pathPositions = new Map<PannerNode, Point>();
 	const facing = {x:0,y:0,z:-1};
@@ -112,19 +124,38 @@ export function createRoomAcoustics(ctx: BaseAudioContext) {
 		const source = { ...origin };
 		const input = ctx.createGain();
 		const direct = panner(source,!diffuse);
-		input.connect(direct).connect(pathsOutput);
-		input.connect(late);
-		const paths = firstReflections(source, listener).map(reflection => {
-			const delay = ctx.createDelay(0.1),
+		const transmission=ctx.createGain(),barrier=ctx.createBiquadFilter();
+		barrier.type='lowpass';
+		barrier.Q.value=Math.SQRT1_2;
+		input.connect(barrier).connect(transmission).connect(direct).connect(pathsOutput);
+		let sourceRoom=chamberAt(source);
+		let loss=-1;
+		function updateTransmission() {
+			const next=sourceRoom && sourceRoom===listeningRoom ? 0 : wallLoss(source,listener);
+			if(next===loss) return;
+			const gain=10**(-next/20), cutoff=Math.min(ctx.sampleRate/2,20000/(1+next*.20));
+			if(loss<0) {
+				transmission.gain.value=gain;
+				barrier.frequency.value=cutoff;
+			} else {
+				transmission.gain.setTargetAtTime(gain,ctx.currentTime,.035);
+				barrier.frequency.setTargetAtTime(cutoff,ctx.currentTime,.035);
+			}
+			loss=next;
+		}
+		barrier.frequency.value=20000;
+		updateTransmission();
+		const paths = (sourceRoom==='1/Study' ? firstReflections(source, listener) : []).map(reflection => {
+			const delay = ctx.createDelay(earlyReflectionLimit),
 				filter = ctx.createBiquadFilter(),
 				gain = ctx.createGain(),
 				pan = panner(reflection.image,false);
 			filter.type = 'lowpass';
 			filter.Q.value = Math.SQRT1_2;
-			delay.delayTime.value = reflection.delay;
+			delay.delayTime.value = Math.min(reflection.delay, earlyReflectionLimit);
 			filter.frequency.value = reflection.cutoff;
-			gain.gain.value = reflection.gain;
-			input
+			gain.gain.value = listeningRoom===sourceRoom ? reflection.gain : 0;
+			transmission
 				.connect(delay)
 				.connect(filter)
 				.connect(gain)
@@ -137,9 +168,12 @@ export function createRoomAcoustics(ctx: BaseAudioContext) {
 			move(next?: Point) {
 				if (next) {
 					Object.assign(source,next);
+					sourceRoom=chamberAt(source);
 					Object.assign(pathPositions.get(direct)!,next);
 					position(direct,next);
 				}
+				updateTransmission();
+				if (!paths.length) return;
 				for (const [i, r] of firstReflections(
 					source,
 					listener
@@ -150,7 +184,7 @@ export function createRoomAcoustics(ctx: BaseAudioContext) {
 						position(pan,r.image);
 					}
 					delay.delayTime.setTargetAtTime(
-						r.delay,
+						Math.min(r.delay, earlyReflectionLimit),
 						ctx.currentTime,
 						0.018
 					);
@@ -159,11 +193,13 @@ export function createRoomAcoustics(ctx: BaseAudioContext) {
 						ctx.currentTime,
 						0.018
 					);
-					gain.gain.setTargetAtTime(r.gain, ctx.currentTime, 0.018);
+					gain.gain.setTargetAtTime(listeningRoom==='1/Study' && sourceRoom===listeningRoom ? r.gain : 0, ctx.currentTime, 0.018);
 				}
 			},
 			disconnect() {
 				input.disconnect();
+				transmission.disconnect();
+				barrier.disconnect();
 				disconnectPath(direct);
 				for (const {delay, filter, gain, pan} of paths) {
 					delay.disconnect();
@@ -172,12 +208,14 @@ export function createRoomAcoustics(ctx: BaseAudioContext) {
 					disconnectPath(pan);
 				}
 			},
+			updateTransmission,
 			voices: 0,
 			releaseAt: Infinity,
 		};
 	}
 	const emitters = new Map<string, ReturnType<typeof emitter>>();
 	return {
+		setWallLoss(loss:WallLoss) { wallLoss=loss; },
 		setResponse(buffer: AudioBuffer) {
 			late.buffer = buffer;
 		},
@@ -186,7 +224,8 @@ export function createRoomAcoustics(ctx: BaseAudioContext) {
 		movingAperture(node: AudioNode, origin: Point) {
 			const bus = emitter(origin,false);
 			node.connect(bus.input);
-			return { move: bus.move, disconnect: bus.disconnect, nearDistance };
+			moving.add(bus.move);
+			return { move: bus.move, disconnect() { moving.delete(bus.move); bus.disconnect(); }, nearDistance };
 		},
 		movingDirect(node: AudioNode, point: Point) {
 			const direct = panner(point);
@@ -225,7 +264,15 @@ export function createRoomAcoustics(ctx: BaseAudioContext) {
 			const turned = Math.hypot(rx-right.x, ry-right.y, rz-right.z) > 0.002;
 			const tilted = distance(facing,forward)>0.002 || distance(vertical,up)>0.002;
 			const moved = distance(listener, eye) > 0.012;
-			if (moved) listener = { ...eye };
+			if (moved) {
+				listener = { ...eye };
+				const next=chamberAt(eye);
+				if(next!==listeningRoom) wet.gain.setTargetAtTime(next ? 1 : 0,ctx.currentTime,.035);
+				listeningRoom=next;
+			}
+			const refresh=ctx.currentTime-checkedAt>=.1;
+			if(refresh) checkedAt=ctx.currentTime;
+			if(refresh || moved) for(const update of moving) update();
 			if (turned) { right.x = rx; right.y = ry; right.z = rz; }
 			if (turned || tilted) {
 				Object.assign(facing,forward);
@@ -240,6 +287,7 @@ export function createRoomAcoustics(ctx: BaseAudioContext) {
 					bus.disconnect();
 					emitters.delete(key);
 				} else if (moved) bus.move();
+				else if(refresh) bus.updateTransmission();
 			}
 		},
 		close() {
@@ -248,6 +296,8 @@ export function createRoomAcoustics(ctx: BaseAudioContext) {
 			for (const pan of pathPositions.keys()) disconnectPath(pan);
 			late.disconnect();
 			pathsOutput.disconnect();
+			wet.disconnect();
+			moving.clear();
 		},
 	};
 }

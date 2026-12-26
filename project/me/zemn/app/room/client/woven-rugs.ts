@@ -1,4 +1,4 @@
-type Loom = CanvasRenderingContext2D;
+type Loom = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 
 function rosette(c: Loom, x: number, y: number, r: number, petals: string) {
 	c.save();

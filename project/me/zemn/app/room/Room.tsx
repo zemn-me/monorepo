@@ -31,11 +31,13 @@ function useReturnToSite() {
 	}, [fromHomepage, navigate]);
 }
 
-function Loading({ languages }: { languages: ReturnType<typeof roomLanguages> }) {
+function Loading({ languages, progress }: { languages: ReturnType<typeof roomLanguages>; progress?: number }) {
+	const label = roomText(languages)('Opening the study…');
 	return (
-		<div className={style.loading} role="status">
+		<div className={style.loading}>
 			<HeraldicShield aria-hidden="true" />
-			<span>{roomText(languages)('Opening the study…')}</span>
+			<span role="status">{label}</span>
+			<progress aria-label={label} max={1} value={progress} />
 		</div>
 	);
 }
@@ -57,13 +59,17 @@ export function RoomFallback() {
 	return <Loading languages={roomLanguages(useLocale(), useLocalTimeZone())} />;
 }
 
-export function Room({ createReadingRoom, createStudyAudio, fixtureDepth }: {
+type RoomRuntime = {
+	houseBake: Promise<ArrayBuffer | undefined>;
+	fixtureDepth: Promise<ArrayBuffer>;
 	createReadingRoom: typeof import('./client/room.js').createReadingRoom;
-	fixtureDepth:ArrayBuffer;
 	createStudyAudio: typeof import('./client/room-audio.js').createStudyAudio;
-}) {
+};
+
+export function Room({ runtime }: { runtime: Promise<RoomRuntime> }) {
 	const returnToSite = useReturnToSite();
 	const [entrance, setEntrance] = useState<'page' | 'dialog' | 'ready'>('page');
+	const [progress, setProgress] = useState(0);
 	const dialog = useRef<HTMLDialogElement>(null);
 	const overlay = useRef<HTMLDivElement>(null);
 	const [draft] = useState(() => new VisitorLetterDraft());
@@ -149,10 +155,11 @@ export function Room({ createReadingRoom, createStudyAudio, fixtureDepth }: {
 			const attempt = new AbortController();
 			const { signal } = attempt;
 			active = attempt;
+			setProgress(0);
 			setEntrance(session ? 'page' : 'dialog');
 			immersive = !!session;
 			let room: { close(): void; putDownBook(): boolean } | undefined;
-			let audio: ReturnType<typeof createStudyAudio>;
+			let audio: ReturnType<RoomRuntime['createStudyAudio']>;
 
 			signal.addEventListener(
 				'abort',
@@ -168,14 +175,9 @@ export function Room({ createReadingRoom, createStudyAudio, fixtureDepth }: {
 				{ once: true }
 			);
 			try {
-				audio = createStudyAudio();
 				if (session) {
 					headsetReady = false;
 					session.addEventListener('end', leave, { signal });
-					if (audio)
-						session.addEventListener('selectstart', audio.unlock, {
-							signal,
-						});
 				} else {
 					viewer.showModal();
 				}
@@ -183,9 +185,13 @@ export function Room({ createReadingRoom, createStudyAudio, fixtureDepth }: {
 				const query = new URLSearchParams();
 				for (const language of languages)
 					query.append('lang', language);
-				const response = await fetch('/resources/room-catalogue.json?' + query, { signal });
-				if (!response.ok) throw Error('Could not load the archive');
-				const data: Awaited<ReturnType<typeof catalogue>> = await response.json();
+				const books = fetch('/resources/room-catalogue.json?' + query, { signal }).then(async response => {
+					if (!response.ok) throw Error('Could not load the archive');
+					return await response.json() as Awaited<ReturnType<typeof catalogue>>;
+				});
+				// Observe failures even if the visitor leaves before the renderer arrives.
+				void books.catch(() => {});
+				const { createReadingRoom, createStudyAudio, houseBake, fixtureDepth } = await runtime;
 				if (
 					signal.aborted ||
 					!stage.current ||
@@ -193,16 +199,21 @@ export function Room({ createReadingRoom, createStudyAudio, fixtureDepth }: {
 					!shield.current
 				)
 					return;
-				room = await createReadingRoom(session, audio, data.entries, {
+				audio = createStudyAudio();
+				if (session && audio) session.addEventListener('selectstart', audio.unlock, { signal });
+				room = await createReadingRoom(session, audio, books, {
+					houseBake, fixtureDepth,
 					stage: stage.current,
 					letterRoot: session ? overlay.current! : stage.current,
 					draft,
 					signal,
 					clockMark: clockMark.current,
 					shield: shield.current,
-					profile: data.profile,
 					languages,
-					fixtureDepth, getEnvironment,
+					getEnvironment,
+					onLoadProgress: value => {
+						if (!signal.aborted) setProgress(value);
+					},
 					onFirstFrame: () => {
 						if (!signal.aborted) setEntrance('ready');
 					},
@@ -314,9 +325,9 @@ export function Room({ createReadingRoom, createStudyAudio, fixtureDepth }: {
 			lifetime.abort();
 			active?.abort();
 		};
-	}, [ready, returnToSite, queryClient, draft, createReadingRoom, createStudyAudio, fixtureDepth]);
+	}, [ready, returnToSite, queryClient, draft, runtime]);
 
-	const loading = <Loading languages={languages} />;
+	const loading = <Loading languages={languages} progress={ready ? progress : undefined} />;
 	return (
 		<>
 			<div hidden className={style.clockMark}>

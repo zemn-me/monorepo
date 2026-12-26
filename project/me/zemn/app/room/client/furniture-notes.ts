@@ -166,6 +166,24 @@ const furnitureNotes = {
 		use: ['Follow the observation marks across the ruled sheet. The graduated boxwood rule lies along the plotted points.', '沿纸面的格线查看观测标记。带刻度的黄杨木尺正对着图上的测点。'],
 		reference: { label: 'Sir John Soane’s Museum · XF350', href: 'https://collections.soane.org/object-xf350' },
 	},
+	bensonTripod: {
+		title:['The guest-room tripod lamps','客房三足灯'],
+		provenance:['The pair follows an early twentieth-century brass tripod by W. A. S. Benson. Its three scrolls carry the stem down to little pad feet; with a shade the recorded lamp stands 50 cm high.','此对灯取材于本森二十世纪初设计的黄铜三足灯。三条弯腿由灯柱伸至扁平的足端，原件连罩高五十厘米。'],
+		use:['A lamp stands on either side of the guest bed. The broad shade lights the correspondence laid out beside the left lamp.','客床两侧各置一灯，宽灯罩照亮左侧桌上的信纸。'],
+		reference:{label:'BADA · W. A. S. Benson tripod',href:'https://www.bada.org/object/brass-tripod-lamp-was-benson'},
+	},
+	biachLamp: {
+		title:['The east-bedroom reading lamps','东卧室阅读灯'],
+		provenance:['Josef Hoffmann designed the original in 1903–04 for Katharina Biach’s bedroom in Vienna. The house pair follows its domed white-metal foot, slender uprights and gathered pale shade.','霍夫曼于一九〇三至〇四年为维也纳的卡塔琳娜·比亚赫卧室设计原灯。本室的一对灯沿用拱形白金属底座、细支杆和褶边浅色灯罩。'],
+		use:['The upright rods leave the bedside table open beneath the shade, with room for spectacles and a letter.','纤细的支杆使灯罩下方保持开敞，床头还能放置眼镜和信件。'],
+		reference:{label:'Leopold Museum · 4587',href:'https://onlinecollection.leopoldmuseum.org/en/object/4692-table-lamp/'},
+	},
+	fairyLight: {
+		title:['The nursery fairy lights','儿童房小夜灯'],
+		provenance:['Clarke’s English child’s fairy light held a candle under a vented glass dome. The Science Museum Group dates its example broadly to 1870–1940. Here the shallow dish and dome enclose a small electric lamp.','克拉克的英式儿童夜灯将蜡烛置于带气孔的玻璃罩内。科学博物馆集团将藏品断代为一八七〇至一九四〇年。本室沿用浅碟与圆罩，内置小电灯。'],
+		use:['Each twin bed has a low night light on either side, leaving space above the lamps to reach across the table.','两张小床两侧都有矮夜灯，伸手即可取用床头物品。'],
+		reference:{label:'Science Museum Group · 1982-561/2',href:'https://collection.sciencemuseumgroup.org.uk/objects/co120936/childs-fairy-night-light'},
+	},
 	deskLamp: {
 		title: ['The green desk lamp', '绿罩台灯'],
 		provenance: ['After the signed American Emeralite No. 8734 recorded by Harp Gallery, item 42935. Its 1916 patent mark places this pattern after the Edwardian period. The original measures nine inches wide and thirteen and a half inches high.', '此灯参考 Harp Gallery 编号42935的美国 Emeralite 8734 型台灯。其1916年专利标记表明该款式晚于爱德华时代。原件宽9英寸、高13.5英寸。'],

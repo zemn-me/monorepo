@@ -1,4 +1,7 @@
+import { trackX } from './train-motion.js';
 import * as T from 'three';
+import { houseOrigin, hallWidth, serviceEnd } from './country-house-plan.js';
+import { fromEstate } from './estate-site.js';
 import { laidThorn } from './laid-thorn.js';
 import { groundMeshSurface } from './garden-path.js';
 import { seededRandom } from '#root/ts/math/random/seeded.js';
@@ -89,7 +92,7 @@ export function stockLaneSurvey(x:number,z:number) {
 // older grazing bank at either end. The parcel narrows toward the house.
 const southTie=returnBank.findIndex(p=>p.y>=-11), northTie=returnBank.findIndex(p=>p.y>=15);
 const startTie=returnBank[southTie]!, endTie=returnBank[northTie]!;
-const paddockBank=fieldBoundary([[startTie.x,startTie.y],[27,-13],[20,-9],[17,-6],[19,-3],
+const paddockBank=fieldBoundary([[startTie.x,startTie.y],[27,-13],[20,-9],[19.8,-6],[21,-3],
 	[25,1],[27,6],[28,10],[endTie.x,endTie.y]]);
 const orchardPaddock=paddockBank.concat(returnBank.slice(southTie,northTie+1).reverse());
 const mowingField=mowingBank.concat(upperBank.slice(ridgeJunction),returnBank.slice(0,westJunction+1));
@@ -110,6 +113,11 @@ function workingField(x:number,z:number) {
 	return insideField(x,z,holding) || meadows.some(rim=>insideField(x,z,rim));
 }
 
+export function valleyScale(x:number,z:number) {
+	const range=Math.hypot(x,z);
+	return range/convertRange(range,distances,ranges);
+}
+
 export function woodlandShade(x:number,z:number) {
 	const point=surveyPoint(x,z), range=point.range;
 	if(range<44 || range>=outerSurveyRadius || workingField(x,z)) return 1;
@@ -123,7 +131,15 @@ export function fieldSurvey(x:number,z:number) {
 	return [u,v,T.MathUtils.smoothstep(range,33,52)*edgeWeight,ley];
 }
 
-type BankPoint = {x:number; z:number; scale:number; closeThorn?:boolean};
+type BankPoint = {x:number; z:number; scale:number; closeThorn?:boolean; sink?:number};
+// The surveyed field boundary predates the house. Leave space for a
+// loaded cart to turn outside the kitchen yard, including the ditch.
+function officeClearance(x:number,z:number) {
+	const point=fromEstate(x,z);
+	const east=point.z-houseOrigin.z,north=point.x-houseOrigin.x;
+	return Math.max(hallWidth-4-east,east-serviceEnd-4,6-north,north-38);
+}
+
 const hedgeBanks:BankPoint[][]=[];
 for (const [x,z,u,v] of banks) {
 	const dx=u-x, dz=v-z, len=Math.hypot(dx,dz);
@@ -136,12 +152,34 @@ for (const [x,z,u,v] of banks) {
 		const scale=convertRange(range,ranges,distances)/range;
 		const xx=px*scale, zz=pz*scale;
 		// The working orchard, cartway and meadows occupy the foreground.
-		if(range<130 || range>1250 || workingField(xx,zz) || woodCover(surveyPoint(xx,zz))>0.68) {
+		if(range<130 || range>1250 || officeClearance(xx,zz)<1.5 || workingField(xx,zz) || woodCover(surveyPoint(xx,zz))>0.68) {
 			if(run.length>1) hedgeBanks.push(run);
 			run=[];
-		} else run.push({x:xx,z:zz,scale});
+		} else {
+			const taper=T.MathUtils.smoothstep(officeClearance(xx,zz),1.3,9);
+			run.push({x:xx,z:zz,scale:scale*(0.12+0.88*taper)});
+		}
 	}
 	if(run.length>1) hedgeBanks.push(run);
+}
+
+// Run the exposed ends of the eastern field banks down into the sod.
+// Use distance along the bank so even a sparsely sampled end tapers.
+for(const run of hedgeBanks) {
+	for(const direction of [1,-1]) {
+		const end=direction===1 ? 0 : run.length-1;
+		const tip=run[end]!;
+		if(fromEstate(tip.x,tip.z).z-houseOrigin.z<hallWidth || officeClearance(tip.x,tip.z)>12) continue;
+		let distance=0;
+		for(let i=end;run[i] && distance<8;i+=direction) {
+			const p=run[i]!;
+			const strength=T.MathUtils.smoothstep(distance,0,8);
+			p.scale*=0.18+0.82*strength;
+			p.sink=0.48*(1-strength);
+			const next=run[i+direction];
+			if(next) distance+=Math.hypot(next.x-p.x,next.z-p.z);
+		}
+	}
 }
 
 // Cut the orchard bank at the two ends of the gate returns.
@@ -252,6 +290,9 @@ export function plantValley(garden:T.Group,ground:(x:number,z:number)=>number,
 					if(bareSpray>0.5) spray.a*=1.0-canopy;
 					else spray=mix(spray,texture2D(leafAtlas,vMapUv),canopy);
 				}
+				// Fade the top corners within each fan to avoid a triangular skyline.
+				vec2 edge=(vMapUv-vec2(0.5,0.58))*vec2(1.91,2.33);
+				spray.a*=1.-smoothstep(0.71,1.09,length(edge))*smoothstep(0.53,0.82,vMapUv.y);
 				diffuseColor*=spray;`);
 	};
 	const stands=Array.from({length:7},()=>({points:[] as number[],uvs:[] as number[],crownNormals:[] as number[],colours:[] as number[],indices:[] as number[]}));
@@ -262,6 +303,14 @@ export function plantValley(garden:T.Group,ground:(x:number,z:number)=>number,
 	function crown(x:number,z:number,h:number,r:number,closure=0) {
 		const {points,uvs,crownNormals,colours,indices}=stands[sectorAt(Math.atan2(x,-z))]!;
 		const rootHeight=groundHeight(x,z);
+		// Pollard the trackside stools along the cutting. Retain their roots
+		// and seed sequence so the adjoining woodland does not move.
+		if(z>-25 && z<33) {
+			const bank=trackX(z)-x;
+			const trim=T.MathUtils.smoothstep(Math.abs(bank-3.5),4.5,9.5);
+			h*=0.12+0.88*trim;
+			r*=0.36+0.64*trim;
+		}
 		const phase=random()*2*Math.PI;
 		const lean=(random()-0.5)*r*0.90, aspect=0.61+0.59*random(), tone=0.66+0.32*random();
 		// A sheltered group spreads into its neighbours; standards on open
@@ -277,10 +326,10 @@ export function plantValley(garden:T.Group,ground:(x:number,z:number)=>number,
 			const az=phase+limb*2.4, dx=Math.cos(az), dz=Math.sin(az);
 			const start=points.length/3, leader=limb===0;
 			const rise=h*(leader ? 1 : 0.52+0.45*random()), reach=r*(leader ? 0.18 : 0.52+0.66*random());
-			const droop=(0.18+0.17*random())*(1-0.55*closure);
-			for(const [level,span] of [[0,0.26],[0.49,0.94],[1,0.56]] as const) {
+			const droop=(0.025+0.085*random())*(1-0.55*closure);
+			for(const [level,span] of [[0,0.26],[0.49,0.94],[1,0.79]] as const) {
 				for(const side of [-1,0,1]) {
-					const out=reach*(level*level+0.1*Math.abs(side)*level);
+					const out=reach*(level+0.06*Math.abs(side)*level);
 					const width=r*span*side*(1+closure*0.32*level);
 					points.push(x+lean*level+dx*out-dz*width,rootHeight+rise*level*(1-droop*Math.abs(side)*level),z+dz*out+dx*width*aspect);
 					uvs.push((side+1)/2,level);
@@ -329,8 +378,8 @@ export function plantValley(garden:T.Group,ground:(x:number,z:number)=>number,
 				[-0.65,1.12+brush,0x485139],[0.18,1.26+brush,0x58613a],
 				[0.85,1.04+brush,0x52553a],[1.38,0.66,0x726549],[2.35,-0.16,0x616e40]] as const) {
 				const xx=p.x-dz/length*offset*p.scale, zz=p.z+dx/length*offset*p.scale;
-				const groundY=ground(xx,zz), above=rise*crest*p.scale;
-				earth.push(xx,groundY+Math.max(-0.065,above),zz);
+				const groundY=ground(xx,zz), above=rise*crest*p.scale-(p.scale<0.022 ? 0.059 : 0);
+				earth.push(xx,groundY+Math.max(-0.065,above)-(p.sink??0),zz);
 				// Patches of revetment show through slumped turf, especially by the cart opening.
 				const exposure=nearby ? T.MathUtils.smoothstep(Math.abs(offset),0.7,1.4)
 					*T.MathUtils.smoothstep(Math.sin(along*0.23)+0.63*Math.cos(along*0.53)-0.37,0.35,1.0) : 0;
@@ -381,10 +430,10 @@ export function plantValley(garden:T.Group,ground:(x:number,z:number)=>number,
 	for (let zz=-outerSurveyRadius;zz<outerSurveyRadius;zz+=2.8) for(let xx=-outerSurveyRadius;xx<outerSurveyRadius;xx+=2.8) {
 		const x=xx+2.2*random(), z=zz+2.2*random(), range=Math.hypot(x,z);
 		if(range<56 || range>outerSurveyRadius) continue;
-		if (workingField(x,z)) continue;
+		if (workingField(x,z) || officeClearance(x,z)<4) continue;
 		const wood=woodCover(surveyPoint(x,z));
 		if(wood<0.19 || random()>wood*1.20) continue;
-		const scale=range/convertRange(range,distances,ranges);
+		const scale=valleyScale(x,z);
 		// Mature groups rise above younger trees on the adjoining slope.
 		const standAge = 0.5 + 0.5*Math.sin(x*0.21 + Math.sin(z*0.26))*Math.cos(z*0.17-x*0.09);
 		const tall = (6 + 11*standAge + 6*random()) * scale;
@@ -400,6 +449,7 @@ export function plantValley(garden:T.Group,ground:(x:number,z:number)=>number,
 		for(let i=1;i<run.length;i+=3) {
 			if(random()>=0.48) continue;
 			const p=run[i]!;
+			if(officeClearance(p.x,p.z)<6 || p.scale<0.04) continue;
 			const tall=(4.0+7*random())*p.scale;
 			crown(p.x,p.z,tall,tall*(0.44+0.14*random()));
 		}
@@ -493,6 +543,7 @@ export function plantValley(garden:T.Group,ground:(x:number,z:number)=>number,
 			const skew=(coverRandom()-0.5)*0.48, left=0.12+0.22*coverRandom(), right=0.72+0.24*coverRandom();
 			const {points,uvs,colours,indices}=stands[sectorAt(Math.atan2(x,-z))]!;
 			const ay=groundHeight(a.x,a.z), by=groundHeight(b.x,b.z);
+			if((a.sink??0)>0.18 || (b.sink??0)>0.18) continue;
 			growThorn(a,b,ay,by,scale,age,nearby);
 			if(b.closeThorn) continue;
 			const base=points.length/3;

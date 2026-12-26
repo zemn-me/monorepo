@@ -48,8 +48,8 @@ export function gravelMargin() {
 		// Diffuse fines stain the soil outside the central bed; individual
 		// aggregate islands survive farther out along the shoulders.
 		const fines=T.MathUtils.smoothstep(0.86+0.63*wave-edge,0,0.52);
-		const islands=T.MathUtils.smoothstep(0.60+wave+grit-edge,0,0.16);
-		const coverage=0.60*fines+0.40*islands;
+		const islands=T.MathUtils.smoothstep(0.69+wave+grit-edge,0,0.105);
+		const coverage=0.34*fines+0.66*islands;
 		data.fill(Math.round(255*coverage),4*(y*cols+x),4*(y*cols+x+1));
 	}
 	const texture=new T.DataTexture(data,cols,rows);

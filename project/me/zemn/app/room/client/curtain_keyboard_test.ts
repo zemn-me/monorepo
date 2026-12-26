@@ -1,5 +1,6 @@
 import { expect, test } from '@jest/globals';
 import * as T from 'three';
+import { CurtainMotion } from './curtain-motion.js';
 import { hangCurtains } from './curtains.js';
 import { createSceneWorkshop } from './scene-workshop.js';
 
@@ -25,7 +26,7 @@ test('the keyboard buttons operate each actual curtain, and mirror a pull on the
 	expect(westDrawn).toBe(westOpen);
 	panels[0]!.userData.toggleCurtain();
 	expect(south!.getAttribute('aria-pressed')).toBe('false');
-	expect(curtains(1)).toEqual([southOpen, westOpen]);
+	expect(curtains(20)).toEqual([southOpen, westOpen]);
 	curtains.disconnect();
 	expect(host.querySelector('button')).toBeNull();
 	host.remove();
@@ -78,4 +79,27 @@ test('reduced motion snaps button and cloth pulls to their endpoints on the next
 		if (previous) Object.defineProperty(window, 'matchMedia', previous);
 		else Reflect.deleteProperty(window, 'matchMedia');
 	}
+});
+
+test('a longer pull takes longer and reversing it preserves the carrier velocity', () => {
+	const short = new CurtainMotion(.55, 2), long = new CurtainMotion(2, 2);
+	const pole = {x:1, y:2, z:3};
+	let stopped = false;
+	for (const motion of [short,long]) {
+		motion.pull(true,false,pole,() => () => { stopped = true; });
+		motion.step(1.2);
+	}
+	expect(short.value).toBeGreaterThan(.9);
+	expect(long.value).toBeLessThan(.6);
+	const speed = long.speed;
+	long.pull(false,false,pole,(position,stroke) => {
+		expect(position).toBe(pole);
+		expect(stroke.velocity).toBeCloseTo(speed * 2);
+		expect(stroke.remaining).toBeCloseTo(-long.value * 2);
+		return undefined;
+	});
+	expect(stopped).toBe(true);
+	expect(long.speed).toBe(speed);
+	long.step(.8);
+	expect(long.speed).toBeLessThan(0);
 });

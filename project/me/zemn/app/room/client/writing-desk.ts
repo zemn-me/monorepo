@@ -1,3 +1,4 @@
+import { DrawerRunners, type DrawerMotion } from './drawer-runners.js';
 import { fitDrawerLock, type DrawerAccess } from './drawer-lock.js';
 import type { HeatPump } from './heat-pump.js';
 import { placeHeatPumpRemote } from './heat-pump-remote.js';
@@ -247,7 +248,7 @@ export function buildWritingDesk(
 		drawer: T.Group;
 		bottom: T.Mesh;
 		open: boolean;
-		moving: boolean;
+		runners: DrawerRunners;
 		travel: number;
 	}[] = [];
 	const catalogueYears = [...new Set(years)].sort();
@@ -359,7 +360,7 @@ export function buildWritingDesk(
 			piece.userData.drawer = i;
 			targets.push(piece);
 		}
-		drawers.push({ drawer, bottom, open: false, travel: 0, moving: false });
+		drawers.push({ drawer, bottom, open: false, travel: 0, runners:new DrawerRunners(drawer,bottom.scale.x,bottom.scale.z,bottom) });
 	}
 	for (const x of [-1.12, 1.12])
 		for (const z of [dz - 0.38, dz + 0.38]) {
@@ -404,14 +405,9 @@ export function buildWritingDesk(
 	function animateDrawers(dt: number, drawerMotion: DrawerMotion, time?: number) {
 		lock.sync(time);
 		for (const d of drawers) {
-			const to = d.open ? 0.34 : 0;
-			d.travel +=
-				Math.sign(to - d.travel) *
-				Math.min(Math.abs(to - d.travel), dt * 0.85);
-			d.drawer.position.z = dz + 0.44 + d.travel;
-			if (d.moving || d.travel !== to)
-				drawerMotion(d, d.travel !== to, !d.open);
-			d.moving = d.travel !== to;
+			d.runners.advance(d.open,dt,drawerMotion);
+			d.travel=0.34*d.runners.fraction;
+			d.drawer.position.z=dz+0.44+d.travel;
 		}
 	}
 	return {
@@ -427,9 +423,3 @@ export function buildWritingDesk(
 		animateDrawers,
 	};
 }
-
-export type DrawerMotion = (
-	parts: { drawer: T.Object3D; bottom: T.Object3D },
-	moving: boolean,
-	closing: boolean
-) => void;

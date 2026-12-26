@@ -1,3 +1,4 @@
+import { bakeChamberDecays, chamberAt, type ChamberDecays, type WallLoss } from './house-acoustics.js';
 import { routeBirdCall, choosePerches } from './bird-propagation.js';
 import { birdActivity, reportingRate, singers } from './garden-birds.js';
 import { atmosphericLoss, speedOfSound, type TerrainHeight, type TrainWeather } from './train-propagation.js';
@@ -7,26 +8,49 @@ import { rainExposure, type HearthDraught, type Wind } from './wind.js';
 import type { ContactMaterial } from './contact-material.js';
 import { shell, studyWindows } from './room-dimensions.js';
 import type { Climate } from './weather.js';
+import { hingeProfile, hingePitch, hingeRadiation, type HingeMaterial, type HingeLeaf } from './door-mechanics.js';
 import { createRoomAcoustics, type Point } from './room-acoustics.js';
 import { sampleRate, type WalkingMaterial } from './synthesis.js';
 import { audioBuffer, createSoundRenderer } from './sound-renderer.js';
 import type { SoundRequest } from './sound-worker.js';
-import { soundLevels, sourceGain, type SoundLevel } from './sound-levels.js';
+import { soundLevels, tapGains, sourceGain, type SoundLevel } from './sound-levels.js';
 
 export function createStudyAudio() {
 	const Context = window.AudioContext;
 	if (!Context) return null;
 	let ctx: AudioContext | undefined;
+	let upstairs=false;
 	let acoustics: ReturnType<typeof createRoomAcoustics> | undefined;
 	let renderer: ReturnType<typeof createSoundRenderer> | undefined;
-	let responseReady = false;
+	let rooms=bakeChamberDecays();
+	let wallLoss:WallLoss=()=>0;
+	let responseKey:string|undefined;
+	const responses=new Map<string,AudioBuffer>();
+	function updateResponse(eye:Point) {
+		const key=chamberAt(eye);
+		if(key===responseKey) return;
+		responseKey=key;
+		const profile=key && rooms[key], context=ctx;
+		if(!key || !profile || !context || !renderer) return;
+		const cached=responses.get(key);
+		if(cached) { acoustics?.setResponse(cached); return; }
+		renderer.request(['reverb',context.sampleRate,profile],channels=>{
+			if(closed || !channels) {
+				if(responseKey===key) responseKey=undefined;
+				return;
+			}
+			const buffer=audioBuffer(context,channels,context.sampleRate);
+			if(responses.size>=6) responses.delete(responses.keys().next().value!);
+			responses.set(key,buffer);
+			if(responseKey===key) acoustics?.setResponse(buffer);
+		});
+	}
 	const retryLoops = new Set<() => void>();
 	let epoch = 0;
 	let active = !document.hidden;
 	let closed = false,
 		lastBeat = -1,
-		nextRain = 0,
-		nextCrackle = 0;
+		nextRain = 0;
 	// The glass and solid wall patches radiate independently into the room.
 	const rainSurfaces = [
 		...studyWindows.map(({x, z, yaw, width}) => ({
@@ -58,15 +82,11 @@ export function createStudyAudio() {
 			if (!ctx) {
 				ctx = new Context();
 				acoustics = createRoomAcoustics(ctx);
+				acoustics.setWallLoss(wallLoss);
 			}
 			if (!renderer || renderer.closed) {
 				renderer = createSoundRenderer();
-				const context = ctx;
-				if (!responseReady) renderer.request(['reverb', ctx.sampleRate], channels => {
-					if (closed || !channels) return;
-					acoustics!.setResponse(audioBuffer(context, channels, context.sampleRate));
-					responseReady = true;
-				});
+				responseKey=undefined;
 				for (const retry of retryLoops) retry();
 				retryLoops.clear();
 			}
@@ -148,7 +168,8 @@ export function createStudyAudio() {
 		gain = 1,
 		rate = 1,
 		when?: number,
-		loop = false
+		loop = false,
+		highShelfDb?:number
 	) {
 		if (closed || !active || document.hidden || ctx?.state !== 'running' || !acoustics || !renderer || (!loop && renderer.closed)) return;
 		const context = ctx, room = acoustics, requested = epoch;
@@ -165,14 +186,23 @@ export function createStudyAudio() {
 				context.currentTime - requestedAt >= samples.length / (sampleRate * rate))) return;
 			// Keep the output connected while the last exterior path and its
 			// reflections drain (up to 65 m of orchard plus the room).
-			const tail = typeof position === 'function' ? Math.ceil(0.35*sampleRate) : 0;
+			const tail = !loop && typeof position === 'function' ? Math.ceil(0.35*sampleRate) : 0;
 			source.buffer = audioBuffer(context, [samples], sampleRate, tail);
 			const calibration = context.createGain();
 			calibration.gain.value = sourceGain(profile);
-			source.connect(calibration).connect(volume);
+			let shelf:BiquadFilterNode | undefined;
+			if(highShelfDb!==undefined) {
+				shelf=context.createBiquadFilter();
+				shelf.type='highshelf';
+				shelf.frequency.value=1200;
+				shelf.gain.value=highShelfDb;
+				source.connect(shelf).connect(calibration);
+			} else source.connect(calibration);
+			calibration.connect(volume);
 			const release = typeof position === 'function' ? position(volume) : room.connect(volume, position);
 			source.onended = () => {
 				source.disconnect();
+				shelf?.disconnect();
 				calibration.disconnect();
 				volume.disconnect();
 				release();
@@ -203,14 +233,14 @@ export function createStudyAudio() {
 			},
 		};
 	}
-	let draft: ReturnType<typeof play>;
+	const fires=new Map<Point,{draft?:ReturnType<typeof play>;nextCrackle:number}>();
 	let blower: ReturnType<typeof play>;
 	let blowerLevel = 0;
 	let rainPending = false;
 	function updateBlower(position: Point, load: number) {
 		if (!ctx) return;
 		const level = Math.round(load * 40) / 40;
-		if (level === blowerLevel) return;
+		if (level === blowerLevel && (!level || blower)) return;
 		blowerLevel = level;
 		const now = ctx.currentTime;
 		if (level && !blower)
@@ -297,38 +327,46 @@ export function createStudyAudio() {
 		clock: Point,
 		unit: Point,
 		load: number,
-		hearth: Point,
+		hearths: readonly Point[],
 		fireLevel: number,
 		draught: HearthDraught,
 		weather: Climate,
 		wind: Wind,
 		ms: number,
 		windows?: readonly {openArea: number}[],
-		forks?: readonly Point[]
+		forks?: readonly Point[],
+		above=false
 	) {
 		if (closed || !active || ctx?.state !== 'running' || document.hidden || !renderer) return;
+		upstairs=above;
 		acoustics?.update(eye, forward, up);
-		Object.assign(ear,eye);
-		if (windows && forks) listen(ctx.currentTime, weather, wind, windows, forks);
+		updateResponse(eye);
 		updateBlower(unit, load);
-		if (fireLevel > 0 && !draft)
-			draft = play(['fireDraft'], hearth, soundLevels.fireDraft, 0, 1, 0, true);
-		if (draft) {
-			draft.source.playbackRate.setTargetAtTime(1 + 0.15 * draught.draw, ctx.currentTime, 0.18);
-			draft.volume.gain.setTargetAtTime(
-				10 ** ((3 * draught.draw) / 20) * fireLevel,
-				ctx.currentTime,
-				0.12
-			);
-			if (!fireLevel) {
-				draft.stop(ctx.currentTime + 0.6);
-				draft = undefined;
+		for(const hearth of hearths) {
+			let fire=fires.get(hearth);
+			if(!fire) fires.set(hearth,fire={nextCrackle:0});
+			if (fireLevel > 0 && !fire.draft)
+				fire.draft = play(['fireDraft'], hearth, soundLevels.fireDraft, 0, 1, 0, true);
+			if (fire.draft) {
+				fire.draft.source.playbackRate.setTargetAtTime(1 + 0.15 * draught.draw, ctx.currentTime, 0.18);
+				fire.draft.volume.gain.setTargetAtTime(
+					10 ** ((3 * draught.draw) / 20) * fireLevel,
+					ctx.currentTime,
+					0.12
+				);
+				if (!fireLevel) {
+					fire.draft.stop(ctx.currentTime + 0.6);
+					fire.draft = undefined;
+				}
+			}
+			if (fireLevel > 0.1 && ctx.currentTime >= fire.nextCrackle) {
+				play(['fireCrackle'], hearth, soundLevels.fireCrackle, fireLevel);
+				fire.nextCrackle = ctx.currentTime + (0.22 + Math.random() * 1.7) / (1 + 0.5 * draught.heat);
 			}
 		}
-		if (fireLevel > 0.1 && ctx.currentTime >= nextCrackle) {
-			play(['fireCrackle'], hearth, soundLevels.fireCrackle, fireLevel);
-			nextCrackle = ctx.currentTime + (0.22 + Math.random() * 1.7) / (1 + 0.5 * draught.heat);
-		}
+		if(above) return;
+		Object.assign(ear,eye);
+		if (windows && forks) listen(ctx.currentTime, weather, wind, windows, forks);
 		const beat = Math.ceil(ms / 1000),
 			delay = beat - ms / 1000;
 		if (beat !== lastBeat) {
@@ -352,7 +390,7 @@ export function createStudyAudio() {
 			renderer.request(['rain', rainSurfaces.map(({glass}, i) => ({glass, wet: weather.wet * exposure[i]!}))], channels => {
 				if (requested !== epoch) return;
 				rainPending = false;
-				if (!channels || closed || !active || document.hidden || context.state !== 'running') return;
+				if (upstairs || !channels || closed || !active || document.hidden || context.state !== 'running') return;
 				const when = Math.max(context.currentTime + 0.015, nextRain);
 				for (const [i, {position, profile, gain}] of rainSurfaces.entries()) {
 					play(channels[i]!, position, profile, level * gain * Math.sqrt(exposure[i]!), 1, when);
@@ -418,16 +456,84 @@ export function createStudyAudio() {
 			);
 		}
 	}
+	type HingeVoice=NonNullable<ReturnType<typeof play>>;
+	const hinges=new Map<object,{friction:HingeVoice;squeak?:HingeVoice}>();
+	const profiles=new WeakMap<object,ReturnType<typeof hingeProfile> & ReturnType<typeof hingeRadiation>>();
+	function hinge(key:object,pos:Point,speed:number,opening:boolean,mass:number,leaf:HingeLeaf,material:HingeMaterial) {
+		if(!ctx) return;
+		let voices=hinges.get(key);
+		if(speed<.08) {
+			if(voices) {
+				for(const voice of [voices.friction,voices.squeak]) {
+					voice?.volume.gain.setTargetAtTime(0,ctx.currentTime,.008);
+					voice?.stop(ctx.currentTime+.04);
+				}
+				hinges.delete(key);
+			}
+			return;
+		}
+		let profile=profiles.get(key);
+		if(!profile) {
+			profile={...hingeProfile(leaf,pos),...hingeRadiation(material)};
+			profiles.set(key,profile);
+		}
+		if(!voices) {
+			const friction=play(['hingeFriction'],pos,soundLevels.doorHinge,0,1,undefined,true,profile.highShelfDb);
+			if(!friction) return;
+			const squeak=profile.squeakGain>.01 ? play(['openingHinge'],pos,soundLevels.openingHinge,0,1,undefined,true,profile.highShelfDb) : undefined;
+			voices={friction,squeak};
+			hinges.set(key,voices);
+		}
+		const gain=profile.amplitude*Math.min(2,Math.sqrt((mass/45)*(speed/8)));
+		const pitch=hingePitch(leaf,mass,speed,opening,material);
+		voices.friction.volume.gain.setTargetAtTime(gain,ctx.currentTime,.014);
+		voices.friction.source.playbackRate.setTargetAtTime(pitch,ctx.currentTime,.018);
+		voices.squeak?.volume.gain.setTargetAtTime(gain*profile.squeakGain,ctx.currentTime,.014);
+		voices.squeak?.source.playbackRate.setTargetAtTime(pitch*profile.pitch,ctx.currentTime,.018);
+	}
+	function doorHardware(pos:Point,closing:boolean,width:number,energy:number,mass:number) {
+		play(['doorHardware',closing,width,energy,mass],pos,closing ? soundLevels.doorSeat : soundLevels.doorRelease);
+	}
+	function curtain(pos:Point, stroke:import('./curtain-motion.js').CurtainStroke) {
+		const voice=play(['curtain',stroke],pos,soundLevels.curtain,1,1,ctx?.currentTime);
+		if(voice && ctx) {
+			const context=ctx;
+			return () => {
+				voice.volume.gain.setTargetAtTime(0,context.currentTime,.008);
+				voice.stop(context.currentTime+.04);
+			};
+		}
+	}
 	function hood(pos: Point, opening: boolean) {
 		if (opening) switchSound(pos, false);
-		play(['runner'], pos, soundLevels.drawerSlide, 0.4, 2.6);
 	}
-	function runningWater(pos: Point, rate: number) {
-		const stream = play(['runningWater'],pos,soundLevels.runningWater,1,rate,undefined,true);
-		return () => {
-			if (!stream || !ctx) return;
-			stream.volume.gain.setTargetAtTime(0,ctx.currentTime,0.035);
-			stream.stop(ctx.currentTime+0.19);
+	function runningWater(spout:Point,bottom:Point,span:number,litresPerMinute:number,fills=false,depth=0) {
+		const fall=spout.y-bottom.y;
+		const gains=tapGains(litresPerMinute,fall-depth,depth);
+		const jet=play(['tapWater','jet',span],spout,soundLevels.tapJet,gains.jet,1,undefined,true);
+		const splash=play(['tapWater','splash',span],bottom,soundLevels.vesselSplash,gains.splash,1,undefined,true);
+		const surface={x:bottom.x,y:bottom.y+depth,z:bottom.z};
+		let path:ReturnType<NonNullable<typeof acoustics>['movingDirect']>|undefined;
+		const pool=fills ? play(['tapWater','pool',span],node=>{
+			const room=acoustics!;
+			path=room.movingAperture(node,surface);
+			return path.disconnect;
+		},soundLevels.poolSplash,gains.pool,1,undefined,true) : undefined;
+		return {
+			fill(depth:number) {
+				if(!ctx || !fills) return;
+				surface.y=bottom.y+depth;
+				path?.move(surface);
+				const next=tapGains(litresPerMinute,fall-depth,depth);
+				splash?.volume.gain.setTargetAtTime(next.splash,ctx.currentTime,.06);
+				pool?.volume.gain.setTargetAtTime(next.pool,ctx.currentTime,.06);
+			},
+			stop() {
+				for(const voice of [jet,splash,pool]) if(voice && ctx) {
+					voice.volume.gain.setTargetAtTime(0,ctx.currentTime,.025);
+					voice.stop(ctx.currentTime+.15);
+				}
+			}
 		};
 	}
 	function lockedDrawer(pos: Point) {
@@ -445,7 +551,12 @@ export function createStudyAudio() {
 		retryLoops.clear();
 		buffers = undefined;
 		stopTrain();
-		draft?.stop();
+		for(const fire of fires.values()) fire.draft?.stop();
+		for(const {friction,squeak} of hinges.values()) {
+			friction.stop();
+			squeak?.stop();
+		}
+		hinges.clear();
 		blower?.stop();
 		acoustics?.close();
 		if (ctx) {
@@ -455,15 +566,28 @@ export function createStudyAudio() {
 	}
 	if (navigator.userActivation?.isActive) unlock();
 	return {
+		setAcousticRooms(profiles:ChamberDecays,loss:WallLoss) {
+			rooms=profiles;
+			wallLoss=loss;
+			acoustics?.setWallLoss(loss);
+			responses.clear();
+			responseKey=undefined;
+		},
 		train, stopTrain,
 		unlock,
 		update,
+		bootScrape(pos:Point) { play(['bootScrape'],{...pos,openAir:true},soundLevels.bootScrape); },
 		step,
 		tap,
 		paper,
 		book,
 		drawer,
+		hinge, doorHardware, curtain,
 		hood,
+		cisternFlush(pos:Point) {
+			const voice=play(['cisternFlush'],pos,soundLevels.flush);
+			return ()=>voice?.stop();
+		},
 		runningWater,
 		lockedDrawer,
 		switchSound,

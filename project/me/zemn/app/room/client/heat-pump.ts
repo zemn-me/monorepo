@@ -90,10 +90,10 @@ export function buildHeatPump({ scene, box, mat, black, furniture }: SceneWorksh
 	finishPlate();
 
 	// A concealed line set rises behind the head and crosses above the ceiling
-	// into the entrance wing. Only its final drop is exposed on the service wall.
+	// over the adjoining closet. Only its final drop is exposed on the service wall.
 	const chase = mat(0x6f6354, { roughness: 0.86 });
 	const aboveCeiling = shell.ceiling + 0.095;
-	const wingVoidX = (shell.east + wingServiceWallX) / 2;
+	const wingVoidX = wingServiceWallX + 0.16;
 	const headConnectionX = x + 0.34;
 	const line = [
 		new T.Vector3(headConnectionX, y, wall + 0.036),

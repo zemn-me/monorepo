@@ -109,7 +109,7 @@ function finish(out: Signal, cutoff?: number) {
 // A fingertip supplies a short, slightly variable impulse. Hard surfaces ring
 // in several modes. Compliant coverings absorb the high frequencies and energy.
 const tapProfiles: Record<
-	ContactMaterial,
+	Exclude<ContactMaterial, 'fabric' | 'drapery'>,
 	{ modes: Mode[]; cutoff: number; contactTime: number; level: number }
 > = {
 	wood: {
@@ -151,18 +151,6 @@ const tapProfiles: Record<
 		contactTime: 0.004,
 		level: 0.48,
 	},
-	drapery: {
-		modes: [[160, 0.018, 0.15]],
-		cutoff: 3200,
-		contactTime: 0.015,
-		level: 0.62,
-	},
-	fabric: {
-		modes: [[125, 0.009, 0.12]],
-		cutoff: 820,
-		contactTime: 0.009,
-		level: 0.17,
-	},
 	leather: {
 		modes: [
 			[165, 0.016, 0.34],
@@ -181,6 +169,14 @@ const tapProfiles: Record<
 		contactTime: 0.005,
 		level: 0.28,
 	},
+	stone: {
+		// A finger on bedded masonry excites a brief contact tick. The
+		// surrounding wall damps the low modes that ring in a timber frame.
+		modes: [[790, 0.004, 0.19], [2180, 0.0025, 0.12]],
+		cutoff: 3900,
+		contactTime: 0.0018,
+		level: 0.52,
+	},
 	solid: {
 		modes: [
 			[380, 0.017, 0.33],
@@ -191,38 +187,55 @@ const tapProfiles: Record<
 		level: 0.44,
 	},
 };
+// happy_boozer, “Rubbing cloth.wav”, freesound.org/s/411534/.
+// Above 250 Hz the recorded hand strokes have a broad friction spectrum,
+// weighted toward 250–1000 Hz, with fine yarn noise extending above 8 kHz.
+function clothTouch(duration: number) {
+	const out = samples(duration);
+	let fibres = 0, pressure = 0, grain = 0, hiss = 0;
+	const softness = between(.12,.17);
+	for (let i=0; i<out.length; i++) {
+		const noise = between(-1,1);
+		fibres += softness * (noise-fibres);
+		hiss += .68 * (noise-hiss);
+		pressure += .10 * (fibres-pressure);
+		grain += .004 * (between(-1,1)-grain);
+		const envelope = Math.sin(Math.PI*(i/(out.length-1)))**1.6;
+		out[i] = .28 * envelope * (.9 + 3*grain) * (.56*pressure + .45*fibres + .095*hiss);
+	}
+	return out;
+}
+
 export function surfaceTap(
 	material: ContactMaterial,
 	striker: 'finger' | 'book cover' = 'finger'
 ) {
+	if (material === 'fabric') return clothTouch(between(.10,.23));
+	if (material === 'drapery') {
+		const duration = between(.14,.20);
+		const brush = clothTouch(duration), settle = clothTouch(duration);
+		const offset = Math.round(.7 * brush.length);
+		const out = new Float32Array(offset + settle.length);
+		out.set(brush);
+		for (let i=0; i<settle.length; i++) out[offset+i] = out[offset+i]! + .5*settle[i]!;
+		return out;
+	}
 	const { modes, cutoff, contactTime, level } = tapProfiles[material];
-	// Loose folds brush together on contact, then settle with a softer second stroke.
-	const stroke = material === 'drapery' ? between(0.14, 0.2) : 0;
-	const out = samples(
-		Math.max(
-			1.7 * stroke,
-			7 * Math.max(contactTime, ...modes.map(mode => mode[1]))
-		)
-	);
+	const out = samples(7 * Math.max(contactTime, ...modes.map(mode => mode[1])));
 	const force = level * between(0.83, 1);
 	// A broad book edge couples more strongly to low modes than a fingertip.
 	const bandwidth = striker === 'book cover' ? cutoff * 0.55 : cutoff;
 	contact(out, 0, 0.66 * force, contactTime, bandwidth);
 	for (const [hz, decay, strength] of modes)
 		impact(out, 0, [[hz, decay, strength]], force * between(0.68, 1));
-	if (stroke) {
-		rub(out, 0, stroke, force * 0.85, bandwidth);
-		rub(out, stroke * 0.7, stroke, force * 0.35, bandwidth * 0.65);
-	}
 	damper(bandwidth)(out);
 	return out;
 }
 
 export type WalkingMaterial = 'wood' | 'fabric' | 'grass' | 'gravel' | 'stone';
 
-// The study walker wears indoor shoes with a resilient rubber heel and a thin,
-// flexible rubber sole. Heel compression rounds the strike; the sole uncurls
-// over the floor and brushes it briefly as the toes leave.
+// Soft surfaces absorb the sharp leading edge of the shoe.
+const carpetImpact = { modes: [[125, .009, .12]] as Mode[], cutoff: 820, level: .17 };
 const studyShoe = { heelDecay: 0.006, heelBandwidth: 2600, soleBandwidth: 1600 };
 
 export function createStudyWalker(random = Math.random) {
@@ -262,7 +275,25 @@ export function createStudyWalker(random = Math.random) {
 			return out;
 		}
 
-		const { modes, cutoff, level } = tapProfiles[material === 'stone' ? 'solid' : material];
+		if (material === 'wood') {
+			// Dress shoes on boards, spectral reference: freesound.org/s/161756/.
+			// The heel excites several short floor modes; the wider sole lands
+			// later with less high-frequency energy and brushes away at lift-off.
+			const board: Mode[] = [
+				[range(90,135), .030, .21], [range(165,230), .026, .32],
+				[range(380,530), .019, .25], [range(590,860), .017, .34],
+				[range(1100,1590), .012, .26],
+			];
+			const load=.64*heel;
+			impact(out,0,board,load);
+			contact(out,0,load*.73,.005/drive,4400,random);
+			const sole=roll*range(.77,1.12);
+			impact(out,sole,board,load*range(.32,.57));
+			rub(out,sole,release-sole,.22*toe,2600,random);
+			contact(out,release,.32*toe,.009,2900,random);
+			return out;
+		}
+		const { modes, cutoff, level } = material === 'fabric' ? carpetImpact : tapProfiles.solid;
 		const heelCutoff = Math.min(cutoff, studyShoe.heelBandwidth * drive);
 		impact(out, 0, modes, level * heel);
 		impact(out, 0, [[range(70, 92), 0.016, 0.16]], level * weight);
@@ -398,6 +429,109 @@ export function runner() {
 	filter(loop.slice(-512));
 	filter(loop);
 	return finish(loop);
+}
+
+// Irregular stick-slip impulses excite the pin and hinge plate. Wrap the
+// resonator tails across the loop boundary so a held swing has no seam.
+export function openingHinge() {
+	const out=hingeFriction();
+	// Local pin friction sings briefly over the quieter bearing noise.
+	const start=between(.08,.15), duration=between(.11,.16), hz=between(3380,3480);
+	let phase=0;
+	for(let i=0;i<out.length;i++) {
+		out[i]=out[i]!*0.18;
+		const t=(i/sampleRate-start)/duration;
+		if(t<0 || t>=1) continue;
+		phase+=tau*(hz+90*t+10*Math.sin(12*t))/sampleRate;
+		out[i]=out[i]!+.62*Math.sin(Math.PI*t)**2*(Math.sin(phase)+.08*Math.sin(2*phase));
+	}
+	return finish(out);
+}
+
+export function hingeFriction() {
+	const out=samples(.5), length=Math.round(.4*sampleRate);
+	const pin=between(370,580);
+	const modes:Mode[]=[[pin,.004,.38],[pin*2.13,.002,.12],[between(160,220),.012,.48]];
+	// A worn patch grips for a few degrees, then releases. A steady
+	// pulse train throughout the swing sounds like a small motor.
+	for(let patch=between(.01,.06);patch<.4;patch+=between(.09,.17)) {
+		const duration=between(.024,.074);
+		for(let t=patch;t<Math.min(.4,patch+duration);t+=between(.003,.013)) {
+			const load=Math.sin(Math.PI*(t-patch)/duration)*between(.4,1);
+			impact(out,t,modes,load);
+			contact(out,t,load,.003,2100);
+		}
+	}
+	for(let i=length;i<out.length;i++) out[i-length]=out[i-length]!+out[i]!;
+	return finish(out.subarray(0,length));
+}
+
+// The bevel scrapes across the keeper, then the spring drives the bolt
+// home just after the timber seats against the stop.
+export function doorHardware(closing:boolean,width:number,energy:number,mass:number) {
+	const out=samples(.37);
+	const metal:Mode[]=[[between(1280,1570),.005,.36],[between(2540,3150),.003,.28]];
+	const scale=.9/Math.max(.55,Math.min(1.4,width));
+	const timber:Mode[]=[[between(97,123)*scale,.044,.86],[202*scale,.020,.31],[305*scale,.019,.4]];
+	if(closing) {
+		// At the free edge the effective mass is I / width² = mass / 3.
+		// With fixed stop compliance the compression time grows with sqrt(m).
+		const compression=Math.sqrt(mass/45);
+		const seat=between(.012,.024);
+		const latch=samples(.37);
+		rub(latch,0,seat,.20,3200);
+		// A broad timber stop loads along its length. The initial crack
+		// excites the panel, then the jamb and the lock case answer it.
+		const jamb:Mode[]=[[between(76,91)*scale,.053,.60],[between(253,296)*scale,.032,.59],
+			[between(510,690)*scale,.020,.43],[between(830,980)*scale,.014,.26]];
+		impact(out,seat,timber,.62);
+		impact(out,seat,jamb,.85);
+		contact(out,seat,2.3,.007*compression,Math.min(11000,8900/compression));
+		const bolt=seat+between(.023,.044);
+		impact(latch,bolt,metal,.92);
+		contact(latch,bolt,1.65,.004,8100);
+		const settle=bolt+between(.012,.036);
+		impact(out,settle,jamb,.45);
+		contact(out,settle,.85,.006*compression,5700/compression);
+		// Scale timber pressure by sqrt(impact energy) relative to a 45 kg
+		// leaf seating at 0.22 m/s at its edge. The latch has its own spring.
+		// Normalize at reference energy so normalization cannot erase mass.
+		damper(9600)(out);
+		damper(9600)(latch);
+		let peak=.001;
+		for(let i=0;i<out.length;i++) peak=Math.max(peak,Math.abs(out[i]!+latch[i]!));
+		const pressure=Math.sqrt(energy/(.5*(45/3)*.22**2));
+		for(let i=0;i<out.length;i++) out[i]=(.79/peak)*(pressure*out[i]!+latch[i]!);
+		return out;
+	} else {
+		// Play in the spindle comes up before the bright bolt release.
+		// The lightly loaded door panel receives very little impact here.
+		const release=between(.052,.092);
+		const caseModes:Mode[]=[[between(825,980),.012,.29],[between(2950,3220),.008,.76],[between(4950,5350),.005,.34]];
+		impact(out,0,caseModes,.22);
+		rub(out,.004,release-.004,.23,4400);
+		impact(out,release,caseModes,1);
+		contact(out,release,1.15,.006,7800);
+		// For a given latch impulse the panel velocity scales as impulse / mass.
+		impact(out,release,timber,.078*45/mass);
+		for(let t=release+between(.018,.038),force=.43;force>.09;t+=between(.024,.054),force*=.56) {
+			impact(out,t,caseModes,force);
+			contact(out,t,force,.004,6200);
+		}
+	}
+	return finish(out,9600);
+}
+
+// A leather sole slides over a fixed iron edge. Grains caught in the tread
+// produce short, uneven contacts over the longer rubbing sound.
+export function bootScrape() {
+	const stroke=between(.24,.39), out=samples(stroke+.12);
+	impact(out,0,[[510,.021,.22],[1160,.014,.14]],.12);
+	for(let t=.008;t<stroke;t+=between(.004,.012)) {
+		const pressure=Math.sin(Math.PI*t/stroke);
+		contact(out,t,pressure*between(.07,.16),.008,between(1100,3200));
+	}
+	return out;
 }
 
 export function drawerStop() {
@@ -669,18 +803,104 @@ export function trainPressure() {
 	};
 }
 
-// Turbulent jet with overlapping, short resonances from entrained air.
-export function runningWater() {
-	const out = samples(3);
-	for (let i=0; i<out.length; i++) out[i] = between(-0.15,0.15);
-	for (let t=0; t<3; t+=between(0.0008,0.004)) {
-		const hz = 3300 / between(0.8,5);
-		impact(out,t,[[hz,between(0.002,0.009),between(0.024,0.125)]],1);
+function resonance(hz:number,q:number) {
+	const angle=tau*hz/sampleRate, alpha=Math.sin(angle)/(2*q);
+	const feed=alpha/(1+alpha), first=2*Math.cos(angle)/(1+alpha), second=(1-alpha)/(1+alpha);
+	let x1=0,x2=0,y1=0,y2=0;
+	return (x:number)=>{
+		const y=feed*(x-x2)+first*y1-second*y2;
+		x2=x1;x1=x;y2=y1;y1=y;
+		return y;
+	};
+}
+
+export const flushSeconds = 7;
+
+// The spectrogram of DrTrumpet’s Toilet-flush.ogg (Wikimedia Commons)
+// shows a brief 400–500 Hz surge, then broad spray with a persistent
+// resonance near 2 kHz. The last half-second breaks into separate splashes.
+export function cisternFlush() {
+	const out=samples(flushSeconds);
+
+	const pipe=resonance(between(395,455),2.8), bowl=resonance(between(1860,2020),4.7);
+	const spray=resonance(3800,.85), upper=resonance(7800,.85);
+	const ramp=(v:number)=>Math.max(0,Math.min(1,v));
+	const onset=between(.22,.29), breakTime=between(5.12,5.44);
+	let eddy=0;
+	for(let i=0;i<out.length;i++) {
+		const t=i/sampleRate-onset, noise=between(-1,1);
+		eddy+=.002*(noise-eddy);
+		const surge=ramp(t/.54)**2*Math.exp(-Math.max(0,t-.56)*8.8);
+		const flow=ramp((t-.46)/.33)*(1-.30*ramp((t-2.9)/2.1))
+			*Math.exp(-Math.max(0,t-breakTime)*5);
+		out[i]=((5.5*surge+.16*flow)*pipe(noise)+flow*(.74*bowl(noise)+.49*spray(noise)+.17*upper(noise)))
+			*(1+3.8*eddy);
 	}
-	damper(6100)(out);
-	for (let i=0; i<96; i++) {
-		out[i] = out[i]! * i/96;
-		out[out.length-1-i] = out[out.length-1-i]! * i/96;
+	// Individual air pockets and falling water become audible as the siphon breaks.
+	for(let t=breakTime+.12;t<6.82;t+=between(.04,.19)) {
+		const hz=between(520,1900), strength=between(.12,.40)*Math.exp(-.55*(t-breakTime));
+		impact(out,t,[[hz,.014,1],[hz*1.72,.009,.5]],strength);
+		contact(out,t,strength,.026,4100);
 	}
 	return finish(out);
+}
+
+export type WaterLayer = 'jet' | 'splash' | 'pool';
+
+// Generate an independent pressure loop for the spout, the vessel surface
+// or the growing pool. The effective vessel span is sqrt(length * width).
+export function tapWater(layer:WaterLayer,span:number) {
+	const out=samples(3.7);
+	const shell=resonance(285/span,2.5);
+	const spray=resonance(5400,.95), air=resonance(7600,1.2);
+	const bubbles=resonance(2300/Math.sqrt(span),2);
+	let eddy=0,last=0;
+	for(let i=0;i<out.length;i++) {
+		const n=between(-1,1);
+		eddy+=.004*(n-eddy);
+		const hiss=n-last;last=n;
+		if(layer==='jet') out[i]=.28*spray(n)+.25*hiss;
+		else if(layer==='splash')
+			out[i]=(1+5*eddy)*(.64*spray(n)+.42*air(n)+.09*shell(n));
+		else out[i]=(1+7*eddy)*(.85*bubbles(n)+.14*spray(n)+.32*shell(n));
+	}
+	if(layer!=='jet') {
+		for(let t=0;t<3.68;t+=between(.002,.014)){
+			const hz=between(1100,3400)/Math.sqrt(span);
+			impact(out,t,[[hz,between(.001,.005),1]],between(.06,.23)*(layer==='pool' ? 1 : .32));
+		}
+	}
+	// Wrap the end into the start for a gapless loop with no periodic dip.
+	const seam=480,end=out.length-seam;
+	for(let i=0;i<seam;i++) {
+		const phase=Math.PI*.5*i/seam;
+		out[i]=out[end+i]!*Math.cos(phase)+out[i]!*Math.sin(phase);
+	}
+	return finish(out.subarray(0,end));
+}
+
+// Ring-on-pole reference: freesound.org/people/shelbyshark/sounds/521218/
+// The spectrogram separates short metallic bands near 1.8 and 8.9 kHz
+// from a low, continuous sliding noise. Space contacts by travel so their
+// cadence follows the same spring as the cloth, including during reversals.
+export function curtainDraw({remaining, velocity, frequency}: import('./curtain-motion.js').CurtainStroke) {
+	const out = samples(8 / frequency + .12);
+	const rate = velocity - frequency * remaining;
+	let low = 0, cloth = 0, nextContact = between(.015,.05);
+	for (let i = 0; i < out.length; i++) {
+		const t = i / sampleRate;
+		const speed = (velocity - frequency * rate * t) * Math.exp(-frequency * t);
+		const strength = Math.min(1.5, Math.abs(speed));
+		low += .024 * (between(-1,1) - low);
+		cloth += .026 * (low - cloth);
+		out[i] = out[i]! + cloth * strength * 1.25;
+		nextContact -= Math.abs(speed) / sampleRate;
+		if (nextContact > 0) continue;
+		nextContact = between(.03,.12);
+		// Gathering brings neighbouring rings together; drawing them apart is quieter.
+		const strike = Math.sqrt(strength) * between(.045,.09) * (speed < 0 ? 1.15 : .85);
+		contact(out,t,strike,.018,3400);
+		impact(out,t,[[between(1750,1900),.012,.55],[between(8750,9100),.009,.8]],strike);
+	}
+	return out;
 }

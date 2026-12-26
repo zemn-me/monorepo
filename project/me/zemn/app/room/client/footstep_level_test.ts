@@ -2,8 +2,8 @@ import { birdCall, birdActivity, reportingRate, singers } from './garden-birds.j
 import { sashTransmission } from './train-propagation.js';
 import { seededRandom } from '#root/ts/math/random/seeded.js';
 import { expect, test } from '@jest/globals';
-import { soundLevels, sourceGain } from './sound-levels.js';
-import { createStudyWalker, sampleRate } from './synthesis.js';
+import { soundLevels, tapGains, sourceGain } from './sound-levels.js';
+import { cisternFlush, tapWater, createStudyWalker, sampleRate } from './synthesis.js';
 
 // Cascade the six real poles of the A-weighting curve using a bilinear
 // transform. Normalize at 1 kHz, then meter the loudest 125 ms of the sound.
@@ -35,7 +35,7 @@ function meterSound(samples: Float32Array, gain: number) {
 	return 82 + 10 * Math.log10(peak / window) + 20 * Math.log10(gain / reference);
 }
 
-test.each([['wood', 40], ['fabric', 29], ['grass',34], ['stone',46], ['gravel',56]] as const)(
+test.each([['wood', 43], ['fabric', 29], ['grass',34], ['stone',46], ['gravel',56]] as const)(
 	'typical %s steps stay within 2 dB of the listening target',
 	(material, target) => {
 		const gain = sourceGain(soundLevels.footstep[material]);
@@ -126,4 +126,30 @@ test('robins sing before the tits arrive and after the chaffinch falls silent', 
 	expect(birdActivity('robin',dusk,calm)).toBeGreaterThan(0);
 	expect(birdActivity('chaffinch',dusk,calm)).toBe(0);
 	expect(birdActivity('robin',{...dawn,daylightHours:0},calm)).toBe(0);
+});
+
+test('the cistern flush has a sustained wash followed by a quiet siphon break',()=>{
+	const levels=[];
+	for(let i=0;i<5;i++) {
+		const pcm=cisternFlush(),gain=sourceGain(soundLevels.flush);
+		levels.push(meterSound(pcm,gain));
+		const wash=meterSound(pcm.subarray(2*sampleRate,4*sampleRate),gain);
+		const tail=meterSound(pcm.subarray(6*sampleRate),gain);
+		expect(wash-tail).toBeGreaterThan(7);
+	}
+	expect(Math.abs(levels.sort((a,b)=>a-b)[2]!-soundLevels.flush.targetDbA)).toBeLessThan(3);
+});
+
+test('tap calibration preserves separate outlet and vessel levels as the bath fills',()=>{
+	const sink=tapGains(6,.18,0), bath=tapGains(12,.474,0),filled=tapGains(12,.16,.314);
+	expect(sink).toEqual({jet:1,splash:1,pool:0});
+	expect(bath.splash).toBeGreaterThan(2*sink.splash);
+	expect(filled.splash).toBeLessThan(.03);
+	expect(filled.pool).toBeGreaterThan(1);
+	// Use the same A-weighted meter as the walking tests. Steady loops
+	// are calibrated by RMS; their loudest 125 ms can be slightly higher.
+	for(const [layer,profile] of [['jet',soundLevels.tapJet],['splash',soundLevels.vesselSplash],['pool',soundLevels.poolSplash]] as const) {
+		const levels=Array.from({length:5},()=>meterSound(tapWater(layer,1.28),sourceGain(profile))).sort((a,b)=>a-b);
+		expect(Math.abs(levels[2]!-profile.targetDbA)).toBeLessThan(3);
+	}
 });

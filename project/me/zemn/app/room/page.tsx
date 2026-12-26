@@ -1,8 +1,8 @@
-import { fixtureDepth as fixtureDepthUrl } from './lighting/assets.js';
-import { Suspense } from 'react';
-import { Await, type ClientLoaderFunctionArgs, useLoaderData } from 'react-router';
+import { type ClientLoaderFunctionArgs, useLoaderData } from 'react-router';
+import { partitionData } from './architecture/assets.js';
+import { fixtureDepthA, fixtureDepthB, fixtureDepthC, fixtureDepthD, fixtureDepthE, fixtureDepthF, fixtureDepthG, fixtureDepthH } from './lighting/assets.js';
 import * as assets from './assets.js';
-import { Room, RoomFallback } from './Room.js';
+import { Room } from './Room.js';
 
 export { ErrorBoundary } from '#root/ts/remix/error.js';
 export { RoomFallback as HydrateFallback } from './Room.js';
@@ -14,34 +14,23 @@ export function links() {
 }
 
 async function prepareRoom(signal: AbortSignal) {
-	const [{ createReadingRoom }, { createStudyAudio },fixtureDepth] = await Promise.all([
+	// Start the precomputed partitions with the light bake. The scene consumes
+	// them alongside its textures so a slow transfer cannot trigger a local bake.
+	const houseBake = readBake(partitionData, signal).catch(() => undefined);
+	const fixtureDepth = Promise.all([fixtureDepthA, fixtureDepthB, fixtureDepthC, fixtureDepthD, fixtureDepthE, fixtureDepthF, fixtureDepthG, fixtureDepthH].map(url => readBake(url, signal)))
+		.then(parts => new Blob(parts).arrayBuffer());
+	// The renderer awaits this alongside its textures. It may never mount if navigation is cancelled.
+	void fixtureDepth.catch(() => {});
+	const [{ createReadingRoom }, { createStudyAudio }] = await Promise.all([
 		import('./client/room.js'),
 		import('./client/room-audio.js'),
-		readBake(fixtureDepthUrl,signal),
 	]);
 	signal.throwIfAborted();
-	return { createReadingRoom, createStudyAudio,fixtureDepth };
+	return { createReadingRoom, createStudyAudio, fixtureDepth, houseBake };
 }
 
-export function clientLoader({ request }: ClientLoaderFunctionArgs) {
-	// Enter the route immediately so the visitor can leave while the scene downloads.
-	return { runtime: prepareRoom(request.signal) };
-}
-
-export function shouldRevalidate() {
-	return false;
-}
-
-export default function Page() {
-	const { runtime } = useLoaderData<typeof clientLoader>();
-	return (
-		<Suspense fallback={<RoomFallback />}>
-			<Await resolve={runtime}>{prepared => <Room {...prepared} />}</Await>
-		</Suspense>
-	);
-}
-async function readBake(url:string,signal:AbortSignal) {
-	const response=await fetch(url,{signal});
+async function readBake(url:string,signal:AbortSignal,priority:RequestPriority='auto') {
+	const response=await fetch(url,{signal,priority});
 	if(!response.ok) throw new Error('House bake unavailable');
 	// The build emits google.protobuf.BytesValue. Slice the Blob before
 	// materializing the aligned buffer used by the renderer's typed arrays.
@@ -59,4 +48,18 @@ async function readBake(url:string,signal:AbortSignal) {
 		}
 	}
 	throw new Error('Invalid room bake message');
+}
+
+export function clientLoader({ request }: ClientLoaderFunctionArgs) {
+	// Enter the route immediately so the visitor can leave while the scene downloads.
+	return { runtime: prepareRoom(request.signal) };
+}
+
+export function shouldRevalidate() {
+	return false;
+}
+
+export default function Page() {
+	const { runtime } = useLoaderData<typeof clientLoader>();
+	return <Room runtime={runtime} />;
 }

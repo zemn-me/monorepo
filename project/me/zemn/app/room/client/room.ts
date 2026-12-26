@@ -1,25 +1,32 @@
-import { bathPlaque, buildBathroom } from './bathroom.js';
+import { prepareView } from './prepare-view.js';
+import { chamberPaper } from './chamber-paper.js';
+import { installLocalLampBake, readDiffuseBake, bindDiffuseLighting } from './baked-local-lights.js';
+import { readPartitionBake } from './partition-bake.js';
+import { measureRefresh, walkingPixelRatio } from './frame-budget.js';
+import { prepareHouseStone } from './garden-entrance.js';
+import { annualCases, annualRun, displayRack, libraryScreen, passage, wingWidth, libraryCase, libraryPoint, fromStudy, placeAroundStudy, storey, studyYaw, toStudy } from './country-house-plan.js';
+import { buildObservatory, stormShutter } from './observatory.js';
+import { bathroomPlateFace } from './house-door.js';
+import { buildBathroom } from './bathroom.js';
 import { visitorLayer } from './visitor-layer.js';
 import { createLetterEditor } from './letter-editor.js';
 import type { LetterDraft } from './letter-draft.js';
-import { retainRoomShadows, scheduleRoomShadows } from './retained-shadows.js';
+import { installFixedLights, retainRoomShadows, scheduleRoomShadows } from './retained-shadows.js';
 import { adaptPaintedSurfaces } from './painted-surface.js';
 import { layCabinetCable } from './cabinet-circuit.js';
 import { wastepaperBasket } from './stationery.js';
 import { furnishWritingDesk } from './correspondence.js';
-import { buildStudyFittings } from './study-fittings.js';
-import { installStudyFixtureDepth } from './baked-local-lights.js';
 import { hearthFootprint } from './hearth.js';
 import { placeSideTable, sofaTable } from './keepsake.js';
 import { floorLampBase } from './floor-lamp.js';
 import { loadGalleryPrints } from './seasonal-gallery.js';
 import { createHearthDraught, indoorWindAt, windAt } from './wind.js';
-import { studyViewDistance, studyWindows } from './room-dimensions.js';
+import { doorCentre, shell, studyViewDistance, studyWindows } from './room-dimensions.js';
 import { lastTrainArrival } from './train-sound.js';
 import { trainSeconds } from './railway.js';
 import { buildSashWindow } from './sash-window.js';
 import type { Land } from './globe.js';
-import type { DrawerMotion } from './writing-desk.js';
+import type { DrawerMotion } from './drawer-runners.js';
 import type { StudyAudio } from './room-audio.js';
 import type { RoomProfile } from './entry.js';
 import { createFloorTarget } from './room-raycast.js';
@@ -42,6 +49,7 @@ import { bakeStudyContacts } from './surface-contact.js';
 import { placeChairs } from './chairs.js';
 import type { RegisterAccess } from './register-cabinet.js';
 import { buildWritingDesk } from './writing-desk.js';
+import { buildStudyFittings } from './study-fittings.js';
 import { buildBookcase } from './bookcase.js';
 import { buildWritingTable } from './writing-table.js';
 import { buildInstrumentPanel } from './instrument-panel.js';
@@ -56,53 +64,74 @@ import { createBookHandling } from './book-handling.js';
 export async function createReadingRoom(
 	session: XRSession | undefined,
 	sound: StudyAudio,
-	archive: CatalogueEntry[],
+	catalogue: Promise<{ entries: CatalogueEntry[]; profile: RoomProfile & { initials: string } }>,
 	controls: {
+		houseBake: Promise<ArrayBuffer | undefined>;
+		fixtureDepth: Promise<ArrayBuffer>;
 		stage: HTMLElement;
 		letterRoot: HTMLElement;
 		draft: LetterDraft;
 		signal: AbortSignal;
 		clockMark: SVGSVGElement;
 		shield: SVGSVGElement;
-		profile: RoomProfile & { initials: string };
 		languages: readonly string[];
-		fixtureDepth:ArrayBuffer;
 		getEnvironment: () => LocalEnvironment;
+		onLoadProgress?: (fraction: number) => void;
 		onFirstFrame: () => void;
 		drawerAccess: RegisterAccess;
 		leave: () => void;
 	}
 ) {
-	const { stage, profile } = controls;
+	const { stage } = controls;
+	const assetsStarted = performance.now();
+	const displayInterval = session ? undefined : measureRefresh(controls.signal);
 	const loader = new T.TextureLoader();
-	const [oak, cabinetWalnut, plottingOak, floorMap, plaster, hide, hideNormal, hideRoughness, logo, arms, highgate, cat, land, prints, orchardSpecimen, outdoorMaps] =
+	// Register all first-frame assets synchronously before their completion
+	// handlers run, so parallel and cached loads share a stable denominator.
+	const progress = controls.onLoadProgress;
+	progress?.(.03);
+	let totalAssets = 0, loadedAssets = 0;
+	function asset<V>(pending: Promise<V>): Promise<V> {
+		totalAssets++;
+		return pending.then(value => {
+			progress?.(.03 + .47 * (++loadedAssets / totalAssets));
+			return value;
+		});
+	}
+	const [oak, cabinetWalnut, plottingOak, floorMap, plaster, hide, hideNormal, hideRoughness, logo, arms, highgate, cat, land, prints, orchardSpecimen, outdoorMaps, partitionData, depthBytes, { entries: archive, profile }] =
 		await Promise.all([
-			loader.loadAsync(assets.walnut),
-			loader.loadAsync(assets.cabinetWalnut),
-			loader.loadAsync(assets.plottingOak),
-			loader.loadAsync(assets.floorboards),
-			loader.loadAsync(assets.plaster),
-			loader.loadAsync(assets.leather),
-			loader.loadAsync(assets.hideNormal),
-			loader.loadAsync(assets.hideRoughness),
-			rasterizeSvg(controls.clockMark, 168),
-			rasterizeSvg(controls.shield, 600),
-			loader.loadAsync('/wallpaper.jpg'),
-			loader.loadAsync(assets.highgateCat),
-			new T.FileLoader<Land>()
-				.setResponseType('json')
-				.loadAsync(assets.globeLand),
-			loadGalleryPrints(loader),
-			loadGardenSpecimens(),
-			Promise.all([assets.orchardGrass, assets.orchardPath, assets.orchardGrassNormal, assets.orchardPathNormal, assets.barnBoards, assets.barnSlate, assets.gateSandstone, assets.shedWood, assets.orchardBrick, assets.orchardBrickNormal, assets.woodlandBare, assets.woodlandLeaf, assets.farwayFields, assets.farwayHay, assets.bankStone, assets.bankStoneNormal, assets.thornLeaves, assets.farwayFieldwork, assets.farwayHaycut, assets.lunarAlbedo].map(url => loader.loadAsync(url))),
+			asset(loader.loadAsync(assets.walnut)),
+			asset(loader.loadAsync(assets.cabinetWalnut)),
+			asset(loader.loadAsync(assets.plottingOak)),
+			asset(loader.loadAsync(assets.floorboards)),
+			asset(loader.loadAsync(assets.plaster)),
+			asset(loader.loadAsync(assets.leather)),
+			asset(loader.loadAsync(assets.hideNormal)),
+			asset(loader.loadAsync(assets.hideRoughness)),
+			asset(rasterizeSvg(controls.clockMark, 168)),
+			asset(rasterizeSvg(controls.shield, 600)),
+			asset(loader.loadAsync('/wallpaper.jpg')),
+			asset(loader.loadAsync(assets.highgateCat)),
+			asset(new T.FileLoader<Land>().setResponseType('json').loadAsync(assets.globeLand)),
+			asset(loadGalleryPrints(loader)),
+			asset(loadGardenSpecimens()),
+			Promise.all([assets.orchardGrass, assets.orchardPath, assets.orchardGrassNormal, assets.orchardPathNormal, assets.barnBoards, assets.barnSlate, assets.gateSandstone, assets.shedWood, assets.orchardBrick, assets.orchardBrickNormal, assets.woodlandBare, assets.woodlandLeaf, assets.farwayFields, assets.farwayHay, assets.bankStone, assets.bankStoneNormal, assets.thornLeaves, assets.farwayFieldwork, assets.farwayHaycut, assets.lunarAlbedo].map(url => asset(loader.loadAsync(url)))),
+			asset(controls.houseBake),
+			asset(controls.fixtureDepth),
+			asset(catalogue),
+			asset(prepareHouseStone(controls.signal)),
 		]);
 	controls.signal.throwIfAborted();
+	performance.measure('room:entry assets', { start: assetsStarted });
+	const assemblyStarted = performance.now();
 	const renderer = new T.WebGLRenderer({
 		antialias: true,
 		powerPreference: 'high-performance',
 	});
 	const advancePaint = adaptPaintedSurfaces(renderer);
-	renderer.setPixelRatio(Math.min(devicePixelRatio, 2.5));
+	const nativeRatio = Math.min(devicePixelRatio, 2.5);
+	const adjustRatio = displayInterval && walkingPixelRatio(nativeRatio, displayInterval());
+	renderer.setPixelRatio(nativeRatio);
 	renderer.shadowMap.enabled = true;
 	renderer.shadowMap.type = T.PCFShadowMap;
 	renderer.toneMapping = T.ACESFilmicToneMapping;
@@ -143,15 +172,25 @@ export async function createReadingRoom(
 	renderer.domElement.addEventListener('webglcontextlost', workshop.releasePaintedTextures);
 	const { timber, brass, black, paper, mat, surface, boardGeometry } =
 		workshop;
+	// Give the loading screen and input a turn between scene builders.
+	// A timer also progresses when a background tab suspends animation frames.
+	let sliceStart=performance.now();
+	async function yieldDuringLoad() {
+		if(performance.now()-sliceStart<12) return;
+		await new Promise<void>(resolve=>setTimeout(resolve,0));
+		sliceStart=performance.now();
+	}
 	const targets: T.Object3D[] = [];
 	const { record } = workshop.furniture;
 	const { boards: floorBoards, wainscoting } = buildArchitecture(workshop, floorMap, targets, cabinetWalnut);
-	const {hearth,lighting,bureauLight}=buildStudyFittings(workshop,targets,prints,sound);
+	const {hearth,lighting,bureauLight}=await buildStudyFittings(workshop,targets,prints,sound,yieldDuringLoad);
 	const updateDraught = createHearthDraught();
+	progress?.(.55);
+	await yieldDuringLoad();
 	const windows = studyWindows.map(opening => buildSashWindow(workshop, targets, opening));
 	const catPrint = hangWallArt(workshop, arms, highgate, cat);
 	record('sideTable', () => placeSideTable(workshop));
-	const { inkReservoir, contactCasters } = furnishWritingDesk(workshop, targets);
+	const { contactCasters } = furnishWritingDesk(workshop, targets);
 	const heatPump = buildHeatPump(workshop);
 	const terrestrial = record('globe', () => buildTerrestrialGlobe({
 		scene,
@@ -164,6 +203,7 @@ export async function createReadingRoom(
 	}));
 	terrestrial.earth.userData.action = 'globe';
 	targets.push(terrestrial.earth);
+	await yieldDuringLoad();
 	const carpets = layCarpet(workshop);
 	const desk = record('desk', () => buildWritingDesk(
 		workshop,
@@ -183,6 +223,8 @@ export async function createReadingRoom(
 		return basket;
 	});
 	const plants = placeParlourPlants(workshop, heatPump.position);
+	progress?.(.60);
+	await yieldDuringLoad();
 	const seats = placeChairs(workshop, targets, cabinetWalnut);
 	// Daylight falls through the multi-pane casement and casts its shadow across the study.
 	const skyLight = new T.HemisphereLight(0xffecce, 0xa38f78, 0.75);
@@ -201,14 +243,17 @@ export async function createReadingRoom(
 		right: 5,
 		top: 4.3,
 		bottom: -4.3,
-		far: 18,
+		// The sun sits 14 m from its target. Include the far corners
+		// and the wall thickness even when sunlight is nearly horizontal.
+		far: 21,
 	});
 	sun.shadow.camera.updateProjectionMatrix();
 	sun.shadow.normalBias = 0.006;
 	sun.shadow.bias = -0.00012;
-	const advanceCurtains = hangCurtains(workshop, targets, session ? undefined : stage);
+	const advanceCurtains = hangCurtains(workshop, targets, session ? undefined : stage, sound?.curtain);
 	record('table', () => buildWritingTable(workshop, hide, targets, plottingOak));
 	layCabinetCable(workshop);
+	await yieldDuringLoad();
 	const instruments = buildInstrumentPanel(workshop, targets);
 	const clock = record('clock', () => buildClock(workshop, logo, cabinetWalnut));
 	const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
@@ -226,13 +271,39 @@ export async function createReadingRoom(
 	}));
 	const measure = document.createElement('canvas').getContext('2d');
 	if (!measure) throw new Error('Canvas 2D is unavailable');
+	await yieldDuringLoad();
 	const bookcase = buildBookcase(workshop, archive, profile, targets, renderer, measure, controls.drawerAccess, cabinetWalnut, session ? undefined : stage, (): boolean => input.bookInUse);
+	const librarySite=libraryPoint(libraryCase.east,libraryCase.north);
+	const locationInStudy=toStudy(librarySite.x,librarySite.z);
+	const screenSite=libraryPoint(wingWidth/2,passage+libraryScreen);
+	const display={...displayRack,...toStudy(screenSite.x,screenSite.z),bottom:displayRack.bottom-storey};
+	const annuals=annualCases.map(({east,north,yaw,levels})=>{
+		const site=libraryPoint(east,north);
+		return {...toStudy(site.x,site.z),yaw,levels,...annualRun};
+	});
+	const library={...libraryCase,annuals,x:locationInStudy.x,front:locationInStudy.z,sill:libraryCase.sill-storey,display};
+	progress?.(.65);
 	workshop.finishStaticMeshes();
+	await yieldDuringLoad();
 	const contacts = bakeStudyContacts(renderer, workshop, [floorBoards, hearth.slate, ...carpets.map(rug => rug.material)],
 		desk.blotter, contactCasters, wainscoting);
 	brushCarpetPile(workshop, carpets);
-	bathPlaque(workshop,targets);
-	let bathroom: ReturnType<typeof buildBathroom> | undefined;
+	function locate<T extends ReturnType<typeof buildObservatory | typeof buildBathroom>>(destination:T) {
+		placeAroundStudy(destination.room);
+		const {entry,clear,supports}=destination;
+		Object.assign(entry,toStudy(entry.x,entry.z));
+		entry.elevation-=storey;
+		entry.yaw-=studyYaw;
+		function local(test:typeof clear) {
+			return (x:number,z:number)=>{
+				const site=fromStudy(x,z);
+				return test(site.x,site.z);
+			};
+		}
+		destination.clear=local(clear);
+		destination.supports=local(supports);
+		return destination;
+	}
 	const floorTarget = createFloorTarget(scene, targets);
 	const reading = createBookHandling(
 		workshop,
@@ -255,10 +326,18 @@ export async function createReadingRoom(
 	// around a stationary desk does not invalidate it. Share refreshes among
 	// the practicals and the sun, retaining the full-resolution maps.
 	const lights = [sun, lighting.pendant, lighting.lamp, lighting.floorLamp, bureauLight.bureauLamp];
+	let studyShadowsVisible = () => true;
 	const refreshShadows = scheduleRoomShadows(lights, sun);
-	const disconnectLampBake=installStudyFixtureDepth(renderer,scene,new Int32Array(controls.fixtureDepth));
 	const disconnectShadows = retainRoomShadows(renderer, scene, lights);
 	let lastDrawerMotion = -Infinity;
+	await yieldDuringLoad();
+	const diffuseBake=readDiffuseBake(new Int32Array(depthBytes));
+	const fixtureDepth=diffuseBake.atlas;
+	const lavatory=locate(buildBathroom(workshop,sound,false));
+	await yieldDuringLoad();
+	const bathroom=locate(buildBathroom(workshop,sound));
+	progress?.(.70);
+	await yieldDuringLoad();
 	const weather = buildWindowWeather(
 		workshop,
 		renderer,
@@ -275,11 +354,20 @@ export async function createReadingRoom(
 		windows,
 		targets,
 		orchardSpecimen,
-		{ grass: grass!, path: path!, grassNormal: grassNormal!, pathNormal: pathNormal!, boards: boards!, slate: slate!, stone: stone!, wood: wood!,
+		{ washrooms:[lavatory.room,bathroom.room], houseBake:partitionData && readPartitionBake(partitionData), fixtureDepth, wallPaper:chamberPaper(surface), bathroomPlate:surface(544,144,bathroomPlateFace).texture, walnut: oak, floorboards: floorMap, grass: grass!, path: path!, grassNormal: grassNormal!, pathNormal: pathNormal!, boards: boards!, slate: slate!, stone: stone!, wood: wood!,
 			brick: brick!, brickNormal: brickNormal!, fields: fields!, hay: hay!, fieldwork: fieldwork!, haycut: haycut!, lunarAlbedo: lunarAlbedo!, bankStone: bankStone!, bankStoneNormal: bankStoneNormal!, woodland: { bare: bare!, leaf: leaf!, thorn: thornLeaves! } }
 	);
-	weather.cullGardenForViewer(camera);
+	sound?.setAcousticRooms(weather.acousticRooms,weather.wallLoss);
+	progress?.(.80);
+	const observatory=locate(buildObservatory(workshop));
+	installFixedLights(scene,observatory.room);
+	const firePositions=[hearth.position,...weather.fires.map(fire=>fire.source.getWorldPosition(fire.position))];
+	const disconnectLampBake=installLocalLampBake(renderer,scene,weather.apertureLighting,fixtureDepth);
+	const updateDiffuse=bindDiffuseLighting(diffuseBake,weather.apertureLighting,scene,weather.fixturePower);
+	updateDiffuse();
+	const updateShutter=stormShutter(scene);
 	function restoreLighting() {
+		preparedDestinations.clear();
 		contacts.repaint();
 		weather.restoreLighting(performance.now());
 	}
@@ -288,19 +376,18 @@ export async function createReadingRoom(
 		forward = new T.Vector3(),
 		up = new T.Vector3(),
 		orientation = new T.Quaternion();
-	const contact = new T.Vector3(), drawerSize = new T.Vector3();
+	const contact = new T.Vector3();
 	function drawerMotion(
-		{ drawer, bottom }: Parameters<DrawerMotion>[0],
+		{ drawer, width, depth, contact: surface }: Parameters<DrawerMotion>[0],
 		moving: boolean,
 		closing: boolean
 	) {
 		if (moving && lastTick !== undefined) lastDrawerMotion = lastTick;
 		if (sound) {
-			bottom.getWorldScale(drawerSize);
 			sound.drawer(
 				drawer,
-				bottom.getWorldPosition(contact),
-				drawerSize.x * drawerSize.z,
+				surface.getWorldPosition(contact),
+				width * depth,
 				moving,
 				closing
 			);
@@ -313,8 +400,21 @@ export async function createReadingRoom(
 	let wind = { x: 0, z: 0 };
 	let previousOpening = 0, lastWindowMotion = -Infinity;
 	let onFirstFrame: (() => void) | undefined = controls.onFirstFrame;
+	let entranceDrawStarted = 0;
 	let lastTick: number | undefined;
 	let minute = -1;
+	const previousEye = camera.position.clone(), previousLook = camera.quaternion.clone();
+	let lastWalk = -Infinity;
+	const shaderLifetime=new AbortController();
+	const hall=scene.getObjectByName('Hall and landing');
+	const preparedDestinations=new Set<T.Object3D>();
+	function prepareDestination(root:T.Object3D|undefined){
+		if(session || !root || preparedDestinations.has(root)) return;
+		preparedDestinations.add(root);
+		void prepareView(renderer,scene,camera,shaderLifetime.signal,root).catch(error=>{
+			if(!closed) console.warn('Room shader preparation',error);
+		});
+	}
 	function animate(now: number, frame?: XRFrame) {
 		const elapsed = (now - (lastTick ?? now)) / 1000,
 			dt = Math.min(0.06, elapsed);
@@ -322,12 +422,28 @@ export async function createReadingRoom(
 		bureau.animate(dt, drawerMotion);
 		desk.animateDrawers(dt, drawerMotion, now);
 		input.advance(dt, elapsed, now);
-		weather.setPassage(desk.instruments.travel.value==='Grounds');
-		bookcase.advance(dt, drawerMotion);
+		if (adjustRatio) {
+			if (previousEye.distanceToSquared(camera.position) > 0.001 ** 2 ||
+				previousLook.angleTo(camera.quaternion) > 0.002) {
+				lastWalk = now;
+				previousEye.copy(camera.position);
+				previousLook.copy(camera.quaternion);
+			}
+			// Restore the display's full resolution for inspecting a stationary
+			// texture or reading small print, even on a refresh-limited browser.
+			const ratio = adjustRatio(now, elapsed * 1000, now - lastWalk < 650);
+			if (ratio !== renderer.getPixelRatio()) renderer.setPixelRatio(ratio);
+		}
+		const exploring=input.houseVisible || desk.instruments.travel.value==='Grounds';
+		weather.setPassage(exploring,desk.instruments.travel.value==='Grounds', input.viewer?.getWorldPosition(eyePosition));
+		if(input.upperRoom) prepareDestination(input.upperRoom.room);
+		// Upstairs, the solid floor hides the lending shelves completely.
+		if (!onFirstFrame) bookcase.showLibrary(exploring && input.downstairs,library,true);
+		bookcase.advance(dt, drawerMotion,sound?.hinge);
 		reading.animate(now);
 		for (const control of clockControls) control.setReading(input.bookInUse);
 		lighting.animate(now);
-		for (const sashWindow of windows) sashWindow.advance(dt);
+		for (const sashWindow of windows) sashWindow.advance(dt,sound?.hinge);
 		instruments.advance(dt);
 		const date = new Date(),
 			tick = Math.floor(date.getTime() / 60000);
@@ -363,13 +479,19 @@ export async function createReadingRoom(
 		if (Math.abs(opening - previousOpening) > 0.0005) lastWindowMotion = now;
 		previousOpening = opening;
 		const displayed = weather.advance(now, widths);
+		updateShutter(displayed.kind,dt);
 		wind = windAt(date.getTime(), displayed);
 		const fanLoad = heatPump.update(displayed.temp, elapsed);
 		const draught = updateDraught(wind, indoorWindAt(wind, windows, hearth.position), dt);
+		for(const fire of weather.fires) {
+			const level=fire.advance(heatPump.fireLit,dt,draught);
+			weather.advanceFireSmoke(fire.room,level,now,wind);
+		}
 		const fireLevel = hearth.advance(heatPump.fireLit, dt, draught);
+		weather.advanceFireSmoke('Study',fireLevel,now,wind);
 		plants.advance(fanLoad, dt, plants.stands.map(stand => indoorWindAt(wind, windows, stand)));
 		for (const door of [clock.hood, clock.trunk])
-			if (door.advance(dt, reducedMotion.matches)) sound?.switchSound(door.group.getWorldPosition(new T.Vector3()), false);
+			if (door.advance(dt, reducedMotion.matches,sound?.hinge)) sound?.switchSound(door.group.getWorldPosition(new T.Vector3()), false);
 		clock.setTime(displayed.hour, displayed.localMinute, date.getTime());
 		terrestrial.setLocation(displayed.latitude, displayed.longitude);
 		terrestrial.orient(weather.progress);
@@ -385,7 +507,7 @@ export async function createReadingRoom(
 			viewer.getWorldQuaternion(orientation);
 			forward.set(0, 0, -1).applyQuaternion(orientation);
 			up.set(0, 1, 0).applyQuaternion(orientation);
-			sound.train(seconds, ear, windows[1]!.openArea, displayed, weather.terrainHeight);
+			sound.train(input.upperRoom ? undefined : seconds, ear, windows[1]!.openArea, displayed, weather.terrainHeight);
 			sound.update(
 				ear,
 				forward,
@@ -393,25 +515,29 @@ export async function createReadingRoom(
 				clock.movementPosition,
 				heatPump.position,
 				fanLoad,
-				hearth.position,
+				firePositions,
 				fireLevel,
 				draught,
 				displayed,
 				wind,
 				date.getTime(),
 				windows,
-				weather.birdPerches
+				weather.birdPerches,
+				!!input.upperRoom
 			);
 		}
-		weather.falling(now, elapsed, wind);
-		refreshShadows(now, weather.gardenShadow, reading.isReading || now - Math.max(lastDrawerMotion, lastWindowMotion) < 200);
+		observatory.advance(dt);
+		if(input.upperRoom!==observatory) input.upperRoom?.advance(dt);
+		if(viewer && input.upperRoom===observatory)
+			observatory.project(renderer,viewer,now);
+		weather.falling(now, elapsed, wind, !input.upperRoom);
+		if (studyShadowsVisible()) refreshShadows(now, weather.gardenShadow, reading.isReading || now - Math.max(lastDrawerMotion, lastWindowMotion) < 200);
 		if (viewer) advancePaint(now, viewer);
-		if (input.bathroom) {
-			input.bathroom.advance(dt);
-			input.bathroom.scene.environment = scene.environment;
-			renderer.render(input.bathroom.scene, camera);
-		} else renderer.render(scene, camera);
+		updateDiffuse();
+		renderer.render(scene,camera);
 		if (onFirstFrame) {
+			performance.measure('room:entrance draw', { start: entranceDrawStarted });
+			progress?.(1);
 			onFirstFrame();
 			onFirstFrame = undefined;
 		}
@@ -419,10 +545,12 @@ export async function createReadingRoom(
 	targets.push(weather.ground);
 	const letter = createLetterEditor(workshop, controls.letterRoot, controls.draft, profile.email, session);
 	const input = createRoomControls({
-		upstairs: () => bathroom ??= buildBathroom(workshop,sound),
+		drawerMotion,
+		upstairs: destination => destination==='Observatory' ? observatory : destination==='Lavatory' ? lavatory : bathroom,
 		letter,
 		ground: weather.ground,
 		surfaceAt: weather.surfaceAt,
+		floorSurfaceAt: weather.floorSurfaceAt,
 		curtainBlocksVisitor: advanceCurtains.blocksVisitor,
 		scene,
 		session,
@@ -469,6 +597,7 @@ export async function createReadingRoom(
 	function close() {
 		if (closed) return;
 		closed = true;
+		shaderLifetime.abort();
 		controls.signal.removeEventListener('abort', close);
 		renderer.domElement.removeEventListener('webglcontextrestored', restoreLighting);
 		renderer.domElement.removeEventListener('webglcontextlost', workshop.releasePaintedTextures);
@@ -489,12 +618,11 @@ export async function createReadingRoom(
 			oak, cabinetWalnut, plottingOak,
 			floorMap,
 			hideNormal, hideRoughness, ...outdoorMaps,
-			weather.solarGlare,...weather.reflections, ...weather.snowGeometries,
+			weather.solarGlare,weather.houseReflection,weather.apertureLighting,...weather.reflections, ...weather.snowGeometries,
 		]);
-		if (bathroom) {
-			bathroom.dispose();
-			scene.add(bathroom.scene);
-		}
+		bathroom.dispose();
+		lavatory.dispose();
+		observatory.dispose();
 		scene.traverse(o => {
 			if (!(o instanceof T.Mesh || o instanceof T.Line || o instanceof T.Points)) return;
 			if (o instanceof T.InstancedMesh) resources.add(o);
@@ -523,8 +651,9 @@ export async function createReadingRoom(
 				(point, open) => sound?.hood(point, open)));
 		await input.connect(close);
 		if (closed) return {close, putDownBook};
-		// Warm both reflection and visitor material variants while entering.
-		// Otherwise turning toward an unseen wall links its programs mid-frame.
+		progress?.(.83);
+		studyShadowsVisible = weather.cullGardenForViewer(camera);
+
 		const now = performance.now();
 		const entered = new Date();
 		minute = Math.floor(entered.getTime()/60000);
@@ -532,40 +661,61 @@ export async function createReadingRoom(
 		lastTime = desk.instruments.time.value;
 		lastSky = desk.instruments.sky.value;
 		lastSeason = desk.instruments.season.value;
-		weather.updateClimate(entered,lastEnvironment,now,lastTime,lastSky,lastSeason);
+		weather.updateClimate(entered,lastEnvironment,now,lastTime,lastSky,lastSeason,true);
 		hearth.showStockings(weather.climate.christmasStockings, profile.initials);
-		await renderer.compileAsync(scene,camera);
-		if (closed) return {close, putDownBook};
-		weather.advance(now,studyWindows.map(window => window.width));
-		weather.primeReflection(now);
-		// Approaching cut glass adds a linear HDR transmission pass for
-		// the entire visible room. Warm that variant before the first turn.
-		const target = renderer.getRenderTarget();
-		const toneMapping = renderer.toneMapping;
-		try {
-			renderer.setRenderTarget(weather.exterior);
-			renderer.toneMapping = T.NoToneMapping;
-			await renderer.compileAsync(scene,camera);
-		} finally {
-			renderer.toneMapping = toneMapping;
-			if (!closed) renderer.setRenderTarget(target);
-		}
-		if (!closed) await renderer.compileAsync(scene,camera);
-		if (!closed && !session) {
-			// Linking the glass program does not allocate its multisampled
-			// framebuffer. Draw a close view once at the real visitor viewport.
-			const eye = camera.position.clone(), facing = camera.quaternion.clone();
-			const ink = inkReservoir.getWorldPosition(new T.Vector3());
-			camera.position.copy(ink).add(new T.Vector3(0.22, 0.14, 0.25));
-			camera.lookAt(ink);
+		for (const destination of [lavatory, bathroom, observatory]) destination.room.visible = false;
+		weather.setPassage(false,false);
+		await weather.prepareFurnishings(prints,controls.signal,texture=>renderer.initTexture(texture));
+		const warmDoorway = !!hall && !session;
+		performance.measure('room:scene assembly', { start: assemblyStarted });
+		const reflectionsStarted = performance.now();
+		await weather.prepareStudyReflections(now, async () => {
+			await yieldDuringLoad();
+			controls.signal.throwIfAborted();
+		}, async () => {
+			if(session || closed) return;
+			const started=performance.now();
+			await prepareView(renderer,scene,camera,shaderLifetime.signal);
+			performance.measure('room:entrance shader preparation',{start:started});
+		}, fraction => progress?.(.83 + (warmDoorway ? .075 : .15) * fraction));
+		performance.measure('room:study reflections', { start: reflectionsStarted });
+		if (hall && warmDoorway) {
+			// Metal can defer pipeline creation and buffer uploads until a draw.
+			// Exercise the doorway in the real render target, with its normal culling.
+			const position = camera.position.clone(), orientation = camera.quaternion.clone();
+			const scissor = renderer.getScissor(new T.Vector4()), clipped = renderer.getScissorTest();
+			const threshold = new T.Vector3(doorCentre, 1.62, shell.north + 0.15);
+			camera.position.copy(rig.worldToLocal(threshold.clone()));
+			weather.setPassage(true, false, threshold);
 			try {
-				renderer.render(scene, camera);
+				let warmSteps = 0;
+				const warmed = () => progress?.(.905 + .075 * ++warmSteps / 10);
+				while (weather.advanceHouseReflection()) {
+					warmed();
+					await yieldDuringLoad();
+					controls.signal.throwIfAborted();
+				}
+				renderer.setScissor(0, 0, 1, 1);
+				renderer.setScissorTest(true);
+				for (const direction of [0, Math.PI / 2, Math.PI, -Math.PI / 2]) {
+					camera.lookAt(threshold.x + Math.sin(direction), threshold.y, threshold.z + Math.cos(direction));
+					await prepareView(renderer, scene, camera, shaderLifetime.signal, hall);
+					renderer.render(scene, camera);
+					warmed();
+					await yieldDuringLoad();
+					controls.signal.throwIfAborted();
+				}
 			} finally {
-				camera.position.copy(eye);
-				camera.quaternion.copy(facing);
+				renderer.setScissor(scissor);
+				renderer.setScissorTest(clipped);
+				camera.position.copy(position);
+				camera.quaternion.copy(orientation);
+				camera.updateMatrixWorld();
+				weather.setPassage(false, false);
 			}
-			renderer.render(scene, camera);
 		}
+		progress?.(.99);
+		entranceDrawStarted = performance.now();
 		if (!closed) renderer.setAnimationLoop(animate);
 	} catch (error) {
 		close();

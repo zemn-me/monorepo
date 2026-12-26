@@ -12,11 +12,11 @@ const worker = {
 };
 jest.unstable_mockModule('./open-sound-worker.js', () => ({openSoundWorker: async () => worker}));
 jest.unstable_mockModule('./room-acoustics.js', () => ({
-	createRoomAcoustics: () => ({update() {}, connect() { return () => {}; }, close() {}}),
+	createRoomAcoustics: () => ({setWallLoss() {}, update() {}, connect() { return () => {}; }, close() {}}),
 }));
 const {createStudyAudio} = await import('./room-audio.js');
 
-test('late clock PCM joins its beat in progress and an expired stroke stays silent', async () => {
+test('late clock beats expire and delayed rain stays in the study', async () => {
 	let now = 10;
 	const starts: [number, number][] = [];
 	const context = class {
@@ -35,8 +35,8 @@ test('late clock PCM joins its beat in progress and an expired stroke stays sile
 	Object.defineProperty(window, 'AudioContext', {configurable: true, value: context});
 	const audio = createStudyAudio()!;
 	const point = {x: 0, y: 0, z: 0};
-	const frame = (ms: number) => audio.update(point, point, point, point, point, 0, point, 0,
-		{} as HearthDraught, {kind: 'clear'} as Climate, {x: 0, z: 0}, ms);
+	const frame = (ms: number, rain=false, above=false) => audio.update(point, point, point, point, point, 0, point, 0,
+		{} as HearthDraught, {kind: rain ? 'rain' : 'clear',wet:0.7} as Climate, {x: 0, z: 0}, ms,undefined,undefined,above);
 	const deliver = () => {
 		const job = jobs.findLast(({request}) => request[0] === 'clock')!;
 		worker.onmessage!(new MessageEvent('message', {data: {id: job.id, channels: [new Float32Array(sampleRate / 4)]}}));
@@ -56,6 +56,17 @@ test('late clock PCM joins its beat in progress and an expired stroke stays sile
 		frame(2750);
 		deliver();
 		expect(starts.at(-1)).toEqual([12.25, 0]);
+		frame(2750,true);
+		const pending=jobs.findLast(({request})=>request[0]==='rain')!;
+		frame(2750,true,true);
+		const channels=Array.from({length:6},()=>new Float32Array(sampleRate/4));
+		worker.onmessage!(new MessageEvent('message',{data:{id:pending.id,channels}}));
+		expect(starts).toHaveLength(2);
+		frame(2750,true);
+		const resumed=jobs.findLast(({request})=>request[0]==='rain')!;
+		expect(resumed.id).not.toBe(pending.id);
+		worker.onmessage!(new MessageEvent('message',{data:{id:resumed.id,channels}}));
+		expect(starts).toHaveLength(2+channels.length);
 	} finally {
 		audio.close();
 		if (original) Object.defineProperty(window, 'AudioContext', original);
