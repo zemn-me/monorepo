@@ -1,4 +1,4 @@
-import { doorMechanics, oakLeafMass } from './door-mechanics.js';
+import { doorMechanics, hingePitch, oakLeafMass } from './door-mechanics.js';
 import { cupboardHinge, type CupboardSound, hangDoor, hingePanel } from './house-door.js';
 import { joinBoxFaces } from './coplanar-boxes.js';
 import { installFixedLights } from './retained-shadows.js';
@@ -2051,5 +2051,36 @@ test('cupboard hinges squeak at the pivot during both swings and fall silent at 
 		step(1/60);
 		expect(speeds).toHaveLength(count);
 		swings.length=0;
+	}
+});
+
+test('a glazed casement sings above a timber hinge, with a lower pitch on the heavier sash',()=>{
+	for(const opening of [false,true]) {
+		const pitch=(leaf:'door'|'cupboard'|'window',mass:number)=>hingePitch(leaf,mass,4,opening);
+		expect(pitch('window',6)).toBeGreaterThan(pitch('window',15));
+		expect(pitch('window',15)).toBeGreaterThan(pitch('cupboard',15));
+		expect(pitch('cupboard',15)).toBeGreaterThan(pitch('door',45));
+	}
+});
+
+test('opposite-handed study casements report their own hinge through a complete swing',()=>{
+	const texture=new T.Texture();
+	const workshop=createSceneWorkshop(new T.Scene(),texture,texture,texture);
+	const sash=buildSashWindow(workshop,[],studyWindows[0]);
+	for(const leaf of sash.lights.slice(0,2)) {
+		const pivot=leaf.hinge.localToWorld(new T.Vector3(0,leaf.height/2,0));
+		for(const opening of [true,false]) {
+			leaf.toggle();
+			const speeds:number[]=[];
+			for(let i=0;i<120;i++) sash.advance(1/60,(_key,point,speed,isOpening,mass)=>{
+				expect(point.distanceTo(pivot)).toBeLessThan(1e-6);
+				expect(mass).toBeGreaterThan(0);
+				if(speed>0) expect(isOpening).toBe(opening);
+				speeds.push(speed);
+			});
+			expect(Math.max(...speeds)).toBeGreaterThan(1);
+			expect(speeds.at(-1)).toBe(0);
+			expect(speeds.length).toBeLessThan(120);
+		}
 	}
 });

@@ -484,7 +484,7 @@ export function buildCountryHouse(garden: T.Group, { walnut, slate, stone, joine
 				const hinge=centre-hand*width/2, offset=line+sign*plane;
 				const mid=sill+h*(bottom+top)/12, height=h*(top-bottom)/6-0.066;
 				const pivot=new T.Vector3(alongX ? -hinge : -offset,mid,alongX ? offset : hinge);
-				const leaf=elevationCasement(pivot,(alongX ? 1 : -1)*hand*sign,width);
+				const leaf=elevationCasement(pivot,(alongX ? 1 : -1)*hand*sign,width,height);
 				function member(mat:T.Material, run:number, y:number, projection:number, span:number, rise:number, thick:number) {
 					const part=block(mat,centre+run,mid+y,plane+projection,span,rise,thick);
 					casements.set(part,leaf); glazingBay.set(part,cell);
