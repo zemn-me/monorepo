@@ -1745,6 +1745,45 @@ export function buildCountryHouse(garden: T.Group, { wallPaper, bathroomPlate, w
 			}
 		}
 	}
+	// Historic England 1001214: four lawn quarters with herbaceous and shrub
+	// edges. Group the flowers in drifts around the crossed walks; leave the
+	// junction open and keep the approach to the porch and gate piers clear.
+	const courtGrowth=seededRandom(1902);
+	const stem=new T.CylinderGeometry(0.003,0.005,1,5);
+	const stalk=new T.MeshLambertMaterial({color:0x566640});
+	const floret=new T.IcosahedronGeometry(1,0);
+	const ivory=new T.MeshLambertMaterial({color:0xe9dfc2});
+	const mauve=new T.MeshLambertMaterial({color:0xaf96b4});
+	for(const side of [-1,1]) {
+		for(const [start,end] of [[porch.north+1,25.38],[27.83,33.76]]) {
+			plantedBorder(house,end-start,(along,across)=>{
+				const n=start+along, x=axis+side*(1.83+across);
+				return new T.Vector3(-x,ground(x,n),n);
+			},courtGrowth);
+			for(let i=0;i<4;i++) {
+				const n=start+(i+0.5)*(end-start)/4;
+				const x=axis+side*(2.33+0.24*courtGrowth());
+				const size=0.35+0.26*courtGrowth();
+				clippedYew(x,ground(x,n)+0.14,n,size,size*(0.74+0.43*courtGrowth()),false);
+				for(let j=0;j<11;j++) {
+					const east=x+0.6*(courtGrowth()-0.5), north=n+1.12*(courtGrowth()-0.5);
+					const base=ground(east,north), height=size+0.18+0.35*courtGrowth();
+					part(stem,stalk,east,base+height/2,north).scale.y=height;
+					for(let k=0;k<6;k++) {
+						const angle=k*2.4, radial=Math.sqrt(k/5)*0.058;
+						part(floret,i%2 ? ivory : mauve,east+radial*Math.cos(angle),
+							base+height-0.018*k/5,north+radial*Math.sin(angle)).scale.set(.035,.027,.035);
+					}
+				}
+			}
+		}
+		for(const n of [25.13,28.07]) {
+			plantedBorder(house,9.8,(along,across)=>{
+				const x=axis+side*(2.8+along), north=n+across*0.85;
+				return new T.Vector3(-x,ground(x,north),north);
+			},courtGrowth);
+		}
+	}
 	// Shrubs under the hall lights and around the feet of the wing yews.
 	const underplant=seededRandom(736);
 	for(const side of [-1,1]) {
