@@ -1,3 +1,4 @@
+import { soapBar, soapDish } from './soap-dish.js';
 import { plumbing } from './bathroom-plumbing.js';
 import type { StudyAudio } from './room-audio.js';
 import * as T from 'three';
@@ -69,6 +70,11 @@ export function buildBathroom(w:SceneWorkshop,sound:StudyAudio = null, inAttic=t
 		if(axis==='z')pipe.rotation.x=Math.PI/2;
 		return pipe;
 	}
+	const soap=mat(0xe2bf83,{roughness:.52});
+	function placeSoap(x:number,surface:number,z:number) {
+		mesh(soapDish,porcelain,x,surface,z);
+		mesh(soapBar,soap,x,surface,z).rotation.y=.12;
+	}
 	const floor=mesh(new T.PlaneGeometry(width,depth),paving,0,0,0);
 	floor.rotation.x=-Math.PI/2;
 	floor.name='Octagonal bathroom tiles';
@@ -127,6 +133,9 @@ export function buildBathroom(w:SceneWorkshop,sound:StudyAudio = null, inAttic=t
 		for(const toe of [-1,0,1])ball(brass,x+toe*0.032,0.03,z-0.033,0.023,0.029,0.046);
 	}
 	rod(brass,-0.42,0.219,bathZ,0.044,0.006);
+	// A slatted bridge rests across the rolled edges, clear of both taps.
+	for(const x of [.37,.425,.48]) box(timber,x,.65,bathZ,.048,.018,.80);
+	placeSoap(.425,.659,bathZ);
 	water.position.z=bathZ;
 	water.rotation.x=-Math.PI/2;
 	water.name='Bath water';
@@ -183,6 +192,7 @@ export function buildBathroom(w:SceneWorkshop,sound:StudyAudio = null, inAttic=t
 		],rod(flow,side+0.293,0.8,z,0.007,1),0.902,basinSpan,6,true);
 	}
 	box(timber,side+0.125,1.102,basin,0.19,0.029,0.87);
+	placeSoap(side+.126,1.1165,basin);
 	for(const [i,z] of [basin-0.324,basin-0.226,basin+0.302].entries()) {
 		const m=[dark,mat(0x714122),porcelain][i]!;
 		const h=1.213+i*0.023;
