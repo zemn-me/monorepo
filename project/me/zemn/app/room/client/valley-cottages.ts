@@ -1,5 +1,83 @@
 import { seededRandomFromString } from '#root/ts/math/random/seeded.js';
+import { heatPumpMode } from './heat-pump.js';
+import type { Wind } from './wind.js';
 import * as T from 'three';
+
+// Billboards share one draw call across the valley. Their trajectories are in
+// full-size metres until projected into the miniature landscape.
+function chimneySmoke(outlets:readonly {mouth:T.Vector3,scale:number}[]) {
+	const positions:number[]=[], corners:number[]=[], parcels:number[]=[];
+	const geometry=new T.BufferGeometry();
+	for(const [index,{mouth,scale}] of outlets.entries()) {
+		const random=seededRandomFromString('Farway chimney '+index);
+		for(let i=0;i<18;i++) {
+			const phase=(i+random())/18, swirl=random()*2*Math.PI;
+			for(const [x,y] of [[-1,-1],[1,-1],[1,1],[-1,-1],[1,1],[-1,1]] as const) {
+				positions.push(mouth.x,mouth.y,mouth.z);
+				corners.push(x,y);
+				parcels.push(scale,phase,swirl);
+			}
+		}
+	}
+	geometry.setAttribute('position',new T.Float32BufferAttribute(positions,3));
+	geometry.setAttribute('corner',new T.Float32BufferAttribute(corners,2));
+	geometry.setAttribute('parcel',new T.Float32BufferAttribute(parcels,3));
+	geometry.computeBoundingSphere();
+	geometry.boundingSphere!.radius+=Math.max(...outlets.map(o=>o.scale))*100;
+	const uniforms={clock:{value:0},wind:{value:new T.Vector2()},day:{value:1},strength:{value:0}};
+	const material=new T.ShaderMaterial({
+		uniforms,transparent:true,depthWrite:false,
+		vertexShader:`
+			attribute vec2 corner;
+			attribute vec3 parcel;
+			uniform float clock;
+			uniform vec2 wind;
+			varying vec2 uvSmoke;
+			varying float age;
+			void main(){
+				age=fract(clock/8.+parcel.y);
+				vec3 centre=position;
+				float t=age*8.;
+				centre.y+=parcel.x*(1.3*t-.045*t*t);
+				vec4 view=modelViewMatrix*vec4(centre,1.);
+				vec2 drift=wind*(t-1.+exp(-t));
+				drift+=age*vec2(sin(t+parcel.z),cos(.8*t+parcel.z));
+				view.xyz+=mat3(viewMatrix)*vec3(drift.x,0.,drift.y)*parcel.x;
+				view.xy+=corner*parcel.x*(.26+1.55*age);
+				uvSmoke=corner;
+				gl_Position=projectionMatrix*view;
+			}`,
+		fragmentShader:`
+			uniform float day,strength;
+			varying vec2 uvSmoke;
+			varying float age;
+			void main(){
+				float density=1.-smoothstep(.05,1.,dot(uvSmoke,uvSmoke));
+				gl_FragColor=vec4(mix(vec3(.009,.012,.018),vec3(.22,.24,.25),day),
+					.38*strength*density*(1.-age)*smoothstep(0.,.045,age));
+				#include <tonemapping_fragment>
+				#include <colorspace_fragment>
+			}`,
+	});
+	const mesh=new T.Mesh(geometry,material);
+	mesh.name='Cottage chimney smoke';
+	mesh.visible=false;
+	let mode:ReturnType<typeof heatPumpMode>='idle';
+	let previous:number|undefined;
+	return {mesh,advance(now:number,wind:Wind,temp:number,daylight:number) {
+		// The cottages have their own heating demand, independent of the study remote.
+		mode=heatPumpMode(temp,mode,16);
+		const target=Number(mode==='heating');
+		const dt=previous===undefined ? Infinity : Math.max(0,(now-previous)/1000);
+		previous=now;
+		uniforms.strength.value=T.MathUtils.damp(uniforms.strength.value,target,.65,dt);
+		mesh.visible=uniforms.strength.value>.005;
+		if(!mesh.visible) return;
+		uniforms.clock.value=(now/1000)%8192;
+		uniforms.wind.value.set(wind.x,wind.z);
+		uniforms.day.value=daylight;
+	}};
+}
 
 // Working models after Tedbridge Farmhouse (NHLE 1333320) and the former
 // New Inn at Farway (Devon HER MDV10683). Dimensions are in full-size metres.
@@ -48,6 +126,7 @@ export function buildValleyCottages(garden:T.Group, ground:(x:number,z:number)=>
 	const panes=new T.MeshLambertMaterial({vertexColors:true,emissive:0xffb560,emissiveIntensity:.95,emissiveMap:emission});
 	const lamps=surface(panes);
 	const uv:number[]=[];
+	const outlets:{mouth:T.Vector3,scale:number}[]=[];
 	const rooms:{id:string,interval:number,offset:number,upstairs:boolean,previous:number}[]=[];
 	for(const [index,{x,z,length,hip,yaw}] of sites.entries()){
 		const turn=Math.atan2(-x,-z)+yaw, c=Math.cos(turn),s=Math.sin(turn);
@@ -75,6 +154,7 @@ export function buildValleyCottages(garden:T.Group, ground:(x:number,z:number)=>
 		shell.quad([b,f,right,right],thatch);
 		block(-half+1.7,4.1,-.25,.95,3,.72,0x8d6350);
 		block(-half+1.7,7.1,-.25,1.08,.20,.85,0x795744);
+		outlets.push({mouth:point(-half+1.7,7.30,-.25),scale});
 		const door=-half*.22;
 		block(door,0,depth,.94,1.95,.15,0x4a5145);
 		for (const [i,u] of [-half*.70,half*.18,half*.74].entries()) {
@@ -96,7 +176,9 @@ export function buildValleyCottages(garden:T.Group, ground:(x:number,z:number)=>
 	shell.finish();
 	lamps.finish().setAttribute('uv',new T.Float32BufferAttribute(uv,2));
 	let previousMinute=NaN;
-	return (civilMinute:number)=>{
+	const smoke=chimneySmoke(outlets);
+	fabric.add(smoke.mesh);
+	function lightWindows(civilMinute:number) {
 		if(civilMinute===previousMinute) return;
 		previousMinute=civilMinute;
 		for(const [i,room] of rooms.entries()) {
@@ -114,5 +196,6 @@ export function buildValleyCottages(garden:T.Group, ground:(x:number,z:number)=>
 			pixels.fill(value,i*4,i*4+4);
 			emission.needsUpdate=true;
 		}
-	};
+	}
+	return {lightWindows,advanceSmoke:smoke.advance};
 }
