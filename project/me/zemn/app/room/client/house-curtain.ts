@@ -16,11 +16,11 @@ const fabric=loadGeometry(foldedCloth), ring=loadGeometry(headingRing);
 
 // A pair shares one draw travel. At the heading each ring remains over
 // its own pleat as the leading edges meet in the middle of the glass.
-export function drawCurtains(width:number,height:number,cloth:T.Material,brass:T.Material,onOpening:(fraction:number)=>void) {
+export function drawCurtains(width:number,height:number,cloth:T.Material,brass:T.Material,onOpening:(fraction:number)=>void,fullness=1) {
 	const group=new T.Group();
 	group.name='Window curtains';
 	group.userData.windowCurtain=true;
-	const half=width/2+.16, gathered=Math.min(.38,width*.23);
+	const half=width/2+.16, gathered=Math.min(.38,width*.23)*fullness;
 	soundsLike(cloth,'drapery');
 	const panels=[new T.Mesh(fabric,cloth),new T.Mesh(fabric,cloth)];
 	const rings=new T.InstancedMesh(ring,brass,12);
@@ -35,7 +35,7 @@ export function drawCurtains(width:number,height:number,cloth:T.Material,brass:T
 		for(const [index,panel] of panels.entries()) {
 			const side=index===0 ? -1 : 1;
 			panel.position.set(side*(half-spread/2),0,0);
-			panel.scale.set(spread,height,1-.56*travel);
+			panel.scale.set(spread,height,fullness*(1-.56*travel));
 			panel.castShadow=panel.receiveShadow=true;
 			for(let i=0;i<=5;i++) {
 				pose.position.set(side*(half-spread*(.01+.98*i/5)),height/2+.024,0);

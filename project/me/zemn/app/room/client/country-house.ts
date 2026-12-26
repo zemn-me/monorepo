@@ -7,7 +7,7 @@ import { joinBoxFaces } from './coplanar-boxes.js';
 import { batchElevationCasements, elevationCasement, type ElevationCasement } from './casement-motion.js';
 import { fitDoorLatch, hangDoor, turnedDoorKnob } from './house-door.js';
 import { drawCurtains, rollerBlind } from './house-curtain.js';
-import { curtainFabric } from './house-textiles.js';
+import { roomCurtain } from './house-textiles.js';
 import { plantedBorder } from './bay-hedge.js';
 import { wallIvy } from './wall-ivy.js';
 import { seededRandom } from '#root/ts/math/random/seeded.js';
@@ -320,8 +320,16 @@ export function buildCountryHouse(garden: T.Group, { wallPaper, bathroomPlate, w
 		};
 		if(wallPaper) hangChamberPaper(finish,wallPaper,room);
 	}
-	const blindLinen=soundsLike(curtainFabric(0xc5bda7),'drapery');
-	const linenCurtains=[curtainFabric(0x73513c),curtainFabric(0x898e68),curtainFabric(0x596f65)];
+	const roomFabrics=new Map<string,ReturnType<typeof roomCurtain>>();
+	function clothFor(room:string) {
+		let cloth=roomFabrics.get(room);
+		if(!cloth) {
+			cloth=roomCurtain(room);
+				soundsLike(cloth.material,'drapery');
+			roomFabrics.set(room,cloth);
+		}
+		return cloth;
+	}
 	const windowDressings:T.Group[]=[];
 	const curtainOpenings=new Map<HouseWindow,number>();
 	const curtainLighting:{update?:(window:HouseWindow,fraction:number)=>void}={};
@@ -420,8 +428,7 @@ export function buildCountryHouse(garden: T.Group, { wallPaper, bathroomPlate, w
 			// Seat both representations of an opening light in its casement rebate.
 			const depth=sill>=plate ? .127-setback : .086;
 			const reception=side==='west' && (room==='Library' || room==='Drawing room');
-			const dressed=washroom || room && sill<plate && room!=='Study' && room!=='WC' &&
-				(reception || deep || gallery || salon || ['Guest room','Nursery','East bedroom','Dressing room','Lavatory'].includes(room));
+			const dressed=room && room!=='Study' && room!=='WC' && (sill<plate || washroom);
 			const setOpening=(fraction:number)=>{
 				curtainOpenings.set(opening,fraction);
 				curtainLighting.update?.(opening,fraction);
@@ -430,7 +437,8 @@ export function buildCountryHouse(garden: T.Group, { wallPaper, bathroomPlate, w
 				const inset=-.48, offset=line+sign*inset;
 				const bottom=reception ? .035 : sill-.045, top=sill+h+.055;
 				const middle=(top+bottom)/2;
-				const pair=drawCurtains(w,top-bottom,linenCurtains[room==='East bedroom' ? 2 : room==='Guest room' ? 1 : 0]!,brass,setOpening);
+				const {material,fullness}=clothFor(room);
+				const pair=drawCurtains(w,top-bottom,material,brass,setOpening,fullness);
 				pair.position.set(alongX ? -s : -offset,middle,alongX ? offset : s);
 				if(!alongX) pair.rotation.y=Math.PI/2;
 				const dressing=new T.Group();
@@ -452,7 +460,7 @@ export function buildCountryHouse(garden: T.Group, { wallPaper, bathroomPlate, w
 			if(room==='WC') {
 				const back=-(deep ? .55+setback : .217-setback)-.059;
 				const offset=line+sign*back;
-				const blind=rollerBlind(w,h,blindLinen,oak,iron,setOpening);
+				const blind=rollerBlind(w,h,clothFor(room).material,oak,iron,setOpening);
 				blind.position.set(alongX ? -s : -offset,sill+h,alongX ? offset : s);
 				blind.rotation.y=alongX ? (sign>0 ? Math.PI : 0) : sign*Math.PI/2;
 				blind.userData.furnishedChamber=room;
