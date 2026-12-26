@@ -290,7 +290,8 @@ export function houseGrates() {
 		tongues.material.uniforms.time!.value=17.3*fires.length;
 		const hearthGlow=new T.PointLight(0xff9c46,0,3.5,.7);
 		hearthGlow.name=parent.name+' firelight';
-		hearthGlow.position.y=.10;
+		// Place the luminous centre in the flames above the fuel bed.
+		hearthGlow.position.y=height*.54;
 		grate.add(tongues,hearthGlow);
 		const fire=fireController(new T.Vector3(),tongues,material,hearthGlow);
 		grateDamper(grate,width*.38,-.055,-depth*.56,new T.MeshStandardMaterial({color:0x423c33,metalness:.56,roughness:.48}),fire.setOpen);

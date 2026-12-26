@@ -30,5 +30,6 @@ export const electricFittings = {
 	hall: fitting('large', 0.65),
 	bracket: fitting('standard', 0.52),
 	table: fitting('standard', 0.54),
+	lanternBulb: fitting('small', 0.52),
 	lantern: fitting('large', 0.65),
 };

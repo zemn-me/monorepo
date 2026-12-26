@@ -35,9 +35,15 @@ export const hearthMount={inset:0.67,diningCentre:5.9,westScale:0.67,westHeight:
 export const bayTable={east:axis,north:gardenFront-1,span:2.16,depth:1.12,top:.76,
 	chairAlong:.58,chairAcross:.81,endChair:1.38};
 export const bayDrop={east:bayTable.east,north:bayTable.north,height:3.78};
-export const bayBrackets=[-1,1].map(side=>({
-	east:axis+side*(3+hallBayArch.intrados)/2,back:hallBayArch.orielFace-.011,north:hallBayArch.orielFace-.251,height:1.93,
+export const bayBulbs=[-1,1].map(side=>({
+	east:bayDrop.east+side*.103,height:bayDrop.height+.108,north:bayDrop.north,
 }));
+const bayBracketWall=hallBayArch.orielFace+hallBayArch.depth+.011;
+export const bayBrackets=[-1,1].map(side=>{
+	// The stone stair screen projects past the west arch jamb.
+	const back=bayBracketWall+(side<0 ? .31 : 0);
+	return {east:axis+side*(3+hallBayArch.intrados)/2,back,north:back+.24,height:1.93};
+});
 export const dresserCentre=3.32;
 export const dresserLights=[-0.96,0.96] as const;
 
@@ -336,7 +342,7 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 				fixtureData.push((w+e)/2+lamp.x,baseHeight+lamp.y,n-dressingMirrorInset+lamp.z,5);
 		}
 		if(hall) {
-			fixtureData.push(bayDrop.east,bayDrop.height,bayDrop.north,7);
+			for(const bulb of bayBulbs) fixtureData.push(bulb.east,bulb.height,bulb.north,7);
 			for(const {east,height,north} of bayBrackets) fixtureData.push(east,height,north,2);
 		}
 		if(name==='Kitchen') for(const dx of dresserLights)
@@ -484,7 +490,7 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 				if(fixture.w==4.) {
 					light+=visibility*pool(delta,n,base,power);
 				} else if(fixture.w==7.) {
-					light+=visibility*pool(delta,n,base,${f(electricFittings.opal.intensity)});
+					light+=visibility*pool(delta,n,base,${f(electricFittings.lanternBulb.intensity)});
 				} else if(fixture.w==5.) {
 					light+=visibility*pool(delta,n,base,${f(electricFittings.basin.intensity)});
 				} else if(fixture.w==1. || fixture.w==2.) {
@@ -615,7 +621,7 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 		if(i<fixtureSpan.x) return principalFitting;
 		vec4 lamp=sourceData(${windowData.length/4}+i);
 		vec3 delta=lamp.xyz-receiver;
-		float power=lamp.w==6. || lamp.w==3. ? tableLampPower(delta) : lamp.w==7. ? ${f(electricFittings.opal.intensity)} : lamp.w==4. ? pendantPower : lamp.w==5. ? ${f(electricFittings.basin.intensity)} : lamp.w==2. ? ${f(electricFittings.bracket.intensity)} : 0.;
+		float power=lamp.w==6. || lamp.w==3. ? tableLampPower(delta) : lamp.w==7. ? ${f(electricFittings.lanternBulb.intensity)} : lamp.w==4. ? pendantPower : lamp.w==5. ? ${f(electricFittings.basin.intensity)} : lamp.w==2. ? ${f(electricFittings.bracket.intensity)} : 0.;
 		return vec4(lamp.xyz-receiver,power>0. ? power*roomFixtureVisibility(1+i-fixtureSpan.x) : 0.);
 	}
 	float bayLight(vec3 d,vec3 sun,vec2 tangent,float halfWidth) {

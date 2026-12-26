@@ -17,7 +17,7 @@ function visible(tracer,start,end) {
 	const distance=tracer.ray.direction.length();
 	if (distance<=0.002) return true;
 	tracer.ray.direction.divideScalar(distance);
-	return !tracer.blocked((distance-0.001)**2);
+	return !tracer.blocked((distance-0.001)**2,end);
 }
 
 function cosineHemisphere(normal,u,v) {
@@ -86,7 +86,7 @@ export function diffuseFittings({sources,rooms,fixtureData,primaryOffset,extraOf
 			const room=rooms.find(r=>fixture>=r[14] && fixture<r[15]);
 			const powers=[electricFittings.table.intensity,electricFittings.bracket.intensity,
 				electricFittings.bracket.intensity,electricFittings.table.intensity,room[6],
-				electricFittings.basin.intensity,electricFittings.table.intensity,electricFittings.opal.intensity];
+				electricFittings.basin.intensity,electricFittings.table.intensity,electricFittings.lanternBulb.intensity];
 			power=powers[kind];
 		}
 		if(!(power>0)) throw Error('Missing diffuse fitting at '+source);

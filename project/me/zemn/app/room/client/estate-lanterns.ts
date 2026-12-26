@@ -115,7 +115,7 @@ float lanternFalloff(vec3 p,vec3 n,vec3 source,float visible) {
 	return visible*(0.04+cosine)*shade*(1.-smoothstep(20.,49.,d2))/(0.49+d2);
 }
 vec3 estateLight(vec3 p,vec3 n) {
-	if(estatePower==0. || p.y>5. || p.z<4. || p.z>60.) return vec3(0.);
+	if(estatePower==0.) return vec3(0.);
 	float flux=0.;
 	${terrain ? '' : `FixtureShadow mask=blockedFixtures(vec3(p.z-(${houseOrigin.z}),p.y,p.x-(${houseOrigin.x}))+0.08*n.zyx,n.zyx);`}
 	${estateLamps.map(({x,y,z},i)=>
