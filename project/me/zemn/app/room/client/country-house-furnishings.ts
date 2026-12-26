@@ -2,13 +2,13 @@ import type { houseGrates } from './grate-fire.js';
 import { slideOnRunners } from './case-drawer.js';
 import { cutHellebores } from './cut-hellebores.js';
 import { drawerChest, folioStand, linenPress } from './house-casework.js';
-import { foldedTowel, towelling, foldedTravellingRug, featherPillow, gatheredBolster, buttonedBack, counterpane, stuffedCushion, paintLandscape } from './house-textiles.js';
+import { roseHanging, drawingRoomWorsted, foldedTowel, towelling, foldedTravellingRug, featherPillow, gatheredBolster, buttonedBack, counterpane, stuffedCushion, paintLandscape } from './house-textiles.js';
 import { bayBrackets, bayDrop, stairLights, hearthLamp, hearthMount, pendantRun, tableShade, tableLamps } from './house-lighting.js';
 import { fitServiceRoom, pantryLabels, wood, type Finish } from './service-rooms.js';
 import { domeMedallion, hearthCartouches, oaxacanFlatweave, weave } from './woven-rugs.js';
 import * as T from 'three';
 import { Reflector } from 'three/addons/objects/Reflector.js';
-import { wallPlate, type HouseWindow, drawingRoomWindows, annualCases, annualRun, passage, openCourt, yardStore, hallChimney, libraryScreen, libraryPartition, displayRack, readingTable, libraryCase, westStack, courtLevel, firstFloor, groundFloor, storey, studyDoor, studyWidth, wingWidth } from './country-house-plan.js';
+import { wallPlate, type HouseWindow, drawingTeaTable, drawingRoomWindows, annualCases, annualRun, passage, openCourt, yardStore, hallChimney, libraryScreen, libraryPartition, displayRack, readingTable, libraryCase, westStack, courtLevel, firstFloor, groundFloor, storey, studyDoor, studyWidth, wingWidth } from './country-house-plan.js';
 
 const walnut=wood(0x57301f), oak=wood(0x926043), ebony=wood(0x321c17), brass=0xd5ab61;
 const brassFinish:Finish={surface:'gilt',colour:brass};
@@ -134,6 +134,7 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 	const china=new T.MeshStandardMaterial({roughness:0.22,vertexColors:true});
 	const pad=stuffedCushion(),quilt=counterpane(),turnedQuilt=counterpane(2.4);
 	const botanical=new Set<T.Material>();
+	const roseLinen=new T.MeshStandardMaterial({color:0xffffff,roughness:.96});
 	const photographs=new Map<T.MeshStandardMaterial,number>();
 	const prints=new Map<T.BufferGeometry,T.MeshStandardMaterial>();
 	// Inset the face boundaries and round the corners of prominent rails.
@@ -295,6 +296,7 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 	for(let i=0;i<seatPositions.count;i++) {
 		seatUV.setXY(i,seatPositions.getX(i)+0.5,seatPositions.getZ(i)+0.5);
 	}
+	const worsted=drawingRoomWorsted();
 	const ticking=new T.MeshPhysicalMaterial({roughness:0.63,sheen:0.36,sheenColor:0xcab4a2,sheenRoughness:0.61,side:T.DoubleSide});
 	ticking.customProgramCacheKey=()=>'upholstery-threads';
 	ticking.onBeforeCompile=shader=>{
@@ -472,9 +474,10 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 			}
 			function part(finish:Finish,x:number,y:number,z:number,a:number,b:number,c:number,shape:T.BufferGeometry=box,angle=0,tilt=0,pitch=0) {
 				const colour=typeof finish==='number' ? finish : finish.colour;
-				const material=typeof finish==='number' ? (prints.get(shape) ?? defaults.get(shape) ?? plain) : surfaces[finish.surface];
+				const selected=typeof finish==='number' ? (prints.get(shape) ?? defaults.get(shape) ?? plain) : surfaces[finish.surface];
+				const material=name==='Drawing room' && (selected===ticking || (shape===oval && finish===moss)) ? worsted : selected;
 				// Approximate exposed area of each fitting from its oriented dimensions.
-				if(material===ticking || material===towelCloth || material===woolFinish || material===timber)
+				if(material===ticking || material===worsted || material===towelCloth || material===woolFinish || material===timber)
 					room.userData.absorptionArea+=(material===timber ? .06 : .48)*(a*b+b*c+c*a);
 				pose.position.set(-x,y,z);
 				pose.scale.set(a,b,c);
@@ -750,6 +753,20 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 				for(let i=0;i<cushions;i++) part(tone,x,0.43,z+length*((i+0.5)/cushions-0.5),
 					a,0.155,length/cushions-0.006,seatPad,side===1 ? 0 : Math.PI);
 				const back=x+side*(a/2-0.035);
+				if(name==='Drawing room' && !plush) {
+					// Open walnut backs expose the window between the splats, as on
+					// the Standen drawing-room armchair (NT 1213946.1).
+					for(const end of [-1,1]) {
+						const rail=z+end*(length/2-.023);
+						part(walnut,back,.704,rail,.043,.757,.046,eased);
+						part(walnut,x-side*.153,.512,rail,.036,.27,.039,turnings);
+						part(oak,x+side*.021,.644,rail,.45,.039,.059,eased);
+					}
+					for(const h of [.535,1.02]) part(oak,back,h,z,.048,.062,length,eased);
+					for(const offset of [-.139,0,.139])
+						part(walnut,back,.778,z+offset,.023,.428,.102,chairSplat);
+					return;
+				}
 				if(name==='Dining room') {
 					const frame=wood(0x613921), polishedRail=wood(0x785037);
 					for(const edge of [-1,1]) part(frame,back,0.756,z+edge*0.221,0.054,0.77,0.05,eased);
@@ -1055,7 +1072,19 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 			if(name==='Dressing room') landscape(width/2,0.115,Math.PI,0.71,1.67);
 			if(name==='Drawing room') {
 				landscape(2.02,depth-0.104,0,1.74,1.71,1);
-				for(const z of [7.45,9.05]) landscape(width-0.116,z,-Math.PI/2,1.07);
+				// An embroidered linen hanging faces the inglenook. A brass rod
+				// passes through five loops, supported by two wall brackets.
+				against(width-.126,8.27,-Math.PI/2,()=>{
+					const panel=new T.PlaneGeometry();
+					prints.set(panel,roseLinen);
+					part(0xffffff,0,1.72,-.062,1.58,1.04,1,panel,Math.PI);
+					for(let i=-2;i<=2;i++) part(0xb2a785,i*.356,2.273,-.062,.06,.069,.009);
+					part(brassFinish,0,2.304,-.06,.023,1.71,.023,turned,0,Math.PI/2);
+					for(const side of [-1,1]) {
+						part(brassFinish,side*.81,2.304,-.032,.021,.021,.062);
+						part(brassFinish,side*.864,2.304,-.06,.045,.045,.045,oval);
+					}
+				});
 			}
 			if(name==='Library') landscape(width-1.67,0.114,Math.PI,1.48,1.59);
 			if(name==='Guest room' || name==='East bedroom') {
@@ -1268,16 +1297,52 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 						inglenook(false);
 					});
 					rug(x,z,4.6,4.7);
-					table(x,z,0.93,1.55);
-					part(0xffffff,x+0.039,0.763,z-0.478,0.371,0.371,1,contact,0,0,-Math.PI/2);
-					part(0xffffff,x+0.039,0.764,z-0.478,0.204,0.018,0.204,plate);
-					part(0xffffff,x+0.039,0.774,z-0.478,0.117,0.093,0.117,cup);
-					part(0x502d16,x+0.039,0.852,z-0.478,0.104,0.004,0.104,turned);
-					part(linen,x+0.039,0.817,z-0.537,0.047,0.187,0.062,rim,Math.PI/2,0,Math.PI/2);
-					flowers(x,z);
+					// A visitor can take tea within arm's reach of the settee.
+					table(drawingTeaTable.east-w,drawingTeaTable.north-s,drawingTeaTable.width,drawingTeaTable.depth);
+					const teaX=x+.81,teaZ=z-.41;
+					part(0xffffff,teaX,.763,teaZ,.157,.016,.157,plate);
+					part(0xffffff,teaX,.77,teaZ,.094,.074,.094,cup);
+					part(0x502d16,teaX,.837,teaZ,.081,.003,.081,turned);
+					part({surface:'glaze',colour:linen},teaX,.809,teaZ+.043,1,1,1,handle);
 					seat(x+1.56,z,1,moss,2.23);
-					for(const sign of [-1,1]) against(x-1.08,z+sign*1.62,sign*Math.PI/2,()=>seat(0,0,1,0x904729,1.07));
-					table(x+1.56,z+1.65,0.67,0.67);
+					against(x-.94,z-1.05,-1.98,()=>seat(0,0,1,0x835046));
+					// The owner's elbow chair shares the lamp with the end of the
+					// settee. Its open back and oblique aspect keep the west view.
+					const lampX=x+1.56,lampZ=z+1.65;
+					against(lampX-.20,lampZ+.69,.43,()=>seat(0,0,1,0x596c61));
+					table(lampX,lampZ,.82,.73);
+					// Revolving photograph mount on a brass spindle. Three actual
+					// archive proofs share the gallery's caption and date source.
+					const standX=lampX-.252,standZ=lampZ+.18;
+					part(walnut,standX,.774,standZ,.218,.027,.218,roundTop);
+					part(brassFinish,standX,.8,standZ,.034,.058,.034,turned);
+					const spindle=fitting('Revolving photograph stand',standX,.81,standZ,()=>{
+						for(let face=0;face<3;face++) {
+							const yaw=face*2*Math.PI/3;
+							const radius=.077;
+							const sx=Math.sin(yaw),sz=Math.cos(yaw);
+							const paper=new T.PlaneGeometry();
+							const ink=new T.MeshStandardMaterial();
+							prints.set(paper,ink);
+							photographs.set(ink,face);
+							part(walnut,standX-sx*radius,.914,standZ+sz*radius,.263,.182,.009,eased,yaw);
+							part(0xffffff,standX-sx*(radius+.005),.914,standZ+sz*(radius+.005),.247,.154,1,paper,yaw);
+						}
+						const cap=new T.CylinderGeometry(.152,.152,1,3,1,false,Math.PI/3);
+						for(const y of [.819,1.009]) part(walnut,standX,y,standZ,1,.009,1,cap);
+						part(brassFinish,standX,.944,standZ,.022,.267,.022,turned);
+						part(walnut,standX,1.05,standZ,.055,.04,.055,oval);
+					});
+					let targetAngle=0;
+					spindle.userData.operate=()=>{
+						targetAngle+=2*Math.PI/3;
+						return (dt:number)=>{
+							spindle.rotation.y=T.MathUtils.damp(spindle.rotation.y,targetAngle,12,dt);
+							if(targetAngle-spindle.rotation.y>.001) return true;
+							spindle.rotation.y=targetAngle;
+							return false;
+						};
+					};
 					press(2,depth-0.48,2.37,1,-1);
 					rug(2.1,2.47,2.7,2.55,blue);
 					against(2.1,2.47,0,()=>{
@@ -1810,6 +1875,7 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 		let seed=1;
 		for(const ink of prints.values()) {
 			if(!ink.map) {
+				if(ink===roseLinen) { ink.map=roseHanging(); ink.needsUpdate=true; continue; }
 				const index=photographs.get(ink);
 				const photo=index===undefined ? undefined : gallery[index];
 				if(photo) {

@@ -8,6 +8,8 @@ The terrestrial globe uses the public-domain [Natural Earth 1:110m land polygons
 
 The recessed green wainscot takes its painted joinery from the [Standen dining room](https://www.nationaltrust.org.uk/visit/sussex/standen-house-and-garden/the-house-at-standen). Its single row of panels is proportioned to the study’s low window stools.
 
+The drawing room groups its settee, elbow chair, lamp and tea table for conversation and viewing photographs. Margaret Beale’s use of a particular chair and work light at Standen informed their placement. The open backs take their proportions from a surviving Standen chair. The rose hanging is an original design informed by domestic needlework at the Hill House. The revolving photograph mount is an invented fitting that carries the website’s own seasonal prints. [Standen drawing room](https://standennt.wordpress.com/2017/03/09/focus-on-the-drawing-room/) · [Standen armchair](https://www.nationaltrustcollections.org.uk/object/1213946.1) · [The Hill House textiles](https://www.nts.org.uk/stories/the-great-eight-at-the-hill-house)
+
 The window hangings, floor globe and correspondence furniture draw on the National Trust’s [photograph of Kipling’s study at Bateman’s](https://www.nationaltrust.org.uk/visit/sussex/batemans/visiting-the-house-at-batemans).
 
 Regional weather uses the 1980–2016 Köppen–Geiger classification of Beck et al. (2018). The build samples the 0.083° grid at IANA time-zone locations. Ocean and unclassified cells use the room’s latitude-based baseline. [Dataset and legend](https://doi.org/10.6084/m9.figshare.6396959) · [Methods](https://doi.org/10.1038/sdata.2018.214).

@@ -16,6 +16,8 @@ export const storey = 3.18;
 export const studyDepth=wingWidth;
 export const studySite=libraryPoint(studyWidth/2,masonryDepth-shell.south);
 export const westStack={east:-0.26,north:studySite.x+flue.z-houseOrigin.x};
+// Position in the west wing survey, shared by the joinery and its light bake.
+export const drawingTeaTable={east:wingWidth/2+.76,north:westStack.north-.29,width:.57,depth:.79};
 export const studyYaw=Math.PI/2;
 export function fromStudy(x:number,z:number) {
 	return {x:studySite.x+z,z:studySite.z-x};
