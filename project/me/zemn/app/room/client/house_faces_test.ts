@@ -734,10 +734,35 @@ test('the installed pendant in each rendered chamber receives its rated bulb out
 	lighting.texture.dispose();
 });
 
+test('each fixed room circuit has an operable wall plate with solid backing beside the entry',()=>{
+	const world=new T.Scene();
+	const {interior}=buildGardenEntrance(world,-.78);
+	const texture=new T.CanvasTexture();
+	const shop=createSceneWorkshop(world,texture,texture,texture);
+	shop.surface=(width,height)=>({width,height,texture,redraw(){}});
+	for(const full of [false,true]) buildBathroom(shop,null,full);
+	const lighting=chamberLight(interior.windows);
+	const expected=new Set([...lighting.roomCircuits.keys(),'roof','estate']);
+	world.updateMatrixWorld(true);
+	world.traverse(plate=>{
+		const key=plate.userData.lightCircuit;
+		if(!key) return;
+		expect(expected.delete(key)).toBe(true);
+		const normal=new T.Vector3(0,0,1).transformDirection(plate.matrixWorld);
+		const eye=plate.getWorldPosition(new T.Vector3()).addScaledVector(normal,.38);
+		const hits=new T.Raycaster(eye,normal.negate(),0,.42).intersectObject(world,true);
+		expect(hits[0]?.object.parent).toBe(plate);
+		expect(typeof hits[0]?.object.userData.pressSwitch).toBe('function');
+		expect(hits.find(hit=>hit.object.parent!==plate)?.distance).toBeCloseTo(.38,2);
+	});
+	expect([...expected]).toEqual([]);
+	lighting.texture.dispose();
+});
+
 test('the dressing room wall switch powers the pendant and both mirror lights together', () => {
 	const {interior}=buildGardenEntrance(new T.Group(),-.78);
 	const lighting=chamberLight(interior.windows);
-	interior.userData.setDressingLights=lighting.setDressingLights;
+	interior.userData.setRoomPower=lighting.setRoomPower;
 	const room=interior.getObjectByName('Dressing room furnishings')!;
 	const plate=room.getObjectByName('Dressing room light switch')!;
 	const bulbs:T.MeshStandardMaterial[]=[];

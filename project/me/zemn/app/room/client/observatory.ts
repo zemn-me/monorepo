@@ -1,3 +1,4 @@
+import { circuitSwitch } from './light-switch.js';
 import { electricFittings } from './period-bulbs.js';
 import * as T from 'three';
 import { libraryPoint, tower } from './country-house-plan.js';
@@ -78,10 +79,11 @@ export function buildObservatory(w:SceneWorkshop) {
 	part(bracket,new T.CylinderGeometry(0.066,0.066,0.16,16),shade,0,0.74,2.46);
 	for(const y of [0.65,0.83]) part(bracket,new T.CylinderGeometry(0.083,0.09,0.034,16),brass,0,y,2.46);
 	batchRigidParts(bracket);
-	for(const fitting of bracket.children) fitting.userData.useFitting=()=>{
-		lamp.intensity=lamp.intensity ? 0 : electricFittings.ruby.intensity;
-		shade.emissiveIntensity=lamp.intensity ? 1.8 : 0;
-	};
+	const plate=circuitSwitch(w,bracket,[0,.36,2.58],Math.PI,'observatory','Observatory ruby light switch',on=>{
+		lamp.intensity=on ? electricFittings.ruby.intensity : 0;
+		shade.emissiveIntensity=on ? 1.8 : 0;
+	});
+	for(const fitting of bracket.children) if(fitting!==plate) fitting.userData.useFitting=plate.userData.operate;
 	const trap=part(room,new T.BoxGeometry(1.24,0.04,0.96),enamel,0,0.02,-1.48);
 	trap.name='Library stair hatch';
 	trap.userData.action='descendLadder';
@@ -124,6 +126,7 @@ export function buildObservatory(w:SceneWorkshop) {
 	dome.add(telescope);
 	// A broad source at the rotating slit, with spill onto the opposite lining.
 	const aperture=new T.PointLight(0xe1ecff,0,7);
+	aperture.userData.skyAperture=true;
 	aperture.userData.orbitRadius=1.87;
 	aperture.position.set(-aperture.userData.orbitRadius,2.55,0);
 	room.add(aperture);

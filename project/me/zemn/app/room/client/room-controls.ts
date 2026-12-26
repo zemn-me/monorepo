@@ -655,6 +655,10 @@ export function createRoomControls({
 				if (outside) walk(outside.point,time,true);
 			}
 			if (!hit) return;
+			if(hit.object.userData.pressSwitch && hit.distance<=2) {
+				pressSwitch(hit.object,time);
+				return;
+			}
 			if(hit.object.userData.acquire) {
 				if(hit.object.userData.acquire() && !session) observe(hit.object.parent!);
 			} else if(hit.object.userData.eyepiece) {

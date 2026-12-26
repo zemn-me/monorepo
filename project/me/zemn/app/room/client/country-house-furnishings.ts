@@ -1,4 +1,4 @@
-import { wallSwitch } from './light-switch.js';
+import { circuitSwitch } from './light-switch.js';
 import { houseLampSocket } from './house-lamp-socket.js';
 import { bedsideLamp, bedsidePattern, nightstandTop } from './bedside-lamps.js';
 import { soundsLike } from './contact-material.js';
@@ -12,7 +12,7 @@ import { fitServiceRoom, pantryLabels, wood, type Finish } from './service-rooms
 import { domeMedallion, hearthCartouches, oaxacanFlatweave, weave } from './woven-rugs.js';
 import * as T from 'three';
 import { Reflector } from 'three/addons/objects/Reflector.js';
-import { dressingDoorNorth, wallPlate, type HouseWindow, drawingTeaTable, drawingRoomWindows, annualCases, annualRun, passage, openCourt, yardStore, hallChimney, libraryScreen, libraryPartition, displayRack, readingTable, libraryCase, westStack, courtLevel, firstFloor, groundFloor, storey, studyDoor, studyWidth, wingWidth } from './country-house-plan.js';
+import { hallDepth, wallPlate, type HouseWindow, drawingTeaTable, drawingRoomWindows, annualCases, annualRun, passage, openCourt, yardStore, hallChimney, libraryScreen, libraryPartition, displayRack, readingTable, libraryCase, westStack, courtLevel, firstFloor, groundFloor, storey, studyDoor, studyWidth, wingWidth } from './country-house-plan.js';
 
 const walnut=wood(0x57301f), oak=wood(0x926043), ebony=wood(0x321c17), brass=0xd5ab61;
 const brassFinish:Finish={surface:'gilt',colour:brass};
@@ -592,7 +592,7 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 					part(brassFinish,at,hearthLamp.height-0.178,-hearthLamp.projection/2,0.031,hearthLamp.projection,0.031,turned,0,0,Math.PI/2);
 					part(brassFinish,at,hearthLamp.height-0.132,-hearthLamp.projection,0.098,0.118,0.098,oval);
 					part(brassFinish,at,hearthLamp.height-0.089,-hearthLamp.projection,0.136,0.024,0.136,turned);
-					part(linen,at,hearthLamp.height,-hearthLamp.projection,0.14,0.24,0.14,globe);
+					part(linen,at,hearthLamp.height,-hearthLamp.projection,0.14,0.24,0.14,roomGlobe);
 					part(oak,side*2.19,2.18,-0.41,0.48,0.112,1.19);
 				}
 				if(!formal) {
@@ -1126,19 +1126,37 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 			}
 			if(name==='Landing') for(const x of [14.29,18.42]) landscape(x,0.162,Math.PI,1.28);
 			if(name==='Corridor') landscape(18-w,0.11,Math.PI,1.31,1.72,0);
-			let roomGlobe=globe;
-			if(name==='Dressing room') {
-				const opal=glow.clone();
-				roomGlobe=globe.clone();
-				defaults.set(roomGlobe,opal);
-				const plate=wallSwitch(socketFinishes,[],room,[-.07,1.23,dressingDoorNorth-s+.78],
-					-Math.PI/2,'Dressing room light switch',on=>{
-						opal.emissiveIntensity=on ? 1 : 0;
-						parent.userData.setDressingLights?.(on);
-					});
-				plate.userData.operate=plate.children[0]!.userData.pressSwitch;
-			}
 			const lights=pendantRun(name,width,depth);
+			const roomGlobe=lights ? globe.clone() : globe;
+			if(lights) {
+				const opal=glow.clone();
+				defaults.set(roomGlobe,opal);
+				// Surveyed openings on this room's perimeter. Leave clearance for
+				// the architrave and keep the plate on the room-facing wall.
+				const door=plan.doors.find(([x,z])=>
+					name==='Landing' ? x===5 && z===hallDepth :
+					name==='Kitchen' ? x===46 && z===13.4 : false) ?? plan.doors.find(([x,z])=>
+					((x===w || x===e) && z>s+.65 && z<n-.65) ||
+					((z===s || z===n) && x>w+.65 && x<e-.65));
+				const [dx,dz]=door ?? [w+width/2,s];
+				const side=dx===w || dx===e;
+				const yaw=side ? (dx===w ? -Math.PI/2 : Math.PI/2) : (dz===s ? 0 : Math.PI);
+				const along=side ? dz-s : dx-w, span=side ? depth : width;
+				const next=along+(name!=='Landing' && along+.89<span ? .78 : -.78);
+				const face=yardStore(name) ? .30 : name==='Stair' ? .20 : name==='Hall' ? .311 : .071;
+				const pos:[number,number,number]=side ? [w-dx+face*Math.sin(yaw),1.23,next] :
+					[-next,1.23,dz-s+face*Math.cos(yaw)];
+				if(name==='Porch') {
+					const beside:[number,number,number]=[pos[0]+.13*Math.cos(yaw),pos[1],pos[2]-.13*Math.sin(yaw)];
+					circuitSwitch(socketFinishes,room,beside,yaw,'estate','Garden lantern switch',
+						on=>parent.userData.setEstatePower?.(on));
+				}
+				const key=level+'/'+name;
+				circuitSwitch(socketFinishes,room,pos,yaw,key,name+' light switch',on=>{
+					opal.emissiveIntensity=on ? 1 : 0;
+					parent.userData.setRoomPower?.(key,on);
+				});
+			}
 			if(lights) for(let i=0;i<lights.count;i++) {
 				const {count,along,span,height:y,ceiling}=lights;
 				const offset=count===1 ? 0 : span*((i+0.5)/count-0.5);
@@ -1164,7 +1182,7 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 							i===2 ? 0.107 : 0.034,0.22,i===2 ? 0.034 : 0.107,oval);
 						part(brassFinish,x,y-0.148,z,0.036,0.139,0.036,turned);
 						part(brassFinish,x,y-0.089,z,0.131,0.044,0.131,turned);
-						part(linen,x,y,z,0.193,0.206,0.193,globe);
+						part(linen,x,y,z,0.193,0.206,0.193,roomGlobe);
 					}
 					break;
 				case 'Library': {
@@ -1385,7 +1403,7 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 					part(brassFinish,dropX,ceiling-.024,dropZ,.16,.056,.16,turned);
 					part(ebony,dropX,(ceiling+gallery)/2,dropZ,.012,ceiling-gallery,.012,turned);
 					part(brassFinish,dropX,gallery,dropZ,.13,.085,.13,turned);
-					part(linen,dropX,bulb,dropZ,.32,.29,.32,globe);
+					part(linen,dropX,bulb,dropZ,.32,.29,.32,roomGlobe);
 					part(brassFinish,dropX,bulb-.15,dropZ,.038,.038,.038,turned);
 					for(const fitting of bayBrackets) {
 						const x=fitting.east-w,z=fitting.north-s,back=fitting.back-s,y=fitting.height;
@@ -1393,7 +1411,7 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 						part(brassFinish,x,y-.17,(back+z)/2,.028,.028,back-z);
 						part(brassFinish,x,y-.12,z,.052,.13,.052,turned);
 						part(brassFinish,x,y-.081,z,.113,.035,.113,turned);
-						part(linen,x,y,z,.183,.18,.183,globe);
+						part(linen,x,y,z,.183,.18,.183,roomGlobe);
 					}
 					rug(5,3.6,3.4,5.66);
 					// Round pedestal table in the bowed window, as in the hall photographs.

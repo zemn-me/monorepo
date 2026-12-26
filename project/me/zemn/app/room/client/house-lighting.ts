@@ -278,7 +278,7 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 	const fixtureData:number[]=[];
 	const lampFixtures=new Map<string,number>();
 
-	let dressingRoomIndex=-1;
+	const roomCircuits=new Map<string,{index:number;fixedEnd:number}>();
 	let hallBeam='0.';
 	for(const [level,plan] of [groundFloor,firstFloor].entries()) for(const [name,w,s,e,n] of plan.rooms) {
 		// Both fitted washrooms are appended from their inset plans below.
@@ -322,8 +322,9 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 		const firstFixture=fixtureData.length/4;
 		for(let i=1;i<count;i++) fixtureData.push(firstEast+(along ? i*pitch : 0),
 			baseHeight+height,firstNorth+(along ? 0 : i*pitch),4);
+		if(name==='Lavatory') for(const lamp of mirrorLamps)
+			fixtureData.push(e-.48+.35+lamp.z,baseHeight+lamp.y,(s+n)/2-lamp.x,5);
 		if(name==='Dressing room') {
-			dressingRoomIndex=rooms.length;
 			for(const lamp of mirrorLamps)
 				fixtureData.push((w+e)/2+lamp.x,baseHeight+lamp.y,n-dressingMirrorInset+lamp.z,5);
 		}
@@ -341,6 +342,7 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 				hearthLamp.height*(west ? hearthMount.westHeight : 1),
 				s+(west ? westStack.north : hearthMount.diningCentre)+side*hearthLamp.span*(west ? hearthMount.westScale : 1),2);
 		}
+		roomCircuits.set(level+'/'+name,{index:rooms.length,fixedEnd:fixtureData.length/4});
 		const bedside=bedsidePattern(name);
 		for(const [index,[u,v]] of tableLamps(name,e-w,n-s).entries()) {
 			lampFixtures.set(name+index,fixtureData.length/4);
@@ -364,6 +366,8 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 			windowData.push(east,y,north,area,width,area/width,along,sign);
 		}
 		for(const [x,y,z] of brackets) fixtureData.push(axis-x,floorHeight+y,mid+z,5);
+		roomCircuits.set(plan===washroomPlans.bathroom.plan ? '2/Bath Room' : '1/Lavatory',
+			{index:rooms.length,fixedEnd:fixtureData.length/4});
 		rooms.push([plan.west,plan.south,plan.east,plan.north,floorHeight-.04,floorHeight+height+.04,
 			electricFittings.opal.intensity,-4,axis-pendant[0],floorHeight+pendant[1],mid+pendant[2],opening ? 1 : 0,
 			firstWindow,windowData.length/8,first,fixtureData.length/4,0,0,0,0]);
@@ -462,7 +466,7 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 			wash*=transport.y;
 			beam*=transport.y;
 			roomExposure=transport.y;
-			vec3 light=vec3(1.,.65,.35)*transport.x+principalVisibility*pool(d,n,base,power);
+			vec3 light=vec3(1.,.65,.35)*transport.x*step(.0001,power)+principalVisibility*pool(d,n,base,power);
 			for(int slot=0;slot<houseFixtureLimit;slot++){
 				int i=firstFixture+slot;
 				if(i>=endFixture) break;
@@ -570,6 +574,7 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 	float pendantPower;
 	ivec2 fixtureSpan;
 	vec3 receiver;
+	uniform float roofPower;
 	bool hallInterior; bool roofInterior; bool furnishedInterior;
 	float hearthShade; float roomSkyFraction; float roomExposure;
 	vec4 sourceData(int index){return texelFetch(houseApertures,ivec2(index%256,${sourceRow}+index/256),0);}
@@ -674,10 +679,10 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 			if(drum || passage) {
 				roofInterior=true;
 				vec3 d=(drum ? ${ladderLamp} : ${passageLamp})-p;
-				float visibility=fixtureVisibility(shadowMask,drum ? ${roofOffset} : ${roofOffset+1});
+				float visibility=roofPower*fixtureVisibility(shadowMask,drum ? ${roofOffset} : ${roofOffset+1});
 				principalFitting=vec4(d,visibility*${f(electricFittings.bracket.intensity)});
 				occlusion=.68+.32*smoothstep(0.,.4,p.y-${f(attic.floor)}+abs(n.y));
-				return vec3(1.,.65,.35)*roomTransport(p).x+visibility*sconce(d,n)*(.24+.76*smoothstep(-.15,.19,d.y));
+				return vec3(1.,.65,.35)*roomTransport(p).x*roofPower+visibility*sconce(d,n)*(.24+.76*smoothstep(-.15,.19,d.y));
 			}
 		}
 		if(p.x<0. || p.x>64. || p.z<0. || p.z>31. || p.y<${f(courtLevel)} || p.y>${f(washroomPlans.bathroom.floorHeight+washroomPlans.bathroom.height+.04)}) return vec3(0.);
@@ -723,10 +728,12 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 		write(sourceRow*256+windowData.length/4+index,on ? fixtureData[index*4+3]! : -1);
 		texture.needsUpdate=true;
 	}
-	function setDressingLights(on:boolean) {
-		const room=rooms[dressingRoomIndex]!;
-		write(sourceRow*256+firstRoom+5*dressingRoomIndex+1,on ? room[6]! : 0,2);
-		for(let i=room[14]!;i<room[15]!;i++)
+	function setRoomPower(key:string,on:boolean) {
+		const circuit=roomCircuits.get(key);
+		if(!circuit) throw new Error('Unknown room circuit '+key);
+		const room=rooms[circuit.index]!;
+		write(sourceRow*256+firstRoom+5*circuit.index+1,on ? room[6]! : 0,2);
+		for(let i=room[14]!;i<circuit.fixedEnd;i++)
 			write(sourceRow*256+windowData.length/4+i,on ? fixtureData[4*i+3]! : -1);
 		texture.needsUpdate=true;
 	}
@@ -743,5 +750,5 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 		for(const record of spans.get(window) ?? []) write(record,fraction);
 		texture.needsUpdate=true;
 	}
-	return {shader,texture,depthRow,sources,rooms,windowData,fixtureData,setOpening,setLampPower,setDressingLights,primaryOffset,extraOffset, roomDataOffset: 4*(sourceRow*texture.image.width+firstRoom)};
+	return {shader,texture,depthRow,sources,rooms,windowData,fixtureData,setOpening,setLampPower,setRoomPower,roomCircuits,primaryOffset,extraOffset, roomDataOffset: 4*(sourceRow*texture.image.width+firstRoom)};
 }

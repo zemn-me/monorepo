@@ -1,3 +1,4 @@
+import { circuitSwitch } from './light-switch.js';
 import { bootPress } from './boot-press.js';
 import { houseGrates } from './grate-fire.js';
 import { oakLeafMass } from './door-mechanics.js';
@@ -877,6 +878,14 @@ export function buildHousePartitions(house: T.Group, plaster: T.Material, timber
 	// sight line. Conduit enters through the same masonry as the backplate.
 	const ironCase=new T.MeshStandardMaterial({color:0x39382c,roughness:0.48,metalness:0.56});
 	const opal=new T.MeshStandardMaterial({color:0xffdfad,emissive:0xffb06c,emissiveIntensity:0.74,roughness:0.31});
+	const roofPower={value:1};
+	fabric.userData.roofPower=roofPower;
+	const stairLamp=roofLamps[1]!;
+	circuitSwitch({dark:field,brass,black:ironCase},fabric,
+		[-stairLamp.east+.13,attic.floor+1.19,stairLamp.north-.24],-Math.PI/2,'roof','Attic stair light switch',on=>{
+			roofPower.value=on ? 1 : 0;
+			opal.emissiveIntensity=.74*roofPower.value;
+		});
 	for(const lamp of roofLamps) {
 		const fitting=new T.Group();
 		fitting.userData.lampHousing=true;
