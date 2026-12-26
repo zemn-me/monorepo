@@ -1,3 +1,4 @@
+import { bootPress } from './boot-press.js';
 import { houseGrates } from './grate-fire.js';
 import { oakLeafMass } from './door-mechanics.js';
 import { soundsLike } from './contact-material.js';
@@ -5,7 +6,7 @@ import { joinPartitions, type FinishPartitions } from './partition-bake.js';
 import { ChamberPartitions } from './chamber-visibility.js';
 import { polarChart } from './polar-chart.js';
 import { roofLamps } from './house-lighting.js';
-import { fitDoorLatch, hangDoor, hingePanel, raisedDoorPanel, turnedDoorKnob } from './house-door.js';
+import { fitDoorLatch, hangDoor, raisedDoorPanel, turnedDoorKnob } from './house-door.js';
 import { furnishHouse, joineryFinish } from './country-house-furnishings.js';
 import { masonryDepth } from './room-dimensions.js';
 import * as T from 'three';
@@ -737,40 +738,11 @@ export function buildHousePartitions(house: T.Group, plaster: T.Material, timber
 		// Under-stair press, panelled to match the strings.
 		const mid=(west+east)/2;
 		block(joinery,mid,2.191,(foot+turn)/2,cross,0.162,turn-foot);
-		block(joinery,mid,1.054,foot+0.64,cross,2.108,0.045);
-		for(const y of [0.083,0.655,1.24,1.79]) {
-			block(oak,mid,y,foot+0.328,cross-0.117,0.04,0.558);
-			for(const side of [-1,1]) {
-				const u=mid+side*0.215;
-				block(field,u,y+0.146,foot+0.283,0.386,0.245,0.395);
-				block(edge,u,y+0.277,foot+0.283,0.396,0.027,0.404);
-				block(brass,u,y+0.156,foot+0.08,0.118,0.049,0.014);
-			}
-		}
-		for(const side of [-1,1]) {
-			const start=fabric.children.length;
-			block(oak,mid+side*0.246,1.06,foot+0.009,0.477,2.06,0.047);
-			for(const y of [0.52,1.54]) {
-				const x=mid+side*0.246;
-				block(joinery,x,y,foot-0.017,0.367,0.87,0.022);
-				for(const hand of [-1,1]) {
-					for(const [offset,depth,mat] of [[0,0.033,edge],[0.022,0.022,timber]] as const) {
-						block(mat,x+hand*(0.172-offset),y,foot-depth,0.022,0.89-offset*2,0.028);
-						block(mat,x,y+hand*(0.435-offset),foot-depth,0.321-2*offset,0.021,0.028);
-					}
-				}
-			}
-			block(brass,mid+side*0.064,1.025,foot-0.051,0.033,0.054,0.068);
-			const panel=new T.Group();
-			panel.name='Under-stair press';
-			panel.position.set(-mid-side*0.485,0,foot);
-			for(const part of fabric.children.slice(start)){
-				part.position.sub(panel.position);
-				panel.add(part);
-			}
-			batchRigidParts(panel);
-			hingePanel(panel,side*1.52,{width:0.477,mass:oakLeafMass(0.477,2.06,0.047),pivotHeight:1.06,material:'timber'});
-			fabric.add(panel);
+		const press=bootPress(cross,{oak,joinery,edge,timber,brass:doorBrass},unit,knob);
+		for(const item of [...press.children]) {
+			item.position.x-=mid;
+			item.position.z+=foot;
+			fabric.add(item);
 		}
 		// Ramped panelling closes the narrow well to the underside of the cross flight.
 		for(const side of [-1,1])
