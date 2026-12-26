@@ -26,7 +26,8 @@ import { bankShelter, fieldSurvey, meadowGate, outerSurveyRadius, valleyHeight, 
 
 test('estate rain uses static geometry and shelters occupied rooms while leaving the court open', () => {
 	const {mesh,update}=createEstateRain();
-	const date=new Date('2026-06-21T12:00Z'), environment={zone:'Europe/London',season:'Summer'} as const;
+	const date=new Date('2026-06-21T12:00Z'), zone='Europe/London';
+	const environment={zone,season:getSeason(date,zone)};
 	const rain=studyClimate.state(date,environment,'Local','Rain');
 	const positions=mesh.geometry.getAttribute('position') as T.BufferAttribute;
 	const mask=mesh.material.uniforms.shelter!.value as T.DataTexture;
