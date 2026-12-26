@@ -112,6 +112,8 @@ such as a town. A place label is not a position. Only measured fixes get a pin.
 The original grant may fill an unlocated interview once with
 `set_interview_place` (`id`, `place`), without adding or changing a turn.
 
+Supply `modelTime` (RFC3339) on a start or append only if the original utterance time is known. `savedAt` is the independent server receipt time. Fill an absent original time once using `set_interview_turn_time` (`id`, `number`, `modelTime`) under the original grant. Never invent a time. Neither the words nor receipt time change.
+
 1. With permission to save, call `start_interview` with the first utterance,
    for example `{"speaker":"interviewer","text":"Who taught you that?"}`.
    It creates a fresh ID every time. If the response is lost, check
