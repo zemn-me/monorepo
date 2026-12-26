@@ -1,7 +1,7 @@
 import { BoxGeometry, DataTexture, PointLight, Scene, DataUtils, Group, Mesh, MeshStandardMaterial, Vector3 } from 'three';
 import { buildCountryHouse } from '../client/country-house.js';
 import { fixtureTracer } from './baker/visibility.mjs';
-import { bakeRoomReturn, checkEmitterClearance, diffusePath } from './diffuse.mjs';
+import { adaptiveReceiver, bakeRoomReturn, checkEmitterClearance, diffusePath } from './diffuse.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { tableLampPower, chamberLight, diffuseGrid, fixtureGrid as g, stairWalls, stairWallWords, stairWallScale } from '../client/house-lighting.js';
@@ -9,6 +9,21 @@ import { firstFloor, groundFloor, houseOrigin, studySite, stairApproach, stairBa
 import { bindDiffuseLighting, readDiffuseBake, localLampRecords, lampRange, lampMapSize, orbitSamples } from '../client/baked-local-lights.js';
 import { chimneyBreast, shell } from '../client/room-dimensions.js';
 import { estateLamps } from '../client/estate-lanterns.js';
+
+// A steady combined output can hide noise in two independently switched
+// lamps. Keep sampling until each individual coefficient has settled.
+{
+	const estimate=adaptiveReceiver(2);
+	let steady=0,noisy=0;
+	assert.deepEqual(Array.from(estimate(batch=>{steady++;batch[0]++;})),[1,0]);
+	const result=estimate((batch,i,n)=>{
+		const slot=Math.floor(noisy++/n)%2;
+		batch[slot]++;
+	});
+	assert.ok(noisy>steady);
+	assert.ok(Math.abs(result[0]-.5)<.01 && Math.abs(result[1]-.5)<.01);
+	assert.deepEqual(Array.from(estimate(()=>{})),[0,0]);
+}
 
 // Three baffles interrupt the direct connection from each of the first
 // three reflection points to the source. Only the fourth wall sees it.

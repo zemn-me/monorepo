@@ -10,7 +10,7 @@ import { buildObservatory } from '../client/observatory.js';
 import { bakeLampDepth } from './trace/lamp-depth.js';
 import { estateHeight } from '../client/estate-height.js';
 import { onEstate } from '../client/estate-site.js';
-import { bakeRoomReturn, checkEmitterClearance, diffuseFittings } from './diffuse.mjs';
+import { adaptiveReceiver, bakeRandom, bakeRoomReturn, checkEmitterClearance, diffuseFittings } from './diffuse.mjs';
 // Build the same fixed architecture as the house renderer in site coordinates.
 import * as T from 'three';
 import { bakeFixtureVisibility,fixtureTracer } from './baker/visibility.mjs';
@@ -206,12 +206,9 @@ for(const {source,orbit} of emitters){
 process.stdout.write(Buffer.from(new Int32Array([...metadata,emitters.length]).buffer));
 // Integrate the apparent luminous disc from each plaster sample. The ray
 // starts just proud of the finish so the wall cannot shadow itself.
-// Equal-area strata over the luminous disc. Compute the pattern once for
-// the whole bake. The three-bit coverage field stores all eight outcomes.
-const disc=Array.from({length:7},(_,i)=>{
-	const r=Math.sqrt((i+.5)/7),angle=i*Math.PI*(3-Math.sqrt(5));
-	return [r*Math.cos(angle),r*Math.sin(angle)];
-});
+// Quantize after convergence. The three bits describe shadow coverage,
+// independently of how many rays were needed to estimate it.
+const coverage=adaptiveReceiver(1), discRandom=bakeRandom();
 for(const wall of stairWalls) {
 	const room=groundFloor.rooms.find(([name])=>name===wall.room);
 	const index=rooms.findIndex(r=>r[0]===room[1] && r[1]===room[2] && r[4]===0);
@@ -234,16 +231,16 @@ for(const wall of stairWalls) {
 			up.crossVectors(axis,across);
 			// The stair pendants are 290 mm across; bracket globes are 193 mm.
 			const radius=slot===0 ? .145 : .0965;
-			let clear=0;
-			for(const [u,v] of disc){
+			const [fraction]=coverage((batch,i,n)=>{
+				const r=radius*Math.sqrt((i+discRandom())/n),angle=2*Math.PI*discRandom();
 				ray.origin.copy(receiver);
-				ray.direction.copy(centre).addScaledVector(across,u*radius)
-					.addScaledVector(up,v*radius).sub(receiver);
+				ray.direction.copy(centre).addScaledVector(across,r*Math.cos(angle))
+					.addScaledVector(up,r*Math.sin(angle)).sub(receiver);
 				const d=ray.direction.lengthSq();
 				ray.direction.normalize();
-				if(!blocked(d)) clear++;
-			}
-			value|=clear<<(slot*3);
+				if(!blocked(d,centre)) batch[0]++;
+			});
+			value|=Math.round(fraction*7)<<(slot*3);
 		}
 		const pixel=x+y*wall.width;
 		samples[pixel>>1]|=value<<((pixel%2)*12);
