@@ -337,6 +337,8 @@ export function buildCountryHouse(garden: T.Group, { wallPaper, bathroomPlate, w
 		return mesh;
 	}
 
+	// Keep a continuous walking surface across the mortar joints between flags.
+	const thresholdVertices:number[]=[];
 	// On each elevation s runs east or north, and p projects out from the wall.
 	function elevation(side: 'north' | 'south' | 'east' | 'west', line: number) {
 		const alongX = side === 'north' || side === 'south';
@@ -344,6 +346,13 @@ export function buildCountryHouse(garden: T.Group, { wallPaper, bathroomPlate, w
 		function block(material: T.Material, s: number, y: number, p: number, w: number, h: number, d: number) {
 			const offset = line + sign * p;
 			return alongX ? box(material, s, y, offset, w, h, d) : box(material, offset, y, s, d, h, w);
+		}
+		function walkableTop(s:number,p:number,w:number,d:number,y:number) {
+			for(const [u,v] of [[-1,-1],[-1,1],[1,1],[-1,-1],[1,1],[1,-1]]) {
+				const x=alongX ? -s+u*w/2 : -(line+sign*p)+u*d/2;
+				const z=alongX ? line+sign*p+v*d/2 : s+v*w/2;
+				thresholdVertices.push(x,y,z);
+			}
 		}
 		// The stair is a single tall plastered volume; the return flight is
 		// lit through two small lights high in the south garden elevation.
@@ -564,7 +573,12 @@ export function buildCountryHouse(garden: T.Group, { wallPaper, bathroomPlate, w
 						for(const sign of [-1,1]) block(finish,s+sign*(r+thickness/2),spring/2,(projection-0.72)/2,thickness,spring,0.72+projection);
 					}
 					block(stone,s,-0.6,0.4125,2.36,1.2,0.825);
-					for(let i=1;i<=5;i++) block(stone,s,-0.6-i*0.08,0.825+(i-0.5)*0.35,2.36+i*0.16,1.2-i*0.16,0.35);
+					walkableTop(s,0.4125,2.36,0.825,0);
+					for(let i=1;i<=5;i++) {
+						const centre=0.825+(i-0.5)*0.35, width=2.36+i*0.16;
+						block(stone,s,-0.6-i*0.08,centre,width,1.2-i*0.16,0.35);
+						walkableTop(s,centre,width,0.35,-i*0.16);
+					}
 				} else if (s === door) {
 					if(line===gardenFront && side==='south') {
 						let strike:T.Group|undefined;
@@ -628,7 +642,10 @@ export function buildCountryHouse(garden: T.Group, { wallPaper, bathroomPlate, w
 					}
 					for (const d of [-1,1]) block(stone, s+d*0.81, (base+head)/2, -0.07, 0.17, head-base, 0.32);
 					block(stone, s, head+0.09, 0, 1.95, 0.18, 0.28);
-					if(atGrade) block(stone,s,base-0.035,-0.15,w,0.07,0.36);
+					if(atGrade) {
+						block(stone,s,base-0.035,-0.15,w,0.07,0.36);
+						walkableTop(s,-0.15,w,0.36,base);
+					}
 					else {
 						const landing = side === 'north' && line === hallDepth ? 1.95 : 0.94;
 						// Divide the fall to the lawn into six equal rises, including
@@ -636,8 +653,10 @@ export function buildCountryHouse(garden: T.Group, { wallPaper, bathroomPlate, w
 						const rise=side==='south' && line===gardenFront
 							? -ground(s,line-landing-5*0.35)/6 : 0.16;
 						block(stone,s,-0.6,landing/2,2.36,1.2,landing);
+						walkableTop(s,landing/2,2.36,landing,0);
 						for(let i=1;i<=5;i++) {
 							const top=-i*rise, centre=landing+(i-0.5)*0.35, span=2.36+i*0.16;
+							walkableTop(s,centre+0.018,span,0.386,top);
 							block(riserStone,s,(top-1.28)/2,centre,span,1.12+top,0.35);
 							for(const cut of [-1,0,1]) {
 								block(stepStone,s+cut*span/3,top-0.041,centre+0.018,span/3-0.009,0.082,0.386).geometry=side==='south' && line===gardenFront ? wornFlag : unit;
@@ -2032,7 +2051,12 @@ export function buildCountryHouse(garden: T.Group, { wallPaper, bathroomPlate, w
 			fixed.visible=!moving.visible;
 		}
 	}
-	return Object.assign(interior,{paneWetness,windows,curtainOpenings,curtainLighting,showCasements,setOccupied(open:boolean,prints?:Parameters<typeof interior.weaveCarpets>[0]) {
+	const doorstepGeometry=new T.BufferGeometry();
+	doorstepGeometry.setAttribute('position',new T.Float32BufferAttribute(thresholdVertices,3));
+	const doorsteps=new T.Mesh(doorstepGeometry,stone);
+	doorsteps.visible=false;
+	house.add(doorsteps);
+	return Object.assign(interior,{doorsteps,paneWetness,windows,curtainOpenings,curtainLighting,showCasements,setOccupied(open:boolean,prints?:Parameters<typeof interior.weaveCarpets>[0]) {
 		interior.visible=open;
 		// The distant closed glazing is sufficient from the study. Preserve
 		// the real aperture if a visitor has left any light in this bay open.

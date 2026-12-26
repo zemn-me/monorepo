@@ -1019,7 +1019,10 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 	// Fallen orchard leaves gather in the lee of the wall and along the gravel verge.
 	const bedAt = groundMeshSurface(gravel);
 	const pavingBounds = new T.Box3();
-	for (const flag of paving) pavingBounds.expandByObject(flag);
+	for (const flag of paving) {
+		flag.updateWorldMatrix(true,false);
+		pavingBounds.expandByObject(flag);
+	}
 	const underfoot = new T.Raycaster(new T.Vector3(),new T.Vector3(0,-1,0));
 	const surveyPosition=new T.Vector3();
 	function surfaceAt(localX:number,localZ:number) {
