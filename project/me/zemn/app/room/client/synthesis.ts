@@ -760,6 +760,17 @@ export function trainPressure() {
 	};
 }
 
+function resonance(hz:number,q:number) {
+	const angle=tau*hz/sampleRate, alpha=Math.sin(angle)/(2*q);
+	const feed=alpha/(1+alpha), first=2*Math.cos(angle)/(1+alpha), second=(1-alpha)/(1+alpha);
+	let x1=0,x2=0,y1=0,y2=0;
+	return (x:number)=>{
+		const y=feed*(x-x2)+first*y1-second*y2;
+		x2=x1;x1=x;y2=y1;y1=y;
+		return y;
+	};
+}
+
 export const flushSeconds = 7;
 
 // The spectrogram of DrTrumpet’s Toilet-flush.ogg (Wikimedia Commons)
@@ -767,16 +778,7 @@ export const flushSeconds = 7;
 // resonance near 2 kHz. The last half-second breaks into separate splashes.
 export function cisternFlush() {
 	const out=samples(flushSeconds);
-	function resonance(hz:number,q:number) {
-		const angle=tau*hz/sampleRate, alpha=Math.sin(angle)/(2*q);
-		const feed=alpha/(1+alpha), first=2*Math.cos(angle)/(1+alpha), second=(1-alpha)/(1+alpha);
-		let x1=0,x2=0,y1=0,y2=0;
-		return (x:number)=>{
-			const y=feed*(x-x2)+first*y1-second*y2;
-			x2=x1;x1=x;y2=y1;y1=y;
-			return y;
-		};
-	}
+
 	const pipe=resonance(between(395,455),2.8), bowl=resonance(between(1860,2020),4.7);
 	const spray=resonance(3800,.85), upper=resonance(7800,.85);
 	const ramp=(v:number)=>Math.max(0,Math.min(1,v));
@@ -800,18 +802,36 @@ export function cisternFlush() {
 	return finish(out);
 }
 
-// Turbulent jet with overlapping, short resonances from entrained air.
-export function runningWater() {
-	const out = samples(3);
-	for (let i=0; i<out.length; i++) out[i] = between(-0.15,0.15);
-	for (let t=0; t<3; t+=between(0.0008,0.004)) {
-		const hz = 3300 / between(0.8,5);
-		impact(out,t,[[hz,between(0.002,0.009),between(0.024,0.125)]],1);
+export type WaterLayer = 'jet' | 'splash' | 'pool';
+
+// Generate an independent pressure loop for the spout, the vessel surface
+// or the growing pool. The effective vessel span is sqrt(length * width).
+export function tapWater(layer:WaterLayer,span:number) {
+	const out=samples(3.7);
+	const shell=resonance(285/span,2.5);
+	const spray=resonance(5400,.95), air=resonance(7600,1.2);
+	const bubbles=resonance(2300/Math.sqrt(span),2);
+	let eddy=0,last=0;
+	for(let i=0;i<out.length;i++) {
+		const n=between(-1,1);
+		eddy+=.004*(n-eddy);
+		const hiss=n-last;last=n;
+		if(layer==='jet') out[i]=.28*spray(n)+.25*hiss;
+		else if(layer==='splash')
+			out[i]=(1+5*eddy)*(.64*spray(n)+.42*air(n)+.09*shell(n));
+		else out[i]=(1+7*eddy)*(.85*bubbles(n)+.14*spray(n)+.32*shell(n));
 	}
-	damper(6100)(out);
-	for (let i=0; i<96; i++) {
-		out[i] = out[i]! * i/96;
-		out[out.length-1-i] = out[out.length-1-i]! * i/96;
+	if(layer!=='jet') {
+		for(let t=0;t<3.68;t+=between(.002,.014)){
+			const hz=between(1100,3400)/Math.sqrt(span);
+			impact(out,t,[[hz,between(.001,.005),1]],between(.06,.23)*(layer==='pool' ? 1 : .32));
+		}
 	}
-	return finish(out);
+	// Wrap the end into the start for a gapless loop with no periodic dip.
+	const seam=480,end=out.length-seam;
+	for(let i=0;i<seam;i++) {
+		const phase=Math.PI*.5*i/seam;
+		out[i]=out[end+i]!*Math.cos(phase)+out[i]!*Math.sin(phase);
+	}
+	return finish(out.subarray(0,end));
 }

@@ -41,7 +41,11 @@ export const soundLevels = {
 	rainWall: level(25, -40.7),
 	// One-metre mix target; median peak A-weighted 125 ms over 12 dry flushes.
 	flush: level(65, -15.4),
-	runningWater: level(53, -13.7),
+	// Estimated one-metre levels at 6 L/min and 0.18 m free fall. Recordings
+	// inform timbre only. See CMHC NH18-1/29 (1990), section on faucet noise.
+	tapJet: level(48, -11.9),
+	vesselSplash: level(55, -12.7),
+	poolSplash: level(53, -14.6),
 	blowerHigh: level(41, -18.8),
 	fireDraft: level(34.3, -25.9),
 	fireCrackle: level(34.7, -32.5),
@@ -61,3 +65,12 @@ export const soundLevels = {
 	chain: level(40, -22.1),
 	wallSwitch: level(38, -21.9),
 };
+
+// Acoustic power of the impact scales approximately with hydraulic power
+// (mass flow * g * fall). Web Audio gains are pressure amplitudes.
+export function tapGains(litresPerMinute:number,fall:number,waterDepth:number) {
+	const jet=Math.sqrt(litresPerMinute/6);
+	const impact=jet*Math.sqrt(Math.max(.01,fall)/.18);
+	const wet=1-Math.exp(-Math.max(0,waterDepth)/.035);
+	return {jet, splash:impact*Math.sqrt(1-wet),pool:impact*Math.sqrt(wet)};
+}

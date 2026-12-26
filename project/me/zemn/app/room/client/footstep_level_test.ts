@@ -2,8 +2,8 @@ import { birdCall, birdActivity, reportingRate, singers } from './garden-birds.j
 import { sashTransmission } from './train-propagation.js';
 import { seededRandom } from '#root/ts/math/random/seeded.js';
 import { expect, test } from '@jest/globals';
-import { soundLevels, sourceGain } from './sound-levels.js';
-import { cisternFlush, createStudyWalker, sampleRate } from './synthesis.js';
+import { soundLevels, tapGains, sourceGain } from './sound-levels.js';
+import { cisternFlush, tapWater, createStudyWalker, sampleRate } from './synthesis.js';
 
 // Cascade the six real poles of the A-weighting curve using a bilinear
 // transform. Normalize at 1 kHz, then meter the loudest 125 ms of the sound.
@@ -138,4 +138,18 @@ test('the cistern flush has a sustained wash followed by a quiet siphon break',(
 		expect(wash-tail).toBeGreaterThan(7);
 	}
 	expect(Math.abs(levels.sort((a,b)=>a-b)[2]!-soundLevels.flush.targetDbA)).toBeLessThan(3);
+});
+
+test('tap calibration preserves separate outlet and vessel levels as the bath fills',()=>{
+	const sink=tapGains(6,.18,0), bath=tapGains(12,.474,0),filled=tapGains(12,.16,.314);
+	expect(sink).toEqual({jet:1,splash:1,pool:0});
+	expect(bath.splash).toBeGreaterThan(2*sink.splash);
+	expect(filled.splash).toBeLessThan(.03);
+	expect(filled.pool).toBeGreaterThan(1);
+	// Use the same A-weighted meter as the walking tests. Steady loops
+	// are calibrated by RMS; their loudest 125 ms can be slightly higher.
+	for(const [layer,profile] of [['jet',soundLevels.tapJet],['splash',soundLevels.vesselSplash],['pool',soundLevels.poolSplash]] as const) {
+		const levels=Array.from({length:5},()=>meterSound(tapWater(layer,1.28),sourceGain(profile))).sort((a,b)=>a-b);
+		expect(Math.abs(levels[2]!-profile.targetDbA)).toBeLessThan(3);
+	}
 });

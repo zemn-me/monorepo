@@ -103,6 +103,7 @@ export function buildBathroom(w:SceneWorkshop,sound:StudyAudio = null, full=true
 	const side=-width/2, wc=full ? -0.93 : -0.73;
 	const pull=ball(porcelain,side+0.246,1.15,wc+0.424,0.023,0.065,0.023);
 	const water=full ? mesh(new T.CircleGeometry(1,64),mat(0x88c4bd,{transparent:true,opacity:0.65,roughness:0.1}),0,0.22,0) : undefined;
+	const tubSpan=.876*Math.sqrt(2.12),basinSpan=.542*Math.sqrt(1.35);
 	const pipes=plumbing(sound,water,pull,new T.Vector3(side+0.432,0.4,wc));
 	const flow=mat(0xbbe3dc,{transparent:true,opacity:0.63});
 	if(water) {
@@ -136,7 +137,7 @@ export function buildBathroom(w:SceneWorkshop,sound:StudyAudio = null, full=true
 				ball(brass,x,0.757,pipeZ,0.04,0.053,0.04),
 				rod(brass,x,0.83,pipeZ,0.012,0.108,'x'),rod(brass,x,0.83,pipeZ,0.012,0.108,'z'),
 				ball(porcelain,x,0.839,pipeZ,0.021,0.015,0.021),
-			],rod(flow,x,0.5,pipeZ-0.224,0.011,1),0.694);
+			],rod(flow,x,0.5,pipeZ-0.224,0.011,1),0.694,tubSpan,12);
 		}
 
 		// A wall-fed rose at the end of the roll-top shares the drain and
@@ -157,7 +158,7 @@ export function buildBathroom(w:SceneWorkshop,sound:StudyAudio = null, full=true
 		}
 		spray.position.set(0.53,0,bathZ);
 		room.add(spray);
-		pipes.tap([rose,valve],spray,1.92);
+		pipes.tap([rose,valve],spray,1.92,tubSpan,7);
 	}
 
 	// Pedestal washbasin and bevelled looking glass on the east wall.
@@ -175,7 +176,7 @@ export function buildBathroom(w:SceneWorkshop,sound:StudyAudio = null, full=true
 			rod(brass,side+0.293,0.918,z,0.015,0.043),
 			rod(brass,side+0.135,0.972,z,0.01,0.082,'z'),
 			ball(porcelain,side+0.135,0.983,z,0.016,0.012,0.016),
-		],rod(flow,side+0.293,0.8,z,0.007,1),0.902,true);
+		],rod(flow,side+0.293,0.8,z,0.007,1),0.902,basinSpan,6,true);
 	}
 	box(timber,side+0.125,1.102,basin,0.19,0.029,0.87);
 	for(const [i,z] of [basin-0.324,basin-0.226,basin+0.302].entries()) {
