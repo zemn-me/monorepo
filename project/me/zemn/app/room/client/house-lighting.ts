@@ -207,8 +207,8 @@ export function diffuseTransportShader(packedRow:number,installed:boolean,bakeLe
 	float shadowRecord(int i){
 		return texelFetch(houseApertures,ivec2((i/4)%1024,${packedRow}+i/4096),0)[i%4];
 	}
-	// The tail stores aperture exposure and the first diffuse return from
-	// all fixed house fittings. Both vary slowly enough for metre-spaced probes.
+	// The tail stores aperture exposure and the current sum of all baked
+	// diffuse paths. Both vary slowly enough for metre-spaced probes.
 	vec2 roomTransport(vec3 p){
 		${installed ? `vec3 local=p-vec3(${diffuseGrid.west}.,${diffuseGrid.bottom}.,${diffuseGrid.south}.);
 		if(any(lessThan(local,vec3(0.))) || any(greaterThanEqual(local,vec3(${diffuseGrid.width}.,${diffuseGrid.height}.,${diffuseGrid.depth}.)))) return vec2(0.,1.);
@@ -473,7 +473,7 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 			wash*=transport.y;
 			beam*=transport.y;
 			roomExposure=transport.y;
-			vec3 light=vec3(1.,.65,.35)*transport.x*step(.0001,power)+principalVisibility*pool(d,n,base,power);
+			vec3 light=vec3(1.,.65,.35)*transport.x+principalVisibility*pool(d,n,base,power);
 			for(int slot=0;slot<houseFixtureLimit;slot++){
 				int i=firstFixture+slot;
 				if(i>=endFixture) break;
@@ -692,7 +692,7 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 				float visibility=roofPower*fixtureVisibility(shadowMask,drum ? ${roofOffset} : ${roofOffset+1});
 				principalFitting=vec4(d,visibility*${f(electricFittings.bracket.intensity)});
 				occlusion=.68+.32*smoothstep(0.,.4,p.y-${f(attic.floor)}+abs(n.y));
-				return vec3(1.,.65,.35)*roomTransport(p).x*roofPower+visibility*sconce(d,n)*(.24+.76*smoothstep(-.15,.19,d.y));
+				return vec3(1.,.65,.35)*roomTransport(p).x+visibility*sconce(d,n)*(.24+.76*smoothstep(-.15,.19,d.y));
 			}
 		}
 		if(p.x<0. || p.x>64. || p.z<0. || p.z>31. || p.y<${f(courtLevel)} || p.y>${f(washroomPlans.bathroom.floorHeight+washroomPlans.bathroom.height+.04)}) return vec3(0.);
@@ -732,9 +732,11 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 		texture.image.data![index+channel]=value;
 		texture.addUpdateRange(index,4);
 	}
+	const sourcePower=new Float32Array(sources.length).fill(1);
 	function setLampPower(key:string,on:boolean) {
 		const index=lampFixtures.get(key);
 		if(index===undefined) throw new Error('Unknown portable lamp '+key);
+		sourcePower[extraOffset+index]=Number(on);
 		write(sourceRow*256+windowData.length/4+index,on ? fixtureData[index*4+3]! : -1);
 		texture.needsUpdate=true;
 	}
@@ -743,6 +745,8 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 		if(!circuit) throw new Error('Unknown room circuit '+key);
 		const room=rooms[circuit.index]!;
 		write(sourceRow*256+firstRoom+5*circuit.index+1,on ? room[6]! : 0,2);
+		sourcePower[primaryOffset+circuit.index]=Number(on);
+		for(let i=room[14]!;i<circuit.fixedEnd;i++) sourcePower[extraOffset+i]=Number(on);
 		for(let i=room[14]!;i<circuit.fixedEnd;i++)
 			write(sourceRow*256+windowData.length/4+i,on ? fixtureData[4*i+3]! : -1);
 		texture.needsUpdate=true;
@@ -760,5 +764,5 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 		for(const record of spans.get(window) ?? []) write(record,fraction);
 		texture.needsUpdate=true;
 	}
-	return {shader,texture,depthRow,sources,rooms,windowData,fixtureData,setOpening,setLampPower,setRoomPower,roomCircuits,primaryOffset,extraOffset, roomDataOffset: 4*(sourceRow*texture.image.width+firstRoom)};
+	return {shader,texture,depthRow,sourcePower,sources,rooms,windowData,fixtureData,setOpening,setLampPower,setRoomPower,roomCircuits,primaryOffset,extraOffset, roomDataOffset: 4*(sourceRow*texture.image.width+firstRoom)};
 }

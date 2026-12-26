@@ -1,17 +1,17 @@
 import { bakeChamberDecays } from './house-acoustics.js';
 import type { ChamberPartitions } from './chamber-visibility.js';
 import { type HouseBake } from './partition-bake.js';
-import { railHeight, trackX } from './train-motion.js';
-import { fixtureGrid, fixtureShadowShader, chamberLight, locateAperture } from './house-lighting.js';
+import { estateHeight as height } from './estate-height.js';
+import { fixtureGrid, diffuseTransportShader, fixtureShadowShader, chamberLight, locateAperture } from './house-lighting.js';
 import { fromEstate, librarySite, onEstate, siteYaw, skyYaw } from './estate-site.js';
 import { buildEstateLanterns, estateLamps, lanternLight, shadeTerrain, terrainVisibility } from './estate-lanterns.js';
-import { cellarStair, courtLevel, fromStudy, placeAroundStudy, storey, toStudy, surveyGLSL, axis, gableFront, hallWidth, serviceEnd, groundFloor, hallDepth, houseOrigin, libraryPoint } from './country-house-plan.js';
+import { fromStudy, placeAroundStudy, storey, toStudy, surveyGLSL, axis, gableFront, hallWidth, groundFloor, hallDepth, houseOrigin, libraryPoint } from './country-house-plan.js';
 import { climateTransition } from './climate-transition.js';
 import { cloudShader, nightSky as nightSkyRenderer } from './night-sky.js';
 import { coverHalfSpan, fieldworkHalfSpan } from '#root/project/me/zemn/app/room/terrain/farway-relief.js';
 import { grazingHerd } from './grazing-herd.js';
 import { buildValleyCottages } from './valley-cottages.js';
-import { valleyScale, bankShelter, fieldSurvey, meadowGate, plantValley, stockGate, stockLaneSurvey, valleyHeight, woodlandShade } from './coly-landscape.js';
+import { valleyScale, bankShelter, fieldSurvey, meadowGate, plantValley, stockGate, stockLaneSurvey, woodlandShade } from './coly-landscape.js';
 import { seededRandom } from '#root/ts/math/random/seeded.js';
 import { solarGlare } from './solar-glare.js';
 import { captureReflectionFace } from './cube-reflection.js';
@@ -28,43 +28,6 @@ import { buildRailway } from './railway.js';
 import { ImprovedNoise } from 'three/addons/math/ImprovedNoise.js';
 import type { Wind } from './wind.js';
 import type { Climate } from './weather.js';
-
-function height(x: number,z: number) {
-	const site=fromEstate(x,z);
-	// Retain the threshold levels. Grade away from the terrace and the
-	// north drive before blending back into the surveyed valley.
-	const apron=T.MathUtils.smoothstep(site.x,4,15)*(1-T.MathUtils.smoothstep(Math.abs(site.z),5,15));
-	const fall=T.MathUtils.smoothstep(-site.z,4,12)*(1-T.MathUtils.smoothstep(Math.abs(site.x),4,12));
-	let surveyed=valleyHeight(x,z,
-	-0.74 - 1.25*apron - 0.82*fall +
-	0.12 * Math.sin(x * 0.3 + z * 0.14) +
-	0.07 * Math.cos(z * 0.47 - x * 0.23) +
-	0.98 * T.MathUtils.smoothstep(-z, 13, 31) +
-	Math.max(0, -z - 30) * (0.105 + 0.037 * Math.sin(x * 0.084 + z * 0.049)) +
-	Math.max(0, x - 25) * (0.10 + 0.05 * Math.cos(z * 0.11 + x * 0.06)));
-	// Grade the cutting beside the track down to the ballast, with a
-	// shallow berm on the valley side and a rising bank behind the line.
-	if(x>45 && z>-26 && z<34) {
-		const bank=x-trackX(z);
-		const ceiling=railHeight-0.13+0.57*Math.max(0,bank-0.45)+0.16*Math.min(0,bank+0.45);
-		const weight=T.MathUtils.smoothstep(Math.min(z+26,34-z),0,4)*(1-T.MathUtils.smoothstep(Math.abs(bank),3,9));
-		surveyed=T.MathUtils.lerp(surveyed,Math.min(surveyed,ceiling),weight);
-	}
-	// Cut a level bench into the east bank for the domestic offices.
-	// Retain the valley profile beyond the garden and the library outlook.
-	const east=site.z-houseOrigin.z, north=site.x-houseOrigin.x;
-	const setback=Math.hypot(Math.max(0,hallWidth-east,east-serviceEnd),Math.max(0,11.2-north,north-31));
-	// Feather the cartway into the yard, 15 mm below the flags.
-	const entry=Math.max(Math.abs(north-27)-1.09,Math.abs(east-55)-1.6);
-	const grade=T.MathUtils.lerp(-0.76,-0.84-0.004*(east-hallWidth),T.MathUtils.smoothstep(entry,0,1.6));
-	// Drop all triangles beneath the external boiler stair, including
-	// one diagonal of the pasture mesh hidden by the adjoining floors.
-	if(east>cellarStair.west-1.8 && east<cellarStair.east+1.8 &&
-		north>cellarStair.south-1.8 && north<cellarStair.north+1.8)
-		return courtLevel-cellarStair.drop-0.2;
-	return T.MathUtils.lerp(surveyed,grade,
-		(1-T.MathUtils.smoothstep(setback,4,38))*T.MathUtils.smoothstep(east,hallWidth-6,hallWidth-1));
-}
 
 export interface GardenSurfaces {
 	washrooms?: readonly T.Object3D[];
@@ -1267,7 +1230,7 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 	});
 	shadeTerrain(turf,surfaces.fixtureDepth,fixtureGrid);
 	shadeTerrain(bankMesh,surfaces.fixtureDepth,fixtureGrid);
-	const {shader:houseLighting,texture:apertureLighting,depthRow,setOpening,setLampPower,setRoomPower}=chamberLight(interior.windows,surfaces.fixtureDepth);
+	const {shader:houseLighting,texture:apertureLighting,depthRow,sourcePower,primaryOffset,setOpening,setLampPower,setRoomPower}=chamberLight(interior.windows,surfaces.fixtureDepth);
 	interior.userData.setLampPower=setLampPower;
 	interior.userData.setRoomPower=setRoomPower;
 	interior.userData.setEstatePower=lanterns.setPower;
@@ -1450,10 +1413,15 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 			}
 			const terrainShadows=material===lawn || material===bankMesh.material;
 			if(terrainShadows) {
-				shader.vertexShader=terrainVisibility+'attribute vec4 lampMask0,lampMask1,lampMask2;\n'+shader.vertexShader.replace(
-					'#include <begin_vertex>', '#include <begin_vertex>\ngroundLampMask[0]=lampMask0;groundLampMask[1]=lampMask1;groundLampMask[2]=lampMask2;');
+				const transport=diffuseTransportShader(depthRow,!!surfaces.fixtureDepth,surfaces.fixtureDepth?.length);
+				shader.vertexShader=transport+'\nvarying float terrainReturn;\n'+terrainVisibility+'attribute vec4 lampMask0,lampMask1,lampMask2;\n'+shader.vertexShader.replace(
+					'#include <begin_vertex>', '#include <begin_vertex>\ngroundLampMask[0]=lampMask0;groundLampMask[1]=lampMask1;groundLampMask[2]=lampMask2;').replace('#include <project_vertex>',`
+						#include <project_vertex>
+						vec3 site=${surveyGLSL('(modelMatrix*vec4(transformed,1.)).xyz')};
+						terrainReturn=roomTransport(vec3(site.z-(${houseOrigin.z}),site.y,site.x-(${houseOrigin.x}))).x;
+					`);
 			}
-			shader.fragmentShader = (terrainShadows ? terrainVisibility+lanternLight(true) : visibility+lanternLight(false))+'varying vec3 exteriorNormal; uniform float daylight, daySky; uniform vec3 nightSky, gardenSolar, beamColour;\n' + shader.fragmentShader.replace(
+			shader.fragmentShader = (terrainShadows ? 'varying float terrainReturn;\n'+terrainVisibility+lanternLight(true) : visibility+lanternLight(false))+'varying vec3 exteriorNormal; uniform float daylight, daySky; uniform vec3 nightSky, gardenSolar, beamColour;\n' + shader.fragmentShader.replace(
 				'#include <opaque_fragment>',
 				`float sunVisibility = 1.0;
 				#if defined(USE_SHADOWMAP) && NUM_DIR_LIGHT_SHADOWS > 0
@@ -1495,10 +1463,12 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 				outgoingLight += clamp(diffuseColor.rgb,0.0,1.0) * nightSky * (1.0-daylight) * mix(0.14,1.0,skyView);
 				outgoingLight += totalEmissiveRadiance * (1.0-daylight);
 				${material instanceof T.MeshLambertMaterial ? `
-				if(daylight<0.45) {
 					vec3 sitePoint=cameraPosition-(vec4(vViewPosition,0.)*viewMatrix).xyz;
-					outgoingLight+=(diffuseColor.rgb/PI)*estateLight(${surveyGLSL("sitePoint")},vec3(n.z,n.y,-n.x))*(1.-smoothstep(0.02,0.45,daylight));
-				}` : ''}
+					vec3 bounceSite=${surveyGLSL("sitePoint")};
+					float electricReturn=${terrainShadows ? 'terrainReturn' : `roomTransport(vec3(bounceSite.z-(${houseOrigin.z}),bounceSite.y,bounceSite.x-(${houseOrigin.x}))).x`};
+					outgoingLight+=(diffuseColor.rgb/PI)*vec3(1.,.65,.35)*electricReturn;
+					if(daylight<.45) outgoingLight+=(diffuseColor.rgb/PI)*estateLight(${surveyGLSL("sitePoint")},vec3(n.z,n.y,-n.x))*(1.-smoothstep(0.02,0.45,daylight));
+				` : ''}
 				#include <opaque_fragment>`
 			);
 			if (material===lawn || material===bankMesh.material) {
@@ -1892,6 +1862,11 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 	}
 	return {
 		target,
+		fixturePower(index:number):number {
+			if(index<estateLamps.length) return lanterns.power.value*(1-T.MathUtils.smoothstep(daylight.value,.02,.45));
+			if(index<primaryOffset) return interior.userData.roofPower.value;
+			return sourcePower[index]!;
+		},
 		apertureLighting,
 		glare,
 		setHouseReflection(texture:T.Texture) {

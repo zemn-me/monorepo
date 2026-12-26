@@ -1,11 +1,11 @@
-import { BoxGeometry, DataUtils, Group, Mesh, MeshStandardMaterial, Vector3 } from 'three';
+import { BoxGeometry, DataTexture, PointLight, Scene, DataUtils, Group, Mesh, MeshStandardMaterial, Vector3 } from 'three';
 import { fixtureTracer } from './baker/visibility.mjs';
-import { diffusePath } from './diffuse.mjs';
+import { bakeRoomReturn, diffusePath } from './diffuse.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { tableLampPower, chamberLight, diffuseGrid, fixtureGrid as g, stairWalls, stairWallWords, stairWallScale } from '../client/house-lighting.js';
 import { firstFloor, groundFloor, stairApproach, stairBalconyHeight, storey, tower, washroomPlans } from '../client/country-house-plan.js';
-import { localLampRecords, lampRange, lampMapSize, orbitSamples } from '../client/baked-local-lights.js';
+import { bindDiffuseLighting, readDiffuseBake, localLampRecords, lampRange, lampMapSize, orbitSamples } from '../client/baked-local-lights.js';
 import { chimneyBreast, shell } from '../client/room-dimensions.js';
 import { estateLamps } from '../client/estate-lanterns.js';
 
@@ -62,9 +62,57 @@ import { estateLamps } from '../client/estate-lanterns.js';
 	assert.ok(Math.abs(survival*sample(0)-.5**5/1.87)<1e-12);
 }
 
+// A source visible only after 128 diffuse reflections can still contribute.
+{
+	const normal=new Vector3(0,1,0),hit={point:new Vector3(),normal,albedo:1};
+	let depth=1;
+	const tracer={ray:{origin:new Vector3(),direction:new Vector3()},blocked:()=>depth<128,
+		surface:()=>++depth<=128 ? hit : undefined};
+	assert.ok(diffusePath(tracer,hit,[{centre:normal,kind:4,power:1}],()=>0)>0);
+}
+
+// Exercise the encoder, decoder, switch updates and shader-facing half floats
+// together. A native lamp and a fixed fitting have independent power.
+// Multi-material partition geometry must also block direct rays.
+{
+	const wall=new Mesh(new BoxGeometry(.1,3,3),Array.from({length:6},()=>new MeshStandardMaterial()));
+	wall.position.set(2,.5,.5);
+	const floor=new Mesh(new BoxGeometry(8,.1,8),new MeshStandardMaterial());
+	const root=new Group();root.add(wall,floor);
+	const lamps=[{id:0,kind:4,power:1,centre:new Vector3(.5,1,.5)},
+		{id:-1,kind:9,power:1,source:new Vector3(),centre:new Vector3(.5,1,.5)}];
+	const small=bakeRoomReturn(fixtureTracer({scene:root}),{width:1,height:1,depth:1,west:0,bottom:0,south:0},[],[],lamps);
+	const decoded=readDiffuseBake(new Int32Array(small.buffer,small.byteOffset,small.byteLength/4));
+	assert.ok(decoded.channels.every(c=>c.values.length===1));
+	const tracer=fixtureTracer({scene:root});
+	tracer.ray.set(new Vector3(.5,.5,.5),new Vector3(1,0,0));
+	assert.ok(tracer.blocked(9),'Multi-material partition must cast a shadow');
+	const size=diffuseGrid.width*diffuseGrid.height*diffuseGrid.depth;
+	const atlas=new Int32Array(size);atlas[0]=decoded.atlas[0];
+	const rows=Math.ceil(size/4096), pixels=new Float32Array(rows*4096);
+	const texture=new DataTexture(pixels,1024,rows);
+	const scene=new Scene(),native=new PointLight(0xffffff,0);scene.add(native);
+	let power=0;
+	const update=bindDiffuseLighting({atlas,channels:decoded.channels},texture,scene,()=>power);
+	update(0);
+	const energy=()=>DataUtils.fromHalfFloat(pixels[0]&65535);
+	assert.equal(energy(),0);
+	power=1;update(100);const first=energy();assert.ok(first>0);
+	native.intensity=1;update(200);assert.ok(energy()>first);
+	power=0;native.intensity=0;update(300);assert.equal(energy(),0);
+}
+
 const data=readFileSync(new URL('./fixture-depth.bin',import.meta.url));
-const atlas=new Int32Array(data.buffer,data.byteOffset,data.length/4);
+const baked=readDiffuseBake(new Int32Array(data.buffer,data.byteOffset,data.length/4));
+const atlas=baked.atlas;
 const {sources,rooms,fixtureData,primaryOffset,extraOffset}=chamberLight(new Map());
+// Every direct emitter has a transfer channel, including garden lanterns,
+// the Book passage and positions sampled along the moving aperture's orbit.
+const fixed=baked.channels.filter(c=>c.id>=0);
+assert.deepEqual(fixed.map(c=>c.id),sources.map((_,i)=>i));
+for(const c of fixed) assert.ok(c.values.length,'No reflected light from fixture '+c.id);
+for(const record of localLampRecords(atlas).records)
+	assert.ok(baked.channels.some(c=>c.id<0 && c.point.distanceToSquared(record.point)<1e-8),'Missing native diffuse channel');
 function blocked(lamp,dx,dy,dz,bit=lamp) {
 	const [east,height,north]=sources[lamp];
 	const x=Math.floor((east+dx-g.west)*g.scale);
