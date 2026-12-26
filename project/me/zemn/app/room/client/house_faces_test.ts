@@ -1,3 +1,4 @@
+import { caustics, reed } from './reed-optics.js';
 import { hingeRadiation, hingeProfile, doorMechanics, hingePitch, oakLeafMass } from './door-mechanics.js';
 import { bootPress } from './boot-press.js';
 import { turnedDoorKnob, type HingeSound, hangDoor, hingePanel } from './house-door.js';
@@ -10,7 +11,7 @@ import { buildPanelLight } from './panel-light.js';
 import { counterpane } from './house-textiles.js';
 import { buildObservatory, stormShutter } from './observatory.js';
 import { washroomAt, buildBathroom } from './bathroom.js';
-import { hallBay, hallBayGlazingInset, hallBayPlanes, yardGate, openCourt, cellarStair, hallChimney, backStair, stairApproach, mainStair, courtLevel, eastWing, hallWidth, stairLanding, drawingRoomWindows, studyDoor, studyDepth, studyWidth, passage, fromStudy, placeAroundStudy, attic, wallPlate, roofProfile, gardenPeakRise, axis, porch, firstFloor, gableFront, gardenFront, groundFloor, hallDepth, wingWidth, houseOrigin, libraryPoint, tower, partitions, roomAt, storey } from './country-house-plan.js';
+import { washroomPlans, hallBay, hallBayGlazingInset, hallBayPlanes, yardGate, openCourt, cellarStair, hallChimney, backStair, stairApproach, mainStair, courtLevel, eastWing, hallWidth, stairLanding, drawingRoomWindows, studyDoor, studyDepth, studyWidth, passage, fromStudy, placeAroundStudy, attic, wallPlate, roofProfile, gardenPeakRise, axis, porch, firstFloor, gableFront, gardenFront, groundFloor, hallDepth, wingWidth, houseOrigin, libraryPoint, tower, partitions, roomAt, storey } from './country-house-plan.js';
 import { doorway } from './doorway.js';
 import { indexSurface } from './rigid-parts.js';
 import { seasonalHeroes } from '#root/project/me/zemn/assets/seasonal-heroes/index.js';
@@ -1134,6 +1135,50 @@ test('washroom doors and the observatory hatch preserve the world light list and
 		destination.dispose();
 	}
 	for(const [light,position] of positions) expect(light.getWorldPosition(new T.Vector3()).distanceTo(position)).toBeLessThan(1e-8);
+});
+
+test('the baked reed concentrates sunlight near the glass and loses contrast at distance',()=>{
+	const range=(i:number)=>caustics.slice(4*i,4*i+3);
+	const contrast=(sample:number[])=>Math.hypot(sample[1]!,sample[2]!);
+	let peak=0;
+	for(let i=0;i<reed.ranges;i++) {
+		const sample=range(i);
+		peak=Math.max(peak,sample[0]!+contrast(sample));
+	}
+	expect(peak).toBeGreaterThan(1.1);
+	expect(contrast(range(reed.ranges-1))).toBeLessThan(.05);
+	for(let i=0;i<caustics.length/4;i++) {
+		const sample=range(i);
+		expect(sample[0]!).toBeGreaterThanOrEqual(contrast(sample)-.00002);
+		expect(sample[0]!).toBeLessThanOrEqual(1.001);
+	}
+});
+
+test('both washroom windows have a glazed sightline through the lining and the porch masonry',()=>{
+	const grounds=new T.Group();
+	const {interior}=buildGardenEntrance(grounds,-.78);
+	const texture=new T.Texture(), shop=createSceneWorkshop(new T.Scene(),texture,texture,texture);
+	shop.surface=(width,height)=>({width,height,texture,redraw() {}});
+	const lighting=chamberLight(interior.windows);
+	for(const full of [false,true]) {
+		const {plan,window}=full ? washroomPlans.bathroom : washroomPlans.lavatory;
+		const bath=buildBathroom(shop,null,full);
+		grounds.add(bath.room);
+		grounds.updateMatrixWorld(true);
+		const visible:T.Mesh[]=[];
+		grounds.traverseVisible(part=>{if(part instanceof T.Mesh) visible.push(part);});
+		const {x,z}=libraryPoint(axis+.15,plan.north-.65);
+		for(const fraction of [.46,.77]) {
+			const y=window.sill+fraction*(window.head-window.sill);
+			const ray=new T.Raycaster(new T.Vector3(x,y,z),new T.Vector3(1,0,0),0,1.3);
+			const hits=ray.intersectObjects(visible,false);
+			expect(hits.length).toBeGreaterThan(0);
+			for(const hit of hits) expect((hit.object as T.Mesh).material).toBeInstanceOf(T.MeshPhysicalMaterial);
+		}
+		const room=lighting.rooms.find(r=>r[7]===-4 && r[0]===plan.west)!;
+		expect(room[13]!-room[12]!).toBe(1);
+		bath.dispose();
+	}
 });
 
 test('the second floor bath has a clear approach, working taps and a bounded water level', () => {

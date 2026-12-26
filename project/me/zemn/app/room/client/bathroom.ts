@@ -18,7 +18,7 @@ export function washroomAt(x:number,z:number,feet:number) {
 }
 
 export function buildBathroom(w:SceneWorkshop,sound:StudyAudio = null, full=true) {
-	const {plan,height,floorHeight,basin,pendant,brackets}=full ? washroomPlans.bathroom : washroomPlans.lavatory;
+	const {plan,height,floorHeight,basin,pendant,brackets,window}=full ? washroomPlans.bathroom : washroomPlans.lavatory;
 	const width=plan.east-plan.west, depth=plan.north-plan.south;
 	const {x:x0,z:z0}=libraryPoint(axis,(plan.north+plan.south)/2);
 	const tileHeight=1.28;
@@ -83,10 +83,14 @@ export function buildBathroom(w:SceneWorkshop,sound:StudyAudio = null, full=true
 			[cream,height-0.05,0.088,0.16],
 		] as const) {
 			const z=sign*(depth-projection)/2;
-			if(sign<0 && y-h/2<2.22) {
-				for(const side of [-1,1]) box(finish,side*(width+1.02)/4,y,z,(width-1.02)/2,h,projection);
-				const above=y+h/2-2.22;
-				if(above>0) box(finish,0,2.22+above/2,z,1.02,above,projection);
+			const openingWidth=sign<0 ? 1.02 : window.width;
+			const bottom=sign<0 ? 0 : window.sill-floorHeight;
+			const top=sign<0 ? 2.22 : window.head-floorHeight;
+			const low=y-h/2, high=y+h/2;
+			if(low<top && high>bottom) {
+				for(const side of [-1,1]) box(finish,side*(width+openingWidth)/4,y,z,(width-openingWidth)/2,h,projection);
+				if(low<bottom) box(finish,0,(low+bottom)/2,z,openingWidth,bottom-low,projection);
+				if(high>top) box(finish,0,(top+high)/2,z,openingWidth,high-top,projection);
 			} else box(finish,0,y,z,width,h,projection);
 			// Return each moulding between the two end lengths at the corners.
 			box(finish,sign*(width-projection)/2,y,0,projection,h,depth-2*projection);
@@ -96,9 +100,9 @@ export function buildBathroom(w:SceneWorkshop,sound:StudyAudio = null, full=true
 	// Centre the framed panel between the dado cap and cornice.
 	const bottom=1.37, top=height-0.25;
 	const panelY=(top+bottom)/2, scale=Math.min(1,(top-bottom)/1.238);
-	box(dark,0,panelY,back-0.046,1.84*scale,1.238*scale,0.062);
-	box(brass,0,panelY,back-0.081,1.79*scale,1.19*scale,0.013);
-	mesh(new T.PlaneGeometry(1.75*scale,1.15*scale),lilyPanel(w),0,panelY,back-0.09).rotation.y=Math.PI;
+	box(dark,width/2-.046,panelY,0,.062,1.238*scale,1.84*scale);
+	box(brass,width/2-.081,panelY,0,.013,1.19*scale,1.79*scale);
+	mesh(new T.PlaneGeometry(1.75*scale,1.15*scale),lilyPanel(w),width/2-.09,panelY,0).rotation.y=-Math.PI/2;
 
 	const side=-width/2, wc=full ? -0.93 : -0.73;
 	const pull=ball(porcelain,side+0.246,1.15,wc+0.424,0.023,0.065,0.023);

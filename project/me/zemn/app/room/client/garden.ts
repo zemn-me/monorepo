@@ -1361,7 +1361,7 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 						.replaceAll('RE_Direct( directLight,','if(any(notEqual(directLight.color,vec3(0.)))) RE_Direct( directLight,')
 						.replace(
 						'getDirectionalLightInfo( directionalLight, directLight );',
-						'getDirectionalLightInfo( directionalLight, directLight ); if(lamps.r>0.) directLight.color*=min(1.,shaft);'
+						'getDirectionalLightInfo( directionalLight, directLight ); if(lamps.r>0.) directLight.color*=reededAperture ? shaft : min(1.,shaft);'
 					).replace(
 						'rectAreaLight = rectAreaLights[ i ];',
 						'rectAreaLight = rectAreaLights[ i ]; if(roofInterior) rectAreaLight.color=vec3(0.); else locateAperture(rectAreaLight,UNROLLED_LOOP_INDEX,-vViewPosition,n);'

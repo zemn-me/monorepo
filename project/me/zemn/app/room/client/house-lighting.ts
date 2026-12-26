@@ -1,3 +1,4 @@
+import { caustics, reed } from './reed-optics.js';
 import { estateLamps } from './estate-lanterns.js';
 import { electricFittings } from './period-bulbs.js';
 import { DataTexture, FloatType, RGBAFormat } from 'three';
@@ -335,13 +336,22 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 			firstWindow,windowData.length/8,firstFixture,fixtureData.length/4,
 			...(table ? [table[0]!,table[1]!,table[2]!/2,table[3]!/2] : [0,0,0,0])]);
 	}
-	for(const {plan,height,floorHeight,pendant,brackets} of [washroomPlans.lavatory,washroomPlans.bathroom]) {
+	for(const {plan,height,floorHeight,pendant,brackets,window} of [washroomPlans.lavatory,washroomPlans.bathroom]) {
 		const mid=(plan.south+plan.north)/2;
 		const first=fixtureData.length/4;
+		const firstWindow=windowData.length/8;
+		const opening=windows.get(plan===washroomPlans.bathroom.plan ? 'Bath Room' : 'Lavatory')
+			?.find(([,y])=>Math.abs(y-(window.sill+window.head)/2)<.001);
+		roomClear.push(opening ? 1 : 0);
+		if(opening) {
+			const [east,y,north,area,width,along,sign]=opening;
+			windowRecords.set(opening,[{record:windowData.length/4,room:rooms.length,weight:1}]);
+			windowData.push(east,y,north,area,width,area/width,along,sign);
+		}
 		for(const [x,y,z] of brackets) fixtureData.push(axis-x,floorHeight+y,mid+z,5);
 		rooms.push([plan.west,plan.south,plan.east,plan.north,floorHeight-.04,floorHeight+height+.04,
-			electricFittings.opal.intensity,-4,axis-pendant[0],floorHeight+pendant[1],mid+pendant[2],0,
-			0,0,first,fixtureData.length/4,0,0,0,0]);
+			electricFittings.opal.intensity,-4,axis-pendant[0],floorHeight+pendant[1],mid+pendant[2],opening ? 1 : 0,
+			firstWindow,windowData.length/8,first,fixtureData.length/4,0,0,0,0]);
 	}
 	const roofOffset=estateLamps.length;
 	const primaryOffset=roofOffset+roofLamps.length;
@@ -353,7 +363,7 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 	];
 	for(let i=0;i<fixtureData.length;i+=4) sources.push(fixtureData.slice(i,i+3));
 	const firstRoom=(windowData.length+fixtureData.length)/4;
-	const {texture:layout,sourceRow,maxCandidates,spans}=chamberApertures(windows,[...windowData,...fixtureData,...rooms.flat()],rooms);
+	const {texture:layout,sourceRow,maxCandidates,spans}=chamberApertures(windows,[...windowData,...fixtureData,...rooms.flat(),...caustics],rooms);
 	const depthRow=layout.image.height;
 	let texture=layout;
 	if(depths) {
@@ -402,6 +412,7 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 			occlusion=mix(occlusion,1.,smoothstep(0.,0.48,contact));
 			bool lit=sun.y>0. && dot(n,sun)>0.;
 			roomSkyFraction=pendant.w;
+			reededAperture=volume.w==-4.;
 			inLibrary=record==${firstRoom+5*libraryIndex};
 			for(int slot=0;slot<${maxWindows};slot++){
 				int i=firstWindow+slot;
@@ -415,6 +426,14 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 					bool alongX=opening.z>0.;
 					float clear=throughGlass(delta,sun,opening.xy,alongX,opening.w);
 					if(inLibrary && clear>0.) clear*=libraryTransmission(p,sun,alongX ? delta.z/sun.z : delta.x/sun.x,.00465);
+					if(reededAperture && opening.w>0. && sun.z>.015 && delta.z>0.) {
+						vec2 optics=reedTransmission(delta,sun);
+						// Three-point quadrature of the fan, evaluated against the
+						// actual curtain gap, jambs and leading.
+						vec3 offset=vec3(1.73205*optics.y*delta.z,0.,0.);
+						clear=optics.x*(4.*clear+throughGlass(delta-offset,sun,opening.xy,true,opening.w)
+							+throughGlass(delta+offset,sun,opening.xy,true,opening.w))/6.;
+					}
 					beam+=clear;
 				}
 			}
@@ -507,6 +526,7 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 	const shader=`
 	${screenShadow}
 	bool inLibrary=false;
+	bool reededAperture=false;
 	const int houseFixtureLimit=${maxFixtures};
 	// Project the actual aperture and stone mullions onto the floor.
 	FixtureShadow shadowMask;
@@ -537,6 +557,23 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 	bool hallInterior; bool roofInterior; bool furnishedInterior;
 	float hearthShade; float roomSkyFraction; float roomExposure;
 	vec4 sourceData(int index){return texelFetch(houseApertures,ivec2(index%256,${sourceRow}+index/256),0);}
+	vec4 reedRow(int b,int e,int r,float t) {
+		int first=${firstRoom+5*rooms.length}+(e*${reed.bearings}+b)*${reed.ranges}+r;
+		return mix(sourceData(first),sourceData(first+1),t);
+	}
+	vec2 reedTransmission(vec3 delta,vec3 sun) {
+		float bearing=atan(abs(sun.x),sun.z), elevation=asin(clamp(sun.y,0.,1.));
+		vec3 grid=vec3(bearing*${(reed.bearings-1)/(.49*Math.PI)},elevation*${(reed.elevations-1)/(.49*Math.PI)},
+			sqrt(clamp(delta.z/${reed.maxDistance},0.,1.))*${reed.ranges-1}.);
+		grid=min(grid,vec3(${reed.bearings-1}.,${reed.elevations-1}.,${reed.ranges-1}.));
+		ivec3 k=min(ivec3(grid),ivec3(${reed.bearings-2},${reed.elevations-2},${reed.ranges-2}));
+		vec3 t=grid-vec3(k);
+		vec4 cs=mix(mix(reedRow(k.x,k.y,k.z,t.z),reedRow(k.x+1,k.y,k.z,t.z),t.x),
+			mix(reedRow(k.x,k.y+1,k.z,t.z),reedRow(k.x+1,k.y+1,k.z,t.z),t.x),t.y);
+		float phase=(delta.z*sun.x/sun.z-delta.x+${washroomPlans.bathroom.window.width/2})/${reed.pitch};
+		float visibility=1.-smoothstep(.18,.5,fwidth(phase));
+		return vec2(cs.x+visibility*(cos(6.2831853*phase)*cs.y-sign(sun.x)*sin(6.2831853*phase)*cs.z),cs.w);
+	}
 	float tableLampPower(vec3 toLamp) {
 		float up=-toLamp.y*inversesqrt(max(dot(toLamp,toLamp),1.e-8));
 		float rim=up>0. ? ${f(upperRim)} : ${f(lowerRim)};

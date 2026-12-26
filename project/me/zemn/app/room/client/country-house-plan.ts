@@ -233,7 +233,9 @@ function planWashroom(full:boolean) {
 	const basin=0.165, side=(plan.west-plan.east)/2;
 	const pendant=[0,height-0.429,0] as const;
 	const brackets=[basin-0.49,basin+0.49].map(z=>[side+0.216,1.81,z] as const);
-	return {plan,floorHeight,height,basin,pendant,brackets};
+	const sill=full ? wallPlate+.51 : storey+.86;
+	const window={width:1.22,sill,head:full ? sill+1.26 : storey+2.34};
+	return {plan,floorHeight,height,basin,pendant,brackets,window};
 }
 
 export const washroomPlans={bathroom:planWashroom(true),lavatory:planWashroom(false)};
