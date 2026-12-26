@@ -12,7 +12,7 @@ import { createRoomAcoustics, type Point } from './room-acoustics.js';
 import { sampleRate, type WalkingMaterial } from './synthesis.js';
 import { audioBuffer, createSoundRenderer } from './sound-renderer.js';
 import type { SoundRequest } from './sound-worker.js';
-import { soundLevels, sourceGain, type SoundLevel } from './sound-levels.js';
+import { soundLevels, tapGains, sourceGain, type SoundLevel } from './sound-levels.js';
 
 export function createStudyAudio() {
 	const Context = window.AudioContext;
@@ -167,7 +167,7 @@ export function createStudyAudio() {
 				context.currentTime - requestedAt >= samples.length / (sampleRate * rate))) return;
 			// Keep the output connected while the last exterior path and its
 			// reflections drain (up to 65 m of orchard plus the room).
-			const tail = typeof position === 'function' ? Math.ceil(0.35*sampleRate) : 0;
+			const tail = !loop && typeof position === 'function' ? Math.ceil(0.35*sampleRate) : 0;
 			source.buffer = audioBuffer(context, [samples], sampleRate, tail);
 			const calibration = context.createGain();
 			calibration.gain.value = sourceGain(profile);
@@ -453,12 +453,33 @@ export function createStudyAudio() {
 		if (opening) switchSound(pos, false);
 		play(['runner'], pos, soundLevels.drawerSlide, 0.4, 2.6);
 	}
-	function runningWater(pos: Point, rate: number) {
-		const stream = play(['runningWater'],pos,soundLevels.runningWater,1,rate,undefined,true);
-		return () => {
-			if (!stream || !ctx) return;
-			stream.volume.gain.setTargetAtTime(0,ctx.currentTime,0.035);
-			stream.stop(ctx.currentTime+0.19);
+	function runningWater(spout:Point,bottom:Point,span:number,litresPerMinute:number,fills=false,depth=0) {
+		const fall=spout.y-bottom.y;
+		const gains=tapGains(litresPerMinute,fall-depth,depth);
+		const jet=play(['tapWater','jet',span],spout,soundLevels.tapJet,gains.jet,1,undefined,true);
+		const splash=play(['tapWater','splash',span],bottom,soundLevels.vesselSplash,gains.splash,1,undefined,true);
+		const surface={x:bottom.x,y:bottom.y+depth,z:bottom.z},above=upstairs;
+		let path:ReturnType<NonNullable<typeof acoustics>['movingDirect']>|undefined;
+		const pool=fills ? play(['tapWater','pool',span],node=>{
+			const room=acoustics!;
+			path=above ? room.movingDirect(node,surface,true) : room.movingAperture(node,surface);
+			return path.disconnect;
+		},soundLevels.poolSplash,gains.pool,1,undefined,true) : undefined;
+		return {
+			fill(depth:number) {
+				if(!ctx || !fills) return;
+				surface.y=bottom.y+depth;
+				path?.move(surface);
+				const next=tapGains(litresPerMinute,fall-depth,depth);
+				splash?.volume.gain.setTargetAtTime(next.splash,ctx.currentTime,.06);
+				pool?.volume.gain.setTargetAtTime(next.pool,ctx.currentTime,.06);
+			},
+			stop() {
+				for(const voice of [jet,splash,pool]) if(voice && ctx) {
+					voice.volume.gain.setTargetAtTime(0,ctx.currentTime,.025);
+					voice.stop(ctx.currentTime+.15);
+				}
+			}
 		};
 	}
 	function lockedDrawer(pos: Point) {

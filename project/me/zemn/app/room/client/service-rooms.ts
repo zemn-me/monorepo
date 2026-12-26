@@ -167,7 +167,7 @@ export function fitServiceRoom(name:string,width:number,depth:number,
 				part(0xc6e0e1,u,0.815,z+0.11,0.072,0.01,0.071,oval);
 			});
 			stream.visible=false;
-			tap.userData.outlet=valve.userData.outlet={valve,stream};
+			tap.userData.outlet=valve.userData.outlet={valve,stream,span:Math.sqrt(.914*.554),fall:.234};
 
 		}
 		part(iron,x,0.37,z,0.06,0.74,0.06,turned);

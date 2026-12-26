@@ -330,8 +330,11 @@ export function createRoomControls({
 					const {stream,valve}=outlet;
 					stream.visible=!stream.visible;
 					valve.rotation.y=stream.visible ? Math.PI/2 : 0;
-					outlet.stop?.();
-					outlet.stop=stream.visible ? sound?.runningWater(stream.getWorldPosition(new T.Vector3()),1.35) : undefined;
+					outlet.voice?.stop();
+					const bottom=stream.getWorldPosition(new T.Vector3());
+					const spout=bottom.clone();
+					spout.y+=outlet.fall;
+					outlet.voice=stream.visible ? sound?.runningWater(spout,bottom,outlet.span,8) : undefined;
 					return true;
 				};
 			}

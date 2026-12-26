@@ -7,11 +7,12 @@ type OneShot =
 	| ['bird', GardenBird]
 	| [name: 'step', ...args: Parameters<ReturnType<typeof synth.createStudyWalker>>]
 	| [name: 'tap', material: Parameters<typeof synth.surfaceTap>[0]]
+	| [name: 'tapWater', layer:synth.WaterLayer, span:number]
 	| [name: 'paper', duration: number]
 	| [name: 'book', grams: number, landing: boolean]
 	| [name: 'clock' | 'switch', alternate: boolean]
 	| [name: 'doorHardware', closing: boolean, width: number, energy: number, mass: number]
-	| [name: 'openingHinge' | 'hingeFriction' | 'runner' | 'drawerStop' | 'lockedDrawerPull' | 'fireCrackle' | 'fireDraft' | 'cisternFlush' | 'runningWater' | 'blower'];
+	| [name: 'openingHinge' | 'hingeFriction' | 'runner' | 'drawerStop' | 'lockedDrawerPull' | 'fireCrackle' | 'fireDraft' | 'cisternFlush' | 'blower'];
 export type SoundRequest = OneShot
 	| ['reverb', rate: number]
 	| ['rain', surfaces: { glass: boolean; wet: number }[]]
@@ -32,6 +33,7 @@ function render(request: Exclude<SoundRequest, ['train', rate: number]>) {
 		case 'bird': return [birdCall(request[1])];
 		case 'step': return [walk(request[1], request[2], request[3])];
 		case 'tap': return [synth.surfaceTap(request[1])];
+		case 'tapWater': return [synth.tapWater(request[1],request[2])];
 		case 'paper': return [synth.pageTurn(request[1])];
 		case 'book': return [synth.binding(request[1], request[2])];
 		case 'doorHardware': return [synth.doorHardware(request[1],request[2],request[3],request[4])];

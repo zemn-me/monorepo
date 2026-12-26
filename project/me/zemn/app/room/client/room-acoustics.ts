@@ -206,10 +206,10 @@ export function createRoomAcoustics(ctx: BaseAudioContext) {
 			node.connect(bus.input);
 			return { move: bus.move, disconnect: bus.disconnect, nearDistance };
 		},
-		movingDirect(node: AudioNode, point: Point) {
+		movingDirect(node: AudioNode, point: Point, above=false) {
 			const direct = panner(point);
 			const source = pathPositions.get(direct)!;
-			node.connect(direct).connect(pathsOutput);
+			node.connect(direct).connect(above ? upper : pathsOutput);
 			return {
 				move(next: Point) {
 					Object.assign(source,next);
