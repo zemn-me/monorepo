@@ -49,9 +49,14 @@ test('parallel shader preparation uses only drawables in the entrance view and p
 	await prepareView(renderer,scene,camera,signal);
 	expect(prepared).toEqual([front]);
 	expect(front.parent).toBe(scene);
+	prepared.length=0;
+	hidden.visible=true;
+	await prepareView(renderer,scene,camera,signal,hidden);
+	expect(prepared).toEqual([hidden.children[0]]);
+	prepared.length=0;
 	parallel=false;
 	await prepareView(renderer,scene,camera,signal);
-	expect(prepared).toEqual([front]);
+	expect(prepared).toEqual([]);
 });
 
 function showClimate(garden: ReturnType<typeof buildGarden>, climate: ReturnType<typeof studyClimate.state>, date: Date,
