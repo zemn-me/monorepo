@@ -1,3 +1,4 @@
+import { wallSwitch } from './light-switch.js';
 import { houseLampSocket } from './house-lamp-socket.js';
 import { bedsideLamp, bedsidePattern, nightstandTop } from './bedside-lamps.js';
 import { soundsLike } from './contact-material.js';
@@ -11,7 +12,7 @@ import { fitServiceRoom, pantryLabels, wood, type Finish } from './service-rooms
 import { domeMedallion, hearthCartouches, oaxacanFlatweave, weave } from './woven-rugs.js';
 import * as T from 'three';
 import { Reflector } from 'three/addons/objects/Reflector.js';
-import { wallPlate, type HouseWindow, drawingTeaTable, drawingRoomWindows, annualCases, annualRun, passage, openCourt, yardStore, hallChimney, libraryScreen, libraryPartition, displayRack, readingTable, libraryCase, westStack, courtLevel, firstFloor, groundFloor, storey, studyDoor, studyWidth, wingWidth } from './country-house-plan.js';
+import { dressingDoorNorth, wallPlate, type HouseWindow, drawingTeaTable, drawingRoomWindows, annualCases, annualRun, passage, openCourt, yardStore, hallChimney, libraryScreen, libraryPartition, displayRack, readingTable, libraryCase, westStack, courtLevel, firstFloor, groundFloor, storey, studyDoor, studyWidth, wingWidth } from './country-house-plan.js';
 
 const walnut=wood(0x57301f), oak=wood(0x926043), ebony=wood(0x321c17), brass=0xd5ab61;
 const brassFinish:Finish={surface:'gilt',colour:brass};
@@ -1125,6 +1126,18 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 			}
 			if(name==='Landing') for(const x of [14.29,18.42]) landscape(x,0.162,Math.PI,1.28);
 			if(name==='Corridor') landscape(18-w,0.11,Math.PI,1.31,1.72,0);
+			let roomGlobe=globe;
+			if(name==='Dressing room') {
+				const opal=glow.clone();
+				roomGlobe=globe.clone();
+				defaults.set(roomGlobe,opal);
+				const plate=wallSwitch(socketFinishes,[],room,[-.07,1.23,dressingDoorNorth-s+.78],
+					-Math.PI/2,'Dressing room light switch',on=>{
+						opal.emissiveIntensity=on ? 1 : 0;
+						parent.userData.setDressingLights?.(on);
+					});
+				plate.userData.operate=plate.children[0]!.userData.pressSwitch;
+			}
 			const lights=pendantRun(name,width,depth);
 			if(lights) for(let i=0;i<lights.count;i++) {
 				const {count,along,span,height:y,ceiling}=lights;
@@ -1138,7 +1151,7 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 				part(brassFinish,x,ceiling-0.03,z,0.19,0.064,0.19,turned);
 				part(ebony,x,(ceiling+y)/2,z,0.021,ceiling-y,0.021,turned);
 				part(brassFinish,x,y+0.29*size,z,size*0.68,0.087,size*0.68,turned);
-				part(linen,x,y,z,size,size*0.72,size,globe);
+				part(linen,x,y,z,size,size*0.72,size,roomGlobe);
 				part(brassFinish,x,y-0.34*size,z,0.06,0.065,0.06,turned);
 			}
 			switch(name) {
@@ -1843,7 +1856,7 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 					}
 					break;
 				default:
-					fitServiceRoom(name,width,depth,{footShadow,fitting,plate,cup,part,table,seat,press,flowers,turned,oval,against,mirror,towel,globe,labels:labels.faces,coat,sleeve,contact,penumbra,fan,pad,billet,rim});
+					fitServiceRoom(name,width,depth,{footShadow,fitting,plate,cup,part,table,seat,press,flowers,turned,oval,against,mirror,towel,globe:roomGlobe,labels:labels.faces,coat,sleeve,contact,penumbra,fan,pad,billet,rim});
 			}
 			emit(room);
 			if(room.children.length) parent.add(room);

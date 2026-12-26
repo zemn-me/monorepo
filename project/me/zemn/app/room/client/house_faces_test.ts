@@ -734,6 +734,30 @@ test('the installed pendant in each rendered chamber receives its rated bulb out
 	lighting.texture.dispose();
 });
 
+test('the dressing room wall switch powers the pendant and both mirror lights together', () => {
+	const {interior}=buildGardenEntrance(new T.Group(),-.78);
+	const lighting=chamberLight(interior.windows);
+	interior.userData.setDressingLights=lighting.setDressingLights;
+	const room=interior.getObjectByName('Dressing room furnishings')!;
+	const plate=room.getObjectByName('Dressing room light switch')!;
+	const bulbs:T.MeshStandardMaterial[]=[];
+	room.traverse(mesh=>{
+		if(mesh instanceof T.InstancedMesh && mesh.material instanceof T.MeshStandardMaterial &&
+			mesh.material.userData.lampHousing) {
+			for(let i=0;i<mesh.count;i++) bulbs.push(mesh.material);
+		}
+	});
+	expect(bulbs).toHaveLength(3);
+	const data=lighting.texture.image.data!,lit=data.slice();
+	plate.userData.operate();
+	expect(bulbs.every(bulb=>bulb.emissiveIntensity===0)).toBe(true);
+	expect(Array.from(data.filter((value,i)=>value!==lit[i])).sort()).toEqual([-1,-1,0]);
+	plate.userData.operate();
+	expect(bulbs.every(bulb=>bulb.emissiveIntensity===1)).toBe(true);
+	expect(data.every((value,i)=>value===lit[i])).toBe(true);
+	lighting.texture.dispose();
+});
+
 test('house lamp cords finish at independently switched sockets on the finished walls', () => {
 	const world=new T.Group();
 	const {interior}=buildGardenEntrance(world,-.78);
