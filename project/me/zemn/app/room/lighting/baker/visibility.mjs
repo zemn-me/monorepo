@@ -14,6 +14,13 @@ export function fixtureTracer({scene, toGrid=p=>p, exclude=()=>false, excludeMat
 				matrix.identity();
 				if (part.isInstancedMesh) part.getMatrixAt(i, matrix);
 				matrix.premultiply(part.matrixWorld);
+				const colour=(part.material.color ?? new T.Color(.45,.45,.45)).clone();
+				if(part.isInstancedMesh && part.instanceColor) {
+					const tint=new T.Color();
+					part.getColorAt(i,tint);
+					colour.multiply(tint);
+				}
+				const albedo=Math.min(1,.2126*colour.r+.7152*colour.g+.0722*colour.b);
 				const verts = Array.from({length:pos.count}, (_, k) => {
 					const p = new T.Vector3().fromBufferAttribute(pos,k).applyMatrix4(matrix);
 					return toGrid(p);
@@ -22,8 +29,7 @@ export function fixtureTracer({scene, toGrid=p=>p, exclude=()=>false, excludeMat
 					const points = [0,1,2].map(j => verts[g.index ? g.index.getX(k+j) : k+j]);
 					const tri = new T.Triangle(...points);
 					if (tri.getArea() < 0.0001) continue;
-					const colour = part.material.color;
-					tri.albedo = colour ? Math.min(0.8,0.2126*colour.r+0.7152*colour.g+0.0722*colour.b) : 0.45;
+					tri.albedo = albedo;
 					tri.bounds = new T.Box3().setFromPoints(points);
 					tri.centre = tri.bounds.getCenter(new T.Vector3());
 					triangles.push(tri);

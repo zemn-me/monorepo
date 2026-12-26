@@ -113,7 +113,7 @@ studyScene.add(hearthScene,observatory.room);
 // occluders; the luminous coals must not enclose their own light source.
 const lampTracer=fixtureTracer({scene,toGrid:p=>new T.Vector3(p.z-houseOrigin.z,p.y,p.x-houseOrigin.x),
 	exclude:part=>part.userData.emitsLight || part.userData.houseDoor || part.userData.operate || part.userData.lampHousing ||
-		part.userData.casementAt || part.userData.furnishedChamber,
+		part.userData.casementAt,
 	excludeMaterial:m=>m.userData.lampHousing || m.userData.leadedPane || m.emissiveMap});
 const metadata=[];
 for(const {source,orbit} of emitters){

@@ -396,6 +396,7 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 	woolFinish.onBeforeCompile=ticking.onBeforeCompile;
 	woolFinish.customProgramCacheKey=ticking.customProgramCacheKey;
 	const glow=new T.MeshStandardMaterial({emissive:0xffbc61});
+	glow.userData.lampHousing=true;
 	const defaults=new Map<T.BufferGeometry,T.Material>([
 		[travellingRug,woolFinish],[bowlWater,waterSurface],[hallBowl,china],[hellebores,foliage],[passageShade,opal],[plate,china],[cup,china],[crystal,glass],[towel,towelCloth],
 		[openFrameShade,openFrameOcclusion],[furnitureShade,footprintShade],[penumbra,diffuseShadow],[contact,shadeFloor],[shade,glow],[globe,glow],
