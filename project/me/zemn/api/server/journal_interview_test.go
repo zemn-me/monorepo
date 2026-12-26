@@ -45,6 +45,16 @@ func TestJournalInterview(t *testing.T) {
 	if !call("set_interview_place", interviewPlace{ID: id, Place: "Elsewhere"}, nil).IsError {
 		t.Fatal("overwrote saved place")
 	}
+	const invalidOffset = "2000-01-01T00:00:00+24:00"
+	if !call("start_interview", map[string]any{"speaker": "user", "text": "On the record.", "modelTime": invalidOffset}, nil).IsError {
+		t.Fatal("accepted an unencodable start time")
+	}
+	if !call("append_interview_turn", map[string]any{"id": id, "number": 2, "speaker": answer.Speaker, "text": answer.Text, "modelTime": invalidOffset}, nil).IsError {
+		t.Fatal("accepted an unencodable append time")
+	}
+	if !call("set_interview_turn_time", map[string]any{"id": id, "number": 1, "modelTime": invalidOffset}, nil).IsError {
+		t.Fatal("accepted an unencodable backfill time")
+	}
 	answer.ModelTime = ptr(time.Now().Add(-time.Hour).UTC().Truncate(time.Second))
 	call("append_interview_turn", answer, &receipt)
 	call("append_interview_turn", answer, &receipt)
@@ -162,7 +172,7 @@ func TestJournalInterview(t *testing.T) {
 	if !reconnected("set_interview_place", interviewPlace{ID: newInterview.ID, Place: "Elsewhere"}, nil).IsError {
 		t.Fatal("new grant located an existing interview")
 	}
-	if !reconnected("set_interview_turn_time", interviewTurnTime{ID:id, Number:3, ModelTime:fill.ModelTime}, nil).IsError {
+	if !reconnected("set_interview_turn_time", interviewTurnTime{ID: id, Number: 3, ModelTime: fill.ModelTime}, nil).IsError {
 		t.Fatal("new grant filled time")
 	}
 	var past journalMCPEntry
