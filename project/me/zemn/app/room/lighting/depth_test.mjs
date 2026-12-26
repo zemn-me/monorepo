@@ -1,4 +1,5 @@
 import { BoxGeometry, DataTexture, PointLight, Scene, DataUtils, Group, Mesh, MeshStandardMaterial, Vector3 } from 'three';
+import { buildCountryHouse } from '../client/country-house.js';
 import { fixtureTracer } from './baker/visibility.mjs';
 import { bakeRoomReturn, checkEmitterClearance, diffusePath } from './diffuse.mjs';
 import assert from 'node:assert/strict';
@@ -275,9 +276,9 @@ for(const record of native.records) {
 }
 const grate=native.records.find(r=>Math.abs(r.point.x-chimneyBreast.x)<.01 && r.point.y<.30 && r.point.z>shell.north-.5);
 assert.ok(grate,'Missing firelight bake');
-function lampDepth(x,y){
+function lampDepth(x,y,record=grate){
 	const pixel=x+y*lampMapSize;
-	const packed=atlas[native.offset+grate.index*lampMapSize**2/2+(pixel>>1)];
+	const packed=atlas[native.offset+record.index*lampMapSize**2/2+(pixel>>1)];
 	return ((packed>>((pixel%2)*12))&4095)*lampRange/4095;
 }
 for(const x of [lampMapSize/2-1,lampMapSize/2]) for(const y of [lampMapSize/2-1,lampMapSize/2]){
@@ -287,3 +288,34 @@ for(const x of [lampMapSize/2-1,lampMapSize/2]) for(const y of [lampMapSize/2-1,
 for(const x of [0,lampMapSize-1]) for(const y of [0,lampMapSize-1])
 	assert.ok(lampDepth(x,y)>.5,'Firelight cannot reach the room through the mouth');
 assert.equal(native.records.filter(r=>r.orbit).length,orbitSamples);
+
+// Exercise the installed house grates against the shipped depth and transport
+// channels, including the rotated inglenooks on opposite sides of the house.
+{
+	const scene=new Group();
+	const finishes=Object.fromEntries(['slate','stone','joinery','iron','facing','brick'].map(key=>[key,new MeshStandardMaterial()]));
+	const house=buildCountryHouse(scene,finishes);
+	const siteToStudy=p=>new Vector3(studySite.z-p.z,p.y-storey,p.x-studySite.x);
+	for(const fire of house.fires) {
+		const origin=siteToStudy(fire.source.getWorldPosition(new Vector3()));
+		const record=native.records.find(r=>r.point.distanceToSquared(origin)<.000004);
+		assert.ok(record,fire.room+' lacks baked fire visibility');
+		for(const id of [-1,-2]) assert.ok(baked.channels.some(c=>c.id===id && c.point.distanceToSquared(origin)<.000004 && c.values.length),
+			fire.room+' lacks reflected firelight for lobe '+id);
+		const forward=siteToStudy(fire.spill.target.getWorldPosition(new Vector3())).sub(origin).setY(0).normalize();
+		const side=new Vector3(forward.z,0,-forward.x);
+		function depth(direction) {
+			direction.divideScalar(Math.abs(direction.x)+Math.abs(direction.y)+Math.abs(direction.z));
+			let {x,y}=direction;
+			if(direction.z<0) [x,y]=[(1-Math.abs(y))*Math.sign(x || 1),(1-Math.abs(x))*Math.sign(y || 1)];
+			const pixel=v=>Math.min(lampMapSize-1,Math.floor((v+1)*.5*lampMapSize));
+			return lampDepth(pixel(x),pixel(y),record);
+		}
+		let open=0;
+		for(const lateral of [-.42,-.21,0,.21,.42]) for(const slope of [-.35,-.18,0,.14]) {
+			if(depth(forward.clone().addScaledVector(side,lateral).setY(slope))>.8) open++;
+		}
+		assert.ok(open>=3,fire.room+' firelight is trapped in the grate');
+		assert.ok(depth(forward.negate())<.8,fire.room+' firelight escapes through the fireback');
+	}
+}

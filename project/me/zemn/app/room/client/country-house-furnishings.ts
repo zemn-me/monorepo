@@ -689,10 +689,10 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 							0.023,0.024,0.014,oval);
 					}
 					for(let i=-5;i<=5;i++) part(brassFinish,0.117*i,0.739,-0.726,0.022,0.022,0.021,oval);
-					collar(brassFinish,0.776,hoodWidth+0.012,0.019,hoodDepth+0.012);
+					collar(brassFinish,0.776,0.019,hoodWidth+0.012,hoodDepth+0.012);
 				}
 				part(0xffffff,0,0.104,-0.43,2.42,1.28,1,contact,0,0,-Math.PI/2);
-				collar(0x2a211c,0.736,hoodWidth+0.034,0.059,hoodDepth+0.034);
+				collar(0x2a211c,0.736,0.059,hoodWidth+0.034,hoodDepth+0.034);
 				part(0xffffff,0,0.102,-0.451,2.39,1.179,1,contact,0,0,-Math.PI/2);
 				part(ebony,0,0.206,-0.38,1.22,0.19,0.67);
 				for(let j=-5;j<=5;j++) part(0x342e29,0.1*j,0.36,-0.714,0.029,0.26,0.03);

@@ -154,9 +154,9 @@ verifySwitches();
 const emitters=[];
 const diffuseLights=diffuseFittings(lighting,estateLamps.length);
 const gridPoint=p=>new T.Vector3(studySite.z-houseOrigin.z-p.x,p.y+storey,p.z+studySite.x-houseOrigin.x);
-function collect(light) {
+function collect(light,toStudy=p=>p) {
 	if(!(light.isPointLight || light.isSpotLight)) return;
-	const p=light.getWorldPosition(new T.Vector3());
+	const p=toStudy(light.getWorldPosition(new T.Vector3()));
 	const radius=light.userData.orbitRadius;
 	for(let i=0;i<(radius ? orbitSamples : 1);i++){
 		const source=p.clone();
@@ -166,7 +166,7 @@ function collect(light) {
 		}
 		const lamp={source,centre:gridPoint(source),kind:9,power:1,id:light.isSpotLight ? -2 : -1};
 		if(light.isSpotLight) {
-			lamp.direction=gridPoint(light.target.getWorldPosition(new T.Vector3())).sub(lamp.centre).normalize();
+			lamp.direction=gridPoint(toStudy(light.target.getWorldPosition(new T.Vector3()))).sub(lamp.centre).normalize();
 			lamp.outer=Math.cos(light.angle);
 			lamp.inner=Math.cos(light.angle*(1-light.penumbra));
 		}
@@ -176,11 +176,10 @@ function collect(light) {
 }
 // The other grates are modelled in survey space. The lookup table uses
 // study coordinates just like the runtime camera and the study fireplace.
+const siteToStudy=p=>new T.Vector3(studySite.z-p.z,p.y-storey,p.x-studySite.x);
 for(const fire of interior.fires) {
-	const p=fire.source.getWorldPosition(new T.Vector3());
-	const source=new T.Vector3(studySite.z-p.z,p.y-storey,p.x-studySite.x);
-	emitters.push({source,orbit:false});
-	diffuseLights.push({source,centre:gridPoint(source),kind:9,power:1,id:-1});
+	collect(fire.source,siteToStudy);
+	collect(fire.spill,siteToStudy);
 }
 fittings.traverse(collect);
 hearthScene.traverse(collect);
