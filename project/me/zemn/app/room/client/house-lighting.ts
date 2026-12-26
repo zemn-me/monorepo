@@ -3,7 +3,7 @@ import { caustics, reed } from './reed-optics.js';
 import { estateLamps } from './estate-lanterns.js';
 import { electricFittings } from './period-bulbs.js';
 import { DataTexture, FloatType, RGBAFormat } from 'three';
-import { wallPlate, washroomPlans, attic, backStair, bath, tower, hallAperture, type HouseWindow, toStudy, studySite, hallChimney, hallBay, hallBayArch, hallBayGlazingInset, hallBayPlanes, hallWidth, openCourt, yardStore, passage, libraryScreen, libraryPartition, readingTable, wingWidth, courtLevel, drawingTeaTable, westStack, axis, gardenFront, firstFloor, groundFloor, houseOrigin, storey } from './country-house-plan.js';
+import { pantryScreen, wallPlate, washroomPlans, attic, backStair, bath, tower, hallAperture, type HouseWindow, toStudy, studySite, hallChimney, hallBay, hallBayArch, hallBayGlazingInset, hallBayPlanes, hallWidth, openCourt, yardStore, passage, libraryScreen, libraryPartition, readingTable, wingWidth, courtLevel, drawingTeaTable, westStack, axis, gardenFront, firstFloor, groundFloor, houseOrigin, storey } from './country-house-plan.js';
 
 // The lamp positions drive both the visible pendants and the pool of
 // light below each one. Repeated runs share a single lighting calculation.
@@ -61,7 +61,8 @@ export function tableLamps(name:string,width:number,depth:number):readonly (read
 		case 'Hall':return [[.49,3.88],[width-.92,5.39]];
 		case 'Library':return [[width/2,readingTable+0.395]];
 		case 'Book passage':return [[1.16,depth/2-0.68]];
-		case 'Corridor':return [[26.2-wingWidth,0.65],[33.91-wingWidth,0.65]];
+		case 'Corridor':return [[26.2-wingWidth,0.65]];
+		case 'Pantry lobby':return [[33.91-pantryScreen,0.65]];
 		case 'Landing':return [[26.2,0.65],[33.91,0.65]];
 		case 'Nursery':return [1.282,3.118,4.982,6.818].map(x=>[x,depth-1.44] as const);
 		case 'Guest room':

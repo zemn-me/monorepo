@@ -184,13 +184,16 @@ export const stairBalconyHeight=(mainStair.lower+mainStair.middle)*stairRise;
 export const stairApproach=(mainStair.balconyWest+mainStair.balconyEast)/2;
 export const balconyRunner={east:stairApproach,north:8.24,width:.96,length:3.28,thickness:.012};
 export const stairUpperDoor=(mainStair.west+mainStair.returnHead)/2;
+// The door beyond the lavatory screens the pantry and service passage from the entrance hall.
+export const pantryScreen=30;
 export const groundFloor: FloorPlan = {
 	rooms: [
 		['Drawing room',0,0,wingWidth,passage],
 		stair,
 		['Hall',stairScreen,gardenFront,eastWing,passage],
 		['Dining room',eastWing,0,hallWidth,passage],
-		['Corridor',wingWidth,passage,hallWidth,hallDepth],
+		['Corridor',wingWidth,passage,pantryScreen,hallDepth],
+		['Pantry lobby',pantryScreen,passage,hallWidth,hallDepth],
 		['Library',0,passage,wingWidth,gableFront],
 		['Cloakroom',wingWidth,hallDepth,wingWidth+2.4,20],
 		['Porch',porch.west,hallDepth,porch.east,porch.north],
@@ -209,7 +212,7 @@ export const groundFloor: FloorPlan = {
 		...yardStores,
 	],
 	doors: [[wingWidth,(passage+hallDepth)/2],[wingWidth,mainStair.drawingDoor],[stairApproach,passage],[stairScreen,mainStair.screenDoor],[stairScreen,10],[eastWing,6],[31,passage],
-		[9.5,hallDepth],[18,hallDepth],[29,hallDepth],[29,19],[33,hallDepth],
+		[9.5,hallDepth],[18,hallDepth],[29,hallDepth],[29,19],[pantryScreen,(passage+hallDepth)/2],[33,hallDepth],
 		[hallWidth,12.7],[39,13.4],[41,16.29],[46,13.4],[52,13.4],[backStair.west,19.23],[52,backStair.north],[56,13.4],[61,13.4],
 		[45,20],[50,22],[50,27],...yardStores.map(([,w,s,e]):Passage=>[(w+e)/2,s])],
 };

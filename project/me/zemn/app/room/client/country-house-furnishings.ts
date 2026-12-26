@@ -1704,6 +1704,9 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 						}
 					}
 					break;
+				case 'Pantry lobby':
+					table(33.91-w,.65,1.46,.59);
+					break;
 				case 'Corridor':
 				case 'Landing':
 					if(name==='Landing') {
@@ -1746,7 +1749,7 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 						against(1.68,0.56,-Math.PI/2,()=>seat(0,0,1,claret,1.97));
 						folioStand(bench,6.43,depth-0.41);
 					}
-					for(const x of (level ? [26.2,33.91] : [26.2-w,33.91-w])) {
+					for(const x of (level ? [26.2,33.91] : [26.2-w])) {
 						table(x,0.65,1.46,0.59);
 
 					}
