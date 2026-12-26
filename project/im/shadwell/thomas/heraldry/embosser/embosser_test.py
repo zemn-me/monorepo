@@ -128,11 +128,66 @@ class EmbosserTest(unittest.TestCase):
             self.assertGreater(len(set(values)), 1000)
         self.assertNotEqual(master[-1], die[-1])
 
+    def test_finished_engraving(self):
+        width, height, depth, colour, samples = read_height(engraving_path)
+        self.assertEqual((width, height, depth, colour), (737, 737, 16, 0))
+        self.assertEqual((min(samples), max(samples)), (0, 65535))
+        info = json.loads(engraving_dimensions.read_text())
+        self.assertAlmostEqual(info["outer_cord_diameter_mm"], 44.2, delta=0.1)
+        self.assertAlmostEqual(info["ray_relief_mm"], 0.060, delta=0.001)
+        pitch = info["grid_pitch_mm"]
+        peak = info["peak_relief_mm"]
+
+        def relief(x, y):
+            column = round((width - 1) / 2 + x / pitch)
+            row = round((height - 1) / 2 - y / pitch)
+            return samples[row * width + column] * peak / 65535
+
+        # Letter faces, a retained key ray and the twisted rim on the delivered die.
+        for x, y, expected in [
+            (-15.01, 1.79, 0.105),
+            (14.61, 1.20, 0.105),
+            (2.66, 15.14, 0.035),
+            (1.59, -21.12, 0.120),
+        ]:
+            self.assertAlmostEqual(relief(x, y), expected, delta=0.003)
+        # The five individually cleared ray ends, the portal and the paper below it.
+        for x, y in [
+            (-11.55, -3.72),
+            (-4.85, -3.72),
+            (-3.27, -2.41),
+            (15.28, -5.80),
+            (19.90, -3.13),
+            (0.63, -9.8),
+            (0.63, -16),
+        ]:
+            self.assertLess(relief(x, y), 0.001)
+        self.assertLess(info["max_paper_slope_degrees"], 30)
+        self.assertGreaterEqual(
+            info["nearest_triangle_clearance_min_mm"], info["paper_caliper_mm"]
+        )
+
+    def test_six_wreath_twists_share_a_baseline(self):
+        width, _, _, _, samples = read_height(die_path)
+        threshold = 65535 * 0.005 / report["actual_setting"]["punch_peak_mm"]
+        bottom = max(i // width for i, value in enumerate(samples) if value > threshold)
+        # One grid row above the lowest visible relief should cross all six scallops.
+        row = samples[(bottom - 1) * width : bottom * width]
+        crossings = sum(a <= threshold < b for a, b in zip(row, row[1:]))
+        self.assertEqual(crossings, 6)
+
 
 if __name__ == "__main__":
     files = runfiles.Create()
-    report_path, master_path, die_path, blender, projection_test, build_script = [
-        Path(files.Rlocation(p)) for p in sys.argv[1:]
-    ]
+    (
+        report_path,
+        master_path,
+        die_path,
+        blender,
+        projection_test,
+        build_script,
+        engraving_path,
+        engraving_dimensions,
+    ) = [Path(files.Rlocation(p)) for p in sys.argv[1:]]
     report = json.loads(report_path.read_text())
     unittest.main(argv=[sys.argv[0]])
