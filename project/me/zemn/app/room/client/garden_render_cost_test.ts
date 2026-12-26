@@ -841,7 +841,7 @@ test('a visitor can select treads, the balcony and both stair returns with ordin
 	const space=new EventTarget();
 	const controls=createRoomControls({
 		scene,rig,camera,ground:garden.groundTarget,targets:[door,garden.groundTarget],
-		surfaceAt:garden.surfaceAt,floorAt:garden.floorAt,
+		surfaceAt:garden.surfaceAt,floorSurfaceAt:garden.floorSurfaceAt,
 		session:{visibilityState:'visible',requestReferenceSpace(){},addEventListener(){}},
 		renderer:{xr:{getReferenceSpace:()=>space,setReferenceSpaceType(){},setSession(){},getController:(i:number)=>hands[i]}},
 		desk:{drawers:[],instruments:{travel:{value:'Study'},passageChanges:new EventTarget()}},

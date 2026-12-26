@@ -525,7 +525,7 @@ export async function createReadingRoom(
 		letter,
 		ground: weather.ground,
 		surfaceAt: weather.surfaceAt,
-		floorAt: weather.floorAt,
+		floorSurfaceAt: weather.floorSurfaceAt,
 		curtainBlocksVisitor: advanceCurtains.blocksVisitor,
 		scene,
 		session,

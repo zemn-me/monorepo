@@ -60,9 +60,12 @@ export const bookcaseRug = { x: shell.west - 1.05, z: shell.south + 0.89, width:
 export const hearthRug = { x: chimneyBreast.x + 0.26, z: shell.north - 1.47, width: 2.07, depth: 0.94 };
 export const rugs = [centralRug, deskRug, bookcaseRug, hearthRug];
 
-export function floorMaterialAt(x: number, z: number): 'wood' | 'fabric' {
-	return rugs.some(
+export type RugFootprint = typeof centralRug & { elevation?: number };
+
+export function floorMaterialAt(x:number,z:number,elevation=0,coverings:readonly RugFootprint[]=rugs): 'wood' | 'fabric' {
+	return coverings.some(
 		rug =>
+			Math.abs(elevation-(rug.elevation ?? 0))<=0.025 &&
 			Math.abs(x - rug.x) <= rug.width / 2 &&
 			Math.abs(z - rug.z) <= rug.depth / 2
 	)
