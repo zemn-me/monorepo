@@ -3,7 +3,7 @@ import { caustics, reed } from './reed-optics.js';
 import { estateLamps } from './estate-lanterns.js';
 import { electricFittings } from './period-bulbs.js';
 import { DataTexture, FloatType, RGBAFormat } from 'three';
-import { wallPlate, washroomPlans, attic, backStair, bath, tower, hallAperture, type HouseWindow, toStudy, studySite, hallChimney, hallBay, hallBayArch, hallBayGlazingInset, hallBayPlanes, openCourt, yardStore, passage, libraryScreen, libraryPartition, readingTable, wingWidth, courtLevel, drawingTeaTable, westStack, axis, gardenFront, firstFloor, groundFloor, houseOrigin, storey } from './country-house-plan.js';
+import { wallPlate, washroomPlans, attic, backStair, bath, tower, hallAperture, type HouseWindow, toStudy, studySite, hallChimney, hallBay, hallBayArch, hallBayGlazingInset, hallBayPlanes, hallWidth, openCourt, yardStore, passage, libraryScreen, libraryPartition, readingTable, wingWidth, courtLevel, drawingTeaTable, westStack, axis, gardenFront, firstFloor, groundFloor, houseOrigin, storey } from './country-house-plan.js';
 
 // The lamp positions drive both the visible pendants and the pool of
 // light below each one. Repeated runs share a single lighting calculation.
@@ -12,7 +12,8 @@ export function pendantRun(name:string,width:number,depth:number) {
 	const ceiling=yardStore(name) ? 2.93-courtLevel : name==='Hall' ? wallPlate-.18 : name==='Stair' ? 5.71 :
 		name==='Stair gallery' || name==='Book passage' ? 2.53 :
 		name==='Landing' ? 2.59 : name==='Back stair' ? 4.89 :
-		['Guest room','Dressing room','East bedroom','Nursery','Linen'].includes(name) ? 2.59 : 2.95;
+		firstFloor.rooms.some(([room,west])=>room===name && west>=hallWidth) ? 2.645 :
+		['Guest room','Dressing room','East bedroom','Nursery','Night nursery','Linen'].includes(name) ? 2.59 : 2.95;
 	if(name==='Kitchen') return {ceiling,height:2.16,x:5,z:3.15,count:2,along:true,span:3.42};
 	const along=width>=depth;
 	const span=along ? width : depth;

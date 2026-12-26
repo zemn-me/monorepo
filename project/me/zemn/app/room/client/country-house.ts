@@ -701,7 +701,8 @@ export function buildCountryHouse(garden: T.Group, { wallPaper, bathroomPlate, w
 		front.floor(0,wingWidth,level,[1.65,wingWidth-1.65],1.55);
 		west.floor(level ? studyDepth : 0.3,gableFront-0.3,level,
 			level ? [10.36,14,19.4] : [drawingRoomWindows.west,10.36,14,19.4],1.96);
-		east.floor(0.3,level ? gableFront-0.3 : 11.2,level,level ? [2,9,21] : [2,9],2);
+		east.floor(0.3,11.2,level,[2,9],2);
+		if(level) east.floor(18,gableFront-0.3,level,[21],2);
 		if(!level) east.floor(19,gableFront-0.3,level,[21],1.32);
 		elevation('east',wingWidth).floor(0.3,gardenFront,level,[2.3],1.7);
 		elevation('west',eastWing).floor(0.3,gardenFront,level,[2.3],1.7);
@@ -846,6 +847,13 @@ export function buildCountryHouse(garden: T.Group, { wallPaper, bathroomPlate, w
 		elevation('east',porch.east).floor(hallDepth,porch.north,level,[],0);
 	}
 	// The service range wraps a paved yard, with solid fuel stores beyond.
+	elevation('south',11.2).floor(hallWidth,serviceEnd,1,[40,44,48,52.45,56,61.5],1.22);
+	elevation('north',18).floor(hallWidth,44,1,[37.1,41],1.15);
+	elevation('north',18).floor(49.9,serviceEnd,1,[52,55.5,61.5],1.15);
+	elevation('north',20).floor(44,49.9,1,[48],.87);
+	elevation('east',49.9).floor(18,20,1,[],0);
+	elevation('west',44).floor(18,20,1,[],0);
+	elevation('east',serviceEnd).floor(11.2,18,1,[14.8],1.35);
 	elevation('south',11.2).floor(hallWidth,serviceEnd,0,[38,42,46,50,55,58,61],1.48);
 	elevation('east',serviceEnd).floor(11.2,18,0,[15],1.7);
 	elevation('north',18).floor(54,serviceEnd,0,[56,61],2);
@@ -1071,7 +1079,7 @@ export function buildCountryHouse(garden: T.Group, { wallPaper, bathroomPlate, w
 				continue;
 			}
 			// Lead gutter carried along the outside of the fascia.
-			const serviceRange=across && z===14.6 && side===1;
+			const serviceRange=across && z===14.6 && y===storey && side===1;
 			// Eaves end where another pitch joins. The inside corners drain
 			// into the lead valley rather than through the kitchen ceiling.
 			const start=serviceRange ? 54+over : yardReturn && side===-1 ? 20+over : (across ? x : z)-length/2;
@@ -1288,9 +1296,10 @@ export function buildCountryHouse(garden: T.Group, { wallPaper, bathroomPlate, w
 		box(iron,x,sill+1.04,nose-0.66,1.62,0.11,1.76).rotation.x=0.08;
 	}
 	roof(wingWidth+1.2,18,2.4,4,plate,false,1);
-	roof((serviceEnd+hallWidth)/2,14.6,6.8,serviceEnd-hallWidth,storey,true,2);
+	roof((serviceEnd+hallWidth)/2,14.6,6.8,serviceEnd-hallWidth,wallPlate,true,2);
 	// Continue the kitchen pitch over the recessed scullery as a sheltered walk.
-	roof(44,18,4,16,storey,true,-1);
+	box(slate,40,storey+.80,19.08,8,.115,2.28*Math.hypot(1,.78)).rotation.x=Math.atan(.78);
+	box(slate,46.95,wallPlate+.80,19.08,6.18,.115,2.28*Math.hypot(1,.78)).rotation.x=Math.atan(.78);
 	// The pitches intersect at north 17. Step the lead up the east wall.
 	for(const [from,to,rise] of [[11.2,14.6,0],[14.6,17,3.4],[17,18,1],[18,20.24,2]] as const) {
 		const rising=from===11.2 || from===17;

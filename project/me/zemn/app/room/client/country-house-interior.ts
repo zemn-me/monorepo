@@ -12,7 +12,7 @@ import { furnishHouse, joineryFinish } from './country-house-furnishings.js';
 import { doorway } from './doorway.js';
 import { masonryDepth, partitionThickness } from './room-dimensions.js';
 import * as T from 'three';
-import { type HouseWindow, wallPlate, openCourt, yardStore, courtLevel, cellarStair, hallChimney, axis, hallBay, backStair, eastWing, wingWidth, gardenFront, hallWidth, passage, mainStair, stairCrossHead, balconyRunner, stairRise, stairBalconyHeight, attic, bath, houseOrigin, firstFloor, groundFloor, partitions, storey, tower } from './country-house-plan.js';
+import { type HouseWindow, wallPlate, openCourt, yardStore, courtLevel, cellarStair, hallChimney, axis, hallBay, backStair, eastWing, wingWidth, gardenFront, hallWidth, passage, passageRise, mainStair, stairCrossHead, balconyRunner, stairRise, stairBalconyHeight, attic, bath, houseOrigin, firstFloor, groundFloor, partitions, storey, tower } from './country-house-plan.js';
 import { batchRigidParts } from './rigid-parts.js';
 
 export function buildHousePartitions(house: T.Group, plaster: T.Material, timber: T.Material, walnut?:T.Texture,windows?:ReadonlyMap<string,HouseWindow[]>,finish:FinishPartitions=joinPartitions,bathroomPlate?:T.Texture) {
@@ -478,7 +478,7 @@ export function buildHousePartitions(house: T.Group, plaster: T.Material, timber
 				}
 				else ceiling(w+inset,e,s,n);
 			}
-			if(level && ['Guest room','East bedroom','Dressing room','Nursery','Linen'].includes(name)) {
+			if(level && ['Guest room','East bedroom','Dressing room','Nursery','Night nursery','Linen'].includes(name)) {
 				block(plaster,(w+e)/2,base+2.64,(s+n)/2,e-w-0.22,0.1,n-s-0.22);
 			}
 			if(level && name==='Landing') {
@@ -503,6 +503,31 @@ export function buildHousePartitions(house: T.Group, plaster: T.Material, timber
 					block(cornice,(w+e)/2,storey-drop,(s+n)/2+sign*(width-projection)/2,length,height,projection);
 					block(cornice,(w+e)/2+sign*(length-projection)/2,storey-drop,(s+n)/2,projection,height,width-2*projection);
 				}
+				continue;
+			}
+			if(level && w>=hallWidth)
+				block(plaster,(w+e)/2,base+2.69,(s+n)/2,e-w-.12,.09,n-s-.12);
+			if(level && name==='Back landing') {
+				// Go down two equal risers to the head of the kitchen stair.
+				deck(w+.07,s+.07,e-.07,n-.40);
+				floor((w+e)/2,(base+backStair.loft)/2-.09,n-.20,e-w-.14,.18,.40,.002);
+				continue;
+			}
+			if(level && name==='Landing') {
+				// Raised central corridor between the two wing landings. The
+				// doorway above the porch has its own return to the lower sill.
+				const west=mainStair.balconyEast+.10,east=eastWing-.10,going=.32;
+				const strip=(a:number,b:number,near:number,far:number,rise:number)=>
+					floor((a+b)/2,base+rise-.095,(near+far)/2,b-a,.19,far-near,.002);
+				strip(w+.07,west,s+.07,n-.07,0);
+				strip(east,e-.07,s+.07,n-.07,0);
+				strip(west,west+going,s+.07,n-.07,passageRise/2);
+				strip(east-going,east,s+.07,n-.07,passageRise/2);
+				const lo=west+going,hi=east-going;
+				strip(lo,hi,s+.07,n-going-.07,passageRise);
+				strip(lo,axis-.65,n-going-.07,n-.07,passageRise);
+				strip(axis+.65,hi,n-going-.07,n-.07,passageRise);
+				strip(axis-.65,axis+.65,n-going-.07,n-.07,passageRise/2);
 				continue;
 			}
 			if(openCourt(name) || (level && name==='Stair')) continue;
@@ -591,7 +616,7 @@ export function buildHousePartitions(house: T.Group, plaster: T.Material, timber
 					block(dress,door,2.348,line+.091,1.69,.215,.105);
 					block(dress,door,2.478,line+.103,1.77,.045,.126);
 				}
-				const passages=['Landing','Book passage','Stair gallery','Stair','Corridor','Passage','Back stair'];
+				const passages=['Landing','Book passage','Stair gallery','Stair','Corridor','Passage','Back stair','Service lobby','Stair lobby','Back landing','East service lobby','East stair landing','Servants’ passage'];
 				const fitted=!(passages.includes(a) && passages.includes(b));
 				const jamb=fitted ? .615 : .51;
 				span(low,door-jamb,0);
@@ -663,8 +688,7 @@ export function buildHousePartitions(house: T.Group, plaster: T.Material, timber
 		ball.position.set(-x,top+0.142,z);
 		fabric.add(ball);
 	}
-	// The service range has no full upper floor. Climb back towards
-	// the ridge where there is standing room over the kitchen passage.
+	// The lower back stair reaches an intermediate landing below the bedrooms.
 	const {west:left,east:right,south:front,going:tread,loft,steps}=backStair;
 	const edge=front+1.68, centre=right-0.84, riseBack=loft/steps;
 	floor((left+right)/2,loft-0.085,front+0.88,right-left-0.16,0.17,1.6);
@@ -716,7 +740,8 @@ export function buildHousePartitions(house: T.Group, plaster: T.Material, timber
 	block(timber,left+0.85,loft+0.92,edge-0.045,1.54,0.072,0.077);
 	// Close the sides of the loft beneath the service ridge.
 	for(const side of [left,right]) block(plaster,side,3.945,front+0.84,0.14,1.91,1.68);
-	block(plaster,(left+right)/2,3.945,front,right-left,1.91,0.14);
+	// The upper treads meet this landing through its south end.
+	floor((left+right)/2,loft-.085,front+.04,right-left-.16,.17,.08,.002);
 	block(plaster,(left+right)/2,4.93,front+0.84,right-left,0.08,1.68);
 	// Carry the loft soffit down the roof pitch, keeping the full
 	// standing height above each tread. Close the two cheek walls.
@@ -848,25 +873,26 @@ export function buildHousePartitions(house: T.Group, plaster: T.Material, timber
 	const { floor:atticHeight, going, rises, width: flightWidth } = attic;
 	const top = tower.east+flightWidth/2;
 	// House the attic treads on a continuous raking soffit with beaded strings.
-	const slope=Math.atan2(atticHeight-storey,rises*going);
+	const corridorTop=storey+passageRise;
+	const slope=Math.atan2(atticHeight-corridorTop,rises*going);
 	const rake=(rises-1)*going/Math.cos(slope);
 	const midFlight=top+(rises-1)*going/2;
 	for(const side of [-1,0,1]) {
 		const z=attic.north+side*(flightWidth/2-0.044);
-		block(side ? timber : plaster,midFlight,(atticHeight+storey)/2-(side ? 0.165 : 0.276),
+		block(side ? timber : plaster,midFlight,(atticHeight+corridorTop)/2-(side ? 0.165 : 0.276),
 			z,rake-0.04,side ? 0.307 : 0.067,side ? 0.101 : flightWidth-0.13).rotation.z=slope;
-		if(side) block(field,midFlight,(atticHeight+storey)/2-0.246,z+side*0.053,
+		if(side) block(field,midFlight,(atticHeight+corridorTop)/2-0.246,z+side*0.053,
 			rake-0.12,0.043,0.02).rotation.z=slope;
 	}
 	for(let i=1;i<rises;i++) {
-		const y=atticHeight-i*(atticHeight-storey)/rises;
+		const y=atticHeight-i*(atticHeight-corridorTop)/rises;
 		const x=top+(i-0.5)*going;
 		floor(x,y-0.09,attic.north,going,0.18,flightWidth,0.001);
 		for(const side of [-1,1]){
 			const z=attic.north+side*(flightWidth/2-0.03);
 			block(timber,x,y+0.46,z,0.035,0.92,0.035);
 			if(i===1) {
-				const climb=atticHeight-storey;
+				const climb=atticHeight-corridorTop;
 				const run=rises*going;
 				block(timber,top+run/2-going/2,atticHeight+0.92-climb/2,z,
 					(rises-2)*Math.hypot(run,climb)/rises+0.11,0.065,0.07).rotation.z=Math.atan(climb/run);
