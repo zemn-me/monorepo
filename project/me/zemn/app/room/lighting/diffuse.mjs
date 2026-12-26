@@ -11,6 +11,17 @@ const directions=Array.from({length:32},(_,i)=>{
 	return new Vector3(radius*Math.cos(angle),y,radius*Math.sin(angle));
 });
 
+// The installed room and garden fittings all serve receivers beyond their
+// housing. Fail the bake early if a filament is buried in solid geometry.
+export function checkEmitterClearance(tracer,lamps) {
+	for(const lamp of lamps) {
+		const clear=directions.some(direction=>
+			(!lamp.direction || lamp.direction.dot(direction)>lamp.outer) &&
+			!tracer.surface(lamp.centre,direction,.45));
+		if(!clear) throw Error('No clear emission path from light '+lamp.id+' at '+lamp.centre.toArray());
+	}
+}
+
 function visible(tracer,start,end) {
 	tracer.ray.origin.copy(start);
 	tracer.ray.direction.subVectors(end,start);
