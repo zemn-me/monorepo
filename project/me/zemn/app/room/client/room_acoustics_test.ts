@@ -1,5 +1,7 @@
 import { birdPath, choosePerches, routeBirdCall } from './bird-propagation.js';
-import { storey } from './country-house-plan.js';
+import { ChamberPartitions } from './chamber-visibility.js';
+import { chamberAt, bakeChamberDecays, chamberDecay } from './house-acoustics.js';
+import { houseOrigin,studySite,gardenFront,storey } from './country-house-plan.js';
 import { estateToStudy } from './estate-site.js';
 import { diffuseResponse } from './diffuse-response.js';
 import { driverCircumference, exhaustsPerTurn, passDuration, railHeight, railPosition, railwayScale, trainDistance, trainSpeed, trainTime } from './train-motion.js';
@@ -139,16 +141,18 @@ test('the diffuse field keeps its stereo energy and reflection onset at device s
 
 function spatialFixture() {
 	const pans: {panningModel: string; xyz: number[]}[] = [];
+	const edges=new Map<object,object[]>();
 	function node() {
-		return {connect<T>(target: T) { return target; }, disconnect() {}};
+		return {connect<T extends object>(target: T) { edges.set(this,[...(edges.get(this) ?? []),target]); return target; }, disconnect() {}};
 	}
 	const levels:number[]=[];
 	const delays:{value:number}[]=[];
 	const parameter = () => ({value:0, setTargetAtTime(value:number) {levels.push(value);}});
+	const reverb=node();
 	const context = {
-		currentTime:0,
+		currentTime:0,sampleRate:48000,
 		destination:node(),
-		createConvolver:node,
+		createConvolver:()=>reverb,
 		createGain:() => ({...node(),gain:parameter()}),
 		createDelay:() => {
 			const delayTime={value:0, setTargetAtTime(value:number) { this.value=value; }};
@@ -166,57 +170,60 @@ function spatialFixture() {
 	const room = createRoomAcoustics(context as unknown as BaseAudioContext);
 	const ear = {x:1,y:1,z:1}, front = {x:0,y:0,z:-1}, up = {x:0,y:1,z:0};
 	room.update(ear,front,up);
-	return {room,pans,ear,front,up,levels,delays,input:node() as unknown as AudioNode,context};
+	return {room,pans,edges,reverb,ear,front,up,levels,delays,input:node() as unknown as AudioNode,context};
 }
 
-test('walking into a distant wing keeps study reflections in the delay nodes’ audible range', () => {
-	const {room, input, ear, front, up, delays} = spatialFixture();
-	const wing = {...ear, x: 80};
-	room.update(wing, front, up);
-	room.connect(input, wing);
-	expect(Math.max(...delays.slice(1).map(node => node.value))).toBe(0.1);
-	room.update({...wing, z: 2}, front, up);
-	expect(Math.max(...delays.slice(1).map(node => node.value))).toBe(0.1);
-	room.update(ear, front, up);
-	expect(delays.slice(1).every(node => node.value < 0.1)).toBe(true);
-	room.close();
-});
-
-test('changing upper rooms retimes the reflected path without opening the study mix',()=>{
-	const {room,ear,front,up,levels,delays}=spatialFixture();
-	room.update(ear,front,up,true);
-	expect(delays[0]!.value).toBeCloseTo(3.6/343,5);
-	room.update({...ear,y:8},front,up,true);
-	expect(delays[0]!.value).toBeCloseTo(8.4/343,5);
-	expect(levels).toEqual([0,2]);
-	room.close();
-});
-
-test('upstairs contacts bypass study reflections and the study mix returns on descent', () => {
-	const {room,pans,ear,front,up,levels,input}=spatialFixture();
-	room.update(ear,front,up,true);
-	expect(levels).toEqual([0,2]);
-	const release=room.connect(input,{...ear,upstairs:true});
-	expect(pans).toHaveLength(1);
-	release();
-	room.update(ear,front,up);
-	expect(levels.slice(-2)).toEqual([1,0]);
+test('every path from the fan to the listener and reverb passes through distance attenuation',()=>{
+	const {room,input,ear,front,up,edges,reverb,pans,context,levels}=spatialFixture();
+	room.setWallLoss(()=>16);
 	room.connect(input,ear);
-	expect(pans).toHaveLength(8);
+	function reaches(node:object,goal:object,allowPanners:boolean):boolean {
+		if(node===goal) return true;
+		if(!allowPanners && pans.some(pan=>pan===node)) return false;
+		return (edges.get(node) ?? []).some(next=>reaches(next,goal,allowPanners));
+	}
+	for(const goal of [reverb,context.destination]) {
+		expect(reaches(input,goal,true)).toBe(true);
+		expect(reaches(input,goal,false)).toBe(false);
+	}
+	room.update({...ear,x:30},front,up);
+	expect(levels).toContain(10**(-16/20));
 	room.close();
+});
+
+test('a door blocks the direct ray only while closed, and a solid floor blocks it on either side',()=>{
+	const partitions=new ChamberPartitions();
+	let closed=true;
+	partitions.wall([],0,true,31,13,14,0,2,()=>closed);
+	partitions.deck(30,12,32,15,storey);
+	const world=(east:number,height:number)=>({x:studySite.z-houseOrigin.z-east,y:height-storey,z:13.5-studySite.x+houseOrigin.x});
+	const loss=partitions.acousticLoss(),left=world(30.5,1),right=world(31.5,1);
+	expect(loss(left,right)).toBeGreaterThan(0);
+	closed=false;
+	expect(loss(left,right)).toBe(0);
+	expect(loss(left,world(30.5,4))).toBeGreaterThan(0);
+});
+
+test('the two storeys of the hall share one decay, and upholstery shortens it',()=>{
+	const eye={x:studySite.z-houseOrigin.z-18,z:gardenFront+2-studySite.x+houseOrigin.x,y:-1};
+	expect(chamberAt(eye)).toBe('0/Hall');
+	expect(chamberAt({...eye,y:eye.y+storey})).toBe('0/Hall');
+	const profiles=bakeChamberDecays();
+	expect(profiles['0/Hall']!.rt60).toBeGreaterThan(profiles['1/Study']!.rt60);
+	expect(chamberDecay(5,6,3,12,false).rt60).toBeLessThan(chamberDecay(5,6,3,0,false).rt60);
 });
 
 test('a nod changes direct elevation without turning the six reflection paths into HRTF filters', () => {
 	const {room,pans,ear,input,up} = spatialFixture();
-	const source = {x:2,y:3,z:4};
+	const source = {x:2,y:2,z:3};
 	room.connect(input,source);
 	room.connect(input,source);
 	expect(pans).toHaveLength(7);
 	expect(pans[0]!.panningModel).toBe('HRTF');
-	expect(pans[0]!.xyz).toEqual([1,2,3]);
+	expect(pans[0]!.xyz).toEqual([1,1,2]);
 	expect(pans.slice(1).every(p => p.panningModel==='equalpower')).toBe(true);
 	room.update(ear,up,{x:0,y:0,z:1});
-	expect(pans[0]!.xyz).toEqual([1,3,-2]);
+	expect(pans[0]!.xyz).toEqual([1,2,-1]);
 	room.close();
 });
 

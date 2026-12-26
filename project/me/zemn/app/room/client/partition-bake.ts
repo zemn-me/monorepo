@@ -71,7 +71,7 @@ export function installPartitions(group:T.Group, {geometry:bake,bytes,offset}:Ho
 	group.add(...children);
 }
 
-interface PacketHeader { geometry:PartitionBake; visibility:RoomVisibility }
+interface PacketHeader { geometry:PartitionBake; visibility:RoomVisibility; acoustics?:import('./house-acoustics.js').ChamberDecays }
 export interface HouseBake extends PacketHeader { bytes:ArrayBuffer; offset:number }
 export function readPartitionBake(bytes:ArrayBuffer):HouseBake {
 	const length=new DataView(bytes).getUint32(0,true);

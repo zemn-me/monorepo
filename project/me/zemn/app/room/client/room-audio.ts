@@ -1,3 +1,4 @@
+import { bakeChamberDecays, chamberAt, type ChamberDecays, type WallLoss } from './house-acoustics.js';
 import { routeBirdCall, choosePerches } from './bird-propagation.js';
 import { birdActivity, reportingRate, singers } from './garden-birds.js';
 import { atmosphericLoss, speedOfSound, type TerrainHeight, type TrainWeather } from './train-propagation.js';
@@ -21,7 +22,29 @@ export function createStudyAudio() {
 	let upstairs=false;
 	let acoustics: ReturnType<typeof createRoomAcoustics> | undefined;
 	let renderer: ReturnType<typeof createSoundRenderer> | undefined;
-	let responseReady = false;
+	let rooms=bakeChamberDecays();
+	let wallLoss:WallLoss=()=>0;
+	let responseKey:string|undefined;
+	const responses=new Map<string,AudioBuffer>();
+	function updateResponse(eye:Point) {
+		const key=chamberAt(eye);
+		if(key===responseKey) return;
+		responseKey=key;
+		const profile=key && rooms[key], context=ctx;
+		if(!key || !profile || !context || !renderer) return;
+		const cached=responses.get(key);
+		if(cached) { acoustics?.setResponse(cached); return; }
+		renderer.request(['reverb',context.sampleRate,profile],channels=>{
+			if(closed || !channels) {
+				if(responseKey===key) responseKey=undefined;
+				return;
+			}
+			const buffer=audioBuffer(context,channels,context.sampleRate);
+			if(responses.size>=6) responses.delete(responses.keys().next().value!);
+			responses.set(key,buffer);
+			if(responseKey===key) acoustics?.setResponse(buffer);
+		});
+	}
 	const retryLoops = new Set<() => void>();
 	let epoch = 0;
 	let active = !document.hidden;
@@ -60,15 +83,11 @@ export function createStudyAudio() {
 			if (!ctx) {
 				ctx = new Context();
 				acoustics = createRoomAcoustics(ctx);
+				acoustics.setWallLoss(wallLoss);
 			}
 			if (!renderer || renderer.closed) {
 				renderer = createSoundRenderer();
-				const context = ctx;
-				if (!responseReady) renderer.request(['reverb', ctx.sampleRate], channels => {
-					if (closed || !channels) return;
-					acoustics!.setResponse(audioBuffer(context, channels, context.sampleRate));
-					responseReady = true;
-				});
+				responseKey=undefined;
 				for (const retry of retryLoops) retry();
 				retryLoops.clear();
 			}
@@ -156,7 +175,7 @@ export function createStudyAudio() {
 		const context = ctx, room = acoustics, requested = epoch;
 		const requestedAt = when ?? context.currentTime;
 		const source = context.createBufferSource(), volume = context.createGain();
-		const position = typeof pos === 'function' ? pos : {...pos,upstairs};
+		const position = typeof pos === 'function' ? pos : {...pos};
 		source.playbackRate.value = rate;
 		source.loop = loop;
 		volume.gain.value = gain;
@@ -212,7 +231,7 @@ export function createStudyAudio() {
 	function updateBlower(position: Point, load: number) {
 		if (!ctx) return;
 		const level = Math.round(load * 40) / 40;
-		if (level === blowerLevel) return;
+		if (level === blowerLevel && (!level || blower)) return;
 		blowerLevel = level;
 		const now = ctx.currentTime;
 		if (level && !blower)
@@ -311,11 +330,12 @@ export function createStudyAudio() {
 	) {
 		if (closed || !active || ctx?.state !== 'running' || document.hidden || !renderer) return;
 		upstairs=above;
-		acoustics?.update(eye, forward, up,above);
+		acoustics?.update(eye, forward, up);
+		updateResponse(eye);
+		updateBlower(unit, load);
 		if(above) return;
 		Object.assign(ear,eye);
 		if (windows && forks) listen(ctx.currentTime, weather, wind, windows, forks);
-		updateBlower(unit, load);
 		if (fireLevel > 0 && !draft)
 			draft = play(['fireDraft'], hearth, soundLevels.fireDraft, 0, 1, 0, true);
 		if (draft) {
@@ -458,11 +478,11 @@ export function createStudyAudio() {
 		const gains=tapGains(litresPerMinute,fall-depth,depth);
 		const jet=play(['tapWater','jet',span],spout,soundLevels.tapJet,gains.jet,1,undefined,true);
 		const splash=play(['tapWater','splash',span],bottom,soundLevels.vesselSplash,gains.splash,1,undefined,true);
-		const surface={x:bottom.x,y:bottom.y+depth,z:bottom.z},above=upstairs;
+		const surface={x:bottom.x,y:bottom.y+depth,z:bottom.z};
 		let path:ReturnType<NonNullable<typeof acoustics>['movingDirect']>|undefined;
 		const pool=fills ? play(['tapWater','pool',span],node=>{
 			const room=acoustics!;
-			path=above ? room.movingDirect(node,surface,true) : room.movingAperture(node,surface);
+			path=room.movingAperture(node,surface);
 			return path.disconnect;
 		},soundLevels.poolSplash,gains.pool,1,undefined,true) : undefined;
 		return {
@@ -509,6 +529,13 @@ export function createStudyAudio() {
 	}
 	if (navigator.userActivation?.isActive) unlock();
 	return {
+		setAcousticRooms(profiles:ChamberDecays,loss:WallLoss) {
+			rooms=profiles;
+			wallLoss=loss;
+			acoustics?.setWallLoss(loss);
+			responses.clear();
+			responseKey=undefined;
+		},
 		train, stopTrain,
 		unlock,
 		update,

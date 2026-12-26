@@ -1,3 +1,4 @@
+import {bakeChamberDecays} from '../client/house-acoustics.js';
 import * as T from 'three';
 import {buildHousePartitions} from '../client/country-house-interior.js';
 import {joinPartitions} from '../client/partition-bake.js';
@@ -51,7 +52,7 @@ let geometry;
 const house=buildHousePartitions(new T.Group(),new T.MeshStandardMaterial(),new T.MeshStandardMaterial(),
 	undefined,undefined,(group,unit)=>{geometry=capture(group,unit);});
 const visibility=house.userData.chamberPartitions.bakeVisibility();
-const header=Buffer.from(JSON.stringify({geometry,visibility}));
+const header=Buffer.from(JSON.stringify({geometry,visibility,acoustics:bakeChamberDecays(house)}));
 const prefix=Buffer.alloc(4);
 prefix.writeUInt32LE(header.length);
 process.stdout.write(Buffer.concat([prefix,header,Buffer.alloc((4-header.length%4)%4),...arrays]));
