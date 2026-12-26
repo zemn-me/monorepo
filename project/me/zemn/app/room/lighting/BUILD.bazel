@@ -107,5 +107,8 @@ js_library(
 js_library(
     name = "diffuse_mjs",
     srcs = ["diffuse.mjs"],
-    deps = ["//:node_modules/three"],
+    deps = [
+        "//:node_modules/three",
+        "//project/me/zemn/app/room/client",
+    ],
 )

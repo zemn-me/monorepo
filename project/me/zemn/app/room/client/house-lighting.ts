@@ -26,6 +26,20 @@ export const hearthMount={inset:0.67,diningCentre:5.9,westScale:0.67,westHeight:
 export const dresserCentre=3.32;
 export const dresserLights=[-0.96,0.96] as const;
 
+// Dimensions of the linen frustum, measured from the filament to each rim.
+export const tableShade={height:.28,diameter:.41,topRatio:.31,bottomRatio:.5,centre:1.235};
+const rimCosine=(ratio:number)=>tableShade.height/2/Math.hypot(tableShade.height/2,tableShade.diameter*ratio);
+const upperRim=rimCosine(tableShade.topRatio),lowerRim=rimCosine(tableShade.bottomRatio);
+// Through the linen the catalogue transmission applies. A ray through an
+// open rim sees the bare bulb. Blend over the finite width of the filament.
+const rimBlur=.045;
+export function tableLampPower(upwardCosine:number) {
+	const rim=upwardCosine>0 ? upperRim : lowerRim;
+	const t=Math.min(1,Math.max(0,(Math.abs(upwardCosine)-rim+rimBlur)/(2*rimBlur)));
+	const {intensity,transmission}=electricFittings.table;
+	return intensity*(1+(1/transmission-1)*t*t*(3-2*t));
+}
+
 export function tableLamps(name:string,width:number,depth:number):readonly (readonly [number,number])[] {
 	switch(name) {
 		case 'Drawing room':return [[width/2+1.56,westStack.north+1.65]];
@@ -296,7 +310,7 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 				s+(west ? westStack.north : hearthMount.diningCentre)+side*hearthLamp.span*(west ? hearthMount.westScale : 1),2);
 		}
 		for(const [u,v] of tableLamps(name,e-w,n-s))
-			fixtureData.push(w+u,baseHeight+1.235,s+v,name==='Book passage' ? 3 : 0);
+			fixtureData.push(w+u,baseHeight+tableShade.centre,s+v,name==='Book passage' ? 3 : 6);
 		rooms.push([w,s,e,n,baseHeight,high,(name==='Hall' || name==='Stair' ? electricFittings.hall : electricFittings.opal).intensity,hall ? 1 : name==='Back stair' ? -3 : name==='Dining room' ? -1 : name==='Drawing room' || name==='East bedroom' ? -2 : 0,
 			firstEast,baseHeight+height,firstNorth,1,
 			firstWindow,windowData.length/8,firstFixture,fixtureData.length/4,
@@ -408,7 +422,10 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 					light+=visibility*pool(delta,n,base,${f(electricFittings.basin.intensity)});
 				} else if(fixture.w==1. || fixture.w==2.) {
 					light+=visibility*sconce(delta,n);
-				} else light+=visibility*(fixture.w==3. ? passagePower : 1.)*taskLight(delta,n);
+				} else {
+					float power=fixture.w==0. ? ${f(electricFittings.table.intensity)}*(.17+.83*smoothstep(.04,.34,abs(delta.y))) : tableLampPower(delta);
+					light+=visibility*(fixture.w==3. ? passagePower : 1.)*taskLight(delta,n,power);
+				}
 			}
 			if(volume.w == -3.) {
 				float along=p.z-${f(backStair.south+1.68)};
@@ -499,10 +516,17 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 	bool hallInterior; bool roofInterior; bool furnishedInterior;
 	float hearthShade; float roomSkyFraction; float roomExposure;
 	vec4 sourceData(int index){return texelFetch(houseApertures,ivec2(index%256,${sourceRow}+index/256),0);}
+	float tableLampPower(vec3 toLamp) {
+		float up=-toLamp.y*inversesqrt(max(dot(toLamp,toLamp),1.e-8));
+		float rim=up>0. ? ${f(upperRim)} : ${f(lowerRim)};
+		float opening=smoothstep(rim-${f(rimBlur)},rim+${f(rimBlur)},abs(up));
+		return mix(${f(tableLampPower(0))},${f(tableLampPower(1))},opening);
+	}
 	vec4 fittedHighlight(int i) {
 		if(i<fixtureSpan.x) return principalFitting;
 		vec4 lamp=sourceData(${windowData.length/4}+i);
-		float power=lamp.w==4. ? pendantPower : lamp.w==5. ? ${f(electricFittings.basin.intensity)} : lamp.w==2. ? ${f(electricFittings.bracket.intensity)} : 0.;
+		vec3 delta=lamp.xyz-receiver;
+		float power=lamp.w==6. || lamp.w==3. ? tableLampPower(delta)*(lamp.w==3. ? passagePower : 1.) : lamp.w==4. ? pendantPower : lamp.w==5. ? ${f(electricFittings.basin.intensity)} : lamp.w==2. ? ${f(electricFittings.bracket.intensity)} : 0.;
 		return vec4(lamp.xyz-receiver,power>0. ? power*roomFixtureVisibility(1+i-fixtureSpan.x) : 0.);
 	}
 	float bayLight(vec3 d,vec3 sun,vec2 tangent,float halfWidth) {
@@ -549,11 +573,10 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 		float incidence=max(0.,dot(n,d)*inversesqrt(r+0.005));
 		return vec3(1.,0.56,0.21)*${f(electricFittings.bracket.intensity)}*(0.09+0.91*incidence)/(r+0.094);
 	}
-	vec3 taskLight(vec3 d,vec3 n) {
+	vec3 taskLight(vec3 d,vec3 n,float power) {
 		float r=dot(d,d);
 		float cosine=max(0.,dot(n,d)*inversesqrt(r+0.01));
-		float spill=0.17+0.83*smoothstep(0.04,0.34,abs(d.y));
-		return vec3(1.,0.61,0.28)*spill*${f(electricFittings.table.intensity)}*(0.13+cosine*0.87)/(r+0.14);
+		return vec3(1.,0.61,0.28)*power*(0.13+cosine*0.87)/(r+0.14);
 	}
 	vec3 pool(vec3 d,vec3 n,float elevation,float power) {
 		float range=dot(d,d);
