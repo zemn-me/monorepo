@@ -4,7 +4,7 @@ import { diffusePath } from './diffuse.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { tableLampPower, chamberLight, diffuseGrid, fixtureGrid as g, stairWalls, stairWallWords, stairWallScale } from '../client/house-lighting.js';
-import { firstFloor, groundFloor, storey, tower, washroomPlans } from '../client/country-house-plan.js';
+import { firstFloor, groundFloor, stairApproach, stairBalconyHeight, storey, tower, washroomPlans } from '../client/country-house-plan.js';
 import { localLampRecords, lampRange, lampMapSize, orbitSamples } from '../client/baked-local-lights.js';
 import { chimneyBreast, shell } from '../client/room-dimensions.js';
 import { estateLamps } from '../client/estate-lanterns.js';
@@ -62,12 +62,12 @@ for(const i of [estateLamps.length,estateLamps.length+1]) {
 		'The roof lamps should cast beyond their own glass');
 }
 
-// All three linen-shaded lamps have a clear lateral ray into the hall.
+// The console and settee lamps each cast sideways from their wall into the hall.
 const hall=rooms.find(r=>r[7]===1);
 const tableSlots=[];
 for(let i=hall[14];i<hall[15];i++) if(fixtureData[4*i+3]===6) tableSlots.push(i);
-assert.equal(tableSlots.length,3);
-for(const i of tableSlots) assert.equal(blocked(extraOffset+i,-.5,0,0,primaryOffset+1+i-hall[14]),false);
+assert.equal(tableSlots.length,2);
+for(const [index,i] of tableSlots.entries()) assert.equal(blocked(extraOffset+i,index===0 ? .5 : -.5,0,0,primaryOffset+1+i-hall[14]),false);
 assert.ok(tableLampPower(0)>tableLampPower(1)*.5 && tableLampPower(0)<tableLampPower(1));
 assert.equal(tableLampPower(0),tableLampPower(.2));
 
@@ -76,8 +76,10 @@ assert.equal(tableLampPower(0),tableLampPower(.2));
 const [,west,south]=groundFloor.rooms.find(([name])=>name==='Stair');
 const stair=rooms.findIndex(room=>room[0]===west && room[1]===south && room[4]===0);
 assert.ok(stair>=0);
-assert.equal(blocked(primaryOffset+stair,0,-1,0,primaryOffset),false);
-assert.equal(blocked(primaryOffset+stair,0,-4,0,primaryOffset),true);
+const [east,height,north]=sources[primaryOffset+stair];
+const across=stairApproach-east;
+assert.equal(blocked(primaryOffset+stair,across,stairBalconyHeight+.35-height,0,primaryOffset),false);
+assert.equal(blocked(primaryOffset+stair,across,1.2-height,0,primaryOffset),true);
 
 // Light must escape both opal globes and wash across both basins. The
 // fixed pipework below the far bracket interrupts its downward light.
@@ -122,11 +124,10 @@ const drop=Array.from({length:hall[15]-hall[14]},(_,j)=>hall[14]+j).find(i=>fixt
 assert.ok(drop!==undefined,'The bay needs its own task light');
 assert.equal(blocked(extraOffset+drop,0,-1.34,0,primaryOffset+1+drop-hall[14]),false);
 assert.ok(sampleRoom(18,1,3).bounce>0,'The projecting bay must receive a diffuse return');
-const [east,height,north]=sources[primaryOffset+stair];
-const under=sampleRoom(east,height-4,north);
-const beside=sampleRoom(east-1,height-4,north);
-assert.ok(beside.bounce>0 && beside.bounce<0.12 && under.bounce<beside.bounce,'Expected only a modest diffuse return under the flight: '+JSON.stringify(under));
-assert.ok(under.sky<1,'The treads should obscure part of the stair window');
+const under=sampleRoom(stairApproach,1.2,north);
+const beside=sampleRoom(east,1.2,north);
+assert.ok(under.bounce>0 && under.bounce<0.12,'Expected a modest diffuse return below the balcony: '+JSON.stringify(under));
+assert.ok(under.sky<beside.sky,'The balcony should screen more sky than the open stairwell');
 
 // Each stairwell must have penumbrae and fine shadow detail within the
 // footprint of one coarse cell. Read the actual records served to the GPU.
