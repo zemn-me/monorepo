@@ -30,3 +30,12 @@ bazel_lint(
     name = "bazel_lint",
     srcs = ["BUILD.bazel"],
 )
+
+filegroup(
+    name = "all_ts_srcs",
+    srcs = [
+        "either.ts",
+        "either_test.ts",
+    ],
+    visibility = ["//:__subpackages__"],
+)

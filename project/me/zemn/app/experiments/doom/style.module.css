@@ -1,0 +1,28 @@
+.player {
+	margin: 0 auto 3rem;
+	max-inline-size: 40rem;
+}
+.game {
+	display: block;
+	inline-size: 100%;
+	block-size: auto;
+	aspect-ratio: 640 / 600;
+	border: 0;
+	background: #111;
+}
+.download {
+	display: inline-flex;
+	align-items: center;
+	min-block-size: 44px;
+	box-sizing: border-box;
+	margin: 1rem;
+	border: 1px solid currentColor;
+	border-radius: 0.25rem;
+	padding-inline: 1rem;
+	color: inherit;
+	text-decoration: none;
+}
+.download:hover,
+.download:focus-visible {
+	text-decoration: underline;
+}
