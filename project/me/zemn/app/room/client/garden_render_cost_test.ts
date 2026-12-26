@@ -967,6 +967,41 @@ test('a visitor can select treads, the balcony and both stair returns with ordin
 	}
 });
 
+test('the downstairs cistern flushes from the porcelain handle or the chain and resets after refill',()=>{
+	const {scene,garden}=plantedGarden('library');
+	garden.setPassage(true);
+	const pull=scene.getObjectByName('WC furnishings')!.getObjectByName('Cistern pull')!;
+	// Put the chain within the selection ray's two-metre reach.
+	scene.position.sub(pull.getWorldPosition(new T.Vector3()));
+	scene.updateMatrixWorld(true);
+	const hits:T.Vector3[]=[];
+	const targets:T.Object3D[]=[];
+	const controls=createRoomControls({
+		scene,targets,camera:new T.PerspectiveCamera(),rig:new T.Group(),bookcase:{},reading:{},
+		desk:{drawers:[],instruments:{travel:{value:'Grounds'}}},
+		sound:{switchSound(){},cisternFlush:(point:T.Vector3)=>{hits.push(point);}},
+	} as unknown as Parameters<typeof createRoomControls>[0]);
+	controls.advance(0,0,0);
+	const resting=pull.position.y;
+	const bowl=pull.localToWorld(pull.userData.flushBowl.clone());
+	for(const height of [1.165,1.666]) {
+		const at=pull.localToWorld(new T.Vector3(0,height-2.111,0));
+		const origin=pull.localToWorld(new T.Vector3(-.3,height-2.111,0));
+		const ray=new T.Raycaster(origin,at.clone().sub(origin).normalize());
+		const picked=ray.intersectObjects(targets,false)[0]!;
+		expect(picked.object.parent).toBe(pull);
+		const count=hits.length;
+		picked.object.userData.useFitting(picked.point);
+		picked.object.userData.useFitting(picked.point);
+		expect(hits.length).toBe(count+1);
+		expect(hits[count]!.distanceTo(bowl)).toBeLessThan(.001);
+		controls.advance(.3,0,0);
+		expect(pull.position.y).toBeCloseTo(resting-.068);
+		controls.advance(8,0,0);
+		expect(pull.position.y).toBeCloseTo(resting);
+	}
+});
+
 test('the porch and garden doors have continuous footing out to the grounds and back', () => {
 	const {garden}=plantedGarden('library');
 	for(const [east,threshold,outward] of [[axis,porch.north,1],[mainStair.gardenDoor,gardenFront,-1]] as const) {
