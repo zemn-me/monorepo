@@ -1,3 +1,4 @@
+import { eyepieceField, objectiveRadius, sightThrough } from './telescope-optics.js';
 import { circuitSwitch } from './light-switch.js';
 import { electricFittings } from './period-bulbs.js';
 import * as T from 'three';
@@ -143,7 +144,7 @@ export function buildObservatory(w:SceneWorkshop) {
 	ivory.vertexColors=true;
 	part(telescope,barrel,ivory,-0.22,0,0).rotation.z=Math.PI/2;
 	for(const [u,length,radius,m] of [[-1.08,0.24,0.146,brass],
-		[-1.208,0.02,0.121,iron],[-0.45,0.1,0.124,brass],[0,0.16,0.138,enamel],
+		[-1.208,0.02,objectiveRadius,iron],[-0.45,0.1,0.124,brass],[0,0.16,0.138,enamel],
 		[0.55,0.16,0.13,brass],[0.75,0.24,0.06,brass]] as const)
 		part(telescope,new T.CylinderGeometry(radius,radius,length,32),m,u,0,0).rotation.z=Math.PI/2;
 	batchRigidParts(telescope);
@@ -212,7 +213,7 @@ export function buildObservatory(w:SceneWorkshop) {
 	const lensMaterial=new T.MeshBasicMaterial({color:0x0b1014,toneMapped:false});
 	const lens=part(telescope,new T.CircleGeometry(0.043,32),lensMaterial,0.982,0,0);
 	lens.rotation.y=Math.PI/2;
-	const objective=new T.PerspectiveCamera(2.5,1,0.036,2000);
+	const objective=new T.PerspectiveCamera(eyepieceField,1,0.036,2000);
 	let image:T.WebGLRenderTarget|undefined;
 	let engaged=false, refresh=0;
 	function toggleLens() {
@@ -234,9 +235,7 @@ export function buildObservatory(w:SceneWorkshop) {
 			lensMaterial.map=image.texture;
 			lensMaterial.needsUpdate=true;
 		}
-		objective.position.set(-1.27,0,0);
-		telescope.localToWorld(objective.position);
-		objective.lookAt(telescope.localToWorld(point.set(-2,0,0)));
+		sightThrough(telescope,objective);
 		const previous=renderer.getRenderTarget(),xr=renderer.xr.enabled;
 		lens.visible=false;
 		try {
