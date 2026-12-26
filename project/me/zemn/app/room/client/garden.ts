@@ -1402,6 +1402,9 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 									radiance*=0.12+0.88*exposure;
 								}
 								irradiance=contact*(PI*sky+lamps);
+							} else {
+								vec3 site=${surveyGLSL("world")};
+								irradiance+=vec3(1.,.65,.35)*roomTransport(vec3(site.z-(${houseOrigin.z.toFixed(4)}),site.y,site.x-(${houseOrigin.x.toFixed(4)}))).x;
 							}
 						}
 						totalEmissiveRadiance*=roofInterior ? 1. : 1.-daylight;

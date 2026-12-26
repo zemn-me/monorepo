@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { tableLampPower, chamberLight, diffuseGrid, fixtureGrid as g, stairWalls, stairWallWords, stairWallScale } from '../client/house-lighting.js';
-import { groundFloor } from '../client/country-house-plan.js';
+import { firstFloor, groundFloor, storey, tower, washroomPlans } from '../client/country-house-plan.js';
 import { localLampRecords, lampRange, lampMapSize, orbitSamples } from '../client/baked-local-lights.js';
 import { chimneyBreast, shell } from '../client/room-dimensions.js';
 import { estateLamps } from '../client/estate-lanterns.js';
@@ -65,11 +65,32 @@ for(const room of washrooms) {
 // The undercroft is lit by a finite diffuse return. It must not inherit
 // the direct ceiling-pendant contribution or the full outdoor sky.
 const field=atlas.subarray(-diffuseGrid.width*diffuseGrid.height*diffuseGrid.depth);
+assert.ok(field.every(v=>v & (1<<23)),'Unvisited probe in the surveyed house volume');
 function sampleRoom(x,y,z) {
-	const cell=Math.floor(x)+diffuseGrid.width*(Math.floor(y)-diffuseGrid.bottom+diffuseGrid.height*Math.floor(z));
+	const cell=Math.floor(x)-diffuseGrid.west+diffuseGrid.width*(Math.floor(y)-diffuseGrid.bottom+diffuseGrid.height*(Math.floor(z)-diffuseGrid.south));
 	const packed=field[cell];
-	return {bounce:(packed&65535)/65535,sky:(packed>>>16)/127};
+	return {bounce:(packed&65535)/65535,sky:((packed>>>16)&127)/127};
 }
+// Check the plan independently of the list of rooms that own pendants.
+function assertCovered(name,x,y,z) {
+	for(const [coordinate,origin,size] of [[x,diffuseGrid.west,diffuseGrid.width],
+		[y,diffuseGrid.bottom,diffuseGrid.height],[z,diffuseGrid.south,diffuseGrid.depth]]) {
+		assert.ok(coordinate>=origin && coordinate<origin+size,name+' is outside the diffuse bake');
+	}
+}
+for(const [level,plan] of [groundFloor,firstFloor].entries()) {
+	for(const [name,w,s,e,n] of plan.rooms) {
+		assertCovered(name,w,level*storey,s);
+		assertCovered(name,e,level*storey+storey,n);
+	}
+}
+assertCovered('Observatory crown',tower.east,tower.deck+tower.radius+1,tower.north);
+const bath=washroomPlans.bathroom;
+assertCovered('Attic bathroom',bath.plan.east,bath.floorHeight+bath.height,bath.plan.north);
+const drop=Array.from({length:hall[15]-hall[14]},(_,j)=>hall[14]+j).find(i=>fixtureData[4*i+3]===7);
+assert.ok(drop!==undefined,'The bay needs its own task light');
+assert.equal(blocked(extraOffset+drop,0,-1.34,0,primaryOffset+1+drop-hall[14]),false);
+assert.ok(sampleRoom(18,1,3).bounce>0,'The projecting bay must receive a diffuse return');
 const [east,height,north]=sources[primaryOffset+stair];
 const under=sampleRoom(east,height-4,north);
 const beside=sampleRoom(east-1,height-4,north);

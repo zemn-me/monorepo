@@ -1,7 +1,7 @@
 import { Suspense } from 'react';
 import { Await, type ClientLoaderFunctionArgs, useLoaderData } from 'react-router';
 import { partitionData } from './architecture/assets.js';
-import { fixtureDepth as fixtureDepthUrl } from './lighting/assets.js';
+import { fixtureDepthA, fixtureDepthB } from './lighting/assets.js';
 import * as assets from './assets.js';
 import { Room, RoomFallback } from './Room.js';
 
@@ -22,7 +22,8 @@ async function prepareRoom(signal: AbortSignal) {
 	const [{ createReadingRoom }, { createStudyAudio }, fixtureDepth] = await Promise.all([
 		import('./client/room.js'),
 		import('./client/room-audio.js'),
-		readBake(fixtureDepthUrl,signal),
+		Promise.all([fixtureDepthA,fixtureDepthB].map(url=>readBake(url,signal)))
+			.then(parts=>new Blob(parts).arrayBuffer()),
 	]);
 	signal.throwIfAborted();
 	return { createReadingRoom, createStudyAudio, fixtureDepth, getHouseBake:()=>houseBake };

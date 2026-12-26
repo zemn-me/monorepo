@@ -4,7 +4,8 @@ export const lampMapSize=80, lampRange=32, orbitSamples=12;
 
 import * as T from 'three';
 import { studyReflectionGLSL } from './room-dimensions.js';
-import { diffuseGrid, stairWallWords } from './house-lighting.js';
+import { houseOrigin, surveyGLSL } from './country-house-plan.js';
+import { diffuseTransportShader, diffuseGrid, stairWallWords } from './house-lighting.js';
 
 export function localLampRecords(data:Int32Array) {
 	const end=data.length-diffuseGrid.width*diffuseGrid.height*diffuseGrid.depth-stairWallWords;
@@ -109,6 +110,16 @@ export function installLocalLampBake(renderer:T.WebGLRenderer,scene:T.Scene,atla
 			if(material instanceof T.MeshStandardMaterial)
 				program.fragmentShader=program.fragmentShader.replace('#include <envmap_physical_pars_fragment>',studyReflectionGLSL+'\n'+radiance);
 			program.uniforms.houseApertures={value:atlas};
+			if(!program.fragmentShader.includes('vec2 roomTransport(')) {
+				const transport=diffuseTransportShader(row,true,data.length);
+				program.fragmentShader=transport+'\n'+program.fragmentShader.replace('#include <lights_fragment_maps>',`
+					#include <lights_fragment_maps>
+					vec3 bounceWorld=cameraPosition-vViewPosition*mat3(viewMatrix);
+					vec3 bounceSite=${surveyGLSL('bounceWorld')};
+					vec3 probe=vec3(bounceSite.z-(${houseOrigin.z}),bounceSite.y,bounceSite.x-(${houseOrigin.x}));
+					irradiance+=vec3(1.,.65,.35)*roomTransport(probe).x;
+				`);
+			}
 			const declaration=program.fragmentShader.includes('uniform highp sampler2D houseApertures;') ? '' : 'uniform highp sampler2D houseApertures;\n';
 			program.fragmentShader=program.fragmentShader.replace('#include <lights_pars_begin>',declaration+shader+'\n'+pars);
 		};

@@ -12,6 +12,7 @@ load("//bzl:rules.bzl", "bazel_lint")
 # gazelle:resolve javascript ../client/observatory.js //project/me/zemn/app/room/client
 # gazelle:resolve javascript ../client/country-house.js //project/me/zemn/app/room/client
 # gazelle:resolve javascript ../client/estate-lanterns.js //project/me/zemn/app/room/client
+# gazelle:resolve javascript ../client/period-bulbs.js //project/me/zemn/app/room/client
 # gazelle:resolve javascript ../client/house-lighting.js //project/me/zemn/app/room/client
 # gazelle:resolve javascript ../client/room-dimensions.js //project/me/zemn/app/room/client
 # gazelle:resolve javascript ../client/scene-workshop.js //project/me/zemn/app/room/client
@@ -52,15 +53,21 @@ genrule(
 genrule(
     name = "bake_message",
     srcs = [":fixture-depth.bin"],
-    outs = ["fixture-depth.protobuf"],
-    cmd = "$(execpath //project/me/zemn/app/room/tools:bake_message) $< > $@",
+    outs = [
+        "fixture-depth-a.protobuf",
+        "fixture-depth-b.protobuf",
+    ],
+    cmd = "$(execpath //project/me/zemn/app/room/tools:bake_message) $< $(OUTS)",
     tools = ["//project/me/zemn/app/room/tools:bake_message"],
 )
 
 hashed_public_assets(
     name = "fixture_visibility",
     outs = ["assets.ts"],
-    assets = {":fixture-depth.protobuf": "fixtureDepth"},
+    assets = {
+        ":fixture-depth-a.protobuf": "fixtureDepthA",
+        ":fixture-depth-b.protobuf": "fixtureDepthB",
+    },
     public_dir = "sha256",
 )
 
