@@ -1346,9 +1346,11 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 					press(2,depth-0.48,2.37,1,-1);
 					rug(2.1,2.47,2.7,2.55,blue);
 					against(2.1,2.47,0,()=>{
-						table(0,0,1.14,1.14);
+						// A deeper top leaves a lamp shelf beyond the active board.
+						table(0,.18,1.14,1.50);
 						const board=fitting('Draughts',0,0,0,()=>{
 							part(ebony,0,0.773,0,0.63,0.026,0.63);
+							part(oak,0,.786,0,.584,.002,.584);
 							for(let i=0;i<8;i++) for(let j=0;j<8;j++) if((i+j)%2)
 								part(linen,(i-3.5)*0.073,0.788,(j-3.5)*0.073,0.073,0.004,0.073);
 						});
@@ -1954,7 +1956,10 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 // Players choose their own capture sequence. A tap on the rim resets a finished game.
 function setDraughts(board:T.Group) {
 	const men=new Map<number,T.Mesh>();
-	const counter=new T.CylinderGeometry(0.029,0.029,0.022,32);
+	const counter=new T.LatheGeometry([
+		[0,-.011],[.027,-.011],[.029,-.009],[.029,-.004],[.027,0],[.029,.003],
+		[.029,.008],[.027,.011],[.022,.011],[.021,.008],[.018,.008],[.017,.011],[0,.011],
+	].map(([r,h])=>new T.Vector2(r,h)),32);
 	const sides=[claret,0xedbf7f].map(color=>new T.MeshStandardMaterial({color,roughness:0.48}));
 	const square=(i:number)=>(i-3.5)*0.073;
 	let selected:T.Mesh|undefined;

@@ -48,7 +48,7 @@ export function tableLampPower(upwardCosine:number) {
 
 export function tableLamps(name:string,width:number,depth:number):readonly (readonly [number,number])[] {
 	switch(name) {
-		case 'Drawing room':return [[width/2+1.56,westStack.north+1.65]];
+		case 'Drawing room':return [[width/2+1.56,westStack.north+1.65],[2.1,3.11]];
 		case 'Hall':return [[2.87,3.2],[7.13,3.2],[width-0.92,5.39]];
 		case 'Library':return [[width/2,readingTable+0.395]];
 		case 'Book passage':return [[1.16,depth/2-0.68]];
