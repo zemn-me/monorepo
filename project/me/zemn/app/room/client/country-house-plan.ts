@@ -42,7 +42,9 @@ export const drawingRoomWindows={
 };
 export const studyDoor=studyWidth/2-doorCentre;
 export const axis = hallWidth/2;
-// The estate particulars (p. 12) place the WC and bath over the entrance.
+// The sale survey (p. 12, plotted in architecture/attic-survey.svg) has
+// a WC over the entrance and a family bath one storey higher. Our enlarged
+// first-floor washroom also has a roll-top bath.
 export const porch={west:axis-2.5,east:axis+2.5,north:hallDepth+3};
 
 export const eastWing = hallWidth-wingWidth;
