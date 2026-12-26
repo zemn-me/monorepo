@@ -109,7 +109,7 @@ function finish(out: Signal, cutoff?: number) {
 // A fingertip supplies a short, slightly variable impulse. Hard surfaces ring
 // in several modes. Compliant coverings absorb the high frequencies and energy.
 const tapProfiles: Record<
-	ContactMaterial,
+	Exclude<ContactMaterial, 'fabric' | 'drapery'>,
 	{ modes: Mode[]; cutoff: number; contactTime: number; level: number }
 > = {
 	wood: {
@@ -151,18 +151,6 @@ const tapProfiles: Record<
 		contactTime: 0.004,
 		level: 0.48,
 	},
-	drapery: {
-		modes: [[160, 0.018, 0.15]],
-		cutoff: 3200,
-		contactTime: 0.015,
-		level: 0.62,
-	},
-	fabric: {
-		modes: [[125, 0.009, 0.12]],
-		cutoff: 820,
-		contactTime: 0.009,
-		level: 0.17,
-	},
 	leather: {
 		modes: [
 			[165, 0.016, 0.34],
@@ -199,29 +187,47 @@ const tapProfiles: Record<
 		level: 0.44,
 	},
 };
+// happy_boozer, “Rubbing cloth.wav”, freesound.org/s/411534/.
+// Above 250 Hz the recorded hand strokes have a broad friction spectrum,
+// weighted toward 250–1000 Hz, with fine yarn noise extending above 8 kHz.
+function clothTouch(duration: number) {
+	const out = samples(duration);
+	let fibres = 0, pressure = 0, grain = 0, hiss = 0;
+	const softness = between(.12,.17);
+	for (let i=0; i<out.length; i++) {
+		const noise = between(-1,1);
+		fibres += softness * (noise-fibres);
+		hiss += .68 * (noise-hiss);
+		pressure += .10 * (fibres-pressure);
+		grain += .004 * (between(-1,1)-grain);
+		const envelope = Math.sin(Math.PI*(i/(out.length-1)))**1.6;
+		out[i] = .28 * envelope * (.9 + 3*grain) * (.56*pressure + .45*fibres + .095*hiss);
+	}
+	return out;
+}
+
 export function surfaceTap(
 	material: ContactMaterial,
 	striker: 'finger' | 'book cover' = 'finger'
 ) {
+	if (material === 'fabric') return clothTouch(between(.10,.23));
+	if (material === 'drapery') {
+		const duration = between(.14,.20);
+		const brush = clothTouch(duration), settle = clothTouch(duration);
+		const offset = Math.round(.7 * brush.length);
+		const out = new Float32Array(offset + settle.length);
+		out.set(brush);
+		for (let i=0; i<settle.length; i++) out[offset+i] = out[offset+i]! + .5*settle[i]!;
+		return out;
+	}
 	const { modes, cutoff, contactTime, level } = tapProfiles[material];
-	// Loose folds brush together on contact, then settle with a softer second stroke.
-	const stroke = material === 'drapery' ? between(0.14, 0.2) : 0;
-	const out = samples(
-		Math.max(
-			1.7 * stroke,
-			7 * Math.max(contactTime, ...modes.map(mode => mode[1]))
-		)
-	);
+	const out = samples(7 * Math.max(contactTime, ...modes.map(mode => mode[1])));
 	const force = level * between(0.83, 1);
 	// A broad book edge couples more strongly to low modes than a fingertip.
 	const bandwidth = striker === 'book cover' ? cutoff * 0.55 : cutoff;
 	contact(out, 0, 0.66 * force, contactTime, bandwidth);
 	for (const [hz, decay, strength] of modes)
 		impact(out, 0, [[hz, decay, strength]], force * between(0.68, 1));
-	if (stroke) {
-		rub(out, 0, stroke, force * 0.85, bandwidth);
-		rub(out, stroke * 0.7, stroke, force * 0.35, bandwidth * 0.65);
-	}
 	damper(bandwidth)(out);
 	return out;
 }
@@ -231,6 +237,7 @@ export type WalkingMaterial = 'wood' | 'fabric' | 'grass' | 'gravel' | 'stone';
 // The study walker wears indoor shoes with a resilient rubber heel and a thin,
 // flexible rubber sole. Heel compression rounds the strike; the sole uncurls
 // over the floor and brushes it briefly as the toes leave.
+const carpetImpact = { modes: [[125, .009, .12]] as Mode[], cutoff: 820, level: .17 };
 const studyShoe = { heelDecay: 0.006, heelBandwidth: 2600, soleBandwidth: 1600 };
 
 export function createStudyWalker(random = Math.random) {
@@ -270,7 +277,7 @@ export function createStudyWalker(random = Math.random) {
 			return out;
 		}
 
-		const { modes, cutoff, level } = tapProfiles[material === 'stone' ? 'solid' : material];
+		const { modes, cutoff, level } = material === 'fabric' ? carpetImpact : tapProfiles[material === 'stone' ? 'solid' : material];
 		const heelCutoff = Math.min(cutoff, studyShoe.heelBandwidth * drive);
 		impact(out, 0, modes, level * heel);
 		impact(out, 0, [[range(70, 92), 0.016, 0.16]], level * weight);

@@ -1824,6 +1824,25 @@ test('furnishings leave a clear approach from both sides of every connecting doo
 	expect(new T.Box3().setFromObject(yard).min.y).toBeCloseTo(courtLevel,3);
 });
 
+test('bed linen and the wooden rail report their own contact sounds',()=>{
+	const {interior}=buildGardenEntrance(new T.Group(),-.78);
+	for(const [name,w,s,e,n] of firstFloor.rooms) {
+		if(name!=='East bedroom' && name!=='Guest room') continue;
+		const room=interior.getObjectByName(name+' furnishings')!;
+		room.updateWorldMatrix(true,true);
+		const x=-(e-w)/2,z=n-s-2.16;
+		function touch(dx:number,y:number,dz:number,dir:T.Vector3) {
+			const origin=room.localToWorld(new T.Vector3(x+dx,y,z+dz));
+			const hit=new T.Raycaster(origin,dir.transformDirection(room.matrixWorld),0,1).intersectObject(room,true)[0]!;
+			return (hit.object as T.Mesh<T.BufferGeometry,T.Material>).material.userData.contactMaterial;
+		}
+		for(const [dx,dz] of [[0,-.36],[.38,.72],[0,-.73]] as const)
+			expect(touch(dx,1.32,dz,new T.Vector3(0,-1,0))).toBe('fabric');
+		expect(touch(1.15,.57,0,new T.Vector3(-1,0,0))).toBe('fabric');
+		expect(touch(1.15,.36,0,new T.Vector3(-1,0,0))).toBe('wood');
+	}
+});
+
 test('bedrooms, reception rooms and service rooms have doors operable from either side',()=>{
 	const grounds=new T.Group();
 	const {interior}=buildGardenEntrance(grounds,-0.78);

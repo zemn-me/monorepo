@@ -23,7 +23,7 @@ export const soundLevels = {
 		grass: level(34, -38.5), gravel: level(56, -32.2), stone: level(46, -34.5) },
 	outdoorBoards: level(47, -29.3),
 	tap: {
-		fabric: level(19, -59.4), drapery: level(27, -23.4),
+		fabric: level(24, -34.6), drapery: level(27, -34.6),
 		leather: level(28, -46.9), paper: level(31, -43.3),
 		plaster: level(35, -39.7), stone: level(36, -40.7), solid: level(38, -37.1),
 		wood: level(40, -32.4), glass: level(42, -27), metal: level(44, -27.5),
