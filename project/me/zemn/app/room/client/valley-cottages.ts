@@ -1,3 +1,4 @@
+import { seededRandomFromString } from '#root/ts/math/random/seeded.js';
 import * as T from 'three';
 
 // Working models after Tedbridge Farmhouse (NHLE 1333320) and the former
@@ -27,18 +28,27 @@ export function buildValleyCottages(garden:T.Group, ground:(x:number,z:number)=>
 				geometry.setAttribute('color',new T.Float32BufferAttribute(colours,3));
 				geometry.computeVertexNormals();
 				geometry.computeBoundingSphere();
+				return geometry;
 			}
 		};
 	}
 	const shell=surface(new T.MeshLambertMaterial({vertexColors:true,side:T.DoubleSide}));
-	// The exterior shader fades window emission against actual daylight.
-	const lamps=surface(new T.MeshLambertMaterial({vertexColors:true,emissive:0xffb560,emissiveIntensity:.95}));
 	// Field edges with clear sightlines past the foreground trees and railway.
 	const sites=[
 		{x:60,z:-31,length:14.5,hip:2.7,yaw:.14},
 		{x:69,z:23,length:10,hip:.45,yaw:-.33},
 		{x:60,z:-67,length:12,hip:2.2,yaw:.22},
 	];
+	// One texel per room switches both casements together. The garden shader
+	// already attenuates this emission in daylight.
+	const roomCount=sites.length*6;
+	const pixels=new Uint8Array(roomCount*4);
+	const emission=new T.DataTexture(pixels,roomCount,1);
+	emission.needsUpdate=true;
+	const panes=new T.MeshLambertMaterial({vertexColors:true,emissive:0xffb560,emissiveIntensity:.95,emissiveMap:emission});
+	const lamps=surface(panes);
+	const uv:number[]=[];
+	const rooms:{id:string,interval:number,offset:number,upstairs:boolean,previous:number}[]=[];
 	for(const [index,{x,z,length,hip,yaw}] of sites.entries()){
 		const turn=Math.atan2(-x,-z)+yaw, c=Math.cos(turn),s=Math.sin(turn);
 		const elevation=ground(x,z),scale=valleyScale(x,z);
@@ -69,15 +79,40 @@ export function buildValleyCottages(garden:T.Group, ground:(x:number,z:number)=>
 		block(door,0,depth,.94,1.95,.15,0x4a5145);
 		for (const [i,u] of [-half*.70,half*.18,half*.74].entries()) {
 			for(const y of [.8,2.65]) {
-				const face=y<1 && i===index || y>2 && i===(index+1)%3 ? lamps : shell;
+				const id=`Farway/${x}/${z}/${i}/${y}`;
+				const random=seededRandomFromString(id);
+				const interval=24+Math.floor(random()*26);
+				const texel=(rooms.length+.5)/roomCount;
+				rooms.push({id,interval,offset:Math.floor(random()*interval),upstairs:y>2,previous:NaN});
 				for(const offset of [-.28,.28]){
 					const low=u+offset-.24, high=u+offset+.24;
-					face.quad([point(low,y,depth+.025),point(high,y,depth+.025),
+					lamps.quad([point(low,y,depth+.025),point(high,y,depth+.025),
 						point(high,y+.85,depth+.025),point(low,y+.85,depth+.025)],0x384849);
+					for(let vertex=0;vertex<6;vertex++) uv.push(texel,.5);
 				}
 			}
 		}
 	}
 	shell.finish();
-	lamps.finish();
+	lamps.finish().setAttribute('uv',new T.Float32BufferAttribute(uv,2));
+	let previousMinute=NaN;
+	return (civilMinute:number)=>{
+		if(civilMinute===previousMinute) return;
+		previousMinute=civilMinute;
+		for(const [i,room] of rooms.entries()) {
+			const slot=Math.floor((civilMinute+room.offset)/room.interval);
+			if(slot===room.previous) continue;
+			room.previous=slot;
+			// Sample once per occupation interval, using its start time so that
+			// arriving midway or winding the clock back yields the same windows.
+			const hour=T.MathUtils.euclideanModulo(slot*room.interval-room.offset,1440)/60;
+			const chance=hour<5 ? .025 : hour<8 ? .36 : hour<16 ? .12 :
+				hour<21 ? (room.upstairs ? .28 : .76) :
+				hour<23 ? (room.upstairs ? .64 : .38) : .14;
+			const value=seededRandomFromString(room.id+'/'+slot)()<chance ? 255 : 0;
+			if(pixels[i*4]===value) continue;
+			pixels.fill(value,i*4,i*4+4);
+			emission.needsUpdate=true;
+		}
+	};
 }
