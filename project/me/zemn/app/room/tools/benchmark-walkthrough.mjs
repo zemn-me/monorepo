@@ -3,9 +3,13 @@
 import puppeteer from 'puppeteer';
 
 const url = new URL(process.argv[2] ?? 'http://localhost:3000/room');
+const startupLimitMs = 180_000;
+const walkthroughTimeoutMs = 300_000;
 url.searchParams.set('demo', 'walkthrough');
 const browser = await puppeteer.launch({
 	headless: false,
+	// The protocol must outlive the three-minute in-page measurement.
+	protocolTimeout: walkthroughTimeoutMs + 10_000,
 	defaultViewport: { width: 960, height: 720 },
 });
 try {
@@ -14,23 +18,26 @@ try {
 	const errors = [];
 	page.on('pageerror', error => errors.push(String(error)));
 	await page.goto(url.href, { waitUntil: 'domcontentloaded' });
-	await page.waitForFunction(() =>
-		performance.getEntriesByName('room:entrance draw').length > 0 ||
-		document.querySelector('[data-letter-overlay] > [role="alert"]'),
-		{ timeout: 300_000 });
-	const startup = await page.evaluate(() => {
-		const first = performance.getEntriesByName('room:entrance draw')[0];
-		return first ? first.startTime + first.duration : null;
-	});
-	if (startup === null) throw new Error('Chrome could not enter the room');
+	const ready = await page.waitForFunction(() => {
+		if (document.querySelector('[data-letter-overlay] > [role="alert"]'))
+			throw new Error('Chrome could not enter the room');
+		if (performance.getEntriesByName('room:entrance draw').length &&
+			!document.querySelector('dialog progress')) return performance.now();
+	}, { timeout: startupLimitMs });
+	const startup = await ready.jsonValue();
+	console.error(`Entered the room after ${Math.round(startup)} ms`);
 	await page.waitForFunction(() => performance.getEntriesByName('room:house walkthrough').length > 0, {
 		polling: 1000,
-		timeout: 300_000,
+		timeout: walkthroughTimeoutMs,
 	});
 	const result = await page.evaluate(() => performance.getEntriesByName('room:house walkthrough').at(-1).detail);
 	const display = await page.evaluate(() => ({ width: innerWidth, height: innerHeight, devicePixelRatio }));
-	console.log(JSON.stringify({ display, url: url.href, browser: await browser.version(), startupMs: startup, ...result, errors }, null, 2));
-	if (!result.passed || errors.length) process.exitCode = 1;
+	const passed = startup < startupLimitMs && result.passed && errors.length === 0;
+	console.log(JSON.stringify({
+		display, url: url.href, browser: await browser.version(),
+		startupMs: startup, startupLimitMs, ...result, errors, passed,
+	}, null, 2));
+	if (!passed) process.exitCode = 1;
 } finally {
 	await browser.close();
 }

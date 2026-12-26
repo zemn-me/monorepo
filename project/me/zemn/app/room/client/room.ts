@@ -421,6 +421,16 @@ export async function createReadingRoom(
 			if(!closed) console.warn('Room shader preparation',error);
 		});
 	}
+	function advanceFires(now: number, dt: number) {
+		const draught = updateDraught(wind, indoorWindAt(wind, windows, hearth.position), dt);
+		for(const fire of weather.fires) {
+			const level=fire.advance(heatPump.fireLit,dt,draught);
+			weather.advanceFireSmoke(fire.room,level,now,wind);
+		}
+		const fireLevel = hearth.advance(heatPump.fireLit, dt, draught);
+		weather.advanceFireSmoke('Study',fireLevel,now,wind);
+		return { draught, fireLevel };
+	}
 	function animate(now: number, frame?: XRFrame) {
 		const elapsed = (now - (lastTick ?? now)) / 1000,
 			dt = Math.min(0.06, elapsed);
@@ -488,13 +498,7 @@ export async function createReadingRoom(
 		updateShutter(displayed.kind,dt);
 		wind = windAt(date.getTime(), displayed);
 		const fanLoad = heatPump.update(displayed.temp, elapsed);
-		const draught = updateDraught(wind, indoorWindAt(wind, windows, hearth.position), dt);
-		for(const fire of weather.fires) {
-			const level=fire.advance(heatPump.fireLit,dt,draught);
-			weather.advanceFireSmoke(fire.room,level,now,wind);
-		}
-		const fireLevel = hearth.advance(heatPump.fireLit, dt, draught);
-		weather.advanceFireSmoke('Study',fireLevel,now,wind);
+		const { draught, fireLevel } = advanceFires(now, dt);
 		plants.advance(fanLoad, dt, plants.stands.map(stand => indoorWindAt(wind, windows, stand)));
 		for (const door of [clock.hood, clock.trunk])
 			if (door.advance(dt, reducedMotion.matches,sound?.hinge)) sound?.switchSound(door.group.getWorldPosition(new T.Vector3()), false);
@@ -694,6 +698,12 @@ export async function createReadingRoom(
 		if (hall && warmDoorway) {
 			// Metal can defer pipeline creation and buffer uploads until a draw.
 			// Exercise the doorway in the real render target, with its normal culling.
+			// Start the fires and smoke before preparing the materials lit by them.
+			const started = performance.now();
+			heatPump.update(weather.climate.temp, 0);
+			advanceFires(started, Math.min(.06, (started - now) / 1000));
+			lighting.animate(started);
+			updateDiffuse();
 			const position = camera.position.clone(), orientation = camera.quaternion.clone();
 			const scissor = renderer.getScissor(new T.Vector4()), clipped = renderer.getScissorTest();
 			const threshold = new T.Vector3(doorCentre, 1.62, shell.north + 0.15);
@@ -719,21 +729,24 @@ export async function createReadingRoom(
 				survey.lookAt(0,0,0);
 				await prepareView(renderer,scene,survey,shaderLifetime.signal);
 				renderer.render(scene,survey);
-				camera.lookAt(threshold.x,threshold.y,threshold.z+1);
+				// Approach from inside so the near glass handle and shadow passes draw.
+				camera.position.copy(rig.worldToLocal(new T.Vector3(doorCentre, 1.5, shell.north - 1)));
+				camera.lookAt(doorCentre, 1.1, shell.north);
+				for (const light of lights) light.shadow.needsUpdate = true;
 				renderer.render(scene,camera);
 				// Looking down over the roof misses door hardware and furniture
 				// screened by partitions. Install their vertex arrays and actual
 				// render-target pipelines from either end of each public passage.
 				for(const [level,plan] of [groundFloor,firstFloor].entries()) {
 					for(const [name,w,s,e,n] of plan.rooms) {
-						if(!['Stair','Hall','Corridor','Landing','Book passage','Drawing room','Dining room','Library','Bedroom'].includes(name)) continue;
+						if(!['Stair','Hall','Corridor','Landing','Book passage','Drawing room','Dining room','Library','Guest room','Stair gallery'].includes(name)) continue;
 						const site=libraryPoint((w+e)/2,(s+n)/2),p=toStudy(site.x,site.z);
 						const eye=new T.Vector3(p.x,1.62+(level-1)*storey,p.z);
 						camera.position.copy(rig.worldToLocal(eye.clone()));
 						weather.setPassage(true,false,eye);
 						bookcase.showLibrary(level===0,library);
-						for(const direction of [-1,1]) {
-							camera.lookAt(eye.x+(e-w>n-s ? direction : 0),eye.y,eye.z+(e-w>n-s ? 0 : direction));
+						for (const [dx, dz] of [[1,0],[-1,0],[0,1],[0,-1]] as const) {
+							camera.lookAt(eye.x + dx, eye.y, eye.z + dz);
 							renderer.render(scene,camera);
 							await yieldDuringLoad();
 							controls.signal.throwIfAborted();
