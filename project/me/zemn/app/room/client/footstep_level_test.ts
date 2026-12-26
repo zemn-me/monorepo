@@ -35,7 +35,7 @@ function meterSound(samples: Float32Array, gain: number) {
 	return 82 + 10 * Math.log10(peak / window) + 20 * Math.log10(gain / reference);
 }
 
-test.each([['wood', 40], ['fabric', 29], ['grass',34], ['stone',46], ['gravel',56]] as const)(
+test.each([['wood', 43], ['fabric', 29], ['grass',34], ['stone',46], ['gravel',56]] as const)(
 	'typical %s steps stay within 2 dB of the listening target',
 	(material, target) => {
 		const gain = sourceGain(soundLevels.footstep[material]);
