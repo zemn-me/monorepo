@@ -347,6 +347,7 @@ export async function createReadingRoom(
 	const disconnectLampBake=installLocalLampBake(renderer,scene,weather.apertureLighting,fixtureDepth);
 	const updateShutter=stormShutter(scene);
 	function restoreLighting() {
+		preparedDestinations.clear();
 		contacts.repaint();
 		weather.restoreLighting(performance.now());
 	}
@@ -384,6 +385,16 @@ export async function createReadingRoom(
 	let minute = -1;
 	const previousEye = camera.position.clone(), previousLook = camera.quaternion.clone();
 	let lastWalk = -Infinity;
+	const shaderLifetime=new AbortController();
+	const hall=scene.getObjectByName('Hall and landing');
+	const preparedDestinations=new Set<T.Object3D>();
+	function prepareDestination(root:T.Object3D|undefined){
+		if(session || !root || preparedDestinations.has(root)) return;
+		preparedDestinations.add(root);
+		void prepareView(renderer,scene,camera,shaderLifetime.signal,root).catch(error=>{
+			if(!closed) console.warn('Room shader preparation',error);
+		});
+	}
 	function animate(now: number, frame?: XRFrame) {
 		const elapsed = (now - (lastTick ?? now)) / 1000,
 			dt = Math.min(0.06, elapsed);
@@ -405,6 +416,7 @@ export async function createReadingRoom(
 		}
 		const exploring=input.houseVisible || desk.instruments.travel.value==='Grounds';
 		weather.setPassage(exploring,prints,desk.instruments.travel.value==='Grounds', input.viewer?.getWorldPosition(eyePosition));
+		if(input.upperRoom || exploring) prepareDestination(input.upperRoom?.room ?? hall);
 		// Upstairs, the solid floor hides the lending shelves completely.
 		if (!onFirstFrame) bookcase.showLibrary(exploring && input.downstairs,library,true);
 		bookcase.advance(dt, drawerMotion,sound?.hinge);
@@ -559,6 +571,7 @@ export async function createReadingRoom(
 	function close() {
 		if (closed) return;
 		closed = true;
+		shaderLifetime.abort();
 		controls.signal.removeEventListener('abort', close);
 		renderer.domElement.removeEventListener('webglcontextrestored', restoreLighting);
 		renderer.domElement.removeEventListener('webglcontextlost', workshop.releasePaintedTextures);
@@ -633,7 +646,7 @@ export async function createReadingRoom(
 		}, async () => {
 			if(session || closed) return;
 			const started=performance.now();
-			await prepareView(renderer,scene,camera,controls.signal);
+			await prepareView(renderer,scene,camera,shaderLifetime.signal);
 			performance.measure('room:entrance shader preparation',{start:started});
 		});
 		performance.measure('room:study reflections', { start: reflectionsStarted });

@@ -3,7 +3,7 @@ import * as T from 'three';
 // compileAsync visits hidden descendants too. Submit only drawables for this
 // camera and use the actual scene for lights, fog and environment defines.
 export async function prepareView(renderer:T.WebGLRenderer, scene:T.Scene, camera:T.Camera,
-	signal:AbortSignal) {
+	signal:AbortSignal, root:T.Object3D=scene) {
 	if(!renderer.extensions.has('KHR_parallel_shader_compile')) return;
 	signal.throwIfAborted();
 	scene.updateMatrixWorld();
@@ -12,7 +12,7 @@ export async function prepareView(renderer:T.WebGLRenderer, scene:T.Scene, camer
 		new T.Matrix4().multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse),
 		camera.coordinateSystem,camera.reversedDepth);
 	const visible:T.Object3D[]=[];
-	scene.traverseVisible(object=>{
+	root.traverseVisible(object=>{
 		if(!(object instanceof T.Mesh || object instanceof T.Line || object instanceof T.Points || object instanceof T.Sprite)) return;
 		if(!camera.layers.test(object.layers)) return;
 		const material=object.material;
