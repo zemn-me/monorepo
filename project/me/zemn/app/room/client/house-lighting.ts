@@ -201,9 +201,9 @@ export const fixtureGrid={west:-12,bottom:-4,south:-12,columns:160,levels:32,row
 export const diffuseGrid={west:fixtureGrid.west,south:fixtureGrid.south,bottom:fixtureGrid.bottom,
 	width:fixtureGrid.columns*4/fixtureGrid.scale,depth:fixtureGrid.rows*4/fixtureGrid.scale,
 	height:Math.max(fixtureGrid.levels*4/fixtureGrid.scale,Math.ceil(tower.deck+tower.radius+1-fixtureGrid.bottom))};
-// Wall receivers are sampled in two dimensions at 25 mm pitch. The same
+// Wall receivers are sampled in two dimensions at 12.5 mm pitch. The same
 // plan places each lightmap in the baker and in the fragment shader.
-export const stairWallScale=40;
+export const stairWallScale=80;
 const stairWallInset=.07;
 export const stairWalls=groundFloor.rooms.filter(([name])=>name==='Stair' || name==='Back stair')
 	.flatMap(([room,w,s,e,n])=>[0,1,2,3].map(side=>{
@@ -245,9 +245,9 @@ export function diffuseTransportShader(packedRow:number,installed:boolean,bakeLe
 export function fixtureShadowShader(packedRow:number,installed:boolean,bakeLength=0) {
 	const g=fixtureGrid;
 	return diffuseTransportShader(packedRow,installed,bakeLength)+`
-	// Filter the unpacked visibility bits across the receiving surface. Keep
-	// the normal coordinate in the receiver's cell so thin walls stay opaque.
-	struct FixtureShadow { ivec4 masks; vec2 blend; };
+	// Four vertices of the enclosing tetrahedron interpolate visibility in
+	// all three dimensions, including where a curved receiver turns a corner.
+	struct FixtureShadow { ivec4 masks; vec4 weights; };
 	int brickHeader(ivec3 cell){
 		if(any(lessThan(cell,ivec3(0))) || any(greaterThanEqual(cell,ivec3(${4*g.columns},${4*g.levels},${4*g.rows}))))return 0;
 		ivec3 brick=cell/4;
@@ -260,26 +260,36 @@ export function fixtureShadowShader(packedRow:number,installed:boolean,bakeLengt
 	}
 	FixtureShadow blockedFixtures(vec3 p,vec3 n){
 		${installed ? `vec3 at=(p-vec3(${g.west}.,${g.bottom}.,${g.south}.))*${g.scale}.;
-		vec3 norm=abs(n);
-		ivec3 u=norm.x>=norm.y && norm.x>=norm.z ? ivec3(0,1,0) : ivec3(1,0,0);
-		ivec3 v=norm.z>norm.x && norm.z>=norm.y ? ivec3(0,1,0) : ivec3(0,0,1);
-		at-=.5*vec3(u+v);
-		ivec3 cell=ivec3(floor(at));
-		vec2 blend=vec2(dot(fract(at),vec3(u)),dot(fract(at),vec3(v)));
+		vec3 centered=at-.5;
+		ivec3 cell=ivec3(floor(centered));
+		vec3 f=fract(centered);
+		// Keep axis-aligned walls on their own side of the masonry. Ease
+		// toward this restriction only as the normal approaches a grid axis.
+		vec3 width=max(vec3(.00001),1.-smoothstep(vec3(.95),vec3(1.),abs(n)));
+		f=clamp((f-.5)/width+.5,0.,1.);
+		// Walk from 000 to 111 in descending fractional-coordinate order.
+		// Adjacent tetrahedra agree exactly on their shared triangular face.
+		ivec3 first=f.x>=f.y && f.x>=f.z ? ivec3(1,0,0) :
+			(f.y>=f.z ? ivec3(0,1,0) : ivec3(0,0,1));
+		ivec3 last=f.z<=f.x && f.z<=f.y ? ivec3(0,0,1) :
+			(f.y<=f.x ? ivec3(0,1,0) : ivec3(1,0,0));
+		ivec3 second=1-last;
+		float high=dot(f,vec3(first)),low=dot(f,vec3(last));
+		float mid=dot(f,vec3(second-first));
+		vec4 weights=vec4(1.-high,high-mid,mid-low,low);
 		int h=brickHeader(cell);
 		ivec3 local=cell&3;
-		bool edgeU=dot(vec3(local),vec3(u))==3.;
-		bool edgeV=dot(vec3(local),vec3(v))==3.;
-		if(!edgeU && !edgeV && h>=0)return FixtureShadow(ivec4(h),blend);
-		int hu=edgeU ? brickHeader(cell+u) : h;
-		int hv=edgeV ? brickHeader(cell+v) : h;
-		int huv=edgeU && edgeV ? brickHeader(cell+u+v) : (edgeU ? hu : hv);
-		return FixtureShadow(ivec4(cellMask(h,cell),cellMask(hu,cell+u),
-			cellMask(hv,cell+v),cellMask(huv,cell+u+v)),blend);` : 'return FixtureShadow(ivec4(0),vec2(0.));'}
+		bool sameBrick=all(lessThan(local,ivec3(3)));
+		if(sameBrick && h>=0)return FixtureShadow(ivec4(h),weights);
+		ivec3 b=cell+first,c=cell+second,d=cell+1;
+		return FixtureShadow(ivec4(cellMask(h,cell),
+			cellMask(any(greaterThan(local+first,ivec3(3))) ? brickHeader(b) : h,b),
+			cellMask(any(greaterThan(local+second,ivec3(3))) ? brickHeader(c) : h,c),
+			cellMask(sameBrick ? h : brickHeader(d),d)),weights);` : 'return FixtureShadow(ivec4(0),vec4(1.,0.,0.,0.));'}
 	}
 	float fixtureVisibility(FixtureShadow shadow,int bit){
 		vec4 visible=vec4(ivec4(1)-((shadow.masks>>bit)&1));
-		return mix(mix(visible.x,visible.y,shadow.blend.x),mix(visible.z,visible.w,shadow.blend.x),shadow.blend.y);
+		return dot(visible,shadow.weights);
 	}
 	`;
 }
@@ -577,7 +587,7 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 	vec4 wallLight;
 	vec4 wallCoverage(int offset,int i){
 		int v=int(shadowRecord(offset+i/2))>>((i%2)*12);
-		return vec4(ivec4(v,v>>3,v>>6,v>>9)&7)*.25;
+		return vec4(ivec4(v,v>>3,v>>6,v>>9)&7)/7.;
 	}
 	vec4 sampleStairWall(int offset,ivec2 size,vec2 metres){
 		vec2 uv=clamp(metres*${stairWallScale}.-.5,vec2(0.),vec2(size-1));

@@ -206,6 +206,12 @@ for(const {source,orbit} of emitters){
 process.stdout.write(Buffer.from(new Int32Array([...metadata,emitters.length]).buffer));
 // Integrate the apparent luminous disc from each plaster sample. The ray
 // starts just proud of the finish so the wall cannot shadow itself.
+// Equal-area strata over the luminous disc. Compute the pattern once for
+// the whole bake. The three-bit coverage field stores all eight outcomes.
+const disc=Array.from({length:7},(_,i)=>{
+	const r=Math.sqrt((i+.5)/7),angle=i*Math.PI*(3-Math.sqrt(5));
+	return [r*Math.cos(angle),r*Math.sin(angle)];
+});
 for(const wall of stairWalls) {
 	const room=groundFloor.rooms.find(([name])=>name===wall.room);
 	const index=rooms.findIndex(r=>r[0]===room[1] && r[1]===room[2] && r[4]===0);
@@ -229,10 +235,10 @@ for(const wall of stairWalls) {
 			// The stair pendants are 290 mm across; bracket globes are 193 mm.
 			const radius=slot===0 ? .145 : .0965;
 			let clear=0;
-			for(let i=0;i<4;i++){
+			for(const [u,v] of disc){
 				ray.origin.copy(receiver);
-				ray.direction.copy(centre).addScaledVector(across,(i&1 ? radius : -radius)*.5)
-					.addScaledVector(up,(i&2 ? radius : -radius)*.5).sub(receiver);
+				ray.direction.copy(centre).addScaledVector(across,u*radius)
+					.addScaledVector(up,v*radius).sub(receiver);
 				const d=ray.direction.lengthSq();
 				ray.direction.normalize();
 				if(!blocked(d)) clear++;
