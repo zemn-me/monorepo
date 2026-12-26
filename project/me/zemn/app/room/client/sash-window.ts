@@ -20,7 +20,7 @@ export function buildSashWindow(
 	frame.position.set(opening.x, windowSill, opening.z);
 	frame.rotation.y = opening.yaw;
 	scene.add(frame);
-	const stone = mat(0xb6a387, { roughness: 0.91 });
+	const stone = soundsLike(mat(0xb6a387, { roughness: 0.91 }), 'stone');
 	const iron = soundsLike(mat(0x393831, { metalness: 0.52, roughness: 0.61 }), 'metal');
 	const lead = soundsLike(mat(0x5b5953, { metalness: 0.42, roughness: 0.7 }), 'metal');
 	const height = windowHead - windowSill;

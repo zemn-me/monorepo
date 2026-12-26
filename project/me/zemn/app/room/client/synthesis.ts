@@ -181,6 +181,14 @@ const tapProfiles: Record<
 		contactTime: 0.005,
 		level: 0.28,
 	},
+	stone: {
+		// A finger on bedded masonry excites a brief contact tick. The
+		// surrounding wall damps the low modes that ring in a timber frame.
+		modes: [[790, 0.004, 0.19], [2180, 0.0025, 0.12]],
+		cutoff: 3900,
+		contactTime: 0.0018,
+		level: 0.52,
+	},
 	solid: {
 		modes: [
 			[380, 0.017, 0.33],

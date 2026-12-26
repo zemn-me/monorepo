@@ -25,7 +25,7 @@ export const soundLevels = {
 	tap: {
 		fabric: level(19, -59.4), drapery: level(27, -23.4),
 		leather: level(28, -46.9), paper: level(31, -43.3),
-		plaster: level(35, -39.7), solid: level(38, -37.1),
+		plaster: level(35, -39.7), stone: level(36, -40.7), solid: level(38, -37.1),
 		wood: level(40, -32.4), glass: level(42, -27), metal: level(44, -27.5),
 	} satisfies Record<ContactMaterial, SoundLevel>,
 	// Approximate one-metre source levels from Beason (2020), p. 56,
