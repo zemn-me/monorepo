@@ -2209,8 +2209,24 @@ test('each strike lip faces the approaching leaf and meets the sloped face of it
 		// hits brass on its slope so continued closure pushes the bolt inward.
 		const nose=(sign:number)=>Math.max(...section.filter(p=>sign*p.z>.005).map(p=>p.x));
 		expect(nose(approach)-nose(-approach)).toBeGreaterThan(.008);
-		door.toggle();
+		const normals=bolt.geometry.getAttribute('normal');
+		const bevel=Array.from({length:normals.count},(_,i)=>new T.Vector3().fromBufferAttribute(normals,i))
+			.find(n=>n.x>.25 && Math.abs(n.z)>.25)!;
 		door.advance(2);
+		door.toggle();
+		let compression=0;
+		for(let i=0;i<480;i++) {
+			const moving=door.advance(1/240);
+			const toStrike=keeper.getWorldPosition(new T.Vector3()).sub(bolt.getWorldPosition(new T.Vector3()));
+			if(toStrike.length()>.08) {
+				expect(bolt.position.x).toBeCloseTo(0,6);
+				expect(bevel.clone().transformDirection(bolt.matrixWorld).dot(toStrike.normalize())).toBeGreaterThan(0);
+			}
+			compression=Math.max(compression,-bolt.position.x);
+			if(!moving) break;
+		}
+		expect(compression).toBeGreaterThan(.005);
+		expect(bolt.position.x).toBeCloseTo(0,6);
 	}
 });
 
