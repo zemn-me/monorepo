@@ -15,7 +15,7 @@ import * as T from 'three';
 import { type HouseWindow, openCourt, yardStore, courtLevel, cellarStair, hallChimney, axis, hallBay, backStair, eastWing, gardenFront, hallWidth, passage, mainStair, attic, bath, houseOrigin, firstFloor, groundFloor, partitions, storey, tower } from './country-house-plan.js';
 import { batchRigidParts } from './rigid-parts.js';
 
-export function buildHousePartitions(house: T.Group, plaster: T.Material, timber: T.Material, walnut?:T.Texture,windows?:ReadonlyMap<string,HouseWindow[]>,finish:FinishPartitions=joinPartitions) {
+export function buildHousePartitions(house: T.Group, plaster: T.Material, timber: T.Material, walnut?:T.Texture,windows?:ReadonlyMap<string,HouseWindow[]>,finish:FinishPartitions=joinPartitions,bathroomPlate?:T.Texture) {
 	const fabric = new T.Group();
 	fabric.name = 'Hall and landing';
 	const sightlines=new ChamberPartitions();
@@ -53,6 +53,10 @@ export function buildHousePartitions(house: T.Group, plaster: T.Material, timber
 	const doorBrass=new T.MeshStandardMaterial({color:0xb99a61,roughness:0.27,metalness:0.65});
 	soundsLike(doorOak,'wood');
 	soundsLike(doorBrass,'metal');
+	const plateFace=doorBrass.clone();
+	plateFace.map=bathroomPlate ?? null;
+	const plateGeometry=new T.BoxGeometry(.17,.045,.004);
+	const inscriptionGeometry=new T.PlaneGeometry(.17,.045);
 	const upperPanel=raisedDoorPanel(0.371,0.826);
 	const lowerPanel=raisedDoorPanel(0.371,0.79);
 	const hingeKnuckle=new T.CylinderGeometry(.005,.005,.017,12);
@@ -126,6 +130,19 @@ export function buildHousePartitions(house: T.Group, plaster: T.Material, timber
 			pull.position.set(x,1.021,z);
 			pull.rotation.y=vertical ? -side*Math.PI/2 : side<0 ? Math.PI : 0;
 			leaf.add(pull);
+		}
+		// All three washroom entrances open off circulation to their south.
+		// Mount on the lock-side raised field, where both screws find wood.
+		if(name==='Corridor / Lavatory' || leaf.userData.washroom) {
+			const [x,z]=point(.7635,-.018);
+			const plate=new T.Mesh(plateGeometry,doorBrass);
+			plate.name='Bathroom door plate';
+			plate.position.set(x,1.56,z);
+			const inscription=new T.Mesh(inscriptionGeometry,plateFace);
+			inscription.rotation.y=Math.PI;
+			inscription.position.z=-.0021;
+			plate.add(inscription);
+			leaf.add(plate);
 		}
 		batchRigidParts(leaf);
 		const [dx,dz]=point(1.064,into*.025);

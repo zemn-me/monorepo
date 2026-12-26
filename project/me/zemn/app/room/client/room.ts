@@ -6,6 +6,7 @@ import { measureRefresh, walkingPixelRatio } from './frame-budget.js';
 import { prepareHouseStone } from './garden-entrance.js';
 import { annualCases, annualRun, displayRack, libraryScreen, passage, wingWidth, libraryCase, libraryPoint, fromStudy, placeAroundStudy, storey, studyYaw, toStudy } from './country-house-plan.js';
 import { buildObservatory, stormShutter } from './observatory.js';
+import { bathroomPlateFace } from './house-door.js';
 import { buildBathroom } from './bathroom.js';
 import { visitorLayer } from './visitor-layer.js';
 import { createLetterEditor } from './letter-editor.js';
@@ -337,7 +338,7 @@ export async function createReadingRoom(
 		windows,
 		targets,
 		orchardSpecimen,
-		{ washrooms:[lavatory.room,bathroom.room], houseBake:partitionData && readPartitionBake(partitionData), fixtureDepth, wallPaper:chamberPaper(surface), walnut: oak, grass: grass!, path: path!, grassNormal: grassNormal!, pathNormal: pathNormal!, boards: boards!, slate: slate!, stone: stone!, wood: wood!,
+		{ washrooms:[lavatory.room,bathroom.room], houseBake:partitionData && readPartitionBake(partitionData), fixtureDepth, wallPaper:chamberPaper(surface), bathroomPlate:surface(544,144,bathroomPlateFace).texture, walnut: oak, grass: grass!, path: path!, grassNormal: grassNormal!, pathNormal: pathNormal!, boards: boards!, slate: slate!, stone: stone!, wood: wood!,
 			brick: brick!, brickNormal: brickNormal!, fields: fields!, hay: hay!, fieldwork: fieldwork!, haycut: haycut!, lunarAlbedo: lunarAlbedo!, bankStone: bankStone!, bankStoneNormal: bankStoneNormal!, woodland: { bare: bare!, leaf: leaf!, thorn: thornLeaves! } }
 	);
 	sound?.setAcousticRooms(weather.acousticRooms,weather.wallLoss);
