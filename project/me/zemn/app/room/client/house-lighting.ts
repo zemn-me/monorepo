@@ -3,13 +3,13 @@ import { caustics, reed } from './reed-optics.js';
 import { estateLamps } from './estate-lanterns.js';
 import { electricFittings } from './period-bulbs.js';
 import { DataTexture, FloatType, RGBAFormat } from 'three';
-import { washroomPlans, attic, backStair, bath, tower, hallAperture, type HouseWindow, toStudy, studySite, hallChimney, hallBay, hallBayPlanes, openCourt, yardStore, passage, libraryScreen, libraryPartition, readingTable, wingWidth, courtLevel, drawingTeaTable, westStack, axis, gardenFront, firstFloor, groundFloor, houseOrigin, storey } from './country-house-plan.js';
+import { wallPlate, washroomPlans, attic, backStair, bath, tower, hallAperture, type HouseWindow, toStudy, studySite, hallChimney, hallBay, hallBayArch, hallBayGlazingInset, hallBayPlanes, openCourt, yardStore, passage, libraryScreen, libraryPartition, readingTable, wingWidth, courtLevel, drawingTeaTable, westStack, axis, gardenFront, firstFloor, groundFloor, houseOrigin, storey } from './country-house-plan.js';
 
 // The lamp positions drive both the visible pendants and the pool of
 // light below each one. Repeated runs share a single lighting calculation.
 export function pendantRun(name:string,width:number,depth:number) {
 	if(name==='Study' || openCourt(name)) return;
-	const ceiling=yardStore(name) ? 2.93-courtLevel : name==='Hall' ? 5.76 : name==='Stair' ? 5.71 :
+	const ceiling=yardStore(name) ? 2.93-courtLevel : name==='Hall' ? wallPlate-.18 : name==='Stair' ? 5.71 :
 		name==='Stair gallery' || name==='Book passage' ? 2.53 :
 		name==='Landing' ? 2.59 : name==='Back stair' ? 4.89 :
 		['Guest room','Dressing room','East bedroom','Nursery','Linen'].includes(name) ? 2.59 : 2.95;
@@ -17,9 +17,9 @@ export function pendantRun(name:string,width:number,depth:number) {
 	const along=width>=depth;
 	const span=along ? width : depth;
 	const count=Math.max(1,Math.round(span/5.1));
-	const x=name==='Back stair' ? backStair.east-backStair.west-1.61 : name==='Hall' ? 5 : width/2;
-	const z=name==='Back stair' ? 1.71 : name==='Landing' ? 2.84 : depth/2;
-	const height=ceiling-(name==='Back stair' ? 0.19 : name==='Hall' ? 1.76 : name==='Stair' ? 0.46 : ceiling<2.75 ? 0.18 : 0.52);
+	const x=name==='Back stair' ? backStair.east-backStair.west-1.61 : name==='Hall' ? width-2.17 : width/2;
+	const z=name==='Back stair' ? 1.71 : name==='Hall' ? 4.04 : name==='Landing' ? 2.84 : depth/2;
+	const height=ceiling-(name==='Back stair' ? 0.19 : name==='Hall' ? .43 : name==='Stair' ? 0.46 : ceiling<2.75 ? 0.18 : 0.52);
 	return {ceiling,height,x,z,count:name==='Hall' || name==='Back stair' ? 1 : count,along,span};
 }
 
@@ -29,11 +29,13 @@ export const dressingMirrorInset=.37;
 
 export const hearthLamp={span:1.27,height:1.6,projection:0.09};
 export const hearthMount={inset:0.67,diningCentre:5.9,westScale:0.67,westHeight:0.97};
-// The opal drop is centred over the pedestal table. The two small
-// brackets project from the bay-facing stone faces of the arch piers.
-export const bayDrop={east:axis,north:gardenFront-1,height:2.10};
+// The lantern hangs high against the third tier of windows in the gallery
+// photograph. Its light and the table underneath share one survey axis.
+export const bayTable={east:axis,north:gardenFront-1,span:2.16,depth:1.12,top:.76,
+	chairAlong:.58,chairAcross:.81,endChair:1.38};
+export const bayDrop={east:bayTable.east,north:bayTable.north,height:3.78};
 export const bayBrackets=[-1,1].map(side=>({
-	east:axis+side*2.73,back:5.325-.63/2,north:5.325-.63/2-.24,height:1.93,
+	east:axis+side*(3+hallBayArch.intrados)/2,back:hallBayArch.orielFace-.011,north:hallBayArch.orielFace-.251,height:1.93,
 }));
 export const dresserCentre=3.32;
 export const dresserLights=[-0.96,0.96] as const;
@@ -55,7 +57,7 @@ export function tableLampPower(upwardCosine:number) {
 export function tableLamps(name:string,width:number,depth:number):readonly (readonly [number,number])[] {
 	switch(name) {
 		case 'Drawing room':return [[width/2+1.56,westStack.north+1.65],[2.1,3.11]];
-		case 'Hall':return [[2.87,3.2],[7.13,3.2],[width-0.92,5.39]];
+		case 'Hall':return [[.49,3.88],[width-.92,5.39]];
 		case 'Library':return [[width/2,readingTable+0.395]];
 		case 'Book passage':return [[1.16,depth/2-0.68]];
 		case 'Corridor':return [[26.2-wingWidth,0.65],[33.91-wingWidth,0.65]];
@@ -76,7 +78,7 @@ export const roofLamps=[
 	{east:tower.east-attic.width/2+0.13,north:attic.north-0.82,height:attic.floor+1.26,angle:-Math.PI/2},
 ] as const;
 export const backStairLight=[backStair.east-backStair.west-0.36,2.81,4.02] as const;
-export const stairLights=[[0.32,2.91,4.88],[3.64,2.13,3.51],[1.73,2.415,1.77]] as const;
+export const stairLights=[[0.32,2.91,4.88],[2.64,4.58,passage-gardenFront-.33],[1.73,2.415,1.77]] as const;
 
 // Feed Three's area-light BRDF from the window belonging to the surface.
 function chamberApertures(windows:ReadonlyMap<string,HouseWindow[]>, roomSources:readonly number[], rooms:readonly number[][]) {
@@ -316,7 +318,10 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 		const facets=(ray:string)=>hall ? hallBay.slice(1).map(([x,z],i)=>{
 			const [a,b]=hallBay[i]!;
 			const width=Math.hypot(x-a,z-b);
-			return `bayLight(vec3(${f(axis+(a+x)/2)},3.13,${f(gardenFront+(b+z)/2)})-p,${ray},vec2(${f((x-a)/width)},${f((z-b)/width)}),${f(width*0.5-0.16)})`;
+			const normal=hallBayPlanes[i]!;
+			const centreX=axis+(a+x)/2+normal.east*hallBayGlazingInset;
+			const centreZ=gardenFront+(b+z)/2+normal.north*hallBayGlazingInset;
+			return `bayLight(vec3(${f(centreX)},3.14,${f(centreZ)})-p,${ray},vec2(${f((x-a)/width)},${f((z-b)/width)}),${f(width*0.5-0.16)})`;
 		}) : [];
 		if(hall) hallBeam=facets('sun').join('+') || '0.';
 		const firstFixture=fixtureData.length/4;
@@ -527,17 +532,20 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 			occlusion*=0.62+0.38*nearBay;
 			if(base<0.09 && p.z<7. && n.y>0.9) {
 				// Stone mullions and the table intercept sunlight entering the bay.
-				vec2 feet=p.xz-vec2(18.,3.6);
-				vec2 onTable=feet+sun.xz*0.75/max(0.1,sun.y);
-				float margin=length(onTable)-0.748;
+				vec2 feet=p.xz-vec2(${f(bayTable.east)},${f(bayTable.north)});
+				vec2 radii=vec2(${f(bayTable.span/2)},${f(bayTable.depth/2)});
+				vec2 onTable=feet+sun.xz*${f(bayTable.top)}/max(0.1,sun.y);
+				float margin=(length(onTable/radii)-1.)*radii.y;
 				beam*=smoothstep(-0.048,0.072,margin);
 				// The table also masks a solid angle of skylight directly below it.
-				occlusion*=0.54+0.46*smoothstep(0.19,0.94,length(feet));
-				vec2 chair=abs(feet+sun.xz*0.47/max(0.1,sun.y))-vec2(1.072,0.092);
-				beam*=smoothstep(0.16,0.26,max(abs(chair.x),abs(chair.y)));
-				// Diffuse contact stays under the seat as direct sunlight moves.
-				vec2 seat=feet-sign(feet.x)*vec2(1.072,0.092);
-				occlusion*=0.53+0.47*smoothstep(0.10,0.46,length(seat));
+				occlusion*=0.54+0.46*smoothstep(.32,1.24,length(feet/radii));
+				vec2 seatPair=vec2(${f(bayTable.chairAlong)},${f(bayTable.chairAcross)});
+				vec2 endSeat=vec2(${f(bayTable.endChair)},0.);
+				vec2 projected=abs(feet+sun.xz*.47/max(.1,sun.y));
+				vec2 side=abs(projected-seatPair),end=abs(projected-endSeat);
+				beam*=smoothstep(.17,.25,min(max(side.x,side.y),max(end.x,end.y)));
+				float underSeat=min(length(abs(feet)-seatPair),length(abs(feet)-endSeat));
+				occlusion*=.53+.47*smoothstep(.10,.46,underSeat);
 			}
 			wash+=0.21*nearBay;
 			}
@@ -617,7 +625,7 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 		vec3 hit=t*sun-d;
 		float x=abs(dot(tangent,hit.xz));
 		float y=abs(hit.y);
-		float clear=min(min(x-0.074,halfWidth-x),min(2.33-y,abs(mod(y+0.585,1.17)-0.585)-0.038));
+		float clear=min(min(x-.063,halfWidth-x),min(2.33-y,abs(mod(y+0.585,1.17)-0.585)-.045));
 		float blur=0.019+0.011*t;
 		return smoothstep(-blur,blur,clear);
 	}

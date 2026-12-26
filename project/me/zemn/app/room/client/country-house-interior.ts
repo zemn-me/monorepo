@@ -12,7 +12,7 @@ import { furnishHouse, joineryFinish } from './country-house-furnishings.js';
 import { doorway } from './doorway.js';
 import { masonryDepth, partitionThickness } from './room-dimensions.js';
 import * as T from 'three';
-import { type HouseWindow, openCourt, yardStore, courtLevel, cellarStair, hallChimney, axis, hallBay, backStair, eastWing, gardenFront, hallWidth, passage, mainStair, attic, bath, houseOrigin, firstFloor, groundFloor, partitions, storey, tower } from './country-house-plan.js';
+import { type HouseWindow, wallPlate, openCourt, yardStore, courtLevel, cellarStair, hallChimney, axis, hallBay, backStair, eastWing, gardenFront, hallWidth, passage, mainStair, stairCrossHead, balconyRunner, stairRise, stairBalconyHeight, attic, bath, houseOrigin, firstFloor, groundFloor, partitions, storey, tower } from './country-house-plan.js';
 import { batchRigidParts } from './rigid-parts.js';
 
 export function buildHousePartitions(house: T.Group, plaster: T.Material, timber: T.Material, walnut?:T.Texture,windows?:ReadonlyMap<string,HouseWindow[]>,finish:FinishPartitions=joinPartitions,bathroomPlate?:T.Texture) {
@@ -158,11 +158,17 @@ export function buildHousePartitions(house: T.Group, plaster: T.Material, timber
 	const boards=new T.MeshStandardMaterial({roughness:0.47,color:0x79513a});
 	boards.customProgramCacheKey=()=>'hall-oak-boards';
 	boards.onBeforeCompile=shader=>{
-		shader.fragmentShader=shader.fragmentShader.replace('#include <color_fragment>', `
-			#include <color_fragment>
+		// Each length takes a different cut from the same grain used for the study.
+		// World coordinates keep the boards continuous across the faceted bay.
+		shader.fragmentShader=shader.fragmentShader.replace('#include <map_fragment>', `
 			vec3 floorPos=cameraPosition-(vec4(vViewPosition,0.)*viewMatrix).xyz;
 			vec2 course=floorPos.xz*vec2(5.6,0.47);
 			course.y+=fract(floor(course.x)*0.38197);
+			#ifdef USE_MAP
+				vec2 cut=fract(floor(course)*vec2(.618,.381));
+				vec2 grainUv=floorPos.zx*vec2(.57,.78);
+				diffuseColor*=textureGrad(map,grainUv+cut,dFdx(grainUv),dFdy(grainUv));
+			#endif
 			vec2 seam=abs(fract(course)-0.5);
 			float grain=sin(231.0*floorPos.x+sin(floorPos.z*2.2)+sin(61.0*floorPos.x));
 			float variation=fract(dot(floor(course),vec2(0.382,0.734)));
@@ -178,8 +184,8 @@ export function buildHousePartitions(house: T.Group, plaster: T.Material, timber
 		`);
 	};
 	const floors: {east:number; north:number; halfWidth:number; halfDepth:number; top:number}[]=[];
-	function floor(east:number,y:number,north:number,w:number,h:number,d:number,gap=0) {
-		block(boards,east,y,north,w,h,d);
+	function floor(east:number,y:number,north:number,w:number,h:number,d:number,gap=0,finish:T.Material=boards) {
+		block(finish,east,y,north,w,h,d);
 		if(w>0.1 && d>0.1) sightlines.deck(east-w/2,north-d/2,east+w/2,north+d/2,y);
 		floors.push({east,north,halfWidth:w/2+gap,halfDepth:d/2+gap,top:y+h/2});
 	}
@@ -222,105 +228,108 @@ export function buildHousePartitions(house: T.Group, plaster: T.Material, timber
 	for(const y of [0.09,0.861,2.48])
 		block(timber,eastWing,storey+y,(passage+gardenFront)/2,0.184,y<0.2 ? 0.158 : 0.053,span);
 	function stairOverlook() {
-		// The upper flight looks into the double-height hall. One parapet
-		// runs from the top steps across the landing, below the iron screen.
-		const overlook=stair[3], start=7.26, end=11.32;
-		const ironwork=new T.MeshStandardMaterial({roughness:0.48,color:0x292722});
-		const mortar=new T.MeshStandardMaterial({color:0x806b55});
-		const ashlar=limestone(0xc6ab84);
-		const pale=limestone(0xd7be98);
-		for(const [lo,hi] of [[gardenFront,start],[end,passage]] as const) {
-			// There is no intermediate floor slab to close the wall here.
-			block(plaster,overlook,storey+1.245,(lo+hi)/2,0.14,2.87,hi-lo);
-			for(const y of [0.09,0.861]) block(timber,overlook,storey+y,(lo+hi)/2,0.184,y===0.09 ? 0.158 : 0.053,hi-lo);
+		// Weaver fig. 52. The two outer openings are doors. The one between
+		// them is a balustraded light through the screen beneath the landing.
+		const line=stair[3], south=mainStair.screenDoor, north=10;
+		const centre=(south+north)/2, railStart=centre-1.18, railEnd=centre+1.18;
+		const landing=stairBalconyHeight, hand=landing+1.01;
+		const ironwork=new T.MeshStandardMaterial({roughness:.42,metalness:.46,color:0x322e29});
+		const mortar=new T.MeshStandardMaterial({color:0x8b7f6e});
+		const ashlar=limestone(0xc6b69b), pale=limestone(0xd5c7ae);
+		function course(bottom:number,top:number,a:number,b:number,row:number) {
+			// Full-depth dressed blocks and thin continuous mortar beds can be
+			// seen from the stair side as well as through the ground-floor arcade.
+			block(mortar,line,(bottom+top)/2,(a+b)/2,.267,top-bottom,b-a);
+			let left=a;
+			while(left<b-0.006) {
+				const right=Math.min(b,left+(left===a && row%2 ? .42 : .84));
+				block((row+Math.floor(left*6))%5 ? ashlar : pale,line,(bottom+top)/2,(left+right)/2,
+					.283+(row%3)*.002,top-bottom-.005,right-left-.005);
+				left=right;
+			}
 		}
-		const mid=(start+end)/2;
-		block(ashlar,overlook,storey-0.071,mid,0.388,0.26,end-start+0.18);
-		block(ironwork,overlook,storey+0.161,mid,0.048,0.044,end-start);
-		block(timber,overlook,storey+1.026,mid,0.102,0.068,end-start+0.14);
-		block(plaster,overlook,storey+2.51,mid,0.14,0.342,end-start);
-		block(pale,overlook,storey+2.331,mid,0.29,0.158,end-start+0.57);
-		for(let j=0;j<=32;j++) {
-			const at=start+(end-start)*j/32;
-			const post=j%8===0;
-			block(ironwork,overlook,storey+(post ? 0.59 : 0.52),at,post ? 0.071 : 0.022,post ? 1.12 : 0.96,post ? 0.071 : 0.022);
-			for(const y of [0.232,0.905]) block(ironwork,overlook,storey+y,at,0.053,0.054,0.054);
-			// Paired lozenges echo the library fender tiles in forged strip.
-			if(j%2===1) for(const sign of [-1,1]) for(const end of [-1,1])
-				block(ironwork,overlook,storey+0.566+end*0.117,at+sign*0.053,0.016,0.258,0.013).rotation.x=sign*end*0.43;
-			if(post) block(timber,overlook,storey+1.173,at,0.095,0.066,0.095);
+		const sill=.82, lintel=1.94, doorHead=2.19;
+		for(const [row,[bottom,top]] of ([[0,.29],[.29,.56],[.56,sill],[sill,1.1],[1.1,1.37],
+			[1.37,1.65],[1.65,lintel],[lintel,doorHead],[doorHead,landing]] as const).entries()) {
+			if(bottom>=doorHead) course(bottom,top,gardenFront,passage,row);
+			else {
+				course(bottom,top,gardenFront,south-.58,row);
+				course(bottom,top,north+.58,passage,row);
+				if(bottom>=sill && bottom<lintel) {
+					course(bottom,top,south+.58,centre-.78,row);
+					course(bottom,top,centre+.78,north-.58,row);
+				} else course(bottom,top,south+.58,north-.58,row);
+			}
 		}
-		for(const n of [start-0.135,end+0.135]) {
-			for(let i=0;i<7;i++) block(i%3===2 ? ashlar : pale,overlook,storey+0.16+0.332*i,n,0.222,0.327,0.272);
+		const footing=.086;
+		for(const [a,b] of [[gardenFront,railStart],[railEnd,passage]] as const) {
+			for(let row=0;row<3;row++)
+				course(landing+row*.30,landing+(row+1)*.30,a,b,row);
+			block(pale,line,landing+.947,(a+b)/2,.34,.094,b-a+.012);
+			block(ashlar,line,hand,(a+b)/2,.378,.032,b-a+.03);
 		}
-		// Fig. 52 shows two passages and an open balustrade between them.
-		const south=mainStair.screenDoor, centre=(south+10)/2;
-		for(let course=0;course<10;course++) {
-			const y=0.148+0.298*course;
-			const between=course<3 ? [[south+0.56,9.44]] : [[south+0.56,centre-0.67],[centre+0.67,9.44]];
-			const spans=course<8 ? [[gardenFront,south-0.56],...between,[10.56,passage]] : [[gardenFront,passage]];
-			for(const [a,b] of spans as [number,number][]) {
-				block(mortar,overlook+0.115,y,(a+b)/2,0.101,0.298,b-a);
-				let left=a;
-				while(left<b) {
-					const right=Math.min(b,left+(left===a && course%2 ? 0.38 : 0.79));
-					block((course+Math.round(left*4))%5 ? ashlar : pale,overlook+0.115,y,(left+right)/2,0.127+0.006*Math.sin(37*left),0.288,right-left-0.012);
-					left=right;
+		block(pale,line,landing-footing/2,centre,.38,footing,railEnd-railStart+.02);
+		for(const h of [.09,.95]) block(ironwork,line,landing+h,centre,.047,.032,railEnd-railStart);
+		const bars=20;
+		for(let j=0;j<=bars;j++) {
+			const n=railStart+(railEnd-railStart)*j/bars;
+			const post=j===0 || j===bars;
+			const width=post ? .045 : .014;
+			block(ironwork,line,landing+.515,n,width,.98,width);
+			if(post) {
+				block(ironwork,line,hand+.022,n,.064,.068,.064).rotation.y=Math.PI/4;
+				// Forged C-scrolls are confined to the end panels of the
+				// balustrade; the central bars leave the stair fully visible.
+				for(const h of [.16,.85]) {
+					const curl=new T.Mesh(new T.TorusGeometry(.062,.006,5,20,Math.PI*1.68),ironwork);
+					curl.rotation.set(0,Math.PI/2,h<.5 ? Math.PI : 0,'YXZ');
+					curl.position.set(-line,landing+h,n+(j===0 ? .072 : -.072));
+					fabric.add(curl);
 				}
 			}
 		}
-		for(const [y,w,h] of [[2.998,0.308,0.062],[3.059,0.377,0.053],[3.134,0.419,0.099]] as const)
-			block(pale,overlook+0.065,y,(gardenFront+passage)/2,w,h,passage-gardenFront-0.18);
-		for(const h of [0.862,1.584,2.953]) {
-			const length=h<2 ? 1.58 : passage-gardenFront-0.21;
-			block(ashlar,overlook+0.081,h,h<2 ? centre : (gardenFront+passage)/2,0.336,0.032,length);
+		block(ironwork,line,hand,centre,.056,.032,railEnd-railStart);
+		block(pale,line,sill+.025,centre,.365,.05,1.65);
+		block(pale,line,lintel-.035,centre,.365,.07,1.65);
+		const urn=new T.LatheGeometry([[.094,0],[.094,.06],[.062,.08],[.057,.15],
+			[.091,.21],[.135,.29],[.14,.39],[.13,.47],[.09,.56],[.054,.64],
+			[.045,.77],[.067,.82],[.067,.85],[.055,.88],[.083,.94],[.096,1]]
+			.map(([r,h])=>new T.Vector2(r,h)),20);
+		for(const n of [centre-.47,centre,centre+.47]) {
+			const spindle=new T.Mesh(urn,pale);
+			spindle.position.set(-line,sill+.05,n);
+			spindle.scale.y=lintel-sill-.12;
+			fabric.add(spindle);
 		}
-		block(pale,overlook,0.921,centre,0.39,0.094,1.54);
-		block(pale,overlook,1.51,centre,0.39,0.112,1.54);
-		// Carved urn balusters between the two stair openings (Weaver, fig. 52).
-		const urn=new T.LatheGeometry([
-			[0.083,0],[0.083,0.039],[0.063,0.045],[0.051,0.068],[0.049,0.082],
-			[0.085,0.094],[0.101,0.134],[0.098,0.169],[0.072,0.227],[0.048,0.266],
-			[0.039,0.32],[0.039,0.363],[0.061,0.369],[0.061,0.39],[0.046,0.396],
-			[0.048,0.416],[0.081,0.445],[0.085,0.486],
-		].map(([r,h])=>new T.Vector2(r,h)),20);
-		for(let i=-2;i<=2;i++) {
-			const n=centre+i*0.26;
-			const carved=new T.Mesh(urn,pale);
-			carved.position.set(-overlook-0.142,0.968,n);
-			fabric.add(carved);
-			for(const h of [0.973,1.443]) block(ashlar,overlook+0.142,h,n,0.211,0.028,0.211);
-		}
-		for(const y of [0.921,1.51]) {
-			block(pale,overlook+0.166,y,centre,0.31,0.089,1.55);
-			block(ashlar,overlook+0.173,y+0.044,centre,0.328,0.024,1.573);
-		}
-		for(const centre of [south,10]) {
-			// Rusticated jambs continue the line of the west landing down to
-			// the stair door, without narrowing the opening through the panelling.
-			for(const n of [centre-0.783,centre+0.783]) {
-				for(let j=0;j<8;j++) block(j%3===1 ? pale : ashlar,overlook+0.211,0.144+j*0.293,n,
-					j%2 ? 0.189 : 0.198,0.288,j%2 ? 0.368 : 0.425);
-				const sign=Math.sign(n-centre);
-				for(const [lift,width] of [[0,0.071],[0.048,0.032],[0.081,0.024]] as const)
-					block(pale,overlook+0.303+lift/2,1.188,n-sign*(0.148-lift),0.05,width+2.22,width);
-				for(const y of [0.158,2.225,2.289]) block(pale,overlook+0.232,y,n,0.327,0.053,0.436);
+		for(const door of [south,north]) {
+			for(const jamb of [door-.697,door+.697]) {
+				for(let j=0;j<7;j++) block(j%3===1 ? pale : ashlar,line+.08,doorHead*(j+.5)/7,jamb,
+					j%2 ? .255 : .281,doorHead/7-.005,j%2 ? .234 : .271);
 			}
-			block(pale,overlook+0.207,2.429,centre,0.376,0.177,2.125);
-			// Stepped archivolt following the segmental head, with a recessed
-			// shadow line between its outer fillet and inner roll.
-			for(const [radius,depth,size] of [[1.71,0.347,0.026],[1.746,0.321,0.015],[1.908,0.337,0.032],[1.956,0.312,0.012]] as const) {
-				const roll=new T.Mesh(new T.TorusGeometry(radius,size,8,48,1.16),pale);
-				roll.rotation.set(0,Math.PI/2,Math.PI/2-0.58,'YXZ');
-				roll.position.set(-overlook-depth,1.07,centre);
-				fabric.add(roll);
-			}
-			for(let j=-9;j<=9;j++) {
-				const angle=j*0.065;
-				block(j%3 ? ashlar : pale,overlook+0.205,1.07+1.796*Math.cos(angle),centre+1.796*Math.sin(angle),
-					0.211,j ? 0.184 : 0.257,0.113).rotation.x=angle;
-			}
+			block(pale,line+.08,doorHead+.092,door,.32,.184,1.79);
 		}
+		// The bay-side door alone carries a segmental pediment. Its key drops
+		// across the horizontal bed of the lintel, as in the hall photograph.
+		const radius=1.19, halfAngle=.91, spring=doorHead+.18-radius*Math.cos(halfAngle);
+		for(let j=0;j<11;j++) {
+			const a=Math.PI/2-halfAngle+2*halfAngle*j/11+.0015;
+			const b=a+2*halfAngle/11-.003;
+			const arch=new T.Shape();
+			arch.absarc(0,0,radius+.132,a,b,false);
+			arch.absarc(0,0,radius,b,a,true);
+			arch.closePath();
+			const stone=new T.Mesh(new T.ExtrudeGeometry(arch,{depth:.125,bevelEnabled:false,curveSegments:12}),j%3===0 ? pale : ashlar);
+			stone.rotation.y=-Math.PI/2;
+			stone.position.set(-line-.145,spring,south);
+			fabric.add(stone);
+		}
+		for(const [r,t] of [[radius,.024],[radius+.134,.035]] as const) {
+			const roll=new T.Mesh(new T.TorusGeometry(r,t,8,40,2*halfAngle),pale);
+			roll.rotation.set(0,-Math.PI/2,Math.PI/2-halfAngle,'YXZ');
+			roll.position.set(-line-.27,spring,south);
+			fabric.add(roll);
+		}
+		block(pale,line+.19,doorHead+.094,south,.24,.29,.154);
 	}
 	stairOverlook();
 	function hallChimneypiece() {
@@ -388,7 +397,7 @@ export function buildHousePartitions(house: T.Group, plaster: T.Material, timber
 			block(iron,x+sign*1.14,storey+0.47,face-0.642+j*0.12,0.028,0.94,0.028);
 	}
 	hallChimneypiece();
-	block(plaster,(13+eastWing)/2,storey-0.105,passage,eastWing-13,0.21,0.14);
+	block(plaster,(stair[3]+eastWing)/2,storey-0.105,passage,eastWing-stair[3],0.21,0.14);
 	for(const [a,b] of [[stair[3],hallChimney.east-0.55],[hallChimney.east+0.55,eastWing]] as const)
 		block(plaster,(a+b)/2,storey+1.34,passage,b-a,2.72,0.14);
 	block(plaster,hallChimney.east,storey+2.42,passage,1.1,0.56,0.14);
@@ -424,7 +433,14 @@ export function buildHousePartitions(house: T.Group, plaster: T.Material, timber
 				if(name==='Stair gallery') {
 					ceiling(w,e-inset,s+inset,stair[2]);
 					ceiling(w,e,stair[2],n);
-				} else if(name==='Stair') ceiling(w,e,s+inset,n);
+				} else if(name==='Stair') {
+					// Share the hall soffit's underside across the open gallery screen.
+					block(plaster,(w+e)/2,wallPlate-.13,(s+n)/2,e-w,.1,n-s);
+					// Finish the short step down to the west-wing and corridor ceilings.
+					const lower=base+2.53,upper=wallPlate-.18;
+					block(plaster,w,(lower+upper)/2,(s+n)/2,.09,upper-lower,n-s);
+					block(plaster,(w+e)/2,(lower+upper)/2,n,e-w,upper-lower,.09);
+				}
 				else ceiling(w+inset,e,s,n);
 			}
 			if(level && ['Guest room','East bedroom','Dressing room','Nursery','Linen'].includes(name)) {
@@ -460,17 +476,14 @@ export function buildHousePartitions(house: T.Group, plaster: T.Material, timber
 			if(yardStore(a) && yardStore(b))
 				block(plaster,line,courtLevel/2,(low+high)/2,0.14,-courtLevel,high-low-0.14);
 			if(a==='Stair' && b==='Hall') continue; // Built as the open ashlar screen above.
-			// The return flight runs on the far side of the stairwell.
-			// Leave the upper gallery open to the half landing below.
 			if(vertical && (a==='Stair gallery' || b==='Stair gallery') && (a==='Stair' || b==='Stair')) {
-				const span=high-low, intervals=Math.ceil(span/0.14);
-				block(timber,line,base+1.01,(low+high)/2,0.095,0.075,span);
-				block(timber,line,base+0.06,(low+high)/2,0.09,0.12,span);
-				block(timber,line,base-0.095,(low+high)/2,0.14,0.19,span);
-				for(let i=0;i<=intervals;i++) {
-					const width=i===0 || i===intervals ? 0.09 : 0.04;
-					block(timber,line,base+0.53,low+span*i/intervals,width,0.92,width);
-				}
+				// The gallery meets the head of the south return. Close only
+				// the remaining drop to the ascending flight below.
+				const start=gardenFront+.14+mainStair.returnWidth,span=high-start;
+				deck(line-.07,gardenFront+.14,line,start);
+				block(timber,line,base+1.01,(start+high)/2,.064,.06,span);
+				for(let i=0,count=Math.ceil(span/.125);i<=count;i++)
+					block(timber,line,base+.5,start+span*i/count,.023,.988,.023);
 				continue;
 			}
 			if(door!==undefined && (a==='Study' || b==='Study')) {
@@ -491,7 +504,7 @@ export function buildHousePartitions(house: T.Group, plaster: T.Material, timber
 				sightlines.wall(neighbours,level,vertical,line,a,b,base+sill,base+sill+height);
 				block(plaster,vertical ? line : mid,base+sill+height/2,vertical ? mid : line,
 					vertical ? partitionThickness : b-a,height,vertical ? b-a : partitionThickness);
-				if(b-a<0.15 || (!level && line===passage && mid>13 && mid<eastWing)) return;
+				if(b-a<0.15 || (!level && line===passage && mid>stair[3] && mid<eastWing)) return;
 				const rail=(y:number,h:number,d:number)=>block(timber,vertical ? line : mid,base+y,
 					vertical ? mid : line,vertical ? d : b-a,h,vertical ? b-a : d);
 				const moulded=(mid<hallWidth && line<hallWidth) || neighbours.includes('Nursery');
@@ -679,121 +692,108 @@ export function buildHousePartitions(house: T.Group, plaster: T.Material, timber
 	// Exposed purlins follow the same slope as the plaster.
 	for(let j=1;j<5;j++) block(timber,(left+right)/2,4.855-j*drop/5,edge+j*soffitRun/5,
 		right-left-0.14,0.083,0.101).rotation.x=Math.atan2(drop,soffitRun);
-	// Start from the garden lobby. Two quarter landings bring the
-	// visitor round to the gallery looking into the hall.
+	// The lower stair follows fig. 50 around the press. Upstairs the
+	// estate survey shows an east balcony and paired westbound returns.
 	function principalStair() {
-		const joinery=new T.MeshStandardMaterial({roughness:0.36,color:0x744024,map:walnut ?? null});
-		const {west,width,cross,foot,turn,lower,middle,upper}=mainStair;
-		const east=west+2*width+cross, end=turn+width;
-		const rise=storey/(lower+middle+upper);
-		const oak=new T.MeshStandardMaterial({color:walnut ? 0xaf805e : 0x623824,map:walnut ?? null,roughness:0.43});
-		const edge=new T.MeshStandardMaterial({color:0x996849,map:walnut ?? null,roughness:0.33});
-		for(const finish of [oak,edge,joinery]) {
-			finish.customProgramCacheKey=()=>'stair-french-polish';
-			finish.onBeforeCompile=shader=>{
-				shader.vertexShader=shader.vertexShader.replace('#include <uv_vertex>',`
-					#include <uv_vertex>
-					#if defined(USE_MAP) && defined(USE_INSTANCING)
-						vec3 dim=vec3(length(instanceMatrix[0].xyz),length(instanceMatrix[1].xyz),length(instanceMatrix[2].xyz));
-						vec3 p=position*dim;
-						vec2 cut=dim.y>max(dim.x,dim.z) ? vec2(p.y,p.x+p.z) :
-							dim.x>dim.z ? vec2(p.x,p.y+p.z) : vec2(p.z,p.y+p.x);
-						vMapUv=cut*vec2(0.82,2.9)+fract(instanceMatrix[3].xz*vec2(7.3,5.2));
-					#endif
-				`);
-			};
+		const {west,width,foot,turn,balconyWest,balconyEast,returnHead,returnWidth,lower,middle,upper}=mainStair;
+		const south=gardenFront+.14,north=passage-.07, middleStart=west+width;
+		const stone=limestone(0xc0b398), coping=limestone(0xd0c3a9);
+		const iron=new T.MeshStandardMaterial({color:0x332f2b,metalness:.68,roughness:.39});
+		const treadRiser=limestone(0x9f8e77);
+		const noseRound=new T.CylinderGeometry(.022,.022,1,12);
+		const ironCap=new T.OctahedronGeometry(.05);
+		const handrail=joineryFinish(walnut);
+		handrail.color.setHex(0x563927);
+		// Keep the visible nosing and the walkable surface at exactly the
+		// same height. This also lets a ray pick the actual tread in VR.
+		function landing(w:number,e:number,s:number,n:number,top:number) {
+			floor((w+e)/2,top-.083,(s+n)/2,e-w,.166,n-s,.012,stone);
+			block(plaster,(w+e)/2,top-.187,(s+n)/2,e-w,.042,n-s);
 		}
-		function platform(w:number,e:number,s:number,n:number,top:number) {
-			floor((w+e)/2,top-0.09,(s+n)/2,e-w,0.18,n-s,0.012);
-			block(plaster,(w+e)/2,top-0.21,(s+n)/2,e-w,0.06,n-s);
-		}
-		// Return the stair strings round both quarter landings.
-		for(const [x,y] of [[west+width/2,lower*rise],[east-width/2,(lower+middle)*rise]] as const) {
-			block(joinery,x,(y-0.24)/2,turn+width/2,width-0.035,y-0.24,width-0.035);
-			{
-				const u=x+(x<west+width ? -1 : 1)*(width/2-0.053);
-				for(let j=1;j<9;j++) baluster(oak,u,turn+width*j/9,y,y+0.91);
-				for(const h of [0.053,0.91]) block(oak,u,y+h,turn+width/2,0.071,0.072,width);
-				newel(oak,u,end-0.046,y,y+0.91);
+		function rail(x:number,z:number,dx:number,dz:number,length:number,base:number,climb:number) {
+			const bays=Math.max(1,Math.round(length/1.18)),panels=bays*Math.max(1,Math.round(length/bays/.16));
+			const rake=Math.atan2(climb,length), diagonal=Math.hypot(length,climb);
+			for(const [lift,size,finish] of [[.105,.026,iron],[.865,.026,iron],[.899,.049,handrail]] as const) {
+				const bar=block(finish,x+dx*length/2,base+lift+climb/2,z+dz*length/2,
+					dx ? diagonal : size,size*.72,dz ? diagonal : size);
+				bar.rotation.x=-dz*rake;
+				bar.rotation.z=-dx*rake;
+			}
+			for(let i=0;i<=panels;i++) {
+				const t=i/panels,post=i%(panels/bays)===0,w=post ? .033 : .012;
+				const u=x+dx*t*length,v=z+dz*t*length,y=base+climb*t;
+				block(iron,u,y+.453,v,w,.9,w);
+				if(post) {
+					block(iron,u,y+.073,v,.061,.14,.061);
+					block(iron,u,y+.927,v,.057,.053,.057).rotation.y=Math.PI/4;
+					const cap=new T.Mesh(ironCap,iron);
+						cap.position.set(-u,y+.984,v);
+						cap.scale.set(.66,1.13,.66);
+						fabric.add(cap);
+				}
 			}
 		}
-		platform(west,west+width,turn,end,lower*rise);
-		platform(east-width,east,turn,end,(lower+middle)*rise);
-		platform(stair[1]+0.07,east,stair[2]+0.14,foot,storey);
-		platform(east,stair[3]-0.07,stair[2]+0.14,passage-0.07,storey);
-		platform(stair[1]+0.07,east,end,passage-0.07,storey);
-		function flight(x:number,z:number,dx:number,dz:number,start:number,count:number,length:number) {
+		function flight(x:number,z:number,dx:number,dz:number,start:number,count:number,length:number,breadth:number) {
 			const going=length/(count-1);
 			for(let i=0;i<count-1;i++) {
-				const u=x+dx*(i+0.5)*going,v=z+dz*(i+0.5)*going,h=rise*(start+i+1);
-				floor(u,h-rise/2,v,dx ? going : width,rise,dz ? going : width,0.012);
-				block(edge,u-dx*going/2,h-0.022,v-dz*going/2,dx ? 0.045 : width,0.042,dz ? 0.045 : width);
-				// Close the underside and string the treads together.
-				block(timber,u,(h-rise)/2,v,dx ? going : width-0.035,Math.max(0.001,h-rise),dz ? going : width-0.035);
+				const at=(i+.5)*going,h=(start+i+1)*stairRise;
+				block(treadRiser,x+dx*at,h-(stairRise+.047)/2,z+dz*at,dx ? going : breadth,stairRise-.047,
+					dz ? going : breadth);
+				// The polished coping covers the tread, with a projecting
+				// half-round above the recessed riser to catch raking light.
+				const leading=i*going;
+				floor(x+dx*at,h-.0235,z+dz*at,dx ? going : breadth,.047,dz ? going : breadth,.012,coping);
+				const nose=new T.Mesh(noseRound,coping);
+				nose.position.set(-(x+dx*leading),h-.024,z+dz*leading);
+				nose.scale.y=breadth;
+				if(dx) nose.rotation.x=Math.PI/2;
+				else nose.rotation.z=Math.PI/2;
+				fabric.add(nose);
 			}
-			for(const sign of [-1,1]) {
-				const u=x+dz*sign*(width/2-0.053),v=z-dx*sign*(width/2-0.053);
-				const slope=rise/going;
-				const length3D=Math.hypot(length,(count-1)*rise);
-				for(let i=0;i<=3*(count-1);i++) {
-					const at=i*going/3,post=i===0 || i===3*(count-1);
-					const top=(start+1)*rise+at*slope+0.91;
-					const base=(start+1+Math.floor(i/3))*rise;
-					const bx=u+dx*at,bz=v+dz*at;
-					if(post) newel(oak,bx,bz,base,top);
-					else baluster(oak,bx,bz,base,top);
-				}
-				// Moulding follows the pitch, including the rail's underside.
-				for(const [lift,breadth,height] of [[-0.036,0.078,0.018],[0,0.064,0.056],[0.031,0.095,0.021],[0.047,0.072,0.016]] as const) {
-					const rail=block(oak,u+dx*length/2,(start+(count+1)/2)*rise+0.91+lift,v+dz*length/2,
-						dx ? length3D : breadth,height,dz ? length3D : breadth);
-					rail.rotation.x=-dz*Math.atan(slope);
-					rail.rotation.z=-dx*Math.atan(slope);
-				}
-			}
+			// Plaster the soffit on the rake. Space beneath the flights
+			// remains usable from the service passage.
+			const climb=(count-1)*stairRise;
+			const soffit=block(plaster,x+dx*length/2,(start+.5)*stairRise+climb/2-.146,z+dz*length/2,
+				dx ? Math.hypot(length,climb) : breadth,.14,dz ? Math.hypot(length,climb) : breadth);
+			soffit.rotation.x=-dz*Math.atan2(climb,length);
+			soffit.rotation.z=-dx*Math.atan2(climb,length);
 		}
-		flight(west+width/2,foot,0,1,0,lower,turn-foot);
-		flight(west+width,turn+width/2,1,0,lower,middle,cross);
-		flight(east-width/2,turn,0,-1,lower+middle,upper,turn-foot);
-		// Panel the back beneath the turns and guard the gallery edges.
-		block(joinery,(west+east)/2,1.47,end+0.046,east-west,2.94,0.092);
-		for(let i=1;i<6;i++) block(edge,west+(east-west)*i/6,1.975,end-0.009,0.049,1.911,0.037);
-		for(const h of [2.184,2.876]) block(oak,(west+east)/2,h,end-0.016,east-west,0.057,0.051);
-		// Under-stair press, panelled to match the strings.
-		const mid=(west+east)/2;
-		block(joinery,mid,2.191,(foot+turn)/2,cross,0.162,turn-foot);
-		const press=bootPress(cross,{oak,joinery,edge,timber,brass:doorBrass},unit,knob);
+		flight(west+width/2,foot,0,1,0,lower,turn-foot,width);
+		landing(west,middleStart,turn,turn+width,lower*stairRise);
+		flight(middleStart,turn+width/2,1,0,lower,middle,stairCrossHead-middleStart,width);
+		landing(stairCrossHead,balconyWest,turn,turn+width,stairBalconyHeight);
+		landing(balconyWest,balconyEast-.07,south,north,stairBalconyHeight);
+		floors.push({east:balconyRunner.east,north:balconyRunner.north,halfWidth:balconyRunner.width/2,
+			halfDepth:balconyRunner.length/2,top:stairBalconyHeight+.001+balconyRunner.thickness});
+		// Return the lower flight's guard round the quarter landing. The
+		// drawing-room partition already encloses the west string.
+		rail(middleStart-.035,foot,0,1,turn-foot,stairRise,(lower-1)*stairRise);
+		rail(west+.04,turn+width-.035,1,0,width-.04,lower*stairRise,0);
+		for(const side of [turn+width-.035,turn+.035]) {
+			rail(middleStart,side,1,0,stairCrossHead-middleStart,(lower+1)*stairRise,(middle-1)*stairRise);
+			rail(stairCrossHead+.04,side,1,0,balconyWest-stairCrossHead-.04,stairBalconyHeight,0);
+		}
+		for(const [outer,side] of [[south,1],[north,-1]] as const) {
+			const centre=outer+side*returnWidth/2,inside=outer+side*(returnWidth-.03);
+			flight(balconyWest,centre,-1,0,lower+middle,upper,balconyWest-returnHead,returnWidth);
+			landing(stair[1],returnHead,centre-returnWidth/2,centre+returnWidth/2,storey);
+			rail(returnHead,inside,1,0,balconyWest-returnHead,storey,-(upper-1)*stairRise);
+			rail(stair[1]+.065,inside,1,0,returnHead-stair[1]-.065,storey,0);
+		}
+		// Leave the balcony open to both returns and to the cross flight.
+		rail(balconyWest+.03,south+returnWidth,0,1,turn-south-returnWidth,stairBalconyHeight,0);
+		rail(balconyWest+.03,turn+width,0,1,north-returnWidth-turn-width,stairBalconyHeight,0);
+		// The timber press sits in the square recess shown at the foot.
+		const oak=joineryFinish(walnut), centre=middleStart+.52;
+		const edge=new T.MeshStandardMaterial({color:0x825d42,roughness:.38});
+		const press=bootPress(1.04,{oak,joinery:handrail,edge,timber,brass:doorBrass},unit,knob);
 		for(const item of [...press.children]) {
-			item.position.x-=mid;
+			item.position.x-=centre;
 			item.position.z+=foot;
 			fabric.add(item);
 		}
-		// Ramped panelling closes the narrow well to the underside of the cross flight.
-		for(const side of [-1,1])
-			block(oak,mid+side*(cross/2-0.03),1.02,(foot+turn)/2,0.06,2.04,turn-foot);
-		for(let i=0;i<5;i++) {
-			const z=foot+0.338+i*0.65;
-			block(oak,east+0.016,0.898,z,0.042,1.673,0.614);
-			block(joinery,east+0.043,0.898,z,0.019,1.452,0.506);
-			for(const side of [-1,1]) {
-				block(edge,east+0.06,0.898,z+side*0.253,0.032,1.49,0.034);
-				block(edge,east+0.06,0.898+side*0.732,z,0.032,0.031,0.472);
-			}
-		}
-		for(const [x,z,w,d] of [[(west+east)/2,end,east-west,0], [east,(foot+end)/2,0,end-foot],
-			[west+(width+cross)/2,foot,width+cross,0]] as const) {
-			const count=Math.ceil((w+d)/0.125);
-			for(let i=0;i<=count;i++) {
-				const t=i/count-0.5;
-				if(i===0 || i===count) {
-					if(!d || i===0) newel(oak,x+w*t,z+d*t,storey,storey+0.99);
-				} else baluster(oak,x+w*t,z+d*t,storey,storey+0.99);
-			}
-			block(oak,x,storey+0.99,z,w || 0.069,0.075,d || 0.069);
-			block(edge,x,storey+1.024,z,w || 0.098,0.024,d || 0.098);
-			block(oak,x,storey+1.043,z,w || 0.077,0.016,d || 0.077);
-			block(oak,x,storey+0.037,z,w || 0.078,0.074,d || 0.078);
-		}
+		block(oak,centre,2.341,foot+.333,1.055,.031,.685);
+		for(const sign of [-1,1]) block(oak,centre+sign*.512,1.16,foot+.337,.017,2.32,.677);
 	}
 	principalStair();
 	// Return the landing ceiling around the stair opening rather than
@@ -995,5 +995,5 @@ export function buildHousePartitions(house: T.Group, plaster: T.Material, timber
 		initialized=true;
 		skipped=false;
 	};
-	return Object.assign(fabric,{fires:grates.fires,floorAt,weaveCarpets(prints?:Parameters<typeof furnish>[0]) { chart.print(); furnish(prints); }});
+	return Object.assign(fabric,{boards,fires:grates.fires,floorAt,weaveCarpets(prints?:Parameters<typeof furnish>[0]) { chart.print(); furnish(prints); }});
 }

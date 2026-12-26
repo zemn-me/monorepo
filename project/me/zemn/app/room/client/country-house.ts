@@ -14,7 +14,7 @@ import { seededRandom } from '#root/ts/math/random/seeded.js';
 import { buildHousePartitions } from './country-house-interior.js';
 import * as T from 'three';
 import { batchRigidParts } from './rigid-parts.js';
-import { type HouseWindow, washroomPlans, westStack, yardGate, yardStores, cellarStair, mainStair, hallChimney, hallBay, hallBayGlazingInset, partitions, courtLevel, drawingRoomWindows, surveyGLSL, studyWidth, studyDepth, studySite, attic, bath, terraceWindow, porch, gardenPeakRise, hallPitch, roofProfile, wallPlate, axis, eastWing, gardenFront, passage, tower, firstFloor, gableFront, groundFloor, hallDepth, hallWidth, houseOrigin, roomAt, serviceEnd, storey, wingWidth } from './country-house-plan.js';
+import { type HouseWindow, washroomPlans, westStack, yardGate, yardStores, cellarStair, mainStair, hallChimney, hallBay, hallBayArch, hallBayGlazingInset, partitions, courtLevel, drawingRoomWindows, surveyGLSL, studyWidth, studyDepth, studySite, attic, bath, terraceWindow, porch, gardenPeakRise, hallPitch, roofProfile, wallPlate, axis, eastWing, gardenFront, passage, tower, firstFloor, gableFront, groundFloor, hallDepth, hallWidth, houseOrigin, roomAt, serviceEnd, storey, wingWidth } from './country-house-plan.js';
 import { flue } from './room-dimensions.js';
 
 export const gritNoise=`
@@ -278,6 +278,7 @@ export function buildCountryHouse(garden: T.Group, { wallPaper, bathroomPlate, w
 	const windows=new Map<string,HouseWindow[]>();
 	const distemper=new Map<string,T.MeshStandardMaterial>();
 	for(const [name,color] of Object.entries({
+		'Stair':0xd8ccb5,'Hall':0xd8ccb5,
 		'Drawing room':0x96a493,'Library':0xe4cda5,'Dining room':0x9a7358,
 		'Guest room':0xb1b5a0,'East bedroom':0xb2bfc3,Nursery:0xe0ccac,
 		Landing:0xcabb9e,'Book passage':0xcabb9e,'Stair gallery':0xcabb9e,
@@ -327,6 +328,9 @@ export function buildCountryHouse(garden: T.Group, { wallPaper, bathroomPlate, w
 			const offset = line + sign * p;
 			return alongX ? box(material, s, y, offset, w, h, d) : box(material, offset, y, s, d, h, w);
 		}
+		// The stair is a single tall plastered volume; the return flight is
+		// lit through two small lights high in the south garden elevation.
+		const stairWall=(s:number)=>side==='south' && line===gardenFront && s>=wingWidth && s<=axis-3;
 		function wall(a: number, b: number, low: number, high: number) {
 			if(b-a<=0.001) return;
 			const s=(a+b)/2, mid=(low+high)/2;
@@ -337,6 +341,22 @@ export function buildCountryHouse(garden: T.Group, { wallPaper, bathroomPlate, w
 			const name=roomAt(mid<storey ? groundFloor : firstFloor,alongX ? s : inside,alongX ? inside : s);
 			const finish=name && distemper.get(name);
 			if(!finish || high>wallPlate+0.001) return;
+			if(stairWall(s)) {
+				// Show the interior lime plaster and its low stone plinth on
+				// the occupied face of the south wall, also behind the screen.
+				const plinth=.69, plasterBottom=Math.max(low,plinth);
+				if(high>plasterBottom) block(finish,s,(plasterBottom+high)/2,-.31,b-a,high-plasterBottom,.02);
+				const cap=Math.min(high,plinth);
+				for(let y=low;y<cap-.001;y+=.345) {
+					const rise=Math.min(.345,cap-y);
+					for(let start=a;start<b-.001;) {
+						const run=Math.min(b-start,.86-(start===a && y>.3 ? .32 : 0));
+						block(frame,start+run/2,y+rise/2,-.319,run-.004,rise-.004,.037);
+						start+=run;
+					}
+				}
+				return;
+			}
 			block(finish,s,mid,-0.31,b-a,high-low,0.02);
 			if(low===0 || low===storey) {
 				block(oak,s,low+0.08,-0.334,b-a,0.16,0.03);
@@ -353,7 +373,8 @@ export function buildCountryHouse(garden: T.Group, { wallPaper, bathroomPlate, w
 			const washroom=side==='north' && line===porch.north && s===axis ?
 				[washroomPlans.bathroom,washroomPlans.lavatory].find(r=>Math.abs(r.window.sill-sill)<.001) : undefined;
 			const room = washroom===washroomPlans.bathroom ? 'Bath Room' : roomAt(sill<storey ? groundFloor : firstFloor, alongX ? s : inside, alongX ? inside : s);
-			const glassPlane=washroom ? line-sign*.086 : inside;
+			const stairLight=stairWall(s), clerestory=stairLight && sill>=storey;
+			const glassPlane=washroom || stairLight ? line-sign*.086 : inside;
 			const opening:HouseWindow=[alongX ? s : glassPlane,sill+h/2,alongX ? glassPlane : s,w*h,w,alongX ? 1 : 0,sign];
 			if(room && (sill<plate || washroom)) {
 				let openings=windows.get(room);
@@ -365,8 +386,8 @@ export function buildCountryHouse(garden: T.Group, { wallPaper, bathroomPlate, w
 			const salon=side==='south' && line===0 && s===drawingRoomWindows.south && sill<storey;
 			// Attic lights are mounted 160 mm proud of the solid gable.
 			const gallery=side==='north' && line===hallDepth;
-			const deep=room!=='Guest room' && room!=='Lavatory' && alongX && sill<plate && !gallery && !salon;
-			const depth=washroom ? .086 : deep ? 0.55+setback : gallery ? 0.208 : salon ? 0.64 : (sill>=plate ? 0.127 : 0.217)-setback;
+			const deep=!stairLight && room!=='Guest room' && room!=='Lavatory' && alongX && sill<plate && !gallery && !salon;
+			const depth=washroom || stairLight ? .086 : deep ? 0.55+setback : gallery ? 0.208 : salon ? 0.64 : (sill>=plate ? 0.127 : 0.217)-setback;
 			// The gallery and passage are visible from the stairs. Keep their
 			// real sightlines through the leadwork in both directions.
 			const through=room==='Stair gallery' || room==='Book passage';
@@ -473,9 +494,17 @@ export function buildCountryHouse(garden: T.Group, { wallPaper, bathroomPlate, w
 			// Bed the projecting stone above the wall cap, with a separate
 			// timber stool inside the leadwork. Avoid a coplanar masonry top.
 			block(occupied ? litReveal : stone,s,sill-0.048,-0.104,w+0.28,0.12,0.432);
+			if(stairLight) {
+				// Between the casement rebate and distemper, keep all four
+				// faces of the deep masonry reveal visible from the half landing.
+				for(const edge of [-1,1]) {
+					block(lime,s+edge*(w/2-.014),sill+h/2,-.20,.028,h,.234);
+					block(edge<0 ? frame : lime,s,sill+h*(edge+1)/2,-.20,w,.028,.234);
+				}
+			}
 			if(through && !gallery && !deep && !salon) block(oak,s,sill+0.036,-0.383,w+0.094,0.048,0.318);
 			block(stone, s, sill+h+0.078, -0.12, w+0.30, 0.156, 0.37);
-			const lights = Math.round(w / 0.54);
+			const lights = clerestory ? 1 : Math.round(w / 0.54);
 			for (let i=0; i<=lights; i++) {
 				const x = s - w/2 + i*w/lights;
 				block(frame, x, sill+h/2, -0.075, 0.067, h, 0.078-2*setback);
@@ -536,8 +565,9 @@ export function buildCountryHouse(garden: T.Group, { wallPaper, bathroomPlate, w
 				const left = s-w/2;
 				wall(cursor, left, bottom, top);
 				const porchLight=side==='north' && line===porch.north && level===1 ? washroomPlans.lavatory.window : undefined;
-				const sill = porchLight?.sill ?? bottom + (level ? 0.86 : 0.77);
-				const head = porchLight?.head ?? bottom + (level ? 2.34 : 2.55);
+				const highLight=level===1 && stairWall(s);
+				const sill = porchLight?.sill ?? bottom + (highLight ? 1.25 : level ? 0.86 : 0.77);
+				const head = porchLight?.head ?? bottom + (highLight ? 2.49 : level ? 2.34 : 2.55);
 				if (entrance) {
 					// Recessed oak door under a semicircular stone head. Build the
 					// spandrels around the opening rather than painting an arch on it.
@@ -678,7 +708,7 @@ export function buildCountryHouse(garden: T.Group, { wallPaper, bathroomPlate, w
 		elevation('east',wingWidth).floor(20,gableFront-0.3,level,[21.35],1.12);
 		elevation('east',wingWidth+2.4).floor(hallDepth,20,level,[18],1.3);
 		elevation('north',20).floor(wingWidth,wingWidth+2.4,level,[],0);
-		south.floor(wingWidth,axis-3,level,level ? [11.8] : [9.65,14],level ? 2.12 : 1.38,level ? undefined : mainStair.gardenDoor);
+		south.floor(wingWidth,axis-3,level,level ? [10.15,12.65] : [9.65,14],level ? .91 : 1.38,level ? undefined : mainStair.gardenDoor);
 		south.floor(axis+3,eastWing,level,[terraceWindow,25.8],2);
 	}
 	// The back of the hall closes the view through the oriel.
@@ -687,12 +717,14 @@ export function buildCountryHouse(garden: T.Group, { wallPaper, bathroomPlate, w
 	// The entrance faces the solid back of the hall. Continue the oak
 	// dado along the corridor and leave the approach beside the screen.
 
-	for(let i=0;i<12;i++) {
-		const x=13.46+0.824*i;
-		box(oak,x,0.465,passage+0.093,0.784,0.75,0.045);
-		box(moulding,x,0.464,passage+0.119,0.65,0.59,0.023);
+	const panelWidth=eastWing-mainStair.balconyEast, panelCount=Math.round(panelWidth/.824);
+	const panelPitch=panelWidth/panelCount;
+	for(let i=0;i<panelCount;i++) {
+		const x=mainStair.balconyEast+(i+.5)*panelPitch;
+		box(oak,x,0.465,passage+0.093,panelPitch-.04,0.75,0.045);
+		box(moulding,x,0.464,passage+0.119,panelPitch-.174,0.59,0.023);
 	}
-	for(const y of [0.12,0.854]) box(oak,axis,y,passage+0.129,9.95,0.083,0.081);
+	for(const y of [0.12,0.854]) box(oak,(mainStair.balconyEast+eastWing)/2,y,passage+0.129,panelWidth-.05,0.083,0.081);
 	// Both lining faces follow the plan partitions. The bay is offset
 	// within the hall, so mirroring the stair wall would divide the room.
 	const doors=partitions(groundFloor).filter(p=>p.vertical && (p.a==='Hall'||p.b==='Hall'));
@@ -707,34 +739,42 @@ export function buildCountryHouse(garden: T.Group, { wallPaper, bathroomPlate, w
 			for(let i=0;i<7;i++) if(Math.abs(5.2+i-door)>0.65)
 				box(oak,inside(0.21),0.72,5.2+i,0.08,1.38,0.09);
 		}
+		if(side<0) continue;
 		for(const edge of [-1,1]) box(oak,inside(0.12),1.11,door+edge*0.57,0.26,2.22,0.12);
 		box(oak,inside(0.12),2.28,door,0.26,0.12,1.29);
 		box(lime,inside(0.17),5.78,8.35,0.21,0.19,6.72);
 		box(lime,inside(0.25),5.91,8.35,0.29,0.1,6.72);
 	}
-	// Pale arched opening framing the great bay, with two stepped orders.
+	// The arch springs at the top of the stair screen. The stone soffit and
+	// cheek faces share one intrados, so the crown reads from either balcony.
+	const {springLine,intrados,extrados,orielFace}=hallBayArch, hallFace=orielFace+hallBayArch.depth;
 	const bayHead=new T.Shape();
-	bayHead.moveTo(-2.97,2.86);
-	bayHead.absarc(0,2.86,2.48,Math.PI,0,true);
-	bayHead.lineTo(2.97,2.86);
-	bayHead.lineTo(2.97,5.96);
-	bayHead.lineTo(-2.97,5.96);
+	bayHead.moveTo(-3,springLine);
+	bayHead.lineTo(-intrados,springLine);
+	bayHead.absarc(0,springLine,intrados,Math.PI,0,true);
+	bayHead.lineTo(3,springLine);
+	bayHead.lineTo(3,5.98);
+	bayHead.lineTo(-3,5.98);
 	bayHead.closePath();
-	part(new T.ExtrudeGeometry(bayHead,{depth:0.61,bevelEnabled:false}),lime,axis,0,5.01);
-	const bedJoint=new T.MeshStandardMaterial({color:0x9a856a});
-	for(let j=0;j<27;j++) {
-		const step=Math.PI/27,angle=(j+0.5)*step;
-		const stone=new T.RingGeometry(2.48,2.834,4,1,j*step+0.002,step-0.004);
-		part(stone,j%4===1 ? frame : lime,axis,2.86,5.634+0.002*Math.sin(angle*29));
+	part(new T.ExtrudeGeometry(bayHead,{depth:hallFace-orielFace,bevelEnabled:false,curveSegments:48}),lime,axis,0,orielFace);
+	const bedJoint=new T.MeshStandardMaterial({color:0x998a76});
+	for(let j=0;j<19;j++) {
+		const step=Math.PI/19, a=j*step+.001, b=(j+1)*step-.001;
+		const key=j===9, arch=new T.Shape();
+		arch.absarc(0,0,extrados+(key ? .076 : 0),a,b,false);
+		arch.absarc(0,0,intrados-(key ? .028 : 0),b,a,true);
+		arch.closePath();
+		part(new T.ExtrudeGeometry(arch,{depth:key ? .048 : .022,bevelEnabled:false,curveSegments:24}),
+			j%4===1 ? lime : frame,axis,springLine,hallFace);
 	}
-	part(new T.RingGeometry(2.48,2.84,108,1,0,Math.PI),bedJoint,axis,2.86,5.627);
-	for(const radius of [2.5,2.79]) part(new T.TorusGeometry(radius,0.082,8,48,Math.PI),frame,axis,2.86,5.64);
+	for(const r of [intrados+.032,extrados-.024])
+		part(new T.TorusGeometry(r,.018,8,72,Math.PI),frame,axis,springLine,hallFace+.022);
 	for(const side of [-1,1]) {
-		box(lime,axis+side*2.73,1.43,5.325,0.56,2.86,0.63);
-		for(const h of [0.12,0.29,2.69,2.83]) box(frame,axis+side*2.73,h,5.5,0.73,0.12,0.49);
-		for(let j=0;j<8;j++) box(bedJoint,axis+side*2.73,0.405+j*0.29,5.646,0.53,0.009,0.016);
-		for(const offset of [2.5,2.79]) box(frame,axis+side*offset,1.47,5.65,0.13,2.33,0.13);
-
+		const centre=axis+side*(3+intrados)/2;
+		box(bedJoint,centre,springLine/2,(orielFace+hallFace)/2,3-intrados,springLine,hallFace-orielFace-.01);
+		for(let j=0;j<8;j++) box(j%3 ? frame : lime,centre,(j+.5)*springLine/8,(hallFace+orielFace)/2,
+			3-intrados-.002,springLine/8-.005,hallFace-orielFace+.022);
+		box(frame,centre,springLine-.054,hallFace-.175,.385,.108,.42);
 	}
 	// The hall's five-sided oriel rises uninterrupted through the storeys.
 	const bayStone=soundsLike(new T.MeshStandardMaterial({color:0xb2a282}),'stone');
@@ -759,38 +799,41 @@ export function buildCountryHouse(garden: T.Group, { wallPaper, bathroomPlate, w
 			return mesh;
 		}
 		panel(facing,-0.15,1.9,0,w);
-		// Recess each light behind a pair of stone jambs. Shared lead
-		// strips are batched with the ironwork on the main elevations.
-		const clear=w-0.32;
-		for(const side of [-1,1]) panel(stone,3.13,4.66,side*(w/2-0.064),0.224,0,0.39);
-		panel(bayStone,3.13,4.66,0,0.148,0,0.346);
-		panel(frame,3.13,4.66,0,0.098,0.186,0.032);
-		panel(bayStone,3.13,4.66,0,0.061,0.214,0.027);
-		panel(litReveal,3.13,4.66,0,0.104,-0.141,0.039);
-		panel(stone,3.13,4.66,0,0.064,-0.171,0.027);
-		// Glaze each stone opening separately. Each lead came straddles the
-		// glass and beds into the rebate at both ends, including on the splays.
-		const glazingPlane=hallBayGlazingInset, jambEdge=w/2-0.176, mullionEdge=0.074;
-		panel(oriel,3.14,4.68,0,clear,glazingPlane,0.003).castShadow=false;
-		const rebate=0.004, lightWidth=jambEdge-mullionEdge+2*rebate, pitch=1.17;
-		for(let j=0;j<=4;j++) panel(bayStone,0.8+j*pitch,0.076,0,w-0.18,0.02,0.235);
+		// Four tiers of paired casements. The broad stone bed and jambs
+		// show their depth on the room side; the fine leadwork sits in
+		// a common rebate on both sides of the canted wall.
+		const glazingPlane=hallBayGlazingInset, jambEdge=w/2-.16, mullionEdge=.063;
+		const sill=.80, pitch=1.17, transom=.09, rebate=.004;
+		panel(oriel,sill+2*pitch,4*pitch,0,w-.28,glazingPlane,.003).castShadow=false;
+		for(const side of [-1,1]) {
+			panel(stone,sill+2*pitch,4*pitch,side*(w/2-.06),.20,0,.39);
+			panel(bayStone,sill+2*pitch,4*pitch,side*(w/2-.083),.154,.20,.17);
+		}
+		panel(bayStone,sill+2*pitch,4*pitch,0,.126,.014,.34);
+		panel(frame,sill+2*pitch,4*pitch,0,.084,.202,.044);
+		for(let row=0;row<=4;row++) {
+			const y=sill+row*pitch;
+			panel(bayStone,y,transom,0,w-.17,.026,.26);
+			panel(frame,y-.014,.067,0,w-.20,.193,row===0 ? .231 : .094);
+		}
+		// Stone panelling under the sill and the deep shelf continue
+		// around all five splays. Each vertical joint sits below a mullion.
+		for(const side of [-1,1]) {
+			panel(bayStone,.401,.782,side*w*.236,w*.469,.173,.118);
+			panel(frame,.752,.053,side*w*.236,w*.47,.23,.111);
+		}
+		const lightWidth=jambEdge-mullionEdge+2*rebate;
 		for(const side of [-1,1]) for(let row=0;row<4;row++) {
-			const centre=side*(jambEdge+mullionEdge)/2, middle=0.8+(row+0.5)*pitch;
-			const height=pitch-0.076+2*rebate;
-			// A dark perimeter came closes the soldered grid against the stone.
+			const centre=side*(jambEdge+mullionEdge)/2, middle=sill+(row+.5)*pitch;
+			const height=pitch-transom+2*rebate;
 			for(const edge of [-1,1]) {
-				panel(iron,middle,height,centre+edge*(lightWidth/2-0.005),0.014,glazingPlane,0.015);
-				panel(iron,middle+edge*(height/2-0.005),0.014,centre,lightWidth,glazingPlane,0.015);
+				panel(iron,middle,height,centre+edge*(lightWidth/2-.009),.020,glazingPlane,.021);
+				panel(iron,middle+edge*(height/2-.009),.020,centre,lightWidth,glazingPlane,.021);
 			}
 			for(let bar=1;bar<4;bar++)
-				panel(iron,middle,height,centre+(bar/4-0.5)*lightWidth,0.009,glazingPlane,0.012);
+				panel(iron,middle,height,centre+(bar/4-.5)*lightWidth,.007,glazingPlane,.009);
 			for(let bar=1;bar<5;bar++)
-				panel(iron,middle+(bar/5-0.5)*height,0.009,centre,lightWidth,glazingPlane,0.012);
-		}
-		for(let j=0;j<5;j++) {
-			const y=0.8+j*1.17;
-			panel(frame,y+0.022,0.042,0,clear,0.157,0.057);
-			panel(riserStone,y-0.027,0.034,0,clear,0.146,0.027);
+				panel(iron,middle+(bar/5-.5)*height,.007,centre,lightWidth,glazingPlane,.009);
 		}
 		panel(facing,5.88,0.67,0,w);
 	}
@@ -804,9 +847,7 @@ export function buildCountryHouse(garden: T.Group, { wallPaper, bathroomPlate, w
 	box(recess,(hall[1]+hall[3])/2,-0.111,(gardenFront+passage)/2,hall[3]-hall[1]-0.04,0.19,passage-gardenFront-0.04);
 	// Continuous head over the open hall and its projecting bay.
 	part(new T.ExtrudeGeometry(parquet,{depth:0.18,bevelEnabled:false}),stone,axis,plate,gardenFront).rotation.x=Math.PI/2;
-	box(lime,axis,plate-0.09,(gardenFront+passage)/2,5.97,0.18,passage-gardenFront);
-	for(const [a,b] of [[hall[1],axis-2.985],[axis+2.985,hall[3]]] as const)
-		box(lime,(a+b)/2,plate-0.09,(gardenFront+passage+0.18)/2,b-a,0.18,passage-gardenFront-0.18);
+	box(lime,(hall[1]+hall[3])/2,plate-.09,(gardenFront+passage)/2,hall[3]-hall[1],.18,passage-gardenFront);
 	// North entrance and the lobby above it.
 	for(const level of [0,1]) {
 		elevation('north',porch.north).floor(porch.west,porch.east,level,level ? [axis] : [],washroomPlans.lavatory.window.width,level ? undefined : axis);

@@ -2,7 +2,7 @@ import { singers } from './garden-birds.js';
 import { choosePerches } from './bird-propagation.js';
 import { prepareView } from './prepare-view.js';
 import { walkingPixelRatio } from './frame-budget.js';
-import { fromStudy, libraryPoint, mainStair, toStudy, storey, houseOrigin, hallWidth, serviceEnd } from './country-house-plan.js';
+import { fromStudy, libraryPoint, mainStair, stairCrossHead, gardenFront, passage, toStudy, storey, houseOrigin, hallWidth, serviceEnd } from './country-house-plan.js';
 import { estateToStudy } from './estate-site.js';
 import { terrainEdge, diffractionLoss } from './train-propagation.js';
 import { trainSeconds } from './railway.js';
@@ -831,7 +831,7 @@ test.each([[31, -49], [48, 34]])('an oblique Grounds selection lands on the mead
 	expect(arrived.y).toBeCloseTo(crest.point.y+1.62,5);
 });
 
-test('a visitor can select treads and quarter landings in either direction with ordinary passage',async()=>{
+test('a visitor can select treads, the balcony and both stair returns with ordinary passage',async()=>{
 	const {scene,garden}=plantedGarden('library');
 	garden.setPassage(true);
 	const rig=new T.Group(), camera=new T.PerspectiveCamera(), hands=[new T.Group(),new T.Group()];
@@ -850,14 +850,16 @@ test('a visitor can select treads and quarter landings in either direction with 
 	await controls.connect(()=>{});
 	const frame={getViewerPose:()=>({transform:{position:new T.Vector3(0,1.62,0),orientation:new T.Quaternion()}})} as unknown as XRFrame;
 	controls.trackSteps(0,frame);
-	const {west,width,cross,foot,turn,lower,middle,upper}=mainStair;
-	const east=west+2*width+cross, rise=storey/(lower+middle+upper);
+	const {west,width,balconyWest,balconyEast,returnHead,returnWidth,foot,turn,lower,middle,upper}=mainStair;
+	const rise=storey/(lower+middle+upper);
 	const steps=[
 		[west+width/2,foot+(turn-foot)/2,4],
 		[west+width/2,turn+width/2,lower],
-		[west+width+cross/2,turn+width/2,lower+2],
-		[east-width/2,turn+width/2,lower+middle],
-		[east-width/2,turn-(turn-foot)/2,lower+middle+3],
+		[(west+width+stairCrossHead)/2,turn+width/2,lower+3],
+		[(stairCrossHead+balconyWest)/2,turn+width/2,lower+middle],
+		[(balconyWest+balconyEast)/2,turn+width+.15,lower+middle],
+		[(returnHead+balconyWest)/2,gardenFront+.14+returnWidth/2,lower+middle+2],
+		[(returnHead+balconyWest)/2,passage-.07-returnWidth/2,lower+middle+2],
 	] as const;
 	for(const [east,north,step] of [...steps,...steps.slice().reverse()]){
 		const site=libraryPoint(east,north), {x,z}=toStudy(site.x,site.z);

@@ -12,7 +12,7 @@ import { buildPanelLight } from './panel-light.js';
 import { counterpane } from './house-textiles.js';
 import { buildObservatory, stormShutter } from './observatory.js';
 import { washroomAt, buildBathroom } from './bathroom.js';
-import { washroomPlans, hallBay, hallBayGlazingInset, hallBayPlanes, yardGate, openCourt, cellarStair, hallChimney, backStair, stairApproach, mainStair, courtLevel, eastWing, hallWidth, stairLanding, drawingRoomWindows, studyDoor, studyDepth, studyWidth, passage, fromStudy, placeAroundStudy, attic, wallPlate, roofProfile, gardenPeakRise, axis, porch, firstFloor, gableFront, gardenFront, groundFloor, hallDepth, wingWidth, houseOrigin, libraryPoint, tower, partitions, roomAt, storey } from './country-house-plan.js';
+import { washroomPlans, hallBay, hallBayGlazingInset, hallBayPlanes, yardGate, openCourt, cellarStair, hallChimney, backStair, stairApproach, stairUpperDoor, mainStair, stairBalconyHeight, courtLevel, eastWing, hallWidth, stairLanding, drawingRoomWindows, studyDoor, studyDepth, studyWidth, passage, fromStudy, placeAroundStudy, attic, wallPlate, roofProfile, gardenPeakRise, axis, porch, firstFloor, gableFront, gardenFront, groundFloor, hallDepth, wingWidth, houseOrigin, libraryPoint, tower, partitions, roomAt, storey } from './country-house-plan.js';
 import { doorway } from './doorway.js';
 import { indexSurface } from './rigid-parts.js';
 import { seasonalHeroes } from '#root/project/me/zemn/assets/seasonal-heroes/index.js';
@@ -1170,14 +1170,16 @@ test('the hall entrance, library approach and stair gallery have clear sightline
 	}
 	for(const height of [0.3,1.6]) {
 		clear(axis,hallDepth+0.8,height,-2.6,0);
-		clear(hallChimney.east,14,storey+height,-4.25,0);
-		clear(14.29,10,height,-4,0);
+		// The roof stair lies north of this gallery. Approach along its south side.
+		clear(mainStair.balconyEast,passage+.53,storey+height,0,hallChimney.east-mainStair.balconyEast);
+		clear(hallChimney.east,passage+.53,storey+height,-2.9,0);
+		clear(mainStair.balconyEast+1.29,10,height,-4,0);
 		clear(stairApproach,10,height,3,0);
-		clear(studyDoor,passage-stairLanding/2,storey+height,0,wingWidth-studyDoor+3);
+		clear(studyDoor,passage-stairLanding/2,storey+height,0,stairUpperDoor-studyDoor);
 		clear(studyDoor,studyDepth-0.6,storey+height,passage-studyDepth+2,0);
 		clear((studyWidth+wingWidth)/2,studyDepth+1,storey+height,-studyDepth,0);
 	}
-	clear(wingWidth-0.45,7,storey+1.6,0,1.6);
+	clear(wingWidth-0.45,gardenFront+.14+mainStair.returnWidth/2,storey+1.6,0,1.6);
 });
 
 test('the drawing room photograph stand indexes every mounted proof and returns to the first',()=>{
@@ -1201,30 +1203,45 @@ test('both faces of the drawing room share its lighting', () => {
 test('both staircases support a continuous walk up and back without jumping to a deck overhead',()=>{
 	const grounds=new T.Group();
 	const {interior}=buildGardenEntrance(grounds,-0.78);
+	grounds.traverse(openDoor);
 	grounds.updateMatrixWorld(true);
 	// At eye level the straight approaches must clear both openings.
-	for(const y of [1.6,storey+1.6]) {
-		const {x,z}=libraryPoint(stairApproach,11.35);
+	for(const [east,y] of [[stairApproach,1.6],[stairUpperDoor,storey+1.6]] as const) {
+		const {x,z}=libraryPoint(east,11.35);
 		const ray=new T.Raycaster(new T.Vector3(x,y,z),new T.Vector3(1,0,0),0,1.35);
 		expect(ray.intersectObject(interior,true).length).toBe(0);
 	}
-	const {west,width,cross,turn,drawingDoor}=mainStair;
-	const first=west+width/2,last=first+width+cross,landing=turn+width/2;
-	const route=[[stairApproach,13],[stairApproach,drawingDoor],[first,drawingDoor],
-		[first,landing],[last,landing],[last,drawingDoor],[stairApproach,drawingDoor],
-		[stairApproach,14.6],[axis,14.6],[axis,17],
+	const {west,width,turn,drawingDoor,returnWidth}=mainStair;
+	const first=west+width/2,landing=turn+width/2;
+	const north=passage-.07-returnWidth/2, south=gardenFront+.14+returnWidth/2;
+	const principalRoute=[[axis,hallDepth-.8],[axis,passage+1],[stairApproach,passage+1],[stairApproach,drawingDoor],[first,drawingDoor],
+		[first,landing],[stairApproach,landing],[stairApproach,south],[wingWidth-.55,south],[stairUpperDoor,south],
+		[stairApproach,south],[stairApproach,north],[stairUpperDoor,north],[stairUpperDoor,14.6]] as const;
+	const route=[...principalRoute,[axis,14.6],[axis,17],
 		[axis,14.6],[24,14.6],[24,attic.north],[axis,attic.north],[axis,17]] as const;
 	let feet=0;
 	for(const waypoints of [route,[...route].reverse()]) {
 		for(let i=1;i<waypoints.length;i++) {
 			const [a,b]=waypoints[i-1]!,[c,d]=waypoints[i]!;
-			const steps=Math.ceil(Math.hypot(a-c,b-d)/0.045);
+			const distance=Math.hypot(a-c,b-d);
+			const steps=Math.ceil(distance/.045);
+			const heading=new T.Vector3(d-b,0,c-a).normalize();
 			for(let j=1;j<=steps;j++) {
 				const {x,z}=libraryPoint(a+(c-a)*j/steps,b+(d-b)*j/steps);
 				const next=interior.floorAt(x,z,feet);
 				if(next===undefined || Math.abs(next-feet)>0.22) throw new Error(JSON.stringify({x,z,feet,next}));
 				feet=next;
-				if(a<13 && c<13 && j%5===1) {
+				// Sweep the approach, both stair thresholds and the landings at
+				// shoulder and shank level, including a real player's width.
+				const routeIndex=waypoints===route ? i : route.length-i;
+				if(routeIndex<principalRoute.length && j%5===1) {
+					for(const h of [.34,1.53]) for(const side of [-.18,.18]) {
+						const body=new T.Vector3(x+side*heading.z,feet+h,z-side*heading.x);
+						const clearance=new T.Raycaster(body,heading,0,Math.min(5,steps-j)*distance/steps);
+						if(clearance.intersectObject(grounds,true).length) throw Error('Blocked stair approach '+JSON.stringify({a,b,c,d,j,x,z,feet,h,side}));
+					}
+				}
+				if(a<mainStair.balconyEast && c<mainStair.balconyEast && j%5===1) {
 					const head=new T.Raycaster(new T.Vector3(x,feet+0.14,z),new T.Vector3(0,1,0),0,1.86);
 					if(head.intersectObject(grounds,true).length) throw Error('Low headroom '+JSON.stringify({x,z,feet}));
 				}
@@ -1516,22 +1533,16 @@ test('the refractor turns the shutter above the roof access and leaves a clear r
 	for(const offset of [-1.8,0,1.8,4,6]) {
 		for(const side of [-1.5,0,1.5]) {
 			expect(roomAt(firstFloor,axis+side,gardenFront+offset)).toBeUndefined();
-			// The projecting balcony covers the fireplace at the west
-			// edge of this grid. Verify its deck and the void above it.
-			const balcony=offset===6 && side===-1.5;
-			const origin=new T.Vector3(centre.x+offset,balcony ? storey+0.05 : 0.2,centre.z+side);
-			if(balcony) {
-				const down=new T.Raycaster(origin,new T.Vector3(0,-1,0));
-				expect(down.intersectObject(landing,true)[0]!.point.y).toBeCloseTo(storey);
-				const lintel=new T.Raycaster(origin,new T.Vector3(0,1,0));
-				expect(lintel.intersectObject(landing,true)[0]!.point.y-storey).toBeGreaterThan(2.05);
-				// Step out from beneath the door head to sample the full vault.
-				origin.x-=0.6;
-			}
+			const origin=new T.Vector3(centre.x+offset,.2,centre.z+side);
 			const up=new T.Raycaster(origin,new T.Vector3(0,1,0));
 			expect(up.intersectObject(grounds,true)[0]!.point.y).toBeCloseTo(wallPlate-0.18);
 		}
 	}
+	// The overmantel balcony stands east of the bay on the surveyed hall hearth axis.
+	const gallery=libraryPoint(hallChimney.east,hallChimney.north-1.9);
+	const galleryFloor=new T.Vector3(gallery.x,storey+.05,gallery.z);
+	expect(new T.Raycaster(galleryFloor,new T.Vector3(0,-1,0)).intersectObject(landing,true)[0]!.point.y).toBeCloseTo(storey);
+	expect(new T.Raycaster(galleryFloor,new T.Vector3(0,1,0)).intersectObject(grounds,true)[0]!.point.y-storey).toBeGreaterThan(2.05);
 	for(let i=0;i<attic.rises;i++) {
 		const east=axis+attic.width/2+(i-0.5)*attic.going;
 		const {x,z}=libraryPoint(east,attic.north);
@@ -1767,12 +1778,29 @@ function openDoor(part:T.Object3D) {
 	}
 }
 
+test('both passages under the stair balcony remain open with all door leaves shut',()=>{
+	const grounds=new T.Group();
+	buildGardenEntrance(grounds,-.78);
+	grounds.updateMatrixWorld(true);
+	for(const north of [mainStair.screenDoor,10]) for(const y of [.25,1.6,2.1]) {
+		const {x,z}=libraryPoint(mainStair.balconyEast+.72,north);
+		const through=new T.Raycaster(new T.Vector3(x,y,z),new T.Vector3(0,0,-1),0,1.44);
+		expect(through.intersectObject(grounds,true)).toHaveLength(0);
+	}
+	// From either side of the gallery there is uninterrupted plaster over the rail.
+	for(const offset of [-.25,-.02,.02,.25]) {
+		const {x,z}=libraryPoint(mainStair.balconyEast+offset,8.15);
+		const above=new T.Raycaster(new T.Vector3(x,5.1,z),new T.Vector3(0,1,0));
+		expect(above.intersectObject(grounds,true)[0]!.point.y).toBeCloseTo(wallPlate-.18);
+	}
+});
+
 test('oak lining leaves the hall doors open through the full reveal',()=>{
 	const grounds=new T.Group();
 	buildGardenEntrance(grounds,-0.78);
 	grounds.traverse(openDoor);
 	grounds.updateMatrixWorld(true);
-	for(const [east,north,direction,length] of [[14.49,10,-1,1.98],[14.49,mainStair.screenDoor,-1,1.98],[21,6,1,7]] as const) {
+	for(const [east,north,direction,length] of [[mainStair.balconyEast+1.49,10,-1,1.98],[mainStair.balconyEast+1.49,mainStair.screenDoor,-1,1.98],[21,6,1,7]] as const) {
 		for(const y of [0.25,1.55,2.1]) for(const offset of [-0.4,0,0.4]) {
 			const {x,z}=libraryPoint(east,north+offset);
 			const across=new T.Raycaster(new T.Vector3(x,y,z),new T.Vector3(0,0,direction),0,length);
@@ -1825,23 +1853,21 @@ test('the forecourt library, stair and kitchen routes follow the ground plan',()
 	}
 });
 
-test('the main stair overlooks the hall above its rail while the nursery and landing remain enclosed',()=>{
+test('the stair balcony looks over its whole screen into the hall, while the nursery and landing remain enclosed',()=>{
 	const {interior}=buildGardenEntrance(new T.Group(),-0.78);
 	interior.updateWorldMatrix(true,true);
 	const stair=firstFloor.rooms.find(([name])=>name==='Stair')!;
 	for(const [edge,side] of [[stair[3],1],[eastWing,-1]] as const) {
-		for(const north of [gardenFront+0.15,6,9,passage-0.2]) {
-			const {x,z}=libraryPoint(edge-side*0.4,north);
-			const across=new T.Raycaster(new T.Vector3(x,storey+1.2,z),new T.Vector3(0,0,side),0,0.8);
-			if(edge===stair[3] && north===9) {
+		for(const north of [gardenFront+.2,6,8,passage-.2]) {
+			const {x,z}=libraryPoint(edge-side*.4,north);
+			const across=new T.Raycaster(new T.Vector3(x,stairBalconyHeight+1.55,z),new T.Vector3(0,0,side),0,.8);
+			if(edge===stair[3]) {
 				expect(across.intersectObject(interior,true)).toHaveLength(0);
-				across.ray.origin.y=storey+1.026;
+				// Both the iron rail and the stone-capped end parapets guard
+				// this same walking level, not the first-floor corridor above.
+				across.ray.origin.y=stairBalconyHeight+1.01;
 			}
 			expect(across.intersectObject(interior,true).length).toBeGreaterThan(0);
-			if(edge===stair[3] && north!==9) {
-				across.ray.origin.y=storey-0.095;
-				expect(across.intersectObject(interior,true).length).toBeGreaterThan(0);
-			}
 		}
 	}
 	const {x,z}=libraryPoint(eastWing-1,passage+0.4);
@@ -2382,7 +2408,7 @@ test('touching exposed plaster on each storey and its adjoining woodwork selects
 
 test('both boot press pulls open the picked leaf and the meeting stiles reseat',()=>{
 	const wood=new T.MeshStandardMaterial(),brass=new T.MeshStandardMaterial();
-	const press=bootPress(mainStair.cross,{oak:wood,joinery:wood,timber:wood,edge:wood,brass},new T.BoxGeometry(),turnedDoorKnob());
+	const press=bootPress(1.04,{oak:wood,joinery:wood,timber:wood,edge:wood,brass},new T.BoxGeometry(),turnedDoorKnob());
 	const ray=new T.Raycaster(new T.Vector3(),new T.Vector3(0,0,1),0,2);
 	const pick=(x:number)=>{
 		press.updateMatrixWorld(true);
