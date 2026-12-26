@@ -343,9 +343,10 @@ export function createRoomControls({
 				targets.push(obj);
 				obj.userData.useFitting=(point:T.Vector3)=>{
 					if(!visiting() || point.distanceTo(ray.ray.origin)>2) return true;
-					const step=fitting.userData.operate(point,drawerMotion,sound?.hinge);
+					const step=fitting.userData.windowCurtain ? fitting.userData.operate(sound?.curtain) :
+						fitting.userData.operate(point,drawerMotion,sound?.hinge);
 					if(step) movingFittings.set(fitting.userData.movementOwner ?? fitting,step);
-					return false;
+					return !!fitting.userData.windowCurtain;
 				};
 			}
 			if(obj.userData.call===undefined) return;
@@ -639,7 +640,6 @@ export function createRoomControls({
 			if(curtain && curtain.distance<=2 && (!hit || curtain.distance<=hit.distance) &&
 				(!casement || curtain.distance<casement.distance) && (!door || curtain.distance<door.distance)) {
 				curtain.object.userData.useFitting(curtain.point);
-				sound?.tap(curtain.point,'drapery');
 				return;
 			}
 			if(casement && (!hit || casement.distance<hit.distance) && (!door || casement.distance<door.distance)) {
@@ -719,7 +719,6 @@ export function createRoomControls({
 			}
 			if (hit && !blocked && hit.object.userData.toggleCurtain) {
 				hit.object.userData.toggleCurtain();
-				sound?.tap(hit.point, 'drapery');
 				return;
 			}
 			if (hit && !blocked && hit.object.userData.toggleCabinet) {

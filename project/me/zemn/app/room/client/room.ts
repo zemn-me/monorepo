@@ -234,7 +234,7 @@ export async function createReadingRoom(
 	sun.shadow.camera.updateProjectionMatrix();
 	sun.shadow.normalBias = 0.006;
 	sun.shadow.bias = -0.00012;
-	const advanceCurtains = hangCurtains(workshop, targets, session ? undefined : stage);
+	const advanceCurtains = hangCurtains(workshop, targets, session ? undefined : stage, sound?.curtain);
 	record('table', () => buildWritingTable(workshop, hide, targets, plottingOak));
 	layCabinetCable(workshop);
 	await yieldDuringLoad();

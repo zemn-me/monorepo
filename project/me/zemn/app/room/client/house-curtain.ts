@@ -1,4 +1,4 @@
-import { Spring } from './spring.js';
+import { CurtainMotion, type CurtainSound } from './curtain-motion.js';
 import * as T from 'three';
 import { soundsLike } from './contact-material.js';
 
@@ -28,7 +28,7 @@ export function drawCurtains(width:number,height:number,cloth:T.Material,brass:T
 	const pose=new T.Object3D();
 	pose.rotation.y=Math.PI/2;
 	group.add(...panels,rings);
-	const motion=new Spring();
+	const motion=new CurtainMotion(half-gathered,height);
 	let travel=0,closed=false;
 	function update() {
 		const spread=T.MathUtils.lerp(gathered,half,travel);
@@ -46,11 +46,12 @@ export function drawCurtains(width:number,height:number,cloth:T.Material,brass:T
 		rings.instanceMatrix.needsUpdate=true;
 		onOpening(Math.min(1,2*(half-spread)/width));
 	}
-	group.userData.operate=()=>{
+	group.userData.operate=(sound?:CurtainSound)=>{
 		closed=!closed;
+		motion.pull(closed, !!globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches,
+			group.localToWorld(new T.Vector3(0,height/2+.024,0)), sound);
 		return (dt:number)=>{
-			motion.aim(Number(closed));
-			const moving=motion.advance(dt,20);
+			const moving=motion.step(dt);
 			travel=motion.value;
 			update();
 			return moving;
