@@ -1,3 +1,4 @@
+import type { HearthRoom } from './country-house-plan.js';
 import { indexSurface } from './rigid-parts.js';
 import { fireSurface } from './fire-surfaces.js';
 import type { HearthDraught } from './wind.js';
@@ -267,8 +268,8 @@ function fireController(position:T.Vector3,tongues:T.Mesh<T.BufferGeometry,T.Sha
 export function houseGrates() {
 	const maps=fireSurface('coal');
 	const lump=new T.IcosahedronGeometry(1,1), box=new T.BoxGeometry();
-	const fires:ReturnType<typeof fireController>[]=[];
-	function fit(parent:T.Group, x:number,bed:number,z:number,width:number,height:number,depth:number,placement?:T.Matrix4) {
+	const fires:(ReturnType<typeof fireController> & {room:Exclude<HearthRoom,'Study'>})[]=[];
+	function fit(room:Exclude<HearthRoom,'Study'>,parent:T.Group, x:number,bed:number,z:number,width:number,height:number,depth:number,placement?:T.Matrix4) {
 		const grate=new T.Group();
 		grate.position.set(-x,bed,z);
 		if(placement) grate.applyMatrix4(placement);
@@ -295,7 +296,7 @@ export function houseGrates() {
 		grate.add(tongues,hearthGlow);
 		const fire=fireController(new T.Vector3(),tongues,material,hearthGlow);
 		grateDamper(grate,width*.38,-.055,-depth*.56,new T.MeshStandardMaterial({color:0x423c33,metalness:.56,roughness:.48}),fire.setOpen);
-		fires.push(fire);
+		fires.push(Object.assign(fire,{room}));
 	}
 	return {fit,fires};
 }

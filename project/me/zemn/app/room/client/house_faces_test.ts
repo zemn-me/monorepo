@@ -343,6 +343,26 @@ test('the firebox throat opens through the ceiling, roof and chimney pot', () =>
 	}
 });
 
+test('each working hearth has a separate open chimney mouth above the roof',()=>{
+	const grounds=new T.Group();
+	const {interior}=buildGardenEntrance(grounds,-.78);
+	grounds.updateMatrixWorld(true);
+	const rooms=['Study',...interior.fires.map(fire=>fire.room)];
+	expect(rooms.sort()).toEqual(['Dining room','Drawing room','Hall','Library','Study']);
+	expect([...interior.flueMouths.keys()].sort()).toEqual(rooms);
+	const positions=new Set<string>();
+	for(const mouth of interior.flueMouths.values()) {
+		positions.add(mouth.toArray().join(','));
+		const ray=new T.Raycaster(mouth.clone(),new T.Vector3(0,1,0),0,20);
+		ray.ray.origin.y-=.15;
+		expect(ray.intersectObject(grounds,true)).toHaveLength(0);
+		ray.ray.direction.set(1,0,0);
+		ray.far=.4;
+		expect(ray.intersectObject(grounds,true).length).toBeGreaterThan(0);
+	}
+	expect(positions.size).toBe(rooms.length);
+});
+
 test('exterior masonry stays behind the interior plaster', () => {
 	const garden = new T.Group();
 	buildGardenEntrance(garden, -0.78);

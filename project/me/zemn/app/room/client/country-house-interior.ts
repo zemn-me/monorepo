@@ -390,9 +390,17 @@ export function buildHousePartitions(house: T.Group, plaster: T.Material, timber
 		}
 		for(let i=0;i<4;i++) block(iron,x,0.189+i*0.069,face+0.197,1.192,0.031,0.03);
 		for(let i=-5;i<=5;i++) block(iron,x+i*0.112,0.197,face+0.424,0.042,0.044,0.486);
-		block(dressed,x,1.496,face+0.416,2.635,0.209,0.954);
-		block(edge,x,1.625,face+0.354,2.781,0.084,1.193);
-		block(dressed,x,2.284,face+0.496,1.86,1.236,0.815);
+		// Carry the overmantel on masonry cheeks and lintels around the smoke throat.
+		function throatCourse(material:T.Material,y:number,z:number,width:number,height:number,depth:number) {
+			const boreWidth=.48,boreDepth=.24,centre=face+.43;
+			for(const side of [-1,1]) block(material,x+side*(width+boreWidth)/4,y,z,(width-boreWidth)/2,height,depth);
+			const front=z-depth/2,back=z+depth/2;
+			for(const [a,b] of [[front,centre-boreDepth/2],[centre+boreDepth/2,back]] as const)
+				block(material,x,y,(a+b)/2,boreWidth,height,b-a);
+		}
+		throatCourse(dressed,1.496,face+.416,2.635,.209,.954);
+		throatCourse(edge,1.625,face+.354,2.781,.084,1.193);
+		throatCourse(dressed,2.284,face+.496,1.86,1.236,.815);
 		// Raised, carved centre panel below the balcony.
 		for(const sign of [-1,1]) {
 			block(edge,x+sign*0.78,2.249,face+0.076,0.057,0.901,0.087);

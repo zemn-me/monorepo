@@ -14,7 +14,7 @@ import { seededRandom } from '#root/ts/math/random/seeded.js';
 import { buildHousePartitions } from './country-house-interior.js';
 import * as T from 'three';
 import { batchRigidParts } from './rigid-parts.js';
-import { type HouseWindow, washroomPlans, westStack, yardGate, yardStores, cellarStair, mainStair, hallChimney, hallBay, hallBayArch, hallBayGlazingInset, partitions, courtLevel, drawingRoomWindows, surveyGLSL, studyWidth, studyDepth, studySite, attic, bath, terraceWindow, porch, gardenPeakRise, hallPitch, roofProfile, wallPlate, axis, eastWing, gardenFront, passage, tower, firstFloor, gableFront, groundFloor, hallDepth, hallWidth, houseOrigin, roomAt, serviceEnd, storey, wingWidth } from './country-house-plan.js';
+import { type HearthRoom, type HouseWindow, washroomPlans, westStack, yardGate, yardStores, cellarStair, mainStair, hallChimney, hallBay, hallBayArch, hallBayGlazingInset, partitions, courtLevel, drawingRoomWindows, surveyGLSL, studyWidth, studyDepth, studySite, attic, bath, terraceWindow, porch, gardenPeakRise, hallPitch, roofProfile, wallPlate, axis, eastWing, gardenFront, passage, tower, firstFloor, gableFront, groundFloor, hallDepth, hallWidth, houseOrigin, roomAt, serviceEnd, storey, wingWidth } from './country-house-plan.js';
 import { flue } from './room-dimensions.js';
 
 export const gritNoise=`
@@ -1365,11 +1365,24 @@ export function buildCountryHouse(garden: T.Group, { wallPaper, bathroomPlate, w
 	roof(45,29.5,3,18,storey,true,2);
 	// Tall, separately capped brick shafts rise from a shared shoulder.
 	// The court stacks stand across the ridge, the side stacks along it.
-	function stack(x:number,z:number,base:number,shoulder:number,top:number,count:number,across:boolean) {
+	const flueMouths=new Map<HearthRoom,T.Vector3>();
+	function stack(x:number,z:number,base:number,shoulder:number,top:number,count:number,across:boolean,hearth?:HearthRoom) {
 		const spacing=across && count===2 ? z===11.8 ? 0.62 : roofProfile.shaftSpacing : 0.76;
 		const span=(count-1)*spacing+0.9;
 		function course(material:T.Material,y:number,h:number,w:number,d:number) {
-			box(material,x,y,z,across?w:d,h,across?d:w);
+			const bore=.32;
+			function strip(along:number,cross:number,width:number,depth:number) {
+				box(material,x+(across?along:cross),y,z+(across?cross:along),across?width:depth,h,across?depth:width);
+			}
+			for(const side of [-1,1]) strip(0,side*(d+bore)/4,w,(d-bore)/2);
+			let edge=-w/2;
+			for(let i=0;i<count;i++) {
+				const centre=(i-(count-1)/2)*spacing;
+				const end=centre-bore/2;
+				strip((edge+end)/2,0,end-edge,bore);
+				edge=centre+bore/2;
+			}
+			strip((edge+w/2)/2,0,w/2-edge,bore);
 		}
 		if(x===42 && z===15) {
 			// The service stack is seen from beside the range. Build the
@@ -1431,19 +1444,26 @@ export function buildCountryHouse(garden: T.Group, { wallPaper, bathroomPlate, w
 		for(let i=0;i<count;i++) {
 			const offset=(i-(count-1)/2)*spacing;
 			const sx=across?x+offset:x, sz=across?z:z+offset;
-			box(brick,sx,(shoulder+top)/2,sz,0.57,top-shoulder,0.57);
-			box(brick,sx,top-0.14,sz,0.64,0.11,0.64);
-			box(stone,sx,top,sz,0.71,0.1,0.71);
-			box(iron,sx,top+0.055,sz,0.36,0.024,0.36);
+			function rim(material:T.Material,y:number,h:number,width:number) {
+				const bore=.32, thick=(width-bore)/2, offset=(width+bore)/4;
+				for(const side of [-1,1]) {
+					box(material,sx+side*offset,y,sz,thick,h,width);
+					box(material,sx,y,sz+side*offset,bore,h,thick);
+				}
+			}
+			rim(brick,(shoulder+top)/2,top-shoulder,.57);
+			rim(brick,top-.14,.11,.64);
+			rim(stone,top,.1,.71);
+			if(hearth && i===0) flueMouths.set(hearth,new T.Vector3(houseOrigin.x+sz,top+.05,houseOrigin.z+sx));
 		}
 	}
-	stack(westStack.east,westStack.north,-1.2,9.2,plate+roofProfile.sideStack,3,false);
-	stack(hallWidth,5.9,-1.2,9.2,plate+roofProfile.sideStack,3,false);
+	stack(westStack.east,westStack.north,-1.2,9.2,plate+roofProfile.sideStack,3,false,'Drawing room');
+	stack(hallWidth,5.9,-1.2,9.2,plate+roofProfile.sideStack,3,false,'Dining room');
 	for(const x of [wingWidth/2,hallWidth-wingWidth/2]) {
-		stack(x,gableFront-0.47,storey,plate+roofProfile.wing,plate+roofProfile.cap,2,true);
+		stack(x,gableFront-0.47,storey,plate+roofProfile.wing,plate+roofProfile.cap,2,true,x===wingWidth/2?'Library':undefined);
 	}
 	stack(12.4,11.8,plate,10.1,plate+roofProfile.hallStack,1,true);
-	stack(hallChimney.east,hallChimney.north,plate,10.1,plate+roofProfile.hallStack,2,true);
+	stack(hallChimney.east,hallChimney.north,plate,10.1,plate+roofProfile.hallStack,2,true,'Hall');
 	stack(42,15,-1.2,5.65,7.6,2,false);
 	// The garden bay carries the copper dome on the centreline of the hall.
 	const copper=new T.MeshStandardMaterial({roughness:0.49,metalness:0.55,color:0x446e64,side:T.DoubleSide});
@@ -2104,7 +2124,7 @@ export function buildCountryHouse(garden: T.Group, { wallPaper, bathroomPlate, w
 	const doorsteps=new T.Mesh(doorstepGeometry,stone);
 	doorsteps.visible=false;
 	house.add(doorsteps);
-	return Object.assign(interior,{doorsteps,paneWetness,windows,curtainOpenings,curtainLighting,showCasements,setOccupied(open:boolean,prints?:Parameters<typeof interior.weaveCarpets>[0]) {
+	return Object.assign(interior,{flueMouths,doorsteps,paneWetness,windows,curtainOpenings,curtainLighting,showCasements,setOccupied(open:boolean,prints?:Parameters<typeof interior.weaveCarpets>[0]) {
 		interior.visible=open;
 		// The distant closed glazing is sufficient from the study. Preserve
 		// the real aperture if a visitor has left any light in this bay open.

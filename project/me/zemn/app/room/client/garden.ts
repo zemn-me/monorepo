@@ -5,12 +5,12 @@ import { estateHeight as height } from './estate-height.js';
 import { fixtureGrid, diffuseTransportShader, fixtureShadowShader, chamberLight, locateAperture } from './house-lighting.js';
 import { fromEstate, librarySite, onEstate, siteYaw, skyYaw } from './estate-site.js';
 import { buildEstateLanterns, estateLamps, lanternLight, shadeTerrain, terrainVisibility } from './estate-lanterns.js';
-import { fromStudy, placeAroundStudy, storey, toStudy, surveyGLSL, axis, gableFront, hallWidth, groundFloor, hallDepth, houseOrigin, libraryPoint } from './country-house-plan.js';
+import { type HearthRoom, fromStudy, placeAroundStudy, storey, toStudy, surveyGLSL, axis, gableFront, hallWidth, groundFloor, hallDepth, houseOrigin, libraryPoint } from './country-house-plan.js';
 import { climateTransition } from './climate-transition.js';
 import { cloudShader, nightSky as nightSkyRenderer } from './night-sky.js';
 import { coverHalfSpan, fieldworkHalfSpan } from '#root/project/me/zemn/app/room/terrain/farway-relief.js';
 import { grazingHerd } from './grazing-herd.js';
-import { buildValleyCottages } from './valley-cottages.js';
+import { chimneySmoke, buildValleyCottages } from './valley-cottages.js';
 import { valleyScale, bankShelter, fieldSurvey, meadowGate, plantValley, stockGate, stockLaneSurvey, woodlandShade } from './coly-landscape.js';
 import { seededRandom } from '#root/ts/math/random/seeded.js';
 import { solarGlare } from './solar-glare.js';
@@ -253,6 +253,16 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 
 	const cottages=buildValleyCottages(garden,pastureHeight,valleyScale);
 
+	const fireSmoke=new Map<HearthRoom,ReturnType<typeof chimneySmoke>>();
+	for(const [room,mouth] of interior.flueMouths) {
+		const plume=chimneySmoke([{mouth,scale:1}]);
+		plume.mesh.name=room+' chimney smoke';
+		building.add(plume.mesh);
+		fireSmoke.set(room,plume);
+	}
+	function advanceFireSmoke(room:HearthRoom,level:number,now:number,wind:Wind) {
+		fireSmoke.get(room)!.advance(now,wind,level,transition.current.daylight);
+	}
 	const advanceTrain = buildRailway(garden,pastureHeight);
 	const herd=treesBySpecies.cattle && grazingHerd(garden,treesBySpecies.cattle,groundHeight);
 
@@ -1879,7 +1889,7 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 		transition,
 		acousticRooms:surfaces.houseBake?.acoustics ?? bakeChamberDecays(interior),
 		wallLoss:(interior.userData.chamberPartitions as ChamberPartitions).acousticLoss(studyDoorLeaf && (()=>Math.abs(studyDoorLeaf.rotation.y)<.08)),
-		fires:interior.fires,
+		fires:interior.fires,advanceFireSmoke,
 		birdPerches:birdPerches.map(point=>garden.localToWorld(point.clone())),
 		terrainHeight(x:number,z:number) {
 			const point=garden.worldToLocal(surveyPosition.set(x,0,z));
