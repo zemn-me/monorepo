@@ -220,8 +220,9 @@ export function buildDoorway(
 	door.name='Study door';
 	door.add(handle,reverse);
 	batchRigidParts(door);
-	fitDoorLatch(door,scene,0.45+width/2,0,1.05,brass,1);
-	hangDoor(door,0.91,0,Math.PI/2,oakLeafMass(width,height,leafDepth,2*panelWidth*(.81+.915),.022),true);
+	const swing=Math.PI/2;
+	fitDoorLatch(door,scene,0.45+width/2,0,1.05,brass,swing);
+	hangDoor(door,0.91,0,swing,oakLeafMass(width,height,leafDepth,2*panelWidth*(.81+.915),.022),true);
 	door.traverse(part => {
 		if (!(part instanceof T.Mesh)) return;
 		part.receiveShadow = true;

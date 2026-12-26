@@ -583,12 +583,13 @@ export function buildCountryHouse(garden: T.Group, { walnut, slate, stone, joine
 								leaf.add(part);
 							}
 							batchRigidParts(leaf);
-							if(edge<0) strike=fitDoorLatch(leaf,house,edge*(w/2-.004),0,1.123,brass,edge);
+							const swing=edge*Math.PI/2;
+							if(edge<0) strike=fitDoorLatch(leaf,house,edge*(w/2-.004),0,1.123,brass,swing);
 							else if(strike) {
 								strike.position.sub(leaf.position);
 								leaf.add(strike);
 							}
-							hangDoor(leaf,edge*w/2,0,edge*Math.PI/2,oakLeafMass(w/2-.008,head-.014,.07));
+							hangDoor(leaf,edge*w/2,0,swing,oakLeafMass(w/2-.008,head-.014,.07));
 							house.add(leaf);
 						}
 						block(stone,s,head+0.072,-0.292,1.94,0.145,0.181);
@@ -612,8 +613,9 @@ export function buildCountryHouse(garden: T.Group, { walnut, slate, stone, joine
 							}
 						}
 						batchRigidParts(leaf);
-						fitDoorLatch(leaf,house,alongX ? -w : 0,alongX ? 0 : w,1.05,iron,sign);
-						hangDoor(leaf,alongX ? -w : 0,alongX ? 0 : w,(alongX ? -1 : 1)*sign*Math.PI/2,oakLeafMass(w,head-base,.07));
+						const swing=(alongX ? -1 : 1)*sign*Math.PI/2;
+						fitDoorLatch(leaf,house,alongX ? -w : 0,alongX ? 0 : w,1.05,iron,swing);
+						hangDoor(leaf,alongX ? -w : 0,alongX ? 0 : w,swing,oakLeafMass(w,head-base,.07));
 						house.add(leaf);
 					}
 					for (const d of [-1,1]) block(stone, s+d*0.81, (base+head)/2, -0.07, 0.17, head-base, 0.32);

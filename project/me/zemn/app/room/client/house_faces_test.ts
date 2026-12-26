@@ -1,5 +1,6 @@
 import { caustics, reed } from './reed-optics.js';
 import { hingeRadiation, hingeProfile, doorMechanics, hingePitch, oakLeafMass } from './door-mechanics.js';
+import type { HouseDoor } from './house-door.js';
 import { bootPress } from './boot-press.js';
 import { turnedDoorKnob, type HingeSound, hangDoor, hingePanel } from './house-door.js';
 import { joinBoxFaces } from './coplanar-boxes.js';
@@ -2167,6 +2168,50 @@ test('either curtain panel draws its pair across the glass and updates just that
 	expect(fabric.userData.operate()(20)).toBe(false);
 	expect(gap()).toBeCloseTo(initial);
 	expect(records.every(i=>Math.abs(lighting.texture.image.data![i]!)>0)).toBe(true);
+});
+
+test('each strike lip faces the approaching leaf and meets the sloped face of its latch',()=>{
+	const world=new T.Scene();
+	buildGardenEntrance(world,-.78);
+	const study=new T.Scene(),texture=new T.CanvasTexture();
+	const shop=createSceneWorkshop(study,texture,texture,texture);
+	shop.surface=(width,height)=>({width,height,texture,redraw(){}});
+	buildArchitecture(shop,texture,[]);
+	placeAroundStudy(world);
+	world.add(study);
+	world.updateMatrixWorld(true);
+	const bolts:T.Mesh[]=[];
+	const keepers:T.Object3D[]=[];
+	world.traverse(part=>{
+		if(part.name==='Spring latch bolt' && part instanceof T.Mesh) bolts.push(part);
+		if(part.name==='Latch strike') keepers.push(part);
+	});
+	expect(bolts.length).toBeGreaterThan(20);
+	expect(keepers.length).toBe(bolts.length);
+	for(const bolt of bolts) {
+		const closed=bolt.getWorldPosition(new T.Vector3());
+		const matches=keepers.filter(k=>k.getWorldPosition(new T.Vector3()).distanceTo(closed)<.001);
+		expect(matches).toHaveLength(1);
+		const keeper=matches[0]!;
+		const lip=keeper.getObjectByName('Strike lip') as T.Mesh;
+		const positions=bolt.geometry.getAttribute('position');
+		const section=Array.from({length:positions.count},(_,i)=>keeper.worldToLocal(
+			bolt.localToWorld(new T.Vector3().fromBufferAttribute(positions,i))));
+		const door:HouseDoor=bolt.userData.houseDoor;
+		door.toggle();
+		door.advance(.03);
+		const approach=Math.sign(keeper.worldToLocal(bolt.getWorldPosition(new T.Vector3())).z);
+		const vertices=lip.geometry.getAttribute('position');
+		const reach=Math.max(...Array.from({length:vertices.count},(_,i)=>approach*keeper.worldToLocal(
+			lip.localToWorld(new T.Vector3().fromBufferAttribute(vertices,i))).z));
+		expect(reach).toBeGreaterThan(.05);
+		// The nose projects furthest on the trailing side. The leading edge
+		// hits brass on its slope so continued closure pushes the bolt inward.
+		const nose=(sign:number)=>Math.max(...section.filter(p=>sign*p.z>.005).map(p=>p.x));
+		expect(nose(approach)-nose(-approach)).toBeGreaterThan(.008);
+		door.toggle();
+		door.advance(2);
+	}
 });
 
 test('a passage door carries its spring bolt past the strike on the fixed jamb',()=>{
