@@ -6,10 +6,12 @@ import { adaptPaintedSurfaces } from './painted-surface.js';
 import { layCabinetCable } from './cabinet-circuit.js';
 import { wastepaperBasket } from './stationery.js';
 import { furnishWritingDesk } from './correspondence.js';
-import { buildHearth, hearthFootprint } from './hearth.js';
+import { buildStudyFittings } from './study-fittings.js';
+import { installStudyFixtureDepth } from './baked-local-lights.js';
+import { hearthFootprint } from './hearth.js';
 import { placeSideTable, sofaTable } from './keepsake.js';
 import { floorLampBase } from './floor-lamp.js';
-import { hangSeasonalGallery, loadGalleryPrints } from './seasonal-gallery.js';
+import { loadGalleryPrints } from './seasonal-gallery.js';
 import { createHearthDraught, indoorWindAt, windAt } from './wind.js';
 import { studyViewDistance, studyWindows } from './room-dimensions.js';
 import { lastTrainArrival } from './train-sound.js';
@@ -39,8 +41,6 @@ import { bakeStudyContacts } from './surface-contact.js';
 import { placeChairs } from './chairs.js';
 import type { RegisterAccess } from './register-cabinet.js';
 import { buildWritingDesk } from './writing-desk.js';
-import { buildReadingLights } from './reading-lights.js';
-import { buildBureauLight } from './bureau-light.js';
 import { buildBookcase } from './bookcase.js';
 import { buildWritingTable } from './writing-table.js';
 import { buildInstrumentPanel } from './instrument-panel.js';
@@ -65,6 +65,7 @@ export async function createReadingRoom(
 		shield: SVGSVGElement;
 		profile: RoomProfile & { initials: string };
 		languages: readonly string[];
+		fixtureDepth:ArrayBuffer;
 		getEnvironment: () => LocalEnvironment;
 		onFirstFrame: () => void;
 		drawerAccess: RegisterAccess;
@@ -144,11 +145,10 @@ export async function createReadingRoom(
 	const targets: T.Object3D[] = [];
 	const { record } = workshop.furniture;
 	const { boards: floorBoards, wainscoting } = buildArchitecture(workshop, floorMap, targets, cabinetWalnut);
-	const hearth = buildHearth(workshop, targets);
+	const {hearth,lighting,bureauLight}=buildStudyFittings(workshop,targets,prints,sound);
 	const updateDraught = createHearthDraught();
 	const windows = studyWindows.map(opening => buildSashWindow(workshop, targets, opening));
 	const catPrint = hangWallArt(workshop, arms, highgate, cat);
-	hangSeasonalGallery(workshop, targets, prints);
 	record('sideTable', () => placeSideTable(workshop));
 	const { inkReservoir, contactCasters } = furnishWritingDesk(workshop, targets);
 	const heatPump = buildHeatPump(workshop);
@@ -183,7 +183,6 @@ export async function createReadingRoom(
 	});
 	const plants = placeParlourPlants(workshop, heatPump.position);
 	const seats = placeChairs(workshop, targets, cabinetWalnut);
-	const lighting = buildReadingLights(workshop, targets, sound);
 	// Daylight falls through the multi-pane casement and casts its shadow across the study.
 	const skyLight = new T.HemisphereLight(0xffecce, 0xa38f78, 0.75);
 	scene.add(skyLight);
@@ -243,7 +242,6 @@ export async function createReadingRoom(
 		floorTarget,
 		stage
 	);
-	const bureauLight = buildBureauLight(workshop, targets, lighting.electric);
 	const [grass, path, grassNormal, pathNormal, boards, slate, stone, wood, brick, brickNormal, bare, leaf, fields, hay, bankStone, bankStoneNormal, thornLeaves, fieldwork, haycut, lunarAlbedo] = outdoorMaps;
 	for (const texture of outdoorMaps) {
 		texture.colorSpace = [brickNormal, grassNormal, pathNormal, bankStoneNormal].includes(texture) ? T.NoColorSpace : T.SRGBColorSpace;
@@ -255,6 +253,7 @@ export async function createReadingRoom(
 	// the practicals and the sun, retaining the full-resolution maps.
 	const lights = [sun, lighting.pendant, lighting.lamp, lighting.floorLamp, bureauLight.bureauLamp];
 	const refreshShadows = scheduleRoomShadows(lights, sun);
+	const disconnectLampBake=installStudyFixtureDepth(renderer,scene,new Int32Array(controls.fixtureDepth));
 	const disconnectShadows = retainRoomShadows(renderer, scene, lights);
 	let lastDrawerMotion = -Infinity;
 	const weather = buildWindowWeather(
@@ -466,6 +465,7 @@ export async function createReadingRoom(
 		renderer.domElement.removeEventListener('webglcontextrestored', restoreLighting);
 		renderer.domElement.removeEventListener('webglcontextlost', workshop.releasePaintedTextures);
 		disconnectShadows();
+		disconnectLampBake();
 		for (const control of clockControls) control.disconnect();
 		instruments.disconnect();
 		sound?.close();
@@ -481,7 +481,7 @@ export async function createReadingRoom(
 			oak, cabinetWalnut, plottingOak,
 			floorMap,
 			hideNormal, hideRoughness, ...outdoorMaps,
-			...weather.reflections, ...weather.snowGeometries,
+			weather.solarGlare,...weather.reflections, ...weather.snowGeometries,
 		]);
 		scene.traverse(o => {
 			if (!(o instanceof T.Mesh || o instanceof T.Line || o instanceof T.Points)) return;

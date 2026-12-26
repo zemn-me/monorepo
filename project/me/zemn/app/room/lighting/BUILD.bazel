@@ -1,0 +1,55 @@
+load("//bzl:rules.bzl", "bazel_lint")
+load("//js:rules.bzl", "js_test")
+load("//ts:rules.bzl", "ts_project")
+load("//ts/remix:public_assets.bzl", "hashed_public_assets")
+
+genrule(
+    name = "bake",
+    srcs = [
+        "//project/me/zemn/assets/kenwood:kenwood_media_sources_jpg",
+        "//project/me/zemn/assets/kenwood_snow:kenwood_snow_video_sources_jpg",
+        "//project/me/zemn/assets/mist_on_the_hills:mist_on_the_hills_video_sources_jpg",
+    ],
+    outs = ["fixture-depth.bin"],
+    cmd = """
+        posters=()
+        for poster in $(SRCS); do posters+=("$$PWD/$$poster"); done
+        BAZEL_BINDIR=$(BINDIR) $(execpath //project/me/zemn/app/room/lighting/trace:generate) "$${posters[@]}" > $@
+    """,
+    tools = ["//project/me/zemn/app/room/lighting/trace:generate"],
+)
+
+genrule(
+    name = "bake_message",
+    srcs = [":fixture-depth.bin"],
+    outs = ["fixture-depth.protobuf"],
+    cmd = "$(execpath //project/me/zemn/app/room/tools:bake_message) $< > $@",
+    tools = ["//project/me/zemn/app/room/tools:bake_message"],
+)
+
+hashed_public_assets(
+    name = "fixture_visibility",
+    outs = ["assets.ts"],
+    assets = {":fixture-depth.protobuf": "fixtureDepth"},
+    public_dir = "sha256",
+)
+
+ts_project(
+    name = "lighting",
+    srcs = [":fixture_visibility_generated"],
+    visibility = ["//project/me/zemn/app/room:__pkg__"],
+)
+
+js_test(
+    name = "depth_test",
+    data = [
+        ":fixture-depth.bin",
+        "//project/me/zemn/app/room/lighting/trace",
+    ],
+    entry_point = "//project/me/zemn/app/room/lighting/trace:check-depth.js",
+)
+
+bazel_lint(
+    name = "bazel_lint",
+    srcs = ["BUILD.bazel"],
+)

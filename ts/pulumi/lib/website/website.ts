@@ -37,6 +37,7 @@ function relative(from: string, to: string): string {
 }
 
 async function contentType(fPath: string): Promise<string> {
+	if (fPath.endsWith('.protobuf')) return 'application/protobuf';
 	// React Router's prerendered loader responses are Turbo Streams.
 	if (fPath.endsWith('.data')) return 'text/x-script; charset=utf-8';
 	const detected =

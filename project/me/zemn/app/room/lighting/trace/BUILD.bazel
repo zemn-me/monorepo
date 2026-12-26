@@ -1,0 +1,52 @@
+load("//bzl:rules.bzl", "bazel_lint")
+load("//js:rules.bzl", "js_binary")
+load("//ts:rules.bzl", "ts_project")
+
+# gazelle:resolve typescript ../../client/architecture.js //project/me/zemn/app/room/client
+# gazelle:resolve typescript ../../client/baked-local-lights.js //project/me/zemn/app/room/client
+# gazelle:resolve typescript ../../client/room-dimensions.js //project/me/zemn/app/room/client
+# gazelle:resolve typescript ../../client/scene-workshop.js //project/me/zemn/app/room/client
+# gazelle:resolve typescript ../../client/seasonal-gallery.js //project/me/zemn/app/room/client
+# gazelle:resolve typescript ../../client/study-fittings.js //project/me/zemn/app/room/client
+# gazelle:resolve typescript ../baker/visibility.mjs //project/me/zemn/app/room/lighting/baker:visibility_mjs
+
+ts_project(
+    name = "trace",
+    srcs = [
+        "check-depth.ts",
+        "generate.ts",
+        "lamp-depth.ts",
+    ],
+    visibility = ["//project/me/zemn/app/room/lighting:__pkg__"],
+    deps = [
+        "//:node_modules/@types/node",
+        "//:node_modules/@types/sharp",
+        "//:node_modules/@types/three",
+        "//:node_modules/sharp",
+        "//:node_modules/three",
+        "//project/me/zemn/app/room/client",
+        "//project/me/zemn/app/room/lighting/baker:visibility_mjs",
+    ],
+)
+
+js_binary(
+    name = "generate",
+    data = [":trace"],
+    entry_point = "generate.js",
+    visibility = ["//project/me/zemn/app/room/lighting:__pkg__"],
+)
+
+bazel_lint(
+    name = "bazel_lint",
+    srcs = ["BUILD.bazel"],
+)
+
+filegroup(
+    name = "all_ts_srcs",
+    srcs = [
+        "check-depth.ts",
+        "generate.ts",
+        "lamp-depth.ts",
+    ],
+    visibility = ["//:__subpackages__"],
+)

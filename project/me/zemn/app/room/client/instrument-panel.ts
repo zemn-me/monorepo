@@ -6,7 +6,6 @@ import { wallThermometer } from './thermometer.js';
 import type { Climate } from './weather.js';
 import { graduations } from '#root/ts/math/graduations/index.js';
 import { hangFromRail } from './picture-rail.js';
-import { buildPanelLight } from './panel-light.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
 
@@ -24,7 +23,6 @@ export function buildInstrumentPanel(
 	scene.add(board);
 	for (const x of [-0.48, 0.48])
 		hangFromRail(workshop, board, 'west', [new T.Vector3(x, 0.438, 0)]);
-	buildPanelLight(workshop, targets, panelZ - 0.19, 2.17, 1.49);
 	function instrumentCase(z: number, name: string, open: boolean) {
 		const group = new T.Group();
 		scene.add(group);

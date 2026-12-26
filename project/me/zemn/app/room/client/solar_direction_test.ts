@@ -1,3 +1,4 @@
+import { solarGlare } from './solar-glare.js';
 import { getSeason } from '#root/ts/time/season.js';
 import { expect, jest, test } from '@jest/globals';
 import { localSky, nightSky } from './night-sky.js';
@@ -248,4 +249,37 @@ test('a meteor retains its sampled brightness through the flight and the next on
 	} finally {
 		random.mockRestore();
 	}
+});
+
+test('glare leaves multisampled XR eyes and reflection captures untouched', () => {
+	const sun = solarGlare({
+		solar: {value:new T.Vector3(0,0,-1)}, sunColor:{value:new T.Color()},
+		solarRadius:{value:0.0046}, cloud:{value:0}, drift:{value:0},
+	});
+	const eye = new T.PerspectiveCamera(60,1,0.1,100);
+	const scene = new T.Scene(), target = new T.WebGLRenderTarget(64,64,{samples:4});
+	const copyFramebufferToTexture = jest.fn();
+	let layer:object={textureWidth:64};
+	const renderer = {
+		xr:{enabled:true,isPresenting:true,getBaseLayer:()=>layer,getCamera:()=>({cameras:[eye]})},
+		getRenderTarget:()=>target,
+		getCurrentViewport:(v:T.Vector4)=>v.set(0,0,64,64),
+		copyFramebufferToTexture,
+		renderBufferDirect:jest.fn(),
+	};
+	function draw(camera:T.PerspectiveCamera) {
+		sun.glare.onBeforeRender(renderer as unknown as T.WebGLRenderer,scene,camera,
+			sun.glare.geometry,sun.glare.material,new T.Group());
+	}
+	draw(eye);
+	target.samples=0;
+	layer={};
+	draw(eye);
+	layer={textureWidth:64};
+	draw(new T.PerspectiveCamera());
+	expect(copyFramebufferToTexture).not.toHaveBeenCalled();
+	draw(eye);
+	expect(copyFramebufferToTexture).toHaveBeenCalledTimes(2);
+	sun.dispose();
+	target.dispose();
 });

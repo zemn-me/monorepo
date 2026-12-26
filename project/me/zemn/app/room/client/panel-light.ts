@@ -6,9 +6,9 @@ import type { SceneWorkshop } from './scene-workshop.js';
 export function buildPanelLight(
 	workshop: SceneWorkshop,
 	targets: T.Object3D[],
-	z: number,
-	mountHeight: number,
-	focusHeight: number
+	z = shell.north - 1.24 - 0.19,
+	mountHeight = 2.17,
+	focusHeight = 1.49
 ) {
 	const { brass, mat, scene } = workshop;
 	const fixture = new T.Group();
