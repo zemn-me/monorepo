@@ -9656,6 +9656,16 @@
           "importpath": "google.golang.org/genproto/googleapis/api",
           "sum": "h1:Kjn0N0tCrDgiAFW+lGO4JZ3ck44CehvJQMAwj9QF0G8=",
           "version": "v0.0.0-20260526163538-3dc84a4a5aaa"
+        },
+        {
+          "importpath": "github.com/oapi-codegen/nullable",
+          "sum": "h1:VflFkDW980KhBPiFF7nWSyjg+r4Obqj8lXipV0UkP5w=",
+          "version": "v1.2.0"
+        },
+        {
+          "importpath": "github.com/oapi-codegen/runtime",
+          "sum": "h1:eEnOPCx217y3h1iTOvjHrTuDASQ3pf3yI7JsExO1fug=",
+          "version": "v1.10.0"
         }
       ],
       "required_mod_files_v1": [
@@ -9836,8 +9846,8 @@
         },
         {
           "importpath": "github.com/oapi-codegen/runtime",
-          "sha256": "e3e873f00d4852855ec8284cddb9550c92f9e9721320ff4304a5be92920a801e",
-          "version": "v1.8.0"
+          "sha256": "7884e839078e93de7c9f2a1218b158c9b65b9e0251523f595c8b74efb49a521a",
+          "version": "v1.10.0"
         },
         {
           "importpath": "github.com/openai/openai-go/v3",
@@ -11283,11 +11293,6 @@
           "importpath": "github.com/nxadm/tail",
           "sha256": "8597efbd4c800b7f411d80a74a1106cbb6c634fefd7288998a23a9220c29250c",
           "version": "v1.4.11"
-        },
-        {
-          "importpath": "github.com/oapi-codegen/nullable",
-          "sha256": "9ecf59c3e76d587876b162e2ebadbfd8afeeda944f71d291fbb0b77e6164fe8a",
-          "version": "v1.1.0"
         },
         {
           "importpath": "github.com/onsi/ginkgo",
