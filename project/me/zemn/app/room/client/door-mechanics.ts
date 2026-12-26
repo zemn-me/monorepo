@@ -20,10 +20,25 @@ export function doorMechanics(width:number,mass:number) {
 
 export type HingeLeaf = 'door' | 'cupboard' | 'window';
 
+export type HingeMaterial = 'timber' | 'glazed' | 'iron';
+
+// Relative power coupled from the pin into, and radiated by, the leaf.
+// These are voicing estimates for structure-borne sound, not measurements
+// of airborne transmission loss through a closed door.
+const hingeTransmission = {
+	timber: {body: .64, treble: .30},
+	glazed: {body: .54, treble: .76},
+	iron: {body: .80, treble: .88},
+};
+export function hingeRadiation(material:HingeMaterial) {
+	const {body,treble}=hingeTransmission[material];
+	return {amplitude:Math.sqrt(body), highShelfDb:10*Math.log10(treble/body)};
+}
+
 // A tonal approximation of the hinge and its mounting. A light iron
 // casement transmits more of the upper squeal than a heavy timber panel.
-export function hingePitch(leaf:HingeLeaf,mass:number,speed:number,opening:boolean) {
-	const mounting=leaf==='window' ? 1.32 : 1;
+export function hingePitch(leaf:HingeLeaf,mass:number,speed:number,opening:boolean,material:HingeMaterial=leaf==='window' ? 'glazed' : 'timber') {
+	const mounting=material==='glazed' ? 1.32 : material==='iron' ? 1.14 : 1;
 	const loading=Math.max(.92,Math.min(1.24,(45/mass)**.12));
 	const friction=opening ? .96+.08*Math.min(1,speed/8) : .76+.32*Math.min(1.5,speed/8);
 	return mounting*loading*friction;

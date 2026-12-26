@@ -1,6 +1,6 @@
 import { astronomicalAnnual } from './astronomical-annual.js';
 import { fitWritingCase } from './writing-case.js';
-import type { CupboardSound } from './house-door.js';
+import type { HingeSound } from './house-door.js';
 import type { DrawerMotion } from './drawer-runners.js';
 import { closedCase, letterFrontBoard } from './book-binding.js';
 import { journalVolumes, sameJournalContents, type JournalVolume } from './journal-volume.js';
@@ -481,7 +481,7 @@ export function buildBookcase(
 		showLibrary,
 		disconnect: () => shelfControls?.remove(),
 		bookcaseBounds,
-		advance(dt: number, motion: DrawerMotion, hinge?:CupboardSound) {
+		advance(dt: number, motion: DrawerMotion, hinge?:HingeSound) {
 			if (shelfControls && shelfControls.inert !== readingBook()) shelfControls.inert = readingBook();
 			if (access.journal !== inventory) {
 				inventory = access.journal;

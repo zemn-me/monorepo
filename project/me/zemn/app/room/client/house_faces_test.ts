@@ -1,5 +1,5 @@
-import { hingeProfile, doorMechanics, hingePitch, oakLeafMass } from './door-mechanics.js';
-import { cupboardHinge, type CupboardSound, hangDoor, hingePanel } from './house-door.js';
+import { hingeRadiation, hingeProfile, doorMechanics, hingePitch, oakLeafMass } from './door-mechanics.js';
+import { type HingeSound, hangDoor, hingePanel } from './house-door.js';
 import { joinBoxFaces } from './coplanar-boxes.js';
 import { installFixedLights } from './retained-shadows.js';
 import { Reflector } from 'three/addons/objects/Reflector.js';
@@ -2060,10 +2060,11 @@ test('the washstand corridor plaster and mouldings meet flush across the pantry 
 test('cupboard hinges squeak at the pivot during both swings and fall silent at rest',()=>{
 	const panel=new T.Group();
 	panel.position.set(3,1,-2);
-	hingePanel(panel,-1.5,cupboardHinge(panel,0.5,0.8,0.028,0.4));
+	hingePanel(panel,-1.5,{width:0.5,mass:oakLeafMass(0.5,0.8,0.028),pivotHeight:0.4,material:'timber'});
 	const swings:boolean[]=[];
 	const speeds:number[]=[];
-	const sound:CupboardSound=(leaf,position,speed,opening,mass)=>{
+	const sound:HingeSound=(leaf,position,speed,opening,mass,kind,material)=>{
+		expect([kind,material]).toEqual(['cupboard','timber']);
 		expect(leaf).toBe(panel);
 		expect(position.toArray()).toEqual([3,1.4,-2]);
 		expect(mass).toBeCloseTo(7.56);
@@ -2122,4 +2123,12 @@ test('hinge wear belongs to the installed leaf across reconstructions',()=>{
 	const gains=Array.from({length:40},(_,x)=>hingeProfile('door',{...left,x}).squeakGain);
 	expect(Math.min(...gains)).toBeLessThan(.01);
 	expect(Math.max(...gains)).toBeGreaterThan(.8);
+});
+
+test('the mounting voices the squeak independently of installed wear and leaf mass',()=>{
+	const timber=hingeRadiation('timber'),glazing=hingeRadiation('glazed'),iron=hingeRadiation('iron');
+	expect(timber.highShelfDb).toBeLessThan(0);
+	expect(glazing.highShelfDb).toBeGreaterThan(timber.highShelfDb);
+	expect(iron.amplitude).toBeGreaterThan(timber.amplitude);
+	expect(hingePitch('cupboard',3,1,true,'glazed')).toBeGreaterThan(hingePitch('cupboard',3,1,true,'timber'));
 });

@@ -1,4 +1,4 @@
-import { doorMechanics, oakLeafMass } from './door-mechanics.js';
+import { doorMechanics, type HingeLeaf, type HingeMaterial } from './door-mechanics.js';
 import { Spring } from './spring.js';
 import * as T from 'three';
 
@@ -101,62 +101,97 @@ export function fitDoorLatch(leaf:T.Group,frame:T.Object3D,dx:number,dz:number,h
 	return keeper;
 }
 
-// The latch vector runs from the hinge to the free edge in the closed pose.
-export function hangDoor(leaf:T.Group, dx:number, dz:number, swing:number, mass:number, study=false) {
-	const motion=new Spring(), closed=leaf.rotation.y;
-	let opening=false, frequency=22;
-	const latch=new T.Vector3(dx,0,dz);
-	const width=latch.length(), mechanics=doorMechanics(width,mass);
-	const point=new T.Vector3();
-	const inverse=new T.Matrix4(), pose=new T.Matrix4();
-	const bolt=leaf.getObjectByName('Spring latch bolt');
-	const door={
-		leaf, study, mechanics,
-		hingePoint: new T.Vector3(0,1.4,0),
-		latchPoint: new T.Vector3(dx,1,dz),
+export type HingeSound = (leaf:T.Object3D, position:T.Vector3, speed:number, opening:boolean,
+	mass:number, kind:HingeLeaf, material:HingeMaterial)=>void;
+
+interface HingeInstallation {
+	width:number;
+	mass:number;
+	pivotHeight:number;
+	kind:HingeLeaf;
+	material:HingeMaterial;
+}
+type HingeContact = (speed:number,contact?:'release'|'seat',opening?:boolean)=>void;
+
+// The same spring drives the mesh and the audible motion. Positive progress
+// always means opening, including on a left-handed leaf with a negative swing.
+export function hingedLeaf(leaf:T.Group,swing:number,installation:HingeInstallation) {
+	const {width,mass,pivotHeight,kind,material}=installation;
+	const mechanics=doorMechanics(width,mass);
+	const motion=new Spring(), closed=leaf.rotation.y, position=new T.Vector3();
+	let opening=false, frequency=22, sounding=false;
+	function setOpen(open:boolean,immediate=false) {
+		if(open!==opening) {
+			opening=open;
+			// A hand limits the pace even for a very light cupboard lid.
+			const ratio=mechanics.frequencyRatio;
+			const response=ratio<=1 ? ratio : 1+.6*(1-1/ratio);
+			frequency=response*(open ? 3.89/(.19+.36*Math.random()) : 22);
+			if(kind==='cupboard') frequency=Math.min(21,frequency);
+		}
+		motion.aim(open ? 1 : 0,immediate);
+		if(immediate) leaf.rotation.y=closed+swing*motion.value;
+	}
+	return {
+		leaf, mechanics, setOpen,
 		get ajar(){return opening || motion.value>0;},
-		toggle(){
-			opening=!opening;
-			// A critically damped spring starting at rest reaches 90% of its
-			// travel at frequency * time ≈ 3.89. Draw once per opening.
-			frequency=mechanics.frequencyRatio*(opening ? 3.89/(.19+.36*Math.random()) : 22);
-			motion.aim(opening ? 1 : 0);
-			return opening;
-		},
-		advance(dt:number, acoustics?:(speed:number,contact?:'release'|'seat',opening?:boolean)=>void){
+		get progress(){return motion.value;},
+		toggle(){setOpen(!opening);return opening;},
+		advance(dt:number,sound?:HingeSound,contact?:HingeContact){
+			if(!sounding && motion.speed===0 && motion.value===(opening ? 1 : 0)) return false;
 			const previous=motion.value, initialVelocity=motion.speed;
 			const moving=motion.advance(dt,frequency), fraction=motion.value;
-			if(bolt) {
-				const release=Math.min(1,fraction/.025);
-				bolt.position.x=-.012*release*(1-T.MathUtils.smoothstep(fraction,.06,.18));
-			}
 			leaf.rotation.y=closed+swing*fraction;
-			leaf.updateWorldMatrix(true,false);
-			// Crossing the working throw of the bolt is a contact. Reversing
-			// halfway through the swing never strikes the frame.
-			const clearance=.012/(width*Math.abs(swing));
-			const contact=previous<=clearance && fraction>clearance ? 'release' :
-				previous>clearance && fraction<=clearance ? 'seat' : undefined;
-			if(dt>0 && acoustics) {
+			if(dt>0 && sound && (moving || sounding)) {
+				sounding=moving;
+				leaf.localToWorld(position.set(0,pivotHeight,0));
+				sound(leaf,position,Math.abs(swing*motion.speed),motion.speed>0,mass,kind,material);
+			}
+			if(dt>0 && contact) {
+				const clearance=.012/(width*Math.abs(swing));
+				const event=previous<=clearance && fraction>clearance ? 'release' :
+					previous>clearance && fraction<=clearance ? 'seat' : undefined;
 				let speed=Math.abs(swing*(fraction-previous))/dt;
-				if(contact) {
-					// Recover velocity at the keeper inside this frame. Averaging a
-					// long frame would change the energy of the very same impact.
-					const target=opening ? 1 : 0, offset=previous-target;
+				if(event) {
+					// Resolve the spring velocity at the keeper even on a long frame.
+					const offset=previous-(opening ? 1 : 0);
 					const rate=initialVelocity+frequency*offset;
 					let lo=0, hi=dt;
 					for(let i=0;i<16;i++) {
 						const t=(lo+hi)/2;
-						const at=target+(offset+rate*t)*Math.exp(-frequency*t);
+						const at=(opening ? 1 : 0)+(offset+rate*t)*Math.exp(-frequency*t);
 						if((at<clearance)===(fraction>previous)) lo=t;
 						else hi=t;
 					}
 					const t=(lo+hi)/2;
 					speed=Math.abs(swing*(initialVelocity-frequency*rate*t)*Math.exp(-frequency*t));
 				}
-				acoustics(speed,contact,fraction>previous);
-				if(!moving) acoustics(0);
+				contact(speed,event,fraction>previous);
+				if(!moving) contact(0);
 			}
+			return moving;
+		},
+	};
+}
+
+// The latch vector runs from the hinge to the free edge in the closed pose.
+export function hangDoor(leaf:T.Group, dx:number, dz:number, swing:number, mass:number, study=false) {
+	const latch=new T.Vector3(dx,0,dz);
+	const hinge=hingedLeaf(leaf,swing,{width:latch.length(),mass,pivotHeight:1.4,kind:'door',material:'timber'});
+	const point=new T.Vector3();
+	const inverse=new T.Matrix4(), pose=new T.Matrix4();
+	const bolt=leaf.getObjectByName('Spring latch bolt');
+	const door={
+		leaf, study, mechanics:hinge.mechanics, toggle:hinge.toggle,
+		get ajar(){return hinge.ajar;},
+		latchPoint: new T.Vector3(dx,1,dz),
+		advance(dt:number,contact?:HingeContact,sound?:HingeSound){
+			const moving=hinge.advance(dt,sound,contact);
+			if(bolt) {
+				const fraction=hinge.progress;
+				bolt.position.x=-.012*Math.min(1,fraction/.025)*(1-T.MathUtils.smoothstep(fraction,.06,.18));
+			}
+			leaf.updateWorldMatrix(true,false);
 			return moving;
 		},
 		blocks(x:number,y:number,z:number){
@@ -180,31 +215,10 @@ export function hangDoor(leaf:T.Group, dx:number, dz:number, swing:number, mass:
 }
 export type HouseDoor=ReturnType<typeof hangDoor>;
 
-export type CupboardSound = (leaf:T.Object3D, position:T.Vector3, speed:number, opening:boolean, mass:number)=>void;
-
-export function cupboardHinge(leaf:T.Group,width:number,height:number,thickness:number,pivotHeight:number) {
-	const mass=oakLeafMass(width,height,thickness);
-	const position=new T.Vector3();
-	let sounding=false;
-	return (velocity:number, sound?:CupboardSound)=>{
-		if (!sound || (!sounding && velocity===0)) return;
-		sounding=velocity!==0;
-		leaf.localToWorld(position.set(0,pivotHeight,0));
-		sound(leaf,position,Math.abs(velocity),velocity>0,mass);
-	};
-}
-
-export function hingePanel(panel:T.Group,angle:number,hinge?:ReturnType<typeof cupboardHinge>) {
-	const motion=new Spring(), closed=panel.rotation.y;
-	let opened=false;
-	panel.userData.operate=(_point:unknown,_drawer:unknown,sound?:CupboardSound)=>{
-		opened=!opened;
-		motion.aim(opened ? 1 : 0);
-		return (dt:number)=>{
-			const moving=motion.advance(dt,22);
-			panel.rotation.y=closed+angle*motion.value;
-			hinge?.(Math.abs(angle)*motion.speed,sound);
-			return moving;
-		};
+export function hingePanel(panel:T.Group,angle:number,installation:Omit<HingeInstallation,'kind'>) {
+	const hinge=hingedLeaf(panel,angle,{...installation,kind:'cupboard'});
+	panel.userData.operate=(_point:unknown,_drawer:unknown,sound?:HingeSound)=>{
+		hinge.toggle();
+		return (dt:number)=>hinge.advance(dt,sound);
 	};
 }
