@@ -63,7 +63,15 @@ test('fixed lighting repaints both contact fields, both sash images and every re
 	weather.updateClimate(new Date('2026-06-14T12:00Z'), {zone:'Europe/London',season:summer}, 0, 'Local', 'Clear', 'Local', true);
 	expect(writes.has(weather.exterior)).toBe(false);
 	expect(weather.progress).toBe(1);
-	await weather.prepareStudyReflections(0, async () => {});
+	let prepared=false;
+	await weather.prepareStudyReflections(0, async () => {}, async () => {
+		const [cube,...sashes]=weather.reflections;
+		expect(scene.environment).toBe(cube!.texture);
+		expect(writes.get(cube!)).toEqual([0,1,2,3,4,5]);
+		expect(sashes.every(sash=>!writes.has(sash))).toBe(true);
+		prepared=true;
+	});
+	expect(prepared).toBe(true);
 	expect(writes.has(weather.houseReflection)).toBe(false);
 	function check() {
 		expect([target, face, level, adapter.xr.enabled]).toEqual([bound,4,1,true]);

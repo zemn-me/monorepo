@@ -1,5 +1,6 @@
 import { singers } from './garden-birds.js';
 import { choosePerches } from './bird-propagation.js';
+import { prepareView } from './prepare-view.js';
 import { walkingPixelRatio } from './frame-budget.js';
 import { fromStudy, storey, houseOrigin, hallWidth, serviceEnd } from './country-house-plan.js';
 import { estateToStudy } from './estate-site.js';
@@ -21,6 +22,37 @@ import { studyClimate } from './weather.js';
 import { getSeason } from '#root/ts/time/season.js';
 import { studyViewDistance } from './room-dimensions.js';
 import { bankShelter, fieldSurvey, meadowGate, outerSurveyRadius, valleyHeight, woodlandShade } from './coly-landscape.js';
+
+test('parallel shader preparation uses only drawables in the entrance view and preserves scene ownership',async()=>{
+	const scene=new T.Scene(), camera=new T.PerspectiveCamera(60,1,0.1,100);
+	const front=new T.Mesh(new T.BoxGeometry()), behind=front.clone(), otherLayer=front.clone();
+	front.position.z=otherLayer.position.z=-3;
+	behind.position.z=3;
+	otherLayer.layers.set(1);
+	const hidden=new T.Group();
+	hidden.visible=false;
+	hidden.add(front.clone());
+	const invisible=front.clone();
+	invisible.material=new T.MeshBasicMaterial({visible:false});
+	scene.add(front,behind,otherLayer,hidden,invisible);
+	const prepared:T.Object3D[]=[];
+	let parallel=true;
+	const renderer={
+		extensions:{has:()=>parallel},
+		compileAsync:async (batch:T.Object3D,view:T.Camera,lights:T.Scene)=>{
+			expect(view).toBe(camera);
+			expect(lights).toBe(scene);
+			batch.traverse(part=>prepared.push(part));
+		},
+	} as unknown as T.WebGLRenderer;
+	const signal=new AbortController().signal;
+	await prepareView(renderer,scene,camera,signal);
+	expect(prepared).toEqual([front]);
+	expect(front.parent).toBe(scene);
+	parallel=false;
+	await prepareView(renderer,scene,camera,signal);
+	expect(prepared).toEqual([front]);
+});
 
 function showClimate(garden: ReturnType<typeof buildGarden>, climate: ReturnType<typeof studyClimate.state>, date: Date,
 	sun = new T.DirectionalLight(), sky = new T.HemisphereLight()) {

@@ -1,3 +1,4 @@
+import { prepareView } from './prepare-view.js';
 import { chamberPaper } from './chamber-paper.js';
 import { installLocalLampBake } from './baked-local-lights.js';
 import { readPartitionBake } from './partition-bake.js';
@@ -622,8 +623,6 @@ export async function createReadingRoom(
 		lastSeason = desk.instruments.season.value;
 		weather.updateClimate(entered,lastEnvironment,now,lastTime,lastSky,lastSeason,true);
 		hearth.showStockings(weather.climate.christmasStockings, profile.initials);
-		// Three's compileAsync traverses hidden meshes too. Let the first
-		// visitor draw compile the visible materials through normal culling.
 		for (const destination of [lavatory, bathroom, observatory]) destination.room.visible = false;
 		weather.setPassage(false,prints,false);
 		performance.measure('room:scene assembly', { start: assemblyStarted });
@@ -631,6 +630,11 @@ export async function createReadingRoom(
 		await weather.prepareStudyReflections(now, async () => {
 			await yieldDuringLoad();
 			controls.signal.throwIfAborted();
+		}, async () => {
+			if(session || closed) return;
+			const started=performance.now();
+			await prepareView(renderer,scene,camera,controls.signal);
+			performance.measure('room:entrance shader preparation',{start:started});
 		});
 		performance.measure('room:study reflections', { start: reflectionsStarted });
 		entranceDrawStarted = performance.now();

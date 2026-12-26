@@ -5,7 +5,7 @@ import { railHeight, trackX } from './train-motion.js';
 import { fixtureGrid, fixtureShadowShader, chamberLight, locateAperture } from './house-lighting.js';
 import { fromEstate, librarySite, onEstate, siteYaw, skyYaw } from './estate-site.js';
 import { buildEstateLanterns, lanternLight, shadeTerrain, terrainVisibility } from './estate-lanterns.js';
-import { cellarStair, courtLevel, fromStudy, placeAroundStudy, storey, studyYaw, toStudy, surveyGLSL, axis, gableFront, hallWidth, serviceEnd, groundFloor, hallDepth, houseOrigin, libraryPoint } from './country-house-plan.js';
+import { cellarStair, courtLevel, fromStudy, placeAroundStudy, storey, toStudy, surveyGLSL, axis, gableFront, hallWidth, serviceEnd, groundFloor, hallDepth, houseOrigin, libraryPoint } from './country-house-plan.js';
 import { climateTransition } from './climate-transition.js';
 import { cloudShader, nightSky as nightSkyRenderer } from './night-sky.js';
 import { coverHalfSpan, fieldworkHalfSpan } from '#root/project/me/zemn/app/room/terrain/farway-relief.js';
