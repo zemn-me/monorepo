@@ -1824,6 +1824,31 @@ test('furnishings leave a clear approach from both sides of every connecting doo
 	expect(new T.Box3().setFromObject(yard).min.y).toBeCloseTo(courtLevel,3);
 });
 
+test('each bed has two supported lamps with matching positions in the lighting bake',()=>{
+	const {interior}=buildGardenEntrance(new T.Group(),-.78);
+	const {fixtureData}=chamberLight(interior.windows);
+	for(const [name,w,s,e,n] of firstFloor.rooms) {
+		if(!['Guest room','East bedroom','Nursery'].includes(name)) continue;
+		const room=interior.getObjectByName(name+' furnishings')!;
+		const lamps=room.children.filter(p=>p.name===name+' bedside lamp');
+		const beds=name==='Nursery' ? [2.2,5.9] : [(e-w)/2];
+		expect(lamps).toHaveLength(2*beds.length);
+		for(const x of beds) for(const side of [-1,1]) {
+			const pair=lamps.filter(p=>{const dx=(-p.position.x-x)*side; return dx>.5 && dx<1.6;});
+			expect(pair).toHaveLength(1);
+			const lamp=pair[0]!;
+			room.updateWorldMatrix(true,true);
+			const at=room.localToWorld(lamp.position.clone());
+			const support=new T.Raycaster(at.clone().add(new T.Vector3(0,.01,0)),new T.Vector3(0,-1,0),0,.02)
+				.intersectObjects(room.children.filter(p=>p!==lamp),true)[0]!;
+			expect(support.point.y).toBeCloseTo(at.y,2);
+			expect(fixtureData.some((v,i)=>i%4===0 && Math.abs(v-(w-lamp.position.x))<.001 &&
+				Math.abs(fixtureData[i+2]!-(s+lamp.position.z))<.001 &&
+				fixtureData[i+1]!>storey+lamp.position.y && fixtureData[i+1]!<storey+lamp.position.y+.58)).toBe(true);
+		}
+	}
+});
+
 test('bed linen and the wooden rail report their own contact sounds',()=>{
 	const {interior}=buildGardenEntrance(new T.Group(),-.78);
 	for(const [name,w,s,e,n] of firstFloor.rooms) {
