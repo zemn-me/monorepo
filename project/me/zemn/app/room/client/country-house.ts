@@ -1,3 +1,4 @@
+import { privacyGlass } from './privacy-glass.js';
 import { oakLeafMass } from './door-mechanics.js';
 import { soundsLike } from './contact-material.js';
 import { installPartitions, type HouseBake } from './partition-bake.js';
@@ -12,7 +13,7 @@ import { seededRandom } from '#root/ts/math/random/seeded.js';
 import { buildHousePartitions } from './country-house-interior.js';
 import * as T from 'three';
 import { batchRigidParts } from './rigid-parts.js';
-import { type HouseWindow, westStack, yardGate, yardStores, cellarStair, mainStair, hallChimney, hallBay, hallBayGlazingInset, partitions, courtLevel, drawingRoomWindows, surveyGLSL, studyWidth, studyDepth, studySite, attic, bath, terraceWindow, porch, gardenPeakRise, hallPitch, roofProfile, wallPlate, axis, eastWing, gardenFront, passage, tower, firstFloor, gableFront, groundFloor, hallDepth, hallWidth, houseOrigin, roomAt, serviceEnd, storey, wingWidth } from './country-house-plan.js';
+import { type HouseWindow, washroomPlans, westStack, yardGate, yardStores, cellarStair, mainStair, hallChimney, hallBay, hallBayGlazingInset, partitions, courtLevel, drawingRoomWindows, surveyGLSL, studyWidth, studyDepth, studySite, attic, bath, terraceWindow, porch, gardenPeakRise, hallPitch, roofProfile, wallPlate, axis, eastWing, gardenFront, passage, tower, firstFloor, gableFront, groundFloor, hallDepth, hallWidth, houseOrigin, roomAt, serviceEnd, storey, wingWidth } from './country-house-plan.js';
 import { flue } from './room-dimensions.js';
 
 export const gritNoise=`
@@ -243,6 +244,8 @@ export function buildCountryHouse(garden: T.Group, { walnut, slate, stone, joine
 		};
 		return finish;
 	}
+	const reededPane=privacyGlass(washroomPlans.bathroom.window.width);
+	const reededLeaf=dividedGlazing(reededPane);
 	const dividedOriel=dividedGlazing(oriel);
 	// Only the inner lip of an upward-facing sill sees the lamp.
 	const litReveal=new T.MeshStandardMaterial({color:0xb5aa93,emissive:0x382009});
@@ -339,9 +342,12 @@ export function buildCountryHouse(garden: T.Group, { walnut, slate, stone, joine
 		}
 		function light(s: number, sill: number, w: number, h: number) {
 			const inside = line-sign*0.35;
-			const room = roomAt(sill<storey ? groundFloor : firstFloor, alongX ? s : inside, alongX ? inside : s);
-			const opening:HouseWindow=[alongX ? s : inside,sill+h/2,alongX ? inside : s,w*h,w,alongX ? 1 : 0,sign];
-			if(room && sill<plate) {
+			const washroom=side==='north' && line===porch.north && s===axis ?
+				[washroomPlans.bathroom,washroomPlans.lavatory].find(r=>Math.abs(r.window.sill-sill)<.001) : undefined;
+			const room = washroom===washroomPlans.bathroom ? 'Bath Room' : roomAt(sill<storey ? groundFloor : firstFloor, alongX ? s : inside, alongX ? inside : s);
+			const glassPlane=washroom ? line-sign*.086 : inside;
+			const opening:HouseWindow=[alongX ? s : glassPlane,sill+h/2,alongX ? glassPlane : s,w*h,w,alongX ? 1 : 0,sign];
+			if(room && (sill<plate || washroom)) {
 				let openings=windows.get(room);
 				if(!openings) windows.set(room,openings=[]);
 				openings.push(opening);
@@ -352,14 +358,14 @@ export function buildCountryHouse(garden: T.Group, { walnut, slate, stone, joine
 			// Attic lights are mounted 160 mm proud of the solid gable.
 			const gallery=side==='north' && line===hallDepth;
 			const deep=room!=='Guest room' && room!=='Lavatory' && alongX && sill<plate && !gallery && !salon;
-			const depth=deep ? 0.55+setback : gallery ? 0.208 : salon ? 0.64 : (sill>=plate ? 0.127 : 0.217)-setback;
+			const depth=washroom ? .086 : deep ? 0.55+setback : gallery ? 0.208 : salon ? 0.64 : (sill>=plate ? 0.127 : 0.217)-setback;
 			// The gallery and passage are visible from the stairs. Keep their
 			// real sightlines through the leadwork in both directions.
 			const through=room==='Stair gallery' || room==='Book passage';
 			const reception=side==='west' && (room==='Library' || room==='Drawing room');
-			const dressed=room && sill<plate && room!=='Study' && room!=='WC' &&
+			const dressed=washroom || room && sill<plate && room!=='Study' && room!=='WC' &&
 				(reception || deep || gallery || salon || ['Guest room','Nursery','East bedroom','Dressing room','Lavatory'].includes(room));
-			if(dressed) {
+			if(dressed && room) {
 				const inset=-Math.max(depth+.10,.55), offset=line+sign*inset;
 				const bottom=reception ? .035 : sill-.045, top=sill+h+.055;
 				const middle=(top+bottom)/2;
@@ -395,10 +401,10 @@ export function buildCountryHouse(garden: T.Group, { walnut, slate, stone, joine
 				block(oak,s+w/2-0.069,sill+h*0.29,back-0.042,0.022,0.065,0.022);
 			}
 			const hinged=!!room && sill<plate;
-			const glazing=sill>=plate ? roofGlass : oriel;
+			const glazing=washroom ? reededPane : sill>=plate ? roofGlass : oriel;
 			const cell=Math.floor(sill/storey)+'/'+Math.floor((alongX ? s : line)/5)+'/'+Math.floor((alongX ? line : s)/5);
 			const fixedPart=(part:T.Mesh)=>{ if(hinged) { closedGlazing.add(part); glazingBay.set(part,cell); } };
-			const fixedPane=block(glazing,s,sill+h/2,-depth,w,h,0.035);
+			const fixedPane=block(glazing,s,sill+h/2,-depth,w,h,washroom ? reededPane.thickness : .035);
 			fixedPane.castShadow=glazing===roofGlass;
 			fixedPart(fixedPane);
 			if(deep) {
@@ -490,7 +496,7 @@ export function buildCountryHouse(garden: T.Group, { walnut, slate, stone, joine
 					casements.set(part,leaf); glazingBay.set(part,cell);
 					return part;
 				}
-				const pane=member(dividedOriel,0,0,0,width,height,0.004);
+				const pane=member(washroom ? reededLeaf : dividedOriel,0,0,0,width,height,0.004);
 				pane.userData.windowUV=[(centre-s-width/2)/w+0.5,(mid-sill-height/2)/h,width/w,height/h];
 				pane.userData.windowCentre=[alongX ? -s : -(line-sign*depth),sill+h/2,alongX ? line-sign*depth : s];
 				pane.castShadow=false;
@@ -521,8 +527,9 @@ export function buildCountryHouse(garden: T.Group, { walnut, slate, stone, joine
 				const w = entrance ? 2.16 : s === door ? 1.48 : width;
 				const left = s-w/2;
 				wall(cursor, left, bottom, top);
-				const sill = bottom + (level ? 0.86 : 0.77);
-				const head = bottom + (level ? 2.34 : 2.55);
+				const porchLight=side==='north' && line===porch.north && level===1 ? washroomPlans.lavatory.window : undefined;
+				const sill = porchLight?.sill ?? bottom + (level ? 0.86 : 0.77);
+				const head = porchLight?.head ?? bottom + (level ? 2.34 : 2.55);
 				if (entrance) {
 					// Recessed oak door under a semicircular stone head. Build the
 					// spandrels around the opening rather than painting an arch on it.
@@ -792,7 +799,7 @@ export function buildCountryHouse(garden: T.Group, { walnut, slate, stone, joine
 		box(lime,(a+b)/2,plate-0.09,(gardenFront+passage+0.18)/2,b-a,0.18,passage-gardenFront-0.18);
 	// North entrance and the lobby above it.
 	for(const level of [0,1]) {
-		elevation('north',porch.north).floor(porch.west,porch.east,level,level ? [axis] : [],1.22,level ? undefined : axis);
+		elevation('north',porch.north).floor(porch.west,porch.east,level,level ? [axis] : [],washroomPlans.lavatory.window.width,level ? undefined : axis);
 		elevation('west',porch.west).floor(hallDepth,porch.north,level,[],0);
 		elevation('east',porch.east).floor(hallDepth,porch.north,level,[],0);
 	}
@@ -1143,6 +1150,13 @@ export function buildCountryHouse(garden: T.Group, { walnut, slate, stone, joine
 			shape.moveTo(-run,0);
 			shape.lineTo(0,rise);
 			shape.lineTo(run,0);
+			if(!across && x===axis && side===1 && gradient===roofProfile.porchPitch) {
+				const {width,head}=washroomPlans.bathroom.window;
+				shape.lineTo(width/2,0);
+				shape.lineTo(width/2,head-y);
+				shape.lineTo(-width/2,head-y);
+				shape.lineTo(-width/2,0);
+			}
 			shape.closePath();
 			const offset = side*(depth/2-0.12);
 			const gable = part(new T.ExtrudeGeometry(shape,{depth:0.12,bevelEnabled:false}),facing,
@@ -1213,10 +1227,13 @@ export function buildCountryHouse(garden: T.Group, { walnut, slate, stone, joine
 	const porchFoot=hallDepth-(porchPlate-plate)/pitch;
 	const mid=(plate+porchPlate)/2;
 	for(const side of [-1,1]) box(facing,axis+side*2.35,mid,(porch.north+porchFoot)/2,0.3,porchPlate-plate,porch.north-porchFoot);
-	box(facing,axis,mid,porch.north-0.15,4.4,porchPlate-plate,0.3);
+	const bathLight=washroomPlans.bathroom.window;
+	for(const side of [-1,1]) box(facing,axis+side*(4.4+bathLight.width)/4,mid,porch.north-.15,
+		(4.4-bathLight.width)/2,porchPlate-plate,.3);
+	box(facing,axis,(plate+bathLight.sill)/2,porch.north-.15,bathLight.width,bathLight.sill-plate,.3);
 	// Only the outer gable is closed. The inner end meets the attic route.
 	roof(axis,(porch.north+ridge)/2,5,porch.north-ridge,porchPlate,false,1,porchPitch);
-	elevation('north',porch.north+0.16).light(axis,plate+0.51,1.22,1.26);
+	elevation('north',porch.north).light(axis,bathLight.sill,bathLight.width,bathLight.head-bathLight.sill);
 	// Four low lead-roofed dormers, bedded into the main roof slope.
 	for(const x of [11,13.8,22.2,25]) {
 		const nose=hallDepth-1.85, sill=plate+1.85*pitch;

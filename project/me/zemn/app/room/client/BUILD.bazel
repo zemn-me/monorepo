@@ -18,6 +18,18 @@ load("//js:rules.bzl", "js_binary", "js_library", "js_test")
 load("//ts:rules.bzl", "jest_test", "ts_project")
 
 js_binary(
+    name = "bake_privacy_glass",
+    entry_point = "bake-privacy-glass.mjs",
+)
+
+genrule(
+    name = "reed_optics",
+    outs = ["reed-optics.ts"],
+    cmd = "BAZEL_BINDIR=$(BINDIR) $(execpath :bake_privacy_glass) > $@",
+    tools = [":bake_privacy_glass"],
+)
+
+js_binary(
     name = "bake_curtain",
     data = ["//:node_modules/three"],
     entry_point = "bake-curtain.mjs",
@@ -151,6 +163,7 @@ ts_project(
         "picture-frame.ts",
         "picture-rail.ts",
         "polar-chart.ts",
+        "privacy-glass.ts",
         "printed-paper.ts",
         "railway.ts",
         "railway-timetable.ts",
@@ -210,6 +223,7 @@ ts_project(
         "writing-desk.ts",
         "writing-table.ts",
         ":curtain_mesh",
+        ":reed_optics",
     ],
     visibility = ["//:__subpackages__"],
     deps = [
@@ -387,6 +401,7 @@ filegroup(
         "picture-frame.ts",
         "picture-rail.ts",
         "polar-chart.ts",
+        "privacy-glass.ts",
         "printed-paper.ts",
         "railway.ts",
         "railway-timetable.ts",
