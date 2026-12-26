@@ -351,6 +351,35 @@ export function buildCountryHouse(garden: T.Group, { wallPaper, bathroomPlate, w
 
 	// Keep a continuous walking surface across the mortar joints between flags.
 	const thresholdVertices:number[]=[];
+	// One forged blade with upturned ears and an open arch underneath for mud.
+	const scraperProfile=new T.Shape();
+	scraperProfile.moveTo(-.17,-.012);
+	scraperProfile.lineTo(-.17,.13);
+	scraperProfile.quadraticCurveTo(-.18,.19,-.154,.19);
+	scraperProfile.quadraticCurveTo(-.14,.19,-.144,.15);
+	scraperProfile.lineTo(.144,.15);
+	scraperProfile.quadraticCurveTo(.14,.19,.154,.19);
+	scraperProfile.quadraticCurveTo(.18,.19,.17,.13);
+	scraperProfile.lineTo(.17,-.012);
+	scraperProfile.lineTo(.147,-.012);
+	scraperProfile.lineTo(.147,.078);
+	scraperProfile.quadraticCurveTo(.144,.115,.094,.115);
+	scraperProfile.lineTo(-.094,.115);
+	scraperProfile.quadraticCurveTo(-.144,.115,-.147,.078);
+	scraperProfile.lineTo(-.147,-.012);
+	scraperProfile.closePath();
+	const scraperBlade=new T.ExtrudeGeometry(scraperProfile,{depth:.012,bevelEnabled:true,
+		bevelThickness:.0015,bevelSize:.0015,bevelSegments:1,curveSegments:8});
+	function bootScraper(east:number,north:number) {
+		const blade=part(scraperBlade,iron,east,.009,north);
+		blade.rotation.y=Math.PI/2;
+		blade.name='Boot scraper';
+		for(const end of [-1,1]) {
+			const foot=north+end*.158;
+			box(iron,east,.006,foot,.106,.012,.056);
+			for(const dx of [-.036,.036]) box(iron,east+dx,.014,foot,.011,.005,.011);
+		}
+	}
 	// On each elevation s runs east or north, and p projects out from the wall.
 	function elevation(side: 'north' | 'south' | 'east' | 'west', line: number) {
 		const alongX = side === 'north' || side === 'south';
@@ -591,6 +620,7 @@ export function buildCountryHouse(garden: T.Group, { wallPaper, bathroomPlate, w
 					}
 					block(stone,s,-0.6,0.4125,2.36,1.2,0.825);
 					walkableTop(s,0.4125,2.36,0.825,0);
+					bootScraper(s+1.08,line+.43);
 					for(let i=1;i<=5;i++) {
 						const centre=0.825+(i-0.5)*0.35, width=2.36+i*0.16;
 						block(stone,s,-0.6-i*0.08,centre,width,1.2-i*0.16,0.35);
@@ -671,6 +701,7 @@ export function buildCountryHouse(garden: T.Group, { wallPaper, bathroomPlate, w
 							? -ground(s,line-landing-5*0.35)/6 : 0.16;
 						block(stone,s,-0.6,landing/2,2.36,1.2,landing);
 						walkableTop(s,landing/2,2.36,landing,0);
+						if(side==='south' && line===gardenFront && s===mainStair.gardenDoor) bootScraper(s-1.08,line-.45);
 						for(let i=1;i<=5;i++) {
 							const top=-i*rise, centre=landing+(i-0.5)*0.35, span=2.36+i*0.16;
 							walkableTop(s,centre+0.018,span,0.386,top);

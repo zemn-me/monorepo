@@ -576,6 +576,7 @@ export function createStudyAudio() {
 		train, stopTrain,
 		unlock,
 		update,
+		bootScrape(pos:Point) { play(['bootScrape'],{...pos,openAir:true},soundLevels.bootScrape); },
 		step,
 		tap,
 		paper,

@@ -522,6 +522,18 @@ export function doorHardware(closing:boolean,width:number,energy:number,mass:num
 	return finish(out,9600);
 }
 
+// A leather sole slides over a fixed iron edge. Grains caught in the tread
+// produce short, uneven contacts over the longer rubbing sound.
+export function bootScrape() {
+	const stroke=between(.24,.39), out=samples(stroke+.12);
+	impact(out,0,[[510,.021,.22],[1160,.014,.14]],.12);
+	for(let t=.008;t<stroke;t+=between(.004,.012)) {
+		const pressure=Math.sin(Math.PI*t/stroke);
+		contact(out,t,pressure*between(.07,.16),.008,between(1100,3200));
+	}
+	return out;
+}
+
 export function drawerStop() {
 	const out = samples(0.33);
 	for (const [t, force] of [

@@ -2143,6 +2143,29 @@ test('the pump yard and boarded wicket screen service traffic from the forecourt
 	}
 });
 
+test('each principal entrance has a boot scraper fixed to the side of its exterior landing',()=>{
+	const grounds=new T.Group();
+	buildGardenEntrance(grounds,-.78);
+	grounds.updateMatrixWorld(true);
+	const scrapers=grounds.getObjectsByProperty('name','Boot scraper');
+	expect(scrapers).toHaveLength(2);
+	for(const [east,north,outward,depth] of [[axis,porch.north,1,.825],[mainStair.gardenDoor,gardenFront,-1,.94]] as const) {
+		const threshold=libraryPoint(east,north);
+		const blade=scrapers.find(part=>Math.abs(part.getWorldPosition(new T.Vector3()).x-threshold.x)<depth)!;
+		const bounds=new T.Box3().setFromObject(blade);
+		for(const x of [bounds.min.x,bounds.max.x]) {
+			expect(outward*(x-threshold.x)).toBeGreaterThan(0);
+			expect(outward*(x-threshold.x)).toBeLessThan(depth);
+		}
+		for(const z of [bounds.min.z,bounds.max.z]) {
+			expect(Math.abs(z-threshold.z)).toBeGreaterThan(1);
+			expect(Math.abs(z-threshold.z)).toBeLessThan(1.18);
+		}
+		expect(bounds.min.y).toBeLessThan(0);
+		expect(bounds.max.y).toBeGreaterThan(.15);
+	}
+});
+
 test('the service WC has drawn blinds on both forecourt windows and a cistern on the solid east partition',()=>{
 	const house=new T.Group();
 	const {interior}=buildGardenEntrance(house,-0.78);
