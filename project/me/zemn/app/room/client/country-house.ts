@@ -317,7 +317,6 @@ export function buildCountryHouse(garden: T.Group, { wallPaper, bathroomPlate, w
 		};
 		if(wallPaper) hangChamberPaper(finish,wallPaper,room);
 	}
-	const damask=new T.MeshStandardMaterial({color:0x8b644a,roughness:0.86,side:T.DoubleSide});
 	const linenCurtains=[curtainFabric(0x73513c),curtainFabric(0x898e68),curtainFabric(0x596f65)];
 	const windowDressings:T.Group[]=[];
 	const curtainOpenings=new Map<HouseWindow,number>();
@@ -405,15 +404,13 @@ export function buildCountryHouse(garden: T.Group, { wallPaper, bathroomPlate, w
 			// Attic lights are mounted 160 mm proud of the solid gable.
 			const gallery=side==='north' && line===hallDepth;
 			const deep=!stairLight && room!=='Guest room' && room!=='Lavatory' && alongX && sill<plate && !gallery && !salon;
-			const depth=washroom || stairLight ? .086 : deep ? 0.55+setback : gallery ? 0.208 : salon ? 0.64 : (sill>=plate ? 0.127 : 0.217)-setback;
-			// The gallery and passage are visible from the stairs. Keep their
-			// real sightlines through the leadwork in both directions.
-			const through=room==='Stair gallery' || room==='Book passage';
+			// Seat both representations of an opening light in its casement rebate.
+			const depth=sill>=plate ? .127-setback : .086;
 			const reception=side==='west' && (room==='Library' || room==='Drawing room');
 			const dressed=washroom || room && sill<plate && room!=='Study' && room!=='WC' &&
 				(reception || deep || gallery || salon || ['Guest room','Nursery','East bedroom','Dressing room','Lavatory'].includes(room));
 			if(dressed && room) {
-				const inset=-Math.max(depth+.10,.55), offset=line+sign*inset;
+				const inset=-.48, offset=line+sign*inset;
 				const bottom=reception ? .035 : sill-.045, top=sill+h+.055;
 				const middle=(top+bottom)/2;
 				const pair=drawCurtains(w,top-bottom,linenCurtains[room==='East bedroom' ? 2 : room==='Guest room' ? 1 : 0]!,brass,fraction=>{
@@ -440,7 +437,8 @@ export function buildCountryHouse(garden: T.Group, { wallPaper, bathroomPlate, w
 			}
 			// Opaque linen privacy blinds drawn to the sill in the ground WC.
 			if(room==='WC') {
-				const back=-depth-0.059;
+				// Hang the existing privacy roller on the room side of the reveal.
+				const back=-(deep ? .55+setback : .217-setback)-.059;
 				block(lime,s,sill+h/2,back,w,h,0.018);
 				block(oak,s,sill+0.035,back-0.014,w,0.037,0.032);
 				block(oak,s,sill+h-0.041,back-0.009,w,0.081,0.073);
@@ -454,65 +452,22 @@ export function buildCountryHouse(garden: T.Group, { wallPaper, bathroomPlate, w
 			const fixedPane=block(glazing,s,sill+h/2,-depth,w,h,washroom ? reededPane.thickness : .035);
 			fixedPane.castShadow=glazing===roofGlass;
 			fixedPart(fixedPane);
-			if(deep) {
-				const gather=Math.sin(5.71*s+line+2*sill);
-				block(oak,s,sill+0.025,-0.37,w,0.05,0.4);
-				block(recess,s,sill+h-0.02,-0.37,w,0.04,0.4);
-				for(const edge of [-1,1]){
-					block(recess,s+edge*(w/2-0.022),sill+h/2,-0.37,0.044,h,0.4);
-
-				}
-				// Open pantry shelves behind the scullery lights.
-				if(line===11.2 && (s===42 || s===55)) {
-					for(const level of [0.46,0.97]) block(s===42 ? oak : lime,s,sill+level,-0.425,w-0.06,0.045,0.16);
-				}
-				if(line===gardenFront && sill<storey && s<axis) {
-					block(oak,s,sill+0.28,-0.424,w*0.46,0.049,0.18);
-					for(let i=0;i<5;i++) block(i%2 ? joinery : damask,s+0.16-i*0.065,sill+0.412+0.01*i,-0.412,0.052,0.215+0.02*i,0.14);
-				}
-				if(line===gardenFront && sill>=storey && s>axis) {
-					const drop=s<24 ? 0.22 : 0.91;
-					block(joinery,s,sill+h-drop/2,-0.483,w-0.1,drop,0.035);
-					block(oak,s,sill+h-drop,-0.473,w-0.08,0.038,0.054);
-				} else if(gather< -0.48) block(lime,s,sill+h*0.89,-0.42,w-0.1,h*0.2,0.035);
-			}
-			if(gallery) {
-				if(sill>storey && w>3) {
-					// A console and two urns set back from the gallery lights.
-					const centre=s+(s<axis ? -0.14 : 0.18)*w;
-					block(oak,centre,sill+0.34,-0.55,1.62,0.052,0.21);
-					for(const offset of [-0.69,0.69]) {
-						block(oak,centre+offset,sill+0.17,-0.55,0.06,0.34,0.18);
-						const urn=part(new T.SphereGeometry(1,10,8),s<axis ? lime : damask,centre+offset*0.76,sill+0.51,line-0.56);
-						urn.scale.set(0.102,0.16,0.10);
-						block(oak,centre+offset*0.76,sill+0.67,-0.56,0.11,0.036,0.11);
-					}
-				}
-				const reveal=room==='Corridor' ? distemper.get(room)! : oak;
-				block(room==='Corridor' ? stone : oak,s,sill+0.02,-0.48,w,0.04,0.48);
-				block(room==='Corridor' ? reveal : recess,s,sill+h-0.02,-0.48,w,0.04,0.48);
-				for(const edge of [-1,1]) {
-					block(reveal,s+edge*(w/2-0.023),sill+h/2,-0.49,0.046,h,0.46);
-
-				}
-			}
-			if(salon) {
-				// Deep reveal behind the leaded lights of the drawing room.
-				block(oak,s,sill+0.022,-0.37,w,0.044,0.57);
-				block(recess,s,sill+h-0.02,-0.37,w,0.04,0.57);
-				for(const edge of [-1,1]) {
-					block(recess,s+edge*(w/2-0.02),sill+h/2,-0.46,0.04,h,0.38);
-
-				}
-				block(oak,s-0.36,sill+0.28,-0.48,1.04,0.065,0.23);
-				for(const offset of [-0.79,0.07]) block(oak,s+offset,sill+0.14,-0.48,0.055,0.28,0.055);
+			// The reveal returns from the casement to the finished plaster face
+			// 320 mm inside the elevation. Only the sill noses into the room.
+			if(room && sill<plate && !stairLight) {
+				const lining=distemper.get(room) ?? lime;
+				const inner=.320, outer=.116, run=inner-outer;
+				const centre=-(inner+outer)/2, cheek=.014;
+				for(const edge of [-1,1])
+					block(lining,s+edge*(w-cheek)/2,sill+h/2,centre,cheek,h,run);
+				block(lining,s,sill+h-cheek/2,centre,w-2*cheek,cheek,run);
 			}
 			for(const edge of [-1,1]) {
 				block(revealStone,s+edge*(w/2+0.04),sill+h/2,-0.024,0.08,h,0.144);
 			}
 			// Bed the projecting stone above the wall cap, with a separate
 			// timber stool inside the leadwork. Avoid a coplanar masonry top.
-			block(occupied ? litReveal : stone,s,sill-0.048,-0.104,w+0.28,0.12,0.432);
+			block(occupied ? litReveal : stone,s,sill-0.048,-0.12,w+0.28,0.12,0.472);
 			if(stairLight) {
 				// Between the casement rebate and distemper, keep all four
 				// faces of the deep masonry reveal visible from the half landing.
@@ -521,7 +476,6 @@ export function buildCountryHouse(garden: T.Group, { wallPaper, bathroomPlate, w
 					block(edge<0 ? frame : lime,s,sill+h*(edge+1)/2,-.20,w,.028,.234);
 				}
 			}
-			if(through && !gallery && !deep && !salon) block(oak,s,sill+0.036,-0.383,w+0.094,0.048,0.318);
 			block(stone, s, sill+h+0.078, -0.12, w+0.30, 0.156, 0.37);
 			const lights = clerestory ? 1 : Math.round(w / 0.54);
 			for (let i=0; i<=lights; i++) {

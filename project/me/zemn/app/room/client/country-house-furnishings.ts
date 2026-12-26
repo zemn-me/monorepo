@@ -14,7 +14,7 @@ import { fitServiceRoom, pantryLabels, wood, type Finish } from './service-rooms
 import { paintHouseCarpet, runner, type HouseCarpet } from './house-carpets.js';
 import * as T from 'three';
 import { Reflector } from 'three/addons/objects/Reflector.js';
-import { eastWing, mainStair, balconyRunner, stairBalconyHeight, hallBay, hallDepth, wallPlate, type HouseWindow, drawingTeaTable, drawingRoomWindows, annualCases, annualRun, passage, openCourt, yardStore, hallChimney, libraryScreen, libraryPartition, displayRack, readingTable, libraryCase, westStack, courtLevel, firstFloor, groundFloor, storey, studyDoor, studyWidth, wingWidth } from './country-house-plan.js';
+import { eastWing, mainStair, balconyRunner, stairBalconyHeight, hallBay, hallDepth, wallPlate, type HouseWindow, drawingTeaTable, annualCases, annualRun, passage, openCourt, yardStore, hallChimney, libraryScreen, libraryPartition, displayRack, readingTable, libraryCase, westStack, courtLevel, firstFloor, groundFloor, storey, studyDoor, studyWidth, wingWidth } from './country-house-plan.js';
 
 const walnut=wood(0x57301f), oak=wood(0x926043), ebony=wood(0x321c17), brass=0xd5ab61;
 const brassFinish:Finish={surface:'gilt',colour:brass};
@@ -1012,19 +1012,6 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 					part(brassFinish,x+side*a/2,1.37,z+1.04,0.105,0.105,0.105,oval);
 				}
 			}
-			// The western reception rooms share stained oak linings, a panelled
-			// apron below the sill and a brass pole clear of the stool.
-			function casement() {
-				part(oak,0,0.765,0.334,2.29,0.064,0.208,eased);
-				part(walnut,0,0.718,0.36,2.196,0.05,0.102,eased);
-				part(oak,0,2.588,0.342,2.24,0.104,0.098);
-				part(walnut,0,2.655,0.358,2.34,0.043,0.136,eased);
-				for(const side of [-1,1]) {
-					part(oak,side*1.007,1.66,0.302,0.124,1.8,0.178);
-					part(walnut,side*0.952,1.66,0.38,0.031,1.8,0.046,eased);
-				}
-
-			}
 			function panelling(span:number,cap=.72) {
 				const finish=wallPaint ?? wood(name==='Dining room' ? 0x775944 : 0x85664c);
 				const stile=.068, bottom=.165, top=cap-.082;
@@ -1051,8 +1038,6 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 					against(width-0.356,2.27,Math.PI/2,()=>panelling(3.78));
 				}
 				against(0.359,depth/2,-Math.PI/2,()=>panelling(depth-0.42));
-				for(const north of name==='Library' ? [14,19.4] : [drawingRoomWindows.west,10.36])
-					against(0,north-s,-Math.PI/2,casement);
 				if(name==='Library') {
 					against(width/2,0.108,0,()=>panelling(width-0.65));
 					against(width-0.121,7.3,Math.PI/2,()=>panelling(5.95));
