@@ -1,4 +1,4 @@
-import { doorMechanics, hingePitch, oakLeafMass } from './door-mechanics.js';
+import { hingeProfile, doorMechanics, hingePitch, oakLeafMass } from './door-mechanics.js';
 import { cupboardHinge, type CupboardSound, hangDoor, hingePanel } from './house-door.js';
 import { joinBoxFaces } from './coplanar-boxes.js';
 import { installFixedLights } from './retained-shadows.js';
@@ -2100,4 +2100,14 @@ test('opposite-handed study casements report their own hinge through a complete 
 			expect(speeds.length).toBeLessThan(120);
 		}
 	}
+});
+
+test('hinge wear belongs to the installed leaf across reconstructions',()=>{
+	const left={x:-2.3,y:1.4,z:4.7}, right={...left,x:-1.4};
+	const initial=hingeProfile('door',left);
+	expect(hingeProfile('door',right).squeakGain).not.toBe(initial.squeakGain);
+	expect(hingeProfile('door',{...left,z:left.z+1e-10})).toEqual(initial);
+	const gains=Array.from({length:40},(_,x)=>hingeProfile('door',{...left,x}).squeakGain);
+	expect(Math.min(...gains)).toBeLessThan(.01);
+	expect(Math.max(...gains)).toBeGreaterThan(.8);
 });
