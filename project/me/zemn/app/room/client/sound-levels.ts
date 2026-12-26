@@ -19,9 +19,9 @@ export function sourceGain({ targetDbA, measuredDbFSA }: SoundLevel) {
 
 export const soundLevels = {
 	// Median of 128 alternating neutral strides at 1.35 m/s.
-	footstep: { wood: level(40, -29.3), fabric: level(29, -57.7),
+	footstep: { wood: level(43, -24.6), fabric: level(29, -57.7),
 		grass: level(34, -38.5), gravel: level(56, -32.2), stone: level(46, -34.5) },
-	outdoorBoards: level(47, -29.3),
+	outdoorBoards: level(47, -24.6),
 	tap: {
 		fabric: level(24, -34.6), drapery: level(27, -34.6),
 		leather: level(28, -46.9), paper: level(31, -43.3),
@@ -38,7 +38,7 @@ export const soundLevels = {
 	},
 	train: level(98, -17.6),
 	rainGlass: level(36, -34),
-	rainWall: level(25, -40.7),
+	rainWall: level(25, -41.2),
 	// One-metre mix target; median peak A-weighted 125 ms over 12 dry flushes.
 	flush: level(65, -15.4),
 	// Estimated one-metre levels at 6 L/min and 0.18 m free fall. Recordings
@@ -50,7 +50,7 @@ export const soundLevels = {
 	fireDraft: level(34.3, -25.9),
 	fireCrackle: level(34.7, -32.5),
 	clock: level(28, -19.4),
-	page: level(34, -14.8),
+	page: level(34, -15.9),
 	bookDown: level(47, -27.2),
 	bookUp: level(35, -19.8),
 	// Median dry levels from 64 renders at a 0.90 m leaf width.
@@ -65,7 +65,7 @@ export const soundLevels = {
 	drawerOpen: level(45, -24.3),
 	lockedDrawer: level(43, -25.9),
 	chain: level(40, -22.1),
-	wallSwitch: level(38, -21.9),
+	wallSwitch: level(38, -22.3),
 };
 
 // Acoustic power of the impact scales approximately with hydraulic power

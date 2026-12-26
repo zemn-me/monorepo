@@ -234,9 +234,7 @@ export function surfaceTap(
 
 export type WalkingMaterial = 'wood' | 'fabric' | 'grass' | 'gravel' | 'stone';
 
-// The study walker wears indoor shoes with a resilient rubber heel and a thin,
-// flexible rubber sole. Heel compression rounds the strike; the sole uncurls
-// over the floor and brushes it briefly as the toes leave.
+// Soft surfaces absorb the sharp leading edge of the shoe.
 const carpetImpact = { modes: [[125, .009, .12]] as Mode[], cutoff: 820, level: .17 };
 const studyShoe = { heelDecay: 0.006, heelBandwidth: 2600, soleBandwidth: 1600 };
 
@@ -277,7 +275,25 @@ export function createStudyWalker(random = Math.random) {
 			return out;
 		}
 
-		const { modes, cutoff, level } = material === 'fabric' ? carpetImpact : tapProfiles[material === 'stone' ? 'solid' : material];
+		if (material === 'wood') {
+			// Dress shoes on boards, spectral reference: freesound.org/s/161756/.
+			// The heel excites several short floor modes; the wider sole lands
+			// later with less high-frequency energy and brushes away at lift-off.
+			const board: Mode[] = [
+				[range(90,135), .030, .21], [range(165,230), .026, .32],
+				[range(380,530), .019, .25], [range(590,860), .017, .34],
+				[range(1100,1590), .012, .26],
+			];
+			const load=.64*heel;
+			impact(out,0,board,load);
+			contact(out,0,load*.73,.005/drive,4400,random);
+			const sole=roll*range(.77,1.12);
+			impact(out,sole,board,load*range(.32,.57));
+			rub(out,sole,release-sole,.22*toe,2600,random);
+			contact(out,release,.32*toe,.009,2900,random);
+			return out;
+		}
+		const { modes, cutoff, level } = material === 'fabric' ? carpetImpact : tapProfiles.solid;
 		const heelCutoff = Math.min(cutoff, studyShoe.heelBandwidth * drive);
 		impact(out, 0, modes, level * heel);
 		impact(out, 0, [[range(70, 92), 0.016, 0.16]], level * weight);
