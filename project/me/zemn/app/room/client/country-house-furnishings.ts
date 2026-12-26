@@ -1,3 +1,4 @@
+import type { RugFootprint } from './room-dimensions.js';
 import { doorway } from './doorway.js';
 import { circuitSwitch } from './light-switch.js';
 import { houseLampSocket } from './house-lamp-socket.js';
@@ -94,7 +95,7 @@ export function joineryFinish(grain?:T.Texture) {
 
 // Place furniture in metres from the south-west corner of each chamber.
 // Each room shares a small set of instanced shapes, culled with the room.
-export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates>,grain?:T.Texture,windows?:ReadonlyMap<string,HouseWindow[]>) {
+export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates>,coverings:RugFootprint[],grain?:T.Texture,windows?:ReadonlyMap<string,HouseWindow[]>) {
 	const box=new T.BoxGeometry(), oval=new T.SphereGeometry(0.5,12,8);
 	const fan=new T.RingGeometry(0.21,1,4,1,0,Math.PI/16-0.005).rotateX(-Math.PI/2);
 	const billet=new T.CylinderGeometry(0.47,0.5,1,11,5);
@@ -666,11 +667,13 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 				}
 				const {wool}=carpet;
 				const mat=new T.Mesh(box,wool);
+				mat.name=name+' floor rug';
 				mat.scale.set(Math.max(a,b),thickness,Math.min(a,b));
 				mat.rotation.y=a<b ? Math.PI/2 : 0;
 				mat.position.set(-x,base+.001+thickness/2,z);
 				mat.receiveShadow=true;
 				room.add(mat);
+				coverings.push({x:w+x,z:s+z,width:a,depth:b,elevation:room.position.y+base});
 			}
 			// The closest window sets the direction of the penumbra at each
 			// support. Keep the core tight even in rooms with diffuse light.

@@ -329,7 +329,7 @@ export function buildWindowWeather(
 		birdPerches: garden.birdPerches,
 		acousticRooms:garden.acousticRooms,wallLoss:garden.wallLoss,
 		surfaceAt: garden.surfaceAt,
-		floorAt: garden.floorAt,
+		floorSurfaceAt: garden.floorSurfaceAt,
 		houseReflection,
 		apertureLighting:garden.apertureLighting,
 		reflections: [roomReflection, ...probes.map(probe => probe.target)],

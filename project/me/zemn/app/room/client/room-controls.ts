@@ -30,7 +30,7 @@ export function createRoomControls({
 	drawerMotion,
 	ground,
 	surfaceAt,
-	floorAt,
+	floorSurfaceAt,
 	curtainBlocksVisitor,
 	scene,
 	session,
@@ -67,7 +67,7 @@ export function createRoomControls({
 	upstairs?: (destination:string) => Omit<ReturnType<typeof buildBathroom>,'dispose'> | ReturnType<typeof buildObservatory>;
 	ground: T.Object3D;
 	surfaceAt: ReturnType<typeof buildGarden>['surfaceAt'];
-	floorAt: ReturnType<typeof buildGarden>['floorAt'];
+	floorSurfaceAt: ReturnType<typeof buildGarden>['floorSurfaceAt'];
 	curtainBlocksVisitor: (x: number, z: number) => boolean;
 	leave: () => void;
 	letter?: ReturnType<typeof createLetterEditor>;
@@ -158,8 +158,8 @@ export function createRoomControls({
 		// A landing may be directly above the study or another flight.
 		if(level>=-0.22 && level<storey-0.22 && inHouse(x,z))
 			return {height:0,material:floorMaterialAt(x,z),outdoors:false} as const;
-		const deck=floorAt?.(x,z,level);
-		if(deck!==undefined) return {height:deck,material:'wood',outdoors:false} as const;
+		const deck=floorSurfaceAt?.(x,z,level);
+		if(deck!==undefined) return {...deck,outdoors:false} as const;
 		return {...surfaceAt(x,z),outdoors:true};
 	}
 	const footOffset=new T.Vector3(), footOrientation=new T.Quaternion();

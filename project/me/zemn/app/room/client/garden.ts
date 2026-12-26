@@ -1038,13 +1038,16 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 	}
 	// Expose one selection target to the controls. The target is outside the
 	// render tree so ordinary scene traversal never triggers this extra ray.
-	function floorAt(x:number,z:number,feet:number) {
+	function floorSurfaceAt(x:number,z:number,feet:number) {
 		const site=fromStudy(x,z);
 		// Preserve grade-to-threshold transitions elsewhere. In the sunken
 		// court a zero clamp would let a visitor skip several treads.
 		const y=feet+storey;
-		const top=interior.floorAt(site.x,site.z,site.z-houseOrigin.z<hallWidth ? Math.max(0,y) : y);
-		return top===undefined ? undefined : top-storey;
+		const surface=interior.floorSurfaceAt(site.x,site.z,site.z-houseOrigin.z<hallWidth ? Math.max(0,y) : y);
+		return surface && {height:surface.height-storey,material:surface.material};
+	}
+	function floorAt(x:number,z:number,feet:number) {
+		return floorSurfaceAt(x,z,feet)?.height;
 	}
 	const groundTarget=new T.Object3D();
 	const surfacesToPick:T.Object3D[]=[turf,bankMesh,walk,...paving,store.groundTarget];
@@ -1881,7 +1884,7 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 			return groundHeight(point.x,point.z)+garden.position.y;
 		},
 		groundTarget,
-		floorAt,
+		floorAt,floorSurfaceAt,
 		setPassage(open:boolean,prints?:Parameters<typeof interior.setOccupied>[1],gateOpen=open, eye?:T.Vector3) {
 
 			garden.userData.houseVisible=open;

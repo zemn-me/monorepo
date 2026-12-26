@@ -2039,6 +2039,27 @@ test('each bed has two supported lamps with matching positions in the lighting b
 	}
 });
 
+test('the visible house rugs select carpet footfalls only on their own floor',()=>{
+	const grounds=new T.Group();
+	const {interior}=buildGardenEntrance(grounds,-.78);
+	grounds.updateMatrixWorld(true);
+	const rooms=new Set<string>();
+	grounds.traverse(mesh=>{
+		if(!mesh.name.endsWith(' floor rug')) return;
+		rooms.add(mesh.parent!.name);
+		for(const [u,v] of [[0,0],[.44,.44],[-.44,-.44]]) {
+			const foot=mesh.localToWorld(new T.Vector3(u,.5,v));
+			expect(interior.floorSurfaceAt(foot.x,foot.z,foot.y)?.material).toBe('fabric');
+		}
+	});
+	expect(rooms.has('Drawing room furnishings')).toBe(true);
+	expect(rooms.has('Stair furnishings')).toBe(true);
+	// The west landing runner lies directly above bare library boards here.
+	const p=libraryPoint(2,14);
+	expect(interior.floorSurfaceAt(p.x,p.z,storey)?.material).toBe('fabric');
+	expect(interior.floorSurfaceAt(p.x,p.z,0)?.material).toBe('wood');
+});
+
 test('bed linen and the wooden rail report their own contact sounds',()=>{
 	const {interior}=buildGardenEntrance(new T.Group(),-.78);
 	for(const [name,w,s,e,n] of firstFloor.rooms) {

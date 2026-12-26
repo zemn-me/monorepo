@@ -10,7 +10,7 @@ import { roofLamps } from './house-lighting.js';
 import { fitDoorLatch, hangDoor, raisedDoorPanel, turnedDoorKnob } from './house-door.js';
 import { furnishHouse, joineryFinish } from './country-house-furnishings.js';
 import { doorway } from './doorway.js';
-import { masonryDepth, partitionThickness } from './room-dimensions.js';
+import { floorMaterialAt, type RugFootprint, masonryDepth, partitionThickness } from './room-dimensions.js';
 import * as T from 'three';
 import { type HouseWindow, wallPlate, openCourt, yardStore, courtLevel, cellarStair, hallChimney, axis, hallBay, backStair, eastWing, wingWidth, gardenFront, hallWidth, passage, passageRise, mainStair, stairCrossHead, balconyRunner, stairRise, stairBalconyHeight, attic, bath, houseOrigin, firstFloor, groundFloor, partitions, storey, tower } from './country-house-plan.js';
 import { batchRigidParts } from './rigid-parts.js';
@@ -1048,7 +1048,13 @@ export function buildHousePartitions(house: T.Group, plaster: T.Material, timber
 	for(let i=1;i<10;i++) ladder(atticHeight+i*height/10,tower.north,0.08,0.04,0.52);
 	finish(fabric,unit);
 	const grates=houseGrates();
-	const furnish=furnishHouse(fabric,grates,walnut,windows);
+	const coverings:RugFootprint[]=[];
+	const furnish=furnishHouse(fabric,grates,coverings,walnut,windows);
+	function floorSurfaceAt(x:number,z:number,feet:number) {
+		const height=floorAt(x,z,feet);
+		if(height===undefined) return;
+		return {height,material:floorMaterialAt(z-houseOrigin.z,x-houseOrigin.x,height,coverings)};
+	}
 	// Three normally propagates the scene transform through every room
 	// even while the entire furnished interior is hidden. Initialise once,
 	// then catch up on the first frame in which the interior is visible.
@@ -1063,5 +1069,5 @@ export function buildHousePartitions(house: T.Group, plaster: T.Material, timber
 		initialized=true;
 		skipped=false;
 	};
-	return Object.assign(fabric,{boards,fires:grates.fires,floorAt,weaveCarpets(prints?:Parameters<typeof furnish>[0]) { chart.print(); furnish(prints); }});
+	return Object.assign(fabric,{boards,fires:grates.fires,floorAt,floorSurfaceAt,weaveCarpets(prints?:Parameters<typeof furnish>[0]) { chart.print(); furnish(prints); }});
 }
