@@ -1,3 +1,4 @@
+import { flushCistern } from './bathroom-plumbing.js';
 import type { DrawerMotion } from './drawer-runners.js';
 import type { ElevationCasement } from './casement-motion.js';
 import type { HouseDoor } from './house-door.js';
@@ -307,6 +308,7 @@ export function createRoomControls({
 	let fittingsReady=false;
 	const doorTargets:T.Object3D[]=[], casementTargets:T.Object3D[]=[], curtainTargets:T.Object3D[]=[];
 	const washrooms=new Map<HouseDoor,ReturnType<NonNullable<typeof upstairs>>>();
+	const cisterns:ReturnType<typeof flushCistern>[]=[];
 	const movingFittings=new Map<T.Object3D | ElevationCasement,(dt:number)=>boolean>();
 	const released=new Map<T.Object3D,number>();
 	function registerHouseFittings() {
@@ -322,6 +324,20 @@ export function createRoomControls({
 			if(obj.userData.action==='upstairs') targets.push(obj);
 			if(obj.name==='Seat cushions') targets.push(obj);
 			if(obj.parent?.name.endsWith('correspondence') && obj.userData.writeLetter) targets.push(obj);
+			if(obj.userData.flushBowl) {
+				const cistern=flushCistern(sound,obj,()=>obj.localToWorld(obj.userData.flushBowl.clone()));
+				cisterns.push(cistern);
+				for(const part of obj.children) {
+					targets.push(part);
+					part.userData.useFitting=(point:T.Vector3)=>{
+						if(visiting() && point.distanceTo(ray.ray.origin)<=2) {
+							cistern.start(point);
+							movingFittings.set(obj,cistern.advance);
+						}
+						return true;
+					};
+				}
+			}
 			const fitting=obj.parent;
 			if(fitting?.userData.outlet) {
 				const outlet=fitting.userData.outlet;
@@ -491,6 +507,7 @@ export function createRoomControls({
 		const data = hit.object.userData;
 		return data.chartDrawer ||
 			data.drawer !== undefined ||
+			(hit.object.parent?.userData.flushBowl && !blockedBySolid(hit,firstSolidHit(ray,scene,rig,held,floorTarget))) ||
 			data.action === 'globe' ||
 			data.action === 'lamp'
 			? hit
@@ -1129,7 +1146,9 @@ export function createRoomControls({
 					if (handset || letter?.active) return;
 					if (mechanism) {
 						const data = mechanism.object.userData;
-						if (data.chartDrawer) data.chartDrawer.open = dy > 0;
+						if(mechanism.object.parent?.userData.flushBowl) {
+							if(dy>6) data.useFitting(mechanism.point);
+						} else if (data.chartDrawer) data.chartDrawer.open = dy > 0;
 						else if (data.drawer !== undefined)
 							moveDrawer(mechanism, dy > 0, e.timeStamp);
 						else if (data.action === 'lamp' && dy > 0)
@@ -1166,6 +1185,7 @@ export function createRoomControls({
 			if (last >= 0) passage.splice(0, last + 1);
 		},
 		disconnect() {
+			for(const cistern of cisterns) cistern.stop();
 			stopObserving?.();
 			handset?.close();
 			handset = undefined;

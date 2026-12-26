@@ -2,10 +2,35 @@ import * as T from 'three';
 import { flushSeconds } from './synthesis.js';
 import type { StudyAudio } from './room-audio.js';
 
+export function flushCistern(sound:StudyAudio,pull:T.Object3D,bowlPosition:()=>T.Vector3) {
+	const resting=pull.position.y;
+	let remaining=0, stopVoice:(()=>void)|undefined;
+	function start(point?:T.Vector3) {
+		if(remaining>0) return;
+		remaining=flushSeconds;
+		sound?.switchSound(point ?? pull.getWorldPosition(new T.Vector3()),true);
+		stopVoice=sound?.cisternFlush(bowlPosition());
+	}
+	function advance(dt:number) {
+		if(remaining<=0) return false;
+		remaining=Math.max(0,remaining-dt);
+		const stroke=Math.min(1,(flushSeconds-remaining)/.6);
+		pull.position.y=resting-.068*Math.sin(stroke*Math.PI);
+		if(!remaining) stopVoice=undefined;
+		return remaining>0;
+	}
+	function stop() {
+		stopVoice?.();
+		stopVoice=undefined;
+		remaining=0;
+		pull.position.y=resting;
+	}
+	return {start,advance,stop};
+}
+
 export function plumbing(sound:StudyAudio, water:T.Mesh, pull:T.Mesh, bowl:T.Vector3) {
 	const taps: {stream:T.Mesh; outlet:number; basin:boolean; fill:(depth:number)=>void; close:()=>void}[]=[];
-	const resting=pull.position.y;
-	let flushTime=0, stopFlush:(()=>void)|undefined;
+	const cistern=flushCistern(sound,pull,()=>pull.parent!.localToWorld(bowl.clone()));
 	let draining=false, level=0;
 	function tap(parts:T.Mesh[],stream:T.Mesh,outlet:number,span:number,litresPerMinute:number,basin=false) {
 		let voice:ReturnType<NonNullable<StudyAudio>['runningWater']>|undefined;
@@ -28,11 +53,7 @@ export function plumbing(sound:StudyAudio, water:T.Mesh, pull:T.Mesh, bowl:T.Vec
 		taps.push({stream,outlet,basin,close,fill:depth=>voice?.fill(depth)});
 	}
 	pull.userData.useFitting=()=>{
-		if (flushTime>0) return true;
-		flushTime=flushSeconds;
-		const point=pull.getWorldPosition(new T.Vector3());
-		sound?.switchSound(point,true);
-		stopFlush=sound?.cisternFlush(pull.parent!.localToWorld(bowl.clone()));
+		cistern.start();
 		return true;
 	};
 	function closeBath() {
@@ -43,11 +64,7 @@ export function plumbing(sound:StudyAudio, water:T.Mesh, pull:T.Mesh, bowl:T.Vec
 		draining=true;
 	};
 	function advance(dt:number) {
-		if (flushTime>0) {
-			flushTime=Math.max(0,flushTime-dt);
-			pull.position.y=resting-0.068*Math.sin(Math.min(1,(flushSeconds-flushTime)/0.6)*Math.PI);
-			if (!flushTime) stopFlush=undefined;
-		}
+		cistern.advance(dt);
 		let flow=0;
 		for(const tap of taps)if(!tap.basin && tap.stream.visible)flow+=0.05;
 		const previous=level;
@@ -66,10 +83,7 @@ export function plumbing(sound:StudyAudio, water:T.Mesh, pull:T.Mesh, bowl:T.Vec
 	}
 	function stop() {
 		for (const tap of taps) tap.close();
-		stopFlush?.();
-		stopFlush=undefined;
-		flushTime=0;
-		pull.position.y=resting;
+		cistern.stop();
 	}
 	return {tap,advance,stop};
 }

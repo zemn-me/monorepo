@@ -4,7 +4,7 @@ import { caseDrawer } from './case-drawer.js';
 import { backStairLight, dressingMirrorInset, mirrorLamps, dresserCentre, dresserLights } from './house-lighting.js';
 import { backStair } from './country-house-plan.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { Shape, ExtrudeGeometry, CanvasTexture, MeshStandardMaterial, PlaneGeometry, SRGBColorSpace, SphereGeometry, LatheGeometry, TorusGeometry, Vector2, type Group, type BufferGeometry } from 'three';
+import { Shape, ExtrudeGeometry, CanvasTexture, MeshStandardMaterial, PlaneGeometry, SRGBColorSpace, SphereGeometry, LatheGeometry, TorusGeometry, Vector2, Vector3, type Group, type BufferGeometry } from 'three';
 
 // Shelf stock shares a single small printed-label sheet and draw material.
 export function pantryLabels() {
@@ -761,9 +761,13 @@ export function fitServiceRoom(name:string,width:number,depth:number,
 				part(brass,0.298,0.324,0,0.047,0.248,0.047,turned,0,quarter);
 				for(const h of [0.325,0.62,1.67]) part(brass,0.19,h,0,0.066,0.054,0.066,turned);
 				part(brass,0.193,2.111,0.315,0.021,0.293,0.021,turned,0,0,quarter);
-				part(brass,0.193,1.666,0.451,0.007,0.897,0.007,turned);
-				for(let j=0;j<27;j++) part(brass,0.193,2.1-j*0.033,0.451,0.012,0.016,0.012,oval);
-				part(enamel,0.193,1.165,0.451,0.044,0.143,0.044,oval);
+				const pull=fitting('Cistern pull',.193,2.111,.451,()=>{
+					part(brass,0.193,1.666,0.451,0.007,0.897,0.007,turned);
+					for(let j=0;j<27;j++) part(brass,0.193,2.1-j*0.033,0.451,0.012,0.016,0.012,oval);
+					part(enamel,0.193,1.165,0.451,0.044,0.143,0.044,oval);
+				});
+				// Bowl centre in the pull's local frame before the chain moves.
+				pull.userData.flushBowl=new Vector3(.193-.616,.29-2.111,-.451);
 				// A flared foot, rolled china lip and open mahogany seat.
 				const bowl=new LatheGeometry([[0,0],[0.17,0],[0.17,0.036],[0.132,0.053],
 					[0.096,0.184],[0.166,0.25],[0.218,0.394],[0.229,0.403],
