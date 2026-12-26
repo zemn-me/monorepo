@@ -340,7 +340,7 @@ export function createRoomControls({
 				targets.push(obj);
 				obj.userData.useFitting=(point:T.Vector3)=>{
 					if(!visiting() || point.distanceTo(ray.ray.origin)>2) return true;
-					const step=fitting.userData.operate(point,drawerMotion);
+					const step=fitting.userData.operate(point,drawerMotion,sound?.cupboardHinge);
 					if(step) movingFittings.set(fitting.userData.movementOwner ?? fitting,step);
 					return false;
 				};
@@ -722,8 +722,7 @@ export function createRoomControls({
 				return;
 			}
 			if (hit && !blocked && hit.object.userData.toggleCabinet) {
-				if (hit.object.userData.toggleCabinet()) sound?.switchSound(hit.point, false);
-				else sound?.lockedDrawer(hit.point);
+				if (!hit.object.userData.toggleCabinet()) sound?.lockedDrawer(hit.point);
 				return;
 			}
 			const drawer = hit && drawers[hit.object.userData.drawer];

@@ -423,7 +423,7 @@ export function createStudyAudio() {
 		}
 	}
 	const hinges=new Map<object,{voice:NonNullable<ReturnType<typeof play>>;opening:boolean}>();
-	function doorHinge(key:object,pos:Point,speed:number,opening:boolean,mass:number) {
+	function doorHinge(key:object,pos:Point,speed:number,opening:boolean,mass:number,squeaky=false) {
 		if(!ctx) return;
 		const held=hinges.get(key);
 		let voice=held?.voice;
@@ -437,7 +437,8 @@ export function createStudyAudio() {
 			if(speed<.08) return;
 		}
 		if(!voice) {
-			voice=play([opening ? 'openingHinge' : 'hingeFriction'],pos,opening ? soundLevels.openingHinge : soundLevels.doorHinge,0,1,undefined,true);
+			const squeak=opening || squeaky;
+			voice=play([squeak ? 'openingHinge' : 'hingeFriction'],pos,squeak ? soundLevels.openingHinge : soundLevels.doorHinge,0,1,undefined,true);
 			if(!voice) return;
 			hinges.set(key,{voice,opening});
 		}
@@ -495,6 +496,7 @@ export function createStudyAudio() {
 		book,
 		drawer,
 		doorHinge, doorHardware,
+		cupboardHinge:(key:object,pos:Point,speed:number,opening:boolean,mass:number)=>doorHinge(key,pos,speed,opening,mass,true),
 		hood,
 		runningWater,
 		lockedDrawer,
