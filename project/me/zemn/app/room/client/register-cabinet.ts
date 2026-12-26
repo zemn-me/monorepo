@@ -1,5 +1,5 @@
-import { cupboardHinge, type CupboardSound } from './house-door.js';
-import { Spring } from './spring.js';
+import { hingedLeaf, type HingeSound } from './house-door.js';
+import { oakLeafMass } from './door-mechanics.js';
 import { visitorLayer } from './visitor-layer.js';
 import { closedCase, letterFrontBoard } from './book-binding.js';
 import * as T from 'three';
@@ -34,7 +34,6 @@ export function fitRegisterCabinet(w: SceneWorkshop, targets: T.Object3D[], acce
 	w.scene.add(group);
 	let activeJournal: JournalVolume | undefined;
 	let owner: string | undefined;
-	const motion=new Spring();
 	let turned = false, open = false, angle = 0;
 	const doors: T.Group[] = [];
 	function toggle() {
@@ -312,7 +311,7 @@ export function fitRegisterCabinet(w: SceneWorkshop, targets: T.Object3D[], acce
 			turned = false;
 			setTurned(false);
 			open = false;
-			motion.aim(0,true);
+			for(const hinge of hinges) hinge.setOpen(false,true);
 			angle = 0;
 		}
 		if (key.visible !== !!owner) {
@@ -324,16 +323,18 @@ export function fitRegisterCabinet(w: SceneWorkshop, targets: T.Object3D[], acce
 		}
 		for (const book of books) book.update();
 	}
+	const span=width/2-.004;
+	const hinges=doors.map((leaf,i)=>hingedLeaf(leaf,i===0 ? -1.75 : 1.75,{
+		width:span,mass:oakLeafMass(span,height-.005,.018),pivotHeight:height/2,kind:'cupboard',material:'timber',
+	}));
 	sync();
-	const hinges=doors.map(leaf=>cupboardHinge(leaf,width/2-0.004,height-0.005,0.018,height/2));
-	function advance(dt: number,sound?:CupboardSound) {
+	function advance(dt:number,sound?:HingeSound) {
 		sync();
-		motion.aim(open ? 1 : 0);
-		motion.advance(dt,22);
-		angle=1.75*motion.value;
-		doors[0]!.rotation.y = -angle;
-		doors[1]!.rotation.y = angle;
-		for (const hinge of hinges) hinge(1.75*motion.speed,sound);
+		for(const hinge of hinges) {
+			hinge.setOpen(open);
+			hinge.advance(dt,sound);
+		}
+		angle=1.75*(open ? Math.min : Math.max)(hinges[0]!.progress,hinges[1]!.progress);
 	}
 	return Object.assign(advance, {
 		activeJournal: () => activeJournal,

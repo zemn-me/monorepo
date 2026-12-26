@@ -318,7 +318,7 @@ export function fitServiceRoom(name:string,width:number,depth:number,
 				part(brass,u,0.463,z-0.509,0.158,0.09,0.022,oval);
 				for(let vent=-3;vent<=3;vent++) part(cast,u+vent*0.041,0.362,z-0.508,0.019,0.044,0.01,oval);
 			});
-			hingePanel(door,-1.52);
+			hingePanel(door,-1.52,{width:.545,mass:7200*.545*.57*.006,pivotHeight:0,material:'iron'});
 			part(cast,u,0.101,z-0.433,0.578,0.112,0.062);
 			part(brass,u,0.105,z-0.472,0.143,0.019,0.039);
 			part({surface:'casting',colour:0x474440},x+offset,0.953,z-0.08,0.44,0.026,0.44,turned);

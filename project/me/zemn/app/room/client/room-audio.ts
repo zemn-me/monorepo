@@ -8,7 +8,7 @@ import { rainExposure, type HearthDraught, type Wind } from './wind.js';
 import type { ContactMaterial } from './contact-material.js';
 import { shell, studyWindows } from './room-dimensions.js';
 import type { Climate } from './weather.js';
-import { hingeProfile, hingePitch, type HingeLeaf } from './door-mechanics.js';
+import { hingeProfile, hingePitch, hingeRadiation, type HingeMaterial, type HingeLeaf } from './door-mechanics.js';
 import { createRoomAcoustics, type Point } from './room-acoustics.js';
 import { sampleRate, type WalkingMaterial } from './synthesis.js';
 import { audioBuffer, createSoundRenderer } from './sound-renderer.js';
@@ -168,7 +168,8 @@ export function createStudyAudio() {
 		gain = 1,
 		rate = 1,
 		when?: number,
-		loop = false
+		loop = false,
+		highShelfDb?:number
 	) {
 		if (closed || !active || document.hidden || ctx?.state !== 'running' || !acoustics || !renderer || (!loop && renderer.closed)) return;
 		const context = ctx, room = acoustics, requested = epoch;
@@ -189,10 +190,19 @@ export function createStudyAudio() {
 			source.buffer = audioBuffer(context, [samples], sampleRate, tail);
 			const calibration = context.createGain();
 			calibration.gain.value = sourceGain(profile);
-			source.connect(calibration).connect(volume);
+			let shelf:BiquadFilterNode | undefined;
+			if(highShelfDb!==undefined) {
+				shelf=context.createBiquadFilter();
+				shelf.type='highshelf';
+				shelf.frequency.value=1200;
+				shelf.gain.value=highShelfDb;
+				source.connect(shelf).connect(calibration);
+			} else source.connect(calibration);
+			calibration.connect(volume);
 			const release = typeof position === 'function' ? position(volume) : room.connect(volume, position);
 			source.onended = () => {
 				source.disconnect();
+				shelf?.disconnect();
 				calibration.disconnect();
 				volume.disconnect();
 				release();
@@ -448,8 +458,8 @@ export function createStudyAudio() {
 	}
 	type HingeVoice=NonNullable<ReturnType<typeof play>>;
 	const hinges=new Map<object,{friction:HingeVoice;squeak?:HingeVoice}>();
-	const profiles=new WeakMap<object,ReturnType<typeof hingeProfile>>();
-	function doorHinge(key:object,pos:Point,speed:number,opening:boolean,mass:number,leaf:HingeLeaf='door') {
+	const profiles=new WeakMap<object,ReturnType<typeof hingeProfile> & ReturnType<typeof hingeRadiation>>();
+	function hinge(key:object,pos:Point,speed:number,opening:boolean,mass:number,leaf:HingeLeaf,material:HingeMaterial) {
 		if(!ctx) return;
 		let voices=hinges.get(key);
 		if(speed<.08) {
@@ -464,18 +474,18 @@ export function createStudyAudio() {
 		}
 		let profile=profiles.get(key);
 		if(!profile) {
-			profile=hingeProfile(leaf,pos);
+			profile={...hingeProfile(leaf,pos),...hingeRadiation(material)};
 			profiles.set(key,profile);
 		}
 		if(!voices) {
-			const friction=play(['hingeFriction'],pos,soundLevels.doorHinge,0,1,undefined,true);
+			const friction=play(['hingeFriction'],pos,soundLevels.doorHinge,0,1,undefined,true,profile.highShelfDb);
 			if(!friction) return;
-			const squeak=profile.squeakGain>.01 ? play(['openingHinge'],pos,soundLevels.openingHinge,0,1,undefined,true) : undefined;
+			const squeak=profile.squeakGain>.01 ? play(['openingHinge'],pos,soundLevels.openingHinge,0,1,undefined,true,profile.highShelfDb) : undefined;
 			voices={friction,squeak};
 			hinges.set(key,voices);
 		}
-		const gain=Math.min(2,Math.sqrt((mass/45)*(speed/8)));
-		const pitch=hingePitch(leaf,mass,speed,opening);
+		const gain=profile.amplitude*Math.min(2,Math.sqrt((mass/45)*(speed/8)));
+		const pitch=hingePitch(leaf,mass,speed,opening,material);
 		voices.friction.volume.gain.setTargetAtTime(gain,ctx.currentTime,.014);
 		voices.friction.source.playbackRate.setTargetAtTime(pitch,ctx.currentTime,.018);
 		voices.squeak?.volume.gain.setTargetAtTime(gain*profile.squeakGain,ctx.currentTime,.014);
@@ -486,7 +496,6 @@ export function createStudyAudio() {
 	}
 	function hood(pos: Point, opening: boolean) {
 		if (opening) switchSound(pos, false);
-		play(['runner'], pos, soundLevels.drawerSlide, 0.4, 2.6);
 	}
 	function runningWater(spout:Point,bottom:Point,span:number,litresPerMinute:number,fills=false,depth=0) {
 		const fall=spout.y-bottom.y;
@@ -562,9 +571,8 @@ export function createStudyAudio() {
 		paper,
 		book,
 		drawer,
-		doorHinge, doorHardware,
-		cupboardHinge:(key:object,pos:Point,speed:number,opening:boolean,mass:number)=>doorHinge(key,pos,speed,opening,mass,'cupboard'),
-		windowHinge:(key:object,pos:Point,speed:number,opening:boolean,mass:number)=>doorHinge(key,pos,speed,opening,mass,'window'),
+		hinge, doorHardware,
+		windowHinge:(key:object,pos:Point,speed:number,opening:boolean,mass:number)=>hinge(key,pos,speed,opening,mass,'window','glazed'),
 		hood,
 		cisternFlush(pos:Point) {
 			const voice=play(['cisternFlush'],pos,soundLevels.flush);

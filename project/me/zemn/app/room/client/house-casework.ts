@@ -1,4 +1,5 @@
-import { cupboardHinge, hingePanel } from './house-door.js';
+import { oakLeafMass } from './door-mechanics.js';
+import { hingePanel } from './house-door.js';
 import { caseDrawer, slideOnRunners } from './case-drawer.js';
 import { wood, type Workshop } from './service-rooms.js';
 
@@ -94,7 +95,7 @@ export function linenPress({part,fitting,turned,oval,pad,plate}:Bench,x:number,z
 			part(brass,x+edge*0.061,h*0.5,face+side*0.023,0.042,0.074,0.015,oval);
 			part(brass,x+edge*0.061,h*0.5,face+side*0.051,0.039,0.039,0.054,oval);
 		});
-		hingePanel(door,-edge*side*1.5,cupboardHinge(door,a/2-0.055,h-0.142,0.032,0));
+		hingePanel(door,-edge*side*1.5,{width:a/2-0.055,mass:oakLeafMass(a/2-0.055,h-0.142,0.032),pivotHeight:0,material:'timber'});
 	}
 	for(const [drop,extra] of [[0.082,0.014],[0.049,0.048],[0.023,0.065]] as const)
 		part(rosewood,x,h-drop,z,a+extra,0.024,0.46+extra);

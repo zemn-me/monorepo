@@ -405,7 +405,7 @@ export async function createReadingRoom(
 		weather.setPassage(exploring,prints,desk.instruments.travel.value==='Grounds', input.viewer?.getWorldPosition(eyePosition));
 		// Upstairs, the solid floor hides the lending shelves completely.
 		if (!onFirstFrame) bookcase.showLibrary(exploring && input.downstairs,library,true);
-		bookcase.advance(dt, drawerMotion,sound?.cupboardHinge);
+		bookcase.advance(dt, drawerMotion,sound?.hinge);
 		reading.animate(now);
 		for (const control of clockControls) control.setReading(input.bookInUse);
 		lighting.animate(now);
@@ -453,7 +453,7 @@ export async function createReadingRoom(
 		const fireLevel = hearth.advance(heatPump.fireLit, dt, draught);
 		plants.advance(fanLoad, dt, plants.stands.map(stand => indoorWindAt(wind, windows, stand)));
 		for (const door of [clock.hood, clock.trunk])
-			if (door.advance(dt, reducedMotion.matches)) sound?.switchSound(door.group.getWorldPosition(new T.Vector3()), false);
+			if (door.advance(dt, reducedMotion.matches,sound?.hinge)) sound?.switchSound(door.group.getWorldPosition(new T.Vector3()), false);
 		clock.setTime(displayed.hour, displayed.localMinute, date.getTime());
 		terrestrial.setLocation(displayed.latitude, displayed.longitude);
 		terrestrial.orient(weather.progress);
