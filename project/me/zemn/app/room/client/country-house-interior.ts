@@ -12,7 +12,7 @@ import { furnishHouse, joineryFinish } from './country-house-furnishings.js';
 import { doorway } from './doorway.js';
 import { masonryDepth, partitionThickness } from './room-dimensions.js';
 import * as T from 'three';
-import { type HouseWindow, wallPlate, openCourt, yardStore, courtLevel, cellarStair, hallChimney, axis, hallBay, backStair, eastWing, gardenFront, hallWidth, passage, mainStair, stairCrossHead, balconyRunner, stairRise, stairBalconyHeight, attic, bath, houseOrigin, firstFloor, groundFloor, partitions, storey, tower } from './country-house-plan.js';
+import { type HouseWindow, wallPlate, openCourt, yardStore, courtLevel, cellarStair, hallChimney, axis, hallBay, backStair, eastWing, wingWidth, gardenFront, hallWidth, passage, mainStair, stairCrossHead, balconyRunner, stairRise, stairBalconyHeight, attic, bath, houseOrigin, firstFloor, groundFloor, partitions, storey, tower } from './country-house-plan.js';
 import { batchRigidParts } from './rigid-parts.js';
 
 export function buildHousePartitions(house: T.Group, plaster: T.Material, timber: T.Material, walnut?:T.Texture,windows?:ReadonlyMap<string,HouseWindow[]>,finish:FinishPartitions=joinPartitions,bathroomPlate?:T.Texture) {
@@ -37,6 +37,41 @@ export function buildHousePartitions(house: T.Group, plaster: T.Material, timber
 			`);
 		};
 		return stone;
+	}
+	// The entrance passage has two rows of herringbone brick panels divided
+	// by freestone bands. Both finishes share one level walking surface.
+	function passagePaving(length:number,width:number) {
+		const paving=new T.MeshStandardMaterial({color:0xffffff,roughness:.79});
+		soundsLike(paving,'stone');
+		paving.customProgramCacheKey=()=>'passage-paving';
+		paving.onBeforeCompile=shader=>{
+			shader.uniforms.pavingSize={value:new T.Vector2(length,width)};
+			shader.vertexShader='uniform vec2 pavingSize; varying vec2 pavingPoint;\n'+shader.vertexShader.replace(
+				'#include <begin_vertex>','#include <begin_vertex>\n pavingPoint=uv*pavingSize;');
+			shader.fragmentShader='uniform vec2 pavingSize; varying vec2 pavingPoint;\n'+shader.fragmentShader.replace(
+				'#include <color_fragment>', `
+				#include <color_fragment>
+				vec2 pitch=pavingSize/vec2(floor(pavingSize.x/1.82+.5),2.);
+				vec2 band=abs(fract(pavingPoint/pitch+.5)-.5)*pitch;
+				vec2 fw=max(fwidth(pavingPoint),vec2(.0001));
+				vec2 inside=smoothstep(vec2(.115)-fw,vec2(.115)+fw,band);
+				vec2 brick=vec2(pavingPoint.x+pavingPoint.y,pavingPoint.y-pavingPoint.x)*(.707107/.065);
+				vec2 cell=floor(brick), inCell=fract(brick);
+				float phase=mod(cell.x-cell.y,6.);
+				bool horizontal=phase<3.;
+				vec2 brickUV=horizontal ? vec2(phase+inCell.x,inCell.y) : vec2(5.-phase+inCell.y,inCell.x);
+				vec2 edge=min(brickUV,vec2(3.,1.)-brickUV);
+				vec2 aa=max(horizontal ? fwidth(brick) : fwidth(brick).yx,vec2(.001));
+				vec2 joint=smoothstep(vec2(.024)-aa*.5,vec2(.024)+aa*.5,edge);
+				vec2 origin=horizontal ? cell-vec2(phase,0.) : cell-vec2(0.,5.-phase);
+				float kiln=fract(sin(dot(mod(origin,251.),vec2(19.13,37.17)))*4375.31);
+				vec3 clay=mix(vec3(.154,.064,.033),vec3(.345,.158,.077),kiln);
+				vec3 panel=mix(vec3(.29,.218,.149),clay,joint.x*joint.y);
+				float bedding=sin(dot(pavingPoint,vec2(3.7,8.5))+.7*sin(3.*pavingPoint.y));
+				diffuseColor.rgb*=mix(vec3(.51,.418,.301)*(.97+.03*bedding),panel,inside.x*inside.y);
+				`);
+		};
+		return paving;
 	}
 	function block(material: T.Material,x: number,y: number,z: number,w: number,h: number,d: number) {
 		const part = new T.Mesh(unit,material);
@@ -458,9 +493,22 @@ export function buildHousePartitions(house: T.Group, plaster: T.Material, timber
 				floor((w+e)/2,courtLevel-0.085,(s+n)/2,e-w-0.14,0.17,n-s-0.14,0.08);
 				continue;
 			}
+			if(name==='Corridor') {
+				const length=e-w-.14,width=n-s-.14;
+				floor((w+e)/2,-.095,(s+n)/2,length,.19,width,.08,passagePaving(length,width));
+				// Shallow plaster soffit and a stepped cornice above the reveals.
+				block(plaster,(w+e)/2,storey-.222,(s+n)/2,length,.062,width);
+				const cornice=limestone(0xb8aa91);
+				for(const sign of [-1,1]) for(const [drop,projection,height] of [[.275,.11,.06],[.324,.084,.038]]) {
+					block(cornice,(w+e)/2,storey-drop,(s+n)/2+sign*(width-projection)/2,length,height,projection);
+					block(cornice,(w+e)/2+sign*(length-projection)/2,storey-drop,(s+n)/2,projection,height,width-2*projection);
+				}
+				continue;
+			}
 			if(openCourt(name) || (level && name==='Stair')) continue;
 			deck(w+0.07,name==='Hall' ? s : s+0.07,e-0.07,n-0.07);
 		}
+		const passagePlinth=limestone(0xb7a991);
 		const runs = partitions(plan);
 		for (const {a,b,line,vertical,low,high,door} of runs) {
 			// The exterior elevations already contain the yard doors and windows.
@@ -505,8 +553,18 @@ export function buildHousePartitions(house: T.Group, plaster: T.Material, timber
 				block(plaster,vertical ? line : mid,base+sill+height/2,vertical ? mid : line,
 					vertical ? partitionThickness : b-a,height,vertical ? b-a : partitionThickness);
 				if(b-a<0.15 || (!level && line===passage && mid>stair[3] && mid<eastWing)) return;
-				const rail=(y:number,h:number,d:number)=>block(timber,vertical ? line : mid,base+y,
-					vertical ? mid : line,vertical ? d : b-a,h,vertical ? b-a : d);
+				const inPassage=neighbours.includes('Corridor');
+				// Keep the adjoining room's timber profile on its own wall face.
+				const passageSide=vertical ? (line===wingWidth ? 1 : -1) : (line===passage ? 1 : -1);
+				const rail=(y:number,h:number,d:number)=>{
+					const thickness=inPassage ? (d-partitionThickness)/2 : d;
+					const at=inPassage ? line-passageSide*(partitionThickness+thickness)/2 : line;
+					block(timber,vertical ? at : mid,base+y,vertical ? mid : at,vertical ? thickness : b-a,h,vertical ? b-a : thickness);
+				};
+				if(inPassage && !sill) {
+					const at=line+passageSide*(partitionThickness/2+.016);
+					block(passagePlinth,vertical ? at : mid,.115,vertical ? mid : at,vertical ? .032 : b-a,.23,vertical ? b-a : .032);
+				}
 				const moulded=(mid<hallWidth && line<hallWidth) || neighbours.includes('Nursery');
 				if(moulded && sill<2.447) rail(2.47,0.046,0.193);
 				if(sill) return;
@@ -525,6 +583,14 @@ export function buildHousePartitions(house: T.Group, plaster: T.Material, timber
 				span(door-half,door+half,doorway.openingHeight);
 				span(door+half,high,0);
 			} else {
+				if(!level && !vertical && line===passage && (a==='Corridor' || b==='Corridor')) {
+					// Dressed jambs stand outside the timber lining and the leaf's sweep.
+					const dress=limestone(0xc5b59a);
+					for(const side of [-1,1]) for(let course=0;course<5;course++)
+						block(dress,door+side*.729,.223+course*.447,line+.091,.221,.443,.091);
+					block(dress,door,2.348,line+.091,1.69,.215,.105);
+					block(dress,door,2.478,line+.103,1.77,.045,.126);
+				}
 				const passages=['Landing','Book passage','Stair gallery','Stair','Corridor','Passage','Back stair'];
 				const fitted=!(passages.includes(a) && passages.includes(b));
 				const jamb=fitted ? .615 : .51;
@@ -665,30 +731,6 @@ export function buildHousePartitions(house: T.Group, plaster: T.Material, timber
 	}
 	block(plaster,(left+right)/2,2.96,(edge+soffitRun+backStair.north)/2,
 		right-left,0.098,backStair.north-edge-soffitRun+0.028);
-	// Transverse segmental arches at the ends of the entrance gallery.
-	// The undercurve springs above the door heads and clears the runner.
-	const sandstone=new T.MeshStandardMaterial({color:0xb79b72});
-	for(const east of [10.36,27.36]) {
-		for(const side of [-1,1]) {
-			const n=passage+2+side*1.82;
-			for(let j=0;j<8;j++) {
-				block(j%3===2 ? timber : sandstone,east,0.135+0.269*j,n,0.45,0.265,0.218);
-				block(sandstone,east,0.135+0.269*j,n,0.47+0.009*Math.cos(j*7),0.259,0.231);
-			}
-			block(sandstone,east,2.16,n,0.55,0.104,0.295);
-			block(timber,east,0.105,n,0.49,0.21,0.262);
-		}
-		for(let j=-9;j<=9;j++) {
-			const angle=j*0.072;
-			const foot=2.92*Math.cos(angle)-0.095;
-			const centre=passage+2+2.92*Math.sin(angle);
-			block(plaster,east,(foot+storey)/2,centre,0.365,storey-foot,0.211);
-			block(timber,east,2.792*Math.cos(angle)-0.112,passage+2+2.792*Math.sin(angle),
-				0.482,0.048,0.203).rotation.x=angle;
-			block(sandstone,east,2.92*Math.cos(angle)-0.112,passage+2+2.92*Math.sin(angle),
-				0.456,j===0 ? 0.321 : 0.263,0.212).rotation.x=angle;
-		}
-	}
 	// Exposed purlins follow the same slope as the plaster.
 	for(let j=1;j<5;j++) block(timber,(left+right)/2,4.855-j*drop/5,edge+j*soffitRun/5,
 		right-left-0.14,0.083,0.101).rotation.x=Math.atan2(drop,soffitRun);

@@ -278,7 +278,7 @@ export function buildCountryHouse(garden: T.Group, { wallPaper, bathroomPlate, w
 	const windows=new Map<string,HouseWindow[]>();
 	const distemper=new Map<string,T.MeshStandardMaterial>();
 	for(const [name,color] of Object.entries({
-		'Stair':0xd8ccb5,'Hall':0xd8ccb5,
+		'Stair':0xd8ccb5,'Hall':0xd8ccb5,'Corridor':0xe1d6be,
 		'Drawing room':0x96a493,'Library':0xe4cda5,'Dining room':0x9a7358,
 		'Guest room':0xb1b5a0,'East bedroom':0xb2bfc3,Nursery:0xe0ccac,
 		Landing:0xcabb9e,'Book passage':0xcabb9e,'Stair gallery':0xcabb9e,
@@ -470,10 +470,11 @@ export function buildCountryHouse(garden: T.Group, { wallPaper, bathroomPlate, w
 						block(oak,centre+offset*0.76,sill+0.67,-0.56,0.11,0.036,0.11);
 					}
 				}
-				block(oak,s,sill+0.02,-0.48,w,0.04,0.48);
-				block(recess,s,sill+h-0.02,-0.48,w,0.04,0.48);
+				const reveal=room==='Corridor' ? distemper.get(room)! : oak;
+				block(room==='Corridor' ? stone : oak,s,sill+0.02,-0.48,w,0.04,0.48);
+				block(room==='Corridor' ? reveal : recess,s,sill+h-0.02,-0.48,w,0.04,0.48);
 				for(const edge of [-1,1]) {
-					block(oak,s+edge*(w/2-0.023),sill+h/2,-0.49,0.046,h,0.46);
+					block(reveal,s+edge*(w/2-0.023),sill+h/2,-0.49,0.046,h,0.46);
 
 				}
 			}
@@ -711,20 +712,10 @@ export function buildCountryHouse(garden: T.Group, { wallPaper, bathroomPlate, w
 		south.floor(wingWidth,axis-3,level,level ? [10.15,12.65] : [9.65,14],level ? .91 : 1.38,level ? undefined : mainStair.gardenDoor);
 		south.floor(axis+3,eastWing,level,[terraceWindow,25.8],2);
 	}
-	// The back of the hall closes the view through the oriel.
-	// Light grazing the reveal falls across the panelling behind
-	// the arch, with a shallow return on each side.
-	// The entrance faces the solid back of the hall. Continue the oak
-	// dado along the corridor and leave the approach beside the screen.
-
-	const panelWidth=eastWing-mainStair.balconyEast, panelCount=Math.round(panelWidth/.824);
-	const panelPitch=panelWidth/panelCount;
-	for(let i=0;i<panelCount;i++) {
-		const x=mainStair.balconyEast+(i+.5)*panelPitch;
-		box(oak,x,0.465,passage+0.093,panelPitch-.04,0.75,0.045);
-		box(moulding,x,0.464,passage+0.119,panelPitch-.174,0.59,0.023);
-	}
-	for(const y of [0.12,0.854]) box(oak,(mainStair.balconyEast+eastWing)/2,y,passage+0.129,panelWidth-.05,0.083,0.081);
+	// The cream passage wall continues behind the great hall. A low stone
+	// plinth takes scuffs along its uninterrupted run opposite the porch.
+	const screenLength=eastWing-mainStair.balconyEast;
+	box(lime,(mainStair.balconyEast+eastWing)/2,.115,passage+.086,screenLength-.02,.23,.043);
 	// Both lining faces follow the plan partitions. The bay is offset
 	// within the hall, so mirroring the stair wall would divide the room.
 	const doors=partitions(groundFloor).filter(p=>p.vertical && (p.a==='Hall'||p.b==='Hall'));

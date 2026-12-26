@@ -1690,8 +1690,16 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 							for(const y of [0.09,0.83,2.39,2.49]) part(walnut,(a+b)/2,y,0.106,b-a,0.077,0.078);
 						rug(8.54,2,15.4,1.48,'roseRunner');
 						rug(29.44,2,10.56,1.48,'roseRunner');
-					} else for(const x of [width/4,3*width/4]) rug(x,2,width/2-0.6,1.52,'mossRunner');
+					}
 					if(name==='Corridor') {
+						// A trestle table below the landscape holds the entrance folio.
+						against(18-w,.44,0,()=>{
+							part(oak,0,.775,0,1.34,.052,.56,eased);
+							for(const z of [-.19,.19]) for(const hand of [-1,1])
+								part(walnut,0,.376,z,.078,1.18,.068,eased,0,0,hand*.90);
+							part(oak,0,.374,0,.095,.093,.465,eased);
+							part(claret,.17,.819,.015,.39,.036,.28,eased,-.09);
+						});
 						// Framed fern studies above the pair of hall chairs.
 						for(const x of [16.42-w,19.58-w]) {
 							part(walnut,x,1.62,depth-0.127,0.84,1.04,0.082);
