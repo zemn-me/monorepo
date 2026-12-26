@@ -1,3 +1,4 @@
+import { soapBar, soapDish } from './soap-dish.js';
 import { hingePanel } from './house-door.js';
 import { caseDrawer } from './case-drawer.js';
 import { backStairLight, dresserCentre, dresserLights } from './house-lighting.js';
@@ -138,6 +139,10 @@ export function fitServiceRoom(name:string,width:number,depth:number,
 			}
 		}
 		part(paint,x,0.19,z,width-0.17,0.086,0.066);
+	}
+	function placeSoap(x:number,y:number,z:number) {
+		part(enamel,x,y,z,1,1,1,soapDish);
+		part(0xe2bf83,x,y,z,1,1,1,soapBar,.12);
 	}
 	function basin(x:number,z:number) {
 		if(name==='Scullery') workBench(x,z,1.03,0.64);
@@ -703,6 +708,9 @@ export function fitServiceRoom(name:string,width:number,depth:number,
 		case 'Lavatory': {
 			against(width-0.48,depth/2,-quarter,()=>{
 				basin(0,0);
+				// Bridge the rear lip so drips run back into the bowl.
+				part(oak,0,.953,.248,.178,.01,.10);
+				placeSoap(0,.958,.248);
 				lookingGlass(0,0.35);
 			});
 			part(brass,0.19,1.22,1.42,0.06,0.04,0.62);
@@ -716,6 +724,11 @@ export function fitServiceRoom(name:string,width:number,depth:number,
 			const wall=width-0.081;
 			const centre=depth-1.32;
 			against(wall,centre,Math.PI,()=>{
+				// A small wash shelf on the cistern wall beside the pan.
+				part(oak,.14,.878,.78,.29,.026,.46);
+				for(const z of [.62,.94]) part(brass,.075,.813,z,.18,.022,.024,undefined,0,-.55);
+				part(enamel,.15,.891,.86,.23,.105,.23,plate);
+				placeSoap(.15,.891,.65);
 				for(const sign of [-1,1]) {
 					const z=sign*0.224;
 					part(iron,0.133,1.702,z,0.272,0.038,0.038);
