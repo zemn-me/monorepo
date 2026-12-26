@@ -23,7 +23,7 @@ export function buildObservatory(w:SceneWorkshop) {
 	room.position.set(x,elevation,z);
 	w.scene.add(room);
 	const sky=w.scene.getObjectByName('Solar sky')!;
-	const lamp=new T.PointLight(0xff9157,electricFittings.ruby.intensity,5);
+	const lamp=new T.PointLight(0xdf3740,electricFittings.ruby.intensity,5);
 	const bearing=-Math.PI/6;
 	lamp.position.set(2.29*Math.sin(bearing),0.77,2.29*Math.cos(bearing));
 	room.add(lamp);
@@ -70,13 +70,13 @@ export function buildObservatory(w:SceneWorkshop) {
 		const angle=i*Math.PI/12;
 		part(room,new T.BoxGeometry(0.06,0.86,0.065),timber,2.64*Math.sin(angle),0.5,2.64*Math.cos(angle)).rotation.y=angle;
 	}
-	// Low amber working light fed from below deck along a fixed upright.
+	// Hooded ruby working light fed from below deck along a fixed upright.
 	const bracket=new T.Group();
 	bracket.rotation.y=bearing;
 	room.add(bracket);
 	part(bracket,new T.CylinderGeometry(0.012,0.012,0.67,8),brass,0,0.335,2.59);
 	part(bracket,new T.BoxGeometry(0.082,0.055,0.19),brass,0,0.62,2.53);
-	const shade=w.mat(0xf7cba8,{emissive:0xff8844,emissiveIntensity:1.8});
+	const shade=w.mat(0x831d23,{emissive:0xcf323a,emissiveIntensity:1.8});
 	part(bracket,new T.CylinderGeometry(0.066,0.066,0.16,16),shade,0,0.74,2.46);
 	for(const y of [0.65,0.83]) part(bracket,new T.CylinderGeometry(0.083,0.09,0.034,16),brass,0,y,2.46);
 	batchRigidParts(bracket);
@@ -121,6 +121,28 @@ export function buildObservatory(w:SceneWorkshop) {
 	for(const [y,a,b,h,m] of [[0.07,0.4,0.46,0.14,iron],[0.65,0.105,0.24,1.06,enamel],
 		[1.22,0.17,0.17,0.14,brass],[1.4,0.085,0.085,0.28,iron]] as const)
 		part(room,new T.CylinderGeometry(a,b,h,32),m,0,y,0);
+	// Fixed journal boxes carry radial axles. The dome's circular tyre
+	// runs on their rollers and leaves the observing floor clear.
+	const raceRadius=r-0.14;
+	part(dome,new T.TorusGeometry(raceRadius,0.022,8,96),iron,0,1.035,0).rotation.x=Math.PI/2;
+	for(let station=0;station<8;station++){
+		const angle=station*Math.PI/4;
+		const truck=new T.Group();
+		truck.rotation.y=angle;
+		room.add(truck);
+		for(const offset of [-0.06,0.06]){
+			part(truck,new T.BoxGeometry(0.13,0.13,0.024),iron,0,0.9,raceRadius+offset);
+			part(truck,new T.CylinderGeometry(0.019,0.019,0.03,8),brass,0,0.932,raceRadius+offset).rotation.x=Math.PI/2;
+		}
+		part(truck,new T.CylinderGeometry(0.082,0.082,0.096,20),iron,0,0.932,raceRadius).rotation.x=Math.PI/2;
+		batchRigidParts(truck);
+	}
+	// The trunnion is carried at both ends by cheeks on the revolving head.
+	for(const side of [-1,1]){
+		part(dome,new T.BoxGeometry(0.095,0.22,0.04),enamel,0,1.43,side*0.143);
+		part(dome,new T.CylinderGeometry(0.059,0.059,0.048,24),enamel,0,1.54,side*0.143).rotation.x=Math.PI/2;
+	}
+	part(dome,new T.BoxGeometry(0.126,0.045,0.33),enamel,0,1.32,0);
 	const telescope=new T.Group();
 	telescope.position.y=1.54;
 	telescope.rotation.z=-Math.PI*0.18;
@@ -249,13 +271,55 @@ export function buildObservatory(w:SceneWorkshop) {
 			lens.visible=true;
 		}
 	}
+	// An observer at the ruby lamp can enter the telescope pointing in
+	// the night book. The shelf sits below the moving dome race.
+	const desk=new T.Group();
+	desk.rotation.y=bearing;
+	room.add(desk);
+	part(desk,new T.BoxGeometry(0.64,0.035,0.33),timber,0,0.55,2.44);
+	for(const u of [-0.22,0.22]){
+		part(desk,new T.BoxGeometry(0.028,0.028,0.37),iron,u,0.43,2.46).rotation.x=-0.6;
+	}
+	part(desk,new T.BoxGeometry(0.44,0.021,0.264),enamel,0,0.579,2.43);
+	batchRigidParts(desk);
+	const entries:{number:number; altitude:number; azimuth:number}[]=[];
+	const paper=w.surface(768,448,ink=>{
+		ink.fillStyle='#e0cfaa';
+		ink.fillRect(0,0,768,448);
+		ink.fillStyle='#362c22';
+		ink.font='36px Georgia';
+		ink.fillText('Pointings',42,58);
+		ink.font='22px Georgia';
+		ink.fillText('No.                Altitude                     Azimuth',42,108);
+		for(let row=0;row<7;row++){
+			ink.fillRect(36,119+row*44,696,1);
+			const entry=entries[row];
+			if(entry){
+				ink.fillText(String(entry.number),42,151+row*44);
+				ink.fillText(entry.altitude.toFixed(2)+'°',190,151+row*44);
+				ink.fillText(entry.azimuth.toFixed(2)+'°',414,151+row*44);
+			}
+		}
+	});
+	const register=part(desk,new T.PlaneGeometry(0.43,0.254),new T.MeshStandardMaterial({map:paper.texture,roughness:1}),0,0.591,2.43);
+	register.rotation.set(-Math.PI/2,0,Math.PI);
+	register.name='Observing register';
+	let observations=0;
+	register.userData.useFitting=()=>{
+		const direction=new T.Vector3(-1,0,0).transformDirection(telescope.matrixWorld);
+		const azimuth=(T.MathUtils.radToDeg(Math.atan2(-direction.x,direction.z))+360)%360;
+		const altitude=T.MathUtils.radToDeg(Math.asin(direction.y));
+		entries.unshift({number:++observations,altitude,azimuth});
+		entries.length=Math.min(entries.length,7);
+		paper.redraw();
+	};
 	batchRigidParts(room);
 	const entry={x:x+1.84,z:z+0.4,yaw:Math.PI/2-0.21,elevation,pitch:0.15};
 	function clear(u:number,v:number){
 		const d=Math.hypot(u-x,v-z);
 		return d<r-0.26 && d>1.28;
 	}
-	return {room,project,dispose(){image?.dispose();},supports:(u:number,v:number)=>Math.hypot(u-x,v-z)<=r, floor,floorMaterial:'wood' as const,entry,clear,advance(dt:number){
+	return {room,project,dispose(){paper.texture.dispose();image?.dispose();},supports:(u:number,v:number)=>Math.hypot(u-x,v-z)<=r, floor,floorMaterial:'wood' as const,entry,clear,advance(dt:number){
 		dome.rotation.y+=(heading-dome.rotation.y)*(1-Math.exp(-5*dt));
 		telescope.rotation.z+=(-altitudeGoal-telescope.rotation.z)*(1-Math.exp(-5*dt));
 		shutter.rotation.y=dome.rotation.y-Math.PI/2;

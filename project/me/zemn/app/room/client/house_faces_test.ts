@@ -1472,7 +1472,13 @@ test('the refractor turns the shutter above the roof access and leaves a clear r
 	const stars=new T.Points();
 	stars.name='Catalogue stars and planets';
 	scene.add(sky,stars);
+	const ink:string[]=[];
+	const pen={fillRect(){},fillText(text:string){ink.push(text);}} as unknown as CanvasRenderingContext2D;
+	shop.surface=(width,height,paint)=>({width,height,texture,redraw(){paint(pen,width,height);}});
 	const observatory=buildObservatory(shop);
+	observatory.room.updateMatrixWorld(true);
+	observatory.room.getObjectByName('Observing register')!.userData.useFitting();
+	expect(ink.slice(-3)).toEqual(['1','32.40°','90.00°']);
 	expect(observatory.floorMaterial).toBe('wood');
 	const eyepiece=observatory.room.getObjectByName('Telescope eyepiece')!;
 	expect(typeof eyepiece.userData.eyepiece).toBe('function');
