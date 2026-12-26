@@ -8,6 +8,7 @@ export const skirtingProjection = 0.085;
 export const chimneyBreast = { x: 1.46, width: 1.25, projection: 0.335 };
 export const panelFieldDepth = 0.048;
 export const masonryDepth = 0.46;
+export const partitionThickness = 0.14;
 export const shell = {
 	south: -3.33,
 	west: 3,

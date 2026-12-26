@@ -1077,6 +1077,47 @@ test.each([groundFloor, firstFloor])('every chamber has a route to the main stai
 		expect(a[3]<=b[1] || a[1]>=b[3] || a[4]<=b[2] || a[2]>=b[4]).toBe(true);
 });
 
+test('the study door has one continuous lining and saddle through to the upstairs passage',()=>{
+	const world=new T.Scene();
+	const house=new T.Group();
+	buildGardenEntrance(house,-.78);
+	placeAroundStudy(house);
+	world.add(house);
+	const texture=new T.CanvasTexture();
+	const shop=createSceneWorkshop(world,texture,texture,texture);
+	shop.surface=(width,height)=>({width,height,texture,redraw(){}});
+	buildArchitecture(shop,texture,[]);
+	shop.finishStaticMeshes();
+	const leaf=world.getObjectByName('Study door')!;
+	const casing=world.getObjectByName('Passage face of study architrave')!;
+	const far=libraryPoint(studyDoor,studyDepth+.07).x-fromStudy(doorway.x,0).x;
+	expect(casing.position.z).toBeCloseTo(far,5);
+	const ray=new T.Raycaster();
+	function distance(x:number,y:number,z:number,dx:number,dy:number,dz:number,range:number) {
+		ray.set(new T.Vector3(x,y,z),new T.Vector3(dx,dy,dz));
+		ray.far=range;
+		return ray.intersectObject(world,true)[0]?.distance ?? Infinity;
+	}
+	world.updateMatrixWorld(true);
+	expect(distance(doorway.x,.92,shell.north-.2,0,0,1,1)).toBeLessThan(.3);
+	leaf.rotation.y=Math.PI/2;
+	world.updateMatrixWorld(true);
+	for(const offset of [-.38,0,.38]) for(const y of [.15,1,2.05]) {
+		expect(distance(doorway.x+offset,y,shell.north-.05,0,0,1,far-shell.north+.15)).toBe(Infinity);
+		expect(distance(doorway.x+offset,y,far+.08,0,0,-1,far-shell.north+.13)).toBe(Infinity);
+	}
+	leaf.removeFromParent(); // Sample the lining behind the open hinge stile.
+	for(let z=shell.north+.012;z<far;z+=.013) {
+		for(const side of [-1,1]) {
+			const d=distance(doorway.x,1.42,z,side,0,0,.55);
+			expect(d).toBeGreaterThan(.44);
+			expect(d).toBeLessThan(.47);
+		}
+		expect(distance(doorway.x,2,z,0,1,0,.3)).toBeLessThan(.19);
+		expect(distance(doorway.x,.15,z,0,-1,0,.2)).toBeLessThan(.15);
+	}
+});
+
 test('the library threshold enters the book passage and both stairs and the hall stay open', () => {
 	const exterior = new T.Group();
 	buildGardenEntrance(exterior, -0.78);

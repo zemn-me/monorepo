@@ -1,3 +1,4 @@
+import { doorway } from './doorway.js';
 import { circuitSwitch } from './light-switch.js';
 import { houseLampSocket } from './house-lamp-socket.js';
 import { bedsideLamp, bedsidePattern, nightstandTop } from './bedside-lamps.js';
@@ -1029,7 +1030,7 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 				for(const y of [0.083,0.76,0.826]) part(oak,0.122,y,depth/2,0.074,0.042,depth-0.61);
 			}
 			if(name==='Book passage') {
-				for(const side of [-1,1]) for(const [start,end] of [[0.31,side<0 ? studyDoor-0.59 : 3.21],[studyDoor+0.59,studyWidth-0.07]] as const) {
+				for(const side of [-1,1]) for(const [start,end] of [[0.31,side<0 ? studyDoor-doorway.casingWidth/2 : 3.21],[studyDoor+doorway.casingWidth/2,studyWidth-0.07]] as const) {
 					if(side>0 && start>3.21) continue;
 					const z=side<0 ? 0.097 : depth-0.097;
 					part(walnut,(start+end)/2,0.41,z,end-start,0.82,0.048);

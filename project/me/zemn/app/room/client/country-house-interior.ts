@@ -9,7 +9,8 @@ import { polarChart } from './polar-chart.js';
 import { roofLamps } from './house-lighting.js';
 import { fitDoorLatch, hangDoor, raisedDoorPanel, turnedDoorKnob } from './house-door.js';
 import { furnishHouse, joineryFinish } from './country-house-furnishings.js';
-import { masonryDepth } from './room-dimensions.js';
+import { doorway } from './doorway.js';
+import { masonryDepth, partitionThickness } from './room-dimensions.js';
 import * as T from 'three';
 import { type HouseWindow, openCourt, yardStore, courtLevel, cellarStair, hallChimney, axis, hallBay, backStair, eastWing, gardenFront, hallWidth, passage, mainStair, attic, bath, houseOrigin, firstFloor, groundFloor, partitions, storey, tower } from './country-house-plan.js';
 import { batchRigidParts } from './rigid-parts.js';
@@ -471,7 +472,7 @@ export function buildHousePartitions(house: T.Group, plaster: T.Material, timber
 				const mid = (a+b)/2, height = storey-0.19-sill;
 				sightlines.wall(neighbours,level,vertical,line,a,b,base+sill,base+sill+height);
 				block(plaster,vertical ? line : mid,base+sill+height/2,vertical ? mid : line,
-					vertical ? 0.14 : b-a,height,vertical ? b-a : 0.14);
+					vertical ? partitionThickness : b-a,height,vertical ? b-a : partitionThickness);
 				if(b-a<0.15 || (!level && line===passage && mid>13 && mid<eastWing)) return;
 				const rail=(y:number,h:number,d:number)=>block(timber,vertical ? line : mid,base+y,
 					vertical ? mid : line,vertical ? d : b-a,h,vertical ? b-a : d);
@@ -488,9 +489,15 @@ export function buildHousePartitions(house: T.Group, plaster: T.Material, timber
 				}
 			}
 			if (door === undefined) span(low,high,0);
-			else {
+			else if(a==='Study' || b==='Study') {
+				// The study supplies the single lined doorway and both architraves.
+				const half=doorway.openingWidth/2;
+				span(low,door-half,0);
+				span(door-half,door+half,doorway.openingHeight);
+				span(door+half,high,0);
+			} else {
 				const passages=['Landing','Book passage','Stair gallery','Stair','Corridor','Passage','Back stair'];
-				const fitted=a!=='Study' && b!=='Study' && !(passages.includes(a) && passages.includes(b));
+				const fitted=!(passages.includes(a) && passages.includes(b));
 				const jamb=fitted ? .615 : .51;
 				span(low,door-jamb,0);
 				span(door-jamb,door+jamb,2.22);
