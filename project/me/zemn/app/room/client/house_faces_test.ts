@@ -1478,7 +1478,7 @@ test('the refractor turns the shutter above the roof access and leaves a clear r
 	const observatory=buildObservatory(shop);
 	observatory.room.updateMatrixWorld(true);
 	observatory.room.getObjectByName('Observing register')!.userData.useFitting();
-	expect(ink.slice(-3)).toEqual(['1','32.40°','90.00°']);
+	expect(ink.slice(-3)).toEqual(['1','32.40°','78.47°']);
 	expect(observatory.floorMaterial).toBe('wood');
 	const eyepiece=observatory.room.getObjectByName('Telescope eyepiece')!;
 	expect(typeof eyepiece.userData.eyepiece).toBe('function');

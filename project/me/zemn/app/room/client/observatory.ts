@@ -1,4 +1,5 @@
 import { eyepieceField, objectiveRadius, sightThrough } from './telescope-optics.js';
+import { skyYaw } from './estate-site.js';
 import { circuitSwitch } from './light-switch.js';
 import { electricFittings } from './period-bulbs.js';
 import * as T from 'three';
@@ -307,7 +308,7 @@ export function buildObservatory(w:SceneWorkshop) {
 	let observations=0;
 	register.userData.useFitting=()=>{
 		const direction=new T.Vector3(-1,0,0).transformDirection(telescope.matrixWorld);
-		const azimuth=(T.MathUtils.radToDeg(Math.atan2(-direction.x,direction.z))+360)%360;
+		const azimuth=(T.MathUtils.radToDeg(skyYaw+Math.atan2(-direction.x,direction.z))+360)%360;
 		const altitude=T.MathUtils.radToDeg(Math.asin(direction.y));
 		entries.unshift({number:++observations,altitude,azimuth});
 		entries.length=Math.min(entries.length,7);
