@@ -14,7 +14,7 @@ import { seededRandom } from '#root/ts/math/random/seeded.js';
 import { buildHousePartitions } from './country-house-interior.js';
 import * as T from 'three';
 import { batchRigidParts } from './rigid-parts.js';
-import { type HearthRoom, type HouseWindow, washroomPlans, westStack, yardGate, yardStores, cellarStair, mainStair, hallChimney, hallBay, hallBayArch, hallBayGlazingInset, partitions, courtLevel, drawingRoomWindows, surveyGLSL, studyWidth, studyDepth, studySite, attic, bath, terraceWindow, porch, gardenPeakRise, hallPitch, roofProfile, wallPlate, axis, eastWing, gardenFront, passage, tower, firstFloor, gableFront, groundFloor, hallDepth, hallWidth, houseOrigin, roomAt, serviceEnd, storey, wingWidth } from './country-house-plan.js';
+import { type HearthRoom, type HouseWindow, washroomPlans, westStack, yardGate, yardStores, cellarStair, mainStair, hallChimney, hallBay, hallBayArch, hallBayGlazingInset, partitions, courtLevel, drawingRoomWindows, surveyGLSL, studyWidth, studyDepth, studySite, attic, bath, terraceWindow, porch, gardenPeakRise, hallPitch, roofProfile, wallPlate, axis, eastWing, eastBedroomSouth, gardenFront, passage, tower, firstFloor, gableFront, groundFloor, hallDepth, hallWidth, houseOrigin, roomAt, serviceEnd, storey, wingWidth } from './country-house-plan.js';
 import { flue } from './room-dimensions.js';
 
 export const gritNoise=`
@@ -457,7 +457,8 @@ export function buildCountryHouse(garden: T.Group, { wallPaper, bathroomPlate, w
 			// Seat both representations of an opening light in its casement rebate.
 			const depth=sill>=plate ? .127-setback : .086;
 			const reception=side==='west' && (room==='Library' || room==='Drawing room');
-			const dressed=room && room!=='Study' && room!=='WC' && (sill<plate || washroom);
+			const wcWindow=room==='WC' || room==='Bedroom washroom';
+			const dressed=room && room!=='Study' && !wcWindow && (sill<plate || washroom);
 			const setOpening=(fraction:number)=>{
 				curtainOpenings.set(opening,fraction);
 				curtainLighting.update?.(opening,fraction);
@@ -486,7 +487,7 @@ export function buildCountryHouse(garden: T.Group, { wallPaper, bathroomPlate, w
 				dressing.add(pair);
 				windowDressings.push(dressing);
 			}
-			if(room==='WC') {
+			if(wcWindow) {
 				const back=-(deep ? .55+setback : .217-setback)-.059;
 				const offset=line+sign*back;
 				const blind=rollerBlind(w,h,clothFor(room).material,oak,iron,setOpening);
@@ -497,7 +498,7 @@ export function buildCountryHouse(garden: T.Group, { wallPaper, bathroomPlate, w
 			}
 			const hinged=!!room && sill<plate;
 			let rolled;
-			if(washroom || room==='WC') {
+			if(washroom || wcWindow) {
 				rolled=rolledPanes.get(w) ?? rolledGlass(w);
 				rolledPanes.set(w,rolled);
 			}
@@ -736,16 +737,16 @@ export function buildCountryHouse(garden: T.Group, { wallPaper, bathroomPlate, w
 		if(level) elevation('south',0).floor(studyWidth,wingWidth,level,[],0);
 		else elevation('south',0).floor(0,wingWidth,level,[drawingRoomWindows.south],3.48);
 		elevation('south',0).floor(eastWing,hallWidth,level,[hallWidth-wingWidth/2],level ? 2.22 : 3.48);
-		front.floor(eastWing,hallWidth,level,[eastWing+1.65,hallWidth-1.65],1.55);
+		front.floor(eastWing,hallWidth,level,level ? [] : [eastWing+1.65,hallWidth-1.65],1.55);
 		front.floor(0,wingWidth,level,[1.65,wingWidth-1.65],1.55);
 		west.floor(level ? studyDepth : 0.3,gableFront-0.3,level,
 			level ? [10.36,14,19.4] : [drawingRoomWindows.west,10.36,14,19.4],1.96);
 		east.floor(0.3,11.2,level,[2,9],2);
-		if(level) east.floor(18,gableFront-0.3,level,[21],2);
+		if(level) east.floor(18,gableFront-0.3,level,[(eastBedroomSouth+gableFront)/2],1.55);
 		if(!level) east.floor(19,gableFront-0.3,level,[21],1.32);
 		elevation('east',wingWidth).floor(0.3,gardenFront,level,[2.3],1.7);
 		elevation('west',eastWing).floor(0.3,gardenFront,level,[2.3],1.7);
-		elevation('west',eastWing).floor(hallDepth,gableFront-0.3,level,[17.8,21],1.33);
+		elevation('west',eastWing).floor(hallDepth,gableFront-0.3,level,level ? [(hallDepth+eastBedroomSouth)/2] : [17.8,21],level ? .85 : 1.33);
 		elevation('east',wingWidth).floor(20,gableFront-0.3,level,[21.35],1.12);
 		elevation('east',wingWidth+2.4).floor(hallDepth,20,level,[18],1.3);
 		elevation('north',20).floor(wingWidth,wingWidth+2.4,level,[],0);

@@ -230,6 +230,11 @@ export const serviceBedrooms: Chamber[]=[
 	['Fourth service bedroom',55.5,11.2,59,quartersHallSouth],
 	['End service bedroom',59,11.2,serviceEnd,18],
 ];
+// Sale survey p.12, first floor: the bedroom spans the forecourt gable.
+// Its private washroom occupies the court-facing return behind the bedroom.
+// Register the survey proportions to the existing east-wing masonry.
+export const eastBedroomSouth=gableFront-(gableFront-hallDepth)*.60;
+const eastWashroomEnd=eastWing+wingWidth*.26;
 export const dressingDoorNorth=18.4;
 export const firstFloor: FloorPlan = {
 	rooms: [
@@ -242,8 +247,9 @@ export const firstFloor: FloorPlan = {
 		['Dressing room',wingWidth,hallDepth,wingWidth+2.4,20],
 		['Nursery',eastWing,0,hallWidth,7.2],
 		['Night nursery',eastWing,7.2,hallWidth,passage],
-		['Linen',eastWing,hallDepth,30,gableFront],
-		['East bedroom',30,hallDepth,hallWidth,gableFront],
+		['Bedroom washroom',eastWing,hallDepth,eastWashroomEnd,eastBedroomSouth],
+		['Bedroom lobby',eastWashroomEnd,hallDepth,hallWidth,eastBedroomSouth],
+		['East bedroom',eastWing,eastBedroomSouth,hallWidth,gableFront],
 		['Lavatory',porch.west,hallDepth,porch.east,porch.north],
 		['Service lobby',hallWidth,11.2,38,18],
 		['Servants’ passage',38,quartersHallSouth,51,18],
@@ -256,8 +262,8 @@ export const firstFloor: FloorPlan = {
 		...serviceBedrooms,
 	],
 	doors: [[studyDoor,studyDepth],[(studyWidth+wingWidth)/2,studyDepth],
-		[studyDoor,passage],[wingWidth,passage-stairLanding/2],[wingWidth,gardenFront+.14+mainStair.returnWidth/2],[wingWidth,dressingDoorNorth],[stairUpperDoor,passage],[31,passage],[5,hallDepth],[29,hallDepth],
-		[33,hallDepth],[axis,hallDepth],[31,7.2],[hallWidth,14.75],[38,17],[50.33,16],[51,12.25],[54,12.25],[54.8,16],
+		[studyDoor,passage],[wingWidth,passage-stairLanding/2],[wingWidth,gardenFront+.14+mainStair.returnWidth/2],[wingWidth,dressingDoorNorth],[stairUpperDoor,passage],[31,passage],[5,hallDepth],[eastWashroomEnd+1,hallDepth],
+		[(eastWing+eastWashroomEnd)/2,eastBedroomSouth],[eastWashroomEnd+1,eastBedroomSouth],[axis,hallDepth],[31,7.2],[hallWidth,14.75],[38,17],[50.33,16],[51,12.25],[54,12.25],[54.8,16],
 		[45,18],[47.1,18],[40,16],[44,16],[48,16],[57,16],[59,17]],
 };
 

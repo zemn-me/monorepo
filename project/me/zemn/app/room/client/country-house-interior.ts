@@ -486,7 +486,7 @@ export function buildHousePartitions(house: T.Group, plaster: T.Material, timber
 				}
 				else ceiling(w+inset,e,s,n);
 			}
-			if(level && ['Guest room','East bedroom','Dressing room','Nursery','Night nursery','Linen'].includes(name)) {
+			if(level && ['Guest room','East bedroom','Dressing room','Nursery','Night nursery','Bedroom lobby','Bedroom washroom'].includes(name)) {
 				block(plaster,(w+e)/2,base+2.64,(s+n)/2,e-w-0.22,0.1,n-s-0.22);
 			}
 			if(level && name==='Landing') {
@@ -633,7 +633,7 @@ export function buildHousePartitions(house: T.Group, plaster: T.Material, timber
 					block(dress,door,2.348,line+.091,1.69,.215,.105);
 					block(dress,door,2.478,line+.103,1.77,.045,.126);
 				}
-				const passages=['Landing','Book passage','Stair gallery','Stair','Corridor','Passage','Back stair','Service lobby','Stair lobby','Back landing','East service lobby','East stair landing','Servants’ passage'];
+				const passages=['Landing','Book passage','Stair gallery','Stair','Corridor','Passage','Back stair','Service lobby','Stair lobby','Bedroom lobby','Back landing','East service lobby','East stair landing','Servants’ passage'];
 				const serviceScreen=a==='Corridor' && b==='Pantry lobby';
 				const circulation=(room:string)=>passages.includes(room) || room==='Pantry lobby';
 				const fitted=serviceScreen || !(circulation(a) && circulation(b));

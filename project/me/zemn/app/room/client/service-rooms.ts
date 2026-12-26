@@ -722,6 +722,7 @@ export function fitServiceRoom(name:string,width:number,depth:number,
 			break;
 		case 'Service bath and WC':
 		case 'Yard WC':
+		case 'Bedroom washroom':
 		case 'WC': {
 			if(name==='Service bath and WC') {
 				const profile=[[0,.12],[.30,.12],[.40,.50],[.445,.565],[.45,.595],[.422,.612],[.394,.588],[.35,.32],[.28,.20],[0,.20]];

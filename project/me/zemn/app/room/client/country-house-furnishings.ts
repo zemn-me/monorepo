@@ -1133,7 +1133,7 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 					part(0xffffff,at,0.022,depth-1.55,1.06,0.965,1,penumbra,0,0,-Math.PI/2);
 				}
 			}
-			if(name==='East bedroom') landscape(1.54,0.123,Math.PI,1.31,1.76);
+			if(name==='East bedroom') landscape(width-1.54,0.123,Math.PI,1.31,1.76);
 			if(name==='Dining room') for(const z of [8.08,9.71]) landscape(0.108,z,Math.PI/2,1.31,1.67);
 			if(name==='Nursery') {
 				against(width/2,0.36,0,()=>panelling(width-0.77));
@@ -1763,6 +1763,7 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 
 					}
 					break;
+				case 'Bedroom lobby':
 				case 'Service lobby':
 				case 'Stair lobby':
 				case 'Back landing':
@@ -1924,15 +1925,15 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 						landscape(width-1.21,0.144,Math.PI,1.37,1.72);
 						against(width-1.21,2.06,Math.PI/2,()=>seat(0,0,1,moss));
 					} else {
-						drawerChest(bench,1.54,0.43,1.76,0.92,4);
+						drawerChest(bench,width-1.54,0.43,1.76,0.92,4);
 						// The east bedroom chest carries a tray and twin candlesticks.
-						for(const x of [0.95,2.13]) {
+						for(const x of [width-2.13,width-.95]) {
 							part(brassFinish,x,0.976,0.43,0.13,0.052,0.13,turned);
 							part(brassFinish,x,1.071,0.43,0.041,0.148,0.041,turned);
 							part(linen,x,1.238,0.43,0.052,0.193,0.052,turned);
 							part(ebony,x,1.342,0.43,0.007,0.022,0.007,turned);
 						}
-						part(oak,1.54,0.978,0.43,0.63,0.056,0.308);
+						part(oak,width-1.54,0.978,0.43,0.63,0.056,0.308);
 						seat(width-0.94,1.56,1,claret,1.28);
 					}
 					// Keep the head posts clear of the 1.02 m chimney projection.
@@ -1959,7 +1960,7 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 						part(0x442938,x,0.381,z,0.218,0.031,0.198,turned);
 
 					}
-					rug(width/2,depth-3.28,3.92,3.3,name==='East bedroom' ? 'garden' : 'blossom');
+					rug(width/2,name==='East bedroom' ? depth/2 : depth-3.28,3.92,3.3,name==='East bedroom' ? 'garden' : 'blossom');
 					for(const side of [-1,1]) {
 						const x=width/2+1.32*side;
 						table(x,depth-1.55,0.63,0.56);
