@@ -23,6 +23,10 @@ export function pendantRun(name:string,width:number,depth:number) {
 	return {ceiling,height,x,z,count:name==='Hall' || name==='Back stair' ? 1 : count,along,span};
 }
 
+// Centres of the two opal globes, relative to the dressing mirror backing.
+export const mirrorLamps=[-.33,.33].map(x=>({x,y:1.75,z:-.21}));
+export const dressingMirrorInset=.37;
+
 export const hearthLamp={span:1.27,height:1.6,projection:0.09};
 export const hearthMount={inset:0.67,diningCentre:5.9,westScale:0.67,westHeight:0.97};
 // The opal drop is centred over the pedestal table. The two small
@@ -274,6 +278,7 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 	const fixtureData:number[]=[];
 	const lampFixtures=new Map<string,number>();
 
+	let dressingRoomIndex=-1;
 	let hallBeam='0.';
 	for(const [level,plan] of [groundFloor,firstFloor].entries()) for(const [name,w,s,e,n] of plan.rooms) {
 		// Both fitted washrooms are appended from their inset plans below.
@@ -317,6 +322,11 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 		const firstFixture=fixtureData.length/4;
 		for(let i=1;i<count;i++) fixtureData.push(firstEast+(along ? i*pitch : 0),
 			baseHeight+height,firstNorth+(along ? 0 : i*pitch),4);
+		if(name==='Dressing room') {
+			dressingRoomIndex=rooms.length;
+			for(const lamp of mirrorLamps)
+				fixtureData.push((w+e)/2+lamp.x,baseHeight+lamp.y,n-dressingMirrorInset+lamp.z,5);
+		}
 		if(hall) {
 			fixtureData.push(bayDrop.east,bayDrop.height,bayDrop.north,7);
 			for(const {east,height,north} of bayBrackets) fixtureData.push(east,height,north,2);
@@ -702,15 +712,22 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 	}`;
 	// Both the analytic sun patch and Three's window area lights use the
 	// moving gap. Upload only its texels; the large fixture bake is fixed.
-	function write(texel:number,value:number) {
+	function write(texel:number,value:number,channel=3) {
 		const index=4*(Math.floor(texel/256)*texture.image.width+texel%256);
-		texture.image.data![index+3]=value;
+		texture.image.data![index+channel]=value;
 		texture.addUpdateRange(index,4);
 	}
 	function setLampPower(key:string,on:boolean) {
 		const index=lampFixtures.get(key);
 		if(index===undefined) throw new Error('Unknown portable lamp '+key);
 		write(sourceRow*256+windowData.length/4+index,on ? fixtureData[index*4+3]! : -1);
+		texture.needsUpdate=true;
+	}
+	function setDressingLights(on:boolean) {
+		const room=rooms[dressingRoomIndex]!;
+		write(sourceRow*256+firstRoom+5*dressingRoomIndex+1,on ? room[6]! : 0,2);
+		for(let i=room[14]!;i<room[15]!;i++)
+			write(sourceRow*256+windowData.length/4+i,on ? fixtureData[4*i+3]! : -1);
 		texture.needsUpdate=true;
 	}
 	function setOpening(window:HouseWindow,fraction:number) {
@@ -726,5 +743,5 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 		for(const record of spans.get(window) ?? []) write(record,fraction);
 		texture.needsUpdate=true;
 	}
-	return {shader,texture,depthRow,sources,rooms,windowData,fixtureData,setOpening,setLampPower,primaryOffset,extraOffset, roomDataOffset: 4*(sourceRow*texture.image.width+firstRoom)};
+	return {shader,texture,depthRow,sources,rooms,windowData,fixtureData,setOpening,setLampPower,setDressingLights,primaryOffset,extraOffset, roomDataOffset: 4*(sourceRow*texture.image.width+firstRoom)};
 }

@@ -1,7 +1,7 @@
 import { soapBar, soapDish } from './soap-dish.js';
 import { hingePanel } from './house-door.js';
 import { caseDrawer } from './case-drawer.js';
-import { backStairLight, dresserCentre, dresserLights } from './house-lighting.js';
+import { backStairLight, dressingMirrorInset, mirrorLamps, dresserCentre, dresserLights } from './house-lighting.js';
 import { backStair } from './country-house-plan.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { Shape, ExtrudeGeometry, CanvasTexture, MeshStandardMaterial, PlaneGeometry, SRGBColorSpace, SphereGeometry, LatheGeometry, TorusGeometry, Vector2, type Group, type BufferGeometry } from 'three';
@@ -181,9 +181,9 @@ export function fitServiceRoom(name:string,width:number,depth:number,
 		part(mahogany,x,1.56,z,0.74,0.87,0.065);
 		part(brass,x,1.56,z-0.04,0.68,0.81,0.025);
 		mirror(x,1.56,z-0.059);
-		for(const side of [-1,1]) {
-			part(brass,x+0.33*side,1.75,z-0.12,0.032,0.16,0.032,turned,0,0,quarter);
-			part(enamel,x+0.33*side,1.75,z-0.21,0.105,0.15,0.105,globe);
+		for(const lamp of mirrorLamps) {
+			part(brass,x+lamp.x,lamp.y,z-0.12,0.032,0.16,0.032,turned,0,0,quarter);
+			part(name==='Dressing room' ? 0xf4ecd3 : enamel,x+lamp.x,lamp.y,z+lamp.z,0.105,0.15,0.105,globe);
 		}
 	}
 	function rack(x:number,z:number,length:number,contents:'china'|'preserves'|'linen'|'boxes') {
@@ -674,7 +674,7 @@ export function fitServiceRoom(name:string,width:number,depth:number,
 		}
 		case 'Dressing room':
 			table(width/2,depth-0.74,1.47,0.7);
-			lookingGlass(width/2,depth-0.37);
+			lookingGlass(width/2,depth-dressingMirrorInset);
 			flowers(width/2+0.49,depth-0.74);
 			const cx=width/2-0.37,cz=depth-0.74;
 			part(mahogany,cx,0.771,cz,0.32,0.022,0.219);

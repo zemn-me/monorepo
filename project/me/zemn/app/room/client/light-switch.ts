@@ -31,7 +31,7 @@ export function entryLightSwitch(
 }
 
 /** A surface-mounted brass plate. Local +Z points out into the room. */
-function wallSwitch(
+export function wallSwitch(
 	workshop: SwitchFinishes,
 	targets: T.Object3D[],
 	parent: T.Object3D,

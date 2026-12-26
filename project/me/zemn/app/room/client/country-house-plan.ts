@@ -207,6 +207,7 @@ export const groundFloor: FloorPlan = {
 		[45,20],[50,22],[50,27],...yardStores.map(([,w,s,e]):Passage=>[(w+e)/2,s])],
 };
 
+export const dressingDoorNorth=18.4;
 export const firstFloor: FloorPlan = {
 	rooms: [
 		['Study',0,0,studyWidth,studyDepth],
@@ -222,7 +223,7 @@ export const firstFloor: FloorPlan = {
 		['Lavatory',porch.west,hallDepth,porch.east,porch.north],
 	],
 	doors: [[studyDoor,studyDepth],[(studyWidth+wingWidth)/2,studyDepth],
-		[studyDoor,passage],[wingWidth,passage-stairLanding/2],[wingWidth,18.4],[stairApproach,passage],[31,passage],[5,hallDepth],[29,hallDepth],
+		[studyDoor,passage],[wingWidth,passage-stairLanding/2],[wingWidth,dressingDoorNorth],[stairApproach,passage],[31,passage],[5,hallDepth],[29,hallDepth],
 		[33,hallDepth],[axis,hallDepth]],
 };
 
