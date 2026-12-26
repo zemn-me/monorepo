@@ -2126,6 +2126,24 @@ test('the washstand corridor plaster and mouldings meet flush across the pantry 
 	}
 });
 
+test('touching exposed plaster on each storey and its adjoining woodwork selects the surface hit',()=>{
+	const {interior}=buildGardenEntrance(new T.Group(),-.78);
+	interior.updateWorldMatrix(true,true);
+	function finishAt(x:number,y:number,z:number,dx:number,dz:number) {
+		const origin=interior.localToWorld(new T.Vector3(x,y,z));
+		const direction=new T.Vector3(dx,0,dz).transformDirection(interior.matrixWorld);
+		const hit=new T.Raycaster(origin,direction,0,1).intersectObjects(interior.children,false)[0]!;
+		return (hit.object as T.Mesh<T.BufferGeometry,T.Material>).material.userData.contactMaterial;
+	}
+	const pantry=groundFloor.rooms.find(([name])=>name==='Pantry')![1];
+	expect(finishAt(-pantry+.02,1.6,hallDepth-.4,0,1)).toBe('plaster');
+	expect(finishAt(-pantry+.02,.86,hallDepth-.4,0,1)).toBe('wood');
+	const gallery=(passage+gardenFront)/2;
+	expect(finishAt(-eastWing+.4,storey+1.6,gallery,-1,0)).toBe('plaster');
+	expect(finishAt(-eastWing+.4,storey+.861,gallery,-1,0)).toBe('wood');
+	expect(finishAt(-tower.east,attic.floor+1.6,attic.north,1,0)).toBe('plaster');
+});
+
 test('both boot press pulls open the picked leaf and the meeting stiles reseat',()=>{
 	const wood=new T.MeshStandardMaterial(),brass=new T.MeshStandardMaterial();
 	const press=bootPress(mainStair.cross,{oak:wood,joinery:wood,timber:wood,edge:wood,brass},new T.BoxGeometry(),turnedDoorKnob());

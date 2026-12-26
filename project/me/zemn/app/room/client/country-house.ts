@@ -282,6 +282,7 @@ export function buildCountryHouse(garden: T.Group, { walnut, slate, stone, joine
 	})) distemper.set(name,new T.MeshStandardMaterial({color}));
 	// Mottling in limewash is fixed in world space across adjacent panels.
 	for(const finish of [lime,...distemper.values()]) {
+		soundsLike(finish,'plaster');
 		finish.customProgramCacheKey=()=> 'limewash';
 		finish.onBeforeCompile=shader=>{
 			shader.fragmentShader=gritNoise+shader.fragmentShader.replace('#include <map_fragment>',`
