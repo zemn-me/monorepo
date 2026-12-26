@@ -493,7 +493,7 @@ export function buildHousePartitions(house: T.Group, plaster: T.Material, timber
 				floor((w+e)/2,courtLevel-0.085,(s+n)/2,e-w-0.14,0.17,n-s-0.14,0.08);
 				continue;
 			}
-			if(name==='Corridor') {
+			if(name==='Corridor' || name==='Pantry lobby') {
 				const length=e-w-.14,width=n-s-.14;
 				floor((w+e)/2,-.095,(s+n)/2,length,.19,width,.08,passagePaving(length,width));
 				// Shallow plaster soffit and a stepped cornice above the reveals.
@@ -578,7 +578,7 @@ export function buildHousePartitions(house: T.Group, plaster: T.Material, timber
 				block(plaster,vertical ? line : mid,base+sill+height/2,vertical ? mid : line,
 					vertical ? partitionThickness : b-a,height,vertical ? b-a : partitionThickness);
 				if(b-a<0.15 || (!level && line===passage && mid>stair[3] && mid<eastWing)) return;
-				const inPassage=neighbours.includes('Corridor');
+				const inPassage=neighbours.includes('Corridor') || neighbours.includes('Pantry lobby');
 				// Keep the adjoining room's timber profile on its own wall face.
 				const passageSide=vertical ? (line===wingWidth ? 1 : -1) : (line===passage ? 1 : -1);
 				const rail=(y:number,h:number,d:number)=>{
@@ -617,7 +617,9 @@ export function buildHousePartitions(house: T.Group, plaster: T.Material, timber
 					block(dress,door,2.478,line+.103,1.77,.045,.126);
 				}
 				const passages=['Landing','Book passage','Stair gallery','Stair','Corridor','Passage','Back stair','Service lobby','Stair lobby','Back landing','East service lobby','East stair landing','Servants’ passage'];
-				const fitted=!(passages.includes(a) && passages.includes(b));
+				const serviceScreen=a==='Corridor' && b==='Pantry lobby';
+				const circulation=(room:string)=>passages.includes(room) || room==='Pantry lobby';
+				const fitted=serviceScreen || !(circulation(a) && circulation(b));
 				const jamb=fitted ? .615 : .51;
 				span(low,door-jamb,0);
 				span(door-jamb,door+jamb,2.22);
@@ -629,7 +631,7 @@ export function buildHousePartitions(house: T.Group, plaster: T.Material, timber
 				}
 				// Keep circulation spaces open. The study has its own fitted oak leaf.
 				if(fitted) {
-					const into=(level && b==='Lavatory') || passages.includes(b) || a==='Guest room' || b==='Nursery' || a==='Lavatory' ? -1 : 1;
+					const into=(level && b==='Lavatory') || circulation(b) || a==='Guest room' || b==='Nursery' || a==='Lavatory' ? -1 : 1;
 					const fitting=roomDoor(vertical ? line : door,vertical ? door : line,base,into,
 						door-low>high-door ? -1 : 1,vertical,a+' / '+b);
 					// Use the plane of the actual leaf and stop short of the edges.

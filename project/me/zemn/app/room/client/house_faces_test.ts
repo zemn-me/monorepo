@@ -12,7 +12,7 @@ import { buildPanelLight } from './panel-light.js';
 import { counterpane } from './house-textiles.js';
 import { buildObservatory, stormShutter } from './observatory.js';
 import { washroomAt, buildBathroom } from './bathroom.js';
-import { serviceBedrooms, passageRise, washroomPlans, hallBay, hallBayGlazingInset, hallBayPlanes, yardGate, openCourt, cellarStair, hallChimney, backStair, stairApproach, stairUpperDoor, mainStair, stairBalconyHeight, courtLevel, eastWing, hallWidth, stairLanding, drawingRoomWindows, studyDoor, studyDepth, studyWidth, passage, fromStudy, placeAroundStudy, attic, wallPlate, roofProfile, gardenPeakRise, axis, porch, firstFloor, gableFront, gardenFront, groundFloor, hallDepth, wingWidth, houseOrigin, libraryPoint, tower, partitions, roomAt, storey } from './country-house-plan.js';
+import { pantryScreen, serviceBedrooms, passageRise, washroomPlans, hallBay, hallBayGlazingInset, hallBayPlanes, yardGate, openCourt, cellarStair, hallChimney, backStair, stairApproach, stairUpperDoor, mainStair, stairBalconyHeight, courtLevel, eastWing, hallWidth, stairLanding, drawingRoomWindows, studyDoor, studyDepth, studyWidth, passage, fromStudy, placeAroundStudy, attic, wallPlate, roofProfile, gardenPeakRise, axis, porch, firstFloor, gableFront, gardenFront, groundFloor, hallDepth, wingWidth, houseOrigin, libraryPoint, tower, partitions, roomAt, storey } from './country-house-plan.js';
 import { doorway } from './doorway.js';
 import { indexSurface } from './rigid-parts.js';
 import { seasonalHeroes } from '#root/project/me/zemn/assets/seasonal-heroes/index.js';
@@ -2426,13 +2426,33 @@ test('bedroom door panels and pulls have distinct contact surfaces and return sq
 	expect(edge.getWorldPosition(new T.Vector3()).distanceTo(strike)).toBeLessThan(1e-8);
 });
 
-test('the washstand corridor plaster and mouldings meet flush across the pantry junction',()=>{
+test('the lavatory opens off the public corridor before the closed pantry lobby door',()=>{
+	const grounds=new T.Group();
+	const {interior}=buildGardenEntrance(grounds,-.78);
+	grounds.updateMatrixWorld(true);
+	expect(interior.getObjectByName('Corridor / Lavatory')).toBeDefined();
+	expect(interior.getObjectByName('Pantry lobby / Pantry')).toBeDefined();
+	const leaf=interior.getObjectByName('Corridor / Pantry lobby')!;
+	const door=leaf.children[0]!.userData.houseDoor;
+	const point=libraryPoint(pantryScreen,(passage+hallDepth)/2);
+	const look=new T.Raycaster(new T.Vector3(point.x,1.6,point.z-.7),new T.Vector3(0,0,1),0,1.4);
+	for(const closed of [true,false,true]) {
+		expect(door.blocks(point.x,0,point.z)).toBe(closed);
+		expect(look.intersectObject(interior,true).length>0).toBe(closed);
+		expect(door.ajar).toBe(!closed);
+		door.toggle();
+		settleDoor(door);
+		grounds.updateMatrixWorld(true);
+	}
+});
+
+test('the finished corridor wall meets both sides of the pantry screen',()=>{
 	const {interior}=buildGardenEntrance(new T.Group(),-.78);
 	interior.updateWorldMatrix(true,true);
 	const east=groundFloor.rooms.find(([name])=>name==='Pantry')![1];
 	const ray=new T.Raycaster();
-	for(const [height,depth] of [[1.6,.14],[.86,.177],[2.47,.193]] as const) {
-		for(const offset of [-.02,-.004,.004,.02]) {
+	for(const [height,depth] of [[1.6,.14],[.86,.14],[.115,.204]] as const) {
+		for(const offset of [-.18,-.14,.14,.18]) {
 			const origin=interior.localToWorld(new T.Vector3(-east-offset,height,hallDepth-.4));
 			ray.set(origin,new T.Vector3(0,0,1).transformDirection(interior.matrixWorld));
 			ray.far=.4;
@@ -2451,8 +2471,8 @@ test('touching exposed plaster on each storey and its adjoining woodwork selects
 		return (hit.object as T.Mesh<T.BufferGeometry,T.Material>).material.userData.contactMaterial;
 	}
 	const pantry=groundFloor.rooms.find(([name])=>name==='Pantry')![1];
-	expect(finishAt(-pantry+.02,1.6,hallDepth-.4,0,1)).toBe('plaster');
-	expect(finishAt(-pantry+.02,.86,hallDepth-.4,0,1)).toBe('wood');
+	expect(finishAt(-pantry-.24,1.6,hallDepth+.4,0,-1)).toBe('plaster');
+	expect(finishAt(-pantry-.24,.86,hallDepth+.4,0,-1)).toBe('wood');
 	const gallery=(passage+gardenFront)/2;
 	expect(finishAt(-eastWing+.4,storey+1.6,gallery,-1,0)).toBe('plaster');
 	expect(finishAt(-eastWing+.4,storey+.861,gallery,-1,0)).toBe('wood');
