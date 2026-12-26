@@ -1176,6 +1176,18 @@ test('the drawing room and study share both window axes under the garden gable',
 	expect(fromStudy(west.x,west.z).x-houseOrigin.x).toBeCloseTo(drawingRoomWindows.west);
 });
 
+test('the floor continues across both openings in the ground-floor hall screen',()=>{
+	const grounds=new T.Group();
+	buildGardenEntrance(grounds,-.78);
+	grounds.updateMatrixWorld(true);
+	const screen=groundFloor.rooms.find(([room])=>room==='Stair')![3];
+	for(const north of [mainStair.screenDoor,10]) for(const offset of [-.09,-.04,.04,.09]) {
+		const {x,z}=libraryPoint(screen+offset,north);
+		const ray=new T.Raycaster(new T.Vector3(x,.08,z),new T.Vector3(0,-1,0),0,.09);
+		expect(ray.intersectObject(grounds,true).length).toBeGreaterThan(0);
+	}
+});
+
 test('the hall entrance, library approach and stair gallery have clear sightlines',()=>{
 	const house=new T.Group();
 	buildGardenEntrance(house,-0.78);
