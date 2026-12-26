@@ -77,8 +77,6 @@ export function tableLamps(name:string,width:number,depth:number):readonly (read
 	}
 }
 
-// Brass brackets on the oak stair enclosure and at the lower turn.
-// Offsets from the south-west corner are shared with the lighting shader.
 // Guarded lamps beside the ladder and the top stair. Positions denote
 // the centre of the glass, in survey coordinates.
 export const roofLamps=[
@@ -86,7 +84,17 @@ export const roofLamps=[
 	{east:tower.east-attic.width/2+0.13,north:attic.north-0.82,height:attic.floor+1.26,angle:-Math.PI/2},
 ] as const;
 export const backStairLight=[backStair.east-backStair.west-0.36,2.81,4.02] as const;
-export const stairLights=[[0.32,2.91,4.88],[2.64,4.58,passage-gardenFront-.33],[1.73,2.415,1.77]] as const;
+// Globe centres relative to the stair room. The lower bracket sits on
+// the fixed partition beside the first flight, clear of the boot press.
+export const stairLights=[
+	[.32,2.91,4.88,'west'],
+	[2.64,4.58,passage-gardenFront-.33,'north'],
+	[.32,2.415,2.65,'west'],
+] as const;
+export function stairBracketReach(x:number,z:number,wall:'west'|'north') {
+	const plasterFace=.07;
+	return (wall==='west' ? x : passage-gardenFront-z)-plasterFace;
+}
 
 // Feed Three's area-light BRDF from the window belonging to the surface.
 function chamberApertures(windows:ReadonlyMap<string,HouseWindow[]>, roomSources:readonly number[], rooms:readonly number[][]) {

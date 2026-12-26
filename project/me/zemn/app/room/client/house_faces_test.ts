@@ -6,7 +6,7 @@ import { turnedDoorKnob, type HingeSound, hangDoor, hingePanel } from './house-d
 import { joinBoxFaces } from './coplanar-boxes.js';
 import { installFixedLights } from './retained-shadows.js';
 import { Reflector } from 'three/addons/objects/Reflector.js';
-import { chamberLight, pendantRun, tableLamps } from './house-lighting.js';
+import { chamberLight, stairBracketReach, stairLights, pendantRun, tableLamps } from './house-lighting.js';
 import { carbonBulbs, electricFittings } from './period-bulbs.js';
 import { buildPanelLight } from './panel-light.js';
 import { counterpane } from './house-textiles.js';
@@ -1174,6 +1174,22 @@ test('the drawing room and study share both window axes under the garden gable',
 	expect(drawingRoomWindows.south).toBeCloseTo(wingWidth/2);
 	expect(fromStudy(south.x,south.z).z-houseOrigin.z).toBeCloseTo(drawingRoomWindows.south);
 	expect(fromStudy(west.x,west.z).x-houseOrigin.x).toBeCloseTo(drawingRoomWindows.west);
+});
+
+test('stair globe brackets meet fixed masonry across their backplates',()=>{
+	const grounds=new T.Group();
+	buildGardenEntrance(grounds,-.78);
+	grounds.updateMatrixWorld(true);
+	const walls=grounds.getObjectByName('Hall and landing')!.children.filter(object=>object instanceof T.Mesh);
+	for(const [x,y,z,wall] of stairLights) {
+		const west=wall==='west';
+		const p=libraryPoint(wingWidth+x,gardenFront+z);
+		for(const dy of [-.07,.07]) for(const across of [-.025,.025]) {
+			const ray=new T.Raycaster(new T.Vector3(p.x+(west?across:0),y-.19+dy,p.z+(west?0:across)),
+				new T.Vector3(west?0:1,0,west?-1:0));
+			expect(ray.intersectObjects(walls,false)[0]?.distance).toBeCloseTo(stairBracketReach(x,z,wall),2);
+		}
+	}
 });
 
 test('the floor continues across both openings in the ground-floor hall screen',()=>{
