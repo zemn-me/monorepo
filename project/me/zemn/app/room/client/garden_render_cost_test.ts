@@ -1,3 +1,4 @@
+import { buildValleyCottages } from './valley-cottages.js';
 import { createEstateRain } from './estate-rain.js';
 import { singers } from './garden-birds.js';
 import { choosePerches } from './bird-propagation.js';
@@ -131,6 +132,31 @@ test('orchard leaf-out follows local spring through UTC month boundaries in eith
 			expect(canopy.visible).toBe(i===3);
 		}
 	}
+});
+
+test('valley window lights follow a repeatable local schedule with quieter nights', () => {
+	const group=new T.Group();
+	const update=buildValleyCottages(group,()=>0,()=>1);
+	const windows=group.children[0]!.children[1] as T.Mesh<T.BufferGeometry,T.MeshLambertMaterial>;
+	const map=windows.material.emissiveMap as T.DataTexture;
+	const panes=map.image.data as Uint8Array;
+	const lit=()=>Array.from(panes).filter((v,i)=>i%4===0 && v>0).length;
+	let evening=0, overnight=0;
+	for(let day=0;day<30;day++) {
+		update(day*1440+19*60);
+		evening+=lit();
+		update(day*1440+3*60);
+		overnight+=lit();
+	}
+	expect(evening).toBeGreaterThan(overnight*4);
+	update(19*60);
+	const first=Array.from(panes), version=map.version;
+	update(19*60);
+	expect(map.version).toBe(version);
+	update(22*60);
+	expect(Array.from(panes)).not.toEqual(first);
+	update(19*60);
+	expect(Array.from(panes)).toEqual(first);
 });
 
 test('the garden shadow waits for direct sun through an overcast minute and gate movement', () => {
