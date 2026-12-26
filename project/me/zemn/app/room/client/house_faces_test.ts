@@ -2251,6 +2251,22 @@ test('the fitted range swings into the kitchen and the nursery engine returns to
 	}
 });
 
+test('registered house windows have operable dressings and the reception rooms have distinct textiles',()=>{
+	const {interior}=buildGardenEntrance(new T.Group(),-.78);
+	const materials=new Map<string,T.MeshPhysicalMaterial>();
+	for(const dressing of interior.children) {
+		const pair=dressing.getObjectByName('Window curtains');
+		if(pair) materials.set(dressing.userData.furnishedChamber,(pair.children[0] as T.Mesh<T.BufferGeometry,T.MeshPhysicalMaterial>).material);
+	}
+	for(const [room,openings] of interior.windows) {
+		if(room==='Study') continue; // The study builds its own paired curtains.
+		for(const window of openings) expect(interior.curtainOpenings.has(window)).toBe(true);
+	}
+	const reception=['Drawing room','Dining room','Library'].map(room=>materials.get(room)!);
+	expect(new Set(reception.map(m=>m.name)).size).toBe(3);
+	expect(new Set(reception.map(m=>m.color.getHex())).size).toBe(3);
+});
+
 test('either curtain panel draws its pair across the glass and updates just that window in the light atlas',()=>{
 	const scene=new T.Group();
 	const {interior}=buildGardenEntrance(scene,-.78);

@@ -328,27 +328,65 @@ export function towelling() {
 	return cloth;
 }
 
-export function curtainFabric(colour:number) {
-	const textile=new T.MeshPhysicalMaterial({color:colour,roughness:0.92,side:T.DoubleSide,
-		sheen:0.45,sheenRoughness:0.86,sheenColor:0xc9ad89});
-	textile.customProgramCacheKey=()=>'figured-curtain-linen';
+type CurtainWeave='linen'|'ticking'|'border'|'velvet'|'damask'|'wool';
+type CurtainSpec=readonly [colour:number,weave:CurtainWeave];
+
+// Quiet grounds in the carpeted reception rooms. Washable ticking, linen
+// and woven hems in the service wing use the colours of its painted joinery.
+const roomCloth:Record<string,CurtainSpec>={
+	'Drawing room':[0x617665,'velvet'], 'Dining room':[0x753f38,'wool'],
+	'Library':[0x3e6056,'border'], Hall:[0x766747,'velvet'],
+	Corridor:[0x93856c,'linen'], Landing:[0x7d7664,'border'],
+	'Book passage':[0x718079,'linen'], 'Stair gallery':[0x89725b,'wool'],
+	Stair:[0x99907c,'linen'], Cloakroom:[0x748277,'ticking'],
+	'Guest room':[0x889879,'border'], 'East bedroom':[0x657c89,'velvet'],
+	Nursery:[0xb18b65,'ticking'], 'Night nursery':[0x89869b,'wool'],
+	'Dressing room':[0xa28272,'damask'], Linen:[0xb1a58a,'linen'],
+	'First service bedroom':[0x839397,'ticking'], 'Second service bedroom':[0xa1987b,'border'],
+	'Third service bedroom':[0x91977c,'linen'], 'Fourth service bedroom':[0xa38578,'ticking'],
+	'End service bedroom':[0x7f8b79,'border'], 'Back landing':[0x93866e,'wool'],
+	'Service lobby':[0x9a9c89,'linen'], 'Servants’ passage':[0x9c907c,'border'],
+	'East stair landing':[0x9b9081,'ticking'], 'Servants’ hall':[0x7e695a,'damask'],
+	Passage:[0xab9f82,'wool'], Kitchen:[0xb3a183,'ticking'], Scullery:[0xb0b7a5,'border'],
+	Pantry:[0xb1a893,'linen'], Larders:[0xa9a694,'linen'], Store:[0x978b73,'ticking'],
+	Lavatory:[0xaeb1a2,'border'], 'Bath Room':[0x889e9c,'border'],
+	'Service bath and WC':[0xa2abb2,'ticking'], WC:[0xc5bda7,'linen'],
+};
+export function roomCurtain(room:string) {
+	const [colour,weave]=roomCloth[room] ?? [0xb6ab91,'linen'];
+	return {material:curtainFabric(colour,weave),fullness:weave==='velvet' ? 1.35 : weave==='wool' ? 1.17 : .9};
+}
+
+export function curtainFabric(colour:number,weave:CurtainWeave='linen') {
+	const velvet=weave==='velvet', wool=weave==='wool';
+	const textile=new T.MeshPhysicalMaterial({color:colour,roughness:velvet ? .82 : .95,side:T.DoubleSide,
+		sheen:velvet ? .85 : wool ? .32 : .22,sheenRoughness:velvet ? .62 : .86,sheenColor:0xc9ad89});
+	textile.name=weave;
+	textile.customProgramCacheKey=()=>'curtain-'+weave;
 	textile.onBeforeCompile=shader=>{
 		shader.vertexShader='varying vec2 clothUV;\n'+shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\nclothUV=uv;');
 		shader.fragmentShader='varying vec2 clothUV;\n'+shader.fragmentShader.replace('#include <color_fragment>', `
 			#include <color_fragment>
-			vec2 weave=clothUV*vec2(410.,930.);
+			vec2 weave=clothUV*vec2(${wool?'190.,320.':'410.,930.'});
 			vec2 thread=sin(6.28318*weave)*(1.-smoothstep(vec2(.18),vec2(.5),fwidth(weave)));
+			float clothTone=.98+${velvet?'.008':'.025'}*(thread.x+thread.y);
+			${weave==='ticking'?`
+			float stripe=clothUV.x*16.;
+			float line=abs(fract(stripe)-.5);
+			clothTone-=.29*(1.-smoothstep(.03,.065,line))*(1.-smoothstep(.08,.40,fwidth(stripe)));
+			`:weave==='border'?`
+			float hem=abs(clothUV.y-.075);
+			clothTone-=.28*(1.-smoothstep(.006,.009,hem));
+			clothTone-=.19*(1.-smoothstep(.002,.004,abs(hem-.017)));
+			`:weave==='damask'?`
 			vec2 repeatUV=clothUV*vec2(3.,9.);
-			repeatUV.x+=0.5*mod(floor(repeatUV.y),2.);
-			vec2 motif=fract(repeatUV)-0.5;
-			float stem=motif.x-0.14*sin(6.28318*motif.y);
-			float vine=1.-smoothstep(.010,.031,abs(stem));
+			repeatUV.x+=.5*mod(floor(repeatUV.y),2.);
+			vec2 motif=fract(repeatUV)-.5;
+			float stem=motif.x-.14*sin(6.28318*motif.y);
 			vec2 leaf=vec2((abs(stem)-.075)/.073,(abs(motif.y)-.24+.61*abs(stem))/.12);
-			float brocade=max(vine,.9*(1.-smoothstep(.73,1.,length(leaf))));
-			float edge=min(clothUV.x,1.-clothUV.x);
-			float braid=1.-smoothstep(.003,.007,abs(edge-.029));
-			float seam=1.-smoothstep(.002,.005,abs(clothUV.y-.025));
-			diffuseColor.rgb*=.95+.025*(thread.x+thread.y)+.21*brocade+.14*braid-.13*seam;
+			clothTone+=.16*max(1.-smoothstep(.010,.031,abs(stem)),1.-smoothstep(.73,1.,length(leaf)));
+			`:''}
+			diffuseColor.rgb*=clothTone-.10*(1.-smoothstep(.002,.005,abs(clothUV.y-.025)));
 		`);
 	};
 	return textile;
