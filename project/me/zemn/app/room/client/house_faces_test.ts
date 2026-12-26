@@ -2153,6 +2153,21 @@ test('bedrooms, reception rooms and service rooms have doors operable from eithe
 	}
 });
 
+test('the first-floor east forecourt bedroom has a side light and a private washroom',()=>{
+	const {interior}=buildGardenEntrance(new T.Group(),-.78);
+	for(const [room,side] of [['East bedroom',1],['Bedroom washroom',-1]] as const) {
+		const openings=interior.windows.get(room)!;
+		expect(openings).toHaveLength(1);
+		expect(openings[0]![5]).toBe(0);
+		expect(openings[0]![6]).toBe(side);
+	}
+	const doors=partitions(firstFloor).filter(run=>run.door!==undefined);
+	const neighbours=(room:string)=>doors.filter(run=>run.a===room || run.b===room)
+		.map(run=>run.a===room ? run.b : run.a).sort();
+	expect(neighbours('East bedroom')).toEqual(['Bedroom lobby','Bedroom washroom']);
+	expect(neighbours('Bedroom washroom')).toEqual(['East bedroom']);
+});
+
 test('open privacy doors leave clear passage beside the brass knobs',()=>{
 	const grounds=new T.Group();
 	const {interior}=buildGardenEntrance(grounds,-0.78);

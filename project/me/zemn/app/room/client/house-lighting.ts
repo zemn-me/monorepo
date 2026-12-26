@@ -13,7 +13,7 @@ export function pendantRun(name:string,width:number,depth:number) {
 		name==='Stair gallery' || name==='Book passage' ? 2.53 :
 		name==='Landing' ? 2.59 : name==='Back stair' ? 4.89 :
 		firstFloor.rooms.some(([room,west])=>room===name && west>=hallWidth) ? 2.645 :
-		['Guest room','Dressing room','East bedroom','Nursery','Night nursery','Linen'].includes(name) ? 2.59 : 2.95;
+		['Guest room','Dressing room','East bedroom','Nursery','Night nursery','Bedroom lobby','Bedroom washroom'].includes(name) ? 2.59 : 2.95;
 	if(name==='Kitchen') return {ceiling,height:2.16,x:5,z:3.15,count:2,along:true,span:3.42};
 	const along=width>=depth;
 	const span=along ? width : depth;
