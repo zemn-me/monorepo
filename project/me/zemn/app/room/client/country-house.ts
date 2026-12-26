@@ -2125,11 +2125,10 @@ export function buildCountryHouse(garden: T.Group, { wallPaper, bathroomPlate, w
 	const doorsteps=new T.Mesh(doorstepGeometry,stone);
 	doorsteps.visible=false;
 	house.add(doorsteps);
-	return Object.assign(interior,{flueMouths,doorsteps,paneWetness,windows,curtainOpenings,curtainLighting,showCasements,setOccupied(open:boolean,prints?:Parameters<typeof interior.weaveCarpets>[0]) {
+	return Object.assign(interior,{flueMouths,doorsteps,paneWetness,windows,curtainOpenings,curtainLighting,showCasements,setOccupied(open:boolean) {
 		interior.visible=open;
 		// The distant closed glazing is sufficient from the study. Preserve
 		// the real aperture if a visitor has left any light in this bay open.
 		showCasements(open);
-		if(open) interior.weaveCarpets(prints);
 	}});
 }

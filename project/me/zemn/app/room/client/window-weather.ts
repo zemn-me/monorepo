@@ -176,9 +176,10 @@ export function buildWindowWeather(
 			houseKey=reflectionKey;
 			houseFace=0;
 		}
-		if(houseFace>=6) return;
+		if(houseFace>=6) return false;
 		captureReflectionFace(renderer,scene,houseProbe,houseFace++);
 		if(houseFace===6) garden.setHouseReflection(houseReflection.texture);
+		return true;
 	}
 	function updateRoomReflection(now: number, initial = false) {
 		if (nextFace === captureCount) {
@@ -333,6 +334,8 @@ export function buildWindowWeather(
 		exterior: garden.target,
 		ground: garden.groundTarget,
 		setPassage: garden.setPassage,
+		prepareFurnishings:garden.prepareFurnishings,
+		advanceHouseReflection:updateHouseReflection,
 		advanceTrain: garden.advanceTrain,
 		terrainHeight: garden.terrainHeight,
 		fires:garden.fires,advanceFireSmoke:garden.advanceFireSmoke,

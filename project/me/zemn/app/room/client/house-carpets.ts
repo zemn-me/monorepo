@@ -2,7 +2,7 @@ import { berringtonFlowers, hammersmithGarden, stourheadLotus } from './floral-c
 import { blicklingAxminster, hardwickUshak } from './house-medallion-rugs.js';
 import { hearthCartouches, oaxacanFlatweave, weave } from './woven-rugs.js';
 
-type Loom = CanvasRenderingContext2D;
+type Loom = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 
 // One loom-width repeat. Standen NT 1215339 records the mottled centre and
 // coloured borders of a runner after Dearle. The field is deliberately quiet.

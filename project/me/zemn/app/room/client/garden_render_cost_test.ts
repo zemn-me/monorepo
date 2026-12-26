@@ -190,6 +190,17 @@ test('valley window lights follow a repeatable local schedule with quieter night
 	expect(Array.from(panes)).toEqual(first);
 });
 
+test('opening and closing the study door never prepares furnishing textures', () => {
+	const {garden}=plantedGarden();
+	const hall=garden.objects.getObjectByName('Hall and landing');
+	if(!hall || !('weaveCarpets' in hall)) throw new Error('Missing furnished hall');
+	hall.weaveCarpets=()=>{ throw new Error('Painted the house during a passage transition'); };
+	for(const open of [true,false,true,false]) {
+		garden.setPassage(open,false);
+		expect(hall.visible).toBe(open);
+	}
+});
+
 test('the garden shadow waits for direct sun through an overcast minute and gate movement', () => {
 	const {garden}=plantedGarden();
 	const sun=new T.DirectionalLight(), sky=new T.HemisphereLight();

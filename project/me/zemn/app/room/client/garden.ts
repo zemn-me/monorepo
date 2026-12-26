@@ -1392,9 +1392,7 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 									reflectedLight.directSpecular*=contact;
 								}
 								// Each installed source makes a continuous highlight across the surface.
-								for(int slot=0;slot<=houseFixtureLimit;slot++) {
-									int i=fixtureSpan.x-1+slot;
-									if(i>=fixtureSpan.y) break;
+								for(int i=fixtureSpan.x-1;i<fixtureSpan.y;i++) {
 									vec4 lamp=fittedHighlight(i);
 									if(lamp.w<=0.) continue;
 									IncidentLight fixture;
@@ -1897,10 +1895,11 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 		},
 		groundTarget,
 		floorAt,floorSurfaceAt,
-		setPassage(open:boolean,prints?:Parameters<typeof interior.setOccupied>[1],gateOpen=open, eye?:T.Vector3) {
+		prepareFurnishings:interior.weaveCarpets,
+		setPassage(open:boolean,gateOpen=open, eye?:T.Vector3) {
 
 			garden.userData.houseVisible=open;
-			if(interior.visible!==open) interior.setOccupied(open,prints);
+			if(interior.visible!==open) interior.setOccupied(open);
 			if(open && eye) interior.showCasements(open,eye);
 			const angle=gateOpen ? -Math.PI/2 : 0;
 			if(gateLeaf.rotation.y===angle) return;

@@ -75,6 +75,13 @@ test('fixed lighting repaints both contact fields, both sash images and every re
 	expect(entranceProgress).toEqual(Array.from({length:10},(_,i)=>(i+1)/10));
 	expect(prepared).toBe(true);
 	expect(writes.has(weather.houseReflection)).toBe(false);
+	weather.setPassage(true,false);
+	for(let face=0;face<6;face++) expect(weather.advanceHouseReflection()).toBe(true);
+	expect(writes.get(weather.houseReflection)).toEqual([0,1,2,3,4,5]);
+	weather.setPassage(false,false);
+	weather.setPassage(true,false);
+	expect(weather.advanceHouseReflection()).toBe(false);
+	weather.setPassage(false,false);
 	function check() {
 		expect([target, face, level, adapter.xr.enabled]).toEqual([bound,4,1,true]);
 		expect([floor.aoMap, blotter.aoMap]).toEqual(contacts.targets.map(t => t.texture));
@@ -87,7 +94,7 @@ test('fixed lighting repaints both contact fields, both sash images and every re
 		expect(sashes).toHaveLength(2);
 		for (const sash of sashes) expect(writes.get(sash)).toEqual([0]);
 		// Every intermediate depth target is released each time.
-		const retained = new Set<T.WebGLRenderTarget>([...contacts.targets, weather.exterior, ...weather.reflections]);
+		const retained = new Set<T.WebGLRenderTarget>([...contacts.targets, weather.exterior, weather.houseReflection, ...weather.reflections]);
 		expect([...writes.keys()].filter(t => !retained.has(t)).every(t => disposed.has(t))).toBe(true);
 	}
 	check();
@@ -111,7 +118,8 @@ test('fixed lighting repaints both contact fields, both sash images and every re
 		expect(sky.material.uniforms.sunColor!.value).toEqual(sun.color);
 		return windowsills.map(light=>({colour:light.color.clone(), intensity:light.intensity}));
 	}
-	const dawn=westernLight('07:55',10_000), dusk=westernLight('15:55',20_000);
+	// Sample above the winter horizon, while the directional light represents the Sun.
+	const dawn=westernLight('08:35',10_000), dusk=westernLight('15:15',20_000);
 	expect(dawn[1]!.colour.b / dawn[1]!.colour.r).toBeGreaterThan(dusk[1]!.colour.b / dusk[1]!.colour.r);
 	expect(dusk[1]!.intensity/dusk[0]!.intensity).toBeGreaterThan(dawn[1]!.intensity/dawn[0]!.intensity);
 

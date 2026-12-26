@@ -21,7 +21,7 @@ import { placeSideTable, sofaTable } from './keepsake.js';
 import { floorLampBase } from './floor-lamp.js';
 import { loadGalleryPrints } from './seasonal-gallery.js';
 import { createHearthDraught, indoorWindAt, windAt } from './wind.js';
-import { studyViewDistance, studyWindows } from './room-dimensions.js';
+import { doorCentre, shell, studyViewDistance, studyWindows } from './room-dimensions.js';
 import { lastTrainArrival } from './train-sound.js';
 import { trainSeconds } from './railway.js';
 import { buildSashWindow } from './sash-window.js';
@@ -435,8 +435,8 @@ export async function createReadingRoom(
 			if (ratio !== renderer.getPixelRatio()) renderer.setPixelRatio(ratio);
 		}
 		const exploring=input.houseVisible || desk.instruments.travel.value==='Grounds';
-		weather.setPassage(exploring,prints,desk.instruments.travel.value==='Grounds', input.viewer?.getWorldPosition(eyePosition));
-		if(input.upperRoom || exploring) prepareDestination(input.upperRoom?.room ?? hall);
+		weather.setPassage(exploring,desk.instruments.travel.value==='Grounds', input.viewer?.getWorldPosition(eyePosition));
+		if(input.upperRoom) prepareDestination(input.upperRoom.room);
 		// Upstairs, the solid floor hides the lending shelves completely.
 		if (!onFirstFrame) bookcase.showLibrary(exploring && input.downstairs,library,true);
 		bookcase.advance(dt, drawerMotion,sound?.hinge);
@@ -664,7 +664,9 @@ export async function createReadingRoom(
 		weather.updateClimate(entered,lastEnvironment,now,lastTime,lastSky,lastSeason,true);
 		hearth.showStockings(weather.climate.christmasStockings, profile.initials);
 		for (const destination of [lavatory, bathroom, observatory]) destination.room.visible = false;
-		weather.setPassage(false,prints,false);
+		weather.setPassage(false,false);
+		await weather.prepareFurnishings(prints,controls.signal,texture=>renderer.initTexture(texture));
+		const warmDoorway = !!hall && !session;
 		performance.measure('room:scene assembly', { start: assemblyStarted });
 		const reflectionsStarted = performance.now();
 		await weather.prepareStudyReflections(now, async () => {
@@ -675,8 +677,43 @@ export async function createReadingRoom(
 			const started=performance.now();
 			await prepareView(renderer,scene,camera,shaderLifetime.signal);
 			performance.measure('room:entrance shader preparation',{start:started});
-		}, fraction => progress?.(.83 + .15 * fraction));
+		}, fraction => progress?.(.83 + (warmDoorway ? .075 : .15) * fraction));
 		performance.measure('room:study reflections', { start: reflectionsStarted });
+		if (hall && warmDoorway) {
+			// Metal can defer pipeline creation and buffer uploads until a draw.
+			// Exercise the doorway in the real render target, with its normal culling.
+			const position = camera.position.clone(), orientation = camera.quaternion.clone();
+			const scissor = renderer.getScissor(new T.Vector4()), clipped = renderer.getScissorTest();
+			const threshold = new T.Vector3(doorCentre, 1.62, shell.north + 0.15);
+			camera.position.copy(rig.worldToLocal(threshold.clone()));
+			weather.setPassage(true, false, threshold);
+			try {
+				let warmSteps = 0;
+				const warmed = () => progress?.(.905 + .075 * ++warmSteps / 10);
+				while (weather.advanceHouseReflection()) {
+					warmed();
+					await yieldDuringLoad();
+					controls.signal.throwIfAborted();
+				}
+				renderer.setScissor(0, 0, 1, 1);
+				renderer.setScissorTest(true);
+				for (const direction of [0, Math.PI / 2, Math.PI, -Math.PI / 2]) {
+					camera.lookAt(threshold.x + Math.sin(direction), threshold.y, threshold.z + Math.cos(direction));
+					await prepareView(renderer, scene, camera, shaderLifetime.signal, hall);
+					renderer.render(scene, camera);
+					warmed();
+					await yieldDuringLoad();
+					controls.signal.throwIfAborted();
+				}
+			} finally {
+				renderer.setScissor(scissor);
+				renderer.setScissorTest(clipped);
+				camera.position.copy(position);
+				camera.quaternion.copy(orientation);
+				camera.updateMatrixWorld();
+				weather.setPassage(false, false);
+			}
+		}
 		progress?.(.99);
 		entranceDrawStarted = performance.now();
 		if (!closed) renderer.setAnimationLoop(animate);

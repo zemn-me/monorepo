@@ -428,10 +428,6 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 		texture.needsUpdate=true;
 		layout.dispose();
 	}
-	// Shader loops have a finite trip count derived from the installed plan.
-	// A fragment may take a different branch from its neighbours at a doorway.
-	const maxWindows=Math.max(0,...rooms.map(room=>room[13]!-room[12]!));
-	const maxFixtures=Math.max(0,...rooms.map(room=>room[15]!-room[14]!));
 	// Four fixture coverages fit in twelve bits; two adjacent wall samples
 	// share one exactly representable float in the existing lighting texture.
 	let wallOffset=(depths?.length ?? 0)-diffuseGrid.width*diffuseGrid.height*diffuseGrid.depth-stairWallWords;
@@ -464,9 +460,7 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 			roomSkyFraction=pendant.w;
 			reededAperture=volume.w==-4.;
 			inLibrary=record==${firstRoom+5*libraryIndex};
-			for(int slot=0;slot<${maxWindows};slot++){
-				int i=firstWindow+slot;
-				if(i>=endWindow) break;
+			for(int i=firstWindow;i<endWindow;i++){
 				vec4 aperture=sourceData(2*i), opening=sourceData(2*i+1);
 				vec3 delta=aperture.xyz-p;
 				float skyVisibility=inLibrary ? libraryTransmission(p,delta,1.,max(opening.x*abs(opening.w),opening.y)*.5) : 1.;
@@ -498,13 +492,11 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 			beam*=transport.y;
 			roomExposure=transport.y;
 			vec3 light=vec3(1.,.65,.35)*transport.x+principalVisibility*pool(d,n,base,power);
-			for(int slot=0;slot<houseFixtureLimit;slot++){
-				int i=firstFixture+slot;
-				if(i>=endFixture) break;
+			for(int i=firstFixture;i<endFixture;i++){
 				vec4 fixture=sourceData(${windowData.length/4}+i);
 				if(fixture.w<0.) continue;
 				vec3 delta=fixture.xyz-p;
-				float visibility=roomFixtureVisibility(slot+1);
+				float visibility=roomFixtureVisibility(i-firstFixture+1);
 				if(fixture.w==4.) {
 					light+=visibility*pool(delta,n,base,power);
 				} else if(fixture.w==7.) {
@@ -581,7 +573,6 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 	${screenShadow}
 	bool inLibrary=false;
 	bool reededAperture=false;
-	const int houseFixtureLimit=${maxFixtures};
 	// Project the actual aperture and stone mullions onto the floor.
 	FixtureShadow shadowMask;
 	vec4 wallLight;
