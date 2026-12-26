@@ -214,6 +214,18 @@ export const groundFloor: FloorPlan = {
 		[45,20],[50,22],[50,27],...yardStores.map(([,w,s,e]):Passage=>[(w+e)/2,s])],
 };
 
+// Fig. 183, first-floor plan. The scale of the service range is adapted
+// to the existing kitchen and stair below. Two ordinary risers are used
+// at the corridor changes of level; the engraving gives no elevations.
+export const passageRise=.32;
+export const quartersHallSouth=16;
+export const serviceBedrooms: Chamber[]=[
+	['First service bedroom',38,11.2,42,quartersHallSouth],
+	['Second service bedroom',42,11.2,45.8,quartersHallSouth],
+	['Third service bedroom',45.8,11.2,49.7,quartersHallSouth],
+	['Fourth service bedroom',55.5,11.2,59,quartersHallSouth],
+	['End service bedroom',59,11.2,serviceEnd,18],
+];
 export const dressingDoorNorth=18.4;
 export const firstFloor: FloorPlan = {
 	rooms: [
@@ -224,14 +236,25 @@ export const firstFloor: FloorPlan = {
 		['Landing',0,passage,hallWidth,hallDepth],
 		['Guest room',0,hallDepth,wingWidth,gableFront],
 		['Dressing room',wingWidth,hallDepth,wingWidth+2.4,20],
-		['Nursery',eastWing,0,hallWidth,passage],
+		['Nursery',eastWing,0,hallWidth,7.2],
+		['Night nursery',eastWing,7.2,hallWidth,passage],
 		['Linen',eastWing,hallDepth,30,gableFront],
 		['East bedroom',30,hallDepth,hallWidth,gableFront],
 		['Lavatory',porch.west,hallDepth,porch.east,porch.north],
+		['Service lobby',hallWidth,11.2,38,18],
+		['Servants’ passage',38,quartersHallSouth,51,18],
+		['Stair lobby',49.7,11.2,51,quartersHallSouth],
+		['Back landing',51,11.2,54,13.4],
+		['Service bath and WC',46,18,49.9,20],
+		['Airing cupboard',44,18,46,20],
+		['East service lobby',54,11.2,55.5,quartersHallSouth],
+		['East stair landing',54,quartersHallSouth,59,18],
+		...serviceBedrooms,
 	],
 	doors: [[studyDoor,studyDepth],[(studyWidth+wingWidth)/2,studyDepth],
 		[studyDoor,passage],[wingWidth,passage-stairLanding/2],[wingWidth,gardenFront+.14+mainStair.returnWidth/2],[wingWidth,dressingDoorNorth],[stairUpperDoor,passage],[31,passage],[5,hallDepth],[29,hallDepth],
-		[33,hallDepth],[axis,hallDepth]],
+		[33,hallDepth],[axis,hallDepth],[31,7.2],[hallWidth,14.75],[38,17],[50.33,16],[51,12.25],[54,12.25],[54.8,16],
+		[45,18],[47.1,18],[40,16],[44,16],[48,16],[57,16],[59,17]],
 };
 
 // The lamp centres are shared by the porcelain fittings and the architectural light bake.

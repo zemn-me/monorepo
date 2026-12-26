@@ -12,7 +12,7 @@ import { buildPanelLight } from './panel-light.js';
 import { counterpane } from './house-textiles.js';
 import { buildObservatory, stormShutter } from './observatory.js';
 import { washroomAt, buildBathroom } from './bathroom.js';
-import { washroomPlans, hallBay, hallBayGlazingInset, hallBayPlanes, yardGate, openCourt, cellarStair, hallChimney, backStair, stairApproach, stairUpperDoor, mainStair, stairBalconyHeight, courtLevel, eastWing, hallWidth, stairLanding, drawingRoomWindows, studyDoor, studyDepth, studyWidth, passage, fromStudy, placeAroundStudy, attic, wallPlate, roofProfile, gardenPeakRise, axis, porch, firstFloor, gableFront, gardenFront, groundFloor, hallDepth, wingWidth, houseOrigin, libraryPoint, tower, partitions, roomAt, storey } from './country-house-plan.js';
+import { serviceBedrooms, passageRise, washroomPlans, hallBay, hallBayGlazingInset, hallBayPlanes, yardGate, openCourt, cellarStair, hallChimney, backStair, stairApproach, stairUpperDoor, mainStair, stairBalconyHeight, courtLevel, eastWing, hallWidth, stairLanding, drawingRoomWindows, studyDoor, studyDepth, studyWidth, passage, fromStudy, placeAroundStudy, attic, wallPlate, roofProfile, gardenPeakRise, axis, porch, firstFloor, gableFront, gardenFront, groundFloor, hallDepth, wingWidth, houseOrigin, libraryPoint, tower, partitions, roomAt, storey } from './country-house-plan.js';
 import { doorway } from './doorway.js';
 import { indexSurface } from './rigid-parts.js';
 import { seasonalHeroes } from '#root/project/me/zemn/assets/seasonal-heroes/index.js';
@@ -1906,6 +1906,41 @@ test('the coal store opens onto the cartway and the boiler steps descend from th
 		}
 		expect(feet).toBeCloseTo(direction===1 ? courtLevel : courtLevel-drop);
 	}
+});
+
+test('the back stair joins the servants’ passage and both ends of the raised first-floor corridor',()=>{
+	const grounds=new T.Group();
+	const {interior}=buildGardenEntrance(grounds,-.78);
+	grounds.updateMatrixWorld(true);
+	const stops=[
+		[53.16,14.35,backStair.loft],[53.16,13.22,(backStair.loft+storey)/2],
+		[53.16,12.25,storey],[50.34,12.25,storey],[50.34,17,storey],
+		[37,17,storey],[37,14.75,storey],[eastWing,14.75,storey],
+		[eastWing-.26,14.75,storey+passageRise/2],[axis,14.75,storey+passageRise],
+		[mainStair.balconyEast+.26,14.75,storey+passageRise/2],[11,14.75,storey],
+	] as const;
+	for(const route of [stops,[...stops].reverse()]) {
+		let feet=route[0]![2];
+		for(const [i,[e,n,height]] of route.entries()) {
+			const [start,near]=route[Math.max(0,i-1)]!;
+			const count=Math.max(1,Math.ceil(Math.hypot(e-start,n-near)/.05));
+			for(let j=1;j<=count;j++) {
+				const p=libraryPoint(start+(e-start)*j/count,near+(n-near)*j/count);
+				const next=interior.floorAt(p.x,p.z,feet);
+				if(next===undefined || Math.abs(next-feet)>.21) throw Error('Broken route at '+[p.x,p.z]);
+				feet=next;
+			}
+			expect(feet).toBeCloseTo(height);
+		}
+	}
+	for(const [e,n,height] of stops) {
+		const {x,z}=libraryPoint(e,n);
+		const clearance=new T.Raycaster(new T.Vector3(x,height+.01,z),new T.Vector3(0,1,0),0,1.87);
+		expect(clearance.intersectObject(grounds,true)).toHaveLength(0);
+	}
+	const openings=partitions(firstFloor).filter(run=>run.door!==undefined);
+	for(const [room] of serviceBedrooms) expect(openings.some(({a,b})=>
+		(a===room && /passage|landing/i.test(b)) || (b===room && /passage|landing/i.test(a)))).toBe(true);
 });
 
 test('the back stair supports a walk from the service floor to the loft and down',()=>{

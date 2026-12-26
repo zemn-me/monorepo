@@ -1688,8 +1688,8 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 						}
 						for(const [a,b] of [[mainStair.balconyEast+.04,hallChimney.east-0.55],[hallChimney.east+0.55,eastWing-.04]] as const)
 							for(const y of [0.09,0.83,2.39,2.49]) part(walnut,(a+b)/2,y,0.106,b-a,0.077,0.078);
-						rug(8.54,2,15.4,1.48,'roseRunner');
-						rug(29.44,2,10.56,1.48,'roseRunner');
+						rug(6.3,2,10.6,1.48,'roseRunner');
+						rug(32,2,6.4,1.48,'roseRunner');
 					}
 					if(name==='Corridor') {
 						// A trestle table below the landscape holds the entrance folio.
@@ -1723,6 +1723,24 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 						table(x,0.65,1.46,0.59);
 
 					}
+					break;
+				case 'Service lobby':
+				case 'Stair lobby':
+				case 'Back landing':
+				case 'East service lobby':
+				case 'East stair landing':
+				case 'Servants’ passage':
+					// Keep these narrow circulation spaces clear of furniture.
+					break;
+				case 'First service bedroom':
+				case 'Second service bedroom':
+				case 'Third service bedroom':
+				case 'Fourth service bedroom':
+				case 'End service bedroom':
+				case 'Night nursery':
+					bed(1.04,1.45,.92);
+					table(width-.78,1.1,.74,.57);
+					press(width-.88,depth-1.02,1.10);
 					break;
 				case 'Nursery': {
 					press(1.78,0.53,2.56,0.55);

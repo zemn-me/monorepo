@@ -717,10 +717,26 @@ export function fitServiceRoom(name:string,width:number,depth:number,
 			part(0xede3cf,0.21,0.98,1.42,0.042,0.48,0.38);
 			break;
 		}
+		case 'Airing cupboard':
+			rack(width/2,depth-.42,1.46,'linen');
+			break;
+		case 'Service bath and WC':
 		case 'Yard WC':
 		case 'WC': {
-			// Keep the cistern on the partition shared with the pantry or coal
-			// store. The forecourt windows are on the opposite and end walls.
+			if(name==='Service bath and WC') {
+				const profile=[[0,.12],[.30,.12],[.40,.50],[.445,.565],[.45,.595],[.422,.612],[.394,.588],[.35,.32],[.28,.20],[0,.20]];
+				const shell=new LatheGeometry(profile.map(([radius,y])=>new Vector2(radius,y)),40);
+				part(enamel,1.18,0,depth-.66,2.10,1,1,shell);
+				for(const x of [.67,1.69]) for(const z of [depth-.88,depth-.44])
+					part(brass,x,.09,z,.10,.16,.09,turned);
+				for(const x of [1.04,1.25]) {
+					part(brass,x,.35,depth-.17,.032,.70,.032,turned);
+					part(brass,x,.69,depth-.27,.037,.038,.235);
+					part(enamel,x,.738,depth-.17,.09,.025,.029);
+				}
+				part(oak,.86,.615,depth-.66,.21,.018,.83);
+				placeSoap(.86,.625,depth-.66);
+			}
 			const wall=width-0.081;
 			const centre=depth-1.32;
 			against(wall,centre,Math.PI,()=>{
