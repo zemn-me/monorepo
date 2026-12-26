@@ -400,16 +400,16 @@ export function createRoomControls({
 		const site=onEstate(house.x,house.z);
 		return Math.abs(site.x) <= 72 && site.z >= -75 && site.z <= 40;
 	}
-	function canStand(x: number, z: number) {
+	function canStand(x: number, z: number, elevation=feet) {
 		if (walkingGrounds) return withinGrounds(x, z);
-		for(const door of doors) if(door.blocks(x,feet,z)) return false;
+		for(const door of doors) if(door.blocks(x,elevation,z)) return false;
 		if(houseVisible()) {
-			const next=footing(x,z);
-			if(Math.abs(next.height-feet)>0.24) return false;
-			if(Math.abs(feet)<0.22 && Math.abs(z-shell.north)<0.36 && Math.abs(x-doorCentre)<0.22) return true;
-			if(Math.abs(feet)>0.22 || !inHouse(x,z)) {
+			const next=footing(x,z,elevation);
+			if(Math.abs(next.height-elevation)>0.24) return false;
+			if(Math.abs(elevation)<0.22 && Math.abs(z-shell.north)<0.36 && Math.abs(x-doorCentre)<0.22) return true;
+			if(Math.abs(elevation)>0.22 || !inHouse(x,z)) {
 				const site=fromStudy(x,z),east=site.z-houseOrigin.z,north=site.x-houseOrigin.x;
-				const level=Math.round(feet/storey)+1;
+				const level=Math.round(elevation/storey)+1;
 				for(const wall of walls[level] ?? []) {
 					if(wall.a==='Book passage' && wall.b==='Landing' && east>3.54) continue;
 					const along=wall.vertical ? north : east;
@@ -429,8 +429,10 @@ export function createRoomControls({
 	}
 	function walk(point: T.Vector3, time: number, requiresGrounds: boolean) {
 		function targetFor(grounds: boolean) {
-			if(!grounds && houseVisible() && requiresGrounds && canStand(point.x,point.z))
-				return {x:point.x,z:point.z,elevation:footing(point.x,point.z).height};
+			// Walking can climb one riser at a time. A picked tread already
+			// identifies its storey, including where flights overlap in plan.
+			if(!grounds && houseVisible() && requiresGrounds && canStand(point.x,point.z,point.y))
+				return {x:point.x,z:point.z,elevation:footing(point.x,point.z,point.y).height};
 			if (upperRoom && !grounds) return upperRoom.clear(point.x,point.z) ?
 				{x:point.x,z:point.z,elevation:upperRoom.entry.elevation} : undefined;
 			if (grounds) return withinGrounds(point.x, point.z)
@@ -442,7 +444,8 @@ export function createRoomControls({
 		}
 		const eye = viewer.getWorldPosition(contact);
 		const underfoot = (target: ReturnType<typeof targetFor>) =>
-			!!target && !occupiedSeat && Math.hypot(eye.x - target.x, eye.z - target.z) <= 0.025;
+			!!target && !occupiedSeat && Math.abs(feet - target.elevation) <= 0.025 &&
+			Math.hypot(eye.x - target.x, eye.z - target.z) <= 0.025;
 		if (session) {
 			const target = targetFor(exploring());
 			if (target) destination = underfoot(target) ? undefined : {...target, footfall: true};
