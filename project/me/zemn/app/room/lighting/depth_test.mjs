@@ -128,6 +128,24 @@ function blocked(lamp,dx,dy,dz,bit=lamp) {
 	if(head<0) record=-head+(x&3)+4*(y&3)+16*(z&3);
 	return !!(atlas[record] & (1<<bit));
 }
+// Check actual receiver masks for every source. Restrict shared bits to
+// their owning chamber so a neighbouring lamp cannot make the test pass.
+for(const [index,[x,y,z]] of sources.entries()) {
+	const room=index<primaryOffset ? undefined : index<extraOffset ? rooms[index-primaryOffset] :
+		rooms.find(r=>index-extraOffset>=r[14] && index-extraOffset<r[15]);
+	const bit=index<primaryOffset ? index : index<extraOffset ? primaryOffset : primaryOffset+1+index-extraOffset-room[14];
+	const visibility=new Set();
+	for(let dy=-4;dy<=4;dy+=.5) for(let dx=-2;dx<=2;dx+=.5) for(let dz=-2;dz<=2;dz+=.5) {
+		if(!dx && !dy && !dz) continue;
+		const east=x+dx,height=y+dy,north=z+dz;
+		if(east<g.west || east>=g.west+4*g.columns/g.scale || height<g.bottom ||
+			height>=g.bottom+4*g.levels/g.scale || north<g.south || north>=g.south+4*g.rows/g.scale) continue;
+		if(room && (east<room[0] || east>=room[2] || north<room[1]-(room[7]===1 ? 3 : 0) ||
+			north>=room[3] || height<room[4] || height>=room[5])) continue;
+		visibility.add(blocked(index,dx,dy,dz,bit));
+	}
+	assert.equal(visibility.size,2,'Expected both illuminated and shadowed receivers for source '+index);
+}
 // Each porch bracket projects 39 cm. Check receivers on either side of
 // the masonry as well as the clear path from each lamp to the forecourt.
 for(const i of [0,1]) {
@@ -248,6 +266,13 @@ assert.equal(offset,atlas.length-field.length);
 // Native point and spot lobes at the grate share the same depth map. The
 // masonry must block the rear hemisphere while the open mouth lights the rug.
 const native=localLampRecords(atlas);
+for(const record of native.records) {
+	const wordsPerMap=lampMapSize**2/2, start=native.offset+record.index*wordsPerMap;
+	const map=atlas.subarray(start,start+wordsPerMap);
+	assert.ok(map.some(pair=>(pair&4095)<4095 || (pair>>>12)<4095),'No occluder at '+record.point.toArray());
+	assert.ok(map.some(pair=>Math.max(pair&4095,pair>>>12)*lampRange/4095>.45),
+		'All shadow rays terminate within the fitting at '+record.point.toArray());
+}
 const grate=native.records.find(r=>Math.abs(r.point.x-chimneyBreast.x)<.01 && r.point.y<.30 && r.point.z>shell.north-.5);
 assert.ok(grate,'Missing firelight bake');
 function lampDepth(x,y){
