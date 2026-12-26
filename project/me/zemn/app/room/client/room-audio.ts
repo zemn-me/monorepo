@@ -50,8 +50,7 @@ export function createStudyAudio() {
 	let active = !document.hidden;
 	let closed = false,
 		lastBeat = -1,
-		nextRain = 0,
-		nextCrackle = 0;
+		nextRain = 0;
 	// The glass and solid wall patches radiate independently into the room.
 	const rainSurfaces = [
 		...studyWindows.map(({x, z, yaw, width}) => ({
@@ -224,7 +223,7 @@ export function createStudyAudio() {
 			},
 		};
 	}
-	let draft: ReturnType<typeof play>;
+	const fires=new Map<Point,{draft?:ReturnType<typeof play>;nextCrackle:number}>();
 	let blower: ReturnType<typeof play>;
 	let blowerLevel = 0;
 	let rainPending = false;
@@ -318,7 +317,7 @@ export function createStudyAudio() {
 		clock: Point,
 		unit: Point,
 		load: number,
-		hearth: Point,
+		hearths: readonly Point[],
 		fireLevel: number,
 		draught: HearthDraught,
 		weather: Climate,
@@ -333,27 +332,31 @@ export function createStudyAudio() {
 		acoustics?.update(eye, forward, up);
 		updateResponse(eye);
 		updateBlower(unit, load);
+		for(const hearth of hearths) {
+			let fire=fires.get(hearth);
+			if(!fire) fires.set(hearth,fire={nextCrackle:0});
+			if (fireLevel > 0 && !fire.draft)
+				fire.draft = play(['fireDraft'], hearth, soundLevels.fireDraft, 0, 1, 0, true);
+			if (fire.draft) {
+				fire.draft.source.playbackRate.setTargetAtTime(1 + 0.15 * draught.draw, ctx.currentTime, 0.18);
+				fire.draft.volume.gain.setTargetAtTime(
+					10 ** ((3 * draught.draw) / 20) * fireLevel,
+					ctx.currentTime,
+					0.12
+				);
+				if (!fireLevel) {
+					fire.draft.stop(ctx.currentTime + 0.6);
+					fire.draft = undefined;
+				}
+			}
+			if (fireLevel > 0.1 && ctx.currentTime >= fire.nextCrackle) {
+				play(['fireCrackle'], hearth, soundLevels.fireCrackle, fireLevel);
+				fire.nextCrackle = ctx.currentTime + (0.22 + Math.random() * 1.7) / (1 + 0.5 * draught.heat);
+			}
+		}
 		if(above) return;
 		Object.assign(ear,eye);
 		if (windows && forks) listen(ctx.currentTime, weather, wind, windows, forks);
-		if (fireLevel > 0 && !draft)
-			draft = play(['fireDraft'], hearth, soundLevels.fireDraft, 0, 1, 0, true);
-		if (draft) {
-			draft.source.playbackRate.setTargetAtTime(1 + 0.15 * draught.draw, ctx.currentTime, 0.18);
-			draft.volume.gain.setTargetAtTime(
-				10 ** ((3 * draught.draw) / 20) * fireLevel,
-				ctx.currentTime,
-				0.12
-			);
-			if (!fireLevel) {
-				draft.stop(ctx.currentTime + 0.6);
-				draft = undefined;
-			}
-		}
-		if (fireLevel > 0.1 && ctx.currentTime >= nextCrackle) {
-			play(['fireCrackle'], hearth, soundLevels.fireCrackle, fireLevel);
-			nextCrackle = ctx.currentTime + (0.22 + Math.random() * 1.7) / (1 + 0.5 * draught.heat);
-		}
 		const beat = Math.ceil(ms / 1000),
 			delay = beat - ms / 1000;
 		if (beat !== lastBeat) {
@@ -517,7 +520,7 @@ export function createStudyAudio() {
 		retryLoops.clear();
 		buffers = undefined;
 		stopTrain();
-		draft?.stop();
+		for(const fire of fires.values()) fire.draft?.stop();
 		for(const {voice} of hinges.values()) voice.stop();
 		hinges.clear();
 		blower?.stop();

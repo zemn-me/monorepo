@@ -1854,6 +1854,7 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 		transition,
 		acousticRooms:surfaces.houseBake?.acoustics ?? bakeChamberDecays(interior),
 		wallLoss:(interior.userData.chamberPartitions as ChamberPartitions).acousticLoss(studyDoorLeaf && (()=>Math.abs(studyDoorLeaf.rotation.y)<.08)),
+		fires:interior.fires,
 		birdPerches:birdPerches.map(point=>garden.localToWorld(point.clone())),
 		terrainHeight(x:number,z:number) {
 			const point=garden.worldToLocal(surveyPosition.set(x,0,z));

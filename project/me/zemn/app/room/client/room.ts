@@ -337,6 +337,7 @@ export async function createReadingRoom(
 	sound?.setAcousticRooms(weather.acousticRooms,weather.wallLoss);
 	const observatory=locate(buildObservatory(workshop));
 	installFixedLights(scene,observatory.room);
+	const firePositions=[hearth.position,...weather.fires.map(fire=>fire.source.getWorldPosition(fire.position))];
 	const disconnectLampBake=installLocalLampBake(renderer,scene,weather.apertureLighting,fixtureDepth);
 	const updateShutter=stormShutter(scene);
 	function restoreLighting() {
@@ -443,6 +444,7 @@ export async function createReadingRoom(
 		wind = windAt(date.getTime(), displayed);
 		const fanLoad = heatPump.update(displayed.temp, elapsed);
 		const draught = updateDraught(wind, indoorWindAt(wind, windows, hearth.position), dt);
+		for(const fire of weather.fires) fire.advance(heatPump.fireLit,dt,draught);
 		const fireLevel = hearth.advance(heatPump.fireLit, dt, draught);
 		plants.advance(fanLoad, dt, plants.stands.map(stand => indoorWindAt(wind, windows, stand)));
 		for (const door of [clock.hood, clock.trunk])
@@ -470,7 +472,7 @@ export async function createReadingRoom(
 				clock.movementPosition,
 				heatPump.position,
 				fanLoad,
-				hearth.position,
+				firePositions,
 				fireLevel,
 				draught,
 				displayed,
