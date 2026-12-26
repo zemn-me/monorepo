@@ -103,7 +103,7 @@ export function buildBathroom(w:SceneWorkshop,sound:StudyAudio = null, full=true
 	const side=-width/2, wc=full ? -0.93 : -0.73;
 	const pull=ball(porcelain,side+0.246,1.15,wc+0.424,0.023,0.065,0.023);
 	const water=full ? mesh(new T.CircleGeometry(1,64),mat(0x88c4bd,{transparent:true,opacity:0.65,roughness:0.1}),0,0.22,0) : undefined;
-	const pipes=plumbing(sound,water,pull);
+	const pipes=plumbing(sound,water,pull,new T.Vector3(side+0.432,0.4,wc));
 	const flow=mat(0xbbe3dc,{transparent:true,opacity:0.63});
 	if(water) {
 		// Cast iron roll-top. The two profiles meet on the underside of the lip.

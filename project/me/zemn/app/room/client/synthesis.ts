@@ -760,6 +760,46 @@ export function trainPressure() {
 	};
 }
 
+export const flushSeconds = 7;
+
+// The spectrogram of DrTrumpet’s Toilet-flush.ogg (Wikimedia Commons)
+// shows a brief 400–500 Hz surge, then broad spray with a persistent
+// resonance near 2 kHz. The last half-second breaks into separate splashes.
+export function cisternFlush() {
+	const out=samples(flushSeconds);
+	function resonance(hz:number,q:number) {
+		const angle=tau*hz/sampleRate, alpha=Math.sin(angle)/(2*q);
+		const feed=alpha/(1+alpha), first=2*Math.cos(angle)/(1+alpha), second=(1-alpha)/(1+alpha);
+		let x1=0,x2=0,y1=0,y2=0;
+		return (x:number)=>{
+			const y=feed*(x-x2)+first*y1-second*y2;
+			x2=x1;x1=x;y2=y1;y1=y;
+			return y;
+		};
+	}
+	const pipe=resonance(between(395,455),2.8), bowl=resonance(between(1860,2020),4.7);
+	const spray=resonance(3800,.85), upper=resonance(7800,.85);
+	const ramp=(v:number)=>Math.max(0,Math.min(1,v));
+	const onset=between(.22,.29), breakTime=between(5.12,5.44);
+	let eddy=0;
+	for(let i=0;i<out.length;i++) {
+		const t=i/sampleRate-onset, noise=between(-1,1);
+		eddy+=.002*(noise-eddy);
+		const surge=ramp(t/.54)**2*Math.exp(-Math.max(0,t-.56)*8.8);
+		const flow=ramp((t-.46)/.33)*(1-.30*ramp((t-2.9)/2.1))
+			*Math.exp(-Math.max(0,t-breakTime)*5);
+		out[i]=((5.5*surge+.16*flow)*pipe(noise)+flow*(.74*bowl(noise)+.49*spray(noise)+.17*upper(noise)))
+			*(1+3.8*eddy);
+	}
+	// Individual air pockets and falling water become audible as the siphon breaks.
+	for(let t=breakTime+.12;t<6.82;t+=between(.04,.19)) {
+		const hz=between(520,1900), strength=between(.12,.40)*Math.exp(-.55*(t-breakTime));
+		impact(out,t,[[hz,.014,1],[hz*1.72,.009,.5]],strength);
+		contact(out,t,strength,.026,4100);
+	}
+	return finish(out);
+}
+
 // Turbulent jet with overlapping, short resonances from entrained air.
 export function runningWater() {
 	const out = samples(3);
