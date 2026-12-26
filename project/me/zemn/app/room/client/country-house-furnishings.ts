@@ -407,6 +407,7 @@ export function furnishHouse(parent:T.Group,grain?:T.Texture,windows?:ReadonlyMa
 			const room=new T.Group();
 			room.name=name+' furnishings';
 			room.userData.furnishedChamber=name;
+			room.userData.absorptionArea=0;
 			room.position.set(-w,openCourt(name) || yardStore(name) ? courtLevel : level*storey,s);
 			let batches=new Map<T.BufferGeometry,Map<T.Material,{matrix:T.Matrix4;colour:number}[]>>();
 			const pose=new T.Object3D();
@@ -471,6 +472,9 @@ export function furnishHouse(parent:T.Group,grain?:T.Texture,windows?:ReadonlyMa
 			function part(finish:Finish,x:number,y:number,z:number,a:number,b:number,c:number,shape:T.BufferGeometry=box,angle=0,tilt=0,pitch=0) {
 				const colour=typeof finish==='number' ? finish : finish.colour;
 				const material=typeof finish==='number' ? (prints.get(shape) ?? defaults.get(shape) ?? plain) : surfaces[finish.surface];
+				// Approximate exposed area of each fitting from its oriented dimensions.
+				if(material===ticking || material===towelCloth || material===woolFinish || material===timber)
+					room.userData.absorptionArea+=(material===timber ? .06 : .48)*(a*b+b*c+c*a);
 				pose.position.set(-x,y,z);
 				pose.scale.set(a,b,c);
 				pose.rotation.set(pitch,angle,tilt,'YXZ');
@@ -637,6 +641,7 @@ export function furnishHouse(parent:T.Group,grain?:T.Texture,windows?:ReadonlyMa
 				for(let j=0;j<3;j++) part(0x503125,0,0.352+j*0.11,-0.39,0.128,1.02-j*0.13,0.124,turned,0,Math.PI/2);
 			}
 			function rug(x:number,z:number,a:number,b:number,field=claret) {
+				room.userData.absorptionArea+=.34*a*b;
 				const ratio=Math.max(a,b)/Math.min(a,b);
 				const pattern=name==='Dining room' ? 1.29 : name==='Hall' ? 1.65 : ratio>4 ? 7 : name==='Nursery' ? 1.04 : name==='East bedroom' ? 1.19 :
 					name==='Library' ? 1.08 : ratio>1.5 ? 1.75 : 1.12;

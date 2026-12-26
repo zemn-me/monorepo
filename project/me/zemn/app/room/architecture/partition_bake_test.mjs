@@ -28,3 +28,6 @@ function assemble(finish) {
 	return parts;
 }
 assert.deepEqual(assemble(group=>installPartitions(group,bake)),assemble(joinPartitions));
+
+const hall=bake.acoustics['0/Hall'],study=bake.acoustics['1/Study'];
+assert.ok(hall.rt60>study.rt60 && hall.onset>study.onset);

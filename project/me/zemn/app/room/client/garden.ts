@@ -1,3 +1,5 @@
+import { bakeChamberDecays } from './house-acoustics.js';
+import type { ChamberPartitions } from './chamber-visibility.js';
 import { type HouseBake } from './partition-bake.js';
 import { railHeight, trackX } from './train-motion.js';
 import { fixtureGrid, fixtureShadowShader, chamberLight, locateAperture } from './house-lighting.js';
@@ -242,6 +244,7 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 	// Three updates matrices even under invisible groups, including during
 	// shadow and reflection draws. Retain the hidden fittings' world poses
 	// until their parent moves, then refresh every child on re-entry.
+	const studyDoorLeaf=scene.getObjectByName('Study door');
 	const updateInteriorMatrices=interior.updateMatrixWorld;
 	const hiddenParentMatrix=new T.Matrix4();
 	let retainedInterior=false;
@@ -1846,6 +1849,8 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 		advanceTrain,
 		advanceSky:celestial.advance,
 		transition,
+		acousticRooms:surfaces.houseBake?.acoustics ?? bakeChamberDecays(interior),
+		wallLoss:(interior.userData.chamberPartitions as ChamberPartitions).acousticLoss(studyDoorLeaf && (()=>Math.abs(studyDoorLeaf.rotation.y)<.08)),
 		birdPerches:birdPerches.map(point=>garden.localToWorld(point.clone())),
 		terrainHeight(x:number,z:number) {
 			const point=garden.worldToLocal(surveyPosition.set(x,0,z));

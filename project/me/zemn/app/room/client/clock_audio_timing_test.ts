@@ -12,7 +12,7 @@ const worker = {
 };
 jest.unstable_mockModule('./open-sound-worker.js', () => ({openSoundWorker: async () => worker}));
 jest.unstable_mockModule('./room-acoustics.js', () => ({
-	createRoomAcoustics: () => ({update() {}, connect() { return () => {}; }, close() {}}),
+	createRoomAcoustics: () => ({setWallLoss() {}, update() {}, connect() { return () => {}; }, close() {}}),
 }));
 const {createStudyAudio} = await import('./room-audio.js');
 

@@ -1,5 +1,6 @@
 import * as T from 'three';
-import { firstFloor, groundFloor, roomAt, storey } from './country-house-plan.js';
+import { shell } from './room-dimensions.js';
+import { bath, firstFloor, groundFloor, houseOrigin, studyDepth, studyDoor, studySite, studyWidth, washroomPlans, roomAt, storey } from './country-house-plan.js';
 
 interface PartitionFace {
 	rooms?: readonly string[];
@@ -45,6 +46,39 @@ export class ChamberPartitions {
 			new T.Vector3(-west,height,south),new T.Vector3(-east,height,south),
 			new T.Vector3(-east,height,north),new T.Vector3(-west,height,north),
 		]});
+	}
+
+	// Pressure loss in dB along the direct ray. Apertures are gaps in these
+	// same partition faces, and a door's live predicate follows its latch.
+	acousticLoss(studyDoorClosed?:()=>boolean) {
+		// These fittings live in separate scene groups, outside the visibility bake.
+		const fittings=new ChamberPartitions();
+		fittings.deck(0,0,studyWidth,studyDepth,storey+shell.ceiling);
+		if(studyDoorClosed) fittings.wall([],1,false,studyDepth,studyDoor-.46,studyDoor+.46,storey,storey+2.13,studyDoorClosed);
+		const base=washroomPlans.bathroom.floorHeight,top=base+washroomPlans.bathroom.height;
+		fittings.deck(bath.west,bath.south,bath.east,bath.north,base);
+		for(const x of [bath.west,bath.east]) fittings.wall([],2,true,x,bath.south,bath.north,base,top);
+		fittings.wall([],2,false,bath.north,bath.west,bath.east,base,top);
+		const barriers=[...this.faces,...fittings.faces].map(face=>{
+			const bounds=new T.Box3().setFromPoints(face.corners);
+			const axis:'x'|'y'|'z'=bounds.min.x===bounds.max.x ? 'x' : bounds.min.y===bounds.max.y ? 'y' : 'z';
+			return {bounds,axis,value:bounds.min[axis],closed:face.closed};
+		});
+		const a=new T.Vector3(),b=new T.Vector3(),hit=new T.Vector3();
+		return (source:{x:number;y:number;z:number},ear:typeof source)=>{
+			for(const [out,p] of [[a,source],[b,ear]] as const)
+				out.set(p.x-studySite.z+houseOrigin.z,p.y+storey,p.z+studySite.x-houseOrigin.x);
+			let db=0;
+			for(const {bounds,axis,value,closed} of barriers) {
+				const t=(value-a[axis])/(b[axis]-a[axis]);
+				if(!(t>0 && t<1) || (closed && !closed())) continue;
+				hit.lerpVectors(a,b,t);
+				hit[axis]=value;
+				if(bounds.containsPoint(hit)) db+=closed ? 11 : axis==='y' ? 20 : 16;
+				if(db>=48) return 48;
+			}
+			return db;
+		};
 	}
 
 	visibility?:RoomVisibility;

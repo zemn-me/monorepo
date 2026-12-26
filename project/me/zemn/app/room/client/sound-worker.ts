@@ -14,7 +14,7 @@ type OneShot =
 	| [name: 'doorHardware', closing: boolean, width: number, energy: number, mass: number]
 	| [name: 'openingHinge' | 'hingeFriction' | 'runner' | 'drawerStop' | 'lockedDrawerPull' | 'fireCrackle' | 'fireDraft' | 'cisternFlush' | 'blower'];
 export type SoundRequest = OneShot
-	| ['reverb', rate: number]
+	| ['reverb', rate: number, profile?:Parameters<typeof diffuseResponse>[1]]
 	| ['rain', surfaces: { glass: boolean; wet: number }[]]
 	| ['train', rate: number];
 export type SoundJob = { id: number; request: SoundRequest };
@@ -25,7 +25,7 @@ const rain: ReturnType<typeof synth.rainOnGlass>[] = [];
 
 function render(request: Exclude<SoundRequest, ['train', rate: number]>) {
 	switch (request[0]) {
-		case 'reverb': return diffuseResponse(request[1]);
+		case 'reverb': return diffuseResponse(request[1],request[2]);
 		case 'rain': return request[1].map(({glass, wet}, i) => {
 			const surface = rain[i] ??= glass ? synth.rainOnGlass() : synth.rainThroughWall();
 			return surface(wet);

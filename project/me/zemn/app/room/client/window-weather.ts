@@ -326,6 +326,7 @@ export function buildWindowWeather(
 		advanceTrain: garden.advanceTrain,
 		terrainHeight: garden.terrainHeight,
 		birdPerches: garden.birdPerches,
+		acousticRooms:garden.acousticRooms,wallLoss:garden.wallLoss,
 		surfaceAt: garden.surfaceAt,
 		floorAt: garden.floorAt,
 		houseReflection,
