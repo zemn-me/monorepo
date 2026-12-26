@@ -3,7 +3,7 @@ import type { ChamberPartitions } from './chamber-visibility.js';
 import { type HouseBake } from './partition-bake.js';
 import { railHeight, trackX } from './train-motion.js';
 import { fixtureGrid, fixtureShadowShader, chamberLight, locateAperture } from './house-lighting.js';
-import { fromEstate, librarySite, onEstate, siteYaw } from './estate-site.js';
+import { fromEstate, librarySite, onEstate, siteYaw, skyYaw } from './estate-site.js';
 import { buildEstateLanterns, lanternLight, shadeTerrain, terrainVisibility } from './estate-lanterns.js';
 import { cellarStair, courtLevel, fromStudy, placeAroundStudy, storey, studyYaw, toStudy, surveyGLSL, axis, gableFront, hallWidth, serviceEnd, groundFloor, hallDepth, houseOrigin, libraryPoint } from './country-house-plan.js';
 import { climateTransition } from './climate-transition.js';
@@ -1707,7 +1707,7 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 			}
 		};
 	}
-	const celestial = nightSkyRenderer(siteYaw-studyYaw);
+	const celestial = nightSkyRenderer(skyYaw);
 	const transition = climateTransition(celestial);
 	const uniforms = {
 		...celestial.uniforms,

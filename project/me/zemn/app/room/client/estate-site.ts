@@ -1,8 +1,9 @@
-import { toStudy } from './country-house-plan.js';
+import { studyYaw, toStudy } from './country-house-plan.js';
 // Weaver fig. 50 compass: north points about 11° east of the entrance
 // axis. The valley survey uses west and north, the library uses the
 // entrance and service axes. Register the south terrace to the orchard walk.
 export const siteYaw = Math.atan2(49,10);
+export const skyYaw = siteYaw-studyYaw;
 const c = Math.cos(siteYaw), s = Math.sin(siteYaw);
 export const librarySite = {x:14,z:9};
 export function onEstate(x:number,z:number) {
