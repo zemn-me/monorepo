@@ -10,7 +10,7 @@ import { buildObservatory } from '../client/observatory.js';
 import { bakeLampDepth } from './trace/lamp-depth.js';
 import { estateHeight } from '../client/estate-height.js';
 import { onEstate } from '../client/estate-site.js';
-import { bakeRoomReturn, diffuseFittings } from './diffuse.mjs';
+import { bakeRoomReturn, checkEmitterClearance, diffuseFittings } from './diffuse.mjs';
 // Build the same fixed architecture as the house renderer in site coordinates.
 import * as T from 'three';
 import { bakeFixtureVisibility,fixtureTracer } from './baker/visibility.mjs';
@@ -191,6 +191,7 @@ const lampTracer=fixtureTracer({scene,toGrid:p=>new T.Vector3(p.z-houseOrigin.z,
 	exclude:part=>part.userData.emitsLight || part.userData.houseDoor || part.userData.operate || part.userData.lampHousing ||
 		part.userData.casementAt,
 	excludeMaterial:m=>m.userData.lampHousing || m.userData.leadedPane || m.emissiveMap});
+checkEmitterClearance(lampTracer,diffuseLights);
 const tracer=lampTracer;
 process.stdout.write(bakeFixtureVisibility({tracer,grid:fixtureGrid,sources,bits,spans}));
 const metadata=[];
