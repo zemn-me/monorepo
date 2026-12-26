@@ -736,5 +736,6 @@ export function buildGardenEntrance(garden: T.Group, grade: number, building=gar
 		paving.push(slab);
 	}
 	const interior=buildCountryHouse(building, { wallPaper, bathroomPlate, walnut, slate, stone, joinery, iron, facing, brick },ground,bake);
+	paving.push(interior.doorsteps);
 	return {paving,interior};
 }

@@ -4,7 +4,7 @@ import { singers } from './garden-birds.js';
 import { choosePerches } from './bird-propagation.js';
 import { prepareView } from './prepare-view.js';
 import { walkingPixelRatio } from './frame-budget.js';
-import { fromStudy, libraryPoint, mainStair, stairCrossHead, gardenFront, passage, toStudy, storey, houseOrigin, hallWidth, serviceEnd } from './country-house-plan.js';
+import { axis, porch, fromStudy, libraryPoint, mainStair, stairCrossHead, gardenFront, passage, toStudy, storey, houseOrigin, hallWidth, serviceEnd } from './country-house-plan.js';
 import { estateToStudy } from './estate-site.js';
 import { terrainEdge, diffractionLoss } from './train-propagation.js';
 import { trainSeconds } from './railway.js';
@@ -964,6 +964,29 @@ test('a visitor can select treads, the balcony and both stair returns with ordin
 		(hand as unknown as T.EventDispatcher<{select:object}>).dispatchEvent({type:'select'});
 		controls.trackSteps(performance.now(),frame);
 		expect(controls.viewer!.getWorldPosition(new T.Vector3()).distanceTo(target.add(new T.Vector3(0,1.62,0)))).toBeLessThan(.001);
+	}
+});
+
+test('the porch and garden doors have continuous footing out to the grounds and back', () => {
+	const {garden}=plantedGarden('library');
+	for(const [east,threshold,outward] of [[axis,porch.north,1],[mainStair.gardenDoor,gardenFront,-1]] as const) {
+		let feet=-storey;
+		const route=Array.from({length:81},(_,i)=>-0.4+0.05*i);
+		for(const distance of [...route,...route.reverse()]) {
+			const site=libraryPoint(east,threshold+outward*distance);
+			const {x,z}=toStudy(site.x,site.z);
+			const height=garden.floorAt(x,z,feet) ?? garden.surfaceAt(x,z).height;
+			expect(Math.abs(height-feet)).toBeLessThan(0.24);
+			if(distance>0.1 && distance<0.8) {
+				expect(height).toBeCloseTo(-storey,5);
+				expect(garden.surfaceAt(x,z).material).toBe('stone');
+			}
+			if(distance>0.1) {
+				const ray=new T.Raycaster(new T.Vector3(x,height+0.4,z),new T.Vector3(0,-1,0));
+				expect(ray.intersectObject(garden.groundTarget)[0]!.point.y).toBeCloseTo(height,5);
+			}
+			feet=height;
+		}
 	}
 });
 
