@@ -280,18 +280,23 @@ export function buildWindowWeather(
 	return {
 		updateClimate,
 		primeReflection,
-		async prepareStudyReflections(now: number, yieldToBrowser: () => Promise<void>, prepareEntrance?: () => Promise<void>) {
+		async prepareStudyReflections(now: number, yieldToBrowser: () => Promise<void>, prepareEntrance?: () => Promise<void>, onProgress?: (fraction:number)=>void) {
+			const units=1+6+probes.length+1; // garden, cube faces, sash views, screen programs
+			let completed=0;
+			const finished=()=>onProgress?.(++completed/units);
 			while (garden.advanceReflection(renderer)) await yieldToBrowser();
+			finished();
 			async function capture(count:number) {
 				for(let face=0;face<count;face++){
 					updateRoomReflection(now,true);
+					finished();
 					await yieldToBrowser();
 				}
 			}
 			// The sixth cube face installs the final environment map. Link the
 			// screen programs while the two sash cameras finish their renders.
 			await capture(6);
-			await Promise.all([prepareEntrance?.(),capture(probes.length)]);
+			await Promise.all([Promise.resolve(prepareEntrance?.()).then(finished),capture(probes.length)]);
 		},
 		restoreLighting(now: number) {
 			garden.restoreLighting(renderer);
