@@ -4,7 +4,7 @@ import { bakeRoomReturn, diffusePath } from './diffuse.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { tableLampPower, chamberLight, diffuseGrid, fixtureGrid as g, stairWalls, stairWallWords, stairWallScale } from '../client/house-lighting.js';
-import { firstFloor, groundFloor, stairApproach, stairBalconyHeight, storey, tower, washroomPlans } from '../client/country-house-plan.js';
+import { firstFloor, groundFloor, houseOrigin, studySite, stairApproach, stairBalconyHeight, storey, tower, washroomPlans } from '../client/country-house-plan.js';
 import { bindDiffuseLighting, readDiffuseBake, localLampRecords, lampRange, lampMapSize, orbitSamples } from '../client/baked-local-lights.js';
 import { chimneyBreast, shell } from '../client/room-dimensions.js';
 import { estateLamps } from '../client/estate-lanterns.js';
@@ -110,7 +110,7 @@ const {sources,rooms,fixtureData,primaryOffset,extraOffset}=chamberLight(new Map
 // the Book passage and positions sampled along the moving aperture's orbit.
 const fixed=baked.channels.filter(c=>c.id>=0);
 assert.deepEqual(fixed.map(c=>c.id),sources.map((_,i)=>i));
-for(const c of fixed) assert.ok(c.values.length,'No reflected light from fixture '+c.id);
+for(const c of baked.channels) assert.ok(c.values.length,'No reflected light from source '+c.id+' at '+c.point.toArray());
 for(const record of localLampRecords(atlas).records)
 	assert.ok(baked.channels.some(c=>c.id<0 && c.point.distanceToSquared(record.point)<1e-8),'Missing native diffuse channel');
 function blocked(lamp,dx,dy,dz,bit=lamp) {
@@ -184,6 +184,12 @@ function assertCovered(name,x,y,z) {
 		assert.ok(coordinate>=origin && coordinate<origin+size,name+' is outside the diffuse bake');
 	}
 }
+for(const channel of baked.channels) {
+	const p=channel.point;
+	const [x,y,z]=channel.id>=0 ? sources[channel.id] :
+		[studySite.z-houseOrigin.z-p.x,p.y+storey,p.z+studySite.x-houseOrigin.x];
+	assertCovered('Light source at '+[x,y,z],x,y,z);
+}
 for(const [level,plan] of [groundFloor,firstFloor].entries()) {
 	for(const [name,w,s,e,n] of plan.rooms) {
 		assertCovered(name,w,level*storey,s);
@@ -193,9 +199,15 @@ for(const [level,plan] of [groundFloor,firstFloor].entries()) {
 assertCovered('Observatory crown',tower.east,tower.deck+tower.radius+1,tower.north);
 const bath=washroomPlans.bathroom;
 assertCovered('Attic bathroom',bath.plan.east,bath.floorHeight+bath.height,bath.plan.north);
-const drop=Array.from({length:hall[15]-hall[14]},(_,j)=>hall[14]+j).find(i=>fixtureData[4*i+3]===7);
-assert.ok(drop!==undefined,'The bay needs its own task light');
-assert.equal(blocked(extraOffset+drop,0,-1.34,0,primaryOffset+1+drop-hall[14]),false);
+const bulbs=Array.from({length:hall[15]-hall[14]},(_,j)=>hall[14]+j).filter(i=>fixtureData[4*i+3]===7);
+assert.equal(bulbs.length,2);
+for(const bulb of bulbs) {
+	const bit=primaryOffset+1+bulb-hall[14];
+	// The socket occludes the vertical ray. Light reaches the table past
+	// either side of the socket through the lantern glazing.
+	assert.equal(blocked(extraOffset+bulb,0,-1.34,0,bit),true);
+	for(const dz of [-1,1]) assert.equal(blocked(extraOffset+bulb,0,-1.34,dz,bit),false);
+}
 assert.ok(sampleRoom(18,1,3).bounce>0,'The projecting bay must receive a diffuse return');
 const under=sampleRoom(stairApproach,1.2,north);
 const beside=sampleRoom(east,1.2,north);

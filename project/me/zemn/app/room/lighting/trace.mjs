@@ -65,14 +65,6 @@ for(let i=0;i<positions.count;i++) {
 	positions.setY(i,estateHeight(point.x,point.z));
 }
 scene.add(new T.Mesh(soil,new T.MeshLambertMaterial({color:0x62764b})));
-const tracer=fixtureTracer({
-	scene,
-	toGrid:p=>new T.Vector3(p.z-houseOrigin.z,p.y,p.x-houseOrigin.x),
-	exclude:part=>part.userData.houseDoor || part.userData.operate || part.userData.lampHousing ||
-		part.userData.casementAt || part.userData.furnishedChamber,
-	excludeMaterial:material=>material.userData.lampHousing || material.userData.leadedPane,
-});
-
 // Instantiate the same fittings as the viewer. Collect native point and spot
 // emitters after their parent transforms, including secondary spill lobes.
 const fittings=new T.Scene(),hearthScene=new T.Scene();
@@ -192,7 +184,6 @@ for(const fire of interior.fires) {
 }
 fittings.traverse(collect);
 hearthScene.traverse(collect);
-process.stdout.write(bakeFixtureVisibility({tracer,grid:fixtureGrid,sources,bits,spans}));
 studyScene.add(hearthScene,observatory.room);
 // Lamp housings are emitters. The fireback, walls, floors and chimney are
 // occluders; the luminous coals must not enclose their own light source.
@@ -200,6 +191,8 @@ const lampTracer=fixtureTracer({scene,toGrid:p=>new T.Vector3(p.z-houseOrigin.z,
 	exclude:part=>part.userData.emitsLight || part.userData.houseDoor || part.userData.operate || part.userData.lampHousing ||
 		part.userData.casementAt,
 	excludeMaterial:m=>m.userData.lampHousing || m.userData.leadedPane || m.emissiveMap});
+const tracer=lampTracer;
+process.stdout.write(bakeFixtureVisibility({tracer,grid:fixtureGrid,sources,bits,spans}));
 const metadata=[];
 for(const {source,orbit} of emitters){
 	metadata.push(...source.toArray().map(v=>Math.round(v*1000)),Number(orbit));

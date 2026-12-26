@@ -9,7 +9,7 @@ import { caseDrawer, slideOnRunners } from './case-drawer.js';
 import { cutHellebores } from './cut-hellebores.js';
 import { drawerChest, folioStand, linenPress } from './house-casework.js';
 import { roseHanging, drawingRoomWorsted, foldedTowel, towelling, foldedTravellingRug, featherPillow, gatheredBolster, buttonedBack, counterpane, stuffedCushion, paintLandscape } from './house-textiles.js';
-import { bayBrackets, bayDrop, bayTable, stairLights, hearthLamp, hearthMount, pendantRun, tableShade, tableLamps } from './house-lighting.js';
+import { bayBrackets, bayBulbs, bayDrop, bayTable, stairLights, hearthLamp, hearthMount, pendantRun, tableShade, tableLamps } from './house-lighting.js';
 import { fitServiceRoom, pantryLabels, wood, type Finish } from './service-rooms.js';
 import { paintHouseCarpet, runner, type HouseCarpet } from './house-carpets.js';
 import * as T from 'three';
@@ -1441,12 +1441,12 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 					for(const side of [-1,1]) {
 						part(brassFinish,dropX+side*.054,bulb-.053,dropZ,.124,.018,.020);
 						part(linen,dropX+side*.103,bulb+.024,dropZ,.035,.119,.035,turned);
-						part(linen,dropX+side*.103,bulb+.108,dropZ,.042,.061,.042,roomGlobe);
 					}
+					for(const filament of bayBulbs) part(linen,filament.east-w,filament.height,filament.north-s,.042,.061,.042,roomGlobe);
 					for(const fitting of bayBrackets) {
 						const x=fitting.east-w,z=fitting.north-s,back=fitting.back-s,y=fitting.height;
 						part(brassFinish,x,y-.17,back,.12,.215,.035,oval);
-						part(brassFinish,x,y-.17,(back+z)/2,.028,.028,back-z);
+						part(brassFinish,x,y-.17,(back+z)/2,.028,.028,z-back);
 						part(brassFinish,x,y-.12,z,.052,.13,.052,turned);
 						part(brassFinish,x,y-.081,z,.113,.035,.113,turned);
 						part(linen,x,y,z,.183,.18,.183,roomGlobe);

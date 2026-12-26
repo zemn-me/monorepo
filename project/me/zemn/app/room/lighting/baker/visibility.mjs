@@ -57,14 +57,19 @@ export function fixtureTracer({scene, toGrid=p=>p, exclude=()=>false, excludeMat
 	}
 	const root = tree(triangles);
 	const ray = new T.Ray(), hit = new T.Vector3();
+	let blocker;
+	const lastBlocker=new Map();
+	function obscures(triangle,rangeSquared) {
+		if(!ray.intersectTriangle(triangle.a,triangle.b,triangle.c,false,hit)) return false;
+		const d=hit.distanceToSquared(ray.origin);
+		return d>0.000001 && d<rangeSquared;
+	}
 	function blocked(node, rangeSquared) {
 		if (!node.bounds.containsPoint(ray.origin) &&
 			(!ray.intersectBox(node.bounds,hit) || hit.distanceToSquared(ray.origin)>=rangeSquared)) return false;
 		if (!node.items) return blocked(node.left,rangeSquared) || blocked(node.right,rangeSquared);
 		for (const tri of node.items) {
-			if (!ray.intersectTriangle(tri.a,tri.b,tri.c,false,hit)) continue;
-			const d=hit.distanceToSquared(ray.origin);
-			if(d>0.000001 && d<rangeSquared) return true;
+			if(obscures(tri,rangeSquared)) {blocker=tri;return true;}
 		}
 		return false;
 	}
@@ -91,7 +96,15 @@ export function fixtureTracer({scene, toGrid=p=>p, exclude=()=>false, excludeMat
 		if (normal.dot(direction)>0) normal.negate();
 		return {point:origin.clone().addScaledVector(direction,Math.sqrt(nearest)),normal,albedo:surface.albedo};
 	}
-	return {ray, blocked:distance=>blocked(root,distance), surface};
+	return {ray, surface, blocked(distance,source) {
+		// Adjacent shadow rays often meet the same wall. Re-test the actual
+		// triangle on the current segment before walking the BVH again.
+		const cached=lastBlocker.get(source);
+		if(cached && obscures(cached,distance)) return true;
+		if(!blocked(root,distance)) return false;
+		lastBlocker.set(source,blocker);
+		return true;
+	}};
 }
 
 export function bakeFixtureVisibility(options) {
