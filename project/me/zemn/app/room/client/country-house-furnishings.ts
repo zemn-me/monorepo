@@ -2,12 +2,12 @@ import { slideOnRunners } from './case-drawer.js';
 import { cutHellebores } from './cut-hellebores.js';
 import { drawerChest, folioStand, linenPress } from './house-casework.js';
 import { foldedTowel, towelling, foldedTravellingRug, featherPillow, gatheredBolster, buttonedBack, counterpane, stuffedCushion, paintLandscape } from './house-textiles.js';
-import { stairLights, hearthLamp, hearthMount, pendantRun, tableShade, tableLamps } from './house-lighting.js';
+import { bayBrackets, bayDrop, stairLights, hearthLamp, hearthMount, pendantRun, tableShade, tableLamps } from './house-lighting.js';
 import { fitServiceRoom, pantryLabels, wood, type Finish } from './service-rooms.js';
 import { domeMedallion, hearthCartouches, oaxacanFlatweave, weave } from './woven-rugs.js';
 import * as T from 'three';
 import { Reflector } from 'three/addons/objects/Reflector.js';
-import { type HouseWindow, drawingRoomWindows, annualCases, annualRun, passage, openCourt, yardStore, hallChimney, libraryScreen, libraryPartition, displayRack, readingTable, libraryCase, westStack, courtLevel, firstFloor, groundFloor, storey, studyDoor, studyWidth, wingWidth } from './country-house-plan.js';
+import { wallPlate, type HouseWindow, drawingRoomWindows, annualCases, annualRun, passage, openCourt, yardStore, hallChimney, libraryScreen, libraryPartition, displayRack, readingTable, libraryCase, westStack, courtLevel, firstFloor, groundFloor, storey, studyDoor, studyWidth, wingWidth } from './country-house-plan.js';
 
 const walnut=wood(0x57301f), oak=wood(0x926043), ebony=wood(0x321c17), brass=0xd5ab61;
 const brassFinish:Finish={surface:'gilt',colour:brass};
@@ -1290,6 +1290,21 @@ export function furnishHouse(parent:T.Group,grain?:T.Texture,windows?:ReadonlyMa
 					break;
 				}
 				case 'Hall': {
+					const dropX=bayDrop.east-w,dropZ=bayDrop.north-s,bulb=bayDrop.height;
+					const ceiling=wallPlate-.18, gallery=bulb+.125;
+					part(brassFinish,dropX,ceiling-.024,dropZ,.16,.056,.16,turned);
+					part(ebony,dropX,(ceiling+gallery)/2,dropZ,.012,ceiling-gallery,.012,turned);
+					part(brassFinish,dropX,gallery,dropZ,.13,.085,.13,turned);
+					part(linen,dropX,bulb,dropZ,.32,.29,.32,globe);
+					part(brassFinish,dropX,bulb-.15,dropZ,.038,.038,.038,turned);
+					for(const fitting of bayBrackets) {
+						const x=fitting.east-w,z=fitting.north-s,back=fitting.back-s,y=fitting.height;
+						part(brassFinish,x,y-.17,back,.12,.215,.035,oval);
+						part(brassFinish,x,y-.17,(back+z)/2,.028,.028,back-z);
+						part(brassFinish,x,y-.12,z,.052,.13,.052,turned);
+						part(brassFinish,x,y-.081,z,.113,.035,.113,turned);
+						part(linen,x,y,z,.183,.18,.183,globe);
+					}
 					rug(5,3.6,3.4,5.66);
 					// Round pedestal table in the bowed window, as in the hall photographs.
 					part(0xffffff,5,0.013,-1.0,1.3,1.3,1,penumbra,0,0,-Math.PI/2);

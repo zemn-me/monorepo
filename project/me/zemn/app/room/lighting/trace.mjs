@@ -48,6 +48,7 @@ for(const [r,room] of rooms.entries()) {
 		bits[extraOffset+i]=primaryOffset+1+i-room[14];
 	}
 }
+const observatory=buildObservatory(modellingWorkshop(scene));
 const tracer=fixtureTracer({
 	scene,
 	toGrid:p=>new T.Vector3(p.z-houseOrigin.z,p.y,p.x-houseOrigin.x),
@@ -82,7 +83,6 @@ const {hearth:fireplace}=await buildStudyFittings(hearth,[],gallery,null,undefin
 // The summer front hangs shut only while the fire is out.
 fireplace.advance(true,1,{draw:0,heat:0,leanX:0,leanZ:0});
 hearth.finishStaticMeshes();
-const observatory=buildObservatory(modellingWorkshop(scene));
 placeAroundStudy(observatory.room);
 fittings.add(observatory.room);
 const emitters=[];
@@ -102,7 +102,7 @@ function collect(light) {
 fittings.traverse(collect);
 hearthScene.traverse(collect);
 process.stdout.write(bakeFixtureVisibility({tracer,grid:fixtureGrid,sources,bits,spans}));
-studyScene.add(hearthScene);
+studyScene.add(hearthScene,observatory.room);
 // Lamp housings are emitters. The fireback, walls, floors and chimney are
 // occluders; the luminous coals must not enclose their own light source.
 const lampTracer=fixtureTracer({scene,toGrid:p=>new T.Vector3(p.z-houseOrigin.z,p.y,p.x-houseOrigin.x),
@@ -160,4 +160,4 @@ for(const wall of stairWalls) {
 	}
 	process.stdout.write(Buffer.from(samples.buffer));
 }
-process.stdout.write(bakeRoomReturn(tracer,diffuseGrid,rooms,windowData,fixtureData));
+process.stdout.write(bakeRoomReturn(lampTracer,diffuseGrid,rooms,windowData,fixtureData));
