@@ -1,7 +1,8 @@
 import * as T from 'three';
+import { flushSeconds } from './synthesis.js';
 import type { StudyAudio } from './room-audio.js';
 
-export function plumbing(sound:StudyAudio, water:T.Mesh|undefined, pull:T.Mesh) {
+export function plumbing(sound:StudyAudio, water:T.Mesh|undefined, pull:T.Mesh, bowl:T.Vector3) {
 	const taps: {stream:T.Mesh; outlet:number; basin:boolean; close:()=>void}[]=[];
 	const resting=pull.position.y;
 	let flushTime=0, stopFlush:(()=>void)|undefined;
@@ -26,11 +27,12 @@ export function plumbing(sound:StudyAudio, water:T.Mesh|undefined, pull:T.Mesh) 
 		taps.push({stream,outlet,basin,close});
 	}
 	pull.userData.useFitting=()=>{
-		if (flushTime>0) return;
-		flushTime=3.8;
+		if (flushTime>0) return true;
+		flushTime=flushSeconds;
 		const point=pull.getWorldPosition(new T.Vector3());
 		sound?.switchSound(point,true);
-		stopFlush=sound?.runningWater(point,0.52);
+		stopFlush=sound?.cisternFlush(pull.parent!.localToWorld(bowl.clone()));
+		return true;
 	};
 	function closeBath() {
 		for(const tap of taps)if(!tap.basin)tap.close();
@@ -42,8 +44,8 @@ export function plumbing(sound:StudyAudio, water:T.Mesh|undefined, pull:T.Mesh) 
 	function advance(dt:number) {
 		if (flushTime>0) {
 			flushTime=Math.max(0,flushTime-dt);
-			pull.position.y=resting-0.068*Math.sin(Math.min(1,(3.8-flushTime)/0.6)*Math.PI);
-			if (!flushTime) { stopFlush?.(); stopFlush=undefined; }
+			pull.position.y=resting-0.068*Math.sin(Math.min(1,(flushSeconds-flushTime)/0.6)*Math.PI);
+			if (!flushTime) stopFlush=undefined;
 		}
 		let flow=0;
 		for(const tap of taps)if(!tap.basin && tap.stream.visible)flow+=0.05;

@@ -500,6 +500,10 @@ export function createStudyAudio() {
 		cupboardHinge:(key:object,pos:Point,speed:number,opening:boolean,mass:number)=>doorHinge(key,pos,speed,opening,mass,'cupboard'),
 		windowHinge:(key:object,pos:Point,speed:number,opening:boolean,mass:number)=>doorHinge(key,pos,speed,opening,mass,'window'),
 		hood,
+		cisternFlush(pos:Point) {
+			const voice=play(['cisternFlush'],pos,soundLevels.flush);
+			return ()=>voice?.stop();
+		},
 		runningWater,
 		lockedDrawer,
 		switchSound,

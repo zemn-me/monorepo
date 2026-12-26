@@ -3,7 +3,7 @@ import { sashTransmission } from './train-propagation.js';
 import { seededRandom } from '#root/ts/math/random/seeded.js';
 import { expect, test } from '@jest/globals';
 import { soundLevels, sourceGain } from './sound-levels.js';
-import { createStudyWalker, sampleRate } from './synthesis.js';
+import { cisternFlush, createStudyWalker, sampleRate } from './synthesis.js';
 
 // Cascade the six real poles of the A-weighting curve using a bilinear
 // transform. Normalize at 1 kHz, then meter the loudest 125 ms of the sound.
@@ -126,4 +126,16 @@ test('robins sing before the tits arrive and after the chaffinch falls silent', 
 	expect(birdActivity('robin',dusk,calm)).toBeGreaterThan(0);
 	expect(birdActivity('chaffinch',dusk,calm)).toBe(0);
 	expect(birdActivity('robin',{...dawn,daylightHours:0},calm)).toBe(0);
+});
+
+test('the cistern flush has a sustained wash followed by a quiet siphon break',()=>{
+	const levels=[];
+	for(let i=0;i<5;i++) {
+		const pcm=cisternFlush(),gain=sourceGain(soundLevels.flush);
+		levels.push(meterSound(pcm,gain));
+		const wash=meterSound(pcm.subarray(2*sampleRate,4*sampleRate),gain);
+		const tail=meterSound(pcm.subarray(6*sampleRate),gain);
+		expect(wash-tail).toBeGreaterThan(7);
+	}
+	expect(Math.abs(levels.sort((a,b)=>a-b)[2]!-soundLevels.flush.targetDbA)).toBeLessThan(3);
 });
