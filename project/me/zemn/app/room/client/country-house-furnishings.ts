@@ -9,7 +9,7 @@ import { caseDrawer, slideOnRunners } from './case-drawer.js';
 import { cutHellebores } from './cut-hellebores.js';
 import { drawerChest, folioStand, linenPress } from './house-casework.js';
 import { roseHanging, drawingRoomWorsted, foldedTowel, towelling, foldedTravellingRug, featherPillow, gatheredBolster, buttonedBack, counterpane, stuffedCushion, paintLandscape } from './house-textiles.js';
-import { bayBrackets, bayBulbs, bayDrop, bayTable, stairLights, hearthLamp, hearthMount, pendantRun, tableShade, tableLamps } from './house-lighting.js';
+import { bayBrackets, bayBulbs, bayDrop, bayTable, stairBracketReach, stairLights, hearthLamp, hearthMount, pendantRun, tableShade, tableLamps } from './house-lighting.js';
 import { fitServiceRoom, pantryLabels, wood, type Finish } from './service-rooms.js';
 import { paintHouseCarpet, runner, type HouseCarpet } from './house-carpets.js';
 import * as T from 'three';
@@ -1202,12 +1202,13 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 				case 'Stair':
 					rug(balconyRunner.east-w,balconyRunner.north-s,balconyRunner.width,balconyRunner.length,
 						'roseRunner',stairBalconyHeight,balconyRunner.thickness);
-					for(const [i,[x,y,z]] of stairLights.entries()) {
-						const back=i===0 ? 0.235 : 0.256;
-						part(brassFinish,x-(i>0 ? 0 : back/2),y-0.19,z+(i>0 ? back/2 : 0),
-							i>0 ? 0.023 : back,0.022,i>0 ? back : 0.023);
-						part(brassFinish,x-(i>0 ? 0 : back),y-0.19,z+(i>0 ? back : 0),
-							i>0 ? 0.107 : 0.034,0.22,i>0 ? 0.034 : 0.107,oval);
+					for(const [x,y,z,wall] of stairLights) {
+						const reach=stairBracketReach(x,z,wall);
+						const dx=wall==='west' ? -reach : 0, dz=wall==='north' ? reach : 0;
+						part(brassFinish,x+dx/2,y-.19,z+dz/2,
+							wall==='west' ? reach : .023,.022,wall==='north' ? reach : .023);
+						part(brassFinish,x+dx,y-.19,z+dz,
+							wall==='west' ? .034 : .107,.22,wall==='north' ? .034 : .107,oval);
 						part(brassFinish,x,y-0.148,z,0.036,0.139,0.036,turned);
 						part(brassFinish,x,y-0.089,z,0.131,0.044,0.131,turned);
 						part(linen,x,y,z,0.193,0.206,0.193,roomGlobe);
