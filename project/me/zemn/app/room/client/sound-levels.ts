@@ -58,6 +58,8 @@ export const soundLevels = {
 	openingHinge: level(39,-14.2),
 	doorRelease: level(45,-22.1),
 	doorSeat: level(54,-24.1),
+	// Ring-on-pole pull. The field recording has no absolute SPL calibration.
+	curtain: level(39, -33),
 	drawerSlide: level(39, -24),
 	drawerClose: level(51, -24.3),
 	drawerOpen: level(45, -24.3),

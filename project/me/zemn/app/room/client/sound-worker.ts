@@ -8,6 +8,7 @@ type OneShot =
 	| [name: 'step', ...args: Parameters<ReturnType<typeof synth.createStudyWalker>>]
 	| [name: 'tap', material: Parameters<typeof synth.surfaceTap>[0]]
 	| [name: 'tapWater', layer:synth.WaterLayer, span:number]
+	| [name: 'curtain', stroke: Parameters<typeof synth.curtainDraw>[0]]
 	| [name: 'paper', duration: number]
 	| [name: 'book', grams: number, landing: boolean]
 	| [name: 'clock' | 'switch', alternate: boolean]
@@ -34,6 +35,7 @@ function render(request: Exclude<SoundRequest, ['train', rate: number]>) {
 		case 'step': return [walk(request[1], request[2], request[3])];
 		case 'tap': return [synth.surfaceTap(request[1])];
 		case 'tapWater': return [synth.tapWater(request[1],request[2])];
+		case 'curtain': return [synth.curtainDraw(request[1])];
 		case 'paper': return [synth.pageTurn(request[1])];
 		case 'book': return [synth.binding(request[1], request[2])];
 		case 'doorHardware': return [synth.doorHardware(request[1],request[2],request[3],request[4])];

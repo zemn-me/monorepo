@@ -612,13 +612,13 @@ test('the curtain folds clear a full campaign bookcase and the swing of its cupb
 			expect(bounds.intersectsBox(bookcaseBounds)).toBe(false);
 		}
 	}
-	expect(advanceCurtains(1)).toEqual([0, 0]);
+	expect(advanceCurtains(20)).toEqual([0, 0]);
 	// The walkable strip between the bureau and west wall crosses the cloth.
 	expect(blocksVisitor(2.66, 0.5)).toBe(true);
 	expect(blocksVisitor(2.76, 0.5)).toBe(true);
 	expect(blocksVisitor(2.66, 2.7)).toBe(false);
 	for (const index of [1, 3]) curtainTargets[index]!.userData.toggleCurtain();
-	expect(advanceCurtains(1)).toEqual(studyWindows.map(window => window.width));
+	expect(advanceCurtains(20)).toEqual(studyWindows.map(window => window.width));
 	for (const bay of bays) {
 		const targets: T.Object3D[] = [];
 		const advance = fitRegisterCabinet(workshop, targets, {
@@ -1980,7 +1980,7 @@ test('either curtain panel draws its pair across the glass and updates just that
 	expect(gap()).toBeGreaterThan(0);
 	expect(gap()).toBeLessThan(initial);
 	const before=new Map(interior.curtainOpenings);
-	expect(advance(.8)).toBe(false);
+	expect(advance(20)).toBe(false);
 	expect(gap()).toBeCloseTo(0);
 	const changed=[...before].filter(([window,value])=>interior.curtainOpenings.get(window)!==value);
 	expect(changed).toHaveLength(1);
@@ -1989,7 +1989,7 @@ test('either curtain panel draws its pair across the glass and updates just that
 	const records=lighting.texture.updateRanges.map(({start})=>start+3);
 	expect(records.length).toBeGreaterThan(0);
 	expect(records.filter(i=>lighting.texture.image.data![i]===0).length).toBeGreaterThanOrEqual(2);
-	expect(fabric.userData.operate()(1)).toBe(false);
+	expect(fabric.userData.operate()(20)).toBe(false);
 	expect(gap()).toBeCloseTo(initial);
 	expect(records.every(i=>Math.abs(lighting.texture.image.data![i]!)>0)).toBe(true);
 });

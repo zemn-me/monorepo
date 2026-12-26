@@ -1,11 +1,11 @@
-import { Spring } from './spring.js';
+import { CurtainMotion, type CurtainSound } from './curtain-motion.js';
 import { shell, studyWindows, windowHead } from './room-dimensions.js';
 import type { Wind } from './wind.js';
 import { soundsLike } from './contact-material.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
 
-export function hangCurtains(workshop: SceneWorkshop, targets: T.Object3D[], keyboardHost?: HTMLElement) {
+export function hangCurtains(workshop: SceneWorkshop, targets: T.Object3D[], keyboardHost?: HTMLElement, sound?: CurtainSound) {
 	const { mat, dark, brass, cylinder, cube, sphere, surface } = workshop;
 	// The rods project far enough to let the hanging cloth clear the sill noses.
 	const poleY = windowHead + 0.102, poleZ = 0.358, heading = poleY - 0.044;
@@ -68,6 +68,7 @@ export function hangCurtains(workshop: SceneWorkshop, targets: T.Object3D[], key
 		const button = switches?.ownerDocument.createElement('button');
 		function toggle() {
 			closed = !closed;
+			motion.pull(closed, !!reducedMotion?.matches, frame.localToWorld(new T.Vector3(0,poleY,poleZ)), sound);
 			button?.setAttribute('aria-pressed', String(closed));
 		}
 		if (button) {
@@ -263,7 +264,7 @@ export function hangCurtains(workshop: SceneWorkshop, targets: T.Object3D[], key
 			}
 		}
 		placeCarriers(0);
-		const motion=new Spring();
+		const motion=new CurtainMotion(Math.max(...slides.map(s => Math.abs(s.drawn-s.parked))), heading-hem);
 		return (dt: number, wind: Wind, area: number) => {
 			const still = reducedMotion?.matches;
 			if (still) pressure = 0;
@@ -276,7 +277,7 @@ export function hangCurtains(workshop: SceneWorkshop, targets: T.Object3D[], key
 				panel.morphTargetInfluences![1] = pressure * (0.76 + 0.24 * Math.sin(phase + i * 1.7));
 			});
 			motion.aim(Number(closed),still);
-			if (travel !== Number(closed)) motion.advance(dt,20);
+			if (travel !== Number(closed)) motion.step(dt);
 			const next=motion.value;
 			if (next !== travel) {
 				travel = next;

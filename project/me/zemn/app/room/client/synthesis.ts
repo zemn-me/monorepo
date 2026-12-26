@@ -835,3 +835,29 @@ export function tapWater(layer:WaterLayer,span:number) {
 	}
 	return finish(out.subarray(0,end));
 }
+
+// Ring-on-pole reference: freesound.org/people/shelbyshark/sounds/521218/
+// The spectrogram separates short metallic bands near 1.8 and 8.9 kHz
+// from a low, continuous sliding noise. Space contacts by travel so their
+// cadence follows the same spring as the cloth, including during reversals.
+export function curtainDraw({remaining, velocity, frequency}: import('./curtain-motion.js').CurtainStroke) {
+	const out = samples(8 / frequency + .12);
+	const rate = velocity - frequency * remaining;
+	let low = 0, cloth = 0, nextContact = between(.015,.05);
+	for (let i = 0; i < out.length; i++) {
+		const t = i / sampleRate;
+		const speed = (velocity - frequency * rate * t) * Math.exp(-frequency * t);
+		const strength = Math.min(1.5, Math.abs(speed));
+		low += .024 * (between(-1,1) - low);
+		cloth += .026 * (low - cloth);
+		out[i] = out[i]! + cloth * strength * 1.25;
+		nextContact -= Math.abs(speed) / sampleRate;
+		if (nextContact > 0) continue;
+		nextContact = between(.03,.12);
+		// Gathering brings neighbouring rings together; drawing them apart is quieter.
+		const strike = Math.sqrt(strength) * between(.045,.09) * (speed < 0 ? 1.15 : .85);
+		contact(out,t,strike,.018,3400);
+		impact(out,t,[[between(1750,1900),.012,.55],[between(8750,9100),.009,.8]],strike);
+	}
+	return out;
+}

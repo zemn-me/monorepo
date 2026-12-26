@@ -494,6 +494,16 @@ export function createStudyAudio() {
 	function doorHardware(pos:Point,closing:boolean,width:number,energy:number,mass:number) {
 		play(['doorHardware',closing,width,energy,mass],pos,closing ? soundLevels.doorSeat : soundLevels.doorRelease);
 	}
+	function curtain(pos:Point, stroke:import('./curtain-motion.js').CurtainStroke) {
+		const voice=play(['curtain',stroke],pos,soundLevels.curtain,1,1,ctx?.currentTime);
+		if(voice && ctx) {
+			const context=ctx;
+			return () => {
+				voice.volume.gain.setTargetAtTime(0,context.currentTime,.008);
+				voice.stop(context.currentTime+.04);
+			};
+		}
+	}
 	function hood(pos: Point, opening: boolean) {
 		if (opening) switchSound(pos, false);
 	}
@@ -571,7 +581,7 @@ export function createStudyAudio() {
 		paper,
 		book,
 		drawer,
-		hinge, doorHardware,
+		hinge, doorHardware, curtain,
 		hood,
 		cisternFlush(pos:Point) {
 			const voice=play(['cisternFlush'],pos,soundLevels.flush);
