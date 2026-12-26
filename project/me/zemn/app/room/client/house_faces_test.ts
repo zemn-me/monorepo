@@ -727,9 +727,15 @@ test('every open house grate kindles and extinguishes on the study heating deman
 		fire.advance(true,1,draught);
 		expect(flame.visible).toBe(true);
 		expect(fire.source.intensity).toBeGreaterThan(0);
+		expect(fire.spill.intensity).toBeCloseTo(.75*fire.source.intensity);
+		fire.setOpen(false);
+		expect(fire.spill.intensity).toBe(0);
+		fire.setOpen(true);
+		expect(fire.spill.intensity).toBeGreaterThan(0);
 		fire.advance(false,3,draught);
 		expect(flame.visible).toBe(false);
 		expect(fire.source.intensity).toBe(0);
+		expect(fire.spill.intensity).toBe(0);
 	}
 });
 
