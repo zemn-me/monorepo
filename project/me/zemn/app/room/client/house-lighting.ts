@@ -211,7 +211,7 @@ export function diffuseTransportShader(packedRow:number,installed:boolean,bakeLe
 			ivec3 cell=min(a+ivec3(i&1,(i>>1)&1,(i>>2)&1),b);
 			vec3 w=mix(1.-f,f,high);
 			int v=int(shadowRecord(${bakeLength-diffuseGrid.width*diffuseGrid.height*diffuseGrid.depth}+cell.x+${diffuseGrid.width}*(cell.y+${diffuseGrid.height}*cell.z)));
-			result+=w.x*w.y*w.z*vec2(float(v&65535)/65535.,float((v>>16)&127)/127.);
+			result+=w.x*w.y*w.z*vec2(unpackHalf2x16(uint(v)).x,float((v>>16)&127)/127.);
 		}
 		return result;` : 'return vec2(0.,1.);'}
 	}

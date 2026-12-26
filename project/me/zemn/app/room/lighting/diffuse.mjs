@@ -1,7 +1,7 @@
 import { hallBayPlanes } from '../client/country-house-plan.js';
 import { electricFittings } from '../client/period-bulbs.js';
 import { roofLamps, tableLampPower } from '../client/house-lighting.js';
-import { Vector3 } from 'three';
+import { DataUtils, Vector3 } from 'three';
 
 // Deterministic equal-area samples of incoming surface radiance. The field
 // is isotropic. Direct light keeps its full-resolution normal and shadow.
@@ -20,9 +20,55 @@ function visible(tracer,start,end) {
 	return !tracer.blocked((distance-0.001)**2);
 }
 
+// Cycles' default maximum is four diffuse reflections (twelve total for
+// paths mixing diffuse, glossy and transmission events). Each probe samples
+// incident light; the shader still evaluates the receiving surface itself.
+const diffuseBounces=4;
+
+function cosineHemisphere(normal,u,v) {
+	const tangent=new Vector3();
+	if(Math.abs(normal.y)<.9) tangent.set(0,1,0);
+	else tangent.set(0,0,1);
+	tangent.cross(normal).normalize();
+	const bitangent=new Vector3().crossVectors(normal,tangent);
+	const radius=Math.sqrt(u), angle=2*Math.PI*v;
+	return tangent.multiplyScalar(radius*Math.cos(angle))
+		.addScaledVector(bitangent,radius*Math.sin(angle))
+		.addScaledVector(normal,Math.sqrt(1-u));
+}
+
+export function diffusePath(tracer,firstHit,lamps,random,maxBounces=diffuseBounces) {
+	let hit=firstHit, throughput=1, radiance=0;
+	const delta=new Vector3();
+	for(let depth=0;hit && depth<maxBounces;depth++) {
+		// Cosine sampling cancels the Lambertian cosine/pi against its PDF.
+		throughput*=hit.albedo;
+		if(throughput===0) break;
+		const origin=hit.point.clone().addScaledVector(hit.normal,.004);
+		for(const {centre,kind,power} of lamps) {
+			delta.subVectors(centre,origin);
+			const squared=delta.lengthSq();
+			if(squared<1e-10) continue;
+			delta.multiplyScalar(1/Math.sqrt(squared));
+			const cosine=delta.dot(hit.normal);
+			if(cosine<=0 || !visible(tracer,origin,centre)) continue;
+			const intensity=kind===6 ? tableLampPower(-delta.y) : power;
+			const near=kind===6 || kind===0 ? .14 : kind===2 || kind===1 ? .094 : .87;
+			radiance+=throughput*cosine*intensity/(near+squared);
+		}
+		if(depth+1<maxBounces) hit=tracer.surface(origin,cosineHemisphere(hit.normal,random(),random()),Infinity);
+	}
+	return radiance;
+}
+
 export function bakeRoomReturn(tracer,grid,rooms,windows,fixtures) {
 	const field=new Int32Array(grid.width*grid.height*grid.depth);
-	const at=new Vector3(), delta=new Vector3();
+	const at=new Vector3();
+	let seed=0;
+	function random() {
+		seed=(Math.imul(1664525,seed)+1013904223)>>>0;
+		return (seed+.5)/4294967296;
+	}
 	// Every surface can reflect any fixed fitting it can see, including
 	// fittings across room boundaries. Switched lights retain their depth maps.
 	const lamps=roofLamps.map(p=>({centre:new Vector3(p.east,p.height,p.north),kind:2,power:electricFittings.bracket.intensity}));
@@ -49,17 +95,7 @@ export function bakeRoomReturn(tracer,grid,rooms,windows,fixtures) {
 				if(!room && direction.y>0) visibleArea++;
 				continue;
 			}
-			hit.point.addScaledVector(hit.normal,0.004);
-			for(const {centre:lamp,kind,power} of lamps) {
-				delta.subVectors(lamp,hit.point);
-				const distance=delta.length();
-				const cosine=delta.dot(hit.normal)/Math.max(0.001,distance);
-				if (cosine>0 && visible(tracer,hit.point,lamp)) {
-					const intensity=kind===6 ? tableLampPower(-delta.y/distance) : power;
-					const near=kind===6 || kind===0 ? .14 : kind===2 || kind===1 ? .094 : .87;
-					reflected+=hit.albedo*cosine*intensity/(near+distance*distance);
-				}
-			}
+			reflected+=diffusePath(tracer,hit,lamps,random);
 		}
 		if(!room) totalArea=directions.length/2;
 		for(let i=room?.[12] ?? 0;i<(room?.[13] ?? 0);i++) {
@@ -73,8 +109,8 @@ export function bakeRoomReturn(tracer,grid,rooms,windows,fixtures) {
 			totalArea+=area;
 		}
 		const sky=totalArea ? visibleArea/totalArea : 0;
-		const bounce=Math.min(1,reflected/directions.length);
-		field[x+grid.width*(y+grid.height*z)]=(1<<23)|(Math.round(127*sky)<<16)|Math.round(65535*bounce);
+		const bounce=reflected/directions.length;
+		field[x+grid.width*(y+grid.height*z)]=(1<<23)|(Math.round(127*sky)<<16)|DataUtils.toHalfFloat(bounce);
 	}
 	return Buffer.from(field.buffer);
 }

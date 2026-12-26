@@ -80,9 +80,11 @@ ts_project(
 js_test(
     name = "depth_test",
     data = [
+        ":diffuse_mjs",
         ":fixture-depth.bin",
         "//:node_modules/three",
         "//project/me/zemn/app/room/client",
+        "//project/me/zemn/app/room/lighting/baker:visibility_mjs",
     ],
     entry_point = "depth_test.mjs",
 )
@@ -95,7 +97,12 @@ bazel_lint(
 js_library(
     name = "depth_test_mjs",
     srcs = ["depth_test.mjs"],
-    deps = ["//project/me/zemn/app/room/client"],
+    deps = [
+        "//:node_modules/three",
+        "//project/me/zemn/app/room/client",
+        "//project/me/zemn/app/room/lighting:diffuse_mjs",
+        "//project/me/zemn/app/room/lighting/baker:visibility_mjs",
+    ],
 )
 
 js_library(

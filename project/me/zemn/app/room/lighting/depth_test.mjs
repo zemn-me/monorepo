@@ -1,3 +1,6 @@
+import { BoxGeometry, DataUtils, Group, Mesh, MeshStandardMaterial, Vector3 } from 'three';
+import { fixtureTracer } from './baker/visibility.mjs';
+import { diffusePath } from './diffuse.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { tableLampPower, chamberLight, diffuseGrid, fixtureGrid as g, stairWalls, stairWallWords, stairWallScale } from '../client/house-lighting.js';
@@ -5,6 +8,34 @@ import { firstFloor, groundFloor, storey, tower, washroomPlans } from '../client
 import { localLampRecords, lampRange, lampMapSize, orbitSamples } from '../client/baked-local-lights.js';
 import { chimneyBreast, shell } from '../client/room-dimensions.js';
 import { estateLamps } from '../client/estate-lanterns.js';
+
+// Three baffles interrupt the direct connection from each of the first
+// three reflection points to the source. Only the fourth wall sees it.
+{
+	const scene=new Group();
+	const material=new MeshStandardMaterial({color:0xcccccc});
+	function slab(x,z,width,length) {
+		const mesh=new Mesh(new BoxGeometry(width,2,length),material);
+		mesh.position.set(x,0,z);
+		scene.add(mesh);
+	}
+	slab(1.05,1.5,.1,8);
+	slab(-1.05,1.5,.1,8);
+	for(const [x,z] of [[.5,1.5],[-.5,2],[.5,2.5]]) slab(x,z,.16,.16);
+	const tracer=fixtureTracer({scene});
+	const hit=tracer.surface(new Vector3(),new Vector3(1,0,0),Infinity);
+	const lamp={centre:new Vector3(0,0,3),kind:4,power:1};
+	function trace(lamps,depth) {
+		// On alternating walls tangent points along +Z then -Z.
+		const samples=[.2,0,.2,.5,.2,0];
+		let i=0;
+		return diffusePath(tracer,hit,lamps,()=>samples[i++],depth);
+	}
+	assert.equal(trace([lamp],3),0,'An occluded path must stay dark through three reflections');
+	const fourth=trace([lamp]);
+	assert.ok(fourth>0,'The four-bounce default must transport light around the baffles');
+	assert.ok(Math.abs(trace([lamp,lamp])-2*fourth)<1e-12,'Fixed lights must add linearly');
+}
 
 const data=readFileSync(new URL('./fixture-depth.bin',import.meta.url));
 const atlas=new Int32Array(data.buffer,data.byteOffset,data.length/4);
@@ -69,7 +100,7 @@ assert.ok(field.every(v=>v & (1<<23)),'Unvisited probe in the surveyed house vol
 function sampleRoom(x,y,z) {
 	const cell=Math.floor(x)-diffuseGrid.west+diffuseGrid.width*(Math.floor(y)-diffuseGrid.bottom+diffuseGrid.height*(Math.floor(z)-diffuseGrid.south));
 	const packed=field[cell];
-	return {bounce:(packed&65535)/65535,sky:((packed>>>16)&127)/127};
+	return {bounce:DataUtils.fromHalfFloat(packed&65535),sky:((packed>>>16)&127)/127};
 }
 // Check the plan independently of the list of rooms that own pendants.
 function assertCovered(name,x,y,z) {
@@ -94,7 +125,7 @@ assert.ok(sampleRoom(18,1,3).bounce>0,'The projecting bay must receive a diffuse
 const [east,height,north]=sources[primaryOffset+stair];
 const under=sampleRoom(east,height-4,north);
 const beside=sampleRoom(east-1,height-4,north);
-assert.ok(beside.bounce>0 && beside.bounce<0.12 && under.bounce<beside.bounce,'Expected only a modest one-bounce return under the flight: '+JSON.stringify(under));
+assert.ok(beside.bounce>0 && beside.bounce<0.12 && under.bounce<beside.bounce,'Expected only a modest diffuse return under the flight: '+JSON.stringify(under));
 assert.ok(under.sky<1,'The treads should obscure part of the stair window');
 
 // Each stairwell must have penumbrae and fine shadow detail within the
