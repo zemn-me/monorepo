@@ -999,14 +999,15 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 
 			}
 			function panelling(span:number) {
-				const n=Math.ceil(span/0.572),pitch=span/n;
+				const chamber=level===1;
+				const n=Math.ceil(span/(chamber ? .34 : .572)),pitch=span/n;
 				part(walnut,0,0.36,0,span,0.7,0.038);
 				for(let i=0;i<n;i++) {
 					const x=(i+0.5)*pitch-span/2;
 					part(oak,x,0.38,0.02,pitch-0.055,0.496,0.033,eased);
 					part(walnut,x,0.38,0.042,pitch-0.1,0.45,0.022,eased);
 				}
-				for(const y of [0.063,0.665,0.703]) part(oak,0,y,0.04,span,y<0.1 ? 0.108 : 0.034,y===0.703 ? 0.105 : 0.065,eased);
+				for(const y of [0.063,0.665,0.703]) part(oak,0,y,0.04,span,y<0.1 ? 0.108 : 0.034,y===0.703 ? (chamber ? .124 : .105) : .065,eased);
 			}
 			if(name==='Library'||name==='Drawing room') {
 				if(name==='Drawing room') {

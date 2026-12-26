@@ -2368,7 +2368,10 @@ test('touching exposed plaster on each storey and its adjoining woodwork selects
 	const gallery=(passage+gardenFront)/2;
 	expect(finishAt(-eastWing+.4,storey+1.6,gallery,-1,0)).toBe('plaster');
 	expect(finishAt(-eastWing+.4,storey+.861,gallery,-1,0)).toBe('wood');
+	// The guest-room picture rail bridges the door head on both faces.
+	for(const side of [-1,1]) expect(finishAt(-5,storey+2.47,hallDepth+side*.25,0,-side)).toBe('wood');
 	expect(finishAt(-tower.east,attic.floor+1.6,attic.north,1,0)).toBe('plaster');
+	expect(finishAt(-tower.east,attic.floor+.5,attic.north-.3,1,0)).toBe('wood');
 });
 
 test('both boot press pulls open the picked leaf and the meeting stiles reseat',()=>{

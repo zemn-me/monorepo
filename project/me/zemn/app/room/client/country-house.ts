@@ -1,3 +1,4 @@
+import { hangChamberPaper } from './chamber-paper.js';
 import { privacyGlass } from './privacy-glass.js';
 import { oakLeafMass } from './door-mechanics.js';
 import { soundsLike } from './contact-material.js';
@@ -31,6 +32,7 @@ export const gritNoise=`
 `;
 
 interface Finishes {
+	wallPaper?: T.Texture | undefined;
 	facing: T.MeshStandardMaterial;
 	walnut?: T.Texture | undefined;
 	brick: T.MeshStandardMaterial;
@@ -40,7 +42,7 @@ interface Finishes {
 	iron: T.MeshStandardMaterial;
 }
 
-export function buildCountryHouse(garden: T.Group, { walnut, slate, stone, joinery, iron, facing, brick }: Finishes, ground:(east:number,north:number)=>number=()=>-0.78,bake?:HouseBake) {
+export function buildCountryHouse(garden: T.Group, { wallPaper, walnut, slate, stone, joinery, iron, facing, brick }: Finishes, ground:(east:number,north:number)=>number=()=>-0.78,bake?:HouseBake) {
 	const house = new T.Group();
 	house.name = 'Little Thakeham';
 	house.rotation.y = Math.PI/2;
@@ -277,11 +279,12 @@ export function buildCountryHouse(garden: T.Group, { walnut, slate, stone, joine
 	for(const [name,color] of Object.entries({
 		'Drawing room':0x96a493,'Library':0xe4cda5,'Dining room':0x9a7358,
 		'Guest room':0xb1b5a0,'East bedroom':0xb2bfc3,Nursery:0xe0ccac,
+		Landing:0xcabb9e,'Book passage':0xcabb9e,'Stair gallery':0xcabb9e,
 		'Dressing room':0xc8b99f,Kitchen:0xe1d7bc,Scullery:0xd4ddcc,
 		'Servants’ hall':0xd5bea1,Pantry:0xded7c0,Linen:0xe6dbc8,
 	})) distemper.set(name,new T.MeshStandardMaterial({color}));
 	// Mottling in limewash is fixed in world space across adjacent panels.
-	for(const finish of [lime,...distemper.values()]) {
+	for(const [room,finish] of [[undefined,lime] as const,...distemper.entries()]) {
 		soundsLike(finish,'plaster');
 		finish.customProgramCacheKey=()=> 'limewash';
 		finish.onBeforeCompile=shader=>{
@@ -292,6 +295,7 @@ export function buildCountryHouse(garden: T.Group, { walnut, slate, stone, joine
 				diffuseColor.rgb*=0.95+0.1*gritNoise(coat*3.6)+0.19*tooth*(gritNoise(coat*61.)-0.5);
 			`);
 		};
+		if(wallPaper) hangChamberPaper(finish,wallPaper,room);
 	}
 	const damask=new T.MeshStandardMaterial({color:0x8b644a,roughness:0.86,side:T.DoubleSide});
 	const linenCurtains=[curtainFabric(0x73513c),curtainFabric(0x898e68),curtainFabric(0x596f65)];
@@ -1301,6 +1305,29 @@ export function buildCountryHouse(garden: T.Group, { walnut, slate, stone, joine
 				}
 			}
 		} else course(facing,(base+shoulder)/2,shoulder-base,span,1.1);
+		// The upper bedrooms and nursery see a plastered chimney breast.
+		// Line its front and returns only up to the inner face of the gable.
+		const gableBreast=z===gableFront-.47, nurseryBreast=x===hallWidth && z===5.9;
+		if(gableBreast || nurseryBreast) {
+			const room=nurseryBreast ? 'Nursery' : x<axis ? 'Guest room' : 'East bedroom';
+			const paper=distemper.get(room)!;
+			const face=(gableBreast ? z : x)-.55;
+			const wall=gableBreast ? gableFront-.32 : hallWidth-.32;
+			const along=gableBreast ? x : z;
+			function breast(m:T.Material,y:number,h:number,depth:number,thickness:number) {
+				box(m,gableBreast ? along : face-depth,y,gableBreast ? face-depth : along,
+					gableBreast ? span+2*depth+thickness : thickness,h,gableBreast ? thickness : span+2*depth+thickness);
+				for(const side of [-1,1]) {
+					const end=along+side*(span/2+depth);
+					const start=face-depth+thickness/2, mid=(start+wall)/2;
+					box(m,gableBreast ? end : mid,y,gableBreast ? mid : end,
+						gableBreast ? thickness : wall-start,h,gableBreast ? wall-start : thickness);
+				}
+			}
+			breast(paper,(storey+plate)/2,plate-storey,.005,.01);
+			breast(oak,storey+.085,.17,.021,.025);
+			breast(lime,storey+2.49,.06,.022,.036);
+		}
 		// Fold the apron over the downhill tiles and turn it up
 		// against the breast. Each wing straddles two opposing pitches.
 		if(z===11.8) {
