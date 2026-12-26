@@ -1,3 +1,4 @@
+import { bedsideLamp, bedsidePattern, nightstandTop } from './bedside-lamps.js';
 import { soundsLike } from './contact-material.js';
 import type { houseGrates } from './grate-fire.js';
 import { slideOnRunners } from './case-drawer.js';
@@ -866,10 +867,18 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 					part(brassFinish,x+0.19,0.023,z,0.11,0.013,0.095);
 					part(ebony,x+0.19,0.05,z,0.046,0.046,0.046);
 				}
+				const pattern=bedsidePattern(name);
+				if(pattern) {
+					// The flex crosses the tabletop from the base to its grommet.
+					part(ebony,x+.085,nightstandTop+.007,z,.17,.008,.008);
+					const model=bedsideLamp(pattern);
+					model.position.set(-x,nightstandTop,z);
+					room.add(model);
+					return;
+				}
 				part(0xffffff,x,0.762,z,0.417,0.417,1,contact,0,0,-Math.PI/2);
 				part(brassFinish,x,0.78,z,0.24,0.04,0.24,lampBase);
-				const bedside=name==='Nursery' && x<4;
-				part({surface:'glaze',colour:bedside ? claret : blue},x,0.924,z,bedside ? 0.151 : 0.225,0.268,bedside ? 0.151 : 0.225,ceramicLamp);
+				part({surface:'glaze',colour:blue},x,0.924,z,0.225,0.268,0.225,ceramicLamp);
 				for(const [y,size] of [[0.808,0.117],[1.047,0.098],[1.096,0.411],[1.375,0.253]] as const)
 					part(brassFinish,x,y,z,size,0.167,size,rim);
 				part(brassFinish,x,1.09,z,0.035,0.24,0.035,turned);
@@ -1692,7 +1701,7 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 					for(const x of [2.2,5.9]) {
 						bed(x,depth-1.84,1.04);
 						const nightstand=x+(x<4 ? -0.918 : 0.918);
-						table(nightstand,depth-1.44,0.64,0.58);
+						for(const offset of [-.918,.918]) table(x+offset,depth-1.44,.64,.58);
 						// Painted stacking rings beside the bear and a spare sailboat by the blue bed.
 						const toy=nightstand+0.211;
 						if(x<4) {
@@ -1814,7 +1823,7 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 						const x=width/2+1.32*side;
 						table(x,depth-1.55,0.63,0.56);
 						if(side<0) {
-							const bedside=depth-1.55;
+							const bedside=depth-1.55-.09;
 							const note=fitting('Bedside correspondence',x,0,bedside,()=>{
 								part(linen,x-0.076,0.764,bedside,0.216,0.006,0.301,box,0.13);
 								part(name==='Guest room' ? claret : moss,x-0.076,0.768,bedside+0.102,0.026,0.002,0.026,turned);

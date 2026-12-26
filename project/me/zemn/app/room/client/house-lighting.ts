@@ -1,3 +1,4 @@
+import { bedsidePattern, bedsidePatterns, nightstandTop } from './bedside-lamps.js';
 import { caustics, reed } from './reed-optics.js';
 import { estateLamps } from './estate-lanterns.js';
 import { electricFittings } from './period-bulbs.js';
@@ -55,9 +56,9 @@ export function tableLamps(name:string,width:number,depth:number):readonly (read
 		case 'Book passage':return [[1.16,depth/2-0.68]];
 		case 'Corridor':return [[26.2-wingWidth,0.65],[33.91-wingWidth,0.65]];
 		case 'Landing':return [[26.2,0.65],[33.91,0.65]];
-		case 'Nursery':return [[1.282,depth-1.44],[6.818,depth-1.44]];
+		case 'Nursery':return [1.282,3.118,4.982,6.818].map(x=>[x,depth-1.44] as const);
 		case 'Guest room':
-		case 'East bedroom':return [[width/2+1.32,depth-1.55]];
+		case 'East bedroom':return [[width/2-1.32-.16,depth-1.55+.15],[width/2+1.32,depth-1.55]];
 		default:return [];
 	}
 }
@@ -329,8 +330,9 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 				hearthLamp.height*(west ? hearthMount.westHeight : 1),
 				s+(west ? westStack.north : hearthMount.diningCentre)+side*hearthLamp.span*(west ? hearthMount.westScale : 1),2);
 		}
+		const bedside=bedsidePattern(name);
 		for(const [u,v] of tableLamps(name,e-w,n-s))
-			fixtureData.push(w+u,baseHeight+tableShade.centre,s+v,name==='Book passage' ? 3 : 6);
+			fixtureData.push(w+u,baseHeight+(bedside ? nightstandTop+bedsidePatterns[bedside].filament : tableShade.centre),s+v,bedside==='fairyLight' ? 5 : name==='Book passage' ? 3 : 6);
 		rooms.push([w,s,e,n,baseHeight,high,(name==='Hall' || name==='Stair' ? electricFittings.hall : electricFittings.opal).intensity,hall ? 1 : name==='Back stair' ? -3 : name==='Dining room' ? -1 : name==='Drawing room' || name==='East bedroom' ? -2 : 0,
 			firstEast,baseHeight+height,firstNorth,1,
 			firstWindow,windowData.length/8,firstFixture,fixtureData.length/4,
