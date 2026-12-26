@@ -895,8 +895,10 @@ export function buildCountryHouse(garden: T.Group, { wallPaper, walnut, slate, s
 		const hip=!across && gradient===roofProfile.gardenPitch;
 		// Keep courses aligned across the pieces cut around the flue.
 		const tiles = new T.MeshStandardMaterial({map:slate.map});
-		tiles.customProgramCacheKey=()=> 'clay-'+across+'-'+gradient;
+		tiles.customProgramCacheKey=()=> 'coursed-clay';
+		const tileCourse=new T.Vector3(across ? 0 : 1, 2.24*Math.sin(angle), across ? 1 : 0);
 		tiles.onBeforeCompile=shader=>{
+			shader.uniforms.tileCourse={value:tileCourse};
 			// Discolouration from different firings and patches of lichen
 			// extend over several courses, independent of the repeating bond.
 			shader.fragmentShader=`
@@ -956,7 +958,7 @@ export function buildCountryHouse(garden: T.Group, { wallPaper, walnut, slate, s
 				diffuseColor.rgb*=mix(vec3(1.),vec3(0.48,0.57,0.44),damp*(0.58+0.42*age))*(1.-0.29*smoke*(0.74+0.38*age));
 				diffuseColor.rgb*=mix(vec3(0.71,0.79,0.82),vec3(1.21,1.13,1.04),age);
 			`);
-			shader.vertexShader=shader.vertexShader.replace('#include <uv_vertex>',`
+			shader.vertexShader='uniform vec3 tileCourse;\n'+shader.vertexShader.replace('#include <uv_vertex>',`
 				#include <uv_vertex>
 				vec4 tile=vec4(position,1.);
 				#ifdef USE_INSTANCING
@@ -964,7 +966,7 @@ export function buildCountryHouse(garden: T.Group, { wallPaper, walnut, slate, s
 				#endif
 				vec3 roofPoint=(modelMatrix*tile).xyz;
 				roofPoint=${surveyGLSL("roofPoint")};
-				vMapUv=vec2(roofPoint.${across?'z':'x'}/3.36,roofPoint.y/${2.24*Math.sin(angle)});
+				vMapUv=vec2(dot(roofPoint.xz,tileCourse.xz)/3.36,roofPoint.y/tileCourse.y);
 			`);
 		};
 		tiles.userData.exposed=true;
