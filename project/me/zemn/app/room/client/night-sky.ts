@@ -8,6 +8,17 @@ import { brightStars } from '#root/project/me/zemn/app/room/sky/bright-stars.js'
 
 const planets = [Body.Mercury, Body.Venus, Body.Mars, Body.Jupiter, Body.Saturn];
 
+// Clear-sky direct normal illuminance in lux. Krisciunas & Schaefer (1991),
+// eq. 20, gives illuminance in foot-candles at the mean orbital distances.
+// Surface incidence is applied by the renderer; horizontal lux is this times sin(altitude).
+export function lunarIlluminance(sineAltitude:number, phaseDegrees:number, observerKm:number, sunAU:number) {
+	if(sineAltitude<=0) return 0;
+	const altitude=Math.asin(Math.min(1,sineAltitude))*180/Math.PI;
+	const airMass=1/(sineAltitude+.50572*(6.07995+altitude)**-1.6364);
+	const magnitude=3.84+.026*phaseDegrees+4e-9*phaseDegrees**4+.16*airMass;
+	return 10.7639*10**(-.4*magnitude)*(384400/observerKm)**2/sunAU**2;
+}
+
 // The astronomy library uses north, west, zenith. The room uses west, up, north.
 export function localSky(date: Date, latitude: number, longitude: number, yaw=0) {
 	const time = MakeTime(date);
@@ -28,10 +39,12 @@ export function localSky(date: Date, latitude: number, longitude: number, yaw=0)
 	const solarRadius = 695700 / (KM_PER_AU * solar.length());
 	const pole = RotationAxis(Body.Moon, time).north;
 	const moonNorth = new T.Vector3(pole.x, pole.y, pole.z).applyMatrix3(horizon);
-	const moonSun = solar.clone().sub(moon).normalize();
+	const moonSun = solar.clone().sub(moon);
+	const sunMoonAU=moonSun.length();
+	moonSun.normalize();
 	const moonRadius = 1737.4 / (KM_PER_AU * moon.length());
 	return {
-		horizon, solarRadius, solar: solar.normalize(), moonRadius, moonSun, moonNorth, moon: moon.normalize(),
+		horizon, sunMoonAU, solarRadius, solar: solar.normalize(), moonRadius, moonSun, moonNorth, moon: moon.normalize(),
 		planets: planets.map(body => ({
 			direction: equatorial(body).normalize(), magnitude: Illumination(body, time).mag,
 		})),
@@ -74,7 +87,7 @@ function directionTrack(from: T.Vector3, to: T.Vector3) {
 export function nightSky(yaw=0) {
 	const uniforms = {
 		horizon: {value: new T.Matrix3()}, moon: {value: new T.Vector3()}, moonRadius: {value: 0},
-		moonNorth: {value: new T.Vector3()}, scintillationTime: {value: 0},
+		lunarLux: {value: 0}, sunMoonAU: {value: 1}, moonNorth: {value: new T.Vector3()}, scintillationTime: {value: 0},
 		moonSun: {value: new T.Vector3()}, solar: {value: new T.Vector3()}, solarRadius: {value: 0}, solarVisibility: {value: 1},
 		stellarGain: {value: 1}, night: {value: 0}, cloud: {value: 0}, drift: {value: 0}, pixelRatio: {value: 1},
 		meteorHead: {value: new T.Vector3()}, meteorTail: {value: new T.Vector3()}, meteorLight: {value: 0},
@@ -111,15 +124,14 @@ export function nightSky(yaw=0) {
 				return mix(hash(k),hash(k+vec2(0.,1.)),f*f*(3.-2.*f))-.5;
 			}
 			attribute float magnitude; attribute vec3 tint;
-			uniform mat3 horizon; uniform vec3 moon; uniform float moonRadius,night,pixelRatio,stellarGain;
+			uniform mat3 horizon; uniform vec3 moon; uniform float moonRadius,lunarLux,night,pixelRatio,stellarGain;
 			varying vec3 starColour; varying float intensity;
 			void main(){
 				vec3 d=horizon*position;
 				float clearSky=1.-cloudCover(cloudField(d));
 				float airMass=1./max(.1,d.y);
 				float extinction=.16*(airMass-1.);
-				float phase=.5-.5*dot(moon,normalize(solar));
-				float glare=phase*max(moon.y,0.)*(.4+2.*pow(max(0.,dot(d,moon)),16.));
+				float glare=(lunarLux/.27)*max(moon.y,0.)*(.4+2.*pow(max(0.,dot(d,moon)),16.));
 				float apparent=magnitude+extinction+glare-2.5*log2(stellarGain)/log2(10.);
 				intensity=night*clearSky*smoothstep(0.,.09,d.y)*step(moonRadius,length(d-moon));
 				intensity*=1.1*exp2(-.56*(apparent-1.))*(1.-smoothstep(6.7,7.8,apparent));
@@ -181,6 +193,7 @@ export function nightSky(yaw=0) {
 			});
 			const solarRadius = prior ? uniforms.solarRadius.value : sky.solarRadius;
 			const moonRadius = prior ? uniforms.moonRadius.value : sky.moonRadius;
+			const startSunMoonAU=prior ? uniforms.sunMoonAU.value : sky.sunMoonAU;
 			const planetTracks = sky.planets.map(({direction: end, magnitude}, i) => ({
 				at: directionTrack(prior ? direction.fromBufferAttribute(positions, count+i).normalize() : end, end),
 				fromMagnitude: prior ? magnitudes.getX(count+i) : magnitude,
@@ -192,6 +205,10 @@ export function nightSky(yaw=0) {
 				for (const track of tracks) track.at(mix, track.out).applyQuaternion(orientation);
 				uniforms.solarRadius.value = T.MathUtils.lerp(solarRadius, sky.solarRadius, mix);
 				uniforms.moonRadius.value = T.MathUtils.lerp(moonRadius, sky.moonRadius, mix);
+				uniforms.sunMoonAU.value=T.MathUtils.lerp(startSunMoonAU,sky.sunMoonAU,mix);
+				const phase=Math.acos(T.MathUtils.clamp(-uniforms.moon.value.dot(uniforms.moonSun.value),-1,1));
+				uniforms.lunarLux.value=lunarIlluminance(uniforms.moon.value.y,T.MathUtils.radToDeg(phase),
+					1737.4/uniforms.moonRadius.value,uniforms.sunMoonAU.value);
 				uniforms.solarVisibility.value = visibleSun(uniforms.solarRadius.value, uniforms.moonRadius.value,
 					uniforms.solar.value.distanceTo(uniforms.moon.value));
 				planetTracks.forEach((track, i) => {

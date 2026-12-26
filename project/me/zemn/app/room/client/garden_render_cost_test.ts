@@ -238,7 +238,7 @@ test('a snow shower casts daylight shadows and loses its solar beam at night', (
 	const date=new Date('2026-01-08T12:00:00Z');
 	const zone='Europe/London';
 	const location={zone,season:getSeason(date,zone)};
-	function beam(time:'Noon'|'Midnight', weather:'Snow'|'Clear') {
+	function beam(time:'Noon'|'Midnight', weather:'Snow'|'Clear'|'Overcast') {
 		const climate=studyClimate.state(date,location,time,weather);
 		showClimate(garden,climate,date,sun,sky);
 		return sun.intensity;
@@ -247,7 +247,8 @@ test('a snow shower casts daylight shadows and loses its solar beam at night', (
 	const snowy=beam('Noon','Snow');
 	expect(snowy).toBeGreaterThan(clear*0.1);
 	expect(snowy).toBeLessThan(clear*0.5);
-	expect(beam('Midnight','Snow')).toBe(0);
+	expect(beam('Midnight','Snow')).toBeLessThan(.3);
+	expect(beam('Midnight','Overcast')).toBe(0);
 });
 
 test('hidden house interiors submit no room fittings, on arrival or after a visit', () => {
@@ -1194,6 +1195,20 @@ test('the visible night sky lights the pasture and condenser independently of th
 	illuminate('2026-06-15T12:00Z','Clear');
 	expect(dome.material.uniforms.day!.value).toBe(1);
 	for (const outdoor of uniforms) expect(outdoor.daylight!.value).toBe(1);
+});
+
+test('the clear night beam comes from the visible Moon at its calculated illuminance',()=>{
+	const {garden,scene}=plantedGarden();
+	const date=new Date('2026-01-03T00:00Z');
+	const climate=studyClimate.state(date,{zone:'Europe/London',season:getSeason(date,'Europe/London')},'Local','Clear');
+	const light=new T.DirectionalLight();
+	showClimate(garden,climate,date,light);
+	const dome=scene.getObjectByName('Solar sky') as T.Mesh<T.BufferGeometry,T.ShaderMaterial>;
+	const sky=dome.material.uniforms;
+	expect(sky.moon!.value.y).toBeGreaterThan(.5);
+	expect(light.intensity).toBeGreaterThan(.1);
+	expect(light.intensity).toBeCloseTo(sky.lunarLux!.value,6);
+	expect(light.position.clone().sub(light.target.position).normalize().distanceTo(sky.moon!.value)).toBeLessThan(1e-6);
 });
 
 test('the shadow light tracks the solar disc halfway from summer noon to midnight', () => {

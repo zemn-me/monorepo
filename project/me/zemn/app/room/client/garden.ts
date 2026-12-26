@@ -1750,7 +1750,7 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 			depthWrite: false,
 			uniforms,
 			vertexShader: `varying vec3 sight; void main(){sight=position;vec4 p=projectionMatrix*vec4(mat3(viewMatrix)*position,1.);gl_Position=p.xyww;}`,
-			fragmentShader: `varying vec3 sight;uniform vec3 solar,nightSky,sunColor;uniform float day,warm,beam,night,solarRadius,solarVisibility,moonRadius,meteorLight;
+			fragmentShader: `varying vec3 sight;uniform vec3 solar,nightSky,sunColor;uniform float day,warm,beam,night,solarRadius,solarVisibility,moonRadius,lunarLux,meteorLight;
 		uniform vec3 moon,moonSun,moonNorth,meteorHead,meteorTail;
 		uniform sampler2D lunarAlbedo;
 		${cloudShader}
@@ -1793,7 +1793,7 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 		float clearSky=1.-cover;
 		// The near sides of clouds scatter ambient and lunar light. Use the
 		// same patch of cloud that attenuates each star behind it.
-		float moonlight=max(0.,moon.y)*(.5-.5*dot(moon,moonSun));
+		float moonlight=max(0.,moon.y)*lunarLux/.27;
 		vec3 cloudGlow=vec3(.012,.013,.015)*(.6+.8*field+2.*moonlight);
 		vec3 light=mix(nightSky+cover*cloudGlow,sky,day);
 		// Project the visible lunar hemisphere and light its surface from the Sun.
@@ -1951,29 +1951,36 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 			uniforms.beam.value =
 				w.direct * T.MathUtils.smoothstep(direction.y, 0, 0.012);
 			uniforms.drift.value = ((date.getTime() / 3600000) % 4096) * 0.09;
-			sun.position
-				.copy(sun.target.position)
-				.addScaledVector(direction, 14);
-			sun.intensity = 4 * uniforms.beam.value * uniforms.solarVisibility.value;
+			// Reuse the shadowed directional light after sunset. Keep the Sun's
+			// true position and colour on the sky dome throughout twilight.
+			const moonlit=direction.y<=0 && uniforms.lunarLux.value>0;
+			const beamDirection=moonlit ? uniforms.moon.value : direction;
+			sun.position.copy(sun.target.position).addScaledVector(beamDirection,14);
+			if(moonlit) {
+				const transmission=1-T.MathUtils.smoothstep(w.cloud,.23,.78);
+				const twilight=1-T.MathUtils.smoothstep(direction.y,-.10,0);
+				sun.intensity=uniforms.lunarLux.value*transmission*twilight;
+				sun.color.setRGB(1,1,1);
+			} else sun.intensity=4*uniforms.beam.value*uniforms.solarVisibility.value;
 			glare.update(uniforms.beam.value*uniforms.solarVisibility.value);
 			// The registered light needs a complete comparison texture even in
 			// darkness. Once allocated, its depth only matters under direct sun.
 			if (sun.intensity === 0 && gardenSun.shadow.map) {
 				gardenSun.shadow.needsUpdate = false;
 				shadowLeafCover = undefined;
-			} else if (shadowDirection.distanceToSquared(direction) > 0.000004 || shadowSeason !== w.season || shadowLeafCover!==w.leafCover) {
-				gardenSun.position.copy(gardenSun.target.position).addScaledVector(direction, 52);
+			} else if (shadowDirection.distanceToSquared(beamDirection) > 0.000004 || shadowSeason !== w.season || shadowLeafCover!==w.leafCover) {
+				gardenSun.position.copy(gardenSun.target.position).addScaledVector(beamDirection, 52);
 				gardenSun.shadow.needsUpdate = true;
 				shadowSeason = w.season;
 				shadowLeafCover=w.leafCover;
-				shadowDirection.copy(direction);
+				shadowDirection.copy(beamDirection);
 			}
 			// A broad sun behind thin cloud softens the penumbra on the
 			// drive and lawn alike. Sample the same stored depth map.
 			const haze=T.MathUtils.smoothstep(w.cloud,0.08,0.72);
 			gardenSun.shadow.radius=0.42+7.3*haze;
 			gardenSun.shadow.intensity=1-0.48*haze;
-			gardenSolar.value.copy(direction);
+			gardenSolar.value.copy(beamDirection);
 			beamColour.value.copy(sun.color).multiplyScalar(sun.intensity / Math.PI);
 			daySky.value = w.daylight * (0.50 + 0.28 * w.cloud);
 			nightSky.value.setRGB(0.012, 0.018, 0.032).multiplyScalar(1 - 0.35 * w.cloud);
@@ -2052,7 +2059,7 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 				Math.round(w.cloud * 30),
 			].join('/');
 			if (refreshProbe && previousProbe !== key) {
-				probeSun.position.copy(direction);
+				probeSun.position.copy(beamDirection);
 				probeSun.intensity = sun.intensity;
 				probeSun.color.copy(sun.color);
 				probeSky.color.copy(skyLight.color);
