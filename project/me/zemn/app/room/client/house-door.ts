@@ -2,6 +2,30 @@ import { doorMechanics, type HingeLeaf, type HingeMaterial } from './door-mechan
 import { Spring } from './spring.js';
 import * as T from 'three';
 
+// Adapted from Algernon Grant's late Victorian solid brass lavatory plate, AG426.
+// Widen the plate for the single-line inscription, retaining its 45 mm height.
+export function bathroomPlateFace(ctx: CanvasRenderingContext2D, width:number, height:number) {
+	ctx.fillStyle='#fff';
+	ctx.fillRect(0,0,width,height);
+	ctx.fillStyle='#352c23';
+	ctx.font='bold 58px Georgia, serif';
+	ctx.textAlign='center';
+	ctx.textBaseline='middle';
+	ctx.fillText('BATHROOM',width/2,height/2+2,width*.79);
+	for(const [x,angle] of [[21,.45],[width-21,-.71]] as const) {
+		ctx.save();
+		ctx.translate(x,height/2);
+		ctx.rotate(angle);
+		ctx.beginPath();
+		ctx.arc(0,0,7,0,2*Math.PI);
+		ctx.strokeStyle='#aa946c';
+		ctx.lineWidth=2;
+		ctx.stroke();
+		ctx.fillRect(-6,-1,12,2);
+		ctx.restore();
+	}
+}
+
 // Turned brass rose, spindle and grip. The mounting face is at z = 0.
 export function turnedDoorKnob() {
 	const section = [

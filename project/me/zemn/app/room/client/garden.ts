@@ -72,6 +72,7 @@ export interface GardenSurfaces {
 	fixtureDepth?: Int32Array;
 	walnut?: T.Texture;
 	wallPaper?: T.Texture;
+	bathroomPlate?: T.Texture;
 	grass: T.Texture;
 	fields: T.Texture;
 	hay: T.Texture;
@@ -239,7 +240,7 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 			const point=libraryPoint(east,north);
 			const at=onEstate(point.x,point.z);
 			return pastureHeight(at.x,at.z);
-		},surfaces.walnut,surfaces.houseBake,surfaces.wallPaper);
+		},surfaces.walnut,surfaces.houseBake,surfaces.wallPaper,surfaces.bathroomPlate);
 	// Opaque walls screen the partitions from both library windows.
 	interior.visible=false;
 	// Three updates matrices even under invisible groups, including during

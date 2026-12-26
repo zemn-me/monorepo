@@ -33,6 +33,7 @@ export const gritNoise=`
 
 interface Finishes {
 	wallPaper?: T.Texture | undefined;
+	bathroomPlate?: T.Texture | undefined;
 	facing: T.MeshStandardMaterial;
 	walnut?: T.Texture | undefined;
 	brick: T.MeshStandardMaterial;
@@ -42,7 +43,7 @@ interface Finishes {
 	iron: T.MeshStandardMaterial;
 }
 
-export function buildCountryHouse(garden: T.Group, { wallPaper, walnut, slate, stone, joinery, iron, facing, brick }: Finishes, ground:(east:number,north:number)=>number=()=>-0.78,bake?:HouseBake) {
+export function buildCountryHouse(garden: T.Group, { wallPaper, bathroomPlate, walnut, slate, stone, joinery, iron, facing, brick }: Finishes, ground:(east:number,north:number)=>number=()=>-0.78,bake?:HouseBake) {
 	const house = new T.Group();
 	house.name = 'Little Thakeham';
 	house.rotation.y = Math.PI/2;
@@ -1963,7 +1964,7 @@ export function buildCountryHouse(garden: T.Group, { wallPaper, walnut, slate, s
 		}
 		batchRigidParts(bay);
 	}
-	const interior=buildHousePartitions(house, lime, oak, walnut, windows,bake ? group=>installPartitions(group,bake) : undefined);
+	const interior=buildHousePartitions(house, lime, oak, walnut, windows,bake ? group=>installPartitions(group,bake) : undefined,bathroomPlate);
 	interior.add(...windowDressings);
 	if(bake) interior.userData.chamberPartitions.visibility=bake.visibility;
 	const localEye=new T.Vector3(), lastEye=new T.Vector3(Infinity,Infinity,Infinity);
