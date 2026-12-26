@@ -48,6 +48,8 @@ export function raisedDoorPanel(width:number,height:number) {
 	return panel;
 }
 
+const latchContact=new WeakMap<T.Object3D,()=>number>();
+
 // The bevel rides over the keeper lip as the leaf closes. Both plates are
 // open around the bolt so the edge hardware reads correctly from the hall.
 export function fitDoorLatch(leaf:T.Group,frame:T.Object3D,dx:number,dz:number,height:number,metal:T.Material,swing:number,offsetX=0,offsetZ=0) {
@@ -101,19 +103,43 @@ export function fitDoorLatch(leaf:T.Group,frame:T.Object3D,dx:number,dz:number,h
 	if(approachSide<0) lip.rotation.x=Math.PI;
 	lip.position.z=approachSide*.0155;
 	keeper.add(lip);
+	// Draw the bolt in plan in the same coordinates as the strike. The long
+	// projection is on the trailing side. The diagonal brass face therefore
+	// looks into the jamb as the door swings shut, even from fully open.
+	const halfWidth=.006, projection=.015, heel=.002;
 	const bevel=new T.Shape();
-	bevel.moveTo(-.003,-.006);
-	bevel.lineTo(.011,-.006);
-	bevel.lineTo(.011,-.003);
-	bevel.lineTo(.002,.006);
-	bevel.lineTo(-.003,.006);
+	bevel.moveTo(-.003,-approachSide*halfWidth);
+	bevel.lineTo(heel,-approachSide*halfWidth);
+	bevel.lineTo(projection,approachSide*halfWidth);
+	bevel.lineTo(-.003,approachSide*halfWidth);
 	bevel.closePath();
 	const tongue=new T.Mesh(new T.ExtrudeGeometry(bevel,{depth:.015,bevelEnabled:false}),metal);
-	tongue.geometry.rotateX(-Math.PI/2);
-	tongue.geometry.translate(0,-.0075,0);
-	if(approachSide<0) tongue.rotation.x=Math.PI;
+	tongue.geometry.rotateX(Math.PI/2);
+	tongue.geometry.translate(0,.0075,0);
 	tongue.name='Spring latch bolt';
 	edge.add(tongue);
+
+	const ray=new T.Raycaster(),origin=new T.Vector3(),direction=new T.Vector3(),centre=new T.Vector3();
+	const hits:T.Intersection[]=[];
+	latchContact.set(tongue,()=>{
+		edge.updateWorldMatrix(true,false);
+		keeper.updateWorldMatrix(true,true);
+		// Only sample the bevel during the last few centimetres of closure.
+		if(origin.setFromMatrixPosition(edge.matrixWorld).distanceToSquared(
+			centre.setFromMatrixPosition(keeper.matrixWorld))>.08**2) return 0;
+		direction.set(1,0,0).transformDirection(edge.matrixWorld);
+		let travel=0;
+		for(let i=0;i<=8;i++) {
+			const t=i/8, nose=heel+(projection-heel)*t;
+			origin.set(-.005,0,approachSide*halfWidth*(2*t-1)).applyMatrix4(edge.matrixWorld);
+			ray.set(origin,direction);
+			ray.far=.005+nose;
+			hits.length=0;
+			ray.intersectObjects(keeper.children,false,hits);
+			if(hits.length) travel=Math.max(travel,ray.far-hits[0]!.distance);
+		}
+		return travel;
+	});
 	return keeper;
 }
 
@@ -203,15 +229,18 @@ export function hangDoor(leaf:T.Group, dx:number, dz:number, swing:number, mass:
 	const point=new T.Vector3();
 	const inverse=new T.Matrix4(), pose=new T.Matrix4();
 	const bolt=leaf.getObjectByName('Spring latch bolt');
+	const closingTravel=bolt && latchContact.get(bolt);
+	let opening=false;
 	const door={
-		leaf, study, mechanics:hinge.mechanics, toggle:hinge.toggle,
+		leaf, study, mechanics:hinge.mechanics, toggle(){opening=hinge.toggle();return opening;},
 		get ajar(){return hinge.ajar;},
 		latchPoint: new T.Vector3(dx,1,dz),
 		advance(dt:number,contact?:HingeContact,sound?:HingeSound){
 			const moving=hinge.advance(dt,sound,contact);
 			if(bolt) {
 				const fraction=hinge.progress;
-				bolt.position.x=-.012*Math.min(1,fraction/.025)*(1-T.MathUtils.smoothstep(fraction,.06,.18));
+				bolt.position.x=opening ? -.015*Math.min(1,fraction/.025)*(1-T.MathUtils.smoothstep(fraction,.06,.18))
+					: -(closingTravel?.() ?? 0);
 			}
 			leaf.updateWorldMatrix(true,false);
 			return moving;
