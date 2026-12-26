@@ -7,6 +7,7 @@ import { rainExposure, type HearthDraught, type Wind } from './wind.js';
 import type { ContactMaterial } from './contact-material.js';
 import { shell, studyWindows } from './room-dimensions.js';
 import type { Climate } from './weather.js';
+import { hingePitch, type HingeLeaf } from './door-mechanics.js';
 import { createRoomAcoustics, type Point } from './room-acoustics.js';
 import { sampleRate, type WalkingMaterial } from './synthesis.js';
 import { audioBuffer, createSoundRenderer } from './sound-renderer.js';
@@ -423,7 +424,7 @@ export function createStudyAudio() {
 		}
 	}
 	const hinges=new Map<object,{voice:NonNullable<ReturnType<typeof play>>;opening:boolean}>();
-	function doorHinge(key:object,pos:Point,speed:number,opening:boolean,mass:number,squeaky=false) {
+	function doorHinge(key:object,pos:Point,speed:number,opening:boolean,mass:number,leaf:HingeLeaf='door') {
 		if(!ctx) return;
 		const held=hinges.get(key);
 		let voice=held?.voice;
@@ -437,13 +438,13 @@ export function createStudyAudio() {
 			if(speed<.08) return;
 		}
 		if(!voice) {
-			const squeak=opening || squeaky;
+			const squeak=opening || leaf!=='door';
 			voice=play([squeak ? 'openingHinge' : 'hingeFriction'],pos,squeak ? soundLevels.openingHinge : soundLevels.doorHinge,0,1,undefined,true);
 			if(!voice) return;
 			hinges.set(key,{voice,opening});
 		}
 		voice.volume.gain.setTargetAtTime(Math.min(2,Math.sqrt((mass/45)*(speed/8))),ctx.currentTime,.014);
-		voice.source.playbackRate.setTargetAtTime(opening ? .96+.08*Math.min(1,speed/8) : .76+.32*Math.min(1.5,speed/8),ctx.currentTime,.018);
+		voice.source.playbackRate.setTargetAtTime(hingePitch(leaf,mass,speed,opening),ctx.currentTime,.018);
 	}
 	function doorHardware(pos:Point,closing:boolean,width:number,energy:number,mass:number) {
 		play(['doorHardware',closing,width,energy,mass],pos,closing ? soundLevels.doorSeat : soundLevels.doorRelease);
@@ -496,7 +497,8 @@ export function createStudyAudio() {
 		book,
 		drawer,
 		doorHinge, doorHardware,
-		cupboardHinge:(key:object,pos:Point,speed:number,opening:boolean,mass:number)=>doorHinge(key,pos,speed,opening,mass,true),
+		cupboardHinge:(key:object,pos:Point,speed:number,opening:boolean,mass:number)=>doorHinge(key,pos,speed,opening,mass,'cupboard'),
+		windowHinge:(key:object,pos:Point,speed:number,opening:boolean,mass:number)=>doorHinge(key,pos,speed,opening,mass,'window'),
 		hood,
 		runningWater,
 		lockedDrawer,

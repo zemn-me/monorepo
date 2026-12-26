@@ -1,18 +1,27 @@
 import { Spring } from './spring.js';
 import * as T from 'three';
 
+export type CasementSound = (leaf:object,pivot:T.Vector3,speed:number,opening:boolean,mass:number)=>void;
+
+// Four-millimetre glazing and a light iron perimeter, in kg.
+function glazedLeafMass(width:number,height:number) {
+	return 2500*.004*width*height + 7800*.016*.018*2*(width+height);
+}
+
 // One outward swing for both the study fittings and the other elevations.
-export function casementSwing(direction: number, setAngle: (angle: number) => void) {
+export function casementSwing(direction: number, width:number, height:number, worldPivot:()=>T.Vector3, setAngle: (angle: number) => void) {
 	const motion=new Spring();
+	const mass=glazedLeafMass(width,height);
 	let target=0;
 	return {
 		get ajar() { return motion.value !== 0 || target !== 0; },
 		toggle() { target = target === 0 ? direction * Math.PI * 0.485 : 0; },
-		advance(dt: number) {
+		advance(dt: number, sound?:CasementSound) {
 			if (motion.value === target) return false;
 			motion.aim(target);
 			const moving=motion.advance(dt,18);
 			setAngle(motion.value);
+			sound?.(motion,worldPivot(),Math.abs(motion.speed),direction*motion.speed>0,mass);
 			return moving;
 		},
 	};
@@ -20,10 +29,11 @@ export function casementSwing(direction: number, setAngle: (angle: number) => vo
 
 // The house draws the casements in spatial batches. Opening a light updates
 // just its glass, iron and catch in those batches, including their pick shapes.
-export function elevationCasement(pivot: T.Vector3, direction: number, width: number) {
+export function elevationCasement(pivot: T.Vector3, direction: number, width: number,height:number) {
 	const slots: {batch: T.InstancedMesh; index: number; closed: T.Matrix4}[] = [];
 	const rotation = new T.Matrix4(), placed = new T.Matrix4();
-	const swing = casementSwing(direction, angle => {
+	const point=new T.Vector3();
+	const swing = casementSwing(direction,width,height,()=>slots[0]!.batch.localToWorld(point.copy(pivot)), angle => {
 		rotation.makeRotationY(angle).setPosition(pivot);
 		for (const {batch,index,closed} of slots) {
 			batch.setMatrixAt(index, placed.multiplyMatrices(rotation, closed));

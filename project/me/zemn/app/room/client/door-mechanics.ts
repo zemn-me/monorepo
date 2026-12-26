@@ -15,3 +15,14 @@ export function doorMechanics(width:number,mass:number) {
 		impactEnergy:(angularSpeed:number)=>.5*inertia*angularSpeed**2,
 	};
 }
+
+export type HingeLeaf = 'door' | 'cupboard' | 'window';
+
+// A tonal approximation of the hinge and its mounting. A light iron
+// casement transmits more of the upper squeal than a heavy timber panel.
+export function hingePitch(leaf:HingeLeaf,mass:number,speed:number,opening:boolean) {
+	const mounting=leaf==='window' ? 1.32 : 1;
+	const loading=Math.max(.92,Math.min(1.24,(45/mass)**.12));
+	const friction=opening ? .96+.08*Math.min(1,speed/8) : .76+.32*Math.min(1.5,speed/8);
+	return mounting*loading*friction;
+}

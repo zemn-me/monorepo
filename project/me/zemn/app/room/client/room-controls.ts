@@ -605,7 +605,7 @@ export function createRoomControls({
 		if(hit.distance>2.5 || hit.instanceId===undefined) return;
 		const leaf:ElevationCasement=hit.object.userData.casementAt(hit.instanceId);
 		leaf.toggle();
-		movingFittings.set(leaf,leaf.advance);
+		movingFittings.set(leaf,dt=>leaf.advance(dt,sound?.windowHinge));
 		sound?.tap(hit.point,'metal');
 	}
 	function swing(door:HouseDoor,hit:T.Intersection) {
