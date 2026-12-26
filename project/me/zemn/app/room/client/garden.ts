@@ -419,9 +419,17 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 		const shift=west>5 && west<65 && Math.abs(north-lane)<2.8 ? lane+3.6-north : 0;
 		return {x:x+shift*c,z:z+shift*s};
 	}
+	// Deciduous standards beyond the north gate frame the view out from the
+	// porch. Register their trunks and seasonal crowns with the other trees.
+	const gateStandards=([[-4.6,38,1.7,1.35],[3.8,42.8,-0.6,1.52],[-9.5,45.2,0.28,1.18]] as const)
+		.map(([offset,north,yaw,size])=>{
+			const site=libraryPoint(axis+offset,north);
+			const {x,z}=onEstate(site.x,site.z);
+			return [x,z,yaw,size] as const;
+		});
 	const plantingSites = {
 		apple: [[-10.4,-19.8,1.3,0.86],[25,-2,-0.34,0.91]],
-		birch: [[7.3,-36,0.6,0.88],[8.0,-36.4,2.4,0.64],[-16,-47,2.4,0.62],[27,-29,1.3,0.81],[33,16,-1.5,0.74]],
+		birch: [...gateStandards,[7.3,-36,0.6,0.88],[8.0,-36.4,2.4,0.64],[-16,-47,2.4,0.62],[27,-29,1.3,0.81],[33,16,-1.5,0.74]],
 		spruce: [[-28,-52,1.8,0.91],[40,-14,0.6,0.69]],
 	} as const;
 	for (const species of ['apple','birch','spruce'] as const) {
@@ -1550,7 +1558,7 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 						diffuseColor.rgb*=1.+edgeFade*exposedFields*growth*vec3(0.45,0.32,0.17);
 					}
 					// Carry the gravel drive over the same triangles as the lawn so it
-					// follows the contours all the way from the turning circle to the gate.
+					// follows the contours all the way from the drive to the gate.
 					if (meadowGround.y>-32.0 && meadowGround.y<62.0) {
 						vec2 court=mat2(${Math.sin(siteYaw)},${Math.cos(siteYaw)},-${Math.cos(siteYaw)},${Math.sin(siteYaw)})*(meadowGround.xy-vec2(${court.x},${court.z}));
 						// The yard opens eastward onto a gravel return. Preserve the
@@ -1570,8 +1578,6 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 						float shoulder=1.-smoothstep(8.,31.,length(max(vec2(0.),limits)));
 						diffuseColor.rgb*=1.+shoulder*(0.37*grassGrain+0.075*warp.x);
 						diffuseColor.rgb=mix(diffuseColor.rgb,vec3(0.09,0.132,0.046)*lawnTone*fieldContact,yardGrass*exposedFields);
-						float turn=abs(length(court*vec2(0.74,1.0))-5.7)-1.74;
-						float porch=max(abs(court.x)-2.3,abs(court.y+3.4)-1.8);
 						// Pass through the central gate before turning west.
 						// Measure across one continuous centreline so verge and wheel
 						// wear never cross the joins between the straights and arc.
@@ -1579,10 +1585,10 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 						float lane=court.y-16.5+4.1*smoothstep(5.0,19.0,court.x)+0.10*max(0.0,court.x-19.0);
 						float across=elbow.y<0. && elbow.x<0. ? -court.x :
 							(elbow.x<0. ? length(elbow)-5.0 : lane);
-						float approach=max(abs(across)-1.58,max(4.5-court.y,court.x-65.0));
+						float approach=max(abs(across)-1.58,max(10.5-court.y,court.x-65.0));
 						float spur=max(abs(court.y+0.14*court.x)-1.35,max(-20.0-court.x,court.x+6.0));
 						float yard=max(abs(court.x+21.0)-2.8,abs(court.y-1.1)-2.4);
-						float edge=driveJunction(driveJunction(turn,porch),driveJunction(approach,driveJunction(spur,yard)));
+						float edge=driveJunction(approach,driveJunction(spur,yard));
 						// Keep stone positions on the ground. Fade subpixel grains to their
 						// mean before they can sparkle as the viewer moves.
 						vec2 courtMouth=vec2(55.95,27.);
@@ -1614,7 +1620,7 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 						float fine=gravelNoise(court*31.0)*(1.0-smoothstep(0.012,0.058,footprint));
 						float coarse=gravelNoise(court*16.0)*(1.0-smoothstep(0.05,0.18,footprint));
 						float drift=gravelNoise(court*1.8);
-						float wheel=min(abs(turn+1.02),min(abs(approach+0.86),abs(spur+0.68)));
+						float wheel=min(abs(approach+0.86),abs(spur+0.68));
 						wheel=min(wheel,abs(min(min(crossLane,returnLane),junction)+0.61));
 						edge+=0.083*warp.x+0.13*coarse;
 						float worn=(1.0-smoothstep(0.05,0.32,wheel+drift*0.12))*smoothstep(0.0,0.55,-edge);
@@ -1624,7 +1630,9 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 						float cover=1.0-smoothstep(-0.13,0.12,edge+0.21*coarse+0.13*drift);
 						diffuseColor.rgb=mix(diffuseColor.rgb,grit*vec3(0.77,0.65,0.52)*fieldContact,cover*exposedFields);
 						// The axial flag walk continues across the lawn to the gate.
-						float path=max(abs(court.x)-1.06,abs(court.y-4.1)-6.6);
+						float axial=max(abs(court.x)-1.06,abs(court.y-2.85)-7.85);
+						float crossWalk=max(abs(court.y-2.6)-0.87,abs(court.x)-15.9);
+						float path=min(axial,crossWalk);
 						vec2 course=vec2(court.x/0.71,court.y/0.58);
 						course.x+=0.5*mod(floor(course.y),2.);
 						vec2 flag=fract(course+0.013*coarse);
