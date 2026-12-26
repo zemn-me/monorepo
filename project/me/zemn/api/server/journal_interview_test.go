@@ -4,6 +4,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -44,8 +45,26 @@ func TestJournalInterview(t *testing.T) {
 	if !call("set_interview_place", interviewPlace{ID: id, Place: "Elsewhere"}, nil).IsError {
 		t.Fatal("overwrote saved place")
 	}
+	answer.ModelTime = ptr(time.Now().Add(-time.Hour).UTC().Truncate(time.Second))
 	call("append_interview_turn", answer, &receipt)
 	call("append_interview_turn", answer, &receipt)
+	fill := interviewTurnTime{ID: id, Number: 1, ModelTime: answer.ModelTime.Add(-time.Minute)}
+	call("set_interview_turn_time", fill, nil)
+	call("set_interview_turn_time", fill, nil)
+	conflict := fill
+	conflict.ModelTime = conflict.ModelTime.Add(time.Second)
+	if !call("set_interview_turn_time", conflict, nil).IsError {
+		t.Fatal("overwrote backfilled time")
+	}
+	conflict = fill
+	conflict.Number = 2
+	if !call("set_interview_turn_time", conflict, nil).IsError {
+		t.Fatal("overwrote submitted time")
+	}
+	conflict.Number = 3
+	if !call("set_interview_turn_time", conflict, nil).IsError {
+		t.Fatal("filled nonexistent turn")
+	}
 	if receipt.NextTurn != 3 {
 		t.Fatal("duplicated retry")
 	}
@@ -101,10 +120,13 @@ func TestJournalInterview(t *testing.T) {
 	if !entry.Conversation[0].SavedAt.Equal(entry.RecordedAt) || !entry.Conversation[1].SavedAt.After(entry.RecordedAt) {
 		t.Fatalf("expected each turn’s original save time: %+v", entry.Conversation)
 	}
+	if !equalInterviewModelTime(entry.Conversation[0].ModelTime, &fill.ModelTime) || !equalInterviewModelTime(entry.Conversation[1].ModelTime, answer.ModelTime) || entry.Conversation[2].ModelTime != nil {
+		t.Fatalf("original times: %+v", entry.Conversation)
+	}
 	record := entry.interviewRecord("test")
 	for i, turn := range entry.Conversation {
 		savedAt := record.Entry.Transcript[i].SavedAt
-		if turn.SavedAt.IsZero() || savedAt == nil || !savedAt.Equal(turn.SavedAt) {
+		if turn.SavedAt.IsZero() || savedAt == nil || !savedAt.Equal(turn.SavedAt) || !equalInterviewModelTime(record.Entry.Transcript[i].ModelTime, turn.ModelTime) {
 			t.Fatalf("turn %d timestamp: %+v", i+1, savedAt)
 		}
 	}
@@ -118,6 +140,9 @@ func TestJournalInterview(t *testing.T) {
 	reconnected := journalMCPCaller(t, again(client))
 	if !reconnected("set_interview_place", interviewPlace{ID: newInterview.ID, Place: "Elsewhere"}, nil).IsError {
 		t.Fatal("new grant located an existing interview")
+	}
+	if !reconnected("set_interview_turn_time", interviewTurnTime{ID: id, Number: 3, ModelTime: fill.ModelTime}, nil).IsError {
+		t.Fatal("new grant filled time")
 	}
 	var past journalMCPEntry
 	reconnected("get_journal_entry", journalMCPTranscriptArgs{ID: id}, &past)
