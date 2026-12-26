@@ -8,17 +8,17 @@ import { bathroomFinishes, lilyPanel } from './bathroom-finishes.js';
 import type { SceneWorkshop } from './scene-workshop.js';
 
 export function washroomAt(x:number,z:number,feet:number) {
-	for (const full of [true,false]) {
-		const {plan,floorHeight}=full ? washroomPlans.bathroom : washroomPlans.lavatory;
+	for (const inAttic of [true,false]) {
+		const {plan,floorHeight}=inAttic ? washroomPlans.bathroom : washroomPlans.lavatory;
 		if(Math.abs(feet-floorHeight)>0.05) continue;
 		const corner=libraryPoint(plan.west,plan.south);
 		if(x>=corner.x && x<=corner.x+plan.north-plan.south &&
-			z>=corner.z && z<=corner.z+plan.east-plan.west) return full ? 'Bath Room' : 'Lavatory';
+			z>=corner.z && z<=corner.z+plan.east-plan.west) return inAttic ? 'Bath Room' : 'Lavatory';
 	}
 }
 
-export function buildBathroom(w:SceneWorkshop,sound:StudyAudio = null, full=true) {
-	const {plan,height,floorHeight,basin,pendant,brackets,window}=full ? washroomPlans.bathroom : washroomPlans.lavatory;
+export function buildBathroom(w:SceneWorkshop,sound:StudyAudio = null, inAttic=true) {
+	const {plan,height,floorHeight,basin,pendant,brackets,window}=inAttic ? washroomPlans.bathroom : washroomPlans.lavatory;
 	const width=plan.east-plan.west, depth=plan.north-plan.south;
 	const {x:x0,z:z0}=libraryPoint(axis,(plan.north+plan.south)/2);
 	const tileHeight=1.28;
@@ -29,7 +29,7 @@ export function buildBathroom(w:SceneWorkshop,sound:StudyAudio = null, full=true
 	function clear(x:number,z:number) {
 		const u=z0-z, v=x-x0;
 		return Math.abs(u)<width/2-0.23 && Math.abs(v)<depth/2-0.23 &&
-			!(full && Math.abs(u)<1.17 && v>depth/2-1.18) &&
+			!(Math.abs(u)<1.17 && v>depth/2-1.18) &&
 			!(u< -width/2+0.75 && v<0.8) && !(u>width/2-0.34 && v> -0.82);
 	}
 	const room=new T.Group();
@@ -104,46 +104,46 @@ export function buildBathroom(w:SceneWorkshop,sound:StudyAudio = null, full=true
 	box(brass,width/2-.081,panelY,0,.013,1.19*scale,1.79*scale);
 	mesh(new T.PlaneGeometry(1.75*scale,1.15*scale),lilyPanel(w),width/2-.09,panelY,0).rotation.y=-Math.PI/2;
 
-	const side=-width/2, wc=full ? -0.93 : -0.73;
+	const side=-width/2, wc=inAttic ? -0.93 : -0.73;
 	const pull=ball(porcelain,side+0.246,1.15,wc+0.424,0.023,0.065,0.023);
-	const water=full ? mesh(new T.CircleGeometry(1,64),mat(0x88c4bd,{transparent:true,opacity:0.65,roughness:0.1}),0,0.22,0) : undefined;
+	const water=mesh(new T.CircleGeometry(1,64),mat(0x88c4bd,{transparent:true,opacity:0.65,roughness:0.1}),0,0.22,0);
 	const tubSpan=.876*Math.sqrt(2.12),basinSpan=.542*Math.sqrt(1.35);
 	const pipes=plumbing(sound,water,pull,new T.Vector3(side+0.432,0.4,wc));
 	const flow=mat(0xbbe3dc,{transparent:true,opacity:0.63});
-	if(water) {
-		// Cast iron roll-top. The two profiles meet on the underside of the lip.
-		const bathZ=back-0.58;
-		function tub(m:T.Material,profile:number[][]) {
-			const part=spindle(m,0,bathZ,profile);
-			part.scale.x=2.12;
-			return part;
-		}
-		tub(enamel,[[0,0.15],[0.25,0.15],[0.308,0.18],[0.345,0.25],[0.4,0.585],[0.43,0.596]]);
-		tub(porcelain,[[0.43,0.596],[0.438,0.61],[0.437,0.628],[0.422,0.642],[0.39,0.64],
-			[0.372,0.622],[0.315,0.29],[0.283,0.231],[0.24,0.217],[0,0.217]]);
-		for(const x of [-0.5,0.5]) for(const dz of [-0.16,0.16]) {
-			const z=bathZ+dz;
-			ball(brass,x,0.121,z,0.055,0.082,0.054);
-			ball(brass,x,0.045,z,0.062,0.045,0.065);
-			for(const toe of [-1,0,1])ball(brass,x+toe*0.032,0.03,z-0.033,0.023,0.029,0.046);
-		}
-		rod(brass,-0.42,0.219,bathZ,0.044,0.006);
-		water.position.z=bathZ;
-		water.rotation.x=-Math.PI/2;
-		water.name='Bath water';
-		water.castShadow=false;
-		for(const x of [-0.092,0.092]) {
-			const pipeZ=bathZ+0.466;
-			rod(brass,x,0.395,pipeZ,0.017,0.79);
-			pipes.tap([
-				rod(brass,x,0.75,pipeZ-0.112,0.022,0.224,'z'),
-				rod(brass,x,0.727,pipeZ-0.224,0.023,0.074),
-				ball(brass,x,0.757,pipeZ,0.04,0.053,0.04),
-				rod(brass,x,0.83,pipeZ,0.012,0.108,'x'),rod(brass,x,0.83,pipeZ,0.012,0.108,'z'),
-				ball(porcelain,x,0.839,pipeZ,0.021,0.015,0.021),
-			],rod(flow,x,0.5,pipeZ-0.224,0.011,1),0.694,tubSpan,12);
-		}
+	// Cast iron roll-top. The two profiles meet on the underside of the lip.
+	const bathZ=back-0.58;
+	function tub(m:T.Material,profile:number[][]) {
+		const part=spindle(m,0,bathZ,profile);
+		part.scale.x=2.12;
+		return part;
+	}
+	tub(enamel,[[0,0.15],[0.25,0.15],[0.308,0.18],[0.345,0.25],[0.4,0.585],[0.43,0.596]]);
+	tub(porcelain,[[0.43,0.596],[0.438,0.61],[0.437,0.628],[0.422,0.642],[0.39,0.64],
+		[0.372,0.622],[0.315,0.29],[0.283,0.231],[0.24,0.217],[0,0.217]]);
+	for(const x of [-0.5,0.5]) for(const dz of [-0.16,0.16]) {
+		const z=bathZ+dz;
+		ball(brass,x,0.121,z,0.055,0.082,0.054);
+		ball(brass,x,0.045,z,0.062,0.045,0.065);
+		for(const toe of [-1,0,1])ball(brass,x+toe*0.032,0.03,z-0.033,0.023,0.029,0.046);
+	}
+	rod(brass,-0.42,0.219,bathZ,0.044,0.006);
+	water.position.z=bathZ;
+	water.rotation.x=-Math.PI/2;
+	water.name='Bath water';
+	water.castShadow=false;
+	for(const x of [-0.092,0.092]) {
+		const pipeZ=bathZ+0.466;
+		rod(brass,x,0.395,pipeZ,0.017,0.79);
+		pipes.tap([
+			rod(brass,x,0.75,pipeZ-0.112,0.022,0.224,'z'),
+			rod(brass,x,0.727,pipeZ-0.224,0.023,0.074),
+			ball(brass,x,0.757,pipeZ,0.04,0.053,0.04),
+			rod(brass,x,0.83,pipeZ,0.012,0.108,'x'),rod(brass,x,0.83,pipeZ,0.012,0.108,'z'),
+			ball(porcelain,x,0.839,pipeZ,0.021,0.015,0.021),
+		],rod(flow,x,0.5,pipeZ-0.224,0.011,1),0.694,tubSpan,12);
+	}
 
+	if(inAttic) {
 		// A wall-fed rose at the end of the roll-top shares the drain and
 		// overflow limit with the bath taps. Draw the jets in one batch.
 		const riser=width/2-0.18;

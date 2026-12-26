@@ -1193,7 +1193,21 @@ test('the second floor bath has a clear approach, working taps and a bounded wat
 		expect(elevation).toBeCloseTo(attic.floor+0.018);
 		const wc=buildBathroom(shop,null,false);
 		expect(washroomAt(wc.entry.x,wc.entry.z,wc.entry.elevation)).toBe('Lavatory');
-		expect(wc.room.getObjectByName('Bath water')).toBeUndefined();
+		const lowerWater=wc.room.getObjectByName('Bath water')!;
+		expect(lowerWater).toBeDefined();
+		wc.room.updateMatrixWorld(true);
+		const tub=lowerWater.getWorldPosition(new T.Vector3());
+		expect(wc.clear(tub.x,tub.z)).toBe(false);
+		const lowerEye=new T.Vector3(wc.entry.x+1.4,wc.entry.elevation+1.61,wc.entry.z);
+		const lowerHandle=new T.Vector3(tub.x+.466,wc.entry.elevation+.839,tub.z-.092);
+		const [lowerTap]=new T.Raycaster(lowerEye,lowerHandle.sub(lowerEye).normalize())
+			.intersectObjects(wc.room.children,true).filter(hit=>hit.object.visible);
+		lowerTap!.object.userData.useFitting();
+		wc.advance(5);
+		expect(lowerWater.visible).toBe(true);
+		lowerWater.userData.useFitting();
+		wc.advance(12);
+		expect(lowerWater.visible).toBe(false);
 		expect(wc.clear(wc.entry.x,wc.entry.z)).toBe(true);
 		wc.dispose();
 		expect(bathroom.room.parent).toBe(shop.scene);
