@@ -1,3 +1,4 @@
+import { tableLampPower } from '../client/house-lighting.js';
 import { Vector3 } from 'three';
 
 // Deterministic equal-area samples of incoming surface radiance. The field
@@ -20,10 +21,11 @@ function visible(tracer,start,end) {
 export function bakeRoomReturn(tracer,grid,rooms,windows,fixtures) {
 	const field=new Int32Array(grid.width*grid.height*grid.depth);
 	const at=new Vector3(), delta=new Vector3();
-	const pendants=new Map(rooms.map(room=>{
-		const lamps=[new Vector3().fromArray(room,8)];
+	const fixturesByRoom=new Map(rooms.map(room=>{
+		const lamps=[{centre:new Vector3().fromArray(room,8),table:false}];
 		for(let i=room[14];i<room[15];i++)
-			if(fixtures[4*i+3]===4) lamps.push(new Vector3().fromArray(fixtures,4*i));
+			if(fixtures[4*i+3]===4 || fixtures[4*i+3]===6)
+				lamps.push({centre:new Vector3().fromArray(fixtures,4*i),table:fixtures[4*i+3]===6});
 		return [room,lamps];
 	}));
 	const opening=new Vector3();
@@ -31,18 +33,20 @@ export function bakeRoomReturn(tracer,grid,rooms,windows,fixtures) {
 		at.set(x+0.5,y+0.5+grid.bottom,z+0.5);
 		const room=rooms.find(([w,s,e,n,b,t])=>at.x>=w && at.x<e && at.z>=s && at.z<n && at.y>=b && at.y<t);
 		if (!room) continue;
-		const lamps=pendants.get(room);
+		const lamps=fixturesByRoom.get(room);
 		let reflected=0, visibleArea=0, totalArea=0;
 		for (const direction of directions) {
 			const hit=tracer.surface(at,direction,12);
 			if (!hit) continue;
 			hit.point.addScaledVector(hit.normal,0.004);
-			for(const lamp of lamps) {
+			for(const {centre:lamp,table} of lamps) {
 				delta.subVectors(lamp,hit.point);
 				const distance=delta.length();
 				const cosine=delta.dot(hit.normal)/Math.max(0.001,distance);
 				if (cosine>0 && visible(tracer,hit.point,lamp))
-					reflected+=hit.albedo*cosine/(0.87+distance*distance);
+					// The packed return is normalized to the room pendant power.
+					reflected+=hit.albedo*cosine*(table ? tableLampPower(-delta.y/distance)/room[6] : 1)/
+						((table ? .14 : .87)+distance*distance);
 			}
 		}
 		for(let i=room[12];i<room[13];i++) {

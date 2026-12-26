@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { chamberLight, diffuseGrid, fixtureGrid as g, stairWalls, stairWallWords, stairWallScale } from '../client/house-lighting.js';
+import { tableLampPower, chamberLight, diffuseGrid, fixtureGrid as g, stairWalls, stairWallWords, stairWallScale } from '../client/house-lighting.js';
 import { groundFloor } from '../client/country-house-plan.js';
 import { localLampRecords, lampRange, lampMapSize, orbitSamples } from '../client/baked-local-lights.js';
 import { chimneyBreast, shell } from '../client/room-dimensions.js';
@@ -8,7 +8,7 @@ import { estateLamps } from '../client/estate-lanterns.js';
 
 const data=readFileSync(new URL('./fixture-depth.bin',import.meta.url));
 const atlas=new Int32Array(data.buffer,data.byteOffset,data.length/4);
-const {sources,rooms,primaryOffset,extraOffset}=chamberLight(new Map());
+const {sources,rooms,fixtureData,primaryOffset,extraOffset}=chamberLight(new Map());
 function blocked(lamp,dx,dy,dz,bit=lamp) {
 	const [east,height,north]=sources[lamp];
 	const x=Math.floor((east+dx-g.west)*g.scale);
@@ -30,6 +30,15 @@ for(const i of [estateLamps.length,estateLamps.length+1]) {
 	assert.ok([[0.6,0,0],[-0.6,0,0],[0,0,0.6],[0,0,-0.6]].some(v=>!blocked(i,...v)),
 		'The roof lamps should cast beyond their own glass');
 }
+
+// All three linen-shaded lamps have a clear lateral ray into the hall.
+const hall=rooms.find(r=>r[7]===1);
+const tableSlots=[];
+for(let i=hall[14];i<hall[15];i++) if(fixtureData[4*i+3]===6) tableSlots.push(i);
+assert.equal(tableSlots.length,3);
+for(const i of tableSlots) assert.equal(blocked(extraOffset+i,-.5,0,0,primaryOffset+1+i-hall[14]),false);
+assert.ok(tableLampPower(0)>tableLampPower(1)*.5 && tableLampPower(0)<tableLampPower(1));
+assert.equal(tableLampPower(0),tableLampPower(.2));
 
 // The main pendant sees the top of the stair flight. A receiver below the
 // same treads must be in shadow even though both points are in one chamber.

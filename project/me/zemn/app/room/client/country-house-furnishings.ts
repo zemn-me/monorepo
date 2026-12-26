@@ -2,7 +2,7 @@ import { slideOnRunners } from './case-drawer.js';
 import { cutHellebores } from './cut-hellebores.js';
 import { drawerChest, folioStand, linenPress } from './house-casework.js';
 import { foldedTowel, towelling, foldedTravellingRug, featherPillow, gatheredBolster, buttonedBack, counterpane, stuffedCushion, paintLandscape } from './house-textiles.js';
-import { stairLights, hearthLamp, hearthMount, pendantRun, tableLamps } from './house-lighting.js';
+import { stairLights, hearthLamp, hearthMount, pendantRun, tableShade, tableLamps } from './house-lighting.js';
 import { fitServiceRoom, pantryLabels, wood, type Finish } from './service-rooms.js';
 import { domeMedallion, hearthCartouches, oaxacanFlatweave, weave } from './woven-rugs.js';
 import * as T from 'three';
@@ -186,7 +186,7 @@ export function furnishHouse(parent:T.Group,grain?:T.Texture,windows?:ReadonlyMa
 		}
 		cloth.computeVertexNormals();
 	}
-	const shade=new T.CylinderGeometry(0.31,0.5,1,64);
+	const shade=new T.CylinderGeometry(tableShade.topRatio,tableShade.bottomRatio,1,64);
 	const ceramicLamp=new T.SphereGeometry(0.5,40,24);
 	const lampBase=new T.CylinderGeometry(0.5,0.5,1,48);
 	const bolster=gatheredBolster(), pillow=featherPillow();
@@ -851,9 +851,9 @@ export function furnishHouse(parent:T.Group,grain?:T.Texture,windows?:ReadonlyMa
 					part(brassFinish,x,y,z,size,0.167,size,rim);
 				part(brassFinish,x,1.09,z,0.035,0.24,0.035,turned);
 				if(name==='Book passage') {
-					const lampShade=fitting('Passage reading light',x,1.235,z,()=>part(linen,x,1.235,z,0.41,0.28,0.41,passageShade));
+					const lampShade=fitting('Passage reading light',x,1.235,z,()=>part(linen,x,tableShade.centre,z,tableShade.diameter,tableShade.height,tableShade.diameter,passageShade));
 					lampShade.userData.operate=()=>room.getObjectByName('Passage lamp switch')!.userData.operate();
-				} else part(linen,x,1.235,z,0.41,0.28,0.41,shade);
+				} else part(linen,x,tableShade.centre,z,tableShade.diameter,tableShade.height,tableShade.diameter,shade);
 				part(brassFinish,x,1.39,z,0.04,0.045,0.04,oval);
 			}
 			function rosette(x:number,y:number,z:number,tone:number,phase:number) {
