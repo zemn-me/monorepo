@@ -1,3 +1,5 @@
+import { seededRandomFromString } from '#root/ts/math/random/seeded.js';
+
 // SI units throughout. English oak averages 675 kg/m³ at 12% moisture
 // (https://www.wood-database.com/english-oak/). Panel area is the sum
 // of the recessed fields, which are thinner than the rails and stiles.
@@ -25,4 +27,13 @@ export function hingePitch(leaf:HingeLeaf,mass:number,speed:number,opening:boole
 	const loading=Math.max(.92,Math.min(1.24,(45/mass)**.12));
 	const friction=opening ? .96+.08*Math.min(1,speed/8) : .76+.32*Math.min(1.5,speed/8);
 	return mounting*loading*friction;
+}
+
+// The installed hinge pin is stationary as the leaf swings. Quantizing its
+// world position to millimetres also makes the two leaves of a pair distinct.
+export function hingeProfile(leaf:HingeLeaf,pivot:{x:number;y:number;z:number}) {
+	const id=[leaf,...[pivot.x,pivot.y,pivot.z].map(m=>Math.round(1000*m))].join('/');
+	const random=seededRandomFromString(id);
+	const wear=random();
+	return {squeakGain:wear**2, pitch:.90+.20*random()};
 }

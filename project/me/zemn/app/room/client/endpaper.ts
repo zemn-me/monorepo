@@ -1,3 +1,4 @@
+import { seededRandomFromString } from '#root/ts/math/random/seeded.js';
 import { marblePaper } from './marbled-paper.js';
 import { printedPaper } from './printed-paper.js';
 
@@ -10,20 +11,8 @@ const palettes = [
 	['#dbc5a6', '#614651', '#95766e', '#767e69', '#ecdcbb'],
 ] as const;
 
-function seededRandom(id: string) {
-	let state = 2166136261;
-	for (let i = 0; i < id.length; i++)
-		state = Math.imul(state ^ id.charCodeAt(i), 16777619);
-	return () => {
-		state = (state + 0x6d2b79f5) | 0;
-		let bits = Math.imul(state ^ (state >>> 15), state | 1);
-		bits ^= bits + Math.imul(bits ^ (bits >>> 7), bits | 61);
-		return ((bits ^ (bits >>> 14)) >>> 0) / 4294967296;
-	};
-}
-
 export function endpaperDesign(id: string) {
-	const random = seededRandom(id);
+	const random = seededRandomFromString(id);
 	const techniques = ['stone', 'combed', 'sprig', 'paste'] as const;
 	return {
 		technique: techniques[Math.floor(random() * techniques.length)]!,
@@ -40,7 +29,7 @@ function* makeSheet(id: string, back: boolean, width: number, height: number) {
 	const paper = sheet.getContext('2d')!;
 	paper.scale(width / logicalWidth, height / logicalHeight);
 	const { technique, inks } = endpaperDesign(id);
-	const random = seededRandom(id + (back ? '/back' : '/front'));
+	const random = seededRandomFromString(id + (back ? '/back' : '/front'));
 	paper.fillStyle = inks[0];
 	paper.fillRect(0, 0, logicalWidth, logicalHeight);
 	// Cut the matching ends from different parts of the same stock.
@@ -50,7 +39,7 @@ function* makeSheet(id: string, back: boolean, width: number, height: number) {
 	}
 	paper.translate(-random() * 90, -random() * 50);
 	paper.scale(1.06, 1.06);
-	const pattern = seededRandom(id + '/stock');
+	const pattern = seededRandomFromString(id + '/stock');
 	if (technique === 'stone' || technique === 'combed')
 		yield* marblePaper(paper, pattern, inks, technique === 'combed');
 	else yield* printedPaper(paper, pattern, inks, technique === 'paste');

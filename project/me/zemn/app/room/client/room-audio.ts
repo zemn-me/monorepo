@@ -8,7 +8,7 @@ import { rainExposure, type HearthDraught, type Wind } from './wind.js';
 import type { ContactMaterial } from './contact-material.js';
 import { shell, studyWindows } from './room-dimensions.js';
 import type { Climate } from './weather.js';
-import { hingePitch, type HingeLeaf } from './door-mechanics.js';
+import { hingeProfile, hingePitch, type HingeLeaf } from './door-mechanics.js';
 import { createRoomAcoustics, type Point } from './room-acoustics.js';
 import { sampleRate, type WalkingMaterial } from './synthesis.js';
 import { audioBuffer, createSoundRenderer } from './sound-renderer.js';
@@ -446,28 +446,40 @@ export function createStudyAudio() {
 			);
 		}
 	}
-	const hinges=new Map<object,{voice:NonNullable<ReturnType<typeof play>>;opening:boolean}>();
+	type HingeVoice=NonNullable<ReturnType<typeof play>>;
+	const hinges=new Map<object,{friction:HingeVoice;squeak?:HingeVoice}>();
+	const profiles=new WeakMap<object,ReturnType<typeof hingeProfile>>();
 	function doorHinge(key:object,pos:Point,speed:number,opening:boolean,mass:number,leaf:HingeLeaf='door') {
 		if(!ctx) return;
-		const held=hinges.get(key);
-		let voice=held?.voice;
-		if(speed<.08 || held && held.opening!==opening) {
-			if(voice) {
-				voice.volume.gain.setTargetAtTime(0,ctx.currentTime,.008);
-				voice.stop(ctx.currentTime+.04);
+		let voices=hinges.get(key);
+		if(speed<.08) {
+			if(voices) {
+				for(const voice of [voices.friction,voices.squeak]) {
+					voice?.volume.gain.setTargetAtTime(0,ctx.currentTime,.008);
+					voice?.stop(ctx.currentTime+.04);
+				}
 				hinges.delete(key);
-				voice=undefined;
 			}
-			if(speed<.08) return;
+			return;
 		}
-		if(!voice) {
-			const squeak=opening || leaf!=='door';
-			voice=play([squeak ? 'openingHinge' : 'hingeFriction'],pos,squeak ? soundLevels.openingHinge : soundLevels.doorHinge,0,1,undefined,true);
-			if(!voice) return;
-			hinges.set(key,{voice,opening});
+		let profile=profiles.get(key);
+		if(!profile) {
+			profile=hingeProfile(leaf,pos);
+			profiles.set(key,profile);
 		}
-		voice.volume.gain.setTargetAtTime(Math.min(2,Math.sqrt((mass/45)*(speed/8))),ctx.currentTime,.014);
-		voice.source.playbackRate.setTargetAtTime(hingePitch(leaf,mass,speed,opening),ctx.currentTime,.018);
+		if(!voices) {
+			const friction=play(['hingeFriction'],pos,soundLevels.doorHinge,0,1,undefined,true);
+			if(!friction) return;
+			const squeak=profile.squeakGain>.01 ? play(['openingHinge'],pos,soundLevels.openingHinge,0,1,undefined,true) : undefined;
+			voices={friction,squeak};
+			hinges.set(key,voices);
+		}
+		const gain=Math.min(2,Math.sqrt((mass/45)*(speed/8)));
+		const pitch=hingePitch(leaf,mass,speed,opening);
+		voices.friction.volume.gain.setTargetAtTime(gain,ctx.currentTime,.014);
+		voices.friction.source.playbackRate.setTargetAtTime(pitch,ctx.currentTime,.018);
+		voices.squeak?.volume.gain.setTargetAtTime(gain*profile.squeakGain,ctx.currentTime,.014);
+		voices.squeak?.source.playbackRate.setTargetAtTime(pitch*profile.pitch,ctx.currentTime,.018);
 	}
 	function doorHardware(pos:Point,closing:boolean,width:number,energy:number,mass:number) {
 		play(['doorHardware',closing,width,energy,mass],pos,closing ? soundLevels.doorSeat : soundLevels.doorRelease);
@@ -521,7 +533,10 @@ export function createStudyAudio() {
 		buffers = undefined;
 		stopTrain();
 		for(const fire of fires.values()) fire.draft?.stop();
-		for(const {voice} of hinges.values()) voice.stop();
+		for(const {friction,squeak} of hinges.values()) {
+			friction.stop();
+			squeak?.stop();
+		}
 		hinges.clear();
 		blower?.stop();
 		acoustics?.close();
