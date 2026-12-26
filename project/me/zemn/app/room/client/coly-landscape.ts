@@ -113,6 +113,11 @@ function workingField(x:number,z:number) {
 	return insideField(x,z,holding) || meadows.some(rim=>insideField(x,z,rim));
 }
 
+export function valleyScale(x:number,z:number) {
+	const range=Math.hypot(x,z);
+	return range/convertRange(range,distances,ranges);
+}
+
 export function woodlandShade(x:number,z:number) {
 	const point=surveyPoint(x,z), range=point.range;
 	if(range<44 || range>=outerSurveyRadius || workingField(x,z)) return 1;
@@ -428,7 +433,7 @@ export function plantValley(garden:T.Group,ground:(x:number,z:number)=>number,
 		if (workingField(x,z) || officeClearance(x,z)<4) continue;
 		const wood=woodCover(surveyPoint(x,z));
 		if(wood<0.19 || random()>wood*1.20) continue;
-		const scale=range/convertRange(range,distances,ranges);
+		const scale=valleyScale(x,z);
 		// Mature groups rise above younger trees on the adjoining slope.
 		const standAge = 0.5 + 0.5*Math.sin(x*0.21 + Math.sin(z*0.26))*Math.cos(z*0.17-x*0.09);
 		const tall = (6 + 11*standAge + 6*random()) * scale;
