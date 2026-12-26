@@ -507,7 +507,7 @@ export async function createReadingRoom(
 		if(input.upperRoom!==observatory) input.upperRoom?.advance(dt);
 		if(viewer && input.upperRoom===observatory)
 			observatory.project(renderer,viewer,now);
-		if(!input.upperRoom) weather.falling(now, elapsed, wind);
+		weather.falling(now, elapsed, wind, !input.upperRoom);
 		if (studyShadowsVisible()) refreshShadows(now, weather.gardenShadow, reading.isReading || now - Math.max(lastDrawerMotion, lastWindowMotion) < 200);
 		if (viewer) advancePaint(now, viewer);
 		renderer.render(scene,camera);

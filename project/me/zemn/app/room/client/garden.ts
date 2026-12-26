@@ -1287,6 +1287,7 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 	});
 	// Linear radiance of the moonless sky. The same hemisphere is visible
 	// above the skyline, illuminates the ground and scatters through distant air.
+	const rainWet = interior.paneWetness;
 	const nightSky = { value: new T.Color() }, daylight = { value: 1 };
 	const gardenSolar = { value: new T.Vector3() }, beamColour = { value: new T.Color() };
 	const fieldImage={value:surfaces.fields}, fieldwork={value:surfaces.fieldwork}, haySeason={value:0};
@@ -1307,6 +1308,10 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 		const customize = material.onBeforeCompile.bind(material);
 		material.onBeforeCompile = (shader, renderer) => {
 			customize(shader, renderer);
+			if (material===walk.material || material===lawn || material.userData.exposed) {
+				shader.uniforms.rainWet=rainWet;
+				shader.fragmentShader='uniform float rainWet;\n'+shader.fragmentShader;
+			}
 			shader.uniforms.estatePower=lanterns.power;
 			shader.uniforms.roofPower=interior.userData.roofPower;
 			if(material===thornFoliage) {
@@ -1368,6 +1373,10 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 						#include <color_fragment>
 						float snow=(1.-bareSurface)*smoothstep(0.45,0.97,normalize(exteriorNormal).y);
 						diffuseColor.rgb=mix(diffuseColor.rgb,vec3(0.79,0.83,0.89),snow);
+						diffuseColor.rgb*=1.-.28*rainWet*smoothstep(.5,.97,normalize(exteriorNormal).y);
+					`).replace('#include <roughnessmap_fragment>',`
+						#include <roughnessmap_fragment>
+						roughnessFactor=mix(roughnessFactor,.22,rainWet*smoothstep(.5,.97,normalize(exteriorNormal).y));
 					`);
 				}
 				shader.fragmentShader=visibility+lanternLight(false)+houseLighting+
@@ -1470,6 +1479,13 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 				float skyView = 0.5 + 0.5 * clamp(n.y,-1.0,1.0);
 				outgoingLight = diffuseColor.rgb * (daySky * mix(vec3(0.30,0.28,0.23),vec3(0.80,0.89,1.0),0.5+0.5*n.y) + sunVisibility * beamColour * max(dot(n,gardenSolar),0.0) * ${material.userData.leadedPane ? '0.12' : '1.0'});
 				${material.userData.orchardLeaf ? 'outgoingLight+=diffuseColor.rgb*daySky*vec3(0.19,0.25,0.14)*skyView;' : ''}
+				${material===walk.material || material===lawn || (material.userData.exposed && !material.userData.orchardLeaf) ? `
+				// A wet film darkens the substrate and reflects more of the
+				// overcast sky at grazing angles. Only upward faces retain it.
+				float film=rainWet*smoothstep(.50,.97,n.y)*${material===lawn ? 'roadFilm' : '1.'};
+				float grazing=1.-abs(dot(normalize(vViewPosition),normal));
+				outgoingLight=outgoingLight*(1.-.37*film)+vec3(.71,.78,.83)*daySky*film*(.021+.979*pow(grazing,5.));
+				` : ''}
 				// Downward-facing surfaces receive the weaker ground bounce.
 				outgoingLight += clamp(diffuseColor.rgb,0.0,1.0) * nightSky * (1.0-daylight) * mix(0.14,1.0,skyView);
 				outgoingLight += totalEmissiveRadiance * (1.0-daylight);
@@ -1508,7 +1524,7 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 						vec4 grit=fract(sin(h)*43758.5453);
 						return mix(mix(grit.x,grit.y,f.x),mix(grit.z,grit.w,f.x),f.y)-0.5;
 					}
-				`+'float turfBlend=0.0; varying float fieldContact, fieldVerge; varying vec4 fieldSurvey, meadowGround; uniform vec3 leyTone; uniform sampler2D fieldImage, fieldwork, hayImage, hayWork; uniform float exposedFields, haySeason;\n'+shader.fragmentShader.replace(
+				`+'float roadFilm=0.0; float turfBlend=0.0; varying float fieldContact, fieldVerge; varying vec4 fieldSurvey, meadowGround; uniform vec3 leyTone; uniform sampler2D fieldImage, fieldwork, hayImage, hayWork; uniform float exposedFields, haySeason;\n'+shader.fragmentShader.replace(
 					'#include <map_fragment>', `#include <map_fragment>
 					// A midspring observation retains field boundaries without long winter
 					// shadows. Unlit turf in shaded pixels still returns diffuse skylight.
@@ -1647,6 +1663,9 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 						vec2 mortar=mix(1.-smoothstep(vec2(0.014),vec2(0.053),gapUV),vec2(0.067),
 							smoothstep(vec2(0.022),vec2(0.17),widthUV));
 						float joint=(1.-mortar.x)*(1.-mortar.y);
+						// Damp gravel scatters the reflection. Water on the flags
+						// retains a smoother sky image, broken at mortar joints.
+						roadFilm=exposedFields*max(.25*cover,(1.-smoothstep(-.025,.025,path))*joint*(.80+.28*drift+.12*ageing));
 						vec3 paving=vec3(0.42,0.37,0.30)*(0.38+0.45*joint+0.19*coarse+0.13*fine+0.18*drift+0.21*ageing);
 						diffuseColor.rgb=mix(diffuseColor.rgb,paving*(0.79-0.31*smoothstep(-0.24,0.,path))*fieldContact,exposedFields*(1.0-smoothstep(-0.025,0.025,path)));
 						vec2 tree=abs(court-vec2(13.775,5.07))-vec2(3.625,1.95);
@@ -1873,6 +1892,7 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 				material.envMap=texture;
 		},
 		advanceTrain,
+		estatePower:lanterns.power,
 		advanceSky:celestial.advance,
 		transition,
 		acousticRooms:surfaces.houseBake?.acoustics ?? bakeChamberDecays(interior),
@@ -1932,6 +1952,7 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 			celestial.points.visible = uniforms.night.value > .002;
 			uniforms.day.value = w.daylight;
 			uniforms.cloud.value = w.cloud;
+			rainWet.value = w.kind==='rain' ? w.wet : 0;
 			uniforms.warm.value = w.twilight;
 			uniforms.sunColor.value.copy(sun.color);
 			uniforms.beam.value =

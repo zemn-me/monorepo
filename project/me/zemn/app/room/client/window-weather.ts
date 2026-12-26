@@ -4,6 +4,7 @@ import { cullGardenForViewer } from './garden-visibility.js';
 import { captureReflectionFace } from './cube-reflection.js';
 import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js';
 import { reflectionCentre, windowSill, windowHead } from './room-dimensions.js';
+import { createEstateRain } from './estate-rain.js';
 import { createSillRain } from './sill-rain.js';
 import type { Wind } from './wind.js';
 import type { buildSashWindow } from './sash-window.js';
@@ -228,6 +229,8 @@ export function buildWindowWeather(
 	function primeReflection(now: number) {
 		for (let face = 0; face < captureCount; face++) updateRoomReflection(now, true);
 	}
+	const estateRain = createEstateRain(garden.estatePower);
+	scene.add(estateRain.mesh);
 	const sillRain = windows.map(window => createSillRain(window));
 	const { transition } = garden;
 	let climate: Climate, climateDate: Date;
@@ -264,9 +267,11 @@ export function buildWindowWeather(
 		scene.environmentIntensity = 1;
 		garden.update(climateDate, renderer, sun, skyLight, !transition.moving,deferFirstProbe);
 	}
-	function falling(now: number, elapsed: number, wind: Wind) {
+	function falling(now: number, elapsed: number, wind: Wind, studyEffects: boolean) {
 		const w = transition.current;
 		garden.sway(now, wind);
+		estateRain.update(now,elapsed,wind,w);
+		if (!studyEffects) return;
 		const lamp = Math.min(1, lights.reduce((sum, light) => sum + light.intensity, 0));
 		for (const update of sillRain) update(elapsed, w.kind === 'rain' ? w.wet : 0, w.daylight, lamp, wind);
 		for (const pane of rain) pane.update(elapsed, transition.current, wind);

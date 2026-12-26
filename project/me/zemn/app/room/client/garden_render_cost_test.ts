@@ -1,3 +1,4 @@
+import { createEstateRain } from './estate-rain.js';
 import { singers } from './garden-birds.js';
 import { choosePerches } from './bird-propagation.js';
 import { prepareView } from './prepare-view.js';
@@ -22,6 +23,29 @@ import { studyClimate } from './weather.js';
 import { getSeason } from '#root/ts/time/season.js';
 import { studyViewDistance } from './room-dimensions.js';
 import { bankShelter, fieldSurvey, meadowGate, outerSurveyRadius, valleyHeight, woodlandShade } from './coly-landscape.js';
+
+test('estate rain uses static geometry and shelters occupied rooms while leaving the court open', () => {
+	const {mesh,update}=createEstateRain();
+	const date=new Date('2026-06-21T12:00Z'), environment={zone:'Europe/London',season:'Summer'} as const;
+	const rain=studyClimate.state(date,environment,'Local','Rain');
+	const positions=mesh.geometry.getAttribute('position') as T.BufferAttribute;
+	const mask=mesh.material.uniforms.shelter!.value as T.DataTexture;
+	const region=mesh.material.uniforms.region!.value as T.Vector4;
+	const {width,height}=mask.image;
+	const data=mask.image.data as Uint8Array;
+	const sheltered=(east:number,north:number)=>data[Math.floor((north-region.y)*height/region.w)*width+
+		Math.floor((east-region.x)*width/region.z)]!;
+	expect(sheltered(18,3)).toBeGreaterThan(90); // Great Hall bay and observatory
+	expect(sheltered(3,4)).toBeGreaterThan(60); // study above drawing room
+	expect(sheltered(45,24)).toBe(0); // paved court open to the sky
+	update(1000,1/60,{x:2,z:0},rain);
+	expect(mesh.visible).toBe(true);
+	expect(mesh.geometry.drawRange.count).toBeGreaterThan(0);
+	update(1016,1/60,{x:3,z:1},rain);
+	expect(positions.version).toBe(0);
+	update(1032,1/60,{x:0,z:0},studyClimate.state(date,environment,'Local','Clear'));
+	expect(mesh.visible).toBe(false);
+});
 
 test('parallel shader preparation uses only drawables in the entrance view and preserves scene ownership',async()=>{
 	const scene=new T.Scene(), camera=new T.PerspectiveCamera(60,1,0.1,100);
