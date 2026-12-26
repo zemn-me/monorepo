@@ -1046,6 +1046,18 @@ test('the hall entrance, library approach and stair gallery have clear sightline
 	clear(wingWidth-0.45,7,storey+1.6,0,1.6);
 });
 
+test('the drawing room photograph stand indexes every mounted proof and returns to the first',()=>{
+	const {interior}=buildGardenEntrance(new T.Group(),-.78);
+	const stand=interior.getObjectByName('Revolving photograph stand')!;
+	for(let face=1;face<=3;face++) {
+		const advance=stand.userData.operate();
+		let frames=0;
+		while(advance(1/60) && ++frames<120) {}
+		expect(frames).toBeLessThan(120);
+		expect(stand.rotation.y).toBeCloseTo(face*2*Math.PI/3,5);
+	}
+});
+
 test('both faces of the drawing room share its lighting', () => {
 	for (const [x,z] of [[3,10.75],[0.35,3.4],[0.35,7.9]] as const)
 		expect(roomAt(groundFloor,x,z)).toBe('Drawing room');

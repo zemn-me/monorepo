@@ -1,7 +1,7 @@
 import { estateLamps } from './estate-lanterns.js';
 import { electricFittings } from './period-bulbs.js';
 import { DataTexture, FloatType, RGBAFormat } from 'three';
-import { washroomPlans, attic, backStair, bath, tower, hallAperture, type HouseWindow, toStudy, studySite, hallChimney, hallBay, hallBayPlanes, openCourt, yardStore, passage, libraryScreen, libraryPartition, readingTable, wingWidth, courtLevel, westStack, axis, gardenFront, firstFloor, groundFloor, houseOrigin, storey } from './country-house-plan.js';
+import { washroomPlans, attic, backStair, bath, tower, hallAperture, type HouseWindow, toStudy, studySite, hallChimney, hallBay, hallBayPlanes, openCourt, yardStore, passage, libraryScreen, libraryPartition, readingTable, wingWidth, courtLevel, drawingTeaTable, westStack, axis, gardenFront, firstFloor, groundFloor, houseOrigin, storey } from './country-house-plan.js';
 
 // The lamp positions drive both the visible pendants and the pool of
 // light below each one. Repeated runs share a single lighting calculation.
@@ -292,7 +292,7 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 		// shadows underneath when the window is out of direct sunlight.
 		const table=name==='Library' ? [(w+e)/2,s+readingTable,2.18,1.22] :
 			name==='Dining room' ? [(w+e)/2,(n+s)/2,1.32,4.3] :
-			name==='Drawing room' ? [(w+e)/2,westStack.north,0.93,1.55] :
+			name==='Drawing room' ? [drawingTeaTable.east,drawingTeaTable.north,drawingTeaTable.width,drawingTeaTable.depth] :
 			name==='Kitchen' ? [w+5,s+3.15,3.42,1.07] : undefined;
 		const firstWindow=windowData.length/8;
 		const totalArea=sources.reduce((sum,window)=>sum+window[3],0);

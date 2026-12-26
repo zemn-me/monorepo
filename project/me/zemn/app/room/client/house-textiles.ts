@@ -404,3 +404,83 @@ export function buttonedBack(columns:number) {
 	shell.computeVertexNormals();
 	return shell;
 }
+
+
+// A small-scale worsted twill cut along the furniture axes. Measuring the
+// repeat in metres keeps the weave aligned across separate upholstery panels.
+export function drawingRoomWorsted() {
+	const cloth=new T.MeshPhysicalMaterial({roughness:.86,sheen:.45,sheenColor:0xddd6be,sheenRoughness:.75});
+	const varyings='varying vec3 clothMetres; varying vec3 clothPanel;\n';
+	cloth.onBeforeCompile=shader=>{
+		shader.vertexShader=varyings+shader.vertexShader.replace('#include <begin_vertex>',`
+			#include <begin_vertex>
+			clothPanel=position;
+			clothMetres=position*vec3(length(instanceMatrix[0].xyz),length(instanceMatrix[1].xyz),length(instanceMatrix[2].xyz));
+		`);
+		shader.fragmentShader=varyings+shader.fragmentShader.replace('#include <color_fragment>',`
+			#include <color_fragment>
+			vec3 axis=pow(abs(normalize(cross(dFdx(clothMetres),dFdy(clothMetres)))),vec3(4.));
+			axis/=max(dot(axis,vec3(1.)),.00001);
+			vec3 twill=vec3(clothMetres.z+clothMetres.y*.5,clothMetres.x+clothMetres.z*.5,clothMetres.x+clothMetres.y*.5)*440.;
+			vec3 threads=sin(twill*6.283)*(1.-smoothstep(vec3(.12),vec3(.5),fwidth(twill)));
+			float welt=1.-smoothstep(.006,.018,abs(abs(clothPanel.y)-.39));
+			diffuseColor.rgb*=1.+.13*dot(axis,threads)-.16*welt;
+		`);
+	};
+	return cloth;
+}
+
+
+// An original rose trellis worked on unbleached linen. The repeat follows
+// the warp; alternating sprays meet continuously across the three fields.
+export function roseHanging() {
+	const canvas=document.createElement('canvas');
+	canvas.width=960;
+	canvas.height=632;
+	const c=canvas.getContext('2d');
+	if(!c) return null;
+	c.fillStyle='#c8bc98';
+	c.fillRect(0,0,960,632);
+	c.strokeStyle='#48594a';
+	for(const inset of [13,21,39]) {
+		c.lineWidth=inset===21 ? 6 : 2;
+		c.strokeRect(inset,inset,960-2*inset,632-2*inset);
+	}
+	c.save();
+	c.beginPath();
+	c.rect(44,44,872,544);
+	c.clip();
+	for(let row=-1;row<5;row++) for(let col=-1;col<7;col++) {
+		c.save();
+		c.translate(50+col*161+(row%2)*80.5,31+row*147);
+		c.scale((row+col)%2 ? -1 : 1,1);
+		c.strokeStyle='#52664f';
+		c.lineWidth=4;
+		c.beginPath(); c.moveTo(76,147); c.bezierCurveTo(21,111,-20,71,0,3); c.stroke();
+		for(let i=0;i<6;i++) {
+			const right=i%2===0;
+			c.save();
+			c.translate(.0055*(i*17)**2-5,26+i*17);
+			c.rotate(right ? -.72 : -2.05);
+			c.fillStyle=right ? '#52654d' : '#748166';
+			c.beginPath(); c.moveTo(0,0); c.quadraticCurveTo(12,-15,39,0); c.quadraticCurveTo(18,11,0,0); c.fill();
+			c.restore();
+		}
+		for(let k=0;k<5;k++) {
+			c.rotate(2*Math.PI/5);
+			c.fillStyle=k%2 ? '#9e6357' : '#ac7462';
+			c.beginPath(); c.ellipse(0,-9,9,12,0,0,Math.PI*2); c.fill();
+		}
+		c.fillStyle='#bfa256';
+		c.beginPath(); c.arc(0,0,5,0,Math.PI*2); c.fill();
+		c.restore();
+	}
+	c.restore();
+	c.fillStyle='rgba(62,48,29,.09)';
+	for(let x=0;x<960;x+=3) c.fillRect(x,0,1,632);
+	for(let y=0;y<632;y+=4) c.fillRect(0,y,960,1);
+	const map=new T.CanvasTexture(canvas);
+	map.colorSpace=T.SRGBColorSpace;
+	map.anisotropy=4;
+	return map;
+}
