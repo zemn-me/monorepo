@@ -1,3 +1,4 @@
+import { lampRadius } from './luminous-sphere.js';
 import type { RugFootprint } from './room-dimensions.js';
 import { doorway } from './doorway.js';
 import { circuitSwitch } from './light-switch.js';
@@ -539,7 +540,25 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 				batch.push({matrix:pose.matrix.clone(),colour});
 			}
 			function emit(group:T.Group) {
-				for(const [shape,materials] of batches) for(const [finish,items] of materials) {
+				// Keep only rigid geometry inside the bound. Moving fittings
+				// sit alongside it or carry their own bound on the hinge.
+				const rigid=new T.Group();
+				rigid.matrixAutoUpdate=false;
+				for(const [shape,materials] of batches) for(const [finish,allItems] of materials) {
+					// A single room-sized bound kept every chair and place setting
+					// in the draw when just one corner of a table was in view.
+					// Partition dense shapes spatially before the visibility pass.
+					const clusters=new Map<string,typeof allItems>();
+					const cluster=allItems.length>=8 && shape!==seatPad &&
+						(shape.index?.count ?? shape.getAttribute('position').count)>=180;
+					for(const item of allItems) {
+						const m=item.matrix.elements;
+						const key=cluster ? [m[12],m[13],m[14]].map(n=>Math.floor(n/1.5)).join('/') : '';
+						const members=clusters.get(key);
+						if(members) members.push(item);
+						else clusters.set(key,[item]);
+					}
+					for(const items of clusters.values()) {
 					const mesh=new T.InstancedMesh(shape,finish,items.length);
 					const tint=new T.Color();
 					items.forEach(({matrix,colour},i)=>{
@@ -548,8 +567,9 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 					});
 					if(shape===seatPad) mesh.name='Seat cushions';
 					mesh.receiveShadow=true;
+					mesh.matrixAutoUpdate=false;
 					if(shape!==turnings || finish!==timber) {
-						group.add(mesh);
+						rigid.add(mesh);
 						continue;
 					}
 					// Keep the room's legs in one instanced draw. Distance to
@@ -564,12 +584,49 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 						level.instanceMatrix=mesh.instanceMatrix;
 						level.instanceColor=mesh.instanceColor;
 						level.position.copy(center).negate();
+						level.updateMatrix();
+						level.matrixAutoUpdate=false;
 						level.receiveShadow=true;
 						level.visible=geometry===distantTurning;
 						detail.addLevel(level,distance,0.1);
 					}
-					group.add(detail);
+					detail.updateMatrix();
+					detail.matrixAutoUpdate=false;
+					rigid.add(detail);
+					}
 				}
+				if(rigid.children.length>=6) {
+					// A chair seen through a door need not submit all the china,
+					// upholstery and joinery on the opposite side of its room.
+					const members=rigid.children.map(part=>({part,box:new T.Box3().setFromObject(part)}));
+					const assemble=(group:T.Group,items:typeof members)=>{
+						const bounds=new T.Box3();
+						for(const item of items) bounds.union(item.box);
+						group.userData.rigidFurnishingBounds=bounds;
+						group.matrixAutoUpdate=false;
+						if(items.length>12) {
+							const size=bounds.getSize(new T.Vector3());
+							const axis=size.x>size.z && size.x>size.y ? 'x' : size.z>size.y ? 'z' : 'y';
+							items.sort((a,b)=>a.box.min[axis]+a.box.max[axis]-b.box.min[axis]-b.box.max[axis]);
+							const middle=items.length>>1;
+							for(const half of [items.slice(0,middle),items.slice(middle)]) {
+								const branch=new T.Group();
+								group.add(branch);
+								assemble(branch,half);
+							}
+						} else for(const {part} of items) if(part.parent!==group) group.add(part);
+					};
+					assemble(rigid,members);
+					let placed=false;
+					const parentPose=new T.Matrix4();
+					rigid.updateMatrixWorld=function() {
+						if(placed && this.parent && parentPose.equals(this.parent.matrixWorld) && !this.matrixWorldNeedsUpdate) return;
+						T.Object3D.prototype.updateMatrixWorld.call(this,true);
+						if(this.parent) { parentPose.copy(this.parent.matrixWorld);placed=true; }
+					};
+					rigid.addEventListener('childadded',()=>{rigid.updateMatrixWorld=T.Object3D.prototype.updateMatrixWorld;});
+					group.add(rigid);
+				} else if(rigid.children.length) group.add(...rigid.children.slice());
 			}
 			// Keep moving parts in their own local batches about a hinge or axle.
 			function fitting(label:string,x:number,y:number,z:number,build:()=>void) {
@@ -1187,14 +1244,15 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 				const {count,along,span,height:y,ceiling}=lights;
 				const offset=count===1 ? 0 : span*((i+0.5)/count-0.5);
 				const x=lights.x+(along ? offset : 0),z=lights.z+(along ? 0 : offset);
-				const size=name==='Hall' ? 0.58 : 0.29;
+				const size=2*(name==='Hall' ? lampRadius.hall : lampRadius.pendant);
 				if(name==='Kitchen') {
 					part(0x194537,x,y+0.138,z,0.54,0.224,0.54,canopy);
 					part(linen,x,y+0.025,z,0.54,0.019,0.54,canopy);
 				}
 				part(brassFinish,x,ceiling-0.03,z,0.19,0.064,0.19,turned);
-				part(ebony,x,(ceiling+y)/2,z,0.021,ceiling-y,0.021,turned);
-				part(brassFinish,x,y+0.29*size,z,size*0.68,0.087,size*0.68,turned);
+				const capCentre=y+0.29*size;
+				part(ebony,x,(ceiling+capCentre)/2,z,0.021,ceiling-capCentre,0.021,turned);
+				part(brassFinish,x,capCentre,z,size*0.68,0.087,size*0.68,turned);
 				part(linen,x,y,z,size,size*0.72,size,roomGlobe);
 				part(brassFinish,x,y-0.34*size,z,0.06,0.065,0.06,turned);
 			}

@@ -1,3 +1,4 @@
+load("@rules_python//python:defs.bzl", "py_test")
 load("//bzl:rules.bzl", "bazel_lint")
 
 # gazelle:resolve javascript ./diffuse.mjs //project/me/zemn/app/room/lighting:diffuse_mjs
@@ -10,10 +11,12 @@ load("//bzl:rules.bzl", "bazel_lint")
 # gazelle:resolve javascript ../client/study-fittings.js //project/me/zemn/app/room/client
 # gazelle:resolve javascript ../client/seasonal-gallery.js //project/me/zemn/app/room/client
 # gazelle:resolve javascript ../client/observatory.js //project/me/zemn/app/room/client
+# gazelle:resolve javascript ../client/garden-entrance.js //project/me/zemn/app/room/client
 # gazelle:resolve javascript ../client/country-house.js //project/me/zemn/app/room/client
 # gazelle:resolve javascript ../client/estate-height.js //project/me/zemn/app/room/client
 # gazelle:resolve javascript ../client/estate-site.js //project/me/zemn/app/room/client
 # gazelle:resolve javascript ../client/estate-lanterns.js //project/me/zemn/app/room/client
+# gazelle:resolve javascript ../client/luminous-sphere.js //project/me/zemn/app/room/client
 # gazelle:resolve javascript ../client/period-bulbs.js //project/me/zemn/app/room/client
 # gazelle:resolve javascript ../client/house-lighting.js //project/me/zemn/app/room/client
 # gazelle:resolve javascript ../client/room-dimensions.js //project/me/zemn/app/room/client
@@ -22,6 +25,8 @@ load("//bzl:rules.bzl", "bazel_lint")
 load("//js:rules.bzl", "js_binary", "js_library", "js_test")
 load("//ts:rules.bzl", "ts_project")
 load("//ts/remix:public_assets.bzl", "hashed_public_assets")
+
+exports_files(["bake-sphere.py"])
 
 js_binary(
     name = "trace",
@@ -36,20 +41,101 @@ js_binary(
     entry_point = "trace.mjs",
 )
 
-genrule(
-    name = "bake",
+filegroup(
+    name = "posters",
     srcs = [
         "//project/me/zemn/assets/kenwood:kenwood_media_sources_jpg",
         "//project/me/zemn/assets/kenwood_snow:kenwood_snow_video_sources_jpg",
         "//project/me/zemn/assets/mist_on_the_hills:mist_on_the_hills_video_sources_jpg",
     ],
-    outs = ["fixture-depth.bin"],
+)
+
+genrule(
+    name = "cycles_scene",
+    srcs = [":posters"],
+    outs = ["light-sources.json", "light-surfaces.bin"],
     cmd = """
         posters=()
-        for poster in $(SRCS); do posters+=("$$PWD/$$poster"); done
-        BAZEL_BINDIR=$(BINDIR) $(execpath :trace) "$${posters[@]}" > $@
+        for poster in $(locations :posters); do posters+=("$$PWD/$$poster"); done
+        BAZEL_BINDIR=$(BINDIR) $(execpath :trace) --cycles-scene "$$PWD/$(location light-sources.json)" "$$PWD/$(location light-surfaces.bin)" "$${posters[@]}"
     """,
     tools = [":trace"],
+)
+
+genrule(
+    name = "cycles_transport",
+    srcs = [
+        "cycles-probes.py",
+        "cycles_scene.py",
+        ":light-sources.json",
+        ":light-surfaces.bin",
+    ],
+    outs = ["light-groups.bin"],
+    cmd = "$(execpath //bin/host/blender) -b --factory-startup --python-exit-code 1 --python $(location cycles-probes.py) -- $(location :light-sources.json) $(location :light-surfaces.bin) $@",
+    tools = ["//bin/host/blender"],
+)
+
+py_test(
+    name = "cycles_probe_test",
+    srcs = ["cycles_probe_test.py"],
+    args = [
+        "$(location //bin/host/blender)",
+        "$(location cycles-probes.py)",
+        "$(location cycles-stairs.py)",
+    ],
+    data = [
+        "cycles-probes.py",
+        "cycles-stairs.py",
+        "cycles_scene.py",
+        "//bin/host/blender",
+    ],
+)
+
+genrule(
+    name = "diffuse_transport",
+    srcs = [
+        ":light-groups.bin",
+        ":posters",
+    ],
+    outs = ["diffuse-transport.bin"],
+    cmd = """
+        posters=()
+        for poster in $(locations :posters); do posters+=("$$PWD/$$poster"); done
+        BAZEL_BINDIR=$(BINDIR) $(execpath :trace) --cycles-return "$$PWD/$(location :light-groups.bin)" "$${posters[@]}" > $@
+    """,
+    tools = [":trace"],
+)
+
+genrule(
+    name = "stair_shadows",
+    srcs = [
+        "cycles-stairs.py",
+        "cycles_scene.py",
+        ":light-sources.json",
+        ":light-surfaces.bin",
+    ],
+    outs = ["stair-shadows.bin"],
+    cmd = "$(execpath //bin/host/blender) -b --factory-startup --python-exit-code 1 --python $(location cycles-stairs.py) -- $(location :light-sources.json) $(location :light-surfaces.bin) $@",
+    tools = ["//bin/host/blender"],
+)
+
+genrule(
+    name = "direct_visibility",
+    srcs = [":posters"],
+    outs = ["direct-visibility.bin"],
+    cmd = """
+        posters=()
+        for poster in $(locations :posters); do posters+=("$$PWD/$$poster"); done
+        BAZEL_BINDIR=$(BINDIR) $(execpath :trace) --direct "$${posters[@]}" > $@
+    """,
+    tools = [":trace"],
+)
+
+genrule(
+    name = "bake",
+    srcs = [":direct_visibility", ":stair_shadows", ":diffuse_transport"],
+    outs = ["fixture-depth.bin"],
+    cmd = "cat $(location :direct_visibility) $(location :stair_shadows) $(location :diffuse_transport) > $@",
 )
 
 genrule(

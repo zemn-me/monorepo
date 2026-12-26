@@ -1,3 +1,5 @@
+import { houseDepthMesh } from './house-depth.js';
+import {panelVisibility} from './panel-visibility.js';
 import { PartitionDepth } from './partition-depth.js';
 import * as T from 'three';
 import { shell } from './room-dimensions.js';
@@ -33,6 +35,20 @@ function corners(box:T.Box3) {
 // or a gap between two wall boards must never count as an opaque surface.
 export class ChamberPartitions {
 	private readonly faces: PartitionFace[]=[];
+	private panels?:ReturnType<typeof panelVisibility>;
+	private exterior:readonly PartitionFace[]=[];
+	private solidFaces:PartitionFace[]=[];
+	installExterior(exterior:ChamberPartitions,rigidParts:Iterable<T.Object3D>,fabric:T.Group) {
+		this.exterior=exterior.faces;
+		const solid=houseDepthMesh(rigidParts,fabric,[...this.faces,...this.exterior]);
+		fabric.add(solid);
+		this.solidFaces=solid.userData.panels.filter((face:PartitionFace)=>{
+			const size=new T.Box3().setFromPoints(face.corners).getSize(new T.Vector3());
+			return size.x*size.y+size.y*size.z+size.z*size.x>=1;
+		});
+		this.panels=panelVisibility([...this.faces,...this.exterior,...solid.userData.panels]);
+		delete solid.userData.panels;
+	}
 	wall(rooms:readonly string[],floor:number,vertical:boolean,line:number,from:number,to:number,base:number,top:number,closed?:()=>boolean) {
 		const point=(along:number,y:number)=>new T.Vector3(vertical ? -line : -along,y,vertical ? along : line);
 		const low=from+0.004,high=to-0.004;
@@ -113,9 +129,9 @@ export class ChamberPartitions {
 	}
 
 	forViewer(fabric:T.Object3D) {
-		const visibility=this.visibility;
+		const visibility=this.visibility,panels=this.panels;
 		const depth=new PartitionDepth();
-		const faces=this.faces;
+		const faces=[...this.faces,...this.exterior,...this.solidFaces];
 		const inverse=new T.Matrix4(),eye=new T.Vector3(),cameraLocal=new T.Vector3();
 		const cones=this.faces.map(face=>({face,corners:face.corners.map(()=>new T.Vector3()),
 			planes:Array.from({length:5},()=>new T.Plane())}));
@@ -126,12 +142,66 @@ export class ChamberPartitions {
 		let room:string|undefined;
 		const hidden=new Map<string,T.Box3[]>();
 		const localBounds=new T.Box3();
+		const eyeCell=new T.Box3(),quantized=new T.Vector3();
+		const basis=new T.Matrix4(),instance=new T.Matrix4(),placed=new T.Matrix4();
+		const shapeBox=new T.Box3(), splits=Array.from({length:10},()=>new T.Box3());
+		const cellBasis=new T.Matrix4();
+		let cellVersion=0,nextCell=0;
+		const cells=new Map<string,number>();
+		// Changing eye cells can invalidate hundreds of otherwise optional
+		// occlusion proofs at once. Unproven meshes follow the ordinary draw
+		// path. Resume proofs over subsequent frames in the same cell.
+		let proofTime=0,proofDeadline=0,visits=0;
+		const proofBudget=.7;
+		// One visible refractive pane requires a second scene render. Its
+		// batch may span perpendicular walls. Prove occlusion separately
+		// for each pane and allow adjacent barriers to cover different parts.
+		function obscuredPane(box:T.Box3,level=0,limit=splits.length):boolean {
+			if((visits++ & 7)===0 && performance.now()>proofDeadline) return false;
+			if(panels!(eyeCell,box)) return true;
+			if(level===limit) return false;
+			const x=box.max.x-box.min.x,y=box.max.y-box.min.y,z=box.max.z-box.min.z;
+			const axis=x>y && x>z ? 'x' : y>z ? 'y' : 'z';
+			if(box.max[axis]-box.min[axis]<.06) return false;
+			const middle=(box.min[axis]+box.max[axis])*.5,half=splits[level]!;
+			half.copy(box).max[axis]=middle;
+			if(!obscuredPane(half,level+1,limit)) return false;
+			half.copy(box).min[axis]=middle;
+			return obscuredPane(half,level+1,limit);
+		}
+		function hiddenGeometry(mesh:T.Mesh) {
+			const glass=mesh.material instanceof T.MeshPhysicalMaterial && mesh.material.transmission>0;
+			const limit=glass ? splits.length : 3;
+			if(!glass && (!(mesh instanceof T.InstancedMesh) || mesh.count>96)) return false;
+			const geometry=mesh.geometry;
+			if(!geometry.boundingBox) geometry.computeBoundingBox();
+			if(!geometry.boundingBox) return false;
+			basis.multiplyMatrices(inverse,mesh.matrixWorld);
+			if(!(mesh instanceof T.InstancedMesh)) return obscuredPane(shapeBox.copy(geometry.boundingBox).applyMatrix4(basis));
+			for(let i=0;i<mesh.count;i++) {
+				mesh.getMatrixAt(i,instance);
+				placed.multiplyMatrices(basis,instance);
+				if(!obscuredPane(shapeBox.copy(geometry.boundingBox).applyMatrix4(placed),0,limit)) return false;
+			}
+			return true;
+		}
+		const cachedPanels=new WeakMap<T.Mesh,{version:number;instances:number;bounds:T.Box3;matrix:T.Matrix4;geometry:T.BufferGeometry;hidden:boolean;history:Map<number,boolean>}>();
 		let previousVolume=-2;
 		return {
 			update(camera:T.Camera) {
 				active.length=0;
+				proofTime=0;
 				eye.setFromMatrixPosition(camera.matrixWorld);
 				cameraLocal.copy(eye).applyMatrix4(inverse.copy(fabric.matrixWorld).invert());
+				quantized.copy(cameraLocal).multiplyScalar(2).floor().multiplyScalar(.5);
+				if(!quantized.equals(eyeCell.min) || !cellBasis.equals(fabric.matrixWorld)) {
+					if(!cellBasis.equals(fabric.matrixWorld)) {cellBasis.copy(fabric.matrixWorld);cells.clear();}
+					eyeCell.min.copy(quantized);eyeCell.max.copy(quantized).addScalar(.5);
+					const key=quantized.x+'/'+quantized.y+'/'+quantized.z;
+					cellVersion=cells.get(key) ?? ++nextCell;
+					cells.set(key,cellVersion);
+					if(cells.size>4096) cells.delete(cells.keys().next().value!);
+				}
 				const floor=Math.floor(cameraLocal.y/storey);
 				const plan=floor===0 ? groundFloor : floor===1 ? firstFloor : undefined;
 				room=plan && roomAt(plan,-cameraLocal.x,cameraLocal.z);
@@ -147,8 +217,8 @@ export class ChamberPartitions {
 					}
 					previousVolume=volume;
 				}
-				if(!room) return;
 				depth.update(camera,fabric.matrixWorld,faces);
+				if(!room) return;
 				for(const cone of (index!==undefined && roomCones ? roomCones[index]! : cones)) {
 					const {face,corners,planes}=cone;
 					if(face.closed && !face.closed()) continue;
@@ -174,7 +244,7 @@ export class ChamberPartitions {
 				}
 			},
 			admits(mesh:T.Mesh,owner:string|undefined) {
-				if(!room || !mesh.frustumCulled ||
+				if(!mesh.frustumCulled ||
 					mesh instanceof T.SkinnedMesh || mesh instanceof T.BatchedMesh || mesh.morphTargetInfluences) return true;
 				const source=mesh instanceof T.InstancedMesh ? mesh : mesh.geometry;
 				if(!source.boundingBox) source.computeBoundingBox();
@@ -188,7 +258,32 @@ export class ChamberPartitions {
 					box.matrix.copy(mesh.matrixWorld);box.local.copy(local);box.world.copy(local).applyMatrix4(mesh.matrixWorld);
 				}
 				if(depth.hides(box.world)) return false;
-				if(owner===room) return true;
+				if(panels) {
+					let cached=cachedPanels.get(mesh);
+					const instances=mesh instanceof T.InstancedMesh ? mesh.instanceMatrix.version : -1;
+					if(!cached || instances!==cached.instances || cached.geometry!==mesh.geometry ||
+						!cached.matrix.equals(mesh.matrixWorld) || !cached.bounds.equals(box.world)) {
+						cached={version:-1,instances,bounds:box.world.clone(),matrix:mesh.matrixWorld.clone(),
+							geometry:mesh.geometry,hidden:false,history:new Map()};
+						cachedPanels.set(mesh,cached);
+					}
+					if(cached.version!==cellVersion) {
+						const previous=cached.history.get(cellVersion);
+						if(previous!==undefined) {cached.hidden=previous;cached.version=cellVersion;}
+						else if(proofTime<proofBudget) {
+							const started=performance.now();
+							proofDeadline=started+proofBudget-proofTime;visits=0;
+							localBounds.copy(box.world).applyMatrix4(inverse);
+							cached.hidden=panels(eyeCell,localBounds) || hiddenGeometry(mesh);
+							proofTime+=performance.now()-started;
+							cached.version=cellVersion;
+							if(cached.history.size>=128) cached.history.delete(cached.history.keys().next().value!);
+							cached.history.set(cellVersion,cached.hidden);
+						}
+					}
+					if(cached.version===cellVersion && cached.hidden) return false;
+				}
+				if(!room || owner===room) return true;
 				const blocked=owner && hidden.get(owner);
 				if(blocked) {
 					localBounds.copy(box.world).applyMatrix4(inverse);

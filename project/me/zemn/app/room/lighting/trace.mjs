@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { buildEstateLanterns, estateLamps } from '../client/estate-lanterns.js';
-import { readFileSync } from 'node:fs';
+import { closeSync, openSync, readFileSync, writeFileSync, writeSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import sharp from 'sharp';
 import { lampRange, orbitSamples } from '../client/baked-local-lights.js';
@@ -9,22 +9,29 @@ import { gallerySubjects } from '../client/seasonal-gallery.js';
 import { buildObservatory } from '../client/observatory.js';
 import { bakeLampDepth } from './trace/lamp-depth.js';
 import { estateHeight } from '../client/estate-height.js';
-import { onEstate } from '../client/estate-site.js';
-import { adaptiveReceiver, bakeRandom, bakeRoomReturn, checkEmitterClearance, diffuseFittings } from './diffuse.mjs';
+import { onEstate, fromEstate, siteYaw } from '../client/estate-site.js';
+import { bakeRoomReturn, checkEmitterClearance, diffuseFittings } from './diffuse.mjs';
 // Build the same fixed architecture as the house renderer in site coordinates.
 import * as T from 'three';
 import { bakeFixtureVisibility,fixtureTracer } from './baker/visibility.mjs';
 import { buildBathroom } from '../client/bathroom.js';
-import { buildCountryHouse } from '../client/country-house.js';
+import { buildGardenEntrance, footOfSteps } from '../client/garden-entrance.js';
 import { chamberLight, roofLamps, fixtureGrid, diffuseGrid, stairWalls, stairWallScale } from '../client/house-lighting.js';
 import { buildArchitecture } from '../client/architecture.js';
 import { createSceneWorkshop } from '../client/scene-workshop.js';
-import { groundFloor, placeAroundStudy, houseOrigin, studySite, studyYaw, storey } from '../client/country-house-plan.js';
+import { groundFloor, libraryPoint, placeAroundStudy, houseOrigin, studySite, studyYaw, storey } from '../client/country-house-plan.js';
 
 const scene = new T.Group();
-const finishes = Object.fromEntries(['slate','stone','joinery','iron','facing','brick']
-	.map(name => [name, new T.MeshStandardMaterial()]));
-const interior = buildCountryHouse(scene, finishes);
+const garden = new T.Group();
+const gardenOrigin = fromEstate(0,0);
+garden.position.set(gardenOrigin.x,0,gardenOrigin.z);
+garden.rotation.y=siteYaw;
+scene.add(garden);
+const {interior}=buildGardenEntrance(garden,estateHeight(footOfSteps.x,footOfSteps.y)+.045,scene,(east,north)=>{
+	const point=libraryPoint(east,north),at=onEstate(point.x,point.z);
+	return estateHeight(at.x,at.z);
+});
+buildEstateLanterns(scene);
 interior.setOccupied(true);
 const studyScene = new T.Scene();
 const texture = new T.Texture();
@@ -75,7 +82,10 @@ function modellingWorkshop(root) {
 }
 const lamps=modellingWorkshop(fittings);
 const prints=new Map();
-for(const path of process.argv.slice(2)){
+const [mode,first,second,...rest]=process.argv.slice(2);
+if(!['--cycles-scene','--cycles-return','--direct'].includes(mode)) throw Error('A Cycles build action is required');
+const posters=mode==='--cycles-scene' ? rest : mode==='--direct' ? [first,second,...rest] : [second,...rest];
+for(const path of posters){
 	const bytes=readFileSync(path);
 	const {width,height}=await sharp(bytes).metadata();
 	const digest=createHash('sha256').update(bytes).digest('hex');
@@ -164,7 +174,7 @@ function collect(light,toStudy=p=>p) {
 			const angle=2*Math.PI*i/orbitSamples;
 			source.copy(light.parent.localToWorld(new T.Vector3(-radius*Math.cos(angle),light.position.y,radius*Math.sin(angle))));
 		}
-		const lamp={source,centre:gridPoint(source),kind:9,power:1,id:light.isSpotLight ? -2 : -1};
+		const lamp={source,centre:gridPoint(source),kind:9,power:1,colour:light.color.toArray(),id:light.isSpotLight ? -2 : -1};
 		if(light.isSpotLight) {
 			lamp.direction=gridPoint(toStudy(light.target.getWorldPosition(new T.Vector3()))).sub(lamp.centre).normalize();
 			lamp.outer=Math.cos(light.angle);
@@ -190,6 +200,41 @@ const lampTracer=fixtureTracer({scene,toGrid:p=>new T.Vector3(p.z-houseOrigin.z,
 	exclude:part=>part.userData.emitsLight || part.userData.houseDoor || part.userData.operate || part.userData.lampHousing ||
 		part.userData.casementAt,
 	excludeMaterial:m=>m.userData.lampHousing || m.userData.leadedPane || m.emissiveMap});
+if(mode==='--cycles-scene') {
+	const metadata=diffuseLights.map(({centre,kind,power,radius,colour,direction,outer,inner})=>({
+		centre:centre.toArray(),kind,power,radius,colour,direction:direction?.toArray(),outer,inner
+	}));
+	const walls=stairWalls.map(wall=>{
+		const room=groundFloor.rooms.find(([name])=>name===wall.room);
+		const i=rooms.findIndex(r=>r[0]===room[1] && r[1]===room[2] && r[4]===0);
+		const indices=[primaryOffset+i];
+		for(let j=rooms[i][14];j<rooms[i][15];j++) indices.push(extraOffset+j);
+		if(indices.length>4) throw Error('Stair wall bake exceeds four fixtures');
+		return {...wall,lights:indices};
+	});
+	writeFileSync(first,JSON.stringify({grid:diffuseGrid,lamps:metadata,walls,scale:stairWallScale}));
+	const fd=openSync(second,'w'),chunk=Buffer.alloc(48*8192);
+	let offset=0;
+	try {
+		for(const {a,b,c,colour} of lampTracer.surfaces()) {
+			for(const value of [a.x,a.y,a.z,b.x,b.y,b.z,c.x,c.y,c.z,colour.r,colour.g,colour.b]) {
+				chunk.writeFloatLE(value,offset);
+				offset+=4;
+			}
+			if(offset===chunk.length) {writeSync(fd,chunk);offset=0;}
+		}
+		if(offset) writeSync(fd,chunk.subarray(0,offset));
+	} finally {closeSync(fd);}
+	process.exit(0);
+}
+if(mode==='--cycles-return') {
+	const returns=readFileSync(first);
+	const cells=diffuseGrid.width*diffuseGrid.height*diffuseGrid.depth;
+	if(returns.length!==cells*diffuseLights.length*12) throw Error('Incomplete Cycles light groups');
+	const values=new Float32Array(returns.buffer,returns.byteOffset,returns.length/4);
+	writeFileSync(1,bakeRoomReturn(lampTracer,diffuseGrid,rooms,windowData,diffuseLights,values));
+	process.exit(0);
+}
 checkEmitterClearance(lampTracer,diffuseLights);
 const tracer=lampTracer;
 process.stdout.write(bakeFixtureVisibility({tracer,grid:fixtureGrid,sources,bits,spans}));
@@ -204,47 +249,3 @@ for(const {source,orbit} of emitters){
 	}));
 }
 process.stdout.write(Buffer.from(new Int32Array([...metadata,emitters.length]).buffer));
-// Integrate the apparent luminous disc from each plaster sample. The ray
-// starts just proud of the finish so the wall cannot shadow itself.
-// Quantize after convergence. The three bits describe shadow coverage,
-// independently of how many rays were needed to estimate it.
-const coverage=adaptiveReceiver(1), discRandom=bakeRandom();
-for(const wall of stairWalls) {
-	const room=groundFloor.rooms.find(([name])=>name===wall.room);
-	const index=rooms.findIndex(r=>r[0]===room[1] && r[1]===room[2] && r[4]===0);
-	const record=rooms[index];
-	const lights=[sources[primaryOffset+index],...sources.slice(extraOffset+record[14],extraOffset+record[15])];
-	if(lights.length>4) throw Error('Stair wall bake exceeds four fixtures');
-	const samples=new Int32Array(Math.ceil(wall.width*wall.height/2));
-	const {ray,blocked}=tracer;
-	const receiver=new T.Vector3(),across=new T.Vector3(),up=new T.Vector3(),axis=new T.Vector3();
-	const centres=lights.map(v=>new T.Vector3(...v));
-	for(let y=0;y<wall.height;y++) for(let x=0;x<wall.width;x++){
-		const run=wall.start+(x+.5)/stairWallScale,line=wall.line+.003*wall.sign;
-		receiver.set(wall.alongZ ? line : run,(y+.5)/stairWallScale,wall.alongZ ? run : line);
-		let value=0;
-		for(const [slot,centre] of centres.entries()) {
-			axis.subVectors(centre,receiver).normalize();
-			across.set(0,1,0);
-			if(Math.abs(axis.y)>.99) across.set(1,0,0);
-			across.cross(axis).normalize();
-			up.crossVectors(axis,across);
-			// The stair pendants are 290 mm across; bracket globes are 193 mm.
-			const radius=slot===0 ? .145 : .0965;
-			const [fraction]=coverage((batch,i,n)=>{
-				const r=radius*Math.sqrt((i+discRandom())/n),angle=2*Math.PI*discRandom();
-				ray.origin.copy(receiver);
-				ray.direction.copy(centre).addScaledVector(across,r*Math.cos(angle))
-					.addScaledVector(up,r*Math.sin(angle)).sub(receiver);
-				const d=ray.direction.lengthSq();
-				ray.direction.normalize();
-				if(!blocked(d,centre)) batch[0]++;
-			});
-			value|=Math.round(fraction*7)<<(slot*3);
-		}
-		const pixel=x+y*wall.width;
-		samples[pixel>>1]|=value<<((pixel%2)*12);
-	}
-	process.stdout.write(Buffer.from(samples.buffer));
-}
-process.stdout.write(bakeRoomReturn(lampTracer,diffuseGrid,rooms,windowData,diffuseLights));

@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { strideLength, walkingSpeed } from './walking-motion.js';
 import { eastWing, gardenFront, hallDepth, libraryPoint, mainStair as stair, passage, stairApproach, stairBalconyHeight, stairCrossHead, stairRise, stairUpperDoor, storey, studyDepth, studyDoor, toStudy, wingWidth } from './country-house-plan.js';
 
 // East and north are measured from the same survey origin as the walls.
@@ -45,14 +46,17 @@ export function houseWalkthrough(finish:(report:WalkReport)=>void) {
 	for(let i=1;i<route.length;i++) lengths.push(lengths[i-1]!+route[i]!.distanceTo(route[i-1]!));
 	const length=lengths[lengths.length-1]!;
 	const sample=(distance:number,out:T.Vector3)=>{
-		const d=Math.min(length,Math.max(0,distance));
+		// Retrace the connected route at each end. The three-minute test
+		// duration is independent of the distance between rooms.
+		const phase=distance%(2*length);
+		const d=phase<=length ? phase : 2*length-phase;
 		let i=1;
 		while(i<route.length-1 && d>lengths[i]!) i++;
 		return out.lerpVectors(route[i-1]!,route[i]!, (d-lengths[i-1]!)/(lengths[i]!-lengths[i-1]!));
 	};
 	const position=new T.Vector3(), look=new T.Vector3();
 	const rotation=new T.Quaternion(),basis=new T.Matrix4();
-	let start:number|undefined,previous=0,frames=0,onTime=0,over50=0,worst=0,lastStep=0;
+	let start:number|undefined,previous=0,frames=0,onTime=0,over50=0,worst=0,lastStep=0,distance=0;
 	return (now:number,camera:T.Camera,move:(p:T.Vector3,step:boolean)=>void)=>{
 		start??=now;
 		const elapsed=now-start;
@@ -62,13 +66,13 @@ export function houseWalkthrough(finish:(report:WalkReport)=>void) {
 			if(interval>50) over50++;
 			worst=Math.max(worst,interval);
 		}
-		const dt=frames ? Math.min(.1,(now-previous)/1000) : 0;
+		const dt=frames ? Math.min(.06,(now-previous)/1000) : 0;
 		previous=now;
 		frames++;
-		const distance=length*Math.min(1,elapsed/180000);
+		distance+=walkingSpeed*dt;
 		sample(distance,position);
-		const step=distance-lastStep>=.68;
-		if(step) lastStep=distance;
+		const step=distance-lastStep>=strideLength;
+		if(step) lastStep+=strideLength;
 		move(position,step);
 		sample(distance+.55,look);
 		if(look.distanceToSquared(position)>.00001) {

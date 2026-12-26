@@ -12,7 +12,7 @@ export function fixtureTracer({scene, toGrid=p=>p, exclude=()=>false, excludeMat
 			const groups=Array.isArray(part.material) ? g.groups.map(group=>({...group,material:part.material[group.materialIndex]})) :
 				[{start:0,count:g.index?.count ?? pos.count,material:part.material}];
 			for(const {start,count,material} of groups) {
-				if(!material?.visible || material.transparent || excludeMaterial(material)) continue;
+				if(!material?.visible || !material.colorWrite || material.transparent || excludeMaterial(material)) continue;
 				for (let i = 0; i < (part.isInstancedMesh ? part.count : 1); i++) {
 					matrix.identity();
 					if (part.isInstancedMesh) part.getMatrixAt(i, matrix);
@@ -33,6 +33,7 @@ export function fixtureTracer({scene, toGrid=p=>p, exclude=()=>false, excludeMat
 						const tri = new T.Triangle(...points);
 						if (tri.getArea() === 0) continue;
 						tri.albedo = albedo;
+						tri.colour = colour;
 						tri.bounds = new T.Box3().setFromPoints(points);
 						tri.centre = tri.bounds.getCenter(new T.Vector3());
 						triangles.push(tri);
@@ -96,7 +97,9 @@ export function fixtureTracer({scene, toGrid=p=>p, exclude=()=>false, excludeMat
 		if (normal.dot(direction)>0) normal.negate();
 		return {point:origin.clone().addScaledVector(direction,Math.sqrt(nearest)),normal,albedo:surface.albedo};
 	}
-	return {ray, surface, blocked(distance,source) {
+	return {ray, surface, *surfaces() {
+		for(const triangle of triangles) yield triangle;
+	}, blocked(distance,source) {
 		// Adjacent shadow rays often meet the same wall. Re-test the actual
 		// triangle on the current segment before walking the BVH again.
 		const cached=lastBlocker.get(source);

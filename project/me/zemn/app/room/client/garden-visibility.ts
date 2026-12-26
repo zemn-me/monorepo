@@ -127,28 +127,40 @@ export function cullGardenForViewer(renderer: T.WebGLRenderer, scene: T.Scene, g
 	let mainView: ReturnType<typeof sight.eye>, mainTarget: T.WebGLRenderTarget | null = null;
 	const fabric=garden.getObjectByName('Hall and landing');
 	const partitions=fabric?.userData.chamberPartitions;
-	const chamberEyes:ReturnType<ChamberPartitions['forViewer']>[]=[];
-	let activeEyes=0;
+	type ChamberView=ReturnType<ChamberPartitions['forViewer']>;
+	const byCamera=new WeakMap<T.Camera,ChamberView>();
+	let chamberEyes:ChamberView[]=[];
 	function chamberVisible(mesh:T.Mesh,room:string|undefined) {
-		for(let i=0;i<activeEyes;i++) if(chamberEyes[i]!.admits(mesh,room)) return true;
-		return activeEyes===0;
+		return chamberEyes.length===0 || chamberEyes.some(eye=>eye.admits(mesh,room));
 	}
 	const ownership=new WeakMap<T.Mesh,string>();
-	// The adopted partitions also occlude the walls and roof of the house
-	// itself. Leave landscape and vertex-animated vegetation to the window test.
-	const architecture=new WeakSet<T.Mesh>();
-	garden.getObjectByName('Little Thakeham')?.traverse(part=>{
-		if(part instanceof T.Mesh && !Array.isArray(part.material) &&
-			!part.material.userData.wind && !part.material.transparent) architecture.add(part);
-	});
+	// An opaque wall screens glass and foliage as well as masonry. Camera-
+	// facing and wind-deformed meshes keep their own visibility bounds.
 	fabric?.traverse(group=>{
 		const room=group.userData.furnishedChamber;
 		if(typeof room==='string') group.traverse(child=>{if(child instanceof T.Mesh) ownership.set(child,room);});
 	});
 	garden.traverse(part => {
+		const bounds=part.userData.rigidFurnishingBounds;
+		if(part instanceof T.Group && bounds instanceof T.Box3) {
+			const world=new T.Box3(),matrix=new T.Matrix4();
+			const geometry=new T.BufferGeometry();
+			geometry.boundingBox=bounds;
+			const proxy=new T.Mesh(geometry);
+			proxy.matrixWorld=part.matrixWorld;
+			const disable=()=>{delete (part as T.Group & {intersectsRenderBranch?:unknown}).intersectsRenderBranch;};
+			part.addEventListener('childadded',disable);
+			Object.assign(part,{intersectsRenderBranch(frustum:T.Frustum) {
+				if(world.isEmpty() || !matrix.equals(part.matrixWorld)) {
+					matrix.copy(part.matrixWorld);world.copy(bounds).applyMatrix4(matrix);
+				}
+				return frustum.intersectsBox(world) && chamberVisible(proxy,undefined);
+			}});
+		}
 		if (!(part instanceof T.Mesh)) return;
 		parts.add(part);
-		const room=ownership.get(part),behindWalls=!!room || architecture.has(part);
+		const room=ownership.get(part),behindWalls=!Array.isArray(part.material) &&
+			!part.material.userData.wind && !(part.material instanceof T.ShaderMaterial);
 		const intersects = part.intersectsFrustum;
 		part.intersectsFrustum = function(frustum) {
 			if (!intersects.call(this, frustum)) return false;
@@ -180,35 +192,46 @@ export function cullGardenForViewer(renderer: T.WebGLRenderer, scene: T.Scene, g
 	};
 	// Three has updated both eye matrices at this boundary. Keep full
 	// geometry for reflection and sunlight passes regardless of the visitor's pose.
-	const before = scene.onBeforeRender, after = scene.onAfterRender;
-	scene.onBeforeRender = function(...args) {
-		before.apply(this, args);
-		const camera = args[2];
-		mainView = undefined;
-		studyView = undefined;
-		activeEyes=0;
-		if (camera !== viewer && !(camera instanceof T.ArrayCamera)) return;
-		const openView = sight.update(camera,!!garden.userData.houseVisible);
-		mainView = sight.eye(camera);
-		studyVisible=studySight.update(camera,true);
-		studyView=studySight.eye(camera);
-		mainTarget = renderer.getRenderTarget();
+	const before=scene.onBeforeRender,after=scene.onAfterRender;
+	// Three can render a mirror inside an already started view. Each camera
+	// uses its own occluders and restores the enclosing view on return.
+	const passes:{garden:boolean;main:typeof mainView;study:typeof studyView;
+		target:T.WebGLRenderTarget|null;chambers:ChamberView[]}[]=[];
+	scene.onBeforeRender=function(...args) {
+		before.apply(this,args);
+		const camera=args[2],primary=camera===viewer || camera instanceof T.ArrayCamera;
+		passes.push({garden:garden.visible,main:mainView,study:studyView,target:mainTarget,chambers:chamberEyes});
+		mainView=undefined;
+		studyView=undefined;
+		chamberEyes=[];
+		mainTarget=renderer.getRenderTarget();
+		if(primary || camera instanceof T.PerspectiveCamera) {
+			const openView=sight.update(camera,!!garden.userData.houseVisible);
+			mainView=sight.eye(camera);
+			const seesStudy=studySight.update(camera,true);
+			if(primary) studyVisible=seesStudy;
+			studyView=studySight.eye(camera);
+			garden.visible=openView || needsGardenShadow();
+		}
 		if(fabric && partitions instanceof ChamberPartitions && garden.userData.houseVisible) {
 			const eyes=camera instanceof T.ArrayCamera ? camera.cameras : [camera];
 			for(const eye of eyes) {
-				const view=chamberEyes[activeEyes] ??= partitions.forViewer(fabric);
+				if(!(eye instanceof T.PerspectiveCamera)) continue;
+				let view=byCamera.get(eye);
+				if(!view) {view=partitions.forViewer(fabric);byCamera.set(eye,view);}
 				view.update(eye);
-				activeEyes++;
+				chamberEyes.push(view);
 			}
 		}
-		garden.visible = openView || needsGardenShadow();
 	};
-	scene.onAfterRender = function(...args) {
-		garden.visible = true;
-		mainView = undefined;
-		studyView = undefined;
-		activeEyes=0;
-		after.apply(this, args);
+	scene.onAfterRender=function(...args) {
+		const pass=passes.pop()!;
+		garden.visible=pass.garden;
+		mainView=pass.main;
+		studyView=pass.study;
+		mainTarget=pass.target;
+		chamberEyes=pass.chambers;
+		after.apply(this,args);
 	};
 	return () => studyVisible;
 }

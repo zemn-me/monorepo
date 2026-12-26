@@ -1,10 +1,10 @@
-import { BoxGeometry, DataTexture, PointLight, Scene, DataUtils, Group, Mesh, MeshStandardMaterial, Vector3 } from 'three';
+import { BoxGeometry, DataTexture, PointLight, Scene, Group, Mesh, MeshStandardMaterial, Vector3 } from 'three';
 import { buildCountryHouse } from '../client/country-house.js';
 import { fixtureTracer } from './baker/visibility.mjs';
-import { adaptiveReceiver, bakeRoomReturn, checkEmitterClearance, diffusePath } from './diffuse.mjs';
+import { adaptiveReceiver, bakeRoomReturn, checkEmitterClearance } from './diffuse.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { tableLampPower, chamberLight, diffuseGrid, fixtureGrid as g, stairWalls, stairWallWords, stairWallScale } from '../client/house-lighting.js';
+import { tableLampPower, chamberLight, diffuseGrid, diffuseSliceRows, fixtureGrid as g, stairWalls, stairLightingFormat, stairWallScale } from '../client/house-lighting.js';
 import { firstFloor, groundFloor, houseOrigin, studySite, stairApproach, stairBalconyHeight, storey, tower, washroomPlans } from '../client/country-house-plan.js';
 import { bindDiffuseLighting, readDiffuseBake, localLampRecords, lampRange, lampMapSize, orbitSamples } from '../client/baked-local-lights.js';
 import { chimneyBreast, shell } from '../client/room-dimensions.js';
@@ -25,69 +25,7 @@ import { estateLamps } from '../client/estate-lanterns.js';
 	assert.deepEqual(Array.from(estimate(()=>{})),[0,0]);
 }
 
-// Three baffles interrupt the direct connection from each of the first
-// three reflection points to the source. Only the fourth wall sees it.
-{
-	const scene=new Group();
-	const material=new MeshStandardMaterial({color:0xcccccc});
-	function slab(x,z,width,length) {
-		const mesh=new Mesh(new BoxGeometry(width,2,length),material);
-		mesh.position.set(x,0,z);
-		scene.add(mesh);
-	}
-	slab(1.05,1.5,.1,8);
-	slab(-1.05,1.5,.1,8);
-	for(const [x,z] of [[.5,1.5],[-.5,2],[.5,2.5]]) slab(x,z,.16,.16);
-	const tracer=fixtureTracer({scene});
-	const hit=tracer.surface(new Vector3(),new Vector3(1,0,0),Infinity);
-	const lamp={centre:new Vector3(0,0,3),kind:4,power:1};
-	function trace(lamps,depth) {
-		// On alternating walls tangent points along +Z then -Z.
-		const samples=[.2,0,.2,.5,.2,0];
-		let i=0;
-		let reflections=1;
-		const bounded={
-			ray:tracer.ray,
-			blocked:(distance)=>tracer.blocked(distance),
-			surface:(...args)=>++reflections<=depth ? tracer.surface(...args) : undefined,
-		};
-		return diffusePath(bounded,hit,lamps,()=>samples[i++] ?? .99);
-	}
-	assert.equal(trace([lamp],3),0,'An occluded path must stay dark through three reflections');
-	const fourth=trace([lamp],4);
-	assert.ok(fourth>0,'A fourth reflection must transport light around the baffles');
-	assert.ok(Math.abs(trace([lamp,lamp],4)-2*fourth)<1e-12,'Fixed lights must add linearly');
-}
-
-// The lamp is visible only at reflection five. Enumerating the roulette
-// outcomes gives the same energy as tracing every path at full weight.
-{
-	const hit={point:new Vector3(),normal:new Vector3(0,1,0),albedo:.5};
-	const lamp={centre:new Vector3(0,1.004,0),kind:4,power:1};
-	function sample(draw) {
-		let depth=1;
-		const tracer={
-			ray:{origin:new Vector3(),direction:new Vector3()},
-			blocked:()=>depth!==5,
-			surface:()=>++depth<=5 ? hit : undefined,
-		};
-		return diffusePath(tracer,hit,[lamp],()=>draw);
-	}
-	const survival=.5**4;
-	assert.equal(sample(.99),0);
-	assert.ok(Math.abs(survival*sample(0)-.5**5/1.87)<1e-12);
-}
-
-// A source visible only after 128 diffuse reflections can still contribute.
-{
-	const normal=new Vector3(0,1,0),hit={point:new Vector3(),normal,albedo:1};
-	let depth=1;
-	const tracer={ray:{origin:new Vector3(),direction:new Vector3()},blocked:()=>depth<128,
-		surface:()=>++depth<=128 ? hit : undefined};
-	assert.ok(diffusePath(tracer,hit,[{centre:normal,kind:4,power:1}],()=>0)>0);
-}
-
-// Exercise the encoder, decoder, switch updates and shader-facing half floats
+// Exercise the encoder, decoder, switch updates and shader-facing float32 values
 // together. A native lamp and a fixed fitting have independent power.
 // Multi-material partition geometry must also block direct rays.
 {
@@ -97,10 +35,14 @@ import { estateLamps } from '../client/estate-lanterns.js';
 	const root=new Group();root.add(wall,floor);
 	const lamps=[{id:0,kind:4,power:1,centre:new Vector3(.5,1,.5)},
 		{id:-1,kind:9,power:1,source:new Vector3(),centre:new Vector3(.5,1,.5)}];
-	const small=bakeRoomReturn(fixtureTracer({scene:root}),{width:1,height:1,depth:1,west:0,bottom:0,south:0},[],[],lamps);
+	const small=bakeRoomReturn(fixtureTracer({scene:root}),{width:1,height:1,depth:1,west:0,bottom:0,south:0},[],[],lamps,new Float32Array([.50012345,.25,.125,.125,.25,.5]));
 	const decoded=readDiffuseBake(new Int32Array(small.buffer,small.byteOffset,small.byteLength/4));
-	assert.ok(decoded.channels.every(c=>c.values.length===1));
+	assert.ok(decoded.channels.every(c=>c.radiance && c.values.length===4));
+	const proxy=new Mesh(new BoxGeometry(.1,2,2),new MeshStandardMaterial({colorWrite:false}));
+	proxy.position.set(1,.5,.5);root.add(proxy);
 	const tracer=fixtureTracer({scene:root});
+	assert.ok(tracer.surface(new Vector3(.5,.5,.5),new Vector3(1,0,0),3).point.x>1.9,
+		'The invisible depth prepass must not act as a white diffuse wall');
 	checkEmitterClearance(tracer,lamps);
 	const brass=new Mesh(new BoxGeometry(.1,.1,.1),new MeshStandardMaterial());
 	brass.position.copy(lamps[0].centre);
@@ -110,16 +52,16 @@ import { estateLamps } from '../client/estate-lanterns.js';
 	assert.ok(tracer.blocked(9),'Multi-material partition must cast a shadow');
 	const size=diffuseGrid.width*diffuseGrid.height*diffuseGrid.depth;
 	const atlas=new Int32Array(size);atlas[0]=decoded.atlas[0];
-	const rows=Math.ceil(size/4096), pixels=new Float32Array(rows*4096);
+	const rows=diffuseSliceRows+Math.ceil(size/4096), pixels=new Float32Array(rows*4096);
 	const texture=new DataTexture(pixels,1024,rows);
 	const scene=new Scene(),native=new PointLight(0xffffff,0);scene.add(native);
 	let power=0;
 	const update=bindDiffuseLighting({atlas,channels:decoded.channels},texture,scene,()=>power);
 	update(0);
-	const energy=()=>DataUtils.fromHalfFloat(pixels[0]&65535);
+	const energy=()=>pixels[0];
 	assert.equal(energy(),0);
-	power=1;update(100);const first=energy();assert.ok(first>0);
-	native.intensity=1;update(200);assert.ok(energy()>first);
+	power=1;update(100);const first=energy();assert.deepEqual([...pixels.slice(0,3)],[Math.fround(.50012345),.25,.125].map(v=>Math.fround(Math.PI*v)));
+	native.intensity=1;update(200);assert.ok(energy()>first);assert.deepEqual([...pixels.slice(0,3)],[Math.fround(.50012345)+.125,.5,.625].map(v=>Math.fround(Math.PI*v)));
 	power=0;native.intensity=0;update(300);assert.equal(energy(),0);
 }
 
@@ -183,6 +125,17 @@ for(const [index,i] of tableSlots.entries()) assert.equal(blocked(extraOffset+i,
 assert.ok(tableLampPower(0)>tableLampPower(1)*.5 && tableLampPower(0)<tableLampPower(1));
 assert.equal(tableLampPower(0),tableLampPower(.2));
 
+// The pendant cap shadows the plaster immediately above it. The suspension
+// must end at the cap so it cannot block grazing rays inside the opal globe.
+for(const name of ['Book passage','Landing']) {
+	const [,west,south]=firstFloor.rooms.find(([key])=>key===name);
+	const room=rooms.findIndex(r=>r[0]===west && r[1]===south && r[4]===storey);
+	assert.ok(room>=0,name);
+	const lamp=primaryOffset+room;
+	for(const lateral of [.5,1]) assert.equal(blocked(lamp,lateral,.093,0,primaryOffset),false,name+' ceiling');
+	assert.equal(blocked(lamp,0,.15,0,primaryOffset),true,name+' cap');
+}
+
 // The main pendant sees the top of the stair flight. A receiver below the
 // same treads must be in shadow even though both points are in one chamber.
 const [,west,south]=groundFloor.rooms.find(([name])=>name==='Stair');
@@ -213,8 +166,14 @@ const field=atlas.subarray(-diffuseGrid.width*diffuseGrid.height*diffuseGrid.dep
 assert.ok(field.every(v=>v & (1<<23)),'Unvisited probe in the surveyed house volume');
 function sampleRoom(x,y,z) {
 	const cell=Math.floor(x)-diffuseGrid.west+diffuseGrid.width*(Math.floor(y)-diffuseGrid.bottom+diffuseGrid.height*(Math.floor(z)-diffuseGrid.south));
-	const packed=field[cell];
-	return {bounce:DataUtils.fromHalfFloat(packed&65535),sky:((packed>>>16)&127)/127};
+	let bounce=0;
+	for(const {values,radiance} of baked.channels) {
+		assert.ok(radiance);
+		for(let i=0;i<values.length && values[i]<=cell;i+=4) {
+			if(values[i]===cell) bounce+=Math.PI*(.2126*radiance[i+1]+.7152*radiance[i+2]+.0722*radiance[i+3]);
+		}
+	}
+	return {bounce,sky:((field[cell]>>>16)&127)/127};
 }
 // Check the plan independently of the list of rooms that own pendants.
 function assertCovered(name,x,y,z) {
@@ -256,29 +215,28 @@ assert.ok(under.sky<beside.sky,'The balcony should screen more sky than the open
 // Each stairwell must have penumbrae and fine shadow detail within the
 // footprint of one coarse cell. Read the actual records served to the GPU.
 assert.ok(1/stairWallScale<=.0125,'Stair shadows need a sample at least every 12.5 mm');
-let offset=atlas.length-field.length-stairWallWords;
+const wallFormat=stairLightingFormat(atlas);
+assert.ok(wallFormat.raw);
+let offset=atlas.length-field.length-wallFormat.total;
 for(const room of ['Stair','Back stair']){
-	const partial=new Set();
+	const values=new Set();
 	let subcellChanges=0;
 	for(const wall of stairWalls.filter(w=>w.room===room)){
-		function sample(x,y){
-			const pixel=x+wall.width*y;
-			return (atlas[offset+(pixel>>1)]>>((pixel%2)*12))&4095;
-		}
+		const count=wallFormat.wordsPerWall(wall);
+		const direct=new Float32Array(atlas.buffer,atlas.byteOffset+4*offset,count);
+		assert.ok(direct.every(v=>v>=0 && Number.isFinite(v)));
 		for(let y=0;y<wall.height;y++) for(let x=0;x<wall.width;x++){
-			const value=sample(x,y);
-			for(let shift=0;shift<12;shift+=3){
-				const coverage=(value>>shift)&7;
-				if(coverage>0 && coverage<7) partial.add(coverage);
-			}
-			if(x%(stairWallScale/g.scale)!==0 && value!==sample(x-1,y)) subcellChanges++;
+			const i=4*(x+wall.width*y);
+			const value=direct[i];
+			if(value>0 && values.size<4096) values.add(value);
+			if(x%(stairWallScale/g.scale)!==0 && value!==direct[i-4]) subcellChanges++;
 		}
-		offset+=Math.ceil(wall.width*wall.height/2);
+		offset+=count;
 	}
-	assert.equal(partial.size,6,room+' does not resolve all intermediate lamp coverages');
+	assert.ok(values.size>=4096,room+' lost its scene-linear direct-light precision');
 	assert.ok(subcellChanges>0,room+' has no subcell shadow detail');
 }
-assert.equal(offset,atlas.length-field.length);
+assert.equal(offset+1,atlas.length-field.length);
 
 // Native point and spot lobes at the grate share the same depth map. The
 // masonry must block the rear hemisphere while the open mouth lights the rug.

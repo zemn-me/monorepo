@@ -42,11 +42,20 @@ genrule(
     tools = [":bake_curtain"],
 )
 
+genrule(
+    name = "sphere_transfer",
+    srcs = ["//project/me/zemn/app/room/lighting:bake-sphere.py"],
+    outs = ["sphere-transfer.ts"],
+    cmd = "$(execpath //bin/host/blender) -b --factory-startup --python-exit-code 1 --python $(location //project/me/zemn/app/room/lighting:bake-sphere.py) -- $@",
+    tools = ["//bin/host/blender"],
+)
+
 ts_project(
     name = "client",
     srcs = [
         "animal-carpet.ts",
         "baked-local-lights.ts",
+        "luminous-sphere.ts",
         "anniversary-plate.ts",
         "appointment-diary.ts",
         "architecture.ts",
@@ -138,6 +147,7 @@ ts_project(
         "house-carpets.ts",
         "house-casework.ts",
         "house-curtain.ts",
+        "house-depth.ts",
         "house-door.ts",
         "house-lamp-socket.ts",
         "house-lighting.ts",
@@ -169,6 +179,7 @@ ts_project(
         "panel-light.ts",
         "parlour-plants.ts",
         "partition-bake.ts",
+        "panel-visibility.ts",
         "partition-depth.ts",
         "period-bulbs.ts",
         "picture-frame.ts",
@@ -185,6 +196,7 @@ ts_project(
         "register-cabinet.ts",
         "retained-shadows.ts",
         "rigid-parts.ts",
+        "visible-geometry.ts",
         "prepare-view.ts",
         "room.ts",
         "room-acoustics.ts",
@@ -238,6 +250,7 @@ ts_project(
         "writing-table.ts",
         ":curtain_mesh",
         ":reed_optics",
+        ":sphere_transfer",
     ],
     visibility = ["//:__subpackages__"],
     deps = [
@@ -386,6 +399,7 @@ filegroup(
         "house-carpets.ts",
         "house-casework.ts",
         "house-curtain.ts",
+        "house-depth.ts",
         "house-door.ts",
         "house-lamp-socket.ts",
         "house-lighting.ts",
@@ -420,6 +434,7 @@ filegroup(
         "panel-light.ts",
         "parlour-plants.ts",
         "partition-bake.ts",
+        "panel-visibility.ts",
         "partition-depth.ts",
         "period-bulbs.ts",
         "picture-frame.ts",
@@ -437,6 +452,7 @@ filegroup(
         "retained-shadows.ts",
         "retained_shadows_test.ts",
         "rigid-parts.ts",
+        "visible-geometry.ts",
         "prepare-view.ts",
         "room.ts",
         "room-acoustics.ts",

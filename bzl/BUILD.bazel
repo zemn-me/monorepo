@@ -10,6 +10,7 @@ exports_files([
     "curl_sys_link_curl.patch",
     "gopls_x_tools.patch",
     "pulumi_typescript5.patch",
+    "three_light_uniforms.patch",
     "rules_itest_http_timeout.patch",
     "rules_itest_port_reservations.patch",
     "rules_distroless_ubuntu_fallback.patch",

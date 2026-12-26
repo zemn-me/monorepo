@@ -157,6 +157,7 @@ export function buildWindowWeather(
 	// Each sash has a room-facing view at its installed position.
 	const probes = windows.map(({ opening }) => windowReflection(opening));
 	const garden = buildGarden(scene, orchardSpecimen, gardenSurfaces);
+	scene.environment=garden.firstBounce;
 	const rain = windows.flatMap((window, index) => {
 		const { target, camera, normal } = probes[index]!;
 		// The separate casements keep the same 30 Hz physical step. Offset
@@ -201,7 +202,7 @@ export function buildWindowWeather(
 		// keep their previous filtered reflection until the cube is complete.
 		if (nextFace < 6) {
 			const environment = scene.environment;
-			scene.environment = null;
+			scene.environment = garden.firstBounce;
 			try {
 				captureReflectionFace(renderer, scene, roomProbe, nextFace);
 			} finally {
@@ -332,6 +333,7 @@ export function buildWindowWeather(
 		gardenShadow: garden.sunShadow,
 		solarGlare:garden.glare,
 		exterior: garden.target,
+		firstBounce:garden.firstBounce,
 		ground: garden.groundTarget,
 		setPassage: garden.setPassage,
 		prepareFurnishings:garden.prepareFurnishings,

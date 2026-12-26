@@ -1,0 +1,83 @@
+"""Check native Cycles transport against a Lambertian plane of known albedo."""
+
+import json
+import math
+import struct
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+
+def main(blender, baker, stairs):
+    # At a unit distance from the plane, a unit-intensity point light gives
+    # radiance cos(theta)^3 / pi. Integrating it over this probe's sphere
+    # yields 1/8 for white, including the pi factor used by the runtime.
+    lamp = dict(centre=[0.5, 0.5, 0.5], radius=0, power=1)
+    model = dict(
+        grid=dict(west=0, bottom=0, south=0, width=4, height=4, depth=4),
+        lamps=[dict(lamp, colour=[1, 0.5, 0.25]), dict(lamp, power=0, colour=[1, 1, 1])],
+    )
+    vertices = [(-100, -0.5, -100), (-100, -0.5, 100), (100, -0.5, 100), (100, -0.5, -100)]
+    with tempfile.TemporaryDirectory() as scratch:
+        scene, mesh, output = [Path(scratch) / name for name in ("scene.json", "plane.bin", "result.bin")]
+        scene.write_text(json.dumps(model))
+        mesh.write_bytes(b"".join(
+            struct.pack("<12f", *vertices[a], *vertices[b], *vertices[c], 1, 1, 1)
+            for a, b, c in [(0, 1, 2), (0, 2, 3)]
+        ))
+        def render():
+            subprocess.run([blender, "-b", "--factory-startup", "--python-exit-code", "1",
+                        "--python", baker, "--", scene, mesh, output], check=True)
+            return output.read_bytes()
+
+        values = render()
+        # For a closed Lambertian sphere, each bounce returns fraction rho
+        # of the previous one. A short path-depth cap misses half this energy.
+        def point(ring, sector):
+            theta = math.pi * ring / 32
+            phi = 2 * math.pi * sector / 64
+            return (0.5 + 2 * math.sin(theta) * math.cos(phi),
+                    0.5 + 2 * math.cos(theta),
+                    0.5 + 2 * math.sin(theta) * math.sin(phi))
+
+        triangles = []
+        for ring in range(32):
+            for sector in range(64):
+                a, b = point(ring, sector), point(ring, sector + 1)
+                c, d = point(ring + 1, sector + 1), point(ring + 1, sector)
+                if ring > 0:
+                    triangles.append((a, b, c))
+                if ring < 31:
+                    triangles.append((a, c, d))
+        rho = 0.84
+        mesh.write_bytes(b"".join(struct.pack("<12f", *a, *b, *c, rho, rho, rho)
+                                  for a, b, c in triangles))
+        returned = struct.unpack_from("<f", render())[0]
+        assert math.isclose(returned, rho / (math.pi * 4 * (1 - rho)), rel_tol=0.07), returned
+        # A sheet halfway to the bulb screens the left half of the receiver.
+        # Check both the penumbra and the order the browser reads its texels.
+        model["scale"] = 16
+        model["walls"] = [dict(width=48, height=16, start=0, line=0,
+                               sign=1, alongZ=False, lights=[0])]
+        model["lamps"] = [dict(centre=[1.5, 0.5, 2], radius=0.25, power=1)]
+        scene.write_text(json.dumps(model))
+        vertices = [(-5, -4, 1), (1.5, -4, 1), (1.5, 4, 1), (-5, 4, 1)]
+        mesh.write_bytes(b"".join(struct.pack("<12f", *vertices[a], *vertices[b], *vertices[c], 1, 1, 1)
+                                  for a, b, c in [(0, 1, 2), (0, 2, 3)]))
+        subprocess.run([blender, "-b", "--factory-startup", "--python-exit-code", "1",
+                        "--python", stairs, "--", scene, mesh, output], check=True)
+        direct = output.read_bytes()
+        assert struct.unpack_from("<i", direct, len(direct)-4)[0] == -202613
+        row = [struct.unpack_from("<f", direct, 16*(48*8+x))[0] for x in range(48)]
+        assert row[0] == 0 and row[-1] > 0, row
+        assert len(set(row[24:])) > 12, row
+    assert len(values) == 2 * 64 * 12
+    for group, expected in enumerate([(0.125, 0.0625, 0.03125), (0, 0, 0)]):
+        measured = struct.unpack_from("<3f", values, group * 64 * 12)
+        for actual, want in zip(measured, expected):
+            assert math.isclose(actual * math.pi, want, rel_tol=0.04, abs_tol=1e-6), (measured, expected)
+
+
+if __name__ == "__main__":
+    main(*sys.argv[1:])

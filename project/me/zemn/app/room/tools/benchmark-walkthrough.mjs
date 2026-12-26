@@ -5,11 +5,12 @@ import puppeteer from 'puppeteer';
 const url = new URL(process.argv[2] ?? 'http://localhost:3000/room');
 url.searchParams.set('demo', 'walkthrough');
 const browser = await puppeteer.launch({
-	args: ['--disable-frame-rate-limit', '--disable-gpu-vsync'],
+	headless: false,
 	defaultViewport: { width: 960, height: 720 },
 });
 try {
 	const page = await browser.newPage();
+	await page.bringToFront();
 	const errors = [];
 	page.on('pageerror', error => errors.push(String(error)));
 	await page.goto(url.href, { waitUntil: 'domcontentloaded' });
@@ -27,7 +28,8 @@ try {
 		timeout: 300_000,
 	});
 	const result = await page.evaluate(() => performance.getEntriesByName('room:house walkthrough').at(-1).detail);
-	console.log(JSON.stringify({ url: url.href, browser: await browser.version(), startupMs: startup, ...result, errors }, null, 2));
+	const display = await page.evaluate(() => ({ width: innerWidth, height: innerHeight, devicePixelRatio }));
+	console.log(JSON.stringify({ display, url: url.href, browser: await browser.version(), startupMs: startup, ...result, errors }, null, 2));
 	if (!result.passed || errors.length) process.exitCode = 1;
 } finally {
 	await browser.close();

@@ -1,10 +1,12 @@
+import { collectVisibleArchitecture } from './visible-geometry.js';
+import { retainRoomTransforms } from './rigid-parts.js';
 import { prepareView } from './prepare-view.js';
 import { chamberPaper } from './chamber-paper.js';
 import { installLocalLampBake, readDiffuseBake, bindDiffuseLighting } from './baked-local-lights.js';
 import { readPartitionBake } from './partition-bake.js';
 import { measureRefresh, walkingPixelRatio } from './frame-budget.js';
 import { prepareHouseStone } from './garden-entrance.js';
-import { annualCases, annualRun, displayRack, libraryScreen, passage, wingWidth, libraryCase, libraryPoint, fromStudy, placeAroundStudy, storey, studyYaw, toStudy } from './country-house-plan.js';
+import { annualCases, annualRun, firstFloor, groundFloor, displayRack, libraryScreen, passage, wingWidth, libraryCase, libraryPoint, fromStudy, placeAroundStudy, storey, studyYaw, toStudy } from './country-house-plan.js';
 import { buildObservatory, stormShutter } from './observatory.js';
 import { bathroomPlateFace } from './house-door.js';
 import { buildBathroom } from './bathroom.js';
@@ -129,6 +131,7 @@ export async function createReadingRoom(
 		powerPreference: 'high-performance',
 	});
 	const advancePaint = adaptPaintedSurfaces(renderer);
+	Object.assign(renderer, {reuseLightUniforms: true});
 	const nativeRatio = Math.min(devicePixelRatio, 2.5);
 	const adjustRatio = displayInterval && walkingPixelRatio(nativeRatio, displayInterval());
 	renderer.setPixelRatio(nativeRatio);
@@ -138,6 +141,9 @@ export async function createReadingRoom(
 	renderer.toneMappingExposure = 1.15;
 	// The faceted door grip and ink bottle sample this scene-colour buffer at close range.
 	renderer.transmissionResolutionScale = 0.5;
+	renderer.setOpaqueSort((a,b)=>a.groupOrder-b.groupOrder || a.renderOrder-b.renderOrder ||
+		Number(a.object instanceof T.InstancedMesh)-Number(b.object instanceof T.InstancedMesh) ||
+		a.material.id-b.material.id || a.z-b.z || a.id-b.id);
 	const scene = new T.Scene(),
 		camera = new T.PerspectiveCamera(60, 1, 0.035, studyViewDistance);
 	camera.layers.enable(visitorLayer);
@@ -354,7 +360,7 @@ export async function createReadingRoom(
 		windows,
 		targets,
 		orchardSpecimen,
-		{ washrooms:[lavatory.room,bathroom.room], houseBake:partitionData && readPartitionBake(partitionData), fixtureDepth, wallPaper:chamberPaper(surface), bathroomPlate:surface(544,144,bathroomPlateFace).texture, walnut: oak, floorboards: floorMap, grass: grass!, path: path!, grassNormal: grassNormal!, pathNormal: pathNormal!, boards: boards!, slate: slate!, stone: stone!, wood: wood!,
+		{ washrooms:[lavatory.room,bathroom.room], houseBake:partitionData && readPartitionBake(partitionData), fixtureDepth, filteredDiffuse:renderer.extensions.has('OES_texture_float_linear'), wallPaper:chamberPaper(surface), bathroomPlate:surface(544,144,bathroomPlateFace).texture, walnut: oak, floorboards: floorMap, grass: grass!, path: path!, grassNormal: grassNormal!, pathNormal: pathNormal!, boards: boards!, slate: slate!, stone: stone!, wood: wood!,
 			brick: brick!, brickNormal: brickNormal!, fields: fields!, hay: hay!, fieldwork: fieldwork!, haycut: haycut!, lunarAlbedo: lunarAlbedo!, bankStone: bankStone!, bankStoneNormal: bankStoneNormal!, woodland: { bare: bare!, leaf: leaf!, thorn: thornLeaves! } }
 	);
 	sound?.setAcousticRooms(weather.acousticRooms,weather.wallLoss);
@@ -594,8 +600,10 @@ export async function createReadingRoom(
 			cat.dispose();
 		}, undefined, () => { nextDetailAttempt = performance.now() + 30_000; });
 	};
+	let releaseBatches:(()=>void)|undefined;
 	function close() {
 		if (closed) return;
+		releaseBatches?.();
 		closed = true;
 		shaderLifetime.abort();
 		controls.signal.removeEventListener('abort', close);
@@ -613,7 +621,7 @@ export async function createReadingRoom(
 		advanceCurtains.disconnect();
 		bookcase.disconnect();
 		const resources = new Set<{ dispose(): void }>([
-			weather.exterior,
+			weather.exterior,weather.firstBounce,
 			...contacts.targets,
 			oak, cabinetWalnut, plottingOak,
 			floorMap,
@@ -666,6 +674,10 @@ export async function createReadingRoom(
 		for (const destination of [lavatory, bathroom, observatory]) destination.room.visible = false;
 		weather.setPassage(false,false);
 		await weather.prepareFurnishings(prints,controls.signal,texture=>renderer.initTexture(texture));
+		input.registerHouseFittings();
+		retainRoomTransforms(scene);
+		const house=scene.getObjectByName('Little Thakeham');
+		if(house) releaseBatches=collectVisibleArchitecture(renderer,scene,house);
 		const warmDoorway = !!hall && !session;
 		performance.measure('room:scene assembly', { start: assemblyStarted });
 		const reflectionsStarted = performance.now();
@@ -688,6 +700,11 @@ export async function createReadingRoom(
 			camera.position.copy(rig.worldToLocal(threshold.clone()));
 			weather.setPassage(true, false, threshold);
 			try {
+				// Prepare the lending copies before their first visible draw downstairs.
+				while(!bookcase.showLibrary(false,library,true)) {
+					await yieldDuringLoad();
+					controls.signal.throwIfAborted();
+				}
 				let warmSteps = 0;
 				const warmed = () => progress?.(.905 + .075 * ++warmSteps / 10);
 				while (weather.advanceHouseReflection()) {
@@ -697,15 +714,37 @@ export async function createReadingRoom(
 				}
 				renderer.setScissor(0, 0, 1, 1);
 				renderer.setScissorTest(true);
-				for (const direction of [0, Math.PI / 2, Math.PI, -Math.PI / 2]) {
-					camera.lookAt(threshold.x + Math.sin(direction), threshold.y, threshold.z + Math.cos(direction));
-					await prepareView(renderer, scene, camera, shaderLifetime.signal, hall);
-					renderer.render(scene, camera);
-					warmed();
-					await yieldDuringLoad();
-					controls.signal.throwIfAborted();
+				const survey=new T.PerspectiveCamera(115,1,.05,300);
+				survey.position.set(0,65,0);
+				survey.lookAt(0,0,0);
+				await prepareView(renderer,scene,survey,shaderLifetime.signal);
+				renderer.render(scene,survey);
+				camera.lookAt(threshold.x,threshold.y,threshold.z+1);
+				renderer.render(scene,camera);
+				// Looking down over the roof misses door hardware and furniture
+				// screened by partitions. Install their vertex arrays and actual
+				// render-target pipelines from either end of each public passage.
+				for(const [level,plan] of [groundFloor,firstFloor].entries()) {
+					for(const [name,w,s,e,n] of plan.rooms) {
+						if(!['Stair','Hall','Corridor','Landing','Book passage','Drawing room','Dining room','Library','Bedroom'].includes(name)) continue;
+						const site=libraryPoint((w+e)/2,(s+n)/2),p=toStudy(site.x,site.z);
+						const eye=new T.Vector3(p.x,1.62+(level-1)*storey,p.z);
+						camera.position.copy(rig.worldToLocal(eye.clone()));
+						weather.setPassage(true,false,eye);
+						bookcase.showLibrary(level===0,library);
+						for(const direction of [-1,1]) {
+							camera.lookAt(eye.x+(e-w>n-s ? direction : 0),eye.y,eye.z+(e-w>n-s ? 0 : direction));
+							renderer.render(scene,camera);
+							await yieldDuringLoad();
+							controls.signal.throwIfAborted();
+						}
+					}
 				}
+				warmed();
+				await yieldDuringLoad();
+				controls.signal.throwIfAborted();
 			} finally {
+				bookcase.showLibrary(false,library);
 				renderer.setScissor(scissor);
 				renderer.setScissorTest(clipped);
 				camera.position.copy(position);
@@ -713,6 +752,18 @@ export async function createReadingRoom(
 				camera.updateMatrixWorld();
 				weather.setPassage(false, false);
 			}
+		}
+		if(!session) {
+			renderer.render(scene,camera);
+			const gl=renderer.getContext() as WebGL2RenderingContext;
+			const fence=gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0);
+			if(fence) try {
+				gl.flush();
+				while(gl.clientWaitSync(fence,0,0)===gl.TIMEOUT_EXPIRED) {
+					await new Promise(resolve=>setTimeout(resolve,12));
+					controls.signal.throwIfAborted();
+				}
+			} finally { gl.deleteSync(fence); }
 		}
 		progress?.(.99);
 		entranceDrawStarted = performance.now();

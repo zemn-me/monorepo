@@ -1,5 +1,6 @@
 import { MathUtils } from 'three';
 
+export const walkingSpeed = 1.65; // metres per second at full input
 export const strideLength = 0.62;
 const swayRadius = 0.02;
 const approachWindow = 0.2;

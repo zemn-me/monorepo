@@ -32,6 +32,7 @@ export const estateLamps=[
 export function buildEstateLanterns(building:T.Group) {
 	const bronze=new T.MeshLambertMaterial({color:0x403628});
 	const glass=new T.MeshLambertMaterial({color:0xbdb39a,emissive:0xffbe73,emissiveIntensity:2.3});
+	glass.userData.lampHousing=true;
 	for(const {x,y,z,projection} of estateLamps) {
 		const fixture=new T.Group();
 		fixture.name='Estate lantern';

@@ -164,6 +164,9 @@ test('window rejection happens before main-view preparation and does not remove 
 	bound = null;
 	scene.onAfterRender(renderer,scene,viewer,mesh.geometry,mesh.material,garden);
 	const reflection = viewer.clone();
+	reflection.position.set(5,1.6,-5);
+	reflection.lookAt(mesh.position);
+	reflection.updateMatrixWorld();
 	bound = sunlight;
 	scene.onBeforeRender(renderer,scene,reflection,mesh.geometry,mesh.material,garden);
 	expect(mesh.intersectsFrustum(clip)).toBe(true);

@@ -1,4 +1,4 @@
-import type { Material, Object3D, Ray, Vector3 } from 'three';
+import type { Color, Material, Object3D, Ray, Triangle, Vector3 } from 'three';
 
 interface TraceOptions {
 	scene:Object3D;
@@ -8,6 +8,7 @@ interface TraceOptions {
 }
 export function fixtureTracer(options:TraceOptions): {
 	ray:Ray;
+	surfaces():Iterable<Triangle & {colour:Color}>;
 	blocked:(distanceSquared:number)=>boolean;
 	surface:(origin:Vector3,direction:Vector3,range:number)=>{point:Vector3;normal:Vector3;albedo:number}|undefined;
 };

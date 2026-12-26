@@ -1,7 +1,7 @@
 import { hallBayPlanes } from '../client/country-house-plan.js';
+import { lampRadius } from '../client/luminous-sphere.js';
 import { electricFittings } from '../client/period-bulbs.js';
-import { tableLampPower } from '../client/house-lighting.js';
-import { DataUtils, Vector3 } from 'three';
+import { Vector3 } from 'three';
 
 // Fixed directions are only a construction check for an obstructed emitter.
 const directions=Array.from({length:32},(_,i)=>{
@@ -64,59 +64,6 @@ function visible(tracer,start,end) {
 	return !tracer.blocked((distance-0.001)**2,end);
 }
 
-function cosineHemisphere(normal,u,v) {
-	const tangent=new Vector3();
-	if(Math.abs(normal.y)<.9) tangent.set(0,1,0);
-	else tangent.set(0,0,1);
-	tangent.cross(normal).normalize();
-	const bitangent=new Vector3().crossVectors(normal,tangent);
-	const radius=Math.sqrt(u), angle=2*Math.PI*v;
-	return tangent.multiplyScalar(radius*Math.cos(angle))
-		.addScaledVector(bitangent,radius*Math.sin(angle))
-		.addScaledVector(normal,Math.sqrt(1-u));
-}
-
-export function diffusePath(tracer,firstHit,lamps,random,returns) {
-	let hit=firstHit, throughput=1, radiance=0;
-	const delta=new Vector3();
-	for(let depth=0;hit;depth++) {
-		// Cosine sampling cancels the Lambertian cosine/pi against its PDF.
-		throughput*=hit.albedo;
-		if(throughput===0) break;
-		const origin=hit.point.clone().addScaledVector(hit.normal,.004);
-		for(const [index,lamp] of lamps.entries()) {
-			const {centre,kind,power}=lamp;
-			delta.subVectors(centre,origin);
-			const squared=delta.lengthSq();
-			if(squared<1e-10) continue;
-			delta.multiplyScalar(1/Math.sqrt(squared));
-			const cosine=delta.dot(hit.normal);
-			if(cosine<=0 || !visible(tracer,origin,centre)) continue;
-			let emission=1;
-			if(lamp.direction) {
-				const angle=-delta.dot(lamp.direction);
-				if(angle<=lamp.outer) continue;
-				const t=Math.min(1,(angle-lamp.outer)/Math.max(1e-8,lamp.inner-lamp.outer));
-				emission=t*t*(3-2*t);
-			}
-			const intensity=kind===6 || kind===3 ? tableLampPower(-delta.y) : power;
-			const near=kind===6 || kind===0 ? .14 : kind===2 || kind===1 ? .094 : .87;
-			const value=throughput*cosine*intensity*emission/(near+squared);
-			radiance+=value;
-			if(returns) returns[index]+=value;
-		}
-		// After four reflections, sample the remaining tail without bias.
-		// A surviving path carries the energy of the paths that terminated.
-		if(depth>=3) {
-			const survival=Math.min(.95,throughput);
-			if(random()>=survival) break;
-			throughput/=survival;
-		}
-		hit=tracer.surface(origin,cosineHemisphere(hit.normal,random(),random()),Infinity);
-	}
-	return radiance;
-}
-
 // The same ordered positions drive direct visibility and indirect transport.
 export function diffuseFittings({sources,rooms,fixtureData,primaryOffset,extraOffset},estateCount) {
 	return sources.map((source,i)=>{
@@ -134,30 +81,29 @@ export function diffuseFittings({sources,rooms,fixtureData,primaryOffset,extraOf
 			power=powers[kind];
 		}
 		if(!(power>0)) throw Error('Missing diffuse fitting at '+source);
-		return {centre:new Vector3(...source),kind,power,id:i};
+		const radii=[lampRadius.table,lampRadius.bracket,lampRadius.bracket,lampRadius.table,
+			lampRadius.pendant,lampRadius.basin,lampRadius.table,lampRadius.bayBulb,lampRadius.lantern];
+		const radius=kind===4 && i>=primaryOffset && i<extraOffset && rooms[i-primaryOffset][7]===1 ?
+			lampRadius.hall : radii[kind];
+		return {centre:new Vector3(...source),kind,power,radius,colour:kind===8 ? [1,.54,.23] : kind===2 || kind===1 ? [1,.56,.21] : kind===0 || kind===3 || kind===6 ? [1,.61,.28] : [1,.65,.35],id:i};
 	});
 }
 
-export function bakeRoomReturn(tracer,grid,rooms,windows,lamps) {
+export function bakeRoomReturn(tracer,grid,rooms,windows,lamps,cyclesReturns) {
 	const field=new Int32Array(grid.width*grid.height*grid.depth);
-	const coefficients=lamps.map(()=>[]);
-	const previous=new Uint32Array(lamps.length);
-	const estimate=adaptiveReceiver(lamps.length+1), aperture=adaptiveReceiver(1);
+	const aperture=adaptiveReceiver(1);
 	const at=new Vector3(), direction=new Vector3(), random=bakeRandom();
 	const opening=new Vector3();
 	for (let z=0;z<grid.depth;z++) for (let y=0;y<grid.height;y++) for (let x=0;x<grid.width;x++) {
 		at.set(x+0.5+grid.west,y+0.5+grid.bottom,z+0.5+grid.south);
 		const room=rooms.find(([w,s,e,n,b,t,,hall])=>at.y>=b && at.y<t && at.x>=w && at.x<e && at.z<n &&
 			(at.z>=s || hall===1 && hallBayPlanes.every(p=>p.east*at.x+p.north*at.z>=p.offset)));
-		const returns=estimate((batch,i,n)=>{
-			const vertical=1-2*(i+random())/n,angle=2*Math.PI*random();
-			const radius=Math.sqrt(1-vertical*vertical);
-			direction.set(radius*Math.cos(angle),vertical,radius*Math.sin(angle));
-			const hit=tracer.surface(at,direction,Infinity);
-			if(hit) diffusePath(tracer,hit,lamps,random,batch);
-			else if(!room && vertical>0) batch[lamps.length]+=2;
-		});
-		let visibleArea=room ? 0 : returns[lamps.length],totalArea=room ? 0 : 1;
+		let visibleArea=0,totalArea=room ? 0 : 1;
+		if(!room) visibleArea=aperture((batch,i,n)=>{
+			const y=(i+random())/n,angle=2*Math.PI*random(),radius=Math.sqrt(1-y*y);
+			tracer.ray.set(at,direction.set(radius*Math.cos(angle),y,radius*Math.sin(angle)));
+			if(!tracer.blocked(Infinity)) batch[0]++;
+		})[0];
 		for(let i=room?.[12] ?? 0;i<(room?.[13] ?? 0);i++) {
 			const k=8*i, area=windows[k+3];
 			const [fraction]=aperture((batch,j,n)=>{
@@ -172,19 +118,23 @@ export function bakeRoomReturn(tracer,grid,rooms,windows,lamps) {
 		}
 		const sky=totalArea ? visibleArea/totalArea : 0;
 		const cell=x+grid.width*(y+grid.height*z);
-		let nominal=0;
-		for(let i=0;i<lamps.length;i++) {
-			const half=DataUtils.toHalfFloat(returns[i]);
-			if(!half) continue;
-			nominal+=DataUtils.fromHalfFloat(half);
-			let stride=cell-previous[i];
-			while(stride>65535) {coefficients[i].push(0xffff0000); stride-=65535;}
-			coefficients[i].push((stride<<16)|half);
-			previous[i]=cell;
-		}
-		field[cell]=(1<<23)|(Math.round(127*sky)<<16)|DataUtils.toHalfFloat(nominal);
+		field[cell]=(1<<23)|(Math.round(127*sky)<<16);
 	}
-	const chunks=[Buffer.from(field.buffer)];
+	return packLightGroups(field,lamps,cyclesReturns);
+}
+
+export function packLightGroups(field,lamps,cyclesReturns) {
+	const coefficients=lamps.map(()=>[]);
+	const raw=new Uint32Array(cyclesReturns.buffer,cyclesReturns.byteOffset,cyclesReturns.length);
+	for(let cell=0;cell<field.length;cell++) {
+		for(let i=0;i<lamps.length;i++) {
+			const offset=3*(i*field.length+cell);
+			const red=cyclesReturns[offset],green=cyclesReturns[offset+1],blue=cyclesReturns[offset+2];
+			if(!(red || green || blue)) continue;
+			coefficients[i].push(cell,raw[offset],raw[offset+1],raw[offset+2]);
+		}
+	}
+	const chunks=[Buffer.from(field.buffer,field.byteOffset,field.byteLength)];
 	let words=0;
 	for(const [i,lamp] of lamps.entries()) {
 		const location=lamp.source?.toArray().map(x=>Math.round(x*1000)) ?? [0,0,0];
@@ -193,6 +143,6 @@ export function bakeRoomReturn(tracer,grid,rooms,windows,lamps) {
 		chunks.push(Buffer.from(header.buffer),Buffer.from(values.buffer));
 		words+=header.length+values.length;
 	}
-	chunks.push(Buffer.from(new Int32Array([words,0x44524631]).buffer));
+	chunks.push(Buffer.from(new Int32Array([words,0x44524633]).buffer));
 	return Buffer.concat(chunks);
 }

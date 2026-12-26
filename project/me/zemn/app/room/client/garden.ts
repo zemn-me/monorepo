@@ -33,6 +33,7 @@ export interface GardenSurfaces {
 	washrooms?: readonly T.Object3D[];
 	houseBake?: HouseBake | undefined;
 	fixtureDepth?: Int32Array;
+	filteredDiffuse?: boolean;
 	walnut?: T.Texture;
 	wallPaper?: T.Texture;
 	floorboards?: T.Texture;
@@ -1240,7 +1241,7 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 	});
 	shadeTerrain(turf,surfaces.fixtureDepth,fixtureGrid);
 	shadeTerrain(bankMesh,surfaces.fixtureDepth,fixtureGrid);
-	const {shader:houseLighting,texture:apertureLighting,depthRow,sourcePower,primaryOffset,setOpening,setLampPower,setRoomPower}=chamberLight(interior.windows,surfaces.fixtureDepth);
+	const {shader:houseLighting,texture:apertureLighting,depthRow,sourcePower,primaryOffset,setOpening,setLampPower,setRoomPower}=chamberLight(interior.windows,surfaces.fixtureDepth,surfaces.filteredDiffuse);
 	interior.userData.setLampPower=setLampPower;
 	interior.userData.setRoomPower=setRoomPower;
 	interior.userData.setEstatePower=lanterns.setPower;
@@ -1252,7 +1253,7 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 	const outdoorMaterials = new Set<T.MeshLambertMaterial | T.MeshBasicMaterial | T.MeshStandardMaterial>();
 	garden.traverse(part => {
 		if (
-			part instanceof T.Mesh &&
+			part instanceof T.Mesh && part.material.colorWrite &&
 			(part.material instanceof T.MeshLambertMaterial || part.material instanceof T.MeshBasicMaterial || (part.material instanceof T.MeshStandardMaterial && (houseMaterials.has(part.material) || part.material.userData.masonry)))
 		)
 			outdoorMaterials.add(part.material);
@@ -1273,6 +1274,7 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 	lawn.customProgramCacheKey = () => 'Coly Valley pasture';
 	bankMesh.material.customProgramCacheKey = () => 'Devon bank facing';
 	thornFoliage.customProgramCacheKey=()=>'Hawthorn in wind';
+	thornFoliage.userData.wind=true;
 	for (const material of outdoorMaterials) {
 		const indoors=houseMaterials.has(material);
 		if(indoors) {
@@ -1326,7 +1328,7 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 				shader.fragmentShader='uniform float bareSurface;\n'+shader.fragmentShader;
 			}
 			shader.uniforms.houseApertures={value:apertureLighting};
-			const visibility=fixtureShadowShader(depthRow,!!surfaces.fixtureDepth,surfaces.fixtureDepth?.length);
+			const visibility=fixtureShadowShader(depthRow,!!surfaces.fixtureDepth,surfaces.filteredDiffuse);
 			shader.uniforms.gardenSolar = gardenSolar;
 			shader.uniforms.beamColour = beamColour;
 			shader.uniforms.daySky = daySky;
@@ -1407,29 +1409,41 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 								// and specular fill by the solid angle of sky visible locally.
 								{
 									float exposure=contact*(0.10+0.60*windowWash/(0.62+windowWash));
-									irradiance=contact*(PI*sky+lamps)+(irradiance-beforeEnvironment)*exposure;
+									irradiance=contact*PI*sky+lamps+(irradiance-beforeEnvironment)*exposure;
 									radiance*=0.12+0.88*exposure;
 								}
 							} else {
 								vec3 site=${surveyGLSL("world")};
-								irradiance+=vec3(1.,.65,.35)*roomTransport(vec3(site.z-(${houseOrigin.z.toFixed(4)}),site.y,site.x-(${houseOrigin.x.toFixed(4)}))).x;
+								irradiance+=roomTransport(vec3(site.z-(${houseOrigin.z.toFixed(4)}),site.y,site.x-(${houseOrigin.x.toFixed(4)}))).rgb;
 							}
 						}
 						totalEmissiveRadiance*=roofInterior ? 1. : 1.-daylight;
 					`);
 				return;
 			}
+			if(material instanceof T.MeshLambertMaterial) {
+				// The pasture and exterior finishes evaluate their own outgoing
+				// radiance below. Avoid compiling a complete second lighting
+				// path whose result was overwritten before writing the pixel.
+				for(const chunk of ['lights_lambert_fragment','lights_fragment_begin','lights_fragment_maps',
+					'lights_fragment_end','aomap_fragment','envmap_fragment'])
+					shader.fragmentShader=shader.fragmentShader.replace('#include <'+chunk+'>','');
+				shader.fragmentShader=shader.fragmentShader.replace(
+					'vec3 outgoingLight = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse + totalEmissiveRadiance;',
+					'vec3 outgoingLight;'
+				);
+			}
 			const terrainShadows=material===lawn || material===bankMesh.material;
 			if(terrainShadows) {
-				const transport=diffuseTransportShader(depthRow,!!surfaces.fixtureDepth,surfaces.fixtureDepth?.length);
-				shader.vertexShader=transport+'\nvarying float terrainReturn;\n'+terrainVisibility+'attribute vec4 lampMask0,lampMask1,lampMask2;\n'+shader.vertexShader.replace(
+				const transport=diffuseTransportShader(depthRow,!!surfaces.fixtureDepth,surfaces.filteredDiffuse);
+				shader.vertexShader=transport+'\nvarying vec3 terrainReturn;\n'+terrainVisibility+'attribute vec4 lampMask0,lampMask1,lampMask2;\n'+shader.vertexShader.replace(
 					'#include <begin_vertex>', '#include <begin_vertex>\ngroundLampMask[0]=lampMask0;groundLampMask[1]=lampMask1;groundLampMask[2]=lampMask2;').replace('#include <project_vertex>',`
 						#include <project_vertex>
 						vec3 site=${surveyGLSL('(modelMatrix*vec4(transformed,1.)).xyz')};
-						terrainReturn=roomTransport(vec3(site.z-(${houseOrigin.z}),site.y,site.x-(${houseOrigin.x}))).x;
+						terrainReturn=roomTransport(vec3(site.z-(${houseOrigin.z}),site.y,site.x-(${houseOrigin.x}))).rgb;
 					`);
 			}
-			shader.fragmentShader = (terrainShadows ? 'varying float terrainReturn;\n'+terrainVisibility+lanternLight(true) : visibility+lanternLight(false))+'varying vec3 exteriorNormal; uniform float daylight, daySky; uniform vec3 nightSky, gardenSolar, beamColour;\n' + shader.fragmentShader.replace(
+			shader.fragmentShader = (terrainShadows ? 'varying vec3 terrainReturn;\n'+terrainVisibility+lanternLight(true) : visibility+lanternLight(false))+'varying vec3 exteriorNormal; uniform float daylight, daySky; uniform vec3 nightSky, gardenSolar, beamColour;\n' + shader.fragmentShader.replace(
 				'#include <opaque_fragment>',
 				`float sunVisibility = 1.0;
 				#if defined(USE_SHADOWMAP) && NUM_DIR_LIGHT_SHADOWS > 0
@@ -1473,8 +1487,8 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 				${material instanceof T.MeshLambertMaterial ? `
 					vec3 sitePoint=cameraPosition-(vec4(vViewPosition,0.)*viewMatrix).xyz;
 					vec3 bounceSite=${surveyGLSL("sitePoint")};
-					float electricReturn=${terrainShadows ? 'terrainReturn' : `roomTransport(vec3(bounceSite.z-(${houseOrigin.z}),bounceSite.y,bounceSite.x-(${houseOrigin.x}))).x`};
-					outgoingLight+=(diffuseColor.rgb/PI)*vec3(1.,.65,.35)*electricReturn;
+					vec3 electricReturn=${terrainShadows ? 'terrainReturn' : `roomTransport(vec3(bounceSite.z-(${houseOrigin.z}),bounceSite.y,bounceSite.x-(${houseOrigin.x}))).rgb`};
+					outgoingLight+=(diffuseColor.rgb/PI)*electricReturn;
 					if(daylight<.45) outgoingLight+=(diffuseColor.rgb/PI)*estateLight(${surveyGLSL("sitePoint")},vec3(n.z,n.y,-n.x))*(1.-smoothstep(0.02,0.45,daylight));
 				` : ''}
 				#include <opaque_fragment>`
@@ -1835,7 +1849,9 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 	);
 	sky.name = 'Solar sky';
 	sky.frustumCulled = false;
-	sky.renderOrder = -100;
+	// The sky projects to the far plane. Shade it after opaque surfaces
+	// have filled the depth buffer and before transparency is composited.
+	sky.renderOrder = 1e6;
 	sky.raycast = () => {};
 	garden.add(sky, celestial.points);
 	const origin=fromEstate(0,0);
@@ -1847,6 +1863,12 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 	// A window-height probe captures the same garden for refraction and polished fittings.
 	const probeScene = new T.Scene();
 	probeScene.fog = fog;
+	// A first-bounce capture samples zero incident radiance. Give it the
+	// same environment-map layout as the completed reflection probes.
+	const blackFace=new T.DataTexture(new Uint8Array([0,0,0,255]),1,1);
+	const firstBounce=new T.CubeTexture(Array(6).fill(blackFace));
+	firstBounce.needsUpdate=true;
+	probeScene.environment=firstBounce;
 	const probeSun = new T.DirectionalLight(),
 		probeSky = new T.HemisphereLight();
 	probeScene.add(probeSun, probeSky);
@@ -1860,16 +1882,21 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 	let previousProbe = '', nextFace = 6;
 	function advanceReflection(renderer: T.WebGLRenderer) {
 		if (nextFace >= 6) return false;
+		const occupied=interior.visible;
+		// The fixed outdoor camera sees the same house regardless of where
+		// the visitor stands. Its casements retain their current positions.
+		interior.visible=true;
 		probeScene.add(grounds);
 		try {
 			captureReflectionFace(renderer, probeScene, probe, nextFace++);
 		} finally {
 			scene.add(grounds);
+			interior.visible=occupied;
 		}
 		return true;
 	}
 	return {
-		target,
+		target,firstBounce,
 		fixturePower(index:number):number {
 			if(index<estateLamps.length) return lanterns.power.value*(1-T.MathUtils.smoothstep(daylight.value,.02,.45));
 			if(index<primaryOffset) return interior.userData.roofPower.value;

@@ -1,4 +1,10 @@
+import { collectVisibleArchitecture } from './visible-geometry.js';
+import { retainRoomTransforms } from './rigid-parts.js';
+import { bindDiffuseLighting } from './baked-local-lights.js';
+import { diffuseGrid, diffuseSliceRows, diffuseTexel } from './house-lighting.js';
+import { walkingSpeed } from './walking-motion.js';
 import { houseWalkPath, houseWalkthrough } from './house-walkthrough.js';
+import { houseDepthMesh } from './house-depth.js';
 import { PartitionDepth } from './partition-depth.js';
 import { chimneySmoke, buildValleyCottages } from './valley-cottages.js';
 import { createEstateRain } from './estate-rain.js';
@@ -26,6 +32,99 @@ import { studyClimate } from './weather.js';
 import { getSeason } from '#root/ts/time/season.js';
 import { studyViewDistance } from './room-dimensions.js';
 import { bankShelter, fieldSurvey, meadowGate, outerSurveyRadius, valleyHeight, woodlandShade } from './coly-landscape.js';
+
+test('draw batches follow exactly the selected furniture and release pieces that move or change shape',()=>{
+	const scene=new T.Scene(),material=new T.MeshStandardMaterial(),geometry=new T.BoxGeometry();
+	const parts=Array.from({length:6},()=>new T.Mesh(geometry.clone(),material));
+	scene.add(...parts);
+	const item=(part:T.Mesh)=>({id:part.id,object:part,geometry:part.geometry,material,materialVariant:0,
+		groupOrder:0,renderOrder:0,z:0,group:null});
+	const opaque=parts.map(item);
+	const list={opaque,finish(){}};
+	const renderer={supportsStaticIndexRanges:true,extensions:{has:()=>false},renderLists:{get:()=>list},xr:{isPresenting:false}} as unknown as T.WebGLRenderer;
+	const close=collectVisibleArchitecture(renderer,scene,scene);
+	function select(...indices:number[]){
+		opaque.splice(0,opaque.length,...indices.map(i=>item(parts[i]!)));
+		list.finish();
+		return opaque;
+	}
+	expect(select(0,2,5)).toHaveLength(1);
+	expect(opaque[0]!.geometry.drawRange.count).toBe(3*geometry.index!.count);
+	parts[2]!.position.x=1;
+	parts[2]!.updateMatrixWorld();
+	expect(select(0,2)).toHaveLength(2);
+	expect(opaque[1]!.object).toBe(parts[2]);
+	parts[5]!.geometry.setAttribute('position',geometry.getAttribute('position').clone());
+	expect(select(1,5)).toHaveLength(2);
+	expect(opaque[1]!.object).toBe(parts[5]);
+	close();
+	expect(select(0,1)).toHaveLength(2);
+});
+
+test('multi-draw retains per-instance transforms and the byte offsets of nonadjacent furniture',()=>{
+	const scene=new T.Scene(),material=new T.MeshStandardMaterial();
+	const parts=Array.from({length:5},(_,i)=>{
+		const mesh=new T.InstancedMesh(new T.BoxGeometry(1+i,1,1),material,2);
+		mesh.setMatrixAt(1,new T.Matrix4().makeTranslation(i,2,3));
+		mesh.setColorAt(1,new T.Color(0xff0000));
+		return mesh;
+	});
+	scene.add(...parts);
+	const opaque=parts.filter((_,i)=>i%2===0).map(object=>({id:object.id,object,material,geometry:object.geometry,
+		groupOrder:0,renderOrder:0,z:0,group:null}));
+	const list={opaque,finish(){}};
+	const renderer={supportsStaticIndexRanges:true,extensions:{has:()=>true},renderLists:{get:()=>list},xr:{isPresenting:false}} as unknown as T.WebGLRenderer;
+	const close=collectVisibleArchitecture(renderer,scene,scene);
+	list.finish();
+	expect(opaque).toHaveLength(1);
+	const mesh=opaque[0]!.object as T.InstancedMesh & {staticIndexRanges:{starts:Int32Array,counts:Int32Array,length:number}};
+	const {starts,counts,length}=mesh.staticIndexRanges;
+	expect(length).toBe(3);
+	expect([...starts.slice(0,3)]).toEqual([0,288,576]);
+	expect([...counts.slice(0,3)]).toEqual([72,72,72]);
+	const vertex=24*(2*4+1);
+	expect(mesh.geometry.attributes.instanceMatrix!.array[16*vertex+12]).toBe(4);
+	expect(mesh.geometry.attributes.instanceColor!.getX(vertex)).toBe(1);
+	close();
+});
+
+test('retaining rigid transforms follows a moved ancestor even after another query updated it',()=>{
+	const root=new T.Group(),hinge=new T.Group(),leaf=new T.Mesh();
+	root.add(hinge);hinge.add(leaf);leaf.position.x=1;
+	root.updateMatrixWorld();
+	retainRoomTransforms(root);
+	hinge.rotation.y=Math.PI/2;
+	hinge.getWorldPosition(new T.Vector3());
+	root.updateMatrixWorld();
+	expect(leaf.getWorldPosition(new T.Vector3()).z).toBeCloseTo(-1);
+	root.add(leaf);
+	root.updateMatrixWorld();
+	expect(leaf.getWorldPosition(new T.Vector3()).x).toBeCloseTo(1);
+});
+
+test('filtering baked diffuse light keeps slice edges and each switched source independent',()=>{
+	const cells=diffuseGrid.width*diffuseGrid.height*diffuseGrid.depth;
+	const atlas=new Int32Array(cells).fill(63<<16);
+	const right=diffuseGrid.width-1,next=diffuseGrid.width*diffuseGrid.height;
+	const channels=[{id:0,radiance:undefined,point:new T.Vector3(),values:Int32Array.of(right*65536+T.DataUtils.toHalfFloat(.5))},
+		{id:1,radiance:undefined,point:new T.Vector3(),values:Int32Array.of(next*65536+T.DataUtils.toHalfFloat(.25))}];
+	const rows=diffuseSliceRows+Math.ceil(cells/4096),data=new Float32Array(4096*rows);
+	const map=new T.DataTexture(data,1024,rows,T.RGBAFormat,T.FloatType);
+	map.magFilter=map.minFilter=T.LinearFilter;
+	const powers=[1,1];
+	const update=bindDiffuseLighting({atlas,channels},map,new T.Scene(),i=>powers[i]!);
+	const pixel=(cell:number)=>4*diffuseTexel(cell,0);
+	update(0);
+	expect(data[pixel(right)]).toBe(.5);
+	expect(data[pixel(next)]).toBe(.25);
+	expect(data[pixel(next)+3]).toBeCloseTo(63/127);
+	powers[0]=0;
+	update(100);
+	expect(data[pixel(right)]).toBe(0);
+	expect(data[pixel(next)]).toBe(.25);
+	expect(map.updateRanges).toEqual([{start:pixel(right),count:4}]);
+	map.dispose();
+});
 
 test('estate rain uses static geometry and shelters occupied rooms while leaving the court open', () => {
 	const {mesh,update}=createEstateRain();
@@ -214,10 +313,11 @@ test('the full walkthrough counts stalls and visits both floors before reporting
 		for(let now=0;now<180000;now+=10) {
 			if(now>=1000 && now<1000+delay) continue;
 			expect(tour(now,camera,point=>camera.position.copy(point))).toBe(true);
+			if(now===500) expect(camera.position.distanceTo(path[0]!)).toBeCloseTo(.5*walkingSpeed,5);
 		}
 		expect(tour(180000,camera,point=>camera.position.copy(point))).toBe(false);
 		expect(passed).toBe(delay===0);
-		expect(camera.position.toArray()).toEqual(path[path.length-1]!.toArray());
+		expect(path.some((a,i)=>i>0 && new T.Line3(path[i-1]!,a).closestPointToPoint(camera.position,true,new T.Vector3()).distanceTo(camera.position)<1e-6)).toBe(true);
 	}
 });
 
@@ -234,6 +334,16 @@ test('partition depth only rejects objects entirely behind solid wall coverage',
 	shut=false;
 	depth.update(camera,new T.Matrix4(),[wall(-2,-.01),door,wall(.01,2)]);
 	expect(depth.hides(back)).toBe(false);
+});
+
+test('an oblique wall occludes nearby furniture before its distant end',()=>{
+	const occlusion=new PartitionDepth(),camera=new T.PerspectiveCamera(90,1,.035,160);
+	const corners=[[-2,-4,-2],[20,-4,-20],[20,4,-20],[-2,4,-2]].map(([x,y,z])=>new T.Vector3(x,y,z));
+	occlusion.update(camera,new T.Matrix4(),[{corners}]);
+	const behind=new T.Box3(new T.Vector3(-2.1,-.1,-6.1),new T.Vector3(-1.9,.1,-5.9));
+	const inFront=new T.Box3(new T.Vector3(-.7,-.1,-2.1),new T.Vector3(-.6,.1,-2));
+	expect(occlusion.hides(behind)).toBe(true);
+	expect(occlusion.hides(inFront)).toBe(false);
 });
 
 test('the garden shadow waits for direct sun through an overcast minute and gate movement', () => {
@@ -1428,4 +1538,29 @@ test('adjusts supersampling for sustained missed frames and restores native deta
 
 	const sixtyHz=walkingPixelRatio(2,1000/60);
 	for(let i=1;i<120;i++) expect(sixtyHz(i*1000/60,1000/60)).toBe(2);
+});
+
+test('the architectural depth pass preserves openings and only copies solid installed surfaces',()=>{
+	const root=new T.Group();
+	root.rotation.y=.63;
+	root.position.set(12,3,-8);
+	const surface=new T.PlaneGeometry(2,2);
+	const wall=new T.Mesh(surface,new T.MeshStandardMaterial());
+	wall.position.set(0,1,-3);
+	const glass=wall.clone();
+	glass.material=new T.MeshStandardMaterial({transparent:true,opacity:.4});
+	glass.position.x=2;
+	const grate=wall.clone();
+	grate.material=new T.MeshStandardMaterial({wireframe:true});
+	grate.position.x=4;
+	root.add(wall,glass,grate);
+	const door=[new T.Vector3(-1,0,0),new T.Vector3(1,0,0),new T.Vector3(1,2,0),new T.Vector3(-1,2,0)];
+	const proxy=houseDepthMesh(root.children,root,[{corners:door,closed:()=>true}]);
+	const positions=proxy.geometry.getAttribute('position');
+	expect(positions.count).toBe(6);
+	for(let i=0;i<positions.count;i++) expect(positions.getZ(i)).toBeCloseTo(-3);
+	expect(proxy.material.colorWrite).toBe(false);
+	expect(proxy.material.depthWrite).toBe(true);
+	expect(proxy.material.polygonOffsetUnits).toBeGreaterThan(0);
+	expect(new T.Raycaster(new T.Vector3(0,1,0),new T.Vector3(0,0,-1)).intersectObject(proxy)).toEqual([]);
 });

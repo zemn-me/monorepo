@@ -1196,7 +1196,7 @@ export function createRoomControls({
 	}
 
 	return {
-		connect, putDownBook,
+		connect, putDownBook, registerHouseFittings,
 		get downstairs(){return feet < -1.35;},
 		get houseVisible(){return houseVisible();},
 		get upperRoom() { return upperRoom; },

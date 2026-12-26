@@ -1,3 +1,4 @@
+import { ChamberPartitions } from './chamber-visibility.js';
 import { hangChamberPaper } from './chamber-paper.js';
 import { privacyGlass } from './privacy-glass.js';
 import { oakLeafMass } from './door-mechanics.js';
@@ -13,7 +14,7 @@ import { wallIvy } from './wall-ivy.js';
 import { seededRandom } from '#root/ts/math/random/seeded.js';
 import { buildHousePartitions } from './country-house-interior.js';
 import * as T from 'three';
-import { batchRigidParts } from './rigid-parts.js';
+import { batchRigidParts, joinRigidBays } from './rigid-parts.js';
 import { type HearthRoom, type HouseWindow, washroomPlans, westStack, yardGate, yardStores, cellarStair, mainStair, hallChimney, hallBay, hallBayArch, hallBayGlazingInset, partitions, courtLevel, drawingRoomWindows, surveyGLSL, studyWidth, studyDepth, studySite, attic, bath, terraceWindow, porch, gardenPeakRise, hallPitch, roofProfile, wallPlate, axis, eastWing, eastBedroomSouth, gardenFront, passage, tower, firstFloor, gableFront, groundFloor, hallDepth, hallWidth, houseOrigin, roomAt, serviceEnd, storey, wingWidth } from './country-house-plan.js';
 import { flue } from './room-dimensions.js';
 
@@ -381,6 +382,7 @@ export function buildCountryHouse(garden: T.Group, { wallPaper, bathroomPlate, w
 		}
 	}
 	// On each elevation s runs east or north, and p projects out from the wall.
+	const exteriorPartitions=new ChamberPartitions();
 	function elevation(side: 'north' | 'south' | 'east' | 'west', line: number) {
 		const alongX = side === 'north' || side === 'south';
 		const sign = side === 'north' || side === 'east' ? 1 : -1;
@@ -402,6 +404,7 @@ export function buildCountryHouse(garden: T.Group, { wallPaper, bathroomPlate, w
 			if(b-a<=0.001) return;
 			const s=(a+b)/2, mid=(low+high)/2;
 			block(facing,s,mid,-0.15,b-a,high-low,0.3);
+			exteriorPartitions.wall([],0,!alongX,line-sign*.15,a,b,low,high);
 			// Line only the occupied face of each solid wall segment, leaving
 			// the actual masonry reveals and the depth of the openings intact.
 			const inside=line-sign*0.35;
@@ -2078,7 +2081,7 @@ export function buildCountryHouse(garden: T.Group, { wallPaper, bathroomPlate, w
 	const bays = new Map<string,T.Group>();
 	for (const mesh of [...house.children]) {
 		if(mesh===cap) continue;
-		const key = glazingBay.get(mesh) ?? Math.floor(mesh.position.y/storey) + "/" + Math.floor(-mesh.position.x/5) + '/' + Math.floor(mesh.position.z/5);
+		const key = glazingBay.get(mesh) ?? Math.floor(mesh.position.y/storey) + "/" + Math.floor(-mesh.position.x/10) + '/' + Math.floor(mesh.position.z/10);
 		let bay = bays.get(key);
 		if (!bay) {
 			bay = new T.Group();
@@ -2105,6 +2108,10 @@ export function buildCountryHouse(garden: T.Group, { wallPaper, bathroomPlate, w
 		batchRigidParts(bay);
 	}
 	const interior=buildHousePartitions(house, lime, oak, walnut, windows,bake ? group=>installPartitions(group,bake) : undefined,bathroomPlate);
+	const sightlines:ChamberPartitions=interior.userData.chamberPartitions;
+	const rigidParts=[...interior.children,...Array.from(bays.values()).flatMap(bay=>bay.children)];
+	sightlines.installExterior(exteriorPartitions,rigidParts,interior);
+	joinRigidBays(house,bays.values());
 	interior.add(...windowDressings);
 	if(bake) interior.userData.chamberPartitions.visibility=bake.visibility;
 	const localEye=new T.Vector3(), lastEye=new T.Vector3(Infinity,Infinity,Infinity);
