@@ -539,7 +539,16 @@ export function buildHousePartitions(house: T.Group, plaster: T.Material, timber
 				continue;
 			}
 			if(openCourt(name) || (level && name==='Stair')) continue;
-			deck(w+0.07,name==='Hall' ? s : s+0.07,e-0.07,n-0.07);
+			const inset=.07,front=name==='Hall' ? s : s+inset;
+			deck(w+inset,front,e-inset,n-inset);
+			// The finish stops at the plaster face. Carry the timber bed to
+			// the survey line beneath open screens, skirtings and thresholds.
+			// Rebate it below the threshold so their top faces never coincide.
+			const bedY=base-.10;
+			for(const edge of [w+inset/2,e-inset/2])
+				block(boards,edge,bedY,(s+n)/2,inset,.19,n-s);
+			block(boards,(w+e)/2,bedY,n-inset/2,e-w-2*inset,.19,inset);
+			if(front>s) block(boards,(w+e)/2,bedY,s+inset/2,e-w-2*inset,.19,inset);
 		}
 		const passagePlinth=limestone(0xb7a991);
 		const runs = partitions(plan);
