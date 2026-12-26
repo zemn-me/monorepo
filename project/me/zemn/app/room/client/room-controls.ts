@@ -3,6 +3,7 @@ import type { ElevationCasement } from './casement-motion.js';
 import type { HouseDoor } from './house-door.js';
 import { attic, tower, libraryPoint, toStudy, fromStudy, storey, partitions, firstFloor, groundFloor, houseOrigin, openCourt } from './country-house-plan.js';
 import { onEstate } from './estate-site.js';
+import { eyepieceField, leaveEyepiece, sightThrough } from './telescope-optics.js';
 import type { buildObservatory } from './observatory.js';
 import { type buildBathroom, washroomAt } from './bathroom.js';
 import { visitorLayer } from './visitor-layer.js';
@@ -573,6 +574,7 @@ export function createRoomControls({
 		};
 		const position=camera.position.clone(), orientation=camera.quaternion.clone(), zoom=camera.zoom;
 		stopObserving=()=>{
+			leaveEyepiece(camera);
 			camera.position.copy(position);
 			camera.quaternion.copy(orientation);
 			camera.zoom=zoom;
@@ -581,13 +583,9 @@ export function createRoomControls({
 			aimScope=undefined;
 			stopObserving=undefined;
 		};
-		const sight=new T.Vector3();
-		followTube=()=>{
-			camera.position.copy(tube.localToWorld(sight.set(-1.27,0,0)));
-			camera.lookAt(tube.localToWorld(sight.set(-2,0,0)));
-		};
+		followTube=()=>sightThrough(tube,camera);
 		followTube();
-		camera.zoom=Math.tan(camera.fov*Math.PI/360)/Math.tan(1.25*Math.PI/180);
+		camera.zoom=Math.tan(camera.fov*Math.PI/360)/Math.tan(eyepieceField*Math.PI/360);
 		camera.updateProjectionMatrix();
 	}
 	function putDownBook() {

@@ -2,6 +2,7 @@ import {
 	Body, Equator, Illumination, KM_PER_AU, MakeTime, Observer, RotationAxis, Rotation_EQJ_HOR,
 } from 'astronomy-engine';
 import * as T from 'three';
+import { pointSourceGain } from './telescope-optics.js';
 import type { Climate } from './weather.js';
 import { brightStars } from '#root/project/me/zemn/app/room/sky/bright-stars.js';
 
@@ -75,7 +76,7 @@ export function nightSky(yaw=0) {
 		horizon: {value: new T.Matrix3()}, moon: {value: new T.Vector3()}, moonRadius: {value: 0},
 		moonNorth: {value: new T.Vector3()}, scintillationTime: {value: 0},
 		moonSun: {value: new T.Vector3()}, solar: {value: new T.Vector3()}, solarRadius: {value: 0}, solarVisibility: {value: 1},
-		night: {value: 0}, cloud: {value: 0}, drift: {value: 0}, pixelRatio: {value: 1},
+		stellarGain: {value: 1}, night: {value: 0}, cloud: {value: 0}, drift: {value: 0}, pixelRatio: {value: 1},
 		meteorHead: {value: new T.Vector3()}, meteorTail: {value: new T.Vector3()}, meteorLight: {value: 0},
 	};
 	const records = new DataView(Uint8Array.from(atob(brightStars), c => c.charCodeAt(0)).buffer);
@@ -110,7 +111,7 @@ export function nightSky(yaw=0) {
 				return mix(hash(k),hash(k+vec2(0.,1.)),f*f*(3.-2.*f))-.5;
 			}
 			attribute float magnitude; attribute vec3 tint;
-			uniform mat3 horizon; uniform vec3 moon; uniform float moonRadius,night,pixelRatio;
+			uniform mat3 horizon; uniform vec3 moon; uniform float moonRadius,night,pixelRatio,stellarGain;
 			varying vec3 starColour; varying float intensity;
 			void main(){
 				vec3 d=horizon*position;
@@ -119,7 +120,7 @@ export function nightSky(yaw=0) {
 				float extinction=.16*(airMass-1.);
 				float phase=.5-.5*dot(moon,normalize(solar));
 				float glare=phase*max(moon.y,0.)*(.4+2.*pow(max(0.,dot(d,moon)),16.));
-				float apparent=magnitude+extinction+glare;
+				float apparent=magnitude+extinction+glare-2.5*log2(stellarGain)/log2(10.);
 				intensity=night*clearSky*smoothstep(0.,.09,d.y)*step(moonRadius,length(d-moon));
 				intensity*=1.1*exp2(-.56*(apparent-1.))*(1.-smoothstep(6.7,7.8,apparent));
 				if(gl_VertexID<${count} && scintillationTime>0.){
@@ -151,7 +152,10 @@ export function nightSky(yaw=0) {
 			}`,
 	}));
 	points.name = 'Catalogue stars and planets';
-	points.onBeforeRender = renderer => { uniforms.pixelRatio.value = renderer.getPixelRatio(); };
+	points.onBeforeRender = (renderer,_scene,camera) => {
+		uniforms.pixelRatio.value = renderer.getPixelRatio();
+		uniforms.stellarGain.value = pointSourceGain(camera);
+	};
 	points.frustumCulled = false;
 	points.raycast = () => {};
 	points.renderOrder = -99;

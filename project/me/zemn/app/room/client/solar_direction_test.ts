@@ -1,3 +1,4 @@
+import { leaveEyepiece, sightThrough } from './telescope-optics.js';
 import { solarGlare } from './solar-glare.js';
 import { getSeason } from '#root/ts/time/season.js';
 import { expect, jest, test } from '@jest/globals';
@@ -282,4 +283,28 @@ test('glare leaves multisampled XR eyes and reflection captures untouched', () =
 	expect(copyFramebufferToTexture).toHaveBeenCalledTimes(2);
 	sun.dispose();
 	target.dispose();
+});
+
+test('the telescope follows its objective and collects faint starlight only in its own view', () => {
+	const sky=nightSky(), tube=new T.Group(), rig=new T.Group();
+	tube.position.set(14,8,-12);
+	tube.rotation.set(.1,1.3,-.4);
+	rig.position.set(-2,3,17);
+	rig.rotation.y=-.7;
+	const camera=new T.PerspectiveCamera();
+	rig.add(camera);
+	sightThrough(tube,camera);
+	const objective=tube.localToWorld(new T.Vector3(-1.27,0,0));
+	expect(camera.getWorldPosition(new T.Vector3()).distanceTo(objective)).toBeLessThan(1e-6);
+	const axis=new T.Vector3(-1,0,0).transformDirection(tube.matrixWorld);
+	expect(camera.getWorldDirection(new T.Vector3()).dot(axis)).toBeCloseTo(1,8);
+	const renderer={getPixelRatio:()=>1} as T.WebGLRenderer;
+	function gain(view:T.Camera) {
+		sky.points.onBeforeRender(renderer,new T.Scene(),view,sky.points.geometry,sky.points.material,new T.Group());
+		return sky.uniforms.stellarGain.value;
+	}
+	expect(gain(camera)).toBeGreaterThan(1);
+	expect(gain(new T.PerspectiveCamera())).toBe(1);
+	leaveEyepiece(camera);
+	expect(gain(camera)).toBe(1);
 });
