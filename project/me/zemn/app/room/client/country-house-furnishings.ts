@@ -1,3 +1,4 @@
+import { houseLampSocket } from './house-lamp-socket.js';
 import { bedsideLamp, bedsidePattern, nightstandTop } from './bedside-lamps.js';
 import { soundsLike } from './contact-material.js';
 import type { houseGrates } from './grate-fire.js';
@@ -371,10 +372,11 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 		`);
 	};
 	const surfaces={fabric:ticking,timber,copper,bread,stone,weatheredStone,glaze,gilt,casting};
-	const passagePower={value:1};
-	parent.userData.passagePower=passagePower;
-	const passageShade=shade.clone();
-	const opal=new T.MeshStandardMaterial({emissive:0xffbc61});
+	const socketFinishes={
+		dark:new T.MeshStandardMaterial({color:0x48291b,roughness:.47}),
+		brass:new T.MeshStandardMaterial({color:0xc09b59,metalness:.8,roughness:.31}),
+		black:new T.MeshStandardMaterial({color:0x211b17,roughness:.66}),
+	};
 
 	// Match the silhouette of the walnut turning at every distance. The
 	// finer section adds fillets and a bead at the foot and shoulder.
@@ -402,7 +404,7 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 	const glow=new T.MeshStandardMaterial({emissive:0xffbc61});
 	glow.userData.lampHousing=true;
 	const defaults=new Map<T.BufferGeometry,T.Material>([
-		[travellingRug,woolFinish],[bowlWater,waterSurface],[hallBowl,china],[hellebores,foliage],[passageShade,opal],[plate,china],[cup,china],[crystal,glass],[towel,towelCloth],
+		[travellingRug,woolFinish],[bowlWater,waterSurface],[hallBowl,china],[hellebores,foliage],[plate,china],[cup,china],[crystal,glass],[towel,towelCloth],
 		[openFrameShade,openFrameOcclusion],[furnitureShade,footprintShade],[penumbra,diffuseShadow],[contact,shadeFloor],[shade,glow],[globe,glow],
 	]);
 	const labels=pantryLabels();
@@ -840,38 +842,21 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 						part(edge<0 ? 0xa97932 : moss,x+side*0.13,0.659,z+edge*(length/2-0.364),0.253,0.478,0.441,pad,edge*0.085,side*0.34,edge*0.143);
 				}
 			}
-			function lamp(x:number,z:number) {
-				if(name==='Book passage') {
-					const cord=new T.CatmullRomCurve3([
-						[-x,0.776,z-0.103],[-x,0.77,z-0.245],[-x-0.02,0.754,z-0.323],
-						[-x-0.046,0.56,z-0.372],[-x-0.135,0.244,0.39],[-x-0.36,0.185,0.265],
-						[-x-0.47,0.345,0.215],
-					].map(([a,b,c])=>new T.Vector3(a,b,c)));
-					part(ebony,0,0,0,1,1,1,new T.TubeGeometry(cord,46,0.006,8,false));
-					const switchX=x+0.544;
-					part(walnut,x+0.513,0.38,0.135,0.21,0.164,0.032,eased);
-					part(brassFinish,x+0.513,0.38,0.157,0.189,0.144,0.014,eased);
-					part(ebony,x+0.47,0.38,0.192,0.074,0.077,0.061,eased);
-					const toggle=fitting('Passage lamp switch',switchX,0.38,0.177,()=>{
-						part(linen,switchX,0.38,0.19,0.046,0.042,0.057,eased);
-					});
-					toggle.userData.operate=()=>{
-						passagePower.value=1-passagePower.value;
-						toggle.rotation.x=passagePower.value ? 0.44 : -0.44;
-						opal.emissiveIntensity=passagePower.value;
-					};
-				} else {
-					// Cable grommet in the table top and a floor outlet beneath.
-					part(ebony,x+0.148,0.766,z,0.1,0.012,0.016);
-					part(ebony,x+0.19,0.391,z,0.012,0.75,0.012);
-					part(brassFinish,x+0.19,0.023,z,0.11,0.013,0.095);
-					part(ebony,x+0.19,0.05,z,0.046,0.046,0.046);
-				}
+			function lamp(x:number,z:number,index:number) {
+				let housing:T.MeshStandardMaterial;
+				const socket=houseLampSocket(room,name,index,width,depth,x,z,socketFinishes,on=>{
+					housing.emissiveIntensity=on ? 1 : 0;
+					parent.userData.setLampPower?.(name+index,on);
+				});
 				const pattern=bedsidePattern(name);
 				if(pattern) {
-					// The flex crosses the tabletop from the base to its grommet.
-					part(ebony,x+.085,nightstandTop+.007,z,.17,.008,.008);
 					const model=bedsideLamp(pattern);
+					model.traverse(part=>{
+						if(part instanceof T.Mesh && part.material.userData.lampHousing) {
+							housing=part.material.clone();
+							part.material=housing;
+						}
+					});
 					model.position.set(-x,nightstandTop,z);
 					room.add(model);
 					return;
@@ -882,10 +867,18 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 				for(const [y,size] of [[0.808,0.117],[1.047,0.098],[1.096,0.411],[1.375,0.253]] as const)
 					part(brassFinish,x,y,z,size,0.167,size,rim);
 				part(brassFinish,x,1.09,z,0.035,0.24,0.035,turned);
+				housing=glow.clone();
+				housing.color.setHex(linen);
+				const lampShade=new T.Mesh(shade,housing);
+				lampShade.scale.set(tableShade.diameter,tableShade.height,tableShade.diameter);
+				lampShade.position.set(-x,tableShade.centre,z);
 				if(name==='Book passage') {
-					const lampShade=fitting('Passage reading light',x,1.235,z,()=>part(linen,x,tableShade.centre,z,tableShade.diameter,tableShade.height,tableShade.diameter,passageShade));
-					lampShade.userData.operate=()=>room.getObjectByName('Passage lamp switch')!.userData.operate();
-				} else part(linen,x,tableShade.centre,z,tableShade.diameter,tableShade.height,tableShade.diameter,shade);
+					const control=new T.Group();
+					control.name='Passage reading light';
+					control.userData.operate=socket.userData.operate;
+					control.add(lampShade);
+					room.add(control);
+				} else room.add(lampShade);
 				part(brassFinish,x,1.39,z,0.04,0.045,0.04,oval);
 			}
 			function rosette(x:number,y:number,z:number,tone:number,phase:number) {
@@ -1044,7 +1037,7 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 						part(oak,start+0.18+i*0.46,0.41,z,0.042,0.72,0.076);
 				}
 			}
-			for(const [x,z] of tableLamps(name,width,depth)) lamp(x,z);
+			for(const [index,[x,z]] of tableLamps(name,width,depth).entries()) lamp(x,z,index);
 			const call=calls.indexOf(name);
 			if(call>=0) {
 				const x=name==='Hall' ? 1.02 : 0.69;

@@ -12,7 +12,7 @@ export function buildReadingLights(
 	targets: T.Object3D[],
 	sound: StudyAudio
 ) {
-	const { scene, mat, dark, brass, black, ball, disc, mesh } =
+	const { scene, mat, dark, brass, ball, disc, mesh } =
 		workshop;
 	// Banker's lamp with green glass shade, polished stem and warm pool of light.
 	// Render exposure is shared. Model one 16-candlepower carbon lamp in each fitting.
@@ -31,9 +31,6 @@ export function buildReadingLights(
 	lamp.position.set(lx, 1.104, lz + 0.064);
 	lamp.target.position.set(0.04, 0.87, -0.64);
 	scene.add(lamp, lamp.target);
-	// Braided flex enters a brass cable grommet behind the lamp.
-	disc(brass, 1.04, 0.869, -1.215, 0.016, 0.004);
-	disc(black, 1.04, 0.872, -1.215, 0.01, 0.002);
 	const coverStart = new T.Vector3(1.05, 0.013, -1.33);
 	const coverEnd = new T.Vector3(0.926, 0.013, shell.south + 0.2);
 	const cover = mesh(
@@ -63,10 +60,10 @@ export function buildReadingLights(
 			[lx + 0.014, 0.874, lz - 0.11],
 			[lx + 0.15, 0.874, lz - 0.14],
 			[0.6, 0.874, -1.22],
-			[1.04, 0.874, -1.215],
-			[1.05, 0.71, -1.2],
-			[1.12, 0.51, -1.2],
-			[1.12, 0.09, -1.2],
+			[1.04, 0.874, -1.30],
+			[1.05, 0.71, -1.32],
+			[1.12, 0.51, -1.32],
+			[1.12, 0.09, -1.32],
 			coverStart.toArray(), coverEnd.toArray(),
 			[plug.x, 0.026, shell.south + 0.17],
 			[plug.x, 0.17, shell.south + 0.14],

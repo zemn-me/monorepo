@@ -272,6 +272,7 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 	const roomClear:number[]=[];
 	const windowData:number[]=[];
 	const fixtureData:number[]=[];
+	const lampFixtures=new Map<string,number>();
 
 	let hallBeam='0.';
 	for(const [level,plan] of [groundFloor,firstFloor].entries()) for(const [name,w,s,e,n] of plan.rooms) {
@@ -331,8 +332,10 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 				s+(west ? westStack.north : hearthMount.diningCentre)+side*hearthLamp.span*(west ? hearthMount.westScale : 1),2);
 		}
 		const bedside=bedsidePattern(name);
-		for(const [u,v] of tableLamps(name,e-w,n-s))
+		for(const [index,[u,v]] of tableLamps(name,e-w,n-s).entries()) {
+			lampFixtures.set(name+index,fixtureData.length/4);
 			fixtureData.push(w+u,baseHeight+(bedside ? nightstandTop+bedsidePatterns[bedside].filament : tableShade.centre),s+v,bedside==='fairyLight' ? 5 : name==='Book passage' ? 3 : 6);
+		}
 		rooms.push([w,s,e,n,baseHeight,high,(name==='Hall' || name==='Stair' ? electricFittings.hall : electricFittings.opal).intensity,hall ? 1 : name==='Back stair' ? -3 : name==='Dining room' ? -1 : name==='Drawing room' || name==='East bedroom' ? -2 : 0,
 			firstEast,baseHeight+height,firstNorth,1,
 			firstWindow,windowData.length/8,firstFixture,fixtureData.length/4,
@@ -454,6 +457,7 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 				int i=firstFixture+slot;
 				if(i>=endFixture) break;
 				vec4 fixture=sourceData(${windowData.length/4}+i);
+				if(fixture.w<0.) continue;
 				vec3 delta=fixture.xyz-p;
 				float visibility=roomFixtureVisibility(slot+1);
 				if(fixture.w==4.) {
@@ -466,7 +470,7 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 					light+=visibility*sconce(delta,n);
 				} else {
 					float power=fixture.w==0. ? ${f(electricFittings.table.intensity)}*(.17+.83*smoothstep(.04,.34,abs(delta.y))) : tableLampPower(delta);
-					light+=visibility*(fixture.w==3. ? passagePower : 1.)*taskLight(delta,n,power);
+					light+=visibility*taskLight(delta,n,power);
 				}
 			}
 			if(volume.w == -3.) {
@@ -586,7 +590,7 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 		if(i<fixtureSpan.x) return principalFitting;
 		vec4 lamp=sourceData(${windowData.length/4}+i);
 		vec3 delta=lamp.xyz-receiver;
-		float power=lamp.w==6. || lamp.w==3. ? tableLampPower(delta)*(lamp.w==3. ? passagePower : 1.) : lamp.w==7. ? ${f(electricFittings.opal.intensity)} : lamp.w==4. ? pendantPower : lamp.w==5. ? ${f(electricFittings.basin.intensity)} : lamp.w==2. ? ${f(electricFittings.bracket.intensity)} : 0.;
+		float power=lamp.w==6. || lamp.w==3. ? tableLampPower(delta) : lamp.w==7. ? ${f(electricFittings.opal.intensity)} : lamp.w==4. ? pendantPower : lamp.w==5. ? ${f(electricFittings.basin.intensity)} : lamp.w==2. ? ${f(electricFittings.bracket.intensity)} : 0.;
 		return vec4(lamp.xyz-receiver,power>0. ? power*roomFixtureVisibility(1+i-fixtureSpan.x) : 0.);
 	}
 	float bayLight(vec3 d,vec3 sun,vec2 tangent,float halfWidth) {
@@ -698,12 +702,18 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 	}`;
 	// Both the analytic sun patch and Three's window area lights use the
 	// moving gap. Upload only its texels; the large fixture bake is fixed.
+	function write(texel:number,value:number) {
+		const index=4*(Math.floor(texel/256)*texture.image.width+texel%256);
+		texture.image.data![index+3]=value;
+		texture.addUpdateRange(index,4);
+	}
+	function setLampPower(key:string,on:boolean) {
+		const index=lampFixtures.get(key);
+		if(index===undefined) throw new Error('Unknown portable lamp '+key);
+		write(sourceRow*256+windowData.length/4+index,on ? fixtureData[index*4+3]! : -1);
+		texture.needsUpdate=true;
+	}
 	function setOpening(window:HouseWindow,fraction:number) {
-		function write(texel:number,value:number) {
-			const index=4*(Math.floor(texel/256)*texture.image.width+texel%256);
-			texture.image.data![index+3]=value;
-			texture.addUpdateRange(index,4);
-		}
 		const previous=fractions.get(window) ?? 1;
 		if(fraction===previous) return;
 		fractions.set(window,fraction);
@@ -716,5 +726,5 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 		for(const record of spans.get(window) ?? []) write(record,fraction);
 		texture.needsUpdate=true;
 	}
-	return {shader,texture,depthRow,sources,rooms,windowData,fixtureData,setOpening,primaryOffset,extraOffset, roomDataOffset: 4*(sourceRow*texture.image.width+firstRoom)};
+	return {shader,texture,depthRow,sources,rooms,windowData,fixtureData,setOpening,setLampPower,primaryOffset,extraOffset, roomDataOffset: 4*(sourceRow*texture.image.width+firstRoom)};
 }

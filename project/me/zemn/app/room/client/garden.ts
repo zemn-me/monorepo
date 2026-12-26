@@ -1244,7 +1244,8 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 	});
 	shadeTerrain(turf,surfaces.fixtureDepth,fixtureGrid);
 	shadeTerrain(bankMesh,surfaces.fixtureDepth,fixtureGrid);
-	const {shader:houseLighting,texture:apertureLighting,depthRow,setOpening}=chamberLight(interior.windows,surfaces.fixtureDepth);
+	const {shader:houseLighting,texture:apertureLighting,depthRow,setOpening,setLampPower}=chamberLight(interior.windows,surfaces.fixtureDepth);
+	interior.userData.setLampPower=setLampPower;
 	interior.curtainLighting.update=setOpening;
 	for(const [window,fraction] of interior.curtainOpenings) setOpening(window,fraction);
 	// The first GPU upload must include the complete architectural light atlas.
@@ -1330,7 +1331,6 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 			if(material instanceof T.MeshStandardMaterial) {
 
 				shader.uniforms.houseApertures={value:apertureLighting};
-				shader.uniforms.passagePower=interior.userData.passagePower;
 				// Supply the local irradiance before Three evaluates its physical BRDF.
 				// The study and the rest of the house share specular, roughness,
 				// metalness, sheen and the filtered room environment.
@@ -1347,7 +1347,7 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 						diffuseColor.rgb=mix(diffuseColor.rgb,vec3(0.79,0.83,0.89),snow);
 					`);
 				}
-				shader.fragmentShader=visibility+lanternLight(false)+'uniform float passagePower;\n'+houseLighting+
+				shader.fragmentShader=visibility+lanternLight(false)+houseLighting+
 					'varying vec3 exteriorNormal; uniform float daylight,daySky; uniform vec3 nightSky,gardenSolar,beamColour;\n'+
 					shader.fragmentShader.replace('void main() {',locateAperture+'void main() {')
 					.replace('#include <lights_fragment_begin>', `
