@@ -21,6 +21,8 @@ export const soundLevels = {
 	// Median of 128 alternating neutral strides at 1.35 m/s.
 	footstep: { wood: level(43, -24.6), fabric: level(29, -57.7),
 		grass: level(34, -38.5), gravel: level(56, -32.2), stone: level(46, -34.5) },
+	// Mix a leather sole drawn over iron alongside a stone footstep; dry median of 64 strokes.
+	bootScrape: level(45, -33.7),
 	outdoorBoards: level(47, -24.6),
 	tap: {
 		fabric: level(24, -34.6), drapery: level(27, -34.6),

@@ -324,6 +324,13 @@ export function createRoomControls({
 			if(obj.userData.action==='upstairs') targets.push(obj);
 			if(obj.name==='Seat cushions') targets.push(obj);
 			if(obj.parent?.name.endsWith('correspondence') && obj.userData.writeLetter) targets.push(obj);
+			if(obj.name==='Boot scraper') {
+				targets.push(obj);
+				obj.userData.useFitting=(point:T.Vector3)=>{
+					if(visiting() && point.distanceTo(ray.ray.origin)<=2) sound?.bootScrape(point);
+					return true;
+				};
+			}
 			if(obj.userData.flushBowl) {
 				const cistern=flushCistern(sound,obj,()=>obj.localToWorld(obj.userData.flushBowl.clone()));
 				cisterns.push(cistern);
