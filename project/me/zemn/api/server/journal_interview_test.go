@@ -49,8 +49,21 @@ func TestJournalInterview(t *testing.T) {
 	call("append_interview_turn", answer, &receipt)
 	call("append_interview_turn", answer, &receipt)
 	fill := interviewTurnTime{ID: id, Number: 1, ModelTime: answer.ModelTime.Add(-time.Minute)}
-	call("set_interview_turn_time", fill, nil)
-	call("set_interview_turn_time", fill, nil)
+	var filled interviewTurnTime
+	call("set_interview_turn_time", fill, &filled)
+	call("set_interview_turn_time", fill, &filled)
+	if !filled.ModelTime.Equal(fill.ModelTime) {
+		t.Fatal("retry did not acknowledge the original time")
+	}
+	changedTime := answer
+	changedTime.ModelTime = nil
+	if !call("append_interview_turn", changedTime, nil).IsError {
+		t.Fatal("retry omitted original time")
+	}
+	changedTime.ModelTime = ptr(answer.ModelTime.Add(-time.Second))
+	if !call("append_interview_turn", changedTime, nil).IsError {
+		t.Fatal("retry changed original time")
+	}
 	conflict := fill
 	conflict.ModelTime = conflict.ModelTime.Add(time.Second)
 	if !call("set_interview_turn_time", conflict, nil).IsError {
@@ -101,8 +114,16 @@ func TestJournalInterview(t *testing.T) {
 	}
 	call = journalMCPCaller(t, journalMCPTestSession(t, s, fresh["access_token"].(string)))
 	call("append_interview_turn", gap, &receipt)
+	if !call("set_interview_turn_time", interviewTurnTime{ID: id, Number: 3, ModelTime: time.Now().Add(2*time.Minute)}, nil).IsError {
+		t.Fatal("accepted time later than receipt")
+	}
 	var newInterview interviewReceipt
-	call("start_interview", interviewTurn{Speaker: "user", Text: "A different day."}, &newInterview)
+	call("start_interview", interviewStart{interviewTurn: interviewTurn{Speaker: "user", Text: "A different day."}, ModelTime: answer.ModelTime}, &newInterview)
+	var direct journalMCPEntry
+	call("get_journal_entry", journalMCPTranscriptArgs{ID: newInterview.ID}, &direct)
+	if len(direct.Conversation) != 1 || !equalInterviewModelTime(direct.Conversation[0].ModelTime, answer.ModelTime) {
+		t.Fatal("first turn original time missing")
+	}
 	if newInterview.ID == id || newInterview.NextTurn != 2 {
 		t.Fatal("reused prior interview")
 	}
@@ -141,7 +162,7 @@ func TestJournalInterview(t *testing.T) {
 	if !reconnected("set_interview_place", interviewPlace{ID: newInterview.ID, Place: "Elsewhere"}, nil).IsError {
 		t.Fatal("new grant located an existing interview")
 	}
-	if !reconnected("set_interview_turn_time", interviewTurnTime{ID: id, Number: 3, ModelTime: fill.ModelTime}, nil).IsError {
+	if !reconnected("set_interview_turn_time", interviewTurnTime{ID:id, Number:3, ModelTime:fill.ModelTime}, nil).IsError {
 		t.Fatal("new grant filled time")
 	}
 	var past journalMCPEntry
