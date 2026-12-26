@@ -235,6 +235,7 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 	infill.lineTo(2.16,3.02);
 	infill.closePath();
 	const spandrel=new T.ExtrudeGeometry(infill,{depth:0.855,bevelEnabled:false});
+	const smokeHood=new T.CylinderGeometry(.17,.5,1,4,1,true,Math.PI/4);
 	const canopy=new T.CylinderGeometry(0.17,0.5,1,4,1,false,Math.PI/4);
 	const globe=new T.SphereGeometry(0.5,16,10);
 	const calls=['Drawing room','Library','Hall','Dining room','Guest room','East bedroom'];
@@ -671,8 +672,15 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 				// A four-sided cone rotated by 45 degrees has a square
 				// section with sides equal to the scaled diameter divided by √2.
 				const hoodWidth=1.88/Math.SQRT2,hoodDepth=1.06/Math.SQRT2;
-				part(0x302c27,0,2.246,-0.33,hoodWidth*0.34,1.164,hoodDepth*0.34);
-				part({surface:'copper',colour:formal ? 0xae6039 : 0x574035},0,1.21,-0.33,1.88,0.91,1.06,canopy);
+				function collar(finish:Finish,y:number,h:number,width:number,depth:number) {
+					const lip=.025;
+					for(const side of [-1,1]) {
+						part(finish,side*(width-lip)/2,y,-.33,lip,h,depth);
+						part(finish,0,y,-.33+side*(depth-lip)/2,width-2*lip,h,lip);
+					}
+				}
+				collar(0x302c27,2.246,1.164,hoodWidth*.34,hoodDepth*.34);
+				part({surface:'copper',colour:formal ? 0xae6039 : 0x574035},0,1.21,-0.33,1.88,0.91,1.06,smokeHood);
 				{
 					// Rivets along the vertical lap join the two beaten front sheets.
 					for(let j=0;j<9;j++) {
@@ -681,14 +689,14 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 							0.023,0.024,0.014,oval);
 					}
 					for(let i=-5;i<=5;i++) part(brassFinish,0.117*i,0.739,-0.726,0.022,0.022,0.021,oval);
-					part(brassFinish,0,0.776,-0.33,hoodWidth+0.012,0.019,hoodDepth+0.012);
+					collar(brassFinish,0.776,hoodWidth+0.012,0.019,hoodDepth+0.012);
 				}
 				part(0xffffff,0,0.104,-0.43,2.42,1.28,1,contact,0,0,-Math.PI/2);
-				part(0x2a211c,0,0.736,-0.33,hoodWidth+0.034,0.059,hoodDepth+0.034);
+				collar(0x2a211c,0.736,hoodWidth+0.034,0.059,hoodDepth+0.034);
 				part(0xffffff,0,0.102,-0.451,2.39,1.179,1,contact,0,0,-Math.PI/2);
 				part(ebony,0,0.206,-0.38,1.22,0.19,0.67);
 				for(let j=-5;j<=5;j++) part(0x342e29,0.1*j,0.36,-0.714,0.029,0.26,0.03);
-				grates.fit(room,0,.47,-.39,.94,.40,.32,placement);
+				grates.fit(formal?'Dining room':'Drawing room',room,0,.47,-.39,.94,.40,.32,placement);
 				for(let j=0;j<3;j++) part(0x503125,0,0.352+j*0.11,-0.39,0.128,1.02-j*0.13,0.124,turned,0,Math.PI/2);
 			}
 			function rug(x:number,z:number,a:number,b:number,design:HouseCarpet,base=0,thickness=.018) {
@@ -1318,7 +1326,7 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 					}
 					part(walnut,x,1.314,back-0.221,2.024,0.102,0.492,eased);
 					part(oak,x,1.375,back-0.229,2.086,0.044,0.524,eased);
-					grates.fit(room,x,.31,back-.375,.85,.36,.18);
+					grates.fit('Library',room,x,.31,back-.375,.85,.36,.18);
 					// Fireclay back, splayed cheeks, ash drawer and a bank of cold coal.
 					for(let row=0;row<8;row++) for(let column=-2;column<=2;column++) {
 						const u=column*0.162+(row%2 ? 0.038 : -0.038);
@@ -1340,7 +1348,7 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 						part(i%3 ? 0x403936 : 0x262422,x+0.112*(i%7-3),0.192+0.068*Math.floor(i/7),
 							back-0.375+0.038*Math.sin(i*4),0.139,0.106,0.141,billet,i*3.6,i*1.7);
 					}
-					part(0x26221d,x,0.927,back-0.317,1.09,0.328,0.27,canopy);
+					part(0x26221d,x,0.927,back-0.317,1.09,0.328,0.27,smokeHood);
 					for(let j=0;j<4;j++) part(0x302b25,x,0.173+j*0.079,back-0.501,0.981,0.038,0.038);
 					for(const side of [-1,1]) part(brassFinish,x+side*0.474,0.278,back-0.501,0.042,0.432,0.042,turned);
 					break;
@@ -1417,7 +1425,7 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 					break;
 				}
 				case 'Hall': {
-					grates.fit(room,hallChimney.east-w,.26,hallChimney.north-1.94+.42-s,1.04,.49,.30);
+					grates.fit('Hall',room,hallChimney.east-w,.26,hallChimney.north-1.94+.42-s,1.04,.49,.30);
 					const dropX=bayDrop.east-w,dropZ=bayDrop.north-s,bulb=bayDrop.height;
 					const ceiling=wallPlate-.18, crown=bulb+.39;
 					part(brassFinish,dropX,ceiling-.024,dropZ,.125,.046,.125,turned);

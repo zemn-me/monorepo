@@ -5,11 +5,11 @@ import * as T from 'three';
 
 // Billboards share one draw call across the valley. Their trajectories are in
 // full-size metres until projected into the miniature landscape.
-function chimneySmoke(outlets:readonly {mouth:T.Vector3,scale:number}[]) {
+export function chimneySmoke(outlets:readonly {mouth:T.Vector3,scale:number}[]) {
 	const positions:number[]=[], corners:number[]=[], parcels:number[]=[];
 	const geometry=new T.BufferGeometry();
 	for(const [index,{mouth,scale}] of outlets.entries()) {
-		const random=seededRandomFromString('Farway chimney '+index);
+		const random=seededRandomFromString('Farway chimney '+index+'/'+mouth.toArray().join(','));
 		for(let i=0;i<18;i++) {
 			const phase=(i+random())/18, swirl=random()*2*Math.PI;
 			for(const [x,y] of [[-1,-1],[1,-1],[1,1],[-1,-1],[1,1],[-1,1]] as const) {
@@ -60,14 +60,10 @@ function chimneySmoke(outlets:readonly {mouth:T.Vector3,scale:number}[]) {
 			}`,
 	});
 	const mesh=new T.Mesh(geometry,material);
-	mesh.name='Cottage chimney smoke';
+	mesh.name='Chimney smoke';
 	mesh.visible=false;
-	let mode:ReturnType<typeof heatPumpMode>='idle';
 	let previous:number|undefined;
-	return {mesh,advance(now:number,wind:Wind,temp:number,daylight:number) {
-		// The cottages have their own heating demand, independent of the study remote.
-		mode=heatPumpMode(temp,mode,16);
-		const target=Number(mode==='heating');
+	return {mesh,advance(now:number,wind:Wind,target:number,daylight:number) {
 		const dt=previous===undefined ? Infinity : Math.max(0,(now-previous)/1000);
 		previous=now;
 		uniforms.strength.value=T.MathUtils.damp(uniforms.strength.value,target,.65,dt);
@@ -177,6 +173,8 @@ export function buildValleyCottages(garden:T.Group, ground:(x:number,z:number)=>
 	lamps.finish().setAttribute('uv',new T.Float32BufferAttribute(uv,2));
 	let previousMinute=NaN;
 	const smoke=chimneySmoke(outlets);
+	smoke.mesh.name='Cottage chimney smoke';
+	let mode:ReturnType<typeof heatPumpMode>='idle';
 	fabric.add(smoke.mesh);
 	function lightWindows(civilMinute:number) {
 		if(civilMinute===previousMinute) return;
@@ -197,5 +195,8 @@ export function buildValleyCottages(garden:T.Group, ground:(x:number,z:number)=>
 			emission.needsUpdate=true;
 		}
 	}
-	return {lightWindows,advanceSmoke:smoke.advance};
+	return {lightWindows,advanceSmoke(now:number,wind:Wind,temp:number,daylight:number) {
+		mode=heatPumpMode(temp,mode,16);
+		smoke.advance(now,wind,Number(mode==='heating'),daylight);
+	}};
 }

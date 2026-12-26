@@ -467,8 +467,12 @@ export async function createReadingRoom(
 		wind = windAt(date.getTime(), displayed);
 		const fanLoad = heatPump.update(displayed.temp, elapsed);
 		const draught = updateDraught(wind, indoorWindAt(wind, windows, hearth.position), dt);
-		for(const fire of weather.fires) fire.advance(heatPump.fireLit,dt,draught);
+		for(const fire of weather.fires) {
+			const level=fire.advance(heatPump.fireLit,dt,draught);
+			weather.advanceFireSmoke(fire.room,level,now,wind);
+		}
 		const fireLevel = hearth.advance(heatPump.fireLit, dt, draught);
+		weather.advanceFireSmoke('Study',fireLevel,now,wind);
 		plants.advance(fanLoad, dt, plants.stands.map(stand => indoorWindAt(wind, windows, stand)));
 		for (const door of [clock.hood, clock.trunk])
 			if (door.advance(dt, reducedMotion.matches,sound?.hinge)) sound?.switchSound(door.group.getWorldPosition(new T.Vector3()), false);

@@ -736,6 +736,8 @@ export function buildGardenEntrance(garden: T.Group, grade: number, building=gar
 		paving.push(slab);
 	}
 	const interior=buildCountryHouse(building, { wallPaper, bathroomPlate, walnut, slate, stone, joinery, iron, facing, brick },ground,bake);
+	const studyMouth=new T.Vector3(flue.x,flaunching+.11+.37,flue.z);
+	interior.flueMouths.set('Study',studyMouth.applyQuaternion(wing.quaternion).add(wing.position));
 	paving.push(interior.doorsteps);
 	return {paving,interior};
 }

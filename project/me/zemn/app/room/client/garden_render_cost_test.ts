@@ -1,4 +1,4 @@
-import { buildValleyCottages } from './valley-cottages.js';
+import { chimneySmoke, buildValleyCottages } from './valley-cottages.js';
 import { createEstateRain } from './estate-rain.js';
 import { singers } from './garden-birds.js';
 import { choosePerches } from './bird-propagation.js';
@@ -132,6 +132,18 @@ test('orchard leaf-out follows local spring through UTC month boundaries in eith
 			expect(canopy.visible).toBe(i===3);
 		}
 	}
+});
+
+test('chimney smoke responds independently to the firing level of each grate',()=>{
+	const plumes=[0,1].map(x=>chimneySmoke([{mouth:new T.Vector3(x,12,0),scale:1}]));
+	const wind={x:3,z:-2};
+	for(const plume of plumes) plume.advance(0,wind,0,1);
+	plumes[0]!.advance(5000,wind,.8,1);
+	expect(plumes[0]!.mesh.visible).toBe(true);
+	expect(plumes[1]!.mesh.visible).toBe(false);
+	expect(plumes[0]!.mesh.material.uniforms.wind!.value.toArray()).toEqual([3,-2]);
+	plumes[0]!.advance(30000,wind,0,1);
+	expect(plumes[0]!.mesh.visible).toBe(false);
 });
 
 test('cottage smoke rises from all three stacks only during heating demand', () => {

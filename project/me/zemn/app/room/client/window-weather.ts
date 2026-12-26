@@ -330,7 +330,7 @@ export function buildWindowWeather(
 		setPassage: garden.setPassage,
 		advanceTrain: garden.advanceTrain,
 		terrainHeight: garden.terrainHeight,
-		fires:garden.fires,
+		fires:garden.fires,advanceFireSmoke:garden.advanceFireSmoke,
 		birdPerches: garden.birdPerches,
 		acousticRooms:garden.acousticRooms,wallLoss:garden.wallLoss,
 		surfaceAt: garden.surfaceAt,

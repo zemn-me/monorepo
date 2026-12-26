@@ -6,6 +6,7 @@ import { flue, doorCentre, masonryDepth, shell, studyWidth, studyWindows, wingWi
 // Plan east is +Z in the house survey, plan north is +X. In the engraving these
 // are left and down respectively. The upper floor is a new design.
 export { studyWidth, wingWidth };
+export type HearthRoom='Drawing room'|'Dining room'|'Library'|'Hall'|'Study';
 export const hallWidth = 36;
 export const hallDepth = 16;
 export const gableFront = hallDepth+shell.west-shell.east+2*masonryDepth;
