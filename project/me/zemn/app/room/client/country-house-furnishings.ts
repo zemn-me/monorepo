@@ -46,9 +46,9 @@ function chinaHandle(span:number,reach:number,radius:number) {
 
 // Shared by fitted furniture and swinging joinery. Grain follows each
 // board's construction axes and stays registered when a door turns.
-export function joineryFinish(grain?:T.Texture) {
+export function joineryFinish(grain?:T.Texture, uprightField=false) {
 	const timber=new T.MeshStandardMaterial({roughness:0.34,map:grain ?? null});
-	timber.customProgramCacheKey=()=>'fitted-furniture';
+	timber.customProgramCacheKey=()=>uprightField ? 'upright-panel' : 'fitted-furniture';
 	timber.onBeforeCompile=shader=>{
 		const uv='varying vec3 joinery; varying vec2 board;\n';
 		shader.vertexShader=uv+shader.vertexShader.replace('#include <begin_vertex>',`
@@ -63,7 +63,7 @@ export function joineryFinish(grain?:T.Texture) {
 			vec3 span=vec3(length(plank[0].xyz),length(plank[1].xyz),length(plank[2].xyz));
 			vec3 timber=position*span;
 			float phase=dot(plank[3].xyz,vec3(7.13,1.87,4.59));
-			if(span.y>max(span.x,span.z)) board=vec2(timber.y,timber.z+timber.x);
+			if(${uprightField ? 'true' : 'span.y>max(span.x,span.z)'}) board=vec2(timber.y,timber.z+timber.x);
 			else if(span.x>span.z) board=vec2(timber.x,timber.y+timber.z);
 			else board=vec2(timber.z,timber.x+timber.y);
 			board+=vec2(sin(phase),cos(phase));
@@ -93,9 +93,35 @@ export function joineryFinish(grain?:T.Texture) {
 	return timber;
 }
 
+// The moulding runs into mitres at the corners. A quirk separates its bead
+// from the sloping shoulder of the floating panel. Z is in metres; X and Y
+// are scaled to the clear opening between the rails and stiles.
+function fieldedPanel() {
+	const points:number[]=[];
+	let previous:T.Vector3[]=[];
+	for(const [inset,z] of [[0,.027],[.006,.029],[.013,.031],[.022,.029],
+		[.031,.024],[.038,.016],[.046,.016],[.050,.018],[.096,.025],[.101,.026]] as const) {
+		const r=.5-inset;
+		const ring=[[-r,-r],[r,-r],[r,r],[-r,r]].map(([x,y])=>new T.Vector3(x,y,z));
+		for(let edge=0;edge<previous.length;edge++) {
+			const next=(edge+1)%4;
+			for(const v of [previous[edge]!,previous[next]!,ring[next]!,previous[edge]!,ring[next]!,ring[edge]!])
+				points.push(v.x,v.y,v.z);
+		}
+		previous=ring;
+	}
+	for(const i of [0,1,2,0,2,3]) points.push(...previous[i]!.toArray());
+	const geometry=new T.BufferGeometry();
+	geometry.setAttribute('position',new T.Float32BufferAttribute(points,3));
+	geometry.scale(1,1,1/.06);
+	geometry.computeVertexNormals();
+	return geometry;
+}
+
 // Place furniture in metres from the south-west corner of each chamber.
 // Each room shares a small set of instanced shapes, culled with the room.
 export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates>,coverings:RugFootprint[],grain?:T.Texture,windows?:ReadonlyMap<string,HouseWindow[]>) {
+	const field=fieldedPanel();
 	const box=new T.BoxGeometry(), oval=new T.SphereGeometry(0.5,12,8);
 	const fan=new T.RingGeometry(0.21,1,4,1,0,Math.PI/16-0.005).rotateX(-Math.PI/2);
 	const billet=new T.CylinderGeometry(0.47,0.5,1,11,5);
@@ -293,7 +319,13 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 			diffuseColor.rgb+=vec3(.09,.075,.056)*smoothstep(.28,.43,crust.y)*flour;
 		`);
 	};
-	const timber=joineryFinish(grain);
+	const timber=joineryFinish(grain), panelTimber=joineryFinish(grain,true);
+	// Opaque eggshell paint buries the oak figure; grazing light picks out
+	// the planed shoulders, as it does on the study's painted wainscot.
+	const eggshell=new T.MeshStandardMaterial({roughness:.52});
+	const paintedDado=new Map<string,Finish>([
+		['Guest room',wood(0x9faaa0)],['Nursery',wood(0xb7ae92)],['Drawing room',wood(0x9ca08a)],
+	]);
 	const seatPad=pad.clone(),clubBack=buttonedBack(6),setteeBack=buttonedBack(12);
 	// The cloth is cut from a flat bolt. The spherical construction UVs
 	// converge at the crown and turn the woven pattern into rings.
@@ -404,6 +436,8 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 	woolFinish.customProgramCacheKey=ticking.customProgramCacheKey;
 	for (const fabric of [ticking,worsted,towelCloth,woolFinish,roseLinen]) soundsLike(fabric,'fabric');
 	soundsLike(timber,'wood');
+	soundsLike(panelTimber,'wood');
+	soundsLike(eggshell,'wood');
 	const glow=new T.MeshStandardMaterial({emissive:0xffbc61});
 	glow.userData.lampHousing=true;
 	const defaults=new Map<T.BufferGeometry,T.Material>([
@@ -422,6 +456,7 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 			room.userData.furnishedChamber=name;
 			room.userData.absorptionArea=0;
 			room.position.set(-w,openCourt(name) || yardStore(name) ? courtLevel : level*storey,s);
+			const wallPaint=paintedDado.get(name);
 			let batches=new Map<T.BufferGeometry,Map<T.Material,{matrix:T.Matrix4;colour:number}[]>>();
 			const pose=new T.Object3D();
 			// Orient a complete fitting, including its hardware, in wall coordinates.
@@ -485,10 +520,12 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 			function part(finish:Finish,x:number,y:number,z:number,a:number,b:number,c:number,shape:T.BufferGeometry=box,angle=0,tilt=0,pitch=0) {
 				const colour=typeof finish==='number' ? finish : finish.colour;
 				const selected=typeof finish==='number' ? (prints.get(shape) ?? defaults.get(shape) ?? plain) : surfaces[finish.surface];
-				const material=name==='Drawing room' && (selected===ticking || (shape===oval && finish===moss)) ? worsted : selected;
+				const woodFinish=finish===wallPaint ? eggshell : shape===field ? panelTimber : selected;
+				const material=name==='Drawing room' && (selected===ticking || (shape===oval && finish===moss)) ? worsted : woodFinish;
 				// Approximate exposed area of each fitting from its oriented dimensions.
-				if(material===ticking || material===worsted || material===towelCloth || material===woolFinish || material===timber)
-					room.userData.absorptionArea+=(material===timber ? .06 : .48)*(a*b+b*c+c*a);
+				const wooden=material===timber || material===panelTimber || material===eggshell;
+				if(wooden || material===ticking || material===worsted || material===towelCloth || material===woolFinish)
+					room.userData.absorptionArea+=(wooden ? .06 : .48)*(a*b+b*c+c*a);
 				pose.position.set(-x,y,z);
 				pose.scale.set(a,b,c);
 				pose.rotation.set(pitch,angle,tilt,'YXZ');
@@ -603,10 +640,9 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 						part(oak,side*2.064,1.433,-0.925,0.082,1.49,0.129,eased);
 						for(const y of [0.762,2.068]) part(walnut,side*2.064,y,-0.927,0.167,0.086,0.178,eased);
 					}
-					part(walnut,0,2.599,-0.82,4.18,0.812,0.19);
+					part(oak,0,2.599,-0.82,4.18,0.812,0.19);
 					for(let j=-3;j<=3;j++) {
-						part(oak,j*0.586,2.61,-0.921,0.55,0.634,0.052,eased);
-						part(walnut,j*0.586,2.61,-0.949,0.462,0.551,0.018,eased);
+						part(oak,j*.586,2.61,-.897,.514,.634,.06,field,Math.PI);
 					}
 					for(const h of [2.22,2.974]) part(oak,0,h,-0.937,4.49,0.093,0.194,eased);
 					}
@@ -989,16 +1025,24 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 				}
 
 			}
-			function panelling(span:number) {
-				const chamber=level===1;
-				const n=Math.ceil(span/(chamber ? .34 : .572)),pitch=span/n;
-				part(walnut,0,0.36,0,span,0.7,0.038);
-				for(let i=0;i<n;i++) {
-					const x=(i+0.5)*pitch-span/2;
-					part(oak,x,0.38,0.02,pitch-0.055,0.496,0.033,eased);
-					part(walnut,x,0.38,0.042,pitch-0.1,0.45,0.022,eased);
+			function panelling(span:number,cap=.72) {
+				const finish=wallPaint ?? wood(name==='Dining room' ? 0x775944 : 0x85664c);
+				const stile=.068, bottom=.165, top=cap-.082;
+				const bays=Math.max(1,Math.round(span/(level===1 ? .46 : .56)));
+				const pitch=(span-stile)/bays,opening=pitch-stile;
+				// The lower rail lands on the plinth; coincident end grain flickers at a reveal.
+				const plinth=.104;
+				part(finish,0,(bottom+plinth)/2,0,span,bottom-plinth,.054);
+				part(finish,0,(top+cap)/2,0,span,cap-top,.054);
+				for(let i=0;i<=bays;i++) {
+					const x=(stile-span)/2+i*pitch;
+					part(finish,x,(bottom+top)/2,0,stile,top-bottom,.054);
+					if(i<bays) part(finish,x+pitch/2,(bottom+top)/2,0,opening,top-bottom,.06,field);
 				}
-				for(const y of [0.063,0.665,0.703]) part(oak,0,y,0.04,span,y<0.1 ? 0.108 : 0.034,y===0.703 ? (chamber ? .124 : .105) : .065,eased);
+				part(finish,0,plinth/2,.006,span,plinth,.073);
+				part(finish,0,.109,.007,span,.013,.077,eased);
+				part(finish,0,cap-.019,.006,span,.018,.074,eased);
+				part(finish,0,cap-.005,.012,span,.018,.088,eased);
 			}
 			if(name==='Library'||name==='Drawing room') {
 				if(name==='Drawing room') {
@@ -1017,18 +1061,13 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 			}
 			// A shallow timber dado follows the long wall of the gallery.
 			if(name==='Stair gallery') {
-				part(walnut,0.094,0.406,depth/2,0.045,0.812,depth-0.62);
-				for(let i=0;i<=12;i++) part(oak,0.124,0.4,0.34+i*(depth-0.68)/12,0.03,0.79,0.043);
-				for(const y of [0.083,0.76,0.826]) part(oak,0.122,y,depth/2,0.074,0.042,depth-0.61);
+				against(.094,depth/2,-Math.PI/2,()=>panelling(depth-.62,.836));
 			}
 			if(name==='Book passage') {
 				for(const side of [-1,1]) for(const [start,end] of [[0.31,side<0 ? studyDoor-doorway.casingWidth/2 : 3.21],[studyDoor+doorway.casingWidth/2,studyWidth-0.07]] as const) {
 					if(side>0 && start>3.21) continue;
 					const z=side<0 ? 0.097 : depth-0.097;
-					part(walnut,(start+end)/2,0.41,z,end-start,0.82,0.048);
-					for(const y of [0.08,0.81]) part(oak,(start+end)/2,y,z,end-start,0.06,0.096);
-					for(let i=0;i<Math.floor((end-start)/0.46);i++)
-						part(oak,start+0.18+i*0.46,0.41,z,0.042,0.72,0.076);
+					against((start+end)/2,z,side<0 ? 0 : Math.PI,()=>panelling(end-start,.82));
 				}
 			}
 			for(const [index,[x,z]] of tableLamps(name,width,depth).entries()) lamp(x,z,index);
