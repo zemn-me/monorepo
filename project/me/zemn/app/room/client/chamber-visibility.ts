@@ -1,3 +1,4 @@
+import { PartitionDepth } from './partition-depth.js';
 import * as T from 'three';
 import { shell } from './room-dimensions.js';
 import { bath, firstFloor, groundFloor, houseOrigin, studyDepth, studyDoor, studySite, studyWidth, washroomPlans, roomAt, storey } from './country-house-plan.js';
@@ -113,6 +114,8 @@ export class ChamberPartitions {
 
 	forViewer(fabric:T.Object3D) {
 		const visibility=this.visibility;
+		const depth=new PartitionDepth();
+		const faces=this.faces;
 		const inverse=new T.Matrix4(),eye=new T.Vector3(),cameraLocal=new T.Vector3();
 		const cones=this.faces.map(face=>({face,corners:face.corners.map(()=>new T.Vector3()),
 			planes:Array.from({length:5},()=>new T.Plane())}));
@@ -145,6 +148,7 @@ export class ChamberPartitions {
 					previousVolume=volume;
 				}
 				if(!room) return;
+				depth.update(camera,fabric.matrixWorld,faces);
 				for(const cone of (index!==undefined && roomCones ? roomCones[index]! : cones)) {
 					const {face,corners,planes}=cone;
 					if(face.closed && !face.closed()) continue;
@@ -170,7 +174,7 @@ export class ChamberPartitions {
 				}
 			},
 			admits(mesh:T.Mesh,owner:string|undefined) {
-				if((!active.length && !hidden.size) || owner===room || !mesh.frustumCulled ||
+				if(!room || !mesh.frustumCulled ||
 					mesh instanceof T.SkinnedMesh || mesh instanceof T.BatchedMesh || mesh.morphTargetInfluences) return true;
 				const source=mesh instanceof T.InstancedMesh ? mesh : mesh.geometry;
 				if(!source.boundingBox) source.computeBoundingBox();
@@ -183,6 +187,8 @@ export class ChamberPartitions {
 				} else if(!box.matrix.equals(mesh.matrixWorld) || !box.local.equals(local)) {
 					box.matrix.copy(mesh.matrixWorld);box.local.copy(local);box.world.copy(local).applyMatrix4(mesh.matrixWorld);
 				}
+				if(depth.hides(box.world)) return false;
+				if(owner===room) return true;
 				const blocked=owner && hidden.get(owner);
 				if(blocked) {
 					localBounds.copy(box.world).applyMatrix4(inverse);

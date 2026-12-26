@@ -68,7 +68,7 @@ type RoomRuntime = {
 
 export function Room({ runtime }: { runtime: Promise<RoomRuntime> }) {
 	const returnToSite = useReturnToSite();
-	const [entrance, setEntrance] = useState<'page' | 'dialog' | 'ready'>('page');
+	const [entrance, setEntrance] = useState<'page' | 'dialog' | 'ready' | 'failed'>('page');
 	const [progress, setProgress] = useState(0);
 	const dialog = useRef<HTMLDialogElement>(null);
 	const overlay = useRef<HTMLDivElement>(null);
@@ -124,7 +124,7 @@ export function Room({ runtime }: { runtime: Promise<RoomRuntime> }) {
 	}, [zone, season]);
 
 	const ready = zone !== undefined && season !== undefined;
-	useLoadingEscape(!ready, returnToSite);
+	useLoadingEscape(!ready || entrance==='failed', returnToSite);
 	useEffect(() => {
 		if (!ready) return;
 		const initial = environment.current;
@@ -253,7 +253,8 @@ export function Room({ runtime }: { runtime: Promise<RoomRuntime> }) {
 			} catch (error) {
 				if (!signal.aborted) {
 					console.error('Room', error);
-					leave();
+					attempt.abort();
+					setEntrance('failed');
 				}
 			}
 		}
@@ -338,7 +339,13 @@ export function Room({ runtime }: { runtime: Promise<RoomRuntime> }) {
 					fieldColor="#fff"
 				/>
 			</div>
-			<div ref={overlay} data-letter-overlay="">{entrance === 'page' && loading}</div>
+			<div ref={overlay} data-letter-overlay="">{entrance === 'page' && loading}
+				{entrance === 'failed' && <div role="alert">
+					<p>{roomText(languages)('The room could not open.')}</p>
+					<button type="button" onClick={()=>window.location.reload()}>{roomText(languages)('Try again')}</button>
+					<button type="button" onClick={returnToSite}>{roomText(languages)('Return to site')}</button>
+				</div>}
+			</div>
 			<dialog
 				ref={dialog}
 				aria-label={roomText(languages)('Reading room')}

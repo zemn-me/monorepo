@@ -1,3 +1,5 @@
+import { houseWalkPath, houseWalkthrough } from './house-walkthrough.js';
+import { PartitionDepth } from './partition-depth.js';
 import { chimneySmoke, buildValleyCottages } from './valley-cottages.js';
 import { createEstateRain } from './estate-rain.js';
 import { singers } from './garden-birds.js';
@@ -199,6 +201,39 @@ test('opening and closing the study door never prepares furnishing textures', ()
 		garden.setPassage(open,false);
 		expect(hall.visible).toBe(open);
 	}
+});
+
+test('the full walkthrough counts stalls and visits both floors before reporting',()=>{
+	const path=houseWalkPath();
+	expect(Math.min(...path.map(point=>point.y))).toBe(-storey);
+	expect(path[0]!.y).toBe(0);
+	const camera=new T.PerspectiveCamera();
+	for(const delay of [0,130]) {
+		let passed:boolean|undefined;
+		const tour=houseWalkthrough(result=>{passed=result.passed;});
+		for(let now=0;now<180000;now+=10) {
+			if(now>=1000 && now<1000+delay) continue;
+			expect(tour(now,camera,point=>camera.position.copy(point))).toBe(true);
+		}
+		expect(tour(180000,camera,point=>camera.position.copy(point))).toBe(false);
+		expect(passed).toBe(delay===0);
+		expect(camera.position.toArray()).toEqual(path[path.length-1]!.toArray());
+	}
+});
+
+test('partition depth only rejects objects entirely behind solid wall coverage',()=>{
+	const depth=new PartitionDepth(),camera=new T.PerspectiveCamera(90,1,.035,160);
+	const wall=(x0:number,x1:number)=>({corners:[[x0,-2],[x1,-2],[x1,2],[x0,2]].map(([x,y])=>new T.Vector3(x,y,-2))});
+	const front=new T.Box3(new T.Vector3(-.2,-.2,-1),new T.Vector3(.2,.2,-.9));
+	const back=new T.Box3(new T.Vector3(-.2,-.2,-4),new T.Vector3(.2,.2,-3.9));
+	let shut=true;
+	const door={...wall(-1,1),closed:()=>shut};
+	depth.update(camera,new T.Matrix4(),[door]);
+	expect(depth.hides(back)).toBe(true);
+	expect(depth.hides(front)).toBe(false);
+	shut=false;
+	depth.update(camera,new T.Matrix4(),[wall(-2,-.01),door,wall(.01,2)]);
+	expect(depth.hides(back)).toBe(false);
 });
 
 test('the garden shadow waits for direct sun through an overcast minute and gate movement', () => {

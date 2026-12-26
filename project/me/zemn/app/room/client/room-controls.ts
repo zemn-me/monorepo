@@ -1,6 +1,7 @@
 import { flushCistern } from './bathroom-plumbing.js';
 import type { DrawerMotion } from './drawer-runners.js';
 import type { ElevationCasement } from './casement-motion.js';
+import { houseWalkthrough } from './house-walkthrough.js';
 import type { HouseDoor } from './house-door.js';
 import { attic, tower, libraryPoint, toStudy, fromStudy, storey, partitions, firstFloor, groundFloor, houseOrigin, openCourt } from './country-house-plan.js';
 import { onEstate } from './estate-site.js';
@@ -637,14 +638,17 @@ export function createRoomControls({
 		movingFittings.set(leaf,dt=>leaf.advance(dt,sound?.hinge));
 		sound?.tap(hit.point,'metal');
 	}
-	function swing(door:HouseDoor,hit:T.Intersection) {
-		if(hit.distance>3) return;
+	function moveDoor(door:HouseDoor) {
 		if(door.toggle() && door.leaf.userData.washroom && upstairs)
 			washrooms.set(door,upstairs(door.leaf.userData.washroom));
 		const edge=door.latchPoint.clone();
 		movingFittings.set(door.leaf,dt=>door.advance(dt,(speed,event)=>{
 			if(event) sound?.doorHardware(door.leaf.localToWorld(edge.copy(door.latchPoint)),event==='seat',door.mechanics.width,door.mechanics.impactEnergy(speed),door.mechanics.mass);
 		},sound?.hinge));
+	}
+	function swing(door:HouseDoor,hit:T.Intersection) {
+		if(hit.distance>3) return;
+		moveDoor(door);
 		tapSolid(hit);
 	}
 	function pick(
@@ -1167,6 +1171,30 @@ export function createRoomControls({
 			};
 		}
 	}
+	let tour = !session && typeof location!=='undefined' && new URLSearchParams(location.search).get('demo')==='walkthrough' ? houseWalkthrough(report=>{
+		const result=document.createElement('output');
+		result.dataset.walkthroughResult='';
+		result.textContent=`Walkthrough ${report.passed?'passed':'missed the frame budget'} · ${report.fps.toFixed(1)} FPS · ${(report.within25*100).toFixed(2)}% within 25 ms · ${report.over50} over 50 ms · longest ${report.worst.toFixed(1)} ms`;
+		stage.append(result);
+	}) : undefined;
+	if(tour) stage.addEventListener('pointerdown',()=>{tour=undefined;},{once:true,signal:pointerEvents.signal});
+	const tourDoors = new Set<HouseDoor>();
+	const handles = new Map<HouseDoor,T.Vector3>();
+	function walkTo(point:T.Vector3,step:boolean) {
+		camera.position.set(point.x,point.y+1.61,point.z);
+		feet=point.y;
+		for(const door of doors) {
+			if(tourDoors.has(door) || door.ajar || !door.leaf.visible) continue;
+			let latch=handles.get(door);
+			if(!latch) {
+				latch=door.leaf.localToWorld(door.latchPoint.clone());
+				handles.set(door,latch);
+			}
+			if(Math.abs(latch.y-point.y-1)<.6 && Math.hypot(latch.x-point.x,latch.z-point.z)<1.25) { tourDoors.add(door); moveDoor(door); }
+		}
+		if(step) stepAt(point.x,point.z);
+	}
+
 	return {
 		connect, putDownBook,
 		get downstairs(){return feet < -1.35;},
@@ -1186,7 +1214,8 @@ export function createRoomControls({
 				pull.position.y+=(y-pull.position.y)*(1-Math.exp(-11*dt));
 				if(y-pull.position.y<0.001) { pull.position.y=y; released.delete(pull); }
 			}
-			if(followTube) followTube();
+			if(tour) { if(!tour(timestampMs,camera,walkTo)) tour=undefined; }
+			else if(followTube) followTube();
 			else desktop?.advance(dt, elapsed, timestampMs);
 			const last = passage.findLastIndex(change => change.time <= timestampMs);
 			if (last >= 0) passage.splice(0, last + 1);
@@ -1197,6 +1226,7 @@ export function createRoomControls({
 			handset?.close();
 			handset = undefined;
 			pointerEvents.abort();
+			stage.querySelector('[data-walkthrough-result]')?.remove();
 			cancelPickup();
 			desk.instruments.passageChanges.removeEventListener('change', passageChanged);
 			desk.instruments.passageChanges.removeEventListener('revoke', passageChanged);
