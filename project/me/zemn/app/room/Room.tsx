@@ -124,7 +124,7 @@ export function Room({ runtime }: { runtime: Promise<RoomRuntime> }) {
 	}, [zone, season]);
 
 	const ready = zone !== undefined && season !== undefined;
-	useLoadingEscape(!ready || entrance==='failed', returnToSite);
+	useLoadingEscape(!ready, returnToSite);
 	useEffect(() => {
 		if (!ready) return;
 		const initial = environment.current;
