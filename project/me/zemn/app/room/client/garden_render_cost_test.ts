@@ -134,9 +134,28 @@ test('orchard leaf-out follows local spring through UTC month boundaries in eith
 	}
 });
 
+test('cottage smoke rises from all three stacks only during heating demand', () => {
+	const group=new T.Group();
+	const {advanceSmoke}=buildValleyCottages(group,()=>0,()=>1);
+	const smoke=group.getObjectByName('Cottage chimney smoke') as T.Mesh<T.BufferGeometry,T.ShaderMaterial>;
+	const mouths=smoke.geometry.getAttribute('position');
+	const stacks=new Set<string>();
+	for(let i=0;i<mouths.count;i++) {
+		expect(mouths.getY(i)).toBeCloseTo(7.3);
+		stacks.add(mouths.getX(i)+','+mouths.getZ(i));
+	}
+	expect(stacks.size).toBe(3);
+	const wind={x:3,z:-2};
+	advanceSmoke(0,wind,2,1);
+	expect(smoke.visible).toBe(true);
+	expect(smoke.material.uniforms.wind!.value.toArray()).toEqual([3,-2]);
+	advanceSmoke(30000,wind,25,1);
+	expect(smoke.visible).toBe(false);
+});
+
 test('valley window lights follow a repeatable local schedule with quieter nights', () => {
 	const group=new T.Group();
-	const update=buildValleyCottages(group,()=>0,()=>1);
+	const {lightWindows:update}=buildValleyCottages(group,()=>0,()=>1);
 	const windows=group.children[0]!.children[1] as T.Mesh<T.BufferGeometry,T.MeshLambertMaterial>;
 	const map=windows.material.emissiveMap as T.DataTexture;
 	const panes=map.image.data as Uint8Array;

@@ -288,7 +288,7 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 	}
 	const {season:colourWoods,thornFoliage,bankMesh,bankTufts,groundHeight} = plantValley(garden,pastureHeight,footClearance,surfaces.woodland,lawn.clone());
 
-	const lightCottages=buildValleyCottages(garden,pastureHeight,valleyScale);
+	const cottages=buildValleyCottages(garden,pastureHeight,valleyScale);
 
 	const advanceTrain = buildRailway(garden,pastureHeight);
 	const herd=treesBySpecies.cattle && grazingHerd(garden,treesBySpecies.cattle,groundHeight);
@@ -868,6 +868,8 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 	const leafWind={value:new T.Vector2()};
 	let nextSway = 0, still = true;
 	function sway(now: number, wind: Wind) {
+		const climate=transition.current;
+		cottages.advanceSmoke(now,wind,climate.temp,climate.daylight);
 		herd?.advance(now);
 		const calm = Math.hypot(wind.x, wind.z) < 0.01;
 		if (now < nextSway || (calm && still)) return;
@@ -1946,7 +1948,7 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 			deferFirstProbe=false
 		) {
 			const {current: w, sun: direction} = transition;
-			lightCottages(w.day*1440+w.localHour*60+Math.floor(w.localMinute));
+			cottages.lightWindows(w.day*1440+w.localHour*60+Math.floor(w.localMinute));
 			const darkness = 1 - T.MathUtils.smoothstep(direction.y, -.22, -.025);
 			const totality = 1 - T.MathUtils.smoothstep(uniforms.solarVisibility.value, 0, .02);
 			uniforms.night.value = Math.max(darkness, .35 * totality) * (1-.9*w.mist);
