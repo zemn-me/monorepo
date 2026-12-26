@@ -50,7 +50,10 @@ export function raisedDoorPanel(width:number,height:number) {
 
 // The bevel rides over the keeper lip as the leaf closes. Both plates are
 // open around the bolt so the edge hardware reads correctly from the hall.
-export function fitDoorLatch(leaf:T.Group,frame:T.Object3D,dx:number,dz:number,height:number,metal:T.Material,hand:number,offsetX=0,offsetZ=0) {
+export function fitDoorLatch(leaf:T.Group,frame:T.Object3D,dx:number,dz:number,height:number,metal:T.Material,swing:number,offsetX=0,offsetZ=0) {
+	// Local +X runs from hinge to latch. A positive Y swing moves the
+	// opening leaf towards local -Z, whatever the orientation of the wall.
+	const approachSide=-Math.sign(swing);
 	const edge=new T.Group(),keeper=new T.Group();
 	edge.position.set(dx+offsetX,height,dz+offsetZ);
 	edge.rotation.y=Math.atan2(-dz,dx);
@@ -81,9 +84,22 @@ export function fitDoorLatch(leaf:T.Group,frame:T.Object3D,dx:number,dz:number,h
 
 	plate(edge,.0009,.099,.026);
 	plate(keeper,.0027,.068,.031);
-	const lip=new T.Mesh(new T.BoxGeometry(.002,.039,.019),metal);
-	lip.rotation.y=hand*.23;
-	lip.position.set(.001,0,hand*.024);
+	// The flat tongue continues the strike face past the rebate. Its rolled
+	// edge curves away from the leaf so the approaching bevel slides onto it.
+	const fold=new T.Shape();
+	fold.moveTo(.0027,0);
+	fold.lineTo(.0027,.029);
+	fold.quadraticCurveTo(.0027,.036,.007,.041);
+	fold.lineTo(.008,.0403);
+	fold.quadraticCurveTo(.0039,.0355,.0039,.029);
+	fold.lineTo(.0039,0);
+	fold.closePath();
+	const lip=new T.Mesh(new T.ExtrudeGeometry(fold,{depth:.039,bevelEnabled:false,curveSegments:6}),metal);
+	lip.name='Strike lip';
+	lip.geometry.rotateX(Math.PI/2);
+	lip.geometry.translate(0,.0195,0);
+	if(approachSide<0) lip.rotation.x=Math.PI;
+	lip.position.z=approachSide*.0155;
 	keeper.add(lip);
 	const bevel=new T.Shape();
 	bevel.moveTo(-.003,-.006);
@@ -95,7 +111,7 @@ export function fitDoorLatch(leaf:T.Group,frame:T.Object3D,dx:number,dz:number,h
 	const tongue=new T.Mesh(new T.ExtrudeGeometry(bevel,{depth:.015,bevelEnabled:false}),metal);
 	tongue.geometry.rotateX(-Math.PI/2);
 	tongue.geometry.translate(0,-.0075,0);
-	if(hand<0) tongue.rotation.x=Math.PI;
+	if(approachSide<0) tongue.rotation.x=Math.PI;
 	tongue.name='Spring latch bolt';
 	edge.add(tongue);
 	return keeper;

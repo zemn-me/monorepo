@@ -130,8 +130,9 @@ export function buildHousePartitions(house: T.Group, plaster: T.Material, timber
 		batchRigidParts(leaf);
 		const [dx,dz]=point(1.064,into*.025);
 		const [ox,oz]=point(0,0);
-		fitDoorLatch(leaf,fabric,dx,dz,1.021,doorBrass,hand*into,ox,oz);
-		const door=hangDoor(leaf,dx,dz,(vertical ? 1 : -1)*hand*into*Math.PI/2,oakLeafMass(1.064,2.194,.041,2*.371*(.79+.826),.026));
+		const swing=(vertical ? 1 : -1)*hand*into*Math.PI/2;
+		fitDoorLatch(leaf,fabric,dx,dz,1.021,doorBrass,swing,ox,oz);
+		const door=hangDoor(leaf,dx,dz,swing,oakLeafMass(1.064,2.194,.041,2*.371*(.79+.826),.026));
 		fabric.add(leaf);
 		return door;
 	}
