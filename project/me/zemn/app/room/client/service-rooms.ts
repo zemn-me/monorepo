@@ -183,7 +183,7 @@ export function fitServiceRoom(name:string,width:number,depth:number,
 		mirror(x,1.56,z-0.059);
 		for(const lamp of mirrorLamps) {
 			part(brass,x+lamp.x,lamp.y,z-0.12,0.032,0.16,0.032,turned,0,0,quarter);
-			part(name==='Dressing room' ? 0xf4ecd3 : enamel,x+lamp.x,lamp.y,z+lamp.z,0.105,0.15,0.105,globe);
+			part(0xf4ecd3,x+lamp.x,lamp.y,z+lamp.z,0.105,0.15,0.105,globe);
 		}
 	}
 	function rack(x:number,z:number,length:number,contents:'china'|'preserves'|'linen'|'boxes') {
@@ -586,7 +586,7 @@ export function fitServiceRoom(name:string,width:number,depth:number,
 				}
 				for(const x of dresserLights) {
 					part(brass,x,1.682,0,0.157,0.057,0.157,turned);
-					part(enamel,x,1.634,0,0.128,0.071,0.128,globe);
+					part(0xf4ecd3,x,1.634,0,0.128,0.071,0.128,globe);
 					part(0xffffff,x,0.908,0.212,0.91,0.13,1,contact,0,0,-quarter);
 				}
 				// A jug of wooden spoons and a mixing bowl on the marble slab.
@@ -869,7 +869,7 @@ export function fitServiceRoom(name:string,width:number,depth:number,
 			part(iron,width-0.092,y-0.16,z,0.044,0.25,0.143,oval);
 			part(brass,(width-0.092+x)/2,y-0.16,z,width-0.092-x,0.033,0.033);
 			part(brass,x,y-0.119,z,0.124,0.1,0.124,turned);
-			part(enamel,x,y,z,0.193,0.203,0.193,globe);
+			part(0xf4ecd3,x,y,z,0.193,0.203,0.193,globe);
 			const h=backStair.loft;
 			part(mahogany,0.72,h+0.479,0.86,1.008,0.052,0.748);
 			for(const y of [0.077,0.409]) part(mahogany,0.72,h+y,1.229,0.991,0.05,0.032);

@@ -145,7 +145,7 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 	building.position.set(librarySite.x,0,librarySite.z);
 	building.rotation.y=-siteYaw;
 	garden.add(building);
-	buildEstateLanterns(building);
+	const lanterns=buildEstateLanterns(building);
 	const porch=libraryPoint(axis,hallDepth+8);
 	const court=onEstate(porch.x,porch.z);
 	const grit = gravelSurface(random);
@@ -1244,9 +1244,11 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 	});
 	shadeTerrain(turf,surfaces.fixtureDepth,fixtureGrid);
 	shadeTerrain(bankMesh,surfaces.fixtureDepth,fixtureGrid);
-	const {shader:houseLighting,texture:apertureLighting,depthRow,setOpening,setLampPower,setDressingLights}=chamberLight(interior.windows,surfaces.fixtureDepth);
+	const {shader:houseLighting,texture:apertureLighting,depthRow,setOpening,setLampPower,setRoomPower}=chamberLight(interior.windows,surfaces.fixtureDepth);
 	interior.userData.setLampPower=setLampPower;
-	interior.userData.setDressingLights=setDressingLights;
+	interior.userData.setRoomPower=setRoomPower;
+	interior.userData.setEstatePower=lanterns.setPower;
+	for(const washroom of surfaces.washrooms ?? []) washroom.userData.setRoomPower=setRoomPower;
 	interior.curtainLighting.update=setOpening;
 	for(const [window,fraction] of interior.curtainOpenings) setOpening(window,fraction);
 	// The first GPU upload must include the complete architectural light atlas.
@@ -1287,6 +1289,8 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 		const customize = material.onBeforeCompile.bind(material);
 		material.onBeforeCompile = (shader, renderer) => {
 			customize(shader, renderer);
+			shader.uniforms.estatePower=lanterns.power;
+			shader.uniforms.roofPower=interior.userData.roofPower;
 			if(material===thornFoliage) {
 				shader.uniforms.leafWind=leafWind;
 				shader.vertexShader='uniform vec2 leafWind;\n'+shader.vertexShader.replace('#include <begin_vertex>',

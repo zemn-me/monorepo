@@ -91,6 +91,7 @@ export function wallSwitch(
 		setPower(on);
 	}
 	lever.rotation.x = 2.35;
+	plate.userData.wallSwitch=toggle;
 	for (const mesh of plate.children) {
 		mesh.userData.pressSwitch = toggle;
 		targets.push(mesh);
@@ -152,4 +153,13 @@ export function connectAppliance(
 		setPowered(supplied && switchedOn);
 		return switchedOn;
 	};
+}
+
+// The handle lives on the plate so mouse, touch and XR operate the same circuit.
+export function circuitSwitch(finishes:SwitchFinishes,parent:T.Object3D,position:Point,
+	yaw:number,circuit:string,label:string,setPower:(on:boolean)=>void) {
+	const plate=wallSwitch(finishes,[],parent,position,yaw,label,setPower);
+	plate.userData.lightCircuit=circuit;
+	plate.userData.operate=plate.children[0]!.userData.pressSwitch;
+	return plate;
 }

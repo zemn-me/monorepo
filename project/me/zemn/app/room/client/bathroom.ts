@@ -1,3 +1,4 @@
+import { circuitSwitch } from './light-switch.js';
 import { soundsLike } from './contact-material.js';
 import { soapBar, soapDish } from './soap-dish.js';
 import { plumbing } from './bathroom-plumbing.js';
@@ -242,7 +243,7 @@ export function buildBathroom(w:SceneWorkshop,sound:StudyAudio = null, inAttic=t
 	const doorZ=-depth/2+0.078;
 	for (const x of [-0.54,0.54])box(cream,x,1.139,doorZ,0.092,2.278,0.12);
 	box(cream,0,2.254,doorZ,1.18,0.098,0.12);
-	const opal=new T.MeshBasicMaterial({color:0xffedbd,toneMapped:false});
+	const opal=mat(0xeee7d5,{emissive:0xffedbd,emissiveIntensity:1});
 	rod(brass,0,height-0.16,0,0.013,0.32);
 	rod(brass,0,height-0.03,0,0.085,0.04);
 	rod(brass,0,height-0.32,0,0.085,0.052);
@@ -253,6 +254,11 @@ export function buildBathroom(w:SceneWorkshop,sound:StudyAudio = null, inAttic=t
 		rod(brass,side+0.216,1.69,z,0.019,0.135);
 		ball(opal,x,y,z,0.072,0.104,0.072).castShadow=false;
 	}
+	const circuit=inAttic ? '2/Bath Room' : '1/Lavatory';
+	circuitSwitch(w,room,[.76,1.23,doorZ-.054],0,circuit,'Washroom light switch',on=>{
+		opal.emissiveIntensity=on ? 1 : 0;
+		room.userData.setRoomPower?.(circuit,on);
+	});
 	pipes.advance(0);
 	batchRigidParts(room);
 	room.updateWorldMatrix(true,true);

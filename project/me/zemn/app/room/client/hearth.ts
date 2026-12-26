@@ -281,7 +281,7 @@ export function buildHearth(w: SceneWorkshop, targets: T.Object3D[] = []) {
 	flame.setAttribute('color', new T.Float32BufferAttribute(flameColours, 3));
 	const flameGlow = new T.MeshBasicMaterial({ vertexColors: true, color: new T.Color(4, 4, 4) });
 	const candleX = x + 0.48;
-	w.mesh(chamberstick, pewter, candleX, shelfY, shelfZ);
+	const candleHolder=w.mesh(chamberstick, pewter, candleX, shelfY, shelfZ);
 	w.torus(candleX + 0.06, shelfY + 0.033, shelfZ, 0.021, 0.0035, 0, 0, 0, pewter);
 	w.disc(wax, candleX, shelfY + 0.115, shelfZ, 0.011, 0.092);
 	w.disc(w.black, candleX, shelfY + 0.164, shelfZ, 0.0012, 0.006);
@@ -292,6 +292,13 @@ export function buildHearth(w: SceneWorkshop, targets: T.Object3D[] = []) {
 	candlelight.name = 'Mantel candlelight';
 	candlelight.position.set(candleX, tip.position.y + 0.008, shelfZ);
 	w.scene.add(candlelight);
+	let candleOutput=candlelight.intensity;
+	candleHolder.userData.pressSwitch=()=>{
+		if(tip.visible) candleOutput=candlelight.intensity;
+		tip.visible=!tip.visible;
+		candlelight.intensity=tip.visible ? candleOutput : 0;
+	};
+	targets.push(candleHolder);
 	finishMantel();
 	const finishSettle = w.furniture.begin('settle');
 	// A fitted fireside settle fills the recess between the breast and the return wall.
@@ -430,7 +437,7 @@ export function buildHearth(w: SceneWorkshop, targets: T.Object3D[] = []) {
 	summerFront.add(boss);
 	w.furniture.record('irons', () => furnishHearth(w, x, front));
 	let candleTime = 0;
-	const fire = buildGrateFire(w, x, front);
+	const fire = buildGrateFire(w, x, front, targets);
 	let stockings: T.Group | undefined;
 	return {
 		showStockings(visible: boolean, initials: string) {
@@ -446,7 +453,7 @@ export function buildHearth(w: SceneWorkshop, targets: T.Object3D[] = []) {
 				+ 0.027 * Math.sin(candleTime * 13.7);
 			tip.rotation.set(draught.leanZ + flutter, 0, -draught.leanX + 0.4 * flutter);
 			tip.scale.y = 1 + flutter;
-			candlelight.intensity = intensityPerCandlepower * (1 + 0.6 * flutter);
+			candlelight.intensity = tip.visible ? intensityPerCandlepower * (1 + 0.6 * flutter) : 0;
 			const strength = fire.advance(lit, dt, draught);
 			summerFront.visible = !lit && strength === 0;
 			return strength;

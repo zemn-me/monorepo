@@ -1,3 +1,5 @@
+import assert from 'node:assert/strict';
+import { buildEstateLanterns, estateLamps } from '../client/estate-lanterns.js';
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import sharp from 'sharp';
@@ -12,7 +14,7 @@ import * as T from 'three';
 import { bakeFixtureVisibility,fixtureTracer } from './baker/visibility.mjs';
 import { buildBathroom } from '../client/bathroom.js';
 import { buildCountryHouse } from '../client/country-house.js';
-import { chamberLight, fixtureGrid, diffuseGrid, stairWalls, stairWallScale } from '../client/house-lighting.js';
+import { chamberLight, roofLamps, fixtureGrid, diffuseGrid, stairWalls, stairWallScale } from '../client/house-lighting.js';
 import { buildArchitecture } from '../client/architecture.js';
 import { createSceneWorkshop } from '../client/scene-workshop.js';
 import { groundFloor, placeAroundStudy, houseOrigin, studySite, studyYaw, storey } from '../client/country-house-plan.js';
@@ -34,9 +36,10 @@ scene.add(studyScene);
 const washrooms=new T.Scene();
 const bathroomWorkshop=createSceneWorkshop(washrooms,texture,texture,texture);
 bathroomWorkshop.surface=workshop.surface;
-for(const full of [true,false]) buildBathroom(bathroomWorkshop,null,full);
+const baths=[true,false].map(full=>buildBathroom(bathroomWorkshop,null,full));
 scene.add(washrooms);
-const {sources,rooms,primaryOffset,extraOffset,windowData,fixtureData}=chamberLight(interior.windows);
+const lighting=chamberLight(interior.windows);
+const {sources,rooms,primaryOffset,extraOffset,windowData,fixtureData}=lighting;
 const spans=[],bits=sources.map((_,i)=>i);
 for(const [r,room] of rooms.entries()) {
 	const bounds=[room[0],room[4],room[1]-(room[7]===1 ? 3 : 0),
@@ -79,12 +82,70 @@ const gallery=gallerySubjects().map(hero=>{
 	return {...hero,texture:image};
 });
 const hearth=modellingWorkshop(hearthScene);
-const {hearth:fireplace}=await buildStudyFittings(hearth,[],gallery,null,undefined,lamps);
+const studyTargets=[];
+const {hearth:fireplace}=await buildStudyFittings(hearth,studyTargets,gallery,null,undefined,lamps);
 // The summer front hangs shut only while the fire is out.
 fireplace.advance(true,1,{draw:0,heat:0,leanX:0,leanZ:0});
 hearth.finishStaticMeshes();
 placeAroundStudy(observatory.room);
 fittings.add(observatory.room);
+// Exercise the installed controls before paying for the bake. A newly added
+// source must actually lose and regain power through a reachable switch.
+function verifySwitches() {
+	const lanterns=buildEstateLanterns(new T.Group());
+	interior.userData.setEstatePower=lanterns.setPower;
+	interior.userData.setRoomPower=lighting.setRoomPower;
+	interior.userData.setLampPower=lighting.setLampPower;
+	for(const bath of baths) bath.room.userData.setRoomPower=lighting.setRoomPower;
+	const data=lighting.texture.image.data;
+	const start=lighting.roomDataOffset;
+	const fixtures=start-fixtureData.length;
+	const powers=rooms.map((_,i)=>start+i*20+6);
+	const kinds=Array.from({length:fixtureData.length/4},(_,i)=>fixtures+4*i+3);
+	const controls=new Set(),native=new Set();
+	for(const fire of interior.fires) fire.advance(true,1,{draw:0,heat:0,leanX:0,leanZ:0});
+	for(const target of studyTargets) if(target.userData.pressSwitch) controls.add(target.userData.pressSwitch);
+	for(const root of [scene,hearthScene,fittings]) root.traverse(part=>{
+		if(part.name==='Grate draught control') controls.add(part.userData.operate);
+		if(part.userData.wallSwitch) controls.add(part.userData.wallSwitch);
+		if((part.isPointLight || part.isSpotLight) && !part.userData.skyAperture)
+			native.add(part);
+	});
+	// Also catch two working switches wired to each other's rooms.
+	for(const [key,{index,fixedEnd}] of lighting.roomCircuits) {
+		const plates=[];
+		scene.traverse(part=>{if(part.userData.lightCircuit===key) plates.push(part);});
+		assert.equal(plates.length,1,'Expected one wall switch for '+key);
+		const toggle=plates[0].userData.operate;
+		toggle();
+		for(const [i,offset] of powers.entries())
+			assert.equal(data[offset],i===index ? 0 : Math.fround(rooms[i][6]),'Pendant circuit '+key);
+		for(const [i,offset] of kinds.entries())
+			assert.equal(data[offset],i>=rooms[index][14] && i<fixedEnd ? -1 : fixtureData[4*i+3],'Fixture circuit '+key);
+		toggle();
+	}
+	const checks=[
+		...powers.map((offset,i)=>({name:'room pendant '+rooms[i].slice(0,2),read:()=>data[offset],off:0})),
+		...kinds.map((offset,i)=>({name:'fixture '+fixtureData.slice(4*i,4*i+3),read:()=>data[offset],off:-1})),
+		{name:'estate lanterns',read:()=>lanterns.power.value,off:0},
+		{name:'attic lights',read:()=>interior.userData.roofPower.value,off:0},
+		...[...native].map(light=>({name:light.name || light.type+' at '+light.position.toArray(),read:()=>light.intensity,off:0})),
+	];
+	assert.equal(powers.length+kinds.length+estateLamps.length+roofLamps.length,sources.length);
+	const paired=new Set();
+	for(const toggle of controls) {
+		const initial=checks.map(check=>check.read());
+		toggle();
+		for(const [i,check] of checks.entries())
+			if(initial[i]!==check.off && check.read()===check.off) paired.add(check);
+		toggle();
+		for(const [i,check] of checks.entries())
+			assert.equal(check.read(),initial[i],'Switch did not restore '+check.name);
+	}
+	assert.deepEqual(checks.filter(check=>!paired.has(check)).map(check=>check.name),[],'Unpaired light sources');
+	for(const fire of interior.fires) fire.advance(false,4,{draw:0,heat:0,leanX:0,leanZ:0});
+}
+verifySwitches();
 const emitters=[];
 function collect(light) {
 	if(!(light.isPointLight || light.isSpotLight)) return;
