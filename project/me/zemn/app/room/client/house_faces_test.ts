@@ -395,6 +395,15 @@ test('both windows have independent openings through the garden elevation', () =
 	const targets: T.Object3D[] = [];
 	const windows = studyWindows.map(x => buildSashWindow(workshop, targets, x));
 	for (const casement of windows) {
+		const {frame, opening} = casement;
+		frame.updateWorldMatrix(true, true);
+		const direction = frame.getWorldDirection(new T.Vector3()).negate();
+		for (let i = 1; i < opening.lights; i++) {
+			const x = opening.width * (i / opening.lights - .5);
+			const origin = frame.localToWorld(new T.Vector3(x, .6, .5));
+			const hit = new T.Raycaster(origin, direction).intersectObject(frame)[0]!;
+			expect((hit.object as T.Mesh<T.BufferGeometry,T.Material>).material.userData.contactMaterial).toBe('stone');
+		}
 		for (const light of casement.lights) {
 			const fitting = targets.find(part => part.parent === light.leaf)!;
 			fitting.userData.toggleSash();

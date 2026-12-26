@@ -57,6 +57,7 @@ export function buildCountryHouse(garden: T.Group, { walnut, slate, stone, joine
 	// the desk casement, in line with the library's own chimney.
 
 	const oak = new T.MeshStandardMaterial({roughness:0.39, color: 0x53392b });
+	for (const masonry of [stone, facing, frame, stepStone, riserStone]) soundsLike(masonry,'stone');
 	soundsLike(joinery,'wood');
 	soundsLike(oak,'wood');
 	soundsLike(iron,'metal');
@@ -98,6 +99,7 @@ export function buildCountryHouse(garden: T.Group, { walnut, slate, stone, joine
 	// onto a plane behind the glass so they shift as the viewer moves.
 	function windowGlass(occupied:boolean) {
 		const pane=new T.MeshStandardMaterial({emissive:occupied ? 0x996133 : 0});
+		soundsLike(pane,'glass');
 		pane.name='Leaded glass';
 		// Keep direct sunlight off the recessed reflection behind the leadwork.
 		pane.userData.leadedPane=true;
@@ -201,7 +203,7 @@ export function buildCountryHouse(garden: T.Group, { walnut, slate, stone, joine
 	const gardenDoorKnob=turnedDoorKnob();
 	const brass=soundsLike(new T.MeshStandardMaterial({metalness:0.78,roughness:0.28,color:0xb78d4c}),'metal');
 	const moulding=new T.MeshStandardMaterial({roughness:0.43,color:0x805135,emissive:0x311707});
-	const oriel=new T.MeshStandardMaterial({color:0xcbdce2,transparent:true,depthWrite:false});
+	const oriel=soundsLike(new T.MeshStandardMaterial({color:0xcbdce2,transparent:true,depthWrite:false}),'glass');
 	oriel.customProgramCacheKey=()=> 'oriel-reflections';
 	oriel.onBeforeCompile=shader=>{
 		const varying='varying vec2 paneCell;\n';
@@ -244,11 +246,11 @@ export function buildCountryHouse(garden: T.Group, { walnut, slate, stone, joine
 		};
 		return finish;
 	}
-	const reededPane=privacyGlass(washroomPlans.bathroom.window.width);
+	const reededPane=soundsLike(privacyGlass(washroomPlans.bathroom.window.width),'glass');
 	const reededLeaf=dividedGlazing(reededPane);
 	const dividedOriel=dividedGlazing(oriel);
 	// Only the inner lip of an upward-facing sill sees the lamp.
-	const litReveal=new T.MeshStandardMaterial({color:0xb5aa93,emissive:0x382009});
+	const litReveal=soundsLike(new T.MeshStandardMaterial({color:0xb5aa93,emissive:0x382009}),'stone');
 	litReveal.customProgramCacheKey=()=> 'inner-sill-spill';
 	litReveal.onBeforeCompile=shader=>{
 		shader.vertexShader='varying vec3 lip;\n'+shader.vertexShader.replace('#include <begin_vertex>',
@@ -264,7 +266,7 @@ export function buildCountryHouse(garden: T.Group, { walnut, slate, stone, joine
 			totalEmissiveRadiance*=max(0.,exteriorNormal.y)*inner*pool;
 		`);
 	};
-	const revealStone=new T.MeshStandardMaterial({color:0x897b61});
+	const revealStone=soundsLike(new T.MeshStandardMaterial({color:0x897b61}),'stone');
 	const recess = new T.MeshStandardMaterial({color:0x281f18});
 	const unit = new T.BoxGeometry();
 	const glazingBay=new Map<T.Object3D,string>();
@@ -727,7 +729,7 @@ export function buildCountryHouse(garden: T.Group, { walnut, slate, stone, joine
 
 	}
 	// The hall's five-sided oriel rises uninterrupted through the storeys.
-	const bayStone=new T.MeshStandardMaterial({color:0xb2a282});
+	const bayStone=soundsLike(new T.MeshStandardMaterial({color:0xb2a282}),'stone');
 	bayStone.customProgramCacheKey=()=> 'chamfered-bay';
 	bayStone.onBeforeCompile=shader=>{
 		shader.fragmentShader=gritNoise+shader.fragmentShader.replace('#include <color_fragment>',`
