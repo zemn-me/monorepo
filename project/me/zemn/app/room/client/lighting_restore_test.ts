@@ -64,13 +64,15 @@ test('fixed lighting repaints both contact fields, both sash images and every re
 	expect(writes.has(weather.exterior)).toBe(false);
 	expect(weather.progress).toBe(1);
 	let prepared=false;
+	const entranceProgress:number[]=[];
 	await weather.prepareStudyReflections(0, async () => {}, async () => {
 		const [cube,...sashes]=weather.reflections;
 		expect(scene.environment).toBe(cube!.texture);
 		expect(writes.get(cube!)).toEqual([0,1,2,3,4,5]);
 		expect(sashes.every(sash=>!writes.has(sash))).toBe(true);
 		prepared=true;
-	});
+	}, fraction=>entranceProgress.push(fraction));
+	expect(entranceProgress).toEqual(Array.from({length:10},(_,i)=>(i+1)/10));
 	expect(prepared).toBe(true);
 	expect(writes.has(weather.houseReflection)).toBe(false);
 	function check() {

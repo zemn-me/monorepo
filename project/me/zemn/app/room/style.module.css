@@ -171,17 +171,9 @@
 	width: clamp(3rem, 10vmin, 5rem);
 	color: #c6ae79;
 }
-.loading::after {
-	content: '';
-	width: 5rem;
-	height: 2px;
-	background: linear-gradient(90deg, #766848, #ecdfb8, #766848);
-	background-size: 200% 100%;
-	animation: loading-light 2s ease-in-out infinite alternate;
-}
-@keyframes loading-light {
-	to { background-position: 100% 0; }
-}
-@media (prefers-reduced-motion: reduce) {
-	.loading::after { animation: none; }
+.loading progress {
+	width: clamp(8rem, 18vw, 12rem);
+	height: .35rem;
+	accent-color: #d4b77d;
+	color-scheme: dark;
 }

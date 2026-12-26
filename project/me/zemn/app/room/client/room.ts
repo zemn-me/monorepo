@@ -76,6 +76,7 @@ export async function createReadingRoom(
 		shield: SVGSVGElement;
 		languages: readonly string[];
 		getEnvironment: () => LocalEnvironment;
+		onLoadProgress?: (fraction: number) => void;
 		onFirstFrame: () => void;
 		drawerAccess: RegisterAccess;
 		leave: () => void;
@@ -85,30 +86,40 @@ export async function createReadingRoom(
 	const assetsStarted = performance.now();
 	const displayInterval = session ? undefined : measureRefresh(controls.signal);
 	const loader = new T.TextureLoader();
+	// Register all first-frame assets synchronously before their completion
+	// handlers run, so parallel and cached loads share a stable denominator.
+	const progress = controls.onLoadProgress;
+	progress?.(.03);
+	let totalAssets = 0, loadedAssets = 0;
+	function asset<V>(pending: Promise<V>): Promise<V> {
+		totalAssets++;
+		return pending.then(value => {
+			progress?.(.03 + .47 * (++loadedAssets / totalAssets));
+			return value;
+		});
+	}
 	const [oak, cabinetWalnut, plottingOak, floorMap, plaster, hide, hideNormal, hideRoughness, logo, arms, highgate, cat, land, prints, orchardSpecimen, outdoorMaps, partitionData, depthBytes, { entries: archive, profile }] =
 		await Promise.all([
-			loader.loadAsync(assets.walnut),
-			loader.loadAsync(assets.cabinetWalnut),
-			loader.loadAsync(assets.plottingOak),
-			loader.loadAsync(assets.floorboards),
-			loader.loadAsync(assets.plaster),
-			loader.loadAsync(assets.leather),
-			loader.loadAsync(assets.hideNormal),
-			loader.loadAsync(assets.hideRoughness),
-			rasterizeSvg(controls.clockMark, 168),
-			rasterizeSvg(controls.shield, 600),
-			loader.loadAsync('/wallpaper.jpg'),
-			loader.loadAsync(assets.highgateCat),
-			new T.FileLoader<Land>()
-				.setResponseType('json')
-				.loadAsync(assets.globeLand),
-			loadGalleryPrints(loader),
-			loadGardenSpecimens(),
-			Promise.all([assets.orchardGrass, assets.orchardPath, assets.orchardGrassNormal, assets.orchardPathNormal, assets.barnBoards, assets.barnSlate, assets.gateSandstone, assets.shedWood, assets.orchardBrick, assets.orchardBrickNormal, assets.woodlandBare, assets.woodlandLeaf, assets.farwayFields, assets.farwayHay, assets.bankStone, assets.bankStoneNormal, assets.thornLeaves, assets.farwayFieldwork, assets.farwayHaycut, assets.lunarAlbedo].map(url => loader.loadAsync(url))),
-			controls.houseBake,
-			controls.fixtureDepth,
-			catalogue,
-			prepareHouseStone(controls.signal),
+			asset(loader.loadAsync(assets.walnut)),
+			asset(loader.loadAsync(assets.cabinetWalnut)),
+			asset(loader.loadAsync(assets.plottingOak)),
+			asset(loader.loadAsync(assets.floorboards)),
+			asset(loader.loadAsync(assets.plaster)),
+			asset(loader.loadAsync(assets.leather)),
+			asset(loader.loadAsync(assets.hideNormal)),
+			asset(loader.loadAsync(assets.hideRoughness)),
+			asset(rasterizeSvg(controls.clockMark, 168)),
+			asset(rasterizeSvg(controls.shield, 600)),
+			asset(loader.loadAsync('/wallpaper.jpg')),
+			asset(loader.loadAsync(assets.highgateCat)),
+			asset(new T.FileLoader<Land>().setResponseType('json').loadAsync(assets.globeLand)),
+			asset(loadGalleryPrints(loader)),
+			asset(loadGardenSpecimens()),
+			Promise.all([assets.orchardGrass, assets.orchardPath, assets.orchardGrassNormal, assets.orchardPathNormal, assets.barnBoards, assets.barnSlate, assets.gateSandstone, assets.shedWood, assets.orchardBrick, assets.orchardBrickNormal, assets.woodlandBare, assets.woodlandLeaf, assets.farwayFields, assets.farwayHay, assets.bankStone, assets.bankStoneNormal, assets.thornLeaves, assets.farwayFieldwork, assets.farwayHaycut, assets.lunarAlbedo].map(url => asset(loader.loadAsync(url)))),
+			asset(controls.houseBake),
+			asset(controls.fixtureDepth),
+			asset(catalogue),
+			asset(prepareHouseStone(controls.signal)),
 		]);
 	controls.signal.throwIfAborted();
 	performance.measure('room:entry assets', { start: assetsStarted });
@@ -174,6 +185,7 @@ export async function createReadingRoom(
 	const { boards: floorBoards, wainscoting } = buildArchitecture(workshop, floorMap, targets, cabinetWalnut);
 	const {hearth,lighting,bureauLight}=await buildStudyFittings(workshop,targets,prints,sound,yieldDuringLoad);
 	const updateDraught = createHearthDraught();
+	progress?.(.55);
 	await yieldDuringLoad();
 	const windows = studyWindows.map(opening => buildSashWindow(workshop, targets, opening));
 	const catPrint = hangWallArt(workshop, arms, highgate, cat);
@@ -211,6 +223,7 @@ export async function createReadingRoom(
 		return basket;
 	});
 	const plants = placeParlourPlants(workshop, heatPump.position);
+	progress?.(.60);
 	await yieldDuringLoad();
 	const seats = placeChairs(workshop, targets, cabinetWalnut);
 	// Daylight falls through the multi-pane casement and casts its shadow across the study.
@@ -269,6 +282,7 @@ export async function createReadingRoom(
 		return {...toStudy(site.x,site.z),yaw,levels,...annualRun};
 	});
 	const library={...libraryCase,annuals,x:locationInStudy.x,front:locationInStudy.z,sill:libraryCase.sill-storey,display};
+	progress?.(.65);
 	workshop.finishStaticMeshes();
 	await yieldDuringLoad();
 	const contacts = bakeStudyContacts(renderer, workshop, [floorBoards, hearth.slate, ...carpets.map(rug => rug.material)],
@@ -322,6 +336,7 @@ export async function createReadingRoom(
 	const lavatory=locate(buildBathroom(workshop,sound,false));
 	await yieldDuringLoad();
 	const bathroom=locate(buildBathroom(workshop,sound));
+	progress?.(.70);
 	await yieldDuringLoad();
 	const weather = buildWindowWeather(
 		workshop,
@@ -343,6 +358,7 @@ export async function createReadingRoom(
 			brick: brick!, brickNormal: brickNormal!, fields: fields!, hay: hay!, fieldwork: fieldwork!, haycut: haycut!, lunarAlbedo: lunarAlbedo!, bankStone: bankStone!, bankStoneNormal: bankStoneNormal!, woodland: { bare: bare!, leaf: leaf!, thorn: thornLeaves! } }
 	);
 	sound?.setAcousticRooms(weather.acousticRooms,weather.wallLoss);
+	progress?.(.80);
 	const observatory=locate(buildObservatory(workshop));
 	installFixedLights(scene,observatory.room);
 	const firePositions=[hearth.position,...weather.fires.map(fire=>fire.source.getWorldPosition(fire.position))];
@@ -521,6 +537,7 @@ export async function createReadingRoom(
 		renderer.render(scene,camera);
 		if (onFirstFrame) {
 			performance.measure('room:entrance draw', { start: entranceDrawStarted });
+			progress?.(1);
 			onFirstFrame();
 			onFirstFrame = undefined;
 		}
@@ -634,6 +651,7 @@ export async function createReadingRoom(
 				(point, open) => sound?.hood(point, open)));
 		await input.connect(close);
 		if (closed) return {close, putDownBook};
+		progress?.(.83);
 		studyShadowsVisible = weather.cullGardenForViewer(camera);
 
 		const now = performance.now();
@@ -657,8 +675,9 @@ export async function createReadingRoom(
 			const started=performance.now();
 			await prepareView(renderer,scene,camera,shaderLifetime.signal);
 			performance.measure('room:entrance shader preparation',{start:started});
-		});
+		}, fraction => progress?.(.83 + .15 * fraction));
 		performance.measure('room:study reflections', { start: reflectionsStarted });
+		progress?.(.99);
 		entranceDrawStarted = performance.now();
 		if (!closed) renderer.setAnimationLoop(animate);
 	} catch (error) {

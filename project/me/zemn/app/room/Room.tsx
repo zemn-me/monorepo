@@ -31,11 +31,13 @@ function useReturnToSite() {
 	}, [fromHomepage, navigate]);
 }
 
-function Loading({ languages }: { languages: ReturnType<typeof roomLanguages> }) {
+function Loading({ languages, progress }: { languages: ReturnType<typeof roomLanguages>; progress?: number }) {
+	const label = roomText(languages)('Opening the study…');
 	return (
-		<div className={style.loading} role="status">
+		<div className={style.loading}>
 			<HeraldicShield aria-hidden="true" />
-			<span>{roomText(languages)('Opening the study…')}</span>
+			<span role="status">{label}</span>
+			<progress aria-label={label} max={1} value={progress} />
 		</div>
 	);
 }
@@ -67,6 +69,7 @@ type RoomRuntime = {
 export function Room({ runtime }: { runtime: Promise<RoomRuntime> }) {
 	const returnToSite = useReturnToSite();
 	const [entrance, setEntrance] = useState<'page' | 'dialog' | 'ready'>('page');
+	const [progress, setProgress] = useState(0);
 	const dialog = useRef<HTMLDialogElement>(null);
 	const overlay = useRef<HTMLDivElement>(null);
 	const [draft] = useState(() => new VisitorLetterDraft());
@@ -152,6 +155,7 @@ export function Room({ runtime }: { runtime: Promise<RoomRuntime> }) {
 			const attempt = new AbortController();
 			const { signal } = attempt;
 			active = attempt;
+			setProgress(0);
 			setEntrance(session ? 'page' : 'dialog');
 			immersive = !!session;
 			let room: { close(): void; putDownBook(): boolean } | undefined;
@@ -207,6 +211,9 @@ export function Room({ runtime }: { runtime: Promise<RoomRuntime> }) {
 					shield: shield.current,
 					languages,
 					getEnvironment,
+					onLoadProgress: value => {
+						if (!signal.aborted) setProgress(value);
+					},
 					onFirstFrame: () => {
 						if (!signal.aborted) setEntrance('ready');
 					},
@@ -320,7 +327,7 @@ export function Room({ runtime }: { runtime: Promise<RoomRuntime> }) {
 		};
 	}, [ready, returnToSite, queryClient, draft, runtime]);
 
-	const loading = <Loading languages={languages} />;
+	const loading = <Loading languages={languages} progress={ready ? progress : undefined} />;
 	return (
 		<>
 			<div hidden className={style.clockMark}>
