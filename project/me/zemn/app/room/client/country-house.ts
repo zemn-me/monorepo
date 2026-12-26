@@ -6,7 +6,7 @@ import { installPartitions, type HouseBake } from './partition-bake.js';
 import { joinBoxFaces } from './coplanar-boxes.js';
 import { batchElevationCasements, elevationCasement, type ElevationCasement } from './casement-motion.js';
 import { fitDoorLatch, hangDoor, turnedDoorKnob } from './house-door.js';
-import { drawCurtains } from './house-curtain.js';
+import { drawCurtains, rollerBlind } from './house-curtain.js';
 import { curtainFabric } from './house-textiles.js';
 import { plantedBorder } from './bay-hedge.js';
 import { wallIvy } from './wall-ivy.js';
@@ -267,8 +267,11 @@ export function buildCountryHouse(garden: T.Group, { wallPaper, bathroomPlate, w
 		};
 		return finish;
 	}
-	const reededPane=soundsLike(privacyGlass(washroomPlans.bathroom.window.width),'glass');
-	const reededLeaf=dividedGlazing(reededPane);
+	function rolledGlass(width:number) {
+		const fixed=soundsLike(privacyGlass(width),'glass');
+		return {fixed,leaf:dividedGlazing(fixed)};
+	}
+	const rolledPanes=new Map<number,ReturnType<typeof rolledGlass>>();
 	const dividedOriel=dividedGlazing(oriel);
 	// Only the inner lip of an upward-facing sill sees the lamp.
 	const litReveal=soundsLike(new T.MeshStandardMaterial({color:0xb5aa93,emissive:0x382009}),'stone');
@@ -317,6 +320,7 @@ export function buildCountryHouse(garden: T.Group, { wallPaper, bathroomPlate, w
 		};
 		if(wallPaper) hangChamberPaper(finish,wallPaper,room);
 	}
+	const blindLinen=soundsLike(curtainFabric(0xc5bda7),'drapery');
 	const linenCurtains=[curtainFabric(0x73513c),curtainFabric(0x898e68),curtainFabric(0x596f65)];
 	const windowDressings:T.Group[]=[];
 	const curtainOpenings=new Map<HouseWindow,number>();
@@ -418,14 +422,15 @@ export function buildCountryHouse(garden: T.Group, { wallPaper, bathroomPlate, w
 			const reception=side==='west' && (room==='Library' || room==='Drawing room');
 			const dressed=washroom || room && sill<plate && room!=='Study' && room!=='WC' &&
 				(reception || deep || gallery || salon || ['Guest room','Nursery','East bedroom','Dressing room','Lavatory'].includes(room));
+			const setOpening=(fraction:number)=>{
+				curtainOpenings.set(opening,fraction);
+				curtainLighting.update?.(opening,fraction);
+			};
 			if(dressed && room) {
 				const inset=-.48, offset=line+sign*inset;
 				const bottom=reception ? .035 : sill-.045, top=sill+h+.055;
 				const middle=(top+bottom)/2;
-				const pair=drawCurtains(w,top-bottom,linenCurtains[room==='East bedroom' ? 2 : room==='Guest room' ? 1 : 0]!,brass,fraction=>{
-					curtainOpenings.set(opening,fraction);
-					curtainLighting.update?.(opening,fraction);
-				});
+				const pair=drawCurtains(w,top-bottom,linenCurtains[room==='East bedroom' ? 2 : room==='Guest room' ? 1 : 0]!,brass,setOpening);
 				pair.position.set(alongX ? -s : -offset,middle,alongX ? offset : s);
 				if(!alongX) pair.rotation.y=Math.PI/2;
 				const dressing=new T.Group();
@@ -444,21 +449,25 @@ export function buildCountryHouse(garden: T.Group, { wallPaper, bathroomPlate, w
 				dressing.add(pair);
 				windowDressings.push(dressing);
 			}
-			// Opaque linen privacy blinds drawn to the sill in the ground WC.
 			if(room==='WC') {
-				// Hang the existing privacy roller on the room side of the reveal.
 				const back=-(deep ? .55+setback : .217-setback)-.059;
-				block(lime,s,sill+h/2,back,w,h,0.018);
-				block(oak,s,sill+0.035,back-0.014,w,0.037,0.032);
-				block(oak,s,sill+h-0.041,back-0.009,w,0.081,0.073);
-				block(iron,s+w/2-0.069,sill+h*0.63,back-0.042,0.006,h*0.68,0.006);
-				block(oak,s+w/2-0.069,sill+h*0.29,back-0.042,0.022,0.065,0.022);
+				const offset=line+sign*back;
+				const blind=rollerBlind(w,h,blindLinen,oak,iron,setOpening);
+				blind.position.set(alongX ? -s : -offset,sill+h,alongX ? offset : s);
+				blind.rotation.y=alongX ? (sign>0 ? Math.PI : 0) : sign*Math.PI/2;
+				blind.userData.furnishedChamber=room;
+				windowDressings.push(blind);
 			}
 			const hinged=!!room && sill<plate;
-			const glazing=washroom ? reededPane : sill>=plate ? roofGlass : oriel;
+			let rolled;
+			if(washroom || room==='WC') {
+				rolled=rolledPanes.get(w) ?? rolledGlass(w);
+				rolledPanes.set(w,rolled);
+			}
+			const glazing=rolled?.fixed ?? (sill>=plate ? roofGlass : oriel);
 			const cell=Math.floor(sill/storey)+'/'+Math.floor((alongX ? s : line)/5)+'/'+Math.floor((alongX ? line : s)/5);
 			const fixedPart=(part:T.Mesh)=>{ if(hinged) { closedGlazing.add(part); glazingBay.set(part,cell); } };
-			const fixedPane=block(glazing,s,sill+h/2,-depth,w,h,washroom ? reededPane.thickness : .035);
+			const fixedPane=block(glazing,s,sill+h/2,-depth,w,h,rolled?.fixed.thickness ?? .035);
 			fixedPane.castShadow=glazing===roofGlass;
 			fixedPart(fixedPane);
 			// The reveal returns from the casement to the finished plaster face
@@ -515,7 +524,7 @@ export function buildCountryHouse(garden: T.Group, { wallPaper, bathroomPlate, w
 					casements.set(part,leaf); glazingBay.set(part,cell);
 					return part;
 				}
-				const pane=member(washroom ? reededLeaf : dividedOriel,0,0,0,width,height,0.004);
+				const pane=member(rolled?.leaf ?? dividedOriel,0,0,0,width,height,0.004);
 				pane.userData.windowUV=[(centre-s-width/2)/w+0.5,(mid-sill-height/2)/h,width/w,height/h];
 				pane.userData.windowCentre=[alongX ? -s : -(line-sign*depth),sill+h/2,alongX ? line-sign*depth : s];
 				pane.castShadow=false;

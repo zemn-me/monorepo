@@ -5,11 +5,11 @@ export function privacyGlass(width:number) {
 	const glass=new T.MeshPhysicalMaterial({color:0xf7fcfa,roughness:.10,transmission:.96,
 		ior:reed.index,thickness:reed.thickness});
 	glass.userData.leadedPane=true;
-	glass.customProgramCacheKey=()=> 'rolled-privacy-glass';
+	glass.customProgramCacheKey=()=> 'rolled-privacy-glass-'+width;
 	glass.onBeforeCompile=shader=>{
 		const varying='varying vec2 paneCell; varying float flatFirst;\n';
 		shader.vertexShader=varying+shader.vertexShader.replace('#include <begin_vertex>',
-			'#include <begin_vertex>\n paneCell=uv; flatFirst=step(0.,normal.z);');
+			'#include <begin_vertex>\n paneCell=uv; flatFirst=step(0.,normal.x+normal.z);');
 		shader.fragmentShader=varying+shader.fragmentShader.replace('#include <normal_fragment_maps>',`
 			#include <normal_fragment_maps>
 			float phase=paneCell.x*${width/reed.pitch};

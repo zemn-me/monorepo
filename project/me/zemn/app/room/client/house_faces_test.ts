@@ -2145,7 +2145,7 @@ test('the pump yard and boarded wicket screen service traffic from the forecourt
 
 test('the service WC has drawn blinds on both forecourt windows and a cistern on the solid east partition',()=>{
 	const house=new T.Group();
-	buildGardenEntrance(house,-0.78);
+	const {interior}=buildGardenEntrance(house,-0.78);
 	house.updateMatrixWorld(true);
 	function sightline(east:number,north:number,dx:number,dz:number) {
 		const {x,z}=libraryPoint(east,north);
@@ -2154,12 +2154,33 @@ test('the service WC has drawn blinds on both forecourt windows and a cistern on
 	}
 	// Sample clear of the mullions. The cloth must intercept the ray
 	// before it reaches the glazing, even in the deeper northern reveal.
-	for(const [hits,glass] of [
-		[sightline(eastWing+1,21.13,0,-1),0.76],
-		[sightline(eastWing+1.47,gableFront-1,1,0),0.44],
+	for(const [east,north,dx,dz,glass] of [
+		[eastWing+1,21.13,0,-1,0.76],
+		[eastWing+1.47,gableFront-1,1,0,0.44],
 	] as const) {
+		const hits=sightline(east,north,dx,dz);
 		expect(hits[0]!.distance).toBeLessThan(glass-0.03);
 		expect(hits[0]!.distance).toBeGreaterThan(glass-0.08);
+		const blind=hits[0]!.object.parent!;
+		expect(blind.name).toBe('WC roller blind');
+		const openings=interior.windows.get('WC')!;
+		expect(openings.map(w=>interior.curtainOpenings.get(w))).toEqual([0,0]);
+		expect(blind.userData.operate()(20)).toBe(false);
+		house.updateMatrixWorld(true);
+		expect(openings.filter(w=>interior.curtainOpenings.get(w)!>.9)).toHaveLength(1);
+		const visiblePane=()=>sightline(east,north,dx,dz).find(hit=>{
+			for(let part:T.Object3D|null=hit.object;part;part=part.parent) if(!part.visible) return false;
+			return true;
+		})!.object as T.Mesh<T.BufferGeometry,T.MeshPhysicalMaterial>;
+		for(const near of [false,true]) {
+			interior.showCasements(near);
+			expect(visiblePane().material.transmission).toBe(.96);
+			expect(visiblePane().material.customProgramCacheKey()).toContain('rolled-privacy-glass');
+		}
+		interior.showCasements(false);
+		expect(blind.userData.operate()(20)).toBe(false);
+		house.updateMatrixWorld(true);
+		expect(sightline(east,north,dx,dz)[0]!.object.parent).toBe(blind);
 	}
 	const cistern=sightline(29.13,gableFront-1.32,0,1);
 	expect(cistern[0]!.object.parent?.name).toBe('WC furnishings');
