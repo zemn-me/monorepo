@@ -110,7 +110,7 @@ with the day before drawing on the archive. Include a known IANA `timeZone`
 longitude, accuracyMeters and capturedAt, or ask once for an optional `place`
 such as a town. A place label is not a position. Only measured fixes get a pin.
 The original grant may fill an unlocated interview once with
-`set_interview_place` (`id`, `place`), without adding or changing a turn.
+`set_interview_place` (`id`, optional `place`, optional `location`), without adding or changing a turn. Supply at least one. A historical measured fix must have been captured at the interview and authorised by the speaker; never substitute the current position. Reads expose the place and measured location separately.
 
 1. With permission to save, call `start_interview` with the first utterance,
    for example `{"speaker":"interviewer","text":"Who taught you that?"}`.
