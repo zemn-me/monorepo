@@ -2,7 +2,7 @@ import { oakLeafMass } from './door-mechanics.js';
 import { fitDoorLatch, hangDoor } from './house-door.js';
 import { batchRigidParts } from './rigid-parts.js';
 import * as T from 'three';
-import { doorCentre, shell, skirtingProjection } from './room-dimensions.js';
+import { doorCentre, masonryDepth, partitionThickness, shell, skirtingProjection } from './room-dimensions.js';
 import { buildDoorHandle } from './door-handle.js';
 import type { SceneWorkshop } from './scene-workshop.js';
 
@@ -15,7 +15,8 @@ const saddleHeight = 0.012;
 const leafDepth = 0.044;
 const leafFace = shell.north + 0.009;
 const leafCentre = leafFace + leafDepth / 2;
-const jambDepth = 0.13;
+// From the study plaster to the finished passage face of the shared partition.
+const jambDepth = masonryDepth + partitionThickness / 2;
 const jambCentre = shell.north + jambDepth / 2;
 const stopCentre = leafFace + leafDepth + 0.015;
 const casingWidth = 0.08;
@@ -79,10 +80,11 @@ export function buildDoorway(
 	// Sweep the same quirk, ovolo, flat and backband round both mitres.
 	// The side pieces die into plinth blocks proud of the painted skirting.
 	const plinth = 0.165;
-	for (const side of [-1, 1]) {
+	for (const side of [-1, 1]) for (const face of [-1, 1]) {
 		const depth = skirtingProjection + 0.004;
 		const block = new T.Mesh(boardGeometry(casingWidth, plinth, depth), trim);
-		block.position.set(doorway.x + side * (half + casingWidth / 2), plinth / 2, shell.north - depth / 2);
+		const faceZ = shell.north + (face > 0 ? jambDepth : 0);
+		block.position.set(doorway.x + side * (half + casingWidth / 2), plinth / 2, faceZ + face * depth / 2);
 		block.scale.set(casingWidth, plinth, depth);
 		scene.add(block);
 	}
@@ -119,6 +121,11 @@ export function buildDoorway(
 	casing.name = 'Mitred oak architrave';
 	casing.position.set(doorway.x, 0, shell.north);
 	scene.add(casing);
+	const passageCasing = casing.clone();
+	passageCasing.name = 'Passage face of study architrave';
+	passageCasing.position.z += jambDepth;
+	passageCasing.rotation.y = Math.PI;
+	scene.add(passageCasing);
 
 	// A low saddle fills the opening beneath the door. Its bevels meet the
 	// boards on either side and leave three millimetres under the moving leaf.
