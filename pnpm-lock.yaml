@@ -481,8 +481,8 @@ importers:
         specifier: 0.14.1
         version: 0.14.1
       renovate:
-        specifier: 45.49.3
-        version: 45.49.3(typanion@3.14.0)
+        specifier: 45.49.4
+        version: 45.49.4(typanion@3.14.0)
       sharp:
         specifier: 0.35.6
         version: 0.35.6(@types/node@26.6.12)
@@ -8075,8 +8075,8 @@ packages:
   remove-accents@0.5.0:
     resolution: {integrity: sha512-8g3/Otx1eJaVD12e31UbJj1YzdtVvzH85HV7t+9MJYk/u3XmkOUJ5Ys9wQrf9PCPK8+xn4ymzqYCiZl6QWKn+A==}
 
-  renovate@45.49.3:
-    resolution: {integrity: sha512-N1O3NP2t4ovWKkknB2F4MJiOzyhdda1uqfunWtgFIPhpVTY59EHq4vWvHoR3u663Wl3AUleiBRBxvRH+kvz+fw==}
+  renovate@45.49.4:
+    resolution: {integrity: sha512-xyobgTzQv2dmkN9QYud2fKKE1b3fYxLaA0RWaXqIhLifDO6D5YhAfvmtlzRYemD7TYxePYYiT04EaSTPJ0mNIw==}
     engines: {node: ^24.22.3 || ^26.13.1, pnpm: ^11.0.0}
     hasBin: true
 
@@ -8179,6 +8179,10 @@ packages:
 
   sax@1.6.1:
     resolution: {integrity: sha512-42tBVwLWnaQvW5zc4HbZrTuWccECCZfBi92FDuwtqxasH+JbPB3/FOKb1m222K42R4WxuxzzMsTswfzgtSu64Q==}
+    engines: {node: '>=11.0.0'}
+
+  sax@1.6.2:
+    resolution: {integrity: sha512-LsruXmwJLcJOFrllGfJTKFz77aqsretbvwhNhEW3Pk9t4M5WNiwT8wdxoHBnupsMVIw8LSGd/ZoXsWHo12YTew==}
     engines: {node: '>=11.0.0'}
 
   saxes@6.0.0:
@@ -17777,7 +17781,7 @@ snapshots:
 
   remove-accents@0.5.0: {}
 
-  renovate@45.49.3(typanion@3.14.0):
+  renovate@45.49.4(typanion@3.14.0):
     dependencies:
       '@aws-sdk/client-codecommit': 3.1176.0
       '@aws-sdk/client-ec2': 3.1176.0
@@ -17883,7 +17887,7 @@ snapshots:
       remark-gfm: 4.0.1
       remark-github: 12.0.0
       safe-stable-stringify: 2.5.0
-      sax: 1.6.1
+      sax: 1.6.2
       semver: 7.8.6
       semver-stable: 3.0.0
       semver-utils: 1.1.4
@@ -18021,6 +18025,8 @@ snapshots:
   satellite.js@6.0.2: {}
 
   sax@1.6.1: {}
+
+  sax@1.6.2: {}
 
   saxes@6.0.0:
     dependencies:
@@ -19141,7 +19147,7 @@ snapshots:
 
   xmldoc@3.0.0:
     dependencies:
-      sax: 1.6.1
+      sax: 1.6.2
 
   xtend@4.0.2: {}
 
