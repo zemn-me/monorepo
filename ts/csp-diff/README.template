@@ -1,0 +1,68 @@
+# @zemnmez/csp-diff
+
+Compare the effective directives of two Content Security Policies in Node or a browser.
+
+```sh
+npm install @zemnmez/csp-diff
+```
+
+```ts
+import { diffCSP, expandCSP, serializeExpandedCSP } from '@zemnmez/csp-diff';
+
+serializeExpandedCSP("style-src 'self'");
+// "style-src 'self'; style-src-attr 'self'; style-src-elem 'self'"
+
+const before = "default-src 'none'; script-src 'self'";
+const after = before + '; child-src https:';
+
+expandCSP(before).get('worker-src');
+// [{ name: 'script-src', value: "'self'" }]
+
+const { changed, changes } = diffCSP(before, after);
+changed; // true
+changes.map(row => row.directive); // ['frame-src', 'worker-src']
+
+diffCSP(before, before + "; img-src 'none'").changed; // false
+```
+
+Pass enforced header values or full Content-Security-Policy fields, one per line.
+Commas also separate policies. An empty string means no policy. Report-only
+fields throw. The first occurrence of a directive wins, even when empty.
+Empty policies are skipped.
+
+`parseSerializedCSP(text)` parses one [serialised policy](https://www.w3.org/TR/CSP3/#parse-serialized-policy)
+without separating HTTP fields. It splits on semicolons and ASCII whitespace,
+ignores non-ASCII directives individually, and preserves unknown ASCII names
+and value spelling. Pass a second argument such as `console.warn` to this
+function, `parseHeaders` or `serializeExpandedCSP` for diagnostics about
+duplicates, non-ASCII directives and malformed names. Parsing does not
+validate individual source expressions.
+
+`serializeExpandedCSP` returns a single header value with the original
+directives and every applicable fallback spelled out in alphabetical order.
+It retains extension and reporting directives. A comma separates independent
+policies. Use this representation for inspection. Making an inherited list
+explicit can change how a browser checks it, especially when workers inherit
+a script list containing `'strict-dynamic'`.
+
+`expandCSP` returns a map of directive names to the rules supplying their
+values in header order. Each rule retains its original directive name.
+An absent entry is unrestricted. An empty source list blocks all sources.
+The [CSP3 fallback order](https://www.w3.org/TR/CSP3/#directive-fallback-list)
+is applied independently to each policy.
+
+`diffCSP` returns a boolean `changed` and arrays `changes` and `unchanged`.
+Each row contains `directive`, `before` and `after`. The latter two are
+arrays of rules. Every list on a side applies. Reordering or repeating
+policies or source expressions, spelling out an inherited value, and changes
+to reporting alone do not count. Changes to default-src and child-src
+appear under the directives they affect. The script-src and style-src rows
+compare evaluation permissions. Elements, attributes and workers have their
+own rows. Values retain their original spelling for inspection.
+
+The comparison covers CSP3 fetch directives, base-uri, frame-ancestors,
+form-action, sandbox, upgrade-insecure-requests and Trusted Types.
+Unknown directives are ignored. This compares effective lists. It does
+not prove that two different lists allow different requests, solve
+overlap between hosts or policies, validate every source expression,
+or simulate browser-specific behaviour.
