@@ -572,7 +572,6 @@ export function createStudyAudio() {
 		book,
 		drawer,
 		hinge, doorHardware,
-		windowHinge:(key:object,pos:Point,speed:number,opening:boolean,mass:number)=>hinge(key,pos,speed,opening,mass,'window','glazed'),
 		hood,
 		cisternFlush(pos:Point) {
 			const voice=play(['cisternFlush'],pos,soundLevels.flush);

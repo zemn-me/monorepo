@@ -1,7 +1,5 @@
-import { Spring } from './spring.js';
+import { hingedMotion } from './house-door.js';
 import * as T from 'three';
-
-export type CasementSound = (leaf:object,pivot:T.Vector3,speed:number,opening:boolean,mass:number)=>void;
 
 // Four-millimetre glazing and a light iron perimeter, in kg.
 function glazedLeafMass(width:number,height:number) {
@@ -10,21 +8,9 @@ function glazedLeafMass(width:number,height:number) {
 
 // One outward swing for both the study fittings and the other elevations.
 export function casementSwing(direction: number, width:number, height:number, worldPivot:()=>T.Vector3, setAngle: (angle: number) => void) {
-	const motion=new Spring();
-	const mass=glazedLeafMass(width,height);
-	let target=0;
-	return {
-		get ajar() { return motion.value !== 0 || target !== 0; },
-		toggle() { target = target === 0 ? direction * Math.PI * 0.485 : 0; },
-		advance(dt: number, sound?:CasementSound) {
-			if (motion.value === target) return false;
-			motion.aim(target);
-			const moving=motion.advance(dt,18);
-			setAngle(motion.value);
-			sound?.(motion,worldPivot(),Math.abs(motion.speed),direction*motion.speed>0,mass);
-			return moving;
-		},
-	};
+	return hingedMotion(direction*Math.PI*.485,{
+		width,mass:glazedLeafMass(width,height),kind:'window',material:'glazed',
+	},setAngle,worldPivot);
 }
 
 // The house draws the casements in spatial batches. Opening a light updates
