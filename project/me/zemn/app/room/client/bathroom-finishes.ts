@@ -1,3 +1,4 @@
+import { soundsLike } from './contact-material.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
 
@@ -70,7 +71,7 @@ export function bathroomFinishes({surface,mat}: SceneWorkshop) {
 	paper.repeat.set(5,2.5);
 	return {
 		dado:mat(0xffffff,{map:tiles,roughness:0.26}),
-		wall:mat(0xffffff,{map:paper}),
+		wall:soundsLike(mat(0xffffff,{map:paper}),'plaster'),
 		paving:mat(0xffffff,{map:floor,roughness:0.44}),
 	};
 }
