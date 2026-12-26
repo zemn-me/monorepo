@@ -240,9 +240,11 @@ assert.ok(under.sky<beside.sky,'The balcony should screen more sky than the open
 
 // Each stairwell must have penumbrae and fine shadow detail within the
 // footprint of one coarse cell. Read the actual records served to the GPU.
+assert.ok(1/stairWallScale<=.0125,'Stair shadows need a sample at least every 12.5 mm');
 let offset=atlas.length-field.length-stairWallWords;
 for(const room of ['Stair','Back stair']){
-	let partial=0,subcellChanges=0;
+	const partial=new Set();
+	let subcellChanges=0;
 	for(const wall of stairWalls.filter(w=>w.room===room)){
 		function sample(x,y){
 			const pixel=x+wall.width*y;
@@ -252,14 +254,13 @@ for(const room of ['Stair','Back stair']){
 			const value=sample(x,y);
 			for(let shift=0;shift<12;shift+=3){
 				const coverage=(value>>shift)&7;
-				assert.ok(coverage<=4);
-				if(coverage>0 && coverage<4) partial++;
+				if(coverage>0 && coverage<7) partial.add(coverage);
 			}
 			if(x%(stairWallScale/g.scale)!==0 && value!==sample(x-1,y)) subcellChanges++;
 		}
 		offset+=Math.ceil(wall.width*wall.height/2);
 	}
-	assert.ok(partial>0,room+' has no partially visible lamp samples');
+	assert.equal(partial.size,6,room+' does not resolve all intermediate lamp coverages');
 	assert.ok(subcellChanges>0,room+' has no subcell shadow detail');
 }
 assert.equal(offset,atlas.length-field.length);
