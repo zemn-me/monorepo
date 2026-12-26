@@ -206,12 +206,14 @@ export function buildCountryHouse(garden: T.Group, { wallPaper, bathroomPlate, w
 	const gardenDoorKnob=turnedDoorKnob();
 	const brass=soundsLike(new T.MeshStandardMaterial({metalness:0.78,roughness:0.28,color:0xb78d4c}),'metal');
 	const moulding=new T.MeshStandardMaterial({roughness:0.43,color:0x805135,emissive:0x311707});
+	const paneWetness={value:0};
 	const oriel=soundsLike(new T.MeshStandardMaterial({color:0xcbdce2,transparent:true,depthWrite:false}),'glass');
 	oriel.customProgramCacheKey=()=> 'oriel-reflections';
 	oriel.onBeforeCompile=shader=>{
 		const varying='varying vec2 paneCell;\n';
 		shader.vertexShader=varying+shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\n paneCell=uv;');
-		shader.fragmentShader=varying+shader.fragmentShader;
+		shader.uniforms.paneWetness=paneWetness;
+		shader.fragmentShader='uniform float paneWetness;\n'+varying+shader.fragmentShader;
 		shader.fragmentShader=shader.fragmentShader.replace('#include <normal_fragment_maps>',`
 			#include <normal_fragment_maps>
 			vec3 eye=normalize(vViewPosition);
@@ -229,6 +231,22 @@ export function buildCountryHouse(garden: T.Group, { wallPaper, bathroomPlate, w
 			diffuseColor.rgb*=mix(vec3(0.093,0.186,0.052)*(0.65+0.61*glint+0.31*cos(91.*az+31.*ray.y)),vec3(0.62,0.88,1.28)*(0.58+0.96*cloud),sky);
 			diffuseColor.a=0.113+0.193*sky+0.43*fresnel+0.117*glint+0.057*sin(7.*az);
 			diffuseColor.a*=0.32;
+			if (paneWetness>0.) {
+				// Small pinned beads brighten on the sky-facing lip. Filter
+				// the field away when the bead is smaller than one pixel.
+				vec2 field=paneCell*vec2(175.,220.);
+				float footprint=max(length(dFdx(field)),length(dFdy(field)));
+				vec2 tile=floor(field);
+				vec3 h=fract(vec3(tile.xyx)*vec3(.1031,.1030,.0973));
+				h+=dot(h,h.yxz+33.33); h=fract((h.xxy+h.yxx)*h.zyx);
+				vec2 q=(fract(field)-.2-.60*h.xy)*vec2(1.,.78);
+				float radius=.05+.14*h.z;
+				float bead=1.-smoothstep(radius,radius+max(.016,.5*footprint),length(q));
+				float film=bead*paneWetness*(1.-smoothstep(.25,.95,footprint));
+				diffuseColor.a+=.45*film;
+				diffuseColor.rgb=mix(diffuseColor.rgb,mix(vec3(.055,.067,.064),vec3(.68,.76,.81),
+					smoothstep(-radius,.45*radius,q.y)),film);
+			}
 		`);
 	};
 	// Reflected sky must not inherit a second shadow of the lead cames.
@@ -2060,7 +2078,7 @@ export function buildCountryHouse(garden: T.Group, { wallPaper, bathroomPlate, w
 			fixed.visible=!moving.visible;
 		}
 	}
-	return Object.assign(interior,{windows,curtainOpenings,curtainLighting,showCasements,setOccupied(open:boolean,prints?:Parameters<typeof interior.weaveCarpets>[0]) {
+	return Object.assign(interior,{paneWetness,windows,curtainOpenings,curtainLighting,showCasements,setOccupied(open:boolean,prints?:Parameters<typeof interior.weaveCarpets>[0]) {
 		interior.visible=open;
 		// The distant closed glazing is sufficient from the study. Preserve
 		// the real aperture if a visitor has left any light in this bay open.
