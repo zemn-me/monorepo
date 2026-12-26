@@ -1,0 +1,70 @@
+import * as T from 'three';
+import type { StudyAudio } from './room-audio.js';
+
+export function plumbing(sound:StudyAudio, water:T.Mesh, pull:T.Mesh) {
+	const taps: {stream:T.Mesh; outlet:number; basin:boolean; close:()=>void}[]=[];
+	const resting=pull.position.y;
+	let flushTime=0, stopFlush:(()=>void)|undefined;
+	let draining=false, level=0;
+	function tap(parts:T.Mesh[],stream:T.Mesh,outlet:number,basin=false) {
+		let stop:(()=>void)|undefined;
+		const close=()=>{
+			stop?.();
+			stop=undefined;
+			stream.visible=false;
+		};
+		stream.visible=false;
+		stream.castShadow=false;
+		const toggle=()=>{
+			if (stream.visible) return close();
+			if (!basin && level>=1) return;
+			if (!basin) draining=false;
+			stream.visible=true;
+			stop=sound?.runningWater(stream.getWorldPosition(new T.Vector3()),basin ? 1.35 : 1);
+		};
+		for(const part of parts)part.userData.useFitting=toggle;
+		taps.push({stream,outlet,basin,close});
+	}
+	pull.userData.useFitting=()=>{
+		if (flushTime>0) return;
+		flushTime=3.8;
+		const point=pull.getWorldPosition(new T.Vector3());
+		sound?.switchSound(point,true);
+		stopFlush=sound?.runningWater(point,0.52);
+	};
+	function closeBath() {
+		for(const tap of taps)if(!tap.basin)tap.close();
+	}
+	water.userData.useFitting=()=>{
+		closeBath();
+		draining=true;
+	};
+	function advance(dt:number) {
+		if (flushTime>0) {
+			flushTime=Math.max(0,flushTime-dt);
+			pull.position.y=resting-0.068*Math.sin(Math.min(1,(3.8-flushTime)/0.6)*Math.PI);
+			if (!flushTime) { stopFlush?.(); stopFlush=undefined; }
+		}
+		let flow=0;
+		for(const tap of taps)if(!tap.basin && tap.stream.visible)flow+=0.05;
+		level=T.MathUtils.clamp(level+dt*(draining ? -0.1 : flow),0,1);
+		if(level>=1 && flow)closeBath();
+		water.visible=level>0;
+		water.position.y=0.22+level*0.33;
+		const radius=0.25+0.065*Math.min(1,level*5)+0.048*level;
+		water.scale.set(2.12*radius,radius,1);
+		for(const {stream,outlet,basin} of taps) {
+			const bottom=basin ? 0.726 : water.position.y;
+			stream.scale.y=outlet-bottom;
+			stream.position.y=(outlet+bottom)/2;
+		}
+	}
+	function stop() {
+		for (const tap of taps) tap.close();
+		stopFlush?.();
+		stopFlush=undefined;
+		flushTime=0;
+		pull.position.y=resting;
+	}
+	return {tap,advance,stop};
+}

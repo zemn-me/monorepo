@@ -668,3 +668,19 @@ export function trainPressure() {
 		if (whistled === whistle.length) return {exhaust,whistle};
 	};
 }
+
+// Turbulent jet with overlapping, short resonances from entrained air.
+export function runningWater() {
+	const out = samples(3);
+	for (let i=0; i<out.length; i++) out[i] = between(-0.15,0.15);
+	for (let t=0; t<3; t+=between(0.0008,0.004)) {
+		const hz = 3300 / between(0.8,5);
+		impact(out,t,[[hz,between(0.002,0.009),between(0.024,0.125)]],1);
+	}
+	damper(6100)(out);
+	for (let i=0; i<96; i++) {
+		out[i] = out[i]! * i/96;
+		out[out.length-1-i] = out[out.length-1-i]! * i/96;
+	}
+	return finish(out);
+}

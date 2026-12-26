@@ -39,6 +39,7 @@ export const soundLevels = {
 	train: level(98, -17.6),
 	rainGlass: level(36, -34),
 	rainWall: level(25, -40.7),
+	runningWater: level(53, -13.7),
 	blowerHigh: level(41, -18.8),
 	fireDraft: level(34.3, -25.9),
 	fireCrackle: level(34.7, -32.5),
