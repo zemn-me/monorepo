@@ -3,13 +3,46 @@ import { electricFittings } from '../client/period-bulbs.js';
 import { tableLampPower } from '../client/house-lighting.js';
 import { DataUtils, Vector3 } from 'three';
 
-// Deterministic equal-area samples of incoming surface radiance. The field
-// is isotropic. Direct light keeps its full-resolution normal and shadow.
+// Fixed directions are only a construction check for an obstructed emitter.
 const directions=Array.from({length:32},(_,i)=>{
 	const y=1-2*(i+0.5)/32;
 	const radius=Math.sqrt(1-y*y), angle=i*Math.PI*(3-Math.sqrt(5));
 	return new Vector3(radius*Math.cos(angle),y,radius*Math.sin(angle));
 });
+
+// Adaptive sampling is per receiver. The ceiling bounds independent paths,
+// never the number of reflections along one path. Test the standard error
+// of independently randomized batch means separately for each light switch.
+const batchSize=8, maxSamples=4096, noiseThreshold=.01;
+export function adaptiveReceiver(channels) {
+	const batch=new Float64Array(channels), mean=new Float64Array(channels), m2=new Float64Array(channels);
+	return function estimate(sample) {
+		mean.fill(0);
+		m2.fill(0);
+		for(let count=1;count<=maxSamples/batchSize;count++) {
+			batch.fill(0);
+			for(let i=0;i<batchSize;i++) sample(batch,i,batchSize);
+			let converged=count>=8;
+			for(let k=0;k<channels;k++) {
+				const value=batch[k]/batchSize,delta=value-mean[k];
+				mean[k]+=delta/count;
+				m2[k]+=delta*(value-mean[k]);
+				const tolerance=noiseThreshold*Math.sqrt(Math.max(.0001,mean[k]));
+				if(m2[k]>count*(count-1)*tolerance*tolerance) converged=false;
+			}
+			if(converged) break;
+		}
+		return mean;
+	};
+}
+
+export function bakeRandom() {
+	let seed=0;
+	return ()=>{
+		seed=(Math.imul(1664525,seed)+1013904223)>>>0;
+		return (seed+.5)/4294967296;
+	};
+}
 
 // The installed room and garden fittings all serve receivers beyond their
 // housing. Fail the bake early if a filament is buried in solid geometry.
@@ -109,44 +142,39 @@ export function bakeRoomReturn(tracer,grid,rooms,windows,lamps) {
 	const field=new Int32Array(grid.width*grid.height*grid.depth);
 	const coefficients=lamps.map(()=>[]);
 	const previous=new Uint32Array(lamps.length);
-	const returns=new Float64Array(lamps.length);
-	const at=new Vector3();
-	let seed=0;
-	function random() {
-		seed=(Math.imul(1664525,seed)+1013904223)>>>0;
-		return (seed+.5)/4294967296;
-	}
+	const estimate=adaptiveReceiver(lamps.length+1), aperture=adaptiveReceiver(1);
+	const at=new Vector3(), direction=new Vector3(), random=bakeRandom();
 	const opening=new Vector3();
 	for (let z=0;z<grid.depth;z++) for (let y=0;y<grid.height;y++) for (let x=0;x<grid.width;x++) {
 		at.set(x+0.5+grid.west,y+0.5+grid.bottom,z+0.5+grid.south);
 		const room=rooms.find(([w,s,e,n,b,t,,hall])=>at.y>=b && at.y<t && at.x>=w && at.x<e && at.z<n &&
 			(at.z>=s || hall===1 && hallBayPlanes.every(p=>p.east*at.x+p.north*at.z>=p.offset)));
-		returns.fill(0);
-		let visibleArea=0, totalArea=0;
-		for (const direction of directions) {
+		const returns=estimate((batch,i,n)=>{
+			const vertical=1-2*(i+random())/n,angle=2*Math.PI*random();
+			const radius=Math.sqrt(1-vertical*vertical);
+			direction.set(radius*Math.cos(angle),vertical,radius*Math.sin(angle));
 			const hit=tracer.surface(at,direction,Infinity);
-			if (!hit) {
-				if(!room && direction.y>0) visibleArea++;
-				continue;
-			}
-			diffusePath(tracer,hit,lamps,random,returns);
-		}
-		if(!room) totalArea=directions.length/2;
+			if(hit) diffusePath(tracer,hit,lamps,random,batch);
+			else if(!room && vertical>0) batch[lamps.length]+=2;
+		});
+		let visibleArea=room ? 0 : returns[lamps.length],totalArea=room ? 0 : 1;
 		for(let i=room?.[12] ?? 0;i<(room?.[13] ?? 0);i++) {
 			const k=8*i, area=windows[k+3];
-			for(const offset of [-0.25,0.25]) {
+			const [fraction]=aperture((batch,j,n)=>{
 				opening.fromArray(windows,k);
-				if(windows[k+6]) opening.x+=offset*windows[k+4];
-				else opening.z+=offset*windows[k+4];
-				if(visible(tracer,at,opening)) visibleArea+=area/2;
-			}
+				const horizontal=((j+random())/n-.5)*windows[k+4];
+				opening[windows[k+6] ? 'x' : 'z']+=horizontal;
+				opening.y+=(random()-.5)*windows[k+5];
+				if(visible(tracer,at,opening)) batch[0]++;
+			});
+			visibleArea+=fraction*area;
 			totalArea+=area;
 		}
 		const sky=totalArea ? visibleArea/totalArea : 0;
 		const cell=x+grid.width*(y+grid.height*z);
 		let nominal=0;
-		for(let i=0;i<returns.length;i++) {
-			const half=DataUtils.toHalfFloat(returns[i]/directions.length);
+		for(let i=0;i<lamps.length;i++) {
+			const half=DataUtils.toHalfFloat(returns[i]);
 			if(!half) continue;
 			nominal+=DataUtils.fromHalfFloat(half);
 			let stride=cell-previous[i];
