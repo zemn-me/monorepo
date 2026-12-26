@@ -7,32 +7,36 @@ export function fixtureTracer({scene, toGrid=p=>p, exclude=()=>false, excludeMat
 	const matrix = new T.Matrix4();
 	function collect(part) {
 		if (!part.visible || exclude(part)) return;
-		if (part.isMesh && !Array.isArray(part.material) && !part.material.transparent &&
-			part.material.visible && !excludeMaterial(part.material)) {
+		if (part.isMesh) {
 			const g = part.geometry, pos = g.attributes.position;
-			for (let i = 0; i < (part.isInstancedMesh ? part.count : 1); i++) {
-				matrix.identity();
-				if (part.isInstancedMesh) part.getMatrixAt(i, matrix);
-				matrix.premultiply(part.matrixWorld);
-				const colour=(part.material.color ?? new T.Color(.45,.45,.45)).clone();
-				if(part.isInstancedMesh && part.instanceColor) {
-					const tint=new T.Color();
-					part.getColorAt(i,tint);
-					colour.multiply(tint);
-				}
-				const albedo=Math.min(1,.2126*colour.r+.7152*colour.g+.0722*colour.b);
-				const verts = Array.from({length:pos.count}, (_, k) => {
-					const p = new T.Vector3().fromBufferAttribute(pos,k).applyMatrix4(matrix);
-					return toGrid(p);
-				});
-				for (let k=0; k<(g.index?.count ?? pos.count); k+=3) {
-					const points = [0,1,2].map(j => verts[g.index ? g.index.getX(k+j) : k+j]);
-					const tri = new T.Triangle(...points);
-					if (tri.getArea() < 0.0001) continue;
-					tri.albedo = albedo;
-					tri.bounds = new T.Box3().setFromPoints(points);
-					tri.centre = tri.bounds.getCenter(new T.Vector3());
-					triangles.push(tri);
+			const groups=Array.isArray(part.material) ? g.groups.map(group=>({...group,material:part.material[group.materialIndex]})) :
+				[{start:0,count:g.index?.count ?? pos.count,material:part.material}];
+			for(const {start,count,material} of groups) {
+				if(!material?.visible || material.transparent || excludeMaterial(material)) continue;
+				for (let i = 0; i < (part.isInstancedMesh ? part.count : 1); i++) {
+					matrix.identity();
+					if (part.isInstancedMesh) part.getMatrixAt(i, matrix);
+					matrix.premultiply(part.matrixWorld);
+					const colour=(material.color ?? new T.Color(.45,.45,.45)).clone();
+					if(part.isInstancedMesh && part.instanceColor) {
+						const tint=new T.Color();
+						part.getColorAt(i,tint);
+						colour.multiply(tint);
+					}
+					const albedo=Math.min(1,.2126*colour.r+.7152*colour.g+.0722*colour.b);
+					const verts = Array.from({length:pos.count}, (_, k) => {
+						const p = new T.Vector3().fromBufferAttribute(pos,k).applyMatrix4(matrix);
+						return toGrid(p);
+					});
+					for (let k=Math.max(start,g.drawRange.start); k+2<Math.min(start+count,g.drawRange.start+g.drawRange.count,g.index?.count ?? pos.count); k+=3) {
+						const points = [0,1,2].map(j => verts[g.index ? g.index.getX(k+j) : k+j]);
+						const tri = new T.Triangle(...points);
+						if (tri.getArea() === 0) continue;
+						tri.albedo = albedo;
+						tri.bounds = new T.Box3().setFromPoints(points);
+						tri.centre = tri.bounds.getCenter(new T.Vector3());
+						triangles.push(tri);
+					}
 				}
 			}
 		}

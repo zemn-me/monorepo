@@ -1,6 +1,6 @@
 import { prepareView } from './prepare-view.js';
 import { chamberPaper } from './chamber-paper.js';
-import { installLocalLampBake } from './baked-local-lights.js';
+import { installLocalLampBake, readDiffuseBake, bindDiffuseLighting } from './baked-local-lights.js';
 import { readPartitionBake } from './partition-bake.js';
 import { measureRefresh, walkingPixelRatio } from './frame-budget.js';
 import { prepareHouseStone } from './garden-entrance.js';
@@ -317,7 +317,8 @@ export async function createReadingRoom(
 	const disconnectShadows = retainRoomShadows(renderer, scene, lights);
 	let lastDrawerMotion = -Infinity;
 	await yieldDuringLoad();
-	const fixtureDepth=new Int32Array(depthBytes);
+	const diffuseBake=readDiffuseBake(new Int32Array(depthBytes));
+	const fixtureDepth=diffuseBake.atlas;
 	const lavatory=locate(buildBathroom(workshop,sound,false));
 	await yieldDuringLoad();
 	const bathroom=locate(buildBathroom(workshop,sound));
@@ -346,6 +347,8 @@ export async function createReadingRoom(
 	installFixedLights(scene,observatory.room);
 	const firePositions=[hearth.position,...weather.fires.map(fire=>fire.source.getWorldPosition(fire.position))];
 	const disconnectLampBake=installLocalLampBake(renderer,scene,weather.apertureLighting,fixtureDepth);
+	const updateDiffuse=bindDiffuseLighting(diffuseBake,weather.apertureLighting,scene,weather.fixturePower);
+	updateDiffuse();
 	const updateShutter=stormShutter(scene);
 	function restoreLighting() {
 		preparedDestinations.clear();
@@ -510,6 +513,7 @@ export async function createReadingRoom(
 		weather.falling(now, elapsed, wind, !input.upperRoom);
 		if (studyShadowsVisible()) refreshShadows(now, weather.gardenShadow, reading.isReading || now - Math.max(lastDrawerMotion, lastWindowMotion) < 200);
 		if (viewer) advancePaint(now, viewer);
+		updateDiffuse();
 		renderer.render(scene,camera);
 		if (onFirstFrame) {
 			performance.measure('room:entrance draw', { start: entranceDrawStarted });

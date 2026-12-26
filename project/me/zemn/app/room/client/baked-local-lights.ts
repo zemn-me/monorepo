@@ -7,6 +7,90 @@ import { studyReflectionGLSL } from './room-dimensions.js';
 import { houseOrigin, surveyGLSL } from './country-house-plan.js';
 import { diffuseTransportShader, diffuseGrid, stairWallWords } from './house-lighting.js';
 
+// Per-source half-float transfer coefficients are CPU data. Only the sum for
+// the current switch positions is uploaded to the existing lighting texture.
+export function readDiffuseBake(data:Int32Array) {
+	if(data[data.length-1]!==0x44524631) throw Error('Missing diffuse lighting coefficients');
+	const end=data.length-2,start=end-data[end]!;
+	if(start<0 || start>=end) throw Error('Invalid diffuse lighting offset');
+	const channels=[];
+	for(let p=start;p<end;) {
+		const id=data[p]!,point=new T.Vector3().fromArray(data,p+1).multiplyScalar(.001);
+		const count=data[p+4]!;
+		p+=5;
+		if(count<0 || p+count>end || p>end) throw Error('Invalid diffuse lighting channel');
+		channels.push({id,point,values:data.subarray(p,p+count)});
+		p+=count;
+	}
+	return {atlas:data.subarray(0,start),channels};
+}
+
+export function bindDiffuseLighting(bake:ReturnType<typeof readDiffuseBake>,texture:T.DataTexture,
+	scene:T.Scene,fixturePower:(index:number)=>number) {
+	const native:(T.PointLight|T.SpotLight)[]=[];
+	scene.traverse(o=>{if(o instanceof T.PointLight || o instanceof T.SpotLight) native.push(o);});
+	const {channels,atlas}=bake;
+	const point=new T.Vector3();
+	// An orbit has several baked positions. At any instant its power belongs
+	// to the nearest sample, and co-located spot and point lobes stay separate.
+	const powers=new Float64Array(channels.length);
+	const previous=new Float64Array(channels.length);
+	const bindings=native.map(light=>{
+		const id=light instanceof T.SpotLight ? -2 : -1;
+		light.getWorldPosition(point);
+		const candidates=channels.flatMap((c,i)=>c.id===id ? [i] : []);
+		if(!candidates.some(i=>channels[i]!.point.distanceToSquared(point)<.000004))
+			throw Error('Missing diffuse transport for '+light.name);
+		const matches=candidates.filter(i=>channels[i]!.point.distanceToSquared(point)<.000004);
+		return {light,candidates:light.userData.orbitRadius ? candidates : matches};
+	});
+	const cells=diffuseGrid.width*diffuseGrid.depth*diffuseGrid.height;
+	const sum=new Float64Array(cells);
+	const data=texture.image.data as Float32Array;
+	const start=(texture.image.height-Math.ceil(atlas.length/4096))*4096+atlas.length-cells;
+	const lookup=Float32Array.from({length:0x7c00},(_,i)=>T.DataUtils.fromHalfFloat(i));
+	let first=true,last=-Infinity;
+	return (now=performance.now())=>{
+		// Direct fire and orbit lighting still move every frame. Reflected
+		// spill is low frequency, so coalesce small changes before uploading.
+		if(now-last<80) return;
+		last=now;
+		powers.fill(0);
+		for(const [i,c] of channels.entries()) if(c.id>=0) powers[i]=fixturePower(c.id);
+		for(const {light,candidates} of bindings) {
+			if(!light.visible || !light.intensity) continue;
+			light.getWorldPosition(point);
+			const index=candidates.reduce((a,b)=>channels[a]!.point.distanceToSquared(point)<=channels[b]!.point.distanceToSquared(point) ? a : b);
+			powers[index]=powers[index]!+light.intensity;
+		}
+		let low=cells,high=-1;
+		for(const [i,c] of channels.entries()) {
+			const delta=powers[i]!-previous[i]!;
+			if(!delta) continue;
+			previous[i]=powers[i]!;
+			let cell=0;
+			for(const word of c.values) {
+				cell+=word>>>16;
+				sum[cell]=sum[cell]!+delta*lookup[word&65535]!;
+				low=Math.min(low,cell); high=Math.max(high,cell);
+			}
+		}
+		const initialUpload=first;
+		if(first) {low=0;high=cells-1;first=false;}
+		if(high<low) return;
+		for(let i=low;i<=high;i++) data[start+i]=(atlas[atlas.length-cells+i]!&0xff0000)|T.DataUtils.toHalfFloat(Math.max(0,sum[i]!));
+		// Three uploads each range as a single horizontal run of RGBA texels.
+		const stride=4*texture.image.width;
+		for(let p=Math.floor((start+low)/4)*4;p<start+high+1;) {
+			const end=Math.min(p-p%stride+stride,Math.ceil((start+high+1)/4)*4);
+			texture.addUpdateRange(p,end-p);
+			p=end;
+		}
+		if(initialUpload) texture.clearUpdateRanges();
+		texture.needsUpdate=true;
+	};
+}
+
 export function localLampRecords(data:Int32Array) {
 	const end=data.length-diffuseGrid.width*diffuseGrid.height*diffuseGrid.depth-stairWallWords;
 	const count=data[end-1]!;
@@ -110,7 +194,7 @@ export function installLocalLampBake(renderer:T.WebGLRenderer,scene:T.Scene,atla
 			if(material instanceof T.MeshStandardMaterial)
 				program.fragmentShader=program.fragmentShader.replace('#include <envmap_physical_pars_fragment>',studyReflectionGLSL+'\n'+radiance);
 			program.uniforms.houseApertures={value:atlas};
-			if(!program.fragmentShader.includes('vec2 roomTransport(')) {
+			if(!program.fragmentShader.includes('vec2 roomTransport(') && !program.fragmentShader.includes('terrainReturn')) {
 				const transport=diffuseTransportShader(row,true,data.length);
 				program.fragmentShader=transport+'\n'+program.fragmentShader.replace('#include <lights_fragment_maps>',`
 					#include <lights_fragment_maps>

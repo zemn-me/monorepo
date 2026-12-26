@@ -8,7 +8,9 @@ import { buildStudyFittings } from '../client/study-fittings.js';
 import { gallerySubjects } from '../client/seasonal-gallery.js';
 import { buildObservatory } from '../client/observatory.js';
 import { bakeLampDepth } from './trace/lamp-depth.js';
-import { bakeRoomReturn } from './diffuse.mjs';
+import { estateHeight } from '../client/estate-height.js';
+import { onEstate } from '../client/estate-site.js';
+import { bakeRoomReturn, diffuseFittings } from './diffuse.mjs';
 // Build the same fixed architecture as the house renderer in site coordinates.
 import * as T from 'three';
 import { bakeFixtureVisibility,fixtureTracer } from './baker/visibility.mjs';
@@ -52,6 +54,17 @@ for(const [r,room] of rooms.entries()) {
 	}
 }
 const observatory=buildObservatory(modellingWorkshop(scene));
+// The ground is a reflector and an occluder for outdoor lanterns. Sample the
+// same graded terrain used by the pasture mesh in the viewer.
+const soil=new T.PlaneGeometry(diffuseGrid.depth,diffuseGrid.width,diffuseGrid.depth,diffuseGrid.width);
+soil.rotateX(-Math.PI/2);
+soil.translate(houseOrigin.x+diffuseGrid.south+diffuseGrid.depth/2,0,houseOrigin.z+diffuseGrid.west+diffuseGrid.width/2);
+const positions=soil.attributes.position;
+for(let i=0;i<positions.count;i++) {
+	const point=onEstate(positions.getX(i),positions.getZ(i));
+	positions.setY(i,estateHeight(point.x,point.z));
+}
+scene.add(new T.Mesh(soil,new T.MeshLambertMaterial({color:0x62764b})));
 const tracer=fixtureTracer({
 	scene,
 	toGrid:p=>new T.Vector3(p.z-houseOrigin.z,p.y,p.x-houseOrigin.x),
@@ -147,6 +160,8 @@ function verifySwitches() {
 }
 verifySwitches();
 const emitters=[];
+const diffuseLights=diffuseFittings(lighting,estateLamps.length);
+const gridPoint=p=>new T.Vector3(studySite.z-houseOrigin.z-p.x,p.y+storey,p.z+studySite.x-houseOrigin.x);
 function collect(light) {
 	if(!(light.isPointLight || light.isSpotLight)) return;
 	const p=light.getWorldPosition(new T.Vector3());
@@ -157,6 +172,13 @@ function collect(light) {
 			const angle=2*Math.PI*i/orbitSamples;
 			source.copy(light.parent.localToWorld(new T.Vector3(-radius*Math.cos(angle),light.position.y,radius*Math.sin(angle))));
 		}
+		const lamp={source,centre:gridPoint(source),kind:9,power:1,id:light.isSpotLight ? -2 : -1};
+		if(light.isSpotLight) {
+			lamp.direction=gridPoint(light.target.getWorldPosition(new T.Vector3())).sub(lamp.centre).normalize();
+			lamp.outer=Math.cos(light.angle);
+			lamp.inner=Math.cos(light.angle*(1-light.penumbra));
+		}
+		diffuseLights.push(lamp);
 		if(!emitters.some(e=>e.source.distanceToSquared(source)<1e-8)) emitters.push({source,orbit:!!radius});
 	}
 }
@@ -164,7 +186,9 @@ function collect(light) {
 // study coordinates just like the runtime camera and the study fireplace.
 for(const fire of interior.fires) {
 	const p=fire.source.getWorldPosition(new T.Vector3());
-	emitters.push({source:new T.Vector3(studySite.z-p.z,p.y-storey,p.x-studySite.x),orbit:false});
+	const source=new T.Vector3(studySite.z-p.z,p.y-storey,p.x-studySite.x);
+	emitters.push({source,orbit:false});
+	diffuseLights.push({source,centre:gridPoint(source),kind:9,power:1,id:-1});
 }
 fittings.traverse(collect);
 hearthScene.traverse(collect);
@@ -227,4 +251,4 @@ for(const wall of stairWalls) {
 	}
 	process.stdout.write(Buffer.from(samples.buffer));
 }
-process.stdout.write(bakeRoomReturn(lampTracer,diffuseGrid,rooms,windowData,fixtureData));
+process.stdout.write(bakeRoomReturn(lampTracer,diffuseGrid,rooms,windowData,diffuseLights));
