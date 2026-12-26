@@ -29,12 +29,37 @@ import { estateLamps } from '../client/estate-lanterns.js';
 		// On alternating walls tangent points along +Z then -Z.
 		const samples=[.2,0,.2,.5,.2,0];
 		let i=0;
-		return diffusePath(tracer,hit,lamps,()=>samples[i++],depth);
+		let reflections=1;
+		const bounded={
+			ray:tracer.ray,
+			blocked:(distance)=>tracer.blocked(distance),
+			surface:(...args)=>++reflections<=depth ? tracer.surface(...args) : undefined,
+		};
+		return diffusePath(bounded,hit,lamps,()=>samples[i++] ?? .99);
 	}
 	assert.equal(trace([lamp],3),0,'An occluded path must stay dark through three reflections');
-	const fourth=trace([lamp]);
-	assert.ok(fourth>0,'The four-bounce default must transport light around the baffles');
-	assert.ok(Math.abs(trace([lamp,lamp])-2*fourth)<1e-12,'Fixed lights must add linearly');
+	const fourth=trace([lamp],4);
+	assert.ok(fourth>0,'A fourth reflection must transport light around the baffles');
+	assert.ok(Math.abs(trace([lamp,lamp],4)-2*fourth)<1e-12,'Fixed lights must add linearly');
+}
+
+// The lamp is visible only at reflection five. Enumerating the roulette
+// outcomes gives the same energy as tracing every path at full weight.
+{
+	const hit={point:new Vector3(),normal:new Vector3(0,1,0),albedo:.5};
+	const lamp={centre:new Vector3(0,1.004,0),kind:4,power:1};
+	function sample(draw) {
+		let depth=1;
+		const tracer={
+			ray:{origin:new Vector3(),direction:new Vector3()},
+			blocked:()=>depth!==5,
+			surface:()=>++depth<=5 ? hit : undefined,
+		};
+		return diffusePath(tracer,hit,[lamp],()=>draw);
+	}
+	const survival=.5**4;
+	assert.equal(sample(.99),0);
+	assert.ok(Math.abs(survival*sample(0)-.5**5/1.87)<1e-12);
 }
 
 const data=readFileSync(new URL('./fixture-depth.bin',import.meta.url));

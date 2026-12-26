@@ -20,11 +20,6 @@ function visible(tracer,start,end) {
 	return !tracer.blocked((distance-0.001)**2);
 }
 
-// Cycles' default maximum is four diffuse reflections (twelve total for
-// paths mixing diffuse, glossy and transmission events). Each probe samples
-// incident light; the shader still evaluates the receiving surface itself.
-const diffuseBounces=4;
-
 function cosineHemisphere(normal,u,v) {
 	const tangent=new Vector3();
 	if(Math.abs(normal.y)<.9) tangent.set(0,1,0);
@@ -37,10 +32,10 @@ function cosineHemisphere(normal,u,v) {
 		.addScaledVector(normal,Math.sqrt(1-u));
 }
 
-export function diffusePath(tracer,firstHit,lamps,random,maxBounces=diffuseBounces) {
+export function diffusePath(tracer,firstHit,lamps,random) {
 	let hit=firstHit, throughput=1, radiance=0;
 	const delta=new Vector3();
-	for(let depth=0;hit && depth<maxBounces;depth++) {
+	for(let depth=0;hit;depth++) {
 		// Cosine sampling cancels the Lambertian cosine/pi against its PDF.
 		throughput*=hit.albedo;
 		if(throughput===0) break;
@@ -56,7 +51,14 @@ export function diffusePath(tracer,firstHit,lamps,random,maxBounces=diffuseBounc
 			const near=kind===6 || kind===0 ? .14 : kind===2 || kind===1 ? .094 : .87;
 			radiance+=throughput*cosine*intensity/(near+squared);
 		}
-		if(depth+1<maxBounces) hit=tracer.surface(origin,cosineHemisphere(hit.normal,random(),random()),Infinity);
+		// After four reflections, sample the remaining tail without bias.
+		// A surviving path carries the energy of the paths that terminated.
+		if(depth>=3) {
+			const survival=Math.min(.95,throughput);
+			if(random()>=survival) break;
+			throughput/=survival;
+		}
+		hit=tracer.surface(origin,cosineHemisphere(hit.normal,random(),random()),Infinity);
 	}
 	return radiance;
 }
