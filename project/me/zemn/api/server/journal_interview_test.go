@@ -4,6 +4,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -87,6 +88,20 @@ func TestJournalInterview(t *testing.T) {
 	if newInterview.ID == id || newInterview.NextTurn != 2 {
 		t.Fatal("reused prior interview")
 	}
+	fix := &JournalLocation{Latitude: 50.7, Longitude: -3.1, AccuracyMeters: 15, CapturedAt: time.Now().Add(-time.Hour).UTC().Truncate(time.Second)}
+	located := interviewPlace{ID: newInterview.ID, Location: fix}
+	call("set_interview_place", located, &saved)
+	call("set_interview_place", located, &saved)
+	changed := *fix
+	changed.Latitude++
+	if !call("set_interview_place", interviewPlace{ID: newInterview.ID, Location: &changed}, nil).IsError {
+		t.Fatal("changed historical fix")
+	}
+	var locatedEntry journalMCPEntry
+	call("get_journal_entry", journalMCPTranscriptArgs{ID: newInterview.ID}, &locatedEntry)
+	if !equalInterviewFix(locatedEntry.Location, fix) || !equalInterviewFix(locatedEntry.interviewRecord("test").Entry.Location, fix) {
+		t.Fatal("historical fix not exposed")
+	}
 	var results journalMCPSearchResult
 	call("search_journal", map[string]any{"query": "bell"}, &results)
 	if len(results.Entries) != 1 || results.Entries[0].ID != id || !strings.Contains(results.Entries[0].Excerpt, "interviewer:") {
@@ -94,7 +109,7 @@ func TestJournalInterview(t *testing.T) {
 	}
 	var entry journalMCPEntry
 	call("get_journal_entry", journalMCPTranscriptArgs{ID: id}, &entry)
-	if entry.Title == nil || !strings.Contains(*entry.Title, place.Place) || entry.ClientID != client || len(entry.Transcript) != 0 || len(entry.Conversation) != 3 || entry.Conversation[0].interviewTurn != first || entry.Conversation[1].interviewTurn != answer.interviewTurn {
+	if entry.Place != place.Place || entry.Title == nil || !strings.Contains(*entry.Title, place.Place) || entry.ClientID != client || len(entry.Transcript) != 0 || len(entry.Conversation) != 3 || entry.Conversation[0].interviewTurn != first || entry.Conversation[1].interviewTurn != answer.interviewTurn {
 		t.Fatalf("conversation: %+v", entry)
 	}
 
