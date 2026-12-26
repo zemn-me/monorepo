@@ -7,7 +7,7 @@ const directory = new URL('./', import.meta.url);
 // These scene lights represent daylight, flames, reflected light or the
 // offscreen catalogue photographer. Each exception matches one construction.
 const otherSources = new Set([
-	'hearth.ts:candlelight', 'grate-fire.ts:glow', 'grate-fire.ts:spill',
+	'hearth.ts:candlelight', 'grate-fire.ts:glow', 'grate-fire.ts:hearthGlow', 'grate-fire.ts:spill',
 	'observatory.ts:aperture', 'reading-lights.ts:bounce',
 	'room.ts:skyLight', 'room.ts:sun', 'window-weather.ts:light',
 	'garden.ts:gardenSun', 'garden.ts:probeSun', 'garden.ts:probeSky',
