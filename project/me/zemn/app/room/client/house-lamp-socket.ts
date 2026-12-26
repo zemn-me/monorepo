@@ -10,7 +10,7 @@ type Supply = {wall:Wall; edge:number; inset:number; slide?:number};
 function supply(room:string,index:number):Supply {
 	switch(room) {
 		case 'Drawing room': return index===0 ? {wall:'east',edge:.41,inset:.07} : {wall:'west',edge:.57,inset:.32,slide:-.6};
-		case 'Hall': return index===0 ? {wall:'west',edge:.27,inset:.181} : {wall:'east',edge:index===1 ? .27 : .33,inset:.19,slide:index===1 ? .6 : 0};
+		case 'Hall': return index===0 ? {wall:'west',edge:.27,inset:.181} : {wall:'east',edge:.33,inset:.19};
 		case 'Library': return {wall:'north',edge:.215,inset:.32};
 		case 'Book passage': return {wall:'south',edge:.30,inset:.07};
 		case 'Corridor':

@@ -183,8 +183,8 @@ type HingeContact = (speed:number,contact?:'release'|'seat',opening?:boolean)=>v
 // always means opening, including on a left-handed leaf with a negative swing.
 export function hingedLeaf(leaf:T.Group,swing:number,installation:HingeInstallation) {
 	const closed=leaf.rotation.y, point=new T.Vector3();
-	return {leaf,...hingedMotion(swing,installation,angle=>{leaf.rotation.y=closed+angle;},
-		()=>leaf.localToWorld(point.set(0,installation.pivotHeight,0)),leaf)};
+	return Object.assign(hingedMotion(swing,installation,angle=>{leaf.rotation.y=closed+angle;},
+		()=>leaf.localToWorld(point.set(0,installation.pivotHeight,0)),leaf),{leaf});
 }
 
 export function hingedMotion(swing:number,installation:Omit<HingeInstallation,'pivotHeight'>,

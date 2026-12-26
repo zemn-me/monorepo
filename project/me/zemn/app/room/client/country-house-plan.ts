@@ -71,6 +71,7 @@ export type HouseWindow = readonly [east:number,y:number,north:number,area:numbe
 export const hallAperture:HouseWindow=[axis,3.13,gardenFront-2.45,23,5.2,1,-1];
 export const hallBay=[[-3,0],[-2.6,-1.8],[-1.2,-3],[1.2,-3],[2.6,-1.8],[3,0]] as const;
 export const hallBayGlazingInset=0.112;
+export const hallBayArch={springLine:2.85,intrados:2.68,extrados:2.94,orielFace:gardenFront+.06,depth:.43};
 // Unit inward normals and glazing planes in survey coordinates. A point
 // inside the oriel lies on the hall side of every pane.
 export const hallBayPlanes=hallBay.slice(1).map(([x,z],i)=>{
@@ -81,7 +82,7 @@ export const hallBayPlanes=hallBay.slice(1).map(([x,z],i)=>{
 });
 
 // Keep the balcony approach west of the new attic stair and its flue clear of the roof walk.
-export const hallChimney = {east:16.13,north:11.8};
+export const hallChimney = {east:axis+3.4,north:11.8};
 export const terraceWindow = 22.7;
 export const passage = 12;
 // The downstairs library faces the forecourt. Its reading copies stand
@@ -146,7 +147,7 @@ export const tower = {east:axis,north:gardenFront,radius:drumRadius,slit:0.21,de
 // The hall below remains double height. A new flight along the landing
 // reaches a boarded run within the roof and a ladder under the hatch.
 export const attic = {
-	north: passage+1.15, width: 1.2, going: 0.28, rises: 18,
+	north: passage+1.65, width: 1.2, going: 0.28, rises: 18,
 	floor: wallPlate+0.16, headroom: 2.1,
 };
 
@@ -165,23 +166,29 @@ export interface FloorPlan {
 	doors: readonly Passage[];
 }
 
-const stair: Chamber = ['Stair',wingWidth,gardenFront,13,passage];
+// The stair screen dies into the west jamb of the bay arch (Weaver fig. 52).
+const stairScreen=axis+hallBay[0]![0]+.14;
+const stair: Chamber = ['Stair',wingWidth,gardenFront,stairScreen,passage];
 export const stairLanding=2.2;
-// Weaver fig. 50 gives the foot of the stair. The return follows the
-// estate survey, pp. 11–12. Divide our storey into 18 equal rises.
-// Coordinates describe the outside of the flights, leaving the east
-// strip free for the hall approach below and overlook above.
+// Weaver fig. 50 shows the foot beside the drawing room, climbing north
+// and turning east. The first-floor survey (p. 12) shows two parallel
+// flights returning west from the hall balcony, one on each side of the well.
 export const mainStair={
-	west:wingWidth+0.1, width:1.12, cross:1.04, foot:6.64, turn:8.9,
-	screenDoor:5.97, gardenDoor:11.78, drawingDoor:5.87, lower:8, middle:4, upper:6,
+	west:wingWidth+0.1, width:1.12, foot:6.64, turn:8.9, balconyEast:stairScreen, balconyWest:stairScreen-2,
+	returnHead:stairScreen-3.5, returnWidth:1.78, screenDoor:5.97, gardenDoor:11.78,
+	drawingDoor:5.87, lower:8, middle:6, upper:4,
 };
-export const stairApproach=mainStair.west+2*mainStair.width+mainStair.cross+
-	(stair[3]-mainStair.west-2*mainStair.width-mainStair.cross)/2;
+export const stairRise=storey/(mainStair.lower+mainStair.middle+mainStair.upper);
+export const stairCrossHead=mainStair.west+mainStair.width+(mainStair.middle-1)*.33;
+export const stairBalconyHeight=(mainStair.lower+mainStair.middle)*stairRise;
+export const stairApproach=(mainStair.balconyWest+mainStair.balconyEast)/2;
+export const balconyRunner={east:stairApproach,north:8.24,width:.96,length:3.28,thickness:.012};
+export const stairUpperDoor=(mainStair.west+mainStair.returnHead)/2;
 export const groundFloor: FloorPlan = {
 	rooms: [
 		['Drawing room',0,0,wingWidth,passage],
 		stair,
-		['Hall',13,gardenFront,eastWing,passage],
+		['Hall',stairScreen,gardenFront,eastWing,passage],
 		['Dining room',eastWing,0,hallWidth,passage],
 		['Corridor',wingWidth,passage,hallWidth,hallDepth],
 		['Library',0,passage,wingWidth,gableFront],
@@ -201,7 +208,7 @@ export const groundFloor: FloorPlan = {
 		['Cartway',50,26,54,28],
 		...yardStores,
 	],
-	doors: [[wingWidth,(passage+hallDepth)/2],[wingWidth,mainStair.drawingDoor],[stairApproach,passage],[13,mainStair.screenDoor],[13,10],[eastWing,6],[31,passage],
+	doors: [[wingWidth,(passage+hallDepth)/2],[wingWidth,mainStair.drawingDoor],[stairApproach,passage],[stairScreen,mainStair.screenDoor],[stairScreen,10],[eastWing,6],[31,passage],
 		[9.5,hallDepth],[18,hallDepth],[29,hallDepth],[29,19],[33,hallDepth],
 		[hallWidth,12.7],[39,13.4],[41,16.29],[46,13.4],[52,13.4],[backStair.west,19.23],[52,backStair.north],[56,13.4],[61,13.4],
 		[45,20],[50,22],[50,27],...yardStores.map(([,w,s,e]):Passage=>[(w+e)/2,s])],
@@ -223,7 +230,7 @@ export const firstFloor: FloorPlan = {
 		['Lavatory',porch.west,hallDepth,porch.east,porch.north],
 	],
 	doors: [[studyDoor,studyDepth],[(studyWidth+wingWidth)/2,studyDepth],
-		[studyDoor,passage],[wingWidth,passage-stairLanding/2],[wingWidth,dressingDoorNorth],[stairApproach,passage],[31,passage],[5,hallDepth],[29,hallDepth],
+		[studyDoor,passage],[wingWidth,passage-stairLanding/2],[wingWidth,gardenFront+.14+mainStair.returnWidth/2],[wingWidth,dressingDoorNorth],[stairUpperDoor,passage],[31,passage],[5,hallDepth],[29,hallDepth],
 		[33,hallDepth],[axis,hallDepth]],
 };
 

@@ -4,16 +4,16 @@ import { houseLampSocket } from './house-lamp-socket.js';
 import { bedsideLamp, bedsidePattern, nightstandTop } from './bedside-lamps.js';
 import { soundsLike } from './contact-material.js';
 import type { houseGrates } from './grate-fire.js';
-import { slideOnRunners } from './case-drawer.js';
+import { caseDrawer, slideOnRunners } from './case-drawer.js';
 import { cutHellebores } from './cut-hellebores.js';
 import { drawerChest, folioStand, linenPress } from './house-casework.js';
 import { roseHanging, drawingRoomWorsted, foldedTowel, towelling, foldedTravellingRug, featherPillow, gatheredBolster, buttonedBack, counterpane, stuffedCushion, paintLandscape } from './house-textiles.js';
-import { bayBrackets, bayDrop, stairLights, hearthLamp, hearthMount, pendantRun, tableShade, tableLamps } from './house-lighting.js';
+import { bayBrackets, bayDrop, bayTable, stairLights, hearthLamp, hearthMount, pendantRun, tableShade, tableLamps } from './house-lighting.js';
 import { fitServiceRoom, pantryLabels, wood, type Finish } from './service-rooms.js';
 import { paintHouseCarpet, runner, type HouseCarpet } from './house-carpets.js';
 import * as T from 'three';
 import { Reflector } from 'three/addons/objects/Reflector.js';
-import { hallDepth, wallPlate, type HouseWindow, drawingTeaTable, drawingRoomWindows, annualCases, annualRun, passage, openCourt, yardStore, hallChimney, libraryScreen, libraryPartition, displayRack, readingTable, libraryCase, westStack, courtLevel, firstFloor, groundFloor, storey, studyDoor, studyWidth, wingWidth } from './country-house-plan.js';
+import { eastWing, mainStair, balconyRunner, stairBalconyHeight, hallBay, hallDepth, wallPlate, type HouseWindow, drawingTeaTable, drawingRoomWindows, annualCases, annualRun, passage, openCourt, yardStore, hallChimney, libraryScreen, libraryPartition, displayRack, readingTable, libraryCase, westStack, courtLevel, firstFloor, groundFloor, storey, studyDoor, studyWidth, wingWidth } from './country-house-plan.js';
 
 const walnut=wood(0x57301f), oak=wood(0x926043), ebony=wood(0x321c17), brass=0xd5ab61;
 const brassFinish:Finish={surface:'gilt',colour:brass};
@@ -654,7 +654,7 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 				grates.fit(room,0,.47,-.39,.94,.40,.32,placement);
 				for(let j=0;j<3;j++) part(0x503125,0,0.352+j*0.11,-0.39,0.128,1.02-j*0.13,0.124,turned,0,Math.PI/2);
 			}
-			function rug(x:number,z:number,a:number,b:number,design:HouseCarpet) {
+			function rug(x:number,z:number,a:number,b:number,design:HouseCarpet,base=0,thickness=.018) {
 				room.userData.absorptionArea+=.34*a*b;
 				const aspect=Math.max(a,b)/Math.min(a,b);
 				const key=design+'-'+aspect;
@@ -666,9 +666,9 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 				}
 				const {wool}=carpet;
 				const mat=new T.Mesh(box,wool);
-				mat.scale.set(Math.max(a,b),0.018,Math.min(a,b));
+				mat.scale.set(Math.max(a,b),thickness,Math.min(a,b));
 				mat.rotation.y=a<b ? Math.PI/2 : 0;
-				mat.position.set(-x,0.01,z);
+				mat.position.set(-x,base+.001+thickness/2,z);
 				mat.receiveShadow=true;
 				room.add(mat);
 			}
@@ -801,19 +801,6 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 					for(let i=-2;i<=2;i++) part(beech,back,0.725,z+i*0.076,0.022,0.459,0.022,turnings);
 					part(beech,back,0.975,z,0.067,0.084,0.53,eased);
 					part(beech,back,0.515,z,0.051,0.055,0.477,eased);
-					return;
-				}
-				if(name==='Hall' && z<0) {
-					part(walnut,back,0.743,z,0.088,0.77,length,eased);
-					part(tone,back-side*0.073,0.767,z,0.186,0.714,length,clubBack,side>0 ? 0 : Math.PI);
-					for(const edge of [-1,1]) {
-						const rail=z+edge*0.25;
-						part(oak,back,0.739,rail,0.074,0.796,0.057,eased);
-						part(walnut,back,1.14,rail,0.083,0.104,0.081,oval);
-						part(brassFinish,back,1.084,rail,0.081,0.014,0.074,turned);
-						part(oak,x,0.18,z+edge*0.18,0.41,0.034,0.034,turned,0,Math.PI/2);
-						for(let i=0;i<8;i++) part(brassFinish,x-0.22+i*0.063,0.347,z+edge*0.272,0.017,0.017,0.011,oval);
-					}
 					return;
 				}
 				if(!plush) {
@@ -1124,10 +1111,11 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 				landscape(1.75,0.151,Math.PI,1.42,1.61,2);
 			}
 			if(name==='Hall') {
-				for(const [i,x] of [1.1,6.35,width-1.56].entries())
-					landscape(x,depth-0.21,0,i===1 ? 2.31 : 1.41,3.72,i);
+				const balcony=hallChimney.east-w;
+				for(const [i,x] of [balcony/2,(balcony+width)/2].entries())
+					landscape(x,depth-.21,0,1.41,3.72,i);
 			}
-			if(name==='Landing') for(const x of [14.29,18.42]) landscape(x,0.162,Math.PI,1.28);
+			if(name==='Landing') for(const x of [(mainStair.balconyEast+hallChimney.east)/2,(hallChimney.east+eastWing)/2]) landscape(x,0.162,Math.PI,1.28);
 			if(name==='Corridor') landscape(18-w,0.11,Math.PI,1.31,1.72,0);
 			const lights=pendantRun(name,width,depth);
 			const roomGlobe=lights ? globe.clone() : globe;
@@ -1177,12 +1165,14 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 			}
 			switch(name) {
 				case 'Stair':
+					rug(balconyRunner.east-w,balconyRunner.north-s,balconyRunner.width,balconyRunner.length,
+						'roseRunner',stairBalconyHeight,balconyRunner.thickness);
 					for(const [i,[x,y,z]] of stairLights.entries()) {
 						const back=i===0 ? 0.235 : 0.256;
-						part(brassFinish,x-(i===2 ? 0 : back/2),y-0.19,z+(i===2 ? back/2 : 0),
-							i===2 ? 0.023 : back,0.022,i===2 ? back : 0.023);
-						part(brassFinish,x-(i===2 ? 0 : back),y-0.19,z+(i===2 ? back : 0),
-							i===2 ? 0.107 : 0.034,0.22,i===2 ? 0.034 : 0.107,oval);
+						part(brassFinish,x-(i>0 ? 0 : back/2),y-0.19,z+(i>0 ? back/2 : 0),
+							i>0 ? 0.023 : back,0.022,i>0 ? back : 0.023);
+						part(brassFinish,x-(i>0 ? 0 : back),y-0.19,z+(i>0 ? back : 0),
+							i>0 ? 0.107 : 0.034,0.22,i>0 ? 0.034 : 0.107,oval);
 						part(brassFinish,x,y-0.148,z,0.036,0.139,0.036,turned);
 						part(brassFinish,x,y-0.089,z,0.131,0.044,0.131,turned);
 						part(linen,x,y,z,0.193,0.206,0.193,roomGlobe);
@@ -1402,12 +1392,30 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 				case 'Hall': {
 					grates.fit(room,hallChimney.east-w,.26,hallChimney.north-1.94+.42-s,1.04,.49,.30);
 					const dropX=bayDrop.east-w,dropZ=bayDrop.north-s,bulb=bayDrop.height;
-					const ceiling=wallPlate-.18, gallery=bulb+.125;
-					part(brassFinish,dropX,ceiling-.024,dropZ,.16,.056,.16,turned);
-					part(ebony,dropX,(ceiling+gallery)/2,dropZ,.012,ceiling-gallery,.012,turned);
-					part(brassFinish,dropX,gallery,dropZ,.13,.085,.13,turned);
-					part(linen,dropX,bulb,dropZ,.32,.29,.32,roomGlobe);
-					part(brassFinish,dropX,bulb-.15,dropZ,.038,.038,.038,turned);
+					const ceiling=wallPlate-.18, crown=bulb+.39;
+					part(brassFinish,dropX,ceiling-.024,dropZ,.125,.046,.125,turned);
+					part(ebony,dropX,(ceiling+crown)/2,dropZ,.009,ceiling-crown,.009,turned);
+					part(brassFinish,dropX,crown-.018,dropZ,.063,.073,.063,turned);
+					// Glazed brass hall lantern. Thin ribs carry the cage and
+					// arch inwards above it to a common suspension crown.
+					const radius=.208;
+					const lanternGlass=new T.CylinderGeometry(radius,radius,.52,8,1,true);
+					defaults.set(lanternGlass,glass);
+					part(0xffffff,dropX,bulb,dropZ,1,1,1,lanternGlass);
+					for(let side=0;side<8;side++) {
+						const theta=side*Math.PI/4, x=Math.sin(theta), z=Math.cos(theta);
+						part(brassFinish,dropX+radius*x,bulb,dropZ+radius*z,.012,.54,.012,turned);
+						part(brassFinish,dropX+.117*x,bulb+.318,dropZ+.117*z,.012,.208,.012,
+							turned,-theta,0,-.99);
+					}
+					for(const y of [bulb-.27,bulb-.247,bulb+.26])
+						part(brassFinish,dropX,y,dropZ,.425,.32,.425,rim);
+					part(brassFinish,dropX,bulb+.12,dropZ,.022,.44,.022,turned);
+					for(const side of [-1,1]) {
+						part(brassFinish,dropX+side*.054,bulb-.053,dropZ,.124,.018,.020);
+						part(linen,dropX+side*.103,bulb+.024,dropZ,.035,.119,.035,turned);
+						part(linen,dropX+side*.103,bulb+.108,dropZ,.042,.061,.042,roomGlobe);
+					}
 					for(const fitting of bayBrackets) {
 						const x=fitting.east-w,z=fitting.north-s,back=fitting.back-s,y=fitting.height;
 						part(brassFinish,x,y-.17,back,.12,.215,.035,oval);
@@ -1417,46 +1425,82 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 						part(linen,x,y,z,.183,.18,.183,roomGlobe);
 					}
 					rug(5,3.6,3.4,5.66,'ushak');
-					// Round pedestal table in the bowed window, as in the hall photographs.
-					part(0xffffff,5,0.013,-1.0,1.3,1.3,1,penumbra,0,0,-Math.PI/2);
-					part(walnut,5,0.708,-1.0,1.464,0.088,1.464,roundTop);
-					part(oak,5,0.749,-1.0,1.497,0.022,1.497,roundTop);
-					part(walnut,5,0.348,-1.0,0.19,0.67,0.19,turned);
-					part(oak,5,0.232,-1.0,0.276,0.364,0.276,oval);
+					// Six open-back chairs around the oval table leave the bay
+					// readable from the upper landing as in the reference photograph.
+					const cx=bayTable.east-w,cz=bayTable.north-s;
+					const woodwork=wood(0x956b43);
+					part(0xffffff,cx,.014,cz,bayTable.span,bayTable.depth,1,penumbra,0,0,-Math.PI/2);
+					part(woodwork,cx,.709,cz,bayTable.span-.045,.055,bayTable.depth-.045,roundTop);
+					part(oak,cx,bayTable.top-.018,cz,bayTable.span,.036,bayTable.depth,roundTop);
 					for(const side of [-1,1]) {
-						part(walnut,5,0.099,-1,0.991,0.104,0.117,eased,side*Math.PI/4);
+						const trestle=cx+side*.59;
+						part(woodwork,trestle,.376,cz,.134,.65,.134,turnings);
+						part(woodwork,trestle,.118,cz,.104,.095,.80,eased);
 						for(const end of [-1,1]) {
-							const x=5+side*0.296,z=-1+end*0.296;
-							part(oak,x,0.062,z,0.151,0.117,0.149,oval);
-							part(brassFinish,x,0.025,z,0.108,0.032,0.108,turned);
-							footShadow(x,z,0.018,0.274);
+							part(oak,trestle,.066,cz+end*.335,.129,.102,.14,oval);
+							footShadow(trestle,cz+end*.335,.018,.18);
 						}
-						seat(5+side*1.072,-1.0+side*0.092,side,side<0 ? 0x664334 : 0x805342);
-						if(side<0) part(0xb1a283,5+side*1.072,0.548,-1.0+side*0.092,0.4,0.09,0.34,travellingRug,0.08);
 					}
-					for(const y of [0.175,0.374,0.59,0.637]) {
-						part(oak,5,y,-1,0.284,0.054,0.284,roundTop);
-						part(brassFinish,5,y+0.023,-1,0.285,0.009,0.285,roundTop);
+					part(woodwork,cx,.27,cz,1.18,.048,.056,eased);
+					function diningChair(x:number,z:number,yaw:number) {
+						against(cx+x,cz+z,yaw,()=>{
+							for(const side of [-1,1]) {
+								part(woodwork,side*.18,.227,-.166,.046,.46,.043,turned,0,side*.055);
+								part(woodwork,side*.186,.438,.173,.045,.876,.047,turned,0,side*.041,.09);
+								part(woodwork,side*.18,.403,0,.031,.054,.385,eased);
+								part(woodwork,side*.18,.208,0,.022,.023,.34,turned,0,0,Math.PI/2);
+							}
+							part(woodwork,0,.424,0,.416,.052,.416,eased);
+							part(0xc1a274,0,.458,-.006,.394,.041,.391,seatPad);
+							for(const offset of [-.106,0,.106])
+								part(woodwork,offset,.652,.19,.043,.389,.019,eased,0,-offset*.27,.09);
+							part(woodwork,0,.853,.212,.421,.078,.032,eased);
+						});
 					}
-					part(oak,5,0.61,-1,0.495,0.145,0.495,oval);
-					part(brassFinish,5,0.726,-1,1.472,0.011,1.472,roundTop);
-					const tableTop=0.749+0.022/2;
-					part(0xffffff,5,tableTop+0.001,-1,0.133,0.133,1,contact,0,0,-Math.PI/2);
-					part(0xffffff,5,tableTop,-1,0.235,0.067,0.235,hallBowl);
-					part({surface:'glaze',colour:0x50583e},5,tableTop+0.025,-1,0.079,0.031,0.079,oval);
-					part(0xffffff,5,tableTop+0.043,-1,1,1,1,bowlWater);
-					part(0xffffff,5,tableTop,-1,1,1,1,hellebores);
 					for(const side of [-1,1]) {
-						seat(5+side*2.13,side===1 ? 2.14 : 1.89,side,side===1 ? claret : 0x915127,side===1 ? 1.13 : 0.98);
-						table(5+side*2.13,3.2,0.54,0.58);
-						// Small mounted portraits on the hall side tables.
-						const u=5+side*2.13+0.181;
-						part(walnut,u,0.877,3.29,0.158,0.233,0.037,box,side*0.2,0,-0.12);
-						part(brassFinish,u,0.772,3.29,0.168,0.024,0.12);
-						part(linen,u,0.878,3.315,0.132,0.201,0.012,box,side*0.2,0,-0.12);
-						part(ebony,u,0.914,3.347,0.066,0.093,0.012,oval);
-						part(ebony,u,0.832,3.351,0.108,0.079,0.014,oval);
+						for(const end of [-1,1]) diningChair(end*bayTable.chairAlong,side*bayTable.chairAcross,side<0 ? Math.PI : 0);
+						diningChair(side*bayTable.endChair,0,-side*Math.PI/2);
 					}
+					// Short cast-iron columns under the three outer pairs of lights.
+					// The two headers connect the sections and the feet meet the floor.
+					for(let facet=1;facet<=3;facet++) {
+						const [a,b]=hallBay[facet]!, [d,e]=hallBay[facet+1]!;
+						const yaw=Math.atan2(e-b,d-a), inset=.349;
+						against(cx+(a+d)/2-Math.sin(yaw)*inset,(b+e)/2+Math.cos(yaw)*inset,yaw,()=>{
+							const cast:Finish={surface:'casting',colour:0x3c3529};
+							for(const y of [.132,.557]) part(cast,0,y,0,.76,.055,.055,turned,0,Math.PI/2);
+							for(let rib=-5;rib<=5;rib++){
+								const x=rib*.065;
+								for(const side of [-1,1]) part(cast,x,.352,side*.029,.038,.46,.042,eased);
+								for(const y of [.141,.556]) part(cast,x,y,0,.046,.067,.108,oval);
+							}
+							for(const side of [-1,1]) {
+								part(cast,side*.26,.071,0,.054,.142,.063,eased);
+								part(brassFinish,side*.381,.126,0,.038,.046,.045,turned);
+								part(cast,side*.394,.062,0,.021,.125,.021,turned);
+							}
+						});
+					}
+					const tableTop=bayTable.top;
+					part(0xffffff,cx,tableTop+0.001,cz,0.133,0.133,1,contact,0,0,-Math.PI/2);
+					part(0xffffff,cx,tableTop,cz,0.235,0.067,0.235,hallBowl);
+					part({surface:'glaze',colour:0x50583e},cx,tableTop+0.025,cz,0.079,0.031,0.079,oval);
+					part(0xffffff,cx,tableTop+0.043,cz,1,1,1,bowlWater);
+					part(0xffffff,cx,tableTop,cz,1,1,1,hellebores);
+					// The hall console stands against the solid screen apron between
+					// the two doorways. A visitor can walk through either opening.
+					against(.49,3.42,-Math.PI/2,()=>{
+						for(const end of [-1,1]) for(const side of [-1,1])
+							part(walnut,end*.716,.312,side*.169,.055,.624,.055,turnings);
+						part(walnut,0,.64,-.21,1.54,.14,.021);
+						for(const end of [-1,1]) part(walnut,end*.762,.64,0,.028,.14,.438);
+						part(oak,0,.7355,0,1.59,.049,.469,eased);
+						for(const side of [-1,1])
+							caseDrawer(bench,'Hall console drawer',side*.37,.637,.222,.728,.14,.399,1);
+						// A visitor's correspondence folio lies closed on the top.
+						part(walnut,.25,.781,0,.43,.042,.29,eased);
+						part(claret,.25,.808,0,.421,.012,.282,eased);
+					});
 					// Leave the hearth apron bare and keep the settee inside the
 					// panelled return. There is room for irons at the left jamb.
 					const wallSeat=width-0.79;
@@ -1466,15 +1510,16 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 					table(width-0.92,5.39,0.66,0.64);
 					flowers(width-2.18,4.01);
 					seat(width-3.42,4.04,-1,claret,1.09);
-					part(ebony,4.79,0.064,5.68,0.263,0.109,0.263,turned);
-					part(brassFinish,4.79,0.473,5.68,0.032,0.851,0.032,turned);
-					part(brassFinish,4.79,0.88,5.68,0.313,0.024,0.032);
-					for(const x of [4.679,4.901]) {
+					const toolStand=hallChimney.east-w-1.65;
+					part(ebony,toolStand,0.064,5.68,0.263,0.109,0.263,turned);
+					part(brassFinish,toolStand,0.473,5.68,0.032,0.851,0.032,turned);
+					part(brassFinish,toolStand,0.88,5.68,0.313,0.024,0.032);
+					for(const x of [toolStand-.111,toolStand+.111]) {
 						part(ebony,x,0.524,5.66,0.021,0.733,0.021,turned);
 						part(brassFinish,x,0.895,5.66,0.057,0.119,0.057,turned);
 					}
-					part(ebony,4.679,0.192,5.66,0.133,0.157,0.035);
-					part(ebony,4.931,0.207,5.66,0.083,0.021,0.021);
+					part(ebony,toolStand-.111,0.192,5.66,0.133,0.157,0.035);
+					part(ebony,toolStand+.141,0.207,5.66,0.083,0.021,0.021);
 					break;
 				}
 				case 'Dining room':
@@ -1636,8 +1681,12 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 				case 'Landing':
 					if(name==='Landing') {
 						// The oak back of the double-height hall faces the landing.
-						for(let i=0;i<=12;i++) if(Math.abs(13.07+0.82*i-hallChimney.east)>0.6) part(oak,13.07+0.82*i,1.27,0.093,0.07,2.54,0.06);
-						for(const [a,b] of [[13.04,hallChimney.east-0.55],[hallChimney.east+0.55,22.96]] as const)
+						const west=mainStair.balconyEast+.07,east=eastWing-.07,panels=Math.round((east-west)/.82);
+						for(let i=0;i<=panels;i++) {
+							const x=west+(east-west)*i/panels;
+							if(Math.abs(x-hallChimney.east)>.6) part(oak,x,1.27,.093,.07,2.54,.06);
+						}
+						for(const [a,b] of [[mainStair.balconyEast+.04,hallChimney.east-0.55],[hallChimney.east+0.55,eastWing-.04]] as const)
 							for(const y of [0.09,0.83,2.39,2.49]) part(walnut,(a+b)/2,y,0.106,b-a,0.077,0.078);
 						rug(8.54,2,15.4,1.48,'roseRunner');
 						rug(29.44,2,10.56,1.48,'roseRunner');
