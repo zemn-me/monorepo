@@ -2,7 +2,7 @@ import { singers } from './garden-birds.js';
 import { choosePerches } from './bird-propagation.js';
 import { prepareView } from './prepare-view.js';
 import { walkingPixelRatio } from './frame-budget.js';
-import { fromStudy, storey, houseOrigin, hallWidth, serviceEnd } from './country-house-plan.js';
+import { fromStudy, libraryPoint, mainStair, toStudy, storey, houseOrigin, hallWidth, serviceEnd } from './country-house-plan.js';
 import { estateToStudy } from './estate-site.js';
 import { terrainEdge, diffractionLoss } from './train-propagation.js';
 import { trainSeconds } from './railway.js';
@@ -829,6 +829,52 @@ test.each([[31, -49], [48, 34]])('an oblique Grounds selection lands on the mead
 	expect(arrived.x).toBeCloseTo(crest.point.x,5);
 	expect(arrived.z).toBeCloseTo(crest.point.z,5);
 	expect(arrived.y).toBeCloseTo(crest.point.y+1.62,5);
+});
+
+test('a visitor can select treads and quarter landings in either direction with ordinary passage',async()=>{
+	const {scene,garden}=plantedGarden('library');
+	garden.setPassage(true);
+	const rig=new T.Group(), camera=new T.PerspectiveCamera(), hands=[new T.Group(),new T.Group()];
+	scene.add(rig);
+	const door=new T.Object3D();
+	door.userData.houseDoor={study:true,ajar:true,blocks:()=>false};
+	const space=new EventTarget();
+	const controls=createRoomControls({
+		scene,rig,camera,ground:garden.groundTarget,targets:[door,garden.groundTarget],
+		surfaceAt:garden.surfaceAt,floorAt:garden.floorAt,
+		session:{visibilityState:'visible',requestReferenceSpace(){},addEventListener(){}},
+		renderer:{xr:{getReferenceSpace:()=>space,setReferenceSpaceType(){},setSession(){},getController:(i:number)=>hands[i]}},
+		desk:{drawers:[],instruments:{travel:{value:'Study'},passageChanges:new EventTarget()}},
+		bookcase:{},reading:{},seats:[],fixtures:[],curtainBlocksVisitor:()=>false,
+	} as unknown as Parameters<typeof createRoomControls>[0]);
+	await controls.connect(()=>{});
+	const frame={getViewerPose:()=>({transform:{position:new T.Vector3(0,1.62,0),orientation:new T.Quaternion()}})} as unknown as XRFrame;
+	controls.trackSteps(0,frame);
+	const {west,width,cross,foot,turn,lower,middle,upper}=mainStair;
+	const east=west+2*width+cross, rise=storey/(lower+middle+upper);
+	const steps=[
+		[west+width/2,foot+(turn-foot)/2,4],
+		[west+width/2,turn+width/2,lower],
+		[west+width+cross/2,turn+width/2,lower+2],
+		[east-width/2,turn+width/2,lower+middle],
+		[east-width/2,turn-(turn-foot)/2,lower+middle+3],
+	] as const;
+	for(const [east,north,step] of [...steps,...steps.slice().reverse()]){
+		const site=libraryPoint(east,north), {x,z}=toStudy(site.x,site.z);
+		const target=new T.Vector3(x,step*rise-storey,z);
+		const origin=target.clone().add(new T.Vector3(0,.55,.08));
+		const direction=target.clone().sub(origin).normalize();
+		const ray=new T.Raycaster(origin,direction);
+		expect(ray.intersectObject(garden.groundTarget)[0]!.point.distanceTo(target)).toBeLessThan(.001);
+		const hand=hands[0]!;
+		hand.position.copy(rig.worldToLocal(origin));
+		hand.quaternion.setFromUnitVectors(new T.Vector3(0,0,-1),direction)
+			.premultiply(rig.getWorldQuaternion(new T.Quaternion()).invert());
+		scene.updateMatrixWorld(true);
+		(hand as unknown as T.EventDispatcher<{select:object}>).dispatchEvent({type:'select'});
+		controls.trackSteps(performance.now(),frame);
+		expect(controls.viewer!.getWorldPosition(new T.Vector3()).distanceTo(target.add(new T.Vector3(0,1.62,0)))).toBeLessThan(.001);
+	}
 });
 
 test('oblique garden picks meet the gravel, tread, deck and stone sill at their rendered tops', () => {
