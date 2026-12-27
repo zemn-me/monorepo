@@ -2275,6 +2275,39 @@ test('each bed has two supported lamps with matching positions in the lighting b
 	}
 });
 
+test('the brass hinge faces stand clear of the oak on every room door',()=>{
+	const grounds=new T.Group();
+	const {interior}=buildGardenEntrance(grounds,-.78);
+	interior.setOccupied(true);
+	grounds.updateMatrixWorld(true);
+	let count=0;
+	const seen=new Set<T.Object3D>();
+	grounds.traverse(mesh=>{
+		const door=mesh.userData.houseDoor;
+		if(!door || door.study || seen.has(door.leaf)) return;
+		const leaf:T.Object3D=door.leaf;
+		seen.add(leaf);
+		const run=door.latchPoint.clone().setY(0);
+		if(Math.abs(run.length()-1.064)>.001) return;
+		run.normalize();
+		const normal=new T.Vector3(-run.z,0,run.x);
+		const direction=run.clone().transformDirection(leaf.matrixWorld);
+		for(const y of [.23,1.09,1.95]) {
+			// Probe down the edge, clear of the barrel. Only one of the
+			// two offsets intersects the stile, depending on the handing.
+			const distances:number[]=[];
+			for(const offset of [-.025,.025]) {
+				const start=new T.Vector3(0,y,0).addScaledVector(run,-.01).addScaledVector(normal,offset);
+				const ray=new T.Raycaster(leaf.localToWorld(start),direction,0,.011);
+				for(const hit of ray.intersectObject(leaf,true)) distances.push(hit.distance);
+			}
+			expect(Math.min(...distances)).toBeCloseTo(.0092,5);
+			count++;
+		}
+	});
+	expect(count).toBeGreaterThan(30);
+});
+
 test('the Great Hall rugs leave bare boards in front of the hearth',()=>{
 	const grounds=new T.Group();
 	const {interior}=buildGardenEntrance(grounds,-.78);

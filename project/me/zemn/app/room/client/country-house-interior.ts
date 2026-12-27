@@ -144,11 +144,15 @@ export function buildHousePartitions(house: T.Group, plaster: T.Material, timber
 		// Interleaved knuckles share the actual pivot. One hinge leaf is
 		// screwed to the lining and the other travels with the door.
 		for(const y of [0.23,1.09,1.95]) {
-			board(doorBrass,.001,y,0,.002,.09,.038);
+			// Each 2 mm leaf is mortised 1.2 mm into the timber.
+			// This leaves 0.4 mm between brass faces in the 2 mm reveal.
+			const proud=.0008, thickness=.002;
+			const inset=thickness/2-proud;
+			board(doorBrass,inset,y,0,thickness,.09,.038);
 			const fixedPlate=new T.Mesh(unit,doorBrass);
-			const [x,z]=point(-.0015,0);
+			const [x,z]=point(-.002-inset,0);
 			fixedPlate.position.copy(leaf.position).add(new T.Vector3(x,y,z));
-			fixedPlate.scale.set(vertical ? .038 : .002,.09,vertical ? .002 : .038);
+			fixedPlate.scale.set(vertical ? .038 : thickness,.09,vertical ? thickness : .038);
 			fabric.add(fixedPlate);
 			for(let i=0;i<5;i++) {
 				const knuckle=new T.Mesh(hingeKnuckle,doorBrass);
