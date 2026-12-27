@@ -221,6 +221,10 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 		}
 		cloth.computeVertexNormals();
 	}
+	// The luminous shade model already integrates both brass binding rings.
+	// Treating them as separate blockers casts the point filament's outline
+	// over the light distributed through the linen.
+	const shadeBinding=rim.clone();
 	const shade=new T.CylinderGeometry(tableShade.topRatio,tableShade.bottomRatio,1,64);
 	const ceramicLamp=new T.SphereGeometry(0.5,40,24);
 	const lampBase=new T.CylinderGeometry(0.5,0.5,1,48);
@@ -565,6 +569,7 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 						mesh.setMatrixAt(i,matrix);
 						mesh.setColorAt(i,tint.setHex(colour));
 					});
+					if(shape===shadeBinding) mesh.userData.lampHousing=true;
 					if(shape===seatPad) mesh.name='Seat cushions';
 					mesh.receiveShadow=true;
 					mesh.matrixAutoUpdate=false;
@@ -958,8 +963,9 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 				part(0xffffff,x,0.762,z,0.417,0.417,1,contact,0,0,-Math.PI/2);
 				part(brassFinish,x,0.78,z,0.24,0.04,0.24,lampBase);
 				part({surface:'glaze',colour:blue},x,0.924,z,0.225,0.268,0.225,ceramicLamp);
-				for(const [y,size] of [[0.808,0.117],[1.047,0.098],[1.096,0.411],[1.375,0.253]] as const)
-					part(brassFinish,x,y,z,size,0.167,size,rim);
+				for(const [y,size,ring] of [[0.808,0.117,rim],[1.047,0.098,rim],
+					[1.096,0.411,shadeBinding],[1.375,0.253,shadeBinding]] as const)
+					part(brassFinish,x,y,z,size,0.167,size,ring);
 				part(brassFinish,x,1.09,z,0.035,0.24,0.035,turned);
 				housing=glow.clone();
 				housing.color.setHex(linen);

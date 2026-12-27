@@ -1,4 +1,4 @@
-import { patchSize } from './lightmap-codec.js';
+import { lampMapSize, lampRange, patchSize } from './lightmap-codec.js';
 import { sphereTransfer } from './sphere-transfer.js';
 import { lampRadius, sphereIrradianceGLSL } from './luminous-sphere.js';
 import { bedsidePattern, bedsidePatterns, nightstandTop } from './bedside-lamps.js';
@@ -233,12 +233,8 @@ export function beamWeights(x:number, y:number, z:number, weights:Float64Array) 
 	}
 }
 
-// Four 12.5 cm cells along each brick axis. A uniform brick stores its bits
-// directly. Mixed bricks point to 64 masks. Each float holds 23 exact bits.
-export const fixtureGrid={west:-12,bottom:-4,south:-12,columns:160,levels:32,rows:104,scale:8};
-export const diffuseGrid={west:fixtureGrid.west,south:fixtureGrid.south,bottom:fixtureGrid.bottom,
-	width:fixtureGrid.columns*4/fixtureGrid.scale,depth:fixtureGrid.rows*4/fixtureGrid.scale,
-	height:Math.max(fixtureGrid.levels*4/fixtureGrid.scale,Math.ceil(tower.deck+tower.radius+1-fixtureGrid.bottom))};
+export const diffuseGrid={west:-12,south:-12,bottom:-4,width:80,depth:52,
+	height:Math.max(16,Math.ceil(tower.deck+tower.radius+5))};
 // Wall receivers are sampled in two dimensions at 12.5 mm pitch. The same
 // plan places each lightmap in the baker and in the fragment shader.
 export const stairWallScale=80;
@@ -262,16 +258,13 @@ export const tableCharts = [groundFloor, firstFloor].flatMap((floor, level) =>
 			centre: [w+x, level*storey+nightstandTop+.003, s+z],
 			width: tableChartWidth, height: tableChartHeight, scale:tableScale,
 		}))));
-export function stairLightingFormat(atlas?:Int32Array) {
-	const cells=diffuseGrid.width*diffuseGrid.height*diffuseGrid.depth;
-	const marker=atlas?.[atlas.length-cells-1];
-	const mesh=marker===-202615;
-	const tables=mesh;
-	const raw=tables || marker===-202613;
-	const wordsPerWall=(w:typeof stairWalls[number])=>Math.ceil(w.width*w.height*(raw ? 4 : 1/2));
-	const length=mesh ? atlas![atlas!.length-cells-2]! : 0;
-	if(mesh && (length<=0 || length+cells+2>atlas!.length)) throw Error('Invalid triangle atlas');
-	return {raw,tables,mesh,wordsPerWall,total:mesh ? length+2 : stairWalls.reduce((sum,w)=>sum+wordsPerWall(w),Number(raw))};
+// The shared projected shadows precede the optional Cycles surface detail.
+export function surfaceOffset(atlas:Int32Array) {
+	const end=atlas.length-diffuseGrid.width*diffuseGrid.height*diffuseGrid.depth;
+	const length=atlas[end-2]!;
+	if(atlas[end-1]!==-202616 || !(length>0 && length+2<end))
+		throw Error('Invalid lighting atlas');
+	return end-2-length;
 }
 
 // Adjacent probes on the same slice can use the GPU's bilinear filter.
@@ -292,6 +285,56 @@ export function diffuseTransportShader(packedRow:number,installed:boolean,filter
 	}
 	// The tail stores aperture exposure and the current sum of all baked
 	// diffuse paths. Both vary slowly enough for metre-spaced probes.
+	// Radiance and inverse depth use the same adaptive triangle layout.
+	vec3 shadowTriangle(int base,int width,vec2 uv,out vec3 weights,out vec2 corner,out vec2 edge,out float spacing){
+		const int side=${patchSize};
+		ivec2 tile=ivec2(uv)/side;
+		int k=base+2*(tile.y*((width+side-1)/side)+tile.x);
+		spacing=shadowRecord(k+1);
+		vec2 local=(uv-vec2(tile*side))/spacing;
+		int pitch=side/int(spacing)+1;
+		int first=base+int(shadowRecord(k))+int(local.x)+pitch*int(local.y);
+		vec2 f=fract(local);
+		corner=uv-f*spacing;
+		edge=f.x>=f.y ? vec2(spacing,0.) : vec2(0.,spacing);
+		weights=vec3(1.-max(f.x,f.y),abs(f.x-f.y),min(f.x,f.y));
+		return vec3(shadowRecord(first),shadowRecord(first+(f.x>=f.y ? 1 : pitch)),shadowRecord(first+pitch+1));
+	}
+	vec3 lampRay(vec2 pixel){
+		vec2 uv=(pixel+.5)*(2./${lampMapSize}.)-1.;
+		vec3 ray=vec3(uv,1.-abs(uv.x)-abs(uv.y));
+		if(ray.z<0.) ray.xy=(1.-abs(uv.yx))*sign(uv);
+		return ray;
+	}
+	float fixtureVisibility(int lamp,vec3 ray,vec3 normal){
+		${installed ? `float distanceToLamp=length(ray);
+		if(distanceToLamp<.035) return 1.;
+		vec3 oct=ray/dot(abs(ray),vec3(1.));
+		vec2 dir=oct.z>=0. ? oct.xy : (1.-abs(oct.yx))*mix(vec2(-1.),vec2(1.),greaterThanEqual(oct.xy,vec2(0.)));
+		vec2 uv=clamp((dir*.5+.5)*${lampMapSize}.-.5,vec2(0.),vec2(${lampMapSize-1}.));
+		vec3 w;
+		vec2 corner,edge;
+		float spacing;
+		vec3 inv=shadowTriangle(int(shadowRecord(lamp)),${lampMapSize},uv,w,corner,edge,spacing);
+		// Coarsening certifies an affine blocker across the entire tile.
+		// Reconstruct it first to avoid smearing a hard edge over a large tile.
+		float bias=.006+.005*distanceToLamp;
+		if(spacing>1.){
+			float depth=length(lampRay(uv))/dot(inv,w);
+			return step(min(distanceToLamp-bias,${lampRange*.995}),depth);
+		}
+		// Compare the plane through the receiver to each blocker before
+		// interpolation, so silhouettes never blend two unrelated depths.
+		vec3 a=lampRay(corner),b=lampRay(corner+edge),c=lampRay(corner+spacing);
+		vec3 depths=vec3(length(a),length(b),length(c))/inv;
+		float plane=dot(ray,normal);
+		vec3 projected=(normal*mat3(a,b,c))*sign(plane)/inv;
+		vec3 gap=mix(depths-distanceToLamp,projected-abs(plane),greaterThan(projected,vec3(0.)));
+		vec3 lit=max(step(vec3(${lampRange*.995}),depths),step(vec3(-bias),gap));
+		// Snap floating-point residue at exact sample centres.
+		float visibility=dot(w,lit);
+		return visibility<.0001 ? 0. : visibility>.9999 ? 1. : visibility;` : 'return 1.;'}
+	}
 	vec4 roomTransport(vec3 p){
 		${installed ? `vec3 local=p-vec3(${diffuseGrid.west}.,${diffuseGrid.bottom}.,${diffuseGrid.south}.);
 		if(any(lessThan(local,vec3(0.))) || any(greaterThanEqual(local,vec3(${diffuseGrid.width}.,${diffuseGrid.height}.,${diffuseGrid.depth}.)))) return vec4(0.,0.,0.,1.);
@@ -314,58 +357,6 @@ export function diffuseTransportShader(packedRow:number,installed:boolean,filter
 			result+=w.x*w.y*w.z*texelFetch(houseApertures,texel,0);
 		}
 		return result;`}` : 'return vec4(0.,0.,0.,1.);'}
-	}
-	`;
-}
-
-export function fixtureShadowShader(packedRow:number,installed:boolean,filtered=false) {
-	const g=fixtureGrid;
-	return diffuseTransportShader(packedRow,installed,filtered)+`
-	// Four vertices of the enclosing tetrahedron interpolate visibility in
-	// all three dimensions, including where a curved receiver turns a corner.
-	struct FixtureShadow { ivec4 masks; vec4 weights; };
-	int brickHeader(ivec3 cell){
-		if(any(lessThan(cell,ivec3(0))) || any(greaterThanEqual(cell,ivec3(${4*g.columns},${4*g.levels},${4*g.rows}))))return 0;
-		ivec3 brick=cell/4;
-		return int(shadowRecord(brick.x+${g.columns}*(brick.y+${g.levels}*brick.z)));
-	}
-	int cellMask(int header,ivec3 cell){
-		if(header>=0)return header;
-		ivec3 local=cell&3;
-		return int(shadowRecord(-header+local.x+4*local.y+16*local.z));
-	}
-	FixtureShadow blockedFixtures(vec3 p,vec3 n){
-		${installed ? `vec3 at=(p-vec3(${g.west}.,${g.bottom}.,${g.south}.))*${g.scale}.;
-		vec3 centered=at-.5;
-		ivec3 cell=ivec3(floor(centered));
-		vec3 f=fract(centered);
-		// Keep axis-aligned walls on their own side of the masonry. Ease
-		// toward this restriction only as the normal approaches a grid axis.
-		vec3 width=max(vec3(.00001),1.-smoothstep(vec3(.95),vec3(1.),abs(n)));
-		f=clamp((f-.5)/width+.5,0.,1.);
-		// Walk from 000 to 111 in descending fractional-coordinate order.
-		// Adjacent tetrahedra agree exactly on their shared triangular face.
-		ivec3 first=f.x>=f.y && f.x>=f.z ? ivec3(1,0,0) :
-			(f.y>=f.z ? ivec3(0,1,0) : ivec3(0,0,1));
-		ivec3 last=f.z<=f.x && f.z<=f.y ? ivec3(0,0,1) :
-			(f.y<=f.x ? ivec3(0,1,0) : ivec3(1,0,0));
-		ivec3 second=1-last;
-		float high=dot(f,vec3(first)),low=dot(f,vec3(last));
-		float mid=dot(f,vec3(second-first));
-		vec4 weights=vec4(1.-high,high-mid,mid-low,low);
-		int h=brickHeader(cell);
-		ivec3 local=cell&3;
-		bool sameBrick=all(lessThan(local,ivec3(3)));
-		if(sameBrick && h>=0)return FixtureShadow(ivec4(h),weights);
-		ivec3 b=cell+first,c=cell+second,d=cell+1;
-		return FixtureShadow(ivec4(cellMask(h,cell),
-			cellMask(any(greaterThan(local+first,ivec3(3))) ? brickHeader(b) : h,b),
-			cellMask(any(greaterThan(local+second,ivec3(3))) ? brickHeader(c) : h,c),
-			cellMask(sameBrick ? h : brickHeader(d),d)),weights);` : 'return FixtureShadow(ivec4(0),vec4(1.,0.,0.,0.));'}
-	}
-	float fixtureVisibility(FixtureShadow shadow,int bit){
-		vec4 visible=vec4(ivec4(1)-((shadow.masks>>bit)&1));
-		return dot(visible,shadow.weights);
 	}
 	`;
 }
@@ -491,7 +482,7 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 	const firstRoom=(windowData.length+fixtureData.length)/4;
 	const {texture:layout,sourceRow,maxCandidates,spans}=chamberApertures(windows,[...windowData,...fixtureData,...rooms.flat(),...caustics,...sphereTransfer],rooms);
 	const depthRow=layout.image.height+(depths ? diffuseSliceRows : 0);
-	const wallFormat=stairLightingFormat(depths);
+	const meshBase=depths ? surfaceOffset(depths) : 0;
 	let texture=layout;
 	if(depths) {
 		const width=1024, height=depthRow+Math.ceil(depths.length/(width*4));
@@ -500,38 +491,29 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 		for(let row=0;row<layout.image.height;row++)
 			packed.set(layout.image.data!.subarray(row*stride,(row+1)*stride),row*width*4);
 		const offset=width*depthRow*4;
-		packed.set(depths,offset);
-		if(wallFormat.raw) {
-			const first=depths.length-diffuseGrid.width*diffuseGrid.height*diffuseGrid.depth-wallFormat.total;
-			const radiance=new Float32Array(depths.buffer,depths.byteOffset+4*first,wallFormat.total-1);
-			packed.set(radiance,offset+first);
-		}
+		packed.set(new Float32Array(depths.buffer,depths.byteOffset,depths.length),offset);
 		texture=new DataTexture(packed,width,height,RGBAFormat,FloatType);
 		if(filtered) texture.magFilter=texture.minFilter=LinearFilter;
 		texture.needsUpdate=true;
 		layout.dispose();
 	}
-	let wallOffset=(depths?.length ?? 0)-diffuseGrid.width*diffuseGrid.height*diffuseGrid.depth-wallFormat.total;
-	const meshBase=wallOffset;
-	const wallLookups=wallOffset>=0 ? stairWalls.map((wall,chart)=>{
+	const wallLookups=depths ? stairWalls.map((wall,chart)=>{
 		const room=groundFloor.rooms.find(([name])=>name===wall.room)!;
 		const index=rooms.findIndex(r=>r[0]===room[1] && r[1]===room[2] && r[4]===0);
-		const offset=wallFormat.mesh ? 4*chart : wallOffset;
-		wallOffset+=wallFormat.wordsPerWall(wall);
 		const axis=wall.alongZ ? 'x' : 'z',run=wall.alongZ ? 'z' : 'x';
 		return `if(record==${firstRoom+5*index} && n.${axis}*${f(wall.sign)}>.99 &&
 			abs(surface.${axis}-(${f(wall.line)}))<.015){
-			return sampleStairWall(${offset},ivec2(${wall.width},${wall.height}),vec2(surface.${run}-(${f(wall.start)}),surface.y));
+			return sampleStairWall(${4*chart},ivec2(${wall.width},${wall.height}),vec2(surface.${run}-(${f(wall.start)}),surface.y));
 		}`;
 	}).join('\n') : '';
 	const libraryIndex=rooms.findIndex(r=>r[0]===0 && r[1]===passage && r[4]===0);
-	const tableOffsets=wallFormat.tables ? [...lampFixtures.values()].map((fixture,index)=>
+	const tableOffsets=depths ? [...lampFixtures.values()].map((fixture,index)=>
 		`if(index==${fixture}) return ${4*stairWalls.length+index};`
 	).join('\n') : '';
 	const evaluateRoom=`
 			vec4 transport=roomTransport(p);
 			wallLight=stairWallLight(record,p-n*.022,n);
-			float principalVisibility=roomFixtureVisibility(0);
+			float principalVisibility=fixtureVisibility(${primaryOffset}+(record-${firstRoom})/5,-d,n);
 			principalFitting=vec4(d,power*principalVisibility);
 			fixtureSpan=ivec2(firstFixture,endFixture);
 			receiver=p;
@@ -576,26 +558,26 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 			wash*=transport.a;
 			beam*=transport.a;
 			roomExposure=transport.a;
-			vec3 light=transport.rgb+(${wallFormat.raw ? 'wallLight.x>=0. ? vec3(1.,.65,.35)*power*3.14159265*wallLight.x : ' : ''}principalVisibility*pool(d,n,isHall ? ${f(lampRadius.hall)} : ${f(lampRadius.pendant)},power));
+			vec3 light=transport.rgb+(${depths ? 'wallLight.x>=0. ? vec3(1.,.65,.35)*power*3.14159265*wallLight.x : ' : ''}principalVisibility*pool(d,n,isHall ? ${f(lampRadius.hall)} : ${f(lampRadius.pendant)},power));
 			for(int i=firstFixture;i<endFixture;i++){
 				vec4 fixture=sourceData(${windowData.length/4}+i);
 				if(fixture.w<0.) continue;
 				vec3 delta=fixture.xyz-p;
-				float visibility=roomFixtureVisibility(i-firstFixture+1);
+				float visibility=fixtureVisibility(${extraOffset}+i,-delta,n);
 				if(fixture.w==4.) {
 					light+=visibility*pool(delta,n,${f(lampRadius.pendant)},power);
 				} else if(fixture.w==7.) {
 					light+=visibility*pool(delta,n,${f(lampRadius.bayBulb)},${f(electricFittings.lanternBulb.intensity)});
 				} else if(fixture.w==5.) {
-					${wallFormat.tables ? `float direct=tableRadiance(i,p-.022*n,n,fixture.xyz,volume.x);
+					${depths ? `float direct=tableRadiance(i,p-.022*n,n,fixture.xyz,volume.x);
 					if(direct>=0.) light+=vec3(1.,.65,.35)*${f(electricFittings.basin.intensity)}*3.14159265*direct;
 					else` : ''}
 					light+=visibility*pool(delta,n,${f(lampRadius.basin)},${f(electricFittings.basin.intensity)});
 				} else if(fixture.w==1. || fixture.w==2.) {
-					light+=${wallFormat.raw ? `wallLight.x>=0. ? vec3(1.,.56,.21)*${f(electricFittings.bracket.intensity)}*3.14159265*wallLight[i-firstFixture+1] : ` : ''}visibility*sconce(delta,n);
+					light+=${depths ? `wallLight.x>=0. ? vec3(1.,.56,.21)*${f(electricFittings.bracket.intensity)}*3.14159265*wallLight[i-firstFixture+1] : ` : ''}visibility*sconce(delta,n);
 				} else {
 					float power=fixture.w==0. ? ${f(electricFittings.table.intensity)}*(.17+.83*smoothstep(.04,.34,abs(delta.y))) : tableLampPower(delta);
-					${wallFormat.tables ? `float direct=tableRadiance(i,p-.022*n,n,fixture.xyz,volume.x);
+					${depths ? `float direct=tableRadiance(i,p-.022*n,n,fixture.xyz,volume.x);
 					if(direct>=0.) light+=vec3(1.,.61,.28)*power*3.14159265*direct;
 					else` : ''}
 					light+=visibility*taskLight(delta,n,power);
@@ -664,49 +646,27 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 	${screenShadow}
 	bool inLibrary=false;
 	bool reededAperture=false;
-	// Project the actual aperture and stone mullions onto the floor.
-	FixtureShadow shadowMask;
+	vec3 receiverNormal;
 	vec4 wallLight;
-	${wallFormat.mesh ? `
-	// Evaluate a planar light field at the fragment's projected position.
-	// The index selects triangle vertices, never a prefiltered shadow pixel.
+	${depths ? `
 	float shadowPlane(int plane,int width,vec2 uv){
-		const int side=${patchSize};
-		int base=${meshBase}+int(shadowRecord(${meshBase}+plane));
-		ivec2 tile=ivec2(uv)/side;
-		int k=base+2*(tile.y*((width+side-1)/side)+tile.x);
-		int spacing=int(shadowRecord(k+1));
-		vec2 local=(uv-vec2(tile*side))/float(spacing);
-		int pitch=side/spacing+1;
-		int first=base+int(shadowRecord(k))+int(local.x)+pitch*int(local.y);
-		vec2 f=fract(local);
-		float a=shadowRecord(first),d=shadowRecord(first+pitch+1);
-		float edge=shadowRecord(first+(f.x>=f.y ? 1 : pitch));
-		return max(0.,dot(vec3(a,edge,d),vec3(1.-max(f.x,f.y),abs(f.x-f.y),min(f.x,f.y))));
+		vec3 weights;
+		vec2 corner,edge;
+		float spacing;
+		vec3 values=shadowTriangle(${meshBase}+int(shadowRecord(${meshBase}+plane)),width,uv,weights,corner,edge,spacing);
+		return max(0.,dot(values,weights));
 	}
 	vec4 sampleStairWall(int offset,ivec2 size,vec2 metres){
 		vec2 uv=clamp(metres*${stairWallScale}.-.5,vec2(0.),vec2(size-1));
 		return vec4(shadowPlane(offset,size.x,uv),shadowPlane(offset+1,size.x,uv),
 			shadowPlane(offset+2,size.x,uv),shadowPlane(offset+3,size.x,uv));
 	}
-	` : `	vec4 wallCoverage(int offset,int i){
-		${wallFormat.raw ? `int j=offset+4*i;
-		return vec4(shadowRecord(j),shadowRecord(j+1),shadowRecord(j+2),shadowRecord(j+3));` : `int v=int(shadowRecord(offset+i/2))>>((i%2)*12);
-		return vec4(ivec4(v,v>>3,v>>6,v>>9)&7)/7.;`}
-	}
-	vec4 sampleStairWall(int offset,ivec2 size,vec2 metres){
-		vec2 uv=clamp(metres*${stairWallScale}.-.5,vec2(0.),vec2(size-1));
-		ivec2 lo=ivec2(floor(uv)),hi=min(lo+1,size-1);
-		int row0=lo.y*size.x,row1=hi.y*size.x;
-		return mix(mix(wallCoverage(offset,row0+lo.x),wallCoverage(offset,row0+hi.x),fract(uv.x)),
-			mix(wallCoverage(offset,row1+lo.x),wallCoverage(offset,row1+hi.x),fract(uv.x)),fract(uv.y));
-	}
-`}
+	` : ''}
 	vec4 stairWallLight(int record,vec3 surface,vec3 n){
 		${wallLookups}
 		return vec4(-1.);
 	}
-	${wallFormat.tables ? `int tableOffset(int index){
+	${depths ? `int tableOffset(int index){
 		${tableOffsets}
 		return -1;
 	}
@@ -719,10 +679,6 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 		if(offset<0) return -1.;
 		return shadowPlane(offset,size.x,uv);
 	}` : ''}
-	float roomFixtureVisibility(int slot){
-		${wallFormat.raw ? '' : 'if(wallLight.x>=0. && slot<4)return wallLight[slot];'}
-		return fixtureVisibility(shadowMask,${primaryOffset}+slot);
-	}
 	vec4 principalFitting;
 	float pendantPower;
 	ivec2 fixtureSpan;
@@ -759,7 +715,7 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 		vec4 lamp=sourceData(${windowData.length/4}+i);
 		vec3 delta=lamp.xyz-receiver;
 		float power=lamp.w==6. || lamp.w==3. ? tableLampPower(delta) : lamp.w==7. ? ${f(electricFittings.lanternBulb.intensity)} : lamp.w==4. ? pendantPower : lamp.w==5. ? ${f(electricFittings.basin.intensity)} : lamp.w==2. ? ${f(electricFittings.bracket.intensity)} : 0.;
-		return vec4(lamp.xyz-receiver,power>0. ? power*roomFixtureVisibility(1+i-fixtureSpan.x) : 0.);
+		return vec4(lamp.xyz-receiver,power>0. ? power*fixtureVisibility(${extraOffset}+i,-delta,receiverNormal) : 0.);
 	}
 	float bayLight(vec3 d,vec3 sun,vec2 tangent,float halfWidth) {
 		vec2 outward=vec2(tangent.y,-tangent.x);
@@ -823,10 +779,9 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 			bool drum=length(p.xz-vec2(${f(tower.east)},${f(tower.north)}))<${f(tower.radius-0.10)};
 			bool passage=abs(p.x-${f(tower.east)})<${f(attic.width/2+0.04)} && p.z>${f(tower.north)} && p.z<${f(bath.south)} && p.y<${f(attic.floor+attic.headroom+0.04)};
 			if(drum || passage) {
-				shadowMask=blockedFixtures(p+n*.065,n);
 				roofInterior=true;
 				vec3 d=(drum ? ${ladderLamp} : ${passageLamp})-p;
-				float visibility=roofPower*fixtureVisibility(shadowMask,drum ? ${roofOffset} : ${roofOffset+1});
+				float visibility=roofPower*fixtureVisibility(drum ? ${roofOffset} : ${roofOffset+1},-d,n);
 				principalFitting=vec4(d,visibility*${f(electricFittings.bracket.intensity)});
 				occlusion=.68+.32*smoothstep(0.,.4,p.y-${f(attic.floor)}+abs(n.y));
 				return roomTransport(p).rgb+visibility*sconce(d,n)*(.24+.76*smoothstep(-.15,.19,d.y));
@@ -852,7 +807,7 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 				p.y>=volume.x && p.y<volume.y){record=k;break;}
 		}
 		if(record<0)return vec3(0.);
-		shadowMask=blockedFixtures(p+n*.065,n);
+		receiverNormal=n;
 		float base=p.y-volume.x,top=volume.y,power=volume.z;
 		pendantPower=power;
 		bool isHall=volume.w>0.;

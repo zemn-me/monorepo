@@ -158,7 +158,7 @@ function accurate(reference,value) {
 // Project each plane independently. Tiles overlap by a row and column of
 // vertices. A transition from a coarse tile to a fine one is checked on both
 // sides against the same reference, so the shadow cannot jump across a seam.
-function encodeSurface(raw,start,width,height,stride) {
+export function encodeSurface(raw,start,width,height,stride) {
 	const values=new Float32Array(raw.buffer,raw.byteOffset,raw.length);
 	const columns=Math.ceil(width/patchSize),rows=Math.ceil(height/patchSize);
 	const mesh=new Array(2*rows*columns);
@@ -298,7 +298,7 @@ export function compressLighting(raw,charts,cells,width) {
 		channels.push({header:p,offset:p+5,end:next});
 		p=next;
 	}
-	chunks.push(Int32Array.of(cells,channels.length,-202615),raw.subarray(field+1,groups));
+	chunks.push(Int32Array.of(cells,channels.length,-202616),raw.subarray(field+1,groups));
 	for(const c of channels) chunks.push(raw.subarray(c.header,c.header+5));
 	const floats=new Float32Array(raw.buffer,raw.byteOffset,raw.length);
 	for(let cell=0;cell<cells;cell+=width) {

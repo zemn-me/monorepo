@@ -12,10 +12,3 @@ export function fixtureTracer(options:TraceOptions): {
 	blocked:(distanceSquared:number)=>boolean;
 	surface:(origin:Vector3,direction:Vector3,range:number)=>{point:Vector3;normal:Vector3;albedo:number}|undefined;
 };
-type VisibilityInput = TraceOptions | {tracer:ReturnType<typeof fixtureTracer>};
-export function bakeFixtureVisibility(options:VisibilityInput & {
-	grid:{columns:number;levels:number;rows:number;west:number;bottom:number;south:number;scale:number};
-	sources:number[][];
-	bits?:number[];
-	spans?:number[][];
-}):Buffer;

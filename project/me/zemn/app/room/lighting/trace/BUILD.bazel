@@ -1,7 +1,7 @@
 load("//bzl:rules.bzl", "bazel_lint")
 load("//ts:rules.bzl", "ts_project")
 
-# gazelle:resolve typescript ../../client/baked-local-lights.js //project/me/zemn/app/room/client
+# gazelle:resolve typescript ../../client/lightmap-codec.js //project/me/zemn/app/room/client
 
 ts_project(
     name = "trace",

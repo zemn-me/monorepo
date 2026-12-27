@@ -2,9 +2,9 @@ import { bakeChamberDecays } from './house-acoustics.js';
 import type { ChamberPartitions } from './chamber-visibility.js';
 import { type HouseBake } from './partition-bake.js';
 import { estateHeight as height } from './estate-height.js';
-import { fixtureGrid, diffuseTransportShader, fixtureShadowShader, chamberLight, locateAperture } from './house-lighting.js';
+import { diffuseTransportShader, chamberLight, locateAperture } from './house-lighting.js';
 import { fromEstate, librarySite, onEstate, siteYaw, skyYaw } from './estate-site.js';
-import { buildEstateLanterns, estateLamps, lanternLight, shadeTerrain, terrainVisibility } from './estate-lanterns.js';
+import { buildEstateLanterns, estateLamps, lanternLight, terrainShadowVertex, terrainVisibility } from './estate-lanterns.js';
 import { type HearthRoom, fromStudy, placeAroundStudy, storey, toStudy, surveyGLSL, axis, gableFront, hallWidth, groundFloor, hallDepth, houseOrigin, libraryPoint } from './country-house-plan.js';
 import { climateTransition } from './climate-transition.js';
 import { cloudShader, nightSky as nightSkyRenderer } from './night-sky.js';
@@ -1239,8 +1239,6 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 	building.traverse(part=>{
 		if(part instanceof T.Mesh && part.material instanceof T.MeshStandardMaterial) houseMaterials.add(part.material);
 	});
-	shadeTerrain(turf,surfaces.fixtureDepth,fixtureGrid);
-	shadeTerrain(bankMesh,surfaces.fixtureDepth,fixtureGrid);
 	const {shader:houseLighting,texture:apertureLighting,depthRow,sourcePower,primaryOffset,setOpening,setLampPower,setRoomPower}=chamberLight(interior.windows,surfaces.fixtureDepth,surfaces.filteredDiffuse);
 	interior.userData.setLampPower=setLampPower;
 	interior.userData.setRoomPower=setRoomPower;
@@ -1328,7 +1326,7 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 				shader.fragmentShader='uniform float bareSurface;\n'+shader.fragmentShader;
 			}
 			shader.uniforms.houseApertures={value:apertureLighting};
-			const visibility=fixtureShadowShader(depthRow,!!surfaces.fixtureDepth,surfaces.filteredDiffuse);
+			const visibility=diffuseTransportShader(depthRow,!!surfaces.fixtureDepth,surfaces.filteredDiffuse);
 			shader.uniforms.gardenSolar = gardenSolar;
 			shader.uniforms.beamColour = beamColour;
 			shader.uniforms.daySky = daySky;
@@ -1435,11 +1433,10 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 			}
 			const terrainShadows=material===lawn || material===bankMesh.material;
 			if(terrainShadows) {
-				const transport=diffuseTransportShader(depthRow,!!surfaces.fixtureDepth,surfaces.filteredDiffuse);
-				shader.vertexShader=transport+'\nvarying vec3 terrainReturn;\n'+terrainVisibility+'attribute vec4 lampMask0,lampMask1,lampMask2;\n'+shader.vertexShader.replace(
-					'#include <begin_vertex>', '#include <begin_vertex>\ngroundLampMask[0]=lampMask0;groundLampMask[1]=lampMask1;groundLampMask[2]=lampMask2;').replace('#include <project_vertex>',`
+				shader.vertexShader=visibility+'\nvarying vec3 terrainReturn;\n'+terrainVisibility+shader.vertexShader.replace('#include <project_vertex>',`
 						#include <project_vertex>
 						vec3 site=${surveyGLSL('(modelMatrix*vec4(transformed,1.)).xyz')};
+						${terrainShadowVertex}
 						terrainReturn=roomTransport(vec3(site.z-(${houseOrigin.z}),site.y,site.x-(${houseOrigin.x}))).rgb;
 					`);
 			}

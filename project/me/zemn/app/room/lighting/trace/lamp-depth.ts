@@ -1,19 +1,20 @@
 import { Vector3 } from 'three';
-import { lampMapSize, lampRange } from '../../client/baked-local-lights.js';
+import { lampMapSize, lampRange } from '../../client/lightmap-codec.js';
 
-// Directions are in the shader's world frame. The scene adapter performs
-// any conversion to bake coordinates before tracing the ray.
+// An octahedral projection covers all directions from a bulb. Inverse
+// distance along the unnormalised ray is affine across a planar blocker
+// within an octant, so a flat wall needs very few triangle vertices.
 export function bakeLampDepth(sampleDepth:(direction:Vector3)=>number) {
-	const map=new Int32Array(lampMapSize*lampMapSize/2);
+	const map=new Float32Array(lampMapSize*lampMapSize);
 	const dir=new Vector3();
 	for(let y=0;y<lampMapSize;y++) for(let x=0;x<lampMapSize;x++){
 		const u=2*(x+.5)/lampMapSize-1,v=2*(y+.5)/lampMapSize-1;
 		dir.set(u,v,1-Math.abs(u)-Math.abs(v));
 		if(dir.z<0) dir.set((1-Math.abs(v))*Math.sign(u),(1-Math.abs(u))*Math.sign(v),dir.z);
-		dir.normalize();
-		const depth=sampleDepth(dir);
-		const word=Math.round(4095*depth/lampRange),pixel=y*lampMapSize+x;
-		map[pixel>>1]=map[pixel>>1]! |word<<((pixel%2)*12);
+		const length=dir.length();
+		const depth=sampleDepth(dir.divideScalar(length));
+		if(!(depth>0 && depth<=lampRange)) throw Error('Invalid lamp depth');
+		map[y*lampMapSize+x]=length/depth;
 	}
-	return Buffer.from(map.buffer);
+	return map;
 }

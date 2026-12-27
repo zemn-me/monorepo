@@ -1,12 +1,10 @@
 import { expandLightmap } from './lightmap-codec.js';
-// Each stationary emitter has an octahedral depth map. Two 12-bit distances
-// fit exactly in one float of the existing house lighting atlas.
-export const lampMapSize=80, lampRange=32, orbitSamples=12;
+export const orbitSamples=12;
 
 import * as T from 'three';
 import { studyReflectionGLSL } from './room-dimensions.js';
 import { houseOrigin, surveyGLSL } from './country-house-plan.js';
-import { diffuseTransportShader, diffuseGrid, diffuseSliceRows, diffuseTexel, stairLightingFormat, skyDirections, beamWeights } from './house-lighting.js';
+import { diffuseTransportShader, diffuseGrid, diffuseSliceRows, diffuseTexel, surfaceOffset, skyDirections, beamWeights } from './house-lighting.js';
 
 // Reconstruct scene-linear radiance once at load. Only the sum for
 // the current switch positions is uploaded to the existing lighting texture.
@@ -53,8 +51,7 @@ export function bindDiffuseLighting(bake:ReturnType<typeof readDiffuseBake>,text
 	const cells=diffuseGrid.width*diffuseGrid.depth*diffuseGrid.height;
 	const sum=new Float64Array(3*cells);
 	const data=texture.image.data as Float32Array;
-	const bakedHeight:number=texture.userData.bakedHeight ?? texture.image.height;
-	const rows=bakedHeight-Math.ceil(atlas.length/4096)-diffuseSliceRows;
+	const rows=texture.image.height-Math.ceil(atlas.length/4096)-diffuseSliceRows;
 	const lookup=Float32Array.from({length:0x7c00},(_,i)=>T.DataUtils.fromHalfFloat(i));
 	const touched=new Uint8Array(cells), changedCells=new Uint32Array(cells);
 	const texels=Uint32Array.from({length:cells},(_,cell)=>diffuseTexel(cell,rows));
@@ -158,44 +155,21 @@ export function bindDiffuseLighting(bake:ReturnType<typeof readDiffuseBake>,text
 }
 
 export function localLampRecords(data:Int32Array) {
-	const end=data.length-diffuseGrid.width*diffuseGrid.height*diffuseGrid.depth-stairLightingFormat(data).total;
-	const count=data[end-1]!;
-	const start=end-1-4*count;
-	const offset=start-count*lampMapSize*lampMapSize/2;
-	if(!Number.isInteger(count) || count<1 || offset<0) throw Error('Missing local lamp shadow bake');
+	const end=surfaceOffset(data);
+	const fixed=data[end-1]!,count=data[end-2]!;
+	const start=end-2-4*count;
+	if(start<=0) throw Error('Invalid lamp metadata');
+	const planes=new Float32Array(data.buffer,data.byteOffset,start);
+	if(count<1 || fixed<1 || planes[0]!==fixed+count) throw Error('Missing local lamp shadow bake');
 	const records=Array.from({length:count},(_,i)=>({
 		index:i,point:new T.Vector3().fromArray(data,start+i*4).multiplyScalar(.001),orbit:data[start+i*4+3]===1,
 	}));
-	return {records,offset};
+	return {records,fixed,planes};
 }
 
 export function installLocalLampBake(renderer:T.WebGLRenderer,scene:T.Scene,atlas:T.DataTexture,data:Int32Array) {
-	const {records,offset}=localLampRecords(data);
+	const {records,fixed}=localLampRecords(data);
 	const row=atlas.image.height-Math.ceil(data.length/4096);
-	// Precompute the first intersection vector for each baked ray. The
-	// receiver then needs one plane test per tap, even at grazing incidence.
-	const width=atlas.image.width,base=atlas.image.height,columns=Math.floor(width/lampMapSize);
-	const height=base+lampMapSize*Math.ceil(records.length/columns);
-	const image=new Float32Array(width*height*4);
-	image.set(atlas.image.data as Float32Array);
-	const direction=new T.Vector3();
-	for(let y=0;y<lampMapSize;y++) for(let x=0;x<lampMapSize;x++) {
-		const u=(x+.5)*2/lampMapSize-1,v=(y+.5)*2/lampMapSize-1;
-		direction.set(u,v,1-Math.abs(u)-Math.abs(v));
-		if(direction.z<0) direction.set((1-Math.abs(v))*Math.sign(u),(1-Math.abs(u))*Math.sign(v),direction.z);
-		direction.normalize();
-		const pixel=x+y*lampMapSize;
-		for(const {index} of records) {
-			const word=data[offset+index*lampMapSize*lampMapSize/2+(pixel>>1)]!;
-			const distance=((word>>((pixel&1)*12))&4095)*(lampRange/4095)+.015;
-			const at=4*(x+(index%columns)*lampMapSize+width*(base+y+Math.floor(index/columns)*lampMapSize));
-			image[at]=direction.x*distance;image[at+1]=direction.y*distance;
-			image[at+2]=direction.z*distance;image[at+3]=distance;
-		}
-	}
-	atlas.userData.bakedHeight=base;
-	atlas.image={data:image,width,height};
-	atlas.needsUpdate=true;
 	const position=new T.Vector3();
 	scene.traverse(part=>{
 		if(!(part instanceof T.PointLight || part instanceof T.SpotLight)) return;
@@ -247,26 +221,11 @@ export function installLocalLampBake(renderer:T.WebGLRenderer,scene:T.Scene,atla
 		return index;
 	}`;
 	const shader=fallback+`
-	float lampTap(ivec2 tile,ivec2 uv,vec3 normal,float plane,float fallback){
-		vec4 hit=texelFetch(houseApertures,tile+uv,0);
-		float projected=dot(hit.xyz,normal);
-		if(plane*projected<=0.) return step(fallback,hit.w);
-		return max(step(${lampRange}.,hit.w),step(abs(plane),abs(projected)));
-	}
 	float localLampVisibility(int lamp,vec3 source,vec3 receiver){
 		vec3 ray=(receiver-source)*mat3(viewMatrix);
-		float distanceToLamp=length(ray);
-		if(distanceToLamp<.035)return 1.;
-		vec3 oct=ray/dot(abs(ray),vec3(1.));
-		vec2 dir=oct.z>=0. ? oct.xy : (1.-abs(oct.yx))*mix(vec2(-1.),vec2(1.),greaterThanEqual(oct.xy,vec2(0.)));
-		vec2 uv=clamp((dir*.5+.5)*${lampMapSize}.-.5,vec2(0.),vec2(${lampMapSize-1}.));
-		ivec2 a=ivec2(floor(uv)),b=min(a+1,ivec2(${lampMapSize-1}));
-		ivec2 tile=ivec2((lamp%${columns})*${lampMapSize},${base}+(lamp/${columns})*${lampMapSize});
 		vec3 normal=cross(dFdx(receiver),dFdy(receiver))*mat3(viewMatrix);
-		float plane=dot(ray,normal);
-		vec4 lit=vec4(lampTap(tile,a,normal,plane,distanceToLamp),lampTap(tile,ivec2(b.x,a.y),normal,plane,distanceToLamp),
-			lampTap(tile,ivec2(a.x,b.y),normal,plane,distanceToLamp),lampTap(tile,b,normal,plane,distanceToLamp));
-		return mix(mix(lit.x,lit.y,fract(uv.x)),mix(lit.z,lit.w,fract(uv.x)),fract(uv.y));
+		normal*=inversesqrt(max(dot(normal,normal),1.e-30));
+		return fixtureVisibility(${fixed}+lamp,vec3(-ray.x,ray.yz),vec3(-normal.x,normal.yz));
 	}`;
 	// Catalogue cutoffs have exactly zero flux beyond their radius. Reject
 	// them before normalizing the ray, evaluating decay or looking up its bake.

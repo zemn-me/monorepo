@@ -1,13 +1,13 @@
-import { sampleShadow } from '../client/lightmap-codec.js';
+import { lampMapSize, lampRange, sampleShadow } from '../client/lightmap-codec.js';
 import { DirectionalLight, HemisphereLight, BoxGeometry, DataTexture, PointLight, Scene, Group, Mesh, MeshStandardMaterial, Vector3 } from 'three';
 import { buildCountryHouse } from '../client/country-house.js';
 import { fixtureTracer } from './baker/visibility.mjs';
 import { compressLighting, packLightGroups, adaptiveReceiver, bakeRoomReturn, checkEmitterClearance } from './diffuse.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { beamWeights, skyDirections, tableCharts, tableLampPower, chamberLight, diffuseGrid, diffuseSliceRows, fixtureGrid as g, stairWalls, stairLightingFormat, stairWallScale } from '../client/house-lighting.js';
+import { beamWeights, skyDirections, tableCharts, tableLampPower, chamberLight, diffuseGrid, diffuseSliceRows, stairWalls, tableShade, surfaceOffset, stairWallScale } from '../client/house-lighting.js';
 import { firstFloor, groundFloor, houseOrigin, studySite, stairApproach, stairBalconyHeight, storey, tower, washroomPlans } from '../client/country-house-plan.js';
-import { bindDiffuseLighting, readDiffuseBake, localLampRecords, lampRange, lampMapSize, orbitSamples } from '../client/baked-local-lights.js';
+import { bindDiffuseLighting, readDiffuseBake, localLampRecords, orbitSamples } from '../client/baked-local-lights.js';
 import { chimneyBreast, shell } from '../client/room-dimensions.js';
 import { estateLamps } from '../client/estate-lanterns.js';
 
@@ -133,39 +133,56 @@ import { estateLamps } from '../client/estate-lanterns.js';
 const data=readFileSync(new URL('./fixture-depth.bin',import.meta.url));
 const baked=readDiffuseBake(new Int32Array(data.buffer,data.byteOffset,data.length/4));
 const atlas=baked.atlas;
-const {sources,rooms,fixtureData,primaryOffset,extraOffset}=chamberLight(new Map());
+const {sources,rooms,fixtureData,primaryOffset,extraOffset,texture,depthRow}=chamberLight(new Map(),atlas);
 // Every direct emitter has a transfer channel, including garden lanterns,
 // the Book passage and positions sampled along the moving aperture's orbit.
 const fixed=baked.channels.filter(c=>c.id>=0);
 assert.deepEqual(fixed.map(c=>c.id),sources.map((_,i)=>i));
 for(const c of baked.channels) assert.ok(c.values.length,'No reflected light from source '+c.id+' at '+c.point.toArray());
-for(const record of localLampRecords(atlas).records)
+const native=localLampRecords(atlas);
+for(const record of native.records)
 	assert.ok(baked.channels.some(c=>c.id<0 && c.point.distanceToSquared(record.point)<1e-8),'Missing native diffuse channel');
-function blocked(lamp,dx,dy,dz,bit=lamp) {
-	const [east,height,north]=sources[lamp];
-	const x=Math.floor((east+dx-g.west)*g.scale);
-	const y=Math.floor((height+dy-g.bottom)*g.scale);
-	const z=Math.floor((north+dz-g.south)*g.scale);
-	let record=(x>>2)+g.columns*((y>>2)+g.levels*(z>>2));
-	const head=atlas[record];
-	if(head<0) record=-head+(x&3)+4*(y&3)+16*(z&3);
-	return !!(atlas[record] & (1<<bit));
+assert.equal(native.fixed,sources.length);
+// Verify the actual shader upload, including metadata offsets. Accidentally
+// converting integer words to floats here destroys inverse depths.
+const start=depthRow*texture.image.width*4;
+const planes=texture.image.data.subarray(start,start+native.planes.length);
+assert.ok(planes.every((v,i)=>v===native.planes[i]),'Projection changed during GPU upload');
+for(const channel of baked.channels.filter(c=>c.id===-1 || c.id===-2))
+	assert.ok(native.records.some(r=>r.point.distanceToSquared(channel.point)<1e-8),'Missing native direct projection');
+function depthAt(index,x,y) {
+	const u=(x+.5)*2/lampMapSize-1,v=(y+.5)*2/lampMapSize-1,z=1-Math.abs(u)-Math.abs(v);
+	const length=z<0 ? Math.hypot(1-Math.abs(v),1-Math.abs(u),z) : Math.hypot(u,v,z);
+	return length/sampleShadow(planes,planes[index],lampMapSize,x,y);
 }
-// Check actual receiver masks for every source. Restrict shared bits to
-// their owning chamber so a neighbouring lamp cannot make the test pass.
+for(let i=0;i<native.fixed+native.records.length;i++) {
+	assert.ok(planes[i]>=planes[0] && planes[i]<planes.length && (!i || planes[i]>planes[i-1]));
+	let near=Infinity,far=0;
+	for(let y=0;y<lampMapSize;y++) for(let x=0;x<lampMapSize;x++) {
+		const d=depthAt(i,x,y);
+		near=Math.min(near,d);far=Math.max(far,d);
+	}
+	assert.ok(near>0 && near<lampRange && far>.45 && far<=lampRange*1.006,
+		'Invalid angular coverage for lamp '+i+' ('+near+', '+far+')');
+}
+function blocked(lamp,dx,dy,dz) {
+	const length=Math.abs(dx)+Math.abs(dy)+Math.abs(dz);
+	let x=dx/length,y=dy/length;
+	if(dz<0) [x,y]=[(1-Math.abs(y))*Math.sign(x || 1),(1-Math.abs(x))*Math.sign(y || 1)];
+	const pixel=v=>Math.min(lampMapSize-1,Math.floor((v+1)*.5*lampMapSize));
+	return depthAt(lamp,pixel(x),pixel(y))+.006<Math.hypot(dx,dy,dz);
+}
+// Check both sides of the projected silhouettes in the owning room.
 for(const [index,[x,y,z]] of sources.entries()) {
 	const room=index<primaryOffset ? undefined : index<extraOffset ? rooms[index-primaryOffset] :
 		rooms.find(r=>index-extraOffset>=r[14] && index-extraOffset<r[15]);
-	const bit=index<primaryOffset ? index : index<extraOffset ? primaryOffset : primaryOffset+1+index-extraOffset-room[14];
 	const visibility=new Set();
 	for(let dy=-4;dy<=4;dy+=.5) for(let dx=-2;dx<=2;dx+=.5) for(let dz=-2;dz<=2;dz+=.5) {
 		if(!dx && !dy && !dz) continue;
 		const east=x+dx,height=y+dy,north=z+dz;
-		if(east<g.west || east>=g.west+4*g.columns/g.scale || height<g.bottom ||
-			height>=g.bottom+4*g.levels/g.scale || north<g.south || north>=g.south+4*g.rows/g.scale) continue;
 		if(room && (east<room[0] || east>=room[2] || north<room[1]-(room[7]===1 ? 3 : 0) ||
 			north>=room[3] || height<room[4] || height>=room[5])) continue;
-		visibility.add(blocked(index,dx,dy,dz,bit));
+		visibility.add(blocked(index,dx,dy,dz));
 	}
 	assert.equal(visibility.size,2,'Expected both illuminated and shadowed receivers for source '+index);
 }
@@ -186,7 +203,7 @@ const hall=rooms.find(r=>r[7]===1);
 const tableSlots=[];
 for(let i=hall[14];i<hall[15];i++) if(fixtureData[4*i+3]===6) tableSlots.push(i);
 assert.equal(tableSlots.length,2);
-for(const [index,i] of tableSlots.entries()) assert.equal(blocked(extraOffset+i,index===0 ? .5 : -.5,0,0,primaryOffset+1+i-hall[14]),false);
+for(const [index,i] of tableSlots.entries()) assert.equal(blocked(extraOffset+i,index===0 ? .5 : -.5,0,0),false);
 assert.ok(tableLampPower(0)>tableLampPower(1)*.5 && tableLampPower(0)<tableLampPower(1));
 assert.equal(tableLampPower(0),tableLampPower(.2));
 
@@ -197,8 +214,8 @@ for(const name of ['Book passage','Landing']) {
 	const room=rooms.findIndex(r=>r[0]===west && r[1]===south && r[4]===storey);
 	assert.ok(room>=0,name);
 	const lamp=primaryOffset+room;
-	for(const lateral of [.5,1]) assert.equal(blocked(lamp,lateral,.093,0,primaryOffset),false,name+' ceiling');
-	assert.equal(blocked(lamp,0,.15,0,primaryOffset),true,name+' cap');
+	for(const lateral of [.5,1]) assert.equal(blocked(lamp,lateral,.093,0),false,name+' ceiling');
+	assert.equal(blocked(lamp,0,.15,0),true,name+' cap');
 }
 
 // The main pendant sees the top of the stair flight. A receiver below the
@@ -208,8 +225,8 @@ const stair=rooms.findIndex(room=>room[0]===west && room[1]===south && room[4]==
 assert.ok(stair>=0);
 const [east,height,north]=sources[primaryOffset+stair];
 const across=stairApproach-east;
-assert.equal(blocked(primaryOffset+stair,across,stairBalconyHeight+.35-height,0,primaryOffset),false);
-assert.equal(blocked(primaryOffset+stair,across,1.2-height,0,primaryOffset),true);
+assert.equal(blocked(primaryOffset+stair,across,stairBalconyHeight+.35-height,0),false);
+assert.equal(blocked(primaryOffset+stair,across,1.2-height,0),true);
 
 // Light must escape both opal globes and wash across both basins. The
 // fixed pipework below the far bracket interrupts its downward light.
@@ -217,12 +234,11 @@ const washrooms=rooms.filter(room=>room[7]===-4);
 assert.equal(washrooms.length,2);
 for(const room of washrooms) {
 	const pendant=primaryOffset+rooms.indexOf(room);
-	assert.equal(blocked(pendant,0,-0.6,0,primaryOffset),false);
+	assert.equal(blocked(pendant,0,-0.6,0),false);
 	for(let i=room[14];i<room[15];i++) {
-		const bit=primaryOffset+1+i-room[14];
-		assert.equal(blocked(extraOffset+i,-0.4,0,0,bit),false);
+		assert.equal(blocked(extraOffset+i,-0.4,0,0),false);
 	}
-	assert.equal(blocked(extraOffset+room[14]+1,0,-0.3,0,primaryOffset+2),true);
+	assert.equal(blocked(extraOffset+room[14]+1,0,-0.3,0),true);
 }
 
 // The undercroft is lit by a finite diffuse return. It must not inherit
@@ -279,11 +295,10 @@ assertCovered('Attic bathroom',bath.plan.east,bath.floorHeight+bath.height,bath.
 const bulbs=Array.from({length:hall[15]-hall[14]},(_,j)=>hall[14]+j).filter(i=>fixtureData[4*i+3]===7);
 assert.equal(bulbs.length,2);
 for(const bulb of bulbs) {
-	const bit=primaryOffset+1+bulb-hall[14];
 	// The socket occludes the vertical ray. Light reaches the table past
 	// either side of the socket through the lantern glazing.
-	assert.equal(blocked(extraOffset+bulb,0,-1.34,0,bit),true);
-	for(const dz of [-1,1]) assert.equal(blocked(extraOffset+bulb,0,-1.34,dz,bit),false);
+	assert.equal(blocked(extraOffset+bulb,0,-1.34,0),true);
+	for(const dz of [-1,1]) assert.equal(blocked(extraOffset+bulb,0,-1.34,dz),false);
 }
 assert.ok(sampleRoom(18,1,3).bounce>0,'The projecting bay must receive a diffuse return');
 const under=sampleRoom(stairApproach,1.2,north);
@@ -294,10 +309,7 @@ assert.ok(under.sky<beside.sky,'The balcony should screen more sky than the open
 // Each stairwell must have penumbrae and fine shadow detail within the
 // footprint of one coarse cell. Read the actual records served to the GPU.
 assert.ok(1/stairWallScale<=.0125,'Stair shadows need a sample at least every 12.5 mm');
-const wallFormat=stairLightingFormat(atlas);
-assert.ok(wallFormat.raw);
-assert.ok(wallFormat.mesh);
-const mesh=new Float32Array(atlas.buffer,atlas.byteOffset+4*(atlas.length-field.length-wallFormat.total),wallFormat.total-2);
+const mesh=texture.image.data.subarray(start+surfaceOffset(atlas),start+atlas.length-field.length-2);
 for(const room of ['Stair','Back stair']){
 	const values=new Set();
 	let subcellChanges=0;
@@ -309,7 +321,7 @@ for(const room of ['Stair','Back stair']){
 			const value=sampleShadow(mesh,base,wall.width,x,y);
 			assert.ok(value>=0 && Number.isFinite(value));
 			if(value>0 && values.size<4096) values.add(value);
-			if(x%(stairWallScale/g.scale)!==0 && value!==last) subcellChanges++;
+			if(x%Math.round(stairWallScale*.125)!==0 && value!==last) subcellChanges++;
 			last=value;
 		}
 	}
@@ -323,6 +335,13 @@ for(const [index,{width,height,centre,scale}] of tableCharts.entries()) {
 	assert.ok(lamp>=extraOffset);
 	assert.ok(sample(.225,0)>0 || sample(-.225,0)>0);
 	if(fixtureData[4*(lamp-extraOffset)+3]===3) {
+		// The shade transmission already accounts for its binding. A second
+		// point-source shadow would draw a black ring across the plaster.
+		for(const sign of [-1,1]) {
+			const radius=tableShade.diameter*tableShade.bottomRatio;
+			assert.equal(blocked(lamp,sign*radius*1.25,-tableShade.height*.625,0),false,
+				'The shade binding casts a second shadow');
+		}
 		assert.equal(sample(0,0),0,'The lamp foot should occlude its bulb');
 		assert.ok(sample(.225,0)>0 && sample(-.225,0)>0,'Light should reach both sides of the lamp');
 	}
@@ -330,20 +349,10 @@ for(const [index,{width,height,centre,scale}] of tableCharts.entries()) {
 
 // Native point and spot lobes at the grate share the same depth map. The
 // masonry must block the rear hemisphere while the open mouth lights the rug.
-const native=localLampRecords(atlas);
-for(const record of native.records) {
-	const wordsPerMap=lampMapSize**2/2, start=native.offset+record.index*wordsPerMap;
-	const map=atlas.subarray(start,start+wordsPerMap);
-	assert.ok(map.some(pair=>(pair&4095)<4095 || (pair>>>12)<4095),'No occluder at '+record.point.toArray());
-	assert.ok(map.some(pair=>Math.max(pair&4095,pair>>>12)*lampRange/4095>.45),
-		'All shadow rays terminate within the fitting at '+record.point.toArray());
-}
 const grate=native.records.find(r=>Math.abs(r.point.x-chimneyBreast.x)<.01 && r.point.y<.30 && r.point.z>shell.north-.5);
 assert.ok(grate,'Missing firelight bake');
 function lampDepth(x,y,record=grate){
-	const pixel=x+y*lampMapSize;
-	const packed=atlas[native.offset+record.index*lampMapSize**2/2+(pixel>>1)];
-	return ((packed>>((pixel%2)*12))&4095)*lampRange/4095;
+	return depthAt(native.fixed+record.index,x,y);
 }
 for(const x of [lampMapSize/2-1,lampMapSize/2]) for(const y of [lampMapSize/2-1,lampMapSize/2]){
 	const depth=lampDepth(x,y);
@@ -369,6 +378,7 @@ assert.equal(native.records.filter(r=>r.orbit).length,orbitSamples);
 		const forward=siteToStudy(fire.spill.target.getWorldPosition(new Vector3())).sub(origin).setY(0).normalize();
 		const side=new Vector3(forward.z,0,-forward.x);
 		function depth(direction) {
+			direction.x=-direction.x;
 			direction.divideScalar(Math.abs(direction.x)+Math.abs(direction.y)+Math.abs(direction.z));
 			let {x,y}=direction;
 			if(direction.z<0) [x,y]=[(1-Math.abs(y))*Math.sign(x || 1),(1-Math.abs(x))*Math.sign(y || 1)];

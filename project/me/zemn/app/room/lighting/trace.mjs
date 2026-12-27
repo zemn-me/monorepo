@@ -1,22 +1,23 @@
+import { lampMapSize, lampRange } from '../client/lightmap-codec.js';
 import assert from 'node:assert/strict';
 import { buildEstateLanterns, estateLamps } from '../client/estate-lanterns.js';
 import { closeSync, openSync, readFileSync, writeFileSync, writeSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import sharp from 'sharp';
-import { lampRange, orbitSamples } from '../client/baked-local-lights.js';
+import { orbitSamples } from '../client/baked-local-lights.js';
 import { buildStudyFittings } from '../client/study-fittings.js';
 import { gallerySubjects } from '../client/seasonal-gallery.js';
 import { buildObservatory } from '../client/observatory.js';
 import { bakeLampDepth } from './trace/lamp-depth.js';
 import { estateHeight } from '../client/estate-height.js';
 import { onEstate, fromEstate, siteYaw } from '../client/estate-site.js';
-import { compressLighting, bakeRoomReturn, checkEmitterClearance, diffuseFittings } from './diffuse.mjs';
+import { compressLighting, encodeSurface, bakeRoomReturn, checkEmitterClearance, diffuseFittings } from './diffuse.mjs';
 // Build the same fixed architecture as the house renderer in site coordinates.
 import * as T from 'three';
-import { bakeFixtureVisibility,fixtureTracer } from './baker/visibility.mjs';
+import { fixtureTracer } from './baker/visibility.mjs';
 import { buildBathroom } from '../client/bathroom.js';
 import { buildGardenEntrance, footOfSteps } from '../client/garden-entrance.js';
-import { chamberLight, roofLamps, fixtureGrid, diffuseGrid, stairWalls, stairWallScale, tableCharts, skyDirections } from '../client/house-lighting.js';
+import { chamberLight, roofLamps, diffuseGrid, stairWalls, stairWallScale, tableCharts, skyDirections } from '../client/house-lighting.js';
 import { buildArchitecture } from '../client/architecture.js';
 import { createSceneWorkshop } from '../client/scene-workshop.js';
 import { groundFloor, libraryPoint, placeAroundStudy, houseOrigin, studySite, studyYaw, storey } from '../client/country-house-plan.js';
@@ -57,17 +58,6 @@ const baths=[true,false].map(full=>buildBathroom(bathroomWorkshop,null,full));
 scene.add(washrooms);
 const lighting=chamberLight(interior.windows);
 const {sources,rooms,primaryOffset,extraOffset,windowData,fixtureData}=lighting;
-const spans=[],bits=sources.map((_,i)=>i);
-for(const [r,room] of rooms.entries()) {
-	const bounds=[room[0],room[4],room[1]-(room[7]===1 ? 3 : 0),
-		room[2],room[5],room[3]];
-	spans[primaryOffset+r]=bounds;
-	bits[primaryOffset+r]=primaryOffset;
-	for(let i=room[14];i<room[15];i++) {
-		spans[extraOffset+i]=bounds;
-		bits[extraOffset+i]=primaryOffset+1+i-room[14];
-	}
-}
 const observatory=buildObservatory(modellingWorkshop(scene));
 // The ground is a reflector and an occluder for outdoor lanterns. Sample the
 // same graded terrain used by the pasture mesh in the viewer.
@@ -253,16 +243,26 @@ if(mode==='--cycles-return') {
 	process.exit(0);
 }
 checkEmitterClearance(lampTracer,diffuseLights);
-const tracer=lampTracer;
-process.stdout.write(bakeFixtureVisibility({tracer,grid:fixtureGrid,sources,bits,spans}));
+// All local emitters use the same light-space triangle atlas. Native
+// point and spot lobes at a common position share a single projection.
+const origins=sources.map(p=>new T.Vector3().fromArray(p));
 const metadata=[];
-for(const {source,orbit} of emitters){
+for(const {source,orbit} of emitters) {
 	metadata.push(...source.toArray().map(v=>Math.round(v*1000)),Number(orbit));
-	const origin=new T.Vector3(studySite.z-houseOrigin.z-source.x,source.y+storey,source.z+studySite.x-houseOrigin.x);
-	process.stdout.write(bakeLampDepth(direction=>{
-		direction.x=-direction.x;
+	origins.push(gridPoint(source));
+}
+const offsets=new Float32Array(origins.length);
+let words=offsets.length;
+const planes=origins.map((origin,i)=>{
+	const raw=bakeLampDepth(direction=>{
 		const hit=lampTracer.surface(origin,direction,lampRange);
 		return hit ? origin.distanceTo(hit.point) : lampRange;
-	}));
-}
-process.stdout.write(Buffer.from(new Int32Array([...metadata,emitters.length]).buffer));
+	});
+	offsets[i]=words;
+	const plane=encodeSurface(raw,0,lampMapSize,lampMapSize,1);
+	words+=plane.length;
+	return plane;
+});
+if(words>=2**24) throw Error('Lamp atlas exceeds exact shader addressing');
+for(const block of [offsets,...planes,new Int32Array([...metadata,emitters.length,sources.length])])
+	process.stdout.write(Buffer.from(block.buffer));

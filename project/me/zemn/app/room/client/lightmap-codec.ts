@@ -3,6 +3,7 @@
 export const lightmapVersion = 0x4c4d5032;
 
 export const patchSize=8;
+export const lampMapSize=256, lampRange=32;
 
 export function trianglePair(a:number,b:number,c:number,d:number,u:number,v:number) {
 	return Math.fround(u>=v ? a+(b-a)*u+(d-b)*v : a+(c-a)*v+(d-c)*u);

@@ -1,7 +1,7 @@
 import { electricFittings } from './period-bulbs.js';
 import * as T from 'three';
 
-import { houseOrigin, axis, mainStair, gardenFront, libraryPoint, porch, terraceWindow } from './country-house-plan.js';
+import { axis, mainStair, gardenFront, libraryPoint, porch, terraceWindow } from './country-house-plan.js';
 import { fromEstate } from './estate-site.js';
 import { batchRigidParts } from './rigid-parts.js';
 
@@ -78,50 +78,30 @@ export function buildEstateLanterns(building:T.Group) {
 // A wall bracket only illuminates the side of the wall it is mounted on.
 // Terrain materials reserve their fragment texture units for surveyed imagery,
 // normal maps and sun shadows. Sample lamp visibility on terrain vertices.
-export const terrainVisibility='varying vec4 groundLampMask[3];\n';
-export function shadeTerrain(mesh:T.Mesh, masks:Int32Array|undefined,
-	grid:{west:number;bottom:number;south:number;scale:number;columns:number;levels:number;rows:number}) {
-	const vertices=mesh.geometry.getAttribute('position');
-	const attributes=Array.from({length:3},()=>new Uint8Array(vertices.count*4).fill(255));
-	const point=new T.Vector3();
-	mesh.updateWorldMatrix(true,false);
-	for(let i=0;masks && i<vertices.count;i++) {
-		point.fromBufferAttribute(vertices,i).applyMatrix4(mesh.matrixWorld);
-		const site=fromEstate(point.x,point.z);
-		const x=Math.floor((site.z-houseOrigin.z-grid.west)*grid.scale);
-		const y=Math.floor((point.y+0.08-grid.bottom)*grid.scale);
-		const z=Math.floor((site.x-houseOrigin.x-grid.south)*grid.scale);
-		if(x<0 || y<0 || z<0 || x>=grid.columns*4 || y>=grid.levels*4 || z>=grid.rows*4) continue;
-		let index=(x>>2)+grid.columns*((y>>2)+grid.levels*(z>>2));
-		const head=masks[index]!;
-		if(head<0) index=-head+(x&3)+4*(y&3)+16*(z&3);
-		const bits=masks[index]!;
-		for(let lamp=0;lamp<estateLamps.length;lamp++)
-			if(bits & (1<<lamp)) attributes[lamp>>2]![4*i+(lamp&3)]=0;
-	}
-	for(const [index,mask] of attributes.entries())
-		mesh.geometry.setAttribute('lampMask'+index,new T.Uint8BufferAttribute(mask,4,true));
-}
-
+export const terrainVisibility=`varying vec4 groundLampMask[${Math.ceil(estateLamps.length/4)}];\n`;
+const lanternPositions=`const vec3 lanterns[${estateLamps.length}]=vec3[](
+	${estateLamps.map(({x,y,z})=>`vec3(${x.toFixed(4)},${y.toFixed(4)},${z.toFixed(4)})`).join(',')});`;
+export const terrainShadowVertex=`
+	${lanternPositions}
+	for(int i=0;i<${estateLamps.length};i++){
+		vec3 ray=site.zyx-lanterns[i].zyx;
+		groundLampMask[i/4][i%4]=dot(ray,ray)<7.2*7.2 ? fixtureVisibility(i,ray,vec3(0.,1.,0.)) : 1.;
+	}`;
 export const lanternLight=(terrain:boolean)=>`
 uniform float estatePower;
-float lanternFalloff(vec3 p,vec3 n,vec3 source,float visible) {
-	vec3 delta=source-p;
-	float d2=dot(delta,delta);
-	if(d2>49.) return 0.;
-	// Shadow rays and their receivers share east, height, north coordinates.
-
-	float cosine=max(0.,dot(delta,n)*inversesqrt(max(0.001,d2)));
-	float shade=smoothstep(-1.15,0.35,delta.y);
-	return visible*(0.04+cosine)*shade*(1.-smoothstep(20.,49.,d2))/(0.49+d2);
-}
 vec3 estateLight(vec3 p,vec3 n) {
 	if(estatePower==0.) return vec3(0.);
+	${lanternPositions}
 	float flux=0.;
-	${terrain ? '' : `FixtureShadow mask=blockedFixtures(vec3(p.z-(${houseOrigin.z}),p.y,p.x-(${houseOrigin.x}))+0.08*n.zyx,n.zyx);`}
-	${estateLamps.map(({x,y,z},i)=>
-		`flux+=lanternFalloff(p,n,vec3(${x.toFixed(3)},${y.toFixed(3)},${z.toFixed(3)}),${terrain ? `groundLampMask[${Math.floor(i/4)}][${i%4}]` : `fixtureVisibility(mask,${i})`});`
-	).join('\n')}
+	for(int i=0;i<${estateLamps.length};i++){
+		vec3 delta=lanterns[i]-p;
+		float d2=dot(delta,delta);
+		if(d2>49.) continue;
+		float visible=${terrain ? 'groundLampMask[i/4][i%4]' : 'fixtureVisibility(i,-delta.zyx,n.zyx)'};
+		float cosine=max(0.,dot(delta,n)*inversesqrt(max(0.001,d2)));
+		float shade=smoothstep(-1.15,0.35,delta.y);
+		flux+=visible*(0.04+cosine)*shade*(1.-smoothstep(20.,49.,d2))/(0.49+d2);
+	}
 	return vec3(1.,0.54,0.23)*${electricFittings.lantern.intensity.toFixed(4)}*flux;
 }
 `;
