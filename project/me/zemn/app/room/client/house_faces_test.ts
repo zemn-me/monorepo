@@ -39,7 +39,7 @@ import { expect, jest, test } from '@jest/globals';
 import * as T from 'three';
 import { createSceneWorkshop, type SceneWorkshop } from './scene-workshop.js';
 import { buildSashWindow } from './sash-window.js';
-import { blocksFootprint, bureauX, bureauZ, chimneyBreast, flue, floorMaterialAt, hearthRug, shell, studyWindows } from './room-dimensions.js';
+import { partitionThickness, blocksFootprint, bureauX, bureauZ, chimneyBreast, flue, floorMaterialAt, hearthRug, shell, studyWindows } from './room-dimensions.js';
 import { buildWritingTable } from './writing-table.js';
 import { buildHearth, hearthFootprint } from './hearth.js';
 import { buildClock } from './clock.js';
@@ -2306,6 +2306,51 @@ test('the brass hinge faces stand clear of the oak on every room door',()=>{
 		}
 	});
 	expect(count).toBeGreaterThan(30);
+});
+
+test('solid furniture stays behind the far face of shared room partitions',()=>{
+	const grounds=new T.Group();
+	buildGardenEntrance(grounds,-.78);
+	const instance=new T.Matrix4(),bounds=new T.Box3();
+	let corridorParts=0;
+	for(const plan of occupiedFloors) {
+		const walls=partitions(plan);
+		for(const [name,w,s] of plan.rooms) {
+			const room=grounds.getObjectByName(name+' furnishings');
+			if(!room) continue;
+			const adjoining=walls.filter(({a,b})=>(a===name || b===name) &&
+				!(a==='Stair' && b==='Hall')); // Open stone arcade
+			room.traverse(mesh=>{
+				if(!(mesh instanceof T.InstancedMesh)) return;
+				const materials=Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+				if(materials.every(m=>m.transparent)) return;
+				if(name==='Corridor') corridorParts+=mesh.count;
+				// Work in room space even for batches whose world transforms
+				// are deferred until visible. Local X points west.
+				const transform=new T.Matrix4();
+				for(let part:T.Object3D=mesh;part!==room;part=part.parent!) {
+					if(part.matrixAutoUpdate) part.updateMatrix();
+					transform.premultiply(part.matrix);
+				}
+				const shape=mesh.geometry;
+				if(!shape.boundingBox) shape.computeBoundingBox();
+				for(let i=0;i<mesh.count;i++) {
+					mesh.getMatrixAt(i,instance);
+					bounds.copy(shape.boundingBox!).applyMatrix4(instance.premultiply(transform));
+					for(const {vertical,line,low,high} of adjoining) {
+						const min=vertical ? s+bounds.min.z : w-bounds.max.x;
+						const max=vertical ? s+bounds.max.z : w-bounds.min.x;
+						if(min>=high || max<=low) continue;
+						const over=vertical ? (line===w ? bounds.max.x : w-bounds.min.x-line)
+							: (line===s ? -bounds.min.z : s+bounds.max.z-line);
+						if(over>partitionThickness/2+.0001)
+							throw Error(name+' furniture crosses wall at '+line+' by '+(over-partitionThickness/2).toFixed(3)+' m');
+					}
+				}
+			});
+		}
+	}
+	expect(corridorParts).toBeGreaterThan(0);
 });
 
 test('the Great Hall rugs leave bare boards in front of the hearth',()=>{

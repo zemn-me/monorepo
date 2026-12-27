@@ -1823,8 +1823,12 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 						// A trestle table below the landscape holds the entrance folio.
 						against(18-w,.44,0,()=>{
 							part(oak,0,.775,0,1.34,.052,.56,eased);
+							// Cross the legs along the long edge of the top. Include
+							// the rotated foot width in the floor-to-apron height.
+							const height=.775-.052/2,angle=.90,legWidth=.078;
+							const length=(height-legWidth*Math.sin(angle))/Math.cos(angle);
 							for(const z of [-.19,.19]) for(const hand of [-1,1])
-								part(walnut,0,.376,z,.078,1.18,.068,eased,0,0,hand*.90);
+								part(walnut,0,height/2,z,legWidth,length,.068,eased,0,hand*angle);
 							part(oak,0,.374,0,.095,.093,.465,eased);
 							part(claret,.17,.819,.015,.39,.036,.28,eased,-.09);
 						});
