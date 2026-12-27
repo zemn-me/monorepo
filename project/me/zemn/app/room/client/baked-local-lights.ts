@@ -3,7 +3,7 @@ export const orbitSamples=12;
 
 import * as T from 'three';
 import { studyReflectionGLSL } from './room-dimensions.js';
-import { fromStudy, storey, houseOrigin, surveyGLSL } from './country-house-plan.js';
+import { studySite, fromStudy, storey, houseOrigin, surveyGLSL } from './country-house-plan.js';
 import { diffuseTransportShader, diffuseGrid, diffuseSliceRows, diffuseTexel, surfaceOffset, skyDirections, beamWeights } from './house-lighting.js';
 
 // Reconstruct scene-linear radiance once at load. Only the sum for
@@ -225,6 +225,13 @@ export function installLocalLampBake(renderer:T.WebGLRenderer,scene:T.Scene,atla
 		vec3 ray=(receiver-source)*mat3(viewMatrix);
 		vec3 normal=cross(dFdx(receiver),dFdy(receiver))*mat3(viewMatrix);
 		normal*=inversesqrt(max(dot(normal,normal),1.e-30));
+		vec3 world=cameraPosition+receiver*mat3(viewMatrix);
+		vec3 p=vec3(${(studySite.z-houseOrigin.z).toFixed(6)}-world.x,world.y+${storey.toFixed(6)},world.z+(${(studySite.x-houseOrigin.x).toFixed(6)}));
+		float direct=receiverRadiance(${fixed}+lamp,p,vec3(-normal.x,normal.yz));
+		// Three applies the cosine and inverse-square terms after this
+		// lookup. Divide them out once for a baked unit point source.
+		float cosine=dot(-normalize(ray),normal);
+		if(direct>=0. && cosine>.001) return direct*3.14159265*dot(ray,ray)/cosine;
 		return fixtureVisibility(${fixed}+lamp,vec3(-ray.x,ray.yz),vec3(-normal.x,normal.yz));
 	}`;
 	// Catalogue cutoffs have exactly zero flux beyond their radius. Reject
@@ -280,7 +287,7 @@ export function installLocalLampBake(renderer:T.WebGLRenderer,scene:T.Scene,atla
 				program.fragmentShader=program.fragmentShader.replace('#include <envmap_physical_pars_fragment>',studyReflectionGLSL+'\n'+radiance);
 			program.uniforms.houseApertures={value:atlas};
 			if(!program.fragmentShader.includes('vec4 roomTransport(') && !program.fragmentShader.includes('terrainReturn')) {
-				const transport=diffuseTransportShader(row,true,atlas.magFilter===T.LinearFilter,!!atlas.userData.slots);
+				const transport=diffuseTransportShader(row,true,atlas.magFilter===T.LinearFilter,!!(atlas.userData.slots || atlas.userData.receiverSlots));
 				program.fragmentShader=transport+'\n'+program.fragmentShader.replace('#include <lights_fragment_maps>',`
 					#include <lights_fragment_maps>
 					vec3 bounceWorld=cameraPosition-vViewPosition*mat3(viewMatrix);
@@ -313,9 +320,9 @@ export type SurfaceMaps = readonly {centre: readonly number[], url: string}[];
 // Keep the all-house triangle bake resident. Stream the nearest powered
 // sources into spare rows of the same texture, without consuming a sampler.
 export function streamSurfaceMaps(atlas:T.DataTexture,maps:SurfaceMaps|undefined,
-	depths:Int32Array,scene:T.Scene,fixturePower:(index:number)=>number,signal:AbortSignal) {
+	depths:Int32Array,scene:T.Scene,fixturePower:(index:number)=>number,signal:AbortSignal,receiverIndex?:string) {
 	const slots:number=atlas.userData.slots;
-	if(!slots || !maps) return;
+	if(!maps || (!slots && !atlas.userData.receiverSlots)) return;
 	const {fixed,records}=localLampRecords(depths);
 	if(maps.length!==fixed+records.length) throw Error('Incomplete Cycles surface manifest');
 	const native:(T.Light & {lightBakeIndex:number})[]=[];
@@ -323,6 +330,8 @@ export function streamSurfaceMaps(atlas:T.DataTexture,maps:SurfaceMaps|undefined
 		if(part instanceof T.Light && 'lightBakeIndex' in part && typeof part.lightBakeIndex==='number')
 			native.push(part as T.Light & {lightBakeIndex:number});
 	});
+	const receivers=streamReceivers(atlas,receiverIndex,signal,i=>i<fixed ? fixturePower(i)>0 :
+		native.some(l=>l.visible && l.intensity>0 && fixed+l.lightBakeIndex===i));
 	const stride=4096,rows=512,header=(atlas.image.height-1)*stride;
 	const data=atlas.image.data as Float32Array;
 	const resident=Array<number>(slots).fill(-1),retry=new Map<number,number>();
@@ -333,6 +342,8 @@ export function streamSurfaceMaps(atlas:T.DataTexture,maps:SurfaceMaps|undefined
 	}
 	return (eye:T.Vector3,now:number)=>{
 		if(signal.aborted) return;
+		receivers?.(eye,now);
+		if(!slots) return;
 		if(pending) {
 			const {lamp,slot,pixels,row}=pending;
 			const start=atlas.userData.base+slot*rows;
@@ -375,5 +386,103 @@ export function streamSurfaceMaps(atlas:T.DataTexture,maps:SurfaceMaps|undefined
 				retry.set(lamp,performance.now()+60000);
 			}
 		}).finally(()=>{busy=false;});
+	};
+}
+
+type Sector=[number,number,number,string];
+type ReceiverPage=[number,number,number,number,number,number,string];
+
+// Keep a separate directory for surface radiance. A missing entry leaves
+// the projected shadow in use until the matching page has arrived.
+export function streamReceivers(atlas:T.DataTexture,index:string|undefined,signal:AbortSignal,
+	powered:(lamp:number)=>boolean) {
+	const slots:number=atlas.userData.receiverSlots,base:number=atlas.userData.receiverBase;
+	if(!index || !slots) return;
+	// Identical bytes can serve different lamps or cells. Keep their
+	// directory entries distinct even when the asset URL is shared.
+	const id=(p:ReceiverPage)=>p.slice(0,5).join('/');
+	const resident=new Map<string,{slot:number,page:ReceiverPage,size:number}>();
+	const data=atlas.image.data as Float32Array;
+	const stride=4096,header=(atlas.image.height-2)*stride;
+	const sectors=new Map<string,ReceiverPage[]>();
+	let manifest:Sector[]|undefined,next=0;
+	const pending=new Set<string>(),retry=new Map<string,number>();
+	const ready:{page:ReceiverPage,pixels:Float32Array}[]=[];
+	let wanted=new Set<string>();
+	function load(url:string,read:(response:Response)=>Promise<void>) {
+		if(pending.has(url) || performance.now()<(retry.get(url)??0)) return;
+		pending.add(url);
+		void fetch(url,{signal,priority:'low'}).then(response=>{
+			if(!response.ok) throw Error('Receiver load failed '+response.status);
+			return read(response);
+		}).catch(error=>{
+			if(!signal.aborted) {
+				console.warn('Using projected shadows',error);
+				retry.set(url,performance.now()+60000);
+			}
+		}).finally(()=>pending.delete(url));
+	}
+	function install(page:ReceiverPage,pixels:Float32Array) {
+		let slot=resident.size;
+		if(slot===slots) {
+			const old=[...resident].find(([url])=>!wanted.has(url));
+			if(!old) return;
+			slot=old[1].slot;
+			resident.delete(old[0]);
+		}
+		const start=(base+16*slot)*stride;
+		data.set(pixels,start);
+		for(let i=0;i<pixels.length;i+=stride) atlas.addUpdateRange(start+i,Math.min(stride,pixels.length-i));
+		resident.set(id(page),{slot,page,size:pixels.length/2});
+		data.fill(0,header,header+stride);
+		for(const {slot,page:[x,y,z,lamp,first,last],size} of resident.values()) {
+			let bucket=(73*x+157*y+307*z+53*lamp)&511;
+			while(data[header+8*bucket+3]) bucket=(bucket+1)&511;
+			data.set([x,y,z,lamp+1,first,last,base+16*slot,size],header+8*bucket);
+		}
+		atlas.addUpdateRange(header,stride);
+		atlas.needsUpdate=true;
+	}
+	return (eye:T.Vector3,now:number)=>{
+		if(signal.aborted) return;
+		if(!manifest) {
+			load(index,async r=>{manifest=await r.json();});
+			return;
+		}
+		const upload=ready.shift();
+		if(upload && wanted.has(id(upload.page))) install(upload.page,upload.pixels);
+		if(now<next) return;
+		next=now+120;
+		const site=fromStudy(eye.x,eye.z);
+		const x=site.z-houseOrigin.z,y=eye.y+storey,z=site.x-houseOrigin.x;
+		const candidates:{page:ReceiverPage,d:number}[]=[];
+		for(const [sx,sy,sz,url] of manifest) {
+			if(Math.hypot(4*sx+2-x,4*sy+2-y,4*sz+2-z)>8) {
+				sectors.delete(url);
+				continue;
+			}
+			const sector=sectors.get(url);
+			if(!sector) {
+				if(pending.size<6) load(url,async r=>{sectors.set(url,await r.json());});
+				continue;
+			}
+			for(const page of sector) {
+				if(!powered(page[3])) continue;
+				const d=Math.hypot(page[0]+.5-x,page[1]+.5-y,page[2]+.5-z);
+				candidates.push({page,d:resident.has(id(page)) ? .85*d : d});
+			}
+		}
+		const near=candidates.sort((a,b)=>a.d-b.d).slice(0,slots);
+		wanted=new Set(near.map(({page})=>id(page)));
+		for(const {page} of near) {
+			if(pending.size+ready.length>=6) break;
+			const url=page[6];
+			if(resident.has(id(page)) || ready.some(r=>id(r.page)===id(page))) continue;
+			load(url,async r=>{
+				const pixels=new Float32Array(await r.arrayBuffer());
+				if(!pixels.length || pixels.length%2 || pixels.length>16*stride) throw Error('Invalid receiver page');
+				if(!signal.aborted) ready.push({page,pixels});
+			});
+		}
 	};
 }

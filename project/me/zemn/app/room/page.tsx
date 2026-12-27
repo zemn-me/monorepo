@@ -1,3 +1,4 @@
+import { receiverIndex } from './lighting/receivers.js';
 import { surfaceMaps } from './lighting/surfaces.js';
 import { type ClientLoaderFunctionArgs, useLoaderData } from 'react-router';
 import { partitionData } from './architecture/assets.js';
@@ -27,7 +28,7 @@ async function prepareRoom(signal: AbortSignal) {
 		import('./client/room-audio.js'),
 	]);
 	signal.throwIfAborted();
-	return { createReadingRoom, createStudyAudio, fixtureDepth, houseBake, surfaceMaps };
+	return { createReadingRoom, createStudyAudio, fixtureDepth, houseBake, receiverIndex, surfaceMaps };
 }
 
 async function readBake(url:string,signal:AbortSignal,priority:RequestPriority='auto') {

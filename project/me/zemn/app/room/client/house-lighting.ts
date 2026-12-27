@@ -280,6 +280,46 @@ export function diffuseTexel(cell:number,firstRow:number) {
 export function diffuseTransportShader(packedRow:number,installed:boolean,filtered=false,streamed=false) {
 	return `
 	uniform highp sampler2D houseApertures;
+	float receiverRadiance(int lamp,vec3 surface,vec3 normal){
+		${streamed ? `ivec3 grid=ivec3(floor(surface*80.));
+		ivec3 cell=ivec3(floor(vec3(grid)/80.));
+		ivec3 local=grid-80*cell;
+		vec3 a=abs(normal);
+		int axis=a.x>=max(a.y,a.z)?0:(a.y>=a.z?1:2);
+		int face=axis*2+(normal[axis]<0.?1:0);
+		int key=local.x+80*(local.y+80*(local.z+80*face));
+		int bucket=(cell.x*73+cell.y*157+cell.z*307+lamp*53)&511;
+		int header=textureSize(houseApertures,0).y-2;
+		for(int i=0;i<512;i++){
+			int col=2*((bucket+i)&511);
+			ivec4 record=ivec4(texelFetch(houseApertures,ivec2(col,header),0));
+			if(record.w==0) break;
+			if(record.w!=lamp+1 || any(notEqual(record.xyz,cell))) continue;
+			ivec4 page=ivec4(texelFetch(houseApertures,ivec2(col+1,header),0));
+			if(key<page.x || key>page.y) continue;
+			// A curved face can cross a voxel corner without its sample
+			// landing there. Search one step along the face normal only.
+			int stepKey=axis==0?1:(axis==1?80:6400);
+			int first=fract(surface[axis]*80.)<.5 ? -1 : 1;
+			for(int j=0;j<3;j++){
+				int offset=j==0 ? 0 : (j==1 ? first : -first);
+				if(local[axis]+offset<0 || local[axis]+offset>=80) continue;
+				int wanted=key+offset*stepKey;
+				int lo=0,hi=page.w;
+				while(lo<hi){
+					int mid=(lo+hi)/2;
+					vec4 pair=texelFetch(houseApertures,ivec2((mid/2)%1024,page.z+mid/2048),0);
+					vec2 samplePair=(mid&1)==0 ? pair.xy : pair.zw;
+					int found=int(samplePair.x);
+					if(found==wanted) return samplePair.y;
+					if(found<wanted) lo=mid+1;
+					else hi=mid;
+				}
+			}
+			break;
+		}` : ''}
+		return -1.;
+	}
 	float shadowRecord(int i){
 		return texelFetch(houseApertures,ivec2((i/4)%1024,${packedRow}+i/4096),0)[i%4];
 	}
@@ -510,8 +550,9 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 	let texture=layout;
 	if(depths) {
 		const width=1024, base=depthRow+Math.ceil(depths.length/(width*4));
-		const slots=Math.max(0,Math.min(6,Math.floor((maxHeight-base-1)/512)));
-		const height=base+(slots ? 1+512*slots : 0);
+		const receiverSlots=Math.max(0,Math.min(128,Math.floor((maxHeight-base-2)/32)));
+		const slots=Math.max(0,Math.min(6,Math.floor((maxHeight-base-2-16*receiverSlots)/512)));
+		const height=base+((slots || receiverSlots) ? 2+512*slots+16*receiverSlots : 0);
 		const packed=new Float32Array(width*height*4);
 		const stride=layout.image.width*4;
 		for(let row=0;row<layout.image.height;row++)
@@ -519,7 +560,7 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 		const offset=width*depthRow*4;
 		packed.set(new Float32Array(depths.buffer,depths.byteOffset,depths.length),offset);
 		texture=new DataTexture(packed,width,height,RGBAFormat,FloatType);
-		texture.userData={depthRow,slots,base};
+		texture.userData={depthRow,slots,base,receiverSlots,receiverBase:base+512*slots};
 		if(filtered) texture.magFilter=texture.minFilter=LinearFilter;
 		texture.needsUpdate=true;
 		layout.dispose();
@@ -540,6 +581,8 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 	const evaluateRoom=`
 			vec4 transport=roomTransport(p);
 			wallLight=stairWallLight(record,p-n*.022,n);
+			float principalDirect=receiverRadiance(${primaryOffset}+(record-${firstRoom})/5,surface,face);
+			if(principalDirect>=0.) wallLight.x=principalDirect*shadingRatio(d,face,n);
 			float principalVisibility=fixtureVisibility(${primaryOffset}+(record-${firstRoom})/5,-d,n);
 			principalFitting=vec4(d,power*principalVisibility);
 			fixtureSpan=ivec2(firstFixture,endFixture);
@@ -590,23 +633,33 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 				vec4 fixture=sourceData(${windowData.length/4}+i);
 				if(fixture.w<0.) continue;
 				vec3 delta=fixture.xyz-p;
+				float radiance=receiverRadiance(${extraOffset}+i,surface,face);
+				${depths ? `if(fixture.w==0. || fixture.w==3. || fixture.w==5. || fixture.w==6.){
+					float fine=tableRadiance(i,p-.022*n,n,fixture.xyz,volume.x);
+					if(fine>=0.) radiance=fine;
+				}` : ''}
+				if(radiance>=0.){
+					float intensity=fixture.w==4. ? power :
+						fixture.w==7. ? ${f(electricFittings.lanternBulb.intensity)} :
+						fixture.w==5. ? ${f(electricFittings.basin.intensity)} :
+						(fixture.w==1. || fixture.w==2.) ? ${f(electricFittings.bracket.intensity)} :
+						fixture.w==0. ? ${f(electricFittings.table.intensity)}*(.17+.83*smoothstep(.04,.34,abs(delta.y))) : tableLampPower(delta);
+					vec3 tint=(fixture.w==1. || fixture.w==2.) ? vec3(1.,.56,.21) :
+						(fixture.w==0. || fixture.w==3. || fixture.w==6.) ? vec3(1.,.61,.28) : vec3(1.,.65,.35);
+					light+=tint*intensity*3.14159265*radiance*shadingRatio(delta,face,n);
+					continue;
+				}
 				float visibility=fixtureVisibility(${extraOffset}+i,-delta,n);
 				if(fixture.w==4.) {
 					light+=visibility*pool(delta,n,${f(lampRadius.pendant)},power);
 				} else if(fixture.w==7.) {
 					light+=visibility*pool(delta,n,${f(lampRadius.bayBulb)},${f(electricFittings.lanternBulb.intensity)});
 				} else if(fixture.w==5.) {
-					${depths ? `float direct=tableRadiance(i,p-.022*n,n,fixture.xyz,volume.x);
-					if(direct>=0.) light+=vec3(1.,.65,.35)*${f(electricFittings.basin.intensity)}*3.14159265*direct;
-					else` : ''}
 					light+=visibility*pool(delta,n,${f(lampRadius.basin)},${f(electricFittings.basin.intensity)});
 				} else if(fixture.w==1. || fixture.w==2.) {
-					light+=${depths ? `wallLight.x>=0. ? vec3(1.,.56,.21)*${f(electricFittings.bracket.intensity)}*3.14159265*wallLight[i-firstFixture+1] : ` : ''}visibility*sconce(delta,n);
+					light+=${depths ? `wallLight.y>=0. ? vec3(1.,.56,.21)*${f(electricFittings.bracket.intensity)}*3.14159265*wallLight[i-firstFixture+1] : ` : ''}visibility*sconce(delta,n);
 				} else {
 					float power=fixture.w==0. ? ${f(electricFittings.table.intensity)}*(.17+.83*smoothstep(.04,.34,abs(delta.y))) : tableLampPower(delta);
-					${depths ? `float direct=tableRadiance(i,p-.022*n,n,fixture.xyz,volume.x);
-					if(direct>=0.) light+=vec3(1.,.61,.28)*power*3.14159265*direct;
-					else` : ''}
 					light+=visibility*taskLight(delta,n,power);
 				}
 			}
@@ -793,6 +846,13 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 	vec3 pool(vec3 d,vec3 n,float radius,float power) {
 		return vec3(1.,0.65,0.35)*power*sphereIrradiance(d,n,radius);
 	}
+	// Cycles sampled the geometric face. Restore smooth shading on
+	// turned wood and ceramic without brightening grazing silhouettes.
+	float shadingRatio(vec3 toLamp,vec3 face,vec3 smoothNormal){
+		vec3 l=normalize(toLamp);
+		float c=dot(face,l);
+		return mix(1.,max(0.,dot(smoothNormal,l))/max(c,.1),smoothstep(.1,.35,c));
+	}
 	vec3 roomLight(vec3 site,vec3 n,vec3 sun,out float beam,out float occlusion,out float wash) {
 		inLibrary=false; hearthShade=1.; pendantPower=0.;
 		hallInterior=false; roofInterior=false; furnishedInterior=false;
@@ -802,6 +862,9 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 		wash=0.; roomSkyFraction=1.; roomExposure=1.;
 		occlusion=1.;
 		vec3 p=vec3(site.z - ${f(houseOrigin.z)},site.y,site.x - ${f(houseOrigin.x)})+n*0.022;
+		vec3 surface=p-.022*n;
+		vec3 face=normalize(cross(dFdx(surface),dFdy(surface)));
+		if(dot(face,n)<0.) face=-face;
 		if(p.y>=${f(attic.floor-0.03)} && p.y<${f(tower.deck-0.04)}) {
 			bool drum=length(p.xz-vec2(${f(tower.east)},${f(tower.north)}))<${f(tower.radius-0.10)};
 			bool passage=abs(p.x-${f(tower.east)})<${f(attic.width/2+0.04)} && p.z>${f(tower.north)} && p.z<${f(bath.south)} && p.y<${f(attic.floor+attic.headroom+0.04)};
@@ -811,7 +874,8 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 				float visibility=roofPower*fixtureVisibility(drum ? ${roofOffset} : ${roofOffset+1},-d,n);
 				principalFitting=vec4(d,visibility*${f(electricFittings.bracket.intensity)});
 				occlusion=.68+.32*smoothstep(0.,.4,p.y-${f(attic.floor)}+abs(n.y));
-				return roomTransport(p).rgb+visibility*sconce(d,n)*(.24+.76*smoothstep(-.15,.19,d.y));
+				float direct=receiverRadiance(drum ? ${roofOffset} : ${roofOffset+1},surface,face);
+				return roomTransport(p).rgb+(direct>=0. ? roofPower*vec3(1.,.56,.21)*${f(electricFittings.bracket.intensity)}*3.14159265*direct : visibility*sconce(d,n))*(.24+.76*smoothstep(-.15,.19,d.y));
 			}
 		}
 		if(p.x<0. || p.x>64. || p.z<0. || p.z>31. || p.y<${f(courtLevel)} || p.y>${f(washroomPlans.bathroom.floorHeight+washroomPlans.bathroom.height+.04)}) return vec3(0.);

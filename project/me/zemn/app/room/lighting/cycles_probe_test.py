@@ -10,7 +10,7 @@ import tempfile
 from pathlib import Path
 
 
-def main(blender, baker, stairs, surfaces):
+def main(blender, baker, stairs, surfaces, receivers):
     # At a unit distance from the plane, a unit-intensity point light gives
     # radiance cos(theta)^3 / pi. Integrating it over this probe's sphere
     # yields 1/8 for white, including the pi factor used by the runtime.
@@ -89,6 +89,38 @@ def main(blender, baker, stairs, surfaces):
         visibility, depth = struct.unpack_from("<ee", payload, 4 * (512 * 2048 + 1536))
         assert abs(depth - 2) < .01 and visibility > .95, (depth, visibility)
         assert struct.unpack_from("<ee", payload, 4 * (512 * 2048 + 512)) == (0, 0)
+        # Two opposing emitters must not share samples through the sheet.
+        # The intervening edge blocks the centre of the extended source
+        # at x=.48 but leaves part of its luminous surface visible.
+        def sheet(left, right, z):
+            points = [(left, .1, z), (right, .1, z), (right, .9, z), (left, .9, z)]
+            return b"".join(struct.pack("<12f", *points[a], *points[b], *points[c], 1, 1, 1)
+                            for a, b, c in [(0, 1, 2), (0, 2, 3)])
+
+        mesh.write_bytes(sheet(.1, .9, .25)+sheet(.1, .5, .75))
+        scene.write_text(json.dumps(dict(projections=[
+            dict(centre=[.5, .5, 1.25], radius=.15),
+            dict(centre=[.5, .5, -.75], radius=0),
+        ])))
+        subprocess.run([blender, "-b", "--factory-startup", "--python-exit-code", "1",
+                        "--python", receivers, "--", scene, mesh, maps, output], check=True)
+
+        def asset(url):
+            data = (maps / Path(url).name).read_bytes()
+            assert hashlib.sha256(data).hexdigest() == Path(url).stem
+            return data
+
+        sectors = json.loads(asset(output.read_text().split('"')[1]))
+        pages = json.loads(asset(sectors[0][-1]))
+        def sample(lamp, x, side):
+            key = x+80*(40+80*(20+80*side))
+            entry = next(page for page in pages if page[3] == lamp and page[4] <= key <= page[5])
+            return dict(struct.iter_unpack("<ff", asset(entry[-1])))[key]
+
+        assert sample(0, 12, 4) == 0
+        assert 0 < sample(0, 38, 4) < sample(0, 58, 4)
+        assert sample(1, 40, 4) == 0
+        assert math.isclose(sample(1, 40, 5), 1/math.pi, rel_tol=.05)
     # The white plane fills almost half the sky at the first probe.
     # Reversing the solar direction must extinguish the reflected light.
     assert len(values) == 4 * 64 * 12

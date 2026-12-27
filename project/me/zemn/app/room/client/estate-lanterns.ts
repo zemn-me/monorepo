@@ -1,7 +1,7 @@
 import { electricFittings } from './period-bulbs.js';
 import * as T from 'three';
 
-import { axis, mainStair, gardenFront, libraryPoint, porch, terraceWindow } from './country-house-plan.js';
+import { houseOrigin, axis, mainStair, gardenFront, libraryPoint, porch, terraceWindow } from './country-house-plan.js';
 import { fromEstate } from './estate-site.js';
 import { batchRigidParts } from './rigid-parts.js';
 
@@ -85,7 +85,10 @@ export const terrainShadowVertex=`
 	${lanternPositions}
 	for(int i=0;i<${estateLamps.length};i++){
 		vec3 ray=site.zyx-lanterns[i].zyx;
-		groundLampMask[i/4][i%4]=dot(ray,ray)<7.2*7.2 ? fixtureVisibility(i,ray,vec3(0.,1.,0.)) : 1.;
+		float direct=receiverRadiance(i,site.zyx-vec3(${houseOrigin.z.toFixed(6)},0.,${houseOrigin.x.toFixed(6)}),vec3(0.,1.,0.));
+		float cosine=max(0.,-ray.y*inversesqrt(max(.001,dot(ray,ray))));
+		groundLampMask[i/4][i%4]=direct>=0. ? 3.14159265*direct :
+			(dot(ray,ray)<7.2*7.2 ? fixtureVisibility(i,ray,vec3(0.,1.,0.)) : 1.)*(.04+cosine)/(.49+dot(ray,ray));
 	}`;
 export const lanternLight=(terrain:boolean)=>`
 uniform float estatePower;
@@ -100,7 +103,9 @@ vec3 estateLight(vec3 p,vec3 n) {
 		float visible=${terrain ? 'groundLampMask[i/4][i%4]' : 'fixtureVisibility(i,-delta.zyx,n.zyx)'};
 		float cosine=max(0.,dot(delta,n)*inversesqrt(max(0.001,d2)));
 		float shade=smoothstep(-1.15,0.35,delta.y);
-		flux+=visible*(0.04+cosine)*shade*(1.-smoothstep(20.,49.,d2))/(0.49+d2);
+		${terrain ? 'float intensity=visible;' : `float direct=receiverRadiance(i,p.zyx-vec3(${houseOrigin.z.toFixed(6)},0.,${houseOrigin.x.toFixed(6)}),n.zyx);
+		float intensity=direct>=0. ? direct*3.14159265 : visible*(.04+cosine)/(.49+d2);`}
+		flux+=intensity*shade*(1.-smoothstep(20.,49.,d2));
 	}
 	return vec3(1.,0.54,0.23)*${electricFittings.lantern.intensity.toFixed(4)}*flux;
 }

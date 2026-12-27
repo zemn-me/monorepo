@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { beamWeights, skyDirections, tableCharts, tableLampPower, chamberLight, diffuseGrid, diffuseSliceRows, stairWalls, tableShade, surfaceOffset, stairWallScale } from '../client/house-lighting.js';
 import { firstFloor, groundFloor, houseOrigin, studySite, stairApproach, stairBalconyHeight, storey, tower, washroomPlans } from '../client/country-house-plan.js';
-import { streamSurfaceMaps, bindDiffuseLighting, readDiffuseBake, localLampRecords, orbitSamples } from '../client/baked-local-lights.js';
+import { streamReceivers, streamSurfaceMaps, bindDiffuseLighting, readDiffuseBake, localLampRecords, orbitSamples } from '../client/baked-local-lights.js';
 import { chimneyBreast, shell } from '../client/room-dimensions.js';
 import { estateLamps } from '../client/estate-lanterns.js';
 
@@ -169,6 +169,35 @@ assert.equal(native.fixed,sources.length);
 		}
 		assert.throws(()=>streamSurfaceMaps(target,maps.slice(1),atlas,new Scene(),()=>1,new AbortController().signal));
 	} finally {globalThis.fetch=saved;}
+}
+// The same file can describe two different receivers. Both directory
+// records must survive; switching either lamp must not alter its neighbour.
+{
+	const target=new DataTexture(new Float32Array(35*4096),1024,35);
+	target.userData={receiverBase:1,receiverSlots:2};
+	const controller=new AbortController(),saved=globalThis.fetch;
+	const x=Math.floor(studySite.z-houseOrigin.z),y=Math.floor(storey),z=Math.floor(studySite.x-houseOrigin.x);
+	const pages=[0,1].map(i=>[x,y,z,i,52,53,'same']);
+	const index=[[Math.floor(x/4),Math.floor(y/4),Math.floor(z/4),'sector']];
+	try {
+		globalThis.fetch=async url=>new Response(url==='same' ? new Float32Array([52,.125,53,0]) :
+			JSON.stringify(url==='root' ? index : pages));
+		const update=streamReceivers(target,'root',controller.signal,()=>true);
+		for(let i=0;i<8;i++) {
+			update(new Vector3(),i*121);
+			await new Promise(resolve=>setTimeout(resolve,0));
+		}
+		for(const lamp of [0,1]) {
+			const offset=33*4096+8*((73*x+157*y+307*z+53*lamp)&511);
+			const header=target.image.data.slice(offset,offset+8);
+			assert.deepEqual([...header.slice(0,6)],[x,y,z,lamp+1,52,53]);
+			assert.equal(header[7],2);
+			assert.equal(target.image.data[header[6]*4096+1],.125);
+		}
+	} finally {
+		controller.abort();
+		globalThis.fetch=saved;
+	}
 }
 // Verify the actual shader upload, including metadata offsets. Accidentally
 // converting integer words to floats here destroys inverse depths.

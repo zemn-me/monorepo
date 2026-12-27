@@ -86,11 +86,14 @@ py_test(
         "$(location cycles-probes.py)",
         "$(location cycles-stairs.py)",
         "$(location cycles-surfaces.py)",
+        "$(location cycles-receivers.py)",
     ],
     data = [
         "cycles-probes.py",
         "cycles-stairs.py",
         "cycles-surfaces.py",
+        "cycles-receivers.py",
+        "receivers.py",
         "cycles_scene.py",
         "//bin/host/blender",
     ],
@@ -180,6 +183,15 @@ hashed_public_assets(
 )
 
 surface_maps(
+    name = "receiver_maps_generated",
+    baker = "cycles-receivers.py",
+    mesh = ":light-surfaces.bin",
+    metadata = ":light-sources.json",
+    receivers = "receivers.py",
+    scene = "cycles_scene.py",
+)
+
+surface_maps(
     name = "surface_maps_generated",
     baker = "cycles-surfaces.py",
     mesh = ":light-surfaces.bin",
@@ -191,6 +203,7 @@ ts_project(
     name = "lighting",
     srcs = [
         ":fixture_visibility_generated",
+        ":receiver_maps_generated",
         ":surface_maps_generated",
     ],
     visibility = ["//project/me/zemn/app/room:__pkg__"],

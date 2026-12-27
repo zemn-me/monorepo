@@ -70,6 +70,7 @@ export async function createReadingRoom(
 	controls: {
 		houseBake: Promise<ArrayBuffer | undefined>;
 		fixtureDepth: Promise<ArrayBuffer>;
+		receiverIndex?: string | undefined;
 		surfaceMaps?: import('./baked-local-lights.js').SurfaceMaps | undefined;
 		stage: HTMLElement;
 		letterRoot: HTMLElement;
@@ -371,7 +372,7 @@ export async function createReadingRoom(
 	installFixedLights(scene,observatory.room);
 	const firePositions=[hearth.position,...weather.fires.map(fire=>fire.source.getWorldPosition(fire.position))];
 	const disconnectLampBake=installLocalLampBake(renderer,scene,weather.apertureLighting,fixtureDepth);
-	const streamMaps=streamSurfaceMaps(weather.apertureLighting,controls.surfaceMaps,fixtureDepth,scene,weather.fixturePower,controls.signal);
+	const streamMaps=streamSurfaceMaps(weather.apertureLighting,controls.surfaceMaps,fixtureDepth,scene,weather.fixturePower,controls.signal,controls.receiverIndex);
 	const updateDiffuse=bindDiffuseLighting(diffuseBake,weather.apertureLighting,scene,weather.fixturePower,sun,{
 		color:skyLight.color,
 		get intensity() { return weather.outdoorSky; },
