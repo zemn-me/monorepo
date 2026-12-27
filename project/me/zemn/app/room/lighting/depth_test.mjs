@@ -177,12 +177,15 @@ assert.equal(native.fixed,sources.length);
 	target.userData={receiverBase:1,receiverSlots:2};
 	const controller=new AbortController(),saved=globalThis.fetch;
 	const x=Math.floor(studySite.z-houseOrigin.z),y=Math.floor(storey),z=Math.floor(studySite.x-houseOrigin.x);
-	const pages=[0,1].map(i=>[x,y,z,i,52,53,'same']);
+	// A distant light contributes to the same cell. Listing it first
+	// must not displace the nearby sources when only two slots fit.
+	const pages=[2,0,1].map(i=>[x,y,z,i,52,53,'same']);
+	const origins=[0,0,20].map(offset=>({centre:[x+offset,y,z],url:'same'}));
 	const index=[[Math.floor(x/4),Math.floor(y/4),Math.floor(z/4),'sector']];
 	try {
 		globalThis.fetch=async url=>new Response(url==='same' ? new Float32Array([52,.125,53,0]) :
 			JSON.stringify(url==='root' ? index : pages));
-		const update=streamReceivers(target,'root',controller.signal,()=>true);
+		const update=streamReceivers(target,'root',controller.signal,()=>true,origins);
 		for(let i=0;i<8;i++) {
 			update(new Vector3(),i*121);
 			await new Promise(resolve=>setTimeout(resolve,0));

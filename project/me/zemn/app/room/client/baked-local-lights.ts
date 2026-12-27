@@ -331,7 +331,7 @@ export function streamSurfaceMaps(atlas:T.DataTexture,maps:SurfaceMaps|undefined
 			native.push(part as T.Light & {lightBakeIndex:number});
 	});
 	const receivers=streamReceivers(atlas,receiverIndex,signal,i=>i<fixed ? fixturePower(i)>0 :
-		native.some(l=>l.visible && l.intensity>0 && fixed+l.lightBakeIndex===i));
+		native.some(l=>l.visible && l.intensity>0 && fixed+l.lightBakeIndex===i),maps);
 	const stride=4096,rows=512,header=(atlas.image.height-1)*stride;
 	const data=atlas.image.data as Float32Array;
 	const resident=Array<number>(slots).fill(-1),retry=new Map<number,number>();
@@ -395,7 +395,7 @@ type ReceiverPage=[number,number,number,number,number,number,string];
 // Keep a separate directory for surface radiance. A missing entry leaves
 // the projected shadow in use until the matching page has arrived.
 export function streamReceivers(atlas:T.DataTexture,index:string|undefined,signal:AbortSignal,
-	powered:(lamp:number)=>boolean) {
+	powered:(lamp:number)=>boolean,maps?:SurfaceMaps) {
 	const slots:number=atlas.userData.receiverSlots,base:number=atlas.userData.receiverBase;
 	if(!index || !slots) return;
 	// Identical bytes can serve different lamps or cells. Keep their
@@ -468,7 +468,13 @@ export function streamReceivers(atlas:T.DataTexture,index:string|undefined,signa
 			}
 			for(const page of sector) {
 				if(!powered(page[3])) continue;
-				const d=Math.hypot(page[0]+.5-x,page[1]+.5-y,page[2]+.5-z);
+				// A nearby surface can have many tiny contributions from remote
+				// lamps. Keep the bulb and its surrounding receivers together
+				// before spending slots on light arriving from other rooms.
+				const bulb=maps?.[page[3]]?.centre;
+				const a=page[0]+.5,b=page[1]+.5,c=page[2]+.5;
+				const range=bulb ? Math.hypot(a-bulb[0]!,b-bulb[1]!,c-bulb[2]!) : 0;
+				const d=Math.hypot(a-x,b-y,c-z)+.65*range;
 				candidates.push({page,d:resident.has(id(page)) ? .85*d : d});
 			}
 		}

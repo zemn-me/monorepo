@@ -281,7 +281,7 @@ export function diffuseTransportShader(packedRow:number,installed:boolean,filter
 	return `
 	uniform highp sampler2D houseApertures;
 	float receiverRadiance(int lamp,vec3 surface,vec3 normal){
-		${streamed ? `ivec3 grid=ivec3(floor(surface*80.));
+		${streamed ? `ivec3 grid=ivec3(floor(surface*80.+.0005));
 		ivec3 cell=ivec3(floor(vec3(grid)/80.));
 		ivec3 local=grid-80*cell;
 		vec3 a=abs(normal);
@@ -861,8 +861,8 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 		beam=0.;
 		wash=0.; roomSkyFraction=1.; roomExposure=1.;
 		occlusion=1.;
-		vec3 p=vec3(site.z - ${f(houseOrigin.z)},site.y,site.x - ${f(houseOrigin.x)})+n*0.022;
-		vec3 surface=p-.022*n;
+		vec3 surface=vec3(site.z - ${f(houseOrigin.z)},site.y,site.x - ${f(houseOrigin.x)});
+		vec3 p=surface+n*.022;
 		vec3 face=normalize(cross(dFdx(surface),dFdy(surface)));
 		if(dot(face,n)<0.) face=-face;
 		if(p.y>=${f(attic.floor-0.03)} && p.y<${f(tower.deck-0.04)}) {
