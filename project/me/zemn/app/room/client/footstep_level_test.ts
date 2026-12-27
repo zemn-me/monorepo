@@ -50,6 +50,27 @@ test.each([['wood', 43], ['fabric', 29], ['grass',34], ['stone',46], ['gravel',5
 	}
 );
 
+test.each(['wood', 'stone', 'gravel', 'grass'] as const)(
+	'%s heel strikes do not ring at a single pitch',
+	material => {
+		const walk = createStudyWalker(seededRandom(157));
+		// A ringing heel repeats its waveform at the resonant period.
+		// Look for periods from 2 to 10 ms in the first 60 ms of contact.
+		const peaks = Array.from({length: 15}, (_, i) => {
+			const heel = walk(material, i % 2 ? -1 : 1).subarray(0, sampleRate * .06);
+			const energy = heel.reduce((sum, x) => sum + x*x, 0);
+			let peak = 0;
+			for (let lag = sampleRate * .002; lag < sampleRate * .01; lag++) {
+				let sum = 0;
+				for (let j = lag; j < heel.length; j++) sum += heel[j]! * heel[j-lag]!;
+				peak = Math.max(peak, Math.abs(sum) / energy);
+			}
+			return peak;
+		});
+		expect(peaks.sort((a,b) => a-b)[7]!).toBeLessThan(.4);
+	}
+);
+
 test('approach speed controls heel force at a fixed stride interval', () => {
 	const careful = createStudyWalker(seededRandom(73))('wood', 1, { speed: 0.70, interval: 0.38 });
 	const brisk = createStudyWalker(seededRandom(73))('wood', 1, { speed: 1.65, interval: 0.38 });

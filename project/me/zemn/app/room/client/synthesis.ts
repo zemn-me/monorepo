@@ -236,7 +236,39 @@ export type WalkingMaterial = 'wood' | 'fabric' | 'grass' | 'gravel' | 'stone';
 
 // Soft surfaces absorb the sharp leading edge of the shoe.
 const carpetImpact = { modes: [[125, .009, .12]] as Mode[], cutoff: 820, level: .17 };
-const studyShoe = { heelDecay: 0.006, heelBandwidth: 2600, soleBandwidth: 1600 };
+const carpetShoe = { heelDecay: 0.006, heelBandwidth: 2600, soleBandwidth: 1600 };
+
+// A hard heel makes a brief edge click followed by a broader pressure
+// pulse. Excite overlapping, damped bands with the same irregular contact
+// instead of starting a bank of pure tones in phase. The room supplies
+// the later reflections. Compare Freesound 161756 and 804599 (boards),
+// 118985 and 555296 (hard floors), and 779884 (loose gravel).
+function leatherContact(out: Signal, time: number, force: number, material: 'wood' | 'stone' | 'gravel',
+	sole: boolean, random: () => number) {
+	const wood = material === 'wood', loose = material === 'gravel';
+	const start = Math.round(time * sampleRate);
+	const end = Math.min(out.length, start + Math.round(.16 * sampleRate));
+	const hardness = (.88 + .24 * random()) * (sole ? .72 : 1);
+	const decay = Math.exp(-1 / (sampleRate * (wood ? .033 : .024)));
+	const click = Math.exp(-1 / (sampleRate * (sole ? .014 : .007)));
+	const pole = (hz: number) => 1 - Math.exp(-tau * hz / sampleRate);
+	const low = pole(210), mid = pole((loose ? 560 : wood ? 680 : 580) * hardness), high = pole(2450 * hardness);
+	let bass = 0, body = 0, edge = 0, smooth = 0, rumble = 0, rise = 0;
+	let impulse = force, pressure = force;
+	for (let i = start; i < end; i++) {
+		const noise = 2 * random() - 1;
+		edge += high * (noise - edge);
+		smooth += high * (edge - smooth);
+		body += mid * (smooth - body);
+		bass += low * (body - bass);
+		rumble += .02 * (bass - rumble);
+		rise += (sole ? .018 : .06) * (1 - rise);
+		out[i] = out[i]! + rise * (pressure * ((wood ? 2.2 : loose ? .35 : 1.1) * (bass - rumble) + body - bass)
+			+ impulse * (loose ? .14 : wood ? .33 : .46) * (smooth - body));
+		pressure *= decay;
+		impulse *= click;
+	}
+}
 
 export function createStudyWalker(random = Math.random) {
 	let weightShift = 0;
@@ -253,53 +285,47 @@ export function createStudyWalker(random = Math.random) {
 		const toe = weight * (0.27 + 0.13 * (drive - 1) - 0.018 * side);
 		const out = samples(release + 0.18);
 
-		if (material === 'grass' || material === 'gravel') {
-			impact(out, 0, [[range(68, 94), 0.028, 0.32], [155, 0.018, 0.09]], heel);
-			for (const [at, load] of [[0, heel], [roll, weight * 0.48], [release, toe]] as const) {
-				if (material === 'grass') {
-					rub(out, at, range(0.07, 0.105), 0.085 * load, 1200, random);
-					for (let i = 0; i < 6; i++)
-						contact(out, at + range(0.006, 0.078), range(0.018, 0.05) * load, 0.006, range(1100, 3100), random);
-				} else {
-					// Loose stones shift under load, with fewer settling at toe-off.
-					const grains = Math.round(range(7, 12) * Math.sqrt(load));
-					for (let i = 0; i < grains; i++) {
-						const t = at + range(0.001, 0.08), size = range(0.75, 1.5);
-						const energy = load * range(0.06, 0.16);
-						contact(out, t, energy, 0.0024 * size, 3000 / size, random);
-						impact(out, t, [[1100 / size, 0.0038 * size, 0.61], [2350 / size, 0.002, 0.20]], energy);
-					}
-					rub(out, at + 0.012, 0.082, load * 0.05, studyShoe.soleBandwidth, random);
-				}
+		if (material === 'grass') {
+			// The turf yields under the heel and brushes the shoe as it lifts.
+			impact(out, 0, [[range(75, 105), .016, .021]], heel);
+			for (const [at, load] of [[0, heel], [roll, weight * .48], [release, toe]] as const) {
+				contact(out, at, .12 * load, .021, 580, random);
+				rub(out, at, range(.07, .105), .079 * load, 1200, random);
+				for (let i = 0; i < 6; i++)
+					contact(out, at + range(.006, .078), range(.018, .05) * load, .006, range(1100, 3100), random);
 			}
 			return out;
 		}
 
-		if (material === 'wood') {
-			// Dress shoes on boards, spectral reference: freesound.org/s/161756/.
-			// The heel excites several short floor modes; the wider sole lands
-			// later with less high-frequency energy and brushes away at lift-off.
-			const board: Mode[] = [
-				[range(90,135), .030, .21], [range(165,230), .026, .32],
-				[range(380,530), .019, .25], [range(590,860), .017, .34],
-				[range(1100,1590), .012, .26],
-			];
-			const load=.64*heel;
-			impact(out,0,board,load);
-			contact(out,0,load*.73,.005/drive,4400,random);
-			const sole=roll*range(.77,1.12);
-			impact(out,sole,board,load*range(.32,.57));
-			rub(out,sole,release-sole,.22*toe,2600,random);
-			contact(out,release,.32*toe,.009,2900,random);
+		if (material !== 'fabric') {
+			const sole = roll * range(.61, 1.05);
+			const load = heel * (material === 'wood' ? 1 : .88);
+			leatherContact(out, 0, load, material, false, random);
+			leatherContact(out, sole, load * range(.22, .47), material, true, random);
+			if (material === 'gravel') {
+				// A diminishing scatter of small contacts as the sole rolls.
+				for (const [at, strength] of [[0, heel], [sole, weight * .55], [release, toe]] as const) {
+					const grains = Math.round(range(9, 17) * Math.sqrt(strength));
+					for (let i = 0; i < grains; i++) {
+						const t = at + range(.001, .08), size = range(.75, 1.5);
+						contact(out, t, strength * range(.09, .24), .004 * size, 850 / size, random);
+					}
+				}
+				damper(1360)(out);
+			} else {
+				// The shoe unloads progressively, without a third heel click.
+				rub(out, sole, release - sole, toe * range(.035, .105), 1250, random);
+			}
 			return out;
 		}
-		const { modes, cutoff, level } = material === 'fabric' ? carpetImpact : tapProfiles.solid;
-		const heelCutoff = Math.min(cutoff, studyShoe.heelBandwidth * drive);
+
+		const { modes, cutoff, level } = carpetImpact;
+		const heelCutoff = Math.min(cutoff, carpetShoe.heelBandwidth * drive);
 		impact(out, 0, modes, level * heel);
 		impact(out, 0, [[range(70, 92), 0.016, 0.16]], level * weight);
-		contact(out, 0, level * heel, studyShoe.heelDecay / drive, heelCutoff, random);
+		contact(out, 0, level * heel, carpetShoe.heelDecay / drive, heelCutoff, random);
 		impact(out, roll, modes, level * weight * 0.29);
-		const soleCutoff = Math.min(cutoff * 0.55, studyShoe.soleBandwidth);
+		const soleCutoff = Math.min(cutoff * 0.55, carpetShoe.soleBandwidth);
 		rub(out, roll * 0.65, release - roll * 0.65, level * toe * 0.65, soleCutoff, random);
 		contact(out, release, level * toe, 0.006, soleCutoff, random);
 		damper(heelCutoff * 0.78)(out);
