@@ -44,6 +44,17 @@ export function hingePitch(leaf:HingeLeaf,mass:number,speed:number,opening:boole
 	return mounting*loading*friction;
 }
 
+// The low rubbing sound follows the whole leaf's load. Pin squeal
+// depends on bearing pressure, so a small furniture hinge can sing
+// under a light load. Approximate a 1 kg nominal cabinet leaf, with
+// diminishing returns as larger leaves also need larger pins.
+export function hingeGains(leaf:HingeLeaf,mass:number,speed:number,profile:{amplitude:number;squeakGain:number}) {
+	const response=(load:number)=>profile.amplitude*Math.min(2,Math.sqrt(load*speed/8));
+	const friction=response(mass/45);
+	const pin=leaf==='cupboard' ? response(2*mass/(1+mass)) : friction;
+	return {friction,squeak:pin*profile.squeakGain};
+}
+
 // The installed hinge pin is stationary as the leaf swings. Quantizing its
 // world position to millimetres also makes the two leaves of a pair distinct.
 export function hingeProfile(leaf:HingeLeaf,pivot:{x:number;y:number;z:number}) {

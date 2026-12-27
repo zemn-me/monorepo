@@ -1,5 +1,5 @@
 import { caustics, reed } from './reed-optics.js';
-import { hingeRadiation, hingeProfile, doorMechanics, hingePitch, oakLeafMass } from './door-mechanics.js';
+import { hingeGains, hingeRadiation, hingeProfile, doorMechanics, hingePitch, oakLeafMass } from './door-mechanics.js';
 import type { HouseDoor } from './house-door.js';
 import { bootPress } from './boot-press.js';
 import { turnedDoorKnob, type HingeSound, hangDoor, hingePanel } from './house-door.js';
@@ -2704,6 +2704,22 @@ test('hinge wear belongs to the installed leaf across reconstructions',()=>{
 	const gains=Array.from({length:40},(_,x)=>hingeProfile('door',{...left,x}).squeakGain);
 	expect(Math.min(...gains)).toBeLessThan(.01);
 	expect(Math.max(...gains)).toBeGreaterThan(.8);
+});
+
+test('a study cabinet pin can squeak over the rubbing of a light oak leaf',()=>{
+	const mass=oakLeafMass(campaignBay.width/2-.004,campaignBay.height-.005,.018);
+	const profile={...hingeRadiation('timber'),squeakGain:.17};
+	const gain=hingeGains('cupboard',mass,8,profile);
+	expect(gain.squeak).toBeGreaterThan(gain.friction);
+	expect(hingeGains('cupboard',mass,0,profile).squeak).toBe(0);
+	expect(hingeGains('cupboard',mass,8,{...profile,squeakGain:0}).squeak).toBe(0);
+	expect(hingeGains('cupboard',mass,4,profile).squeak).toBeLessThan(gain.squeak);
+	expect(hingeGains('cupboard',2*mass,8,profile).squeak).toBeGreaterThan(gain.squeak);
+	for(const kind of ['door','window'] as const) {
+		const other=hingeGains(kind,mass,8,profile);
+		expect(other.friction).toBeCloseTo(gain.friction);
+		expect(other.squeak).toBeCloseTo(other.friction*profile.squeakGain);
+	}
 });
 
 test('the mounting voices the squeak independently of installed wear and leaf mass',()=>{

@@ -8,7 +8,7 @@ import { rainExposure, type HearthDraught, type Wind } from './wind.js';
 import type { ContactMaterial } from './contact-material.js';
 import { shell, studyWindows } from './room-dimensions.js';
 import type { Climate } from './weather.js';
-import { hingeProfile, hingePitch, hingeRadiation, type HingeMaterial, type HingeLeaf } from './door-mechanics.js';
+import { hingeGains, hingeProfile, hingePitch, hingeRadiation, type HingeMaterial, type HingeLeaf } from './door-mechanics.js';
 import { createRoomAcoustics, type Point } from './room-acoustics.js';
 import { sampleRate, type WalkingMaterial } from './synthesis.js';
 import { audioBuffer, createSoundRenderer } from './sound-renderer.js';
@@ -484,11 +484,11 @@ export function createStudyAudio() {
 			voices={friction,squeak};
 			hinges.set(key,voices);
 		}
-		const gain=profile.amplitude*Math.min(2,Math.sqrt((mass/45)*(speed/8)));
+		const gains=hingeGains(leaf,mass,speed,profile);
 		const pitch=hingePitch(leaf,mass,speed,opening,material);
-		voices.friction.volume.gain.setTargetAtTime(gain,ctx.currentTime,.014);
+		voices.friction.volume.gain.setTargetAtTime(gains.friction,ctx.currentTime,.014);
 		voices.friction.source.playbackRate.setTargetAtTime(pitch,ctx.currentTime,.018);
-		voices.squeak?.volume.gain.setTargetAtTime(gain*profile.squeakGain,ctx.currentTime,.014);
+		voices.squeak?.volume.gain.setTargetAtTime(gains.squeak,ctx.currentTime,.014);
 		voices.squeak?.source.playbackRate.setTargetAtTime(pitch*profile.pitch,ctx.currentTime,.018);
 	}
 	function doorHardware(pos:Point,closing:boolean,width:number,energy:number,mass:number) {
