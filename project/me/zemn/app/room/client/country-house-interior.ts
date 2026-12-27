@@ -376,7 +376,7 @@ export function buildHousePartitions(house: T.Group, plaster: T.Material, timber
 		const iron=new T.MeshStandardMaterial({roughness:0.5,color:0x252324});
 		const soot=new T.MeshStandardMaterial({color:0x372e27});
 		const clay=new T.MeshStandardMaterial({color:0x8e5037});
-		block(soot,x,0.056,face+0.193,2.8,0.112,1.47);
+		block(soot,x,0.056,face+0.193,2.8,0.112,1.47).name='Great Hall hearth';
 		block(soot,x,0.715,face+0.799,1.83,1.32,0.19);
 		for(let k=0;k<12;k++) for(let j=0;j<7;j++)
 			block(k<6 && j>1 && j<5 ? soot : clay,x+(j-3)*0.264+0.061*(k%2),0.166+0.101*k,face+0.681,0.253,0.094,0.05);

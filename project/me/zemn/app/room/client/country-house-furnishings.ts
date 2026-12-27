@@ -1548,7 +1548,8 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 						part(brassFinish,x,y-.081,z,.113,.035,.113,turned);
 						part(linen,x,y,z,.183,.18,.183,roomGlobe);
 					}
-					rug(5,3.6,3.4,5.66,'ushak');
+					// Lay the long edge parallel to the hearth, keeping the bay approach clear.
+					rug(5,2.47,5.66,3.4,'ushak');
 					// Six open-back chairs around the oval table leave the bay
 					// readable from the upper landing as in the reference photograph.
 					const cx=bayTable.east-w,cz=bayTable.north-s;

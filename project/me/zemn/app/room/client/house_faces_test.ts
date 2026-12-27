@@ -2147,6 +2147,25 @@ test('each bed has two supported lamps with matching positions in the lighting b
 	}
 });
 
+test('the Great Hall rugs leave bare boards in front of the hearth',()=>{
+	const grounds=new T.Group();
+	const {interior}=buildGardenEntrance(grounds,-.78);
+	grounds.updateMatrixWorld(true);
+	const hearth=new T.Box3().setFromObject(grounds.getObjectByName('Great Hall hearth')!);
+	let rugs=0;
+	grounds.traverse(mesh=>{
+		if(mesh.name!=='Hall floor rug') return;
+		rugs++;
+		const bounds=new T.Box3().setFromObject(mesh);
+		if(bounds.max.z<hearth.min.z || bounds.min.z>hearth.max.z) return;
+		expect(bounds.max.x).toBeLessThanOrEqual(hearth.min.x-.5);
+	});
+	expect(rugs).toBe(2);
+	const foot=hearth.getCenter(new T.Vector3());
+	foot.x=hearth.min.x-.25;
+	expect(interior.floorSurfaceAt(foot.x,foot.z,0)?.material).toBe('wood');
+});
+
 test('the visible house rugs select carpet footfalls only on their own floor',()=>{
 	const grounds=new T.Group();
 	const {interior}=buildGardenEntrance(grounds,-.78);
