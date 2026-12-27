@@ -334,11 +334,16 @@ test('the full walkthrough counts stalls and visits both floors before reporting
 	expect(path[0]!.y).toBe(0);
 	const camera=new T.PerspectiveCamera();
 	for(const delay of [0,130]) {
-		let passed:boolean|undefined;
+		let passed:boolean|undefined,steps=0;
 		const tour=houseWalkthrough(result=>{passed=result.passed;});
 		for(let now=0;now<180000;now+=10) {
 			if(now>=1000 && now<1000+delay) continue;
-			expect(tour(now,camera,point=>camera.position.copy(point))).toBe(true);
+			expect(tour(now,camera,(point,step)=>{
+				camera.position.copy(point);
+				if(step) steps++;
+			})).toBe(true);
+			// At full walking speed the 6 ft 2 in avatar takes 21 steps in ten seconds.
+			if(!delay && now===10000) expect(steps).toBe(21);
 			if(now===500) expect(camera.position.distanceTo(path[0]!)).toBeCloseTo(.5*walkingSpeed,5);
 		}
 		expect(tour(180000,camera,point=>camera.position.copy(point))).toBe(false);

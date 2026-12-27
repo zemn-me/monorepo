@@ -6,7 +6,9 @@ import type { StudyAudio } from './room-audio.js';
 import { createFloorTarget } from './room-raycast.js';
 import { createRoomControls } from './room-controls.js';
 
-async function trackedRoom() {
+// The trajectory fixtures below use a 62 cm step to put crossings at
+// precise timestamps during reversals, sway and missing tracking frames.
+async function trackedRoom(eyeHeight = .62 / .415 - .10) {
 	const rig = new T.Group(), scene = new T.Scene(), camera = new T.PerspectiveCamera();
 	scene.add(rig);
 	const hand = new T.Group<T.Object3DEventMap & {select: object; selectstart: object}>();
@@ -40,7 +42,7 @@ async function trackedRoom() {
 	};
 	const input = createRoomControls(fixture as unknown as Parameters<typeof createRoomControls>[0]);
 	await input.connect(() => {});
-	const position = new T.Vector3(0.43, 1.62, -0.17);
+	const position = new T.Vector3(0.43, eyeHeight, -0.17);
 	const orientation = new T.Quaternion().setFromEuler(new T.Euler(0.19, 0.85, -0.17, 'YXZ'));
 	let time = 0;
 	function advance(milliseconds: number, forward = 0, emulatedPosition = false) {
@@ -69,12 +71,24 @@ test.each([true, false])('XR page drag requires tracking at release (lost pose %
 	expect(reading.page).toBe(lost ? 0 : 1);
 });
 
+test.each([[1.50,.664],[1.78,.7802],[0,.780034]])('XR calibrates a stable step from %f m eye height',async (height,length)=>{
+	const {advance,position,contacts}=await trackedRoom(height);
+	advance(0);
+	position.y-=.4;
+	advance(650,.65);
+	expect(contacts).toHaveLength(0);
+	advance(150,.15);
+	expect(contacts).toHaveLength(1);
+	expect(contacts[0]!.motion?.interval).toBeCloseTo(length,5);
+	expect(contacts[0]!.motion?.speed).toBeCloseTo(1,5);
+});
+
 test('XR shoes follow the tracked head through rig transforms, sparse frames and reacquisition', async () => {
 	const {input, advance, position, orientation, contacts} = await trackedRoom();
 	expect(input.viewer).toBeUndefined();
 	advance(0);
 	const ear = input.viewer!.getWorldPosition(new T.Vector3());
-	expect(ear.distanceTo(new T.Vector3(-1.25, 1.62, 3.37))).toBeLessThan(0.000001);
+	expect(ear.distanceTo(new T.Vector3(-1.25, position.y, 3.37))).toBeLessThan(0.000001);
 	const yaw = Math.atan2(-1.35, 4.86);
 	const turn = new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 1, 0), yaw);
 	const expected = turn.clone().multiply(orientation);

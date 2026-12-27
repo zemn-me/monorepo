@@ -10,7 +10,7 @@ import type { buildObservatory } from './observatory.js';
 import { type buildBathroom, washroomAt } from './bathroom.js';
 import { visitorLayer } from './visitor-layer.js';
 import type { createLetterEditor } from './letter-editor.js';
-import { createTrackedStride, type StepMotion } from './walking-motion.js';
+import { createTrackedStride, stepLengthForHeight, strideLength, walkingSpeed, type StepMotion } from './walking-motion.js';
 import { desktopWalk, frameTime } from './desktop-walk.js';
 import type { buildBureauLight } from './bureau-light.js';
 import type { buildReadingLights } from './reading-lights.js';
@@ -166,7 +166,7 @@ export function createRoomControls({
 	}
 	const footOffset=new T.Vector3(), footOrientation=new T.Quaternion();
 	let footSide: 1 | -1 = 1;
-	const trackedStride = createTrackedStride();
+	let trackedStride: ReturnType<typeof createTrackedStride> | undefined;
 	function stepAt(x: number, z: number, motion?: StepMotion, heading = viewer.getWorldQuaternion(footOrientation)) {
 		// The shoe lands to either side of the head, including while sidestepping.
 		footOffset.set(1,0,0).applyQuaternion(heading);
@@ -252,6 +252,12 @@ export function createRoomControls({
 		if (previous && before && previous.rotation.equals(heading) && before.rotation.equals(heading))
 			previous.time = now;
 		else headings.push({time: now, rotation: heading.clone()});
+		// Calibrate once from the floor-relative headset pose. The rig also
+		// moves on stairs and seats, and head bob must not move a footfall.
+		// Allow 10 cm from eye level to the crown. A local-only origin or
+		// a seated first pose cannot give a reliable standing height.
+		trackedStride ??= createTrackedStride(rigHeight === 0 && y >= 1.3 && y <= 2.2
+			? stepLengthForHeight(y + .10) : strideLength);
 		const landing = trackedStride(x, z, timestampMs, tracking);
 		tracking = true;
 		if (landing) {
@@ -1192,7 +1198,7 @@ export function createRoomControls({
 			}
 			if(Math.abs(latch.y-point.y-1)<.6 && Math.hypot(latch.x-point.x,latch.z-point.z)<1.25) { tourDoors.add(door); moveDoor(door); }
 		}
-		if(step) stepAt(point.x,point.z);
+		if(step) stepAt(point.x,point.z,{speed:walkingSpeed,interval:strideLength/walkingSpeed});
 	}
 
 	return {
@@ -1226,7 +1232,7 @@ export function createRoomControls({
 			handset?.close();
 			handset = undefined;
 			pointerEvents.abort();
-			stage.querySelector('[data-walkthrough-result]')?.remove();
+			if(!session) stage.querySelector('[data-walkthrough-result]')?.remove();
 			cancelPickup();
 			desk.instruments.passageChanges.removeEventListener('change', passageChanged);
 			desk.instruments.passageChanges.removeEventListener('revoke', passageChanged);
