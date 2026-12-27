@@ -1274,11 +1274,11 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 					for(const [x,z] of tableLamps(name,width,depth)) table(x,z,.44,.50);
 					rug(east ? 2.51 : width-.99,1.12,east ? 3.6 : 1.4,1.59,
 						east ? 'garden' : middle ? 'roseRunner' : 'blossom');
-					if(!middle) press(width-.87,.42,1.21,1.1);
+					if(!middle) against(width-.40,.74,Math.PI/2,()=>press(0,0,1.10,1.1));
 					if(east) {
 						table(5.43,.52,1.42,.72);
-						seat(5.43,1.24,-1,moss);
-						mirror(5.43,1.42,.12);
+						against(5.43,1.24,Math.PI/2,()=>seat(0,0,1,moss));
+						against(1.3,.12,Math.PI,()=>mirror(0,1.42,0));
 					}
 					break;
 				}
@@ -1865,7 +1865,15 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 				case 'Second service bedroom':
 				case 'Third service bedroom':
 				case 'Fourth service bedroom':
-				case 'End service bedroom':
+				case 'End service bedroom': {
+					// Keep the window and the passage door clear. The end
+					// room has a thicker outside wall behind the press.
+					const inset=name==='End service bedroom' ? .67 : .43;
+					against(1.28,2.68,Math.PI/2,()=>bed(0,0,.92));
+					table(.62,1.60,.74,.57);
+					against(width-inset,1.42,Math.PI/2,()=>press(0,0,1.15));
+					break;
+				}
 				case 'Night nursery':
 					bed(1.04,1.45,.92);
 					table(width-.78,1.1,.74,.57);

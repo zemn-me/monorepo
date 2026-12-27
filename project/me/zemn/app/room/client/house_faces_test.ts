@@ -1582,6 +1582,50 @@ test('the roof stair serves three furnished bedrooms and a private bath under th
 	lighting.texture.dispose();
 });
 
+test('the attic roof and gutters stay outside bedroom headroom',()=>{
+	const grounds=new T.Group();
+	buildGardenEntrance(grounds,-.78);
+	grounds.updateMatrixWorld(true);
+	const roof:T.Mesh[]=[];
+	grounds.traverse(o=>{
+		if(o instanceof T.Mesh && (o.material.customProgramCacheKey?.()==='coursed-clay'
+			|| o.geometry instanceof T.CylinderGeometry && o.geometry.parameters.radiusTop===.072)) roof.push(o);
+	});
+	expect(roof.length).toBeGreaterThan(0);
+	for(const [name,w,s,e,n] of secondFloor.rooms) {
+		if(!name.endsWith('attic bedroom')) continue;
+		for(let north=s+.25;north<n-.15;north+=.3) {
+			const {x,z}=libraryPoint(w+.12,north);
+			for(let h=.5;h<2.1;h+=.07) {
+				const ray=new T.Raycaster(new T.Vector3(x,attic.floor+h,z),new T.Vector3(0,0,1),0,e-w-.24);
+				expect(ray.intersectObjects(roof,false)).toHaveLength(0);
+			}
+		}
+	}
+});
+
+test('service bedroom presses swing into the room clear of the window',()=>{
+	const grounds=new T.Group();
+	const {interior}=buildGardenEntrance(grounds,-.78);
+	interior.setOccupied(true);
+	grounds.updateMatrixWorld(true);
+	for(const [name,w,s,e] of serviceBedrooms) {
+		const room=interior.getObjectByName(name+' furnishings')!;
+		const leaves=room.children.filter(o=>o.name==='Fielded cupboard door');
+		expect(leaves).toHaveLength(2);
+		for(const leaf of leaves) {
+			const closed=leaf.getWorldDirection(new T.Vector3());
+			expect(closed.z).toBeCloseTo(-1);
+			const advance=leaf.userData.operate();
+			for(let i=0;i<120;i++) advance(1/60);
+			const direction=leaf.getWorldDirection(new T.Vector3());
+			const tip=leaf.localToWorld(new T.Vector3(Math.sign(direction.x)*.5,0,0));
+			expect(tip.z).toBeLessThanOrEqual(libraryPoint(e-1,s).z);
+			expect(tip.x).toBeGreaterThan(libraryPoint(w,s+.5).x);
+		}
+	}
+});
+
 test('attic panes remain visible in front of the gable masonry', () => {
 	const grounds=new T.Group();
 	buildGardenEntrance(grounds,-0.78);

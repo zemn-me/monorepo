@@ -883,7 +883,7 @@ export function buildCountryHouse(garden: T.Group, { wallPaper, bathroomPlate, w
 		elevation('east',porch.east).floor(hallDepth,porch.north,level,[],0);
 	}
 	// The service range wraps a paved yard, with solid fuel stores beyond.
-	elevation('south',11.2).floor(hallWidth,serviceEnd,1,[40,44,48,52.45,56,61.5],1.22);
+	elevation('south',11.2).floor(hallWidth,serviceEnd,1,[40,44,48,52.45,57.25,61.5],1.22);
 	elevation('north',18).floor(hallWidth,44,1,[37.1,41],1.15);
 	elevation('north',18).floor(49.9,serviceEnd,1,[52,55.5,61.5],1.15);
 	elevation('north',20).floor(44,49.9,1,[48],.87);
@@ -1132,7 +1132,8 @@ export function buildCountryHouse(garden: T.Group, { wallPaper, bathroomPlate, w
 			// Eaves end where another pitch joins. The inside corners drain
 			// into the lead valley rather than through the kitchen ceiling.
 			const start=serviceRange ? 54+over : yardReturn && side===-1 ? 20+over : (across ? x : z)-length/2;
-			const end=kitchen && side===1 ? 50-over : (across ? x : z)+length/2;
+			const end=hip ? gardenFront+(y-over*gradient-plate)/pitch
+				: kitchen && side===1 ? 50-over : (across ? x : z)+length/2;
 			const edgeLength=end-start, middle=(start+end)/2;
 			const tail=side*(half-0.065);
 			box(brick,across ? middle : x+tail,y-over*gradient+0.036,across ? z+tail : middle,
@@ -1185,7 +1186,10 @@ export function buildCountryHouse(garden: T.Group, { wallPaper, bathroomPlate, w
 					const north=points.getZ(i);
 					const height=points.getY(i)+high;
 					const cap=plate+roofProfile.hall-0.09+(depth/2-north)*0.65;
-					points.setZ(i,Math.min(north,depth/2));
+					// Stop the rake just inside the lead valley. Continuing the
+					// low courses to the ridge takes them through the bedrooms.
+					const valley=gardenFront+(height-plate+.16)/pitch;
+					points.setZ(i,Math.min(north,depth/2,valley-z));
 					points.setY(i,Math.min(height,cap)-high);
 				}
 				section.computeVertexNormals();
