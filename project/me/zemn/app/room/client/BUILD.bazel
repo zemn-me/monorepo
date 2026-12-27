@@ -1,9 +1,31 @@
 # gazelle:resolve javascript ./architecture.js //project/me/zemn/app/room/client
 # gazelle:resolve javascript ./bathroom.js //project/me/zemn/app/room/client
+# gazelle:resolve javascript ./biography-book.js //project/me/zemn/app/room/client
+# gazelle:resolve javascript ./bookcase.js //project/me/zemn/app/room/client
+# gazelle:resolve javascript ./bureau.js //project/me/zemn/app/room/client
+# gazelle:resolve javascript ./cabinet-circuit.js //project/me/zemn/app/room/client
+# gazelle:resolve javascript ./carpet.js //project/me/zemn/app/room/client
+# gazelle:resolve javascript ./chairs.js //project/me/zemn/app/room/client
+# gazelle:resolve javascript ./clock.js //project/me/zemn/app/room/client
+# gazelle:resolve javascript ./correspondence.js //project/me/zemn/app/room/client
 # gazelle:resolve javascript ./country-house-plan.js //project/me/zemn/app/room/client
+# gazelle:resolve javascript ./curtains.js //project/me/zemn/app/room/client
 # gazelle:resolve javascript ./garden-entrance.js //project/me/zemn/app/room/client
+# gazelle:resolve javascript ./globe.js //project/me/zemn/app/room/client
+# gazelle:resolve javascript ./heat-pump.js //project/me/zemn/app/room/client
+# gazelle:resolve javascript ./instrument-panel.js //project/me/zemn/app/room/client
+# gazelle:resolve javascript ./keepsake.js //project/me/zemn/app/room/client
 # gazelle:resolve javascript ./observatory.js //project/me/zemn/app/room/client
+# gazelle:resolve javascript ./parlour-plants.js //project/me/zemn/app/room/client
+# gazelle:resolve javascript ./room-dimensions.js //project/me/zemn/app/room/client
+# gazelle:resolve javascript ./sash-window.js //project/me/zemn/app/room/client
 # gazelle:resolve javascript ./scene-workshop.js //project/me/zemn/app/room/client
+# gazelle:resolve javascript ./seasonal-gallery.js //project/me/zemn/app/room/client
+# gazelle:resolve javascript ./stationery.js //project/me/zemn/app/room/client
+# gazelle:resolve javascript ./study-fittings.js //project/me/zemn/app/room/client
+# gazelle:resolve javascript ./wall-art.js //project/me/zemn/app/room/client
+# gazelle:resolve javascript ./writing-desk.js //project/me/zemn/app/room/client
+# gazelle:resolve javascript ./writing-table.js //project/me/zemn/app/room/client
 
 load("//bzl:rules.bzl", "bazel_lint")
 load("//js:rules.bzl", "js_binary", "js_library", "js_test")
@@ -670,6 +692,35 @@ js_library(
     name = "z_fighting_test_mjs",
     srcs = ["z_fighting_test.mjs"],
     deps = [
+        "//:node_modules/three",
+        "//project/me/zemn/app/room/client",
+    ],
+)
+
+js_test(
+    name = "clipping_test",
+    size = "large",
+    data = [
+        "clipping.mjs",
+        "clipping_allowlist.json",
+        "clipping_pending.txt",
+        ":client",
+        "//:node_modules/three",
+    ],
+    entry_point = "clipping_test.mjs",
+)
+
+js_library(
+    name = "clipping_mjs",
+    srcs = ["clipping.mjs"],
+    deps = ["//:node_modules/three"],
+)
+
+js_library(
+    name = "clipping_test_mjs",
+    srcs = ["clipping_test.mjs"],
+    deps = [
+        ":clipping_mjs",
         "//:node_modules/three",
         "//project/me/zemn/app/room/client",
     ],
