@@ -183,6 +183,8 @@ export const mainStair={
 export const stairRise=storey/(mainStair.lower+mainStair.middle+mainStair.upper);
 export const stairCrossHead=mainStair.west+mainStair.width+(mainStair.middle-1)*.33;
 export const stairBalconyHeight=(mainStair.lower+mainStair.middle)*stairRise;
+// Stone slab and its plaster soffit, measured down from the walking surface.
+export const landingThickness=.166, soffitThickness=.042;
 export const stairApproach=(mainStair.balconyWest+mainStair.balconyEast)/2;
 export const balconyRunner={east:stairApproach,north:8.24,width:.96,length:3.28,thickness:.012};
 export const stairUpperDoor=(mainStair.west+mainStair.returnHead)/2;

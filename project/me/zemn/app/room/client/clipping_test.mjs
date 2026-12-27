@@ -293,9 +293,16 @@ const structure = new Set([
 	'Little Thakeham/Hall and landing',
 	'Little Thakeham/Hall and landing/Great Hall hearth',
 ]);
+// Ground-floor curtain hardware may penetrate exterior reveals, but never
+// the interior stair, landing or floor above. Check even reviewed pairs.
+function curtainThroughInterior(curtain, building) {
+	return curtain.name.includes('/Curtain fittings') &&
+		curtain.bounds[1] < storey && building.name === 'Little Thakeham/Hall and landing';
+}
 const failures = results.filter(({ id, a, b, pose }) =>
 	!allowed.has(id) ||
 	pose !== 'installed' ||
+	curtainThroughInterior(a, b) || curtainThroughInterior(b, a) ||
 	(a.name.endsWith(' floor rug') && structure.has(b.name)) ||
 	(b.name.endsWith(' floor rug') && structure.has(a.name))
 );

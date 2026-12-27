@@ -12,7 +12,7 @@ import { furnishHouse, joineryFinish } from './country-house-furnishings.js';
 import { doorway } from './doorway.js';
 import { floorMaterialAt, type RugFootprint, masonryDepth, partitionThickness } from './room-dimensions.js';
 import * as T from 'three';
-import { loft as roofPlan, loftLights, loftHead, secondFloor, occupiedFloors, floorBase, type HouseWindow, wallPlate, openCourt, yardStore, courtLevel, cellarStair, hallChimney, axis, hallBay, backStair, eastWing, wingWidth, gardenFront, hallWidth, passage, passageRise, mainStair, stairCrossHead, balconyRunner, stairRise, stairBalconyHeight, attic, bath, houseOrigin, groundFloor, partitions, storey, tower } from './country-house-plan.js';
+import { loft as roofPlan, loftLights, loftHead, secondFloor, occupiedFloors, floorBase, type HouseWindow, wallPlate, openCourt, yardStore, courtLevel, cellarStair, hallChimney, axis, hallBay, backStair, eastWing, wingWidth, gardenFront, hallWidth, passage, passageRise, mainStair, stairCrossHead, balconyRunner, stairRise, stairBalconyHeight, landingThickness, soffitThickness, attic, bath, houseOrigin, groundFloor, partitions, storey, tower } from './country-house-plan.js';
 import { batchRigidParts } from './rigid-parts.js';
 
 export function buildHousePartitions(house: T.Group, plaster: T.Material, timber: T.Material, walnut?:T.Texture,windows?:ReadonlyMap<string,HouseWindow[]>,finish:FinishPartitions=joinPartitions,bathroomPlate?:T.Texture) {
@@ -812,8 +812,8 @@ export function buildHousePartitions(house: T.Group, plaster: T.Material, timber
 		// Keep the visible nosing and the walkable surface at exactly the
 		// same height. This also lets a ray pick the actual tread in VR.
 		function landing(w:number,e:number,s:number,n:number,top:number) {
-			floor((w+e)/2,top-.083,(s+n)/2,e-w,.166,n-s,.012,stone);
-			block(plaster,(w+e)/2,top-.187,(s+n)/2,e-w,.042,n-s);
+			floor((w+e)/2,top-landingThickness/2,(s+n)/2,e-w,landingThickness,n-s,.012,stone);
+			block(plaster,(w+e)/2,top-landingThickness-soffitThickness/2,(s+n)/2,e-w,soffitThickness,n-s);
 		}
 		function rail(x:number,z:number,dx:number,dz:number,length:number,base:number,climb:number) {
 			const bays=Math.max(1,Math.round(length/1.18)),panels=bays*Math.max(1,Math.round(length/bays/.16));

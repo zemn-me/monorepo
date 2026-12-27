@@ -16,7 +16,7 @@ import { seededRandom } from '#root/ts/math/random/seeded.js';
 import { buildHousePartitions } from './country-house-interior.js';
 import * as T from 'three';
 import { batchRigidParts, joinRigidBays } from './rigid-parts.js';
-import { loftLights, loftHead, secondFloor, loft, type HearthRoom, type HouseWindow, washroomPlans, westStack, yardGate, yardStores, backStair, cellarStair, mainStair, hallChimney, hallBay, hallBayArch, hallBayGlazingInset, partitions, courtLevel, drawingRoomWindows, surveyGLSL, studyWidth, studyDepth, studySite, attic, bath, terraceWindow, porch, gardenPeakRise, hallPitch, roofProfile, wallPlate, axis, eastWing, eastBedroomSouth, gardenFront, passage, tower, firstFloor, gableFront, groundFloor, hallDepth, hallWidth, houseOrigin, roomAt, serviceEnd, storey, wingWidth } from './country-house-plan.js';
+import { loftLights, loftHead, secondFloor, loft, type HearthRoom, type HouseWindow, washroomPlans, westStack, yardGate, yardStores, backStair, cellarStair, mainStair, stairBalconyHeight, landingThickness, soffitThickness, hallChimney, hallBay, hallBayArch, hallBayGlazingInset, partitions, courtLevel, drawingRoomWindows, surveyGLSL, studyWidth, studyDepth, studySite, attic, bath, terraceWindow, porch, gardenPeakRise, hallPitch, roofProfile, wallPlate, axis, eastWing, eastBedroomSouth, gardenFront, passage, tower, firstFloor, gableFront, groundFloor, hallDepth, hallWidth, houseOrigin, roomAt, serviceEnd, storey, wingWidth } from './country-house-plan.js';
 import { flue } from './room-dimensions.js';
 
 export const gritNoise=`
@@ -599,7 +599,11 @@ export function buildCountryHouse(garden: T.Group, { wallPaper, bathroomPlate, w
 				const porchLight=side==='north' && line===porch.north && level===1 ? washroomPlans.lavatory.window : undefined;
 				const highLight=level===1 && stairWall(s);
 				const sill = porchLight?.sill ?? bottom + (highLight ? 1.25 : level ? 0.86 : 0.77);
-				const head = porchLight?.head ?? bottom + (highLight ? 2.49 : level ? 2.34 : 2.55);
+				// Match the two garden windows flanking the door. The lower
+				// landing must clear the 156 mm lintel as well as the rail.
+				const underStair=level===0 && stairWall(s) && s!==door;
+				const head = underStair ? stairBalconyHeight-landingThickness-soffitThickness-.16 :
+					porchLight?.head ?? bottom + (highLight ? 2.49 : level ? 2.34 : 2.55);
 				if (entrance) {
 					// Recessed oak door under a semicircular stone head. Build the
 					// spandrels around the opening rather than painting an arch on it.
