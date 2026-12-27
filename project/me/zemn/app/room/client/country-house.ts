@@ -16,7 +16,7 @@ import { seededRandom } from '#root/ts/math/random/seeded.js';
 import { buildHousePartitions } from './country-house-interior.js';
 import * as T from 'three';
 import { batchRigidParts, joinRigidBays } from './rigid-parts.js';
-import { loftLights, loftHead, secondFloor, loft, type HearthRoom, type HouseWindow, washroomPlans, westStack, yardGate, yardStores, cellarStair, mainStair, hallChimney, hallBay, hallBayArch, hallBayGlazingInset, partitions, courtLevel, drawingRoomWindows, surveyGLSL, studyWidth, studyDepth, studySite, attic, bath, terraceWindow, porch, gardenPeakRise, hallPitch, roofProfile, wallPlate, axis, eastWing, eastBedroomSouth, gardenFront, passage, tower, firstFloor, gableFront, groundFloor, hallDepth, hallWidth, houseOrigin, roomAt, serviceEnd, storey, wingWidth } from './country-house-plan.js';
+import { loftLights, loftHead, secondFloor, loft, type HearthRoom, type HouseWindow, washroomPlans, westStack, yardGate, yardStores, backStair, cellarStair, mainStair, hallChimney, hallBay, hallBayArch, hallBayGlazingInset, partitions, courtLevel, drawingRoomWindows, surveyGLSL, studyWidth, studyDepth, studySite, attic, bath, terraceWindow, porch, gardenPeakRise, hallPitch, roofProfile, wallPlate, axis, eastWing, eastBedroomSouth, gardenFront, passage, tower, firstFloor, gableFront, groundFloor, hallDepth, hallWidth, houseOrigin, roomAt, serviceEnd, storey, wingWidth } from './country-house-plan.js';
 import { flue } from './room-dimensions.js';
 
 export const gritNoise=`
@@ -290,6 +290,7 @@ export function buildCountryHouse(garden: T.Group, { wallPaper, bathroomPlate, w
 		'Guest room':0xb1b5a0,'East bedroom':0xb2bfc3,Nursery:0xe0ccac,
 		Landing:0xcabb9e,'Book passage':0xcabb9e,'Stair gallery':0xcabb9e,
 		'Dressing room':0xc8b99f,Kitchen:0xe1d7bc,Scullery:0xd4ddcc,
+		'Servants’ passage':0xe1d7bc,'East stair landing':0xe1d7bc,'Service bath and WC':0xe1d7bc,
 		'Servants’ hall':0xd5bea1,Pantry:0xded7c0,Linen:0xe6dbc8,
 	})) distemper.set(name,new T.MeshStandardMaterial({color}));
 	// Mottling in limewash is fixed in world space across adjacent panels.
@@ -885,7 +886,11 @@ export function buildCountryHouse(garden: T.Group, { wallPaper, bathroomPlate, w
 	// The service range wraps a paved yard, with solid fuel stores beyond.
 	elevation('south',11.2).floor(hallWidth,serviceEnd,1,[40,44,48,52.45,57.25,61.5],1.22);
 	elevation('north',18).floor(hallWidth,44,1,[37.1,41],1.15);
-	elevation('north',18).floor(49.9,serviceEnd,1,[52,55.5,61.5],1.15);
+	// Keep the return roof behind solid masonry. Split at the stair
+	// so each occupied passage gets its own plaster lining.
+	elevation('north',18).floor(49.9,backStair.west,1,[],0);
+	elevation('north',18).floor(backStair.west,backStair.east,1,[],0);
+	elevation('north',18).floor(backStair.east,serviceEnd,1,[55.5,61.5],1.15);
 	elevation('north',20).floor(44,49.9,1,[48],.87);
 	elevation('east',49.9).floor(18,20,1,[],0);
 	elevation('west',44).floor(18,20,1,[],0);

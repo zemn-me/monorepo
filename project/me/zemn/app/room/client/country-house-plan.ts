@@ -64,7 +64,7 @@ export function yardStore(name:string) {
 export function openCourt(name:string) {
 	return name==='Paved court' || name==='Cartway';
 }
-export const backStair={west:51,east:54,south:13.4,north:20,loft:2.78,steps:15,going:0.244};
+export const backStair={west:51,east:54,south:13.4,north:20,upperNorth:18,loft:2.78,steps:15,going:0.244};
 export const gardenFront = 4.6;
 // Offset east and north of the hall axis at the south elevation.
 // Effective aperture of the five-sided bay for the room lighting.
@@ -165,6 +165,7 @@ export type Passage = readonly [east: number, north: number];
 export interface FloorPlan {
 	rooms: readonly Chamber[];
 	doors: readonly Passage[];
+	stairWell?: Chamber;
 }
 
 // The stair screen dies into the west jamb of the bay arch (Weaver fig. 52).
@@ -237,6 +238,9 @@ export const eastBedroomSouth=gableFront-(gableFront-hallDepth)*.60;
 const eastWashroomEnd=eastWing+wingWidth*.26;
 export const dressingDoorNorth=18.4;
 export const firstFloor: FloorPlan = {
+	// The flight opens south onto the back landing. Its sides bound the
+	// passages but the void itself must never acquire a floor or furnishings.
+	stairWell: ['Back stair',backStair.west,backStair.south,backStair.east,backStair.upperNorth],
 	rooms: [
 		['Study',0,0,studyWidth,studyDepth],
 		['Stair gallery',studyWidth,0,wingWidth,studyDepth],
@@ -317,10 +321,12 @@ export const loftHead=2.28;
 
 // A partition belongs to a pair of adjoining rooms. Deriving the common
 // run once avoids doubling the wall and makes a doorway serve both rooms.
-export function partitions({rooms,doors}: FloorPlan) {
+export function partitions({rooms,doors,stairWell}: FloorPlan) {
+	const neighbours=stairWell ? [...rooms,stairWell] : rooms;
 	const runs = [];
-	for (const [i,a] of rooms.entries()) for (const b of rooms.slice(i+1)) {
+	for (const [i,a] of rooms.entries()) for (const b of neighbours.slice(i+1)) {
 		const vertical = a[3] === b[1] || b[3] === a[1];
+		if (!vertical && b===stairWell) continue;
 		if (!vertical && a[4] !== b[2] && b[4] !== a[2]) continue;
 		const line = vertical ? Math.max(a[1],b[1]) : Math.max(a[2],b[2]);
 		const low = vertical ? Math.max(a[2],b[2]) : Math.max(a[1],b[1]);

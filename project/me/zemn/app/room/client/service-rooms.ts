@@ -739,8 +739,11 @@ export function fitServiceRoom(name:string,width:number,depth:number,
 				part(oak,.86,.615,depth-.66,.21,.018,.83);
 				placeSoap(.86,.625,depth-.66);
 			}
-			const wall=width-0.081;
-			const centre=depth-1.32;
+			// The service bath has an exterior masonry return and only two
+			// metres of depth. Keep the wash shelf inside the partition.
+			const service=name==='Service bath and WC';
+			const wall=width-(service ? .32 : .081);
+			const centre=service ? 1.16 : depth-1.32;
 			against(wall,centre,Math.PI,()=>{
 				// A small wash shelf on the cistern wall beside the pan.
 				part(oak,.14,.878,.78,.29,.026,.46);

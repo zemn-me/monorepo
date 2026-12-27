@@ -608,6 +608,12 @@ export function buildHousePartitions(house: T.Group, plaster: T.Material, timber
 					const at=inPassage ? line-passageSide*(partitionThickness+thickness)/2 : line;
 					block(timber,vertical ? at : mid,base+y,vertical ? mid : at,vertical ? thickness : b-a,h,vertical ? b-a : thickness);
 				};
+				if(plan.stairWell && neighbours[1]===plan.stairWell[0]) {
+					// Skirting belongs on the passage side only.
+					const side=line===backStair.west ? -1 : 1;
+					block(timber,line+side*.08,base+.083,mid,.02,.16,b-a);
+					return;
+				}
 				if(inPassage && !sill) {
 					const at=line+passageSide*(partitionThickness/2+.016);
 					block(passagePlinth,vertical ? at : mid,.115,vertical ? mid : at,vertical ? .032 : b-a,.23,vertical ? b-a : .032);
@@ -653,7 +659,8 @@ export function buildHousePartitions(house: T.Group, plaster: T.Material, timber
 				}
 				// Keep circulation spaces open. The study has its own fitted oak leaf.
 				if(fitted) {
-					const into=(level && b==='Lavatory') || circulation(b) || a==='Guest room' || b==='Nursery' || a==='Lavatory' ? -1 : 1;
+					const serviceBedroom=!vertical && b.endsWith('service bedroom');
+					const into=serviceBedroom || (level && b==='Lavatory') || circulation(b) || a==='Guest room' || b==='Nursery' || a==='Lavatory' ? -1 : 1;
 					const fitting=roomDoor(vertical ? line : door,vertical ? door : line,base,into,
 						door-low>high-door ? -1 : 1,vertical,a+' / '+b);
 					// Use the plane of the actual leaf and stop short of the edges.
@@ -713,7 +720,7 @@ export function buildHousePartitions(house: T.Group, plaster: T.Material, timber
 		fabric.add(ball);
 	}
 	// The lower back stair reaches an intermediate landing below the bedrooms.
-	const {west:left,east:right,south:front,going:tread,loft,steps}=backStair;
+	const {west:left,east:right,south:front,upperNorth,going:tread,loft,steps}=backStair;
 	const edge=front+1.68, centre=right-0.84, riseBack=loft/steps;
 	floor((left+right)/2,loft-0.085,front+0.88,right-left-0.16,0.17,1.6);
 	// Set both joints from the same pitch line as the turned shafts.
@@ -762,22 +769,21 @@ export function buildHousePartitions(house: T.Group, plaster: T.Material, timber
 	for(let j=0;j<=12;j++) baluster(timber,left+0.14+j*0.115,edge-0.045,loft,loft+0.92);
 	newel(timber,centre-0.53,head,loft,railHeight(head));
 	block(timber,left+0.85,loft+0.92,edge-0.045,1.54,0.072,0.077);
-	// Close the sides of the loft beneath the service ridge.
-	for(const side of [left,right]) block(plaster,side,3.945,front+0.84,0.14,1.91,1.68);
+	const stairCeiling=4.93, landingCeiling=storey+2.69;
+	// Bridge the floor thickness below the upper partitions and close
+	// the space above the stair ceiling where it meets the landing.
+	for(const side of [left,right])
+		block(plaster,side,storey-.095,(front+upperNorth)/2,partitionThickness,.19,upperNorth-front);
+	block(plaster,(left+right)/2,(stairCeiling+.04+landingCeiling)/2,front+.07,
+		right-left,landingCeiling-stairCeiling-.04,.14);
 	// The upper treads meet this landing through its south end.
 	floor((left+right)/2,loft-.085,front+.04,right-left-.16,.17,.08,.002);
-	block(plaster,(left+right)/2,4.93,front+0.84,right-left,0.08,1.68);
+	block(plaster,(left+right)/2,stairCeiling,front+0.84,right-left,0.08,1.68);
 	// Carry the loft soffit down the roof pitch, keeping the full
-	// standing height above each tread. Close the two cheek walls.
+	// standing height above each tread. The upper partitions enclose both sides.
 	const drop=1.96, soffitRun=2.93;
-	block(plaster,(left+right)/2,4.93-drop/2,edge+soffitRun/2,right-left,0.102,Math.hypot(soffitRun,drop)+0.05)
+	block(plaster,(left+right)/2,stairCeiling-drop/2,edge+soffitRun/2,right-left,0.102,Math.hypot(soffitRun,drop)+0.05)
 		.rotation.x=Math.atan2(drop,soffitRun);
-	for(const x of [left,right]) {
-		for(let i=0;i<16;i++) {
-			const h=drop*(1-i/16);
-			block(plaster,x,2.94+h/2,edge+(i+0.5)*soffitRun/16,0.138,h,soffitRun/16);
-		}
-	}
 	block(plaster,(left+right)/2,2.96,(edge+soffitRun+backStair.north)/2,
 		right-left,0.098,backStair.north-edge-soffitRun+0.028);
 	// Exposed purlins follow the same slope as the plaster.

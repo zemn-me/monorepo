@@ -1582,6 +1582,45 @@ test('the roof stair serves three furnished bedrooms and a private bath under th
 	lighting.texture.dispose();
 });
 
+test('the service passages turn around the enclosed stair and meet across its head',()=>{
+	const grounds=new T.Group();
+	const {interior}=buildGardenEntrance(grounds,-.78);
+	interior.setOccupied(true);
+	grounds.traverse(openDoor);
+	grounds.updateMatrixWorld(true);
+	const {west,east,south}=backStair;
+	const runs=partitions(firstFloor);
+	for(const [line,side] of [[west,1],[east,-1]] as const) {
+		for(const n of [14,15.5,16.4,17.3]) {
+			expect(runs.some(r=>r.vertical && r.line===line && r.low<n && r.high>n && r.door===undefined)).toBe(true);
+			const {x,z}=libraryPoint(line-side*.55,n);
+			for(const h of [.5,1.55,2.45]) {
+				const ray=new T.Raycaster(new T.Vector3(x,storey+h,z),new T.Vector3(0,0,side),0,.56);
+				expect(ray.intersectObject(grounds,true)[0]?.distance).toBeCloseTo(.48,2);
+			}
+		}
+	}
+	// The transverse route goes through the open jambs, not across the flight.
+	const route=[[38.8,17],[50.33,17],[50.33,12.25],[54.8,12.25],[54.8,17],[58.3,17]] as const;
+	for(let i=1;i<route.length;i++) {
+		const [a,b]=route[i-1]!,[c,d]=route[i]!;
+		const {x,z}=libraryPoint(a,b);
+		const delta=new T.Vector3(d-b,0,c-a);
+		for(const h of [.2,1,1.75]) {
+			const ray=new T.Raycaster(new T.Vector3(x,storey+h,z),delta.clone().normalize(),0,delta.length());
+			expect(ray.intersectObject(grounds,true)).toHaveLength(0);
+		}
+	}
+	// The wash shelf in the shallow bathroom used to project through
+	// the passage wall at waist height.
+	const shelf=libraryPoint(49.67,17.4);
+	const wash=new T.Raycaster(new T.Vector3(shelf.x,storey+.878,shelf.z),new T.Vector3(1,0,0),0,.5);
+	expect(wash.intersectObject(grounds,true)).toHaveLength(0);
+	const {x,z}=libraryPoint((west+east)/2,south-.6);
+	const beam=new T.Raycaster(new T.Vector3(x,storey+2.2,z),new T.Vector3(1,0,0),0,.8);
+	expect(beam.intersectObject(grounds,true)[0]?.distance).toBeCloseTo(.6,2);
+});
+
 test('the attic roof and gutters stay outside bedroom headroom',()=>{
 	const grounds=new T.Group();
 	buildGardenEntrance(grounds,-.78);
