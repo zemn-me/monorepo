@@ -115,16 +115,22 @@ view = bpy.context.view_layer
 for i, emitter in enumerate(model["lamps"]):
     name = f"source_{i}"
     view.lightgroups.add(name=name)
-    data = bpy.data.lights.new(name, "SPOT" if "direction" in emitter else "POINT")
+    kind = "SUN" if "sun" in emitter else "SPOT" if "direction" in emitter else "POINT"
+    data = bpy.data.lights.new(name, kind)
     light = bpy.data.objects.new(name, data)
     scene.collection.objects.link(light)
     light.lightgroup = name
-    light.location = emitter["centre"]
+    light.location = emitter.get("centre", (0, 0, 0))
     light.visible_camera = light.visible_transmission = False
-    data.shadow_soft_size = emitter.get("radius", 0)
-    data.energy = 4 * math.pi * emitter["power"]
-    data.color = emitter.get("colour", [1, 1, 1])
-    data.use_soft_falloff = False
+    if kind == "SUN":
+        data.energy = 1
+        data.angle = math.radians(0.53)
+        light.rotation_euler = Vector(emitter["sun"]).to_track_quat("Z", "Y").to_euler()
+    else:
+        data.shadow_soft_size = emitter.get("radius", 0)
+        data.energy = 4 * math.pi * emitter["power"]
+        data.color = emitter.get("colour", [1, 1, 1])
+        data.use_soft_falloff = False
     if data.type == "SPOT":
         outer = math.acos(emitter["outer"])
         data.spot_size = 2 * outer

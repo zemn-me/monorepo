@@ -1,10 +1,10 @@
-import { BoxGeometry, DataTexture, PointLight, Scene, Group, Mesh, MeshStandardMaterial, Vector3 } from 'three';
+import { DirectionalLight, HemisphereLight, BoxGeometry, DataTexture, PointLight, Scene, Group, Mesh, MeshStandardMaterial, Vector3 } from 'three';
 import { buildCountryHouse } from '../client/country-house.js';
 import { fixtureTracer } from './baker/visibility.mjs';
-import { adaptiveReceiver, bakeRoomReturn, checkEmitterClearance } from './diffuse.mjs';
+import { compressLighting, packLightGroups, adaptiveReceiver, bakeRoomReturn, checkEmitterClearance } from './diffuse.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { tableLampPower, chamberLight, diffuseGrid, diffuseSliceRows, fixtureGrid as g, stairWalls, stairLightingFormat, stairWallScale } from '../client/house-lighting.js';
+import { beamWeights, skyDirections, tableCharts, tableLampPower, chamberLight, diffuseGrid, diffuseSliceRows, fixtureGrid as g, stairWalls, stairLightingFormat, stairWallScale } from '../client/house-lighting.js';
 import { firstFloor, groundFloor, houseOrigin, studySite, stairApproach, stairBalconyHeight, storey, tower, washroomPlans } from '../client/country-house-plan.js';
 import { bindDiffuseLighting, readDiffuseBake, localLampRecords, lampRange, lampMapSize, orbitSamples } from '../client/baked-local-lights.js';
 import { chimneyBreast, shell } from '../client/room-dimensions.js';
@@ -63,6 +63,63 @@ import { estateLamps } from '../client/estate-lanterns.js';
 	power=1;update(100);const first=energy();assert.deepEqual([...pixels.slice(0,3)],[Math.fround(.50012345),.25,.125].map(v=>Math.fround(Math.PI*v)));
 	native.intensity=1;update(200);assert.ok(energy()>first);assert.deepEqual([...pixels.slice(0,3)],[Math.fround(.50012345)+.125,.5,.625].map(v=>Math.fround(Math.PI*v)));
 	power=0;native.intensity=0;update(300);assert.equal(energy(),0);
+}
+
+// A split shadow with an odd extent exercises triangle, constant and literal
+// patches. Proportional lamps should share a basis, even when switched alone.
+{
+	const width=17,height=11,cells=16;
+	const chart=Float32Array.from({length:width*height},(_,i)=>{
+		const x=i%width,y=Math.floor(i/width);
+		return x<8 ? 0 : x===9 && y===2 ? .9 : (x+y)*.01;
+	});
+	const lamps=Array.from({length:32},(_,id)=>({id}));
+	const radiance=Float32Array.from({length:cells*3*lamps.length},(_,i)=>
+		(1+Math.floor(i/(3*cells)))*(1+i%(3*cells))*.00001);
+	const coefficients=packLightGroups(new Int32Array(cells),lamps,radiance);
+	const bytes=Buffer.concat([Buffer.from(chart.buffer),Buffer.from(Int32Array.of(-202614).buffer),coefficients]);
+	const packed=compressLighting(new Int32Array(bytes.buffer,bytes.byteOffset,bytes.length/4),
+		[{width,height,stride:1}],cells,cells);
+	const words=new Int32Array(packed.buffer,packed.byteOffset,packed.length/4);
+	// This bound excludes the independent two-word encoding for every probe.
+	assert.ok(words.length<2*cells*lamps.length);
+	assert.throws(()=>readDiffuseBake(words.subarray(0,-1)));
+	const {atlas,channels}=readDiffuseBake(words);
+	const direct=new Float32Array(atlas.buffer,atlas.byteOffset,chart.length);
+	assert.ok(direct.every((v,i)=>Math.abs(v-chart[i])<=chart[i]*.005));
+	for(const [i,c] of channels.entries()) {
+		assert.equal(c.id,i);
+		for(let p=0;p<cells;p++) {
+			assert.equal(c.values[p*4],p);
+			for(let k=0;k<3;k++) {
+				const expected=radiance[3*(cells*i+p)+k];
+				assert.ok(Math.abs(c.radiance[4*p+k+1]-expected)<=expected*.005);
+			}
+		}
+	}
+}
+
+// Directional illumination and the integrated sky must update independently
+// of the electric circuit and leave no residual after switching everything off.
+{
+	const cells=diffuseGrid.width*diffuseGrid.height*diffuseGrid.depth;
+	const rows=diffuseSliceRows+Math.ceil(cells/4096),pixels=new Float32Array(rows*4096);
+	const texture=new DataTexture(pixels,1024,rows),sun=new DirectionalLight(),sky=new HemisphereLight();
+	const channels=[{id:0},...skyDirections].map(({id})=>{
+		const radiance=new Float32Array([0,1,1,1]);
+		return {id,point:new Vector3(),values:new Int32Array(radiance.buffer),radiance};
+	});
+	let power=0;
+	sun.position.set(0,1,0);
+	sun.color.setRGB(1,0,0);
+	sky.color.setRGB(0,1,0);
+	const update=bindDiffuseLighting({atlas:new Int32Array(cells),channels},texture,new Scene(),()=>power,sun,sky);
+	update(0);
+	assert.deepEqual([...pixels.slice(0,3)],[Math.fround(Math.PI),Math.fround(2*Math.PI),0]);
+	sun.visible=false;power=1;update(100);
+	assert.deepEqual([...pixels.slice(0,3)],[Math.fround(Math.PI),Math.fround(3*Math.PI),Math.fround(Math.PI)]);
+	sky.visible=false;power=0;update(200);
+	assert.ok(pixels.slice(0,3).every(v=>Math.abs(v)<1e-6));
 }
 
 const data=readFileSync(new URL('./fixture-depth.bin',import.meta.url));
@@ -167,7 +224,8 @@ assert.ok(field.every(v=>v & (1<<23)),'Unvisited probe in the surveyed house vol
 function sampleRoom(x,y,z) {
 	const cell=Math.floor(x)-diffuseGrid.west+diffuseGrid.width*(Math.floor(y)-diffuseGrid.bottom+diffuseGrid.height*(Math.floor(z)-diffuseGrid.south));
 	let bounce=0;
-	for(const {values,radiance} of baked.channels) {
+	for(const {id,values,radiance} of baked.channels) {
+		if(id<=-3) continue; // Night under electric lighting.
 		assert.ok(radiance);
 		for(let i=0;i<values.length && values[i]<=cell;i+=4) {
 			if(values[i]===cell) bounce+=Math.PI*(.2126*radiance[i+1]+.7152*radiance[i+2]+.0722*radiance[i+3]);
@@ -182,7 +240,20 @@ function assertCovered(name,x,y,z) {
 		assert.ok(coordinate>=origin && coordinate<origin+size,name+' is outside the diffuse bake');
 	}
 }
+const directions=baked.channels.filter(c=>c.id<=-3);
+assert.equal(directions.length,skyDirections.length);
+const weights=new Float64Array(directions.length);
+for(const [index,{sun,id}] of skyDirections.entries()) {
+	assert.equal(directions[index].id,id);
+	beamWeights(...sun,weights);
+	assert.ok(Math.abs(weights[index]-1)<1e-6);
+}
+beamWeights(0,-1,0,weights);
+assert.ok(weights.every(v=>v===0));
+beamWeights(1,.5,1,weights);
+assert.ok(Math.abs(weights.reduce((a,b)=>a+b)-1)<1e-6);
 for(const channel of baked.channels) {
+	if(channel.id<=-3) continue;
 	const p=channel.point;
 	const [x,y,z]=channel.id>=0 ? sources[channel.id] :
 		[studySite.z-houseOrigin.z-p.x,p.y+storey,p.z+studySite.x-houseOrigin.x];
@@ -235,6 +306,19 @@ for(const room of ['Stair','Back stair']){
 	}
 	assert.ok(values.size>=4096,room+' lost its scene-linear direct-light precision');
 	assert.ok(subcellChanges>0,room+' has no subcell shadow detail');
+}
+assert.ok(wallFormat.tables);
+for(const {width,height,centre} of tableCharts) {
+	const direct=new Float32Array(atlas.buffer,atlas.byteOffset+4*offset,width*height);
+	assert.ok(direct.every(v=>v>=0 && Number.isFinite(v)) && direct.some(v=>v>0));
+	const lamp=sources.findIndex(([x,y,z])=>x===centre[0] && z===centre[2] && y>centre[1] && y<centre[1]+.6);
+	assert.ok(lamp>=extraOffset);
+	if(fixtureData[4*(lamp-extraOffset)+3]===3) {
+		const mid=width*height/2+width/2;
+		assert.equal(direct[mid],0,'The lamp foot should occlude its bulb');
+		assert.ok(direct[mid+18]>0 && direct[mid-18]>0,'Light should reach both sides of the lamp');
+	}
+	offset+=direct.length;
 }
 assert.equal(offset+1,atlas.length-field.length);
 

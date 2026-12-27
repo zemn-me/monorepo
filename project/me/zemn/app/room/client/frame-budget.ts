@@ -22,17 +22,23 @@ export function measureRefresh(signal: AbortSignal) {
 // Trade only excess device pixels for headroom. Leave room geometry, material
 // maps and type layout intact. A short isolated compilation stall contributes
 // just one slow frame and cannot trigger a framebuffer resize on its own.
-export function walkingPixelRatio(native: number, refreshMs: number) {
+export function walkingPixelRatio(native: number, refreshMs: number, drawMs = 0) {
 	const budget = Math.max(1000 / 90, refreshMs * 1.05);
-	const minimum = Math.min(native, Math.max(1, native * 0.875));
-	let ratio = native, frames = 0, slow = 0, fast = 0, since = 0, retryAt = 0;
+	// A Retina canvas can have four times as many fragments as the CSS
+	// viewport. Keep at least one sample per CSS pixel, plus hardware MSAA.
+	const minimum = Math.min(native, 1);
+	// Start with the throughput measured during the entrance draws. Wait for
+	// sustained headroom across several views before reallocating the canvas.
+	const estimate = native * Math.sqrt(.8 * budget / Math.max(drawMs, .01));
+	let ratio = Math.max(minimum, Math.min(native, Math.floor(estimate * 8)/8));
+	let frames = 0, slow = 0, fast = 0, since = 0, headroom = 0;
 	return (now: number, interval: number, moving = true) => {
 		if (!moving) {
-			since = now; frames = slow = fast = 0;
+			since = now; frames = slow = fast = headroom = 0;
 			return native;
 		}
 		if (interval <= 0 || interval > 250) {
-			since = now; frames = slow = fast = 0;
+			since = now; frames = slow = fast = headroom = 0;
 			return ratio;
 		}
 		since ||= now;
@@ -40,12 +46,16 @@ export function walkingPixelRatio(native: number, refreshMs: number) {
 		if (interval > budget) slow++;
 		if (interval <= Math.max(budget * 0.83, refreshMs * 1.04)) fast++;
 		if (now - since < 700) return ratio;
+		headroom = fast > frames * .97 ? headroom + now - since : 0;
 		if (slow > frames * 0.25 && ratio > minimum) {
-			ratio = Math.max(minimum, ratio - 0.25);
-			retryAt = now + 9000;
-		} else if (fast > frames * 0.93 && now >= retryAt && ratio < native) {
-			ratio = Math.min(native, ratio + 0.25);
-			retryAt = now + 3000;
+			// Scale pixel area with observed frame cost. Leave some headroom
+			// for the first view through a newly opened door.
+			const predicted = ratio * Math.sqrt(budget * .9 / ((now-since)/frames));
+			ratio = Math.max(minimum, Math.min(ratio-.125, Math.round(predicted*8)/8));
+			headroom = 0;
+		} else if (headroom >= 12000 && ratio < native) {
+			ratio = Math.min(native, ratio + 0.125);
+			headroom = 0;
 		}
 		since = now; frames = slow = fast = 0;
 		return ratio;

@@ -1,3 +1,4 @@
+import { expandLightmap } from './lightmap-codec.js';
 // Each stationary emitter has an octahedral depth map. Two 12-bit distances
 // fit exactly in one float of the existing house lighting atlas.
 export const lampMapSize=80, lampRange=32, orbitSamples=12;
@@ -5,11 +6,12 @@ export const lampMapSize=80, lampRange=32, orbitSamples=12;
 import * as T from 'three';
 import { studyReflectionGLSL } from './room-dimensions.js';
 import { houseOrigin, surveyGLSL } from './country-house-plan.js';
-import { diffuseTransportShader, diffuseGrid, diffuseSliceRows, diffuseTexel, stairLightingFormat } from './house-lighting.js';
+import { diffuseTransportShader, diffuseGrid, diffuseSliceRows, diffuseTexel, stairLightingFormat, skyDirections, beamWeights } from './house-lighting.js';
 
-// Per-source scene-linear radiance stays at the precision of the EXR. The sum for
+// Reconstruct scene-linear radiance once at load. Only the sum for
 // the current switch positions is uploaded to the existing lighting texture.
 export function readDiffuseBake(data:Int32Array) {
+	data=expandLightmap(data);
 	const raw=data[data.length-1]===0x44524633;
 	if(!raw && data[data.length-1]!==0x44524631) throw Error('Missing diffuse lighting coefficients');
 	const end=data.length-2,start=end-data[end]!;
@@ -27,7 +29,7 @@ export function readDiffuseBake(data:Int32Array) {
 }
 
 export function bindDiffuseLighting(bake:ReturnType<typeof readDiffuseBake>,texture:T.DataTexture,
-	scene:T.Scene,fixturePower:(index:number)=>number) {
+	scene:T.Scene,fixturePower:(index:number)=>number, sun?:T.DirectionalLight, sky?:Pick<T.HemisphereLight,'color'|'intensity'|'visible'>) {
 	const native:(T.PointLight|T.SpotLight)[]=[];
 	scene.traverse(o=>{if(!o.userData.reservedLamp && (o instanceof T.PointLight || o instanceof T.SpotLight)) native.push(o);});
 	const {channels,atlas}=bake;
@@ -35,7 +37,10 @@ export function bindDiffuseLighting(bake:ReturnType<typeof readDiffuseBake>,text
 	// An orbit has several baked positions. At any instant its power belongs
 	// to the nearest sample, and co-located spot and point lobes stay separate.
 	const powers=new Float64Array(channels.length);
-	const previous=new Float64Array(channels.length);
+	const previous=new Float64Array(3*channels.length);
+	const direction=new T.Vector3();
+	const weights=new Float64Array(skyDirections.length);
+	const daylight=new T.Color(), delta=new T.Color();
 	const bindings=native.map(light=>{
 		const id=light instanceof T.SpotLight ? -2 : -1;
 		light.getWorldPosition(point);
@@ -68,11 +73,26 @@ export function bindDiffuseLighting(bake:ReturnType<typeof readDiffuseBake>,text
 			const index=candidates.reduce((a,b)=>channels[a]!.point.distanceToSquared(point)<=channels[b]!.point.distanceToSquared(point) ? a : b);
 			powers[index]=powers[index]!+light.intensity;
 		}
+		if(sun) {
+			direction.subVectors(sun.position,sun.target.position).normalize();
+			beamWeights(-direction.x,direction.y,direction.z,weights);
+		}
 		let count=0;
 		for(const [i,c] of channels.entries()) {
-			const delta=powers[i]!-previous[i]!;
-			if(!delta) continue;
-			previous[i]=powers[i]!;
+			const k=3*i;
+			if(c.id<=-3) {
+				const sample=-3-c.id;
+				daylight.setRGB(0,0,0);
+				if(sun?.visible) daylight.copy(sun.color).multiplyScalar(sun.intensity*weights[sample]!);
+				if(sky?.visible) daylight.add(delta.copy(sky.color).multiplyScalar(sky.intensity*skyDirections[sample]!.weight));
+			} else daylight.setScalar(powers[i]!);
+			delta.fromArray(previous,k);
+			delta.setRGB(daylight.r-delta.r,daylight.g-delta.g,daylight.b-delta.b);
+			if(!delta.r && !delta.g && !delta.b) continue;
+			// Compare to the last uploaded value so slow solar motion accumulates.
+			if(c.id<=-3 && Math.abs(delta.r)<.001*daylight.r+1e-9 &&
+				Math.abs(delta.g)<.001*daylight.g+1e-9 && Math.abs(delta.b)<.001*daylight.b+1e-9) continue;
+			daylight.toArray(previous,k);
 			let cell=0;
 			for(let n=0;n<c.values.length;) {
 				const word=c.values[n++]!;
@@ -89,9 +109,9 @@ export function bindDiffuseLighting(bake:ReturnType<typeof readDiffuseBake>,text
 					blue=red*.35;
 				}
 				const at=3*cell;
-				sum[at]=sum[at]!+delta*red;
-				sum[at+1]=sum[at+1]!+delta*green;
-				sum[at+2]=sum[at+2]!+delta*blue;
+				sum[at]=sum[at]!+delta.r*red;
+				sum[at+1]=sum[at+1]!+delta.g*green;
+				sum[at+2]=sum[at+2]!+delta.b*blue;
 				if(!first && !touched[cell]) {
 					touched[cell]=1;
 					changedCells[count++]=cell;

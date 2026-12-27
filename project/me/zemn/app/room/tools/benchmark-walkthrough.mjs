@@ -10,7 +10,8 @@ const browser = await puppeteer.launch({
 	headless: false,
 	// The protocol must outlive the three-minute in-page measurement.
 	protocolTimeout: walkthroughTimeoutMs + 10_000,
-	defaultViewport: { width: 960, height: 720 },
+	// Keep Chrome's own window dimensions and the display's native pixel ratio.
+	defaultViewport: null,
 });
 try {
 	const page = await browser.newPage();

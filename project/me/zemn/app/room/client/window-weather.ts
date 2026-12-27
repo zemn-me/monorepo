@@ -347,6 +347,8 @@ export function buildWindowWeather(
 		floorSurfaceAt: garden.floorSurfaceAt,
 		houseReflection,
 		fixturePower:garden.fixturePower,
+		// Study curtains modulate its local fill, not the outdoor sky.
+		get outdoorSky() { return diffuseSky; },
 		apertureLighting:garden.apertureLighting,
 		reflections: [roomReflection, ...probes.map(probe => probe.target)],
 		get progress() {

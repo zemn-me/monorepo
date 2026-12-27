@@ -10,16 +10,24 @@ import { buildObservatory } from '../client/observatory.js';
 import { bakeLampDepth } from './trace/lamp-depth.js';
 import { estateHeight } from '../client/estate-height.js';
 import { onEstate, fromEstate, siteYaw } from '../client/estate-site.js';
-import { bakeRoomReturn, checkEmitterClearance, diffuseFittings } from './diffuse.mjs';
+import { compressLighting, bakeRoomReturn, checkEmitterClearance, diffuseFittings } from './diffuse.mjs';
 // Build the same fixed architecture as the house renderer in site coordinates.
 import * as T from 'three';
 import { bakeFixtureVisibility,fixtureTracer } from './baker/visibility.mjs';
 import { buildBathroom } from '../client/bathroom.js';
 import { buildGardenEntrance, footOfSteps } from '../client/garden-entrance.js';
-import { chamberLight, roofLamps, fixtureGrid, diffuseGrid, stairWalls, stairWallScale } from '../client/house-lighting.js';
+import { chamberLight, roofLamps, fixtureGrid, diffuseGrid, stairWalls, stairWallScale, tableCharts, skyDirections } from '../client/house-lighting.js';
 import { buildArchitecture } from '../client/architecture.js';
 import { createSceneWorkshop } from '../client/scene-workshop.js';
 import { groundFloor, libraryPoint, placeAroundStudy, houseOrigin, studySite, studyYaw, storey } from '../client/country-house-plan.js';
+
+if(process.argv[2]==='--compress') {
+	const input=Buffer.concat(process.argv.slice(3).map(path=>readFileSync(path)));
+	const charts=[...stairWalls.map(w=>({...w,stride:4})),...tableCharts.map(w=>({...w,stride:1}))];
+	const cells=diffuseGrid.width*diffuseGrid.height*diffuseGrid.depth;
+	writeFileSync(1,compressLighting(new Int32Array(input.buffer,input.byteOffset,input.length/4),charts,cells,diffuseGrid.width));
+	process.exit(0);
+}
 
 const scene = new T.Group();
 const garden = new T.Group();
@@ -212,7 +220,15 @@ if(mode==='--cycles-scene') {
 		if(indices.length>4) throw Error('Stair wall bake exceeds four fixtures');
 		return {...wall,lights:indices};
 	});
-	writeFileSync(first,JSON.stringify({grid:diffuseGrid,lamps:metadata,walls,scale:stairWallScale}));
+	const tableSlots=[...lighting.lampFixtures.values()];
+	assert.equal(tableSlots.length,tableCharts.length);
+	for(const [i,chart] of tableCharts.entries()) {
+		const slot=extraOffset+tableSlots[i];
+		const [x,,z]=metadata[slot].centre;
+		assert.ok(Math.hypot(chart.centre[0]-x,chart.centre[2]-z)<.001);
+		walls.push({...chart,lights:[slot]});
+	}
+	writeFileSync(first,JSON.stringify({grid:diffuseGrid,lamps:[...metadata,...skyDirections],walls,scale:stairWallScale}));
 	const fd=openSync(second,'w'),chunk=Buffer.alloc(48*8192);
 	let offset=0;
 	try {
@@ -230,6 +246,7 @@ if(mode==='--cycles-scene') {
 if(mode==='--cycles-return') {
 	const returns=readFileSync(first);
 	const cells=diffuseGrid.width*diffuseGrid.height*diffuseGrid.depth;
+	diffuseLights.push(...skyDirections);
 	if(returns.length!==cells*diffuseLights.length*12) throw Error('Incomplete Cycles light groups');
 	const values=new Float32Array(returns.buffer,returns.byteOffset,returns.length/4);
 	writeFileSync(1,bakeRoomReturn(lampTracer,diffuseGrid,rooms,windowData,diffuseLights,values));

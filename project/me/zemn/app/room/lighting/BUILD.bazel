@@ -16,6 +16,7 @@ load("//bzl:rules.bzl", "bazel_lint")
 # gazelle:resolve javascript ../client/estate-height.js //project/me/zemn/app/room/client
 # gazelle:resolve javascript ../client/estate-site.js //project/me/zemn/app/room/client
 # gazelle:resolve javascript ../client/estate-lanterns.js //project/me/zemn/app/room/client
+# gazelle:resolve javascript ../client/lightmap-codec.js //project/me/zemn/app/room/client
 # gazelle:resolve javascript ../client/luminous-sphere.js //project/me/zemn/app/room/client
 # gazelle:resolve javascript ../client/period-bulbs.js //project/me/zemn/app/room/client
 # gazelle:resolve javascript ../client/house-lighting.js //project/me/zemn/app/room/client
@@ -135,7 +136,10 @@ genrule(
     name = "bake",
     srcs = [":direct_visibility", ":stair_shadows", ":diffuse_transport"],
     outs = ["fixture-depth.bin"],
-    cmd = "cat $(location :direct_visibility) $(location :stair_shadows) $(location :diffuse_transport) > $@",
+    cmd = """
+        BAZEL_BINDIR=$(BINDIR) $(execpath :trace) --compress "$$PWD/$(location :direct_visibility)" "$$PWD/$(location :stair_shadows)" "$$PWD/$(location :diffuse_transport)" > $@
+    """,
+    tools = [":trace"],
 )
 
 genrule(

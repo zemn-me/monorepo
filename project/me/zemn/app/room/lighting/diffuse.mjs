@@ -1,3 +1,4 @@
+import { expandLightmap, lightmapVersion, trianglePair } from '../client/lightmap-codec.js';
 import { hallBayPlanes } from '../client/country-house-plan.js';
 import { lampRadius } from '../client/luminous-sphere.js';
 import { electricFittings } from '../client/period-bulbs.js';
@@ -145,4 +146,165 @@ export function packLightGroups(field,lamps,cyclesReturns) {
 	}
 	chunks.push(Buffer.from(new Int32Array([words,0x44524633]).buffer));
 	return Buffer.concat(chunks);
+}
+
+
+// Bound each source separately, including isolated lamps at night. The sum
+// of these bounds also bounds any nonnegative combination of switch powers.
+function accurate(reference,value) {
+	return (reference===0)===(value===0) && Math.abs(reference-value)<=.005*reference+1e-8;
+}
+
+function encodeSurface(out,raw,start,width,height,stride) {
+	const values=new Float32Array(raw.buffer,raw.byteOffset,raw.length);
+	function patch(at,w,h) {
+		const end=at+(h-1)*stride*width,right=(w-1)*stride;
+		const a=values[at],b=values[at+right],c=values[end],d=values[end+right];
+		let constant=true,linear=true;
+		for(let y=0;y<h && linear;y++) for(let x=0;x<w;x++) {
+			const value=values[at+(y*width+x)*stride];
+			if(value!==a) constant=false;
+			const estimate=trianglePair(a,b,c,d,x/Math.max(1,w-1),y/Math.max(1,h-1));
+			if(!accurate(value,estimate)) {
+				linear=false;
+				break;
+			}
+		}
+		if(constant && linear) {out.push(3,raw[at]);return;}
+		if(linear && w*h>=4) {out.push(1,raw[at],raw[at+right],raw[end],raw[end+right]);return;}
+		const before=out.length;
+		if(w>=2 && h>=2 && w*h>8) {
+			out.push(0);
+			const left=w>>1,top=h>>1,bottom=at+top*width*stride;
+			patch(at,left,top);
+			patch(at+left*stride,w-left,top);
+			patch(bottom,left,h-top);
+			patch(bottom+left*stride,w-left,h-top);
+			if(out.length<=before+w*h+1) return;
+			out.length=before;
+		}
+		out.push(2);
+		for(let y=0;y<h;y++) for(let x=0;x<w;x++) out.push(raw[at+(y*width+x)*stride]);
+	}
+	out.push(width,height,stride);
+	for(let k=0;k<stride;k++) patch(start+k,width,height);
+}
+
+// Pivoted Gram-Schmidt on one row of neighbouring probes. Store independent
+// exceptions (e.g. one bright lamp in an alcove) alongside shared patterns.
+// Stop when even a perfect higher rank would cost more than the best encoding.
+function encodeRow(out,rows,width) {
+	const cost=3*width+rows.length;
+	const patterns=[];
+	let best=Infinity,rank=0;
+	for(;;) {
+		let size=patterns.length*cost,pivot,norm=0;
+		for(const row of rows) {
+			let energy=0;
+			for(const x of row.samples) {
+				let exception=false;
+				for(let k=x*3;k<x*3+3;k++) {
+					const error=row.residual[k];
+					energy+=error*error;
+					if(!accurate(row.original[k],Math.max(0,Math.fround(row.original[k]-error)))) exception=true;
+				}
+				if(exception || !patterns.length) size+=1;
+			}
+			if(energy>norm) {norm=energy;pivot=row;}
+		}
+		if(size<best) {best=size;rank=patterns.length;}
+		if(!pivot || patterns.length===rows.length || (patterns.length+1)*cost>=best) break;
+		const scale=1/Math.sqrt(norm);
+		const pattern=Float32Array.from(pivot.residual,v=>v*scale);
+		patterns.push(pattern);
+		for(const row of rows) {
+			let weight=0;
+			for(let k=0;k<pattern.length;k++) weight+=row.residual[k]*pattern[k];
+			weight=Math.fround(weight);
+			row.weights.push(weight);
+			for(let k=0;k<pattern.length;k++) row.residual[k]-=weight*pattern[k];
+		}
+	}
+	out.push(width,rows.length,rank);
+	for(let i=0;i<rank;i++) out.push(...new Int32Array(patterns[i].buffer));
+	for(const row of rows) {
+		out.push(row.index,row.samples.length,...new Int32Array(Float32Array.from(row.weights.slice(0,rank)).buffer));
+		const bits=new Int32Array(row.original.buffer);
+		for(const x of row.samples) {
+			let independent=!rank;
+			for(let k=x*3;k<x*3+3 && !independent;k++) {
+				let value=0;
+				for(let r=0;r<rank;r++) value+=row.weights[r]*patterns[r][k];
+				independent=!accurate(row.original[k],Math.max(0,Math.fround(value)));
+			}
+			out.push(2*x+Number(independent));
+			if(independent) {
+				// A float with eight exponent bits and seven fraction bits
+				// rounds within 1/256 relative error even in very dark rooms.
+				const r=(bits[3*x]+0x8000)>>>16;
+				const g=(bits[3*x+1]+0x8000)>>>16;
+				const b=(bits[3*x+2]+0x8000)>>>16;
+				out[out.length-1]|=r<<16;
+				out.push(g|(b<<16));
+			}
+		}
+	}
+}
+
+export function compressLighting(raw,charts,cells,width) {
+	const end=raw.length-2,groups=end-raw[end],field=groups-cells-1;
+	const prefix=field-charts.reduce((n,c)=>n+c.width*c.height*c.stride,0);
+	if(prefix<0 || raw[end+1]!==0x44524633 || raw[field]!==-202614 || cells%width || width>32768)
+		throw Error('Invalid Cycles input');
+	const chunks=[Int32Array.of(lightmapVersion,raw.length,prefix,charts.length),raw.subarray(0,prefix)];
+	let at=prefix;
+	for(const {width,height,stride} of charts) {
+		const words=[];
+		encodeSurface(words,raw,at,width,height,stride);
+		chunks.push(Int32Array.from(words));
+		at+=width*height*stride;
+	}
+	const channels=[];
+	for(let p=groups;p<end;) {
+		const next=p+5+raw[p+4];
+		if(next<p+5 || next>end || raw[p+4]%4) throw Error('Invalid light records');
+		channels.push({header:p,offset:p+5,end:next});
+		p=next;
+	}
+	chunks.push(Int32Array.of(cells,channels.length),raw.subarray(field,groups));
+	for(const c of channels) chunks.push(raw.subarray(c.header,c.header+5));
+	const floats=new Float32Array(raw.buffer,raw.byteOffset,raw.length);
+	for(let cell=0;cell<cells;cell+=width) {
+		const rows=[],words=[];
+		for(const [index,c] of channels.entries()) {
+			if(c.offset===c.end || raw[c.offset]>=cell+width) continue;
+			const original=new Float32Array(3*width),samples=[];
+			while(c.offset<c.end && raw[c.offset]<cell+width) {
+				const x=raw[c.offset]-cell;
+				samples.push(x);
+				original.set(floats.subarray(c.offset+1,c.offset+4),3*x);
+				c.offset+=4;
+			}
+			rows.push({index,original,samples,residual:Float64Array.from(original),weights:[]});
+		}
+		encodeRow(words,rows,width);
+		chunks.push(Int32Array.from(words));
+	}
+	const packed=Buffer.concat(chunks.map(c=>Buffer.from(c.buffer,c.byteOffset,c.byteLength)));
+	const decoded=expandLightmap(new Int32Array(packed.buffer,packed.byteOffset,packed.length/4));
+	const result=new Float32Array(decoded.buffer);
+	function verify(i,lighting) {
+		if(raw[i]===decoded[i]) return;
+		if(!lighting || !accurate(floats[i],result[i]))
+			throw Error('Lighting reconstruction outside tolerance at '+i);
+	}
+	for(let i=0;i<groups;i++) verify(i,i>=prefix && i<field);
+	for(const c of channels) {
+		for(let i=c.header;i<c.header+5;i++) verify(i,false);
+		for(let i=c.header+5;i<c.end;i+=4) {
+			verify(i,false);
+			for(let k=1;k<=3;k++) verify(i+k,true);
+		}
+	}
+	return packed;
 }

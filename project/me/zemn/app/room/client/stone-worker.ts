@@ -1,9 +1,15 @@
 import { paintHouseCarpet, type HouseCarpet } from './house-carpets.js';
+import { expandLightmap } from './lightmap-codec.js';
 import { generateStone } from './stone-pixels.js';
 
 export type RugJob={design:HouseCarpet;width:number;height:number};
 
-self.onmessage=(event:MessageEvent<number|RugJob>)=>{
+self.onmessage=(event:MessageEvent<number|RugJob|ArrayBuffer>)=>{
+	if(event.data instanceof ArrayBuffer) {
+		const data=expandLightmap(new Int32Array(event.data));
+		self.postMessage(data.buffer,{transfer:[data.buffer as ArrayBuffer]});
+		return;
+	}
 	if(typeof event.data==='number') {
 		const pixels=generateStone(event.data);
 		self.postMessage(pixels,{transfer:[pixels.buffer]});

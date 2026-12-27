@@ -55,6 +55,7 @@ ts_project(
     srcs = [
         "animal-carpet.ts",
         "baked-local-lights.ts",
+        "lightmap-codec.ts",
         "luminous-sphere.ts",
         "anniversary-plate.ts",
         "appointment-diary.ts",
@@ -292,6 +293,7 @@ filegroup(
     srcs = [
         "animal-carpet.ts",
         "baked-local-lights.ts",
+        "lightmap-codec.ts",
         "anniversary-plate.ts",
         "appointment-diary.ts",
         "appointment_diary_test.ts",

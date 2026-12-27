@@ -16,7 +16,8 @@ def main(blender, baker, stairs):
     lamp = dict(centre=[0.5, 0.5, 0.5], radius=0, power=1)
     model = dict(
         grid=dict(west=0, bottom=0, south=0, width=4, height=4, depth=4),
-        lamps=[dict(lamp, colour=[1, 0.5, 0.25]), dict(lamp, power=0, colour=[1, 1, 1])],
+        lamps=[dict(lamp, colour=[1, 0.5, 0.25]), dict(lamp, power=0, colour=[1, 1, 1]),
+               dict(sun=[0, 1, 0]), dict(sun=[0, -1, 0])],
     )
     vertices = [(-100, -0.5, -100), (-100, -0.5, 100), (100, -0.5, 100), (100, -0.5, -100)]
     with tempfile.TemporaryDirectory() as scratch:
@@ -72,7 +73,13 @@ def main(blender, baker, stairs):
         row = [struct.unpack_from("<f", direct, 16*(48*8+x))[0] for x in range(48)]
         assert row[0] == 0 and row[-1] > 0, row
         assert len(set(row[24:])) > 12, row
-    assert len(values) == 2 * 64 * 12
+    # The white plane fills almost half the sky at the first probe.
+    # Reversing the solar direction must extinguish the reflected light.
+    assert len(values) == 4 * 64 * 12
+    overhead = struct.unpack_from("<3f", values, 2 * 64 * 12)
+    below = struct.unpack_from("<3f", values, 3 * 64 * 12)
+    assert all(math.isclose(v * math.pi, 0.5, rel_tol=0.04) for v in overhead), overhead
+    assert max(below) < 1e-6, below
     for group, expected in enumerate([(0.125, 0.0625, 0.03125), (0, 0, 0)]):
         measured = struct.unpack_from("<3f", values, group * 64 * 12)
         for actual, want in zip(measured, expected):

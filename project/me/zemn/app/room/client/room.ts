@@ -119,7 +119,7 @@ export async function createReadingRoom(
 			asset(loadGardenSpecimens()),
 			Promise.all([assets.orchardGrass, assets.orchardPath, assets.orchardGrassNormal, assets.orchardPathNormal, assets.barnBoards, assets.barnSlate, assets.gateSandstone, assets.shedWood, assets.orchardBrick, assets.orchardBrickNormal, assets.woodlandBare, assets.woodlandLeaf, assets.farwayFields, assets.farwayHay, assets.bankStone, assets.bankStoneNormal, assets.thornLeaves, assets.farwayFieldwork, assets.farwayHaycut, assets.lunarAlbedo].map(url => asset(loader.loadAsync(url)))),
 			asset(controls.houseBake),
-			asset(controls.fixtureDepth),
+			asset(controls.fixtureDepth.then(bytes=>prepareLighting(bytes,controls.signal))),
 			asset(catalogue),
 			asset(prepareHouseStone(controls.signal)),
 		]);
@@ -133,7 +133,8 @@ export async function createReadingRoom(
 	const advancePaint = adaptPaintedSurfaces(renderer);
 	Object.assign(renderer, {reuseLightUniforms: true});
 	const nativeRatio = Math.min(devicePixelRatio, 2.5);
-	const adjustRatio = displayInterval && walkingPixelRatio(nativeRatio, displayInterval());
+	const refreshMs = displayInterval?.();
+	let adjustRatio: ReturnType<typeof walkingPixelRatio> | undefined;
 	renderer.setPixelRatio(nativeRatio);
 	renderer.shadowMap.enabled = true;
 	renderer.shadowMap.type = T.PCFShadowMap;
@@ -369,7 +370,11 @@ export async function createReadingRoom(
 	installFixedLights(scene,observatory.room);
 	const firePositions=[hearth.position,...weather.fires.map(fire=>fire.source.getWorldPosition(fire.position))];
 	const disconnectLampBake=installLocalLampBake(renderer,scene,weather.apertureLighting,fixtureDepth);
-	const updateDiffuse=bindDiffuseLighting(diffuseBake,weather.apertureLighting,scene,weather.fixturePower);
+	const updateDiffuse=bindDiffuseLighting(diffuseBake,weather.apertureLighting,scene,weather.fixturePower,sun,{
+		color:skyLight.color,
+		get intensity() { return weather.outdoorSky; },
+		get visible() { return skyLight.visible; },
+	});
 	updateDiffuse();
 	const updateShutter=stormShutter(scene);
 	function restoreLighting() {
@@ -766,17 +771,27 @@ export async function createReadingRoom(
 				weather.setPassage(false, false);
 			}
 		}
-		if(!session) {
-			renderer.render(scene,camera);
+		if(refreshMs!==undefined) {
 			const gl=renderer.getContext() as WebGL2RenderingContext;
-			const fence=gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0);
-			if(fence) try {
-				gl.flush();
-				while(gl.clientWaitSync(fence,0,0)===gl.TIMEOUT_EXPIRED) {
-					await new Promise(resolve=>setTimeout(resolve,12));
-					controls.signal.throwIfAborted();
-				}
-			} finally { gl.deleteSync(fence); }
+			async function drain() {
+				const fence=gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0);
+				if(!fence) return;
+				try {
+					gl.flush();
+					while(gl.clientWaitSync(fence,0,0)===gl.TIMEOUT_EXPIRED) {
+						await new Promise(resolve=>setTimeout(resolve,4));
+						controls.signal.throwIfAborted();
+					}
+				} finally { gl.deleteSync(fence); }
+			}
+			renderer.render(scene,camera);
+			await drain();
+			// Exclude compilation from the estimate. Time a batch so the
+			// fence polling interval doesn't dominate fast displays.
+			const started=performance.now();
+			for(let i=0;i<4;i++) renderer.render(scene,camera);
+			await drain();
+			adjustRatio=walkingPixelRatio(nativeRatio,refreshMs,(performance.now()-started)/4);
 		}
 		progress?.(.99);
 		entranceDrawStarted = performance.now();
@@ -789,4 +804,37 @@ export async function createReadingRoom(
 		close,
 		putDownBook,
 	};
+}
+
+// Reuse the same-origin asset worker while textures are still downloading.
+// Transfer ownership both ways to avoid copying the entire house bake.
+async function prepareLighting(bytes:ArrayBuffer,signal:AbortSignal) {
+	signal.throwIfAborted();
+	let worker:Worker;
+	try {
+		const {openStoneWorker}=await import('./open-stone-worker.js');
+		worker=await openStoneWorker('House lighting');
+	} catch {
+		// readDiffuseBake can also expand the data on workerless browsers.
+		signal.throwIfAborted();
+		return bytes;
+	}
+	try {
+		return await new Promise<ArrayBuffer>((resolve,reject)=>{
+			const abort=()=>reject(signal.reason);
+			if(signal.aborted) return abort();
+			signal.addEventListener('abort',abort,{once:true});
+			worker.onmessage=(event:MessageEvent<ArrayBuffer>)=>{
+				signal.removeEventListener('abort',abort);
+				resolve(event.data);
+			};
+			worker.onerror=event=>{
+				signal.removeEventListener('abort',abort);
+				reject(new Error(event.message));
+			};
+			worker.postMessage(bytes,[bytes]);
+		});
+	} finally {
+		worker.terminate();
+	}
 }

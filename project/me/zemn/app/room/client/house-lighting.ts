@@ -197,6 +197,41 @@ export const locateAperture=`#if NUM_RECT_AREA_LIGHTS > 0
 	}
 	#endif\n`;
 
+// Equal azimuth sectors on three elevation rings, closed by a zenith sample.
+// Survey X is the reverse of the study's X. Each weight integrates a band
+// of uniform sky radiance over its solid angle.
+const elevations = [10, 40, 70, 90];
+export const skyDirections = elevations.flatMap((degrees, ring) => {
+	const elevation = degrees * Math.PI / 180;
+	const count = degrees === 90 ? 1 : 8;
+	const lower = ring ? (degrees + elevations[ring-1]!) / 2 : 0;
+	const upper = degrees === 90 ? 90 : (degrees + elevations[ring+1]!) / 2;
+	const weight = 2 * (Math.sin(upper*Math.PI/180) - Math.sin(lower*Math.PI/180)) / count;
+	return Array.from({length:count}, (_,sector) => {
+		const bearing = 2*Math.PI*sector/count;
+		return {sun:[Math.cos(elevation)*Math.cos(bearing),Math.sin(elevation),Math.cos(elevation)*Math.sin(bearing)],
+			weight, id:-3-ring*8-sector};
+	});
+});
+
+export function beamWeights(x:number, y:number, z:number, weights:Float64Array) {
+	weights.fill(0);
+	if(y<=0) return;
+	const degrees=Math.asin(Math.min(1,y))*180/Math.PI;
+	const sector=(Math.atan2(z,x)*4/Math.PI+8)%8;
+	const index=Math.floor(sector), fraction=sector-index;
+	const ring=degrees<40 ? 0 : degrees<70 ? 1 : 2;
+	const blend=Math.max(0,(degrees-elevations[ring]!)/(elevations[ring+1]!-elevations[ring]!));
+	for(const level of [ring,ring+1]) {
+		const strength=level===ring ? 1-blend : blend;
+		if(level===3) weights[24]=strength;
+		else {
+			weights[level*8+index]=strength*(1-fraction);
+			weights[level*8+(index+1)%8]=strength*fraction;
+		}
+	}
+}
+
 // Four 12.5 cm cells along each brick axis. A uniform brick stores its bits
 // directly. Mixed bricks point to 64 masks. Each float holds 23 exact bits.
 export const fixtureGrid={west:-12,bottom:-4,south:-12,columns:160,levels:32,rows:104,scale:8};
@@ -215,11 +250,24 @@ export const stairWalls=groundFloor.rooms.filter(([name])=>name==='Stair' || nam
 		return {room,alongZ,sign,line,start,width:Math.ceil(((alongZ ? n : e)-start)*stairWallScale),
 			height:Math.ceil(6.1*stairWallScale)};
 	}));
+// Centre horizontal charts on each table fitting in the survey frame.
+// One monochrome unit-light pass per chart, coloured and switched at runtime.
+export const tableChartWidth = 2 * stairWallScale;
+export const tableChartHeight = Math.round(1.2 * stairWallScale);
+export const tableCharts = [groundFloor, firstFloor].flatMap((floor, level) =>
+	floor.rooms.flatMap(([name,w,s,e,n]) =>
+		tableLamps(name,e-w,n-s).map(([x,z]) => ({
+			centre: [w+x, level*storey+nightstandTop+.003, s+z],
+			width: tableChartWidth, height: tableChartHeight,
+		}))));
 export function stairLightingFormat(atlas?:Int32Array) {
 	const cells=diffuseGrid.width*diffuseGrid.height*diffuseGrid.depth;
-	const raw=atlas?.[atlas.length-cells-1]===-202613;
+	const marker=atlas?.[atlas.length-cells-1];
+	const tables=marker===-202614;
+	const raw=tables || marker===-202613;
 	const wordsPerWall=(w:typeof stairWalls[number])=>Math.ceil(w.width*w.height*(raw ? 4 : 1/2));
-	return {raw,wordsPerWall,total:stairWalls.reduce((sum,w)=>sum+wordsPerWall(w),Number(raw))};
+	const tableWords=tables ? tableChartWidth*tableChartHeight*tableCharts.length : 0;
+	return {raw,tables,wordsPerWall,total:stairWalls.reduce((sum,w)=>sum+wordsPerWall(w),Number(raw)+tableWords)};
 }
 
 // Adjacent probes on the same slice can use the GPU's bilinear filter.
@@ -472,6 +520,9 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 		}`;
 	}).join('\n') : '';
 	const libraryIndex=rooms.findIndex(r=>r[0]===0 && r[1]===passage && r[4]===0);
+	const tableOffsets=wallFormat.tables ? [...lampFixtures.values()].map((fixture,index)=>
+		`if(index==${fixture}) return ${wallOffset+index*tableChartWidth*tableChartHeight};`
+	).join('\n') : '';
 	const evaluateRoom=`
 			vec4 transport=roomTransport(p);
 			wallLight=stairWallLight(record,p-n*.022,n);
@@ -531,11 +582,17 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 				} else if(fixture.w==7.) {
 					light+=visibility*pool(delta,n,${f(lampRadius.bayBulb)},${f(electricFittings.lanternBulb.intensity)});
 				} else if(fixture.w==5.) {
+					${wallFormat.tables ? `float direct=tableRadiance(i,p-.022*n,n,fixture.xyz,volume.x);
+					if(direct>=0.) light+=vec3(1.,.65,.35)*${f(electricFittings.basin.intensity)}*3.14159265*direct;
+					else` : ''}
 					light+=visibility*pool(delta,n,${f(lampRadius.basin)},${f(electricFittings.basin.intensity)});
 				} else if(fixture.w==1. || fixture.w==2.) {
 					light+=${wallFormat.raw ? `wallLight.x>=0. ? vec3(1.,.56,.21)*${f(electricFittings.bracket.intensity)}*3.14159265*wallLight[i-firstFixture+1] : ` : ''}visibility*sconce(delta,n);
 				} else {
 					float power=fixture.w==0. ? ${f(electricFittings.table.intensity)}*(.17+.83*smoothstep(.04,.34,abs(delta.y))) : tableLampPower(delta);
+					${wallFormat.tables ? `float direct=tableRadiance(i,p-.022*n,n,fixture.xyz,volume.x);
+					if(direct>=0.) light+=vec3(1.,.61,.28)*power*3.14159265*direct;
+					else` : ''}
 					light+=visibility*taskLight(delta,n,power);
 				}
 			}
@@ -621,6 +678,22 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 		${wallLookups}
 		return vec4(-1.);
 	}
+	${wallFormat.tables ? `int tableOffset(int index){
+		${tableOffsets}
+		return -1;
+	}
+	float tableRadiance(int index,vec3 surface,vec3 n,vec3 lamp,float floorHeight){
+		if(n.y<.98 || abs(surface.y-floorHeight-${f(nightstandTop)})>.005) return -1.;
+		ivec2 size=ivec2(${tableChartWidth},${tableChartHeight});
+		vec2 uv=(surface.xz-lamp.xz)*${stairWallScale}.+.5*vec2(size)-.5;
+		if(any(lessThan(uv,vec2(0.))) || any(greaterThanEqual(uv,vec2(size-1)))) return -1.;
+		int offset=tableOffset(index);
+		if(offset<0) return -1.;
+		ivec2 base=ivec2(uv);
+		int a=offset+base.y*size.x+base.x,b=a+size.x;
+		return mix(mix(shadowRecord(a),shadowRecord(a+1),fract(uv.x)),
+			mix(shadowRecord(b),shadowRecord(b+1),fract(uv.x)),fract(uv.y));
+	}` : ''}
 	float roomFixtureVisibility(int slot){
 		${wallFormat.raw ? '' : 'if(wallLight.x>=0. && slot<4)return wallLight[slot];'}
 		return fixtureVisibility(shadowMask,${primaryOffset}+slot);
@@ -804,5 +877,5 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 		for(const record of spans.get(window) ?? []) write(record,fraction);
 		texture.needsUpdate=true;
 	}
-	return {shader,texture,depthRow,sourcePower,sources,rooms,windowData,fixtureData,setOpening,setLampPower,setRoomPower,roomCircuits,primaryOffset,extraOffset, roomDataOffset: 4*(sourceRow*texture.image.width+firstRoom)};
+	return {shader,texture,depthRow,sourcePower,sources,rooms,lampFixtures,windowData,fixtureData,setOpening,setLampPower,setRoomPower,roomCircuits,primaryOffset,extraOffset, roomDataOffset: 4*(sourceRow*texture.image.width+firstRoom)};
 }

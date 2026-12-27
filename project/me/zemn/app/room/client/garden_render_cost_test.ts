@@ -1531,11 +1531,14 @@ test('adjusts supersampling for sustained missed frames and restores native deta
 	for(let i=0;i<90;i++) expect(step(1000/120)).toBe(2);
 	expect(step(180)).toBe(2);
 	for(let i=0;i<180;i++) step(20);
-	expect(step(20)).toBe(1.75);
+	expect(step(20)).toBe(1);
 	expect(adapt(now+1,20,false)).toBe(2);
-	for(let i=0;i<3000;i++) step(1000/120);
+	for(let i=0;i<13000;i++) step(1000/120);
 	expect(step(1000/120)).toBe(2);
 
+	const calibrated=walkingPixelRatio(2,1000/120,36);
+	expect(calibrated(now,0)).toBe(1);
+	expect(calibrated(now+1,10,false)).toBe(2);
 	const sixtyHz=walkingPixelRatio(2,1000/60);
 	for(let i=1;i<120;i++) expect(sixtyHz(i*1000/60,1000/60)).toBe(2);
 });

@@ -1,4 +1,4 @@
-"""Render the direct radiance of each unit lamp onto the stairwell plaster."""
+"""Render the direct radiance of each unit lamp onto planar surfaces."""
 
 import json
 import math
@@ -81,12 +81,19 @@ with TemporaryDirectory() as tmp, output.open("wb") as stream:
     scratch = Path(tmp)
     for wall in model["walls"]:
         width, height = wall["width"], wall["height"]
-        run = wall["start"] + width / (2 * scale)
-        line = wall["line"] + 0.003 * wall["sign"]
-        along_z = wall["alongZ"]
-        centre = Vector((line if along_z else run, height / (2 * scale), run if along_z else line))
-        normal = Vector((wall["sign"] if along_z else 0, 0, 0 if along_z else wall["sign"]))
-        up = Vector((0, 1, 0))
+        horizontal = "centre" in wall
+        if horizontal:
+            centre = Vector(wall["centre"])
+            normal = Vector((0, 1, 0))
+            up = Vector((0, 0, 1))
+            along_z = False
+        else:
+            run = wall["start"] + width / (2 * scale)
+            line = wall["line"] + 0.003 * wall["sign"]
+            along_z = wall["alongZ"]
+            centre = Vector((line if along_z else run, height / (2 * scale), run if along_z else line))
+            normal = Vector((wall["sign"] if along_z else 0, 0, 0 if along_z else wall["sign"]))
+            up = Vector((0, 1, 0))
         right = (-normal).cross(up)
         # The camera's local Y follows survey height. Rotate the plane with it
         # so that its front faces the room and each texel covers 12.5 mm.
@@ -115,5 +122,8 @@ with TemporaryDirectory() as tmp, output.open("wb") as stream:
             if not np.isfinite(lit).all() or np.min(lit) < 0:
                 raise ValueError(f"Invalid direct radiance on {wall}")
             radiance[:, :, i] = lit[:, ::-1] if (right.z if along_z else right.x) < 0 else lit
-        radiance.tofile(stream)
-    np.array([-202613], dtype="<i4").tofile(stream)
+        if horizontal:
+            radiance[:, :, 0].tofile(stream)
+        else:
+            radiance.tofile(stream)
+    np.array([-202614 if any("centre" in chart for chart in model["walls"]) else -202613], dtype="<i4").tofile(stream)
