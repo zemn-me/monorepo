@@ -12,7 +12,7 @@ import { furnishHouse, joineryFinish } from './country-house-furnishings.js';
 import { doorway } from './doorway.js';
 import { floorMaterialAt, type RugFootprint, masonryDepth, partitionThickness } from './room-dimensions.js';
 import * as T from 'three';
-import { type HouseWindow, wallPlate, openCourt, yardStore, courtLevel, cellarStair, hallChimney, axis, hallBay, backStair, eastWing, wingWidth, gardenFront, hallWidth, passage, passageRise, mainStair, stairCrossHead, balconyRunner, stairRise, stairBalconyHeight, attic, bath, houseOrigin, firstFloor, groundFloor, partitions, storey, tower } from './country-house-plan.js';
+import { loft as roofPlan, loftLights, loftHead, secondFloor, occupiedFloors, floorBase, type HouseWindow, wallPlate, openCourt, yardStore, courtLevel, cellarStair, hallChimney, axis, hallBay, backStair, eastWing, wingWidth, gardenFront, hallWidth, passage, passageRise, mainStair, stairCrossHead, balconyRunner, stairRise, stairBalconyHeight, attic, bath, houseOrigin, groundFloor, partitions, storey, tower } from './country-house-plan.js';
 import { batchRigidParts } from './rigid-parts.js';
 
 export function buildHousePartitions(house: T.Group, plaster: T.Material, timber: T.Material, walnut?:T.Texture,windows?:ReadonlyMap<string,HouseWindow[]>,finish:FinishPartitions=joinPartitions,bathroomPlate?:T.Texture) {
@@ -168,7 +168,7 @@ export function buildHousePartitions(house: T.Group, plaster: T.Material, timber
 		}
 		// All three washroom entrances open off circulation to their south.
 		// Mount on the lock-side raised field, where both screws find wood.
-		if(name==='Corridor / Lavatory' || leaf.userData.washroom) {
+		if(name==='Corridor / Lavatory' || name.endsWith(' / Attic en suite') || leaf.userData.washroom) {
 			const [x,z]=point(.7635,-.018);
 			const plate=new T.Mesh(plateGeometry,doorBrass);
 			plate.name='Bathroom door plate';
@@ -444,14 +444,19 @@ export function buildHousePartitions(house: T.Group, plaster: T.Material, timber
 	for(const [a,b] of [[stair[3],hallChimney.east-0.55],[hallChimney.east+0.55,eastWing]] as const)
 		block(plaster,(a+b)/2,storey+1.34,passage,b-a,2.72,0.14);
 	block(plaster,hallChimney.east,storey+2.42,passage,1.1,0.56,0.14);
-	for (const [level,plan] of [groundFloor,firstFloor].entries()) {
-		const base = level*storey;
+	for (const [level,plan] of occupiedFloors.entries()) {
+		const base = floorBase(level);
 		// Bed the deck in the middle of the masonry. A thin reveal is
 		// insufficient for the depth buffer at orchard viewing distances.
 		function deck(w: number,s: number,e: number,n: number) {
 			floor((w+e)/2,base-0.095,(s+n)/2,e-w,0.19,n-s,0.08);
 		}
 		for(const [name,w,s,e,n] of plan.rooms) {
+			if(plan===secondFloor) {
+				floor((w+e)/2,base-.07,(s+n)/2,e-w,.14,n-s);
+				block(plaster,(w+e)/2,base+roofPlan.height+.04,(s+n)/2,e-w,.08,n-s);
+				continue;
+			}
 			if(name==='Drawing room') {
 				// Continuous finish beneath both the library and its passages.
 				block(plaster,(w+e)/2,storey-0.248,(s+n)/2,e-w-0.12,0.092,n-s-0.12);
@@ -580,7 +585,7 @@ export function buildHousePartitions(house: T.Group, plaster: T.Material, timber
 				// Bridge the reveal from the back of the 140 mm lined wall
 				// to the passage boards on the far side of the partition.
 				deck(door-0.51,line-masonryDepth+0.14,door+0.51,line+0.07);
-			} else if(door!==undefined) {
+			} else if(door!==undefined && plan!==secondFloor) {
 				floor(vertical ? line : door,base-0.04,vertical ? door : line,
 					vertical ? 0.14 : 1.02,0.08,vertical ? 1.02 : 0.14);
 			}
@@ -590,7 +595,7 @@ export function buildHousePartitions(house: T.Group, plaster: T.Material, timber
 				// Only leave clearance where a run terminates at another wall.
 				if(a===low && !runs.some(r=>r.vertical===vertical && r.line===line && r.high===low)) a+=0.008;
 				if(b===high && !runs.some(r=>r.vertical===vertical && r.line===line && r.low===high)) b-=0.008;
-				const mid = (a+b)/2, height = storey-0.19-sill;
+				const mid = (a+b)/2, height = (plan===secondFloor ? roofPlan.height : storey-0.19)-sill;
 				sightlines.wall(neighbours,level,vertical,line,a,b,base+sill,base+sill+height);
 				block(plaster,vertical ? line : mid,base+sill+height/2,vertical ? mid : line,
 					vertical ? partitionThickness : b-a,height,vertical ? b-a : partitionThickness);
@@ -608,7 +613,7 @@ export function buildHousePartitions(house: T.Group, plaster: T.Material, timber
 					block(passagePlinth,vertical ? at : mid,.115,vertical ? mid : at,vertical ? .032 : b-a,.23,vertical ? b-a : .032);
 				}
 				const moulded=(mid<hallWidth && line<hallWidth) || neighbours.includes('Nursery');
-				if(moulded && sill<2.447) rail(2.47,0.046,0.193);
+				if(plan!==secondFloor && moulded && sill<2.447) rail(2.47,0.046,0.193);
 				if(sill) return;
 				rail(0.083,0.16,0.18);
 				rail(0.171,0.02,0.173);
@@ -633,7 +638,7 @@ export function buildHousePartitions(house: T.Group, plaster: T.Material, timber
 					block(dress,door,2.348,line+.091,1.69,.215,.105);
 					block(dress,door,2.478,line+.103,1.77,.045,.126);
 				}
-				const passages=['Landing','Book passage','Stair gallery','Stair','Corridor','Passage','Back stair','Service lobby','Stair lobby','Bedroom lobby','Back landing','East service lobby','East stair landing','Servants’ passage'];
+				const passages=['West attic landing','East attic landing','Landing','Book passage','Stair gallery','Stair','Corridor','Passage','Back stair','Service lobby','Stair lobby','Bedroom lobby','Back landing','East service lobby','East stair landing','Servants’ passage'];
 				const serviceScreen=a==='Corridor' && b==='Pantry lobby';
 				const circulation=(room:string)=>passages.includes(room) || room==='Pantry lobby';
 				const fitted=serviceScreen || !(circulation(a) && circulation(b));
@@ -1019,13 +1024,48 @@ export function buildHousePartitions(house: T.Group, plaster: T.Material, timber
 		}
 	}
 	const atticCeiling=atticHeight+attic.headroom;
+	// The landing crosses the enclosed walk below its lower ceiling.
+	// Return the plaster above each opening and above the existing lining.
+	for(const east of [roofPlan.walkWest-.045,roofPlan.walkEast+.045])
+		block(plaster,east,atticCeiling+(roofPlan.height-attic.headroom)/2,(roofPlan.south+roofPlan.north)/2,
+			.09,roofPlan.height-attic.headroom,roofPlan.north-roofPlan.south);
+	function eaves(line:number,from:number,to:number,vertical=false) {
+		const half=roofPlan.height/2,mid=(from+to)/2;
+		for(const [mat,y,h,d] of [[plaster,half,roofPlan.height,.14],[timber,.082,.164,.18],[timber,.885,.044,.181]] as const)
+			block(mat,vertical ? line : mid,atticHeight+y,vertical ? mid : line,
+				vertical ? d : to-from,h,vertical ? to-from : d);
+	}
+	eaves(roofPlan.west,roofPlan.south,roofPlan.north,true);
+	eaves(roofPlan.east,roofPlan.south,roofPlan.bathNorth,true);
+	eaves(roofPlan.north,roofPlan.west,roofPlan.walkWest);
+	eaves(roofPlan.north,roofPlan.walkEast,roofPlan.bathWest);
+	eaves(roofPlan.bathWest,roofPlan.north,roofPlan.bathNorth,true);
+	eaves(roofPlan.bathNorth,roofPlan.bathWest,roofPlan.east);
+	// Return the plaster into each leaded light. The lining runs through
+	// the hidden main pitch to meet the glass in the garden elevation.
+	for(const light of loftLights) {
+		const {east,north,width,sill}=light;
+		const room=secondFloor.rooms.find(([,w,s,e])=>s===roofPlan.south && east>w && east<e)!;
+		const left=east-width/2,right=east+width/2;
+		eaves(roofPlan.south,room[1],left);
+		eaves(roofPlan.south,right,room[3]);
+		const depth=roofPlan.south-north+.08, centre=roofPlan.south+.07-depth/2;
+		block(plaster,east,atticHeight+sill/2,centre,width,sill-.04,depth);
+		block(timber,east,atticHeight+sill-.016,centre+.025,width,.036,depth+.05);
+		for(const side of [-1,1])
+			block(plaster,east+side*(width/2-.015),atticHeight+(sill+loftHead)/2,centre,.03,loftHead-sill,depth);
+		block(plaster,east,atticHeight+(loftHead+roofPlan.height)/2,centre,width,roofPlan.height-loftHead,depth);
+	}
 	// Low painted matchboarding protects the narrow roof passage from
 	// baskets and luggage. The limewashed upper field lends it borrowed light.
 	const atticBoards=soundsLike(new T.MeshStandardMaterial({color:0x99a394,roughness:.54}),'wood');
 	for(const side of [-1,1]) {
 		const east=tower.east+side*(flightWidth/2+0.045);
 		// The top tread meets the east side. Keep the full stair width open.
-		const spans:readonly (readonly [number,number])[]=side<0 ? [[join,end]] : [[join,attic.north-flightWidth/2],[attic.north+flightWidth/2,end]];
+		const spans:readonly (readonly [number,number])[]=[
+			[join,roofPlan.landing],
+			...(side<0 ? [[roofPlan.north,end] as const] : [[roofPlan.north,attic.north-flightWidth/2],[attic.north+flightWidth/2,end]] as const),
+		];
 		for(const [from,to] of spans) {
 			const length=to-from,middle=(to+from)/2;
 			block(plaster,east,(atticHeight+atticCeiling)/2,middle,0.09,attic.headroom,length);

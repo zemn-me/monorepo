@@ -720,11 +720,12 @@ export function fitServiceRoom(name:string,width:number,depth:number,
 		case 'Airing cupboard':
 			rack(width/2,depth-.42,1.46,'linen');
 			break;
+		case 'Attic en suite':
 		case 'Service bath and WC':
 		case 'Yard WC':
 		case 'Bedroom washroom':
 		case 'WC': {
-			if(name==='Service bath and WC') {
+			if(name==='Service bath and WC' || name==='Attic en suite') {
 				const profile=[[0,.12],[.30,.12],[.40,.50],[.445,.565],[.45,.595],[.422,.612],[.394,.588],[.35,.32],[.28,.20],[0,.20]];
 				const shell=new LatheGeometry(profile.map(([radius,y])=>new Vector2(radius,y)),40);
 				part(enamel,1.18,0,depth-.66,2.10,1,1,shell);

@@ -3,7 +3,7 @@ import {panelVisibility} from './panel-visibility.js';
 import { PartitionDepth } from './partition-depth.js';
 import * as T from 'three';
 import { shell } from './room-dimensions.js';
-import { bath, firstFloor, groundFloor, houseOrigin, studyDepth, studyDoor, studySite, studyWidth, washroomPlans, roomAt, storey } from './country-house-plan.js';
+import { occupiedFloors, floorBase, loft, bath, houseOrigin, studyDepth, studyDoor, studySite, studyWidth, washroomPlans, roomAt, storey } from './country-house-plan.js';
 
 interface PartitionFace {
 	rooms?: readonly string[];
@@ -14,10 +14,10 @@ interface PartitionFace {
 
 // Bounds are in the local coordinates of the architectural shell. Only
 // apply the table while both the eye and the entire receiver lie inside.
-const roomVolumes=[groundFloor,firstFloor].flatMap((plan,level)=>plan.rooms.map(([name,w,s,e,n])=>({
+const roomVolumes=occupiedFloors.flatMap((plan,level)=>plan.rooms.map(([name,w,s,e,n])=>({
 	name,level,
-	eye:new T.Box3(new T.Vector3(-e+.12,level*storey+.35,s+.12),new T.Vector3(-w-.12,level*storey+2.25,n-.12)),
-	target:new T.Box3(new T.Vector3(-e,level*storey,s),new T.Vector3(-w,(level+1)*storey,n)),
+	eye:new T.Box3(new T.Vector3(-e+.12,floorBase(level)+.35,s+.12),new T.Vector3(-w-.12,floorBase(level)+2.25,n-.12)),
+	target:new T.Box3(new T.Vector3(-e,floorBase(level),s),new T.Vector3(-w,floorBase(level)+(level===2 ? loft.height : storey),n)),
 })));
 export interface RoomVisibility {
 	hidden: number[][];
@@ -203,7 +203,7 @@ export class ChamberPartitions {
 					if(cells.size>4096) cells.delete(cells.keys().next().value!);
 				}
 				const floor=Math.floor(cameraLocal.y/storey);
-				const plan=floor===0 ? groundFloor : floor===1 ? firstFloor : undefined;
+				const plan=occupiedFloors[floor];
 				room=plan && roomAt(plan,-cameraLocal.x,cameraLocal.z);
 				const index=room ? volumeByRoom.get(floor+'/'+room) : undefined;
 				const volume=visibility && index!==undefined && roomVolumes[index]!.eye.containsPoint(cameraLocal) ? index : -1;

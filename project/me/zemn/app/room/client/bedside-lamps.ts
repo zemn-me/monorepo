@@ -9,7 +9,16 @@ export const bedsidePatterns = {
 export type BedsidePattern = keyof typeof bedsidePatterns;
 export const bedsideKinds = Object.keys(bedsidePatterns) as BedsidePattern[];
 export const nightstandTop = .76;
+// Headboard centres measured from the west partition. Keep the lamp
+// pair, supporting tables, sockets and lighting bake on the same axes.
+export const atticBeds=new Map<string,{x:number;width:number;pattern:BedsidePattern}>([
+	['West attic bedroom',{x:1.36,width:1.29,pattern:'bensonTripod'}],
+	['Middle attic bedroom',{x:1.17,width:.98,pattern:'fairyLight'}],
+	['East attic bedroom',{x:3.1,width:1.29,pattern:'biachLamp'}],
+]);
 export function bedsidePattern(room:string) {
+	const bed=atticBeds.get(room);
+	if(bed) return bed.pattern;
 	return bedsideKinds.find(kind=>bedsidePatterns[kind].room===room);
 }
 

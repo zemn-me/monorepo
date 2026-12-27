@@ -4,7 +4,7 @@ import { flue, doorCentre, masonryDepth, shell, studyWidth, studyWindows, wingWi
 // The west wing retains our original 6 × 7.4 m study. The drum over the
 // garden bay and the access through the roof are additions to the historical composition.
 // Plan east is +Z in the house survey, plan north is +X. In the engraving these
-// are left and down respectively. The upper floor is a new design.
+// are left and down respectively. The upper floors adapt the later sale survey.
 export { studyWidth, wingWidth };
 export type HearthRoom='Drawing room'|'Dining room'|'Library'|'Hall'|'Study';
 export const hallWidth = 36;
@@ -282,6 +282,39 @@ function planWashroom(full:boolean) {
 }
 
 export const washroomPlans={bathroom:planWashroom(true),lavatory:planWashroom(false)};
+// Page 12 of the sale survey (architecture/attic-survey.svg). Preserve
+// the three garden chambers, private east bath and cross-landing. The
+// added observatory walk takes a strip out of the middle chamber.
+// Stop the landing short of the two stacks on north 11.8.
+export const loft = {
+	west:9.25, east:26.75, south:7.55, landing:10.05, north:11.18,
+	westPartition:13.75, bathWest:23.75, bathNorth:12.54, height:2.34,
+	walkWest:axis-attic.width/2, walkEast:axis+attic.width/2,
+};
+export const secondFloor:FloorPlan={
+	rooms:[
+		['West attic bedroom',loft.west,loft.south,loft.westPartition,loft.landing],
+		['Middle attic bedroom',loft.westPartition,loft.south,loft.walkWest,loft.landing],
+		['East attic bedroom',loft.walkEast,loft.south,loft.east,loft.landing],
+		['Attic en suite',loft.bathWest,loft.landing,loft.east,loft.bathNorth],
+		['West attic landing',loft.west,loft.landing,loft.walkWest,loft.north],
+		['East attic landing',loft.walkEast,loft.landing,loft.bathWest,loft.north],
+	],
+	doors:[[12.85,loft.landing],[16.54,loft.landing],[19.5,loft.landing],[24.65,loft.landing]],
+};
+export const occupiedFloors=[groundFloor,firstFloor,secondFloor] as const;
+export function floorBase(level:number) { return level===2 ? attic.floor : level*storey; }
+
+// Two stone gables flank the observatory. A smaller leaded dormer
+// lights the displaced middle bedroom without cutting into the drum.
+const gableCentre=(wingWidth+axis-3)/2;
+export const loftLights=[
+	{east:gableCentre,north:gardenFront,width:2.56,sill:.94},
+	{east:15.32,north:6.18,width:.74,sill:1.54},
+	{east:hallWidth-gableCentre,north:gardenFront,width:2.56,sill:.94},
+];
+export const loftHead=2.28;
+
 // A partition belongs to a pair of adjoining rooms. Deriving the common
 // run once avoids doubling the wall and makes a doorway serve both rooms.
 export function partitions({rooms,doors}: FloorPlan) {

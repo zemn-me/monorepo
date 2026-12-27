@@ -1,14 +1,14 @@
 import type { Object3D } from 'three';
-import { axis, attic, bath, courtLevel, firstFloor, gardenFront, groundFloor, hallBayPlanes, houseOrigin, openCourt, storey, studySite, tower, washroomPlans, yardStore } from './country-house-plan.js';
+import { occupiedFloors, floorBase, loft, axis, attic, bath, courtLevel, gardenFront, hallBayPlanes, houseOrigin, openCourt, storey, studySite, tower, washroomPlans, yardStore } from './country-house-plan.js';
 import { studyResponse } from './diffuse-response.js';
 
 type Point = {x:number;y:number;z:number};
 export interface AcousticDecay {rt60:number;onset:number;energy:number}
 export type ChamberDecays = Record<string,AcousticDecay>;
 export type WallLoss = (source:Point,listener:Point)=>number;
-const chambers=[groundFloor,firstFloor].flatMap((plan,level)=>plan.rooms.filter(([name])=>!openCourt(name)).map(([name,w,s,e,n])=>{
-	const base=yardStore(name) ? courtLevel : level*storey;
-	return {key:level+'/'+name,w,s,e,n,base,height:name==='Hall' ? 2*storey : storey};
+const chambers=occupiedFloors.flatMap((plan,level)=>plan.rooms.filter(([name])=>!openCourt(name)).map(([name,w,s,e,n])=>{
+	const base=yardStore(name) ? courtLevel : floorBase(level);
+	return {key:level+'/'+name,w,s,e,n,base,height:level===2 ? loft.height : level===1 ? attic.floor-storey : name==='Hall' ? 2*storey : storey};
 }));
 const bathroom=washroomPlans.bathroom;
 chambers.push({key:'Bathroom',w:bath.west,s:bath.south,e:bath.east,n:bath.north,base:bathroom.floorHeight,height:bathroom.height});
@@ -42,7 +42,7 @@ export function bakeChamberDecays(fabric?:Object3D):ChamberDecays {
 	}
 	const result:ChamberDecays={};
 	for(const c of chambers) {
-		const hard=/Hall$|Bathroom|Lavatory|WC|Scullery/.test(c.key);
+		const hard=/Hall$|Bathroom|en suite|Lavatory|WC|Scullery/.test(c.key);
 		result[c.key]=chamberDecay(c.e-c.w,c.n-c.s,c.height,absorption.get(c.key) ?? 0,hard);
 	}
 	result['1/Study']=studyResponse;

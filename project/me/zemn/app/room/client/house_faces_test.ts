@@ -1,3 +1,4 @@
+import { atticBeds } from './bedside-lamps.js';
 import { caustics, reed } from './reed-optics.js';
 import { hingeGains, hingeRadiation, hingeProfile, doorMechanics, hingePitch, oakLeafMass } from './door-mechanics.js';
 import type { HouseDoor } from './house-door.js';
@@ -12,7 +13,7 @@ import { buildPanelLight } from './panel-light.js';
 import { counterpane } from './house-textiles.js';
 import { buildObservatory, stormShutter } from './observatory.js';
 import { washroomAt, buildBathroom } from './bathroom.js';
-import { pantryScreen, serviceBedrooms, passageRise, washroomPlans, hallBay, hallBayGlazingInset, hallBayPlanes, yardGate, openCourt, cellarStair, hallChimney, backStair, stairApproach, stairUpperDoor, mainStair, stairBalconyHeight, courtLevel, eastWing, hallWidth, stairLanding, drawingRoomWindows, studyDoor, studyDepth, studyWidth, passage, fromStudy, placeAroundStudy, attic, wallPlate, roofProfile, gardenPeakRise, axis, porch, firstFloor, gableFront, gardenFront, groundFloor, hallDepth, wingWidth, houseOrigin, libraryPoint, tower, partitions, roomAt, storey } from './country-house-plan.js';
+import { occupiedFloors, floorBase, secondFloor, loft, loftLights, loftHead, pantryScreen, serviceBedrooms, passageRise, washroomPlans, hallBay, hallBayGlazingInset, hallBayPlanes, yardGate, openCourt, cellarStair, hallChimney, backStair, stairApproach, stairUpperDoor, mainStair, stairBalconyHeight, courtLevel, eastWing, hallWidth, stairLanding, drawingRoomWindows, studyDoor, studyDepth, studyWidth, passage, fromStudy, placeAroundStudy, attic, wallPlate, roofProfile, gardenPeakRise, axis, porch, firstFloor, gableFront, gardenFront, groundFloor, hallDepth, wingWidth, houseOrigin, libraryPoint, tower, partitions, roomAt, storey } from './country-house-plan.js';
 import { doorway } from './doorway.js';
 import { indexSurface } from './rigid-parts.js';
 import { seasonalHeroes } from '#root/project/me/zemn/assets/seasonal-heroes/index.js';
@@ -743,7 +744,7 @@ test('the installed pendant in each rendered chamber receives its rated bulb out
 	const lighting = chamberLight(new Map());
 	const packed = lighting.texture.image.data!;
 	let offset = lighting.roomDataOffset;
-	for (const [level, floor] of [groundFloor, firstFloor].entries()) {
+	for (const [level, floor] of occupiedFloors.entries()) {
 		for (const [room, west, south, east, north] of floor.rooms) {
 			if ((level && (room === 'Stair' || room === 'Lavatory')) || !pendantRun(room, east-west, north-south)) continue;
 			const candlepower = room === 'Hall' || room === 'Stair' ? 32 : 16;
@@ -1489,6 +1490,53 @@ test('the projecting hall floor reaches the glass below the open hall', () => {
 	}
 });
 
+test('the roof stair serves three furnished bedrooms and a private bath under the tiles',()=>{
+	const grounds=new T.Group();
+	const {interior}=buildGardenEntrance(grounds,-.78);
+	grounds.traverse(openDoor);
+	grounds.updateMatrixWorld(true);
+	const lighting=chamberLight(interior.windows);
+	const landing=(loft.landing+loft.north)/2;
+	function checkFloor(east:number,north:number) {
+		const {x,z}=libraryPoint(east,north);
+		expect(interior.floorAt(x,z,attic.floor)).toBeCloseTo(attic.floor);
+	}
+	expect(secondFloor.rooms.filter(([name])=>name.endsWith('bedroom'))).toHaveLength(3);
+	expect(partitions(secondFloor).filter(run=>run.door!==undefined)).toHaveLength(4);
+	for(const [name,w,s,e,n] of secondFloor.rooms) {
+		checkFloor((w+e)/2,(s+n)/2);
+		expect(interior.getObjectByName(name+' furnishings')).toBeDefined();
+		const circuit=lighting.roomCircuits.get('2/'+name)!;
+		expect(lighting.rooms[circuit.index]![4]).toBeCloseTo(attic.floor);
+	}
+	for(const [east,north] of secondFloor.doors)
+		for(let i=-8;i<=8;i++) checkFloor(east,north+i/10);
+	for(let east=loft.west+.4;east<loft.bathWest-.4;east+=.1) checkFloor(east,landing);
+	// The porch roof used to run through the walk at head height.
+	const start=libraryPoint(loft.west+.4,landing);
+	for(const height of [.2,1,1.65,1.98]) {
+		const ray=new T.Raycaster(new T.Vector3(start.x,attic.floor+height,start.z),
+			new T.Vector3(0,0,1),0,loft.bathWest-loft.west-.8);
+		expect(ray.intersectObject(grounds,true)).toHaveLength(0);
+	}
+	for(const {east,north,width,sill} of loftLights) {
+		const room=roomAt(secondFloor,east,loft.south+.4)!;
+		expect(interior.windows.get(room)).toHaveLength(1);
+		// Sample across the centre of the opening. Some rays meet a lead
+		// bar, but a roof pitch or solid gable would block the whole view.
+		let panes=0;
+		for(let i=-4;i<=4;i++) {
+			const origin=libraryPoint(east+width*i/16,loft.south+.4);
+			const ray=new T.Raycaster(new T.Vector3(origin.x,attic.floor+sill+.41*(loftHead-sill),origin.z),
+				new T.Vector3(-1,0,0),0,loft.south+.6-north);
+			const glass=ray.intersectObject(grounds,true)[0]?.object;
+			if(glass instanceof T.Mesh && glass.material.userData.reflectingPane) panes++;
+		}
+		expect(panes).toBeGreaterThan(4);
+	}
+	lighting.texture.dispose();
+});
+
 test('attic panes remain visible in front of the gable masonry', () => {
 	const grounds=new T.Group();
 	buildGardenEntrance(grounds,-0.78);
@@ -1498,7 +1546,11 @@ test('attic panes remain visible in front of the gable masonry', () => {
 		const eye=new T.Vector3(x+side,y,z);
 		const ray=new T.Raycaster(eye,new T.Vector3(-side,0,0));
 		const hit=ray.intersectObject(grounds,true)[0]?.object;
-		expect(hit instanceof T.Mesh && hit.material.name).toBe('Leaded glass');
+		if(!(hit instanceof T.Mesh)) throw Error('Missing attic glazing');
+		if(side>0) {
+			expect(hit.material.userData.leadedPane).toBe(true);
+			expect(hit.material.transmission).toBeGreaterThan(.9);
+		} else expect(hit.material.name).toBe('Leaded glass');
 	}
 	const inner=axis-3-wingWidth;
 	const spring=wallPlate+gardenPeakRise-inner*roofProfile.gardenPitch/2;
@@ -2036,15 +2088,15 @@ test('furnishings leave a clear approach from both sides of every connecting doo
 	grounds.traverse(openDoor);
 	grounds.updateMatrixWorld(true);
 	const fittings=interior.children.filter(part=>part instanceof T.Group);
-	for(const [level,plan] of [groundFloor,firstFloor].entries()) {
+	for(const [level,plan] of occupiedFloors.entries()) {
 		for(const [east,north] of plan.doors) {
 			const {x,z}=libraryPoint(east,north);
 			const vertical=partitions(plan).some(p=>p.vertical && p.line===east && p.door===north);
 			for(const offset of [-0.48,-0.24,0,0.24,0.48]) {
-				const start=new T.Vector3(x+(vertical ? offset : -0.86),level*storey,z+(vertical ? -0.86 : offset));
+				const start=new T.Vector3(x+(vertical ? offset : -0.86),floorBase(level),z+(vertical ? -0.86 : offset));
 				const ray=new T.Raycaster(start,new T.Vector3(vertical ? 0 : 1,0,vertical ? 1 : 0),0,1.72);
 				for(const height of [0.16,0.43,0.77,1.1,1.6,2.02]) {
-					start.y=level*storey+height;
+					start.y=floorBase(level)+height;
 					const hit=ray.intersectObjects(fittings,true)[0];
 					if(hit) throw Error(hit.object.parent?.name+' obstructs '+[east,north,height]);
 				}
@@ -2071,11 +2123,13 @@ test('furnishings leave a clear approach from both sides of every connecting doo
 test('each bed has two supported lamps with matching positions in the lighting bake',()=>{
 	const {interior}=buildGardenEntrance(new T.Group(),-.78);
 	const {fixtureData}=chamberLight(interior.windows);
-	for(const [name,w,s,e,n] of firstFloor.rooms) {
-		if(!['Guest room','East bedroom','Nursery'].includes(name)) continue;
+	for(const [name,w,s,e,n] of [...firstFloor.rooms,...secondFloor.rooms]) {
+		const atticBed=atticBeds.get(name);
+		const base=atticBed ? attic.floor : storey;
+		if(!atticBed && !['Guest room','East bedroom','Nursery'].includes(name)) continue;
 		const room=interior.getObjectByName(name+' furnishings')!;
 		const lamps=room.children.filter(p=>p.name===name+' bedside lamp');
-		const beds=name==='Nursery' ? [2.2,5.9] : [(e-w)/2];
+		const beds=name==='Nursery' ? [2.2,5.9] : [atticBed?.x ?? (e-w)/2];
 		expect(lamps).toHaveLength(2*beds.length);
 		for(const x of beds) for(const side of [-1,1]) {
 			const pair=lamps.filter(p=>{const dx=(-p.position.x-x)*side; return dx>.5 && dx<1.6;});
@@ -2088,7 +2142,7 @@ test('each bed has two supported lamps with matching positions in the lighting b
 			expect(support.point.y).toBeCloseTo(at.y,2);
 			expect(fixtureData.some((v,i)=>i%4===0 && Math.abs(v-(w-lamp.position.x))<.001 &&
 				Math.abs(fixtureData[i+2]!-(s+lamp.position.z))<.001 &&
-				fixtureData[i+1]!>storey+lamp.position.y && fixtureData[i+1]!<storey+lamp.position.y+.58)).toBe(true);
+				fixtureData[i+1]!>base+lamp.position.y && fixtureData[i+1]!<base+lamp.position.y+.58)).toBe(true);
 		}
 	}
 });
@@ -2138,7 +2192,7 @@ test('bedrooms, reception rooms and service rooms have doors operable from eithe
 	const {interior}=buildGardenEntrance(grounds,-0.78);
 	grounds.updateMatrixWorld(true);
 	const rooms=['Guest room','Nursery','East bedroom','Kitchen','Store','Library','Drawing room',
-		'Dining room','Servants’ hall','Cloakroom','Pantry','Scullery','Lavatory','Bath Room'];
+		'Dining room','Servants’ hall','Cloakroom','Pantry','Scullery','Lavatory','Bath Room',...atticBeds.keys(),'Attic en suite'];
 	for(const room of rooms) {
 		const leaf=interior.children.find(part=>part.name.split(' / ').includes(room));
 		if(!leaf) throw Error('Missing door for '+room);

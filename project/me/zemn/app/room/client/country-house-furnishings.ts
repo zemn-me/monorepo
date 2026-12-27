@@ -3,7 +3,7 @@ import type { RugFootprint } from './room-dimensions.js';
 import { doorway } from './doorway.js';
 import { circuitSwitch } from './light-switch.js';
 import { houseLampSocket } from './house-lamp-socket.js';
-import { bedsideLamp, bedsidePattern, nightstandTop } from './bedside-lamps.js';
+import { atticBeds, bedsideLamp, bedsidePattern, nightstandTop } from './bedside-lamps.js';
 import { soundsLike } from './contact-material.js';
 import type { houseGrates } from './grate-fire.js';
 import { caseDrawer, slideOnRunners } from './case-drawer.js';
@@ -15,7 +15,7 @@ import { fitServiceRoom, pantryLabels, wood, type Finish } from './service-rooms
 import { paintHouseCarpet, runner, type HouseCarpet } from './house-carpets.js';
 import * as T from 'three';
 import { Reflector } from 'three/addons/objects/Reflector.js';
-import { eastWing, mainStair, balconyRunner, stairBalconyHeight, hallBay, hallDepth, wallPlate, type HouseWindow, drawingTeaTable, annualCases, annualRun, passage, openCourt, yardStore, hallChimney, libraryScreen, libraryPartition, displayRack, readingTable, libraryCase, westStack, courtLevel, firstFloor, groundFloor, storey, studyDoor, studyWidth, wingWidth } from './country-house-plan.js';
+import { occupiedFloors, floorBase, eastWing, mainStair, balconyRunner, stairBalconyHeight, hallBay, hallDepth, wallPlate, type HouseWindow, drawingTeaTable, annualCases, annualRun, passage, openCourt, yardStore, hallChimney, libraryScreen, libraryPartition, displayRack, readingTable, libraryCase, westStack, courtLevel, storey, studyDoor, studyWidth, wingWidth } from './country-house-plan.js';
 
 const walnut=wood(0x57301f), oak=wood(0x926043), ebony=wood(0x321c17), brass=0xd5ab61;
 const brassFinish:Finish={surface:'gilt',colour:brass};
@@ -453,7 +453,7 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 	const labels=pantryLabels();
 	for(const face of labels.faces) defaults.set(face,labels.paper);
 	for(const fabric of [coat,sleeve,clubBack,setteeBack,seatPad,pillow,bolster,pad,quilt,turnedQuilt]) defaults.set(fabric,ticking);
-	for(const [level,plan] of [groundFloor,firstFloor].entries()) {
+	for(const [level,plan] of occupiedFloors.entries()) {
 		for(const [name,w,s,e,n] of plan.rooms) {
 			if(name==='Study' || level && (name==='Stair' || name==='Lavatory')) continue;
 			const width=e-w, depth=n-s;
@@ -461,7 +461,7 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 			room.name=name+' furnishings';
 			room.userData.furnishedChamber=name;
 			room.userData.absorptionArea=0;
-			room.position.set(-w,openCourt(name) || yardStore(name) ? courtLevel : level*storey,s);
+			room.position.set(-w,openCourt(name) || yardStore(name) ? courtLevel : floorBase(level),s);
 			const wallPaint=paintedDado.get(name);
 			let batches=new Map<T.BufferGeometry,Map<T.Material,{matrix:T.Matrix4;colour:number}[]>>();
 			const pose=new T.Object3D();
@@ -956,6 +956,7 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 							part.material=housing;
 						}
 					});
+					model.name=name+' bedside lamp';
 					model.position.set(-x,nightstandTop,z);
 					room.add(model);
 					return;
@@ -1263,6 +1264,29 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 				part(brassFinish,x,y-0.34*size,z,0.06,0.065,0.06,turned);
 			}
 			switch(name) {
+				case 'West attic bedroom':
+				case 'Middle attic bedroom':
+				case 'East attic bedroom': {
+					const east=name==='East attic bedroom', middle=name==='Middle attic bedroom';
+					// Keep a clear lane from each latch to the foot of the bed.
+					const bedstead=atticBeds.get(name)!;
+					bed(bedstead.x,depth-1.24,bedstead.width);
+					for(const [x,z] of tableLamps(name,width,depth)) table(x,z,.44,.50);
+					rug(east ? 2.51 : width-.99,1.12,east ? 3.6 : 1.4,1.59,
+						east ? 'garden' : middle ? 'roseRunner' : 'blossom');
+					if(!middle) press(width-.87,.42,1.21,1.1);
+					if(east) {
+						table(5.43,.52,1.42,.72);
+						seat(5.43,1.24,-1,moss);
+						mirror(5.43,1.42,.12);
+					}
+					break;
+				}
+				case 'West attic landing':
+				case 'East attic landing':
+					rug(width/2,depth/2,width-.46,.75,'roseRunner');
+					landscape(width/2,depth-.108,0,1.16,1.49);
+					break;
 				case 'Stair':
 					rug(balconyRunner.east-w,balconyRunner.north-s,balconyRunner.width,balconyRunner.length,
 						'roseRunner',stairBalconyHeight,balconyRunner.thickness);

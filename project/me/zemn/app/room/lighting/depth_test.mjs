@@ -6,7 +6,7 @@ import { compressLighting, packLightGroups, adaptiveReceiver, bakeRoomReturn, ch
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { beamWeights, skyDirections, tableCharts, tableLampPower, chamberLight, diffuseGrid, diffuseSliceRows, stairWalls, tableShade, surfaceOffset, stairWallScale } from '../client/house-lighting.js';
-import { firstFloor, groundFloor, houseOrigin, studySite, stairApproach, stairBalconyHeight, storey, tower, washroomPlans } from '../client/country-house-plan.js';
+import { firstFloor, groundFloor, occupiedFloors, floorBase, loft, houseOrigin, studySite, stairApproach, stairBalconyHeight, storey, tower, washroomPlans } from '../client/country-house-plan.js';
 import { indexReceiverPage, streamReceivers, streamSurfaceMaps, bindDiffuseLighting, readDiffuseBake, localLampRecords, orbitSamples } from '../client/baked-local-lights.js';
 import { chimneyBreast, shell } from '../client/room-dimensions.js';
 import { estateLamps } from '../client/estate-lanterns.js';
@@ -385,10 +385,10 @@ for(const channel of baked.channels) {
 		[studySite.z-houseOrigin.z-p.x,p.y+storey,p.z+studySite.x-houseOrigin.x];
 	assertCovered('Light source at '+[x,y,z],x,y,z);
 }
-for(const [level,plan] of [groundFloor,firstFloor].entries()) {
+for(const [level,plan] of occupiedFloors.entries()) {
 	for(const [name,w,s,e,n] of plan.rooms) {
-		assertCovered(name,w,level*storey,s);
-		assertCovered(name,e,level*storey+storey,n);
+		assertCovered(name,w,floorBase(level),s);
+		assertCovered(name,e,floorBase(level)+(level===2 ? loft.height : storey),n);
 	}
 }
 assertCovered('Observatory crown',tower.east,tower.deck+tower.radius+1,tower.north);

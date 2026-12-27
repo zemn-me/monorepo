@@ -1,18 +1,18 @@
 import { lampMapSize, lampRange, patchSize } from './lightmap-codec.js';
 import { sphereTransfer } from './sphere-transfer.js';
 import { lampRadius, sphereIrradianceGLSL } from './luminous-sphere.js';
-import { bedsidePattern, bedsidePatterns, nightstandTop } from './bedside-lamps.js';
+import { atticBeds, bedsidePattern, bedsidePatterns, nightstandTop } from './bedside-lamps.js';
 import { caustics, reed } from './reed-optics.js';
 import { estateLamps } from './estate-lanterns.js';
 import { electricFittings } from './period-bulbs.js';
 import { DataTexture, FloatType, LinearFilter, RGBAFormat } from 'three';
-import { pantryScreen, wallPlate, washroomPlans, attic, backStair, bath, tower, hallAperture, type HouseWindow, toStudy, studySite, hallChimney, hallBay, hallBayArch, hallBayGlazingInset, hallBayPlanes, hallWidth, openCourt, yardStore, passage, libraryScreen, libraryPartition, readingTable, wingWidth, courtLevel, drawingTeaTable, westStack, axis, gardenFront, firstFloor, groundFloor, houseOrigin, storey } from './country-house-plan.js';
+import { occupiedFloors, floorBase, loft, secondFloor, pantryScreen, wallPlate, washroomPlans, attic, backStair, bath, tower, hallAperture, type HouseWindow, toStudy, studySite, hallChimney, hallBay, hallBayArch, hallBayGlazingInset, hallBayPlanes, hallWidth, openCourt, yardStore, passage, libraryScreen, libraryPartition, readingTable, wingWidth, courtLevel, drawingTeaTable, westStack, axis, gardenFront, firstFloor, groundFloor, houseOrigin, storey } from './country-house-plan.js';
 
 // The lamp positions drive both the visible pendants and the pool of
 // light below each one. Repeated runs share a single lighting calculation.
 export function pendantRun(name:string,width:number,depth:number) {
 	if(name==='Study' || openCourt(name)) return;
-	const ceiling=yardStore(name) ? 2.93-courtLevel : name==='Hall' ? wallPlate-.18 : name==='Stair' ? 5.71 :
+	const ceiling=secondFloor.rooms.some(([room])=>room===name) ? loft.height : yardStore(name) ? 2.93-courtLevel : name==='Hall' ? wallPlate-.18 : name==='Stair' ? 5.71 :
 		name==='Stair gallery' || name==='Book passage' ? 2.53 :
 		name==='Landing' ? 2.59 : name==='Back stair' ? 4.89 :
 		firstFloor.rooms.some(([room,west])=>room===name && west>=hallWidth) ? 2.645 :
@@ -65,6 +65,8 @@ export function tableLampPower(upwardCosine:number) {
 }
 
 export function tableLamps(name:string,width:number,depth:number):readonly (readonly [number,number])[] {
+	const bed=atticBeds.get(name);
+	if(bed) return [-1,1].map(side=>[bed.x+side*(bed.width/2+.34),depth-.51] as const);
 	switch(name) {
 		case 'Drawing room':return [[width/2+1.56,westStack.north+1.65],[2.1,3.11]];
 		case 'Hall':return [[.49,3.88],[width-.92,5.39]];
@@ -102,14 +104,14 @@ export function stairBracketReach(x:number,z:number,wall:'west'|'north') {
 // Feed Three's area-light BRDF from the window belonging to the surface.
 function chamberApertures(windows:ReadonlyMap<string,HouseWindow[]>, roomSources:readonly number[], rooms:readonly number[][]) {
 	// Two apertures per quarter-metre cell.
-	// Each storey occupies one half of the texture.
+	// Each storey occupies one block of rows.
 	const cols=256,rows=128;
 	// Store aperture indices in the floor plan. Adjacent cells reuse the
 	// same full-precision window transform from the end of the texture.
-	const cells=new Float32Array(cols*rows*2*4);
+	const cells=new Float32Array(cols*rows*occupiedFloors.length*4);
 	const apertures:number[]=[];
 	const spans=new Map<HouseWindow,number[]>();
-	for(const [floor,plan] of [groundFloor,firstFloor].entries()) for(const [room,w,s,e,n] of plan.rooms) {
+	for(const [floor,plan] of occupiedFloors.entries()) for(const [room,w,s,e,n] of plan.rooms) {
 		const slots=[...(windows.get(room) ?? [])];
 		if(room==='Hall') slots.push(hallAperture);
 		slots.sort((a,b)=>b[3]-a[3]);
@@ -134,8 +136,8 @@ function chamberApertures(windows:ReadonlyMap<string,HouseWindow[]>, roomSources
 	let maxCandidates=0;
 	for(const [index,room] of rooms.entries()) {
 		const [west,south,east,north,bottom,top,,hall]=room;
-		for(let floor=0;floor<2;floor++) {
-			if(floor===0 ? bottom!>=storey : top!<=storey) continue;
+		for(let floor=0;floor<occupiedFloors.length;floor++) {
+			if((floor>0 && top!<=floorBase(floor)) || bottom!>=floorBase(floor+1)) continue;
 			const firstRow=Math.max(0,Math.floor(4*(hall===1 ? gardenFront-3 : south!)));
 			for(let row=firstRow;row<Math.min(rows,Math.ceil(4*north!));row++)
 				for(let col=Math.max(0,Math.floor(4*west!));col<Math.min(cols,Math.ceil(4*east!));col++){
@@ -146,7 +148,7 @@ function chamberApertures(windows:ReadonlyMap<string,HouseWindow[]>, roomSources
 				}
 		}
 	}
-	const sourceRow=rows*2+Math.ceil(apertures.length/(cols*4));
+	const sourceRow=rows*occupiedFloors.length+Math.ceil(apertures.length/(cols*4));
 	const height=sourceRow+Math.ceil(roomSources.length/(cols*4));
 	const data=new Float32Array(cols*height*4);
 	data.set(cells);
@@ -181,10 +183,10 @@ export const locateAperture=`#if NUM_RECT_AREA_LIGHTS > 0
 		p+=0.012*vec3(-worldNormal.x,worldNormal.y,worldNormal.z);
 		ivec2 cell=ivec2(floor(p.xz*4.));
 		if(any(lessThan(cell,ivec2(0))) || any(greaterThanEqual(cell,ivec2(256,128)))) {source.color=vec3(0.);return;}
-		cell.y+=(p.y>=${storey} ? 128 : 0);
+		cell.y+=(p.y>=${attic.floor} ? 256 : p.y>=${storey} ? 128 : 0);
 		int index=int(texelFetch(houseApertures,cell,0)[slot])-1;
 		if(index<0){source.color=vec3(0.);return;}
-		ivec2 uv=ivec2((index*2)%256,256+index/128);
+		ivec2 uv=ivec2((index*2)%256,${128*occupiedFloors.length}+index/128);
 		vec4 origin=texelFetch(houseApertures,uv,0),span=texelFetch(houseApertures,uv+ivec2(1,0),0);
 		source.position=(viewMatrix*vec4(origin.xyz,1.)).xyz;
 		source.halfWidth=mat3(viewMatrix)*span.xyz*max(span.w,.0001);
@@ -252,10 +254,10 @@ export const stairWalls=groundFloor.rooms.filter(([name])=>name==='Stair' || nam
 export const tableScale = 4 * stairWallScale;
 export const tableChartWidth = 2 * tableScale;
 export const tableChartHeight = Math.round(1.2 * tableScale);
-export const tableCharts = [groundFloor, firstFloor].flatMap((floor, level) =>
+export const tableCharts = occupiedFloors.flatMap((floor, level) =>
 	floor.rooms.flatMap(([name,w,s,e,n]) =>
 		tableLamps(name,e-w,n-s).map(([x,z]) => ({
-			centre: [w+x, level*storey+nightstandTop+.003, s+z],
+			centre: [w+x, floorBase(level)+nightstandTop+.003, s+z],
 			width: tableChartWidth, height: tableChartHeight, scale:tableScale,
 		}))));
 // The shared projected shadows precede the optional Cycles surface detail.
@@ -449,14 +451,14 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 
 	const roomCircuits=new Map<string,{index:number;fixedEnd:number}>();
 	let hallBeam='0.';
-	for(const [level,plan] of [groundFloor,firstFloor].entries()) for(const [name,w,s,e,n] of plan.rooms) {
+	for(const [level,plan] of occupiedFloors.entries()) for(const [name,w,s,e,n] of plan.rooms) {
 		// Both fitted washrooms are appended from their inset plans below.
 		if(level && (name==='Stair' || name==='Lavatory')) continue;
 		const run=pendantRun(name,e-w,n-s);
 		if(!run) continue;
 		const {x,z,height,span,along,count}=run;
-		const baseHeight=yardStore(name) ? courtLevel : level*storey;
-		const high=name==='Hall' || name==='Stair' || name==='Back stair' ? 6.1 : (level+1)*storey;
+		const baseHeight=yardStore(name) ? courtLevel : floorBase(level);
+		const high=level===2 ? attic.floor+loft.height : name==='Hall' || name==='Stair' || name==='Back stair' ? 6.1 : floorBase(level+1);
 		const pitch=span/count;
 		const firstOffset=(pitch-span)/2;
 		// Distance to plaster returns controls diffuse occlusion. Tall rooms
@@ -900,7 +902,7 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 		if(p.x<0. || p.x>64. || p.z<0. || p.z>31. || p.y<${f(courtLevel)} || p.y>${f(washroomPlans.bathroom.floorHeight+washroomPlans.bathroom.height+.04)}) return vec3(0.);
 		ivec2 cell=ivec2(floor(p.xz*4.));
 		if(any(greaterThanEqual(cell,ivec2(256,128)))) return vec3(0.);
-		cell.y+=p.y>=${storey} ? 128 : 0;
+		cell.y+=p.y>=${attic.floor} ? 256 : p.y>=${storey} ? 128 : 0;
 		ivec2 candidates=ivec2(texelFetch(houseApertures,cell,0).ba);
 		if(candidates.x==0)return vec3(0.);
 		vec4 roomBounds,volume;

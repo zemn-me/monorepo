@@ -16,6 +16,9 @@ function supply(room:string,index:number):Supply {
 		case 'Corridor':
 		case 'Pantry lobby':
 		case 'Landing': return {wall:'south',edge:.295,inset:.07};
+		case 'West attic bedroom':
+		case 'Middle attic bedroom':
+		case 'East attic bedroom': return {wall:'north',edge:.25,inset:.07,slide:index===0 ? .36 : .47};
 		case 'Nursery': return {wall:'north',edge:.29,inset:.07,slide:index===1 ? -.4 : 0};
 		case 'East bedroom':
 		case 'Guest room': return {wall:'north',edge:index===0 ? .13 : .28,inset:.32,

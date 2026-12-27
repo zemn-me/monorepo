@@ -3,7 +3,7 @@ import type { DrawerMotion } from './drawer-runners.js';
 import type { ElevationCasement } from './casement-motion.js';
 import { houseWalkthrough } from './house-walkthrough.js';
 import type { HouseDoor } from './house-door.js';
-import { attic, tower, libraryPoint, toStudy, fromStudy, storey, partitions, firstFloor, groundFloor, houseOrigin, openCourt } from './country-house-plan.js';
+import { occupiedFloors, attic, tower, libraryPoint, toStudy, fromStudy, storey, partitions, houseOrigin, openCourt } from './country-house-plan.js';
 import { onEstate } from './estate-site.js';
 import { eyepieceField, leaveEyepiece, sightThrough } from './telescope-optics.js';
 import type { buildObservatory } from './observatory.js';
@@ -304,7 +304,7 @@ export function createRoomControls({
 		return studyDoor.ajar || !inHouse(eye.x,eye.z) || Math.abs(feet)>0.2;
 	};
 	const visiting=()=>exploring() || houseVisible();
-	const walls=[groundFloor,firstFloor].map(plan=>partitions(plan).filter(({a,b})=>
+	const walls=occupiedFloors.map(plan=>partitions(plan).filter(({a,b})=>
 		!openCourt(a) && !openCourt(b) && !(a==='Stair' && b==='Hall')));
 	let fittingsReady=false;
 	const doorTargets:T.Object3D[]=[], casementTargets:T.Object3D[]=[], curtainTargets:T.Object3D[]=[];
