@@ -31,7 +31,8 @@ export function solids(root) {
 					}
 					const box = geometry.boundingBox.clone().applyMatrix4(matrix);
 					if (box.isEmpty()) continue;
-					parts.push({ box, matrix, geometry, name: names.join('/') || 'House', index: i });
+					const owner = node.userData.furnitureOwners?.[i];
+					parts.push({ box, matrix, geometry, name: names.join('/') || 'House', index: i, owner });
 				}
 			}
 		}
@@ -211,8 +212,9 @@ export function audit(parts, report, movedOnly = false) {
 		for (let j = i + 1; j < parts.length; j++) {
 			const b = parts[j];
 			if (b.box.min.z > a.box.max.z) break;
-			// Compare full scene paths so identically named parts in different rooms still collide.
-			if (a.name === b.name) continue;
+			// A room-wide batch may contain multiple pieces, and one piece
+			// may span several named meshes (cushions, turned legs, etc.).
+			if (a.owner || b.owner ? a.owner === b.owner : a.name === b.name) continue;
 			if ((!movedOnly || a.moved || b.moved) && a.box.intersectsBox(b.box) && clips(a, b)) report(a, b);
 		}
 		a.root = undefined;

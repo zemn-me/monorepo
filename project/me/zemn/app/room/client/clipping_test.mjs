@@ -8,7 +8,7 @@
 // ID to clipping_allowlist.json with a reason. Shape and installation are
 // part of each key so moving or replacing either part requires review.
 //
-// Only pairs with different full scene paths enter the audit, even in strict mode.
+// Furniture uses individual piece ownership. Unowned pairs use scene paths.
 // The fixture covers visible solid meshes in the furnished house. It
 // samples motion, not continuous sweeps. A single merged mesh cannot be
 // checked against itself. Open surfaces have no reliable inside/outside.
@@ -135,6 +135,22 @@ function fixtures() {
 	const found = [];
 	audit(solids(group), (a, b) => found.push(a.index + b.index));
 	assert.deepEqual(found, [1]);
+	// A batch contains identical legs from two tables. The top belongs to
+	// the first table, while the wall shares its path but has no owner.
+	const first = { label: 'Table' },
+		second = { label: 'Table' };
+	const top = new T.Mesh(wall.geometry, wall.material);
+	top.name = wall.name;
+	top.userData.furnitureOwners = [first];
+	group.add(top);
+	legs.setMatrixAt(0, new T.Matrix4().makeTranslation(0, 0, 0.107));
+	legs.userData.furnitureOwners = [first, second];
+	const hits = [];
+	audit(solids(group), (a, b) => hits.push([a.owner, b.owner]));
+	assert.equal(hits.length, 5);
+	assert(hits.every(([a, b]) => a !== b));
+	assert.equal(hits.filter(pair => pair.includes(undefined)).length, 3);
+	assert.equal(hits.filter(pair => pair.includes(first) && pair.includes(second)).length, 2);
 	const cube = new T.Mesh(new T.BoxGeometry());
 	const other = cube.clone();
 	const overlap = () => clips(solids(cube)[0], solids(other)[0]);
@@ -170,6 +186,14 @@ function identity(part) {
 
 const scene = await house();
 const installed = solids(scene);
+// Verify the production batches, not just the fixture. Every turned leg
+// must have a corresponding solid in its piece outside the LOD group.
+const frames = new Set(
+	installed.filter(p => p.owner && !p.name.endsWith('/Turned furniture legs')).map(p => p.owner)
+);
+const legs = installed.filter(p => p.name.endsWith('/Turned furniture legs'));
+assert(legs.length > 0);
+for (const leg of legs) assert(leg.owner && frames.has(leg.owner), 'Missing furniture owner in ' + leg.name);
 const occurrences = new Map();
 for (const p of installed) {
 	const key = identity(p);
@@ -179,7 +203,13 @@ for (const p of installed) {
 }
 const contacts = new Map();
 function describe(p) {
-	return { name: p.name, instance: p.index, shape: p.geometry.type, bounds: bounds(p) };
+	return {
+		name: p.name,
+		owner: p.owner?.label,
+		instance: p.index,
+		shape: p.geometry.type,
+		bounds: bounds(p),
+	};
 }
 function scan(parts, pose) {
 	audit(

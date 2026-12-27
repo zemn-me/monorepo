@@ -463,7 +463,20 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 			room.userData.absorptionArea=0;
 			room.position.set(-w,openCourt(name) || yardStore(name) ? courtLevel : floorBase(level),s);
 			const wallPaint=paintedDado.get(name);
-			let batches=new Map<T.BufferGeometry,Map<T.Material,{matrix:T.Matrix4;colour:number}[]>>();
+			// Instance order changes during spatial batching. Keep the piece with
+			// its transform until the final draw order is known.
+			type Piece={label:string};
+			let owner:Piece|undefined;
+			let serial=0;
+			function buildPiece(label:string,build:()=>void) {
+				const previous=owner;
+				owner={label:label+' '+(++serial)};
+				try { build(); } finally { owner=previous; }
+			}
+			function piece<Args extends unknown[]>(label:string,build:(...args:Args)=>void) {
+				return (...args:Args)=>buildPiece(label,()=>build(...args));
+			}
+			let batches=new Map<T.BufferGeometry,Map<T.Material,{matrix:T.Matrix4;colour:number;owner:Piece|undefined}[]>>();
 			const pose=new T.Object3D();
 			// Orient a complete fitting, including its hardware, in wall coordinates.
 			let placement:T.Matrix4|undefined;
@@ -541,7 +554,7 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 				if(!materials) batches.set(shape,materials=new Map());
 				let batch=materials.get(material);
 				if(!batch) materials.set(material,batch=[]);
-				batch.push({matrix:pose.matrix.clone(),colour});
+				batch.push({matrix:pose.matrix.clone(),colour,owner});
 			}
 			function emit(group:T.Group) {
 				// Keep only rigid geometry inside the bound. Moving fittings
@@ -564,6 +577,7 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 					}
 					for(const items of clusters.values()) {
 					const mesh=new T.InstancedMesh(shape,finish,items.length);
+					if(items.some(item=>item.owner)) mesh.userData.furnitureOwners=items.map(item=>item.owner);
 					const tint=new T.Color();
 					items.forEach(({matrix,colour},i)=>{
 						mesh.setMatrixAt(i,matrix);
@@ -587,6 +601,7 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 					for(const [geometry,distance] of [[fineTurning,0],[shape,radius+2.5],[distantTurning,radius+6]] as const) {
 						const level=new T.InstancedMesh(geometry,finish,items.length);
 						level.instanceMatrix=mesh.instanceMatrix;
+						level.userData.furnitureOwners=mesh.userData.furnitureOwners;
 						level.instanceColor=mesh.instanceColor;
 						level.position.copy(center).negate();
 						level.updateMatrix();
@@ -642,7 +657,9 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 				if(previous) pivot.premultiply(previous);
 				pivot.decompose(group.position,group.quaternion,group.scale);
 				batches=new Map();
-				build();
+				// Moving parts can foul their own cabinet during travel.
+				if(owner) buildPiece(label,build);
+				else build();
 				emit(group);
 				room.add(group);
 				batches=fixed;
@@ -852,7 +869,7 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 					part({surface:'glaze',colour:linen},u,0.811,v+side*0.047,1,1,1,handle,side<0 ? Math.PI : 0);
 				}
 			}
-			function table(x:number,z:number,a:number,b:number) {
+			const table=piece('Table',function(x:number,z:number,a:number,b:number) {
 				legs(x,z,a,b,0.72);
 				part(walnut,x,0.66,z,a-0.12,0.12,b-0.12);
 				part(ebony,x,0.722,z,a,0.04,b,eased);
@@ -863,8 +880,8 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 					part(brassFinish,x,0.761,z+side*(b/2-0.041),a-0.082,0.002,0.004);
 				}
 				part(oak,x,0.751,z,a-0.02,0.018,b-0.02,eased);
-			}
-			function seat(x:number,z:number,side:number,tone:number,length=0.54) {
+			});
+			const seat=piece('Seat',function(x:number,z:number,side:number,tone:number,length:number=0.54) {
 				const plush=length>0.6, a=plush ? 0.86 : 0.52;
 				legs(x,z,a,length,0.37);
 				part(walnut,x,0.34,z,a,0.1,length);
@@ -940,7 +957,7 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 					if(length>1.5 || edge<0)
 						part(edge<0 ? 0xa97932 : moss,x+side*0.13,0.659,z+edge*(length/2-0.364),0.253,0.478,0.441,pad,edge*0.085,side*0.34,edge*0.143);
 				}
-			}
+			});
 			function lamp(x:number,z:number,index:number) {
 				let housing:T.MeshStandardMaterial;
 				const socket=houseLampSocket(room,name,index,width,depth,x,z,socketFinishes,on=>{
@@ -1018,12 +1035,12 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 				}
 			}
 			const bench={part,fitting,turned,oval,pad,rim,plate};
-			function press(x:number,z:number,a:number,h=1.16,side=1) {
+			const press=piece('Linen press',function(x:number,z:number,a:number,h:number=1.16,side:number=1) {
 				part(0xffffff,x,0.024,z,a*1.15,0.79,1,contact,0,0,-Math.PI/2);
 				linenPress(bench,x,z,a,h,side,name==='Dining room'||name==='Library');
 				part(oak,x,h,z,a+0.08,0.06,0.51,eased);
-			}
-			function bed(x:number,z:number,a:number) {
+			});
+			const bed=piece('Bed',function(x:number,z:number,a:number) {
 				legs(x,z,a,2.1,0.32);
 				for(const side of [-1,1]) {
 					footShadow(x+side*a/2,z+1.04,0.012,0.38);
@@ -1083,7 +1100,7 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 					part(walnut,x+side*a/2,0.67,z+1.04,0.088,1.34,0.088,turned);
 					part(brassFinish,x+side*a/2,1.37,z+1.04,0.105,0.105,0.105,oval);
 				}
-			}
+			});
 			function panelling(span:number,cap=.72) {
 				const finish=wallPaint ?? wood(name==='Dining room' ? 0x775944 : 0x85664c);
 				const stile=.068, bottom=.165, top=cap-.082;
@@ -1360,7 +1377,7 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 						against(bay.east,bay.north-passage,bay.yaw,()=>shelves(0,annualRun.width,bay.levels));
 					}
 					const u=width-1.62;
-					drawerChest(bench,u,0.435,2.32,0.88,5,true);
+					buildPiece('Drawer chest',()=>drawerChest(bench,u,0.435,2.32,0.88,5,true));
 					rug(x,2.15,3.28,2.41,'hearth');
 					against(0.93,2.27,Math.PI/2,()=>seat(0,0,1,moss));
 					table(1.59,2.91,0.61,0.62);
@@ -1554,20 +1571,22 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 					// readable from the upper landing as in the reference photograph.
 					const cx=bayTable.east-w,cz=bayTable.north-s;
 					const woodwork=wood(0x956b43);
-					part(0xffffff,cx,.014,cz,bayTable.span,bayTable.depth,1,penumbra,0,0,-Math.PI/2);
-					part(woodwork,cx,.709,cz,bayTable.span-.045,.055,bayTable.depth-.045,roundTop);
-					part(oak,cx,bayTable.top-.018,cz,bayTable.span,.036,bayTable.depth,roundTop);
-					for(const side of [-1,1]) {
-						const trestle=cx+side*.59;
-						part(woodwork,trestle,.376,cz,.134,.65,.134,turnings);
-						part(woodwork,trestle,.118,cz,.104,.095,.80,eased);
-						for(const end of [-1,1]) {
-							part(oak,trestle,.066,cz+end*.335,.129,.102,.14,oval);
-							footShadow(trestle,cz+end*.335,.018,.18);
+					buildPiece('Bay table',()=>{
+						part(0xffffff,cx,.014,cz,bayTable.span,bayTable.depth,1,penumbra,0,0,-Math.PI/2);
+						part(woodwork,cx,.709,cz,bayTable.span-.045,.055,bayTable.depth-.045,roundTop);
+						part(oak,cx,bayTable.top-.018,cz,bayTable.span,.036,bayTable.depth,roundTop);
+						for(const side of [-1,1]) {
+							const trestle=cx+side*.59;
+							part(woodwork,trestle,.376,cz,.134,.65,.134,turnings);
+							part(woodwork,trestle,.118,cz,.104,.095,.80,eased);
+							for(const end of [-1,1]) {
+								part(oak,trestle,.066,cz+end*.335,.129,.102,.14,oval);
+								footShadow(trestle,cz+end*.335,.018,.18);
+							}
 						}
-					}
-					part(woodwork,cx,.27,cz,1.18,.048,.056,eased);
-					function diningChair(x:number,z:number,yaw:number) {
+						part(woodwork,cx,.27,cz,1.18,.048,.056,eased);
+					});
+					const diningChair=piece('Bay chair',function(x:number,z:number,yaw:number) {
 						against(cx+x,cz+z,yaw,()=>{
 							for(const side of [-1,1]) {
 								part(woodwork,side*.18,.227,-.166,.046,.46,.043,turned,0,side*.055);
@@ -1581,7 +1600,7 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 								part(woodwork,offset,.652,.19,.043,.389,.019,eased,0,-offset*.27,.09);
 							part(woodwork,0,.853,.212,.421,.078,.032,eased);
 						});
-					}
+					});
 					for(const side of [-1,1]) {
 						for(const end of [-1,1]) diningChair(end*bayTable.chairAlong,side*bayTable.chairAcross,side<0 ? Math.PI : 0);
 						diningChair(side*bayTable.endChair,0,-side*Math.PI/2);
@@ -1615,13 +1634,15 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 					// The hall console stands against the solid screen apron between
 					// the two doorways. A visitor can walk through either opening.
 					against(.49,3.42,-Math.PI/2,()=>{
-						for(const end of [-1,1]) for(const side of [-1,1])
-							part(walnut,end*.716,.312,side*.169,.055,.624,.055,turnings);
-						part(walnut,0,.64,-.21,1.54,.14,.021);
-						for(const end of [-1,1]) part(walnut,end*.762,.64,0,.028,.14,.438);
-						part(oak,0,.7355,0,1.59,.049,.469,eased);
-						for(const side of [-1,1])
-							caseDrawer(bench,'Hall console drawer',side*.37,.637,.222,.728,.14,.399,1);
+						buildPiece('Hall console',()=>{
+							for(const end of [-1,1]) for(const side of [-1,1])
+								part(walnut,end*.716,.312,side*.169,.055,.624,.055,turnings);
+							part(walnut,0,.64,-.21,1.54,.14,.021);
+							for(const end of [-1,1]) part(walnut,end*.762,.64,0,.028,.14,.438);
+							part(oak,0,.7355,0,1.59,.049,.469,eased);
+							for(const side of [-1,1])
+								caseDrawer(bench,'Hall console drawer',side*.37,.637,.222,.728,.14,.399,1);
+						});
 						// A visitor's correspondence folio lies closed on the top.
 						part(walnut,.25,.781,0,.43,.042,.29,eased);
 						part(claret,.25,.808,0,.421,.012,.282,eased);
@@ -1775,7 +1796,7 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 					break;
 				}
 				case 'Book passage':
-					folioStand(bench,2.57,depth-0.39);
+					buildPiece('Folio stand',()=>folioStand(bench,2.57,depth-0.39));
 					// A jar of cut flowers stands on a saucer over the oak stool.
 					part(0xffffff,0.397,0.922,2.62,0.246,0.019,0.246,plate);
 					flowers(0.397,2.62,0.94);
@@ -1849,7 +1870,7 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 					}
 					if(level) {
 						against(1.68,0.56,-Math.PI/2,()=>seat(0,0,1,claret,1.97));
-						folioStand(bench,6.43,depth-0.41);
+						buildPiece('Folio stand',()=>folioStand(bench,6.43,depth-0.41));
 					}
 					for(const x of (level ? [26.2,33.91] : [26.2-w])) {
 						table(x,0.65,1.46,0.59);
@@ -2026,7 +2047,7 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 						landscape(width-1.21,0.144,Math.PI,1.37,1.72);
 						against(width-1.21,2.06,Math.PI/2,()=>seat(0,0,1,moss));
 					} else {
-						drawerChest(bench,width-1.54,0.43,1.76,0.92,4);
+						buildPiece('Drawer chest',()=>drawerChest(bench,width-1.54,0.43,1.76,0.92,4));
 						// The east bedroom chest carries a tray and twin candlesticks.
 						for(const x of [width-2.13,width-.95]) {
 							part(brassFinish,x,0.976,0.43,0.13,0.052,0.13,turned);
