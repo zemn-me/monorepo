@@ -15,7 +15,6 @@ from cycles_scene import select_device, transport_geometry
 
 metadata, surfaces, output = map(Path, sys.argv[sys.argv.index("--") + 1:])
 model = json.loads(metadata.read_text())
-scale = model["scale"]
 bpy.ops.wm.read_factory_settings(use_empty=True)
 scene = bpy.context.scene
 scene.render.engine = "CYCLES"
@@ -80,6 +79,7 @@ def render(directory, count):
 with TemporaryDirectory() as tmp, output.open("wb") as stream:
     scratch = Path(tmp)
     for wall in model["walls"]:
+        scale = wall.get("scale", model["scale"])
         width, height = wall["width"], wall["height"]
         horizontal = "centre" in wall
         if horizontal:

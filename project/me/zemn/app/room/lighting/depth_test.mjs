@@ -1,3 +1,4 @@
+import { sampleShadow } from '../client/lightmap-codec.js';
 import { DirectionalLight, HemisphereLight, BoxGeometry, DataTexture, PointLight, Scene, Group, Mesh, MeshStandardMaterial, Vector3 } from 'three';
 import { buildCountryHouse } from '../client/country-house.js';
 import { fixtureTracer } from './baker/visibility.mjs';
@@ -71,7 +72,7 @@ import { estateLamps } from '../client/estate-lanterns.js';
 	const width=17,height=11,cells=16;
 	const chart=Float32Array.from({length:width*height},(_,i)=>{
 		const x=i%width,y=Math.floor(i/width);
-		return x<8 ? 0 : x===9 && y===2 ? .9 : (x+y)*.01;
+		return x<8 ? 0 : x===9 && y===2 ? .9 : x===8 ? .02 : (x+y)*.01;
 	});
 	const lamps=Array.from({length:32},(_,id)=>({id}));
 	const radiance=Float32Array.from({length:cells*3*lamps.length},(_,i)=>
@@ -82,11 +83,18 @@ import { estateLamps } from '../client/estate-lanterns.js';
 		[{width,height,stride:1}],cells,cells);
 	const words=new Int32Array(packed.buffer,packed.byteOffset,packed.length/4);
 	// This bound excludes the independent two-word encoding for every probe.
-	assert.ok(words.length<2*cells*lamps.length);
+	assert.ok(words.length-words[2]<2*cells*lamps.length);
 	assert.throws(()=>readDiffuseBake(words.subarray(0,-1)));
 	const {atlas,channels}=readDiffuseBake(words);
-	const direct=new Float32Array(atlas.buffer,atlas.byteOffset,chart.length);
-	assert.ok(direct.every((v,i)=>Math.abs(v-chart[i])<=chart[i]*.005));
+	const mesh=new Float32Array(atlas.buffer,atlas.byteOffset,atlas.length);
+	const sample=(x,y)=>sampleShadow(mesh,mesh[0],width,x,y);
+	assert.ok(chart.every((v,i)=>Math.abs(sample(i%width,Math.floor(i/width))-v)<=v*.005));
+	assert.ok(Math.abs(sample(12.25,6.5)-.1875)<1e-6);
+	assert.equal(sample(3.25,4.125),0);
+	// The contour falls between Cycles samples. Simple bilinear filtering
+	// would leak light into the first half of this interval.
+	assert.equal(sample(7.25,5),0);
+	assert.ok(Math.abs(sample(7.75,5)-.01)<1e-6);
 	for(const [i,c] of channels.entries()) {
 		assert.equal(c.id,i);
 		for(let p=0;p<cells;p++) {
@@ -288,39 +296,37 @@ assert.ok(under.sky<beside.sky,'The balcony should screen more sky than the open
 assert.ok(1/stairWallScale<=.0125,'Stair shadows need a sample at least every 12.5 mm');
 const wallFormat=stairLightingFormat(atlas);
 assert.ok(wallFormat.raw);
-let offset=atlas.length-field.length-wallFormat.total;
+assert.ok(wallFormat.mesh);
+const mesh=new Float32Array(atlas.buffer,atlas.byteOffset+4*(atlas.length-field.length-wallFormat.total),wallFormat.total-2);
 for(const room of ['Stair','Back stair']){
 	const values=new Set();
 	let subcellChanges=0;
-	for(const wall of stairWalls.filter(w=>w.room===room)){
-		const count=wallFormat.wordsPerWall(wall);
-		const direct=new Float32Array(atlas.buffer,atlas.byteOffset+4*offset,count);
-		assert.ok(direct.every(v=>v>=0 && Number.isFinite(v)));
+	for(const [i,wall] of stairWalls.entries()){
+		if(wall.room!==room) continue;
+		const base=mesh[4*i];
+		let last=0;
 		for(let y=0;y<wall.height;y++) for(let x=0;x<wall.width;x++){
-			const i=4*(x+wall.width*y);
-			const value=direct[i];
+			const value=sampleShadow(mesh,base,wall.width,x,y);
+			assert.ok(value>=0 && Number.isFinite(value));
 			if(value>0 && values.size<4096) values.add(value);
-			if(x%(stairWallScale/g.scale)!==0 && value!==direct[i-4]) subcellChanges++;
+			if(x%(stairWallScale/g.scale)!==0 && value!==last) subcellChanges++;
+			last=value;
 		}
-		offset+=count;
 	}
 	assert.ok(values.size>=4096,room+' lost its scene-linear direct-light precision');
 	assert.ok(subcellChanges>0,room+' has no subcell shadow detail');
 }
-assert.ok(wallFormat.tables);
-for(const {width,height,centre} of tableCharts) {
-	const direct=new Float32Array(atlas.buffer,atlas.byteOffset+4*offset,width*height);
-	assert.ok(direct.every(v=>v>=0 && Number.isFinite(v)) && direct.some(v=>v>0));
+for(const [index,{width,height,centre,scale}] of tableCharts.entries()) {
+	const base=mesh[4*stairWalls.length+index];
+	const sample=(dx,dz)=>sampleShadow(mesh,base,width,width/2-.5+dx*scale,height/2-.5+dz*scale);
 	const lamp=sources.findIndex(([x,y,z])=>x===centre[0] && z===centre[2] && y>centre[1] && y<centre[1]+.6);
 	assert.ok(lamp>=extraOffset);
+	assert.ok(sample(.225,0)>0 || sample(-.225,0)>0);
 	if(fixtureData[4*(lamp-extraOffset)+3]===3) {
-		const mid=width*height/2+width/2;
-		assert.equal(direct[mid],0,'The lamp foot should occlude its bulb');
-		assert.ok(direct[mid+18]>0 && direct[mid-18]>0,'Light should reach both sides of the lamp');
+		assert.equal(sample(0,0),0,'The lamp foot should occlude its bulb');
+		assert.ok(sample(.225,0)>0 && sample(-.225,0)>0,'Light should reach both sides of the lamp');
 	}
-	offset+=direct.length;
 }
-assert.equal(offset+1,atlas.length-field.length);
 
 // Native point and spot lobes at the grate share the same depth map. The
 // masonry must block the rear hemisphere while the open mouth lights the rug.

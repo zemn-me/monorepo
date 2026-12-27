@@ -1,9 +1,24 @@
 // All offsets and lengths are in 32-bit words. The compiler and decoder use
 // the same diagonal and interpolation so error tests include float rounding.
-export const lightmapVersion = 0x4c4d5031;
+export const lightmapVersion = 0x4c4d5032;
+
+export const patchSize=8;
 
 export function trianglePair(a:number,b:number,c:number,d:number,u:number,v:number) {
 	return Math.fround(u>=v ? a+(b-a)*u+(d-b)*v : a+(c-a)*v+(d-c)*u);
+}
+
+// Each tile indexes a lattice of triangles. Their level comes from the
+// maximum error over every Cycles sample in the tile, including shared edges.
+// This reference sampler mirrors the continuous coordinates in the shader.
+export function sampleShadow(mesh:Float32Array,base:number,width:number,x:number,y:number) {
+	const tx=Math.floor(x/patchSize),ty=Math.floor(y/patchSize);
+	const tile=base+2*(ty*Math.ceil(width/patchSize)+tx);
+	const step=mesh[tile+1]!;
+	const u=(x-tx*patchSize)/step,v=(y-ty*patchSize)/step;
+	const pitch=patchSize/step+1;
+	const i=base+mesh[tile]!+Math.floor(u)+pitch*Math.floor(v);
+	return Math.max(0,trianglePair(mesh[i]!,mesh[i+1]!,mesh[i+pitch]!,mesh[i+pitch+1]!,u%1,v%1));
 }
 
 export function expandLightmap(input:Int32Array) {
@@ -14,41 +29,13 @@ export function expandLightmap(input:Int32Array) {
 		if(pos>=input.length) throw Error('Truncated lighting data');
 		return input[pos++]!;
 	}
-	const size=take(),prefix=take(),charts=take();
-	if(size<=0 || size>128*1024*1024 || prefix<0 || prefix>size || charts<0)
+	const size=take(),prefix=take();
+	if(size<=0 || size>128*1024*1024 || prefix<0 || prefix>size)
 		throw Error('Invalid lighting header');
 	const output=new Int32Array(size), values=new Float32Array(output.buffer);
 	output.set(input.subarray(pos,pos+prefix));
 	pos+=prefix;
 	let cursor=prefix;
-	for(let i=0;i<charts;i++) {
-		const width=take(),height=take(),stride=take();
-		const length=width*height*stride;
-		if(width<=0 || height<=0 || (stride!==1 && stride!==4) || cursor+length>size)
-			throw Error('Invalid shadow dimensions');
-		for(let channel=0;channel<stride;channel++) {
-			function fill(start:number,w:number,h:number) {
-				const tag=take();
-				if(tag===0 && w>=2 && h>=2) {
-					const left=w>>1,top=h>>1,bottom=start+width*top*stride;
-					fill(start,left,top);
-					fill(start+left*stride,w-left,top);
-					fill(bottom,left,h-top);
-					fill(bottom+left*stride,w-left,h-top);
-				} else if(tag===1) {
-					const a=floats[pos++]!,b=floats[pos++]!,c=floats[pos++]!,d=floats[pos++]!;
-					for(let y=0;y<h;y++) for(let x=0;x<w;x++)
-						values[start+(x+y*width)*stride]=trianglePair(a,b,c,d,x/Math.max(1,w-1),y/Math.max(1,h-1));
-				} else if(tag===2 || tag===3) {
-					const constant=tag===3 ? take() : 0;
-					for(let y=0;y<h;y++) for(let x=0;x<w;x++)
-						output[start+(x+y*width)*stride]=tag===3 ? constant : take();
-				} else throw Error('Invalid shadow patch');
-			}
-			fill(cursor+channel,width,height);
-		}
-		cursor+=length;
-	}
 	const cells=take(),count=take();
 	if(cells<=0 || cursor+1+cells>size || count<1 || count>input.length-pos)
 		throw Error('Invalid light volume');

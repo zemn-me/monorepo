@@ -1,3 +1,4 @@
+import { patchSize } from './lightmap-codec.js';
 import { sphereTransfer } from './sphere-transfer.js';
 import { lampRadius, sphereIrradianceGLSL } from './luminous-sphere.js';
 import { bedsidePattern, bedsidePatterns, nightstandTop } from './bedside-lamps.js';
@@ -252,22 +253,25 @@ export const stairWalls=groundFloor.rooms.filter(([name])=>name==='Stair' || nam
 	}));
 // Centre horizontal charts on each table fitting in the survey frame.
 // One monochrome unit-light pass per chart, coloured and switched at runtime.
-export const tableChartWidth = 2 * stairWallScale;
-export const tableChartHeight = Math.round(1.2 * stairWallScale);
+export const tableScale = 4 * stairWallScale;
+export const tableChartWidth = 2 * tableScale;
+export const tableChartHeight = Math.round(1.2 * tableScale);
 export const tableCharts = [groundFloor, firstFloor].flatMap((floor, level) =>
 	floor.rooms.flatMap(([name,w,s,e,n]) =>
 		tableLamps(name,e-w,n-s).map(([x,z]) => ({
 			centre: [w+x, level*storey+nightstandTop+.003, s+z],
-			width: tableChartWidth, height: tableChartHeight,
+			width: tableChartWidth, height: tableChartHeight, scale:tableScale,
 		}))));
 export function stairLightingFormat(atlas?:Int32Array) {
 	const cells=diffuseGrid.width*diffuseGrid.height*diffuseGrid.depth;
 	const marker=atlas?.[atlas.length-cells-1];
-	const tables=marker===-202614;
+	const mesh=marker===-202615;
+	const tables=mesh;
 	const raw=tables || marker===-202613;
 	const wordsPerWall=(w:typeof stairWalls[number])=>Math.ceil(w.width*w.height*(raw ? 4 : 1/2));
-	const tableWords=tables ? tableChartWidth*tableChartHeight*tableCharts.length : 0;
-	return {raw,tables,wordsPerWall,total:stairWalls.reduce((sum,w)=>sum+wordsPerWall(w),Number(raw)+tableWords)};
+	const length=mesh ? atlas![atlas!.length-cells-2]! : 0;
+	if(mesh && (length<=0 || length+cells+2>atlas!.length)) throw Error('Invalid triangle atlas');
+	return {raw,tables,mesh,wordsPerWall,total:mesh ? length+2 : stairWalls.reduce((sum,w)=>sum+wordsPerWall(w),Number(raw))};
 }
 
 // Adjacent probes on the same slice can use the GPU's bilinear filter.
@@ -508,10 +512,11 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 		layout.dispose();
 	}
 	let wallOffset=(depths?.length ?? 0)-diffuseGrid.width*diffuseGrid.height*diffuseGrid.depth-wallFormat.total;
-	const wallLookups=wallOffset>=0 ? stairWalls.map(wall=>{
+	const meshBase=wallOffset;
+	const wallLookups=wallOffset>=0 ? stairWalls.map((wall,chart)=>{
 		const room=groundFloor.rooms.find(([name])=>name===wall.room)!;
 		const index=rooms.findIndex(r=>r[0]===room[1] && r[1]===room[2] && r[4]===0);
-		const offset=wallOffset;
+		const offset=wallFormat.mesh ? 4*chart : wallOffset;
 		wallOffset+=wallFormat.wordsPerWall(wall);
 		const axis=wall.alongZ ? 'x' : 'z',run=wall.alongZ ? 'z' : 'x';
 		return `if(record==${firstRoom+5*index} && n.${axis}*${f(wall.sign)}>.99 &&
@@ -521,7 +526,7 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 	}).join('\n') : '';
 	const libraryIndex=rooms.findIndex(r=>r[0]===0 && r[1]===passage && r[4]===0);
 	const tableOffsets=wallFormat.tables ? [...lampFixtures.values()].map((fixture,index)=>
-		`if(index==${fixture}) return ${wallOffset+index*tableChartWidth*tableChartHeight};`
+		`if(index==${fixture}) return ${4*stairWalls.length+index};`
 	).join('\n') : '';
 	const evaluateRoom=`
 			vec4 transport=roomTransport(p);
@@ -662,7 +667,29 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 	// Project the actual aperture and stone mullions onto the floor.
 	FixtureShadow shadowMask;
 	vec4 wallLight;
-	vec4 wallCoverage(int offset,int i){
+	${wallFormat.mesh ? `
+	// Evaluate a planar light field at the fragment's projected position.
+	// The index selects triangle vertices, never a prefiltered shadow pixel.
+	float shadowPlane(int plane,int width,vec2 uv){
+		const int side=${patchSize};
+		int base=${meshBase}+int(shadowRecord(${meshBase}+plane));
+		ivec2 tile=ivec2(uv)/side;
+		int k=base+2*(tile.y*((width+side-1)/side)+tile.x);
+		int spacing=int(shadowRecord(k+1));
+		vec2 local=(uv-vec2(tile*side))/float(spacing);
+		int pitch=side/spacing+1;
+		int first=base+int(shadowRecord(k))+int(local.x)+pitch*int(local.y);
+		vec2 f=fract(local);
+		float a=shadowRecord(first),d=shadowRecord(first+pitch+1);
+		float edge=shadowRecord(first+(f.x>=f.y ? 1 : pitch));
+		return max(0.,dot(vec3(a,edge,d),vec3(1.-max(f.x,f.y),abs(f.x-f.y),min(f.x,f.y))));
+	}
+	vec4 sampleStairWall(int offset,ivec2 size,vec2 metres){
+		vec2 uv=clamp(metres*${stairWallScale}.-.5,vec2(0.),vec2(size-1));
+		return vec4(shadowPlane(offset,size.x,uv),shadowPlane(offset+1,size.x,uv),
+			shadowPlane(offset+2,size.x,uv),shadowPlane(offset+3,size.x,uv));
+	}
+	` : `	vec4 wallCoverage(int offset,int i){
 		${wallFormat.raw ? `int j=offset+4*i;
 		return vec4(shadowRecord(j),shadowRecord(j+1),shadowRecord(j+2),shadowRecord(j+3));` : `int v=int(shadowRecord(offset+i/2))>>((i%2)*12);
 		return vec4(ivec4(v,v>>3,v>>6,v>>9)&7)/7.;`}
@@ -674,6 +701,7 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 		return mix(mix(wallCoverage(offset,row0+lo.x),wallCoverage(offset,row0+hi.x),fract(uv.x)),
 			mix(wallCoverage(offset,row1+lo.x),wallCoverage(offset,row1+hi.x),fract(uv.x)),fract(uv.y));
 	}
+`}
 	vec4 stairWallLight(int record,vec3 surface,vec3 n){
 		${wallLookups}
 		return vec4(-1.);
@@ -685,14 +713,11 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 	float tableRadiance(int index,vec3 surface,vec3 n,vec3 lamp,float floorHeight){
 		if(n.y<.98 || abs(surface.y-floorHeight-${f(nightstandTop)})>.005) return -1.;
 		ivec2 size=ivec2(${tableChartWidth},${tableChartHeight});
-		vec2 uv=(surface.xz-lamp.xz)*${stairWallScale}.+.5*vec2(size)-.5;
+		vec2 uv=(surface.xz-lamp.xz)*${tableScale}.+.5*vec2(size)-.5;
 		if(any(lessThan(uv,vec2(0.))) || any(greaterThanEqual(uv,vec2(size-1)))) return -1.;
 		int offset=tableOffset(index);
 		if(offset<0) return -1.;
-		ivec2 base=ivec2(uv);
-		int a=offset+base.y*size.x+base.x,b=a+size.x;
-		return mix(mix(shadowRecord(a),shadowRecord(a+1),fract(uv.x)),
-			mix(shadowRecord(b),shadowRecord(b+1),fract(uv.x)),fract(uv.y));
+		return shadowPlane(offset,size.x,uv);
 	}` : ''}
 	float roomFixtureVisibility(int slot){
 		${wallFormat.raw ? '' : 'if(wallLight.x>=0. && slot<4)return wallLight[slot];'}

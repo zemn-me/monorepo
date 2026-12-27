@@ -1,4 +1,4 @@
-import { expandLightmap, lightmapVersion, trianglePair } from '../client/lightmap-codec.js';
+import { expandLightmap, lightmapVersion, patchSize, sampleShadow, trianglePair } from '../client/lightmap-codec.js';
 import { hallBayPlanes } from '../client/country-house-plan.js';
 import { lampRadius } from '../client/luminous-sphere.js';
 import { electricFittings } from '../client/period-bulbs.js';
@@ -155,39 +155,58 @@ function accurate(reference,value) {
 	return (reference===0)===(value===0) && Math.abs(reference-value)<=.005*reference+1e-8;
 }
 
-function encodeSurface(out,raw,start,width,height,stride) {
+// Project each plane independently. Tiles overlap by a row and column of
+// vertices. A transition from a coarse tile to a fine one is checked on both
+// sides against the same reference, so the shadow cannot jump across a seam.
+function encodeSurface(raw,start,width,height,stride) {
 	const values=new Float32Array(raw.buffer,raw.byteOffset,raw.length);
-	function patch(at,w,h) {
-		const end=at+(h-1)*stride*width,right=(w-1)*stride;
-		const a=values[at],b=values[at+right],c=values[end],d=values[end+right];
-		let constant=true,linear=true;
-		for(let y=0;y<h && linear;y++) for(let x=0;x<w;x++) {
-			const value=values[at+(y*width+x)*stride];
-			if(value!==a) constant=false;
-			const estimate=trianglePair(a,b,c,d,x/Math.max(1,w-1),y/Math.max(1,h-1));
-			if(!accurate(value,estimate)) {
-				linear=false;
-				break;
+	const columns=Math.ceil(width/patchSize),rows=Math.ceil(height/patchSize);
+	const mesh=new Array(2*rows*columns);
+	// Continue the penumbra's slope one vertex into full shadow. Clipping
+	// this signed plane at zero defines a line inside the triangle. Limit
+	// the extrapolation to half the edge and require agreement along all
+	// lit neighbours. No light is introduced at any occluded sample.
+	const signed=new Float32Array(width*height);
+	const directions=[1,-1,width,-width];
+	for(let i=0;i<signed.length;i++) {
+		const value=values[start+i*stride];
+		signed[i]=value;
+		const x=i%width;
+		if(value || x<2 || x>=width-2 || i<2*width || i>=signed.length-2*width) continue;
+		let extension=Infinity;
+		for(const d of directions) {
+			const near=values[start+(i+d)*stride];
+			if(!near) continue;
+			const far=values[start+(i+2*d)*stride];
+			extension=Math.min(extension,near,far-2*near);
+		}
+		if(extension>0 && extension<Infinity) signed[i]=-extension;
+	}
+	const sample=(x,y)=>signed[Math.min(y,height-1)*width+Math.min(x,width-1)];
+	function fits(x,y,step) {
+		for(let j=y;j<y+patchSize;j+=step) for(let i=x;i<x+patchSize;i+=step) {
+			const a=sample(i,j),b=sample(i+step,j),c=sample(i,j+step),d=sample(i+step,j+step);
+			for(let dy=0;dy<=step;dy++) for(let dx=0;dx<=step;dx++) {
+				const v=sample(i+dx,j+dy);
+				if(v<0 || !accurate(v,trianglePair(a,b,c,d,dx/step,dy/step))) return false;
 			}
 		}
-		if(constant && linear) {out.push(3,raw[at]);return;}
-		if(linear && w*h>=4) {out.push(1,raw[at],raw[at+right],raw[end],raw[end+right]);return;}
-		const before=out.length;
-		if(w>=2 && h>=2 && w*h>8) {
-			out.push(0);
-			const left=w>>1,top=h>>1,bottom=at+top*width*stride;
-			patch(at,left,top);
-			patch(at+left*stride,w-left,top);
-			patch(bottom,left,h-top);
-			patch(bottom+left*stride,w-left,h-top);
-			if(out.length<=before+w*h+1) return;
-			out.length=before;
-		}
-		out.push(2);
-		for(let y=0;y<h;y++) for(let x=0;x<w;x++) out.push(raw[at+(y*width+x)*stride]);
+		return true;
 	}
-	out.push(width,height,stride);
-	for(let k=0;k<stride;k++) patch(start+k,width,height);
+	for(let y=0;y<height;y+=patchSize) for(let x=0;x<width;x+=patchSize) {
+		let step=patchSize;
+		while(step>1 && !fits(x,y,step)) step/=2;
+		const tile=2*(y/patchSize*columns+x/patchSize);
+		mesh[tile]=mesh.length;
+		mesh[tile+1]=step;
+		for(let j=0;j<=patchSize;j+=step) for(let i=0;i<=patchSize;i+=step)
+			mesh.push(sample(x+i,y+j));
+	}
+	const plane=Float32Array.from(mesh);
+	for(let y=0;y<height;y++) for(let x=0;x<width;x++)
+		if(!accurate(Math.max(0,sample(x,y)),sampleShadow(plane,0,width,x,y)))
+			throw Error('Shadow reconstruction outside tolerance at '+x+', '+y);
+	return new Int32Array(plane.buffer);
 }
 
 // Pivoted Gram-Schmidt on one row of neighbouring probes. Store independent
@@ -256,14 +275,22 @@ export function compressLighting(raw,charts,cells,width) {
 	const prefix=field-charts.reduce((n,c)=>n+c.width*c.height*c.stride,0);
 	if(prefix<0 || raw[end+1]!==0x44524633 || raw[field]!==-202614 || cells%width || width>32768)
 		throw Error('Invalid Cycles input');
-	const chunks=[Int32Array.of(lightmapVersion,raw.length,prefix,charts.length),raw.subarray(0,prefix)];
-	let at=prefix;
+	const offsets=new Float32Array(charts.reduce((n,c)=>n+c.stride,0));
+	const planes=[];
+	let at=prefix,length=offsets.length;
 	for(const {width,height,stride} of charts) {
-		const words=[];
-		encodeSurface(words,raw,at,width,height,stride);
-		chunks.push(Int32Array.from(words));
+		for(let k=0;k<stride;k++) {
+			offsets[planes.length]=length;
+			const plane=encodeSurface(raw,at+k,width,height,stride);
+			planes.push(plane);
+			length+=plane.length;
+		}
 		at+=width*height*stride;
 	}
+	if(length>=2**24) throw Error('Triangle atlas exceeds exact shader addressing');
+	const shift=length+1-(field-prefix);
+	const chunks=[Int32Array.of(lightmapVersion,raw.length+shift,field+shift),raw.subarray(0,prefix),
+		offsets,...planes,Int32Array.of(length)];
 	const channels=[];
 	for(let p=groups;p<end;) {
 		const next=p+5+raw[p+4];
@@ -271,7 +298,7 @@ export function compressLighting(raw,charts,cells,width) {
 		channels.push({header:p,offset:p+5,end:next});
 		p=next;
 	}
-	chunks.push(Int32Array.of(cells,channels.length),raw.subarray(field,groups));
+	chunks.push(Int32Array.of(cells,channels.length,-202615),raw.subarray(field+1,groups));
 	for(const c of channels) chunks.push(raw.subarray(c.header,c.header+5));
 	const floats=new Float32Array(raw.buffer,raw.byteOffset,raw.length);
 	for(let cell=0;cell<cells;cell+=width) {
@@ -294,11 +321,13 @@ export function compressLighting(raw,charts,cells,width) {
 	const decoded=expandLightmap(new Int32Array(packed.buffer,packed.byteOffset,packed.length/4));
 	const result=new Float32Array(decoded.buffer);
 	function verify(i,lighting) {
-		if(raw[i]===decoded[i]) return;
-		if(!lighting || !accurate(floats[i],result[i]))
+		const index=i>=field ? i+shift : i;
+		if(raw[i]===decoded[index]) return;
+		if(!lighting || !accurate(floats[i],result[index]))
 			throw Error('Lighting reconstruction outside tolerance at '+i);
 	}
-	for(let i=0;i<groups;i++) verify(i,i>=prefix && i<field);
+	for(let i=0;i<prefix;i++) verify(i,false);
+	for(let i=field+1;i<groups;i++) verify(i,false);
 	for(const c of channels) {
 		for(let i=c.header;i<c.header+5;i++) verify(i,false);
 		for(let i=c.header+5;i<c.end;i+=4) {
