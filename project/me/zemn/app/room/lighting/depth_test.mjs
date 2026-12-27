@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { beamWeights, skyDirections, tableCharts, tableLampPower, chamberLight, diffuseGrid, diffuseSliceRows, stairWalls, tableShade, surfaceOffset, stairWallScale } from '../client/house-lighting.js';
 import { firstFloor, groundFloor, houseOrigin, studySite, stairApproach, stairBalconyHeight, storey, tower, washroomPlans } from '../client/country-house-plan.js';
-import { bindDiffuseLighting, readDiffuseBake, localLampRecords, orbitSamples } from '../client/baked-local-lights.js';
+import { streamSurfaceMaps, bindDiffuseLighting, readDiffuseBake, localLampRecords, orbitSamples } from '../client/baked-local-lights.js';
 import { chimneyBreast, shell } from '../client/room-dimensions.js';
 import { estateLamps } from '../client/estate-lanterns.js';
 
@@ -143,6 +143,33 @@ const native=localLampRecords(atlas);
 for(const record of native.records)
 	assert.ok(baked.channels.some(c=>c.id<0 && c.point.distanceToSquared(record.point)<1e-8),'Missing native diffuse channel');
 assert.equal(native.fixed,sources.length);
+// Exercise a non-charted light through the same bounded upload path as
+// the browser. Replacing a slot must never expose a half-written panorama.
+{
+	const target=new DataTexture(new Float32Array(514*4096),1024,514);
+	target.userData={base:1,slots:1};
+	const maps=Array.from({length:sources.length+native.records.length},(_,i)=>({
+		centre:[studySite.z-houseOrigin.z,storey,studySite.x-houseOrigin.x],url:String(i),
+	}));
+	let powered=0;
+	const saved=globalThis.fetch;
+	try {
+		globalThis.fetch=async url=>new Response(new Float32Array(512*4096).fill(Number(url)+2));
+		const stream=streamSurfaceMaps(target,maps,atlas,new Scene(),i=>Number(i===powered),new AbortController().signal);
+		const eye=new Vector3(),header=513*4096;
+		for(powered=0;powered<2;powered++) {
+			stream(eye,1000*powered);
+			await new Promise(resolve=>setTimeout(resolve,0));
+			for(let i=0;i<32;i++) {
+				stream(eye,1000*powered+i+1);
+				assert.equal(target.image.data[header+powered],Number(i===31));
+				if(powered) assert.equal(target.image.data[header],0);
+			}
+			assert.equal(target.image.data[header-1],powered+2);
+		}
+		assert.throws(()=>streamSurfaceMaps(target,maps.slice(1),atlas,new Scene(),()=>1,new AbortController().signal));
+	} finally {globalThis.fetch=saved;}
+}
 // Verify the actual shader upload, including metadata offsets. Accidentally
 // converting integer words to floats here destroys inverse depths.
 const start=depthRow*texture.image.width*4;

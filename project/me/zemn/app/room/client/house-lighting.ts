@@ -277,7 +277,7 @@ export function diffuseTexel(cell:number,firstRow:number) {
 		1024*(firstRow+y+Math.floor(z/sliceColumns)*diffuseGrid.height);
 }
 
-export function diffuseTransportShader(packedRow:number,installed:boolean,filtered=false) {
+export function diffuseTransportShader(packedRow:number,installed:boolean,filtered=false,streamed=false) {
 	return `
 	uniform highp sampler2D houseApertures;
 	float shadowRecord(int i){
@@ -306,9 +306,33 @@ export function diffuseTransportShader(packedRow:number,installed:boolean,filter
 		if(ray.z<0.) ray.xy=(1.-abs(uv.yx))*sign(uv);
 		return ray;
 	}
+	${streamed ? `float surfaceVisibility(int row,ivec2 pixel,float distanceToLamp){
+		int k=clamp(pixel.y,0,1023)*2048+(pixel.x&2047);
+		float packedSample=texelFetch(houseApertures,ivec2((k/4)%1024,row+k/4096),0)[k%4];
+		vec2 hit=unpackHalf2x16(floatBitsToUint(packedSample));
+		// No hit, or a moving object in front of the baked receiver.
+		if(hit.y<=0. || hit.y>distanceToLamp+.025+.004*distanceToLamp) return 1.;
+		// Occluded points cannot inherit the light on the foreground blocker.
+		return hit.y<distanceToLamp-.025-.004*distanceToLamp ? 0. : hit.x;
+	}` : ''}
 	float fixtureVisibility(int lamp,vec3 ray,vec3 normal){
 		${installed ? `float distanceToLamp=length(ray);
 		if(distanceToLamp<.035) return 1.;
+		${streamed ? `int row=int(texelFetch(houseApertures,ivec2(lamp/4,textureSize(houseApertures,0).y-1),0)[lamp%4]);
+		if(row>0){
+			// Cycles panorama, longitude zero along X, north pole along Z.
+			float longitude=dot(ray.xy,ray.xy)>0. ? atan(ray.y,ray.x) : 0.;
+			vec2 st=vec2(.5-longitude/6.28318530718,.5+asin(clamp(ray.z/distanceToLamp,-1.,1.))/3.14159265359);
+			vec2 at=st*vec2(2048.,1024.)-.5;
+			ivec2 pixel=ivec2(floor(at));
+			vec2 t=fract(at);
+			// Compare before filtering to preserve thin blockers.
+			return mix(mix(surfaceVisibility(row,pixel,distanceToLamp),
+				surfaceVisibility(row,pixel+ivec2(1,0),distanceToLamp),t.x),
+				mix(surfaceVisibility(row,pixel+ivec2(0,1),distanceToLamp),
+				surfaceVisibility(row,pixel+ivec2(1),distanceToLamp),t.x),t.y);
+		}` : ''}
+
 		vec3 oct=ray/dot(abs(ray),vec3(1.));
 		vec2 dir=oct.z>=0. ? oct.xy : (1.-abs(oct.yx))*mix(vec2(-1.),vec2(1.),greaterThanEqual(oct.xy,vec2(0.)));
 		vec2 uv=clamp((dir*.5+.5)*${lampMapSize}.-.5,vec2(0.),vec2(${lampMapSize-1}.));
@@ -361,7 +385,7 @@ export function diffuseTransportShader(packedRow:number,installed:boolean,filter
 	`;
 }
 
-export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:Int32Array,filtered=false) {
+export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:Int32Array,filtered=false,maxHeight=0) {
 	const f=(value:number)=>value.toFixed(4);
 	const [ladderLamp,passageLamp]=roofLamps.map(({east,height,north})=>
 		`vec3(${f(east)},${f(height)},${f(north)})`);
@@ -485,7 +509,9 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 	const meshBase=depths ? surfaceOffset(depths) : 0;
 	let texture=layout;
 	if(depths) {
-		const width=1024, height=depthRow+Math.ceil(depths.length/(width*4));
+		const width=1024, base=depthRow+Math.ceil(depths.length/(width*4));
+		const slots=Math.max(0,Math.min(6,Math.floor((maxHeight-base-1)/512)));
+		const height=base+(slots ? 1+512*slots : 0);
 		const packed=new Float32Array(width*height*4);
 		const stride=layout.image.width*4;
 		for(let row=0;row<layout.image.height;row++)
@@ -493,6 +519,7 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 		const offset=width*depthRow*4;
 		packed.set(new Float32Array(depths.buffer,depths.byteOffset,depths.length),offset);
 		texture=new DataTexture(packed,width,height,RGBAFormat,FloatType);
+		texture.userData={depthRow,slots,base};
 		if(filtered) texture.magFilter=texture.minFilter=LinearFilter;
 		texture.needsUpdate=true;
 		layout.dispose();

@@ -2,7 +2,7 @@ import { collectVisibleArchitecture } from './visible-geometry.js';
 import { retainRoomTransforms } from './rigid-parts.js';
 import { prepareView } from './prepare-view.js';
 import { chamberPaper } from './chamber-paper.js';
-import { installLocalLampBake, readDiffuseBake, bindDiffuseLighting } from './baked-local-lights.js';
+import { streamSurfaceMaps, installLocalLampBake, readDiffuseBake, bindDiffuseLighting } from './baked-local-lights.js';
 import { readPartitionBake } from './partition-bake.js';
 import { measureRefresh, walkingPixelRatio } from './frame-budget.js';
 import { prepareHouseStone } from './garden-entrance.js';
@@ -70,6 +70,7 @@ export async function createReadingRoom(
 	controls: {
 		houseBake: Promise<ArrayBuffer | undefined>;
 		fixtureDepth: Promise<ArrayBuffer>;
+		surfaceMaps?: import('./baked-local-lights.js').SurfaceMaps | undefined;
 		stage: HTMLElement;
 		letterRoot: HTMLElement;
 		draft: LetterDraft;
@@ -361,7 +362,7 @@ export async function createReadingRoom(
 		windows,
 		targets,
 		orchardSpecimen,
-		{ washrooms:[lavatory.room,bathroom.room], houseBake:partitionData && readPartitionBake(partitionData), fixtureDepth, filteredDiffuse:renderer.extensions.has('OES_texture_float_linear'), wallPaper:chamberPaper(surface), bathroomPlate:surface(544,144,bathroomPlateFace).texture, walnut: oak, floorboards: floorMap, grass: grass!, path: path!, grassNormal: grassNormal!, pathNormal: pathNormal!, boards: boards!, slate: slate!, stone: stone!, wood: wood!,
+		{ washrooms:[lavatory.room,bathroom.room], houseBake:partitionData && readPartitionBake(partitionData), fixtureDepth, surfaceHeight:controls.surfaceMaps?.length ? renderer.capabilities.maxTextureSize : 0, filteredDiffuse:renderer.extensions.has('OES_texture_float_linear'), wallPaper:chamberPaper(surface), bathroomPlate:surface(544,144,bathroomPlateFace).texture, walnut: oak, floorboards: floorMap, grass: grass!, path: path!, grassNormal: grassNormal!, pathNormal: pathNormal!, boards: boards!, slate: slate!, stone: stone!, wood: wood!,
 			brick: brick!, brickNormal: brickNormal!, fields: fields!, hay: hay!, fieldwork: fieldwork!, haycut: haycut!, lunarAlbedo: lunarAlbedo!, bankStone: bankStone!, bankStoneNormal: bankStoneNormal!, woodland: { bare: bare!, leaf: leaf!, thorn: thornLeaves! } }
 	);
 	sound?.setAcousticRooms(weather.acousticRooms,weather.wallLoss);
@@ -370,6 +371,7 @@ export async function createReadingRoom(
 	installFixedLights(scene,observatory.room);
 	const firePositions=[hearth.position,...weather.fires.map(fire=>fire.source.getWorldPosition(fire.position))];
 	const disconnectLampBake=installLocalLampBake(renderer,scene,weather.apertureLighting,fixtureDepth);
+	const streamMaps=streamSurfaceMaps(weather.apertureLighting,controls.surfaceMaps,fixtureDepth,scene,weather.fixturePower,controls.signal);
 	const updateDiffuse=bindDiffuseLighting(diffuseBake,weather.apertureLighting,scene,weather.fixturePower,sun,{
 		color:skyLight.color,
 		get intensity() { return weather.outdoorSky; },
@@ -512,7 +514,10 @@ export async function createReadingRoom(
 		terrestrial.orient(weather.progress);
 		if (session) input.trackSteps(now, frame);
 		const viewer = input.viewer;
-		if (sound && viewer) viewer.getWorldPosition(ear);
+		if (viewer) {
+			viewer.getWorldPosition(ear);
+			streamMaps?.(ear,now);
+		}
 		const stillArriving = (t: number) => !!sound && !!viewer && t < lastTrainArrival(ear,displayed.temp);
 		const seconds = desk.instruments.dispatchedSeconds(now,stillArriving) ?? (time === 'Local'
 			? trainSeconds(weather.climate.localHour, weather.climate.localMinute, date.getTime(),stillArriving)

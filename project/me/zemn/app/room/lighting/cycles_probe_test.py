@@ -1,5 +1,6 @@
 """Check native Cycles transport against a Lambertian plane of known albedo."""
 
+import hashlib
 import json
 import math
 import struct
@@ -9,7 +10,7 @@ import tempfile
 from pathlib import Path
 
 
-def main(blender, baker, stairs):
+def main(blender, baker, stairs, surfaces):
     # At a unit distance from the plane, a unit-intensity point light gives
     # radiance cos(theta)^3 / pi. Integrating it over this probe's sphere
     # yields 1/8 for white, including the pi factor used by the runtime.
@@ -73,6 +74,21 @@ def main(blender, baker, stairs):
         row = [struct.unpack_from("<f", direct, 16*(48*8+x))[0] for x in range(48)]
         assert row[0] == 0 and row[-1] > 0, row
         assert len(set(row[24:])) > 12, row
+        # No named walls or tables. A sheet on the negative Y axis must
+        # appear at three quarters longitude, at its actual distance.
+        scene.write_text(json.dumps(dict(projections=[lamp])))
+        vertices = [(-2, -1.5, -2), (-2, -1.5, 3), (3, -1.5, 3), (3, -1.5, -2)]
+        mesh.write_bytes(b"".join(struct.pack("<12f", *vertices[a], *vertices[b], *vertices[c], 1, 1, 1)
+                                  for a, b, c in [(0, 1, 2), (0, 2, 3)]))
+        maps = Path(scratch) / "maps"
+        subprocess.run([blender, "-b", "--factory-startup", "--python-exit-code", "1",
+                        "--python", surfaces, "--", scene, mesh, "--publish", maps, output], check=True)
+        payload = next(maps.glob("*.bin")).read_bytes()
+        assert len(payload) == 2048 * 1024 * 4
+        assert "/sha256/" + hashlib.sha256(payload).hexdigest() + ".bin" in output.read_text()
+        visibility, depth = struct.unpack_from("<ee", payload, 4 * (512 * 2048 + 1536))
+        assert abs(depth - 2) < .01 and visibility > .95, (depth, visibility)
+        assert struct.unpack_from("<ee", payload, 4 * (512 * 2048 + 512)) == (0, 0)
     # The white plane fills almost half the sky at the first probe.
     # Reversing the solar direction must extinguish the reflected light.
     assert len(values) == 4 * 64 * 12

@@ -34,6 +34,7 @@ export interface GardenSurfaces {
 	houseBake?: HouseBake | undefined;
 	fixtureDepth?: Int32Array;
 	filteredDiffuse?: boolean;
+	surfaceHeight?: number;
 	walnut?: T.Texture;
 	wallPaper?: T.Texture;
 	floorboards?: T.Texture;
@@ -1239,7 +1240,7 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 	building.traverse(part=>{
 		if(part instanceof T.Mesh && part.material instanceof T.MeshStandardMaterial) houseMaterials.add(part.material);
 	});
-	const {shader:houseLighting,texture:apertureLighting,depthRow,sourcePower,primaryOffset,setOpening,setLampPower,setRoomPower}=chamberLight(interior.windows,surfaces.fixtureDepth,surfaces.filteredDiffuse);
+	const {shader:houseLighting,texture:apertureLighting,depthRow,sourcePower,primaryOffset,setOpening,setLampPower,setRoomPower}=chamberLight(interior.windows,surfaces.fixtureDepth,surfaces.filteredDiffuse,surfaces.surfaceHeight);
 	interior.userData.setLampPower=setLampPower;
 	interior.userData.setRoomPower=setRoomPower;
 	interior.userData.setEstatePower=lanterns.setPower;
@@ -1326,7 +1327,7 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 				shader.fragmentShader='uniform float bareSurface;\n'+shader.fragmentShader;
 			}
 			shader.uniforms.houseApertures={value:apertureLighting};
-			const visibility=diffuseTransportShader(depthRow,!!surfaces.fixtureDepth,surfaces.filteredDiffuse);
+			const visibility=diffuseTransportShader(depthRow,!!surfaces.fixtureDepth,surfaces.filteredDiffuse,!!apertureLighting.userData.slots);
 			shader.uniforms.gardenSolar = gardenSolar;
 			shader.uniforms.beamColour = beamColour;
 			shader.uniforms.daySky = daySky;

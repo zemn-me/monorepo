@@ -198,6 +198,7 @@ const lampTracer=fixtureTracer({scene,toGrid:p=>new T.Vector3(p.z-houseOrigin.z,
 	exclude:part=>part.userData.emitsLight || part.userData.houseDoor || part.userData.operate || part.userData.lampHousing ||
 		part.userData.casementAt,
 	excludeMaterial:m=>m.userData.lampHousing || m.userData.leadedPane || m.emissiveMap});
+const origins=[...sources.map(p=>new T.Vector3().fromArray(p)),...emitters.map(e=>gridPoint(e.source))];
 if(mode==='--cycles-scene') {
 	const metadata=diffuseLights.map(({centre,kind,power,radius,colour,direction,outer,inner})=>({
 		centre:centre.toArray(),kind,power,radius,colour,direction:direction?.toArray(),outer,inner
@@ -218,7 +219,9 @@ if(mode==='--cycles-scene') {
 		assert.ok(Math.hypot(chart.centre[0]-x,chart.centre[2]-z)<.001);
 		walls.push({...chart,lights:[slot]});
 	}
-	writeFileSync(first,JSON.stringify({grid:diffuseGrid,lamps:[...metadata,...skyDirections],walls,scale:stairWallScale}));
+	const projections=origins.map((origin,i)=>({centre:origin.toArray(),radius:i<sources.length ? metadata[i].radius : 0}));
+	for(const lamp of diffuseLights) assert.ok(origins.some(p=>p.distanceToSquared(lamp.centre)<1e-8),'Missing Cycles projection');
+	writeFileSync(first,JSON.stringify({projections,grid:diffuseGrid,lamps:[...metadata,...skyDirections],walls,scale:stairWallScale}));
 	const fd=openSync(second,'w'),chunk=Buffer.alloc(48*8192);
 	let offset=0;
 	try {
@@ -245,11 +248,9 @@ if(mode==='--cycles-return') {
 checkEmitterClearance(lampTracer,diffuseLights);
 // All local emitters use the same light-space triangle atlas. Native
 // point and spot lobes at a common position share a single projection.
-const origins=sources.map(p=>new T.Vector3().fromArray(p));
 const metadata=[];
 for(const {source,orbit} of emitters) {
 	metadata.push(...source.toArray().map(v=>Math.round(v*1000)),Number(orbit));
-	origins.push(gridPoint(source));
 }
 const offsets=new Float32Array(origins.length);
 let words=offsets.length;

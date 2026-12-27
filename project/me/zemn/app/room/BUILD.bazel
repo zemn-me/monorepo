@@ -1,4 +1,5 @@
 # gazelle:resolve typescript ./architecture/assets.js //project/me/zemn/app/room/architecture
+# gazelle:resolve typescript ./lighting/surfaces.js //project/me/zemn/app/room/lighting
 # gazelle:resolve typescript ./lighting/assets.js //project/me/zemn/app/room/lighting
 
 load("//bzl:rules.bzl", "bazel_lint")

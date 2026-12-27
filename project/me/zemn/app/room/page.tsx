@@ -1,3 +1,4 @@
+import { surfaceMaps } from './lighting/surfaces.js';
 import { type ClientLoaderFunctionArgs, useLoaderData } from 'react-router';
 import { partitionData } from './architecture/assets.js';
 import { fixtureDepthA, fixtureDepthB, fixtureDepthC, fixtureDepthD, fixtureDepthE, fixtureDepthF, fixtureDepthG, fixtureDepthH } from './lighting/assets.js';
@@ -26,7 +27,7 @@ async function prepareRoom(signal: AbortSignal) {
 		import('./client/room-audio.js'),
 	]);
 	signal.throwIfAborted();
-	return { createReadingRoom, createStudyAudio, fixtureDepth, houseBake };
+	return { createReadingRoom, createStudyAudio, fixtureDepth, houseBake, surfaceMaps };
 }
 
 async function readBake(url:string,signal:AbortSignal,priority:RequestPriority='auto') {

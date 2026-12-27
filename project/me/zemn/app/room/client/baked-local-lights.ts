@@ -3,7 +3,7 @@ export const orbitSamples=12;
 
 import * as T from 'three';
 import { studyReflectionGLSL } from './room-dimensions.js';
-import { houseOrigin, surveyGLSL } from './country-house-plan.js';
+import { fromStudy, storey, houseOrigin, surveyGLSL } from './country-house-plan.js';
 import { diffuseTransportShader, diffuseGrid, diffuseSliceRows, diffuseTexel, surfaceOffset, skyDirections, beamWeights } from './house-lighting.js';
 
 // Reconstruct scene-linear radiance once at load. Only the sum for
@@ -51,7 +51,7 @@ export function bindDiffuseLighting(bake:ReturnType<typeof readDiffuseBake>,text
 	const cells=diffuseGrid.width*diffuseGrid.depth*diffuseGrid.height;
 	const sum=new Float64Array(3*cells);
 	const data=texture.image.data as Float32Array;
-	const rows=texture.image.height-Math.ceil(atlas.length/4096)-diffuseSliceRows;
+	const rows=(texture.userData.depthRow ?? texture.image.height-Math.ceil(atlas.length/4096))-diffuseSliceRows;
 	const lookup=Float32Array.from({length:0x7c00},(_,i)=>T.DataUtils.fromHalfFloat(i));
 	const touched=new Uint8Array(cells), changedCells=new Uint32Array(cells);
 	const texels=Uint32Array.from({length:cells},(_,cell)=>diffuseTexel(cell,rows));
@@ -169,7 +169,7 @@ export function localLampRecords(data:Int32Array) {
 
 export function installLocalLampBake(renderer:T.WebGLRenderer,scene:T.Scene,atlas:T.DataTexture,data:Int32Array) {
 	const {records,fixed}=localLampRecords(data);
-	const row=atlas.image.height-Math.ceil(data.length/4096);
+	const row=atlas.userData.depthRow ?? atlas.image.height-Math.ceil(data.length/4096);
 	const position=new T.Vector3();
 	scene.traverse(part=>{
 		if(!(part instanceof T.PointLight || part instanceof T.SpotLight)) return;
@@ -280,7 +280,7 @@ export function installLocalLampBake(renderer:T.WebGLRenderer,scene:T.Scene,atla
 				program.fragmentShader=program.fragmentShader.replace('#include <envmap_physical_pars_fragment>',studyReflectionGLSL+'\n'+radiance);
 			program.uniforms.houseApertures={value:atlas};
 			if(!program.fragmentShader.includes('vec4 roomTransport(') && !program.fragmentShader.includes('terrainReturn')) {
-				const transport=diffuseTransportShader(row,true,atlas.magFilter===T.LinearFilter);
+				const transport=diffuseTransportShader(row,true,atlas.magFilter===T.LinearFilter,!!atlas.userData.slots);
 				program.fragmentShader=transport+'\n'+program.fragmentShader.replace('#include <lights_fragment_maps>',`
 					#include <lights_fragment_maps>
 					vec3 bounceWorld=cameraPosition-vViewPosition*mat3(viewMatrix);
@@ -306,4 +306,74 @@ export function installLocalLampBake(renderer:T.WebGLRenderer,scene:T.Scene,atla
 		return render.call(this,camera,world,geometry,material,object,group);
 	};
 	return ()=>{scene.remove(...reserved); renderer.renderBufferDirect=render;};
+}
+
+export type SurfaceMaps = readonly {centre: readonly number[], url: string}[];
+
+// Keep the all-house triangle bake resident. Stream the nearest powered
+// sources into spare rows of the same texture, without consuming a sampler.
+export function streamSurfaceMaps(atlas:T.DataTexture,maps:SurfaceMaps|undefined,
+	depths:Int32Array,scene:T.Scene,fixturePower:(index:number)=>number,signal:AbortSignal) {
+	const slots:number=atlas.userData.slots;
+	if(!slots || !maps) return;
+	const {fixed,records}=localLampRecords(depths);
+	if(maps.length!==fixed+records.length) throw Error('Incomplete Cycles surface manifest');
+	const native:(T.Light & {lightBakeIndex:number})[]=[];
+	scene.traverse(part=>{
+		if(part instanceof T.Light && 'lightBakeIndex' in part && typeof part.lightBakeIndex==='number')
+			native.push(part as T.Light & {lightBakeIndex:number});
+	});
+	const stride=4096,rows=512,header=(atlas.image.height-1)*stride;
+	const data=atlas.image.data as Float32Array;
+	const resident=Array<number>(slots).fill(-1),retry=new Map<number,number>();
+	let next=0,busy=false,pending:{lamp:number,slot:number,pixels:Float32Array,row:number}|undefined;
+	function point(lamp:number,row:number) {
+		data[header+lamp]=row;
+		atlas.addUpdateRange(header+lamp-lamp%4,4);
+	}
+	return (eye:T.Vector3,now:number)=>{
+		if(signal.aborted) return;
+		if(pending) {
+			const {lamp,slot,pixels,row}=pending;
+			const start=atlas.userData.base+slot*rows;
+			if(!row && resident[slot]!>=0) point(resident[slot]!,0);
+			// Keep partial uploads below half a MiB per frame and publish
+			// the index only once the last row has arrived.
+			const end=Math.min(row+16,rows);
+			data.set(pixels.subarray(row*stride,end*stride),(start+row)*stride);
+			for(let r=row;r<end;r++) atlas.addUpdateRange((start+r)*stride,stride);
+			pending.row=end;
+			if(end===rows) {
+				point(lamp,start);
+				resident[slot]=lamp;
+				pending=undefined;
+			}
+			atlas.needsUpdate=true;
+			return;
+		}
+		if(busy || now<next) return;
+		next=now+300;
+		const site=fromStudy(eye.x,eye.z);
+		const active=new Set(native.filter(l=>l.visible && l.intensity>0).map(l=>fixed+l.lightBakeIndex));
+		const nearest=maps.map(({centre:p},i)=>({i,d:Math.hypot(
+			p[0]!-(site.z-houseOrigin.z),p[1]!-(eye.y+storey),p[2]!-(site.x-houseOrigin.x)
+		)*(resident.includes(i) ? .85 : 1)})).filter(({i,d})=>d<12 && now>=(retry.get(i)??0) &&
+			(i<fixed ? fixturePower(i)>0 : active.has(i))).sort((a,b)=>a.d-b.d).slice(0,slots).map(a=>a.i);
+		const lamp=nearest.find(i=>!resident.includes(i));
+		if(lamp===undefined) return;
+		const slot=resident.findIndex(i=>!nearest.includes(i));
+		busy=true;
+		void fetch(maps[lamp]!.url,{signal,priority:'low'}).then(response=>{
+			if(!response.ok) throw Error('Cycles map unavailable');
+			return response.arrayBuffer();
+		}).then(bytes=>{
+			if(bytes.byteLength!==stride*rows*4) throw Error('Invalid Cycles map size');
+			if(!signal.aborted) pending={lamp,slot,pixels:new Float32Array(bytes),row:0};
+		}).catch(error=>{
+			if(!signal.aborted) {
+				console.warn('Using triangle shadows for lamp',lamp,error);
+				retry.set(lamp,performance.now()+60000);
+			}
+		}).finally(()=>{busy=false;});
+	};
 }

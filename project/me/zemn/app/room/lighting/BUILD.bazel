@@ -27,6 +27,8 @@ load("//js:rules.bzl", "js_binary", "js_library", "js_test")
 load("//ts:rules.bzl", "ts_project")
 load("//ts/remix:public_assets.bzl", "hashed_public_assets")
 
+load(":surfaces.bzl", "surface_maps")
+
 exports_files(["bake-sphere.py"])
 
 js_binary(
@@ -83,10 +85,12 @@ py_test(
         "$(location //bin/host/blender)",
         "$(location cycles-probes.py)",
         "$(location cycles-stairs.py)",
+        "$(location cycles-surfaces.py)",
     ],
     data = [
         "cycles-probes.py",
         "cycles-stairs.py",
+        "cycles-surfaces.py",
         "cycles_scene.py",
         "//bin/host/blender",
     ],
@@ -175,9 +179,20 @@ hashed_public_assets(
     public_dir = "sha256",
 )
 
+surface_maps(
+    name = "surface_maps_generated",
+    baker = "cycles-surfaces.py",
+    mesh = ":light-surfaces.bin",
+    metadata = ":light-sources.json",
+    scene = "cycles_scene.py",
+)
+
 ts_project(
     name = "lighting",
-    srcs = [":fixture_visibility_generated"],
+    srcs = [
+        ":fixture_visibility_generated",
+        ":surface_maps_generated",
+    ],
     visibility = ["//project/me/zemn/app/room:__pkg__"],
 )
 
