@@ -32,7 +32,7 @@ import { fitRegisterCabinet } from './register-cabinet.js';
 import { hangWallArt } from './wall-art.js';
 import { buildHeatPump } from './heat-pump.js';
 import { createSillRain } from './sill-rain.js';
-import { createWindowRain } from './window-rain.js';
+import { createHouseRain, createWindowRain } from './window-rain.js';
 import { studyClimate } from './weather.js';
 import { getSeason } from '#root/ts/time/season.js';
 import { expect, jest, test } from '@jest/globals';
@@ -437,6 +437,51 @@ test('both windows have independent openings through the garden elevation', () =
 			expect(casement.openArea).toBeCloseTo(0);
 		}
 	}
+});
+
+test('house rain follows the swung glass and releases distant panes',()=>{
+	const grounds=new T.Group();
+	const {interior}=buildGardenEntrance(grounds,-.78);
+	interior.setOccupied(true);
+	grounds.updateMatrixWorld(true);
+	const {rainGlazing}=interior;
+	const outside=new T.CubeTexture(),inside=new T.CubeTexture();
+	const rain=createHouseRain(rainGlazing,outside,inside);
+	const date=new Date('2026-09-02T22:00Z'),zone='Europe/London';
+	const weather=studyClimate.state(date,{zone,season:getSeason(date,zone)});
+	const shower={...weather,kind:'rain' as const,wet:1};
+	const wind={x:.4,z:1};
+	const window=libraryPoint(drawingRoomWindows.south+.26,1.8);
+	const eye=new T.Vector3(window.x,1.53,window.z);
+	const ray=new T.Raycaster(eye,new T.Vector3(-1,0,0),0,2);
+	const hit=ray.intersectObject(grounds,true).find(({object})=>object.userData.casementAt && object instanceof T.Mesh && object.material.userData.reflectingPane)!;
+	const glass=hit.object;
+	if(!(glass instanceof T.InstancedMesh)) throw new Error('Missing drawing room casement');
+	const leaf=glass.userData.casementAt(hit.instanceId);
+	const pane=rainGlazing.panes.find(p=>p.hinge===leaf)!;
+	expect(pane).toBeDefined();
+	for(const open of [false,true]) {
+		if(open) { leaf.toggle(); leaf.advance(2); }
+		rain.update(eye,.1,shower,wind);
+		const pose=new T.Matrix4();
+		glass.getMatrixAt(hit.instanceId!,pose);
+		const centre=new T.Vector3().setFromMatrixPosition(pose.premultiply(glass.matrixWorld));
+		const frame=rain.group.children.find(child=>child.localToWorld(new T.Vector3(0,pane.height/2,0)).distanceTo(centre)<.0001)!;
+		const drops=frame.getObjectByName('Water on window') as T.InstancedMesh<T.PlaneGeometry,T.ShaderMaterial>;
+		expect(drops.count).toBeGreaterThan(0);
+		expect(drops.material.uniforms.outside!.value).toBe(outside);
+		expect(drops.material.uniforms.inside!.value).toBe(inside);
+		const face=drops.localToWorld(new T.Vector3(pane.width/2,pane.height/2,0));
+		expect(face.distanceTo(centre)).toBeCloseTo(.003,5);
+	}
+	// All five splays have four pairs of fixed lights.
+	expect(rainGlazing.panes.filter(p=>p.columns===4 && p.rows===5)).toHaveLength(40);
+	rain.update(new T.Vector3(100,100,100),.1,shower,wind);
+	expect(rain.group.children).toHaveLength(0);
+	rain.update(eye,.1,shower,wind);
+	expect(rain.group.children.length).toBeGreaterThan(0);
+	rain.update(undefined,.1,shower,wind);
+	expect(rain.group.children).toHaveLength(0);
 });
 
 test('a turned wet casement prepares its current drops for whichever camera first sees it', () => {

@@ -1,3 +1,4 @@
+import type { RainPane } from './window-rain.js';
 import { ChamberPartitions } from './chamber-visibility.js';
 import { hangChamberPaper } from './chamber-paper.js';
 import { privacyGlass } from './privacy-glass.js';
@@ -207,15 +208,14 @@ export function buildCountryHouse(garden: T.Group, { wallPaper, bathroomPlate, w
 	const gardenDoorKnob=turnedDoorKnob();
 	const brass=soundsLike(new T.MeshStandardMaterial({metalness:0.78,roughness:0.28,color:0xb78d4c}),'metal');
 	const moulding=new T.MeshStandardMaterial({roughness:0.43,color:0x805135,emissive:0x311707});
-	const paneWetness={value:0};
+	const rainPanes:RainPane[]=[];
 	const oriel=soundsLike(new T.MeshStandardMaterial({color:0xcbdce2,transparent:true,depthWrite:false}),'glass');
 	oriel.name='Leaded glass';
 	oriel.customProgramCacheKey=()=> 'oriel-reflections';
 	oriel.onBeforeCompile=shader=>{
 		const varying='varying vec2 paneCell;\n';
 		shader.vertexShader=varying+shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\n paneCell=uv;');
-		shader.uniforms.paneWetness=paneWetness;
-		shader.fragmentShader='uniform float paneWetness;\n'+varying+shader.fragmentShader;
+		shader.fragmentShader=varying+shader.fragmentShader;
 		shader.fragmentShader=shader.fragmentShader.replace('#include <normal_fragment_maps>',`
 			#include <normal_fragment_maps>
 			vec3 eye=normalize(vViewPosition);
@@ -233,22 +233,6 @@ export function buildCountryHouse(garden: T.Group, { wallPaper, bathroomPlate, w
 			diffuseColor.rgb*=mix(vec3(0.093,0.186,0.052)*(0.65+0.61*glint+0.31*cos(91.*az+31.*ray.y)),vec3(0.62,0.88,1.28)*(0.58+0.96*cloud),sky);
 			diffuseColor.a=0.113+0.193*sky+0.43*fresnel+0.117*glint+0.057*sin(7.*az);
 			diffuseColor.a*=0.32;
-			if (paneWetness>0.) {
-				// Small pinned beads brighten on the sky-facing lip. Filter
-				// the field away when the bead is smaller than one pixel.
-				vec2 field=paneCell*vec2(175.,220.);
-				float footprint=max(length(dFdx(field)),length(dFdy(field)));
-				vec2 tile=floor(field);
-				vec3 h=fract(vec3(tile.xyx)*vec3(.1031,.1030,.0973));
-				h+=dot(h,h.yxz+33.33); h=fract((h.xxy+h.yxx)*h.zyx);
-				vec2 q=(fract(field)-.2-.60*h.xy)*vec2(1.,.78);
-				float radius=.05+.14*h.z;
-				float bead=1.-smoothstep(radius,radius+max(.016,.5*footprint),length(q));
-				float film=bead*paneWetness*(1.-smoothstep(.25,.95,footprint));
-				diffuseColor.a+=.45*film;
-				diffuseColor.rgb=mix(diffuseColor.rgb,mix(vec3(.055,.067,.064),vec3(.68,.76,.81),
-					smoothstep(-radius,.45*radius,q.y)),film);
-			}
 		`);
 	};
 	// Reflected sky must not inherit a second shadow of the lead cames.
@@ -552,7 +536,11 @@ export function buildCountryHouse(garden: T.Group, { wallPaper, bathroomPlate, w
 					w, rail ? 0.061 : 0.012, rail ? 0.098 : 0.015);
 				if(!rail) fixedPart(bar);
 			}
-			if(!hinged) return;
+			const yaw=alongX ? (sign>0 ? Math.PI : 0) : sign*Math.PI/2;
+			if(!hinged) {
+				rainPanes.push({centre:fixedPane.position.clone(),yaw,width:w,height:h,columns:lights*3,rows:6,offset:fixedPane.scale[alongX ? 'z' : 'x']/2+.001});
+				return;
+			}
 			const pitch=w/lights, width=pitch-0.071, plane=-0.086;
 			for(let i=0;i<lights;i++) for(const [bottom,top] of [[0,4],[4,6]] as const) {
 				const hand=i%2 ? -1 : 1;
@@ -567,6 +555,7 @@ export function buildCountryHouse(garden: T.Group, { wallPaper, bathroomPlate, w
 					return part;
 				}
 				const pane=member(rolled?.leaf ?? dividedOriel,0,0,0,width,height,0.004);
+				rainPanes.push({centre:pane.position.clone(),yaw,width,height,columns:3,rows:top-bottom,offset:.003,hinge:leaf});
 				pane.userData.windowUV=[(centre-s-width/2)/w+0.5,(mid-sill-height/2)/h,width/w,height/h];
 				pane.userData.windowCentre=[alongX ? -s : -(line-sign*depth),sill+h/2,alongX ? line-sign*depth : s];
 				pane.castShadow=false;
@@ -840,7 +829,8 @@ export function buildCountryHouse(garden: T.Group, { wallPaper, bathroomPlate, w
 		// a common rebate on both sides of the canted wall.
 		const glazingPlane=hallBayGlazingInset, jambEdge=w/2-.16, mullionEdge=.063;
 		const sill=.80, pitch=1.17, transom=.09, rebate=.004;
-		panel(oriel,sill+2*pitch,4*pitch,0,w-.28,glazingPlane,.003).castShadow=false;
+		const bayPane=panel(oriel,sill+2*pitch,4*pitch,0,w-.28,glazingPlane,.003);
+		bayPane.castShadow=false;
 		for(const side of [-1,1]) {
 			panel(stone,sill+2*pitch,4*pitch,side*(w/2-.06),.20,0,.39);
 			panel(bayStone,sill+2*pitch,4*pitch,side*(w/2-.083),.154,.20,.17);
@@ -862,6 +852,8 @@ export function buildCountryHouse(garden: T.Group, { wallPaper, bathroomPlate, w
 		for(const side of [-1,1]) for(let row=0;row<4;row++) {
 			const centre=side*(jambEdge+mullionEdge)/2, middle=sill+(row+.5)*pitch;
 			const height=pitch-transom+2*rebate;
+			const origin=new T.Vector3(-centre,middle-bayPane.position.y,0).applyQuaternion(bayPane.quaternion).add(bayPane.position);
+			rainPanes.push({centre:origin,yaw:bayPane.rotation.y,width:lightWidth,height,columns:4,rows:5,offset:.0025});
 			for(const edge of [-1,1]) {
 				panel(iron,middle,height,centre+edge*(lightWidth/2-.009),.020,glazingPlane,.021);
 				panel(iron,middle+edge*(height/2-.009),.020,centre,lightWidth,glazingPlane,.021);
@@ -1573,6 +1565,8 @@ export function buildCountryHouse(garden: T.Group, { wallPaper, bathroomPlate, w
 		const sill=plate+0.44;
 		light(stone,sill+0.69,0.82,1.52,0.012);
 		light(roofGlass,sill+0.69,0.58,1.29,0.056);
+		rainPanes.push({centre:new T.Vector3(-tx-(r+.056)*Math.sin(mid),sill+.69,tz+(r+.056)*Math.cos(mid)),
+			yaw:Math.PI-mid,width:.58,height:1.29,columns:2,rows:3,offset:.0385});
 		light(stone,sill,0.93,0.11,0.1);
 		light(iron,sill+0.69,0.032,1.3,0.098);
 		for(const y of [0.45,0.92]) light(iron,sill+y,0.58,0.025,0.098);
@@ -2168,7 +2162,7 @@ export function buildCountryHouse(garden: T.Group, { wallPaper, bathroomPlate, w
 	const doorsteps=new T.Mesh(doorstepGeometry,stone);
 	doorsteps.visible=false;
 	house.add(doorsteps);
-	return Object.assign(interior,{flueMouths,doorsteps,paneWetness,windows,curtainOpenings,curtainLighting,showCasements,setOccupied(open:boolean) {
+	return Object.assign(interior,{flueMouths,doorsteps,rainGlazing:{house,panes:rainPanes},windows,curtainOpenings,curtainLighting,showCasements,setOccupied(open:boolean) {
 		interior.visible=open;
 		// The distant closed glazing is sufficient from the study. Preserve
 		// the real aperture if a visitor has left any light in this bay open.

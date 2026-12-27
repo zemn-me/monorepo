@@ -19,7 +19,9 @@ export function elevationCasement(pivot: T.Vector3, direction: number, width: nu
 	const slots: {batch: T.InstancedMesh; index: number; closed: T.Matrix4}[] = [];
 	const rotation = new T.Matrix4(), placed = new T.Matrix4();
 	const point=new T.Vector3();
+	let yaw=0;
 	const swing = casementSwing(direction,width,height,()=>slots[0]!.batch.localToWorld(point.copy(pivot)), angle => {
+		yaw=angle;
 		rotation.makeRotationY(angle).setPosition(pivot);
 		for (const {batch,index,closed} of slots) {
 			batch.setMatrixAt(index, placed.multiplyMatrices(rotation, closed));
@@ -27,7 +29,7 @@ export function elevationCasement(pivot: T.Vector3, direction: number, width: nu
 			batch.instanceMatrix.needsUpdate = true;
 		}
 	});
-	return {toggle:swing.toggle, advance:swing.advance, get ajar() { return swing.ajar; }, width, attach(batch: T.InstancedMesh, index: number, part: T.Mesh) {
+	return {pivot,get angle(){return yaw;},toggle:swing.toggle, advance:swing.advance, get ajar() { return swing.ajar; }, width, attach(batch: T.InstancedMesh, index: number, part: T.Mesh) {
 		part.updateMatrix();
 		batch.setMatrixAt(index,part.matrix);
 		const closed = part.matrix.clone();

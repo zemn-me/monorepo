@@ -1265,7 +1265,7 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 	});
 	// Linear radiance of the moonless sky. The same hemisphere is visible
 	// above the skyline, illuminates the ground and scatters through distant air.
-	const rainWet = interior.paneWetness;
+	const rainWet = {value:0};
 	const nightSky = { value: new T.Color() }, daylight = { value: 1 };
 	const gardenSolar = { value: new T.Vector3() }, beamColour = { value: new T.Color() };
 	const fieldImage={value:surfaces.fields}, fieldwork={value:surfaces.fieldwork}, haySeason={value:0};
@@ -1896,7 +1896,7 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 		return true;
 	}
 	return {
-		target,firstBounce,
+		target,firstBounce,rainGlazing:interior.rainGlazing,
 		fixturePower(index:number):number {
 			if(index<estateLamps.length) return lanterns.power.value*(1-T.MathUtils.smoothstep(daylight.value,.02,.45));
 			if(index<primaryOffset) return interior.userData.roofPower.value;

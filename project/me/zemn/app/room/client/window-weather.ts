@@ -14,7 +14,7 @@ import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
 import { type GardenSurfaces, type GardenSpecimens, buildGarden } from './garden.js';
 import { studyClimate } from './weather.js';
-import { createWindowRain } from './window-rain.js';
+import { createHouseRain, createWindowRain } from './window-rain.js';
 
 const coolWindowSky = new T.Color(0xdceaff);
 // Relative optical depths at representative red, green and blue wavelengths
@@ -170,6 +170,8 @@ export function buildWindowWeather(
 			)
 		);
 	});
+	const houseRain=createHouseRain(garden.rainGlazing,garden.target.texture,houseReflection.texture);
+	scene.add(houseRain.group);
 	const captureCount = 6 + probes.length;
 	let reflectionKey = '', nextProbeCheck = 0, nextFace = captureCount;
 	let houseKey='', houseFace=6;
@@ -179,7 +181,10 @@ export function buildWindowWeather(
 			houseFace=0;
 		}
 		if(houseFace>=6) return false;
-		captureReflectionFace(renderer,scene,houseProbe,houseFace++);
+		// Never sample the house cube while rendering one of its faces.
+		houseRain.group.visible=false;
+		try { captureReflectionFace(renderer,scene,houseProbe,houseFace++); }
+		finally { houseRain.group.visible=true; }
 		if(houseFace===6) garden.setHouseReflection(houseReflection.texture);
 		return true;
 	}
@@ -270,10 +275,11 @@ export function buildWindowWeather(
 		scene.environmentIntensity = 1;
 		garden.update(climateDate, renderer, sun, skyLight, !transition.moving,deferFirstProbe);
 	}
-	function falling(now: number, elapsed: number, wind: Wind, studyEffects: boolean) {
+	function falling(now: number, elapsed: number, wind: Wind, studyEffects: boolean, eye:T.Vector3) {
 		const w = transition.current;
 		garden.sway(now, wind);
 		estateRain.update(now,elapsed,wind,w);
+		houseRain.update(garden.objects.userData.houseVisible ? eye : undefined,elapsed,w,wind);
 		if (!studyEffects) return;
 		const lamp = Math.min(1, lights.reduce((sum, light) => sum + light.intensity, 0));
 		for (const update of sillRain) update(elapsed, w.kind === 'rain' ? w.wet : 0, w.daylight, lamp, wind);
