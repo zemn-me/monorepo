@@ -19,18 +19,20 @@ export function measureRefresh(signal: AbortSignal) {
 	};
 }
 
-// Trade only excess device pixels for headroom. Leave room geometry, material
+// Trade screen resolution during movement for headroom. Leave room geometry, material
 // maps and type layout intact. A short isolated compilation stall contributes
 // just one slow frame and cannot trigger a framebuffer resize on its own.
 export function walkingPixelRatio(native: number, refreshMs: number, drawMs = 0) {
-	const budget = Math.max(1000 / 90, refreshMs * 1.05);
-	// A Retina canvas can have four times as many fragments as the CSS
-	// viewport. Keep at least one sample per CSS pixel, plus hardware MSAA.
-	const minimum = Math.min(native, 1);
+	const budget = Math.max(1000 / 100, refreshMs * 1.05);
+	// On fast displays leave enough GPU time for the next doorway.
+	// Only the moving framebuffer scales. Keep MSAA and full baked detail.
+	const minimum = Math.min(native, refreshMs < 1000 / 80 ? .75 : 1);
 	// Start with the throughput measured during the entrance draws. Wait for
 	// sustained headroom across several views before reallocating the canvas.
-	const estimate = native * Math.sqrt(.8 * budget / Math.max(drawMs, .01));
-	let ratio = Math.max(minimum, Math.min(native, Math.floor(estimate * 8)/8));
+	const estimate = native * Math.sqrt((minimum < 1 ? .65 : .8) * budget / Math.max(drawMs, .01));
+	// Below one CSS pixel, skip the intermediate resize. On Metal a
+	// framebuffer reallocation during a doorway transition can cost 100 ms.
+	let ratio = estimate < 1 ? minimum : Math.min(native, Math.floor(estimate * 8)/8);
 	let frames = 0, slow = 0, fast = 0, since = 0, headroom = 0;
 	return (now: number, interval: number, moving = true) => {
 		if (!moving) {
@@ -53,8 +55,8 @@ export function walkingPixelRatio(native: number, refreshMs: number, drawMs = 0)
 			const predicted = ratio * Math.sqrt(budget * .9 / ((now-since)/frames));
 			ratio = Math.max(minimum, Math.min(ratio-.125, Math.round(predicted*8)/8));
 			headroom = 0;
-		} else if (headroom >= 12000 && ratio < native) {
-			ratio = Math.min(native, ratio + 0.125);
+		} else if (headroom >= 10000 && ratio < native) {
+			ratio = Math.min(native, ratio + .125);
 			headroom = 0;
 		}
 		since = now; frames = slow = fast = 0;

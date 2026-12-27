@@ -277,11 +277,17 @@ export function diffuseTexel(cell:number,firstRow:number) {
 		1024*(firstRow+y+Math.floor(z/sliceColumns)*diffuseGrid.height);
 }
 
+// A page has at most 32,768 key/value pairs. Two pairs per RGBA
+// texel require 16 rows, plus three for the address directory.
+export const receiverRows=19;
 export function diffuseTransportShader(packedRow:number,installed:boolean,filtered=false,streamed=false) {
 	return `
 	uniform highp sampler2D houseApertures;
+	${streamed ? `uniform vec3 receiverMin,receiverMax;
+	` : ''}
 	float receiverRadiance(int lamp,vec3 surface,vec3 normal){
-		${streamed ? `ivec3 grid=ivec3(floor(surface*80.+.0005));
+		${streamed ? `if(any(lessThan(surface,receiverMin)) || any(greaterThan(surface,receiverMax))) return -1.;
+		ivec3 grid=ivec3(floor(surface*80.+.0005));
 		ivec3 cell=ivec3(floor(vec3(grid)/80.));
 		ivec3 local=grid-80*cell;
 		vec3 a=abs(normal);
@@ -305,14 +311,18 @@ export function diffuseTransportShader(packedRow:number,installed:boolean,filter
 				int offset=j==0 ? 0 : (j==1 ? first : -first);
 				if(local[axis]+offset<0 || local[axis]+offset>=80) continue;
 				int wanted=key+offset*stepKey;
-				int lo=0,hi=page.w;
+				// indexReceiverPage packs the starting sample and count for each block.
+				int block=wanted>>8;
+				int base=page.z+((page.w+2047)>>11);
+				vec4 ranges=texelFetch(houseApertures,ivec2((block>>2)&1023,base+(block>>12)),0);
+				int span=int(ranges[block&3]);
+				int lo=span>>9,hi=lo+(span&511);
 				while(lo<hi){
-					int mid=(lo+hi)/2;
-					vec4 pair=texelFetch(houseApertures,ivec2((mid/2)%1024,page.z+mid/2048),0);
-					vec2 samplePair=(mid&1)==0 ? pair.xy : pair.zw;
-					int found=int(samplePair.x);
-					if(found==wanted) return samplePair.y;
-					if(found<wanted) lo=mid+1;
+					int mid=((lo+hi)>>2)<<1;
+					vec4 pair=texelFetch(houseApertures,ivec2((mid>>1)&1023,page.z+(mid>>11)),0);
+					if(pair.x==float(wanted)) return pair.y;
+					if(mid+1<page.w && pair.z==float(wanted)) return pair.w;
+					if(pair.x<float(wanted)) lo=mid+2;
 					else hi=mid;
 				}
 			}
@@ -550,9 +560,9 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 	let texture=layout;
 	if(depths) {
 		const width=1024, base=depthRow+Math.ceil(depths.length/(width*4));
-		const receiverSlots=Math.max(0,Math.min(128,Math.floor((maxHeight-base-2)/32)));
-		const slots=Math.max(0,Math.min(6,Math.floor((maxHeight-base-2-16*receiverSlots)/512)));
-		const height=base+((slots || receiverSlots) ? 2+512*slots+16*receiverSlots : 0);
+		const receiverSlots=Math.max(0,Math.min(128,Math.floor((maxHeight-base-2)/(receiverRows*2))));
+		const slots=Math.max(0,Math.min(6,Math.floor((maxHeight-base-2-receiverRows*receiverSlots)/512)));
+		const height=base+((slots || receiverSlots) ? 2+512*slots+receiverRows*receiverSlots : 0);
 		const packed=new Float32Array(width*height*4);
 		const stride=layout.image.width*4;
 		for(let row=0;row<layout.image.height;row++)
@@ -560,7 +570,8 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 		const offset=width*depthRow*4;
 		packed.set(new Float32Array(depths.buffer,depths.byteOffset,depths.length),offset);
 		texture=new DataTexture(packed,width,height,RGBAFormat,FloatType);
-		texture.userData={depthRow,slots,base,receiverSlots,receiverBase:base+512*slots};
+		texture.userData={depthRow,slots,base,receiverSlots,receiverBase:base+512*slots,
+			receiverMin:new Float32Array(3).fill(1e6),receiverMax:new Float32Array(3).fill(-1e6)};
 		if(filtered) texture.magFilter=texture.minFilter=LinearFilter;
 		texture.needsUpdate=true;
 		layout.dispose();
@@ -583,7 +594,7 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 			wallLight=stairWallLight(record,p-n*.022,n);
 			float principalDirect=receiverRadiance(${primaryOffset}+(record-${firstRoom})/5,surface,face);
 			if(principalDirect>=0.) wallLight.x=principalDirect*shadingRatio(d,face,n);
-			float principalVisibility=fixtureVisibility(${primaryOffset}+(record-${firstRoom})/5,-d,n);
+			float principalVisibility=power>0. ? fixtureVisibility(${primaryOffset}+(record-${firstRoom})/5,-d,n) : 0.;
 			principalFitting=vec4(d,power*principalVisibility);
 			fixtureSpan=ivec2(firstFixture,endFixture);
 			receiver=p;
@@ -631,6 +642,7 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 			vec3 light=transport.rgb+(${depths ? 'wallLight.x>=0. ? vec3(1.,.65,.35)*power*3.14159265*wallLight.x : ' : ''}principalVisibility*pool(d,n,isHall ? ${f(lampRadius.hall)} : ${f(lampRadius.pendant)},power));
 			for(int i=firstFixture;i<endFixture;i++){
 				vec4 fixture=sourceData(${windowData.length/4}+i);
+				fixtureShadow[i-firstFixture]=-1.;
 				if(fixture.w<0.) continue;
 				vec3 delta=fixture.xyz-p;
 				float radiance=receiverRadiance(${extraOffset}+i,surface,face);
@@ -650,6 +662,7 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 					continue;
 				}
 				float visibility=fixtureVisibility(${extraOffset}+i,-delta,n);
+				fixtureShadow[i-firstFixture]=visibility;
 				if(fixture.w==4.) {
 					light+=visibility*pool(delta,n,${f(lampRadius.pendant)},power);
 				} else if(fixture.w==7.) {
@@ -726,6 +739,9 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 	${screenShadow}
 	bool inLibrary=false;
 	bool reededAperture=false;
+	// A projected shadow is shared by diffuse and specular lighting.
+	// A negative entry means Cycles supplied diffuse radiance directly.
+	float fixtureShadow[${Math.max(1,...rooms.map(r=>r[15]!-r[14]!))}];
 	vec3 receiverNormal;
 	vec4 wallLight;
 	${depths ? `
@@ -795,7 +811,10 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 		vec4 lamp=sourceData(${windowData.length/4}+i);
 		vec3 delta=lamp.xyz-receiver;
 		float power=lamp.w==6. || lamp.w==3. ? tableLampPower(delta) : lamp.w==7. ? ${f(electricFittings.lanternBulb.intensity)} : lamp.w==4. ? pendantPower : lamp.w==5. ? ${f(electricFittings.basin.intensity)} : lamp.w==2. ? ${f(electricFittings.bracket.intensity)} : 0.;
-		return vec4(lamp.xyz-receiver,power>0. ? power*fixtureVisibility(${extraOffset}+i,-delta,receiverNormal) : 0.);
+		if(power<=0. || dot(delta,receiverNormal)<=0.) return vec4(0.);
+		float visibility=fixtureShadow[i-fixtureSpan.x];
+		if(visibility<0.) visibility=fixtureVisibility(${extraOffset}+i,-delta,receiverNormal);
+		return vec4(delta,power*visibility);
 	}
 	float bayLight(vec3 d,vec3 sun,vec2 tangent,float halfWidth) {
 		vec2 outward=vec2(tangent.y,-tangent.x);

@@ -1327,6 +1327,8 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 				shader.fragmentShader='uniform float bareSurface;\n'+shader.fragmentShader;
 			}
 			shader.uniforms.houseApertures={value:apertureLighting};
+			shader.uniforms.receiverMin={value:apertureLighting.userData.receiverMin};
+			shader.uniforms.receiverMax={value:apertureLighting.userData.receiverMax};
 			const visibility=diffuseTransportShader(depthRow,!!surfaces.fixtureDepth,surfaces.filteredDiffuse,!!(apertureLighting.userData.slots || apertureLighting.userData.receiverSlots));
 			shader.uniforms.gardenSolar = gardenSolar;
 			shader.uniforms.beamColour = beamColour;

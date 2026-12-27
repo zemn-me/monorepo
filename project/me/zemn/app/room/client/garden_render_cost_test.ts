@@ -10,7 +10,7 @@ import { chimneySmoke, buildValleyCottages } from './valley-cottages.js';
 import { createEstateRain } from './estate-rain.js';
 import { singers } from './garden-birds.js';
 import { choosePerches } from './bird-propagation.js';
-import { prepareView } from './prepare-view.js';
+import { prepareReflection, prepareView } from './prepare-view.js';
 import { walkingPixelRatio } from './frame-budget.js';
 import { axis, porch, fromStudy, libraryPoint, mainStair, stairCrossHead, gardenFront, passage, toStudy, storey, houseOrigin, hallWidth, serviceEnd } from './country-house-plan.js';
 import { estateToStudy } from './estate-site.js';
@@ -184,6 +184,32 @@ test('parallel shader preparation uses only drawables in the entrance view and p
 	parallel=false;
 	await prepareView(renderer,scene,camera,signal);
 	expect(prepared).toEqual([]);
+});
+
+test('reflection preparation submits the union of cube faces once and restores the render target',async()=>{
+	const scene=new T.Scene(), target=new T.WebGLCubeRenderTarget(16);
+	const probe=new T.CubeCamera(.1,10,target);
+	const side=new T.Mesh(new T.BoxGeometry()), seam=side.clone(), far=side.clone();
+	side.position.x=3;
+	seam.position.set(-3,0,-3);
+	far.position.y=20;
+	scene.add(side,seam,far);
+	const original=new T.WebGLRenderTarget();
+	let bound:T.WebGLRenderTarget=original;
+	const prepared:T.Object3D[]=[];
+	const renderer={
+		coordinateSystem:T.WebGLCoordinateSystem,
+		extensions:{has:()=>true},
+		getRenderTarget:()=>bound,getActiveCubeFace:()=>0,getActiveMipmapLevel:()=>0,
+		setRenderTarget:(value:T.WebGLRenderTarget)=>{bound=value;},
+		compileAsync:async(batch:T.Object3D)=>{
+			expect(bound).toBe(target);
+			batch.traverse(part=>prepared.push(part));
+		},
+	} as unknown as T.WebGLRenderer;
+	await prepareReflection(renderer,scene,probe,new AbortController().signal);
+	expect(prepared).toEqual([side,seam]);
+	expect(bound).toBe(original);
 });
 
 function showClimate(garden: ReturnType<typeof buildGarden>, climate: ReturnType<typeof studyClimate.state>, date: Date,
@@ -1531,14 +1557,17 @@ test('adjusts supersampling for sustained missed frames and restores native deta
 	for(let i=0;i<90;i++) expect(step(1000/120)).toBe(2);
 	expect(step(180)).toBe(2);
 	for(let i=0;i<180;i++) step(20);
-	expect(step(20)).toBe(1);
+	expect(step(20)).toBe(.75);
 	expect(adapt(now+1,20,false)).toBe(2);
 	for(let i=0;i<13000;i++) step(1000/120);
 	expect(step(1000/120)).toBe(2);
 
+	expect(walkingPixelRatio(2,1000/120,32)(0,0)).toBe(.75);
 	const calibrated=walkingPixelRatio(2,1000/120,36);
-	expect(calibrated(now,0)).toBe(1);
+	expect(calibrated(now,0)).toBe(.75);
 	expect(calibrated(now+1,10,false)).toBe(2);
+	const slowGPU=walkingPixelRatio(2,1000/60,120);
+	expect(slowGPU(0,0)).toBe(1);
 	const sixtyHz=walkingPixelRatio(2,1000/60);
 	for(let i=1;i<120;i++) expect(sixtyHz(i*1000/60,1000/60)).toBe(2);
 });

@@ -372,12 +372,12 @@ export async function createReadingRoom(
 	installFixedLights(scene,observatory.room);
 	const firePositions=[hearth.position,...weather.fires.map(fire=>fire.source.getWorldPosition(fire.position))];
 	const disconnectLampBake=installLocalLampBake(renderer,scene,weather.apertureLighting,fixtureDepth);
-	const streamMaps=streamSurfaceMaps(weather.apertureLighting,controls.surfaceMaps,fixtureDepth,scene,weather.fixturePower,controls.signal,controls.receiverIndex);
+	const streamMaps=streamSurfaceMaps(weather.apertureLighting,controls.surfaceMaps,fixtureDepth,scene,weather.fixturePower,controls.signal,controls.receiverIndex,renderer);
 	const updateDiffuse=bindDiffuseLighting(diffuseBake,weather.apertureLighting,scene,weather.fixturePower,sun,{
 		color:skyLight.color,
 		get intensity() { return weather.outdoorSky; },
 		get visible() { return skyLight.visible; },
-	});
+	},renderer);
 	updateDiffuse();
 	const updateShutter=stormShutter(scene);
 	function restoreLighting() {
@@ -704,7 +704,7 @@ export async function createReadingRoom(
 			const started=performance.now();
 			await prepareView(renderer,scene,camera,shaderLifetime.signal);
 			performance.measure('room:entrance shader preparation',{start:started});
-		}, fraction => progress?.(.83 + (warmDoorway ? .075 : .15) * fraction));
+		}, fraction => progress?.(.83 + (warmDoorway ? .075 : .15) * fraction),session ? undefined : shaderLifetime.signal);
 		performance.measure('room:study reflections', { start: reflectionsStarted });
 		if (hall && warmDoorway) {
 			// Metal can defer pipeline creation and buffer uploads until a draw.
@@ -728,6 +728,7 @@ export async function createReadingRoom(
 				}
 				let warmSteps = 0;
 				const warmed = () => progress?.(.905 + .075 * ++warmSteps / 10);
+				await weather.prepareHouseReflection(shaderLifetime.signal);
 				while (weather.advanceHouseReflection()) {
 					warmed();
 					await yieldDuringLoad();

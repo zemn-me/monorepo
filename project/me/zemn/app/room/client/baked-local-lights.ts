@@ -4,7 +4,7 @@ export const orbitSamples=12;
 import * as T from 'three';
 import { studyReflectionGLSL } from './room-dimensions.js';
 import { studySite, fromStudy, storey, houseOrigin, surveyGLSL } from './country-house-plan.js';
-import { diffuseTransportShader, diffuseGrid, diffuseSliceRows, diffuseTexel, surfaceOffset, skyDirections, beamWeights } from './house-lighting.js';
+import { receiverRows, diffuseTransportShader, diffuseGrid, diffuseSliceRows, diffuseTexel, surfaceOffset, skyDirections, beamWeights } from './house-lighting.js';
 
 // Reconstruct scene-linear radiance once at load. Only the sum for
 // the current switch positions is uploaded to the existing lighting texture.
@@ -26,8 +26,21 @@ export function readDiffuseBake(data:Int32Array) {
 	return {atlas:data.subarray(0,start),channels};
 }
 
+// Use a CPU-only view of the same backing array. Three's updateRanges
+// uploads one row per GL call, even for contiguous rectangular changes.
+function rowUploader(atlas:T.DataTexture,renderer:T.WebGLRenderer) {
+	const data=atlas.image.data as Float32Array;
+	const source=new T.DataTexture(data,1024,atlas.image.height,T.RGBAFormat,T.FloatType);
+	const destination=new T.Vector2();
+	return (row:number,count:number)=>{
+		source.image.data=data.subarray(4096*row,4096*(row+count));
+		source.image.height=count;
+		renderer.copyTextureToTexture(source,atlas,null,destination.set(0,row));
+	};
+}
+
 export function bindDiffuseLighting(bake:ReturnType<typeof readDiffuseBake>,texture:T.DataTexture,
-	scene:T.Scene,fixturePower:(index:number)=>number, sun?:T.DirectionalLight, sky?:Pick<T.HemisphereLight,'color'|'intensity'|'visible'>) {
+	scene:T.Scene,fixturePower:(index:number)=>number, sun?:T.DirectionalLight, sky?:Pick<T.HemisphereLight,'color'|'intensity'|'visible'>, renderer?:T.WebGLRenderer) {
 	const native:(T.PointLight|T.SpotLight)[]=[];
 	scene.traverse(o=>{if(!o.userData.reservedLamp && (o instanceof T.PointLight || o instanceof T.SpotLight)) native.push(o);});
 	const {channels,atlas}=bake;
@@ -56,6 +69,7 @@ export function bindDiffuseLighting(bake:ReturnType<typeof readDiffuseBake>,text
 	const touched=new Uint8Array(cells), changedCells=new Uint32Array(cells);
 	const texels=Uint32Array.from({length:cells},(_,cell)=>diffuseTexel(cell,rows));
 	const dirtyStart=new Int32Array(diffuseSliceRows), dirtyEnd=new Int32Array(diffuseSliceRows);
+	const upload=renderer && rowUploader(texture,renderer);
 	let first=true,last=-Infinity;
 	return (now=performance.now())=>{
 		// Direct fire and orbit lighting still move every frame. Reflected
@@ -145,6 +159,10 @@ export function bindDiffuseLighting(bake:ReturnType<typeof readDiffuseBake>,text
 			}
 		}
 		if(!dirty) return;
+		if(!initialUpload && upload) {
+			upload(rows,diffuseSliceRows);
+			return;
+		}
 		if(initialUpload) texture.clearUpdateRanges();
 		else for(let row=0;row<dirtyStart.length;row++) {
 			const start=dirtyStart[row]!;
@@ -221,6 +239,7 @@ export function installLocalLampBake(renderer:T.WebGLRenderer,scene:T.Scene,atla
 		return index;
 	}`;
 	const shader=fallback+`
+	vec3 lampSurfaceNormal;
 	float localLampVisibility(int lamp,vec3 source,vec3 receiver){
 		vec3 ray=(receiver-source)*mat3(viewMatrix);
 		vec3 normal=cross(dFdx(receiver),dFdy(receiver))*mat3(viewMatrix);
@@ -239,6 +258,13 @@ export function installLocalLampBake(renderer:T.WebGLRenderer,scene:T.Scene,atla
 	const pars=T.ShaderChunk.lights_pars_begin.replace(/struct (PointLight|SpotLight) \{/g,indexed ? '$&\nint lightBakeIndex;' : '$&').replace(
 		/vec3 lVector = (pointLight|spotLight)\.position - geometryPosition;/g,
 		`$&
+		// A standard BRDF is exactly zero on the back hemisphere. Coats
+		// may use a different normal, and toon ramps need both sides.
+		#if defined(STANDARD) && !defined(USE_CLEARCOAT)
+		if(dot(lVector,lampSurfaceNormal)<=0.) {
+			light.direction=vec3(0.); light.visible=false; light.color=vec3(0.); return;
+		}
+		#endif
 		if(all(equal($1.color,vec3(0.))) || ($1.distance>0. && dot(lVector,lVector)>$1.distance*$1.distance)) {
 			light.direction=vec3(0.); light.visible=false; light.color=vec3(0.); return;
 		}`).replace(/(light\.color \*= getDistanceAttenuation\( lightDistance, (pointLight|spotLight)\.distance, \2\.decay \);)/g,
@@ -286,6 +312,8 @@ export function installLocalLampBake(renderer:T.WebGLRenderer,scene:T.Scene,atla
 			if(material instanceof T.MeshStandardMaterial)
 				program.fragmentShader=program.fragmentShader.replace('#include <envmap_physical_pars_fragment>',studyReflectionGLSL+'\n'+radiance);
 			program.uniforms.houseApertures={value:atlas};
+			program.uniforms.receiverMin={value:atlas.userData.receiverMin};
+			program.uniforms.receiverMax={value:atlas.userData.receiverMax};
 			if(!program.fragmentShader.includes('vec4 roomTransport(') && !program.fragmentShader.includes('terrainReturn')) {
 				const transport=diffuseTransportShader(row,true,atlas.magFilter===T.LinearFilter,!!(atlas.userData.slots || atlas.userData.receiverSlots));
 				program.fragmentShader=transport+'\n'+program.fragmentShader.replace('#include <lights_fragment_maps>',`
@@ -297,7 +325,8 @@ export function installLocalLampBake(renderer:T.WebGLRenderer,scene:T.Scene,atla
 				`);
 			}
 			program.fragmentShader=program.fragmentShader.replace('#include <lights_fragment_begin>',T.ShaderChunk.lights_fragment_begin);
-			program.fragmentShader=compactLightLoop(compactLightLoop(program.fragmentShader,'Point'),'Spot');
+			program.fragmentShader=compactLightLoop(compactLightLoop(program.fragmentShader,'Point'),'Spot')
+				.replace('IncidentLight directLight;', 'lampSurfaceNormal=geometryNormal;\nIncidentLight directLight;');
 			const declaration=program.fragmentShader.includes('uniform highp sampler2D houseApertures;') ? '' : 'uniform highp sampler2D houseApertures;\n';
 			program.fragmentShader=program.fragmentShader.replace('#include <lights_pars_begin>',declaration+shader+'\n'+pars);
 		};
@@ -320,7 +349,7 @@ export type SurfaceMaps = readonly {centre: readonly number[], url: string}[];
 // Keep the all-house triangle bake resident. Stream the nearest powered
 // sources into spare rows of the same texture, without consuming a sampler.
 export function streamSurfaceMaps(atlas:T.DataTexture,maps:SurfaceMaps|undefined,
-	depths:Int32Array,scene:T.Scene,fixturePower:(index:number)=>number,signal:AbortSignal,receiverIndex?:string) {
+	depths:Int32Array,scene:T.Scene,fixturePower:(index:number)=>number,signal:AbortSignal,receiverIndex?:string,renderer?:T.WebGLRenderer) {
 	const slots:number=atlas.userData.slots;
 	if(!maps || (!slots && !atlas.userData.receiverSlots)) return;
 	const {fixed,records}=localLampRecords(depths);
@@ -330,8 +359,9 @@ export function streamSurfaceMaps(atlas:T.DataTexture,maps:SurfaceMaps|undefined
 		if(part instanceof T.Light && 'lightBakeIndex' in part && typeof part.lightBakeIndex==='number')
 			native.push(part as T.Light & {lightBakeIndex:number});
 	});
+	const upload=renderer && rowUploader(atlas,renderer);
 	const receivers=streamReceivers(atlas,receiverIndex,signal,i=>i<fixed ? fixturePower(i)>0 :
-		native.some(l=>l.visible && l.intensity>0 && fixed+l.lightBakeIndex===i),maps);
+		native.some(l=>l.visible && l.intensity>0 && fixed+l.lightBakeIndex===i),maps,upload);
 	const stride=4096,rows=512,header=(atlas.image.height-1)*stride;
 	const data=atlas.image.data as Float32Array;
 	const resident=Array<number>(slots).fill(-1),retry=new Map<number,number>();
@@ -339,6 +369,7 @@ export function streamSurfaceMaps(atlas:T.DataTexture,maps:SurfaceMaps|undefined
 	function point(lamp:number,row:number) {
 		data[header+lamp]=row;
 		atlas.addUpdateRange(header+lamp-lamp%4,4);
+		atlas.needsUpdate=true;
 	}
 	return (eye:T.Vector3,now:number)=>{
 		if(signal.aborted) return;
@@ -348,18 +379,19 @@ export function streamSurfaceMaps(atlas:T.DataTexture,maps:SurfaceMaps|undefined
 			const {lamp,slot,pixels,row}=pending;
 			const start=atlas.userData.base+slot*rows;
 			if(!row && resident[slot]!>=0) point(resident[slot]!,0);
-			// Keep partial uploads below half a MiB per frame and publish
+			// Copy a contiguous 256 KiB rectangle per frame and publish
 			// the index only once the last row has arrived.
 			const end=Math.min(row+16,rows);
 			data.set(pixels.subarray(row*stride,end*stride),(start+row)*stride);
-			for(let r=row;r<end;r++) atlas.addUpdateRange((start+r)*stride,stride);
+			if(upload) upload(start+row,end-row);
+			else for(let r=row;r<end;r++) atlas.addUpdateRange((start+r)*stride,stride);
 			pending.row=end;
 			if(end===rows) {
 				point(lamp,start);
 				resident[slot]=lamp;
 				pending=undefined;
 			}
-			atlas.needsUpdate=true;
+			if(!upload) atlas.needsUpdate=true;
 			return;
 		}
 		if(busy || now<next) return;
@@ -389,18 +421,38 @@ export function streamSurfaceMaps(atlas:T.DataTexture,maps:SurfaceMaps|undefined
 	};
 }
 
+// Each group of 256 consecutive addresses gets a start and count.
+// A 15-bit start and 9-bit count fit exactly in a float32. The directory
+// occupies three rows after the samples (6 faces × 80³ / 256 entries).
+export function indexReceiverPage(pixels:Float32Array,data:Float32Array,start:number) {
+	const directory=start+4096*Math.ceil(pixels.length/4096);
+	data.set(pixels,start);
+	data.fill(0,directory,directory+3*4096);
+	for(let i=0;i<pixels.length;i+=2) {
+		const entry=directory+(pixels[i]!>>>8);
+		if(!data[entry]) data[entry]=(i/2)*512;
+		data[entry]=data[entry]!+1;
+	}
+	return directory+3*4096-start;
+}
+
 type Sector=[number,number,number,string];
 type ReceiverPage=[number,number,number,number,number,number,string];
 
 // Keep a separate directory for surface radiance. A missing entry leaves
 // the projected shadow in use until the matching page has arrived.
 export function streamReceivers(atlas:T.DataTexture,index:string|undefined,signal:AbortSignal,
-	powered:(lamp:number)=>boolean,maps?:SurfaceMaps) {
+	powered:(lamp:number)=>boolean,maps?:SurfaceMaps,uploadRows?:(row:number,count:number)=>void) {
 	const slots:number=atlas.userData.receiverSlots,base:number=atlas.userData.receiverBase;
 	if(!index || !slots) return;
 	// Identical bytes can serve different lamps or cells. Keep their
 	// directory entries distinct even when the asset URL is shared.
-	const id=(p:ReceiverPage)=>p.slice(0,5).join('/');
+	const ids=new WeakMap<ReceiverPage,string>();
+	const id=(p:ReceiverPage)=>{
+		let key=ids.get(p);
+		if(!key) ids.set(p,key=p.slice(0,5).join('/'));
+		return key;
+	};
 	const resident=new Map<string,{slot:number,page:ReceiverPage,size:number}>();
 	const data=atlas.image.data as Float32Array;
 	const stride=4096,header=(atlas.image.height-2)*stride;
@@ -430,15 +482,21 @@ export function streamReceivers(atlas:T.DataTexture,index:string|undefined,signa
 			slot=old[1].slot;
 			resident.delete(old[0]);
 		}
-		const start=(base+16*slot)*stride;
-		data.set(pixels,start);
-		for(let i=0;i<pixels.length;i+=stride) atlas.addUpdateRange(start+i,Math.min(stride,pixels.length-i));
+		const start=(base+receiverRows*slot)*stride;
+		const length=indexReceiverPage(pixels,data,start);
+		if(uploadRows) uploadRows(start/stride,length/stride);
+		else for(let i=0;i<length;i+=stride) atlas.addUpdateRange(start+i,stride);
 		resident.set(id(page),{slot,page,size:pixels.length/2});
+		const low=atlas.userData.receiverMin,high=atlas.userData.receiverMax;
+		low.fill(Infinity);
+		high.fill(-Infinity);
 		data.fill(0,header,header+stride);
 		for(const {slot,page:[x,y,z,lamp,first,last],size} of resident.values()) {
+			low[0]=Math.min(low[0],x);low[1]=Math.min(low[1],y);low[2]=Math.min(low[2],z);
+			high[0]=Math.max(high[0],x+1);high[1]=Math.max(high[1],y+1);high[2]=Math.max(high[2],z+1);
 			let bucket=(73*x+157*y+307*z+53*lamp)&511;
 			while(data[header+8*bucket+3]) bucket=(bucket+1)&511;
-			data.set([x,y,z,lamp+1,first,last,base+16*slot,size],header+8*bucket);
+			data.set([x,y,z,lamp+1,first,last,base+receiverRows*slot,size],header+8*bucket);
 		}
 		atlas.addUpdateRange(header,stride);
 		atlas.needsUpdate=true;

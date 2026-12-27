@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { beamWeights, skyDirections, tableCharts, tableLampPower, chamberLight, diffuseGrid, diffuseSliceRows, stairWalls, tableShade, surfaceOffset, stairWallScale } from '../client/house-lighting.js';
 import { firstFloor, groundFloor, houseOrigin, studySite, stairApproach, stairBalconyHeight, storey, tower, washroomPlans } from '../client/country-house-plan.js';
-import { streamReceivers, streamSurfaceMaps, bindDiffuseLighting, readDiffuseBake, localLampRecords, orbitSamples } from '../client/baked-local-lights.js';
+import { indexReceiverPage, streamReceivers, streamSurfaceMaps, bindDiffuseLighting, readDiffuseBake, localLampRecords, orbitSamples } from '../client/baked-local-lights.js';
 import { chimneyBreast, shell } from '../client/room-dimensions.js';
 import { estateLamps } from '../client/estate-lanterns.js';
 
@@ -121,12 +121,22 @@ import { estateLamps } from '../client/estate-lanterns.js';
 	sun.position.set(0,1,0);
 	sun.color.setRGB(1,0,0);
 	sky.color.setRGB(0,1,0);
-	const update=bindDiffuseLighting({atlas:new Int32Array(cells),channels},texture,new Scene(),()=>power,sun,sky);
+	let transfers=0;
+	const renderer={copyTextureToTexture(source,dest,region,offset) {
+		assert.equal(dest,texture);
+		assert.equal(source.image.data.buffer,pixels.buffer);
+		assert.equal(source.image.height,diffuseSliceRows);
+		assert.equal(offset.y,0);
+		transfers++;
+	}};
+	const update=bindDiffuseLighting({atlas:new Int32Array(cells),channels},texture,new Scene(),()=>power,sun,sky,renderer);
 	update(0);
 	assert.deepEqual([...pixels.slice(0,3)],[Math.fround(Math.PI),Math.fround(2*Math.PI),0]);
 	sun.visible=false;power=1;update(100);
 	assert.deepEqual([...pixels.slice(0,3)],[Math.fround(Math.PI),Math.fround(3*Math.PI),Math.fround(Math.PI)]);
 	sky.visible=false;power=0;update(200);
+	update(300);
+	assert.equal(transfers,2);
 	assert.ok(pixels.slice(0,3).every(v=>Math.abs(v)<1e-6));
 }
 
@@ -155,7 +165,15 @@ assert.equal(native.fixed,sources.length);
 	const saved=globalThis.fetch;
 	try {
 		globalThis.fetch=async url=>new Response(new Float32Array(512*4096).fill(Number(url)+2));
-		const stream=streamSurfaceMaps(target,maps,atlas,new Scene(),i=>Number(i===powered),new AbortController().signal);
+		let copies=0;
+		const renderer={copyTextureToTexture(source,dest,region,offset) {
+			assert.equal(dest,target);
+			assert.equal(source.image.height,16);
+			assert.equal(offset.y,1+16*(copies%32));
+			assert.equal(source.image.data[0],powered+2);
+			copies++;
+		}};
+		const stream=streamSurfaceMaps(target,maps,atlas,new Scene(),i=>Number(i===powered),new AbortController().signal,undefined,renderer);
 		const eye=new Vector3(),header=513*4096;
 		for(powered=0;powered<2;powered++) {
 			stream(eye,1000*powered);
@@ -165,16 +183,39 @@ assert.equal(native.fixed,sources.length);
 				assert.equal(target.image.data[header+powered],Number(i===31));
 				if(powered) assert.equal(target.image.data[header],0);
 			}
+			assert.equal(copies,32*(powered+1));
 			assert.equal(target.image.data[header-1],powered+2);
 		}
 		assert.throws(()=>streamSurfaceMaps(target,maps.slice(1),atlas,new Scene(),()=>1,new AbortController().signal));
 	} finally {globalThis.fetch=saved;}
 }
+// Test full groups of 256, the last address, zero radiance, empty
+// groups and reuse of a slot that previously had a different directory.
+{
+	const samples=Float32Array.from({length:65536},(_,i)=>i%2 ? (i>>1)%17 : i>>1);
+	samples[65534]=6*80**3-1;
+	const data=new Float32Array(19*4096+8).fill(42);
+	assert.equal(indexReceiverPage(samples,data,4),19*4096);
+	assert.equal(data[3],42);
+	assert.equal(data[data.length-4],42);
+	const directory=4+16*4096;
+	assert.equal(data[directory],256);
+	assert.equal(data[directory+128],0);
+	assert.equal(data[directory+11999],32767*512+1);
+	for(let i=0;i<samples.length;i+=2) {
+		const span=data[directory+(samples[i]>>8)];
+		assert.ok(span>>9<=i/2 && i/2<(span>>9)+(span&511));
+		assert.equal(data[4+i+1],samples[i+1]);
+	}
+	indexReceiverPage(new Float32Array([0,0]),data,4);
+	assert.equal(data[4+4096],1);
+	assert.equal(data[4+4096+1],0);
+}
 // The same file can describe two different receivers. Both directory
 // records must survive; switching either lamp must not alter its neighbour.
 {
-	const target=new DataTexture(new Float32Array(35*4096),1024,35);
-	target.userData={receiverBase:1,receiverSlots:2};
+	const target=new DataTexture(new Float32Array(41*4096),1024,41);
+	target.userData={receiverBase:1,receiverSlots:2,receiverMin:new Float32Array(3),receiverMax:new Float32Array(3)};
 	const controller=new AbortController(),saved=globalThis.fetch;
 	const x=Math.floor(studySite.z-houseOrigin.z),y=Math.floor(storey),z=Math.floor(studySite.x-houseOrigin.x);
 	// A distant light contributes to the same cell. Listing it first
@@ -191,11 +232,13 @@ assert.equal(native.fixed,sources.length);
 			await new Promise(resolve=>setTimeout(resolve,0));
 		}
 		for(const lamp of [0,1]) {
-			const offset=33*4096+8*((73*x+157*y+307*z+53*lamp)&511);
+			const offset=39*4096+8*((73*x+157*y+307*z+53*lamp)&511);
 			const header=target.image.data.slice(offset,offset+8);
 			assert.deepEqual([...header.slice(0,6)],[x,y,z,lamp+1,52,53]);
 			assert.equal(header[7],2);
-			assert.equal(target.image.data[header[6]*4096+1],.125);
+			const pairs=target.image.data.slice(header[6]*4096,header[6]*4096+8);
+			assert.equal(pairs[pairs.indexOf(52)+1],.125);
+			assert.equal(pairs[pairs.indexOf(53)+1],0);
 		}
 	} finally {
 		controller.abort();

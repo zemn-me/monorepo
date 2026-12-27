@@ -2,22 +2,24 @@ import * as T from 'three';
 
 // compileAsync visits hidden descendants too. Submit only drawables for this
 // camera and use the actual scene for lights, fog and environment defines.
-export async function prepareView(renderer:T.WebGLRenderer, scene:T.Scene, camera:T.Camera,
+export async function prepareView(renderer:T.WebGLRenderer, scene:T.Scene, view:T.Camera | T.CubeCamera,
 	signal:AbortSignal, root:T.Object3D=scene) {
 	if(!renderer.extensions.has('KHR_parallel_shader_compile')) return;
 	signal.throwIfAborted();
 	scene.updateMatrixWorld();
-	camera.updateWorldMatrix(true,false);
-	const frustum=new T.Frustum().setFromProjectionMatrix(
-		new T.Matrix4().multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse),
-		camera.coordinateSystem,camera.reversedDepth);
+	view.updateWorldMatrix(true,true);
+	const cameras=view instanceof T.CubeCamera ? view.children as T.Camera[] : [view];
+	const camera=cameras[0]!;
+	const frusta=cameras.map(c=>new T.Frustum().setFromProjectionMatrix(
+		new T.Matrix4().multiplyMatrices(c.projectionMatrix,c.matrixWorldInverse),
+		c.coordinateSystem,c.reversedDepth));
 	const visible:T.Object3D[]=[];
 	root.traverseVisible(object=>{
 		if(!(object instanceof T.Mesh || object instanceof T.Line || object instanceof T.Points || object instanceof T.Sprite)) return;
 		if(!camera.layers.test(object.layers)) return;
 		const material=object.material;
 		if(Array.isArray(material) ? !material.some(m=>m.visible) : !material.visible) return;
-		if(object.frustumCulled && !object.intersectsFrustum(frustum)) return;
+		if(object.frustumCulled && !frusta.some(frustum=>object.intersectsFrustum(frustum))) return;
 		visible.push(object);
 	});
 	const pending:Promise<unknown>[]=[];
@@ -38,4 +40,23 @@ export async function prepareView(renderer:T.WebGLRenderer, scene:T.Scene, camer
 		}
 	}
 	await Promise.all(pending);
+}
+
+
+// Submit the union of the six faces before the first blocking cube draw.
+// Compile with the same colour space and environment as the capture.
+export async function prepareReflection(renderer:T.WebGLRenderer,scene:T.Scene,probe:T.CubeCamera,signal:AbortSignal) {
+	if(!renderer.extensions.has('KHR_parallel_shader_compile')) return;
+	if(probe.coordinateSystem!==renderer.coordinateSystem) {
+		probe.coordinateSystem=renderer.coordinateSystem;
+		probe.updateCoordinateSystem();
+	}
+	const target=renderer.getRenderTarget(),face=renderer.getActiveCubeFace();
+	const mip=renderer.getActiveMipmapLevel();
+	try {
+		renderer.setRenderTarget(probe.renderTarget,0);
+		await prepareView(renderer,scene,probe,signal);
+	} finally {
+		renderer.setRenderTarget(target,face,mip);
+	}
 }

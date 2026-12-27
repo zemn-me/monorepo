@@ -1,3 +1,4 @@
+import { prepareReflection } from './prepare-view.js';
 import { libraryPoint, mainStair, storey, toStudy } from './country-house-plan.js';
 import { seededRandom } from '#root/ts/math/random/seeded.js';
 import { cullGardenForViewer } from './garden-visibility.js';
@@ -282,7 +283,7 @@ export function buildWindowWeather(
 	return {
 		updateClimate,
 		primeReflection,
-		async prepareStudyReflections(now: number, yieldToBrowser: () => Promise<void>, prepareEntrance?: () => Promise<void>, onProgress?: (fraction:number)=>void) {
+		async prepareStudyReflections(now: number, yieldToBrowser: () => Promise<void>, prepareEntrance?: () => Promise<void>, onProgress?: (fraction:number)=>void, signal?:AbortSignal) {
 			const units=1+6+probes.length+1; // garden, cube faces, sash views, screen programs
 			let completed=0;
 			const finished=()=>onProgress?.(++completed/units);
@@ -297,6 +298,13 @@ export function buildWindowWeather(
 			}
 			// The sixth cube face installs the final environment map. Link the
 			// screen programs while the two sash cameras finish their renders.
+			if(signal) {
+				const environment=scene.environment;
+				try {
+					scene.environment=garden.firstBounce;
+					await prepareReflection(renderer,scene,roomProbe,signal);
+				} finally { scene.environment=environment; }
+			}
 			await capture(6);
 			await Promise.all([Promise.resolve(prepareEntrance?.()).then(finished),capture(probes.length)]);
 		},
@@ -337,6 +345,7 @@ export function buildWindowWeather(
 		ground: garden.groundTarget,
 		setPassage: garden.setPassage,
 		prepareFurnishings:garden.prepareFurnishings,
+		prepareHouseReflection:(signal:AbortSignal)=>prepareReflection(renderer,scene,houseProbe,signal),
 		advanceHouseReflection:updateHouseReflection,
 		advanceTrain: garden.advanceTrain,
 		terrainHeight: garden.terrainHeight,
