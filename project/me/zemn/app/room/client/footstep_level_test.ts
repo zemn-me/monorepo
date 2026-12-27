@@ -71,6 +71,30 @@ test.each(['wood', 'stone', 'gravel', 'grass'] as const)(
 	}
 );
 
+test.each(['wood', 'stone', 'gravel'] as const)(
+	'%s has distinct heel and sole contacts at normal and brisk walking speeds',
+	material => {
+		const walk = createStudyWalker(seededRandom(157));
+		for (const motion of [{speed: 1.35, interval: .46}, {speed: 1.65, interval: .38}]) {
+			let pairs = 0;
+			for (let i = 0; i < 24; i++) {
+				const pcm = walk(material, i % 2 ? -1 : 1, motion);
+				// Compare equal 20 ms windows before the shoe starts to lift.
+				const energy = (ms: number) => pcm.subarray(ms * sampleRate / 1000, (ms + 20) * sampleRate / 1000)
+					.reduce((sum, x) => sum + x*x, 0);
+				const heel = energy(0);
+				const gap = energy(40);
+				let sole = 0;
+				for (let ms = 60; ms <= 120; ms += 5) sole = Math.max(sole, energy(ms));
+				// A dip of at least 6 dB and both strikes within 12 dB of one another.
+				const quieter = Math.min(heel, sole);
+				if (quieter > gap * 4 && quieter * 16 > Math.max(heel, sole)) pairs++;
+			}
+			expect(pairs).toBeGreaterThan(18);
+		}
+	}
+);
+
 test('approach speed controls heel force at a fixed stride interval', () => {
 	const careful = createStudyWalker(seededRandom(73))('wood', 1, { speed: 0.70, interval: 0.38 });
 	const brisk = createStudyWalker(seededRandom(73))('wood', 1, { speed: 1.65, interval: 0.38 });

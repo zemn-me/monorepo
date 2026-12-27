@@ -249,10 +249,11 @@ function leatherContact(out: Signal, time: number, force: number, material: 'woo
 	const start = Math.round(time * sampleRate);
 	const end = Math.min(out.length, start + Math.round(.16 * sampleRate));
 	const hardness = (.88 + .24 * random()) * (sole ? .72 : 1);
-	const decay = Math.exp(-1 / (sampleRate * (wood ? .033 : .024)));
+	// A narrow heel releases its impact before the broad sole lands.
+	const decay = Math.exp(-1 / (sampleRate * (sole ? (wood ? .033 : .024) : (wood ? .019 : .015))));
 	const click = Math.exp(-1 / (sampleRate * (sole ? .014 : .007)));
 	const pole = (hz: number) => 1 - Math.exp(-tau * hz / sampleRate);
-	const low = pole(210), mid = pole((loose ? 560 : wood ? 680 : 580) * hardness), high = pole(2450 * hardness);
+	const low = pole(210), mid = pole((loose ? 560 : wood ? 680 : 580) * hardness), high = pole((sole || loose ? 2450 : 3550) * hardness);
 	let bass = 0, body = 0, edge = 0, smooth = 0, rumble = 0, rise = 0;
 	let impulse = force, pressure = force;
 	for (let i = start; i < end; i++) {
@@ -262,9 +263,9 @@ function leatherContact(out: Signal, time: number, force: number, material: 'woo
 		body += mid * (smooth - body);
 		bass += low * (body - bass);
 		rumble += .02 * (bass - rumble);
-		rise += (sole ? .018 : .06) * (1 - rise);
+		rise += (sole ? .035 : .14) * (1 - rise);
 		out[i] = out[i]! + rise * (pressure * ((wood ? 2.2 : loose ? .35 : 1.1) * (bass - rumble) + body - bass)
-			+ impulse * (loose ? .14 : wood ? .33 : .46) * (smooth - body));
+			+ impulse * (loose ? .14 : sole ? .32 : wood ? .75 : .72) * (smooth - body));
 		pressure *= decay;
 		impulse *= click;
 	}
@@ -298,10 +299,12 @@ export function createStudyWalker(random = Math.random) {
 		}
 
 		if (material !== 'fabric') {
-			const sole = roll * range(.61, 1.05);
+			// Vary the heel-to-ball interval with cadence, without merging the
+			// contacts at a brisk walk or delaying the ball until lift-off.
+			const sole = Math.min(.13, roll * range(.77, 1.16));
 			const load = heel * (material === 'wood' ? 1 : .88);
 			leatherContact(out, 0, load, material, false, random);
-			leatherContact(out, sole, load * range(.22, .47), material, true, random);
+			leatherContact(out, sole, load * range(.52, .88), material, true, random);
 			if (material === 'gravel') {
 				// A diminishing scatter of small contacts as the sole rolls.
 				for (const [at, strength] of [[0, heel], [sole, weight * .55], [release, toe]] as const) {
