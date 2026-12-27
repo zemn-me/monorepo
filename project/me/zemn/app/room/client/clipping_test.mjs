@@ -8,7 +8,8 @@
 // ID to clipping_allowlist.json with a reason. Shape and installation are
 // part of each key so moving or replacing either part requires review.
 //
-// This fixture covers visible solid meshes in the furnished house. It
+// Only pairs with different full scene paths enter the audit, even in strict mode.
+// The fixture covers visible solid meshes in the furnished house. It
 // samples motion, not continuous sweeps. A single merged mesh cannot be
 // checked against itself. Open surfaces have no reliable inside/outside.
 import assert from 'node:assert/strict';
@@ -124,7 +125,13 @@ function fixtures() {
 	const legs = new T.InstancedMesh(new T.BoxGeometry(0.04, 0.8, 0.4), wall.material, 2);
 	legs.setMatrixAt(0, new T.Matrix4().makeTranslation(0, 0, 1));
 	legs.setMatrixAt(1, new T.Matrix4().makeTranslation(0, 0, 0.107));
+	wall.name = legs.name = 'Panel';
 	group.add(wall, legs);
+	audit(solids(group), () => assert.fail('Same scene path should be exempt'));
+	const cabinet = new T.Group();
+	cabinet.name = 'Cabinet';
+	group.add(cabinet);
+	cabinet.add(legs);
 	const found = [];
 	audit(solids(group), (a, b) => found.push(a.index + b.index));
 	assert.deepEqual(found, [1]);

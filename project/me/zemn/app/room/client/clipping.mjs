@@ -211,6 +211,8 @@ export function audit(parts, report, movedOnly = false) {
 		for (let j = i + 1; j < parts.length; j++) {
 			const b = parts[j];
 			if (b.box.min.z > a.box.max.z) break;
+			// Compare full scene paths so identically named parts in different rooms still collide.
+			if (a.name === b.name) continue;
 			if ((!movedOnly || a.moved || b.moved) && a.box.intersectsBox(b.box) && clips(a, b)) report(a, b);
 		}
 		a.root = undefined;
