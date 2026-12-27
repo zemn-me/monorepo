@@ -12,7 +12,7 @@ export function folioStand({part,fitting,turned,oval}:Bench,x:number,z:number) {
 	for(const sign of [-1,1]) {
 		for(const end of [-1,1]){
 			const u=x+sign*0.226,v=z+end*0.146;
-			part(rosewood,u,0.194,v,0.032,0.33,0.032);
+			part(rosewood,u,0.181,v,0.032,0.304,0.032);
 			part(brass,u,0.033,v,0.036,0.032,0.036,turned);
 			part(0xe8d3b4,u,0.016,v,0.031,0.031,0.031,oval);
 		}
@@ -67,7 +67,7 @@ export function drawerChest(bench:Bench,x:number,z:number,width:number,height:nu
 }
 
 export function linenPress({part,fitting,turned,oval,pad,plate}:Bench,x:number,z:number,a:number,h:number,side:number,dining:boolean) {
-	const face=z+side*0.24;
+	const face=z+side*0.249;
 	part(rosewood,x,h/2,z-side*0.217,a,h,0.019);
 	for(const y of [0.065,h-0.049,h*0.49]) part(mahogany,x,y,z,a-0.04,0.035,0.434);
 	for(const edge of [-1,1]) {
@@ -81,7 +81,7 @@ export function linenPress({part,fitting,turned,oval,pad,plate}:Bench,x:number,z
 			}
 		}
 		const door=fitting('Fielded cupboard door',hinge,h/2,face,()=>{
-			part(mahogany,u,h/2,face,a/2-0.055,h-0.142,0.032);
+			part(mahogany,u,h/2-.012,face,a/2-0.055,h-0.168,0.032);
 			for(const scale of [-1,1]) {
 				const y=h*(0.5+scale*0.221);
 				part(rosewood,u,y,face+side*0.02,a/2-0.142,h*0.392,0.018);
@@ -90,12 +90,12 @@ export function linenPress({part,fitting,turned,oval,pad,plate}:Bench,x:number,z
 					part(satinwood,u+hand*(a/4-0.065),y,face+side*0.019,0.004,h*0.407,0.007);
 					part(satinwood,u,y+hand*h*0.203,face+side*0.019,a/2-0.129,0.004,0.007);
 				}
-				part(brass,hinge,h*(0.5+scale*0.34),face,0.021,0.083,0.021,turned);
+				part(brass,hinge,h/2+scale*(h/2-.142),face-side*.009,0.021,0.083,0.021,turned);
 			}
 			part(brass,x+edge*0.061,h*0.5,face+side*0.023,0.042,0.074,0.015,oval);
 			part(brass,x+edge*0.061,h*0.5,face+side*0.051,0.039,0.039,0.054,oval);
 		});
-		hingePanel(door,-edge*side*1.5,{width:a/2-0.055,mass:oakLeafMass(a/2-0.055,h-0.142,0.032),pivotHeight:0,material:'timber'});
+		hingePanel(door,-edge*side*1.5,{width:a/2-0.055,mass:oakLeafMass(a/2-0.055,h-0.168,0.032),pivotHeight:0,material:'timber'});
 	}
 	for(const [drop,extra] of [[0.082,0.014],[0.049,0.048],[0.023,0.065]] as const)
 		part(rosewood,x,h-drop,z,a+extra,0.024,0.46+extra);

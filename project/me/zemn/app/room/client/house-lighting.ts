@@ -74,7 +74,7 @@ export function tableLamps(name:string,width:number,depth:number):readonly (read
 		case 'Book passage':return [[1.16,depth/2-0.68]];
 		case 'Corridor':return [[26.2-wingWidth,0.65]];
 		case 'Pantry lobby':return [[33.91-pantryScreen,0.65]];
-		case 'Landing':return [[26.2,0.65],[33.91,0.65]];
+		case 'Landing':return [[28.9,0.65],[33.91,0.65]];
 		case 'Nursery':return [1.282,3.118,4.982,6.818].map(x=>[x,depth-1.44] as const);
 		case 'Guest room':
 		case 'East bedroom':return [[width/2-1.32-.16,depth-1.55+.15],[width/2+1.32,depth-1.55]];

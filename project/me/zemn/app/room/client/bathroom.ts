@@ -91,7 +91,7 @@ export function buildBathroom(w:SceneWorkshop,sound:StudyAudio = null, inAttic=t
 			[cream,height-0.05,0.088,0.16],
 		] as const) {
 			const z=sign*(depth-projection)/2;
-			const openingWidth=sign<0 ? 1.02 : window.width;
+			const openingWidth=sign<0 ? 1.10 : window.width;
 			const bottom=sign<0 ? 0 : window.sill-floorHeight;
 			const top=sign<0 ? 2.22 : window.head-floorHeight;
 			const low=y-h/2, high=y+h/2;
@@ -241,8 +241,8 @@ export function buildBathroom(w:SceneWorkshop,sound:StudyAudio = null, inAttic=t
 	for(const x of [-0.54,-0.51,0.51,0.54])box(stripe,x,0.011,0.263,0.014,0.002,0.572).userData.action='mat';
 
 	const doorZ=-depth/2+0.078;
-	for (const x of [-0.54,0.54])box(cream,x,1.139,doorZ,0.092,2.278,0.12);
-	box(cream,0,2.254,doorZ,1.18,0.098,0.12);
+	for (const x of [-0.60,0.60])box(cream,x,1.139,doorZ,0.092,2.278,0.12);
+	box(cream,0,2.254,doorZ,1.30,0.098,0.12);
 	const opal=mat(0xeee7d5,{emissive:0xffedbd,emissiveIntensity:1});
 	rod(brass,0,height-0.16,0,0.013,0.32);
 	rod(brass,0,height-0.03,0,0.085,0.04);

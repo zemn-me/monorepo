@@ -453,7 +453,7 @@ export function buildCountryHouse(garden: T.Group, { wallPaper, bathroomPlate, w
 				curtainLighting.update?.(opening,fraction);
 			};
 			if(dressed && room) {
-				const inset=-.48, offset=line+sign*inset;
+				const inset=room==='Drawing room' ? -.46 : -.48, offset=line+sign*inset;
 				const bottom=reception ? .035 : sill-.045, top=sill+h+.055;
 				const middle=(top+bottom)/2;
 				const {material,fullness}=clothFor(room);
@@ -579,7 +579,16 @@ export function buildCountryHouse(garden: T.Group, { wallPaper, bathroomPlate, w
 			if (!level) {
 				// Bury the footings below the crossfall of the forecourt.
 				block(facing, (a+b)/2, base-1.5, -0.13, b-a, 3, 0.34);
-				block(stone, (a+b)/2, base+0.036, -0.111, b-a-0.024, 0.072, 0.38);
+				// Stop the plinth at the reveals. The crossing has a flush sill.
+				const plinth=(from:number,to:number)=>{
+					if(to>from) block(stone,(from+to)/2,base+.036,-.111,to-from,.072,.38);
+				};
+				if(door===undefined) plinth(a+.012,b-.012);
+				else {
+					const half=side==='north' && line===porch.north ? 1.08 : .74;
+					plinth(a+.012,door-half);
+					plinth(door+half,b-.012);
+				}
 			}
 			let cursor = a;
 			for (const s of [...windows, ...(door === undefined ? [] : [door])].sort((l,r)=>l-r)) {
@@ -641,14 +650,16 @@ export function buildCountryHouse(garden: T.Group, { wallPaper, bathroomPlate, w
 							}
 							const leaf=new T.Group();
 							leaf.name='Garden double door';
-							leaf.position.set(-s-edge*w/2,0,line+0.17);
+							// Put the pin on the garden side of the stone reveal.
+							const pinOffset=.114;
+							leaf.position.set(-s-edge*w/2,0,line+.17-pinOffset);
 							for(const part of house.children.slice(start)) {
 								part.position.sub(leaf.position);
 								leaf.add(part);
 							}
 							batchRigidParts(leaf);
 							const swing=edge*Math.PI/2;
-							if(edge<0) strike=fitDoorLatch(leaf,house,edge*(w/2-.004),0,1.123,brass,swing);
+							if(edge<0) strike=fitDoorLatch(leaf,house,edge*(w/2-.004),0,1.123,brass,swing,0,pinOffset);
 							else if(strike) {
 								strike.position.sub(leaf.position);
 								leaf.add(strike);
@@ -659,7 +670,7 @@ export function buildCountryHouse(garden: T.Group, { wallPaper, bathroomPlate, w
 						block(stone,s,head+0.072,-0.292,1.94,0.145,0.181);
 					} else {
 						const firstPart=house.children.length;
-						block(joinery, s, (base+head)/2, -0.17, w, head-base, 0.07);
+						block(joinery, s, (base+head)/2, -0.17, w-.014, head-base-.012, 0.07);
 						for (let i=-4; i<=4; i++) block(boards, s+i*0.16, base+1.24, -0.122, 0.154, 2.46, 0.04);
 						for (const y of [0.38,1.94]) block(iron, s-0.24, base+y, -0.085, 0.97, 0.068, 0.045);
 						block(iron,s+0.51,base+1.05,-0.096,0.11,0.23,0.019);
@@ -668,7 +679,7 @@ export function buildCountryHouse(garden: T.Group, { wallPaper, bathroomPlate, w
 						if(!alongX) pull.rotation.y=Math.PI/2;
 						const leaf=new T.Group();
 						leaf.name='Yard and garden door';
-						const hinge=s-w/2, inset=line-sign*0.17;
+						const hinge=s-w/2, inset=line-sign*.211;
 						leaf.position.set(alongX ? -hinge : -inset,base,alongX ? inset : hinge);
 						for(const part of house.children.slice(firstPart)) {
 							if(part instanceof T.Mesh && part.material!==stone) {
@@ -678,11 +689,11 @@ export function buildCountryHouse(garden: T.Group, { wallPaper, bathroomPlate, w
 						}
 						batchRigidParts(leaf);
 						const swing=(alongX ? -1 : 1)*sign*Math.PI/2;
-						fitDoorLatch(leaf,house,alongX ? -w : 0,alongX ? 0 : w,1.05,iron,swing);
+						fitDoorLatch(leaf,house,alongX ? -w+.007 : 0,alongX ? 0 : w-.007,1.05,iron,swing,alongX ? 0 : -sign*.041,alongX ? sign*.041 : 0);
 						hangDoor(leaf,alongX ? -w : 0,alongX ? 0 : w,swing,oakLeafMass(w,head-base,.07));
 						house.add(leaf);
 					}
-					for (const d of [-1,1]) block(stone, s+d*0.81, (base+head)/2, -0.07, 0.17, head-base, 0.32);
+					for (const d of [-1,1]) block(stone, s+d*0.825, (base+head)/2, -0.07, 0.17, head-base, 0.32);
 					block(stone, s, head+0.09, 0, 1.95, 0.18, 0.28);
 					if(atGrade) {
 						block(stone,s,base-0.035,-0.15,w,0.07,0.36);
@@ -735,7 +746,7 @@ export function buildCountryHouse(garden: T.Group, { wallPaper, bathroomPlate, w
 		front.floor(0,wingWidth,level,[1.65,wingWidth-1.65],1.55);
 		west.floor(level ? studyDepth : 0.3,gableFront-0.3,level,
 			level ? [10.36,14,19.4] : [drawingRoomWindows.west,10.36,14,19.4],1.96);
-		east.floor(0.3,11.2,level,[2,9],2);
+		east.floor(0.3,11.2,level,[2,level ? 9 : 9.64],2);
 		if(level) east.floor(18,gableFront-0.3,level,[(eastBedroomSouth+gableFront)/2],1.55);
 		if(!level) east.floor(19,gableFront-0.3,level,[21],1.32);
 		elevation('east',wingWidth).floor(0.3,gardenFront,level,[2.3],1.7);

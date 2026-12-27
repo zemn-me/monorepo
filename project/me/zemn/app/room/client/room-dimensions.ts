@@ -55,8 +55,8 @@ export const windowSill = 0.92;
 export const windowHead = 2.40;
 export const writingDeskCentre = { x: 0, z: -0.75 };
 export const centralRug = { x: -0.86, z: 0.05, width: 4.12, depth: 3.38 };
-export const deskRug = { x: shell.west - 0.86, z: bureauZ, width: 1.62, depth: 2.43 };
-export const bookcaseRug = { x: shell.west - 1.05, z: shell.south + 0.89, width: 2.05, depth: 1.2 };
+export const deskRug = { x: shell.west - 0.91, z: bureauZ, width: 1.62, depth: 2.43 };
+export const bookcaseRug = { x: shell.west - 1.13, z: shell.south + 0.89, width: 2.05, depth: 1.2 };
 export const hearthRug = { x: chimneyBreast.x + 0.26, z: shell.north - 1.47, width: 2.07, depth: 0.94 };
 export const rugs = [centralRug, deskRug, bookcaseRug, hearthRug];
 

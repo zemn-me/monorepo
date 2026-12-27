@@ -703,7 +703,6 @@ js_test(
     data = [
         "clipping.mjs",
         "clipping_allowlist.json",
-        "clipping_pending.txt",
         ":client",
         "//:node_modules/three",
     ],

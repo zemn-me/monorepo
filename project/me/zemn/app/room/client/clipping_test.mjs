@@ -1,12 +1,8 @@
 // bazel test //project/me/zemn/app/room/client:clipping_test
-// Add --test_arg=--strict to flag every pending pair. Bazel's test outputs
-// include clipping.jsonl. Each row records the first sampled contact for
-// one pair, with world bounds [minX,minY,minZ,maxX,maxY,maxZ] in metres.
-//
-// clipping_pending.txt is the initial, unreviewed inventory. Only remove
-// entries as they are fixed or reviewed. For intentional joints, move the
-// ID to clipping_allowlist.json with a reason. Shape and installation are
-// part of each key so moving or replacing either part requires review.
+// Bazel's clipping.jsonl records the first sampled contact for each pair,
+// with world bounds [minX,minY,minZ,maxX,maxY,maxZ] in metres.
+// Group intentional installed contacts by reason in clipping_allowlist.json.
+// Pair IDs include shape and installation so moving either part requires review.
 //
 // Furniture uses individual piece ownership. Unowned pairs use scene paths.
 // The fixture covers visible solid meshes in the furnished house. It
@@ -88,7 +84,7 @@ async function house() {
 	layCarpet(study);
 	buildWritingDesk(study, texture, profile, [], targets, pump, access, texture);
 	const basket = wastepaperBasket(study);
-	basket.position.set(-0.71, 0.005, 0.29);
+	basket.position.set(-0.71, 0.011, 0.29);
 	library.add(basket);
 	placeParlourPlants(study, pump.position);
 	placeChairs(study, targets, texture);
@@ -98,7 +94,7 @@ async function house() {
 	globalThis.window = new EventTarget();
 	globalThis.document = { createElement: () => ({ getContext: () => measure }) };
 	try {
-		buildInstrumentPanel(study, targets);
+		buildInstrumentPanel(study, targets).setWeather({ temp: 12, sunriseMinute: 360, sunsetMinute: 1080, daylightHours: 12 });
 		placeBiography(study, profile, targets);
 	} finally {
 		delete globalThis.window;
@@ -244,6 +240,7 @@ try {
 } finally {
 	Math.random = random;
 }
+assert(doors.size > 0 && steps.length > doors.size, 'Expected both doors and operable fittings');
 let previous = 0;
 for (const frame of [6, 12, 24, 60, 360]) {
 	for (let i = previous; i < frame; i++) for (const step of steps) step(1 / 60);
@@ -263,12 +260,16 @@ for (const frame of [6, 12, 24, 60, 360]) {
 	console.log({ frame, moved });
 }
 
-const allowed = JSON.parse(readFileSync(new URL('./clipping_allowlist.json', import.meta.url), 'utf8'));
-const pending = new Set(
-	readFileSync(new URL('./clipping_pending.txt', import.meta.url), 'utf8')
-		.split(/\s+/)
-		.filter(Boolean)
-);
+const reviews = JSON.parse(readFileSync(new URL('./clipping_allowlist.json', import.meta.url), 'utf8'));
+const allowed = new Map();
+for (const { reason, pairs } of reviews) {
+	assert(typeof reason === 'string' && reason.trim(), 'Missing review reason');
+	assert(Array.isArray(pairs) && pairs.length, 'Empty review group ' + reason);
+	for (const id of pairs) {
+		assert(!allowed.has(id), 'Duplicate exception ' + id);
+		allowed.set(id, reason);
+	}
+}
 const output =
 	process.argv.find(x => x.startsWith('--report='))?.slice(9) ??
 	(process.env.TEST_UNDECLARED_OUTPUTS_DIR && process.env.TEST_UNDECLARED_OUTPUTS_DIR + '/clipping.jsonl');
@@ -276,7 +277,7 @@ const results = [...contacts.values()].sort((a, b) => (a.id < b.id ? -1 : 1));
 if (output)
 	writeFileSync(
 		output,
-		results.map(row => JSON.stringify({ ...row, reason: allowed[row.id] })).join('\n') + '\n'
+		results.map(row => JSON.stringify({ ...row, reason: allowed.get(row.id) })).join('\n') + '\n'
 	);
 console.log({
 	parts: installed.length,
@@ -284,16 +285,21 @@ console.log({
 	doors: doors.size,
 	fittings: steps.length - doors.size,
 });
-for (const [id, reason] of Object.entries(allowed)) {
-	assert(contacts.has(id), 'Unknown or stale exception ' + id);
-	assert(typeof reason === 'string' && reason.trim(), 'Missing review reason ' + id);
-	assert(!pending.has(id), 'Remove reviewed pair from pending ' + id);
-}
-const strict = process.argv.includes('--strict');
-const failures = results.filter(({ id }) => !Object.hasOwn(allowed, id) && (strict || !pending.has(id)));
+for (const id of allowed.keys()) assert(contacts.has(id), 'Unknown or stale exception ' + id);
+// Only installed joints are eligible. An opening collision or a rug entering
+// the structural shell or hearth must be fixed even if its ID is listed.
+const structure = new Set([
+	'Little Thakeham',
+	'Little Thakeham/Hall and landing',
+	'Little Thakeham/Hall and landing/Great Hall hearth',
+]);
+const failures = results.filter(({ id, a, b, pose }) =>
+	!allowed.has(id) ||
+	pose !== 'installed' ||
+	(a.name.endsWith(' floor rug') && structure.has(b.name)) ||
+	(b.name.endsWith(' floor rug') && structure.has(a.name))
+);
 if (failures.length) {
 	console.error(JSON.stringify(failures.slice(0, 5)));
 	throw Error(failures.length + ' unapproved intersections. See ' + (output || '--report=FILE'));
 }
-const stale = [...pending].filter(id => !contacts.has(id));
-assert(!stale.length, 'Remove fixed intersections from pending: ' + stale.slice(0, 10));

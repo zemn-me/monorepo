@@ -876,8 +876,8 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 				for(const side of [-1,1]){
 					part(wood(0xc49459),x+side*(a/2-0.056),0.635,z,0.013,0.009,b-0.154);
 					part(wood(0xc49459),x,0.635,z+side*(b/2-0.056),a-0.154,0.009,0.013);
-					part(brassFinish,x+side*(a/2-0.041),0.761,z,0.004,0.002,b-0.08);
-					part(brassFinish,x,0.761,z+side*(b/2-0.041),a-0.082,0.002,0.004);
+					part(brassFinish,x+side*(a/2-0.025),0.761,z,0.004,0.002,b-0.05);
+					part(brassFinish,x,0.761,z+side*(b/2-0.025),a-0.05,0.002,0.004);
 				}
 				part(oak,x,0.751,z,a-0.02,0.018,b-0.02,eased);
 			});
@@ -1041,7 +1041,8 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 				part(oak,x,h,z,a+0.08,0.06,0.51,eased);
 			});
 			const bed=piece('Bed',function(x:number,z:number,a:number) {
-				legs(x,z,a,2.1,0.32);
+				const footInset=name==='East bedroom' ? .03 : 0;
+				legs(x,z+footInset/2,a,2.1-footInset,0.32);
 				for(const side of [-1,1]) {
 					footShadow(x+side*a/2,z+1.04,0.012,0.38);
 					for(const end of [-1,1]) {
@@ -1051,7 +1052,7 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 					}
 				}
 				part(0xffffff,x,0.021,z,a*1.51,3.18,1,penumbra,0,0,-Math.PI/2);
-				part(walnut,x,0.36,z,a,0.22,2.1);
+				part(walnut,x,0.36,z+footInset/2,a,0.22,2.1-footInset);
 				part(oak,x,0.71,z+1.04,a+0.08,1.02,0.09);
 				part(walnut,x,1.218,z+1.04,a+0.114,0.062,0.119,eased);
 				if(name==='East bedroom') {
@@ -1064,7 +1065,7 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 				part({surface:'fabric',colour:linen},x,0.575,z,a,0.23,2);
 				const colour=name==='East bedroom' ? blue : name==='Nursery' ? (x<4 ? claret : blue) : moss;
 				const thrownBack=name==='East bedroom' || (name==='Nursery' && x<4);
-				part(colour,x,0.726,z-0.26,a*1.245,1,1.91,thrownBack ? turnedQuilt : quilt);
+				part(colour,x,0.726,z-0.26+footInset,a*1.245,1,1.91,thrownBack ? turnedQuilt : quilt);
 				if(thrownBack && name==='Nursery') {
 					// A folded wool coverlet and a jointed bear against the pillow.
 					part(moss,x,0.779,z-0.64,a+0.072,0.098,0.357,pad,-0.052);
@@ -1249,8 +1250,8 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 				const side=dx===w || dx===e;
 				const yaw=side ? (dx===w ? -Math.PI/2 : Math.PI/2) : (dz===s ? 0 : Math.PI);
 				const along=side ? dz-s : dx-w, span=side ? depth : width;
-				const next=along+(name!=='Landing' && along+.89<span ? .78 : -.78);
-				const face=yardStore(name) ? .30 : name==='Stair' ? .20 : name==='Hall' ? .311 : .071;
+				const next=along+(yardStore(name) ? .86 : name!=='Landing' && along+.89<span ? .78 : -.78);
+				const face=yardStore(name) ? .30 : name==='Hall' ? .208 : .071;
 				const pos:[number,number,number]=side ? [w-dx+face*Math.sin(yaw),1.23,next] :
 					[-next,1.23,dz-s+face*Math.cos(yaw)];
 				if(name==='Porch') {
@@ -1290,7 +1291,7 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 					bed(bedstead.x,depth-1.24,bedstead.width);
 					for(const [x,z] of tableLamps(name,width,depth)) table(x,z,.44,.50);
 					rug(east ? 2.51 : width-.99,1.12,east ? 3.6 : 1.4,1.59,
-						east ? 'garden' : middle ? 'roseRunner' : 'blossom');
+						east ? 'garden' : middle ? 'roseRunner' : 'blossom',0,.009);
 					if(!middle) against(width-.40,.74,Math.PI/2,()=>press(0,0,1.10,1.1));
 					if(east) {
 						table(5.43,.52,1.42,.72);
@@ -1360,7 +1361,7 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 					const {east,sill,clearWidth,pitch,levels}=libraryCase;
 					function shelves(east:number,clearWidth:number,levels:number) {
 	const height=pitch*levels;
-						press(east,0.37,clearWidth+0.184,sill-0.03);
+						press(east,0.37,clearWidth+0.174,sill-0.03);
 						for(const side of [-1,1]) {
 							const upright=east+side*(clearWidth/2+0.039);
 							part(oak,upright,sill+height/2,0.342,0.078,height,0.478);
@@ -1443,19 +1444,19 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 						part(brassFinish,x+side*0.474,0.506,back-0.501,0.066,0.079,0.066,oval);
 					}
 					const tray=fitting('Ash drawer',x,0.126,back-0.393,()=>{
-						part(0x43413e,x,0.126,back-0.515,0.852,0.081,0.017,eased);
-						part(0x343332,x,0.091,back-0.393,0.848,0.011,0.238);
-						for(const hand of [-1,1]) part(0x43413e,x+hand*0.418,0.126,back-0.393,0.012,0.065,0.23);
-						part(0x43413e,x,0.126,back-0.28,0.839,0.065,0.012);
+						part(0x43413e,x,0.126,back-0.515,0.706,0.081,0.017,eased);
+						part(0x343332,x,0.091,back-0.393,0.702,0.011,0.238);
+						for(const hand of [-1,1]) part(0x43413e,x+hand*0.345,0.126,back-0.393,0.012,0.065,0.23);
+						part(0x43413e,x,0.126,back-0.28,0.691,0.065,0.012);
 						part(brassFinish,x,0.126,back-0.535,0.179,0.018,0.038,eased);
 					});
-					slideOnRunners(tray,0.848,0.238,-0.195);
+					slideOnRunners(tray,0.702,0.238,-0.195);
 					for(let i=0;i<21;i++) {
-						part(i%3 ? 0x403936 : 0x262422,x+0.112*(i%7-3),0.192+0.068*Math.floor(i/7),
+						part(i%3 ? 0x403936 : 0x262422,x+0.112*(i%7-3),0.269+0.068*Math.floor(i/7),
 							back-0.375+0.038*Math.sin(i*4),0.139,0.106,0.141,billet,i*3.6,i*1.7);
 					}
 					part(0x26221d,x,0.927,back-0.317,1.09,0.328,0.27,smokeHood);
-					for(let j=0;j<4;j++) part(0x302b25,x,0.173+j*0.079,back-0.501,0.981,0.038,0.038);
+					for(let j=0;j<4;j++) part(0x302b25,x,0.189+j*0.079,back-0.501,0.981,0.038,0.038);
 					for(const side of [-1,1]) part(brassFinish,x+side*0.474,0.278,back-0.501,0.042,0.432,0.042,turned);
 					break;
 				}
@@ -1589,8 +1590,8 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 					const diningChair=piece('Bay chair',function(x:number,z:number,yaw:number) {
 						against(cx+x,cz+z,yaw,()=>{
 							for(const side of [-1,1]) {
-								part(woodwork,side*.18,.227,-.166,.046,.46,.043,turned,0,side*.055);
-								part(woodwork,side*.186,.438,.173,.045,.876,.047,turned,0,side*.041,.09);
+								part(woodwork,side*.18,.231,-.166,.046,.46,.043,turned,0,side*.055);
+								part(woodwork,side*.186,.439,.173,.045,.876,.047,turned,0,side*.041,.09);
 								part(woodwork,side*.18,.403,0,.031,.054,.385,eased);
 								part(woodwork,side*.18,.208,0,.022,.023,.34,turned,0,0,Math.PI/2);
 							}
@@ -1612,7 +1613,7 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 						const yaw=Math.atan2(e-b,d-a), inset=.349;
 						against(cx+(a+d)/2-Math.sin(yaw)*inset,(b+e)/2+Math.cos(yaw)*inset,yaw,()=>{
 							const cast:Finish={surface:'casting',colour:0x3c3529};
-							for(const y of [.132,.557]) part(cast,0,y,0,.76,.055,.055,turned,0,Math.PI/2);
+							for(const y of [.132,.557]) part(cast,0,y,0,.055,.76,.055,turned,0,Math.PI/2);
 							for(let rib=-5;rib<=5;rib++){
 								const x=rib*.065;
 								for(const side of [-1,1]) part(cast,x,.352,side*.029,.038,.46,.042,eased);
@@ -1621,7 +1622,7 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 							for(const side of [-1,1]) {
 								part(cast,side*.26,.071,0,.054,.142,.063,eased);
 								part(brassFinish,side*.381,.126,0,.038,.046,.045,turned);
-								part(cast,side*.394,.062,0,.021,.125,.021,turned);
+								part(cast,side*.394,.0625,0,.021,.125,.021,turned);
 							}
 						});
 					}
@@ -1641,7 +1642,7 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 							for(const end of [-1,1]) part(walnut,end*.762,.64,0,.028,.14,.438);
 							part(oak,0,.7355,0,1.59,.049,.469,eased);
 							for(const side of [-1,1])
-								caseDrawer(bench,'Hall console drawer',side*.37,.637,.222,.728,.14,.399,1);
+								caseDrawer(bench,'Hall console drawer',side*.338,.637,.222,.656,.14,.399,1);
 						});
 						// A visitor's correspondence folio lies closed on the top.
 						part(walnut,.25,.781,0,.43,.042,.29,eased);
@@ -1670,7 +1671,7 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 				}
 				case 'Dining room':
 				case 'Servants’ hall': {
-					const formal=name==='Dining room',x=width/2,z=depth/2;
+					const formal=name==='Dining room',x=width/2,z=depth/2+(formal ? 0 : .35);
 					const places=formal ? 5 : 3;
 					if(!formal) {
 						// Protect the plaster behind the chairs with a chair rail
@@ -1683,7 +1684,7 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 						}
 					}
 					if(formal) {
-						rug(x,z,4.8,6.2,'lotus');
+						rug(x,z,4.52,6.2,'lotus');
 						against(width/2,0.355,0,()=>panelling(width-0.78));
 						against(0.356,2.27,-Math.PI/2,()=>panelling(3.78));
 						against(0.11,9.18,-Math.PI/2,()=>panelling(5.12));
@@ -1807,8 +1808,8 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 					part(linen,1.19,0.775,depth/2,0.3,0.007,0.23,box,0.13);
 					break;
 				case 'Stair gallery':
-					against(width/2,0.51,-Math.PI/2,()=>seat(0,0,1,moss,0.94));
-					rug(width/2,depth/2,0.88,depth-1.2,'roseRunner');
+					against(width/2-.16,1.02,-Math.PI/2,()=>seat(0,0,1,moss));
+					rug(width/2,depth/2,.68,depth-1.2,'roseRunner');
 					for(let i=0;i<4;i++) {
 						const z=1.37+i*1.84;
 						// Pressed specimens in gilt slips on the library partition.
@@ -1869,10 +1870,10 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 						for(const x of [16.42-w,19.58-w]) against(x,depth-0.52,Math.PI/2,()=>seat(0,0,1,blue));
 					}
 					if(level) {
-						against(1.68,0.56,-Math.PI/2,()=>seat(0,0,1,claret,1.97));
+						against(1.68,0.69,-Math.PI/2,()=>seat(0,0,1,claret,1.97));
 						buildPiece('Folio stand',()=>folioStand(bench,6.43,depth-0.41));
 					}
-					for(const x of (level ? [26.2,33.91] : [26.2-w])) {
+					for(const x of (level ? [28.9,33.91] : [26.2-w])) {
 						table(x,0.65,1.46,0.59);
 
 					}
@@ -1894,7 +1895,7 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 					// Keep the window and the passage door clear. The end
 					// room has a thicker outside wall behind the press.
 					const inset=name==='End service bedroom' ? .67 : .43;
-					against(1.28,2.68,Math.PI/2,()=>bed(0,0,.92));
+					against(name==='Second service bedroom' ? 1.78 : 1.28,2.68,Math.PI/2,()=>bed(0,0,.92));
 					table(.62,1.60,.74,.57);
 					against(width-inset,1.42,Math.PI/2,()=>press(0,0,1.15));
 					break;
@@ -1902,22 +1903,22 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 				case 'Night nursery':
 					bed(1.04,1.45,.92);
 					table(width-.78,1.1,.74,.57);
-					press(width-.88,depth-1.02,1.10);
+					press(width-.98,depth-1.12,1.10);
 					break;
 				case 'Nursery': {
-					press(1.78,0.53,2.56,0.55);
+					press(1.92,0.88,2.56,0.55);
 					for(let j=0;j<9;j++) {
 						const i=j%4;
-						const u=1.05+i*0.25,h=0.665+0.17*Math.floor(j/4);
-						part([blue,claret,brass,moss][i]!,u,h,0.54,0.165,0.17,0.165,eased);
+						const u=1.19+i*0.25,h=0.665+0.17*Math.floor(j/4);
+						part([blue,claret,brass,moss][i]!,u,h,0.89,0.165,0.17,0.165,eased);
 						// Ivory pips turn the stacked wooden cubes into counting blocks.
 						for(let pip=0;pip<=i;pip++) {
-							part(linen,u+((pip%2)-0.5)*0.055,h+(Math.floor(pip/2)-0.5)*0.055,0.624,0.023,0.023,0.004,oval);
+							part(linen,u+((pip%2)-0.5)*0.055,h+(Math.floor(pip/2)-0.5)*0.055,0.974,0.023,0.023,0.004,oval);
 						}
 					}
 					// Open rack at child height, with spare rolling stock and
 					// sleepers to extend the railway on the play rug.
-					against(0.39,5.1,Math.PI/2,()=>{
+					against(0.66,5.39,Math.PI/2,()=>{
 						for(const y of [0.093,0.369,0.654]) part(oak,0,y,0,1.91,0.043,0.456,eased);
 						for(const side of [-1,1]) part(walnut,side*0.923,0.36,0,0.058,0.7,0.451,eased);
 						for(let j=-2;j<=2;j++) {
@@ -1932,26 +1933,26 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 						}
 					});
 					// A pull-along engine and tender on the play rug.
-					const engine=fitting('Nursery locomotive',3.76,0,3.72,()=>{
+					const engine=fitting('Nursery locomotive',3.76,0,2.76,()=>{
 						for(let j=0;j<2;j++) {
 							const u=3.76+j*0.43;
-							part(0xffffff,u,0.021,3.72,0.596,0.419,1,contact,0,0,-Math.PI/2);
-							part(claret,u,0.129,3.72,0.412,0.064,0.214,eased);
-							for(const axle of [-1,1]) part(brassFinish,u+axle*0.13,0.09,3.72,0.048,0.27,0.048,turned,0,0,Math.PI/2);
+							part(0xffffff,u,0.021,2.76,0.596,0.419,1,contact,0,0,-Math.PI/2);
+							part(claret,u,0.129,2.76,0.412,0.064,0.214,eased);
+							for(const axle of [-1,1]) part(brassFinish,u+axle*0.13,0.09,2.76,0.048,0.27,0.048,turned,0,0,Math.PI/2);
 							for(const edge of [-1,1]) for(const axle of [-1,1])
-								part(ebony,u+axle*0.13,0.09,3.72+edge*0.115,0.14,0.034,0.14,turned,0,0,Math.PI/2);
-							part(j ? oak : blue,u+0.084,0.25,3.72,j ? 0.24 : 0.17,0.18,0.195,eased);
+								part(ebony,u+axle*0.13,0.09,2.76+edge*0.115,0.14,0.034,0.14,turned,0,0,Math.PI/2);
+							part(j ? oak : blue,u+0.084,0.25,2.76,j ? 0.24 : 0.17,0.18,0.195,eased);
 						}
-						part(moss,3.664,0.219,3.72,0.15,0.252,0.15,turned,0,Math.PI/2);
-						part(ebony,3.605,0.323,3.72,0.069,0.121,0.069,turned);
-						part(claret,3.844,0.351,3.72,0.201,0.027,0.235,eased);
+						part(moss,3.664,0.219,2.76,0.15,0.252,0.15,turned,0,Math.PI/2);
+						part(ebony,3.605,0.323,2.76,0.069,0.121,0.069,turned);
+						part(claret,3.844,0.351,2.76,0.201,0.027,0.235,eased);
 						for(const side of [-1,1]) {
-							part(brassFinish,3.844,0.278,3.72+side*0.098,0.094,0.075,0.009,eased);
-							part(ebony,3.844,0.278,3.72+side*0.103,0.078,0.061,0.005,eased);
+							part(brassFinish,3.844,0.278,2.76+side*0.098,0.094,0.075,0.009,eased);
+							part(ebony,3.844,0.278,2.76+side*0.103,0.078,0.061,0.005,eased);
 						}
-						for(let j=0;j<7;j++) part(ebony,4.21+j*0.021,0.34,3.72+0.042*Math.cos(j*4),0.064,0.052,0.072,oval);
-						part(brassFinish,3.975,0.12,3.72,0.104,0.017,0.028);
-						part(brassFinish,3.605,0.363,3.72,0.087,0.023,0.087,turned);
+						for(let j=0;j<7;j++) part(ebony,4.21+j*0.021,0.34,2.76+0.042*Math.cos(j*4),0.064,0.052,0.072,oval);
+						part(brassFinish,3.975,0.12,2.76,0.104,0.017,0.028);
+						part(brassFinish,3.605,0.363,2.76,0.087,0.023,0.087,turned);
 					});
 					let forward=false;
 					engine.userData.operate=()=>{
@@ -1969,7 +1970,7 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 						// Painted stacking rings beside the bear and a spare sailboat by the blue bed.
 						const toy=nightstand+0.211;
 						if(x<4) {
-							part(oak,toy,0.854,depth-1.59,0.017,0.19,0.017,turned);
+							part(oak,toy,0.855,depth-1.59,0.017,0.19,0.017,turned);
 							for(let i=0;i<4;i++) {
 								const size=0.137-0.021*i;
 								part([blue,moss,brass,claret][i]!,toy,0.779+0.036*i,depth-1.59,size,0.035,size,turned);
@@ -2005,10 +2006,10 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 					part(blue,3.711,1.097,depth-1.58,0.121,0.019,0.121,turned);
 					part(blue,3.811,0.976,depth-1.58,0.108,0.166,0.027,rim,0,0,Math.PI/2);
 					for(let i=0;i<2;i++) part(linen,4.485,0.796+i*0.06,depth-1.59,0.221,0.067,0.402,pad,i*0.05);
-					rug(4,5,4,4,'flatweave');
-					table(4,5,1.32,0.86);
+					rug(4,3.82,4,4,'flatweave');
+					table(4,3.82,1.32,0.86);
 					// A village under construction beside the pull-along locomotive.
-					for(const [x,z,tone] of [[3.71,5.18,linen],[4.06,5.18,brass],[4.25,4.86,linen]] as const) {
+					for(const [x,z,tone] of [[3.71,4.00,linen],[4.06,4.00,brass],[4.25,3.68,linen]] as const) {
 						part(0xffffff,x,0.762,z,0.35,0.245,1,contact,0,0,-Math.PI/2);
 						const cottage=fitting('Village cottage',x,0.76,z,()=>{
 							part(tone,x,0.835,z,0.219,0.15,0.139);
@@ -2031,8 +2032,8 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 						};
 					}
 					for(let j=0;j<4;j++) part(j%2 ? brass : moss,3.58+0.14*j,0.813,
-						4.815+0.065*Math.sin(j*7),0.103,0.106,0.109,box,0.18*j);
-					for(const side of [-1,1]) seat(4+side,5,side,blue);
+						3.635+0.065*Math.sin(j*7),0.103,0.106,0.109,box,0.18*j);
+					for(const side of [-1,1]) seat(4+side,3.82,side,blue);
 					break;
 				}
 				case 'East bedroom':
@@ -2045,7 +2046,7 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 						table(width-1.21,1.3,1.46,0.78);
 						flowers(width-1.58,1.3);
 						landscape(width-1.21,0.144,Math.PI,1.37,1.72);
-						against(width-1.21,2.06,Math.PI/2,()=>seat(0,0,1,moss));
+						against(width-1.21,1.99,Math.PI/2,()=>seat(0,0,1,moss));
 					} else {
 						buildPiece('Drawer chest',()=>drawerChest(bench,width-1.54,0.43,1.76,0.92,4));
 						// The east bedroom chest carries a tray and twin candlesticks.
@@ -2056,10 +2057,10 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 							part(ebony,x,1.342,0.43,0.007,0.022,0.007,turned);
 						}
 						part(oak,width-1.54,0.978,0.43,0.63,0.056,0.308);
-						seat(width-0.94,1.56,1,claret,1.28);
+						seat(width-1.14,2.04,1,claret,1.28);
 					}
 					// Keep the head posts clear of the 1.02 m chimney projection.
-					bed(width/2,depth-2.16,1.65);
+					bed(width/2,depth-(name==='East bedroom' ? 2.14 : 2.16),1.65);
 					// Turned-down travelling rug at the foot and an embroidered bolster.
 					const wool=name==='Guest room' ? claret : moss;
 					part(wool,width/2,0.759,depth-2.89,1,1,1,travellingRug,0.012);
@@ -2082,17 +2083,18 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 						part(0x442938,x,0.381,z,0.218,0.031,0.198,turned);
 
 					}
-					rug(width/2,name==='East bedroom' ? depth/2 : depth-3.28,3.92,3.3,name==='East bedroom' ? 'garden' : 'blossom');
+					if(name==='East bedroom') rug(width/2,depth/2-.35,3.92,2.6,'garden');
+					else rug(width/2,depth-3.28,3.92,3.3,'blossom');
 					for(const side of [-1,1]) {
 						const x=width/2+1.32*side;
 						table(x,depth-1.55,0.63,0.56);
 						if(side<0) {
 							const bedside=depth-1.55-.09;
 							const note=fitting('Bedside correspondence',x,0,bedside,()=>{
-								part(linen,x-0.076,0.764,bedside,0.216,0.006,0.301,box,0.13);
+								part(linen,x-0.076,0.764,bedside,0.216,0.006,0.235,box,0.07);
 								part(name==='Guest room' ? claret : moss,x-0.076,0.768,bedside+0.102,0.026,0.002,0.026,turned);
-								part(ebony,x+0.066,0.769,bedside,0.012,0.143,0.012,turned,0,0,Math.PI/2);
-								part(brassFinish,x+0.066,0.769,bedside+0.057,0.014,0.023,0.014,turned,0,0,Math.PI/2);
+								part(ebony,x+0.047,0.769,bedside,0.012,0.143,0.012,turned,0,0,Math.PI/2);
+								part(brassFinish,x+0.047,0.769,bedside+0.057,0.014,0.023,0.014,turned,0,0,Math.PI/2);
 							});
 							for(const item of note.children) item.userData.writeLetter=true;
 							if(name==='Guest room') {

@@ -127,9 +127,10 @@ export function buildHousePartitions(house: T.Group, plaster: T.Material, timber
 		}
 		// Two full-height stiles carry the rails. A muntin divides
 		// each opening; the quarter-round bead captures a floating panel.
-		for(const u of [0.0575,1.0065]) board(doorOak,u,1.11,0,0.115,2.194,0.041);
+		const undercut=leaf.userData.washroom ? .01 : 0;
+		for(const u of [0.0575,1.0065]) board(doorOak,u,1.11+undercut/2,0,0.115,2.194-undercut,0.041);
 		for(const [y,h] of [[0.119,0.212],[1.079,0.128],[2.088,0.238]] as const)
-			board(doorOak,0.532,y,0,0.834,h,0.041);
+			board(doorOak,0.532,y+(y<.2 ? undercut/2 : 0),0,0.834,h-(y<.2 ? undercut : 0),0.041);
 		for(const [bottom,height,profile] of [[0.225,0.79,lowerPanel],[1.143,0.826,upperPanel]] as const) {
 			board(doorOak,0.532,bottom+height/2,0,0.092,height,0.041);
 			for(const u of [0.3005,0.7635]) {
@@ -664,9 +665,12 @@ export function buildHousePartitions(house: T.Group, plaster: T.Material, timber
 				// Keep circulation spaces open. The study has its own fitted oak leaf.
 				if(fitted) {
 					const serviceBedroom=!vertical && b.endsWith('service bedroom');
-					const into=serviceBedroom || (level && b==='Lavatory') || circulation(b) || a==='Guest room' || b==='Nursery' || a==='Lavatory' ? -1 : 1;
+					const reverseSwing=b==='Porch' || b==='Service bath and WC' || b==='Attic en suite' || a==='Bedroom lobby';
+					const into=reverseSwing || serviceBedroom || circulation(b) || a==='Guest room' || b==='Nursery' || a==='Lavatory' ? -1 : 1;
+					const reverseHinge=a==='Scullery' || a==='Guest room' || b==='Servants’ hall';
+					const pinAtStart=door-low>high-door;
 					const fitting=roomDoor(vertical ? line : door,vertical ? door : line,base,into,
-						door-low>high-door ? -1 : 1,vertical,a+' / '+b);
+						pinAtStart!==reverseHinge ? -1 : 1,vertical,a+' / '+b);
 					// Use the plane of the actual leaf and stop short of the edges.
 					// As soon as the latch turns the doorway transmits sightlines.
 					sightlines.wall(neighbours,level,vertical,line+into*0.039,door-0.50,door+0.50,
@@ -934,7 +938,7 @@ export function buildHousePartitions(house: T.Group, plaster: T.Material, timber
 		}
 	}
 	const end=bath.south;
-	roomDoor(axis,end,atticHeight,-1,1,false,'Attic / Bath Room');
+	roomDoor(axis,end,atticHeight,1,1,false,'Attic / Bath Room');
 	for(const side of [-1,1]) block(plaster,axis+0.905*side,atticHeight+1.22,end-0.07,0.79,2.44,0.14);
 	block(plaster,axis,atticHeight+2.33,end-0.07,1.02,0.22,0.14);
 	// Line the occupied side of the drum. Its exterior masonry has outward

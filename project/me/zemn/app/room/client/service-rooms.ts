@@ -133,7 +133,7 @@ export function fitServiceRoom(name:string,width:number,depth:number,
 			for(const end of [-1,1]) {
 				const foot=x+end*(width/2-0.085);
 				footShadow(foot,v,0.009,0.217);
-				part(paint,foot,0.352,v,0.092,0.705,0.092);
+				part(paint,foot,0.3525,v,0.092,0.705,0.092);
 				part(wood(0x7a6247),foot,0.028,v,0.093,0.056,0.093);
 				part(iron,foot,0.646,v+0.047*side,0.011,0.011,0.004,oval);
 			}
@@ -388,7 +388,7 @@ export function fitServiceRoom(name:string,width:number,depth:number,
 			break;
 		}
 		case 'Cloakroom':
-			stand(width-0.55,1.25);
+			stand(width-0.55,1.54);
 			pegs(width/2,depth-0.38,5);
 			bench(width/2,depth-0.62,1.45);
 			break;
@@ -466,7 +466,7 @@ export function fitServiceRoom(name:string,width:number,depth:number,
 				if(i===2) part(iron,0.278+d,centre,z,0.058,0.082,0.088,oval);
 				for(const side of [-1,1]) part(brass,0.25+d,top-0.012,z+side*0.021,0.011,0.013,0.012,oval);
 			}
-			workBench(2,depth-0.93,2.64,0.59);
+			workBench(2,depth-0.93,2.28,0.59);
 			flowers(2,depth-0.93);
 			// Stoneware utensil jar and wooden spoons beside the pastry bench.
 			const prep=depth-0.93;
@@ -495,7 +495,7 @@ export function fitServiceRoom(name:string,width:number,depth:number,
 					part(mahogany,u,0.035,v,0.154,0.07,0.154);
 				}
 				for(const dx of [-1,0,1])
-					caseDrawer({part,fitting,oval},'Kitchen drawer',5+dx,0.515,3.15+sign*0.438,0.957,0.167,0.389,sign);
+					caseDrawer({part,fitting,oval},'Kitchen drawer',5+dx,0.515,3.15+sign*0.438,0.908,0.167,0.389,sign);
 				for(const dx of [-1.5,-0.5,0.5,1.5])
 					part(mahogany,5+dx,0.515,3.15+sign*0.379,0.035,0.204,0.097);
 			}
@@ -539,10 +539,10 @@ export function fitServiceRoom(name:string,width:number,depth:number,
 			}
 			// A folded cloth laid over the near edge, with woven blue selvedges.
 			part(enamel,5.786,0.771,3.525,0.231,0.023,0.307,pad);
-			part(enamel,5.786,0.636,3.692,0.235,0.295,0.031,pad);
+			part(enamel,5.786,0.703,3.692,0.235,0.161,0.031,pad);
 			for(const side of [-1,1]) {
 				part(blue,5.786+side*0.083,0.781,3.525,0.011,0.004,0.279);
-				part(blue,5.786+side*0.083,0.636,3.705,0.011,0.27,0.007);
+				part(blue,5.786+side*0.083,0.703,3.705,0.011,0.144,0.007);
 			}
 			// A loaf spreads on the hot stone. Score the top in the mesh
 			// so the cut lip catches the light from either side.
@@ -568,7 +568,7 @@ export function fitServiceRoom(name:string,width:number,depth:number,
 			}
 			part(iron,4.139,0.924,3.14,0.265,0.028,0.043,undefined,0,-0.16);
 			against(width-0.42,dresserCentre,-quarter,()=>{
-				for(const x of [-1.16,0,1.16]) press(x,0,1.13,0.83,-1);
+				for(const x of [-1.16,0,1.16]) press(x,0,1.078,0.83,-1);
 				part(enamel,0,0.884,0,3.57,0.042,0.62);
 				// Painted wall cupboards, tiled splashback and two hooded
 				// work lights below the bottom rail.
@@ -622,10 +622,10 @@ export function fitServiceRoom(name:string,width:number,depth:number,
 			part(0xaaa698,2.49,0.467,depth-0.358,3.9,0.898,0.046);
 			for(let i=0;i<26;i++) for(let j=0;j<6;j++)
 				part(j===5 ? green : (i+j)%3 ? enamel : 0xddd9c6,0.615+i*0.15,0.092+j*0.15,depth-0.389,0.147,0.147,0.026);
-			for(const x of [0.81,1.565]) part(brass,x,1.29,depth-0.457,0.037,0.04,0.235);
-			part(brass,1.188,1.29,depth-0.571,0.024,0.814,0.024,turned,0,quarter);
+			for(const x of [0.81,1.34]) part(brass,x,1.29,depth-0.457,0.037,0.04,0.235);
+			part(brass,1.075,1.29,depth-0.571,0.024,0.59,0.024,turned,0,quarter);
 			for(let i=0;i<20;i++) {
-				const x=0.95+i*0.024,z=depth-0.605+0.014*Math.sin(1.4*i);
+				const x=0.84+i*0.024,z=depth-0.605+0.014*Math.sin(1.4*i);
 				part(i===2||i===17 ? blue : enamel,x,1.014,z,0.035,0.584,0.047,oval);
 			}
 			part(green,1.754,0.414,depth-0.86,0.396,0.828,0.396,turned);
@@ -713,12 +713,13 @@ export function fitServiceRoom(name:string,width:number,depth:number,
 				placeSoap(0,.958,.248);
 				lookingGlass(0,0.35);
 			});
-			part(brass,0.19,1.22,1.42,0.06,0.04,0.62);
-			part(0xede3cf,0.21,0.98,1.42,0.042,0.48,0.38);
+			for(const z of [1.14,1.7]) part(brass,.35,.59,z,.12,.024,.024);
+			part(brass,0.41,.59,1.42,0.06,0.04,0.62);
+			part(0xede3cf,0.41,.35,1.42,0.042,0.48,0.38);
 			break;
 		}
 		case 'Airing cupboard':
-			rack(width/2,depth-.42,1.46,'linen');
+			rack(width/2,depth-.55,1.32,'linen');
 			break;
 		case 'Attic en suite':
 		case 'Service bath and WC':
@@ -728,16 +729,20 @@ export function fitServiceRoom(name:string,width:number,depth:number,
 			if(name==='Service bath and WC' || name==='Attic en suite') {
 				const profile=[[0,.12],[.30,.12],[.40,.50],[.445,.565],[.45,.595],[.422,.612],[.394,.588],[.35,.32],[.28,.20],[0,.20]];
 				const shell=new LatheGeometry(profile.map(([radius,y])=>new Vector2(radius,y)),40);
-				part(enamel,1.18,0,depth-.66,2.10,1,1,shell);
-				for(const x of [.67,1.69]) for(const z of [depth-.88,depth-.44])
+				const compact=name==='Service bath and WC';
+				const rear=depth-(compact ? .18 : 0);
+				const centre=rear-(compact ? .55 : .66);
+				const scale=compact ? .84 : 1;
+				part(enamel,1.18,0,centre,2.10,1,scale,shell);
+				for(const x of [.67,1.69]) for(const z of [centre-.22*scale,centre+.22*scale])
 					part(brass,x,.09,z,.10,.16,.09,turned);
 				for(const x of [1.04,1.25]) {
-					part(brass,x,.35,depth-.17,.032,.70,.032,turned);
-					part(brass,x,.69,depth-.27,.037,.038,.235);
-					part(enamel,x,.738,depth-.17,.09,.025,.029);
+					part(brass,x,.35,rear-.17,.032,.70,.032,turned);
+					part(brass,x,.69,rear-.27,.037,.038,.235);
+					part(enamel,x,.738,rear-.17,.09,.025,.029);
 				}
-				part(oak,.86,.615,depth-.66,.21,.018,.83);
-				placeSoap(.86,.625,depth-.66);
+				part(oak,.86,.615,centre,.21,.018,.83*scale);
+				placeSoap(.86,.625,centre);
 			}
 			// The service bath has an exterior masonry return and only two
 			// metres of depth. Keep the wash shelf inside the partition.
@@ -812,7 +817,7 @@ export function fitServiceRoom(name:string,width:number,depth:number,
 			break;
 		case 'Larders':
 			rack(width/2,depth-0.65,2.78,'preserves');
-			against(width-0.39,depth/2,-quarter,()=>bench(0,0,1.62));
+			against(width-0.52,depth/2,-quarter,()=>bench(0,0,1.62));
 			break;
 		case 'Cartway':
 			// Wheel guards keep a laden cart off the corner of the larders.
@@ -882,7 +887,7 @@ export function fitServiceRoom(name:string,width:number,depth:number,
 			part(iron,0.77,0.19,1.63,0.32,0.36,0.09);
 			part(oak,0.77,0.86,1.73,0.041,1.23,0.041,turned,0,0,0.16);
 			part(oak,0.77,1.46,1.83,0.05,0.26,0.05,turned,0,quarter);
-			for(const x of [1.65,4.05]) {
+			for(const x of [.94,3.98]) {
 				for(const side of [-1,1]) part(oak,x+side*0.61,0.56,1.95,0.07,1.12,1.28);
 				for(let j=0;j<5;j++) part(mahogany,x,0.084+j*0.17,1.35,1.23,0.16,0.069);
 				part(iron,x,0.41,1.97,1.16,0.82,1.15);

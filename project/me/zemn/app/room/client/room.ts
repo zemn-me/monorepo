@@ -227,7 +227,7 @@ export async function createReadingRoom(
 	const basket = record('basket', () => {
 		const basket = wastepaperBasket(workshop);
 		// The willow base settles into the central carpet pile.
-		basket.position.set(-0.71, 0.005, 0.29);
+		basket.position.set(-0.71, 0.011, 0.29);
 		scene.add(basket);
 		return basket;
 	});

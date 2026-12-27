@@ -150,7 +150,7 @@ export function wastepaperBasket({surface}: SceneWorkshop) {
 		for (let layer = 0; layer < scraps.count; layer++) {
 			const twist = (3 - layer) * 1.87;
 			pose.position.set(x * Math.cos(twist) - z * Math.sin(twist),
-				0.044 + layer * (y - 0.044) / 3,
+				0.098 + layer * (y - 0.098) / 3,
 				x * Math.sin(twist) + z * Math.cos(twist));
 			pose.rotation.set(tilt, phase + twist, 0.43 * tilt);
 			pose.scale.set(1 + (3 - layer) * 0.07, 0.92, 1);
