@@ -1342,6 +1342,23 @@ test('the mowing field stays open between its boundary hedges', () => {
 	});
 });
 
+test('rain wets the pasture, hedge banks, grass blades and gravel without glazing snow',()=>{
+	const {garden,scene}=plantedGarden();
+	const uniforms=['Estate pasture','Devon hedge banks','Meadow grasses','Orchard gravel walks','Verge gravel'].map(name=>{
+		const mesh=scene.getObjectByName(name) as T.Mesh<T.BufferGeometry,T.MeshLambertMaterial>;
+		const shader={...T.ShaderLib.lambert,uniforms:{}} as T.WebGLProgramParametersWithUniforms;
+		mesh.material.onBeforeCompile(shader,{} as T.WebGLRenderer);
+		expect(shader.fragmentShader).toContain('float saturation=rainWet');
+		return shader.uniforms.rainWet!;
+	});
+	const date=new Date('2026-09-04T11:00Z'),zone='Europe/London';
+	for(const sky of ['Clear','Rain','Snow','Rain','Overcast'] as const) {
+		const climate=studyClimate.state(date,{zone,season:getSeason(date,zone)},'Local',sky);
+		showClimate(garden,climate,date);
+		for(const wet of uniforms) expect(wet.value).toBe(sky==='Rain' ? climate.wet : 0);
+	}
+});
+
 test('the visible night sky lights the pasture and condenser independently of the curtains', () => {
 	const { garden, scene } = plantedGarden();
 	const dome = scene.getObjectByName('Solar sky') as T.Mesh<T.BufferGeometry,T.ShaderMaterial>;
