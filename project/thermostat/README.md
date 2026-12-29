@@ -1,13 +1,119 @@
-# Midea room temperature relay
+# Midea MAW12HV1CWT room temperature relay
 
-The Wi-Fi service sends a fresh AirGradient ONE reading directly to the
-AC every two minutes. The AC keeps its own target, operating mode and
-compressor control. The service owns Follow Me while enabled. Avoid another
-controller sending sensor readings or changing settings at the same time.
-No HomeKit access, button presses, IR emitter or inbound application port
-are required. Wi-Fi regulation on the MAW12HV1CWT remains unverified.
+Use **infrared Comfort Sense** for room readings. The AC retains control of
+power, mode, target and compressor. Its original remote switched the reported
+temperature from 19 to 20 °C and enabled Follow Me. Three LAN formats
+(`0x21`, `0x23`, `0x81`) failed in Auto and Heat and could not replace
+the remote reading during an active session. Wi-Fi still provides useful
+diagnostics. Keep the original remote available for commissioning.
 
-## Provision once
+## Bill of materials
+
+US planning prices exclude shipping and tax. Buy the first two rows for
+the bench test. Reuse the laptop, AC, original remote and home network.
+Measure the Ethernet run to the blaster location before ordering.
+
+| Qty | Part | USD | Purpose |
+| --- | --- | ---: | --- |
+| 1 | [Global Caché iTach IP2IR](https://www.jmac.com/Global_Cache_IP2IR_p/GLOBAL-CACHE-GCIP2IR.htm), standard wired kit | 99.00 | Includes wall supply, room blaster, three adhesive emitters and IR learner |
+| 1 | Cat5e or Cat6 patch cable | 5.00 | Allowance for a short run to the iTach |
+| 1 | [AirGradient ONE I-9PSL](https://www.airgradient.com/indoor/), assembled | 230.00 | Reuse if available. Includes USB cable |
+| 1 | USB-A wall adapter, 5 V, 2 A | 10.00 | Allowance for the ONE |
+| 1 | [Refurbished HP EliteDesk 800 G3 Mini](https://discountcomputerdepot.com/todays-top-deals-save-big/copy-of-hp-elitedesk-800-g3-micro-desktop-intel-core-i5-6th-gen-8gb-ram-256gb-solid-state-drive-windows-10-professional/) or equivalent with power supply | 144.98 | Optional dedicated x86-64 UEFI host with SSD and Ethernet |
+| 1 | Second Ethernet patch cable | 5.00 | Dedicated host only |
+| 1 | USB flash drive, 8 GB or larger | 8.00 | Reusable installation media for a dedicated host |
+
+**Bench test $104.** With a new powered sensor and an existing always-on
+host, budget **$344**. With all seven rows, budget **$501.98**. The complete
+installation assumes two available Ethernet ports, Wi-Fi for the sensor
+and three power outlets. No PoE injector or separate IR transmitter is needed.
+
+## Signal path and placement
+
+```text
+AirGradient ONE  ← HTTP GET every 120 s ← Go relay
+                                           │
+                                     TCP 4998 over LAN
+                                           ↓
+                                  iTach IP2IR output 3
+                                           │ 38 kHz IR
+                                           ↓
+                                   AC front receiver
+```
+
+Put the sensor at the occupied location, away from sun and vents. Place
+the blaster where it has the same clear view of the receiver as the working
+remote. Reserve both device addresses. On the trusted LAN restrict TCP 80
+on the sensor and TCP 4998 on the iTach to the relay host. Both protocols
+are unauthenticated. The relay needs no SmartHome login or inbound port.
+
+Use one of the [included outputs](https://www.globalcache.com/wp-content/uploads/2025/04/ds_itach-ip.pdf).
+Match the iTach web configuration, physical jack and relay setting.
+The relay selects a jack but does not configure its electrical mode.
+
+| Attachment | Jack | iTach mode | ITACH_OUTPUT |
+| --- | --- | --- | --- |
+| Room blaster | 3 | IR Blaster | `blaster` |
+| Adhesive emitter next to receiver | 1 | IR | `emitter` (default) |
+
+## Commission before unattended use
+
+1. Disable Comfort Sense on the original remote and put it out of sight.
+   Stop other relays. Record power, mode, fan, Eco, target, indoor reading
+   and Follow Me. Test with the AC already operating and someone present.
+2. Run the first command from the repository root for a dry run. For the
+   second, substitute the reserved address and a real whole-degree room
+   reading distinct from the AC's internal reading.
+
+   ```sh
+   ITACH_OUTPUT=blaster TRANSMIT=false ./sh/bin/go run ./project/thermostat -probe 22
+   ITACH_OUTPUT=blaster ITACH_IP=192.168.1.81 TRANSMIT=true ./sh/bin/go run ./project/thermostat -probe 22
+   ```
+
+3. An iTach acknowledgement confirms transmission only. Look for Follow Me
+   on and the reported room temperature tracking two distinct readings.
+   Observe compressor behaviour over a normal cycle. Check that settings
+   remain unchanged. If the AC ignores the signal, try the adhesive emitter
+   and use the iTach learner to compare the original remote's periodic
+   report with the generated frame. Avoid replaying a full settings command.
+4. Enable local HTTP on the ONE. Check `/measures/current` against a
+   thermometer. Start with `TRANSMIT=false`, then run the supervised relay
+   with the following environment after confirming the readings.
+
+   ```sh
+   MONITOR_IP=192.168.1.80 ITACH_IP=192.168.1.81 ITACH_OUTPUT=blaster TRANSMIT=true ./sh/bin/go run ./project/thermostat
+   ```
+
+5. Stop with Ctrl-C. Measure how long the AC takes to revert to its own
+   sensor. Repeat with sensor loss and an obstructed IR path. Verify the
+   AC stays off when off and test each intended operating mode. The relay
+   cannot see power state or actively cancel Comfort Sense. If any check
+   fails, stop transmitting and restore normal operation with the remote.
+   Do not rely on the relay for frost protection or life safety.
+
+Each cycle requests a fresh `atmpCompensated` value, accepts 5–37 °C and
+rounds to whole degrees. Failed reads skip the cycle. A frozen plausible
+reading cannot be detected. The synthesized waveform and signal-loss
+behaviour still need verification on this AC.
+
+## Deployment boundary
+
+The IR relay is available as `//project/thermostat:ir_image` for Linux
+amd64. Use the four environment variables above. For a dedicated CoreOS
+installation, stage this image separately, start in dry run and enable
+reporting only after the checks above. The current `stable` publisher and
+provisioner below still target the Wi-Fi experiment. Do not use that
+installer for the IR design or run both relays together.
+
+Protocol references include the
+[AirGradient local API](https://github.com/Open-Air-Foundation/firmware-one-openair/blob/master/docs/local-server.md),
+[Midea field layout](https://api-docs.esphome.io/midea__data_8h_source),
+[IR encoding](https://api-docs.esphome.io/midea__protocol_8cpp_source) and
+[iTach API](https://www.globalcache.com/files/docs/API-iTach.pdf).
+
+## Wi-Fi experiment
+
+### Provision once
 
 Use a dedicated **x86-64 UEFI machine** with an SSD and Ethernet. Set the
 firmware to restore power after an outage. Enable the AirGradient local
@@ -59,7 +165,7 @@ a trusted LAN. Check the sensor at its intended location away from vents.
        systemctl status zincati
        sudo podman auto-update --dry-run
 
-## Operation and recovery
+### Operation and recovery
 
 - Bazel layers the Python interpreter, locked dependencies and relay over
   a digest-pinned distroless base. Renovate can update those pins via PRs.
@@ -91,7 +197,7 @@ a trusted LAN. Check the sensor at its intended location away from vents.
   Run `sudo systemctl daemon-reload` and `sudo systemctl restart thermostat`.
   Restore the original settings and repeat both commands to resume updates.
 
-## Optional Wi-Fi probe
+### Optional Wi-Fi probe
 
 Run the [probe](wifi_probe.py) with Bazel
 from a computer on the AC's trusted LAN. No extra sensor, home hub, physical
@@ -122,7 +228,7 @@ Matching readings establish that the AC reports them. Confirm actual
 regulation and loss-of-signal behaviour separately before relying on this.
 A mismatch is inconclusive. The probe runs independently of the service.
 
-## Development
+### Development
 
     ./sh/bin/bazel test //project/thermostat/...
     ./sh/bin/bazel build //project/thermostat:image
@@ -137,59 +243,3 @@ capabilities.
 The production Pulumi stack publishes `//project/thermostat:published_image`
 using the Submit job’s short-lived GitHub token. The experimental
 `//project/thermostat:ir_image` stays local.
-
-## Optional infrared fallback
-
-The separate Go relay uses an iTach. Every
-two minutes this service reads a front-room thermometer over the LAN and sends
-the rounded Celsius reading to the AC as a Midea Follow Me infrared message.
-The only outgoing AC message is a temperature report. No mains switching,
-setpoint changes or power commands. The service has no listening port.
-
-### Prove infrared compatibility before installing
-
-This is an experimental protocol implementation. The MAW12HV1CWT remote
-lists Comfort Sense, but that does not prove that this firmware accepts the
-generic Midea frame, supports it in Auto or times out when reports stop.
-
-1. **Use the original remote first.** Select Comfort Sense with SET and OK.
-   With the remote in view of the AC, verify that changing its location
-   affects regulation in the intended mode. Check how the unit behaves
-   when it stops seeing the remote. If it fails either test, stop here.
-2. **Test the IR link before buying a host or monitor.** Connect a Global
-   Caché iTach IP2IR by Ethernet. Use a supplied stick-on emitter on output 1
-   in IR emitter mode, aimed at the AC's IR receiver. Reserve a DHCP address.
-   Disable other IR automations and keep the original remote out of view.
-   Run the following from the repo root on any laptop with the repo's Go SDK.
-   Replace the example address and reading with actual values.
-
-       TRANSMIT=true ITACH_IP=192.168.1.81 go run ./project/thermostat -probe 22
-
-   This sends one real temperature reading. Omitting TRANSMIT gives a dry
-   run. Repeat with actual readings every two minutes while observing a
-   normal heating or cooling cycle. An iTach acknowledgement proves only
-   that the emitter sent a frame. Verify the AC responds to the reported
-   temperature, preserves the target and mode, stays off when off, and
-   returns to its internal sensor when reports cease. Allow for compressor
-   protection delays. Test each intended mode separately. If any check
-   fails, leave transmission disabled. Use the original remote to restore
-   normal operation. Do not rely on this service for frost or life safety.
-3. **Add a sensor.** Use an AirGradient ONE with local HTTP access enabled,
-   Wi-Fi, a 5 V 2 A USB supply and a DHCP reservation. Place it away from
-   direct sun and vents. Check the compensated reading against a thermometer.
-
-       curl -fsS http://192.168.1.80/measures/current
-       MONITOR_IP=192.168.1.80 go run ./project/thermostat
-
-   The service expects a numeric `atmpCompensated` in degrees Celsius.
-   It skips missing, malformed, out-of-range (outside 5–37 °C) or failed
-   reads. It never reuses the last sample. The API provides no sample
-   timestamp, so a sensor returning frozen but plausible data is undetectable.
-   Keep both endpoints on a trusted LAN. Restrict access to TCP 80 on the
-   sensor and TCP 4998 on the emitter. Neither protocol authenticates peers.
-
-Protocol references include the
-[AirGradient local API](https://github.com/Open-Air-Foundation/firmware-one-openair/blob/master/docs/local-server.md),
-[Midea field layout](https://api-docs.esphome.io/midea__data_8h_source),
-[IR encoding](https://api-docs.esphome.io/midea__protocol_8cpp_source) and
-[iTach API](https://www.globalcache.com/files/docs/API-iTach.pdf).

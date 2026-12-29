@@ -57,9 +57,22 @@ func temperature(endpoint string) (float64, error) {
 	return *sample.Celsius, nil
 }
 
+// The room blaster requires connector 3. Existing installations use an
+// adhesive emitter on connector 1. The iTach configures the electrical mode.
+func connector() (string, error) {
+	switch os.Getenv("ITACH_OUTPUT") {
+	case "", "emitter":
+		return "1:1", nil
+	case "blaster":
+		return "1:3", nil
+	default:
+		return "", errors.New("ITACH_OUTPUT must be emitter or blaster")
+	}
+}
+
 // Midea Follow Me, Celsius, silent. The checksum balances the sum in
 // bit-reversed byte order. See ESPHome's midea_data.h and midea_protocol.cpp.
-func command(c float64) (string, error) {
+func command(c float64, port string) (string, error) {
 	if math.IsNaN(c) || c < 5 || c > 37 {
 		return "", fmt.Errorf("invalid room temperature %g", c)
 	}
@@ -73,7 +86,7 @@ func command(c float64) (string, error) {
 	// iTach durations are 38 kHz carrier cycles. Each 560 us tick is
 	// 21.28 cycles. Round each complete duration to the nearest cycle.
 	var s strings.Builder
-	s.WriteString("sendir,1:1,1,38000,1,1")
+	fmt.Fprintf(&s, "sendir,%s,1,38000,1,1", port)
 	for _, invert := range []byte{0, 0xff} {
 		s.WriteString(",170,170")
 		for _, b := range frame {
@@ -91,7 +104,7 @@ func command(c float64) (string, error) {
 	return s.String(), nil
 }
 
-func transmit(addr, cmd string) error {
+func transmit(addr, port, cmd string) error {
 	conn, err := net.DialTimeout("tcp", addr, 4*time.Second)
 	if err != nil {
 		return err
@@ -107,14 +120,18 @@ func transmit(addr, cmd string) error {
 	if err != nil {
 		return err
 	}
-	if ack != "completeir,1:1,1\r" {
+	if ack != "completeir,"+port+",1\r" {
 		return fmt.Errorf("unexpected iTach reply %q", ack)
 	}
 	return nil
 }
 
 func report(c float64, addr string) error {
-	cmd, err := command(c)
+	port, err := connector()
+	if err != nil {
+		return err
+	}
+	cmd, err := command(c, port)
 	if err != nil {
 		return err
 	}
@@ -122,7 +139,7 @@ func report(c float64, addr string) error {
 		log.Printf("dry run: %.1f °C, no IR sent", c)
 		return nil
 	}
-	if err := transmit(addr, cmd); err != nil {
+	if err := transmit(addr, port, cmd); err != nil {
 		return err
 	}
 	log.Printf("iTach transmitted %.0f °C", math.Round(c))
@@ -163,6 +180,9 @@ func heartbeat(url string) {
 func main() {
 	probe := flag.Float64("probe", 0, "send one test reading in Celsius, then exit")
 	flag.Parse()
+	if _, err := connector(); err != nil {
+		log.Fatal(err)
+	}
 	var addr string
 	switch os.Getenv("TRANSMIT") {
 	case "true":
