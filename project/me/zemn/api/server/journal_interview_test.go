@@ -142,6 +142,72 @@ func TestJournalInterview(t *testing.T) {
 	}
 }
 
+func TestJournalInterviewBatch(t *testing.T) {
+	s := newJournalMCPTestServer(t)
+	client := oauthTestClient(t, s)
+	form := oauthTestCodeForScope(t, s, client, strings.Repeat("x", 43), testWriteScopes)
+	tokens := oauthTestJSON(t, oauthTestRequest(s, "POST", oauthTokenPath, form.Encode(), ""), 200)
+	call := journalMCPCaller(t, journalMCPTestSession(t, s, tokens["access_token"].(string)))
+	var receipt interviewReceipt
+	call("start_interview", interviewTurn{Speaker: "user", Text: "First."}, &receipt)
+	id := receipt.ID
+	first := interviewTurn{Speaker: "interviewer", Text: "Second."}
+	second := interviewTurn{Speaker: "user", Text: "Third."}
+	batch := interviewBatch{ID: id, Number: 2, Turns: []interviewTurn{first, second}}
+	gap := batch
+	gap.Number = 3
+	if !call("append_interview_turns", gap, nil).IsError {
+		t.Fatal("accepted a gap")
+	}
+	invalid := interviewBatch{ID: id, Number: 2, Turns: []interviewTurn{first, {Speaker: "system", Text: "Invalid."}}}
+	if !call("append_interview_turns", invalid, nil).IsError {
+		t.Fatal("accepted an invalid turn")
+	}
+	var entry journalMCPEntry
+	call("get_journal_entry", journalMCPTranscriptArgs{ID: id}, &entry)
+	if len(entry.Conversation) != 1 {
+		t.Fatal("invalid batch partially saved")
+	}
+	call("append_interview_turns", batch, &receipt)
+	if receipt.NextTurn != 4 {
+		t.Fatalf("unexpected receipt: %+v", receipt)
+	}
+	call("get_journal_entry", journalMCPTranscriptArgs{ID: id}, &entry)
+	if len(entry.Conversation) != 3 || entry.Conversation[1].interviewTurn != first || entry.Conversation[2].interviewTurn != second {
+		t.Fatalf("unexpected conversation: %+v", entry.Conversation)
+	}
+	original := entry.Conversation[1].SavedAt
+	call("append_interview_turns", batch, &receipt)
+	if receipt.NextTurn != 4 {
+		t.Fatal("incorrect retry receipt")
+	}
+	conflict := interviewBatch{ID: id, Number: 3, Turns: []interviewTurn{{Speaker: "user", Text: "Changed."}, {Speaker: "interviewer", Text: "Not saved."}}}
+	if !call("append_interview_turns", conflict, nil).IsError {
+		t.Fatal("accepted conflicting replay")
+	}
+	entry = journalMCPEntry{}
+	call("get_journal_entry", journalMCPTranscriptArgs{ID: id}, &entry)
+	if len(entry.Conversation) != 3 || !entry.Conversation[1].SavedAt.Equal(original) {
+		t.Fatal("retry or conflict changed stored turns")
+	}
+	fourth := interviewTurn{Speaker: "interviewer", Text: "Fourth."}
+	call("append_interview_turns", interviewBatch{ID: id, Number: 3, Turns: []interviewTurn{second, fourth}}, &receipt)
+	if receipt.NextTurn != 5 {
+		t.Fatal("overlapping retry did not append its missing suffix")
+	}
+	entry = journalMCPEntry{}
+	call("get_journal_entry", journalMCPTranscriptArgs{ID: id}, &entry)
+	if len(entry.Conversation) != 4 || entry.Conversation[3].interviewTurn != fourth {
+		t.Fatalf("unexpected overlapping replay: %+v", entry.Conversation)
+	}
+	otherForm := oauthTestCodeForScope(t, s, client, strings.Repeat("z", 43), testWriteScopes)
+	otherTokens := oauthTestJSON(t, oauthTestRequest(s, "POST", oauthTokenPath, otherForm.Encode(), ""), 200)
+	other := journalMCPCaller(t, journalMCPTestSession(t, s, otherTokens["access_token"].(string)))
+	if !other("append_interview_turns", interviewBatch{ID: id, Number: 5, Turns: []interviewTurn{second}}, nil).IsError {
+		t.Fatal("a new grant could append to an existing transcript")
+	}
+}
+
 func TestJournalReadIncludesInterviews(t *testing.T) {
 	s := newJournalMCPTestServer(t)
 	client := oauthTestClient(t, s)
