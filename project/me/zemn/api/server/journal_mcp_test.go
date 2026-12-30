@@ -16,6 +16,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 	"github.com/go-jose/go-jose/v4/jwt"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/xeipuuv/gojsonschema"
 )
 
 func newJournalMCPTestServer(t *testing.T) *Server {
@@ -154,11 +155,29 @@ func TestJournalMCPClient(t *testing.T) {
 	if len(tools.Tools) != 8 {
 		t.Fatalf("tools: %+v", tools.Tools)
 	}
+	const wikiFields = `"id":"10000000-0000-4000-8000-000000000005","title":"Garden","kind":"subject","aliases":[]`
+	wikiOutputs := map[string]string{
+		"search_journal_wiki":   `{"pages":[{` + wikiFields + `}]}`,
+		"get_journal_wiki_page": `{` + wikiFields + `,"blocks":[]}`,
+	}
 	for _, tool := range tools.Tools {
+		if output, ok := wikiOutputs[tool.Name]; ok {
+			check, err := gojsonschema.Validate(gojsonschema.NewGoLoader(tool.OutputSchema), gojsonschema.NewStringLoader(output))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !check.Valid() {
+				t.Errorf("%s output schema rejected a wiki page: %v", tool.Name, check.Errors())
+			}
+			delete(wikiOutputs, tool.Name)
+		}
 		writes := tool.Name == "start_interview" || tool.Name == "append_interview_turn" || tool.Name == "set_interview_place"
 		if tool.Annotations == nil || tool.Annotations.ReadOnlyHint == writes {
 			t.Fatalf("incorrect read-only annotation: %s", tool.Name)
 		}
+	}
+	if len(wikiOutputs) != 0 {
+		t.Fatalf("missing wiki tools: %v", wikiOutputs)
 	}
 	call := journalMCPCaller(t, session)
 	var matches journalMCPSearchResult
