@@ -4,7 +4,7 @@ load("@aspect_rules_js//js:providers.bzl", "JsInfo")
 load("//js:rules.bzl", "js_run_binary")
 
 _EntryInfo = provider("An npm entry point and the inputs to its package manifest.", fields = ["module", "source", "template", "version"])
-_EntriesInfo = provider("Transitive npm entry points reachable from a project.", fields = ["entries"])
+_EntriesInfo = provider("Transitive npm entry points reachable from a project.", fields = ["entries", "sources"])
 
 def _entry_impl(ctx):
     return [_EntryInfo(
@@ -25,7 +25,7 @@ npm_entry = rule(
 )
 
 def _project_entries_impl(ctx):
-    return [_EntriesInfo(entries = depset([entry[_EntryInfo] for entry in ctx.attr.entries]))]
+    return [_EntriesInfo(entries = depset([entry[_EntryInfo] for entry in ctx.attr.entries]), sources = depset())]
 
 _project_entries = rule(
     implementation = _project_entries_impl,
@@ -48,12 +48,20 @@ npm_project_hint = macro(
     finalizer = True,
 )
 
-def _collect_entries(_target, ctx):
+def _collect_entries(target, ctx):
     hints = getattr(ctx.rule.attr, "aspect_hints", [])
     deps = getattr(ctx.rule.attr, "deps", [])
-    return [_EntriesInfo(entries = depset(
-        transitive = [node[_EntriesInfo].entries for node in hints + deps if _EntriesInfo in node],
-    ))]
+    inputs = [node[_EntriesInfo] for node in hints + deps if _EntriesInfo in node]
+
+    # Reuse rules_ts copies in the output tree, including generated sources.
+    sources = []
+    if hints and hasattr(target[OutputGroupInfo], "_action_inputs"):
+        paths = {file.short_path: True for file in ctx.rule.files.srcs if file.extension in ["ts", "tsx"]}
+        sources = [file for file in target[OutputGroupInfo]._action_inputs.to_list() if file.short_path in paths]
+    return [_EntriesInfo(
+        entries = depset(transitive = [info.entries for info in inputs]),
+        sources = depset(sources, transitive = [info.sources for info in inputs]),
+    )]
 
 _entries = aspect(implementation = _collect_entries, attr_aspects = ["deps"])
 
@@ -70,8 +78,17 @@ def _bundle_config_impl(ctx):
         for file in src[JsInfo].sources.to_list()
         if file.extension == "js" and file.owner.package == ctx.label.package
     ]
-    ctx.actions.write(ctx.outputs.out, json.encode({"entries": entries, "modules": modules}))
-    return [DefaultInfo(files = depset(files + [ctx.outputs.out]))]
+    sources = depset(transitive = [src[_EntriesInfo].sources for src in ctx.attr.srcs]).to_list()
+    files.extend(sources)
+    ctx.actions.write(ctx.outputs.out, json.encode({
+        "entries": entries,
+        "modules": modules,
+        "sources": {file.short_path.rsplit(".", 1)[0] + ".js": file.short_path for file in sources},
+    }))
+    return [DefaultInfo(files = depset(
+        files + [ctx.outputs.out],
+        transitive = [src[JsInfo].npm_sources for src in ctx.attr.srcs],
+    ))]
 
 _bundle_config = rule(
     implementation = _bundle_config_impl,
@@ -89,7 +106,7 @@ def npm_bundle(name, srcs, entry_point, entry):
     js_run_binary(
         name = name,
         tool = "//js/npm/bundle:bundle_bin",
-        srcs = srcs + [":" + config, "//:tsconfig"],
+        srcs = [":" + config, "//:tsconfig"],
         outs = ["bundle.meta.json"],
         out_dirs = ["bundled"],
         args = [pkg + "/" + entry_point, pkg + "/" + config + ".json", "$(rootpath //:tsconfig)"],

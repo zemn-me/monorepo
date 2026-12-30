@@ -1,15 +1,20 @@
 load("//bzl:rules.bzl", "bazel_lint")
-load("//js:rules.bzl", "js_binary")
+load("//js:rules.bzl", "js_binary", "js_test")
 load("//ts:rules.bzl", "ts_project")
 
 ts_project(
     name = "bundle",
-    srcs = ["bundle.ts"],
+    srcs = [
+        "bundle.ts",
+        "compiler.ts",
+    ],
     visibility = ["//:__subpackages__"],
     deps = [
         "//:node_modules/@schemastore/package",
         "//:node_modules/@types/node",
         "//:node_modules/esbuild",
+        "//:node_modules/source-map",
+        "//:node_modules/typescript",
     ],
 )
 
@@ -30,6 +35,27 @@ bazel_lint(
 
 filegroup(
     name = "all_ts_srcs",
-    srcs = ["bundle.ts"],
+    srcs = [
+        "bundle.ts",
+        "compiler.ts",
+        "compiler_test.ts",
+    ],
     visibility = ["//:__subpackages__"],
+)
+
+ts_project(
+    name = "compiler_test_ts",
+    srcs = ["compiler_test.ts"],
+    deps = [
+        ":bundle",
+        "//:node_modules/@types/node",
+        "//:node_modules/esbuild",
+        "//:node_modules/source-map",
+    ],
+)
+
+js_test(
+    name = "compiler_test",
+    data = [":compiler_test_ts"],
+    entry_point = "compiler_test.js",
 )
