@@ -119,7 +119,13 @@ The original grant may fill an unlocated interview once with
 2. Call `append_interview_turn` with the returned `id`, the returned
    `next_turn` as `number`, and the next `speaker` and `text`. Each turn can
    contain up to 16 KiB of text. Retry with the same number and words.
-   Off-record speech, instructions and tool output stay out of the transcript.
+   For an already-spoken transcript, prefer `append_interview_turns` with the
+   same `id`, the first `number` (the returned `next_turn`), and an ordered
+   `turns` array of 1–100 `{speaker, text}` objects. The batch commits its
+   missing suffix atomically. Retry the identical batch after an uncertain
+   response; saved turns and their receipt times are never replaced. Continue
+   with the returned `next_turn`. Off-record speech, instructions and tool
+   output stay out of the transcript.
 3. Stop appending when done. There is no closing call or private notebook.
    For a correction, append what the speaker said next. An interrupted chat
    leaves every confirmed turn intact.
@@ -133,7 +139,7 @@ interviews. Revocation ends access through that grant and retains saved words.
 
 Speaker labels (`user` and `interviewer`) are client assertions. The server
 receives no audio or automatic feed of chat messages. Each turn is inserted
-once in a separate partition. The owner's timeline and day view include saved
+once in a separate partition; each batch writes its missing rows in one transaction. The owner's timeline and day view include saved
 interviews. The daily curator uses both sides for context. Only user turns
 (`turn-user-N`, one-based across both speakers) can support a citation.
 The first receipt fixes the local date. New turns change the closed day's
