@@ -436,6 +436,149 @@ components:
           type: boolean
         minecraft:
           type: boolean
+    # MCP tools share a JSON-RPC route. These components describe their
+    # arguments and structured content independently of the transport.
+    JournalMCPQuery:
+      type: string
+      maxLength: 1000
+      description: Case-insensitive substring, up to 1000 bytes.
+    JournalMCPOffset:
+      type: integer
+      minimum: 0
+      description: Zero-based result offset, default 0.
+    JournalMCPLimit:
+      type: integer
+      minimum: 1
+      maximum: 50
+      description: Page size, default 20.
+    JournalMCPSearch:
+      type: object
+      properties:
+        query: { $ref: '#/components/schemas/JournalMCPQuery' }
+        start: { type: string, format: date-time, description: Inclusive recording time. }
+        end: { type: string, format: date-time, description: Exclusive recording time. }
+        offset: { $ref: '#/components/schemas/JournalMCPOffset' }
+        limit: { $ref: '#/components/schemas/JournalMCPLimit' }
+    JournalMCPMatches:
+      type: object
+      required: [entries]
+      properties:
+        entries:
+          type: array
+          items:
+            type: object
+            required: [id, recordedAt, title, excerpt]
+            properties:
+              id: { type: string, format: uuid }
+              recordedAt: { type: string, format: date-time }
+              title: { type: string }
+              excerpt: { type: string }
+        next_offset: { $ref: '#/components/schemas/JournalMCPOffset' }
+    JournalMCPGetEntry:
+      type: object
+      required: [id]
+      properties:
+        id: { type: string, format: uuid, description: ID returned by search_journal. }
+        offset:
+          type: integer
+          minimum: 0
+          description: For interviews only, use next_offset for the following page.
+    JournalMCPEntry:
+      type: object
+      required: [id, recordedAt, timeZone, transcript]
+      properties:
+        id: { type: string, format: uuid }
+        recordedAt: { type: string, format: date-time }
+        timeZone: { type: string }
+        title: { type: string }
+        client_id: { type: string }
+        location: { $ref: '#/components/schemas/JournalLocation' }
+        summary: { $ref: '#/components/schemas/JournalSummary' }
+        transcript:
+          type: array
+          items: { $ref: '#/components/schemas/JournalTranscriptSegment' }
+        conversation:
+          type: array
+          items:
+            type: object
+            required: [speaker, text, savedAt]
+            properties:
+              speaker: { $ref: '#/components/schemas/JournalMCPSpeaker' }
+              text: { $ref: '#/components/schemas/JournalMCPText' }
+              savedAt: { type: string, format: date-time }
+        next_offset: { $ref: '#/components/schemas/JournalMCPOffset' }
+    JournalMCPListSummaries:
+      type: object
+      properties:
+        period: { type: string, enum: [day, week, month, year, journal] }
+        offset: { $ref: '#/components/schemas/JournalMCPOffset' }
+        limit: { $ref: '#/components/schemas/JournalMCPLimit' }
+    JournalMCPSummaries:
+      type: object
+      required: [summaries]
+      properties:
+        summaries:
+          type: array
+          items: { $ref: '#/components/schemas/JournalSummary' }
+        next_offset: { $ref: '#/components/schemas/JournalMCPOffset' }
+    JournalMCPSearchWiki:
+      type: object
+      properties:
+        query: { $ref: '#/components/schemas/JournalMCPQuery' }
+        offset: { $ref: '#/components/schemas/JournalMCPOffset' }
+        limit: { $ref: '#/components/schemas/JournalMCPLimit' }
+    JournalMCPWikiResults:
+      type: object
+      required: [pages]
+      properties:
+        pages:
+          type: array
+          items: { $ref: '#/components/schemas/JournalWikiIndexEntry' }
+        next_offset: { $ref: '#/components/schemas/JournalMCPOffset' }
+    JournalMCPGetWikiPage:
+      type: object
+      required: [id]
+      properties:
+        id: { type: string, format: uuid, description: ID returned by search_journal_wiki. }
+    JournalMCPSpeaker:
+      type: string
+      enum: [user, interviewer]
+    JournalMCPText:
+      type: string
+      minLength: 1
+      maxLength: 16384
+      description: Spoken or typed words, up to 16 KiB.
+    JournalMCPStartInterview:
+      type: object
+      required: [speaker, text]
+      properties:
+        speaker: { $ref: '#/components/schemas/JournalMCPSpeaker' }
+        text: { $ref: '#/components/schemas/JournalMCPText' }
+        timeZone: { type: string, description: Current IANA time zone if known. }
+        place: { type: string, maxLength: 256, description: Optional place named by the speaker. }
+        location:
+          $ref: '#/components/schemas/JournalLocation'
+          description: Authorised current device fix only.
+    JournalMCPAppendTurn:
+      type: object
+      required: [id, number, speaker, text]
+      properties:
+        id: { type: string, format: uuid }
+        number: { type: integer, minimum: 2, maximum: 1000000 }
+        speaker: { $ref: '#/components/schemas/JournalMCPSpeaker' }
+        text: { $ref: '#/components/schemas/JournalMCPText' }
+    JournalMCPReceipt:
+      type: object
+      required: [id, next_turn]
+      properties:
+        id: { type: string, format: uuid }
+        next_turn: { type: integer, minimum: 2 }
+    JournalMCPInterviewPlace:
+      type: object
+      required: [id, place]
+      properties:
+        id: { type: string, format: uuid }
+        place: { type: string, minLength: 1, maxLength: 256 }
     JournalCitation:
       type: object
       required: [entryId, segmentId, quote]
