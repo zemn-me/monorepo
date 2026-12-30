@@ -38,7 +38,6 @@ filegroup(
     srcs = [
         "bundle.ts",
         "compiler.ts",
-        "compiler_test.ts",
     ],
     visibility = ["//:__subpackages__"],
 )
@@ -54,6 +53,8 @@ ts_project(
     ],
 )
 
+# Node runs these tests in a native ESM process for the TypeScript API.
+# gazelle:exclude compiler_test.ts
 js_test(
     name = "compiler_test",
     data = [":compiler_test_ts"],
