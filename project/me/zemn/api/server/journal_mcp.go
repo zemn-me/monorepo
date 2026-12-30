@@ -374,13 +374,27 @@ type journalWikiMCPFilter struct {
 	Offset int    `json:"offset,omitempty"`
 	Limit  int    `json:"limit,omitempty"`
 }
+
+// Keep UUIDs as strings in MCP outputs so schema inference matches their JSON encoding.
+type journalWikiMCPIndexEntry struct {
+	ID      string   `json:"id"`
+	Title   string   `json:"title"`
+	Kind    string   `json:"kind"`
+	Aliases []string `json:"aliases"`
+}
+
+type journalWikiMCPPage struct {
+	journalWikiMCPIndexEntry
+	Blocks []JournalSummaryBlock `json:"blocks"`
+}
+
 type journalWikiMCPResults struct {
-	Pages      []JournalWikiIndexEntry `json:"pages"`
-	NextOffset *int                    `json:"next_offset,omitempty"`
+	Pages      []journalWikiMCPIndexEntry `json:"pages"`
+	NextOffset *int                       `json:"next_offset,omitempty"`
 }
 
 func (s *Server) searchJournalWikiMCP(ctx context.Context, _ *mcp.CallToolRequest, args journalWikiMCPFilter) (*mcp.CallToolResult, journalWikiMCPResults, error) {
-	result := journalWikiMCPResults{Pages: []JournalWikiIndexEntry{}}
+	result := journalWikiMCPResults{Pages: []journalWikiMCPIndexEntry{}}
 	_, _, limit, err := (journalMCPFilter{Query: args.Query, Offset: args.Offset, Limit: args.Limit}).validate()
 	if err != nil {
 		return nil, result, err
@@ -395,15 +409,15 @@ func (s *Server) searchJournalWikiMCP(ctx context.Context, _ *mcp.CallToolReques
 			text += "\n" + block.Markdown
 		}
 		if strings.Contains(strings.ToLower(text), strings.ToLower(args.Query)) {
-			result.Pages = append(result.Pages, JournalWikiIndexEntry{Id: page.Id, Title: page.Title, Kind: string(page.Kind), Aliases: page.Aliases})
+			result.Pages = append(result.Pages, journalWikiMCPIndexEntry{ID: page.Id.String(), Title: page.Title, Kind: string(page.Kind), Aliases: page.Aliases})
 		}
 	}
-	sort.Slice(result.Pages, func(i, j int) bool { return result.Pages[i].Id.String() < result.Pages[j].Id.String() })
+	sort.Slice(result.Pages, func(i, j int) bool { return result.Pages[i].ID < result.Pages[j].ID })
 	result.Pages, result.NextOffset = journalMCPPage(result.Pages, args.Offset, limit)
 	return nil, result, nil
 }
-func (s *Server) getJournalWikiMCP(ctx context.Context, _ *mcp.CallToolRequest, args journalMCPEntryArgs) (*mcp.CallToolResult, JournalWikiPage, error) {
-	var result JournalWikiPage
+func (s *Server) getJournalWikiMCP(ctx context.Context, _ *mcp.CallToolRequest, args journalMCPEntryArgs) (*mcp.CallToolResult, journalWikiMCPPage, error) {
+	var result journalWikiMCPPage
 	id, err := uuid.Parse(args.ID)
 	if err != nil {
 		return nil, result, errors.New("id must be a UUID")
@@ -421,7 +435,10 @@ func (s *Server) getJournalWikiMCP(ctx context.Context, _ *mcp.CallToolRequest, 
 		return nil, result, err
 	}
 	if page, ok := response.(GetJournalWikiPageId200JSONResponse); ok {
-		return nil, JournalWikiPage{Id: page.Id, Title: page.Title, Kind: JournalWikiPageKind(page.Kind), Aliases: page.Aliases, Blocks: page.Blocks}, nil
+		return nil, journalWikiMCPPage{
+			journalWikiMCPIndexEntry: journalWikiMCPIndexEntry{ID: page.Id.String(), Title: page.Title, Kind: string(page.Kind), Aliases: page.Aliases},
+			Blocks:                   page.Blocks,
+		}, nil
 	}
 	return nil, result, errors.New("wiki page unavailable")
 }
