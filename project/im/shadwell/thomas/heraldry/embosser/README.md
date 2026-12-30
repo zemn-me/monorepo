@@ -9,7 +9,10 @@ pkg=project/im/shadwell/thomas/heraldry/embosser
 ./sh/bin/bazel build "//$pkg:engraving"
 ```
 
-In the Bazel output directory for this package, `engraving/depth-16.png` is the artwork for the engraver. Black is zero relief and white is 0.28 mm on the positive punch. The 44.2 mm measurement is across the cord. The square image includes a flat margin. Pixel centres are 0.06640625 mm apart.
+The engraving build samples the sculpture directly at 1024 × 1024. Both linear 16-bit greyscale PNGs use the same working orientation and cover 48.94140625 mm including the flat margin. Black is zero and white is 0.28 mm.
+
+- `engraving/depth-16.png` measures the positive punch. The twisted cord peaks at 0.18 mm and the rays at 0.09 mm.
+- `engraving/counterdie-depth-16.png` measures recess depth from the flat die face, including the shoulder offsets for the paper and working clearance. The image is unmirrored.
 
 `engraving/paper.png` shows the simulated impression. Open `engraving/seal.blend` to inspect the pressed sheet, the sculpture and the matched die faces. `engraving/dimensions.json` reports the paper slope and the minimum measured clearance between the tools. The two initials and the dashes from the Time Eye loading animation are editable millimetre outlines and centre lines in `seal-layout.svg`. The Blender build rounds the relief and masks it against the crest, cord and letter halos.
 

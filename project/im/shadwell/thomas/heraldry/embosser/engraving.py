@@ -16,9 +16,9 @@ import crest_model
 import tooling
 
 CREST_MM = 0.28
-RAY_MM = 0.060
+RAY_MM = 0.090
 LETTER_MM = 0.105
-CORD_MM = 0.12
+CORD_MM = 0.18
 HALO_MM = 4.7
 EDGE_MM = 0.005  # Relief threshold for measuring feature boundaries.
 SVG = "{http://www.w3.org/2000/svg}"
@@ -46,8 +46,6 @@ def crest_and_gateway():
         for name in ("Raven", "Gateway", "Wreath", "Key")
     ]
     original = np.maximum.reduce([bird, gate, wreath, key])
-    punch = circle_studies.crest_punch()
-    pad = (len(punch) - tooling.GRID) // 2
 
     def profile(surface):
         calibrated = np.rint(surface * (65535 / original.max())) / 65535
@@ -59,13 +57,17 @@ def crest_and_gateway():
     fade = np.clip((distance - 0.17) / (0.50 - 0.17), 0, 1)
     feathers = bird * (0.12 + 0.88 * fade**2 * (3 - 2 * fade))
     revised = np.maximum.reduce([feathers, gate, wreath, key])
+    # Match the workshop's float32 Blender mesh precision on the new grid.
+    baseline = profile(original)
     punch = np.clip(
-        punch + np.pad(profile(revised) - profile(original), pad), 0, CREST_MM
+        baseline.astype(np.float32).astype(float) + (profile(revised) - baseline),
+        0,
+        CREST_MM,
     )
 
-    stone = np.pad((gate > 0) | (wreath > 0), pad)
+    stone = (gate > 0) | (wreath > 0)
     under_gate = np.maximum.accumulate(stone[::-1], axis=0)[::-1]
-    tail_joint = np.pad((distance < 0.50) & (bird > 0), pad)
+    tail_joint = (distance < 0.50) & (bird > 0)
     return punch, under_gate | tail_joint
 
 
@@ -114,7 +116,7 @@ def ray_strokes(group, axis):
 
 def seal_relief(layout):
     punch, gate_clearance = crest_and_gateway()
-    axis = (np.arange(len(punch)) - len(punch) // 2) * tooling.PITCH
+    axis = (np.arange(len(punch)) - (len(punch) - 1) / 2) * tooling.PITCH
     x, y = np.meshgrid(axis, axis)
     # Centre the cord on the visible ends of the battlements.
     columns = np.flatnonzero(
@@ -162,11 +164,19 @@ def seal_relief(layout):
 
 def main(layout_file, out):
     out.mkdir(parents=True, exist_ok=True)
+    # This Blender invocation owns the finished seal. Preserve the original
+    # footprint (112 margin pixels per side) with pixel-centred sampling.
+    span = (tooling.GRID + 2 * 112) * tooling.PITCH
+    tooling.GRID = 1024
+    tooling.PITCH = span / tooling.GRID
+    tooling.FIELD_MM = (tooling.GRID - 1) * tooling.PITCH
     relief, centre, metrics = seal_relief(ElementTree.parse(layout_file).getroot())
     tooling.write_height(out / "depth-16.png", relief / CREST_MM)
     cavity, states, _ = tooling.paper_contact(
         relief, tooling.PAPER_MM, tooling.ALLOWANCE_MM
     )
+    depth = cavity - (tooling.PAPER_MM + tooling.ALLOWANCE_MM)
+    tooling.write_height(out / "counterdie-depth-16.png", depth / CREST_MM)
     mid = states[-1][1]
     slope = float(
         np.degrees(np.arctan(np.hypot(*np.gradient(mid, tooling.PITCH)))).max()

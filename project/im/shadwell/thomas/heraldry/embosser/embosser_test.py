@@ -130,12 +130,19 @@ class EmbosserTest(unittest.TestCase):
 
     def test_finished_engraving(self):
         width, height, depth, colour, samples = read_height(engraving_path)
-        self.assertEqual((width, height, depth, colour), (737, 737, 16, 0))
+        self.assertEqual((width, height, depth, colour), (1024, 1024, 16, 0))
         self.assertEqual((min(samples), max(samples)), (0, 65535))
+        negative = read_height(counterdie_path)
+        self.assertEqual(negative[:4], (width, height, depth, colour))
+        cavity = negative[-1]
+        self.assertEqual((min(cavity), max(cavity)), (0, 65535))
+        self.assertTrue(all(c >= p for c, p in zip(cavity, samples)))
+        self.assertNotEqual(cavity, samples)
         info = json.loads(engraving_dimensions.read_text())
         self.assertAlmostEqual(info["outer_cord_diameter_mm"], 44.2, delta=0.1)
-        self.assertAlmostEqual(info["ray_relief_mm"], 0.060, delta=0.001)
+        self.assertAlmostEqual(info["ray_relief_mm"], 0.090, delta=0.001)
         pitch = info["grid_pitch_mm"]
+        self.assertAlmostEqual(width * pitch, 48.94140625)
         peak = info["peak_relief_mm"]
 
         def relief(x, y):
@@ -147,8 +154,8 @@ class EmbosserTest(unittest.TestCase):
         for x, y, expected in [
             (-15.01, 1.79, 0.105),
             (14.61, 1.20, 0.105),
-            (2.66, 15.14, 0.035),
-            (1.59, -21.12, 0.120),
+            (2.66, 15.14, 0.052),
+            (1.59, -21.12, 0.180),
         ]:
             self.assertAlmostEqual(relief(x, y), expected, delta=0.003)
         # The five individually cleared ray ends, the portal and the paper below it.
@@ -186,6 +193,7 @@ if __name__ == "__main__":
         blender,
         projection_test,
         build_script,
+        counterdie_path,
         engraving_path,
         engraving_dimensions,
     ) = [Path(files.Rlocation(p)) for p in sys.argv[1:]]

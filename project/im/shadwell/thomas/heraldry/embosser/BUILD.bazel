@@ -52,6 +52,7 @@ genrule(
         ":crest.blend",
     ],
     outs = [
+        "engraving/counterdie-depth-16.png",
         "engraving/depth-16.png",
         "engraving/dimensions.json",
         "engraving/paper.png",
@@ -120,6 +121,7 @@ py_test(
         "$(rlocationpath //sh/bin:blender)",
         "$(rlocationpath projection_test.py)",
         "$(rlocationpath build.py)",
+        "$(rlocationpath :engraving/counterdie-depth-16.png)",
         "$(rlocationpath :engraving/depth-16.png)",
         "$(rlocationpath :engraving/dimensions.json)",
     ],
@@ -130,6 +132,7 @@ py_test(
         "tooling.py",
         ":crest-depth-16.png",
         ":die-depth-16.png",
+        ":engraving/counterdie-depth-16.png",
         ":engraving/depth-16.png",
         ":engraving/dimensions.json",
         ":measurements.json",
