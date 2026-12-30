@@ -31,7 +31,7 @@ Open by asking how my day went. Let me tell the story before reflecting on it or
 
 Before starting, use my current IANA time zone if known. With my permission, obtain a current device location with accuracy and capture time. If unavailable, ask once where I am (a town is enough). Pass the place or fix to start_interview. Never guess coordinates, infer from past entries or insist if I decline. Save only words actually exchanged, after they are spoken.
 
-Please save both sides of this interview in my journal.`
+When the original time of a turn is known, supply it as modelTime; leave it absent rather than guessing. Save both sides of this interview in my journal.`
 
 func (s *Server) addInterviewTools(server *mcp.Server) {
 	server.AddPrompt(&mcp.Prompt{
@@ -47,8 +47,12 @@ func (s *Server) addInterviewTools(server *mcp.Server) {
 	}, s.startInterview)
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "append_interview_turn", Annotations: &mcp.ToolAnnotations{DestructiveHint: ptr(false), IdempotentHint: true, OpenWorldHint: ptr(false)},
-		Description: "Save the next on-record utterance verbatim using the returned id and next_turn as number. Omit off-record speech and tool output. Retry with the identical number and words. Stop appending when done.",
+		Description: "Save the next on-record utterance verbatim using the returned id and next_turn as number. Omit off-record speech and tool output. Retry with the identical number, speaker, words and modelTime (including omission). Stop appending when done.",
 	}, s.appendInterviewTurn)
+	mcp.AddTool(server, &mcp.Tool{
+		Name: "set_interview_turn_time", Annotations: &mcp.ToolAnnotations{DestructiveHint: ptr(false), IdempotentHint: true, OpenWorldHint: ptr(false)},
+		Description: "Fill a missing model-supplied original utterance time once. Only the original grant may do this. Never guess timestamps; server save time remains unchanged.",
+	}, s.setInterviewTurnTime)
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "set_interview_place", Annotations: &mcp.ToolAnnotations{DestructiveHint: ptr(false), IdempotentHint: true, OpenWorldHint: ptr(false)},
 		Description: "Fill a missing interview place once with a place confirmed by the speaker. Only the original grant may do this. Never infer a place from diary text.",
@@ -72,20 +76,86 @@ type interviewTurn struct {
 
 type recordedInterviewTurn struct {
 	interviewTurn
-	SavedAt time.Time `json:"savedAt"`
+	SavedAt   time.Time  `json:"savedAt"`
+	ModelTime *time.Time `json:"modelTime,omitempty"`
 }
 
 type interviewStart struct {
 	interviewTurn
-	TimeZone string           `json:"timeZone,omitempty" jsonschema:"Current IANA time zone if known"`
-	Place    string           `json:"place,omitempty" jsonschema:"Optional place named by the speaker"`
-	Location *JournalLocation `json:"location,omitempty" jsonschema:"Authorised current device fix only"`
+	ModelTime *time.Time       `json:"modelTime,omitempty" jsonschema:"Original utterance time if known (RFC3339); not the submission time"`
+	TimeZone  string           `json:"timeZone,omitempty" jsonschema:"Current IANA time zone if known"`
+	Place     string           `json:"place,omitempty" jsonschema:"Optional place named by the speaker"`
+	Location  *JournalLocation `json:"location,omitempty" jsonschema:"Authorised current device fix only"`
 }
 
 type interviewAppend struct {
-	ID     string `json:"id"`
-	Number int    `json:"number"`
+	ID        string     `json:"id"`
+	Number    int        `json:"number"`
+	ModelTime *time.Time `json:"modelTime,omitempty" jsonschema:"Original utterance time if known (RFC3339); not the submission time"`
 	interviewTurn
+}
+
+type interviewTurnTime struct {
+	ID        string    `json:"id"`
+	Number    int       `json:"number"`
+	ModelTime time.Time `json:"modelTime" jsonschema:"Original utterance time (RFC3339)"`
+}
+
+func validInterviewModelTime(t *time.Time, receipt time.Time) bool {
+	if t == nil {
+		return true
+	}
+	if t.IsZero() || t.After(receipt.Add(time.Minute)) {
+		return false
+	}
+	// The JSON decoder accepts some offsets its encoder cannot emit.
+	// Reject those before writing data that a later read cannot encode.
+	_, err := t.MarshalJSON()
+	return err == nil
+}
+
+func equalInterviewModelTime(a, b *time.Time) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return a.Equal(*b)
+}
+
+// A metadata row immediately after its numbered turn fills an absent time
+// without modifying either the original words or the server's receipt.
+func (s *Server) setInterviewTurnTime(ctx context.Context, _ *mcp.CallToolRequest, args interviewTurnTime) (*mcp.CallToolResult, interviewTurnTime, error) {
+	writer, ok := interviewPermission(ctx)
+	subject, err := journalSubject(ctx)
+	id, parseErr := uuid.Parse(args.ID)
+	if !ok || err != nil || parseErr != nil || id.String() != args.ID || args.Number < 1 || args.Number > 1_000_000 || args.ModelTime.IsZero() {
+		return nil, interviewTurnTime{}, errors.New("expected an authorised interview turn and original time")
+	}
+	key := fmt.Sprintf("TURN#%s#%07d", args.ID, args.Number)
+	out, err := s.ddb.GetItem(ctx, &dynamodb.GetItemInput{
+		TableName: &s.journalTableName, ConsistentRead: aws.Bool(true), Key: interviewKey(subject, key),
+	})
+	var row storedInterviewTurn
+	if err != nil || attributevalue.UnmarshalMap(out.Item, &row) != nil || row.Writer != writer || row.Turn.Speaker == "" {
+		return nil, interviewTurnTime{}, errors.New("interview turn unavailable")
+	}
+	if !validInterviewModelTime(&args.ModelTime, row.SavedAt) {
+		return nil, interviewTurnTime{}, errors.New("invalid original utterance time")
+	}
+	if row.ModelTime != nil {
+		if row.ModelTime.Equal(args.ModelTime) {
+			return nil, args, nil
+		}
+		return nil, interviewTurnTime{}, errors.New("saved interview time cannot be changed")
+	}
+	item, err := attributevalue.MarshalMap(storedInterviewTurn{ConversationID: args.ID, Writer: writer, ModelTime: &args.ModelTime, TimeTurn: args.Number})
+	if err != nil {
+		return nil, interviewTurnTime{}, errInterviewStorage
+	}
+	maps.Copy(item, interviewKey(subject, key+"#TIME"))
+	if err := s.putInterviewRow(ctx, item); err != nil {
+		return nil, interviewTurnTime{}, err
+	}
+	return nil, args, nil
 }
 
 type interviewPlace struct {
@@ -131,10 +201,12 @@ type interviewReceipt struct {
 }
 
 // The OAuth grant identifies the writer across token rotations. Neither it
-// nor the timestamp is supplied by the model. Never expose the grant in reads.
+// nor the receipt timestamp is supplied by the model. Never expose the grant in reads.
 type storedInterviewTurn struct {
 	ConversationID string
 	SavedAt        time.Time
+	ModelTime      *time.Time
+	TimeTurn       int
 	Writer         interviewAccess
 	Turn           interviewTurn
 	TimeZone       string
@@ -175,7 +247,7 @@ func (s *Server) startInterview(ctx context.Context, _ *mcp.CallToolRequest, fir
 			return nil, interviewReceipt{}, errors.New("expected a valid current location fix")
 		}
 	}
-	return s.writeInterviewTurn(ctx, interviewAppend{ID: uuid.NewString(), Number: 1, interviewTurn: first.interviewTurn}, first)
+	return s.writeInterviewTurn(ctx, interviewAppend{ID: uuid.NewString(), Number: 1, ModelTime: first.ModelTime, interviewTurn: first.interviewTurn}, first)
 }
 
 func (s *Server) appendInterviewTurn(ctx context.Context, _ *mcp.CallToolRequest, args interviewAppend) (*mcp.CallToolResult, interviewReceipt, error) {
@@ -199,6 +271,9 @@ func (s *Server) writeInterviewTurn(ctx context.Context, args interviewAppend, s
 	if (args.Speaker != "user" && args.Speaker != "interviewer") || strings.TrimSpace(args.Text) == "" || len(args.Text) > 16*1024 {
 		return nil, empty, errors.New("expected user or interviewer and a nonblank turn up to 16 KiB")
 	}
+	if !validInterviewModelTime(args.ModelTime, time.Now()) {
+		return nil, empty, errors.New("invalid original utterance time")
+	}
 	key := func(number int) map[string]types.AttributeValue {
 		return interviewKey(subject, fmt.Sprintf("TURN#%s#%07d", args.ID, number))
 	}
@@ -214,7 +289,7 @@ func (s *Server) writeInterviewTurn(ctx context.Context, args interviewAppend, s
 			return nil, empty, errors.New("no preceding turn for this connection")
 		}
 	}
-	row := storedInterviewTurn{ConversationID: args.ID, SavedAt: time.Now().UTC(), Writer: writer, Turn: args.interviewTurn, TimeZone: start.TimeZone, Place: start.Place, Location: start.Location}
+	row := storedInterviewTurn{ConversationID: args.ID, SavedAt: time.Now().UTC(), ModelTime: args.ModelTime, Writer: writer, Turn: args.interviewTurn, TimeZone: start.TimeZone, Place: start.Place, Location: start.Location}
 	item, err := attributevalue.MarshalMap(row)
 	if err != nil {
 		return nil, empty, errInterviewStorage
@@ -234,7 +309,8 @@ func (s *Server) putInterviewRow(ctx context.Context, item map[string]types.Attr
 	if errors.As(err, &conflict) {
 		var original, requested storedInterviewTurn
 		if attributevalue.UnmarshalMap(conflict.Item, &original) != nil || attributevalue.UnmarshalMap(item, &requested) != nil ||
-			original.Writer != requested.Writer || original.Turn != requested.Turn || original.Place != requested.Place {
+			original.Writer != requested.Writer || original.Turn != requested.Turn || original.Place != requested.Place ||
+			original.TimeTurn != requested.TimeTurn || !equalInterviewModelTime(original.ModelTime, requested.ModelTime) {
 			return errors.New("saved interview data cannot be changed")
 		}
 	} else if err != nil {
@@ -277,6 +353,10 @@ func (s *Server) queryInterviews(ctx context.Context, subject, id, client string
 			}
 			entry, found := results[row.ConversationID]
 			if row.Turn.Speaker == "" {
+				if found && row.TimeTurn > 0 && row.TimeTurn == len(entry.Conversation) && entry.Conversation[row.TimeTurn-1].ModelTime == nil {
+					entry.Conversation[row.TimeTurn-1].ModelTime = row.ModelTime
+					results[row.ConversationID] = entry
+				}
 				if found && row.Place != "" {
 					entry.Title = ptr("Interview · " + row.Place)
 					results[row.ConversationID] = entry
@@ -294,7 +374,7 @@ func (s *Server) queryInterviews(ctx context.Context, subject, id, client string
 				}
 				entry = journalMCPEntry{ID: row.ConversationID, Title: &title, RecordedAt: row.SavedAt, TimeZone: zone, ClientID: row.Writer.ClientID, Transcript: []JournalTranscriptSegment{}, Location: row.Location}
 			}
-			entry.Conversation = append(entry.Conversation, recordedInterviewTurn{interviewTurn: row.Turn, SavedAt: row.SavedAt})
+			entry.Conversation = append(entry.Conversation, recordedInterviewTurn{interviewTurn: row.Turn, SavedAt: row.SavedAt, ModelTime: row.ModelTime})
 			results[entry.ID] = entry
 		}
 		if len(out.LastEvaluatedKey) == 0 {
@@ -315,7 +395,7 @@ func (e journalMCPEntry) interviewRecord(subject string) JournalStoredRecord {
 	}
 	for i, turn := range e.Conversation {
 		entry.Transcript = append(entry.Transcript, JournalTranscriptSegment{
-			Id: fmt.Sprintf("turn-%s-%d", turn.Speaker, i+1), Text: turn.Text, SavedAt: &turn.SavedAt,
+			Id: fmt.Sprintf("turn-%s-%d", turn.Speaker, i+1), Text: turn.Text, SavedAt: &turn.SavedAt, ModelTime: turn.ModelTime,
 		})
 	}
 	return JournalStoredRecord{Id: subject, When: "INTERVIEW#" + e.ID, Kind: JournalStoredRecordKindEntry, Entry: entry}

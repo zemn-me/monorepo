@@ -697,9 +697,14 @@ function InterviewTranscript({ entry }: { readonly entry: JournalEntry }) {
 					<strong>
 						{interviewTurnLabel(turn.id) ? 'You' : 'Interviewer'}
 					</strong>{' '}
+					{turn.modelTime && (
+						<time dateTime={turn.modelTime}>
+							Reported {turnTime.format(new Date(turn.modelTime))}{' '}
+						</time>
+					)}
 					{turn.savedAt && (
 						<time dateTime={turn.savedAt}>
-							{turnTime.format(new Date(turn.savedAt))}{' '}
+							Saved {turnTime.format(new Date(turn.savedAt))}{' '}
 						</time>
 					)}
 					{turn.text}
