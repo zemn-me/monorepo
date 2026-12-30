@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import { build } from 'esbuild';
 import { SourceMapConsumer } from 'source-map';
 
+import { closurePlugin } from './closure.js';
 import { compile } from './compiler.js';
 
 const dir = mkdtempSync(
@@ -200,4 +201,74 @@ eval("record.value = 2");
 export const read = () => record.value;
 `);
 	assert.match(dynamic, /=> record\.value/);
+});
+
+test('runs ADVANCED on a typed graph and keeps the external API intact', async () => {
+	const entry = join(dir, 'entry.ts');
+	const other = join(dir, 'counter.ts');
+	writeFileSync(
+		other,
+		`
+export class Counter {
+	private internalCounterValue = 0;
+	increment(amount:number){ return this.internalCounterValue += amount; }
+	private unreachableMethod(){ return 'UNREACHABLE_SENTINEL'; }
+}
+export const unused = () => 'DEAD_EXPORT_SENTINEL';
+`
+	);
+	writeFileSync(
+		entry,
+		`
+import {Counter} from './counter.js';
+const counter = new Counter();
+const options = {step: 3} satisfies Record<string, number>;
+export function increase(input: {publicStep?: number}) {
+  return {publicTotal: counter.increment(input.publicStep ?? options.step)};
+}
+export {increase as alias};
+export function factory<T>(items:T[]) { return () => items[0]; }
+`
+	);
+	const properties = new Set<string>();
+	const emitted = await compile([entry], config, properties);
+	assert.match(emitted.get(entry)!, /@param \{!Array<T>\} items/);
+	assert.ok(properties.has('publicStep'));
+	assert.ok(!properties.has('internalCounterValue'));
+	const options = {
+		bundle: true,
+		format: 'esm',
+		write: false,
+		metafile: true,
+	} as const;
+	const graph = await build({ ...options, entryPoints: [entry] });
+	const result = await build({
+		...options,
+		entryPoints: [entry],
+		plugins: [closurePlugin(graph.metafile, {}, emitted, properties)],
+	});
+	const js = result.outputFiles[0]!.text;
+	assert.doesNotMatch(
+		js,
+		/DEAD_EXPORT_SENTINEL|UNREACHABLE_SENTINEL|internalCounterValue/
+	);
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.equal(mod.increase, mod.alias);
+	assert.deepEqual(mod.increase({ publicStep: 7 }), { publicTotal: 7 });
+	assert.deepEqual(mod.increase({}), { publicTotal: 10 });
+	assert.equal(mod.factory([42])(), 42);
+});
+
+test('rejects snapshotting live ESM exports', async () => {
+	const file = join(dir, 'live.ts');
+	writeFileSync(
+		file,
+		'export let current = 0; export function next(){ current++; }'
+	);
+	await assert.rejects(
+		compile([file], config, new Set()),
+		/mutable export current/
+	);
 });

@@ -432,6 +432,9 @@ importers:
       esbuild-css-modules-plugin:
         specifier: 3.1.5
         version: 3.1.5(esbuild@0.28.2)
+      google-closure-compiler:
+        specifier: 20261216.0.0
+        version: 20261216.0.0
       grunt-cli:
         specifier: 1.5.0
         version: 1.5.0
@@ -4801,6 +4804,10 @@ packages:
   clone-response@1.0.3:
     resolution: {integrity: sha512-ROoL94jJH2dUVML2Y/5PEDNaSHgeOdSDicUyS7izcF63G6sTc/FTjLub4b8Il9S8S0beOfYt0TaA5qvFK+w0wA==}
 
+  clone@2.1.2:
+    resolution: {integrity: sha512-3Pe/CF1Nn94hyhIYpjtiLhdCoEoz0DqQ+988E9gmeEdQZlojxnOb74wctFyuwWQHzqyf9X7C7MG8juUpqBJT8w==}
+    engines: {node: '>=0.8'}
+
   co@4.6.0:
     resolution: {integrity: sha512-QVb0dM5HvG+uaxitm8wONl7jltx8dqhfU33DcqtOZcLSVIKSDDLDi7+0LbAKiyI8hD9u42m2YxXSkMGWThaecQ==}
     engines: {iojs: '>= 1.0.0', node: '>= 0.12.0'}
@@ -5776,6 +5783,34 @@ packages:
   google-auth-library@11.4.1:
     resolution: {integrity: sha512-PendZ+c9zzT1LeDURlleb9yzRsuPQbettzSNd5xZlsNPPOG774NVQhWBwa3gMBmUk0w9L9SHGVYqgj2Ed/lB+g==}
     engines: {node: '>=22'}
+
+  google-closure-compiler-java@20261216.0.0:
+    resolution: {integrity: sha512-az2IwcFgA9iqMxGJJXXIDnxcxUHhr6IG9Gfn6M9w7BcvudSKx5shS9Aas+w8u4xn5FdgaASXHDgRMi1YKdp1Jw==}
+
+  google-closure-compiler-linux-arm64@20261216.0.0:
+    resolution: {integrity: sha512-tTItnOCLpMleztABDLhynsY6C32rT1VXNmMxvXqwO3wzBDw+34pu7DDkxvEKodVb7P4F6eyca3HXnGoCxsS2Ig==}
+    cpu: [arm64]
+    os: [linux]
+
+  google-closure-compiler-linux@20261216.0.0:
+    resolution: {integrity: sha512-qpM9wcz1S8DEI9hjYwIUhWyvHtPx1aak6LGbu+bQkTfv/kxeStouBxugcwUXo5t9jLXrq2kyWc5HH8AWYRrxLA==}
+    cpu: [x32, x64]
+    os: [linux]
+
+  google-closure-compiler-macos@20261216.0.0:
+    resolution: {integrity: sha512-uXJbZEYV+2pZiS1ZGKSngh6aztuVYp1UrLKn4rvLN1lFeHanwmD8o+3p5ofqD9k8OC8kEuG8x3XCnk68NLWkOQ==}
+    cpu: [arm64]
+    os: [darwin]
+
+  google-closure-compiler-windows@20261216.0.0:
+    resolution: {integrity: sha512-Gj6wBuo++o7bd0blBWzoeIiGKWvggI4zPjYNAyXAjFHJbY+iJeFPMTyScSH4Zr6JQ10Kk1fkY/NS6qmLJOGvhw==}
+    cpu: [x32, x64]
+    os: [win32]
+
+  google-closure-compiler@20261216.0.0:
+    resolution: {integrity: sha512-XNI80Njsg7ez7r2Ay+r8fvETf0Umwey9gwICOFvaJvS+onAc/uCCgXSmJPC4M02zuy/TmnT319w4UNEjqR5PRA==}
+    engines: {node: '>=18'}
+    hasBin: true
 
   google-logging-utils@1.1.3:
     resolution: {integrity: sha512-eAmLkjDjAFCVXg7A1unxHsLf961m6y17QFqXqAXGj/gVkKFrEICfStRfwUlGNfeCEjNRa32JEWOUTlYXPyyKvA==}
@@ -7508,6 +7543,7 @@ packages:
 
   openapi-typescript@7.13.0:
     resolution: {integrity: sha512-EFP392gcqXS7ntPvbhBzbF8TyBA+baIYEm791Hy5YkjDYKTnk/Tn5OQeKm5BIZvJihpp8Zzr4hzx0Irde1LNGQ==}
+    deprecated: openapi-typescript is in maintenance mode, and will not be getting any new updates or security fixes. please move to an alternative package.
     hasBin: true
     peerDependencies:
       typescript: ^5.x
@@ -8067,10 +8103,17 @@ packages:
   remove-accents@0.5.0:
     resolution: {integrity: sha512-8g3/Otx1eJaVD12e31UbJj1YzdtVvzH85HV7t+9MJYk/u3XmkOUJ5Ys9wQrf9PCPK8+xn4ymzqYCiZl6QWKn+A==}
 
+  remove-trailing-separator@1.1.0:
+    resolution: {integrity: sha512-/hS+Y0u3aOfIETiaiirUFwDBDzmXPvO+jAfKTitUngIPzdKc6Z0LoFjM/CK5PL4C+eKwHohlHAb6H0VFfmmUsw==}
+
   renovate@45.49.8:
     resolution: {integrity: sha512-s+Y/Qe7qFSjjqjdnj5CdfK8tawtXtuFRRSpmiT62W15brq/smi66KCqDO6RZ5CE0f2RGr+NgY8SyqDoRfeeDdw==}
     engines: {node: ^24.22.3 || ^26.13.1, pnpm: ^11.0.0}
     hasBin: true
+
+  replace-ext@2.0.0:
+    resolution: {integrity: sha512-UszKE5KVK6JvyD92nzMn9cDapSk6w/CaFZ96CnmDMUqH9oowfxF/ZjRITD25H4DnOQClLA4/j7jLGXXLVKxAug==}
+    engines: {node: '>= 10'}
 
   require-directory@2.1.1:
     resolution: {integrity: sha512-fGxEI7+wsG9xrvdjsrlmL22OMTTiHRwAMroiEeMgq8gzoLC/PQr7RsRDSTLUg/bZAZtF+TVIkHc6/4RIKrui+Q==}
@@ -8665,6 +8708,9 @@ packages:
     resolution: {integrity: sha512-Plyss5boVYRxjz6MJKWsEvXdCsIHqIheY/E/ZqbNIbsPhh0IBIvfumnSHzjeZT3tNV3k5+37+YR5sGoFi9ZIBg==}
     engines: {node: '>=22'}
 
+  teex@1.0.1:
+    resolution: {integrity: sha512-eYE6iEI62Ni1H8oIa7KlDU6uQBtqr4Eajni3wX7rpfXD8ysFx8z0+dri+KWEPWpBsxXfxu58x/0jvTVT1ekOSg==}
+
   temporal-polyfill@1.0.9:
     resolution: {integrity: sha512-DPZZyb4Q8fwVUtWCN0Ugj4ZEHC0BfNHJxqRkNKpCSC9A0m7KowVRBz6mq8SjVvafMG+f7y8uioOICCNmj+j84Q==}
 
@@ -9029,6 +9075,13 @@ packages:
 
   vfile@6.0.3:
     resolution: {integrity: sha512-KzIbH/9tXat2u30jf+smMwFCsno4wHVdNmzFyL+T/L3UGqqk6JKfVqOFOZEpZSHADH1k40ab6NUIXZq422ov3Q==}
+
+  vinyl-sourcemaps-apply@0.2.1:
+    resolution: {integrity: sha512-+oDh3KYZBoZC8hfocrbrxbLUeaYtQK7J5WU5Br9VqWqmCll3tFJqKp97GC9GmMsVIL0qnx2DgEDVxdo5EZ5sSw==}
+
+  vinyl@3.0.1:
+    resolution: {integrity: sha512-0QwqXteBNXgnLCdWdvPQBX6FXRHtIH3VhJPTd5Lwn28tJXc34YqSCWUmkOvtJHBmB3gGoPtrOKk3Ts8/kEZ9aA==}
+    engines: {node: '>=10.13.0'}
 
   vite@8.4.5:
     resolution: {integrity: sha512-D1pBGmAqvuYEVw9z3VK+O6fJfBwr5/C8DFo7oTls79y0gf3lLyXI1zGn8T1mQMenZtdcSPtsB6ag0VsX3sLAhA==}
@@ -13861,6 +13914,8 @@ snapshots:
     dependencies:
       mimic-response: 1.0.1
 
+  clone@2.1.2: {}
+
   co@4.6.0: {}
 
   collapse-white-space@2.1.0: {}
@@ -14901,6 +14956,36 @@ snapshots:
       jws: 4.0.1
     transitivePeerDependencies:
       - supports-color
+
+  google-closure-compiler-java@20261216.0.0: {}
+
+  google-closure-compiler-linux-arm64@20261216.0.0:
+    optional: true
+
+  google-closure-compiler-linux@20261216.0.0:
+    optional: true
+
+  google-closure-compiler-macos@20261216.0.0:
+    optional: true
+
+  google-closure-compiler-windows@20261216.0.0:
+    optional: true
+
+  google-closure-compiler@20261216.0.0:
+    dependencies:
+      chalk: 4.1.2
+      google-closure-compiler-java: 20261216.0.0
+      minimist: 1.2.8
+      vinyl: 3.0.1
+      vinyl-sourcemaps-apply: 0.2.1
+    optionalDependencies:
+      google-closure-compiler-linux: 20261216.0.0
+      google-closure-compiler-linux-arm64: 20261216.0.0
+      google-closure-compiler-macos: 20261216.0.0
+      google-closure-compiler-windows: 20261216.0.0
+    transitivePeerDependencies:
+      - bare-abort-controller
+      - react-native-b4a
 
   google-logging-utils@1.1.3: {}
 
@@ -17765,6 +17850,8 @@ snapshots:
 
   remove-accents@0.5.0: {}
 
+  remove-trailing-separator@1.1.0: {}
+
   renovate@45.49.8(typanion@3.14.0):
     dependencies:
       '@aws-sdk/client-codecommit': 3.1176.0
@@ -17897,6 +17984,8 @@ snapshots:
       - '@openpgp/web-stream-tools'
       - supports-color
       - typanion
+
+  replace-ext@2.0.0: {}
 
   require-directory@2.1.1: {}
 
@@ -18555,6 +18644,13 @@ snapshots:
 
   tar@8.1.9: {}
 
+  teex@1.0.1:
+    dependencies:
+      streamx: 2.28.1
+    transitivePeerDependencies:
+      - bare-abort-controller
+      - react-native-b4a
+
   temporal-polyfill@1.0.9:
     dependencies:
       temporal-spec: 1.0.1
@@ -18944,6 +19040,20 @@ snapshots:
     dependencies:
       '@types/unist': 3.0.3
       vfile-message: 4.0.3
+
+  vinyl-sourcemaps-apply@0.2.1:
+    dependencies:
+      source-map: 0.5.7
+
+  vinyl@3.0.1:
+    dependencies:
+      clone: 2.1.2
+      remove-trailing-separator: 1.1.0
+      replace-ext: 2.0.0
+      teex: 1.0.1
+    transitivePeerDependencies:
+      - bare-abort-controller
+      - react-native-b4a
 
   vite@8.4.5(@types/node@26.6.12)(esbuild@0.28.2)(terser@5.51.2)(yaml@2.9.1):
     dependencies:

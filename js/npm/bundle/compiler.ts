@@ -8,7 +8,9 @@ import {
 	isArrowFunction,
 	isAsExpression,
 	isBinaryExpression,
+	isBindingElement,
 	isCallExpression,
+	isClassDeclaration,
 	isConditionalExpression,
 	isEmptyStatement,
 	isExportDeclaration,
@@ -18,11 +20,16 @@ import {
 	isImportDeclaration,
 	isImportSpecifier,
 	isInterfaceDeclaration,
+	isMethodDeclaration,
+	isMethodSignatureDeclaration,
 	isNumericLiteral,
 	isObjectLiteralExpression,
 	isPropertyAccessExpression,
 	isPropertyAssignment,
+	isPropertyDeclaration,
+	isPropertySignatureDeclaration,
 	isReturnStatement,
+	isShorthandPropertyAssignment,
 	isSpreadElement,
 	isStringLiteral,
 	isTypeAliasDeclaration,
@@ -40,18 +47,159 @@ import {
 	type Diagnostic,
 	formatDiagnostics,
 	type Program,
-	type Symbol as TsSymbol,
+	SignatureKind,
 	SymbolFlags,
+	type Symbol as TsSymbol,
 	type Type,
 	TypeFlags,
 } from 'typescript/sync';
 
-function closureType(type: Type) {
+function closureType(
+	type: Type,
+	checker: Checker,
+	templates: readonly string[],
+	source: SourceFile,
+	depth = 0
+): string {
 	if (type.flags & TypeFlags.NumberLike) return 'number';
 	if (type.flags & TypeFlags.StringLike) return 'string';
 	if (type.flags & TypeFlags.BooleanLike) return 'boolean';
 	if (type.flags & TypeFlags.Void) return 'void';
+	if (type.flags & TypeFlags.Undefined) return 'undefined';
+	if (type.flags & TypeFlags.Null) return 'null';
+	if (type.flags & TypeFlags.BigIntLike) return 'bigint';
+	if (type.isTypeParameter()) {
+		const name = type.getSymbol()?.name;
+		return name && templates.includes(name) ? name : '?';
+	}
+	if (depth >= 3) return '?';
+	const nested = (t: Type) =>
+		closureType(t, checker, templates, source, depth + 1);
+	if (type.isUnionType()) {
+		const members = new Set(type.getTypes().map(nested));
+		if (members.has('?')) return '?';
+		return members.size === 1
+			? [...members][0]!
+			: '(' + [...members].join('|') + ')';
+	}
+	if (type.isTypeReference()) {
+		if (type.isTupleType()) return '!Array<?>';
+		const name = type.getSymbol()?.name;
+		if (
+			name &&
+			['Array', 'ReadonlyArray', 'Promise', 'Set', 'Map'].includes(name)
+		) {
+			const args = checker.getTypeArguments(type).map(nested);
+			return (
+				'!' +
+				(name === 'ReadonlyArray' ? 'Array' : name) +
+				'<' +
+				args.join(',') +
+				'>'
+			);
+		}
+	}
+	if (type.isObjectType()) {
+		const symbol = type.getSymbol();
+		const declaration = symbol?.declarations?.[0]?.resolve();
+		if (
+			declaration &&
+			isClassDeclaration(declaration) &&
+			declaration.parent === source &&
+			declaration.name &&
+			type.isClassOrInterface()
+		) {
+			return '!' + declaration.name.text;
+		}
+		const signatures = checker.getSignaturesOfType(
+			type,
+			SignatureKind.Call
+		);
+		if (signatures.length === 1) {
+			const sig = signatures[0]!;
+			const params = sig
+				.getParameters()
+				.map(p => nested(checker.getTypeOfSymbol(p)));
+			return (
+				'function(' +
+				params.join(',') +
+				'): ' +
+				nested(checker.getReturnTypeOfSignature(sig))
+			);
+		}
+		if (
+			declaration &&
+			!declaration.getSourceFile().isDeclarationFile &&
+			!isClassDeclaration(declaration) &&
+			!signatures.length &&
+			depth < 2
+		) {
+			const fields = checker.getPropertiesOfType(type);
+			if (
+				fields.length &&
+				fields.length <= 12 &&
+				fields.every(field => /^[a-zA-Z_$][\w$]*$/.test(field.name))
+			) {
+				return (
+					'{' +
+					fields
+						.map(
+							field =>
+								field.name +
+								': ' +
+								nested(checker.getTypeOfSymbol(field))
+						)
+						.join(', ') +
+					'}'
+				);
+			}
+		}
+	}
 	return '?';
+}
+
+// Uncompiled callers, JSON and structural types observe property spellings.
+// TypeScript-private class members are internal unless also exposed elsewhere.
+function reserveProperties(
+	node: Node,
+	checker: Checker,
+	properties: Set<string>
+) {
+	if (isPropertyAccessExpression(node)) {
+		const declaration = checker
+			.getSymbolAtLocation(node.name)
+			?.declarations?.[0]?.resolve();
+		if (
+			declaration &&
+			(isPropertyDeclaration(declaration) ||
+				isMethodDeclaration(declaration)) &&
+			declaration.modifiers?.some(
+				m => m.kind === SyntaxKind.PrivateKeyword
+			)
+		)
+			return;
+		properties.add(node.name.text);
+	}
+	if (
+		isBindingElement(node) ||
+		isPropertyAssignment(node) ||
+		isShorthandPropertyAssignment(node) ||
+		isPropertySignatureDeclaration(node) ||
+		isMethodSignatureDeclaration(node) ||
+		isPropertyDeclaration(node) ||
+		isMethodDeclaration(node)
+	) {
+		if (
+			(isPropertyDeclaration(node) || isMethodDeclaration(node)) &&
+			node.modifiers?.some(m => m.kind === SyntaxKind.PrivateKeyword)
+		)
+			return;
+		const name = isBindingElement(node)
+			? (node.propertyName ?? node.name)
+			: node.name;
+		if (name && (isIdentifier(name) || isStringLiteral(name)))
+			properties.add(name.text);
+	}
 }
 
 type Edit = [start: number, end: number, replacement: string];
@@ -443,34 +591,73 @@ function localValues(source: SourceFile, checker: Checker, edits: Edit[]) {
 function annotate(
 	source: SourceFile,
 	checker: Checker,
-	known: Map<number, Adapter>
+	known: Map<number, Adapter>,
+	properties?: Set<string>
 ) {
 	const edits: Edit[] = [];
 	forwardingCalls(source, checker, edits, known);
 	inlineAdapters(source, checker, known, edits);
 	localValues(source, checker, edits);
-	for (const statement of source.statements) {
-		if (isFunctionDeclaration(statement) && statement.body) {
+	function visit(statement: Node): void {
+		if (properties) reserveProperties(statement, checker, properties);
+		if (
+			(isFunctionDeclaration(statement) ||
+				(properties &&
+					(isMethodDeclaration(statement) ||
+						isArrowFunction(statement)))) &&
+			statement.body
+		) {
 			const signature = checker.getSignatureFromDeclaration(statement);
 			const tags = [];
+			const templates =
+				statement.typeParameters?.map(t => t.name.text) ?? [];
+			if (templates.length)
+				tags.push(' * @template ' + templates.join(', '));
 			for (const parameter of statement.parameters) {
 				if (
 					!isIdentifier(parameter.name) ||
 					parameter.name.text === 'this'
 				)
 					continue;
-				const type = closureType(
-					checker.getTypeAtLocation(parameter.name)
+				let type = closureType(
+					checker.getTypeAtLocation(parameter.name),
+					checker,
+					templates,
+					source
 				);
-				tags.push(` * @param {${type}} ${parameter.name.text}`);
+				if (parameter.dotDotDotToken)
+					type =
+						'...' +
+						(type.startsWith('!Array<') ? type.slice(7, -1) : '?');
+				else if (parameter.questionToken || parameter.initializer)
+					type += '=';
+				tags.push(' * @param {' + type + '} ' + parameter.name.text);
 			}
 			tags.push(
-				` * @return {${closureType(checker.getReturnTypeOfSignature(signature))}}`
+				' * @return {' +
+					closureType(
+						checker.getReturnTypeOfSignature(signature),
+						checker,
+						templates,
+						source
+					) +
+					'}'
 			);
 			const start = statement.getStart(source);
-			edits.push([start, start, `/**\n${tags.join('\n')}\n */\n`]);
+			if (!edits.some(([a, b]) => a <= start && start < b))
+				edits.push([
+					start,
+					start,
+					isArrowFunction(statement)
+						? '/** ' +
+							tags.map(tag => tag.slice(3)).join(' ') +
+							' */ '
+						: '/**\n' + tags.join('\n') + '\n */\n',
+				]);
 		}
+		if (properties) statement.forEachChild(visit);
 	}
+	source.forEachChild(visit);
 	let text = source.text;
 	for (const [start, end, replacement] of edits.sort(([a], [b]) => b - a)) {
 		text = text.slice(0, start) + replacement + text.slice(end);
@@ -530,7 +717,35 @@ async function inlineMap(
 	);
 }
 
-export async function compile(files: string[], config: string) {
+// The ESM export bridge publishes immutable bindings. Fail closed on a
+// mutable export rather than turning a live binding into a stale snapshot.
+function checkExports(source: SourceFile, checker: Checker) {
+	const module = checker.getSymbolAtLocation(source);
+	if (!module) return;
+	for (const item of checker.getExportsOfModule(module)) {
+		const symbol =
+			item.flags & SymbolFlags.Alias
+				? checker.getAliasedSymbol(item)
+				: item;
+		for (const handle of symbol.declarations ?? []) {
+			const decl = handle.resolve();
+			if (
+				decl &&
+				isVariableDeclaration(decl) &&
+				!(decl.parent.flags & NodeFlags.Const)
+			)
+				throw new Error(
+					'Closure cannot snapshot mutable export ' + item.name
+				);
+		}
+	}
+}
+
+export async function compile(
+	files: string[],
+	config: string,
+	properties?: Set<string>
+) {
 	const api = new API();
 	try {
 		const parsed = api.parseJsonConfigFileContent(
@@ -564,17 +779,24 @@ export async function compile(files: string[], config: string) {
 		const changes = new Map<string, Edit[]>();
 		const known = new Map<number, Adapter>();
 		const sources: SourceFile[] = [];
+		const entries = new Set(files.map(file => resolve(file)));
 		for (const file of program.getSourceFileNames()) {
 			if (!/\.tsx?$/.test(file) || file.endsWith('.d.ts')) continue;
 			const source = program.getSourceFile(file);
 			if (!source || source.isDeclarationFile) continue;
+			if (properties && entries.has(file)) checkExports(source, checker);
 			sources.push(source);
 			for (const [id, adapter] of adapters(source, checker))
 				known.set(id, adapter);
 		}
 		for (const source of sources) {
 			const file = source.fileName;
-			const { text, edits } = annotate(source, checker, known);
+			const { text, edits } = annotate(
+				source,
+				checker,
+				known,
+				properties
+			);
 			if (!edits.length) continue;
 			layer.set(file, text);
 			changes.set(file, edits);

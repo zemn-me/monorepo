@@ -2,8 +2,9 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { dirname, extname, join, relative, resolve } from 'node:path';
 
 import type { JSONSchemaForNPMPackageJsonFiles as PackageJson } from '@schemastore/package';
-import { build, type TsconfigRaw } from 'esbuild';
+import { type BuildOptions, build, type TsconfigRaw } from 'esbuild';
 
+import { closurePlugin } from './closure.js';
 import { compile } from './compiler.js';
 
 // Reverse a tsconfig path target to get the import spelling for a package entry.
@@ -67,19 +68,25 @@ const inputs = modules.map(module => {
 	const path = module === entryPoint ? main : relative(directory, module);
 	return { in: source, out: path.slice(0, -extname(path).length) };
 });
+const properties = new Set<string>();
 const emitted = await compile(
 	inputs.map(input => input.in),
-	tsconfig
+	tsconfig,
+	properties
 );
-const { metafile } = await build({
+// Local builds may also have a prior SWC file beside the source. Resolve
+// both spellings to the same typed output in the graph and Closure passes.
+for (const [module, source] of Object.entries(sources)) {
+	const output = emitted.get(resolve(source));
+	if (output) emitted.set(resolve(module), output);
+}
+const options: BuildOptions = {
 	plugins: [
 		{
 			name: 'typed-emit',
 			setup(builder) {
 				builder.onLoad({ filter: /\.[jt]sx?$/ }, ({ path }) => {
-					// Local builds may also have a prior SWC output beside the source.
-					const source = sources[relative(process.cwd(), path)];
-					const output = emitted.get(source ? resolve(source) : path);
+					const output = emitted.get(path);
 					if (!output)
 						throw new Error(`Missing compiler output for ${path}`);
 					return { contents: output, loader: 'js' };
@@ -95,11 +102,17 @@ const { metafile } = await build({
 	sourcemap: true,
 	format: 'esm',
 	bundle: true,
-	metafile: true,
-	minifyWhitespace: true,
 	legalComments: 'inline',
 	tsconfigRaw: {},
 	alias,
 	external,
+};
+// Resolve peer imports and public entry names before whole-program DCE.
+const graph = await build({ ...options, metafile: true, write: false });
+const { metafile } = await build({
+	...options,
+	plugins: [closurePlugin(graph.metafile, alias, emitted, properties)],
+	metafile: true,
+	minify: true,
 });
 await writeFile(join(directory, 'bundle.meta.json'), JSON.stringify({ ...metafile, workspaceVersions }));
