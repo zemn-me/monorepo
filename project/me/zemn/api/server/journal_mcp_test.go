@@ -16,6 +16,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 	"github.com/go-jose/go-jose/v4/jwt"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/xeipuuv/gojsonschema"
 )
 
 func newJournalMCPTestServer(t *testing.T) *Server {
@@ -123,7 +124,7 @@ func TestJournalMCPClient(t *testing.T) {
 	now := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
 	firstID := "10000000-0000-4000-8000-000000000001"
 	secondID := "10000000-0000-4000-8000-000000000002"
-	summary := JournalSummary{Id: "day:2026-09-01", Period: JournalSummaryPeriodDay, Start: now, End: now.Add(24 * time.Hour), Title: "Garden", Blocks: []JournalSummaryBlock{{Markdown: "Planted rosemary.[^1]", Citations: []JournalCitation{{EntryId: firstID, SegmentId: "s0", Quote: "Planted rosemary today"}}}}}
+	summary := JournalSummary{SchemaVersion: 1, Id: "day:2026-09-01", Period: JournalSummaryPeriodDay, Start: now, End: now.Add(24 * time.Hour), Title: "Garden", Blocks: []JournalSummaryBlock{{Markdown: "Planted rosemary.[^1]", Citations: []JournalCitation{{EntryId: firstID, SegmentId: "s0", Quote: "Planted rosemary today"}}}}}
 	for _, item := range []struct {
 		id, subject, text string
 		status            JournalEntryStatus
@@ -188,7 +189,7 @@ func TestJournalMCPClient(t *testing.T) {
 	if strings.Contains(string(encoded), "audioUrl") || strings.Contains(string(encoded), "audioKey") {
 		t.Fatal("MCP exposed private audio credentials")
 	}
-	var summaries journalMCPSummaryResult
+	var summaries JournalMCPSummaries
 	call("list_journal_summaries", map[string]any{"period": "day"}, &summaries)
 	if len(summaries.Summaries) != 1 || !reflect.DeepEqual(summaries.Summaries[0], summary) {
 		t.Fatalf("summaries: %+v", summaries)
@@ -309,4 +310,107 @@ func journalMCPCaller(t *testing.T, session *mcp.ClientSession) func(string, any
 		}
 		return result
 	}
+}
+
+// Validate the contracts as received by an MCP client, independently of the
+// SDK's server-side validation. Exercise nonempty results and follow the IDs
+// returned over the wire so UUID encoding and nested citations are covered.
+func TestJournalMCPContracts(t *testing.T) {
+	fixture, curator, ctx, entries, now := journalKnowledgeFixture(t)
+	if err := fixture.RefreshJournalKnowledge(ctx, now); err != nil {
+		t.Fatal(err)
+	}
+	published := journalKnowledgeResult(entries)
+	curator.result = &published
+	if err := fixture.RefreshJournalKnowledge(ctx, now.Add(10*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+
+	s := newJournalMCPTestServer(t)
+	s.ddb = &oauthTestDDB{inMemoryDDB: fixture.ddb.(*inMemoryDDB)}
+	s.journalObjects = fixture.journalObjects
+	s.journalBucketName = fixture.journalBucketName
+	s.journalCurationEnabled = true
+	form := oauthTestCodeForScope(t, s, oauthTestClient(t, s), strings.Repeat("x", 43), testWriteScopes)
+	tokens := oauthTestJSON(t, oauthTestRequest(s, "POST", oauthTokenPath, form.Encode(), ""), 200)
+	session := journalMCPTestSession(t, s, tokens["access_token"].(string))
+	listed, err := session.ListTools(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tools := map[string]*mcp.Tool{}
+	for _, tool := range listed.Tools {
+		tools[tool.Name] = tool
+	}
+	validate := func(name string, schema, value any, want bool) {
+		t.Helper()
+		if schema == nil {
+			t.Fatalf("%s: missing schema", name)
+		}
+		result, err := gojsonschema.Validate(gojsonschema.NewGoLoader(schema), gojsonschema.NewGoLoader(value))
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if result.Valid() != want {
+			t.Fatalf("%s: expected valid=%t, errors=%v", name, want, result.Errors())
+		}
+	}
+	invoke := journalMCPCaller(t, session)
+	covered := map[string]bool{}
+	call := func(name string, args, dest any) {
+		t.Helper()
+		tool := tools[name]
+		if tool == nil {
+			t.Fatalf("missing tool %s", name)
+		}
+		validate(name, tool.InputSchema, args, true)
+		result := invoke(name, args, dest)
+		validate(name, tool.OutputSchema, result.StructuredContent, true)
+		covered[name] = true
+	}
+	var matches journalMCPSearchResult
+	call("search_journal", map[string]any{"limit": 1}, &matches)
+	if len(matches.Entries) != 1 || matches.NextOffset == nil {
+		t.Fatal("expected paged search results")
+	}
+	var entry journalMCPEntry
+	call("get_journal_entry", journalMCPTranscriptArgs{ID: matches.Entries[0].ID}, &entry)
+	var summaries JournalMCPSummaries
+	call("list_journal_summaries", map[string]any{"period": "day"}, &summaries)
+	if len(summaries.Summaries) == 0 {
+		t.Fatal("expected daily summaries")
+	}
+	var wiki JournalMCPWikiResults
+	call("search_journal_wiki", map[string]any{"query": "Cass"}, &wiki)
+	if len(wiki.Pages) != 1 {
+		t.Fatal("expected a published wiki page")
+	}
+	var page JournalWikiPage
+	call("get_journal_wiki_page", journalMCPEntryArgs{ID: wiki.Pages[0].Id.String()}, &page)
+	if !reflect.DeepEqual(page, published.Pages[0]) {
+		t.Fatal("wiki page did not round-trip")
+	}
+	var receipt interviewReceipt
+	call("start_interview", interviewTurn{Speaker: "interviewer", Text: "How was the day?"}, &receipt)
+	call("append_interview_turn", interviewAppend{ID: receipt.ID, Number: receipt.NextTurn, interviewTurn: interviewTurn{Speaker: "user", Text: "Sunny."}}, &receipt)
+	var saved interviewPlace
+	call("set_interview_place", interviewPlace{ID: receipt.ID, Place: "Example Town"}, &saved)
+	var interview journalMCPEntry
+	call("get_journal_entry", journalMCPTranscriptArgs{ID: receipt.ID}, &interview)
+	if len(interview.Conversation) != 2 {
+		t.Fatal("expected interview turns")
+	}
+	for name := range tools {
+		if !covered[name] {
+			t.Errorf("missing contract fixture for %s", name)
+		}
+	}
+
+	// A permissive schema would also accept the happy path.
+	validate("search_journal", tools["search_journal"].InputSchema, map[string]any{"limit": 51}, false)
+	validate("start_interview", tools["start_interview"].InputSchema, interviewTurn{Speaker: "system", Text: "Hello"}, false)
+	badID := map[string]any{"id": "invalid"}
+	validate("get_journal_wiki_page", tools["get_journal_wiki_page"].InputSchema, badID, false)
+	page.Kind = "unexpected"
+	validate("get_journal_wiki_page", tools["get_journal_wiki_page"].OutputSchema, page, false)
 }

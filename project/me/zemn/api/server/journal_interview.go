@@ -33,23 +33,23 @@ Before starting, use my current IANA time zone if known. With my permission, obt
 
 Please save both sides of this interview in my journal.`
 
-func (s *Server) addInterviewTools(server *mcp.Server) {
-	server.AddPrompt(&mcp.Prompt{
+func (s *Server) addInterviewTools(tools *journalTools) {
+	tools.server.AddPrompt(&mcp.Prompt{
 		Name: "journal_interview", Description: "Meet the Humanist for a new oral history interview and save both speakers’ words.",
 	}, func(context.Context, *mcp.GetPromptRequest) (*mcp.GetPromptResult, error) {
 		return &mcp.GetPromptResult{Messages: []*mcp.PromptMessage{
 			{Role: "user", Content: &mcp.TextContent{Text: journalInterviewPrompt}},
 		}}, nil
 	})
-	mcp.AddTool(server, &mcp.Tool{
+	addJournalTool(tools, "JournalMCPStartInterview", "JournalMCPReceipt", &mcp.Tool{
 		Name: "start_interview", Annotations: &mcp.ToolAnnotations{DestructiveHint: ptr(false), OpenWorldHint: ptr(false)},
 		Description: "Ask how the day went before reflecting. Include the current time zone when known. Use an authorised current location fix or ask once for an optional place name before starting. Never guess. Start a new interview by saving its first on-record utterance. Use search_journal and get_journal_entry to reference earlier conversations. A new interview always gets its own ID.",
 	}, s.startInterview)
-	mcp.AddTool(server, &mcp.Tool{
+	addJournalTool(tools, "JournalMCPAppendTurn", "JournalMCPReceipt", &mcp.Tool{
 		Name: "append_interview_turn", Annotations: &mcp.ToolAnnotations{DestructiveHint: ptr(false), IdempotentHint: true, OpenWorldHint: ptr(false)},
 		Description: "Save the next on-record utterance verbatim using the returned id and next_turn as number. Omit off-record speech and tool output. Retry with the identical number and words. Stop appending when done.",
 	}, s.appendInterviewTurn)
-	mcp.AddTool(server, &mcp.Tool{
+	addJournalTool(tools, "JournalMCPInterviewPlace", "JournalMCPInterviewPlace", &mcp.Tool{
 		Name: "set_interview_place", Annotations: &mcp.ToolAnnotations{DestructiveHint: ptr(false), IdempotentHint: true, OpenWorldHint: ptr(false)},
 		Description: "Fill a missing interview place once with a place confirmed by the speaker. Only the original grant may do this. Never infer a place from diary text.",
 	}, s.setInterviewPlace)
@@ -66,8 +66,8 @@ func interviewPermission(ctx context.Context) (interviewAccess, bool) {
 }
 
 type interviewTurn struct {
-	Speaker string `json:"speaker" jsonschema:"user or interviewer"`
-	Text    string `json:"text" jsonschema:"Spoken or typed words, up to 16 KiB"`
+	Speaker string `json:"speaker"`
+	Text    string `json:"text"`
 }
 
 type recordedInterviewTurn struct {
@@ -77,9 +77,9 @@ type recordedInterviewTurn struct {
 
 type interviewStart struct {
 	interviewTurn
-	TimeZone string           `json:"timeZone,omitempty" jsonschema:"Current IANA time zone if known"`
-	Place    string           `json:"place,omitempty" jsonschema:"Optional place named by the speaker"`
-	Location *JournalLocation `json:"location,omitempty" jsonschema:"Authorised current device fix only"`
+	TimeZone string           `json:"timeZone,omitempty"`
+	Place    string           `json:"place,omitempty"`
+	Location *JournalLocation `json:"location,omitempty"`
 }
 
 type interviewAppend struct {

@@ -211,7 +211,10 @@ func NewServer(ctx context.Context, opts NewServerOptions) (*Server, error) {
 
 	auth.ScopeResolver = s.resolveScopes
 
-	s.journalMCP = s.journalMCPHandler()
+	s.journalMCP, err = s.journalMCPHandler(spec)
+	if err != nil {
+		return nil, err
+	}
 	r.Use(middleware.OapiRequestValidatorWithOptions(spec, &middleware.Options{
 		Options:              openapi3filter.Options{AuthenticationFunc: s.authenticateAPI},
 		ErrorHandlerWithOpts: protocolValidationError,

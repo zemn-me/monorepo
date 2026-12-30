@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"github.com/getkin/kin-openapi/openapi3"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/xeipuuv/gojsonschema"
 	apiSpec "github.com/zemn-me/monorepo/project/me/zemn/api"
 )
@@ -18,8 +19,18 @@ var journalCurationOutputSchema = sync.OnceValues(func() (map[string]any, error)
 	if err != nil {
 		return nil, err
 	}
+	definitions, err := journalSchemaDefinitions(spec, "JournalCurationResult", "definitions")
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"$schema": "http://json-schema.org/draft-07/schema#", "$ref": "#/definitions/JournalCurationResult", "definitions": definitions}, nil
+})
+
+// Export only the components reachable from this contract. The curator uses
+// draft-07 definitions, while MCP uses JSON Schema 2020-12.
+func journalSchemaDefinitions(spec *openapi3.T, root, keyword string) (map[string]any, error) {
 	definitions := map[string]any{}
-	pending := []string{"JournalCurationResult"}
+	pending := []string{root}
 	var rewrite func(any) error
 	rewrite = func(value any) error {
 		switch value := value.(type) {
@@ -27,10 +38,10 @@ var journalCurationOutputSchema = sync.OnceValues(func() (map[string]any, error)
 			if ref, ok := value["$ref"].(string); ok {
 				const prefix = "#/components/schemas/"
 				if !strings.HasPrefix(ref, prefix) {
-					return fmt.Errorf("unsupported curation schema reference")
+					return fmt.Errorf("unsupported journal schema reference")
 				}
 				name := strings.TrimPrefix(ref, prefix)
-				value["$ref"] = "#/definitions/" + name
+				value["$ref"] = "#/" + keyword + "/" + name
 				pending = append(pending, name)
 			}
 			if value["type"] == "object" {
@@ -62,7 +73,7 @@ var journalCurationOutputSchema = sync.OnceValues(func() (map[string]any, error)
 		}
 		ref := spec.Components.Schemas[name]
 		if ref == nil || ref.Value == nil {
-			return nil, fmt.Errorf("missing curation schema component")
+			return nil, fmt.Errorf("missing journal schema component %q", name)
 		}
 		data, err := json.Marshal(ref.Value)
 		if err != nil {
@@ -77,8 +88,40 @@ var journalCurationOutputSchema = sync.OnceValues(func() (map[string]any, error)
 		}
 		definitions[name] = definition
 	}
-	return map[string]any{"$schema": "http://json-schema.org/draft-07/schema#", "$ref": "#/definitions/JournalCurationResult", "definitions": definitions}, nil
-})
+	return definitions, nil
+}
+
+type journalTools struct {
+	server *mcp.Server
+	spec   *openapi3.T
+	err    error
+}
+
+// MCP requires object roots, so expose the root properties directly.
+func (tools *journalTools) schema(name string) map[string]any {
+	if tools.err != nil {
+		return nil
+	}
+	defs, err := journalSchemaDefinitions(tools.spec, name, "$defs")
+	if err != nil {
+		tools.err = err
+		return nil
+	}
+	root := defs[name].(map[string]any)
+	delete(defs, name)
+	if len(defs) > 0 {
+		root["$defs"] = defs
+	}
+	return root
+}
+
+func addJournalTool[In, Out any](tools *journalTools, input, output string, tool *mcp.Tool, handler mcp.ToolHandlerFor[In, Out]) {
+	tool.InputSchema = tools.schema(input)
+	tool.OutputSchema = tools.schema(output)
+	if tools.err == nil {
+		mcp.AddTool(tools.server, tool, handler)
+	}
+}
 
 // Compile the very schema supplied to the agent, so wire constraints have one
 // authority. Evidence and cross-document integrity still need corpus checks.
