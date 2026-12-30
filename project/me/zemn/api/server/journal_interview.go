@@ -31,7 +31,7 @@ Open by asking how my day went. Let me tell the story before reflecting on it or
 
 Before starting, use my current IANA time zone if known. With my permission, obtain a current device location with accuracy and capture time. If unavailable, ask once where I am (a town is enough). Pass the place or fix to start_interview. Never guess coordinates, infer from past entries or insist if I decline. Save only words actually exchanged, after they are spoken.
 
-Please save both sides of this interview in my journal.`
+Please save both sides of this interview in my journal. When saving several already-spoken turns, use append_interview_turns in batches of up to 100 instead of one call per utterance.`
 
 func (s *Server) addInterviewTools(server *mcp.Server) {
 	server.AddPrompt(&mcp.Prompt{
@@ -49,6 +49,10 @@ func (s *Server) addInterviewTools(server *mcp.Server) {
 		Name: "append_interview_turn", Annotations: &mcp.ToolAnnotations{DestructiveHint: ptr(false), IdempotentHint: true, OpenWorldHint: ptr(false)},
 		Description: "Save the next on-record utterance verbatim using the returned id and next_turn as number. Omit off-record speech and tool output. Retry with the identical number and words. Stop appending when done.",
 	}, s.appendInterviewTurn)
+	mcp.AddTool(server, &mcp.Tool{
+		Name: "append_interview_turns", Annotations: &mcp.ToolAnnotations{DestructiveHint: ptr(false), IdempotentHint: true, OpenWorldHint: ptr(false)},
+		Description: "Save 1–100 consecutive on-record utterances atomically in order. Set number to the returned next_turn, and turns to the ordered array of speaker/text pairs. Retry with the identical number and words. Omit off-record speech and tool output.",
+	}, s.appendInterviewTurns)
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "set_interview_place", Annotations: &mcp.ToolAnnotations{DestructiveHint: ptr(false), IdempotentHint: true, OpenWorldHint: ptr(false)},
 		Description: "Fill a missing interview place once with a place confirmed by the speaker. Only the original grant may do this. Never infer a place from diary text.",
@@ -86,6 +90,14 @@ type interviewAppend struct {
 	ID     string `json:"id"`
 	Number int    `json:"number"`
 	interviewTurn
+}
+
+const maxInterviewBatch = 100
+
+type interviewBatch struct {
+	ID     string          `json:"id"`
+	Number int             `json:"number" jsonschema:"First turn number (next_turn)"`
+	Turns  []interviewTurn `json:"turns" jsonschema:"1 to 100 consecutive utterances in order"`
 }
 
 type interviewPlace struct {
@@ -185,6 +197,97 @@ func (s *Server) appendInterviewTurn(ctx context.Context, _ *mcp.CallToolRequest
 	return s.writeInterviewTurn(ctx, args, interviewStart{})
 }
 
+func validInterviewTurn(turn interviewTurn) bool {
+	return (turn.Speaker == "user" || turn.Speaker == "interviewer") && strings.TrimSpace(turn.Text) != "" && len(turn.Text) <= 16*1024
+}
+
+func numberedInterviewKey(subject, id string, number int) map[string]types.AttributeValue {
+	return interviewKey(subject, fmt.Sprintf("TURN#%s#%07d", id, number))
+}
+
+func (s *Server) appendInterviewTurns(ctx context.Context, _ *mcp.CallToolRequest, args interviewBatch) (*mcp.CallToolResult, interviewReceipt, error) {
+	var empty interviewReceipt
+	writer, ok := interviewPermission(ctx)
+	subject, err := journalSubject(ctx)
+	if !ok || err != nil {
+		return nil, empty, errors.New("interview permission required")
+	}
+	id, err := uuid.Parse(args.ID)
+	if err != nil || args.ID != id.String() || len(args.Turns) == 0 || len(args.Turns) > maxInterviewBatch ||
+		args.Number < 2 || args.Number > 1_000_000-len(args.Turns)+1 {
+		return nil, empty, errors.New("invalid interview ID, turn number or batch size")
+	}
+	for _, turn := range args.Turns {
+		if !validInterviewTurn(turn) {
+			return nil, empty, errors.New("expected user or interviewer and a nonblank turn up to 16 KiB")
+		}
+	}
+	read := func(number int) (storedInterviewTurn, bool, error) {
+		out, err := s.ddb.GetItem(ctx, &dynamodb.GetItemInput{
+			TableName: &s.journalTableName, Key: numberedInterviewKey(subject, args.ID, number), ConsistentRead: aws.Bool(true),
+		})
+		var row storedInterviewTurn
+		if err != nil || attributevalue.UnmarshalMap(out.Item, &row) != nil {
+			return row, false, errInterviewStorage
+		}
+		return row, len(out.Item) != 0, nil
+	}
+	previous, exists, err := read(args.Number - 1)
+	if err != nil {
+		return nil, empty, err
+	}
+	if !exists || previous.Writer != writer {
+		return nil, empty, errors.New("no preceding turn for this connection")
+	}
+
+	// Existing rows are immutable and numbered without gaps. A conditional
+	// transaction inserts the entire missing suffix or none of it. Only after
+	// a collision do we read the saved prefix, preserving its receipt times.
+	writes := make([]types.TransactWriteItem, 0, len(args.Turns))
+	for i, turn := range args.Turns {
+		row := storedInterviewTurn{ConversationID: args.ID, SavedAt: time.Now().UTC(), Writer: writer, Turn: turn}
+		item, err := attributevalue.MarshalMap(row)
+		if err != nil {
+			return nil, empty, errInterviewStorage
+		}
+		maps.Copy(item, numberedInterviewKey(subject, args.ID, args.Number+i))
+		writes = append(writes, types.TransactWriteItem{Put: &types.Put{
+			TableName: &s.journalTableName, Item: item, ConditionExpression: aws.String("attribute_not_exists(id)"),
+		}})
+	}
+	saved := 0
+	for saved < len(writes) {
+		_, err := s.ddb.TransactWriteItems(ctx, &dynamodb.TransactWriteItemsInput{TransactItems: writes[saved:]})
+		if err == nil {
+			break
+		}
+		var cancelled *types.TransactionCanceledException
+		if !errors.As(err, &cancelled) {
+			return nil, empty, errInterviewStorage
+		}
+		before := saved
+		for saved < len(writes) {
+			row, exists, err := read(args.Number + saved)
+			if err != nil {
+				return nil, empty, err
+			}
+			if !exists {
+				break
+			}
+			if row.Writer != writer || row.Turn != args.Turns[saved] {
+				return nil, empty, errors.New("saved interview data cannot be changed")
+			}
+			saved++
+		}
+		if saved == before {
+			// A transient transaction failure is safe to retry with the
+			// original input, but must not spin indefinitely here.
+			return nil, empty, errInterviewStorage
+		}
+	}
+	return nil, interviewReceipt{ID: args.ID, NextTurn: args.Number + len(args.Turns)}, nil
+}
+
 func (s *Server) writeInterviewTurn(ctx context.Context, args interviewAppend, start interviewStart) (*mcp.CallToolResult, interviewReceipt, error) {
 	var empty interviewReceipt
 	writer, ok := interviewPermission(ctx)
@@ -196,11 +299,11 @@ func (s *Server) writeInterviewTurn(ctx context.Context, args interviewAppend, s
 	if err != nil || args.ID != id.String() || args.Number > 1_000_000 {
 		return nil, empty, errors.New("invalid interview ID or turn number")
 	}
-	if (args.Speaker != "user" && args.Speaker != "interviewer") || strings.TrimSpace(args.Text) == "" || len(args.Text) > 16*1024 {
+	if !validInterviewTurn(args.interviewTurn) {
 		return nil, empty, errors.New("expected user or interviewer and a nonblank turn up to 16 KiB")
 	}
 	key := func(number int) map[string]types.AttributeValue {
-		return interviewKey(subject, fmt.Sprintf("TURN#%s#%07d", args.ID, number))
+		return numberedInterviewKey(subject, args.ID, number)
 	}
 	// Rows are immutable. Checking the preceding row before the conditional
 	// insert is sufficient even if two callers race to append the same turn.
