@@ -153,12 +153,21 @@ func journalCorpusFromRecords(records []JournalStoredRecord) journalCorpus {
 	corpus := journalCorpus{Version: journalCurationVersion, Entries: []journalCorpusEntry{}, Summaries: []JournalSummary{}}
 	for _, record := range records {
 		if e := record.Entry; e != nil && e.Status == JournalEntryStatusReady {
-			if e.ContentType == interviewContentType && !slices.ContainsFunc(e.Transcript, func(segment JournalTranscriptSegment) bool {
-				return strings.HasPrefix(segment.Id, "turn-user-")
-			}) {
-				continue
+			transcript := e.Transcript
+			if e.ContentType == interviewContentType {
+				if !slices.ContainsFunc(transcript, func(segment JournalTranscriptSegment) bool {
+					return strings.HasPrefix(segment.Id, "turn-user-")
+				}) {
+					continue
+				}
+				// Reported times are reader metadata, not curator inputs. A
+				// backfill must not invalidate curation already in progress.
+				transcript = slices.Clone(transcript)
+				for i := range transcript {
+					transcript[i].ModelTime = nil
+				}
 			}
-			corpus.Entries = append(corpus.Entries, journalCorpusEntry{ID: e.Id, RecordedAt: e.RecordedAt, OwnerDateRevision: e.OwnerDateRevision, TimeZone: e.TimeZone, Transcript: e.Transcript, Summary: e.Summary})
+			corpus.Entries = append(corpus.Entries, journalCorpusEntry{ID: e.Id, RecordedAt: e.RecordedAt, OwnerDateRevision: e.OwnerDateRevision, TimeZone: e.TimeZone, Transcript: transcript, Summary: e.Summary})
 		}
 		if record.Summary != nil {
 			corpus.Summaries = append(corpus.Summaries, *record.Summary)

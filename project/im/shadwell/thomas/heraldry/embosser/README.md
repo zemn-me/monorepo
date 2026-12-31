@@ -1,5 +1,25 @@
 # Shadwell crest embosser
 
+## Finished 44.2 mm seal
+
+Build the final two-tine key, raven, level wreath, twisted cord, T and S, and shortened key rays with the pinned Blender toolchain.
+
+```sh
+pkg=project/im/shadwell/thomas/heraldry/embosser
+./sh/bin/bazel build "//$pkg:engraving"
+```
+
+The engraving build samples the sculpture directly at 1024 × 1024. Both linear 16-bit greyscale PNGs use the same working orientation and cover 48.94140625 mm including the flat margin. Black is zero and white is 0.28 mm.
+
+- `engraving/depth-16.png` measures the positive punch. The twisted cord peaks at 0.18 mm and the rays at 0.09 mm.
+- `engraving/counterdie-depth-16.png` measures recess depth from the flat die face, including the shoulder offsets for the paper and working clearance. The image is unmirrored.
+
+`engraving/paper.png` shows the simulated impression. Open `engraving/seal.blend` to inspect the pressed sheet, the sculpture and the matched die faces. `engraving/dimensions.json` reports the paper slope and the minimum measured clearance between the tools. The two initials and the dashes from the Time Eye loading animation are editable millimetre outlines and centre lines in `seal-layout.svg`. The Blender build rounds the relief and masks it against the crest, cord and letter halos.
+
+Build `:engraving_light_study` for a full light orbit in MP4, or `:engraving_gif` on macOS and Linux for the looping GIF. Both are generated from the finished sheet.
+
+## Crest workshop
+
 The editable Blender master depicts the raven holding a key above the gateway and wreath. The portcullis is raised. The crest is approximately 30 mm tall on a 34 mm square working area. All scene coordinates are in millimetres.
 
 Build the scene, projections, die faces and proof with `./sh/bin/bazel build //project/im/shadwell/thomas/heraldry/embosser:embosser`. Run `./sh/bin/bazel test //project/im/shadwell/thomas/heraldry/embosser/...` for the depth sweep, aperture, tool-clearance and PNG tests.
