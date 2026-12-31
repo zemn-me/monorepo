@@ -5,6 +5,7 @@ ts_project(
     name = "app",
     srcs = [
         "about.tsx",
+        "identity.ts",
         "not-found.tsx",
         "page.tsx",
         "root.tsx",
@@ -26,6 +27,7 @@ filegroup(
     name = "all_ts_srcs",
     srcs = [
         "about.tsx",
+        "identity.ts",
         "not-found.tsx",
         "page.tsx",
         "root.tsx",
