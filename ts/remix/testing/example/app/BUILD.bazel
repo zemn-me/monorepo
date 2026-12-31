@@ -6,6 +6,7 @@ ts_project(
     srcs = [
         "about.tsx",
         "count.ts",
+        "counter-worker.ts",
         "identity.ts",
         "not-found.tsx",
         "page.tsx",
@@ -29,6 +30,7 @@ filegroup(
     srcs = [
         "about.tsx",
         "count.ts",
+        "counter-worker.ts",
         "identity.ts",
         "not-found.tsx",
         "page.tsx",

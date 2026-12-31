@@ -74,7 +74,7 @@ function runtimeProperties(ast, properties, privateNames) {
 	}
 }
 
-function typedModules() {
+function typedModules(worker = false) {
 	const manifest = process.env.REMIX_TYPED_MODULES;
 	if (!manifest)
 		throw new Error('Missing production TypeScript module manifest');
@@ -86,9 +86,10 @@ function typedModules() {
 	const linked = new Set();
 	const root = resolve(manifest, '..', 'modules');
 	const rootModule = project + '/app/root.js';
-	if (!annotated.has(rootModule))
+	if (!worker && !annotated.has(rootModule))
 		throw new Error('Missing typed root module for ' + project);
 	let app;
+	let clientOutput;
 	const roots = new Set();
 	const optimized = new Set();
 	const workers = Array.from(
@@ -101,6 +102,10 @@ function typedModules() {
 		enforce: 'pre',
 		configResolved(config) {
 			app = resolve(config.root, 'app') + '/';
+			clientOutput = resolve(
+				config.root,
+				config.environments.client.build.outDir
+			);
 		},
 		load(id) {
 			const original = id;
@@ -127,6 +132,9 @@ function typedModules() {
 			// Preserve JSDoc until Closure has consumed the typed declarations.
 			return {
 				...options,
+				// Worker bundle.generate has no output directory by default.
+				// Its maps ship beside client chunks and need the same base.
+				...(worker ? { dir: clientOutput } : {}),
 				comments: { legal: true, annotation: true, jsdoc: true },
 			};
 		},
@@ -135,7 +143,9 @@ function typedModules() {
 			const modules = chunk.moduleIds.filter(
 				id =>
 					linked.has(id) ||
-					(id.startsWith(app) && !id.includes('/node_modules/'))
+					((id.startsWith(app) || id.startsWith(workspace)) &&
+						!id.includes('/node_modules/') &&
+						!id.startsWith('\0'))
 			);
 			if (!modules.length) return;
 			// Bound concurrent compilers, including during large multi-route builds.
@@ -155,10 +165,18 @@ function typedModules() {
 			return result;
 		},
 		generateBundle(_, bundle) {
-			if (![...roots].some(id => optimized.has(id)))
+			if (!worker && ![...roots].some(id => optimized.has(id)))
 				this.error('Closure did not compile the root for ' + project);
 			for (const chunk of Object.values(bundle)) {
 				if (chunk.type !== 'chunk') continue;
+				if (
+					worker &&
+					chunk.isEntry &&
+					!chunk.moduleIds.some(id => optimized.has(id))
+				)
+					this.error(
+						'Closure did not compile worker ' + chunk.fileName
+					);
 				for (const id of chunk.moduleIds) {
 					if (linked.has(id) && !optimized.has(id))
 						this.error('Uncompiled TypeScript module: ' + id);
@@ -194,6 +212,11 @@ function shortChunkNames() {
 }
 
 export default defineConfig(({ command }) => ({
+	// Vite builds each worker in a separate client environment.
+	worker:
+		command === 'build'
+			? { format: 'es', plugins: () => [typedModules(true)] }
+			: undefined,
 	plugins: [
 		shortChunkNames(),
 		command === 'build' && typedModules(),

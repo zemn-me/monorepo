@@ -97,6 +97,19 @@ func TestPrerenderHydrationAndNavigation(t *testing.T) {
 	if text, err := message.Text(); err != nil || text != "Prerendered loader data" {
 		t.Fatalf("client navigation did not load prerendered data: %q, %v", text, err)
 	}
+	worker, err := driver.FindElement(selenium.ByCSSSelector, "main button")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := worker.Click(); err != nil {
+		t.Fatal(err)
+	}
+	if err := driver.WaitWithTimeout(func(wd selenium.WebDriver) (bool, error) {
+		label, err := worker.Text()
+		return label == "Worker count: 1", err
+	}, 20*time.Second); err != nil {
+		t.Fatalf("module worker: %v", err)
+	}
 	after, err := driver.ExecuteScript("return performance.timeOrigin", nil)
 	if err != nil {
 		t.Fatal(err)

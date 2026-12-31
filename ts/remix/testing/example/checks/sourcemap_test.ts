@@ -37,3 +37,23 @@ test('private browser maps trace a Closure function and its TSX route', () => {
 	check('+1', 'count.ts', 7);
 	check('Hello, world!', 'page.tsx', 9);
 });
+
+test('a separately linked worker optimises its imports and keeps private maps', () => {
+	const site = 'ts/remix/testing/example';
+	const assets = site + '/build/assets';
+	const file = readdirSync(assets).find(
+		name =>
+			/^counter-worker-.*\.js$/.test(name) &&
+			readFileSync(assets + '/' + name, 'utf8').includes('postMessage')
+	);
+	assert.ok(file);
+	const code = readFileSync(assets + '/' + file, 'utf8');
+	assert.doesNotMatch(code, /sourceMappingURL=|\bprevious\b/);
+	const map = new SourceMap(
+		JSON.parse(
+			readFileSync(site + '/sourcemaps/assets/' + file + '.map', 'utf8')
+		)
+	);
+	assert.ok(map.payload.sources.includes('../../app/counter-worker.ts'));
+	assert.ok(map.payload.sources.includes('../../app/count.ts'));
+});
