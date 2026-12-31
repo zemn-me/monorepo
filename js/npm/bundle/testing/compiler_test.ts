@@ -1732,10 +1732,15 @@ test('nested interface rows track optional details through dictionary iteration'
 		`
 	interface Hero { date?: { readonly sourceBasis: string; readonly isoDate: string } }
 	interface Wire { date?: { readonly publicBasis: string } }
-	function run(){
+	async function load(list: Record<string, Hero>){
+		return Promise.all([...new Set(Object.values(list))].map(async hero=>({date:hero.date})));
+	}
+	async function run(){
 		const list: Record<string, Hero>={winter:{date:{sourceBasis:"Archive",isoDate:"2017"}},summer:{}};
 		const payload:Wire={date:{publicBasis:"Published"}};
-		return [Object.values(list).map(hero=>hero.date?.sourceBasis),JSON.stringify(payload)];
+		const prints = await load(list);
+		const [published] = await Promise.all([payload].map(async row=>row));
+		return [prints.map(({date})=>date?.sourceBasis),JSON.stringify(published)];
 	}
 	export const result=run();
 	`
@@ -1746,7 +1751,7 @@ test('nested interface rows track optional details through dictionary iteration'
 	const mod = await import(
 		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
 	);
-	assert.deepEqual(mod.result, [
+	assert.deepEqual(await mod.result, [
 		['Archive', undefined],
 		'{"date":{"publicBasis":"Published"}}',
 	]);

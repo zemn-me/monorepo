@@ -672,6 +672,46 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 				!('body' in decl && decl.body)
 			) {
 				const path = decl?.getSourceFile().fileName ?? '';
+				// Promise.all on an array of native promises preserves the
+				// fulfilled records. Check both sides of Awaited<T> so that
+				// mixed tuples, thenables and erased results stay opaque.
+				if (
+					decl &&
+					/lib\..*\.d\.ts$/.test(path) &&
+					isInterfaceDeclaration(decl.parent) &&
+					decl.parent.name.text === 'PromiseConstructor' &&
+					isCallExpression(node) &&
+					isPropertyAccessExpression(node.expression) &&
+					node.expression.name.text === 'all' &&
+					node.arguments.length === 1 &&
+					(isReturnStatement(node.parent) ||
+						node.parent.kind === SyntaxKind.AwaitExpression)
+				) {
+					const arrayItem = (type: Type | undefined) =>
+						type?.isTypeReference() && checker.isArrayType(type)
+							? checker.getTypeArguments(type)[0]
+							: undefined;
+					const promised = (type: Type | undefined) =>
+						type?.isTypeReference() &&
+						type.getSymbol()?.name === 'Promise'
+							? checker.getTypeArguments(type)[0]
+							: undefined;
+					const input = promised(
+						arrayItem(checker.getTypeAtLocation(node.arguments[0]!))
+					);
+					const output = arrayItem(
+						promised(checker.getTypeAtLocation(node))
+					);
+					if (
+						input &&
+						isObjectType(input) &&
+						input === output &&
+						!checker.getPropertyOfType(input, 'then')
+					) {
+						node.forEachChild(references);
+						return;
+					}
+				}
 				// Enumerating a dictionary observes its own keys, not the
 				// properties on its rows. For values(), require the inferred
 				// array to retain every row's exact type so later consumers
