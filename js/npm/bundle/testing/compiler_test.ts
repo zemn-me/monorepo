@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import { build } from 'esbuild';
 import { SourceMapConsumer } from 'source-map';
 
-import { compile } from './compiler.js';
+import { compile } from '#root/js/npm/bundle/emitter/compiler.js';
 
 const dir = mkdtempSync(
 	join(process.env.TEST_TMPDIR ?? tmpdir(), 'typed-emit-')
@@ -199,14 +199,14 @@ export const read = () => record.value;
 test('runs ADVANCED on a typed graph and keeps the external API intact', async () => {
 	const emitted = readFileSync(
 		new URL(
-			'./annotated/modules/js/npm/bundle/testdata/entry.js',
+			'../annotated/modules/js/npm/bundle/testdata/entry.js',
 			import.meta.url
 		),
 		'utf8'
 	);
 	const { properties } = JSON.parse(
 		readFileSync(
-			new URL('./annotated/manifest.json', import.meta.url),
+			new URL('../annotated/manifest.json', import.meta.url),
 			'utf8'
 		)
 	);
@@ -214,7 +214,7 @@ test('runs ADVANCED on a typed graph and keeps the external API intact', async (
 	assert.ok(properties.includes('publicStep'));
 	assert.ok(!properties.includes('internalCounterValue'));
 	const js = readFileSync(
-		new URL('./bundled/index.js', import.meta.url),
+		new URL('../bundled/index.js', import.meta.url),
 		'utf8'
 	);
 	assert.doesNotMatch(

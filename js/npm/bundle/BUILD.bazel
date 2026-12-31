@@ -19,21 +19,6 @@ ts_project(
     ],
 )
 
-# gazelle:exclude compiler.ts
-# gazelle:exclude annotate.ts
-ts_project(
-    name = "emitter",
-    srcs = [
-        "annotate.ts",
-        "compiler.ts",
-    ],
-    deps = [
-        "//:node_modules/@types/node",
-        "//:node_modules/source-map",
-        "//:node_modules/typescript",
-    ],
-)
-
 # Both production binaries are Bazel tools, so select() follows the execution
 # platform even when the requested target runs on a different architecture.
 alias(
@@ -51,8 +36,8 @@ alias(
 
 js_binary(
     name = "annotate_bin",
-    data = [":emitter"],
-    entry_point = "annotate.js",
+    data = ["//js/npm/bundle/emitter"],
+    entry_point = "//js/npm/bundle/emitter:annotate.js",
     visibility = ["//:__subpackages__"],
 )
 
@@ -88,40 +73,26 @@ filegroup(
     visibility = ["//:__subpackages__"],
 )
 
-ts_project(
-    name = "compiler_test_ts",
-    srcs = ["compiler_test.ts"],
-    deps = [
-        ":emitter",
-        "//:node_modules/@types/node",
-        "//:node_modules/esbuild",
-        "//:node_modules/source-map",
-    ],
-)
-
 # The fixture has one public entry and one internal module. Run it through
 # the same Bazel actions as a published package.
-# gazelle:exclude testdata
 bundle_from_config(
     name = "fixture",
     srcs = [
         "fixture.json",
-        "testdata/counter.ts",
-        "testdata/entry.ts",
         "//:node_modules/@types/node",
+        "//js/npm/bundle/testdata:fixture_sources",
     ],
     config = "fixture.json",
     entry_point = "testdata/entry.js",
 )
 
 # Node runs these tests in a native ESM process for the TypeScript API.
-# gazelle:exclude compiler_test.ts
 js_test(
     name = "compiler_test",
     data = [
         ":annotated_js",
-        ":compiler_test_ts",
         ":fixture",
+        "//js/npm/bundle/testing",
     ],
-    entry_point = "compiler_test.js",
+    entry_point = "//js/npm/bundle/testing:compiler_test.js",
 )
