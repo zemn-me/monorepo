@@ -162,7 +162,10 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 			for (const p of props) f.occupied.add(p.name);
 		}
 	}
-	for (const t of owners) connect(t);
+	for (const t of owners) {
+		connect(t);
+		if (checker.getIndexInfosOfType(t).length) protect(t);
+	}
 	const spreads = new Map<Node, Field[]>();
 	function definitions(node: Node): void {
 		if (
@@ -228,6 +231,10 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 					protect(t, true);
 			if (checker.isTupleType(type) || checker.isArrayType(type)) return;
 		}
+		// Record<string, T> has no named properties. The values behind
+		// its index signature are still part of any external contract.
+		const indices = checker.getIndexInfosOfType(type);
+		if (deep) for (const index of indices) protect(index.valueType, true);
 		for (const p of checker.getPropertiesOfType(type)) {
 			const f = identify(p);
 			if (f) f.blocked = true;

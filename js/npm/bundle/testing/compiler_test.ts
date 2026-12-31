@@ -576,7 +576,7 @@ test('shortens the full biography timeline but keeps the article schema and sour
 	assert.match(js, /title: z\.string\(/);
 	assert.match(js, /description: z\.string\(/);
 	for (const field of ['title', 'description']) {
-		const key = new RegExp('\\b' + field + ': en\\s*`', 'g');
+		const key = new RegExp('\\b' + field + ': (en|nl)\\s*`', 'g');
 		assert.doesNotMatch(js, key);
 		const short = new RegExp('o\\.([a-z]) = o\\.' + field + '\\b').exec(
 			js
@@ -585,9 +585,12 @@ test('shortens the full biography timeline but keeps the article schema and sour
 		// Different record types may reuse a short name. Match each actual
 		// timeline value, excluding unrelated keys on the profile.
 		for (const match of source.matchAll(
-			new RegExp('\\b' + field + ': en\\s*`([^`]*)`', 'g')
+			new RegExp('\\b' + field + ': (en|nl)\\s*`([^`]*)`', 'g')
 		)) {
-			assert.ok(js.includes(short + ': en `' + match[1] + '`'), match[1]);
+			assert.ok(
+				js.includes(short + ': ' + match[1] + ' `' + match[2] + '`'),
+				match[1]
+			);
 		}
 	}
 	const map = readFileSync(join(dir, 'modules/bio.js.map'), 'utf8');
@@ -826,4 +829,30 @@ export const result=[rows.map(row=>row.description),publicLabel.language];`
 		readFileSync(join(dir, 'modules/model.js'), 'utf8'),
 		/description: "shorten me"/
 	);
+});
+
+test('save-file dictionaries preserve nested values and rest destructuring during prerender', async () => {
+	const path = join(dir, 'save.ts');
+	writeFileSync(
+		path,
+		`
+interface Deck{eliminatedCards:string[];[key:string]:string|string[]}
+interface Stack{lifetimeRemaining:string}
+interface Save{decks?:Record<string,Deck>;stacks?:Record<string,Stack>}
+const load:(s:string)=>Save=s=>{return JSON.parse(s)};
+function write():Save{return {decks:{sample:{eliminatedCards:[]}},stacks:{sample:{lifetimeRemaining:"5"}}}}
+function read(deck:Deck){
+ const {eliminatedCards,...otherCards}=deck;
+ return [eliminatedCards,Object.entries(otherCards)];
+}
+const save=load('{"decks":{"test":{"eliminatedCards":["gone"],"0":"card"}},"stacks":{"test":{"lifetimeRemaining":"3"}}}');
+export const result=[read(save.decks!.test!),save.stacks!.test!.lifetimeRemaining,write().stacks!.sample!.lifetimeRemaining];
+`
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/save.js'), 'utf8');
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.deepEqual(mod.result, [[['gone'], [['0', 'card']]], '3', '5']);
 });
