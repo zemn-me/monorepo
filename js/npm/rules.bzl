@@ -3,7 +3,7 @@
 load("@aspect_rules_js//js:defs.bzl", "js_info_files")
 load("@rules_pkg//pkg:pkg.bzl", "pkg_tar")
 load("//bzl/versioning:rules.bzl", "bump_on_change_test", "release_on_change_test", "semver_version")
-load("//js:rules.bzl", "copy_to_bin", "pkg_npm")
+load("//js:rules.bzl", "copy_to_bin", "js_test", "pkg_npm")
 load("//js/api-extractor:rules.bzl", "api_extractor")
 load("//js/npm/bundle:rules.bzl", "npm_bundle", "npm_entry")
 load("//js/npm/package_json:rules.bzl", "package_json")
@@ -178,6 +178,14 @@ def npm_pkg(
             "public.d.ts": "index.d.ts",
         },
         visibility = visibility,
+    )
+
+    js_test(
+        name = name + "_sourcemaps_test",
+        size = "small",
+        entry_point = "//js/npm:check_sourcemaps.js",
+        args = ["$(rootpath :" + name + ")", "$(rootpath :bundle.meta.json)"],
+        data = [":" + name, ":bundle.meta.json", "//js/npm:npm"],
     )
 
     pkg_tar(
