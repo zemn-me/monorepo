@@ -19,13 +19,15 @@ import ZemnmezLogo from '#root/project/me/zemn/components/ZemnmezLogo/ZemnmezLog
 import { repoFirstCommitYear } from '#root/ts/constants/constants.js';
 import * as lang from '#root/ts/react/lang/index.js';
 
-function FooterEmblem() {
+function Footer() {
+	const [year, setYear] = useState<number | null>(null);
 	const [isAnniversary, setIsAnniversary] = useState(false);
 
 	useEffect(() => {
 		// Resolve the visitor's local date after hydration, not at static build time.
 		const update = () => {
 			const today = new Date();
+			setYear(today.getFullYear());
 			// The zemnmez name began on 3 February 2009.
 			setIsAnniversary(today.getMonth() === 1 && today.getDate() === 3);
 		};
@@ -34,10 +36,31 @@ function FooterEmblem() {
 		return () => window.clearInterval(timer);
 	}, []);
 
-	return isAnniversary ? (
-		<ZemnmezLogo className={style.footerEmblem} />
-	) : (
-		<HeraldicShield className={style.footerEmblem} />
+	return (
+		<section className={style.footer} data-glade-footer>
+			{isAnniversary ? (
+				<ZemnmezLogo className={style.footerEmblem} />
+			) : (
+				<HeraldicShield className={style.footerEmblem} />
+			)}
+			<i className={style.tagline} lang="la">
+				fortis esto; mitis esto
+			</i>
+			{/* The <small> HTML element represents side-comments and
+				small print, like copyright and legal text, independent of
+				its styled presentation. By default, it renders text within
+				it one font-size smaller, such as from small to x-small.
+				*/}
+			<small
+				className={style.copyright}
+				lang={bio.Bio.who.fullName.language}
+			>
+				© TNJS <br /> {repoFirstCommitYear}
+				{year !== null && ` — ${year}`}{' '}
+				<br />
+				<InlineLogin />
+			</small>
+		</section>
 	);
 }
 
@@ -215,25 +238,7 @@ export default function Glade(props: GladeProps) {
 					<GladeMenu />
 				</div>
 			</header>
-			<section className={style.footer} data-glade-footer>
-				<FooterEmblem />
-				<i className={style.tagline} lang="la">
-					fortis esto; mitis esto
-				</i>
-				{/* The <small> HTML element represents side-comments and
-					small print, like copyright and legal text, independent of
-					its styled presentation. By default, it renders text within
-					it one font-size smaller, such as from small to x-small.
-					*/}
-				<small
-					className={style.copyright}
-					lang={bio.Bio.who.fullName.language}
-				>
-					© TNJS <br /> {repoFirstCommitYear} —{' '}
-					{new Date().getFullYear()} <br />
-					<InlineLogin />
-				</small>
-			</section>
+			<Footer />
 		</main>
 	);
 }
