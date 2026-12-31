@@ -254,8 +254,8 @@ pub(super) fn graph(compiler: &Path, dir: &Path) -> Result<()> {
         let Value::String(mut src) = module["code"].take() else {
             return Err("Missing source".into());
         };
-        let bridge = format!("{BRIDGE}_{index}");
-        if src.contains(BRIDGE) {
+        let bridge = format!("__graphPublish_{index}");
+        if src.contains("__graphPublish_") {
             return Err("Reserved Closure graph binding".into());
         }
         for pair in list(&module["exports"])? {
