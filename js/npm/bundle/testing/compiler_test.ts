@@ -532,7 +532,7 @@ test('biography rows flow through callbacks and spreads while catalogue keys sta
 	await compile([site], config, dir, 'remix');
 	const js = readFileSync(join(dir, 'modules/timeline.js'), 'utf8');
 	assert.doesNotMatch(js, /\b(?:e|event)\.(?:title|description)\b/);
-	assert.ok((js.match(/\bdescription:/g) ?? []).length < 5);
+	assert.equal((js.match(/\bdescription: "/g) ?? []).length, events.length);
 	const mod = await import(
 		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
 	);
@@ -562,7 +562,7 @@ test('array escapes, unknown callbacks, spreads and reflected keys preserve layo
 	assert.equal(js.match(/longField: v/g)?.length, 4);
 });
 
-test('the production biography shares repeated timeline shapes across the schema boundary', async () => {
+test('preserves the full biography where schema data and public events meet', async () => {
 	const source = readFileSync(
 		new URL('../../../../project/me/zemn/bio/bio.ts', import.meta.url),
 		'utf8'
@@ -573,19 +573,15 @@ test('the production biography shares repeated timeline shapes across the schema
 	writeFileSync(file, '// @ts-nocheck\n' + source);
 	await compile([file], config, dir, 'remix');
 	const js = readFileSync(join(dir, 'modules/bio.js'), 'utf8');
-	const original = source.match(/\btitle: en`/g)!.length;
-	assert.ok((js.match(/\btitle: en\s*`/g) ?? []).length < original - 10);
-	assert.match(
-		js,
-		/function __record\d+\([^)]*\) \{ return \{ id: .*description: .*title:/
-	);
+	for (const field of ['title', 'description']) {
+		const key = new RegExp('\\b' + field + ': en\\s*`', 'g');
+		assert.equal(js.match(key)?.length, source.match(key)?.length);
+	}
 	assert.match(js, /\.\.\.canonicaliseArticleMetadata\(/);
 	const map = readFileSync(join(dir, 'modules/bio.js.map'), 'utf8');
 	await SourceMapConsumer.with(map, null, consumer => {
 		const lines = js.split('\n');
-		const line = lines.findIndex(
-			s => s.includes('__record') && s.includes('en `')
-		);
+		const line = lines.findIndex(s => s.includes('title: en `'));
 		assert.ok(line >= 0);
 		const position = consumer.originalPositionFor({
 			line: line + 1,

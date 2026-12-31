@@ -74,14 +74,14 @@ class Group {
 
 // Renaming an inferred function/class name, a getter, or __proto__ can
 // change observable behavior even when nobody inspects the record itself.
-function plainObject(node: ObjectLiteralExpression, shorthand: boolean) {
+function plainObject(node: ObjectLiteralExpression, remix: boolean) {
 	const keys = new Set<string>();
 	for (const prop of node.properties) {
-		if (shorthand && isSpreadAssignment(prop)) continue;
+		if (remix && isSpreadAssignment(prop)) continue;
 		if (
 			!(
 				isPropertyAssignment(prop) ||
-				(shorthand && isShorthandPropertyAssignment(prop))
+				(remix && isShorthandPropertyAssignment(prop))
 			) ||
 			!isIdentifier(prop.name) ||
 			prop.name.text === '__proto__' ||
@@ -655,24 +655,8 @@ export function recordNames(
 		if (!layouts.has(g) && !g.open && g.objects.length && g.reads.length)
 			layouts.set(g, layout(g, names, remix));
 	}
-	const escapedRows = new Map<SourceFile, ObjectLiteralExpression[]>();
-	if (remix)
-		for (const [node, g] of slots) {
-			if (
-				!isObjectLiteralExpression(node) ||
-				!isArrayLiteralExpression(node.parent) ||
-				!g.root.open
-			)
-				continue;
-			const source = node.getSourceFile();
-			if (unsafe.has(source)) continue;
-			const rows = escapedRows.get(source) ?? [];
-			rows.push(node);
-			escapedRows.set(source, rows);
-		}
 	return {
 		names,
-		escapedRows,
 		fields: (node: Node) => {
 			const g = slots.get(node);
 			return g && layouts.get(g.root);
