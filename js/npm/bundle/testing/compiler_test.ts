@@ -1332,6 +1332,7 @@ test('receiver-independent methods and getters can shorten without renaming extr
 			column: lines[line]!.indexOf('return n;'),
 		});
 		assert.ok(pos.line);
+		assert.ok(pos.column !== null);
 		const original = readFileSync(path, 'utf8').split('\n')[pos.line - 1]!;
 		assert.equal(original.slice(pos.column, pos.column + 8), 'return n');
 	});
