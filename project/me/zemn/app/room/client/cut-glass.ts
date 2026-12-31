@@ -7,6 +7,7 @@ export function cutGlass(geometry: T.BufferGeometry, name: string,
 	refractive: T.MeshPhysicalMaterial, reflective: T.MeshPhysicalMaterial, distance: number) {
 	const near = new T.Mesh(geometry, soundsLike(refractive, 'glass'));
 	near.name = name;
+	near.userData.cutGlass = true;
 	const far = new T.Mesh(geometry, soundsLike(reflective, 'glass'));
 	far.visible = false;
 	const detail = new T.LOD();

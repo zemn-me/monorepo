@@ -103,7 +103,8 @@ test('shelf tabs exchange every tray within reach as the authorised collection g
 		if (targets.some(t => t.userData.title === first)) break;
 	}
 	expect(seen.size).toBe(archive.length);
-	const library={x:1,sill:-2,front:13,clearWidth:1.04,levels:3,pitch:0.37,
+	const bound:T.Group[]=[];
+	const library={onBound:(group:T.Group)=>bound.push(group),x:1,sill:-2,front:13,clearWidth:1.04,levels:3,pitch:0.37,
 		display:{x:0,z:16,bottom:-2,span:2.18,offset:2.48,depth:0.37}};
 	expect(scene.getObjectByName('Library reading copies')).toBeUndefined();
 	shelves.showLibrary(false,library,true);
@@ -129,6 +130,7 @@ test('shelf tabs exchange every tray within reach as the authorised collection g
 	}
 	shelves.showLibrary(false,library);
 	expect(copies.visible).toBe(false);
+	expect(bound).toEqual([copies]);
 
 	const doors = [...new Set(targets.map(t => t.userData.toggleCabinet).filter(Boolean))];
 	const keys = scene.getObjectsByProperty('name', 'Register cabinet key');

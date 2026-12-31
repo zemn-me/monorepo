@@ -1,3 +1,4 @@
+import { ChamberPartitions } from './chamber-visibility.js';
 import { expandLightmap } from './lightmap-codec.js';
 export const orbitSamples=12;
 
@@ -39,8 +40,29 @@ function rowUploader(atlas:T.DataTexture,renderer:T.WebGLRenderer) {
 	};
 }
 
+// The projection and chart directories precede their samples. Upload
+// backwards so each offset becomes visible only after all its data is on
+// the GPU. The last row may share storage with a streaming slot.
+export function completeLightAtlas(atlas:T.DataTexture,renderer:T.WebGLRenderer,
+	initial:Int32Array,full:Int32Array) {
+	if(initial.length!==full.length || surfaceOffset(initial)!==surfaceOffset(full))
+		throw Error('Incompatible entry and house atlases');
+	const target=atlas.image.data as Float32Array;
+	const source=new Float32Array(full.buffer,full.byteOffset,full.length);
+	const upload=rowUploader(atlas,renderer);
+	const base=atlas.userData.depthRow;
+	let end=Math.ceil(full.length/4096);
+	return ()=>{
+		const start=Math.max(0,end-32);
+		target.set(source.subarray(start*4096,end*4096),(base+start)*4096);
+		upload(base+start,end-start);
+		end=start;
+		return end===0;
+	};
+}
+
 export function bindDiffuseLighting(bake:ReturnType<typeof readDiffuseBake>,texture:T.DataTexture,
-	scene:T.Scene,fixturePower:(index:number)=>number, sun?:T.DirectionalLight, sky?:Pick<T.HemisphereLight,'color'|'intensity'|'visible'>, renderer?:T.WebGLRenderer) {
+	scene:T.Scene,fixturePower:(index:number)=>number, sun?:T.DirectionalLight, sky?:Pick<T.HemisphereLight,'color'|'intensity'|'visible'>, renderer?:T.WebGLRenderer, replacing=false) {
 	const native:(T.PointLight|T.SpotLight)[]=[];
 	scene.traverse(o=>{if(!o.userData.reservedLamp && (o instanceof T.PointLight || o instanceof T.SpotLight)) native.push(o);});
 	const {channels,atlas}=bake;
@@ -65,17 +87,56 @@ export function bindDiffuseLighting(bake:ReturnType<typeof readDiffuseBake>,text
 	const sum=new Float64Array(3*cells);
 	const data=texture.image.data as Float32Array;
 	const rows=(texture.userData.depthRow ?? texture.image.height-Math.ceil(atlas.length/4096))-diffuseSliceRows;
-	const lookup=Float32Array.from({length:0x7c00},(_,i)=>T.DataUtils.fromHalfFloat(i));
+	const lookup=new Float32Array(channels.some(c=>!c.radiance) ? 0x7c00 : 0);
+	for(let i=0;i<lookup.length;i++) lookup[i]=T.DataUtils.fromHalfFloat(i);
 	const touched=new Uint8Array(cells), changedCells=new Uint32Array(cells);
-	const texels=Uint32Array.from({length:cells},(_,cell)=>diffuseTexel(cell,rows));
+	const texels=new Uint32Array(cells);
+	for(let cell=0;cell<cells;cell++) texels[cell]=diffuseTexel(cell,rows);
 	const dirtyStart=new Int32Array(diffuseSliceRows), dirtyEnd=new Int32Array(diffuseSliceRows);
 	const upload=renderer && rowUploader(texture,renderer);
 	let first=true,last=-Infinity;
-	return (now=performance.now())=>{
+	// Prime the replacement in parallel with row uploads. Only the private
+	// accumulator changes here. The first visible update reconciles switches,
+	// sky and fire motion against the latest values before publishing.
+	let cursor=0;
+	let worker:Worker|undefined,waiting=false,ready=false;
+	let pixels:Float32Array|undefined;
+	const requested=new Float64Array(previous.length);
+	function offload(thread:Worker) {
+		if(!upload || first || channels.some(c=>!c.radiance)) {thread.terminate();return;}
+		const offsets=Uint32Array.from(channels.flatMap(c=>{
+			const offset=(c.values.byteOffset-atlas.byteOffset)/4;
+			return [offset,offset+c.values.length];
+		}));
+		pixels=data.slice(4096*rows,4096*(rows+diffuseSliceRows));
+		requested.set(previous);
+		thread.onmessage=(event:MessageEvent<Float32Array>)=>{
+			pixels=event.data;
+			waiting=false;
+			ready=true;
+		};
+		thread.onerror=()=>{
+			thread.terminate();
+			worker=undefined;
+			first=true;
+			last=-Infinity;
+		};
+		thread.postMessage({offsets,texels:texels.map(t=>t-rows*1024),previous,sum});
+		worker=thread;
+	}
+	function update(now=performance.now(),prime=false) {
 		// Direct fire and orbit lighting still move every frame. Reflected
 		// spill is low frequency, so coalesce small changes before uploading.
-		if(now-last<80) return;
-		last=now;
+		if(worker && ready) {
+			data.set(pixels!,rows*4096);
+			upload!(rows,diffuseSliceRows);
+			ready=false;
+		}
+		if(worker && waiting) return;
+		if(!prime) {
+			if(now-last<80) return;
+			last=now;
+		}
 		powers.fill(0);
 		for(const [i,c] of channels.entries()) if(c.id>=0) powers[i]=fixturePower(c.id);
 		for(const {light,candidates} of bindings) {
@@ -88,8 +149,12 @@ export function bindDiffuseLighting(bake:ReturnType<typeof readDiffuseBake>,text
 			direction.subVectors(sun.position,sun.target.position).normalize();
 			beamWeights(-direction.x,direction.y,direction.z,weights);
 		}
-		let count=0;
-		for(const [i,c] of channels.entries()) {
+		let count=0,words=0,send=false;
+		const applied=worker ? requested : previous;
+		for(let i=prime ? cursor : 0;i<channels.length;i++) {
+			if(prime && words>=131072) break;
+			const c=channels[i]!;
+			if(prime) cursor=i+1;
 			const k=3*i;
 			if(c.id<=-3) {
 				const sample=-3-c.id;
@@ -97,13 +162,15 @@ export function bindDiffuseLighting(bake:ReturnType<typeof readDiffuseBake>,text
 				if(sun?.visible) daylight.copy(sun.color).multiplyScalar(sun.intensity*weights[sample]!);
 				if(sky?.visible) daylight.add(delta.copy(sky.color).multiplyScalar(sky.intensity*skyDirections[sample]!.weight));
 			} else daylight.setScalar(powers[i]!);
-			delta.fromArray(previous,k);
+			delta.fromArray(applied,k);
 			delta.setRGB(daylight.r-delta.r,daylight.g-delta.g,daylight.b-delta.b);
 			if(!delta.r && !delta.g && !delta.b) continue;
 			// Compare to the last uploaded value so slow solar motion accumulates.
 			if(c.id<=-3 && Math.abs(delta.r)<.001*daylight.r+1e-9 &&
 				Math.abs(delta.g)<.001*daylight.g+1e-9 && Math.abs(delta.b)<.001*daylight.b+1e-9) continue;
-			daylight.toArray(previous,k);
+			daylight.toArray(applied,k);
+			if(worker) {send=true;continue;}
+			words+=c.values.length;
 			let cell=0;
 			for(let n=0;n<c.values.length;) {
 				const word=c.values[n++]!;
@@ -129,6 +196,14 @@ export function bindDiffuseLighting(bake:ReturnType<typeof readDiffuseBake>,text
 				}
 			}
 		}
+		if(worker) {
+			if(send) {
+				worker.postMessage({power:requested,pixels},[pixels!.buffer as ArrayBuffer]);
+				waiting=true;
+			}
+			return;
+		}
+		if(prime) return;
 		const initialUpload=first;
 		first=false;
 		if(!initialUpload && count===0) return;
@@ -159,7 +234,7 @@ export function bindDiffuseLighting(bake:ReturnType<typeof readDiffuseBake>,text
 			}
 		}
 		if(!dirty) return;
-		if(!initialUpload && upload) {
+		if(upload && (!initialUpload || replacing)) {
 			upload(rows,diffuseSliceRows);
 			return;
 		}
@@ -169,7 +244,11 @@ export function bindDiffuseLighting(bake:ReturnType<typeof readDiffuseBake>,text
 			if(start>=0) texture.addUpdateRange(4*start,4*(dirtyEnd[row]!-start+1));
 		}
 		texture.needsUpdate=true;
-	};
+	}
+	return Object.assign(update,{offload,prime(){
+		if(first && cursor<channels.length) update(0,true);
+		return !first || cursor===channels.length;
+	}});
 }
 
 export function localLampRecords(data:Int32Array) {
@@ -312,6 +391,7 @@ export function installLocalLampBake(renderer:T.WebGLRenderer,scene:T.Scene,atla
 			if(material instanceof T.MeshStandardMaterial)
 				program.fragmentShader=program.fragmentShader.replace('#include <envmap_physical_pars_fragment>',studyReflectionGLSL+'\n'+radiance);
 			program.uniforms.houseApertures={value:atlas};
+			program.uniforms.receiverLamps={value:atlas.userData.receiverLamps};
 			program.uniforms.receiverMin={value:atlas.userData.receiverMin};
 			program.uniforms.receiverMax={value:atlas.userData.receiverMax};
 			if(!program.fragmentShader.includes('vec4 roomTransport(') && !program.fragmentShader.includes('terrainReturn')) {
@@ -344,7 +424,51 @@ export function installLocalLampBake(renderer:T.WebGLRenderer,scene:T.Scene,atla
 	return ()=>{scene.remove(...reserved); renderer.renderBufferDirect=render;};
 }
 
-export type SurfaceMaps = readonly {centre: readonly number[], url: string}[];
+export type SurfaceMaps = readonly {centre: readonly number[], url: string, planarBytes?: boolean, zigzagStride?: number, logDepth?: boolean}[];
+
+// Reconstruct once per code, keeping expm1 out of the upload loop.
+let depthCodes:Uint16Array | undefined, visibilityCodes:Uint16Array | undefined;
+function prepareDepthCodes() {
+	depthCodes=Uint16Array.from({length:8192},(_,n)=>
+		n ? T.DataUtils.toHalfFloat(Math.min(65504,Math.max(.001,Math.expm1((n-1)/800)/.16))) : 0);
+	visibilityCodes=Uint16Array.from({length:26},(_,n)=>T.DataUtils.toHalfFloat(Math.sin(n*Math.PI/50)**2));
+}
+
+// Copy a bounded range into the GPU staging buffer. Use byte views so
+// packed half floats never pass through JS number conversion.
+export function copySurfaceRows(target:Uint8Array,offset:number,planes:Uint8Array,first:number,end:number,zigzagStride=0,logDepth=false) {
+	if(logDepth && !depthCodes) prepareDepthCodes();
+	const size=planes.length/4;
+	let depth=0,visibility=0;
+	// Each scanline restarts both predictors. For a partial upload,
+	// reconstruct only the prefix of its first row before writing.
+	const start=zigzagStride ? first-first%zigzagStride : first;
+	for(let i=start;i<end;i++) {
+		const v=planes[i]! | planes[i+size]!<<8;
+		const d=planes[i+2*size]! | planes[i+3*size]!<<8;
+		if(zigzagStride) {
+			if(i%zigzagStride===0) depth=visibility=0;
+			visibility+=(v>>>1)^-(v&1);
+			depth+=(d>>>1)^-(d&1);
+			if(i<first) continue;
+		} else {
+			visibility=v;
+			depth=d;
+		}
+		if(logDepth) {
+			const v=visibilityCodes![visibility]!,d=depthCodes![depth]!;
+			target[offset++]=v;
+			target[offset++]=v>>>8;
+			target[offset++]=d;
+			target[offset++]=d>>>8;
+			continue;
+		}
+		target[offset++]=visibility;
+		target[offset++]=visibility>>>8;
+		target[offset++]=depth;
+		target[offset++]=depth>>>8;
+	}
+}
 
 // Keep the all-house triangle bake resident. Stream the nearest powered
 // sources into spare rows of the same texture, without consuming a sampler.
@@ -364,14 +488,61 @@ export function streamSurfaceMaps(atlas:T.DataTexture,maps:SurfaceMaps|undefined
 		native.some(l=>l.visible && l.intensity>0 && fixed+l.lightBakeIndex===i),maps,upload);
 	const stride=4096,rows=512,header=(atlas.image.height-1)*stride;
 	const data=atlas.image.data as Float32Array;
+	const bytesView=new Uint8Array(data.buffer,data.byteOffset,data.byteLength);
+	// Only one panorama is in transit at a time. Return its staging buffer
+	// to the worker after the last GPU upload. Failure falls back to HTTP.
+	let worker:Worker|undefined,reply:((bytes:ArrayBuffer|null)=>void)|undefined;
+	function stopCache() {
+		worker?.terminate();
+		worker=undefined;
+		reply?.(null);
+		reply=undefined;
+	}
+	if(slots && typeof Worker!=='undefined') {
+		void import('./open-stone-worker.js').then(m=>m.openStoneWorker('Panorama cache')).then(cache=>{
+			if(signal.aborted) return cache.terminate();
+			worker=cache;
+			cache.onerror=cache.onmessageerror=stopCache;
+			cache.onmessage=({data})=>{reply?.(data);reply=undefined;};
+			signal.addEventListener('abort',stopCache,{once:true});
+		}).catch(stopCache);
+	}
+	function requestBuffer(cache:Worker,url:string,blob?:Blob) {
+		return new Promise<ArrayBuffer|null>(resolve=>{
+			reply=resolve;
+			cache.postMessage({url,blob});
+		});
+	}
+	async function read(url:string) {
+		if(worker) {
+			const stored=await requestBuffer(worker,url);
+			if(stored) return stored;
+		}
+		signal.throwIfAborted();
+		const response=await fetch(url,{signal,priority:'low',cache:'force-cache'});
+		if(!response.ok) throw Error('Cycles map unavailable');
+		if(!worker) return response.arrayBuffer();
+		// Keep fetch on the page for cancellation and resource timing. Let
+		// the worker allocate and fill the 8 MiB contiguous staging buffer.
+		const blob=await response.blob();
+		signal.throwIfAborted();
+		const pixels=worker && await requestBuffer(worker,url,blob);
+		signal.throwIfAborted();
+		return pixels ?? blob.arrayBuffer();
+	}
 	const resident=Array<number>(slots).fill(-1),retry=new Map<number,number>();
-	let next=0,busy=false,pending:{lamp:number,slot:number,pixels:Float32Array,row:number}|undefined;
+	let next=0,busy=false,pending:{lamp:number,slot:number,pixels:Uint8Array,row:number}|undefined;
 	function point(lamp:number,row:number) {
 		data[header+lamp]=row;
 		atlas.addUpdateRange(header+lamp-lamp%4,4);
 		atlas.needsUpdate=true;
 	}
-	return (eye:T.Vector3,now:number)=>{
+	const domains:Map<number,T.Box3>|undefined=atlas.userData.lampDomains;
+	const fabric=scene.getObjectByName('Hall and landing');
+	const partitions=fabric?.userData.chamberPartitions;
+	const walls=fabric && partitions instanceof ChamberPartitions ? partitions.forLighting(fabric) : undefined;
+	const frustum=new T.Frustum(),projection=new T.Matrix4();
+	return (eye:T.Vector3,now:number,camera?:T.Camera)=>{
 		if(signal.aborted) return;
 		receivers?.(eye,now);
 		if(!slots) return;
@@ -382,13 +553,16 @@ export function streamSurfaceMaps(atlas:T.DataTexture,maps:SurfaceMaps|undefined
 			// Copy a contiguous 256 KiB rectangle per frame and publish
 			// the index only once the last row has arrived.
 			const end=Math.min(row+16,rows);
-			data.set(pixels.subarray(row*stride,end*stride),(start+row)*stride);
+			const offset=(start+row)*stride*4;
+			if(maps[lamp]!.planarBytes) copySurfaceRows(bytesView,offset,pixels,row*stride,end*stride,maps[lamp]!.zigzagStride,maps[lamp]!.logDepth);
+			else bytesView.set(pixels.subarray(row*stride*4,end*stride*4),offset);
 			if(upload) upload(start+row,end-row);
 			else for(let r=row;r<end;r++) atlas.addUpdateRange((start+r)*stride,stride);
 			pending.row=end;
 			if(end===rows) {
 				point(lamp,start);
 				resident[slot]=lamp;
+				worker?.postMessage({url:maps[lamp]!.url,pixels:pixels.buffer},[pixels.buffer]);
 				pending=undefined;
 			}
 			if(!upload) atlas.needsUpdate=true;
@@ -402,16 +576,25 @@ export function streamSurfaceMaps(atlas:T.DataTexture,maps:SurfaceMaps|undefined
 			p[0]!-(site.z-houseOrigin.z),p[1]!-(eye.y+storey),p[2]!-(site.x-houseOrigin.x)
 		)*(resident.includes(i) ? .85 : 1)})).filter(({i,d})=>d<12 && now>=(retry.get(i)??0) &&
 			(i<fixed ? fixturePower(i)>0 : active.has(i))).sort((a,b)=>a.d-b.d).slice(0,slots).map(a=>a.i);
-		const lamp=nearest.find(i=>!resident.includes(i));
+		// Keep existing maps resident during turns. Defer a new download only
+		// if the entire receiver volume is outside the desktop view.
+		if(camera) frustum.setFromProjectionMatrix(projection.multiplyMatrices(
+			camera.projectionMatrix,camera.matrixWorldInverse),camera.coordinateSystem,camera.reversedDepth);
+		let tested=false;
+		const lamp=nearest.find(i=>{
+			const domain=domains?.get(i);
+			if(resident.includes(i)) return false;
+			if(!camera || !domain) return true;
+			if(!frustum.intersectsBox(domain)) return false;
+			if(!tested) {walls?.update(camera);tested=true;}
+			return !walls?.hides(domain);
+		});
 		if(lamp===undefined) return;
 		const slot=resident.findIndex(i=>!nearest.includes(i));
 		busy=true;
-		void fetch(maps[lamp]!.url,{signal,priority:'low'}).then(response=>{
-			if(!response.ok) throw Error('Cycles map unavailable');
-			return response.arrayBuffer();
-		}).then(bytes=>{
+		void read(maps[lamp]!.url).then(bytes=>{
 			if(bytes.byteLength!==stride*rows*4) throw Error('Invalid Cycles map size');
-			if(!signal.aborted) pending={lamp,slot,pixels:new Float32Array(bytes),row:0};
+			if(!signal.aborted) pending={lamp,slot,pixels:new Uint8Array(bytes),row:0};
 		}).catch(error=>{
 			if(!signal.aborted) {
 				console.warn('Using triangle shadows for lamp',lamp,error);
@@ -437,7 +620,23 @@ export function indexReceiverPage(pixels:Float32Array,data:Float32Array,start:nu
 }
 
 type Sector=[number,number,number,string];
-type ReceiverPage=[number,number,number,number,number,number,string];
+type ReceiverPage=[number,number,number,number,number,number,string,1?];
+
+export function unpackReceiverPage(bytes:Uint8Array,first:number,last:number) {
+	const size=bytes.length/5;
+	if(!Number.isInteger(size) || size<1 || size>32768) throw Error('Invalid packed receiver length');
+	const pixels=new Float32Array(2*size),bits=new Uint32Array(pixels.buffer);
+	let address=0;
+	for(let i=0;i<size;i++) {
+		const delta=bytes[i]! | bytes[size+i]!<<8 | bytes[size*2+i]!<<16;
+		if(!delta && i) throw Error('Duplicate receiver address');
+		address+=delta;
+		pixels[i*2]=address;
+		bits[i*2+1]=bytes[size*3+i]!<<16 | bytes[size*4+i]!<<24;
+	}
+	if(pixels[0]!==first || address!==last || last>=6*80**3) throw Error('Invalid receiver range');
+	return pixels;
+}
 
 // Keep a separate directory for surface radiance. A missing entry leaves
 // the projected shadow in use until the matching page has arrived.
@@ -464,7 +663,7 @@ export function streamReceivers(atlas:T.DataTexture,index:string|undefined,signa
 	function load(url:string,read:(response:Response)=>Promise<void>) {
 		if(pending.has(url) || performance.now()<(retry.get(url)??0)) return;
 		pending.add(url);
-		void fetch(url,{signal,priority:'low'}).then(response=>{
+		void fetch(url,{signal,priority:'low',cache:'force-cache'}).then(response=>{
 			if(!response.ok) throw Error('Receiver load failed '+response.status);
 			return read(response);
 		}).catch(error=>{
@@ -488,10 +687,16 @@ export function streamReceivers(atlas:T.DataTexture,index:string|undefined,signa
 		else for(let i=0;i<length;i+=stride) atlas.addUpdateRange(start+i,stride);
 		resident.set(id(page),{slot,page,size:pixels.length/2});
 		const low=atlas.userData.receiverMin,high=atlas.userData.receiverMax;
+		// A conservative mask rejects missing lamps before a dependent texture
+		// read. Aliases above 127 still go through the full page lookup.
+		const lamps:Int32Array=atlas.userData.receiverLamps;
+		lamps.fill(0);
 		low.fill(Infinity);
 		high.fill(-Infinity);
 		data.fill(0,header,header+stride);
 		for(const {slot,page:[x,y,z,lamp,first,last],size} of resident.values()) {
+			const word=(lamp>>5)&3;
+			lamps[word]=lamps[word]! | (1<<(lamp&31));
 			low[0]=Math.min(low[0],x);low[1]=Math.min(low[1],y);low[2]=Math.min(low[2],z);
 			high[0]=Math.max(high[0],x+1);high[1]=Math.max(high[1],y+1);high[2]=Math.max(high[2],z+1);
 			let bucket=(73*x+157*y+307*z+53*lamp)&511;
@@ -516,7 +721,7 @@ export function streamReceivers(atlas:T.DataTexture,index:string|undefined,signa
 		const candidates:{page:ReceiverPage,d:number}[]=[];
 		for(const [sx,sy,sz,url] of manifest) {
 			if(Math.hypot(4*sx+2-x,4*sy+2-y,4*sz+2-z)>8) {
-				sectors.delete(url);
+				// Sector directories are immutable and small. Reuse them on return.
 				continue;
 			}
 			const sector=sectors.get(url);
@@ -543,7 +748,8 @@ export function streamReceivers(atlas:T.DataTexture,index:string|undefined,signa
 			const url=page[6];
 			if(resident.has(id(page)) || ready.some(r=>id(r.page)===id(page))) continue;
 			load(url,async r=>{
-				const pixels=new Float32Array(await r.arrayBuffer());
+				const buffer=await r.arrayBuffer();
+				const pixels=page[7]===1 ? unpackReceiverPage(new Uint8Array(buffer),page[4],page[5]) : new Float32Array(buffer);
 				if(!pixels.length || pixels.length%2 || pixels.length>16*stride) throw Error('Invalid receiver page');
 				if(!signal.aborted) ready.push({page,pixels});
 			});

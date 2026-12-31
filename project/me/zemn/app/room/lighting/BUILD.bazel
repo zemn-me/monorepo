@@ -150,6 +150,21 @@ genrule(
 )
 
 genrule(
+    name = "entry_bake",
+    srcs = [":fixture-depth.bin", ":light-sources.json"],
+    outs = ["study-lighting.protobuf"],
+    cmd = """
+        set -eo pipefail
+        BAZEL_BINDIR=$(BINDIR) $(execpath :trace) --entry "$$PWD/$(location :fixture-depth.bin)" "$$PWD/$(location :light-sources.json)" > "$@.bin"
+        $(execpath //project/me/zemn/app/room/tools:bake_message) "$@.bin" > "$@"
+    """,
+    tools = [
+        ":trace",
+        "//project/me/zemn/app/room/tools:bake_message",
+    ],
+)
+
+genrule(
     name = "bake_message",
     srcs = [":fixture-depth.bin"],
     outs = [
@@ -170,6 +185,7 @@ hashed_public_assets(
     name = "fixture_visibility",
     outs = ["assets.ts"],
     assets = {
+        ":study-lighting.protobuf": "studyLighting",
         ":fixture-depth-a.protobuf": "fixtureDepthA",
         ":fixture-depth-b.protobuf": "fixtureDepthB",
         ":fixture-depth-c.protobuf": "fixtureDepthC",
@@ -214,6 +230,7 @@ js_test(
     data = [
         ":diffuse_mjs",
         ":fixture-depth.bin",
+        ":study-lighting.protobuf",
         "//:node_modules/three",
         "//project/me/zemn/app/room/client",
         "//project/me/zemn/app/room/lighting/baker:visibility_mjs",

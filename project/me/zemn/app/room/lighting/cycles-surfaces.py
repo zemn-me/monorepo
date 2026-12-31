@@ -108,10 +108,28 @@ with TemporaryDirectory() as directory:
         if publish:
             # Depth in the high half keeps a fully shadowed sample normal
             # even on GPUs that flush subnormal floats to zero.
-            payload = result[:, ::-1].tobytes()
+            # Group like bytes for negotiated HTTP compression. Reinterleave
+            # during the incremental atlas upload using the same two half-float channels.
+            # Adjacent samples are strongly correlated. Difference their
+            # unsigned bit patterns modulo 65536, resetting at each scanline.
+            # Match the depth tolerance of surfaceVisibility (.025+.004*d).
+            # A logarithmic step spans 5/16 of that band at every distance.
+            # Preserve misses separately and keep both visibility endpoints.
+            packed = np.zeros_like(result, dtype="<u2")
+            packed[valid, 1] = 1 + np.rint(800 * np.log1p(.16 * result[valid, 0].astype(np.float64)))
+            visibility = result[:, 1].astype(np.float64)
+            packed[:, 0] = np.rint((50 / math.pi) * np.arcsin(np.sqrt(visibility)))
+            partial = (visibility > 0) & (visibility < 1)
+            packed[partial, 0] = np.clip(packed[partial, 0], 1, 24)
+            rows = packed.reshape(-1, scene.render.resolution_x, 2)
+            rows[:, 1:] = np.diff(rows, axis=1)
+            # Zigzag signed differences so both small positive and negative
+            # changes leave the high byte zero. Both predictors restart per row.
+            packed = (packed << 1) ^ (packed.view("<i2") >> 15).view("<u2")
+            payload = packed.view(np.uint8).T.tobytes()
             name = hashlib.sha256(payload).hexdigest() + ".bin"
             (folder / name).write_bytes(payload)
-            manifest.append(dict(centre=origin["centre"], url="/sha256/" + name))
+            manifest.append(dict(centre=origin["centre"], planarBytes=True, zigzagStride=scene.render.resolution_x, logDepth=True, url="/sha256/" + name))
         else:
             result.tofile(output)
 

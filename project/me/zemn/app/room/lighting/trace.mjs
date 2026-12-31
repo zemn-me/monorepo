@@ -11,7 +11,7 @@ import { buildObservatory } from '../client/observatory.js';
 import { bakeLampDepth } from './trace/lamp-depth.js';
 import { estateHeight } from '../client/estate-height.js';
 import { onEstate, fromEstate, siteYaw } from '../client/estate-site.js';
-import { compressLighting, encodeSurface, bakeRoomReturn, checkEmitterClearance, diffuseFittings } from './diffuse.mjs';
+import { entryLighting, compressLighting, encodeSurface, bakeRoomReturn, checkEmitterClearance, diffuseFittings } from './diffuse.mjs';
 // Build the same fixed architecture as the house renderer in site coordinates.
 import * as T from 'three';
 import { fixtureTracer } from './baker/visibility.mjs';
@@ -20,7 +20,15 @@ import { buildGardenEntrance, footOfSteps } from '../client/garden-entrance.js';
 import { chamberLight, roofLamps, diffuseGrid, stairWalls, stairWallScale, tableCharts, skyDirections } from '../client/house-lighting.js';
 import { buildArchitecture } from '../client/architecture.js';
 import { createSceneWorkshop } from '../client/scene-workshop.js';
-import { groundFloor, libraryPoint, placeAroundStudy, houseOrigin, studySite, studyYaw, storey } from '../client/country-house-plan.js';
+import { groundFloor, studyWidth, studyDepth, libraryPoint, placeAroundStudy, houseOrigin, studySite, studyYaw, storey } from '../client/country-house-plan.js';
+
+if(process.argv[2]==='--entry') {
+	const bytes=readFileSync(process.argv[3]);
+	const metadata=JSON.parse(readFileSync(process.argv[4],'utf8'));
+	writeFileSync(1,entryLighting(new Int32Array(bytes.buffer,bytes.byteOffset,bytes.length/4),metadata,
+		{width:studyWidth,depth:studyDepth,floor:storey,ceiling:2*storey}));
+	process.exit(0);
+}
 
 if(process.argv[2]==='--compress') {
 	const input=Buffer.concat(process.argv.slice(3).map(path=>readFileSync(path)));
@@ -260,7 +268,7 @@ const planes=origins.map((origin,i)=>{
 		return hit ? origin.distanceTo(hit.point) : lampRange;
 	});
 	offsets[i]=words;
-	const plane=encodeSurface(raw,0,lampMapSize,lampMapSize,1);
+	const plane=encodeSurface(raw,0,lampMapSize,lampMapSize,1,true);
 	words+=plane.length;
 	return plane;
 });

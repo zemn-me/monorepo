@@ -2,7 +2,7 @@ import { ChamberPartitions } from './chamber-visibility.js';
 import { grazingHerd } from './grazing-herd.js';
 import { expect, test } from '@jest/globals';
 import * as T from 'three';
-import { cullGardenForViewer, gardenVisibility, gardenWindowView } from './garden-visibility.js';
+import { cullGardenForViewer, gardenVisibility, gardenWindowView, landscapeRanges } from './garden-visibility.js';
 
 test.each([false,true])('solid library partitions occlude furniture while preserving the open doorway and its edges (baked %s)',baked=>{
 	const walls=new ChamberPartitions();
@@ -156,8 +156,18 @@ test('window rejection happens before main-view preparation and does not remove 
 	let bound: T.WebGLRenderTarget | null = null;
 	const renderer = {getRenderTarget: () => bound, renderBufferDirect: () => {}} as unknown as T.WebGLRenderer;
 	expect(mesh.intersectsFrustum(clip)).toBe(true);
-	cullGardenForViewer(renderer,scene,garden,viewer,()=>true);
+	const court = new T.Group();
+	court.name = "Screened courtyard elevations";
+	garden.add(court);
+	let shadow = false;
+	cullGardenForViewer(renderer,scene,garden,viewer,()=>shadow);
 	scene.onBeforeRender(renderer,scene,viewer,mesh.geometry,mesh.material,garden);
+	expect(court.visible).toBe(false);
+	scene.onAfterRender(renderer,scene,viewer,mesh.geometry,mesh.material,garden);
+	expect(court.visible).toBe(true);
+	shadow = true;
+	scene.onBeforeRender(renderer,scene,viewer,mesh.geometry,mesh.material,garden);
+	expect(court.visible).toBe(true);
 	expect(mesh.intersectsFrustum(clip)).toBe(false);
 	bound = sunlight;
 	expect(mesh.intersectsFrustum(clip)).toBe(true);
@@ -299,4 +309,98 @@ test('each animated herd LOD bypasses the renderer’s first-pose bounds', () =>
 	const visibleMeshes: T.Mesh[] = [];
 	field.traverseVisible(part => { if (part instanceof T.Mesh) visibleMeshes.push(part); });
 	expect(visibleMeshes).toHaveLength(0);
+});
+
+test('long rigid fittings outside the image skip the draw even when their sphere overlaps',()=>{
+	const camera=new T.PerspectiveCamera(60,1,.05,100);
+	camera.position.set(0,10,0);
+	camera.updateMatrixWorld();
+	const frustum=new T.Frustum().setFromProjectionMatrix(
+		new T.Matrix4().multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
+	const sight=gardenWindowView();
+	sight.update(camera);
+	const rail=new T.Mesh(new T.BoxGeometry(18,.1,.1));
+	rail.position.set(0,15,-4);
+	rail.updateMatrixWorld();
+	expect(frustum.intersectsObject(rail)).toBe(true);
+	expect(sight.admitsMesh(rail,frustum)).toBe(false);
+	rail.rotation.z=Math.PI/2;
+	rail.updateMatrixWorld();
+	expect(sight.admitsMesh(rail,frustum)).toBe(true);
+});
+
+test('landscape ranges preserve seasonal limits and skip offscreen strips',()=>{
+	const geometry=new T.BufferGeometry();
+	geometry.setAttribute('position',new T.Float32BufferAttribute([
+		0,0,-3, 1,0,-3, 0,1,-3, 20,0,-3, 21,0,-3, 20,1,-3,
+	],3));
+	geometry.setIndex(Array.from({length:576},(_,i)=>i%3+(i>=192 && i<384 ? 3 : 0)));
+	const select=landscapeRanges(geometry);
+	const eye=new T.PerspectiveCamera(60,1,.1,100);
+	geometry.setDrawRange(3,390);
+	const visible=select(eye,new T.Matrix4());
+	expect(visible.length).toBe(2);
+	expect([...visible.starts.slice(0,2)]).toEqual([6,768]);
+	expect([...visible.counts.slice(0,2)]).toEqual([189,9]);
+	expect(select(eye,new T.Matrix4().makeTranslation(-20,0,0)).length).toBe(1);
+	expect(select(eye,new T.Matrix4().makeTranslation(0,0,10)).length).toBe(0);
+});
+
+test('lamp domains stay eligible through a door until the entire volume is occluded',()=>{
+	const walls=new ChamberPartitions();
+	let closed=false;
+	walls.wall(['Library','Corridor'],0,false,12,3.5,4.5,.03,2.18,()=>closed);
+	const view=walls.forLighting(new T.Group());
+	const eye=new T.PerspectiveCamera();
+	eye.position.set(-4,1.61,14.5);
+	eye.updateMatrixWorld();
+	const receiver=new T.Box3(new T.Vector3(-4.1,1.5,10),new T.Vector3(-3.9,1.7,10.2));
+	view.update(eye);
+	expect(view.hides(receiver)).toBe(false);
+	closed=true;
+	view.update(eye);
+	expect(view.hides(receiver)).toBe(true);
+	expect(view.hides(receiver.clone().expandByScalar(1))).toBe(false);
+	closed=false;
+	view.update(eye);
+	expect(view.hides(receiver)).toBe(false);
+});
+
+test('cut glass backdrop is reconsidered at a reveal within one visibility cell',()=>{
+	const walls=new ChamberPartitions(),exterior=new ChamberPartitions(),fabric=new T.Group();
+	exterior.wall([],0,false,0,2,4.09,0,3);
+	walls.installExterior(exterior,[],fabric);
+	const view=walls.forViewer(fabric);
+	const camera=new T.PerspectiveCamera(85,1,.01,50);
+	const pane=new T.InstancedMesh(new T.BoxGeometry(.08,.8,.02),
+		new T.MeshPhysicalMaterial({transmission:.96}),1);
+	pane.position.set(-4,1.6,-2);
+	pane.updateMatrixWorld();
+	function visible(x:number) {
+		camera.position.set(x,1.6,2);
+		camera.updateMatrixWorld();
+		view.update(camera);
+		return view.admits(pane,undefined);
+	}
+	expect(visible(-4.02)).toBe(false);
+	expect(visible(-4.46)).toBe(true);
+	expect(visible(-4.02)).toBe(false);
+});
+
+test('the chamber frustum follows a moving fitting and leaves other camera passes alone',()=>{
+	const view=new ChamberPartitions().forViewer(new T.Group());
+	const camera=new T.PerspectiveCamera(60,1,.05,30);
+	camera.updateMatrixWorld();
+	view.update(camera);
+	const frustum=new T.Frustum().setFromProjectionMatrix(camera.projectionMatrix);
+	const mesh=new T.Mesh(new T.BoxGeometry(.1,5,.1));
+	mesh.position.set(2,0,-2);
+	mesh.updateMatrixWorld();
+	// Three's initial sphere overlaps the view but the narrow box misses.
+	expect(frustum.intersectsObject(mesh)).toBe(true);
+	expect(view.admits(mesh,undefined,frustum)).toBe(false);
+	expect(view.admits(mesh,undefined)).toBe(true);
+	mesh.position.x=0;
+	mesh.updateMatrixWorld();
+	expect(view.admits(mesh,undefined,frustum)).toBe(true);
 });

@@ -123,10 +123,19 @@ def publish(batch):
                 continue
             for start in range(0, len(keys), PAGE):
                 end = min(start+PAGE, len(keys))
-                payload = np.column_stack((keys[start:end], light[start:end])).astype("<f4").tobytes()
+                # Sorted voxel addresses need three delta bytes. Keep the
+                # exponent of each Cycles sample, including deep shadows.
+                delta = np.diff(keys[start:end].astype("<u4"), prepend=np.uint32(0))
+                raw = light[start:end].astype("<f4")
+                code = ((raw.view("<u4") + 0x8000) >> 16).astype("<u2")
+                decoded = (code.astype("<u4") << 16).view("<f4")
+                if not np.all(np.isfinite(decoded) & (np.abs(raw-decoded) <= .004*raw)):
+                    raise ValueError("Receiver radiance outside tolerance")
+                payload = (delta.reshape(-1, 1).view(np.uint8)[:, :3].T.tobytes() +
+                           code.reshape(-1, 1).view(np.uint8).T.tobytes())
                 name = hashlib.sha256(payload).hexdigest()+".bin"
                 (folder / name).write_bytes(payload)
-                pages.append([*cell, lamp, int(keys[start]), int(keys[end-1]), "/sha256/"+name])
+                pages.append([*cell, lamp, int(keys[start]), int(keys[end-1]), "/sha256/"+name, 1])
 
 
 pages = []

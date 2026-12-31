@@ -23,7 +23,7 @@ export function measureRefresh(signal: AbortSignal) {
 // maps and type layout intact. A short isolated compilation stall contributes
 // just one slow frame and cannot trigger a framebuffer resize on its own.
 export function walkingPixelRatio(native: number, refreshMs: number, drawMs = 0) {
-	const budget = Math.max(1000 / 100, refreshMs * 1.05);
+	const budget = Math.max(1000 / 144, refreshMs * 1.05);
 	// On fast displays leave enough GPU time for the next doorway.
 	// Only the moving framebuffer scales. Keep MSAA and full baked detail.
 	const minimum = Math.min(native, refreshMs < 1000 / 80 ? .75 : 1);

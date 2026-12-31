@@ -62,6 +62,7 @@ export function RoomFallback() {
 type RoomRuntime = {
 	houseBake: Promise<ArrayBuffer | undefined>;
 	fixtureDepth: Promise<ArrayBuffer>;
+	remainingLighting?: (()=>Promise<ArrayBuffer>) | undefined;
 	receiverIndex?: string | undefined;
 	surfaceMaps?: import('./client/baked-local-lights.js').SurfaceMaps | undefined;
 	createReadingRoom: typeof import('./client/room.js').createReadingRoom;
@@ -193,7 +194,7 @@ export function Room({ runtime }: { runtime: Promise<RoomRuntime> }) {
 				});
 				// Observe failures even if the visitor leaves before the renderer arrives.
 				void books.catch(() => {});
-				const { createReadingRoom, createStudyAudio, houseBake, fixtureDepth, receiverIndex, surfaceMaps } = await runtime;
+				const { createReadingRoom, createStudyAudio, houseBake, fixtureDepth, remainingLighting, receiverIndex, surfaceMaps } = await runtime;
 				if (
 					signal.aborted ||
 					!stage.current ||
@@ -204,7 +205,7 @@ export function Room({ runtime }: { runtime: Promise<RoomRuntime> }) {
 				audio = createStudyAudio();
 				if (session && audio) session.addEventListener('selectstart', audio.unlock, { signal });
 				room = await createReadingRoom(session, audio, books, {
-					houseBake, fixtureDepth, receiverIndex, surfaceMaps,
+					houseBake, fixtureDepth, remainingLighting, receiverIndex, surfaceMaps,
 					stage: stage.current,
 					letterRoot: session ? overlay.current! : stage.current,
 					draft,

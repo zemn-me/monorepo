@@ -14,13 +14,14 @@ import { chimneySmoke, buildValleyCottages } from './valley-cottages.js';
 import { valleyScale, bankShelter, fieldSurvey, meadowGate, plantValley, stockGate, stockLaneSurvey, woodlandShade } from './coly-landscape.js';
 import { seededRandom } from '#root/ts/math/random/seeded.js';
 import { solarGlare } from './solar-glare.js';
+import { prepareAlongside, prepareReflection, warmExteriorDetails } from './prepare-view.js';
 import { captureReflectionFace } from './cube-reflection.js';
 import { branchWood } from './branch-wood.js';
 import { fruitShootLeaves, growEspalier, growFruitTree, orchardSpan } from './orchard-growth.js';
 import { fruitStore, fruitStoreYaw } from './fruit-store.js';
 import { birdBath, flowerDrift, plantBayHedge, plantedBorder } from './bay-hedge.js';
 import { fieldHedges } from './field-hedge.js';
-import { studyViewDistance, studyWindows } from './room-dimensions.js';
+import { shell, studyViewDistance, studyWindows } from './room-dimensions.js';
 import { buildGardenEntrance, footOfSteps } from './garden-entrance.js';
 import { gardenGate, groundMeshSurface, gravelMargin, gravelSurface, travelledGravel } from './garden-path.js';
 import * as T from 'three';
@@ -168,6 +169,7 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 	soil.computeBoundingBox();
 	soil.computeVertexNormals();
 	const turf = new T.Mesh(soil, lawn);
+	turf.userData.staticLandscape = true;
 	turf.name = 'Estate pasture';
 	turf.receiveShadow = true;
 	garden.add(turf);
@@ -1331,6 +1333,8 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 				shader.fragmentShader='uniform float bareSurface;\n'+shader.fragmentShader;
 			}
 			shader.uniforms.houseApertures={value:apertureLighting};
+			shader.uniforms.receiverLamps={value:apertureLighting.userData.receiverLamps};
+			shader.uniforms.houseMeshBase={value:apertureLighting.userData.meshBase ?? 0};
 			shader.uniforms.receiverMin={value:apertureLighting.userData.receiverMin};
 			shader.uniforms.receiverMax={value:apertureLighting.userData.receiverMax};
 			const visibility=diffuseTransportShader(depthRow,!!surfaces.fixtureDepth,surfaces.filteredDiffuse,!!(apertureLighting.userData.slots || apertureLighting.userData.receiverSlots));
@@ -1364,12 +1368,19 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 						roughnessFactor=mix(roughnessFactor,.22,rainWet*smoothstep(.5,.97,normalize(exteriorNormal).y));
 					`);
 				}
-				shader.fragmentShader=visibility+lanternLight(false)+houseLighting+
+				shader.fragmentShader=visibility+lanternLight(false)+
 					'varying vec3 exteriorNormal; uniform float daylight,daySky; uniform vec3 nightSky,gardenSolar,beamColour;\n'+
-					shader.fragmentShader.replace('void main() {',locateAperture+'void main() {')
+					shader.fragmentShader.replace('void main() {',houseLighting+'\n'+locateAperture+'void main() {')
 					.replace('#include <lights_fragment_begin>', `
 						vec3 world=cameraPosition-(vec4(vViewPosition,0.)*viewMatrix).xyz;
 						vec3 n=inverseTransformDirection(normal,viewMatrix);
+							localFinish=material;
+							localNormal=normal;
+							localView=isOrthographic ? vec3(0.,0.,1.) : normalize(vViewPosition);
+							localClearcoat=vec3(0.);
+							#ifdef USE_CLEARCOAT
+								localClearcoat=clearcoatNormal;
+							#endif
 							float contact,windowWash,shaft;
 							vec3 lamps=roomLight(${surveyGLSL("world")},vec3(-n.x,n.y,n.z),vec3(-gardenSolar.x,gardenSolar.y,gardenSolar.z),shaft,contact,windowWash);
 					`+T.ShaderChunk.lights_fragment_begin
@@ -1398,18 +1409,7 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 									reflectedLight.directDiffuse*=contact;
 									reflectedLight.directSpecular*=contact;
 								}
-								// Each installed source makes a continuous highlight across the surface.
-								for(int i=fixtureSpan.x-1;i<fixtureSpan.y;i++) {
-									vec4 lamp=fittedHighlight(i);
-									if(lamp.w<=0.) continue;
-									IncidentLight fixture;
-									fixture.direction=normalize(mat3(viewMatrix)*vec3(-lamp.x,lamp.y,lamp.z));
-									fixture.color=vec3(1.,0.74,0.48)*lamp.w/(0.18+dot(lamp.xyz,lamp.xyz));
-									fixture.visible=true;
-									ReflectedLight highlight=ReflectedLight(vec3(0.),vec3(0.),vec3(0.),vec3(0.));
-									RE_Direct_Physical(fixture,geometryPosition,geometryNormal,geometryViewDir,geometryClearcoatNormal,material,highlight);
-									reflectedLight.directSpecular+=highlight.directSpecular;
-								}
+								reflectedLight.directSpecular+=localHighlights;
 								// The environment probe includes open sky. Reduce its diffuse
 								// and specular fill by the solid angle of sky visible locally.
 								{
@@ -1879,10 +1879,33 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 	sky.renderOrder = 1e6;
 	sky.raycast = () => {};
 	garden.add(sky, celestial.points);
+	prepareAlongside(sky, celestial.points);
 	const origin=fromEstate(0,0);
 	garden.position.set(origin.x,0,origin.z);
 	garden.rotation.y=siteYaw;
 	placeAroundStudy(garden);
+	// A ray leaving either study window must stay beyond that window's
+	// plane. Group fixed bays on the blind side of both planes. They remain
+	// available to shadows, reflection probes and the open study door.
+	const courtSide=new T.Group();
+	const house=interior.rainGlazing.house;
+	house.updateWorldMatrix(true,true);
+	const bounds=new T.Box3();
+	function fixedExterior(mesh:T.Object3D) {
+		return mesh instanceof T.Mesh && !mesh.children.length && !(mesh instanceof T.SkinnedMesh) &&
+			!mesh.morphTargetInfluences && mesh.frustumCulled && mesh.visible &&
+			!Array.isArray(mesh.material) && !mesh.material.userData.wind && !(mesh.material instanceof T.ShaderMaterial);
+	}
+	for(const bay of [...house.children]) {
+		if(bay instanceof T.Group) {
+			if(bay===interior || !bay.visible || !bay.children.length || !bay.children.every(fixedExterior)) continue;
+		} else if(!(bay instanceof T.InstancedMesh) || !fixedExterior(bay)) continue;
+		bounds.setFromObject(bay);
+		if(bounds.max.x<shell.west-.4 && bounds.min.z>shell.south+.4) courtSide.add(bay);
+	}
+	house.add(courtSide);
+	courtSide.visible=false;
+	courtSide.name = "Screened courtyard elevations";
 	const fog = new T.Fog(new T.Color(), 14, 76);
 	scene.fog = fog;
 	// A window-height probe captures the same garden for refraction and polished fittings.
@@ -1905,22 +1928,64 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 	const probe = new T.CubeCamera(0.05, studyViewDistance, target);
 	probe.position.set(studyWindows[0].x, 1.8, -3.5);
 	let previousProbe = '', nextFace = 6;
-	function advanceReflection(renderer: T.WebGLRenderer) {
-		if (nextFace >= 6) return false;
-		const occupied=interior.visible;
+	function beginProbe() {
+		const occupied=interior.visible,showCourt=courtSide.visible;
 		// The fixed outdoor camera sees the same house regardless of where
 		// the visitor stands. Its casements retain their current positions.
 		interior.visible=true;
+		courtSide.visible=true;
 		probeScene.add(grounds);
-		try {
-			captureReflectionFace(renderer, probeScene, probe, nextFace++);
-		} finally {
+		return () => {
 			scene.add(grounds);
 			interior.visible=occupied;
-		}
+			courtSide.visible=showCourt;
+		};
+	}
+	async function prepareGardenReflection(renderer:T.WebGLRenderer,signal:AbortSignal) {
+		if(nextFace>=6 || !renderer.extensions.has('KHR_parallel_shader_compile')) return;
+		const restore=beginProbe();
+		try {
+			await prepareReflection(renderer,probeScene,probe,signal);
+		} finally { restore(); }
+	}
+	function advanceReflection(renderer: T.WebGLRenderer) {
+		if(nextFace>=6) return false;
+		const restore=beginProbe();
+		try {
+			captureReflectionFace(renderer,probeScene,probe,nextFace++);
+		} finally { restore(); }
 		return true;
 	}
 	return {
+		prepareGardenReflection,probeScene,
+		prepareExteriorDetails(renderer:T.WebGLRenderer,details:Iterable<T.Object3D>,camera:T.Camera) {
+			// The shadow-casting sun travels with the grounds. Drawing with
+			// the probe lights alone would compile a shadowless variant.
+			const restore=beginProbe();
+			const list=renderer.renderLists.get(probeScene,0),finish=list.finish;
+			try {
+				warmExteriorDetails(probeScene,details,samples=>{
+					// Collect every light as usual, then retain only the unseen
+					// vertex layouts. Hiding the garden would also hide its lamps.
+					list.finish=function(){
+						finish.call(this);
+						for(const items of [this.opaque,this.transparent,this.transmissive]){
+							let length=0;
+							for(const item of items) {
+								const mesh=item.object;
+								if(mesh.parent===samples || (mesh instanceof T.InstancedMesh &&
+									mesh.geometry.hasAttribute('windowUV'))) items[length++]=item;
+							}
+							items.length=length;
+						}
+					};
+					renderer.render(probeScene,camera);
+				});
+			} finally {
+				list.finish=finish;
+				restore();
+			}
+		},
 		target,firstBounce,rainGlazing:interior.rainGlazing,
 		fixturePower(index:number):number {
 			if(index<estateLamps.length) return lanterns.power.value*(1-T.MathUtils.smoothstep(daylight.value,.02,.45));
@@ -1951,6 +2016,7 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 		setPassage(open:boolean,gateOpen=open, eye?:T.Vector3) {
 
 			garden.userData.houseVisible=open;
+			courtSide.visible=open;
 			if(interior.visible!==open) interior.setOccupied(open);
 			if(open && eye) interior.showCasements(open,eye);
 			const angle=gateOpen ? -Math.PI/2 : 0;

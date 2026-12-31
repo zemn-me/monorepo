@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { prepareAlongside } from './prepare-view.js';
 import { passingHours, passingMinute } from './railway-timetable.js';
 import { batchRigidParts } from './rigid-parts.js';
 
@@ -43,6 +44,7 @@ export function buildRailway(garden: T.Group, ground: (x: number, z: number) => 
 	locomotive.name = 'Steam locomotive';
 	train.add(locomotive);
 	garden.add(train);
+	prepareAlongside(ballast,train);
 	const iron = new T.MeshLambertMaterial({color:0x36352e});
 	const paint = new T.MeshLambertMaterial({color:0x354637});
 	const carriage = new T.MeshLambertMaterial({color:0x755047});

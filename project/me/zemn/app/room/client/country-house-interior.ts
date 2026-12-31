@@ -517,7 +517,7 @@ export function buildHousePartitions(house: T.Group, plaster: T.Material, timber
 				// Shallow plaster soffit and a stepped cornice above the reveals.
 				block(plaster,(w+e)/2,storey-.222,(s+n)/2,length,.062,width);
 				const cornice=limestone(0xb8aa91);
-				for(const sign of [-1,1]) for(const [drop,projection,height] of [[.275,.11,.06],[.324,.084,.038]]) {
+				for(const sign of [-1,1]) for(const [drop,projection,height] of [[.275,.11,.06],[.324,.084,.038]] as const) {
 					block(cornice,(w+e)/2,storey-drop,(s+n)/2+sign*(width-projection)/2,length,height,projection);
 					block(cornice,(w+e)/2+sign*(length-projection)/2,storey-drop,(s+n)/2,projection,height,width-2*projection);
 				}

@@ -35,7 +35,7 @@ test('late clock beats expire and delayed rain stays in the study', async () => 
 	Object.defineProperty(window, 'AudioContext', {configurable: true, value: context});
 	const audio = createStudyAudio()!;
 	const point = {x: 0, y: 0, z: 0};
-	const frame = (ms: number, rain=false, above=false) => audio.update(point, point, point, point, point, 0, point, 0,
+	const frame = (ms: number, rain=false, above=false) => audio.update(point, point, point, point, point, 0, [point], 0,
 		{} as HearthDraught, {kind: rain ? 'rain' : 'clear',wet:0.7} as Climate, {x: 0, z: 0}, ms,undefined,undefined,above);
 	const deliver = () => {
 		const job = jobs.findLast(({request}) => request[0] === 'clock')!;

@@ -60,7 +60,7 @@ function expandInstances(parts:T.InstancedMesh[]) {
 // originals retain their raycasts, shadow silhouettes and per-camera culling.
 // Constrain each batch to one model matrix so material-space UVs and normals
 // remain identical, including on shaders supplied by the house.
-export function collectVisibleArchitecture(renderer:T.WebGLRenderer,scene:T.Scene,root:T.Object3D) {
+export function collectVisibleArchitecture(renderer:T.WebGLRenderer,scene:T.Scene,root:T.Object3D,probe?:T.Scene) {
 	// Proxies enter the list after Three has uploaded the original meshes.
 	// Use the native draw path unless this renderer can upload replacements.
 	if(!('supportsStaticIndexRanges' in renderer)) return ()=>{};
@@ -177,46 +177,95 @@ export function collectVisibleArchitecture(renderer:T.WebGLRenderer,scene:T.Scen
 		batches.push(batch);
 	}
 	// The primary list is independent of the nested mirror and cube lists.
-	const list=renderer.renderLists.get(scene,0);
-	const finish=list.finish;
-	list.finish=function() {
-		finish.call(this);
-		if(renderer.xr.isPresenting || scene.overrideMaterial) return;
-		let out=0;
-		for(const batch of batches) batch.count=0;
-		for(const item of list.opaque) {
-			const source=sources.get(item.object);
-			if(!source || item.group || item.groupOrder!==0 || source.batch.draw.material!==item.material ||
-				(item.material as T.MeshStandardMaterial).wireframe || !source.eligible() || !item.object.matrixWorld.equals(source.batch.original)) {
-				list.opaque[out++]=item;
-				continue;
+	// The outdoor cube and the main scene render sequentially. Share the
+	// immutable geometry and repack membership for each level-zero list.
+	const restore=(probe ? [scene,probe] : [scene]).map(view=>{
+		const list=renderer.renderLists.get(view,0);
+		const finish=list.finish;
+		list.finish=function() {
+			finish.call(this);
+			// Three builds a single opaque list for the union of the two eye
+			// frusta. Bins include the layer mask, so each eye still applies
+			// its own layer test to exactly the same set of surfaces.
+			if(view.overrideMaterial) return;
+			let out=0;
+			for(const batch of batches) batch.count=0;
+			for(const item of list.opaque) {
+				const source=sources.get(item.object);
+				if(!source || item.group || item.groupOrder!==0 || item.object.layers.mask!==source.batch.draw.layers.mask || source.batch.draw.material!==item.material ||
+					(item.material as T.MeshStandardMaterial).wireframe || !source.eligible() || !item.object.matrixWorld.equals(source.batch.original)) {
+					list.opaque[out++]=item;
+					continue;
+				}
+				const {batch,span}=source;
+				if(batch.count===0) {
+					batch.item??={...item,object:batch.draw,geometry:batch.draw.geometry,id:batch.draw.id};
+					batch.item.z=item.z;
+					list.opaque[out++]=batch.item;
+				}
+				batch.members[batch.count++]=span.part;
 			}
-			const {batch,span}=source;
-			if(batch.count===0) {
-				batch.item??={...item,object:batch.draw,geometry:batch.draw.geometry,id:batch.draw.id};
-				batch.item.z=item.z;
-				list.opaque[out++]=batch.item;
+			list.opaque.length=out;
+			for(const batch of batches) {
+				const {count,members,previous,spans}=batch;
+				if(!count || (previous.length===count && previous.every((n,i)=>n===members[i]))) continue;
+				let write=0;
+				for(let i=0;i<count;i++) {
+					const number=members[i]!;
+					const span=spans[number]!;
+					batch.copy(number,write);
+					write+=span.end-span.start;
+					previous[i]=number;
+				}
+				previous.length=count;
+				batch.finish(write);
 			}
-			batch.members[batch.count++]=span.part;
-		}
-		list.opaque.length=out;
-		for(const batch of batches) {
-			const {count,members,previous,spans}=batch;
-			if(!count || (previous.length===count && previous.every((n,i)=>n===members[i]))) continue;
-			let write=0;
-			for(let i=0;i<count;i++) {
-				const number=members[i]!;
-				const span=spans[number]!;
-				batch.copy(number,write);
-				write+=span.end-span.start;
-				previous[i]=number;
-			}
-			previous.length=count;
-			batch.finish(write);
-		}
-	};
+		};
+		return ()=>{list.finish=finish;};
+	});
 	return ()=>{
-		list.finish=finish;
+		for(const reset of restore) reset();
 		for(const batch of batches) batch.dispose();
 	};
+}
+
+// Three renders the whole opaque list a second time for the glass grip and
+// inkwell. Bound every possible ray exit by expanding their world boxes by
+// the scaled glass thickness, then keep the background in that subfrustum.
+// Rolled windows bend rays again on exit and need the unrestricted pass.
+export function transmissionBackdrop(opaque:Item[],glass:Item[],camera:T.Camera,target:{width:number;height:number}) {
+	if(!(camera instanceof T.PerspectiveCamera) || !glass.length) return;
+	const clip=new T.Matrix4().multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
+	const bounds=new T.Box3(),corner=new T.Vector4();
+	let left=1,right=-1,bottom=1,top=-1;
+	for(const {object,material} of glass) {
+		if(!(object instanceof T.Mesh) || !object.userData.cutGlass || object instanceof T.InstancedMesh ||
+			!(material instanceof T.MeshPhysicalMaterial) || !material.flatShading || material.roughnessMap ||
+			material.normalMap || material.displacementMap || material.thicknessMap) return;
+		const geometry=object.geometry;
+		if(!geometry.boundingBox) geometry.computeBoundingBox();
+		if(!geometry.boundingBox) return;
+		bounds.copy(geometry.boundingBox).applyMatrix4(object.matrixWorld)
+			.expandByScalar(material.thickness*object.matrixWorld.getMaxScaleOnAxis());
+		// Reserve a bicubic filter footprint at the coarser of the two mip levels.
+		const padding=4*2**Math.ceil(Math.log2(target.width)*Math.max(.045,material.roughness));
+		for(let i=0;i<8;i++) {
+			corner.set((i&1?bounds.max:bounds.min).x,(i&2?bounds.max:bounds.min).y,
+				(i&4?bounds.max:bounds.min).z,1).applyMatrix4(clip);
+			if(corner.w<=camera.near) return;
+			const x=corner.x/corner.w,y=corner.y/corner.w;
+			left=Math.min(left,x-2*padding/target.width);
+			right=Math.max(right,x+2*padding/target.width);
+			bottom=Math.min(bottom,y-2*padding/target.height);
+			top=Math.max(top,y+2*padding/target.height);
+		}
+	}
+	if(!(right>left && top>bottom)) return;
+	const crop=new T.Matrix4().set(
+		2/(right-left),0,0,-(right+left)/(right-left),
+		0,2/(top-bottom),0,-(top+bottom)/(top-bottom),
+		0,0,1,0, 0,0,0,1);
+	const view=new T.Frustum().setFromProjectionMatrix(crop.multiply(clip),camera.coordinateSystem,camera.reversedDepth);
+	return opaque.filter(({object})=>!object.frustumCulled || !(object instanceof T.Mesh) ||
+		'renderListProxy' in object || object.intersectsFrustum(view));
 }

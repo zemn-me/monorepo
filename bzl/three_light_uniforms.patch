@@ -64,15 +64,16 @@
  			currentRenderState.setupLightsView( camera );
  
  			if ( _clippingEnabled === true ) clipping.setGlobalState( _this.clippingPlanes, camera );
-@@ -2093,6 +2106,7 @@
+@@ -2093,6 +2106,8 @@
  			const currentCameraViewport = camera.viewport;
  			if ( camera.viewport !== undefined ) camera.viewport = undefined;
  
++			opaqueObjects = _this.transmissionBackdrop?.( opaqueObjects, transmissiveObjects, camera, transmissionRenderTarget ) || opaqueObjects;
 +			lightPass ++;
  			currentRenderState.setupLightsView( camera );
  
  			if ( _clippingEnabled === true ) clipping.setGlobalState( _this.clippingPlanes, camera );
-@@ -2781,6 +2795,19 @@
+@@ -2781,6 +2796,19 @@
  					//
  					// use the current material's .needsUpdate flags to set
  					// the GL state when required
@@ -112,8 +113,32 @@
  
  				state.point[ pointLength ] = uniforms;
  
+--- src/renderers/webgl/WebGLUniforms.js
++++ src/renderers/webgl/WebGLUniforms.js
+@@ -774,1 +774,5 @@
+-	gl.uniformMatrix4fv( this.addr, false, data );
++	// Shadow matrices are shared across materials and usually stationary.
++	// flatten reuses its scratch array, so retain a private copy.
++	if ( arraysEqual( this.cache, data ) ) return;
++	copyArray( this.cache, data );
++	gl.uniformMatrix4fv( this.addr, false, data );
+--- src/renderers/webgl/WebGLProgram.js
++++ src/renderers/webgl/WebGLProgram.js
+@@ -820,1 +820,1 @@
+-		if ( renderer.debug.checkShaderErrors ) {
++		if ( renderer.debug.checkShaderErrors && ( ! renderer.debug.linkErrorsOnly || ! gl.getProgramParameter( program, gl.LINK_STATUS ) ) ) {
 --- build/three.module.js
 +++ build/three.module.js
+@@ -5944,1 +5944,5 @@
+-	gl.uniformMatrix4fv( this.addr, false, data );
++	// Shadow matrices are shared across materials and usually stationary.
++	// flatten reuses its scratch array, so retain a private copy.
++	if ( arraysEqual( this.cache, data ) ) return;
++	copyArray( this.cache, data );
++	gl.uniformMatrix4fv( this.addr, false, data );
+@@ -7234,1 +7238,1 @@
+-		if ( renderer.debug.checkShaderErrors ) {
++		if ( renderer.debug.checkShaderErrors && ( ! renderer.debug.linkErrorsOnly || ! gl.getProgramParameter( program, gl.LINK_STATUS ) ) ) {
 @@ -8862,6 +8862,8 @@
  				uniforms.penumbraCos = Math.cos( light.angle * ( 1 - light.penumbra ) );
  				uniforms.decay = light.decay;
@@ -196,15 +221,16 @@
  			currentRenderState.setupLightsView( camera );
  
  			if ( _clippingEnabled === true ) clipping.setGlobalState( _this.clippingPlanes, camera );
-@@ -18356,6 +18373,7 @@
+@@ -18356,6 +18373,8 @@
  			const currentCameraViewport = camera.viewport;
  			if ( camera.viewport !== undefined ) camera.viewport = undefined;
  
++			opaqueObjects = _this.transmissionBackdrop?.( opaqueObjects, transmissiveObjects, camera, transmissionRenderTarget ) || opaqueObjects;
 +			lightPass ++;
  			currentRenderState.setupLightsView( camera );
  
  			if ( _clippingEnabled === true ) clipping.setGlobalState( _this.clippingPlanes, camera );
-@@ -19044,6 +19062,19 @@
+@@ -19044,6 +19063,19 @@
  					//
  					// use the current material's .needsUpdate flags to set
  					// the GL state when required

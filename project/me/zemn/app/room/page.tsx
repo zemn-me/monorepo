@@ -2,7 +2,7 @@ import { receiverIndex } from './lighting/receivers.js';
 import { surfaceMaps } from './lighting/surfaces.js';
 import { type ClientLoaderFunctionArgs, useLoaderData } from 'react-router';
 import { partitionData } from './architecture/assets.js';
-import { fixtureDepthA, fixtureDepthB, fixtureDepthC, fixtureDepthD, fixtureDepthE, fixtureDepthF, fixtureDepthG, fixtureDepthH } from './lighting/assets.js';
+import { studyLighting, fixtureDepthA, fixtureDepthB, fixtureDepthC, fixtureDepthD, fixtureDepthE, fixtureDepthF, fixtureDepthG, fixtureDepthH } from './lighting/assets.js';
 import * as assets from './assets.js';
 import { Room } from './Room.js';
 
@@ -11,7 +11,7 @@ export { RoomFallback as HydrateFallback } from './Room.js';
 
 // Start the largest material downloads while the renderer and catalogue load.
 export function links() {
-	return [assets.hideNormal, assets.orchardGrassNormal, assets.orchardPathNormal, assets.orchardBrickNormal]
+	return [assets.hideNormalEntry, assets.orchardGrassNormalEntry, assets.orchardPathNormalEntry, assets.orchardBrickNormalEntry]
 		.map(href => ({ rel: 'preload', as: 'image', fetchPriority: 'low', crossOrigin: 'anonymous', href } as const));
 }
 
@@ -19,8 +19,16 @@ async function prepareRoom(signal: AbortSignal) {
 	// Start the precomputed partitions with the light bake. The scene consumes
 	// them alongside its textures so a slow transfer cannot trigger a local bake.
 	const houseBake = readBake(partitionData, signal).catch(() => undefined);
-	const fixtureDepth = Promise.all([fixtureDepthA, fixtureDepthB, fixtureDepthC, fixtureDepthD, fixtureDepthE, fixtureDepthF, fixtureDepthG, fixtureDepthH].map(url => readBake(url, signal)))
-		.then(parts => new Blob(parts).arrayBuffer());
+	const fixtureDepth = readBake(studyLighting,signal);
+	// Keep the parts as Blob slices until assembly. Fetching eight at once
+	// competes with the first frames and allocates a second full-size copy.
+	const remainingLighting = async () => {
+		const parts: Blob[] = [];
+		for (const url of [fixtureDepthA, fixtureDepthB, fixtureDepthC, fixtureDepthD, fixtureDepthE, fixtureDepthF, fixtureDepthG, fixtureDepthH])
+			parts.push(await readLightingPart(url, signal));
+		signal.throwIfAborted();
+		return new Blob(parts).arrayBuffer();
+	};
 	// The renderer awaits this alongside its textures. It may never mount if navigation is cancelled.
 	void fixtureDepth.catch(() => {});
 	const [{ createReadingRoom }, { createStudyAudio }] = await Promise.all([
@@ -28,11 +36,28 @@ async function prepareRoom(signal: AbortSignal) {
 		import('./client/room-audio.js'),
 	]);
 	signal.throwIfAborted();
-	return { createReadingRoom, createStudyAudio, fixtureDepth, houseBake, receiverIndex, surfaceMaps };
+	return { createReadingRoom, createStudyAudio, fixtureDepth, remainingLighting, houseBake, receiverIndex, surfaceMaps };
 }
 
-async function readBake(url:string,signal:AbortSignal,priority:RequestPriority='auto') {
-	const response=await fetch(url,{signal,priority});
+// A failed transfer should only repeat the interrupted part of the house.
+async function readLightingPart(url:string,signal:AbortSignal) {
+	for(let attempt=0;;attempt++) {
+		try {
+			return await readBakeBlob(url,signal,'low');
+		} catch(error) {
+			if(signal.aborted || attempt>=2) throw error;
+			await new Promise(resolve=>setTimeout(resolve,500 * 2**attempt));
+			signal.throwIfAborted();
+		}
+	}
+}
+
+async function readBake(url:string,signal:AbortSignal) {
+	return (await readBakeBlob(url,signal,'auto')).arrayBuffer();
+}
+
+async function readBakeBlob(url:string,signal:AbortSignal,priority:RequestPriority) {
+	const response=await fetch(url,{signal,priority,cache:'force-cache'});
 	if(!response.ok) throw new Error('House bake unavailable');
 	// The build emits google.protobuf.BytesValue. Slice the Blob before
 	// materializing the aligned buffer used by the renderer's typed arrays.
@@ -44,7 +69,7 @@ async function readBake(url:string,signal:AbortSignal,priority:RequestPriority='
 			const byte=header[i]!;
 			size+=(byte&127)*2**(7*(i-1));
 			if(byte<128) {
-				if(message.size===i+1+size) return message.slice(i+1).arrayBuffer();
+				if(message.size===i+1+size) return message.slice(i+1);
 				break;
 			}
 		}

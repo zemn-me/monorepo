@@ -128,6 +128,17 @@ export class ChamberPartitions {
 		return {hidden,occluders};
 	}
 
+	// Only defer a map when the complete receiving volume is covered.
+	// Keep this independent from the nested camera lists used by reflections.
+	forLighting(fabric:T.Object3D) {
+		const depth=new PartitionDepth();
+		const faces=[...this.faces,...this.exterior,...this.solidFaces];
+		return {
+			update:(camera:T.Camera)=>depth.update(camera,fabric.matrixWorld,faces),
+			hides:(box:T.Box3)=>depth.hides(box),
+		};
+	}
+
 	forViewer(fabric:T.Object3D) {
 		const visibility=this.visibility,panels=this.panels;
 		const depth=new PartitionDepth();
@@ -138,11 +149,14 @@ export class ChamberPartitions {
 		const roomCones=visibility?.occluders.map(indices=>indices.map(i=>cones[i]!));
 		const active:typeof cones=[];
 		const centre=new T.Vector3();
-		const boxes=new WeakMap<T.Mesh,{matrix:T.Matrix4,local:T.Box3,world:T.Box3}>();
+		const boxes=new WeakMap<T.Mesh,{
+			matrix:T.Matrix4;local:T.Box3;world:T.Box3;geometry:T.BufferGeometry;instances:number;
+			version:number;hidden:boolean;history?:Map<number,boolean>;
+		}>();
 		let room:string|undefined;
 		const hidden=new Map<string,T.Box3[]>();
 		const localBounds=new T.Box3();
-		const eyeCell=new T.Box3(),quantized=new T.Vector3();
+		const exactEye=new T.Box3(),eyeCell=new T.Box3(),quantized=new T.Vector3();
 		const basis=new T.Matrix4(),instance=new T.Matrix4(),placed=new T.Matrix4();
 		const shapeBox=new T.Box3(), splits=Array.from({length:10},()=>new T.Box3());
 		const cellBasis=new T.Matrix4();
@@ -156,20 +170,20 @@ export class ChamberPartitions {
 		// One visible refractive pane requires a second scene render. Its
 		// batch may span perpendicular walls. Prove occlusion separately
 		// for each pane and allow adjacent barriers to cover different parts.
-		function obscuredPane(box:T.Box3,level=0,limit=splits.length):boolean {
+		function obscuredPane(origin:T.Box3,box:T.Box3,level=0,limit=splits.length):boolean {
 			if((visits++ & 7)===0 && performance.now()>proofDeadline) return false;
-			if(panels!(eyeCell,box)) return true;
+			if(panels!(origin,box)) return true;
 			if(level===limit) return false;
 			const x=box.max.x-box.min.x,y=box.max.y-box.min.y,z=box.max.z-box.min.z;
 			const axis=x>y && x>z ? 'x' : y>z ? 'y' : 'z';
 			if(box.max[axis]-box.min[axis]<.06) return false;
 			const middle=(box.min[axis]+box.max[axis])*.5,half=splits[level]!;
 			half.copy(box).max[axis]=middle;
-			if(!obscuredPane(half,level+1,limit)) return false;
+			if(!obscuredPane(origin,half,level+1,limit)) return false;
 			half.copy(box).min[axis]=middle;
-			return obscuredPane(half,level+1,limit);
+			return obscuredPane(origin,half,level+1,limit);
 		}
-		function hiddenGeometry(mesh:T.Mesh) {
+		function hiddenGeometry(mesh:T.Mesh,origin=eyeCell) {
 			const glass=mesh.material instanceof T.MeshPhysicalMaterial && mesh.material.transmission>0;
 			const limit=glass ? splits.length : 3;
 			if(!glass && (!(mesh instanceof T.InstancedMesh) || mesh.count>96)) return false;
@@ -177,15 +191,14 @@ export class ChamberPartitions {
 			if(!geometry.boundingBox) geometry.computeBoundingBox();
 			if(!geometry.boundingBox) return false;
 			basis.multiplyMatrices(inverse,mesh.matrixWorld);
-			if(!(mesh instanceof T.InstancedMesh)) return obscuredPane(shapeBox.copy(geometry.boundingBox).applyMatrix4(basis));
+			if(!(mesh instanceof T.InstancedMesh)) return obscuredPane(origin,shapeBox.copy(geometry.boundingBox).applyMatrix4(basis));
 			for(let i=0;i<mesh.count;i++) {
 				mesh.getMatrixAt(i,instance);
 				placed.multiplyMatrices(basis,instance);
-				if(!obscuredPane(shapeBox.copy(geometry.boundingBox).applyMatrix4(placed),0,limit)) return false;
+				if(!obscuredPane(origin,shapeBox.copy(geometry.boundingBox).applyMatrix4(placed),0,limit)) return false;
 			}
 			return true;
 		}
-		const cachedPanels=new WeakMap<T.Mesh,{version:number;instances:number;bounds:T.Box3;matrix:T.Matrix4;geometry:T.BufferGeometry;hidden:boolean;history:Map<number,boolean>}>();
 		let previousVolume=-2;
 		return {
 			update(camera:T.Camera) {
@@ -193,6 +206,9 @@ export class ChamberPartitions {
 				proofTime=0;
 				eye.setFromMatrixPosition(camera.matrixWorld);
 				cameraLocal.copy(eye).applyMatrix4(inverse.copy(fabric.matrixWorld).invert());
+				exactEye.min.copy(cameraLocal);
+				exactEye.max.copy(cameraLocal);
+				exactEye.expandByScalar(camera instanceof T.PerspectiveCamera ? camera.near*2 : .2);
 				quantized.copy(cameraLocal).multiplyScalar(2).floor().multiplyScalar(.5);
 				if(!quantized.equals(eyeCell.min) || !cellBasis.equals(fabric.matrixWorld)) {
 					if(!cellBasis.equals(fabric.matrixWorld)) {cellBasis.copy(fabric.matrixWorld);cells.clear();}
@@ -243,45 +259,56 @@ export class ChamberPartitions {
 					active.push(cone);
 				}
 			},
-			admits(mesh:T.Mesh,owner:string|undefined) {
+			admits(mesh:T.Mesh,owner:string|undefined,frustum?:T.Frustum) {
 				if(!mesh.frustumCulled ||
 					mesh instanceof T.SkinnedMesh || mesh instanceof T.BatchedMesh || mesh.morphTargetInfluences) return true;
 				const source=mesh instanceof T.InstancedMesh ? mesh : mesh.geometry;
 				if(!source.boundingBox) source.computeBoundingBox();
 				const local=source.boundingBox;
 				if(!local) return true;
+				const instances=mesh instanceof T.InstancedMesh ? mesh.instanceMatrix.version : -1;
 				let box=boxes.get(mesh);
 				if(!box) {
-					box={matrix:mesh.matrixWorld.clone(),local:local.clone(),world:local.clone().applyMatrix4(mesh.matrixWorld)};
+					box={matrix:mesh.matrixWorld.clone(),local:local.clone(),world:local.clone().applyMatrix4(mesh.matrixWorld),
+						geometry:mesh.geometry,instances,version:-1,hidden:false};
 					boxes.set(mesh,box);
-				} else if(!box.matrix.equals(mesh.matrixWorld) || !box.local.equals(local)) {
+				} else if(box.geometry!==mesh.geometry || instances!==box.instances ||
+					!box.matrix.equals(mesh.matrixWorld) || !box.local.equals(local)) {
 					box.matrix.copy(mesh.matrixWorld);box.local.copy(local);box.world.copy(local).applyMatrix4(mesh.matrixWorld);
+					box.geometry=mesh.geometry;
+					box.instances=instances;
+					box.version=-1;
+					box.history?.clear();
 				}
+				if(frustum && !frustum.intersectsBox(box.world)) return false;
+				// A panel proof covers the whole eye cell. Reuse it before
+				// projecting the bounds into this frame's depth buffer.
+				if(panels && box.version!==cellVersion) {
+					const previous=box.history?.get(cellVersion);
+					if(previous!==undefined) {box.hidden=previous;box.version=cellVersion;}
+				}
+				if(box.version===cellVersion && box.hidden) return false;
 				if(depth.hides(box.world)) return false;
-				if(panels) {
-					let cached=cachedPanels.get(mesh);
-					const instances=mesh instanceof T.InstancedMesh ? mesh.instanceMatrix.version : -1;
-					if(!cached || instances!==cached.instances || cached.geometry!==mesh.geometry ||
-						!cached.matrix.equals(mesh.matrixWorld) || !cached.bounds.equals(box.world)) {
-						cached={version:-1,instances,bounds:box.world.clone(),matrix:mesh.matrixWorld.clone(),
-							geometry:mesh.geometry,hidden:false,history:new Map()};
-						cachedPanels.set(mesh,cached);
-					}
-					if(cached.version!==cellVersion) {
-						const previous=cached.history.get(cellVersion);
-						if(previous!==undefined) {cached.hidden=previous;cached.version=cellVersion;}
-						else if(proofTime<proofBudget) {
-							const started=performance.now();
-							proofDeadline=started+proofBudget-proofTime;visits=0;
-							localBounds.copy(box.world).applyMatrix4(inverse);
-							cached.hidden=panels(eyeCell,localBounds) || hiddenGeometry(mesh);
-							proofTime+=performance.now()-started;
-							cached.version=cellVersion;
-							if(cached.history.size>=128) cached.history.delete(cached.history.keys().next().value!);
-							cached.history.set(cellVersion,cached.hidden);
-						}
-					}
-					if(cached.version===cellVersion && cached.hidden) return false;
+				if(panels && box.version!==cellVersion && proofTime<proofBudget) {
+					const started=performance.now();
+					proofDeadline=started+proofBudget-proofTime;visits=0;
+					localBounds.copy(box.world).applyMatrix4(inverse);
+					box.hidden=panels(eyeCell,localBounds) || hiddenGeometry(mesh);
+					proofTime+=performance.now()-started;
+					box.version=cellVersion;
+					const history=box.history??=new Map<number,boolean>();
+					if(history.size>=128) history.delete(history.keys().next().value!);
+					history.set(cellVersion,box.hidden);
+					if(box.hidden) return false;
+				}
+				// One refractive pane triggers a second opaque pass. A doorway
+				// may expose it from one corner of the half-metre cell only.
+				// Retry from the current eye, without caching a narrower proof
+				// for another position or the other eye in stereo.
+				if(panels && mesh.material instanceof T.MeshPhysicalMaterial && mesh.material.transmission>0) {
+					proofDeadline=performance.now()+.25;
+					visits=0;
+					if(hiddenGeometry(mesh,exactEye)) return false;
 				}
 				if(!room || owner===room) return true;
 				const blocked=owner && hidden.get(owner);

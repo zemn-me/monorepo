@@ -250,9 +250,9 @@ export async function prepareHouseStone(signal:AbortSignal) {
 
 async function loadStonePixels(signal:AbortSignal) {
 	if(stonePixels) return;
-	const { openStoneWorker }=await import('./open-stone-worker.js');
+	const { openStoneWorker, releaseStoneWorker }=await import('./open-stone-worker.js');
 	signal.throwIfAborted();
-	const worker=await openStoneWorker();
+	const worker=await openStoneWorker(undefined,signal);
 	try {
 		await new Promise<void>((resolve,reject)=>{
 			const abort=()=>reject(signal.reason);
@@ -269,9 +269,11 @@ async function loadStonePixels(signal:AbortSignal) {
 			};
 			worker.postMessage(stoneWidth);
 		});
-	} finally {
+	} catch(error) {
 		worker.terminate();
+		throw error;
 	}
+	releaseStoneWorker(signal,worker);
 }
 
 function hytheStone() {

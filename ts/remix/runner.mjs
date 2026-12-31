@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { existsSync, realpathSync } from 'node:fs';
+import { createReadStream, createWriteStream, existsSync, realpathSync } from 'node:fs';
 import {
 	access,
 	cp,
@@ -8,6 +8,7 @@ import {
 	readdir,
 	rename,
 	rm,
+	stat,
 	symlink,
 	writeFile,
 } from 'node:fs/promises';
@@ -17,7 +18,9 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { build as bundle } from 'esbuild';
 import serve from 'serve-handler';
-import { createNodeListener } from '#root/ts/remix/server.mjs';
+import { pipeline } from 'node:stream/promises';
+import { constants, createBrotliCompress, createGzip } from 'node:zlib';
+import { assetEncoding, contentAddressedAsset, precompressAsset, createNodeListener } from '#root/ts/remix/server.mjs';
 
 let [command, project, ...args] = process.argv.slice(2);
 let root = path.resolve(project);
@@ -74,17 +77,58 @@ if (command === 'dev' || command === 'build-start') {
 const portIndex = args.lastIndexOf('--port');
 const port = portIndex < 0 ? 3000 : Number(args[portIndex + 1]);
 if (command === 'start' && args.includes('--server')) {
-	const { handleRequest, staticPaths } = await import(
+	const { handleRequest, staticPaths, immutablePaths = [], brotliPaths = [] } = await import(
 		pathToFileURL(path.join(root, 'server/handler.mjs')).href
 	);
 	const listener = createNodeListener(handleRequest);
+	const files = new Set(staticPaths);
+	const precompressed = new Set(brotliPaths);
+	const immutable = new Set(immutablePaths);
+	const types = new Map([
+		['.js', 'text/javascript'], ['.css', 'text/css'],
+		['.bin', 'application/octet-stream'], ['.protobuf', 'application/octet-stream'],
+		['.glb', 'model/gltf-binary'], ['.geojson', 'application/geo+json'],
+	]);
 	createServer(async (request, response) => {
 		const url = new URL(request.url, 'http://localhost');
-		if (staticPaths.includes(url.pathname))
+		if (files.has(url.pathname)) {
+			if (immutable.has(url.pathname))
+				response.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+			const type = types.get(path.extname(url.pathname));
+			if (type && immutable.has(url.pathname)) {
+				response.setHeader('Vary', 'Accept-Encoding');
+				const encoding = assetEncoding(request.headers['accept-encoding']);
+				if (!encoding) {
+					response.writeHead(406, { 'Cache-Control': 'no-store' });
+					return response.end();
+				}
+				if (encoding !== 'identity' && !request.headers.range &&
+					(request.method === 'GET' || request.method === 'HEAD')) {
+					response.setHeader('Content-Type', type);
+					response.setHeader('Content-Encoding', encoding);
+					if (request.method === 'HEAD') return response.end();
+					try {
+						if (encoding === 'br' && precompressed.has(url.pathname)) {
+							const file = path.join(root, 'server', 'br', url.pathname);
+							await pipeline(createReadStream(file), response);
+						} else {
+							const encoder = encoding === 'br' ? createBrotliCompress({
+								params: { [constants.BROTLI_PARAM_QUALITY]: 6 },
+							}) : createGzip();
+							const file = path.join(root, 'build', url.pathname);
+							await pipeline(createReadStream(file), encoder, response);
+						}
+					} catch (error) {
+						if (error.code !== 'ERR_STREAM_PREMATURE_CLOSE') console.error(error);
+					}
+					return;
+				}
+			}
 			return serve(request, response, {
 				public: path.join(root, 'build'),
 				cleanUrls: false,
 			});
+		}
 		return listener(request, response);
 	}).listen(port, 'localhost', () => console.log(`http://localhost:${port}`));
 } else if (command === 'start') {
@@ -207,6 +251,7 @@ if (command === 'start' && args.includes('--server')) {
 			await mkdir(server, { recursive: true });
 			const prerendered = {};
 			const staticPaths = [];
+			const immutablePaths = [], brotliPaths = [];
 			async function collect(directory) {
 				for (const entry of await readdir(directory, {
 					withFileTypes: true,
@@ -246,11 +291,33 @@ if (command === 'start' && args.includes('--server')) {
 					} else if (
 						!relative.startsWith('.vite/') &&
 						relative !== '404.html'
-					)
-						staticPaths.push('/' + relative);
+					) {
+						const pathname = '/' + relative;
+						staticPaths.push(pathname);
+						if (contentAddressedAsset(pathname, isPublic))
+							immutablePaths.push(pathname);
+					}
 				}
 			}
 			await collect(output);
+			// Keep encoded variants outside the public tree. Compress large
+			// bundles once, sequentially to bound build memory.
+			for (const pathname of immutablePaths) {
+				if (!/\.(js|bin|protobuf)$/.test(pathname)) continue;
+				const source = path.join(output, pathname);
+				const { size } = await stat(source);
+				if (!precompressAsset(pathname, size)) continue;
+				// Reserve the slowest encoder for large, startup-critical scripts.
+				const quality = pathname.endsWith('.js') && size >= 1024 * 1024 ? 11 : 10;
+				const target = path.join(server, 'br', pathname);
+				await mkdir(path.dirname(target), { recursive: true });
+				await pipeline(
+					createReadStream(source),
+					createBrotliCompress({ params: { [constants.BROTLI_PARAM_QUALITY]: quality } }),
+					createWriteStream(target)
+				);
+				brotliPaths.push(pathname);
+			}
 			// Public directories are reserved asset namespaces in CloudFront.
 			const assetPatterns = [
 				...new Set(
@@ -270,6 +337,8 @@ if (command === 'start' && args.includes('--server')) {
 import { createApp, createLambdaHandler } from ${JSON.stringify(path.join(path.dirname(fileURLToPath(import.meta.url)), 'server.mjs'))};
 export { createNodeListener } from ${JSON.stringify(path.join(path.dirname(fileURLToPath(import.meta.url)), 'server.mjs'))};
 export const staticPaths = ${JSON.stringify(staticPaths)};
+export const brotliPaths = ${JSON.stringify(brotliPaths)};
+export const immutablePaths = ${JSON.stringify(immutablePaths)};
 export const handleRequest = createApp(build, ${JSON.stringify(prerendered)}, new URL('./prerendered/', import.meta.url));
 export const handler = createLambdaHandler(handleRequest);`,
 					resolveDir: root,

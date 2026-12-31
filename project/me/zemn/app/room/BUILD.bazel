@@ -45,9 +45,15 @@ MATERIAL_MAPS = {
     "generated/weathered-shed-wood.avif": "shedWood",
 }
 
+# A small first mip for entry. Full maps retain their original encoding.
+MATERIAL_ENTRIES = {
+    file.replace(".avif", "-entry.avif"): name + "Entry"
+    for file, name in MATERIAL_MAPS.items()
+}
+
 genrule(
     name = "material_maps",
-    outs = MATERIAL_MAPS.keys(),
+    outs = MATERIAL_MAPS.keys() + MATERIAL_ENTRIES.keys(),
     cmd = 'BAZEL_BINDIR=$(BINDIR) $(execpath //project/me/zemn/app/room/tools:material_maps) "$$PWD/$(RULEDIR)/generated"',
     tools = ["//project/me/zemn/app/room/tools:material_maps"],
     visibility = ["//project/me/zemn/app/room/tools/testing:__pkg__"],
@@ -130,7 +136,7 @@ transcode_img(
 hashed_public_assets(
     name = "content_addressed",
     outs = ["assets.ts"],
-    assets = MATERIAL_MAPS | {
+    assets = MATERIAL_MAPS | MATERIAL_ENTRIES | {
         "//project/me/zemn/app/room/terrain:farway-fieldwork.webp": "farwayFieldwork",
         "//project/me/zemn/app/room/terrain:farway-haycut.webp": "farwayHaycut",
         "//project/me/zemn/app/room/terrain:farway-spring.avif": "farwayFields",

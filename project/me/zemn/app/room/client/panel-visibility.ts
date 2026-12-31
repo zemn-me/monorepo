@@ -41,8 +41,32 @@ export function panelVisibility(faces:readonly {corners:T.Vector3[];closed?:()=>
 		panels.push({axis,u,v,box,closed:face.closed});
 	}
 	const root=tree(panels);
-	const ray=new T.Ray(), centre=new T.Vector3(),hit=new T.Vector3();
-	let reach=0;
+	const centre=new T.Vector3(),inverse=new T.Vector3();
+	// Intersect the finite centre segment directly in parameter space.
+	// The reciprocal is shared by every node visited for this query.
+	function intersects(box:T.Box3) {
+		let lo=0,hi=1;
+		const {min,max}=box;
+		if(Number.isFinite(inverse.x)) {
+			const a=(min.x-cellCentre.x)*inverse.x,b=(max.x-cellCentre.x)*inverse.x;
+			lo=Math.max(lo,Math.min(a,b));
+			hi=Math.min(hi,Math.max(a,b));
+			if(hi<lo) return false;
+		} else if(cellCentre.x<min.x || cellCentre.x>max.x) return false;
+		if(Number.isFinite(inverse.y)) {
+			const a=(min.y-cellCentre.y)*inverse.y,b=(max.y-cellCentre.y)*inverse.y;
+			lo=Math.max(lo,Math.min(a,b));
+			hi=Math.min(hi,Math.max(a,b));
+			if(hi<lo) return false;
+		} else if(cellCentre.y<min.y || cellCentre.y>max.y) return false;
+		if(Number.isFinite(inverse.z)) {
+			const a=(min.z-cellCentre.z)*inverse.z,b=(max.z-cellCentre.z)*inverse.z;
+			lo=Math.max(lo,Math.min(a,b));
+			hi=Math.min(hi,Math.max(a,b));
+			if(hi<lo) return false;
+		} else if(cellCentre.z<min.z || cellCentre.z>max.z) return false;
+		return true;
+	}
 	const cellCentre=new T.Vector3();
 	function covers(a:Axis,eye:T.Box3,b:T.Box3,panel:T.Box3,lo:number,hi:number) {
 		const lower=b.min[a]-eye.min[a],upper=b.max[a]-eye.max[a];
@@ -50,7 +74,7 @@ export function panelVisibility(faces:readonly {corners:T.Vector3[];closed?:()=>
 			eye.max[a]+upper*(upper>0 ? hi:lo)<=panel.max[a]-.0005;
 	}
 	function hidden(node:Node,eye:T.Box3,b:T.Box3):boolean {
-		if(!node.box.containsPoint(cellCentre) && (!ray.intersectBox(node.box,hit) || hit.distanceToSquared(cellCentre)>reach)) return false;
+		if(!intersects(node.box)) return false;
 		if(!node.panels) return hidden(node.left!,eye,b) || hidden(node.right!,eye,b);
 		for(const {axis,u,v,box,closed} of node.panels) {
 			const wall=box.min[axis],positive=eye.max[axis]<wall-.015;
@@ -65,9 +89,7 @@ export function panelVisibility(faces:readonly {corners:T.Vector3[];closed?:()=>
 	return (eye:T.Box3,b:T.Box3)=>{
 		eye.getCenter(cellCentre);
 		b.getCenter(centre);
-		reach=centre.distanceToSquared(cellCentre);
-		ray.origin.copy(cellCentre);
-		ray.direction.subVectors(centre,cellCentre).normalize();
+		inverse.set(1/(centre.x-cellCentre.x),1/(centre.y-cellCentre.y),1/(centre.z-cellCentre.z));
 		return hidden(root,eye,b);
 	};
 }

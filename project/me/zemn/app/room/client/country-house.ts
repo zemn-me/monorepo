@@ -377,7 +377,7 @@ export function buildCountryHouse(garden: T.Group, { wallPaper, bathroomPlate, w
 			return alongX ? box(material, s, y, offset, w, h, d) : box(material, offset, y, s, d, h, w);
 		}
 		function walkableTop(s:number,p:number,w:number,d:number,y:number) {
-			for(const [u,v] of [[-1,-1],[-1,1],[1,1],[-1,-1],[1,1],[1,-1]]) {
+			for(const [u,v] of [[-1,-1],[-1,1],[1,1],[-1,-1],[1,1],[1,-1]] as const) {
 				const x=alongX ? -s+u*w/2 : -(line+sign*p)+u*d/2;
 				const z=alongX ? line+sign*p+v*d/2 : s+v*w/2;
 				thresholdVertices.push(x,y,z);
@@ -1881,7 +1881,7 @@ export function buildCountryHouse(garden: T.Group, { wallPaper, bathroomPlate, w
 	const ivory=new T.MeshLambertMaterial({color:0xe9dfc2});
 	const mauve=new T.MeshLambertMaterial({color:0xaf96b4});
 	for(const side of [-1,1]) {
-		for(const [start,end] of [[porch.north+1,25.38],[27.83,33.76]]) {
+		for(const [start,end] of [[porch.north+1,25.38],[27.83,33.76]] as const) {
 			plantedBorder(house,end-start,(along,across)=>{
 				const n=start+along, x=axis+side*(1.83+across);
 				return new T.Vector3(-x,ground(x,n),n);

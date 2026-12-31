@@ -20,6 +20,9 @@ async function writeMaps(folder:string, name:MaterialName) {
 	const raw={width:size,height:size,channels:3 as const};
 	async function save(file:string) {
 		// Subsampling blends adjacent normal vectors and blunts raised edges.
+		await sharp(pixels,{raw}).resize(192,192)
+			.avif({ quality: 72, effort: 4, chromaSubsampling: '4:4:4' })
+			.toFile(join(folder,file+'-entry.avif'));
 		await sharp(pixels,{raw})
 			.avif({ quality: 82, effort: 4, chromaSubsampling: '4:4:4' })
 			.toFile(join(folder,file+'.avif'));

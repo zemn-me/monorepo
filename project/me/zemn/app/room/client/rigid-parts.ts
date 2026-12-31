@@ -108,6 +108,22 @@ export function batchRigidParts(parent: T.Object3D, mergeUnique = true) {
 // a world-position query may already have updated a moving ancestor.
 export function retainRoomTransforms(root: T.Object3D) {
 	root.traverse(part => {
+		// Invisible groups still incur a recursive world-matrix traversal in
+		// Three. Keep explicit world-space queries live and propagate any
+		// missed parent changes before the first visible frame.
+		if (part instanceof T.Group && part.children.length && part.updateMatrixWorld === T.Object3D.prototype.updateMatrixWorld) {
+			let initialized=false, deferred=false;
+			part.updateMatrixWorld=function(force) {
+				if(initialized && !this.visible) {
+					this.matrixWorldNeedsUpdate=true;
+					deferred=true;
+					return;
+				}
+				T.Object3D.prototype.updateMatrixWorld.call(this,force || deferred);
+				initialized=true;
+				deferred=false;
+			};
+		}
 		if (!part.matrixAutoUpdate || part.updateMatrix !== T.Object3D.prototype.updateMatrix) return;
 		const position = part.position.clone(), rotation = part.quaternion.clone(), scale = part.scale.clone();
 		// World-space queries may consume a pending local change before the

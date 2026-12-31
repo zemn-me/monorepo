@@ -174,7 +174,7 @@ export function buildWindowWeather(
 	scene.add(houseRain.group);
 	const captureCount = 6 + probes.length;
 	let reflectionKey = '', nextProbeCheck = 0, nextFace = captureCount;
-	let houseKey='', houseFace=6;
+	let houseKey='', houseFace=6, lastCapture=-Infinity, capturedLastFrame=false;
 	function updateHouseReflection() {
 		if(houseKey!==reflectionKey) {
 			houseKey=reflectionKey;
@@ -198,8 +198,7 @@ export function buildWindowWeather(
 				...lights.map(light => Math.round(light.intensity * 10)),
 				Math.round(transition.sun.x * 20), Math.round(transition.sun.z * 20)].join('/');
 			if (state === reflectionKey) {
-				if(garden.objects.userData.houseVisible) updateHouseReflection();
-				return;
+				return garden.objects.userData.houseVisible && updateHouseReflection();
 			}
 			reflectionKey = state;
 			nextFace = 0;
@@ -215,7 +214,7 @@ export function buildWindowWeather(
 				scene.environment = environment;
 			}
 			if (++nextFace === 6) scene.environment=roomReflection.texture;
-			return;
+			return true;
 		}
 		const probe = probes[nextFace - 6]!;
 		const target = renderer.getRenderTarget(), face = renderer.getActiveCubeFace();
@@ -233,12 +232,23 @@ export function buildWindowWeather(
 			for (const pane of rain) pane.setGlazingVisible(true);
 		}
 		nextFace++;
+		return true;
 	}
 	function primeReflection(now: number) {
 		for (let face = 0; face < captureCount; face++) updateRoomReflection(now, true);
 	}
 	const estateRain = createEstateRain(garden.estatePower);
 	scene.add(estateRain.mesh);
+	// The regular rain meshes can be empty at startup. Submit one bead
+	// of each optical material during the screen and reflection survey.
+	const studyDrops=rain[0]?.drops;
+	const houseDrop=houseRain.surveySample();
+	const samples=new T.Group();
+	samples.visible=false;
+	if(studyDrops) samples.add(new T.InstancedMesh(studyDrops.geometry,studyDrops.material,1));
+	if(houseDrop) samples.add(houseDrop);
+	scene.add(samples);
+	for(const sample of [...samples.children,estateRain.mesh]) sample.userData.rainSurvey=true;
 	const sillRain = windows.map(window => createSillRain(window));
 	const { transition } = garden;
 	let climate: Climate, climateDate: Date;
@@ -293,6 +303,7 @@ export function buildWindowWeather(
 			const units=1+6+probes.length+1; // garden, cube faces, sash views, screen programs
 			let completed=0;
 			const finished=()=>onProgress?.(++completed/units);
+			if(signal) await garden.prepareGardenReflection(renderer,signal);
 			while (garden.advanceReflection(renderer)) await yieldToBrowser();
 			finished();
 			async function capture(count:number) {
@@ -334,25 +345,34 @@ export function buildWindowWeather(
 			}
 			apertures.forEach((light,i)=>{light.width=Math.max(0.001,widths[i]!);});
 			garden.advanceSky(now);
-			if (!garden.advanceReflection(renderer)) updateRoomReflection(now);
+			// A clock change can invalidate the garden, study and both sashes
+			// together. Space the offscreen passes by wall time as well as
+			// frames. Two callbacks can be just 7 ms apart on a fast GPU,
+			// too short to drain a busy view of the hall and a reflection.
+			capturedLastFrame = !capturedLastFrame && now-lastCapture>=60 &&
+				(garden.advanceReflection(renderer) || !!updateRoomReflection(now));
+			if(capturedLastFrame) lastCapture=now;
 			return transition.current;
 		},
 		falling,
 		cullGardenForViewer(viewer: T.Camera) {
 			const studyVisible=cullGardenForViewer(renderer, scene, garden.objects, viewer, () => sun.shadow.needsUpdate || garden.sunShadow.needsUpdate ||
-				lights.some(light => (light instanceof T.SpotLight || light instanceof T.PointLight) && light.shadow.needsUpdate));
-			return () => garden.sunShadow.needsUpdate || studyVisible();
+				lights.some(light => (light instanceof T.SpotLight || light instanceof T.PointLight) && light.shadow.needsUpdate),garden.probeScene);
+			return Object.assign(() => garden.sunShadow.needsUpdate || studyVisible(),{registerInterior:studyVisible.registerInterior});
 		},
 		snowGeometries,
 		gardenShadow: garden.sunShadow,
 		solarGlare:garden.glare,
 		exterior: garden.target,
+		probeScene: garden.probeScene,
+		prepareExteriorDetails:garden.prepareExteriorDetails,
 		firstBounce:garden.firstBounce,
 		ground: garden.groundTarget,
 		setPassage: garden.setPassage,
 		prepareFurnishings:garden.prepareFurnishings,
 		prepareHouseReflection:(signal:AbortSignal)=>prepareReflection(renderer,scene,houseProbe,signal),
 		advanceHouseReflection:updateHouseReflection,
+		invalidateHouseReflection:()=>{houseFace=0;},
 		advanceTrain: garden.advanceTrain,
 		terrainHeight: garden.terrainHeight,
 		fires:garden.fires,advanceFireSmoke:garden.advanceFireSmoke,

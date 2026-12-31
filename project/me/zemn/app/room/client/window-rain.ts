@@ -85,7 +85,7 @@ export function createWindowRain(
 	leaf.add(glass);
 	const { drops, update } = createBeads(leaf,width,height,quarryColumns,quarryRows,stepPhase,uniforms,optics);
 	drops.position.z = -0.012;
-	return { update, setGlazingVisible(visible: boolean) { glass.visible = drops.visible = visible; } };
+	return { drops, update, setGlazingVisible(visible: boolean) { glass.visible = drops.visible = visible; } };
 }
 
 // Cache the thin light's world bounds across views and stationary frames.
@@ -109,10 +109,9 @@ function paneBounds(object: T.Object3D, local: T.Box3) {
 // Keep the water physics and optics identical across glazing types. Only the
 // probe projection and the spacing of the lead cames depend on the window.
 function createBeads(leaf:T.Object3D, width:number, height:number, quarryColumns:number, quarryRows:number,
-	stepPhase:number, uniforms:Record<string,T.IUniform> & {inward:T.IUniform<T.Vector3>;along:T.IUniform<T.Vector3>}, optics:string) {
+	stepPhase:number, uniforms:Record<string,T.IUniform> & {inward:T.IUniform<T.Vector3>;along:T.IUniform<T.Vector3>}, optics:string, capacity=4200) {
 	const {inward:{value:inward},along:{value:along}}=uniforms;
 	const pitchX = width / quarryColumns, pitchY = height / quarryRows;
-	const capacity = 4200;
 	const water: {
 			x: number;
 			y: number;
@@ -421,14 +420,14 @@ export function createHouseRain({house,panes}:{house:T.Group;panes:RainPane[]}, 
 	const group=new T.Group();
 	group.name='Rain on house windows';
 	group.matrixAutoUpdate=false;
-	function wetPane(p:RainPane, phase:number) {
+	function wetPane(p:RainPane, phase:number, capacity?:number) {
 		const frame=new T.Group();
 		group.add(frame);
 		const normal=new T.Vector3(0,0,1).applyAxisAngle(T.Object3D.DEFAULT_UP,p.yaw).transformDirection(group.matrix);
 		const beads=createBeads(frame,p.width,p.height,p.columns,p.rows,phase,{
 			outside:{value:outside},inside:{value:inside},probeNormal:{value:normal},
 			inward:{value:new T.Vector3()},along:{value:new T.Vector3()},
-		},houseOptics);
+		},houseOptics,capacity);
 		beads.drops.position.z=-p.offset;
 		return {frame,...beads};
 	}
@@ -474,5 +473,16 @@ export function createHouseRain({house,panes}:{house:T.Group;panes:RainPane[]}, 
 			wet.update(elapsed,w,wind);
 		}
 	}
-	return {group,update};
+	// Keep a single instance of the shader alive across dry stretches.
+	// Otherwise disposing the last nearby pane also evicts its mirror
+	// program, forcing a synchronous link on the next approach.
+	function surveySample() {
+		if(!panes.length) return;
+		const {frame,drops}=wetPane(panes[0]!,0,1);
+		group.remove(frame);
+		frame.remove(drops);
+		drops.count=1;
+		return drops;
+	}
+	return {group,update,surveySample};
 }

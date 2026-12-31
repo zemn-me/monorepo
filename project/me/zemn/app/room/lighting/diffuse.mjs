@@ -1,4 +1,4 @@
-import { expandLightmap, lightmapVersion, patchSize, sampleShadow, trianglePair } from '../client/lightmap-codec.js';
+import { differentialField, entryVersion, expandLightmap, groupLightmapBytes, lightmapVersion, patchSize, sampleShadow, trianglePair } from '../client/lightmap-codec.js';
 import { hallBayPlanes } from '../client/country-house-plan.js';
 import { lampRadius } from '../client/luminous-sphere.js';
 import { electricFittings } from '../client/period-bulbs.js';
@@ -158,7 +158,7 @@ function accurate(reference,value) {
 // Project each plane independently. Tiles overlap by a row and column of
 // vertices. A transition from a coarse tile to a fine one is checked on both
 // sides against the same reference, so the shadow cannot jump across a seam.
-export function encodeSurface(raw,start,width,height,stride) {
+export function encodeSurface(raw,start,width,height,stride,inverseDepth=false) {
 	const values=new Float32Array(raw.buffer,raw.byteOffset,raw.length);
 	const columns=Math.ceil(width/patchSize),rows=Math.ceil(height/patchSize);
 	const mesh=new Array(2*rows*columns);
@@ -183,9 +183,23 @@ export function encodeSurface(raw,start,width,height,stride) {
 		if(extension>0 && extension<Infinity) signed[i]=-extension;
 	}
 	const sample=(x,y)=>signed[Math.min(y,height-1)*width+Math.min(x,width-1)];
+	// Round the triangle vertices before fitting. Preserve the exponent,
+	// including very dim bounced light, and leave 8 explicit fraction bits.
+	// The error budget is checked against the original at every sample.
+	const compact=signed.slice();
+	const bits=new Uint32Array(compact.buffer);
+	for(let i=0;i<bits.length;i++) {
+		// Keep signed contour crossings and straight radiance ramps exact. Rounding a
+		// pair of endpoints independently would move their zero crossing.
+		const v=signed[i];
+		if(v<=0 || directions.some(d=>signed[i+d]<0)) continue;
+		if(!inverseDepth && [1,width].some(d=>Math.abs(signed[i-d]+signed[i+d]-2*v)<=v*1e-7)) continue;
+		bits[i]=(bits[i]+0x4000)&0xffff8000;
+	}
+	const vertex=(x,y)=>compact[Math.min(y,height-1)*width+Math.min(x,width-1)];
 	function fits(x,y,step) {
 		for(let j=y;j<y+patchSize;j+=step) for(let i=x;i<x+patchSize;i+=step) {
-			const a=sample(i,j),b=sample(i+step,j),c=sample(i,j+step),d=sample(i+step,j+step);
+			const a=vertex(i,j),b=vertex(i+step,j),c=vertex(i,j+step),d=vertex(i+step,j+step);
 			for(let dy=0;dy<=step;dy++) for(let dx=0;dx<=step;dx++) {
 				const v=sample(i+dx,j+dy);
 				if(v<0 || !accurate(v,trianglePair(a,b,c,d,dx/step,dy/step))) return false;
@@ -200,7 +214,7 @@ export function encodeSurface(raw,start,width,height,stride) {
 		mesh[tile]=mesh.length;
 		mesh[tile+1]=step;
 		for(let j=0;j<=patchSize;j+=step) for(let i=0;i<=patchSize;i+=step)
-			mesh.push(sample(x+i,y+j));
+			mesh.push(vertex(x+i,y+j));
 	}
 	const plane=Float32Array.from(mesh);
 	for(let y=0;y<height;y++) for(let x=0;x<width;x++)
@@ -212,6 +226,10 @@ export function encodeSurface(raw,start,width,height,stride) {
 // Pivoted Gram-Schmidt on one row of neighbouring probes. Store independent
 // exceptions (e.g. one bright lamp in an alcove) alongside shared patterns.
 // Stop when even a perfect higher rank would cost more than the best encoding.
+function signedCode(value) {
+	return ((value<<1)^(value>>31))&65535;
+}
+
 function encodeRow(out,rows,width) {
 	const cost=3*width+rows.length;
 	const patterns=[];
@@ -248,6 +266,10 @@ function encodeRow(out,rows,width) {
 	for(let i=0;i<rank;i++) out.push(...new Int32Array(patterns[i].buffer));
 	for(const row of rows) {
 		out.push(row.index,row.samples.length,...new Int32Array(Float32Array.from(row.weights.slice(0,rank)).buffer));
+		// Consecutive probes share much of their colour. Store changes in
+		// green and the other two channels relative to it, without losing
+		// any of the original exponent or fraction bits.
+		let lastX=0,green=0;
 		const bits=new Int32Array(row.original.buffer);
 		for(const x of row.samples) {
 			let independent=!rank;
@@ -256,15 +278,17 @@ function encodeRow(out,rows,width) {
 				for(let r=0;r<rank;r++) value+=row.weights[r]*patterns[r][k];
 				independent=!accurate(row.original[k],Math.max(0,Math.fround(value)));
 			}
-			out.push(2*x+Number(independent));
+			out.push(2*(x-lastX)+Number(independent));
+			lastX=x;
 			if(independent) {
 				// A float with eight exponent bits and seven fraction bits
 				// rounds within 1/256 relative error even in very dark rooms.
 				const r=(bits[3*x]+0x8000)>>>16;
 				const g=(bits[3*x+1]+0x8000)>>>16;
 				const b=(bits[3*x+2]+0x8000)>>>16;
-				out[out.length-1]|=r<<16;
-				out.push(g|(b<<16));
+				out[out.length-1]|=signedCode(r-g)<<16;
+				out.push(signedCode(g-green)|(signedCode(b-g)<<16));
+				green=g;
 			}
 		}
 	}
@@ -298,7 +322,7 @@ export function compressLighting(raw,charts,cells,width) {
 		channels.push({header:p,offset:p+5,end:next});
 		p=next;
 	}
-	chunks.push(Int32Array.of(cells,channels.length,-202616),raw.subarray(field+1,groups));
+	chunks.push(Int32Array.of(cells,channels.length,differentialField),raw.subarray(field+1,groups));
 	for(const c of channels) chunks.push(raw.subarray(c.header,c.header+5));
 	const floats=new Float32Array(raw.buffer,raw.byteOffset,raw.length);
 	for(let cell=0;cell<cells;cell+=width) {
@@ -318,7 +342,8 @@ export function compressLighting(raw,charts,cells,width) {
 		chunks.push(Int32Array.from(words));
 	}
 	const packed=Buffer.concat(chunks.map(c=>Buffer.from(c.buffer,c.byteOffset,c.byteLength)));
-	const decoded=expandLightmap(new Int32Array(packed.buffer,packed.byteOffset,packed.length/4));
+	const wire=groupLightmapBytes(new Int32Array(packed.buffer,packed.byteOffset,packed.length/4),3);
+	const decoded=expandLightmap(wire);
 	const result=new Float32Array(decoded.buffer);
 	function verify(i,lighting) {
 		const index=i>=field ? i+shift : i;
@@ -335,5 +360,48 @@ export function compressLighting(raw,charts,cells,width) {
 			for(let k=1;k<=3;k++) verify(i+k,true);
 		}
 	}
-	return packed;
+	return Buffer.from(wire.buffer);
+}
+
+// Collect the exact study samples from the verified, decoded house bake.
+// Keep the surrounding probe cells too, as trilinear filtering crosses walls.
+export function entryLighting(packed,{grid,projections},study) {
+	const data=expandLightmap(packed);
+	const offsets=new Float32Array(data.buffer,data.byteOffset,projections.length);
+	const end=data.length-2,groups=end-data[end],cells=grid.width*grid.height*grid.depth;
+	const field=groups-cells-1,charts=field-data[field-1]-1;
+	const count=data[charts-2],metadata=charts-2-count*4;
+	if(offsets[0]!==projections.length || count+data[charts-1]!==offsets.length ||
+		data[field]!==-202616 || data[end+1]!==0x44524633) throw Error('Mismatched entry lighting');
+	const chunks=[],header=Int32Array.of(entryVersion,0);
+	function range(start,words) {
+		chunks.push(Int32Array.of(start,words.length),words);
+	}
+	const directory=new Int32Array(offsets.length);
+	range(0,directory);
+	const near=([x,y,z],margin)=>x>=-margin && x<=study.width+margin &&
+		z>=-margin && z<=study.depth+margin && y>=study.floor-margin && y<=study.ceiling+margin;
+	for(const [i,{centre}] of projections.entries()) {
+		if(i!==0 && !near(centre,2)) continue;
+		directory[i]=data[i];
+		range(offsets[i],data.subarray(offsets[i],offsets[i+1]??metadata));
+	}
+	range(metadata,data.subarray(metadata,charts));
+	const tail=Array.from(data.subarray(field-1,groups));
+	for(let i=groups;i<end;) {
+		const stop=i+5+data[i+4],base=tail.length;
+		tail.push(...data.subarray(i,i+5));
+		for(let j=i+5;j<stop;j+=4) {
+			const cell=data[j],row=Math.floor(cell/grid.width);
+			if(near([grid.west+cell%grid.width+.5,grid.bottom+row%grid.height+.5,
+				grid.south+Math.floor(row/grid.height)+.5],2))
+				tail.push(data[j],data[j+1],data[j+2],data[j+3]);
+		}
+		tail[base+4]=tail.length-base-5;
+		i=stop;
+	}
+	tail.push(tail.length-(groups-field+1),data[end+1]);
+	range(field-1,Int32Array.from(tail));
+	header[1]=field-1+tail.length;
+	return Buffer.concat([header,...chunks].map(a=>Buffer.from(a.buffer,a.byteOffset,a.byteLength)));
 }

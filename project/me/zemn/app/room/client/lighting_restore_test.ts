@@ -1,6 +1,7 @@
 import { summer, winter } from '#root/ts/time/season.js';
 import { expect, test } from '@jest/globals';
 import * as T from 'three';
+import { warmReflectionDetails } from './prepare-view.js';
 import { studyWindows } from './room-dimensions.js';
 import { buildSashWindow } from './sash-window.js';
 import { createSceneWorkshop } from './scene-workshop.js';
@@ -64,6 +65,24 @@ test('fixed lighting repaints both contact fields, both sash images and every re
 	expect(writes.has(weather.exterior)).toBe(false);
 	expect(weather.progress).toBe(1);
 	let prepared=false;
+	// Even with every window dry, both bead shaders and the exterior
+	// rain must get real screen and reflected draws during preparation.
+	const samples:T.Object3D[]=[];
+	scene.traverse(part=>{ if(part.userData.rainSurvey) samples.push(part); });
+	expect(samples).toHaveLength(3);
+	const beads=samples.filter((part):part is T.InstancedMesh=>part instanceof T.InstancedMesh);
+	expect(new Set(beads.map(part=>(part.material as T.ShaderMaterial).fragmentShader)).size).toBe(2);
+	const visible=new Set<T.Object3D>();
+	warmReflectionDetails(scene,mirror=>{
+		scene.traverseVisible(part=>visible.add(part));
+		for(const part of samples) {
+			expect(mirror.has(part) && visible.has(part)).toBe(true);
+			expect(part.frustumCulled).toBe(false);
+		}
+	});
+	visible.clear();
+	scene.traverseVisible(part=>visible.add(part));
+	expect(beads.some(part=>visible.has(part))).toBe(false);
 	const entranceProgress:number[]=[];
 	await weather.prepareStudyReflections(0, async () => {}, async () => {
 		const [cube,...sashes]=weather.reflections;
@@ -135,8 +154,16 @@ test('fixed lighting repaints both contact fields, both sash images and every re
 	writes.clear();
 	weather.advance(24_000, widths);
 	expect(writes.get(weather.houseReflection)).toBeUndefined();
-	for (let frame = 0; frame < 130; frame++) {
+	const captures=()=>Array.from(writes.values()).reduce((sum,faces)=>sum+faces.length,0);
+	let lastCapture=-Infinity;
+	for (let frame = 0; frame < 180; frame++) {
+		const before=captures();
 		weather.advance(24_400 + frame * 17, widths);
+		const captured=captures()>before;
+		if(captured) {
+			expect((frame-lastCapture)*17).toBeGreaterThanOrEqual(60);
+			lastCapture=frame;
+		}
 	}
 	expect(writes.get(weather.houseReflection)).toEqual([0, 1, 2, 3, 4, 5]);
 	writes.clear();

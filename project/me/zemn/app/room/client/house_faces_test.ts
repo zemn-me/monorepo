@@ -809,7 +809,8 @@ test('the installed pendant in each rendered chamber receives its rated bulb out
 
 test('each fixed room circuit has an operable wall plate with solid backing beside the entry',()=>{
 	const world=new T.Scene();
-	const {interior}=buildGardenEntrance(world,-.78);
+	const grounds=new T.Group(); world.add(grounds);
+	const {interior}=buildGardenEntrance(grounds,-.78);
 	const texture=new T.CanvasTexture();
 	const shop=createSceneWorkshop(world,texture,texture,texture);
 	shop.surface=(width,height)=>({width,height,texture,redraw(){}});
@@ -1406,7 +1407,7 @@ test('the baked reed concentrates sunlight near the glass and loses contrast at 
 test('both washroom windows have a glazed sightline through the lining and the porch masonry',()=>{
 	const grounds=new T.Group();
 	const {interior}=buildGardenEntrance(grounds,-.78);
-	const texture=new T.Texture(), shop=createSceneWorkshop(new T.Scene(),texture,texture,texture);
+	const texture=new T.CanvasTexture(), shop=createSceneWorkshop(new T.Scene(),texture,texture,texture);
 	shop.surface=(width,height)=>({width,height,texture,redraw() {}});
 	const lighting=chamberLight(interior.windows);
 	for(const full of [false,true]) {
@@ -1713,7 +1714,7 @@ test('four garden gables stand above the hall pitch and paired shafts crown the 
 });
 
 test('the refractor turns the shutter above the roof access and leaves a clear route back', () => {
-	const scene=new T.Scene(), texture=new T.Texture();
+	const scene=new T.Scene(), texture=new T.CanvasTexture();
 	const shop=createSceneWorkshop(scene,texture,texture,texture);
 	const grounds=new T.Group();
 	scene.add(grounds);
@@ -2667,7 +2668,7 @@ test('either curtain panel draws its pair across the glass and updates just that
 });
 
 test('each strike lip faces the approaching leaf and meets the sloped face of its latch',()=>{
-	const world=new T.Scene();
+	const world=new T.Group();
 	buildGardenEntrance(world,-.78);
 	const study=new T.Scene(),texture=new T.CanvasTexture();
 	const shop=createSceneWorkshop(study,texture,texture,texture);

@@ -2,11 +2,28 @@ import * as T from 'three';
 import { strideLength, walkingSpeed } from './walking-motion.js';
 import { eastWing, gardenFront, hallDepth, libraryPoint, mainStair as stair, passage, stairApproach, stairBalconyHeight, stairCrossHead, stairRise, stairUpperDoor, storey, studyDepth, studyDoor, toStudy, wingWidth } from './country-house-plan.js';
 
+// Use the actual interval between callbacks, including stalls. The movement
+// clamp prevents walking through walls but must never hide a dropped frame.
+export function desktopFrameReport(intervals:number[]) {
+	let elapsed=0, consecutiveMisses=0, previousMiss=false;
+	for(const ms of intervals) {
+		elapsed+=ms;
+		if(previousMiss && ms>12.5) consecutiveMisses++;
+		previousMiss=ms>12.5;
+	}
+	const frames=intervals.length;
+	intervals.sort((a,b)=>a-b);
+	const percentile=(p:number)=>intervals[Math.ceil(p*frames)-1]??Infinity;
+	const median=percentile(.5), p99=percentile(.99), p999=percentile(.999), worst=percentile(1);
+	const fps=frames*1000/elapsed;
+	const passed=elapsed>=300000 && fps>=144 && median<=6.94 && p99<=10 &&
+		p999<=16.67 && worst<=25 && consecutiveMisses===0;
+	return {frames,elapsed,fps,median,p99,p999,worst,consecutiveMisses,passed};
+}
+type WalkReport=ReturnType<typeof desktopFrameReport>;
+
 // East and north are measured from the same survey origin as the walls.
 // Heights are metres above the ground-floor boards.
-interface WalkReport {
-	frames:number; elapsed:number; fps:number; within25:number; over50:number; worst:number; passed:boolean;
-}
 export function houseWalkPath() {
 	const route:T.Vector3[]=[];
 	const point=(east:number,north:number,height:number)=>{
@@ -46,7 +63,7 @@ export function houseWalkthrough(finish:(report:WalkReport)=>void) {
 	for(let i=1;i<route.length;i++) lengths.push(lengths[i-1]!+route[i]!.distanceTo(route[i-1]!));
 	const length=lengths[lengths.length-1]!;
 	const sample=(distance:number,out:T.Vector3)=>{
-		// Retrace the connected route at each end. The three-minute test
+		// Retrace the connected route at each end. The five-minute test
 		// duration is independent of the distance between rooms.
 		const phase=distance%(2*length);
 		const d=phase<=length ? phase : 2*length-phase;
@@ -56,16 +73,12 @@ export function houseWalkthrough(finish:(report:WalkReport)=>void) {
 	};
 	const position=new T.Vector3(), look=new T.Vector3();
 	const rotation=new T.Quaternion(),basis=new T.Matrix4();
-	let start:number|undefined,previous=0,frames=0,onTime=0,over50=0,worst=0,lastStep=0,distance=0;
+	let start:number|undefined,previous=0,frames=0,lastStep=0,distance=0;
+	const intervals:number[]=[];
 	return (now:number,camera:T.Camera,move:(p:T.Vector3,step:boolean)=>void)=>{
 		start??=now;
 		const elapsed=now-start;
-		if(frames>0) {
-			const interval=now-previous;
-			if(interval<=25) onTime++;
-			if(interval>50) over50++;
-			worst=Math.max(worst,interval);
-		}
+		if(frames>0) intervals.push(now-previous);
 		const dt=frames ? Math.min(.06,(now-previous)/1000) : 0;
 		previous=now;
 		frames++;
@@ -81,9 +94,8 @@ export function houseWalkthrough(finish:(report:WalkReport)=>void) {
 			if(frames===1) camera.quaternion.copy(rotation);
 			else camera.quaternion.rotateTowards(rotation,dt*2.2);
 		}
-		if(elapsed<180000) return true;
-		const fps=(frames-1)*1000/elapsed, within25=onTime/(frames-1);
-		const detail={frames:frames-1,elapsed,fps,within25,over50,worst,passed:fps>=80 && within25>=.99 && over50<=3 && worst<=100};
+		if(elapsed<300000) return true;
+		const detail=desktopFrameReport(intervals);
 		performance.measure('room:house walkthrough',{start,end:now,detail});
 		finish(detail);
 		return false;

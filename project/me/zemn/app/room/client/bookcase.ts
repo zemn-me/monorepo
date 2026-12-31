@@ -400,7 +400,7 @@ export function buildBookcase(
 	// these copies incrementally while the room is preparing.
 	let lending:T.Group|undefined;
 	let pending:Generator<void>|undefined;
-	function showLibrary(open:boolean,casework:{x:number;sill:number;front:number;clearWidth:number;levels:number;pitch:number;annuals?:{x:number;z:number;yaw:number;levels:number;count:number;first:number;width:number}[];display?:{x:number;z:number;span:number;offset:number;depth:number;bottom:number}},prepare=open) {
+	function showLibrary(open:boolean,casework:{onBound?:(group:T.Group)=>void;x:number;sill:number;front:number;clearWidth:number;levels:number;pitch:number;annuals?:{x:number;z:number;yaw:number;levels:number;count:number;first:number;width:number}[];display?:{x:number;z:number;span:number;offset:number;depth:number;bottom:number}},prepare=open) {
 		if(prepare && !lending) pending=stockLibrary(casework);
 		// Start binding while the reader is upstairs. Bound the work per
 		// slice even if the visitor arrives directly on the lower floor.
@@ -409,6 +409,7 @@ export function buildBookcase(
 			do {
 				if(pending.next().done) {
 					pending=undefined;
+					if(lending) casework.onBound?.(lending);
 					break;
 				}
 			} while(performance.now()-start<1.4);

@@ -418,6 +418,7 @@ export function plantValley(garden:T.Group,ground:(x:number,z:number)=>number,
 	bankGeometry.setIndex(faces);
 	bankGeometry.computeVertexNormals();
 	const bankMesh=new T.Mesh(bankGeometry,bankMaterial);
+	bankMesh.userData.staticLandscape = true;
 	bankMesh.name='Devon hedge banks';
 	bankMesh.castShadow=bankMesh.receiveShadow=true;
 	garden.add(bankMesh);
@@ -589,6 +590,7 @@ export function plantValley(garden:T.Group,ground:(x:number,z:number)=>number,
 		geometry.setAttribute('bankSpray',new T.Uint8BufferAttribute(spray,1));
 		const wood=new T.Mesh(geometry,material);
 		woods.push({geometry,treeCount:treesPerSector[sector]!});
+		wood.userData.staticLandscape = true;
 		wood.name='Coly Valley woods';
 		garden.add(wood);
 	}

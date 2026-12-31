@@ -1180,7 +1180,7 @@ export function createRoomControls({
 	let tour = !session && typeof location!=='undefined' && new URLSearchParams(location.search).get('demo')==='walkthrough' ? houseWalkthrough(report=>{
 		const result=document.createElement('output');
 		result.dataset.walkthroughResult='';
-		result.textContent=`Walkthrough ${report.passed?'passed':'missed the frame budget'} · ${report.fps.toFixed(1)} FPS · ${(report.within25*100).toFixed(2)}% within 25 ms · ${report.over50} over 50 ms · longest ${report.worst.toFixed(1)} ms`;
+		result.textContent=`Walkthrough ${report.passed?'passed':'missed the frame budget'} · ${report.fps.toFixed(1)} FPS · p99 ${report.p99.toFixed(2)} ms · p99.9 ${report.p999.toFixed(2)} ms · ${report.consecutiveMisses} consecutive misses · longest ${report.worst.toFixed(1)} ms`;
 		stage.append(result);
 	}) : undefined;
 	if(tour) stage.addEventListener('pointerdown',()=>{tour=undefined;},{once:true,signal:pointerEvents.signal});

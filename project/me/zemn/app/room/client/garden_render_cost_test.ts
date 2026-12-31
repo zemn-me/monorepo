@@ -1,16 +1,17 @@
-import { collectVisibleArchitecture } from './visible-geometry.js';
+import { diffuseMixer } from "./lightmap-codec.js";
+import { collectVisibleArchitecture, transmissionBackdrop } from './visible-geometry.js';
 import { retainRoomTransforms } from './rigid-parts.js';
-import { bindDiffuseLighting } from './baked-local-lights.js';
-import { diffuseGrid, diffuseSliceRows, diffuseTexel } from './house-lighting.js';
+import { bindDiffuseLighting, installLocalLampBake, streamReceivers } from './baked-local-lights.js';
+import { lampDomains, diffuseGrid, diffuseSliceRows, diffuseTexel } from './house-lighting.js';
 import { walkingSpeed } from './walking-motion.js';
-import { houseWalkPath, houseWalkthrough } from './house-walkthrough.js';
+import { desktopFrameReport, houseWalkPath, houseWalkthrough } from './house-walkthrough.js';
 import { houseDepthMesh } from './house-depth.js';
 import { PartitionDepth } from './partition-depth.js';
 import { chimneySmoke, buildValleyCottages } from './valley-cottages.js';
 import { createEstateRain } from './estate-rain.js';
 import { singers } from './garden-birds.js';
 import { choosePerches } from './bird-propagation.js';
-import { prepareReflection, prepareView } from './prepare-view.js';
+import { prepareAlongside, prepareReflection, prepareView, surveyDraw, warmExteriorDetails, warmCasements, warmReflectionDetails, warmLinkedPrograms } from './prepare-view.js';
 import { walkingPixelRatio } from './frame-budget.js';
 import { axis, porch, fromStudy, libraryPoint, mainStair, stairCrossHead, gardenFront, passage, toStudy, storey, houseOrigin, hallWidth, serviceEnd } from './country-house-plan.js';
 import { estateToStudy } from './estate-site.js';
@@ -41,8 +42,11 @@ test('draw batches follow exactly the selected furniture and release pieces that
 		groupOrder:0,renderOrder:0,z:0,group:null});
 	const opaque=parts.map(item);
 	const list={opaque,finish(){}};
-	const renderer={supportsStaticIndexRanges:true,extensions:{has:()=>false},renderLists:{get:()=>list},xr:{isPresenting:false}} as unknown as T.WebGLRenderer;
-	const close=collectVisibleArchitecture(renderer,scene,scene);
+	const probe=new T.Scene();
+	const reflection={opaque:parts.slice(0,2).map(item),finish(){}};
+	const original=reflection.finish;
+	const renderer={supportsStaticIndexRanges:true,extensions:{has:()=>false},renderLists:{get:(view:T.Scene)=>view===probe ? reflection : list},xr:{isPresenting:false}} as unknown as T.WebGLRenderer;
+	const close=collectVisibleArchitecture(renderer,scene,scene,probe);
 	function select(...indices:number[]){
 		opaque.splice(0,opaque.length,...indices.map(i=>item(parts[i]!)));
 		list.finish();
@@ -50,6 +54,16 @@ test('draw batches follow exactly the selected furniture and release pieces that
 	}
 	expect(select(0,2,5)).toHaveLength(1);
 	expect(opaque[0]!.geometry.drawRange.count).toBe(3*geometry.index!.count);
+	reflection.finish();
+	expect(reflection.opaque).toHaveLength(1);
+	expect(reflection.opaque[0]!.geometry.drawRange.count).toBe(2*geometry.index!.count);
+	expect(select(0,2,5)[0]!.geometry.drawRange.count).toBe(3*geometry.index!.count);
+	Object.assign(renderer.xr,{isPresenting:true});
+	expect(select(0,2,5)).toHaveLength(1);
+	parts[5]!.layers.set(2);
+	expect(select(0,2,5)).toHaveLength(2);
+	expect(opaque[1]!.object).toBe(parts[5]);
+	parts[5]!.layers.set(0);
 	parts[2]!.position.x=1;
 	parts[2]!.updateMatrixWorld();
 	expect(select(0,2)).toHaveLength(2);
@@ -58,6 +72,7 @@ test('draw batches follow exactly the selected furniture and release pieces that
 	expect(select(1,5)).toHaveLength(2);
 	expect(opaque[1]!.object).toBe(parts[5]);
 	close();
+	expect(reflection.finish).toBe(original);
 	expect(select(0,1)).toHaveLength(2);
 });
 
@@ -77,7 +92,7 @@ test('multi-draw retains per-instance transforms and the byte offsets of nonadja
 	const close=collectVisibleArchitecture(renderer,scene,scene);
 	list.finish();
 	expect(opaque).toHaveLength(1);
-	const mesh=opaque[0]!.object as T.InstancedMesh & {staticIndexRanges:{starts:Int32Array,counts:Int32Array,length:number}};
+	const mesh=opaque[0]!.object as typeof opaque[number]["object"] & {staticIndexRanges:{starts:Int32Array,counts:Int32Array,length:number}};
 	const {starts,counts,length}=mesh.staticIndexRanges;
 	expect(length).toBe(3);
 	expect([...starts.slice(0,3)]).toEqual([0,288,576]);
@@ -100,6 +115,25 @@ test('retaining rigid transforms follows a moved ancestor even after another que
 	root.add(leaf);
 	root.updateMatrixWorld();
 	expect(leaf.getWorldPosition(new T.Vector3()).x).toBeCloseTo(1);
+});
+
+test('hidden branches retain queries and catch up before becoming visible',()=>{
+	const root=new T.Scene(),room=new T.Group(),leaf=new T.Mesh();
+	root.add(room);
+	room.add(leaf);
+	retainRoomTransforms(root);
+	root.updateMatrixWorld();
+	room.visible=false;
+	root.position.x=4;
+	leaf.position.y=3;
+	root.updateMatrixWorld();
+	expect(leaf.matrixWorld.elements[13]).toBe(0);
+	expect(leaf.getWorldPosition(new T.Vector3()).toArray()).toEqual([4,3,0]);
+	root.position.x=7;
+	root.updateMatrixWorld();
+	room.visible=true;
+	root.updateMatrixWorld();
+	expect(leaf.matrixWorld.elements[12]).toBe(7);
 });
 
 test('filtering baked diffuse light keeps slice edges and each switched source independent',()=>{
@@ -176,6 +210,28 @@ test('parallel shader preparation uses only drawables in the entrance view and p
 	await prepareView(renderer,scene,camera,signal);
 	expect(prepared).toEqual([front]);
 	expect(front.parent).toBe(scene);
+	const stars=new T.Points();
+	stars.frustumCulled=false;
+	stars.visible=false;
+	scene.add(stars);
+	prepareAlongside(front,stars);
+	for(const night of [false,true]) {
+		stars.visible=night;
+		prepared.length=0;
+		await prepareView(renderer,scene,camera,signal);
+		expect(prepared).toEqual([front,stars]);
+		expect(stars.visible).toBe(night);
+	}
+	prepared.length=0;
+	const parked=new T.Group();
+	parked.visible=false;
+	const carriage=behind.clone();
+	parked.add(carriage);
+	scene.add(parked);
+	prepareAlongside(behind,parked);
+	await prepareView(renderer,scene,camera,signal);
+	expect(prepared).toContain(carriage);
+	expect(parked.visible).toBe(false);
 	prepared.length=0;
 	hidden.visible=true;
 	await prepareView(renderer,scene,camera,signal,hidden);
@@ -328,6 +384,16 @@ test('opening and closing the study door never prepares furnishing textures', ()
 	}
 });
 
+test('fast averages cannot conceal clustered misses, long tails or incomplete walks',()=>{
+	const run=(spikes:number[],count=51000)=>desktopFrameReport([...spikes,...Array<number>(count).fill(6)]);
+	expect(run([15,6,15]).passed).toBe(true);
+	expect(run([15,15]).passed).toBe(false);
+	expect(run([26]).passed).toBe(false);
+	expect(run(Array<number>(600).fill(11)).passed).toBe(false);
+	expect(run(Array.from({length:120},(_,i)=>i%2?17:6)).passed).toBe(false);
+	expect(run([],49000).passed).toBe(false);
+});
+
 test('the full walkthrough counts stalls and visits both floors before reporting',()=>{
 	const path=houseWalkPath();
 	expect(Math.min(...path.map(point=>point.y))).toBe(-storey);
@@ -336,7 +402,7 @@ test('the full walkthrough counts stalls and visits both floors before reporting
 	for(const delay of [0,130]) {
 		let passed:boolean|undefined,steps=0;
 		const tour=houseWalkthrough(result=>{passed=result.passed;});
-		for(let now=0;now<180000;now+=10) {
+		for(let now=0;now<300000;now+=5) {
 			if(now>=1000 && now<1000+delay) continue;
 			expect(tour(now,camera,(point,step)=>{
 				camera.position.copy(point);
@@ -346,7 +412,7 @@ test('the full walkthrough counts stalls and visits both floors before reporting
 			if(!delay && now===10000) expect(steps).toBe(21);
 			if(now===500) expect(camera.position.distanceTo(path[0]!)).toBeCloseTo(.5*walkingSpeed,5);
 		}
-		expect(tour(180000,camera,point=>camera.position.copy(point))).toBe(false);
+		expect(tour(300000,camera,point=>camera.position.copy(point))).toBe(false);
 		expect(passed).toBe(delay===0);
 		expect(path.some((a,i)=>i>0 && new T.Line3(path[i-1]!,a).closestPointToPoint(camera.position,true,new T.Vector3()).distanceTo(camera.position)<1e-6)).toBe(true);
 	}
@@ -1617,4 +1683,254 @@ test('the architectural depth pass preserves openings and only copies solid inst
 	expect(proxy.material.depthWrite).toBe(true);
 	expect(proxy.material.polygonOffsetUnits).toBeGreaterThan(0);
 	expect(new T.Raycaster(new T.Vector3(0,1,0),new T.Vector3(0,0,-1)).intersectObject(proxy)).toEqual([]);
+});
+
+test('cut glass backdrop retains displaced rays, unbounded draws and the full rolled-glass pass',()=>{
+	const camera=new T.PerspectiveCamera(60,1,.035,300);
+	const target={width:512,height:512};
+	const item=(x:number,z:number)=>{
+		const geometry=new T.BoxGeometry(.02,.02,.02);
+		const material=new T.MeshPhysicalMaterial({flatShading:true,roughness:.09,thickness:.05});
+		const object=new T.Mesh(geometry,material);
+		object.position.set(x,0,z);
+		object.updateMatrixWorld();
+		return {id:object.id,object,geometry,material,materialVariant:0,groupOrder:0,renderOrder:0,z,group:null};
+	};
+	const grip=item(0,-1),behind=item(.2,-4),beside=item(2,-4),sky=item(-2,-4);
+	const opaque=[behind,beside,sky];
+	sky.object.frustumCulled=false;
+	expect(transmissionBackdrop(opaque,[grip],camera,target)).toBeUndefined();
+	grip.object.userData.cutGlass=true;
+	expect(transmissionBackdrop(opaque,[grip],camera,target)).toEqual([behind,sky]);
+	grip.object.position.z=-.06;
+	grip.object.updateMatrixWorld();
+	expect(transmissionBackdrop(opaque,[grip],camera,target)).toBeUndefined();
+});
+
+test('filtering baked light reconciles changes while the replacement is primed',()=>{
+	const cells=diffuseGrid.width*diffuseGrid.height*diffuseGrid.depth;
+	const atlas=new Int32Array(cells);
+	const data=new Float32Array(4096*(diffuseSliceRows+Math.ceil(cells/4096)));
+	const map=new T.DataTexture(data,1024,data.length/4096,T.RGBAFormat,T.FloatType);
+	const channels=[0,1].map(id=>{
+		const values=new Int32Array(id ? 4 : 131072);
+		const radiance=new Float32Array(values.buffer);
+		for(let i=0;i<values.length;i+=4) {
+			values[i]=id;
+			radiance[i+1]=1;
+		}
+		return {id,values,radiance,point:new T.Vector3()};
+	});
+	let switched=1;
+	const update=bindDiffuseLighting({atlas,channels},map,new T.Scene(),i=>i || switched);
+	expect(update.prime()).toBe(false);
+	switched=0;
+	expect(update.prime()).toBe(true);
+	expect(map.version).toBe(0);
+	update(0);
+	expect(data[4*diffuseTexel(0,0)]).toBeCloseTo(0);
+	expect(data[4*diffuseTexel(1,0)]).toBeCloseTo(Math.PI);
+	map.dispose();
+});
+
+test('casement warmup submits one pane per finish and restores culling after a failed draw',()=>{
+	const root=new T.Group(),glass=new T.MeshStandardMaterial();
+	glass.userData.reflectingPane=true;
+	const geometry=new T.BoxGeometry();
+	geometry.setAttribute('windowUV',new T.InstancedBufferAttribute(new Float32Array(4),4));
+	const first=new T.InstancedMesh(geometry,glass,1),second=first.clone();
+	const ordinary=new T.InstancedMesh(new T.BoxGeometry(),glass,1);
+	const moving=new T.Group();
+	moving.visible=false;
+	moving.add(first,second);
+	root.add(moving,ordinary);
+	expect(()=>warmCasements(root,panes=>{
+		expect([...panes]).toEqual([first]);
+		expect(moving.visible).toBe(true);
+		expect(first.frustumCulled).toBe(false);
+		expect(second.frustumCulled).toBe(true);
+		expect(ordinary.frustumCulled).toBe(true);
+		throw Error('interrupted draw');
+	})).toThrow('interrupted draw');
+	expect(moving.visible).toBe(false);
+	expect(first.frustumCulled).toBe(true);
+});
+
+test('reflection preparation restores nested hidden branches and original culling on failure',()=>{
+	const root=new T.Group(),room=new T.Group(),lamp=new T.Group();
+	room.name='Guest room furnishings';
+	lamp.name='Guest room bedside lamp';
+	const globe=new T.Mesh(),path=new T.Mesh(),other=new T.Mesh();
+	path.name='Orchard gravel walks';
+	room.visible=globe.visible=other.visible=false;
+	path.frustumCulled=false;
+	root.add(room,path,other);
+	room.add(lamp);
+	lamp.add(globe);
+	expect(()=>warmReflectionDetails(root,(mirror,cube)=>{
+		expect([...mirror]).toEqual([path]);
+		expect([...cube]).toEqual([globe]);
+		expect(room.visible && globe.visible).toBe(true);
+		expect(globe.frustumCulled).toBe(false);
+		expect(other.visible).toBe(false);
+		throw Error('interrupted draw');
+	})).toThrow('interrupted draw');
+	expect(room.visible).toBe(false);
+	expect(globe.visible).toBe(false);
+	expect(lamp.visible).toBe(true);
+	expect(globe.frustumCulled).toBe(true);
+	expect(path.frustumCulled).toBe(false);
+});
+
+test('filtering baked sky in a worker preserves switches, atlas alpha and channel offsets',()=>{
+	const samples=new Int32Array(12);
+	const raw=new Float32Array(samples.buffer);
+	raw.set([0,1,.25,.5,0,.25,.5,.75],4);
+	const texels=Uint32Array.of(2);
+	const sum=Float64Array.of(Math.PI,.25*Math.PI,.5*Math.PI);
+	const mix=diffuseMixer(samples,Uint32Array.of(4,8,8,12),texels,Float64Array.of(1,1,1,0,0,0),sum);
+	const pixels=new Float32Array(12).fill(.75);
+	const on=Float64Array.of(1,1,1,2,1,0);
+	mix(on,pixels);
+	expect(pixels.slice(8)).toEqual(Float32Array.of(1.5*Math.PI,.75*Math.PI,.5*Math.PI,.75));
+	mix(on,pixels);
+	expect(pixels[8]).toBe(Math.fround(1.5*Math.PI));
+	mix(Float64Array.of(0,0,0,2,1,0),pixels);
+	expect(pixels.slice(8)).toEqual(Float32Array.of(.5*Math.PI,.5*Math.PI,0,.75));
+	expect(pixels[0]).toBe(.75);
+});
+
+test('parallel shader preparation only inspects linked programs', () => {
+	const inspected: number[] = [];
+	warmLinkedPrograms([true, false, true].map((ready, index) => ({
+		isReady: () => ready,
+		getUniforms: () => inspected.push(index),
+	})));
+	expect(inspected).toEqual([0, 2]);
+});
+
+test('doorway survey submits new materials and restores the normal draw list after errors',()=>{
+	const scene=new T.Scene(),camera=new T.PerspectiveCamera();
+	const a=new T.Mesh(), b=new T.Mesh(), alternate=new T.MeshBasicMaterial();
+	const list={
+		opaque:[{object:a,material:a.material}],transparent:[],transmissive:[],
+		finish(){},
+	};
+	const finish=list.finish;
+	let fail=false;
+	const draw=surveyDraw({
+		renderLists:{get:()=>list},
+		render(){list.finish();if(fail) throw Error('cancelled');},
+	} as unknown as T.WebGLRenderer,scene);
+	draw(camera);
+	expect(list.opaque).toHaveLength(1);
+	expect(list.finish).toBe(finish);
+	list.opaque.push({object:a,material:alternate},{object:b,material:a.material});
+	draw(camera);
+	expect(list.opaque.map(item=>item.object)).toEqual([a,b]);
+	expect(list.opaque[0]!.material).toBe(alternate);
+	fail=true;
+	expect(()=>draw(camera)).toThrow('cancelled');
+	expect(list.finish).toBe(finish);
+});
+
+test('lamp domains retain baked shadows for point and spot bulbs including sampler prefixes',()=>{
+	const data=new Int32Array(14+diffuseGrid.width*diffuseGrid.height*diffuseGrid.depth);
+	new Float32Array(data.buffer)[0]=3;
+	data.set([0,1000,0,0,2,1,0,1,-202616],5);
+	const scene=new T.Scene(), material=new T.MeshStandardMaterial();
+	scene.add(new T.Mesh(new T.BoxGeometry(),material),new T.PointLight(),new T.SpotLight());
+	const renderer={supportsStaticIndexRanges:true} as unknown as T.WebGLRenderer;
+	const cleanup=installLocalLampBake(renderer,scene,new T.DataTexture(),data);
+	try {
+		const shader={...T.ShaderLib.standard,uniforms:{}} as T.WebGLProgramParametersWithUniforms;
+		material.onBeforeCompile(shader,renderer);
+		const source=shader.fragmentShader;
+		for(const kind of ['point','spot']){
+			expect(source).toContain('localLampVisibility('+kind+'Light.lightBakeIndex');
+			expect(source).toContain(kind+'ShadowMap[ i ]');
+			expect(source).toContain(kind+'Lights[bulb]');
+		}
+	} finally {cleanup();}
+});
+
+test('lamp domains include the hall bay and both storeys for every light in the room',()=>{
+	const domains=lampDomains([[12,gardenFront,24,12,0,6.1,1,1,0,0,0,0,0,0,1,3]],14,30);
+	const hall=domains.get(14)!;
+	expect(domains.get(31)).toBe(hall);
+	expect(domains.get(32)).toBe(hall);
+	for(const shared of [0,13,30,33]) expect(domains.has(shared)).toBe(false);
+	for(const [east,north,height] of [[18,gardenFront-3,1],[12,12,6.1],[24,12,0]] as const) {
+		const site=libraryPoint(east,north), p=toStudy(site.x,site.z);
+		expect(hall.containsPoint(new T.Vector3(p.x,height-storey,p.z))).toBe(true);
+	}
+});
+
+test('lamp domains retain receiver flags across aliases and evictions',async()=>{
+	const data=new Float32Array(4096*40);
+	const map=new T.DataTexture(data,1024,40,T.RGBAFormat,T.FloatType);
+	const flags=new Int32Array(4);
+	map.userData={receiverSlots:2,receiverBase:0,receiverMin:new Float32Array(3),
+		receiverMax:new Float32Array(3),receiverLamps:flags};
+	const json=(a:unknown)=>'data:application/json,'+encodeURIComponent(JSON.stringify(a));
+	const sector=json([31,159,40,68].map(lamp=>[0,0,0,lamp,0,0,'data:application/octet-stream;base64,AAAAAAAAAAA=']));
+	const controller=new AbortController();
+	let active=[31,159];
+	const update=streamReceivers(map,json([[0,0,0,sector]]),controller.signal,i=>active.includes(i))!;
+	const site=libraryPoint(.5,.5),p=toStudy(site.x,site.z);
+	const eye=new T.Vector3(p.x,.5-storey,p.z);
+	let now=0;
+	async function settle(){
+		for(let i=0;i<10;i++){
+			update(eye,now+=150);
+			await new Promise(resolve=>setTimeout(resolve,0));
+		}
+	}
+	try {
+		await settle();
+		expect([...flags]).toEqual([-2147483648,0,0,0]);
+		active=[159,40];
+		await settle();
+		expect([...flags]).toEqual([-2147483648,256,0,0]);
+		active=[40,68];
+		await settle();
+		expect([...flags]).toEqual([0,256,16,0]);
+	} finally {
+		controller.abort();
+		map.dispose();
+	}
+});
+
+test('room workers hand off completed jobs once and close only idle workers on abort',async()=>{
+	const {openStoneWorker,releaseStoneWorker}=await import('./open-stone-worker.js');
+	const load=new AbortController();
+	let terminated=0;
+	const worker={onmessage:()=>{},terminate(){terminated++;}} as unknown as Worker;
+	releaseStoneWorker(load.signal,worker);
+	expect(worker.onmessage).toBeNull();
+	expect(await openStoneWorker('next',load.signal)).toBe(worker);
+	load.abort();
+	expect(terminated).toBe(0);
+	const second=new AbortController();
+	releaseStoneWorker(second.signal,worker);
+	second.abort();
+	expect(terminated).toBe(1);
+});
+
+test('reflection preparation draws the fitting with the exterior lights and restores probe membership',()=>{
+	const scene=new T.Scene(),probe=new T.Scene(),sun=new T.DirectionalLight(),lamp=new T.Mesh();
+	scene.add(lamp);
+	lamp.position.set(2,3,4);
+	scene.updateMatrixWorld();
+	probe.add(sun);
+	expect(()=>warmExteriorDetails(probe,[lamp],()=>{
+		const sample=probe.children[1]!.children[0] as T.Mesh;
+		expect(sample.material).toBe(lamp.material);
+		expect(sample.geometry).toBe(lamp.geometry);
+		expect(sample.matrix.equals(lamp.matrixWorld)).toBe(true);
+		expect(sample.frustumCulled).toBe(false);
+		expect(lamp.parent).toBe(scene);
+		throw Error('interrupted capture');
+	})).toThrow('interrupted capture');
+	expect(probe.children).toEqual([sun]);
 });
