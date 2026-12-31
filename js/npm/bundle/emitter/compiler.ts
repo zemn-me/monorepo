@@ -660,6 +660,12 @@ function renameField(
 // Test the proposed layout with TypeScript before composing it with the
 // ordinary untyped minimizations. A structural assignment may carry a row
 // between two unrelated symbols, even without an explicit property read.
+// A method name and its inserted JSDoc can start at the same byte.
+// Replace the original name first so the edit cannot cut into the comment.
+function reverseSourceOrder([a, ae]: Edit, [b, be]: Edit) {
+	return b - a || be - ae;
+}
+
 function validationLayer(typed: ReturnType<typeof typedFields>) {
 	const byFile = new Map<SourceFile, Edit[]>();
 	for (const [src, list] of typed.edits) byFile.set(src, [...list]);
@@ -671,7 +677,7 @@ function validationLayer(typed: ReturnType<typeof typedFields>) {
 	}
 	return [...byFile].map(([source, edits]): [string, string] => {
 		let text = source.text;
-		for (const [a, b, value] of edits.sort(([a], [b]) => b - a))
+		for (const [a, b, value] of edits.sort(reverseSourceOrder))
 			text = text.slice(0, a) + value + text.slice(b);
 		return [source.fileName, text];
 	});
@@ -772,7 +778,7 @@ function annotate(
 	}
 	source.forEachChild(visit);
 	let text = source.text;
-	for (const [start, end, replacement] of edits.sort(([a], [b]) => b - a)) {
+	for (const [start, end, replacement] of edits.sort(reverseSourceOrder)) {
 		text = text.slice(0, start) + replacement + text.slice(end);
 	}
 	return { text, edits: edits.reverse() };

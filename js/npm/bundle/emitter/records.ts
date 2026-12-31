@@ -2,6 +2,7 @@ import { resolve } from 'node:path';
 import {
 	type CallExpression,
 	type Identifier,
+	isArrayBindingPattern,
 	isArrayLiteralExpression,
 	isArrowFunction,
 	isAsExpression,
@@ -18,11 +19,13 @@ import {
 	isFunctionDeclaration,
 	isFunctionExpression,
 	isFunctionLikeDeclaration,
+	isGetAccessorDeclaration,
 	isIdentifier,
 	isImportDeclaration,
 	isImportSpecifier,
 	isInterfaceDeclaration,
 	isLiteralTypeNode,
+	isMethodDeclaration,
 	isNamedImports,
 	isNewExpression,
 	isNonNullExpression,
@@ -36,6 +39,7 @@ import {
 	isPropertySignatureDeclaration,
 	isReturnStatement,
 	isSatisfiesExpression,
+	isSetAccessorDeclaration,
 	isShorthandPropertyAssignment,
 	isSpreadAssignment,
 	isSpreadElement,
@@ -68,6 +72,9 @@ class Group {
 	private size = 1;
 	open = false;
 	keysObserved = false;
+	// A mixed array can contain both records and literal primitives.
+	// Leave lookups on boxed primitives (including string.length) intact.
+	primitives = 0;
 	objects: ObjectLiteralExpression[] = [];
 	reads: Key[] = [];
 	get root(): Group {
@@ -83,6 +90,7 @@ class Group {
 		a.size += b.size;
 		a.open ||= b.open;
 		a.keysObserved ||= b.keysObserved;
+		a.primitives |= b.primitives;
 		for (const obj of b.objects) a.objects.push(obj);
 		b.objects = [];
 		for (const read of b.reads) a.reads.push(read);
@@ -90,36 +98,79 @@ class Group {
 	}
 }
 
-// Renaming an inferred function/class name, a getter, or __proto__ can
-// change observable behavior even when nobody inspects the record itself.
+// A method can pass its receiver to arbitrary code. An arrow captures
+// the surrounding this, so invoking it cannot expose its containing record.
+function inspectsReceiver(node: Node): boolean {
+	if (
+		node.kind === SyntaxKind.ThisKeyword ||
+		node.kind === SyntaxKind.SuperKeyword ||
+		(isIdentifier(node) && node.text === 'eval')
+	)
+		return true;
+	return !!node.forEachChild(child => inspectsReceiver(child) || undefined);
+}
 function plainObject(node: ObjectLiteralExpression, remix: boolean) {
 	const keys = new Set<string>();
 	for (const prop of node.properties) {
 		if (remix && isSpreadAssignment(prop)) continue;
 		if (
-			!(
-				isPropertyAssignment(prop) ||
-				(remix && isShorthandPropertyAssignment(prop))
-			) ||
+			!('name' in prop) ||
+			!prop.name ||
 			!(
 				isIdentifier(prop.name) ||
-				(remix && isStringLiteral(prop.name))
+				(remix &&
+					(isStringLiteral(prop.name) || isNumericLiteral(prop.name)))
 			) ||
 			prop.name.text === '__proto__' ||
 			keys.has(prop.name.text)
 		)
 			return false;
 		keys.add(prop.name.text);
-		if (isShorthandPropertyAssignment(prop)) continue;
-		const value = unwrap(prop.initializer);
-		if (
-			(!remix && isArrowFunction(value)) ||
-			value.kind === SyntaxKind.FunctionExpression ||
-			value.kind === SyntaxKind.ClassExpression
+		if (isPropertyAssignment(prop)) {
+			const value = unwrap(prop.initializer);
+			if (
+				!remix &&
+				(isArrowFunction(value) ||
+					isFunctionExpression(value) ||
+					value.kind === SyntaxKind.ClassExpression)
+			)
+				return false;
+		} else if (
+			!remix ||
+			!(
+				isShorthandPropertyAssignment(prop) ||
+				isMethodDeclaration(prop) ||
+				isGetAccessorDeclaration(prop) ||
+				isSetAccessorDeclaration(prop)
+			)
 		)
 			return false;
 	}
-	return node.properties.length > 0;
+	return remix || node.properties.length > 0;
+}
+
+function accessKey(receiver: Node, brackets: boolean) {
+	const access = receiver.parent;
+	const name =
+		isPropertyAccessExpression(access) &&
+		access.expression === receiver &&
+		isIdentifier(access.name)
+			? access.name
+			: brackets &&
+					isElementAccessExpression(access) &&
+					access.expression === receiver &&
+					isStringLiteral(access.argumentExpression)
+				? access.argumentExpression
+				: undefined;
+	return name;
+}
+function invokedName(node: Node) {
+	const receiver = receiverOf(node);
+	const name = accessKey(receiver, true);
+	if (!name) return;
+	const callee = receiverOf(receiver.parent);
+	if (isCallExpression(callee.parent) && callee.parent.expression === callee)
+		return name;
 }
 
 function unwrap(node: Node): Node {
@@ -166,17 +217,7 @@ function observesIdentity(expr: Node) {
 function fieldRead(use: Node, nested = false) {
 	if (nested) use = receiverOf(use);
 	const access = use.parent;
-	const name =
-		isPropertyAccessExpression(access) &&
-		access.expression === use &&
-		isIdentifier(access.name)
-			? access.name
-			: nested &&
-					isElementAccessExpression(access) &&
-					access.expression === use &&
-					isStringLiteral(access.argumentExpression)
-				? access.argumentExpression
-				: undefined;
+	const name = accessKey(use, nested);
 	if (!name) return;
 	if (fieldReadPosition(access, nested)) return name;
 }
@@ -247,6 +288,11 @@ export function shorterName(
 	return saving > 0 ? short : undefined;
 }
 
+const primitivePrototypes = [
+	[TypeFlags.StringLike, String.prototype],
+	[TypeFlags.NumberLike, Number.prototype],
+	[TypeFlags.BooleanLike, Boolean.prototype],
+] as const;
 function layout(g: Group, names: Map<Key, string>, remix: boolean) {
 	const fields = new Map<string, Key[]>();
 	const inferredNames = new Set<string>();
@@ -255,7 +301,10 @@ function layout(g: Group, names: Map<Key, string>, remix: boolean) {
 			if (
 				!(
 					isPropertyAssignment(prop) ||
-					isShorthandPropertyAssignment(prop)
+					isShorthandPropertyAssignment(prop) ||
+					isMethodDeclaration(prop) ||
+					isGetAccessorDeclaration(prop) ||
+					isSetAccessorDeclaration(prop)
 				) ||
 				!(
 					isIdentifier(prop.name) ||
@@ -263,10 +312,15 @@ function layout(g: Group, names: Map<Key, string>, remix: boolean) {
 				)
 			)
 				continue;
-			// Arrow functions inherit their runtime name from the key.
+			// A method or anonymous function inherits its runtime name
+			// from the key. Keep that name if the function can be extracted.
 			if (
-				isPropertyAssignment(prop) &&
-				isArrowFunction(unwrap(prop.initializer))
+				isMethodDeclaration(prop) ||
+				(isPropertyAssignment(prop) &&
+					(isArrowFunction(unwrap(prop.initializer)) ||
+						isFunctionExpression(unwrap(prop.initializer)) ||
+						unwrap(prop.initializer).kind ===
+							SyntaxKind.ClassExpression))
 			)
 				inferredNames.add(prop.name.text);
 			const list = fields.get(prop.name.text) ?? [];
@@ -279,6 +333,11 @@ function layout(g: Group, names: Map<Key, string>, remix: boolean) {
 		...fields.keys(),
 		...g.reads.map(read => read.text),
 	]);
+	for (const [flag, prototype] of primitivePrototypes)
+		if (g.primitives & flag) {
+			for (const name of Object.getOwnPropertyNames(prototype))
+				occupied.add(name);
+		}
 	const reads = new Map<string, Key[]>();
 	for (const read of g.reads) {
 		const list = reads.get(read.text) ?? [];
@@ -286,8 +345,28 @@ function layout(g: Group, names: Map<Key, string>, remix: boolean) {
 		reads.set(read.text, list);
 	}
 	for (const [key, uses] of reads) {
+		if (
+			g.primitives &&
+			(key in Object.prototype ||
+				primitivePrototypes.some(
+					([flag, prototype]) =>
+						g.primitives & flag && key in prototype
+				))
+		)
+			continue;
 		const writes = fields.get(key);
-		if (!writes || inferredNames.has(key)) continue;
+		if (
+			!writes ||
+			(inferredNames.has(key) &&
+				!uses.every(name => {
+					const callee = receiverOf(name.parent);
+					return (
+						isCallExpression(callee.parent) &&
+						callee.parent.expression === callee
+					);
+				}))
+		)
+			continue;
 		// All possible shapes share the same occupied set. Missing optional
 		// fields remain missing. Never change an inherited lookup.
 		if (
@@ -308,7 +387,7 @@ function layout(g: Group, names: Map<Key, string>, remix: boolean) {
 	return mapping;
 }
 
-type Signature = { params: Group[]; result: Group; defaults: Set<number> };
+type Signature = { params: Group[]; result: Group };
 
 // React Router calls these by convention, even without a source import.
 const routeExports = new Set([
@@ -356,32 +435,43 @@ export function recordNames(
 			if (source) opaque.add(source);
 		}
 	}
-	function pattern(node: Node) {
+	function pattern(node: Node): boolean {
 		return (
 			remix &&
-			isObjectBindingPattern(node) &&
+			(isArrayBindingPattern(node) || isObjectBindingPattern(node)) &&
 			node.elements.every(
 				e =>
-					!e.dotDotDotToken &&
+					isBindingElement(e) &&
 					!!e.name &&
-					isIdentifier(e.name) &&
-					(!e.propertyName || isIdentifier(e.propertyName))
+					(isIdentifier(e.name) || pattern(e.name)) &&
+					(!e.dotDotDotToken || isObjectBindingPattern(node)) &&
+					(!e.propertyName ||
+						isIdentifier(e.propertyName) ||
+						isStringLiteral(e.propertyName))
 			)
 		);
 	}
 	function bind(node: Node, name: Node) {
 		const g = slot(node);
-		if (isObjectBindingPattern(name))
-			for (const e of name.elements) {
-				const key = (e.propertyName ?? e.name) as Identifier;
-				g.reads.push(key);
-				if (e.name && isIdentifier(e.name)) {
-					bindings.add(e.name.text);
-					const value = slot(e);
+		if (isIdentifier(name)) bindings.add(name.text);
+		if (isArrayBindingPattern(name) || isObjectBindingPattern(name)) {
+			for (const [index, e] of name.elements.entries()) {
+				if (!isBindingElement(e) || !e.name) continue;
+				const value = bind(e, e.name);
+				// Object rest copies all remaining keys. Their names must
+				// agree with the source even if the copy escapes separately.
+				if (e.dotDotDotToken) value.join(g);
+				else if (isArrayBindingPattern(name))
+					value.join(member(g, index));
+				else {
+					const key = e.propertyName ?? e.name;
+					if (!isIdentifier(key) && !isStringLiteral(key)) continue;
+					g.reads.push(key);
 					value.join(member(g, key.text));
-					if (e.initializer) inputs.push([value, e.initializer]);
 				}
+				if (e.initializer) inputs.push([value, e.initializer]);
 			}
+		}
 		return g;
 	}
 	const slots = new Map<Node, Group>();
@@ -396,7 +486,8 @@ export function recordNames(
 	// Keep field values distinct from their containing object. A public
 	// child can escape without exposing either the parent or its siblings.
 	const mapValue = Symbol('Map value');
-	type MemberKey = string | typeof mapValue;
+	const mapKey = Symbol('Map key');
+	type MemberKey = string | number | typeof mapValue | typeof mapKey;
 	const members = new Map<Group, Map<MemberKey, Group>>();
 	function member(owner: Group, key: MemberKey) {
 		let fields = members.get(owner);
@@ -422,6 +513,7 @@ export function recordNames(
 	}
 	const methods = new Map<CallExpression, Node>();
 	const callbacks = new Set<Node>();
+	const inline = new Set<Node>();
 
 	function element(array: Group) {
 		let g = elements.get(array);
@@ -460,8 +552,8 @@ export function recordNames(
 		);
 	}
 	function visit(node: Node, source: SourceFile, owner?: Node): void {
+		if (remix && node.kind === SyntaxKind.TypeQuery) return;
 		if (isIdentifier(node)) {
-			if (remix && node.parent.kind === SyntaxKind.TypeQuery) return;
 			if (node.text === 'eval') unsafe.add(source);
 			if (node.text === 'arguments') {
 				let scope: Node = node.parent;
@@ -503,12 +595,25 @@ export function recordNames(
 				indirect = true;
 			}
 			if (isIdentifier(node.expression)) calls.push(node);
+			if (remix)
+				for (const argument of node.arguments)
+					if (
+						isArrowFunction(argument) ||
+						(isFunctionExpression(argument) && !argument.name)
+					)
+						inline.add(argument);
 		}
 		if (isObjectLiteralExpression(node) && plainObject(node, remix)) {
 			const g = slot(node);
 			g.objects.push(node);
 			for (const prop of node.properties) {
 				if (isSpreadAssignment(prop)) inputs.push([g, prop.expression]);
+				else if (
+					(isGetAccessorDeclaration(prop) ||
+						isSetAccessorDeclaration(prop)) &&
+					inspectsReceiver(prop)
+				)
+					g.open = true;
 				else if (
 					remix &&
 					(isPropertyAssignment(prop) ||
@@ -524,25 +629,45 @@ export function recordNames(
 				}
 			}
 		}
-		// Constructor entries introduce additional producers. Only an empty
-		// native map has a complete set of inputs through set() below.
+		// Native collections preserve identity. A Map constructor takes
+		// entries, whereas Set iteration exposes the elements directly.
 		if (
 			remix &&
 			isNewExpression(node) &&
-			!node.arguments?.length &&
 			isIdentifier(node.expression) &&
-			/^(Weak)?Map$/.test(node.expression.text) &&
-			intrinsic(node, /^(Weak)?MapConstructor$/)
+			/^(Weak)?(Map|Set)$/.test(node.expression.text) &&
+			intrinsic(node, /^(Weak)?(Map|Set)Constructor$/)
 		) {
-			member(slot(node), mapValue);
+			const source = node.arguments?.[0];
+			if (!source || isArray(source)) {
+				const container = slot(node);
+				if (node.expression.text.endsWith('Map')) {
+					const value = member(container, mapValue);
+					if (source) {
+						const pair = element(collection(source));
+						value.join(member(pair, 1));
+						member(pair, 0).join(member(container, mapKey));
+					}
+				} else if (source)
+					element(container).join(element(collection(source)));
+			}
 		}
 		if (remix && isArrayLiteralExpression(node)) {
 			const array = slot(node);
-			const row = element(array);
-			for (const item of node.elements) {
+			// Tuples carry one layout per position. Generic iteration or
+			// a mutation merges these positions into the element slot below.
+			const tuple =
+				!node.elements.some(isSpreadElement) &&
+				checker.isTupleType(checker.getTypeAtLocation(node));
+			if (!tuple) element(array);
+			for (const [index, item] of node.elements.entries()) {
 				if (isSpreadElement(item))
 					inputs.push([array, item.expression]);
-				else inputs.push([row, item]);
+				else
+					inputs.push([
+						tuple ? member(array, index) : element(array),
+						item,
+					]);
 			}
 		}
 		if (
@@ -552,7 +677,6 @@ export function recordNames(
 		) {
 			const decl = node.initializer.declarations[0];
 			if (decl && (isIdentifier(decl.name) || pattern(decl.name))) {
-				if (isIdentifier(decl.name)) bindings.add(decl.name.text);
 				bind(decl, decl.name).join(
 					element(collection(node.expression))
 				);
@@ -567,7 +691,13 @@ export function recordNames(
 					TypeFlags.NumberLike) !==
 					0)
 		) {
-			slot(node).join(element(collection(node.expression)));
+			const array = collection(node.expression);
+			const key = node.argumentExpression;
+			slot(node).join(
+				isNumericLiteral(key)
+					? member(array, Number(key.text))
+					: element(array)
+			);
 		}
 		if (
 			remix &&
@@ -577,18 +707,35 @@ export function recordNames(
 			const { name, expression } = node.expression;
 			const callback = node.arguments[0];
 			if (
-				/^(get|set|delete|has|clear|values)$/.test(name.text) &&
+				/^(get|set|delete|has|clear|values|keys)$/.test(name.text) &&
 				intrinsic(node, /^(WeakMap|Map|ReadonlyMap)$/)
 			) {
 				const map = collection(expression);
 				const value = member(map, mapValue);
 				if (name.text === 'set') {
-					inputs.push([value, node.arguments[1]]);
+					inputs.push(
+						[value, node.arguments[1]],
+						[member(map, mapKey), node.arguments[0]]
+					);
 					if (node.parent.kind !== SyntaxKind.ExpressionStatement)
 						slot(node).join(map);
 				} else if (name.text === 'get') slot(node).join(value);
 				else if (name.text === 'values')
 					element(slot(node)).join(value);
+				else if (name.text === 'keys')
+					element(slot(node)).join(member(map, mapKey));
+			}
+			if (
+				/^(add|has|delete|clear|keys|values)$/.test(name.text) &&
+				intrinsic(node, /^(Set|ReadonlySet|WeakSet)$/)
+			) {
+				const set = collection(expression);
+				if (name.text === 'add') {
+					inputs.push([element(set), callback]);
+					if (node.parent.kind !== SyntaxKind.ExpressionStatement)
+						slot(node).join(set);
+				} else if (name.text === 'keys' || name.text === 'values')
+					element(slot(node)).join(element(set));
 			}
 			// Native enumeration observes the dictionary, not the keys
 			// of objects stored in it. A user-defined keys() may do either.
@@ -610,6 +757,28 @@ export function recordNames(
 						);
 					}
 				}
+			}
+			// Array.from without a mapping function copies references.
+			if (
+				callback &&
+				node.arguments.length === 1 &&
+				name.text === 'from' &&
+				intrinsic(node, /^ArrayConstructor$/) &&
+				isArray(callback)
+			) {
+				element(slot(node)).join(element(collection(callback)));
+			}
+			if (
+				name.text === 'concat' &&
+				isArray(expression) &&
+				node.arguments.every(
+					arg => !isSpreadElement(arg) && isArray(arg)
+				)
+			) {
+				const result = element(slot(node));
+				result.join(element(collection(expression)));
+				for (const input of node.arguments)
+					result.join(element(collection(input)));
 			}
 			// Model only intrinsic operations on arrays. Copying the array
 			// preserves element identity. Insertion adds producers, and the
@@ -660,13 +829,15 @@ export function recordNames(
 		if (
 			isVariableDeclaration(node) &&
 			(isIdentifier(node.name) || pattern(node.name)) &&
-			node.initializer &&
+			(node.initializer ||
+				(remix &&
+					isIdentifier(node.name) &&
+					!!(node.parent.flags & NodeFlags.Let))) &&
 			isVariableStatement(node.parent.parent) &&
 			(!node.parent.parent.modifiers?.length ||
 				(remix && !!(node.parent.flags & NodeFlags.Const))) &&
 			!(node.parent.flags & NodeFlags.Using)
 		) {
-			if (isIdentifier(node.name)) bindings.add(node.name.text);
 			inputs.push([bind(node, node.name), node.initializer]);
 		}
 		if (isFunctionLikeDeclaration(node)) {
@@ -677,7 +848,7 @@ export function recordNames(
 			const binding =
 				(isFunctionDeclaration(node) && node.name) ||
 				((isArrowFunction(node) || isFunctionExpression(node)) &&
-					callbacks.has(node))
+					(callbacks.has(node) || inline.has(node)))
 					? node
 					: isArrowFunction(node) &&
 							isVariableDeclaration(node.parent) &&
@@ -712,22 +883,25 @@ export function recordNames(
 				if (asyncFunction) asynchronous.add(node);
 				const result = slot(node);
 				const params = node.parameters.map(p => {
-					if (isIdentifier(p.name)) bindings.add(p.name.text);
 					const group = bind(p, p.name);
 					if (p.initializer) inputs.push([group, p.initializer]);
 					return group;
 				});
-				const defaults = new Set<number>();
-				node.parameters.forEach((p, i) => {
-					if (p.initializer) defaults.add(i);
-				});
-				functions.set(binding, { params, result, defaults });
+				functions.set(binding, { params, result });
 				if (
 					!asyncFunction &&
 					isArrowFunction(node) &&
 					node.body.kind !== SyntaxKind.Block
 				)
 					inputs.push([result, node.body]);
+			} else if (remix && node.body) {
+				// Parameters to opaque callbacks (including JSX components
+				// and assigned methods) are incoming, externally owned data.
+				for (const p of node.parameters)
+					if (isIdentifier(p.name) || pattern(p.name)) {
+						bind(p, p.name);
+						exposed.add(p);
+					}
 			}
 		}
 		if (owner && !asynchronous.has(owner) && isReturnStatement(node)) {
@@ -820,6 +994,73 @@ export function recordNames(
 			}
 		}
 	}
+	// An inline callback is closed only when we can enumerate every
+	// caller of the receiving function and every use of its parameter.
+	// Store one merged signature per parameter, including its return.
+	if (remix) {
+		const incoming = new Map<Node, CallExpression[]>();
+		const direct = new Set<Node>(),
+			indirectUses = new Set<Node>();
+		for (const [id, decl] of targets) {
+			if (isCallExpression(id.parent) && id.parent.expression === id)
+				direct.add(decl);
+			else indirectUses.add(decl);
+		}
+		for (const call of calls) {
+			const target = targets.get(call.expression as Identifier);
+			if (!target || !functions.has(target)) continue;
+			const list = incoming.get(target) ?? [];
+			list.push(call);
+			incoming.set(target, list);
+		}
+		for (const [target, list] of incoming) {
+			if (
+				indirectUses.has(target) ||
+				exposed.has(target) ||
+				unsafe.has(target.getSourceFile()) ||
+				list.some(c => c.arguments.some(isSpreadElement))
+			)
+				continue;
+			const fn = isVariableDeclaration(target)
+				? target.initializer
+				: target;
+			if (!fn || !isFunctionLikeDeclaration(fn)) continue;
+			for (const [index, param] of fn.parameters.entries()) {
+				if (
+					param.initializer ||
+					!isIdentifier(param.name) ||
+					!slots.has(param)
+				)
+					continue;
+				if (!direct.has(param) || indirectUses.has(param)) continue;
+				const handlers = list.map(c => c.arguments[index]);
+				if (
+					!handlers.every(
+						(h): h is NonNullable<typeof h> =>
+							!!h && inline.has(h) && functions.has(h)
+					)
+				)
+					continue;
+				const merged = functions.get(handlers[0]!)!;
+				if (
+					handlers.some(
+						h =>
+							functions.get(h)!.params.length !==
+							merged.params.length
+					)
+				)
+					continue;
+				for (const h of handlers) {
+					const handler = functions.get(h)!;
+					callbacks.add(h);
+					merged.result.join(handler.result);
+					handler.params.forEach((g, i) => merged.params[i]!.join(g));
+				}
+				functions.set(param, merged);
+			}
+		}
+		for (const node of inline) if (!callbacks.has(node)) exposed.add(node);
+	}
 	const uses = new Map<Node, Group>();
 	for (const [id, decl] of targets) {
 		if (!functions.has(decl)) uses.set(id, slots.get(decl)!);
@@ -858,8 +1099,7 @@ export function recordNames(
 			for (const g of fn.params) g.root.open = true;
 		} else
 			for (const [i, g] of fn.params.entries())
-				if (call.arguments[i] || !fn.defaults.has(i))
-					inputs.push([g, call.arguments[i]]);
+				inputs.push([g, call.arguments[i]]);
 	}
 	for (const [call, callback] of methods) {
 		if (!isPropertyAccessExpression(call.expression)) continue;
@@ -912,6 +1152,18 @@ export function recordNames(
 		for (const [expr, container] of uses) {
 			const receiver = receiverOf(expr);
 			const p = receiver.parent;
+			if (
+				isPropertyAccessExpression(p) &&
+				p.expression === receiver &&
+				p.name.text === 'length' &&
+				isBinaryExpression(p.parent) &&
+				p.parent.left === p &&
+				isArray(receiver)
+			) {
+				// Truncation changes which rows survive, never their layout.
+				uses.delete(expr);
+				continue;
+			}
 			if (observesIdentity(receiver)) {
 				uses.delete(expr);
 				continue;
@@ -962,8 +1214,16 @@ export function recordNames(
 				continue;
 			}
 			const name = fieldRead(expr, true);
-			if (name) uses.set(receiver.parent, member(container, name.text));
+			if (name) {
+				const index =
+					/^(0|[1-9][0-9]*)$/.test(name.text) && isArray(receiver);
+				uses.set(
+					receiver.parent,
+					member(container, index ? Number(name.text) : name.text)
+				);
+			}
 		}
+	const missing: [Group, Node][] = [];
 	for (const [to, value] of inputs) {
 		const node = value && unwrap(value);
 		if (closed && node && isConditionalExpression(node)) {
@@ -990,26 +1250,79 @@ export function recordNames(
 			inputs.push([to, node.right]);
 			continue;
 		}
-		if (remix && node?.kind === SyntaxKind.NullKeyword) continue;
 		const from = node && uses.get(node);
-		if (!node || !from) to.root.open = true;
-		else {
+		if (node && from) {
 			to.join(from);
 			uses.delete(node);
+		} else if (!remix) to.root.open = true;
+		else if (node) missing.push([to, node]);
+	}
+	// Query types in batches. A missing argument, a nullish alternative
+	// or a primitive result cannot supply an object literal. Reserve the
+	// prototype names of all possible primitives for mixed collections.
+	for (let start = 0; start < missing.length; start += 4096) {
+		const batch = missing.slice(start, start + 4096);
+		const types = checker.getTypeAtLocation(batch.map(([, node]) => node));
+		for (const [i, [to]] of batch.entries()) {
+			const type = types[i]!;
+			for (const part of type.isUnionType() ? type.getTypes() : [type]) {
+				if (part.flags & (TypeFlags.Null | TypeFlags.Undefined))
+					continue;
+				const primitive = primitivePrototypes.find(
+					([flag]) => flag & part.flags
+				);
+				if (primitive) to.root.primitives |= primitive[0];
+				else to.root.open = true;
+			}
 		}
+	}
+	// Resolve dispatch after alias unification. A property signature alone
+	// cannot establish whether an implementation reads its receiver.
+	const invocations = new Map<Key, Group>();
+	function independent(obj: ObjectLiteralExpression, key: string) {
+		for (const prop of obj.properties) {
+			if (
+				!('name' in prop) ||
+				!prop.name ||
+				!(isIdentifier(prop.name) || isStringLiteral(prop.name)) ||
+				prop.name.text !== key
+			)
+				continue;
+			if (isMethodDeclaration(prop)) return !inspectsReceiver(prop);
+			const value = isPropertyAssignment(prop)
+				? unwrap(prop.initializer)
+				: prop.name;
+			if (isArrowFunction(value)) return true;
+			if (isFunctionExpression(value)) return !inspectsReceiver(value);
+			if (isIdentifier(value)) {
+				const decl = targets.get(value);
+				if (decl && functions.has(decl))
+					return (
+						isVariableDeclaration(decl) || !inspectsReceiver(decl)
+					);
+			}
+			return false;
+		}
+		return undefined;
 	}
 	// Anything except a proven flow edge or a plain field read escapes:
 	// this includes JSON, reflection, arbitrary keys and unknown callees.
 	for (const [use, g] of uses) {
 		const read = fieldRead(use, remix);
 		if (read) g.root.reads.push(read);
-		else g.root.open = true;
+		else {
+			const name = remix && invokedName(use);
+			if (name) {
+				invocations.set(name, g);
+				g.root.reads.push(name);
+			} else g.root.open = true;
+		}
 	}
 	// Aliases can merge arrays after their element slots were created.
 	// Iterate for nested arrays, propagating exposure only downwards.
 	const byParent = new Map<Group, Map<MemberKey, Group>>();
 	const byRoot = new Map<Group, Group>();
-	if (elements.size || members.size || indexed.size) {
+	if (elements.size || members.size || indexed.size || invocations.size) {
 		let changed = true;
 		while (changed) {
 			changed = false;
@@ -1042,7 +1355,7 @@ export function recordNames(
 						changed = true;
 					}
 				}
-				if ((root.open || !root.objects.length) && !value.root.open) {
+				if (root.open && !value.root.open) {
 					value.root.open = true;
 					changed = true;
 				}
@@ -1056,6 +1369,15 @@ export function recordNames(
 					changed = true;
 				}
 				byRoot.set(root, items);
+				for (const [index, position] of byParent.get(root) ?? []) {
+					if (
+						typeof index === 'number' &&
+						items.root !== position.root
+					) {
+						items.join(position);
+						changed = true;
+					}
+				}
 				// Iteration over a Map yields [key, value] pairs, whereas
 				// map.values() has its own independent element slot.
 				if (
@@ -1071,6 +1393,31 @@ export function recordNames(
 					changed = true;
 				}
 			}
+			if (!changed)
+				for (const [dict, value] of indexed) {
+					if (!dict.root.objects.length && !value.root.open) {
+						value.root.open = true;
+						changed = true;
+					}
+				}
+			// Wait for nested receiver aliases to settle before checking
+			// dispatch. A missing implementation earlier can be temporary.
+			if (!changed)
+				for (const [key, g] of invocations) {
+					const root = g.root;
+					if (root.open) continue;
+					const implementations = root.objects.map(obj =>
+						independent(obj, key.text)
+					);
+					if (
+						!implementations.includes(true) ||
+						implementations.includes(false) ||
+						key.text in Object.prototype
+					) {
+						root.open = true;
+						changed = true;
+					}
+				}
 		}
 	}
 	// Never allocate a competing local layout for part of a typed row.

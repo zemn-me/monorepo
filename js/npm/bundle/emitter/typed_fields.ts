@@ -28,6 +28,7 @@ import {
 	isReturnStatement,
 	isShorthandPropertyAssignment,
 	isSpreadAssignment,
+	isSpreadElement,
 	isStringLiteral,
 	isTypeAliasDeclaration,
 	isTypeLiteralNode,
@@ -46,6 +47,7 @@ import {
 	type Checker,
 	isObjectType,
 	SignatureKind,
+	SymbolFlags,
 	type Symbol as TsSymbol,
 	type Type,
 	TypeFlags,
@@ -72,18 +74,17 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 	const keys = new Set<string>();
 	const local = new Set(sources);
 	const owners = new Set<Type>();
-	for (const source of sources) {
-		for (const statement of source.statements) {
-			if (
-				!isInterfaceDeclaration(statement) &&
-				!isTypeAliasDeclaration(statement)
-			)
-				continue;
-			const shape = isInterfaceDeclaration(statement)
-				? statement
-				: statement.type;
-			if (!isInterfaceDeclaration(shape) && !isTypeLiteralNode(shape))
-				continue;
+	// Anonymous records in parameter and return types
+	// have the same stable declaration identities as named interfaces.
+	function declare(shape: Node): void {
+		if (
+			isInterfaceDeclaration(shape) ||
+			(isTypeLiteralNode(shape) &&
+				(isTypeAliasDeclaration(shape.parent) ||
+					shape.parent.kind === SyntaxKind.Parameter ||
+					isFunctionDeclaration(shape.parent) ||
+					isArrowFunction(shape.parent)))
+		) {
 			const occupied = new Set<string>();
 			for (const m of shape.members) {
 				if (!isPropertySignatureDeclaration(m) || !isIdentifier(m.name))
@@ -101,12 +102,20 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 				keys.add(key);
 				fields.add(f);
 			}
-			const owner = checker.getTypeAtLocation(statement.name);
+			const owner = checker.getTypeAtLocation(
+				isInterfaceDeclaration(shape)
+					? shape.name
+					: isTypeAliasDeclaration(shape.parent)
+						? shape.parent.name
+						: shape
+			);
 			owners.add(owner);
 			for (const p of checker.getPropertiesOfType(owner))
 				occupied.add(p.name);
 		}
+		shape.forEachChild(declare);
 	}
+	for (const source of sources) source.forEachChild(declare);
 	function identify(symbol: TsSymbol | undefined) {
 		if (!symbol || !keys.has(symbol.name)) return;
 		const ds = symbol.declarations;
@@ -221,6 +230,8 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 		// Contextual typing at the use can be more precise than the
 		// initializer, e.g. a const placed in a typed array in another file.
 		if (
+			(isArrayLiteralExpression(node) &&
+				node.elements.some(isSpreadElement)) ||
 			isElementAccessExpression(node) ||
 			((isIdentifier(node) ||
 				isCallExpression(node) ||
@@ -285,6 +296,29 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 	// Connect uncontextualized declarations to the consuming type.
 	// Only local literal definitions can adopt a new layout. A declaration
 	// from a native API, class or a conflicting model is not interchangeable.
+	// An inferred property can become a layout owner after earlier
+	// callers have been visited. Keep the reverse edge until that declaration
+	// gets a field, then revisit only the dependent producer types.
+	const pending = new Map<Node, [Type, Type][]>();
+	function defer(symbol: TsSymbol | undefined, actual: Type, target: Type) {
+		for (const handle of symbol?.declarations ?? []) {
+			const site = handle.resolve();
+			if (
+				!site ||
+				!isPropertyAssignment(site) ||
+				declarations.has(site) ||
+				!local.has(site.getSourceFile())
+			)
+				continue;
+			const queue = pending.get(site) ?? [];
+			queue.push([actual, target]);
+			pending.set(site, queue);
+		}
+	}
+	function compatible(site: ObjectLiteralExpression, field: Field) {
+		const context = checker.getContextualType(site);
+		return !context || property(context, field.key) === field;
+	}
 	const adopted = new Map<Type, Set<Type>>();
 	function adopt(actual: Type, target: Type) {
 		if (actual === target || !isObjectType(target)) return;
@@ -316,7 +350,11 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 		if (!isObjectType(actual)) return;
 		for (const prop of checker.getPropertiesOfType(target)) {
 			const dest = identify(prop);
-			if (!dest || inferred.has(dest) || dest.blocked) continue;
+			if (!dest) {
+				if (keys.has(prop.name)) defer(prop, actual, target);
+				continue;
+			}
+			if (inferred.has(dest) || dest.blocked) continue;
 			const source = checker.getPropertyOfType(actual, prop.name);
 			if (!source?.declarations?.length) continue;
 			for (const handle of source.declarations) {
@@ -346,7 +384,7 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 					!isArrowFunction(site.initializer) &&
 					!isClassExpression(site.initializer) &&
 					!isFunctionExpression(site.initializer) &&
-					!checker.getContextualType(site.parent)
+					compatible(site.parent, dest)
 				) {
 					declarations.set(site, dest);
 					dest.sites.add(site.name);
@@ -399,7 +437,15 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 					}
 					if (!keys.has(k.text)) continue;
 					const f = property(t, k.text);
-					if (!f) continue;
+					if (!f) {
+						if (isPropertyAssignment(p))
+							defer(
+								checker.getPropertyOfType(t, k.text),
+								checker.getTypeAtLocation(node),
+								t
+							);
+						continue;
+					}
 					if (
 						!isPropertyAssignment(p) &&
 						!isShorthandPropertyAssignment(p)
@@ -482,6 +528,37 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 		);
 	}
 	function references(node: Node): void {
+		// Dynamic import gives the caller the whole namespace. Preserve
+		// the record layouts used by the exposed entry points, even if
+		// the same module also has statically resolved callers.
+		if (
+			isCallExpression(node) &&
+			node.expression.kind === SyntaxKind.ImportKeyword
+		) {
+			const path = node.arguments[0];
+			const module =
+				path &&
+				isStringLiteral(path) &&
+				checker.getSymbolAtLocation(path);
+			if (module)
+				for (const symbol of checker.getExportsOfModule(module)) {
+					const exported =
+						symbol.flags & SymbolFlags.Alias
+							? checker.getAliasedSymbol(symbol)
+							: symbol;
+					const type = checker.getTypeOfSymbol(exported);
+					protect(type, true);
+					for (const sig of checker.getSignaturesOfType(
+						type,
+						SignatureKind.Call
+					)) {
+						for (const param of sig.getParameters())
+							protect(checker.getTypeOfSymbol(param), true);
+						protect(checker.getReturnTypeOfSignature(sig), true);
+					}
+				}
+		}
+
 		if (
 			isTypeReferenceNode(node) &&
 			isIdentifier(node.typeName) &&
@@ -686,9 +763,26 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 			source = source.expression.expression;
 		if (isArrayLiteralExpression(source))
 			for (const item of source.elements) {
-				if (isObjectLiteralExpression(item) || isIdentifier(item))
+				if (isSpreadElement(item))
+					adopt(checker.getTypeAtLocation(item.expression), target);
+				else if (
+					isObjectLiteralExpression(item) ||
+					isIdentifier(item) ||
+					isPropertyAccessExpression(item)
+				)
 					adopt(checker.getTypeAtLocation(item), row);
 			}
+	}
+	// Map iteration visits newly linked declarations. Every waiting
+	// list is consumed at most once, including on recursive type graphs.
+	for (const site of declarations.keys()) {
+		const queue = pending.get(site);
+		if (!queue) continue;
+		pending.delete(site);
+		for (const [actual, target] of queue) {
+			adopted.get(actual)?.delete(target);
+			adopt(actual, target);
+		}
 	}
 	// A spread with an override is a new declaration of the same key.
 	// Follow chains of copies regardless of the ordering of source files.

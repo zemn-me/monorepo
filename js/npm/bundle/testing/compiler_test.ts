@@ -1302,3 +1302,238 @@ test('native Map links inserted values to lookups, iteration and escapes', async
 		'[["key",{"exportedValue":"yes"}]]',
 	]);
 });
+
+test('receiver-independent methods and getters can shorten without renaming extracted functions', async () => {
+	const path = join(dir, 'methods.ts');
+	writeFileSync(
+		path,
+		`
+ function create(n:number){
+ function incrementValue(){n++}
+ return {incrementValue,readCurrent(){return n},get currentValue(){return n},inspectName(){return n}};
+ }
+ const counter=create(3);
+ counter.incrementValue();
+ export const result=[counter.readCurrent(),counter.currentValue,counter.inspectName.name];
+ `
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/methods.js'), 'utf8');
+	assert.doesNotMatch(js, /\.incrementValue|\.readCurrent|\.currentValue/);
+	// The method's annotation and the replacement identifier start
+	// at the same offset. Its body must map to the original method.
+	const map = readFileSync(join(dir, 'modules/methods.js.map'), 'utf8');
+	await SourceMapConsumer.with(map, null, consumer => {
+		const lines = js.split('\n');
+		const line = lines.findIndex(text => text.includes('return n;'));
+		assert.ok(line >= 0);
+		const pos = consumer.originalPositionFor({
+			line: line + 1,
+			column: lines[line]!.indexOf('return n;'),
+		});
+		assert.ok(pos.line);
+		const original = readFileSync(path, 'utf8').split('\n')[pos.line - 1]!;
+		assert.equal(original.slice(pos.column, pos.column + 8), 'return n');
+	});
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.deepEqual(mod.result, [4, 4, 'inspectName']);
+});
+
+test('receiver escapes through methods and getters retain sibling names', async () => {
+	const path = join(dir, 'receiver.ts');
+	writeFileSync(
+		path,
+		`
+ const first={publicValue:3,describeRecord(){return JSON.stringify(this)}};
+ const second={publicValue:4,get description(){return Object.keys(this)}};
+ export const result=[first.publicValue,first.describeRecord(),second.publicValue,second.description];
+ `
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/receiver.js'), 'utf8');
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.deepEqual(mod.result, [
+		3,
+		'{"publicValue":3}',
+		4,
+		['publicValue', 'description'],
+	]);
+});
+
+test('empty spreads, optional inputs and copied arrays preserve the row identity', async () => {
+	const path = join(dir, 'optional-rows.ts');
+	writeFileSync(
+		path,
+		`
+ function read(row?:{sampleCount:number}){return row?.sampleCount}
+ function run(flag:boolean){
+ const rows=[{sampleCount:1}];
+ const next=Array.from(rows).concat([{sampleCount:2}]);
+ rows.length=0;
+ const item=flag?next[1]:undefined;
+ const box={...(flag?{extraValue:7}:{})};
+ return [read(item),read(),box.extraValue];
+ }
+ export const result=[run(true),run(false)];
+ `
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/optional-rows.js'), 'utf8');
+	assert.doesNotMatch(js, /\.sampleCount|\.extraValue/);
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.deepEqual(mod.result, [
+		[2, undefined, 7],
+		[undefined, undefined, undefined],
+	]);
+});
+
+test('tuple destructuring isolates private positions but dynamic selection can expose either position', async () => {
+	const path = join(dir, 'tuple-positions.ts');
+	writeFileSync(
+		path,
+		`
+ function sample(index:0|1){
+ const pairs=[[{internalValue:1},{publicValue:2}],[{internalValue:3},{publicValue:4}]] as const;
+ const mixed=[{firstPublic:5},{secondPublic:6}] as const;
+ const [left,right]=mixed;
+ return [pairs.map(([item,wire])=>[item.internalValue,JSON.stringify(wire)]),left.firstPublic,right.secondPublic,JSON.stringify(mixed[index])];
+ }
+ export const result=[sample(0),sample(1)];
+ `
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/tuple-positions.js'), 'utf8');
+	assert.doesNotMatch(js, /\.internalValue|internalValue:\s*[13]/);
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	const values = [
+		[1, '{"publicValue":2}'],
+		[3, '{"publicValue":4}'],
+	];
+	assert.deepEqual(mod.result, [
+		[values, 5, 6, '{"firstPublic":5}'],
+		[values, 5, 6, '{"secondPublic":6}'],
+	]);
+});
+
+test('mixed literal arrays retain boxed string properties', async () => {
+	const path = join(dir, 'mixed-literals.ts');
+	writeFileSync(
+		path,
+		`
+ const rows=["hello",{length:7,privateValue:3}];
+ export const result=rows.map(row=>[row.length,typeof row==="string"?undefined:row.privateValue]);
+ `
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/mixed-literals.js'), 'utf8');
+	assert.doesNotMatch(js, /\.privateValue|privateValue:\s*3/);
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.deepEqual(mod.result, [
+		[5, undefined],
+		[7, 3],
+	]);
+});
+
+test('higher-order helpers link callback parameters and results but expose stored callbacks', async () => {
+	const path = join(dir, 'closures.ts');
+	writeFileSync(
+		path,
+		`
+ function transform<T,U>(item:T,fn:(x:T)=>U){return fn(item)}
+ const one=transform({sourceCount:3},x=>({resultCount:x.sourceCount+1}));
+ const two=transform({sourceCount:7},x=>({resultCount:x.sourceCount+2}));
+ function store(fn:(row:{wireName:string})=>string){return fn}
+ const cb=store(x=>JSON.stringify(x));
+ export const result=[one.resultCount,two.resultCount,cb({wireName:"ok"})];
+ `
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/closures.js'), 'utf8');
+	assert.doesNotMatch(js, /\.sourceCount|\.resultCount/);
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.deepEqual(mod.result, [4, 9, '{"wireName":"ok"}']);
+});
+
+test('set iteration, map constructor entries and late bindings connect across qualified type queries', async () => {
+	const path = join(dir, 'collections.ts');
+	writeFileSync(
+		path,
+		`
+ function run(){
+ let chosen:{selectedCount:number}|undefined;
+ const active=new Set<{selectedCount:number}>();
+ active.add({selectedCount:5});
+ for(const row of active){chosen=row}
+ const lookup=new Map([["x",{selectedCount:7}]] as const);
+ const result={privateSelection:lookup.get("x")!};
+ type Value=typeof result.privateSelection.selectedCount;
+ return [chosen?.selectedCount,result.privateSelection.selectedCount] as Value[];
+ }
+ export const result=run();
+ `
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/collections.js'), 'utf8');
+	assert.doesNotMatch(js, /\.selectedCount|\.privateSelection/);
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.deepEqual(mod.result, [5, 7]);
+});
+
+test('object rest preserves wire names and nested destructuring follows the source layout', async () => {
+	const path = join(dir, 'rest-flow.ts');
+	writeFileSync(
+		path,
+		`
+ function run(){
+ const box={envelope:{privateValue:5}};
+ const {envelope:{privateValue:value}}=box;
+ const {removed,...wire}={removed:true,publicValue:4};
+ return [value,removed,wire.publicValue,JSON.stringify(wire)];
+ }
+ export const result=run();
+ `
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/rest-flow.js'), 'utf8');
+	assert.doesNotMatch(js, /privateValue/);
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.deepEqual(mod.result, [5, true, 4, '{"publicValue":4}']);
+});
+
+test('anonymous parameter layouts reach earlier array insertions and spread producers', async () => {
+	const path = join(dir, 'inferred-edges.ts');
+	writeFileSync(
+		path,
+		`
+ function seed(){return {x:1,halfWidth:2}}
+ function seats(){const entries=[seed()];entries.push({x:3,halfWidth:4});return entries}
+ const extras=[{x:5,halfWidth:6},{x:7,halfWidth:8}];
+ function read(piece:{x:number;halfWidth:number}){return piece.x+piece.halfWidth}
+ function aggregate(rows:ReturnType<typeof seats>){return rows.map(row=>read(row))}
+ export const result=aggregate([...extras,...seats(),{x:9,halfWidth:10}]);
+ `
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/inferred-edges.js'), 'utf8');
+	assert.doesNotMatch(js, /\.halfWidth|halfWidth:\s*\d/);
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.deepEqual(mod.result, [11, 15, 3, 7, 19]);
+});
