@@ -9,3 +9,7 @@ export class Counter {
 	}
 }
 export const unused = () => 'DEAD_EXPORT_SENTINEL';
+
+export function label(row: { displayName: string }) {
+	return row.displayName + '!';
+}

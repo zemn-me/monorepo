@@ -4,6 +4,7 @@ import {
 	type Identifier,
 	isArrowFunction,
 	isAsExpression,
+	isBinaryExpression,
 	isCallExpression,
 	isExportDeclaration,
 	isExportSpecifier,
@@ -14,6 +15,7 @@ import {
 	isImportDeclaration,
 	isImportSpecifier,
 	isNamedImports,
+	isNonNullExpression,
 	isObjectLiteralExpression,
 	isParenthesizedExpression,
 	isPropertyAccessExpression,
@@ -85,6 +87,7 @@ function plainObject(node: ObjectLiteralExpression) {
 function unwrap(node: Node): Node {
 	while (
 		isAsExpression(node) ||
+		isNonNullExpression(node) ||
 		isParenthesizedExpression(node) ||
 		isSatisfiesExpression(node)
 	)
@@ -109,7 +112,10 @@ function fieldRead(use: Node) {
 		isPropertyAccessExpression(p) ||
 		p.kind === SyntaxKind.TemplateSpan ||
 		p.kind === SyntaxKind.ConditionalExpression ||
-		p.kind === SyntaxKind.BinaryExpression ||
+		(isBinaryExpression(p) &&
+			(p.right === access ||
+				p.operatorToken.kind < SyntaxKind.FirstAssignment ||
+				p.operatorToken.kind > SyntaxKind.LastAssignment)) ||
 		p.kind === SyntaxKind.PropertyAssignment ||
 		p.kind === SyntaxKind.ArrayLiteralExpression ||
 		isArrowFunction(p) ||
@@ -200,9 +206,17 @@ export function recordNames(
 			if (node.importClause?.name)
 				bindings.add(node.importClause.name.text);
 		}
-		if (isExportDeclaration(node) && node.moduleSpecifier) indirect = true;
+		if (
+			(isExportDeclaration(node) && node.moduleSpecifier) ||
+			node.kind === SyntaxKind.ImportEqualsDeclaration
+		)
+			indirect = true;
 		if (isCallExpression(node)) {
-			if (node.expression.kind === SyntaxKind.ImportKeyword)
+			if (
+				node.expression.kind === SyntaxKind.ImportKeyword ||
+				(isIdentifier(node.expression) &&
+					node.expression.text === 'require')
+			)
 				indirect = true;
 			if (isIdentifier(node.expression)) calls.push(node);
 		}

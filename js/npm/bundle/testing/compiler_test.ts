@@ -226,6 +226,8 @@ test('runs ADVANCED on a typed graph and keeps the external API intact', async (
 		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
 	);
 	assert.equal(mod.increase, mod.alias);
+	assert.match(emitted, /label\(\{ a: input\.displayName \}\)/);
+	assert.equal(mod.greet({ displayName: 'Ada' }), 'Ada!');
 	assert.deepEqual(mod.increase({ publicStep: 7 }), { publicTotal: 7 });
 	assert.deepEqual(mod.increase({}), { publicTotal: 10 });
 	assert.equal(mod.factory([42])(), 42);
@@ -379,6 +381,8 @@ test('linked JS optimizes bundled callees but guards unknown uses and key collis
 		'return local',
 		'eval("local")',
 		'local.longField()',
+		'local.longField = other',
+		'vendor(...other)',
 		'const wrapper={local}',
 		'vendor(unknown)',
 		'sink(vendor)',

@@ -1,4 +1,4 @@
-import { Counter } from './counter.js';
+import { Counter, label } from './counter.js';
 
 const counter = new Counter();
 const options = { step: 3 } satisfies Record<string, number>;
@@ -18,4 +18,9 @@ export class Meter {
 	set resetTo(value: number) {
 		this.reading = value;
 	}
+}
+
+// The public and internal objects deliberately share a structural type.
+export function greet(input: { displayName: string }) {
+	return label({ displayName: input.displayName });
 }

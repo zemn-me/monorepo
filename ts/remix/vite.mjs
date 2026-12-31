@@ -520,8 +520,8 @@ function typedModules(worker = false) {
 					: new Set();
 				// Linked dependencies now have bodies instead of declaration
 				// stubs. Keep offsets stable until Closure writes its map.
-				if (chunk.moduleIds.some(id => id.includes('/node_modules/'))) {
-					// Load the Bazel-provided TS7 analyzer only for mixed builds.
+				if (chunk.moduleIds.length > 1) {
+					// Load the Bazel-provided TS7 analyzer only after linking.
 					const { linkedRecords } = await import(
 						new URL(
 							'../../js/npm/bundle/emitter/records.js',
