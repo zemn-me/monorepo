@@ -674,7 +674,7 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 				const path = decl?.getSourceFile().fileName ?? '';
 				// Promise.all on an array of native promises preserves the
 				// fulfilled records. Check both sides of Awaited<T> so that
-				// mixed tuples, thenables and erased results stay opaque.
+				// thenables and erased results stay opaque.
 				if (
 					decl &&
 					/lib\..*\.d\.ts$/.test(path) &&
@@ -696,17 +696,44 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 						type.getSymbol()?.name === 'Promise'
 							? checker.getTypeArguments(type)[0]
 							: undefined;
-					const input = promised(
-						arrayItem(checker.getTypeAtLocation(node.arguments[0]!))
-					);
-					const output = arrayItem(
-						promised(checker.getTypeAtLocation(node))
-					);
+					const matches = (
+						item: Type | undefined,
+						result: Type | undefined
+					) => {
+						const input = promised(item);
+						return (
+							input &&
+							isObjectType(input) &&
+							input === result &&
+							!checker.getPropertyOfType(input, 'then')
+						);
+					};
+					const arg = node.arguments[0]!;
+					const output = promised(checker.getTypeAtLocation(node));
+					// A heterogeneous batch preserves each slot separately.
+					// One opaque input must not expose unrelated siblings.
 					if (
-						input &&
-						isObjectType(input) &&
-						input === output &&
-						!checker.getPropertyOfType(input, 'then')
+						isArrayLiteralExpression(arg) &&
+						output?.isTypeReference() &&
+						checker.isTupleType(output) &&
+						!arg.elements.some(isSpreadElement)
+					) {
+						const items = checker.getTypeArguments(output);
+						if (items.length === arg.elements.length) {
+							for (const [i, element] of arg.elements.entries()) {
+								const type = checker.getTypeAtLocation(element);
+								if (!matches(type, items[i]))
+									protect(type, true);
+							}
+							node.forEachChild(references);
+							return;
+						}
+					}
+					if (
+						matches(
+							arrayItem(checker.getTypeAtLocation(arg)),
+							arrayItem(output)
+						)
 					) {
 						node.forEachChild(references);
 						return;

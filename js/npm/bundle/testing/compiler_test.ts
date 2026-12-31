@@ -1738,8 +1738,7 @@ test('nested interface rows track optional details through dictionary iteration'
 	async function run(){
 		const list: Record<string, Hero>={winter:{date:{sourceBasis:"Archive",isoDate:"2017"}},summer:{}};
 		const payload:Wire={date:{publicBasis:"Published"}};
-		const prints = await load(list);
-		const [published] = await Promise.all([payload].map(async row=>row));
+		const [, prints, published] = await Promise.all([42,load(list),Promise.resolve(payload)]);
 		return [prints.map(({date})=>date?.sourceBasis),JSON.stringify(published)];
 	}
 	export const result=run();
