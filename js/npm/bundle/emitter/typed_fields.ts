@@ -81,6 +81,8 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 			isInterfaceDeclaration(shape) ||
 			(isTypeLiteralNode(shape) &&
 				(isTypeAliasDeclaration(shape.parent) ||
+					(isPropertySignatureDeclaration(shape.parent) &&
+						isInterfaceDeclaration(shape.parent.parent)) ||
 					shape.parent.kind === SyntaxKind.Parameter ||
 					isFunctionDeclaration(shape.parent) ||
 					isArrowFunction(shape.parent)))

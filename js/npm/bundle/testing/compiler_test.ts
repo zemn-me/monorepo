@@ -1724,3 +1724,30 @@ test('enumerating typed dictionaries protects dictionary keys and tracks their v
 		'[{"publicDescription":"mild"}]',
 	]);
 });
+
+test('nested interface rows track optional details through dictionary iteration', async () => {
+	const path = join(dir, 'detail-rows.ts');
+	writeFileSync(
+		path,
+		`
+	interface Hero { date?: { readonly sourceBasis: string; readonly isoDate: string } }
+	interface Wire { date?: { readonly publicBasis: string } }
+	function run(){
+		const list: Record<string, Hero>={winter:{date:{sourceBasis:"Archive",isoDate:"2017"}},summer:{}};
+		const payload:Wire={date:{publicBasis:"Published"}};
+		return [Object.values(list).map(hero=>hero.date?.sourceBasis),JSON.stringify(payload)];
+	}
+	export const result=run();
+	`
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/detail-rows.js'), 'utf8');
+	assert.doesNotMatch(js, /\.sourceBasis/);
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.deepEqual(mod.result, [
+		['Archive', undefined],
+		'{"date":{"publicBasis":"Published"}}',
+	]);
+});
