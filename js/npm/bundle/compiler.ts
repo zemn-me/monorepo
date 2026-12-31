@@ -224,7 +224,6 @@ type Adapter = { arity: number; invoke: boolean };
 function adapters(source: SourceFile, checker: Checker) {
 	const found = new Map<number, Adapter>();
 	const functions = new Set<string>();
-	const empty = new Map<number, Adapter>();
 	for (const statement of source.statements) {
 		if (
 			isFunctionDeclaration(statement) &&
@@ -247,7 +246,7 @@ function adapters(source: SourceFile, checker: Checker) {
 		if (isExportDeclaration(statement) && !statement.moduleSpecifier)
 			continue;
 		const list = constBindings(statement);
-		if (!list) return empty;
+		if (!list) return;
 		for (const declaration of list.declarations) {
 			const arrow = declaration.initializer;
 			if (
@@ -262,7 +261,7 @@ function adapters(source: SourceFile, checker: Checker) {
 				!isArrowFunction(arrow) ||
 				!isIdentifier(declaration.name)
 			)
-				return empty;
+				return;
 			if (arrow.modifiers?.length || !arrow.parameters.length) continue;
 			const names = arrow.parameters.flatMap(p =>
 				isIdentifier(p.name) && !p.initializer && !p.dotDotDotToken
@@ -744,7 +743,8 @@ function checkExports(source: SourceFile, checker: Checker) {
 export async function compile(
 	files: string[],
 	config: string,
-	properties?: Set<string>
+	properties?: Set<string>,
+	closureLeaves?: Set<string>
 ) {
 	const api = new API();
 	try {
@@ -755,6 +755,9 @@ export async function compile(
 				include: [],
 				compilerOptions: {
 					target: 'es2022',
+					...(closureLeaves
+						? { rootDir: '.', outDir: '.typed-emit' }
+						: {}),
 					declaration: false,
 					declarationMap: false,
 					sourceMap: true,
@@ -784,10 +787,20 @@ export async function compile(
 			if (!/\.tsx?$/.test(file) || file.endsWith('.d.ts')) continue;
 			const source = program.getSourceFile(file);
 			if (!source || source.isDeclarationFile) continue;
-			if (properties && entries.has(file)) checkExports(source, checker);
+			if (properties && !closureLeaves && entries.has(file))
+				checkExports(source, checker);
 			sources.push(source);
-			for (const [id, adapter] of adapters(source, checker))
-				known.set(id, adapter);
+			const matches = adapters(source, checker);
+			if (!matches) continue;
+			// Only declaration-only runtime modules can be linked together
+			// without moving effects across route and lazy import boundaries.
+			if (
+				closureLeaves &&
+				file.endsWith('.ts') &&
+				!/\b(?:import\s*[(.]|eval\s*\(|require\s*\()/.test(source.text)
+			)
+				closureLeaves.add(file);
+			for (const [id, adapter] of matches) known.set(id, adapter);
 		}
 		for (const source of sources) {
 			const file = source.fileName;
@@ -795,7 +808,9 @@ export async function compile(
 				source,
 				checker,
 				known,
-				properties
+				closureLeaves && !closureLeaves.has(file)
+					? undefined
+					: properties
 			);
 			if (!edits.length) continue;
 			layer.set(file, text);
@@ -815,7 +830,12 @@ export async function compile(
 		);
 		const result = new Map<string, string>();
 		for (const [path, file] of emitted.outputFiles) {
-			if (!path.endsWith('.js') || !file.sourceFileName) continue;
+			if (
+				!path.endsWith('.js') ||
+				!file.sourceFileName ||
+				!/\.tsx?$/.test(file.sourceFileName)
+			)
+				continue;
 			const original = program.getSourceFile(file.sourceFileName);
 			const updated = output.getSourceFile(file.sourceFileName);
 			const map = filesByName.get(path + '.map');

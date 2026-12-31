@@ -1,5 +1,5 @@
 load("//bzl:rules.bzl", "bazel_lint")
-load("//js:rules.bzl", "js_binary", "js_library")
+load("//js:rules.bzl", "js_library")
 load("//md:rules.bzl", "md_files")
 load("//ts:rules.bzl", "ts_project")
 load("//ts/remix:rules.bzl", "remix_itest_service", "remix_itest_service_dev", "remix_project")
@@ -92,19 +92,6 @@ remix_project(
         "//project/me/zemn/public:files",
     ],
     server = True,
-)
-
-# Build after rules_itest allocates public API/OIDC ports, using deployment inputs.
-js_binary(
-    name = "production_test_server",
-    testonly = True,
-    data = [":build_bin"],
-    entry_point = "//ts/remix:runner",
-    fixed_args = [
-        "build-start",
-        "project/me/zemn",
-        "--server",
-    ],
 )
 
 remix_itest_service(

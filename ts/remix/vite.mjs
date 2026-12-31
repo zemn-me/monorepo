@@ -1,5 +1,5 @@
-import { existsSync, realpathSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
+import { relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { reactRouter } from '@react-router/dev/vite';
 import { defineConfig } from 'vite';
@@ -17,6 +17,43 @@ const publicEnvironment = Object.fromEntries(
 		JSON.stringify(process.env[key]) ?? 'undefined',
 	])
 );
+
+function typedModules() {
+	const manifest = process.env.REMIX_TYPED_MODULES;
+	if (!manifest)
+		throw new Error('Missing production TypeScript module manifest');
+	const { project, modules } = JSON.parse(readFileSync(manifest, 'utf8'));
+	const rootModule = project + '/app/root.js';
+	if (!modules[rootModule])
+		throw new Error('Missing typed root module for ' + project);
+	let app;
+	let loadedRoot = false;
+	return {
+		name: 'typed-remix',
+		apply: 'build',
+		enforce: 'pre',
+		configResolved(config) {
+			app = resolve(config.root, 'app') + '/';
+		},
+		load(id) {
+			// React Router reads route chunks through query-suffixed module IDs.
+			id = id.split(
+				/\?(?:route-chunk=|__react-router-build-client-route)/,
+				1
+			)[0];
+			if (!id.endsWith('.js')) return;
+			const path = id.startsWith(app)
+				? project + '/app/' + id.slice(app.length)
+				: relative(workspace, id);
+			if (path === rootModule) loadedRoot = true;
+			return modules[path];
+		},
+		generateBundle() {
+			if (!loadedRoot)
+				this.error('Vite did not load the typed root for ' + project);
+		},
+	};
+}
 
 // Keep entry names for diagnostics. Shared chunk names are repeated in
 // imports and the route manifest, where Vite's hash already identifies them.
@@ -46,6 +83,7 @@ function shortChunkNames() {
 export default defineConfig(({ command }) => ({
 	plugins: [
 		shortChunkNames(),
+		command === 'build' && typedModules(),
 		{
 			name: 'bazel-npm-resolution',
 			apply: 'build',
@@ -98,7 +136,7 @@ export default defineConfig(({ command }) => ({
 	define: publicEnvironment,
 	server: {
 		host: 'localhost',
-		fs: { allow: [workspace] },
+		fs: { allow: [workspace, process.cwd()] },
 		// Bazel runfiles contain symlinks back to the workspace, not editable inputs.
 		watch: {
 			ignored: [

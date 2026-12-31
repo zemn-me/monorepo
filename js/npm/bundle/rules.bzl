@@ -112,3 +112,49 @@ def npm_bundle(name, srcs, entry_point, entry):
         args = [pkg + "/" + entry_point, pkg + "/" + config + ".json", "$(rootpath //:tsconfig)"],
         mnemonic = "BundleNpmPackage",
     )
+
+def _remix_inputs_impl(ctx):
+    projects = [src for src in ctx.attr.srcs if JsInfo in src]
+    sources = depset(transitive = [src[_EntriesInfo].sources for src in projects]).to_list()
+
+    # Include declaration-only libraries (CSS modules, OpenAPI clients and
+    # ambient types) without triggering a separate declaration emit per module.
+    emitted = {file.short_path.rsplit(".", 1)[0] + ".d.ts": True for file in sources}
+    types = depset(transitive = [src[JsInfo].transitive_types for src in projects])
+    declarations = [
+        file
+        for file in types.to_list()
+        if file.short_path.endswith(".d.ts") and file.short_path not in emitted and not file.short_path.startswith("node_modules/")
+    ]
+    ctx.actions.write(ctx.outputs.out, json.encode([file.short_path for file in sources + declarations]))
+    return [DefaultInfo(files = depset(
+        [ctx.outputs.out] + sources + declarations,
+        transitive = [src[JsInfo].npm_sources for src in projects] + [src[JsInfo].transitive_sources for src in projects],
+    ))]
+
+_remix_inputs = rule(
+    implementation = _remix_inputs_impl,
+    attrs = {
+        "out": attr.output(mandatory = True),
+        "srcs": attr.label_list(aspects = [_entries]),
+    },
+)
+
+def remix_emit(name, srcs):
+    """Produce one typed module table shared by client, SSR and prerendering.
+
+    Args:
+        name: Target name for the module table.
+        srcs: Site targets providing the TypeScript dependency graph.
+    """
+    inputs = name + "_inputs"
+    _remix_inputs(name = inputs, srcs = srcs, out = inputs + ".json")
+    pkg = native.package_name()
+    js_run_binary(
+        name = name,
+        tool = "//js/npm/bundle:remix_bin",
+        srcs = [":" + inputs, "//:tsconfig"],
+        outs = [name + ".json"],
+        args = [pkg + "/" + inputs + ".json", "$(rootpath //:tsconfig)", pkg + "/" + name + ".json"],
+        mnemonic = "CompileRemixTypescript",
+    )

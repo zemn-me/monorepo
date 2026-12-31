@@ -2,6 +2,7 @@
 
 load("@rules_itest//private:itest.bzl", "itest_service")
 load("//js:rules.bzl", "js_binary", "js_run_binary")
+load("//js/npm/bundle:rules.bzl", "remix_emit")
 
 def remix_itest_service(name, exe = None, args = [], health_check_timeout = "120s", **kwargs):
     itest_service(
@@ -48,16 +49,23 @@ def remix_project(name, srcs, server_entry = None, server = False, **kwargs):
         "//:node_modules/isbot",
         "//:package_json",
     ]
+    remix_emit(name = "typed_modules", srcs = srcs)
+    production = inputs + [":typed_modules"]
+    flags = (["--server-entry", server_entry] if server_entry else []) + (["--server"] if server else [])
+
+    # Integration services must embed their allocated API ports at build time.
     js_binary(
-        name = "build_bin",
+        name = "production_test_server",
+        testonly = True,
+        fixed_args = ["build-start", native.package_name()] + flags,
         entry_point = "//ts/remix:runner",
-        data = inputs,
+        data = production,
     )
     js_run_binary(
         name = "build",
-        tool = ":build_bin",
-        srcs = inputs,
-        args = ["build", native.package_name()] + (["--server-entry", server_entry] if server_entry else []) + (["--server"] if server else []),
+        tool = "//ts/remix:build_tool",
+        srcs = production,
+        args = ["build", native.package_name()] + flags,
         out_dirs = ["build"] + (["server_build"] if server_entry else []) + (["server"] if server else []),
     )
     js_binary(

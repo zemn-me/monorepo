@@ -1,7 +1,7 @@
 load("//bzl:rules.bzl", "bazel_lint")
 
 # gazelle:exclude server_test.mjs
-load("//js:rules.bzl", "copy_to_bin", "js_library", "js_test")
+load("//js:rules.bzl", "copy_to_bin", "js_binary", "js_library", "js_test")
 load("//ts:rules.bzl", "jest_test", "ts_project")
 
 # The JS generator cannot resolve the runner/runtime import within a grouped target.
@@ -40,6 +40,16 @@ js_library(
         "//:node_modules/@react-router/dev",
         "//:node_modules/vite",
     ],
+)
+
+# Site inputs are supplied by the action, so they only build in the target configuration.
+js_binary(
+    name = "build_tool",
+    data = [
+        ":tooling",
+        "//:package_json",
+    ],
+    entry_point = ":runner",
 )
 
 copy_to_bin(

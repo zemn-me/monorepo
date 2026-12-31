@@ -23,13 +23,37 @@ let [command, project, ...args] = process.argv.slice(2);
 let root = path.resolve(project);
 // A build-start child receives an absolute snapshot path as its project.
 process.env.REMIX_PROJECT ??= project;
+// build-start snapshots the app under .react-router after service ports are assigned.
+if (
+	command === 'build-start' ||
+	(command === 'build' && !process.env.REMIX_TYPED_MODULES)
+)
+	process.env.REMIX_TYPED_MODULES = path.join(root, 'typed_modules.json');
 if (command === 'dev' || command === 'build-start') {
 	const compiledRoot = path.dirname(
 		path.dirname(realpathSync(path.join(root, 'app/root.js')))
 	);
-	const temporary = path.join(compiledRoot, '.react-router');
+	const temporary = path.join(
+		process.env.TEST_TMPDIR ?? compiledRoot,
+		'.react-router'
+	);
 	await mkdir(temporary, { recursive: true });
 	const snapshot = await mkdtemp(path.join(temporary, `${command}-`));
+	// A sandboxed test cannot write to the real Bazel output directory.
+	// Keep package imports and dependency lookup rooted in its runfiles.
+	if (process.env.TEST_TMPDIR) {
+		for (const name of [
+			'node_modules',
+			'package.json',
+			'ts',
+			'project',
+			'js',
+		]) {
+			const input = path.resolve(name);
+			if (existsSync(input))
+				await symlink(input, path.join(snapshot, name));
+		}
+	}
 	// Isolate generated files between services and keep stable route paths. Dev
 	// watchers must not follow Bazel runfiles back into the entire workspace.
 	await cp(path.join(root, 'app'), path.join(snapshot, 'app'), {
