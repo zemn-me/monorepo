@@ -55,14 +55,31 @@ function* nodes(ast) {
 	}
 }
 
+// Collapsing a namespace can turn obj.get() into get() and discard
+// fields read only through this. Keep the entire receiver in that case.
+function needsReceiver({ init }) {
+	return (
+		init?.type === 'ObjectExpression' &&
+		init.properties.some(
+			property =>
+				property.value?.type === 'FunctionExpression' &&
+				nodes(property.value.body).some(
+					node => node.type === 'ThisExpression'
+				)
+		)
+	);
+}
+
 // React Router, JSX and the bundler introduce runtime property names after
 // type checking. Protect their contracts as well as the TS public surface.
 function runtimeProperties(ast, properties, privateNames, offsets) {
 	for (const node of nodes(ast)) {
 		if (
-			node.static &&
-			(node.type === 'MethodDefinition' ||
-				node.type === 'PropertyDefinition')
+			(node.type === 'VariableDeclaration' &&
+				node.declarations.some(needsReceiver)) ||
+			(node.static &&
+				(node.type === 'MethodDefinition' ||
+					node.type === 'PropertyDefinition'))
 		)
 			offsets?.push(node.start);
 		const key = node.type === 'MemberExpression' ? node.property : node.key;
