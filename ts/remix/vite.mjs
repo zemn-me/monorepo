@@ -1,4 +1,5 @@
 import { existsSync, realpathSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { reactRouter } from '@react-router/dev/vite';
 import { defineConfig } from 'vite';
@@ -48,7 +49,17 @@ export default defineConfig(({ command }) => ({
 	resolve: {
 		// Keep route IDs in the sandbox; npm dependencies still use their real package scopes.
 		preserveSymlinks: command === 'build',
-		alias: { '#root': workspace },
+		alias: {
+			// The launcher runs Vite in the site directory, which can be
+			// an isolated copy during development and integration tests.
+			...(process.env.REMIX_SNAPSHOT_PROJECT && {
+				['#root/' + process.env.REMIX_SNAPSHOT_PROJECT + '/app']:
+					resolve('app'),
+			}),
+			// A trailing slash produces // in module IDs and duplicates
+			// files that are also imported through relative paths.
+			'#root': resolve(workspace),
+		},
 		// Route modules and shared code can resolve through different Bazel roots.
 		// Context providers and consumers must still share one package instance.
 		dedupe: ['react', 'react-dom', 'react-router', '@tanstack/react-query'],
