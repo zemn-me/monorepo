@@ -67,12 +67,15 @@ import {
 	TypeFlags,
 } from 'typescript/sync';
 
+import { recordNames } from './records.js';
+
 function closureType(
 	type: Type,
 	checker: Checker,
 	templates: readonly string[],
 	source: SourceFile,
-	depth = 0
+	depth = 0,
+	fieldsMap?: Map<string, string>
 ): string {
 	if (type.flags & TypeFlags.NumberLike) return 'number';
 	if (type.flags & TypeFlags.StringLike) return 'string';
@@ -158,7 +161,7 @@ function closureType(
 					fields
 						.map(
 							field =>
-								field.name +
+								(fieldsMap?.get(field.name) ?? field.name) +
 								': ' +
 								nested(checker.getTypeOfSymbol(field))
 						)
@@ -620,6 +623,7 @@ function annotate(
 	source: SourceFile,
 	checker: Checker,
 	known: Map<number, Adapter>,
+	records: ReturnType<typeof recordNames> | undefined,
 	properties?: Set<string>,
 	privateNames?: Set<string>
 ) {
@@ -628,6 +632,14 @@ function annotate(
 	inlineAdapters(source, checker, known, edits);
 	localValues(source, checker, edits);
 	function visit(statement: Node): void {
+		if (records && isIdentifier(statement)) {
+			const short = records.names.get(statement);
+			if (short) {
+				const start = statement.getStart(source);
+				if (!edits.some(([a, b]) => a <= start && start < b))
+					edits.push([start, statement.end, short]);
+			}
+		}
 		if (properties)
 			reserveProperties(statement, checker, properties, privateNames);
 		if (
@@ -653,7 +665,9 @@ function annotate(
 					checker.getTypeAtLocation(parameter.name),
 					checker,
 					templates,
-					source
+					source,
+					0,
+					records?.fields(parameter)
 				);
 				if (parameter.dotDotDotToken)
 					type =
@@ -669,7 +683,9 @@ function annotate(
 						checker.getReturnTypeOfSignature(signature),
 						checker,
 						templates,
-						source
+						source,
+						0,
+						records?.fields(statement)
 					) +
 					'}'
 			);
@@ -724,10 +740,12 @@ async function originalMap(
 			);
 			for (const [start, end, replacement] of edits) {
 				if (offset < start) break;
-				offset = Math.max(
-					start,
-					offset - replacement.length + end - start
-				);
+				// A position inside a replacement belongs to the start of
+				// the original token, even when that token was longer.
+				offset =
+					offset < start + replacement.length
+						? start
+						: offset - replacement.length + end - start;
 			}
 			const { line, character } =
 				source.getLineAndCharacterOfPosition(offset);
@@ -861,12 +879,16 @@ export async function compile(
 			if (!matches) continue;
 			for (const [id, adapter] of matches) known.set(id, adapter);
 		}
+		const records = mode
+			? recordNames(sources, checker, remix ? undefined : entries)
+			: undefined;
 		for (const source of sources) {
 			const file = source.fileName;
 			const { text, edits } = annotate(
 				source,
 				checker,
 				known,
+				records,
 				properties,
 				privateNames
 			);
@@ -874,6 +896,9 @@ export async function compile(
 			layer.set(file, text);
 			changes.set(file, edits);
 		}
+		// Keep shared layouts stable through independent Closure invocations.
+		if (records)
+			for (const name of records.names.values()) properties?.add(name);
 		const transformed = api.createSnapshot({
 			createPrograms,
 			fileSystem: createFileSystemLayer([...layer]),

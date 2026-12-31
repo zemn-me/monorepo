@@ -6,6 +6,7 @@ ts_project(
     srcs = [
         "annotate.ts",
         "compiler.ts",
+        "records.ts",
     ],
     visibility = ["//:__subpackages__"],
     deps = [
@@ -20,6 +21,7 @@ filegroup(
     srcs = [
         "annotate.ts",
         "compiler.ts",
+        "records.ts",
     ],
     visibility = ["//:__subpackages__"],
 )

@@ -8,6 +8,8 @@ import { reactRouter } from '@react-router/dev/vite';
 import { SourceMapConsumer, SourceMapGenerator } from 'source-map';
 import { defineConfig } from 'vite';
 
+import { linkedRecords } from '#root/js/npm/bundle/emitter/records.js';
+
 const workspace = fileURLToPath(new URL('../../', import.meta.url));
 // Only explicitly public variables are embedded in browser bundles.
 const publicEnvironment = Object.fromEntries(
@@ -518,6 +520,26 @@ function typedModules(worker = false) {
 				const internal = chunk.moduleIds.every(id => linked.has(id))
 					? new Set(privateNames)
 					: new Set();
+				// Linked dependencies now have bodies instead of declaration
+				// stubs. Keep offsets stable until Closure writes its map.
+				if (chunk.moduleIds.some(id => id.includes('/node_modules/'))) {
+					const edits = linkedRecords(code);
+					if (edits.length) {
+						let start = 0;
+						const parts = [];
+						for (const { start: offset, end, name } of edits.sort(
+							(a, b) => a.start - b.start
+						)) {
+							parts.push(
+								code.slice(start, offset),
+								name.padEnd(end - offset)
+							);
+							reserved.add(name);
+							start = end;
+						}
+						code = parts.join('') + code.slice(start);
+					}
+				}
 				const output = await optimizeLinked(
 					code,
 					this.parse(code),

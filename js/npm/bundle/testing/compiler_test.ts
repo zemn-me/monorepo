@@ -8,6 +8,7 @@ import { build } from 'esbuild';
 import { SourceMapConsumer } from 'source-map';
 
 import { compile } from '#root/js/npm/bundle/emitter/compiler.js';
+import { linkedRecords } from '#root/js/npm/bundle/emitter/records.js';
 
 const dir = mkdtempSync(
 	join(process.env.TEST_TMPDIR ?? tmpdir(), 'typed-emit-')
@@ -273,4 +274,124 @@ test('rejects a mutable peer read through a transitive module', async () => {
 		compile([entry], config, dir, 'npm'),
 		/mutable import value/
 	);
+});
+
+test('maps only connected records across calls, returns and module aliases', async () => {
+	const entry = join(dir, 'flow.ts');
+	writeFileSync(
+		join(dir, 'reader.ts'),
+		`
+interface Row { displayName:string }
+export function read(row:Row) { const alias=row; return alias.displayName; }
+`
+	);
+	writeFileSync(
+		entry,
+		`
+import {read as get} from './reader.js';
+function make(value:string){return {displayName:value}}
+export function show(value:string){
+ const internal=make(value);
+ const publicRow={displayName:value};
+ return [get(internal),get({displayName:value}),JSON.stringify(publicRow)];
+}
+`
+	);
+	await compile([entry], config, dir, 'npm');
+	const reader = readFileSync(join(dir, 'modules/reader.js'), 'utf8');
+	assert.match(reader, /alias\.a\b/);
+	assert.match(reader, /@param \{\{a: string\}\}/);
+	const js = readFileSync(join(dir, 'modules/flow.js'), 'utf8');
+	assert.match(js, /displayName: value/);
+	assert.match(js, /a: value/);
+	const map = readFileSync(join(dir, 'modules/reader.js.map'), 'utf8');
+	await SourceMapConsumer.with(map, null, consumer => {
+		const lines = reader
+			.slice(0, reader.indexOf('alias.a') + 6)
+			.split('\n');
+		const pos = consumer.originalPositionFor({
+			line: lines.length,
+			column: lines.at(-1)!.length,
+		});
+		assert.equal(pos.line, 3);
+		assert.equal(
+			pos.column,
+			'export function read(row:Row) { const alias=row; return alias.'
+				.length
+		);
+	});
+	const result = await build({
+		entryPoints: [join(dir, 'modules/flow.js')],
+		bundle: true,
+		write: false,
+		format: 'esm',
+	});
+	const mod = await import(
+		'data:text/javascript;base64,' +
+			Buffer.from(result.outputFiles[0]!.contents).toString('base64')
+	);
+	assert.deepEqual(mod.show('Ada'), ['Ada', 'Ada', '{"displayName":"Ada"}']);
+});
+
+test('keeps spelling for escaped records and unknown inputs', async () => {
+	const file = join(dir, 'boundaries.ts');
+	writeFileSync(
+		file,
+		`
+type Row={longField:string};
+declare function external(row:Row):void;
+function read(row:Row){return row.longField}
+export function publicRead(row:Row){return row.longField}
+export function run(value:string,incoming:Row,key:keyof Row){
+ const one={longField:value}, two={longField:value}, three={longField:value};
+ const alias=one;
+ external(alias);
+ const four={longField:value};
+ const wrap={four};
+ const five={longField:value};
+ const six={longField:value};
+ return [one.longField,read(two),read(incoming),three[key],three.longField,
+   four.longField,wrap,five.longField,Object.keys(five),six.longField,JSON.stringify(six)];
+}`
+	);
+	await compile([file], config, dir, 'npm');
+	const js = readFileSync(join(dir, 'modules/boundaries.js'), 'utf8');
+	assert.equal(js.match(/longField: value/g)?.length, 6);
+	assert.equal(js.match(/\.longField\b/g)?.length, 7);
+});
+
+test('linked JS optimizes bundled callees but guards unknown uses and key collisions', () => {
+	const code = `
+ function vendor(input){return input.longField+input.a;}
+ export function run(v){const local={longField:v,a:"!"};return vendor(local);}
+ `;
+	const edits = linkedRecords(code);
+	assert.equal(edits.length, 2);
+	for (const edit of edits) {
+		assert.equal(code.slice(edit.start, edit.end), 'longField');
+		assert.equal(edit.name, 'b');
+	}
+	for (const use of [
+		'JSON.stringify(local)',
+		'Object.keys(local)',
+		'local[k]',
+		'send(local)',
+		'return local',
+		'eval("local")',
+		'local.longField()',
+		'const wrapper={local}',
+		'vendor(unknown)',
+		'sink(vendor)',
+	]) {
+		assert.deepEqual(
+			linkedRecords(
+				code.replace(
+					'return vendor(local);',
+					`${use};return vendor(local);`
+				)
+			),
+			[],
+			use
+		);
+	}
 });
