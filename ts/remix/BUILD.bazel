@@ -35,12 +35,12 @@ js_library(
         "//:node_modules/esbuild",
         "//:node_modules/react-router",
         "//:node_modules/serve-handler",
+        "//js/npm/bundle/emitter",
     ],
     deps = [
         "//:node_modules/@react-router/dev",
         "//:node_modules/source-map",
         "//:node_modules/vite",
-        "//js/npm/bundle/emitter",
     ],
 )
 

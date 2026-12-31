@@ -8,8 +8,6 @@ import { reactRouter } from '@react-router/dev/vite';
 import { SourceMapConsumer, SourceMapGenerator } from 'source-map';
 import { defineConfig } from 'vite';
 
-import { linkedRecords } from '#root/js/npm/bundle/emitter/records.js';
-
 const workspace = fileURLToPath(new URL('../../', import.meta.url));
 // Only explicitly public variables are embedded in browser bundles.
 const publicEnvironment = Object.fromEntries(
@@ -523,6 +521,13 @@ function typedModules(worker = false) {
 				// Linked dependencies now have bodies instead of declaration
 				// stubs. Keep offsets stable until Closure writes its map.
 				if (chunk.moduleIds.some(id => id.includes('/node_modules/'))) {
+					// Load the Bazel-provided TS7 analyzer only for mixed builds.
+					const { linkedRecords } = await import(
+						new URL(
+							'../../js/npm/bundle/emitter/records.js',
+							import.meta.url
+						).href
+					);
 					const edits = linkedRecords(code);
 					if (edits.length) {
 						let start = 0;
