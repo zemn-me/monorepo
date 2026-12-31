@@ -6,6 +6,7 @@ import {
 	isArrowFunction,
 	isAsExpression,
 	isBinaryExpression,
+	isBindingElement,
 	isCallExpression,
 	isConditionalExpression,
 	isElementAccessExpression,
@@ -19,6 +20,7 @@ import {
 	isIdentifier,
 	isImportDeclaration,
 	isImportSpecifier,
+	isLiteralTypeNode,
 	isNamedImports,
 	isNonNullExpression,
 	isNumericLiteral,
@@ -27,6 +29,7 @@ import {
 	isParenthesizedExpression,
 	isPropertyAccessExpression,
 	isPropertyAssignment,
+	isPropertySignatureDeclaration,
 	isReturnStatement,
 	isSatisfiesExpression,
 	isShorthandPropertyAssignment,
@@ -141,6 +144,37 @@ function fieldRead(use: Node) {
 		return access.name;
 }
 
+// Compare the emitted bytes at every use, including the extra binding
+// needed to expand {id} to {a:id}. Type-only references have no cost.
+export function shorterName(
+	key: string,
+	occupied: ReadonlySet<string>,
+	sites: Iterable<Node>
+) {
+	const alphabet = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ$_';
+	let short = '';
+	for (let index = 0; ; index++) {
+		let n = index;
+		short = '';
+		do {
+			short = alphabet.charAt(n % alphabet.length) + short;
+			n = Math.floor(n / alphabet.length) - 1;
+		} while (n >= 0);
+		if (!occupied.has(short)) break;
+	}
+	const bytes = Buffer.byteLength(key);
+	let saving = 0;
+	for (const site of sites) {
+		const p = site.parent;
+		if (isPropertySignatureDeclaration(p) || isLiteralTypeNode(p)) continue;
+		const shorthand =
+			isShorthandPropertyAssignment(p) ||
+			(isBindingElement(p) && !p.propertyName);
+		saving += shorthand ? -1 - short.length : bytes - short.length;
+	}
+	return saving > 0 ? short : undefined;
+}
+
 function layout(g: Group, names: Map<Identifier, string>, remix: boolean) {
 	const fields = new Map<string, Identifier[]>();
 	for (const obj of g.objects)
@@ -163,12 +197,13 @@ function layout(g: Group, names: Map<Identifier, string>, remix: boolean) {
 		...fields.keys(),
 		...g.reads.map(read => read.text),
 	]);
-	const available = Array.from('abcdefghijklmnopqrstuvwxyz').filter(
-		key => !occupied.has(key)
-	);
+	const reads = new Map<string, Identifier[]>();
 	for (const read of g.reads) {
-		const key = read.text;
-		if (key.length < 3 || mapping.has(key)) continue;
+		const list = reads.get(read.text) ?? [];
+		list.push(read);
+		reads.set(read.text, list);
+	}
+	for (const [key, uses] of reads) {
 		const writes = fields.get(key);
 		if (!writes) continue;
 		// All possible shapes share the same occupied set. Missing optional
@@ -178,8 +213,9 @@ function layout(g: Group, names: Map<Identifier, string>, remix: boolean) {
 			(!remix || key in Object.prototype)
 		)
 			continue;
-		const short = available.shift();
-		if (!short) break;
+		const short = shorterName(key, occupied, [...writes, ...uses]);
+		if (!short) continue;
+		occupied.add(short);
 		mapping.set(key, short);
 		for (const id of writes) names.set(id, short);
 	}

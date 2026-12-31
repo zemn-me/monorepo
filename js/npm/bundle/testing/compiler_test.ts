@@ -843,3 +843,149 @@ export const result=[read(save.decks!.test!),save.stacks!.test!.lifetimeRemainin
 	);
 	assert.deepEqual(mod.result, [[['gone'], [['0', 'card']]], '3', '5']);
 });
+
+test('chooses shorter property layouts by emitted cost, including shorthand and occupied names', async () => {
+	const path = join(dir, 'cost.ts');
+	writeFileSync(
+		path,
+		`
+ interface Row{id:number;a:string;xy:number}
+ const xy=3;
+ const row:Row={id:1,a:"taken",xy};
+ export const result=[row.id,row.a,row.xy];`
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/cost.js'), 'utf8');
+	assert.doesNotMatch(js, /\bid:|\.id\b/);
+	assert.match(js, /\.xy\b/);
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.deepEqual(mod.result, [1, 'taken', 3]);
+	const code =
+		'export function read(){const item={id:1,a:2};return item.id+item.a}';
+	assert.deepEqual(
+		linkedRecords(code).map(e => e.name),
+		['b', 'b']
+	);
+});
+
+test('infers unannotated table fields through indexed returns, overrides and flattened copies', async () => {
+	const data = join(dir, 'tables.ts');
+	const view = join(dir, 'tables-view.ts');
+	writeFileSync(
+		data,
+		`
+ const notes={desk:{title:'Desk',use:'Work'},chair:{title:'Chair',use:'Rest'}} as const;
+ interface Note{title:string;use:string}
+ export function get(k:keyof typeof notes):Note{return notes[k]}
+ export const sizes=[{name:'A',width:1,height:2},{name:'B',width:3,height:4}];
+ export const catalog={"box":{"slug":"box","title":"Box"},"cup":{"slug":"cup","title":"Cup"}} as const;
+ export const choices=[catalog.box,catalog.cup] as const;
+ `
+	);
+	writeFileSync(
+		view,
+		`
+ import {get,sizes,choices} from './tables.js';
+ const rows=sizes.map(v=>({...v,width:v.width*2})).map(v=>[v,{...v,width:v.height,height:v.width}]).flat(1);
+ const {title,use}=get('desk');
+ export const result=[title,use,rows.map(v=>[v.name,v.width,v.height]),choices.map(v=>v.slug+v.title)];`
+	);
+	await compile([data, view], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/tables.js'), 'utf8');
+	assert.doesNotMatch(js, /\b(title|use|width|height|name|slug)["']?\s*:/);
+	const bundle = await build({
+		entryPoints: [join(dir, 'modules/tables-view.js')],
+		bundle: true,
+		write: false,
+		format: 'esm',
+	});
+	const mod = await import(
+		'data:text/javascript;base64,' +
+			Buffer.from(bundle.outputFiles[0]!.contents).toString('base64')
+	);
+	assert.deepEqual(mod.result, [
+		'Desk',
+		'Work',
+		[
+			['A', 2, 2],
+			['A', 2, 2],
+			['B', 6, 4],
+			['B', 4, 6],
+		],
+		['boxBox', 'cupCup'],
+	]);
+});
+
+test('independent layouts cannot overwrite same-typed fields when spread together', async () => {
+	const path = join(dir, 'combined.ts');
+	writeFileSync(
+		path,
+		`
+ interface Insets {inset:number}
+ function cuts():Insets{return {inset:4}}
+ const frames=[{width:3},{width:8}];
+ export const result=frames.map(row=>{
+ const full={...row,...cuts(),a:7};
+ return [full.width,full.inset,full.a];
+ });
+ `
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/combined.js'), 'utf8');
+	assert.doesNotMatch(js, /\.(width|inset)\b/);
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.deepEqual(mod.result, [
+		[3, 4, 7],
+		[8, 4, 7],
+	]);
+});
+
+test('inferred table keys remain stable through serialization and reflection', async () => {
+	const path = join(dir, 'external-table.ts');
+	writeFileSync(
+		path,
+		`
+ const records=[{id:1,label:"a"},{id:2,label:"b"}];
+ const notes={box:{title:'Box'},cup:{title:'Cup'}} as const;
+ export const result=[records.map(x=>x.id+x.label),JSON.stringify(records),notes.box.title,Object.keys(notes.cup)];
+ `
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/external-table.js'), 'utf8');
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.deepEqual(mod.result, [
+		['1a', '2b'],
+		'[{"id":1,"label":"a"},{"id":2,"label":"b"}]',
+		'Box',
+		['title'],
+	]);
+});
+
+test('collection callbacks outside the program can observe inferred rows', async () => {
+	const path = join(dir, 'callback-boundary.ts');
+	writeFileSync(
+		path,
+		`
+ const items=[{id:1,title:"a"},{id:2,title:"b"}];
+ export const result=[items.map(x=>x.id+x.title),items.map(Object.keys)];
+ `
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/callback-boundary.js'), 'utf8');
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.deepEqual(mod.result, [
+		['1a', '2b'],
+		[
+			['id', 'title'],
+			['id', 'title'],
+		],
+	]);
+});

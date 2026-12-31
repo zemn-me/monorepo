@@ -1,18 +1,23 @@
 import {
+	type ElementAccessExpression,
 	type Identifier,
+	isArrayLiteralExpression,
 	isArrowFunction,
 	isAsExpression,
 	isBinaryExpression,
 	isBindingElement,
 	isCallExpression,
+	isClassExpression,
 	isElementAccessExpression,
 	isForInStatement,
 	isFunctionDeclaration,
+	isFunctionExpression,
 	isIdentifier,
 	isImportDeclaration,
 	isIndexedAccessTypeNode,
 	isInterfaceDeclaration,
 	isJsxAttribute,
+	isJsxSpreadAttribute,
 	isLiteralTypeNode,
 	isNewExpression,
 	isObjectBindingPattern,
@@ -29,7 +34,10 @@ import {
 	isTypeReferenceNode,
 	isUnionTypeNode,
 	isVariableDeclaration,
+	isVariableDeclarationList,
 	type Node,
+	NodeFlags,
+	type ObjectLiteralExpression,
 	type SourceFile,
 	type StringLiteral,
 	SyntaxKind,
@@ -37,10 +45,13 @@ import {
 import {
 	type Checker,
 	isObjectType,
+	SignatureKind,
 	type Symbol as TsSymbol,
 	type Type,
 	TypeFlags,
 } from 'typescript/sync';
+
+import { shorterName } from './records.js';
 
 type Key = Identifier | StringLiteral;
 type Field = {
@@ -78,7 +89,7 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 				if (!isPropertySignatureDeclaration(m) || !isIdentifier(m.name))
 					continue;
 				const key = m.name.text;
-				if (key.length < 3 || key in Object.prototype) continue;
+				if (key in Object.prototype) continue;
 				const f: Field = {
 					key,
 					sites: new Set([m.name]),
@@ -150,12 +161,133 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 			const related = neighbours.get(f) ?? new Set<Set<string>>();
 			for (const set of siblings) related.add(set);
 			neighbours.set(f, related);
-			for (const p of props) f.occupied.add(p.name);
 		}
+		for (const set of siblings) for (const p of props) set.add(p.name);
 	}
 	for (const t of owners) {
 		connect(t);
 		if (checker.getIndexInfosOfType(t).length) protect(t);
+	}
+	// A table may have no named element type. Seed one layout for the
+	// literal rows, indexed by their actual property declarations. The
+	// outer dictionary retains its keys, including dynamic selectors.
+
+	const inferred = new Set<Field>();
+	const lookups: ElementAccessExpression[] = [];
+	const copies: ObjectLiteralExpression[] = [];
+	function tableRows(node: Node) {
+		if (
+			!isVariableDeclaration(node) ||
+			!node.initializer ||
+			node.type ||
+			!isVariableDeclarationList(node.parent) ||
+			!(node.parent.flags & NodeFlags.Const)
+		)
+			return;
+		let init = node.initializer;
+		if (
+			isAsExpression(init) &&
+			isTypeReferenceNode(init.type) &&
+			isIdentifier(init.type.typeName) &&
+			init.type.typeName.text === 'const'
+		)
+			init = init.expression;
+		const rows = isArrayLiteralExpression(init)
+			? [...init.elements]
+			: isObjectLiteralExpression(init)
+				? init.properties.map(p =>
+						isPropertyAssignment(p) ? p.initializer : undefined
+					)
+				: [];
+		if (
+			rows.length &&
+			rows.every(
+				(v): v is ObjectLiteralExpression =>
+					!!v &&
+					isObjectLiteralExpression(v) &&
+					v.properties.every(
+						p =>
+							isPropertyAssignment(p) &&
+							(isIdentifier(p.name) || isStringLiteral(p.name)) &&
+							!isArrowFunction(p.initializer) &&
+							!isFunctionExpression(p.initializer) &&
+							!isClassExpression(p.initializer)
+					)
+			)
+		)
+			return rows;
+	}
+	function discover(node: Node): void {
+		if (isElementAccessExpression(node)) lookups.push(node);
+		if (
+			isObjectLiteralExpression(node) &&
+			node.properties.some(isSpreadAssignment)
+		)
+			copies.push(node);
+		const rows = tableRows(node);
+		if (rows) {
+			const shape = new Map<string, Field>();
+			const occupied = new Set<string>();
+			for (const row of rows) {
+				for (const p of row.properties) {
+					if (
+						!isPropertyAssignment(p) ||
+						!(isIdentifier(p.name) || isStringLiteral(p.name))
+					)
+						continue;
+					const key = p.name.text;
+					occupied.add(key);
+					if (
+						key in Object.prototype ||
+						!/^[$A-Z_a-z][$\w]*$/.test(key)
+					)
+						continue;
+					let f = shape.get(key);
+					if (!f) {
+						f = {
+							key,
+							sites: new Set(),
+							occupied,
+							writes: 0,
+							blocked: false,
+						};
+						shape.set(key, f);
+						inferred.add(f);
+						fields.add(f);
+						keys.add(key);
+					}
+					f.sites.add(p.name);
+					f.writes++;
+					declarations.set(p, f);
+				}
+			}
+		}
+		node.forEachChild(discover);
+	}
+	for (const source of sources) source.forEachChild(discover);
+	// An explicitly typed lookup (for example return table[k]) connects
+	// a dictionary's inferred rows to consumers of its declared result.
+	for (const lookup of lookups) {
+		const target = checker.getContextualType(lookup);
+		if (!target || !isObjectType(target)) continue;
+		const actual = checker.getTypeAtLocation(lookup);
+		for (const prop of checker.getPropertiesOfType(target)) {
+			const dest = identify(prop);
+			if (!dest) continue;
+			const from = property(actual, prop.name);
+			if (!from || !inferred.has(from)) continue;
+			for (const site of from.sites) {
+				declarations.set(site.parent, dest);
+				dest.sites.add(site);
+			}
+			dest.blocked ||= from.blocked;
+			dest.writes += from.writes;
+			for (const key of from.occupied) dest.occupied.add(key);
+			const peers = neighbours.get(dest) ?? new Set<Set<string>>();
+			peers.add(from.occupied);
+			neighbours.set(dest, peers);
+			fields.delete(from);
+		}
 	}
 	const spreads = new Map<Node, Field[]>();
 	function definitions(node: Node): void {
@@ -329,6 +461,8 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 		) {
 			protect(checker.getTypeAtLocation(node.initializer), true);
 		}
+		if (isJsxSpreadAttribute(node))
+			protect(checker.getTypeAtLocation(node.expression), true);
 		if (isForInStatement(node))
 			protect(checker.getTypeAtLocation(node.expression));
 		if (
@@ -395,6 +529,41 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 						/^(Readonly)?(Array|Map|Set|WeakMap|WeakSet)(Constructor)?$/.test(
 							decl.parent.name.text
 						));
+				// Collection methods can hand each row to a callback whose
+				// implementation is outside this program, including Object.keys.
+				const callback = node.arguments?.[0];
+				if (
+					collection &&
+					callback &&
+					isPropertyAccessExpression(node.expression) &&
+					/^(map|flatMap|filter|forEach|find|findIndex|some|every|sort|reduce|reduceRight|groupBy)$/.test(
+						node.expression.name.text
+					) &&
+					!isArrowFunction(callback) &&
+					!isFunctionExpression(callback)
+				) {
+					const signatures = checker.getSignaturesOfType(
+						checker.getTypeAtLocation(callback),
+						SignatureKind.Call
+					);
+					if (
+						!signatures.length ||
+						signatures.some(s => {
+							const fn = s.declaration?.resolve();
+							return (
+								!fn ||
+								!local.has(fn.getSourceFile()) ||
+								!('body' in fn && fn.body)
+							);
+						})
+					)
+						protect(
+							checker.getTypeAtLocation(
+								node.expression.expression
+							),
+							true
+						);
+				}
 				if (!collection) {
 					for (const arg of node.arguments ?? [])
 						protect(checker.getTypeAtLocation(arg), true);
@@ -415,6 +584,48 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 		node.forEachChild(references);
 	}
 	for (const src of sources) src.forEachChild(definitions);
+	// A spread with an override is a new declaration of the same key.
+	// Follow chains of copies regardless of the ordering of source files.
+	let changed = true;
+	while (changed) {
+		changed = false;
+		for (const copy of copies) {
+			const inputs = copy.properties
+				.filter(isSpreadAssignment)
+				.map(p => checker.getTypeAtLocation(p.expression));
+			for (const p of copy.properties) {
+				if (
+					!isPropertyAssignment(p) &&
+					!isShorthandPropertyAssignment(p)
+				)
+					continue;
+				if (!isIdentifier(p.name) && !isStringLiteral(p.name)) continue;
+				const key = p.name.text;
+				if (!keys.has(key)) continue;
+				for (const input of inputs) {
+					const f = property(input, key);
+					if (!f || !inferred.has(f)) continue;
+					const other = declarations.get(p);
+					if (other) {
+						if (f !== other) {
+							other.blocked = true;
+							f.blocked = true;
+						}
+						continue;
+					}
+					declarations.set(p, f);
+					f.sites.add(p.name);
+					f.writes++;
+					reserve(f, checker.getTypeAtLocation(copy));
+					changed = true;
+				}
+			}
+		}
+	}
+	// Independently inferred layouts can coexist after object spread.
+	// A colliding short name would silently overwrite a field even when
+	// the original properties happen to have identical types.
+	for (const copy of copies) connect(checker.getTypeAtLocation(copy));
 	// A spread from a differently typed producer needs a conversion at the
 	// copy, while spreads within one layout are already consistent.
 	for (const [expr, list] of spreads) {
@@ -430,10 +641,13 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 	}
 	for (const src of sources) src.forEachChild(references);
 	for (const f of fields) {
-		if (f.blocked || !f.writes) continue;
-		const short = Array.from(
-			'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ'
-		).find(k => !f.occupied.has(k));
+		if (
+			f.blocked ||
+			!f.writes ||
+			(inferred.has(f) && f.writes === f.sites.size)
+		)
+			continue;
+		const short = shorterName(f.key, f.occupied, f.sites);
 		if (short) {
 			f.occupied.add(short);
 			for (const set of neighbours.get(f) ?? []) set.add(short);
