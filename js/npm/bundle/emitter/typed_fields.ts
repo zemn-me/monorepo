@@ -902,6 +902,23 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 		names,
 		edits,
 		field: (s: TsSymbol) => identify(s)?.short,
+		rejectArguments(nodes: Expression[]) {
+			let changed = false;
+			for (const node of nodes) {
+				const type = checker.getContextualType(node);
+				if (!type) continue;
+				for (const p of checker.getPropertiesOfType(
+					checker.getNonNullableType(type)
+				)) {
+					const field = identify(p);
+					if (!field?.short) continue;
+					field.short = undefined;
+					changed = true;
+				}
+			}
+			if (changed) rebuild();
+			return changed;
+		},
 		// A structural incompatibility can originate in an imported
 		// definition. Drop local definitions first so unrelated reads in
 		// a component don't veto a model used throughout the site.

@@ -12,6 +12,8 @@ import {
 import { SourceMapConsumer, SourceMapGenerator } from 'source-map';
 import {
 	type CallExpression,
+	type Expression,
+	getTokenAtPosition,
 	type Identifier,
 	isArrayLiteralExpression,
 	isArrowFunction,
@@ -657,15 +659,28 @@ function renameField(
 	];
 }
 
-// Test the proposed layout with TypeScript before composing it with the
-// ordinary untyped minimizations. A structural assignment may carry a row
-// between two unrelated symbols, even without an explicit property read.
 // A method name and its inserted JSDoc can start at the same byte.
 // Replace the original name first so the edit cannot cut into the comment.
 function reverseSourceOrder([a, ae]: Edit, [b, be]: Edit) {
 	return b - a || be - ae;
 }
 
+function originalOffset(offset: number, edits: Edit[]) {
+	for (const [start, end, replacement] of edits) {
+		if (offset < start) break;
+		// A position inside a replacement belongs to the start of
+		// the original token, even when that token was longer.
+		offset =
+			offset < start + replacement.length
+				? start
+				: offset - replacement.length + end - start;
+	}
+	return offset;
+}
+
+// Test the proposed layout with TypeScript before composing it with the
+// ordinary untyped minimizations. A structural assignment may carry a row
+// between two unrelated symbols, even without an explicit property read.
 function validationLayer(typed: ReturnType<typeof typedFields>) {
 	const byFile = new Map<SourceFile, Edit[]>();
 	for (const [src, list] of typed.edits) byFile.set(src, [...list]);
@@ -675,12 +690,14 @@ function validationLayer(typed: ReturnType<typeof typedFields>) {
 		edits.push(renameField(node, name, source));
 		byFile.set(source, edits);
 	}
-	return [...byFile].map(([source, edits]): [string, string] => {
+	const layer = [...byFile].map(([source, edits]): [string, string] => {
 		let text = source.text;
 		for (const [a, b, value] of edits.sort(reverseSourceOrder))
 			text = text.slice(0, a) + value + text.slice(b);
+		edits.reverse();
 		return [source.fileName, text];
 	});
+	return { layer, byFile };
 }
 
 function annotate(
@@ -811,15 +828,7 @@ async function originalMap(
 				mapping.originalLine - 1,
 				mapping.originalColumn
 			);
-			for (const [start, end, replacement] of edits) {
-				if (offset < start) break;
-				// A position inside a replacement belongs to the start of
-				// the original token, even when that token was longer.
-				offset =
-					offset < start + replacement.length
-						? start
-						: offset - replacement.length + end - start;
-			}
+			offset = originalOffset(offset, edits);
 			const { line, character } =
 				source.getLineAndCharacterOfPosition(offset);
 			generator.addMapping({
@@ -958,10 +967,12 @@ export async function compile(
 			for (const [id, adapter] of matches) known.set(id, adapter);
 		}
 		const typed = remix ? typedFields(sources, checker) : undefined;
-		for (let round = 0; typed?.names.size; round++) {
+		let triedContext = false;
+		for (let round = 0; typed?.names.size; ) {
+			const { layer: validationFiles, byFile } = validationLayer(typed);
 			const validation = api.createSnapshot({
 				createPrograms,
-				fileSystem: createFileSystemLayer(validationLayer(typed)),
+				fileSystem: createFileSystemLayer(validationFiles),
 			});
 			const [candidate] = validation.operation.createdPrograms;
 			const errors = [
@@ -977,7 +988,38 @@ export async function compile(
 				typed.field = () => undefined;
 				break;
 			}
+			// Before invalidating imported declarations, try the contextual
+			// type of the failing argument. Revalidate after every rollback.
+			if (round === 1 && !triedContext) {
+				triedContext = true;
+				const argumentsToCheck: Expression[] = [];
+				for (const error of errors) {
+					const source = sources.find(
+						s => s.fileName === error.fileName
+					);
+					if (!source) continue;
+					const position = originalOffset(
+						error.pos,
+						byFile.get(source) ?? []
+					);
+					for (
+						let n = getTokenAtPosition(source, position);
+						n.parent;
+						n = n.parent
+					) {
+						if (isCallExpression(n.parent)) {
+							const arg = n.parent.arguments.find(a => a === n);
+							if (arg) {
+								argumentsToCheck.push(arg);
+								break;
+							}
+						}
+					}
+				}
+				if (typed.rejectArguments(argumentsToCheck)) continue;
+			}
 			typed.reject(files, round > 0, round > 1);
+			round++;
 		}
 		// Type-only keys participate in validation but generate no runtime
 		// edits, source-map shifts or reserved JavaScript property names.

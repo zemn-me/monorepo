@@ -1538,3 +1538,33 @@ test('anonymous parameter layouts reach earlier array insertions and spread prod
 	);
 	assert.deepEqual(mod.result, [11, 15, 3, 7, 19]);
 });
+
+test('a mismatched imported argument rolls back its model without disabling sibling layouts', async () => {
+	const model = join(dir, 'peer-layouts.ts'),
+		view = join(dir, 'peer-view.ts');
+	writeFileSync(
+		model,
+		`
+ export interface Option{languageName:string}
+ export const defaultOption:Option={languageName:"default"};
+ export function readOption(option:Option){return option.languageName}
+ export interface Row{rowDescription:string}
+ export const rows:Row[]=[{rowDescription:"keep short"}];
+ `
+	);
+	writeFileSync(
+		view,
+		`
+ import {readOption,rows} from './peer-layouts.js';
+ class Legacy{languageName="legacy"}
+ const legacy=new Legacy();
+ export const result=[rows.map(row=>row.rowDescription),readOption(legacy)];
+ `
+	);
+	await compile([model, view], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/peer-layouts.js'), 'utf8');
+	assert.match(js, /\.languageName/);
+	assert.doesNotMatch(js, /rowDescription: "keep short"/);
+	const consumer = readFileSync(join(dir, 'modules/peer-view.js'), 'utf8');
+	assert.doesNotMatch(consumer, /\.rowDescription/);
+});
