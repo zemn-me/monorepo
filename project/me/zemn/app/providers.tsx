@@ -47,7 +47,7 @@ export function Providers({ children }: ProviderProps) {
 						dehydrateOptions: {
 							shouldDehydrateQuery: query =>
 								query.state.status === 'success' &&
-								// SSR-hydrated journal reads may have no observer metadata yet.
+								// Keep journal content in memory only, including route preloads.
 								query.queryKey[1] !== '/journal' &&
 								query.meta?.['persist'] !== false,
 						},

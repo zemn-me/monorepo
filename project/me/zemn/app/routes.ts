@@ -17,7 +17,6 @@ export default [
 		file: 'experiments/space_junk/snapshot.js',
 	},
 
-	{ path: 'auth/session', file: 'auth-session.js' },
 	{
 		path: 'experiments/red-alert',
 		file: 'experiments/vanilla_conquer/red_alert.js',

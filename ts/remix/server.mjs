@@ -12,7 +12,6 @@ const cacheHeaders = new Set([
 	'accept',
 	'origin',
 	'authorization',
-	'cookie',
 ]);
 
 export function protectCache(request, response) {
@@ -23,11 +22,8 @@ export function protectCache(request, response) {
 		.split(',')
 		.map(value => value.trim())
 		.filter(Boolean);
-	if (!vary.includes('*')) {
-		for (const header of ['Cookie', 'Authorization'])
-			if (!vary.includes(header.toLowerCase()))
-				headers.append('vary', header);
-	}
+	if (!vary.includes('*') && !vary.includes('authorization'))
+		headers.append('vary', 'Authorization');
 	if (
 		!['GET', 'HEAD'].includes(request.method) ||
 		request.headers.has('authorization') ||
@@ -49,6 +45,9 @@ export function protectCache(request, response) {
 export function createApp(build, prerendered, directory) {
 	const render = createRequestHandler(build, 'production');
 	return async request => {
+		// Strip cookies before either snapshot selection or route dispatch, even
+		// on direct requests that didn't pass through CloudFront.
+		request.headers.delete('cookie');
 		const url = new URL(request.url);
 		const file = Object.hasOwn(prerendered, url.pathname)
 			? prerendered[url.pathname]
@@ -58,8 +57,7 @@ export function createApp(build, prerendered, directory) {
 			file &&
 			!url.search &&
 			['GET', 'HEAD'].includes(request.method) &&
-			!request.headers.has('authorization') &&
-			!request.headers.has('cookie')
+			!request.headers.has('authorization')
 		) {
 			return new Response(
 				request.method === 'HEAD'
@@ -71,7 +69,7 @@ export function createApp(build, prerendered, directory) {
 							? 'text/x-script; charset=utf-8'
 							: 'text/html; charset=utf-8',
 						'cache-control': publicCache,
-						vary: 'Cookie, Authorization',
+						vary: 'Authorization',
 					},
 				}
 			);

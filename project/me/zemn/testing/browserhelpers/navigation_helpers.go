@@ -128,8 +128,21 @@ return rays.length > 0 && [...rays].every(ray => ray.getTotalLength() <= 0.01);`
 			t.Fatal(err)
 		}
 		var ray selenium.WebElement
+		link := "nav[aria-label='Site navigation'] a[href='" + path + "']"
 		withNavigationPaused(func() {
-			checkLoading("nav[aria-label='Site navigation'] a[href='"+path+"']", path, `
+			// These routes have no data loader to pause. Check logo continuity
+			// across the click without waiting for a pending network request.
+			if path == "/" || path == "/experiments" {
+				ray, err = driver.FindElement(selenium.ByCSSSelector, pageLoadingSelector+" svg line")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := ClickElementWithRetry(driver, selenium.ByCSSSelector, link); err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			checkLoading(link, path, `
 const status = document.querySelector(arguments[0]);
 if (!status) return null;
 if (!status.checkVisibility({opacityProperty: true, visibilityProperty: true})) return 'loading status hidden';

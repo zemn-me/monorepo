@@ -8,7 +8,7 @@ import { type ReactNode, useEffect, useState } from 'react';
 import type { z } from 'zod';
 import style from '#root/project/me/zemn/components/InlineLogin/inline_login.module.css';
 import { ProgressCircle } from '#root/project/me/zemn/components/ProgressCircle/ProgressCircle.js';
-import { useSessionClaims } from '#root/project/me/zemn/hook/server_session.js';
+import { sessionClaims } from '#root/project/me/zemn/hook/session_claims.js';
 import {
 	type PosterIdentity,
 	usePosterDisplayName,
@@ -129,7 +129,7 @@ export function InlineLogin() {
 	const [fut_idToken, , fut_promptForLogin, sessionControls] =
 		useZemnMeAuth();
 
-	const claims = useSessionClaims(fut_idToken);
+	const claims = sessionClaims(fut_idToken);
 	const [actionError, setActionError] = useState<{
 		retry: () => Promise<void>;
 	}>();

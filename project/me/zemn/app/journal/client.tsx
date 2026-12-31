@@ -85,7 +85,7 @@ import { FootnotePreviews } from '#root/project/me/zemn/components/FootnotePrevi
 import Link from '#root/project/me/zemn/components/Link/index.js';
 import { ReadingLayout } from '#root/project/me/zemn/components/ReadingLayout/index.js';
 import { ZEMN_ME_API_BASE } from '#root/project/me/zemn/constants/constants.js';
-import { useSessionClaims } from '#root/project/me/zemn/hook/server_session.js';
+import { sessionClaims } from '#root/project/me/zemn/hook/session_claims.js';
 import {
 	useDeleteJournalEntry,
 	useGetJournal,
@@ -2311,7 +2311,7 @@ export function JournalReaderLayout() {
 		() => false,
 		() => false
 	);
-	const claims = useSessionClaims(idToken);
+	const claims = sessionClaims(idToken);
 	const isLoggedIn = claims !== undefined;
 	const owner = claims ? JSON.stringify([claims.iss, claims.sub]) : undefined;
 	const currentOwner = useRef(owner);

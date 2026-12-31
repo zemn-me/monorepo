@@ -1,21 +1,8 @@
 import '#root/project/me/zemn/app/browser_security.js';
 import '#root/ts/trusted_types/trusted_types.js';
 import '@fortawesome/fontawesome-svg-core/styles.css';
-import {
-	data,
-	Links,
-	type LoaderFunctionArgs,
-	Outlet,
-	Scripts,
-	ScrollRestoration,
-	useRouteLoaderData,
-} from 'react-router';
+import { Links, Outlet, Scripts, ScrollRestoration } from 'react-router';
 import { recoverFailedNavigation } from '#root/project/me/zemn/app/navigation_failure.js';
-import { ServerSessionProvider } from '#root/project/me/zemn/hook/server_session.js';
-import {
-	privateHeaders,
-	readSession,
-} from '#root/project/me/zemn/hook/session.server.js';
 import { DocumentMeta, useDocumentMetadata } from '#root/ts/remix/metadata.js';
 
 export { ErrorBoundary } from '#root/ts/remix/error.js';
@@ -92,55 +79,40 @@ const csp = {
 
 export const clientMiddleware = [recoverFailedNavigation];
 
-export const headers = () => privateHeaders;
-
-export async function loader({ request }: LoaderFunctionArgs) {
-	const verified = await readSession(request);
-	return data(
-		{ session: verified?.session ?? null },
-		{ headers: privateHeaders }
-	);
-}
-
 export function Layout({ children }: Props) {
-	const initial = useRouteLoaderData<typeof loader>('root');
 	const { title } = useDocumentMetadata().metadata;
 	return (
-		<>
-			<ServerSessionProvider session={initial?.session ?? null}>
-				<Providers>
-					<html
-						data-print-title={
-							typeof title === 'string' ? title : title?.default
-						}
-						style={{ fontFamily: '"IBM Plex Mono", monospace' }}
-					>
-						<head>
-							<DocumentMeta />
-							<Links />
-							<link
-								href="/icon.svg"
-								rel="icon"
-								type="image/svg+xml"
-							/>
-							<link
-								href="/icon.svg"
-								rel="apple-touch-icon"
-								type="image/svg+xml"
-							/>
-							<HeaderTagsAppRouter cspPolicy={csp} />
-						</head>
-						<body style={{ fontFamily: 'Lora, serif' }}>
-							<ReactQueryDevtools initialIsOpen={false} />
-							<AnalyticsPageBeacon />
-							<CopyrightNotices>{children}</CopyrightNotices>
-							<ScrollRestoration />
-							<Scripts />
-						</body>
-					</html>
-				</Providers>
-			</ServerSessionProvider>
-		</>
+		<Providers>
+			<html
+				data-print-title={
+					typeof title === 'string' ? title : title?.default
+				}
+				style={{ fontFamily: '"IBM Plex Mono", monospace' }}
+			>
+				<head>
+					<DocumentMeta />
+					<Links />
+					<link
+						href="/icon.svg"
+						rel="icon"
+						type="image/svg+xml"
+					/>
+					<link
+						href="/icon.svg"
+						rel="apple-touch-icon"
+						type="image/svg+xml"
+					/>
+					<HeaderTagsAppRouter cspPolicy={csp} />
+				</head>
+				<body style={{ fontFamily: 'Lora, serif' }}>
+					<ReactQueryDevtools initialIsOpen={false} />
+					<AnalyticsPageBeacon />
+					<CopyrightNotices>{children}</CopyrightNotices>
+					<ScrollRestoration />
+					<Scripts />
+				</body>
+			</html>
+		</Providers>
 	);
 }
 

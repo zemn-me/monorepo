@@ -25,15 +25,15 @@ from prerendering. For new backend-driven pages, exclude their paths too.
 Runtime responses default to `private, no-store`. Public loaders can opt in
 with `Cache-Control: public, max-age=0, s-maxage=300,
 stale-while-revalidate=86400`; document routes must propagate their loader's
-headers through the route `headers` export. Cookie/Authorization requests,
-Set-Cookie responses, mutations, errors, and responses varying on headers
-outside the CDN cache key always bypass shared caching. CloudFront forwards
-all query parameters (including React Router's `_routes`), cookies and
-Authorization, and keys cached responses accordingly.
+headers through the route `headers` export. Requests with
+Authorization, Set-Cookie responses, mutations, errors, and responses varying
+on headers outside the CDN cache key bypass shared caching. CloudFront keys
+on all query parameters (including React Router's `_routes`) and Authorization.
+It ignores cookies, and the site handler strips them before routing.
 
-The journal wiki still fetches authenticated data in the browser. Server-side
-wiki data loading will need an explicit authentication handoff; enabling SSR
-does not expose private journal data or move tokens into server storage.
+The browser restores credentials from the persisted React Query cache and
+sends Authorization directly to the API. Journal and wiki content stays in
+memory and loads after hydration. The first document contains no private data.
 
 The Lambda adapter buffers HTML and loader responses within Lambda's 6 MB
 response limit and the HTTP API's 29-second integration timeout. Large media

@@ -6,7 +6,6 @@ load("//ts:rules.bzl", "jest_test", "ts_project")
 ts_project(
     name = "app",
     srcs = [
-        "auth-session.ts",
         "browser_security.ts",
         "eeg.tsx",
         "glade-layout.tsx",
@@ -78,7 +77,6 @@ bazel_lint(
 filegroup(
     name = "all_ts_srcs",
     srcs = [
-        "auth-session.ts",
         "browser_security.ts",
         "eeg.tsx",
         "glade-layout.tsx",
