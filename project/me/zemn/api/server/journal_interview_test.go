@@ -124,7 +124,7 @@ func TestJournalInterview(t *testing.T) {
 	}
 	call = journalMCPCaller(t, journalMCPTestSession(t, s, fresh["access_token"].(string)))
 	call("append_interview_turn", gap, &receipt)
-	if !call("set_interview_turn_time", interviewTurnTime{ID: id, Number: 3, ModelTime: time.Now().Add(2*time.Minute)}, nil).IsError {
+	if !call("set_interview_turn_time", interviewTurnTime{ID: id, Number: 3, ModelTime: time.Now().Add(2 * time.Minute)}, nil).IsError {
 		t.Fatal("accepted time later than receipt")
 	}
 	var newInterview interviewReceipt
@@ -137,6 +137,26 @@ func TestJournalInterview(t *testing.T) {
 	if newInterview.ID == id || newInterview.NextTurn != 2 {
 		t.Fatal("reused prior interview")
 	}
+	fix := &JournalLocation{Latitude: 50.7, Longitude: -3.1, AccuracyMeters: 15, CapturedAt: time.Now().Add(-time.Hour).UTC().Truncate(time.Second)}
+	if !call("set_interview_place", map[string]any{"id": newInterview.ID, "location": map[string]any{"latitude": 50.7, "longitude": -3.1, "accuracyMeters": 15, "capturedAt": invalidOffset}}, nil).IsError {
+		t.Fatal("accepted an unencodable location capture time")
+	}
+	located := interviewPlace{ID: newInterview.ID, Location: fix}
+	call("set_interview_place", located, &saved)
+	call("set_interview_place", located, &saved)
+	changed := *fix
+	changed.Latitude++
+	if !call("set_interview_place", interviewPlace{ID: newInterview.ID, Location: &changed}, nil).IsError {
+		t.Fatal("changed historical fix")
+	}
+	var locatedEntry journalMCPEntry
+	call("get_journal_entry", journalMCPTranscriptArgs{ID: newInterview.ID}, &locatedEntry)
+	if !equalInterviewFix(locatedEntry.Location, fix) || !equalInterviewFix(locatedEntry.interviewRecord("test").Entry.Location, fix) {
+		t.Fatal("historical fix not exposed")
+	}
+	if len(locatedEntry.Conversation) != 1 || !equalInterviewModelTime(locatedEntry.Conversation[0].ModelTime, answer.ModelTime) {
+		t.Fatal("historical fix changed first turn original time")
+	}
 	var results journalMCPSearchResult
 	call("search_journal", map[string]any{"query": "bell"}, &results)
 	if len(results.Entries) != 1 || results.Entries[0].ID != id || !strings.Contains(results.Entries[0].Excerpt, "interviewer:") {
@@ -144,7 +164,7 @@ func TestJournalInterview(t *testing.T) {
 	}
 	var entry journalMCPEntry
 	call("get_journal_entry", journalMCPTranscriptArgs{ID: id}, &entry)
-	if entry.Title == nil || !strings.Contains(*entry.Title, place.Place) || entry.ClientID != client || len(entry.Transcript) != 0 || len(entry.Conversation) != 3 || entry.Conversation[0].interviewTurn != first || entry.Conversation[1].interviewTurn != answer.interviewTurn {
+	if entry.Place != place.Place || entry.Title == nil || !strings.Contains(*entry.Title, place.Place) || entry.ClientID != client || len(entry.Transcript) != 0 || len(entry.Conversation) != 3 || entry.Conversation[0].interviewTurn != first || entry.Conversation[1].interviewTurn != answer.interviewTurn {
 		t.Fatalf("conversation: %+v", entry)
 	}
 
@@ -162,6 +182,11 @@ func TestJournalInterview(t *testing.T) {
 		}
 	}
 
+	// Leave a separate interview unlocated so a conflicting #PLACE row cannot
+	// mask a missing original-grant authorisation check.
+	var unlocated interviewReceipt
+	call("start_interview", interviewTurn{Speaker: "user", Text: "Another day."}, &unlocated)
+
 	// Reconsenting allows the same client to reference history but never write into it.
 	again := func(client string) *mcp.ClientSession {
 		form := oauthTestCodeForScope(t, s, client, strings.Repeat("z", 43), testWriteScopes)
@@ -169,8 +194,11 @@ func TestJournalInterview(t *testing.T) {
 		return journalMCPTestSession(t, s, tokens["access_token"].(string))
 	}
 	reconnected := journalMCPCaller(t, again(client))
-	if !reconnected("set_interview_place", interviewPlace{ID: newInterview.ID, Place: "Elsewhere"}, nil).IsError {
+	if !reconnected("set_interview_place", interviewPlace{ID: unlocated.ID, Place: "Elsewhere"}, nil).IsError {
 		t.Fatal("new grant located an existing interview")
+	}
+	if !reconnected("set_interview_place", interviewPlace{ID: unlocated.ID, Location: fix}, nil).IsError {
+		t.Fatal("new grant supplied a historical fix")
 	}
 	if !reconnected("set_interview_turn_time", interviewTurnTime{ID: id, Number: 3, ModelTime: fill.ModelTime}, nil).IsError {
 		t.Fatal("new grant filled time")

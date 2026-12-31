@@ -55,7 +55,7 @@ func (s *Server) addInterviewTools(server *mcp.Server) {
 	}, s.setInterviewTurnTime)
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "set_interview_place", Annotations: &mcp.ToolAnnotations{DestructiveHint: ptr(false), IdempotentHint: true, OpenWorldHint: ptr(false)},
-		Description: "Fill a missing interview place once with a place confirmed by the speaker. Only the original grant may do this. Never infer a place from diary text.",
+		Description: "Fill missing interview location once with a place confirmed by the speaker or an authorised historical device fix captured at the interview. Only the original grant may do this. Never infer coordinates or place from diary text.",
 	}, s.setInterviewPlace)
 }
 
@@ -101,11 +101,11 @@ type interviewTurnTime struct {
 	ModelTime time.Time `json:"modelTime" jsonschema:"Original utterance time (RFC3339)"`
 }
 
-func validInterviewModelTime(t *time.Time, receipt time.Time) bool {
+func validInterviewTimestamp(t *time.Time, reference time.Time) bool {
 	if t == nil {
 		return true
 	}
-	if t.IsZero() || t.After(receipt.Add(time.Minute)) {
+	if t.IsZero() || t.After(reference.Add(time.Minute)) {
 		return false
 	}
 	// The JSON decoder accepts some offsets its encoder cannot emit.
@@ -138,7 +138,7 @@ func (s *Server) setInterviewTurnTime(ctx context.Context, _ *mcp.CallToolReques
 	if err != nil || attributevalue.UnmarshalMap(out.Item, &row) != nil || row.Writer != writer || row.Turn.Speaker == "" {
 		return nil, interviewTurnTime{}, errors.New("interview turn unavailable")
 	}
-	if !validInterviewModelTime(&args.ModelTime, row.SavedAt) {
+	if !validInterviewTimestamp(&args.ModelTime, row.SavedAt) {
 		return nil, interviewTurnTime{}, errors.New("invalid original utterance time")
 	}
 	if row.ModelTime != nil {
@@ -159,8 +159,23 @@ func (s *Server) setInterviewTurnTime(ctx context.Context, _ *mcp.CallToolReques
 }
 
 type interviewPlace struct {
-	ID    string `json:"id"`
-	Place string `json:"place"`
+	ID       string           `json:"id"`
+	Place    string           `json:"place,omitempty" jsonschema:"Place confirmed by the speaker"`
+	Location *JournalLocation `json:"location,omitempty" jsonschema:"Authorised device fix captured at the interview, not current location"`
+}
+
+func validInterviewFix(fix *JournalLocation) bool {
+	return fix != nil && fix.Latitude >= -90 && fix.Latitude <= 90 &&
+		fix.Longitude >= -180 && fix.Longitude <= 180 && fix.AccuracyMeters >= 0 &&
+		validInterviewTimestamp(&fix.CapturedAt, time.Now())
+}
+
+func equalInterviewFix(a, b *JournalLocation) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return a.Latitude == b.Latitude && a.Longitude == b.Longitude &&
+		a.AccuracyMeters == b.AccuracyMeters && a.CapturedAt.Equal(b.CapturedAt)
 }
 
 func validInterviewPlace(place string) bool {
@@ -174,7 +189,7 @@ func (s *Server) setInterviewPlace(ctx context.Context, _ *mcp.CallToolRequest, 
 	subject, err := journalSubject(ctx)
 	args.Place = strings.TrimSpace(args.Place)
 	id, parseErr := uuid.Parse(args.ID)
-	if !ok || err != nil || parseErr != nil || id.String() != args.ID || args.Place == "" || !validInterviewPlace(args.Place) {
+	if !ok || err != nil || parseErr != nil || id.String() != args.ID || (args.Place == "" && args.Location == nil) || !validInterviewPlace(args.Place) || (args.Location != nil && !validInterviewFix(args.Location)) {
 		return nil, interviewPlace{}, errors.New("expected an authorised interview and a place")
 	}
 	first, err := s.ddb.GetItem(ctx, &dynamodb.GetItemInput{
@@ -184,7 +199,7 @@ func (s *Server) setInterviewPlace(ctx context.Context, _ *mcp.CallToolRequest, 
 	if err != nil || attributevalue.UnmarshalMap(first.Item, &row) != nil || row.Writer != writer || row.Place != "" || row.Location != nil {
 		return nil, interviewPlace{}, errors.New("interview unavailable or already located")
 	}
-	item, err := attributevalue.MarshalMap(storedInterviewTurn{ConversationID: args.ID, Writer: writer, Place: args.Place})
+	item, err := attributevalue.MarshalMap(storedInterviewTurn{ConversationID: args.ID, Writer: writer, Place: args.Place, Location: args.Location})
 	if err != nil {
 		return nil, interviewPlace{}, errInterviewStorage
 	}
@@ -243,7 +258,7 @@ func (s *Server) startInterview(ctx context.Context, _ *mcp.CallToolRequest, fir
 	}
 	if fix := first.Location; fix != nil {
 		age := time.Since(fix.CapturedAt)
-		if fix.Latitude < -90 || fix.Latitude > 90 || fix.Longitude < -180 || fix.Longitude > 180 || fix.AccuracyMeters < 0 || age < -time.Minute || age > 15*time.Minute {
+		if !validInterviewFix(fix) || age > 15*time.Minute {
 			return nil, interviewReceipt{}, errors.New("expected a valid current location fix")
 		}
 	}
@@ -271,7 +286,7 @@ func (s *Server) writeInterviewTurn(ctx context.Context, args interviewAppend, s
 	if (args.Speaker != "user" && args.Speaker != "interviewer") || strings.TrimSpace(args.Text) == "" || len(args.Text) > 16*1024 {
 		return nil, empty, errors.New("expected user or interviewer and a nonblank turn up to 16 KiB")
 	}
-	if !validInterviewModelTime(args.ModelTime, time.Now()) {
+	if !validInterviewTimestamp(args.ModelTime, time.Now()) {
 		return nil, empty, errors.New("invalid original utterance time")
 	}
 	key := func(number int) map[string]types.AttributeValue {
@@ -310,7 +325,8 @@ func (s *Server) putInterviewRow(ctx context.Context, item map[string]types.Attr
 		var original, requested storedInterviewTurn
 		if attributevalue.UnmarshalMap(conflict.Item, &original) != nil || attributevalue.UnmarshalMap(item, &requested) != nil ||
 			original.Writer != requested.Writer || original.Turn != requested.Turn || original.Place != requested.Place ||
-			original.TimeTurn != requested.TimeTurn || !equalInterviewModelTime(original.ModelTime, requested.ModelTime) {
+			original.TimeTurn != requested.TimeTurn || !equalInterviewModelTime(original.ModelTime, requested.ModelTime) ||
+			!equalInterviewFix(original.Location, requested.Location) {
 			return errors.New("saved interview data cannot be changed")
 		}
 	} else if err != nil {
@@ -353,12 +369,17 @@ func (s *Server) queryInterviews(ctx context.Context, subject, id, client string
 			}
 			entry, found := results[row.ConversationID]
 			if row.Turn.Speaker == "" {
-				if found && row.TimeTurn > 0 && row.TimeTurn == len(entry.Conversation) && entry.Conversation[row.TimeTurn-1].ModelTime == nil {
-					entry.Conversation[row.TimeTurn-1].ModelTime = row.ModelTime
-					results[row.ConversationID] = entry
-				}
-				if found && row.Place != "" {
-					entry.Title = ptr("Interview · " + row.Place)
+				if found {
+					if row.TimeTurn > 0 && row.TimeTurn == len(entry.Conversation) && entry.Conversation[row.TimeTurn-1].ModelTime == nil {
+						entry.Conversation[row.TimeTurn-1].ModelTime = row.ModelTime
+					}
+					if row.Place != "" {
+						entry.Title = ptr("Interview · " + row.Place)
+						entry.Place = row.Place
+					}
+					if row.Location != nil {
+						entry.Location = row.Location
+					}
 					results[row.ConversationID] = entry
 				}
 				continue
@@ -372,7 +393,7 @@ func (s *Server) queryInterviews(ctx context.Context, subject, id, client string
 				if row.Place != "" {
 					title += " · " + row.Place
 				}
-				entry = journalMCPEntry{ID: row.ConversationID, Title: &title, RecordedAt: row.SavedAt, TimeZone: zone, ClientID: row.Writer.ClientID, Transcript: []JournalTranscriptSegment{}, Location: row.Location}
+				entry = journalMCPEntry{ID: row.ConversationID, Title: &title, RecordedAt: row.SavedAt, TimeZone: zone, ClientID: row.Writer.ClientID, Transcript: []JournalTranscriptSegment{}, Location: row.Location, Place: row.Place}
 			}
 			entry.Conversation = append(entry.Conversation, recordedInterviewTurn{interviewTurn: row.Turn, SavedAt: row.SavedAt, ModelTime: row.ModelTime})
 			results[entry.ID] = entry
