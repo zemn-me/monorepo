@@ -111,7 +111,9 @@ impl Graph {
         let path = string(&input["path"])?;
         let imports = list(&input["imports"])?;
         // Flat synthetic filenames make resolution independent of the Bazel sandbox.
-        for item in parse(&src)?.body.into_iter().rev() {
+        // Register peers in source order so their initializers run in order.
+        let mut replacements = Vec::new();
+        for item in parse(&src)?.body {
             let ModuleItem::ModuleDecl(decl) = item else {
                 continue;
             };
@@ -152,7 +154,11 @@ impl Graph {
                     .ok_or_else(|| format!("Missing module {dest}"))?
                     .clone()
             };
-            src.replace_range(range(spec.span), &format!("\"./{target}\""));
+            replacements.push((range(spec.span), target));
+        }
+        // Apply edits from the end to keep SWC's byte offsets valid.
+        for (span, target) in replacements.into_iter().rev() {
+            src.replace_range(span, &format!("\"./{target}\""));
         }
         Ok(src)
     }
@@ -328,7 +334,10 @@ fn read(path: &Path) -> Result<Value> {
 }
 
 fn restore(link: Value, compiled: &Path) -> Result<Value> {
-    if link["entries"].as_object().is_some_and(|entries| entries.is_empty()) {
+    if link["entries"]
+        .as_object()
+        .is_some_and(|entries| entries.is_empty())
+    {
         return Ok(json!({"entries":{}, "code":"", "map":{"sources":[]}}));
     }
     let count = link["exports"].as_u64().ok_or("Missing export count")? as usize;
@@ -384,6 +393,24 @@ mod tests {
         assert!(output.contains("export const  v1="));
         assert!(output.contains("export {v1 as v0}"));
         assert!(restore_exports("let a=1;".to_owned(), 1).is_err());
+    }
+
+    #[test]
+    fn external_imports_keep_initialization_order() {
+        let mut graph = Graph::default();
+        let input = json!({"path":"app.ts","imports":[
+            {"specifier":"polyfill","path":"polyfill","external":true},
+            {"specifier":"consumer","path":"consumer","external":true}
+        ]});
+        let rewritten = graph
+            .rewrite(&input, "import 'polyfill'; import 'consumer';".to_owned())
+            .unwrap();
+        graph.add_peers().unwrap();
+        assert_eq!(rewritten, r#"import "./peer0.js"; import "./peer1.js";"#);
+        assert_eq!(
+            graph.prefix,
+            "import * as __peer0 from \"polyfill\";\nimport * as __peer1 from \"consumer\";\n"
+        );
     }
 
     #[test]
