@@ -1568,3 +1568,32 @@ test('a mismatched imported argument rolls back its model without disabling sibl
 	const consumer = readFileSync(join(dir, 'modules/peer-view.js'), 'utf8');
 	assert.doesNotMatch(consumer, /\.rowDescription/);
 });
+
+test('late field writes link replacements and protect values observed by setters', async () => {
+	const path = join(dir, 'assignment-flow.ts');
+	writeFileSync(
+		path,
+		`
+ function run(){
+ const box={currentValue:{measurementValue:1}};
+ box.currentValue={measurementValue:2};
+ const alias=box.currentValue;
+ const state:{readings?:{privateReading:number}[]}={};
+ (state.readings??=[]).push({privateReading:3});
+ let sent='';
+ const sink={set payload(item:{publicKey:string}){sent=JSON.stringify(item)}};
+ const value={publicKey:'red'};
+ sink.payload=value;
+ return [alias.measurementValue,state.readings[0]!.privateReading,value.publicKey,sent];
+ }
+ export const result=run();
+ `
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/assignment-flow.js'), 'utf8');
+	assert.doesNotMatch(js, /\.measurementValue|\.privateReading/);
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.deepEqual(mod.result, [2, 3, 'red', '{"publicKey":"red"}']);
+});

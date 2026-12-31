@@ -1145,6 +1145,7 @@ export function recordNames(
 		else if (method === 'find' || method === 'findLast')
 			uses.set(call, row);
 	}
+	const assigned = new Set<Key>();
 	// Map.size can grow here: each step follows one strictly enclosing
 	// access (box.item.value). These projections must exist before
 	// assignments, call arguments and returns consume their values.
@@ -1161,6 +1162,33 @@ export function recordNames(
 				isArray(receiver)
 			) {
 				// Truncation changes which rows survive, never their layout.
+				uses.delete(expr);
+				continue;
+			}
+			// The RHS becomes a producer of this field, even when
+			// a short-circuit assignment sometimes retains its old value.
+			const key = accessKey(receiver, true);
+			const assignment = p.parent;
+			if (
+				key &&
+				!(key.text in Object.prototype) &&
+				isBinaryExpression(assignment) &&
+				assignment.left === p &&
+				(assignment.operatorToken.kind === SyntaxKind.EqualsToken ||
+					assignment.operatorToken.kind ===
+						SyntaxKind.QuestionQuestionEqualsToken ||
+					assignment.operatorToken.kind ===
+						SyntaxKind.BarBarEqualsToken ||
+					assignment.operatorToken.kind ===
+						SyntaxKind.AmpersandAmpersandEqualsToken) &&
+				!isArray(receiver)
+			) {
+				const field = member(container, key.text);
+				assigned.add(key);
+				container.root.reads.push(key);
+				inputs.push([field, assignment.right]);
+				if (assignment.parent.kind !== SyntaxKind.ExpressionStatement)
+					uses.set(assignment, field);
 				uses.delete(expr);
 				continue;
 			}
@@ -1400,6 +1428,34 @@ export function recordNames(
 						changed = true;
 					}
 				}
+			// A write to an accessor can execute arbitrary code. If
+			// no local object supplies the receiver, the value can also
+			// escape through an external setter or a proxy.
+			if (!changed)
+				for (const [root, fields] of byParent) {
+					if (root.open) continue;
+					for (const write of root.reads) {
+						if (!assigned.has(write)) continue;
+						if (
+							!root.objects.length ||
+							root.objects.some(obj =>
+								obj.properties.some(
+									p =>
+										isSetAccessorDeclaration(p) &&
+										(isIdentifier(p.name) ||
+											isStringLiteral(p.name)) &&
+										p.name.text === write.text
+								)
+							)
+						) {
+							const value = fields.get(write.text);
+							if (value && !value.root.open) {
+								value.root.open = true;
+								changed = true;
+							}
+						}
+					}
+				}
 			// Wait for nested receiver aliases to settle before checking
 			// dispatch. A missing implementation earlier can be temporary.
 			if (!changed)
@@ -1410,6 +1466,9 @@ export function recordNames(
 						independent(obj, key.text)
 					);
 					if (
+						root.reads.some(
+							n => assigned.has(n) && n.text === key.text
+						) ||
 						!implementations.includes(true) ||
 						implementations.includes(false) ||
 						key.text in Object.prototype
