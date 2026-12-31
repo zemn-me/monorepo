@@ -1,107 +1,120 @@
-import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 
-import type { Metafile, Plugin } from 'esbuild';
+import { type BuildOptions, build, type Plugin } from 'esbuild';
 
-interface Output {
-	code: string;
-	entries: Record<string, string>;
-	map: { sources: string[] };
+interface Manifest {
+	modules: Record<string, string>;
+	properties: string[];
+	leaves: string[];
 }
 
-// Bazel rootpaths are relative to the tool's runfiles, which may differ
-// from the working directory containing the application being compiled.
-function toolPath(name: 'CLOSURE_COMPILER' | 'CLOSURE_HARNESS') {
-	const path = process.env[name];
-	if (!path) throw new Error('Missing Bazel tool path ' + name);
-	return resolve(fileURLToPath(new URL('../../../', import.meta.url)), path);
+export function annotations(directory: string): Manifest {
+	return JSON.parse(readFileSync(join(directory, 'manifest.json'), 'utf8'));
 }
 
-function runHarness(request: unknown): Output {
-	const compiler = toolPath('CLOSURE_COMPILER');
-	const harness = toolPath('CLOSURE_HARNESS');
-	const dir = mkdtempSync(join(tmpdir(), 'closure-'));
-	try {
-		return JSON.parse(
-			execFileSync(harness, [compiler, dir], {
-				input: JSON.stringify(request),
-				encoding: 'utf8',
-				maxBuffer: 64 * 1024 * 1024,
-			})
-		);
-	} finally {
-		rmSync(dir, { recursive: true, force: true });
-	}
-}
-
-function closureModules(
-	meta: Metafile,
-	alias: Record<string, string>,
-	emitted: Map<string, string>,
-	properties: Set<string>
+// Only pass paths and graph metadata across the action boundary. The Rust
+// adapter reads each JS/map pair directly from the annotation tree.
+export async function writeGraph(
+	directory: string,
+	out: string,
+	options: BuildOptions,
+	remix = false
 ) {
-	const modules = Object.entries(meta.inputs).map(([path, info]) => {
-		const text = emitted.get(resolve(path));
-		if (!text) throw new Error('Missing typed module ' + path);
-		const marker = '//# sourceMappingURL=data:application/json;base64,';
-		const offset = text.lastIndexOf(marker);
-		if (offset < 0) throw new Error('Missing inline map for ' + path);
-		const map = JSON.parse(
-			Buffer.from(text.slice(offset + marker.length), 'base64').toString()
+	const { modules, properties, leaves } = annotations(directory);
+	const paths = new Map<string, string>();
+	for (const [source, name] of Object.entries(modules)) {
+		paths.set(resolve(source), name);
+		paths.set(resolve(name), name);
+	}
+	function lookup(path: string) {
+		const name = paths.get(resolve(path));
+		if (!name) throw new Error('Missing annotated module ' + path);
+		return name;
+	}
+	const candidates = remix ? leaves : options.entryPoints;
+	if (!candidates?.length) {
+		writeFileSync(
+			out,
+			JSON.stringify({ modules: [], entries: [], properties: [] })
 		);
-		// The emitter uses source basenames. The harness flattens module paths.
-		map.sources = map.sources.map((source: string) =>
-			join(path, '..', source)
+		return;
+	}
+	const { metafile } = await build({
+		...options,
+		entryPoints: candidates,
+		write: false,
+		metafile: true,
+		sourcemap: false,
+		plugins: [
+			{
+				name: 'annotated-js',
+				setup(builder) {
+					builder.onLoad({ filter: /\.[jt]sx?$/ }, ({ path }) => ({
+						contents: readFileSync(
+							join(directory, 'modules', lookup(path))
+						),
+						loader: 'js',
+					}));
+				},
+			},
+		],
+	});
+	const entries = Object.values(metafile.outputs).filter(item => {
+		if (!item.entryPoint) return false;
+		return (
+			!remix ||
+			(item.exports.length &&
+				!metafile.inputs[item.entryPoint]?.imports.length)
 		);
-		const imports = info.imports.map(item => ({
-			...item,
-			specifier:
-				item.original ??
-				Object.keys(alias).find(key => alias[key] === item.path) ??
-				item.path,
-		}));
-		return {
+	});
+	const selected = new Set(entries.map(item => item.entryPoint));
+	const inputs = Object.entries(metafile.inputs)
+		.filter(([path]) => !remix || selected.has(path))
+		.map(([path, info]) => ({
 			path,
-			src: text.slice(0, offset),
-			source_map: JSON.stringify(map),
-			imports,
-		};
-	});
-	const output = runHarness({
-		modules,
-		properties: [...properties],
-		entries: Object.values(meta.outputs).filter(item => item.entryPoint),
-	});
-	output.map.sources = output.map.sources.map(source => resolve(source));
-	const contents =
-		output.code +
-		'\n//# sourceMappingURL=data:application/json;base64,' +
-		Buffer.from(JSON.stringify(output.map)).toString('base64');
+			file: lookup(path),
+			imports: info.imports.map(item => ({
+				...item,
+				specifier:
+					item.original ??
+					Object.keys(options.alias ?? {}).find(
+						key => options.alias?.[key] === item.path
+					) ??
+					item.path,
+			})),
+		}));
+	writeFileSync(
+		out,
+		JSON.stringify({
+			modules: inputs,
+			properties,
+			entries: entries.map(({ entryPoint, exports }) => ({
+				entryPoint,
+				exports,
+			})),
+		})
+	);
+}
+
+export function closurePlugin(file: string) {
+	const output: {
+		code: string;
+		entries: Record<string, string>;
+		map: { sources: string[] };
+	} = JSON.parse(readFileSync(file, 'utf8'));
 	const entries = new Map(
 		Object.entries(output.entries).map(([path, code]) => [
 			resolve(path),
 			code,
 		])
 	);
-	return { entries, contents };
-}
-
-export function closurePlugin(
-	meta: Metafile,
-	alias: Record<string, string>,
-	emitted: Map<string, string>,
-	properties: Set<string>
-): Plugin {
-	const { entries, contents } = closureModules(
-		meta,
-		alias,
-		emitted,
-		properties
-	);
-	return {
+	output.map.sources = output.map.sources.map(source => resolve(source));
+	const contents =
+		output.code +
+		'\n//# sourceMappingURL=data:application/json;base64,' +
+		Buffer.from(JSON.stringify(output.map)).toString('base64');
+	const plugin: Plugin = {
 		name: 'closure-advanced',
 		setup(builder) {
 			builder.onResolve({ filter: /^closure:compiled$/ }, () => ({
@@ -119,4 +132,5 @@ export function closurePlugin(
 			});
 		},
 	};
+	return { plugin, entryPoints: [...entries.keys()] };
 }

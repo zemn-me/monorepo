@@ -1,4 +1,13 @@
-import { basename, resolve } from 'node:path';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import {
+	basename,
+	dirname,
+	isAbsolute,
+	join,
+	relative,
+	resolve,
+	sep,
+} from 'node:path';
 
 import { SourceMapConsumer, SourceMapGenerator } from 'source-map';
 import {
@@ -671,8 +680,7 @@ function check(diagnostics: readonly Diagnostic[], host: Program | API) {
 
 // Undo the source edits in reverse application order so devtools displays
 // the original TypeScript, including its unmodified line and column numbers.
-async function inlineMap(
-	js: string,
+async function originalMap(
 	map: string,
 	source: SourceFile,
 	transformed: SourceFile,
@@ -708,12 +716,7 @@ async function inlineMap(
 			});
 		});
 	});
-	const data = Buffer.from(generator.toString()).toString('base64');
-	return (
-		js.slice(0, js.lastIndexOf('//# sourceMappingURL=')) +
-		'//# sourceMappingURL=data:application/json;base64,' +
-		data
-	);
+	return generator.toString();
 }
 
 // The ESM export bridge publishes immutable bindings. Fail closed on a
@@ -740,12 +743,32 @@ function checkExports(source: SourceFile, checker: Checker) {
 	}
 }
 
+// Amortize TS7 API round trips for small modules. A large input gets
+// its own batch, so it never shares an emit response with other files.
+function* emitBatches(sources: SourceFile[]) {
+	let files: string[] = [];
+	let size = 0;
+	for (const source of sources) {
+		const length = source.text.length;
+		if (files.length && size + length > 1024 * 1024) {
+			yield files;
+			files = [];
+			size = 0;
+		}
+		files.push(source.fileName);
+		size += length;
+	}
+	if (files.length) yield files;
+}
+
 export async function compile(
 	files: string[],
 	config: string,
-	properties?: Set<string>,
-	closureLeaves?: Set<string>
+	directory: string,
+	mode?: 'npm' | 'remix'
 ) {
+	const properties = mode ? new Set<string>() : undefined;
+	const closureLeaves = mode === 'remix' ? new Set<string>() : undefined;
 	const api = new API();
 	try {
 		const parsed = api.parseJsonConfigFileContent(
@@ -822,37 +845,59 @@ export async function compile(
 		});
 		const [output] = transformed.operation.createdPrograms;
 		check(output.getSyntacticDiagnostics(), output);
-		const emitted = output.emitToString();
-		check(emitted.diagnostics, output);
-		if (emitted.emitSkipped) throw new Error('TypeScript skipped emit');
-		const filesByName = new Map<string, { text: string }>(
-			emitted.outputFiles
-		);
-		const result = new Map<string, string>();
-		for (const [path, file] of emitted.outputFiles) {
-			if (
-				!path.endsWith('.js') ||
-				!file.sourceFileName ||
-				!/\.tsx?$/.test(file.sourceFileName)
-			)
-				continue;
-			const original = program.getSourceFile(file.sourceFileName);
-			const updated = output.getSourceFile(file.sourceFileName);
-			const map = filesByName.get(path + '.map');
-			if (!original || !updated || !map)
-				throw new Error(`Missing source map inputs for ${path}`);
-			result.set(
-				file.sourceFileName,
-				await inlineMap(
-					file.text,
-					map.text,
-					original,
-					updated,
-					changes.get(file.sourceFileName) ?? []
-				)
-			);
+		// Keep a single checker for cross-file types, but never collect the
+		// entire program's JS, raw maps and base64 copies in the same heap.
+		const root = dirname(resolve(config));
+		mkdirSync(directory, { recursive: true });
+		const modules: Record<string, string> = {};
+		for (const batch of emitBatches(sources)) {
+			const emitted = output.getJavaScriptEmit(batch);
+			check(emitted.diagnostics, output);
+			if (emitted.emitSkipped) throw new Error('TypeScript skipped emit');
+			for (const [path, js] of emitted.outputFiles) {
+				if (!path.endsWith('.js') || !js.sourceFileName) continue;
+				const file = js.sourceFileName;
+				const source = relative(root, file);
+				if (source.startsWith('..' + sep) || isAbsolute(source))
+					throw new Error('Source outside project: ' + file);
+				const name = source.replace(/\.tsx?$/, '.js');
+				const dest = join(directory, 'modules', name);
+				const original = program.getSourceFile(file);
+				const updated = output.getSourceFile(file);
+				const map = emitted.outputFiles.get(
+					(path + '.map') as typeof path
+				);
+				if (!original || !updated || !map)
+					throw new Error('Missing emit for ' + source);
+				mkdirSync(dirname(dest), { recursive: true });
+				// Maps travel separately to Closure. Consumers load JS under
+				// the original TS path and cannot resolve a relative map URL.
+				writeFileSync(
+					dest,
+					js.text.replace(/\/\/# sourceMappingURL=[^\n]*$/, '')
+				);
+				writeFileSync(
+					dest + '.map',
+					await originalMap(
+						map.text,
+						original,
+						updated,
+						changes.get(file) ?? []
+					)
+				);
+				modules[source] = name;
+			}
 		}
-		return result;
+		writeFileSync(
+			join(directory, 'manifest.json'),
+			JSON.stringify({
+				modules,
+				properties: [...(properties ?? [])],
+				leaves: [...(closureLeaves ?? [])].map(file =>
+					relative(root, file)
+				),
+			})
+		);
 	} finally {
 		api.close();
 	}

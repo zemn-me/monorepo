@@ -1,14 +1,13 @@
 //! Bridge typed ESM graphs to Closure ADVANCED and restore public ESM bindings.
 use serde_json::{json, Value};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     env,
     error::Error,
     fs::{self, File},
-    io,
+    io::{BufReader, BufWriter, Write},
     ops::Range,
     path::Path,
-    process::{Command, Stdio},
 };
 use swc_common::{BytePos, Span};
 use swc_ecma_ast::{
@@ -103,14 +102,13 @@ struct Graph {
     files: Vec<Value>,
     externs: String,
     prefix: String,
-    entries: HashMap<String, String>,
+    entries: BTreeMap<String, String>,
     exports: usize,
 }
 
 impl Graph {
-    fn add_module(&mut self, input: &Value) -> Result<()> {
+    fn rewrite(&mut self, input: &Value, mut src: String) -> Result<String> {
         let path = string(&input["path"])?;
-        let mut src = string(&input["src"])?.to_owned();
         let imports = list(&input["imports"])?;
         // Flat synthetic filenames make resolution independent of the Bazel sandbox.
         for item in parse(&src)?.body.into_iter().rev() {
@@ -156,10 +154,7 @@ impl Graph {
             };
             src.replace_range(range(spec.span), &format!("\"./{target}\""));
         }
-        self.files.push(
-            json!({"path":self.paths[path], "src":src, "source_map":string(&input["source_map"])?}),
-        );
-        Ok(())
+        Ok(src)
     }
 
     fn add_peers(&mut self) -> Result<()> {
@@ -189,16 +184,38 @@ impl Graph {
         Ok(())
     }
 
-    fn from_request(request: &Value) -> Result<Self> {
+    fn prepare(request: &Value, root: &Path, mut out: impl Write) -> Result<Self> {
         let mut graph = Self::default();
         let modules = list(&request["modules"])?;
+        if modules.is_empty() && list(&request["entries"])?.is_empty() {
+            return Ok(graph);
+        }
         for (i, module) in modules.iter().enumerate() {
             graph
                 .paths
                 .insert(string(&module["path"])?.to_owned(), format!("m{i}.js"));
         }
+        // Serialize one module at a time. A large source map is never copied
+        // through Node's child-process pipes or retained for the whole graph.
+        out.write_all(b"[")?;
         for module in modules {
-            graph.add_module(module)?;
+            let path = string(&module["path"])?;
+            let file = root.join(string(&module["file"])?);
+            let src = graph.rewrite(module, fs::read_to_string(&file)?)?;
+            let mut map: Value = serde_json::from_reader(BufReader::new(File::open(
+                file.with_extension("js.map"),
+            )?))?;
+            let sources = map["sources"]
+                .as_array_mut()
+                .ok_or("Expected map sources")?;
+            for source in sources {
+                *source = json!(Path::new(path).with_file_name(string(source)?));
+            }
+            serde_json::to_writer(
+                &mut out,
+                &json!({"path":graph.paths[path],"src":src,"source_map":map.to_string()}),
+            )?;
+            out.write_all(b",")?;
         }
         graph.add_peers()?;
         for p in list(&request["properties"])? {
@@ -243,6 +260,14 @@ impl Graph {
         graph
             .files
             .push(json!({"path":"entry.js","src":bridge+&assignments}));
+        for (index, file) in graph.files.iter().enumerate() {
+            if index > 0 {
+                out.write_all(b",")?;
+            }
+            serde_json::to_writer(&mut out, file)?;
+        }
+        out.write_all(b"]")?;
+        out.flush()?;
         Ok(graph)
     }
 }
@@ -298,54 +323,52 @@ fn restore_exports(mut src: String, count: usize) -> Result<String> {
     Ok(format!("{src}\n{aliases}"))
 }
 
-fn run(compiler: &Path, dir: &Path, graph: Graph) -> Result<Value> {
-    let externs = dir.join("externs.js");
-    let input = dir.join("inputs.json");
-    fs::write(&externs, graph.externs)?;
-    serde_json::to_writer(File::create(&input)?, &graph.files)?;
-    let output = Command::new(compiler)
-        .args([
-            "--compilation_level=ADVANCED",
-            "--use_types_for_optimization=true",
-            "--dependency_mode=PRUNE",
-            "--entry_point=./entry.js",
-            "--language_out=ECMASCRIPT_NEXT",
-            "--rewrite_polyfills=false",
-            "--json_streams=BOTH",
-            "--source_map_include_content",
-            "--apply_input_source_maps",
-            "--create_source_map=out.js.map",
-            "--externs",
-        ])
-        .arg(externs)
-        .stdin(File::open(input)?)
-        .stderr(Stdio::inherit())
-        .output()?;
-    if !output.status.success() {
-        return Err(format!("Closure failed: {}", output.status).into());
+fn read(path: &Path) -> Result<Value> {
+    Ok(serde_json::from_reader(BufReader::new(File::open(path)?))?)
+}
+
+fn restore(link: Value, compiled: &Path) -> Result<Value> {
+    if link["entries"].as_object().is_some_and(|entries| entries.is_empty()) {
+        return Ok(json!({"entries":{}, "code":"", "map":{"sources":[]}}));
     }
-    let outputs: Vec<Value> = serde_json::from_slice(&output.stdout)?;
-    let [out] = outputs.as_slice() else {
+    let count = link["exports"].as_u64().ok_or("Missing export count")? as usize;
+    let prefix = string(&link["prefix"])?;
+    let mut outputs: Vec<Value> = serde_json::from_reader(BufReader::new(File::open(compiled)?))?;
+    let [out] = outputs.as_mut_slice() else {
         return Err("Expected one Closure output".into());
     };
-    let code = restore_exports(string(&out["src"])?.to_owned(), graph.exports)?;
+    let Value::String(src) = out["src"].take() else {
+        return Err("Missing Closure output".into());
+    };
+    let code = restore_exports(src, count)?;
     let mut map: Value = serde_json::from_str(string(&out["source_map"])?)?;
-    map["mappings"] =
-        Value::String(";".repeat(graph.prefix.lines().count()) + string(&map["mappings"])?);
-    Ok(json!({"code":graph.prefix+&code, "map":map,"entries":graph.entries}))
+    map["mappings"] = Value::String(";".repeat(prefix.lines().count()) + string(&map["mappings"])?);
+    Ok(json!({"code":prefix.to_owned()+&code, "map":map,"entries":link["entries"]}))
 }
 
 fn main() -> Result<()> {
-    let mut args = env::args_os().skip(1);
-    let compiler = args.next().ok_or("Missing Closure executable")?;
-    let dir = args.next().ok_or("Missing work directory")?;
-    let request: Value = serde_json::from_reader(io::stdin().lock())?;
-    let output = run(
-        Path::new(&compiler),
-        Path::new(&dir),
-        Graph::from_request(&request)?,
-    )?;
-    serde_json::to_writer(io::stdout().lock(), &output)?;
+    let args: Vec<_> = env::args_os().skip(1).collect();
+    match args.as_slice() {
+        [mode, request, root, input, externs, link] if mode == "prepare" => {
+            let graph = Graph::prepare(
+                &read(Path::new(request))?,
+                Path::new(root),
+                BufWriter::new(File::create(input)?),
+            )?;
+            fs::write(externs, graph.externs)?;
+            serde_json::to_writer(
+                File::create(link)?,
+                &json!({"prefix":graph.prefix,"entries":graph.entries,"exports":graph.exports}),
+            )?;
+        }
+        [mode, link, compiled, output] if mode == "restore" => {
+            let result = restore(read(Path::new(link))?, Path::new(compiled))?;
+            let mut writer = BufWriter::new(File::create(output)?);
+            serde_json::to_writer(&mut writer, &result)?;
+            writer.flush()?;
+        }
+        _ => return Err("Expected prepare or restore with Bazel artifact paths".into()),
+    }
     Ok(())
 }
 
@@ -365,9 +388,9 @@ mod tests {
 
     #[test]
     fn unresolved_import_is_fatal() {
-        let request =
-            json!({"modules":[{"path":"app.ts","src":"import './missing.js';","imports":[]}]});
-        assert!(Graph::from_request(&request)
+        let input = json!({"path":"app.ts","imports":[]});
+        assert!(Graph::default()
+            .rewrite(&input, "import './missing.js';".to_owned())
             .err()
             .unwrap()
             .to_string()

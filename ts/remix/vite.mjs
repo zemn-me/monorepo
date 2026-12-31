@@ -22,9 +22,13 @@ function typedModules() {
 	const manifest = process.env.REMIX_TYPED_MODULES;
 	if (!manifest)
 		throw new Error('Missing production TypeScript module manifest');
-	const { project, modules } = JSON.parse(readFileSync(manifest, 'utf8'));
+	const { project, modules, sources, directory } = JSON.parse(
+		readFileSync(manifest, 'utf8')
+	);
+	const annotated = new Set(sources);
+	const root = resolve(manifest, '..', directory, 'modules');
 	const rootModule = project + '/app/root.js';
-	if (!modules[rootModule])
+	if (!annotated.has(rootModule))
 		throw new Error('Missing typed root module for ' + project);
 	let app;
 	let loadedRoot = false;
@@ -46,7 +50,10 @@ function typedModules() {
 				? project + '/app/' + id.slice(app.length)
 				: relative(workspace, id);
 			if (path === rootModule) loadedRoot = true;
-			return modules[path];
+			if (annotated.has(path))
+				return (
+					modules[path] ?? readFileSync(resolve(root, path), 'utf8')
+				);
 		},
 		generateBundle() {
 			if (!loadedRoot)

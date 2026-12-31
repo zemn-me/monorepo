@@ -50,7 +50,7 @@ def remix_project(name, srcs, server_entry = None, server = False, **kwargs):
         "//:package_json",
     ]
     remix_emit(name = "typed_modules", srcs = srcs)
-    production = inputs + [":typed_modules"]
+    production = inputs + [":annotated_js", ":typed_modules"]
     flags = (["--server-entry", server_entry] if server_entry else []) + (["--server"] if server else [])
 
     # Integration services must embed their allocated API ports at build time.

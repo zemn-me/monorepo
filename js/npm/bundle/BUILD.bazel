@@ -1,13 +1,13 @@
 load("//bzl:rules.bzl", "bazel_lint")
 load("//js:rules.bzl", "js_binary", "js_test")
 load("//ts:rules.bzl", "ts_project")
+load(":rules.bzl", "bundle_from_config")
 
 ts_project(
     name = "bundle",
     srcs = [
         "bundle.ts",
         "closure.ts",
-        "compiler.ts",
         "remix.ts",
     ],
     visibility = ["//:__subpackages__"],
@@ -15,6 +15,19 @@ ts_project(
         "//:node_modules/@schemastore/package",
         "//:node_modules/@types/node",
         "//:node_modules/esbuild",
+    ],
+)
+
+# gazelle:exclude compiler.ts
+# gazelle:exclude annotate.ts
+ts_project(
+    name = "emitter",
+    srcs = [
+        "annotate.ts",
+        "compiler.ts",
+    ],
+    deps = [
+        "//:node_modules/@types/node",
         "//:node_modules/source-map",
         "//:node_modules/typescript",
     ],
@@ -35,35 +48,24 @@ alias(
     ),
 )
 
-_CLOSURE_TOOLS = [
-    ":closure_compiler",
-    "//js/npm/bundle/rust:closure_harness",
-]
-
-_CLOSURE_ENV = select({
-    platform: {
-        "CLOSURE_COMPILER": "$(rootpath :closure_compiler)/" + filename,
-        "CLOSURE_HARNESS": "$(rootpath //js/npm/bundle/rust:closure_harness)",
-    }
-    for platform, filename in {
-        "@bazel_tools//src/conditions:windows_x64": "compiler.exe",
-        "//conditions:default": "compiler",
-    }.items()
-})
+js_binary(
+    name = "annotate_bin",
+    data = [":emitter"],
+    entry_point = "annotate.js",
+    visibility = ["//:__subpackages__"],
+)
 
 js_binary(
     name = "bundle_bin",
-    data = [":bundle"] + _CLOSURE_TOOLS,
+    data = [":bundle"],
     entry_point = "bundle.js",
-    env = _CLOSURE_ENV,
     visibility = ["//:__subpackages__"],
 )
 
 js_binary(
     name = "remix_bin",
-    data = [":bundle"] + _CLOSURE_TOOLS,
+    data = [":bundle"],
     entry_point = "remix.js",
-    env = _CLOSURE_ENV,
     visibility = ["//:__subpackages__"],
 )
 
@@ -80,7 +82,6 @@ filegroup(
     srcs = [
         "bundle.ts",
         "closure.ts",
-        "compiler.ts",
         "remix.ts",
     ],
     visibility = ["//:__subpackages__"],
@@ -90,18 +91,36 @@ ts_project(
     name = "compiler_test_ts",
     srcs = ["compiler_test.ts"],
     deps = [
-        ":bundle",
+        ":emitter",
         "//:node_modules/@types/node",
         "//:node_modules/esbuild",
         "//:node_modules/source-map",
     ],
 )
 
+# The fixture has one public entry and one internal module. Run it through
+# the same Bazel actions as a published package.
+# gazelle:exclude testdata
+bundle_from_config(
+    name = "fixture",
+    srcs = [
+        "fixture.json",
+        "testdata/counter.ts",
+        "testdata/entry.ts",
+        "//:node_modules/@types/node",
+    ],
+    config = "fixture.json",
+    entry_point = "testdata/entry.js",
+)
+
 # Node runs these tests in a native ESM process for the TypeScript API.
 # gazelle:exclude compiler_test.ts
 js_test(
     name = "compiler_test",
-    data = [":compiler_test_ts"] + _CLOSURE_TOOLS,
+    data = [
+        ":annotated_js",
+        ":compiler_test_ts",
+        ":fixture",
+    ],
     entry_point = "compiler_test.js",
-    env = _CLOSURE_ENV,
 )

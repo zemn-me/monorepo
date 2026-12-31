@@ -99,17 +99,111 @@ _bundle_config = rule(
     },
 )
 
+def _closure_impl(ctx):
+    annotations = ctx.file.annotations
+    graph = ctx.file.graph
+    adapter = ctx.executable._adapter
+    compiler = ctx.file._compiler
+    inputs = ctx.actions.declare_file("closure.inputs.json")
+    externs = ctx.actions.declare_file("closure.externs.js")
+    link = ctx.actions.declare_file("closure.link.json")
+    compiled = ctx.actions.declare_file("closure.output.json")
+    output = ctx.actions.declare_file("closure.esm.json")
+    ctx.actions.run(
+        executable = adapter,
+        inputs = [annotations, graph],
+        outputs = [inputs, externs, link],
+        arguments = ["prepare", graph.path, annotations.path + "/modules", inputs.path, externs.path, link.path],
+        mnemonic = "PrepareClosureModules",
+    )
+
+    # Closure's JSON protocol uses stdin and stdout. Redirect files directly
+    # so neither Node nor the ESM adapter buffers the compiler process.
+    executable = compiler.path + ("/compiler.exe" if compiler.basename.endswith("-windows") else "/compiler")
+    ctx.actions.run_shell(
+        inputs = [inputs, externs, compiler],
+        outputs = [compiled],
+        arguments = [executable, inputs.path, externs.path, compiled.path],
+        command = """
+if [ ! -s "$2" ]; then
+    echo '[]' > "$4"
+    exit 0
+fi
+exec "$1" --compilation_level=ADVANCED --use_types_for_optimization=true \\
+    --dependency_mode=PRUNE --entry_point=./entry.js --language_out=ECMASCRIPT_NEXT \\
+    --rewrite_polyfills=false --json_streams=BOTH --source_map_include_content \\
+    --apply_input_source_maps --create_source_map=out.js.map --externs "$3" < "$2" > "$4"
+""",
+        mnemonic = "ClosureAdvanced",
+    )
+    ctx.actions.run(
+        executable = adapter,
+        inputs = [link, compiled],
+        outputs = [output],
+        arguments = ["restore", link.path, compiled.path, output.path],
+        mnemonic = "RestoreClosureExports",
+    )
+    return [
+        DefaultInfo(files = depset([output])),
+        OutputGroupInfo(closure_inputs = depset([inputs, externs]), closure_output = depset([compiled])),
+    ]
+
+_closure = rule(
+    implementation = _closure_impl,
+    attrs = {
+        "annotations": attr.label(allow_single_file = True, mandatory = True),
+        "graph": attr.label(allow_single_file = True, mandatory = True),
+        "_adapter": attr.label(default = "//js/npm/bundle/rust:closure_harness", executable = True, cfg = "exec"),
+        "_compiler": attr.label(default = "//js/npm/bundle:closure_compiler", allow_single_file = True, cfg = "exec"),
+    },
+)
+
+def _pipeline(inputs, manifest, tool, args):
+    js_run_binary(
+        name = "annotated_js",
+        tool = "//js/npm/bundle:annotate_bin",
+        srcs = inputs,
+        out_dirs = ["annotated"],
+        args = [manifest, "$(rootpath //:tsconfig)", native.package_name() + "/annotated"],
+        mnemonic = "AnnotateTypeScript",
+    )
+    js_run_binary(
+        name = "closure_graph",
+        tool = tool,
+        srcs = inputs + [":annotated_js"],
+        outs = ["closure.graph.json"],
+        args = args + ["$(rootpath :annotated_js)", native.package_name() + "/closure.graph.json"],
+        mnemonic = "ResolveClosureGraph",
+    )
+    _closure(name = "closure_advanced", annotations = ":annotated_js", graph = ":closure_graph")
+
 def npm_bundle(name, srcs, entry_point, entry):
     config = name + "_config"
     _bundle_config(name = config, srcs = srcs, entry = entry, out = config + ".json")
+    bundle_from_config(name, [":" + config], entry_point, config + ".json")
+
+def bundle_from_config(name, srcs, entry_point, config):
+    """Build a package from its entry and module manifest.
+
+    Args:
+        name: Target producing the bundled ESM.
+        srcs: Manifest and files it references.
+        entry_point: Public JS entry relative to the package.
+        config: Path to the manifest in this package.
+    """
     pkg = native.package_name()
+    manifest = pkg + "/" + config
+    args = [pkg + "/" + entry_point, manifest, "$(rootpath //:tsconfig)"]
+    inputs = srcs + ["//:tsconfig"]
+    tool = "//js/npm/bundle:bundle_bin"
+    _pipeline(inputs, manifest, tool, args)
     js_run_binary(
         name = name,
-        tool = "//js/npm/bundle:bundle_bin",
-        srcs = [":" + config, "//:tsconfig"],
+        tool = tool,
+        srcs = inputs + [":closure_advanced"],
         outs = ["bundle.meta.json"],
         out_dirs = ["bundled"],
-        args = [pkg + "/" + entry_point, pkg + "/" + config + ".json", "$(rootpath //:tsconfig)"],
+        args = args + ["$(rootpath :closure_advanced)"],
         mnemonic = "BundleNpmPackage",
     )
 
@@ -150,11 +244,13 @@ def remix_emit(name, srcs):
     inputs = name + "_inputs"
     _remix_inputs(name = inputs, srcs = srcs, out = inputs + ".json")
     pkg = native.package_name()
+    tool = "//js/npm/bundle:remix_bin"
+    _pipeline([":" + inputs, "//:tsconfig"], pkg + "/" + inputs + ".json", tool, [])
     js_run_binary(
         name = name,
-        tool = "//js/npm/bundle:remix_bin",
-        srcs = [":" + inputs, "//:tsconfig"],
+        tool = tool,
+        srcs = [":" + inputs, ":annotated_js", ":closure_advanced"],
         outs = [name + ".json"],
-        args = [pkg + "/" + inputs + ".json", "$(rootpath //:tsconfig)", pkg + "/" + name + ".json"],
-        mnemonic = "CompileRemixTypescript",
+        args = ["$(rootpath :annotated_js)", pkg + "/" + name + ".json", "$(rootpath :closure_advanced)"],
+        mnemonic = "PackageRemixModules",
     )

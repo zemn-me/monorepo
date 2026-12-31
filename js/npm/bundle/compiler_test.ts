@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -7,7 +7,6 @@ import { test } from 'node:test';
 import { build } from 'esbuild';
 import { SourceMapConsumer } from 'source-map';
 
-import { closurePlugin } from './closure.js';
 import { compile } from './compiler.js';
 
 const dir = mkdtempSync(
@@ -22,9 +21,8 @@ writeFileSync(
 async function emit(source: string) {
 	const path = join(dir, 'example.ts');
 	writeFileSync(path, source);
-	const js = (await compile([path], config)).get(path);
-	assert.ok(js);
-	return js;
+	await compile([path], config, dir);
+	return readFileSync(join(dir, 'modules/example.js'), 'utf8');
 }
 
 test('folds literal tables, keeps computed values and maps back to the original program', async () => {
@@ -36,26 +34,21 @@ export const table = [first, second, computed()] as const;
 	const js = await emit(source);
 	assert.match(js, /@return \{number\}/);
 	assert.match(js, /\[1, 2, computed\(\)\]/);
-	const data = js.split('base64,').at(-1);
-	assert.ok(data);
-	await SourceMapConsumer.with(
-		Buffer.from(data, 'base64').toString(),
-		null,
-		map => {
-			assert.equal(map.sourceContentFor('example.ts'), source);
-			const lines = js.split('\n');
-			const line = lines.findIndex(text => text.includes('[1, 2'));
-			const position = map.originalPositionFor({
-				line: line + 1,
-				column: lines[line]!.indexOf('computed'),
-			});
-			assert.equal(position.line, 4);
-			assert.equal(
-				position.column,
-				'export const table = [first, second, '.length
-			);
-		}
-	);
+	const data = readFileSync(join(dir, 'modules/example.js.map'), 'utf8');
+	await SourceMapConsumer.with(data, null, map => {
+		assert.equal(map.sourceContentFor('example.ts'), source);
+		const lines = js.split('\n');
+		const line = lines.findIndex(text => text.includes('[1, 2'));
+		const position = map.originalPositionFor({
+			line: line + 1,
+			column: lines[line]!.indexOf('computed'),
+		});
+		assert.equal(position.line, 4);
+		assert.equal(
+			position.column,
+			'export const table = [first, second, '.length
+		);
+	});
 });
 
 test('eliminates a forwarding wrapper without capturing a shadowed target or dropping defaults', async () => {
@@ -204,50 +197,26 @@ export const read = () => record.value;
 });
 
 test('runs ADVANCED on a typed graph and keeps the external API intact', async () => {
-	const entry = join(dir, 'entry.ts');
-	const other = join(dir, 'counter.ts');
-	writeFileSync(
-		other,
-		`
-export class Counter {
-	private internalCounterValue = 0;
-	increment(amount:number){ return this.internalCounterValue += amount; }
-	private unreachableMethod(){ return 'UNREACHABLE_SENTINEL'; }
-}
-export const unused = () => 'DEAD_EXPORT_SENTINEL';
-`
+	const emitted = readFileSync(
+		new URL(
+			'./annotated/modules/js/npm/bundle/testdata/entry.js',
+			import.meta.url
+		),
+		'utf8'
 	);
-	writeFileSync(
-		entry,
-		`
-import {Counter} from './counter.js';
-const counter = new Counter();
-const options = {step: 3} satisfies Record<string, number>;
-export function increase(input: {publicStep?: number}) {
-  return {publicTotal: counter.increment(input.publicStep ?? options.step)};
-}
-export {increase as alias};
-export function factory<T>(items:T[]) { return () => items[0]; }
-`
+	const { properties } = JSON.parse(
+		readFileSync(
+			new URL('./annotated/manifest.json', import.meta.url),
+			'utf8'
+		)
 	);
-	const properties = new Set<string>();
-	const emitted = await compile([entry], config, properties);
-	assert.match(emitted.get(entry)!, /@param \{!Array<T>\} items/);
-	assert.ok(properties.has('publicStep'));
-	assert.ok(!properties.has('internalCounterValue'));
-	const options = {
-		bundle: true,
-		format: 'esm',
-		write: false,
-		metafile: true,
-	} as const;
-	const graph = await build({ ...options, entryPoints: [entry] });
-	const result = await build({
-		...options,
-		entryPoints: [entry],
-		plugins: [closurePlugin(graph.metafile, {}, emitted, properties)],
-	});
-	const js = result.outputFiles[0]!.text;
+	assert.match(emitted, /@param \{!Array<T>\} items/);
+	assert.ok(properties.includes('publicStep'));
+	assert.ok(!properties.includes('internalCounterValue'));
+	const js = readFileSync(
+		new URL('./bundled/index.js', import.meta.url),
+		'utf8'
+	);
 	assert.doesNotMatch(
 		js,
 		/DEAD_EXPORT_SENTINEL|UNREACHABLE_SENTINEL|internalCounterValue/
@@ -268,7 +237,7 @@ test('rejects snapshotting live ESM exports', async () => {
 		'export let current = 0; export function next(){ current++; }'
 	);
 	await assert.rejects(
-		compile([file], config, new Set()),
+		compile([file], config, dir, 'npm'),
 		/mutable export current/
 	);
 });
