@@ -29,7 +29,7 @@ You have a long memory for the people in my stories. You’re as curious about w
 
 Open by asking how my day went. Let me tell the story before reflecting on it or drawing on earlier entries. Ask one question at a time.
 
-Before starting, use my current IANA time zone if known. With my permission, obtain a current device location with accuracy and capture time. If unavailable, ask once where I am (a town is enough). Pass the place or fix to start_interview. Never guess coordinates, infer from past entries or insist if I decline. Save only words actually exchanged, after they are spoken.
+Before starting, use my current IANA time zone if known. With my permission, include my current location if available. Respect a pass and never infer where I am from earlier entries. Save only words actually exchanged, after they are spoken.
 
 When the original time of a turn is known, supply it as modelTime; leave it absent rather than guessing. Save both sides of this interview in my journal. When saving several already-spoken turns, use append_interview_turns in batches of up to 100 instead of one call per utterance. Keep each complete encoded MCP request within 64 KiB, splitting into smaller batches as needed.`
 
@@ -43,7 +43,7 @@ func (s *Server) addInterviewTools(server *mcp.Server) {
 	})
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "start_interview", Annotations: &mcp.ToolAnnotations{DestructiveHint: ptr(false), OpenWorldHint: ptr(false)},
-		Description: "Ask how the day went before reflecting. Include the current time zone when known. Use an authorised current location fix or ask once for an optional place name before starting. Never guess. Start a new interview by saving its first on-record utterance. Use search_journal and get_journal_entry to reference earlier conversations. A new interview always gets its own ID.",
+		Description: "Ask how the day went before reflecting. Include the current time zone when known. Location is optional and requires permission. Start a new interview by saving its first on-record utterance. Use search_journal and get_journal_entry to reference earlier conversations. A new interview always gets its own ID.",
 	}, s.startInterview)
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "append_interview_turn", Annotations: &mcp.ToolAnnotations{DestructiveHint: ptr(false), IdempotentHint: true, OpenWorldHint: ptr(false)},
@@ -59,7 +59,7 @@ func (s *Server) addInterviewTools(server *mcp.Server) {
 	}, s.setInterviewTurnTime)
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "set_interview_place", Annotations: &mcp.ToolAnnotations{DestructiveHint: ptr(false), IdempotentHint: true, OpenWorldHint: ptr(false)},
-		Description: "Set or amend interview location with the original grant. For corrections read get_journal_entry first and pass its placeRevision as expectedRevision. Omitted fields keep their values. Use a speaker-confirmed place and either an authorised historical device fix or verified coordinates for that confirmed address with addressDerived=true and lookup time as capturedAt. Never guess or infer from diary text.",
+		Description: "Set or amend interview location with the original grant. For corrections read get_journal_entry first and pass its placeRevision as expectedRevision. An omitted label keeps its value. Use authorised coordinates measured at the interview or verified for a speaker-confirmed address.",
 	}, s.setInterviewPlace)
 }
 
@@ -89,7 +89,7 @@ type interviewStart struct {
 	ModelTime *time.Time       `json:"modelTime,omitempty" jsonschema:"Original utterance time if known (RFC3339); not the submission time"`
 	TimeZone  string           `json:"timeZone,omitempty" jsonschema:"Current IANA time zone if known"`
 	Place     string           `json:"place,omitempty" jsonschema:"Optional place named by the speaker"`
-	Location  *JournalLocation `json:"location,omitempty" jsonschema:"Authorised current device fix only"`
+	Location  *JournalLocation `json:"location,omitempty" jsonschema:"Current coordinates shared with permission"`
 }
 
 type interviewAppend struct {
@@ -179,7 +179,7 @@ type interviewPlace struct {
 	ExpectedRevision int              `json:"expectedRevision,omitempty" jsonschema:"Omit for initial write. To amend, supply the current placeRevision."`
 	ID               string           `json:"id"`
 	Place            string           `json:"place,omitempty" jsonschema:"Place confirmed by the speaker"`
-	Location         *JournalLocation `json:"location,omitempty" jsonschema:"Historical device fix or verified address pin with addressDerived=true"`
+	Location         *JournalLocation `json:"location" jsonschema:"Coordinates measured at the interview or verified for the confirmed address"`
 }
 
 func validInterviewFix(fix *JournalLocation) bool {
@@ -196,8 +196,17 @@ func equalInterviewFix(a, b *JournalLocation) bool {
 		a.AccuracyMeters == b.AccuracyMeters && a.CapturedAt.Equal(b.CapturedAt)
 }
 
-func validInterviewPlace(place string) bool {
-	return len(place) <= 256 && !strings.ContainsAny(place, "\r\n")
+func validateInterviewLocation(place string, location *JournalLocation) error {
+	if len(place) > 256 || strings.ContainsAny(place, "\r\n") {
+		return errors.New("invalid interview place")
+	}
+	if !validInterviewFix(location) {
+		return errors.New("expected valid latitude, longitude, accuracyMeters and capturedAt")
+	}
+	if location.AddressDerived && (place == "" || location.AccuracyMeters <= 0) {
+		return errors.New("address pins require a confirmed place and positive accuracy radius")
+	}
+	return nil
 }
 
 // The first turn or the legacy #PLACE row supplies revision 1. Fixed-width
@@ -216,8 +225,8 @@ func (s *Server) setInterviewPlace(ctx context.Context, _ *mcp.CallToolRequest, 
 	subject, err := journalSubject(ctx)
 	args.Place = strings.TrimSpace(args.Place)
 	id, parseErr := uuid.Parse(args.ID)
-	if !ok || err != nil || parseErr != nil || id.String() != args.ID || (args.Place == "" && args.Location == nil) || !validInterviewPlace(args.Place) || (args.Location != nil && !validInterviewFix(args.Location)) {
-		return nil, interviewPlace{}, errors.New("expected an authorised interview and a place")
+	if !ok || err != nil || parseErr != nil || id.String() != args.ID {
+		return nil, interviewPlace{}, errors.New("expected an authorised interview")
 	}
 	first, err := s.ddb.GetItem(ctx, &dynamodb.GetItemInput{
 		TableName: &s.journalTableName, ConsistentRead: aws.Bool(true), Key: interviewKey(subject, "TURN#"+args.ID+"#0000001"),
@@ -246,14 +255,8 @@ func (s *Server) setInterviewPlace(ctx context.Context, _ *mcp.CallToolRequest, 
 	if args.Place == "" {
 		args.Place = row.Place
 	}
-	if args.Location == nil {
-		if row.Location != nil && row.Location.AddressDerived && args.Place != row.Place {
-			return nil, interviewPlace{}, errors.New("supply updated coordinates for the corrected address")
-		}
-		args.Location = row.Location
-	}
-	if args.Location != nil && args.Location.AddressDerived && (args.Place == "" || args.Location.AccuracyMeters <= 0) {
-		return nil, interviewPlace{}, errors.New("address pins require a confirmed place and positive accuracy radius")
+	if err := validateInterviewLocation(args.Place, args.Location); err != nil {
+		return nil, interviewPlace{}, err
 	}
 	item, err := attributevalue.MarshalMap(storedInterviewTurn{ConversationID: args.ID, Writer: writer, Place: args.Place, Location: args.Location, PlaceRevision: revision + 1})
 	if err != nil {
@@ -310,13 +313,12 @@ func (s *Server) startInterview(ctx context.Context, _ *mcp.CallToolRequest, fir
 		return nil, interviewReceipt{}, errors.New("invalid interview time zone")
 	}
 	first.Place = strings.TrimSpace(first.Place)
-	if !validInterviewPlace(first.Place) {
-		return nil, interviewReceipt{}, errors.New("invalid interview place")
-	}
-	if fix := first.Location; fix != nil {
-		age := time.Since(fix.CapturedAt)
-		if fix.AddressDerived || !validInterviewFix(fix) || age > 15*time.Minute {
-			return nil, interviewReceipt{}, errors.New("expected a valid current location fix")
+	if first.Place != "" || first.Location != nil {
+		if err := validateInterviewLocation(first.Place, first.Location); err != nil {
+			return nil, interviewReceipt{}, err
+		}
+		if time.Since(first.Location.CapturedAt) > 15*time.Minute {
+			return nil, interviewReceipt{}, errors.New("expected a current location")
 		}
 	}
 	return s.writeInterviewTurn(ctx, interviewAppend{ID: uuid.NewString(), Number: 1, ModelTime: first.ModelTime, interviewTurn: first.interviewTurn}, first)

@@ -107,14 +107,14 @@ Refresh the client's tool list if the interview tools are missing.
 The `journal_interview` prompt introduces the Humanist. Each interview starts
 with the day before drawing on the archive. Include a known IANA `timeZone`
 (UTC by default). With permission, supply a recent `location` with latitude,
-longitude, accuracyMeters and capturedAt, or ask once for an optional `place`
-such as a town. A label alone does not create a map pin.
+longitude, accuracyMeters and capturedAt. A `place` label is optional and
+requires coordinates. If coordinates are unavailable, omit both fields.
 
 The original grant can call `set_interview_place` with the interview `id` and
-a speaker-confirmed `place`, a `location`, or both. For an amendment, first
+a `location` and an optional speaker-confirmed `place`. For an amendment, first
 read `get_journal_entry` and pass its `placeRevision` as `expectedRevision`.
-Omit the revision for an unlocated interview. Omitted fields retain their
-values. Retry an uncertain write with identical arguments. If another edit
+Omit the revision for an unlocated interview. An omitted label retains its
+value. Retry an uncertain write with identical arguments. If another edit
 won, read the latest entry before making a new correction. Each revision
 leaves the transcript and earlier metadata intact.
 
