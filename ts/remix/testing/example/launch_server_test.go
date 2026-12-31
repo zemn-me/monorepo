@@ -97,6 +97,13 @@ func TestPrerenderHydrationAndNavigation(t *testing.T) {
 	if text, err := message.Text(); err != nil || text != "Prerendered loader data" {
 		t.Fatalf("client navigation did not load prerendered data: %q, %v", text, err)
 	}
+	status, err := driver.FindElement(selenium.ByCSSSelector, "main output")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if text, err := status.Text(); err != nil || text != "Online" {
+		t.Fatalf("client navigation did not load online manager: %q, %v", text, err)
+	}
 	worker, err := driver.FindElement(selenium.ByCSSSelector, "main button")
 	if err != nil {
 		t.Fatal(err)

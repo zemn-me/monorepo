@@ -16,6 +16,7 @@ ts_project(
     visibility = ["//:__subpackages__"],
     deps = [
         "//:node_modules/@react-router/dev",
+        "//:node_modules/@tanstack/query-core",
         "//:node_modules/@types/node",
         "//:node_modules/@types/react",
         "//:node_modules/react",

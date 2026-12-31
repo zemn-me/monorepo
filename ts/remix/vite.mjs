@@ -84,6 +84,7 @@ function typedModules(worker = false) {
 	);
 	const annotated = new Set(Object.values(modules));
 	const linked = new Set();
+	const nativeDependencies = new Set();
 	const root = resolve(manifest, '..', 'modules');
 	const rootModule = project + '/app/root.js';
 	if (!worker && !annotated.has(rootModule))
@@ -128,6 +129,13 @@ function typedModules(worker = false) {
 			map.sources = map.sources.map(source => resolve(base, source));
 			return { code: read(path), map };
 		},
+		transform(code, id) {
+			// Closure cannot parse private elements. A conservative match
+			// only costs a separate Vite chunk on a false positive.
+			if (!id.includes('/node_modules/')) return;
+			if (code.includes('class') && /#[\p{ID_Start}$_\\]/u.test(code))
+				nativeDependencies.add(id);
+		},
 		outputOptions(options) {
 			// Preserve JSDoc until Closure has consumed the typed declarations.
 			return {
@@ -135,7 +143,27 @@ function typedModules(worker = false) {
 				// Worker bundle.generate has no output directory by default.
 				// Its maps ship beside client chunks and need the same base.
 				...(worker ? { dir: clientOutput } : {}),
-				comments: { legal: true, annotation: true, jsdoc: true },
+				comments: { legal: true, annotation: false, jsdoc: true },
+				// Entry-aware group names can repeat dozens of route names
+				// in every import. The content hash already distinguishes them.
+				chunkFileNames(chunk) {
+					const pattern =
+						typeof options.chunkFileNames === 'function'
+							? options.chunkFileNames(chunk)
+							: options.chunkFileNames;
+					return chunk.name.startsWith('vendor~')
+						? pattern.replace('[name]', 'vendor')
+						: pattern;
+				},
+				codeSplitting: {
+					groups: [
+						{
+							name: 'vendor',
+							test: id => nativeDependencies.has(id),
+							entriesAware: true,
+						},
+					],
+				},
 			};
 		},
 		renderChunk(code, chunk) {

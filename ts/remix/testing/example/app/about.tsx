@@ -1,3 +1,4 @@
+import { onlineManager } from '@tanstack/query-core';
 import { useState } from 'react';
 import { Link } from '#root/ts/react/router/Link/index.js';
 export function loader() {
@@ -13,6 +14,7 @@ export default function About({
 		<main>
 			<h1>About this site</h1>
 			<p>{loaderData.message}</p>
+			<output>{onlineManager.isOnline() ? 'Online' : 'Offline'}</output>
 			<button
 				type="button"
 				onClick={async () => {

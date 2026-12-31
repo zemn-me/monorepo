@@ -57,3 +57,23 @@ test('a separately linked worker optimises its imports and keeps private maps', 
 	assert.ok(map.payload.sources.includes('../../app/counter-worker.ts'));
 	assert.ok(map.payload.sources.includes('../../app/count.ts'));
 });
+
+test('the lazy route keeps native private fields in a separate dependency', () => {
+	const site = 'ts/remix/testing/example';
+	const maps = site + '/sourcemaps/assets/';
+	const file = readdirSync(maps).find(name => {
+		if (!name.endsWith('.js.map')) return false;
+		const map = new SourceMap(
+			JSON.parse(readFileSync(maps + name, 'utf8'))
+		);
+		return map.payload.sources.some(source =>
+			source.endsWith('/onlineManager.js')
+		);
+	});
+	assert.ok(file);
+	const code = readFileSync(
+		site + '/build/assets/' + file.slice(0, -4),
+		'utf8'
+	);
+	assert.match(code, /this\.#/);
+});
