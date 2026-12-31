@@ -1,3 +1,8 @@
-// Keep the state transition in a standalone module so the browser test
-// exercises the production Closure boundary as well as route hydration.
-export const increment = (count: number) => count + 1;
+// The route uses this value across a module boundary. Closure can fold the
+// private field access without changing the public React state contract.
+export class Counter {
+	constructor(private readonly previous: number) {}
+	increment() {
+		return this.previous + 1;
+	}
+}

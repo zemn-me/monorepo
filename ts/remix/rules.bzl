@@ -64,8 +64,8 @@ def remix_project(name, srcs, server_entry = None, server = False, **kwargs):
         "//:node_modules/isbot",
         "//:package_json",
     ]
-    remix_emit(name = "typed_modules", srcs = srcs)
-    production = inputs + [":annotated_js", ":typed_modules"]
+    remix_emit(srcs = srcs)
+    production = inputs + [":annotated_js"]
     flags = (["--server-entry", server_entry] if server_entry else []) + (["--server"] if server else [])
 
     # Integration services must embed their allocated API ports at build time.
@@ -74,7 +74,7 @@ def remix_project(name, srcs, server_entry = None, server = False, **kwargs):
         testonly = True,
         fixed_args = ["build-start", native.package_name()] + flags,
         entry_point = "//ts/remix:runner",
-        data = production,
+        data = production + ["//js/npm/bundle:remix_tools"],
     )
     js_run_binary(
         name = "production_outputs",

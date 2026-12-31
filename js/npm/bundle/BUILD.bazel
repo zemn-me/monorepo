@@ -1,21 +1,19 @@
 load("//bzl:rules.bzl", "bazel_lint")
 load("//js:rules.bzl", "js_binary", "js_test")
 load("//ts:rules.bzl", "ts_project")
-load(":rules.bzl", "bundle_from_config")
+load(":rules.bzl", "bundle_from_config", "remix_tools")
 
 ts_project(
     name = "bundle",
     srcs = [
         "bundle.ts",
         "closure.ts",
-        "remix.ts",
     ],
     visibility = ["//:__subpackages__"],
     deps = [
         "//:node_modules/@schemastore/package",
         "//:node_modules/@types/node",
         "//:node_modules/esbuild",
-        "//:node_modules/source-map",
     ],
 )
 
@@ -48,10 +46,8 @@ js_binary(
     visibility = ["//:__subpackages__"],
 )
 
-js_binary(
-    name = "remix_bin",
-    data = [":bundle"],
-    entry_point = "remix.js",
+remix_tools(
+    name = "remix_tools",
     visibility = ["//:__subpackages__"],
 )
 
@@ -68,7 +64,6 @@ filegroup(
     srcs = [
         "bundle.ts",
         "closure.ts",
-        "remix.ts",
     ],
     visibility = ["//:__subpackages__"],
 )

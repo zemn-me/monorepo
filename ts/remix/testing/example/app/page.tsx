@@ -1,13 +1,18 @@
 import { useState } from 'react';
 import { Link } from '#root/ts/react/router/Link/index.js';
-import { increment } from './count.js';
+import { Counter } from './count.js';
 
 export default function Home() {
 	const [count, setCount] = useState(0);
 	return (
 		<main>
 			<h1>Hello, world!</h1>
-			<button onClick={() => setCount(increment)} type="button">
+			<button
+				onClick={() =>
+					setCount(value => new Counter(value).increment())
+				}
+				type="button"
+			>
 				Count: {count}
 			</button>
 			<Link href="/about">About</Link>

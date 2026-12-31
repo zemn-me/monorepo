@@ -12,6 +12,8 @@ test('private browser maps trace a Closure function and its TSX route', () => {
 	assert.ok(page);
 	const code = readFileSync(assets + '/' + page, 'utf8');
 	assert.doesNotMatch(code, /sourceMappingURL=/);
+	// A plain Vite build leaves the imported class's private field intact.
+	assert.doesNotMatch(code, /\bprevious\b/);
 	const map = new SourceMap(
 		JSON.parse(
 			readFileSync(site + '/sourcemaps/assets/' + page + '.map', 'utf8')
@@ -28,10 +30,10 @@ test('private browser maps trace a Closure function and its TSX route', () => {
 		const index = map.payload.sources.indexOf(entry.originalSource);
 		assert.ok(
 			map.payload.sourcesContent?.[index]?.includes(
-				token === '+1' ? 'count: number' : token
+				token === '+1' ? 'previous: number' : token
 			)
 		);
 	}
-	check('+1', 'count.ts', 3);
+	check('+1', 'count.ts', 6);
 	check('Hello, world!', 'page.tsx', 9);
 });

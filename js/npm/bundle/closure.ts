@@ -6,7 +6,6 @@ import { type BuildOptions, build, type Plugin } from 'esbuild';
 interface Manifest {
 	modules: Record<string, string>;
 	properties: string[];
-	leaves: string[];
 }
 
 export function annotations(directory: string): Manifest {
@@ -18,10 +17,9 @@ export function annotations(directory: string): Manifest {
 export async function writeGraph(
 	directory: string,
 	out: string,
-	options: BuildOptions,
-	remix = false
+	options: BuildOptions
 ) {
-	const { modules, properties, leaves } = annotations(directory);
+	const { modules, properties } = annotations(directory);
 	const paths = new Map<string, string>();
 	for (const [source, name] of Object.entries(modules)) {
 		paths.set(resolve(source), name);
@@ -32,17 +30,8 @@ export async function writeGraph(
 		if (!name) throw new Error('Missing annotated module ' + path);
 		return name;
 	}
-	const candidates = remix ? leaves : options.entryPoints;
-	if (!candidates?.length) {
-		writeFileSync(
-			out,
-			JSON.stringify({ modules: [], entries: [], properties: [] })
-		);
-		return;
-	}
 	const { metafile } = await build({
 		...options,
-		entryPoints: candidates,
 		write: false,
 		metafile: true,
 		sourcemap: false,
@@ -60,30 +49,22 @@ export async function writeGraph(
 			},
 		],
 	});
-	const entries = Object.values(metafile.outputs).filter(item => {
-		if (!item.entryPoint) return false;
-		return (
-			!remix ||
-			(item.exports.length &&
-				!metafile.inputs[item.entryPoint]?.imports.length)
-		);
-	});
-	const selected = new Set(entries.map(item => item.entryPoint));
-	const inputs = Object.entries(metafile.inputs)
-		.filter(([path]) => !remix || selected.has(path))
-		.map(([path, info]) => ({
-			path,
-			file: lookup(path),
-			imports: info.imports.map(item => ({
-				...item,
-				specifier:
-					item.original ??
-					Object.keys(options.alias ?? {}).find(
-						key => options.alias?.[key] === item.path
-					) ??
-					item.path,
-			})),
-		}));
+	const entries = Object.values(metafile.outputs).filter(
+		item => item.entryPoint
+	);
+	const inputs = Object.entries(metafile.inputs).map(([path, info]) => ({
+		path,
+		file: lookup(path),
+		imports: info.imports.map(item => ({
+			...item,
+			specifier:
+				item.original ??
+				Object.keys(options.alias ?? {}).find(
+					key => options.alias?.[key] === item.path
+				) ??
+				item.path,
+		})),
+	}));
 	writeFileSync(
 		out,
 		JSON.stringify({

@@ -158,7 +158,7 @@ _closure = rule(
     },
 )
 
-def _pipeline(inputs, manifest, tool, args):
+def _annotate(inputs, manifest):
     js_run_binary(
         name = "annotated_js",
         tool = "//js/npm/bundle:annotate_bin",
@@ -167,6 +167,9 @@ def _pipeline(inputs, manifest, tool, args):
         args = [manifest, "$(rootpath //:tsconfig)", native.package_name() + "/annotated"],
         mnemonic = "AnnotateTypeScript",
     )
+
+def _pipeline(inputs, manifest, tool, args):
+    _annotate(inputs, manifest)
     js_run_binary(
         name = "closure_graph",
         tool = tool,
@@ -234,23 +237,27 @@ _remix_inputs = rule(
     },
 )
 
-def remix_emit(name, srcs):
-    """Produce one typed module table shared by client, SSR and prerendering.
+def remix_emit(srcs):
+    """Emit typed JS and maps before React Router builds its client and SSR graphs."""
+    _remix_inputs(name = "typed_inputs", srcs = srcs, out = "typed_inputs.json")
+    _annotate([":typed_inputs", "//:tsconfig"], native.package_name() + "/typed_inputs.json")
 
-    Args:
-        name: Target name for the module table.
-        srcs: Site targets providing the TypeScript dependency graph.
-    """
-    inputs = name + "_inputs"
-    _remix_inputs(name = inputs, srcs = srcs, out = inputs + ".json")
-    pkg = native.package_name()
-    tool = "//js/npm/bundle:remix_bin"
-    _pipeline([":" + inputs, "//:tsconfig"], pkg + "/" + inputs + ".json", tool, [])
-    js_run_binary(
-        name = name,
-        tool = tool,
-        srcs = [":" + inputs, ":annotated_js", ":closure_advanced"],
-        outs = [name + ".json"],
-        args = ["$(rootpath :annotated_js)", pkg + "/" + name + ".json", "$(rootpath :closure_advanced)"],
-        mnemonic = "PackageRemixModules",
-    )
+def _remix_tools_impl(ctx):
+    compiler = ctx.file._compiler
+    adapter = ctx.executable._adapter
+    manifest = ctx.actions.declare_file("remix_tools.json")
+    ctx.actions.write(manifest, json.encode({
+        "adapter": adapter.short_path,
+        "compiler": compiler.short_path + ("/compiler.exe" if compiler.basename.endswith("-windows") else "/compiler"),
+    }))
+    return [DefaultInfo(files = depset([manifest, compiler, adapter]))]
+
+# Data of the build tool follows the execution platform. Integration servers
+# build on startup, so their tools must instead run on the test platform.
+remix_tools = rule(
+    implementation = _remix_tools_impl,
+    attrs = {
+        "_adapter": attr.label(default = "//js/npm/bundle/rust:closure_harness", executable = True, cfg = "target"),
+        "_compiler": attr.label(default = ":closure_compiler", allow_single_file = True),
+    },
+)

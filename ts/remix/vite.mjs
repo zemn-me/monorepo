@@ -1,4 +1,7 @@
+import { execFile } from 'node:child_process';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { availableParallelism, tmpdir } from 'node:os';
 import { dirname, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { reactRouter } from '@react-router/dev/vite';
@@ -18,20 +21,68 @@ const publicEnvironment = Object.fromEntries(
 	])
 );
 
+// This hook runs after route splitting and linking, before content hashing.
+// Vite composes the returned map with the linked modules' TypeScript maps.
+async function optimizeChunk(code, properties) {
+	const dir = await mkdtemp(resolve(tmpdir(), 'remix-closure-'));
+	try {
+		const output = await new Promise((accept, reject) => {
+			const child = execFile(
+				process.env.REMIX_ADAPTER,
+				['chunk', process.env.REMIX_COMPILER, dir],
+				{ maxBuffer: 256 * 1024 * 1024 },
+				(error, stdout) => (error ? reject(error) : accept(stdout))
+			);
+			child.stdin.on('error', reject);
+			child.stdin.end(
+				JSON.stringify({ code, properties: [...properties] })
+			);
+		});
+		return JSON.parse(output);
+	} finally {
+		await rm(dir, { recursive: true, force: true });
+	}
+}
+
+// React Router, JSX and the bundler introduce runtime property names after
+// type checking. Protect their contracts as well as the TS public surface.
+function runtimeProperties(ast, properties) {
+	const pending = [ast];
+	while (pending.length) {
+		const node = pending.pop();
+		const key = node.type === 'MemberExpression' ? node.property : node.key;
+		if (key?.type === 'Identifier' && !node.computed)
+			properties.add(key.name);
+		if (typeof key?.value === 'string') properties.add(key.value);
+		for (const child of Object.values(node)) {
+			if (Array.isArray(child)) {
+				for (const item of child) if (item?.type) pending.push(item);
+			} else if (child?.type) pending.push(child);
+		}
+	}
+}
+
 function typedModules() {
 	const manifest = process.env.REMIX_TYPED_MODULES;
 	if (!manifest)
 		throw new Error('Missing production TypeScript module manifest');
-	const { project, modules, sources, directory } = JSON.parse(
+	const project = process.env.REMIX_PROJECT;
+	const { modules, properties, privateNames } = JSON.parse(
 		readFileSync(manifest, 'utf8')
 	);
-	const annotated = new Set(sources);
-	const root = resolve(manifest, '..', directory, 'modules');
+	const annotated = new Set(Object.values(modules));
+	const linked = new Set();
+	const root = resolve(manifest, '..', 'modules');
 	const rootModule = project + '/app/root.js';
 	if (!annotated.has(rootModule))
 		throw new Error('Missing typed root module for ' + project);
 	let app;
-	let loadedRoot = false;
+	const roots = new Set();
+	const optimized = new Set();
+	const workers = Array.from(
+		{ length: Math.min(4, availableParallelism()) },
+		() => Promise.resolve()
+	);
 	return {
 		name: 'typed-remix',
 		apply: 'build',
@@ -40,6 +91,7 @@ function typedModules() {
 			app = resolve(config.root, 'app') + '/';
 		},
 		load(id) {
+			const original = id;
 			// React Router reads route chunks through query-suffixed module IDs.
 			id = id.split(
 				/\?(?:route-chunk=|__react-router-build-client-route)/,
@@ -49,21 +101,53 @@ function typedModules() {
 			const path = id.startsWith(app)
 				? project + '/app/' + id.slice(app.length)
 				: relative(workspace, id);
-			if (path === rootModule) loadedRoot = true;
+
 			if (!annotated.has(path)) return;
-			const optimized = Object.hasOwn(modules, path);
-			const read = name =>
-				optimized
-					? modules[name]
-					: readFileSync(resolve(root, name), 'utf8');
+			linked.add(original);
+			if (path === rootModule) roots.add(original);
+			const read = name => readFileSync(resolve(root, name), 'utf8');
 			const map = JSON.parse(read(path + '.map'));
 			const base = resolve(workspace, dirname(path));
 			map.sources = map.sources.map(source => resolve(base, source));
 			return { code: read(path), map };
 		},
-		generateBundle() {
-			if (!loadedRoot)
-				this.error('Vite did not load the typed root for ' + project);
+		outputOptions(options) {
+			// Preserve JSDoc until Closure has consumed the typed declarations.
+			return {
+				...options,
+				comments: { legal: true, annotation: true, jsdoc: true },
+			};
+		},
+		renderChunk(code, chunk) {
+			// Leave framework-only and vendor-only chunks to Vite.
+			const modules = chunk.moduleIds.filter(
+				id =>
+					linked.has(id) ||
+					(id.startsWith(app) && !id.includes('/node_modules/'))
+			);
+			if (!modules.length) return;
+			// Bound concurrent compilers, including during large multi-route builds.
+			const result = workers.shift().then(async () => {
+				const reserved = new Set(properties);
+				runtimeProperties(this.parse(code), reserved);
+				for (const name of privateNames) reserved.delete(name);
+				const output = await optimizeChunk(code, reserved);
+				for (const id of modules) optimized.add(id);
+				return output;
+			});
+			workers.push(result);
+			return result;
+		},
+		generateBundle(_, bundle) {
+			if (![...roots].some(id => optimized.has(id)))
+				this.error('Closure did not compile the root for ' + project);
+			for (const chunk of Object.values(bundle)) {
+				if (chunk.type !== 'chunk') continue;
+				for (const id of chunk.moduleIds) {
+					if (linked.has(id) && !optimized.has(id))
+						this.error('Uncompiled TypeScript module: ' + id);
+				}
+			}
 		},
 	};
 }

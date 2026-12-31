@@ -3,7 +3,10 @@ load("//rs:rules.bzl", "rust_binary", "rust_test")
 
 rust_binary(
     name = "closure_harness",
-    srcs = ["main.rs"],
+    srcs = [
+        "chunk.rs",
+        "main.rs",
+    ],
     visibility = ["//js/npm/bundle:__pkg__"],
     deps = [
         "@cargo//:serde_json",

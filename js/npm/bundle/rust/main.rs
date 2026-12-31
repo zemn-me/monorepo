@@ -1,4 +1,5 @@
 //! Bridge typed ESM graphs to Closure ADVANCED and restore public ESM bindings.
+mod chunk;
 use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -358,6 +359,9 @@ fn restore(link: Value, compiled: &Path) -> Result<Value> {
 fn main() -> Result<()> {
     let args: Vec<_> = env::args_os().skip(1).collect();
     match args.as_slice() {
+        [mode, compiler, dir] if mode == "chunk" => {
+            chunk::run(Path::new(compiler), Path::new(dir))?
+        }
         [mode, request, root, input, externs, link] if mode == "prepare" => {
             let graph = Graph::prepare(
                 &read(Path::new(request))?,

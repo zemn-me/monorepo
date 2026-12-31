@@ -1,0 +1,241 @@
+//! Adapt a linked Rolldown chunk to Closure without moving any module
+//! initializers across client, server or dynamic import boundaries.
+use super::*;
+use std::process::{Command, Stdio};
+use swc_ecma_ast::ArrowFunctionBody;
+
+const BRIDGE: &str = "__remixPublish";
+
+#[derive(Default)]
+struct Boundary {
+    imports: String,
+    exports: Vec<(String, String)>,
+    externs: String,
+}
+
+impl Boundary {
+    fn prepare(&mut self, mut code: String) -> Result<String> {
+        if code.contains(BRIDGE) {
+            return Err("Reserved Closure bridge name in chunk".into());
+        }
+        for item in parse(&code)?.body.into_iter().rev() {
+            let ModuleItem::ModuleDecl(decl) = item else {
+                continue;
+            };
+            let (span, passthrough) = match decl {
+                ModuleDecl::Import(i) => {
+                    for binding in i.specifiers {
+                        self.externs
+                            .push_str(&format!("var {};\n", binding.local().sym));
+                    }
+                    (i.span, true)
+                }
+                ModuleDecl::ExportNamed(e) if e.src.is_some() => (e.span, true),
+                ModuleDecl::ExportAll(e) => (e.span, true),
+                ModuleDecl::ExportNamed(e) => {
+                    for spec in e.specifiers {
+                        let ExportSpecifier::Named(n) = spec else {
+                            return Err("Unexpected local export".into());
+                        };
+                        let local = export_name(&n.orig)?;
+                        let exported = n
+                            .exported
+                            .as_ref()
+                            .map(export_name)
+                            .transpose()?
+                            .unwrap_or_else(|| local.clone());
+                        self.exports.push((local, exported));
+                    }
+                    (e.span, false)
+                }
+                _ => return Err("Expected linked ESM export lists from Rolldown".into()),
+            };
+            let span = range(span);
+            let text = &code[span.clone()];
+            if passthrough {
+                self.imports.insert_str(0, &format!("{text}\n"));
+            }
+            // The next map in Vite's chain addresses the original UTF-16 columns.
+            let blank: String = text
+                .encode_utf16()
+                .map(|c| if c == 10 { '\n' } else { ' ' })
+                .collect();
+            code.replace_range(span, &blank);
+        }
+        if !self.exports.is_empty() {
+            self.externs.push_str(&format!("var {BRIDGE};\n"));
+            let names = self
+                .exports
+                .iter()
+                .map(|(name, _)| name.as_str())
+                .collect::<Vec<_>>();
+            // A getter prevents snapshotting mutable ESM bindings. Read back
+            // the renamed identifiers from the optimised getter below.
+            code.push_str(&format!("\n{BRIDGE}=()=>[{}];", names.join(",")));
+        }
+        code.push_str("\nexport {};");
+        Ok(code)
+    }
+
+    fn restore(&self, mut code: String) -> Result<String> {
+        if self.exports.is_empty() {
+            return Ok(code);
+        }
+        let pos = code
+            .rfind(&format!("{BRIDGE}="))
+            .ok_or("Closure dropped the ESM bridge")?;
+        let parsed = parse(&code[pos..])?;
+        let Some(ModuleItem::Stmt(Stmt::Expr(stmt))) = parsed.body.first() else {
+            return Err("Missing publication".into());
+        };
+        let Some((_, _, Expr::Arrow(getter))) = assignment(&stmt.expr) else {
+            return Err("Unexpected publication".into());
+        };
+        let ArrowFunctionBody::Expr(expr) = &*getter.body else {
+            return Err("Invalid getter".into());
+        };
+        let Expr::Array(array) = &**expr else {
+            return Err("Expected export array".into());
+        };
+        if array.elems.len() != self.exports.len() {
+            return Err("Changed export count".into());
+        }
+        let mut aliases = Vec::new();
+        let mut constants = String::new();
+        for (i, (element, export)) in array.elems.iter().zip(&self.exports).enumerate().rev() {
+            let element = element.as_ref().ok_or("Missing export")?;
+            let local = if let Expr::Ident(id) = &*element.expr {
+                let span = range(id.span);
+                // Re-export the live identifier directly. Never read it early
+                // when materialising other exports in a cyclic dependency.
+                code.replace_range(
+                    pos + span.start..pos + span.end,
+                    &format!("{:width$}", 0, width = id.sym.encode_utf16().count()),
+                );
+                id.sym.to_string()
+            } else {
+                let name = format!("{BRIDGE}{i}");
+                constants.push_str(&format!("const {name}={BRIDGE}Values[{i}];"));
+                name
+            };
+            aliases.push(format!("{local} as {}", export.1));
+        }
+        if constants.is_empty() && (pos == 0 || code[..pos].ends_with([';', '}', '\n'])) {
+            // When Closure retained every binding there is no runtime bridge.
+            let end = pos + range(stmt.span).end;
+            code.replace_range(pos..end, "");
+        } else {
+            code.push_str(&format!("\nvar {BRIDGE};"));
+        }
+        if !constants.is_empty() {
+            code.push_str(&format!("const {BRIDGE}Values={BRIDGE}();{constants}"));
+        }
+        code.push_str(&format!("export {{{}}};", aliases.join(",")));
+        Ok(code)
+    }
+}
+
+pub(super) fn run(compiler: &Path, dir: &Path) -> Result<()> {
+    let mut request: Value = serde_json::from_reader(std::io::stdin().lock())?;
+    let mut boundary = Boundary::default();
+    let Value::String(code) = request["code"].take() else {
+        return Err("Missing chunk".into());
+    };
+    let src = boundary.prepare(code)?;
+    for p in list(&request["properties"])? {
+        let prop = string(p)?;
+        if identifier(prop) {
+            boundary
+                .externs
+                .push_str(&format!("Object.prototype.{prop};\n"));
+        }
+    }
+    let externs = dir.join("externs.js");
+    fs::write(&externs, boundary.externs.as_bytes())?;
+    let mut child = Command::new(compiler)
+        .args([
+            "--compilation_level=ADVANCED",
+            "--use_types_for_optimization=true",
+            "--language_out=ECMASCRIPT_NEXT",
+            "--chunk_output_type=ES_MODULES",
+            // Dynamic import URLs are Rolldown hash placeholders resolved after this hook.
+            "--jscomp_off=moduleLoad",
+            // Runtime globals (including Node and WebXR) vary by environment.
+            // TypeScript has already checked these against the target's declarations.
+            "--jscomp_off=undefinedVars",
+            // Avoid copying entire generated vendor lines into every warning.
+            "--warning_level=QUIET",
+            "--rewrite_polyfills=false",
+            "--json_streams=BOTH",
+            "--create_source_map=chunk.js.map",
+            "--externs",
+        ])
+        .arg(externs)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()?;
+    serde_json::to_writer(
+        child.stdin.take().unwrap(),
+        &json!([{"path":"chunk.js","src":src}]),
+    )?;
+    let out = child.wait_with_output()?;
+    if !out.status.success() {
+        return Err(format!("Closure failed: {}", out.status).into());
+    }
+    let mut outputs: Vec<Value> = serde_json::from_slice(&out.stdout)?;
+    let [output] = outputs.as_mut_slice() else {
+        return Err("Expected one chunk".into());
+    };
+    let Value::String(src) = output["src"].take() else {
+        return Err("Missing compiled chunk".into());
+    };
+    let code = boundary.restore(src)?;
+    let mut map: Value = serde_json::from_str(string(&output["source_map"])?)?;
+    map["mappings"] =
+        Value::String(";".repeat(boundary.imports.lines().count()) + string(&map["mappings"])?);
+    serde_json::to_writer(
+        std::io::stdout().lock(),
+        &json!({"code":boundary.imports+&code, "map":map}),
+    )?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keeps_import_order_and_live_bindings() {
+        let mut boundary = Boundary::default();
+        let source="import './first';\nimport * as peer from './second';\nlet state=peer.value;\nexport {state as current, state, peer};";
+        let input = boundary.prepare(source.to_owned()).unwrap();
+        assert!(input.contains("let state=peer.value;"));
+        assert!(boundary.externs.contains("var peer;"));
+        let result = boundary
+            .restore("let a=peer.value;__remixPublish=()=>[a,a,peer];export{};".into())
+            .unwrap();
+        assert!(result.starts_with("let a=peer.value;"));
+        assert!(result.contains("a as current"));
+        assert!(result.contains("a as state"));
+        assert!(result.contains("peer as peer"));
+        assert_eq!(
+            boundary.imports,
+            "import './first';\nimport * as peer from './second';\n"
+        );
+    }
+
+    #[test]
+    fn constants_do_not_snapshot_live_siblings() {
+        let mut boundary = Boundary::default();
+        boundary
+            .prepare("var x=1;let y=0;export {x,y};".into())
+            .unwrap();
+        let code = boundary
+            .restore("let a=0;__remixPublish=()=>[1,a];export{};".into())
+            .unwrap();
+        parse(&code).unwrap();
+        assert!(code.contains("a as y"));
+        assert!(code.contains("()=>[1,0]"));
+        assert!(boundary.restore("__remixPublish=()=>[1];".into()).is_err());
+    }
+}

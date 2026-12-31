@@ -28,8 +28,22 @@ process.env.REMIX_PROJECT ??= project;
 if (
 	command === 'build-start' ||
 	(command === 'build' && !process.env.REMIX_TYPED_MODULES)
-)
-	process.env.REMIX_TYPED_MODULES = path.join(root, 'typed_modules.json');
+) {
+	process.env.REMIX_TYPED_MODULES = path.join(
+		root,
+		'annotated/manifest.json'
+	);
+	// Tool runfiles can be in the execution configuration, separately from site inputs.
+	const toolRoot = fileURLToPath(new URL('../../', import.meta.url));
+	const tools = JSON.parse(
+		await readFile(
+			path.resolve(toolRoot, 'js/npm/bundle/remix_tools.json'),
+			'utf8'
+		)
+	);
+	process.env.REMIX_ADAPTER = path.resolve(toolRoot, tools.adapter);
+	process.env.REMIX_COMPILER = path.resolve(toolRoot, tools.compiler);
+}
 if (command === 'dev' || command === 'build-start') {
 	const compiledRoot = path.dirname(
 		path.dirname(realpathSync(path.join(root, 'app/root.js')))

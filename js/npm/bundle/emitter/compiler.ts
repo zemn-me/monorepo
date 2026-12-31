@@ -185,7 +185,8 @@ function classMember(node: Node) {
 function reserveProperties(
 	node: Node,
 	checker: Checker,
-	properties: Set<string>
+	properties: Set<string>,
+	privateNames?: Set<string>
 ) {
 	if (isPropertyAccessExpression(node)) {
 		const declaration = checker
@@ -212,8 +213,11 @@ function reserveProperties(
 		if (
 			classMember(node) &&
 			node.modifiers?.some(m => m.kind === SyntaxKind.PrivateKeyword)
-		)
+		) {
+			if (node.name && isIdentifier(node.name))
+				privateNames?.add(node.name.text);
 			return;
+		}
 		const name = isBindingElement(node)
 			? (node.propertyName ?? node.name)
 			: node.name;
@@ -611,14 +615,16 @@ function annotate(
 	source: SourceFile,
 	checker: Checker,
 	known: Map<number, Adapter>,
-	properties?: Set<string>
+	properties?: Set<string>,
+	privateNames?: Set<string>
 ) {
 	const edits: Edit[] = [];
 	forwardingCalls(source, checker, edits, known);
 	inlineAdapters(source, checker, known, edits);
 	localValues(source, checker, edits);
 	function visit(statement: Node): void {
-		if (properties) reserveProperties(statement, checker, properties);
+		if (properties)
+			reserveProperties(statement, checker, properties, privateNames);
 		if (
 			(isFunctionDeclaration(statement) ||
 				(properties &&
@@ -782,7 +788,8 @@ export async function compile(
 	mode?: 'npm' | 'remix'
 ) {
 	const properties = mode ? new Set<string>() : undefined;
-	const closureLeaves = mode === 'remix' ? new Set<string>() : undefined;
+	const remix = mode === 'remix';
+	const privateNames = remix ? new Set<string>() : undefined;
 	const api = new API();
 	try {
 		const parsed = api.parseJsonConfigFileContent(
@@ -792,9 +799,7 @@ export async function compile(
 				include: [],
 				compilerOptions: {
 					target: 'es2022',
-					...(closureLeaves
-						? { rootDir: '.', outDir: '.typed-emit' }
-						: {}),
+					...(remix ? { rootDir: '.', outDir: '.typed-emit' } : {}),
 					declaration: false,
 					declarationMap: false,
 					sourceMap: true,
@@ -824,19 +829,11 @@ export async function compile(
 			if (!/\.tsx?$/.test(file) || file.endsWith('.d.ts')) continue;
 			const source = program.getSourceFile(file);
 			if (!source || source.isDeclarationFile) continue;
-			if (properties && !closureLeaves && entries.has(file))
+			if (properties && !remix && entries.has(file))
 				checkExports(source, checker);
 			sources.push(source);
 			const matches = adapters(source, checker);
 			if (!matches) continue;
-			// Only declaration-only runtime modules can be linked together
-			// without moving effects across route and lazy import boundaries.
-			if (
-				closureLeaves &&
-				file.endsWith('.ts') &&
-				!/\b(?:import\s*[(.]|eval\s*\(|require\s*\()/.test(source.text)
-			)
-				closureLeaves.add(file);
 			for (const [id, adapter] of matches) known.set(id, adapter);
 		}
 		for (const source of sources) {
@@ -845,9 +842,8 @@ export async function compile(
 				source,
 				checker,
 				known,
-				closureLeaves && !closureLeaves.has(file)
-					? undefined
-					: properties
+				properties,
+				privateNames
 			);
 			if (!edits.length) continue;
 			layer.set(file, text);
@@ -907,9 +903,9 @@ export async function compile(
 			JSON.stringify({
 				modules,
 				properties: [...(properties ?? [])],
-				leaves: [...(closureLeaves ?? [])].map(file =>
-					relative(root, file)
-				),
+				privateNames:
+					privateNames &&
+					[...privateNames].filter(name => !properties?.has(name)),
 			})
 		);
 	} finally {
