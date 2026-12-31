@@ -21,8 +21,9 @@ import { createNodeListener } from '#root/ts/remix/server.mjs';
 
 let [command, project, ...args] = process.argv.slice(2);
 let root = path.resolve(project);
+// A build-start child receives an absolute snapshot path as its project.
+process.env.REMIX_PROJECT ??= project;
 if (command === 'dev' || command === 'build-start') {
-	process.env.REMIX_SNAPSHOT_PROJECT = project;
 	const compiledRoot = path.dirname(
 		path.dirname(realpathSync(path.join(root, 'app/root.js')))
 	);

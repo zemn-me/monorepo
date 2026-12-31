@@ -50,11 +50,10 @@ export default defineConfig(({ command }) => ({
 		// Keep route IDs in the sandbox; npm dependencies still use their real package scopes.
 		preserveSymlinks: command === 'build',
 		alias: {
-			// The launcher runs Vite in the site directory, which can be
-			// an isolated copy during development and integration tests.
-			...(process.env.REMIX_SNAPSHOT_PROJECT && {
-				['#root/' + process.env.REMIX_SNAPSHOT_PROJECT + '/app']:
-					resolve('app'),
+			// Resolve local imports from the site directory. The Vite
+			// config can live in a separate Bazel tool or snapshot tree.
+			...(process.env.REMIX_PROJECT && {
+				['#root/' + process.env.REMIX_PROJECT + '/app']: resolve('app'),
 			}),
 			// A trailing slash produces // in module IDs and duplicates
 			// files that are also imported through relative paths.
