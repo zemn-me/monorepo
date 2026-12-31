@@ -24,6 +24,7 @@ import {
 	isEmptyStatement,
 	isExportDeclaration,
 	isFunctionDeclaration,
+	isGetAccessorDeclaration,
 	isIdentifier,
 	isIfStatement,
 	isImportDeclaration,
@@ -33,11 +34,13 @@ import {
 	isMethodSignatureDeclaration,
 	isNumericLiteral,
 	isObjectLiteralExpression,
+	isParameterPropertyDeclaration,
 	isPropertyAccessExpression,
 	isPropertyAssignment,
 	isPropertyDeclaration,
 	isPropertySignatureDeclaration,
 	isReturnStatement,
+	isSetAccessorDeclaration,
 	isShorthandPropertyAssignment,
 	isSpreadElement,
 	isStringLiteral,
@@ -167,6 +170,16 @@ function closureType(
 	return '?';
 }
 
+function classMember(node: Node) {
+	return (
+		isPropertyDeclaration(node) ||
+		isMethodDeclaration(node) ||
+		isGetAccessorDeclaration(node) ||
+		isSetAccessorDeclaration(node) ||
+		isParameterPropertyDeclaration(node, node.parent)
+	);
+}
+
 // Uncompiled callers, JSON and structural types observe property spellings.
 // TypeScript-private class members are internal unless also exposed elsewhere.
 function reserveProperties(
@@ -180,8 +193,7 @@ function reserveProperties(
 			?.declarations?.[0]?.resolve();
 		if (
 			declaration &&
-			(isPropertyDeclaration(declaration) ||
-				isMethodDeclaration(declaration)) &&
+			classMember(declaration) &&
 			declaration.modifiers?.some(
 				m => m.kind === SyntaxKind.PrivateKeyword
 			)
@@ -195,11 +207,10 @@ function reserveProperties(
 		isShorthandPropertyAssignment(node) ||
 		isPropertySignatureDeclaration(node) ||
 		isMethodSignatureDeclaration(node) ||
-		isPropertyDeclaration(node) ||
-		isMethodDeclaration(node)
+		classMember(node)
 	) {
 		if (
-			(isPropertyDeclaration(node) || isMethodDeclaration(node)) &&
+			classMember(node) &&
 			node.modifiers?.some(m => m.kind === SyntaxKind.PrivateKeyword)
 		)
 			return;
@@ -730,7 +741,10 @@ function checkExports(source: SourceFile, checker: Checker) {
 				? checker.getAliasedSymbol(item)
 				: item;
 		for (const handle of symbol.declarations ?? []) {
-			const decl = handle.resolve();
+			let decl: Node | undefined = handle.resolve();
+			// Each binding element belongs to a pattern. The surrounding
+			// variable declaration list determines whether it is mutable.
+			while (decl && isBindingElement(decl)) decl = decl.parent.parent;
 			if (
 				decl &&
 				isVariableDeclaration(decl) &&

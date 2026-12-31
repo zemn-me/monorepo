@@ -228,6 +228,10 @@ test('runs ADVANCED on a typed graph and keeps the external API intact', async (
 	assert.deepEqual(mod.increase({ publicStep: 7 }), { publicTotal: 7 });
 	assert.deepEqual(mod.increase({}), { publicTotal: 10 });
 	assert.equal(mod.factory([42])(), 42);
+	const meter = new mod.Meter(4);
+	assert.equal(meter.reading, 4);
+	meter.resetTo = 7;
+	assert.equal(meter.doubled, 14);
 });
 
 test('rejects snapshotting live ESM exports', async () => {
@@ -235,6 +239,18 @@ test('rejects snapshotting live ESM exports', async () => {
 	writeFileSync(
 		file,
 		'export let current = 0; export function next(){ current++; }'
+	);
+	await assert.rejects(
+		compile([file], config, dir, 'npm'),
+		/mutable export current/
+	);
+});
+
+test('rejects mutable exports nested in binding patterns', async () => {
+	const file = join(dir, 'pattern.ts');
+	writeFileSync(
+		file,
+		'export let {values:[current]} = {values:[0]}; export function next(){ current++; }'
 	);
 	await assert.rejects(
 		compile([file], config, dir, 'npm'),

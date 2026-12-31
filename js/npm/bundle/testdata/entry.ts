@@ -9,3 +9,13 @@ export { increase as alias };
 export function factory<T>(items: T[]) {
 	return () => items[0];
 }
+
+export class Meter {
+	constructor(public reading: number) {}
+	get doubled() {
+		return this.reading * 2;
+	}
+	set resetTo(value: number) {
+		this.reading = value;
+	}
+}
