@@ -170,7 +170,10 @@ export function shorterName(
 		const shorthand =
 			isShorthandPropertyAssignment(p) ||
 			(isBindingElement(p) && !p.propertyName);
-		saving += shorthand ? -1 - short.length : bytes - short.length;
+		// In minified output the local binding typically occupies one
+		// byte. Charge for both the colon and that binding when the
+		// original could use shorthand, e.g. {longName} becomes {a:b}.
+		saving += bytes - short.length - (shorthand ? 2 : 0);
 	}
 	return saving > 0 ? short : undefined;
 }

@@ -849,19 +849,21 @@ test('chooses shorter property layouts by emitted cost, including shorthand and 
 	writeFileSync(
 		path,
 		`
- interface Row{id:number;a:string;xy:number}
- const xy=3;
- const row:Row={id:1,a:"taken",xy};
- export const result=[row.id,row.a,row.xy];`
+ interface Row{id:number;a:string;xy:number;measurement:number}
+ const xy=3,measurement=5;
+ const row:Row={id:1,a:"taken",xy,measurement};
+ function read({measurement}:Row){return measurement}
+ export const result=[row.id,row.a,row.xy,read(row)];`
 	);
 	await compile([path], config, dir, 'remix');
 	const js = readFileSync(join(dir, 'modules/cost.js'), 'utf8');
 	assert.doesNotMatch(js, /\bid:|\.id\b/);
 	assert.match(js, /\.xy\b/);
+	assert.match(js, /[a-z]: measurement/);
 	const mod = await import(
 		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
 	);
-	assert.deepEqual(mod.result, [1, 'taken', 3]);
+	assert.deepEqual(mod.result, [1, 'taken', 3, 5]);
 	const code =
 		'export function read(){const item={id:1,a:2};return item.id+item.a}';
 	assert.deepEqual(
