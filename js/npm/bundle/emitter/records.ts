@@ -2,21 +2,26 @@ import { resolve } from 'node:path';
 import {
 	type CallExpression,
 	type Identifier,
+	isArrayLiteralExpression,
 	isArrowFunction,
 	isAsExpression,
 	isBinaryExpression,
 	isCallExpression,
 	isConditionalExpression,
+	isElementAccessExpression,
 	isExportDeclaration,
 	isExportSpecifier,
 	isExternalModule,
+	isForOfStatement,
 	isFunctionDeclaration,
+	isFunctionExpression,
 	isFunctionLikeDeclaration,
 	isIdentifier,
 	isImportDeclaration,
 	isImportSpecifier,
 	isNamedImports,
 	isNonNullExpression,
+	isNumericLiteral,
 	isObjectBindingPattern,
 	isObjectLiteralExpression,
 	isParenthesizedExpression,
@@ -25,9 +30,11 @@ import {
 	isReturnStatement,
 	isSatisfiesExpression,
 	isShorthandPropertyAssignment,
+	isSpreadAssignment,
 	isSpreadElement,
 	isStringLiteral,
 	isVariableDeclaration,
+	isVariableDeclarationList,
 	isVariableStatement,
 	type Node,
 	NodeFlags,
@@ -36,7 +43,7 @@ import {
 	SyntaxKind,
 } from 'typescript/ast';
 import { createFileSystemLayer } from 'typescript/fs';
-import { API, type Checker, SymbolFlags } from 'typescript/sync';
+import { API, type Checker, SymbolFlags, TypeFlags } from 'typescript/sync';
 
 // Each binding, formal parameter, return slot and allocation starts out
 // separate. A flow edge requires the same property layout on both ends.
@@ -70,6 +77,7 @@ class Group {
 function plainObject(node: ObjectLiteralExpression, shorthand: boolean) {
 	const keys = new Set<string>();
 	for (const prop of node.properties) {
+		if (shorthand && isSpreadAssignment(prop)) continue;
 		if (
 			!(
 				isPropertyAssignment(prop) ||
@@ -90,7 +98,7 @@ function plainObject(node: ObjectLiteralExpression, shorthand: boolean) {
 		)
 			return false;
 	}
-	return keys.size > 0;
+	return node.properties.length > 0;
 }
 
 function unwrap(node: Node): Node {
@@ -133,7 +141,7 @@ function fieldRead(use: Node) {
 		return access.name;
 }
 
-function layout(g: Group, names: Map<Identifier, string>) {
+function layout(g: Group, names: Map<Identifier, string>, remix: boolean) {
 	const fields = new Map<string, Identifier[]>();
 	for (const obj of g.objects)
 		for (const prop of obj.properties) {
@@ -162,7 +170,14 @@ function layout(g: Group, names: Map<Identifier, string>) {
 		const key = read.text;
 		if (key.length < 3 || mapping.has(key)) continue;
 		const writes = fields.get(key);
-		if (writes?.length !== g.objects.length) continue;
+		if (!writes) continue;
+		// All possible shapes share the same occupied set. Missing optional
+		// fields remain missing. Never change an inherited lookup.
+		if (
+			writes.length !== g.objects.length &&
+			(!remix || key in Object.prototype)
+		)
+			continue;
 		const short = available.shift();
 		if (!short) break;
 		mapping.set(key, short);
@@ -241,6 +256,25 @@ export function recordNames(
 	const ids: Identifier[] = [];
 	const calls: CallExpression[] = [];
 	const inputs: [Group, Node | undefined][] = [];
+	// Keep collection identity separate from its element layout. In
+	// particular, an escaping map result need not expose the source rows.
+	const elements = new Map<Group, Group>();
+	const methods = new Map<CallExpression, Node>();
+	const callbacks = new Set<Node>();
+
+	function element(array: Group) {
+		let g = elements.get(array);
+		if (!g) {
+			g = new Group();
+			elements.set(array, g);
+		}
+		return g;
+	}
+	function collection(expr: Node) {
+		const array = new Group();
+		inputs.push([array, expr]);
+		return array;
+	}
 	const bindings = new Set<string>();
 	const exposed = new Set<Node>();
 	const unsafe = new Set<SourceFile>();
@@ -250,6 +284,10 @@ export function recordNames(
 		const g = new Group();
 		slots.set(node, g);
 		return g;
+	}
+	function isArray(node: Node) {
+		const type = checker.getTypeAtLocation(node);
+		return checker.isArrayType(type) || checker.isTupleType(type);
 	}
 	function visit(node: Node, source: SourceFile, owner?: Node): void {
 		if (isIdentifier(node)) {
@@ -295,8 +333,65 @@ export function recordNames(
 			}
 			if (isIdentifier(node.expression)) calls.push(node);
 		}
-		if (isObjectLiteralExpression(node) && plainObject(node, remix))
-			slot(node).objects.push(node);
+		if (isObjectLiteralExpression(node) && plainObject(node, remix)) {
+			const g = slot(node);
+			g.objects.push(node);
+			for (const prop of node.properties)
+				if (isSpreadAssignment(prop)) inputs.push([g, prop.expression]);
+		}
+		if (remix && isArrayLiteralExpression(node)) {
+			const array = slot(node);
+			const row = element(array);
+			for (const item of node.elements) {
+				if (isSpreadElement(item))
+					inputs.push([array, item.expression]);
+				else inputs.push([row, item]);
+			}
+		}
+		if (
+			remix &&
+			isForOfStatement(node) &&
+			isVariableDeclarationList(node.initializer)
+		) {
+			const decl = node.initializer.declarations[0];
+			if (decl && (isIdentifier(decl.name) || pattern(decl.name))) {
+				if (isIdentifier(decl.name)) bindings.add(decl.name.text);
+				bind(decl, decl.name).join(
+					element(collection(node.expression))
+				);
+			}
+		}
+		if (
+			remix &&
+			isElementAccessExpression(node) &&
+			isArray(node.expression) &&
+			(isNumericLiteral(node.argumentExpression) ||
+				(checker.getTypeAtLocation(node.argumentExpression).flags &
+					TypeFlags.NumberLike) !==
+					0)
+		) {
+			slot(node).join(element(collection(node.expression)));
+		}
+		if (
+			remix &&
+			isCallExpression(node) &&
+			isPropertyAccessExpression(node.expression)
+		) {
+			const { name, expression } = node.expression;
+			const callback = node.arguments[0];
+			if (
+				callback &&
+				node.arguments.length === 1 &&
+				(isArrowFunction(callback) ||
+					(isFunctionExpression(callback) && !callback.name) ||
+					isIdentifier(callback)) &&
+				/^(map|filter|find|some|every|forEach|sort)$/.test(name.text) &&
+				isArray(expression)
+			) {
+				methods.set(node, callback);
+				callbacks.add(callback);
+			}
+		}
 		if (
 			isVariableDeclaration(node) &&
 			(isIdentifier(node.name) || pattern(node.name)) &&
@@ -312,7 +407,9 @@ export function recordNames(
 		if (isFunctionLikeDeclaration(node)) {
 			owner = node;
 			const binding =
-				isFunctionDeclaration(node) && node.name
+				(isFunctionDeclaration(node) && node.name) ||
+				((isArrowFunction(node) || isFunctionExpression(node)) &&
+					callbacks.has(node))
 					? node
 					: isArrowFunction(node) &&
 							isVariableDeclaration(node.parent) &&
@@ -321,8 +418,9 @@ export function recordNames(
 						: undefined;
 			if (
 				binding &&
-				binding.name &&
-				isIdentifier(binding.name) &&
+				(isArrowFunction(binding) ||
+					isFunctionExpression(binding) ||
+					(binding.name && isIdentifier(binding.name))) &&
 				node.body &&
 				!node.asteriskToken &&
 				!node.modifiers?.some(
@@ -337,7 +435,12 @@ export function recordNames(
 						!p.modifiers?.length
 				)
 			) {
-				bindings.add(binding.name.text);
+				if (
+					!isArrowFunction(binding) &&
+					binding.name &&
+					isIdentifier(binding.name)
+				)
+					bindings.add(binding.name.text);
 				const result = slot(node);
 				const params = node.parameters.map(p => {
 					if (isIdentifier(p.name)) bindings.add(p.name.text);
@@ -403,6 +506,7 @@ export function recordNames(
 				targets.set(id, decl);
 				if (
 					functions.has(decl) &&
+					!callbacks.has(id) &&
 					!(isCallExpression(p) && p.expression === id)
 				)
 					exposed.add(decl);
@@ -445,9 +549,14 @@ export function recordNames(
 		if (!functions.has(decl)) uses.set(id, slots.get(decl)!);
 	}
 	for (const [node, g] of slots) {
-		if (isObjectLiteralExpression(node)) uses.set(node, g);
+		if (
+			isObjectLiteralExpression(node) ||
+			isArrayLiteralExpression(node) ||
+			isElementAccessExpression(node)
+		)
+			uses.set(node, g);
 		if (unsafe.has(node.getSourceFile()) || exposed.has(node))
-			g.open = true;
+			g.root.open = true;
 	}
 	for (const [fn, { params, result }] of functions) {
 		if (
@@ -458,8 +567,8 @@ export function recordNames(
 				isFunctionDeclaration(fn) &&
 				fn.modifiers?.length)
 		) {
-			for (const g of params) g.open = true;
-			result.open = true;
+			for (const g of params) g.root.open = true;
+			result.root.open = true;
 		}
 	}
 	for (const call of calls) {
@@ -468,10 +577,33 @@ export function recordNames(
 		if (!fn) continue;
 		uses.set(call, fn.result);
 		if (call.arguments.some(isSpreadElement)) {
-			for (const g of fn.params) g.open = true;
+			for (const g of fn.params) g.root.open = true;
 		} else
 			for (const [i, g] of fn.params.entries())
 				inputs.push([g, call.arguments[i]]);
+	}
+	for (const [call, callback] of methods) {
+		if (!isPropertyAccessExpression(call.expression)) continue;
+		const fn = functions.get(
+			targets.get(callback as Identifier) ?? callback
+		);
+		if (!fn) continue;
+		const method = call.expression.name.text;
+		const array = collection(call.expression.expression);
+		const row = element(array);
+		for (const [i, param] of fn.params.entries()) {
+			if (i === 0 || (method === 'sort' && i === 1)) param.join(row);
+			else if (i === 2 && method !== 'sort') param.join(array);
+			else param.root.open = true;
+		}
+		if (call.parent.kind === SyntaxKind.ExpressionStatement) continue;
+		if (method === 'map') {
+			const result = new Group();
+			element(result).join(fn.result);
+			uses.set(call, result);
+		} else if (method === 'filter' || method === 'sort')
+			uses.set(call, array);
+		else if (method === 'find') uses.set(call, row);
 	}
 	for (const [to, value] of inputs) {
 		const node = value && unwrap(value);
@@ -493,14 +625,54 @@ export function recordNames(
 		if (read) g.root.reads.push(read);
 		else g.root.open = true;
 	}
+	// Aliases can merge arrays after their element slots were created.
+	// Iterate for nested arrays, propagating exposure only downwards.
+	if (elements.size) {
+		let changed = true;
+		while (changed) {
+			changed = false;
+			const byRoot = new Map<Group, Group>();
+			for (const [array, items] of elements) {
+				const root = array.root;
+				const previous = byRoot.get(root);
+				if (previous && previous.root !== items.root) {
+					previous.join(items);
+					changed = true;
+				}
+				byRoot.set(root, items);
+				if (root.objects.length) root.open = true;
+				if (root.open && !items.root.open) {
+					items.root.open = true;
+					changed = true;
+				}
+			}
+		}
+	}
 	const names = new Map<Identifier, string>();
 	const layouts = new Map<Group, Map<string, string>>();
-	for (const g of slots.values()) {
-		if (g === g.root && !g.open && g.objects.length && g.reads.length)
-			layouts.set(g, layout(g, names));
+	for (const slot of slots.values()) {
+		const g = slot.root;
+		if (!layouts.has(g) && !g.open && g.objects.length && g.reads.length)
+			layouts.set(g, layout(g, names, remix));
 	}
+	const escapedRows = new Map<SourceFile, ObjectLiteralExpression[]>();
+	if (remix)
+		for (const [node, g] of slots) {
+			if (
+				!isObjectLiteralExpression(node) ||
+				!isArrayLiteralExpression(node.parent) ||
+				!g.root.open
+			)
+				continue;
+			const source = node.getSourceFile();
+			if (unsafe.has(source)) continue;
+			const rows = escapedRows.get(source) ?? [];
+			rows.push(node);
+			escapedRows.set(source, rows);
+		}
 	return {
 		names,
+		escapedRows,
 		fields: (node: Node) => {
 			const g = slots.get(node);
 			return g && layouts.get(g.root);

@@ -489,3 +489,133 @@ export function run(flag) { return read(flag ? {longField: 1} : {longField: 2});
 		[]
 	);
 });
+
+test('biography rows flow through callbacks and spreads while catalogue keys stay public', async () => {
+	const bio = readFileSync(
+		new URL('../../../../project/me/zemn/bio/bio.ts', import.meta.url),
+		'utf8'
+	);
+	// Use the actual English timeline data without loading the site's MDX graph.
+	const events = bio
+		.split('\n\ttimeline: [')[1]!
+		.split('\n\t],')[0]!
+		.split('\n\t\t{')
+		.flatMap(entry => {
+			const title = /\btitle: en`([^`]+)`/.exec(entry)?.[1];
+			const description = /\bdescription: en`([^`]+)`/.exec(entry)?.[1];
+			return title && description ? [{ title, description }] : [];
+		});
+	assert.ok(events.length > 50);
+	const rows = events
+		.map(
+			e =>
+				'{title:' +
+				JSON.stringify(e.title) +
+				',description:' +
+				JSON.stringify(e.description) +
+				'}'
+		)
+		.join(',');
+	const site = join(dir, 'timeline.ts');
+	writeFileSync(
+		site,
+		`
+ type EventRow={title:string,description:string};
+ const timeline:readonly EventRow[]=[${rows}];
+ function visible(e:EventRow){return e.title.length>0}
+ const selected=timeline.filter(visible).map((e,i)=>({...e,order:i}));
+ export const catalogue=selected.map(event=>({title:event.title,description:event.description}));
+ export const first=selected[0]?.title;
+ export const unchanged=[${rows}];
+ `
+	);
+	await compile([site], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/timeline.js'), 'utf8');
+	assert.doesNotMatch(js, /\b(?:e|event)\.(?:title|description)\b/);
+	assert.ok((js.match(/\bdescription:/g) ?? []).length < 5);
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.deepEqual(mod.catalogue, events);
+	assert.equal(mod.first, events[0]!.title);
+	assert.deepEqual(mod.unchanged, events);
+});
+
+test('array escapes, unknown callbacks, spreads and reflected keys preserve layouts', async () => {
+	const file = join(dir, 'escaped-arrays.ts');
+	writeFileSync(
+		file,
+		`
+ type Row={longField:string};
+ declare function opaque(row:Row):void;
+ export function examples(v:string,extra:Row){
+ const a=[{longField:v}]; a.forEach(opaque);
+ const b=[{longField:v}]; const copy=b.map(e=>({...e}));
+ const c=[{longField:v}]; const keys=c.map(e=>Object.keys(e));
+ const d=[{longField:v}]; const merged=d.map(e=>({...e,...extra}));
+ return [a[0]?.longField,JSON.stringify(copy),b[0]?.longField,keys,c[0]?.longField,merged[0]?.longField];
+ }
+ `
+	);
+	await compile([file], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/escaped-arrays.js'), 'utf8');
+	assert.equal(js.match(/longField: v/g)?.length, 4);
+});
+
+test('the production biography shares repeated timeline shapes across the schema boundary', async () => {
+	const source = readFileSync(
+		new URL('../../../../project/me/zemn/bio/bio.ts', import.meta.url),
+		'utf8'
+	);
+	const file = join(dir, 'bio.ts');
+	// Keep the complete site source, including schema calls and spreads.
+	// This isolated emitter fixture does not resolve the site's MDX imports.
+	writeFileSync(file, '// @ts-nocheck\n' + source);
+	await compile([file], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/bio.js'), 'utf8');
+	const original = source.match(/\btitle: en`/g)!.length;
+	assert.ok((js.match(/\btitle: en\s*`/g) ?? []).length < original - 10);
+	assert.match(
+		js,
+		/function __record\d+\([^)]*\) \{ return \{ id: .*description: .*title:/
+	);
+	assert.match(js, /\.\.\.canonicaliseArticleMetadata\(/);
+	const map = readFileSync(join(dir, 'modules/bio.js.map'), 'utf8');
+	await SourceMapConsumer.with(map, null, consumer => {
+		const lines = js.split('\n');
+		const line = lines.findIndex(
+			s => s.includes('__record') && s.includes('en `')
+		);
+		assert.ok(line >= 0);
+		const position = consumer.originalPositionFor({
+			line: line + 1,
+			column: lines[line]!.indexOf('en `'),
+		});
+		assert.ok(position.line);
+		assert.ok(source.split('\n')[position.line - 2]!.includes('en`'));
+	});
+});
+
+test('nested arrays share layouts through numeric indices, iteration, sorting and callbacks', async () => {
+	const file = join(dir, 'nested.ts');
+	writeFileSync(
+		file,
+		`
+ export function compute(n:number){
+ const rows=[[{longValue:2},{longValue:1}]];
+ const items=rows[n]!;
+ items.sort((a,b)=>a.longValue-b.longValue);
+ let total=0;
+ for(const row of items)total+=row.longValue;
+ const first=items.find(function(row){return row.longValue>0});
+ return [total,first?.longValue];
+ }`
+	);
+	await compile([file], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/nested.js'), 'utf8');
+	assert.doesNotMatch(js, /\.longValue/);
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.deepEqual(mod.compute(0), [3, 1]);
+});

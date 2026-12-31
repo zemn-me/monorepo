@@ -88,6 +88,7 @@ js_test(
         ":annotated_js",
         ":fixture",
         "//js/npm/bundle/testing",
+        "//project/me/zemn/bio:all_ts_srcs",
     ],
     entry_point = "//js/npm/bundle/testing:compiler_test.js",
 )

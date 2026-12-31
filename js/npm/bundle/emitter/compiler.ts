@@ -50,6 +50,7 @@ import {
 	isVariableStatement,
 	type Node,
 	NodeFlags,
+	type ObjectLiteralExpression,
 	type SourceFile,
 	SyntaxKind,
 } from 'typescript/ast';
@@ -619,6 +620,66 @@ function localValues(source: SourceFile, checker: Checker, edits: Edit[]) {
 	}
 }
 
+// When an array escapes (e.g. through JSX or a schema library), keep its
+// observable keys. Share the literal construction across rows of identical
+// shape instead. Parameters keep evaluation order and each call creates a
+// fresh object with the original property order.
+function shareRows(
+	source: SourceFile,
+	rows: ObjectLiteralExpression[],
+	edits: Edit[]
+) {
+	const shapes = new Map<string, ObjectLiteralExpression[]>();
+	for (const row of rows) {
+		const keys: string[] = [];
+		for (const prop of row.properties) {
+			if (!isPropertyAssignment(prop) || !isIdentifier(prop.name)) break;
+			keys.push(prop.name.text);
+		}
+		if (keys.length !== row.properties.length || keys.length > 26) continue;
+		const key = keys.join(',');
+		const group = shapes.get(key) ?? [];
+		group.push(row);
+		shapes.set(key, group);
+	}
+	let factories = '';
+	for (const [shape, group] of shapes) {
+		const fields = shape.split(',');
+		if (
+			group.length < 4 ||
+			(group.length - 1) * shape.length < 60 + fields.length * 4
+		)
+			continue;
+		const params = fields.map((_, i) => String.fromCharCode(97 + i));
+		const name = '__record' + factories.length;
+		if (source.text.includes(name)) continue;
+		factories +=
+			'\nfunction ' +
+			name +
+			'(' +
+			params.join(',') +
+			'){return {' +
+			fields.map((key, i) => key + ':' + params[i]).join(',') +
+			'}}\n';
+		for (const row of group) {
+			const start = row.getStart(source);
+			edits.push(
+				[start, start + 1, name + '('],
+				[row.end - 1, row.end, ')']
+			);
+			for (const prop of row.properties) {
+				if (isPropertyAssignment(prop))
+					edits.push([
+						prop.getStart(source),
+						prop.initializer.getStart(source),
+						'',
+					]);
+			}
+		}
+	}
+	if (factories) edits.push([source.end, source.end, factories]);
+}
+
 function annotate(
 	source: SourceFile,
 	checker: Checker,
@@ -713,6 +774,8 @@ function annotate(
 		if (properties) statement.forEachChild(visit);
 	}
 	source.forEachChild(visit);
+	const rows = records?.escapedRows.get(source);
+	if (rows) shareRows(source, rows, edits);
 	let text = source.text;
 	for (const [start, end, replacement] of edits.sort(([a], [b]) => b - a)) {
 		text = text.slice(0, start) + replacement + text.slice(end);
