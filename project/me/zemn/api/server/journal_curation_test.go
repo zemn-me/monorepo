@@ -1758,6 +1758,27 @@ func TestInterviewDayAndWiki(t *testing.T) {
 	if len(turns) != 2 || turns[0].Id != "turn-interviewer-1" || turns[1].Id != "turn-user-2" {
 		t.Fatal("lost speaker context")
 	}
+	savedAt := entry.Transcript[1].SavedAt
+	if savedAt == nil {
+		t.Fatal("interview turn had no server receipt")
+	}
+	reported := savedAt.Add(-time.Minute)
+	if _, _, err := s.setInterviewTurnTime(writer, nil, interviewTurnTime{ID: receipt.ID, Number: 2, ModelTime: reported}); err != nil {
+		t.Fatal(err)
+	}
+	view = "day"
+	response, err = s.GetJournal(owner, GetJournalRequestObject{Params: GetJournalParams{View: &view}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	backfilled := response.(GetJournal200JSONResponse)
+	if len(backfilled.Entries) != 1 || len(backfilled.Entries[0].Transcript) != 2 {
+		t.Fatal("backfill changed the transcript shape")
+	}
+	turn := backfilled.Entries[0].Transcript[1]
+	if turn.ModelTime == nil || !turn.ModelTime.Equal(reported) || turn.SavedAt == nil || !turn.SavedAt.Equal(*savedAt) {
+		t.Fatalf("backfill did not preserve both times: %+v", turn)
+	}
 	quote := JournalCitation{EntryId: receipt.ID, SegmentId: turns[1].Id, Quote: answer.Text}
 	blocks := []JournalSummaryBlock{{Markdown: "It was sunny.[^1]", Citations: []JournalCitation{quote}}}
 	page := JournalWikiPage{Id: uuid.New(), Title: "Weather", Kind: "subject", Aliases: []string{}, Blocks: blocks}
@@ -1808,6 +1829,9 @@ func TestInterviewDayAndWiki(t *testing.T) {
 	}
 	if curator.starts != 2 || len(curator.corpus.Entries[0].Transcript) != 3 || curator.corpus.Entries[0].Transcript[1].Id != quote.SegmentId {
 		t.Fatal("late turn did not refresh the day with stable citations")
+	}
+	if curator.corpus.Entries[0].Transcript[1].ModelTime != nil {
+		t.Fatal("backfilled time entered curator inputs")
 	}
 }
 

@@ -130,6 +130,7 @@ func TestJournalMCPOAuthBrowserConnection(t *testing.T) {
 		"search_journal",
 		"search_journal_wiki",
 		"set_interview_place",
+		"set_interview_turn_time",
 		"start_interview",
 	}
 	if !slices.Equal(got, want) {

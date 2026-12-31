@@ -288,7 +288,7 @@ type journalMCPEntryArgs struct {
 	ID string `json:"id" jsonschema:"UUID returned by search_journal"`
 }
 type journalMCPEntry struct {
-	Place string `json:"place,omitempty"`
+	Place        string                     `json:"place,omitempty"`
 	Location     *JournalLocation           `json:"location,omitempty"`
 	Conversation []recordedInterviewTurn    `json:"conversation,omitempty"`
 	NextOffset   *int                       `json:"next_offset,omitempty"`
