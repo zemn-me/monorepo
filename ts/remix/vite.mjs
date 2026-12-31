@@ -2,9 +2,10 @@ import { execFile } from 'node:child_process';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { availableParallelism, tmpdir } from 'node:os';
-import { dirname, relative, resolve } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { reactRouter } from '@react-router/dev/vite';
+import { SourceMapConsumer, SourceMapGenerator } from 'source-map';
 import { defineConfig } from 'vite';
 
 const workspace = fileURLToPath(new URL('../../', import.meta.url));
@@ -21,22 +22,19 @@ const publicEnvironment = Object.fromEntries(
 	])
 );
 
-// This hook runs after route splitting and linking, before content hashing.
-// Vite composes the returned map with the linked modules' TypeScript maps.
-async function optimizeChunk(code, properties) {
+// Both passes use the Bazel-selected native tools and isolated scratch space.
+async function optimize(mode, request) {
 	const dir = await mkdtemp(resolve(tmpdir(), 'remix-closure-'));
 	try {
 		const output = await new Promise((accept, reject) => {
 			const child = execFile(
 				process.env.REMIX_ADAPTER,
-				['chunk', process.env.REMIX_COMPILER, dir],
+				[mode, process.env.REMIX_COMPILER, dir],
 				{ maxBuffer: 256 * 1024 * 1024 },
 				(error, stdout) => (error ? reject(error) : accept(stdout))
 			);
 			child.stdin.on('error', reject);
-			child.stdin.end(
-				JSON.stringify({ code, properties: [...properties] })
-			);
+			child.stdin.end(JSON.stringify(request));
 		});
 		return JSON.parse(output);
 	} finally {
@@ -59,8 +57,14 @@ function* nodes(ast) {
 
 // React Router, JSX and the bundler introduce runtime property names after
 // type checking. Protect their contracts as well as the TS public surface.
-function runtimeProperties(ast, properties, privateNames) {
+function runtimeProperties(ast, properties, privateNames, offsets) {
 	for (const node of nodes(ast)) {
+		if (
+			node.static &&
+			(node.type === 'MethodDefinition' ||
+				node.type === 'PropertyDefinition')
+		)
+			offsets?.push(node.start);
 		const key = node.type === 'MemberExpression' ? node.property : node.key;
 		// Only a class declaration and this.field can be evidence of an
 		// internal access. Never undo an extern collected from another use.
@@ -80,6 +84,297 @@ function runtimeProperties(ast, properties, privateNames) {
 	}
 }
 
+// A runtime-selected constructor may call a static factory even if no
+// direct Class.factory() call exists. Preserve those slots through ADVANCED.
+async function optimizeLinked(code, ast, properties, privateNames) {
+	const offsets = [];
+	runtimeProperties(ast, properties, privateNames, offsets);
+	const annotation = '/** @nocollapse */';
+	const lines = new Map();
+	let start = 0,
+		line = 1,
+		lineStart = 0;
+	const parts = [];
+	for (const offset of offsets.sort((a, b) => a - b)) {
+		for (let i = start; i < offset; i++)
+			if (code[i] === '\n') {
+				line++;
+				lineStart = i + 1;
+			}
+		const columns = lines.get(line) ?? [];
+		columns.push(offset - lineStart + columns.length * annotation.length);
+		lines.set(line, columns);
+		parts.push(code.slice(start, offset), annotation);
+		start = offset;
+	}
+	const output = await optimize('chunk', {
+		code: offsets.length ? parts.join('') + code.slice(start) : code,
+		properties: [...properties],
+	});
+	if (!offsets.length) return output;
+	// Move the original columns back over the inserted comments before
+	// Vite traces these positions through the typed module source maps.
+	const generator = new SourceMapGenerator();
+	await SourceMapConsumer.with(output.map, null, consumer => {
+		consumer.eachMapping(m => {
+			const generated = {
+				line: m.generatedLine,
+				column: m.generatedColumn,
+			};
+			if (m.originalLine === null) {
+				generator.addMapping({ generated });
+				return;
+			}
+			let column = m.originalColumn;
+			const columns = lines.get(m.originalLine);
+			if (columns)
+				for (let i = columns.length - 1; i >= 0; i--) {
+					if (column >= columns[i])
+						column = Math.max(
+							columns[i],
+							column - annotation.length
+						);
+				}
+			generator.addMapping({
+				generated,
+				original: { line: m.originalLine, column },
+				name: m.name,
+				source: m.source,
+			});
+		});
+	});
+	output.map = generator.toJSON();
+	return output;
+}
+
+// Only modules with inert top-level declarations can move across the
+// bundler's evaluation boundaries. Other modules can consume them, but
+// keep their external imports and their own point of initialization.
+function inspectModule(path, code, parse) {
+	if (/\.(client|server)\.js$/.test(path) || code.includes('__graphPublish_'))
+		return;
+	const imports = [];
+	const exports = [];
+	let inert = true;
+	// Literal tables and media URLs can grow considerably when duplicated
+	// into consumers. Limit providers to functions with no eager work.
+	if (!code.includes('export')) return;
+	const ast = parse(code);
+	for (const node of nodes(ast)) {
+		if (
+			node.static ||
+			['PrivateIdentifier', 'ImportExpression', 'MetaProperty'].includes(
+				node.type
+			)
+		)
+			return;
+	}
+	for (const item of ast.body) {
+		if (item.type === 'ImportDeclaration') {
+			const id = item.source.value;
+			const target = id.startsWith('#root/')
+				? id.slice(6)
+				: id.startsWith('.')
+					? join(dirname(path), id)
+					: null;
+			imports.push({ item, target });
+			continue;
+		}
+		if (item.type === 'ExportAllDeclaration' || item.source) return;
+		const decl = item.declaration ?? item;
+		if (item.type === 'ExportNamedDeclaration' && !item.declaration) {
+			for (const spec of item.specifiers) {
+				if (!spec.local.name || !spec.exported.name) return;
+				exports.push([spec.local.name, spec.exported.name]);
+			}
+			continue;
+		}
+		if (
+			decl.type !== 'FunctionDeclaration' &&
+			!(
+				decl.type === 'VariableDeclaration' &&
+				decl.kind === 'const' &&
+				decl.declarations.every(
+					d =>
+						d.id.type === 'Identifier' &&
+						[
+							'ArrowFunctionExpression',
+							'FunctionExpression',
+						].includes(d.init?.type)
+				)
+			)
+		)
+			inert = false;
+		if (item === decl) continue;
+		if (item.type === 'ExportDefaultDeclaration') {
+			if (!decl.id?.name) return;
+			exports.push([decl.id.name, 'default']);
+		} else if (decl.type === 'VariableDeclaration') {
+			for (const d of decl.declarations) {
+				if (!d.id.name) return;
+				exports.push([d.id.name, d.id.name]);
+			}
+		} else if (decl.id?.name) exports.push([decl.id.name, decl.id.name]);
+		else return;
+	}
+	// React Router must first split server-only exports from browser routes.
+	if (
+		!exports.length ||
+		exports.some(([, name]) =>
+			[
+				'loader',
+				'action',
+				'headers',
+				'middleware',
+				'clientLoader',
+				'clientAction',
+			].includes(name)
+		)
+	)
+		return;
+	return { path, imports, exports, inert };
+}
+
+// Synthetic paths never reach the deployed bundle. Vite resolves them to
+// the graph outputs and can tree-shake them across shared and lazy entries.
+const graphId = index => '__typed' + index + '.js';
+async function optimizeGraph(root, annotated, properties, parse) {
+	const files = new Map();
+	const read = name => readFileSync(resolve(root, name), 'utf8');
+	for (const path of annotated) {
+		const file = inspectModule(path, read(path), parse);
+		if (file) files.set(path, file);
+	}
+	// A cycle, a package import, or any observable initializer terminates
+	// propagation. Keep each remaining consumer as its own Closure entry.
+	const providers = new Set();
+	let previous;
+	do {
+		previous = providers.size;
+		for (const file of files.values())
+			if (file.inert && file.imports.every(i => providers.has(i.target)))
+				providers.add(file.path);
+	} while (previous !== providers.size);
+	const used = new Set();
+	for (const file of files.values())
+		for (const { target } of file.imports)
+			if (providers.has(target)) used.add(target);
+	if (!used.size) return new Map();
+	const modules = [
+		{ code: 'export {};', deps: [], exports: [], globals: [] },
+	];
+	const ids = new Map();
+	const entries = new Map();
+	const sources = new Map();
+	const reserved = new Set(properties);
+	function add(file, provider) {
+		let code = read(file.path);
+		const ast = parse(code);
+		runtimeProperties(ast, reserved, new Set());
+		if (!provider) {
+			// The getter publishes leaf exports. A second export list would
+			// ask Closure to resolve names supplied by the external ESM imports.
+			for (const item of ast.body) {
+				if (item.type !== 'ExportNamedDeclaration' || item.declaration)
+					continue;
+				code =
+					code.slice(0, item.start) +
+					code.slice(item.start, item.end).replace(/[^\n]/g, ' ') +
+					code.slice(item.end);
+			}
+		}
+		const globals = [];
+		let prefix = '';
+		const deps = new Set();
+		for (const { item, target } of file.imports.slice().reverse()) {
+			const dep = ids.get(target);
+			if (dep !== undefined) {
+				deps.add(dep);
+				code =
+					code.slice(0, item.source.start) +
+					JSON.stringify('./' + graphId(dep)) +
+					code.slice(item.source.end);
+			} else {
+				globals.push(...item.specifiers.map(s => s.local.name));
+				const statement = code.slice(item.start, item.end);
+				prefix = statement + '\n' + prefix;
+				code =
+					code.slice(0, item.start) +
+					statement.replace(/[^\n]/g, ' ') +
+					code.slice(item.end);
+			}
+		}
+		const map = JSON.parse(read(file.path + '.map'));
+		map.sources = map.sources.map((source, i) => {
+			const name = join(dirname(file.path), source);
+			sources.set(name, map.sourcesContent?.[i]);
+			return name;
+		});
+		const index = modules.length;
+		modules.push({
+			code,
+			map: JSON.stringify(map),
+			globals,
+			deps: deps.size ? [...deps].reverse() : [0],
+			exports: provider ? [] : file.exports,
+		});
+		if (provider) ids.set(file.path, index);
+		else entries.set(file.path, { index, prefix });
+	}
+	for (const path of providers)
+		if (used.has(path)) add(files.get(path), true);
+	for (const file of files.values()) {
+		if (ids.has(file.path)) {
+			// Keep the original API for callers outside the graph, without
+			// exposing Closure's synthetic cross-chunk export names.
+			const dep = ids.get(file.path);
+			const exports = file.exports.map(([, name], i) => [
+				'binding' + i,
+				name,
+			]);
+			const names = exports.map(([local, name]) => name + ' as ' + local);
+			entries.set(file.path, { index: modules.length, prefix: '' });
+			modules.push({
+				code:
+					'import {' +
+					names.join(',') +
+					'} from "./' +
+					graphId(dep) +
+					'";',
+				globals: [],
+				deps: [dep],
+				exports,
+			});
+		} else if (file.imports.some(i => ids.has(i.target))) add(file, false);
+	}
+	const outputs = await optimize('graph', {
+		modules,
+		properties: [...reserved],
+	});
+	const result = new Map();
+	for (const [name, output] of Object.entries(outputs)) {
+		const { map } = output;
+		if (map.sources.every(s => !sources.has(s))) {
+			// Synthetic entry facades have no TypeScript source.
+			output.map = null;
+		} else
+			map.sourcesContent = map.sources.map(s => sources.get(s) ?? null);
+		map.sources = map.sources.map(s => resolve(workspace, s));
+		result.set('\0' + name, output);
+	}
+	for (const [path, { index, prefix }] of entries) {
+		const output = outputs[graphId(index)];
+		output.code = prefix + output.code;
+		if (output.map)
+			output.map.mappings =
+				';'.repeat(prefix.split('\n').length - 1) + output.map.mappings;
+		result.set(path, output);
+	}
+	return result;
+}
+
+// Client, server and worker plugins can reuse the same pre-link pass.
+const graphs = new Map();
 function typedModules(worker = false) {
 	const manifest = process.env.REMIX_TYPED_MODULES;
 	if (!manifest)
@@ -92,6 +387,7 @@ function typedModules(worker = false) {
 	const linked = new Set();
 	const nativeDependencies = new Set();
 	const root = resolve(manifest, '..', 'modules');
+	let graph;
 	const rootModule = project + '/app/root.js';
 	if (!worker && !annotated.has(rootModule))
 		throw new Error('Missing typed root module for ' + project);
@@ -114,7 +410,25 @@ function typedModules(worker = false) {
 				config.environments.client.build.outDir
 			);
 		},
+		async buildStart() {
+			if (!graphs.has(manifest))
+				graphs.set(
+					manifest,
+					optimizeGraph(root, annotated, properties, code =>
+						this.parse(code)
+					)
+				);
+			graph = await graphs.get(manifest);
+		},
+		resolveId(id) {
+			if (id.startsWith('./__typed') && graph?.has('\0' + id.slice(2)))
+				return '\0' + id.slice(2);
+		},
 		load(id) {
+			if (id.startsWith('\0__typed') && graph.has(id)) {
+				linked.add(id);
+				return graph.get(id);
+			}
 			const original = id;
 			// React Router reads route chunks through query-suffixed module IDs.
 			id = id.split(
@@ -129,6 +443,7 @@ function typedModules(worker = false) {
 			if (!annotated.has(path)) return;
 			linked.add(original);
 			if (path === rootModule) roots.add(original);
+			if (graph.has(path)) return graph.get(path);
 			const read = name => readFileSync(resolve(root, name), 'utf8');
 			const map = JSON.parse(read(path + '.map'));
 			const base = resolve(workspace, dirname(path));
@@ -137,7 +452,6 @@ function typedModules(worker = false) {
 		},
 		moduleParsed({ id, code }) {
 			// Preserve native private elements that Closure cannot parse.
-			// Only inspect likely candidates, avoiding matches in CSS and docs.
 			if (
 				!id.includes('/node_modules/') ||
 				!code?.includes('class') ||
@@ -165,9 +479,9 @@ function typedModules(worker = false) {
 						typeof options.chunkFileNames === 'function'
 							? options.chunkFileNames(chunk)
 							: options.chunkFileNames;
-					return chunk.name.startsWith('vendor~')
-						? pattern.replace('[name]', 'vendor')
-						: pattern;
+					return chunk.isEntry || chunk.isDynamicEntry
+						? pattern
+						: pattern.replace('[name]-[hash]', '[hash]');
 				},
 				codeSplitting: {
 					groups: [
@@ -198,8 +512,12 @@ function typedModules(worker = false) {
 				const internal = chunk.moduleIds.every(id => linked.has(id))
 					? new Set(privateNames)
 					: new Set();
-				runtimeProperties(this.parse(code), reserved, internal);
-				const output = await optimizeChunk(code, reserved);
+				const output = await optimizeLinked(
+					code,
+					this.parse(code),
+					reserved,
+					internal
+				);
 				for (const id of modules) optimized.add(id);
 				return output;
 			});

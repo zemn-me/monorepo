@@ -1,6 +1,7 @@
 import { onlineManager } from '@tanstack/query-core';
 import { useState } from 'react';
 import { Link } from '#root/ts/react/router/Link/index.js';
+import { nextCount } from './step.js';
 export function loader() {
 	return { message: 'Prerendered loader data' };
 }
@@ -17,6 +18,7 @@ export default function About({
 			<output>{onlineManager.isOnline() ? 'Online' : 'Offline'}</output>
 			<button
 				type="button"
+				title={`Increment to ${nextCount(count)}`}
 				onClick={async () => {
 					const { default: url } =
 						await import('./counter-worker.js?worker&url');

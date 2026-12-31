@@ -12,6 +12,7 @@ ts_project(
         "page.tsx",
         "root.tsx",
         "routes.ts",
+        "step.ts",
     ],
     visibility = ["//:__subpackages__"],
     deps = [
@@ -37,6 +38,7 @@ filegroup(
         "page.tsx",
         "root.tsx",
         "routes.ts",
+        "step.ts",
     ],
     visibility = ["//:__subpackages__"],
 )

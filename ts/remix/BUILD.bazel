@@ -38,6 +38,7 @@ js_library(
     ],
     deps = [
         "//:node_modules/@react-router/dev",
+        "//:node_modules/source-map",
         "//:node_modules/vite",
     ],
 )

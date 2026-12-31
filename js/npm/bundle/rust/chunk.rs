@@ -62,19 +62,28 @@ impl Boundary {
                 .collect();
             code.replace_range(span, &blank);
         }
-        if !self.exports.is_empty() {
-            self.externs.push_str(&format!("var {BRIDGE};\n"));
-            let names = self
-                .exports
-                .iter()
-                .map(|(name, _)| name.as_str())
-                .collect::<Vec<_>>();
-            // A getter prevents snapshotting mutable ESM bindings. Read back
-            // the renamed identifiers from the optimised getter below.
-            code.push_str(&format!("\n{BRIDGE}=()=>[{}];", names.join(",")));
-        }
+        self.publish(&mut code, BRIDGE);
         code.push_str("\nexport {};");
         Ok(code)
+    }
+
+    // A getter keeps mutable exports live until their renamed identifiers
+    // can be recovered. Graph facades may publish only string literals, so
+    // add a numeric tail to prevent Closure's array-to-string split rewrite.
+    fn publish(&mut self, code: &mut String, bridge: &str) {
+        if self.exports.is_empty() {
+            return;
+        }
+        self.externs.push_str(&format!("var {bridge};\n"));
+        let mut names = self
+            .exports
+            .iter()
+            .map(|(name, _)| name.as_str())
+            .collect::<Vec<_>>();
+        if bridge != BRIDGE {
+            names.push("0");
+        }
+        code.push_str(&format!("\n{bridge}=()=>[{}];", names.join(",")));
     }
 
     fn restore(&self, mut code: String, bridge: &str) -> Result<String> {
@@ -135,6 +144,16 @@ impl Boundary {
     }
 }
 
+fn reserve_properties(externs: &mut String, request: &Value) -> Result<()> {
+    for p in list(&request["properties"])? {
+        let p = string(p)?;
+        if identifier(p) {
+            externs.push_str(&format!("Object.prototype.{p};\n"));
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn run(compiler: &Path, dir: &Path) -> Result<()> {
     let mut request: Value = serde_json::from_reader(std::io::stdin().lock())?;
     let mut boundary = Boundary::default();
@@ -142,14 +161,7 @@ pub(super) fn run(compiler: &Path, dir: &Path) -> Result<()> {
         return Err("Missing chunk".into());
     };
     let src = boundary.prepare(code)?;
-    for p in list(&request["properties"])? {
-        let prop = string(p)?;
-        if identifier(prop) {
-            boundary
-                .externs
-                .push_str(&format!("Object.prototype.{prop};\n"));
-        }
-    }
+    reserve_properties(&mut boundary.externs, &request)?;
     let mut outputs = compile(
         compiler,
         dir,
@@ -219,12 +231,7 @@ fn compile(
 pub(super) fn graph(compiler: &Path, dir: &Path) -> Result<()> {
     let mut request: Value = serde_json::from_reader(std::io::stdin().lock())?;
     let mut externs = String::new();
-    for p in list(&request["properties"])? {
-        let p = string(p)?;
-        if identifier(p) {
-            externs.push_str(&format!("Object.prototype.{p};\n"));
-        }
-    }
+    reserve_properties(&mut externs, &request)?;
     let mut globals = HashSet::new();
     let mut inputs = Vec::new();
     let mut chunks = Vec::new();
@@ -235,12 +242,12 @@ pub(super) fn graph(compiler: &Path, dir: &Path) -> Result<()> {
     for (index, mut module) in modules.into_iter().enumerate() {
         let name = format!("__typed{index}");
         let mut spec = format!("{name}:1");
-        for dep in list(&module["deps"])? {
+        for (position, dep) in list(&module["deps"])?.iter().enumerate() {
             let id = dep.as_u64().ok_or("Invalid chunk index")? as usize;
             if id >= index {
                 return Err("Expected topologically sorted chunks".into());
             }
-            spec.push(if spec.ends_with(":1") { ':' } else { ',' });
+            spec.push(if position == 0 { ':' } else { ',' });
             spec.push_str(&format!("__typed{id}"));
         }
         chunks.push(format!("--chunk={spec}"));
@@ -263,17 +270,8 @@ pub(super) fn graph(compiler: &Path, dir: &Path) -> Result<()> {
                 .exports
                 .push((string(&pair[0])?.to_owned(), string(&pair[1])?.to_owned()));
         }
-        if !boundary.exports.is_empty() {
-            let names = boundary
-                .exports
-                .iter()
-                .map(|(n, _)| n.as_str())
-                .collect::<Vec<_>>()
-                .join(",");
-            externs.push_str(&format!("var {bridge};\n"));
-            // A numeric tail prevents Closure from replacing all-string arrays with split().
-            src.push_str(&format!("\n{bridge}=()=>[{names},0];"));
-        }
+        boundary.publish(&mut src, &bridge);
+        externs.push_str(&boundary.externs);
         let path = format!("{name}.js");
         let mut input = json!({"path":path,"src":src});
         if !module["map"].is_null() {
@@ -305,6 +303,22 @@ pub(super) fn graph(compiler: &Path, dir: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn graph_exports_keep_live_names_and_discard_the_string_array_guard() {
+        let mut boundary = Boundary::default();
+        boundary.exports.push(("state".into(), "value".into()));
+        let mut code = String::new();
+        boundary.publish(&mut code, "__graphPublish_4");
+        assert!(code.contains("[state,0]"));
+        let output = boundary
+            .restore(
+                "let a=1;__graphPublish_4=()=>[a,0];".into(),
+                "__graphPublish_4",
+            )
+            .unwrap();
+        assert_eq!(output, "let a=1;export {a as value};");
+    }
 
     #[test]
     fn keeps_import_order_and_live_bindings() {

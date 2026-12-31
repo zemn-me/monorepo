@@ -19,10 +19,10 @@ test('private browser maps trace a Closure function and its TSX route', () => {
 			readFileSync(site + '/sourcemaps/assets/' + page + '.map', 'utf8')
 		)
 	);
-	function check(token: string, source: string, line: number) {
+	function check(token: string, source: string, line: number, column = 0) {
 		const offset = code.indexOf(token);
 		assert.ok(offset >= 0, token);
-		const lines = code.slice(0, offset).split('\n');
+		const lines = code.slice(0, offset + column).split('\n');
 		const entry = map.findEntry(lines.length - 1, lines.at(-1)!.length);
 		assert.ok('originalSource' in entry);
 		assert.equal(entry.originalSource, '../../app/' + source);
@@ -30,11 +30,18 @@ test('private browser maps trace a Closure function and its TSX route', () => {
 		const index = map.payload.sources.indexOf(entry.originalSource);
 		assert.ok(
 			map.payload.sourcesContent?.[index]?.includes(
-				token === '+1' ? 'previous: number' : token
+				token === '+1'
+					? column
+						? 'value + 1'
+						: 'previous: number'
+					: token
 			)
 		);
 	}
 	check('+1', 'count.ts', 7);
+	// The helper is also used by About. The literal in Home must trace
+	// through the inlined helper, across the original module boundary.
+	check('+1', 'step.ts', 3, 1);
 	check('Hello, world!', 'page.tsx', 9);
 });
 
@@ -68,12 +75,14 @@ test('the lazy route keeps native private fields in a separate dependency', () =
 		);
 		if (
 			!map.payload.sources.some(source =>
-				source.endsWith('/onlineManager.js')
+				source?.endsWith('/onlineManager.js')
 			)
 		)
 			continue;
 		assert.ok(
-			!map.payload.sources.some(source => source.startsWith('../../app/'))
+			!map.payload.sources.some(source =>
+				source?.startsWith('../../app/')
+			)
 		);
 		const code = readFileSync(
 			site + '/build/assets/' + name.slice(0, -4),
