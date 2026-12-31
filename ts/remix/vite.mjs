@@ -489,17 +489,6 @@ function typedModules(worker = false) {
 				// Its maps ship beside client chunks and need the same base.
 				...(worker ? { dir: clientOutput } : {}),
 				comments: { legal: true, annotation: false, jsdoc: true },
-				// Entry-aware group names can repeat dozens of route names
-				// in every import. The content hash already distinguishes them.
-				chunkFileNames(chunk) {
-					const pattern =
-						typeof options.chunkFileNames === 'function'
-							? options.chunkFileNames(chunk)
-							: options.chunkFileNames;
-					return chunk.isEntry || chunk.isDynamicEntry
-						? pattern
-						: pattern.replace('[name]-[hash]', '[hash]');
-				},
 				codeSplitting: {
 					groups: [
 						{
@@ -592,7 +581,10 @@ export default defineConfig(({ command }) => ({
 	// Vite builds each worker in a separate client environment.
 	worker:
 		command === 'build'
-			? { format: 'es', plugins: () => [typedModules(true)] }
+			? {
+					format: 'es',
+					plugins: () => [typedModules(true), shortChunkNames()],
+				}
 			: undefined,
 	plugins: [
 		shortChunkNames(),
