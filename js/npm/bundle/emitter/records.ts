@@ -141,12 +141,7 @@ function fieldRead(use: Node) {
 		return access.name;
 }
 
-function layout(
-	g: Group,
-	names: Map<Identifier, string>,
-	remix: boolean,
-	pinned: ReadonlySet<string>
-) {
+function layout(g: Group, names: Map<Identifier, string>, remix: boolean) {
 	const fields = new Map<string, Identifier[]>();
 	for (const obj of g.objects)
 		for (const prop of obj.properties) {
@@ -173,7 +168,7 @@ function layout(
 	);
 	for (const read of g.reads) {
 		const key = read.text;
-		if (key.length < 3 || pinned.has(key) || mapping.has(key)) continue;
+		if (key.length < 3 || mapping.has(key)) continue;
 		const writes = fields.get(key);
 		if (!writes) continue;
 		// All possible shapes share the same occupied set. Missing optional
@@ -221,8 +216,7 @@ export function recordNames(
 	checker: Checker,
 	entries?: Set<string>,
 	mode: 'npm' | 'remix' | 'linked' = 'npm',
-	fixed?: ReadonlyMap<Node, string>,
-	pinned: ReadonlySet<string> = new Set()
+	fixed?: ReadonlyMap<Node, string>
 ) {
 	const remix = mode === 'remix';
 	const closed = mode !== 'npm';
@@ -673,7 +667,7 @@ export function recordNames(
 		const g = slot.root;
 		if (!layouts.has(g) && !g.open && g.objects.length && g.reads.length) {
 			if (fixed?.size && g.reads.some(id => fixed.has(id))) g.open = true;
-			else layouts.set(g, layout(g, names, remix, pinned));
+			else layouts.set(g, layout(g, names, remix));
 		}
 	}
 	return {
@@ -688,7 +682,7 @@ export function recordNames(
 // Once Vite links a chunk we also have implementations for bundled
 // dependencies. Analyze this actual JS, never a package's declaration stubs.
 // Cross-chunk calls stay opaque here. Their names were fixed before linking.
-export function linkedRecords(code: string, pinned: string[] = []) {
+export function linkedRecords(code: string) {
 	const api = new API();
 	try {
 		const file = resolve('__linked__.js');
@@ -727,9 +721,7 @@ export function linkedRecords(code: string, pinned: string[] = []) {
 			[source],
 			project.checker,
 			undefined,
-			'linked',
-			undefined,
-			new Set(pinned)
+			'linked'
 		);
 		return Array.from(names, ([node, name]) => ({
 			start: node.getStart(source),

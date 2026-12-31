@@ -397,7 +397,7 @@ function typedModules(worker = false) {
 	if (!manifest)
 		throw new Error('Missing production TypeScript module manifest');
 	const project = process.env.REMIX_PROJECT;
-	const { modules, properties, privateNames, pinned } = JSON.parse(
+	const { modules, properties, privateNames } = JSON.parse(
 		readFileSync(manifest, 'utf8')
 	);
 	const annotated = new Set(Object.values(modules));
@@ -528,7 +528,7 @@ function typedModules(worker = false) {
 							import.meta.url
 						).href
 					);
-					const edits = linkedRecords(code, pinned);
+					const edits = linkedRecords(code);
 					if (edits.length) {
 						let start = 0;
 						const parts = [];

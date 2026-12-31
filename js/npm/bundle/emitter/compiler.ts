@@ -976,14 +976,7 @@ export async function compile(
 				else properties?.add(short);
 			}
 		const records = mode
-			? recordNames(
-					sources,
-					checker,
-					entries,
-					mode,
-					typed?.names,
-					typed?.pinned
-				)
+			? recordNames(sources, checker, entries, mode, typed?.names)
 			: undefined;
 		for (const source of sources) {
 			const file = source.fileName;
@@ -1057,7 +1050,6 @@ export async function compile(
 			JSON.stringify({
 				modules,
 				properties: [...(properties ?? [])],
-				pinned: typed?.pinned.size ? [...typed.pinned] : undefined,
 				privateNames:
 					privateNames &&
 					[...privateNames].filter(name => !properties?.has(name)),

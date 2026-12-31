@@ -59,12 +59,8 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 	const fields = new Set<Field>();
 	const declarations = new Map<Node, Field>();
 	const keys = new Set<string>();
-	const pinned = new Set<string>();
 	const local = new Set(sources);
 	const owners = new Set<Type>();
-	function optOut(n: Node, src: SourceFile) {
-		return /@noMangle\b/.test(src.text.slice(n.pos, n.getStart(src)));
-	}
 	for (const source of sources) {
 		for (const statement of source.statements) {
 			if (
@@ -78,15 +74,10 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 			if (!isInterfaceDeclaration(shape) && !isTypeLiteralNode(shape))
 				continue;
 			const occupied = new Set<string>();
-			const skip = optOut(statement, source);
 			for (const m of shape.members) {
 				if (!isPropertySignatureDeclaration(m) || !isIdentifier(m.name))
 					continue;
 				const key = m.name.text;
-				if (skip || optOut(m, source)) {
-					pinned.add(key);
-					continue;
-				}
 				if (key.length < 3 || key in Object.prototype) continue;
 				const f: Field = {
 					key,
@@ -496,7 +487,6 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 	return {
 		names,
 		edits,
-		pinned,
 		field: (s: TsSymbol) => identify(s)?.short,
 		// A structural incompatibility can originate in an imported
 		// definition. Drop local definitions first so unrelated reads in

@@ -738,40 +738,27 @@ test('published npm types retain their public spelling', async () => {
 	);
 });
 
-test('separates identical field names, pins explicit contracts and follows Map values', async () => {
+test('separates internal Map values from serialized records with identical field names', async () => {
 	const path = join(dir, 'identities.ts');
 	writeFileSync(
 		path,
 		`
-type Internal={longName:string;
- /** @noMangle */
- permanentKey:string};
+type Internal={longName:string;lookupKey:string};
 interface Wire{longName:string}
-const rows:Internal[]=[{longName:"inside",permanentKey:"kept"}];
+const rows:Internal[]=[{longName:"inside",lookupKey:"kept"}];
 const wire:Wire={longName:"outside"};
-const map=new Map(rows.map(row=>[row.permanentKey,row]));
-export const result=[map.get("kept")?.longName,JSON.stringify(wire),rows[0]!.permanentKey];
+const map=new Map(rows.map(row=>[row.lookupKey,row]));
+export const result=[map.get("kept")?.longName,JSON.stringify(wire),rows[0]!.lookupKey];
 `
 	);
 	await compile([path], config, dir, 'remix');
 	const js = readFileSync(join(dir, 'modules/identities.js'), 'utf8');
 	assert.doesNotMatch(js, /longName: "inside"/);
-	assert.match(js, /permanentKey: "kept"/);
+	assert.doesNotMatch(js, /lookupKey\b/);
 	const mod = await import(
 		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
 	);
 	assert.deepEqual(mod.result, ['inside', '{"longName":"outside"}', 'kept']);
-	const manifest = JSON.parse(
-		readFileSync(join(dir, 'manifest.json'), 'utf8')
-	);
-	assert.deepEqual(manifest.pinned, ['permanentKey']);
-	assert.deepEqual(
-		linkedRecords(
-			'function read(){ const obj={permanentKey: 1};return obj.permanentKey }',
-			manifest.pinned
-		),
-		[]
-	);
 });
 
 test('adapts schema spreads once, preserving absent keys, overrides and input objects', async () => {
