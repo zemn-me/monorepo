@@ -578,12 +578,17 @@ test('shortens the full biography timeline but keeps the article schema and sour
 	for (const field of ['title', 'description']) {
 		const key = new RegExp('\\b' + field + ': en\\s*`', 'g');
 		assert.doesNotMatch(js, key);
-		const short = new RegExp('\\b([a-z]): ' + field + '\\b').exec(js)?.[1];
+		const short = new RegExp('o\\.([a-z]) = o\\.' + field + '\\b').exec(
+			js
+		)?.[1];
 		assert.ok(short);
-		assert.equal(
-			js.match(new RegExp('\\b' + short + ': en\\s*`', 'g'))?.length,
-			source.match(key)?.length
-		);
+		// Different record types may reuse a short name. Match each actual
+		// timeline value, excluding unrelated keys on the profile.
+		for (const match of source.matchAll(
+			new RegExp('\\b' + field + ': en\\s*`([^`]*)`', 'g')
+		)) {
+			assert.ok(js.includes(short + ': en `' + match[1] + '`'), match[1]);
+		}
 	}
 	const map = readFileSync(join(dir, 'modules/bio.js.map'), 'utf8');
 	await SourceMapConsumer.with(map, null, consumer => {
@@ -606,16 +611,13 @@ test('checker links contextual rows, generic callbacks and schema projections ac
 		data,
 		`
  export interface Row {
-  /** @mangle */
   title:string;
-  /** @mangle */
   description?:string;
   a?:string;
  }
  const article={title:"schema",description:"metadata"};
  function project(): Pick<Row,"description"|"title"> {
- const {title,description}=article;
- return {title,description};
+ return {...article};
  }
  export const bio={timeline:[{title:"one",description:"first",a:"reserved"},{...project()}]} as const satisfies {timeline: readonly Row[]};
  export const schema=JSON.stringify(article);
@@ -687,6 +689,13 @@ test('retains dynamically observed fields and falls back across incompatible str
 	for (const code of [
 		'export const json=JSON.stringify([item]);',
 		'export const keys=Object.keys(item);',
+		'export const own=item.hasOwnProperty("longName");',
+		'const opaque:unknown=item;export const text=JSON.stringify(opaque);',
+		'function encode(v:unknown){return JSON.stringify(v)}export const text=encode(item);',
+		'export const nested=JSON.stringify({data:[item]});',
+		'declare function send(x:unknown):void; if(false)send({items:[item]});',
+		'export function loader(){return {data:[item]}}',
+		'for(const k in item) void k;',
 		'export function read(k:keyof Row){return item[k]}',
 		'export const other:{longName:string}=item;',
 	]) {
@@ -694,7 +703,6 @@ test('retains dynamically observed fields and falls back across incompatible str
 			path,
 			`
  interface Row {
- /** @mangle */
  longName:string;
  }
  const item:Row={longName:"plain"};
@@ -716,7 +724,6 @@ test('published npm types retain their public spelling', async () => {
 	writeFileSync(
 		path,
 		`export interface Row {
- /** @mangle */
  longName: string;
  }
  export function read(row:Row){return row.longName}`
@@ -725,5 +732,98 @@ test('published npm types retain their public spelling', async () => {
 	assert.match(
 		readFileSync(join(dir, 'modules/public.js'), 'utf8'),
 		/row\.longName/
+	);
+});
+
+test('separates identical field names, pins explicit contracts and follows Map values', async () => {
+	const path = join(dir, 'identities.ts');
+	writeFileSync(
+		path,
+		`
+type Internal={longName:string;
+ /** @noMangle */
+ permanentKey:string};
+interface Wire{longName:string}
+const rows:Internal[]=[{longName:"inside",permanentKey:"kept"}];
+const wire:Wire={longName:"outside"};
+const map=new Map(rows.map(row=>[row.permanentKey,row]));
+export const result=[map.get("kept")?.longName,JSON.stringify(wire),rows[0]!.permanentKey];
+`
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/identities.js'), 'utf8');
+	assert.doesNotMatch(js, /longName: "inside"/);
+	assert.match(js, /permanentKey: "kept"/);
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.deepEqual(mod.result, ['inside', '{"longName":"outside"}', 'kept']);
+	const manifest = JSON.parse(
+		readFileSync(join(dir, 'manifest.json'), 'utf8')
+	);
+	assert.deepEqual(manifest.pinned, ['permanentKey']);
+	assert.deepEqual(
+		linkedRecords(
+			'function read(){ const obj={permanentKey: 1};return obj.permanentKey }',
+			manifest.pinned
+		),
+		[]
+	);
+});
+
+test('adapts schema spreads once, preserving absent keys, overrides and input objects', async () => {
+	const path = join(dir, 'conversion.ts');
+	writeFileSync(
+		path,
+		`
+interface Row{title:string;description?:string}
+let calls=0;
+const metadata={get title(){calls++;return "article"}} as {title:string;description?:string};
+const items:Row[]=[{title:"first",description:"yes"},{...metadata},{...metadata,title:"override"}];
+export const result=[items.map(r=>[r.title,'description' in r]),calls,Object.keys(metadata)];
+`
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/conversion.js'), 'utf8');
+	assert.doesNotMatch(js, /title: "first"/);
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.deepEqual(mod.result, [
+		[
+			['first', true],
+			['article', false],
+			['override', false],
+		],
+		2,
+		['title'],
+	]);
+});
+
+test('an incompatible local layout does not disable imported record reads in the same component', async () => {
+	const model = join(dir, 'model.ts');
+	const view = join(dir, 'view.ts');
+	writeFileSync(
+		model,
+		`
+export interface Row{description:string}
+export const rows:Row[]=[{description:"shorten me"}];`
+	);
+	writeFileSync(
+		view,
+		`
+import {rows} from './model.js';
+interface Label{language:string}
+const label:Label={language:"en"};
+export const publicLabel:{language:string}=label;
+export const result=[rows.map(row=>row.description),publicLabel.language];`
+	);
+	await compile([model, view], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/view.js'), 'utf8');
+	assert.doesNotMatch(js, /\.description\b/);
+	assert.match(js, /language: "en"/);
+	assert.doesNotMatch(
+		readFileSync(join(dir, 'modules/model.js'), 'utf8'),
+		/description: "shorten me"/
 	);
 });

@@ -650,6 +650,7 @@ function renameField(
 // between two unrelated symbols, even without an explicit property read.
 function validationLayer(typed: ReturnType<typeof typedFields>) {
 	const byFile = new Map<SourceFile, Edit[]>();
+	for (const [src, list] of typed.edits) byFile.set(src, [...list]);
 	for (const [node, name] of typed.names) {
 		const source = node.getSourceFile();
 		const edits = byFile.get(source) ?? [];
@@ -674,6 +675,7 @@ function annotate(
 	privateNames?: Set<string>
 ) {
 	const edits: Edit[] = [];
+	edits.push(...(typed?.edits.get(source) ?? []));
 	forwardingCalls(source, checker, edits, known);
 	inlineAdapters(source, checker, known, edits);
 	localValues(source, checker, edits);
@@ -940,15 +942,27 @@ export async function compile(
 			if (!matches) continue;
 			for (const [id, adapter] of matches) known.set(id, adapter);
 		}
-		let typed = remix ? typedFields(sources, checker) : undefined;
-		if (typed?.names.size) {
+		const typed = remix ? typedFields(sources, checker) : undefined;
+		for (let round = 0; typed?.names.size; round++) {
 			const validation = api.createSnapshot({
 				createPrograms,
 				fileSystem: createFileSystemLayer(validationLayer(typed)),
 			});
 			const [candidate] = validation.operation.createdPrograms;
-			if (candidate.getSemanticDiagnostics().length) typed = undefined;
+			const errors = [
+				...candidate.getSyntacticDiagnostics(),
+				...candidate.getSemanticDiagnostics(),
+			];
+			const files = new Set(errors.map(d => d.fileName ?? ''));
 			validation.dispose();
+			if (!errors.length) break;
+			if (round === 3) {
+				typed.names.clear();
+				typed.edits.clear();
+				typed.field = () => undefined;
+				break;
+			}
+			typed.reject(files, round > 0, round > 1);
 		}
 		// Type-only keys participate in validation but generate no runtime
 		// edits, source-map shifts or reserved JavaScript property names.
@@ -962,7 +976,14 @@ export async function compile(
 				else properties?.add(short);
 			}
 		const records = mode
-			? recordNames(sources, checker, entries, mode, typed?.names)
+			? recordNames(
+					sources,
+					checker,
+					entries,
+					mode,
+					typed?.names,
+					typed?.pinned
+				)
 			: undefined;
 		for (const source of sources) {
 			const file = source.fileName;
@@ -1036,6 +1057,7 @@ export async function compile(
 			JSON.stringify({
 				modules,
 				properties: [...(properties ?? [])],
+				pinned: typed?.pinned.size ? [...typed.pinned] : undefined,
 				privateNames:
 					privateNames &&
 					[...privateNames].filter(name => !properties?.has(name)),

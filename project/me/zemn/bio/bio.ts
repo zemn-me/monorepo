@@ -71,11 +71,9 @@ export interface Event {
 	id: string;
 	readonly date: Date;
 	readonly since?: Date;
-	/** @mangle */
 	readonly description?: Text;
 	readonly tags?: readonly Tag[];
 	readonly address?: string;
-	/** @mangle */
 	readonly title: Text;
 	readonly publisher?: Text;
 	readonly url?: URL | RelativeURL;
@@ -138,13 +136,8 @@ function canonicaliseArticleMetadata(article: {
 	readonly frontmatter: ArticleProps;
 	readonly loadArticle?: Event['manuscript'];
 }): Pick<Event, 'date' | 'description' | 'title' | 'manuscript'> {
-	// Project the external frontmatter into the internal event layout.
-	const { title, description, ...metadata } =
-		zodCanonicaliseArticleMetadata.parse(article.frontmatter);
 	return {
-		...metadata,
-		title,
-		description,
+		...zodCanonicaliseArticleMetadata.parse(article.frontmatter),
 		manuscript: article.loadArticle,
 	};
 }
