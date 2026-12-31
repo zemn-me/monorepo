@@ -72,6 +72,7 @@ class Group {
 	private size = 1;
 	open = false;
 	keysObserved = false;
+	reactRef = false;
 	// A mixed array can contain both records and literal primitives.
 	// Leave lookups on boxed primitives (including string.length) intact.
 	primitives = 0;
@@ -90,6 +91,7 @@ class Group {
 		a.size += b.size;
 		a.open ||= b.open;
 		a.keysObserved ||= b.keysObserved;
+		a.reactRef ||= b.reactRef;
 		a.primitives |= b.primitives;
 		for (const obj of b.objects) a.objects.push(obj);
 		b.objects = [];
@@ -188,6 +190,8 @@ function unwrap(node: Node): Node {
 // would expose the receiver as 'this'.
 function receiverOf(expr: Node) {
 	while (
+		isAsExpression(expr.parent) ||
+		isSatisfiesExpression(expr.parent) ||
 		isNonNullExpression(expr.parent) ||
 		isParenthesizedExpression(expr.parent)
 	)
@@ -228,6 +232,7 @@ function fieldReadPosition(access: Node, nested = true) {
 		(nested &&
 			(isElementAccessExpression(p) ||
 				isForOfStatement(p) ||
+				isNewExpression(p) ||
 				isSpreadAssignment(p) ||
 				p.kind === SyntaxKind.JsxExpression ||
 				p.kind === SyntaxKind.SpreadElement ||
@@ -918,6 +923,47 @@ export function recordNames(
 		visit(source, source);
 	}
 
+	// React retains the initial value in a stable mutable cell. Its
+	// "current" key is public, but the value only escapes if the ref or
+	// a read of the cell escapes. Resolve the import, including aliases,
+	// so unrelated functions and shadowed bindings stay opaque.
+	if (remix) {
+		const refs = new Set<Node>();
+		const names = new Set<string>();
+		for (const src of sources)
+			for (const statement of src.statements) {
+				if (
+					!isImportDeclaration(statement) ||
+					!isStringLiteral(statement.moduleSpecifier) ||
+					statement.moduleSpecifier.text !== 'react'
+				)
+					continue;
+				const list = statement.importClause?.namedBindings;
+				if (!list || !isNamedImports(list)) continue;
+				for (const spec of list.elements)
+					if ((spec.propertyName ?? spec.name).text === 'useRef') {
+						refs.add(spec);
+						names.add(spec.name.text);
+					}
+			}
+		for (const call of calls) {
+			const id = call.expression;
+			if (
+				!isIdentifier(id) ||
+				!names.has(id.text) ||
+				call.arguments.length > 1 ||
+				call.arguments.some(isSpreadElement)
+			)
+				continue;
+			const ds = checker.getSymbolAtLocation(id)?.declarations;
+			const decl = ds?.length === 1 && ds[0]?.resolve();
+			if (!decl || !refs.has(decl)) continue;
+			const cell = slot(call);
+			cell.reactRef = true;
+			cell.keysObserved = true;
+			inputs.push([member(cell, 'current'), call.arguments[0]]);
+		}
+	}
 	const references = ids.filter(
 		id =>
 			bindings.has(id.text) &&
@@ -1437,7 +1483,8 @@ export function recordNames(
 					for (const write of root.reads) {
 						if (!assigned.has(write)) continue;
 						if (
-							!root.objects.length ||
+							(!root.objects.length &&
+								!(root.reactRef && write.text === 'current')) ||
 							root.objects.some(obj =>
 								obj.properties.some(
 									p =>

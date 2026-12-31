@@ -1597,3 +1597,69 @@ test('late field writes link replacements and protect values observed by setters
 	);
 	assert.deepEqual(mod.result, [2, 3, 'red', '{"publicKey":"red"}']);
 });
+
+test('constructors observe arguments but not the records carrying them', async () => {
+	const path = join(dir, 'constructor-fields.ts');
+	writeFileSync(
+		path,
+		`
+	class Consumer {
+		result: string;
+		constructor(input: unknown) { this.result=JSON.stringify(input); }
+	}
+	function run() {
+		const box={transportPayload:{publicName:42},localCount:3};
+		const result=new Consumer((box satisfies object).transportPayload);
+		return [result.result,(box as typeof box).localCount];
+	}
+	export const result=run();
+	`
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/constructor-fields.js'), 'utf8');
+	assert.doesNotMatch(js, /\.transportPayload|\.localCount/);
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.deepEqual(mod.result, ['{"publicName":42}', 3]);
+});
+
+test('React refs keep current public and propagate escapes to stored records', async () => {
+	const path = join(dir, 'refs.ts');
+	const react = join(dir, 'react.d.ts');
+	writeFileSync(
+		react,
+		`declare module "react" {export function useRef<T>(value:T):{current:T}}`
+	);
+	writeFileSync(
+		path,
+		`
+	import {useRef as ref} from "react";
+	function run(){
+		const cell=ref({privateCounter:1});
+		cell.current={privateCounter:2};
+		const external=ref({publicCounter:3});
+		external.current={publicCounter:4};
+		function shadow(ref: (o:unknown)=>string) {return ref({reportedCounter:5})}
+		return [cell.current.privateCounter,JSON.stringify(external),shadow(JSON.stringify)];
+	}
+	export const result=run();
+	`
+	);
+	await compile([path, react], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/refs.js'), 'utf8');
+	assert.doesNotMatch(js, /privateCounter/);
+	assert.match(js, /\.current/);
+	const body = js.replace(
+		/import[^;]+from ['"]react['"];/,
+		'const ref=current=>({current});'
+	);
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(body).toString('base64')
+	);
+	assert.deepEqual(mod.result, [
+		2,
+		'{"current":{"publicCounter":4}}',
+		'{"reportedCounter":5}',
+	]);
+});
