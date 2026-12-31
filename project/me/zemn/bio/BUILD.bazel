@@ -1,6 +1,6 @@
 # gazelle:resolve typescript #root/mdx/article/2014/csp.js //mdx:mdx_js
 load("//bzl:rules.bzl", "bazel_lint")
-load("//js:rules.bzl", "js_binary", "js_library")
+load("//js:rules.bzl", "copy_to_bin", "js_binary", "js_library")
 load("//md:rules.bzl", "md_files")
 load("//ts:rules.bzl", "jest_test", "ts_project")
 
@@ -114,4 +114,10 @@ md_files(
     name = "md",
     srcs = ["AGENTS.md"],
     visibility = ["//:__subpackages__"],
+)
+
+copy_to_bin(
+    name = "compiler_fixture",
+    srcs = ["bio.ts"],
+    visibility = ["//js/npm/bundle:__pkg__"],
 )
