@@ -18,8 +18,34 @@ const publicEnvironment = Object.fromEntries(
 	])
 );
 
+// Keep entry names for diagnostics. Shared chunk names are repeated in
+// imports and the route manifest, where Vite's hash already identifies them.
+function shortChunkNames() {
+	return {
+		name: 'short-shared-chunk-names',
+		apply: 'build',
+		outputOptions(options) {
+			const { chunkFileNames } = options;
+			if (!chunkFileNames) return;
+			return {
+				...options,
+				chunkFileNames(chunk) {
+					const pattern =
+						typeof chunkFileNames === 'function'
+							? chunkFileNames(chunk)
+							: chunkFileNames;
+					return chunk.isEntry || chunk.isDynamicEntry
+						? pattern
+						: pattern.replace('[name]-[hash]', '[hash]');
+				},
+			};
+		},
+	};
+}
+
 export default defineConfig(({ command }) => ({
 	plugins: [
+		shortChunkNames(),
 		{
 			name: 'bazel-npm-resolution',
 			apply: 'build',

@@ -196,6 +196,15 @@ it.each([
 	}
 );
 
+it('updates the copyright year at local midnight without remounting', () => {
+	jest.setSystemTime(new Date(2026, 11, 31, 23, 59));
+	act(() => root.render(<Glade />));
+	const copyright = container.querySelector('.copyright');
+	expect(copyright?.textContent).toContain('2008 — 2026');
+	act(() => jest.advanceTimersByTime(60_000));
+	expect(copyright?.textContent).toContain('2008 — 2027');
+});
+
 it('switches into and out of the anniversary while the page stays open', () => {
 	jest.setSystemTime(new Date(2027, 1, 2, 23, 59));
 	act(() => root.render(<Glade />));
