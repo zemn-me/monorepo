@@ -1,4 +1,4 @@
-"""Inspect the actual npm upload of a package extracted from a deduplicated deployment bundle."""
+"""Check the tarball sent by the production npm publisher to a local registry."""
 
 import base64
 import io
@@ -30,12 +30,20 @@ def main():
     publisher = Path(sys.argv[1])
     with TemporaryDirectory() as temp, HTTPServer(("127.0.0.1", 0), Registry) as registry:
         root = Path(temp).resolve()
-        package = root / "fixture"
-        package.mkdir()
-        (package / "package.json").write_text('{"name":"publish-fixture","version":"1.0.0"}')
-        source_map = b'{"version":3,"sources":[],"mappings":""}'
-        (package / "doSync.js.map").write_bytes(source_map)
-        os.link(package / "doSync.js.map", package / "index.js.map")
+        if len(sys.argv) > 2:
+            package = Path(sys.argv[2])
+            scripts = list(package.rglob("*.js"))
+            assert scripts, f"No bundled JavaScript in {package}"
+            expected = scripts + [script.with_suffix(".js.map") for script in scripts]
+        else:
+            # Deployment layers may hardlink identical files. Both paths must
+            # still have independent contents in the registry archive.
+            package = root / "fixture"
+            package.mkdir()
+            (package / "package.json").write_text('{"name":"publish-fixture","version":"1.0.0"}')
+            expected = [package / "doSync.js.map", package / "index.js.map"]
+            expected[0].write_bytes(b'{"version":3,"sources":[],"mappings":""}')
+            os.link(*expected)
 
         address = f"127.0.0.1:{registry.server_port}"
         config = root / ".npmrc"
@@ -57,10 +65,11 @@ def main():
             thread.join()
 
         with tarfile.open(fileobj=io.BytesIO(registry.tarball), mode="r:gz") as archive:
-            for name in ("doSync.js.map", "index.js.map"):
+            for file in expected:
+                name = file.relative_to(package).as_posix()
                 member = archive.getmember(f"package/{name}")
                 assert member.isfile(), f"{name} packed as tar member type {member.type!r}"
-                assert archive.extractfile(member).read() == source_map
+                assert archive.extractfile(member).read() == file.read_bytes(), name
 
 
 if __name__ == "__main__":

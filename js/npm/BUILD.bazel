@@ -10,7 +10,7 @@ js_binary(
     name = "publish",
     data = ["//:node_modules/npm"],
     entry_point = "publish.mjs",
-    visibility = ["//ts/pulumi:__pkg__"],
+    visibility = ["//ts:__subpackages__"],
 )
 
 bazel_lint(
@@ -25,6 +25,11 @@ js_library(
     name = "publish_mjs",
     srcs = ["publish.mjs"],
     deps = [],
+)
+
+exports_files(
+    ["publish_test.py"],
+    visibility = ["//ts:__subpackages__"],
 )
 
 py_test(

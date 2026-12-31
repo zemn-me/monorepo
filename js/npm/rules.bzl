@@ -7,6 +7,7 @@ load("//js:rules.bzl", "copy_to_bin", "js_test", "pkg_npm")
 load("//js/api-extractor:rules.bzl", "api_extractor")
 load("//js/npm/bundle:rules.bzl", "npm_bundle", "npm_entry")
 load("//js/npm/package_json:rules.bzl", "package_json")
+load("//py:rules.bzl", "py_test")
 load("//py/testing/jsonschema:rules.bzl", "declared_schema_test")
 
 def _release_files_impl(ctx):
@@ -186,6 +187,16 @@ def npm_pkg(
         entry_point = "//js/npm:check_sourcemaps.js",
         args = ["$(rootpath :" + name + ")", "$(rootpath :bundle.meta.json)"],
         data = [":" + name, ":bundle.meta.json", "//js/npm:npm"],
+    )
+
+    # npm applies its own file selection after Bazel assembles the package.
+    py_test(
+        name = name + "_publish_test",
+        size = "small",
+        srcs = ["//js/npm:publish_test.py"],
+        main = "//js/npm:publish_test.py",
+        args = ["$(rootpath //js/npm:publish)", "$(rootpath :" + name + ")"],
+        data = ["//js/npm:publish", ":" + name],
     )
 
     pkg_tar(
