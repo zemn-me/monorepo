@@ -257,3 +257,20 @@ test('rejects mutable exports nested in binding patterns', async () => {
 		/mutable export current/
 	);
 });
+
+test('rejects a mutable peer read through a transitive module', async () => {
+	const entry = join(dir, 'peer-entry.ts');
+	writeFileSync(
+		join(dir, 'peer.d.ts'),
+		'export declare let count: number; export declare function increment(): void;'
+	);
+	writeFileSync(
+		join(dir, 'consumer.ts'),
+		"import { count as value, increment } from './peer.js'; export function next() { increment(); return value; }"
+	);
+	writeFileSync(entry, "export { next } from './consumer.js';");
+	await assert.rejects(
+		compile([entry], config, dir, 'npm'),
+		/mutable import value/
+	);
+});

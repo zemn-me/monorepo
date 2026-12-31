@@ -32,6 +32,7 @@ import {
 	isInterfaceDeclaration,
 	isMethodDeclaration,
 	isMethodSignatureDeclaration,
+	isNamedImports,
 	isNumericLiteral,
 	isObjectLiteralExpression,
 	isParameterPropertyDeclaration,
@@ -740,29 +741,49 @@ async function originalMap(
 	return generator.toString();
 }
 
-// The ESM export bridge publishes immutable bindings. Fail closed on a
-// mutable export rather than turning a live binding into a stale snapshot.
-function checkExports(source: SourceFile, checker: Checker) {
-	const module = checker.getSymbolAtLocation(source);
-	if (!module) return;
-	for (const item of checker.getExportsOfModule(module)) {
-		const symbol =
-			item.flags & SymbolFlags.Alias
-				? checker.getAliasedSymbol(item)
-				: item;
-		for (const handle of symbol.declarations ?? []) {
-			let decl: Node | undefined = handle.resolve();
-			// Each binding element belongs to a pattern. The surrounding
-			// variable declaration list determines whether it is mutable.
-			while (decl && isBindingElement(decl)) decl = decl.parent.parent;
-			if (
-				decl &&
-				isVariableDeclaration(decl) &&
-				!(decl.parent.flags & NodeFlags.Const)
-			)
-				throw new Error(
-					'Closure cannot snapshot mutable export ' + item.name
-				);
+// The npm ESM bridge materialises immutable bindings. Check imports in
+// transitive modules too, before a peer read can become a stale snapshot.
+function checkBinding(
+	item: TsSymbol,
+	checker: Checker,
+	kind: 'import' | 'export'
+) {
+	const symbol =
+		item.flags & SymbolFlags.Alias ? checker.getAliasedSymbol(item) : item;
+	for (const handle of symbol.declarations ?? []) {
+		let decl: Node | undefined = handle.resolve();
+		while (decl && isBindingElement(decl)) decl = decl.parent.parent;
+		if (
+			decl &&
+			isVariableDeclaration(decl) &&
+			!(decl.parent.flags & NodeFlags.Const)
+		)
+			throw new Error(
+				'Closure cannot snapshot mutable ' + kind + ' ' + item.name
+			);
+	}
+}
+
+function checkBindings(source: SourceFile, checker: Checker, entry: boolean) {
+	if (entry) {
+		const module = checker.getSymbolAtLocation(source);
+		if (module)
+			for (const item of checker.getExportsOfModule(module))
+				checkBinding(item, checker, 'export');
+	}
+	for (const statement of source.statements) {
+		if (!isImportDeclaration(statement)) continue;
+		const clause = statement.importClause;
+		if (!clause || clause.phaseModifier === SyntaxKind.TypeKeyword)
+			continue;
+		const names = clause.name ? [clause.name] : [];
+		if (clause.namedBindings && isNamedImports(clause.namedBindings)) {
+			for (const spec of clause.namedBindings.elements)
+				if (!spec.isTypeOnly) names.push(spec.name);
+		}
+		for (const name of names) {
+			const symbol = checker.getSymbolAtLocation(name);
+			if (symbol) checkBinding(symbol, checker, 'import');
 		}
 	}
 }
@@ -833,8 +854,8 @@ export async function compile(
 			if (!/\.tsx?$/.test(file) || file.endsWith('.d.ts')) continue;
 			const source = program.getSourceFile(file);
 			if (!source || source.isDeclarationFile) continue;
-			if (properties && !remix && entries.has(file))
-				checkExports(source, checker);
+			if (mode === 'npm')
+				checkBindings(source, checker, entries.has(file));
 			sources.push(source);
 			const matches = adapters(source, checker);
 			if (!matches) continue;
