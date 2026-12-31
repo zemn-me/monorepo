@@ -288,17 +288,18 @@ type journalMCPEntryArgs struct {
 	ID string `json:"id" jsonschema:"UUID returned by search_journal"`
 }
 type journalMCPEntry struct {
-	Place        string                     `json:"place,omitempty"`
-	Location     *JournalLocation           `json:"location,omitempty"`
-	Conversation []recordedInterviewTurn    `json:"conversation,omitempty"`
-	NextOffset   *int                       `json:"next_offset,omitempty"`
-	ClientID     string                     `json:"client_id,omitempty"`
-	Title        *string                    `json:"title,omitempty"`
-	ID           string                     `json:"id"`
-	RecordedAt   time.Time                  `json:"recordedAt"`
-	TimeZone     string                     `json:"timeZone"`
-	Transcript   []JournalTranscriptSegment `json:"transcript"`
-	Summary      *JournalSummary            `json:"summary,omitempty"`
+	PlaceRevision int                        `json:"placeRevision,omitempty" jsonschema:"Current revision for set_interview_place. Absent if unlocated."`
+	Place         string                     `json:"place,omitempty"`
+	Location      *JournalLocation           `json:"location,omitempty"`
+	Conversation  []recordedInterviewTurn    `json:"conversation,omitempty"`
+	NextOffset    *int                       `json:"next_offset,omitempty"`
+	ClientID      string                     `json:"client_id,omitempty"`
+	Title         *string                    `json:"title,omitempty"`
+	ID            string                     `json:"id"`
+	RecordedAt    time.Time                  `json:"recordedAt"`
+	TimeZone      string                     `json:"timeZone"`
+	Transcript    []JournalTranscriptSegment `json:"transcript"`
+	Summary       *JournalSummary            `json:"summary,omitempty"`
 }
 
 func (s *Server) getJournalEntryMCP(ctx context.Context, _ *mcp.CallToolRequest, args journalMCPTranscriptArgs) (*mcp.CallToolResult, journalMCPEntry, error) {
