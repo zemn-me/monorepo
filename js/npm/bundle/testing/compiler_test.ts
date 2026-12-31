@@ -1269,3 +1269,36 @@ test('a later contextual use keeps spread overrides on the same key', async () =
 	);
 	assert.deepEqual(mod.result, [1, true]);
 });
+
+test('native Map links inserted values to lookups, iteration and escapes', async () => {
+	const path = join(dir, 'map-flow.ts');
+	writeFileSync(
+		path,
+		`
+ function run(){
+ const map=new Map<string,{internalCount:number}>();
+ let row=map.get("first");
+ if(!row){row={internalCount:4};map.set("first",row)}
+ const values=[...map.values()].map(x=>x.internalCount);
+ const wire=new Map<string,{publicCount:number}>();
+ wire.set("second",{publicCount:7});
+ const entries=new Map<string,{exportedValue:string}>();
+ entries.set('key',{exportedValue:"yes"});
+ return [map.get("first")!.internalCount,values,JSON.stringify(wire.get("second")),JSON.stringify([...entries])];
+ }
+ export const result=run();
+ `
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/map-flow.js'), 'utf8');
+	assert.doesNotMatch(js, /\.internalCount|internalCount:\s*4/);
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.deepEqual(mod.result, [
+		4,
+		[4],
+		'{"publicCount":7}',
+		'[["key",{"exportedValue":"yes"}]]',
+	]);
+});

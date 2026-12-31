@@ -24,6 +24,7 @@ import {
 	isInterfaceDeclaration,
 	isLiteralTypeNode,
 	isNamedImports,
+	isNewExpression,
 	isNonNullExpression,
 	isNumericLiteral,
 	isObjectBindingPattern,
@@ -42,6 +43,7 @@ import {
 	isVariableDeclaration,
 	isVariableDeclarationList,
 	isVariableStatement,
+	type NewExpression,
 	type Node,
 	NodeFlags,
 	type ObjectLiteralExpression,
@@ -393,8 +395,10 @@ export function recordNames(
 	const elements = new Map<Group, Group>();
 	// Keep field values distinct from their containing object. A public
 	// child can escape without exposing either the parent or its siblings.
-	const members = new Map<Group, Map<string, Group>>();
-	function member(owner: Group, key: string) {
+	const mapValue = Symbol('Map value');
+	type MemberKey = string | typeof mapValue;
+	const members = new Map<Group, Map<MemberKey, Group>>();
+	function member(owner: Group, key: MemberKey) {
 		let fields = members.get(owner);
 		if (!fields) {
 			fields = new Map();
@@ -445,6 +449,15 @@ export function recordNames(
 	function isArray(node: Node) {
 		const type = checker.getTypeAtLocation(node);
 		return checker.isArrayType(type) || checker.isTupleType(type);
+	}
+	function intrinsic(node: CallExpression | NewExpression, owner: RegExp) {
+		const decl = checker.getResolvedSignature(node).declaration?.resolve();
+		return (
+			decl &&
+			isInterfaceDeclaration(decl.parent) &&
+			owner.test(decl.parent.name.text) &&
+			/lib\..*\.d\.ts$/.test(decl.getSourceFile().fileName)
+		);
 	}
 	function visit(node: Node, source: SourceFile, owner?: Node): void {
 		if (isIdentifier(node)) {
@@ -511,6 +524,18 @@ export function recordNames(
 				}
 			}
 		}
+		// Constructor entries introduce additional producers. Only an empty
+		// native map has a complete set of inputs through set() below.
+		if (
+			remix &&
+			isNewExpression(node) &&
+			!node.arguments?.length &&
+			isIdentifier(node.expression) &&
+			/^(Weak)?Map$/.test(node.expression.text) &&
+			intrinsic(node, /^(Weak)?MapConstructor$/)
+		) {
+			member(slot(node), mapValue);
+		}
 		if (remix && isArrayLiteralExpression(node)) {
 			const array = slot(node);
 			const row = element(array);
@@ -551,6 +576,20 @@ export function recordNames(
 		) {
 			const { name, expression } = node.expression;
 			const callback = node.arguments[0];
+			if (
+				/^(get|set|delete|has|clear|values)$/.test(name.text) &&
+				intrinsic(node, /^(WeakMap|Map|ReadonlyMap)$/)
+			) {
+				const map = collection(expression);
+				const value = member(map, mapValue);
+				if (name.text === 'set') {
+					inputs.push([value, node.arguments[1]]);
+					if (node.parent.kind !== SyntaxKind.ExpressionStatement)
+						slot(node).join(map);
+				} else if (name.text === 'get') slot(node).join(value);
+				else if (name.text === 'values')
+					element(slot(node)).join(value);
+			}
 			// Native enumeration observes the dictionary, not the keys
 			// of objects stored in it. A user-defined keys() may do either.
 			if (
@@ -560,15 +599,7 @@ export function recordNames(
 				isIdentifier(expression) &&
 				expression.text === 'Object'
 			) {
-				const decl = checker
-					.getResolvedSignature(node)
-					.declaration?.resolve();
-				if (
-					decl &&
-					isInterfaceDeclaration(decl.parent) &&
-					decl.parent.name.text === 'ObjectConstructor' &&
-					/lib\..*\.d\.ts$/.test(decl.getSourceFile().fileName)
-				) {
+				if (intrinsic(node, /^ObjectConstructor$/)) {
 					const dictionary = collection(callback);
 					dictionary.keysObserved = true;
 					if (name.text === 'values') {
@@ -797,6 +828,7 @@ export function recordNames(
 		if (
 			isObjectLiteralExpression(node) ||
 			isArrayLiteralExpression(node) ||
+			isNewExpression(node) ||
 			isCallExpression(node) ||
 			isElementAccessExpression(node)
 		)
@@ -975,7 +1007,7 @@ export function recordNames(
 	}
 	// Aliases can merge arrays after their element slots were created.
 	// Iterate for nested arrays, propagating exposure only downwards.
-	const byParent = new Map<Group, Map<string, Group>>();
+	const byParent = new Map<Group, Map<MemberKey, Group>>();
 	const byRoot = new Map<Group, Group>();
 	if (elements.size || members.size || indexed.size) {
 		let changed = true;
@@ -1024,7 +1056,13 @@ export function recordNames(
 					changed = true;
 				}
 				byRoot.set(root, items);
-				if (root.objects.length && !root.open) {
+				// Iteration over a Map yields [key, value] pairs, whereas
+				// map.values() has its own independent element slot.
+				if (
+					(root.objects.length ||
+						byParent.get(root)?.has(mapValue)) &&
+					!root.open
+				) {
 					root.open = true;
 					changed = true;
 				}
