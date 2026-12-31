@@ -13,6 +13,7 @@ import {
 	isExportDeclaration,
 	isExportSpecifier,
 	isExternalModule,
+	isForInStatement,
 	isForOfStatement,
 	isFunctionDeclaration,
 	isFunctionExpression,
@@ -20,6 +21,7 @@ import {
 	isIdentifier,
 	isImportDeclaration,
 	isImportSpecifier,
+	isInterfaceDeclaration,
 	isLiteralTypeNode,
 	isNamedImports,
 	isNonNullExpression,
@@ -27,6 +29,7 @@ import {
 	isObjectBindingPattern,
 	isObjectLiteralExpression,
 	isParenthesizedExpression,
+	isPrefixUnaryExpression,
 	isPropertyAccessExpression,
 	isPropertyAssignment,
 	isPropertySignatureDeclaration,
@@ -43,19 +46,28 @@ import {
 	NodeFlags,
 	type ObjectLiteralExpression,
 	type SourceFile,
+	type StringLiteral,
 	SyntaxKind,
 } from 'typescript/ast';
 import { createFileSystemLayer } from 'typescript/fs';
-import { API, type Checker, SymbolFlags, TypeFlags } from 'typescript/sync';
+import {
+	API,
+	type Checker,
+	SignatureKind,
+	SymbolFlags,
+	TypeFlags,
+} from 'typescript/sync';
 
 // Each binding, formal parameter, return slot and allocation starts out
 // separate. A flow edge requires the same property layout on both ends.
+type Key = Identifier | StringLiteral;
 class Group {
 	private parent?: Group;
 	private size = 1;
 	open = false;
+	keysObserved = false;
 	objects: ObjectLiteralExpression[] = [];
-	reads: Identifier[] = [];
+	reads: Key[] = [];
 	get root(): Group {
 		if (this.parent) this.parent = this.parent.root;
 		return this.parent ?? this;
@@ -68,6 +80,7 @@ class Group {
 		b.parent = a;
 		a.size += b.size;
 		a.open ||= b.open;
+		a.keysObserved ||= b.keysObserved;
 		for (const obj of b.objects) a.objects.push(obj);
 		b.objects = [];
 		for (const read of b.reads) a.reads.push(read);
@@ -86,7 +99,10 @@ function plainObject(node: ObjectLiteralExpression, remix: boolean) {
 				isPropertyAssignment(prop) ||
 				(remix && isShorthandPropertyAssignment(prop))
 			) ||
-			!isIdentifier(prop.name) ||
+			!(
+				isIdentifier(prop.name) ||
+				(remix && isStringLiteral(prop.name))
+			) ||
 			prop.name.text === '__proto__' ||
 			keys.has(prop.name.text)
 		)
@@ -95,7 +111,7 @@ function plainObject(node: ObjectLiteralExpression, remix: boolean) {
 		if (isShorthandPropertyAssignment(prop)) continue;
 		const value = unwrap(prop.initializer);
 		if (
-			isArrowFunction(value) ||
+			(!remix && isArrowFunction(value)) ||
 			value.kind === SyntaxKind.FunctionExpression ||
 			value.kind === SyntaxKind.ClassExpression
 		)
@@ -117,31 +133,59 @@ function unwrap(node: Node): Node {
 
 // Only consume a field as a value. Method calls and tagged templates
 // would expose the receiver as 'this'.
-function fieldRead(use: Node) {
+function fieldRead(use: Node, nested = false) {
 	const access = use.parent;
+	const name =
+		isPropertyAccessExpression(access) &&
+		access.expression === use &&
+		isIdentifier(access.name)
+			? access.name
+			: nested &&
+					isElementAccessExpression(access) &&
+					access.expression === use &&
+					isStringLiteral(access.argumentExpression)
+				? access.argumentExpression
+				: undefined;
+	if (!name) return;
+	if (fieldReadPosition(access, nested)) return name;
+}
+function fieldReadPosition(access: Node, nested = true) {
+	let receiver: Node = access;
+	if (nested)
+		while (
+			isNonNullExpression(receiver.parent) ||
+			isParenthesizedExpression(receiver.parent)
+		)
+			receiver = receiver.parent;
+	const p = receiver.parent;
 	if (
-		!isPropertyAccessExpression(access) ||
-		access.expression !== use ||
-		!isIdentifier(access.name)
-	)
-		return;
-	const p = access.parent;
-	if (
+		(nested &&
+			(isElementAccessExpression(p) ||
+				isForOfStatement(p) ||
+				isSpreadAssignment(p) ||
+				p.kind === SyntaxKind.JsxExpression ||
+				p.kind === SyntaxKind.SpreadElement ||
+				p.kind === SyntaxKind.IfStatement ||
+				p.kind === SyntaxKind.SwitchStatement ||
+				p.kind === SyntaxKind.TypeOfExpression ||
+				p.kind === SyntaxKind.VoidExpression ||
+				(isPrefixUnaryExpression(p) &&
+					p.operator === SyntaxKind.ExclamationToken))) ||
 		isReturnStatement(p) ||
 		isVariableDeclaration(p) ||
 		isPropertyAccessExpression(p) ||
 		p.kind === SyntaxKind.TemplateSpan ||
 		p.kind === SyntaxKind.ConditionalExpression ||
 		(isBinaryExpression(p) &&
-			(p.right === access ||
+			(p.right === receiver ||
 				p.operatorToken.kind < SyntaxKind.FirstAssignment ||
 				p.operatorToken.kind > SyntaxKind.LastAssignment)) ||
 		p.kind === SyntaxKind.PropertyAssignment ||
 		p.kind === SyntaxKind.ArrayLiteralExpression ||
 		isArrowFunction(p) ||
-		(isCallExpression(p) && p.expression !== access)
+		(isCallExpression(p) && p.expression !== receiver)
 	)
-		return access.name;
+		return true;
 }
 
 // Compare the emitted bytes at every use, including the extra binding
@@ -178,8 +222,9 @@ export function shorterName(
 	return saving > 0 ? short : undefined;
 }
 
-function layout(g: Group, names: Map<Identifier, string>, remix: boolean) {
-	const fields = new Map<string, Identifier[]>();
+function layout(g: Group, names: Map<Key, string>, remix: boolean) {
+	const fields = new Map<string, Key[]>();
+	const inferredNames = new Set<string>();
 	for (const obj of g.objects)
 		for (const prop of obj.properties) {
 			if (
@@ -187,9 +232,18 @@ function layout(g: Group, names: Map<Identifier, string>, remix: boolean) {
 					isPropertyAssignment(prop) ||
 					isShorthandPropertyAssignment(prop)
 				) ||
-				!isIdentifier(prop.name)
+				!(
+					isIdentifier(prop.name) ||
+					(remix && isStringLiteral(prop.name))
+				)
 			)
 				continue;
+			// Arrow functions inherit their runtime name from the key.
+			if (
+				isPropertyAssignment(prop) &&
+				isArrowFunction(unwrap(prop.initializer))
+			)
+				inferredNames.add(prop.name.text);
 			const list = fields.get(prop.name.text) ?? [];
 			list.push(prop.name);
 			fields.set(prop.name.text, list);
@@ -200,7 +254,7 @@ function layout(g: Group, names: Map<Identifier, string>, remix: boolean) {
 		...fields.keys(),
 		...g.reads.map(read => read.text),
 	]);
-	const reads = new Map<string, Identifier[]>();
+	const reads = new Map<string, Key[]>();
 	for (const read of g.reads) {
 		const list = reads.get(read.text) ?? [];
 		list.push(read);
@@ -208,7 +262,7 @@ function layout(g: Group, names: Map<Identifier, string>, remix: boolean) {
 	}
 	for (const [key, uses] of reads) {
 		const writes = fields.get(key);
-		if (!writes) continue;
+		if (!writes || inferredNames.has(key)) continue;
 		// All possible shapes share the same occupied set. Missing optional
 		// fields remain missing. Never change an inherited lookup.
 		if (
@@ -229,7 +283,7 @@ function layout(g: Group, names: Map<Identifier, string>, remix: boolean) {
 	return mapping;
 }
 
-type Signature = { params: Group[]; result: Group };
+type Signature = { params: Group[]; result: Group; defaults: Set<number> };
 
 // React Router calls these by convention, even without a source import.
 const routeExports = new Set([
@@ -249,6 +303,12 @@ const routeExports = new Set([
 	'ErrorBoundary',
 	'Layout',
 ]);
+
+export interface RecordLayout {
+	names?: Map<string, string>;
+	member(key: string): RecordLayout | undefined;
+	element(): RecordLayout | undefined;
+}
 
 export function recordNames(
 	sources: SourceFile[],
@@ -287,8 +347,16 @@ export function recordNames(
 	function bind(node: Node, name: Node) {
 		const g = slot(node);
 		if (isObjectBindingPattern(name))
-			for (const e of name.elements)
-				g.reads.push((e.propertyName ?? e.name) as Identifier);
+			for (const e of name.elements) {
+				const key = (e.propertyName ?? e.name) as Identifier;
+				g.reads.push(key);
+				if (e.name && isIdentifier(e.name)) {
+					bindings.add(e.name.text);
+					const value = slot(e);
+					value.join(member(g, key.text));
+					if (e.initializer) inputs.push([value, e.initializer]);
+				}
+			}
 		return g;
 	}
 	const slots = new Map<Node, Group>();
@@ -299,6 +367,31 @@ export function recordNames(
 	// Keep collection identity separate from its element layout. In
 	// particular, an escaping map result need not expose the source rows.
 	const elements = new Map<Group, Group>();
+	// Keep field values distinct from their containing object. A public
+	// child can escape without exposing either the parent or its siblings.
+	const members = new Map<Group, Map<string, Group>>();
+	function member(owner: Group, key: string) {
+		let fields = members.get(owner);
+		if (!fields) {
+			fields = new Map();
+			members.set(owner, fields);
+		}
+		let field = fields.get(key);
+		if (!field) {
+			field = new Group();
+			fields.set(key, field);
+		}
+		return field;
+	}
+	const indexed = new Map<Group, Group>();
+	function values(container: Group) {
+		let value = indexed.get(container);
+		if (!value) {
+			value = new Group();
+			indexed.set(container, value);
+		}
+		return value;
+	}
 	const methods = new Map<CallExpression, Node>();
 	const callbacks = new Set<Node>();
 
@@ -331,6 +424,7 @@ export function recordNames(
 	}
 	function visit(node: Node, source: SourceFile, owner?: Node): void {
 		if (isIdentifier(node)) {
+			if (remix && node.parent.kind === SyntaxKind.TypeQuery) return;
 			if (node.text === 'eval') unsafe.add(source);
 			if (node.text === 'arguments') {
 				let scope: Node = node.parent;
@@ -376,8 +470,22 @@ export function recordNames(
 		if (isObjectLiteralExpression(node) && plainObject(node, remix)) {
 			const g = slot(node);
 			g.objects.push(node);
-			for (const prop of node.properties)
+			for (const prop of node.properties) {
 				if (isSpreadAssignment(prop)) inputs.push([g, prop.expression]);
+				else if (
+					remix &&
+					(isPropertyAssignment(prop) ||
+						isShorthandPropertyAssignment(prop)) &&
+					(isIdentifier(prop.name) || isStringLiteral(prop.name))
+				) {
+					inputs.push([
+						member(g, prop.name.text),
+						isPropertyAssignment(prop)
+							? prop.initializer
+							: prop.name,
+					]);
+				}
+			}
 		}
 		if (remix && isArrayLiteralExpression(node)) {
 			const array = slot(node);
@@ -419,13 +527,75 @@ export function recordNames(
 		) {
 			const { name, expression } = node.expression;
 			const callback = node.arguments[0];
+			// Native enumeration observes the dictionary, not the keys
+			// of objects stored in it. A user-defined keys() may do either.
+			if (
+				callback &&
+				node.arguments.length === 1 &&
+				(name.text === 'keys' || name.text === 'values') &&
+				isIdentifier(expression) &&
+				expression.text === 'Object'
+			) {
+				const decl = checker
+					.getResolvedSignature(node)
+					.declaration?.resolve();
+				if (
+					decl &&
+					isInterfaceDeclaration(decl.parent) &&
+					decl.parent.name.text === 'ObjectConstructor' &&
+					/lib\..*\.d\.ts$/.test(decl.getSourceFile().fileName)
+				) {
+					const dictionary = collection(callback);
+					dictionary.keysObserved = true;
+					if (name.text === 'values') {
+						element(slot(node)).join(
+							isArray(callback)
+								? element(dictionary)
+								: values(dictionary)
+						);
+					}
+				}
+			}
+			// Model only intrinsic operations on arrays. Copying the array
+			// preserves element identity. Insertion adds producers, and the
+			// result of splice is another array of the original elements.
+			if (
+				/^(slice|push|unshift|splice|pop|shift|at|reverse)$/.test(
+					name.text
+				) &&
+				isArray(expression)
+			) {
+				const array = collection(expression);
+				const row = element(array);
+				if (/^(push|unshift|splice)$/.test(name.text)) {
+					for (const item of node.arguments.slice(
+						name.text === 'splice' ? 2 : 0
+					)) {
+						if (isSpreadElement(item))
+							inputs.push([array, item.expression]);
+						else inputs.push([row, item]);
+					}
+				}
+				if (
+					!/^(push|unshift)$/.test(name.text) &&
+					node.parent.kind !== SyntaxKind.ExpressionStatement
+				) {
+					const result = slot(node);
+					if (name.text === 'reverse') result.join(array);
+					else if (name.text === 'slice' || name.text === 'splice')
+						element(result).join(row);
+					else result.join(row);
+				}
+			}
 			if (
 				callback &&
 				node.arguments.length === 1 &&
 				(isArrowFunction(callback) ||
 					(isFunctionExpression(callback) && !callback.name) ||
 					isIdentifier(callback)) &&
-				/^(map|filter|find|some|every|forEach|sort)$/.test(name.text) &&
+				/^(map|flatMap|filter|find|findLast|findIndex|findLastIndex|some|every|forEach|sort)$/.test(
+					name.text
+				) &&
 				isArray(expression)
 			) {
 				methods.set(node, callback);
@@ -471,7 +641,7 @@ export function recordNames(
 						((isIdentifier(p.name) && p.name.text !== 'this') ||
 							pattern(p.name)) &&
 						!p.dotDotDotToken &&
-						!p.initializer &&
+						(!p.initializer || remix) &&
 						!p.modifiers?.length
 				)
 			) {
@@ -484,9 +654,15 @@ export function recordNames(
 				const result = slot(node);
 				const params = node.parameters.map(p => {
 					if (isIdentifier(p.name)) bindings.add(p.name.text);
-					return bind(p, p.name);
+					const group = bind(p, p.name);
+					if (p.initializer) inputs.push([group, p.initializer]);
+					return group;
 				});
-				functions.set(binding, { params, result });
+				const defaults = new Set<number>();
+				node.parameters.forEach((p, i) => {
+					if (p.initializer) defaults.add(i);
+				});
+				functions.set(binding, { params, result, defaults });
 				if (
 					isArrowFunction(node) &&
 					node.body.kind !== SyntaxKind.Block
@@ -592,6 +768,7 @@ export function recordNames(
 		if (
 			isObjectLiteralExpression(node) ||
 			isArrayLiteralExpression(node) ||
+			isCallExpression(node) ||
 			isElementAccessExpression(node)
 		)
 			uses.set(node, g);
@@ -620,7 +797,8 @@ export function recordNames(
 			for (const g of fn.params) g.root.open = true;
 		} else
 			for (const [i, g] of fn.params.entries())
-				inputs.push([g, call.arguments[i]]);
+				if (call.arguments[i] || !fn.defaults.has(i))
+					inputs.push([g, call.arguments[i]]);
 	}
 	for (const [call, callback] of methods) {
 		if (!isPropertyAccessExpression(call.expression)) continue;
@@ -637,20 +815,106 @@ export function recordNames(
 			else param.root.open = true;
 		}
 		if (call.parent.kind === SyntaxKind.ExpressionStatement) continue;
-		if (method === 'map') {
+		if (method === 'flatMap') {
+			// flatMap can return either a scalar or an array per row.
+			// Only propagate through callbacks known to return arrays.
+			const t = checker.getTypeAtLocation(callback);
+			const signatures = checker.getSignaturesOfType(
+				t,
+				SignatureKind.Call
+			);
+			const result =
+				signatures.length === 1 &&
+				checker.getReturnTypeOfSignature(signatures[0]!);
+			if (
+				result &&
+				(checker.isArrayType(result) || checker.isTupleType(result))
+			)
+				uses.set(call, fn.result);
+			else {
+				uses.set(call, fn.result);
+				element(fn.result).join(fn.result);
+			}
+		} else if (method === 'map') {
 			const result = new Group();
 			element(result).join(fn.result);
 			uses.set(call, result);
 		} else if (method === 'filter' || method === 'sort')
 			uses.set(call, array);
-		else if (method === 'find') uses.set(call, row);
+		else if (method === 'find' || method === 'findLast')
+			uses.set(call, row);
 	}
+	// Map.size can grow here: each step follows one strictly enclosing
+	// access (box.item.value). These projections must exist before
+	// assignments, call arguments and returns consume their values.
+	if (remix)
+		for (const [expr, container] of uses) {
+			const p = expr.parent;
+			// Assignments into a local binding or array element add a
+			// producer. If the result is consumed, it aliases the same value.
+			if (
+				isBinaryExpression(p) &&
+				p.left === expr &&
+				p.operatorToken.kind === SyntaxKind.EqualsToken &&
+				(isIdentifier(expr) ||
+					(isElementAccessExpression(expr) && slots.has(expr)))
+			) {
+				inputs.push([container, p.right]);
+				if (p.parent.kind !== SyntaxKind.ExpressionStatement)
+					uses.set(p, container);
+				uses.delete(expr);
+				continue;
+			}
+			// A dynamic lookup exposes the keys at this level. Combine all
+			// possible results, not the dictionary and every descendant.
+			if (
+				isElementAccessExpression(p) &&
+				p.expression === expr &&
+				!isStringLiteral(p.argumentExpression) &&
+				!slots.has(p) &&
+				fieldReadPosition(p) &&
+				!isArray(expr)
+			) {
+				container.root.keysObserved = true;
+				uses.set(p, values(container));
+				uses.delete(expr);
+				continue;
+			}
+			if (isForInStatement(p) && p.expression === expr) {
+				container.root.keysObserved = true;
+				uses.delete(expr);
+				continue;
+			}
+			if (
+				isBinaryExpression(expr.parent) &&
+				expr.parent.right === expr &&
+				expr.parent.operatorToken.kind === SyntaxKind.InKeyword &&
+				isStringLiteral(expr.parent.left)
+			) {
+				container.root.reads.push(expr.parent.left);
+				uses.delete(expr);
+				continue;
+			}
+			const name = fieldRead(expr, true);
+			if (name) uses.set(expr.parent, member(container, name.text));
+		}
 	for (const [to, value] of inputs) {
 		const node = value && unwrap(value);
 		if (closed && node && isConditionalExpression(node)) {
 			inputs.push([to, node.whenTrue], [to, node.whenFalse]);
 			continue;
 		}
+		if (
+			remix &&
+			node &&
+			isBinaryExpression(node) &&
+			(node.operatorToken.kind === SyntaxKind.QuestionQuestionToken ||
+				node.operatorToken.kind === SyntaxKind.BarBarToken)
+		) {
+			inputs.push([to, node.left], [to, node.right]);
+			continue;
+		}
+		if (remix && node?.kind === SyntaxKind.NullKeyword) continue;
 		const from = node && uses.get(node);
 		if (!node || !from) to.root.open = true;
 		else {
@@ -661,17 +925,53 @@ export function recordNames(
 	// Anything except a proven flow edge or a plain field read escapes:
 	// this includes JSON, reflection, arbitrary keys and unknown callees.
 	for (const [use, g] of uses) {
-		const read = fieldRead(use);
+		const read = fieldRead(use, remix);
 		if (read) g.root.reads.push(read);
 		else g.root.open = true;
 	}
 	// Aliases can merge arrays after their element slots were created.
 	// Iterate for nested arrays, propagating exposure only downwards.
-	if (elements.size) {
+	const byParent = new Map<Group, Map<string, Group>>();
+	const byRoot = new Map<Group, Group>();
+	if (elements.size || members.size || indexed.size) {
 		let changed = true;
 		while (changed) {
 			changed = false;
-			const byRoot = new Map<Group, Group>();
+			byParent.clear();
+			for (const [parent, fields] of members) {
+				const root = parent.root;
+				let known = byParent.get(root);
+				if (!known) {
+					known = new Map();
+					byParent.set(root, known);
+				}
+				for (const [key, child] of fields) {
+					const previous = known.get(key);
+					if (previous && previous.root !== child.root) {
+						previous.join(child);
+						changed = true;
+					}
+					known.set(key, child);
+					if (root.open && !child.root.open) {
+						child.root.open = true;
+						changed = true;
+					}
+				}
+			}
+			for (const [dict, value] of indexed) {
+				const root = dict.root;
+				for (const child of byParent.get(root)?.values() ?? []) {
+					if (child.root !== value.root) {
+						value.join(child);
+						changed = true;
+					}
+				}
+				if ((root.open || !root.objects.length) && !value.root.open) {
+					value.root.open = true;
+					changed = true;
+				}
+			}
+			byRoot.clear();
 			for (const [array, items] of elements) {
 				const root = array.root;
 				const previous = byRoot.get(root);
@@ -680,7 +980,10 @@ export function recordNames(
 					changed = true;
 				}
 				byRoot.set(root, items);
-				if (root.objects.length) root.open = true;
+				if (root.objects.length && !root.open) {
+					root.open = true;
+					changed = true;
+				}
 				if (root.open && !items.root.open) {
 					items.root.open = true;
 					changed = true;
@@ -700,22 +1003,32 @@ export function recordNames(
 				g.root.open = true;
 		}
 	}
-	const names = new Map<Identifier, string>();
+	const names = new Map<Key, string>();
 	const layouts = new Map<Group, Map<string, string>>();
 	for (const slot of slots.values()) {
 		const g = slot.root;
-		if (!layouts.has(g) && !g.open && g.objects.length && g.reads.length) {
+		if (
+			!layouts.has(g) &&
+			!g.open &&
+			!g.keysObserved &&
+			g.objects.length &&
+			g.reads.length
+		) {
 			if (fixed?.size && g.reads.some(id => fixed.has(id))) g.open = true;
 			else layouts.set(g, layout(g, names, remix));
 		}
 	}
-	return {
-		names,
-		fields: (node: Node) => {
-			const g = slots.get(node);
-			return g && layouts.get(g.root);
-		},
-	};
+	// Resolve lazily so recursive record types need no eager expansion.
+	function describe(g: Group | undefined): RecordLayout | undefined {
+		if (!g) return;
+		const root = g.root;
+		return {
+			names: layouts.get(root),
+			member: key => describe(byParent.get(root)?.get(key)),
+			element: () => describe(byRoot.get(root)),
+		};
+	}
+	return { names, fields: (node: Node) => describe(slots.get(node)) };
 }
 
 // Once Vite links a chunk we also have implementations for bundled

@@ -69,7 +69,7 @@ import {
 	TypeFlags,
 } from 'typescript/sync';
 
-import { recordNames } from './records.js';
+import { type RecordLayout, recordNames } from './records.js';
 import { typedFields } from './typed_fields.js';
 
 function closureType(
@@ -78,7 +78,7 @@ function closureType(
 	templates: readonly string[],
 	source: SourceFile,
 	depth = 0,
-	fieldsMap?: Map<string, string>,
+	layout?: RecordLayout,
 	typed?: ReturnType<typeof typedFields>
 ): string {
 	if (type.flags & TypeFlags.NumberLike) return 'number';
@@ -93,10 +93,10 @@ function closureType(
 		return name && templates.includes(name) ? name : '?';
 	}
 	if (depth >= 3) return '?';
-	const nested = (t: Type) =>
-		closureType(t, checker, templates, source, depth + 1, undefined, typed);
+	const nested = (t: Type, row?: RecordLayout) =>
+		closureType(t, checker, templates, source, depth + 1, row, typed);
 	if (type.isUnionType()) {
-		const members = new Set(type.getTypes().map(nested));
+		const members = new Set(type.getTypes().map(t => nested(t, layout)));
 		if (members.has('?')) return '?';
 		return members.size === 1
 			? [...members][0]!
@@ -109,7 +109,16 @@ function closureType(
 			name &&
 			['Array', 'ReadonlyArray', 'Promise', 'Set', 'Map'].includes(name)
 		) {
-			const args = checker.getTypeArguments(type).map(nested);
+			const args = checker
+				.getTypeArguments(type)
+				.map(t =>
+					nested(
+						t,
+						name === 'Array' || name === 'ReadonlyArray'
+							? layout?.element()
+							: undefined
+					)
+				);
 			return (
 				'!' +
 				(name === 'ReadonlyArray' ? 'Array' : name) +
@@ -166,10 +175,13 @@ function closureType(
 						.map(
 							field =>
 								(typed?.field(field) ??
-									fieldsMap?.get(field.name) ??
+									layout?.names?.get(field.name) ??
 									field.name) +
 								': ' +
-								nested(checker.getTypeOfSymbol(field))
+								nested(
+									checker.getTypeOfSymbol(field),
+									layout?.member(field.name)
+								)
 						)
 						.join(', ') +
 					'}'
@@ -685,10 +697,7 @@ function annotate(
 			(isIdentifier(statement) || isStringLiteral(statement))
 		) {
 			const short =
-				typed?.names.get(statement) ??
-				(isIdentifier(statement)
-					? records.names.get(statement)
-					: undefined);
+				typed?.names.get(statement) ?? records.names.get(statement);
 			if (short) {
 				const start = statement.getStart(source);
 				if (!edits.some(([a, b]) => a <= start && start < b)) {

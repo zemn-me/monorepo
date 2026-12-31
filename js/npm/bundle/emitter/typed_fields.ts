@@ -1,5 +1,5 @@
 import {
-	type ElementAccessExpression,
+	type Expression,
 	type Identifier,
 	isArrayLiteralExpression,
 	isArrowFunction,
@@ -173,7 +173,7 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 	// outer dictionary retains its keys, including dynamic selectors.
 
 	const inferred = new Set<Field>();
-	const lookups: ElementAccessExpression[] = [];
+	const lookups: Expression[] = [];
 	const copies: ObjectLiteralExpression[] = [];
 	function tableRows(node: Node) {
 		if (
@@ -218,7 +218,24 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 			return rows;
 	}
 	function discover(node: Node): void {
-		if (isElementAccessExpression(node)) lookups.push(node);
+		// Contextual typing at the use can be more precise than the
+		// initializer, e.g. a const placed in a typed array in another file.
+		if (
+			isElementAccessExpression(node) ||
+			((isIdentifier(node) ||
+				isCallExpression(node) ||
+				isPropertyAccessExpression(node)) &&
+				(isArrayLiteralExpression(node.parent) ||
+					isReturnStatement(node.parent) ||
+					(isVariableDeclaration(node.parent) &&
+						node.parent.initializer === node &&
+						node.parent.type) ||
+					(isPropertyAssignment(node.parent) &&
+						node.parent.initializer === node) ||
+					(isCallExpression(node.parent) &&
+						node.parent.expression !== node)))
+		)
+			lookups.push(node);
 		if (
 			isObjectLiteralExpression(node) &&
 			node.properties.some(isSpreadAssignment)
@@ -265,28 +282,78 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 		node.forEachChild(discover);
 	}
 	for (const source of sources) source.forEachChild(discover);
-	// An explicitly typed lookup (for example return table[k]) connects
-	// a dictionary's inferred rows to consumers of its declared result.
-	for (const lookup of lookups) {
-		const target = checker.getContextualType(lookup);
-		if (!target || !isObjectType(target)) continue;
-		const actual = checker.getTypeAtLocation(lookup);
+	// Connect uncontextualized declarations to the consuming type.
+	// Only local literal definitions can adopt a new layout. A declaration
+	// from a native API, class or a conflicting model is not interchangeable.
+	const adopted = new Map<Type, Set<Type>>();
+	function adopt(actual: Type, target: Type) {
+		if (actual === target || !isObjectType(target)) return;
+		let targets = adopted.get(actual);
+		if (!targets) {
+			targets = new Set();
+			adopted.set(actual, targets);
+		}
+		if (targets.has(target)) return;
+		targets.add(target);
+		if (checker.isArrayType(target) && target.isTypeReference()) {
+			const [element] = checker.getTypeArguments(target);
+			if (
+				element &&
+				actual.isTypeReference() &&
+				(checker.isArrayType(actual) || checker.isTupleType(actual))
+			) {
+				for (const item of checker.getTypeArguments(actual))
+					adopt(item, element);
+			}
+			return;
+		}
+		// Optional keys need not appear on the union's common surface.
+		// Resolve every producer before adopting a shared field identity.
+		if (actual.isUnionType()) {
+			for (const part of actual.getTypes()) adopt(part, target);
+			return;
+		}
+		if (!isObjectType(actual)) return;
 		for (const prop of checker.getPropertiesOfType(target)) {
 			const dest = identify(prop);
-			if (!dest) continue;
-			const from = property(actual, prop.name);
-			if (!from || !inferred.has(from)) continue;
-			for (const site of from.sites) {
-				declarations.set(site.parent, dest);
-				dest.sites.add(site);
+			if (!dest || inferred.has(dest) || dest.blocked) continue;
+			const source = checker.getPropertyOfType(actual, prop.name);
+			if (!source?.declarations?.length) continue;
+			for (const handle of source.declarations) {
+				const site = handle.resolve();
+				if (!site) continue;
+				const from = declarations.get(site);
+				if (from === dest) continue;
+				if (from && inferred.has(from)) {
+					for (const n of from.sites) {
+						declarations.set(n.parent, dest);
+						dest.sites.add(n);
+					}
+					dest.blocked ||= from.blocked;
+					dest.writes += from.writes;
+					for (const key of from.occupied) dest.occupied.add(key);
+					const peers =
+						neighbours.get(dest) ?? new Set<Set<string>>();
+					peers.add(from.occupied);
+					neighbours.set(dest, peers);
+					fields.delete(from);
+				} else if (
+					!from &&
+					isPropertyAssignment(site) &&
+					isObjectLiteralExpression(site.parent) &&
+					local.has(site.getSourceFile()) &&
+					(isIdentifier(site.name) || isStringLiteral(site.name)) &&
+					!isArrowFunction(site.initializer) &&
+					!isClassExpression(site.initializer) &&
+					!isFunctionExpression(site.initializer) &&
+					!checker.getContextualType(site.parent)
+				) {
+					declarations.set(site, dest);
+					dest.sites.add(site.name);
+					dest.writes++;
+					reserve(dest, checker.getTypeAtLocation(site.parent));
+				}
 			}
-			dest.blocked ||= from.blocked;
-			dest.writes += from.writes;
-			for (const key of from.occupied) dest.occupied.add(key);
-			const peers = neighbours.get(dest) ?? new Set<Set<string>>();
-			peers.add(from.occupied);
-			neighbours.set(dest, peers);
-			fields.delete(from);
 		}
 	}
 	const spreads = new Map<Node, Field[]>();
@@ -584,6 +651,34 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 		node.forEachChild(references);
 	}
 	for (const src of sources) src.forEachChild(definitions);
+	for (const lookup of lookups) {
+		const target = checker.getContextualType(lookup);
+		if (!target || !isObjectType(target)) continue;
+		adopt(checker.getTypeAtLocation(lookup), target);
+		// Array inference can coalesce structurally identical elements, losing
+		// their individual declaration sites. Follow row-preserving operations
+		// back to the literal, and visit each producer using the contextual row.
+		if (!checker.isArrayType(target) || !target.isTypeReference()) continue;
+		const [row] = checker.getTypeArguments(target);
+		if (!row) continue;
+		let source: Node = lookup;
+		while (
+			isCallExpression(source) &&
+			isPropertyAccessExpression(source.expression) &&
+			/^(sort|reverse|slice|filter|toSorted|toReversed)$/.test(
+				source.expression.name.text
+			) &&
+			checker.isArrayType(
+				checker.getTypeAtLocation(source.expression.expression)
+			)
+		)
+			source = source.expression.expression;
+		if (isArrayLiteralExpression(source))
+			for (const item of source.elements) {
+				if (isObjectLiteralExpression(item) || isIdentifier(item))
+					adopt(checker.getTypeAtLocation(item), row);
+			}
+	}
 	// A spread with an override is a new declaration of the same key.
 	// Follow chains of copies regardless of the ordering of source files.
 	let changed = true;

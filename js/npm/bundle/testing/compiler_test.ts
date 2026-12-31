@@ -991,3 +991,234 @@ test('collection callbacks outside the program can observe inferred rows', async
 		],
 	]);
 });
+
+test('nested records follow property aliases, destructuring and callback projections', async () => {
+	const path = join(dir, 'nested-projections.ts');
+	writeFileSync(
+		path,
+		`
+ function nested(flag:boolean){
+ const box=flag?{rows:[{payload:{longValue:3},wire:{publicName:"red"}}]}:
+ {rows:[{payload:{longValue:4},wire:{publicName:"blue"}}]};
+ const {rows:items}=box;
+ return items.map(({payload,wire})=>[payload.longValue,JSON.stringify(wire)]);
+ }
+ export const result=[nested(true),nested(false)];
+ `
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/nested-projections.js'), 'utf8');
+	assert.doesNotMatch(js, /\.longValue|longValue:/);
+	assert.match(js, /publicName:/);
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.deepEqual(mod.result, [
+		[[3, '{"publicName":"red"}']],
+		[[4, '{"publicName":"blue"}']],
+	]);
+});
+
+test('a container escape reaches nested aliases and array elements', async () => {
+	const path = join(dir, 'nested-boundary.ts');
+	writeFileSync(
+		path,
+		`
+ export function get(value:number){
+ const item={longValue:value};
+ const table={items:[{child:item}]};
+ const alias=table.items;
+ return [alias[0]!.child.longValue,JSON.stringify(table)];
+ }
+ `
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/nested-boundary.js'), 'utf8');
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.deepEqual(mod.get(7), [7, '{"items":[{"child":{"longValue":7}}]}']);
+});
+
+test('quoted keys, defaults and static presence checks share a layout without changing function names', async () => {
+	const path = join(dir, 'quoted.ts');
+	writeFileSync(
+		path,
+		`
+ function read(row={"display-name":"default",renderText:()=>1}){
+ if(!("display-name" in row))throw Error('missing');
+ return [row['display-name'],row.renderText.name];
+ }
+ export const result=[read(),read({"display-name":"second",renderText:()=>2})];
+ `
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/quoted.js'), 'utf8');
+	assert.doesNotMatch(js, /display-name/);
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.deepEqual(mod.result, [
+		['default', 'renderText'],
+		['second', 'renderText'],
+	]);
+});
+
+test('dynamic dictionary keys stay stable while their selected rows shrink', async () => {
+	const path = join(dir, 'dictionary-flow.ts');
+	writeFileSync(
+		path,
+		`
+ const red={longValue:1},blue={longValue:2};
+ const palette={red,blue};
+ function select(key:keyof typeof palette){return palette[key].longValue}
+ export type Result=ReturnType<typeof select>;
+ export const result=[select("red"),select("blue")];
+ `
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/dictionary-flow.js'), 'utf8');
+	assert.doesNotMatch(js, /longValue/);
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.deepEqual(mod.result, [1, 2]);
+});
+
+test('inserted, sliced and flattened rows agree with fallback layouts', async () => {
+	const path = join(dir, 'array-flow.ts');
+	writeFileSync(
+		path,
+		`
+ function collect(){
+ const rows=[{distanceValue:2}];
+ rows.push({distanceValue:3});
+ const nested=rows.slice().flatMap(row=>[row]);
+ const last=nested.pop()??{distanceValue:4};
+ return [nested[0]!.distanceValue,last.distanceValue];
+ }
+ export const result=collect();
+ `
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/array-flow.js'), 'utf8');
+	assert.doesNotMatch(js, /distanceValue/);
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.deepEqual(mod.result, [2, 3]);
+});
+
+test('a typed array adopts an earlier literal without colliding with its other keys', async () => {
+	const path = join(dir, 'adopt-flow.ts');
+	writeFileSync(
+		path,
+		`
+ interface Link { destinationPath:string }
+ const about={a:7,destinationPath:"about"};
+ const links:Link[]=[about,{destinationPath:"home"}];
+ export const result=[about.a,...links.map(link=>link.destinationPath)];
+ `
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/adopt-flow.js'), 'utf8');
+	assert.doesNotMatch(js, /destinationPath/);
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.deepEqual(mod.result, [7, 'about', 'home']);
+});
+
+test('every literal in a sorted array receives the declared result layout', async () => {
+	const path = join(dir, 'sorted-flow.ts');
+	writeFileSync(
+		path,
+		`
+ interface Section { sectionPriority:number }
+ function compare(x:Section,y:Section){return x.sectionPriority-y.sectionPriority}
+ function cv():readonly Section[]{
+ return [{sectionPriority:3},{sectionPriority:1},{sectionPriority:2}].sort(compare);
+ }
+ export const result=cv().map(x=>x.sectionPriority);
+ `
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/sorted-flow.js'), 'utf8');
+	assert.doesNotMatch(js, /sectionPriority/);
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.deepEqual(mod.result, [1, 2, 3]);
+});
+
+test('enumeration exposes dictionary keys and serialization exposes selected values', async () => {
+	const path = join(dir, 'enumerate-flow.ts');
+	writeFileSync(
+		path,
+		`
+ const options={first:{internalValue:3},second:{internalValue:4}};
+ const entries={first:{publicValue:5},second:{publicValue:6}};
+ function send(key:keyof typeof entries){return JSON.stringify(entries[key])}
+ export const result=[Object.keys(options),Object.values(options).map(x=>x.internalValue),send("first"),entries.second.publicValue];
+ `
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/enumerate-flow.js'), 'utf8');
+	assert.doesNotMatch(js, /internalValue/);
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.deepEqual(mod.result, [
+		['first', 'second'],
+		[3, 4],
+		'{"publicValue":5}',
+		6,
+	]);
+});
+
+test('optional fields on inferred dictionary rows follow the declared return type', async () => {
+	const path = join(dir, 'optional-dictionary.ts');
+	writeFileSync(
+		path,
+		`
+ interface Note{visibleTitle:string;optionalReference?:string}
+ const notes={red:{visibleTitle:"a",optionalReference:"link"},blue:{visibleTitle:"b"}} as const;
+ function read(key:keyof typeof notes):Note{return notes[key]}
+ export const result=[read('red').optionalReference,read('blue').optionalReference];
+ `
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(
+		join(dir, 'modules/optional-dictionary.js'),
+		'utf8'
+	);
+	assert.doesNotMatch(js, /optionalReference/);
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.deepEqual(mod.result, ['link', undefined]);
+});
+
+test('array writes and reassigned aliases share the original row layout', async () => {
+	const path = join(dir, 'array-write.ts');
+	writeFileSync(
+		path,
+		`
+ function sample(){
+ let entry={measurementValue:2};
+ const rows=[entry];
+ rows[0]={measurementValue:3};
+ entry=rows[0]!;
+ return entry.measurementValue;
+ }
+ export const result=sample();
+ `
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/array-write.js'), 'utf8');
+	assert.doesNotMatch(js, /measurementValue/);
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.equal(mod.result, 3);
+});
