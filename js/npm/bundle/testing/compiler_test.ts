@@ -1696,3 +1696,31 @@ test('generic callback forwarding separates call sites and rejects inspected val
 		'{"observedDimension":3}',
 	]);
 });
+
+test('enumerating typed dictionaries protects dictionary keys and tracks their values', async () => {
+	const path = join(dir, 'enumeration.ts');
+	writeFileSync(
+		path,
+		`
+	interface Row { privateDescription:string }
+	interface PublicRow { publicDescription:string }
+	function run() {
+		const rows:Record<string,Row>={summer:{privateDescription:'warm'},winter:{privateDescription:'cold'}};
+		const output:Record<string,PublicRow>={spring:{publicDescription:'mild'}};
+		return [Object.keys(rows), Object.values(rows).map(row=>row.privateDescription),JSON.stringify(Object.values(output))];
+	}
+	export const result=run();
+	`
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/enumeration.js'), 'utf8');
+	assert.doesNotMatch(js, /\.privateDescription/);
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.deepEqual(mod.result, [
+		['summer', 'winter'],
+		['warm', 'cold'],
+		'[{"publicDescription":"mild"}]',
+	]);
+});

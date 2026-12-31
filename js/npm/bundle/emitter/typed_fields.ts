@@ -670,6 +670,45 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 				!('body' in decl && decl.body)
 			) {
 				const path = decl?.getSourceFile().fileName ?? '';
+				// Enumerating a dictionary observes its own keys, not the
+				// properties on its rows. For values(), require the inferred
+				// array to retain every row's exact type so later consumers
+				// still see the layout (the any[] overload loses that link).
+				if (
+					decl &&
+					/lib\..*\.d\.ts$/.test(path) &&
+					isInterfaceDeclaration(decl.parent) &&
+					decl.parent.name.text === 'ObjectConstructor' &&
+					isCallExpression(node) &&
+					isPropertyAccessExpression(node.expression) &&
+					node.arguments.length === 1 &&
+					/^(keys|values)$/.test(node.expression.name.text)
+				) {
+					const arg = checker.getTypeAtLocation(node.arguments[0]!);
+					const out = checker.getTypeAtLocation(node);
+					const row =
+						out.isTypeReference() &&
+						checker.isArrayType(out) &&
+						checker.getTypeArguments(out)[0];
+					if (
+						node.expression.name.text === 'keys' ||
+						(row &&
+							isObjectType(row) &&
+							!arg.isUnionType() &&
+							checker
+								.getPropertiesOfType(arg)
+								.every(
+									p => checker.getTypeOfSymbol(p) === row
+								) &&
+							checker
+								.getIndexInfosOfType(arg)
+								.every(i => i.valueType === row))
+					) {
+						protect(arg);
+						node.forEachChild(references);
+						return;
+					}
+				}
 				const collection =
 					(/[/\\]immutable[/\\]/.test(path) &&
 						/^(List|Map|OrderedMap|Set|Seq|Iterable|Collection|concat|push|set|get|groupBy|filter|map|sort|toList)$/.test(
