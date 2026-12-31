@@ -61,19 +61,33 @@ test('a separately linked worker optimises its imports and keeps private maps', 
 test('the lazy route keeps native private fields in a separate dependency', () => {
 	const site = 'ts/remix/testing/example';
 	const maps = site + '/sourcemaps/assets/';
-	const file = readdirSync(maps).find(name => {
-		if (!name.endsWith('.js.map')) return false;
+	for (const name of readdirSync(maps)) {
+		if (!name.endsWith('.js.map')) continue;
 		const map = new SourceMap(
 			JSON.parse(readFileSync(maps + name, 'utf8'))
 		);
-		return map.payload.sources.some(source =>
-			source.endsWith('/onlineManager.js')
+		if (
+			!map.payload.sources.some(source =>
+				source.endsWith('/onlineManager.js')
+			)
+		)
+			continue;
+		assert.ok(
+			!map.payload.sources.some(source => source.startsWith('../../app/'))
 		);
-	});
-	assert.ok(file);
-	const code = readFileSync(
-		site + '/build/assets/' + file.slice(0, -4),
-		'utf8'
-	);
-	assert.match(code, /this\.#/);
+		const code = readFileSync(
+			site + '/build/assets/' + name.slice(0, -4),
+			'utf8'
+		);
+		for (const match of code.matchAll(/this\.#/g)) {
+			const lines = code.slice(0, match.index).split('\n');
+			const entry = map.findEntry(lines.length - 1, lines.at(-1)!.length);
+			if (
+				'originalSource' in entry &&
+				entry.originalSource?.endsWith('/onlineManager.js')
+			)
+				return;
+		}
+	}
+	assert.fail('No native private access mapped to the online manager');
 });

@@ -44,12 +44,23 @@ async function optimizeChunk(code, properties) {
 	}
 }
 
-// React Router, JSX and the bundler introduce runtime property names after
-// type checking. Protect their contracts as well as the TS public surface.
-function runtimeProperties(ast, properties, privateNames) {
+function* nodes(ast) {
 	const pending = [ast];
 	while (pending.length) {
 		const node = pending.pop();
+		yield node;
+		for (const child of Object.values(node)) {
+			if (Array.isArray(child)) {
+				for (const item of child) if (item?.type) pending.push(item);
+			} else if (child?.type) pending.push(child);
+		}
+	}
+}
+
+// React Router, JSX and the bundler introduce runtime property names after
+// type checking. Protect their contracts as well as the TS public surface.
+function runtimeProperties(ast, properties, privateNames) {
+	for (const node of nodes(ast)) {
 		const key = node.type === 'MemberExpression' ? node.property : node.key;
 		// Only a class declaration and this.field can be evidence of an
 		// internal access. Never undo an extern collected from another use.
@@ -66,11 +77,6 @@ function runtimeProperties(ast, properties, privateNames) {
 		if (typeof node.value === 'string' && privateNames.has(node.value))
 			properties.add(node.value);
 		if (typeof key?.value === 'string') properties.add(key.value);
-		for (const child of Object.values(node)) {
-			if (Array.isArray(child)) {
-				for (const item of child) if (item?.type) pending.push(item);
-			} else if (child?.type) pending.push(child);
-		}
 	}
 }
 
@@ -129,12 +135,20 @@ function typedModules(worker = false) {
 			map.sources = map.sources.map(source => resolve(base, source));
 			return { code: read(path), map };
 		},
-		transform(code, id) {
-			// Closure cannot parse private elements. A conservative match
-			// only costs a separate Vite chunk on a false positive.
-			if (!id.includes('/node_modules/')) return;
-			if (code.includes('class') && /#[\p{ID_Start}$_\\]/u.test(code))
+		moduleParsed({ id, code }) {
+			// Preserve native private elements that Closure cannot parse.
+			// Only inspect likely candidates, avoiding matches in CSS and docs.
+			if (
+				!id.includes('/node_modules/') ||
+				!code?.includes('class') ||
+				!code.includes('#')
+			)
+				return;
+			for (const node of nodes(this.parse(code))) {
+				if (node.type !== 'PrivateIdentifier') continue;
 				nativeDependencies.add(id);
+				break;
+			}
 		},
 		outputOptions(options) {
 			// Preserve JSDoc until Closure has consumed the typed declarations.
