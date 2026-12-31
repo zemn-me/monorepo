@@ -97,7 +97,7 @@ impl Boundary {
         let Expr::Array(array) = &**expr else {
             return Err("Expected export array".into());
         };
-        if array.elems.len() != self.exports.len() {
+        if array.elems.len() != self.exports.len() + usize::from(bridge != BRIDGE) {
             return Err("Changed export count".into());
         }
         let mut aliases = Vec::new();
@@ -271,7 +271,8 @@ pub(super) fn graph(compiler: &Path, dir: &Path) -> Result<()> {
                 .collect::<Vec<_>>()
                 .join(",");
             externs.push_str(&format!("var {bridge};\n"));
-            src.push_str(&format!("\n{bridge}=()=>[{names}];"));
+            // A numeric tail prevents Closure from replacing all-string arrays with split().
+            src.push_str(&format!("\n{bridge}=()=>[{names},0];"));
         }
         let path = format!("{name}.js");
         let mut input = json!({"path":path,"src":src});
