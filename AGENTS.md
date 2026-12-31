@@ -61,9 +61,9 @@ If changes are dependent, they should be merged using a native GitHub merge stac
   `bazel` maps to `./sh/bin/bazel`. Pass absolute file paths such as
   `$(pwd)/path/to/file` to tools launched through Bazel.
 - Run `./sh/bin/gazelle` to update BUILD metadata before submitting.
-  Prefer narrow Gazelle directives or explicit BUILD metadata over
-  `# gazelle:ignore` for new code. Bazel lint bans `# keep`. Use the canonical
-  layout, a targeted `# gazelle:resolve` or fix the language extension.
+  Bazel lint bans `# gazelle:exclude` and `# keep`. Avoid `# gazelle:ignore`
+  for new code. Use the canonical layout, a targeted `# gazelle:resolve`
+  or fix the language extension.
   Remove BUILD files whose only target is a `bazel_lint` that checks just
   that same file. Packages that lint reusable `.bzl` files are fine.
 - Validate affected packages with `bazel test //path/to/changes/...`.

@@ -1,4 +1,4 @@
-"""Check Starlark formatting and all Buildifier warnings, including Gazelle keep directives."""
+"""Check Starlark formatting and all Buildifier warnings, including prohibited Gazelle directives."""
 
 load("@com_github_bazelbuild_buildtools//buildifier:buildifier.bzl", "buildifier_test")
 

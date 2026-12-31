@@ -8,6 +8,7 @@ exports_files([
     "buildifier_remote_runfiles.patch",
     "buildifier_warnings.patch",
     "curl_sys_link_curl.patch",
+    "docker_compose_schemas.patch",
     "gopls_x_tools.patch",
     "pulumi_typescript5.patch",
     "rules_itest_http_timeout.patch",

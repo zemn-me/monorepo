@@ -278,7 +278,6 @@ bazel_lint(
 )
 
 # gazelle:python_default_visibility //:__subpackages__
-# gazelle:exclude .venv
 py_venv(
     name = "venv",
     deps = [
@@ -337,8 +336,6 @@ py_venv(
         "//ts/pulumi/lib/oci/example/python:python_bin",
     ],
 )
-
-# gazelle:exclude third_party
 
 alias(
     name = "go",

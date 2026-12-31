@@ -1,3 +1,5 @@
+//go:build rules_itest
+
 package apiserver
 
 import (

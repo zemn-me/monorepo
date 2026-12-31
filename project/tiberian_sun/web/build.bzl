@@ -1,7 +1,5 @@
 """Build the complete C++ engine with Emscripten and pinned host toolchains."""
 
-load("//py:rules.bzl", "py_test")
-
 def _engine_impl(ctx):
     cmake = ctx.toolchains["@rules_foreign_cc//toolchains:cmake_toolchain"].data
     ninja = ctx.toolchains["@rules_foreign_cc//toolchains:ninja_toolchain"].data
@@ -65,16 +63,3 @@ def engine_build(name, **kwargs):
     # Distinct output/config paths keep these as separate Bazel actions. Each
     # action compiles from scratch in its own randomly named temporary directory.
     _engine_build(name = rebuild, **kwargs)
-    py_test(
-        name = name + "_reproducibility_test",
-        size = "small",
-        srcs = ["reproducibility_test.py"],
-        main = "reproducibility_test.py",
-        args = [
-            "--first",
-            "$(rootpaths :%s)" % name,
-            "--second",
-            "$(rootpaths :%s)" % rebuild,
-        ],
-        data = [":" + name, ":" + rebuild],
-    )

@@ -1,7 +1,6 @@
 # gazelle:python_generation_mode file
-# gazelle:exclude reproducibility_test.py
 load("//bzl:rules.bzl", "bazel_lint")
-load("//py:rules.bzl", "py_binary")
+load("//py:rules.bzl", "py_binary", "py_test")
 load("//ts:rules.bzl", "ts_project")
 load(":build.bzl", "engine_build")
 
@@ -138,4 +137,43 @@ filegroup(
     name = "td_wasm",
     srcs = [":vanillatd"],
     output_group = "wasm",
+)
+
+py_test(
+    name = "reproducibility_test",
+    size = "small",
+    srcs = ["reproducibility_test.py"],
+    args = [
+        "--first",
+        "$(rootpaths :vanillara)",
+        "--second",
+        "$(rootpaths :vanillara_rebuild)",
+    ],
+    data = [
+        ":vanillara",
+        ":vanillara_rebuild",
+    ],
+    main = "reproducibility_test.py",
+)
+
+py_test(
+    name = "vanillatd_reproducibility_test",
+    size = "small",
+    srcs = ["reproducibility_test.py"],
+    args = [
+        "--first",
+        "$(rootpaths :vanillatd)",
+        "--second",
+        "$(rootpaths :vanillatd_rebuild)",
+    ],
+    data = [
+        ":vanillatd",
+        ":vanillatd_rebuild",
+    ],
+    main = "reproducibility_test.py",
+)
+
+test_suite(
+    name = "vanillara_reproducibility_test",
+    tests = [":reproducibility_test"],
 )

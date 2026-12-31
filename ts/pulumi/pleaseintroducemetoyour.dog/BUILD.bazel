@@ -1,3 +1,4 @@
+# gazelle:go_test file
 load("@io_bazel_rules_go//go:def.bzl", "go_test")
 load("@rules_itest//private:itest.bzl", "service_test")
 load("//bzl:rules.bzl", "bazel_lint")
@@ -6,8 +7,6 @@ load("//md:rules.bzl", "md_files")
 load("//py:rules.bzl", "py_binary")
 load("//ts:rules.bzl", "ts_project")
 load("//ts/remix:rules.bzl", "remix_itest_service", "remix_project")
-
-# gazelle:exclude analytics_test.go
 
 package(default_visibility = ["//ts/pulumi:__subpackages__"])
 

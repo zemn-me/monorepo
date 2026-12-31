@@ -1,1 +1,11 @@
-"Third-party code goes here."
+load("//bzl:rules.bzl", "bazel_lint")
+
+exports_files([
+    "BUILD.sqlite4java",
+    "grpc_java_bazel_9.patch",
+])
+
+bazel_lint(
+    name = "bazel_lint",
+    srcs = ["BUILD.bazel"],
+)

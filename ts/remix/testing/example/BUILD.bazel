@@ -16,7 +16,7 @@ bazel_lint(
 )
 
 go_test(
-    name = "browser_test",
+    name = "example_test",
     srcs = ["launch_server_test.go"],
     tags = ["manual"],
     deps = [
@@ -62,13 +62,13 @@ service_test(
         "test.EstimatedMemory": "4GB",
     },
     services = [":dev_service"],
-    test = ":browser_test",
+    test = ":example_test",
 )
 
 service_test(
     name = "production_test",
     services = [":production_service"],
-    test = ":browser_test",
+    test = ":example_test",
 )
 
 js_library(
@@ -82,6 +82,3 @@ js_library(
     srcs = ["vite.config.mjs"],
     deps = [],
 )
-
-# gazelle:exclude launch_server_test.go
-# gazelle:exclude probe_reserved_port.mjs

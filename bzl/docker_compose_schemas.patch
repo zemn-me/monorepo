@@ -1,0 +1,18 @@
+--- a/cli/compose/schema/BUILD.bazel
++++ b/cli/compose/schema/BUILD.bazel
+@@ -5,2 +5,3 @@
+     srcs = ["schema.go"],
++    embedsrcs = ["//cli/compose/schema/data:schemas"],
+     importpath = "github.com/docker/cli/cli/compose/schema",
+--- a/cli/compose/schema/data/BUILD.bazel
++++ b/cli/compose/schema/data/BUILD.bazel
+@@ -6,3 +6,9 @@
+     importpath = "github.com/docker/cli/cli/compose/schema/data",
+     visibility = ["//visibility:public"],
+ )
++
++filegroup(
++    name = "schemas",
++    srcs = glob(["config_schema_v*.json"]),
++    visibility = ["//cli/compose/schema:__pkg__"],
++)

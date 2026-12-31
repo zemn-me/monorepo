@@ -46,12 +46,46 @@ for layout in regular symlink; do
     # Check formatted input so a formatting error cannot mask a missed directive.
     cat > BUILD.bazel <<'EOF'
 # keep this explanation
+# gazelle:exclude_extra is not an exclusion
 filegroup(
     name = "example",
-    srcs = ["# keep"],
+    srcs = [
+        "# gazelle:exclude data",
+        "# keep",
+    ],
 )
 EOF
     bash runner.bash
+    cat > BUILD.bazel <<'EOF'
+# buildifier: disable=gazelle-exclude
+# gazelle:exclude generated
+filegroup(
+    name = "example",
+    srcs = [
+        "a",  #gazelle:exclude a
+    ],
+)
+#   gazelle:exclude **/*.tmp
+EOF
+    "$buildifier" -mode=fix BUILD.bazel
+    if bash runner.bash > output 2>&1 || [[ $(grep -c 'gazelle-exclude' output) != 3 ]]; then
+      cat output >&2
+      echo "Expected three Gazelle exclude diagnostics with $layout runfiles" >&2
+      exit 1
+    fi
+    cat > MODULE.bazel <<'EOF'
+go_deps.gazelle_override(
+    directives = ["gazelle:exclude data/doc.go"],
+    path = "example.org/dependency",
+)
+EOF
+    echo 'filegroup(name = "example")' > BUILD.bazel
+    if bash runner.bash > output 2>&1 || ! grep -q 'gazelle-exclude' output; then
+      cat output >&2
+      echo "Expected a Gazelle exclude diagnostic for a module override" >&2
+      exit 1
+    fi
+    : > MODULE.bazel
     cat > BUILD.bazel <<'EOF'
 # buildifier: disable=gazelle-keep
 # keep

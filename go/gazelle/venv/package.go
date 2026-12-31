@@ -115,8 +115,18 @@ func (this Language) GenerateRules(args language.GenerateArgs) (result language.
 		return
 	}
 
+	// Targets with an explicit interpreter use a separate set of wheels.
+	// They cannot be installed into the default workspace venv.
+	pinned := make(map[string]bool)
+	if args.File != nil {
+		for _, r := range args.File.Rules {
+			if r.Attr("python_version") != nil {
+				pinned[r.Name()] = true
+			}
+		}
+	}
 	for _, r := range args.OtherGen {
-		if !isTargetKind(r.Kind()) {
+		if !isTargetKind(r.Kind()) || pinned[r.Name()] {
 			continue
 		}
 

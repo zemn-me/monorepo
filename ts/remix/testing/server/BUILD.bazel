@@ -2,8 +2,6 @@ load("//bzl:rules.bzl", "bazel_lint")
 load("//js:rules.bzl", "js_library", "js_test")
 load("//ts/remix:rules.bzl", "remix_project")
 
-# gazelle:exclude server_test.mjs
-
 remix_project(
     name = "example",
     srcs = ["//ts/remix/testing/server/app"],
