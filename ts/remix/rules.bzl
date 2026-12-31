@@ -23,6 +23,21 @@ def remix_itest_service_dev(name, exe = None, args = [], **kwargs):
         **kwargs
     )
 
+def _site_outputs_impl(ctx):
+    return [DefaultInfo(files = depset([
+        file
+        for file in ctx.files.outputs
+        if (file.basename == "sourcemaps") == ctx.attr.maps
+    ]))]
+
+_site_outputs = rule(
+    implementation = _site_outputs_impl,
+    attrs = {
+        "maps": attr.bool(),
+        "outputs": attr.label(mandatory = True),
+    },
+)
+
 def remix_project(name, srcs, server_entry = None, server = False, **kwargs):
     """Declare the React Router build and its development and production launchers.
 
@@ -62,12 +77,14 @@ def remix_project(name, srcs, server_entry = None, server = False, **kwargs):
         data = production,
     )
     js_run_binary(
-        name = "build",
+        name = "production_outputs",
         tool = "//ts/remix:build_tool",
         srcs = production,
         args = ["build", native.package_name()] + flags,
-        out_dirs = ["build"] + (["server_build"] if server_entry else []) + (["server"] if server else []),
+        out_dirs = ["build", "sourcemaps"] + (["server_build"] if server_entry else []) + (["server"] if server else []),
     )
+    _site_outputs(name = "build", outputs = ":production_outputs")
+    _site_outputs(name = "sourcemaps", outputs = ":production_outputs", maps = True)
     js_binary(
         name = "dev",
         # Vite loaded by the CLI and config must resolve to the same module instance.

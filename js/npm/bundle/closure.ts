@@ -101,7 +101,7 @@ export function closurePlugin(file: string) {
 	const output: {
 		code: string;
 		entries: Record<string, string>;
-		map: { sources: string[] };
+		map: { sources: string[]; sourcesContent?: string[] };
 	} = JSON.parse(readFileSync(file, 'utf8'));
 	const entries = new Map(
 		Object.entries(output.entries).map(([path, code]) => [
@@ -132,5 +132,5 @@ export function closurePlugin(file: string) {
 			});
 		},
 	};
-	return { plugin, entryPoints: [...entries.keys()] };
+	return { plugin, entryPoints: [...entries.keys()], map: output.map };
 }

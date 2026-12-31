@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
+import { SourceMap } from 'node:module';
 import path from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
@@ -89,4 +91,17 @@ test('the production Node listener accepts forms and preserves HTTP redirects', 
 			server.close(error => (error ? reject(error) : resolve()))
 		);
 	}
+});
+
+test('production handler maps the loader back to its original TSX', () => {
+	const file = 'ts/remix/testing/server/server/handler.mjs';
+	const code = readFileSync(file, 'utf8');
+	assert.match(code, /sourceMappingURL=handler\.mjs\.map/);
+	const map = new SourceMap(JSON.parse(readFileSync(file + '.map', 'utf8')));
+	const offset = code.lastIndexOf('searchParams.get("name")');
+	assert.ok(offset >= 0);
+	const lines = code.slice(0, offset).split('\n');
+	const entry = map.findEntry(lines.length - 1, lines.at(-1).length);
+	assert.equal(entry.originalSource, '../app/live.tsx');
+	assert.equal(entry.originalLine + 1, 15);
 });

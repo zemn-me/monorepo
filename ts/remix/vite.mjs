@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
-import { relative, resolve } from 'node:path';
+import { dirname, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { reactRouter } from '@react-router/dev/vite';
 import { defineConfig } from 'vite';
@@ -50,10 +50,16 @@ function typedModules() {
 				? project + '/app/' + id.slice(app.length)
 				: relative(workspace, id);
 			if (path === rootModule) loadedRoot = true;
-			if (annotated.has(path))
-				return (
-					modules[path] ?? readFileSync(resolve(root, path), 'utf8')
-				);
+			if (!annotated.has(path)) return;
+			const optimized = Object.hasOwn(modules, path);
+			const read = name =>
+				optimized
+					? modules[name]
+					: readFileSync(resolve(root, name), 'utf8');
+			const map = JSON.parse(read(path + '.map'));
+			const base = resolve(workspace, dirname(path));
+			map.sources = map.sources.map(source => resolve(base, source));
+			return { code: read(path), map };
 		},
 		generateBundle() {
 			if (!loadedRoot)
@@ -153,5 +159,4 @@ export default defineConfig(({ command }) => ({
 			],
 		},
 	},
-	build: { sourcemap: false },
 }));

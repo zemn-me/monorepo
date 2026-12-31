@@ -1,0 +1,37 @@
+import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
+import { SourceMap } from 'node:module';
+import { test } from 'node:test';
+
+test('private browser maps trace a Closure function and its TSX route', () => {
+	const site = 'ts/remix/testing/example';
+	const assets = site + '/build/assets';
+	const files = readdirSync(assets);
+	assert.ok(!files.some(name => name.endsWith('.map')));
+	const page = files.find(name => /^page-.*\.js$/.test(name));
+	assert.ok(page);
+	const code = readFileSync(assets + '/' + page, 'utf8');
+	assert.doesNotMatch(code, /sourceMappingURL=/);
+	const map = new SourceMap(
+		JSON.parse(
+			readFileSync(site + '/sourcemaps/assets/' + page + '.map', 'utf8')
+		)
+	);
+	function check(token: string, source: string, line: number) {
+		const offset = code.indexOf(token);
+		assert.ok(offset >= 0, token);
+		const lines = code.slice(0, offset).split('\n');
+		const entry = map.findEntry(lines.length - 1, lines.at(-1)!.length);
+		assert.ok('originalSource' in entry);
+		assert.equal(entry.originalSource, '../../app/' + source);
+		assert.equal(entry.originalLine + 1, line);
+		const index = map.payload.sources.indexOf(entry.originalSource);
+		assert.ok(
+			map.payload.sourcesContent?.[index]?.includes(
+				token === '+1' ? 'count: number' : token
+			)
+		);
+	}
+	check('+1', 'count.ts', 3);
+	check('Hello, world!', 'page.tsx', 9);
+});
