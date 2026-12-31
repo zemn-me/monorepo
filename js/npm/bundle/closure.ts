@@ -1,6 +1,5 @@
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
-import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -13,29 +12,17 @@ interface Output {
 	map: { sources: string[] };
 }
 
-// Locate platform tools in the Bazel runfiles. Rust owns the module graph,
-// externs, Closure invocation and restoration of public ESM exports.
+// Bazel rootpaths are relative to the tool's runfiles, which may differ
+// from the working directory containing the application being compiled.
+function toolPath(name: 'CLOSURE_COMPILER' | 'CLOSURE_HARNESS') {
+	const path = process.env[name];
+	if (!path) throw new Error('Missing Bazel tool path ' + name);
+	return resolve(fileURLToPath(new URL('../../../', import.meta.url)), path);
+}
+
 function runHarness(request: unknown): Output {
-	const require = createRequire(
-		import.meta.resolve('google-closure-compiler')
-	);
-	const platform =
-		process.platform === 'darwin'
-			? 'macos'
-			: process.platform === 'win32'
-				? 'windows'
-				: process.arch === 'arm64'
-					? 'linux-arm64'
-					: 'linux';
-	const suffix = platform === 'windows' ? '.exe' : '';
-	const compiler = join(
-		require.resolve('google-closure-compiler-' + platform),
-		'..',
-		'compiler' + suffix
-	);
-	const harness = fileURLToPath(
-		new URL('./rust/closure_harness' + suffix, import.meta.url)
-	);
+	const compiler = toolPath('CLOSURE_COMPILER');
+	const harness = toolPath('CLOSURE_HARNESS');
 	const dir = mkdtempSync(join(tmpdir(), 'closure-'));
 	try {
 		return JSON.parse(

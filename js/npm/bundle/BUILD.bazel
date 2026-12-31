@@ -20,25 +20,50 @@ ts_project(
     ],
 )
 
+# Both production binaries are Bazel tools, so select() follows the execution
+# platform even when the requested target runs on a different architecture.
+alias(
+    name = "closure_compiler",
+    actual = select(
+        {
+            "@bazel_tools//src/conditions:darwin_arm64": "//:node_modules/google-closure-compiler-macos/dir",
+            "@bazel_tools//src/conditions:linux_aarch64": "//:node_modules/google-closure-compiler-linux-arm64/dir",
+            "@bazel_tools//src/conditions:linux_x86_64": "//:node_modules/google-closure-compiler-linux/dir",
+            "@bazel_tools//src/conditions:windows_x64": "//:node_modules/google-closure-compiler-windows/dir",
+        },
+        no_match_error = "No native Closure compiler for this platform",
+    ),
+)
+
+_CLOSURE_TOOLS = [
+    ":closure_compiler",
+    "//js/npm/bundle/rust:closure_harness",
+]
+
+_CLOSURE_ENV = select({
+    platform: {
+        "CLOSURE_COMPILER": "$(rootpath :closure_compiler)/" + filename,
+        "CLOSURE_HARNESS": "$(rootpath //js/npm/bundle/rust:closure_harness)",
+    }
+    for platform, filename in {
+        "@bazel_tools//src/conditions:windows_x64": "compiler.exe",
+        "//conditions:default": "compiler",
+    }.items()
+})
+
 js_binary(
     name = "bundle_bin",
-    data = [
-        ":bundle",
-        "//:node_modules/google-closure-compiler",
-        "//js/npm/bundle/rust:closure_harness",
-    ],
+    data = [":bundle"] + _CLOSURE_TOOLS,
     entry_point = "bundle.js",
+    env = _CLOSURE_ENV,
     visibility = ["//:__subpackages__"],
 )
 
 js_binary(
     name = "remix_bin",
-    data = [
-        ":bundle",
-        "//:node_modules/google-closure-compiler",
-        "//js/npm/bundle/rust:closure_harness",
-    ],
+    data = [":bundle"] + _CLOSURE_TOOLS,
     entry_point = "remix.js",
+    env = _CLOSURE_ENV,
     visibility = ["//:__subpackages__"],
 )
 
@@ -76,10 +101,7 @@ ts_project(
 # gazelle:exclude compiler_test.ts
 js_test(
     name = "compiler_test",
-    data = [
-        ":compiler_test_ts",
-        "//:node_modules/google-closure-compiler",
-        "//js/npm/bundle/rust:closure_harness",
-    ],
+    data = [":compiler_test_ts"] + _CLOSURE_TOOLS,
     entry_point = "compiler_test.js",
+    env = _CLOSURE_ENV,
 )

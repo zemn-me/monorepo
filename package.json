@@ -41,7 +41,11 @@
 		"@typescript/typescript-openbsd-x64": "7.1.2",
 		"@typescript/typescript-sunos-x64": "7.1.2",
 		"@typescript/typescript-win32-arm64": "7.1.2",
-		"@typescript/typescript-win32-x64": "7.1.2"
+		"@typescript/typescript-win32-x64": "7.1.2",
+		"google-closure-compiler-linux": "20261216.0.0",
+		"google-closure-compiler-linux-arm64": "20261216.0.0",
+		"google-closure-compiler-macos": "20261216.0.0",
+		"google-closure-compiler-windows": "20261216.0.0"
 	},
 	"devDependencies": {
 		"@actions/core": "3.0.1",
@@ -98,7 +102,6 @@
 		"diff": "9.0.0",
 		"esbuild": "0.28.2",
 		"esbuild-css-modules-plugin": "3.1.5",
-		"google-closure-compiler": "20261216.0.0",
 		"grunt-cli": "1.5.0",
 		"immutable": "5.2.1",
 		"jest-cli": "30.5.2",
