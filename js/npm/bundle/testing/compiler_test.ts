@@ -1755,3 +1755,184 @@ test('nested interface rows track optional details through dictionary iteration'
 		'{"date":{"publicBasis":"Published"}}',
 	]);
 });
+
+test('spread results follow destructured local functions through intermediate returns', async () => {
+	const path = join(dir, 'surface-results.ts');
+	writeFileSync(
+		path,
+		`
+ // Force a validation retry in the same source as the inferred rows.
+ interface LegacyOption {languageName:string}
+ const defaultOption:LegacyOption={languageName:'default'};
+ class Legacy {languageName='legacy'}
+ function consume(x:LegacyOption){return x.languageName;}
+ export const fallback=[consume(new Legacy()),consume(defaultOption)];
+ function scene() {
+	function deck(x:number){if(x===1)return {surfaceHeight:1,floorMaterial:'wood'};}
+	function garden(x:number){
+		const found=deck(x);
+		if(found) return found;
+		return {surfaceHeight:2,floorMaterial:'stone'};
+	}
+	return {garden};
+ }
+ function run(x:number){
+	const {garden:surfaceAt}=scene();
+	function footing(){
+		if(!x)return {surfaceHeight:0,floorMaterial:'rug',outdoors:false} as const;
+		return {...surfaceAt(x),outdoors:true};
+	}
+	const floor=footing();
+	return [floor.surfaceHeight,floor.floorMaterial,floor.outdoors];
+ }
+ function wire(){
+	function source(){return {publicName:"grass"}}
+	function copy(){return {...source(),moreData:1}}
+	return JSON.stringify(copy());
+ }
+ export const result=[run(0),run(1),run(2),wire()];
+ `
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/surface-results.js'), 'utf8');
+	assert.match(js, /\.languageName/);
+	assert.doesNotMatch(js, /\.surfaceHeight|\.floorMaterial|\.outdoors/);
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.deepEqual(mod.result, [
+		[0, 'rug', false],
+		[1, 'wood', true],
+		[2, 'stone', true],
+		'{"publicName":"grass","moreData":1}',
+	]);
+});
+
+test('array builders own inline fields and copy overrides without renaming foreign inputs', async () => {
+	const path = join(dir, 'local-rows.ts');
+	writeFileSync(
+		path,
+		`
+	type Label={publicText:string;a:number};
+	function project(label:Label) {
+		const rows:(Label & {halfWidth:number})[]=[];
+		const halfWidth=5;
+		rows.push({...label,halfWidth});
+		const guides:{descriptionText:string;guidePath:string}[]=[];
+		guides.push({descriptionText:'entry',guidePath:'M1'});
+		const copies=guides.map(g=>({...g,guidePath:g.guidePath+'L2'}));
+		return [rows[0]!.halfWidth,rows[0]!.a,copies[0]!.guidePath,copies[0]!.descriptionText,JSON.stringify(label)];
+	}
+	export const result=project({publicText:'street',a:3});
+	`
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/local-rows.js'), 'utf8');
+	assert.doesNotMatch(js, /\.halfWidth|\.guidePath|\.descriptionText/);
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.deepEqual(mod.result, [
+		5,
+		3,
+		'M1L2',
+		'entry',
+		'{"publicText":"street","a":3}',
+	]);
+});
+
+test('iterating projected rows can rename a new field while preserving spread inputs and escaping copies', async () => {
+	const path = join(dir, 'projection.ts');
+	writeFileSync(
+		path,
+		`
+	function run(rows:{publicName:string;a:number}[]) {
+		const projected=rows.map(p=>({...p,finalIndex:p.a+1}));
+		const visible=rows.map(p=>({...p,reportedIndex:p.a+2}));
+		let total=0;
+		for(const row of projected)total+=row.finalIndex+row.a;
+		for(const row of visible)total+=row.reportedIndex;
+		return [total,JSON.stringify(rows),JSON.stringify(visible)];
+	}
+	export const result=run([{publicName:'beam',a:5}]);
+	`
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/projection.js'), 'utf8');
+	assert.doesNotMatch(js, /\.finalIndex/);
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.deepEqual(mod.result, [
+		18,
+		'[{"publicName":"beam","a":5}]',
+		'[{"publicName":"beam","a":5,"reportedIndex":7}]',
+	]);
+});
+
+test('finite key loops follow a shared layout and keep keys observed as values', async () => {
+	const path = join(dir, 'key-loop.ts');
+	writeFileSync(
+		path,
+		`
+	interface Climate {temperatureValue:number;phaseValue:number;externalName:number}
+	function run(){
+		const from:Climate={temperatureValue:5,phaseValue:9,externalName:1};
+		const to:Climate={temperatureValue:3,phaseValue:4,externalName:7};
+		for(const k of ['temperatureValue','phaseValue'] as const)to[k]+=from[k];
+		let text='';
+		for(const k of ['externalName'] as const) text += k + to[k];
+		return [to.temperatureValue,to.phaseValue,text];
+	}
+	export const result=run();
+	`
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/key-loop.js'), 'utf8');
+	assert.doesNotMatch(js, /['".](temperatureValue|phaseValue)/);
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.deepEqual(mod.result, [8, 13, 'externalName7']);
+});
+
+test('a state setter forwarded through a local helper retains typed rows unless a second caller observes them', async () => {
+	const path = join(dir, 'state-consumer.ts'),
+		react = join(dir, 'state-react.d.ts');
+	writeFileSync(
+		react,
+		`declare module 'react' { export function useState<T>(init:()=>T):[T,(next:T)=>void] }`
+	);
+	writeFileSync(
+		path,
+		`
+ import {useState} from 'react';
+ function source(){const rows:{longGuidePath:string}[]=[];rows.push({longGuidePath:'M1'});return {rows};}
+ function other(){const rows:{publicGuidePath:string}[]=[];rows.push({publicGuidePath:'M2'});return {rows};}
+ function load(publish:(next:ReturnType<typeof source>)=>void){publish(source());}
+ function share(publish:(next:ReturnType<typeof other>)=>void){publish(other());}
+ function view(){
+ const [a,setA]=useState(()=>source());const [b,setB]=useState(()=>other());
+ load(setA);share(setB);let visible='';
+ share(x=>{visible=JSON.stringify(x)});
+ return [a.rows[0]!.longGuidePath,b.rows[0]!.publicGuidePath,visible];
+ }
+ export const result=view();
+ `
+	);
+	await compile([path, react], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/state-consumer.js'), 'utf8');
+	assert.doesNotMatch(js, /\.longGuidePath/);
+	const body = js.replace(
+		/import[^;]+from ['"]react['"];/,
+		'const useState=init=>[init(),()=>{}];'
+	);
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(body).toString('base64')
+	);
+	assert.deepEqual(mod.result, [
+		'M1',
+		'M2',
+		'{"rows":[{"publicGuidePath":"M2"}]}',
+	]);
+});

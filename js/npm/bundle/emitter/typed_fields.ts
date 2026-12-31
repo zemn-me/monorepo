@@ -1,6 +1,7 @@
 import {
 	type Expression,
 	type Identifier,
+	isArrayBindingPattern,
 	isArrayLiteralExpression,
 	isArrowFunction,
 	isAsExpression,
@@ -9,19 +10,26 @@ import {
 	isCallExpression,
 	isClassExpression,
 	isElementAccessExpression,
+	isExportDeclaration,
 	isForInStatement,
+	isForOfStatement,
 	isFunctionDeclaration,
 	isFunctionExpression,
+	isFunctionLikeDeclaration,
 	isIdentifier,
 	isImportDeclaration,
+	isImportSpecifier,
 	isIndexedAccessTypeNode,
 	isInterfaceDeclaration,
 	isJsxAttribute,
 	isJsxSpreadAttribute,
 	isLiteralTypeNode,
+	isNamedImports,
 	isNewExpression,
+	isNonNullExpression,
 	isObjectBindingPattern,
 	isObjectLiteralExpression,
+	isParenthesizedExpression,
 	isPropertyAccessExpression,
 	isPropertyAssignment,
 	isPropertySignatureDeclaration,
@@ -36,6 +44,7 @@ import {
 	isUnionTypeNode,
 	isVariableDeclaration,
 	isVariableDeclarationList,
+	isVariableStatement,
 	type Node,
 	NodeFlags,
 	type ObjectLiteralExpression,
@@ -74,10 +83,165 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 	const keys = new Set<string>();
 	const local = new Set(sources);
 	const owners = new Set<Type>();
+	// In a locally constructed array the row type can be inline, or
+	// extend an imported record with fields owned only by this array.
+	const localRows = new Set<Field>();
+	function localRow(node: Node) {
+		let t = node;
+		while (
+			t.parent.kind === SyntaxKind.IntersectionType ||
+			t.parent.kind === SyntaxKind.ParenthesizedType
+		)
+			t = t.parent;
+		if (t.parent.kind !== SyntaxKind.ArrayType) return false;
+		const decl = t.parent.parent;
+		return (
+			isVariableDeclaration(decl) &&
+			decl.type === t.parent &&
+			!!decl.initializer &&
+			isArrayLiteralExpression(decl.initializer) &&
+			!decl.initializer.elements.length &&
+			!!(decl.parent.flags & NodeFlags.Const)
+		);
+	}
+	// State dispatch returns the same records to the component. When a
+	// local helper takes a setter as a callback, check every reference to
+	// that helper before trusting the parameter's structural signature.
+	const setters = new Map<Node, Type>();
+	const stateImports = new Set<Node>();
+	const boundaries: Node[] = [];
+	const refs = new Map<string, Identifier[]>();
+	const candidateNames = new Set<string>();
+	let opaqueSources: Set<SourceFile> | undefined;
+	function stateHook(node: Node) {
+		if (isImportDeclaration(node)) {
+			const list = node.importClause?.namedBindings;
+			if (!list || !isNamedImports(list))
+				boundaries.push(node.moduleSpecifier);
+			else if (
+				isStringLiteral(node.moduleSpecifier) &&
+				node.moduleSpecifier.text === 'react'
+			)
+				for (const spec of list.elements)
+					if ((spec.propertyName ?? spec.name).text === 'useState')
+						stateImports.add(spec);
+		}
+		if (isExportDeclaration(node) && node.moduleSpecifier)
+			boundaries.push(node.moduleSpecifier);
+		if (
+			isCallExpression(node) &&
+			(node.expression.kind === SyntaxKind.ImportKeyword ||
+				(isIdentifier(node.expression) &&
+					node.expression.text === 'require')) &&
+			node.arguments[0]
+		)
+			boundaries.push(node.arguments[0]);
+		if (isIdentifier(node) && candidateNames.has(node.text)) {
+			const list = refs.get(node.text) ?? [];
+			list.push(node);
+			refs.set(node.text, list);
+		}
+	}
+	function single(node: Node) {
+		const ds = checker.getSymbolAtLocation(node)?.declarations;
+		return ds?.length === 1 ? ds[0]?.resolve() : undefined;
+	}
+	const consumers = new Map<Node, Type | undefined>();
+	function stateConsumer(decl: Node | undefined): Type | undefined {
+		if (
+			decl?.kind !== SyntaxKind.FunctionType ||
+			decl.parent.kind !== SyntaxKind.Parameter
+		)
+			return;
+		const param = decl.parent;
+		if (consumers.has(param)) return consumers.get(param);
+		consumers.set(param, undefined);
+		const fn = param.parent;
+		if (
+			!isFunctionDeclaration(fn) ||
+			!fn.body ||
+			!fn.name ||
+			!local.has(fn.getSourceFile())
+		)
+			return;
+		const index = fn.parameters.findIndex(p => p === param);
+		if (
+			index < 0 ||
+			fn.parameters[index]?.initializer ||
+			fn.name.text === 'loader' ||
+			fn.name.text === 'action'
+		)
+			return;
+		if (fn.modifiers?.length) {
+			if (!opaqueSources) {
+				opaqueSources = new Set();
+				for (const path of boundaries) {
+					if (!isStringLiteral(path)) continue;
+					for (const d of checker.getSymbolAtLocation(path)
+						?.declarations ?? []) {
+						const src = d.resolve()?.getSourceFile();
+						if (src) opaqueSources.add(src);
+					}
+				}
+			}
+			if (
+				opaqueSources.has(fn.getSourceFile()) ||
+				fn.modifiers.some(m => m.kind === SyntaxKind.DefaultKeyword)
+			)
+				return;
+		}
+		const names = new Set([fn.name.text]);
+		let state: Type | undefined;
+		for (const name of names) {
+			const ids = refs.get(name) ?? [];
+			const symbols = checker.getSymbolAtLocation(ids);
+			for (const [i, id] of ids.entries()) {
+				const parent = id.parent;
+				let sym = isShorthandPropertyAssignment(parent)
+					? checker.getShorthandAssignmentValueSymbol(parent)
+					: symbols[i];
+				if (sym && sym.flags & SymbolFlags.Alias)
+					sym = checker.getAliasedSymbol(sym);
+				if (
+					!sym?.declarations?.some(d => d.resolve() === fn) ||
+					id === fn.name ||
+					parent.kind === SyntaxKind.TypeQuery
+				)
+					continue;
+				if (isImportSpecifier(parent)) {
+					names.add(parent.name.text);
+					continue;
+				}
+				if (
+					!isCallExpression(parent) ||
+					parent.expression !== id ||
+					parent.arguments.some(isSpreadElement)
+				)
+					return;
+				const arg = parent.arguments[index];
+				if (!arg || !isIdentifier(arg)) return;
+				const binding = single(arg);
+				const type = binding && setters.get(binding);
+				if (!type || (state && state !== type)) return;
+				state = type;
+			}
+		}
+		consumers.set(param, state);
+		return state;
+	}
 	// Anonymous records in parameter and return types
 	// have the same stable declaration identities as named interfaces.
 	function declare(shape: Node): void {
 		if (
+			isFunctionDeclaration(shape) &&
+			shape.name &&
+			shape.parameters.some(p => p.type?.kind === SyntaxKind.FunctionType)
+		)
+			candidateNames.add(shape.name.text);
+		if (isImportSpecifier(shape)) candidateNames.add(shape.name.text);
+		const row = isTypeLiteralNode(shape) && localRow(shape);
+		if (
+			row ||
 			isInterfaceDeclaration(shape) ||
 			(isTypeLiteralNode(shape) &&
 				(isTypeAliasDeclaration(shape.parent) ||
@@ -101,6 +265,7 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 					blocked: false,
 				};
 				declarations.set(m, f);
+				if (row) localRows.add(f);
 				keys.add(key);
 				fields.add(f);
 			}
@@ -228,7 +393,43 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 		)
 			return rows;
 	}
+	function seed(rows: Iterable<ObjectLiteralExpression>) {
+		const shape = new Map<string, Field>();
+		const occupied = new Set<string>();
+		for (const row of rows) {
+			for (const p of row.properties) {
+				if (
+					(!isPropertyAssignment(p) &&
+						!isShorthandPropertyAssignment(p)) ||
+					!(isIdentifier(p.name) || isStringLiteral(p.name))
+				)
+					continue;
+				const key = p.name.text;
+				occupied.add(key);
+				if (key in Object.prototype || !/^[$A-Z_a-z][$\w]*$/.test(key))
+					continue;
+				let f = shape.get(key);
+				if (!f) {
+					f = {
+						key,
+						sites: new Set(),
+						occupied,
+						writes: 0,
+						blocked: false,
+					};
+					shape.set(key, f);
+					inferred.add(f);
+					fields.add(f);
+					keys.add(key);
+				}
+				f.sites.add(p.name);
+				f.writes++;
+				declarations.set(p, f);
+			}
+		}
+	}
 	function discover(node: Node): void {
+		stateHook(node);
 		// Contextual typing at the use can be more precise than the
 		// initializer, e.g. a const placed in a typed array in another file.
 		if (
@@ -255,46 +456,248 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 		)
 			copies.push(node);
 		const rows = tableRows(node);
-		if (rows) {
-			const shape = new Map<string, Field>();
-			const occupied = new Set<string>();
-			for (const row of rows) {
-				for (const p of row.properties) {
-					if (
-						!isPropertyAssignment(p) ||
-						!(isIdentifier(p.name) || isStringLiteral(p.name))
-					)
-						continue;
-					const key = p.name.text;
-					occupied.add(key);
-					if (
-						key in Object.prototype ||
-						!/^[$A-Z_a-z][$\w]*$/.test(key)
-					)
-						continue;
-					let f = shape.get(key);
-					if (!f) {
-						f = {
-							key,
-							sites: new Set(),
-							occupied,
-							writes: 0,
-							blocked: false,
-						};
-						shape.set(key, f);
-						inferred.add(f);
-						fields.add(f);
-						keys.add(key);
-					}
-					f.sites.add(p.name);
-					f.writes++;
-					declarations.set(p, f);
-				}
-			}
-		}
+		if (rows) seed(rows);
 		node.forEachChild(discover);
 	}
 	for (const source of sources) source.forEachChild(discover);
+	for (const spec of stateImports) {
+		if (!isImportSpecifier(spec)) continue;
+		for (const id of refs.get(spec.name.text) ?? []) {
+			const call = id.parent;
+			if (
+				!isCallExpression(call) ||
+				call.expression !== id ||
+				single(id) !== spec
+			)
+				continue;
+			const decl = call.parent;
+			if (
+				!isVariableDeclaration(decl) ||
+				!isArrayBindingPattern(decl.name) ||
+				!(decl.parent.flags & NodeFlags.Const)
+			)
+				continue;
+			const [value, set] = decl.name.elements;
+			if (
+				value &&
+				isBindingElement(value) &&
+				value.name &&
+				set &&
+				isBindingElement(set) &&
+				!set.initializer &&
+				!set.dotDotDotToken
+			)
+				setters.set(set, checker.getTypeAtLocation(value.name));
+		}
+	}
+	// Follow a spread of a locally implemented function result through
+	// destructured function references and forwarded returns. The inferred
+	// return type may have collapsed identical literal types, so visit all
+	// return statements, including the branches supplying the original rows.
+	const inferredReturns = new Map<Node, Set<ObjectLiteralExpression>>();
+	function returnedRows(root: Node) {
+		const seen = new Set<Node>();
+		const rows = new Set<ObjectLiteralExpression>();
+		const producers = new Set<Node>();
+		function follow(value: Node): boolean {
+			if (seen.has(value)) return true;
+			seen.add(value);
+			if (isParenthesizedExpression(value) || isNonNullExpression(value))
+				return follow(value.expression);
+			if (
+				isAsExpression(value) &&
+				isTypeReferenceNode(value.type) &&
+				isIdentifier(value.type.typeName) &&
+				value.type.typeName.text === 'const'
+			)
+				return follow(value.expression);
+			if (isIdentifier(value)) {
+				const ds = checker.getSymbolAtLocation(value)?.declarations;
+				const decl = ds?.length === 1 && ds[0]?.resolve();
+				return (
+					!!decl &&
+					isVariableDeclaration(decl) &&
+					!decl.type &&
+					!!decl.initializer &&
+					!!(decl.parent.flags & NodeFlags.Const) &&
+					follow(decl.initializer)
+				);
+			}
+			if (isCallExpression(value)) {
+				const fn = checker
+					.getResolvedSignature(value)
+					.declaration?.resolve();
+				return !!fn && collect(fn);
+			}
+			if (
+				!isObjectLiteralExpression(value) ||
+				checker.getContextualType(value)
+			)
+				return false;
+			rows.add(value);
+			return value.properties.every(p =>
+				isSpreadAssignment(p)
+					? follow(p.expression)
+					: isShorthandPropertyAssignment(p) ||
+						(isPropertyAssignment(p) &&
+							isIdentifier(p.name) &&
+							!isArrowFunction(p.initializer) &&
+							!isFunctionExpression(p.initializer) &&
+							!isClassExpression(p.initializer))
+			);
+		}
+		function collect(fn: Node): boolean {
+			if (producers.has(fn)) return true;
+			if (
+				!isFunctionDeclaration(fn) ||
+				!fn.body ||
+				fn.type ||
+				fn.modifiers?.length ||
+				fn.asteriskToken ||
+				fn.typeParameters?.length ||
+				!local.has(fn.getSourceFile())
+			)
+				return false;
+			producers.add(fn);
+			let valid = true;
+			function visit(node: Node) {
+				if (!valid || isFunctionLikeDeclaration(node)) return;
+				if (isReturnStatement(node) && node.expression)
+					valid = follow(node.expression);
+				else node.forEachChild(visit);
+			}
+			visit(fn.body);
+			return valid;
+		}
+		if (!collect(root) || !rows.size) return;
+		for (const row of rows)
+			if (row.properties.some(p => declarations.has(p))) return;
+		seed(rows);
+		for (const fn of producers) inferredReturns.set(fn, rows);
+	}
+	for (const copy of copies) {
+		let parent: Node = copy.parent;
+		if (!isReturnStatement(parent)) continue;
+		while (parent.parent && !isFunctionLikeDeclaration(parent))
+			parent = parent.parent;
+		returnedRows(parent);
+	}
+	// A fresh spread copy can add a private field even when the spread
+	// source is foreign. For locally iterated projections, verify every
+	// use of both bindings before assigning a new name to that field.
+	function iteratedProjection(copy: ObjectLiteralExpression) {
+		let body: Node = copy;
+		while (isParenthesizedExpression(body.parent)) body = body.parent;
+		const fn = body.parent;
+		if (
+			!isArrowFunction(fn) ||
+			fn.body !== body ||
+			fn.type ||
+			fn.modifiers?.length
+		)
+			return;
+		const call = fn.parent;
+		if (
+			!isCallExpression(call) ||
+			!isPropertyAccessExpression(call.expression) ||
+			call.expression.name.text !== 'map' ||
+			call.arguments[0] !== fn
+		)
+			return;
+		const decl = call.parent;
+		if (
+			!isVariableDeclaration(decl) ||
+			!isIdentifier(decl.name) ||
+			decl.type ||
+			!(decl.parent.flags & NodeFlags.Const) ||
+			!isVariableStatement(decl.parent.parent) ||
+			decl.parent.parent.modifiers?.length ||
+			!checker.isArrayType(checker.getTypeAtLocation(call))
+		)
+			return;
+		const signature = checker
+			.getResolvedSignature(call)
+			.declaration?.resolve();
+		if (
+			!signature ||
+			!isInterfaceDeclaration(signature.parent) ||
+			!/^(Readonly)?Array$/.test(signature.parent.name.text) ||
+			!/lib\..*\.d\.ts$/.test(signature.getSourceFile().fileName)
+		)
+			return;
+		const [spread, ...extras] = copy.properties;
+		if (!spread || !isSpreadAssignment(spread) || !extras.length) return;
+		const source = checker.getTypeAtLocation(spread.expression);
+		if (
+			!isObjectType(source) ||
+			checker.getIndexInfosOfType(source).length ||
+			!extras.every(
+				p =>
+					isPropertyAssignment(p) &&
+					isIdentifier(p.name) &&
+					!checker.getPropertyOfType(source, p.name.text) &&
+					!isArrowFunction(p.initializer) &&
+					!isFunctionExpression(p.initializer) &&
+					!isClassExpression(p.initializer)
+			)
+		)
+			return;
+		const scope = decl.parent.parent.parent;
+		if (scope.kind !== SyntaxKind.Block) return;
+		let safe = true;
+		const used = new Set<string>();
+		function scan(node: Node, name: Identifier, row: boolean) {
+			if (!safe) return;
+			if (isIdentifier(node) && node.text === 'eval') safe = false;
+			if (
+				isIdentifier(node) &&
+				node !== name &&
+				node.text === name.text
+			) {
+				const parent = node.parent;
+				if (isShorthandPropertyAssignment(parent)) {
+					safe = false;
+					return;
+				}
+				if (
+					checker.getSymbolAtLocation(node) ===
+					checker.getSymbolAtLocation(name)
+				) {
+					if (
+						!row &&
+						isForOfStatement(parent) &&
+						parent.expression === node &&
+						isVariableDeclarationList(parent.initializer) &&
+						parent.initializer.flags & NodeFlags.Const
+					) {
+						const item = parent.initializer.declarations[0];
+						if (!item || !isIdentifier(item.name) || item.type)
+							safe = false;
+						else scan(parent.statement, item.name, true);
+					} else if (
+						row &&
+						isPropertyAccessExpression(parent) &&
+						parent.expression === node &&
+						!(
+							isCallExpression(parent.parent) &&
+							parent.parent.expression === parent
+						)
+					)
+						used.add(parent.name.text);
+					else safe = false;
+				}
+			}
+			node.forEachChild(child => scan(child, name, row));
+		}
+		scan(scope, decl.name, false);
+		if (!safe || !used.size) return;
+		seed([copy]);
+		for (const extra of extras) {
+			const field = declarations.get(extra);
+			if (field) for (const name of used) field.occupied.add(name);
+		}
+	}
+	for (const copy of copies) iteratedProjection(copy);
 	// Connect uncontextualized declarations to the consuming type.
 	// Only local literal definitions can adopt a new layout. A declaration
 	// from a native API, class or a conflicting model is not interchangeable.
@@ -456,8 +859,8 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 						continue;
 					}
 					declarations.set(p, f);
+					if (!f.sites.has(k)) f.writes++;
 					f.sites.add(k);
-					f.writes++;
 					reserve(f, checker.getTypeAtLocation(node));
 				}
 		}
@@ -480,6 +883,19 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 					protect(t, true);
 			if (checker.isTupleType(type) || checker.isArrayType(type)) return;
 		}
+		// A function handed to an opaque consumer exposes the records
+		// it can return, even when no call expression appears at that site.
+		if (deep && inferredReturns.size)
+			for (const sig of checker.getSignaturesOfType(
+				type,
+				SignatureKind.Call
+			)) {
+				const fn = sig.declaration?.resolve();
+				if (fn && inferredReturns.has(fn)) {
+					for (const row of inferredReturns.get(fn)!)
+						protect(checker.getTypeAtLocation(row), true);
+				}
+			}
 		// Record<string, T> has no named properties. The values behind
 		// its index signature are still part of any external contract.
 		const indices = checker.getIndexInfosOfType(type);
@@ -529,7 +945,77 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 			/^(loader|action|clientLoader|clientAction)$/.test(n.name.text)
 		);
 	}
+	// A literal key loop is a finite set of reads and writes. Rewrite
+	// each literal once only when the loop variable is used exclusively
+	// to index the same field identity across all receivers.
+	const loopIndices = new Set<Node>();
+	function keyLoop(node: Node) {
+		if (
+			!isForOfStatement(node) ||
+			!isVariableDeclarationList(node.initializer) ||
+			!(node.initializer.flags & NodeFlags.Const) ||
+			!isAsExpression(node.expression) ||
+			!isTypeReferenceNode(node.expression.type) ||
+			!isIdentifier(node.expression.type.typeName) ||
+			node.expression.type.typeName.text !== 'const'
+		)
+			return;
+		const binding = node.initializer.declarations[0];
+		const list = node.expression.expression;
+		if (
+			!binding ||
+			binding.type ||
+			!isIdentifier(binding.name) ||
+			!isArrayLiteralExpression(list) ||
+			!list.elements.every(isStringLiteral)
+		)
+			return;
+		const name = binding.name;
+		const symbol = checker.getSymbolAtLocation(name);
+		if (!symbol) return;
+		const sites = new Map<Node, Type>();
+		let observable = false;
+		function inspect(n: Node) {
+			if (isIdentifier(n)) {
+				if (n.text === 'eval') observable = true;
+				if (n.text === name.text) {
+					const parent = n.parent;
+					if (isShorthandPropertyAssignment(parent))
+						observable = true;
+					else if (checker.getSymbolAtLocation(n) === symbol) {
+						if (
+							isElementAccessExpression(parent) &&
+							parent.argumentExpression === n
+						)
+							sites.set(
+								parent,
+								checker.getTypeAtLocation(parent.expression)
+							);
+						else observable = true;
+					}
+				}
+			}
+			n.forEachChild(inspect);
+		}
+		inspect(node.statement);
+		if (!sites.size) return;
+		for (const key of list.elements) {
+			const group = new Set(
+				[...sites.values()].map(t => property(t, key.text))
+			);
+			for (const f of group) {
+				if (!f) continue;
+				if (observable || group.size !== 1) f.blocked = true;
+				else {
+					f.sites.add(key);
+					for (const t of sites.values()) reserve(f, t);
+				}
+			}
+		}
+		for (const site of sites.keys()) loopIndices.add(site);
+	}
 	function references(node: Node): void {
+		if (isForOfStatement(node)) keyLoop(node);
 		// Dynamic import gives the caller the whole namespace. Preserve
 		// the record layouts used by the exposed entry points, even if
 		// the same module also has statically resolved callers.
@@ -605,7 +1091,7 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 				isElementAccessExpression(node) ? node.expression : node.right
 			);
 			if (isStringLiteral(key)) use(t, key);
-			else protect(t);
+			else if (!loopIndices.has(node)) protect(t);
 		}
 		// Assigning into an erased type disconnects subsequent reflection
 		// from the original declaration. Keep the incoming layout intact.
@@ -672,6 +1158,25 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 				!('body' in decl && decl.body)
 			) {
 				const path = decl?.getSourceFile().fileName ?? '';
+				if (
+					isCallExpression(node) &&
+					isIdentifier(node.expression) &&
+					node.arguments.length === 1 &&
+					decl?.kind === SyntaxKind.FunctionType
+				) {
+					const state = stateConsumer(decl);
+					if (
+						state &&
+						isObjectType(state) &&
+						state ===
+							checker.getTypeAtLocation(node.arguments[0]!) &&
+						!checker.getSignaturesOfType(state, SignatureKind.Call)
+							.length
+					) {
+						node.forEachChild(references);
+						return;
+					}
+				}
 				// Promise.all on an array of native promises preserves the
 				// fulfilled records. Check both sides of Awaited<T> so that
 				// thenables and erased results stay opaque.
@@ -912,7 +1417,7 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 				if (!keys.has(key)) continue;
 				for (const input of inputs) {
 					const f = property(input, key);
-					if (!f || !inferred.has(f)) continue;
+					if (!f || (!inferred.has(f) && !localRows.has(f))) continue;
 					const other = declarations.get(p);
 					if (other) {
 						if (f !== other) {
@@ -1046,6 +1551,9 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 			for (const f of fields)
 				if (
 					f.short &&
+					// An incompatible declared type can share a file with a
+					// locally inferred producer. Retry the declared layouts first.
+					(dependencies || !inferred.has(f)) &&
 					[...f.sites].some(
 						n =>
 							(reads || declarations.has(n.parent)) &&
