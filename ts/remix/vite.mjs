@@ -46,13 +46,25 @@ async function optimizeChunk(code, properties) {
 
 // React Router, JSX and the bundler introduce runtime property names after
 // type checking. Protect their contracts as well as the TS public surface.
-function runtimeProperties(ast, properties) {
+function runtimeProperties(ast, properties, privateNames) {
 	const pending = [ast];
 	while (pending.length) {
 		const node = pending.pop();
 		const key = node.type === 'MemberExpression' ? node.property : node.key;
-		if (key?.type === 'Identifier' && !node.computed)
+		// Only a class declaration and this.field can be evidence of an
+		// internal access. Never undo an extern collected from another use.
+		const internal =
+			node.type === 'PropertyDefinition' ||
+			node.type === 'MethodDefinition' ||
+			node.object?.type === 'ThisExpression';
+		if (
+			key?.type === 'Identifier' &&
+			!node.computed &&
+			!(internal && privateNames.has(key.name))
+		)
 			properties.add(key.name);
+		if (typeof node.value === 'string' && privateNames.has(node.value))
+			properties.add(node.value);
 		if (typeof key?.value === 'string') properties.add(key.value);
 		for (const child of Object.values(node)) {
 			if (Array.isArray(child)) {
@@ -129,8 +141,12 @@ function typedModules() {
 			// Bound concurrent compilers, including during large multi-route builds.
 			const result = workers.shift().then(async () => {
 				const reserved = new Set(properties);
-				runtimeProperties(this.parse(code), reserved);
-				for (const name of privateNames) reserved.delete(name);
+				// A vendor or generated module could use the same name on
+				// an unrelated object. Require a wholly typed chunk to rename it.
+				const internal = chunk.moduleIds.every(id => linked.has(id))
+					? new Set(privateNames)
+					: new Set();
+				runtimeProperties(this.parse(code), reserved, internal);
 				const output = await optimizeChunk(code, reserved);
 				for (const id of modules) optimized.add(id);
 				return output;

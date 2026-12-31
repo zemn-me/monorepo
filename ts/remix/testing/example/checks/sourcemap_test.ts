@@ -34,6 +34,6 @@ test('private browser maps trace a Closure function and its TSX route', () => {
 			)
 		);
 	}
-	check('+1', 'count.ts', 6);
+	check('+1', 'count.ts', 7);
 	check('Hello, world!', 'page.tsx', 9);
 });

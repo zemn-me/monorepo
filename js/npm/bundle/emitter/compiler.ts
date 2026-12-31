@@ -188,6 +188,10 @@ function reserveProperties(
 	properties: Set<string>,
 	privateNames?: Set<string>
 ) {
+	// A quoted lookup (including a key stored in a constant) must agree
+	// with the spelling used by the declaration, even in a different chunk.
+	if (isStringLiteral(node) && /^[A-Za-z_$][\w$]*$/.test(node.text))
+		properties.add(node.text);
 	if (isPropertyAccessExpression(node)) {
 		const declaration = checker
 			.getSymbolAtLocation(node.name)

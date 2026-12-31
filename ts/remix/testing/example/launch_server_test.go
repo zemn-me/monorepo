@@ -61,7 +61,7 @@ func TestPrerenderHydrationAndNavigation(t *testing.T) {
 			return false, err
 		}
 		label, err := button.Text()
-		return label != "Count: 0", err
+		return label == "Count: 1", err
 	}, 20*time.Second); err != nil {
 		t.Fatalf("hydration: %v", err)
 	}
