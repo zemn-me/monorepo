@@ -399,3 +399,93 @@ test('linked JS optimizes bundled callees but guards unknown uses and key collis
 		);
 	}
 });
+
+test('Remix uses one record layout across imported helpers and conditional branches', async () => {
+	const helper = join(dir, 'layout.ts'),
+		site = join(dir, 'site.ts');
+	writeFileSync(
+		helper,
+		`
+ type Row={displayName:string};
+ export function read({displayName}:Row){return displayName}
+ export const make=(displayName:string)=>({displayName});
+ export function loader(row: Row){return row.displayName}
+ `
+	);
+	writeFileSync(
+		site,
+		`
+ import {read as show,make,loader} from './layout.js';
+ export function run(value:string,flag:boolean){
+ const row=flag?make(value):{displayName:'guest'};
+ const {displayName: alias}=row;
+ return [show(row),alias,loader({displayName:value})];
+ }
+ `
+	);
+	await compile([site, helper], config, dir, 'remix');
+	const compiled = readFileSync(join(dir, 'modules/layout.js'), 'utf8');
+	assert.match(compiled, /read\(\{ a: displayName/);
+	assert.match(compiled, /row\.displayName/);
+	const output = readFileSync(join(dir, 'modules/site.js'), 'utf8');
+	assert.match(output, /a: alias/);
+	const bundle = await build({
+		entryPoints: [join(dir, 'modules/site.js')],
+		bundle: true,
+		write: false,
+		format: 'esm',
+	});
+	const mod = await import(
+		'data:text/javascript;base64,' +
+			Buffer.from(bundle.outputFiles[0]!.contents).toString('base64')
+	);
+	assert.deepEqual(mod.run('Ada', true), ['Ada', 'Ada', 'Ada']);
+	assert.deepEqual(mod.run('Ada', false), ['guest', 'guest', 'Ada']);
+});
+
+test('Remix preserves lazy exports and observable records', async () => {
+	const helper = join(dir, 'lazy.ts'),
+		site = join(dir, 'consumer-site.ts');
+	writeFileSync(
+		helper,
+		'export function read(row:{displayName:string}){return row.displayName}'
+	);
+	writeFileSync(
+		site,
+		`
+ import {read} from './lazy.js';
+ export const load=()=>import('./lazy.js');
+ export function run(value:string){
+ const row={displayName:value};
+ const init={credentials:"include" as const};
+ fetch('/',init);
+ const publicRow={displayName:value};
+ localStorage.setItem("row",JSON.stringify(publicRow));
+ return [read(row),row.displayName,init.credentials,publicRow.displayName];
+ }
+ `
+	);
+	await compile([site, helper], config, dir, 'remix');
+	const output = readFileSync(join(dir, 'modules/consumer-site.js'), 'utf8');
+	assert.match(output, /row\.displayName/);
+	assert.match(output, /init\.credentials/);
+	assert.match(output, /publicRow\.displayName/);
+});
+
+test('linked dependencies can merge local branches but cannot change chunk exports', () => {
+	const code = `
+function read(row) { return row.longField; }
+export function run(flag) { return read(flag ? {longField: 1} : {longField: 2}); }
+`;
+	const edits = linkedRecords(code);
+	assert.equal(edits.length, 3);
+	for (const edit of edits) {
+		assert.equal(code.slice(edit.start, edit.end), 'longField');
+		assert.equal(edit.name, 'a');
+	}
+	assert.deepEqual(linkedRecords(code + 'export { read };'), []);
+	assert.deepEqual(
+		linkedRecords(code.replace('{longField: 1}', 'window.external')),
+		[]
+	);
+});

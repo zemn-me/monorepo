@@ -636,8 +636,17 @@ function annotate(
 			const short = records.names.get(statement);
 			if (short) {
 				const start = statement.getStart(source);
-				if (!edits.some(([a, b]) => a <= start && start < b))
-					edits.push([start, statement.end, short]);
+				if (!edits.some(([a, b]) => a <= start && start < b)) {
+					const p = statement.parent;
+					const shorthand =
+						isShorthandPropertyAssignment(p) ||
+						(isBindingElement(p) && !p.propertyName);
+					edits.push([
+						start,
+						statement.end,
+						shorthand ? short + ': ' + statement.text : short,
+					]);
+				}
 			}
 		}
 		if (properties)
@@ -842,7 +851,12 @@ export async function compile(
 				include: [],
 				compilerOptions: {
 					target: 'es2022',
-					...(remix ? { rootDir: '.', outDir: '.typed-emit' } : {}),
+					...(remix
+						? {
+								rootDir: dirname(resolve(config)),
+								outDir: '.typed-emit',
+							}
+						: {}),
 					declaration: false,
 					declarationMap: false,
 					sourceMap: true,
@@ -880,7 +894,7 @@ export async function compile(
 			for (const [id, adapter] of matches) known.set(id, adapter);
 		}
 		const records = mode
-			? recordNames(sources, checker, remix ? undefined : entries)
+			? recordNames(sources, checker, entries, mode)
 			: undefined;
 		for (const source of sources) {
 			const file = source.fileName;

@@ -501,7 +501,7 @@ function typedModules(worker = false) {
 			};
 		},
 		renderChunk(code, chunk) {
-			// Leave framework-only and vendor-only chunks to Vite.
+			// Only application chunks require Closure. Analyze bundled dependency bodies too.
 			const modules = chunk.moduleIds.filter(
 				id =>
 					linked.has(id) ||
@@ -509,7 +509,7 @@ function typedModules(worker = false) {
 						!id.includes('/node_modules/') &&
 						!id.startsWith('\0'))
 			);
-			if (!modules.length) return;
+			if (!modules.length && !code.includes('{')) return;
 			// Bound concurrent compilers, including during large multi-route builds.
 			const result = workers.shift().then(async () => {
 				const reserved = new Set(properties);
@@ -520,7 +520,7 @@ function typedModules(worker = false) {
 					: new Set();
 				// Linked dependencies now have bodies instead of declaration
 				// stubs. Keep offsets stable until Closure writes its map.
-				if (chunk.moduleIds.length > 1) {
+				if (code.includes('{')) {
 					// Load the Bazel-provided TS7 analyzer only after linking.
 					const { linkedRecords } = await import(
 						new URL(
@@ -545,6 +545,8 @@ function typedModules(worker = false) {
 						code = parts.join('') + code.slice(start);
 					}
 				}
+				// Fixed-width edits retain the original map for Vite-only chunks.
+				if (!modules.length) return { code, map: null };
 				const output = await optimizeLinked(
 					code,
 					this.parse(code),

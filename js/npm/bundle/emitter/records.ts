@@ -6,6 +6,7 @@ import {
 	isAsExpression,
 	isBinaryExpression,
 	isCallExpression,
+	isConditionalExpression,
 	isExportDeclaration,
 	isExportSpecifier,
 	isExternalModule,
@@ -16,6 +17,7 @@ import {
 	isImportSpecifier,
 	isNamedImports,
 	isNonNullExpression,
+	isObjectBindingPattern,
 	isObjectLiteralExpression,
 	isParenthesizedExpression,
 	isPropertyAccessExpression,
@@ -24,6 +26,7 @@ import {
 	isSatisfiesExpression,
 	isShorthandPropertyAssignment,
 	isSpreadElement,
+	isStringLiteral,
 	isVariableDeclaration,
 	isVariableStatement,
 	type Node,
@@ -57,22 +60,28 @@ class Group {
 		a.open ||= b.open;
 		for (const obj of b.objects) a.objects.push(obj);
 		b.objects = [];
+		for (const read of b.reads) a.reads.push(read);
+		b.reads = [];
 	}
 }
 
 // Renaming an inferred function/class name, a getter, or __proto__ can
 // change observable behavior even when nobody inspects the record itself.
-function plainObject(node: ObjectLiteralExpression) {
+function plainObject(node: ObjectLiteralExpression, shorthand: boolean) {
 	const keys = new Set<string>();
 	for (const prop of node.properties) {
 		if (
-			!isPropertyAssignment(prop) ||
+			!(
+				isPropertyAssignment(prop) ||
+				(shorthand && isShorthandPropertyAssignment(prop))
+			) ||
 			!isIdentifier(prop.name) ||
 			prop.name.text === '__proto__' ||
 			keys.has(prop.name.text)
 		)
 			return false;
 		keys.add(prop.name.text);
+		if (isShorthandPropertyAssignment(prop)) continue;
 		const value = unwrap(prop.initializer);
 		if (
 			isArrowFunction(value) ||
@@ -128,7 +137,13 @@ function layout(g: Group, names: Map<Identifier, string>) {
 	const fields = new Map<string, Identifier[]>();
 	for (const obj of g.objects)
 		for (const prop of obj.properties) {
-			if (!isPropertyAssignment(prop) || !isIdentifier(prop.name))
+			if (
+				!(
+					isPropertyAssignment(prop) ||
+					isShorthandPropertyAssignment(prop)
+				) ||
+				!isIdentifier(prop.name)
+			)
 				continue;
 			const list = fields.get(prop.name.text) ?? [];
 			list.push(prop.name);
@@ -162,11 +177,65 @@ function layout(g: Group, names: Map<Identifier, string>) {
 
 type Signature = { params: Group[]; result: Group };
 
+// React Router calls these by convention, even without a source import.
+const routeExports = new Set([
+	'default',
+	'loader',
+	'action',
+	'clientLoader',
+	'clientAction',
+	'meta',
+	'links',
+	'headers',
+	'handle',
+	'shouldRevalidate',
+	'middleware',
+	'clientMiddleware',
+	'HydrateFallback',
+	'ErrorBoundary',
+	'Layout',
+]);
+
 export function recordNames(
 	sources: SourceFile[],
 	checker: Checker,
-	entries?: Set<string>
+	entries?: Set<string>,
+	mode: 'npm' | 'remix' | 'linked' = 'npm'
 ) {
+	const remix = mode === 'remix';
+	const closed = mode !== 'npm';
+	// Only internalize exports reached by a static import. Namespace access,
+	// lazy routes and re-exports can introduce consumers outside the call graph.
+	const imported = new Set<Node>();
+	const opaque = new Set<SourceFile>();
+	function boundary(specifier: Node | undefined) {
+		if (!remix || !specifier || !isStringLiteral(specifier)) return;
+		for (const declaration of checker.getSymbolAtLocation(specifier)
+			?.declarations ?? []) {
+			const source = declaration.resolve()?.getSourceFile();
+			if (source) opaque.add(source);
+		}
+	}
+	function pattern(node: Node) {
+		return (
+			remix &&
+			isObjectBindingPattern(node) &&
+			node.elements.every(
+				e =>
+					!e.dotDotDotToken &&
+					!!e.name &&
+					isIdentifier(e.name) &&
+					(!e.propertyName || isIdentifier(e.propertyName))
+			)
+		);
+	}
+	function bind(node: Node, name: Node) {
+		const g = slot(node);
+		if (isObjectBindingPattern(name))
+			for (const e of name.elements)
+				g.reads.push((e.propertyName ?? e.name) as Identifier);
+		return g;
+	}
 	const slots = new Map<Node, Group>();
 	const functions = new Map<Node, Signature>();
 	const ids: Identifier[] = [];
@@ -199,7 +268,10 @@ export function recordNames(
 		}
 		if (isImportDeclaration(node)) {
 			const imports = node.importClause?.namedBindings;
-			if (imports && !isNamedImports(imports)) indirect = true;
+			if (imports && !isNamedImports(imports)) {
+				indirect = true;
+				boundary(node.moduleSpecifier);
+			}
 			if (imports && isNamedImports(imports))
 				for (const spec of imports.elements)
 					bindings.add(spec.name.text);
@@ -211,27 +283,31 @@ export function recordNames(
 			node.kind === SyntaxKind.ImportEqualsDeclaration
 		)
 			indirect = true;
+		if (isExportDeclaration(node)) boundary(node.moduleSpecifier);
 		if (isCallExpression(node)) {
 			if (
 				node.expression.kind === SyntaxKind.ImportKeyword ||
 				(isIdentifier(node.expression) &&
 					node.expression.text === 'require')
-			)
+			) {
+				boundary(node.arguments[0]);
 				indirect = true;
+			}
 			if (isIdentifier(node.expression)) calls.push(node);
 		}
-		if (isObjectLiteralExpression(node) && plainObject(node))
+		if (isObjectLiteralExpression(node) && plainObject(node, remix))
 			slot(node).objects.push(node);
 		if (
 			isVariableDeclaration(node) &&
-			isIdentifier(node.name) &&
+			(isIdentifier(node.name) || pattern(node.name)) &&
 			node.initializer &&
 			isVariableStatement(node.parent.parent) &&
-			!node.parent.parent.modifiers?.length &&
+			(!node.parent.parent.modifiers?.length ||
+				(remix && !!(node.parent.flags & NodeFlags.Const))) &&
 			!(node.parent.flags & NodeFlags.Using)
 		) {
-			bindings.add(node.name.text);
-			inputs.push([slot(node), node.initializer]);
+			if (isIdentifier(node.name)) bindings.add(node.name.text);
+			inputs.push([bind(node, node.name), node.initializer]);
 		}
 		if (isFunctionLikeDeclaration(node)) {
 			owner = node;
@@ -239,8 +315,8 @@ export function recordNames(
 				isFunctionDeclaration(node) && node.name
 					? node
 					: isArrowFunction(node) &&
-						  isVariableDeclaration(node.parent) &&
-						  slots.has(node.parent)
+							isVariableDeclaration(node.parent) &&
+							slots.has(node.parent)
 						? node.parent
 						: undefined;
 			if (
@@ -254,8 +330,8 @@ export function recordNames(
 				) &&
 				node.parameters.every(
 					p =>
-						isIdentifier(p.name) &&
-						p.name.text !== 'this' &&
+						((isIdentifier(p.name) && p.name.text !== 'this') ||
+							pattern(p.name)) &&
 						!p.dotDotDotToken &&
 						!p.initializer &&
 						!p.modifiers?.length
@@ -265,7 +341,7 @@ export function recordNames(
 				const result = slot(node);
 				const params = node.parameters.map(p => {
 					if (isIdentifier(p.name)) bindings.add(p.name.text);
-					return slot(p);
+					return bind(p, p.name);
 				});
 				functions.set(binding, { params, result });
 				if (
@@ -285,20 +361,6 @@ export function recordNames(
 		if (!isExternalModule(source)) {
 			indirect = true;
 			continue;
-		}
-		// All Remix module exports are potential framework entry points.
-		// For npm the package graph supplies an explicit public surface.
-		if (!entries || entries.has(source.fileName)) {
-			const module = checker.getSymbolAtLocation(source);
-			if (module)
-				for (let symbol of checker.getExportsOfModule(module)) {
-					if (symbol.flags & SymbolFlags.Alias)
-						symbol = checker.getAliasedSymbol(symbol);
-					for (const handle of symbol.declarations ?? []) {
-						const decl = handle.resolve();
-						if (decl) exposed.add(decl);
-					}
-				}
 		}
 		visit(source, source);
 	}
@@ -331,11 +393,48 @@ export function recordNames(
 				if (declarations.length !== 1 || unsafe.has(id.getSourceFile()))
 					exposed.add(decl);
 				if ('name' in decl && decl.name === id) continue;
-				if (isImportSpecifier(p)) continue;
+				if (
+					isImportSpecifier(p) ||
+					(remix && p.kind === SyntaxKind.ImportClause)
+				) {
+					if (remix) imported.add(decl);
+					continue;
+				}
 				targets.set(id, decl);
 				if (
 					functions.has(decl) &&
 					!(isCallExpression(p) && p.expression === id)
+				)
+					exposed.add(decl);
+			}
+		}
+	}
+	// The package graph supplies npm entry points. For Remix the whole
+	// project is an input, but only framework hooks and opaque imports
+	// need a stable ABI in addition to unreferenced exports. After linking,
+	// protect every remaining chunk export from a second independent rename.
+	for (const source of sources) {
+		if (
+			!isExternalModule(source) ||
+			(mode === 'npm' && entries && !entries.has(source.fileName))
+		)
+			continue;
+		const module = checker.getSymbolAtLocation(source);
+		if (!module) continue;
+		for (const exported of checker.getExportsOfModule(module)) {
+			const symbol =
+				exported.flags & SymbolFlags.Alias
+					? checker.getAliasedSymbol(exported)
+					: exported;
+			for (const handle of symbol.declarations ?? []) {
+				const decl = handle.resolve();
+				if (!decl || !slots.has(decl)) continue;
+				if (
+					!remix ||
+					!imported.has(decl) ||
+					opaque.has(source) ||
+					decl.getSourceFile() !== source ||
+					routeExports.has(exported.name)
 				)
 					exposed.add(decl);
 			}
@@ -354,7 +453,10 @@ export function recordNames(
 		if (
 			exposed.has(fn) ||
 			unsafe.has(fn.getSourceFile()) ||
-			(indirect && isFunctionDeclaration(fn) && fn.modifiers?.length)
+			(!remix &&
+				indirect &&
+				isFunctionDeclaration(fn) &&
+				fn.modifiers?.length)
 		) {
 			for (const g of params) g.open = true;
 			result.open = true;
@@ -373,6 +475,10 @@ export function recordNames(
 	}
 	for (const [to, value] of inputs) {
 		const node = value && unwrap(value);
+		if (closed && node && isConditionalExpression(node)) {
+			inputs.push([to, node.whenTrue], [to, node.whenFalse]);
+			continue;
+		}
 		const from = node && uses.get(node);
 		if (!node || !from) to.root.open = true;
 		else {
@@ -402,7 +508,7 @@ export function recordNames(
 	};
 }
 
-// Once Vite links a mixed chunk we also have implementations for bundled
+// Once Vite links a chunk we also have implementations for bundled
 // dependencies. Analyze this actual JS, never a package's declaration stubs.
 // Cross-chunk calls stay opaque here. Their names were fixed before linking.
 export function linkedRecords(code: string) {
@@ -440,7 +546,12 @@ export function linkedRecords(code: string) {
 			project.program.getSyntacticDiagnostics().length
 		)
 			return [];
-		const { names } = recordNames([source], project.checker);
+		const { names } = recordNames(
+			[source],
+			project.checker,
+			undefined,
+			'linked'
+		);
 		return Array.from(names, ([node, name]) => ({
 			start: node.getStart(source),
 			end: node.end,
