@@ -1245,3 +1245,27 @@ test('async parameters follow local aliases but a returned Promise can expose it
 	);
 	assert.deepEqual(await mod.result, [5, '{"publicValue":6}']);
 });
+
+test('a later contextual use keeps spread overrides on the same key', async () => {
+	const path = join(dir, 'spread-context.ts');
+	writeFileSync(
+		path,
+		`
+ interface Movement{forwardSpeed:number;jumpRequested:boolean}
+ function initial(){return {forwardSpeed:1,jumpRequested:false}}
+ function step(input:Movement){return [input.forwardSpeed,input.jumpRequested]}
+ const input={...initial(),jumpRequested:true};
+ export const result=step(input);
+ `
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/spread-context.js'), 'utf8');
+	assert.doesNotMatch(
+		js,
+		/jumpRequested\s*:\s*false|jumpRequested\s*:\s*true/
+	);
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.deepEqual(mod.result, [1, true]);
+});

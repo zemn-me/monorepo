@@ -352,6 +352,17 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 					dest.sites.add(site.name);
 					dest.writes++;
 					reserve(dest, checker.getTypeAtLocation(site.parent));
+					// A later override hides the original declaration from
+					// the checker. Both keys must still collide at runtime,
+					// otherwise the spread retains a stale, observable key.
+					for (const part of site.parent.properties) {
+						if (!isSpreadAssignment(part)) continue;
+						const input = checker.getTypeAtLocation(
+							part.expression
+						);
+						if (checker.getPropertyOfType(input, prop.name))
+							adopt(input, target);
+					}
 				}
 			}
 		}
