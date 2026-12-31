@@ -158,9 +158,9 @@ _closure = rule(
     },
 )
 
-def _annotate(inputs, manifest):
+def _annotate(name, inputs, manifest):
     js_run_binary(
-        name = "annotated_js",
+        name = name,
         tool = "//js/npm/bundle:annotate_bin",
         srcs = inputs,
         out_dirs = ["annotated"],
@@ -169,7 +169,7 @@ def _annotate(inputs, manifest):
     )
 
 def _pipeline(inputs, manifest, tool, args):
-    _annotate(inputs, manifest)
+    _annotate("annotated_js", inputs, manifest)
     js_run_binary(
         name = "closure_graph",
         tool = tool,
@@ -237,10 +237,10 @@ _remix_inputs = rule(
     },
 )
 
-def remix_emit(srcs):
+def remix_emit(name, srcs):
     """Emit typed JS and maps before React Router builds its client and SSR graphs."""
     _remix_inputs(name = "typed_inputs", srcs = srcs, out = "typed_inputs.json")
-    _annotate([":typed_inputs", "//:tsconfig"], native.package_name() + "/typed_inputs.json")
+    _annotate(name, [":typed_inputs", "//:tsconfig"], native.package_name() + "/typed_inputs.json")
 
 def _remix_tools_impl(ctx):
     compiler = ctx.file._compiler

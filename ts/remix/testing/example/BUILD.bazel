@@ -15,6 +15,16 @@ bazel_lint(
     srcs = ["BUILD.bazel"],
 )
 
+js_test(
+    name = "sourcemap_test",
+    data = [
+        ":build",
+        ":sourcemaps",
+        "//ts/remix/testing/example/checks",
+    ],
+    entry_point = "//ts/remix/testing/example/checks:sourcemap_test.js",
+)
+
 go_test(
     name = "example_test",
     srcs = ["launch_server_test.go"],
@@ -81,14 +91,4 @@ js_library(
     name = "vite_config_mjs",
     srcs = ["vite.config.mjs"],
     deps = [],
-)
-
-js_test(
-    name = "sourcemap_test",
-    data = [
-        ":build",
-        ":sourcemaps",
-        "//ts/remix/testing/example/checks",
-    ],
-    entry_point = "//ts/remix/testing/example/checks:sourcemap_test.js",
 )

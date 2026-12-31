@@ -64,7 +64,7 @@ def remix_project(name, srcs, server_entry = None, server = False, **kwargs):
         "//:node_modules/isbot",
         "//:package_json",
     ]
-    remix_emit(srcs = srcs)
+    remix_emit(name = "annotated_js", srcs = srcs)
     production = inputs + [":annotated_js"]
     flags = (["--server-entry", server_entry] if server_entry else []) + (["--server"] if server else [])
 
@@ -78,7 +78,7 @@ def remix_project(name, srcs, server_entry = None, server = False, **kwargs):
     )
     js_run_binary(
         name = "production_outputs",
-        tool = "//ts/remix:build_tool",
+        tool = "//ts/remix/build",
         srcs = production,
         args = ["build", native.package_name()] + flags,
         out_dirs = ["build", "sourcemaps"] + (["server_build"] if server_entry else []) + (["server"] if server else []),
