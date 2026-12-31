@@ -7,6 +7,7 @@ ts_project(
         "annotate.ts",
         "compiler.ts",
         "records.ts",
+        "typed_fields.ts",
     ],
     visibility = ["//:__subpackages__"],
     deps = [
@@ -22,6 +23,7 @@ filegroup(
         "annotate.ts",
         "compiler.ts",
         "records.ts",
+        "typed_fields.ts",
     ],
     visibility = ["//:__subpackages__"],
 )

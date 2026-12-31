@@ -215,7 +215,8 @@ export function recordNames(
 	sources: SourceFile[],
 	checker: Checker,
 	entries?: Set<string>,
-	mode: 'npm' | 'remix' | 'linked' = 'npm'
+	mode: 'npm' | 'remix' | 'linked' = 'npm',
+	fixed?: ReadonlyMap<Node, string>
 ) {
 	const remix = mode === 'remix';
 	const closed = mode !== 'npm';
@@ -648,12 +649,26 @@ export function recordNames(
 			}
 		}
 	}
+	// Never allocate a competing local layout for part of a typed row.
+	if (fixed?.size) {
+		for (const [node, g] of slots) {
+			if (
+				isObjectLiteralExpression(node) &&
+				node.properties.some(
+					prop => 'name' in prop && prop.name && fixed.has(prop.name)
+				)
+			)
+				g.root.open = true;
+		}
+	}
 	const names = new Map<Identifier, string>();
 	const layouts = new Map<Group, Map<string, string>>();
 	for (const slot of slots.values()) {
 		const g = slot.root;
-		if (!layouts.has(g) && !g.open && g.objects.length && g.reads.length)
-			layouts.set(g, layout(g, names, remix));
+		if (!layouts.has(g) && !g.open && g.objects.length && g.reads.length) {
+			if (fixed?.size && g.reads.some(id => fixed.has(id))) g.open = true;
+			else layouts.set(g, layout(g, names, remix));
+		}
 	}
 	return {
 		names,

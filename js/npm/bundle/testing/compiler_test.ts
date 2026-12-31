@@ -562,26 +562,33 @@ test('array escapes, unknown callbacks, spreads and reflected keys preserve layo
 	assert.equal(js.match(/longField: v/g)?.length, 4);
 });
 
-test('preserves the full biography where schema data and public events meet', async () => {
+test('shortens the full biography timeline but keeps the article schema and source locations', async () => {
 	const source = readFileSync(
 		new URL('../../../../project/me/zemn/bio/bio.ts', import.meta.url),
 		'utf8'
 	);
 	const file = join(dir, 'bio.ts');
-	// Keep the complete site source, including schema calls and spreads.
-	// This isolated emitter fixture does not resolve the site's MDX imports.
+	// Retain the complete timeline, including the real article metadata spreads.
+	// The MDX imports are supplied only in the site's production build.
 	writeFileSync(file, '// @ts-nocheck\n' + source);
 	await compile([file], config, dir, 'remix');
 	const js = readFileSync(join(dir, 'modules/bio.js'), 'utf8');
+	assert.match(js, /title: z\.string\(/);
+	assert.match(js, /description: z\.string\(/);
 	for (const field of ['title', 'description']) {
 		const key = new RegExp('\\b' + field + ': en\\s*`', 'g');
-		assert.equal(js.match(key)?.length, source.match(key)?.length);
+		assert.doesNotMatch(js, key);
+		const short = new RegExp('\\b([a-z]): ' + field + '\\b').exec(js)?.[1];
+		assert.ok(short);
+		assert.equal(
+			js.match(new RegExp('\\b' + short + ': en\\s*`', 'g'))?.length,
+			source.match(key)?.length
+		);
 	}
-	assert.match(js, /\.\.\.canonicaliseArticleMetadata\(/);
 	const map = readFileSync(join(dir, 'modules/bio.js.map'), 'utf8');
 	await SourceMapConsumer.with(map, null, consumer => {
 		const lines = js.split('\n');
-		const line = lines.findIndex(s => s.includes('title: en `'));
+		const line = lines.findIndex(s => /\b[a-z]: en `/.test(s));
 		assert.ok(line >= 0);
 		const position = consumer.originalPositionFor({
 			line: line + 1,
@@ -590,6 +597,65 @@ test('preserves the full biography where schema data and public events meet', as
 		assert.ok(position.line);
 		assert.ok(source.split('\n')[position.line - 2]!.includes('en`'));
 	});
+});
+
+test('checker links contextual rows, generic callbacks and schema projections across modules', async () => {
+	const file = join(dir, 'generic-site.ts');
+	const data = join(dir, 'generic-data.ts');
+	writeFileSync(
+		data,
+		`
+ export interface Row {
+  /** @mangle */
+  title:string;
+  /** @mangle */
+  description?:string;
+  a?:string;
+ }
+ const article={title:"schema",description:"metadata"};
+ function project(): Pick<Row,"description"|"title"> {
+ const {title,description}=article;
+ return {title,description};
+ }
+ export const bio={timeline:[{title:"one",description:"first",a:"reserved"},{...project()}]} as const satisfies {timeline: readonly Row[]};
+ export const schema=JSON.stringify(article);
+ `
+	);
+	writeFileSync(
+		file,
+		`
+ import {bio,schema,type Row} from './generic-data.js';
+ function first<T>(items:readonly T[]):T{return items[0]!}
+ function render({title,description:caption}:Row){
+ return {title,description:caption};
+ }
+ export const result=[schema,first(bio.timeline).title,bio.timeline.map(render),
+ bio.timeline.map(row=>'description' in row?row['description']:null),bio.timeline[0].a];
+ `
+	);
+	await compile([data, file], config, dir, 'remix');
+	const code = readFileSync(join(dir, 'modules/generic-site.js'), 'utf8');
+	assert.doesNotMatch(code, /\.title\b|'description' in/);
+	const bundle = await build({
+		entryPoints: [join(dir, 'modules/generic-site.js')],
+		bundle: true,
+		write: false,
+		format: 'esm',
+	});
+	const mod = await import(
+		'data:text/javascript;base64,' +
+			Buffer.from(bundle.outputFiles[0]!.contents).toString('base64')
+	);
+	assert.deepEqual(mod.result, [
+		'{"title":"schema","description":"metadata"}',
+		'one',
+		[
+			{ title: 'one', description: 'first' },
+			{ title: 'schema', description: 'metadata' },
+		],
+		['first', 'metadata'],
+		'reserved',
+	]);
 });
 
 test('nested arrays share layouts through numeric indices, iteration, sorting and callbacks', async () => {
@@ -614,4 +680,50 @@ test('nested arrays share layouts through numeric indices, iteration, sorting an
 		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
 	);
 	assert.deepEqual(mod.compute(0), [3, 1]);
+});
+
+test('retains dynamically observed fields and falls back across incompatible structural assignments', async () => {
+	const path = join(dir, 'observable.ts');
+	for (const code of [
+		'export const json=JSON.stringify([item]);',
+		'export const keys=Object.keys(item);',
+		'export function read(k:keyof Row){return item[k]}',
+		'export const other:{longName:string}=item;',
+	]) {
+		writeFileSync(
+			path,
+			`
+ interface Row {
+ /** @mangle */
+ longName:string;
+ }
+ const item:Row={longName:"plain"};
+ export const name=item.longName;
+ ${code}`
+		);
+		await compile([path], config, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/observable.js'), 'utf8');
+		assert.match(js, /longName: "plain"/, code);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.equal(mod.name, 'plain');
+	}
+});
+
+test('published npm types retain their public spelling', async () => {
+	const path = join(dir, 'public.ts');
+	writeFileSync(
+		path,
+		`export interface Row {
+ /** @mangle */
+ longName: string;
+ }
+ export function read(row:Row){return row.longName}`
+	);
+	await compile([path], config, dir, 'npm');
+	assert.match(
+		readFileSync(join(dir, 'modules/public.js'), 'utf8'),
+		/row\.longName/
+	);
 });

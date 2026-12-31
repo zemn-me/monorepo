@@ -30,6 +30,7 @@ import {
 	isImportDeclaration,
 	isImportSpecifier,
 	isInterfaceDeclaration,
+	isLiteralTypeNode,
 	isMethodDeclaration,
 	isMethodSignatureDeclaration,
 	isNamedImports,
@@ -51,6 +52,7 @@ import {
 	type Node,
 	NodeFlags,
 	type SourceFile,
+	type StringLiteral,
 	SyntaxKind,
 } from 'typescript/ast';
 import { createFileSystemLayer } from 'typescript/fs';
@@ -68,6 +70,7 @@ import {
 } from 'typescript/sync';
 
 import { recordNames } from './records.js';
+import { typedFields } from './typed_fields.js';
 
 function closureType(
 	type: Type,
@@ -75,7 +78,8 @@ function closureType(
 	templates: readonly string[],
 	source: SourceFile,
 	depth = 0,
-	fieldsMap?: Map<string, string>
+	fieldsMap?: Map<string, string>,
+	typed?: ReturnType<typeof typedFields>
 ): string {
 	if (type.flags & TypeFlags.NumberLike) return 'number';
 	if (type.flags & TypeFlags.StringLike) return 'string';
@@ -90,7 +94,7 @@ function closureType(
 	}
 	if (depth >= 3) return '?';
 	const nested = (t: Type) =>
-		closureType(t, checker, templates, source, depth + 1);
+		closureType(t, checker, templates, source, depth + 1, undefined, typed);
 	if (type.isUnionType()) {
 		const members = new Set(type.getTypes().map(nested));
 		if (members.has('?')) return '?';
@@ -161,7 +165,9 @@ function closureType(
 					fields
 						.map(
 							field =>
-								(fieldsMap?.get(field.name) ?? field.name) +
+								(typed?.field(field) ??
+									fieldsMap?.get(field.name) ??
+									field.name) +
 								': ' +
 								nested(checker.getTypeOfSymbol(field))
 						)
@@ -619,11 +625,51 @@ function localValues(source: SourceFile, checker: Checker, edits: Edit[]) {
 	}
 }
 
+function renameField(
+	statement: Identifier | StringLiteral,
+	short: string,
+	source: SourceFile
+): Edit {
+	const p = statement.parent;
+	const shorthand =
+		isShorthandPropertyAssignment(p) ||
+		(isBindingElement(p) && !p.propertyName);
+	return [
+		statement.getStart(source),
+		statement.end,
+		isStringLiteral(statement)
+			? JSON.stringify(short)
+			: shorthand
+				? short + ': ' + statement.text
+				: short,
+	];
+}
+
+// Test the proposed layout with TypeScript before composing it with the
+// ordinary untyped minimizations. A structural assignment may carry a row
+// between two unrelated symbols, even without an explicit property read.
+function validationLayer(typed: ReturnType<typeof typedFields>) {
+	const byFile = new Map<SourceFile, Edit[]>();
+	for (const [node, name] of typed.names) {
+		const source = node.getSourceFile();
+		const edits = byFile.get(source) ?? [];
+		edits.push(renameField(node, name, source));
+		byFile.set(source, edits);
+	}
+	return [...byFile].map(([source, edits]): [string, string] => {
+		let text = source.text;
+		for (const [a, b, value] of edits.sort(([a], [b]) => b - a))
+			text = text.slice(0, a) + value + text.slice(b);
+		return [source.fileName, text];
+	});
+}
+
 function annotate(
 	source: SourceFile,
 	checker: Checker,
 	known: Map<number, Adapter>,
 	records: ReturnType<typeof recordNames> | undefined,
+	typed: ReturnType<typeof typedFields> | undefined,
 	properties?: Set<string>,
 	privateNames?: Set<string>
 ) {
@@ -632,20 +678,19 @@ function annotate(
 	inlineAdapters(source, checker, known, edits);
 	localValues(source, checker, edits);
 	function visit(statement: Node): void {
-		if (records && isIdentifier(statement)) {
-			const short = records.names.get(statement);
+		if (
+			records &&
+			(isIdentifier(statement) || isStringLiteral(statement))
+		) {
+			const short =
+				typed?.names.get(statement) ??
+				(isIdentifier(statement)
+					? records.names.get(statement)
+					: undefined);
 			if (short) {
 				const start = statement.getStart(source);
 				if (!edits.some(([a, b]) => a <= start && start < b)) {
-					const p = statement.parent;
-					const shorthand =
-						isShorthandPropertyAssignment(p) ||
-						(isBindingElement(p) && !p.propertyName);
-					edits.push([
-						start,
-						statement.end,
-						shorthand ? short + ': ' + statement.text : short,
-					]);
+					edits.push(renameField(statement, short, source));
 				}
 			}
 		}
@@ -676,7 +721,8 @@ function annotate(
 					templates,
 					source,
 					0,
-					records?.fields(parameter)
+					records?.fields(parameter),
+					typed
 				);
 				if (parameter.dotDotDotToken)
 					type =
@@ -694,7 +740,8 @@ function annotate(
 						templates,
 						source,
 						0,
-						records?.fields(statement)
+						records?.fields(statement),
+						typed
 					) +
 					'}'
 			);
@@ -893,8 +940,29 @@ export async function compile(
 			if (!matches) continue;
 			for (const [id, adapter] of matches) known.set(id, adapter);
 		}
+		let typed = remix ? typedFields(sources, checker) : undefined;
+		if (typed?.names.size) {
+			const validation = api.createSnapshot({
+				createPrograms,
+				fileSystem: createFileSystemLayer(validationLayer(typed)),
+			});
+			const [candidate] = validation.operation.createdPrograms;
+			if (candidate.getSemanticDiagnostics().length) typed = undefined;
+			validation.dispose();
+		}
+		// Type-only keys participate in validation but generate no runtime
+		// edits, source-map shifts or reserved JavaScript property names.
+		if (typed)
+			for (const [node, short] of typed.names) {
+				if (
+					isPropertySignatureDeclaration(node.parent) ||
+					isLiteralTypeNode(node.parent)
+				)
+					typed.names.delete(node);
+				else properties?.add(short);
+			}
 		const records = mode
-			? recordNames(sources, checker, entries, mode)
+			? recordNames(sources, checker, entries, mode, typed?.names)
 			: undefined;
 		for (const source of sources) {
 			const file = source.fileName;
@@ -903,6 +971,7 @@ export async function compile(
 				checker,
 				known,
 				records,
+				typed,
 				properties,
 				privateNames
 			);
