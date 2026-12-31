@@ -781,6 +781,10 @@ components:
       type: object
       required: [latitude, longitude, accuracyMeters, capturedAt]
       properties:
+        addressDerived:
+          description: Coordinates resolved from a confirmed address. For these pins capturedAt is the lookup time.
+          type: boolean
+          x-go-type-skip-optional-pointer: true
         latitude:
           type: number
           format: double

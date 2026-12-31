@@ -38,12 +38,36 @@ func TestJournalInterview(t *testing.T) {
 	if !call("append_interview_turn", gap, nil).IsError {
 		t.Fatal("accepted out-of-order turn")
 	}
-	place := interviewPlace{ID: id, Place: "Example Town"}
+	current := &JournalLocation{Latitude: 0, Longitude: 0, AccuracyMeters: 12, CapturedAt: time.Now().UTC().Truncate(time.Second)}
+	if !call("start_interview", interviewStart{interviewTurn: first, Place: "Example Town"}, nil).IsError {
+		t.Fatal("started with an unmappable place")
+	}
+	for _, invalid := range []any{
+		interviewPlace{ID: id, Place: "Example Town"},
+		interviewPlace{ID: id, Location: &JournalLocation{Latitude: 91, CapturedAt: current.CapturedAt}},
+		interviewPlace{ID: id, Location: &JournalLocation{Longitude: -181, CapturedAt: current.CapturedAt}},
+		interviewPlace{ID: id, Location: &JournalLocation{AccuracyMeters: -1, CapturedAt: current.CapturedAt}},
+		interviewPlace{ID: id, Location: &JournalLocation{AddressDerived: true, AccuracyMeters: 10, CapturedAt: current.CapturedAt}},
+		interviewPlace{ID: id, Place: "Example Town", Location: &JournalLocation{AddressDerived: true, CapturedAt: current.CapturedAt}},
+		map[string]any{"id": id, "location": map[string]any{"latitude": 0, "accuracyMeters": 12, "capturedAt": current.CapturedAt}},
+	} {
+		if !call("set_interview_place", invalid, nil).IsError {
+			t.Fatalf("accepted invalid location: %+v", invalid)
+		}
+	}
+	place := interviewPlace{ID: id, Place: "Example Town", Location: current}
 	var saved interviewPlace
 	call("set_interview_place", place, &saved)
 	call("set_interview_place", place, &saved)
-	if !call("set_interview_place", interviewPlace{ID: id, Place: "Elsewhere"}, nil).IsError {
+	if !call("set_interview_place", interviewPlace{ID: id, Place: "Elsewhere", Location: current}, nil).IsError {
 		t.Fatal("overwrote saved place")
+	}
+	// Reproduce a pre-revision label-only record for the later amendment.
+	for _, item := range s.ddb.(*oauthTestDDB).journal {
+		if keyTableRecordWhen(item) == "TURN#"+id+"#PLACE" {
+			delete(item, "Location")
+			delete(item, "PlaceRevision")
+		}
 	}
 	const invalidOffset = "2000-01-01T00:00:00+24:00"
 	if !call("start_interview", map[string]any{"speaker": "user", "text": "On the record.", "modelTime": invalidOffset}, nil).IsError {
@@ -182,6 +206,46 @@ func TestJournalInterview(t *testing.T) {
 		}
 	}
 
+	// Add a verified address pin without resubmitting the saved place.
+	if entry.PlaceRevision != 1 || entry.Location != nil {
+		t.Fatal("missing initial place revision")
+	}
+	pin := *fix
+	pin.AddressDerived = true
+	amend := interviewPlace{ID: id, ExpectedRevision: entry.PlaceRevision, Location: &pin}
+	call("set_interview_place", amend, &saved)
+	call("set_interview_place", amend, &saved)
+	if saved.Place != place.Place || !equalInterviewFix(saved.Location, &pin) {
+		t.Fatal("amendment lost the saved address or pin")
+	}
+	if !call("set_interview_place", interviewPlace{ID: id, ExpectedRevision: 1, Place: "Stale", Location: current}, nil).IsError {
+		t.Fatal("competing edit replaced the pin")
+	}
+	var amended journalMCPEntry
+	call("get_journal_entry", journalMCPTranscriptArgs{ID: id}, &amended)
+	if amended.PlaceRevision != 2 || amended.Place != place.Place || !equalInterviewFix(amended.interviewRecord("test").Entry.Location, &pin) || len(amended.Conversation) != 3 {
+		t.Fatal("amended location missing from journal")
+	}
+	if !call("set_interview_place", interviewPlace{ID: id, ExpectedRevision: 2, Place: "Moved"}, nil).IsError {
+		t.Fatal("retained unrelated pin on a corrected address")
+	}
+	changed.AddressDerived = true
+	call("set_interview_place", interviewPlace{ID: id, ExpectedRevision: 2, Place: "Corrected", Location: &changed}, &saved)
+	call("set_interview_place", amend, &saved)
+	var latest journalMCPEntry
+	call("get_journal_entry", journalMCPTranscriptArgs{ID: id}, &latest)
+	if latest.PlaceRevision != 3 || latest.Place != "Corrected" || !equalInterviewFix(latest.Location, &changed) {
+		t.Fatal("retry reverted a later correction")
+	}
+	var atStart interviewReceipt
+	call("start_interview", interviewStart{interviewTurn: first, Place: "Initial", Location: current}, &atStart)
+	call("set_interview_place", interviewPlace{ID: atStart.ID, ExpectedRevision: 1, Place: "Revised", Location: current}, &saved)
+	var revised journalMCPEntry
+	call("get_journal_entry", journalMCPTranscriptArgs{ID: atStart.ID}, &revised)
+	if revised.Place != "Revised" || revised.PlaceRevision != 2 || revised.Conversation[0].interviewTurn != first {
+		t.Fatal("failed to correct a place supplied on the first turn")
+	}
+
 	// Leave a separate interview unlocated so a conflicting #PLACE row cannot
 	// mask a missing original-grant authorisation check.
 	var unlocated interviewReceipt
@@ -194,7 +258,10 @@ func TestJournalInterview(t *testing.T) {
 		return journalMCPTestSession(t, s, tokens["access_token"].(string))
 	}
 	reconnected := journalMCPCaller(t, again(client))
-	if !reconnected("set_interview_place", interviewPlace{ID: unlocated.ID, Place: "Elsewhere"}, nil).IsError {
+	if !reconnected("set_interview_place", interviewPlace{ID: id, ExpectedRevision: 3, Location: fix}, nil).IsError {
+		t.Fatal("new grant amended a saved place")
+	}
+	if !reconnected("set_interview_place", interviewPlace{ID: unlocated.ID, Place: "Elsewhere", Location: current}, nil).IsError {
 		t.Fatal("new grant located an existing interview")
 	}
 	if !reconnected("set_interview_place", interviewPlace{ID: unlocated.ID, Location: fix}, nil).IsError {

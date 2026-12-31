@@ -107,10 +107,23 @@ Refresh the client's tool list if the interview tools are missing.
 The `journal_interview` prompt introduces the Humanist. Each interview starts
 with the day before drawing on the archive. Include a known IANA `timeZone`
 (UTC by default). With permission, supply a recent `location` with latitude,
-longitude, accuracyMeters and capturedAt, or ask once for an optional `place`
-such as a town. A place label is not a position. Only measured fixes get a pin.
-The original grant may fill an unlocated interview once with
-`set_interview_place` (`id`, optional `place`, optional `location`), without adding or changing a turn. Supply at least one. A historical measured fix must have been captured at the interview and authorised by the speaker; never substitute the current position. Reads expose the place and measured location separately.
+longitude, accuracyMeters and capturedAt. A `place` label is optional and
+requires coordinates. If coordinates are unavailable, omit both fields.
+
+The original grant can call `set_interview_place` with the interview `id` and
+a `location` and an optional speaker-confirmed `place`. For an amendment, first
+read `get_journal_entry` and pass its `placeRevision` as `expectedRevision`.
+Omit the revision for an unlocated interview. An omitted label retains its
+value. Retry an uncertain write with identical arguments. If another edit
+won, read the latest entry before making a new correction. Each revision
+leaves the transcript and earlier metadata intact.
+
+Use an authorised historical device fix captured at the interview, never the
+current position. For a verified lookup of a speaker-confirmed address, set
+`location.addressDerived` to true, use the lookup time for `capturedAt` and
+give a positive uncertainty radius in `accuracyMeters`. Correcting that
+address requires supplying the updated coordinates too. Never infer a
+location from diary text.
 
 Supply `modelTime` (RFC3339) on a start or append (including each batched turn) only if the
 original utterance time is known. `savedAt` is the independent server receipt time.
