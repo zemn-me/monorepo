@@ -359,6 +359,9 @@ fn restore(link: Value, compiled: &Path) -> Result<Value> {
 fn main() -> Result<()> {
     let args: Vec<_> = env::args_os().skip(1).collect();
     match args.as_slice() {
+        [mode, compiler, dir] if mode == "graph" => {
+            chunk::graph(Path::new(compiler), Path::new(dir))?
+        }
         [mode, compiler, dir] if mode == "chunk" => {
             chunk::run(Path::new(compiler), Path::new(dir))?
         }

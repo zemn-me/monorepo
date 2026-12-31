@@ -77,12 +77,12 @@ impl Boundary {
         Ok(code)
     }
 
-    fn restore(&self, mut code: String) -> Result<String> {
+    fn restore(&self, mut code: String, bridge: &str) -> Result<String> {
         if self.exports.is_empty() {
             return Ok(code);
         }
         let pos = code
-            .rfind(&format!("{BRIDGE}="))
+            .rfind(&format!("{bridge}="))
             .ok_or("Closure dropped the ESM bridge")?;
         let parsed = parse(&code[pos..])?;
         let Some(ModuleItem::Stmt(Stmt::Expr(stmt))) = parsed.body.first() else {
@@ -114,8 +114,8 @@ impl Boundary {
                 );
                 id.sym.to_string()
             } else {
-                let name = format!("{BRIDGE}{i}");
-                constants.push_str(&format!("const {name}={BRIDGE}Values[{i}];"));
+                let name = format!("{bridge}{i}");
+                constants.push_str(&format!("const {name}={bridge}Values[{i}];"));
                 name
             };
             aliases.push(format!("{local} as {}", export.1));
@@ -125,10 +125,10 @@ impl Boundary {
             let end = pos + range(stmt.span).end;
             code.replace_range(pos..end, "");
         } else {
-            code.push_str(&format!("\nvar {BRIDGE};"));
+            code.push_str(&format!("\nvar {bridge};"));
         }
         if !constants.is_empty() {
-            code.push_str(&format!("const {BRIDGE}Values={BRIDGE}();{constants}"));
+            code.push_str(&format!("const {bridge}Values={bridge}();{constants}"));
         }
         code.push_str(&format!("export {{{}}};", aliases.join(",")));
         Ok(code)
@@ -150,9 +150,41 @@ pub(super) fn run(compiler: &Path, dir: &Path) -> Result<()> {
                 .push_str(&format!("Object.prototype.{prop};\n"));
         }
     }
+    let mut outputs = compile(
+        compiler,
+        dir,
+        &boundary.externs,
+        vec![json!({"path":"chunk.js","src":src})],
+        &[],
+    )?;
+    let [output] = outputs.as_mut_slice() else {
+        return Err("Expected one chunk".into());
+    };
+    let Value::String(src) = output["src"].take() else {
+        return Err("Missing compiled chunk".into());
+    };
+    let code = boundary.restore(src, BRIDGE)?;
+    let mut map: Value = serde_json::from_str(string(&output["source_map"])?)?;
+    map["mappings"] =
+        Value::String(";".repeat(boundary.imports.lines().count()) + string(&map["mappings"])?);
+    serde_json::to_writer(
+        std::io::stdout().lock(),
+        &json!({"code":boundary.imports+&code, "map":map}),
+    )?;
+    Ok(())
+}
+
+fn compile(
+    compiler: &Path,
+    dir: &Path,
+    declarations: &str,
+    inputs: Vec<Value>,
+    chunks: &[String],
+) -> Result<Vec<Value>> {
     let externs = dir.join("externs.js");
-    fs::write(&externs, boundary.externs.as_bytes())?;
+    fs::write(&externs, declarations.as_bytes())?;
     let mut child = Command::new(compiler)
+        .args(chunks)
         .args([
             "--compilation_level=ADVANCED",
             "--use_types_for_optimization=true",
@@ -167,36 +199,105 @@ pub(super) fn run(compiler: &Path, dir: &Path) -> Result<()> {
             "--warning_level=QUIET",
             "--rewrite_polyfills=false",
             "--json_streams=BOTH",
-            "--create_source_map=chunk.js.map",
+            "--create_source_map=%outname%.map",
             "--externs",
         ])
         .arg(externs)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()?;
-    serde_json::to_writer(
-        child.stdin.take().unwrap(),
-        &json!([{"path":"chunk.js","src":src}]),
-    )?;
+    serde_json::to_writer(child.stdin.take().unwrap(), &inputs)?;
     let out = child.wait_with_output()?;
     if !out.status.success() {
         return Err(format!("Closure failed: {}", out.status).into());
     }
-    let mut outputs: Vec<Value> = serde_json::from_slice(&out.stdout)?;
-    let [output] = outputs.as_mut_slice() else {
-        return Err("Expected one chunk".into());
+    Ok(serde_json::from_slice(&out.stdout)?)
+}
+
+// Each input has one output. Closure may inline along dependency edges,
+// while public ESM bindings stay observable through per-entry getters.
+pub(super) fn graph(compiler: &Path, dir: &Path) -> Result<()> {
+    let mut request: Value = serde_json::from_reader(std::io::stdin().lock())?;
+    let mut externs = String::new();
+    for p in list(&request["properties"])? {
+        let p = string(p)?;
+        if identifier(p) {
+            externs.push_str(&format!("Object.prototype.{p};\n"));
+        }
+    }
+    let mut globals = HashSet::new();
+    let mut inputs = Vec::new();
+    let mut chunks = Vec::new();
+    let mut boundaries = BTreeMap::new();
+    let Value::Array(modules) = request["modules"].take() else {
+        return Err("Missing graph".into());
     };
-    let Value::String(src) = output["src"].take() else {
-        return Err("Missing compiled chunk".into());
-    };
-    let code = boundary.restore(src)?;
-    let mut map: Value = serde_json::from_str(string(&output["source_map"])?)?;
-    map["mappings"] =
-        Value::String(";".repeat(boundary.imports.lines().count()) + string(&map["mappings"])?);
-    serde_json::to_writer(
-        std::io::stdout().lock(),
-        &json!({"code":boundary.imports+&code, "map":map}),
-    )?;
+    for (index, mut module) in modules.into_iter().enumerate() {
+        let name = format!("__typed{index}");
+        let mut spec = format!("{name}:1");
+        for dep in list(&module["deps"])? {
+            let id = dep.as_u64().ok_or("Invalid chunk index")? as usize;
+            if id >= index {
+                return Err("Expected topologically sorted chunks".into());
+            }
+            spec.push(if spec.ends_with(":1") { ':' } else { ',' });
+            spec.push_str(&format!("__typed{id}"));
+        }
+        chunks.push(format!("--chunk={spec}"));
+        let mut boundary = Boundary::default();
+        for binding in list(&module["globals"])? {
+            let binding = string(binding)?;
+            if globals.insert(binding.to_owned()) {
+                externs.push_str(&format!("var {binding};\n"));
+            }
+        }
+        let Value::String(mut src) = module["code"].take() else {
+            return Err("Missing source".into());
+        };
+        let bridge = format!("{BRIDGE}_{index}");
+        if src.contains(BRIDGE) {
+            return Err("Reserved Closure graph binding".into());
+        }
+        for pair in list(&module["exports"])? {
+            boundary
+                .exports
+                .push((string(&pair[0])?.to_owned(), string(&pair[1])?.to_owned()));
+        }
+        if !boundary.exports.is_empty() {
+            let names = boundary
+                .exports
+                .iter()
+                .map(|(n, _)| n.as_str())
+                .collect::<Vec<_>>()
+                .join(",");
+            externs.push_str(&format!("var {bridge};\n"));
+            src.push_str(&format!("\n{bridge}=()=>[{names}];"));
+        }
+        let path = format!("{name}.js");
+        let mut input = json!({"path":path,"src":src});
+        if !module["map"].is_null() {
+            input["source_map"] = module["map"].take();
+        }
+        inputs.push(input);
+        boundaries.insert(path, (boundary, bridge));
+    }
+    let mut result = BTreeMap::new();
+    for mut out in compile(compiler, dir, &externs, inputs, &chunks)? {
+        let path = string(&out["path"])?.trim_start_matches("./").to_owned();
+        let (boundary, bridge) = boundaries.remove(&path).ok_or("Unknown Closure chunk")?;
+        let Value::String(code) = out["src"].take() else {
+            return Err("Missing JS".into());
+        };
+        let map: Value = serde_json::from_str(string(&out["source_map"])?)?;
+        result.insert(
+            path,
+            json!({"code":boundary.restore(code,&bridge)?,"map":map}),
+        );
+    }
+    if !boundaries.is_empty() {
+        return Err("Missing Closure outputs".into());
+    }
+    serde_json::to_writer(std::io::stdout().lock(), &result)?;
     Ok(())
 }
 
@@ -212,7 +313,10 @@ mod tests {
         assert!(input.contains("let state=peer.value;"));
         assert!(boundary.externs.contains("var peer;"));
         let result = boundary
-            .restore("let a=peer.value;__remixPublish=()=>[a,a,peer];export{};".into())
+            .restore(
+                "let a=peer.value;__remixPublish=()=>[a,a,peer];export{};".into(),
+                BRIDGE,
+            )
             .unwrap();
         assert!(result.starts_with("let a=peer.value;"));
         assert!(result.contains("a as current"));
@@ -231,11 +335,13 @@ mod tests {
             .prepare("var x=1;let y=0;export {x,y};".into())
             .unwrap();
         let code = boundary
-            .restore("let a=0;__remixPublish=()=>[1,a];export{};".into())
+            .restore("let a=0;__remixPublish=()=>[1,a];export{};".into(), BRIDGE)
             .unwrap();
         parse(&code).unwrap();
         assert!(code.contains("a as y"));
         assert!(code.contains("()=>[1,0]"));
-        assert!(boundary.restore("__remixPublish=()=>[1];".into()).is_err());
+        assert!(boundary
+            .restore("__remixPublish=()=>[1];".into(), BRIDGE)
+            .is_err());
     }
 }
