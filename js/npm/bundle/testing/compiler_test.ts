@@ -1222,3 +1222,26 @@ test('array writes and reassigned aliases share the original row layout', async 
 	);
 	assert.equal(mod.result, 3);
 });
+
+test('async parameters follow local aliases but a returned Promise can expose its contents', async () => {
+	const path = join(dir, 'async-flow.ts');
+	writeFileSync(
+		path,
+		`
+ async function read(item:{measurementValue:number}|null){
+   if(!item) return 0;
+   const alias=item&&item;
+   return alias===item ? (alias!).measurementValue : 0;
+ }
+ async function publish(row:{publicValue:number}){return row}
+ export const result=Promise.all([read({measurementValue:5}),publish({publicValue:6}).then(row=>JSON.stringify(row))]);
+ `
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/async-flow.js'), 'utf8');
+	assert.doesNotMatch(js, /\.measurementValue|measurementValue:/);
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.deepEqual(await mod.result, [5, '{"publicValue":6}']);
+});

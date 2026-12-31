@@ -133,7 +133,36 @@ function unwrap(node: Node): Node {
 
 // Only consume a field as a value. Method calls and tagged templates
 // would expose the receiver as 'this'.
+function receiverOf(expr: Node) {
+	while (
+		isNonNullExpression(expr.parent) ||
+		isParenthesizedExpression(expr.parent)
+	)
+		expr = expr.parent;
+	return expr;
+}
+// These uses inspect identity or truthiness without reading any keys.
+function observesIdentity(expr: Node) {
+	const p = expr.parent;
+	return (
+		(isConditionalExpression(p) && p.condition === expr) ||
+		(isPrefixUnaryExpression(p) &&
+			p.operator === SyntaxKind.ExclamationToken) ||
+		p.kind === SyntaxKind.IfStatement ||
+		p.kind === SyntaxKind.WhileStatement ||
+		p.kind === SyntaxKind.TypeOfExpression ||
+		p.kind === SyntaxKind.VoidExpression ||
+		(isBinaryExpression(p) &&
+			(p.operatorToken.kind === SyntaxKind.EqualsEqualsEqualsToken ||
+				p.operatorToken.kind ===
+					SyntaxKind.ExclamationEqualsEqualsToken ||
+				(p.left === expr &&
+					p.operatorToken.kind ===
+						SyntaxKind.AmpersandAmpersandToken)))
+	);
+}
 function fieldRead(use: Node, nested = false) {
+	if (nested) use = receiverOf(use);
 	const access = use.parent;
 	const name =
 		isPropertyAccessExpression(access) &&
@@ -150,13 +179,7 @@ function fieldRead(use: Node, nested = false) {
 	if (fieldReadPosition(access, nested)) return name;
 }
 function fieldReadPosition(access: Node, nested = true) {
-	let receiver: Node = access;
-	if (nested)
-		while (
-			isNonNullExpression(receiver.parent) ||
-			isParenthesizedExpression(receiver.parent)
-		)
-			receiver = receiver.parent;
+	const receiver = nested ? receiverOf(access) : access;
 	const p = receiver.parent;
 	if (
 		(nested &&
@@ -361,6 +384,7 @@ export function recordNames(
 	}
 	const slots = new Map<Node, Group>();
 	const functions = new Map<Node, Signature>();
+	const asynchronous = new Set<Node>();
 	const ids: Identifier[] = [];
 	const calls: CallExpression[] = [];
 	const inputs: [Group, Node | undefined][] = [];
@@ -615,6 +639,9 @@ export function recordNames(
 			inputs.push([bind(node, node.name), node.initializer]);
 		}
 		if (isFunctionLikeDeclaration(node)) {
+			const asyncFunction = node.modifiers?.some(
+				m => m.kind === SyntaxKind.AsyncKeyword
+			);
 			owner = node;
 			const binding =
 				(isFunctionDeclaration(node) && node.name) ||
@@ -633,9 +660,7 @@ export function recordNames(
 					(binding.name && isIdentifier(binding.name))) &&
 				node.body &&
 				!node.asteriskToken &&
-				!node.modifiers?.some(
-					m => m.kind === SyntaxKind.AsyncKeyword
-				) &&
+				(!asyncFunction || remix) &&
 				node.parameters.every(
 					p =>
 						((isIdentifier(p.name) && p.name.text !== 'this') ||
@@ -651,6 +676,9 @@ export function recordNames(
 					isIdentifier(binding.name)
 				)
 					bindings.add(binding.name.text);
+				// The arguments are ordinary values. Do not conflate the
+				// returned Promise with the records resolved through it.
+				if (asyncFunction) asynchronous.add(node);
 				const result = slot(node);
 				const params = node.parameters.map(p => {
 					if (isIdentifier(p.name)) bindings.add(p.name.text);
@@ -664,13 +692,14 @@ export function recordNames(
 				});
 				functions.set(binding, { params, result, defaults });
 				if (
+					!asyncFunction &&
 					isArrowFunction(node) &&
 					node.body.kind !== SyntaxKind.Block
 				)
 					inputs.push([result, node.body]);
 			}
 		}
-		if (owner && isReturnStatement(node)) {
+		if (owner && !asynchronous.has(owner) && isReturnStatement(node)) {
 			const result = slots.get(owner);
 			if (result) inputs.push([result, node.expression]);
 		}
@@ -849,7 +878,12 @@ export function recordNames(
 	// assignments, call arguments and returns consume their values.
 	if (remix)
 		for (const [expr, container] of uses) {
-			const p = expr.parent;
+			const receiver = receiverOf(expr);
+			const p = receiver.parent;
+			if (observesIdentity(receiver)) {
+				uses.delete(expr);
+				continue;
+			}
 			// Assignments into a local binding or array element add a
 			// producer. If the result is consumed, it aliases the same value.
 			if (
@@ -896,7 +930,7 @@ export function recordNames(
 				continue;
 			}
 			const name = fieldRead(expr, true);
-			if (name) uses.set(expr.parent, member(container, name.text));
+			if (name) uses.set(receiver.parent, member(container, name.text));
 		}
 	for (const [to, value] of inputs) {
 		const node = value && unwrap(value);
@@ -912,6 +946,16 @@ export function recordNames(
 				node.operatorToken.kind === SyntaxKind.BarBarToken)
 		) {
 			inputs.push([to, node.left], [to, node.right]);
+			continue;
+		}
+		if (
+			remix &&
+			node &&
+			isBinaryExpression(node) &&
+			node.operatorToken.kind === SyntaxKind.AmpersandAmpersandToken
+		) {
+			// A falsy left operand cannot be an ordinary record.
+			inputs.push([to, node.right]);
 			continue;
 		}
 		if (remix && node?.kind === SyntaxKind.NullKeyword) continue;
