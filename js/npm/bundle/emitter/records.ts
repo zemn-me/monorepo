@@ -1040,6 +1040,126 @@ export function recordNames(
 			}
 		}
 	}
+	// A generic wrapper can return the result of an inline producer
+	// verbatim, even across try/finally. Keep each instantiation separate.
+	// Do not assume that a generic signature alone promises this behavior.
+	const forwarded = new Map<CallExpression, Group>();
+	if (remix) {
+		const wrappers = new Map<Node, number>();
+		function producerIndex(fn: Node) {
+			if (
+				!isFunctionDeclaration(fn) ||
+				!fn.body ||
+				!fn.typeParameters?.length ||
+				!functions.has(fn) ||
+				asynchronous.has(fn) ||
+				unsafe.has(fn.getSourceFile())
+			)
+				return -1;
+			const params = fn.parameters;
+			let index = -1;
+			let valid = true;
+			const returned = new Set<Identifier>();
+			const references = new Set<Identifier>();
+			function check(n: Node, nested = false) {
+				if (isIdentifier(n)) {
+					if (n.text === 'arguments') valid = false;
+					if (targets.has(n)) references.add(n);
+				}
+				if (!nested && isReturnStatement(n)) {
+					const call = n.expression;
+					if (
+						!call ||
+						!isCallExpression(call) ||
+						call.arguments.length ||
+						!isIdentifier(call.expression)
+					) {
+						valid = false;
+						return;
+					}
+					const decl = targets.get(call.expression);
+					const i = params.findIndex(p => p === decl);
+					if (i < 0 || (index >= 0 && i !== index)) valid = false;
+					index = i;
+					returned.add(call.expression);
+				}
+				n.forEachChild(child =>
+					check(child, nested || isFunctionLikeDeclaration(n))
+				);
+			}
+			// Defaults and nested closures may also capture the producer.
+			for (const p of params) check(p);
+			check(fn.body);
+			const param = params[index];
+			if (
+				!valid ||
+				!param ||
+				param.initializer ||
+				!isIdentifier(param.name)
+			)
+				return -1;
+			for (const id of references) {
+				if (targets.get(id) === param && !returned.has(id)) return -1;
+			}
+			return index;
+		}
+		for (const call of calls) {
+			if (
+				!call.arguments.some(a => inline.has(a)) ||
+				call.arguments.some(isSpreadElement)
+			)
+				continue;
+			const target = targets.get(call.expression as Identifier);
+			if (!target) continue;
+			let fn = target;
+			if (isBindingElement(target)) {
+				// Require an inferred shorthand referring to the implementation.
+				// A parameter typed as typeof record can hold a different function.
+				const binding = target.parent.parent;
+				const key = target.propertyName ?? target.name;
+				if (
+					!isVariableDeclaration(binding) ||
+					!binding.initializer ||
+					!(binding.parent.flags & NodeFlags.Const) ||
+					target.initializer ||
+					!key ||
+					!isIdentifier(key)
+				)
+					continue;
+				const ds = checker.getPropertyOfType(
+					checker.getTypeAtLocation(binding.initializer),
+					key.text
+				)?.declarations;
+				const alias = ds?.length === 1 && ds[0]?.resolve();
+				if (
+					!alias ||
+					!isShorthandPropertyAssignment(alias) ||
+					!isIdentifier(alias.name)
+				)
+					continue;
+				const impl = targets.get(alias.name);
+				if (
+					!impl ||
+					checker
+						.getResolvedSignature(call)
+						.declaration?.resolve() !== impl
+				)
+					continue;
+				fn = impl;
+			}
+			let i = wrappers.get(fn);
+			if (i === undefined) {
+				i = producerIndex(fn);
+				wrappers.set(fn, i);
+			}
+			const arg = call.arguments[i];
+			if (!arg || !inline.has(arg) || asynchronous.has(arg)) continue;
+			const handler = functions.get(arg);
+			if (!handler || handler.params.length) continue;
+			callbacks.add(arg);
+			forwarded.set(call, handler.result);
+		}
+	}
 	// An inline callback is closed only when we can enumerate every
 	// caller of the receiving function and every use of its parameter.
 	// Store one merged signature per parameter, including its return.
@@ -1079,6 +1199,7 @@ export function recordNames(
 				)
 					continue;
 				if (!direct.has(param) || indirectUses.has(param)) continue;
+				if (list.some(c => forwarded.has(c))) continue;
 				const handlers = list.map(c => c.arguments[index]);
 				if (
 					!handlers.every(
@@ -1139,8 +1260,10 @@ export function recordNames(
 	for (const call of calls) {
 		const target = targets.get(call.expression as Identifier);
 		const fn = target && functions.get(target);
+		const result = forwarded.get(call);
+		if (result) uses.set(call, result);
 		if (!fn) continue;
-		uses.set(call, fn.result);
+		if (!result) uses.set(call, fn.result);
 		if (call.arguments.some(isSpreadElement)) {
 			for (const g of fn.params) g.root.open = true;
 		} else

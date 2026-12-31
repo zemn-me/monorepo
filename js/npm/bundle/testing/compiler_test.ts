@@ -1663,3 +1663,36 @@ test('React refs keep current public and propagate escapes to stored records', a
 		'{"reportedCounter":5}',
 	]);
 });
+
+test('generic callback forwarding separates call sites and rejects inspected values', async () => {
+	const path = join(dir, 'wrappers.ts');
+	writeFileSync(
+		path,
+		`
+	function run(){
+		function record<T>(build:()=>T){
+			try{return build()} finally {void 0}
+		}
+		function inspect<T>(build:()=>T){
+			const item=build(); return JSON.stringify(item)
+		}
+		const {record:wrap}={record};
+		const internal=wrap(()=>({privateDimension:5}));
+		const external=wrap(()=>({publicDimension:8}));
+		return [internal.privateDimension,JSON.stringify(external),inspect(()=>({observedDimension:3}))];
+	}
+	export const result=run();
+	`
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/wrappers.js'), 'utf8');
+	assert.doesNotMatch(js, /privateDimension/);
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.deepEqual(mod.result, [
+		5,
+		'{"publicDimension":8}',
+		'{"observedDimension":3}',
+	]);
+});
