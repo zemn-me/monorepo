@@ -4803,3 +4803,135 @@ export const read=test;
 		assert.equal(js.includes('.positionIndex'), external);
 	}
 });
+
+test('client loader data spread into a local view exposes only its prop names', async () => {
+	const path = join(dir, 'spread-loader.tsx'),
+		router = join(dir, 'spread-router.d.ts'),
+		cfg = join(dir, 'spread-config.json');
+	writeFileSync(
+		cfg,
+		JSON.stringify({
+			compilerOptions: { module: 'preserve', jsx: 'react', types: [] },
+		})
+	);
+	writeFileSync(
+		router,
+		`declare const React:any;
+declare module 'react-router'{export function useLoaderData<T extends (...args:any[])=>any>():Awaited<ReturnType<T>>}`
+	);
+	for (const external of [false, true]) {
+		writeFileSync(
+			path,
+			`
+import {useLoaderData} from 'react-router';
+interface Inner {totalAmount:number}
+interface Envelope {snapshot:Inner}
+async function prepare():Promise<Envelope>{return {snapshot:{totalAmount:22}}}
+export function clientLoader(){return prepare()}
+function Display({snapshot}:{snapshot:Inner}){return snapshot.totalAmount}
+declare function Foreign(props:Envelope):number;
+export default function Page(){
+const payload=useLoaderData<typeof clientLoader>();
+return <${external ? 'Foreign' : 'Display'} {...payload}/>;
+}
+`
+		);
+		await compile([path, router], cfg, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/spread-loader.js'), 'utf8');
+		const body =
+			js.replace(
+				/import[^;]+from ['"]react-router['"];/,
+				'let value;const useLoaderData=()=>value,React={createElement:(view,props)=>view(props)},Foreign=props=>props.snapshot.totalAmount;'
+			) + ';export const set=x=>value=x;';
+		const mod = await import(
+			'data:text/javascript;base64,' +
+				Buffer.from(body).toString('base64')
+		);
+		const data = await mod.clientLoader();
+		mod.set(data);
+		assert.equal(mod.default(), 22);
+		assert.deepEqual(Object.keys(data), ['snapshot']);
+		assert.equal(Object.hasOwn(data.snapshot, 'totalAmount'), external);
+	}
+});
+
+test('tagged alternatives share common columns without colliding with alternative-specific keys', async () => {
+	const path = join(dir, 'tagged.ts');
+	for (const exposed of [false, true]) {
+		writeFileSync(
+			path,
+			`
+type Event={eventType:'ready';progressCount:number;sharedID:number}|{eventType:'failed';failureCode:number;sharedID:number;a:string};
+function first():Event{return {eventType:'ready',progressCount:3,sharedID:1}}
+function last():Event{return {eventType:'failed',failureCode:17,sharedID:2,a:'x'}}
+function render(e:Event){return [e.sharedID,e.eventType==='ready'?e.progressCount:e.failureCode,"progressCount" in e]}
+function send(e:Event){return ${exposed ? 'JSON.stringify(e)' : 'null'}}
+export const result=[render(first()),render(last()),send(first()),send(last())];
+`
+		);
+		await compile([path], config, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/tagged.js'), 'utf8');
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.deepEqual(mod.result, [
+			[1, 3, true],
+			[2, 17, false],
+			exposed
+				? '{"eventType":"ready","progressCount":3,"sharedID":1}'
+				: null,
+			exposed
+				? '{"eventType":"failed","failureCode":17,"sharedID":2,"a":"x"}'
+				: null,
+		]);
+		if (!exposed)
+			assert.doesNotMatch(
+				js,
+				/\.(eventType|progressCount|sharedID|failureCode)/
+			);
+	}
+});
+
+test('tagged alternatives cross a callback into an initially empty React state cell', async () => {
+	const path = join(dir, 'event-cell.ts'),
+		react = join(dir, 'event-react.d.ts');
+	writeFileSync(
+		react,
+		`declare module 'react'{export function useState<T>():[T|undefined,(next:T|undefined)=>void]}`
+	);
+	writeFileSync(
+		path,
+		`
+import {useState} from 'react';
+interface Progress {receivedCount:number}
+type Status={statusName:'busy';progressInfo?:Progress}|{statusName:'failed';errorCode:number};
+interface Bus{notify:(status:Status|undefined)=>void}
+function run(bus:Bus,fail:boolean){
+ if(fail)bus.notify({statusName:'failed',errorCode:4});
+ else bus.notify({statusName:'busy',progressInfo:{receivedCount:8}});
+}
+export function render(fail:boolean){
+ const [current,replace]=useState<Status>();
+ run({notify:value=>replace(value)},fail);
+ return current?.statusName==='busy'?current.progressInfo?.receivedCount:current?.errorCode;
+}
+`
+	);
+	await compile([path, react], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/event-cell.js'), 'utf8');
+	const body = js.replace(
+		/import[^;]+from ['"]react['"];/,
+		'let value;const useState=()=>[value,x=>value=x];'
+	);
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(body).toString('base64')
+	);
+	assert.deepEqual(
+		[mod.render(false), mod.render(true), mod.render(false)],
+		[undefined, 8, 4]
+	);
+	assert.doesNotMatch(
+		js,
+		/\.(statusName|progressInfo|receivedCount|errorCode)/
+	);
+});
