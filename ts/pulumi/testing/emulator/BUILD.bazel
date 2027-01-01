@@ -94,10 +94,7 @@ itest_task(
         name = scenario + "_test",
         size = "large",
         timeout = "long",
-        exec_properties = test_resources(
-            cpu = 2,
-            memory_gb = 4,
-        ),
+        exec_properties = test_resources(memory_gb = 4),
         services = [":service"],
         target_compatible_with = [
             "@platforms//os:linux",

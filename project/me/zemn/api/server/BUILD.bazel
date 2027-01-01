@@ -265,10 +265,7 @@ go_test(
 quiet_service_test(
     name = "ddb_contract_integration_test",
     size = "large",
-    exec_properties = test_resources(
-        cpu = 2,
-        memory_gb = 4,
-    ),
+    exec_properties = test_resources(memory_gb = 4),
     services = ["//ts/pulumi/testing/emulator:zemn_deployment"],
     test = ":ddb_contract_test",
 )
@@ -291,10 +288,7 @@ go_test(
 quiet_service_test(
     name = "journal_worker_integration_test",
     size = "large",
-    exec_properties = test_resources(
-        cpu = 2,
-        memory_gb = 4,
-    ),
+    exec_properties = test_resources(memory_gb = 4),
     services = ["//project/me/zemn/api/cmd/localserver:journal_worker_itest_service"],
     test = ":journal_worker_integration_bin",
     visibility = ["//project/me/zemn/testing:__pkg__"],

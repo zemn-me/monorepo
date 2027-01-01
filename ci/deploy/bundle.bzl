@@ -61,7 +61,7 @@ def deploy_bundle(name = "bundle"):
         name = name + "_test",
         size = "large",
         srcs = ["bundle_test.sh"],
-        exec_properties = test_resources(cpu = 2, memory_gb = 10),
+        exec_properties = test_resources(memory_gb = 10),
         args = [
             "$(rootpath run.sh)",
             "$(rootpath :program_archive)",
