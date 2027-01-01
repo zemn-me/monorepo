@@ -263,8 +263,11 @@ function fieldReadPosition(access: Node, nested = true) {
 				p.kind === SyntaxKind.SwitchStatement ||
 				p.kind === SyntaxKind.TypeOfExpression ||
 				p.kind === SyntaxKind.VoidExpression ||
+				// Numeric coercion acts on the value, not the containing
+				// object. Leave the projected value in the escape analysis.
 				(isPrefixUnaryExpression(p) &&
-					p.operator === SyntaxKind.ExclamationToken))) ||
+					p.operator !== SyntaxKind.PlusPlusToken &&
+					p.operator !== SyntaxKind.MinusMinusToken))) ||
 		isReturnStatement(p) ||
 		isVariableDeclaration(p) ||
 		isPropertyAccessExpression(p) ||

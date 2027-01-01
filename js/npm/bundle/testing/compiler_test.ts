@@ -3055,3 +3055,26 @@ test('destructured lazy calls link named callbacks unless the module namespace e
 	assert.deepEqual(await mod.run(), [4, 'ok']);
 	assert.equal((await mod.load()).read({ wireLabel: 'outside' }), 'outside');
 });
+
+test('unary numeric operators read the field while coercion can still observe its value', async () => {
+	const path = join(dir, 'unary.ts');
+	writeFileSync(
+		path,
+		`
+ const item={horizontalOffset:7,verticalOffset:'4',selectionMask:2};
+ const nested={publicCount:9,valueOf(){return this.publicCount}};
+ const box={numericValue:nested,privateScale:3};
+ export const result=[-item.horizontalOffset,+item.verticalOffset,~item.selectionMask,+box.numericValue*box.privateScale];
+ `
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/unary.js'), 'utf8');
+	assert.doesNotMatch(
+		js,
+		/horizontalOffset|verticalOffset|selectionMask|numericValue|privateScale/
+	);
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.deepEqual(mod.result, [-7, 4, -3, 27]);
+});
