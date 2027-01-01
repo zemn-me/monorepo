@@ -5267,3 +5267,64 @@ export const result=[found?.isOutdoor,rows.includes(item),rows[0]?.eventTime,${s
 		);
 	}
 });
+test('destructured JSX callbacks require matching local implementations at every tag', async () => {
+	const src = join(dir, 'picker.tsx'),
+		page = join(dir, 'pick.tsx'),
+		cfg = join(dir, 'cfg.json');
+	writeFileSync(
+		cfg,
+		JSON.stringify({
+			compilerOptions: { module: 'preserve', jsx: 'react', types: [] },
+		})
+	);
+	for (const extra of [
+		'',
+		'<Alias onPick={foreign}/>',
+		'<Alias {...other}/>',
+		'<Alias onPick={dump}/>',
+		'reassign',
+	]) {
+		writeFileSync(
+			src,
+			`
+declare const replacement:(v?:Match)=>string;
+export interface Match { displayName:string }
+export function Picker({onPick:send}:{onPick:(v?:Match)=>string}){
+ const hit:Match={displayName:"hello"};
+ ${extra === 'reassign' ? 'send=replacement;' : ''} return send(hit);
+}`
+		);
+
+		writeFileSync(
+			page,
+			`
+import {Picker as Alias,type Match} from './picker.js';
+declare const React:any,foreign:(x?:Match)=>string,other:any;
+const pick=(value?:Match)=>value?.displayName+":"+value?.displayName;
+const dump=(value?:${extra.includes('dump') ? 'Match' : 'unknown'})=>JSON.stringify(value);
+export function Page(){return <Alias onPick={pick}/>}
+export function Other(){return ${extra === 'reassign' ? 'null' : extra || 'null'}}`
+		);
+		await compile([src, page], cfg, dir, 'remix');
+		const view = readFileSync(join(dir, 'modules/picker.js'), 'utf8');
+		const body = readFileSync(join(dir, 'modules/pick.js'), 'utf8').replace(
+			/import[^;]+from [^;]+;/,
+			'const Alias=Picker,React={createElement:(fn,p)=>fn(p)};'
+		);
+		const mod = await import(
+			'data:text/javascript;base64,' +
+				Buffer.from(
+					'const replacement=v=>v.displayName+":"+v.displayName;' +
+						view +
+						';' +
+						body
+				).toString('base64')
+		);
+		assert.equal(mod.Page(), 'hello:hello');
+		assert.equal(
+			view.includes('displayName: "hello"'),
+			!!extra,
+			view + body
+		);
+	}
+});

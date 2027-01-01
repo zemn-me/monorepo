@@ -397,6 +397,122 @@ export function typedFields(
 		for (const index of arrays.keys())
 			identityInputs.add(call.arguments[index]!);
 	}
+	// A destructured callback can have several JSX producers, including
+	// named imports. Check the actual bindings, never just the signature.
+	function jsxInput(id: Identifier, decl: Node, target: Type) {
+		const binding = single(id);
+		if (
+			!binding ||
+			!isBindingElement(binding) ||
+			binding.initializer ||
+			binding.dotDotDotToken ||
+			!isObjectBindingPattern(binding.parent)
+		)
+			return false;
+		const key = binding.propertyName ?? binding.name;
+		if (
+			!key ||
+			!isIdentifier(key) ||
+			!isPropertySignatureDeclaration(decl.parent) ||
+			!isIdentifier(decl.parent.name) ||
+			decl.parent.name.text !== key.text
+		)
+			return false;
+		const fn = binding.parent.parent.parent;
+		if (
+			!isFunctionDeclaration(fn) ||
+			!fn.name ||
+			!fn.body ||
+			fn.parameters.length !== 1 ||
+			fn.parameters[0]?.type !== decl.parent.parent ||
+			fn.parameters[0]?.initializer ||
+			fn.typeParameters?.length ||
+			fn.modifiers?.some(m => m.kind !== SyntaxKind.ExportKeyword) ||
+			opaqueModule(fn.getSourceFile()) ||
+			single(fn.name) !== fn ||
+			!recordInput(target)
+		)
+			return false;
+		// Destructured parameters are writable. Every other use must
+		// also be a direct call, ruling out reassignment and aliases.
+		for (const ref of refs.get(id.text) ?? []) {
+			if (ref === binding.name || single(ref) !== binding) continue;
+			if (!isCallExpression(ref.parent) || ref.parent.expression !== ref)
+				return false;
+		}
+		if (/^(children|key|ref|__self|__source)$/.test(key.text)) return false;
+		const names = new Set([fn.name.text]);
+		let count = 0;
+		for (const name of names)
+			for (const tag of refs.get(name) ?? []) {
+				if (tag === fn.name) continue;
+				const p = tag.parent;
+				let ref = isShorthandPropertyAssignment(p)
+					? checker.getShorthandAssignmentValueSymbol(p)
+					: p.kind === SyntaxKind.ExportSpecifier
+						? checker.getExportSpecifierLocalTargetSymbol(p)
+						: checker.getSymbolAtLocation(tag);
+				if (ref && ref.flags & SymbolFlags.Alias)
+					ref = checker.getAliasedSymbol(ref);
+				if (ref !== checker.getSymbolAtLocation(fn.name)) continue;
+				if (isImportSpecifier(p)) {
+					names.add(p.name.text);
+					continue;
+				}
+				if (isJsxClosingElement(p)) continue;
+				if (
+					!(isJsxOpeningElement(p) || isJsxSelfClosingElement(p)) ||
+					p.tagName !== tag
+				)
+					return false;
+				let found = false;
+				for (const a of p.attributes.properties) {
+					if (!isJsxAttribute(a) || !isIdentifier(a.name))
+						return false;
+					if (a.name.text !== key.text) continue;
+					if (
+						found ||
+						!a.initializer ||
+						!isJsxExpression(a.initializer)
+					)
+						return false;
+					const arg = a.initializer.expression;
+					if (!arg || !isIdentifier(arg)) return false;
+					const d = single(arg);
+					if (
+						!d ||
+						!isVariableDeclaration(d) ||
+						!(d.parent.flags & NodeFlags.Const) ||
+						!d.initializer
+					)
+						return false;
+					const init = d.initializer;
+					const impl =
+						isCallExpression(init) &&
+						hookCalls.get(init) === 'useCallback'
+							? init.arguments[0]
+							: init;
+					if (
+						!impl ||
+						!isArrowFunction(impl) ||
+						impl.parameters.length !== 1 ||
+						impl.typeParameters?.length
+					)
+						return false;
+					const input = impl.parameters[0]!;
+					if (
+						!input.type ||
+						input.dotDotDotToken ||
+						checker.getTypeAtLocation(input.type) !== target
+					)
+						return false;
+					found = true;
+				}
+				if (!found) return false;
+				count++;
+			}
+		return count > 0;
+	}
 	function callbackInput(decl: Node | undefined): Type | undefined {
 		if (
 			decl?.kind !== SyntaxKind.FunctionType ||
@@ -578,6 +694,14 @@ export function typedFields(
 		}
 	}
 	function declare(shape: Node): void {
+		if (
+			isBindingElement(shape) &&
+			shape.name &&
+			isIdentifier(shape.name) &&
+			isObjectBindingPattern(shape.parent) &&
+			shape.parent.parent.kind === SyntaxKind.Parameter
+		)
+			candidateNames.add(shape.name.text);
 		tagged(shape);
 		if (
 			isCallExpression(shape) &&
@@ -3353,6 +3477,17 @@ export function typedFields(
 					node.arguments.length === 1 &&
 					decl?.kind === SyntaxKind.FunctionType
 				) {
+					if (
+						isPropertySignatureDeclaration(decl.parent) &&
+						jsxInput(
+							node.expression,
+							decl,
+							checker.getTypeAtLocation(node.arguments[0]!)
+						)
+					) {
+						node.forEachChild(references);
+						return;
+					}
 					const state = callbackInput(decl);
 					if (
 						state &&
