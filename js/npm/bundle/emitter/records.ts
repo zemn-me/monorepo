@@ -732,12 +732,14 @@ export function importedMembers(
 	// Preserve an invocation through a namespace as a real call edge.
 	// Only a direct receiver-independent function can use this path.
 	const namespaceCalls = new Map<CallExpression, Node>();
+	const namespaceCopies = new Map<SourceFile, Identifier[]>();
 	for (const [target, imports] of namespaces) {
 		// A namespace can be the sole import of a dependency. Its
 		// direct calls still supply positional inputs to local functions.
 		const names = consumed.get(target) ?? new Set<string>();
 		const used = new Set<string>();
 		const direct = new Map<CallExpression, Node>();
+		const spreads: Identifier[] = [];
 		let open = false;
 		for (const id of imports) {
 			function inspect(n: Node) {
@@ -746,6 +748,17 @@ export function importedMembers(
 					const p = n.parent;
 					if (isPropertyAccessExpression(p) && p.name === n) return;
 					if (p.kind === SyntaxKind.QualifiedName) return;
+					if (
+						isSpreadAssignment(p) &&
+						p.expression === n &&
+						isObjectLiteralExpression(p.parent) &&
+						plainObject(p.parent, true) &&
+						checker.getSymbolAtLocation(n) ===
+							checker.getSymbolAtLocation(id)
+					) {
+						spreads.push(n);
+						return;
+					}
 					if (
 						isPropertyAccessExpression(p) &&
 						p.expression === n &&
@@ -783,6 +796,36 @@ export function importedMembers(
 			}
 			inspect(id.getSourceFile());
 			if (open) break;
+		}
+		if (spreads.length && !open) {
+			const mod = checker.getSymbolAtLocation(target);
+			// An exported function can inspect siblings via its receiver.
+			open =
+				!mod ||
+				!checker.getExportsOfModule(mod).every(exp => {
+					const symbol =
+						exp.flags & SymbolFlags.Alias
+							? checker.getAliasedSymbol(exp)
+							: exp;
+					const d =
+						symbol.declarations?.length === 1 &&
+						symbol.declarations[0]!.resolve();
+					return (
+						!!d &&
+						sources.includes(d.getSourceFile()) &&
+						((isFunctionDeclaration(d) &&
+							!!d.body &&
+							!inspectsReceiver(d.body) &&
+							!d.parameters.some(inspectsReceiver)) ||
+							(isVariableDeclaration(d) &&
+								!!(d.parent.flags & NodeFlags.Const) &&
+								!!d.initializer &&
+								isObjectLiteralExpression(
+									unwrap(d.initializer)
+								)))
+					);
+				});
+			if (!open) namespaceCopies.set(target, spreads);
 		}
 		if (open) consumed.delete(target);
 		else {
@@ -834,7 +877,11 @@ export function importedMembers(
 			)
 		)
 			return false;
-		let node: Node = isJsxOpeningElement(tag) ? tag.parent : tag;
+		return returnedElement(isJsxOpeningElement(tag) ? tag.parent : tag);
+	}
+	function returnedElement(element: Node) {
+		if (!automatic.has(element.getSourceFile())) return false;
+		let node = element;
 		for (;;) {
 			const parent: Node = node.parent;
 			if (
@@ -871,6 +918,8 @@ export function importedMembers(
 		}
 	}
 	return Object.assign(consumed, {
+		namespaceCopies,
+		returnedElement,
 		namespaceCalls,
 		selections,
 		factories,
@@ -998,6 +1047,7 @@ export function recordGraph(
 	// lazy routes and re-exports can introduce consumers outside the call graph.
 	const imported = new Set<Node>();
 	const opaque = new Set<SourceFile>();
+	const namespaceValues = new Map<Identifier, Group>();
 	const lazyImports: CallExpression[] = [];
 	const lazyBindings = new Map<Node, Node>();
 	function boundary(specifier: Node | undefined) {
@@ -1059,11 +1109,14 @@ export function recordGraph(
 	}
 	const slots = new Map<Node, Group>();
 	const functions = new Map<Node, Signature>();
+	const stored = new Map<Node, Group>();
 	const asynchronous = new Map<Node, Node[]>();
 	const fulfillment = new Map<Node, Node[]>();
 	const ids: Identifier[] = [];
 	const calls: CallExpression[] = [];
-	const reactHook = remix ? reactHooks(sources, checker, true) : undefined;
+	const reactHook = remix
+		? reactHooks(sources, checker, true, true)
+		: undefined;
 	const hookCalls = new Map<CallExpression, string>();
 	const dependencies = new Set<Node>();
 	const inputs: [Group, Node | undefined][] = [];
@@ -1072,9 +1125,15 @@ export function recordGraph(
 	const elements = new Map<Group, Group>();
 	// Keep field values distinct from their containing object. A public
 	// child can escape without exposing either the parent or its siblings.
+	const computedValue = Symbol('Computed value');
 	const mapValue = Symbol('Map value');
 	const mapKey = Symbol('Map key');
-	type MemberKey = string | number | typeof mapValue | typeof mapKey;
+	type MemberKey =
+		| typeof computedValue
+		| string
+		| number
+		| typeof mapValue
+		| typeof mapKey;
 	const members = new Map<Group, Map<MemberKey, Group>>();
 	function member(owner: Group, key: MemberKey) {
 		let fields = members.get(owner);
@@ -1237,6 +1296,18 @@ export function recordGraph(
 		if (isArrowFunction(value)) inline.add(value);
 		combinations.set(call, value);
 	}
+	// A name used only for debugging does not give the function a
+	// second caller. A self-reference could bypass the callback contract.
+	function privateName(fn: Node, name: Identifier) {
+		function referencesName(n: Node): boolean {
+			if (isIdentifier(n) && n !== name && n.text === name.text)
+				return true;
+			return !!n.forEachChild(
+				child => referencesName(child) || undefined
+			);
+		}
+		return !referencesName(fn);
+	}
 	function visit(node: Node, source: SourceFile, owner?: Node): void {
 		if (
 			remix &&
@@ -1321,9 +1392,31 @@ export function recordGraph(
 				for (const argument of node.arguments)
 					if (
 						isArrowFunction(argument) ||
-						(isFunctionExpression(argument) && !argument.name)
+						(isFunctionExpression(argument) &&
+							(!argument.name ||
+								privateName(argument, argument.name)))
 					)
 						inline.add(argument);
+		}
+		// Computed keys stay unchanged. Every indexed or direct lookup
+		// may return any of the stored objects, including after aliasing.
+		if (
+			remix &&
+			isObjectLiteralExpression(node) &&
+			node.properties.length &&
+			node.properties.every(
+				p =>
+					isPropertyAssignment(p) &&
+					p.name.kind === SyntaxKind.ComputedPropertyName
+			)
+		) {
+			const table = slot(node);
+			table.keysObserved = true;
+			table.objects.push(node);
+			const row = member(table, computedValue);
+			values(table).join(row);
+			for (const p of node.properties)
+				if (isPropertyAssignment(p)) inputs.push([row, p.initializer]);
 		}
 		if (isObjectLiteralExpression(node) && plainObject(node, remix)) {
 			const g = slot(node);
@@ -1685,10 +1778,22 @@ export function recordGraph(
 				m => m.kind === SyntaxKind.AsyncKeyword
 			);
 			owner = node;
-			const binding =
-				(isFunctionDeclaration(node) && node.name) ||
-				((isArrowFunction(node) || isFunctionExpression(node)) &&
-					(callbacks.has(node) || inline.has(node)))
+			const literalArrow =
+				remix &&
+				!inline.has(node) &&
+				!callbacks.has(node) &&
+				!asyncFunction &&
+				isArrowFunction(node) &&
+				isPropertyAssignment(node.parent) &&
+				node.parent.initializer === node &&
+				isIdentifier(node.parent.name) &&
+				slots.has(node.parent.parent);
+			const binding = literalArrow
+				? node
+				: (isFunctionDeclaration(node) && node.name) ||
+						((isArrowFunction(node) ||
+							isFunctionExpression(node)) &&
+							(callbacks.has(node) || inline.has(node)))
 					? node
 					: isArrowFunction(node) &&
 							isVariableDeclaration(node.parent) &&
@@ -1707,7 +1812,8 @@ export function recordGraph(
 					p =>
 						((isIdentifier(p.name) && p.name.text !== 'this') ||
 							pattern(p.name)) &&
-						!p.dotDotDotToken &&
+						(!p.dotDotDotToken ||
+							(remix && isIdentifier(p.name))) &&
 						(!p.initializer || remix) &&
 						!p.modifiers?.length
 				)
@@ -1733,10 +1839,14 @@ export function recordGraph(
 				const result = slot(node);
 				const params = node.parameters.map(p => {
 					const group = bind(p, p.name);
+					// A rest array has no single positional argument layout. Treat
+					// its elements as external without losing the return flow.
+					if (p.dotDotDotToken) group.root.open = true;
 					if (p.initializer) inputs.push([group, p.initializer]);
 					return group;
 				});
 				functions.set(binding, { params, result });
+				if (literalArrow) stored.set(node, new Group());
 				if (
 					!asyncFunction &&
 					isArrowFunction(node) &&
@@ -1947,7 +2057,7 @@ export function recordGraph(
 	// have been identified. A single unaccounted use still escapes.
 	// Keep a callable's identity separate from the records it returns.
 	const lazyTargets = new Set(deferred?.values());
-	const stored = new Map<Node, Group>();
+
 	const pendingCallbacks = new Map<Node, Node>();
 	// Batch TS7 lookups. Shadowed names never join solely by spelling.
 	for (let start = 0; start < references.length; start += 4096) {
@@ -2030,6 +2140,84 @@ export function recordGraph(
 				}
 			}
 		}
+	}
+	// A private context stores values by identity. The default and
+	// every provider must agree with each useContext call. Reject JSX
+	// spreads, custom factories and references that expose the context.
+	for (const [call, hook] of hookCalls) {
+		if (
+			hook !== 'createContext' ||
+			call.arguments.length !== 1 ||
+			!isObjectLiteralExpression(call.arguments[0]!)
+		)
+			continue;
+		const decl = call.parent;
+		if (
+			!isVariableDeclaration(decl) ||
+			decl.initializer !== call ||
+			!isIdentifier(decl.name) ||
+			!(decl.parent.flags & NodeFlags.Const) ||
+			!isVariableStatement(decl.parent.parent) ||
+			decl.parent.parent.modifiers?.length ||
+			exposed.has(decl) ||
+			unsafe.has(call.getSourceFile())
+		)
+			continue;
+		const writes: Node[] = [call.arguments[0]!],
+			reads: CallExpression[] = [];
+		let closed = true;
+		for (const [id, binding] of targets) {
+			if (binding !== decl) continue;
+			const p = id.parent;
+			if (
+				isCallExpression(p) &&
+				p.arguments.length === 1 &&
+				p.arguments[0] === id &&
+				hookCalls.get(p) === 'useContext'
+			) {
+				reads.push(p);
+				continue;
+			}
+			if (
+				!isPropertyAccessExpression(p) ||
+				p.expression !== id ||
+				p.name.text !== 'Provider'
+			) {
+				closed = false;
+				break;
+			}
+			const tag = p.parent;
+			if (isJsxClosingElement(tag)) continue;
+			if (
+				!(isJsxSelfClosingElement(tag) || isJsxOpeningElement(tag)) ||
+				tag.tagName !== p ||
+				!consumed?.returnedElement(
+					isJsxOpeningElement(tag) ? tag.parent : tag
+				) ||
+				tag.attributes.properties.length !== 1
+			) {
+				closed = false;
+				break;
+			}
+			const attr = tag.attributes.properties[0]!;
+			if (
+				!isJsxAttribute(attr) ||
+				!isIdentifier(attr.name) ||
+				attr.name.text !== 'value' ||
+				!attr.initializer ||
+				!isJsxExpression(attr.initializer) ||
+				!attr.initializer.expression ||
+				!isObjectLiteralExpression(attr.initializer.expression)
+			) {
+				closed = false;
+				break;
+			}
+			writes.push(attr.initializer.expression);
+		}
+		if (!closed || !reads.length) continue;
+		const cell = new Group();
+		for (const write of writes) inputs.push([cell, write]);
+		for (const read of reads) slot(read).join(cell);
 	}
 	// nuqs uses a parser key as the URL parameter unless urlKeys
 	// explicitly replaces it. The parser, alias table, returned state
@@ -2281,6 +2469,27 @@ export function recordGraph(
 	// project is an input, but only framework hooks and opaque imports
 	// need a stable ABI in addition to unreferenced exports. After linking,
 	// protect every remaining chunk export from a second independent rename.
+	// Resolve star re-exports before testing their source declarations.
+	// The namespace itself has fixed keys, and a spread copies each value
+	// by identity. Track the nested objects independently of their names.
+	for (const [source, refs] of consumed?.namespaceCopies ?? []) {
+		const mod = checker.getSymbolAtLocation(source);
+		if (!mod) continue;
+		const namespace = new Group();
+		namespace.keysObserved = true;
+		for (const ref of refs) namespaceValues.set(ref, namespace);
+		for (const exp of checker.getExportsOfModule(mod)) {
+			const sym =
+				exp.flags & SymbolFlags.Alias
+					? checker.getAliasedSymbol(exp)
+					: exp;
+			const decl = sym.declarations?.[0]?.resolve();
+			if (!decl || !isVariableDeclaration(decl) || !slots.has(decl))
+				continue;
+			imported.add(decl);
+			member(namespace, exp.name).join(slots.get(decl)!);
+		}
+	}
 	for (const source of sources) {
 		if (
 			!isExternalModule(source) ||
@@ -2883,7 +3092,9 @@ export function recordGraph(
 		}
 		for (const node of inline) if (!callbacks.has(node)) exposed.add(node);
 	}
-	const uses = new Map<Node, Group>();
+	const uses = new Map<Node, Group>(namespaceValues);
+	for (const [fn, cell] of stored)
+		if (isArrowFunction(fn)) uses.set(fn, cell);
 	for (const [id, decl] of targets) {
 		if (!functions.has(decl)) uses.set(id, slots.get(decl)!);
 		else if (isShorthandPropertyAssignment(id.parent) && stored.has(decl))
@@ -2966,6 +3177,24 @@ export function recordGraph(
 	// The signature nominates a possible implementation. Validate the
 	// actual value flow after destructuring, spreads and aliases settle.
 	const dispatch = new Map<Group, Node>();
+	// Resolve through exactly the hook calls whose callback and binding
+	// were joined above. A lookalike returning a different function must
+	// not inherit the callback's parameter or result layouts.
+	function implementation(call: CallExpression) {
+		const body = checker.getResolvedSignature(call).declaration?.resolve();
+		if (!body || !isArrowFunction(body)) return body;
+		if (stored.has(body)) return body;
+		const owner = body.parent;
+		if (
+			isCallExpression(owner) &&
+			hookCalls.get(owner) === 'useCallback' &&
+			owner.arguments[0] === body &&
+			functions.has(body) &&
+			functions.get(owner.parent) === functions.get(body)
+		)
+			return owner.parent;
+		return owner;
+	}
 	for (const call of calls) {
 		const target = targets.get(call.expression as Identifier);
 		let fn = decorated.get(call) ?? (target && functions.get(target));
@@ -2977,10 +3206,7 @@ export function recordGraph(
 			stored.size &&
 			!forwarded.has(call)
 		) {
-			const body = checker
-				.getResolvedSignature(call)
-				.declaration?.resolve();
-			const impl = body && isArrowFunction(body) ? body.parent : body;
+			const impl = implementation(call);
 			if (impl && stored.has(impl)) {
 				const group = slots.get(target)!;
 				dispatch.set(group, impl);
@@ -3240,13 +3466,22 @@ export function recordGraph(
 	// after aliases and property writes converge.
 	const directMethods = new Map<Key, Node>();
 	const storedKeys = new Set<string>();
+	for (const fn of stored.keys())
+		if (
+			isArrowFunction(fn) &&
+			isPropertyAssignment(fn.parent) &&
+			isIdentifier(fn.parent.name)
+		)
+			storedKeys.add(fn.parent.name.text);
 	for (const [id, decl] of targets)
 		if (stored.has(decl) && isShorthandPropertyAssignment(id.parent))
 			storedKeys.add(id.text);
 	const assigned = new Set<Key>();
 	const replacements = new Map<Key, Node>();
 	for (const [prop, site] of slotWrites ?? [])
-		if (!slots.has(prop.parent)) metadataValue(site).root.open = true;
+		if (isBinaryExpression(prop))
+			inputs.push([metadataValue(site), prop.right]);
+		else if (!slots.has(prop.parent)) metadataValue(site).root.open = true;
 	for (const [receiver, site] of slotReads ?? [])
 		uses.set(receiver, metadataValue(site));
 	// Map.size can grow here: each step follows one strictly enclosing
@@ -3277,6 +3512,7 @@ export function recordGraph(
 				!(key.text in Object.prototype) &&
 				isBinaryExpression(assignment) &&
 				assignment.left === p &&
+				!slotWrites?.has(assignment) &&
 				assignsValue(assignment.operatorToken.kind) &&
 				!isArray(receiver)
 			) {
@@ -3398,15 +3634,13 @@ export function recordGraph(
 					!methods.has(call) &&
 					!uses.has(call)
 				) {
-					const body = checker
-						.getResolvedSignature(call)
-						.declaration?.resolve();
-					const impl =
-						body && isArrowFunction(body) ? body.parent : body;
+					const impl = implementation(call);
 					if (
 						impl &&
 						stored.has(impl) &&
-						(isVariableDeclaration(impl) || !inspectsReceiver(impl))
+						(isArrowFunction(impl) ||
+							isVariableDeclaration(impl) ||
+							!inspectsReceiver(impl))
 					) {
 						const fn = functions.get(impl)!;
 						directMethods.set(invoked, impl);
@@ -3929,7 +4163,7 @@ export function recordGraph(
 					unique.set(value.root, unique.has(value.root) ? null : fn);
 				const linked = new Set<Node>();
 				const rejected = new Set<Node>();
-				// Every possible receiver must supply this same shorthand.
+				// Every possible receiver must supply the same function.
 				// A writable slot or structurally compatible alternative
 				// can instead call a foreign implementation.
 				for (const [key, owner] of invocations) {
@@ -3949,10 +4183,14 @@ export function recordGraph(
 						root.objects.every(obj =>
 							obj.properties.some(
 								prop =>
-									isShorthandPropertyAssignment(prop) &&
-									isIdentifier(prop.name) &&
-									prop.name.text === key.text &&
-									targets.get(prop.name) === fn
+									(isPropertyAssignment(prop) &&
+										prop.initializer === fn &&
+										isIdentifier(prop.name) &&
+										prop.name.text === key.text) ||
+									(isShorthandPropertyAssignment(prop) &&
+										isIdentifier(prop.name) &&
+										prop.name.text === key.text &&
+										targets.get(prop.name) === fn)
 							)
 						)
 					) {

@@ -225,6 +225,15 @@ export function typedFields(
 		const actual = checker.getNonNullableType(
 			checker.getTypeAtLocation(arg)
 		);
+		if (commit && isObjectLiteralExpression(arg)) {
+			const context = checker.getContextualType(arg);
+			if (
+				context &&
+				checker.getNonNullableType(context) === target &&
+				owners.has(target)
+			)
+				return true;
+		}
 		if (actual === target) return true;
 		if (!owners.has(target) || !isIdentifier(arg) || !recordInput(actual))
 			return false;
@@ -609,6 +618,25 @@ export function typedFields(
 			)
 				return;
 		}
+		// Resolve all callers recursively, including an omitted optional
+		// parameter. A reassignment, rest binding or access via arguments
+		// can replace the implementation after it entered the wrapper.
+		const input = fn.parameters[index]!;
+		if (
+			input.dotDotDotToken ||
+			!isIdentifier(input.name) ||
+			/\barguments\b/.test(fn.body.getText(fn.getSourceFile())) ||
+			!onlyUses(input.name, id => {
+				const use = id.parent;
+				return (
+					isCallExpression(use) ||
+					(isConditionalExpression(use) && use.condition === id) ||
+					use.kind === SyntaxKind.IfStatement ||
+					use.kind === SyntaxKind.TypeQuery
+				);
+			})
+		)
+			return;
 		const names = new Set([fn.name.text, ...(lazyNames.get(fn) ?? [])]);
 		let state: Type | undefined;
 		for (const name of names) {
@@ -643,13 +671,35 @@ export function typedFields(
 				)
 					return;
 				const arg = parent.arguments[index];
+				if (!arg && fn.parameters[index]?.questionToken) continue;
 				if (
 					!arg ||
-					!(isIdentifier(arg) || isPropertyAccessExpression(arg))
+					!(
+						isIdentifier(arg) ||
+						isPropertyAccessExpression(arg) ||
+						isArrowFunction(arg)
+					)
 				)
 					return;
 				const binding = isIdentifier(arg) && single(arg);
 				let type = binding ? setters.get(binding) : undefined;
+				if (binding && isParameterDeclaration(binding)) {
+					if (!binding.type) return;
+					type = callbackInput(binding.type);
+					if (!type) return;
+				}
+				if (isArrowFunction(arg)) {
+					const input = arg.parameters[0];
+					if (
+						!input ||
+						arg.parameters.length !== 1 ||
+						input.dotDotDotToken ||
+						input.initializer ||
+						arg.typeParameters?.length
+					)
+						return;
+					type = checker.getTypeAtLocation(input);
+				}
 				if (!type) {
 					const signatures = checker.getSignaturesOfType(
 						checker.getTypeAtLocation(arg),
@@ -2425,7 +2475,10 @@ export function typedFields(
 		if (context.flags & TypeFlags.Any) return !!pushedRows(site);
 		// In a generic callback the checker can infer the contextual
 		// property from the literal itself. That is the same producer.
-		const ds = checker.getPropertyOfType(context, field.key)?.declarations;
+		const ds = checker.getPropertyOfType(
+			checker.getNonNullableType(context),
+			field.key
+		)?.declarations;
 		return !!ds?.length && ds.every(d => d.resolve()?.parent === site);
 	}
 	const producersByType = new Map<Type, Set<Type>>();
@@ -2440,6 +2493,7 @@ export function typedFields(
 		const member = checker.getNonNullableType(
 			checker.getTypeOfSymbol(prop)
 		);
+		if (owners.has(member)) return member;
 		// The outer callback can return an inferred local array via
 		// shorthand. The declared field still determines its row layout.
 		if (member.isTypeReference() && checker.isArrayType(member)) {
@@ -2665,6 +2719,18 @@ export function typedFields(
 		if (item && checker.getPropertiesOfType(item).some(p => identify(p)))
 			return item;
 	}
+	// The contextual return of an async function can include PromiseLike<T>.
+	// Recover the record branch only when it uniquely supplies this member.
+	function memberType(type: Type, key: string) {
+		const field = checker.getPropertyOfType(type, key);
+		if (field) return singleMember(field);
+		if (!type.isUnionType()) return;
+		const matches = type.getTypes().flatMap(part => {
+			const prop = checker.getPropertyOfType(part, key);
+			return prop ? [prop] : [];
+		});
+		if (matches.length === 1) return singleMember(matches[0]!);
+	}
 	function definitions(node: Node): void {
 		if (
 			isObjectLiteralExpression(node) &&
@@ -2705,8 +2771,7 @@ export function typedFields(
 						isShorthandPropertyAssignment(p) ||
 						(isPropertyAssignment(p) && isIdentifier(p.initializer))
 					) {
-						const slot = checker.getPropertyOfType(t, k.text);
-						const member = slot && singleMember(slot);
+						const member = memberType(t, k.text);
 						if (member)
 							adopt(
 								checker.getTypeAtLocation(
@@ -2724,8 +2789,7 @@ export function typedFields(
 						isPropertyAssignment(p) &&
 						isConditionalExpression(p.initializer)
 					) {
-						const slot = checker.getPropertyOfType(t, k.text);
-						const member = slot && singleMember(slot);
+						const member = memberType(t, k.text);
 						if (member)
 							for (const branch of [
 								p.initializer.whenTrue,
@@ -2786,12 +2850,22 @@ export function typedFields(
 		}
 		// A function handed to an opaque consumer exposes the records
 		// it can return, even when no call expression appears at that site.
-		if (deep && inferredReturns.size)
+		if (deep)
 			for (const sig of checker.getSignaturesOfType(
 				type,
 				SignatureKind.Call
 			)) {
 				const fn = sig.declaration?.resolve();
+				if (
+					fn &&
+					isArrowFunction(fn) &&
+					isPropertyAssignment(fn.parent) &&
+					local.has(fn.getSourceFile())
+				) {
+					protect(checker.getReturnTypeOfSignature(sig), true);
+					for (const param of fn.parameters)
+						protect(checker.getTypeAtLocation(param), true);
+				}
 				if (fn && inferredReturns.has(fn)) {
 					for (const row of inferredReturns.get(fn)!)
 						protect(checker.getTypeAtLocation(row), true);
@@ -3717,6 +3791,18 @@ export function typedFields(
 			)
 				protect(t);
 		}
+		if (
+			isBinaryExpression(node) &&
+			node.operatorToken.kind === SyntaxKind.EqualsToken &&
+			(isPropertyAccessExpression(node.left) ||
+				isElementAccessExpression(node.left)) &&
+			!slotWrites.has(node) &&
+			!unreadStores.has(node) &&
+			checker.getTypeAtLocation(node.left).flags &
+				(TypeFlags.Any | TypeFlags.Unknown)
+		) {
+			protect(checker.getTypeAtLocation(node.right), true);
+		}
 		// Assigning into an erased type disconnects subsequent reflection
 		// from the original declaration. Keep the incoming layout intact.
 		if (
@@ -4219,10 +4305,18 @@ export function typedFields(
 							// Object.assign decorates its target without invoking it.
 							// A subsequent escape of the result still exposes its signature.
 							if (
+								assign &&
+								arg !== node.arguments?.[0] &&
+								privateDecoration(node)
+							) {
+								// Copying a closed method table observes its keys. Only
+								// the verified callers receive its return values.
+								protect(checker.getTypeAtLocation(arg));
+								continue;
+							}
+							if (
 								!wrapper &&
-								(!assign ||
-									(arg !== node.arguments?.[0] &&
-										!privateDecoration(node)))
+								(!assign || arg !== node.arguments?.[0])
 							)
 								callableArgs.set(arg, node);
 							if (
@@ -4281,7 +4375,7 @@ export function typedFields(
 	const recoveredLoads = new Set<Node>();
 	const slotWrites = new Map<Node, Node>();
 	const slotReads = new Map<Node, Node>();
-	const metadataCopies = new Map<Node, { slot: string; column: string }>();
+	const metadataCopies = new Map<Node, string>();
 	function isMetadataBag(declaration: Node | undefined) {
 		return !(
 			!declaration ||
@@ -4311,7 +4405,7 @@ export function typedFields(
 			column = load.name.text;
 		const writes = new Set<Node>(),
 			receivers = new Set<Node>();
-		let onlyCopies = true;
+
 		const copies = new Set<Node>(),
 			reads = new Set<Node>(),
 			inputs = new Set<Type>();
@@ -4390,14 +4484,17 @@ export function typedFields(
 					p.operator === SyntaxKind.ExclamationToken
 				)
 					return true;
-				onlyCopies = false;
-				return (
+				if (
 					isBinaryExpression(p) &&
 					p.left === n &&
 					p.operatorToken.kind === SyntaxKind.EqualsToken &&
 					p.parent.kind === SyntaxKind.ExpressionStatement &&
 					store(checker.getTypeAtLocation(p.right))
-				);
+				) {
+					writes.add(p);
+					return true;
+				}
+				return false;
 			}
 			if (
 				!isCallExpression(p) ||
@@ -4473,16 +4570,23 @@ export function typedFields(
 				return;
 		}
 		if (!inputs.size || !reads.has(load)) return;
-		// Every store supplies this slot through a fresh Object.assign
-		// literal. Keep the slot itself public and connect its interior
-		// reads to the same value group, including reads via aliases.
-		if (onlyCopies && writes.size) {
+		// Stores are direct assignments or a fresh Object.assign
+		// literal. Connect their values to the same interior
+		// reads, including accesses through aliases.
+		if (writes.size) {
 			for (const prop of writes) slotWrites.set(prop, load);
 			for (const receiver of receivers) slotReads.set(receiver, load);
 		}
-		for (const input of inputs) protect(input);
+		// Only the checked array column has a proven typed consumer.
+		// Siblings loaded through the erased slot still use the value graph.
+		for (const input of inputs) {
+			protect(input);
+			for (const child of checker.getPropertiesOfType(input))
+				if (child.name !== column)
+					protect(checker.getTypeOfSymbol(child), true);
+		}
 		for (const n of reads) recoveredLoads.add(n);
-		for (const n of copies) metadataCopies.set(n, { slot, column });
+		for (const n of copies) metadataCopies.set(n, slot);
 	}
 
 	// External callers can supply objects using the original property
@@ -4676,16 +4780,7 @@ export function typedFields(
 		protect(type);
 		for (const prop of checker.getPropertiesOfType(type)) {
 			const member = checker.getTypeOfSymbol(prop);
-			if (prop.name !== copy.slot) protect(member, true);
-			else
-				for (const part of member.isUnionType()
-					? member.getTypes()
-					: [member]) {
-					protect(part);
-					for (const child of checker.getPropertiesOfType(part))
-						if (child.name !== copy.column)
-							protect(checker.getTypeOfSymbol(child), true);
-				}
+			if (prop.name !== copy) protect(member, true);
 		}
 	}
 	const tracedArrays = new Map<Type, Set<Node>>();
@@ -5100,6 +5195,21 @@ export function typedFields(
 	}
 	for (const expr of externalProps)
 		protect(checker.getTypeAtLocation(expr), true);
+	const metadataFields = metadataLayout();
+	// Only a closed metadata bag whose slot has no reads can discard
+	// the payload without exposing it through its erased index signature.
+	const unreadStores = new Set<Node>();
+	for (const f of metadataFields ?? [])
+		if (!f.blocked && f.sites.size === f.writes)
+			for (const site of f.sites) {
+				const a = site.parent.parent;
+				if (
+					isBinaryExpression(a) &&
+					a.left === site.parent &&
+					a.parent.kind === SyntaxKind.ExpressionStatement
+				)
+					unreadStores.add(a);
+			}
 	for (const src of sources) src.forEachChild(references);
 	// Factory definitions may follow uses. A verified visitor receives
 	// exactly the local arrays recorded above, never foreign rows.
@@ -5460,21 +5570,21 @@ export function typedFields(
 			)
 				return;
 		}
-		for (const f of slots.values()) {
-			if (
-				!f.writes ||
-				f.blocked ||
-				[...f.sites].some(k => declarations.has(k.parent))
-			)
-				continue;
-			const short = shorterName(f.key, occupied, f.sites, true);
-			if (!short) continue;
-			occupied.add(short);
-			f.short = short;
-			fields.add(f);
-		}
+		return [...slots.values()];
 	}
-	metadataLayout();
+	for (const f of metadataFields ?? []) {
+		if (
+			!f.writes ||
+			f.blocked ||
+			[...f.sites].some(k => declarations.has(k.parent))
+		)
+			continue;
+		const short = shorterName(f.key, f.occupied, f.sites, true);
+		if (!short) continue;
+		f.occupied.add(short);
+		f.short = short;
+		fields.add(f);
+	}
 	// A private factory result can be spread into a destructured
 	// component alongside unrelated explicit attributes. Check both
 	// functions' callers and reserve every destination prop, including

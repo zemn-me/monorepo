@@ -6850,3 +6850,548 @@ export const outside=groups(JSON.parse('[{"totalPages":11,"bookName":"outside"}]
 			assert.doesNotMatch(js, /\.totalPages|\.bookName/);
 	}
 });
+test('async record factories adopt mapped arrays and nullable named members through shorthand and conditionals', async () => {
+	const file = join(dir, 'asyncrows.ts');
+	for (const mode of ['closed', 'leak', 'nested', 'inline', 'inline-leak']) {
+		writeFileSync(
+			file,
+			`
+ interface Attribute {labelText:string}
+ interface Row{displayTitle:string;extraData:Attribute|null}
+ interface Result{elements:Row[]}
+ export let output='';
+ function same<T>(value:T){return value} export const mixed=same(JSON.parse('[]'));
+ async function read(input:string[]):Promise<Result>{
+  const records=input.map(title=>{
+   const data=title?{labelText:title+'!'}:null;
+   ${mode === 'nested' ? 'output=JSON.stringify(data);' : ''}
+   return {displayTitle:title,extraData:${mode.startsWith('inline') ? "!title?null:{labelText:title+'!'}" : 'data'}}
+  });
+  const elements=same(records);
+  ${mode.endsWith('leak') ? 'output=JSON.stringify(elements);' : ''}
+  return {elements};
+ }
+ export async function run(){
+  const result=await read(['','word']);
+  return result.elements.map(row=>[row.displayTitle,row.extraData?.labelText])
+ }
+ `
+		);
+		await compile([file], config, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/asyncrows.js'), 'utf8');
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.deepEqual(
+			await mod.run(),
+			[
+				['', undefined],
+				['word', 'word!'],
+			],
+			js
+		);
+		if (mode === 'nested')
+			assert.equal(mod.output, '{"labelText":"word!"}');
+		if (mode.endsWith('leak'))
+			assert.equal(
+				mod.output,
+				'[{"displayTitle":"","extraData":null},{"displayTitle":"word","extraData":{"labelText":"word!"}}]'
+			);
+		if (mode === 'closed' || mode === 'inline')
+			assert.doesNotMatch(js, /\.displayTitle|\.extraData|\.labelText/);
+	}
+});
+test('optional callback relays handle inline payloads without hiding other consumers', async () => {
+	const file = join(dir, 'relay.ts');
+	for (const mode of [
+		'closed',
+		'replace',
+		'second',
+		'reflect',
+		'missing',
+		'observable',
+		'replacedInner',
+	]) {
+		writeFileSync(
+			file,
+			`
+ interface Update{amountSent:number,expectedSize?:number}
+ let output='';
+ function send(cb:(u:Update)=>void,n:number){
+ ${mode === 'replacedInner' ? 'cb=u=>{output=JSON.stringify(u)};' : ''}
+ cb({amountSent:n,...(n?{expectedSize:10}:{})})
+ }
+ function relay(cb?:(u:Update|undefined)=>void){
+ ${mode === 'replace' ? 'cb=u=>{output=JSON.stringify(u)};' : ''}
+ if(cb) send(cb,${mode === 'missing' ? 0 : 3});
+ }
+ relay();
+ relay(u=>{if(u)output=${mode === 'reflect' ? 'JSON.stringify(u)' : 'u.amountSent+"/"+u.expectedSize'}});
+ ${mode === 'second' ? 'relay(u=>{output=JSON.stringify(u)});' : mode === 'observable' ? 'export const outside=relay;' : ''}
+ export function read(){return output}
+ `
+		);
+		await compile([file], config, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/relay.js'), 'utf8');
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		if (mode === 'observable') {
+			let result;
+			mod.outside((o: unknown) => {
+				result = JSON.stringify(o);
+			});
+			assert.equal(result, '{"amountSent":3,"expectedSize":10}', js);
+		} else if (mode === 'closed' || mode === 'missing') {
+			assert.equal(
+				mod.read(),
+				mode === 'missing' ? '0/undefined' : '3/10',
+				js
+			);
+			assert.doesNotMatch(js, /\.amountSent|\.expectedSize/);
+		} else
+			assert.equal(mod.read(), '{"amountSent":3,"expectedSize":10}', js);
+	}
+});
+test('namespace spread records follow computed dictionaries while exported spellings stay intact', async () => {
+	const files = ['one', 'two', 'barrel', 'choose'].map(n =>
+		join(dir, n + '.ts')
+	);
+	writeFileSync(
+		files[0]!,
+		'export const image={backgroundColor:"purple",sourcePath:"one"} as const; export function draw(){return 1}'
+	);
+	writeFileSync(
+		files[1]!,
+		'export const image={backgroundColor:"white",sourcePath:"two"} as const;'
+	);
+	writeFileSync(files[2]!, "export * from './one.js'");
+	for (const mode of [
+		'closed',
+		'serialized',
+		'alias',
+		'inspect',
+		'dynamic',
+		'escapedValue',
+	]) {
+		writeFileSync(
+			files[3]!,
+			`
+import * as one from './barrel.js';
+import * as two from './two.js';
+interface Hero {image:typeof one.image | typeof two.image;label:string}
+const jan='jan',feb='feb';
+const a:Hero={...one,label:'January'};
+const byMonth:Record<string,Hero>={[jan]:a,[feb]:{...two,label:'February'}};
+export function read(k:string){return byMonth[k]!.image.sourcePath}
+${mode === 'serialized' ? 'export const raw=JSON.stringify(byMonth)' : mode === 'inspect' ? 'export const raw=JSON.stringify(one)' : mode === 'alias' ? 'export const raw=one.image' : mode === 'escapedValue' ? 'export const raw=JSON.stringify(byMonth.jan!.image)' : mode === 'dynamic' ? 'export const raw=()=>import("./one.js")' : ''}
+`
+		);
+		await compile(files, config, dir, 'remix');
+		const modules = files.map(f =>
+			readFileSync(f.replace(/([^/]+)\.ts$/, 'modules/$1.js'), 'utf8')
+		);
+		const js = modules.join('\n');
+		if (mode === 'closed')
+			assert.doesNotMatch(js, /\.sourcePath|backgroundColor:/);
+		else assert.match(modules[0]!, /sourcePath/);
+		const urls: string[] = [];
+		for (const text of modules) {
+			const code = text
+				.replaceAll('./one.js', urls[0] ?? '')
+				.replaceAll('./two.js', urls[1] ?? '')
+				.replaceAll('./barrel.js', urls[2] ?? '');
+			urls.push(
+				'data:text/javascript;base64,' +
+					Buffer.from(code).toString('base64')
+			);
+		}
+		const mod = await import(urls[3]!);
+		assert.equal(mod.read('jan'), 'one', js);
+		assert.equal(mod.read('feb'), 'two', js);
+		if (mode === 'serialized')
+			assert.equal(JSON.parse(mod.raw).feb.image.sourcePath, 'two');
+		if (mode === 'dynamic')
+			assert.equal((await mod.raw()).image.sourcePath, 'one');
+	}
+});
+test('literal context defaults and providers share keys only with closed React readers', async () => {
+	const file = join(dir, 'shared.tsx'),
+		decl = join(dir, 'context.d.ts'),
+		cfg = join(dir, 'context.json');
+	writeFileSync(
+		cfg,
+		JSON.stringify({
+			compilerOptions: {
+				types: [],
+				module: 'preserve',
+				jsx: 'react-jsx',
+			},
+		})
+	);
+	writeFileSync(
+		decl,
+		`
+ declare module 'react'{interface Context<T>{Provider:(p:{value:T})=>any}
+ export function createContext<T>(x:T):Context<T>;export function useContext<T>(x:Context<T>):T}
+ declare module 'react/jsx-runtime'{export function jsx(t:any,p:any):any}
+ `
+	);
+	for (const mode of [
+		'local',
+		'exported',
+		'reader',
+		'leak',
+		'props',
+		'spread',
+	]) {
+		writeFileSync(
+			file,
+			`
+ import {createContext,useContext} from 'react';
+ ${mode === 'exported' ? 'export ' : ''}const Current=createContext<{sessionId:number;clearSession:()=>number}>({sessionId:7,clearSession:()=>3});
+ function useCurrent(){return useContext(Current)}
+ export function read(){const {sessionId,clearSession}=useCurrent();return [sessionId,clearSession()]}
+ export function show(){return <Current.Provider ${mode === 'spread' ? '{...{}}' : ''} value={{sessionId:8,clearSession:()=>4}}/>}
+ ${mode === 'reader' ? 'export function snapshot(){return JSON.stringify(useCurrent())}' : mode === 'leak' ? 'export const escape=Current;' : mode === 'props' ? 'export function inspect(){return (<Current.Provider value={{sessionId:10,clearSession:()=>6}}/>).props.value.sessionId}' : ''}
+ `
+		);
+		await compile([file, decl], cfg, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/shared.js'), 'utf8');
+		const body = js
+			.replace(
+				/import \{ jsx as (\w+) \} from [^;]*;/,
+				'function $1(t,props){t(props);return {props}}'
+			)
+			.replace(
+				/import .*?;/,
+				'let value;const createContext=v=>(value=v,{Provider:p=>value=p.value}),useContext=()=>value;'
+			);
+		const mod = await import(
+			'data:text/javascript;base64,' +
+				Buffer.from(body).toString('base64')
+		);
+		assert.deepEqual(mod.read(), [7, 3], js);
+		mod.show();
+		assert.deepEqual(mod.read(), [8, 4], js);
+		if (mode === 'local')
+			assert.doesNotMatch(js, /sessionId: [78]|clearSession: /);
+		else assert.match(js, /sessionId: 7/);
+		if (mode === 'reader') assert.equal(mod.snapshot(), '{"sessionId":8}');
+	}
+});
+test('arrow property dispatch follows captured records and rejects escape or replacement', async () => {
+	const file = join(dir, 'arrow-dispatch.ts');
+	for (const mode of [
+		'read',
+		'destructure',
+		'escaped',
+		'replace',
+		'serialize',
+	]) {
+		writeFileSync(
+			file,
+			`
+ function controls(){
+  const state={current:{longitudeDegrees:12}};
+  return {readCamera:()=>state.current, move:(v:{longitudeDegrees:number})=>{state.current=v}};
+ }
+ const controller=controls();
+ export const sink:Record<string,unknown>={};
+ ${mode === 'escaped' ? 'sink.controller=controller;' : ''}
+ ${mode === 'replace' ? 'controller.readCamera=()=>JSON.parse(\'{"longitudeDegrees":32}\');' : ''}
+ controller.move({longitudeDegrees:17});
+ const {readCamera}=controller;
+ export const value=${mode === 'destructure' ? 'readCamera()' : 'controller.readCamera()'}.longitudeDegrees;
+ ${mode === 'serialize' ? 'export const json=JSON.stringify(controller.readCamera());' : ''}
+ `
+		);
+		await compile([file], config, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/arrow-dispatch.js'), 'utf8');
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.equal(mod.value, mode === 'replace' ? 32 : 17, js);
+		if (mode === 'serialize')
+			assert.equal(mod.json, '{"longitudeDegrees":17}');
+		if (mode === 'escaped') {
+			assert.equal(
+				mod.sink.controller.readCamera().longitudeDegrees,
+				17,
+				js
+			);
+			mod.sink.controller.move({ longitudeDegrees: 23 });
+			assert.equal(
+				mod.sink.controller.readCamera().longitudeDegrees,
+				23,
+				js
+			);
+		}
+		if (mode === 'read' || mode === 'destructure')
+			assert.doesNotMatch(js, /longitudeDegrees/, js);
+	}
+});
+test('memoized record methods link destructured and qualified calls to a single implementation', async () => {
+	const file = join(dir, 'memo-owner.ts'),
+		react = join(dir, 'memo-owner.d.ts');
+	writeFileSync(
+		react,
+		"declare module 'react' {export function useCallback<T>(fn:T,deps:unknown[]):T}"
+	);
+	for (const mode of ['direct', 'destructure', 'serialize', 'replace']) {
+		writeFileSync(
+			file,
+			`
+ import {useCallback as memo} from 'react';
+ function create(){
+ const flat={longitudeDegrees:14};
+ const move=memo((next:typeof flat)=>({resolvedDegrees:next.longitudeDegrees+1}),[]);
+ return {move};
+ }
+ const controls=create();
+ ${mode === 'replace' ? 'controls.move=()=>JSON.parse(\'{"resolvedDegrees":29}\');' : ''}
+ const {move}=controls;
+ const result=${mode === 'destructure' ? 'move' : 'controls.move'}({longitudeDegrees:17});
+ export const value=result.resolvedDegrees;
+ ${mode === 'serialize' ? 'export const json=JSON.stringify(result);' : ''}
+ `
+		);
+		await compile([file, react], config, dir, 'remix');
+		const js = readFileSync(
+			join(dir, 'modules/memo-owner.js'),
+			'utf8'
+		).replace(/import[^;]+from ['"]react['"];/, 'const memo=fn=>fn;');
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.equal(mod.value, mode === 'replace' ? 29 : 18, js);
+		if (mode === 'serialize')
+			assert.equal(mod.json, '{"resolvedDegrees":18}');
+		if (mode === 'direct' || mode === 'destructure')
+			assert.doesNotMatch(js, /longitudeDegrees|resolvedDegrees/, js);
+	}
+});
+test('inline record methods link destructured and qualified calls to a single implementation', async () => {
+	const file = join(dir, 'inline-owner.ts');
+	for (const mode of ['direct', 'destructure', 'serialize', 'replace']) {
+		writeFileSync(
+			file,
+			`
+ function create(){
+ const flat={longitudeDegrees:14};
+ const ref={current:flat};
+ return {move:(next:typeof flat)=>{ref.current=next;return {resolvedDegrees:ref.current.longitudeDegrees+1}},read:()=>ref.current};
+ }
+ const controls=create();
+ ${mode === 'replace' ? 'controls.move=()=>JSON.parse(\'{"resolvedDegrees":29}\');' : ''}
+ const {move}=controls;
+ const result=${mode === 'destructure' ? 'move' : 'controls.move'}({...controls.read(),longitudeDegrees:17});
+ export const value=result.resolvedDegrees;
+ ${mode === 'serialize' ? 'export const json=JSON.stringify(result);' : ''}
+ `
+		);
+		await compile([file], config, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/inline-owner.js'), 'utf8');
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.equal(mod.value, mode === 'replace' ? 29 : 18, js);
+		if (mode === 'serialize')
+			assert.equal(mod.json, '{"resolvedDegrees":18}');
+		if (mode === 'direct' || mode === 'destructure')
+			assert.doesNotMatch(js, /longitudeDegrees|resolvedDegrees/, js);
+	}
+});
+test('direct metadata writes share copied layouts only with proven matching consumers', async () => {
+	const path = join(dir, 'slots.ts'),
+		decl = join(dir, 'three/src/core/Object3D.d.ts');
+	mkdirSync(join(dir, 'three/src/core'), { recursive: true });
+	writeFileSync(
+		decl,
+		'declare class Object3D {userData: Record<string,any>;}'
+	);
+	for (const mode of ['closed', 'direct', 'opaque', 'reflect']) {
+		writeFileSync(
+			path,
+			`
+ interface Row{count:number}
+ const obj=new Object3D();
+ const rows:Row[]=[{count:3}];
+ function make(width:number){return {rows,screenWidth:width}}
+ ${mode === 'direct' ? '' : 'Object.assign(obj.userData,{content:make(1)});'}
+ delete obj.userData.content;
+ obj.userData.content={...make(7)};
+ ${mode === 'opaque' ? 'obj.userData.content=JSON.parse(\'{"rows":[{"count":9}],"screenWidth":5}\');' : ''}
+ ${mode === 'reflect' ? 'export const json=JSON.stringify(obj.userData.content);' : ''}
+ const values:Row[]=obj.userData.content.rows;
+ const item=obj.userData.content;
+ export const result=[values[0]!.count,item.screenWidth];`
+		);
+		await compile([path, decl], config, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/slots.js'), 'utf8').replace(
+			'new Object3D()',
+			'({userData:{}})'
+		);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.deepEqual(mod.result, mode === 'opaque' ? [9, 5] : [3, 7], js);
+		if (mode === 'reflect')
+			assert.equal(JSON.parse(mod.json).screenWidth, 7);
+		if (mode === 'closed' || mode === 'direct')
+			assert.doesNotMatch(js, /\.screenWidth/, js);
+	}
+});
+test('rest wrappers preserve variadic argument spellings independently of returned records', async () => {
+	const file = join(dir, 'rest-surface.ts');
+	for (const mode of ['private', 'serialize', 'binding']) {
+		writeFileSync(
+			file,
+			`
+ function build(width:number,height:number){return {surfaceWidth:width,surfaceHeight:height}}
+ function surface(...args:Parameters<typeof build>){const result=build(...args);return result}
+ function create(){return {surface}}
+ function stringify(...values:unknown[]){return JSON.stringify(values)}
+ const workshop=create();
+ const {surface:alias}=workshop;
+ const value=${mode === 'binding' ? 'alias' : 'workshop.surface'}(5,9);
+ export const result=[value.surfaceWidth,value.surfaceHeight,stringify({wireName:2},{publicValue:8})];
+ ${mode === 'serialize' ? 'export const json=JSON.stringify(value);' : ''}
+ `
+		);
+		await compile([file], config, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/rest-surface.js'), 'utf8');
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.deepEqual(
+			mod.result,
+			[5, 9, '[{"wireName":2},{"publicValue":8}]'],
+			js
+		);
+		if (mode === 'serialize')
+			assert.equal(mod.json, '{"surfaceWidth":5,"surfaceHeight":9}');
+		else assert.doesNotMatch(js, /\.surfaceWidth|\.surfaceHeight/, js);
+	}
+});
+test('named inline callbacks connect memo props unless the private function name escapes', async () => {
+	const file = join(dir, 'named-inline.tsx'),
+		decl = join(dir, 'named-inline.d.ts'),
+		cfg = join(dir, 'named-inline.json');
+	writeFileSync(
+		cfg,
+		JSON.stringify({
+			compilerOptions: { module: 'preserve', jsx: 'react', types: [] },
+		})
+	);
+	writeFileSync(
+		decl,
+		"declare module 'react'{export function memo<P>(f:(props:P)=>number):(p:P)=>number;}"
+	);
+	for (const mode of ['closed', 'recursive', 'serialize']) {
+		writeFileSync(
+			file,
+			`
+ import {memo} from 'react';
+ const React={createElement:(fn:any,props:any)=>fn(props)};
+ function make(){return {positionDegrees:12}}
+ const Ruler=memo(function Ruler({clock}:{clock:ReturnType<typeof make>}):number{
+ ${mode === 'recursive' ? 'if(clock.positionDegrees===12)return Ruler({clock:JSON.parse(\'{"positionDegrees":7}\')});' : ''}
+ ${mode === 'serialize' ? 'return JSON.stringify(clock).length;' : ''}
+ return clock.positionDegrees;
+ });
+ const clock=make();
+ export const output=<Ruler clock={clock}/>;
+ `
+		);
+		await compile([file, decl], cfg, dir, 'remix');
+		const js = readFileSync(
+			join(dir, 'modules/named-inline.js'),
+			'utf8'
+		).replace(/import[^;]+from ['"]react['"];/, 'const memo=fn=>fn;');
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.equal(
+			mod.output,
+			mode === 'recursive'
+				? 7
+				: mode === 'serialize'
+					? JSON.stringify({ positionDegrees: 12 }).length
+					: 12,
+			js
+		);
+		if (mode === 'closed') assert.doesNotMatch(js, /\.positionDegrees/, js);
+	}
+});
+test('unread metadata slots do not expose typed payloads unless the bag escapes', async () => {
+	const path = join(dir, 'idle.ts'),
+		decl = join(dir, 'three/src/core/Object3D.d.ts');
+	mkdirSync(join(dir, 'three/src/core'), { recursive: true });
+	writeFileSync(
+		decl,
+		'declare class Object3D {userData: Record<string,any>;}'
+	);
+	for (const mode of ['closed', 'alias', 'whole', 'named', 'dynamic']) {
+		writeFileSync(
+			path,
+			`
+ interface State {averageSpeed:number}
+ const obj=new Object3D();
+ const state:State={averageSpeed:15};
+ ${mode === 'closed' || mode === 'whole' ? '' : 'const bag=obj.userData;'}
+ ${mode === 'alias' ? 'bag' : 'obj.userData'}.snapshot=state;
+ export const speed=state.averageSpeed;
+ ${mode === 'whole' ? 'export const data=JSON.stringify(obj);' : mode === 'named' ? 'export const data=JSON.stringify(bag.snapshot);' : mode === 'dynamic' ? 'export function read(k:string){return bag[k]}' : ''}
+ `
+		);
+		await compile([path, decl], config, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/idle.js'), 'utf8').replace(
+			'new Object3D()',
+			'({userData:{}})'
+		);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.equal(mod.speed, 15);
+		if (mode === 'whole')
+			assert.equal(
+				JSON.parse(mod.data).userData.snapshot.averageSpeed,
+				15
+			);
+		if (mode === 'named')
+			assert.equal(JSON.parse(mod.data).averageSpeed, 15);
+		if (mode === 'dynamic')
+			assert.equal(mod.read('snapshot').averageSpeed, 15);
+		if (mode === 'closed' || mode === 'alias')
+			assert.doesNotMatch(js, /\.averageSpeed/, js);
+	}
+});
+test('decorated return values follow private arrow methods while retaining external layouts', async () => {
+	const file = join(dir, 'decorated-read.ts');
+	for (const mode of ['closed', 'json', 'escape']) {
+		writeFileSync(
+			file,
+			`
+ interface Row {storedCount:number}
+ function create(){
+ const item:Row={storedCount:21};
+ function apply(){return 42}
+ return Object.assign(apply,{read:()=>item});
+ }
+ const state=create();
+ export const result=[state(),state.read().storedCount];
+ ${mode === 'json' ? 'export const json=JSON.stringify(state.read());' : mode === 'escape' ? 'export const saved:unknown=state;' : ''}
+ `
+		);
+		await compile([file], config, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/decorated-read.js'), 'utf8');
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.deepEqual(mod.result, [42, 21], js);
+		if (mode === 'json') assert.equal(mod.json, '{"storedCount":21}');
+		if (mode === 'escape') assert.equal(mod.saved.read().storedCount, 21);
+		if (mode === 'closed') assert.doesNotMatch(js, /\.storedCount/, js);
+	}
+});
