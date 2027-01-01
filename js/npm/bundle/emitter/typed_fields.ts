@@ -7595,16 +7595,30 @@ export function typedFields(
 			const fn = checker
 				.getResolvedSignature(call)
 				.declaration?.resolve();
-			if (
-				!fn ||
-				!isFunctionDeclaration(fn) ||
+			if (!fn || !(isFunctionDeclaration(fn) || isArrowFunction(fn)))
+				return false;
+			const source = isArrowFunction(fn) ? fn.parent : fn;
+			if (isArrowFunction(fn)) {
+				if (
+					!isVariableDeclaration(source) ||
+					source.initializer !== fn ||
+					!isIdentifier(source.name) ||
+					!isVariableDeclarationList(source.parent) ||
+					!(source.parent.flags & NodeFlags.Const) ||
+					!isIdentifier(call.expression)
+				)
+					return false;
+			} else if (
 				!fn.name ||
 				replacedNames.some(
 					n => n.text === fn.name?.text && single(n) === fn
-				) ||
+				)
+			)
+				return false;
+			if (
 				!local.has(fn.getSourceFile()) ||
 				!fn.body ||
-				fn.asteriskToken ||
+				(isFunctionDeclaration(fn) && fn.asteriskToken) ||
 				fn.modifiers?.some(m => m.kind !== SyntaxKind.ExportKeyword) ||
 				fn.parameters.some(p => p.initializer || p.dotDotDotToken) ||
 				/\b(?:arguments|eval)\b/.test(fn.getText(fn.getSourceFile()))
@@ -7656,7 +7670,7 @@ export function typedFields(
 					return false;
 			} else if (
 				!isIdentifier(call.expression) ||
-				single(call.expression) !== fn
+				single(call.expression) !== source
 			)
 				return false;
 			const parameter =

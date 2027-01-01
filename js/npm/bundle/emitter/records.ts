@@ -10,6 +10,8 @@ import {
 	isBindingElement,
 	isBlock,
 	isCallExpression,
+	isClassDeclaration,
+	isClassExpression,
 	isConditionalExpression,
 	isElementAccessExpression,
 	isExportDeclaration,
@@ -8028,8 +8030,8 @@ export function recordGraph(
 	// Work only in linked JavaScript. Require a local constructor and
 	// concrete prototype implementation. Check every occurrence of the
 	// destination name, including saved callbacks invoked with .call.
-	// As elsewhere in the closed-world pass, collections and the linked
-	// scene graph are assumed to retain object identity on push/add.
+	// Keep receiver uses local. A collection can inspect a callback name
+	// even if no code mentions its destination key (Object.values).
 	function invokedSlot(value: Node) {
 		const store = value.parent;
 		if (
@@ -8079,9 +8081,19 @@ export function recordGraph(
 			!ctor ||
 			!def ||
 			('modifiers' in def && !!def.modifiers) ||
-			(ctor.kind !== SyntaxKind.ClassDeclaration &&
-				ctor.kind !== SyntaxKind.ClassExpression) ||
+			(!isClassDeclaration(ctor) && !isClassExpression(ctor)) ||
 			ctor.getSourceFile() !== file
+		)
+			return false;
+		if (
+			ctor.heritageClauses ||
+			ctor.members.some(
+				m =>
+					!isMethodDeclaration(m) ||
+					!isIdentifier(m.name) ||
+					m.modifiers?.length
+			) ||
+			/\b(?:this|eval)\b/.test(ctor.getText(file))
 		)
 			return false;
 		let defined = false,
@@ -8091,35 +8103,14 @@ export function recordGraph(
 			if (
 				id.text === receiver.text &&
 				id !== instance.name &&
-				!(isPropertyAccessExpression(p) && p.expression === id) &&
+				!(
+					isPropertyAccessExpression(p) &&
+					p.expression === id &&
+					p.name.text === key
+				) &&
 				declaration(id) === instance
-			) {
-				if (
-					!isCallExpression(p) ||
-					!p.arguments.some(arg => arg === id)
-				)
-					return false;
-				if (isIdentifier(p.expression)) {
-					const fn = declaration(p.expression);
-					if (
-						!fn ||
-						!isFunctionDeclaration(fn) ||
-						!fn.body ||
-						fn.getSourceFile() !== file ||
-						!(
-							isPropertyAccessExpression(value) &&
-							value.expression === p
-						)
-					)
-						return false;
-				} else if (
-					!isPropertyAccessExpression(p.expression) ||
-					!/^(add|push)$/.test(p.expression.name.text) ||
-					!isExpressionStatement(p.parent) ||
-					!isIdentifier(p.expression.expression)
-				)
-					return false;
-			}
+			)
+				return false;
 			if (
 				id.text === instance.initializer.expression.text &&
 				isExportSpecifier(p) &&

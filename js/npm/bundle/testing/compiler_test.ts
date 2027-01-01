@@ -11664,3 +11664,63 @@ test('weather handler projections survive a getter resolved after callback analy
 		} else assert.match(js, /hiddenLabel/, mode + js);
 	}
 });
+test('linked callback observers can be hidden behind collection methods', () => {
+	for (const body of [
+		'const store={push(obj){inspect(Object.values(obj)[0].name)}};store.push(node)',
+		'const store={add(obj){inspect(Object.values(obj)[0].name)}};store.add(node)',
+		'const store=[];store.push(node);inspect(Object.values(store[0])[0].name)',
+		'const store=external();store.add(node)',
+		'const store=external();store.push(node)',
+	]) {
+		const code = `
+ class Host{check(){return false}}
+ function make(n){return {compareLimit(m){return n<m}}}
+ export function render(){
+ const node=new Host();
+ node.check=make(4).compareLimit;
+ ${body};
+ return node.check(5)&&make(3).compareLimit(4);
+ }
+ console.log(render())`;
+		assert.ok(
+			!linkedRecords(code).some(
+				e => code.slice(e.start, e.end) === 'compareLimit'
+			),
+			body
+		);
+	}
+});
+test('scalar projection through a const arrow keeps wider local fields private', async () => {
+	const file = join(dir, 'projection.ts');
+	for (const mode of [
+		'local',
+		'replaced',
+		'serialize',
+		'identity',
+		'dynamic',
+	]) {
+		writeFileSync(
+			file,
+			`
+ interface Point{x:number;y:number}
+ interface Row extends Point{detailsText:string}
+ ${mode === 'replaced' ? 'let' : 'const'} measure=(p:Point)=>${mode === 'serialize' ? 'JSON.stringify(p).length' : mode === 'identity' ? 'p' : mode === 'dynamic' ? 'p[readKey()]' : 'Math.hypot(p.x,p.y)'};
+ ${mode === 'replaced' ? 'measure=p=>JSON.stringify(p).length;' : ''}
+ declare function readKey():keyof Point;
+ function run(row:Row){return ${mode === 'identity' ? 'JSON.stringify(measure(row))' : 'measure(row)'}+row.detailsText}
+ declare function sink(p:Point):void;export function dump(other:Point){sink(other)}
+ const item:Row={x:3,y:4,detailsText:"ok"};export const output=run(...[item] as const)
+ `
+		);
+		await compile([file], config, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/projection.js'), 'utf8');
+		if (mode === 'local') {
+			assert.doesNotMatch(js, /\.detailsText/, js);
+			const mod = await import(
+				'data:text/javascript;base64,' +
+					Buffer.from(js).toString('base64')
+			);
+			assert.equal(mod.output, '5ok');
+		} else assert.match(js, /\.detailsText/, mode + js);
+	}
+});
