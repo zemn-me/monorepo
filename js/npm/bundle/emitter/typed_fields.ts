@@ -2176,6 +2176,25 @@ export function typedFields(
 		}
 		for (const site of sites.keys()) loopIndices.add(site);
 	}
+	// JSON encodes a vector by index. Its elements have no named
+	// properties whose spelling could vary between snapshots.
+	function comparisonValue(type: Type): boolean {
+		function scalar(t: Type) {
+			return !!(
+				t.flags &
+				(TypeFlags.NumberLike |
+					TypeFlags.StringLike |
+					TypeFlags.BooleanLike)
+			);
+		}
+		if (scalar(type)) return true;
+		if (
+			!type.isTypeReference() ||
+			(!checker.isTupleType(type) && !checker.isArrayType(type))
+		)
+			return false;
+		return checker.getTypeArguments(type).every(scalar);
+	}
 	// Follow the serialized value through local bindings in both directions.
 	// Equality is invariant under a consistent key permutation if the only
 	// producers are this call and sentinels outside the JSON output range.
@@ -2990,11 +3009,8 @@ export function typedFields(
 								.some(
 									p =>
 										!identify(p) ||
-										!(
-											checker.getTypeOfSymbol(p).flags &
-											(TypeFlags.NumberLike |
-												TypeFlags.StringLike |
-												TypeFlags.BooleanLike)
+										!comparisonValue(
+											checker.getTypeOfSymbol(p)
 										)
 								)
 						)

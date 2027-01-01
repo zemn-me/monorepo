@@ -2264,6 +2264,46 @@ export const result=[frame(1),frame(1),frame(2)];
 	]);
 });
 
+test('comparison keys preserve equality across scalar vectors and reject nested wire values', async () => {
+	const path = join(dir, 'vectors.ts');
+	writeFileSync(
+		path,
+		`
+interface View { cameraPosition:readonly [number,number]; pixelData:readonly number[] }
+interface Nested { samples:readonly {publicComponent:number}[] }
+function track(){
+ let prior="";
+ return (x:number,y:number)=>{
+ const view:View={cameraPosition:[x,0],pixelData:[y]};
+ const nested:Nested={samples:[{publicComponent:x}]};
+ const next=JSON.stringify([view,nested]);
+ const changed=next!==prior;
+ prior=next;
+ return changed;
+ };
+}
+const tick=track();
+const publicView={cameraPosition:[1,0],pixelData:[2]};
+export const result=[tick(1,2),tick(1,2),tick(2,2),tick(2,3),JSON.stringify(publicView)];
+`
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/vectors.js'), 'utf8');
+	assert.equal(js.match(/cameraPosition/g)?.length, 1, js);
+	assert.equal(js.match(/pixelData/g)?.length, 1, js);
+	assert.match(js, /publicComponent/);
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.deepEqual(mod.result, [
+		true,
+		false,
+		true,
+		true,
+		'{"cameraPosition":[1,0],"pixelData":[2]}',
+	]);
+});
+
 test('rest implementations and forwarded methods prove receiver independence without hiding this', async () => {
 	const path = join(dir, 'method-alias.ts');
 	writeFileSync(
