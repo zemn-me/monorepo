@@ -6614,3 +6614,239 @@ test('optional factory alternatives share a typed spread layout unless their own
 			assert.doesNotMatch(js, /verticalOffset:|hasOwnProperty/);
 	}
 });
+test('private schema transforms can write directly to a spread without renaming the input', async () => {
+	const decl = join(dir, 'schema.d.ts'),
+		file = join(dir, 'transform.ts');
+	for (const mode of ['closed', 'observed', 'different', 'optional']) {
+		const lib = mode === 'different' ? 'other' : 'zod';
+		writeFileSync(
+			decl,
+			`declare module '${lib}' {export const z:{object(shape:unknown):{transform<T>(f:(data:{weight:number,unit?:string})=>T):{parse(data:unknown):T}}}}`
+		);
+		writeFileSync(
+			file,
+			`
+ import {z as schema} from '${lib}';
+ type Entry={weight:number,unit?:string,valid:boolean};
+ const reader=schema.object({weight:Number,unit:String}).transform(m=>({...m,weight:m.weight+2}));
+ ${mode === 'observed' ? 'export function raw(){return JSON.stringify(reader.parse({weight:1}))}' : ''}
+ function unpack(input:unknown):Entry{return {...reader.parse(input),valid:true}}
+ const fallback:Entry={weight:0,valid:false};
+ export function read(input:unknown){const result=input?unpack(input):fallback;return [result.weight,result.unit,result.valid]}
+ `
+		);
+		await compile([file, decl], config, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/transform.js'), 'utf8');
+		if (mode === 'closed') {
+			assert.doesNotMatch(js, /hasOwnProperty/);
+			assert.match(js, /\b[a-z]: m\.weight \+ 2/);
+		}
+		if (mode === 'different') assert.match(js, /weight: m.weight/);
+		const body = js.replace(
+			/import .*?;/,
+			'const schema={object:()=>({transform:fn=>({parse:fn})})};'
+		);
+		const mod = await import(
+			'data:text/javascript;base64,' +
+				Buffer.from(body).toString('base64')
+		);
+		assert.deepEqual(
+			mod.read(
+				mode === 'optional' ? { weight: 3 } : { weight: 3, unit: 'kg' }
+			),
+			[5, mode === 'optional' ? undefined : 'kg', true],
+			js
+		);
+		if (mode === 'observed') assert.equal(mod.raw(), '{"weight":3}');
+	}
+});
+test('explicit query aliases share the parser layout while default URL keys stay public', async () => {
+	const file = join(dir, 'query.ts'),
+		decl = join(dir, 'nuqs.d.ts');
+	for (const mode of ['closed', 'leak', 'other', 'setter', 'default']) {
+		const lib = mode === 'other' ? 'another' : 'nuqs';
+		writeFileSync(
+			decl,
+			`declare module '${lib}'{export function useQueryStates<T>(p:T,opts:unknown):[T,(value:T)=>void]}`
+		);
+		writeFileSync(
+			file,
+			`
+ import {useQueryStates as query} from '${lib}';
+ const config={internalAngle:10,publicHeight:20};
+ ${mode === 'leak' ? 'export const raw=JSON.stringify(config);' : ''}
+ export function render(){
+ const [state,set]=query(config,{urlKeys:{${mode === 'default' ? '' : 'internalAngle:"angle"'}}});
+ const next={...state,internalAngle:state.internalAngle+1};
+ set(next);
+ return ${mode === 'setter' ? 'set' : '[next.internalAngle,state.publicHeight]'};
+ }
+ `
+		);
+		await compile([file, decl], config, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/query.js'), 'utf8');
+		if (mode === 'closed') assert.doesNotMatch(js, /internalAngle/);
+		else assert.match(js, /internalAngle/);
+		assert.match(js, /publicHeight/);
+		const body = js.replace(
+			/import .*?;/,
+			'export let url;const query=(p,o)=>[p,v=>url=Object.fromEntries(Object.keys(p).map(k=>[o.urlKeys[k]??k,v[k]]))];'
+		);
+		const mod = await import(
+			'data:text/javascript;base64,' +
+				Buffer.from(body).toString('base64')
+		);
+		const result = mod.render();
+		if (mode !== 'setter') assert.deepEqual(result, [11, 20]);
+		assert.deepEqual(
+			mod.url,
+			{
+				[mode === 'default' ? 'internalAngle' : 'angle']: 11,
+				publicHeight: 20,
+			},
+			js
+		);
+	}
+});
+test('query aliases survive React state snapshots and ref updates', async () => {
+	const file = join(dir, 'queryrefs.ts'),
+		decl = join(dir, 'hooks.d.ts');
+	writeFileSync(
+		decl,
+		`
+declare module 'nuqs'{export function useQueryStates<T>(p:T,opts:unknown):[T,(value:T)=>void]}
+declare module 'react'{export function useState<T>(p:T):[T,(value:T)=>void];export function useRef<T>(p:T):{current:T};export function useCallback<T>(fn:T,deps:unknown[]):T}
+`
+	);
+	writeFileSync(
+		file,
+		`
+import {useQueryStates} from 'nuqs';
+import {useState,useRef,useCallback} from 'react';
+const flat={internalAngle:4,publicHeight:5};
+const params={internalAngle:flat.internalAngle,publicHeight:flat.publicHeight};
+export function render(){
+const [pose,setPose]=useQueryStates(params,{urlKeys:{internalAngle:'angle'}});
+const [camera,render]=useState(pose);
+const latest=useRef(pose);
+const save=useCallback((next:typeof flat)=>{setPose(next)},[setPose]);
+latest.current={...flat,internalAngle:camera.internalAngle+3};
+render(latest.current);
+save(latest.current);
+return latest.current.internalAngle;
+}
+`
+	);
+	await compile([file, decl], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/queryrefs.js'), 'utf8');
+	assert.doesNotMatch(js, /internalAngle/);
+	const body =
+		js.replace(/import .*?;/g, '') +
+		';export let url;const useQueryStates=(p,o)=>[p,v=>url=Object.fromEntries(Object.keys(p).map(k=>[o.urlKeys[k]??k,v[k]]))],useState=p=>[p,()=>{}],useRef=current=>({current}),useCallback=f=>f;';
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(body).toString('base64')
+	);
+	assert.equal(mod.render(), 7);
+	assert.deepEqual(mod.url, { angle: 7, publicHeight: 5 });
+});
+test('grouped arrays preserve element identity through Map.groupBy and Array.from pairs', async () => {
+	const file = join(dir, 'grouped.ts');
+	const cfg = join(dir, 'grouped.json');
+	writeFileSync(
+		cfg,
+		JSON.stringify({
+			compilerOptions: { module: 'preserve', types: [], lib: ['esnext'] },
+		})
+	);
+	for (const mode of ['closed', 'exposed', 'shadow', 'mutated', 'key']) {
+		writeFileSync(
+			file,
+			`
+${mode === 'shadow' ? 'function calc(Map:MapConstructor){' : 'function calc(){'}
+const rows=[{categoryName:"a",valueAmount:4},{categoryName:"a",valueAmount:2}];
+const groups=Map.groupBy(rows,row=>${mode === 'key' ? '({categoryLabel:row.categoryName})' : 'row.categoryName'});
+${mode === 'exposed' ? 'return JSON.stringify(groups.values().next().value);' : mode === 'mutated' ? 'groups.set("a",JSON.parse(\'[{"categoryName":"a","valueAmount":6}]\'));' : ''}
+return Array.from(groups,([bucket,list])=>({label:${mode === 'key' ? 'bucket.categoryLabel' : 'bucket'},items:list.map(row=>({...row,scaledAmount:row.valueAmount*2}))})).map(g=>[g.label,g.items.reduce((n,r)=>n+r.scaledAmount,0)]);
+}
+export const result=calc(${mode === 'shadow' ? 'Map' : ''});
+`
+		);
+		await compile([file], cfg, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/grouped.js'), 'utf8');
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		if (mode === 'exposed')
+			assert.equal(
+				mod.result,
+				'[{"categoryName":"a","valueAmount":4},{"categoryName":"a","valueAmount":2}]'
+			);
+		else
+			assert.deepEqual(
+				mod.result,
+				mode === 'key'
+					? [
+							['a', 8],
+							['a', 4],
+						]
+					: [['a', 12]],
+				js
+			);
+		if (mode === 'closed' || mode === 'key')
+			assert.doesNotMatch(
+				js,
+				/\.scaledAmount|\.valueAmount|\.categoryLabel/
+			);
+		if (mode === 'shadow' || mode === 'mutated')
+			assert.match(js, /\.valueAmount/);
+	}
+});
+test('renamed array members follow pushed rows through generic grouping and projection', async () => {
+	const file = join(dir, 'renamedarray.ts');
+	for (const mode of ['closed', 'serialized', 'foreign', 'alias', 'two']) {
+		writeFileSync(
+			file,
+			`
+ type Shelf={volumes:{totalPages:number;bookName:string}[]};
+ function groups<T>(rows:T[]){return [rows]}
+export const outside=groups(JSON.parse('[{"totalPages":11,"bookName":"outside"}]'));
+ function build(names:string[]):Shelf[]{
+  const parts=names.flatMap(bookName=>{
+   const chunks=[];
+   if(!bookName)return [];
+   chunks.push({bookName,totalPages:bookName.length});
+   ${mode === 'two' ? 'chunks.push({bookName,totalPages:1});' : ''}
+   ${mode === 'foreign' ? 'chunks.push(JSON.parse(\'{"bookName":"ok","totalPages":7}\'));' : ''}
+   ${mode === 'alias' ? 'const leaked=chunks;output=JSON.stringify(leaked);' : ''}
+   return chunks;
+  });
+  ${mode === 'serialized' ? 'output=JSON.stringify(parts);' : ''}
+  return groups(parts).map(group=>({volumes:group}));
+ }
+ export let output='';
+ export const names=build(['abc'])[0]!.volumes.map(entry=>[entry.bookName,entry.totalPages]);
+ `
+		);
+		await compile([file], config, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/renamedarray.js'), 'utf8');
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.deepEqual(
+			mod.names,
+			[
+				['abc', 3],
+				...(mode === 'two'
+					? [['abc', 1]]
+					: mode === 'foreign'
+						? [['ok', 7]]
+						: []),
+			],
+			js
+		);
+		if (mode === 'serialized' || mode === 'alias')
+			assert.equal(mod.output, '[{"bookName":"abc","totalPages":3}]');
+		if (mode === 'closed' || mode === 'two')
+			assert.doesNotMatch(js, /\.totalPages|\.bookName/);
+	}
+});

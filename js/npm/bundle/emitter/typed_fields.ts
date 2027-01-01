@@ -89,6 +89,7 @@ import {
 	recordGraph,
 	routeExport,
 	shorterName,
+	standardConstructor,
 } from './records.js';
 
 type Key = Identifier | StringLiteral;
@@ -2337,9 +2338,91 @@ export function typedFields(
 			pending.set(site, queue);
 		}
 	}
+	// An evolving array initially contextually types push arguments as
+	// any. Recover every literal before TS collapses identical row shapes.
+	// No intermediate alias or foreign insertion can supply another layout.
+	const localBatches = new Map<
+		ObjectLiteralExpression,
+		Set<ObjectLiteralExpression>
+	>();
+	function pushedRows(site: ObjectLiteralExpression) {
+		if (localBatches.has(site)) return localBatches.get(site);
+		const call = site.parent;
+		if (
+			!isCallExpression(call) ||
+			!isPropertyAccessExpression(call.expression) ||
+			!isIdentifier(call.expression.expression)
+		)
+			return;
+		const d = single(call.expression.expression);
+		if (
+			!d ||
+			!isVariableDeclaration(d) ||
+			d.type ||
+			!isIdentifier(d.name) ||
+			!(d.parent.flags & NodeFlags.Const) ||
+			!d.initializer ||
+			!isArrayLiteralExpression(d.initializer) ||
+			d.initializer.elements.length ||
+			!isVariableStatement(d.parent.parent) ||
+			d.parent.parent.modifiers?.length ||
+			d.parent.parent.parent.kind === SyntaxKind.SourceFile
+		)
+			return;
+		const rows = new Set<ObjectLiteralExpression>();
+		let returns = 0;
+		if (
+			!onlyUses(d.name, id => {
+				const p = id.parent;
+				if (isReturnStatement(p)) {
+					returns++;
+					return true;
+				}
+				if (
+					!isPropertyAccessExpression(p) ||
+					p.expression !== id ||
+					p.name.text !== 'push' ||
+					!isCallExpression(p.parent) ||
+					p.parent.expression !== p
+				)
+					return false;
+				const method = checker
+					.getResolvedSignature(p.parent)
+					.declaration?.resolve();
+				if (
+					!method ||
+					!isInterfaceDeclaration(method.parent) ||
+					method.parent.name.text !== 'Array' ||
+					!/lib\..*\.d\.ts$/.test(method.getSourceFile().fileName)
+				)
+					return false;
+				for (const arg of p.parent.arguments) {
+					if (
+						!isObjectLiteralExpression(arg) ||
+						!arg.properties.every(
+							prop =>
+								isShorthandPropertyAssignment(prop) ||
+								(isPropertyAssignment(prop) &&
+									isIdentifier(prop.name) &&
+									!infersName(prop.name))
+						)
+					)
+						return false;
+					rows.add(arg);
+				}
+				return true;
+			}) ||
+			returns !== 1 ||
+			!rows.has(site)
+		)
+			return;
+		for (const row of rows) localBatches.set(row, rows);
+		return rows;
+	}
 	function compatible(site: ObjectLiteralExpression, field: Field) {
 		const context = checker.getContextualType(site);
 		if (!context || property(context, field.key) === field) return true;
+		if (context.flags & TypeFlags.Any) return !!pushedRows(site);
 		// In a generic callback the checker can infer the contextual
 		// property from the literal itself. That is the same producer.
 		const ds = checker.getPropertyOfType(context, field.key)?.declarations;
@@ -2527,6 +2610,8 @@ export function typedFields(
 					dest.sites.add(site.name);
 					dest.writes++;
 					reserve(dest, checker.getTypeAtLocation(site.parent));
+					for (const row of localBatches.get(site.parent) ?? [])
+						adopt(checker.getTypeAtLocation(row), target);
 					// A later override hides the original declaration from
 					// the checker. Both keys must still collide at runtime,
 					// otherwise the spread retains a stale, observable key.
@@ -2614,11 +2699,23 @@ export function typedFields(
 						continue;
 					}
 					if (!keys.has(k.text)) continue;
-					if (isShorthandPropertyAssignment(p)) {
+					// A renamed member has the same producer as its shorthand
+					// counterpart, even through a generic projection.
+					if (
+						isShorthandPropertyAssignment(p) ||
+						(isPropertyAssignment(p) && isIdentifier(p.initializer))
+					) {
 						const slot = checker.getPropertyOfType(t, k.text);
 						const member = slot && singleMember(slot);
 						if (member)
-							adopt(checker.getTypeAtLocation(p.name), member);
+							adopt(
+								checker.getTypeAtLocation(
+									isPropertyAssignment(p)
+										? p.initializer
+										: p.name
+								),
+								member
+							);
 					}
 					// map can infer a wider object than the declared output
 					// row. Inspect both branches before TypeScript collapses
@@ -4023,6 +4120,26 @@ export function typedFields(
 						node.forEachChild(references);
 						return;
 					}
+				}
+				// A parameter can be typed as MapConstructor yet observe the
+				// input rows. The group selector is the second argument.
+				if (
+					decl &&
+					isInterfaceDeclaration(decl.parent) &&
+					decl.parent.name.text === 'MapConstructor' &&
+					isPropertyAccessExpression(node.expression) &&
+					node.expression.name.text === 'groupBy'
+				) {
+					const binding = node.expression.expression,
+						items = node.arguments?.[0],
+						selector = node.arguments?.[1];
+					if (
+						items &&
+						(!standardConstructor(binding, 'Map', checker) ||
+							!selector ||
+							!isArrowFunction(selector))
+					)
+						protectArgument(items);
 				}
 				const collection =
 					(/[/\\]immutable[/\\]/.test(path) &&
@@ -5561,6 +5678,121 @@ export function typedFields(
 
 	const names = new Map<Key, string>();
 	const edits = new Map<SourceFile, Edit[]>();
+	// A private Zod transform can produce the destination layout directly.
+	// The schema keys and the callback input are still public. Only accept
+	// one immediate parse spread so another consumer cannot see changed keys.
+	function transformedSpread(expr: Node, changes: Field[]) {
+		if (
+			!isCallExpression(expr) ||
+			!isPropertyAccessExpression(expr.expression) ||
+			expr.expression.name.text !== 'parse' ||
+			!isIdentifier(expr.expression.expression)
+		)
+			return false;
+		const ref = expr.expression.expression;
+		const d = single(ref);
+		if (
+			!d ||
+			!isVariableDeclaration(d) ||
+			!isIdentifier(d.name) ||
+			d.type ||
+			!(d.parent.flags & NodeFlags.Const) ||
+			!isVariableStatement(d.parent.parent) ||
+			d.parent.parent.modifiers?.length ||
+			!d.initializer ||
+			!isCallExpression(d.initializer)
+		)
+			return false;
+		const transform = d.initializer,
+			prop = transform.expression,
+			cb = transform.arguments[0];
+		if (
+			!isPropertyAccessExpression(prop) ||
+			prop.name.text !== 'transform' ||
+			!isCallExpression(prop.expression) ||
+			transform.arguments.length !== 1 ||
+			!cb ||
+			!isArrowFunction(cb) ||
+			cb.modifiers?.length ||
+			cb.type ||
+			cb.parameters.length !== 1
+		)
+			return false;
+		const create = prop.expression.expression;
+		if (
+			!isPropertyAccessExpression(create) ||
+			create.name.text !== 'object' ||
+			!isIdentifier(create.expression)
+		)
+			return false;
+		const imported = single(create.expression);
+		if (
+			!imported ||
+			!isImportSpecifier(imported) ||
+			(imported.propertyName ?? imported.name).text !== 'z'
+		)
+			return false;
+		const stmt = imported.parent.parent.parent;
+		if (
+			!isImportDeclaration(stmt) ||
+			!isStringLiteral(stmt.moduleSpecifier) ||
+			stmt.moduleSpecifier.text !== 'zod' ||
+			!onlyUses(d.name, id => id === ref)
+		)
+			return false;
+		let row = cb.body;
+		while (isParenthesizedExpression(row)) row = row.expression;
+		if (!isObjectLiteralExpression(row)) return false;
+		const overrides = new Map<string, Identifier>();
+		let input: Identifier | undefined;
+		for (const p of row.properties) {
+			if (
+				isSpreadAssignment(p) &&
+				p === row.properties[0] &&
+				isIdentifier(p.expression) &&
+				single(p.expression) === cb.parameters[0]
+			) {
+				input = p.expression;
+				continue;
+			}
+			if (
+				!isPropertyAssignment(p) ||
+				!isIdentifier(p.name) ||
+				overrides.has(p.name.text) ||
+				p.name.text === '__proto__' ||
+				infersName(p.name)
+			)
+				return false;
+			overrides.set(p.name.text, p.name);
+		}
+		if (
+			changes.some(
+				f =>
+					f.key === 'then' ||
+					!overrides.has(f.key) ||
+					overrides.has(f.short!) ||
+					names.has(overrides.get(f.key)!)
+			)
+		)
+			return false;
+		if (input) {
+			// Exclude overwritten input fields from the spread. Object rest keeps
+			// optional presence, unmodified keys and enumerable symbols intact.
+			const src = input.getSourceFile(),
+				out = edits.get(src) ?? [];
+			const omit = changes.map(({ key }, i) => key + ':_' + i).join(',');
+			const v = input.getText(src);
+			out.push([
+				input.getStart(src),
+				input.end,
+				'(({' + omit + ',...rest}:typeof ' + v + ')=>rest)(' + v + ')',
+			]);
+			edits.set(src, out);
+		}
+		for (const f of changes) names.set(overrides.get(f.key)!, f.short!);
+		return true;
+	}
+
 	function rebuild() {
 		for (const group of families)
 			if ([...group].some(f => !f.short))
@@ -5578,7 +5810,7 @@ export function typedFields(
 						checker.getPropertyOfType(t, f.key)) &&
 					!property(t, f.key)
 			);
-			if (!changes.length) continue;
+			if (!changes.length || transformedSpread(expr, changes)) continue;
 			const src = expr.getSourceFile();
 			const out = edits.get(src) ?? [];
 			// Copy before moving keys so getters run once in spread order. Preserve

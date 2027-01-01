@@ -323,26 +323,31 @@ function fieldReadPosition(access: Node, nested = true) {
 		return true;
 }
 
+export function standardConstructor(
+	node: Node,
+	name: string,
+	checker: Checker
+) {
+	if (!isIdentifier(node) || node.text !== name) return false;
+	const ds = checker.getSymbolAtLocation(node)?.declarations;
+	return (
+		!!ds?.length &&
+		ds.every(d =>
+			/lib\..*\.d\.ts$/.test(d.resolve()?.getSourceFile().fileName ?? '')
+		)
+	);
+}
+
 // Only a native zero-argument or numeric-length construction starts
 // without element producers. An alias can implement ArrayConstructor.
 export function emptyArrayConstruction(
 	node: CallExpression | NewExpression,
 	checker: Checker
 ) {
-	if (!isIdentifier(node.expression) || node.expression.text !== 'Array')
-		return false;
 	const args = node.arguments;
 	if (args?.length && (args.length !== 1 || !isNumericLiteral(args[0]!)))
 		return false;
-	const declarations = checker.getSymbolAtLocation(
-		node.expression
-	)?.declarations;
-	return (
-		!!declarations?.length &&
-		declarations.every(d =>
-			/lib\..*\.d\.ts$/.test(d.resolve()?.getSourceFile().fileName ?? '')
-		)
-	);
+	return standardConstructor(node.expression, 'Array', checker);
 }
 
 // Compare the emitted bytes at every use, including the extra binding
@@ -1112,6 +1117,18 @@ export function recordGraph(
 		}
 		return g;
 	}
+	function nativeMap(source: Node) {
+		const symbol = checker.getTypeAtLocation(source).getSymbol();
+		return (
+			symbol &&
+			/^(Readonly)?Map$/.test(symbol.name) &&
+			symbol.declarations?.some(d =>
+				/lib\..*\.d\.ts$/.test(
+					d.resolve()?.getSourceFile().fileName ?? ''
+				)
+			)
+		);
+	}
 	function mapEntry(pair: Group, map: Group) {
 		member(pair, 0).join(member(map, mapKey));
 		member(pair, 1).join(member(map, mapValue));
@@ -1401,19 +1418,7 @@ export function recordGraph(
 				const source = collection(node.expression);
 				// Direct Map iteration yields [key,value], not a homogeneous
 				// array. Keep both element layouts distinct through destructuring.
-				const symbol = checker
-					.getTypeAtLocation(node.expression)
-					.getSymbol();
-				if (
-					symbol &&
-					/^(Readonly)?Map$/.test(symbol.name) &&
-					symbol.declarations?.some(d =>
-						/lib\..*\.d\.ts$/.test(
-							d.resolve()?.getSourceFile().fileName ?? ''
-						)
-					)
-				)
-					mapEntry(item, source);
+				if (nativeMap(node.expression)) mapEntry(item, source);
 				else item.join(element(source));
 			}
 		}
@@ -1522,6 +1527,21 @@ export function recordGraph(
 			) {
 				collection(expression);
 				collection(callback);
+			}
+			// Group keys are callback results, while each bucket contains
+			// references to the original rows. The callback receives no map.
+			if (
+				name.text === 'groupBy' &&
+				callback &&
+				isArray(callback) &&
+				node.arguments.length === 2 &&
+				isArrowFunction(node.arguments[1]!) &&
+				intrinsic(node, /^MapConstructor$/) &&
+				standardConstructor(expression, 'Map', checker)
+			) {
+				const key = node.arguments[1]!;
+				methods.set(node, key);
+				callbacks.add(key);
 			}
 			// Array.from either copies references or supplies a row and
 			// index to its mapper. An iterable can have unknown producers
@@ -2011,6 +2031,158 @@ export function recordGraph(
 			}
 		}
 	}
+	// nuqs uses a parser key as the URL parameter unless urlKeys
+	// explicitly replaces it. The parser, alias table, returned state
+	// and setter payloads must agree, including partial updates.
+	const urlAliases = new Map<Group, Set<string>>();
+	if (remix) {
+		const hooks = new Set<Node>(),
+			names = new Set<string>();
+		for (const source of sources)
+			for (const s of source.statements) {
+				if (
+					!isImportDeclaration(s) ||
+					!isStringLiteral(s.moduleSpecifier) ||
+					s.moduleSpecifier.text !== 'nuqs'
+				)
+					continue;
+				const imports = s.importClause?.namedBindings;
+				if (imports && isNamedImports(imports))
+					for (const item of imports.elements)
+						if (
+							(item.propertyName ?? item.name).text ===
+							'useQueryStates'
+						) {
+							hooks.add(item);
+							names.add(item.name.text);
+						}
+			}
+		for (const call of calls) {
+			const fn = call.expression;
+			if (
+				!isIdentifier(fn) ||
+				!names.has(fn.text) ||
+				call.arguments.length !== 2
+			)
+				continue;
+			const d = checker.getSymbolAtLocation(fn)?.declarations;
+			if (d?.length !== 1 || !hooks.has(d[0]!.resolve()!)) continue;
+			const decl = call.parent;
+			if (
+				!isVariableDeclaration(decl) ||
+				decl.initializer !== call ||
+				!(decl.parent.flags & NodeFlags.Const) ||
+				!isArrayBindingPattern(decl.name) ||
+				decl.name.elements.length !== 2 ||
+				!decl.name.elements.every(
+					e =>
+						isBindingElement(e) &&
+						e.name &&
+						isIdentifier(e.name) &&
+						slots.has(e) &&
+						!e.initializer &&
+						!e.dotDotDotToken
+				)
+			)
+				continue;
+			const [schema, opts] = call.arguments;
+			if (
+				!schema ||
+				!opts ||
+				!isObjectLiteralExpression(opts) ||
+				opts.properties.length !== 1
+			)
+				continue;
+			const prop = opts.properties[0]!;
+			if (
+				!isPropertyAssignment(prop) ||
+				!isIdentifier(prop.name) ||
+				prop.name.text !== 'urlKeys' ||
+				!isObjectLiteralExpression(prop.initializer)
+			)
+				continue;
+			const aliases = prop.initializer;
+			const parser = isIdentifier(schema) ? targets.get(schema) : schema;
+			const row =
+				parser &&
+				isVariableDeclaration(parser) &&
+				parser.parent.flags & NodeFlags.Const
+					? parser.initializer
+					: parser;
+			if (
+				!row ||
+				!isObjectLiteralExpression(row) ||
+				!slots.has(row) ||
+				!slots.has(aliases)
+			)
+				continue;
+			const keys = new Set<string>();
+			for (const p of row.properties) {
+				if (isPropertyAssignment(p) && isIdentifier(p.name))
+					keys.add(p.name.text);
+			}
+			if (keys.size !== row.properties.length) continue;
+			const eligible = new Set<string>();
+			if (
+				!aliases.properties.every(p => {
+					if (
+						!isPropertyAssignment(p) ||
+						!isIdentifier(p.name) ||
+						!isStringLiteral(p.initializer) ||
+						!p.initializer.text ||
+						!keys.has(p.name.text)
+					)
+						return false;
+					eligible.add(p.name.text);
+					return true;
+				}) ||
+				!eligible.size
+			)
+				continue;
+			const setter = decl.name.elements[1]!;
+			if (exposed.has(setter) || unsafe.has(call.getSourceFile()))
+				continue;
+			const updates: Node[] = [];
+			let ok = true;
+			for (const [id, target] of targets) {
+				if (target !== setter || dependencies.has(id.parent)) continue;
+				const use = id.parent;
+				if (
+					!isCallExpression(use) ||
+					use.expression !== id ||
+					use.arguments.length !== 1 ||
+					isSpreadElement(use.arguments[0]!)
+				) {
+					ok = false;
+					break;
+				}
+				const update = use.arguments[0]!;
+				const t = checker.getNonNullableType(
+					checker.getTypeAtLocation(update)
+				);
+				if (
+					!(t.flags & TypeFlags.Object) ||
+					checker.getSignaturesOfType(t, SignatureKind.Call).length
+				) {
+					ok = false;
+					break;
+				}
+				updates.push(update);
+			}
+			if (!ok) continue;
+			const cell = member(slot(call), 0);
+			// Redirect just the inner alias map. The options object and
+			// parser values themselves remain library-owned.
+			const edge = inputs.findIndex(([, value]) => value === aliases);
+			if (edge < 0) continue;
+			inputs.splice(edge, 1);
+			inputs.push([cell, schema], [cell, aliases]);
+			for (const value of updates) inputs.push([cell, value]);
+			for (const key of keys) member(cell, key).root.open = true;
+			urlAliases.set(cell, eligible);
+		}
+	}
+
 	// A React setter writes the next render's value. Only connect the
 	// cell after checking all setter references. An inline functional
 	// update consumes that same cell and returns its replacement.
@@ -2054,7 +2226,12 @@ export function recordGraph(
 					}
 					if (isObjectLiteralExpression(v) || placeholder(v))
 						return true;
-					if (!isCallExpression(v)) return false;
+					if (
+						!isCallExpression(v) &&
+						!isIdentifier(v) &&
+						!isPropertyAccessExpression(v)
+					)
+						return false;
 					const type = checker.getNonNullableType(
 						checker.getTypeAtLocation(v)
 					);
@@ -2855,12 +3032,32 @@ export function recordGraph(
 		if (!fn) continue;
 		const method = call.expression.name.text;
 		const source =
-			method === 'from' ? call.arguments[0]! : call.expression.expression;
+			method === 'from' || method === 'groupBy'
+				? call.arguments[0]!
+				: call.expression.expression;
 		const array =
 			method !== 'from' || isArray(source)
 				? collection(source)
 				: undefined;
-		const row = array && element(array);
+		let row = array && element(array);
+		if (
+			method === 'from' &&
+			!row &&
+			nativeMap(source) &&
+			standardConstructor(call.expression.expression, 'Array', checker)
+		) {
+			row = new Group();
+			mapEntry(row, collection(source));
+		}
+		if (method === 'groupBy' && row) {
+			fn.params[0]?.join(row);
+			for (const extra of fn.params.slice(1)) extra.root.open = true;
+			const map = new Group();
+			member(map, mapKey).join(fn.result);
+			element(member(map, mapValue), true).join(row);
+			uses.set(call, map);
+			continue;
+		}
 		if (array && row && (method === 'reduce' || method === 'reduceRight')) {
 			// Every return feeds the next accumulator. With no seed,
 			// even a one-element input can be the entire result.
@@ -3125,16 +3322,8 @@ export function recordGraph(
 				observesIdentity(receiver) ||
 				(isCallExpression(p) &&
 					p.arguments[0] === receiver &&
-					isIdentifier(p.expression) &&
-					p.expression.text === 'Boolean' &&
 					intrinsic(p, /^BooleanConstructor$/) &&
-					checker
-						.getSymbolAtLocation(p.expression)
-						?.declarations?.every(d =>
-							/lib\..*\.d\.ts$/.test(
-								d.resolve()?.getSourceFile().fileName ?? ''
-							)
-						))
+					standardConstructor(p.expression, 'Boolean', checker))
 			) {
 				uses.delete(expr);
 				continue;
@@ -3826,6 +4015,20 @@ export function recordGraph(
 		}
 	}
 	const reserved = new Map<Group, Set<string>>();
+	for (const [cell, eligible] of urlAliases) {
+		const g = cell.root;
+		const keep = reserved.get(g) ?? new Set<string>();
+		for (const obj of g.objects)
+			for (const p of obj.properties)
+				if (
+					!isSpreadAssignment(p) &&
+					p.name &&
+					(isIdentifier(p.name) || isStringLiteral(p.name)) &&
+					!eligible.has(p.name.text)
+				)
+					keep.add(p.name.text);
+		reserved.set(g, keep);
+	}
 	for (const [owner, keys] of bounded) {
 		const names = reserved.get(owner.root) ?? new Set<string>();
 		for (const key of keys) names.add(key);
