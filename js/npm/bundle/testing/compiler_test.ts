@@ -5103,3 +5103,27 @@ ${other}`
 		if (other) assert.equal(mod.callback({ longInput: 5 }), 5);
 	}
 });
+test('optional indexed reads keep inferred Array.from rows linked through the container', async () => {
+	const path = join(dir, 'optional.ts');
+	writeFileSync(
+		path,
+		`
+function labels(enabled:boolean,index:number){
+const table=enabled?{columns:Array.from({length:2},(_,i)=>({shortLabel:i,extendedLabel:i+10}))}:undefined;
+return [table?.columns[index]?.shortLabel??-1,table?.columns[index+1]?.extendedLabel??-2];
+}
+export const result=[labels(true,0),labels(true,1),labels(false,0)];
+`
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/optional.js'), 'utf8');
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.deepEqual(mod.result, [
+		[0, 11],
+		[1, -2],
+		[-1, -2],
+	]);
+	assert.doesNotMatch(js, /shortLabel|extendedLabel/);
+});

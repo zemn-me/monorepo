@@ -953,7 +953,11 @@ export function recordGraph(
 	// Object.assign returns an intersection. The tuple constituent still
 	// owns numeric positions even when the other constituent adds fields.
 	function hasArrayStorage(node: Node) {
-		const type = checker.getTypeAtLocation(node);
+		// Optional chaining adds undefined to the receiver. Only a present
+		// receiver can supply a row to the numeric access.
+		const type = checker.getNonNullableType(
+			checker.getTypeAtLocation(node)
+		);
 		return (
 			checker.isArrayType(type) ||
 			checker.isTupleType(type) ||
