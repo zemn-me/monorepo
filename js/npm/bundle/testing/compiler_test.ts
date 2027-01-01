@@ -6001,3 +6001,32 @@ ${mode === 'unknown' ? 'export function get(key:keyof typeof table){return selec
 		if (mode === 'spread') assert.equal(mod.extra, 10);
 	}
 });
+test('flattened records track scalar and nested producers through copies and reflected rows', async () => {
+	const path = join(dir, 'flatten.ts');
+	for (const reflected of [false, true]) {
+		writeFileSync(
+			path,
+			`
+const grid=[1,2].map(i=>Array.from({length:2},(_,j)=>({columnValue:i+j})));
+const direct={columnValue:8};
+const mixed=[direct,grid[0]!,[[{columnValue:11}]]].flat(2);
+const rows=grid.flat();
+export const total=rows.reduce((n,row)=>n+row.columnValue,0)+mixed[0]!.columnValue+mixed.at(-1)!.columnValue;
+export const kept=grid.flat(0)[1]![0]!.columnValue;
+${reflected ? 'export const payload=JSON.stringify(mixed)' : ''}`
+		);
+		await compile([path], config, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/flatten.js'), 'utf8');
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.equal(mod.total, 27);
+		assert.equal(mod.kept, 2);
+		if (reflected)
+			assert.deepEqual(
+				JSON.parse(mod.payload),
+				[8, 1, 2, 11].map(columnValue => ({ columnValue }))
+			);
+		assert.equal(js.includes('columnValue'), reflected, js);
+	}
+});

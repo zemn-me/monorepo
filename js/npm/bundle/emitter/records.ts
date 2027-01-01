@@ -82,6 +82,8 @@ class Group {
 	valuesObserved = false;
 	reactRef = false;
 	arrayLiteral = false;
+	flattenedRow = false;
+	consumedElements = false;
 	// A mixed array can contain both records and literal primitives.
 	// Leave lookups on boxed primitives (including string.length) intact.
 	primitives = 0;
@@ -103,6 +105,8 @@ class Group {
 		a.valuesObserved ||= b.valuesObserved;
 		a.reactRef ||= b.reactRef;
 		a.arrayLiteral ||= b.arrayLiteral;
+		a.flattenedRow ||= b.flattenedRow;
+		a.consumedElements ||= b.consumedElements;
 		a.primitives |= b.primitives;
 		for (const obj of b.objects) a.objects.push(obj);
 		b.objects = [];
@@ -964,10 +968,15 @@ export function recordGraph(
 	const copies: Group[][] = [];
 	const attached = new Set<ObjectLiteralExpression>();
 	const methods = new Map<CallExpression, Node>();
+	const flattened = new Set<Group>();
 	const callbacks = new Set<Node>();
 	const inline = new Set<Node>();
 
-	function element(array: Group) {
+	// Allocating or filling an array does not invoke Symbol.iterator on
+	// other members of a mixed collection. Keep iteration guards on
+	// actual consumers even if an alias also contributes a producer.
+	function element(array: Group, producer = false) {
+		if (!producer) array.root.consumedElements = true;
 		let g = elements.get(array);
 		if (!g) {
 			g = new Group();
@@ -1181,13 +1190,13 @@ export function recordGraph(
 				!node.elements.some(isSpreadElement) &&
 				(dependencies.has(node) ||
 					checker.isTupleType(checker.getTypeAtLocation(node)));
-			if (!tuple) element(array);
+			if (!tuple) element(array, true);
 			for (const [index, item] of node.elements.entries()) {
 				if (isSpreadElement(item))
 					inputs.push([array, item.expression]);
 				else
 					inputs.push([
-						tuple ? member(array, index) : element(array),
+						tuple ? member(array, index) : element(array, true),
 						item,
 					]);
 			}
@@ -1370,6 +1379,29 @@ export function recordGraph(
 				member(element(slot(node)), 1).join(
 					element(collection(expression))
 				);
+			// flat copies references. Mixed inputs can contribute a row at
+			// any level up to the requested depth. Join all such rows even
+			// if an assertion hid the scalar alternative from the checker.
+			if (
+				remix &&
+				name.text === 'flat' &&
+				node.arguments.length <= 1 &&
+				(!callback || isNumericLiteral(callback)) &&
+				intrinsic(node, /^(Readonly)?Array$/) &&
+				isArray(expression)
+			) {
+				const depth = callback ? Number(callback.text) : 1;
+				const result = element(slot(node));
+				const row = element(collection(expression));
+				result.join(row);
+				// An element can be either a scalar record or another
+				// array. Follow only existing array and tuple edges.
+				if (depth >= 1) {
+					row.root.arrayLiteral = true;
+					row.root.flattenedRow = true;
+					flattened.add(row);
+				}
+			}
 			// Model only intrinsic operations on arrays. Copying the array
 			// preserves element identity. Insertion adds producers, and the
 			// result of splice is another array of the original elements.
@@ -2626,7 +2658,7 @@ export function recordGraph(
 			}
 		} else if (method === 'map' || method === 'from') {
 			const result = new Group();
-			element(result).join(fn.result);
+			element(result, true).join(fn.result);
 			uses.set(call, result);
 		} else if (array && (method === 'filter' || method === 'sort'))
 			uses.set(call, array);
@@ -3263,7 +3295,8 @@ export function recordGraph(
 				// Iteration over a Map yields [key, value] pairs, whereas
 				// map.values() has its own independent element slot.
 				if (
-					(root.objects.some(obj => !attached.has(obj)) ||
+					(((!root.flattenedRow || root.consumedElements) &&
+						root.objects.some(obj => !attached.has(obj))) ||
 						byParent.get(root)?.has(mapValue)) &&
 					!root.open
 				) {
@@ -3273,6 +3306,23 @@ export function recordGraph(
 				if (root.open && !items.root.open) {
 					items.root.open = true;
 					changed = true;
+				}
+			}
+			// After alias unification, include nested rows in the result.
+			// Repeating to convergence safely covers arbitrary depths
+			// without ever treating a scalar record as an iterable.
+			for (const row of flattened) {
+				const root = row.root;
+				const nested = byRoot.get(root);
+				if (nested && nested.root !== root) {
+					row.join(nested);
+					changed = true;
+				}
+				for (const [index, item] of byParent.get(root) ?? []) {
+					if (typeof index === 'number' && row.root !== item.root) {
+						row.join(item);
+						changed = true;
+					}
 				}
 			}
 			if (!changed)
