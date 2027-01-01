@@ -11294,3 +11294,30 @@ test('a callable alternative keeps optional array entries paired with their data
 			assert.equal(mod.foreign('{"x":1,"y":2,"privateHint":true}'), true);
 	}
 });
+test('inferred callback names survive a profitable rename and short fields avoid wrapper overhead', async () => {
+	const f = join(dir, 'callback.ts');
+	for (const mode of ['many', 'few', 'shadow']) {
+		writeFileSync(
+			f,
+			`
+ interface Handler {deferredConfiguration:()=>number}
+ function run(obj:Handler){
+ const f=obj.deferredConfiguration;
+ return [f.name,f(),${mode === 'few' ? '42' : 'obj.deferredConfiguration()+obj.deferredConfiguration()+obj.deferredConfiguration()'}]
+ }
+ ${mode === 'shadow' ? 'const Object=0;' : ''}
+ export const out=run({deferredConfiguration:()=>14})
+ `
+		);
+		await compile([f], config, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/callback.js'), 'utf8');
+		if (mode === 'many') {
+			assert.doesNotMatch(js, /\.deferredConfiguration/, js);
+			assert.match(js, /defineProperty/, js);
+		} else assert.doesNotMatch(js, /defineProperty/, js);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.deepEqual(mod.out, ['deferredConfiguration', 14, 42]);
+	}
+});

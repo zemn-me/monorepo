@@ -8525,6 +8525,55 @@ export function typedFields(
 			isClassExpression(v)
 		);
 	}
+	// A callback can outlive the record and expose its inferred name.
+	// Preserve its own name descriptor when enough actual runtime reads
+	// pay for the definition. A fresh arrow already has a configurable,
+	// non-enumerable, non-writable name, so only its value changes.
+	const namedCallbacks = new Map<Field, Expression>();
+	function preserveCallbackName(
+		field: Field,
+		sites: Set<Key>,
+		short: string
+	) {
+		let callback: Expression | undefined;
+		let gain = 0;
+		for (const site of sites) {
+			const p = site.parent;
+			if (
+				isPropertySignatureDeclaration(p) ||
+				isLiteralTypeNode(p) ||
+				isMethodSignatureDeclaration(p)
+			)
+				continue;
+			if (
+				isPropertyAssignment(p) &&
+				p.name === site &&
+				isArrowFunction(p.initializer)
+			) {
+				if (
+					callback ||
+					p.initializer.parameters.length ||
+					/\bObject\b|\\u/.test(p.getSourceFile().text)
+				)
+					return false;
+				callback = p.initializer;
+			} else if (!isPropertyAccessExpression(p) || p.name !== site)
+				return false;
+			gain += Buffer.byteLength(field.key) - short.length;
+		}
+		if (
+			!callback ||
+			gain <=
+				Buffer.byteLength(
+					'Object.defineProperty(,"name",{value:' +
+						JSON.stringify(field.key) +
+						'})'
+				)
+		)
+			return false;
+		namedCallbacks.set(field, callback);
+		return true;
+	}
 	const families = new Set(linked.values());
 	for (const f of fields) {
 		const group = linked.get(f);
@@ -8541,10 +8590,15 @@ export function typedFields(
 		const sites = group
 			? new Set(members.flatMap(g => [...g.sites]))
 			: f.sites;
-		if ([...sites].some(infersName) && [...sites].some(canReadName))
-			continue;
+
 		const short = shorterName(f.key, occupied, sites, true);
 		if (!short) continue;
+		if (
+			[...sites].some(infersName) &&
+			[...sites].some(canReadName) &&
+			!preserveCallbackName(f, sites, short)
+		)
+			continue;
 		for (const g of members) {
 			g.occupied.add(short);
 			for (const set of neighbours.get(g) ?? []) set.add(short);
@@ -9106,6 +9160,21 @@ export function typedFields(
 				for (const f of group) f.short = undefined;
 		names.clear();
 		edits.clear();
+		for (const [field, callback] of namedCallbacks) {
+			if (!field.short) continue;
+			const src = callback.getSourceFile(),
+				out = edits.get(src) ?? [];
+			const start = callback.getStart(src);
+			out.push(
+				[start, start, 'Object.defineProperty('],
+				[
+					callback.end,
+					callback.end,
+					',"name",{value:' + JSON.stringify(field.key) + '})',
+				]
+			);
+			edits.set(src, out);
+		}
 		for (const f of fields)
 			if (f.short) for (const k of f.sites) names.set(k, f.short);
 		for (const [expr, list] of spreads) {
