@@ -11367,3 +11367,33 @@ test('finite key writes preserve the destinations and release unrelated fields',
 	assert.match(js, /firstCount: n/, js);
 	assert.match(js, /nextCount: 0/, js);
 });
+test('independent wrapper calls can serialize a separate result without exposing projected columns', async () => {
+	const file = join(dir, 'projected.ts');
+	writeFileSync(
+		file,
+		`
+ function keep<T>(x:T){return x}
+ function* apply<T,R>(items:Iterable<T>,fn:(v:T)=>R){for(const v of items)yield fn(v)}
+ class Chain<T>{
+  constructor(readonly value:Iterable<T>){}
+  map<U>(f:(v:T)=>U){return new Chain(apply(this.value,f))}
+ }
+ export const other=JSON.stringify(keep({extraLabel:1,longTotal:2}));
+ const rows=[{a:2},{a:1}];
+ function run(){return new Chain(rows).map(base=>{
+ const extraLabel=base.a;
+ const row={...base,extraLabel,longTotal:base.a+1};
+ return keep(row)
+ }).map(row=>row.extraLabel+row.longTotal).value}
+ export const result=[...run()]
+ `
+	);
+	await compile([file], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/projected.js'), 'utf8');
+	assert.doesNotMatch(js, /\.longTotal|\.extraLabel|longTotal: base/, js);
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.deepEqual(mod.result, [5, 3]);
+	assert.equal(mod.other, JSON.stringify({ extraLabel: 1, longTotal: 2 }));
+});

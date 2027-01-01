@@ -3364,6 +3364,10 @@ export function typedFields(
 		for (const p of row.properties) {
 			const f = declarations.get(p);
 			if (!f) continue;
+			// This invocation creates the row and every downstream
+			// callback projects known fields. Another invocation of the
+			// same generic helper can serialize a different result.
+			privateProjections.add(f);
 			mapped.add(f);
 			for (const key of fieldsToKeep) f.occupied.add(key);
 		}
