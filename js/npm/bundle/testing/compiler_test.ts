@@ -6201,3 +6201,67 @@ test('JSX lowering keeps implicit factory and fragment reads with custom namespa
 		assert.deepEqual(mod.result, ['fragment', 'ok']);
 	}
 });
+test('closed loader spreads require the same field declarations and every local component site', async () => {
+	const path = join(dir, 'envelope.tsx'),
+		router = join(dir, 'loader-shapes.d.ts'),
+		cfg = join(dir, 'envelope.json');
+	writeFileSync(
+		cfg,
+		JSON.stringify({
+			compilerOptions: { module: 'preserve', jsx: 'react', types: [] },
+		})
+	);
+	writeFileSync(
+		router,
+		`declare const React:any;
+declare module 'react-router'{export function useLoaderData<T extends (...args:any[])=>any>():Awaited<ReturnType<T>>}`
+	);
+	for (const mode of ['local', 'extra', 'reflect', 'other']) {
+		writeFileSync(
+			path,
+			`
+import {useLoaderData} from 'react-router';
+type Ready = {payloadData:number;failureReason?:never}|{payloadData?:never;failureReason:string};
+async function prepare(ok:boolean):Promise<Ready>{if(ok)return {payloadData:10};return {failureReason:'no'}}
+export function clientLoader(ok:boolean){return prepare(ok)}
+function Display({payloadData,failureReason,title}:Ready&{title:string}){return title+(failureReason??payloadData)}
+export default function Page(){
+const payload=useLoaderData<typeof clientLoader>();
+${mode === 'reflect' ? 'return JSON.stringify(payload);' : ''}
+return <Display title="x" {...payload}/>;
+}
+${mode === 'extra' ? 'export const other=()=> <Display title="x" payloadData={15}/>;' : mode === 'other' ? 'export const other=Display;' : ''}
+`
+		);
+		await compile([path, router], cfg, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/envelope.js'), 'utf8');
+		const body =
+			js.replace(
+				/import[^;]+from ['"]react-router['"];/,
+				'let value;const useLoaderData=()=>value,React={createElement:(view,props)=>view(props)};'
+			) + ';export const set=x=>value=x;';
+		const mod = await import(
+			'data:text/javascript;base64,' +
+				Buffer.from(body).toString('base64')
+		);
+		for (const ok of [true, false]) {
+			const data = await mod.clientLoader(ok);
+			mod.set(data);
+			assert.equal(
+				mod.default(),
+				mode === 'reflect'
+					? JSON.stringify(
+							ok ? { payloadData: 10 } : { failureReason: 'no' }
+						)
+					: ok
+						? 'x10'
+						: 'xno'
+			);
+			assert.equal(
+				Object.keys(data)[0] === (ok ? 'payloadData' : 'failureReason'),
+				mode !== 'local',
+				js
+			);
+		}
+	}
+});

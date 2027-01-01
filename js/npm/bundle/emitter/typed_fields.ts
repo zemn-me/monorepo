@@ -693,7 +693,7 @@ export function typedFields(
 	// Literal alternatives in a discriminated union occupy one namespace.
 	// A read before narrowing must use the same spelling in every branch.
 	const mixedRecords = new Map<Type, Type>();
-	const variants = new Map<Type, string>();
+	const variants = new Map<Type, string | null>();
 	const variantFields = new Map<
 		Node,
 		{
@@ -793,6 +793,49 @@ export function typedFields(
 			for (const part of parts) variantFields.set(part, group);
 			return;
 		}
+		// Exclusive alternatives can express absence with an optional
+		// never rather than a shared string tag. Require the same keys
+		// in all arms and exactly one owning arm per field.
+		const counts = new Map<string, number>();
+		for (const part of parts) {
+			if (
+				!isTypeLiteralNode(part) ||
+				part.members.length !== first.members.length
+			)
+				return;
+			for (const member of part.members) {
+				if (
+					!isPropertySignatureDeclaration(member) ||
+					!isIdentifier(member.name) ||
+					!member.type
+				)
+					return;
+				if (
+					!!member.postfixToken !==
+					(member.type.kind === SyntaxKind.NeverKeyword)
+				)
+					return;
+				const name = member.name.text;
+				counts.set(
+					name,
+					(counts.get(name) ?? 0) + (member.postfixToken ? 0 : 1)
+				);
+			}
+		}
+		if (
+			counts.size !== first.members.length ||
+			[...counts.values()].some(n => n !== 1)
+		)
+			return;
+		const type = checker.getTypeAtLocation(shape.parent.name);
+		if (!type.isUnionType()) return;
+		variants.set(type, null);
+		owners.add(type);
+		const group = {
+			fields: new Map<string, Field>(),
+			occupied: new Set<string>(),
+		};
+		for (const part of parts) variantFields.set(part, group);
 	}
 	function declare(shape: Node): void {
 		if (
@@ -2347,7 +2390,17 @@ export function typedFields(
 				for (const t of actual.getTypes()) adopt(t, target);
 				return;
 			}
-			const key = variants.get(target)!;
+			const key = variants.get(target);
+			if (key == null) {
+				if (actual.flags & (TypeFlags.Null | TypeFlags.Undefined))
+					return;
+				const matches = target
+					.getTypes()
+					.filter(t => checker.isTypeAssignableTo(actual, t));
+				if (matches.length === 1) adopt(actual, matches[0]!);
+				else protect(target, true);
+				return;
+			}
 			const incoming = checker.getPropertyOfType(actual, key);
 			const match =
 				incoming &&
@@ -2949,6 +3002,36 @@ export function typedFields(
 		);
 	}
 	const deferred = new Map<Node, Set<Identifier>>();
+	function soleComponentUse(target: Node, tagName: Identifier) {
+		if (!isFunctionDeclaration(target)) return false;
+		// Another tag or an indirect invocation may supply a different
+		// implementation even when its declared signature is identical.
+		if (
+			!target.name ||
+			opaqueExport(target.getSourceFile(), target.name.text) ||
+			target.modifiers?.some(m => m.kind !== SyntaxKind.ExportKeyword) ||
+			single(target.name) !== target
+		)
+			return false;
+		const aliases = new Set([target.name.text]);
+		const symbol = checker.getSymbolAtLocation(target.name);
+		for (const alias of aliases)
+			for (const use of refs.get(alias) ?? []) {
+				if (use === target.name || use === tagName) continue;
+				const parent = use.parent;
+				let ref = isShorthandPropertyAssignment(parent)
+					? checker.getShorthandAssignmentValueSymbol(parent)
+					: parent.kind === SyntaxKind.ExportSpecifier
+						? checker.getExportSpecifierLocalTargetSymbol(parent)
+						: checker.getSymbolAtLocation(use);
+				if (ref && ref.flags & SymbolFlags.Alias)
+					ref = checker.getAliasedSymbol(ref);
+				if (ref !== symbol) continue;
+				if (!isImportSpecifier(parent)) return false;
+				aliases.add(parent.name.text);
+			}
+		return true;
+	}
 	function componentCalls(id: Identifier, member: string, fn: Node) {
 		const spread = id.parent;
 		if (
@@ -2971,32 +3054,7 @@ export function typedFields(
 			/\barguments\b/.test(target.body.getText(target.getSourceFile()))
 		)
 			return false;
-		// Another tag or an indirect invocation may supply a different
-		// implementation even when its declared signature is identical.
-		if (
-			!target.name ||
-			opaqueExport(target.getSourceFile(), target.name.text) ||
-			target.modifiers?.some(m => m.kind !== SyntaxKind.ExportKeyword) ||
-			single(target.name) !== target
-		)
-			return false;
-		const aliases = new Set([target.name.text]);
-		const symbol = checker.getSymbolAtLocation(target.name);
-		for (const alias of aliases)
-			for (const use of refs.get(alias) ?? []) {
-				if (use === target.name || use === tag.tagName) continue;
-				const parent = use.parent;
-				let ref = isShorthandPropertyAssignment(parent)
-					? checker.getShorthandAssignmentValueSymbol(parent)
-					: parent.kind === SyntaxKind.ExportSpecifier
-						? checker.getExportSpecifierLocalTargetSymbol(parent)
-						: checker.getSymbolAtLocation(use);
-				if (ref && ref.flags & SymbolFlags.Alias)
-					ref = checker.getAliasedSymbol(ref);
-				if (ref !== symbol) continue;
-				if (!isImportSpecifier(parent)) return false;
-				aliases.add(parent.name.text);
-			}
+		if (!soleComponentUse(target, tag.tagName)) return false;
 		const props = target.parameters[0]?.name;
 		if (
 			!props ||
@@ -3117,7 +3175,7 @@ export function typedFields(
 	// Client-only data can be passed straight to a local component. Keep
 	// React prop names stable, and verify each payload slot reaches the
 	// same declared type in the component before closing the nested rows.
-	function localSpread(use: Identifier, row: Type) {
+	function localSpread(use: Identifier, row: Type, shared?: Set<Node>) {
 		const spread = use.parent;
 		if (
 			!isJsxSpreadAttribute(spread) ||
@@ -3156,7 +3214,7 @@ export function typedFields(
 			return false;
 		const view = checker.getTypeAtLocation(param.type);
 		const keys = checker.getPropertiesOfType(row);
-		return (
+		const compatible =
 			!!keys.length &&
 			keys.every(prop => {
 				const field = checker.getPropertyOfType(view, prop.name);
@@ -3172,8 +3230,29 @@ export function typedFields(
 							p.name.text === prop.name
 					)
 				);
-			})
-		);
+			});
+		if (
+			compatible &&
+			shared &&
+			soleComponentUse(fn, tag.tagName) &&
+			!param.initializer &&
+			!fn.typeParameters?.length &&
+			fn.parameters.length === 1
+		) {
+			// Intersection props may add attributes outside the payload.
+			// The reader and writer must share actual field declarations,
+			// not just two structurally compatible property types.
+			for (const prop of keys) {
+				const f = property(row, prop.name);
+				if (!f || property(view, prop.name) !== f) return true;
+				reserve(f, view);
+				for (const a of tag.attributes.properties)
+					if (isJsxAttribute(a) && isIdentifier(a.name))
+						f.occupied.add(a.name.text);
+			}
+			shared.add(spread);
+		}
+		return compatible;
 	}
 	function privatePayload(loader: Node, value: Expression) {
 		if (
@@ -3194,6 +3273,8 @@ export function typedFields(
 		if (!result.isTypeReference() || result.getSymbol()?.name !== 'Promise')
 			return false;
 		const row = checker.getTypeArguments(result)[0];
+		const shared = new Set<Node>();
+		let complete = true;
 		if (
 			!row ||
 			!closedLoaderReads(
@@ -3201,11 +3282,17 @@ export function typedFields(
 				(name, call) =>
 					isIdentifier(name) &&
 					checker.getTypeAtLocation(call) === row &&
-					onlyUses(name, id => localSpread(id, row))
+					onlyUses(name, id => {
+						if (!localSpread(id, row, shared)) return false;
+						if (!shared.has(id.parent)) complete = false;
+						return true;
+					})
 			)
 		)
 			return false;
-		protect(row);
+		if (complete && shared.size) {
+			for (const spread of shared) literalProps.add(spread);
+		} else protect(row);
 		return true;
 	}
 	function closedLoaderReads(
