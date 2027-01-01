@@ -6323,3 +6323,88 @@ test('metadata keys across object instances share writes, aliases and static pro
 		);
 	}
 });
+test('namespace-only imports connect calls and isolate reflected dispatch', async () => {
+	const src = join(dir, 'projection.ts'),
+		entry = join(dir, 'render.ts');
+	writeFileSync(
+		src,
+		`
+ export function draw(point:{screenDistance:number}){return point.screenDistance}
+ export function measure(row:{clientHeight:number}){return row.clientHeight}
+ `
+	);
+	for (const mode of ['direct', 'dynamic', 'alias', 'shadow']) {
+		writeFileSync(
+			entry,
+			`
+ import * as view from './projection.js';
+ export const result=view.draw({screenDistance:17});
+ ${mode === 'dynamic' ? 'export const lookup=(key:keyof typeof view)=>view[key]' : mode === 'alias' ? 'export const saved=view.draw' : mode === 'shadow' ? 'function other(view:{draw():number}){return view.draw()} export const next=other({draw(){return 6}})' : ''}
+ `
+		);
+		await compile([entry, src], config, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/render.js'), 'utf8').replace(
+			'./projection.js',
+			'data:text/javascript;base64,' +
+				readFileSync(join(dir, 'modules/projection.js')).toString(
+					'base64'
+				)
+		);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.equal(mod.result, 17);
+		if (mode === 'direct') assert.doesNotMatch(js, /screenDistance:/);
+		if (mode === 'shadow') assert.equal(mod.next, 6);
+		if (mode === 'dynamic')
+			assert.equal(mod.lookup('draw')({ screenDistance: 19 }), 19);
+		if (mode === 'alias')
+			assert.equal(mod.saved({ screenDistance: 21 }), 21);
+	}
+});
+test('factory spreads into a sole destructured component share all projections and reserve other props', async () => {
+	const src = join(dir, 'viewport.tsx'),
+		cfg = join(dir, 'projection.json');
+	writeFileSync(
+		cfg,
+		JSON.stringify({
+			compilerOptions: { module: 'preserve', types: [], jsx: 'react' },
+		})
+	);
+	for (const mode of ['local', 'json', 'another', 'alternate', 'forward']) {
+		writeFileSync(
+			src,
+			`
+ const React={createElement(fn:any,props:any){return fn(props)}};
+ function screen(n:number){const offsetLeft=n+1;return {offsetLeft,topEdge:n+2,visiblePoints:[n]}}
+ function Paint({offsetLeft,topEdge:top,visiblePoints,a,b}:{offsetLeft:number;topEdge:number;visiblePoints:readonly number[];a:number;b?:number}){return [offsetLeft,top,visiblePoints[0],a,b]}
+ ${mode === 'another' ? 'export const other=screen(2)' : mode === 'alternate' ? 'export const other=<Paint offsetLeft={1} topEdge={2} visiblePoints={[]} a={0}/>' : mode === 'forward' ? 'export const other=Paint' : ''}
+ function render(){const view=screen(5);return [<Paint {...view} a={3}/>,view.visiblePoints[0],${mode === 'json' ? 'JSON.stringify(view)' : '0'}]}
+ export const result=render();
+ `
+		);
+		await compile([src], cfg, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/viewport.js'), 'utf8');
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.deepEqual(mod.result, [
+			[6, 7, 5, 3, undefined],
+			5,
+			mode === 'json'
+				? '{"offsetLeft":6,"topEdge":7,"visiblePoints":[5]}'
+				: 0,
+		]);
+		if (mode === 'forward')
+			assert.deepEqual(
+				mod.other({
+					offsetLeft: 3,
+					topEdge: 4,
+					visiblePoints: [5],
+					a: 9,
+				}),
+				[3, 4, 5, 9, undefined]
+			);
+		assert.equal(js.includes('.visiblePoints'), mode !== 'local', js);
+	}
+});

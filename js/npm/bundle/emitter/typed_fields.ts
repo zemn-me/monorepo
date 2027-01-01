@@ -1294,8 +1294,11 @@ export function typedFields(
 			lookups.push(node.expression);
 		else externalProps.add(node.expression);
 	}
+	const propSpreads: Identifier[] = [];
 	const literalTags = new Set<Identifier>();
 	function discover(node: Node): void {
+		if (isJsxSpreadAttribute(node) && isIdentifier(node.expression))
+			propSpreads.push(node.expression);
 		if (
 			isJsxSpreadAttribute(node) &&
 			isObjectLiteralExpression(node.expression)
@@ -5338,6 +5341,180 @@ export function typedFields(
 		}
 	}
 	metadataLayout();
+	// A private factory result can be spread into a destructured
+	// component alongside unrelated explicit attributes. Check both
+	// functions' callers and reserve every destination prop, including
+	// optional keys with no value in the producer.
+	function factoryProps(id: Identifier) {
+		const spread = id.parent;
+		if (
+			!isJsxSpreadAttribute(spread) ||
+			!isJsxSelfClosingElement(spread.parent.parent)
+		)
+			return;
+		const tag = spread.parent.parent;
+		if (!isIdentifier(tag.tagName)) return;
+		const resolve = (id: Identifier) => {
+			let s = checker.getSymbolAtLocation(id);
+			if (s && s.flags & SymbolFlags.Alias)
+				s = checker.getAliasedSymbol(s);
+			return s?.declarations?.length === 1
+				? s.declarations[0]?.resolve()
+				: undefined;
+		};
+		const view = resolve(tag.tagName),
+			binding = single(id);
+		if (
+			!view ||
+			!isFunctionDeclaration(view) ||
+			!view.body ||
+			view.parameters.length !== 1 ||
+			view.typeParameters?.length ||
+			!local.has(view.getSourceFile()) ||
+			!soleComponentUse(view, tag.tagName) ||
+			/\b(arguments|eval)\b/.test(
+				view.body.getText(view.getSourceFile())
+			) ||
+			!binding ||
+			!isVariableDeclaration(binding) ||
+			!isIdentifier(binding.name) ||
+			binding.type ||
+			!(binding.parent.flags & NodeFlags.Const) ||
+			!isVariableStatement(binding.parent.parent) ||
+			binding.parent.parent.parent.kind !== SyntaxKind.Block
+		)
+			return;
+		const param = view.parameters[0]!,
+			call = binding.initializer;
+		if (
+			!param.type ||
+			!isTypeLiteralNode(param.type) ||
+			!isObjectBindingPattern(param.name) ||
+			param.initializer ||
+			!call ||
+			!isCallExpression(call) ||
+			!isIdentifier(call.expression)
+		)
+			return;
+		const fn = resolve(call.expression);
+		if (
+			!fn ||
+			!isFunctionDeclaration(fn) ||
+			!fn.body ||
+			!fn.name ||
+			fn.type ||
+			fn.asteriskToken ||
+			fn.typeParameters?.length ||
+			!local.has(fn.getSourceFile()) ||
+			routeExport(fn.name.text, checker, fn) ||
+			!soleComponentUse(fn, call.expression)
+		)
+			return;
+		const ret = fn.body.statements.at(-1);
+		if (
+			!ret ||
+			!isReturnStatement(ret) ||
+			!ret.expression ||
+			!isObjectLiteralExpression(ret.expression)
+		)
+			return;
+		function extra(n: Node): boolean {
+			if (n === ret || isFunctionLikeDeclaration(n)) return false;
+			return (
+				isReturnStatement(n) ||
+				!!n.forEachChild(c => extra(c) || undefined)
+			);
+		}
+		if (extra(fn.body)) return;
+		const reserved = new Set<string>([
+			'key',
+			'ref',
+			'children',
+			'__source',
+			'__self',
+			'__proto__',
+			'constructor',
+			'then',
+		]);
+		for (const a of tag.attributes.properties) {
+			if (a === spread) continue;
+			if (!isJsxAttribute(a) || !isIdentifier(a.name)) return;
+			reserved.add(a.name.text);
+		}
+		const columns = new Map<string, Key[]>();
+		for (const m of param.type.members) {
+			if (!isPropertySignatureDeclaration(m) || !isIdentifier(m.name))
+				return;
+			if (!reserved.has(m.name.text)) columns.set(m.name.text, [m.name]);
+			reserved.add(m.name.text);
+		}
+		for (const el of param.name.elements) {
+			if (!isBindingElement(el) || el.dotDotDotToken) return;
+			const k = el.propertyName ?? el.name;
+			if (!k || !isIdentifier(k)) return;
+			columns.get(k.text)?.push(k);
+		}
+		const producers = new Set<string>();
+		for (const prop of ret.expression.properties) {
+			if (
+				!(
+					isPropertyAssignment(prop) ||
+					isShorthandPropertyAssignment(prop)
+				) ||
+				!isIdentifier(prop.name)
+			)
+				return;
+			const key = prop.name.text;
+			reserved.add(key);
+			if (
+				isPropertyAssignment(prop) &&
+				(isArrowFunction(prop.initializer) ||
+					isClassExpression(prop.initializer) ||
+					isFunctionExpression(prop.initializer))
+			)
+				continue;
+			columns.get(key)?.push(prop.name);
+			producers.add(key);
+		}
+		if (
+			!onlyUses(binding.name, ref => {
+				if (ref === id) return true;
+				const p = ref.parent;
+				if (
+					!isPropertyAccessExpression(p) ||
+					p.expression !== ref ||
+					!isIdentifier(p.name) ||
+					(isCallExpression(p.parent) && p.parent.expression === p)
+				)
+					return false;
+				reserved.add(p.name.text);
+				columns.get(p.name.text)?.push(p.name);
+				return true;
+			})
+		)
+			return;
+		for (const [key, sites] of columns) {
+			if (
+				!producers.has(key) ||
+				key in Object.prototype ||
+				sites.some(site => declarations.get(site.parent)?.short)
+			)
+				continue;
+			const short = shorterName(key, reserved, sites, true);
+			if (!short) continue;
+			reserved.add(short);
+			fields.add({
+				key,
+				occupied: reserved,
+				sites: new Set(sites),
+				blocked: false,
+				writes: 1,
+				short,
+			});
+		}
+	}
+	for (const id of propSpreads) factoryProps(id);
+
 	const names = new Map<Key, string>();
 	const edits = new Map<SourceFile, Edit[]>();
 	function rebuild() {

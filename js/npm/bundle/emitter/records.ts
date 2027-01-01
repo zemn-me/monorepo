@@ -716,8 +716,9 @@ export function importedMembers(
 	// Only a direct receiver-independent function can use this path.
 	const namespaceCalls = new Map<CallExpression, Node>();
 	for (const [target, imports] of namespaces) {
-		const names = consumed.get(target);
-		if (!names?.size) continue;
+		// A namespace can be the sole import of a dependency. Its
+		// direct calls still supply positional inputs to local functions.
+		const names = consumed.get(target) ?? new Set<string>();
 		const used = new Set<string>();
 		const direct = new Map<CallExpression, Node>();
 		let open = false;
@@ -770,7 +771,15 @@ export function importedMembers(
 		else {
 			for (const name of used) names.delete(name);
 			selections.set(target, used);
-			for (const [call, decl] of direct) namespaceCalls.set(call, decl);
+			for (const [call, decl] of direct) {
+				namespaceCalls.set(call, decl);
+				if (
+					isPropertyAccessExpression(call.expression) &&
+					!used.has(call.expression.name.text)
+				)
+					names.add(call.expression.name.text);
+			}
+			consumed.set(target, names);
 		}
 	}
 	return Object.assign(consumed, { namespaceCalls, selections, factories });
