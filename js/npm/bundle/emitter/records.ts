@@ -202,7 +202,23 @@ function receiverOf(expr: Node) {
 }
 // These uses inspect identity or truthiness without reading any keys.
 function observesIdentity(expr: Node) {
-	const p = expr.parent;
+	// The result of a short-circuit expression can carry the record.
+	// Follow it to its consumer before deciding whether any key escapes.
+	let p = expr.parent;
+	while (
+		isBinaryExpression(p) &&
+		(p.operatorToken.kind === SyntaxKind.AmpersandAmpersandToken ||
+			p.operatorToken.kind === SyntaxKind.BarBarToken ||
+			p.operatorToken.kind === SyntaxKind.QuestionQuestionToken)
+	) {
+		if (
+			p.left === expr &&
+			p.operatorToken.kind === SyntaxKind.AmpersandAmpersandToken
+		)
+			return true;
+		expr = receiverOf(p);
+		p = expr.parent;
+	}
 	return (
 		(isConditionalExpression(p) && p.condition === expr) ||
 		(isPrefixUnaryExpression(p) &&
@@ -214,10 +230,15 @@ function observesIdentity(expr: Node) {
 		(isBinaryExpression(p) &&
 			(p.operatorToken.kind === SyntaxKind.EqualsEqualsEqualsToken ||
 				p.operatorToken.kind ===
-					SyntaxKind.ExclamationEqualsEqualsToken ||
-				(p.left === expr &&
-					p.operatorToken.kind ===
-						SyntaxKind.AmpersandAmpersandToken)))
+					SyntaxKind.ExclamationEqualsEqualsToken))
+	);
+}
+function assignsValue(kind: SyntaxKind) {
+	return (
+		kind === SyntaxKind.EqualsToken ||
+		kind === SyntaxKind.QuestionQuestionEqualsToken ||
+		kind === SyntaxKind.BarBarEqualsToken ||
+		kind === SyntaxKind.AmpersandAmpersandEqualsToken
 	);
 }
 function fieldRead(use: Node, nested = false) {
@@ -1447,13 +1468,7 @@ export function recordNames(
 				!(key.text in Object.prototype) &&
 				isBinaryExpression(assignment) &&
 				assignment.left === p &&
-				(assignment.operatorToken.kind === SyntaxKind.EqualsToken ||
-					assignment.operatorToken.kind ===
-						SyntaxKind.QuestionQuestionEqualsToken ||
-					assignment.operatorToken.kind ===
-						SyntaxKind.BarBarEqualsToken ||
-					assignment.operatorToken.kind ===
-						SyntaxKind.AmpersandAmpersandEqualsToken) &&
+				assignsValue(assignment.operatorToken.kind) &&
 				!isArray(receiver)
 			) {
 				const field = member(container, key.text);
@@ -1499,7 +1514,7 @@ export function recordNames(
 			if (
 				isBinaryExpression(p) &&
 				p.left === expr &&
-				p.operatorToken.kind === SyntaxKind.EqualsToken &&
+				assignsValue(p.operatorToken.kind) &&
 				(isIdentifier(expr) ||
 					(isElementAccessExpression(expr) && slots.has(expr)))
 			) {

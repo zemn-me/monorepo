@@ -2787,3 +2787,35 @@ test('arithmetic updates keep their value semantics and logical writes still pro
 	);
 	assert.deepEqual(mod.result, [8, 10, 6, 9, 'ab', '{"originalName":5}']);
 });
+
+test('truthiness chains consume identity while logical assignments forward replacement records', async () => {
+	const path = join(dir, 'logical.ts');
+	writeFileSync(
+		path,
+		`
+ function run(flag:boolean){
+ const probe={internalCounter:4};
+ let result=0;
+ if((flag && probe) || (!flag && probe))result+=probe.internalCounter;
+ let cell=flag?{sampleCount:7}:undefined;
+ cell??={sampleCount:5};
+ cell&&={sampleCount:cell.sampleCount+2};
+ const exposed=flag?{externalValue:11}:undefined;
+ let other=flag?{otherValue:12}:undefined;
+ const json=JSON.stringify(other||={otherValue:13});
+ return [result,cell.sampleCount,JSON.stringify((flag&&exposed)||null),json]
+ }
+ export const result=[run(true),run(false)];
+ `
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/logical.js'), 'utf8');
+	assert.doesNotMatch(js, /internalCounter|sampleCount/);
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.deepEqual(mod.result, [
+		[4, 9, '{"externalValue":11}', '{"otherValue":12}'],
+		[4, 7, 'null', '{"otherValue":13}'],
+	]);
+});
