@@ -2748,6 +2748,9 @@ export function typedFields(
 	// separate when the caller supplied the complete inline selector.
 	const instantiations = new Map<Node, CallExpression[]>();
 	const selectorInputs = new Map<Node, Set<Type>>();
+	// An identity closure does not inspect any field of its input.
+	// Keep the proof tied to this exact factory call and argument site.
+	const identitySelectors = new Set<Node>();
 	function checkProjections() {
 		const edges = new Map<Type, Set<Type>>();
 		const pending = new Set<Type>(publicOutputs);
@@ -2771,10 +2774,11 @@ export function typedFields(
 						const arg = call.arguments[j];
 						if (
 							!arg ||
-							!isArrowFunction(arg) ||
-							arg.parameters.some(
-								p => p.type || p.dotDotDotToken
-							) ||
+							(!identitySelectors.has(arg) &&
+								(!isArrowFunction(arg) ||
+									arg.parameters.some(
+										p => p.type || p.dotDotDotToken
+									))) ||
 							call.arguments.some(isSpreadElement)
 						)
 							pending.add(actual);
@@ -2972,6 +2976,7 @@ export function typedFields(
 		}
 		if (!props.size || [...props].some(k => fieldsToKeep.has(k))) return;
 		const checked = new Set<Node>();
+		const resolving = new Set<Node>();
 		let remaining = 128;
 		function forward(fn: Node): boolean {
 			if (checked.has(fn)) return true;
@@ -3013,6 +3018,48 @@ export function typedFields(
 						isForOfStatement(d.parent.parent)
 					)
 						return true;
+					// A shared callable sentinel may be the result of a local
+					// factory. Check both the factory and the returned closure.
+					if (
+						d &&
+						isVariableDeclaration(d) &&
+						isIdentifier(d.name) &&
+						isVariableDeclarationList(d.parent) &&
+						d.parent.flags & NodeFlags.Const &&
+						d.initializer &&
+						isCallExpression(d.initializer) &&
+						local.has(d.getSourceFile()) &&
+						checker.getSignaturesOfType(
+							checker.getTypeAtLocation(n),
+							SignatureKind.Call
+						).length
+					) {
+						if (resolving.has(d)) return false;
+						resolving.add(d);
+						const verified = safe(d.initializer);
+						resolving.delete(d);
+						if (
+							verified &&
+							isIdentifier(d.initializer.expression)
+						) {
+							const factory = single(d.initializer.expression);
+							const ret =
+								factory &&
+								isFunctionDeclaration(factory) &&
+								factory.body?.statements[0];
+							const closure =
+								ret && isReturnStatement(ret) && ret.expression;
+							if (
+								closure &&
+								isArrowFunction(closure) &&
+								closure.parameters.length === 1 &&
+								isIdentifier(closure.body) &&
+								single(closure.body) === closure.parameters[0]
+							)
+								identitySelectors.add(n);
+						}
+						return verified;
+					}
 					// Never forward an unverified callback into an adapter.
 					return !checker.getSignaturesOfType(
 						checker.getTypeAtLocation(n),
@@ -5422,11 +5469,59 @@ export function typedFields(
 								(input.isUnionType()
 									? input.getTypes()
 									: [input]
-								).every(part => t.getTypes().includes(part)))
+								).every(part =>
+									t.getTypes().some(arm => {
+										if (arm === part) return true;
+										// Type arguments can specialize a shared declaration.
+										// Structural compatibility alone does not identify
+										// the implementing fields.
+										if (
+											!part.isTypeReference() ||
+											!arm.isTypeReference() ||
+											!part.getSymbol() ||
+											part.getSymbol() !==
+												arm.getSymbol() ||
+											!checker.isTypeAssignableTo(
+												part,
+												arm
+											)
+										)
+											return false;
+										return !!part
+											.getSymbol()
+											?.declarations?.every(d => {
+												const decl = d.resolve();
+												return (
+													!!decl &&
+													local.has(
+														decl.getSourceFile()
+													) &&
+													(isInterfaceDeclaration(
+														decl
+													) ||
+														isClassDeclaration(
+															decl
+														))
+												);
+											});
+									})
+								))
 						);
 					})
 				)
 					decl = body;
+				else if (body && isFunctionDeclaration(body)) {
+					// An erased argument can select the scalar overload even
+					// when the implementation will receive a JSON record.
+					// Its shape is absent from the selected signature.
+					for (const [i, arg] of node.arguments.entries()) {
+						const param = body.parameters[i];
+						if (!param) continue;
+						const raw = checker.getTypeAtLocation(arg);
+						if (raw.flags & (TypeFlags.Any | TypeFlags.Unknown))
+							protect(checker.getTypeAtLocation(param), true);
+					}
+				}
 			}
 			if (
 				mapped.size &&

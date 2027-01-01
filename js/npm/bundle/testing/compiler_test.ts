@@ -10867,3 +10867,89 @@ test('generic wrapper chains keep projection keys local only when bodies and fin
 		} else assert.match(js, /longTotal: base/, mode + js);
 	}
 });
+test('overload signatures retain local generic identity for narrow instantiations only', async () => {
+	const lib = join(dir, 'more.ts'),
+		app = join(dir, 'moreuser.ts');
+	for (const mode of ['local', 'reflect', 'foreign']) {
+		writeFileSync(
+			lib,
+			`
+ interface Message<T extends string=string>{privateCaption:T}
+ export function create<T extends string>(s:T):Message<T>{return {privateCaption:s}}
+ export function display(t:string):string;
+ export function display(t:Message|string):string;
+ export function display(t:Message|string){return typeof t==="string"?t:${mode === 'reflect' ? 'JSON.stringify(t)' : 't.privateCaption'}}
+ `
+		);
+		writeFileSync(
+			app,
+			`
+ import * as api from './more.js';
+ const data=Math.random()?api.create('hi'):api.create('here');
+ export const title=api.display(data);
+ ${mode === 'foreign' ? 'export const raw=(s:string)=>api.display(JSON.parse(s))' : ''}
+ `
+		);
+		await compile([app, lib], config, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/more.js'), 'utf8');
+		if (mode === 'local')
+			assert.doesNotMatch(js, /\.privateCaption|privateCaption: s/, js);
+		else assert.match(js, /privateCaption: s/, mode + js);
+	}
+});
+test('shared callable sentinels in generic wrapper chains keep projection keys local only when bodies and final selectors are visible', async () => {
+	const file = join(dir, 'pipeline.ts');
+	for (const mode of [
+		'closed',
+		'opaque',
+		'inspect',
+		'foreign',
+		'whole',
+		'serialize',
+		'wrapper',
+		'collision',
+		'extra',
+		'return',
+	]) {
+		writeFileSync(
+			file,
+			`
+ declare function lookup():<T>(x:T)=>T;
+ function identity(){return <T>(x:T)=>${mode === 'inspect' ? '(JSON.stringify(x),x)' : 'x'}}
+ const sentinel=${mode === 'opaque' ? 'lookup()' : 'identity()'};
+ function invoke<T>(x:T,f:<A>(a:A)=>A){return f(x)}
+ function keep<T>(x:T){${mode === 'wrapper' ? 'JSON.stringify(x);' : ''}return invoke(x,sentinel)}
+ function* apply<T,R>(items:Iterable<T>,fn:(v:T)=>R){for(const v of items)yield fn(v)}
+ class Chain<T>{
+  constructor(readonly value:Iterable<T>){}
+  map<U>(f:(v:T)=>U){${mode === 'serialize' ? 'JSON.stringify(this.value);' : ''}return new Chain(apply(this.value,f))}
+  sort(compare:(x:T,y:T)=>number){return new Chain([...this.value].sort(compare))}
+ }
+ const rows=[{a:2},{a:1}];
+ declare function untrusted():Chain<{a:number}>;
+ function run(){return ${mode === 'foreign' ? 'untrusted()' : 'new Chain(rows)'}.map(base=>{
+ const extraLabel=base.a;
+ const row={...base,extraLabel,longTotal:base.a+1,...(${mode === 'collision' ? '({z:3,longTotal:4} as {z:number,longTotal?:number})' : '{z:3}'})};
+ ${mode === 'extra' ? 'send(row);' : ''}
+ return keep(row)
+ }).sort((a,b)=>a.longTotal-b.longTotal)${mode === 'return' ? '' : '.map(row=>' + (mode === 'whole' ? 'JSON.stringify(row)' : 'row.extraLabel+row.a') + ')'}.value}
+ export const result=[...run()]
+ declare function send(v:unknown):void;
+ `
+		);
+		await compile([file], config, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/pipeline.js'), 'utf8');
+		if (mode === 'closed') {
+			assert.doesNotMatch(
+				js,
+				/\.longTotal|\.extraLabel|longTotal: base/,
+				js
+			);
+			const mod = await import(
+				'data:text/javascript;base64,' +
+					Buffer.from(js).toString('base64')
+			);
+			assert.deepEqual(mod.result, [2, 4]);
+		} else assert.match(js, /longTotal: base/, mode + js);
+	}
+});
