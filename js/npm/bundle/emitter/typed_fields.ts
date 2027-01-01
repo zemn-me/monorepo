@@ -655,14 +655,8 @@ export function typedFields(
 				candidateNames.add(shape.name.text);
 			}
 		}
-		if (
-			isFunctionDeclaration(shape) &&
-			shape.name &&
-			shape.parameters.some(p => p.type?.kind === SyntaxKind.FunctionType)
-		)
-			candidateNames.add(shape.name.text);
 		if (isFunctionDeclaration(shape) || isArrowFunction(shape)) {
-			if (isFunctionDeclaration(shape) && shape.type && shape.name)
+			if (isFunctionDeclaration(shape) && shape.name)
 				candidateNames.add(shape.name.text);
 			for (const p of shape.parameters)
 				if (p.type && isIdentifier(p.name))
@@ -3312,7 +3306,9 @@ export function typedFields(
 							// A subsequent escape of the result still exposes its signature.
 							if (
 								!wrapper &&
-								(!assign || arg !== node.arguments?.[0])
+								(!assign ||
+									(arg !== node.arguments?.[0] &&
+										!privateDecoration(node)))
 							)
 								callableArgs.set(arg, node);
 							if (
@@ -3557,6 +3553,142 @@ export function typedFields(
 	// External callers can supply objects using the original property
 	// names. Include local signatures retained by callable intersections.
 	const callableInputs = new Set<Type>();
+	// Object.assign copies methods without calling them. Prove that the
+	// target has no prior aliases or setters, then follow its factory and
+	// any forwarding factories to direct invocations on local constants.
+	function privateDecoration(call: CallExpression) {
+		const [dest, patch] = call.arguments;
+		if (
+			!dest ||
+			!isIdentifier(dest) ||
+			!patch ||
+			!isObjectLiteralExpression(patch) ||
+			call.arguments.length !== 2 ||
+			!isReturnStatement(call.parent) ||
+			call.parent.parent.kind !== SyntaxKind.Block ||
+			!patch.properties.every(
+				p =>
+					(isMethodDeclaration(p) ||
+						(isPropertyAssignment(p) &&
+							isArrowFunction(p.initializer))) &&
+					isIdentifier(p.name) &&
+					p.name.text !== '__proto__'
+			)
+		)
+			return false;
+		const target = single(dest);
+		if (
+			!target ||
+			!isFunctionDeclaration(target) ||
+			target.parent !== call.parent.parent ||
+			!target.body ||
+			target.modifiers?.length
+		)
+			return false;
+		const factory = target.parent.parent;
+		if (
+			!isFunctionDeclaration(factory) ||
+			!factory.body ||
+			/\b(?:this|arguments|eval)\b/.test(
+				patch.getText(patch.getSourceFile())
+			)
+		)
+			return false;
+		const pending = new Set([factory]);
+		function direct(id: Identifier) {
+			return isCallExpression(id.parent) && id.parent.expression === id;
+		}
+		function binding(id: Identifier) {
+			const p = id.parent;
+			let sym = isShorthandPropertyAssignment(p)
+				? checker.getShorthandAssignmentValueSymbol(p)
+				: p.kind === SyntaxKind.ExportSpecifier
+					? checker.getExportSpecifierLocalTargetSymbol(p)
+					: checker.getSymbolAtLocation(id);
+			if (sym && sym.flags & SymbolFlags.Alias)
+				sym = checker.getAliasedSymbol(sym);
+			return sym?.declarations?.[0]?.resolve();
+		}
+		const uses = refs.get(dest.text);
+		if (
+			!uses?.includes(dest) ||
+			uses.some(
+				id =>
+					id !== target.name &&
+					id !== dest &&
+					binding(id) === target &&
+					!direct(id)
+			)
+		)
+			return false;
+		let invoked = false;
+		for (const fn of pending) {
+			if (
+				!fn.name ||
+				fn.type ||
+				!fn.body ||
+				fn.modifiers?.some(m => m.kind !== SyntaxKind.ExportKeyword) ||
+				(fn.modifiers?.length && opaqueModule(fn.getSourceFile()))
+			)
+				return false;
+			const names = new Set([fn.name.text]);
+			for (const name of names)
+				for (const id of refs.get(name) ?? []) {
+					if (id === fn.name) continue;
+					if (binding(id) !== fn) continue;
+					const use = id.parent;
+					if (isImportSpecifier(use)) {
+						names.add(use.name.text);
+						continue;
+					}
+					if (!isCallExpression(use) || use.expression !== id)
+						return false;
+					const holder = use.parent;
+					if (
+						isReturnStatement(holder) &&
+						holder.parent.kind === SyntaxKind.Block &&
+						isFunctionDeclaration(holder.parent.parent)
+					) {
+						pending.add(holder.parent.parent);
+						continue;
+					}
+					if (
+						!isVariableDeclaration(holder) ||
+						holder.initializer !== use ||
+						!isIdentifier(holder.name) ||
+						holder.type ||
+						!(holder.parent.flags & NodeFlags.Const) ||
+						!isVariableStatement(holder.parent.parent) ||
+						holder.parent.parent.modifiers?.length
+					)
+						return false;
+					const ids = refs.get(holder.name.text);
+					if (!ids?.includes(holder.name)) return false;
+					for (const ref of ids) {
+						if (ref === holder.name || binding(ref) !== holder)
+							continue;
+						if (direct(ref)) continue;
+						const member = ref.parent;
+						if (
+							!isPropertyAccessExpression(member) ||
+							member.expression !== ref ||
+							!isCallExpression(member.parent) ||
+							member.parent.expression !== member ||
+							!patch.properties.some(
+								p =>
+									'name' in p &&
+									p.name &&
+									isIdentifier(p.name) &&
+									p.name.text === member.name.text
+							)
+						)
+							return false;
+						invoked = true;
+					}
+				}
+		}
+		return invoked;
+	}
 	function protectCallable(type: Type) {
 		if (callableInputs.has(type)) return;
 		callableInputs.add(type);

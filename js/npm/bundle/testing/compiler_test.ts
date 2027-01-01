@@ -4935,3 +4935,41 @@ export function render(fail:boolean){
 		/\.(statusName|progressInfo|receivedCount|errorCode)/
 	);
 });
+
+test('methods attached to local callable results respect forwarding factories and escapes', async () => {
+	const path = join(dir, 'attached.ts');
+	for (const exposure of [
+		'',
+		'publish(handle);',
+		'export {handle};',
+		'publish({handle});',
+		'publish(handle.read);',
+	]) {
+		writeFileSync(
+			path,
+			`
+ type Row={longInternalColumn:number};
+ function decorate(){
+ function tick(){return 1}
+ return Object.assign(tick,{ read(row:Row){return row.longInternalColumn} });
+ }
+ function forward(){return decorate()}
+ const handle=forward();
+ const row:Row={longInternalColumn:4};
+ declare function publish(value:unknown):void;
+ ${exposure}
+ export const result=handle()+handle.read(row);`
+		);
+		await compile([path], config, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/attached.js'), 'utf8');
+		assert.equal(js.includes('.longInternalColumn'), !!exposure, js);
+		const mod = await import(
+			'data:text/javascript;base64,' +
+				Buffer.from(
+					'const publish=x=>{let f=x.handle??x;if((f.read??f)({longInternalColumn:9})!==9)throw Error("foreign input")};' +
+						js
+				).toString('base64')
+		);
+		assert.equal(mod.result, 5);
+	}
+});
