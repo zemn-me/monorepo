@@ -5127,6 +5127,97 @@ export const result=[labels(true,0),labels(true,1),labels(false,0)];
 	]);
 	assert.doesNotMatch(js, /shortLabel|extendedLabel/);
 });
+test('spreads from inferred rows into typed views share override and indexed spellings', async () => {
+	const path = join(dir, 'join-spread.ts');
+	for (const factory of [false, true])
+		for (const expose of [false, true]) {
+			writeFileSync(
+				path,
+				`
+interface View{deltaWidth:number;countHeight:number;a:number}
+${factory ? 'function measure(){return {deltaWidth:4,countHeight:10,b:13}}const source=measure();' : 'const table=[{deltaWidth:4,countHeight:10,b:13}];const source=table[0]!;'}
+const item:View={...source,a:3};
+const other:View={...source,deltaWidth:9,a:2};
+for(const key of ['deltaWidth','countHeight'] as const)item[key]+=other[key];
+export const result=[item.deltaWidth,item.countHeight,item.a,other.deltaWidth,source.deltaWidth,source.b,${expose ? 'JSON.stringify(source)' : 'null'}];
+`
+			);
+			await compile([path], config, dir, 'remix');
+			const js = readFileSync(
+				join(dir, 'modules/join-spread.js'),
+				'utf8'
+			);
+			const mod = await import(
+				'data:text/javascript;base64,' +
+					Buffer.from(js).toString('base64')
+			);
+			assert.deepEqual(mod.result, [
+				13,
+				20,
+				3,
+				9,
+				4,
+				13,
+				expose ? '{"deltaWidth":4,"countHeight":10,"b":13}' : null,
+			]);
+			assert.doesNotMatch(js, /hasOwnProperty/);
+			assert.equal(js.includes('.deltaWidth'), expose, js);
+			assert.equal(js.includes('.countHeight'), expose, js);
+		}
+});
+test('nested arrays of anonymous interface rows propagate keys across copy and callback boundaries', async () => {
+	const path = join(dir, 'nested.ts');
+	for (const wire of [false, true]) {
+		writeFileSync(
+			path,
+			`
+interface Sheet{ slots?: {url:string;pageNumber:number;lineNumber:number}[]; tiles:readonly (readonly {columnLabel:string}[])[] }
+function create():Sheet{
+ const columnLabel='test';const tiles=[[{columnLabel}]];
+ return {tiles};
+}
+function fill(s:Sheet,link:{url:string}){(s.slots??=[]).push({...link,pageNumber:3,lineNumber:7});return s.slots;}
+const sheet=create();
+const entries=fill(sheet,{url:"x"});
+function print(sheet:Sheet){const found=sheet.slots?.find(r=>r.pageNumber===3);return found?[found.lineNumber+found.pageNumber]:[];}
+export const result=[print({...sheet,slots:entries.slice()}),sheet.tiles[0]![0]!.columnLabel,${wire ? 'JSON.stringify(sheet)' : 'null'}];
+`
+		);
+		await compile([path], config, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/nested.js'), 'utf8');
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.deepEqual(mod.result, [
+			[10],
+			'test',
+			wire
+				? '{"tiles":[[{"columnLabel":"test"}]],"slots":[{"url":"x","pageNumber":3,"lineNumber":7}]}'
+				: null,
+		]);
+		for (const key of ['pageNumber', 'lineNumber', 'columnLabel'])
+			assert.equal(js.includes('.' + key), wire, js);
+	}
+});
+test('finite indexed reads and writes protect just the possible keys and reserve missing alternatives', async () => {
+	const path = join(dir, 'finite.ts');
+	writeFileSync(
+		path,
+		`
+interface Data { northValue:number;southValue:number;hiddenScore:number;itemCount:number }
+const row:Data={northValue:2,southValue:4,hiddenScore:8,itemCount:16};
+function adjust(k:'northValue'|'southValue'){row[k]++;return row[k]}
+function missing(flag:boolean){ const key=flag?'a':'b';return key in row; }
+export const result=[adjust('northValue'),adjust('southValue'),row.hiddenScore,row.itemCount,missing(true),missing(false)];`
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/finite.js'), 'utf8');
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.deepEqual(mod.result, [3, 5, 8, 16, false, false]);
+	assert.doesNotMatch(js, /\.(hiddenScore|itemCount)/);
+});
 test('empty native array constructors link later writes and reject opaque producers', async () => {
 	const path = join(dir, 'history.ts');
 	for (const source of [

@@ -72,6 +72,7 @@ import {
 import {
 	type Checker,
 	isObjectType,
+	isStringLiteralType,
 	SignatureKind,
 	SymbolFlags,
 	type Symbol as TsSymbol,
@@ -132,18 +133,23 @@ export function typedFields(
 		)
 			t = t.parent;
 		if (t.parent.kind !== SyntaxKind.ArrayType) return false;
-		const parent = t.parent.parent;
-		const decl =
-			parent.kind === SyntaxKind.TypeOperator ? parent.parent : parent;
-		// A nested row in a props parameter has its own declaration. Its
-		// fields can share a layout without changing the JSX attribute name.
+		// A nested anonymous element has a stable declaration even
+		// when readonly vectors or an optional outer array surround it.
+		let container = t.parent.parent;
+		while (
+			container.kind === SyntaxKind.TypeOperator ||
+			container.kind === SyntaxKind.ParenthesizedType ||
+			container.kind === SyntaxKind.ArrayType
+		)
+			container = container.parent;
 		if (
-			decl.kind === SyntaxKind.Parameter ||
-			(isPropertySignatureDeclaration(decl) &&
-				isTypeLiteralNode(decl.parent) &&
-				decl.parent.parent.kind === SyntaxKind.Parameter)
+			isPropertySignatureDeclaration(container) &&
+			(isInterfaceDeclaration(container.parent) ||
+				isTypeLiteralNode(container.parent))
 		)
 			return true;
+		const decl = container;
+		if (decl.kind === SyntaxKind.Parameter) return true;
 		return (
 			isVariableDeclaration(decl) &&
 			decl.type === t.parent &&
@@ -1793,6 +1799,39 @@ export function typedFields(
 			parent = parent.parent;
 		returnedRows(parent);
 	}
+	// A spread can also consume a local factory from a typed
+	// initializer. Identify its returned rows before considering a
+	// runtime conversion between public and private spellings.
+	const factorySpreads = new Set<Node>();
+	for (const copy of copies) {
+		const context = checker.getContextualType(copy);
+		if (!context || !owners.has(checker.getNonNullableType(context)))
+			continue;
+		for (const p of copy.properties) {
+			if (!isSpreadAssignment(p)) continue;
+			let value = p.expression;
+			if (isIdentifier(value)) {
+				const d = single(value);
+				if (
+					!d ||
+					!isVariableDeclaration(d) ||
+					d.type ||
+					!(d.parent.flags & NodeFlags.Const) ||
+					!d.initializer
+				)
+					continue;
+				value = d.initializer;
+			}
+			if (!isCallExpression(value) || !isIdentifier(value.expression))
+				continue;
+			const fn = checker
+				.getResolvedSignature(value)
+				.declaration?.resolve();
+			if (!fn || factorySpreads.has(fn)) continue;
+			factorySpreads.add(fn);
+			returnedRows(fn);
+		}
+	}
 	// A fresh spread copy can add a private field even when the spread
 	// source is foreign. For locally iterated projections, verify every
 	// use of both bindings before assigning a new name to that field.
@@ -1983,8 +2022,20 @@ export function typedFields(
 		// The outer callback can return an inferred local array via
 		// shorthand. The declared field still determines its row layout.
 		if (member.isTypeReference() && checker.isArrayType(member)) {
-			const [row] = checker.getTypeArguments(member);
-			if (row && owners.has(row)) return member;
+			let current: Type = member;
+			const visited = new Set<Type>();
+			while (
+				current.isTypeReference() &&
+				checker.isArrayType(current) &&
+				!visited.has(current)
+			) {
+				visited.add(current);
+				const row: Type | undefined =
+					checker.getTypeArguments(current)[0];
+				if (!row) break;
+				if (owners.has(row)) return member;
+				current = row;
+			}
 		}
 		if (
 			!(
@@ -2356,6 +2407,33 @@ export function typedFields(
 	// each literal once only when the loop variable is used exclusively
 	// to index the same field identity across all receivers.
 	const loopIndices = new Set<Node>();
+	// A finite selector can observe only its constituent names. Reserve
+	// even absent keys, because an 'in' probe must remain false.
+	function finiteIndex(key: Node, row: Type) {
+		if (!isIdentifier(key)) return false;
+		const decl = single(key);
+		if (!decl) return false;
+		if (isVariableDeclaration(decl)) {
+			if (
+				!(decl.parent.flags & NodeFlags.Const) ||
+				!decl.initializer ||
+				isAsExpression(decl.initializer)
+			)
+				return false;
+		} else if (decl.kind !== SyntaxKind.Parameter) return false;
+		const t = checker.getTypeAtLocation(key);
+		const choices = t.isUnionType() ? t.getTypes() : [t];
+		if (!choices.length || !choices.every(isStringLiteralType))
+			return false;
+		for (const choice of choices) {
+			connect(row, choice.value);
+			for (const part of row.isUnionType() ? row.getTypes() : [row]) {
+				const f = property(part, choice.value);
+				if (f) f.blocked = true;
+			}
+		}
+		return true;
+	}
 	function keyLoop(node: Node) {
 		if (
 			!isForOfStatement(node) ||
@@ -3109,6 +3187,7 @@ export function typedFields(
 				use(t, key);
 			} else if (
 				!loopIndices.has(node) &&
+				!finiteIndex(key, t) &&
 				!(
 					key.kind === SyntaxKind.NumericLiteral &&
 					t.isIntersectionType() &&
@@ -4374,16 +4453,7 @@ export function typedFields(
 					if (!f) continue;
 					const other = declarations.get(p);
 					if (other) {
-						if (
-							f !== other &&
-							!inferred.has(f) &&
-							!inferred.has(other)
-						) {
-							link(f, other);
-						} else if (f !== other) {
-							other.blocked = true;
-							f.blocked = true;
-						}
+						if (f !== other) link(f, other);
 						continue;
 					}
 					declarations.set(p, f);
@@ -4406,13 +4476,9 @@ export function typedFields(
 		for (const f of list) {
 			const source = property(input, f.key);
 			if (source && source !== f) {
-				// A spread copies its source spelling. Both declared
-				// layouts can use one name, including all other reads.
-				if (!inferred.has(source) && !inferred.has(f)) link(source, f);
-				else {
-					source.blocked = true;
-					f.blocked = true;
-				}
+				// The spread cannot change a key. Price both layouts
+				// together and propagate escapes in either direction.
+				link(source, f);
 			}
 			if (!source) reserve(f, input);
 		}
@@ -4700,8 +4766,20 @@ export function typedFields(
 			let changed = false;
 			for (const f of inferred) {
 				if (!f.short || privateProjections.has(f)) continue;
+				// The read can be on the declared destination of a spread.
+				// A signature alone gives no evidence of a runtime read.
+				const unread =
+					f.writes === f.sites.size &&
+					![...(linked.get(f) ?? [])].some(peer =>
+						[...peer.sites].some(
+							site =>
+								isPropertyAccessExpression(site.parent) ||
+								isElementAccessExpression(site.parent) ||
+								isBindingElement(site.parent)
+						)
+					);
 				for (const site of f.sites)
-					if (!closed(site, f.writes === f.sites.size)) {
+					if (!closed(site, unread)) {
 						f.short = undefined;
 						changed = true;
 						break;
