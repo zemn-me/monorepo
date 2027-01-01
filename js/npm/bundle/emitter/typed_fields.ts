@@ -1041,6 +1041,9 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 				continue;
 			}
 			if (inferred.has(dest) || dest.blocked) continue;
+			// A structural input may have extra keys, even when it omits
+			// this optional field. Never alias one of those keys.
+			reserve(dest, actual);
 			const source = checker.getPropertyOfType(actual, prop.name);
 			if (!source?.declarations?.length) continue;
 			const member = singleMember(prop);
@@ -1048,6 +1051,12 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 			for (const handle of source.declarations) {
 				const site = handle.resolve();
 				if (!site) continue;
+				// External producers keep their original spelling. A missing
+				// optional key still type-checks after a one-sided rename.
+				if (!local.has(site.getSourceFile())) {
+					dest.blocked = true;
+					continue;
+				}
 				const from = declarations.get(site);
 				if (from === dest) continue;
 				if (from && !inferred.has(from)) {

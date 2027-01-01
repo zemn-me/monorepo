@@ -2653,3 +2653,31 @@ test('inline arrow signatures appear once and retain their original source posit
 		}
 	);
 });
+
+test('a foreign row supplies optional properties even when structural validation accepts their absence', async () => {
+	const path = join(dir, 'foreign-row.ts');
+	writeFileSync(
+		join(dir, 'row-library.d.ts'),
+		'export interface External { x:number; displayLabel:string; a:number; b:number }'
+	);
+	writeFileSync(
+		path,
+		`
+ import type { External } from './row-library.js';
+ interface Row {x:number; displayLabel?:string; internalDistance?:number}
+ function read(items: readonly Row[]){return items.map(row=>[row.displayLabel,row.internalDistance])}
+ const ours:Row={x:1,displayLabel:'local',internalDistance:42};
+ export function result(input: External[]){return [read(input),read([ours])]}
+ `
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/foreign-row.js'), 'utf8');
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.deepEqual(
+		mod.result([{ x: 3, a: 73, b: 90, displayLabel: 'peer' }]),
+		[[['peer', undefined]], [['local', 42]]]
+	);
+	assert.doesNotMatch(js, /\.internalDistance/);
+});
