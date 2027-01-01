@@ -11511,3 +11511,58 @@ test('external scalar results pin the input layout without exposing every wider 
 		} else assert.match(js, /\.hiddenLabel/, mode + js);
 	}
 });
+test('destructured factory projections stop at a scalar projection even if an unrelated base value escapes', async () => {
+	const file = join(dir, 'view.tsx');
+	const cfg = join(dir, 'view-config.json'),
+		deps = join(dir, 'view.d.ts');
+	writeFileSync(
+		cfg,
+		JSON.stringify({
+			compilerOptions: {
+				module: 'preserve',
+				jsx: 'react-jsx',
+				types: [],
+			},
+		})
+	);
+	writeFileSync(
+		deps,
+		"declare module 'react/jsx-runtime'{export const jsx:any;}"
+	);
+	for (const mode of [
+		'closed',
+		'serialize',
+		'return',
+		'callback',
+		'replace',
+		'assign',
+	]) {
+		writeFileSync(
+			file,
+			`
+ interface Point{x:number;y:number}
+ interface Row extends Point{detailsText:string}
+ function display(p:Point){return p.x+p.y}
+ function factory(){
+ function show(p:Point){${mode === 'serialize' ? 'JSON.stringify(p);' : ''}return display(p)}
+ return {show}
+ }
+ function build(){const frame=factory();return {frame}}
+ function Screen({data}:{data:ReturnType<typeof build>}){
+ const {frame}=data;
+
+ ${mode === 'replace' ? 'frame.show=x=>JSON.stringify(x).length;' : mode === 'assign' ? 'Object.assign(frame,{show:(x:Point)=>JSON.stringify(x).length});' : ''}
+ function select(p:Point){if(p.x>0)return p;return {x:1,y:1}}
+ function run(marker:Row){return ${mode === 'return' ? 'JSON.stringify(select(marker))' : mode === 'callback' ? '((v:Point)=>JSON.stringify(v))(select(marker))' : 'frame.show(select(marker))'}+marker.detailsText}
+
+ const item:Row={x:1,y:2,detailsText:"ok"};return run(...[item] as const)}
+ declare function sink(p:Point):void;export function dump(other:Point){sink(other)}
+ const data=build();export const output=<Screen data={data}/>
+ `
+		);
+		await compile([file, deps], cfg, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/view.js'), 'utf8');
+		if (mode === 'closed') assert.doesNotMatch(js, /\.detailsText/, js);
+		else assert.match(js, /\.detailsText/, mode + js);
+	}
+});

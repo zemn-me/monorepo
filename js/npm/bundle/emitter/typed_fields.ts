@@ -7411,6 +7411,147 @@ export function typedFields(
 	// A base type can be serialized elsewhere. Keep the inherited keys
 	// paired, but do not send the extra fields of every subtype to every
 	// observer when this particular call only projects the base fields.
+	// Resolve a method table selected out of a returned object. ReturnType
+	// alone is structural, so check the actual JSX supplier too.
+	function factoryReceiver(receiver: Identifier) {
+		const binding = single(receiver);
+		if (!binding || !isBindingElement(binding)) return binding;
+		if (
+			!isObjectBindingPattern(binding.parent) ||
+			binding.initializer ||
+			binding.dotDotDotToken
+		)
+			return;
+		const holder = binding.parent.parent;
+		const name = binding.propertyName ?? binding.name;
+		if (
+			!name ||
+			!isIdentifier(name) ||
+			!isVariableDeclaration(holder) ||
+			holder.type ||
+			!(holder.parent.flags & NodeFlags.Const) ||
+			!holder.initializer ||
+			!isIdentifier(holder.initializer)
+		)
+			return;
+		const source = single(holder.initializer);
+		if (!source) return;
+		let init: Node | undefined;
+		if (
+			isVariableDeclaration(source) &&
+			!source.type &&
+			source.parent.flags & NodeFlags.Const
+		)
+			init = source.initializer;
+		else if (
+			isBindingElement(source) &&
+			!source.initializer &&
+			!source.dotDotDotToken &&
+			isObjectBindingPattern(source.parent)
+		) {
+			const prop = source.propertyName ?? source.name;
+			const fn = source.parent.parent.parent;
+			if (
+				!prop ||
+				!isIdentifier(prop) ||
+				!isFunctionDeclaration(fn) ||
+				!fn.name ||
+				fn.parameters.length !== 1 ||
+				fn.parameters[0]?.initializer ||
+				replacedNames.some(
+					id =>
+						id.text ===
+							holder.initializer?.getText(
+								holder.getSourceFile()
+							) && single(id) === source
+				)
+			)
+				return;
+			for (const ref of refs.get(fn.name.text) ?? []) {
+				const jsx = ref.parent;
+				if (!isJsxSelfClosingElement(jsx) || jsx.tagName !== ref)
+					continue;
+				let sym = checker.getSymbolAtLocation(ref);
+				if (sym && sym.flags & SymbolFlags.Alias)
+					sym = checker.getAliasedSymbol(sym);
+				if (sym !== checker.getSymbolAtLocation(fn.name)) continue;
+				if (
+					!soleComponentUse(fn, ref) ||
+					jsx.attributes.properties.some(isJsxSpreadAttribute)
+				)
+					return;
+				for (const attr of jsx.attributes.properties) {
+					if (
+						!isJsxAttribute(attr) ||
+						!isIdentifier(attr.name) ||
+						attr.name.text !== prop.text
+					)
+						continue;
+					if (
+						init ||
+						!attr.initializer ||
+						!isJsxExpression(attr.initializer)
+					)
+						return;
+					const value = attr.initializer.expression;
+					if (!value) return;
+					if (isIdentifier(value)) {
+						const d = single(value);
+						if (
+							!d ||
+							!isVariableDeclaration(d) ||
+							d.type ||
+							!(d.parent.flags & NodeFlags.Const)
+						)
+							return;
+						init = d.initializer;
+					} else init = value;
+				}
+			}
+		}
+		if (!init || !isCallExpression(init)) return;
+		if (hookCalls.get(init) === 'useMemo') {
+			const cb = init.arguments[0];
+			if (!cb || !isArrowFunction(cb) || !isCallExpression(cb.body))
+				return;
+			init = cb.body;
+		}
+		if (!isCallExpression(init) || !isIdentifier(init.expression)) return;
+		const creator = checker
+			.getResolvedSignature(init)
+			.declaration?.resolve();
+		const field = checker.getPropertyOfType(
+			checker.getTypeAtLocation(init),
+			name.text
+		);
+		const site =
+			field?.declarations?.length === 1 &&
+			field.declarations[0]?.resolve();
+		if (
+			!creator ||
+			!isFunctionDeclaration(creator) ||
+			!creator.body ||
+			creator.type ||
+			!site ||
+			!isShorthandPropertyAssignment(site) ||
+			site.parent.parent.parent !== creator.body ||
+			!isReturnStatement(site.parent.parent) ||
+			creator.body.statements.at(-1) !== site.parent.parent
+		)
+			return;
+		changedTypes ??= new Set(checker.getTypeAtLocation(mutatedReceivers));
+		if (
+			[...changedTypes].some(t =>
+				checker
+					.getPropertyOfType(t, name.text)
+					?.declarations?.some(d => d.resolve() === site)
+			)
+		)
+			return;
+		return checker
+			.getShorthandAssignmentValueSymbol(site)
+			?.declarations?.[0]?.resolve();
+	}
 	function narrowView(value: Node, actual: Type, target: Type) {
 		if (
 			!isIdentifier(value) ||
@@ -7473,7 +7614,7 @@ export function typedFields(
 				const receiver = call.expression.expression;
 				const key = call.expression.name.text;
 				if (!isIdentifier(receiver)) return false;
-				const instance = single(receiver);
+				const instance = factoryReceiver(receiver);
 				const binding = single(call.expression.name);
 				if (
 					!binding ||
