@@ -111,14 +111,16 @@ function closureType(
 		) {
 			const args = checker
 				.getTypeArguments(type)
-				.map(t =>
+				.map((t, index) =>
 					nested(
 						t,
-						name === 'Array' || name === 'ReadonlyArray'
+						name === 'Array' ||
+							name === 'ReadonlyArray' ||
+							name === 'Set'
 							? layout?.element()
 							: name === 'Promise'
 								? layout?.fulfilled()
-								: undefined
+								: layout?.mapArgument(index)
 					)
 				);
 			return (

@@ -6019,6 +6019,20 @@ export function typedFields(
 	// still follows every nested value and reserves observed spellings.
 	function literalSlot(f: Field) {
 		if (f.blocked || !f.writes || f.writes === f.sites.size) return;
+		// A const binding to a fresh record is still the same object.
+		// Keep the alias in the graph so an independent escape can veto it.
+		function fresh(value: Node) {
+			if (isObjectLiteralExpression(value)) return true;
+			const decl = isIdentifier(value) && single(value);
+			return (
+				!!decl &&
+				isVariableDeclaration(decl) &&
+				!!(decl.parent.flags & NodeFlags.Const) &&
+				isIdentifier(decl.name) &&
+				!!decl.initializer &&
+				isObjectLiteralExpression(decl.initializer)
+			);
+		}
 		const writes: Node[] = [],
 			reads: Node[] = [];
 		for (const site of f.sites) {
@@ -6031,10 +6045,22 @@ export function typedFields(
 				p.left === access &&
 				p.operatorToken.kind === SyntaxKind.EqualsToken &&
 				p.parent.kind === SyntaxKind.ExpressionStatement &&
-				isObjectLiteralExpression(p.right) &&
+				fresh(p.right) &&
 				!slotWrites.has(p)
 			) {
 				writes.push(p);
+			} else if (
+				(isPropertyAccessExpression(p) && p.expression === access) ||
+				p.kind === SyntaxKind.IfStatement ||
+				(isConditionalExpression(p) && p.condition === access) ||
+				(isBinaryExpression(p) &&
+					(p.operatorToken.kind === SyntaxKind.BarBarToken ||
+						p.operatorToken.kind ===
+							SyntaxKind.AmpersandAmpersandToken))
+			) {
+				// The value graph follows projections, assignments and any
+				// short-circuit expression that can pass the record onward.
+				reads.push(access);
 			} else if (
 				isVariableDeclaration(p) &&
 				p.initializer === access &&
@@ -6059,7 +6085,58 @@ export function typedFields(
 		for (const store of writes) slotWrites.set(store, anchor);
 		for (const load of reads) slotReads.set(load, anchor);
 	}
-	for (const field of metadataFields ?? []) literalSlot(field);
+	// Recover a numeric subscript erased by a metadata index signature.
+	// Record every possible store before connecting any indexed row.
+	const numericIndices = new Set<Node>();
+	function numericSlot(field: Field) {
+		if (field.blocked || !field.writes) return;
+		let writes = 0;
+		const indices: Node[] = [];
+		for (const site of field.sites) {
+			const access = site.parent;
+			if (!isPropertyAccessExpression(access)) return;
+			const p = access.parent;
+			if (
+				isBinaryExpression(p) &&
+				p.left === access &&
+				p.operatorToken.kind === SyntaxKind.EqualsToken
+			) {
+				if (
+					!(
+						checker.getTypeAtLocation(p.right).flags &
+						TypeFlags.NumberLike
+					)
+				)
+					return;
+				writes++;
+			} else if (
+				isElementAccessExpression(p) &&
+				p.argumentExpression === access
+			)
+				indices.push(access);
+			else if (
+				p.kind !== SyntaxKind.DeleteExpression &&
+				!(
+					isBinaryExpression(p) &&
+					(p.operatorToken.kind ===
+						SyntaxKind.EqualsEqualsEqualsToken ||
+						p.operatorToken.kind ===
+							SyntaxKind.ExclamationEqualsEqualsToken)
+				) &&
+				!(
+					isCallExpression(p) &&
+					p.arguments.some(arg => arg === access)
+				)
+			)
+				return;
+		}
+		if (writes === field.writes)
+			for (const index of indices) numericIndices.add(index);
+	}
+	for (const field of metadataFields ?? []) {
+		literalSlot(field);
+		numericSlot(field);
+	}
 	const graph = recordGraph(
 		sources,
 		checker,
@@ -6070,7 +6147,8 @@ export function typedFields(
 		calledFactoryFields,
 		slotWrites,
 		slotReads,
-		privateAlias
+		privateAlias,
+		numericIndices
 	);
 	// A local producer can share a layout with external entry point inputs.
 	for (const parameter of graph.externalInputs) {

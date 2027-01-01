@@ -76,6 +76,7 @@ import {
 	API,
 	type Checker,
 	isNumberLiteralType,
+	isStringLiteralType,
 	JsxEmit,
 	SignatureKind,
 	SymbolFlags,
@@ -769,6 +770,54 @@ export function importedMembers(
 					const p = n.parent;
 					if (isPropertyAccessExpression(p) && p.name === n) return;
 					if (p.kind === SyntaxKind.QualifiedName) return;
+					// A finite dispatch table can select only the named exports.
+					// All candidates must ignore their namespace receiver. A method
+					// using this could inspect any sibling, even outside the key union.
+					if (
+						isElementAccessExpression(p) &&
+						p.expression === n &&
+						isCallExpression(p.parent) &&
+						p.parent.expression === p &&
+						checker.getSymbolAtLocation(n) ===
+							checker.getSymbolAtLocation(id) &&
+						(isIdentifier(p.argumentExpression) ||
+							isElementAccessExpression(p.argumentExpression) ||
+							isStringLiteral(p.argumentExpression))
+					) {
+						const type = checker.getTypeAtLocation(
+							p.argumentExpression
+						);
+						const arms = type.isUnionType()
+							? type.getTypes()
+							: [type];
+						const mod = checker.getSymbolAtLocation(target);
+						if (
+							mod &&
+							arms.length &&
+							arms.every(isStringLiteralType)
+						) {
+							const exports = checker.getExportsOfModule(mod);
+							if (
+								arms.every(arm => {
+									const defs = exports.find(
+										sym => sym.name === arm.value
+									)?.declarations;
+									const fn =
+										defs?.length === 1 &&
+										defs[0]?.resolve();
+									return (
+										!!fn &&
+										isFunctionDeclaration(fn) &&
+										!!fn.name &&
+										ignoresReceiver(fn.name)
+									);
+								})
+							) {
+								for (const arm of arms) used.add(arm.value);
+								return;
+							}
+						}
+					}
 					if (
 						isSpreadAssignment(p) &&
 						p.expression === n &&
@@ -954,6 +1003,7 @@ export interface RecordLayout {
 	member(key: string): RecordLayout | undefined;
 	element(): RecordLayout | undefined;
 	fulfilled(): RecordLayout | undefined;
+	mapArgument(index: number): RecordLayout | undefined;
 	argument(index: number): RecordLayout | undefined;
 	result(): RecordLayout | undefined;
 }
@@ -1057,7 +1107,8 @@ export function recordGraph(
 	deferredFields?: ReadonlyMap<Node, Node>,
 	slotWrites?: ReadonlyMap<Node, Node>,
 	slotReads?: ReadonlyMap<Node, Node>,
-	privateAlias?: (binding: Node) => boolean
+	privateAlias?: (binding: Node) => boolean,
+	numericIndices?: ReadonlySet<Node>
 ) {
 	const metadata = new Map<Node, Group>();
 	function metadataValue(site: Node) {
@@ -1538,7 +1589,19 @@ export function recordGraph(
 			intrinsic(node, /^(Weak)?(Map|Set)Constructor$/)
 		) {
 			const source = node.arguments?.[0];
-			if (!source || isArray(source)) {
+			if (
+				source &&
+				node.arguments?.length === 1 &&
+				node.expression.text.endsWith('Map') &&
+				nativeMap(source)
+			) {
+				// A copy has its own container, but both maps contain the same
+				// key and value references. Never merge those two positions.
+				const container = slot(node);
+				const input = collection(source);
+				for (const key of [mapKey, mapValue] as const)
+					member(container, key).join(member(input, key));
+			} else if (!source || isArray(source)) {
 				const container = slot(node);
 				if (node.expression.text.endsWith('Map')) {
 					const value = member(container, mapValue);
@@ -1592,7 +1655,8 @@ export function recordGraph(
 			remix &&
 			isElementAccessExpression(node) &&
 			hasArrayStorage(node.expression) &&
-			(isNumericLiteral(node.argumentExpression) ||
+			(numericIndices?.has(node.argumentExpression) ||
+				isNumericLiteral(node.argumentExpression) ||
 				(checker.getTypeAtLocation(node.argumentExpression).flags &
 					TypeFlags.NumberLike) !==
 					0)
@@ -2171,9 +2235,20 @@ export function recordGraph(
 		if (!fn || fn.params.length !== 1) return false;
 		const props = fn.params[0]!;
 		// The automatic runtime copies ordinary props into a fresh object.
-		// Reserve the keys React handles itself and every explicit attribute
-		// across all JSX calls, including overrides after the spread.
-		if (privateMemo && consumed?.automatic.has(tag.getSourceFile())) {
+		// Reserve framework keys and, for memo, all explicit overrides.
+		// A rest parameter forwards the unconsumed fields by name. Keep
+		// explicit attributes in the same layout as their spread overrides.
+		// An exposed component, foreign spread or reflected rest still opens
+		// the entire props group through the normal alias edges.
+		const first = isFunctionDeclaration(decl) && decl.parameters[0];
+		const rest =
+			first &&
+			isObjectBindingPattern(first.name) &&
+			first.name.elements.some(e => e.dotDotDotToken);
+		if (
+			(privateMemo || rest) &&
+			consumed?.automatic.has(tag.getSourceFile())
+		) {
 			const keep = [
 				'children',
 				'key',
@@ -2184,7 +2259,9 @@ export function recordGraph(
 			];
 			for (const attr of tag.attributes.properties)
 				if (isJsxAttribute(attr) && isIdentifier(attr.name))
-					keep.push(attr.name.text);
+					if (rest && !keep.includes(attr.name.text))
+						props.root.reads.push(attr.name);
+					else keep.push(attr.name.text);
 			jsxNames.push([props, keep]);
 		} else props.root.keysObserved = true;
 		fn.result.root.open = true;
@@ -2264,7 +2341,13 @@ export function recordGraph(
 				if (
 					isBindingElement(p) &&
 					p.propertyName === id &&
-					lazyBindings.get(p) === decl
+					(lazyBindings.get(p) === decl ||
+						(remix &&
+							isMethodDeclaration(decl) &&
+							stored.has(decl) &&
+							!p.initializer &&
+							!!p.name &&
+							isIdentifier(p.name)))
 				)
 					continue;
 
@@ -3015,6 +3098,7 @@ export function recordGraph(
 	const qualified = new Map<Node, Set<Identifier>>();
 	const qualifiedCallbacks = new Map<Node, Set<Group>>();
 	const decorated = new Map<CallExpression, Signature>();
+	const returnedCallbacks = new Map<Group, Signature>();
 	if (remix) {
 		const incoming = new Map<Node, CallExpression[]>();
 		const direct = new Set<Node>(),
@@ -3045,15 +3129,29 @@ export function recordGraph(
 		}
 		// These edges are provisional until dispatch verifies every
 		// receiving object and invocation of the stored method.
-		for (const ref of pendingCallbacks.keys()) {
+		for (const [ref, decl] of targets) {
 			const call = ref.parent;
 			if (
+				!(
+					pendingCallbacks.has(ref) ||
+					decl.kind === SyntaxKind.Parameter
+				) ||
 				!isCallExpression(call) ||
-				!isPropertyAccessExpression(call.expression) ||
-				!isIdentifier(call.expression.name) ||
+				call.expression === ref ||
 				call.arguments.some(isSpreadElement)
 			)
 				continue;
+			const expr = call.expression;
+			const binding = isIdentifier(expr) && targets.get(expr);
+			const key =
+				isPropertyAccessExpression(expr) && isIdentifier(expr.name)
+					? expr.name
+					: binding &&
+							calledBindings.has(binding) &&
+							isIdentifier(expr)
+						? expr
+						: undefined;
+			if (!key) continue;
 			const target = checker
 				.getResolvedSignature(call)
 				.declaration?.resolve();
@@ -3069,8 +3167,8 @@ export function recordGraph(
 			)
 				continue;
 			const sites = qualified.get(target) ?? new Set<Identifier>();
-			if (sites.has(call.expression.name)) continue;
-			sites.add(call.expression.name);
+			if (sites.has(key)) continue;
+			sites.add(key);
 			qualified.set(target, sites);
 			const list = incoming.get(target) ?? [];
 			list.push(call);
@@ -3262,9 +3360,16 @@ export function recordGraph(
 				!isObjectLiteralExpression(props) ||
 				!isFunctionDeclaration(factory) ||
 				!factory.body ||
-				!isFunctionDeclaration(impl) ||
-				impl.parent !== factory.body ||
-				!impl.body ||
+				!(
+					(isFunctionDeclaration(impl) &&
+						impl.parent === factory.body &&
+						impl.body) ||
+					(isVariableDeclaration(impl) &&
+						impl.initializer &&
+						isArrowFunction(impl.initializer) &&
+						!!(impl.parent.flags & NodeFlags.Const) &&
+						impl.parent.parent.parent === factory.body)
+				) ||
 				exposed.has(impl) ||
 				inspectsReceiver(impl)
 			)
@@ -3335,8 +3440,12 @@ export function recordGraph(
 							!isPropertyAccessExpression(p) ||
 							p.expression !== id ||
 							!isIdentifier(p.name) ||
-							!isCallExpression(p.parent) ||
-							p.parent.expression !== p
+							!(
+								(isCallExpression(p.parent) &&
+									p.parent.expression === p) ||
+								(isPropertyAssignment(p.parent) &&
+									p.parent.initializer === p)
+							)
 						)
 							return false;
 						const sites = methods.get(p.name.text);
@@ -3444,15 +3553,54 @@ export function recordGraph(
 			}
 			if (anotherReturn(factory.body)) return false;
 			const bindings = new Set<Node>();
-			const arrivals = incoming.get(factory);
+			const arrivals = [...(incoming.get(factory) ?? [])];
+			for (const [call, decl] of consumed?.namespaceCalls ?? [])
+				if (decl === factory) arrivals.push(call);
+			// A lazy cache may only accept this factory or a nullish reset.
+			// An exported cache or a second producer invalidates every call.
+			function cacheTarget(expr: Node) {
+				if (
+					!isBinaryExpression(expr) ||
+					expr.operatorToken.kind !==
+						SyntaxKind.QuestionQuestionEqualsToken ||
+					!isIdentifier(expr.left)
+				)
+					return false;
+				const target = targets.get(expr.left);
+				if (
+					!target ||
+					!isVariableDeclaration(target) ||
+					!(target.parent.flags & NodeFlags.Let) ||
+					!isVariableStatement(target.parent.parent) ||
+					target.parent.parent.modifiers?.length ||
+					(target.initializer && !placeholder(target.initializer)) ||
+					exposed.has(target)
+				)
+					return false;
+				for (const [ref, decl] of targets) {
+					if (decl !== target || ref === expr.left) continue;
+					const op = ref.parent;
+					if (
+						!isBinaryExpression(op) ||
+						op.left !== ref ||
+						op.operatorToken.kind !== SyntaxKind.EqualsToken ||
+						!placeholder(op.right) ||
+						op.parent.kind !== SyntaxKind.ExpressionStatement
+					)
+						return false;
+				}
+				return true;
+			}
+
 			if (
 				!arrivals?.length ||
 				!arrivals.every(call => {
-					const v = call.parent;
+					const init = cacheTarget(call.parent) ? call.parent : call;
+					const v = init.parent;
 					if (
 						!isVariableDeclaration(v) ||
 						!isIdentifier(v.name) ||
-						v.initializer !== call ||
+						v.initializer !== init ||
 						!(v.parent.flags & NodeFlags.Const) ||
 						!isVariableStatement(v.parent.parent) ||
 						v.parent.parent.modifiers?.length ||
@@ -3482,6 +3630,8 @@ export function recordGraph(
 				}
 			}
 			if (!closed || !invocations.length) return false;
+			const output = functions.get(factory)?.result;
+			if (output) returnedCallbacks.set(output, functions.get(impl)!);
 			for (const call of invocations)
 				decorated.set(call, functions.get(impl)!);
 			return true;
@@ -3721,7 +3871,8 @@ export function recordGraph(
 	}
 	// The signature nominates a possible implementation. Validate the
 	// actual value flow after destructuring, spreads and aliases settle.
-	const dispatch: [Group, Node][] = [];
+	const dispatch: [Group, Node, Node][] = [];
+	const aliasTargets = new Map<Node, Node>();
 	// The signature of a const projection is only a candidate. Keep
 	// the physical alias chain in the graph and validate each invocation
 	// after all assignments and observers have been joined.
@@ -3784,7 +3935,8 @@ export function recordGraph(
 			const impl = implementation(call);
 			if (impl && stored.has(impl)) {
 				const group = slots.get(target)!;
-				dispatch.push([group, impl]);
+				dispatch.push([group, impl, call.expression]);
+				aliasTargets.set(call.expression, impl);
 				uses.delete(call.expression);
 				fn = functions.get(impl);
 			}
@@ -4346,6 +4498,12 @@ export function recordGraph(
 	// can carry a reference, but a consumer that only tests its identity
 	// cannot observe its fields. Keep the alternatives independent.
 	const identityOnly = new Set<Group>();
+	// A fallback can use an external value as a view of a local record.
+	// Only the projected names are shared. Keep each child connected so
+	// later serialization of the projected value still reaches both arms.
+	const externalReads = new Map<Group, Set<Key>>();
+	const fixedReads = new Set<Key>();
+	const externalValuesForProjection = new Set<Group>();
 	if (remix) {
 		for (const [decl, group] of slots) {
 			if (
@@ -4370,9 +4528,111 @@ export function recordGraph(
 		}
 		for (const [ref, decl] of targets) {
 			const g = slots.get(decl);
-			if (g && identityOnly.has(g) && !observesIdentity(receiverOf(ref)))
+			if (!g || !identityOnly.has(g) || observesIdentity(receiverOf(ref)))
+				continue;
+			const read = fieldRead(ref, true);
+			if (
+				!read ||
+				!isPropertyAccessExpression(read.parent) ||
+				!checker
+					.getSymbolAtLocation(read)
+					?.declarations?.some(
+						d => d.resolve()?.getSourceFile().isDeclarationFile
+					)
+			) {
 				identityOnly.delete(g);
+				continue;
+			}
+			const names = externalReads.get(g) ?? new Set<Key>();
+			names.add(read);
+			externalReads.set(g, names);
 		}
+	}
+	// A helper that reads only already-minimal keys does not impose
+	// a common layout on unrelated columns of every caller. Follow
+	// forwarding edges to a fixed point, including recursion. A single
+	// observer anywhere downstream invalidates every upstream projection.
+	if (remix) {
+		const formals = new Map<Node, Group>();
+		const columns = new Map<Group, Set<Key>>();
+		for (const [fn, signature] of functions) {
+			if (
+				!isFunctionDeclaration(fn) ||
+				!fn.body ||
+				exposed.has(fn) ||
+				unsafe.has(fn.getSourceFile())
+			)
+				continue;
+			for (const [i, param] of fn.parameters.entries()) {
+				const group = signature.params[i];
+				if (
+					!group ||
+					group.root.open ||
+					param.initializer ||
+					param.dotDotDotToken ||
+					!isIdentifier(param.name) ||
+					exposed.has(param)
+				)
+					continue;
+				formals.set(param, group);
+				columns.set(group, new Set());
+			}
+		}
+		const argumentsTo = new Map<Node, Group>();
+		for (const [to, value] of inputs)
+			if (
+				value &&
+				columns.has(to) &&
+				isCallExpression(value.parent) &&
+				value.parent.arguments.some(arg => arg === value) &&
+				isIdentifier(value.parent.expression) &&
+				functions
+					.get(targets.get(value.parent.expression)!)
+					?.params.includes(to)
+			)
+				argumentsTo.set(value, to);
+		const forwards: [Group, Group][] = [];
+		for (const [ref, decl] of targets) {
+			const g = formals.get(decl);
+			if (!g || !columns.has(g) || observesIdentity(receiverOf(ref)))
+				continue;
+			const dest = argumentsTo.get(ref);
+			if (dest) {
+				forwards.push([g, dest]);
+				continue;
+			}
+			const key = fieldRead(ref, true);
+			if (
+				!key ||
+				!isIdentifier(key) ||
+				key.text.length !== 1 ||
+				!isPropertyAccessExpression(key.parent)
+			)
+				columns.delete(g);
+			else columns.get(g)!.add(key);
+		}
+		let changed = true;
+		while (changed) {
+			changed = false;
+			for (const [from, to] of forwards) {
+				const out = columns.get(from),
+					next = columns.get(to);
+				if (!out) continue;
+				if (!next) {
+					columns.delete(from);
+					changed = true;
+					continue;
+				}
+				const prior = out.size;
+				for (const key of next) out.add(key);
+				if (prior !== out.size) changed = true;
+			}
+		}
+		for (const [group, reads] of columns)
+			if (reads.size) {
+				identityOnly.add(group);
+				externalReads.set(group, reads);
+			}
 	}
 	const missing: [Group, Node][] = [];
 	for (const [to, value] of inputs) {
@@ -4402,6 +4662,21 @@ export function recordGraph(
 			continue;
 		}
 		if (node && identityOnly.has(to)) {
+			const source = uses.get(node);
+			const reads = externalReads.get(to);
+			if (reads) {
+				const keys = new Set<string>();
+				for (const read of reads) {
+					fixedReads.add(read);
+					keys.add(read.text);
+				}
+				for (const key of keys) {
+					const child = member(to, key);
+					if (source) child.join(member(source, key));
+					else externalValuesForProjection.add(child);
+				}
+				if (source) bounded.push([source, [...keys]]);
+			}
 			uses.delete(node);
 			continue;
 		}
@@ -4675,6 +4950,7 @@ export function recordGraph(
 	// Anything except a proven flow edge or a plain field read escapes:
 	// this includes JSON, reflection, arbitrary keys and unknown callees.
 	const externalValues = new Set<Group>();
+	for (const value of externalValuesForProjection) value.root.open = true;
 	for (const [use, g] of uses) {
 		const value = receiverOf(use);
 		const parent = value.parent;
@@ -4964,8 +5240,9 @@ export function recordGraph(
 					if (!qualifiedCallbacks.has(fn)) continue;
 					for (const key of sites)
 						if (
-							directMethods.get(key) !== fn ||
-							!invocations.has(key)
+							aliasTargets.get(key) !== fn &&
+							(directMethods.get(key) !== fn ||
+								!invocations.has(key))
 						)
 							rejected.add(fn);
 				}
@@ -4975,8 +5252,12 @@ export function recordGraph(
 						(!isIdentifier(key) || !qualified.get(impl)?.has(key))
 					)
 						rejected.add(impl);
-				for (const [, impl] of dispatch)
-					if (qualifiedCallbacks.has(impl)) rejected.add(impl);
+				for (const [, impl, key] of dispatch)
+					if (
+						qualifiedCallbacks.has(impl) &&
+						(!isIdentifier(key) || !qualified.get(impl)?.has(key))
+					)
+						rejected.add(impl);
 				for (const [fn, value] of stored) {
 					const results = pendingProducers.get(fn);
 					if (
@@ -5071,6 +5352,7 @@ export function recordGraph(
 		if (items) observed.add(items.root);
 	}
 	function permitsRename(site: Key, unread: boolean) {
+		if (fixedReads.has(site)) return false;
 		if (
 			!isPropertyAssignment(site.parent) &&
 			!isShorthandPropertyAssignment(site.parent)
@@ -5276,7 +5558,10 @@ export function recordGraph(
 				'prototype',
 			]);
 			for (const [key, sites] of table) {
-				if (sites.length < 2) continue;
+				// The helper may have been copied to another private object.
+				// Check the final consumer of each copy before changing its name.
+				if (sites.length < 2 || !sites.slice(1).every(callOnly))
+					continue;
 				const short = shorterName(key, occupied, sites, true);
 				if (!short) continue;
 				occupied.add(short);
@@ -5300,12 +5585,16 @@ export function recordGraph(
 		): RecordLayout | undefined {
 			if (!g) return;
 			const root = g.root;
-			callback ??= implementations.get(root);
+			callback ??= returnedCallbacks.get(g) ?? implementations.get(root);
 			return {
 				names: layouts.get(root),
 				member: key => describe(byParent.get(root)?.get(key)),
 				element: () => describe(byRoot.get(root)),
 				fulfilled: () => describe(fulfilled.get(g)),
+				mapArgument: i =>
+					describe(
+						byParent.get(root)?.get(i === 0 ? mapKey : mapValue)
+					),
 				argument: i => describe(callback?.params[i]),
 				result: () => describe(callback?.result),
 			};
