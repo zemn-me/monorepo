@@ -176,6 +176,7 @@ async function optimizeLinked(
 		properties: [...properties],
 		shared,
 	});
+	if (output.rejected) return output;
 	if (/__tscc\$[0-9]+/.test(output.code))
 		throw new Error('Closure left an unbound record property');
 	if (!edits.length) return output;
@@ -443,6 +444,58 @@ async function optimizeGraph(root, annotated, properties, parse) {
 
 // Client, server and worker plugins can reuse the same pre-link pass.
 const graphs = new Map();
+
+// ADVANCED can introduce new reserved keys during constant folding.
+// A prior property map is advisory. Replan with the rejected names
+// reserved, retaining only chunks whose actual assignments still agree.
+async function compileOutput({ jobs, runtime }, slots) {
+	if (!jobs.length) return;
+	for (const slot of slots) runtime.delete(slot);
+	let previous = {};
+	for (let round = 0; round < 4; round++) {
+		const shared = slots.length
+			? await optimize('properties', {
+					properties: [...runtime],
+					slots,
+					previous,
+				})
+			: {};
+		const pending = jobs.filter(
+			({ output }) =>
+				!output?.assigned ||
+				Object.entries(output.assigned).some(
+					([slot, name]) =>
+						Object.hasOwn(shared, slot) && shared[slot] !== name
+				)
+		);
+		// Bound concurrent compilers even for many lazy routes.
+		await Promise.all(
+			Array.from(
+				{ length: Math.min(4, availableParallelism(), pending.length) },
+				async () => {
+					while (pending.length) {
+						const job = pending.pop();
+						job.output = await job.compile(shared);
+					}
+				}
+			)
+		);
+		const rejected = new Set(
+			jobs.flatMap(job => job.output.rejected ?? [])
+		);
+		if (!rejected.size) return;
+		for (const name of rejected) {
+			if (runtime.has(name))
+				throw new Error('Closure reused a rejected name: ' + name);
+			runtime.add(name);
+		}
+		previous = Object.fromEntries(
+			Object.entries(shared).filter(([, name]) => !rejected.has(name))
+		);
+	}
+	throw new Error('Closure failed to agree on shared property names');
+}
+
 function typedModules(worker = false) {
 	const manifest = process.env.REMIX_TYPED_MODULES;
 	if (!manifest)
@@ -463,10 +516,6 @@ function typedModules(worker = false) {
 	let clientOutput;
 	const roots = new Set();
 	const optimized = new Set();
-	const workers = Array.from(
-		{ length: Math.min(4, availableParallelism()) },
-		() => Promise.resolve()
-	);
 	return {
 		name: 'typed-remix',
 		apply: 'build',
@@ -495,6 +544,7 @@ function typedModules(worker = false) {
 			plan = {
 				...Promise.withResolvers(),
 				seen: 0,
+				jobs: [],
 				runtime: new Set(properties),
 			};
 		},
@@ -575,57 +625,46 @@ function typedModules(worker = false) {
 			// Rolldown renders chunks concurrently. Collect the actual linked
 			// keys (including generated namespace exports) before scheduling
 			// any compiler. Each output and worker has its own plan.
-			if (slots.length) {
-				if (compile)
-					runtimeProperties(
+			if (slots.length && compile)
+				runtimeProperties(this.parse(code), plan.runtime, new Set());
+			const job = {
+				compile: async shared => {
+					const reserved = new Set(properties);
+					// A vendor or generated module could use the same name on
+					// an unrelated object. Require a wholly typed chunk to rename it.
+					const internal = chunk.moduleIds.every(id => linked.has(id))
+						? new Set(privateNames)
+						: new Set();
+					// Resolve dependency-local layouts only after linking. They
+					// participate in this chunk's own ADVANCED property pass.
+					const { linkedRecords } = await import(
+						new URL(
+							'../../js/npm/bundle/emitter/records.js',
+							import.meta.url
+						).href
+					);
+					return optimizeLinked(
+						code,
 						this.parse(code),
-						plan.runtime,
-						new Set()
+						reserved,
+						internal,
+						shared,
+						code.includes('{') ? linkedRecords(code) : []
 					);
-				plan.expected ??= Object.keys(meta.chunks).length;
-				if (++plan.seen === plan.expected) {
-					for (const slot of slots) plan.runtime.delete(slot);
-					plan.resolve(
-						optimize('properties', {
-							properties: [...plan.runtime],
-							slots,
-						})
-					);
-				}
-			}
+				},
+			};
+			if (compile) plan.jobs.push(job);
+			plan.expected ??= Object.keys(meta.chunks).length;
+			if (++plan.seen === plan.expected)
+				plan.resolve(compileOutput(plan, slots));
+			await plan.promise;
 			if (!compile) return;
-			const shared = slots.length ? await plan.promise : {};
-			// Bound concurrent compilers, including during large multi-route builds.
-			const result = workers.shift().then(async () => {
-				const reserved = new Set(properties);
-				// A vendor or generated module could use the same name on
-				// an unrelated object. Require a wholly typed chunk to rename it.
-				const internal = chunk.moduleIds.every(id => linked.has(id))
-					? new Set(privateNames)
-					: new Set();
-				// Resolve dependency-local layouts only after linking. They
-				// participate in this chunk's own ADVANCED property pass.
-				const { linkedRecords } = await import(
-					new URL(
-						'../../js/npm/bundle/emitter/records.js',
-						import.meta.url
-					).href
-				);
-				const output = await optimizeLinked(
-					code,
-					this.parse(code),
-					reserved,
-					internal,
-					shared,
-					code.includes('{') ? linkedRecords(code) : []
-				);
-				for (const id of modules) optimized.add(id);
-				return output;
-			});
-			workers.push(result);
-			return result;
+			for (const id of modules) optimized.add(id);
+			const { code: compiled, map } = job.output;
+			return { code: compiled, map };
 		},
 		generateBundle(_, bundle) {
+			plan = undefined;
 			if (!worker && ![...roots].some(id => optimized.has(id)))
 				this.error('Closure did not compile the root for ' + project);
 			for (const chunk of Object.values(bundle)) {

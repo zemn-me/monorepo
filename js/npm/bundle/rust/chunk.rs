@@ -161,6 +161,7 @@ pub(super) fn properties(compiler: &Path, dir: &Path) -> Result<()> {
     let request: Value = serde_json::from_reader(std::io::stdin().lock())?;
     let mut externs = String::new();
     reserve_properties(&mut externs, &request)?;
+    let previous: BTreeMap<String, String> = serde_json::from_value(request["previous"].clone())?;
     let mut reads = Vec::new();
     for item in list(&request["slots"])? {
         let slot = string(item)?;
@@ -179,7 +180,7 @@ pub(super) fn properties(compiler: &Path, dir: &Path) -> Result<()> {
         &externs,
         vec![json!({"path":"slots.js","src":src})],
         &[],
-        None,
+        Some(&previous),
     )?;
     let map = report(dir)?;
     if reads.len() != map.len()
@@ -204,21 +205,19 @@ fn report(dir: &Path) -> Result<BTreeMap<String, String>> {
     Ok(map)
 }
 
-fn validate_names(
-    shared: &BTreeMap<String, String>,
-    report: BTreeMap<String, String>,
-) -> Result<()> {
-    for (slot, actual) in report {
-        if let Some(expected) = shared.get(&slot) {
-            if expected != &actual {
-                return Err(format!(
-                    "Closure renamed {slot} inconsistently: {actual} vs {expected}"
-                )
-                .into());
-            }
-        }
-    }
-    Ok(())
+// The input map is a preference. A chunk can reject a name after
+// folding a quoted property. Withhold that output and report the names
+// that need a new assignment across the whole bundle.
+fn conflicts(shared: &BTreeMap<String, String>, actual: &BTreeMap<String, String>) -> Vec<String> {
+    actual
+        .iter()
+        .filter_map(|(slot, name)| {
+            shared
+                .get(slot)
+                .filter(|expected| *expected != name)
+                .cloned()
+        })
+        .collect()
 }
 
 pub(super) fn run(compiler: &Path, dir: &Path) -> Result<()> {
@@ -241,7 +240,12 @@ pub(super) fn run(compiler: &Path, dir: &Path) -> Result<()> {
         &[],
         Some(&shared),
     )?;
-    validate_names(&shared, report(dir)?)?;
+    let actual = report(dir)?;
+    let rejected = conflicts(&shared, &actual);
+    if !rejected.is_empty() {
+        serde_json::to_writer(std::io::stdout().lock(), &json!({"rejected": rejected}))?;
+        return Ok(());
+    }
     let [output] = outputs.as_mut_slice() else {
         return Err("Expected one chunk".into());
     };
@@ -254,7 +258,7 @@ pub(super) fn run(compiler: &Path, dir: &Path) -> Result<()> {
         Value::String(";".repeat(boundary.imports.lines().count()) + string(&map["mappings"])?);
     serde_json::to_writer(
         std::io::stdout().lock(),
-        &json!({"code":boundary.imports+&code, "map":map}),
+        &json!({"code":boundary.imports+&code, "map":map, "assigned":actual}),
     )?;
     Ok(())
 }
@@ -405,9 +409,9 @@ mod tests {
             ("__tscc$1".into(), "b".into()),
             ("__tscc$2".into(), "c".into()),
         ]);
-        validate_names(&shared, actual.clone()).unwrap();
+        assert!(conflicts(&shared, &actual).is_empty());
         actual.insert("__tscc$1".into(), "d".into());
-        assert!(validate_names(&shared, actual).is_err());
+        assert_eq!(conflicts(&shared, &actual), ["b"]);
     }
 
     #[test]
