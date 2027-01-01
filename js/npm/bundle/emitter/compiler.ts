@@ -782,16 +782,30 @@ function annotate(
 					'}'
 			);
 			const start = statement.getStart(source);
-			if (!edits.some(([a, b]) => a <= start && start < b))
+			if (!edits.some(([a, b]) => a <= start && start < b)) {
+				const arrow = isArrowFunction(statement);
+				const parameter = statement.parameters[0];
+				// TS7 can print the same leading JSDoc on both an inline
+				// arrow and its unparenthesized parameter. Separate their
+				// starts so Closure sees exactly one signature.
+				const wrap =
+					arrow &&
+					parameter &&
+					isIdentifier(parameter.name) &&
+					parameter.name.getStart(source) === start;
+				if (wrap)
+					edits.push([parameter.name.end, parameter.name.end, ')']);
 				edits.push([
 					start,
 					start,
-					isArrowFunction(statement)
+					arrow
 						? '/** ' +
 							tags.map(tag => tag.slice(3)).join(' ') +
-							' */ '
+							' */ ' +
+							(wrap ? '(' : '')
 						: '/**\n' + tags.join('\n') + '\n */\n',
 				]);
+			}
 		}
 		if (properties) statement.forEachChild(visit);
 	}

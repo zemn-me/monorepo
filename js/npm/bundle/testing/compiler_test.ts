@@ -2624,3 +2624,32 @@ test('inline array projections and intersection arguments share the producer lay
 	);
 	assert.deepEqual(mod.result, [[4, 8, 'blue'], ['cup'], 5]);
 });
+
+test('inline arrow signatures appear once and retain their original source positions', async () => {
+	const path = join(dir, 'arrow-signature.ts');
+	const source =
+		'export const values = [1,2].map(item => item + 3).map((other) => other * 7);';
+	writeFileSync(path, source);
+	await compile([path], config, dir, 'remix');
+	const file = join(dir, 'modules/arrow-signature.js');
+	const js = readFileSync(file, 'utf8');
+	assert.equal(js.match(/@param/g)?.length, 2);
+	assert.equal(js.match(/@return/g)?.length, 2);
+	await SourceMapConsumer.with(
+		readFileSync(file + '.map', 'utf8'),
+		null,
+		map => {
+			const lines = js.split('\n');
+			for (const token of ['item +', 'other *']) {
+				const index = lines.findIndex(line => line.includes(token));
+				assert.ok(index >= 0);
+				const position = map.originalPositionFor({
+					line: index + 1,
+					column: lines[index]!.indexOf(token),
+				});
+				assert.equal(position.line, 1);
+				assert.equal(position.column, source.indexOf(token));
+			}
+		}
+	);
+});
