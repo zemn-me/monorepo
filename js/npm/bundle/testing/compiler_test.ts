@@ -3183,3 +3183,41 @@ test('a statically consumed barrel member can share layout without closing its p
 	);
 	assert.equal(mod.value, 7);
 });
+
+test('destructured functions share local argument and result layouts until their dispatch escapes', async () => {
+	const path = join(dir, 'dispatch.ts');
+	writeFileSync(
+		path,
+		`
+ function make(){
+   function read(row:{requestValue:number}) {return {computedValue:row.requestValue + 1}}
+   function exposed(row:{wireValue:number}){return {responseValue:row.wireValue}}
+   return {read,exposed};
+ }
+ const api=make();
+ const {read:run,exposed}=api;
+ export const value=run({requestValue:5}).computedValue;
+ export const external=exposed;
+ function alt(row:{publicValue:number}){return row.publicValue}
+ function replace(row:{countValue:number}){return {outputValue:row.countValue}}
+ const changed={replace};
+ changed.replace=(row)=>({outputValue:Reflect.get(row,"countValue")});
+ const {replace:invoke}=changed;
+ export const third=invoke({countValue:19}).outputValue;
+ const mixed={alt};
+ const {alt:local}=mixed;
+ export const second=[local({publicValue:3}),mixed.alt(JSON.parse('{"publicValue":4}'))];
+ `
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/dispatch.js'), 'utf8');
+	assert.doesNotMatch(js, /requestValue|computedValue/);
+	assert.match(js, /\.wireValue/);
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.equal(mod.value, 6);
+	assert.deepEqual(mod.external({ wireValue: 8 }), { responseValue: 8 });
+	assert.deepEqual(mod.second, [3, 4]);
+	assert.equal(mod.third, 19);
+});

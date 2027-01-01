@@ -1186,6 +1186,8 @@ export function recordNames(
 	const targets = new Map<Identifier, Node>();
 	// Delay just the argument references until closed callback slots
 	// have been identified. A single unaccounted use still escapes.
+	// Keep a callable's identity separate from the records it returns.
+	const stored = new Map<Node, Group>();
 	const pendingCallbacks = new Map<Node, Node>();
 	// Batch TS7 lookups. Shadowed names never join solely by spelling.
 	for (let start = 0; start < references.length; start += 4096) {
@@ -1239,6 +1241,15 @@ export function recordNames(
 					!(isCallExpression(p) && p.expression === id)
 				) {
 					if (
+						remix &&
+						isShorthandPropertyAssignment(p) &&
+						slots.has(p.parent) &&
+						(isFunctionDeclaration(decl) ||
+							(isVariableDeclaration(decl) &&
+								decl.parent.flags & NodeFlags.Const))
+					) {
+						if (!stored.has(decl)) stored.set(decl, new Group());
+					} else if (
 						remix &&
 						isCallExpression(p) &&
 						p.arguments.includes(id) &&
@@ -1495,6 +1506,8 @@ export function recordNames(
 	const uses = new Map<Node, Group>();
 	for (const [id, decl] of targets) {
 		if (!functions.has(decl)) uses.set(id, slots.get(decl)!);
+		else if (isShorthandPropertyAssignment(id.parent) && stored.has(decl))
+			uses.set(id, stored.get(decl)!);
 	}
 	for (const [node, g] of slots) {
 		if (
@@ -1522,9 +1535,30 @@ export function recordNames(
 			result.root.open = true;
 		}
 	}
+	// The signature nominates a possible implementation. Validate the
+	// actual value flow after destructuring, spreads and aliases settle.
+	const dispatch = new Map<Group, Node>();
 	for (const call of calls) {
 		const target = targets.get(call.expression as Identifier);
-		const fn = target && functions.get(target);
+		let fn = target && functions.get(target);
+		if (
+			!fn &&
+			target &&
+			calledBindings.has(target) &&
+			stored.size &&
+			!forwarded.has(call)
+		) {
+			const body = checker
+				.getResolvedSignature(call)
+				.declaration?.resolve();
+			const impl = body && isArrowFunction(body) ? body.parent : body;
+			if (impl && stored.has(impl)) {
+				const group = slots.get(target)!;
+				dispatch.set(group, impl);
+				uses.delete(call.expression);
+				fn = functions.get(impl);
+			}
+		}
 		const result = forwarded.get(call);
 		if (result) uses.set(call, result);
 		if (!fn) continue;
@@ -2125,6 +2159,41 @@ export function recordNames(
 						}
 					}
 				}
+			// A shared type alone does not prove that a call reaches the
+			// stored function. Reject foreign, overwritten or ambiguous slots
+			// and expose both sides of any unverified call.
+			if (!changed && stored.size) {
+				const unique = new Map<Group, Node | null>();
+				for (const [fn, value] of stored)
+					unique.set(value.root, unique.has(value.root) ? null : fn);
+				const linked = new Set<Node>();
+				const rejected = new Set<Node>();
+				// Method calls have a receiver and bypass the destructured binding.
+				for (const [key, owner] of invocations) {
+					const field = byParent.get(owner.root)?.get(key.text);
+					const fn = field && unique.get(field.root);
+					if (fn) rejected.add(fn);
+				}
+				for (const [value, fn] of dispatch) {
+					if (unique.get(value.root) === fn && !value.root.open)
+						linked.add(fn);
+					else {
+						rejected.add(fn);
+						const other = unique.get(value.root);
+						if (other) rejected.add(other);
+					}
+				}
+				for (const [fn, value] of stored) {
+					if (linked.has(fn) && !rejected.has(fn) && !value.root.open)
+						continue;
+					const sig = functions.get(fn)!;
+					for (const part of [...sig.params, sig.result])
+						if (!part.root.open) {
+							part.root.open = true;
+							changed = true;
+						}
+				}
+			}
 			// Wait for nested receiver aliases to settle before checking
 			// dispatch. A missing implementation earlier can be temporary.
 			if (!changed)
