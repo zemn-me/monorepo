@@ -1649,9 +1649,35 @@ export function recordNames(
 			// TypeScript may collapse identical call signatures even
 			// though only one branch reads this. Check every return.
 			let found = false;
-			function closed(result: Node) {
+			function closed(result: Node): boolean {
 				found = true;
 				const impl = unwrap(result);
+				// Object.assign decorates a callable without changing its
+				// implementation. Inspect the target rather than its helpers.
+				if (
+					isCallExpression(impl) &&
+					isPropertyAccessExpression(impl.expression) &&
+					impl.expression.name.text === 'assign' &&
+					impl.arguments[0] &&
+					intrinsic(impl, /^ObjectConstructor$/)
+				)
+					return closed(impl.arguments[0]);
+				if (isIdentifier(impl)) {
+					const fn = targets.get(impl);
+					// A local declaration with no other references cannot
+					// have been rebound to a receiver-dependent function.
+					if (
+						!fn ||
+						!isFunctionDeclaration(fn) ||
+						!fn.body ||
+						fn.parent !== body ||
+						inspectsReceiver(fn)
+					)
+						return false;
+					for (const [ref, decl] of targets)
+						if (decl === fn && ref !== impl) return false;
+					return true;
+				}
 				return (
 					isArrowFunction(impl) ||
 					(isFunctionExpression(impl) && !inspectsReceiver(impl))

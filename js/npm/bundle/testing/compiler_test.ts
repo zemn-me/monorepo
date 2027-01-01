@@ -2819,3 +2819,40 @@ test('truthiness chains consume identity while logical assignments forward repla
 		[4, 7, 'null', '{"otherValue":13}'],
 	]);
 });
+
+test('factory functions decorated with Object.assign keep the receiver of the callable target', async () => {
+	const path = join(dir, 'decorated.ts');
+	writeFileSync(
+		path,
+		`
+ function make(){
+   function run(n:number){return n+1}
+   return Object.assign(run,{unit:'px'});
+ }
+ function unsafe(){
+   function inspect(this:unknown){return JSON.stringify(this)}
+   return Object.assign(inspect,{unit:'px'});
+ }
+ function custom(){
+   const Object={assign(_fn:()=>string){return function(this:unknown){return JSON.stringify(this)}}};
+   return Object.assign(()=> 'ignored');
+ }
+ const hidden={measure:make(),pixelCount:3};
+ const visible={inspect:unsafe(),visibleCount:8};
+ const shadow={inspect:custom(),shadowCount:5};
+ export const result=[hidden.measure(hidden.pixelCount),hidden.measure.unit,visible.inspect(),shadow.inspect()];
+ `
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/decorated.js'), 'utf8');
+	assert.doesNotMatch(js, /pixelCount/);
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.deepEqual(mod.result, [
+		4,
+		'px',
+		'{"visibleCount":8}',
+		'{"shadowCount":5}',
+	]);
+});
