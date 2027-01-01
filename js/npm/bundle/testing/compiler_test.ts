@@ -2377,3 +2377,44 @@ export const result=[indexed,total.runningTotal,largest.unitsSold,wire,published
 		'[[0,{"publicName":"test"}]]',
 	]);
 });
+
+test('a contextual mismatch preserves unrelated typed fields through validation', async () => {
+	const path = join(dir, 'contextual.ts');
+	writeFileSync(
+		path,
+		`
+ interface Option { languageName:string }
+ const fallback:Option={ languageName:"default" };
+ class Legacy {languageName="legacy"}
+ const legacy=new Legacy();
+ function choose():Option {return legacy}
+ interface Row { rowDescription:string }
+ function make(){
+   let last:string|null=null;
+ function update(value:string) {
+   const row:Row={rowDescription:value};
+   const next=JSON.stringify(row);
+   const changed=next!==last;
+   last=next;
+   return [row.rowDescription,changed];
+ }
+   return update;
+ }
+ const update=make();
+ export const result=[choose().languageName,fallback.languageName,update("test"),update("test")];
+ `
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/contextual.js'), 'utf8');
+	assert.match(js, /\.languageName/);
+	assert.doesNotMatch(js, /\.rowDescription/);
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.deepEqual(mod.result, [
+		'legacy',
+		'default',
+		['test', true],
+		['test', false],
+	]);
+});

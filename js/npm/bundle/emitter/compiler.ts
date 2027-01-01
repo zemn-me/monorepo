@@ -32,6 +32,8 @@ import {
 	isImportDeclaration,
 	isImportSpecifier,
 	isInterfaceDeclaration,
+	isJsxAttribute,
+	isJsxExpression,
 	isLiteralTypeNode,
 	isMethodDeclaration,
 	isMethodSignatureDeclaration,
@@ -967,7 +969,7 @@ export async function compile(
 			for (const [id, adapter] of matches) known.set(id, adapter);
 		}
 		const typed = remix ? typedFields(sources, checker) : undefined;
-		let triedContext = false;
+		const triedContext = new Set<number>();
 		for (let round = 0; typed?.names.size; ) {
 			const { layer: validationFiles, byFile } = validationLayer(typed);
 			const validation = api.createSnapshot({
@@ -988,11 +990,12 @@ export async function compile(
 				typed.field = () => undefined;
 				break;
 			}
-			// Before invalidating imported declarations, try the contextual
-			// type of the failing argument. Revalidate after every rollback.
-			if (round === 1 && !triedContext) {
-				triedContext = true;
-				const argumentsToCheck: Expression[] = [];
+			// Match the failing expression to its contextual layout before
+			// discarding unrelated declarations in the same module. Each
+			// level gets one targeted retry before widening the rollback.
+			if (round < 2 && !triedContext.has(round)) {
+				triedContext.add(round);
+				const expressions: Expression[] = [];
 				for (const error of errors) {
 					const source = sources.find(
 						s => s.fileName === error.fileName
@@ -1007,16 +1010,37 @@ export async function compile(
 						n.parent;
 						n = n.parent
 					) {
+						if (
+							isJsxAttribute(n) &&
+							n.initializer &&
+							isJsxExpression(n.initializer) &&
+							n.initializer.expression
+						) {
+							expressions.push(n.initializer.expression);
+							break;
+						}
+						if (
+							(isVariableDeclaration(n) ||
+								isPropertyAssignment(n)) &&
+							n.initializer
+						) {
+							expressions.push(n.initializer);
+							break;
+						}
+						if (isReturnStatement(n) && n.expression) {
+							expressions.push(n.expression);
+							break;
+						}
 						if (isCallExpression(n.parent)) {
 							const arg = n.parent.arguments.find(a => a === n);
 							if (arg) {
-								argumentsToCheck.push(arg);
+								expressions.push(arg);
 								break;
 							}
 						}
 					}
 				}
-				if (typed.rejectArguments(argumentsToCheck)) continue;
+				if (typed.rejectMismatches(expressions)) continue;
 			}
 			typed.reject(files, round > 0, round > 1);
 			round++;

@@ -1974,7 +1974,7 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 		names,
 		edits,
 		field: (s: TsSymbol) => identify(s)?.short,
-		rejectArguments(nodes: Expression[]) {
+		rejectMismatches(nodes: Expression[]) {
 			let changed = false;
 			for (const node of nodes) {
 				const context = checker.getContextualType(node);
@@ -2004,9 +2004,7 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 					checker.getNonNullableType(target)
 				)) {
 					const field = identify(p);
-					const source = seen.size
-						? property(actual, p.name)
-						: undefined;
+					const source = property(actual, p.name);
 					if (source?.short === field?.short) continue;
 					for (const f of [source, field]) {
 						if (!f?.short) continue;
