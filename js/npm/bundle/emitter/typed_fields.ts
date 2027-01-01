@@ -35,6 +35,7 @@ import {
 	isJsxSpreadAttribute,
 	isLiteralTypeNode,
 	isMethodDeclaration,
+	isMethodSignatureDeclaration,
 	isNamedImports,
 	isNewExpression,
 	isNonNullExpression,
@@ -154,7 +155,7 @@ export function typedFields(
 	// Each implementation must have a local body with the exact input
 	// type, or be a state setter returning that type to the component.
 	const setters = new Map<Node, Type>();
-	const reactHook = reactHooks(sources, checker);
+	const reactHook = reactHooks(sources, checker, true, true);
 	const hookCalls = new Map<CallExpression, string>();
 	const identityInputs = new Set<Node>();
 	const stateRows = new Map<Node, Type>();
@@ -640,7 +641,13 @@ export function typedFields(
 		) {
 			const occupied = new Set<string>();
 			for (const m of shape.members) {
-				if (!isPropertySignatureDeclaration(m) || !isIdentifier(m.name))
+				if (
+					!(
+						isPropertySignatureDeclaration(m) ||
+						isMethodSignatureDeclaration(m)
+					) ||
+					!isIdentifier(m.name)
+				)
 					continue;
 				const key = m.name.text;
 				if (key in Object.prototype) continue;
@@ -829,6 +836,74 @@ export function typedFields(
 			}
 		}
 	}
+	// A local context stores its provider value by identity. The provider
+	// spelling is public. Follow the payload only if every other reference
+	// reads it through React's own hook with the same declared record type.
+	function localProvider(tag: Node, value: Expression) {
+		if (
+			!isPropertyAccessExpression(tag) ||
+			tag.name.text !== 'Provider' ||
+			!isIdentifier(tag.expression)
+		)
+			return false;
+		const ctx = single(tag.expression);
+		if (
+			!ctx ||
+			!isVariableDeclaration(ctx) ||
+			!isIdentifier(ctx.name) ||
+			!ctx.initializer ||
+			!isCallExpression(ctx.initializer) ||
+			reactHook(ctx.initializer.expression) !== 'createContext' ||
+			!(ctx.parent.flags & NodeFlags.Const) ||
+			!isVariableStatement(ctx.parent.parent) ||
+			ctx.parent.parent.modifiers?.length ||
+			ctx.initializer.arguments[0]?.kind !== SyntaxKind.NullKeyword
+		)
+			return false;
+		const t = checker.getTypeAtLocation(value);
+		return (
+			owners.has(t) &&
+			onlyUses(ctx.name, id => {
+				const p = id.parent;
+				if (
+					isPropertyAccessExpression(p) &&
+					p.expression === id &&
+					p.name.text === 'Provider'
+				)
+					return (
+						isJsxOpeningElement(p.parent) ||
+						isJsxSelfClosingElement(p.parent) ||
+						isJsxClosingElement(p.parent)
+					);
+				return (
+					isCallExpression(p) &&
+					p.arguments[0] === id &&
+					reactHook(p.expression) === 'useContext' &&
+					checker.getNonNullableType(checker.getTypeAtLocation(p)) ===
+						t
+				);
+			})
+		);
+	}
+	function memoComponent(call: CallExpression) {
+		if (reactHook(call.expression) !== 'memo') return false;
+		const [view, compare] = call.arguments;
+		if (
+			!view ||
+			call.arguments.length > 2 ||
+			(compare &&
+				(!isArrowFunction(compare) ||
+					compare.parameters.some(p => p.type)))
+		)
+			return false;
+		const target = isIdentifier(view) ? single(view) : view;
+		return (
+			!!target &&
+			local.has(target.getSourceFile()) &&
+			((isFunctionDeclaration(target) && !!target.body) ||
+				isArrowFunction(target))
+		);
+	}
 	const externalProps = new Set<Expression>();
 	// Only a concrete component in the program can adopt a structural
 	// layout. Foreign components can inspect props by their public names.
@@ -843,6 +918,12 @@ export function typedFields(
 		if (!(isJsxSelfClosingElement(opening) || isJsxOpeningElement(opening)))
 			return;
 		const tag = opening.tagName;
+		if (
+			isIdentifier(node.parent.name) &&
+			node.parent.name.text === 'value' &&
+			localProvider(tag, node.expression)
+		)
+			return;
 		let symbol = checker.getSymbolAtLocation(tag);
 		if (symbol && symbol.flags & SymbolFlags.Alias)
 			symbol = checker.getAliasedSymbol(symbol);
@@ -854,7 +935,9 @@ export function typedFields(
 			((isFunctionDeclaration(decl) && decl.body) ||
 				(isVariableDeclaration(decl) &&
 					decl.initializer &&
-					isArrowFunction(decl.initializer)))
+					(isArrowFunction(decl.initializer) ||
+						(isCallExpression(decl.initializer) &&
+							memoComponent(decl.initializer)))))
 		)
 			lookups.push(node.expression);
 		else externalProps.add(node.expression);
@@ -1135,11 +1218,16 @@ export function typedFields(
 	// return type may have collapsed identical literal types, so visit all
 	// return statements, including the branches supplying the original rows.
 	const inferredReturns = new Map<Node, Set<ObjectLiteralExpression>>();
-	function returnedRows(root: Node, projection?: ObjectLiteralExpression) {
+	function returnedRows(
+		root: Node,
+		projection?: ObjectLiteralExpression,
+		lazy = false
+	) {
 		const seen = new Set<Node>();
 		const rows = new Set<ObjectLiteralExpression>();
 		const producers = new Set<Node>();
 		function follow(value: Node): boolean {
+			if (lazy && value.kind === SyntaxKind.NullKeyword) return true;
 			if (seen.has(value)) return true;
 			seen.add(value);
 			if (isParenthesizedExpression(value) || isNonNullExpression(value))
@@ -1192,7 +1280,14 @@ export function typedFields(
 				!isFunctionDeclaration(fn) ||
 				!fn.body ||
 				fn.type ||
-				fn.modifiers?.length ||
+				(fn.modifiers?.length &&
+					!(
+						lazy &&
+						fn === root &&
+						fn.modifiers.every(
+							m => m.kind === SyntaxKind.ExportKeyword
+						)
+					)) ||
 				fn.asteriskToken ||
 				fn.typeParameters?.length ||
 				!local.has(fn.getSourceFile())
@@ -1210,6 +1305,13 @@ export function typedFields(
 			return valid;
 		}
 		if (!collect(root) || !rows.size) return;
+		if (
+			lazy &&
+			[...rows].some(row =>
+				row.properties.some(p => !isShorthandPropertyAssignment(p))
+			)
+		)
+			return;
 		if (projection) {
 			// A trailing spread can replace an earlier field. Only use this
 			// layout when every possible producer is a fresh literal and
@@ -2245,6 +2347,16 @@ export function typedFields(
 		});
 	}
 	function references(node: Node): void {
+		// An implements clause is a structural input even without a
+		// construction site. Class fields have their own runtime layout.
+		if (isClassDeclaration(node) && node.name)
+			for (const clause of node.heritageClauses ?? [])
+				if (clause.token === SyntaxKind.ImplementsKeyword)
+					for (const base of clause.types)
+						adopt(
+							checker.getTypeAtLocation(node.name),
+							checker.getTypeAtLocation(base)
+						);
 		if (isForOfStatement(node)) keyLoop(node);
 		// Preserve signatures reachable through a module boundary, even
 		// when other callers of the same function are statically resolved.
@@ -2322,8 +2434,20 @@ export function typedFields(
 							([binding, target]) =>
 								!exported.declarations?.some(
 									d => d.resolve() === target
-								) || lazyParameterCalls(binding, target)
+								) || directLazy.has(binding)
 						);
+					if (
+						privateInput &&
+						exported.declarations?.some(d => {
+							const fn = d.resolve();
+							return (
+								fn &&
+								privateFactories.has(fn) &&
+								inferredReturns.has(fn)
+							);
+						})
+					)
+						continue;
 					const type = checker.getTypeOfSymbol(exported);
 					protect(type, true);
 					for (const sig of checker.getSignaturesOfType(
@@ -2468,6 +2592,28 @@ export function typedFields(
 				!('body' in decl && decl.body)
 			) {
 				const path = decl?.getSourceFile().fileName ?? '';
+				// Built-in primitive conversion can call Symbol.toPrimitive, valueOf
+				// and toString. The mangler reserves those protocol names. No other
+				// user key is read by the intrinsic.
+				if (
+					decl &&
+					/lib\..*\.d\.ts$/.test(path) &&
+					isInterfaceDeclaration(decl.parent) &&
+					isCallExpression(node) &&
+					isIdentifier(node.expression) &&
+					/^(String|Boolean|Number)$/.test(node.expression.text) &&
+					decl.parent.name.text ===
+						node.expression.text + 'Constructor' &&
+					checker
+						.getSymbolAtLocation(node.expression)
+						?.declarations?.every(
+							d => d.resolve()?.getSourceFile().isDeclarationFile
+						)
+				) {
+					node.forEachChild(references);
+					return;
+				}
+
 				if (
 					decl &&
 					/lib\..*\.d\.ts$/.test(path) &&
@@ -3326,6 +3472,25 @@ export function typedFields(
 		for (const v of views) handleViews.add(v);
 	}
 	routeHandleFlow();
+	// A selected lazy factory can return an object of existing functions.
+	// Shorthand keys may change without changing the functions' own names.
+	const directLazy = new Set<Node>();
+	const privateFactories = new Set<Node>();
+	const publicFactories = new Set<Node>();
+	for (const [binding, fn] of lazyBindings) {
+		if (lazyParameterCalls(binding, fn)) directLazy.add(binding);
+		if (!isFunctionDeclaration(fn) || !fn.name || fn.type) continue;
+		if (
+			opaqueModule(fn.getSourceFile()) ||
+			consumed.get(fn.getSourceFile())?.has(fn.name.text) ||
+			!directLazy.has(binding)
+		)
+			publicFactories.add(fn);
+		else privateFactories.add(fn);
+	}
+	for (const fn of publicFactories) privateFactories.delete(fn);
+	for (const fn of privateFactories) returnedRows(fn, undefined, true);
+
 	// Map iteration visits newly linked declarations. Every waiting
 	// list is consumed at most once, including on recursive type graphs.
 	for (const site of declarations.keys()) {
@@ -3424,6 +3589,47 @@ export function typedFields(
 	for (const target of observedKeys)
 		for (const source of producersByType.get(target) ?? [])
 			if (!observedKeys.has(source) && !seen.has(source)) protect(source);
+	// Anonymous functions acquire the property's name at runtime. Calls,
+	// identity comparisons and React dependency lists don't expose it.
+	// An extracted function can be inspected through name or bind.
+	function canReadName(site: Key) {
+		const p = site.parent;
+		if (
+			isMethodSignatureDeclaration(p) ||
+			isPropertySignatureDeclaration(p) ||
+			isPropertyAssignment(p) ||
+			isShorthandPropertyAssignment(p)
+		)
+			return false;
+		if (!isPropertyAccessExpression(p) && !isElementAccessExpression(p))
+			return true;
+		const use = p.parent;
+		if (isCallExpression(use) && use.expression === p) return false;
+		if (
+			isBinaryExpression(use) &&
+			(use.operatorToken.kind === SyntaxKind.EqualsEqualsEqualsToken ||
+				use.operatorToken.kind ===
+					SyntaxKind.ExclamationEqualsEqualsToken)
+		)
+			return false;
+		return !identityInputs.has(use);
+	}
+	function infersName(site: Key) {
+		const p = site.parent;
+		if (!isPropertyAssignment(p)) return false;
+		let v = p.initializer;
+		while (
+			isAsExpression(v) ||
+			isParenthesizedExpression(v) ||
+			isNonNullExpression(v)
+		)
+			v = v.expression;
+		return (
+			isArrowFunction(v) ||
+			isFunctionExpression(v) ||
+			isClassExpression(v)
+		);
+	}
 	const families = new Set(linked.values());
 	for (const f of fields) {
 		const group = linked.get(f);
@@ -3440,6 +3646,8 @@ export function typedFields(
 		const sites = group
 			? new Set(members.flatMap(g => [...g.sites]))
 			: f.sites;
+		if ([...sites].some(infersName) && [...sites].some(canReadName))
+			continue;
 		const short = shorterName(f.key, occupied, sites, true);
 		if (!short) continue;
 		for (const g of members) {

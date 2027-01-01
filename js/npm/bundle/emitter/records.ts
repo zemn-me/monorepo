@@ -488,7 +488,8 @@ function layout(
 export function reactHooks(
 	sources: SourceFile[],
 	checker: Checker,
-	includeMemo = false
+	includeMemo = false,
+	includeContext = false
 ) {
 	const hooks = new Map<Node, string>();
 	const namespaces = new Set<Node>();
@@ -496,6 +497,8 @@ export function reactHooks(
 	function supported(method: string) {
 		return (
 			(includeMemo && method === 'memo') ||
+			(includeContext &&
+				(method === 'useContext' || method === 'createContext')) ||
 			/^use(State|Ref|Memo|Callback|Effect|LayoutEffect|InsertionEffect)$/.test(
 				method
 			)

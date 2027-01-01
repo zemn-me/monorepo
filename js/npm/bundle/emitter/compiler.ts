@@ -1058,6 +1058,7 @@ export async function compile(
 			for (const [node, short] of typed.names) {
 				if (
 					isPropertySignatureDeclaration(node.parent) ||
+					isMethodSignatureDeclaration(node.parent) ||
 					isLiteralTypeNode(node.parent)
 				)
 					typed.names.delete(node);

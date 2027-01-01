@@ -4357,3 +4357,174 @@ test('deferred client loader methods adopt typed inputs only with closed compone
 			);
 	}
 });
+
+test('a nullable lazy service keeps function identities while hiding private method keys', async () => {
+	const impl = join(dir, 'service.ts'),
+		caller = join(dir, 'caller.ts');
+	writeFileSync(
+		impl,
+		`
+ export function open(active:boolean){
+ if(!active)return null;
+ function calculateTotal(x:number){return x*2}
+ function readTime(){return 7}
+ return {calculateTotal,readTime};
+ }
+ `
+	);
+	for (const raw of [false, true]) {
+		writeFileSync(
+			caller,
+			`
+ export async function run(){
+ const {open}=await import('./service.js');
+ const api=open(true)!;
+ return [api.calculateTotal(api.readTime()),api.readTime.name,open(false),${raw ? 'Object.keys(api)' : 'null'}];
+ }
+ `
+		);
+		await compile([impl, caller], config, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/caller.js'), 'utf8');
+		assert.equal(js.includes('.calculateTotal'), raw);
+		const bundle = await build({
+			entryPoints: [join(dir, 'modules/caller.js')],
+			bundle: true,
+			write: false,
+			format: 'esm',
+		});
+		const mod = await import(
+			'data:text/javascript;base64,' +
+				Buffer.from(bundle.outputFiles[0]!.text).toString('base64')
+		);
+		assert.deepEqual(await mod.run(), [
+			14,
+			'readTime',
+			null,
+			raw ? ['calculateTotal', 'readTime'] : null,
+		]);
+	}
+});
+
+test('local context and memo comparators preserve private typed method layouts', async () => {
+	const path = join(dir, 'context.tsx'),
+		react = join(dir, 'context.d.ts'),
+		cfg = join(dir, 'context.json');
+	writeFileSync(
+		cfg,
+		JSON.stringify({
+			compilerOptions: { module: 'preserve', jsx: 'react', types: [] },
+		})
+	);
+	writeFileSync(
+		react,
+		`
+ declare module 'react'{
+ export function createContext<T>(initial:T):{Provider:(props:{value:T})=>unknown};
+ export function useContext<T>(ctx:{Provider:(props:{value:T})=>unknown}):T;
+ export function memo<P>(f:(props:P)=>number,same:(a:P,b:P)=>boolean):(p:P)=>number;
+ export function useMemo<T>(f:()=>T,deps:unknown[]):T;
+ }
+ `
+	);
+	for (const exposed of [false, true]) {
+		writeFileSync(
+			path,
+			`
+ import {createContext,useContext,memo,useMemo} from 'react';
+ const React={createElement:(f:any,props:any)=>f(props)};
+ interface Actions {currentPosition:number;seekForward(step:number):number}
+ const Context=createContext<Actions|null>(null);
+ function read({player}:{player:Actions}){return player.seekForward(player.currentPosition)}
+ const Display=memo(read,(a,b)=>a.player.seekForward===b.player.seekForward);
+ function play(){
+ const player=useMemo<Actions>(()=>({currentPosition:5,seekForward:n=>n+1}),[]);
+ const output=<Display player={player}/>;
+ const provided=<Context.Provider value={player}/>;
+ const loaded=useContext(Context)!;
+ return [output,loaded.seekForward(8),${exposed ? 'JSON.stringify(loaded)' : 'null'}];
+ }
+ export const result=play();
+ `
+		);
+		await compile([path, react], cfg, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/context.js'), 'utf8');
+		assert.equal(js.includes('.currentPosition'), exposed);
+		assert.equal(js.includes('.seekForward'), exposed);
+		const body = js.replace(
+			/import[^;]+from ['"]react['"];/,
+			'let value;const createContext=()=>({Provider:p=>value=p.value}),useContext=()=>value,memo=f=>f,useMemo=f=>f();'
+		);
+		const mod = await import(
+			'data:text/javascript;base64,' +
+				Buffer.from(body).toString('base64')
+		);
+		assert.deepEqual(mod.result, [
+			6,
+			9,
+			exposed ? '{"currentPosition":5}' : null,
+		]);
+	}
+});
+
+test('typed method keys remain public when a reader observes an inferred function name', async () => {
+	const path = join(dir, 'method-name.ts');
+	writeFileSync(
+		path,
+		`
+ interface Actions {longLabel():string; privateCommand():number}
+ export const api:Actions={longLabel:()=>'',privateCommand:()=>7};
+ export const result=[api.longLabel.name,api.privateCommand()];
+ `
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/method-name.js'), 'utf8');
+	assert.doesNotMatch(js, /privateCommand/);
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.deepEqual(mod.result, ['longLabel', 7]);
+});
+
+test('primitive conversion leaves internal data columns private but a custom String observes its input', async () => {
+	const path = join(dir, 'primitive.ts');
+	writeFileSync(
+		path,
+		`
+ interface Row {serialNumber:number}
+ export const sample:Row={serialNumber:5};
+ export function label(item:string|Row){return String(item)}
+ interface Public {serialNumber:number}
+ const message:Public={serialNumber:4};
+ function custom(String:(arg:unknown)=>string){return String(message)}
+ export const result=[label(sample),sample.serialNumber,custom(JSON.stringify)];
+ `
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/primitive.js'), 'utf8');
+	assert.doesNotMatch(js, /sample\.serialNumber/);
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.deepEqual(mod.result, ['[object Object]', 5, '{"serialNumber":4}']);
+});
+
+test('a class implementing an optional interface key agrees with its other literal producers', async () => {
+	const path = join(dir, 'implementation.ts');
+	writeFileSync(
+		path,
+		`
+ interface Model{optionalCaption?:string}
+ class Example implements Model {optionalCaption='from class'}
+ export const literal:Model={optionalCaption:'from literal'};
+ export function read(value:Model){return value.optionalCaption}
+ export const instance=new Example;
+ `
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/implementation.js'), 'utf8');
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.equal(mod.read(mod.instance), 'from class');
+	assert.equal(mod.read(mod.literal), 'from literal');
+});
