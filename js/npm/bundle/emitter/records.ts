@@ -1863,6 +1863,7 @@ export function recordGraph(
 	// caller of the receiving function and every use of its parameter.
 	// Store one merged signature per parameter, including its return.
 	const calledBindings = new Set<Node>();
+	const decorated = new Map<CallExpression, Signature>();
 	if (remix) {
 		const incoming = new Map<Node, CallExpression[]>();
 		const direct = new Set<Node>(),
@@ -1943,6 +1944,101 @@ export function recordGraph(
 				}
 				functions.set(param, merged);
 			}
+		}
+		// Object.assign returns the original callable. Prove every factory
+		// return and every use of the resulting binding before linking the
+		// inner parameters. An attached property is not the call target.
+		for (const [ref, impl] of pendingCallbacks) {
+			const assign = ref.parent;
+			if (
+				!isCallExpression(assign) ||
+				assign.arguments[0] !== ref ||
+				assign.arguments.length !== 2 ||
+				!isPropertyAccessExpression(assign.expression) ||
+				assign.expression.name.text !== 'assign' ||
+				!intrinsic(assign, /^ObjectConstructor$/) ||
+				!isReturnStatement(assign.parent)
+			)
+				continue;
+			const props = assign.arguments[1];
+			const factory = assign.parent.parent.parent;
+			if (
+				!props ||
+				!isObjectLiteralExpression(props) ||
+				!isFunctionDeclaration(factory) ||
+				!factory.body ||
+				factory.body !== assign.parent.parent ||
+				asynchronous.has(factory) ||
+				exposed.has(factory) ||
+				exposed.has(impl) ||
+				indirectUses.has(factory) ||
+				unsafe.has(factory.getSourceFile()) ||
+				!isVariableDeclaration(impl) ||
+				!impl.initializer ||
+				!isArrowFunction(impl.initializer) ||
+				impl.parent.parent.parent !== factory.body
+			)
+				continue;
+			const helpers = new Set<string>();
+			for (const p of props.properties)
+				if (
+					isPropertyAssignment(p) &&
+					isIdentifier(p.name) &&
+					isArrowFunction(p.initializer) &&
+					p.name.text !== '__proto__'
+				)
+					helpers.add(p.name.text);
+			if (helpers.size !== props.properties.length) continue;
+			function anotherReturn(n: Node): boolean {
+				if (isFunctionLikeDeclaration(n)) return false;
+				if (isReturnStatement(n)) return n !== assign.parent;
+				return !!n.forEachChild(
+					child => anotherReturn(child) || undefined
+				);
+			}
+			if (anotherReturn(factory.body)) continue;
+			const bindings = new Set<Node>();
+			const arrivals = incoming.get(factory);
+			if (
+				!arrivals?.length ||
+				!arrivals.every(call => {
+					const v = call.parent;
+					if (
+						!isVariableDeclaration(v) ||
+						!isIdentifier(v.name) ||
+						v.initializer !== call ||
+						!(v.parent.flags & NodeFlags.Const) ||
+						!isVariableStatement(v.parent.parent) ||
+						v.parent.parent.modifiers?.length ||
+						unsafe.has(v.getSourceFile()) ||
+						exposed.has(v)
+					)
+						return false;
+					bindings.add(v);
+					return true;
+				})
+			)
+				continue;
+			const invocations: CallExpression[] = [];
+			let closed = true;
+			for (const [id, target] of targets) {
+				if (!bindings.has(target)) continue;
+				const p = id.parent;
+				if (isCallExpression(p) && p.expression === id)
+					invocations.push(p);
+				else if (
+					!isPropertyAccessExpression(p) ||
+					p.expression !== id ||
+					!helpers.has(p.name.text)
+				) {
+					closed = false;
+					break;
+				}
+			}
+			if (!closed || !invocations.length) continue;
+			pendingCallbacks.delete(ref);
+			for (const call of invocations)
+				decorated.set(call, functions.get(impl)!);
 		}
 		for (const decl of pendingCallbacks.values()) exposed.add(decl);
 		for (const node of inline) if (!callbacks.has(node)) exposed.add(node);
@@ -2032,7 +2128,8 @@ export function recordGraph(
 	const dispatch = new Map<Group, Node>();
 	for (const call of calls) {
 		const target = targets.get(call.expression as Identifier);
-		let fn = target && functions.get(target);
+		let fn = decorated.get(call) ?? (target && functions.get(target));
+		if (decorated.has(call)) uses.delete(call.expression);
 		if (
 			!fn &&
 			target &&
@@ -2912,18 +3009,29 @@ export function recordGraph(
 	// The type checker may reject a proposed spelling. Reserve only the
 	// names left after validation so local aliases can still be optimized.
 	function allocate(fixed?: ReadonlyMap<Node, string>) {
-		// Never allocate a competing local layout for part of a typed row.
-		if (fixed?.size) {
-			for (const [node, g] of slots) {
-				if (
-					isObjectLiteralExpression(node) &&
-					node.properties.some(
-						prop =>
-							'name' in prop && prop.name && fixed.has(prop.name)
-					)
-				)
-					g.root.open = true;
+		// Respect every validated spelling on both sides of the typed
+		// rewrite. Other columns can still use the closed group layout.
+		function occupied(g: Group) {
+			const prior = reserved.get(g);
+			if (!fixed?.size) return prior;
+			const keep = new Set(prior);
+			function reserve(id: Key) {
+				const short = fixed?.get(id);
+				if (short) {
+					keep.add(short);
+					keep.add(id.text);
+				}
 			}
+			for (const obj of g.objects)
+				for (const prop of obj.properties)
+					if (
+						'name' in prop &&
+						prop.name &&
+						(isIdentifier(prop.name) || isStringLiteral(prop.name))
+					)
+						reserve(prop.name);
+			for (const read of g.reads) reserve(read);
+			return keep;
 		}
 		const names = new Map<Key, string>();
 		const layouts = new Map<Group, Map<string, string>>();
@@ -2936,20 +3044,17 @@ export function recordGraph(
 				g.objects.length &&
 				g.reads.length
 			) {
-				if (fixed?.size && g.reads.some(id => fixed.has(id)))
-					g.open = true;
-				else
-					layouts.set(
+				layouts.set(
+					g,
+					layout(
 						g,
-						layout(
-							g,
-							names,
-							remix,
-							calledBindings,
-							reserved.get(g),
-							remix && !observed.has(g)
-						)
-					);
+						names,
+						remix,
+						calledBindings,
+						occupied(g),
+						remix && !observed.has(g)
+					)
+				);
 			}
 		}
 		// Resolve lazily so recursive record types need no eager expansion.

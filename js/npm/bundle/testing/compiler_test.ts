@@ -2854,7 +2854,9 @@ test('factory functions decorated with Object.assign keep the receiver of the ca
  `
 	);
 	await compile([path], config, dir, 'remix');
-	const js = readFileSync(join(dir, 'modules/decorated.js'), 'utf8');
+	const js =
+		'const publish=fn=>void fn([{openingWidth:7}]);' +
+		readFileSync(join(dir, 'modules/decorated.js'), 'utf8');
 	assert.doesNotMatch(js, /pixelCount/);
 	const mod = await import(
 		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
@@ -4543,7 +4545,7 @@ interface State {regionalSetting:number}
 const state:State={regionalSetting:42};
 const current=()=>${foreign ? '({regionalSetting:21})' : 'state'};
 function read(input:State){return input.regionalSetting}
-function show(control:{current:()=>State}){return read(control.current())}
+function show(control:{current:()=>State}){let latest:State|undefined;latest=control.current();return read(latest)+read(control.current())}
 export const result=[show({current}),read(state)];
 `
 		);
@@ -4556,7 +4558,7 @@ export const result=[show({current}),read(state)];
 		const mod = await import(
 			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
 		);
-		assert.deepEqual(mod.result, [foreign ? 21 : 42, 42]);
+		assert.deepEqual(mod.result, [foreign ? 42 : 84, 42]);
 	}
 });
 
@@ -4617,4 +4619,187 @@ export const result=run();
 	);
 	assert.deepEqual(mod.result, ['{"preservedName":"test"}', 3, 'test', 3]);
 	assert.equal(js.includes('remainingCount'), false);
+});
+
+test('truth tests and call-only aliases keep anonymous methods private unless a value escapes', async () => {
+	const path = join(dir, 'test-use.ts');
+	writeFileSync(
+		path,
+		`
+type Entry={loadPreview?:()=>number; drawOutline:()=>number; exposedName:()=>number; guardedEscape:()=>number};
+function run(options:Entry){
+ const {drawOutline:draw,exposedName:exposed}=options;
+ const saved=true && options.guardedEscape;
+ return [options.loadPreview?options.loadPreview():0,draw(),exposed.name,saved.name];
+}
+export const result=run({loadPreview:()=>3,drawOutline:()=>4,exposedName:()=>5,guardedEscape:()=>6});
+`
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/test-use.js'), 'utf8');
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.deepEqual(mod.result, [3, 4, 'exposedName', 'guardedEscape']);
+	assert.doesNotMatch(js, /loadPreview|drawOutline/);
+});
+
+test('decorated factory results forward arguments only when every invocation is known', async () => {
+	const path = join(dir, 'decorated.ts');
+	for (const escaped of ['private', 'direct', 'nested']) {
+		writeFileSync(
+			path,
+			`
+function create(){
+ const update=(rows:readonly {openingWidth:number}[])=>rows[0]!.openingWidth;
+ return Object.assign(update,{reset:()=>1});
+}
+const update=create();
+const rows=[{openingWidth:5}];
+export const result=update(rows)+update.reset();
+${escaped === 'private' ? '' : 'declare function publish(x:unknown):void;publish(' + (escaped === 'nested' ? '{update}' : 'update') + ');export const external=update;'}
+`
+		);
+		await compile([path], config, dir, 'remix');
+		const js =
+			'const publish=fn=>void (fn.update??fn)([{openingWidth:7}]);' +
+			readFileSync(join(dir, 'modules/decorated.js'), 'utf8');
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.equal(mod.result, 6);
+		assert.equal(js.includes('.openingWidth'), escaped !== 'private');
+		if (escaped !== 'private')
+			assert.equal(mod.external([{ openingWidth: 7 }]), 7);
+	}
+});
+
+test('decorated function arguments retain private extra fields through map and reduce', async () => {
+	const path = join(dir, 'decorated-rows.ts');
+	writeFileSync(
+		path,
+		`
+function makeRow(n:number){return {openingWidth:n,unrelatedHeight:n+1}}
+function create(){
+ const update=(rows:readonly {openingWidth:number}[])=>rows[0]!.openingWidth;
+ return Object.assign(update,{reset:()=>1});
+}
+const update=create();
+const rows=[1,2].map(n=>makeRow(n));
+export const result=update(rows)+update.reset()+rows.reduce((a,r)=>a+r.unrelatedHeight,0);
+`
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/decorated-rows.js'), 'utf8');
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.equal(mod.result, 7);
+	assert.doesNotMatch(js, /\.unrelatedHeight/);
+});
+
+test('private inferred siblings avoid fixed typed names and exposed copies', async () => {
+	const path = join(dir, 'mixed.ts');
+	for (const escaped of [true, false]) {
+		writeFileSync(
+			path,
+			`
+ function first(item:{publicWidth:number}){return item.publicWidth}
+ function run(){
+ const row={publicWidth:11,inferredHeight:13,a:3};
+ return [first(row),row.inferredHeight,row.a,${escaped ? 'JSON.stringify(row)' : 'null'}];
+ }
+ export const result=run();`
+		);
+		await compile([path], config, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/mixed.js'), 'utf8');
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.deepEqual(mod.result, [
+			11,
+			13,
+			3,
+			escaped ? '{"publicWidth":11,"inferredHeight":13,"a":3}' : null,
+		]);
+		if (!escaped) assert.doesNotMatch(js, /\.publicWidth|\.inferredHeight/);
+	}
+});
+
+test('typed method inputs can cross async local implementations with independently escaping slots', async () => {
+	const path = join(dir, 'method-row.ts');
+	for (const foreign of [false, true]) {
+		writeFileSync(
+			path,
+			`
+interface Row {remainingTotal:number}
+interface Extra {outerCount:number}
+interface Viewer {read(row:Row,extra:Extra):Promise<number>}
+const row:Row={remainingTotal:5};
+const extra:Extra={outerCount:2};
+async function run(view:Viewer){return view.read(row,extra)}
+const viewer:Viewer={read:async(value,extra)=>value.remainingTotal+JSON.stringify(extra).length};
+export const result=run(viewer);
+${foreign ? 'declare function other():Viewer;export const external=run(other());' : ''}
+`
+		);
+		await compile([path], config, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/method-row.js'), 'utf8');
+		const mod = await import(
+			'data:text/javascript;base64,' +
+				Buffer.from(
+					'const other=()=>({read:async r=>r.remainingTotal});' + js
+				).toString('base64')
+		);
+		assert.equal(await mod.result, 21);
+		if (foreign) assert.equal(await mod.external, 5);
+		assert.equal(js.includes('.remainingTotal'), foreign);
+	}
+});
+
+test('nullable state updaters track guarded callback returns and reject external replacements', async () => {
+	const path = join(dir, 'nullable-change.ts'),
+		react = join(dir, 'nullable-react.d.ts');
+	writeFileSync(
+		react,
+		`declare module 'react'{export function useState<T>(init:T):[T,(next:T|((prev:T)=>T))=>void]}`
+	);
+	for (const external of [true, false]) {
+		writeFileSync(
+			path,
+			`
+import {useState} from 'react';
+interface Model {positionIndex:number;allowPreview:boolean}
+declare function supplied(input:Model):Model;
+function test(){
+const [state,replace]=useState<Model|null>(null);
+function modify(change:(prev:Model)=>Model){
+ replace(prev=>prev==null?prev:change(prev));
+}
+replace({positionIndex:1,allowPreview:false});
+modify(prev=>({...prev,positionIndex:prev.positionIndex+1}));
+modify(prev=>({...prev,allowPreview:!prev.allowPreview}));
+${external ? 'modify(supplied)' : ''}
+return state && [state.positionIndex,state.allowPreview];
+}
+export const read=test;
+`
+		);
+		await compile([path, react], config, dir, 'remix');
+		const js = readFileSync(
+			join(dir, 'modules/nullable-change.js'),
+			'utf8'
+		);
+		const body = js.replace(
+			/import[^;]+from ['"]react['"];/,
+			'let current=null;const supplied=v=>({...v,positionIndex:10}),useState=()=>[current,x=>current=typeof x==="function"?x(current):x];'
+		);
+		const mod = await import(
+			'data:text/javascript;base64,' +
+				Buffer.from(body).toString('base64')
+		);
+		assert.equal(mod.read(), null);
+		assert.deepEqual(mod.read(), [external ? 10 : 2, true]);
+		assert.equal(js.includes('.positionIndex'), external);
+	}
 });
