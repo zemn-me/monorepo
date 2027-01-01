@@ -8472,3 +8472,75 @@ export const publicRow=${mode === 'private' ? "''" : 'JSON.stringify(' + ({ grid
 			assert.deepEqual(JSON.parse(mod.publicRow), { horizontalDrift: 3 });
 	}
 });
+test('stored callback relays retain foreign and observed results', async () => {
+	const path = join(dir, 'storedrelay.ts');
+	for (const mode of ['local', 'external', 'replace', 'inspect']) {
+		writeFileSync(
+			path,
+			`
+function factory(){
+ function render(n:number){return {renderedWidth:n+2}}
+ return {render};
+}
+type Tools=ReturnType<typeof factory>;
+${mode === 'external' ? 'export ' : ''}function relay(run:Tools['render']){
+ return run(4).renderedWidth;
+}
+function use({render}:Tools){
+ return [render(1).renderedWidth,relay(render)];
+}
+const tools=factory();
+${mode === 'replace' ? "tools.render=JSON.parse('null')??((n:number)=>JSON.parse('{\"renderedWidth\":8}'));" : ''}
+export const values=use(tools);
+${mode === 'inspect' ? 'export const keys=Object.keys(tools.render(5));' : ''}
+`
+		);
+		await compile([path], config, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/storedrelay.js'), 'utf8');
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.deepEqual(mod.values, mode === 'replace' ? [8, 8] : [3, 6], js);
+		if (mode === 'local') assert.doesNotMatch(js, /renderedWidth/, js);
+		if (mode === 'external')
+			assert.equal(
+				mod.relay(() => ({ renderedWidth: 17 })),
+				17,
+				js
+			);
+		if (mode === 'inspect')
+			assert.deepEqual(mod.keys, ['renderedWidth'], js);
+	}
+});
+test('discarded call results preserve effects without exposing the record', async () => {
+	const path = join(dir, 'effects.ts');
+	for (const reflected of [false, true]) {
+		writeFileSync(
+			path,
+			`
+let count=0;
+function append(){return {currentPosition:++count,previousPosition:count-1}}
+append();
+const {currentPosition}=append();
+(append());
+${reflected ? 'function inspect(row:ReturnType<typeof append>){return Object.keys(row)}' : ''}
+export const keys=${reflected ? 'inspect(append())' : '[]'};
+export const values=[currentPosition,count];
+`
+		);
+		await compile([path], config, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/effects.js'), 'utf8');
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.deepEqual(mod.values, [2, reflected ? 4 : 3], js);
+		if (reflected)
+			assert.deepEqual(mod.keys, ['currentPosition', 'previousPosition']);
+		else
+			assert.doesNotMatch(
+				js,
+				/currentPosition: \+\+|previousPosition:/,
+				js
+			);
+	}
+});

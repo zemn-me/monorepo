@@ -2959,6 +2959,7 @@ export function recordGraph(
 	// Store one merged signature per parameter, including its return.
 	const helperTables: Map<string, Identifier[]>[] = [];
 	const calledBindings = new Set<Node>();
+	const projectedCalls = new Set<Node>();
 	const decorated = new Map<CallExpression, Signature>();
 	if (remix) {
 		const incoming = new Map<Node, CallExpression[]>();
@@ -3061,6 +3062,47 @@ export function recordGraph(
 			)
 				escapes.add(param);
 		}
+		// A destructured function may also flow into a closed helper.
+		// Validate every use before letting dispatch check the implementation
+		// on the unified argument slot. This says nothing about whether a
+		// function's inferred name is observable.
+		const transfersToHelpers = new Set<Node>();
+		for (const [param, args] of sources) {
+			if (
+				!direct.has(param) ||
+				escapes.has(param) ||
+				exposed.has(param) ||
+				!isFunctionDeclaration(param.parent) ||
+				param.parent.modifiers?.length
+			)
+				continue;
+			projectedCalls.add(param);
+			for (const arg of args) {
+				if (!arg || !isIdentifier(arg)) continue;
+				const binding = targets.get(arg);
+				if (
+					!binding ||
+					!isBindingElement(binding) ||
+					binding.initializer ||
+					binding.dotDotDotToken ||
+					!binding.name ||
+					!isIdentifier(binding.name) ||
+					!slots.has(binding) ||
+					exposed.has(binding) ||
+					unsafe.has(binding.getSourceFile())
+				)
+					continue;
+				transfersToHelpers.add(arg);
+				projectedCalls.add(binding);
+			}
+		}
+		for (const [ref, decl] of targets)
+			if (
+				isBindingElement(decl) &&
+				!transfersToHelpers.has(ref) &&
+				!(isCallExpression(ref.parent) && ref.parent.expression === ref)
+			)
+				projectedCalls.delete(decl);
 		const visited = new Set<Node>();
 		for (const first of sources.keys()) {
 			if (visited.has(first)) continue;
@@ -3638,7 +3680,9 @@ export function recordGraph(
 		if (
 			!fn &&
 			target &&
-			(calledBindings.has(target) || storedAlias(target)) &&
+			(calledBindings.has(target) ||
+				projectedCalls.has(target) ||
+				storedAlias(target)) &&
 			stored.size &&
 			!forwarded.has(call)
 		) {
@@ -4496,6 +4540,14 @@ export function recordGraph(
 	for (const [use, g] of uses) {
 		const value = receiverOf(use);
 		const parent = value.parent;
+		// Module evaluation discards a standalone call result. The call
+		// still executes and its arguments retain their own escape edges.
+		if (
+			remix &&
+			isCallExpression(use) &&
+			parent.kind === SyntaxKind.ExpressionStatement
+		)
+			continue;
 		if (
 			remix &&
 			(parent.kind === SyntaxKind.ExportAssignment ||
@@ -5039,6 +5091,16 @@ export function recordGraph(
 				for (const site of sites) names.set(site, short);
 			}
 		}
+		// Dispatch and callback annotations must see the same producer.
+		const implementations = new Map<Group, Signature | undefined>();
+		for (const [fn, slot] of stored) {
+			const root = slot.root;
+			if (!root.open)
+				implementations.set(
+					root,
+					implementations.has(root) ? undefined : functions.get(fn)
+				);
+		}
 		// Resolve lazily so recursive record types need no eager expansion.
 		function describe(
 			g: Group | undefined,
@@ -5046,6 +5108,7 @@ export function recordGraph(
 		): RecordLayout | undefined {
 			if (!g) return;
 			const root = g.root;
+			callback ??= implementations.get(root);
 			return {
 				names: layouts.get(root),
 				member: key => describe(byParent.get(root)?.get(key)),
