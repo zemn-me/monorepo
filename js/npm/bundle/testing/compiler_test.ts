@@ -11566,3 +11566,60 @@ test('destructured factory projections stop at a scalar projection even if an un
 		else assert.match(js, /\.detailsText/, mode + js);
 	}
 });
+test('linked callback destination checks saved methods and every reader', async () => {
+	const code = `
+ class Host{check(){return false}}
+ function make(n){return {compareLimit(m){return n<m}}}
+ export function render(){
+ const node=new Host();
+ node.check=make(4).compareLimit;
+ const previous=node.check;
+ node.check=function(x){return previous.call(this,x)};
+ const second=make(3);
+ return node.check(5)&&second.compareLimit(4);
+ }
+ console.log(render())
+ `;
+	const keys = (s: string) =>
+		linkedRecords(s).filter(
+			e => s.slice(e.start, e.end) === 'compareLimit'
+		);
+	assert.equal(keys(code).length, 3);
+	assert.equal(keys(code.replace('class Host', 'var Host=class')).length, 3);
+	assert.equal(
+		keys(code.replace('class Host', 'export class Host')).length,
+		0
+	);
+	const edited = keys(code)
+		.sort((a, b) => b.start - a.start)
+		.reduce(
+			(s, e) =>
+				s.slice(0, e.start) +
+				e.name.padEnd(e.end - e.start) +
+				s.slice(e.end),
+			code
+		);
+	assert.equal(edited.length, code.length);
+	const mod = await import(
+		'data:text/javascript;base64,' +
+			Buffer.from(edited.replace('console.log(render())', '')).toString(
+				'base64'
+			)
+	);
+	assert.equal(mod.render(), true);
+
+	for (const extra of [
+		'node.check.name',
+		'node["check"]',
+		'previous.name',
+		'log(node)',
+		'log({previous})',
+		'Object.values(node)',
+		'log({node})',
+		'node[readKey()]',
+		'JSON.stringify({...node})',
+	]) {
+		const input = code.replace('const second=', extra + ';const second=');
+		assert.equal(keys(input).length, 0, extra);
+	}
+});

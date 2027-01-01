@@ -1199,6 +1199,7 @@ export function recordGraph(
 	const stored = new Map<Node, Group>();
 	const asynchronous = new Map<Node, Node[]>();
 	const fulfillment = new Map<Node, Node[]>();
+	const quoted = new Set<string>();
 	const ids: Identifier[] = [];
 	const calls: CallExpression[] = [];
 	const reactHook = remix
@@ -1432,6 +1433,7 @@ export function recordGraph(
 		return !referencesName(fn);
 	}
 	function visit(node: Node, source: SourceFile, owner?: Node): void {
+		if (mode === 'linked' && isStringLiteral(node)) quoted.add(node.text);
 		if (
 			remix &&
 			(node.kind === SyntaxKind.TypeQuery ||
@@ -8017,6 +8019,156 @@ export function recordGraph(
 	// Extracting a method into another literal keeps the original
 	// function's inferred name. Follow the destination key to every
 	// consumer before letting the source method change that name.
+	// Work only in linked JavaScript. Require a local constructor and
+	// concrete prototype implementation. Check every occurrence of the
+	// destination name, including saved callbacks invoked with .call.
+	// As elsewhere in the closed-world pass, collections and the linked
+	// scene graph are assumed to retain object identity on push/add.
+	function invokedSlot(value: Node) {
+		const store = value.parent;
+		if (
+			mode !== 'linked' ||
+			!isBinaryExpression(store) ||
+			store.right !== value ||
+			store.operatorToken.kind !== SyntaxKind.EqualsToken ||
+			!isExpressionStatement(store.parent) ||
+			!isPropertyAccessExpression(store.left) ||
+			!isIdentifier(store.left.expression)
+		)
+			return false;
+		const receiver = store.left.expression;
+		const key = store.left.name.text;
+		const file = store.getSourceFile();
+		if (
+			unsafe.has(file) ||
+			quoted.has(key) ||
+			key in Object.prototype ||
+			key === 'then'
+		)
+			return false;
+		function declaration(id: Identifier) {
+			const parent = id.parent;
+			const symbol = isShorthandPropertyAssignment(parent)
+				? checker.getShorthandAssignmentValueSymbol(parent)
+				: isExportSpecifier(parent)
+					? checker.getExportSpecifierLocalTargetSymbol(parent)
+					: checker.getSymbolAtLocation(id);
+			const ds = symbol?.declarations;
+			return ds?.length === 1 ? ds[0]?.resolve() : undefined;
+		}
+		const instance = declaration(receiver);
+		if (
+			!instance ||
+			!isVariableDeclaration(instance) ||
+			!instance.initializer ||
+			!isNewExpression(instance.initializer) ||
+			!isIdentifier(instance.initializer.expression) ||
+			!isVariableStatement(instance.parent.parent) ||
+			instance.parent.parent.modifiers?.length
+		)
+			return false;
+		const def = declaration(instance.initializer.expression);
+		const ctor = def && isVariableDeclaration(def) ? def.initializer : def;
+		if (
+			!ctor ||
+			!def ||
+			('modifiers' in def && !!def.modifiers) ||
+			(ctor.kind !== SyntaxKind.ClassDeclaration &&
+				ctor.kind !== SyntaxKind.ClassExpression) ||
+			ctor.getSourceFile() !== file
+		)
+			return false;
+		let defined = false,
+			called = false;
+		for (const id of ids) {
+			const p = id.parent;
+			if (
+				id.text === receiver.text &&
+				id !== instance.name &&
+				!(isPropertyAccessExpression(p) && p.expression === id) &&
+				declaration(id) === instance
+			) {
+				if (
+					!isCallExpression(p) ||
+					!p.arguments.some(arg => arg === id)
+				)
+					return false;
+				if (isIdentifier(p.expression)) {
+					const fn = declaration(p.expression);
+					if (
+						!fn ||
+						!isFunctionDeclaration(fn) ||
+						!fn.body ||
+						fn.getSourceFile() !== file ||
+						!(
+							isPropertyAccessExpression(value) &&
+							value.expression === p
+						)
+					)
+						return false;
+				} else if (
+					!isPropertyAccessExpression(p.expression) ||
+					!/^(add|push)$/.test(p.expression.name.text) ||
+					!isExpressionStatement(p.parent) ||
+					!isIdentifier(p.expression.expression)
+				)
+					return false;
+			}
+			if (
+				id.text === instance.initializer.expression.text &&
+				isExportSpecifier(p) &&
+				declaration(id) === def
+			)
+				return false;
+			if (id.text !== key) continue;
+			if (isMethodDeclaration(p) && p.name === id) {
+				if (p.parent === ctor && !p.modifiers?.length) defined = true;
+				continue;
+			}
+			if (!isPropertyAccessExpression(p) || p.name !== id) return false;
+			const use = p.parent;
+			if (isCallExpression(use) && use.expression === p) {
+				called = true;
+				continue;
+			}
+			if (
+				isBinaryExpression(use) &&
+				use.left === p &&
+				use.operatorToken.kind === SyntaxKind.EqualsToken &&
+				isExpressionStatement(use.parent)
+			)
+				continue;
+			if (
+				!isVariableDeclaration(use) ||
+				use.initializer !== p ||
+				!isIdentifier(use.name) ||
+				!isVariableStatement(use.parent.parent) ||
+				use.parent.parent.modifiers?.length
+			)
+				return false;
+			let used = false;
+			for (const alias of ids) {
+				if (
+					alias === use.name ||
+					alias.text !== use.name.text ||
+					declaration(alias) !== use
+				)
+					continue;
+				const access = alias.parent;
+				if (
+					!isPropertyAccessExpression(access) ||
+					access.expression !== alias ||
+					access.name.text !== 'call' ||
+					!isCallExpression(access.parent) ||
+					access.parent.expression !== access
+				)
+					return false;
+				used = true;
+			}
+			if (!used) return false;
+		}
+		return defined && called;
+	}
 	function callOnly(site: Key) {
 		const todo = new Set<Node>([site.parent]);
 		for (const read of todo) {
@@ -8037,6 +8189,7 @@ export function recordGraph(
 				privateAlias?.(use)
 			)
 				continue;
+			if (invokedSlot(value)) continue;
 			if (!remix) return false;
 			// A local reassignment can outlive the originating call. Only
 			// discard plain writes whose expression result is unused.
