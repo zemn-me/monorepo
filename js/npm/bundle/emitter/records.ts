@@ -2711,6 +2711,15 @@ export function recordGraph(
 					p.propertyName === id &&
 					(lazyBindings.get(p) === decl ||
 						(remix &&
+							isObjectBindingPattern(p.parent) &&
+							slots.has(p) &&
+							!functions.has(decl) &&
+							!stored.has(decl) &&
+							!p.initializer &&
+							!p.dotDotDotToken &&
+							!!p.name &&
+							isIdentifier(p.name)) ||
+						(remix &&
 							isMethodDeclaration(decl) &&
 							stored.has(decl) &&
 							!p.initializer &&
@@ -6637,6 +6646,32 @@ export function recordGraph(
 			// a short-circuit assignment sometimes retains its old value.
 			const key = accessKey(receiver, true);
 			const assignment = p.parent;
+			// A finite assignment can reach each of the named members.
+			// Keep their spellings and follow the RHS through every member,
+			// leaving fields outside the index set independent.
+			if (
+				!key &&
+				isElementAccessExpression(p) &&
+				p.expression === receiver &&
+				isBinaryExpression(assignment) &&
+				assignment.left === p &&
+				assignment.operatorToken.kind === SyntaxKind.EqualsToken &&
+				assignment.parent.kind === SyntaxKind.ExpressionStatement &&
+				!isArray(receiver) &&
+				!slots.has(p)
+			) {
+				const keys = choices(p.argumentExpression);
+				if (keys?.length && keys.every(k => !(k in Object.prototype))) {
+					bounded.push([container, keys]);
+					const destination = member(container, keys[0]!);
+					for (const k of keys.slice(1))
+						destination.join(member(container, k));
+					inputs.push([destination, assignment.right]);
+					uses.delete(expr);
+					continue;
+				}
+			}
+
 			if (
 				key &&
 				!(key.text in Object.prototype) &&

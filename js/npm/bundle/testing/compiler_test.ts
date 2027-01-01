@@ -11321,3 +11321,49 @@ test('inferred callback names survive a profitable rename and short fields avoid
 		assert.deepEqual(mod.out, ['deferredConfiguration', 14, 42]);
 	}
 });
+test('finite key writes and projected callbacks leave unrelated record fields private', async () => {
+	const file = join(dir, 'writer.ts');
+	for (const mode of ['local', 'callback', 'direct', 'computed', 'extra']) {
+		writeFileSync(
+			file,
+			`
+ type Entry={count:number,size:number,hiddenLabel:string};function make():Entry{const hiddenLabel="yes";return {count:1,size:2,hiddenLabel:hiddenLabel}}
+ function accept(x:Entry){${mode === 'callback' ? 'JSON.stringify(x);' : ''}return x.count}
+ function forward(x:Entry, cb:(p:Entry)=>number){return cb(x)}
+ function box(){return {accept}}
+ function change(x:Entry){
+ for(const k of ['count','size'] as const)x[k]=x[k]+1;
+ ${mode === 'computed' ? '(globalThis as any).read=(name:string)=>(x as any)[name];' : ''}
+ return forward(x,box().accept)
+ }
+ const item=make();
+ ${mode === 'extra' ? 'export const another=forward(item,y=>JSON.stringify(y).length);' : ''}
+ ${mode === 'direct' ? 'export const check=JSON.stringify(item);' : ''}
+ export const count=change(item)
+ `
+		);
+		await compile([file], config, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/writer.js'), 'utf8');
+		if (mode === 'local') assert.match(js, / [a-zA-Z_$]: hiddenLabel/, js);
+		else assert.doesNotMatch(js, / [a-zA-Z_$]: hiddenLabel/, mode + js);
+	}
+});
+test('finite key writes preserve the destinations and release unrelated fields', async () => {
+	const file = join(dir, 'finite.ts');
+	writeFileSync(
+		file,
+		`
+ function calculate(n:number){
+ const item={firstCount:n,nextCount:0,privateLabel:n};
+ for(const k of ["firstCount","nextCount"] as const)item[k]=n*2;
+ return item.privateLabel+item.firstCount;
+ }
+ export const run=calculate;
+ `
+	);
+	await compile([file], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/finite.js'), 'utf8');
+	assert.doesNotMatch(js, /privateLabel/, js);
+	assert.match(js, /firstCount: n/, js);
+	assert.match(js, /nextCount: 0/, js);
+});
