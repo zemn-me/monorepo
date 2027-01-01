@@ -3078,3 +3078,33 @@ test('unary numeric operators read the field while coercion can still observe it
 	);
 	assert.deepEqual(mod.result, [-7, 4, -3, 27]);
 });
+
+test('native array searches compare identity without exposing the needle or the elements', async () => {
+	const path = join(dir, 'identity-search.ts');
+	writeFileSync(
+		path,
+		`
+ const selected={localLabel:'target'};
+ const rows=[{localLabel:'first'},selected];
+ const other={localLabel:'target'};
+ const custom={indexOf(item:unknown){return JSON.stringify(item)}};
+ const external={wireKey:'external'};
+ const index={offsetKey:0,valueOf(){return this.offsetKey}};
+ export const result=[rows.indexOf(selected,+index),rows.lastIndexOf(rows[1]!),rows.includes(other),rows[0]!.localLabel,other.localLabel,custom.indexOf(external)];
+ `
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/identity-search.js'), 'utf8');
+	assert.doesNotMatch(js, /localLabel/);
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.deepEqual(mod.result, [
+		1,
+		1,
+		false,
+		'first',
+		'target',
+		'{"wireKey":"external"}',
+	]);
+});

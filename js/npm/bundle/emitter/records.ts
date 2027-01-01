@@ -838,6 +838,19 @@ export function recordNames(
 					}
 				}
 			}
+			// Native array searches compare object identity without reading
+			// any fields. Keep the receiver and needle separate, and leave
+			// fromIndex alone because numeric coercion can run user code.
+			if (
+				callback &&
+				!isSpreadElement(callback) &&
+				/^(indexOf|lastIndexOf|includes)$/.test(name.text) &&
+				intrinsic(node, /^(Readonly)?Array$/) &&
+				isArray(expression)
+			) {
+				collection(expression);
+				collection(callback);
+			}
 			// Array.from without a mapping function copies references.
 			if (
 				callback &&
