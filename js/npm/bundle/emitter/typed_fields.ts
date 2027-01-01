@@ -812,6 +812,51 @@ export function typedFields(
 		// A primitive has no object-literal producers. Follow the sole
 		// record branch and preserve properties shared with boxed values.
 		const objects = parts.filter(isTypeLiteralNode);
+		// An untagged union can separate records by the presence of a
+		// required key. Primitive alternatives cannot supply a literal,
+		// but their boxed members still reserve names across all branches.
+		if (
+			objects.length >= 2 &&
+			parts.length > objects.length &&
+			parts.every(
+				t =>
+					isTypeLiteralNode(t) ||
+					t.kind === SyntaxKind.StringKeyword ||
+					t.kind === SyntaxKind.NumberKeyword ||
+					t.kind === SyntaxKind.BooleanKeyword
+			)
+		) {
+			const names = new Set<string>();
+			for (const part of objects) {
+				if (!part.members.length) return;
+				for (const p of part.members) {
+					if (
+						!isPropertySignatureDeclaration(p) ||
+						!isIdentifier(p.name) ||
+						p.postfixToken ||
+						names.has(p.name.text)
+					)
+						return;
+					names.add(p.name.text);
+				}
+			}
+			const type = checker.getTypeAtLocation(shape.parent.name);
+			if (!type.isUnionType()) return;
+			const occupied = new Set<string>();
+			for (const t of type.getTypes())
+				if (!isObjectType(t))
+					for (const key of checker.getPropertiesOfType(t))
+						occupied.add(key.name);
+			const group = {
+				fields: new Map<string, Field>(),
+				occupied,
+				primitive: true,
+			};
+			for (const part of objects) variantFields.set(part, group);
+			variants.set(type, null);
+			owners.add(type);
+			return;
+		}
 		const row = objects[0];
 		if (
 			objects.length === 1 &&
@@ -2470,6 +2515,164 @@ export function typedFields(
 		}
 	}
 	for (const copy of copies) iteratedProjection(copy);
+	// A mapped row may have no named element type. Index explicit new
+	// columns by declaration so generic selectors can recover the same
+	// symbol, reserving all names of the source record.
+	const mapped = new Set<Field>();
+	const publicOutputs = new Set<Type>();
+	// At a local generic call, the body can inspect a type parameter
+	// without mentioning any concrete field. Recover actual types from
+	// the instantiated signature. Keep observations on a callback input
+	// separate when the caller supplied the complete inline selector.
+	const instantiations = new Map<Node, CallExpression[]>();
+	const selectorInputs = new Map<Node, Set<Type>>();
+	function checkProjections() {
+		const edges = new Map<Type, Set<Type>>();
+		const pending = new Set<Type>(publicOutputs);
+		for (const [fn, sites] of instantiations) {
+			if (!isFunctionDeclaration(fn) || !fn.typeParameters) continue;
+			const params = fn.typeParameters.map(p =>
+				checker.getTypeAtLocation(p)
+			);
+			for (const call of sites) {
+				const args = checker.getTypeArgumentsForResolvedSignature(
+					checker.getResolvedSignature(call)
+				);
+				for (const [i, formal] of params.entries()) {
+					const actual = args[i];
+					if (!actual) continue;
+					const values = edges.get(formal) ?? new Set<Type>();
+					values.add(actual);
+					edges.set(formal, values);
+					for (const [j, param] of fn.parameters.entries()) {
+						if (!selectorInputs.get(param)?.has(formal)) continue;
+						const arg = call.arguments[j];
+						if (
+							!arg ||
+							!isArrowFunction(arg) ||
+							arg.parameters.some(
+								p => p.type || p.dotDotDotToken
+							) ||
+							call.arguments.some(isSpreadElement)
+						)
+							pending.add(actual);
+					}
+				}
+			}
+		}
+		for (const [formal, values] of edges)
+			if (seen.has(formal) || observedKeys.has(formal))
+				for (const v of values) pending.add(v);
+		for (const t of pending) {
+			for (const a of edges.get(t) ?? []) pending.add(a);
+			if (t.isTypeReference())
+				for (const v of checker.getTypeArguments(t)) pending.add(v);
+			if (t.isUnionType() || t.isIntersectionType())
+				for (const part of t.getTypes()) pending.add(part);
+			if (!(t.flags & TypeFlags.Object)) continue;
+			for (const p of checker.getPropertiesOfType(t)) {
+				for (const d of p.declarations ?? []) {
+					const n = d.resolve();
+					if (
+						!n ||
+						!local.has(n.getSourceFile()) ||
+						!(
+							isShorthandPropertyAssignment(n) ||
+							isPropertyAssignment(n)
+						)
+					)
+						continue;
+					const f = declarations.get(n);
+					if (f && mapped.has(f)) f.blocked = true;
+					pending.add(checker.getTypeOfSymbol(p));
+				}
+			}
+		}
+	}
+
+	function mappedFields(row: ObjectLiteralExpression) {
+		let body: Node = row;
+		while (isParenthesizedExpression(body.parent)) body = body.parent;
+		if (isReturnStatement(body.parent)) body = body.parent.parent;
+		const fn = body.parent;
+		if (
+			!isArrowFunction(fn) ||
+			fn.body !== body ||
+			fn.type ||
+			fn.modifiers?.length ||
+			fn.parameters.length !== 1
+		)
+			return;
+		const call = fn.parent;
+		if (
+			!isCallExpression(call) ||
+			call.arguments[0] !== fn ||
+			!isPropertyAccessExpression(call.expression) ||
+			call.expression.name.text !== 'map'
+		)
+			return;
+		const list = call.expression.expression;
+		if (
+			!isCallExpression(list) ||
+			!isPropertyAccessExpression(list.expression) ||
+			list.expression.name.text !== 'List' ||
+			!isIdentifier(list.expression.expression)
+		)
+			return;
+		const binding = single(list.expression.expression);
+		if (
+			!binding ||
+			binding.kind !== SyntaxKind.NamespaceImport ||
+			!isImportDeclaration(binding.parent.parent) ||
+			!isStringLiteral(binding.parent.parent.moduleSpecifier) ||
+			binding.parent.parent.moduleSpecifier.text !== 'immutable'
+		)
+			return;
+		const factory = checker
+			.getResolvedSignature(list)
+			.declaration?.resolve();
+		const method = checker
+			.getResolvedSignature(call)
+			.declaration?.resolve();
+		if (
+			!factory ||
+			!method ||
+			!factory.getSourceFile().isDeclarationFile ||
+			factory.getSourceFile() !== method.getSourceFile() ||
+			!/(?:^|[/\\])immutable[/\\]/.test(factory.getSourceFile().fileName)
+		)
+			return;
+		const [spread, ...extras] = row.properties;
+		if (
+			!spread ||
+			!isSpreadAssignment(spread) ||
+			!isIdentifier(spread.expression) ||
+			single(spread.expression) !== fn.parameters[0] ||
+			!extras.length
+		)
+			return;
+		const base = checker.getTypeAtLocation(spread.expression);
+		if (
+			!isObjectType(base) ||
+			checker.getIndexInfosOfType(base).length ||
+			!extras.every(
+				p =>
+					isShorthandPropertyAssignment(p) &&
+					isIdentifier(p.name) &&
+					!declarations.has(p) &&
+					!checker.getPropertyOfType(base, p.name.text)
+			)
+		)
+			return;
+		seed([row]);
+		for (const extra of extras) {
+			const f = declarations.get(extra);
+			if (f) mapped.add(f);
+		}
+		connect(checker.getTypeAtLocation(row));
+	}
+	for (const copy of copies) mappedFields(copy);
+
 	// Connect uncontextualized declarations to the consuming type.
 	// Only local literal definitions can adopt a new layout. A declaration
 	// from a native API, class or a conflicting model is not interchangeable.
@@ -4357,6 +4560,16 @@ export function typedFields(
 			for (let p: Node = node.parent; p; p = p.parent) {
 				if (isFunctionDeclaration(p) || isArrowFunction(p)) {
 					if (
+						mapped.size &&
+						isFunctionDeclaration(p) &&
+						p.modifiers?.some(
+							m => m.kind === SyntaxKind.ExportKeyword
+						)
+					)
+						publicOutputs.add(
+							checker.getTypeAtLocation(node.expression)
+						);
+					if (
 						(route(p) || route(p.parent)) &&
 						!privatePayload(p, node.expression)
 					)
@@ -4381,6 +4594,36 @@ export function typedFields(
 			const decl = checker
 				.getResolvedSignature(node)
 				.declaration?.resolve();
+			if (
+				mapped.size &&
+				decl &&
+				isCallExpression(node) &&
+				local.has(decl.getSourceFile())
+			) {
+				if (
+					isFunctionDeclaration(decl) &&
+					decl.typeParameters?.length &&
+					decl.body
+				) {
+					const sites = instantiations.get(decl) ?? [];
+					sites.push(node);
+					instantiations.set(decl, sites);
+				}
+				if (
+					isFunctionTypeNode(decl) &&
+					isParameterDeclaration(decl.parent) &&
+					isFunctionDeclaration(decl.parent.parent) &&
+					decl.parent.parent.typeParameters?.length &&
+					isIdentifier(node.expression) &&
+					single(node.expression) === decl.parent
+				) {
+					const set =
+						selectorInputs.get(decl.parent) ?? new Set<Type>();
+					for (const a of node.arguments)
+						set.add(checker.getTypeAtLocation(a));
+					selectorInputs.set(decl.parent, set);
+				}
+			}
 			if (
 				!decl ||
 				!local.has(decl.getSourceFile()) ||
@@ -4833,7 +5076,19 @@ export function typedFields(
 								!node.arguments.some(isSpreadElement)
 							)
 								methodInputs.set(arg, node);
-							else protectArgument(arg);
+							else if (
+								!(
+									mapped.size &&
+									decl &&
+									isFunctionTypeNode(decl) &&
+									selectorInputs
+										.get(decl.parent)
+										?.has(checker.getTypeAtLocation(arg)) &&
+									checker.getTypeAtLocation(arg).flags &
+										TypeFlags.TypeParameter
+								)
+							)
+								protectArgument(arg);
 						}
 					const target = checker.getContextualType(node);
 					if (target && !spreads.has(node)) {
@@ -6528,6 +6783,7 @@ export function typedFields(
 	for (const target of observedKeys)
 		for (const source of producersByType.get(target) ?? [])
 			if (!observedKeys.has(source) && !seen.has(source)) protect(source);
+	if (mapped.size) checkProjections();
 	// Anonymous functions acquire the property's name at runtime. Calls,
 	// identity comparisons and React dependency lists don't expose it.
 	// An extracted function can be inspected through name or bind.

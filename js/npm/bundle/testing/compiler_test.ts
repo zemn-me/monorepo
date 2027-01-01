@@ -9769,3 +9769,129 @@ export function render(){
 		if (mode === 'local') assert.equal(mod.render(), 'hello');
 	}
 });
+test('persistent list projections retain public siblings through generic grouping', async () => {
+	const file = join(dir, 'project-list.ts');
+	const types = join(dir, 'node_modules', 'immutable', 'index.d.ts');
+	mkdirSync(join(dir, 'node_modules', 'immutable'), { recursive: true });
+	writeFileSync(
+		types,
+		`
+export interface List<T> extends Iterable<T>{map<U>(cb:(item:T)=>U):List<U>}
+export function List<T>(items:readonly T[]):List<T>
+`
+	);
+	for (const mode of [
+		'private',
+		'json',
+		'foreign',
+		'method',
+		'index',
+		'generic',
+		'selector',
+		'indirect',
+		'nested',
+		'typed',
+	]) {
+		writeFileSync(
+			file,
+			`
+import * as Collections from 'immutable';
+type Source={a:string;title:string};
+function inside<T>(row:T){JSON.stringify(row)}
+function group<T,Q>(i:Iterable<T>,select:(item:T)=>Q){
+ const out=new Map<Q,T[]>();
+ for(const item of i){const key=select(item);out.set(key,[...(out.get(key)??[]),item]);${mode === 'json' ? 'JSON.stringify(item);' : mode === 'indirect' ? 'inside(item);' : mode === 'generic' ? 'Object.keys(item as object);' : ''}}
+ return out;
+}
+declare function observe(x:unknown):void;
+export function render(input:Source[]){
+ const years=group(Collections.List(input).map(event=>{
+ const monthLabel='June';
+ const yearLabel='2005';
+ return {...event,monthLabel,yearLabel};
+ }), ${mode === 'selector' ? 'v=>JSON.stringify(v) && v.yearLabel' : mode === 'typed' ? '(v: Source & {yearLabel:string})=>v.yearLabel' : 'v=>v.yearLabel'});
+ const rows=years.get("2005")!;
+ ${mode === 'foreign' ? 'observe(rows);' : mode === 'index' ? 'JSON.stringify(Object.keys(rows[0]!));' : mode === 'method' ? 'return rows;' : mode === 'nested' ? 'return {rows};' : ''}
+ return [...group(rows,i=>i.monthLabel)].map(([label,items])=>[label,items[0]!.a,items[0]!.title]);
+}
+`
+		);
+		await compile([file, types], config, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/project-list.js'), 'utf8');
+		if (mode === 'private')
+			assert.doesNotMatch(js, /\.monthLabel|\.yearLabel/, js);
+		else assert.match(js, /\.yearLabel/, js);
+		const code = js.replace(/^import .*$/gm, '');
+		const mod = await import(
+			'data:text/javascript;base64,' +
+				Buffer.from(
+					'const Collections={List:x=>x},observe=()=>{};' + code
+				).toString('base64')
+		);
+		const row = { a: 'kept', title: 'title' };
+		if (mode === 'nested')
+			assert.equal(mod.render([row]).rows[0].yearLabel, '2005');
+		else
+			assert.deepEqual(
+				mod.render([row]),
+				mode === 'method'
+					? [{ ...row, monthLabel: 'June', yearLabel: '2005' }]
+					: [['June', 'kept', 'title']]
+			);
+	}
+});
+test('disjoint local variants share a probe spelling across primitive and record alternatives', async () => {
+	const file = join(dir, 'disjoint.ts');
+	for (const mode of ['closed', 'reflected', 'extra', 'external']) {
+		writeFileSync(
+			file,
+			`
+type Row=string|{address:string;a:string}|{chapterHeading:string};
+function render(rows:readonly Row[]){
+ const out=[];
+ for(const row of rows){
+ ${mode === 'reflected' ? 'out.push(JSON.stringify(row));' : ''}
+ if(typeof row!=='string'&&'chapterHeading' in row){out.push(row.chapterHeading);continue;}
+ out.push(typeof row==='string'?row:row.address+row.a);
+ }
+ return out
+}
+const links:{address:string;a:string}[]=JSON.parse('[{"address":"mail","a":"!"}]');
+${mode === 'external' ? 'export function more(raw:string){return render(JSON.parse(raw))}' : ''}
+export const result=render(['first',{chapterHeading:'second'},...links${mode === 'extra' ? ',...([{address:"mail",a:"!",chapterHeading:"third"}])' : ''}]);
+`
+		);
+		await compile([file], config, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/disjoint.js'), 'utf8');
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		if (mode === 'closed')
+			assert.doesNotMatch(
+				js,
+				/\.chapterHeading|chapterHeading: 'second'/,
+				js
+			);
+		if (mode === 'reflected')
+			assert.deepEqual(JSON.parse(mod.result[2]), {
+				chapterHeading: 'second',
+			});
+		else
+			assert.deepEqual(
+				mod.result,
+				[
+					'first',
+					'second',
+					'mail!',
+					...(mode === 'extra' ? ['third'] : []),
+				],
+				js
+			);
+		if (mode === 'external')
+			assert.deepEqual(
+				mod.more('[{"chapterHeading":"foreign"}]'),
+				['foreign'],
+				js
+			);
+	}
+});
