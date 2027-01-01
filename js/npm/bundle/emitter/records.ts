@@ -1678,6 +1678,7 @@ export function recordGraph(
 			!(isPropertyAccessExpression(id.parent) && id.parent.name === id)
 	);
 	const targets = new Map<Identifier, Node>();
+	const indirectSelectors = new Set<Node>();
 	// Delay just the argument references until closed callback slots
 	// have been identified. A single unaccounted use still escapes.
 	// Keep a callable's identity separate from the records it returns.
@@ -1732,7 +1733,10 @@ export function recordGraph(
 					!routeExport(p.name.text, checker, decl)
 				)
 					continue;
-				if (remix && componentCall(id, decl)) continue;
+				if (remix && componentCall(id, decl)) {
+					indirectSelectors.add(decl);
+					continue;
+				}
 				if (functions.has(decl) && dependencies.has(p)) continue;
 				targets.set(id, decl);
 				if (
@@ -2631,6 +2635,80 @@ export function recordGraph(
 	}
 	// Bound the runtime alternatives from their producers. A string
 	// literal union by itself may be narrowed by an unchecked assertion.
+	// A parameter used solely to select one field can follow the layout
+	// of that dictionary. Rewrite only literal producers at direct calls.
+	// Equality guards are observable too, including guards against a
+	// spelling that the allocator might otherwise introduce.
+	const selectors = new Map<
+		Node,
+		{ sites: StringLiteral[]; guards: string[] }
+	>();
+	if (remix) {
+		const refs = new Map<Node, Identifier[]>();
+		for (const [id, decl] of targets) {
+			if (
+				decl.kind !== SyntaxKind.Parameter &&
+				!isFunctionDeclaration(decl)
+			)
+				continue;
+			const list = refs.get(decl) ?? [];
+			list.push(id);
+			refs.set(decl, list);
+		}
+		candidate: for (const [param, uses] of refs) {
+			const fn = param.parent;
+			if (
+				param.kind !== SyntaxKind.Parameter ||
+				!isFunctionDeclaration(fn) ||
+				!functions.has(fn) ||
+				exposed.has(fn) ||
+				exposed.has(param) ||
+				unsafe.has(fn.getSourceFile()) ||
+				lazyTargets.has(fn) ||
+				indirectSelectors.has(fn)
+			)
+				continue;
+			const index = fn.parameters.findIndex(p => p === param);
+			if (index < 0 || fn.parameters[index]!.initializer) continue;
+			let key: Identifier | undefined;
+			const guards: string[] = [];
+			for (const id of uses) {
+				const p = id.parent;
+				if (
+					!key &&
+					isElementAccessExpression(p) &&
+					p.argumentExpression === id
+				)
+					key = id;
+				else if (
+					isBinaryExpression(p) &&
+					(p.operatorToken.kind ===
+						SyntaxKind.EqualsEqualsEqualsToken ||
+						p.operatorToken.kind ===
+							SyntaxKind.ExclamationEqualsEqualsToken)
+				) {
+					const other = p.left === id ? p.right : p.left;
+					if (!isStringLiteral(other)) continue candidate;
+					guards.push(other.text);
+				} else continue candidate;
+			}
+			if (!key) continue;
+			const sites: StringLiteral[] = [];
+			for (const ref of refs.get(fn) ?? []) {
+				const call = ref.parent;
+				if (
+					!isCallExpression(call) ||
+					call.expression !== ref ||
+					call.arguments.some(isSpreadElement)
+				)
+					continue candidate;
+				const literal = call.arguments[index];
+				if (!literal || !isStringLiteral(literal)) continue candidate;
+				sites.push(literal);
+			}
+			if (sites.length) selectors.set(key, { sites, guards });
+		}
+	}
 	const literalKeys = new Map<Node, string[]>();
 	if (remix) {
 		for (const [call, callback] of methods) {
@@ -2792,11 +2870,17 @@ export function recordGraph(
 				fieldReadPosition(p) &&
 				!isArray(expr)
 			) {
-				const keys = choices(p.argumentExpression);
+				const selector = selectors.get(p.argumentExpression);
+				const keys = selector
+					? selector.sites.map(site => site.text)
+					: choices(p.argumentExpression);
 				if (keys) {
 					// Keep even missing keys unavailable to the allocator, but
 					// propagate exposure only into the values this lookup can see.
-					bounded.push([container, keys]);
+					if (selector) {
+						container.root.reads.push(...selector.sites);
+						bounded.push([container, selector.guards]);
+					} else bounded.push([container, keys]);
 					const selected = new Group();
 					for (const key of keys)
 						selected.join(member(container, key));

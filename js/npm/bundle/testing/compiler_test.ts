@@ -5956,3 +5956,48 @@ return ${mode === 'json' ? 'scene&&Object.keys(scene)' : 'scene?.changeAngle()'}
 		);
 	}
 });
+test('literal dictionary arguments track direct callers and preserve observable selectors', async () => {
+	const file = join(dir, 'select.ts');
+	for (const mode of [
+		'local',
+		'guard',
+		'unknown',
+		'alias',
+		'observed',
+		'reflect',
+		'arguments',
+		'spread',
+	]) {
+		writeFileSync(
+			file,
+			`
+const table={northernRoute:{cost:10},southernRoute:{cost:20}};
+export let seen="";
+function select(key:keyof typeof table|'a'){
+${mode === 'observed' ? 'seen=key;' : mode === 'arguments' ? 'seen=arguments[0];' : ''}
+if(key==='a')return 1;
+${mode === 'guard' ? "if(key==='northernRoute')return 42;" : ''}
+return table[key].cost;
+}
+${mode === 'alias' ? 'export const alias=select;' : ''}
+${mode === 'reflect' ? 'seen=Object.keys(table).join();' : ''}
+export const values=[select('northernRoute'),select('southernRoute'),select('a')];
+${mode === 'unknown' ? 'export function get(key:keyof typeof table){return select(key)}' : mode === 'spread' ? "export const extra=select(...['northernRoute'] as const)" : ''}`
+		);
+		await compile([file], config, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/select.js'), 'utf8');
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.deepEqual(mod.values, [mode === 'guard' ? 42 : 10, 20, 1]);
+		assert.equal(
+			js.includes('southernRoute'),
+			mode !== 'local' && mode !== 'guard',
+			js
+		);
+		assert.equal(js.includes('northernRoute'), mode !== 'local', js);
+		if (mode === 'alias') assert.equal(mod.alias('southernRoute'), 20);
+		if (mode === 'unknown') assert.equal(mod.get('southernRoute'), 20);
+		if (mode === 'spread') assert.equal(mod.extra, 10);
+	}
+});
