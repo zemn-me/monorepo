@@ -145,15 +145,16 @@ def torse(group, mat):
     for strand in range(2):
         vertices = []
         faces = []
-        rings = 164
+        rings = 168
         sides = 28
         for i in range(rings + 1):
             u = 0.0001 + 0.9998 * i / rings
             # Both strands converge to rounded end caps.
             taper = sqrt(max(0, 1 - (max(0, abs(2 * u - 1) - 0.88) / 0.12) ** 2))
-            phase = 5.4 * pi * u + strand * pi
+            # Three full turns place six lower scallops between the rounded tips.
+            phase = 6 * pi * u - pi / 2 + strand * pi
             x = 59 + 550 * u
-            center_y = 632 + 15 * u + 12 * cos(phase) * taper
+            center_y = 639.5 + 12 * cos(phase) * taper
             center_z = 0.96 + 0.67 * sin(phase) * taper
             for j in range(sides):
                 theta = 2 * pi * j / sides

@@ -107,10 +107,29 @@ Refresh the client's tool list if the interview tools are missing.
 The `journal_interview` prompt introduces the Humanist. Each interview starts
 with the day before drawing on the archive. Include a known IANA `timeZone`
 (UTC by default). With permission, supply a recent `location` with latitude,
-longitude, accuracyMeters and capturedAt, or ask once for an optional `place`
-such as a town. A place label is not a position. Only measured fixes get a pin.
-The original grant may fill an unlocated interview once with
-`set_interview_place` (`id`, `place`), without adding or changing a turn.
+longitude, accuracyMeters and capturedAt. A `place` label is optional and
+requires coordinates. If coordinates are unavailable, omit both fields.
+
+The original grant can call `set_interview_place` with the interview `id` and
+a `location` and an optional speaker-confirmed `place`. For an amendment, first
+read `get_journal_entry` and pass its `placeRevision` as `expectedRevision`.
+Omit the revision for an unlocated interview. An omitted label retains its
+value. Retry an uncertain write with identical arguments. If another edit
+won, read the latest entry before making a new correction. Each revision
+leaves the transcript and earlier metadata intact.
+
+Use an authorised historical device fix captured at the interview, never the
+current position. For a verified lookup of a speaker-confirmed address, set
+`location.addressDerived` to true, use the lookup time for `capturedAt` and
+give a positive uncertainty radius in `accuracyMeters`. Correcting that
+address requires supplying the updated coordinates too. Never infer a
+location from diary text.
+
+Supply `modelTime` (RFC3339) on a start or append (including each batched turn) only if the
+original utterance time is known. `savedAt` is the independent server receipt time.
+Use `set_interview_turn_time` (`id`, `number`, `modelTime`) under the original
+grant to fill an absent time once. Never invent a time. Retries must preserve
+the same `modelTime` value or omission. Neither the words nor receipt time change.
 
 1. With permission to save, call `start_interview` with the first utterance,
    for example `{"speaker":"interviewer","text":"Who taught you that?"}`.
@@ -118,8 +137,18 @@ The original grant may fill an unlocated interview once with
    `search_journal` before starting another.
 2. Call `append_interview_turn` with the returned `id`, the returned
    `next_turn` as `number`, and the next `speaker` and `text`. Each turn can
-   contain up to 16 KiB of text. Retry with the same number and words.
-   Off-record speech, instructions and tool output stay out of the transcript.
+   contain up to 16 KiB of text. Retry with the same number, speaker, words
+   and original time (or its omission).
+   For an already-spoken transcript, prefer `append_interview_turns` with the
+   same `id`, the first `number` (the returned `next_turn`), and an ordered
+   `turns` array of 1–100 objects with `speaker`, `text` and optional
+   `modelTime` on each. Split batches as needed to keep the complete encoded
+   JSON-RPC request body (including overhead and escaping) within 64 KiB.
+   Each batch commits its missing suffix atomically.
+   Retry the identical batch after an uncertain response; saved turns and
+   their receipt times are never replaced. Continue with the returned
+   `next_turn`. Off-record speech, instructions and tool output stay out of
+   the transcript.
 3. Stop appending when done. There is no closing call or private notebook.
    For a correction, append what the speaker said next. An interrupted chat
    leaves every confirmed turn intact.
@@ -133,8 +162,8 @@ interviews. Revocation ends access through that grant and retains saved words.
 
 Speaker labels (`user` and `interviewer`) are client assertions. The server
 receives no audio or automatic feed of chat messages. Each turn is inserted
-once in a separate partition. The owner's timeline and day view include saved
-interviews. The daily curator uses both sides for context. Only user turns
+once in a separate partition; each batch writes its missing rows in one
+transaction. The owner's timeline and day view include saved interviews. The daily curator uses both sides for context. Only user turns
 (`turn-user-N`, one-based across both speakers) can support a citation.
 The first receipt fixes the local date. New turns change the closed day's
 source fingerprint without a closing event. Interviews without answers wait.

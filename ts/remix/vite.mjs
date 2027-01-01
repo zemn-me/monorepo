@@ -1,4 +1,5 @@
 import { existsSync, realpathSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { reactRouter } from '@react-router/dev/vite';
 import { defineConfig } from 'vite';
@@ -17,8 +18,34 @@ const publicEnvironment = Object.fromEntries(
 	])
 );
 
+// Keep entry names for diagnostics. Shared chunk names are repeated in
+// imports and the route manifest, where Vite's hash already identifies them.
+function shortChunkNames() {
+	return {
+		name: 'short-shared-chunk-names',
+		apply: 'build',
+		outputOptions(options) {
+			const { chunkFileNames } = options;
+			if (!chunkFileNames) return;
+			return {
+				...options,
+				chunkFileNames(chunk) {
+					const pattern =
+						typeof chunkFileNames === 'function'
+							? chunkFileNames(chunk)
+							: chunkFileNames;
+					return chunk.isEntry || chunk.isDynamicEntry
+						? pattern
+						: pattern.replace('[name]-[hash]', '[hash]');
+				},
+			};
+		},
+	};
+}
+
 export default defineConfig(({ command }) => ({
 	plugins: [
+		shortChunkNames(),
 		{
 			name: 'bazel-npm-resolution',
 			apply: 'build',
@@ -48,7 +75,16 @@ export default defineConfig(({ command }) => ({
 	resolve: {
 		// Keep route IDs in the sandbox; npm dependencies still use their real package scopes.
 		preserveSymlinks: command === 'build',
-		alias: { '#root': workspace },
+		alias: {
+			// Resolve local imports from the site directory. The Vite
+			// config can live in a separate Bazel tool or snapshot tree.
+			...(process.env.REMIX_PROJECT && {
+				['#root/' + process.env.REMIX_PROJECT + '/app']: resolve('app'),
+			}),
+			// A trailing slash produces // in module IDs and duplicates
+			// files that are also imported through relative paths.
+			'#root': resolve(workspace),
+		},
 		// Route modules and shared code can resolve through different Bazel roots.
 		// Context providers and consumers must still share one package instance.
 		dedupe: ['react', 'react-dom', 'react-router', '@tanstack/react-query'],

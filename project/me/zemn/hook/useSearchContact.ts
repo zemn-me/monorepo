@@ -1,5 +1,4 @@
 import { SkipToken, skipToken, useQuery } from '@tanstack/react-query';
-import parsePhoneNumber from 'libphonenumber-js';
 import createFetchClient from 'openapi-fetch';
 
 import { GOOGLE_ISSUER_DOMAIN } from '#root/project/me/zemn/constants/constants.js';
@@ -19,28 +18,11 @@ import { Minute } from '#root/ts/time/duration.js';
 export type Person = components['schemas']['Person'];
 const googleIssuerDomain = 'https://accounts.google.com';
 
-// google contacts uses an absolutely mad non-spec canonical form
-// for searching contacts (assumedly andriod is NOT using this API).
-export function normalizePhoneNumberQuery(query: string): string {
-	const pn = parsePhoneNumber(query);
-
-	if (pn === undefined) return query; // as-is
-
-	if (pn.country === 'US') return pn.formatInternational();
-
-	// yes, seriously?
-	return pn.formatInternational().replace(/ /g, '');
-}
-
+// Callers format their own queries. An empty string warms Google's cache.
 export function useSearchContact(
-	query: string | undefined,
+	query: string,
 	readMask: Set<PeopleFieldMask>
 ) {
-	const normalized_query = query
-		? normalizePhoneNumberQuery(query)
-		: // intentionally an empty string due to recommendation
-			// from Google to warm up cache.
-			'';
 	const [, fut_access_token] = useGoogleAuth([]);
 	const read_mask = [...readMask].join(',');
 	const canSearchGoogleContacts = GOOGLE_ISSUER_DOMAIN === googleIssuerDomain;
@@ -50,7 +32,7 @@ export function useSearchContact(
 			queryKey: [
 				'contacts-search',
 				GOOGLE_ISSUER_DOMAIN,
-				normalized_query,
+				query,
 				read_mask,
 			],
 			staleTime: 2 * Minute,
@@ -66,7 +48,7 @@ export function useSearchContact(
 								.GET('/v1/people:searchContacts', {
 									params: {
 										query: {
-											query: normalized_query,
+											query,
 											readMask: read_mask,
 										},
 									},

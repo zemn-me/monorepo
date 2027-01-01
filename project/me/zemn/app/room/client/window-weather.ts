@@ -14,17 +14,37 @@ import { studyClimate } from './weather.js';
 import { createWindowRain } from './window-rain.js';
 
 const coolWindowSky = new T.Color(0xdceaff);
-const lastLight = new T.Color(1.0, 0.46, 0.20);
+// Relative optical depths at representative red, green and blue wavelengths
+// (680, 550 and 450 nm). Precompute the wavelength terms; only air mass
+// and simulated aerosol loading vary with the weather.
+function extinction(wavelength:number) {
+	const ratio=550/wavelength;
+	return {rayleigh:0.1*ratio**4, aerosol:ratio**1.3};
+}
+const red=extinction(680), green=extinction(550), blue=extinction(450);
+
+export function directSunColour(target:T.Color, vertical:number, mist:number) {
+	const sine=T.MathUtils.clamp(vertical,0,1);
+	const elevation=Math.asin(sine)*180/Math.PI;
+	// Kasten & Young (1989) relative optical air mass, finite at the horizon.
+	const airMass=1/(sine+0.50572*(6.07995+elevation)**-1.6364);
+	const aerosolDepth=0.04+0.16*T.MathUtils.clamp(mist,0,1);
+	// Beer–Lambert transmittance relative to red, in linear RGB. The
+	// existing direct-light intensity handles brightness and cloud cover.
+	const transmission=(band:typeof red)=>Math.exp(-airMass*(
+		band.rayleigh-red.rayleigh+aerosolDepth*(band.aerosol-red.aerosol)));
+	return target.setRGB(1,transmission(green),transmission(blue));
+}
 
 // The horizon glow is a broad source, still visible for a while after
 // the direct beam drops below the sill. Cloud scatters it across the sky.
-function lightAperture(light: T.RectAreaLight, horizonBearing: T.Vector3, sun: T.Vector3, weather: Climate) {
+function lightAperture(light: T.RectAreaLight, horizonBearing: T.Vector3, sun: T.Vector3, weather: Climate, sunlight:T.Color) {
 	const horizontal = Math.hypot(sun.x,sun.z);
 	const facing = horizontal ? horizonBearing.dot(sun)/horizontal : 0;
 	const toward = (1+facing)*0.5;
 	const twilight = weather.twilight * (1-0.80*weather.cloud);
 	const glow = twilight * (0.12+0.80*toward*toward);
-	light.color.copy(coolWindowSky).lerp(lastLight,glow);
+	light.color.copy(coolWindowSky).lerp(sunlight,glow);
 	light.intensity = weather.daylight*(5.5+2*weather.cloud) * (1+twilight*(2.8*toward*toward-0.45));
 }
 
@@ -209,7 +229,8 @@ export function buildWindowWeather(
 	function applyClimate() {
 		const w = transition.current;
 		setWeatherInstruments(w);
-		apertures.forEach((light,i)=>lightAperture(light,horizonBearings[i]!,transition.sun,w));
+		directSunColour(sun.color,transition.sun.y,w.mist);
+		apertures.forEach((light,i)=>lightAperture(light,horizonBearings[i]!,transition.sun,w,sun.color));
 		// The hemisphere light represents diffuse sky through the window.
 		diffuseSky = 0.14 + w.daylight * (0.52 + 0.34 * w.cloud);
 		garden.setWindowLight(skyLight, diffuseSky, uncovered);
@@ -219,7 +240,6 @@ export function buildWindowWeather(
 			0.003 + 0.34 * w.daylight
 		);
 		scene.environmentIntensity = 1;
-		sun.color.setRGB(1, 0.91 - 0.29 * w.twilight, 0.79 - 0.34 * w.twilight);
 		garden.update(climateDate, renderer, sun, skyLight, !transition.moving);
 	}
 	function falling(now: number, elapsed: number, wind: Wind) {

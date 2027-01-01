@@ -2443,16 +2443,37 @@ func TestJournalRecordingLocationMaps(t *testing.T) {
 	if err := browserhelpers.ClickElementWithRetry(driver, selenium.ByCSSSelector, "button[aria-label='Stop and upload']", time.Until(deadline)); err != nil {
 		t.Fatal(err)
 	}
+	const pinSelector = "[role='region'][aria-label^='Recording locations:'] a[aria-label*='40.7000, -74.0000']"
 	for _, route := range []string{"/journal", "/journal/month", "/journal/year"} {
 		root.Path = route
 		if err := driver.Get(root.String()); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := browserhelpers.WaitForElement(driver, selenium.ByCSSSelector, "[role='region'][aria-label^='Recording locations:'] a[aria-label*='40.7000, -74.0000']", 60*time.Second); err != nil {
+		// Hydration can replace a pin between finding it and reading its href.
+		// Take both steps in one browser task so no element handle goes stale.
+		var href string
+		err := driver.WaitWithTimeout(func(wd selenium.WebDriver) (bool, error) {
+			value, err := wd.ExecuteScript(`return document.querySelector(arguments[0])?.href ?? null`, []any{pinSelector})
+			if err != nil {
+				return false, err
+			}
+			href, _ = value.(string)
+			return href != "", nil
+		}, 60*time.Second)
+		if err != nil {
 			browserhelpers.DumpPageDiagnostics(t, driver)
 			t.Fatalf("recording pin missing on %s: %v", route, err)
 		}
 		if route == "/journal" {
+			// Another test dates a note tomorrow, which can put the default
+			// month and year beyond this recording. Follow the pin's own date.
+			link, err := url.Parse(href)
+			if err != nil || link.Query().Get("at") == "" {
+				t.Fatalf("missing recording date in map pin %q: %v", href, err)
+			}
+			query := root.Query()
+			query.Set("at", link.Query().Get("at"))
+			root.RawQuery = query.Encode()
 			if _, err := browserhelpers.WaitForElement(driver, selenium.ByCSSSelector, "section[aria-label='Journal entries']", 30*time.Second); err != nil {
 				t.Fatalf("journal overview must show its entries alongside the location map: %v", err)
 			}
@@ -2527,7 +2548,7 @@ func TestJournalRecordingLocationMaps(t *testing.T) {
 			}
 		}
 	}
-	pin, err := driver.FindElement(selenium.ByCSSSelector, "[role='region'][aria-label^='Recording locations:'] a[aria-label*='40.7000, -74.0000']")
+	pin, err := driver.FindElement(selenium.ByCSSSelector, pinSelector)
 	if err != nil {
 		t.Fatal(err)
 	}

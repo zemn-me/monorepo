@@ -5,6 +5,12 @@ export { ErrorBoundary } from '#root/ts/remix/error.js';
 
 import { ReactNode } from 'react';
 
+import { identity as rootIdentity } from '#root/ts/remix/testing/example/app/identity.js';
+import { identity } from './identity.js';
+
+// Fail prerendering if the two import paths instantiate separate modules.
+if (identity !== rootIdentity) throw new Error('Duplicate app module');
+
 export interface Props {
 	readonly children?: ReactNode;
 }

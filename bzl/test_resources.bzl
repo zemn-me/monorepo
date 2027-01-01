@@ -1,7 +1,16 @@
 """Scheduling estimates for native Bazel test actions."""
 
 def test_resources(cpu, memory_gb, *, network = None):
-    """Return test execution properties for local Bazel and remote BuildBuddy."""
+    """Return test execution properties for local Bazel and remote BuildBuddy.
+
+    Args:
+        cpu: Estimated number of CPU cores.
+        memory_gb: Estimated memory in gigabytes.
+        network: Optional test network policy.
+
+    Returns:
+        Execution properties selected for the configured scheduler.
+    """
     estimates = {
         "test.EstimatedCPU": str(cpu),
         "test.EstimatedMemory": "%dGB" % memory_gb,

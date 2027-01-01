@@ -158,10 +158,10 @@ oci.pull(
 # Keep a release tag for Renovate; the digest is the immutable build input.
 oci.pull(
     name = "minecraft_server",
-    digest = "sha256:a24eddcd8030a3d1debf24ab0a569203838481abf77bcf8225c9ee4254b066b1",
+    digest = "sha256:d71916ce6996a920963e385a9b48fb1888a96ca1c430e9a2290404f094d234c1",
     image = "docker.io/itzg/minecraft-server",
     platforms = ["linux/amd64"],
-    tag = "2026.12.0",
+    tag = "2026.12.1",
 )
 
 # For each oci.pull call, repeat the "name" here to expose them as dependencies.

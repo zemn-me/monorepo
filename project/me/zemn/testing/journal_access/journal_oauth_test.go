@@ -124,12 +124,14 @@ func TestJournalMCPOAuthBrowserConnection(t *testing.T) {
 	slices.Sort(got)
 	want := []string{
 		"append_interview_turn",
+		"append_interview_turns",
 		"get_journal_entry",
 		"get_journal_wiki_page",
 		"list_journal_summaries",
 		"search_journal",
 		"search_journal_wiki",
 		"set_interview_place",
+		"set_interview_turn_time",
 		"start_interview",
 	}
 	if !slices.Equal(got, want) {

@@ -1,3 +1,5 @@
+import parsePhoneNumber from 'libphonenumber-js';
+
 import { useSearchContact } from '#root/project/me/zemn/hook/useSearchContact.js';
 import {
 	PeopleFieldMask,
@@ -29,6 +31,16 @@ import {
 	result_collect,
 } from '#root/ts/result/result.js';
 
+// Google Contacts expects spaces only for US numbers. Format the
+// canonical number so extensions stay out of the search query.
+// https://issuetracker.google.com/issues/390736547
+function normalizePhoneNumberQuery(query: string): string {
+	const phone = parsePhoneNumber(query);
+	if (!phone) return query;
+	const formatted = phone.formatInternational();
+	return phone.country === 'US' ? formatted : formatted.replace(/ /g, '');
+}
+
 /**
  * Might return a contact with the exact same phone number.
  *
@@ -42,15 +54,15 @@ export function useGetExactContactByPhoneNumber(
 		parse_phone_number(phone)
 	);
 
-	// try both formats as work-around for
-	// https://issuetracker.google.com/u/1/issues/390736547?pli=1
-
 	const e164_format = option_and_then(parsed_phone_number, p =>
 		format_phone_number_e164(p)
 	);
 
 	const future = useSearchContact(
-		option_unwrap_or(e164_format, ''),
+		option_unwrap_or(
+			option_and_then(e164_format, normalizePhoneNumberQuery),
+			''
+		),
 		new Set(['phoneNumbers', ...fields])
 	);
 
