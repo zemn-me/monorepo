@@ -3474,3 +3474,50 @@ test('Array.from maps local results independently from array-like and iterable i
 		'{"visibleValue":4}',
 	]);
 });
+
+test('memoized JSX links both comparator inputs and preserves escaped wrappers', async () => {
+	const path = join(dir, 'compare.tsx'),
+		react = join(dir, 'compare.d.ts'),
+		cfg = join(dir, 'compare.json');
+	writeFileSync(
+		cfg,
+		JSON.stringify({
+			compilerOptions: { module: 'preserve', jsx: 'react', types: [] },
+		})
+	);
+	writeFileSync(
+		react,
+		`declare module 'react' { export function memo<P>(fn:(props:P)=>unknown,compare?:(a:P,b:P)=>boolean):(props:P)=>unknown }`
+	);
+	writeFileSync(
+		path,
+		`
+ import {memo as cache} from 'react';
+ const React={createElement(fn:(props:any)=>unknown,props:any){return fn(props)}};
+ function Card({model}:{model:{internalValue:number,wire:{publicValue:number}}}){return model.internalValue}
+ const Panel=cache(Card,(previous,next)=>JSON.stringify(previous.model.wire)===JSON.stringify(next.model.wire)&&previous.model.internalValue===next.model.internalValue);
+ const Escaped=cache(({model}:{model:{externalValue:number}})=>model.externalValue);
+ export const outside=[Escaped];
+ export const result=[<Panel model={{internalValue:5,wire:{publicValue:2}}}/>,<Escaped model={{externalValue:3}}/>];
+ `
+	);
+	await compile([path, react], cfg, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/compare.js'), 'utf8');
+	assert.doesNotMatch(js, /\.internalValue/);
+	assert.match(js, /publicValue: 2/);
+	assert.match(js, /\.externalValue/);
+	const mod = await import(
+		'data:text/javascript;base64,' +
+			Buffer.from(
+				js.replace(
+					/import[^;]+from ['"]react['"];/,
+					'const cache=(fn,cmp)=>p=>[fn(p),cmp?.(p,p)];'
+				)
+			).toString('base64')
+	);
+	assert.deepEqual(mod.result, [
+		[5, true],
+		[3, undefined],
+	]);
+	assert.equal(mod.outside[0]({ model: { externalValue: 8 } })[0], 8);
+});

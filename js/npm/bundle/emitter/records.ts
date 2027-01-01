@@ -447,7 +447,7 @@ function layout(
 
 // Both layout passes must agree on the identity of imported hooks.
 // Return the local spellings only as a prefilter for symbol lookup.
-export function reactHooks(sources: SourceFile[]) {
+export function reactHooks(sources: SourceFile[], includeMemo = false) {
 	const hooks = new Map<Node, string>();
 	const names = new Set<string>();
 	for (const src of sources)
@@ -463,6 +463,7 @@ export function reactHooks(sources: SourceFile[]) {
 			for (const spec of list.elements) {
 				const method = (spec.propertyName ?? spec.name).text;
 				if (
+					(includeMemo && method === 'memo') ||
 					/^use(State|Ref|Memo|Callback|Effect|LayoutEffect|InsertionEffect)$/.test(
 						method
 					)
@@ -1168,8 +1169,9 @@ export function recordNames(
 	// a read of the cell escapes. Resolve the import, including aliases,
 	// so unrelated functions and shadowed bindings stay opaque.
 	const dependencies = new Set<Node>();
+	const memoized = new Map<Node, CallExpression>();
 	if (remix) {
-		const { hooks, names } = reactHooks(sources);
+		const { hooks, names } = reactHooks(sources, true);
 		for (const call of calls) {
 			const id = call.expression;
 			if (
@@ -1183,6 +1185,18 @@ export function recordNames(
 			const decl = ds?.length === 1 && ds[0]?.resolve();
 			const hook = decl && hooks.get(decl);
 			if (!hook || hook === 'useState') continue;
+			if (hook === 'memo') {
+				const binding = call.parent;
+				if (
+					isVariableDeclaration(binding) &&
+					binding.initializer === call &&
+					binding.parent.flags & NodeFlags.Const &&
+					isIdentifier(binding.name) &&
+					slots.has(binding)
+				)
+					memoized.set(binding, call);
+				continue;
+			}
 			if (hook !== 'useRef') {
 				// React compares dependency entries by identity. Only consume
 				// fresh array literals, never an alias that could be read elsewhere.
@@ -1398,6 +1412,44 @@ export function recordNames(
 					routeExports.has(exported.name)
 				)
 					exposed.add(decl);
+			}
+		}
+	}
+	// React.memo forwards props to the component and both inputs of
+	// its comparator. An escaped wrapper exposes both callbacks, so
+	// require every reference to supply an understood JSX invocation.
+	if (memoized.size) {
+		const tags = new Map<Node, Identifier[]>();
+		for (const [id, decl] of targets)
+			if (memoized.has(decl)) {
+				const refs = tags.get(decl) ?? [];
+				refs.push(id);
+				tags.set(decl, refs);
+			}
+		for (const [binding, refs] of tags) {
+			if (exposed.has(binding)) continue;
+			const call = memoized.get(binding)!;
+			const [render, compare] = call.arguments;
+			if (!render) continue;
+			const component = pendingCallbacks.get(render) ?? render;
+			const fn = functions.get(component);
+			const comparator =
+				compare &&
+				functions.get(pendingCallbacks.get(compare) ?? compare);
+			if (
+				!fn ||
+				fn.params.length !== 1 ||
+				(compare && (!comparator || comparator.params.length > 2)) ||
+				!refs.every(id => componentCall(id, component))
+			)
+				continue;
+			if (comparator) {
+				for (const param of comparator.params)
+					param.join(fn.params[0]!);
+			}
+			for (const arg of call.arguments) {
+				pendingCallbacks.delete(arg);
+				callbacks.add(arg);
 			}
 		}
 	}
