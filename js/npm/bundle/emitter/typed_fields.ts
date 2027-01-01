@@ -49,6 +49,7 @@ import {
 	isPropertyDeclaration,
 	isPropertySignatureDeclaration,
 	isReturnStatement,
+	isSatisfiesExpression,
 	isSetAccessorDeclaration,
 	isShorthandPropertyAssignment,
 	isSpreadAssignment,
@@ -1017,7 +1018,20 @@ export function typedFields(
 			lookups.push(node.expression);
 		else externalProps.add(node.expression);
 	}
+	const literalTags = new Set<Identifier>();
 	function discover(node: Node): void {
+		if (
+			isJsxSpreadAttribute(node) &&
+			isObjectLiteralExpression(node.expression)
+		) {
+			const opening = node.parent.parent;
+			if (
+				(isJsxOpeningElement(opening) ||
+					isJsxSelfClosingElement(opening)) &&
+				isIdentifier(opening.tagName)
+			)
+				literalTags.add(opening.tagName);
+		}
 		stateHook(node);
 		if (isJsxExpression(node)) componentProp(node);
 		// Contextual typing at the use can be more precise than the
@@ -1052,6 +1066,231 @@ export function typedFields(
 		node.forEachChild(discover);
 	}
 	for (const source of sources) source.forEachChild(discover);
+	// A literal spread has exactly the columns written at that JSX site.
+	// Check every named import of the component before tying the literal
+	// keys to the props type. Reject a component passed around as a value.
+	const literalProps = new Set<Node>();
+	const checkedTags = new Set<TsSymbol>();
+	function literalComponent(tag: Identifier) {
+		let sym = checker.getSymbolAtLocation(tag);
+		if (sym && sym.flags & SymbolFlags.Alias)
+			sym = checker.getAliasedSymbol(sym);
+		if (!sym || checkedTags.has(sym)) return;
+		checkedTags.add(sym);
+		const fn =
+			sym.declarations?.length === 1 && sym.declarations[0]?.resolve();
+		if (
+			!fn ||
+			!isFunctionDeclaration(fn) ||
+			!fn.name ||
+			!fn.body ||
+			!local.has(fn.getSourceFile()) ||
+			fn.parameters.length !== 1 ||
+			fn.typeParameters?.length ||
+			fn.modifiers?.some(m => m.kind !== SyntaxKind.ExportKeyword) ||
+			(fn.modifiers?.length && opaqueModule(fn.getSourceFile())) ||
+			/\barguments\b/.test(fn.body.getText(fn.getSourceFile()))
+		)
+			return;
+		const input = fn.parameters[0]!;
+		if (!input.type || input.initializer || !isIdentifier(input.name))
+			return;
+		const row = checker.getTypeAtLocation(input.type);
+		if (!owners.has(row) || checker.getIndexInfosOfType(row).length) return;
+		const seen = new Set<Node>();
+		const names = new Set([fn.name.text]);
+		for (const name of names)
+			for (const id of refs.get(name) ?? []) {
+				if (id === fn.name) continue;
+				const p = id.parent;
+				let ref = isShorthandPropertyAssignment(p)
+					? checker.getShorthandAssignmentValueSymbol(p)
+					: p.kind === SyntaxKind.ExportSpecifier
+						? checker.getExportSpecifierLocalTargetSymbol(p)
+						: checker.getSymbolAtLocation(id);
+				if (ref && ref.flags & SymbolFlags.Alias)
+					ref = checker.getAliasedSymbol(ref);
+				if (ref !== sym) continue;
+				if (isImportSpecifier(p)) {
+					names.add(p.name.text);
+					continue;
+				}
+				if (isJsxClosingElement(p)) continue;
+				if (
+					!(isJsxOpeningElement(p) || isJsxSelfClosingElement(p)) ||
+					p.tagName !== id
+				)
+					return;
+				for (const a of p.attributes.properties) {
+					if (
+						!isJsxSpreadAttribute(a) ||
+						!isObjectLiteralExpression(a.expression)
+					)
+						return;
+					for (const column of a.expression.properties) {
+						if (
+							!(
+								isPropertyAssignment(column) ||
+								isShorthandPropertyAssignment(column)
+							) ||
+							!isIdentifier(column.name) ||
+							/^(children|key|ref|__self|__source|__proto__)$/.test(
+								column.name.text
+							) ||
+							!property(row, column.name.text) ||
+							declarations.get(column) !==
+								property(row, column.name.text)
+						)
+							return;
+					}
+					seen.add(a);
+				}
+			}
+		// JSX children can supply a prop without an explicit attribute.
+		if (seen.size) {
+			const children = property(row, 'children');
+			if (children) children.blocked = true;
+		}
+		for (const a of seen) literalProps.add(a);
+	}
+	// Outlet forwards its context object verbatim. Accept one checked
+	// literal and a single local spread consumer with the same declaration
+	// for each property. Any alternative router entry point cancels the proof.
+	const outletSpreads = new Set<Node>();
+	const outletConsumers = new Set<Node>();
+	function connectOutlet() {
+		const api = /^(react-router|react-router-dom|@remix-run\/react)$/;
+		if (
+			boundaries.some(
+				path => isStringLiteral(path) && api.test(path.text)
+			)
+		)
+			return;
+		let value: Expression | undefined, consumer: Identifier | undefined;
+		function provider(id: Identifier) {
+			const tag = id.parent;
+			if (!isJsxSelfClosingElement(tag) || tag.tagName !== id)
+				return false;
+			const attrs = tag.attributes.properties;
+			if (!attrs.length) return true;
+			const a = attrs[0];
+			if (
+				value ||
+				attrs.length !== 1 ||
+				!a ||
+				!isJsxAttribute(a) ||
+				!isIdentifier(a.name) ||
+				a.name.text !== 'context' ||
+				!a.initializer ||
+				!isJsxExpression(a.initializer) ||
+				!a.initializer.expression
+			)
+				return false;
+			value = a.initializer.expression;
+			return true;
+		}
+		function reader(id: Identifier) {
+			const call = id.parent;
+			if (
+				!isCallExpression(call) ||
+				call.expression !== id ||
+				call.arguments.length ||
+				call.typeArguments?.length !== 1
+			)
+				return false;
+			const d = call.parent;
+			if (
+				!isVariableDeclaration(d) ||
+				!isIdentifier(d.name) ||
+				d.initializer !== call ||
+				d.type ||
+				!(d.parent.flags & NodeFlags.Const) ||
+				d.parent.parent.parent.kind !== SyntaxKind.Block
+			)
+				return false;
+			return onlyUses(d.name, ref => {
+				if (consumer || !isJsxSpreadAttribute(ref.parent)) return false;
+				consumer = ref;
+				return true;
+			});
+		}
+		for (const source of sources)
+			for (const stmt of source.statements) {
+				if (
+					!isImportDeclaration(stmt) ||
+					!isStringLiteral(stmt.moduleSpecifier) ||
+					!api.test(stmt.moduleSpecifier.text)
+				)
+					continue;
+				const imports = stmt.importClause?.namedBindings;
+				if (!imports || !isNamedImports(imports)) continue;
+				for (const item of imports.elements) {
+					if (item.isTypeOnly) continue;
+					const name = (item.propertyName ?? item.name).text;
+					if (name === 'useOutlet') return;
+					if (name === 'Outlet' && !onlyUses(item.name, provider))
+						return;
+					if (
+						name === 'useOutletContext' &&
+						!onlyUses(item.name, reader)
+					)
+						return;
+				}
+			}
+		if (
+			!value ||
+			!consumer ||
+			!isSatisfiesExpression(value) ||
+			!isObjectLiteralExpression(value.expression)
+		)
+			return;
+		const row = checker.getTypeAtLocation(consumer);
+		if (
+			row !== checker.getTypeAtLocation(value.type) ||
+			!localSpread(consumer, row)
+		)
+			return;
+		const spread = consumer.parent;
+		if (
+			!isJsxSpreadAttribute(spread) ||
+			!isJsxSelfClosingElement(spread.parent.parent)
+		)
+			return;
+		const tag = spread.parent.parent;
+		if (!isIdentifier(tag.tagName)) return;
+		const fn = single(tag.tagName);
+		if (
+			!fn ||
+			!isFunctionDeclaration(fn) ||
+			!fn.name ||
+			!components.has(fn.name) ||
+			!fn.parameters[0]?.type
+		)
+			return;
+		const props = checker.getTypeAtLocation(fn.parameters[0].type);
+		const literal = value.expression;
+		if (
+			literal.properties.length !==
+			checker.getPropertiesOfType(row).length
+		)
+			return;
+		for (const prop of literal.properties) {
+			if (
+				!isPropertyAssignment(prop) ||
+				!isIdentifier(prop.name) ||
+				/^(children|key|ref|__self|__source|__proto__)$/.test(
+					prop.name.text
+				)
+			)
+				return;
+			const field = property(row, prop.name.text);
+			if (!field || field !== property(props, prop.name.text)) return;
+		}
+		externalProps.delete(value);
+		outletSpreads.add(spread);
+		outletConsumers.add(fn);
+	}
+	connectOutlet();
 	// A private component with an inline destructured parameter has
 	// a closed set of prop producers when every reference is a JSX tag.
 	// Reject spreads, exports, aliases and components passed as values.
@@ -1077,7 +1316,11 @@ export function typedFields(
 		const reject = () => protect(props);
 		for (const id of ids) {
 			const tag = id.parent;
-			if (isJsxClosingElement(tag)) continue;
+			if (
+				isJsxClosingElement(tag) ||
+				(tag.kind === SyntaxKind.TypeQuery && outletConsumers.has(fn))
+			)
+				continue;
 			if (
 				!(isJsxOpeningElement(tag) || isJsxSelfClosingElement(tag)) ||
 				tag.tagName !== id ||
@@ -1085,6 +1328,7 @@ export function typedFields(
 			)
 				return reject();
 			for (const a of tag.attributes.properties) {
+				if (outletSpreads.has(a)) continue;
 				if (!isJsxAttribute(a) || !isIdentifier(a.name))
 					return reject();
 				attributes.push(a.name);
@@ -2883,7 +3127,11 @@ export function typedFields(
 		) {
 			protect(checker.getTypeAtLocation(node.initializer), true);
 		}
-		if (isJsxSpreadAttribute(node)) {
+		if (
+			isJsxSpreadAttribute(node) &&
+			!outletSpreads.has(node) &&
+			!literalProps.has(node)
+		) {
 			const row = checker.getTypeAtLocation(node.expression);
 			protect(
 				row,
@@ -3372,6 +3620,10 @@ export function typedFields(
 		node.forEachChild(references);
 	}
 	for (const src of sources) src.forEachChild(definitions);
+	for (const opening of literalTags) {
+		literalComponent(opening);
+	}
+
 	// Object3D.userData is an application-owned metadata dictionary. A
 	// dynamic slot can hold an envelope with typed arrays. Keep the slot
 	// and envelope keys stable. Link rows only when every observed write

@@ -5013,3 +5013,93 @@ test('methods attached to local callable results respect forwarding factories an
 		assert.equal(mod.result, 5);
 	}
 });
+test('router outlet context requires a single matching local spread reader', async () => {
+	const path = join(dir, 'outlet.tsx'),
+		router = join(dir, 'router.d.ts'),
+		cfg = join(dir, 'cfg.json');
+	writeFileSync(
+		cfg,
+		JSON.stringify({
+			compilerOptions: { module: 'preserve', jsx: 'react', types: [] },
+		})
+	);
+	writeFileSync(
+		router,
+		`declare const React:any;declare module 'react-router'{export function Outlet(p:{context?:unknown}):any;export function useOutletContext<T>():T}`
+	);
+	for (const leak of [
+		'',
+		'export function report(){return JSON.stringify(useOutletContext<Row>())}',
+		'export function other(){return <Outlet context={{localColumn:15}}/>;}',
+	]) {
+		writeFileSync(
+			path,
+			`
+ import {Outlet,useOutletContext} from 'react-router';
+ function Display({localColumn,extra}:{localColumn:number;extra:number}){return localColumn+extra}
+ type Row=Omit<Parameters<typeof Display>[0],'extra'>;
+ export function send(){return <Outlet context={{localColumn:23} satisfies Row}/>;}
+ export function view(){const props=useOutletContext<Row>();return <Display {...props} extra={2}/>;}
+ ${leak}
+ `
+		);
+		await compile([path, router], cfg, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/outlet.js'), 'utf8');
+		const body = js.replace(
+			/import[^;]+from ['"]react-router['"];/,
+			'let ctx;const Outlet=p=>ctx=p.context,useOutletContext=()=>ctx,React={createElement:(view,props)=>view(props)};'
+		);
+		const mod = await import(
+			'data:text/javascript;base64,' +
+				Buffer.from(body).toString('base64')
+		);
+		const context = mod.send();
+		assert.equal(mod.view(), 25, js);
+		assert.equal(Object.hasOwn(context, 'localColumn'), !!leak, js);
+		if (mod.report) assert.equal(mod.report(), '{"localColumn":23}');
+	}
+});
+test('literal JSX spread keys follow imported local components but never foreign props', async () => {
+	const pane = join(dir, 'pane.tsx'),
+		page = join(dir, 'spread-page.tsx'),
+		cfg = join(dir, 'cfg.json');
+	writeFileSync(
+		cfg,
+		JSON.stringify({
+			compilerOptions: { module: 'preserve', jsx: 'react', types: [] },
+		})
+	);
+	writeFileSync(
+		pane,
+		`
+interface Props{readonly longInput?:number;readonly children?:unknown}
+export function Pane(props:Props){return props.longInput}`
+	);
+	for (const other of ['', 'export const callback=Alias;']) {
+		writeFileSync(
+			page,
+			`
+import {Pane as Alias} from './pane.js';
+declare const React:any;
+const longInput=42;
+export function Page(){return <Alias {...{longInput}}>content</Alias>}
+${other}`
+		);
+		await compile([pane, page], cfg, dir, 'remix');
+		const view = readFileSync(join(dir, 'modules/pane.js'), 'utf8');
+		const body = readFileSync(
+			join(dir, 'modules/spread-page.js'),
+			'utf8'
+		).replace(
+			/import[^;]+from [^;]+;/,
+			'const Alias=Pane,React={createElement:(fn,p)=>fn(p)};'
+		);
+		const mod = await import(
+			'data:text/javascript;base64,' +
+				Buffer.from(view + ';' + body).toString('base64')
+		);
+		assert.equal(mod.Page(), 42);
+		assert.equal(view.includes('.longInput'), !!other, view);
+		if (other) assert.equal(mod.callback({ longInput: 5 }), 5);
+	}
+});
