@@ -5503,3 +5503,91 @@ export const answer=delegate(()=>({processedValue:42})).processedValue;`
 	assert.doesNotMatch(js, /processedValue/);
 	assert.match(js, /function\(\): \{\w: number\}/);
 });
+test('optional state sinks accept fresh records and retain keys observed by another consumer', async () => {
+	const file = join(dir, 'signals.ts'),
+		react = join(dir, 'signals-react.d.ts');
+	writeFileSync(
+		react,
+		`declare module 'react' {
+export function useState<T>():[T|undefined,(value:T|undefined)=>void];
+export function useState<T>(initial:T):[T,(value:T)=>void];
+}`
+	);
+	for (const serialized of [false, true]) {
+		writeFileSync(
+			file,
+			`
+import {useState} from 'react';
+interface Position {screenWidth:number}
+interface Orientation {currentlySpinning:boolean}
+function open(width:number,report:(x:Position|undefined)=>void,rotate:(x:Orientation)=>void){
+let entry:Position|undefined;
+if(width)entry={screenWidth:width};
+report(entry);
+const next={currentlySpinning:width>0};
+rotate(next);
+${serialized ? 'return JSON.stringify([entry,next]);' : ''}
+}
+export function view(){
+const [p,setP]=useState<Position>();
+const [r,setR]=useState<Orientation>({currentlySpinning:false});
+const detail=open(21,setP,setR);
+return [p?.screenWidth,r.currentlySpinning,detail];
+}`
+		);
+		await compile([file, react], config, dir, 'remix');
+		const js = readFileSync(
+			join(dir, 'modules/signals.js'),
+			'utf8'
+		).replace(
+			/import[^;]*;/,
+			'const values=[];let i=0;function useState(initial){let k=i++%2;return [values[k]??initial,x=>values[k]=x]}'
+		);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		mod.view();
+		assert.deepEqual(mod.view(), [
+			21,
+			true,
+			serialized
+				? '[{"screenWidth":21},{"currentlySpinning":true}]'
+				: undefined,
+		]);
+		for (const name of ['screenWidth', 'currentlySpinning'])
+			assert.equal(js.includes('.' + name), serialized, js);
+	}
+});
+test('optional state sinks reject a forwarded setter with an erased input', async () => {
+	const file = join(dir, 'opaqueSignal.ts'),
+		react = join(dir, 'opaqueSignal-react.d.ts');
+	writeFileSync(
+		react,
+		`declare module 'react' {export function useState<T>(initial:T):[T,(value:T)=>void]}`
+	);
+	writeFileSync(
+		file,
+		`
+import {useState} from 'react';
+interface Point {screenWidth:number}
+function invoke(send:(p:Point)=>void){send(JSON.parse('{"screenWidth":17}'))}
+export function view(){
+const [p,setP]=useState<Point>({screenWidth:13});
+invoke(setP);
+return p.screenWidth;
+}`
+	);
+	await compile([file, react], config, dir, 'remix');
+	const js = readFileSync(
+		join(dir, 'modules/opaqueSignal.js'),
+		'utf8'
+	).replace(
+		/import[^;]*;/,
+		'let state;function useState(initial){return [state??initial,x=>state=x]}'
+	);
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.equal(mod.view(), 13);
+	assert.equal(mod.view(), 17);
+});

@@ -214,6 +214,41 @@ export function typedFields(
 			!checker.getSignaturesOfType(t, SignatureKind.Call).length
 		);
 	}
+	// Check the value at the call and the state sink against the same
+	// layout. Nullish alternatives have no keys. Delay adoption until
+	// references are visited so that every producer has been collected.
+	function callbackValue(arg: Expression, target: Type, commit: boolean) {
+		if (!recordInput(target)) return false;
+		const actual = checker.getNonNullableType(
+			checker.getTypeAtLocation(arg)
+		);
+		if (actual === target) return true;
+		if (!owners.has(target) || !isIdentifier(arg) || !recordInput(actual))
+			return false;
+		const binding = single(arg);
+		if (
+			!binding ||
+			!isVariableDeclaration(binding) ||
+			binding.type ||
+			!(binding.parent.flags & NodeFlags.Const) ||
+			!binding.initializer ||
+			!isObjectLiteralExpression(binding.initializer)
+		)
+			return false;
+		const source = binding.initializer;
+		if (
+			!source.properties.every(
+				p =>
+					(isPropertyAssignment(p) ||
+						isShorthandPropertyAssignment(p)) &&
+					isIdentifier(p.name) &&
+					!!property(target, p.name.text)
+			)
+		)
+			return false;
+		if (commit) adopt(actual, target);
+		return true;
+	}
 	const consumers = new Map<Node, Type | undefined>();
 	function opaqueModule(source: SourceFile) {
 		if (!opaqueSources) {
@@ -1750,6 +1785,61 @@ export function typedFields(
 						: symbols[i];
 				if (!sym?.declarations?.some(d => d.resolve() === set))
 					return true;
+				// Resolve a setter passed to a local helper only if every use
+				// invokes that parameter. A stored or returned setter could
+				// receive values from an unrelated layout.
+				if (
+					isCallExpression(parent) &&
+					parent.expression !== ref &&
+					isIdentifier(parent.expression) &&
+					!parent.arguments.some(isSpreadElement)
+				) {
+					const owner = checker
+						.getResolvedSignature(parent)
+						.declaration?.resolve();
+					if (
+						!owner ||
+						!isFunctionDeclaration(owner) ||
+						!owner.body ||
+						owner.typeParameters?.length
+					)
+						return false;
+					const param =
+						owner.parameters[parent.arguments.indexOf(ref)];
+					if (
+						!param ||
+						!isIdentifier(param.name) ||
+						param.dotDotDotToken ||
+						param.initializer ||
+						param.type?.kind !== SyntaxKind.FunctionType ||
+						callbackInput(param.type) !== initialType
+					)
+						return false;
+					const calls = refs.get(param.name.text) ?? [];
+					const handles = checker.getSymbolAtLocation(calls);
+					return calls.every((id, j) => {
+						if (id === param.name) return true;
+						const p = id.parent;
+						const symbol = isShorthandPropertyAssignment(p)
+							? checker.getShorthandAssignmentValueSymbol(p)
+							: handles[j];
+						if (
+							!symbol?.declarations?.some(
+								d => d.resolve() === param
+							)
+						)
+							return true;
+						return (
+							isCallExpression(p) &&
+							p.expression === id &&
+							p.arguments.length === 1 &&
+							checker
+								.getResolvedSignature(p)
+								.declaration?.resolve() === param.type &&
+							callbackValue(p.arguments[0]!, state, false)
+						);
+					});
+				}
 				if (
 					!isCallExpression(parent) ||
 					parent.expression !== ref ||
@@ -3491,9 +3581,11 @@ export function typedFields(
 					const state = callbackInput(decl);
 					if (
 						state &&
-						state ===
-							checker.getTypeAtLocation(node.arguments[0]!) &&
-						recordInput(state)
+						callbackValue(
+							node.arguments[0]!,
+							checker.getNonNullableType(state),
+							true
+						)
 					) {
 						node.forEachChild(references);
 						return;
