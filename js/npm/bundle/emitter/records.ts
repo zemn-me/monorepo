@@ -8081,6 +8081,9 @@ export function recordGraph(
 			!ctor ||
 			!def ||
 			('modifiers' in def && !!def.modifiers) ||
+			(isVariableDeclaration(def) &&
+				(!isVariableStatement(def.parent.parent) ||
+					!!def.parent.parent.modifiers?.length)) ||
 			(!isClassDeclaration(ctor) && !isClassExpression(ctor)) ||
 			ctor.getSourceFile() !== file
 		)
@@ -8113,7 +8116,8 @@ export function recordGraph(
 				return false;
 			if (
 				id.text === instance.initializer.expression.text &&
-				isExportSpecifier(p) &&
+				p !== def &&
+				!(isNewExpression(p) && p.expression === id) &&
 				declaration(id) === def
 			)
 				return false;

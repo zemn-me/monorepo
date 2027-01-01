@@ -11724,3 +11724,63 @@ test('scalar projection through a const arrow keeps wider local fields private',
 		} else assert.match(js, /\.detailsText/, mode + js);
 	}
 });
+test('linked slots on constructors with public or replaceable prototypes keep callback names', () => {
+	for (const declaration of [
+		'export const Host=class{check(){return false}};',
+		'var Host=class{check(){return false}};expose(Host);',
+		'class Host{check(){return false}};expose(Host.prototype);',
+		'class Host{check(){return false}};Host=external();',
+	]) {
+		const code = `
+ ${declaration}
+ function make(n){return {compareLimit(m){return n<m}}}
+ export function render(){
+ const node=new Host();
+ node.check=make(4).compareLimit;
+ return node.check(5)&&make(3).compareLimit(4);
+ }
+ console.log(render())`;
+		assert.equal(
+			linkedRecords(code).filter(
+				e => code.slice(e.start, e.end) === 'compareLimit'
+			).length,
+			0,
+			declaration
+		);
+	}
+});
+test('separately compiled consumers retain a method and its receiver contract', async () => {
+	const file = join(dir, 'receiver.ts');
+	writeFileSync(
+		file,
+		`
+ function create(){
+ return {
+ getSample(){return 4},
+ report(){return this.getSample()+1}
+ }
+ }
+ interface Options{service: ReturnType<typeof create>}
+ export function bind(install:(o:Options)=>void){install({service:create()})}
+ `
+	);
+	await compile([file], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/receiver.js'), 'utf8');
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	let calls = 0;
+	mod.bind(
+		({
+			service,
+		}: {
+			service: { getSample(): number; report(): number };
+		}) => {
+			++calls;
+			assert.equal(service.getSample(), 4);
+			assert.equal(service.report(), 5);
+			assert.equal(service.report.call({ getSample: () => 6 }), 7);
+		}
+	);
+	assert.equal(calls, 1);
+});
