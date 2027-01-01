@@ -3291,3 +3291,34 @@ export const results=[sample,obj.remaining.internalValue,obj.otherValue,maybe(tr
 		[9],
 	]);
 });
+
+test('value enumeration preserves index order and inferred function names without pinning plain keys', async () => {
+	const path = join(dir, 'enumeration.ts');
+	writeFileSync(
+		path,
+		`
+const data={firstValue:'one','123':'index',lastValue:'last'};
+const alias=data;
+const actions={extractedAction:()=>9};
+const observed={publicKey:1};
+export const result=[Object.values(alias),data.firstValue,data['123'],data.lastValue,
+ Object.values(actions)[0]!.name,actions.extractedAction(),Object.keys(observed),observed.publicKey];
+`
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/enumeration.js'), 'utf8');
+	assert.doesNotMatch(js, /firstValue|lastValue/);
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.deepEqual(mod.result, [
+		['index', 'one', 'last'],
+		'one',
+		'index',
+		'last',
+		'extractedAction',
+		9,
+		['publicKey'],
+		1,
+	]);
+});

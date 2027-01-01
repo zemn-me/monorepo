@@ -74,6 +74,7 @@ class Group {
 	private size = 1;
 	open = false;
 	keysObserved = false;
+	valuesObserved = false;
 	reactRef = false;
 	// A mixed array can contain both records and literal primitives.
 	// Leave lookups on boxed primitives (including string.length) intact.
@@ -93,6 +94,7 @@ class Group {
 		a.size += b.size;
 		a.open ||= b.open;
 		a.keysObserved ||= b.keysObserved;
+		a.valuesObserved ||= b.valuesObserved;
 		a.reactRef ||= b.reactRef;
 		a.primitives |= b.primitives;
 		for (const obj of b.objects) a.objects.push(obj);
@@ -386,6 +388,15 @@ function layout(
 	}
 	for (const [key, uses] of reads) {
 		if (reserved?.has(key)) continue;
+		// Object.values exposes numeric index order and may extract a
+		// function with an inferred name. Ordinary string keys stay in
+		// insertion order when replaced by another non-index string.
+		if (
+			g.valuesObserved &&
+			(inferredNames.has(key) ||
+				(/^(0|[1-9][0-9]*)$/.test(key) && Number(key) < 0xffffffff))
+		)
+			continue;
 		if (
 			g.primitives &&
 			(key in Object.prototype ||
@@ -881,7 +892,8 @@ export function recordNames(
 			) {
 				if (intrinsic(node, /^ObjectConstructor$/)) {
 					const dictionary = collection(callback);
-					dictionary.keysObserved = true;
+					dictionary.keysObserved = name.text === 'keys';
+					dictionary.valuesObserved = name.text === 'values';
 					if (name.text === 'values') {
 						element(slot(node)).join(
 							isArray(callback)
