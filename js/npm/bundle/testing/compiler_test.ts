@@ -2318,3 +2318,30 @@ export const result=[inspect(2),inspect(2),inspect(3)];
 		[false, false, '{"displayCode":3}'],
 	]);
 });
+
+test('local factories forward closed functions without trusting receiver-dependent implementations', async () => {
+	const path = join(dir, 'factory.ts');
+	writeFileSync(
+		path,
+		`
+function format(prefix:string){return (n:number)=>prefix+n}
+function build(n:number){return function run(delta:number){return n+=delta}}
+function service(){
+ const run=build(7);
+ return {run};
+}
+const nested=service();
+const dashboard={render:format("value="),adjust:nested.run,initialValue:2};
+function snapshot(safe:boolean){if(safe)return ()=>"";return function(this:unknown){return JSON.stringify(this)}}
+const report={dump:snapshot(false),publicValue:5};
+export const result=[dashboard.render(dashboard.adjust(dashboard.initialValue)),report.dump()];
+`
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/factory.js'), 'utf8');
+	assert.doesNotMatch(js, /\.initialValue/);
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.deepEqual(mod.result, ['value=9', '{"publicValue":5}']);
+});

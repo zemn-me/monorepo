@@ -1554,8 +1554,48 @@ export function recordNames(
 	// does not hide whether the function body reads its receiver. The
 	// same holds for a concrete method forwarded from another literal.
 	const writtenKeys = new Set([...assigned].map(key => key.text));
-	function forwardedMethod(prop: Node, value: Node) {
-		if (!remix) return false;
+	function forwardedMethod(
+		prop: Node,
+		value: Node,
+		visited = new Set<Node>()
+	): boolean {
+		if (!remix || visited.has(value)) return false;
+		visited.add(value);
+		if (isCallExpression(value)) {
+			// Only a concrete returned function proves the receiver
+			// behavior. A function type on a factory declaration cannot.
+			const factory = checker
+				.getResolvedSignature(value)
+				.declaration?.resolve();
+			if (
+				!factory ||
+				!isFunctionLikeDeclaration(factory) ||
+				!('body' in factory && factory.body) ||
+				!sources.includes(factory.getSourceFile())
+			)
+				return false;
+			// TypeScript may collapse identical call signatures even
+			// though only one branch reads this. Check every return.
+			let found = false;
+			function closed(result: Node) {
+				found = true;
+				const impl = unwrap(result);
+				return (
+					isArrowFunction(impl) ||
+					(isFunctionExpression(impl) && !inspectsReceiver(impl))
+				);
+			}
+			function escapes(n: Node): boolean {
+				if (isFunctionLikeDeclaration(n)) return false;
+				if (isReturnStatement(n))
+					return !n.expression || !closed(n.expression);
+				return !!n.forEachChild(c => escapes(c) || undefined);
+			}
+			const body = factory.body;
+			return body.kind === SyntaxKind.Block
+				? !escapes(body) && found
+				: closed(body);
+		}
 		if (
 			isPropertyAccessExpression(value) &&
 			writtenKeys.has(value.name.text)
@@ -1568,13 +1608,26 @@ export function recordNames(
 				: undefined;
 		const ds = symbol?.declarations;
 		const body = ds?.length === 1 && ds[0]?.resolve();
+		if (!body || !sources.includes(body.getSourceFile())) return false;
+		if (
+			isShorthandPropertyAssignment(body) &&
+			isObjectLiteralExpression(body.parent)
+		)
+			return forwardedMethod(body, body.name, visited);
+		if (
+			(isVariableDeclaration(body) &&
+				body.parent.flags & NodeFlags.Const &&
+				!body.type &&
+				body.initializer) ||
+			(isPropertyAssignment(body) &&
+				isObjectLiteralExpression(body.parent))
+		)
+			return forwardedMethod(body, body.initializer!, visited);
 		return (
-			!!body &&
 			(isFunctionDeclaration(body) ||
 				(isMethodDeclaration(body) &&
 					isObjectLiteralExpression(body.parent))) &&
 			!!body.body &&
-			sources.includes(body.getSourceFile()) &&
 			!inspectsReceiver(body)
 		);
 	}
