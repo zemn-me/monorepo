@@ -3259,3 +3259,35 @@ export const result=[...make(),shadow((fn)=>()=>JSON.parse('{"visibleValue":4}')
 	);
 	assert.deepEqual(mod.result, [9, '{"publicValue":8}', 4]);
 });
+
+test('finite computed reads reserve their own keys, including absent ones, without exposing sibling records', async () => {
+	const path = join(dir, 'computed.ts');
+	writeFileSync(
+		path,
+		`
+const obj={north:{coordinate:2},south:{coordinate:5},remaining:{internalValue:11},otherValue:3};
+const sample=(['north','south'] as const).map(key=>JSON.stringify(obj[key]));
+const optional:{a?:number;otherwiseLong:number;siblingName:number}={otherwiseLong:4,siblingName:6};
+function maybe(flag:boolean){return optional[flag?'a':'otherwiseLong']}
+const mutable={west:5,east:9};
+const unsafe=['west'].map(k=>{k='east';return mutable[k as keyof typeof mutable]});
+export const results=[sample,obj.remaining.internalValue,obj.otherValue,maybe(true),maybe(false),optional.siblingName,mutable.east,unsafe];
+`
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/computed.js'), 'utf8');
+	assert.doesNotMatch(js, /remaining|internalValue|otherValue|siblingName/);
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.deepEqual(mod.results, [
+		['{"coordinate":2}', '{"coordinate":5}'],
+		11,
+		3,
+		undefined,
+		4,
+		6,
+		9,
+		[9],
+	]);
+});

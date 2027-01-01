@@ -330,7 +330,8 @@ function layout(
 	g: Group,
 	names: Map<Key, string>,
 	remix: boolean,
-	calledBindings: ReadonlySet<Node>
+	calledBindings: ReadonlySet<Node>,
+	reserved?: ReadonlySet<string>
 ) {
 	const fields = new Map<string, Key[]>();
 	const inferredNames = new Set<string>();
@@ -369,6 +370,7 @@ function layout(
 	// Include reads of absent optional fields so they still yield undefined.
 	const occupied = new Set([
 		...fields.keys(),
+		...(reserved ?? []),
 		...g.reads.map(read => read.text),
 	]);
 	for (const [flag, prototype] of primitivePrototypes)
@@ -383,6 +385,7 @@ function layout(
 		reads.set(read.text, list);
 	}
 	for (const [key, uses] of reads) {
+		if (reserved?.has(key)) continue;
 		if (
 			g.primitives &&
 			(key in Object.prototype ||
@@ -1663,6 +1666,61 @@ export function recordNames(
 		else if (method === 'find' || method === 'findLast')
 			uses.set(call, row);
 	}
+	// Bound the runtime alternatives from their producers. A string
+	// literal union by itself may be narrowed by an unchecked assertion.
+	const literalKeys = new Map<Node, string[]>();
+	if (remix) {
+		for (const [call, callback] of methods) {
+			if (
+				!isArrowFunction(callback) ||
+				callback.parameters.length !== 1 ||
+				!isPropertyAccessExpression(call.expression) ||
+				!/^(map|flatMap|filter|find|findLast|findIndex|findLastIndex|some|every|forEach)$/.test(
+					call.expression.name.text
+				)
+			)
+				continue;
+			const source = unwrap(call.expression.expression);
+			const param = callback.parameters[0]!;
+			if (!isArrayLiteralExpression(source)) continue;
+			const keys = [...source.elements];
+			if (
+				keys.length &&
+				keys.every(isStringLiteral) &&
+				isIdentifier(param.name) &&
+				!param.dotDotDotToken &&
+				!param.initializer
+			)
+				literalKeys.set(
+					param,
+					keys.map(key => key.text)
+				);
+		}
+		// Any use besides an index might reassign the parameter.
+		for (const [id, decl] of targets)
+			if (
+				literalKeys.has(decl) &&
+				!(
+					isElementAccessExpression(id.parent) &&
+					id.parent.argumentExpression === id
+				)
+			)
+				literalKeys.delete(decl);
+	}
+	function choices(node: Node): string[] | undefined {
+		if (isStringLiteral(node)) return [node.text];
+		if (isIdentifier(node)) {
+			const decl = targets.get(node);
+			return decl && literalKeys.get(decl);
+		}
+		if (isConditionalExpression(node)) {
+			const a = choices(node.whenTrue),
+				b = choices(node.whenFalse);
+			if (a && b) return [...a, ...b];
+		}
+		return undefined;
+	}
+	const bounded: [Group, string[]][] = [];
 	const assigned = new Set<Key>();
 	const replacements = new Map<Key, Node>();
 	// Map.size can grow here: each step follows one strictly enclosing
@@ -1760,8 +1818,19 @@ export function recordNames(
 				fieldReadPosition(p) &&
 				!isArray(expr)
 			) {
-				container.root.keysObserved = true;
-				uses.set(p, values(container));
+				const keys = choices(p.argumentExpression);
+				if (keys) {
+					// Keep even missing keys unavailable to the allocator, but
+					// propagate exposure only into the values this lookup can see.
+					bounded.push([container, keys]);
+					const selected = new Group();
+					for (const key of keys)
+						selected.join(member(container, key));
+					uses.set(p, selected);
+				} else {
+					container.root.keysObserved = true;
+					uses.set(p, values(container));
+				}
 				uses.delete(expr);
 				continue;
 			}
@@ -2261,6 +2330,12 @@ export function recordNames(
 	}
 	const names = new Map<Key, string>();
 	const layouts = new Map<Group, Map<string, string>>();
+	const reserved = new Map<Group, Set<string>>();
+	for (const [owner, keys] of bounded) {
+		const names = reserved.get(owner.root) ?? new Set<string>();
+		for (const key of keys) names.add(key);
+		reserved.set(owner.root, names);
+	}
 	for (const slot of slots.values()) {
 		const g = slot.root;
 		if (
@@ -2271,7 +2346,11 @@ export function recordNames(
 			g.reads.length
 		) {
 			if (fixed?.size && g.reads.some(id => fixed.has(id))) g.open = true;
-			else layouts.set(g, layout(g, names, remix, calledBindings));
+			else
+				layouts.set(
+					g,
+					layout(g, names, remix, calledBindings, reserved.get(g))
+				);
 		}
 	}
 	// Resolve lazily so recursive record types need no eager expansion.
