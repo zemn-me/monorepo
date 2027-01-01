@@ -610,16 +610,16 @@ export function typedFields(
 					)
 						return false;
 					const arg = a.initializer.expression;
-					if (!arg || !isIdentifier(arg)) return false;
-					const d = single(arg);
-					if (
-						!d ||
-						!isVariableDeclaration(d) ||
-						!(d.parent.flags & NodeFlags.Const) ||
-						!d.initializer
-					)
-						return false;
-					const init = d.initializer;
+					if (!arg) return false;
+					const d = isIdentifier(arg) ? single(arg) : undefined;
+					const init = isArrowFunction(arg)
+						? arg
+						: d &&
+								isVariableDeclaration(d) &&
+								d.parent.flags & NodeFlags.Const
+							? d.initializer
+							: undefined;
+					if (!init) return false;
 					const impl =
 						isCallExpression(init) &&
 						hookCalls.get(init) === 'useCallback'
@@ -634,9 +634,11 @@ export function typedFields(
 						return false;
 					const input = impl.parameters[0]!;
 					if (
-						!input.type ||
+						(!input.type && impl !== arg) ||
+						input.initializer ||
 						input.dotDotDotToken ||
-						checker.getTypeAtLocation(input.type) !== target
+						checker.getTypeAtLocation(input.type ?? input) !==
+							target
 					)
 						return false;
 					found = true;
@@ -1832,6 +1834,72 @@ export function typedFields(
 		)
 			return false;
 		const initial = checker.getTypeAtLocation(first);
+		// A fresh snapshot widens the outer object. Compare each selected
+		// value separately rather than treating all its siblings as public.
+		// Whole reads and getters can expose the collection of keys.
+		if (
+			!owners.has(initial) &&
+			isObjectLiteralExpression(first) &&
+			!call.typeArguments?.length
+		) {
+			function simple(n: Node) {
+				return (
+					isObjectLiteralExpression(n) &&
+					n.properties.every(
+						p =>
+							(isPropertyAssignment(p) ||
+								isShorthandPropertyAssignment(p)) &&
+							isIdentifier(p.name) &&
+							p.name.text !== '__proto__'
+					)
+				);
+			}
+			if (!simple(first)) return false;
+			return onlyUses(decl.name, id => {
+				const access = id.parent,
+					use = access.parent;
+				if (
+					!isPropertyAccessExpression(access) ||
+					access.expression !== id ||
+					access.name.text !== 'current'
+				)
+					return false;
+				if (
+					isBinaryExpression(use) &&
+					use.left === access &&
+					use.operatorToken.kind === SyntaxKind.EqualsToken &&
+					use.parent.kind === SyntaxKind.ExpressionStatement &&
+					simple(use.right)
+				) {
+					const row = checker.getTypeAtLocation(use.right);
+					return checker.getPropertiesOfType(initial).every(prop => {
+						const next = checker.getPropertyOfType(row, prop.name);
+						return (
+							!!next &&
+							checker.getTypeOfSymbol(next) ===
+								checker.getTypeOfSymbol(prop)
+						);
+					});
+				}
+				if (
+					!isPropertyAccessExpression(use) ||
+					use.expression !== access ||
+					// A method can inspect sibling values through its receiver.
+					(isCallExpression(use.parent) &&
+						use.parent.expression === use) ||
+					use.parent.kind === SyntaxKind.TaggedTemplateExpression ||
+					isParenthesizedExpression(use.parent) ||
+					(isBinaryExpression(use.parent) && use.parent.left === use)
+				)
+					return false;
+				const prop = checker.getPropertyOfType(initial, use.name.text);
+				return (
+					!!prop &&
+					checker.getTypeOfSymbol(prop) ===
+						checker.getTypeAtLocation(use)
+				);
+			});
+		}
 		if (!owners.has(initial)) return false;
 		let used = false;
 		for (const id of refs.get(decl.name.text) ?? []) {

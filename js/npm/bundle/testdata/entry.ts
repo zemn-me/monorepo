@@ -24,3 +24,8 @@ export class Meter {
 export function greet(input: { displayName: string }) {
 	return label({ displayName: input.displayName });
 }
+
+const distances = { north: 12347, south: 29143 } as const;
+export function totalDistance() {
+	return distances.north + distances.south;
+}

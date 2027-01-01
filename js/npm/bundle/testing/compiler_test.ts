@@ -10313,3 +10313,127 @@ ${mode === 'cache' ? 'export function observe(c:any){return c.getMutationCache()
 		assert.equal(await mod.render(), 'local');
 	}
 });
+test('direct JSX callback parameters use contextual types only for fully checked call sites', async () => {
+	const lib = join(dir, 'tile.tsx'),
+		app = join(dir, 'app.tsx'),
+		types = join(dir, 'runtime.d.ts'),
+		cfg = join(dir, 'jsx.json');
+	writeFileSync(
+		cfg,
+		JSON.stringify({
+			compilerOptions: {
+				module: 'preserve',
+				jsx: 'react-jsx',
+				types: [],
+			},
+		})
+	);
+	writeFileSync(
+		types,
+		"declare module 'react/jsx-runtime'{export const jsx:any;}"
+	);
+	for (const mode of ['local', 'spread', 'second', 'serialize', 'dynamic']) {
+		writeFileSync(
+			lib,
+			`
+interface Item{displayName:string}
+export function Picker({select}:{select:(m:Item)=>string}){
+ const row:Item={displayName:"visible"};
+ return select(row);
+}
+`
+		);
+		writeFileSync(
+			app,
+			`
+import {Picker as Component} from './tile.js';
+export const result=<Component select={m=>${mode === 'serialize' ? 'JSON.stringify(m)' : 'm.displayName'}} ${mode === 'spread' ? '{...(Math.random() >= 0?{select:JSON.stringify}:{})}' : ''}/>;
+${mode === 'second' ? 'export const second=<Component select={JSON.stringify}/>;' : mode === 'dynamic' ? 'export const lazy=()=>import("./tile.js");' : ''}
+`
+		);
+		await compile([app, lib, types], cfg, dir, 'remix');
+		const read = (s: string) =>
+			readFileSync(join(dir, 'modules/' + s + '.js'), 'utf8');
+		const js = read('tile');
+		if (mode === 'local') assert.doesNotMatch(js, /displayName/, js);
+		else assert.match(js, /displayName/, js);
+		const data = (s: string) =>
+			'data:text/javascript;base64,' + Buffer.from(s).toString('base64');
+		const mod = await import(
+			data(
+				'const _jsx=(f,p)=>f(p);' +
+					read('app')
+						.replace(/^import .*from ["']react.*$/gm, '')
+						.replace('./tile.js', data(js))
+			)
+		);
+		assert.equal(
+			mod.result,
+			mode === 'serialize' || mode === 'spread'
+				? '{"displayName":"visible"}'
+				: 'visible'
+		);
+	}
+});
+test('ref snapshots allow independent named projections of private methods', async () => {
+	const file = join(dir, 'snapshot.ts'),
+		types = join(dir, 'refs.d.ts');
+	writeFileSync(
+		types,
+		"declare module 'react'{export function useRef<T>(x:T):{current:T}}"
+	);
+	for (const mode of ['local', 'export', 'mixed', 'observe', 'dynamic']) {
+		writeFileSync(
+			file,
+			`
+import {useRef} from 'react';
+function api(){return {async readEntry(){return 7}}}
+type Reader=ReturnType<typeof api>;
+function run(r:Reader){return r.readEntry()}
+const reader=api();
+const ref=useRef({reader,tag:"test"});
+ref.current={reader:${mode === 'mixed' ? 'JSON.parse("{}") as Reader' : 'reader'},tag:"other"};
+${mode === 'export' ? 'export {ref};' : mode === 'observe' ? 'export const name=ref.current.reader.readEntry.name;' : mode === 'dynamic' ? 'export const print=Object.keys(ref.current.reader);' : ''}
+export const result=run(ref.current.reader);
+`
+		);
+		await compile([file, types], config, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/snapshot.js'), 'utf8');
+		if (mode === 'local') assert.doesNotMatch(js, /readEntry/, js);
+		else assert.match(js, /readEntry/, js);
+		if (mode !== 'mixed') {
+			const mod = await import(
+				'data:text/javascript;base64,' +
+					Buffer.from(
+						js.replace(
+							/^import .*$/gm,
+							'const useRef=current=>({current})'
+						)
+					).toString('base64')
+			);
+			assert.equal(await mod.result, 7, js);
+		}
+	}
+});
+
+test('ADVANCED folds constant dictionary reads beyond key shortening', async () => {
+	const annotated = readFileSync(
+		new URL(
+			'../annotated/modules/js/npm/bundle/testdata/entry.js',
+			import.meta.url
+		),
+		'utf8'
+	);
+	const output = readFileSync(
+		new URL('../bundled/index.js', import.meta.url),
+		'utf8'
+	);
+	for (const operand of ['12347', '29143']) {
+		assert.ok(annotated.includes(operand));
+		assert.ok(!output.includes(operand));
+	}
+	const api = await import(
+		'data:text/javascript;base64,' + Buffer.from(output).toString('base64')
+	);
+	assert.equal(api.totalDistance(), 41490);
+});
