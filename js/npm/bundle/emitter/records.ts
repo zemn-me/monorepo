@@ -582,6 +582,7 @@ export function recordNames(
 		}
 		return value;
 	}
+	const copies: Group[][] = [];
 	const methods = new Map<CallExpression, Node>();
 	const callbacks = new Set<Node>();
 	const inline = new Set<Node>();
@@ -816,6 +817,18 @@ export function recordNames(
 						slot(node).join(set);
 				} else if (name.text === 'keys' || name.text === 'values')
 					element(slot(node)).join(element(set));
+			}
+			if (
+				name.text === 'assign' &&
+				callback &&
+				node.arguments.length > 1 &&
+				!node.arguments.some(isSpreadElement) &&
+				intrinsic(node, /^ObjectConstructor$/)
+			) {
+				const groups = node.arguments.map(collection);
+				copies.push(groups);
+				if (node.parent.kind !== SyntaxKind.ExpressionStatement)
+					slot(node).join(groups[0]!);
 			}
 			// Native enumeration observes the dictionary, not the keys
 			// of objects stored in it. A user-defined keys() may do either.
@@ -1921,7 +1934,13 @@ export function recordNames(
 	// Iterate for nested arrays, propagating exposure only downwards.
 	const byParent = new Map<Group, Map<MemberKey, Group>>();
 	const byRoot = new Map<Group, Group>();
-	if (elements.size || members.size || indexed.size || invocations.size) {
+	if (
+		elements.size ||
+		members.size ||
+		indexed.size ||
+		invocations.size ||
+		copies.length
+	) {
 		let changed = true;
 		while (changed) {
 			changed = false;
@@ -1997,6 +2016,40 @@ export function recordNames(
 					if (!dict.root.objects.length && !value.root.open) {
 						value.root.open = true;
 						changed = true;
+					}
+				}
+			// Object.assign overwrites the target in place. Resolve aliases
+			// first so joining a literal source cannot make a foreign receiver
+			// appear local. Accessors can consume the values during the copy.
+			if (!changed)
+				for (const groups of copies) {
+					if (
+						groups.some(
+							g =>
+								!g.root.objects.length ||
+								g.root.open ||
+								g.root.objects.some(obj =>
+									obj.properties.some(
+										prop =>
+											isSetAccessorDeclaration(prop) ||
+											isGetAccessorDeclaration(prop)
+									)
+								)
+						)
+					) {
+						for (const g of groups)
+							if (!g.root.open) {
+								g.root.open = true;
+								changed = true;
+							}
+					} else {
+						const target = groups[0]!;
+						for (const source of groups.slice(1)) {
+							if (target.root !== source.root) {
+								target.join(source);
+								changed = true;
+							}
+						}
 					}
 				}
 			// A write to an accessor can execute arbitrary code. If

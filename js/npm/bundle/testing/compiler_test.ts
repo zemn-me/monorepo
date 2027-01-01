@@ -3108,3 +3108,37 @@ test('native array searches compare identity without exposing the needle or the 
 		'{"wireKey":"external"}',
 	]);
 });
+
+test('Object.assign joins local record writes, result aliases and nested fields but protects setters', async () => {
+	const path = join(dir, 'assignment.ts');
+	writeFileSync(
+		path,
+		`
+ const rows=[{privateLabel:'before',nestedRow:{innerCount:1}}];
+ const original=rows[0]!;
+ const replacement={privateLabel:'after',nestedRow:{innerCount:2}};
+ const result=Object.assign(original,replacement,{extraCount:4});
+ Object.assign(rows[0]!,{privateLabel:'last'});
+ let saved='';
+ const sink={set detail(value:unknown){saved=JSON.stringify(value)}};
+ Object.assign(sink,{detail:{wireValue:7}});
+ const custom={assign(_to:unknown,value:unknown){return JSON.stringify(value)}};
+ export const values=[original.privateLabel,result.privateLabel,result.extraCount,original.nestedRow.innerCount,result===original,saved,custom.assign({},{wireKey:9})];
+ `
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/assignment.js'), 'utf8');
+	assert.doesNotMatch(js, /privateLabel|nestedRow|innerCount|extraCount/);
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.deepEqual(mod.values, [
+		'last',
+		'last',
+		4,
+		2,
+		true,
+		'{"wireValue":7}',
+		'{"wireKey":9}',
+	]);
+});
