@@ -11,7 +11,6 @@ import (
 	"strings"
 	"time"
 
-	jose "github.com/go-jose/go-jose/v4"
 	"github.com/go-jose/go-jose/v4/jwt"
 	"github.com/google/uuid"
 	mcpauth "github.com/modelcontextprotocol/go-sdk/auth"
@@ -23,12 +22,8 @@ const journalMCPPath = "/journal/mcp"
 // Consent accepts the website identity token and resolves current account scopes.
 // Neither request headers nor unverified token claims select a signing key.
 func (s *Server) verifyJournalIdentity(ctx context.Context, raw string, _ *http.Request) (*mcpauth.TokenInfo, error) {
-	token, err := jwt.ParseSigned(raw, []jose.SignatureAlgorithm{jose.ES256})
-	if err != nil {
-		return nil, mcpauth.ErrInvalidToken
-	}
 	var claims jwt.Claims
-	if err := token.Claims(s.keySet().Keys[0].Key, &claims); err != nil {
+	if err := s.verifyJWT(raw, &claims); err != nil {
 		return nil, mcpauth.ErrInvalidToken
 	}
 	root, err := ApiRoot()

@@ -1,9 +1,7 @@
 package apiserver
 
 import (
-	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -32,7 +30,7 @@ func newOIDCAuthenticationTestServer(t *testing.T, opts NewServerOptions) *Serve
 	return s
 }
 
-// Keep discovery inside the test while exercising real ES256 verification,
+// Record unexpected discovery while exercising local ML-DSA verification,
 // OpenAPI authorization, account scopes, and the journal owner check.
 func oidcAuthenticationTestRequest(t *testing.T, server, signer *Server, issuer, requestURL, host string, originForm bool) (*httptest.ResponseRecorder, []string) {
 	t.Helper()
@@ -47,23 +45,7 @@ func oidcAuthenticationTestRequest(t *testing.T, server, signer *Server, issuer,
 	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		origin := r.URL.Scheme + "://" + r.URL.Host
 		discoveries = append(discoveries, origin)
-		if origin != issuer {
-			return nil, fmt.Errorf("unconfigured test issuer %s", origin)
-		}
-		var document any
-		switch r.URL.Path {
-		case "/.well-known/openid-configuration":
-			document = map[string]any{"issuer": issuer, "jwks_uri": issuer + "/.well-known/jwks.json", "id_token_signing_alg_values_supported": []string{"ES256"}}
-		case "/.well-known/jwks.json":
-			document = signer.keySet()
-		default:
-			return nil, fmt.Errorf("unexpected discovery request %s", r.URL)
-		}
-		body, err := json.Marshal(document)
-		if err != nil {
-			return nil, err
-		}
-		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(string(body)))}, nil
+		return nil, fmt.Errorf("unexpected discovery request %s", origin)
 	})}
 	r := httptest.NewRequest("GET", requestURL, nil).WithContext(oidc.ClientContext(t.Context(), client))
 	r.Host = host
@@ -114,13 +96,11 @@ func TestOIDCConfiguredIssuerIgnoresRequestHost(t *testing.T) {
 			t.Setenv("ZEMN_API_ORIGIN", issuer)
 			server := newOIDCAuthenticationTestServer(t, NewServerOptions{})
 			response, discoveries := oidcAuthenticationTestRequest(t, server, server, issuer, issuer+"/journal", "untrusted.example", false)
+			if len(discoveries) != 0 {
+				t.Fatalf("site token triggered discovery: %v", discoveries)
+			}
 			if response.Code != 200 {
 				t.Fatalf("configured issuer rejected: %d %s", response.Code, response.Body)
-			}
-			for _, origin := range discoveries {
-				if strings.Contains(origin, "untrusted.example") {
-					t.Fatalf("request header selected an issuer: %s", origin)
-				}
 			}
 		})
 	}

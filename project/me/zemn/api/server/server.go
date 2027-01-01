@@ -2,9 +2,6 @@ package apiserver
 
 import (
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
 	"errors"
 	"log"
 	"net/http"
@@ -27,9 +24,6 @@ import (
 	"github.com/go-chi/cors"
 	middleware "github.com/oapi-codegen/nethttp-middleware"
 	"github.com/twilio/twilio-go"
-
-	jose "github.com/go-jose/go-jose/v4"
-	"github.com/go-jose/go-jose/v4/cryptosigner"
 
 	apiSpec "github.com/zemn-me/monorepo/project/me/zemn/api"
 	"github.com/zemn-me/monorepo/project/me/zemn/api/server/auth"
@@ -85,7 +79,7 @@ type Server struct {
 	journalPresigner       JournalPresigner
 	journalHierarchyMu     sync.Mutex
 	// kms in production, dummy in testing.
-	signingKey jose.JSONWebKey
+	signingKey signingKey
 }
 
 type NewServerOptions struct {
@@ -204,11 +198,12 @@ func NewServer(ctx context.Context, opts NewServerOptions) (*Server, error) {
 		return sendSMSWithTwilio(ctx, s.twilioClient, to, from, body)
 	}
 
-	s.signingKey, err = provisionSigningKey(cfg)
+	s.signingKey, err = provisionSigningKey(ctx, cfg)
 	if err != nil {
 		return nil, err
 	}
 
+	s.oidcOptions.VerifySiteToken = s.verifySiteToken
 	auth.ScopeResolver = s.resolveScopes
 
 	s.journalMCP = s.journalMCPHandler()
@@ -346,40 +341,6 @@ func analyticsBeaconHostAllowed(host string) bool {
 	}
 
 	return false
-}
-
-func newOpaqueSignerJWK(keyID string, signer jose.OpaqueSigner) jose.JSONWebKey {
-	alg := string(jose.ES256)
-	if algs := signer.Algs(); len(algs) > 0 {
-		alg = string(algs[0])
-	}
-
-	return jose.JSONWebKey{
-		Key:       signer,
-		KeyID:     keyID,
-		Algorithm: alg,
-		Use:       "sig",
-	}
-}
-
-func provisionSigningKey(cfg aws.Config) (jose.JSONWebKey, error) {
-	keyID := os.Getenv("OIDC_JWT_KMS_KEY_ID")
-	if keyID == "" {
-		privateKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-		if err != nil {
-			return jose.JSONWebKey{}, err
-		}
-		return newOpaqueSignerJWK("fake123", cryptosigner.Opaque(privateKey)), nil
-	}
-	publicKey := os.Getenv("OIDC_JWT_PUBLIC_KEY")
-	if publicKey == "" {
-		return jose.JSONWebKey{}, errors.New("OIDC_JWT_PUBLIC_KEY not set")
-	}
-	signer, err := newKMSOpaqueSigner(cfg, keyID, publicKey)
-	if err != nil {
-		return jose.JSONWebKey{}, err
-	}
-	return newOpaqueSignerJWK(keyID, signer), nil
 }
 
 // ProvisionTables creates missing tables and waits until they are ACTIVE.
