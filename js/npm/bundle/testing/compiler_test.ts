@@ -2711,3 +2711,48 @@ test('optional row reads agree with class fields, parameters and accessors', asy
 	]);
 	assert.doesNotMatch(js, /\.localDescription/);
 });
+
+test('direct React state replacements share the layout of the initial value while exposed setters retain theirs', async () => {
+	const path = join(dir, 'direct-state.ts'),
+		react = join(dir, 'direct-react.d.ts');
+	writeFileSync(
+		react,
+		`declare module 'react' {export function useState<T>(init:T|(()=>T)):[T,(next:T|((prev:T)=>T))=>void]}`
+	);
+	writeFileSync(
+		path,
+		`
+ import {useState as state} from 'react';
+ interface Sample { elapsedTime:number; frameCount:number }
+ interface Peer { elapsedTime:number }
+ interface Message { statusText:string }
+ function measure(){
+ const [sample,setSample]=state<Sample>({elapsedTime:13,frameCount:2});
+ setSample({elapsedTime:17,frameCount:3});
+ const [peer,setPeer]=state<Peer>({elapsedTime:42});
+ const publish={setPeer};
+ const [message,setMessage]=state<Message>({statusText:"ready"});
+ setMessage({statusText:"done"});
+ return [sample.elapsedTime,sample.frameCount,peer.elapsedTime,JSON.stringify(message),publish];
+ }
+ export const result=measure();
+ `
+	);
+	await compile([path, react], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/direct-state.js'), 'utf8');
+	assert.doesNotMatch(js, /\.frameCount|sample\.elapsedTime/);
+	assert.match(js, /\.elapsedTime/);
+	const body = js.replace(
+		/import[^;]+from ['"]react['"];/,
+		'const state=x=>[x,y=>Object.assign(x,y)];'
+	);
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(body).toString('base64')
+	);
+	assert.deepEqual(mod.result.slice(0, 4), [
+		17,
+		3,
+		42,
+		'{"statusText":"done"}',
+	]);
+});

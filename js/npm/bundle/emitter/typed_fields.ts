@@ -136,6 +136,7 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 	const setters = new Map<Node, Type>();
 	const { hooks } = reactHooks(sources);
 	const identityLists = new Set<Node>();
+	const stateRows = new Map<Node, Type>();
 	const boundaries: Node[] = [];
 	const refs = new Map<string, Identifier[]>();
 	const candidateNames = new Set<string>();
@@ -330,6 +331,21 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 		)
 			candidateNames.add(shape.name.text);
 		if (isImportSpecifier(shape)) candidateNames.add(shape.name.text);
+		if (
+			isArrayBindingPattern(shape) &&
+			isVariableDeclaration(shape.parent) &&
+			shape.parent.initializer &&
+			isCallExpression(shape.parent.initializer)
+		) {
+			const setter = shape.elements[1];
+			if (
+				setter &&
+				isBindingElement(setter) &&
+				setter.name &&
+				isIdentifier(setter.name)
+			)
+				candidateNames.add(setter.name.text);
+		}
 		const row = isTypeLiteralNode(shape) && localRow(shape);
 		if (
 			row ||
@@ -680,8 +696,64 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 				isBindingElement(set) &&
 				!set.initializer &&
 				!set.dotDotDotToken
-			)
-				setters.set(set, checker.getTypeAtLocation(value.name));
+			) {
+				const state = checker.getTypeAtLocation(value.name);
+				setters.set(set, state);
+				// React stores a non-callable object as supplied. Resolve all
+				// setter uses before assigning the same layout to replacements.
+				const first = call.arguments[0];
+				if (
+					!set.name ||
+					!isIdentifier(set.name) ||
+					!isVariableStatement(decl.parent.parent) ||
+					decl.parent.parent.modifiers?.length ||
+					!isIdentifier(value.name) ||
+					value.initializer ||
+					!owners.has(state) ||
+					!recordInput(state) ||
+					call.arguments.length !== 1 ||
+					!first ||
+					!isObjectLiteralExpression(first)
+				)
+					continue;
+				const rows = [first];
+				const ids = refs.get(set.name.text) ?? [];
+				const symbols = checker.getSymbolAtLocation(ids);
+				const closed = ids.every((ref, i) => {
+					const parent = ref.parent;
+					if (parent === set) return true;
+					const sym = isShorthandPropertyAssignment(parent)
+						? checker.getShorthandAssignmentValueSymbol(parent)
+						: parent.kind === SyntaxKind.ExportSpecifier
+							? checker.getExportSpecifierLocalTargetSymbol(
+									parent
+								)
+							: symbols[i];
+					if (!sym?.declarations?.some(d => d.resolve() === set))
+						return true;
+					if (
+						!isCallExpression(parent) ||
+						parent.expression !== ref ||
+						parent.arguments.length !== 1
+					)
+						return false;
+					const next = parent.arguments[0]!;
+					if (!isObjectLiteralExpression(next)) return false;
+					rows.push(next);
+					return true;
+				});
+				if (
+					closed &&
+					rows.every(row =>
+						row.properties.every(
+							p =>
+								isPropertyAssignment(p) ||
+								isShorthandPropertyAssignment(p)
+						)
+					)
+				)
+					for (const row of rows) stateRows.set(row, state);
+			}
 		}
 	}
 	// Follow a spread of a locally implemented function result through
@@ -1173,7 +1245,10 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 						keys.has(p.name.text))
 			)
 		) {
-			const context = mappedRow(node) ?? checker.getContextualType(node);
+			const context =
+				stateRows.get(node) ??
+				mappedRow(node) ??
+				checker.getContextualType(node);
 			const t = context && checker.getNonNullableType(context);
 			if (t?.isIntersectionType()) connect(t);
 			if (t)
@@ -1830,7 +1905,7 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 				}
 				if (!collection) {
 					for (const arg of node.arguments ?? [])
-						if (!identityLists.has(arg))
+						if (!identityLists.has(arg) && !stateRows.has(arg))
 							protect(checker.getTypeAtLocation(arg), true);
 					const target = checker.getContextualType(node);
 					if (target && !spreads.has(node)) protect(target, true);
