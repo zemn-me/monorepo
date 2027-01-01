@@ -24,27 +24,21 @@ jest.unstable_mockModule('#root/ts/oidc/oidc.js', () => ({
 const { readJournalVolume, useJournalVolumes, useFetchClient, useGetMeScopes, useGetJournal, useGetJournalUploads, useJournalTimeline } =
 	await import('./useZemnMeApi.js');
 
-const { ServerSessionProvider } = await import('./server_session.js');
-
-it('keeps the verified SSR journal mounted for its restored token and isolates a replacement token', async () => {
+it('waits for browser identity before using cached scopes and isolates replacement tokens', async () => {
 	jest.useFakeTimers();
 	const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-	const session = {
-		claims: { iss: 'issuer', aud: 'journal', sub: 'reader', jti: 'journal-refresh-test', iat: 1, exp: 4000000000 },
-		scopes: ['journal_read'],
-	};
+	cache.setQueryData(['get', '/me/scopes', 'journal-refresh-test'], ['journal_read']);
 	function JournalAccess({token}: {token?: string}) {
 		const scopes = useGetMeScopes(token ? resolve(token) : loading(undefined));
 		return scopes(values => values.includes('journal_read') ? <article>Journal player</article> : <p>Restricted</p>,
 			() => <p>Checking access</p>, () => <p>Failed</p>);
 	}
-	const tree = (token?: string) => <QueryClientProvider client={cache}><ServerSessionProvider session={session}>
+	const tree = (token?: string) => <QueryClientProvider client={cache}>
 		<JournalAccess token={token} />
-	</ServerSessionProvider></QueryClientProvider>;
+	</QueryClientProvider>;
 	const container = document.createElement('div');
 	container.innerHTML = renderToString(tree());
-	const player = container.querySelector('article');
-	expect(player).not.toBeNull();
+	expect(container.querySelector('article')).toBeNull();
 	const reply = Promise.withResolvers<unknown>();
 	fetchJournal.mockReturnValue(reply.promise);
 	const root = hydrateRoot(container, tree());
@@ -53,7 +47,7 @@ it('keeps the verified SSR journal mounted for its restored token and isolates a
 			// Flush hydration before switching to the client token.
 		});
 		await act(async () => root.render(tree('test-token')));
-		expect(container.querySelector('article')).toBe(player);
+		expect(container.textContent).toBe('Journal player');
 		await act(async () => root.render(tree('different-token')));
 		expect(container.textContent).toBe('Checking access');
 		await act(async () => reply.resolve({ response: { status: 403 } }));

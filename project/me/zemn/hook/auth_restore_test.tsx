@@ -31,7 +31,7 @@ function Consumer() {
 	);
 }
 
-it('mirrors restored and refreshed Query credentials without blocking auth on a failed cookie write', async () => {
+it('restores and refreshes credentials without sending them to the site', async () => {
 	const queryClient = new QueryClient({
 		defaultOptions: { queries: { retry: false } },
 	});
@@ -43,15 +43,8 @@ it('mirrors restored and refreshed Query credentials without blocking auth on a 
 		expires_in: 3600,
 	});
 	const oldFetch = globalThis.fetch;
-	const writes: Array<string | undefined> = [];
-	globalThis.fetch = jest.fn<typeof fetch>(async (_url, init) => {
-		writes.push(
-			(init?.headers as Record<string, string> | undefined)?.[
-				'Authorization'
-			]
-		);
-		return { ok: false } as Response;
-	});
+	const siteFetch = jest.fn<typeof fetch>();
+	globalThis.fetch = siteFetch;
 	const container = document.createElement('div');
 	const root = createRoot(container);
 	try {
@@ -67,7 +60,6 @@ it('mirrors restored and refreshed Query credentials without blocking auth on a 
 			await new Promise(resolve => setTimeout(resolve, 10));
 		});
 		expect(container.querySelector('output')?.textContent).toBe(first);
-		expect(writes).toEqual([first]);
 		expect(exchange).not.toHaveBeenCalled();
 		await act(async () => {
 			queryClient.setQueryData(authKey, {
@@ -79,7 +71,6 @@ it('mirrors restored and refreshed Query credentials without blocking auth on a 
 			await new Promise(resolve => setTimeout(resolve, 10));
 		});
 		expect(container.querySelector('output')?.textContent).toBe(second);
-		expect(writes).toEqual([first, second]);
 		await act(async () => {
 			queryClient.setQueryData(authKey, { access_token: tokenFor(), expires_in: 3600 });
 		});
@@ -87,8 +78,7 @@ it('mirrors restored and refreshed Query credentials without blocking auth on a 
 			await new Promise(resolve => setTimeout(resolve, 10));
 		});
 		expect(Array.from(container.querySelectorAll('p'), message => message.textContent)).toEqual(['Error', 'Error']);
-		expect(writes).toEqual([first, second]);
-
+		expect(siteFetch).not.toHaveBeenCalled();
 	} finally {
 		await act(async () => root.unmount());
 		queryClient.clear();

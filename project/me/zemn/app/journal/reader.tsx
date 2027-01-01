@@ -7,15 +7,11 @@ import { useEffect } from 'react';
 import {
 	type ClientLoaderFunctionArgs,
 	data,
-	type LoaderFunctionArgs,
 	useLoaderData,
 } from 'react-router';
 import { JournalReaderLayout } from '#root/project/me/zemn/app/journal/client.js';
-import { useSessionClaims } from '#root/project/me/zemn/hook/server_session.js';
-import {
-	privateHeaders,
-	readSession,
-} from '#root/project/me/zemn/hook/session.server.js';
+import { journalBrowseQuery } from '#root/project/me/zemn/app/journal/periods.js';
+import { sessionClaims } from '#root/project/me/zemn/hook/session_claims.js';
 import {
 	journalWikiQueryKey,
 	useFetchClient,
@@ -23,17 +19,26 @@ import {
 } from '#root/project/me/zemn/hook/useZemnMeApi.js';
 import { useZemnMeAuth } from '#root/project/me/zemn/hook/useZemnMeAuth.js';
 
-export const headers = () => privateHeaders;
-
-async function loadWiki(
+async function loadJournal(
 	client: ReturnType<typeof useFetchClient>,
-	jti: string | undefined,
-	pageId: string,
+	jti: string,
+	url: URL,
 	signal: AbortSignal
 ) {
 	const cache = new QueryClient();
-	if (pageId === 'all') {
-		const response = await client.GET('/journal/wiki', { signal });
+	const pageId = url.searchParams.get('wiki');
+	if (pageId === null) {
+		const browse = journalBrowseQuery(url.pathname, url.searchParams.get('at'));
+		const response = await client.GET('/journal', {
+			signal,
+			cache: 'no-store',
+			params: { query: browse },
+		});
+		if (!response.data)
+			throw data('Journal unavailable', { status: response.response.status });
+		cache.setQueryData(['get', '/journal', jti, browse], response.data);
+	} else if (pageId === 'all') {
+		const response = await client.GET('/journal/wiki', { signal, cache: 'no-store' });
 		if (!response.data)
 			throw data('Wiki unavailable', {
 				status: response.response.status,
@@ -42,6 +47,7 @@ async function loadWiki(
 	} else {
 		const response = await client.GET('/journal/wiki/{pageId}', {
 			signal,
+			cache: 'no-store',
 			params: { path: { pageId } },
 		});
 		// Keep unavailable entries inside the journal, including the playback controls.
@@ -50,47 +56,27 @@ async function loadWiki(
 			response.data ?? null
 		);
 	}
-	return dehydrate(cache);
+	return { jti, state: dehydrate(cache) };
 }
 
-export async function loader({ url, request }: LoaderFunctionArgs) {
-	const pageId = url.searchParams.get('wiki');
-	if (pageId === null) return null;
-	const auth = await readSession(request);
-	return data(
-		auth?.session.scopes.includes('journal_read')
-			? await loadWiki(
-					auth.client,
-					auth.session.claims.jti,
-					pageId,
-					request.signal
-				)
-			: null,
-		{ headers: privateHeaders }
-	);
+// The first document has no credentials. Only a mounted reader can preload
+// authenticated data for subsequent navigations.
+export function loader() {
+	return null;
 }
 
-// A mounted reader can already read the API while its SSR session cookie is
-// being established. Hand that same authenticated read to the router.
-let browserWikiRead:
-	| ((pageId: string, signal: AbortSignal) => ReturnType<typeof loadWiki>)
+let browserRead:
+	| ((url: URL, signal: AbortSignal) => ReturnType<typeof loadJournal>)
 	| undefined;
 
-export async function clientLoader({
-	request,
-	serverLoader,
-}: ClientLoaderFunctionArgs) {
-	const pageId = new URL(request.url).searchParams.get('wiki');
-	if (pageId === null) return null;
-	return browserWikiRead
-		? browserWikiRead(pageId, request.signal)
-		: serverLoader<typeof loader>();
+export async function clientLoader({ request }: ClientLoaderFunctionArgs) {
+	return browserRead?.(new URL(request.url), request.signal) ?? null;
 }
 
 export default function Reader() {
-	const wiki = useLoaderData<typeof loader>();
+	const journal = useLoaderData<typeof clientLoader>();
 	const [identity] = useZemnMeAuth();
-	const jti = useSessionClaims(identity)?.jti;
+	const jti = sessionClaims(identity)?.jti;
 	const token = identity(
 		value => value,
 		() => undefined,
@@ -104,15 +90,15 @@ export default function Reader() {
 	);
 	useEffect(() => {
 		if (!token || !jti || !canRead) return;
-		const read = (pageId: string, signal: AbortSignal) =>
-			loadWiki(client, jti, pageId, signal);
-		browserWikiRead = read;
+		const read = (url: URL, signal: AbortSignal) =>
+			loadJournal(client, jti, url, signal);
+		browserRead = read;
 		return () => {
-			if (browserWikiRead === read) browserWikiRead = undefined;
+			if (browserRead === read) browserRead = undefined;
 		};
 	}, [token, jti, canRead, client]);
 	return (
-		<HydrationBoundary state={wiki}>
+		<HydrationBoundary state={canRead && journal?.jti === jti ? journal?.state : undefined}>
 			<JournalReaderLayout />
 		</HydrationBoundary>
 	);

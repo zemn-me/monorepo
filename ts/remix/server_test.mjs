@@ -51,6 +51,13 @@ test('public caching requires explicit opt-in and a representable cache key', ()
 			'GET',
 			{},
 			200,
+			{ 'cache-control': publicCache, vary: 'Cookie' },
+			'private, no-store',
+		],
+		[
+			'GET',
+			{},
+			200,
 			{ 'cache-control': publicCache, vary: 'Accept-Language' },
 			'private, no-store',
 		],
@@ -80,7 +87,10 @@ test('public caching requires explicit opt-in and a representable cache key', ()
 		if (responseHeaders.vary === '*')
 			assert.equal(response.headers.get('vary'), '*');
 		else {
-			assert.match(response.headers.get('vary'), /cookie/i);
+			assert.equal(
+				/cookie/i.test(response.headers.get('vary')),
+				responseHeaders.vary === 'Cookie'
+			);
 			assert.match(response.headers.get('vary'), /authorization/i);
 			if (responseHeaders.vary)
 				assert.ok(

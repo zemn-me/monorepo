@@ -37,14 +37,6 @@ var seedJournalWikiFixture = sync.OnceValue(func() error {
 	return nil
 })
 
-func TestJournalWikiNavigationWithoutSessionCookie(t *testing.T) {
-	testWikiNavigation(t, true)
-}
-
-func TestJournalWikiNavigationAndCitations(t *testing.T) {
-	testWikiNavigation(t, false)
-}
-
 type journalRequest struct{ method, path string }
 
 // Read requests when Chrome sends them, including requests still in flight.
@@ -77,8 +69,7 @@ func readJournalAPIRequests(t *testing.T, driver selenium.WebDriver, api url.URL
 	return requests
 }
 
-func testWikiNavigation(t *testing.T, browserOnly bool) {
-	t.Helper()
+func TestJournalWikiNavigationAndCitations(t *testing.T) {
 	if err := seedJournalWikiFixture(); err != nil {
 		t.Fatal(err)
 	}
@@ -93,14 +84,6 @@ func testWikiNavigation(t *testing.T, browserOnly bool) {
 	defer driver.Close()
 	if err := driver.ResizeWindow("", 390, 900); err != nil {
 		t.Fatal(err)
-	}
-	if browserOnly {
-		if err := driver.ExecuteChromiumCommand("Network.enable", map[string]any{}); err != nil {
-			t.Fatal(err)
-		}
-		if err := driver.ExecuteChromiumCommand("Network.setBlockedURLs", map[string]any{"urls": []string{"*/auth/session"}}); err != nil {
-			t.Fatal(err)
-		}
 	}
 	var originalVideo selenium.WebElement
 	api, err := browserhelpers.APIRoot()
@@ -204,18 +187,6 @@ func testWikiNavigation(t *testing.T, browserOnly bool) {
 		}
 		assertWikiLoadedWithRoute()
 		assertWikiNavigation()
-	}
-	if browserOnly {
-		cookies, err := driver.GetCookies()
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, cookie := range cookies {
-			if cookie.Name == "__Host-zemn-authorization" {
-				t.Fatal("expected a browser-only sign-in")
-			}
-		}
-		return
 	}
 	for _, width := range []int{1280, 390} {
 		if err := driver.ResizeWindow("", width, 900); err != nil {
@@ -332,7 +303,6 @@ func TestJournalDayNavigationLoadsWithRoute(t *testing.T) {
 	if _, err := browserhelpers.WaitForElement(driver, selenium.ByCSSSelector, "section[aria-label='Journal entries'] a[href^='/journal/day?at=']"); err != nil {
 		t.Fatal(err)
 	}
-	waitForJournalSessionCookie(t, driver)
 	// Wait for a completed cache write after opening the authenticated overview.
 	if err := driver.Advance(time.Second); err != nil {
 		t.Fatal(err)
@@ -391,8 +361,8 @@ func TestJournalDayNavigationLoadsWithRoute(t *testing.T) {
 				.filter(url => url.pathname === '/journal' && url.searchParams.get('view') === 'day')
 				.map(url => url.search);
 		`, []any{start})
-		if err != nil || len(requests.([]any)) != 0 {
-			t.Errorf("opening %s fetched day data again after navigation: %v %v", step.title, requests, err)
+		if err != nil || len(requests.([]any)) != 1 {
+			t.Errorf("opening %s should fetch day data once: %v %v", step.title, requests, err)
 		}
 	}
 }

@@ -3,7 +3,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { callboxLogsScope, fetchCallboxEvents, journalWikiReader, readJournalVolume, useJournalVolumes, useFetchClient, useGetMeScopes } from '#root/project/me/zemn/hook/useZemnMeApi.js';
 import { enteredRoomHeadsets } from '#root/project/me/zemn/navigation/room-headset.js';
 import { useZemnMeAuth } from '#root/project/me/zemn/hook/useZemnMeAuth.js';
-import { useSessionClaims } from '#root/project/me/zemn/hook/server_session.js';
+import { sessionClaims } from '#root/project/me/zemn/hook/session_claims.js';
 import { fetchCalendarICal } from '#root/project/me/zemn/hook/calendar_ical.js';
 import { CALENDAR_EMAILS } from '#root/project/me/zemn/app/availability/calendar.js';
 import { parseICalEvents } from '#root/project/me/zemn/app/availability/ical.js';
@@ -72,7 +72,7 @@ export function Room({ createReadingRoom, createStudyAudio }: {
 	const clockMark = useRef<SVGSVGElement>(null);
 
 	const [token] = useZemnMeAuth();
-	const claims = useSessionClaims(token);
+	const claims = sessionClaims(token);
 	const idToken = token(value => value, () => undefined, () => undefined);
 	const client = useFetchClient(idToken);
 	const queryClient = useQueryClient();

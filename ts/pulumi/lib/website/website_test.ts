@@ -221,7 +221,7 @@ test('hybrid hosting keeps static sites intact and separates asset caching from 
 		minTtl: 0,
 		defaultTtl: 0,
 		parametersInCacheKeyAndForwardedToOrigin: {
-			cookiesConfig: { cookieBehavior: 'all' },
+			cookiesConfig: { cookieBehavior: 'none' },
 			queryStringsConfig: { queryStringBehavior: 'all' },
 			headersConfig: {
 				headers: {

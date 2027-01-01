@@ -16,10 +16,7 @@ import type {
 } from '#root/project/me/zemn/api/api_client.gen.js';
 import { ZEMN_ME_API_BASE } from '#root/project/me/zemn/constants/constants.js';
 import { uploadJournalAudio } from '#root/project/me/zemn/hook/journal_upload.js';
-import {
-	useServerSession,
-	useSessionClaims,
-} from '#root/project/me/zemn/hook/server_session.js';
+import { sessionClaims } from '#root/project/me/zemn/hook/session_claims.js';
 import {
 	Future,
 	future_and_then,
@@ -205,14 +202,11 @@ export function useGetMeScopes<L, E>(id_token: Future<string, L, E>) {
 		() => undefined,
 		() => undefined
 	);
-	const claims = useSessionClaims(id_token);
-	const { session } = useServerSession();
+	const claims = sessionClaims(id_token);
 	const fetchClient = useFetchClient(token);
 	const jti = claims?.jti;
 	const qr = useQuery({
 		queryKey: ['get', '/me/scopes', jti],
-		initialData: jti && session && jti === session.claims.jti
-			? session.scopes : undefined,
 		queryFn: async () => {
 			const resp = await fetchClient.GET('/me/scopes');
 			if (accessDenied(resp.response?.status)) return [];
@@ -824,7 +818,7 @@ function useJournalRequest<A, B>(
 		() => undefined,
 		() => undefined
 	);
-	const claims = useSessionClaims(id_token);
+	const claims = sessionClaims(id_token);
 	const fetchClient = useFetchClient(token);
 	const volumes = browse?.view === 'volumes';
 	const queryKey = ['get', '/journal', claims?.jti, ...(browse ? [browse] : [])];
@@ -901,7 +895,7 @@ export function useJournalTimeline<A, B>(
 		() => undefined,
 		() => undefined
 	);
-	const claims = useSessionClaims(idToken);
+	const claims = sessionClaims(idToken);
 	const client = useFetchClient(token);
 	const query = useInfiniteQuery({
 		queryKey: [
@@ -988,7 +982,7 @@ export function useGetJournalWikiIndex<A, B>(idToken: Future<string, A, B>) {
 		() => undefined,
 		() => undefined
 	);
-	const claims = useSessionClaims(idToken);
+	const claims = sessionClaims(idToken);
 	const client = useFetchClient(token);
 	const query = useQuery({
 		queryKey: journalWikiQueryKey(claims?.jti, 'all'),
@@ -1011,7 +1005,7 @@ export function useGetJournalUploads<A, B>(
 		() => undefined,
 		() => undefined
 	);
-	const claims = useSessionClaims(idToken);
+	const claims = sessionClaims(idToken);
 	const client = useFetchClient(token);
 	const query = useQuery({
 		queryKey: ['get', '/journal', 'uploads', claims?.jti],
@@ -1037,7 +1031,7 @@ export function useGetJournalWikiPage<A, B>(
 		() => undefined,
 		() => undefined
 	);
-	const claims = useSessionClaims(idToken);
+	const claims = sessionClaims(idToken);
 	const client = useFetchClient(token);
 	const query = useQuery({
 		queryKey: journalWikiQueryKey(claims?.jti, pageId),

@@ -1,20 +1,5 @@
-import {
-	dehydrate,
-	HydrationBoundary,
-	QueryClient,
-} from '@tanstack/react-query';
-import {
-	data,
-	type LoaderFunctionArgs,
-	Outlet,
-	useLoaderData,
-} from 'react-router';
-import { journalBrowseQuery } from '#root/project/me/zemn/app/journal/periods.js';
+import { Outlet, useLoaderData } from 'react-router';
 import { JournalRenderTime } from '#root/project/me/zemn/app/journal/render_time.js';
-import {
-	privateHeaders,
-	readSession,
-} from '#root/project/me/zemn/hook/session.server.js';
 import type { Metadata } from '#root/ts/remix/metadata.js';
 
 export const metadata: Metadata = {
@@ -22,46 +7,16 @@ export const metadata: Metadata = {
 	description: 'A private, transcript-linked voice journal.',
 };
 
-export const headers = () => privateHeaders;
-
-export async function loader({ request, url }: LoaderFunctionArgs) {
-	const queryClient = new QueryClient();
-	const auth = url.searchParams.has('wiki')
-		? null
-		: await readSession(request);
-	if (auth?.session.scopes.includes('journal_read')) {
-		const jti = auth.session.claims.jti;
-		const browse = journalBrowseQuery(
-			url.pathname,
-			url.searchParams.get('at')
-		);
-		const response = await auth.client.GET('/journal', {
-			params: { query: browse },
-		});
-		if (!response.data)
-			throw new Response('Journal unavailable', {
-				status: response.response.status,
-				headers: privateHeaders,
-			});
-		queryClient.setQueryData(
-			['get', '/journal', jti, browse],
-			response.data
-		);
-	}
-	return data(
-		{ dehydratedState: dehydrate(queryClient), renderedAt: Date.now() },
-		{ headers: privateHeaders }
-	);
+export function loader() {
+	return Date.now();
 }
 
 export default function Layout() {
-	const { dehydratedState, renderedAt } = useLoaderData<typeof loader>();
+	const renderedAt = useLoaderData<typeof loader>();
 	return (
-		<HydrationBoundary state={dehydratedState}>
-			<JournalRenderTime.Provider value={renderedAt}>
-				<Outlet />
-			</JournalRenderTime.Provider>
-		</HydrationBoundary>
+		<JournalRenderTime.Provider value={renderedAt}>
+			<Outlet />
+		</JournalRenderTime.Provider>
 	);
 }
 

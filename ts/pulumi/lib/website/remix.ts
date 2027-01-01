@@ -158,7 +158,7 @@ export class RemixServer extends pulumi.ComponentResource {
 				defaultTtl: 0,
 				maxTtl: 86400,
 				parametersInCacheKeyAndForwardedToOrigin: {
-					cookiesConfig: { cookieBehavior: 'all' },
+					cookiesConfig: { cookieBehavior: 'none' },
 					queryStringsConfig: { queryStringBehavior: 'all' },
 					headersConfig: {
 						headerBehavior: 'whitelist',

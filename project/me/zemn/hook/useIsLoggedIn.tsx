@@ -1,7 +1,7 @@
-import { useSessionClaims } from '#root/project/me/zemn/hook/server_session.js';
+import { sessionClaims } from '#root/project/me/zemn/hook/session_claims.js';
 import { useZemnMeAuth } from '#root/project/me/zemn/hook/useZemnMeAuth.js';
 
 export function useIsLoggedIn(): boolean {
 	const [token] = useZemnMeAuth();
-	return useSessionClaims(token) !== undefined;
+	return sessionClaims(token) !== undefined;
 }
