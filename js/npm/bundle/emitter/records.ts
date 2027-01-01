@@ -1033,7 +1033,8 @@ export function recordGraph(
 	deferred?: ReadonlyMap<Identifier, Node>,
 	deferredFields?: ReadonlyMap<Node, Node>,
 	slotWrites?: ReadonlyMap<Node, Node>,
-	slotReads?: ReadonlyMap<Node, Node>
+	slotReads?: ReadonlyMap<Node, Node>,
+	privateAlias?: (binding: Node) => boolean
 ) {
 	const metadata = new Map<Node, Group>();
 	function metadataValue(site: Node) {
@@ -1778,6 +1779,14 @@ export function recordGraph(
 				m => m.kind === SyntaxKind.AsyncKeyword
 			);
 			owner = node;
+			if (
+				remix &&
+				isArrowFunction(node) &&
+				!asyncFunction &&
+				isReturnStatement(node.parent) &&
+				isFunctionDeclaration(node.parent.parent.parent)
+			)
+				inline.add(node);
 			const literalArrow =
 				remix &&
 				!inline.has(node) &&
@@ -2605,6 +2614,9 @@ export function recordGraph(
 	// verbatim, even across try/finally. Keep each instantiation separate.
 	// Do not assume that a generic signature alone promises this behavior.
 	const forwarded = new Map<CallExpression, Group>();
+	// Keep producer results separate until receiver unification can
+	// confirm the method dispatched at every call site.
+	const pendingProducers = new Map<Node, Map<Key, Group>>();
 	if (remix) {
 		const wrappers = new Map<Node, number>();
 		function producerIndex(fn: Node) {
@@ -2663,6 +2675,41 @@ export function recordGraph(
 				if (targets.get(id) === param && !returned.has(id)) return -1;
 			}
 			return index;
+		}
+		for (const arg of inline) {
+			const call = arg.parent;
+			if (
+				!isCallExpression(call) ||
+				!isPropertyAccessExpression(call.expression) ||
+				!isIdentifier(call.expression.name) ||
+				call.arguments.some(isSpreadElement) ||
+				asynchronous.has(arg)
+			)
+				continue;
+			const fn = checker
+				.getResolvedSignature(call)
+				.declaration?.resolve();
+			if (
+				!fn ||
+				!stored.has(fn) ||
+				exposed.has(fn) ||
+				inspectsReceiver(fn) ||
+				unsafe.has(call.getSourceFile())
+			)
+				continue;
+			const index = producerIndex(fn);
+			const handler = functions.get(arg);
+			if (
+				index < 0 ||
+				call.arguments[index] !== arg ||
+				!handler ||
+				handler.params.length
+			)
+				continue;
+			const sites = pendingProducers.get(fn) ?? new Map<Key, Group>();
+			sites.set(call.expression.name, handler.result);
+			pendingProducers.set(fn, sites);
+			callbacks.add(arg);
 		}
 		for (const call of calls) {
 			if (
@@ -3031,14 +3078,48 @@ export function recordGraph(
 				)
 					helpers.add(p.name.text);
 			if (helpers.size !== props.properties.length) continue;
+			if (linkClosure(factory, assign.parent, impl, helpers))
+				pendingCallbacks.delete(ref);
+		}
+		// The factory can return a bare arrow too. Resolve it only after
+		// all calls have been collected so a second escaping instance
+		// protects every invocation of this closure.
+		for (const arrow of inline) {
+			if (
+				!isArrowFunction(arrow) ||
+				!isReturnStatement(arrow.parent) ||
+				!functions.has(arrow) ||
+				asynchronous.has(arrow)
+			)
+				continue;
+			const owner = arrow.parent.parent.parent;
+			if (
+				!isFunctionDeclaration(owner) ||
+				owner.body !== arrow.parent.parent ||
+				exposed.has(owner) ||
+				indirectUses.has(owner) ||
+				asynchronous.has(owner) ||
+				unsafe.has(owner.getSourceFile())
+			)
+				continue;
+			if (linkClosure(owner, arrow.parent, arrow, new Set()))
+				callbacks.add(arrow);
+		}
+		function linkClosure(
+			factory: Node,
+			ret: Node,
+			impl: Node,
+			helpers: Set<string>
+		) {
+			if (!isFunctionDeclaration(factory) || !factory.body) return false;
 			function anotherReturn(n: Node): boolean {
 				if (isFunctionLikeDeclaration(n)) return false;
-				if (isReturnStatement(n)) return n !== assign.parent;
+				if (isReturnStatement(n)) return n !== ret;
 				return !!n.forEachChild(
 					child => anotherReturn(child) || undefined
 				);
 			}
-			if (anotherReturn(factory.body)) continue;
+			if (anotherReturn(factory.body)) return false;
 			const bindings = new Set<Node>();
 			const arrivals = incoming.get(factory);
 			if (
@@ -3060,7 +3141,7 @@ export function recordGraph(
 					return true;
 				})
 			)
-				continue;
+				return false;
 			const invocations: CallExpression[] = [];
 			let closed = true;
 			for (const [id, target] of targets) {
@@ -3077,10 +3158,10 @@ export function recordGraph(
 					break;
 				}
 			}
-			if (!closed || !invocations.length) continue;
-			pendingCallbacks.delete(ref);
+			if (!closed || !invocations.length) return false;
 			for (const call of invocations)
 				decorated.set(call, functions.get(impl)!);
+			return true;
 		}
 		for (const decl of pendingCallbacks.values()) exposed.add(decl);
 		for (const decl of callbackExports) {
@@ -3132,19 +3213,63 @@ export function recordGraph(
 	// other consumer may expose the record independently.
 	const bounded: [Group, string[]][] = [];
 	const awaited = new Map<Node, Node[]>();
+	// A directly destructured native Promise.all result has one value
+	// per input in source order. Escaping or foreign siblings do not
+	// expose an independent, locally constructed fulfillment.
+	const tuples = new Map<Node, Map<number, Group>>();
+	function tupleSite(call: CallExpression) {
+		const array = call.parent;
+		if (
+			!remix ||
+			!isArrayLiteralExpression(array) ||
+			array.elements.some(isSpreadElement)
+		)
+			return;
+		const all = array.parent;
+		if (
+			!isCallExpression(all) ||
+			all.arguments.length !== 1 ||
+			all.arguments[0] !== array ||
+			!isPropertyAccessExpression(all.expression) ||
+			all.expression.name.text !== 'all' ||
+			!standardConstructor(
+				all.expression.expression,
+				'Promise',
+				checker
+			) ||
+			!intrinsic(all, /^PromiseConstructor$/) ||
+			all.parent.kind !== SyntaxKind.AwaitExpression
+		)
+			return;
+		const binding = all.parent.parent;
+		if (
+			!isVariableDeclaration(binding) ||
+			binding.initializer !== all.parent ||
+			!isArrayBindingPattern(binding.name) ||
+			!slots.has(binding) ||
+			binding.type ||
+			!(binding.parent.flags & NodeFlags.Const) ||
+			!binding.name.elements.every(
+				e => isBindingElement(e) && !e.initializer && !e.dotDotDotToken
+			)
+		)
+			return;
+		return array;
+	}
 	for (const [id, decl] of targets) {
 		if (!fulfillment.has(decl)) continue;
 		const call = id.parent;
 		if (
 			!isCallExpression(call) ||
 			call.expression !== id ||
-			receiverOf(call).parent.kind !== SyntaxKind.AwaitExpression
+			(receiverOf(call).parent.kind !== SyntaxKind.AwaitExpression &&
+				!tupleSite(call))
 		) {
 			fulfillment.delete(decl);
 			continue;
 		}
 		const sites = awaited.get(decl) ?? [];
-		sites.push(receiverOf(call).parent);
+		sites.push(tupleSite(call) ? call : receiverOf(call).parent);
 		awaited.set(decl, sites);
 	}
 	for (const [decl, sites] of awaited) {
@@ -3172,7 +3297,30 @@ export function recordGraph(
 		const value = new Group();
 		bounded.push([value, ['then']]);
 		for (const literal of literals) inputs.push([value, literal]);
-		for (const site of sites) uses.set(site, value);
+		for (const site of sites) {
+			if (
+				!isCallExpression(site) ||
+				!isArrayLiteralExpression(site.parent)
+			) {
+				uses.set(site, value);
+				continue;
+			}
+			const array = site.parent;
+			const positions = tuples.get(array) ?? new Map<number, Group>();
+			positions.set(array.elements.indexOf(site), value);
+			tuples.set(array, positions);
+		}
+	}
+	for (const [array, positions] of tuples) {
+		if (!isArrayLiteralExpression(array)) continue;
+		const tuple = new Group();
+		uses.set(array.parent.parent, tuple);
+		for (const [index] of array.elements.entries()) {
+			const result = positions.get(index),
+				cell = member(tuple, index);
+			if (result) cell.join(result);
+			else cell.root.open = true;
+		}
 	}
 	// The signature nominates a possible implementation. Validate the
 	// actual value flow after destructuring, spreads and aliases settle.
@@ -3644,7 +3792,11 @@ export function recordGraph(
 					) {
 						const fn = functions.get(impl)!;
 						directMethods.set(invoked, impl);
-						uses.set(call, fn.result);
+						uses.set(
+							call,
+							pendingProducers.get(impl)?.get(invoked) ??
+								fn.result
+						);
 						linkArguments(call, fn);
 					}
 				}
@@ -4210,10 +4362,25 @@ export function recordGraph(
 					}
 				}
 				for (const [fn, value] of stored) {
-					if (linked.has(fn) && !rejected.has(fn) && !value.root.open)
+					const results = pendingProducers.get(fn);
+					if (
+						linked.has(fn) &&
+						!rejected.has(fn) &&
+						!value.root.open &&
+						(!results ||
+							[...results.keys()].every(
+								key =>
+									directMethods.get(key) === fn &&
+									invocations.has(key)
+							))
+					)
 						continue;
 					const sig = functions.get(fn)!;
-					for (const part of [...sig.params, sig.result])
+					for (const part of [
+						...sig.params,
+						sig.result,
+						...(results?.values() ?? []),
+					])
 						if (!part.root.open) {
 							part.root.open = true;
 							changed = true;
@@ -4317,6 +4484,13 @@ export function recordGraph(
 			const value = receiverOf(read.parent);
 			const use = value.parent;
 			if (isCallExpression(use) && use.expression === value) continue;
+			if (
+				isVariableDeclaration(use) &&
+				use.initializer === value &&
+				isIdentifier(use.name) &&
+				privateAlias?.(use)
+			)
+				continue;
 			if (
 				!remix ||
 				!isPropertyAssignment(use) ||

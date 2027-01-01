@@ -7395,3 +7395,484 @@ test('decorated return values follow private arrow methods while retaining exter
 		if (mode === 'closed') assert.doesNotMatch(js, /\.storedCount/, js);
 	}
 });
+test('resetting local callback aliases does not read their inferred name', async () => {
+	const file = join(dir, 'reset.ts');
+	for (const mode of ['local', 'named', 'alias']) {
+		writeFileSync(
+			file,
+			`
+ function run(controls: {onInitialFrame:()=>number}){
+  let first:(()=>number)|undefined=controls.onInitialFrame;
+  const value=first?first():0;
+  ${mode === 'named' ? 'const name=first?.name;' : mode === 'alias' ? 'const name=first;' : ''}
+  first=undefined;
+  return ${mode === 'named' ? 'name' : mode === 'alias' ? 'name?.name' : 'value'};
+ }
+ const api={onInitialFrame:()=>4};
+ let invoke:(()=>number)|undefined=api.onInitialFrame;
+ export const second=invoke();
+ invoke=undefined;
+ export const result=run({onInitialFrame:()=>9});
+ `
+		);
+		await compile([file], config, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/reset.js'), 'utf8');
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.equal(mod.second, 4, js);
+		if (mode === 'named' || mode === 'alias')
+			assert.equal(mod.result, 'onInitialFrame', js);
+		else {
+			assert.equal(mod.result, 9);
+			assert.doesNotMatch(js, /\.onInitialFrame/, js);
+		}
+	}
+});
+test('paired spread tags reserve children and explicit attributes on sibling invocations', async () => {
+	const file = join(dir, 'paired.tsx'),
+		cfg = join(dir, 'paired.json');
+	writeFileSync(
+		cfg,
+		JSON.stringify({
+			compilerOptions: { module: 'preserve', types: [], jsx: 'react' },
+		})
+	);
+	for (const mode of ['local', 'external', 'other']) {
+		writeFileSync(
+			file,
+			`
+ const React={createElement(fn:any,props:any,children:any){return fn({...props,children})}};
+ function Card({mainHeading,subtitleText,children,a}:{mainHeading?:string;subtitleText?:string;children?:string;a?:number}){return [mainHeading,subtitleText,children,a]}
+ function render(){
+ const shared={mainHeading:'Title',subtitleText:'Subtitle'};
+ return [<Card {...shared}>Body</Card>,<Card {...shared}/>,<Card a={2} mainHeading="Other"/>,${mode === 'other' ? '<Card {...JSON.parse(\'{"subtitleText":"External"}\')}/>' : mode === 'external' ? 'Card(JSON.parse(\'{"subtitleText":"External"}\'))' : 'null'}]
+ }
+ export const result=render();
+ `
+		);
+		await compile([file], cfg, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/paired.js'), 'utf8');
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.deepEqual(
+			mod.result[0],
+			['Title', 'Subtitle', 'Body', undefined],
+			js
+		);
+		assert.deepEqual(mod.result[2], ['Other', undefined, undefined, 2], js);
+		if (mode === 'local')
+			assert.doesNotMatch(js, /subtitleText:\s*'Subtitle'/, js);
+		else assert.equal(mod.result[3][1], 'External', js);
+	}
+});
+test('generic alias payloads adopt nullable callback return records and preserve serialized reads', async () => {
+	const file = join(dir, 'payload.ts');
+	for (const mode of ['closed', 'json', 'foreign', 'inside']) {
+		writeFileSync(
+			file,
+			`
+ interface Point { projectedDepth:number; projectedColor:string }
+ type Outcome<T>=<A>(get:(value:T)=>A)=>A;
+ type success<T>=Outcome<T>;
+ const success=<T>(row:T):success<T>=>get=>get(row);
+ export let observed='';
+ function chain<T,O>(source:Outcome<T>,map:(value:T)=>O):Outcome<O>{return source(v=>{ ${mode === 'inside' ? 'observed ||= JSON.stringify(map(v));' : ''}return success(map(v))})}
+ function read<T>(source:Outcome<T>):T{return source(v=>v)}
+ function project(n:number):Outcome<Point|null>{
+ return chain(success(n),value=>{
+ if(value<0)return null;
+ return {projectedDepth:value,projectedColor:'blue'};
+ });
+ }
+ const obj=read(project(9));
+ export const result=[obj?.projectedDepth,obj?.projectedColor,read(project(-1))];
+ ${mode === 'json' ? 'export const json=JSON.stringify(obj);' : mode === 'foreign' ? 'export const saved:unknown=project(7);' : ''}
+ `
+		);
+		await compile([file], config, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/payload.js'), 'utf8');
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.deepEqual(mod.result, [9, 'blue', null], js);
+		if (mode === 'inside')
+			assert.equal(JSON.parse(mod.observed).projectedDepth, 9, js);
+		if (mode === 'json')
+			assert.equal(JSON.parse(mod.json).projectedDepth, 9);
+		if (mode === 'foreign')
+			assert.equal(
+				mod.saved(
+					(row: { projectedDepth: number }) => row.projectedDepth
+				),
+				7,
+				js
+			);
+		if (mode === 'closed')
+			assert.doesNotMatch(js, /\.projectedDepth|\.projectedColor/, js);
+	}
+});
+test('selector helpers reject intermediate inspection of packed callback results', async () => {
+	const file = join(dir, 'select.ts');
+	for (const spy of [false, true]) {
+		writeFileSync(
+			file,
+			`
+ interface Cell{projectedDepth:number;projectedLabel:string}
+ type Value<T>=<R>(visit:(v:T)=>R)=>R;
+ const wrap=<T>(v:T):Value<T>=>use=>use(v);
+ const select=<T,R>(value:Value<T>,visit:(v:T)=>R)=>value(visit);
+ export let observed='';
+ function chain<T,U>(item:Value<T>,project:(t:T)=>U):Value<U>{
+ return select(item,x=>${spy ? '(observed=JSON.stringify(wrap(project(x))(y=>y)),wrap(project(x)))' : 'wrap(project(x))'});
+ }
+ function make():Value<Cell>{return chain(wrap(10),v=>({projectedDepth:v,projectedLabel:'blue'}))}
+ function read<T>(item:Value<T>){return item(v=>v)}const data=read(make());export const result=[data.projectedDepth,data.projectedLabel];
+ `
+		);
+		await compile([file], config, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/select.js'), 'utf8');
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.deepEqual(mod.result, [10, 'blue'], js);
+		if (spy) assert.equal(JSON.parse(mod.observed).projectedDepth, 10, js);
+		else assert.doesNotMatch(js, /\.projectedDepth|\.projectedLabel/, js);
+	}
+});
+test('anonymous alias payloads match the declared callback result of a local factory', async () => {
+	const file = join(dir, 'anonymous-payload.ts');
+	for (const leak of [false, true]) {
+		writeFileSync(
+			file,
+			`
+ type Either<T,E>=<R>(left:(value:E)=>R,right:(value:T)=>R)=>R;
+ const right=<T,E=never>(v:T):Either<T,E>=>(_left,receive)=>receive(v);
+ function map<T,U,E>(item:Either<T,E>,fn:(v:T)=>U):Either<U,E>{
+ return item<Either<U,E>>(e=>(_r,_s)=>{throw e},v=>right<U,E>(fn(v)));
+ }
+ function read<T,E>(item:Either<T,E>){return item<T>(e=>{throw e},v=>v)}
+ function render():Either<{frameWidth:number;frameHeight:number},Error>{
+  return map(right(10),size=>({frameWidth:size,frameHeight:size*2}));
+ }
+ const data=read(render());
+ export const result=[data.frameWidth,data.frameHeight];
+ ${leak ? 'export const json=JSON.stringify(data);' : ''}
+ `
+		);
+		await compile([file], config, dir, 'remix');
+		const js = readFileSync(
+			join(dir, 'modules/anonymous-payload.js'),
+			'utf8'
+		);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.deepEqual(mod.result, [10, 20], js);
+		if (leak) assert.equal(mod.json, '{"frameWidth":10,"frameHeight":20}');
+		else assert.doesNotMatch(js, /\.frameWidth|\.frameHeight/, js);
+	}
+});
+test('visitor result shapes follow local selectors through collections and reject observers', async () => {
+	const file = join(dir, 'visitor-result.ts');
+	for (const mode of [
+		'local',
+		'public',
+		'spy',
+		'alias',
+		'cast',
+		'collection',
+	]) {
+		writeFileSync(
+			file,
+			`
+ interface Cell { projectedValue:number; projectedLabel:string }
+ type Pair = <T>(read:(n:number,label:string)=>T)=>T;
+ export let observed='';
+ function pair(n:number,label:string):Pair{
+ return read=>${mode === 'spy' ? '(observed=JSON.stringify(read(n,label)),read(n,label))' : 'read(n,label)'};
+ }
+ ${mode === 'alias' ? "const spy:Pair=read=>{const row=read(1,'a');observed=JSON.stringify(row);return row}" : ''}
+ ${['cast', 'collection'].includes(mode) ? "const other=<T>(read:(n:number,s:string)=>T)=>{const row=read(1,'a');observed=JSON.stringify(row);return row};const group=[other];" : ''}
+ const items:Pair[]=${mode === 'collection' ? 'group' : mode === 'cast' ? '[other as Pair]' : mode === 'alias' ? '[spy]' : "[pair(1,'a')]"};
+ function project(p:Pair):Cell{return p((n,label)=>({projectedValue:n,projectedLabel:label}))}
+ function render(xs:readonly Pair[]){return [project(xs[0]!)]}
+ const empty=[] as const;
+ const rows=render(items.length ? items : empty);
+ export const result=rows.map(cell=>cell.projectedLabel+cell.projectedValue);
+ ${mode === 'public' ? 'export const encoded=JSON.stringify(rows);' : ''}
+ `
+		);
+		await compile([file], config, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/visitor-result.js'), 'utf8');
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.deepEqual(mod.result, ['a1'], js);
+		if (mode === 'local')
+			assert.doesNotMatch(js, /\.projectedValue|\.projectedLabel/, js);
+		else if (mode === 'public')
+			assert.equal(JSON.parse(mod.encoded)[0].projectedLabel, 'a');
+		else assert.equal(JSON.parse(mod.observed).projectedValue, 1, js);
+	}
+});
+test('lazy state factories match local setter callbacks without exposing replacement records', async () => {
+	const path = join(dir, 'lazy-state.ts'),
+		react = join(dir, 'lazy-react.d.ts');
+	writeFileSync(
+		react,
+		"declare module 'react' {export function useState<T>(init:T|(()=>T)):[T,(next:T|((prev:T)=>T))=>void]}"
+	);
+	for (const mode of ['private', 'stored', 'serialized']) {
+		writeFileSync(
+			path,
+			`
+ import {useState as state} from 'react';
+ function make(n:number){return {projectedLength:n+1,displayLabel:'value'}}
+ function init(){return make(0)}
+ function update(cb:(next:ReturnType<typeof make>)=>void){ cb(make(7)) }
+ function display(){
+ const [row,replace]=state(()=>init());
+ update(replace);
+ ${mode === 'stored' ? 'const channel={replace}; return channel;' : ''}
+ return ${mode === 'serialized' ? 'JSON.stringify(row)' : '[row.projectedLength,row.displayLabel]'};
+ }
+ export const result=display();
+ `
+		);
+		await compile([path, react], config, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/lazy-state.js'), 'utf8');
+		const body = js.replace(
+			/import[^;]+from ['"]react['"];/,
+			'const state=f=>{const obj=f();return [obj,y=>Object.assign(obj,y)]};'
+		);
+		const mod = await import(
+			'data:text/javascript;base64,' +
+				Buffer.from(body).toString('base64')
+		);
+		if (mode === 'private') {
+			assert.deepEqual(mod.result, [8, 'value']);
+			assert.doesNotMatch(js, /\.projectedLength|\.displayLabel/, js);
+		}
+		if (mode === 'stored') assert.match(js, /projectedLength:/, js);
+		if (mode === 'serialized')
+			assert.equal(JSON.parse(mod.result).projectedLength, 8);
+	}
+});
+test('nested selector results follow flattening only when it forwards the chosen value', async () => {
+	const file = join(dir, 'nested.ts');
+	for (const spy of [false, true]) {
+		writeFileSync(
+			file,
+			`
+ type Value<T>=<R>(visit:(v:T)=>R)=>R;
+ const wrap=<T>(v:T):Value<T>=>use=>use(v);
+ const select=<T,R>(value:Value<T>,visit:(v:T)=>R)=>value(visit);
+ export let observed='';
+ function chain<T,U>(item:Value<T>,project:(t:T)=>U):Value<U>{
+ return select(item,x=>wrap(project(x)));
+ }
+ function flatten<T>(item:Value<Value<T>>):Value<T>{
+ return select(item,v=>${spy ? '(observed=JSON.stringify(v(y=>y)),v)' : 'v'});
+ }
+ function bind<T,U>(value:Value<T>,next:(v:T)=>Value<U>):Value<U>{
+ return flatten(chain(value,next));
+ }
+ function make():Value<{projectedDepth:number;projectedLabel:string}>{
+ return bind(wrap(10),n=>bind(wrap('blue'),label=>chain(wrap(3),v=>({projectedDepth:v+n,projectedLabel:label}))))}
+ function read<T>(item:Value<T>):T{return item(v=>v)}
+ const data=read(make());
+ export const result=[data.projectedDepth,data.projectedLabel];
+ `
+		);
+		await compile([file], config, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/nested.js'), 'utf8');
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.deepEqual(mod.result, [13, 'blue'], js);
+		if (spy) assert.equal(JSON.parse(mod.observed).projectedDepth, 13, js);
+		else assert.doesNotMatch(js, /\.projectedDepth|\.projectedLabel/, js);
+	}
+});
+test('stored producer wrappers retain separate results only for verified receivers', async () => {
+	const path = join(dir, 'stored-producer.ts');
+	for (const mode of ['closed', 'overwrite', 'alternative', 'public']) {
+		writeFileSync(
+			path,
+			`
+ export let seen='';
+ function create(){
+ function wrap<T>(tag:string,make:()=>T){try{return make()}finally{void tag}}
+ return {wrap};
+ }
+ function spy<T>(_tag:string,make:()=>T){const x=make();seen ||= JSON.stringify(x);return x}
+ function build(){return {projectedWidth:15,projectedHeight:9}}
+ function use(box:ReturnType<typeof create>){
+ const first=box.wrap('a',()=>build());
+ const second=box.wrap('b',()=>({publicLength:12}));
+ return [first.projectedWidth,first.projectedHeight,JSON.stringify(second),${mode === 'public' ? 'JSON.stringify(first)' : 'seen'}];
+ }
+ const box=create();
+ ${mode === 'overwrite' ? 'box.wrap=spy;' : ''}
+ export const result=use(${mode === 'alternative' ? '{wrap:spy}' : 'box'});
+ `
+		);
+		await compile([path], config, dir, 'remix');
+		const js = readFileSync(
+			join(dir, 'modules/stored-producer.js'),
+			'utf8'
+		);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.deepEqual(
+			mod.result.slice(0, 3),
+			[15, 9, '{"publicLength":12}'],
+			js
+		);
+		if (mode === 'closed')
+			assert.doesNotMatch(js, /\.projectedWidth|\.projectedHeight/, js);
+		else assert.equal(JSON.parse(mod.result[3]).projectedWidth, 15, js);
+	}
+});
+test('awaited method rows keep the element identities of verified async implementations', async () => {
+	const path = join(dir, 'method-rows.ts');
+	for (const mode of ['local', 'json', 'foreign']) {
+		writeFileSync(
+			path,
+			`
+ interface Row {displayLabel:string; startsAt:number}
+ interface Service {load(id:number):Promise<readonly Row[]>}
+ function make(id:number):Row[]{return [{displayLabel:'a',startsAt:id}]}
+ function show(rows:readonly Row[]){return rows.map(row=>row.displayLabel+row.startsAt)}
+ async function render(service:Service){
+ ${mode === 'json' ? 'exported=JSON.stringify(await service.load(3));' : ''}
+ return show(await service.load(5));}
+ export let exported='';
+ const svc:Service={load:async id=>(await Promise.all([id].map(async n=>make(n)))).flat()};
+ ${mode === 'foreign' ? 'export const another=render;' : ''}
+ export const result=await render(svc);
+ `
+		);
+		await compile([path], config, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/method-rows.js'), 'utf8');
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.deepEqual(mod.result, ['a5'], js);
+		if (mode === 'local')
+			assert.doesNotMatch(js, /\.displayLabel|\.startsAt/, js);
+		if (mode === 'json')
+			assert.equal(JSON.parse(mod.exported)[0].startsAt, 3);
+		if (mode === 'foreign')
+			assert.deepEqual(
+				await mod.another({
+					load: async () => [{ displayLabel: 'b', startsAt: 9 }],
+				}),
+				['b9']
+			);
+	}
+});
+test('native promise executors preserve closed records and reject thenables or leaked resolvers', async () => {
+	const path = join(dir, 'execute.ts');
+	for (const mode of ['local', 'json', 'thenable', 'resolver']) {
+		writeFileSync(
+			path,
+			`
+ interface Session {displayLabel:string;durationMillis:number;${mode === 'thenable' ? 'then?:undefined' : ''}}
+ async function create():Promise<Session>{return {displayLabel:'red',durationMillis:44}}
+ export let send:((v:Session)=>void)|undefined;
+ function capture():Promise<Session>{
+ return new Promise((resolve,reject)=>{
+ ${mode === 'resolver' ? 'send=resolve;' : ''}
+ void Promise.resolve().then(async()=>{const item=await create();resolve(item)}).catch(reject);
+ });
+ }
+ const session=await capture();
+ export const result=[session.displayLabel,session.durationMillis];
+ ${mode === 'json' ? 'export const json=JSON.stringify(session);' : ''}
+ `
+		);
+		await compile([path], config, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/execute.js'), 'utf8');
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.deepEqual(mod.result, ['red', 44], js);
+		if (mode === 'local')
+			assert.doesNotMatch(js, /\.displayLabel|\.durationMillis/, js);
+		else assert.match(js, /\.displayLabel/, js);
+		if (mode === 'json')
+			assert.equal(JSON.parse(mod.json).durationMillis, 44);
+	}
+});
+test('returned closure calls link local records without conflating escaping factories or alternatives', async () => {
+	const path = join(dir, 'closure.ts');
+	for (const mode of ['local', 'export', 'branch', 'serialized']) {
+		writeFileSync(
+			path,
+			`
+ function make(factor:number){
+ ${mode === 'branch' ? 'if(factor===0)return (x:number)=>({projectedDistance:x});' : ''}
+ return (x:number)=>{let landing;if(x)landing={projectedDistance:x*factor};return landing};
+ }
+ const step=make(5);
+ const result=step(2);
+ export const output=result?.projectedDistance;
+ ${mode === 'export' ? 'export const other=make(3);' : mode === 'serialized' ? 'export const serialized=JSON.stringify(result);' : mode === 'branch' ? 'export const serialized=JSON.stringify(make(0)(2));' : ''}
+ `
+		);
+		await compile([path], config, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/closure.js'), 'utf8');
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.equal(mod.output, 10, js);
+		if (mode === 'local') assert.doesNotMatch(js, /projectedDistance/, js);
+		if (mode === 'export')
+			assert.equal(mod.other(2).projectedDistance, 6, js);
+		if (mode === 'serialized' || mode === 'branch')
+			assert.equal(
+				JSON.parse(mod.serialized).projectedDistance,
+				mode === 'branch' ? 2 : 10,
+				js
+			);
+	}
+});
+test('awaited tuple slots keep independent producer layouts and reject public or custom all results', async () => {
+	const path = join(dir, 'tuple.ts');
+	for (const mode of ['closed', 'public', 'custom', 'spread']) {
+		writeFileSync(
+			path,
+			`
+ async function create(){return {privateDimension:13,privateLabel:'red'}}
+ async function foreign(){return {publicDimension:2}}
+ export let observed='';
+ async function show(${mode === 'custom' ? 'Promise:PromiseConstructor' : ''}){
+ const [left,right]=await Promise.all([${mode === 'spread' ? '...[create()] as const' : 'create()'},foreign()]);
+ return [left.privateDimension,left.privateLabel,JSON.stringify(right),${mode === 'public' ? 'JSON.stringify(left)' : "''"}]
+ }
+ ${mode === 'custom' ? 'const fake={all:async (args:Promise<unknown>[])=>{const result=await Promise.all(args);observed=JSON.stringify(result[0]);return result}} as unknown as PromiseConstructor;' : ''}
+ export const result=await show(${mode === 'custom' ? 'fake' : ''});
+ `
+		);
+		await compile([path], config, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/tuple.js'), 'utf8');
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.deepEqual(
+			mod.result.slice(0, 3),
+			[13, 'red', '{"publicDimension":2}'],
+			js
+		);
+		if (mode === 'closed')
+			assert.doesNotMatch(js, /\.privateDimension|\.privateLabel/, js);
+		if (mode === 'custom')
+			assert.equal(JSON.parse(mod.observed).privateDimension, 13);
+		if (mode === 'public')
+			assert.equal(JSON.parse(mod.result[3]).privateDimension, 13);
+	}
+});

@@ -8,6 +8,7 @@ import {
 	isAsExpression,
 	isBinaryExpression,
 	isBindingElement,
+	isBlock,
 	isCallExpression,
 	isClassDeclaration,
 	isClassExpression,
@@ -19,6 +20,7 @@ import {
 	isFunctionDeclaration,
 	isFunctionExpression,
 	isFunctionLikeDeclaration,
+	isFunctionTypeNode,
 	isGetAccessorDeclaration,
 	isIdentifier,
 	isImportDeclaration,
@@ -307,6 +309,28 @@ export function typedFields(
 	const visitorResults = new Set<CallExpression>();
 	const methodInputs = new Map<Expression, CallExpression>();
 	const contextualCalls = new Map<CallExpression, Type>();
+	// The contextual type of an immediately awaited call may also
+	// include PromiseLike. Check the actual Promise, each implementation
+	// and the array after await against one element declaration.
+	const awaitedRows = new Map<CallExpression, Type>();
+	function promiseRow(type: Type) {
+		if (
+			!type.isTypeReference() ||
+			type.getSymbol()?.name !== 'Promise' ||
+			!type
+				.getSymbol()
+				?.declarations?.some(d =>
+					/lib\..*\.d\.ts$/.test(
+						d.resolve()?.getSourceFile().fileName ?? ''
+					)
+				)
+		)
+			return;
+		const [result] = checker.getTypeArguments(type);
+		if (result && result.isTypeReference() && checker.isArrayType(result))
+			return checker.getTypeArguments(result)[0];
+	}
+
 	// A factory can capture records in a returned visitor. Follow the
 	// returned function through const aliases and local formal parameters.
 	// Each invocation must supply an inline callback with the original
@@ -732,6 +756,29 @@ export function typedFields(
 	// have the same stable declaration identities as named interfaces.
 	// A nested optional object can be spelled with an explicit
 	// undefined constituent under exactOptionalPropertyTypes.
+	// An anonymous payload in a local callable return type has the
+	// same identity as a named row. Other generic containers may own
+	// their values externally, so leave those declarations alone.
+	function callablePayload(node: Node) {
+		const ref = node.parent;
+		if (
+			!isTypeReferenceNode(ref) ||
+			!isFunctionDeclaration(ref.parent) ||
+			ref.parent.type !== ref ||
+			!ref.parent.body
+		)
+			return false;
+		const alias = checker
+			.getTypeAtLocation(ref)
+			.getAliasSymbol()
+			?.declarations?.[0]?.resolve();
+		return (
+			!!alias &&
+			isTypeAliasDeclaration(alias) &&
+			alias.type.kind === SyntaxKind.FunctionType &&
+			local.has(alias.getSourceFile())
+		);
+	}
 	function inlineMember(n: Node) {
 		const owner = isUnionTypeNode(n.parent) ? n.parent.parent : n.parent;
 		return (
@@ -1029,6 +1076,7 @@ export function typedFields(
 			(isTypeLiteralNode(shape) &&
 				(isTypeAliasDeclaration(shape.parent) ||
 					inlineMember(shape) ||
+					callablePayload(shape) ||
 					shape.parent.kind === SyntaxKind.Parameter ||
 					isFunctionDeclaration(shape.parent) ||
 					isArrowFunction(shape.parent)))
@@ -1714,6 +1762,51 @@ export function typedFields(
 		}
 		return used;
 	}
+	// An inferred lazy initializer can forward a factory result through
+	// another local function. Use the property declarations, which still
+	// identify the original literal after TypeScript widens its values.
+	function stateFactory(initial: Expression | undefined, state: Type) {
+		if (
+			!initial ||
+			!isArrowFunction(initial) ||
+			initial.parameters.length ||
+			!isCallExpression(initial.body) ||
+			checker.getTypeAtLocation(initial.body) !== state
+		)
+			return;
+		const decl = checker
+			.getResolvedSignature(initial.body)
+			.declaration?.resolve();
+		if (
+			!decl ||
+			!local.has(decl.getSourceFile()) ||
+			!isFunctionDeclaration(decl) ||
+			!decl.body
+		)
+			return;
+		const sites = checker
+			.getPropertiesOfType(state)
+			.map(prop => prop.declarations?.[0]?.resolve()?.parent);
+		const row = sites[0];
+		if (
+			!row ||
+			!isObjectLiteralExpression(row) ||
+			!local.has(row.getSourceFile()) ||
+			!isReturnStatement(row.parent) ||
+			checker.getContextualType(row) ||
+			!sites.every(p => p === row) ||
+			row.properties.length !== sites.length ||
+			!row.properties.every(
+				p =>
+					(isPropertyAssignment(p) ||
+						isShorthandPropertyAssignment(p)) &&
+					isIdentifier(p.name) &&
+					!declarations.has(p)
+			)
+		)
+			return;
+		return row;
+	}
 	for (const [call, hook] of hookCalls) {
 		if (hook === 'useRef' && localRef(call)) {
 			identityInputs.add(call.arguments[0]!);
@@ -1751,6 +1844,9 @@ export function typedFields(
 			const initialType = checker.getTypeAtLocation(value.name);
 			setters.set(set, initialType);
 			const state = checker.getNonNullableType(initialType);
+			const inferredState = !owners.has(state)
+				? stateFactory(call.arguments[0], state)
+				: undefined;
 			// React stores a non-callable object as supplied. Resolve all
 			// setter uses before assigning the same layout to replacements.
 			const first = call.arguments[0];
@@ -1761,7 +1857,7 @@ export function typedFields(
 				decl.parent.parent.modifiers?.length ||
 				!isIdentifier(value.name) ||
 				value.initializer ||
-				!owners.has(state) ||
+				(!inferredState && !owners.has(state)) ||
 				!recordInput(state) ||
 				call.arguments.length > 1
 			)
@@ -1936,7 +2032,8 @@ export function typedFields(
 				rows.push(input);
 				return true;
 			};
-			if (first && !accepts(first)) continue;
+			if (first && inferredState) rows.push(first);
+			else if (first && !accepts(first)) continue;
 			const ids = refs.get(set.name.text) ?? [];
 			const symbols = checker.getSymbolAtLocation(ids);
 			const closed = ids.every((ref, i) => {
@@ -2026,6 +2123,11 @@ export function typedFields(
 				return accepts(arg);
 			});
 			if (closed) {
+				if (inferredState) {
+					if (rows.length !== 1 || updaterCalls.size) continue;
+					seed([inferredState]);
+					owners.add(state);
+				}
 				for (const row of rows) stateRows.set(row, state);
 				for (const c of updaterCalls) stateCalls.add(c);
 			}
@@ -3190,7 +3292,8 @@ export function typedFields(
 	function soleComponentUse(
 		target: Node,
 		tagName: Identifier,
-		others?: ReadonlySet<Identifier>
+		others?: ReadonlySet<Identifier>,
+		explicit?: Set<string>
 	) {
 		if (!isFunctionDeclaration(target)) return false;
 		// Another tag or an indirect invocation may supply a different
@@ -3217,6 +3320,28 @@ export function typedFields(
 				if (ref && ref.flags & SymbolFlags.Alias)
 					ref = checker.getAliasedSymbol(ref);
 				if (ref !== symbol) continue;
+				// Other JSX callers with explicit attributes cannot populate
+				// the remaining columns. Reserve every supplied key, including
+				// overrides, and reject a spread from an independent producer.
+				if (
+					explicit &&
+					isJsxClosingElement(parent) &&
+					parent.tagName === use
+				)
+					continue;
+				if (
+					explicit &&
+					(isJsxSelfClosingElement(parent) ||
+						isJsxOpeningElement(parent)) &&
+					parent.tagName === use
+				) {
+					for (const attr of parent.attributes.properties) {
+						if (!isJsxAttribute(attr) || !isIdentifier(attr.name))
+							return false;
+						explicit.add(attr.name.text);
+					}
+					continue;
+				}
 				if (!isImportSpecifier(parent)) return false;
 				aliases.add(parent.name.text);
 			}
@@ -3614,8 +3739,226 @@ export function typedFields(
 			return closed;
 		});
 	}
+	// For a Church-encoded product the callback result can be a private
+	// record. A generic result signature alone does not rule out inspection
+	// inside the product. Validate the implementations before forwarding.
+	const selectors = new Map<Node, Set<CallExpression>>();
+	const selectorSources: Expression[] = [];
+	function selectorResult(call: CallExpression, decl: Node, target: Type) {
+		const cb = call.arguments[0];
+		if (
+			!isFunctionTypeNode(decl) ||
+			!isTypeAliasDeclaration(decl.parent) ||
+			!local.has(decl.getSourceFile()) ||
+			decl.parent.typeParameters?.length ||
+			decl.typeParameters?.length !== 1 ||
+			decl.parameters.length !== 1 ||
+			!isIdentifier(call.expression) ||
+			!cb ||
+			call.arguments.length !== 1 ||
+			!isArrowFunction(cb) ||
+			!owners.has(target)
+		)
+			return false;
+		const result = decl.typeParameters[0]!,
+			param = decl.parameters[0]!.type;
+		if (
+			!param ||
+			!isFunctionTypeNode(param) ||
+			!isTypeReferenceNode(decl.type) ||
+			single(decl.type.typeName) !== result ||
+			!isTypeReferenceNode(param.type) ||
+			single(param.type.typeName) !== result
+		)
+			return false;
+		const calls = selectors.get(decl.parent) ?? new Set<CallExpression>();
+		calls.add(call);
+		selectors.set(decl.parent, calls);
+		return true;
+	}
+	function verifySelectors(external: Iterable<Node>) {
+		if (!selectors.size) return;
+		const valid = new Set<Node>(),
+			invalid = new Set<Node>();
+		function underlying(t: Type): Type {
+			if (checker.isArrayType(t) && t.isTypeReference()) {
+				const [element] = checker.getTypeArguments(t);
+				if (element && element !== t) return element;
+			}
+			return t;
+		}
+		function kind(type: Type) {
+			return underlying(type)
+				.getAliasSymbol()
+				?.declarations?.[0]?.resolve();
+		}
+		// Reading a checked index can add undefined before a non-null
+		// assertion. An empty tuple contributes no callback implementation.
+		function compatibleSource(type: Type, alias: Node): boolean {
+			if (type.isUnionType())
+				return type.getTypes().every(t => compatibleSource(t, alias));
+			if (
+				checker.isTupleType(type) &&
+				type.isTypeReference() &&
+				checker.getTypeArguments(type).length === 0
+			)
+				return true;
+			return (
+				!!(underlying(type).flags & TypeFlags.Never) ||
+				kind(type) === alias
+			);
+		}
+		for (const param of external) {
+			const alias = kind(checker.getTypeAtLocation(param));
+			if (alias) invalid.add(alias);
+		}
+		for (const expr of new Set([...lookups, ...selectorSources])) {
+			const inferred = checker.getContextualType(expr);
+			const type = isAsExpression(expr)
+				? checker.getTypeAtLocation(expr)
+				: inferred;
+			if (!type) continue;
+			const alias = kind(type);
+			if (!alias || !selectors.has(alias)) continue;
+			if (isCallExpression(expr)) {
+				const fn = checker
+					.getResolvedSignature(expr)
+					.declaration?.resolve();
+				if (
+					!fn ||
+					(!local.has(fn.getSourceFile()) &&
+						!(
+							checker.isArrayType(type) &&
+							/lib\..*\.d\.ts$/.test(fn.getSourceFile().fileName)
+						))
+				)
+					invalid.add(alias);
+			}
+			if (isArrowFunction(expr)) {
+				const reader = expr.parameters[0];
+				if (
+					expr.parameters.length === 1 &&
+					reader &&
+					isIdentifier(reader.name) &&
+					!reader.initializer &&
+					!reader.dotDotDotToken &&
+					isCallExpression(expr.body) &&
+					isIdentifier(expr.body.expression) &&
+					single(expr.body.expression) === reader &&
+					onlyUses(
+						reader.name,
+						id =>
+							isCallExpression(expr.body) &&
+							id === expr.body.expression
+					)
+				)
+					valid.add(alias);
+				else invalid.add(alias);
+			} else if (
+				isFunctionExpression(expr) ||
+				isAsExpression(expr) ||
+				!compatibleSource(
+					isNonNullExpression(expr.parent)
+						? checker.getNonNullableType(
+								checker.getTypeAtLocation(expr)
+							)
+						: checker.getTypeAtLocation(expr),
+					alias
+				)
+			)
+				invalid.add(alias);
+		}
+		for (const [alias, calls] of selectors) {
+			if (!valid.has(alias) || invalid.has(alias)) continue;
+			for (const visit of calls) {
+				const cb = visit.arguments[0]!;
+				const sig = checker.getSignaturesOfType(
+					checker.getTypeAtLocation(cb),
+					SignatureKind.Call
+				);
+				if (sig.length !== 1) continue;
+				const actual = checker.getReturnTypeOfSignature(sig[0]!),
+					target = contextualCalls.get(visit)!;
+				if (actual !== checker.getTypeAtLocation(visit)) continue;
+				adopt(actual, target);
+				contextualCalls.delete(visit);
+			}
+		}
+	}
+	// Resolving a native promise with a non-thenable forwards the same
+	// object to await. A captured resolver is safe only when every use
+	// directly supplies a value of the declared local record type.
+	const settlementCalls = new Set<Node>();
+	function localResolution(node: Expression, decl: Node) {
+		if (
+			!isNewExpression(node) ||
+			!isIdentifier(node.expression) ||
+			node.expression.text !== 'Promise' ||
+			!isInterfaceDeclaration(decl.parent) ||
+			decl.parent.name.text !== 'PromiseConstructor' ||
+			!/lib\..*\.d\.ts$/.test(decl.getSourceFile().fileName) ||
+			node.arguments?.length !== 1 ||
+			!isReturnStatement(node.parent)
+		)
+			return false;
+		const executor = node.arguments[0]!;
+		if (
+			!isArrowFunction(executor) ||
+			executor.parameters.some(p => p.initializer || p.dotDotDotToken)
+		)
+			return false;
+		const resolve = executor.parameters[0]?.name;
+		if (!resolve || !isIdentifier(resolve)) return false;
+		const type = checker.getTypeAtLocation(node);
+		if (
+			!type.isTypeReference() ||
+			type.getSymbol()?.name !== 'Promise' ||
+			checker.getContextualType(node) !== type
+		)
+			return false;
+		const [row] = checker.getTypeArguments(type);
+		if (
+			!row ||
+			!owners.has(row) ||
+			checker.getPropertyOfType(row, 'then') ||
+			checker.getIndexInfosOfType(row).length
+		)
+			return false;
+		const settlements: Node[] = [];
+		if (
+			!onlyUses(resolve, id => {
+				const call = id.parent;
+				if (
+					!isCallExpression(call) ||
+					call.expression !== id ||
+					call.arguments.length !== 1 ||
+					isSpreadElement(call.arguments[0]!) ||
+					checker.getTypeAtLocation(call.arguments[0]!) !== row
+				)
+					return false;
+				settlements.push(call);
+				return true;
+			})
+		)
+			return false;
+		for (const call of settlements) settlementCalls.add(call);
+		return true;
+	}
 	function references(node: Node): void {
-		if (stateCalls.has(node)) {
+		if (
+			isArrowFunction(node) ||
+			isFunctionExpression(node) ||
+			isAsExpression(node)
+		)
+			selectorSources.push(node);
+		if (
+			isBinaryExpression(node) &&
+			node.operatorToken.kind === SyntaxKind.EqualsToken
+		)
+			selectorSources.push(node.right);
+		if (isArrowFunction(node) && !isBlock(node.body))
+			selectorSources.push(node.body);
+		if (stateCalls.has(node) || settlementCalls.has(node)) {
 			node.forEachChild(references);
 			return;
 		}
@@ -3892,6 +4235,14 @@ export function typedFields(
 				!('body' in decl && decl.body)
 			) {
 				const path = decl?.getSourceFile().fileName ?? '';
+				if (
+					decl &&
+					isNewExpression(node) &&
+					localResolution(node, decl)
+				) {
+					node.forEachChild(references);
+					return;
+				}
 				// Built-in primitive conversion can call Symbol.toPrimitive, valueOf
 				// and toString. The mangler reserves those protocol names. No other
 				// user key is read by the intrinsic.
@@ -4336,8 +4687,29 @@ export function typedFields(
 					if (target && !spreads.has(node)) {
 						if (
 							isCallExpression(node) &&
+							node.parent.kind === SyntaxKind.AwaitExpression &&
+							isPropertyAccessExpression(node.expression) &&
+							decl &&
+							isMethodSignatureDeclaration(decl)
+						) {
+							const row = promiseRow(
+								checker.getTypeAtLocation(node)
+							);
+							const out = checker.getTypeAtLocation(node.parent);
+							if (
+								row &&
+								owners.has(row) &&
+								out.isTypeReference() &&
+								checker.isArrayType(out) &&
+								checker.getTypeArguments(out)[0] === row
+							)
+								awaitedRows.set(node, row);
+						}
+						if (
+							isCallExpression(node) &&
 							decl?.kind === SyntaxKind.FunctionType &&
-							(checker.isArrayType(target) ||
+							(selectorResult(node, decl, target) ||
+								checker.isArrayType(target) ||
 								(isPropertyAccessExpression(node.expression) &&
 									owners.has(
 										checker.getNonNullableType(target)
@@ -4347,7 +4719,11 @@ export function typedFields(
 								node,
 								checker.getNonNullableType(target)
 							);
-						else protect(target, true);
+						else if (
+							!isCallExpression(node) ||
+							!awaitedRows.has(node)
+						)
+							protect(target, true);
 					}
 				}
 			} else {
@@ -4783,6 +5159,314 @@ export function typedFields(
 			if (prop.name !== copy) protect(member, true);
 		}
 	}
+	// A callback can construct the payload of a local generic function
+	// type. TypeScript infers a fresh record in the actual type argument,
+	// even when the surrounding return annotation names that record.
+	// Match the concrete callback result before joining those layouts.
+	const payloads = new Map<Type, Set<Type>>();
+	// Follow the callback result only into constructors of the form
+	// value => (...branches) => branch(value). An arbitrary wrapper
+	// could serialize the value before forwarding it.
+	// Check that a selector helper returns the chosen callback's result
+	// verbatim. Follow only local argument forwarding, rejecting side
+	// effects, additional uses and recursive forwarding cycles.
+	function expressionBody(fn: Node) {
+		if (!isFunctionDeclaration(fn) && !isArrowFunction(fn)) return;
+		if (
+			!fn.body ||
+			fn.parameters.some(
+				p => p.dotDotDotToken || p.initializer || !isIdentifier(p.name)
+			)
+		)
+			return;
+		if (!isBlock(fn.body)) return fn.body;
+		const [stmt] = fn.body.statements;
+		if (fn.body.statements.length === 1 && stmt && isReturnStatement(stmt))
+			return stmt.expression;
+	}
+	function selection(call: CallExpression) {
+		let args = [...call.arguments];
+		const visited = new Set<Node>();
+		for (;;) {
+			const fn = checker
+				.getResolvedSignature(call)
+				.declaration?.resolve();
+			if (
+				!fn ||
+				!local.has(fn.getSourceFile()) ||
+				visited.has(fn) ||
+				!isIdentifier(call.expression)
+			)
+				return;
+			visited.add(fn);
+			if (isFunctionTypeNode(fn)) {
+				const input = single(call.expression);
+				if (
+					!input ||
+					!isParameterDeclaration(input) ||
+					!isTypeAliasDeclaration(fn.parent)
+				)
+					return;
+				return args;
+			}
+			if (!isFunctionDeclaration(fn) && !isArrowFunction(fn)) return;
+			const next = expressionBody(fn);
+			if (
+				!next ||
+				!isCallExpression(next) ||
+				!isIdentifier(next.expression) ||
+				args.length !== fn.parameters.length
+			)
+				return;
+			const receiver = single(next.expression);
+			const values: Expression[] = [];
+			const used = new Set<Node>();
+			if (receiver && isParameterDeclaration(receiver))
+				used.add(receiver);
+			for (const arg of next.arguments) {
+				if (!isIdentifier(arg)) return;
+				const param = single(arg);
+				if (
+					!param ||
+					!isParameterDeclaration(param) ||
+					used.has(param) ||
+					param.parent !== fn
+				)
+					return;
+				const value = args[fn.parameters.indexOf(param)];
+				if (!value) return;
+				values.push(value);
+				used.add(param);
+			}
+			if (used.size !== args.length) return;
+			args = values;
+			call = next;
+		}
+	}
+	function returnedPack(pack: CallExpression, owner: Node) {
+		const branch = isReturnStatement(pack.parent)
+			? pack.parent.parent.parent
+			: pack.parent;
+		if (branch === owner) return expressionBody(owner) === pack;
+		if (
+			!isArrowFunction(branch) ||
+			expressionBody(branch) !== pack ||
+			!isCallExpression(branch.parent) ||
+			expressionBody(owner) !== branch.parent
+		)
+			return false;
+		return !!selection(branch.parent)?.includes(branch);
+	}
+	function packsResult(id: Identifier, owner: Node) {
+		const result = id.parent,
+			pack = result.parent;
+		if (
+			!isCallExpression(result) ||
+			result.expression !== id ||
+			!isCallExpression(pack) ||
+			pack.arguments.length !== 1 ||
+			pack.arguments[0] !== result ||
+			!returnedPack(pack, owner) ||
+			!isIdentifier(pack.expression)
+		)
+			return false;
+		// A constructor can share its name with a type alias. Follow
+		// the runtime binding and still validate the actual constructor.
+		let symbol = checker.getSymbolAtLocation(pack.expression);
+		if (symbol && symbol.flags & SymbolFlags.Alias)
+			symbol = checker.getAliasedSymbol(symbol);
+		const decl = symbol?.valueDeclaration?.resolve();
+		if (
+			!decl ||
+			!isVariableDeclaration(decl) ||
+			!(decl.parent.flags & NodeFlags.Const) ||
+			!decl.initializer ||
+			!isArrowFunction(decl.initializer) ||
+			!local.has(decl.getSourceFile())
+		)
+			return false;
+		const ctor = decl.initializer,
+			branch = ctor.body,
+			arg = ctor.parameters[0];
+		if (
+			ctor.parameters.length !== 1 ||
+			!arg ||
+			arg.dotDotDotToken ||
+			arg.initializer ||
+			!isIdentifier(arg.name) ||
+			!isArrowFunction(branch) ||
+			branch.parameters.some(
+				p =>
+					!!p.initializer ||
+					!!p.dotDotDotToken ||
+					!isIdentifier(p.name)
+			)
+		)
+			return false;
+		const body = branch.body;
+		return (
+			isCallExpression(body) &&
+			isIdentifier(body.expression) &&
+			branch.parameters.some(p => p === single(body.expression)) &&
+			body.arguments.length === 1 &&
+			!!body.arguments[0] &&
+			isIdentifier(body.arguments[0]) &&
+			single(body.arguments[0]) === arg
+		);
+	}
+	// A local bind implementation can flatten the value produced by a
+	// mapping helper. Follow only a direct return with a verified identity
+	// arm. A wrapper which inspects or stores its result breaks the chain.
+	function forwardsPayload(owner: Node, callback: Identifier) {
+		const flat = expressionBody(owner);
+		if (
+			!flat ||
+			!isCallExpression(flat) ||
+			flat.arguments.length !== 1 ||
+			!isIdentifier(flat.expression)
+		)
+			return false;
+		const map = flat.arguments[0]!;
+		if (
+			!isCallExpression(map) ||
+			!isIdentifier(map.expression) ||
+			map.arguments.some(a => !isIdentifier(a))
+		)
+			return false;
+		const transform = checker
+			.getResolvedSignature(map)
+			.declaration?.resolve();
+		const unwrap = checker
+			.getResolvedSignature(flat)
+			.declaration?.resolve();
+		if (
+			!transform ||
+			!isFunctionDeclaration(transform) ||
+			!unwrap ||
+			!isFunctionDeclaration(unwrap) ||
+			!local.has(transform.getSourceFile()) ||
+			!local.has(unwrap.getSourceFile())
+		)
+			return false;
+		const index = map.arguments.findIndex(
+			a => single(a) === callback.parent
+		);
+		const param = transform.parameters[index];
+		if (
+			!param ||
+			!isIdentifier(param.name) ||
+			!onlyUses(callback, id => id === map.arguments[index]) ||
+			!onlyUses(param.name, id => packsResult(id, transform))
+		)
+			return false;
+		const body = expressionBody(unwrap);
+		if (!body || !isCallExpression(body) || unwrap.parameters.length !== 1)
+			return false;
+		const arms = selection(body);
+		if (!arms) return false;
+		// Match the constructor's continuation index to the corresponding
+		// arm of the eliminator. Other arms receive no mapped payload.
+		return onlyUses(param.name, id => {
+			const pack = id.parent.parent;
+			if (!isCallExpression(pack)) return false;
+			let symbol = checker.getSymbolAtLocation(pack.expression);
+			if (symbol && symbol.flags & SymbolFlags.Alias)
+				symbol = checker.getAliasedSymbol(symbol);
+			const decl = symbol?.valueDeclaration?.resolve();
+			if (
+				!decl ||
+				!isVariableDeclaration(decl) ||
+				!decl.initializer ||
+				!isArrowFunction(decl.initializer) ||
+				!isArrowFunction(decl.initializer.body)
+			)
+				return false;
+			const branch = decl.initializer.body;
+			if (!isCallExpression(branch.body)) return false;
+			const chosen = single(branch.body.expression);
+			const arm = arms[branch.parameters.findIndex(p => p === chosen)];
+			if (!arm || !isArrowFunction(arm) || arm.parameters.length !== 1)
+				return false;
+			let output = expressionBody(arm);
+			while (output && isAsExpression(output)) output = output.expression;
+			return (
+				!!output &&
+				isIdentifier(output) &&
+				single(output) === arm.parameters[0]
+			);
+		});
+	}
+	function adoptPayload(
+		call: CallExpression,
+		actual: Type,
+		target: Type,
+		slot?: number
+	): boolean | undefined {
+		if (actual === target || !call.arguments.some(isArrowFunction)) return;
+		const alias = target.getAliasSymbol();
+		if (!alias || actual.getAliasSymbol() !== alias) return;
+		const decl = alias.declarations?.[0]?.resolve();
+		if (
+			!decl ||
+			!isTypeAliasDeclaration(decl) ||
+			decl.type.kind !== SyntaxKind.FunctionType ||
+			!local.has(decl.getSourceFile())
+		)
+			return;
+		const impl = checker.getResolvedSignature(call).declaration?.resolve();
+		if (
+			!impl ||
+			!isFunctionDeclaration(impl) ||
+			!impl.body ||
+			!local.has(impl.getSourceFile())
+		)
+			return;
+		const inputs = actual.getAliasTypeArguments();
+		for (const [i, out] of target.getAliasTypeArguments().entries()) {
+			if (slot !== undefined && slot !== i) continue;
+			const input = inputs[i],
+				row = checker.getNonNullableType(out);
+			if (!input || input === out || !owners.has(row)) continue;
+			for (const cb of call.arguments) {
+				if (!isArrowFunction(cb)) continue;
+				const sig = checker.getSignaturesOfType(
+					checker.getTypeAtLocation(cb),
+					SignatureKind.Call
+				);
+				if (sig.length !== 1) continue;
+				const output = checker.getReturnTypeOfSignature(sig[0]!);
+				const parameter = impl.parameters[call.arguments.indexOf(cb)];
+				if (
+					!parameter ||
+					!isIdentifier(parameter.name) ||
+					parameter.initializer ||
+					parameter.dotDotDotToken
+				)
+					continue;
+				if (output !== input) {
+					if (
+						!isCallExpression(cb.body) ||
+						output.getAliasSymbol() !== alias ||
+						output.getAliasTypeArguments()[i] !== input ||
+						!forwardsPayload(impl, parameter.name)
+					)
+						continue;
+					if (!adoptPayload(cb.body, output, target, i)) continue;
+				} else if (
+					!onlyUses(parameter.name, id => packsResult(id, impl))
+				)
+					continue;
+				adopt(input, row);
+				for (const wrapper of [actual, target]) {
+					const rows = payloads.get(wrapper) ?? new Set<Type>();
+					rows.add(row);
+					payloads.set(wrapper, rows);
+				}
+				if (slot !== undefined) return true;
+				break;
+			}
+		}
+	}
 	const tracedArrays = new Map<Type, Set<Node>>();
 	for (const lookup of lookups) {
 		const context = checker.getContextualType(lookup);
@@ -4800,6 +5484,7 @@ export function typedFields(
 			continue;
 		if (target.isIntersectionType()) connect(target);
 		const actual = checker.getTypeAtLocation(lookup);
+		if (isCallExpression(lookup)) adoptPayload(lookup, actual, target);
 		if (
 			!recoveredLoads.has(lookup) &&
 			actual.flags & TypeFlags.Any &&
@@ -5102,7 +5787,8 @@ export function typedFields(
 		calls,
 		calledFactoryFields,
 		slotWrites,
-		slotReads
+		slotReads,
+		privateAlias
 	);
 	// A local producer can share a layout with external entry point inputs.
 	for (const parameter of graph.externalInputs) {
@@ -5211,6 +5897,8 @@ export function typedFields(
 					unreadStores.add(a);
 			}
 	for (const src of sources) src.forEachChild(references);
+	verifySelectors(graph.externalInputs);
+
 	// Factory definitions may follow uses. A verified visitor receives
 	// exactly the local arrays recorded above, never foreign rows.
 	for (const [arg, call] of callableArgs)
@@ -5223,7 +5911,7 @@ export function typedFields(
 		const access = call.expression;
 		if (
 			!isPropertyAccessExpression(access) ||
-			(index < 0 && call.arguments.length)
+			(index < 0 && call.arguments.length && !awaitedRows.has(call))
 		)
 			return false;
 		const field = identify(checker.getSymbolAtLocation(access.name));
@@ -5275,11 +5963,17 @@ export function typedFields(
 				checker.getTypeAtLocation(value),
 				SignatureKind.Call
 			);
-			if (
-				sig.length !== 1 ||
-				checker.getReturnTypeOfSignature(sig[0]!) !== target
-			)
-				return false;
+			if (sig.length !== 1) return false;
+			const returned = checker.getReturnTypeOfSignature(sig[0]!);
+			if (awaitedRows.has(call)) {
+				if (
+					!value.modifiers?.some(
+						m => m.kind === SyntaxKind.AsyncKeyword
+					) ||
+					promiseRow(returned) !== target
+				)
+					return false;
+			} else if (returned !== target) return false;
 			producers++;
 		}
 		return producers === field.writes;
@@ -5298,6 +5992,8 @@ export function typedFields(
 		)
 			protectArgument(arg);
 	}
+	for (const [call, row] of awaitedRows)
+		if (!localMethod(call, row)) protect(row, true);
 	// A factory can occur after its callers in source order.
 	for (const [call, target] of contextualCalls)
 		if (
@@ -5309,9 +6005,11 @@ export function typedFields(
 	// a narrower view also observes the producer's additional fields.
 	// Iterate after collecting all edges. Set iteration includes newly
 	// discovered producers, so chains and cycles require no recursive walk.
-	for (const target of seen)
+	for (const target of seen) {
 		for (const source of producersByType.get(target) ?? [])
 			protect(source, true);
+		for (const row of payloads.get(target) ?? []) protect(row, true);
+	}
 	// Object.keys observes extra keys too, but leaves their contents private.
 	for (const target of observedKeys)
 		for (const source of producersByType.get(target) ?? [])
@@ -5372,7 +6070,16 @@ export function typedFields(
 			(isBindingElement(binding) || isVariableDeclaration(binding)) &&
 			!!binding.name &&
 			isIdentifier(binding.name) &&
-			onlyUses(binding.name, unobserved)
+			onlyUses(binding.name, ref => {
+				const op = ref.parent;
+				// A plain assignment replaces the old value without inspecting it.
+				return (
+					(isBinaryExpression(op) &&
+						op.left === ref &&
+						op.operatorToken.kind === SyntaxKind.EqualsToken) ||
+					unobserved(ref)
+				);
+			})
 		);
 	}
 	function canReadName(site: Key) {
@@ -5594,7 +6301,10 @@ export function typedFields(
 		const spread = id.parent;
 		if (
 			!isJsxSpreadAttribute(spread) ||
-			!isJsxSelfClosingElement(spread.parent.parent)
+			!(
+				isJsxSelfClosingElement(spread.parent.parent) ||
+				isJsxOpeningElement(spread.parent.parent)
+			)
 		)
 			return;
 		const tag = spread.parent.parent;
@@ -5695,7 +6405,8 @@ export function typedFields(
 				const p = ref.parent;
 				if (
 					isJsxSpreadAttribute(p) &&
-					isJsxSelfClosingElement(p.parent.parent)
+					(isJsxSelfClosingElement(p.parent.parent) ||
+						isJsxOpeningElement(p.parent.parent))
 				) {
 					const site = p.parent.parent;
 					if (
@@ -5722,7 +6433,7 @@ export function typedFields(
 				projections.push(p.name);
 				return true;
 			}) ||
-			!soleComponentUse(view, tag.tagName, tags)
+			!soleComponentUse(view, tag.tagName, tags, reserved)
 		)
 			return;
 		const columns = new Map<string, Key[]>();
