@@ -2592,3 +2592,35 @@ test('optional destinations coordinate copied fields and nested shorthand values
 	);
 	assert.deepEqual(mod.result, [4, 3, 9, undefined]);
 });
+
+test('inline array projections and intersection arguments share the producer layout', async () => {
+	const path = join(dir, 'projected.ts');
+	writeFileSync(
+		path,
+		`
+ interface Size { horizontalSize:number; verticalSize:number }
+ function paint(box:Size & {a:string}) {return [box.horizontalSize,box.verticalSize,box.a]}
+ function box(){return { bounds:{horizontalSize:4,verticalSize:8,a:'blue'} }}
+ function names(items:readonly {productName:string}[]) {
+    return items.map(item=>item.productName);
+ }
+ function inventory(){
+   const rows:{productName:string;remainingCount:number}[]=[];
+   rows.push({productName:'cup',remainingCount:5});
+   return rows;
+ }
+ const rows=inventory();
+ export const result=[paint(box().bounds),names(rows),rows[0]!.remainingCount];
+ `
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/projected.js'), 'utf8');
+	assert.doesNotMatch(
+		js,
+		/\.horizontalSize|\.verticalSize|\.productName|\.remainingCount/
+	);
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.deepEqual(mod.result, [[4, 8, 'blue'], ['cup'], 5]);
+});

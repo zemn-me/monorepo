@@ -100,6 +100,12 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 			t = t.parent;
 		if (t.parent.kind !== SyntaxKind.ArrayType) return false;
 		const decl = t.parent.parent;
+		if (
+			decl.kind === SyntaxKind.Parameter ||
+			(decl.kind === SyntaxKind.TypeOperator &&
+				decl.parent.kind === SyntaxKind.Parameter)
+		)
+			return true;
 		return (
 			isVariableDeclaration(decl) &&
 			decl.type === t.parent &&
@@ -996,7 +1002,11 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 		linked.set(a, group);
 	}
 	function adopt(actual: Type, target: Type) {
-		if (actual === target || !isObjectType(target)) return;
+		if (
+			actual === target ||
+			(!isObjectType(target) && !target.isIntersectionType())
+		)
+			return;
 		let targets = adopted.get(actual);
 		if (!targets) {
 			targets = new Set();
@@ -1821,7 +1831,8 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 		const target = isConditionalExpression(lookup)
 			? checker.getNonNullableType(context)
 			: context;
-		if (!isObjectType(target)) continue;
+		if (!isObjectType(target) && !target.isIntersectionType()) continue;
+		if (target.isIntersectionType()) connect(target);
 		adopt(checker.getTypeAtLocation(lookup), target);
 		// Array inference can coalesce structurally identical elements, losing
 		// their individual declaration sites. Follow row-preserving operations
