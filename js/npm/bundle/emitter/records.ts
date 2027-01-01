@@ -8,11 +8,13 @@ import {
 	isAsExpression,
 	isBinaryExpression,
 	isBindingElement,
+	isBlock,
 	isCallExpression,
 	isConditionalExpression,
 	isElementAccessExpression,
 	isExportDeclaration,
 	isExportSpecifier,
+	isExpressionStatement,
 	isExternalModule,
 	isForInStatement,
 	isForOfStatement,
@@ -21,6 +23,7 @@ import {
 	isFunctionLikeDeclaration,
 	isGetAccessorDeclaration,
 	isIdentifier,
+	isIfStatement,
 	isImportDeclaration,
 	isImportSpecifier,
 	isInterfaceDeclaration,
@@ -695,6 +698,7 @@ export function importedMembers(
 		factories.set(source, roots);
 	}
 	const consumed = new Map<SourceFile, Set<string>>();
+	const defaultImports = new Set<SourceFile>();
 	const namespaces = new Map<SourceFile, Identifier[]>();
 	for (const source of sources)
 		for (const stmt of source.statements) {
@@ -704,13 +708,15 @@ export function importedMembers(
 			)
 				continue;
 			const list = stmt.importClause?.namedBindings;
-			if (!list) continue;
+			if (!list && !stmt.importClause?.name) continue;
 			const ds = checker.getSymbolAtLocation(
 				stmt.moduleSpecifier
 			)?.declarations;
 			const target =
 				ds?.length === 1 && ds[0]?.resolve()?.getSourceFile();
 			if (!target || target.isDeclarationFile) continue;
+			if (stmt.importClause?.name) defaultImports.add(target);
+			if (!list) continue;
 			if (!isNamedImports(list)) {
 				const listForTarget = namespaces.get(target) ?? [];
 				listForTarget.push(list.name);
@@ -988,6 +994,7 @@ export function importedMembers(
 		}
 	}
 	return Object.assign(consumed, {
+		defaultImports,
 		automatic,
 		namespaceCopies,
 		returnedElement,
@@ -2235,6 +2242,7 @@ export function recordGraph(
 	// observes the result. Link ordinary prop values independently so
 	// serializing one does not expose its siblings. A spread or indirect
 	// use still exposes every input via the ordinary escape path.
+	const componentUses = new Set<Node>();
 	const jsxNames: [Group, string[]][] = [];
 	function componentCall(id: Identifier, decl: Node, privateMemo = false) {
 		const tag = id.parent;
@@ -2276,6 +2284,7 @@ export function recordGraph(
 					if (rest && !keep.includes(attr.name.text))
 						props.root.reads.push(attr.name);
 					else keep.push(attr.name.text);
+			componentUses.add(decl);
 			jsxNames.push([props, keep]);
 		} else props.root.keysObserved = true;
 		fn.result.root.open = true;
@@ -2376,6 +2385,14 @@ export function recordGraph(
 					isExportSpecifier(p) &&
 					consumed?.get(id.getSourceFile())?.has(p.name.text) &&
 					!routeExport(p.name.text, checker, decl)
+				)
+					continue;
+				if (
+					remix &&
+					p.kind === SyntaxKind.ExportAssignment &&
+					decl.getSourceFile() === id.getSourceFile() &&
+					isFunctionDeclaration(decl) &&
+					consumed?.defaultImports.has(id.getSourceFile())
 				)
 					continue;
 				if (remix && componentCall(id, decl)) {
@@ -2863,7 +2880,17 @@ export function recordGraph(
 					(decl.getSourceFile() !== source &&
 						!!(exported.flags & SymbolFlags.Alias) &&
 						!consumed?.get(source)?.has(exported.name)) ||
-					routeExport(exported.name, checker, decl)
+					(routeExport(exported.name, checker, decl) &&
+						!(
+							exported.name === 'default' &&
+							decl.getSourceFile() === source &&
+							isFunctionDeclaration(decl) &&
+							imported.has(decl) &&
+							componentUses.has(decl) &&
+							consumed?.defaultImports.has(source) &&
+							!unsafe.has(source) &&
+							!exposed.has(decl)
+						))
 				) {
 					exposed.add(decl);
 					// An exported alias can be the only public reference to an
@@ -2887,6 +2914,20 @@ export function recordGraph(
 					}
 					if (remix && fn && isFunctionLikeDeclaration(fn))
 						for (const p of fn.parameters) externalInputs.add(p);
+				} else if (exported.name === 'default') {
+					// React Router's withComponentProps supplies these four
+					// values independently of the local JSX callers. Protect
+					// their names and every nested field of those inputs.
+					const props = functions.get(decl)!.params[0]!;
+					const inputs = [
+						'params',
+						'loaderData',
+						'actionData',
+						'matches',
+					];
+					jsxNames.push([props, inputs]);
+					for (const name of inputs)
+						member(props, name).root.open = true;
 				} else if (
 					callbackCandidates.has(decl) &&
 					!imported.has(decl) &&
@@ -3040,6 +3081,607 @@ export function recordGraph(
 		}
 	}
 
+	// A private JSON round trip may end in a projection. Immutable.Record
+	// retains only keys present in its defaults. A property of the input
+	// type is not sufficient evidence that the constructor copies it.
+	function parsedProjection(call: CallExpression) {
+		const input = call.arguments[0];
+		if (
+			!input ||
+			!isIdentifier(input) ||
+			call.arguments.length !== 1 ||
+			!intrinsic(call, /^JSON$/) ||
+			!isCallExpression(call.parent) ||
+			call.parent.arguments.length !== 1
+		)
+			return;
+		const parse = call.parent;
+		const consumer = parse.parent;
+		if (
+			!isCallExpression(consumer) ||
+			consumer.arguments.length !== 1 ||
+			consumer.arguments[0] !== parse
+		)
+			return;
+		function declaration(n: Node) {
+			let s = checker.getSymbolAtLocation(n);
+			if (s && s.flags & SymbolFlags.Alias)
+				s = checker.getAliasedSymbol(s);
+			const ds = s?.declarations;
+			return ds?.length === 1 ? ds[0]?.resolve() : undefined;
+		}
+		function namespace(n: Node): boolean {
+			if (isIdentifier(n)) return !!declarationOfNamespace(n);
+			if (!isPropertyAccessExpression(n) || !namespace(n.expression))
+				return false;
+			const ds = checker.getSymbolAtLocation(n)?.declarations;
+			return (
+				ds?.length === 1 &&
+				ds[0]?.resolve()?.kind === SyntaxKind.NamespaceExport
+			);
+		}
+		function local(n: Node) {
+			if (
+				!isIdentifier(n) &&
+				!(isPropertyAccessExpression(n) && namespace(n.expression))
+			)
+				return;
+			const d = declaration(n);
+			if (
+				!d ||
+				!sources.includes(d.getSourceFile()) ||
+				unsafe.has(d.getSourceFile())
+			)
+				return;
+			if (
+				isFunctionDeclaration(d) &&
+				d.body &&
+				!d.asteriskToken &&
+				!asynchronous.has(d)
+			)
+				return d;
+			if (
+				isVariableDeclaration(d) &&
+				d.parent.flags & NodeFlags.Const &&
+				d.initializer &&
+				isArrowFunction(d.initializer) &&
+				!d.initializer.modifiers?.length
+			)
+				return d.initializer;
+		}
+		function declarationOfNamespace(n: Identifier) {
+			const ds = checker.getSymbolAtLocation(n)?.declarations;
+			const d = ds?.length === 1 && ds[0]?.resolve();
+			return d &&
+				d.kind === SyntaxKind.NamespaceImport &&
+				isImportDeclaration(d.parent.parent)
+				? d.parent.parent
+				: undefined;
+		}
+		function body(n: Node) {
+			const fn = local(n);
+			if (
+				!fn ||
+				!fn.body ||
+				fn.parameters.some(
+					p =>
+						p.initializer ||
+						p.dotDotDotToken ||
+						!isIdentifier(p.name)
+				)
+			)
+				return;
+			if (!isBlock(fn.body)) return fn.body;
+			const [stmt] = fn.body.statements;
+			return fn.body.statements.length === 1 &&
+				stmt &&
+				isReturnStatement(stmt)
+				? stmt.expression
+				: undefined;
+		}
+		function matches(n: Node | undefined, param: Node | undefined) {
+			return (
+				!!n && !!param && isIdentifier(n) && declaration(n) === param
+			);
+		}
+		function native(c: Node, owner: RegExp, key: string) {
+			return (
+				isCallExpression(c) &&
+				isPropertyAccessExpression(c.expression) &&
+				c.expression.name.text === key &&
+				ambient(c.expression.expression) &&
+				c.arguments.length === 1 &&
+				intrinsic(c, owner)
+			);
+		}
+		const reserved = new Set<string>();
+		if (
+			!isPropertyAccessExpression(call.expression) ||
+			!ambient(call.expression.expression)
+		)
+			return;
+		function ambient(n: Node) {
+			if (!isIdentifier(n)) return false;
+			const ds = checker.getSymbolAtLocation(n)?.declarations;
+			return (
+				!!ds?.length &&
+				ds.every(d => d.resolve()?.getSourceFile().isDeclarationFile)
+			);
+		}
+		if (!native(parse, /^JSON$/, 'parse')) {
+			const fn = local(parse.expression);
+			if (
+				!fn ||
+				fn.parameters.length !== 1 ||
+				fn.parameters[0]?.initializer ||
+				!fn.body ||
+				!isBlock(fn.body)
+			)
+				return;
+			const stmts = fn.body.statements;
+			const end = stmts.at(-1);
+			if (
+				!end ||
+				!isReturnStatement(end) ||
+				!end.expression ||
+				!isCallExpression(end.expression) ||
+				!native(end.expression, /^JSON$/, 'parse') ||
+				!matches(end.expression.arguments[0], fn.parameters[0])
+			)
+				return;
+			// Word-to-word normalization cannot change JSON syntax. Reserve
+			// both tokens so an edit never creates or removes a match.
+			for (const stmt of stmts.slice(0, -1)) {
+				if (
+					!isExpressionStatement(stmt) ||
+					!isBinaryExpression(stmt.expression) ||
+					stmt.expression.operatorToken.kind !==
+						SyntaxKind.EqualsToken ||
+					!matches(stmt.expression.left, fn.parameters[0])
+				)
+					return;
+				const c = stmt.expression.right;
+				if (
+					!isCallExpression(c) ||
+					!isPropertyAccessExpression(c.expression) ||
+					!matches(c.expression.expression, fn.parameters[0]) ||
+					c.expression.name.text !== 'replace' ||
+					!intrinsic(c, /^String$/) ||
+					c.arguments.length !== 2
+				)
+					return;
+				const [pattern, next] = c.arguments;
+				if (
+					!pattern ||
+					pattern.kind !== SyntaxKind.RegularExpressionLiteral ||
+					!next ||
+					!isStringLiteral(next) ||
+					!/^\w+$/.test(next.text)
+				)
+					return;
+				const token = /^\/\\b(\w+)\\b\/g$/.exec(
+					pattern.getText(pattern.getSourceFile())
+				)?.[1];
+				if (!token) return;
+				reserved.add(token);
+				reserved.add(next.text);
+			}
+		}
+		const data = declaration(input);
+		if (
+			!data ||
+			!isVariableDeclaration(data) ||
+			!(data.parent.flags & NodeFlags.Const) ||
+			!data.initializer ||
+			!isObjectLiteralExpression(data.initializer) ||
+			!isIdentifier(data.name) ||
+			!sources.includes(data.getSourceFile()) ||
+			opaque.has(data.getSourceFile()) ||
+			unsafe.has(data.getSourceFile())
+		)
+			return;
+		// Only the selected import may consume this literal. Namespace access,
+		// re-exports, mutations and a second stringify all invalidate the proof.
+		if (
+			unsafe.has(input.getSourceFile()) ||
+			consumed?.selections.has(data.getSourceFile())
+		)
+			return;
+		for (const [id, d] of targets)
+			if (
+				d === data &&
+				id !== input &&
+				!(
+					id.parent.kind === SyntaxKind.ExportAssignment &&
+					id.getSourceFile() === data.getSourceFile()
+				)
+			)
+				return;
+		if (
+			data.getSourceFile() === input.getSourceFile() &&
+			(exposed.has(data) ||
+				!isVariableStatement(data.parent.parent) ||
+				data.parent.parent.modifiers?.length)
+		)
+			return;
+		if (targets.get(input) !== data) return;
+		// A namespace or a second barrel export can observe the original
+		// object even if it never mentions the local identifier.
+		for (const src of sources)
+			for (const stmt of src.statements) {
+				if (!isExportDeclaration(stmt) && !isImportDeclaration(stmt))
+					continue;
+				if (
+					!stmt.moduleSpecifier ||
+					declaration(stmt.moduleSpecifier)?.getSourceFile() !==
+						data.getSourceFile()
+				)
+					continue;
+				if (
+					isExportDeclaration(stmt) ||
+					stmt.importClause?.namedBindings?.kind ===
+						SyntaxKind.NamespaceImport
+				)
+					return;
+			}
+		if (
+			data.getSourceFile() !== input.getSourceFile() &&
+			!imported.has(data)
+		)
+			return;
+		function plain(v: Node): boolean {
+			const n = unwrap(v);
+			if (isObjectLiteralExpression(n)) {
+				const keys = new Set<string>();
+				for (const p of n.properties) {
+					if (
+						!isPropertyAssignment(p) ||
+						!(
+							isIdentifier(p.name) ||
+							isStringLiteral(p.name) ||
+							isNumericLiteral(p.name)
+						) ||
+						p.name.text === '__proto__' ||
+						p.name.text
+							.split(/\W+/)
+							.some(part => reserved.has(part)) ||
+						keys.has(p.name.text) ||
+						!plain(p.initializer)
+					)
+						return false;
+					keys.add(p.name.text);
+				}
+				return true;
+			}
+			if (isArrayLiteralExpression(n)) return n.elements.every(plain);
+			return (
+				isStringLiteral(n) ||
+				isNumericLiteral(n) ||
+				n.kind === SyntaxKind.TrueKeyword ||
+				n.kind === SyntaxKind.FalseKeyword ||
+				n.kind === SyntaxKind.NullKeyword
+			);
+		}
+		if (!plain(data.initializer)) return;
+		function record(n: Node) {
+			if (
+				!isIdentifier(n) &&
+				!(isPropertyAccessExpression(n) && namespace(n.expression))
+			)
+				return;
+			const d = declaration(n);
+			if (
+				!d ||
+				!sources.includes(d.getSourceFile()) ||
+				!isVariableDeclaration(d) ||
+				!(d.parent.flags & NodeFlags.Const) ||
+				!d.initializer ||
+				!isCallExpression(d.initializer)
+			)
+				return;
+			const init = d.initializer;
+			if (
+				!isPropertyAccessExpression(init.expression) ||
+				init.expression.name.text !== 'Record' ||
+				!isIdentifier(init.expression.expression)
+			)
+				return;
+			const spec = declarationOfNamespace(
+				init.expression.expression
+			)?.moduleSpecifier;
+			const defaults = init.arguments[0];
+			if (
+				!spec ||
+				!isStringLiteral(spec) ||
+				spec.text !== 'immutable' ||
+				!defaults ||
+				!isObjectLiteralExpression(defaults)
+			)
+				return;
+			const used = new Set(reserved);
+			for (const p of defaults.properties) {
+				if (
+					!isPropertyAssignment(p) ||
+					!(isStringLiteral(p.name) || isIdentifier(p.name)) ||
+					p.name.text === '__proto__'
+				)
+					return;
+				used.add(p.name.text);
+			}
+			return used;
+		}
+		function usesArguments(n: Node): boolean {
+			return (
+				(isIdentifier(n) && n.text === 'arguments') ||
+				!!n.forEachChild(child => usesArguments(child) || undefined)
+			);
+		}
+		function project(obj: ObjectLiteralExpression, callee: Node) {
+			const fn = local(callee),
+				ret = body(callee);
+			if (fn && usesArguments(fn)) return;
+			if (
+				!fn ||
+				fn.parameters.length !== 1 ||
+				!ret ||
+				!isCallExpression(ret) ||
+				ret.arguments.length !== 1
+			)
+				return;
+			const used = record(ret.expression);
+			const arg = ret.arguments[0];
+			if (!used || !arg || !isObjectLiteralExpression(arg)) return;
+			const [spread, ...fields] = arg.properties;
+			const param = fn.parameters[0];
+			if (
+				!spread ||
+				!isSpreadAssignment(spread) ||
+				!matches(spread.expression, param)
+			)
+				return;
+			const nested = new Map<string, CallExpression>();
+			const seen = new Set<string>();
+			for (const p of fields) {
+				if (
+					!isPropertyAssignment(p) ||
+					!isIdentifier(p.name) ||
+					!isCallExpression(p.initializer)
+				)
+					return;
+				const c = p.initializer;
+				for (const a of c.arguments) {
+					if (
+						isPropertyAccessExpression(a) &&
+						matches(a.expression, param)
+					) {
+						const key = a.name.text;
+						used.add(key);
+						if (
+							key === p.name.text &&
+							!seen.has(key) &&
+							c.arguments[0] === a
+						)
+							nested.set(key, c);
+						else nested.delete(key);
+						seen.add(key);
+					} else if (!isIdentifier(a) || matches(a, param)) return;
+				}
+				if (
+					!(
+						isIdentifier(c.expression) &&
+						!matches(c.expression, param)
+					) &&
+					!(
+						isPropertyAccessExpression(c.expression) &&
+						namespace(c.expression.expression)
+					) &&
+					!(
+						isCallExpression(c.expression) &&
+						local(c.expression.expression) &&
+						c.expression.arguments.every(
+							a => isIdentifier(a) && !matches(a, param)
+						)
+					)
+				)
+					return;
+			}
+			unreadRows.set(obj, used);
+			for (const p of obj.properties) {
+				if (
+					!isPropertyAssignment(p) ||
+					!isIdentifier(p.name) ||
+					!isObjectLiteralExpression(p.initializer)
+				)
+					continue;
+				const next = nested.get(p.name.text);
+				if (!next) continue;
+				if (next.arguments.length === 1)
+					project(p.initializer, next.expression);
+				else projectEntries(p.initializer, next);
+			}
+		}
+		// Unwrap a local optional adapter only when it forwards the argument
+		// and rest tuple unchanged. A second statement that logs even part of
+		// the payload invalidates this edge.
+		function adapter(c: CallExpression) {
+			if (!isCallExpression(c.expression)) return c.expression;
+			const outer = c.expression,
+				wrapper = local(outer.expression),
+				arrow = body(outer.expression);
+			if (
+				!wrapper ||
+				wrapper.parameters.length !== 1 ||
+				outer.arguments.length !== 1 ||
+				!arrow ||
+				!isArrowFunction(arrow) ||
+				!isBlock(arrow.body) ||
+				arrow.body.statements.length !== 2 ||
+				arrow.parameters.length !== 2
+			)
+				return;
+			const [arg, rest] = arrow.parameters;
+			const [guard, ret] = arrow.body.statements;
+			if (
+				!arg ||
+				arg.initializer ||
+				!rest?.dotDotDotToken ||
+				!guard ||
+				!isIfStatement(guard) ||
+				guard.elseStatement ||
+				!isReturnStatement(guard.thenStatement) ||
+				!isBinaryExpression(guard.expression) ||
+				guard.expression.operatorToken.kind !==
+					SyntaxKind.EqualsEqualsEqualsToken ||
+				!matches(guard.expression.left, arg)
+			)
+				return;
+			const missing = guard.expression.right;
+			if (
+				!isIdentifier(missing) ||
+				missing.text !== 'undefined' ||
+				(guard.thenStatement.expression &&
+					(!isIdentifier(guard.thenStatement.expression) ||
+						guard.thenStatement.expression.text !== 'undefined'))
+			)
+				return;
+			if (
+				!ret ||
+				!isReturnStatement(ret) ||
+				!ret.expression ||
+				!isCallExpression(ret.expression) ||
+				!matches(ret.expression.expression, wrapper.parameters[0])
+			)
+				return;
+			const a = ret.expression.arguments;
+			if (
+				a.length === 2 &&
+				matches(a[0], arg) &&
+				a[1] &&
+				isSpreadElement(a[1]) &&
+				matches(a[1].expression, rest)
+			)
+				return outer.arguments[0];
+		}
+		function projectEntries(
+			obj: ObjectLiteralExpression,
+			next: CallExpression
+		) {
+			const callee = adapter(next);
+			if (!callee || next.arguments.length !== 2 || !next.arguments[1])
+				return;
+			const fn = local(callee),
+				ret = body(callee);
+			if (fn && usesArguments(fn)) return;
+			if (
+				!fn ||
+				fn.parameters.length !== 2 ||
+				!ret ||
+				!(isCallExpression(ret) || isNewExpression(ret)) ||
+				ret.arguments?.length !== 1
+			)
+				return;
+			const map = ret.arguments[0];
+			if (
+				matches(ret.expression, fn.parameters[0]) ||
+				matches(ret.expression, fn.parameters[1])
+			)
+				return;
+			if (
+				!isIdentifier(ret.expression) &&
+				!(
+					isPropertyAccessExpression(ret.expression) &&
+					namespace(ret.expression.expression)
+				)
+			)
+				return;
+			if (
+				!map ||
+				!isCallExpression(map) ||
+				map.arguments.length !== 1 ||
+				!isPropertyAccessExpression(map.expression) ||
+				map.expression.name.text !== 'map' ||
+				!intrinsic(map, /^Array$/)
+			)
+				return;
+			const entries = map.expression.expression;
+			if (
+				!isCallExpression(entries) ||
+				entries.arguments.length !== 1 ||
+				!matches(entries.arguments[0], fn.parameters[0])
+			)
+				return;
+			if (!native(entries, /^ObjectConstructor$/, 'entries')) {
+				const getter = local(entries.expression),
+					out = body(entries.expression);
+				if (
+					!getter ||
+					getter.parameters.length !== 1 ||
+					!out ||
+					!isCallExpression(out) ||
+					!native(out, /^ObjectConstructor$/, 'entries') ||
+					!matches(out.arguments[0], getter.parameters[0])
+				)
+					return;
+			}
+			const cb = map.arguments[0];
+			if (!cb || !isArrowFunction(cb) || cb.parameters.length !== 1)
+				return;
+			const pair = cb.parameters[0]!;
+			if (
+				pair.initializer ||
+				!isArrayBindingPattern(pair.name) ||
+				pair.name.elements.length !== 2
+			)
+				return;
+			const [key, value] = pair.name.elements;
+			if (
+				!key ||
+				!value ||
+				!isBindingElement(key) ||
+				!isBindingElement(value) ||
+				key.initializer ||
+				value.initializer ||
+				value.dotDotDotToken ||
+				!key.name ||
+				!value.name ||
+				!isIdentifier(key.name) ||
+				!isIdentifier(value.name)
+			)
+				return;
+			const row = unwrap(cb.body);
+			if (
+				!isArrayLiteralExpression(row) ||
+				row.elements.length !== 2 ||
+				!matches(row.elements[0], key)
+			)
+				return;
+			const result = row.elements[1];
+			if (
+				!result ||
+				!isCallExpression(result) ||
+				!matches(result.expression, fn.parameters[1]) ||
+				result.arguments.length !== 1 ||
+				!matches(result.arguments[0], value)
+			)
+				return;
+			for (const p of obj.properties)
+				if (
+					isPropertyAssignment(p) &&
+					isObjectLiteralExpression(p.initializer)
+				)
+					project(p.initializer, next.arguments[1]);
+		}
+		project(data.initializer, consumer.expression);
+	}
+	if (remix)
+		for (const id of ids)
+			if (
+				id.text === 'stringify' &&
+				isPropertyAccessExpression(id.parent) &&
+				id.parent.name === id &&
+				isCallExpression(id.parent.parent)
+			)
+				parsedProjection(id.parent.parent);
 	// React.memo forwards props to the component and both inputs of
 	// its comparator. An escaped wrapper exposes both callbacks, so
 	// require every reference to supply an understood JSX invocation.
@@ -5945,7 +6587,7 @@ export function recordGraph(
 					p.name.text in Object.prototype ||
 					!(
 						isNumericLiteral(p.initializer) ||
-						isStringLiteral(p.initializer) ||
+						isStringLiteral(unwrap(p.initializer)) ||
 						p.initializer.kind === SyntaxKind.FalseKeyword ||
 						p.initializer.kind === SyntaxKind.TrueKeyword
 					)

@@ -9895,3 +9895,239 @@ export const result=render(['first',{chapterHeading:'second'},...links${mode ===
 			);
 	}
 });
+test('a parsed payload can shorten only keys discarded by a local record constructor', async () => {
+	const file = join(dir, 'roundtrip.ts'),
+		types = join(dir, 'node_modules', 'immutable', 'index.d.ts');
+	mkdirSync(join(dir, 'node_modules', 'immutable'), { recursive: true });
+	writeFileSync(
+		types,
+		'export function Record<T>(defaults: Partial<T>):(input:Partial<T>)=>T;'
+	);
+	const src = join(dir, 'raw.ts');
+	for (const mode of [
+		'local',
+		'foreign',
+		'escape',
+		'more',
+		'replace',
+		'mutation',
+		'public',
+	]) {
+		writeFileSync(
+			src,
+			`
+ export const data={message:{ignoredMetadata:'test' as const,actual:'ok',a:'occupied'},items:{first:{ignoredDetails:'extra',name:'one'}}};
+ export default data;
+ `
+		);
+		writeFileSync(
+			file,
+			`
+ import * as I from 'immutable';
+ import input from './raw.js';
+ type Wire={message:{ignoredMetadata:string;actual:string;a:string};items:Record<string,{ignoredDetails:string;name:string}>};
+ const Message=I.Record<Wire['message']>({a:'',actual:''});
+ const Item=I.Record<Wire['items'][string]>({name:''});
+ const DocumentRecord=I.Record<any>({message:null,items:null});
+ const load=(text:string):Wire=>{text=text.replace(/\\bNULL\\b/g,'null');return JSON.parse(text)};
+ function record(m:Wire['message']){${mode === 'escape' ? 'JSON.stringify(m);' : ''}return Message({...m})}
+ function item(m:Wire['items'][string]){return Item({...m})}
+ function pairs<T>(v:Record<string,T>){return Object.entries(v)}
+ function lift<T,U>(v:Record<string,T>,f:(x:T)=>U){return new Map(pairs(v).map(([k,v])=>[k,f(v)] as const))}
+ function maybe<T,O,P extends unknown[]>(f:(v:T,...p:P)=>O){
+ return (v:T|undefined,...p:P)=>{if(v===undefined)return undefined;return f(v,...p)}}
+ function build(s:Wire){return DocumentRecord({...s,message:record(s.message),items:maybe(lift)(s.items,item)})}
+ ${mode === 'mutation' ? 'input.message.ignoredMetadata="test";' : mode === 'more' ? 'export const json=JSON.stringify(input);' : mode === 'public' ? 'export {input};' : ''}
+ export const result=build(${mode === 'foreign' ? 'JSON.parse' : mode === 'replace' ? 'JSON.parse' : 'load'}(JSON.stringify(input)${mode === 'foreign' ? ',(key,value)=>value' : mode === 'replace' ? '.replace("ignoredDetails","name")' : ''}));
+ `
+		);
+		await compile([file, src, types], config, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/raw.js'), 'utf8');
+		if (mode === 'local')
+			assert.doesNotMatch(js, /ignoredMetadata:|ignoredDetails:/, js);
+		else if (mode === 'escape') assert.match(js, /ignoredMetadata:/, js);
+		else {
+			assert.match(js, /ignoredMetadata:/, js);
+			assert.match(js, /ignoredDetails:/, js);
+		}
+		const data = (x: string) =>
+			'data:text/javascript;base64,' + Buffer.from(x).toString('base64');
+		const code = readFileSync(join(dir, 'modules/roundtrip.js'), 'utf8')
+			.replace('./raw.js', data(js))
+			.replace(/^import .*from ["']immutable.*$/gm, '');
+		const mod = await import(
+			data(
+				'const I={Record:defaults=>input=>Object.fromEntries(Object.keys(defaults).map(k=>[k,input[k]]))};' +
+					code
+			)
+		);
+		assert.deepEqual(mod.result.message, { actual: 'ok', a: 'occupied' });
+		assert.deepEqual(mod.result.items.get('first'), { name: 'one' });
+	}
+});
+test('method factory aliases can flow through private ReturnType projections', async () => {
+	const api = join(dir, 'service.ts'),
+		file = join(dir, 'wrapper.ts');
+	for (const mode of [
+		'private',
+		'observe',
+		'receiver',
+		'alternative',
+		'public',
+		'erased',
+	]) {
+		writeFileSync(
+			api,
+			`
+export function service(prefix:string){
+ return { async loadSummary(){return ${mode === 'receiver' ? 'Object.keys(this).join(",")' : 'prefix+"!"'}},async loadEntry(key:string){return prefix+key} }
+}
+`
+		);
+		writeFileSync(
+			file,
+			`
+import {service} from './service.js';
+type Reader=ReturnType<typeof service>;
+function inspect(api:Reader){return [api.loadSummary(),api.loadEntry("k")]}
+function run(state:{readonly reader?:Reader}){
+ const identity=()=>state.reader??"";
+ if(!identity()||!state.reader)return [];
+ ${mode === 'observe' ? 'return [state.reader.loadEntry.name]' : mode === 'erased' ? 'const x:any=state.reader;return [x.loadEntry("k")];' : ''}
+ return inspect(state.reader!);
+}
+const one=service("!");
+${mode === 'public' ? 'export {one}' : ''}
+export const result=run({get reader(){return ${mode === 'alternative' ? 'true as boolean?one:JSON.parse("{}") as Reader' : 'one'}}});
+`
+		);
+		await compile([api, file], config, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/service.js'), 'utf8');
+		const data = (text: string) =>
+			'data:text/javascript;base64,' +
+			Buffer.from(text).toString('base64');
+		const mod = await import(
+			data(
+				readFileSync(join(dir, 'modules/wrapper.js'), 'utf8').replace(
+					'./service.js',
+					data(js)
+				)
+			)
+		);
+		const values = await Promise.all(mod.result);
+		if (mode === 'private')
+			assert.doesNotMatch(js, /loadSummary\(|loadEntry\(/, js);
+		if (mode === 'public') assert.equal(await mod.one.loadEntry('x'), '!x');
+		if (mode === 'alternative') assert.match(js, /loadEntry\(/, js);
+		assert.deepEqual(
+			values,
+			mode === 'observe'
+				? ['loadEntry']
+				: mode === 'erased'
+					? ['!k']
+					: mode === 'receiver'
+						? ['loadSummary,loadEntry', '!k']
+						: ['!!', '!k'],
+			js
+		);
+	}
+});
+test('route component inputs reserve framework props without publishing private JSX overrides', async () => {
+	const types = join(dir, 'def.d.ts'),
+		file = join(dir, 'first.tsx'),
+		lib = join(dir, 'second.tsx'),
+		cfg = join(dir, 'def-config.json');
+	writeFileSync(
+		cfg,
+		JSON.stringify({
+			compilerOptions: {
+				module: 'preserve',
+				jsx: 'react-jsx',
+				types: [],
+			},
+		})
+	);
+	writeFileSync(
+		types,
+		"declare module 'react/jsx-runtime'{export const jsx:any;}"
+	);
+	for (const mode of ['local', 'reflect', 'late', 'dynamic', 'public']) {
+		writeFileSync(
+			lib,
+			`
+interface Fields { readonly destination?:string; readonly underlineClass?:string; readonly params?:{slug:string};}
+${mode === 'late' ? 'export' : 'export default'} function Child({ destination, ...rest }:Fields){
+ return ${mode === 'reflect' ? 'JSON.stringify(rest)' : "String(destination??'')+(rest.underlineClass??'')+(rest.params?.slug??'')"};
+}
+${mode === 'late' ? 'export default Child;' : ''}
+`
+		);
+		writeFileSync(
+			file,
+			`
+import Child from './second.js';
+function Wrapper({...props}:{destination?:string}){return <Child {...{underlineClass:"!",...props}}/>}
+export function render(){return <Wrapper destination="hello"/>}
+${mode === 'dynamic' ? 'export const read=()=>import("./second.js");' : mode === 'public' ? 'export const exposed=Child;' : ''}
+`
+		);
+		await compile([file, lib, types], cfg, dir, 'remix');
+		const read = (s: string) =>
+			readFileSync(join(dir, 'modules/' + s + '.js'), 'utf8');
+		const data = (s: string) =>
+			'data:text/javascript;base64,' + Buffer.from(s).toString('base64');
+		const js = read('first')
+			.replace('./second.js', data(read('second')))
+			.replace(/^import .*from ["']react.*$/gm, '');
+		const mod = await import(data('const _jsx=(f,p)=>f(p);' + js));
+		if (mode === 'local' || mode === 'late')
+			assert.doesNotMatch(js, /underlineClass: "!"/, js);
+		assert.equal(
+			mod.render(),
+			mode === 'reflect' ? '{"underlineClass":"!"}' : 'hello!',
+			js
+		);
+		const service = await import(data(read('second')));
+		assert.equal(
+			service.default({ params: { slug: 'link' } }),
+			mode === 'reflect' ? '{"params":{"slug":"link"}}' : 'link',
+			js
+		);
+		if (mode === 'public' || mode === 'dynamic')
+			assert.equal(
+				service.default({ underlineClass: 'direct' }),
+				'direct',
+				js
+			);
+	}
+});
+test('typed imperative dependency lists preserve private nested row identity', async () => {
+	const path = join(dir, 'nested.ts'),
+		types = join(dir, 'react.d.ts');
+	writeFileSync(
+		types,
+		"declare module 'react'{export function useImperativeHandle(ref:object,create:()=>unknown,deps:unknown[]):void}"
+	);
+	writeFileSync(
+		path,
+		`
+import {useImperativeHandle as send} from 'react';
+interface Row {lengthInMetres:number}
+interface Result {publicLength:number}
+const rows:Row[]=[{lengthInMetres:42}];
+export const out={};
+send(out,():Result=>({publicLength:rows[0]!.lengthInMetres}),[rows]);
+`
+	);
+	await compile([path, types], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/nested.js'), 'utf8');
+	assert.doesNotMatch(js, /lengthInMetres/, js);
+	const mod = await import(
+		'data:text/javascript;base64,' +
+			Buffer.from(
+				'const send=(ref,create)=>ref.current=create();' +
+					js.replace(/import[^;]+;/g, '')
+			).toString('base64')
+	);
+	assert.equal(mod.out.current.publicLength, 42, js);
+});

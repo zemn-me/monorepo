@@ -1300,6 +1300,7 @@ export function typedFields(
 			for (const p of row.properties) {
 				if (
 					(!isPropertyAssignment(p) &&
+						!isMethodDeclaration(p) &&
 						!isShorthandPropertyAssignment(p)) ||
 					!(isIdentifier(p.name) || isStringLiteral(p.name))
 				)
@@ -1441,6 +1442,7 @@ export function typedFields(
 	}
 	const propSpreads: Identifier[] = [];
 	const literalTags = new Set<Identifier>();
+	const tables: ObjectLiteralExpression[] = [];
 	function discover(node: Node): void {
 		if (isJsxSpreadAttribute(node) && isIdentifier(node.expression))
 			propSpreads.push(node.expression);
@@ -1485,6 +1487,12 @@ export function typedFields(
 			node.properties.some(isSpreadAssignment)
 		)
 			copies.push(node);
+		if (
+			isObjectLiteralExpression(node) &&
+			isReturnStatement(node.parent) &&
+			node.properties.some(isMethodDeclaration)
+		)
+			tables.push(node);
 		const rows = tableRows(node);
 		if (rows) seed(rows);
 		node.forEachChild(discover);
@@ -1859,12 +1867,15 @@ export function typedFields(
 			continue;
 		}
 		if (hook !== 'useState') {
-			const deps = call.arguments[1];
+			const slot = hook === 'useImperativeHandle' ? 2 : 1;
+			const deps = call.arguments[slot];
 			if (
-				hook !== 'useRef' &&
+				/^use(Memo|Callback|Effect|LayoutEffect|InsertionEffect|ImperativeHandle)$/.test(
+					hook
+				) &&
 				deps &&
 				isArrayLiteralExpression(deps) &&
-				call.arguments.length === 2 &&
+				call.arguments.length === slot + 1 &&
 				!call.arguments.some(isSpreadElement)
 			)
 				identityInputs.add(deps);
@@ -2185,6 +2196,74 @@ export function typedFields(
 	// return type may have collapsed identical literal types, so visit all
 	// return statements, including the branches supplying the original rows.
 	const inferredReturns = new Map<Node, Set<ObjectLiteralExpression>>();
+	// A ReturnType query preserves the original method declarations even
+	// through optional getters. Seed a single implementation, and let the
+	// ordinary alias checks reject alternate producers and name inspection.
+	function methods(row: ObjectLiteralExpression) {
+		const ret = row.parent,
+			fn = ret.parent.parent;
+		if (
+			!isReturnStatement(ret) ||
+			!isFunctionDeclaration(fn) ||
+			!fn.name ||
+			fn.type ||
+			fn.body !== ret.parent ||
+			fn.asteriskToken ||
+			fn.typeParameters?.length ||
+			fn.modifiers?.some(m => m.kind !== SyntaxKind.ExportKeyword) ||
+			!row.properties.length ||
+			!row.properties.every(
+				p => isMethodDeclaration(p) && isIdentifier(p.name) && !!p.body
+			)
+		)
+			return;
+		const src = fn.getSourceFile();
+		if (
+			opaqueExport(src, fn.name.text) ||
+			routeExport(fn.name.text, checker, fn) ||
+			(fn.modifiers?.length && !consumed.get(src)?.has(fn.name.text))
+		)
+			return;
+		function unsafe(n: Node): boolean {
+			if (
+				n.kind === SyntaxKind.ThisKeyword ||
+				n.kind === SyntaxKind.SuperKeyword ||
+				(isIdentifier(n) && n.text === 'eval')
+			)
+				return true;
+			return !!n.forEachChild(c => unsafe(c) || undefined);
+		}
+		function alternate(n: Node): boolean {
+			if (isFunctionLikeDeclaration(n)) return false;
+			if (isReturnStatement(n)) return n !== ret;
+			return !!n.forEachChild(c => alternate(c) || undefined);
+		}
+		if (unsafe(row) || alternate(fn.body)) return;
+		let query = false,
+			called = false;
+		for (const id of refs.get(fn.name.text) ?? []) {
+			let sym = checker.getSymbolAtLocation(id);
+			if (sym && sym.flags & SymbolFlags.Alias)
+				sym = checker.getAliasedSymbol(sym);
+			if (
+				id === fn.name ||
+				!sym?.declarations?.some(d => d.resolve() === fn)
+			)
+				continue;
+			const use = id.parent;
+			if (isImportSpecifier(use) && !use.propertyName) continue;
+			if (use.kind === SyntaxKind.TypeQuery) query = true;
+			else if (isCallExpression(use) && use.expression === id)
+				called = true;
+			else return;
+		}
+		if (!query || !called) return;
+		seed([row]);
+		owners.add(checker.getTypeAtLocation(row));
+		inferredReturns.set(fn, new Set([row]));
+	}
+
+	for (const row of tables) methods(row);
 	function returnedRows(
 		root: Node,
 		projection?: ObjectLiteralExpression,
@@ -3138,6 +3217,19 @@ export function typedFields(
 	const calledFactoryFields = new Map<Node, Node>();
 	const seen = new Set<Type>();
 
+	// The ref receives the factory result. React compares dependency
+	// entries by identity, but the result can be inspected by the caller
+	// even when its declared interface hides the object literal.
+	for (const [call, hook] of hookCalls) {
+		if (hook !== 'useImperativeHandle') continue;
+		const create = call.arguments[1];
+		if (!create) continue;
+		for (const signature of checker.getSignaturesOfType(
+			checker.getTypeAtLocation(create),
+			SignatureKind.Call
+		))
+			protect(checker.getReturnTypeOfSignature(signature), true);
+	}
 	function protect(type: Type, deep = false) {
 		if (!deep) observedKeys.add(type);
 		if (deep) {
@@ -6855,6 +6947,7 @@ export function typedFields(
 	function canReadName(site: Key) {
 		const p = site.parent;
 		if (
+			isMethodDeclaration(p) ||
 			isMethodSignatureDeclaration(p) ||
 			isPropertySignatureDeclaration(p) ||
 			isPropertyAssignment(p) ||
@@ -6874,6 +6967,7 @@ export function typedFields(
 	}
 	function infersName(site: Key) {
 		const p = site.parent;
+		if (isMethodDeclaration(p)) return true;
 		if (!isPropertyAssignment(p)) return false;
 		let v = p.initializer;
 		while (
