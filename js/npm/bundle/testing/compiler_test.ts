@@ -4559,3 +4559,62 @@ export const result=[show({current}),read(state)];
 		assert.deepEqual(mod.result, [foreign ? 21 : 42, 42]);
 	}
 });
+
+test('receiver-free factory methods separate observed names from data stored in a Map', async () => {
+	const path = join(dir, 'local-method.ts');
+	for (const key of ['name', 'this', 'opaque', 'none']) {
+		writeFileSync(
+			path,
+			`
+function open(){return {remainingCount:3,readCount(){return ${key === 'this' ? 'this.remainingCount' : '3'}}}}
+const cache=new Map<string,ReturnType<typeof open>>();
+cache.set('key',open());
+const row=cache.get('key') ?? open();
+cache.set('key',row);for(const item of cache.values())item.readCount();for(const [k,v] of cache) if(k.length) v.readCount();
+export const result=[row.readCount(),row.remainingCount,${key === 'name' ? 'row.readCount.name' : key === 'opaque' ? 'Object.keys(row).join()' : 'null'}];
+`
+		);
+		await compile([path], config, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/local-method.js'), 'utf8');
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.deepEqual(mod.result, [
+			3,
+			3,
+			key === 'name'
+				? 'readCount'
+				: key === 'opaque'
+					? 'remainingCount,readCount'
+					: null,
+		]);
+		if (key === 'none' || key === 'name')
+			assert.equal(js.includes('.remainingCount'), false);
+		if (key === 'none') assert.equal(js.includes('.readCount'), false);
+	}
+});
+
+test('native Map iterators preserve serialized keys independently from private values', async () => {
+	const path = join(dir, 'map-entry.ts');
+	writeFileSync(
+		path,
+		`
+function run(){
+const cache=new Map<{preservedName:string},{remainingCount:number}>();
+cache.set({preservedName:'test'},{remainingCount:3});
+const result:(number|string)[]=[];
+for(const [k,v] of cache) result.push(JSON.stringify(k),v.remainingCount);
+for(const [k,v] of cache.entries()) result.push(k.preservedName,v.remainingCount);
+return result;
+}
+export const result=run();
+`
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/map-entry.js'), 'utf8');
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.deepEqual(mod.result, ['{"preservedName":"test"}', 3, 'test', 3]);
+	assert.equal(js.includes('remainingCount'), false);
+});

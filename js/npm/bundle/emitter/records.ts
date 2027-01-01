@@ -927,6 +927,10 @@ export function recordGraph(
 		}
 		return g;
 	}
+	function mapEntry(pair: Group, map: Group) {
+		member(pair, 0).join(member(map, mapKey));
+		member(pair, 1).join(member(map, mapValue));
+	}
 	function collection(expr: Node) {
 		const array = new Group();
 		inputs.push([array, expr]);
@@ -1109,9 +1113,24 @@ export function recordGraph(
 		) {
 			const decl = node.initializer.declarations[0];
 			if (decl && (isIdentifier(decl.name) || pattern(decl.name))) {
-				bind(decl, decl.name).join(
-					element(collection(node.expression))
-				);
+				const item = bind(decl, decl.name);
+				const source = collection(node.expression);
+				// Direct Map iteration yields [key,value], not a homogeneous
+				// array. Keep both element layouts distinct through destructuring.
+				const symbol = checker
+					.getTypeAtLocation(node.expression)
+					.getSymbol();
+				if (
+					symbol &&
+					/^(Readonly)?Map$/.test(symbol.name) &&
+					symbol.declarations?.some(d =>
+						/lib\..*\.d\.ts$/.test(
+							d.resolve()?.getSourceFile().fileName ?? ''
+						)
+					)
+				)
+					mapEntry(item, source);
+				else item.join(element(source));
 			}
 		}
 		if (
@@ -1139,7 +1158,9 @@ export function recordGraph(
 			const { name, expression } = node.expression;
 			const callback = node.arguments[0];
 			if (
-				/^(get|set|delete|has|clear|values|keys)$/.test(name.text) &&
+				/^(get|set|delete|has|clear|values|keys|entries)$/.test(
+					name.text
+				) &&
 				intrinsic(node, /^(WeakMap|Map|ReadonlyMap)$/)
 			) {
 				const map = collection(expression);
@@ -1156,6 +1177,8 @@ export function recordGraph(
 					element(slot(node)).join(value);
 				else if (name.text === 'keys')
 					element(slot(node)).join(member(map, mapKey));
+				else if (name.text === 'entries')
+					mapEntry(element(slot(node)), map);
 			}
 			if (
 				/^(add|has|delete|clear|keys|values)$/.test(name.text) &&
