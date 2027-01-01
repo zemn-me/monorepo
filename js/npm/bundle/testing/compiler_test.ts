@@ -3545,3 +3545,37 @@ test('default initializers project individual fields and retain serialized value
 		[8, '{"wireValue":7}'],
 	]);
 });
+
+test('awaited local records keep promise and fulfillment layouts separate', async () => {
+	const path = join(dir, 'settled.ts');
+	writeFileSync(
+		path,
+		`
+ async function load(){return {resolvedValue:4,wire:{publicValue:3}}}
+ const loadOther=async()=>({differentValue:5});
+ async function escape(){return {publicResult:8}}
+ async function assimilate(){return {then(resolve:(n:number)=>void){resolve(7)}}}
+ async function run(){
+ const row=await load();
+ const alternate=await loadOther();
+ const external=await escape();
+ return [row.resolvedValue,JSON.stringify(row.wire),alternate.differentValue,external.publicResult,await escape().then(x=>JSON.stringify(x)),await assimilate()];
+ }
+ export const result=run();
+ `
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/settled.js'), 'utf8');
+	assert.doesNotMatch(js, /\.(resolvedValue|differentValue)/);
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.deepEqual(await mod.result, [
+		4,
+		'{"publicValue":3}',
+		5,
+		8,
+		'{"publicResult":8}',
+		7,
+	]);
+});

@@ -608,7 +608,8 @@ export function recordNames(
 	}
 	const slots = new Map<Node, Group>();
 	const functions = new Map<Node, Signature>();
-	const asynchronous = new Set<Node>();
+	const asynchronous = new Map<Node, Node[]>();
+	const fulfillment = new Map<Node, Node[]>();
 	const ids: Identifier[] = [];
 	const calls: CallExpression[] = [];
 	const inputs: [Group, Node | undefined][] = [];
@@ -1075,7 +1076,16 @@ export function recordNames(
 					bindings.add(binding.name.text);
 				// The arguments are ordinary values. Do not conflate the
 				// returned Promise with the records resolved through it.
-				if (asyncFunction) asynchronous.add(node);
+				if (asyncFunction) {
+					const results: Node[] = [];
+					asynchronous.set(node, results);
+					fulfillment.set(binding, results);
+					if (
+						isArrowFunction(node) &&
+						node.body.kind !== SyntaxKind.Block
+					)
+						results.push(node.body);
+				}
 				const result = slot(node);
 				const params = node.parameters.map(p => {
 					const group = bind(p, p.name);
@@ -1099,9 +1109,14 @@ export function recordNames(
 					}
 			}
 		}
-		if (owner && !asynchronous.has(owner) && isReturnStatement(node)) {
-			const result = slots.get(owner);
-			if (result) inputs.push([result, node.expression]);
+		if (owner && isReturnStatement(node)) {
+			const results = asynchronous.get(owner);
+			if (results) {
+				if (node.expression) results.push(node.expression);
+			} else {
+				const result = slots.get(owner);
+				if (result) inputs.push([result, node.expression]);
+			}
 		}
 		node.forEachChild(child => visit(child, source, owner));
 	}
@@ -1697,6 +1712,54 @@ export function recordNames(
 			result.root.open = true;
 		}
 	}
+	// JavaScript resolves thenables before exposing a fulfillment value.
+	// Link fresh records only when resolution cannot call user code and
+	// every call immediately awaits its promise. A promise handed to any
+	// other consumer may expose the record independently.
+	const bounded: [Group, string[]][] = [];
+	const awaited = new Map<Node, Node[]>();
+	for (const [id, decl] of targets) {
+		if (!fulfillment.has(decl)) continue;
+		const call = id.parent;
+		if (
+			!isCallExpression(call) ||
+			call.expression !== id ||
+			receiverOf(call).parent.kind !== SyntaxKind.AwaitExpression
+		) {
+			fulfillment.delete(decl);
+			continue;
+		}
+		const sites = awaited.get(decl) ?? [];
+		sites.push(receiverOf(call).parent);
+		awaited.set(decl, sites);
+	}
+	for (const [decl, sites] of awaited) {
+		const results = fulfillment.get(decl);
+		if (!results?.length || functions.get(decl)!.result.root.open) continue;
+		const literals = results.map(unwrap);
+		if (
+			!literals.every(
+				obj =>
+					isObjectLiteralExpression(obj) &&
+					slots.has(obj) &&
+					obj.properties.every(
+						prop =>
+							!isSpreadAssignment(prop) &&
+							'name' in prop &&
+							prop.name &&
+							(isIdentifier(prop.name) ||
+								isStringLiteral(prop.name) ||
+								isNumericLiteral(prop.name)) &&
+							prop.name.text !== 'then'
+					)
+			)
+		)
+			continue;
+		const value = new Group();
+		bounded.push([value, ['then']]);
+		for (const literal of literals) inputs.push([value, literal]);
+		for (const site of sites) uses.set(site, value);
+	}
 	// The signature nominates a possible implementation. Validate the
 	// actual value flow after destructuring, spreads and aliases settle.
 	const dispatch = new Map<Group, Node>();
@@ -1868,7 +1931,6 @@ export function recordNames(
 		}
 		return undefined;
 	}
-	const bounded: [Group, string[]][] = [];
 	// A dot call can reach the same implementation as a destructured
 	// binding. Resolve candidate signatures once and confirm their receiver
 	// after aliases and property writes converge.
