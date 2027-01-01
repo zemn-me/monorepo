@@ -638,6 +638,30 @@ export function importedMembers(sources: SourceFile[], checker: Checker) {
 	// A static namespace read observes only the selected export. Do not
 	// release that member itself. A method call could expose the whole
 	// namespace as its receiver, as could a dynamic key or a forwarded alias.
+	function ignoresReceiver(name: Node) {
+		let sym = checker.getSymbolAtLocation(name);
+		if (sym && sym.flags & SymbolFlags.Alias)
+			sym = checker.getAliasedSymbol(sym);
+		const defs = sym?.declarations;
+		const fn = defs?.length === 1 && defs[0]?.resolve();
+		// Check the declaration, including parameter defaults and nested
+		// arrows. A callable with just the same signature is not sufficient.
+		if (
+			!fn ||
+			!isFunctionDeclaration(fn) ||
+			!fn.body ||
+			!sources.includes(fn.getSourceFile())
+		)
+			return false;
+		function observes(n: Node): boolean {
+			return (
+				n.kind === SyntaxKind.ThisKeyword ||
+				(isIdentifier(n) && n.text === 'eval') ||
+				!!n.forEachChild(c => observes(c) || undefined)
+			);
+		}
+		return !observes(fn);
+	}
 	const selections = new Map<SourceFile, Set<string>>();
 	for (const [target, imports] of namespaces) {
 		const names = consumed.get(target);
@@ -658,7 +682,8 @@ export function importedMembers(sources: SourceFile[], checker: Checker) {
 						p.parent.kind !== SyntaxKind.TaggedTemplateExpression &&
 						!(
 							isCallExpression(p.parent) &&
-							p.parent.expression === p
+							p.parent.expression === p &&
+							!ignoresReceiver(p.name)
 						)
 					)
 						used.add(p.name.text);

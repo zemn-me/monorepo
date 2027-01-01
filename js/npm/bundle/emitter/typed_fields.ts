@@ -28,6 +28,7 @@ import {
 	isIntersectionTypeNode,
 	isJsxAttribute,
 	isJsxClosingElement,
+	isJsxElement,
 	isJsxExpression,
 	isJsxOpeningElement,
 	isJsxSelfClosingElement,
@@ -158,7 +159,7 @@ export function typedFields(
 	const identityInputs = new Set<Node>();
 	const stateRows = new Map<Node, Type>();
 	const boundaries: Node[] = [];
-	const namedLazy = new Set<Node>();
+	const namedLazy = new Map<Node, Map<Node, Node>>();
 	const lazyBindings = new Map<Node, Node>();
 	const lazyNames = new Map<Node, Set<string>>();
 	const refs = new Map<string, Identifier[]>();
@@ -506,7 +507,7 @@ export function typedFields(
 				members &&
 				[...members.values()].every(fn => local.has(fn.getSourceFile()))
 			) {
-				namedLazy.add(shape);
+				namedLazy.set(shape, members);
 				for (const [binding, fn] of members) {
 					if (
 						!isBindingElement(binding) ||
@@ -1951,6 +1952,298 @@ export function typedFields(
 				checker.isTypeAssignableTo(checker.getTypeAtLocation(item), row)
 		);
 	}
+	// Follow a deferred client loader through the router's identity-preserving
+	// Await resolution. Never change the loader keys or the component props.
+	// Only the arguments at the component's direct calls are private.
+	function onlyUses(key: Identifier, test: (id: Identifier) => boolean) {
+		let count = 0,
+			valid = true;
+		function scan(n: Node) {
+			if (!valid) return;
+			if (isIdentifier(n) && n !== key && n.text === key.text) {
+				const p = n.parent;
+				const sym = isShorthandPropertyAssignment(p)
+					? checker.getShorthandAssignmentValueSymbol(p)
+					: p.kind === SyntaxKind.ExportSpecifier
+						? checker.getExportSpecifierLocalTargetSymbol(p)
+						: checker.getSymbolAtLocation(n);
+				if (sym?.declarations?.some(d => d.resolve() === key.parent)) {
+					count++;
+					valid = test(n);
+				}
+			}
+			n.forEachChild(scan);
+		}
+		scan(key.getSourceFile());
+		return valid && count > 0;
+	}
+	function routerBinding(id: Identifier, api: string) {
+		const item = single(id);
+		if (
+			!item ||
+			!isImportSpecifier(item) ||
+			(item.propertyName ?? item.name).text !== api
+		)
+			return false;
+		const stmt = item.parent.parent.parent;
+		return (
+			isImportDeclaration(stmt) &&
+			isStringLiteral(stmt.moduleSpecifier) &&
+			/^(react-router|react-router-dom|@remix-run\/react)$/.test(
+				stmt.moduleSpecifier.text
+			)
+		);
+	}
+	function componentCalls(id: Identifier, member: string, fn: Node) {
+		const spread = id.parent;
+		if (
+			!isJsxSpreadAttribute(spread) ||
+			!isJsxSelfClosingElement(spread.parent.parent) ||
+			spread.parent.parent.attributes.properties.length !== 1
+		)
+			return false;
+		const tag = spread.parent.parent;
+		if (!isIdentifier(tag.tagName)) return false;
+		let sym = checker.getSymbolAtLocation(tag.tagName);
+		if (sym && sym.flags & SymbolFlags.Alias)
+			sym = checker.getAliasedSymbol(sym);
+		const target = sym?.declarations?.[0]?.resolve();
+		if (
+			!target ||
+			!isFunctionDeclaration(target) ||
+			!target.body ||
+			!local.has(target.getSourceFile()) ||
+			/\barguments\b/.test(target.body.getText(target.getSourceFile()))
+		)
+			return false;
+		const props = target.parameters[0]?.name;
+		if (
+			!props ||
+			!isObjectBindingPattern(props) ||
+			props.elements.some(p => p.dotDotDotToken)
+		)
+			return false;
+		const binding = props.elements.find(p => {
+			const key = p.propertyName ?? p.name;
+			return key && isIdentifier(key) && key.text === member;
+		});
+		if (
+			!binding?.name ||
+			!isIdentifier(binding.name) ||
+			binding.initializer
+		)
+			return false;
+		let calls = 0;
+		const safe = onlyUses(binding.name, ref => {
+			const p = ref.parent;
+			if (p.kind === SyntaxKind.TypeQuery || identityInputs.has(p))
+				return true;
+			if (
+				!isCallExpression(p) ||
+				p.expression !== ref ||
+				checker.getResolvedSignature(p).declaration?.resolve() !== fn
+			)
+				return false;
+			calls++;
+			return true;
+		});
+		return safe && calls > 0;
+	}
+	function resolvedByAwait(id: Identifier, member: string, fn: Node) {
+		const attr = id.parent.parent;
+		if (
+			!isJsxExpression(id.parent) ||
+			!isJsxAttribute(attr) ||
+			!isIdentifier(attr.name) ||
+			attr.name.text !== 'resolve'
+		)
+			return false;
+		const tag = attr.parent.parent;
+		if (
+			!isJsxOpeningElement(tag) ||
+			!isIdentifier(tag.tagName) ||
+			!routerBinding(tag.tagName, 'Await') ||
+			!isJsxElement(tag.parent) ||
+			tag.attributes.properties.length !== 1
+		)
+			return false;
+		const children = tag.parent.children.filter(
+			n => n.kind !== SyntaxKind.JsxText
+		);
+		const child = children[0];
+		if (
+			children.length !== 1 ||
+			!child ||
+			!isJsxExpression(child) ||
+			!child.expression ||
+			!isArrowFunction(child.expression)
+		)
+			return false;
+		const input = child.expression.parameters[0];
+		return (
+			!!input &&
+			isIdentifier(input.name) &&
+			!input.initializer &&
+			!input.dotDotDotToken &&
+			onlyUses(input.name, ref => componentCalls(ref, member, fn))
+		);
+	}
+	function fromClientLoader(id: Identifier, member: string, fn: Node) {
+		const prop = id.parent.parent;
+		if (
+			!isCallExpression(id.parent) ||
+			id.parent.expression !== id ||
+			!isPropertyAssignment(prop) ||
+			!isIdentifier(prop.name) ||
+			!isObjectLiteralExpression(prop.parent) ||
+			prop.parent.properties.length !== 1 ||
+			!isReturnStatement(prop.parent.parent)
+		)
+			return false;
+		const loader = prop.parent.parent.parent.parent;
+		if (
+			!isFunctionDeclaration(loader) ||
+			!closedMatches ||
+			loader.name?.text !== 'clientLoader' ||
+			!onlyUses(
+				loader.name,
+				ref => ref.parent.kind === SyntaxKind.TypeQuery
+			) ||
+			!loader.body ||
+			loader.body.statements.length !== 1
+		)
+			return false;
+		const src = id.getSourceFile();
+		// A cross-route reader has to explicitly select a different loader.
+		for (const source of sources)
+			for (const stmt of source.statements) {
+				if (
+					!isImportDeclaration(stmt) ||
+					!isStringLiteral(stmt.moduleSpecifier) ||
+					!/^(react-router|react-router-dom|@remix-run\/react)$/.test(
+						stmt.moduleSpecifier.text
+					)
+				)
+					continue;
+				const imports = stmt.importClause?.namedBindings;
+				if (!imports || !isNamedImports(imports)) return false;
+				for (const item of imports.elements)
+					if (
+						!item.isTypeOnly &&
+						(item.propertyName ?? item.name).text ===
+							'useRouteLoaderData' &&
+						!onlyUses(item.name, ref => {
+							const call = ref.parent;
+							if (
+								!isCallExpression(call) ||
+								call.expression !== ref ||
+								!call.arguments[0] ||
+								!isStringLiteral(call.arguments[0])
+							)
+								return false;
+							const arg = call.typeArguments?.[0];
+							if (!arg) return false;
+							const signatures = checker.getSignaturesOfType(
+								checker.getTypeAtLocation(arg),
+								SignatureKind.Call
+							);
+							const other =
+								signatures.length === 1 &&
+								signatures[0]?.declaration?.resolve();
+							return (
+								!!other &&
+								isFunctionDeclaration(other) &&
+								other.name?.text === 'loader' &&
+								other.getSourceFile() !== src
+							);
+						})
+					)
+						return false;
+			}
+		let matched = false;
+		for (const stmt of src.statements) {
+			if (!isImportDeclaration(stmt)) continue;
+			const bindings = stmt.importClause?.namedBindings;
+			if (!bindings || !isNamedImports(bindings)) continue;
+			for (const entry of bindings.elements) {
+				if (!routerBinding(entry.name, 'useLoaderData')) continue;
+				if (
+					!onlyUses(entry.name, ref => {
+						const call = ref.parent;
+						if (!isCallExpression(call) || call.expression !== ref)
+							return false;
+						const data = call.parent;
+						if (
+							!isVariableDeclaration(data) ||
+							!(data.parent.flags & NodeFlags.Const) ||
+							!isObjectBindingPattern(data.name) ||
+							data.name.elements.length !== 1
+						)
+							return false;
+						const slot = data.name.elements[0];
+						if (
+							!slot ||
+							!slot.name ||
+							!isIdentifier(slot.name) ||
+							slot.initializer ||
+							slot.dotDotDotToken
+						)
+							return false;
+						const key = slot.propertyName ?? slot.name;
+						if (
+							!isIdentifier(key) ||
+							!isIdentifier(prop.name) ||
+							key.text !== prop.name.text
+						)
+							return false;
+						matched = true;
+						return onlyUses(
+							slot.name,
+							use =>
+								use.parent.kind === SyntaxKind.TypeQuery ||
+								resolvedByAwait(use, member, fn)
+						);
+					})
+				)
+					return false;
+			}
+		}
+		return matched;
+	}
+	function lazyParameterCalls(binding: Node, fn: Node) {
+		if (
+			!isBindingElement(binding) ||
+			!binding.name ||
+			!isIdentifier(binding.name)
+		)
+			return false;
+		return onlyUses(binding.name, id => {
+			const p = id.parent;
+			if (isCallExpression(p) && p.expression === id)
+				return (
+					checker.getResolvedSignature(p).declaration?.resolve() ===
+					fn
+				);
+			if (
+				!isShorthandPropertyAssignment(p) ||
+				!isObjectLiteralExpression(p.parent) ||
+				!isReturnStatement(p.parent.parent)
+			)
+				return false;
+			const prepare = p.parent.parent.parent.parent;
+			if (
+				!isFunctionDeclaration(prepare) ||
+				!prepare.name ||
+				prepare.modifiers?.some(
+					m => m.kind === SyntaxKind.ExportKeyword
+				)
+			)
+				return false;
+			return onlyUses(prepare.name, ref =>
+				fromClientLoader(ref, id.text, fn)
+			);
+		});
+	}
 	function references(node: Node): void {
 		if (isForOfStatement(node)) keyLoop(node);
 		// Preserve signatures reachable through a module boundary, even
@@ -2022,14 +2315,24 @@ export function typedFields(
 						handleExports.has(exported)
 					)
 						continue;
+					const selectedFunctions = path && namedLazy.get(node);
+					const privateInput =
+						selectedFunctions &&
+						[...selectedFunctions].every(
+							([binding, target]) =>
+								!exported.declarations?.some(
+									d => d.resolve() === target
+								) || lazyParameterCalls(binding, target)
+						);
 					const type = checker.getTypeOfSymbol(exported);
 					protect(type, true);
 					for (const sig of checker.getSignaturesOfType(
 						type,
 						SignatureKind.Call
 					)) {
-						for (const param of sig.getParameters())
-							protect(checker.getTypeOfSymbol(param), true);
+						if (!privateInput)
+							for (const param of sig.getParameters())
+								protect(checker.getTypeOfSymbol(param), true);
 						protect(checker.getReturnTypeOfSignature(sig), true);
 					}
 				}
@@ -2821,6 +3124,7 @@ export function typedFields(
 	// React Router forwards each module's handle unchanged to useMatches.
 	// Reconstruct this edge only when the imported hook, the matches array,
 	// and the mapped handle all have a single verified consumer contract.
+	let closedMatches = false;
 	const handleViews = new Set<Node>();
 	const handleExports = new Set<TsSymbol>();
 	function routeHandleFlow() {
@@ -2860,7 +3164,10 @@ export function typedFields(
 					if (name === 'useMatches') hooks.add(spec);
 				}
 			}
-		if (!hooks.size) return;
+		if (!hooks.size) {
+			closedMatches = true;
+			return;
+		}
 		const views = new Set<Node>();
 		let view: Type | undefined;
 		function calls(id: Identifier) {
@@ -2964,6 +3271,7 @@ export function typedFields(
 				if (single(id) === hook && !calls(id)) return;
 			}
 		}
+		closedMatches = true;
 		if (!view) return;
 		const exports = new Set<TsSymbol>();
 		for (const src of sources) {

@@ -4165,12 +4165,12 @@ test('mapped entries track inferred values and protect externally read keys', as
 	writeFileSync(barrel, "export * from './map-entry.js';");
 	writeFileSync(
 		reader,
-		"import * as data from './barrel.js';export const check=data.other;import {links as table, output} from './barrel.js'; export const color=table.get('x')!.displayColor;export {output};export function links(){return [{rel:'stylesheet',href:'/style.css'}]}"
+		"import * as data from './barrel.js';export const check=data.other();import {links as table, output} from './barrel.js'; export const color=table.get('x')!.displayColor;export {output};export function links(){return [{rel:'stylesheet',href:'/style.css'}]}"
 	);
 	writeFileSync(
 		path,
 		`
- export const other=17;const data=[['x','blue']] as const;
+ export function other(){return 17}const data=[['x','blue']] as const;
  export const links=new Map(data.map(([k,v])=>[k,{displayColor:v, unusedLabel:k}] as const));
  const publicColors=new Map(data.map(([k,v])=>[k,{displayColor:v}] as const));
  export const output=[links.get('x')!.displayColor, JSON.stringify(publicColors.get('x'))];
@@ -4278,4 +4278,82 @@ test('calling a method through a namespace keeps its receiver observable', async
 		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
 	);
 	assert.deepEqual(mod.result, [42, '{"stableAttribute":42}']);
+});
+
+test('deferred client loader methods adopt typed inputs only with closed component calls', async () => {
+	const path = join(dir, 'loader-screen.tsx'),
+		child = join(dir, 'loader-child.tsx'),
+		helper = join(dir, 'loader-helper.ts'),
+		router = join(dir, 'loader-router.d.ts'),
+		cfg = join(dir, 'loader-config.json');
+	writeFileSync(
+		cfg,
+		JSON.stringify({
+			compilerOptions: { module: 'preserve', jsx: 'react', types: [] },
+		})
+	);
+	writeFileSync(
+		router,
+		`
+ declare const React:any;
+ declare module 'react-router'{
+ export function useLoaderData<T extends (...args:any[])=>any>():ReturnType<T>;
+ export function Await(props:{resolve:Promise<unknown>,children?:any}):any;
+ }
+ `
+	);
+	writeFileSync(
+		helper,
+		`
+ export function measure(options:{horizontalDistance:number}){return options.horizontalDistance}
+ `
+	);
+	writeFileSync(
+		path,
+		`
+ import {Await,useLoaderData} from 'react-router';
+ import {Panel} from './loader-child.js';
+ async function prepare(){
+ const [{measure}]=await Promise.all([import('./loader-helper.js')]);
+ return {measure};
+ }
+ export function clientLoader(){return {ready:prepare()}}
+ export default function Page(){
+ const {ready}=useLoaderData<typeof clientLoader>();
+ return <Await resolve={ready}>{(tools:Awaited<typeof ready>)=><Panel {...tools}/>}</Await>;
+ }
+ `
+	);
+	for (const escaped of [false, true]) {
+		writeFileSync(
+			child,
+			`
+ export let forwarded:unknown;
+ export function Panel({measure}:{measure:typeof import('./loader-helper.js').measure}){
+ ${escaped ? 'forwarded=measure;' : ''}
+ return measure({horizontalDistance:12});
+ }
+ `
+		);
+		await compile([path, child, helper, router], cfg, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/loader-helper.js'), 'utf8');
+		const consumer = readFileSync(
+			join(dir, 'modules/loader-child.js'),
+			'utf8'
+		);
+		assert.equal(js.includes('.horizontalDistance'), escaped);
+		const load = (src: string) =>
+			import(
+				'data:text/javascript;base64,' +
+					Buffer.from(src).toString('base64')
+			);
+		const { Panel } = await load(consumer);
+		const { measure } = await load(js);
+		assert.equal(Panel({ measure }), 12);
+		if (escaped)
+			assert.equal(
+				(await load(consumer)).forwarded({ horizontalDistance: 31 }),
+				31
+			);
+	}
 });
