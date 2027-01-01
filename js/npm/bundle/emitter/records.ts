@@ -903,6 +903,7 @@ export function recordGraph(
 	const calls: CallExpression[] = [];
 	const reactHook = remix ? reactHooks(sources, checker, true) : undefined;
 	const hookCalls = new Map<CallExpression, string>();
+	const dependencies = new Set<Node>();
 	const inputs: [Group, Node | undefined][] = [];
 	// Keep collection identity separate from its element layout. In
 	// particular, an escaping map result need not expose the source rows.
@@ -1055,7 +1056,22 @@ export function recordGraph(
 			}
 			if (isIdentifier(node.expression)) calls.push(node);
 			const hook = reactHook?.(node.expression);
-			if (hook) hookCalls.set(node, hook);
+			if (hook) {
+				hookCalls.set(node, hook);
+				// React compares dependencies by position and identity. Keep
+				// fresh, unaliased dependency slots distinct like a tuple.
+				const deps = node.arguments[1];
+				if (
+					deps &&
+					node.arguments.length === 2 &&
+					!node.arguments.some(isSpreadElement) &&
+					isArrayLiteralExpression(deps) &&
+					/^use(Memo|Callback|Effect|LayoutEffect|InsertionEffect)$/.test(
+						hook
+					)
+				)
+					dependencies.add(deps);
+			}
 			if (remix)
 				for (const argument of node.arguments)
 					if (
@@ -1130,7 +1146,8 @@ export function recordGraph(
 			// a mutation merges these positions into the element slot below.
 			const tuple =
 				!node.elements.some(isSpreadElement) &&
-				checker.isTupleType(checker.getTypeAtLocation(node));
+				(dependencies.has(node) ||
+					checker.isTupleType(checker.getTypeAtLocation(node)));
 			if (!tuple) element(array);
 			for (const [index, item] of node.elements.entries()) {
 				if (isSpreadElement(item))
@@ -1496,7 +1513,7 @@ export function recordGraph(
 	// "current" key is public, but the value only escapes if the ref or
 	// a read of the cell escapes. Resolve the import, including aliases,
 	// so unrelated functions and shadowed bindings stay opaque.
-	const dependencies = new Set<Node>();
+
 	const memoized = new Map<Node, CallExpression>();
 	if (remix) {
 		for (const [call, hook] of hookCalls) {
@@ -1519,11 +1536,7 @@ export function recordGraph(
 				continue;
 			}
 			if (hook !== 'useRef') {
-				// React compares dependency entries by identity. Only consume
-				// fresh array literals, never an alias that could be read elsewhere.
-				const [compute, deps] = call.arguments;
-				if (deps && isArrayLiteralExpression(deps))
-					dependencies.add(deps);
+				const [compute] = call.arguments;
 				// React can return a previous render's closure from the
 				// same allocation site. The const binding and the callback
 				// therefore have one parameter and result layout.

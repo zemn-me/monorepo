@@ -5364,3 +5364,85 @@ ${extra}`
 			assert.deepEqual(mod.seen, ['readCount', 'replaceCount']);
 	}
 });
+test('memoized maps keep entry keys separate from private values returned by callbacks', async () => {
+	const file = join(dir, 'indexed.ts'),
+		react = join(dir, 'map-react.d.ts');
+	writeFileSync(
+		react,
+		`declare module 'react' {export function useMemo<T>(fn:()=>T,deps:unknown[]):T}`
+	);
+	for (const serialized of [false, true]) {
+		writeFileSync(
+			file,
+			`
+import {useMemo} from 'react';
+interface Article {label:string}
+export function index({links,ids}:{links:readonly Article[],ids: readonly string[]}) {
+const {byKey,text}=useMemo(()=>{
+const toKey=(i:number)=>'#'+i;
+return {byKey:new Map(links.map((link,index)=>[toKey(index),{refCode:ids[index],link}])),text:"!"}
+},[links,ids]);
+const actions={play:()=>false};return useMemo(()=>({render:({href}:{href?:string})=>{
+const resolved=href?byKey.get(href):undefined;
+if(!resolved)return text;
+const {refCode,link}=resolved;
+return ${serialized ? 'JSON.stringify(resolved)' : 'refCode+link.label'};
+}}),[byKey,actions.play])
+}`
+		);
+		await compile([file, react], config, dir, 'remix');
+		const js = readFileSync(
+			join(dir, 'modules/indexed.js'),
+			'utf8'
+		).replace(/import[^;]*;/, 'const useMemo=fn=>fn();');
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		const page = mod.index({ links: [{ label: 'here' }], ids: ['3'] });
+		assert.equal(page.render({}), '!');
+		assert.equal(
+			page.render({ href: '#0' }),
+			serialized ? '{"refCode":"3","link":{"label":"here"}}' : '3here'
+		);
+		assert.equal(js.includes('refCode: ids'), serialized, js);
+	}
+});
+test('React dependencies do not merge callable receivers with each other or numeric inputs', async () => {
+	const file = join(dir, 'frame.ts'),
+		react = join(dir, 'frame-react.d.ts');
+	writeFileSync(
+		react,
+		`declare module 'react' {export function useEffect(fn:()=>void,deps:unknown[]):void}`
+	);
+	for (const escaped of [false, true]) {
+		writeFileSync(
+			file,
+			`
+import {useEffect as effect} from 'react';
+function make(){
+ function project(n:number){return {depthValue: n+1, visibleFlag:n>1}}
+ const frame={project};
+ return {frame, zoom:3}
+}
+const geometry=make();
+const frame=geometry.frame;
+const distance=geometry.zoom*2;
+const value=frame.project(distance);
+export const result=[value.depthValue,value.visibleFlag];
+effect(()=>{},[geometry,frame,distance]);
+${escaped ? 'export const detail=JSON.stringify(value);' : ''}`
+		);
+		await compile([file, react], config, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/frame.js'), 'utf8').replace(
+			/import[^;]*;/,
+			'const effect=()=>{};'
+		);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.deepEqual(mod.result, [7, true]);
+		assert.equal(js.includes('.depthValue'), escaped, js);
+		if (escaped)
+			assert.equal(mod.detail, '{"depthValue":7,"visibleFlag":true}');
+	}
+});
