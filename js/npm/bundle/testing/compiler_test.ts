@@ -6408,3 +6408,143 @@ test('factory spreads into a sole destructured component share all projections a
 		assert.equal(js.includes('.visiblePoints'), mode !== 'local', js);
 	}
 });
+test('shared prop spreads reserve overrides from every tag and reject alternative receivers', async () => {
+	const file = join(dir, 'spreadProps.tsx'),
+		cfg = join(dir, 'spreadProps.json');
+	writeFileSync(
+		cfg,
+		JSON.stringify({
+			compilerOptions: { module: 'preserve', types: [], jsx: 'react' },
+		})
+	);
+	for (const mode of ['local', 'escape', 'alternate', 'override']) {
+		writeFileSync(
+			file,
+			`
+ const React={createElement(fn:any,props:any){return fn(props)}};
+ function Measure({longLabel,otherValue,a,b}:{longLabel:string;otherValue:number;a?:number;b?:number}){return [longLabel,otherValue,a,b]}
+ function render(){
+ const longLabel='one',common={longLabel,otherValue:7};
+ return [<Measure {...common} a={1}/>,<Measure {...common} b={2} ${mode === 'override' ? 'longLabel="two"' : ''}/>,${mode === 'escape' ? 'JSON.stringify(common)' : mode === 'alternate' ? '<Measure longLabel="another" otherValue={1}/>' : '0'}];
+ }
+ export const result=render();
+ `
+		);
+		await compile([file], cfg, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/spreadProps.js'), 'utf8');
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.deepEqual(mod.result.slice(0, 2), [
+			['one', 7, 1, undefined],
+			[mode === 'override' ? 'two' : 'one', 7, undefined, 2],
+		]);
+		if (mode === 'escape')
+			assert.equal(mod.result[2], '{"longLabel":"one","otherValue":7}');
+		if (mode === 'alternate')
+			assert.deepEqual(mod.result[2], [
+				'another',
+				1,
+				undefined,
+				undefined,
+			]);
+		if (mode === 'local') assert.doesNotMatch(js, /otherValue:/);
+	}
+});
+test('method parameters stored on queue entries retain receiver-visible keys', async () => {
+	const file = join(dir, 'queue.ts');
+	for (const mode of ['closed', 'receiver', 'escape', 'replace', 'assign']) {
+		writeFileSync(
+			file,
+			`
+ const tasks=new Map<number,{taskNumber:number,completeTask:()=>number}>();
+ function make(){return {request(completeTask:()=>number){
+ ${mode === 'assign' ? 'completeTask=function(this:any){return this.taskNumber};' : ''}
+ tasks.set(1,{taskNumber:7,completeTask});
+ }}}
+ const api=make();
+ ${mode === 'escape' ? 'export const outside=api;' : mode === 'replace' ? 'api.request=()=>{};' : ''}
+ api.request(${mode === 'receiver' ? 'function(this:any){return this.taskNumber}' : '()=>7'});
+ export function read(){return tasks.get(1)?.completeTask()}
+ export function check(){return tasks.get(1)?.taskNumber}
+ `
+		);
+		await compile([file], config, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/queue.js'), 'utf8');
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		if (mode === 'escape')
+			mod.outside.request(function (this: { taskNumber: number }) {
+				return this.taskNumber;
+			});
+		assert.equal(mod.read(), mode === 'replace' ? undefined : 7, js);
+		assert.equal(mod.check(), mode === 'replace' ? undefined : 7, js);
+		if (mode === 'closed') assert.doesNotMatch(js, /\.taskNumber/);
+	}
+});
+test('React DOM listeners keep method names observable to components and other runtimes', async () => {
+	const file = join(dir, 'listeners.tsx'),
+		cfg = join(dir, 'listeners.json'),
+		decl = join(dir, 'jsxr.d.ts');
+	writeFileSync(
+		decl,
+		"declare module 'react/jsx-runtime'{export namespace JSX{interface IntrinsicElements{[s:string]:any}} export function jsx(t:any,p:any):any} declare module 'other/jsx-runtime'{export namespace JSX{interface IntrinsicElements{[s:string]:any}} export function jsx(t:any,p:any):any}"
+	);
+	for (const mode of [
+		'local',
+		'inspectElement',
+		'nested',
+		'wrapper',
+		'alias',
+		'inspect',
+		'custom',
+		'external',
+		'component',
+	]) {
+		writeFileSync(
+			cfg,
+			JSON.stringify({
+				compilerOptions: {
+					module: 'preserve',
+					types: [],
+					jsx: 'react-jsx',
+					jsxImportSource: mode === 'external' ? 'other' : 'react',
+				},
+			})
+		);
+		writeFileSync(
+			file,
+			`
+ const controls={activateButton(){return 7}};
+ function Panel(p:{onClick?:()=>number,children?:any}){return p.onClick?.name}
+ function inspect(e:any){return e}
+ export function render(){return ${mode === 'inspectElement' ? 'inspect(' : mode === 'nested' ? '<div>' : mode === 'wrapper' ? '<Panel>' : ''}<${mode === 'component' ? 'Panel' : mode === 'custom' ? 'my-switch' : 'button'} onClick={controls.activateButton}/>${mode === 'inspectElement' ? ')' : mode === 'nested' ? '</div>' : mode === 'wrapper' ? '</Panel>' : ''}}
+ ${mode === 'inspect' ? 'export const label=controls.activateButton.name' : mode === 'alias' ? 'export const saved=controls.activateButton' : ''}
+ `
+		);
+		await compile([file, decl], cfg, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/listeners.js'), 'utf8');
+		assert.equal(
+			js.includes('.activateButton'),
+			mode !== 'local' && mode !== 'nested',
+			'inspectElement',
+			'nested',
+			'wrapper',
+			js
+		);
+		const body = js.replace(
+			/import \{ jsx as (\w+) \} from [^;]*;/,
+			'const $1=(tag,props)=>props;'
+		);
+		const mod = await import(
+			'data:text/javascript;base64,' +
+				Buffer.from(body).toString('base64')
+		);
+		const result = mod.render();
+		const props = result.children ?? result;
+		assert.equal(props.onClick(), 7);
+		if (mode !== 'local' && mode !== 'nested')
+			assert.equal(props.onClick.name, 'activateButton');
+	}
+});

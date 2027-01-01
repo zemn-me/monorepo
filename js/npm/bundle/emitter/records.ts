@@ -26,7 +26,9 @@ import {
 	isInterfaceDeclaration,
 	isJsxAttribute,
 	isJsxClosingElement,
+	isJsxElement,
 	isJsxExpression,
+	isJsxFragment,
 	isJsxOpeningElement,
 	isJsxSelfClosingElement,
 	isLiteralTypeNode,
@@ -66,6 +68,7 @@ import {
 	API,
 	type Checker,
 	isNumberLiteralType,
+	JsxEmit,
 	SignatureKind,
 	SymbolFlags,
 	TypeFlags,
@@ -635,6 +638,8 @@ export function importedMembers(
 	sources: SourceFile[],
 	checker: Checker,
 	options?: {
+		jsx?: JsxEmit;
+		jsxImportSource?: string;
 		jsxFactory?: string;
 		jsxFragmentFactory?: string;
 		reactNamespace?: string;
@@ -642,9 +647,16 @@ export function importedMembers(
 ) {
 	// Classic JSX lowering inserts reads that have no identifier in
 	// the input tree. Include configured factories and local pragmas.
+	const automatic = new Set<SourceFile>();
 	const factories = new Map<SourceFile, Set<string>>();
 	for (const source of sources) {
 		if (!source.fileName.endsWith('.tsx')) continue;
+		if (
+			options?.jsx === JsxEmit.ReactJSX &&
+			(!options.jsxImportSource || options.jsxImportSource === 'react') &&
+			!/@jsx(?:ImportSource|Runtime)?\s/.test(source.text)
+		)
+			automatic.add(source);
 		const roots = new Set<string>();
 		for (const name of [
 			options?.jsxFactory ?? options?.reactNamespace ?? 'React',
@@ -782,7 +794,83 @@ export function importedMembers(
 			consumed.set(target, names);
 		}
 	}
-	return Object.assign(consumed, { namespaceCalls, selections, factories });
+	// React DOM dispatch invokes event listeners without inspecting
+	// Function.name. A component or custom JSX factory can read it.
+	function listener(value: Node) {
+		const expr = value.parent;
+		if (
+			!isJsxExpression(expr) ||
+			expr.expression !== value ||
+			!automatic.has(value.getSourceFile())
+		)
+			return false;
+		const attr = expr.parent;
+		if (
+			!isJsxAttribute(attr) ||
+			!isIdentifier(attr.name) ||
+			!/^on(?:Click|DoubleClick|KeyDown|KeyUp|Input|Change|Blur|Focus|Submit|PointerDown|PointerUp|PointerMove|MouseDown|MouseUp|MouseMove|Scroll|Wheel)(?:Capture)?$/.test(
+				attr.name.text
+			)
+		)
+			return false;
+		const tag = attr.parent.parent;
+		if (
+			!(isJsxOpeningElement(tag) || isJsxSelfClosingElement(tag)) ||
+			!isIdentifier(tag.tagName) ||
+			!/^([a-z][a-zA-Z0-9]*)$/.test(tag.tagName.text)
+		)
+			return false;
+		if (
+			tag.attributes.properties.some(
+				a =>
+					isJsxAttribute(a) &&
+					isIdentifier(a.name) &&
+					a.name.text === 'is'
+			)
+		)
+			return false;
+		let node: Node = isJsxOpeningElement(tag) ? tag.parent : tag;
+		for (;;) {
+			const parent: Node = node.parent;
+			if (
+				isReturnStatement(parent) ||
+				(isArrowFunction(parent) && parent.body === node)
+			)
+				return true;
+			if (isJsxElement(parent)) {
+				const name = parent.openingElement.tagName;
+				if (
+					!isIdentifier(name) ||
+					!/^[a-z][a-zA-Z0-9]*$/.test(name.text)
+				)
+					return false;
+			} else if (
+				!(
+					isJsxFragment(parent) ||
+					isParenthesizedExpression(parent) ||
+					isJsxExpression(parent) ||
+					(isConditionalExpression(parent) &&
+						parent.condition !== node) ||
+					(isBinaryExpression(parent) &&
+						parent.right === node &&
+						(parent.operatorToken.kind ===
+							SyntaxKind.AmpersandAmpersandToken ||
+							parent.operatorToken.kind ===
+								SyntaxKind.BarBarToken ||
+							parent.operatorToken.kind ===
+								SyntaxKind.QuestionQuestionToken))
+				)
+			)
+				return false;
+			node = parent;
+		}
+	}
+	return Object.assign(consumed, {
+		namespaceCalls,
+		selections,
+		factories,
+		listener,
+	});
 }
 
 export interface RecordLayout {
@@ -3192,6 +3280,68 @@ export function recordGraph(
 	// does not hide whether the function body reads its receiver. The
 	// same holds for a concrete method forwarded from another literal.
 	const writtenKeys = new Set([...assigned].map(key => key.text));
+	// A callback stored on a second object can receive that object as
+	// its receiver. Prove its source method is closed and every actual
+	// argument ignores the receiver before releasing the second layout.
+	function methodParameter(prop: Node, param: Node): boolean {
+		const method = param.parent;
+		if (
+			!isMethodDeclaration(method) ||
+			!method.body ||
+			!isIdentifier(method.name) ||
+			!isObjectLiteralExpression(method.parent) ||
+			exposed.has(method) ||
+			unsafe.has(method.getSourceFile()) ||
+			inspectsReceiver(method)
+		)
+			return false;
+		const index = method.parameters.findIndex(p => p === param);
+		if (
+			index < 0 ||
+			method.parameters[index]!.initializer ||
+			method.parameters.some(
+				p =>
+					p.dotDotDotToken ||
+					(isIdentifier(p.name) && p.name.text === 'this')
+			)
+		)
+			return false;
+		for (const [ref, binding] of targets) {
+			if (binding !== param || ref.parent === prop) continue;
+			if (!isCallExpression(ref.parent) || ref.parent.expression !== ref)
+				return false;
+		}
+		const group = slots.get(method.parent)?.root;
+		if (
+			!group ||
+			group.open ||
+			group.keysObserved ||
+			group.valuesObserved ||
+			group.objects.length !== 1
+		)
+			return false;
+		let count = 0;
+		for (const read of group.reads) {
+			if (read.text !== method.name.text) continue;
+			const call = receiverOf(read.parent).parent;
+			if (
+				!isCallExpression(call) ||
+				invocations.get(read)?.root !== group ||
+				call.arguments.some(isSpreadElement)
+			)
+				return false;
+			const arg = call.arguments[index];
+			if (!arg) return false;
+			const fn = unwrap(arg);
+			if (
+				!isArrowFunction(fn) &&
+				!(isFunctionExpression(fn) && !inspectsReceiver(fn))
+			)
+				return false;
+			count++;
+		}
+		return count > 0;
+	}
 	function forwardedMethod(
 		prop: Node,
 		value: Node,
@@ -3282,6 +3432,12 @@ export function recordGraph(
 		const ds = symbol?.declarations;
 		const body = ds?.length === 1 && ds[0]?.resolve();
 		if (!body || !sources.includes(body.getSourceFile())) return false;
+		if (
+			body.kind === SyntaxKind.Parameter &&
+			isShorthandPropertyAssignment(prop) &&
+			isObjectLiteralExpression(prop.parent)
+		)
+			return methodParameter(prop, body);
 		if (
 			isPropertyAccessExpression(value) &&
 			writtenKeys.has(value.name.text)
@@ -3696,7 +3852,11 @@ export function recordGraph(
 	function callOnly(site: Key) {
 		const todo = new Set([site]);
 		for (const read of todo) {
-			if (calledBindings.has(read.parent)) continue;
+			if (
+				calledBindings.has(read.parent) ||
+				consumed?.listener(read.parent)
+			)
+				continue;
 			const value = receiverOf(read.parent);
 			const use = value.parent;
 			if (isCallExpression(use) && use.expression === value) continue;

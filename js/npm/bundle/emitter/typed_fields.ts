@@ -3005,7 +3005,11 @@ export function typedFields(
 		);
 	}
 	const deferred = new Map<Node, Set<Identifier>>();
-	function soleComponentUse(target: Node, tagName: Identifier) {
+	function soleComponentUse(
+		target: Node,
+		tagName: Identifier,
+		others?: ReadonlySet<Identifier>
+	) {
 		if (!isFunctionDeclaration(target)) return false;
 		// Another tag or an indirect invocation may supply a different
 		// implementation even when its declared signature is identical.
@@ -3020,7 +3024,8 @@ export function typedFields(
 		const symbol = checker.getSymbolAtLocation(target.name);
 		for (const alias of aliases)
 			for (const use of refs.get(alias) ?? []) {
-				if (use === target.name || use === tagName) continue;
+				if (use === target.name || use === tagName || others?.has(use))
+					continue;
 				const parent = use.parent;
 				let ref = isShorthandPropertyAssignment(parent)
 					? checker.getShorthandAssignmentValueSymbol(parent)
@@ -5106,6 +5111,7 @@ export function typedFields(
 		const use = ref.parent;
 		return (
 			truthTest(ref) ||
+			consumed.listener(ref) ||
 			(isCallExpression(use) && use.expression === ref) ||
 			identityInputs.has(use) ||
 			(isBinaryExpression(use) &&
@@ -5345,6 +5351,7 @@ export function typedFields(
 	// component alongside unrelated explicit attributes. Check both
 	// functions' callers and reserve every destination prop, including
 	// optional keys with no value in the producer.
+	const visitedProps = new Set<Node>();
 	function factoryProps(id: Identifier) {
 		const spread = id.parent;
 		if (
@@ -5371,7 +5378,6 @@ export function typedFields(
 			view.parameters.length !== 1 ||
 			view.typeParameters?.length ||
 			!local.has(view.getSourceFile()) ||
-			!soleComponentUse(view, tag.tagName) ||
 			/\b(arguments|eval)\b/.test(
 				view.body.getText(view.getSourceFile())
 			) ||
@@ -5392,40 +5398,48 @@ export function typedFields(
 			!isObjectBindingPattern(param.name) ||
 			param.initializer ||
 			!call ||
-			!isCallExpression(call) ||
-			!isIdentifier(call.expression)
+			visitedProps.has(binding)
 		)
 			return;
-		const fn = resolve(call.expression);
-		if (
-			!fn ||
-			!isFunctionDeclaration(fn) ||
-			!fn.body ||
-			!fn.name ||
-			fn.type ||
-			fn.asteriskToken ||
-			fn.typeParameters?.length ||
-			!local.has(fn.getSourceFile()) ||
-			routeExport(fn.name.text, checker, fn) ||
-			!soleComponentUse(fn, call.expression)
-		)
-			return;
-		const ret = fn.body.statements.at(-1);
-		if (
-			!ret ||
-			!isReturnStatement(ret) ||
-			!ret.expression ||
-			!isObjectLiteralExpression(ret.expression)
-		)
-			return;
-		function extra(n: Node): boolean {
-			if (n === ret || isFunctionLikeDeclaration(n)) return false;
-			return (
-				isReturnStatement(n) ||
-				!!n.forEachChild(c => extra(c) || undefined)
-			);
+		visitedProps.add(binding);
+		function producer(value: Expression) {
+			if (isObjectLiteralExpression(value)) return value;
+			if (!isCallExpression(value) || !isIdentifier(value.expression))
+				return;
+			const fn = resolve(value.expression);
+			if (
+				!fn ||
+				!isFunctionDeclaration(fn) ||
+				!fn.body ||
+				!fn.name ||
+				fn.type ||
+				fn.asteriskToken ||
+				fn.typeParameters?.length ||
+				!local.has(fn.getSourceFile()) ||
+				routeExport(fn.name.text, checker, fn) ||
+				!soleComponentUse(fn, value.expression)
+			)
+				return;
+			const ret = fn.body.statements.at(-1);
+			if (
+				!ret ||
+				!isReturnStatement(ret) ||
+				!ret.expression ||
+				!isObjectLiteralExpression(ret.expression)
+			)
+				return;
+			function extra(n: Node): boolean {
+				if (n === ret || isFunctionLikeDeclaration(n)) return false;
+				return (
+					isReturnStatement(n) ||
+					!!n.forEachChild(c => extra(c) || undefined)
+				);
+			}
+			if (extra(fn.body)) return;
+			return ret.expression;
 		}
-		if (extra(fn.body)) return;
+		const literal = producer(call);
+		if (!literal) return;
 		const reserved = new Set<string>([
 			'key',
 			'ref',
@@ -5436,11 +5450,43 @@ export function typedFields(
 			'constructor',
 			'then',
 		]);
-		for (const a of tag.attributes.properties) {
-			if (a === spread) continue;
-			if (!isJsxAttribute(a) || !isIdentifier(a.name)) return;
-			reserved.add(a.name.text);
-		}
+		const tags = new Set<Identifier>();
+		const projections: Identifier[] = [];
+		if (
+			!onlyUses(binding.name, ref => {
+				const p = ref.parent;
+				if (
+					isJsxSpreadAttribute(p) &&
+					isJsxSelfClosingElement(p.parent.parent)
+				) {
+					const site = p.parent.parent;
+					if (
+						!isIdentifier(site.tagName) ||
+						resolve(site.tagName) !== view
+					)
+						return false;
+					tags.add(site.tagName);
+					for (const attr of site.attributes.properties) {
+						if (attr === p) continue;
+						if (!isJsxAttribute(attr) || !isIdentifier(attr.name))
+							return false;
+						reserved.add(attr.name.text);
+					}
+					return true;
+				}
+				if (
+					!isPropertyAccessExpression(p) ||
+					p.expression !== ref ||
+					!isIdentifier(p.name) ||
+					(isCallExpression(p.parent) && p.parent.expression === p)
+				)
+					return false;
+				projections.push(p.name);
+				return true;
+			}) ||
+			!soleComponentUse(view, tag.tagName, tags)
+		)
+			return;
 		const columns = new Map<string, Key[]>();
 		for (const m of param.type.members) {
 			if (!isPropertySignatureDeclaration(m) || !isIdentifier(m.name))
@@ -5455,7 +5501,7 @@ export function typedFields(
 			columns.get(k.text)?.push(k);
 		}
 		const producers = new Set<string>();
-		for (const prop of ret.expression.properties) {
+		for (const prop of literal.properties) {
 			if (
 				!(
 					isPropertyAssignment(prop) ||
@@ -5476,23 +5522,10 @@ export function typedFields(
 			columns.get(key)?.push(prop.name);
 			producers.add(key);
 		}
-		if (
-			!onlyUses(binding.name, ref => {
-				if (ref === id) return true;
-				const p = ref.parent;
-				if (
-					!isPropertyAccessExpression(p) ||
-					p.expression !== ref ||
-					!isIdentifier(p.name) ||
-					(isCallExpression(p.parent) && p.parent.expression === p)
-				)
-					return false;
-				reserved.add(p.name.text);
-				columns.get(p.name.text)?.push(p.name);
-				return true;
-			})
-		)
-			return;
+		for (const name of projections) {
+			reserved.add(name.text);
+			columns.get(name.text)?.push(name);
+		}
 		for (const [key, sites] of columns) {
 			if (
 				!producers.has(key) ||
