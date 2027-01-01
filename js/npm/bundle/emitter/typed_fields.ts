@@ -5388,7 +5388,6 @@ export function typedFields(
 			(isPropertyAccessExpression(node.left) ||
 				isElementAccessExpression(node.left)) &&
 			!slotWrites.has(node) &&
-			!unreadStores.has(node) &&
 			checker.getTypeAtLocation(node.left).flags &
 				(TypeFlags.Any | TypeFlags.Unknown)
 		) {
@@ -7673,6 +7672,23 @@ export function typedFields(
 		literalSlot(field);
 		numericSlot(field);
 	}
+	// Only a closed metadata bag whose slot has no reads can discard
+	// the payload without exposing it through its erased index signature.
+	// Give each discarded store a private destination in the value
+	// graph, too. This prevents unrelated metadata accesses on the same
+	// object from reopening the payload through an erased index.
+	for (const f of metadataFields ?? [])
+		if (!f.blocked && f.sites.size === f.writes)
+			for (const site of f.sites) {
+				const a = site.parent.parent;
+				if (
+					isBinaryExpression(a) &&
+					a.left === site.parent &&
+					a.operatorToken.kind === SyntaxKind.EqualsToken &&
+					a.parent.kind === SyntaxKind.ExpressionStatement
+				)
+					slotWrites.set(a, a);
+			}
 	const graph = recordGraph(
 		sources,
 		checker,
@@ -7777,20 +7793,6 @@ export function typedFields(
 	}
 	for (const expr of externalProps)
 		protect(checker.getTypeAtLocation(expr), true);
-	// Only a closed metadata bag whose slot has no reads can discard
-	// the payload without exposing it through its erased index signature.
-	const unreadStores = new Set<Node>();
-	for (const f of metadataFields ?? [])
-		if (!f.blocked && f.sites.size === f.writes)
-			for (const site of f.sites) {
-				const a = site.parent.parent;
-				if (
-					isBinaryExpression(a) &&
-					a.left === site.parent &&
-					a.parent.kind === SyntaxKind.ExpressionStatement
-				)
-					unreadStores.add(a);
-			}
 	for (const src of sources) src.forEachChild(references);
 	verifySelectors(graph.externalInputs);
 

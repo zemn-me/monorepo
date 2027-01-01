@@ -11025,3 +11025,51 @@ test('fresh nested coordinates protect the scalar value passed to a library inde
 		else assert.match(js, /\.hiddenLabel/, mode + js);
 	}
 });
+test('discarded metadata assignments preserve the privacy of unread fields unless the bag escapes', async () => {
+	const path = join(dir, 'idle.ts'),
+		decl = join(dir, 'three/src/core/Object3D.d.ts');
+	mkdirSync(join(dir, 'three/src/core'), { recursive: true });
+	writeFileSync(
+		decl,
+		'declare class Object3D {userData: Record<string,any>;}'
+	);
+	for (const mode of ['closed', 'alias', 'whole', 'named', 'dynamic']) {
+		writeFileSync(
+			path,
+			`
+ function measure(averageSpeed:number){const hiddenUnit="m";return {averageSpeed,hiddenUnit}}
+ const obj=new Object3D();
+ const state=measure(15);
+ ${mode === 'closed' || mode === 'whole' ? '' : 'const bag=obj.userData;'}
+ ${mode === 'alias' ? 'bag' : 'obj.userData'}.snapshot=state;
+ export const speed=state.averageSpeed;
+ ${mode === 'whole' ? 'export const data=JSON.stringify(obj);' : mode === 'named' ? 'export const data=JSON.stringify(bag.snapshot);' : mode === 'dynamic' ? 'export function read(k:string){return bag[k]}' : ''}
+ `
+		);
+		await compile([path, decl], config, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/idle.js'), 'utf8').replace(
+			'new Object3D()',
+			'({userData:{}})'
+		);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.equal(mod.speed, 15);
+		if (mode === 'whole')
+			assert.equal(
+				JSON.parse(mod.data).userData.snapshot.hiddenUnit,
+				'm'
+			);
+		if (mode === 'whole')
+			assert.equal(
+				JSON.parse(mod.data).userData.snapshot.averageSpeed,
+				15
+			);
+		if (mode === 'named')
+			assert.equal(JSON.parse(mod.data).averageSpeed, 15);
+		if (mode === 'dynamic')
+			assert.equal(mod.read('snapshot').averageSpeed, 15);
+		if (mode === 'closed' || mode === 'alias')
+			assert.match(js, /, [a-zA-Z_$]: hiddenUnit }/, js);
+	}
+});
