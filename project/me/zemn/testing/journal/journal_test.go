@@ -2415,6 +2415,9 @@ func TestJournalRecordingLocationMaps(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer driver.Close()
+	if err := driver.SetTimezoneOverride("UTC"); err != nil {
+		t.Fatalf("set recording time zone: %v", err)
+	}
 	if err := driver.ExecuteChromiumCommand("Browser.grantPermissions", map[string]any{"origin": root.String(), "permissions": []string{"geolocation"}}); err != nil {
 		t.Fatal(err)
 	}
@@ -2472,7 +2475,14 @@ func TestJournalRecordingLocationMaps(t *testing.T) {
 				t.Fatalf("missing recording date in map pin %q: %v", href, err)
 			}
 			query := root.Query()
-			query.Set("at", link.Query().Get("at"))
+			// Month and year interpret instants in the newest note's zone,
+			// but group recordings by their own civil dates. Noon on the UTC
+			// recording date stays on that date in both UTC and Los Angeles.
+			recorded, err := time.Parse(time.RFC3339Nano, link.Query().Get("at"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			query.Set("at", recorded.UTC().Format(time.DateOnly)+"T12:00:00Z")
 			root.RawQuery = query.Encode()
 			if _, err := browserhelpers.WaitForElement(driver, selenium.ByCSSSelector, "section[aria-label='Journal entries']", 30*time.Second); err != nil {
 				t.Fatalf("journal overview must show its entries alongside the location map: %v", err)
