@@ -477,6 +477,42 @@ export const routeExports: ReadonlySet<string> = new Set([
 	'Layout',
 ]);
 
+// A named re-export and a namespace have different consumers. Only
+// attribute a static import to the exact source and public spelling
+// it selects, including both sides of an alias. Dynamic imports are
+// protected separately at the import site.
+export function importedMembers(sources: SourceFile[], checker: Checker) {
+	const consumed = new Map<SourceFile, Set<string>>();
+	const namespaces = new Set<SourceFile>();
+	for (const source of sources)
+		for (const stmt of source.statements) {
+			if (
+				!isImportDeclaration(stmt) ||
+				stmt.importClause?.phaseModifier === SyntaxKind.TypeKeyword
+			)
+				continue;
+			const list = stmt.importClause?.namedBindings;
+			if (!list) continue;
+			const ds = checker.getSymbolAtLocation(
+				stmt.moduleSpecifier
+			)?.declarations;
+			const target =
+				ds?.length === 1 && ds[0]?.resolve()?.getSourceFile();
+			if (!target || target.isDeclarationFile) continue;
+			if (!isNamedImports(list)) {
+				namespaces.add(target);
+				continue;
+			}
+			const names = consumed.get(target) ?? new Set<string>();
+			for (const spec of list.elements)
+				if (!spec.isTypeOnly)
+					names.add((spec.propertyName ?? spec.name).text);
+			consumed.set(target, names);
+		}
+	for (const module of namespaces) consumed.delete(module);
+	return consumed;
+}
+
 export interface RecordLayout {
 	names?: Map<string, string>;
 	member(key: string): RecordLayout | undefined;
@@ -488,7 +524,8 @@ export function recordNames(
 	checker: Checker,
 	entries?: Set<string>,
 	mode: 'npm' | 'remix' | 'linked' = 'npm',
-	fixed?: ReadonlyMap<Node, string>
+	fixed?: ReadonlyMap<Node, string>,
+	consumed?: ReturnType<typeof importedMembers>
 ) {
 	const remix = mode === 'remix';
 	const closed = mode !== 'npm';
@@ -1189,6 +1226,12 @@ export function recordNames(
 					if (remix) imported.add(decl);
 					continue;
 				}
+				if (
+					isExportSpecifier(p) &&
+					consumed?.get(id.getSourceFile())?.has(p.name.text) &&
+					!routeExports.has(p.name.text)
+				)
+					continue;
 				targets.set(id, decl);
 				if (
 					functions.has(decl) &&
@@ -1233,7 +1276,8 @@ export function recordNames(
 					!remix ||
 					!imported.has(decl) ||
 					opaque.has(source) ||
-					decl.getSourceFile() !== source ||
+					(decl.getSourceFile() !== source &&
+						!consumed?.get(source)?.has(exported.name)) ||
 					routeExports.has(exported.name)
 				)
 					exposed.add(decl);

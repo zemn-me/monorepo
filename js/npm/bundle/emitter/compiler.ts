@@ -69,7 +69,7 @@ import {
 	TypeFlags,
 } from 'typescript/sync';
 
-import { type RecordLayout, recordNames } from './records.js';
+import { importedMembers, type RecordLayout, recordNames } from './records.js';
 import { classMember, typedFields } from './typed_fields.js';
 
 function closureType(
@@ -968,7 +968,10 @@ export async function compile(
 			if (!matches) continue;
 			for (const [id, adapter] of matches) known.set(id, adapter);
 		}
-		const typed = remix ? typedFields(sources, checker) : undefined;
+		const consumed = remix ? importedMembers(sources, checker) : undefined;
+		const typed = consumed
+			? typedFields(sources, checker, consumed)
+			: undefined;
 		const triedContext = new Set<number>();
 		for (let round = 0; typed?.names.size; ) {
 			const { layer: validationFiles, byFile } = validationLayer(typed);
@@ -1057,7 +1060,14 @@ export async function compile(
 				else properties?.add(short);
 			}
 		const records = mode
-			? recordNames(sources, checker, entries, mode, typed?.names)
+			? recordNames(
+					sources,
+					checker,
+					entries,
+					mode,
+					typed?.names,
+					consumed
+				)
 			: undefined;
 		for (const source of sources) {
 			const file = source.fileName;

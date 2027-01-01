@@ -3142,3 +3142,44 @@ test('Object.assign joins local record writes, result aliases and nested fields 
 		'{"wireKey":9}',
 	]);
 });
+
+test('a statically consumed barrel member can share layout without closing its public siblings', async () => {
+	const defs = join(dir, 'nested-model.ts'),
+		barrel = join(dir, 'forwarders.ts'),
+		entry = join(dir, 'forward-client.ts');
+	writeFileSync(
+		defs,
+		`
+ export function read(row:{displayCount:number}){return row.displayCount}
+ export function inspect(row:{wireCount:number}){return row.wireCount}
+ `
+	);
+	writeFileSync(
+		barrel,
+		`
+ export {read as project,inspect as external} from './nested-model.js';
+ `
+	);
+	writeFileSync(
+		entry,
+		`
+ import {project as count} from './forwarders.js';
+ export const value=count({displayCount:7});
+ `
+	);
+	await compile([defs, barrel, entry], config, dir, 'remix');
+	const emitted = readFileSync(join(dir, 'modules/nested-model.js'), 'utf8');
+	assert.doesNotMatch(emitted, /\.displayCount/);
+	assert.match(emitted, /\.wireCount/);
+	const bundle = await build({
+		entryPoints: [join(dir, 'modules/forward-client.js')],
+		bundle: true,
+		write: false,
+		format: 'esm',
+	});
+	const mod = await import(
+		'data:text/javascript;base64,' +
+			Buffer.from(bundle.outputFiles[0]!.text).toString('base64')
+	);
+	assert.equal(mod.value, 7);
+});

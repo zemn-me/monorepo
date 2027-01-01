@@ -72,7 +72,12 @@ import {
 	TypeFlags,
 } from 'typescript/sync';
 
-import { reactHooks, routeExports, shorterName } from './records.js';
+import {
+	type importedMembers,
+	reactHooks,
+	routeExports,
+	shorterName,
+} from './records.js';
 
 type Key = Identifier | StringLiteral;
 type Field = {
@@ -97,7 +102,11 @@ export function classMember(node: Node) {
 
 // Attach inferred object literals to the same property identity as their
 // contextual type. Unrelated records can expose the same spelling publicly.
-export function typedFields(sources: SourceFile[], checker: Checker) {
+export function typedFields(
+	sources: SourceFile[],
+	checker: Checker,
+	consumed: ReturnType<typeof importedMembers>
+) {
 	const fields = new Set<Field>();
 	const declarations = new Map<Node, Field>();
 	const keys = new Set<string>();
@@ -1572,6 +1581,12 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 			if (module)
 				for (const symbol of checker.getExportsOfModule(module)) {
 					if (selected && !selected.has(symbol.name)) continue;
+					if (
+						selected &&
+						!routeExports.has(symbol.name) &&
+						consumed.get(node.getSourceFile())?.has(symbol.name)
+					)
+						continue;
 					// A static star forwards bindings without materializing a
 					// namespace. Only framework hooks acquire new implicit callers.
 					// A dynamic import of the barrel is handled at the import site.
