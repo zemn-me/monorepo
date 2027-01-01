@@ -2520,3 +2520,45 @@ test('a property presence guard keeps its key distinct from every union alternat
 	);
 	assert.deepEqual(mod.result, ['hello', 'helloen', [false, 'ok']]);
 });
+
+test('a mapped record adopts the declared array field through a shorthand local', async () => {
+	const path = join(dir, 'nested-mapped.ts');
+	writeFileSync(
+		path,
+		`
+ interface Line { productCode:string; itemCount:number }
+ interface Order { detailLines:Line[]; totalCount:number }
+ // If validation has to discard this entire file's typed layouts,
+ // the untyped pass cannot shorten a record observed by JSON.stringify.
+ interface Snapshot { orderCount:number }
+ function changed(count:number) {
+    let last:string|null=null;
+    const snapshot:Snapshot={orderCount:count};
+    const current=JSON.stringify(snapshot);
+    const same=current===last;
+    last=current;
+    return same ? 0 : snapshot.orderCount;
+ }
+ const orders:Order[]=['one','two'].map(code=>{
+    const detailLines=[code].map(productCode=>({productCode,itemCount:1}));
+    const totalCount=detailLines.filter(line=>line.itemCount>0).length;
+    return {detailLines,totalCount};
+ });
+ orders[0]!.detailLines.push({productCode:'extra',itemCount:2});
+ export const result=orders.map(order=>[changed(order.totalCount),order.detailLines.map(line=>line.productCode)]);
+ `
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/nested-mapped.js'), 'utf8');
+	assert.doesNotMatch(
+		js,
+		/\.productCode|\.itemCount|\.detailLines|\.orderCount/
+	);
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.deepEqual(mod.result, [
+		[1, ['one', 'extra']],
+		[1, ['two']],
+	]);
+});

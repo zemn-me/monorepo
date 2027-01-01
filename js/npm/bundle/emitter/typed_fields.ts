@@ -968,6 +968,15 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 		if (!node || !isPropertySignatureDeclaration(node) || !node.type)
 			return;
 		const t = node.type;
+		const member = checker.getNonNullableType(
+			checker.getTypeOfSymbol(prop)
+		);
+		// The outer callback can return an inferred local array via
+		// shorthand. The declared field still determines its row layout.
+		if (member.isTypeReference() && checker.isArrayType(member)) {
+			const [row] = checker.getTypeArguments(member);
+			if (row && owners.has(row)) return member;
+		}
 		if (
 			!(
 				isTypeLiteralNode(t) ||
@@ -975,9 +984,6 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 			)
 		)
 			return;
-		const member = checker.getNonNullableType(
-			checker.getTypeOfSymbol(prop)
-		);
 		if (isObjectType(member)) return member;
 	}
 	const linked = new Map<Field, Set<Field>>();
