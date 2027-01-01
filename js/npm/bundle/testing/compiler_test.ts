@@ -10131,3 +10131,185 @@ send(out,():Result=>({publicLength:rows[0]!.lengthInMetres}),[rows]);
 	);
 	assert.equal(mod.out.current.publicLength, 42, js);
 });
+test('mapped query responses respect provider filters, key sharing and indexed data consumers', async () => {
+	const path = join(dir, 'mapped.tsx'),
+		types = join(dir, 'deps.d.ts'),
+		cfg = join(dir, 'map-config.json');
+	writeFileSync(
+		cfg,
+		JSON.stringify({
+			compilerOptions: {
+				module: 'preserve',
+				jsx: 'react-jsx',
+				types: [],
+			},
+		})
+	);
+	writeFileSync(
+		types,
+		`
+declare module 'react/jsx-runtime'{export const jsx:any;}
+declare module '@tanstack/react-query-persist-client'{export const PersistQueryClientProvider:any}
+declare module '@tanstack/react-query'{export function useQueries<T>(x:{queries:{queryFn:()=>Promise<T>,meta:object,queryKey:string[]}[]}):{data:T,isError:boolean}[];}
+`
+	);
+	for (const mode of [
+		'private',
+		'public',
+		'shared',
+		'escape',
+		'read',
+		'other',
+		'cache',
+		'secondProvider',
+	]) {
+		writeFileSync(
+			path,
+			`
+import {PersistQueryClientProvider as Store} from '@tanstack/react-query-persist-client';
+import {useQueries as many} from '@tanstack/react-query';
+export const provider=<Store persistOptions={{dehydrateOptions:{shouldDehydrateQuery:(q:any)=>q.ok && q.meta?.['transient'] !== ${mode === 'public' ? 'true' : 'false'}}}}/>;
+${mode === 'cache' ? 'export function cache(c:any){return c.getQueryCache()}' : mode === 'secondProvider' ? 'export const second=<Store persistOptions={{}}/>' : ''}
+async function produce(s:string){return {displayCaption:s}}
+export function view(){
+ const results=many({queries:['one'].map(s=>({queryKey:['unique-table',s],meta:{transient:false},queryFn:()=>produce(s)}))});
+ const data=results[0]?.data;
+ return [data?.displayCaption,results.every(r=>r.isError),${mode === 'escape' ? 'JSON.stringify(results)' : mode === 'read' ? 'JSON.stringify(data)' : mode === 'shared' ? "'unique-table'" : mode === 'other' ? 'results[1]' : '0'}];
+}
+`
+		);
+		await compile([path, types], cfg, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/mapped.js'), 'utf8');
+		if (mode === 'private') assert.doesNotMatch(js, /displayCaption/, js);
+		else assert.match(js, /displayCaption:/, mode + js);
+	}
+});
+test('namespace overloads connect the unique receiver-independent implementation even alongside JSX attribute names', async () => {
+	const app = join(dir, 'root.tsx'),
+		lib = join(dir, 'strings.ts'),
+		types = join(dir, 'runtime.d.ts'),
+		cfg = join(dir, 'cfg.json');
+	writeFileSync(
+		cfg,
+		JSON.stringify({
+			compilerOptions: {
+				module: 'preserve',
+				jsx: 'react-jsx',
+				types: [],
+			},
+		})
+	);
+	writeFileSync(
+		types,
+		"declare module 'react/jsx-runtime'{export const jsx:any;export namespace JSX {interface IntrinsicElements {h1:any}}}"
+	);
+	for (const mode of ['local', 'receiver', 'escape', 'dynamic']) {
+		writeFileSync(
+			lib,
+			`
+interface Payload{ descriptiveTitle:string }
+export function create():Payload{return {descriptiveTitle:'ok'}}
+export function read(t:string):string;
+export function read(t:Payload):string;
+export function read(${mode === 'receiver' ? 'this:any,' : ''}t:Payload|string){return typeof t==='string'?t:${mode === 'receiver' ? 'this.inspect(t)' : 't.descriptiveTitle'}}
+export const asText=(v:string)=>String(v);
+export function inspect(t:unknown){return JSON.stringify(t)}
+`
+		);
+		writeFileSync(
+			app,
+			`
+import * as label from './strings.js';
+export const heading=<h1 label="test"/>;
+const data=label.create();
+export const value=label.asText(label.read(data));
+${mode === 'escape' ? 'export const api=label;' : mode === 'dynamic' ? 'export const lazy=()=>import("./strings.js");' : ''}
+`
+		);
+		await compile([app, lib, types], cfg, dir, 'remix');
+		const read = (name: string) =>
+			readFileSync(join(dir, 'modules/' + name + '.js'), 'utf8');
+		const js = read('strings');
+		if (mode === 'local') assert.doesNotMatch(js, /descriptiveTitle/, js);
+		const url = (s: string) =>
+			'data:text/javascript;base64,' + Buffer.from(s).toString('base64');
+		const mod = await import(
+			url(
+				'const _jsx=()=>null;' +
+					read('root')
+						.replace(/^import .*from ["']react.*$/gm, '')
+						.replace('./strings.js', url(js))
+			)
+		);
+		assert.equal(
+			mod.value,
+			mode === 'receiver' ? '{"descriptiveTitle":"ok"}' : 'ok',
+			js
+		);
+		if (mode === 'escape' || mode === 'dynamic')
+			assert.match(js, /descriptiveTitle:/, js);
+	}
+});
+test('private mutation variables require nonpausing execution and exclusive local consumers', async () => {
+	const lib = join(dir, 'hook.ts'),
+		app = join(dir, 'caller.ts'),
+		types = join(dir, 'tan.d.ts');
+	writeFileSync(
+		types,
+		"declare module '@tanstack/react-query'{export function useMutation<T>(options:{networkMode?:string,mutationFn:(v:T)=>Promise<string>,scope?:object,onSettled?:()=>void}):{mutateAsync:(v:T)=>Promise<string>,variables?:T,reset():void}}"
+	);
+	for (const mode of ['local', 'pause', 'scope', 'read', 'public', 'cache']) {
+		writeFileSync(
+			lib,
+			`
+import {useMutation as mutation} from '@tanstack/react-query';
+export interface Upload{fileCaption:string}
+function choose<T>(f:()=>T){return f()}
+export function useSave(){const done=()=>{};return mutation({
+networkMode:'${mode === 'pause' ? 'online' : 'always'}',
+${mode === 'scope' ? 'scope:{id:"all"},' : ''}
+mutationFn:choose(()=>async (v:Upload)=>v.fileCaption),
+onSettled:done
+})}
+`
+		);
+		writeFileSync(
+			app,
+			`
+import {useSave,type Upload} from './hook.js';
+interface Options{run:(v:Upload)=>Promise<string>}
+function send(options:Options){return options.run({fileCaption:'local'})}
+export function render(){
+ const saved=useSave();
+ const start=saved.mutateAsync;
+ ${mode === 'read' ? 'JSON.stringify(saved.variables);' : mode === 'public' ? 'JSON.stringify(saved);' : ''}
+ return send({run:start});
+}
+${mode === 'cache' ? 'export function observe(c:any){return c.getMutationCache().getAll()}' : ''}
+`
+		);
+		await compile([lib, app, types], config, dir, 'remix');
+		const js = (key: string) =>
+			readFileSync(join(dir, 'modules/' + key + '.js'), 'utf8');
+		const url = (s: string) =>
+			'data:text/javascript;base64,' + Buffer.from(s).toString('base64');
+		const output = js('caller') + js('hook');
+		if (mode === 'local')
+			assert.doesNotMatch(output, /fileCaption/, output);
+		else assert.match(js('caller'), /fileCaption:/, mode + output);
+		const mod = await import(
+			url(
+				js('caller').replace(
+					'./hook.js',
+					url(
+						js('hook').replace(
+							/^import .*$/gm,
+							'const mutation=o=>({mutateAsync:o.mutationFn})'
+						)
+					)
+				)
+			)
+		);
+		assert.equal(await mod.render(), 'local');
+	}
+});

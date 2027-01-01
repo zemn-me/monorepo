@@ -732,29 +732,33 @@ export function importedMembers(
 	// A static namespace read observes only the selected export. Do not
 	// release that member itself. A method call could expose the whole
 	// namespace as its receiver, as could a dynamic key or a forwarded alias.
-	function ignoresReceiver(name: Node) {
+	function namespaceBody(name: Node) {
 		let sym = checker.getSymbolAtLocation(name);
 		if (sym && sym.flags & SymbolFlags.Alias)
 			sym = checker.getAliasedSymbol(sym);
 		const defs = sym?.declarations;
-		const fn = defs?.length === 1 && defs[0]?.resolve();
-		// Check the declaration, including parameter defaults and nested
-		// arrows. A callable with just the same signature is not sufficient.
-		if (
-			!fn ||
-			!isFunctionDeclaration(fn) ||
-			!fn.body ||
-			!sources.includes(fn.getSourceFile())
-		)
-			return false;
-		function observes(n: Node): boolean {
-			return (
-				n.kind === SyntaxKind.ThisKeyword ||
-				(isIdentifier(n) && n.text === 'eval') ||
-				!!n.forEachChild(c => observes(c) || undefined)
-			);
+		if (!defs) return;
+		// The checker may resolve the call to a bodyless overload. Only
+		// the implementation receives the namespace at runtime. An arrow
+		// stored in a const binding instead uses its lexical receiver.
+		let impl: Node | undefined;
+		for (const handle of defs) {
+			const d = handle.resolve();
+			if (!d || !sources.includes(d.getSourceFile())) return;
+			if (
+				isVariableDeclaration(d) &&
+				defs.length === 1 &&
+				d.parent.flags & NodeFlags.Const &&
+				d.initializer &&
+				isArrowFunction(d.initializer)
+			)
+				return d;
+			if (!isFunctionDeclaration(d)) return;
+			if (!d.body) continue;
+			if (impl || inspectsReceiver(d)) return;
+			impl = d;
 		}
-		return !observes(fn);
+		return impl;
 	}
 	const selections = new Map<SourceFile, Set<string>>();
 	// Preserve an invocation through a namespace as a real call edge.
@@ -775,6 +779,7 @@ export function importedMembers(
 				if (isIdentifier(n) && n !== id && n.text === id.text) {
 					const p = n.parent;
 					if (isPropertyAccessExpression(p) && p.name === n) return;
+					if (isJsxAttribute(p) && p.name === n) return;
 					if (p.kind === SyntaxKind.QualifiedName) return;
 					// A finite dispatch table can select only the named exports.
 					// All candidates must ignore their namespace receiver. A method
@@ -815,7 +820,7 @@ export function importedMembers(
 										!!fn &&
 										isFunctionDeclaration(fn) &&
 										!!fn.name &&
-										ignoresReceiver(fn.name)
+										namespaceBody(fn.name)
 									);
 								})
 							) {
@@ -843,7 +848,7 @@ export function importedMembers(
 						!(
 							isCallExpression(p.parent) &&
 							p.parent.expression === p &&
-							!ignoresReceiver(p.name)
+							!namespaceBody(p.name)
 						)
 					) {
 						if (
@@ -852,15 +857,8 @@ export function importedMembers(
 							checker.getSymbolAtLocation(n) ===
 								checker.getSymbolAtLocation(id)
 						) {
-							const decl = checker
-								.getResolvedSignature(p.parent)
-								.declaration?.resolve();
-							if (
-								decl &&
-								isFunctionDeclaration(decl) &&
-								decl.body &&
-								sources.includes(decl.getSourceFile())
-							) {
+							const decl = namespaceBody(p.name);
+							if (decl) {
 								direct.set(p.parent, decl);
 								return;
 							}
@@ -4740,6 +4738,298 @@ export function recordGraph(
 			return;
 		return array;
 	}
+	// Query v5 only exposes a queryFn result through the cache and its
+	// observers. Prove the persistence predicate at the provider instead of
+	// assuming a particular metadata flag has built-in semantics.
+	function mappedResponses() {
+		const policies: Node[] = [];
+		const producers = new Map<CallExpression, Node[]>();
+		if (!queryImports.size) return producers;
+		// A cache-wide observer can inspect matching data without
+		// mentioning a key. An observer on an explicitly constructed
+		// server cache has no access to the active client's cache.
+		for (const src of sources)
+			if (
+				/\b(getQueryCache|getQueriesData|getQueryData|getQueryState|setQueriesData|QueryCache|persistQueryClient|queryKeyHashFn|structuralSharing)\b/.test(
+					src.text
+				)
+			)
+				return producers;
+		function field(n: Node | undefined, name: string) {
+			if (
+				!n ||
+				!isObjectLiteralExpression(n) ||
+				!n.properties.every(
+					p =>
+						(isShorthandPropertyAssignment(p) ||
+							isPropertyAssignment(p)) &&
+						isIdentifier(p.name)
+				)
+			)
+				return;
+			const matches = n.properties.filter(
+				p =>
+					'name' in p &&
+					p.name &&
+					isIdentifier(p.name) &&
+					p.name.text === name
+			);
+			const p = matches[0];
+			return matches.length === 1 && p && isPropertyAssignment(p)
+				? p.initializer
+				: undefined;
+		}
+		const providers = new Set<Node>();
+		for (const source of sources) {
+			for (const stmt of source.statements) {
+				if (
+					!isImportDeclaration(stmt) ||
+					!isStringLiteral(stmt.moduleSpecifier) ||
+					stmt.importClause?.phaseModifier === SyntaxKind.TypeKeyword
+				)
+					continue;
+				const list = stmt.importClause?.namedBindings;
+				const pkg = stmt.moduleSpecifier.text;
+				if (pkg === '@tanstack/react-query-persist-client') {
+					if (!list || !isNamedImports(list)) return producers;
+					for (const item of list.elements) {
+						if (item.isTypeOnly) continue;
+						if (
+							(item.propertyName ?? item.name).text !==
+							'PersistQueryClientProvider'
+						)
+							return producers;
+						providers.add(item);
+					}
+				}
+			}
+		}
+		function symbol(id: Identifier) {
+			const ds = checker.getSymbolAtLocation(id)?.declarations;
+			return ds?.length === 1 ? ds[0]?.resolve() : undefined;
+		}
+		for (const id of references) {
+			const p = id.parent;
+			if (
+				!providers.size ||
+				![...providers].some(
+					d => isImportSpecifier(d) && d.name.text === id.text
+				)
+			)
+				continue;
+			const decl = symbol(id);
+			if (
+				!decl ||
+				!providers.has(decl) ||
+				isImportSpecifier(p) ||
+				isJsxClosingElement(p)
+			)
+				continue;
+			if (
+				!(isJsxOpeningElement(p) || isJsxSelfClosingElement(p)) ||
+				p.tagName !== id ||
+				p.attributes.properties.some(isJsxSpreadAttribute)
+			)
+				return producers;
+			const attrs = p.attributes.properties.filter(
+				a =>
+					isJsxAttribute(a) &&
+					isIdentifier(a.name) &&
+					a.name.text === 'persistOptions'
+			);
+			const attr = attrs[0];
+			if (
+				attrs.length !== 1 ||
+				!attr ||
+				!isJsxAttribute(attr) ||
+				!attr.initializer ||
+				!isJsxExpression(attr.initializer)
+			)
+				return producers;
+			const predicate = field(
+				field(attr.initializer.expression, 'dehydrateOptions'),
+				'shouldDehydrateQuery'
+			);
+			if (!predicate) return producers;
+			policies.push(predicate);
+		}
+		if (!policies.length) return producers;
+		function excluded(meta: Node, filter: Node) {
+			if (
+				!isArrowFunction(filter) ||
+				filter.parameters.length !== 1 ||
+				filter.modifiers?.length
+			)
+				return false;
+			const param = filter.parameters[0]!;
+			function excludes(n: Node): boolean {
+				if (!isBinaryExpression(n)) return false;
+				if (n.operatorToken.kind === SyntaxKind.AmpersandAmpersandToken)
+					return excludes(n.left) || excludes(n.right);
+				if (
+					n.operatorToken.kind !==
+						SyntaxKind.ExclamationEqualsEqualsToken ||
+					n.right.kind !== SyntaxKind.FalseKeyword
+				)
+					return false;
+				const access = n.left;
+				const key =
+					isElementAccessExpression(access) &&
+					isStringLiteral(access.argumentExpression)
+						? access.argumentExpression.text
+						: isPropertyAccessExpression(access)
+							? access.name.text
+							: undefined;
+				if (
+					!key ||
+					field(meta, key)?.kind !== SyntaxKind.FalseKeyword ||
+					!(
+						isElementAccessExpression(access) ||
+						isPropertyAccessExpression(access)
+					)
+				)
+					return false;
+				const obj = access.expression;
+				return (
+					isPropertyAccessExpression(obj) &&
+					obj.name.text === 'meta' &&
+					isIdentifier(obj.expression) &&
+					symbol(obj.expression) === param
+				);
+			}
+			return excludes(filter.body);
+		}
+		for (const hook of calls) {
+			if (
+				!isIdentifier(hook.expression) ||
+				!queryNames.has(hook.expression.text) ||
+				!queryImports.has(symbol(hook.expression)!) ||
+				hook.arguments.length !== 1
+			)
+				continue;
+			const options = hook.arguments[0]!;
+			const map = field(options, 'queries');
+			if (
+				!isObjectLiteralExpression(options) ||
+				options.properties.length !== 1 ||
+				!map ||
+				!isCallExpression(map) ||
+				!isPropertyAccessExpression(map.expression) ||
+				map.expression.name.text !== 'map' ||
+				!isArray(map.expression.expression) ||
+				map.arguments.length !== 1
+			)
+				continue;
+			const cb = map.arguments[0]!;
+			if (
+				!isArrowFunction(cb) ||
+				cb.modifiers?.length ||
+				methods.get(map) !== cb
+			)
+				continue;
+			const entry = unwrap(cb.body);
+			const key = field(entry, 'queryKey'),
+				meta = field(entry, 'meta'),
+				fn = field(entry, 'queryFn');
+			if (
+				!meta ||
+				!policies.every(p => excluded(meta, p)) ||
+				!key ||
+				!isArrayLiteralExpression(key) ||
+				!fn ||
+				!isArrowFunction(fn) ||
+				!isCallExpression(fn.body) ||
+				!isIdentifier(fn.body.expression) ||
+				!isObjectLiteralExpression(entry) ||
+				!entry.properties.every(
+					p =>
+						isPropertyAssignment(p) &&
+						isIdentifier(p.name) &&
+						/^(queryKey|queryFn|meta|retry|gcTime|staleTime)$/.test(
+							p.name.text
+						)
+				)
+			)
+				continue;
+			const prefix = key.elements[0];
+			if (!prefix || !isStringLiteral(prefix) || !prefix.text) continue;
+			let duplicates = false;
+			const spelling = prefix.text;
+			function inspect(n: Node): void {
+				if (
+					n !== prefix &&
+					(isStringLiteral(n) ||
+						n.kind === SyntaxKind.NoSubstitutionTemplateLiteral) &&
+					'text' in n &&
+					n.text === spelling
+				)
+					duplicates = true;
+				if (!duplicates) n.forEachChild(inspect);
+			}
+			for (const src of sources)
+				if (src.text.includes(prefix.text) || /\\[ux]/.test(src.text))
+					inspect(src);
+			if (duplicates) continue;
+			const decl = hook.parent;
+			if (
+				!isVariableDeclaration(decl) ||
+				!isIdentifier(decl.name) ||
+				decl.initializer !== hook ||
+				!isVariableStatement(decl.parent.parent) ||
+				decl.parent.parent.modifiers?.length ||
+				!(decl.parent.flags & NodeFlags.Const) ||
+				exposed.has(decl) ||
+				unsafe.has(decl.getSourceFile())
+			)
+				continue;
+			const sites: Node[] = [];
+			let safe = true;
+			for (const [ref, d] of targets) {
+				if (d !== decl) continue;
+				const access = ref.parent,
+					p = access.parent;
+				if (
+					isElementAccessExpression(access) &&
+					access.expression === ref &&
+					isPropertyAccessExpression(p) &&
+					p.expression === access &&
+					p.name.text === 'data'
+				) {
+					sites.push(p);
+					continue;
+				}
+				if (
+					isPropertyAccessExpression(access) &&
+					access.expression === ref &&
+					/^(every|some)$/.test(access.name.text) &&
+					isCallExpression(p) &&
+					p.expression === access &&
+					p.arguments.length === 1
+				) {
+					const test = p.arguments[0]!;
+					if (
+						isArrowFunction(test) &&
+						test.parameters.length === 1 &&
+						isPropertyAccessExpression(test.body) &&
+						/^is(Pending|Fetching|Error|Success)$/.test(
+							test.body.name.text
+						) &&
+						isIdentifier(test.body.expression) &&
+						symbol(test.body.expression) === test.parameters[0] &&
+						isIdentifier(test.parameters[0]!.name) &&
+						!test.parameters[0]!.initializer
+					)
+						continue;
+				}
+				safe = false;
+				break;
+			}
+			if (safe && sites.length) producers.set(fn.body, sites);
+		}
+		return producers;
+	}
+	const querySites = mappedResponses();
+	const queryData = new Set([...querySites.values()].flat());
 	for (const [id, decl] of targets) {
 		if (!fulfillment.has(decl)) continue;
 		const call = id.parent;
@@ -4747,13 +5037,18 @@ export function recordGraph(
 			!isCallExpression(call) ||
 			call.expression !== id ||
 			(receiverOf(call).parent.kind !== SyntaxKind.AwaitExpression &&
-				!tupleSite(call))
+				!tupleSite(call) &&
+				!querySites.has(call))
 		) {
 			fulfillment.delete(decl);
 			continue;
 		}
 		const sites = awaited.get(decl) ?? [];
-		sites.push(tupleSite(call) ? call : receiverOf(call).parent);
+		sites.push(
+			...(querySites.get(call) ?? [
+				tupleSite(call) ? call : receiverOf(call).parent,
+			])
+		);
 		awaited.set(decl, sites);
 	}
 	// Promise.all preserves the row order of a native map. Only a
@@ -4821,6 +5116,11 @@ export function recordGraph(
 		const value = new Group();
 		const row = mapped ? element(value, true) : value;
 		fulfilled.set(functions.get(decl)!.result, value);
+		for (const [call, data] of querySites)
+			if (data.some(site => sites.includes(site))) {
+				const factory = functions.get(call.parent);
+				if (factory) fulfilled.set(factory.result, value);
+			}
 		if (mapped) fulfilled.set(functions.get(mapped.callback)!.result, row);
 		bounded.push([row, ['then']]);
 		for (const literal of literals) inputs.push([row, literal]);
@@ -5453,7 +5753,11 @@ export function recordGraph(
 				}
 			}
 			const name = fieldRead(expr, true);
-			if (name && !slotReads?.has(receiver.parent)) {
+			if (
+				name &&
+				!slotReads?.has(receiver.parent) &&
+				!queryData.has(receiver.parent)
+			) {
 				const index =
 					/^(0|[1-9][0-9]*)$/.test(name.text) && isArray(receiver);
 				uses.set(

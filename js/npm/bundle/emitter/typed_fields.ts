@@ -181,7 +181,42 @@ export function typedFields(
 	const refs = new Map<string, Identifier[]>();
 	const candidateNames = new Set<string>();
 	let opaqueSources: Set<SourceFile> | undefined;
+	let mutationObserver = false;
 	function stateHook(node: Node) {
+		if (
+			!mutationObserver &&
+			(isIdentifier(node) || isStringLiteral(node))
+		) {
+			const key = node.text;
+			if (
+				/^(useMutationState|useIsMutating|MutationCache|setMutationDefaults|shouldDehydrateMutation|mutationCache|setDefaultOptions)$/.test(
+					key
+				) ||
+				(key === 'mutations' &&
+					isPropertyAssignment(node.parent) &&
+					node.parent.name === node)
+			)
+				mutationObserver = true;
+			if (key === 'getMutationCache') {
+				// Clearing the cache observes no variables. Any other use
+				// may enumerate entries, even without a mutation key.
+				const member = node.parent,
+					get = member.parent,
+					dest = get.parent;
+				if (
+					!isPropertyAccessExpression(member) ||
+					member.name !== node ||
+					!isCallExpression(get) ||
+					get.expression !== member ||
+					!isPropertyAccessExpression(dest) ||
+					dest.expression !== get ||
+					dest.name.text !== 'clear' ||
+					!isCallExpression(dest.parent) ||
+					dest.parent.expression !== dest
+				)
+					mutationObserver = true;
+			}
+		}
 		if (isCallExpression(node)) {
 			const hook = reactHook(node.expression);
 			if (hook) hookCalls.set(node, hook);
@@ -4683,9 +4718,53 @@ export function typedFields(
 				)
 			)
 				protect(checker.getTypeAtLocation(node.expression.expression));
-			const decl = checker
+			// An overload selects a call signature, not a second runtime
+			// implementation. Follow the actual local body only when its
+			// parameter type retains each supplied object as an exact arm.
+			let decl = checker
 				.getResolvedSignature(node)
 				.declaration?.resolve();
+			if (
+				decl &&
+				isCallExpression(node) &&
+				isFunctionDeclaration(decl) &&
+				!decl.body &&
+				decl.name &&
+				local.has(decl.getSourceFile()) &&
+				!node.arguments.some(isSpreadElement)
+			) {
+				const refs = checker.getSymbolAtLocation(
+					decl.name
+				)?.declarations;
+				const bodies = refs
+					?.map(d => d.resolve())
+					.filter(d => d && isFunctionDeclaration(d) && d.body);
+				const body = bodies?.length === 1 && bodies[0];
+				if (
+					body &&
+					isFunctionDeclaration(body) &&
+					local.has(body.getSourceFile()) &&
+					(consumed.namespaceCalls.get(node) === body ||
+						isIdentifier(node.expression)) &&
+					node.arguments.every((arg, i) => {
+						const p = body.parameters[i];
+						if (
+							!p ||
+							p.dotDotDotToken ||
+							!isIdentifier(p.name) ||
+							p.name.text === 'this'
+						)
+							return false;
+						const input = checker.getTypeAtLocation(arg);
+						const t = checker.getTypeAtLocation(p);
+						return (
+							t === input ||
+							(t.isUnionType() && t.getTypes().includes(input))
+						);
+					})
+				)
+					decl = body;
+			}
 			if (
 				mapped.size &&
 				decl &&
@@ -6759,10 +6838,250 @@ export function typedFields(
 
 	// Factory definitions may follow uses. A verified visitor receives
 	// exactly the local arrays recorded above, never foreign rows.
+	// TanStack Query v5 stores paused mutations. A scope can queue a
+	// mutation even when online. Without scope or retries, networkMode
+	// always never pauses it. Check every observer before treating the
+	// variables as a private argument to the local implementation.
+	const privateMutations = new Map<Node, Type>();
+	function privateMutation(call: CallExpression, options: Node) {
+		if (
+			!isIdentifier(call.expression) ||
+			call.arguments.length !== 1 ||
+			!isObjectLiteralExpression(options) ||
+			!isReturnStatement(call.parent) ||
+			call.parent.parent.kind !== SyntaxKind.Block
+		)
+			return false;
+		const spec = single(call.expression);
+		if (
+			!spec ||
+			!isImportSpecifier(spec) ||
+			(spec.propertyName ?? spec.name).text !== 'useMutation'
+		)
+			return false;
+		const imp = spec.parent.parent.parent;
+		if (
+			!isImportDeclaration(imp) ||
+			!isStringLiteral(imp.moduleSpecifier) ||
+			imp.moduleSpecifier.text !== '@tanstack/react-query'
+		)
+			return false;
+		const factory = call.parent.parent.parent;
+		if (
+			!isFunctionDeclaration(factory) ||
+			!factory.name ||
+			!factory.body ||
+			factory.type ||
+			!consumed.get(factory.getSourceFile())?.has(factory.name.text) ||
+			opaqueModule(factory.getSourceFile()) ||
+			factory.modifiers?.some(m => m.kind !== SyntaxKind.ExportKeyword)
+		)
+			return false;
+		if (mutationObserver) return false;
+		const properties = new Map<string, Expression>();
+		for (const prop of options.properties) {
+			if (
+				!isPropertyAssignment(prop) ||
+				!isIdentifier(prop.name) ||
+				properties.has(prop.name.text) ||
+				!/^(networkMode|mutationKey|mutationFn|onSettled)$/.test(
+					prop.name.text
+				)
+			)
+				return false;
+			properties.set(prop.name.text, prop.initializer);
+		}
+		const mode = properties.get('networkMode'),
+			implementation = properties.get('mutationFn'),
+			settled = properties.get('onSettled');
+		if (
+			!mode ||
+			!isStringLiteral(mode) ||
+			mode.text !== 'always' ||
+			!implementation
+		)
+			return false;
+		if (settled) {
+			const signatures = checker.getSignaturesOfType(
+				checker.getTypeAtLocation(settled),
+				SignatureKind.Call
+			);
+			const fn =
+				signatures.length === 1 &&
+				signatures[0]!.declaration?.resolve();
+			if (
+				!fn ||
+				!isArrowFunction(fn) ||
+				fn.parameters.length ||
+				!local.has(fn.getSourceFile()) ||
+				/\barguments\b/.test(fn.getText(fn.getSourceFile()))
+			)
+				return false;
+		}
+		let row: Type | undefined;
+		const check = (type: Type): boolean => {
+			if (type.isUnionType()) return type.getTypes().every(check);
+			const signatures = checker.getSignaturesOfType(
+				type,
+				SignatureKind.Call
+			);
+			const fn =
+				signatures.length === 1 &&
+				signatures[0]!.declaration?.resolve();
+			if (
+				!fn ||
+				!isArrowFunction(fn) ||
+				!local.has(fn.getSourceFile()) ||
+				fn.parameters.length > 1
+			)
+				return false;
+			const param = fn.parameters[0];
+			if (!param) return true;
+			if (
+				!param.type ||
+				!isIdentifier(param.name) ||
+				param.dotDotDotToken ||
+				param.initializer
+			)
+				return false;
+			const t = checker.getTypeAtLocation(param);
+			if (!isObjectType(t) || (row && row !== t)) return false;
+			row = t;
+			return true;
+		};
+		if (!check(checker.getTypeAtLocation(implementation)) || !row)
+			return false;
+		const type: Type = row;
+		const handlers = new Set<Node>();
+		const binding = (id: Identifier) => {
+			const p = id.parent;
+			let symbol = isShorthandPropertyAssignment(p)
+				? checker.getShorthandAssignmentValueSymbol(p)
+				: p.kind === SyntaxKind.ExportSpecifier
+					? checker.getExportSpecifierLocalTargetSymbol(p)
+					: checker.getSymbolAtLocation(id);
+			if (symbol && symbol.flags & SymbolFlags.Alias)
+				symbol = checker.getAliasedSymbol(symbol);
+			return (
+				symbol?.declarations?.length === 1 &&
+				symbol.declarations[0]?.resolve()
+			);
+		};
+		function constant(node: Node) {
+			if (
+				isVariableDeclaration(node) &&
+				isIdentifier(node.name) &&
+				!node.type &&
+				node.parent.flags & NodeFlags.Const &&
+				isVariableStatement(node.parent.parent) &&
+				!node.parent.parent.modifiers?.length
+			)
+				return node.name;
+		}
+		const names = new Set([factory.name.text]);
+		for (const name of names) {
+			for (const ref of refs.get(name) ?? []) {
+				if (ref === factory.name || binding(ref) !== factory) continue;
+				const invoke = ref.parent;
+				if (isImportSpecifier(invoke)) {
+					names.add(invoke.name.text);
+					continue;
+				}
+				if (!isCallExpression(invoke) || invoke.expression !== ref)
+					return false;
+				const client = constant(invoke.parent);
+				if (
+					!client ||
+					!onlyUses(client, id => {
+						const access = id.parent;
+						if (
+							!isPropertyAccessExpression(access) ||
+							access.expression !== id
+						)
+							return false;
+						if (access.name.text === 'reset') return true;
+						if (access.name.text !== 'mutateAsync') return false;
+						const handler = constant(access.parent);
+						if (
+							!handler ||
+							!onlyUses(handler, use => {
+								const assignment = use.parent;
+								if (
+									!isPropertyAssignment(assignment) ||
+									assignment.initializer !== use ||
+									!isIdentifier(assignment.name)
+								)
+									return false;
+								const field = identify(
+									checker.getSymbolAtLocation(assignment.name)
+								);
+								if (
+									!isObjectLiteralExpression(
+										assignment.parent
+									)
+								)
+									return false;
+								const owner = checker.getContextualType(
+									assignment.parent
+								);
+								const f =
+									owner &&
+									property(owner, assignment.name.text);
+								if (
+									!f ||
+									f.blocked ||
+									f.writes !== 1 ||
+									!f.sites.has(assignment.name) ||
+									(field && field !== f)
+								)
+									return false;
+								let found = false;
+								for (const site of f.sites) {
+									if (
+										site === assignment.name ||
+										isPropertySignatureDeclaration(
+											site.parent
+										)
+									)
+										continue;
+									const member = site.parent,
+										invoke = member.parent;
+									if (
+										!isPropertyAccessExpression(member) ||
+										!isCallExpression(invoke) ||
+										invoke.expression !== member ||
+										invoke.arguments.length !== 1 ||
+										!isObjectLiteralExpression(
+											invoke.arguments[0]!
+										) ||
+										checker.getContextualType(
+											invoke.arguments[0]!
+										) !== type
+									)
+										return false;
+									found = true;
+								}
+								return found;
+							})
+						)
+							return false;
+						handlers.add(handler.parent);
+						return true;
+					})
+				)
+					return false;
+			}
+		}
+		if (!handlers.size) return false;
+		for (const handler of handlers) privateMutations.set(handler, type);
+		return true;
+	}
 	for (const [arg, call] of callableArgs)
 		if (
 			!isCallExpression(call) ||
-			(!localVisitors.has(call) && !collectedInput(call, arg))
+			(!localVisitors.has(call) &&
+				!collectedInput(call, arg) &&
+				!privateMutation(call, arg))
 		)
 			protectCallable(checker.getTypeAtLocation(arg));
 	// A callback signature alone does not prove the implementation
@@ -6807,6 +7126,15 @@ export function typedFields(
 					return false;
 				value = decl.initializer;
 			} else if (isPropertyAssignment(parent)) value = parent.initializer;
+			if (
+				value &&
+				index === 0 &&
+				isIdentifier(value) &&
+				privateMutations.get(single(value)!) === target
+			) {
+				producers++;
+				continue;
+			}
 			if (!value || !isArrowFunction(value)) return false;
 			if (index >= 0) {
 				const parameter = value.parameters[index];
