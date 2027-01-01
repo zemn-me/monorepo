@@ -226,7 +226,8 @@ test('runs ADVANCED on a typed graph and keeps the external API intact', async (
 		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
 	);
 	assert.equal(mod.increase, mod.alias);
-	assert.match(emitted, /label\(\{ a: input\.displayName \}\)/);
+	assert.doesNotMatch(js, /__tscc\$\d+/);
+	assert.match(emitted, /label\(\{ __tscc\$0: input\.displayName \}\)/);
 	assert.equal(mod.greet({ displayName: 'Ada' }), 'Ada!');
 	assert.deepEqual(mod.increase({ publicStep: 7 }), { publicTotal: 7 });
 	assert.deepEqual(mod.increase({}), { publicTotal: 10 });
@@ -300,16 +301,21 @@ export function show(value:string){
 `
 	);
 	await compile([entry], config, dir, 'npm');
+	const manifest = JSON.parse(
+		readFileSync(join(dir, 'manifest.json'), 'utf8')
+	);
+	assert.deepEqual(manifest.slots, ['__tscc$0']);
+	assert.ok(!manifest.properties.includes('__tscc$0'));
 	const reader = readFileSync(join(dir, 'modules/reader.js'), 'utf8');
-	assert.match(reader, /alias\.a\b/);
-	assert.match(reader, /@param \{\{a: string\}\}/);
+	assert.match(reader, /alias\.__tscc\$0\b/);
+	assert.match(reader, /@param \{\{__tscc\$0: string\}\}/);
 	const js = readFileSync(join(dir, 'modules/flow.js'), 'utf8');
 	assert.match(js, /displayName: value/);
-	assert.match(js, /a: value/);
+	assert.match(js, /__tscc\$0: value/);
 	const map = readFileSync(join(dir, 'modules/reader.js.map'), 'utf8');
 	await SourceMapConsumer.with(map, null, consumer => {
 		const lines = reader
-			.slice(0, reader.indexOf('alias.a') + 6)
+			.slice(0, reader.indexOf('alias.__tscc$0') + 6)
 			.split('\n');
 		const pos = consumer.originalPositionFor({
 			line: lines.length,
@@ -371,7 +377,7 @@ test('linked JS optimizes bundled callees but guards unknown uses and key collis
 	assert.equal(edits.length, 2);
 	for (const edit of edits) {
 		assert.equal(code.slice(edit.start, edit.end), 'longField');
-		assert.equal(edit.name, 'b');
+		assert.equal(edit.name, '__tscc$0');
 	}
 	for (const use of [
 		'JSON.stringify(local)',
@@ -425,10 +431,10 @@ test('Remix uses one record layout across imported helpers and conditional branc
 	);
 	await compile([site, helper], config, dir, 'remix');
 	const compiled = readFileSync(join(dir, 'modules/layout.js'), 'utf8');
-	assert.match(compiled, /read\(\{ a: displayName/);
+	assert.match(compiled, /read\(\{ __tscc\$0: displayName/);
 	assert.match(compiled, /row\.displayName/);
 	const output = readFileSync(join(dir, 'modules/site.js'), 'utf8');
-	assert.match(output, /a: alias/);
+	assert.match(output, /__tscc\$0: alias/);
 	const bundle = await build({
 		entryPoints: [join(dir, 'modules/site.js')],
 		bundle: true,
@@ -481,7 +487,7 @@ export function run(flag) { return read(flag ? {longField: 1} : {longField: 2});
 	assert.equal(edits.length, 3);
 	for (const edit of edits) {
 		assert.equal(code.slice(edit.start, edit.end), 'longField');
-		assert.equal(edit.name, 'a');
+		assert.equal(edit.name, '__tscc$0');
 	}
 	assert.deepEqual(linkedRecords(code + 'export { read };'), []);
 	assert.deepEqual(
@@ -578,9 +584,9 @@ test('shortens the full biography timeline but keeps the article schema and sour
 	for (const field of ['title', 'description']) {
 		const key = new RegExp('\\b' + field + ': (en|nl)\\s*`', 'g');
 		assert.doesNotMatch(js, key);
-		const short = new RegExp('o\\.([a-z]) = o\\.' + field + '\\b').exec(
-			js
-		)?.[1];
+		const short = new RegExp(
+			'o\\.(__tscc\\$[0-9]+) = o\\.' + field + '\\b'
+		).exec(js)?.[1];
 		assert.ok(short);
 		// Different record types may reuse a short name. Match each actual
 		// timeline value, excluding unrelated keys on the profile.
@@ -596,7 +602,7 @@ test('shortens the full biography timeline but keeps the article schema and sour
 	const map = readFileSync(join(dir, 'modules/bio.js.map'), 'utf8');
 	await SourceMapConsumer.with(map, null, consumer => {
 		const lines = js.split('\n');
-		const line = lines.findIndex(s => /\b[a-z]: en `/.test(s));
+		const line = lines.findIndex(s => /\b__tscc\$\d+: en `/.test(s));
 		assert.ok(line >= 0);
 		const position = consumer.originalPositionFor({
 			line: line + 1,
@@ -859,8 +865,8 @@ test('chooses shorter property layouts by emitted cost, including shorthand and 
 	const js = readFileSync(join(dir, 'modules/cost.js'), 'utf8');
 	assert.doesNotMatch(js, /\bid:|\.id\b/);
 	assert.doesNotMatch(js, /\.xy\b/);
-	assert.match(js, /[b-z]: xy/);
-	assert.match(js, /[a-z]: measurement/);
+	assert.match(js, /__tscc\$\d+: xy/);
+	assert.match(js, /__tscc\$\d+: measurement/);
 	const mod = await import(
 		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
 	);
@@ -869,7 +875,7 @@ test('chooses shorter property layouts by emitted cost, including shorthand and 
 		'export function read(){const item={id:1,a:2};return item.id+item.a}';
 	assert.deepEqual(
 		linkedRecords(code).map(e => e.name),
-		['b', 'b']
+		['__tscc$0', '__tscc$0']
 	);
 });
 
@@ -4011,7 +4017,10 @@ test('recover concrete rows across generic callbacks without trusting erased inp
 		if (external) assert.match(js, /\.longValue/);
 		else {
 			assert.doesNotMatch(js, /longValue/);
-			assert.match(js, /@param \{!Array<\{\w+: number\}>\} group/);
+			assert.match(
+				js,
+				/@param \{!Array<\{__tscc\$\d+: number\}>\} group/
+			);
 		}
 		const mod = await import(
 			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
@@ -5501,7 +5510,7 @@ export const answer=delegate(()=>({processedValue:42})).processedValue;`
 	);
 	assert.equal(mod.answer, 42);
 	assert.doesNotMatch(js, /processedValue/);
-	assert.match(js, /function\(\): \{\w: number\}/);
+	assert.match(js, /function\(\): \{__tscc\$\d+: number\}/);
 });
 test('optional state sinks accept fresh records and retain keys observed by another consumer', async () => {
 	const file = join(dir, 'signals.ts'),
@@ -6639,7 +6648,7 @@ test('private schema transforms can write directly to a spread without renaming 
 		const js = readFileSync(join(dir, 'modules/transform.js'), 'utf8');
 		if (mode === 'closed') {
 			assert.doesNotMatch(js, /hasOwnProperty/);
-			assert.match(js, /\b[a-z]: m\.weight \+ 2/);
+			assert.match(js, /\b__tscc\$\d+: m\.weight \+ 2/);
 		}
 		if (mode === 'different') assert.match(js, /weight: m.weight/);
 		const body = js.replace(
@@ -8802,7 +8811,7 @@ export function run(){use(make())}`;
 	for (const { start, end, name } of edits) {
 		assert.equal(code.slice(start, end), 'drawLine');
 		assert.ok(start < code.indexOf('/** @return {{drawLine: number'));
-		assert.equal(name, 'a');
+		assert.equal(name, '__tscc$0');
 	}
 });
 test('map snapshots share value and key references separately across new Map copies', async () => {
@@ -11071,7 +11080,7 @@ test('discarded metadata assignments preserve the privacy of unread fields unles
 		if (mode === 'dynamic')
 			assert.equal(mod.read('snapshot').averageSpeed, 15);
 		if (mode === 'closed' || mode === 'alias')
-			assert.match(js, /, [a-zA-Z_$]: hiddenUnit }/, js);
+			assert.match(js, /, __tscc\$\d+: hiddenUnit }/, js);
 	}
 });
 test('inline JSX rest forwards unconsumed properties through namespace and default imports', async () => {
@@ -11128,15 +11137,16 @@ test('inline JSX rest forwards unconsumed properties through namespace and defau
 		const js = readFileSync(join(dir, 'modules/panel.js'), 'utf8'),
 			caller = readFileSync(join(dir, 'modules/page.js'), 'utf8');
 		if (mode === 'local') {
-			const key = js.match(/\b([b-zA-Z_$]): privateCaption/)?.[1];
+			const key = js.match(/\b(__tscc\$\d+): privateCaption/)?.[1];
 			assert.ok(key, js);
 			assert.equal(
 				caller.split(key + ': privateCaption').length,
 				3,
 				caller
 			);
-			assert.match(js, /\b[b-zA-Z_$]: otherTitle/, js);
-		} else assert.doesNotMatch(js, /\b\w: privateCaption/, mode + js);
+			assert.match(js, /\b__tscc\$\d+: otherTitle/, js);
+		} else
+			assert.doesNotMatch(js, /\b__tscc\$\d+: privateCaption/, mode + js);
 	}
 });
 test('external coordinates protect the scalar value passed to a library independently of derived rows', async () => {
@@ -11344,8 +11354,8 @@ test('finite key writes and projected callbacks leave unrelated record fields pr
 		);
 		await compile([file], config, dir, 'remix');
 		const js = readFileSync(join(dir, 'modules/writer.js'), 'utf8');
-		if (mode === 'local') assert.match(js, / [a-zA-Z_$]: hiddenLabel/, js);
-		else assert.doesNotMatch(js, / [a-zA-Z_$]: hiddenLabel/, mode + js);
+		if (mode === 'local') assert.match(js, / __tscc\$\d+: hiddenLabel/, js);
+		else assert.doesNotMatch(js, / __tscc\$\d+: hiddenLabel/, mode + js);
 	}
 });
 test('finite key writes preserve the destinations and release unrelated fields', async () => {

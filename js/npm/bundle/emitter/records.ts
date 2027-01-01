@@ -377,25 +377,20 @@ export function emptyArrayConstruction(
 	return standardConstructor(node.expression, 'Array', checker);
 }
 
-// Compare the emitted bytes at every use, including the extra binding
-// needed to expand {id} to {a:id}. Type-only references have no cost.
-export function shorterName(
+// Give unrelated shapes reusable symbolic identities, never output names.
+// A public key and a private key may have exactly the same TS spelling.
+// Only Closure assigns production spellings to these slots.
+export function propertySlot(
 	key: string,
 	occupied: ReadonlySet<string>,
 	sites: Iterable<Node>,
 	minifiedBindings: boolean
 ) {
-	const alphabet = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ$_';
-	let short = '';
-	for (let index = 0; ; index++) {
-		let n = index;
-		short = '';
-		do {
-			short = alphabet.charAt(n % alphabet.length) + short;
-			n = Math.floor(n / alphabet.length) - 1;
-		} while (n >= 0);
-		if (!occupied.has(short)) break;
-	}
+	if (key.startsWith('__tscc$')) return;
+	let index = 0;
+	while (occupied.has('__tscc$' + index)) index++;
+	// A one-byte spelling is the optimistic bound. Type-only references
+	// cannot pay for expanding a shorthand.
 	const bytes = Buffer.byteLength(key);
 	let saving = 0;
 	for (const site of sites) {
@@ -407,10 +402,9 @@ export function shorterName(
 		// Remix also minifies local bindings. In {width:w}, both
 		// versions already pay for ":w". Charge for expanding a
 		// shorthand only when the binding keeps its original name.
-		saving +=
-			bytes - short.length - (shorthand && !minifiedBindings ? 2 : 0);
+		saving += bytes - 1 - (shorthand && !minifiedBindings ? 2 : 0);
 	}
-	return saving > 0 ? short : undefined;
+	return saving > 0 ? '__tscc$' + index : undefined;
 }
 
 const primitivePrototypes = [
@@ -527,15 +521,15 @@ function layout(
 			(!remix || key in Object.prototype)
 		)
 			continue;
-		const short = shorterName(key, occupied, [...writes, ...uses], remix);
-		if (!short) continue;
-		occupied.add(short);
-		mapping.set(key, short);
-		for (const id of writes) names.set(id, short);
+		const slot = propertySlot(key, occupied, [...writes, ...uses], remix);
+		if (!slot) continue;
+		occupied.add(slot);
+		mapping.set(key, slot);
+		for (const id of writes) names.set(id, slot);
 	}
 	for (const read of g.reads) {
-		const short = mapping.get(read.text);
-		if (short) names.set(read, short);
+		const slot = mapping.get(read.text);
+		if (slot) names.set(read, slot);
 	}
 	return mapping;
 }
@@ -8295,9 +8289,9 @@ export function recordGraph(
 			if (!fixed?.size) return prior;
 			const keep = new Set(prior);
 			function reserve(id: Key) {
-				const short = fixed?.get(id);
-				if (short) {
-					keep.add(short);
+				const slot = fixed?.get(id);
+				if (slot) {
+					keep.add(slot);
 					keep.add(id.text);
 				}
 			}
@@ -8368,16 +8362,16 @@ export function recordGraph(
 					p.name.text === 'then'
 				)
 					continue;
-				const short = shorterName(
+				const slot = propertySlot(
 					p.name.text,
 					occupied,
 					[p.name],
 					true
 				);
-				if (!short) continue;
-				names.set(p.name, short);
-				occupied.add(short);
-				edits.set(p.name.text, short);
+				if (!slot) continue;
+				names.set(p.name, slot);
+				occupied.add(slot);
+				edits.set(p.name.text, slot);
 			}
 			resultNames.set(output, edits);
 			const arrow = inactiveArrows.get(row);
@@ -8421,19 +8415,19 @@ export function recordGraph(
 					)
 				)
 					continue;
-				const short = shorterName(
+				const slot = propertySlot(
 					p.name.text,
 					occupied,
 					[p.name],
 					true
 				);
-				if (short) {
-					names.set(p.name, short);
+				if (slot) {
+					names.set(p.name, slot);
 					if (result) {
-						edits.set(p.name.text, short);
+						edits.set(p.name.text, slot);
 						resultNames.set(result, edits);
 					}
-					occupied.add(short);
+					occupied.add(slot);
 				}
 			}
 		}
@@ -8456,10 +8450,10 @@ export function recordGraph(
 				// Check the final consumer of each copy before changing its name.
 				if (sites.length < 2 || !sites.slice(1).every(callOnly))
 					continue;
-				const short = shorterName(key, occupied, sites, true);
-				if (!short) continue;
-				occupied.add(short);
-				for (const site of sites) names.set(site, short);
+				const slot = propertySlot(key, occupied, sites, true);
+				if (!slot) continue;
+				occupied.add(slot);
+				for (const site of sites) names.set(site, slot);
 			}
 		}
 		// A destructuring parameter consumes selected attributes before
@@ -8675,11 +8669,11 @@ export function recordGraph(
 					sites.some(k => names.has(k) || fixed?.has(k))
 				)
 					continue;
-				const short = shorterName(key, reserved, sites, true);
-				if (!short) continue;
-				reserved.add(short);
-				edits.set(key, short);
-				for (const k of sites) names.set(k, short);
+				const slot = propertySlot(key, reserved, sites, true);
+				if (!slot) continue;
+				reserved.add(slot);
+				edits.set(key, slot);
+				for (const k of sites) names.set(k, slot);
 			}
 			if (edits.size) resultNames.set(slot, edits);
 		}
@@ -8839,8 +8833,8 @@ export function linkedRecords(code: string) {
 						!isIdentifier(field.name)
 					)
 						continue;
-					const short = layout.names?.get(field.name.text);
-					if (short) names.set(field.name, short);
+					const slot = layout.names?.get(field.name.text);
+					if (slot) names.set(field.name, slot);
 				}
 		}
 		function docs(n: Node) {

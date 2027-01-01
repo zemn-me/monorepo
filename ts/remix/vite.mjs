@@ -103,34 +103,83 @@ function runtimeProperties(ast, properties, privateNames, offsets) {
 
 // A runtime-selected constructor may call a static factory even if no
 // direct Class.factory() call exists. Preserve those slots through ADVANCED.
-async function optimizeLinked(code, ast, properties, privateNames) {
+async function optimizeLinked(
+	code,
+	ast,
+	properties,
+	privateNames,
+	shared,
+	edits
+) {
 	const offsets = [];
 	runtimeProperties(ast, properties, privateNames, offsets);
-	const annotation = '/** @nocollapse */';
+	for (const start of offsets)
+		edits.push({ start, end: start, name: '/** @nocollapse */' });
+	// Only slots whose spelling Closure chose for the entire application
+	// can cross an independent route/worker compilation boundary.
+	for (const slot of Object.keys(shared)) properties.delete(slot);
+	// Closure renames dot accesses and bare keys. Computed keys, comparisons
+	// and tagged string values need its native property-name intrinsic.
+	if (code.includes('__tscc$')) {
+		const bare = new Set();
+		for (const node of nodes(ast)) {
+			if (!node.computed && node.key) bare.add(node.key);
+			if (
+				node.type !== 'Literal' ||
+				typeof node.value !== 'string' ||
+				!Object.hasOwn(shared, node.value)
+			)
+				continue;
+			const { start, end, value } = node;
+			edits.push({
+				start,
+				end,
+				name: bare.has(node)
+					? value
+					: 'JSCompiler_renameProperty(' +
+						JSON.stringify(value) +
+						')',
+			});
+		}
+	}
 	const lines = new Map();
 	let start = 0,
 		line = 1,
-		lineStart = 0;
+		lineStart = 0,
+		shift = 0;
 	const parts = [];
-	for (const offset of offsets.sort((a, b) => a - b)) {
+	for (const { start: offset, end, name } of edits.sort(
+		(a, b) => a.start - b.start || a.end - b.end
+	)) {
+		if (offset < start || code.slice(offset, end).includes('\n'))
+			throw new Error('Invalid Closure annotation range');
 		for (let i = start; i < offset; i++)
 			if (code[i] === '\n') {
 				line++;
 				lineStart = i + 1;
+				shift = 0;
 			}
 		const columns = lines.get(line) ?? [];
-		columns.push(offset - lineStart + columns.length * annotation.length);
+		const delta = name.length - (end - offset);
+		columns.push({
+			column: offset - lineStart + shift,
+			delta,
+			width: name.length,
+		});
+		shift += delta;
 		lines.set(line, columns);
-		parts.push(code.slice(start, offset), annotation);
-		start = offset;
+		parts.push(code.slice(start, offset), name);
+		start = end;
 	}
 	const output = await optimize('chunk', {
-		code: offsets.length ? parts.join('') + code.slice(start) : code,
+		code: edits.length ? parts.join('') + code.slice(start) : code,
 		properties: [...properties],
+		shared,
 	});
-	if (!offsets.length) return output;
-	// Move the original columns back over the inserted comments before
-	// Vite traces these positions through the typed module source maps.
+	if (/__tscc\$[0-9]+/.test(output.code))
+		throw new Error('Closure left an unbound record property');
+	if (!edits.length) return output;
+	// Undo the column shifts before composing with the module maps.
 	const generator = new SourceMapGenerator();
 	await SourceMapConsumer.with(output.map, null, consumer => {
 		consumer.eachMapping(m => {
@@ -146,11 +195,9 @@ async function optimizeLinked(code, ast, properties, privateNames) {
 			const columns = lines.get(m.originalLine);
 			if (columns)
 				for (let i = columns.length - 1; i >= 0; i--) {
-					if (column >= columns[i])
-						column = Math.max(
-							columns[i],
-							column - annotation.length
-						);
+					const { column: at, width, delta } = columns[i];
+					if (column >= at)
+						column = column < at + width ? at : column - delta;
 				}
 			generator.addMapping({
 				generated,
@@ -401,14 +448,15 @@ function typedModules(worker = false) {
 	if (!manifest)
 		throw new Error('Missing production TypeScript module manifest');
 	const project = process.env.REMIX_PROJECT;
-	const { modules, properties, privateNames } = JSON.parse(
+	const { modules, properties, privateNames, slots } = JSON.parse(
 		readFileSync(manifest, 'utf8')
 	);
 	const annotated = new Set(Object.values(modules));
 	const linked = new Set();
 	const nativeDependencies = new Set();
 	const root = resolve(manifest, '..', 'modules');
-	let graph;
+	let graph, shared;
+	const runtime = new Set(properties);
 	const rootModule = project + '/app/root.js';
 	if (!worker && !annotated.has(rootModule))
 		throw new Error('Missing typed root module for ' + project);
@@ -435,11 +483,25 @@ function typedModules(worker = false) {
 			if (!graphs.has(manifest))
 				graphs.set(
 					manifest,
-					optimizeGraph(root, annotated, properties, code =>
-						this.parse(code)
+					optimizeGraph(
+						root,
+						annotated,
+						[...properties, ...slots],
+						code => this.parse(code)
 					)
 				);
 			graph = await graphs.get(manifest);
+		},
+		async renderStart() {
+			// Each output links a different set of dependencies. Include their
+			// externs before asking Closure for a map shared by all its chunks.
+			for (const slot of slots) runtime.delete(slot);
+			shared = slots.length
+				? await optimize('properties', {
+						properties: [...runtime],
+						slots,
+					})
+				: {};
 		},
 		resolveId(id) {
 			if (!/^\.\/__typed\d+\.js$/.test(id)) return;
@@ -473,6 +535,9 @@ function typedModules(worker = false) {
 			return { code: read(path), map };
 		},
 		moduleParsed({ id, code }) {
+			if (!code) return;
+			const ast = this.parse(code);
+			if (slots.length) runtimeProperties(ast, runtime, new Set());
 			// Preserve native private elements that Closure cannot parse.
 			if (
 				!id.includes('/node_modules/') ||
@@ -480,7 +545,7 @@ function typedModules(worker = false) {
 				!code.includes('#')
 			)
 				return;
-			for (const node of nodes(this.parse(code))) {
+			for (const node of nodes(ast)) {
 				if (node.type !== 'PrivateIdentifier') continue;
 				nativeDependencies.add(id);
 				break;
@@ -514,7 +579,7 @@ function typedModules(worker = false) {
 						!id.includes('/node_modules/') &&
 						!id.startsWith('\0'))
 			);
-			if (!modules.length && !code.includes('{')) return;
+			if (!modules.length && !code.includes('__tscc$')) return;
 			// Bound concurrent compilers, including during large multi-route builds.
 			const result = workers.shift().then(async () => {
 				const reserved = new Set(properties);
@@ -523,40 +588,21 @@ function typedModules(worker = false) {
 				const internal = chunk.moduleIds.every(id => linked.has(id))
 					? new Set(privateNames)
 					: new Set();
-				// Linked dependencies now have bodies instead of declaration
-				// stubs. Keep offsets stable until Closure writes its map.
-				if (code.includes('{')) {
-					// Load the Bazel-provided TS7 analyzer only after linking.
-					const { linkedRecords } = await import(
-						new URL(
-							'../../js/npm/bundle/emitter/records.js',
-							import.meta.url
-						).href
-					);
-					const edits = linkedRecords(code);
-					if (edits.length) {
-						let start = 0;
-						const parts = [];
-						for (const { start: offset, end, name } of edits.sort(
-							(a, b) => a.start - b.start
-						)) {
-							parts.push(
-								code.slice(start, offset),
-								name.padEnd(end - offset)
-							);
-							reserved.add(name);
-							start = end;
-						}
-						code = parts.join('') + code.slice(start);
-					}
-				}
-				// Fixed-width edits retain the original map for Vite-only chunks.
-				if (!modules.length) return { code, map: null };
+				// Resolve dependency-local layouts only after linking. They
+				// participate in this chunk's own ADVANCED property pass.
+				const { linkedRecords } = await import(
+					new URL(
+						'../../js/npm/bundle/emitter/records.js',
+						import.meta.url
+					).href
+				);
 				const output = await optimizeLinked(
 					code,
 					this.parse(code),
 					reserved,
-					internal
+					internal,
+					shared,
+					code.includes('{') ? linkedRecords(code) : []
 				);
 				for (const id of modules) optimized.add(id);
 				return output;

@@ -633,9 +633,9 @@ function localValues(source: SourceFile, checker: Checker, edits: Edit[]) {
 	}
 }
 
-function renameField(
+function identifyField(
 	statement: Identifier | StringLiteral,
-	short: string,
+	slot: string,
 	source: SourceFile
 ): Edit {
 	const p = statement.parent;
@@ -646,10 +646,10 @@ function renameField(
 		statement.getStart(source),
 		statement.end,
 		isStringLiteral(statement)
-			? JSON.stringify(short)
+			? JSON.stringify(slot)
 			: shorthand
-				? short + ': ' + statement.text
-				: short,
+				? slot + ': ' + statement.text
+				: slot,
 	];
 }
 
@@ -681,7 +681,7 @@ function validationLayer(typed: ReturnType<typeof typedFields>) {
 	for (const [node, name] of typed.names) {
 		const source = node.getSourceFile();
 		const edits = byFile.get(source) ?? [];
-		edits.push(renameField(node, name, source));
+		edits.push(identifyField(node, name, source));
 		byFile.set(source, edits);
 	}
 	const layer = [...byFile].map(([source, edits]): [string, string] => {
@@ -713,12 +713,12 @@ function annotate(
 			records &&
 			(isIdentifier(statement) || isStringLiteral(statement))
 		) {
-			const short =
+			const slot =
 				typed?.names.get(statement) ?? records.names.get(statement);
-			if (short) {
+			if (slot) {
 				const start = statement.getStart(source);
 				if (!edits.some(([a, b]) => a <= start && start < b)) {
-					edits.push(renameField(statement, short, source));
+					edits.push(identifyField(statement, slot, source));
 				}
 			}
 		}
@@ -1065,14 +1065,13 @@ export async function compile(
 		// Type-only keys participate in validation but generate no runtime
 		// edits, source-map shifts or reserved JavaScript property names.
 		if (typed)
-			for (const [node, short] of typed.names) {
+			for (const node of typed.names.keys()) {
 				if (
 					isPropertySignatureDeclaration(node.parent) ||
 					isMethodSignatureDeclaration(node.parent) ||
 					isLiteralTypeNode(node.parent)
 				)
 					typed.names.delete(node);
-				else properties?.add(short);
 			}
 		const records = graph?.allocate(typed?.names);
 		for (const source of sources) {
@@ -1090,9 +1089,15 @@ export async function compile(
 			layer.set(file, text);
 			changes.set(file, edits);
 		}
-		// Keep shared layouts stable through independent Closure invocations.
-		if (records)
-			for (const name of records.names.values()) properties?.add(name);
+		// Bind these identities once across independently compiled routes.
+		// They are private, so they must never enter the public extern set.
+		const slots = new Set([
+			...(typed?.names.values() ?? []),
+			...(records?.names.values() ?? []),
+		]);
+		for (const slot of slots)
+			if (properties?.has(slot))
+				throw new Error('Reserved Closure slot: ' + slot);
 		const transformed = api.createSnapshot({
 			createPrograms,
 			fileSystem: createFileSystemLayer([...layer]),
@@ -1147,6 +1152,7 @@ export async function compile(
 			JSON.stringify({
 				modules,
 				properties: [...(properties ?? [])],
+				slots: [...slots],
 				privateNames:
 					privateNames &&
 					[...privateNames].filter(name => !properties?.has(name)),

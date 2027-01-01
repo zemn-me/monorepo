@@ -154,6 +154,73 @@ fn reserve_properties(externs: &mut String, request: &Value) -> Result<()> {
     Ok(())
 }
 
+// Closure's property map is per compilation. Ask the same binary to name
+// the shared record slots once so independently compiled routes agree.
+// An exported reader makes every property observable to ADVANCED.
+pub(super) fn properties(compiler: &Path, dir: &Path) -> Result<()> {
+    let request: Value = serde_json::from_reader(std::io::stdin().lock())?;
+    let mut externs = String::new();
+    reserve_properties(&mut externs, &request)?;
+    let mut reads = Vec::new();
+    for item in list(&request["slots"])? {
+        let slot = string(item)?;
+        if !identifier(slot) {
+            return Err("Invalid property identity".into());
+        }
+        reads.push(format!("record.{slot}"));
+    }
+    let src = format!(
+        "window['__slotReader']=function(record){{return [{}]}};",
+        reads.join(",")
+    );
+    compile(
+        compiler,
+        dir,
+        &externs,
+        vec![json!({"path":"slots.js","src":src})],
+        &[],
+        None,
+    )?;
+    let map = report(dir)?;
+    if reads.len() != map.len()
+        || reads
+            .iter()
+            .any(|r| !map.contains_key(&r["record.".len()..]))
+    {
+        return Err("Closure did not name every shared property".into());
+    }
+    serde_json::to_writer(std::io::stdout().lock(), &map)?;
+    Ok(())
+}
+
+fn report(dir: &Path) -> Result<BTreeMap<String, String>> {
+    let mut map = BTreeMap::new();
+    for line in fs::read_to_string(dir.join("renames"))?.lines() {
+        let (from, to) = line.split_once(':').ok_or("Bad Closure property report")?;
+        if from.starts_with("__tscc$") {
+            map.insert(from.to_owned(), to.to_owned());
+        }
+    }
+    Ok(map)
+}
+
+fn validate_names(
+    shared: &BTreeMap<String, String>,
+    report: BTreeMap<String, String>,
+) -> Result<()> {
+    for (slot, actual) in report {
+        if let Some(expected) = shared.get(&slot) {
+            if expected != &actual {
+                return Err(format!(
+                    "Closure renamed {slot} inconsistently: {actual} vs {expected}"
+                )
+                .into());
+            }
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn run(compiler: &Path, dir: &Path) -> Result<()> {
     let mut request: Value = serde_json::from_reader(std::io::stdin().lock())?;
     let mut boundary = Boundary::default();
@@ -162,13 +229,19 @@ pub(super) fn run(compiler: &Path, dir: &Path) -> Result<()> {
     };
     let src = boundary.prepare(code)?;
     reserve_properties(&mut boundary.externs, &request)?;
+    let shared: BTreeMap<String, String> = match request.get("shared") {
+        Some(map) => serde_json::from_value(map.clone())?,
+        None => BTreeMap::new(),
+    };
     let mut outputs = compile(
         compiler,
         dir,
         &boundary.externs,
         vec![json!({"path":"chunk.js","src":src})],
         &[],
+        Some(&shared),
     )?;
+    validate_names(&shared, report(dir)?)?;
     let [output] = outputs.as_mut_slice() else {
         return Err("Expected one chunk".into());
     };
@@ -192,10 +265,28 @@ fn compile(
     declarations: &str,
     inputs: Vec<Value>,
     chunks: &[String],
+    shared: Option<&BTreeMap<String, String>>,
 ) -> Result<Vec<Value>> {
     let externs = dir.join("externs.js");
     fs::write(&externs, declarations.as_bytes())?;
-    let mut child = Command::new(compiler)
+    let mut command = Command::new(compiler);
+    if chunks.is_empty() {
+        command
+            .arg("--property_renaming_report")
+            .arg(dir.join("renames"));
+    }
+    if let Some(names) = shared.filter(|m| !m.is_empty()) {
+        let path = dir.join("shared");
+        let mut file = File::create(&path)?;
+        for (slot, name) in names {
+            if !identifier(slot) || !identifier(name) {
+                return Err("Invalid property map".into());
+            }
+            writeln!(file, "{slot}:{name}")?;
+        }
+        command.arg("--property_map_input_file").arg(path);
+    }
+    let mut child = command
         .args(chunks)
         .args([
             "--compilation_level=ADVANCED",
@@ -281,7 +372,7 @@ pub(super) fn graph(compiler: &Path, dir: &Path) -> Result<()> {
         boundaries.insert(path, (boundary, bridge));
     }
     let mut result = BTreeMap::new();
-    for mut out in compile(compiler, dir, &externs, inputs, &chunks)? {
+    for mut out in compile(compiler, dir, &externs, inputs, &chunks, None)? {
         let path = string(&out["path"])?.trim_start_matches("./").to_owned();
         let (boundary, bridge) = boundaries.remove(&path).ok_or("Unknown Closure chunk")?;
         let Value::String(code) = out["src"].take() else {
@@ -303,6 +394,21 @@ pub(super) fn graph(compiler: &Path, dir: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn linked_chunks_can_drop_properties_but_cannot_reassign_shared_names() {
+        let shared = BTreeMap::from([
+            ("__tscc$0".into(), "a".into()),
+            ("__tscc$1".into(), "b".into()),
+        ]);
+        let mut actual = BTreeMap::from([
+            ("__tscc$1".into(), "b".into()),
+            ("__tscc$2".into(), "c".into()),
+        ]);
+        validate_names(&shared, actual.clone()).unwrap();
+        actual.insert("__tscc$1".into(), "d".into());
+        assert!(validate_names(&shared, actual).is_err());
+    }
 
     #[test]
     fn graph_exports_keep_live_names_and_discard_the_string_array_guard() {

@@ -90,10 +90,10 @@ import {
 	emptyArrayConstruction,
 	type importedMembers,
 	lazyMembers,
+	propertySlot,
 	reactHooks,
 	recordGraph,
 	routeExport,
-	shorterName,
 	standardConstructor,
 } from './records.js';
 
@@ -104,7 +104,7 @@ type Field = {
 	occupied: Set<string>;
 	writes: number;
 	blocked: boolean;
-	short?: string;
+	slot?: string;
 };
 type Edit = [number, number, string];
 
@@ -1281,7 +1281,7 @@ export function typedFields(
 		for (const p of checker.getPropertiesOfType(t)) f.occupied.add(p.name);
 	}
 	// Inherited fields share one object with members introduced later.
-	// Reserve both the original names and all short names within that object.
+	// Reserve both the original names and all slot names within that object.
 	const neighbours = new Map<Field, Set<Set<string>>>();
 	function connect(t: Type, probe?: string) {
 		// A presence test observes the absence of a property on the other
@@ -8385,7 +8385,7 @@ export function typedFields(
 		}
 	}
 	// Independently inferred layouts can coexist after object spread.
-	// A colliding short name would silently overwrite a field even when
+	// A colliding slot name would silently overwrite a field even when
 	// the original properties happen to have identical types.
 	for (const copy of copies) connect(checker.getTypeAtLocation(copy));
 	// A spread from a differently typed producer needs a conversion at the
@@ -8898,11 +8898,7 @@ export function typedFields(
 	// pay for the definition. A fresh arrow already has a configurable,
 	// non-enumerable, non-writable name, so only its value changes.
 	const namedCallbacks = new Map<Field, Expression>();
-	function preserveCallbackName(
-		field: Field,
-		sites: Set<Key>,
-		short: string
-	) {
+	function preserveCallbackName(field: Field, sites: Set<Key>) {
 		let callback: Expression | undefined;
 		let gain = 0;
 		for (const site of sites) {
@@ -8927,7 +8923,7 @@ export function typedFields(
 				callback = p.initializer;
 			} else if (!isPropertyAccessExpression(p) || p.name !== site)
 				return false;
-			gain += Buffer.byteLength(field.key) - short.length;
+			gain += Buffer.byteLength(field.key) - 1;
 		}
 		if (
 			!callback ||
@@ -8959,18 +8955,18 @@ export function typedFields(
 			? new Set(members.flatMap(g => [...g.sites]))
 			: f.sites;
 
-		const short = shorterName(f.key, occupied, sites, true);
-		if (!short) continue;
+		const slot = propertySlot(f.key, occupied, sites, true);
+		if (!slot) continue;
 		if (
 			[...sites].some(infersName) &&
 			[...sites].some(canReadName) &&
-			!preserveCallbackName(f, sites, short)
+			!preserveCallbackName(f, sites)
 		)
 			continue;
 		for (const g of members) {
-			g.occupied.add(short);
-			for (const set of neighbours.get(g) ?? []) set.add(short);
-			g.short = short;
+			g.occupied.add(slot);
+			for (const set of neighbours.get(g) ?? []) set.add(slot);
+			g.slot = slot;
 		}
 	}
 	// Three reserves userData for application keys. Join writes and reads
@@ -9115,10 +9111,10 @@ export function typedFields(
 			[...f.sites].some(k => declarations.has(k.parent))
 		)
 			continue;
-		const short = shorterName(f.key, f.occupied, f.sites, true);
-		if (!short) continue;
-		f.occupied.add(short);
-		f.short = short;
+		const slot = propertySlot(f.key, f.occupied, f.sites, true);
+		if (!slot) continue;
+		f.occupied.add(slot);
+		f.slot = slot;
 		fields.add(f);
 	}
 	// A private factory result can be spread into a destructured
@@ -9308,19 +9304,19 @@ export function typedFields(
 			if (
 				!producers.has(key) ||
 				key in Object.prototype ||
-				sites.some(site => declarations.get(site.parent)?.short)
+				sites.some(site => declarations.get(site.parent)?.slot)
 			)
 				continue;
-			const short = shorterName(key, reserved, sites, true);
-			if (!short) continue;
-			reserved.add(short);
+			const slot = propertySlot(key, reserved, sites, true);
+			if (!slot) continue;
+			reserved.add(slot);
 			fields.add({
 				key,
 				occupied: reserved,
 				sites: new Set(sites),
 				blocked: false,
 				writes: 1,
-				short,
+				slot,
 			});
 		}
 	}
@@ -9335,24 +9331,24 @@ export function typedFields(
 		if (
 			reserved.has(key.text) ||
 			key.text in Object.prototype ||
-			[...sites].some(site => declarations.get(site.parent)?.short)
+			[...sites].some(site => declarations.get(site.parent)?.slot)
 		)
 			return;
-		const short = shorterName(
+		const slot = propertySlot(
 			key.text,
 			new Set([...reserved, ...(labels ?? [])]),
 			[...sites],
 			true
 		);
-		if (!short) return;
-		reserved.add(short);
+		if (!slot) return;
+		reserved.add(slot);
 		fields.add({
 			key: key.text,
 			occupied: reserved,
 			sites,
 			blocked: false,
 			writes: 1,
-			short,
+			slot,
 		});
 	}
 	const seenRows = new Set<Node>();
@@ -9499,7 +9495,7 @@ export function typedFields(
 				f =>
 					f.key === 'then' ||
 					!overrides.has(f.key) ||
-					overrides.has(f.short!) ||
+					overrides.has(f.slot!) ||
 					names.has(overrides.get(f.key)!)
 			)
 		)
@@ -9518,18 +9514,18 @@ export function typedFields(
 			]);
 			edits.set(src, out);
 		}
-		for (const f of changes) names.set(overrides.get(f.key)!, f.short!);
+		for (const f of changes) names.set(overrides.get(f.key)!, f.slot!);
 		return true;
 	}
 
 	function rebuild() {
 		for (const group of families)
-			if ([...group].some(f => !f.short))
-				for (const f of group) f.short = undefined;
+			if ([...group].some(f => !f.slot))
+				for (const f of group) f.slot = undefined;
 		names.clear();
 		edits.clear();
 		for (const [field, callback] of namedCallbacks) {
-			if (!field.short) continue;
+			if (!field.slot) continue;
 			const src = callback.getSourceFile(),
 				out = edits.get(src) ?? [];
 			const start = callback.getStart(src);
@@ -9544,12 +9540,12 @@ export function typedFields(
 			edits.set(src, out);
 		}
 		for (const f of fields)
-			if (f.short) for (const k of f.sites) names.set(k, f.short);
+			if (f.slot) for (const k of f.sites) names.set(k, f.slot);
 		for (const [expr, list] of spreads) {
 			const t = checker.getTypeAtLocation(expr);
 			const changes = list.filter(
 				f =>
-					f.short &&
+					f.slot &&
 					(t.flags & TypeFlags.Any ||
 						checker.getPropertyOfType(t, f.key)) &&
 					!property(t, f.key)
@@ -9563,12 +9559,12 @@ export function typedFields(
 			// hide unrelated mistakes from the second type check.
 			const body = changes
 				.map(
-					({ key, short }) =>
-						`if(Object.prototype.hasOwnProperty.call(o,"${key}")){o.${short}=o.${key};delete o.${key}}`
+					({ key, slot }) =>
+						`if(Object.prototype.hasOwnProperty.call(o,"${key}")){o.${slot}=o.${key};delete o.${key}}`
 				)
 				.join('');
 			const mapping = changes
-				.map(({ key, short }) => `K extends "${key}"?"${short}":`)
+				.map(({ key, slot }) => `K extends "${key}"?"${slot}":`)
 				.join('');
 			out.push(
 				[
@@ -9586,11 +9582,11 @@ export function typedFields(
 		names,
 		graph,
 		edits,
-		field: (s: TsSymbol) => identify(s)?.short,
+		field: (s: TsSymbol) => identify(s)?.slot,
 		verifyWrites(closed: (site: Key, unread: boolean) => boolean) {
 			let changed = false;
 			for (const f of inferred) {
-				if (!f.short || privateProjections.has(f)) continue;
+				if (!f.slot || privateProjections.has(f)) continue;
 				// The read can be on the declared destination of a spread.
 				// A signature alone gives no evidence of a runtime read.
 				const unread =
@@ -9605,7 +9601,7 @@ export function typedFields(
 					);
 				for (const site of f.sites)
 					if (!closed(site, unread)) {
-						f.short = undefined;
+						f.slot = undefined;
 						changed = true;
 						break;
 					}
@@ -9645,10 +9641,10 @@ export function typedFields(
 				)) {
 					const field = identify(p);
 					const source = property(actual, p.name);
-					if (source?.short === field?.short) continue;
+					if (source?.slot === field?.slot) continue;
 					for (const f of [source, field]) {
-						if (!f?.short) continue;
-						f.short = undefined;
+						if (!f?.slot) continue;
+						f.slot = undefined;
 						changed = true;
 					}
 				}
@@ -9674,7 +9670,7 @@ export function typedFields(
 				}
 			for (const f of fields)
 				if (
-					f.short &&
+					f.slot &&
 					// An incompatible declared type can share a file with a
 					// locally inferred producer. Retry the declared layouts first.
 					(dependencies || !inferred.has(f)) &&
@@ -9689,7 +9685,7 @@ export function typedFields(
 							files.has(n.getSourceFile().fileName)
 					)
 				)
-					f.short = undefined;
+					f.slot = undefined;
 			rebuild();
 		},
 	};

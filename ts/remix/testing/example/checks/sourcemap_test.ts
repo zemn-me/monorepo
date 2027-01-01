@@ -108,6 +108,7 @@ test('shared Closure helpers retain their original TypeScript maps', () => {
 	for (const name of readdirSync(assets)) {
 		if (!name.endsWith('.js')) continue;
 		const code = readFileSync(assets + name, 'utf8');
+		assert.doesNotMatch(code, /__tscc\$\d+|JSCompiler_renameProperty/);
 		const offset = code.indexOf('Increment to ');
 		if (offset < 0) continue;
 		const map = new SourceMap(
