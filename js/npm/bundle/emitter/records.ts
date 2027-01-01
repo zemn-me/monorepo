@@ -8035,6 +8035,280 @@ export function recordGraph(
 				for (const site of sites) names.set(site, short);
 			}
 		}
+		// A destructuring parameter consumes selected attributes before
+		// forwarding the rest. Model just those keys across every JSX caller.
+		// Keep the names of the forwarded attributes, including optional ones.
+		function literalAttributes(fn: Node) {
+			if (
+				!isFunctionDeclaration(fn) ||
+				!fn.name ||
+				!fn.body ||
+				fn.parameters.length !== 1 ||
+				fn.typeParameters?.length ||
+				fn.modifiers?.some(m => m.kind !== SyntaxKind.ExportKeyword)
+			)
+				return;
+			const source = fn.getSourceFile(),
+				param = fn.parameters[0]!;
+			if (
+				!param.type ||
+				param.initializer ||
+				!isObjectBindingPattern(param.name) ||
+				!param.name.elements.some(e => e.dotDotDotToken) ||
+				opaque.has(source) ||
+				unsafe.has(source) ||
+				consumed?.namespaceCopies.has(source) ||
+				!consumed?.automatic.has(source) ||
+				/\barguments\b/.test(fn.body.getText(source)) ||
+				routeExport(fn.name.text, checker, fn)
+			)
+				return;
+			const symbol = checker.getSymbolAtLocation(fn.name);
+			if (!symbol || symbol.declarations?.length !== 1) return;
+			const columns = new Map<string, Identifier[]>(),
+				reserved = new Set([
+					'key',
+					'ref',
+					'children',
+					'__self',
+					'__source',
+					'__proto__',
+				]);
+			const row = checker.getTypeAtLocation(param.type);
+			if (checker.getIndexInfosOfType(row).length) return;
+			for (const p of checker.getPropertiesOfType(row))
+				reserved.add(p.name);
+			for (const el of param.name.elements) {
+				if (!isBindingElement(el) || !el.name || !isIdentifier(el.name))
+					return;
+				if (el.dotDotDotToken) continue;
+				const key = el.propertyName ?? el.name;
+				if (
+					!isIdentifier(key) ||
+					el.initializer ||
+					fixed?.has(key) ||
+					names.has(key)
+				)
+					return;
+				if (
+					!/^(key|ref|children|__self|__source|__proto__)$/.test(
+						key.text
+					) &&
+					!(key.text in Object.prototype)
+				)
+					columns.set(key.text, [key]);
+			}
+			if (consumed?.selections.get(source)?.has('default')) return;
+			const aliases = new Set([
+				fn.name.text,
+				...(defaultNames.get(fn) ?? []),
+			]);
+			const restInputs: Set<string>[] = [];
+			let literal = false;
+			for (const alias of aliases)
+				for (const id of attributeRefs.get(alias) ?? []) {
+					if (id === fn.name) continue;
+					const p = id.parent;
+					let ref = isShorthandPropertyAssignment(p)
+						? checker.getShorthandAssignmentValueSymbol(p)
+						: isExportSpecifier(p)
+							? checker.getExportSpecifierLocalTargetSymbol(p)
+							: checker.getSymbolAtLocation(id);
+					if (ref && ref.flags & SymbolFlags.Alias)
+						ref = checker.getAliasedSymbol(ref);
+					if (ref !== symbol) continue;
+					if (isImportSpecifier(p)) {
+						aliases.add(p.name.text);
+						continue;
+					}
+					if (p.kind === SyntaxKind.ImportClause) continue;
+					if (
+						p.kind === SyntaxKind.ExportAssignment &&
+						id.getSourceFile() === source &&
+						consumed?.defaultImports.has(source)
+					)
+						continue;
+					const expr =
+						isPropertyAccessExpression(p) && p.name === id ? p : id;
+					const tag = expr.parent;
+					if (isJsxClosingElement(tag) && tag.tagName === expr)
+						continue;
+					if (
+						!(
+							isJsxSelfClosingElement(tag) ||
+							isJsxOpeningElement(tag)
+						) ||
+						tag.tagName !== expr ||
+						!consumed?.automatic.has(id.getSourceFile()) ||
+						unsafe.has(id.getSourceFile())
+					)
+						return;
+					for (const attr of tag.attributes.properties) {
+						if (isJsxAttribute(attr) && isIdentifier(attr.name)) {
+							reserved.add(attr.name.text);
+							columns.get(attr.name.text)?.push(attr.name);
+							continue;
+						}
+						if (
+							!isJsxSpreadAttribute(attr) ||
+							!isObjectLiteralExpression(attr.expression)
+						)
+							return;
+						for (const m of attr.expression.properties) {
+							if (
+								isShorthandPropertyAssignment(m) &&
+								isIdentifier(m.name)
+							) {
+								literal = true;
+								reserved.add(m.name.text);
+								columns.get(m.name.text)?.push(m.name);
+								continue;
+							}
+							if (
+								!isSpreadAssignment(m) ||
+								!isIdentifier(m.expression)
+							)
+								return;
+							const decl = checker
+								.getSymbolAtLocation(m.expression)
+								?.declarations?.[0]?.resolve();
+							if (
+								!decl ||
+								!isBindingElement(decl) ||
+								!decl.dotDotDotToken ||
+								!isObjectBindingPattern(decl.parent) ||
+								decl.parent.parent.kind !== SyntaxKind.Parameter
+							)
+								return;
+							const dropped = new Set<string>();
+							for (const entry of decl.parent.elements) {
+								if (
+									!isBindingElement(entry) ||
+									entry.dotDotDotToken
+								)
+									continue;
+								const name = entry.propertyName ?? entry.name;
+								if (name && isIdentifier(name))
+									dropped.add(name.text);
+							}
+							restInputs.push(dropped);
+							if (
+								!decl.name ||
+								!isIdentifier(decl.name) ||
+								attributeRefs
+									.get(m.expression.text)
+									?.some(n => {
+										if (
+											n === m.expression ||
+											n === decl.name
+										)
+											return false;
+										const sym =
+											isShorthandPropertyAssignment(
+												n.parent
+											)
+												? checker.getShorthandAssignmentValueSymbol(
+														n.parent
+													)
+												: checker.getSymbolAtLocation(
+														n
+													);
+										return sym?.declarations?.some(
+											d => d.resolve() === decl
+										);
+									})
+							)
+								return;
+							const rest = checker.getTypeAtLocation(
+								m.expression
+							);
+							if (
+								!(rest.flags & TypeFlags.Object) ||
+								checker.getIndexInfosOfType(rest).length
+							)
+								return;
+							for (const prop of checker.getPropertiesOfType(
+								rest
+							)) {
+								reserved.add(prop.name);
+								columns.delete(prop.name);
+							}
+						}
+					}
+				}
+			if (!literal) return;
+			const slot = functions.get(fn)?.params[0];
+			if (!slot || resultNames.has(slot) || layouts.has(slot.root))
+				return;
+			const edits = new Map<string, string>();
+			for (const [key, sites] of columns) {
+				if (
+					sites.length < 2 ||
+					restInputs.some(set => !set.has(key)) ||
+					sites.some(k => names.has(k) || fixed?.has(k))
+				)
+					continue;
+				const short = shorterName(key, reserved, sites, true);
+				if (!short) continue;
+				reserved.add(short);
+				edits.set(key, short);
+				for (const k of sites) names.set(k, short);
+			}
+			if (edits.size) resultNames.set(slot, edits);
+		}
+		const defaultNames = new Map<Node, Set<string>>();
+		const attributeRefs = new Map<string, Identifier[]>();
+		if (remix && consumed) {
+			const views = new Set<Node>();
+			for (const id of ids) {
+				const list = attributeRefs.get(id.text) ?? [];
+				list.push(id);
+				attributeRefs.set(id.text, list);
+				const p = id.parent;
+				if (p.kind === SyntaxKind.ImportClause) continue;
+				if (
+					!isShorthandPropertyAssignment(p) ||
+					!isObjectLiteralExpression(p.parent) ||
+					!isJsxSpreadAttribute(p.parent.parent)
+				)
+					continue;
+				const tag = p.parent.parent.parent.parent;
+				if (!isJsxOpeningElement(tag) && !isJsxSelfClosingElement(tag))
+					continue;
+				let ref = checker.getSymbolAtLocation(
+					isPropertyAccessExpression(tag.tagName)
+						? tag.tagName.name
+						: tag.tagName
+				);
+				if (ref && ref.flags & SymbolFlags.Alias)
+					ref = checker.getAliasedSymbol(ref);
+				const view = ref?.declarations?.[0]?.resolve();
+				if (view) views.add(view);
+			}
+			for (const [name, list] of attributeRefs)
+				for (const id of list) {
+					if (id.parent.kind !== SyntaxKind.ImportClause) continue;
+					const ref = checker.getSymbolAtLocation(id);
+					const fn =
+						ref && ref.flags & SymbolFlags.Alias
+							? checker
+									.getAliasedSymbol(ref)
+									.declarations?.[0]?.resolve()
+							: undefined;
+					if (
+						!fn ||
+						!views.has(fn) ||
+						!isFunctionDeclaration(fn) ||
+						!fn.name ||
+						fn.name.text === name
+					)
+						continue;
+					const refs = defaultNames.get(fn) ?? new Set<string>();
+					refs.add(name);
+					defaultNames.set(fn, refs);
+				}
+			for (const view of views) literalAttributes(view);
+		}
 		// Dispatch and callback annotations must see the same producer.
 		const implementations = new Map<Group, Signature | undefined>();
 		for (const [fn, slot] of stored) {

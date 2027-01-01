@@ -3008,7 +3008,18 @@ export function typedFields(
 				if (isIdentifier(n)) {
 					if (n.text === 'eval' || n.text === 'arguments')
 						return false;
-					const d = single(n);
+					// A constant and a same-named type share a symbol.
+					// Only a unique runtime declaration can supply a value.
+					const runtime = checker
+						.getSymbolAtLocation(n)
+						?.declarations?.map(d => d.resolve())
+						.filter(
+							d =>
+								!d ||
+								(!isTypeAliasDeclaration(d) &&
+									!isInterfaceDeclaration(d))
+						);
+					const d = runtime?.length === 1 ? runtime[0] : undefined;
 					if (d && isParameterDeclaration(d))
 						return checked.has(d.parent);
 					if (

@@ -10917,6 +10917,7 @@ test('shared callable sentinels in generic wrapper chains keep projection keys l
  declare function lookup():<T>(x:T)=>T;
  function identity(){return <T>(x:T)=>${mode === 'inspect' ? '(JSON.stringify(x),x)' : 'x'}}
  const sentinel=${mode === 'opaque' ? 'lookup()' : 'identity()'};
+type sentinel=typeof sentinel;
  function invoke<T>(x:T,f:<A>(a:A)=>A){return f(x)}
  function keep<T>(x:T){${mode === 'wrapper' ? 'JSON.stringify(x);' : ''}return invoke(x,sentinel)}
  function* apply<T,R>(items:Iterable<T>,fn:(v:T)=>R){for(const v of items)yield fn(v)}
@@ -11071,5 +11072,70 @@ test('discarded metadata assignments preserve the privacy of unread fields unles
 			assert.equal(mod.read('snapshot').averageSpeed, 15);
 		if (mode === 'closed' || mode === 'alias')
 			assert.match(js, /, [a-zA-Z_$]: hiddenUnit }/, js);
+	}
+});
+test('inline JSX rest forwards unconsumed properties through namespace and default imports', async () => {
+	const file = join(dir, 'panel.tsx'),
+		use = join(dir, 'page.tsx'),
+		cfg = join(dir, 'jc.json');
+	const types = join(dir, 'jsx.d.ts');
+	writeFileSync(
+		types,
+		"declare module 'react/jsx-runtime'{export const jsx:any;export namespace JSX {interface IntrinsicElements {i:any}}}"
+	);
+	writeFileSync(
+		cfg,
+		JSON.stringify({
+			compilerOptions: {
+				module: 'preserve',
+				jsx: 'react-jsx',
+				types: [],
+			},
+		})
+	);
+	for (const mode of [
+		'local',
+		'external',
+		'alias',
+		'spread',
+		'collision',
+		'mutation',
+		'namespaceDefault',
+	]) {
+		writeFileSync(
+			file,
+			`
+ type Props={privateCaption?:string;otherTitle?:string;a?:boolean};
+ export function Panel({privateCaption,otherTitle,...props}:Props){return <i {...props}>{privateCaption}{otherTitle}</i>}
+ export default Panel;
+ `
+		);
+		writeFileSync(
+			use,
+			`
+ import * as ns from './panel.js';
+ import Other from './panel.js';
+ export function View({otherTitle,${mode === 'collision' ? '' : 'privateCaption: _unused,'}...props}:{otherTitle?:string;a?:boolean;privateCaption?:string}){
+ const privateCaption='c';
+ ${mode === 'mutation' ? 'Object.assign(props,{b:1})' : ''}
+ return <ns.Panel privateCaption={privateCaption} {...{otherTitle,...props}} />
+ }
+ export function Item(){const privateCaption="d";return <Other {...{privateCaption}}/>}
+ ${mode === 'namespaceDefault' ? 'export const view=ns.default;' : mode === 'external' ? 'export const leak=ns.Panel;' : mode === 'alias' ? 'export const alias=Other;' : mode === 'spread' ? 'export const node=<Other {...JSON.parse("{}")}/>' : ''}
+ `
+		);
+		await compile([file, use, types], cfg, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/panel.js'), 'utf8'),
+			caller = readFileSync(join(dir, 'modules/page.js'), 'utf8');
+		if (mode === 'local') {
+			const key = js.match(/\b([b-zA-Z_$]): privateCaption/)?.[1];
+			assert.ok(key, js);
+			assert.equal(
+				caller.split(key + ': privateCaption').length,
+				3,
+				caller
+			);
+			assert.match(js, /\b[b-zA-Z_$]: otherTitle/, js);
+		} else assert.doesNotMatch(js, /\b\w: privateCaption/, mode + js);
 	}
 });
