@@ -472,10 +472,24 @@ function layout(
 }
 
 // Both layout passes must agree on the identity of imported hooks.
-// Return the local spellings only as a prefilter for symbol lookup.
-export function reactHooks(sources: SourceFile[], includeMemo = false) {
+// Resolve the binding before trusting either a named import or a method
+// on a React namespace. A parameter may shadow the imported name.
+export function reactHooks(
+	sources: SourceFile[],
+	checker: Checker,
+	includeMemo = false
+) {
 	const hooks = new Map<Node, string>();
+	const namespaces = new Set<Node>();
 	const names = new Set<string>();
+	function supported(method: string) {
+		return (
+			(includeMemo && method === 'memo') ||
+			/^use(State|Ref|Memo|Callback|Effect|LayoutEffect|InsertionEffect)$/.test(
+				method
+			)
+		);
+	}
 	for (const src of sources)
 		for (const statement of src.statements) {
 			if (
@@ -484,22 +498,48 @@ export function reactHooks(sources: SourceFile[], includeMemo = false) {
 				statement.moduleSpecifier.text !== 'react'
 			)
 				continue;
-			const list = statement.importClause?.namedBindings;
-			if (!list || !isNamedImports(list)) continue;
+			const clause = statement.importClause;
+			if (!clause || clause.phaseModifier === SyntaxKind.TypeKeyword)
+				continue;
+			if (clause.name) {
+				namespaces.add(clause);
+				names.add(clause.name.text);
+			}
+			const list = clause.namedBindings;
+			if (!list) continue;
+			if (!isNamedImports(list)) {
+				namespaces.add(list);
+				names.add(list.name.text);
+				continue;
+			}
 			for (const spec of list.elements) {
+				if (spec.isTypeOnly) continue;
 				const method = (spec.propertyName ?? spec.name).text;
-				if (
-					(includeMemo && method === 'memo') ||
-					/^use(State|Ref|Memo|Callback|Effect|LayoutEffect|InsertionEffect)$/.test(
-						method
-					)
-				) {
-					hooks.set(spec, method);
+				if (supported(method) || method === 'default') {
+					if (method === 'default') namespaces.add(spec);
+					else hooks.set(spec, method);
 					names.add(spec.name.text);
 				}
 			}
 		}
-	return { hooks, names };
+	return (expr: Node) => {
+		const access = isPropertyAccessExpression(expr) ? expr : undefined;
+		const id = access?.expression ?? expr;
+		if (
+			!isIdentifier(id) ||
+			!names.has(id.text) ||
+			(access && !supported(access.name.text))
+		)
+			return;
+		const ds = checker.getSymbolAtLocation(id)?.declarations;
+		const decl = ds?.length === 1 && ds[0]?.resolve();
+		if (!decl) return;
+		return access
+			? namespaces.has(decl)
+				? access.name.text
+				: undefined
+			: hooks.get(decl);
+	};
 }
 
 type Signature = { params: Group[]; result: Group };
@@ -565,12 +605,11 @@ export interface RecordLayout {
 	element(): RecordLayout | undefined;
 }
 
-export function recordNames(
+export function recordGraph(
 	sources: SourceFile[],
 	checker: Checker,
 	entries?: Set<string>,
 	mode: 'npm' | 'remix' | 'linked' = 'npm',
-	fixed?: ReadonlyMap<Node, string>,
 	consumed?: ReturnType<typeof importedMembers>
 ) {
 	const remix = mode === 'remix';
@@ -634,6 +673,8 @@ export function recordNames(
 	const fulfillment = new Map<Node, Node[]>();
 	const ids: Identifier[] = [];
 	const calls: CallExpression[] = [];
+	const reactHook = remix ? reactHooks(sources, checker, true) : undefined;
+	const hookCalls = new Map<CallExpression, string>();
 	const inputs: [Group, Node | undefined][] = [];
 	// Keep collection identity separate from its element layout. In
 	// particular, an escaping map result need not expose the source rows.
@@ -776,6 +817,8 @@ export function recordNames(
 				indirect = true;
 			}
 			if (isIdentifier(node.expression)) calls.push(node);
+			const hook = reactHook?.(node.expression);
+			if (hook) hookCalls.set(node, hook);
 			if (remix)
 				for (const argument of node.arguments)
 					if (
@@ -1229,20 +1272,13 @@ export function recordNames(
 	const dependencies = new Set<Node>();
 	const memoized = new Map<Node, CallExpression>();
 	if (remix) {
-		const { hooks, names } = reactHooks(sources, true);
-		for (const call of calls) {
-			const id = call.expression;
+		for (const [call, hook] of hookCalls) {
 			if (
-				!isIdentifier(id) ||
-				!names.has(id.text) ||
 				call.arguments.length > 2 ||
 				call.arguments.some(isSpreadElement)
 			)
 				continue;
-			const ds = checker.getSymbolAtLocation(id)?.declarations;
-			const decl = ds?.length === 1 && ds[0]?.resolve();
-			const hook = decl && hooks.get(decl);
-			if (!hook || hook === 'useState') continue;
+			if (hook === 'useState') continue;
 			if (hook === 'memo') {
 				const binding = call.parent;
 				if (
@@ -2369,7 +2405,20 @@ export function recordNames(
 	}
 	// Anything except a proven flow edge or a plain field read escapes:
 	// this includes JSON, reflection, arbitrary keys and unknown callees.
+	const externalValues = new Set<Group>();
 	for (const [use, g] of uses) {
+		const value = receiverOf(use);
+		const parent = value.parent;
+		if (
+			remix &&
+			(parent.kind === SyntaxKind.ExportAssignment ||
+				(isCallExpression(parent) &&
+					parent.arguments[0] === value &&
+					isPropertyAccessExpression(parent.expression) &&
+					parent.expression.name.text === 'stringify' &&
+					intrinsic(parent, /^JSON$/)))
+		)
+			externalValues.add(g);
 		const read = fieldRead(use, remix);
 		if (read) g.root.reads.push(read);
 		else {
@@ -2631,54 +2680,92 @@ export function recordNames(
 				}
 		}
 	}
-	// Never allocate a competing local layout for part of a typed row.
-	if (fixed?.size) {
-		for (const [node, g] of slots) {
-			if (
-				isObjectLiteralExpression(node) &&
-				node.properties.some(
-					prop => 'name' in prop && prop.name && fixed.has(prop.name)
-				)
-			)
-				g.root.open = true;
-		}
-	}
-	const names = new Map<Key, string>();
-	const layouts = new Map<Group, Map<string, string>>();
 	const reserved = new Map<Group, Set<string>>();
 	for (const [owner, keys] of bounded) {
 		const names = reserved.get(owner.root) ?? new Set<string>();
 		for (const key of keys) names.add(key);
 		reserved.set(owner.root, names);
 	}
-	for (const slot of slots.values()) {
-		const g = slot.root;
+	// Check unreferenced columns before typed rows reserve their layouts.
+	// A read through an alias or an observed key rules out a write-only
+	// transformation even if the type checker lost the original symbol.
+	// An exported value or JSON input exposes nested objects even after
+	// structural conversion has erased their original types. Follow aliases
+	// only after the last merge so cycles are visited once.
+	const observed = new Set<Group>();
+	for (const value of externalValues) observed.add(value.root);
+	for (const root of observed) {
+		for (const child of byParent.get(root)?.values() ?? [])
+			observed.add(child.root);
+		const items = byRoot.get(root);
+		if (items) observed.add(items.root);
+	}
+	function permitsRename(site: Key, unread: boolean) {
 		if (
-			!layouts.has(g) &&
-			!g.open &&
-			!g.keysObserved &&
-			g.objects.length &&
-			g.reads.length
-		) {
-			if (fixed?.size && g.reads.some(id => fixed.has(id))) g.open = true;
-			else
-				layouts.set(
-					g,
-					layout(g, names, remix, calledBindings, reserved.get(g))
-				);
+			!isPropertyAssignment(site.parent) &&
+			!isShorthandPropertyAssignment(site.parent)
+		)
+			return !unread;
+		const group = slots.get(site.parent.parent)?.root;
+		if (group && observed.has(group)) return false;
+		if (!unread) return true;
+		return (
+			!!group &&
+			!group.open &&
+			!group.keysObserved &&
+			!group.reads.some(r => r.text === site.text) &&
+			!reserved.get(group)?.has(site.text)
+		);
+	}
+	// The type checker may reject a proposed spelling. Reserve only the
+	// names left after validation so local aliases can still be optimized.
+	function allocate(fixed?: ReadonlyMap<Node, string>) {
+		// Never allocate a competing local layout for part of a typed row.
+		if (fixed?.size) {
+			for (const [node, g] of slots) {
+				if (
+					isObjectLiteralExpression(node) &&
+					node.properties.some(
+						prop =>
+							'name' in prop && prop.name && fixed.has(prop.name)
+					)
+				)
+					g.root.open = true;
+			}
 		}
+		const names = new Map<Key, string>();
+		const layouts = new Map<Group, Map<string, string>>();
+		for (const slot of slots.values()) {
+			const g = slot.root;
+			if (
+				!layouts.has(g) &&
+				!g.open &&
+				!g.keysObserved &&
+				g.objects.length &&
+				g.reads.length
+			) {
+				if (fixed?.size && g.reads.some(id => fixed.has(id)))
+					g.open = true;
+				else
+					layouts.set(
+						g,
+						layout(g, names, remix, calledBindings, reserved.get(g))
+					);
+			}
+		}
+		// Resolve lazily so recursive record types need no eager expansion.
+		function describe(g: Group | undefined): RecordLayout | undefined {
+			if (!g) return;
+			const root = g.root;
+			return {
+				names: layouts.get(root),
+				member: key => describe(byParent.get(root)?.get(key)),
+				element: () => describe(byRoot.get(root)),
+			};
+		}
+		return { names, fields: (node: Node) => describe(slots.get(node)) };
 	}
-	// Resolve lazily so recursive record types need no eager expansion.
-	function describe(g: Group | undefined): RecordLayout | undefined {
-		if (!g) return;
-		const root = g.root;
-		return {
-			names: layouts.get(root),
-			member: key => describe(byParent.get(root)?.get(key)),
-			element: () => describe(byRoot.get(root)),
-		};
-	}
-	return { names, fields: (node: Node) => describe(slots.get(node)) };
+	return { permitsRename, allocate };
 }
 
 // Once Vite links a chunk we also have implementations for bundled
@@ -2719,12 +2806,12 @@ export function linkedRecords(code: string) {
 			project.program.getSyntacticDiagnostics().length
 		)
 			return [];
-		const { names } = recordNames(
+		const { names } = recordGraph(
 			[source],
 			project.checker,
 			undefined,
 			'linked'
-		);
+		).allocate();
 		return Array.from(names, ([node, name]) => ({
 			start: node.getStart(source),
 			end: node.end,

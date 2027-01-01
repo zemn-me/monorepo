@@ -69,7 +69,7 @@ import {
 	TypeFlags,
 } from 'typescript/sync';
 
-import { importedMembers, type RecordLayout, recordNames } from './records.js';
+import { importedMembers, type RecordLayout, recordGraph } from './records.js';
 import { classMember, typedFields } from './typed_fields.js';
 
 function closureType(
@@ -692,7 +692,7 @@ function annotate(
 	source: SourceFile,
 	checker: Checker,
 	known: Map<number, Adapter>,
-	records: ReturnType<typeof recordNames> | undefined,
+	records: ReturnType<ReturnType<typeof recordGraph>['allocate']> | undefined,
 	typed: ReturnType<typeof typedFields> | undefined,
 	properties?: Set<string>,
 	privateNames?: Set<string>
@@ -972,6 +972,10 @@ export async function compile(
 		const typed = consumed
 			? typedFields(sources, checker, consumed)
 			: undefined;
+		const graph = mode
+			? recordGraph(sources, checker, entries, mode, consumed)
+			: undefined;
+		if (graph && typed) typed.verifyWrites(graph.permitsRename);
 		const triedContext = new Set<number>();
 		for (let round = 0; typed?.names.size; ) {
 			const { layer: validationFiles, byFile } = validationLayer(typed);
@@ -1059,16 +1063,7 @@ export async function compile(
 					typed.names.delete(node);
 				else properties?.add(short);
 			}
-		const records = mode
-			? recordNames(
-					sources,
-					checker,
-					entries,
-					mode,
-					typed?.names,
-					consumed
-				)
-			: undefined;
+		const records = graph?.allocate(typed?.names);
 		for (const source of sources) {
 			const file = source.fileName;
 			const { text, edits } = annotate(

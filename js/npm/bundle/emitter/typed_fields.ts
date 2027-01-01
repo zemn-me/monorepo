@@ -1,4 +1,5 @@
 import {
+	type CallExpression,
 	type Expression,
 	type Identifier,
 	isArrayBindingPattern,
@@ -112,9 +113,9 @@ export function typedFields(
 	const keys = new Set<string>();
 	const local = new Set(sources);
 	const owners = new Set<Type>();
+	const observedKeys = new Set<Type>();
 	// In a locally constructed array the row type can be inline, or
 	// extend an imported record with fields owned only by this array.
-	const localRows = new Set<Field>();
 	function localRow(node: Node) {
 		let t = node;
 		while (
@@ -123,11 +124,16 @@ export function typedFields(
 		)
 			t = t.parent;
 		if (t.parent.kind !== SyntaxKind.ArrayType) return false;
-		const decl = t.parent.parent;
+		const parent = t.parent.parent;
+		const decl =
+			parent.kind === SyntaxKind.TypeOperator ? parent.parent : parent;
+		// A nested row in a props parameter has its own declaration. Its
+		// fields can share a layout without changing the JSX attribute name.
 		if (
 			decl.kind === SyntaxKind.Parameter ||
-			(decl.kind === SyntaxKind.TypeOperator &&
-				decl.parent.kind === SyntaxKind.Parameter)
+			(isPropertySignatureDeclaration(decl) &&
+				isTypeLiteralNode(decl.parent) &&
+				decl.parent.parent.kind === SyntaxKind.Parameter)
 		)
 			return true;
 		return (
@@ -143,7 +149,8 @@ export function typedFields(
 	// Each implementation must have a local body with the exact input
 	// type, or be a state setter returning that type to the component.
 	const setters = new Map<Node, Type>();
-	const { hooks } = reactHooks(sources);
+	const reactHook = reactHooks(sources, checker);
+	const hookCalls = new Map<CallExpression, string>();
 	const identityLists = new Set<Node>();
 	const stateRows = new Map<Node, Type>();
 	const boundaries: Node[] = [];
@@ -151,6 +158,10 @@ export function typedFields(
 	const candidateNames = new Set<string>();
 	let opaqueSources: Set<SourceFile> | undefined;
 	function stateHook(node: Node) {
+		if (isCallExpression(node)) {
+			const hook = reactHook(node.expression);
+			if (hook) hookCalls.set(node, hook);
+		}
 		if (isImportDeclaration(node)) {
 			const list = node.importClause?.namedBindings;
 			if (!list || !isNamedImports(list))
@@ -380,7 +391,6 @@ export function typedFields(
 					blocked: false,
 				};
 				declarations.set(m, f);
-				if (row) localRows.add(f);
 				keys.add(key);
 				fields.add(f);
 			}
@@ -473,6 +483,7 @@ export function typedFields(
 	// outer dictionary retains its keys, including dynamic selectors.
 
 	const inferred = new Set<Field>();
+	const privateProjections = new Set<Field>();
 	const lookups: Expression[] = [];
 	const copies: ObjectLiteralExpression[] = [];
 	function tableRows(node: Node) {
@@ -667,102 +678,106 @@ export function typedFields(
 		}
 	}
 	for (const name of components) registerComponent(name);
-	for (const [spec, hook] of hooks) {
-		if (!isImportSpecifier(spec)) continue;
-		for (const id of refs.get(spec.name.text) ?? []) {
-			const call = id.parent;
+	for (const [call, hook] of hookCalls) {
+		if (hook !== 'useState') {
+			const deps = call.arguments[1];
 			if (
-				!isCallExpression(call) ||
-				call.expression !== id ||
-				single(id) !== spec
+				hook !== 'useRef' &&
+				deps &&
+				isArrayLiteralExpression(deps) &&
+				call.arguments.length === 2 &&
+				!call.arguments.some(isSpreadElement)
+			)
+				identityLists.add(deps);
+			continue;
+		}
+		const decl = call.parent;
+		if (
+			!isVariableDeclaration(decl) ||
+			!isArrayBindingPattern(decl.name) ||
+			!(decl.parent.flags & NodeFlags.Const)
+		)
+			continue;
+		const [value, set] = decl.name.elements;
+		if (
+			value &&
+			isBindingElement(value) &&
+			value.name &&
+			set &&
+			isBindingElement(set) &&
+			!set.initializer &&
+			!set.dotDotDotToken
+		) {
+			const initialType = checker.getTypeAtLocation(value.name);
+			setters.set(set, initialType);
+			const state = checker.getNonNullableType(initialType);
+			// React stores a non-callable object as supplied. Resolve all
+			// setter uses before assigning the same layout to replacements.
+			const first = call.arguments[0];
+			if (
+				!set.name ||
+				!isIdentifier(set.name) ||
+				!isVariableStatement(decl.parent.parent) ||
+				decl.parent.parent.modifiers?.length ||
+				!isIdentifier(value.name) ||
+				value.initializer ||
+				!owners.has(state) ||
+				!recordInput(state) ||
+				call.arguments.length !== 1 ||
+				!first
 			)
 				continue;
-			if (hook !== 'useState') {
-				const deps = call.arguments[1];
-				if (
-					hook !== 'useRef' &&
-					deps &&
-					isArrayLiteralExpression(deps) &&
-					call.arguments.length === 2 &&
-					!call.arguments.some(isSpreadElement)
-				)
-					identityLists.add(deps);
-				continue;
-			}
-			const decl = call.parent;
-			if (
-				!isVariableDeclaration(decl) ||
-				!isArrayBindingPattern(decl.name) ||
-				!(decl.parent.flags & NodeFlags.Const)
-			)
-				continue;
-			const [value, set] = decl.name.elements;
-			if (
-				value &&
-				isBindingElement(value) &&
-				value.name &&
-				set &&
-				isBindingElement(set) &&
-				!set.initializer &&
-				!set.dotDotDotToken
-			) {
-				const state = checker.getTypeAtLocation(value.name);
-				setters.set(set, state);
-				// React stores a non-callable object as supplied. Resolve all
-				// setter uses before assigning the same layout to replacements.
-				const first = call.arguments[0];
-				if (
-					!set.name ||
-					!isIdentifier(set.name) ||
-					!isVariableStatement(decl.parent.parent) ||
-					decl.parent.parent.modifiers?.length ||
-					!isIdentifier(value.name) ||
-					value.initializer ||
-					!owners.has(state) ||
-					!recordInput(state) ||
-					call.arguments.length !== 1 ||
-					!first ||
-					!isObjectLiteralExpression(first)
-				)
-					continue;
-				const rows = [first];
-				const ids = refs.get(set.name.text) ?? [];
-				const symbols = checker.getSymbolAtLocation(ids);
-				const closed = ids.every((ref, i) => {
-					const parent = ref.parent;
-					if (parent === set) return true;
-					const sym = isShorthandPropertyAssignment(parent)
-						? checker.getShorthandAssignmentValueSymbol(parent)
-						: parent.kind === SyntaxKind.ExportSpecifier
-							? checker.getExportSpecifierLocalTargetSymbol(
-									parent
-								)
-							: symbols[i];
-					if (!sym?.declarations?.some(d => d.resolve() === set))
-						return true;
+			// A null placeholder supplies no keys. A concrete local factory
+			// returning exactly the state type already uses its layout.
+			const rows: Node[] = [];
+			const accepts = (input: Node) => {
+				if (input.kind === SyntaxKind.NullKeyword) return true;
+				if (isObjectLiteralExpression(input)) {
 					if (
-						!isCallExpression(parent) ||
-						parent.expression !== ref ||
-						parent.arguments.length !== 1
-					)
-						return false;
-					const next = parent.arguments[0]!;
-					if (!isObjectLiteralExpression(next)) return false;
-					rows.push(next);
-					return true;
-				});
-				if (
-					closed &&
-					rows.every(row =>
-						row.properties.every(
+						!input.properties.every(
 							p =>
 								isPropertyAssignment(p) ||
 								isShorthandPropertyAssignment(p)
 						)
 					)
+						return false;
+				} else if (isCallExpression(input)) {
+					const fn = checker
+						.getResolvedSignature(input)
+						.declaration?.resolve();
+					if (
+						!fn ||
+						!local.has(fn.getSourceFile()) ||
+						!('body' in fn && fn.body) ||
+						checker.getTypeAtLocation(input) !== state
+					)
+						return false;
+				} else return false;
+				rows.push(input);
+				return true;
+			};
+			if (!accepts(first)) continue;
+			const ids = refs.get(set.name.text) ?? [];
+			const symbols = checker.getSymbolAtLocation(ids);
+			const closed = ids.every((ref, i) => {
+				const parent = ref.parent;
+				if (parent === set) return true;
+				const sym = isShorthandPropertyAssignment(parent)
+					? checker.getShorthandAssignmentValueSymbol(parent)
+					: parent.kind === SyntaxKind.ExportSpecifier
+						? checker.getExportSpecifierLocalTargetSymbol(parent)
+						: symbols[i];
+				if (!sym?.declarations?.some(d => d.resolve() === set))
+					return true;
+				if (
+					!isCallExpression(parent) ||
+					parent.expression !== ref ||
+					parent.arguments.length !== 1
 				)
-					for (const row of rows) stateRows.set(row, state);
-			}
+					return false;
+				return accepts(parent.arguments[0]!);
+			});
+			if (closed) for (const row of rows) stateRows.set(row, state);
 		}
 	}
 	// Follow a spread of a locally implemented function result through
@@ -1028,7 +1043,12 @@ export function typedFields(
 		seed([copy]);
 		for (const extra of extras) {
 			const field = declarations.get(extra);
-			if (field) for (const name of used) field.occupied.add(name);
+			if (field) {
+				// Only the local iteration can see this new column. The
+				// original rows can escape without observing it.
+				privateProjections.add(field);
+				for (const name of used) field.occupied.add(name);
+			}
 		}
 	}
 	for (const copy of copies) iteratedProjection(copy);
@@ -1062,7 +1082,7 @@ export function typedFields(
 		const ds = checker.getPropertyOfType(context, field.key)?.declarations;
 		return !!ds?.length && ds.every(d => d.resolve()?.parent === site);
 	}
-	const adopted = new Map<Type, Set<Type>>();
+	const producersByType = new Map<Type, Set<Type>>();
 	// A record may flow unchanged between two structurally
 	// compatible declarations. Both must use a single spelling, including
 	// when one of the consumers observes the key.
@@ -1104,13 +1124,19 @@ export function typedFields(
 			(!isObjectType(target) && !target.isIntersectionType())
 		)
 			return;
-		let targets = adopted.get(actual);
-		if (!targets) {
-			targets = new Set();
-			adopted.set(actual, targets);
+		// A value from an erased source can carry external property names
+		// into an otherwise local structural type without declaring them.
+		if (actual.flags & (TypeFlags.Any | TypeFlags.Unknown)) {
+			protect(target, true);
+			return;
 		}
-		if (targets.has(target)) return;
-		targets.add(target);
+		let inputs = producersByType.get(target);
+		if (!inputs) {
+			inputs = new Set();
+			producersByType.set(target, inputs);
+		}
+		if (inputs.has(actual)) return;
+		inputs.add(actual);
 		// A union of arrays is not itself an array type. Distribute before
 		// peeling the array or looking up optional keys on a shared surface.
 		// Resolve every producer before adopting a shared field identity.
@@ -1328,6 +1354,7 @@ export function typedFields(
 	}
 	const seen = new Set<Type>();
 	function protect(type: Type, deep = false) {
+		if (!deep) observedKeys.add(type);
 		if (deep) {
 			if (seen.has(type)) return;
 			seen.add(type);
@@ -1976,9 +2003,11 @@ export function typedFields(
 	for (const lookup of lookups) {
 		const context = checker.getContextualType(lookup);
 		if (!context) continue;
-		const target = isConditionalExpression(lookup)
-			? checker.getNonNullableType(context)
-			: context;
+		// An omitted optional input supplies no additional row layout.
+		const target =
+			context.isUnionType() || isConditionalExpression(lookup)
+				? checker.getNonNullableType(context)
+				: context;
 		if (!isObjectType(target) && !target.isIntersectionType()) continue;
 		if (target.isIntersectionType()) connect(target);
 		adopt(checker.getTypeAtLocation(lookup), target);
@@ -2049,7 +2078,7 @@ export function typedFields(
 		if (!queue) continue;
 		pending.delete(site);
 		for (const [actual, target] of queue) {
-			adopted.get(actual)?.delete(target);
+			producersByType.get(target)?.delete(actual);
 			adopt(actual, target);
 		}
 	}
@@ -2073,10 +2102,16 @@ export function typedFields(
 				if (!keys.has(key)) continue;
 				for (const input of inputs) {
 					const f = property(input, key);
-					if (!f || (!inferred.has(f) && !localRows.has(f))) continue;
+					if (!f) continue;
 					const other = declarations.get(p);
 					if (other) {
-						if (f !== other) {
+						if (
+							f !== other &&
+							!inferred.has(f) &&
+							!inferred.has(other)
+						) {
+							link(f, other);
+						} else if (f !== other) {
 							other.blocked = true;
 							f.blocked = true;
 						}
@@ -2116,16 +2151,26 @@ export function typedFields(
 	for (const expr of externalProps)
 		protect(checker.getTypeAtLocation(expr), true);
 	for (const src of sources) src.forEachChild(references);
+	// Structural assignment keeps the whole object. JSON serialization of
+	// a narrower view also observes the producer's additional fields.
+	// Iterate after collecting all edges. Set iteration includes newly
+	// discovered producers, so chains and cycles require no recursive walk.
+	for (const target of seen)
+		for (const source of producersByType.get(target) ?? [])
+			protect(source, true);
+	// Object.keys observes extra keys too, but leaves their contents private.
+	for (const target of observedKeys)
+		for (const source of producersByType.get(target) ?? [])
+			if (!observedKeys.has(source) && !seen.has(source)) protect(source);
 	const families = new Set(linked.values());
 	for (const f of fields) {
 		const group = linked.get(f);
 		if (group && group.values().next().value !== f) continue;
 		const members = group ? [...group] : [f];
-		if (
-			members.some(g => g.blocked) ||
-			!members.some(g => g.writes) ||
-			(inferred.has(f) && f.writes === f.sites.size)
-		)
+		// A column can cost bytes in every row even if there is no dot
+		// access. Keep observable names blocked and preserve initializer
+		// effects. Price the remaining writes like any other site.
+		if (members.some(g => g.blocked) || !members.some(g => g.writes))
 			continue;
 		const occupied = group
 			? new Set(members.flatMap(g => [...g.occupied]))
@@ -2192,13 +2237,28 @@ export function typedFields(
 		names,
 		edits,
 		field: (s: TsSymbol) => identify(s)?.short,
+		verifyWrites(closed: (site: Key, unread: boolean) => boolean) {
+			let changed = false;
+			for (const f of inferred) {
+				if (!f.short || privateProjections.has(f)) continue;
+				for (const site of f.sites)
+					if (!closed(site, f.writes === f.sites.size)) {
+						f.short = undefined;
+						changed = true;
+						break;
+					}
+			}
+			if (changed) rebuild();
+		},
 		rejectMismatches(nodes: Expression[]) {
 			let changed = false;
 			for (const node of nodes) {
 				const context = checker.getContextualType(node);
 				if (!context) continue;
-				let target: Type = context;
-				let actual = checker.getTypeAtLocation(node);
+				let target: Type = checker.getNonNullableType(context);
+				let actual = checker.getNonNullableType(
+					checker.getTypeAtLocation(node)
+				);
 				// An array argument can be a projection of a wider row.
 				// Roll back only the keys whose two spellings disagree,
 				// leaving sibling fields and other imported models intact.

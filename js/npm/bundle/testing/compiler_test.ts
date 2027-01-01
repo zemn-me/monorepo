@@ -3611,3 +3611,262 @@ test('array extensions preserve indices and builtins while shortening attached r
 		['0', 'publicField'],
 	]);
 });
+
+test('inferred table columns with writes alone compete for names only in closed layouts', async () => {
+	const path = join(dir, 'unread.ts');
+	writeFileSync(
+		path,
+		`
+ let hits=0;
+ const rows={one:{displayLabel:'first',unusedColumn:++hits},two:{displayLabel:'second',unusedColumn:++hits}};
+ const escaped=[{displayLabel:'shown',serializedColumn:'public'}];
+ const dynamic=[{displayLabel:'also shown',indexedColumn:'visible'}];
+ const key=JSON.parse('"indexedColumn"') as keyof typeof dynamic[number];
+ export const values=[rows.one.displayLabel,hits,JSON.stringify(escaped),dynamic[0]![key]];
+ `
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/unread.js'), 'utf8');
+	assert.doesNotMatch(js, /unusedColumn:/);
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.deepEqual(mod.values, [
+		'first',
+		2,
+		'[{"displayLabel":"shown","serializedColumn":"public"}]',
+		'visible',
+	]);
+});
+
+test('optional readonly arrays of anonymous rows follow imported JSX props', async () => {
+	const path = join(dir, 'row-owner.tsx'),
+		component = join(dir, 'row-consumer.tsx'),
+		cfg = join(dir, 'row-test.json');
+	writeFileSync(
+		cfg,
+		JSON.stringify({
+			compilerOptions: {
+				module: 'preserve',
+				jsx: 'react',
+				types: [],
+				strict: true,
+			},
+		})
+	);
+	writeFileSync(
+		component,
+		`
+ export function List({rows}:{rows?:readonly {displayLabel:string,beginPosition:number}[]}) {
+  return rows?.map(({displayLabel,beginPosition})=>[displayLabel,beginPosition]);
+ }
+ export function Serialize({rows}:{rows?:readonly {publicLabel:string}[]}){return JSON.stringify(rows)}
+ `
+	);
+	writeFileSync(
+		path,
+		`
+ import {List,Serialize} from './row-consumer.js';
+ const React={createElement(fn:(props:any)=>unknown,props:any){return fn(props??{})}};
+ const records=[{displayLabel:'first',beginPosition:1},{displayLabel:'second',beginPosition:2}];
+ const data=[{publicLabel:'public'}];
+ export const values=[<List rows={records}/>,<List/>,<Serialize rows={data}/>];
+ `
+	);
+	await compile([path, component], cfg, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/row-owner.js'), 'utf8');
+	assert.doesNotMatch(js, /displayLabel:|beginPosition:/);
+	const bundled = await build({
+		entryPoints: [join(dir, 'modules/row-owner.js')],
+		bundle: true,
+		write: false,
+		format: 'esm',
+	});
+	const mod = await import(
+		'data:text/javascript;base64,' +
+			Buffer.from(bundled.outputFiles[0]!.text).toString('base64')
+	);
+	assert.deepEqual(mod.values, [
+		[
+			['first', 1],
+			['second', 2],
+		],
+		undefined,
+		'[{"publicLabel":"public"}]',
+	]);
+});
+
+test('structural narrowing cannot hide additional fields from serialization', async () => {
+	const path = join(dir, 'extra-columns.ts');
+	writeFileSync(
+		path,
+		`
+function send(row:{itemName:string}){ return JSON.stringify(row); }
+const rows=[{itemName:'item',serializedExtra:8}];
+function forward(row:{itemName:string;quantity:number}){return send(row)}
+const batches=[{itemName:'batch',quantity:2,detail:{hiddenLabel:'full'}}];
+function keys(row:{id:number}){return Object.keys(row)}
+const items=[{id:4,visibleKey:'value'}];
+export const result=[send(rows[0]!),forward(batches[0]!),keys(items[0]!)];
+`
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/extra-columns.js'), 'utf8');
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.deepEqual(mod.result, [
+		'{"itemName":"item","serializedExtra":8}',
+		'{"itemName":"batch","quantity":2,"detail":{"hiddenLabel":"full"}}',
+		['id', 'visibleKey'],
+	]);
+});
+
+test('React namespace and default imports track memo results without trusting shadowed receivers', async () => {
+	const path = join(dir, 'namespace-react.ts'),
+		react = join(dir, 'namespace-react.d.ts');
+	writeFileSync(
+		react,
+		`declare module 'react' {export function useMemo<T>(fn:()=>T,deps:unknown[]):T;const React:{useMemo:typeof useMemo};export default React}`
+	);
+	writeFileSync(
+		path,
+		`
+ import UI from 'react';
+ import * as Hooks from 'react';
+ const {internalResult}=UI.useMemo(()=>({internalResult:3}),[]);
+ const local=Hooks.useMemo(()=>({privateReading:internalResult+1}),[]);
+ function other(UI: {useMemo:(fn:()=>object,deps:unknown[])=>string}){return UI.useMemo(()=>({publishedReading:local.privateReading}),[])}
+ export const result=other({useMemo:fn=>JSON.stringify(fn())});
+ `
+	);
+	await compile([path, react], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/namespace-react.js'), 'utf8');
+	assert.doesNotMatch(js, /\b(internalResult|privateReading)\s*:/);
+	const body = js.replace(/import[^;]+from ['"]react['"];/g, '');
+	const mod = await import(
+		'data:text/javascript;base64,' +
+			Buffer.from(
+				'const UI={useMemo:fn=>fn()},Hooks=UI;' + body
+			).toString('base64')
+	);
+	assert.equal(mod.result, '{"publishedReading":4}');
+});
+
+test('unread columns survive runtime escape through aliases, erased types, spreads and default exports', async () => {
+	const path = join(dir, 'indirect-escape.ts');
+	writeFileSync(
+		path,
+		`
+ const a=[{firstExtra:'A'}]; const p:unknown={a};
+ const b=[{secondExtra:'B',unreadExtra:1}]; const q:{b:object[]}={b};
+ const c=[{thirdExtra:'C'}]; const r={c};
+ const d=[{fourthExtra:'D'}]; export default d;
+ const e=[{fifthExtra:'E'}]; const s=e.map(v=>({...v}));
+ const f=[{sixthExtra:'F'}]; function seal<T>(x:T){return x}
+ const g=[{seventhExtra:'G'}]; const spread={...g[0]};
+ const h=[{eighthExtra:'H'}]; const run=(x:unknown)=>JSON.stringify(x);
+ export const local=[b[0]!.secondExtra,c[0]!.thirdExtra,d[0]!.fourthExtra,e[0]!.fifthExtra,f[0]!.sixthExtra,g[0]!.seventhExtra];
+ export const result=JSON.stringify([p,q,r,s,seal(f),spread,run(h)]);
+ `
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/indirect-escape.js'), 'utf8');
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.deepEqual(mod.local, ['B', 'C', 'D', 'E', 'F', 'G']);
+	assert.deepEqual(mod.default, [{ fourthExtra: 'D' }]);
+	assert.deepEqual(JSON.parse(mod.result), [
+		{ a: [{ firstExtra: 'A' }] },
+		{ b: [{ secondExtra: 'B', unreadExtra: 1 }] },
+		{ c: [{ thirdExtra: 'C' }] },
+		[{ fifthExtra: 'E' }],
+		[{ sixthExtra: 'F' }],
+		{ seventhExtra: 'G' },
+		'[{"eighthExtra":"H"}]',
+	]);
+});
+test('a display helper shared by literal and API inputs reads the original wire names', async () => {
+	const path = join(dir, 'mixed-readers.ts');
+	writeFileSync(
+		path,
+		`
+ interface Identity {displayLabel?:string; emailAddress?:string}
+ interface ResponseRow {actor?: {displayLabel:string;emailAddress:string}|null}
+ function display(actor?:Identity|null){return actor?.displayLabel || actor?.emailAddress}
+ function local(){return display({displayLabel:'local',emailAddress:'one'})}
+ function remote(item:ResponseRow){return display(item.actor)}
+ const response=JSON.parse('{"actorRow":{"actor":{"displayLabel":"remote","emailAddress":"two"}}}');
+ function load():ResponseRow{return response.actorRow}
+ export const result=[local(),remote(load())];
+ `
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/mixed-readers.js'), 'utf8');
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.deepEqual(mod.result, ['local', 'remote']);
+});
+
+test('nullable state adopts exact factory values while serialized state stays public', async () => {
+	const path = join(dir, 'nullable-state.ts'),
+		react = join(dir, 'nullable-react.d.ts');
+	writeFileSync(
+		react,
+		`declare module 'react' {export function useState<T>(init:T|(()=>T)):[T,(next:T|((prev:T)=>T))=>void]}`
+	);
+	writeFileSync(
+		path,
+		`
+ import * as UI from 'react';
+ interface Metrics {sampleCount:number}
+ interface Wire {publishedCount:number}
+ function measure():Metrics{return {sampleCount:7}}
+ function publish():Wire{return {publishedCount:9}}
+ function render(){
+ const [m,set]=UI.useState<Metrics|null>(null);
+ const [w,send]=UI.useState<Wire|null>(null);
+ set(measure());send(publish());
+ return [m?.sampleCount,JSON.stringify(w)];
+ }
+ render();
+ export const result=render();
+ `
+	);
+	await compile([path, react], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/nullable-state.js'), 'utf8');
+	assert.doesNotMatch(js, /\.sampleCount\b/);
+	const body = js.replace(
+		/import[^;]+from ['"]react['"];/,
+		'const slots=[];let i=0;const UI={useState(initial){const n=i++%2;return [slots[n]??initial,x=>slots[n]=x]}};'
+	);
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(body).toString('base64')
+	);
+	assert.deepEqual(mod.result, [7, '{"publishedCount":9}']);
+});
+test('a spread override in a growing array updates the same field as the declared source', async () => {
+	const path = join(dir, 'growth.ts');
+	writeFileSync(
+		path,
+		`
+ interface Section {pageCount:number; name:string}
+ function read(section:Section){return section.pageCount}
+ function revise(initial:Section){
+ const pages=[];
+ pages.push({...initial,pageCount:initial.pageCount+1});
+ return [read(initial),read(pages[0]!),pages[0]!.pageCount];
+ }
+ export const result=revise({pageCount:3,name:'entry'});
+ `
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/growth.js'), 'utf8');
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.deepEqual(mod.result, [3, 4, 4]);
+	assert.doesNotMatch(js, /\.pageCount\b/);
+});
