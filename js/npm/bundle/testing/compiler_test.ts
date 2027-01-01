@@ -10601,8 +10601,8 @@ export function go(items){return visit(x=>{x=make(x);for(const item of items)x.a
 	assert.deepEqual(
 		edits.map(e => [js.slice(e.start, e.end), e.name]),
 		[
-			['add', 'b'],
-			['add', 'b'],
+			['add', '__tscc$0'],
+			['add', '__tscc$0'],
 		]
 	);
 	for (const other of [
