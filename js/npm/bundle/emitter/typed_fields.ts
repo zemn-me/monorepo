@@ -193,8 +193,20 @@ export function typedFields(
 					key
 				) ||
 				(key === 'mutations' &&
-					isPropertyAssignment(node.parent) &&
-					node.parent.name === node)
+					(isShorthandPropertyAssignment(node.parent) ||
+						(isPropertyAssignment(node.parent) &&
+							node.parent.name === node &&
+							(!isObjectLiteralExpression(
+								node.parent.initializer
+							) ||
+								node.parent.initializer.properties.some(
+									p =>
+										!isPropertyAssignment(p) ||
+										!isIdentifier(p.name) ||
+										/^(retry|scope|mutationFn|onSettled|onError|onSuccess|onMutate|networkMode|__proto__)$/.test(
+											p.name.text
+										)
+								)))))
 			)
 				mutationObserver = true;
 			if (key === 'getMutationCache') {

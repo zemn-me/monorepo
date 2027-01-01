@@ -10208,6 +10208,7 @@ test('namespace overloads connect the unique receiver-independent implementation
 			lib,
 			`
 interface Payload{ descriptiveTitle:string }
+export type create=Payload;
 export function create():Payload{return {descriptiveTitle:'ok'}}
 export function read(t:string):string;
 export function read(t:Payload):string;
@@ -10264,6 +10265,7 @@ test('private mutation variables require nonpausing execution and exclusive loca
 			`
 import {useMutation as mutation} from '@tanstack/react-query';
 export interface Upload{fileCaption:string}
+export const unrelated={mutations:{count:1}};
 function choose<T>(f:()=>T){return f()}
 export function useSave(){const done=()=>{};return mutation({
 networkMode:'${mode === 'pause' ? 'online' : 'always'}',
@@ -10436,4 +10438,61 @@ test('ADVANCED folds constant dictionary reads beyond key shortening', async () 
 		'data:text/javascript;base64,' + Buffer.from(output).toString('base64')
 	);
 	assert.equal(api.totalDistance(), 41490);
+});
+test('observer selection connects private rows to direct and combined queries and rejects escaping observers', async () => {
+	const file = join(dir, 'observer.ts'),
+		types = join(dir, 'query.d.ts');
+	writeFileSync(
+		types,
+		`
+declare module '@tanstack/react-query'{
+ interface Options<T>{queryKey:string[],queryFn:()=>Promise<string>,select:(s:string)=>T}
+ export function queryOptions<T>(o:Options<T>):Options<T>;
+ interface Result<T>{data?:T;isPending:boolean;refetch:()=>Promise<Result<T>>}
+ export function useQuery<T>(o:Options<T>):Result<T>;
+ export function useQueries<T,R>(o:{queries:Options<T>[],combine:(r:Result<T>[])=>R}):R;
+}
+`
+	);
+	for (const mode of [
+		'local',
+		'escape',
+		'extra',
+		'refetch',
+		'combined',
+		'public',
+	]) {
+		writeFileSync(
+			file,
+			`
+import {queryOptions as configure,useQuery,useQueries} from '@tanstack/react-query';
+function select(s:string){return {displayCaption:s}}
+${mode === 'public' ? 'export ' : ''}function options(key:string){return configure({queryKey:[key],queryFn:async()=>key,select:select})}
+export function view(){
+ const one=useQuery(options('a'));
+ const many=useQueries({queries:['b'].map(k=>options(k)),combine:results=>{
+ const active=results.filter(r=>!r.isPending);
+ return {captions:results.map(r=>r.data?.displayCaption),errors:active.map(r=>r.refetch)${mode === 'combined' ? ',raw:results' : ''}};
+ }});
+ for(const retry of many.errors)void retry();
+ ${mode === 'refetch' ? 'return one.refetch()' : mode === 'extra' ? "return options('c')" : mode === 'escape' ? 'return one' : 'void one.refetch()'};
+ return [one.data?.displayCaption,...many.captions];
+}
+`
+		);
+		await compile([file, types], config, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/observer.js'), 'utf8');
+		if (mode === 'local') {
+			assert.doesNotMatch(js, /displayCaption/, js);
+			const runtime =
+				'const configure=x=>x,useQuery=x=>({refetch:()=>{},data:x.select(x.queryKey[0])}),useQueries=x=>x.combine(x.queries.map(useQuery));';
+			const mod = await import(
+				'data:text/javascript;base64,' +
+					Buffer.from(
+						runtime + js.replace(/^import .*$/gm, '')
+					).toString('base64')
+			);
+			assert.deepEqual(mod.view(), ['a', 'b']);
+		} else assert.match(js, /displayCaption:/, mode + js);
+	}
 });

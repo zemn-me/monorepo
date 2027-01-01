@@ -746,6 +746,11 @@ export function importedMembers(
 			const d = handle.resolve();
 			if (!d || !sources.includes(d.getSourceFile())) return;
 			if (
+				d.kind === SyntaxKind.TypeAliasDeclaration ||
+				isInterfaceDeclaration(d)
+			)
+				continue;
+			if (
 				isVariableDeclaration(d) &&
 				defs.length === 1 &&
 				d.parent.flags & NodeFlags.Const &&
@@ -1356,6 +1361,7 @@ export function recordGraph(
 	// or an arbitrary queryFn. Check the import even for local aliases.
 	const combinations = new Map<CallExpression, Node>();
 
+	const observerNames = new Map<Node, string>();
 	const queryImports = new Set<Node>();
 	const queryNames = new Set<string>();
 	if (remix)
@@ -1370,6 +1376,12 @@ export function recordGraph(
 					continue;
 				const list = stmt.importClause?.namedBindings;
 				if (!list || !isNamedImports(list)) continue;
+				for (const spec of list.elements)
+					if (!spec.isTypeOnly)
+						observerNames.set(
+							spec,
+							(spec.propertyName ?? spec.name).text
+						);
 				for (const spec of list.elements)
 					if (
 						!spec.isTypeOnly &&
@@ -2322,6 +2334,329 @@ export function recordGraph(
 			bindings.has(id.text) &&
 			!(isPropertyAccessExpression(id.parent) && id.parent.name === id)
 	);
+	// Query v5 runs select in the observer. Its output isn't the cached
+	// value. Check each call of a local options factory independently,
+	// including indexed results supplied to a combine callback.
+	const selectedReads = new Map<Node, Group>();
+	if (remix && observerNames.size) {
+		function binding(id: Identifier) {
+			const parent = id.parent;
+			const symbol = isShorthandPropertyAssignment(parent)
+				? checker.getShorthandAssignmentValueSymbol(parent)
+				: isExportSpecifier(parent)
+					? checker.getExportSpecifierLocalTargetSymbol(parent)
+					: checker.getSymbolAtLocation(id);
+			const defs = symbol?.declarations;
+			return defs?.length === 1 ? defs[0]?.resolve() : undefined;
+		}
+		function api(n: Node, key: string) {
+			if (
+				!isCallExpression(n) ||
+				n.arguments.length !== 1 ||
+				!isIdentifier(n.expression)
+			)
+				return false;
+			const spec = binding(n.expression);
+			return !!spec && observerNames.get(spec) === key;
+		}
+		function privateConstant(d: Node) {
+			return (
+				isVariableDeclaration(d) &&
+				isIdentifier(d.name) &&
+				!d.type &&
+				d.parent.flags & NodeFlags.Const &&
+				isVariableStatement(d.parent.parent) &&
+				!d.parent.parent.modifiers?.length
+			);
+		}
+		function all(name: Identifier, test: (n: Identifier) => boolean) {
+			let count = 0;
+			for (const n of references) {
+				if (
+					n === name ||
+					n.text !== name.text ||
+					binding(n) !== name.parent
+				)
+					continue;
+				if (!test(n)) return false;
+				count++;
+			}
+			return count > 0;
+		}
+		function discarded(node: Node) {
+			const call = node.parent;
+			return (
+				isCallExpression(call) &&
+				call.expression === node &&
+				!call.arguments.length &&
+				(call.parent.kind === SyntaxKind.VoidExpression ||
+					isExpressionStatement(call.parent))
+			);
+		}
+		function retryList(
+			selector: Node,
+			hook: CallExpression,
+			combine: Node
+		) {
+			if (
+				!isArrowFunction(selector) ||
+				selector.body.kind !== SyntaxKind.PropertyAccessExpression
+			)
+				return false;
+			const map = selector.parent,
+				prop = map.parent;
+			if (
+				!isCallExpression(map) ||
+				!isPropertyAccessExpression(map.expression) ||
+				map.expression.name.text !== 'map' ||
+				!isPropertyAssignment(prop) ||
+				!isIdentifier(prop.name) ||
+				!isReturnStatement(prop.parent.parent) ||
+				prop.parent.parent.parent.parent !== combine ||
+				!privateConstant(hook.parent) ||
+				!isVariableDeclaration(hook.parent) ||
+				!isIdentifier(hook.parent.name)
+			)
+				return false;
+			const key = prop.name.text;
+			return all(hook.parent.name, n => {
+				const access = n.parent;
+				if (
+					!isPropertyAccessExpression(access) ||
+					access.expression !== n
+				)
+					return false;
+				if (access.name.text !== key) return true;
+				const loop = access.parent;
+				if (
+					!isForOfStatement(loop) ||
+					loop.expression !== access ||
+					loop.initializer.kind !==
+						SyntaxKind.VariableDeclarationList ||
+					!('declarations' in loop.initializer)
+				)
+					return false;
+				const item = loop.initializer.declarations[0];
+				return (
+					!!item &&
+					isIdentifier(item.name) &&
+					!!(loop.initializer.flags & NodeFlags.Const) &&
+					all(item.name, discarded)
+				);
+			});
+		}
+		function analyze(
+			factory: Identifier,
+			selected: Identifier,
+			output: Group
+		) {
+			if (unsafe.has(factory.getSourceFile())) return;
+			const reads: Node[] = [];
+			function data(
+				n: Identifier,
+				hook?: CallExpression,
+				combine?: Node
+			) {
+				const access = n.parent;
+				if (
+					!isPropertyAccessExpression(access) ||
+					access.expression !== n
+				)
+					return false;
+				const key = access.name.text;
+				if (key === 'data') {
+					reads.push(access);
+					return true;
+				}
+				if (key === 'refetch')
+					return (
+						discarded(access) ||
+						!!(
+							hook &&
+							combine &&
+							isArrowFunction(access.parent) &&
+							access.parent.body === access &&
+							retryList(access.parent, hook, combine)
+						)
+					);
+				return /^is(Pending|Fetching|Error|Success)$/.test(key);
+			}
+			function batch(hook: CallExpression) {
+				const value = combinations.get(hook);
+				if (!value) return false;
+				const cb =
+					isCallExpression(value) &&
+					hookCalls.get(value) === 'useCallback'
+						? value.arguments[0]
+						: value;
+				if (
+					!cb ||
+					!isArrowFunction(cb) ||
+					!callbacks.has(cb) ||
+					cb.parameters.length !== 1
+				)
+					return false;
+				const arg = cb.parameters[0]!;
+				const visited = new Set<Node>();
+				function check(id: Identifier): boolean {
+					const access = id.parent,
+						map = access.parent;
+					if (
+						!isPropertyAccessExpression(access) ||
+						access.expression !== id ||
+						!isCallExpression(map) ||
+						map.expression !== access ||
+						!/^(filter|map|flatMap|some|every)$/.test(
+							access.name.text
+						) ||
+						map.arguments.length !== 1
+					)
+						return false;
+					const row = map.arguments[0]!;
+					if (
+						!isArrowFunction(row) ||
+						row.parameters.length > 2 ||
+						!row.parameters.length ||
+						!methods.has(map)
+					)
+						return false;
+					const param = row.parameters[0]!;
+					if (
+						!isIdentifier(param.name) ||
+						param.initializer ||
+						param.dotDotDotToken
+					)
+						return false;
+					for (const n of references)
+						if (
+							n !== param.name &&
+							n.text === param.name.text &&
+							binding(n) === param &&
+							!data(n, hook, cb)
+						)
+							return false;
+					if (access.name.text !== 'filter') return true;
+					const dest = map.parent;
+					if (
+						!privateConstant(dest) ||
+						!isVariableDeclaration(dest) ||
+						!isIdentifier(dest.name) ||
+						visited.has(dest)
+					)
+						return false;
+					visited.add(dest);
+					return all(dest.name, check);
+				}
+				return (
+					isIdentifier(arg.name) &&
+					!arg.initializer &&
+					!arg.dotDotDotToken &&
+					all(arg.name, check)
+				);
+			}
+			if (
+				!all(factory, n => {
+					const make = n.parent,
+						p = make.parent;
+					if (!isCallExpression(make) || make.expression !== n)
+						return false;
+					if (
+						api(p, 'useQuery') &&
+						privateConstant(p.parent) &&
+						isVariableDeclaration(p.parent) &&
+						isIdentifier(p.parent.name)
+					)
+						return all(p.parent.name, n => data(n));
+					if (
+						!isArrowFunction(p) ||
+						p.body !== make ||
+						!isCallExpression(p.parent) ||
+						methods.get(p.parent) !== p ||
+						!isPropertyAccessExpression(p.parent.expression) ||
+						p.parent.expression.name.text !== 'map'
+					)
+						return false;
+					const prop = p.parent.parent;
+					if (
+						!isPropertyAssignment(prop) ||
+						!isIdentifier(prop.name) ||
+						prop.name.text !== 'queries' ||
+						!isObjectLiteralExpression(prop.parent)
+					)
+						return false;
+					const hook = prop.parent.parent;
+					return (
+						isCallExpression(hook) &&
+						api(hook, 'useQueries') &&
+						batch(hook)
+					);
+				}) ||
+				!reads.length
+			)
+				return;
+			callbacks.add(selected);
+			for (const access of reads) selectedReads.set(access, output);
+		}
+		for (const call of calls) {
+			if (!api(call, 'queryOptions') || !isReturnStatement(call.parent))
+				continue;
+			const factory = call.parent.parent.parent;
+			if (
+				!isFunctionDeclaration(factory) ||
+				factory.modifiers?.length ||
+				!factory.name ||
+				factory.body !== call.parent.parent ||
+				factory.body.statements.length !== 1 ||
+				factory.asteriskToken
+			)
+				continue;
+			const options = call.arguments[0]!;
+			if (
+				!isObjectLiteralExpression(options) ||
+				!options.properties.every(
+					p =>
+						(isPropertyAssignment(p) ||
+							isShorthandPropertyAssignment(p)) &&
+						isIdentifier(p.name) &&
+						/^(queryKey|queryFn|select|enabled|retry|meta|staleTime|gcTime)$/.test(
+							p.name.text
+						)
+				)
+			)
+				continue;
+			const select = options.properties.filter(
+				p =>
+					'name' in p &&
+					p.name &&
+					isIdentifier(p.name) &&
+					p.name.text === 'select'
+			);
+			const prop = select[0];
+			if (
+				select.length !== 1 ||
+				!prop ||
+				!isPropertyAssignment(prop) ||
+				!isIdentifier(prop.initializer)
+			)
+				continue;
+			const target = binding(prop.initializer),
+				sig = target && functions.get(target);
+			if (
+				!target ||
+				!sig ||
+				!isFunctionDeclaration(target) ||
+				target.modifiers?.length ||
+				target.asteriskToken ||
+				sig.params.length !== 1 ||
+				!(
+					checker.getTypeAtLocation(target.parameters[0]!).flags &
+					TypeFlags.StringLike
+				)
+			)
+				continue;
+			analyze(factory.name, prop.initializer, sig.result);
+		}
+	}
 	const contextCallbacks = new Map<Identifier, Node>();
 	const targets = new Map<Identifier, Node>();
 	const indirectSelectors = new Set<Node>();
@@ -5030,6 +5365,10 @@ export function recordGraph(
 	}
 	const querySites = mappedResponses();
 	const queryData = new Set([...querySites.values()].flat());
+	for (const [site, output] of selectedReads) {
+		queryData.add(site);
+		uses.set(site, output);
+	}
 	for (const [id, decl] of targets) {
 		if (!fulfillment.has(decl)) continue;
 		const call = id.parent;
