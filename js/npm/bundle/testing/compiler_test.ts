@@ -3579,3 +3579,35 @@ test('awaited local records keep promise and fulfillment layouts separate', asyn
 		7,
 	]);
 });
+
+test('array extensions preserve indices and builtins while shortening attached records', async () => {
+	const path = join(dir, 'extensions.ts');
+	writeFileSync(
+		path,
+		`
+ type Pair=[number,number];
+ function extend(pair:Pair,style:{thickness:number,pattern:string}){
+  return Object.assign(pair,style);
+ }
+ const edges=[extend([2,3],{thickness:5,pattern:'dashed'}),extend([4,6],{thickness:7,pattern:'solid'})];
+ const resized=Object.assign([1,2,3],{length:2});
+ const exposed=Object.assign([4],{publicField:6});
+ export const results=[edges.map(edge=>[edge[0],edge[1],edge.thickness,edge.pattern]),resized.length,resized[2],Object.keys(exposed)];
+ `
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/extensions.js'), 'utf8');
+	assert.doesNotMatch(js, /\.(thickness|pattern)/);
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.deepEqual(mod.results, [
+		[
+			[2, 3, 5, 'dashed'],
+			[4, 6, 7, 'solid'],
+		],
+		2,
+		undefined,
+		['0', 'publicField'],
+	]);
+});

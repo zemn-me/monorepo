@@ -81,6 +81,7 @@ class Group {
 	keysObserved = false;
 	valuesObserved = false;
 	reactRef = false;
+	arrayLiteral = false;
 	// A mixed array can contain both records and literal primitives.
 	// Leave lookups on boxed primitives (including string.length) intact.
 	primitives = 0;
@@ -101,12 +102,31 @@ class Group {
 		a.keysObserved ||= b.keysObserved;
 		a.valuesObserved ||= b.valuesObserved;
 		a.reactRef ||= b.reactRef;
+		a.arrayLiteral ||= b.arrayLiteral;
 		a.primitives |= b.primitives;
 		for (const obj of b.objects) a.objects.push(obj);
 		b.objects = [];
 		for (const read of b.reads) a.reads.push(read);
 		b.reads = [];
 	}
+}
+
+// Object.assign can run an accessor during a copy. On an array it can
+// also overwrite an element, resize the array or replace a built-in method.
+function unsafeCopy(obj: ObjectLiteralExpression, array: boolean) {
+	return obj.properties.some(prop => {
+		if (isSetAccessorDeclaration(prop) || isGetAccessorDeclaration(prop))
+			return true;
+		if (!array) return false;
+		if (
+			!('name' in prop) ||
+			!prop.name ||
+			!(isIdentifier(prop.name) || isStringLiteral(prop.name))
+		)
+			return true;
+		const key = prop.name.text;
+		return key in Array.prototype || /^(0|[1-9][0-9]*)$/.test(key);
+	});
 }
 
 // A method can pass its receiver to arbitrary code. An arrow captures
@@ -381,6 +401,7 @@ function layout(
 	// Include reads of absent optional fields so they still yield undefined.
 	const occupied = new Set([
 		...fields.keys(),
+		...(g.arrayLiteral ? Object.getOwnPropertyNames(Array.prototype) : []),
 		...(reserved ?? []),
 		...g.reads.map(read => read.text),
 	]);
@@ -396,7 +417,8 @@ function layout(
 		reads.set(read.text, list);
 	}
 	for (const [key, uses] of reads) {
-		if (reserved?.has(key)) continue;
+		if (reserved?.has(key) || (g.arrayLiteral && key in Array.prototype))
+			continue;
 		// Object.values exposes numeric index order and may extract a
 		// function with an inferred name. Ordinary string keys stay in
 		// insertion order when replaced by another non-index string.
@@ -645,6 +667,7 @@ export function recordNames(
 		return value;
 	}
 	const copies: Group[][] = [];
+	const attached = new Set<ObjectLiteralExpression>();
 	const methods = new Map<CallExpression, Node>();
 	const callbacks = new Set<Node>();
 	const inline = new Set<Node>();
@@ -675,6 +698,21 @@ export function recordNames(
 	function isArray(node: Node) {
 		const type = checker.getTypeAtLocation(node);
 		return checker.isArrayType(type) || checker.isTupleType(type);
+	}
+	// Object.assign returns an intersection. The tuple constituent still
+	// owns numeric positions even when the other constituent adds fields.
+	function hasArrayStorage(node: Node) {
+		const type = checker.getTypeAtLocation(node);
+		return (
+			checker.isArrayType(type) ||
+			checker.isTupleType(type) ||
+			(type.isIntersectionType() &&
+				type
+					.getTypes()
+					.some(
+						t => checker.isArrayType(t) || checker.isTupleType(t)
+					))
+		);
 	}
 	function intrinsic(node: CallExpression | NewExpression, owner: RegExp) {
 		const decl = checker.getResolvedSignature(node).declaration?.resolve();
@@ -797,6 +835,7 @@ export function recordNames(
 		}
 		if (remix && isArrayLiteralExpression(node)) {
 			const array = slot(node);
+			array.root.arrayLiteral = true;
 			// Tuples carry one layout per position. Generic iteration or
 			// a mutation merges these positions into the element slot below.
 			const tuple =
@@ -828,7 +867,7 @@ export function recordNames(
 		if (
 			remix &&
 			isElementAccessExpression(node) &&
-			isArray(node.expression) &&
+			hasArrayStorage(node.expression) &&
 			(isNumericLiteral(node.argumentExpression) ||
 				(checker.getTypeAtLocation(node.argumentExpression).flags &
 					TypeFlags.NumberLike) !==
@@ -2410,7 +2449,7 @@ export function recordNames(
 				// Iteration over a Map yields [key, value] pairs, whereas
 				// map.values() has its own independent element slot.
 				if (
-					(root.objects.length ||
+					(root.objects.some(obj => !attached.has(obj)) ||
 						byParent.get(root)?.has(mapValue)) &&
 					!root.open
 				) {
@@ -2434,17 +2473,21 @@ export function recordNames(
 			// appear local. Accessors can consume the values during the copy.
 			if (!changed)
 				for (const groups of copies) {
+					const target = groups[0]!;
+					// An array can carry named properties independently of indexed
+					// elements. Reject copies affecting slots, length or built-in methods.
+					const array = target.root.arrayLiteral;
 					if (
 						groups.some(
-							g =>
-								!g.root.objects.length ||
+							(g, index) =>
+								(!g.root.objects.length &&
+									!(array && index === 0)) ||
+								(index > 0 &&
+									g.root.arrayLiteral &&
+									g.root !== target.root) ||
 								g.root.open ||
 								g.root.objects.some(obj =>
-									obj.properties.some(
-										prop =>
-											isSetAccessorDeclaration(prop) ||
-											isGetAccessorDeclaration(prop)
-									)
+									unsafeCopy(obj, array)
 								)
 						)
 					) {
@@ -2454,8 +2497,10 @@ export function recordNames(
 								changed = true;
 							}
 					} else {
-						const target = groups[0]!;
 						for (const source of groups.slice(1)) {
+							if (array)
+								for (const obj of source.root.objects)
+									attached.add(obj);
 							if (target.root !== source.root) {
 								target.join(source);
 								changed = true;
