@@ -316,6 +316,28 @@ function fieldReadPosition(access: Node, nested = true) {
 		return true;
 }
 
+// Only a native zero-argument or numeric-length construction starts
+// without element producers. An alias can implement ArrayConstructor.
+export function emptyArrayConstruction(
+	node: CallExpression | NewExpression,
+	checker: Checker
+) {
+	if (!isIdentifier(node.expression) || node.expression.text !== 'Array')
+		return false;
+	const args = node.arguments;
+	if (args?.length && (args.length !== 1 || !isNumericLiteral(args[0]!)))
+		return false;
+	const declarations = checker.getSymbolAtLocation(
+		node.expression
+	)?.declarations;
+	return (
+		!!declarations?.length &&
+		declarations.every(d =>
+			/lib\..*\.d\.ts$/.test(d.resolve()?.getSourceFile().fileName ?? '')
+		)
+	);
+}
+
 // Compare the emitted bytes at every use, including the extra binding
 // needed to expand {id} to {a:id}. Type-only references have no cost.
 export function shorterName(
@@ -1067,6 +1089,16 @@ export function recordGraph(
 					]);
 				}
 			}
+		}
+		if (
+			remix &&
+			(isNewExpression(node) || isCallExpression(node)) &&
+			emptyArrayConstruction(node, checker) &&
+			intrinsic(node, /^ArrayConstructor$/)
+		) {
+			const array = slot(node);
+			array.root.arrayLiteral = true;
+			element(array);
 		}
 		// Native collections preserve identity. A Map constructor takes
 		// entries, whereas Set iteration exposes the elements directly.

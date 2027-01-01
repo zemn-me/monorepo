@@ -5127,3 +5127,52 @@ export const result=[labels(true,0),labels(true,1),labels(false,0)];
 	]);
 	assert.doesNotMatch(js, /shortLabel|extendedLabel/);
 });
+test('empty native array constructors link later writes and reject opaque producers', async () => {
+	const path = join(dir, 'history.ts');
+	for (const source of [
+		'new Array<{ eventTime:number; sequenceIndex:number; isOutdoor:boolean }>()',
+		'new Array<Row>()',
+		'new Array<Row>(0)',
+		'Array<Row>()',
+		'new Array<Row>(external)',
+		'Array.of<Row>(external)',
+		'build<Row>(external)',
+		'new Custom<Row>()',
+		'new Array<Row>() /* exposed */',
+	]) {
+		writeFileSync(
+			path,
+			`
+/// <reference lib="es2023" />
+type Row={ eventTime:number; sequenceIndex:number; isOutdoor:boolean };
+declare const external:Row, Custom:ArrayConstructor; const build = Array.of;
+const rows=${source};
+const item={eventTime:1,sequenceIndex:2,isOutdoor:true};
+rows.push(item);
+const found=rows.findLast(row=>row.eventTime<=1&&row.sequenceIndex===2);
+rows.splice(rows.findLastIndex(r=>r.eventTime===1)+1);
+export const result=[found?.isOutdoor,rows.includes(item),rows[0]?.eventTime,${source.includes('exposed') ? 'JSON.stringify(rows)' : 'null'}];`
+		);
+		await compile([path], config, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/history.js'), 'utf8');
+		const mod = await import(
+			'data:text/javascript;base64,' +
+				Buffer.from(
+					'const external={eventTime:0},Custom=Array;' + js
+				).toString('base64')
+		);
+		assert.deepEqual(mod.result, [
+			true,
+			true,
+			source.includes('external') ? 0 : 1,
+			source.includes('exposed')
+				? '[{"eventTime":1,"sequenceIndex":2,"isOutdoor":true}]'
+				: null,
+		]);
+		assert.equal(
+			js.includes('.eventTime'),
+			/external|Custom|exposed/.test(source),
+			js
+		);
+	}
+});

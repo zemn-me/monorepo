@@ -80,6 +80,7 @@ import {
 } from 'typescript/sync';
 
 import {
+	emptyArrayConstruction,
 	type importedMembers,
 	lazyMembers,
 	reactHooks,
@@ -3521,6 +3522,22 @@ export function typedFields(
 						/^(Readonly)?(Array|Map|Set|WeakMap|WeakSet)(Constructor)?$/.test(
 							decl.parent.name.text
 						));
+				// The Array overloads also accept an arbitrary list of
+				// elements. A declaration alone cannot prove that the
+				// supplied rows use the private layout of later writes.
+				if (
+					collection &&
+					decl &&
+					isInterfaceDeclaration(decl.parent) &&
+					decl.parent.name.text === 'ArrayConstructor' &&
+					(!isMethodSignatureDeclaration(decl) ||
+						(isIdentifier(decl.name) && decl.name.text === 'of')) &&
+					!emptyArrayConstruction(node, checker)
+				) {
+					protect(checker.getTypeAtLocation(node), true);
+					for (const input of node.arguments ?? [])
+						protectArgument(input);
+				}
 				// Collection methods can hand each row to a callback whose
 				// implementation is outside this program, including Object.keys.
 				const callback = node.arguments?.[0];
@@ -3528,7 +3545,7 @@ export function typedFields(
 					collection &&
 					callback &&
 					isPropertyAccessExpression(node.expression) &&
-					/^(map|flatMap|filter|forEach|find|findIndex|some|every|sort|reduce|reduceRight|groupBy)$/.test(
+					/^(map|flatMap|filter|forEach|find|findLast|findIndex|findLastIndex|some|every|sort|reduce|reduceRight|groupBy)$/.test(
 						node.expression.name.text
 					) &&
 					!isArrowFunction(callback) &&
