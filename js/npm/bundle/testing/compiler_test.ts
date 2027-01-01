@@ -4120,3 +4120,30 @@ test('typed assignment shares optional patch keys and nested rows without exposi
 	);
 	assert.deepEqual(mod.result, ['after', false]);
 });
+
+test('tuple extensions follow picked fields through a typed assign return', async () => {
+	const path = join(dir, 'picked-tuple.ts');
+	writeFileSync(
+		path,
+		`
+ type Pair=readonly [number,number];
+ type Decorated=Pair&{readonly thickness:number;readonly pattern:string};
+ export function decorate(pair:Pair,style:Pick<Decorated,'thickness'|'pattern'>):Decorated{return Object.assign(pair,style)}
+ export function read(p:Decorated){return [p[0],p[1],p.length,p.pattern,p.thickness]}
+ type Alias=Decorated;
+ export const result=read(decorate([2,4],{pattern:'line',thickness:7}) as Alias);
+ interface Source { externalField:number }
+ const source:Source={externalField:3};
+ export const value=JSON.stringify(source as {externalField:number});
+ `
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/picked-tuple.js'), 'utf8');
+	assert.match(js, /externalField:/);
+	assert.doesNotMatch(js, /\.thickness|\.pattern/);
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.equal(mod.value, '{"externalField":3}');
+	assert.deepEqual(mod.result, [2, 4, 2, 'line', 7]);
+});

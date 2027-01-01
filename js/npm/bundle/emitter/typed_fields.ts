@@ -25,6 +25,7 @@ import {
 	isImportSpecifier,
 	isIndexedAccessTypeNode,
 	isInterfaceDeclaration,
+	isIntersectionTypeNode,
 	isJsxAttribute,
 	isJsxClosingElement,
 	isJsxExpression,
@@ -436,8 +437,16 @@ export function typedFields(
 				candidateNames.add(setter.name.text);
 		}
 		const row = isTypeLiteralNode(shape) && localRow(shape);
+		const tuplePart =
+			isTypeLiteralNode(shape) &&
+			isIntersectionTypeNode(shape.parent) &&
+			isTypeAliasDeclaration(shape.parent.parent) &&
+			shape.parent.types.some(t =>
+				checker.isTupleType(checker.getTypeAtLocation(t))
+			);
 		if (
 			row ||
+			tuplePart ||
 			isInterfaceDeclaration(shape) ||
 			(isTypeLiteralNode(shape) &&
 				(isTypeAliasDeclaration(shape.parent) ||
@@ -471,6 +480,11 @@ export function typedFields(
 						: shape
 			);
 			owners.add(owner);
+			if (tuplePart) {
+				const tuple = checker.getTypeAtLocation(shape.parent);
+				for (const p of checker.getPropertiesOfType(tuple))
+					occupied.add(p.name);
+			}
 			for (const p of checker.getPropertiesOfType(owner))
 				occupied.add(p.name);
 		}
@@ -1795,7 +1809,15 @@ export function typedFields(
 			if (isStringLiteral(key)) {
 				if (isBinaryExpression(node)) connect(t, key.text);
 				use(t, key);
-			} else if (!loopIndices.has(node)) protect(t);
+			} else if (
+				!loopIndices.has(node) &&
+				!(
+					key.kind === SyntaxKind.NumericLiteral &&
+					t.isIntersectionType() &&
+					t.getTypes().some(part => checker.isTupleType(part))
+				)
+			)
+				protect(t);
 		}
 		// Assigning into an erased type disconnects subsequent reflection
 		// from the original declaration. Keep the incoming layout intact.
@@ -1824,6 +1846,9 @@ export function typedFields(
 		if (
 			isAsExpression(node) &&
 			!handleViews.has(node) &&
+			// An identity assertion cannot introduce a different property layout.
+			checker.getTypeAtLocation(node.expression) !==
+				checker.getTypeAtLocation(node) &&
 			!literalArrayAssertion(
 				node.expression,
 				checker.getTypeAtLocation(node)
@@ -1928,11 +1953,7 @@ export function typedFields(
 						return;
 					}
 				}
-				// Object.assign copies the same property names between rows.
-				// A statement cannot leak the intersection result to a new reader.
-				// Match complete rows by identity and link each literal patch
-				// to those same declared fields, including optional overrides.
-				if (
+				const assign =
 					decl &&
 					/lib\..*\.d\.ts$/.test(path) &&
 					isInterfaceDeclaration(decl.parent) &&
@@ -1940,9 +1961,53 @@ export function typedFields(
 					isCallExpression(node) &&
 					isPropertyAccessExpression(node.expression) &&
 					node.expression.name.text === 'assign' &&
+					!node.arguments.some(isSpreadElement);
+				// A tuple can carry named fields. When a factory returns it
+				// directly, check the source and the declared result refer to
+				// the same property declarations (including through Pick).
+				if (
+					assign &&
+					isReturnStatement(node.parent) &&
+					node.arguments.length === 2
+				) {
+					const dest = checker.getTypeAtLocation(node.arguments[0]!);
+					const result = checker.getContextualType(node);
+					if (
+						checker.isTupleType(dest) &&
+						result?.isIntersectionType() &&
+						result.getTypes().includes(dest)
+					) {
+						const patch = checker.getTypeAtLocation(
+							node.arguments[1]!
+						);
+						const props = checker.getPropertiesOfType(patch);
+						if (
+							props.length &&
+							!checker.getIndexInfosOfType(patch).length &&
+							props.every(p => {
+								const f = identify(p);
+								return (
+									!!f &&
+									!inferred.has(f) &&
+									!checker.getPropertyOfType(dest, p.name) &&
+									property(result, p.name) === f
+								);
+							})
+						) {
+							connect(result);
+							node.forEachChild(references);
+							return;
+						}
+					}
+				}
+				// Object.assign copies the same property names between rows.
+				// A statement cannot leak the intersection result to a new reader.
+				// Match complete rows by identity and link each literal patch
+				// to those same declared fields, including optional overrides.
+				if (
+					assign &&
 					node.parent.kind === SyntaxKind.ExpressionStatement &&
-					node.arguments.length > 1 &&
-					!node.arguments.some(isSpreadElement)
+					node.arguments.length > 1
 				) {
 					const dest = checker.getTypeAtLocation(node.arguments[0]!);
 					if (
