@@ -392,6 +392,36 @@ function layout(g: Group, names: Map<Key, string>, remix: boolean) {
 	return mapping;
 }
 
+// Both layout passes must agree on the identity of imported hooks.
+// Return the local spellings only as a prefilter for symbol lookup.
+export function reactHooks(sources: SourceFile[]) {
+	const hooks = new Map<Node, string>();
+	const names = new Set<string>();
+	for (const src of sources)
+		for (const statement of src.statements) {
+			if (
+				!isImportDeclaration(statement) ||
+				!isStringLiteral(statement.moduleSpecifier) ||
+				statement.moduleSpecifier.text !== 'react'
+			)
+				continue;
+			const list = statement.importClause?.namedBindings;
+			if (!list || !isNamedImports(list)) continue;
+			for (const spec of list.elements) {
+				const method = (spec.propertyName ?? spec.name).text;
+				if (
+					/^use(State|Ref|Memo|Callback|Effect|LayoutEffect|InsertionEffect)$/.test(
+						method
+					)
+				) {
+					hooks.set(spec, method);
+					names.add(spec.name.text);
+				}
+			}
+		}
+	return { hooks, names };
+}
+
 type Signature = { params: Group[]; result: Group };
 
 // React Router calls these by convention, even without a source import.
@@ -929,30 +959,7 @@ export function recordNames(
 	// so unrelated functions and shadowed bindings stay opaque.
 	const dependencies = new Set<Node>();
 	if (remix) {
-		const hooks = new Map<Node, string>();
-		const names = new Set<string>();
-		for (const src of sources)
-			for (const statement of src.statements) {
-				if (
-					!isImportDeclaration(statement) ||
-					!isStringLiteral(statement.moduleSpecifier) ||
-					statement.moduleSpecifier.text !== 'react'
-				)
-					continue;
-				const list = statement.importClause?.namedBindings;
-				if (!list || !isNamedImports(list)) continue;
-				for (const spec of list.elements) {
-					const method = (spec.propertyName ?? spec.name).text;
-					if (
-						/^use(Ref|Memo|Callback|Effect|LayoutEffect|InsertionEffect)$/.test(
-							method
-						)
-					) {
-						hooks.set(spec, method);
-						names.add(spec.name.text);
-					}
-				}
-			}
+		const { hooks, names } = reactHooks(sources);
 		for (const call of calls) {
 			const id = call.expression;
 			if (
@@ -965,7 +972,7 @@ export function recordNames(
 			const ds = checker.getSymbolAtLocation(id)?.declarations;
 			const decl = ds?.length === 1 && ds[0]?.resolve();
 			const hook = decl && hooks.get(decl);
-			if (!hook) continue;
+			if (!hook || hook === 'useState') continue;
 			if (hook !== 'useRef') {
 				// React compares dependency entries by identity. Only consume
 				// fresh array literals, never an alias that could be read elsewhere.

@@ -2039,7 +2039,7 @@ test('local JSX consumers adopt mapped shorthand records through memoization', a
  import {useMemo} from 'react';
  const React={createElement(fn:(props:unknown)=>unknown,props:unknown){return fn(props)}};
  interface Placement {markerName:string; x:number}
- function Chart({placements}:{placements:Placement[]}){return placements[0]!.markerName}
+ function Chart({placements}:{placements:Placement[]}){return useMemo(()=>placements[0]!.markerName,[placements])}
  function point(){return {x:1}}
  function View(){
  const spots=useMemo(()=>['Mars'].map(markerName=>({markerName,...point()})),[]);

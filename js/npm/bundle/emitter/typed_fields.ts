@@ -66,7 +66,7 @@ import {
 	TypeFlags,
 } from 'typescript/sync';
 
-import { shorterName } from './records.js';
+import { reactHooks, shorterName } from './records.js';
 
 type Key = Identifier | StringLiteral;
 type Field = {
@@ -112,7 +112,8 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 	// Each implementation must have a local body with the exact input
 	// type, or be a state setter returning that type to the component.
 	const setters = new Map<Node, Type>();
-	const stateImports = new Set<Node>();
+	const { hooks } = reactHooks(sources);
+	const identityLists = new Set<Node>();
 	const boundaries: Node[] = [];
 	const refs = new Map<string, Identifier[]>();
 	const candidateNames = new Set<string>();
@@ -122,13 +123,6 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 			const list = node.importClause?.namedBindings;
 			if (!list || !isNamedImports(list))
 				boundaries.push(node.moduleSpecifier);
-			else if (
-				isStringLiteral(node.moduleSpecifier) &&
-				node.moduleSpecifier.text === 'react'
-			)
-				for (const spec of list.elements)
-					if ((spec.propertyName ?? spec.name).text === 'useState')
-						stateImports.add(spec);
 		}
 		if (isExportDeclaration(node) && node.moduleSpecifier)
 			boundaries.push(node.moduleSpecifier);
@@ -520,7 +514,7 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 		node.forEachChild(discover);
 	}
 	for (const source of sources) source.forEachChild(discover);
-	for (const spec of stateImports) {
+	for (const [spec, hook] of hooks) {
 		if (!isImportSpecifier(spec)) continue;
 		for (const id of refs.get(spec.name.text) ?? []) {
 			const call = id.parent;
@@ -530,6 +524,18 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 				single(id) !== spec
 			)
 				continue;
+			if (hook !== 'useState') {
+				const deps = call.arguments[1];
+				if (
+					hook !== 'useRef' &&
+					deps &&
+					isArrayLiteralExpression(deps) &&
+					call.arguments.length === 2 &&
+					!call.arguments.some(isSpreadElement)
+				)
+					identityLists.add(deps);
+				continue;
+			}
 			const decl = call.parent;
 			if (
 				!isVariableDeclaration(decl) ||
@@ -1495,7 +1501,8 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 				}
 				if (!collection) {
 					for (const arg of node.arguments ?? [])
-						protect(checker.getTypeAtLocation(arg), true);
+						if (!identityLists.has(arg))
+							protect(checker.getTypeAtLocation(arg), true);
 					const target = checker.getContextualType(node);
 					if (target && !spreads.has(node)) protect(target, true);
 				}
