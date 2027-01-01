@@ -7339,22 +7339,135 @@ export function typedFields(
 		}
 	}
 	const projectedArgs = new Map<Expression, Type>();
+	// In [...rows.map(...), ...other.map(...)] a structurally wider
+	// value can disappear from the best common element type. Recover
+	// the projected member from each producer before widening happens.
+	function entryMembers(id: Identifier, target: Type) {
+		const binding = single(id);
+		if (
+			!binding ||
+			!isBindingElement(binding) ||
+			binding.initializer ||
+			binding.dotDotDotToken ||
+			!isObjectBindingPattern(binding.parent)
+		)
+			return;
+		const key = binding.propertyName ?? binding.name;
+		const pair = binding.parent.parent;
+		if (
+			!key ||
+			!isIdentifier(key) ||
+			!isBindingElement(pair) ||
+			pair.initializer ||
+			pair.dotDotDotToken ||
+			!isArrayBindingPattern(pair.parent) ||
+			pair.parent.elements[1] !== pair
+		)
+			return;
+		const decl = pair.parent.parent;
+		if (
+			!isVariableDeclaration(decl) ||
+			!isVariableDeclarationList(decl.parent) ||
+			!(decl.parent.flags & NodeFlags.Const) ||
+			!isForOfStatement(decl.parent.parent)
+		)
+			return;
+		const entries = decl.parent.parent.expression;
+		if (
+			!isCallExpression(entries) ||
+			entries.arguments.length ||
+			!isPropertyAccessExpression(entries.expression) ||
+			entries.expression.name.text !== 'entries' ||
+			!isIdentifier(entries.expression.expression) ||
+			!checker
+				.getResolvedSignature(entries)
+				.declaration?.resolve()
+				?.getSourceFile().isDeclarationFile
+		)
+			return;
+		const list = single(entries.expression.expression);
+		if (
+			!list ||
+			!isVariableDeclaration(list) ||
+			list.type ||
+			!(list.parent.flags & NodeFlags.Const) ||
+			!list.initializer ||
+			!isArrayLiteralExpression(list.initializer)
+		)
+			return;
+		for (const element of list.initializer.elements) {
+			let row: Type | undefined;
+			if (isSpreadElement(element)) {
+				const a = checker.getTypeAtLocation(element.expression);
+				if (a.isTypeReference() && checker.isArrayType(a))
+					row = checker.getTypeArguments(a)[0];
+			} else row = checker.getTypeAtLocation(element);
+			if (!row) {
+				protect(target, true);
+				return;
+			}
+			for (const part of row.isUnionType() ? row.getTypes() : [row]) {
+				const prop = checker.getPropertyOfType(part, key.text);
+				if (!prop) {
+					protect(target, true);
+					return;
+				}
+				adopt(checker.getTypeOfSymbol(prop), target);
+			}
+		}
+	}
 	const tracedArrays = new Map<Type, Set<Node>>();
 	for (const lookup of lookups) {
 		const context = checker.getContextualType(lookup);
 		if (!context) continue;
 		// An omitted optional input supplies no additional row layout.
-		const target =
+		let target =
 			context.isUnionType() || isConditionalExpression(lookup)
 				? checker.getNonNullableType(context)
 				: context;
+		// A value pulled out of an array can carry extra keys even when
+		// a call accepts either a record or a callback. Filter the signature
+		// only when every incoming branch is data and fits one record arm.
+		if (
+			target.isUnionType() &&
+			isCallExpression(lookup.parent) &&
+			isIdentifier(lookup) &&
+			target
+				.getTypes()
+				.some(
+					t =>
+						checker.getSignaturesOfType(t, SignatureKind.Call)
+							.length
+				)
+		) {
+			const branches = target.getTypes().filter(recordInput);
+			const input = checker.getTypeAtLocation(lookup);
+			if (
+				branches.length === 1 &&
+				branches[0]?.isIntersectionType() &&
+				recordInput(input) &&
+				checker.isTypeAssignableTo(input, branches[0]) &&
+				target
+					.getTypes()
+					.every(
+						t =>
+							t === branches[0] ||
+							checker.getSignaturesOfType(t, SignatureKind.Call)
+								.length
+					)
+			)
+				target = branches[0];
+		}
 		if (
 			!isObjectType(target) &&
 			!target.isIntersectionType() &&
 			!mixedRecords.has(target)
 		)
 			continue;
-		if (target.isIntersectionType()) connect(target);
+		if (target.isIntersectionType()) {
+			connect(target);
+			if (isIdentifier(lookup)) entryMembers(lookup, target);
+		}
 		const actual = checker.getTypeAtLocation(lookup);
 		if (isCallExpression(lookup)) adoptPayload(lookup, actual, target);
 		if (

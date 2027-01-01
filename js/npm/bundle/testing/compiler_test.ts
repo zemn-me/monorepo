@@ -11261,3 +11261,36 @@ test('mixed scalar copies retain finite tuple lookups and observe explicit expos
 		]);
 	}
 });
+test('a callable alternative keeps optional array entries paired with their data readers', async () => {
+	const file = join(dir, 'alternate.ts');
+	for (const mode of ['local', 'observed', 'foreign']) {
+		writeFileSync(
+			file,
+			`
+ type Pt={x:number;y:number};
+ const pts=[{x:1,y:2}];
+ const rows=[...pts.map(pt=>({at:{...pt}})),...pts.map(pt=>({at:{...pt,privateHint:true}}))];
+ function take(pt:(Pt&{privateHint?:boolean})|(()=>boolean)){
+ if(typeof pt==='function')return pt();
+ ${mode === 'observed' ? 'JSON.stringify(pt);' : ''}
+ return !!pt.privateHint
+ }
+ const out=[take(()=>true)];
+ for(const [, {at}] of rows.entries()) out.push(take(at));
+ ${mode === 'foreign' ? 'export const foreign=(s:string)=>take(JSON.parse(s))' : ''}
+ export const result=out;
+ `
+		);
+		await compile([file], config, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/alternate.js'), 'utf8');
+		if (mode === 'local')
+			assert.doesNotMatch(js, /\.privateHint|privateHint: true/, js);
+		else assert.match(js, /privateHint: true/, mode + js);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.deepEqual(mod.result, [true, false, true]);
+		if (mode === 'foreign')
+			assert.equal(mod.foreign('{"x":1,"y":2,"privateHint":true}'), true);
+	}
+});
