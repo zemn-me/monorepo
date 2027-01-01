@@ -7311,6 +7311,237 @@ export function recordGraph(
 	// Anything except a proven flow edge or a plain field read escapes:
 	// this includes JSON, reflection, arbitrary keys and unknown callees.
 	const externalValues = new Set<Group>();
+	// A local handler can be used indirectly through a callback parameter
+	// or an immediately iterated array produced by Array.map. Resolve the
+	// implementations before treating their arguments as scalar reads.
+	let aliasesByDecl: Map<Node, Identifier[]> | undefined;
+	function referencesOf(decl: Node) {
+		if (!aliasesByDecl) {
+			aliasesByDecl = new Map();
+			for (const [id, d] of targets) {
+				const list = aliasesByDecl.get(d) ?? [];
+				list.push(id);
+				aliasesByDecl.set(d, list);
+			}
+		}
+		return aliasesByDecl.get(decl) ?? [];
+	}
+	function handlerReads(call: CallExpression, value: Node) {
+		if (
+			!isIdentifier(call.expression) ||
+			call.arguments.some(isSpreadElement) ||
+			call.parent.kind !== SyntaxKind.ExpressionStatement
+		)
+			return;
+		const pos = call.arguments.findIndex(arg => arg === value);
+		const decl = targets.get(call.expression);
+		if (pos < 0 || !decl || unsafe.has(decl.getSourceFile())) return;
+		const keys = new Set<string>();
+		function check(fn: Node | undefined) {
+			if (
+				!fn ||
+				!(isArrowFunction(fn) || isFunctionDeclaration(fn)) ||
+				!fn.body ||
+				unsafe.has(fn.getSourceFile()) ||
+				fn.parameters.some(p => p.dotDotDotToken || p.initializer) ||
+				/\barguments\b/.test(fn.getText(fn.getSourceFile()))
+			)
+				return false;
+			const param = fn.parameters[pos];
+			if (!param || !isIdentifier(param.name) || !slots.has(param))
+				return false;
+			const ids = referencesOf(param);
+			if (!ids.length) return false;
+			for (const ref of ids) {
+				const access = ref.parent;
+				if (
+					!isPropertyAccessExpression(access) ||
+					access.expression !== ref ||
+					!fieldReadPosition(access)
+				)
+					return false;
+				const type = checker.getTypeAtLocation(access);
+				const primitive =
+					TypeFlags.StringLike |
+					TypeFlags.BooleanLike |
+					TypeFlags.NumberLike |
+					TypeFlags.Null |
+					TypeFlags.Undefined;
+				if (
+					!(type.isUnionType() ? type.getTypes() : [type]).every(
+						t => t.flags & primitive
+					)
+				)
+					return false;
+				keys.add(access.name.text);
+			}
+			return true;
+		}
+		if (
+			isVariableDeclaration(decl) &&
+			isVariableDeclarationList(decl.parent) &&
+			decl.parent.flags & NodeFlags.Const &&
+			isForOfStatement(decl.parent.parent)
+		) {
+			const list = decl.parent.parent.expression;
+			if (
+				!isIdentifier(list) ||
+				referencesOf(decl).some(
+					id =>
+						!isCallExpression(id.parent) ||
+						id.parent.expression !== id
+				)
+			)
+				return;
+			const array = targets.get(list);
+			if (
+				!array ||
+				!isVariableDeclaration(array) ||
+				array.type ||
+				!(array.parent.flags & NodeFlags.Const) ||
+				!array.initializer ||
+				!isCallExpression(array.initializer) ||
+				referencesOf(array).some(n => n !== list) ||
+				exposed.has(array)
+			)
+				return;
+			const map = array.initializer;
+			if (
+				!isPropertyAccessExpression(map.expression) ||
+				map.expression.name.text !== 'map' ||
+				map.arguments.length !== 1 ||
+				!intrinsic(map, /^(Readonly)?Array$/)
+			)
+				return;
+			const cb = map.arguments[0]!;
+			const factory = isIdentifier(cb) ? targets.get(cb) : cb;
+			const arrow = checker
+				.getResolvedSignature(call)
+				.declaration?.resolve();
+			if (
+				!factory ||
+				!isFunctionDeclaration(factory) ||
+				!factory.body ||
+				factory.type ||
+				!arrow ||
+				!isArrowFunction(arrow) ||
+				!isReturnStatement(arrow.parent) ||
+				arrow.parent.parent !== factory.body ||
+				factory.body.statements.at(-1) !== arrow.parent ||
+				!check(arrow)
+			)
+				return;
+			let extra = false;
+			function scan(n: Node) {
+				if (isReturnStatement(n) && n !== arrow!.parent) extra = true;
+				if (!isArrowFunction(n) && !isFunctionDeclaration(n))
+					n.forEachChild(scan);
+			}
+			scan(factory.body);
+			if (extra) return;
+		} else if (
+			decl.kind === SyntaxKind.Parameter &&
+			isFunctionDeclaration(decl.parent)
+		) {
+			const owner = decl.parent;
+			const index = owner.parameters.findIndex(p => p === decl);
+			if (
+				index < 0 ||
+				exposed.has(owner) ||
+				opaque.has(owner.getSourceFile()) ||
+				referencesOf(decl).some(
+					id =>
+						!isCallExpression(id.parent) ||
+						id.parent.expression !== id
+				)
+			)
+				return;
+			const refs = referencesOf(owner);
+			if (!refs.length) return;
+			for (const ref of refs) {
+				const site = ref.parent;
+				if (
+					!isCallExpression(site) ||
+					site.expression !== ref ||
+					site.arguments.some(isSpreadElement)
+				)
+					return;
+				const arg = site.arguments[index];
+				if (!arg) return;
+				if (isPropertyAccessExpression(arg)) {
+					const prop = checker
+						.getSymbolAtLocation(arg.name)
+						?.declarations?.[0]?.resolve();
+					if (
+						!prop ||
+						!isShorthandPropertyAssignment(prop) ||
+						!isIdentifier(arg.expression)
+					)
+						return;
+					const instance = targets.get(arg.expression);
+					if (
+						!instance ||
+						!isVariableDeclaration(instance) ||
+						instance.type ||
+						!(instance.parent.flags & NodeFlags.Const) ||
+						!instance.initializer ||
+						!isCallExpression(instance.initializer)
+					)
+						return;
+					const factory = checker
+						.getResolvedSignature(instance.initializer)
+						.declaration?.resolve();
+					if (
+						!factory ||
+						!isFunctionDeclaration(factory) ||
+						factory.type ||
+						!factory.body ||
+						prop.parent.parent.parent !== factory.body
+					)
+						return;
+					if (
+						exposed.has(instance) ||
+						referencesOf(instance).some(id => {
+							const read = id.parent;
+							if (read === arg) return false;
+							if (
+								!isPropertyAccessExpression(read) ||
+								!isCallExpression(read.parent) ||
+								read.parent.expression !== read
+							)
+								return true;
+							const body = checker
+								.getResolvedSignature(read.parent)
+								.declaration?.resolve();
+							return (
+								!body ||
+								!(
+									isArrowFunction(body) ||
+									isMethodDeclaration(body) ||
+									isFunctionDeclaration(body)
+								) ||
+								!body.body ||
+								/\bthis\b/.test(
+									body.getText(body.getSourceFile())
+								)
+							);
+						})
+					)
+						return;
+					if (
+						!check(
+							checker
+								.getShorthandAssignmentValueSymbol(prop)
+								?.declarations?.[0]?.resolve()
+						)
+					)
+						return;
+				} else if (!check(isIdentifier(arg) ? targets.get(arg) : arg))
+					return;
+			}
+		} else return;
+		return [...keys];
+	}
 	for (const value of externalValuesForProjection) value.root.open = true;
 	for (const [use, g] of uses) {
 		const value = receiverOf(use);
@@ -7333,6 +7564,13 @@ export function recordGraph(
 					intrinsic(parent, /^JSON$/)))
 		)
 			externalValues.add(g);
+		if (remix && isCallExpression(parent) && g.root.objects.length) {
+			const keys = handlerReads(parent, value);
+			if (keys?.length) {
+				bounded.push([g, keys]);
+				continue;
+			}
+		}
 		const read = fieldRead(use, remix);
 		if (read) g.root.reads.push(read);
 		else {
