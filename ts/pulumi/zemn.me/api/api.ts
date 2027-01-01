@@ -65,7 +65,9 @@ export class ApiZemnMe extends Pulumi.ComponentResource {
 			);
 		}
 
-		const oidcKey = new aws.kms.Key(
+		// Keep the original resource for rollback without granting the API
+		// access to it. A key spec change in place schedules KMS deletion.
+		new aws.kms.Key(
 			`${name}-oidc-key`,
 			{
 				customerMasterKeySpec: 'ECC_NIST_P256',
@@ -74,13 +76,13 @@ export class ApiZemnMe extends Pulumi.ComponentResource {
 			{ parent: this }
 		);
 
-		const oidcPublicKey = oidcKey.keyId.apply(id =>
-			aws.kms
-				.getPublicKey({ keyId: id })
-				.then(
-					r =>
-						`-----BEGIN PUBLIC KEY-----\n${r.publicKey}\n-----END PUBLIC KEY-----\n`
-				)
+		const oidcKey = new aws.kms.Key(
+			`${name}-oidc-ml-dsa-65`,
+			{
+				customerMasterKeySpec: 'ML_DSA_65',
+				keyUsage: 'SIGN_VERIFY',
+			},
+			{ parent: this }
 		);
 
 		const dynamoTable = new aws.dynamodb.Table(
@@ -401,7 +403,7 @@ export class ApiZemnMe extends Pulumi.ComponentResource {
 								Version: '2012-10-17',
 								Statement: [
 									{
-										Action: ['kms:Sign'],
+										Action: ['kms:GetPublicKey', 'kms:Sign'],
 										Effect: 'Allow',
 										Resource: arn,
 									},
@@ -706,7 +708,6 @@ export class ApiZemnMe extends Pulumi.ComponentResource {
 										args.minecraftLogGroupName,
 								}),
 						OIDC_JWT_KMS_KEY_ID: oidcKey.keyId,
-						OIDC_JWT_PUBLIC_KEY: oidcPublicKey,
 						...pick_env('TWILIO_ACCOUNT_SID'),
 						...pick_env('TWILIO_AUTH_TOKEN'),
 						...pick_env('TWILIO_API_KEY_SID'),

@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
-	jose "github.com/go-jose/go-jose/v4"
 	"github.com/go-jose/go-jose/v4/jwt"
 	mcpauth "github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/zemn-me/monorepo/project/me/zemn/api/server/auth"
@@ -283,11 +282,7 @@ func (s *Server) oauthIssueTokens(ctx context.Context, id string, grant oauthGra
 
 func (s *Server) oauthParseToken(raw, use string) (oauthTokenClaims, error) {
 	var claims oauthTokenClaims
-	token, err := jwt.ParseSigned(raw, []jose.SignatureAlgorithm{jose.ES256})
-	if err != nil {
-		return claims, err
-	}
-	if err = token.Claims(s.keySet().Keys[0].Key, &claims); err != nil {
+	if err := s.verifyJWT(raw, &claims); err != nil {
 		return claims, err
 	}
 	// Honor previously signed tokens until expiry. New requests and tokens

@@ -3,9 +3,14 @@ package apiserver
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"github.com/coreos/go-oidc"
+	jose "github.com/go-jose/go-jose/v4"
+	"github.com/go-jose/go-jose/v4/jwt"
 	"github.com/zemn-me/monorepo/project/me/zemn/api/server/auth"
 	"io"
 	"net/http"
@@ -203,11 +208,19 @@ func TestGoogleEmailRecoversJournalOwnerAfterSubjectChange(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			signer := newOIDCAuthenticationTestServer(t, NewServerOptions{})
-			token, err := signer.IssueJWT(ctx, map[string]any{
+			// This fixture models the external provider, not our site issuer.
+			key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+			if err != nil {
+				t.Fatal(err)
+			}
+			signer, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.ES256, Key: key}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			token, err := jwt.Signed(signer).Claims(map[string]any{
 				"iss": issuer, "sub": "new-google-subject", "aud": audience,
 				"exp": time.Now().Add(time.Hour).Unix(), "email": email, "email_verified": tc.verified,
-			})
+			}).Serialize()
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -217,7 +230,7 @@ func TestGoogleEmailRecoversJournalOwnerAfterSubjectChange(t *testing.T) {
 				case issuer + "/.well-known/openid-configuration":
 					doc = map[string]any{"issuer": issuer, "jwks_uri": issuer + "/jwks", "id_token_signing_alg_values_supported": []string{"ES256"}}
 				case issuer + "/jwks":
-					doc = signer.keySet()
+					doc = jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{Key: &key.PublicKey, Algorithm: "ES256", Use: "sig"}}}
 				default:
 					return nil, fmt.Errorf("unexpected URL: %s", r.URL)
 				}

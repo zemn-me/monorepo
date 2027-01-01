@@ -1511,43 +1511,32 @@ components:
             href: https://api.zemn.me
     JWK:
       type: object
-      required: [kty, alg, use, crv, x, y, kid]
+      required: [kty, alg, use, pub, kid]
       properties:
         kty:
           type: string
           description: Key type.
-          example: EC
+          example: AKP
         alg:
           type: string
           description: Algorithm intended for this key.
-          example: ES256
+          example: ML-DSA-65
         use:
           type: string
           description: Public key use.
           example: sig
-        crv:
+        pub:
           type: string
-          description: Elliptic curve name for EC keys.
-          example: P-256
-        x:
-          type: string
-          description: Base64url-encoded x coordinate.
-          example: f83OJ3D2xF4Q...
-        y:
-          type: string
-          description: Base64url-encoded y coordinate.
-          example: x_FEzRu9m4w6...
+          description: Base64url-encoded ML-DSA-65 public key (RFC 9964).
         kid:
           type: string
           description: Key identifier used for key selection and rotation.
           example: main-2026-01
       example:
-        kty: EC
-        alg: ES256
+        kty: AKP
+        alg: ML-DSA-65
         use: sig
-        crv: P-256
-        x: f83OJ3D2xF4Q...
-        y: x_FEzRu9m4w6...
+        pub: unH59k4Ru...
         kid: main-2026-01
     JWKS:
       type: object
@@ -1559,12 +1548,10 @@ components:
           description: Public signing keys currently published by the issuer.
       example:
         keys:
-          - kty: EC
-            alg: ES256
+          - kty: AKP
+            alg: ML-DSA-65
             use: sig
-            crv: P-256
-            x: f83OJ3D2xF4Q...
-            y: x_FEzRu9m4w6...
+            pub: unH59k4Ru...
             kid: main-2026-01
     OIDCConfiguration:
       type: object
@@ -1717,7 +1704,7 @@ components:
         response_types_supported: [code]
         grant_types_supported: [urn:ietf:params:oauth:grant-type:token-exchange]
         subject_types_supported: [public]
-        id_token_signing_alg_values_supported: [ES256]
+        id_token_signing_alg_values_supported: [ML-DSA-65]
     TwilioCallRequest:
       type: object
       description: Parameters sent by Twilio in requests to your webhook for handling a call.

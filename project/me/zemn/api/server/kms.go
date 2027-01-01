@@ -2,12 +2,10 @@ package apiserver
 
 import (
 	"context"
-	"crypto/ecdsa"
+	"crypto/mldsa"
 	"crypto/x509"
-	"encoding/asn1"
-	"encoding/pem"
 	"errors"
-	"math/big"
+	"os"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/kms"
@@ -15,87 +13,72 @@ import (
 	jose "github.com/go-jose/go-jose/v4"
 )
 
-func parseECDSAPublicKeyFromPEM(pemData string) (*ecdsa.PublicKey, error) {
-	block, _ := pem.Decode([]byte(pemData))
-	if block == nil {
-		return nil, errors.New("invalid PEM")
-	}
-	pubAny, err := x509.ParsePKIXPublicKey(block.Bytes)
-	if err != nil {
-		return nil, err
-	}
-	pub, ok := pubAny.(*ecdsa.PublicKey)
-	if !ok {
-		return nil, errors.New("PEM is not ECDSA public key")
-	}
-	return pub, nil
+type signingKey struct {
+	public jose.JSONWebKey
+	sign   func(context.Context, []byte) ([]byte, error)
 }
 
-type kmsOpaqueSigner struct {
-	kms   *kms.Client
-	keyID string
-	pub   *ecdsa.PublicKey
+func tokenPublicKey(id string, pub *mldsa.PublicKey) jose.JSONWebKey {
+	return jose.JSONWebKey{Key: pub, KeyID: id, Algorithm: string(jose.MLDSA65), Use: "sig"}
 }
 
-var _ jose.OpaqueSigner = (*kmsOpaqueSigner)(nil)
-
-func newKMSOpaqueSigner(cfg aws.Config, keyID, publicPEM string) (*kmsOpaqueSigner, error) {
-	pub, err := parseECDSAPublicKeyFromPEM(publicPEM)
-	if err != nil {
-		return nil, err
+func provisionSigningKey(ctx context.Context, cfg aws.Config) (signingKey, error) {
+	id := os.Getenv("OIDC_JWT_KMS_KEY_ID")
+	if id != "" {
+		return kmsSigningKey(ctx, kms.NewFromConfig(cfg), id)
 	}
-	return &kmsOpaqueSigner{
-		kms:   kms.NewFromConfig(cfg),
-		keyID: keyID,
-		pub:   pub,
+	if os.Getenv("AWS_LAMBDA_FUNCTION_NAME") != "" {
+		return signingKey{}, errors.New("missing OIDC_JWT_KMS_KEY_ID")
+	}
+	// Local servers and tests use the same algorithm without AWS credentials.
+	key, err := mldsa.GenerateKey(mldsa.MLDSA65())
+	if err != nil {
+		return signingKey{}, err
+	}
+	return signingKey{
+		public: tokenPublicKey("local", key.PublicKey()),
+		sign: func(_ context.Context, msg []byte) ([]byte, error) {
+			return key.Sign(nil, msg, &mldsa.Options{})
+		},
 	}, nil
 }
 
-// Public returns the JWK for headers (kid set to KMS keyID).
-func (s *kmsOpaqueSigner) Public() *jose.JSONWebKey {
-	return &jose.JSONWebKey{
-		Key:       s.pub,
-		KeyID:     s.keyID,
-		Algorithm: string(jose.ES256),
-		Use:       "sig",
-	}
+type signingKMS interface {
+	GetPublicKey(context.Context, *kms.GetPublicKeyInput, ...func(*kms.Options)) (*kms.GetPublicKeyOutput, error)
+	Sign(context.Context, *kms.SignInput, ...func(*kms.Options)) (*kms.SignOutput, error)
 }
 
-// Algs declares supported algorithms.
-func (s *kmsOpaqueSigner) Algs() []jose.SignatureAlgorithm {
-	return []jose.SignatureAlgorithm{jose.ES256}
-}
-
-// SignPayload signs the JWS signing input. We let KMS hash (MessageType=RAW),
-// then convert DER to JOSE r||s.
-func (s *kmsOpaqueSigner) SignPayload(payload []byte, alg jose.SignatureAlgorithm) ([]byte, error) {
-	if alg != jose.ES256 {
-		return nil, jose.ErrUnsupportedAlgorithm
-	}
-	out, err := s.kms.Sign(context.Background(), &kms.SignInput{
-		KeyId:            &s.keyID,
-		Message:          payload,
-		MessageType:      types.MessageTypeRaw, // KMS does the SHA-256 for ES256
-		SigningAlgorithm: types.SigningAlgorithmSpecEcdsaSha256,
-	})
+func kmsSigningKey(ctx context.Context, client signingKMS, id string) (signingKey, error) {
+	// Fetch once at cold start. A base64 ML-DSA public key alone would use
+	// most of Lambda's 4 KiB environment budget.
+	out, err := client.GetPublicKey(ctx, &kms.GetPublicKeyInput{KeyId: &id})
 	if err != nil {
-		return nil, err
+		return signingKey{}, err
 	}
-	return derToJOSE(out.Signature, (s.pub.Curve.Params().BitSize+7)/8)
-}
-
-// derToJOSE converts ASN.1 DER ECDSA sig to fixed-length r||s per JOSE.
-func derToJOSE(der []byte, size int) ([]byte, error) {
-	var sig struct {
-		R, S *big.Int
+	key, err := x509.ParsePKIXPublicKey(out.PublicKey)
+	if err != nil {
+		return signingKey{}, err
 	}
-	if _, err := asn1.Unmarshal(der, &sig); err != nil || sig.R == nil || sig.S == nil {
-		return nil, errors.New("invalid ECDSA signature DER")
+	pub, ok := key.(*mldsa.PublicKey)
+	if !ok || pub.Parameters() != mldsa.MLDSA65() {
+		return signingKey{}, errors.New("OIDC signing key must be ML-DSA-65")
 	}
-	r := sig.R.Bytes()
-	s := sig.S.Bytes()
-	out := make([]byte, 2*size)
-	copy(out[size-len(r):size], r)
-	copy(out[2*size-len(s):], s)
-	return out, nil
+	return signingKey{
+		public: tokenPublicKey(id, pub),
+		sign: func(ctx context.Context, msg []byte) ([]byte, error) {
+			output, err := client.Sign(ctx, &kms.SignInput{
+				KeyId:            &id,
+				Message:          msg,
+				MessageType:      types.MessageTypeRaw,
+				SigningAlgorithm: types.SigningAlgorithmSpecMlDsaShake256,
+			})
+			if err != nil {
+				return nil, err
+			}
+			if len(output.Signature) != mldsa.MLDSA65SignatureSize {
+				return nil, errors.New("unexpected KMS signature length")
+			}
+			return output.Signature, nil
+		},
+	}, nil
 }

@@ -34,7 +34,7 @@ func (s *Server) getOpenIDConnectRootConfiguration(
 		JwksUri:                          jwksEndpoint.String(),
 		ResponseTypesSupported:           []string{"code"},
 		SubjectTypesSupported:            []OIDCConfigurationSubjectTypesSupported{"public"},
-		IdTokenSigningAlgValuesSupported: []string{s.signingKey.Algorithm},
+		IdTokenSigningAlgValuesSupported: []string{s.signingKey.public.Algorithm},
 
 		AcrValuesSupported:     emptyStrings,
 		ClaimTypesSupported:    emptyClaims,

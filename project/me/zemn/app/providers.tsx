@@ -43,7 +43,8 @@ export function Providers({ children }: ProviderProps) {
 					persistOptions={{
 						persister: localStoragePersister,
 						maxAge: 1000 * 60 * 60 * 24 * 365,
-						buster: 'v1',
+						// Discard persisted ES256 sessions at the signing-key cutover.
+						buster: 'ml-dsa-65-v1',
 						dehydrateOptions: {
 							shouldDehydrateQuery: query =>
 								query.state.status === 'success' &&

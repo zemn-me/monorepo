@@ -51,6 +51,7 @@ type OIDCOptions struct {
 	// AllowRequestHostIssuer supports local servers whose issuer uses their
 	// assigned address. Deployed servers must use configured issuers only.
 	AllowRequestHostIssuer bool
+	VerifySiteToken        func(raw, issuer string) (*IDToken, error)
 }
 
 // OIDC verifies the identity before resolving its required account scopes.
@@ -76,14 +77,7 @@ func OIDC(ctx context.Context, ai *openapi3filter.AuthenticationInput, opts OIDC
 
 	var joined error
 	for _, candidate := range allowed {
-		provider, err := oidc.NewProvider(ctx, candidate.issuer)
-		if err != nil {
-			joined = errors.Join(joined, fmt.Errorf("issuer %s: create provider: %w", candidate.issuer, err))
-			continue
-		}
-
-		verifier := provider.Verifier(&oidc.Config{ClientID: candidate.clientID})
-		verifiedToken, err := verifier.Verify(ctx, auth)
+		idToken, err := candidate.verify(ctx, auth, opts)
 		if err != nil {
 			joined = errors.Join(joined, fmt.Errorf("issuer %s: verify token: %w", candidate.issuer, err))
 			continue
@@ -94,7 +88,7 @@ func OIDC(ctx context.Context, ai *openapi3filter.AuthenticationInput, opts OIDC
 				joined = errors.Join(joined, fmt.Errorf("issuer %s: scope resolver not configured", candidate.issuer))
 				continue
 			}
-			scopes, err := ScopeResolver(ctx, candidate.issuer, verifiedToken.Subject)
+			scopes, err := ScopeResolver(ctx, candidate.issuer, idToken.Subject)
 			if err != nil {
 				joined = errors.Join(joined, fmt.Errorf("issuer %s: scope resolve: %w", candidate.issuer, err))
 				continue
@@ -106,14 +100,6 @@ func OIDC(ctx context.Context, ai *openapi3filter.AuthenticationInput, opts OIDC
 		}
 
 		r := ai.RequestValidationInput.Request
-		idToken := &IDToken{
-			Subject: verifiedToken.Subject,
-			Issuer:  candidate.issuer,
-		}
-		if err := verifiedToken.Claims(idToken); err != nil {
-			joined = errors.Join(joined, fmt.Errorf("issuer %s: decode claims: %w", candidate.issuer, err))
-			continue
-		}
 		ctx = context.WithValue(r.Context(), IDTokenKey, idToken)
 		*ai.RequestValidationInput.Request = *r.WithContext(ctx)
 		return nil
@@ -124,6 +110,30 @@ func OIDC(ctx context.Context, ai *openapi3filter.AuthenticationInput, opts OIDC
 	}
 
 	return joined
+}
+
+// First-party tokens are pinned to the server key. Discovery is only for
+// upstream providers, which keep their own algorithms and audience checks.
+func (c issuerClient) verify(ctx context.Context, raw string, opts OIDCOptions) (*IDToken, error) {
+	if c.clientID == zemnMeClientID {
+		if opts.VerifySiteToken == nil {
+			return nil, errors.New("site verifier unavailable")
+		}
+		return opts.VerifySiteToken(raw, c.issuer)
+	}
+	provider, err := oidc.NewProvider(ctx, c.issuer)
+	if err != nil {
+		return nil, err
+	}
+	verified, err := provider.Verifier(&oidc.Config{ClientID: c.clientID}).Verify(ctx, raw)
+	if err != nil {
+		return nil, err
+	}
+	identity := &IDToken{Subject: verified.Subject, Issuer: c.issuer}
+	if err := verified.Claims(identity); err != nil {
+		return nil, err
+	}
+	return identity, nil
 }
 
 func issuerFromSecurityScheme(scheme *openapi3.SecurityScheme) (string, error) {

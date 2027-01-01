@@ -16,8 +16,6 @@ export function zemnFeatureDeployment(api: ApiZemnMe) {
 			'OAUTH_TABLE_NAME',
 			'JOURNAL_TABLE_NAME',
 			'JOURNAL_BUCKET_NAME',
-			'OIDC_JWT_KMS_KEY_ID',
-			'OIDC_JWT_PUBLIC_KEY',
 		]),
 		journalWorker: asyncBinaryFunction(
 			'journal-worker-invocations',
