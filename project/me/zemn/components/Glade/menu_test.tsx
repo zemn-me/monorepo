@@ -126,6 +126,18 @@ it('keeps the menu open when tapping inside it', () => {
 	expect(details.open).toBe(true);
 });
 
+it('closes immediately when the current page is selected', () => {
+	act(() => {
+		root.render(<GladeMenu />);
+	});
+
+	const details = container.querySelector('details')!;
+	details.open = true;
+	container.querySelector<HTMLAnchorElement>('a[href="/"]')!.click();
+
+	expect(details.open).toBe(false);
+});
+
 it('retracts the menu when tapping outside it', () => {
 	act(() => {
 		root.render(<GladeMenu />);

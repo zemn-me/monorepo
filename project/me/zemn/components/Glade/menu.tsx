@@ -90,6 +90,10 @@ export function GladeMenu() {
 										className={style.hamburgerLink}
 										href={link.href}
 										key={link.href}
+										onClick={() => {
+											if (detailsRef.current)
+												detailsRef.current.open = false;
+										}}
 									>
 										{link.label}
 									</Link>
