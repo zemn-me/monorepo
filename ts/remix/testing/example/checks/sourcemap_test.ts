@@ -42,7 +42,7 @@ test('private browser maps trace a Closure function and its TSX route', () => {
 	// The helper is also used by About. The literal in Home must trace
 	// through the inlined helper, across the original module boundary.
 	check('+1', 'step.ts', 3, 1);
-	check('Hello, world!', 'page.tsx', 9);
+	check('Hello, world!', 'page.tsx', 10);
 });
 
 test('a separately linked worker optimises its imports and keeps private maps', () => {
@@ -99,4 +99,31 @@ test('the lazy route keeps native private fields in a separate dependency', () =
 		}
 	}
 	assert.fail('No native private access mapped to the online manager');
+});
+
+test('shared Closure helpers retain their original TypeScript maps', () => {
+	const site = 'ts/remix/testing/example';
+	const assets = site + '/build/assets/';
+	let found = false;
+	for (const name of readdirSync(assets)) {
+		if (!name.endsWith('.js')) continue;
+		const code = readFileSync(assets + name, 'utf8');
+		const offset = code.indexOf('Increment to ');
+		if (offset < 0) continue;
+		const map = new SourceMap(
+			JSON.parse(
+				readFileSync(
+					site + '/sourcemaps/assets/' + name + '.map',
+					'utf8'
+				)
+			)
+		);
+		const lines = code.slice(0, offset).split('\n');
+		const entry = map.findEntry(lines.length - 1, lines.at(-1)!.length);
+		assert.ok('originalSource' in entry);
+		assert.equal(entry.originalSource, '../../app/step.ts');
+		assert.equal(entry.originalLine + 1, 7);
+		found = true;
+	}
+	assert.ok(found);
 });

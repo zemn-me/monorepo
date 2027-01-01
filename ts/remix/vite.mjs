@@ -255,6 +255,10 @@ function inspectModule(path, code, parse) {
 // Synthetic paths never reach the deployed bundle. Vite resolves them to
 // the graph outputs and can tree-shake them across shared and lazy entries.
 const graphId = index => '__typed' + index + '.js';
+// Rolldown excludes null-prefixed virtual modules from source maps. Give
+// generated modules a private path next to the annotated inputs instead.
+// The load hook supplies their code and maps without writing extra files.
+const graphPath = (root, name) => resolve(root, '..', 'graph', name);
 async function optimizeGraph(root, annotated, properties, parse) {
 	const files = new Map();
 	const read = name => readFileSync(resolve(root, name), 'utf8');
@@ -377,7 +381,7 @@ async function optimizeGraph(root, annotated, properties, parse) {
 		} else
 			map.sourcesContent = map.sources.map(s => sources.get(s) ?? null);
 		map.sources = map.sources.map(s => resolve(workspace, s));
-		result.set('\0' + name, output);
+		result.set(graphPath(root, name), output);
 	}
 	for (const [path, { index, prefix }] of entries) {
 		const output = outputs[graphId(index)];
@@ -438,11 +442,12 @@ function typedModules(worker = false) {
 			graph = await graphs.get(manifest);
 		},
 		resolveId(id) {
-			if (id.startsWith('./__typed') && graph?.has('\0' + id.slice(2)))
-				return '\0' + id.slice(2);
+			if (!/^\.\/__typed\d+\.js$/.test(id)) return;
+			const path = graphPath(root, id.slice(2));
+			if (graph?.has(path)) return path;
 		},
 		load(id) {
-			if (id.startsWith('\0__typed') && graph.has(id)) {
+			if (graph.has(id)) {
 				linked.add(id);
 				return graph.get(id);
 			}
