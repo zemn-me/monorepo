@@ -6265,3 +6265,61 @@ ${mode === 'extra' ? 'export const other=()=> <Display title="x" payloadData={15
 		}
 	}
 });
+test('metadata keys across object instances share writes, aliases and static projections', async () => {
+	const path = join(dir, 'instanceSlots.ts'),
+		decl = join(dir, 'three/src/core/Object3D.d.ts');
+	mkdirSync(join(dir, 'three/src/core'), { recursive: true });
+	writeFileSync(
+		decl,
+		'declare class Object3D {userData:Record<string,any>;}'
+	);
+	for (const mode of [
+		'private',
+		'dynamic',
+		'enumerate',
+		'whole',
+		'replacement',
+		'method',
+	]) {
+		writeFileSync(
+			path,
+			`
+ const left=new Object3D(),right=new Object3D();
+ const sharedLabel='first';
+ Object.assign(left.userData,{sharedLabel,otherValue:2});
+ right.userData.sharedLabel='second';
+ const bag=left.userData;
+ const {sharedLabel:label}=bag;
+ const {otherValue}=left.userData;
+ ${mode === 'dynamic' ? 'export const read=(k:string)=>bag[k]' : mode === 'enumerate' ? 'export const list=Object.keys(bag)' : mode === 'whole' ? 'export const source=JSON.stringify(left)' : mode === 'replacement' ? 'right.userData=JSON.parse(\'{"sharedLabel":"second"}\')' : mode === 'method' ? 'Object.assign(bag,{methodName:()=>0});export const name=bag.methodName.name' : ''}
+ export const result=[label,otherValue,right.userData.sharedLabel,bag.a,Object.keys(bag).length];
+ `
+		);
+		await compile([path, decl], config, dir, 'remix');
+		const js = readFileSync(
+			join(dir, 'modules/instanceSlots.js'),
+			'utf8'
+		).replaceAll('new Object3D()', '({userData:{}})');
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.deepEqual(mod.result, [
+			'first',
+			2,
+			'second',
+			undefined,
+			mode === 'method' ? 3 : 2,
+		]);
+		if (mode === 'method') assert.equal(mod.name, 'methodName');
+		if (mode === 'dynamic') assert.equal(mod.read('sharedLabel'), 'first');
+		if (mode === 'enumerate')
+			assert.deepEqual(mod.list, ['sharedLabel', 'otherValue']);
+		if (mode === 'whole')
+			assert.equal(JSON.parse(mod.source).userData.sharedLabel, 'first');
+		assert.equal(
+			js.includes('.sharedLabel'),
+			mode !== 'private' && mode !== 'method',
+			js
+		);
+	}
+});

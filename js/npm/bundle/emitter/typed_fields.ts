@@ -4146,6 +4146,18 @@ export function typedFields(
 	const slotWrites = new Map<Node, Node>();
 	const slotReads = new Map<Node, Node>();
 	const metadataCopies = new Map<Node, { slot: string; column: string }>();
+	function isMetadataBag(declaration: Node | undefined) {
+		return !(
+			!declaration ||
+			!isPropertyDeclaration(declaration) ||
+			!declaration.getSourceFile().isDeclarationFile ||
+			!isClassDeclaration(declaration.parent) ||
+			declaration.parent.name?.text !== 'Object3D' ||
+			!/[\\/]three[\\/]src[\\/]core[\\/]Object3D\.d\.ts$/.test(
+				declaration.getSourceFile().fileName
+			)
+		);
+	}
 	function traceMetadata(load: Expression, target: Type) {
 		if (
 			!isPropertyAccessExpression(load) ||
@@ -4158,17 +4170,7 @@ export function typedFields(
 			return;
 		const bagName = bag.name.text;
 		const declaration = single(bag.name);
-		if (
-			!declaration ||
-			!isPropertyDeclaration(declaration) ||
-			!declaration.getSourceFile().isDeclarationFile ||
-			!isClassDeclaration(declaration.parent) ||
-			declaration.parent.name?.text !== 'Object3D' ||
-			!/[\\/]three[\\/]src[\\/]core[\\/]Object3D\.d\.ts$/.test(
-				declaration.getSourceFile().fileName
-			)
-		)
-			return;
+		if (!declaration || !isMetadataBag(declaration)) return;
 		const slot = entry.name.text,
 			column = load.name.text;
 		const writes = new Set<Node>(),
@@ -5188,6 +5190,154 @@ export function typedFields(
 			g.short = short;
 		}
 	}
+	// Three reserves userData for application keys. Join writes and reads
+	// across all instances of the declared bag, including aliases. Keep
+	// its public name fixed, and reject enumeration or replacement.
+	function metadataLayout() {
+		const occupied = new Set<string>(
+			Object.getOwnPropertyNames(Object.prototype)
+		);
+		const slots = new Map<string, Field>();
+		function add(site: Key, write = false) {
+			const key = site.text;
+			occupied.add(key);
+			let f = slots.get(key);
+			if (!f) {
+				f = {
+					key,
+					occupied,
+					writes: 0,
+					blocked: false,
+					sites: new Set<Key>(),
+				};
+				slots.set(key, f);
+			}
+			if (write) f.writes++;
+			if (key in Object.prototype || key === 'toJSON') f.blocked = true;
+			f.sites.add(site);
+			return f;
+		}
+		function access(n: Node): boolean {
+			const p = n.parent;
+			if (
+				isPropertyAccessExpression(p) &&
+				p.expression === n &&
+				isIdentifier(p.name)
+			) {
+				const a = p.parent;
+				const write =
+					isBinaryExpression(a) &&
+					a.left === p &&
+					a.operatorToken.kind === SyntaxKind.EqualsToken;
+				add(p.name, write);
+				return true;
+			}
+			if (
+				isVariableDeclaration(p) &&
+				p.initializer === n &&
+				p.parent.flags & NodeFlags.Const &&
+				isVariableStatement(p.parent.parent) &&
+				!p.parent.parent.modifiers?.length
+			) {
+				if (isIdentifier(p.name)) return onlyUses(p.name, access);
+				if (!isObjectBindingPattern(p.name)) return false;
+				for (const el of p.name.elements) {
+					if (!isBindingElement(el) || el.dotDotDotToken)
+						return false;
+					const site = el.propertyName ?? el.name;
+					if (!site || !isIdentifier(site)) return false;
+					add(site);
+				}
+				return true;
+			}
+			if (
+				!isCallExpression(p) ||
+				p.arguments[0] !== n ||
+				!isPropertyAccessExpression(p.expression)
+			)
+				return false;
+			const decl = checker.getResolvedSignature(p).declaration?.resolve();
+			if (
+				!decl ||
+				!isInterfaceDeclaration(decl.parent) ||
+				decl.parent.name.text !== 'ObjectConstructor' ||
+				!/lib\..*\.d\.ts$/.test(decl.getSourceFile().fileName)
+			)
+				return false;
+			if (p.expression.name.text === 'keys')
+				return (
+					isPropertyAccessExpression(p.parent) &&
+					p.parent.name.text === 'length'
+				);
+			if (
+				p.expression.name.text !== 'assign' ||
+				p.parent.kind !== SyntaxKind.ExpressionStatement ||
+				p.arguments.length !== 2
+			)
+				return false;
+			const source = p.arguments[1]!;
+			if (!isObjectLiteralExpression(source)) return false;
+			for (const prop of source.properties) {
+				if (
+					!(
+						isShorthandPropertyAssignment(prop) ||
+						isPropertyAssignment(prop)
+					) ||
+					!isIdentifier(prop.name)
+				)
+					return false;
+				const f = add(prop.name, true);
+				if (isPropertyAssignment(prop)) {
+					const value = prop.initializer;
+					if (
+						isArrowFunction(value) ||
+						isFunctionExpression(value) ||
+						isClassExpression(value)
+					)
+						f.blocked = true;
+				}
+			}
+			return true;
+		}
+		function objectBag(n: Node) {
+			const d = checker.getPropertyOfType(
+				checker.getTypeAtLocation(n),
+				'userData'
+			)?.declarations;
+			return d?.some(h => isMetadataBag(h.resolve()));
+		}
+		for (const use of metadataUses) {
+			if (isPropertyAccessExpression(use)) {
+				if (use.name.text === 'userData') {
+					const d = single(use.name);
+					if (!d || (isMetadataBag(d) && !access(use))) return;
+				} else if (objectBag(use.expression)) return;
+			} else if (isElementAccessExpression(use)) {
+				if (objectBag(use.expression)) return;
+			} else if (isBindingElement(use)) {
+				if (objectBag(use.parent)) return;
+			} else if (
+				isCallExpression(use) &&
+				use.arguments[0] &&
+				objectBag(use.arguments[0])
+			)
+				return;
+		}
+		for (const f of slots.values()) {
+			if (
+				!f.writes ||
+				f.blocked ||
+				[...f.sites].some(k => declarations.has(k.parent))
+			)
+				continue;
+			const short = shorterName(f.key, occupied, f.sites, true);
+			if (!short) continue;
+			occupied.add(short);
+			f.short = short;
+			fields.add(f);
+		}
+	}
+	metadataLayout();
 	const names = new Map<Key, string>();
 	const edits = new Map<SourceFile, Edit[]>();
 	function rebuild() {
