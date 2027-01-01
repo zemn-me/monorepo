@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -3987,4 +3987,136 @@ test('recover concrete rows across generic callbacks without trusting erased inp
 			}
 		);
 	}
+});
+
+test('a checked array literal assertion shares row keys but a serialized assertion keeps them', async () => {
+	const path = join(dir, 'literal-array.ts');
+	writeFileSync(
+		path,
+		`
+ interface Row {columnValue:number}
+ const rows=[{columnValue:2}] as Row[];
+ interface Wire {publicValue:number}
+ const sent=[{publicValue:3}] as Wire[];
+ export function read(items:Row[]){return items[0]!.columnValue}
+ export const result=[read(rows),JSON.stringify(sent)];
+ `
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/literal-array.js'), 'utf8');
+	assert.doesNotMatch(js, /columnValue/);
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.deepEqual(mod.result, [2, '[{"publicValue":3}]']);
+});
+
+test('a metadata dictionary keeps its envelope and follows only checked row loads', async () => {
+	const path = join(dir, 'store.ts'),
+		decl = join(dir, 'three/src/core/Object3D.d.ts');
+	mkdirSync(join(dir, 'three/src/core'), { recursive: true });
+	writeFileSync(
+		decl,
+		'declare class Object3D {userData: Record<string,any>;}'
+	);
+	for (const extra of [
+		'',
+		'JSON.stringify(object.userData);',
+		'JSON.stringify(object);',
+		'object.userData.payload=JSON.parse(\'{"values":[{"localCount":4}]}\');',
+	]) {
+		writeFileSync(
+			path,
+			`
+ interface Item {localCount:number}
+ const object:Object3D={userData:{}};
+ const values:Item[]=[{localCount:3}];
+ Object.assign(object.userData,{payload:{values}});
+ ${extra}
+ const rows:Item[]=object.userData.payload.values;
+ export function read(items:Item[]){return items[0]!.localCount}
+ export const result=read(rows);
+ `
+		);
+		await compile([decl, path], config, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/store.js'), 'utf8');
+		if (!extra) assert.doesNotMatch(js, /localCount/);
+		else assert.match(js, /\.localCount/);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.equal(mod.result, extra.includes('parse') ? 4 : 3);
+	}
+});
+
+test('lazy callback rows keep their layout through aliases unless a namespace escapes', async () => {
+	const helper = join(dir, 'rows-helper.ts'),
+		main = join(dir, 'rows-main.ts');
+	writeFileSync(
+		helper,
+		`
+ export interface Item {longMetric:number}
+ export function dispatch(send:(rows:Item[])=>number){
+ const batch:Item[]=[{longMetric:14}];
+ return send(batch);
+ }
+ `
+	);
+	for (const escaped of [false, true]) {
+		writeFileSync(
+			main,
+			`
+ import type {Item} from './rows-helper.js';
+ export function read(rows:Item[]){return rows[0]!.longMetric}
+ export async function run(){
+ const {dispatch:invoke}=await import('./rows-helper.js');
+ return invoke(read);
+ }
+ ${escaped ? "export const load=()=>import('./rows-helper.js');" : ''}
+ `
+		);
+		await compile([helper, main], config, dir, 'remix');
+		const entry = join(dir, 'modules/rows-main.js');
+		const bundle = await build({
+			entryPoints: [entry],
+			bundle: true,
+			write: false,
+			format: 'esm',
+		});
+		const js = bundle.outputFiles[0]!.text;
+		if (!escaped) assert.doesNotMatch(js, /longMetric/);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.equal(await mod.run(), 14);
+		if (escaped)
+			assert.equal(
+				(await mod.load()).dispatch(
+					(rows: { longMetric: number }[]) => rows[0]!.longMetric
+				),
+				14
+			);
+	}
+});
+
+test('typed assignment shares optional patch keys and nested rows without exposing the result', async () => {
+	const path = join(dir, 'patch-row.ts');
+	writeFileSync(
+		path,
+		`
+ interface Row {details:{internalLabel:string};isPending?:boolean}
+ export function replace(dest:Row,src:Row){Object.assign(dest,src,{isPending:false})}
+ const original:Row={details:{internalLabel:'before'},isPending:true};
+ const replacement:Row={details:{internalLabel:'after'}};
+ replace(original,replacement);
+ export const result=[original.details.internalLabel,original.isPending];
+ `
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/patch-row.js'), 'utf8');
+	assert.doesNotMatch(js, /internalLabel|isPending/);
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.deepEqual(mod.result, ['after', false]);
 });

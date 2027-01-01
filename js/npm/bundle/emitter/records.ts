@@ -605,6 +605,95 @@ export interface RecordLayout {
 	element(): RecordLayout | undefined;
 }
 
+// A direct const destructure consumes the namespace locally. Resolve
+// every member before accepting the import. An exported "then" would
+// change what await produces through Promise assimilation.
+export function lazyMembers(call: CallExpression, checker: Checker) {
+	const path = call.arguments[0];
+	let awaited = call.parent;
+	let index: number | undefined;
+	if (isArrayLiteralExpression(awaited)) {
+		const all = awaited.parent;
+		if (
+			!isCallExpression(all) ||
+			all.arguments.length !== 1 ||
+			all.arguments[0] !== awaited ||
+			!isPropertyAccessExpression(all.expression) ||
+			all.expression.name.text !== 'all' ||
+			!isIdentifier(all.expression.expression) ||
+			all.expression.expression.text !== 'Promise' ||
+			awaited.elements.some(isSpreadElement)
+		)
+			return;
+		const decl = checker.getResolvedSignature(all).declaration?.resolve();
+		if (
+			!decl ||
+			!/lib\..*\.d\.ts$/.test(decl.getSourceFile().fileName) ||
+			!isInterfaceDeclaration(decl.parent) ||
+			decl.parent.name.text !== 'PromiseConstructor' ||
+			!checker
+				.getSymbolAtLocation(all.expression.expression)
+				?.declarations?.every(
+					d => d.resolve()?.getSourceFile().isDeclarationFile
+				)
+		)
+			return;
+		index = awaited.elements.indexOf(call);
+		awaited = all.parent;
+	}
+	const decl = awaited.parent;
+	if (
+		!path ||
+		!isStringLiteral(path) ||
+		awaited.kind !== SyntaxKind.AwaitExpression ||
+		!isVariableDeclaration(decl) ||
+		decl.initializer !== awaited ||
+		!(decl.parent.flags & NodeFlags.Const) ||
+		!isVariableStatement(decl.parent.parent) ||
+		decl.parent.parent.modifiers?.length
+	)
+		return;
+	let pattern = decl.name;
+	if (index !== undefined) {
+		if (!isArrayBindingPattern(pattern)) return;
+		const item = pattern.elements[index];
+		if (
+			!item ||
+			!isBindingElement(item) ||
+			item.dotDotDotToken ||
+			item.initializer ||
+			!item.name
+		)
+			return;
+		pattern = item.name;
+	}
+	if (!isObjectBindingPattern(pattern)) return;
+	const mod = checker.getSymbolAtLocation(path);
+	if (!mod) return;
+	const members = new Map(
+		checker.getExportsOfModule(mod).map(s => [s.name, s])
+	);
+	if (members.has('then')) return;
+	const resolved = new Map<Node, Node>();
+	for (const el of pattern.elements) {
+		if (
+			!isBindingElement(el) ||
+			!el.name ||
+			!isIdentifier(el.name) ||
+			el.initializer ||
+			el.dotDotDotToken
+		)
+			return;
+		const key = el.propertyName ?? el.name;
+		if (!isIdentifier(key) && !isStringLiteral(key)) return;
+		const ds = members.get(key.text)?.declarations;
+		const fn = ds?.length === 1 && ds[0]?.resolve();
+		if (!fn || !isFunctionDeclaration(fn)) return;
+		resolved.set(el, fn);
+	}
+	return resolved;
+}
+
 export function recordGraph(
 	sources: SourceFile[],
 	checker: Checker,
@@ -1213,100 +1302,15 @@ export function recordGraph(
 		visit(source, source);
 	}
 
-	// A direct const destructure consumes the namespace locally. Resolve
-	// every member before accepting the import. An exported "then" would
-	// change what await produces through Promise assimilation.
-	function lazyMembers(call: CallExpression) {
-		const path = call.arguments[0];
-		let awaited = call.parent;
-		let index: number | undefined;
-		if (isArrayLiteralExpression(awaited)) {
-			const all = awaited.parent;
-			if (
-				!isCallExpression(all) ||
-				all.arguments.length !== 1 ||
-				all.arguments[0] !== awaited ||
-				!isPropertyAccessExpression(all.expression) ||
-				all.expression.name.text !== 'all' ||
-				!isIdentifier(all.expression.expression) ||
-				all.expression.expression.text !== 'Promise' ||
-				awaited.elements.some(isSpreadElement)
-			)
-				return;
-			const decl = checker
-				.getResolvedSignature(all)
-				.declaration?.resolve();
-			if (
-				!decl ||
-				!/lib\..*\.d\.ts$/.test(decl.getSourceFile().fileName) ||
-				!isInterfaceDeclaration(decl.parent) ||
-				decl.parent.name.text !== 'PromiseConstructor' ||
-				!checker
-					.getSymbolAtLocation(all.expression.expression)
-					?.declarations?.every(
-						d => d.resolve()?.getSourceFile().isDeclarationFile
-					)
-			)
-				return;
-			index = awaited.elements.indexOf(call);
-			awaited = all.parent;
-		}
-		const decl = awaited.parent;
-		if (
-			!path ||
-			!isStringLiteral(path) ||
-			awaited.kind !== SyntaxKind.AwaitExpression ||
-			!isVariableDeclaration(decl) ||
-			decl.initializer !== awaited ||
-			!(decl.parent.flags & NodeFlags.Const) ||
-			!isVariableStatement(decl.parent.parent) ||
-			decl.parent.parent.modifiers?.length
-		)
-			return;
-		let pattern = decl.name;
-		if (index !== undefined) {
-			if (!isArrayBindingPattern(pattern)) return;
-			const item = pattern.elements[index];
-			if (
-				!item ||
-				!isBindingElement(item) ||
-				item.dotDotDotToken ||
-				item.initializer ||
-				!item.name
-			)
-				return;
-			pattern = item.name;
-		}
-		if (!isObjectBindingPattern(pattern)) return;
-		const mod = checker.getSymbolAtLocation(path);
-		if (!mod) return;
-		const members = new Map(
-			checker.getExportsOfModule(mod).map(s => [s.name, s])
-		);
-		if (members.has('then')) return;
-		const resolved = new Map<Node, Node>();
-		for (const el of pattern.elements) {
-			if (
-				!isBindingElement(el) ||
-				!el.name ||
-				!isIdentifier(el.name) ||
-				el.initializer ||
-				el.dotDotDotToken ||
-				!slots.has(el)
-			)
-				return;
-			const key = el.propertyName ?? el.name;
-			if (!isIdentifier(key) && !isStringLiteral(key)) return;
-			const ds = members.get(key.text)?.declarations;
-			const fn = ds?.length === 1 && ds[0]?.resolve();
-			if (!fn || !isFunctionDeclaration(fn) || !functions.has(fn)) return;
-			resolved.set(el, fn);
-		}
-		return resolved;
-	}
 	for (const call of lazyImports) {
-		const members = lazyMembers(call);
-		if (!members) boundary(call.arguments[0]);
+		const members = lazyMembers(call, checker);
+		if (
+			!members ||
+			[...members].some(
+				([el, fn]) => !slots.has(el) || !functions.has(fn)
+			)
+		)
+			boundary(call.arguments[0]);
 		else
 			for (const [binding, fn] of members) {
 				lazyBindings.set(binding, fn);
