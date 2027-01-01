@@ -1,13 +1,20 @@
 """Scheduling estimates for native Bazel test actions."""
 
-def test_resources(cpu, memory_gb):
+def test_resources(cpu, memory_gb, *, network = None):
     """Return test execution properties for local Bazel and remote BuildBuddy."""
-
-    # Bazel creates TestRunner itself. Its ResourceSet accepts overrides via
-    # exec_properties. Scope both schedulers' hints to the test execution group.
-    return {
+    estimates = {
         "test.EstimatedCPU": str(cpu),
         "test.EstimatedMemory": "%dGB" % memory_gb,
-        "test.resources:cpu": str(cpu),
-        "test.resources:memory": str(memory_gb * 1000),
     }
+    if network:
+        estimates["test.network"] = network
+
+    # BuildBuddy treats resources:* as additional custom executor requirements,
+    # not aliases for its CPU and memory estimates. Keep those overrides local.
+    return select({
+        "//bzl:buildbuddy_test_platform": estimates,
+        "//conditions:default": estimates | {
+            "test.resources:cpu": str(cpu),
+            "test.resources:memory": str(memory_gb * 1000),
+        },
+    })

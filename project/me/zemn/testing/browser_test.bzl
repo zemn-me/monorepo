@@ -5,7 +5,7 @@ load("//bzl:test_resources.bzl", "test_resources")
 load("//bzl/itest:service_test.bzl", "quiet_service_test")
 
 # These browser tests run Chromium, the production site, the API and AWS Emulator together.
-BROWSER_TEST_RESOURCES = test_resources(cpu = 4, memory_gb = 5)
+BROWSER_TEST_RESOURCES = test_resources(cpu = 4, memory_gb = 5, network = "external")
 
 def browser_test(name, tags = [], **kwargs):
     """Wrap a Gazelle-generated Go test in the browser integration harness."""
@@ -21,7 +21,7 @@ def browser_test(name, tags = [], **kwargs):
         flaky = True,
         # Chrome otherwise reports navigator.onLine=false in an interface-less
         # container, so local API uploads remain queued without being attempted.
-        exec_properties = BROWSER_TEST_RESOURCES | {"test.network": "external"},
+        exec_properties = BROWSER_TEST_RESOURCES,
         services = [
             "//project/me/zemn:itest_service_calendar_fixture",
             "//project/me/zemn/testing:oidc_provider_itest_service",
