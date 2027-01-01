@@ -1,13 +1,11 @@
 """Browser tests with an isolated production service stack."""
 
 load("@io_bazel_rules_go//go:def.bzl", "go_test")
+load("//bzl:test_resources.bzl", "test_resources")
 load("//bzl/itest:service_test.bzl", "quiet_service_test")
 
 # These browser tests run Chromium, the production site, the API and AWS Emulator together.
-BROWSER_TEST_RESOURCES = {
-    "test.EstimatedCPU": "4",
-    "test.EstimatedMemory": "4GB",
-}
+BROWSER_TEST_RESOURCES = test_resources(cpu = 4, memory_gb = 5)
 
 def browser_test(name, tags = [], **kwargs):
     """Wrap a Gazelle-generated Go test in the browser integration harness."""

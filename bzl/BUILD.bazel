@@ -31,6 +31,7 @@ bazel_lint(
         "pip_requirements_test.bzl",
         "rules.bzl",
         "show_all_outputs.bzl",
+        "test_resources.bzl",
         "ubuntu_fallback_test.bzl",
     ],
 )

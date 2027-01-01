@@ -4,6 +4,7 @@ load("@aspect_rules_js//js:defs.bzl", "js_image_layer")
 load("@rules_pkg//pkg:providers.bzl", "PackageFilesInfo")
 load("@rules_pkg//pkg:tar.bzl", "pkg_tar")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
+load("//bzl:test_resources.bzl", "test_resources")
 
 def _runfile_aliases_impl(ctx):
     binary = ctx.attr.binary[DefaultInfo]
@@ -60,6 +61,7 @@ def deploy_bundle(name = "bundle"):
         name = name + "_test",
         size = "large",
         srcs = ["bundle_test.sh"],
+        exec_properties = test_resources(cpu = 2, memory_gb = 10),
         args = [
             "$(rootpath run.sh)",
             "$(rootpath :program_archive)",
