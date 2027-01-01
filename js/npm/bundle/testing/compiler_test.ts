@@ -10396,6 +10396,7 @@ const reader=api();
 const ref=useRef({reader,tag:"test"});
 ref.current={reader:${mode === 'mixed' ? 'JSON.parse("{}") as Reader' : 'reader'},tag:"other"};
 ${mode === 'export' ? 'export {ref};' : mode === 'observe' ? 'export const name=ref.current.reader.readEntry.name;' : mode === 'dynamic' ? 'export const print=Object.keys(ref.current.reader);' : ''}
+export const same=ref.current.tag==="test";
 export const result=run(ref.current.reader);
 `
 		);
@@ -10472,9 +10473,9 @@ export function view(){
  const one=useQuery(options('a'));
  const many=useQueries({queries:['b'].map(k=>options(k)),combine:results=>{
  const active=results.filter(r=>!r.isPending);
- return {captions:results.map(r=>r.data?.displayCaption),errors:active.map(r=>r.refetch)${mode === 'combined' ? ',raw:results' : ''}};
+ return {captions:results.map(r=>r.data?.displayCaption),errors:active.filter(r=>!r.isPending).map(r=>r.refetch)${mode === 'combined' ? ',raw:results' : ''}};
  }});
- for(const retry of many.errors)void retry();
+ if(many.errors.length)for(const retry of many.errors)void retry();
  ${mode === 'refetch' ? 'return one.refetch()' : mode === 'extra' ? "return options('c')" : mode === 'escape' ? 'return one' : 'void one.refetch()'};
  return [one.data?.displayCaption,...many.captions];
 }
@@ -10494,5 +10495,145 @@ export function view(){
 			);
 			assert.deepEqual(mod.view(), ['a', 'b']);
 		} else assert.match(js, /displayCaption:/, mode + js);
+	}
+});
+test('schema form defaults only discard primitive keys absent from both the parsed result and registrations', async () => {
+	const path = join(dir, 'defaults.ts'),
+		types = join(dir, 'form.d.ts');
+	writeFileSync(
+		types,
+		`
+declare module 'react-hook-form'{export function useForm<T>(o:{defaultValues:T,resolver:unknown}):{reset:(x:T)=>void;watch:()=>T;register:(k:string,o?:object)=>void;handleSubmit:(f:(v:{checkedKey:string})=>unknown)=>void}}
+declare module 'zod'{export const z:any}
+declare module '@hookform/resolvers/standard-schema'{export function standardSchemaResolver(s:unknown,opt?:object):unknown}
+`
+	);
+	for (const mode of [
+		'local',
+		'raw',
+		'extra',
+		'watch',
+		'registered',
+		'parse',
+		'custom',
+	]) {
+		writeFileSync(
+			path,
+			`
+import { useForm as build } from 'react-hook-form';
+import { z as validators } from 'zod';
+import { standardSchemaResolver as adapter } from '@hookform/resolvers/standard-schema';
+interface Fields{a:string;checkedKey:string;discardedDefault:string}
+function zone(){return 'z'}
+function initial():Fields{return {a:'x',checkedKey:'y',discardedDefault:zone()}}
+const schema=validators.object({checkedKey:validators.string()${mode === 'parse' ? ',discardedDefault:validators.string()' : ''}});
+export function app(){
+ const {register,reset,handleSubmit${mode === 'watch' ? ',watch' : ''}}=build<Fields>({defaultValues:initial(),resolver:adapter(schema${mode === 'raw' ? ',{raw:true}' : ''})});
+ register('a'${mode === 'custom' ? ',{validate:()=>true}' : ''});
+ ${mode === 'registered' ? 'register("discardedDefault");' : ''}
+ handleSubmit(v=>JSON.stringify(v));
+ reset(initial());
+}
+${mode === 'extra' ? 'export const extra=initial();' : ''}
+`
+		);
+		await compile([path, types], config, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/defaults.js'), 'utf8');
+		if (mode === 'local') assert.doesNotMatch(js, /discardedDefault:/, js);
+		else assert.match(js, /discardedDefault:/, mode + js);
+		assert.match(js, /checkedKey: ['"]y/, js);
+	}
+});
+test('primitive callback results do not introduce unrelated record alternatives', async () => {
+	const file = join(dir, 'callscalar.ts');
+	for (const type of ['string', 'Row', 'any']) {
+		writeFileSync(
+			file,
+			`
+type Row=string|{address:string;a:string}|{chapterHeading:string};
+function render(rows:readonly Row[]){
+ const out=[];
+ for(const row of rows){
+ if(typeof row!=='string'&&'chapterHeading' in row){out.push(row.chapterHeading);continue;}
+ out.push(typeof row==='string'?row:row.address+row.a);
+ }
+ return out
+}
+const links:{address:string;a:string}[]=JSON.parse('[{"address":"mail","a":"!"}]');
+export function compose(text:()=>${type}){return render([text(),{chapterHeading:'second'},...links])}
+`
+		);
+		await compile([file], config, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/callscalar.js'), 'utf8');
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		if (type === 'string')
+			assert.doesNotMatch(
+				js,
+				/\.chapterHeading|chapterHeading: 'second'/,
+				js
+			);
+		else assert.match(js, /\.chapterHeading/, js);
+		assert.deepEqual(
+			mod.compose(() =>
+				type === 'string' ? 'first' : { chapterHeading: 'first' }
+			),
+			['first', 'second', 'mail!']
+		);
+	}
+});
+test('linked parameter reassignment distinguishes incoming arguments from new records', () => {
+	const js = `
+function make(prior){return {add(v){prior(v)},a:()=>1}}
+export function go(items){return visit(x=>{x=make(x);for(const item of items)x.add(item);return x.a()})}`;
+	const edits = linkedRecords(js);
+	assert.deepEqual(
+		edits.map(e => [js.slice(e.start, e.end), e.name]),
+		[
+			['add', 'b'],
+			['add', 'b'],
+		]
+	);
+	for (const other of [
+		'if(items)x=make(x)',
+		'x=make(()=>x.add(9))',
+		'x=make(x);publish(x)',
+		'x=make(x);x=external',
+		'x=make(x);eval("x")',
+		'x=make(x);publish(()=>x)',
+	]) {
+		assert.deepEqual(
+			linkedRecords(js.replace('x=make(x)', other)),
+			[],
+			other
+		);
+	}
+});
+test('overload implementations verify each constituent of a narrower union', async () => {
+	const lib = join(dir, 'arms.ts'),
+		app = join(dir, 'armsuser.ts');
+	for (const serialized of [false, true]) {
+		writeFileSync(
+			lib,
+			`
+interface Message{ privateCaption:string }
+export function data():Message|string{return {privateCaption:"ok"}}
+export function display(t:string):string;
+export function display(t:Message|string|number):string;
+export function display(t:Message|string|number){
+ if(typeof t!=='object')return String(t);
+ return ${serialized ? 'JSON.stringify(t)' : 't.privateCaption'}
+}
+`
+		);
+		writeFileSync(
+			app,
+			"import * as api from './arms.js';export const title=api.display(api.data());"
+		);
+		await compile([app, lib], config, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/arms.js'), 'utf8');
+		if (serialized) assert.match(js, /privateCaption:/, js);
+		else assert.doesNotMatch(js, /privateCaption/, js);
 	}
 });

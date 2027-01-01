@@ -1901,7 +1901,14 @@ export function typedFields(
 						use.parent.expression === use) ||
 					use.parent.kind === SyntaxKind.TaggedTemplateExpression ||
 					isParenthesizedExpression(use.parent) ||
-					(isBinaryExpression(use.parent) && use.parent.left === use)
+					(isBinaryExpression(use.parent) &&
+						use.parent.left === use &&
+						// A strict comparison cannot write the slot or invoke a
+						// conversion hook on any other member of the snapshot.
+						use.parent.operatorToken.kind !==
+							SyntaxKind.EqualsEqualsEqualsToken &&
+						use.parent.operatorToken.kind !==
+							SyntaxKind.ExclamationEqualsEqualsToken)
 				)
 					return false;
 				const prop = checker.getPropertyOfType(initial, use.name.text);
@@ -4839,7 +4846,11 @@ export function typedFields(
 						const t = checker.getTypeAtLocation(p);
 						return (
 							t === input ||
-							(t.isUnionType() && t.getTypes().includes(input))
+							(t.isUnionType() &&
+								(input.isUnionType()
+									? input.getTypes()
+									: [input]
+								).every(part => t.getTypes().includes(part)))
 						);
 					})
 				)
@@ -5342,7 +5353,18 @@ export function typedFields(
 								protectArgument(arg);
 						}
 					const target = checker.getContextualType(node);
-					if (target && !spreads.has(node)) {
+					// Contextual typing can widen a scalar call to the entire
+					// element union. A primitive result cannot supply a record
+					// or its keys. Continue checking the arguments separately.
+					const scalar =
+						TypeFlags.StringLike |
+						TypeFlags.NumberLike |
+						TypeFlags.BooleanLike;
+					const primitiveArm =
+						target?.isUnionType() &&
+						target.getTypes().some(t => !!(t.flags & scalar)) &&
+						!!(checker.getTypeAtLocation(node).flags & scalar);
+					if (target && !primitiveArm && !spreads.has(node)) {
 						if (
 							isCallExpression(node) &&
 							node.parent.kind === SyntaxKind.AwaitExpression &&

@@ -2429,6 +2429,13 @@ export function recordGraph(
 				if (access.name.text !== key) return true;
 				const loop = access.parent;
 				if (
+					isPropertyAccessExpression(loop) &&
+					loop.expression === access &&
+					loop.name.text === 'length' &&
+					fieldReadPosition(loop)
+				)
+					return true;
+				if (
 					!isForOfStatement(loop) ||
 					loop.expression !== access ||
 					loop.initializer.kind !==
@@ -2498,7 +2505,7 @@ export function recordGraph(
 					return false;
 				const arg = cb.parameters[0]!;
 				const visited = new Set<Node>();
-				function check(id: Identifier): boolean {
+				function check(id: Identifier | CallExpression): boolean {
 					const access = id.parent,
 						map = access.parent;
 					if (
@@ -2537,6 +2544,11 @@ export function recordGraph(
 							return false;
 					if (access.name.text !== 'filter') return true;
 					const dest = map.parent;
+					if (
+						isPropertyAccessExpression(dest) &&
+						dest.expression === map
+					)
+						return check(map);
 					if (
 						!privateConstant(dest) ||
 						!isVariableDeclaration(dest) ||
@@ -3274,6 +3286,240 @@ export function recordGraph(
 	// public record with the same type. Only specialize literal fields that
 	// neither the render function nor the comparator can observe here.
 	const unreadRows = new Map<ObjectLiteralExpression, Set<string>>();
+	// React Hook Form retains default/reset values verbatim, but
+	// standardSchemaResolver returns the parsed data. Zod object schemas
+	// strip unknown keys. Only specialize fresh records when no raw-value
+	// observer, dynamic registration, custom validator or other use exists.
+	const formResults = new Map<ObjectLiteralExpression, Group>();
+	function formDefaults(call: CallExpression) {
+		if (
+			!remix ||
+			!isIdentifier(call.expression) ||
+			call.arguments.length !== 1 ||
+			unsafe.has(call.getSourceFile())
+		)
+			return;
+		function binding(id: Identifier) {
+			const parent = id.parent;
+			const symbol = isShorthandPropertyAssignment(parent)
+				? checker.getShorthandAssignmentValueSymbol(parent)
+				: isExportSpecifier(parent)
+					? checker.getExportSpecifierLocalTargetSymbol(parent)
+					: checker.getSymbolAtLocation(id);
+			const defs = symbol?.declarations;
+			return defs?.length === 1 ? defs[0]?.resolve() : undefined;
+		}
+		function imported(n: Node, mod: string, name: string) {
+			if (!isIdentifier(n)) return false;
+			const spec = binding(n);
+			if (
+				!spec ||
+				!isImportSpecifier(spec) ||
+				(spec.propertyName ?? spec.name).text !== name
+			)
+				return false;
+			const source = spec.parent.parent.parent;
+			return (
+				isImportDeclaration(source) &&
+				isStringLiteral(source.moduleSpecifier) &&
+				source.moduleSpecifier.text === mod
+			);
+		}
+		if (!imported(call.expression, 'react-hook-form', 'useForm')) return;
+		function only(name: Identifier, test: (ref: Identifier) => boolean) {
+			function scan(n: Node): boolean {
+				if (
+					n !== name &&
+					isIdentifier(n) &&
+					n.text === name.text &&
+					binding(n) === name.parent &&
+					!test(n)
+				)
+					return true;
+				return !!n.forEachChild(child => scan(child) || undefined);
+			}
+			return !scan(name.getSourceFile());
+		}
+		const holder = call.parent,
+			options = call.arguments[0]!;
+		if (
+			!isVariableDeclaration(holder) ||
+			!isObjectBindingPattern(holder.name) ||
+			!(holder.parent.flags & NodeFlags.Const) ||
+			!isVariableStatement(holder.parent.parent) ||
+			holder.parent.parent.modifiers?.length ||
+			!isObjectLiteralExpression(options) ||
+			options.properties.length !== 2
+		)
+			return;
+		let defaults: Node | undefined, resolver: Node | undefined;
+		for (const p of options.properties) {
+			if (!isPropertyAssignment(p) || !isIdentifier(p.name)) return;
+			if (p.name.text === 'defaultValues') defaults = p.initializer;
+			if (p.name.text === 'resolver') resolver = p.initializer;
+		}
+		if (
+			!defaults ||
+			!resolver ||
+			!isCallExpression(resolver) ||
+			resolver.arguments.length !== 1 ||
+			!imported(
+				resolver.expression,
+				'@hookform/resolvers/standard-schema',
+				'standardSchemaResolver'
+			)
+		)
+			return;
+		const input = resolver.arguments[0]!;
+		let schema: Node = input;
+		if (isIdentifier(input)) {
+			const d = binding(input);
+			if (
+				!d ||
+				!isVariableDeclaration(d) ||
+				!d.initializer ||
+				!isIdentifier(d.name) ||
+				!(d.parent.flags & NodeFlags.Const) ||
+				!isVariableStatement(d.parent.parent) ||
+				d.parent.parent.modifiers?.length ||
+				!only(d.name, id => id === input)
+			)
+				return;
+			schema = d.initializer;
+		}
+		if (
+			!isCallExpression(schema) ||
+			!isPropertyAccessExpression(schema.expression) ||
+			schema.expression.name.text !== 'object' ||
+			!imported(schema.expression.expression, 'zod', 'z') ||
+			schema.arguments.length !== 1
+		)
+			return;
+		const fields = schema.arguments[0]!,
+			used = new Set<string>();
+		if (!isObjectLiteralExpression(fields)) return;
+		for (const p of fields.properties) {
+			if (
+				!isPropertyAssignment(p) ||
+				!isIdentifier(p.name) ||
+				p.name.text === '__proto__'
+			)
+				return;
+			used.add(p.name.text);
+		}
+		const seeds = new Set<Node>([defaults]);
+		for (const el of holder.name.elements) {
+			if (
+				!isBindingElement(el) ||
+				!el.name ||
+				!isIdentifier(el.name) ||
+				el.dotDotDotToken ||
+				el.initializer
+			)
+				return;
+			const key = el.propertyName ?? el.name;
+			if (
+				!isIdentifier(key) ||
+				!/^(register|reset|handleSubmit)$/.test(key.text) ||
+				!only(el.name, id => {
+					const invoke = id.parent;
+					if (
+						!isCallExpression(invoke) ||
+						invoke.expression !== id ||
+						invoke.arguments.some(isSpreadElement)
+					)
+						return false;
+					const [arg, opts] = invoke.arguments;
+					if (key.text === 'handleSubmit') return true;
+					if (key.text === 'reset') {
+						if (invoke.arguments.length > 1) return false;
+						if (arg) seeds.add(arg);
+						return true;
+					}
+					if (
+						key.text !== 'register' ||
+						!arg ||
+						!isStringLiteral(arg) ||
+						!/^[a-zA-Z_$][\w$]*$/.test(arg.text) ||
+						invoke.arguments.length > 2
+					)
+						return false;
+					if (
+						opts &&
+						(!isObjectLiteralExpression(opts) ||
+							!opts.properties.every(
+								p =>
+									isPropertyAssignment(p) &&
+									isIdentifier(p.name) &&
+									/^(valueAsNumber|valueAsDate|required)$/.test(
+										p.name.text
+									)
+							))
+					)
+						return false;
+					used.add(arg.text);
+					return true;
+				})
+			)
+				return;
+		}
+		for (const seed of seeds) {
+			let row: Node | undefined = seed;
+			if (isCallExpression(seed) && isIdentifier(seed.expression)) {
+				const fn = binding(seed.expression);
+				if (
+					!fn ||
+					!isFunctionDeclaration(fn) ||
+					!fn.name ||
+					fn.modifiers?.length ||
+					fn.parameters.length ||
+					fn.asteriskToken ||
+					fn.body?.statements.length !== 1 ||
+					fn.getSourceFile() !== call.getSourceFile() ||
+					!only(
+						fn.name,
+						id =>
+							isCallExpression(id.parent) &&
+							id.parent.expression === id &&
+							seeds.has(id.parent)
+					)
+				)
+					continue;
+				const stmt = fn.body.statements[0]!;
+				if (!isReturnStatement(stmt)) continue;
+				row = stmt.expression;
+				const output = functions.get(fn)?.result;
+				if (!output || !row || !isObjectLiteralExpression(row))
+					continue;
+				formResults.set(row, output);
+			}
+			if (!row || !isObjectLiteralExpression(row) || !slots.has(row))
+				continue;
+			// Zod ignores additional input keys but defaults can still
+			// retain references. Restrict edits to primitive defaults.
+			const keep = new Set(used);
+			for (const p of row.properties)
+				if (
+					isPropertyAssignment(p) &&
+					isIdentifier(p.name) &&
+					!(
+						checker.getTypeAtLocation(p.initializer).flags &
+						(TypeFlags.StringLike |
+							TypeFlags.NumberLike |
+							TypeFlags.BooleanLike)
+					)
+				)
+					keep.add(p.name.text);
+			unreadRows.set(row, keep);
+		}
+	}
+	if (remix)
+		for (const c of calls)
+			if (
+				isVariableDeclaration(c.parent) &&
+				isObjectBindingPattern(c.parent.name)
+			)
+				formDefaults(c);
 	function privateRow(id: Identifier, view: Node, compare: Node | undefined) {
 		const tag = id.parent;
 		if (
@@ -5007,6 +5253,87 @@ export function recordGraph(
 		if (unsafe.has(node.getSourceFile()) || exposed.has(node))
 			g.root.open = true;
 	}
+	// Minifiers reuse parameter slots for fresh records. A leading
+	// unconditional assignment in an arrow dominates later reads. Keep
+	// the incoming argument separate, including on the RHS itself.
+	if (mode === 'linked')
+		for (const id of ids) {
+			const expr = id.parent;
+			if (
+				!isBinaryExpression(expr) ||
+				expr.left !== id ||
+				expr.operatorToken.kind !== SyntaxKind.EqualsToken ||
+				!isCallExpression(expr.right) ||
+				!isExpressionStatement(expr.parent)
+			)
+				continue;
+			const body = expr.parent.parent;
+			if (
+				!isBlock(body) ||
+				body.statements[0] !== expr.parent ||
+				!isArrowFunction(body.parent) ||
+				unsafe.has(id.getSourceFile())
+			)
+				continue;
+			const fn = body.parent;
+			const param = fn.parameters.find(
+				p => isIdentifier(p.name) && p.name.text === id.text
+			);
+			if (
+				!param ||
+				fn.parameters.some(
+					p => p.initializer || !isIdentifier(p.name)
+				) ||
+				exposed.has(param)
+			)
+				continue;
+			const binding = checker.getSymbolAtLocation(id);
+			if (
+				!binding ||
+				binding.declarations?.length !== 1 ||
+				binding.declarations[0]?.resolve() !== param
+			)
+				continue;
+			const sites: Identifier[] = [];
+			const producer = expr.right;
+			function invalid(n: Node): boolean {
+				if (n !== id && isIdentifier(n) && n.text === id.text) {
+					if (
+						isPropertyAccessExpression(n.parent) &&
+						n.parent.name === n
+					)
+						return false;
+					if (checker.getSymbolAtLocation(n) !== binding) return true;
+					let p: Node = n;
+					while (p !== body) {
+						if (
+							isFunctionLikeDeclaration(p) ||
+							p.kind === SyntaxKind.ClassExpression ||
+							p.kind === SyntaxKind.ClassDeclaration
+						)
+							return true;
+						p = p.parent;
+					}
+					if (n.end <= expr.end)
+						return (
+							n.parent !== producer ||
+							!producer.arguments.includes(n)
+						);
+					if (
+						!isPropertyAccessExpression(n.parent) ||
+						n.parent.expression !== n
+					)
+						return true;
+					sites.push(n);
+				}
+				return !!n.forEachChild(child => invalid(child) || undefined);
+			}
+			if (invalid(body) || !sites.length) continue;
+			const fresh = new Group();
+			for (const site of sites) uses.set(site, fresh);
+			uses.delete(id);
+			inputs.push([fresh, producer]);
+		}
 	for (const deps of dependencies) uses.delete(deps);
 	for (const [fn, { params, result }] of functions) {
 		if (
@@ -7205,7 +7532,10 @@ export function recordGraph(
 				);
 			}
 		}
+		const resultNames = new Map<Group, Map<string, string>>();
 		for (const [obj, used] of unreadRows) {
+			const result = formResults.get(obj);
+			const edits = new Map<string, string>();
 			const occupied = new Set(used);
 			if (
 				!obj.properties.every(p => {
@@ -7229,6 +7559,7 @@ export function recordGraph(
 					used.has(p.name.text) ||
 					p.name.text in Object.prototype ||
 					!(
+						result ||
 						isNumericLiteral(p.initializer) ||
 						isStringLiteral(unwrap(p.initializer)) ||
 						p.initializer.kind === SyntaxKind.FalseKeyword ||
@@ -7244,6 +7575,10 @@ export function recordGraph(
 				);
 				if (short) {
 					names.set(p.name, short);
+					if (result) {
+						edits.set(p.name.text, short);
+						resultNames.set(result, edits);
+					}
 					occupied.add(short);
 				}
 			}
@@ -7292,7 +7627,7 @@ export function recordGraph(
 			const root = g.root;
 			callback ??= returnedCallbacks.get(g) ?? implementations.get(root);
 			return {
-				names: layouts.get(root),
+				names: resultNames.get(g) ?? layouts.get(root),
 				member: key => describe(byParent.get(root)?.get(key)),
 				element: () => describe(byRoot.get(root)),
 				fulfilled: () => describe(fulfilled.get(g)),
