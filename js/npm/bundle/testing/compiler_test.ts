@@ -226,8 +226,10 @@ test('runs ADVANCED on a typed graph and keeps the external API intact', async (
 		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
 	);
 	assert.equal(mod.increase, mod.alias);
-	assert.doesNotMatch(js, /__tscc\$\d+/);
-	assert.match(emitted, /label\(\{ __tscc\$0: input\.displayName \}\)/);
+	assert.doesNotMatch(js, /__tscc\$\d+|__ccRow\$/);
+	assert.match(emitted, /@constructor @struct/);
+	assert.match(emitted, /@type \{!__ccRow\$\d+\} \*\/ \(distances\)\.north/);
+	assert.match(emitted, /label\(\{ displayName: input\["displayName"\] \}\)/);
 	assert.equal(mod.greet({ displayName: 'Ada' }), 'Ada!');
 	assert.deepEqual(mod.increase({ publicStep: 7 }), { publicTotal: 7 });
 	assert.deepEqual(mod.increase({}), { publicTotal: 10 });
@@ -304,18 +306,18 @@ export function show(value:string){
 	const manifest = JSON.parse(
 		readFileSync(join(dir, 'manifest.json'), 'utf8')
 	);
-	assert.deepEqual(manifest.slots, ['__tscc$0']);
-	assert.ok(!manifest.properties.includes('__tscc$0'));
+	assert.deepEqual(manifest.slots, []);
+	assert.ok(!manifest.properties.includes('displayName'));
 	const reader = readFileSync(join(dir, 'modules/reader.js'), 'utf8');
-	assert.match(reader, /alias\.__tscc\$0\b/);
-	assert.match(reader, /@param \{\{__tscc\$0: string\}\}/);
+	assert.match(reader, /alias\.displayName\b/);
+	assert.match(reader, /@param \{\{displayName: string\}\}/);
 	const js = readFileSync(join(dir, 'modules/flow.js'), 'utf8');
 	assert.match(js, /displayName: value/);
-	assert.match(js, /__tscc\$0: value/);
+	assert.match(js, /"displayName": value/);
 	const map = readFileSync(join(dir, 'modules/reader.js.map'), 'utf8');
 	await SourceMapConsumer.with(map, null, consumer => {
 		const lines = reader
-			.slice(0, reader.indexOf('alias.__tscc$0') + 6)
+			.slice(0, reader.indexOf('alias.displayName') + 6)
 			.split('\n');
 		const pos = consumer.originalPositionFor({
 			line: lines.length,
@@ -339,6 +341,72 @@ export function show(value:string){
 			Buffer.from(result.outputFiles[0]!.contents).toString('base64')
 	);
 	assert.deepEqual(mod.show('Ada'), ['Ada', 'Ada', '{"displayName":"Ada"}']);
+});
+
+test('typed receivers share a nominal identity only inside their own closed layout', () => {
+	const code = `
+function one(a){return a.title}
+function two(b){return b.description}
+export function read(x,y,api) {
+ return [one({title:x}), two({description:y}), api.title, api.description]
+}`;
+	const edits = linkedRecords(code, true);
+	let output = code;
+	for (const { start, end, name } of edits.sort(
+		(a, b) => b.start - a.start || b.end - a.end
+	))
+		output = output.slice(0, start) + name + output.slice(end);
+	const receiver = (key: string) =>
+		output.match(
+			new RegExp(
+				'@type \\{!(__ccRow\\$\\d+)\\} \\*/ \\(\\w+\\)\\.__ccField\\$' +
+					key
+			)
+		)?.[1];
+	const first = receiver('title');
+	const second = receiver('description');
+	assert.ok(first && second && first !== second, output);
+	assert.ok(
+		output.includes('/** @type {!' + first + '} */ ({__ccField$title:x})')
+	);
+	assert.ok(
+		output.includes(
+			'/** @type {!' + second + '} */ ({__ccField$description:y})'
+		)
+	);
+	assert.match(output, /api\.title, api\.description/);
+	assert.deepEqual(
+		linkedRecords('export function show(row){return row.title}', true),
+		[]
+	);
+});
+
+test('npm public shorthand, optional lookups and array bindings keep their contracts', async () => {
+	const path = join(dir, 'external-fields.ts');
+	writeFileSync(
+		path,
+		`
+function read(item:{internalLabel:string}){return item.internalLabel}
+export function run(values:string[], api?:{internalLabel:string}){
+ const [internalLabel]=values;
+ const wire={internalLabel};
+ const {internalLabel:alias}=wire;
+ return [read({internalLabel:"inside"}),api?.internalLabel,alias,JSON.stringify(wire)]
+}`
+	);
+	await compile([path], config, dir, 'npm');
+	const js = readFileSync(join(dir, 'modules/external-fields.js'), 'utf8');
+	assert.match(js, /api\?\.\["internalLabel"\]/);
+	assert.match(js, /"internalLabel": internalLabel/);
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.deepEqual(mod.run(['wire'], { internalLabel: 'outside' }), [
+		'inside',
+		'outside',
+		'wire',
+		'{"internalLabel":"wire"}',
+	]);
 });
 
 test('keeps spelling for escaped records and unknown inputs', async () => {

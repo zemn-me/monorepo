@@ -177,7 +177,7 @@ async function optimizeLinked(
 		shared,
 	});
 	if (output.rejected) return output;
-	if (/__tscc\$[0-9]+/.test(output.code))
+	if (/__tscc\$[0-9]+|__ccField\$/.test(output.code))
 		throw new Error('Closure left an unbound record property');
 	if (!edits.length) return output;
 	// Undo the column shifts before composing with the module maps.
@@ -649,7 +649,7 @@ function typedModules(worker = false) {
 						reserved,
 						internal,
 						shared,
-						code.includes('{') ? linkedRecords(code) : []
+						code.includes('{') ? linkedRecords(code, true) : []
 					);
 				},
 			};

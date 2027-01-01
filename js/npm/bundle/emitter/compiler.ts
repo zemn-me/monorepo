@@ -38,6 +38,7 @@ import {
 	isMethodSignatureDeclaration,
 	isNamedImports,
 	isNumericLiteral,
+	isObjectBindingPattern,
 	isObjectLiteralExpression,
 	isPropertyAccessExpression,
 	isPropertyAssignment,
@@ -701,7 +702,8 @@ function annotate(
 	records: ReturnType<ReturnType<typeof recordGraph>['allocate']> | undefined,
 	typed: ReturnType<typeof typedFields> | undefined,
 	properties?: Set<string>,
-	privateNames?: Set<string>
+	privateNames?: Set<string>,
+	boundary?: { eligible: Set<string>; blocked: Set<string> }
 ) {
 	const edits: Edit[] = [];
 	edits.push(...(typed?.edits.get(source) ?? []));
@@ -715,7 +717,55 @@ function annotate(
 		) {
 			const slot =
 				typed?.names.get(statement) ?? records.names.get(statement);
-			if (slot) {
+			if (
+				boundary &&
+				!slot &&
+				isIdentifier(statement) &&
+				boundary.eligible.has(statement.text)
+			) {
+				// Only the unquoted uses belong to the compiler. Quote public
+				// data at the exact use site, including shorthand bindings.
+				const p = statement.parent;
+				const start = statement.getStart(source);
+				const key = JSON.stringify(statement.text);
+				let edit: Edit | undefined;
+				if (isPropertyAccessExpression(p) && p.name === statement) {
+					if (p.questionDotToken)
+						edit = [start, statement.end, '[' + key + ']'];
+					else if (source.text[start - 1] === '.')
+						edit = [start - 1, statement.end, '[' + key + ']'];
+					else boundary.blocked.add(statement.text);
+				} else if (isPropertyAssignment(p) && p.name === statement) {
+					edit = [start, statement.end, key];
+				} else if (
+					isShorthandPropertyAssignment(p) ||
+					(isBindingElement(p) &&
+						isObjectBindingPattern(p.parent) &&
+						!p.propertyName &&
+						p.name === statement)
+				) {
+					edit = [start, statement.end, key + ': ' + statement.text];
+				} else if (
+					isBindingElement(p) &&
+					p.propertyName === statement
+				) {
+					edit = [start, statement.end, key];
+				} else if (
+					(classMember(p) || isJsxAttribute(p)) &&
+					p.name === statement
+				) {
+					boundary.blocked.add(statement.text);
+				}
+				if (edit) {
+					if (
+						edits.some(
+							([a, b]) => a < statement.end && edit![0] < b
+						)
+					)
+						boundary.blocked.add(statement.text);
+					else edits.push(edit);
+				}
+			} else if (slot && !boundary) {
 				const start = statement.getStart(source);
 				if (!edits.some(([a, b]) => a <= start && start < b)) {
 					edits.push(identifyField(statement, slot, source));
@@ -802,6 +852,12 @@ function annotate(
 		if (properties) statement.forEachChild(visit);
 	}
 	source.forEachChild(visit);
+	if (records && boundary) {
+		for (const { start, end, name } of records.nominal(source, n =>
+			edits.some(([a, b]) => a < n.end && b > n.getStart(source))
+		))
+			edits.push([start, end, name]);
+	}
 	let text = source.text;
 	for (const [start, end, replacement] of edits.sort(reverseSourceOrder)) {
 		text = text.slice(0, start) + replacement + text.slice(end);
@@ -1074,6 +1130,15 @@ export async function compile(
 					typed.names.delete(node);
 			}
 		const records = graph?.allocate(typed?.names);
+		const boundary =
+			mode === 'npm' && records
+				? {
+						eligible: new Set(
+							[...records.names.keys()].map(k => k.text)
+						),
+						blocked: new Set<string>(),
+					}
+				: undefined;
 		for (const source of sources) {
 			const file = source.fileName;
 			const { text, edits } = annotate(
@@ -1083,7 +1148,8 @@ export async function compile(
 				records,
 				typed,
 				properties,
-				privateNames
+				privateNames,
+				boundary
 			);
 			if (!edits.length) continue;
 			layer.set(file, text);
@@ -1091,10 +1157,17 @@ export async function compile(
 		}
 		// Bind these identities once across independently compiled routes.
 		// They are private, so they must never enter the public extern set.
-		const slots = new Set([
-			...(typed?.names.values() ?? []),
-			...(records?.names.values() ?? []),
-		]);
+		if (boundary)
+			for (const key of boundary.eligible)
+				if (!boundary.blocked.has(key)) properties?.delete(key);
+		const slots = new Set(
+			boundary
+				? []
+				: [
+						...(typed?.names.values() ?? []),
+						...(records?.names.values() ?? []),
+					]
+		);
 		for (const slot of slots)
 			if (properties?.has(slot))
 				throw new Error('Reserved Closure slot: ' + slot);

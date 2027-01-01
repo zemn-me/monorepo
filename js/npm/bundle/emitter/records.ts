@@ -8730,6 +8730,16 @@ export function recordGraph(
 				}
 			for (const view of views) literalAttributes(view);
 		}
+		// npm is compiled as one program. Keep original keys on closed
+		// records and describe those exact keys in Closure's JSDoc.
+		if (mode === 'npm') {
+			for (const key of names.keys()) names.set(key, key.text);
+			for (const mapping of [
+				...layouts.values(),
+				...resultNames.values(),
+			])
+				for (const key of mapping.keys()) mapping.set(key, key);
+		}
 		// Dispatch and callback annotations must see the same producer.
 		const implementations = new Map<Group, Signature | undefined>();
 		for (const [fn, slot] of stored) {
@@ -8763,6 +8773,14 @@ export function recordGraph(
 		}
 		return {
 			names,
+			nominal: (source: SourceFile, overlaps: (node: Node) => boolean) =>
+				nominalRecords(
+					source,
+					layouts,
+					names,
+					mode === 'linked',
+					overlaps
+				),
 			fields: (node: Node) =>
 				describe(
 					wrapperSlots.get(node) ?? slots.get(node),
@@ -8775,10 +8793,98 @@ export function recordGraph(
 	return { permitsRename, allocate, externalInputs };
 }
 
+// Closure can reuse a name across unrelated nominal types. A @record
+// would instead allow structural subtyping between these same objects.
+// Cast literals and receivers without constructing an instance or changing
+// any prototypes. Only use nominal identities within one compilation unit.
+function nominalRecords(
+	source: SourceFile,
+	layouts: Map<Group, Map<string, string>>,
+	names: Map<Key, string>,
+	linked: boolean,
+	overlaps: (node: Node) => boolean
+) {
+	const edits: { start: number; end: number; name: string }[] = [];
+	if (source.text.includes('__ccRow$') || source.text.includes('__ccField$'))
+		return edits;
+	let serial = 0;
+	function insert(start: number, name: string) {
+		edits.push({ start, end: start, name });
+	}
+	for (const [group, mapping] of layouts) {
+		if (
+			!mapping.size ||
+			!group.objects.length ||
+			group.arrayLiteral ||
+			group.primitives ||
+			group.objects[0]!.getSourceFile() !== source
+		)
+			continue;
+		const sites = new Set<Key>();
+		const receivers = new Set<Node>();
+		let valid = true;
+		for (const literal of group.objects) {
+			if (literal.getSourceFile() !== source || overlaps(literal)) {
+				valid = false;
+				break;
+			}
+			receivers.add(literal);
+			for (const prop of literal.properties) {
+				if (!isPropertyAssignment(prop) || !isIdentifier(prop.name)) {
+					valid = false;
+					break;
+				}
+				if (mapping.has(prop.name.text)) sites.add(prop.name);
+			}
+		}
+		if (!valid) continue;
+		for (const read of group.reads) {
+			if (!mapping.has(read.text)) continue;
+			const access = read.parent;
+			if (
+				read.getSourceFile() !== source ||
+				!isPropertyAccessExpression(access) ||
+				access.name !== read ||
+				!isIdentifier(access.expression) ||
+				overlaps(access)
+			) {
+				valid = false;
+				break;
+			}
+			sites.add(read);
+			receivers.add(access.expression);
+		}
+		if (
+			!valid ||
+			!sites.size ||
+			[...sites].some(site => names.get(site) !== mapping.get(site.text))
+		)
+			continue;
+		const type = '__ccRow$' + serial++;
+		let declaration =
+			';/** @constructor @struct */ function ' + type + '(){}';
+		for (const key of mapping.keys()) {
+			// A linked vendor may expose the same spelling. Keep the domain
+			// separate from externs but leave the final spelling to Closure.
+			const field = linked ? '__ccField$' + key : key;
+			mapping.set(key, field);
+			declaration +=
+				'/** @type {?} */ ' + type + '.prototype.' + field + ';';
+		}
+		for (const site of sites) names.set(site, mapping.get(site.text)!);
+		for (const node of receivers) {
+			insert(node.getStart(source), '/** @type {!' + type + '} */ (');
+			insert(node.end, ')');
+		}
+		insert(source.end, '\n' + declaration);
+	}
+	return edits;
+}
+
 // Once Vite links a chunk we also have implementations for bundled
 // dependencies. Analyze this actual JS, never a package's declaration stubs.
 // Cross-chunk calls stay opaque here. Their names were fixed before linking.
-export function linkedRecords(code: string) {
+export function linkedRecords(code: string, nominal = false) {
 	const api = new API();
 	try {
 		const file = resolve('__linked__.js');
@@ -8813,12 +8919,14 @@ export function linkedRecords(code: string) {
 			project.program.getSyntacticDiagnostics().length
 		)
 			return [];
-		const { names, fields } = recordGraph(
+		const records = recordGraph(
 			[source],
 			project.checker,
 			undefined,
 			'linked'
 		).allocate();
+		const { names, fields } = records;
+		const casts = nominal ? records.nominal(source, () => false) : [];
 		// The linker keeps Closure annotations. Use each declaration's own
 		// layout so two unrelated return records can share a field spelling.
 		function annotate(type: Node, layout: RecordLayout) {
@@ -8862,11 +8970,13 @@ export function linkedRecords(code: string) {
 			n.forEachChild(docs);
 		}
 		if (names.size && code.includes('/**')) docs(source);
-		return Array.from(names, ([node, name]) => ({
-			start: node.getStart(source),
-			end: node.end,
-			name,
-		}));
+		return casts.concat(
+			Array.from(names, ([node, name]) => ({
+				start: node.getStart(source),
+				end: node.end,
+				name,
+			}))
+		);
 	} finally {
 		api.close();
 	}
