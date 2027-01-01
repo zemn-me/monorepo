@@ -2980,3 +2980,32 @@ test('named re-exports expose their target without exposing sibling helpers', as
 		'namespace'
 	);
 });
+
+test('named callbacks passed to closed helpers share layouts across direct and indirect calls', async () => {
+	const path = join(dir, 'named-callbacks.ts');
+	writeFileSync(
+		path,
+		`
+ function transform<T,U>(item:T,fn:(x:T)=>U){return fn(item)}
+ function increment(x:{localCount:number}){return {resultCount:x.localCount+1}}
+ const double=(x:{localCount:number})=>({resultCount:x.localCount*2});
+ const one=transform({localCount:4},increment);
+ const two=transform({localCount:6},double);
+ const three=increment({localCount:9});
+ function capture<T>(fn:T){return [fn]}
+ function dispatch<T,U>(item:T,fn:(x:T)=>U){return fn(item)}
+ function observed(row:{wireName:string}){return row.wireName}
+ const [external]=capture(observed);
+ export const result=[one.resultCount,two.resultCount,three.resultCount,dispatch({wireName:'internal'},observed)];
+ export { external };
+ `
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/named-callbacks.js'), 'utf8');
+	assert.doesNotMatch(js, /\.localCount|\.resultCount/);
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.deepEqual(mod.result, [5, 12, 10, 'internal']);
+	assert.equal(mod.external({ wireName: 'outside' }), 'outside');
+});

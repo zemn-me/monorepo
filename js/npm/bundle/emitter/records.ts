@@ -1059,6 +1059,9 @@ export function recordNames(
 			!(isPropertyAccessExpression(id.parent) && id.parent.name === id)
 	);
 	const targets = new Map<Identifier, Node>();
+	// Delay just the argument references until closed callback slots
+	// have been identified. A single unaccounted use still escapes.
+	const pendingCallbacks = new Map<Node, Node>();
 	// Batch TS7 lookups. Shadowed names never join solely by spelling.
 	for (let start = 0; start < references.length; start += 4096) {
 		const batch = references.slice(start, start + 4096);
@@ -1093,8 +1096,18 @@ export function recordNames(
 					functions.has(decl) &&
 					!callbacks.has(id) &&
 					!(isCallExpression(p) && p.expression === id)
-				)
-					exposed.add(decl);
+				) {
+					if (
+						remix &&
+						isCallExpression(p) &&
+						p.arguments.includes(id) &&
+						(isFunctionDeclaration(decl) ||
+							(isVariableDeclaration(decl) &&
+								decl.parent.flags & NodeFlags.Const))
+					)
+						pendingCallbacks.set(id, decl);
+					else exposed.add(decl);
+				}
 			}
 		}
 	}
@@ -1249,7 +1262,7 @@ export function recordNames(
 			forwarded.set(call, handler.result);
 		}
 	}
-	// An inline callback is closed only when we can enumerate every
+	// A callback is closed only when we can enumerate every
 	// caller of the receiving function and every use of its parameter.
 	// Store one merged signature per parameter, including its return.
 	const calledBindings = new Set<Node>();
@@ -1302,11 +1315,16 @@ export function recordNames(
 					continue;
 				if (!direct.has(param) || indirectUses.has(param)) continue;
 				if (list.some(c => forwarded.has(c))) continue;
-				const handlers = list.map(c => c.arguments[index]);
+				const args = list.map(c => c.arguments[index]);
+				const handlers = args.map(
+					arg =>
+						arg &&
+						(inline.has(arg) ? arg : pendingCallbacks.get(arg))
+				);
 				if (
 					!handlers.every(
 						(h): h is NonNullable<typeof h> =>
-							!!h && inline.has(h) && functions.has(h)
+							!!h && functions.has(h)
 					)
 				)
 					continue;
@@ -1319,6 +1337,7 @@ export function recordNames(
 					)
 				)
 					continue;
+				for (const arg of args) if (arg) pendingCallbacks.delete(arg);
 				for (const h of handlers) {
 					const handler = functions.get(h)!;
 					callbacks.add(h);
@@ -1328,6 +1347,7 @@ export function recordNames(
 				functions.set(param, merged);
 			}
 		}
+		for (const decl of pendingCallbacks.values()) exposed.add(decl);
 		for (const node of inline) if (!callbacks.has(node)) exposed.add(node);
 	}
 	const uses = new Map<Node, Group>();
