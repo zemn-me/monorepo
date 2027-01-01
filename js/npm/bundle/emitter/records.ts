@@ -1633,6 +1633,18 @@ export function recordNames(
 	): boolean {
 		if (!remix || visited.has(value)) return false;
 		visited.add(value);
+		if (isConditionalExpression(value)) {
+			// A shared declaration can appear in both arms. Keep cycle
+			// detection local to each path, and require a real callable.
+			const arms = [
+				unwrap(value.whenTrue),
+				unwrap(value.whenFalse),
+			].filter(arm => !placeholder(arm));
+			return (
+				arms.length > 0 &&
+				arms.every(arm => forwardedMethod(prop, arm, new Set(visited)))
+			);
+		}
 		if (isArrowFunction(value)) return true;
 		if (isFunctionExpression(value)) return !inspectsReceiver(value);
 		if (isCallExpression(value)) {

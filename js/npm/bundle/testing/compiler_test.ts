@@ -2891,3 +2891,30 @@ test('late callback writes check every assigned receiver and allow nullish reset
 		'{"externalCount":9}',
 	]);
 });
+
+test('conditional callbacks prove both branches, including nullable factories', async () => {
+	const path = join(dir, 'conditional-method.ts');
+	writeFileSync(
+		path,
+		`
+ function make(){return ()=>8}
+ function inspect(){return function(this:unknown){return JSON.stringify(this)}}
+ function pick(enable:boolean){
+   const local={calculate:enable?make():undefined, privateCount:3};
+   const observable={calculate:enable?make():inspect(), visibleCount:4};
+   return [(local.calculate?.()??0)+local.privateCount,observable.calculate()];
+ }
+ export const result=[pick(true),pick(false)];
+ `
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/conditional-method.js'), 'utf8');
+	assert.doesNotMatch(js, /privateCount/);
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.deepEqual(mod.result, [
+		[11, 8],
+		[3, '{"visibleCount":4}'],
+	]);
+});
