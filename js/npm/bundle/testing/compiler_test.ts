@@ -2443,3 +2443,29 @@ test('a union of arrays adopts the consumer layout in every producer', async () 
 	);
 	assert.deepEqual(mod.result, [[['empty', 0]], [['one', 1]]]);
 });
+
+test('a structural parameter shares names with its wider producer and honors public reads', async () => {
+	const path = join(dir, 'projection.ts');
+	writeFileSync(
+		path,
+		`
+ interface Surface { surfaceTexture:string; internalCount:number; a:number }
+ function render(surface:{surfaceTexture:string}) {return surface.surfaceTexture}
+ function display(surface:Surface){return [render(surface),surface.internalCount,surface.a]}
+ const surface:Surface={surfaceTexture:"tile",internalCount:17,a:5};
+ export const result=display(surface);
+ interface PublicSurface { publicTexture:string }
+ function stringify(input:{publicTexture:string}){return JSON.stringify(input)}
+ function publish(surface:PublicSurface){return stringify(surface)}
+ export const text=publish({publicTexture:'stone'});
+ `
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/projection.js'), 'utf8');
+	assert.doesNotMatch(js, /surfaceTexture|internalCount/);
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.deepEqual(mod.result, ['tile', 17, 5]);
+	assert.equal(mod.text, '{"publicTexture":"stone"}');
+});

@@ -273,7 +273,6 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 			isInterfaceDeclaration(owner.parent)
 		);
 	}
-	const nested = new Set<Field>();
 	const components = new Set<Identifier>();
 	function declare(shape: Node): void {
 		if (
@@ -336,7 +335,6 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 				};
 				declarations.set(m, f);
 				if (row) localRows.add(f);
-				if (inlineMember(shape)) nested.add(f);
 				keys.add(key);
 				fields.add(f);
 			}
@@ -953,7 +951,7 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 		return !!ds?.length && ds.every(d => d.resolve()?.parent === site);
 	}
 	const adopted = new Map<Type, Set<Type>>();
-	// A nested record may flow unchanged between two structurally
+	// A record may flow unchanged between two structurally
 	// compatible declarations. Both must use a single spelling, including
 	// when one of the consumers observes the key.
 	function singleMember(prop: TsSymbol) {
@@ -1027,7 +1025,7 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 				if (!site) continue;
 				const from = declarations.get(site);
 				if (from === dest) continue;
-				if (from && nested.has(from) && nested.has(dest)) {
+				if (from && !inferred.has(from)) {
 					link(from, dest);
 					continue;
 				}
