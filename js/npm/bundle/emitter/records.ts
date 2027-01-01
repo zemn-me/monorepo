@@ -3285,6 +3285,383 @@ export function recordGraph(
 	// An inline record belongs to this render. Other calls can supply a
 	// public record with the same type. Only specialize literal fields that
 	// neither the render function nor the comparator can observe here.
+	const inactiveArrows = new Map<ObjectLiteralExpression, Node>();
+	// A private provider can outlive every reader after the module graph
+	// is closed. Prove that each context read is confined to an unused
+	// function before considering any value to be write-only.
+	const inactiveRows = new Map<ObjectLiteralExpression, Node>();
+	function inactiveProvider(context: CallExpression) {
+		const decl = context.parent,
+			src = context.getSourceFile();
+		if (
+			!isVariableDeclaration(decl) ||
+			!isIdentifier(decl.name) ||
+			!(decl.parent.flags & NodeFlags.Const) ||
+			!isVariableStatement(decl.parent.parent) ||
+			decl.parent.parent.modifiers?.length ||
+			unsafe.has(src) ||
+			opaque.has(src) ||
+			!consumed?.get(src)?.size
+		)
+			return;
+		function binding(id: Identifier) {
+			const p = id.parent;
+			let sym = isShorthandPropertyAssignment(p)
+				? checker.getShorthandAssignmentValueSymbol(p)
+				: isExportSpecifier(p)
+					? checker.getExportSpecifierLocalTargetSymbol(p)
+					: checker.getSymbolAtLocation(id);
+			if (sym && sym.flags & SymbolFlags.Alias)
+				sym = checker.getAliasedSymbol(sym);
+			const ds = sym?.declarations
+				?.map(d => d.resolve())
+				.filter(
+					d =>
+						d &&
+						d.kind !== SyntaxKind.TypeAliasDeclaration &&
+						d.kind !== SyntaxKind.InterfaceDeclaration
+				);
+			return ds?.length === 1 ? ds[0] : undefined;
+		}
+		function only(name: Identifier, test: (id: Identifier) => boolean) {
+			const def = binding(name);
+			if (!def) return false;
+			for (const id of ids)
+				if (
+					id !== name &&
+					id.text === name.text &&
+					id.getSourceFile() === src &&
+					binding(id) === def &&
+					!test(id)
+				)
+					return false;
+			return true;
+		}
+		const checking = new Set<Node>();
+		function unused(n: Node): boolean {
+			let owner = n;
+			while (owner.parent && !isFunctionLikeDeclaration(owner))
+				owner = owner.parent;
+			const def = isArrowFunction(owner) ? owner.parent : owner;
+			if (checking.has(def) || consumed?.selections.get(src)?.size)
+				return false;
+			if (
+				isFunctionDeclaration(def) &&
+				def.modifiers?.some(m => m.kind === SyntaxKind.DefaultKeyword)
+			)
+				return false;
+			let name: Identifier;
+			if (isFunctionDeclaration(def) && def.name && def.parent === src)
+				name = def.name;
+			else if (
+				isVariableDeclaration(def) &&
+				isIdentifier(def.name) &&
+				def.initializer === owner &&
+				def.parent.flags & NodeFlags.Const &&
+				def.parent.parent.parent === src
+			)
+				name = def.name;
+			else return false;
+			if (
+				consumed?.get(src)?.has(name.text) ||
+				routeExport(name.text, checker, def)
+			)
+				return false;
+			checking.add(def);
+			const ok = only(
+				name,
+				ref =>
+					isCallExpression(ref.parent) &&
+					ref.parent.expression === ref &&
+					unused(ref)
+			);
+			checking.delete(def);
+			return ok;
+		}
+		const values: Node[] = [];
+		if (
+			!only(decl.name, id => {
+				const use = id.parent;
+				if (
+					isCallExpression(use) &&
+					hookCalls.get(use) === 'useContext' &&
+					use.arguments[0] === id
+				)
+					return unused(use);
+				if (
+					!isPropertyAccessExpression(use) ||
+					use.expression !== id ||
+					use.name.text !== 'Provider'
+				)
+					return false;
+				const tag = use.parent;
+				if (isJsxClosingElement(tag)) return true;
+				if (
+					!(
+						isJsxOpeningElement(tag) || isJsxSelfClosingElement(tag)
+					) ||
+					tag.tagName !== use ||
+					tag.attributes.properties.length !== 1 ||
+					!consumed?.returnedElement(
+						isJsxOpeningElement(tag) ? tag.parent : tag
+					)
+				)
+					return false;
+				const attr = tag.attributes.properties[0]!;
+				if (
+					!isJsxAttribute(attr) ||
+					!isIdentifier(attr.name) ||
+					attr.name.text !== 'value' ||
+					!attr.initializer ||
+					!isJsxExpression(attr.initializer) ||
+					!attr.initializer.expression
+				)
+					return false;
+				// A direct component call can expose the React element and
+				// therefore its props. Require a statically imported JSX tag.
+				const ret = receiverOf(
+					isJsxOpeningElement(tag) ? tag.parent : tag
+				).parent;
+				if (!isReturnStatement(ret) || !isBlock(ret.parent))
+					return false;
+				const owner = ret.parent.parent;
+				if (
+					!isFunctionDeclaration(owner) ||
+					!owner.name ||
+					owner.parent !== src ||
+					!consumed?.get(src)?.has(owner.name.text) ||
+					consumed.selections.get(src)?.size
+				)
+					return false;
+				for (const ref of ids) {
+					if (
+						ref === owner.name ||
+						ref.text !== owner.name.text ||
+						binding(ref) !== owner
+					)
+						continue;
+					const p = ref.parent;
+					if (isImportSpecifier(p) && !p.propertyName) continue;
+					if (
+						!(
+							(isJsxOpeningElement(p) ||
+								isJsxClosingElement(p) ||
+								isJsxSelfClosingElement(p)) &&
+							p.tagName === ref
+						)
+					)
+						return false;
+				}
+				values.push(attr.initializer.expression);
+				return true;
+			})
+		)
+			return;
+		for (const source of values) {
+			let root = source;
+			if (isIdentifier(root)) {
+				const d = binding(root);
+				if (
+					!d ||
+					d.getSourceFile() !== src ||
+					!isVariableDeclaration(d) ||
+					!isIdentifier(d.name) ||
+					!d.initializer ||
+					!(d.parent.flags & NodeFlags.Const) ||
+					!isVariableStatement(d.parent.parent) ||
+					d.parent.parent.modifiers?.length ||
+					!only(d.name, n => n === source)
+				)
+					continue;
+				root = d.initializer;
+			}
+			// Evaluate only the flow through expression-bodied local wrappers.
+			// An opaque function, property read, spread or recursion aborts
+			// the proof. No user code is run. A closure captures its own
+			// bindings, so a second application never inherits the first.
+			type Closure = { fn: Node; env: Map<Node, Values> };
+			type Values = (Closure | null)[];
+			const rows = new Map<ObjectLiteralExpression, Node>();
+			let budget = 256;
+			function invoke(
+				fn: Closure,
+				args: Values[],
+				site: Node
+			): Values | undefined {
+				const f = fn.fn;
+				if (
+					--budget < 0 ||
+					!(isArrowFunction(f) || isFunctionDeclaration(f)) ||
+					!f.body ||
+					f.asteriskToken ||
+					f.modifiers?.some(
+						m => m.kind !== SyntaxKind.ExportKeyword
+					) ||
+					unsafe.has(f.getSourceFile())
+				)
+					return;
+				const env = new Map(fn.env);
+				for (const [i, param] of f.parameters.entries()) {
+					if (
+						!isIdentifier(param.name) ||
+						param.initializer ||
+						param.dotDotDotToken
+					)
+						return;
+					env.set(param, args[i] ?? [null]);
+				}
+				if (!isBlock(f.body)) return evaluate(f.body, env);
+				const last = f.body.statements.at(-1);
+				if (!last || !isReturnStatement(last) || !last.expression)
+					return;
+				const row = last.expression;
+				if (
+					isObjectLiteralExpression(row) &&
+					isFunctionDeclaration(f) &&
+					f.parent === src &&
+					f.name &&
+					f.getSourceFile() === src &&
+					!f.modifiers?.length &&
+					site.getSourceFile() === src &&
+					site.getStart(src) >= root.getStart(src) &&
+					site.end <= root.end &&
+					only(
+						f.name,
+						id =>
+							id.parent === site &&
+							isCallExpression(site) &&
+							site.expression === id
+					) &&
+					slots.has(row) &&
+					row.properties.every(
+						p =>
+							(isMethodDeclaration(p) ||
+								isGetAccessorDeclaration(p)) &&
+							!inspectsReceiver(p)
+					)
+				) {
+					rows.set(row, f);
+					if (
+						isArrowFunction(site.parent) &&
+						site.parent.body === site
+					)
+						inactiveArrows.set(row, site.parent);
+					return [null];
+				}
+				if (f.body.statements.length !== 1) return;
+				return evaluate(row, env);
+			}
+			function evaluate(
+				n: Node,
+				env: Map<Node, Values>
+			): Values | undefined {
+				if (--budget < 0) return;
+				if (isArrowFunction(n)) return [{ fn: n, env }];
+				if (
+					n.kind === SyntaxKind.NullKeyword ||
+					isStringLiteral(n) ||
+					isNumericLiteral(n)
+				)
+					return [null];
+				if (isIdentifier(n)) {
+					const d = binding(n);
+					// Globals may have merged declarations. Retain them as opaque
+					// inputs. Invoking an opaque value always aborts the proof.
+					if (!d || d.getSourceFile().isDeclarationFile)
+						return [null];
+					if (env.has(d)) return env.get(d);
+					if (isFunctionDeclaration(d))
+						return [{ fn: d, env: new Map() }];
+					if (
+						isVariableDeclaration(d) &&
+						d.initializer &&
+						d.parent.flags & NodeFlags.Const &&
+						d.parent.parent.parent === d.getSourceFile()
+					)
+						return evaluate(d.initializer, new Map());
+					if (
+						d.getSourceFile() !== src ||
+						!isBindingElement(d) ||
+						!isArrayBindingPattern(d.parent) ||
+						d.parent.elements[0] !== d ||
+						d.initializer ||
+						d.dotDotDotToken
+					)
+						return;
+					const state = d.parent.parent,
+						set = d.parent.elements[1];
+					if (
+						!isVariableDeclaration(state) ||
+						!(state.parent.flags & NodeFlags.Const) ||
+						!state.initializer ||
+						!isCallExpression(state.initializer) ||
+						hookCalls.get(state.initializer) !== 'useState' ||
+						!set ||
+						!isBindingElement(set) ||
+						!set.name ||
+						!isIdentifier(set.name) ||
+						set.initializer ||
+						set.dotDotDotToken
+					)
+						return;
+					const pending = [state.initializer];
+					if (
+						!only(set.name, id => {
+							if (
+								!isCallExpression(id.parent) ||
+								id.parent.expression !== id
+							)
+								return false;
+							pending.push(id.parent);
+							return true;
+						})
+					)
+						return;
+					const out: Values = [];
+					for (const call of pending) {
+						const cb = call.arguments[0];
+						if (
+							!cb ||
+							call.arguments.length !== 1 ||
+							!isArrowFunction(cb) ||
+							cb.parameters.length
+						)
+							return;
+						const vals = invoke(
+							{ fn: cb, env: new Map() },
+							[],
+							call
+						);
+						if (!vals) return;
+						out.push(...vals);
+					}
+					return out;
+				}
+				if (!isCallExpression(n) || !isIdentifier(n.expression)) return;
+				const fns = evaluate(n.expression, env);
+				if (!fns) return;
+				const args: Values[] = [];
+				for (const arg of n.arguments) {
+					const input = evaluate(arg, env);
+					if (!input) return;
+					args.push(input);
+				}
+				const out: Values = [];
+				for (const fn of fns) {
+					if (!fn) return;
+					const vals = invoke(fn, args, n);
+					if (!vals) return;
+					out.push(...vals);
+				}
+				return out;
+			}
+			if (evaluate(root, new Map()))
+				for (const [row, fn] of rows) inactiveRows.set(row, fn);
+		}
+	}
+	if (remix)
+		for (const [call, hook] of hookCalls)
+			if (hook === 'createContext') inactiveProvider(call);
 	const unreadRows = new Map<ObjectLiteralExpression, Set<string>>();
 	// React Hook Form retains default/reset values verbatim, but
 	// standardSchemaResolver returns the parsed data. Zod object schemas
@@ -7533,6 +7910,56 @@ export function recordGraph(
 			}
 		}
 		const resultNames = new Map<Group, Map<string, string>>();
+		const wrapperSlots = new Map<Node, Group>();
+		for (const [row, fn] of inactiveRows) {
+			const output = functions.get(fn)?.result;
+			if (
+				!output ||
+				!row.properties.every(
+					p =>
+						(isMethodDeclaration(p) ||
+							isGetAccessorDeclaration(p)) &&
+						isIdentifier(p.name) &&
+						!fixed?.has(p.name) &&
+						!names.has(p.name)
+				)
+			)
+				continue;
+			const occupied = new Set<string>();
+			for (const p of row.properties)
+				if (
+					(isMethodDeclaration(p) || isGetAccessorDeclaration(p)) &&
+					isIdentifier(p.name)
+				)
+					occupied.add(p.name.text);
+			const edits = new Map<string, string>();
+			for (const p of row.properties) {
+				if (
+					!(isMethodDeclaration(p) || isGetAccessorDeclaration(p)) ||
+					!isIdentifier(p.name) ||
+					p.name.text in Object.prototype ||
+					p.name.text === 'then'
+				)
+					continue;
+				const short = shorterName(
+					p.name.text,
+					occupied,
+					[p.name],
+					true
+				);
+				if (!short) continue;
+				names.set(p.name, short);
+				occupied.add(short);
+				edits.set(p.name.text, short);
+			}
+			resultNames.set(output, edits);
+			const arrow = inactiveArrows.get(row);
+			if (arrow) {
+				const slot = new Group();
+				wrapperSlots.set(arrow, slot);
+				resultNames.set(slot, edits);
+			}
+		}
 		for (const [obj, used] of unreadRows) {
 			const result = formResults.get(obj);
 			const edits = new Map<string, string>();
@@ -7643,7 +8070,7 @@ export function recordGraph(
 			names,
 			fields: (node: Node) =>
 				describe(
-					slots.get(node),
+					wrapperSlots.get(node) ?? slots.get(node),
 					node.kind === SyntaxKind.Parameter
 						? functions.get(node)
 						: undefined

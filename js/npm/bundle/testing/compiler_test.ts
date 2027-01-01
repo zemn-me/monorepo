@@ -9989,6 +9989,7 @@ export function service(prefix:string){
 			`
 import {service} from './service.js';
 type Reader=ReturnType<typeof service>;
+type Entry=Awaited<ReturnType<Reader["loadEntry"]>>;
 function inspect(api:Reader){return [api.loadSummary(),api.loadEntry("k")]}
 function run(state:{readonly reader?:Reader}){
  const identity=()=>state.reader??"";
@@ -10635,5 +10636,234 @@ export function display(t:Message|string|number){
 		const js = readFileSync(join(dir, 'modules/arms.js'), 'utf8');
 		if (serialized) assert.match(js, /privateCaption:/, js);
 		else assert.doesNotMatch(js, /privateCaption/, js);
+	}
+});
+test('unobserved context values can carry private method tables through local closures', async () => {
+	const app = join(dir, 'provider.tsx'),
+		root = join(dir, 'app.tsx'),
+		types = join(dir, 'ui.d.ts'),
+		cfg = join(dir, 'cfg.json');
+	writeFileSync(
+		cfg,
+		JSON.stringify({
+			compilerOptions: {
+				module: 'preserve',
+				jsx: 'react-jsx',
+				types: [],
+			},
+		})
+	);
+	writeFileSync(
+		types,
+		`declare module "react"{
+ export function createContext(x:unknown):{Provider:any};export function useContext(c:unknown):any;export function useState(x:()=>any):[any,(f:()=>any)=>void];
+ }
+ declare module "react/jsx-runtime"{ export const jsx:any }
+ declare function send(v:unknown):void;`
+	);
+	for (const mode of [
+		'local',
+		'read',
+		'escape',
+		'custom',
+		'setter',
+		'consumer',
+		'direct',
+	]) {
+		writeFileSync(
+			app,
+			`
+ import {createContext,useContext,useState} from "react";
+ const C=createContext(null);
+ const wrap=(v:any)=>(use:any)=>use(v);
+ const run=(o:any,cb:any)=>o((v:any)=>wrap(cb(v)));
+ function table(x:any){return {readValue(){return x},get currentSize(){return 2}}}
+ export const current=()=>useContext(C);
+ export function consumer(){return current()}
+ export function Provider(){
+ const [state,set]=useState(()=>wrap(1));
+ set(()=>wrap(localStorage));
+ ${mode === 'setter' ? 'send(set);' : ''}
+ const payload=run(state,(v:any)=>table(v));
+ ${mode === 'escape' ? 'send(payload);' : ''}
+ return (<C.Provider value={payload}>{null}</C.Provider>);
+ }
+ ${mode === 'custom' ? 'send(C);' : ''}
+ `
+		);
+		writeFileSync(
+			root,
+			'import {Provider' +
+				(mode === 'read'
+					? ',current'
+					: mode === 'consumer'
+						? ',consumer'
+						: '') +
+				"} from './provider.js';export const result=" +
+				(mode === 'direct' ? 'Provider();' : '<Provider/>;') +
+				(mode === 'read'
+					? 'send(current());'
+					: mode === 'consumer'
+						? 'send(consumer());'
+						: '')
+		);
+		await compile([app, root, types], cfg, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/provider.js'), 'utf8');
+		if (mode === 'local')
+			assert.doesNotMatch(js, /readValue|currentSize/, js);
+		else assert.match(js, /readValue\(/, js);
+	}
+});
+test('optional intersection fields reserve the base and extra input keys across direct copies', async () => {
+	const f = join(dir, 'extra.ts');
+	for (const mode of ['local', 'observe', 'unknown', 'alias']) {
+		writeFileSync(
+			f,
+			`
+ type Point={x:number;y:number;z:number;a:number};
+ function receive(p:Point & { extraLayer?:boolean;ambientSource?:boolean }){
+ ${mode === 'observe' ? 'JSON.stringify(p);' : ''}
+ return [p.a,p.extraLayer??false,p.ambientSource??false]
+ }
+ function emit(p:Point & { extraLayer?:boolean;ambientSource?:boolean }){
+ const other={...p};return receive(other)
+ }
+ const point={x:1,y:2,z:3,a:7};
+ const layer={...point,extraLayer:true};
+ export const result=[emit(layer),emit({...point,ambientSource:true}),emit(point)];
+ ${mode === 'unknown' ? 'export const raw=(s:string)=>emit(JSON.parse(s))' : ''}
+ ${mode === 'alias' ? 'export const debug=()=>JSON.stringify(layer)' : ''}
+ `
+		);
+		await compile([f], config, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/extra.js'), 'utf8');
+		if (mode === 'local')
+			assert.doesNotMatch(
+				js,
+				/\.extraLayer|\.ambientSource|extraLayer: true|ambientSource: true/,
+				js
+			);
+		else assert.match(js, /extraLayer: true/, mode + js);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.deepEqual(mod.result, [
+			[7, true, false],
+			[7, false, true],
+			[7, false, false],
+		]);
+	}
+});
+test('private imperative callback results only use the local layout for verified calls', async () => {
+	const app = join(dir, 'pick.tsx'),
+		types = join(dir, 'rs.d.ts'),
+		cfg = join(dir, 'cfg.json');
+	writeFileSync(
+		cfg,
+		JSON.stringify({
+			compilerOptions: {
+				module: 'preserve',
+				jsx: 'react-jsx',
+				types: [],
+			},
+		})
+	);
+	writeFileSync(
+		types,
+		`declare module "react"{
+ export function useRef<T>(v:null):{current:T|null};
+ export function useImperativeHandle<T>(ref:{current:T|null},create:()=>T,deps:unknown[]):void;
+ }
+ declare module "react/jsx-runtime"{ export const jsx:any }
+ declare function send(x:unknown):void;`
+	);
+	for (const mode of [
+		'local',
+		'read',
+		'escape',
+		'alternate',
+		'expose',
+		'dynamic',
+	]) {
+		writeFileSync(
+			app,
+			`
+ import {useImperativeHandle,useRef} from 'react';
+ interface Hit{featureCaption:string}
+ type PickItem=(p:boolean)=>Hit|undefined;
+ function Layer({pick}:{pick:{current:PickItem|null}}){
+  const point:Hit={featureCaption:'ok'};
+  useImperativeHandle(pick,()=>p=>p?point:undefined,[point]);
+  ${mode === 'expose' ? 'send(pick)' : ''}
+  return null;
+ }
+ export function View(){
+  const value=useRef<PickItem>(null);
+  const lookup:PickItem=p=>value.current?.(p);
+  const row=lookup(true);
+  if(row) send(row.featureCaption);
+  ${mode === 'read' ? 'send(row)' : mode === 'escape' ? 'send(value)' : mode === 'alternate' ? 'value.current=JSON.parse("null")' : mode === 'dynamic' ? 'send(Layer)' : ''}
+  return <Layer pick={value}/>;
+ }
+ `
+		);
+		await compile([app, types], cfg, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/pick.js'), 'utf8');
+		if (mode === 'local')
+			assert.doesNotMatch(
+				js,
+				/featureCaption: 'ok'|\.featureCaption/,
+				js
+			);
+		else assert.match(js, /featureCaption: 'ok'/, mode + js);
+	}
+});
+test('generic wrapper chains keep projection keys local only when bodies and final selectors are visible', async () => {
+	const file = join(dir, 'pipeline.ts');
+	for (const mode of [
+		'closed',
+		'whole',
+		'serialize',
+		'wrapper',
+		'collision',
+		'extra',
+		'return',
+	]) {
+		writeFileSync(
+			file,
+			`
+ function keep<T>(x:T){${mode === 'wrapper' ? 'JSON.stringify(x);' : ''}return x}
+ function* apply<T,R>(items:Iterable<T>,fn:(v:T)=>R){for(const v of items)yield fn(v)}
+ class Chain<T>{
+  constructor(readonly value:Iterable<T>){}
+  map<U>(f:(v:T)=>U){${mode === 'serialize' ? 'JSON.stringify(this.value);' : ''}return new Chain(apply(this.value,f))}
+  sort(compare:(x:T,y:T)=>number){return new Chain([...this.value].sort(compare))}
+ }
+ const rows=[{a:2},{a:1}];
+ declare function untrusted():Chain<{a:number}>;
+ function run(){return ${mode === 'foreign' ? 'untrusted()' : 'new Chain(rows)'}.map(base=>{
+ const extraLabel=base.a;
+ const row={...base,extraLabel,longTotal:base.a+1,...(${mode === 'collision' ? '({z:3,longTotal:4} as {z:number,longTotal?:number})' : '{z:3}'})};
+ ${mode === 'extra' ? 'send(row);' : ''}
+ return keep(row)
+ }).sort((a,b)=>a.longTotal-b.longTotal)${mode === 'return' ? '' : '.map(row=>' + (mode === 'whole' ? 'JSON.stringify(row)' : 'row.extraLabel+row.a') + ')'}.value}
+ export const result=[...run()]
+ declare function send(v:unknown):void;
+ `
+		);
+		await compile([file], config, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/pipeline.js'), 'utf8');
+		if (mode === 'closed') {
+			assert.doesNotMatch(
+				js,
+				/\.longTotal|\.extraLabel|longTotal: base/,
+				js
+			);
+			const mod = await import(
+				'data:text/javascript;base64,' +
+					Buffer.from(js).toString('base64')
+			);
+			assert.deepEqual(mod.result, [2, 4]);
+		} else assert.match(js, /longTotal: base/, mode + js);
 	}
 });

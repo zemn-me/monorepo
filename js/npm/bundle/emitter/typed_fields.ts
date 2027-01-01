@@ -13,8 +13,10 @@ import {
 	isClassDeclaration,
 	isClassExpression,
 	isConditionalExpression,
+	isConstructorDeclaration,
 	isElementAccessExpression,
 	isExportDeclaration,
+	isExpressionStatement,
 	isForInStatement,
 	isForOfStatement,
 	isFunctionDeclaration,
@@ -65,6 +67,7 @@ import {
 	isVariableDeclaration,
 	isVariableDeclarationList,
 	isVariableStatement,
+	isYieldExpression,
 	type Node,
 	NodeFlags,
 	type ObjectLiteralExpression,
@@ -1156,6 +1159,21 @@ export function typedFields(
 				candidateNames.add(setter.name.text);
 		}
 		const row = isTypeLiteralNode(shape) && localRow(shape);
+		const extension =
+			isTypeLiteralNode(shape) &&
+			isIntersectionTypeNode(shape.parent) &&
+			shape.parent.types.length === 2 &&
+			shape.parent.types.some(
+				t =>
+					isTypeReferenceNode(t) &&
+					isObjectType(checker.getTypeAtLocation(t))
+			) &&
+			shape.members.every(
+				p =>
+					isPropertySignatureDeclaration(p) &&
+					p.postfixToken &&
+					isIdentifier(p.name)
+			);
 		const tuplePart =
 			isTypeLiteralNode(shape) &&
 			isIntersectionTypeNode(shape.parent) &&
@@ -1166,6 +1184,7 @@ export function typedFields(
 		if (
 			row ||
 			(variantFields.has(shape) && isTypeLiteralNode(shape)) ||
+			extension ||
 			tuplePart ||
 			isInterfaceDeclaration(shape) ||
 			(isTypeLiteralNode(shape) &&
@@ -1211,7 +1230,9 @@ export function typedFields(
 						: shape
 			);
 			owners.add(owner);
-			if (tuplePart) {
+			if (tuplePart || extension) {
+				if (extension)
+					owners.add(checker.getTypeAtLocation(shape.parent));
 				const tuple = checker.getTypeAtLocation(shape.parent);
 				for (const p of checker.getPropertiesOfType(tuple))
 					occupied.add(p.name);
@@ -2872,6 +2893,425 @@ export function typedFields(
 		}
 		connect(checker.getTypeAtLocation(row));
 	}
+	// A callback can extend an anonymous element and send it through
+	// generic iterator adapters. Check the implementations as well as the
+	// inferred types. Only admit local, expression-only forwarding and a
+	// terminal projection whose parameters have direct field reads.
+	function wrappedProjection(row: ObjectLiteralExpression) {
+		const decl = row.parent;
+		if (
+			!isVariableDeclaration(decl) ||
+			decl.type ||
+			!isIdentifier(decl.name) ||
+			!(decl.parent.flags & NodeFlags.Const) ||
+			!isVariableStatement(decl.parent.parent)
+		)
+			return;
+		const block = decl.parent.parent.parent;
+		if (
+			!isBlock(block) ||
+			!isArrowFunction(block.parent) ||
+			block.parent.body !== block ||
+			block.parent.type ||
+			block.parent.modifiers?.length
+		)
+			return;
+		const start = block.parent.parent;
+		if (
+			!isCallExpression(start) ||
+			!isPropertyAccessExpression(start.expression) ||
+			start.arguments.length !== 1 ||
+			start.arguments[0] !== block.parent
+		)
+			return;
+		const first = checker
+			.getResolvedSignature(start)
+			.declaration?.resolve();
+		if (
+			!first ||
+			!isMethodDeclaration(first) ||
+			!isClassDeclaration(first.parent) ||
+			!local.has(first.getSourceFile()) ||
+			!first.body
+		)
+			return;
+		const container = first.parent;
+		const props = new Set<string>();
+		const fieldsToKeep = new Set<string>();
+		for (const prop of row.properties) {
+			if (isSpreadAssignment(prop)) {
+				const base = checker.getTypeAtLocation(prop.expression);
+				if (
+					!isObjectType(base) ||
+					checker.getIndexInfosOfType(base).length
+				)
+					return;
+				for (const key of checker.getPropertiesOfType(base))
+					fieldsToKeep.add(key.name);
+				continue;
+			}
+			if (
+				!(
+					isShorthandPropertyAssignment(prop) ||
+					isPropertyAssignment(prop)
+				) ||
+				!isIdentifier(prop.name) ||
+				declarations.has(prop) ||
+				props.has(prop.name.text) ||
+				prop.name.text in Object.prototype
+			)
+				return;
+			if (
+				isPropertyAssignment(prop) &&
+				(isArrowFunction(prop.initializer) ||
+					isFunctionExpression(prop.initializer) ||
+					isClassExpression(prop.initializer))
+			)
+				return;
+			props.add(prop.name.text);
+		}
+		if (!props.size || [...props].some(k => fieldsToKeep.has(k))) return;
+		const checked = new Set<Node>();
+		let remaining = 128;
+		function forward(fn: Node): boolean {
+			if (checked.has(fn)) return true;
+			if (
+				--remaining < 0 ||
+				!local.has(fn.getSourceFile()) ||
+				!(
+					isMethodDeclaration(fn) ||
+					isFunctionDeclaration(fn) ||
+					isArrowFunction(fn)
+				) ||
+				!fn.body ||
+				fn.modifiers?.some(m => m.kind !== SyntaxKind.ExportKeyword) ||
+				fn.parameters.some(
+					p =>
+						p.initializer ||
+						!isIdentifier(p.name) ||
+						p.dotDotDotToken
+				)
+			)
+				return false;
+			checked.add(fn);
+			function safe(n: Node): boolean {
+				if (isBlock(n))
+					return n.statements.length === 1 && safe(n.statements[0]!);
+				if (isReturnStatement(n))
+					return !!n.expression && safe(n.expression);
+				if (isArrowFunction(n)) return forward(n);
+				if (isIdentifier(n)) {
+					if (n.text === 'eval' || n.text === 'arguments')
+						return false;
+					const d = single(n);
+					if (d && isParameterDeclaration(d))
+						return checked.has(d.parent);
+					if (
+						d &&
+						isVariableDeclaration(d) &&
+						isVariableDeclarationList(d.parent) &&
+						isForOfStatement(d.parent.parent)
+					)
+						return true;
+					// Never forward an unverified callback into an adapter.
+					return !checker.getSignaturesOfType(
+						checker.getTypeAtLocation(n),
+						SignatureKind.Call
+					).length;
+				}
+				if (
+					n.kind === SyntaxKind.ThisKeyword ||
+					n.kind === SyntaxKind.NullKeyword
+				)
+					return true;
+				if (isForOfStatement(n))
+					return (
+						isVariableDeclarationList(n.initializer) &&
+						n.initializer.declarations.every(
+							d => isIdentifier(d.name) && !d.initializer
+						) &&
+						safe(n.expression) &&
+						safe(n.statement)
+					);
+				if (isExpressionStatement(n) || isYieldExpression(n))
+					return !!n.expression && safe(n.expression);
+				if (isArrayLiteralExpression(n)) return n.elements.every(safe);
+				if (isSpreadElement(n)) return safe(n.expression);
+				if (isPropertyAccessExpression(n)) {
+					const d = single(n.name);
+					return (
+						!!d &&
+						isParameterDeclaration(d) &&
+						isParameterPropertyDeclaration(d, d.parent) &&
+						safe(n.expression)
+					);
+				}
+				if (isNewExpression(n)) {
+					const box = single(n.expression);
+					if (
+						!box ||
+						!isClassDeclaration(box) ||
+						!local.has(box.getSourceFile()) ||
+						n.arguments?.length !== 1 ||
+						!safe(n.arguments[0]!)
+					)
+						return false;
+					if (
+						box.members.some(
+							m =>
+								!isMethodDeclaration(m) &&
+								m.kind !== SyntaxKind.Constructor
+						)
+					)
+						return false;
+					const ctor = checker
+						.getResolvedSignature(n)
+						.declaration?.resolve();
+					return (
+						!!ctor &&
+						isConstructorDeclaration(ctor) &&
+						local.has(ctor.getSourceFile()) &&
+						ctor.parameters.length === 1 &&
+						isParameterPropertyDeclaration(
+							ctor.parameters[0]!,
+							ctor
+						) &&
+						!ctor.parameters[0]!.initializer &&
+						ctor.body?.statements.length === 0 &&
+						isClassDeclaration(ctor.parent) &&
+						ctor.parent.members.every(
+							m => m === ctor || isMethodDeclaration(m)
+						) &&
+						!ctor.parent.heritageClauses?.length
+					);
+				}
+				if (
+					!isCallExpression(n) ||
+					n.arguments.some(isSpreadElement) ||
+					!n.arguments.every(safe)
+				)
+					return false;
+				const fn = checker
+					.getResolvedSignature(n)
+					.declaration?.resolve();
+				if (!fn) return false;
+				const callee = n.expression;
+				if (isIdentifier(callee)) {
+					const d = single(callee);
+					if (d && isParameterDeclaration(d))
+						return checked.has(d.parent);
+				} else if (isPropertyAccessExpression(callee)) {
+					if (
+						isArrayLiteralExpression(callee.expression) &&
+						callee.name.text === 'sort' &&
+						fn.getSourceFile().isDeclarationFile
+					)
+						return safe(callee.expression);
+					if (isMethodDeclaration(fn)) {
+						if (
+							fn.parent !== container ||
+							callee.expression.kind !== SyntaxKind.ThisKeyword
+						)
+							return false;
+					} else if (
+						!isIdentifier(callee.expression) ||
+						single(callee.expression)?.kind !==
+							SyntaxKind.NamespaceImport
+					)
+						return false;
+				} else return false;
+				return forward(fn);
+			}
+			return safe(fn.body);
+		}
+		// Reusing a method name does not imply it maps each element. The
+		// final projection must replace its input by the selector result.
+		let receiver: Node = start.expression.expression;
+		while (
+			isCallExpression(receiver) &&
+			isPropertyAccessExpression(receiver.expression)
+		) {
+			const d = checker
+				.getResolvedSignature(receiver)
+				.declaration?.resolve();
+			if (
+				!d ||
+				!isMethodDeclaration(d) ||
+				d.parent !== container ||
+				!forward(d)
+			)
+				return;
+			receiver = receiver.expression.expression;
+		}
+		if (isNewExpression(receiver)) {
+			if (single(receiver.expression) !== container) return;
+		} else if (
+			isCallExpression(receiver) &&
+			isIdentifier(receiver.expression)
+		) {
+			const init = checker
+				.getResolvedSignature(receiver)
+				.declaration?.resolve();
+			if (
+				!init ||
+				!isFunctionDeclaration(init) ||
+				!init.body ||
+				!forward(init)
+			)
+				return;
+			const ret = init.body.statements[0];
+			if (
+				!ret ||
+				!isReturnStatement(ret) ||
+				!ret.expression ||
+				!isNewExpression(ret.expression) ||
+				single(ret.expression.expression) !== container
+			)
+				return;
+		} else return;
+		if (!forward(first) || first.body.statements.length !== 1) return;
+		const ret = first.body.statements[0]!;
+		if (
+			!isReturnStatement(ret) ||
+			!ret.expression ||
+			!isNewExpression(ret.expression) ||
+			single(ret.expression.expression) !== container
+		)
+			return;
+		const step = ret.expression.arguments?.[0],
+			selector = first.parameters.at(-1);
+		if (
+			!step ||
+			!isCallExpression(step) ||
+			step.arguments.length !== 2 ||
+			!selector ||
+			single(step.arguments[1]!) !== selector
+		)
+			return;
+		const mapper = checker
+			.getResolvedSignature(step)
+			.declaration?.resolve();
+		if (
+			!mapper ||
+			!isFunctionDeclaration(mapper) ||
+			!mapper.asteriskToken ||
+			mapper.parameters.length !== 2 ||
+			!mapper.body
+		)
+			return;
+		const loop = mapper.body.statements[0];
+		if (
+			!loop ||
+			!isForOfStatement(loop) ||
+			single(loop.expression) !== mapper.parameters[0] ||
+			!isVariableDeclarationList(loop.initializer)
+		)
+			return;
+		const stmt = loop.statement;
+		if (
+			!isExpressionStatement(stmt) ||
+			!isYieldExpression(stmt.expression) ||
+			stmt.expression.asteriskToken
+		)
+			return;
+		const replace = stmt.expression.expression;
+		if (
+			!replace ||
+			!isCallExpression(replace) ||
+			single(replace.expression) !== mapper.parameters[1] ||
+			replace.arguments.length !== 1 ||
+			single(replace.arguments[0]!) !== loop.initializer.declarations[0]
+		)
+			return;
+		let returned = false;
+		if (
+			!onlyUses(decl.name, id => {
+				const p = id.parent;
+				if (isPropertyAccessExpression(p) && p.expression === id)
+					return true;
+				if (
+					!isCallExpression(p) ||
+					p.arguments.length !== 1 ||
+					p.arguments[0] !== id ||
+					!isIdentifier(p.expression) ||
+					!isReturnStatement(p.parent) ||
+					p.parent.parent !== block
+				)
+					return false;
+				const f = checker
+					.getResolvedSignature(p)
+					.declaration?.resolve();
+				if (!f || !forward(f)) return false;
+				returned = true;
+				return true;
+			}) ||
+			!returned
+		)
+			return;
+		let current: Node = start;
+		for (;;) {
+			const access: Node = current.parent;
+			if (
+				!isPropertyAccessExpression(access) ||
+				access.expression !== current ||
+				!isCallExpression(access.parent) ||
+				access.parent.expression !== access
+			)
+				return;
+			const call = access.parent,
+				method = checker
+					.getResolvedSignature(call)
+					.declaration?.resolve();
+			if (
+				!method ||
+				!isMethodDeclaration(method) ||
+				method.parent !== container ||
+				!forward(method)
+			)
+				return;
+			for (const arg of call.arguments) {
+				if (
+					!isArrowFunction(arg) ||
+					arg.modifiers?.length ||
+					!arg.parameters.length
+				)
+					return;
+				for (const p of arg.parameters) {
+					if (
+						!isIdentifier(p.name) ||
+						p.type ||
+						p.initializer ||
+						p.dotDotDotToken ||
+						!onlyUses(p.name, n => {
+							const use = n.parent;
+							if (
+								!isPropertyAccessExpression(use) ||
+								use.expression !== n ||
+								(isCallExpression(use.parent) &&
+									use.parent.expression === use)
+							)
+								return false;
+							if (!props.has(use.name.text))
+								fieldsToKeep.add(use.name.text);
+							return true;
+						})
+					)
+						return;
+				}
+			}
+			if (method === first && call.arguments.length === 1) break;
+			current = call;
+		}
+		seed([row]);
+		for (const p of row.properties) {
+			const f = declarations.get(p);
+			if (!f) continue;
+			mapped.add(f);
+			for (const key of fieldsToKeep) f.occupied.add(key);
+		}
+		connect(checker.getTypeAtLocation(row));
+	}
+	for (const copy of copies) wrappedProjection(copy);
 	for (const copy of copies) mappedFields(copy);
 
 	// Connect uncontextualized declarations to the consuming type.
@@ -3339,11 +3779,143 @@ export function typedFields(
 	const calledFactoryFields = new Map<Node, Node>();
 	const seen = new Set<Type>();
 
+	// Pair an imperative callback factory with the only JSX caller.
+	// A ref read is private only when its current slot is invoked directly.
+	// The returned record still follows ordinary call-site escape analysis.
+	const handleCalls = new Set<CallExpression>();
+	function privateHandle(call: CallExpression) {
+		const [prop, make] = call.arguments;
+		if (
+			!prop ||
+			!isIdentifier(prop) ||
+			!make ||
+			!isArrowFunction(make) ||
+			make.parameters.length ||
+			!isArrowFunction(make.body) ||
+			make.modifiers?.length ||
+			make.body.modifiers?.length
+		)
+			return false;
+		const part = single(prop);
+		if (
+			!part ||
+			!isBindingElement(part) ||
+			!part.name ||
+			!isIdentifier(part.name) ||
+			part.initializer ||
+			part.dotDotDotToken ||
+			!isObjectBindingPattern(part.parent) ||
+			!onlyUses(part.name, id => id === prop)
+		)
+			return false;
+		const key = part.propertyName ?? part.name;
+		const layer = part.parent.parent.parent;
+		if (
+			!isIdentifier(key) ||
+			!isFunctionDeclaration(layer) ||
+			!layer.name ||
+			layer.parameters.length !== 1 ||
+			layer.parameters[0] !== part.parent.parent ||
+			layer.parameters[0]!.initializer ||
+			routeExport(layer.name.text, checker, layer) ||
+			layer.parameters[0]!.dotDotDotToken
+		)
+			return false;
+		const src = layer.getSourceFile();
+		if (layer.modifiers?.length && !consumed.get(src)?.has(layer.name.text))
+			return false;
+		const output = checker.getSignaturesOfType(
+			checker.getTypeAtLocation(make.body),
+			SignatureKind.Call
+		)[0];
+		if (!output) return false;
+		const result = checker.getNonNullableType(
+			checker.getReturnTypeOfSignature(output)
+		);
+		for (const [hook, kind] of hookCalls) {
+			if (
+				kind !== 'useRef' ||
+				hook.arguments.length !== 1 ||
+				hook.arguments[0]?.kind !== SyntaxKind.NullKeyword
+			)
+				continue;
+			const decl = hook.parent;
+			if (
+				!isVariableDeclaration(decl) ||
+				!isIdentifier(decl.name) ||
+				decl.type ||
+				!(decl.parent.flags & NodeFlags.Const) ||
+				!isVariableStatement(decl.parent.parent) ||
+				decl.parent.parent.modifiers?.length ||
+				decl.parent.parent.parent === hook.getSourceFile()
+			)
+				continue;
+			const calls: CallExpression[] = [];
+			let paired = false;
+			if (
+				!onlyUses(decl.name, id => {
+					const access = id.parent;
+					if (
+						isPropertyAccessExpression(access) &&
+						access.name.text === 'current' &&
+						access.expression === id
+					) {
+						const use = access.parent;
+						if (
+							!isCallExpression(use) ||
+							use.expression !== access ||
+							checker.getNonNullableType(
+								checker.getTypeAtLocation(use)
+							) !== result
+						)
+							return false;
+						calls.push(use);
+						return true;
+					}
+					if (
+						paired ||
+						!isJsxExpression(access) ||
+						access.expression !== id ||
+						!isJsxAttribute(access.parent) ||
+						!isIdentifier(access.parent.name) ||
+						access.parent.name.text !== key.text
+					)
+						return false;
+					const tag = access.parent.parent.parent;
+					if (
+						!isJsxSelfClosingElement(tag) ||
+						!isIdentifier(tag.tagName) ||
+						tag.attributes.properties.some(isJsxSpreadAttribute)
+					)
+						return false;
+					let sym = checker.getSymbolAtLocation(tag.tagName);
+					if (sym && sym.flags & SymbolFlags.Alias)
+						sym = checker.getAliasedSymbol(sym);
+					if (
+						!sym ||
+						sym !== checker.getSymbolAtLocation(layer.name!) ||
+						!soleComponentUse(layer, tag.tagName)
+					)
+						return false;
+					paired = true;
+					return true;
+				}) ||
+				!paired ||
+				!calls.length
+			)
+				continue;
+			for (const use of calls) handleCalls.add(use);
+			identityInputs.add(prop);
+			identityInputs.add(make);
+			return true;
+		}
+		return false;
+	}
 	// The ref receives the factory result. React compares dependency
 	// entries by identity, but the result can be inspected by the caller
 	// even when its declared interface hides the object literal.
 	for (const [call, hook] of hookCalls) {
-		if (hook !== 'useImperativeHandle') continue;
+		if (hook !== 'useImperativeHandle' || privateHandle(call)) continue;
 		const create = call.arguments[1];
 		if (!create) continue;
 		for (const signature of checker.getSignaturesOfType(
@@ -7288,6 +7860,12 @@ export function typedFields(
 	// A factory can occur after its callers in source order.
 	for (const [call, target] of contextualCalls)
 		if (
+			handleCalls.has(call) &&
+			checker.getNonNullableType(checker.getTypeAtLocation(call)) ===
+				target
+		)
+			continue;
+		else if (
 			(!visitorResults.has(call) && !localMethod(call, target)) ||
 			checker.getTypeAtLocation(call) !== target
 		)
@@ -7376,6 +7954,8 @@ export function typedFields(
 	}
 	function canReadName(site: Key) {
 		const p = site.parent;
+		// A key in an indexed access or utility type is erased. It cannot inspect Function.name.
+		if (isLiteralTypeNode(p)) return false;
 		if (
 			isMethodDeclaration(p) ||
 			isMethodSignatureDeclaration(p) ||
