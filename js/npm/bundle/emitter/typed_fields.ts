@@ -3741,7 +3741,31 @@ export function typedFields(
 		});
 		if (matches.length === 1) return singleMember(matches[0]!);
 	}
+	const replacedNames: Identifier[] = [];
+	const mutatedReceivers: Node[] = [];
+	let changedTypes: Set<Type> | undefined;
+	const stable = new Set<Node>();
 	function definitions(node: Node): void {
+		if (
+			isBinaryExpression(node) &&
+			node.operatorToken.kind === SyntaxKind.EqualsToken
+		) {
+			if (isPropertyAccessExpression(node.left))
+				mutatedReceivers.push(node.left.expression);
+			if (isElementAccessExpression(node.left))
+				mutatedReceivers.push(node.left.expression);
+			if (isIdentifier(node.left)) replacedNames.push(node.left);
+		}
+		if (
+			isCallExpression(node) &&
+			isPropertyAccessExpression(node.expression) &&
+			/^(assign|defineProperty|defineProperties|set)$/.test(
+				node.expression.name.text
+			) &&
+			node.arguments[0]
+		)
+			mutatedReceivers.push(node.arguments[0]);
+
 		if (
 			isObjectLiteralExpression(node) &&
 			node.properties.some(
@@ -7342,6 +7366,148 @@ export function typedFields(
 			}
 		}
 	}
+	// A base type can be serialized elsewhere. Keep the inherited keys
+	// paired, but do not send the extra fields of every subtype to every
+	// observer when this particular call only projects the base fields.
+	function narrowView(value: Node, actual: Type, target: Type) {
+		if (
+			!isIdentifier(value) ||
+			!isCallExpression(value.parent) ||
+			actual === target ||
+			!isObjectType(actual) ||
+			!isObjectType(target) ||
+			checker.getIndexInfosOfType(target).length
+		)
+			return false;
+		const keys = checker.getPropertiesOfType(target);
+		if (
+			!keys.length ||
+			checker.getPropertiesOfType(actual).length <= keys.length ||
+			!keys.every(p => {
+				const q = checker.getPropertyOfType(actual, p.name);
+				return (
+					p.declarations?.length === 1 &&
+					q?.declarations?.length === 1 &&
+					p.declarations[0]!.resolve() ===
+						q.declarations[0]!.resolve() &&
+					!!(
+						checker.getTypeOfSymbol(p).flags &
+						(TypeFlags.NumberLike |
+							TypeFlags.BooleanLike |
+							TypeFlags.StringLike)
+					)
+				);
+			})
+		)
+			return false;
+		let budget = 16;
+		function pass(arg: Node): boolean {
+			const call = arg.parent;
+			if (
+				--budget < 0 ||
+				!isCallExpression(call) ||
+				call.arguments.some(isSpreadElement)
+			)
+				return false;
+			const fn = checker
+				.getResolvedSignature(call)
+				.declaration?.resolve();
+			if (
+				!fn ||
+				!isFunctionDeclaration(fn) ||
+				!fn.name ||
+				replacedNames.some(
+					n => n.text === fn.name?.text && single(n) === fn
+				) ||
+				!local.has(fn.getSourceFile()) ||
+				!fn.body ||
+				fn.asteriskToken ||
+				fn.modifiers?.some(m => m.kind !== SyntaxKind.ExportKeyword) ||
+				fn.parameters.some(p => p.initializer || p.dotDotDotToken) ||
+				/\b(?:arguments|eval)\b/.test(fn.getText(fn.getSourceFile()))
+			)
+				return false;
+			if (isPropertyAccessExpression(call.expression)) {
+				const receiver = call.expression.expression;
+				const key = call.expression.name.text;
+				if (!isIdentifier(receiver)) return false;
+				const instance = single(receiver);
+				const binding = single(call.expression.name);
+				if (
+					!binding ||
+					!isShorthandPropertyAssignment(binding) ||
+					checker
+						.getShorthandAssignmentValueSymbol(binding)
+						?.declarations?.[0]?.resolve() !== fn ||
+					!instance ||
+					!isVariableDeclaration(instance) ||
+					instance.type ||
+					!(instance.parent.flags & NodeFlags.Const) ||
+					!instance.initializer ||
+					!isCallExpression(instance.initializer)
+				)
+					return false;
+				changedTypes ??= new Set(
+					checker.getTypeAtLocation(mutatedReceivers)
+				);
+				if (
+					!stable.has(binding) &&
+					[...changedTypes].some(t =>
+						checker
+							.getPropertyOfType(t, key)
+							?.declarations?.some(d => d.resolve() === binding)
+					)
+				)
+					return false;
+				stable.add(binding);
+				const factory = checker
+					.getResolvedSignature(instance.initializer)
+					.declaration?.resolve();
+				if (
+					!factory ||
+					!isFunctionDeclaration(factory) ||
+					factory.type ||
+					!factory.body ||
+					binding.parent.parent.parent !== factory.body
+				)
+					return false;
+			} else if (
+				!isIdentifier(call.expression) ||
+				single(call.expression) !== fn
+			)
+				return false;
+			const parameter =
+				fn.parameters[call.arguments.findIndex(a => a === arg)];
+			if (!parameter || !isIdentifier(parameter.name)) return false;
+			return onlyUses(parameter.name, id => {
+				const use = id.parent;
+				if (
+					isPropertyAccessExpression(use) &&
+					use.expression === id &&
+					keys.some(k => k.name === use.name.text)
+				)
+					return !(
+						isCallExpression(use.parent) &&
+						use.parent.expression === use
+					);
+				if (
+					isReturnStatement(use) &&
+					use.expression === id &&
+					use.parent === fn.body
+				)
+					return pass(call);
+				if (
+					isReturnStatement(use) &&
+					use.expression === id &&
+					use.parent.kind === SyntaxKind.IfStatement &&
+					use.parent.parent === fn.body
+				)
+					return pass(call);
+				return isCallExpression(use) && pass(id);
+			});
+		}
+		return pass(value);
+	}
 	const projectedArgs = new Map<Expression, Type>();
 	// In [...rows.map(...), ...other.map(...)] a structurally wider
 	// value can disappear from the best common element type. Recover
@@ -7506,7 +7672,8 @@ export function typedFields(
 					)
 			) {
 				projectedArgs.set(lookup, target);
-			} else adopt(actual, target);
+			} else if (!narrowView(lookup, actual, target))
+				adopt(actual, target);
 		}
 		// Array inference can coalesce structurally identical elements, losing
 		// their individual declaration sites. Follow row-preserving operations

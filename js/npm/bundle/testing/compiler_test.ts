@@ -11397,3 +11397,37 @@ test('independent wrapper calls can serialize a separate result without exposing
 	assert.deepEqual(mod.result, [5, 3]);
 	assert.equal(mod.other, JSON.stringify({ extraLabel: 1, longTotal: 2 }));
 });
+test('narrow parameter views stop at a scalar projection even if an unrelated base value escapes', async () => {
+	const file = join(dir, 'narrow.ts');
+	for (const mode of [
+		'closed',
+		'serialize',
+		'return',
+		'callback',
+		'replace',
+		'assign',
+	]) {
+		writeFileSync(
+			file,
+			`
+ interface Point{x:number;y:number}
+ interface Row extends Point{detailsText:string}
+ function display(p:Point){return p.x+p.y}
+ function factory(){
+ function show(p:Point){${mode === 'serialize' ? 'JSON.stringify(p);' : ''}return display(p)}
+ return {show}
+ }
+ const frame=factory();
+ ${mode === 'replace' ? 'frame.show=x=>JSON.stringify(x).length;' : mode === 'assign' ? 'Object.assign(frame,{show:(x:Point)=>JSON.stringify(x).length});' : ''}
+ function select(p:Point){if(p.x>0)return p;return {x:1,y:1}}
+ function run(marker:Row){return ${mode === 'return' ? 'JSON.stringify(select(marker))' : mode === 'callback' ? '((v:Point)=>JSON.stringify(v))(select(marker))' : 'frame.show(select(marker))'}+marker.detailsText}
+ declare function sink(p:Point):void;export function dump(other:Point){sink(other)}
+ const item:Row={x:1,y:2,detailsText:"ok"};export const output=run(...[item] as const)
+ `
+		);
+		await compile([file], config, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/narrow.js'), 'utf8');
+		if (mode === 'closed') assert.doesNotMatch(js, /\.detailsText/, js);
+		else assert.match(js, /\.detailsText/, mode + js);
+	}
+});
