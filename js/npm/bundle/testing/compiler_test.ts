@@ -2018,3 +2018,70 @@ test('mapped extension rows adopt the declared array result through the callback
 	);
 	assert.deepEqual(mod.result, [[1], '[{"dateKey":"monday"}]']);
 });
+
+test('local JSX consumers adopt mapped shorthand records through memoization', async () => {
+	const path = join(dir, 'typed-props.tsx'),
+		react = join(dir, 'props-react.d.ts'),
+		cfg = join(dir, 'jsxconfig.json');
+	writeFileSync(
+		cfg,
+		JSON.stringify({
+			compilerOptions: { module: 'preserve', jsx: 'react', types: [] },
+		})
+	);
+	writeFileSync(
+		react,
+		`declare module 'react' {export function useMemo<T>(run:()=>T,deps:unknown[]):T}`
+	);
+	writeFileSync(
+		path,
+		`
+ import {useMemo} from 'react';
+ const React={createElement(fn:(props:unknown)=>unknown,props:unknown){return fn(props)}};
+ interface Placement {markerName:string; x:number}
+ function Chart({placements}:{placements:Placement[]}){return placements[0]!.markerName}
+ function point(){return {x:1}}
+ function View(){
+ const spots=useMemo(()=>['Mars'].map(markerName=>({markerName,...point()})),[]);
+ return <Chart placements={spots}/>;
+ }
+ export const result=View();
+ `
+	);
+	await compile([path, react], cfg, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/typed-props.js'), 'utf8');
+	assert.doesNotMatch(js, /\.markerName/);
+	const body = js.replace(
+		/import[^;]+from ['"]react['"];/,
+		'const useMemo=fn=>fn();'
+	);
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(body).toString('base64')
+	);
+	assert.equal(mod.result, 'Mars');
+});
+
+test('trailing spreads reserve every local producer key including optional overrides', async () => {
+	const path = join(dir, 'trailing.ts');
+	writeFileSync(
+		path,
+		`
+ function project(x:number){return {a:x,b:x*2};}
+ function point(x:number){return project(x)}
+ function override(x:number){if(x)return {captionText:'replaced'};return {x};}
+ function render(flag:boolean){
+ const labels=flag?['first'].map((captionText,i)=>({captionText,longitude:i+3,...point(i)})):[];
+ const replaced=['old'].map((captionText,i)=>({captionText,...override(i+1)}));
+ return [labels.map(({captionText,longitude,a})=>[captionText,longitude,a]),replaced[0]!.captionText];
+ }
+ export const result=render(true);
+ `
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/trailing.js'), 'utf8');
+	assert.doesNotMatch(js, /\blongitude:/);
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.deepEqual(mod.result, [[['first', 3, 0]], 'replaced']);
+});

@@ -9,6 +9,7 @@ import {
 	isBindingElement,
 	isCallExpression,
 	isClassExpression,
+	isConditionalExpression,
 	isElementAccessExpression,
 	isExportDeclaration,
 	isForInStatement,
@@ -22,6 +23,9 @@ import {
 	isIndexedAccessTypeNode,
 	isInterfaceDeclaration,
 	isJsxAttribute,
+	isJsxExpression,
+	isJsxOpeningElement,
+	isJsxSelfClosingElement,
 	isJsxSpreadAttribute,
 	isLiteralTypeNode,
 	isNamedImports,
@@ -453,8 +457,39 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 			}
 		}
 	}
+	const externalProps = new Set<Expression>();
+	// Only a concrete component in the program can adopt a structural
+	// layout. Foreign components can inspect props by their public names.
+	function componentProp(node: Node) {
+		if (
+			!isJsxExpression(node) ||
+			!node.expression ||
+			!isJsxAttribute(node.parent)
+		)
+			return;
+		const opening = node.parent.parent.parent;
+		if (!(isJsxSelfClosingElement(opening) || isJsxOpeningElement(opening)))
+			return;
+		const tag = opening.tagName;
+		let symbol = checker.getSymbolAtLocation(tag);
+		if (symbol && symbol.flags & SymbolFlags.Alias)
+			symbol = checker.getAliasedSymbol(symbol);
+		const sites = symbol?.declarations;
+		const decl = sites?.length === 1 && sites[0]?.resolve();
+		if (
+			decl &&
+			local.has(decl.getSourceFile()) &&
+			((isFunctionDeclaration(decl) && decl.body) ||
+				(isVariableDeclaration(decl) &&
+					decl.initializer &&
+					isArrowFunction(decl.initializer)))
+		)
+			lookups.push(node.expression);
+		else externalProps.add(node.expression);
+	}
 	function discover(node: Node): void {
 		stateHook(node);
+		if (isJsxExpression(node)) componentProp(node);
 		// Contextual typing at the use can be more precise than the
 		// initializer, e.g. a const placed in a typed array in another file.
 		if (
@@ -520,7 +555,7 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 	// return type may have collapsed identical literal types, so visit all
 	// return statements, including the branches supplying the original rows.
 	const inferredReturns = new Map<Node, Set<ObjectLiteralExpression>>();
-	function returnedRows(root: Node) {
+	function returnedRows(root: Node, projection?: ObjectLiteralExpression) {
 		const seen = new Set<Node>();
 		const rows = new Set<ObjectLiteralExpression>();
 		const producers = new Set<Node>();
@@ -595,6 +630,41 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 			return valid;
 		}
 		if (!collect(root) || !rows.size) return;
+		if (projection) {
+			// A trailing spread can replace an earlier field. Only use this
+			// layout when every possible producer is a fresh literal and
+			// none defines the key or can collide with its new spelling.
+			const occupied = new Set<string>();
+			for (const row of rows)
+				for (const prop of row.properties)
+					if (
+						!isSpreadAssignment(prop) &&
+						prop.name &&
+						isIdentifier(prop.name)
+					)
+						occupied.add(prop.name.text);
+			const own = projection.properties.slice(0, -1);
+			if (
+				!own.length ||
+				!own.every(
+					p =>
+						(isShorthandPropertyAssignment(p) ||
+							(isPropertyAssignment(p) &&
+								!isArrowFunction(p.initializer) &&
+								!isFunctionExpression(p.initializer) &&
+								!isClassExpression(p.initializer))) &&
+						isIdentifier(p.name) &&
+						!occupied.has(p.name.text)
+				)
+			)
+				return;
+			seed([projection]);
+			for (const p of own) {
+				const f = declarations.get(p);
+				if (f) for (const name of occupied) f.occupied.add(name);
+			}
+			return;
+		}
 		for (const row of rows)
 			if (row.properties.some(p => declarations.has(p))) return;
 		seed(rows);
@@ -629,9 +699,20 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 			call.arguments[0] !== fn
 		)
 			return;
-		const decl = call.parent;
+		let init: Node = call;
+		if (isConditionalExpression(call.parent)) {
+			const other =
+				call.parent.whenTrue === call
+					? call.parent.whenFalse
+					: call.parent.whenTrue;
+			if (!isArrayLiteralExpression(other) || other.elements.length)
+				return;
+			init = call.parent;
+		}
+		const decl = init.parent;
 		if (
 			!isVariableDeclaration(decl) ||
+			decl.initializer !== init ||
 			!isIdentifier(decl.name) ||
 			decl.type ||
 			!(decl.parent.flags & NodeFlags.Const) ||
@@ -650,6 +731,19 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 			!/lib\..*\.d\.ts$/.test(signature.getSourceFile().fileName)
 		)
 			return;
+		const last = copy.properties.at(-1);
+		if (
+			last &&
+			isSpreadAssignment(last) &&
+			isCallExpression(last.expression) &&
+			decl.parent.parent.parent.kind === SyntaxKind.Block
+		) {
+			const producer = checker
+				.getResolvedSignature(last.expression)
+				.declaration?.resolve();
+			if (producer) returnedRows(producer, copy);
+			return;
+		}
 		const [spread, ...extras] = copy.properties;
 		if (!spread || !isSpreadAssignment(spread) || !extras.length) return;
 		const source = checker.getTypeAtLocation(spread.expression);
@@ -747,7 +841,11 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 	}
 	function compatible(site: ObjectLiteralExpression, field: Field) {
 		const context = checker.getContextualType(site);
-		return !context || property(context, field.key) === field;
+		if (!context || property(context, field.key) === field) return true;
+		// In a generic callback the checker can infer the contextual
+		// property from the literal itself. That is the same producer.
+		const ds = checker.getPropertyOfType(context, field.key)?.declarations;
+		return !!ds?.length && ds.every(d => d.resolve()?.parent === site);
 	}
 	const adopted = new Map<Type, Set<Type>>();
 	function adopt(actual: Type, target: Type) {
@@ -807,13 +905,14 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 					fields.delete(from);
 				} else if (
 					!from &&
-					isPropertyAssignment(site) &&
+					(isShorthandPropertyAssignment(site) ||
+						(isPropertyAssignment(site) &&
+							!isArrowFunction(site.initializer) &&
+							!isClassExpression(site.initializer) &&
+							!isFunctionExpression(site.initializer))) &&
 					isObjectLiteralExpression(site.parent) &&
 					local.has(site.getSourceFile()) &&
 					(isIdentifier(site.name) || isStringLiteral(site.name)) &&
-					!isArrowFunction(site.initializer) &&
-					!isClassExpression(site.initializer) &&
-					!isFunctionExpression(site.initializer) &&
 					compatible(site.parent, dest)
 				) {
 					declarations.set(site, dest);
@@ -1514,6 +1613,8 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 			if (!source) reserve(f, input);
 		}
 	}
+	for (const expr of externalProps)
+		protect(checker.getTypeAtLocation(expr), true);
 	for (const src of sources) src.forEachChild(references);
 	for (const f of fields) {
 		if (
