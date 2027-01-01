@@ -2274,3 +2274,47 @@ export const result=[panel.measure(1,2),panel.read(),panel.currentHeight,exposed
 	);
 	assert.deepEqual(mod.result, [2, 3, 11, '{"publicHeight":19}']);
 });
+
+test('serialization follows local aliases and rejects other writers or string observers', async () => {
+	const path = join(dir, 'inventory.ts');
+	writeFileSync(
+		path,
+		`
+interface Stock { unitsAvailable:number }
+interface Price { centsTotal:number }
+interface Item { displayCode:number }
+function inventory(){
+ let saved:string|null=null;
+ let preset='{"centsTotal":2}';
+ return (units:number)=>{
+   const stock:Stock={unitsAvailable:units};
+   const result=JSON.stringify(stock);
+   const copy=result;
+   const same=copy===saved;
+   saved=copy;
+   const price:Price={centsTotal:stock.unitsAvailable};
+   const text=JSON.stringify(price);
+   const match=text===preset;
+   preset=text;
+   const item:Item={displayCode:units};
+   const raw=JSON.stringify(item);
+   const output=raw;
+   return [same,match,output];
+ };
+}
+const inspect=inventory();
+export const result=[inspect(2),inspect(2),inspect(3)];
+`
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/inventory.js'), 'utf8');
+	assert.doesNotMatch(js, /\.unitsAvailable/);
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.deepEqual(mod.result, [
+		[false, true, '{"displayCode":2}'],
+		[true, true, '{"displayCode":2}'],
+		[false, false, '{"displayCode":3}'],
+	]);
+});

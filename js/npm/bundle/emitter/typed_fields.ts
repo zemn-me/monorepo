@@ -1334,84 +1334,81 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 		}
 		for (const site of sites.keys()) loopIndices.add(site);
 	}
-	// A previous-frame comparison observes equality, not the spelling
-	// of the serialized keys. Require a single serializer and an empty
-	// sentinel, with no exports, aliases, other writers or string uses.
+	// Follow the serialized value through local bindings in both directions.
+	// Equality is invariant under a consistent key permutation if the only
+	// producers are this call and sentinels outside the JSON output range.
 	function comparisonOnly(call: Node) {
-		const current = call.parent;
-		if (
-			!isVariableDeclaration(current) ||
-			!isIdentifier(current.name) ||
-			!(current.parent.flags & NodeFlags.Const) ||
-			current.initializer !== call ||
-			current.parent.parent.parent.kind !== SyntaxKind.Block
-		)
-			return false;
 		const src = call.getSourceFile();
-		function usesOf(id: Identifier) {
-			const uses: Identifier[] = [];
-			function visit(n: Node) {
+		const bindings = new Set<Identifier>();
+		let compared = false;
+		function track(node: Node): boolean {
+			if (
+				node === call ||
+				node.kind === SyntaxKind.NullKeyword ||
+				(isStringLiteral(node) && !node.text)
+			)
+				return true;
+			if (!isIdentifier(node)) return false;
+			const decl = single(node);
+			if (
+				!decl ||
+				!isVariableDeclaration(decl) ||
+				!isIdentifier(decl.name) ||
+				decl.getSourceFile() !== src ||
+				!isVariableDeclarationList(decl.parent) ||
+				!(decl.parent.flags & (NodeFlags.Const | NodeFlags.Let)) ||
+				!isVariableStatement(decl.parent.parent) ||
+				decl.parent.parent.parent.kind !== SyntaxKind.Block
+			)
+				return false;
+			bindings.add(decl.name);
+			return true;
+		}
+		function accepts(use: Node) {
+			const p = use.parent;
+			if (isVariableDeclaration(p) && p.initializer === use)
+				return track(p.name);
+			if (!isBinaryExpression(p)) return false;
+			const other = p.left === use ? p.right : p.left;
+			switch (p.operatorToken.kind) {
+				case SyntaxKind.EqualsEqualsEqualsToken:
+				case SyntaxKind.ExclamationEqualsEqualsToken:
+					compared = true;
+					return track(other);
+				case SyntaxKind.EqualsToken:
+					return (
+						p.parent.kind === SyntaxKind.ExpressionStatement &&
+						track(other)
+					);
+				default:
+					return false;
+			}
+		}
+		if (!accepts(call)) return false;
+		// Iterating a Set visits new aliases, including cycles, exactly once.
+		for (const id of bindings) {
+			const decl = id.parent;
+			if (
+				!isVariableDeclaration(decl) ||
+				(decl.initializer && !track(decl.initializer))
+			)
+				return false;
+			function invalid(n: Node): boolean {
+				if (isIdentifier(n) && n.text === 'eval') return true;
 				if (isIdentifier(n) && n !== id && n.text === id.text) {
-					const decl = isShorthandPropertyAssignment(n.parent)
+					const binding = isShorthandPropertyAssignment(n.parent)
 						? checker
 								.getShorthandAssignmentValueSymbol(n.parent)
 								?.declarations?.[0]?.resolve()
 						: single(n);
-					if (decl === id.parent || !decl) uses.push(n);
+					if (!binding || (binding === decl && !accepts(n)))
+						return true;
 				}
-				n.forEachChild(visit);
+				return !!n.forEachChild(c => invalid(c) || undefined);
 			}
-			src.forEachChild(visit);
-			return uses;
+			if (invalid(src)) return false;
 		}
-		const empty = (n: Node) => isStringLiteral(n) && !n.text;
-		const compare = (kind: SyntaxKind) =>
-			kind === SyntaxKind.EqualsEqualsEqualsToken ||
-			kind === SyntaxKind.ExclamationEqualsEqualsToken;
-		let previous: Identifier | undefined;
-		let compared = false;
-		for (const use of usesOf(current.name)) {
-			const p = use.parent;
-			if (!isBinaryExpression(p)) return false;
-			const other = p.left === use ? p.right : p.left;
-			if (!isIdentifier(other)) return false;
-			const slot = single(other);
-			if (
-				!slot ||
-				!isVariableDeclaration(slot) ||
-				!isIdentifier(slot.name) ||
-				!slot.initializer ||
-				!empty(slot.initializer) ||
-				!(slot.parent.flags & NodeFlags.Let) ||
-				slot.parent.parent.parent.kind !== SyntaxKind.Block ||
-				(previous && previous !== slot.name)
-			)
-				return false;
-			previous = slot.name;
-			if (compare(p.operatorToken.kind)) compared = true;
-			else if (
-				p.operatorToken.kind !== SyntaxKind.EqualsToken ||
-				p.right !== use
-			)
-				return false;
-		}
-		if (!previous || !compared) return false;
-		return usesOf(previous).every(use => {
-			const p = use.parent;
-			if (!isBinaryExpression(p)) return false;
-			const other = p.left === use ? p.right : p.left;
-			if (
-				!empty(other) &&
-				!(isIdentifier(other) && single(other) === current)
-			)
-				return false;
-			return (
-				compare(p.operatorToken.kind) ||
-				(p.operatorToken.kind === SyntaxKind.EqualsToken &&
-					p.left === use &&
-					p.parent.kind === SyntaxKind.ExpressionStatement)
-			);
-		});
+		return compared;
 	}
 	function references(node: Node): void {
 		if (isForOfStatement(node)) keyLoop(node);
@@ -1567,13 +1564,18 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 					isPropertyAccessExpression(node.expression) &&
 					node.expression.name.text === 'stringify' &&
 					node.arguments.length === 1 &&
-					isArrayLiteralExpression(node.arguments[0]!) &&
-					node.arguments[0]!.elements.every(isIdentifier) &&
+					!isSpreadElement(node.arguments[0]!) &&
 					comparisonOnly(node)
 				) {
 					// Keep heterogeneous or open slots opaque. A fixed record
 					// with primitive values has a stable layout per array slot.
-					for (const item of node.arguments[0]!.elements) {
+					const input = node.arguments[0]!;
+					const items =
+						isArrayLiteralExpression(input) &&
+						!input.elements.some(isSpreadElement)
+							? input.elements
+							: [input];
+					for (const item of items) {
 						const type = checker.getTypeAtLocation(item);
 						if (
 							!isObjectType(type) ||
