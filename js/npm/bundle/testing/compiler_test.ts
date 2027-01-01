@@ -858,7 +858,8 @@ test('chooses shorter property layouts by emitted cost, including shorthand and 
 	await compile([path], config, dir, 'remix');
 	const js = readFileSync(join(dir, 'modules/cost.js'), 'utf8');
 	assert.doesNotMatch(js, /\bid:|\.id\b/);
-	assert.match(js, /\.xy\b/);
+	assert.doesNotMatch(js, /\.xy\b/);
+	assert.match(js, /[b-z]: xy/);
 	assert.match(js, /[a-z]: measurement/);
 	const mod = await import(
 		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')

@@ -2085,7 +2085,7 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 		const sites = group
 			? new Set(members.flatMap(g => [...g.sites]))
 			: f.sites;
-		const short = shorterName(f.key, occupied, sites);
+		const short = shorterName(f.key, occupied, sites, true);
 		if (!short) continue;
 		for (const g of members) {
 			g.occupied.add(short);

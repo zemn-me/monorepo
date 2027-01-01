@@ -266,7 +266,8 @@ function fieldReadPosition(access: Node, nested = true) {
 export function shorterName(
 	key: string,
 	occupied: ReadonlySet<string>,
-	sites: Iterable<Node>
+	sites: Iterable<Node>,
+	minifiedBindings: boolean
 ) {
 	const alphabet = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ$_';
 	let short = '';
@@ -287,10 +288,11 @@ export function shorterName(
 		const shorthand =
 			isShorthandPropertyAssignment(p) ||
 			(isBindingElement(p) && !p.propertyName);
-		// In minified output the local binding typically occupies one
-		// byte. Charge for both the colon and that binding when the
-		// original could use shorthand, e.g. {longName} becomes {a:b}.
-		saving += bytes - short.length - (shorthand ? 2 : 0);
+		// Remix also minifies local bindings. In {width:w}, both
+		// versions already pay for ":w". Charge for expanding a
+		// shorthand only when the binding keeps its original name.
+		saving +=
+			bytes - short.length - (shorthand && !minifiedBindings ? 2 : 0);
 	}
 	return saving > 0 ? short : undefined;
 }
@@ -387,7 +389,7 @@ function layout(
 			(!remix || key in Object.prototype)
 		)
 			continue;
-		const short = shorterName(key, occupied, [...writes, ...uses]);
+		const short = shorterName(key, occupied, [...writes, ...uses], remix);
 		if (!short) continue;
 		occupied.add(short);
 		mapping.set(key, short);
