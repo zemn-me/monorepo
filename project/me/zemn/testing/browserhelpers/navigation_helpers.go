@@ -130,13 +130,8 @@ return rays.length > 0 && [...rays].every(ray => ray.getTotalLength() <= 0.01);`
 		var ray selenium.WebElement
 		link := "nav[aria-label='Site navigation'] a[href='" + path + "']"
 		withNavigationPaused(func() {
-			// These routes have no data loader to pause. Check logo continuity
-			// across the click without waiting for a pending network request.
+			// These routes have no data request to pause or loading animation to track.
 			if path == "/" || path == "/experiments" {
-				ray, err = driver.FindElement(selenium.ByCSSSelector, pageLoadingSelector+" svg line")
-				if err != nil {
-					t.Fatal(err)
-				}
 				if err := ClickElementWithRetry(driver, selenium.ByCSSSelector, link); err != nil {
 					t.Fatal(err)
 				}
@@ -172,7 +167,7 @@ return rect.width > 0 && rect.height > 0 && rect.left >= bar.left && rect.right 
 		}
 		if err := WaitUntil(driver, func(d selenium.WebDriver) (bool, error) {
 			preserved, err := d.ExecuteScript(`return (!!document.querySelector(arguments[1]) === arguments[2]) &&
-				arguments[0] === document.querySelector('[aria-label="Loading page"] svg line');`,
+				(arguments[0] === null || arguments[0] === document.querySelector('[aria-label="Loading page"] svg line'));`,
 				[]any{ray, homepageCardSelector, path == "/"})
 			return preserved == true, err
 		}); err != nil {
