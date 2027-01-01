@@ -11623,3 +11623,44 @@ test('linked callback destination checks saved methods and every reader', async 
 		assert.equal(keys(input).length, 0, extra);
 	}
 });
+test('weather handler projections survive a getter resolved after callback analysis', async () => {
+	const file = join(dir, 'handlers.ts');
+	for (const mode of ['local', 'dynamic', 'extra', 'changed', 'overwrite']) {
+		writeFileSync(
+			file,
+			`
+ type Point={count:number};
+ function make(){return {count:1,hiddenLabel:2}}
+ function observer(){
+ function read(p:Point){record(p.count)}
+ return {read}
+ }
+ function handler(n:number){return (p:Point)=>{${mode === 'dynamic' ? 'record(JSON.stringify(p))' : 'record(p.count+n)'}}}
+ function run(cb:(value:Point)=>void){
+ const list=[1,2].map(handler);
+ ${mode === 'changed' ? 'list.push(x=>record(JSON.stringify(x)))' : ''}
+ const snapshot=make();const view={get current(){return snapshot}};const item=view.current;
+ for(const fire of list)fire(item);
+ cb(item);
+ return item.count
+ }
+ export const received:unknown[]=[];function record(v:unknown){received.push(v)}
+ const obj=observer();
+ ${mode === 'overwrite' ? 'obj.read=x=>record(JSON.stringify(x));' : ''}
+ ${mode === 'extra' ? 'run(x=>record(JSON.stringify(x)));' : ''}
+ export const result=run(obj.read)
+ `
+		);
+		await compile([file], config, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/handlers.js'), 'utf8');
+		if (mode === 'local') {
+			assert.doesNotMatch(js, /hiddenLabel/, js);
+			const mod = await import(
+				'data:text/javascript;base64,' +
+					Buffer.from(js).toString('base64')
+			);
+			assert.equal(mod.result, 1);
+			assert.deepEqual(mod.received, [2, 3, 1]);
+		} else assert.match(js, /hiddenLabel/, mode + js);
+	}
+});

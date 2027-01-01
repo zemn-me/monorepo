@@ -7566,7 +7566,13 @@ export function recordGraph(
 					intrinsic(parent, /^JSON$/)))
 		)
 			externalValues.add(g);
-		if (remix && isCallExpression(parent) && g.root.objects.length) {
+		// A getter or nested alias can join the literal only after this pass.
+		// Record the callback reads now and reserve them on the final root.
+		if (
+			remix &&
+			isCallExpression(parent) &&
+			(g.root.objects.length || isIdentifier(value))
+		) {
 			const keys = handlerReads(parent, value);
 			if (keys?.length) {
 				bounded.push([g, keys]);
