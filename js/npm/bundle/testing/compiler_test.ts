@@ -6548,3 +6548,69 @@ test('React DOM listeners keep method names observable to components and other r
 			assert.equal(props.onClick.name, 'activateButton');
 	}
 });
+test('public function aliases preserve method names used by both local and external callers', async () => {
+	const path = join(dir, 'public-alias.ts');
+	writeFileSync(
+		path,
+		`
+ interface Service { loadValue(id:number):number }
+ const service:Service={loadValue:id=>id*3};
+ function read(service:Service){return service.loadValue(5)}
+ const alias=read;
+ export const local=read(service);
+ export const external=(alias as typeof read);
+ `
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/public-alias.js'), 'utf8');
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.equal(mod.local, 15);
+	assert.equal(mod.external({ loadValue: (id: number) => id + 6 }), 11, js);
+});
+test('optional factory alternatives share a typed spread layout unless their own keys escape', async () => {
+	const file = join(dir, 'alternative.ts');
+	for (const mode of ['local', 'escaped', 'shadow']) {
+		writeFileSync(
+			file,
+			`
+ type Target={x:number,z:number,angle?:number,verticalOffset:number,enabled:boolean}
+ let result:Target|undefined;export function run(flag:number){
+ function plan(flag:number${mode === 'shadow' ? ',undefined={x:1,z:1,verticalOffset:17}' : ''}){
+ if(flag>0)return flag===1?{x:2,z:2,verticalOffset:11}:undefined;
+ if(flag<0)return;
+ const x=1,z=1;return {x,z,verticalOffset:13}
+ }
+
+
+ const valid=(t: ReturnType<typeof plan>)=>!!t&&t.x>0;const position=plan(flag);if(position&&!valid(position))throw Error();
+ ${mode === 'escaped' ? 'if(flag===1)return JSON.stringify(position);' : ''}
+ if(position) result=flag===6?undefined:{...position,enabled:true};else result=undefined;
+ const another=plan(0),second=plan(1);const pos=flag?another:second; if(pos){const {x,z,verticalOffset}=pos;if(flag===5)return verticalOffset}
+ if(flag===8)result={x:2,z:3,verticalOffset:19,enabled:false};return result?.verticalOffset
+ }
+ `
+		);
+		await compile([file], config, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/alternative.js'), 'utf8');
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.deepEqual(
+			[-1, 0, 1, 2, 5, 6, 8].map(mod.run),
+			[
+				undefined,
+				13,
+				mode === 'escaped' ? '{"x":2,"z":2,"verticalOffset":11}' : 11,
+				mode === 'shadow' ? 17 : undefined,
+				13,
+				undefined,
+				19,
+			],
+			js
+		);
+		if (mode === 'local')
+			assert.doesNotMatch(js, /verticalOffset:|hasOwnProperty/);
+	}
+});

@@ -1994,7 +1994,18 @@ export function typedFields(
 		const rows = new Set<ObjectLiteralExpression>();
 		const producers = new Set<Node>();
 		function follow(value: Node): boolean {
-			if (lazy && value.kind === SyntaxKind.NullKeyword) return true;
+			// Nullish arms supply no keys. A local binding named undefined
+			// may itself be a producer, so check its type before skipping it.
+			if (
+				value.kind === SyntaxKind.NullKeyword ||
+				(isIdentifier(value) &&
+					value.text === 'undefined' &&
+					checker.getTypeAtLocation(value).flags &
+						TypeFlags.Undefined)
+			)
+				return true;
+			if (isConditionalExpression(value))
+				return follow(value.whenTrue) && follow(value.whenFalse);
 			if (seen.has(value)) return true;
 			seen.add(value);
 			if (isParenthesizedExpression(value) || isNonNullExpression(value))

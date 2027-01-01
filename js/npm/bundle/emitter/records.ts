@@ -2147,9 +2147,25 @@ export function recordGraph(
 					routeExport(exported.name, checker, decl)
 				) {
 					exposed.add(decl);
-					const fn = isVariableDeclaration(decl)
-						? decl.initializer
-						: decl;
+					// An exported alias can be the only public reference to an
+					// otherwise local function. Its callers supply the original
+					// parameter layout even when direct calls also occur here.
+					let fn: Node | undefined = decl;
+					const aliases = new Set<Node>();
+					while (
+						remix &&
+						fn &&
+						isVariableDeclaration(fn) &&
+						!aliases.has(fn)
+					) {
+						aliases.add(fn);
+						const init: Node | undefined =
+							fn.initializer && unwrap(fn.initializer);
+						fn =
+							init && isIdentifier(init)
+								? targets.get(init)
+								: init;
+					}
 					if (remix && fn && isFunctionLikeDeclaration(fn))
 						for (const p of fn.parameters) externalInputs.add(p);
 				} else if (
