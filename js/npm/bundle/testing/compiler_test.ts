@@ -1936,3 +1936,85 @@ test('a state setter forwarded through a local helper retains typed rows unless 
 		'{"rows":[{"publicGuidePath":"M2"}]}',
 	]);
 });
+
+test('memo factories forward their results and dependency comparison does not expose object fields', async () => {
+	const path = join(dir, 'memo-factory.ts'),
+		react = join(dir, 'memo-react.d.ts');
+	writeFileSync(
+		react,
+		`declare module 'react' {export function useMemo<T>(fn:()=>T,deps:unknown[]):T;export function useEffect(fn:()=>void,deps:unknown[]):void}`
+	);
+	writeFileSync(
+		path,
+		`
+ import {useMemo as memo,useEffect} from 'react';
+ function view(){
+ const input={readingValue:9};
+ const local=memo(()=>({computedValue:input.readingValue+1}),[input]);
+ const wire=memo(()=>({publicValue:local.computedValue+1}),[local]);
+ useEffect(()=>{},[input,local]);
+ return [local.computedValue,JSON.stringify(wire)];
+ }
+ export const result=view();
+ `
+	);
+	await compile([path, react], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/memo-factory.js'), 'utf8');
+	assert.doesNotMatch(js, /\.(readingValue|computedValue)/);
+	const body = js.replace(
+		/import[^;]+from ['"]react['"];/,
+		'const memo=fn=>fn(),useEffect=()=>{};'
+	);
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(body).toString('base64')
+	);
+	assert.deepEqual(mod.result, [10, '{"publicValue":11}']);
+});
+
+test('forwarded callbacks accept exact local implementations and retain externally observed keys', async () => {
+	const path = join(dir, 'callback-input.ts');
+	writeFileSync(
+		path,
+		`
+	interface Reading { internalMeasurement:number }
+	interface Published { reportedMeasurement:number }
+	function deliver(sink:(row:Reading)=>number){const r:Reading={internalMeasurement:7}; return sink(r)}
+	function publish(sink:(row:Published)=>string){const r:Published={reportedMeasurement:9}; return sink(r)}
+	function consumer(row:Reading){return row.internalMeasurement}
+	function sender(row:Published){return JSON.stringify(row)}
+	const panel={consumer,sender};
+	export const result=[deliver(panel.consumer),publish(panel.sender)];
+	`
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/callback-input.js'), 'utf8');
+	assert.doesNotMatch(js, /\.internalMeasurement/);
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.deepEqual(mod.result, [7, '{"reportedMeasurement":9}']);
+});
+
+test('mapped extension rows adopt the declared array result through the callback', async () => {
+	const path = join(dir, 'bucket-map.ts');
+	writeFileSync(
+		path,
+		`
+ interface Day{dateKey:string}
+ interface Bucket extends Day{pendingEvents:readonly number[]}
+ function build(days:readonly Day[]):readonly Bucket[]{
+	return days.map(day=>({...day,pendingEvents:[2]}));
+ }
+ function render(rows:readonly Bucket[]){return rows.map(row=>row.pendingEvents.length)}
+ const source=[{dateKey:'monday'}];
+ export const result=[render(build(source)),JSON.stringify(source)];
+ `
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/bucket-map.js'), 'utf8');
+	assert.doesNotMatch(js, /\.pendingEvents/);
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.deepEqual(mod.result, [[1], '[{"dateKey":"monday"}]']);
+});

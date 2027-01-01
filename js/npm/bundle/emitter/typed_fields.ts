@@ -104,9 +104,9 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 			!!(decl.parent.flags & NodeFlags.Const)
 		);
 	}
-	// State dispatch returns the same records to the component. When a
-	// local helper takes a setter as a callback, check every reference to
-	// that helper before trusting the parameter's structural signature.
+	// Resolve a callback argument at every direct call of its owner.
+	// Each implementation must have a local body with the exact input
+	// type, or be a state setter returning that type to the component.
 	const setters = new Map<Node, Type>();
 	const stateImports = new Set<Node>();
 	const boundaries: Node[] = [];
@@ -147,7 +147,7 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 		return ds?.length === 1 ? ds[0]?.resolve() : undefined;
 	}
 	const consumers = new Map<Node, Type | undefined>();
-	function stateConsumer(decl: Node | undefined): Type | undefined {
+	function callbackInput(decl: Node | undefined): Type | undefined {
 		if (
 			decl?.kind !== SyntaxKind.FunctionType ||
 			decl.parent.kind !== SyntaxKind.Parameter
@@ -219,9 +219,34 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 				)
 					return;
 				const arg = parent.arguments[index];
-				if (!arg || !isIdentifier(arg)) return;
-				const binding = single(arg);
-				const type = binding && setters.get(binding);
+				if (
+					!arg ||
+					!(isIdentifier(arg) || isPropertyAccessExpression(arg))
+				)
+					return;
+				const binding = isIdentifier(arg) && single(arg);
+				let type = binding ? setters.get(binding) : undefined;
+				if (!type) {
+					const signatures = checker.getSignaturesOfType(
+						checker.getTypeAtLocation(arg),
+						SignatureKind.Call
+					);
+					const impl =
+						signatures.length === 1 &&
+						signatures[0]?.declaration?.resolve();
+					if (
+						!impl ||
+						!isFunctionLikeDeclaration(impl) ||
+						!('body' in impl && impl.body) ||
+						!local.has(impl.getSourceFile()) ||
+						impl.typeParameters?.length ||
+						impl.parameters.length !== 1
+					)
+						return;
+					const input = impl.parameters[0];
+					if (!input?.type || input.dotDotDotToken) return;
+					type = checker.getTypeAtLocation(input.type);
+				}
 				if (!type || (state && state !== type)) return;
 				state = type;
 			}
@@ -811,6 +836,43 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 		}
 	}
 	const spreads = new Map<Node, Field[]>();
+	// The generic U in Array.map may contextually type the arrow with
+	// its own fresh literal. Use the consumer's row for an unannotated
+	// inline callback when the outer array has a declared layout.
+	function mappedRow(row: ObjectLiteralExpression) {
+		let body: Node = row;
+		while (isParenthesizedExpression(body.parent)) body = body.parent;
+		const fn = body.parent;
+		if (
+			!isArrowFunction(fn) ||
+			fn.body !== body ||
+			fn.type ||
+			fn.modifiers?.length
+		)
+			return;
+		const call = fn.parent;
+		if (
+			!isCallExpression(call) ||
+			call.typeArguments?.length ||
+			call.arguments[0] !== fn ||
+			!isPropertyAccessExpression(call.expression) ||
+			call.expression.name.text !== 'map'
+		)
+			return;
+		const target = checker.getContextualType(call);
+		if (!target?.isTypeReference() || !checker.isArrayType(target)) return;
+		const decl = checker.getResolvedSignature(call).declaration?.resolve();
+		if (
+			!decl ||
+			!isInterfaceDeclaration(decl.parent) ||
+			!/^(Readonly)?Array$/.test(decl.parent.name.text) ||
+			!/lib\..*\.d\.ts$/.test(decl.getSourceFile().fileName)
+		)
+			return;
+		const item = checker.getTypeArguments(target)[0];
+		if (item && checker.getPropertiesOfType(item).some(p => identify(p)))
+			return item;
+	}
 	function definitions(node: Node): void {
 		if (
 			isObjectLiteralExpression(node) &&
@@ -823,7 +885,7 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 						keys.has(p.name.text))
 			)
 		) {
-			const t = checker.getContextualType(node);
+			const t = mappedRow(node) ?? checker.getContextualType(node);
 			if (t?.isIntersectionType()) connect(t);
 			if (t)
 				for (const p of node.properties) {
@@ -1164,7 +1226,7 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 					node.arguments.length === 1 &&
 					decl?.kind === SyntaxKind.FunctionType
 				) {
-					const state = stateConsumer(decl);
+					const state = callbackInput(decl);
 					if (
 						state &&
 						isObjectType(state) &&

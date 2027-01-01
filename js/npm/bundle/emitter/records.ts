@@ -927,8 +927,9 @@ export function recordNames(
 	// "current" key is public, but the value only escapes if the ref or
 	// a read of the cell escapes. Resolve the import, including aliases,
 	// so unrelated functions and shadowed bindings stay opaque.
+	const dependencies = new Set<Node>();
 	if (remix) {
-		const refs = new Set<Node>();
+		const hooks = new Map<Node, string>();
 		const names = new Set<string>();
 		for (const src of sources)
 			for (const statement of src.statements) {
@@ -940,24 +941,52 @@ export function recordNames(
 					continue;
 				const list = statement.importClause?.namedBindings;
 				if (!list || !isNamedImports(list)) continue;
-				for (const spec of list.elements)
-					if ((spec.propertyName ?? spec.name).text === 'useRef') {
-						refs.add(spec);
+				for (const spec of list.elements) {
+					const method = (spec.propertyName ?? spec.name).text;
+					if (
+						/^use(Ref|Memo|Callback|Effect|LayoutEffect|InsertionEffect)$/.test(
+							method
+						)
+					) {
+						hooks.set(spec, method);
 						names.add(spec.name.text);
 					}
+				}
 			}
 		for (const call of calls) {
 			const id = call.expression;
 			if (
 				!isIdentifier(id) ||
 				!names.has(id.text) ||
-				call.arguments.length > 1 ||
+				call.arguments.length > 2 ||
 				call.arguments.some(isSpreadElement)
 			)
 				continue;
 			const ds = checker.getSymbolAtLocation(id)?.declarations;
 			const decl = ds?.length === 1 && ds[0]?.resolve();
-			if (!decl || !refs.has(decl)) continue;
+			const hook = decl && hooks.get(decl);
+			if (!hook) continue;
+			if (hook !== 'useRef') {
+				// React compares dependency entries by identity. Only consume
+				// fresh array literals, never an alias that could be read elsewhere.
+				const [compute, deps] = call.arguments;
+				if (deps && isArrayLiteralExpression(deps))
+					dependencies.add(deps);
+				if (
+					hook === 'useMemo' &&
+					compute &&
+					inline.has(compute) &&
+					!asynchronous.has(compute)
+				) {
+					const fn = functions.get(compute);
+					if (fn && !fn.params.length) {
+						callbacks.add(compute);
+						slot(call).join(fn.result);
+					}
+				}
+				continue;
+			}
+			if (call.arguments.length > 1) continue;
 			const cell = slot(call);
 			cell.reactRef = true;
 			cell.keysObserved = true;
@@ -1244,6 +1273,7 @@ export function recordNames(
 		if (unsafe.has(node.getSourceFile()) || exposed.has(node))
 			g.root.open = true;
 	}
+	for (const deps of dependencies) uses.delete(deps);
 	for (const [fn, { params, result }] of functions) {
 		if (
 			exposed.has(fn) ||
