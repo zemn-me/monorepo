@@ -1138,7 +1138,8 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 						keys.has(p.name.text))
 			)
 		) {
-			const t = mappedRow(node) ?? checker.getContextualType(node);
+			const context = mappedRow(node) ?? checker.getContextualType(node);
+			const t = context && checker.getNonNullableType(context);
 			if (t?.isIntersectionType()) connect(t);
 			if (t)
 				for (const p of node.properties) {
@@ -1156,6 +1157,12 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 						continue;
 					}
 					if (!keys.has(k.text)) continue;
+					if (isShorthandPropertyAssignment(p)) {
+						const slot = checker.getPropertyOfType(t, k.text);
+						const member = slot && singleMember(slot);
+						if (member)
+							adopt(checker.getTypeAtLocation(p.name), member);
+					}
 					// map can infer a wider object than the declared output
 					// row. Inspect both branches before TypeScript collapses
 					// structurally identical alternatives into one type.
@@ -1936,8 +1943,13 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 		for (const f of list) {
 			const source = property(input, f.key);
 			if (source && source !== f) {
-				source.blocked = true;
-				f.blocked = true;
+				// A spread copies its source spelling. Both declared
+				// layouts can use one name, including all other reads.
+				if (!inferred.has(source) && !inferred.has(f)) link(source, f);
+				else {
+					source.blocked = true;
+					f.blocked = true;
+				}
 			}
 			if (!source) reserve(f, input);
 		}

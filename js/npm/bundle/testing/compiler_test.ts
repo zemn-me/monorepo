@@ -2562,3 +2562,33 @@ test('a mapped record adopts the declared array field through a shorthand local'
 		[1, ['two']],
 	]);
 });
+
+test('optional destinations coordinate copied fields and nested shorthand values', async () => {
+	const path = join(dir, 'optional-spreads.ts');
+	writeFileSync(
+		path,
+		`
+ interface Pose { marker?: { distanceLimit:number } }
+ interface Rest { anchorTime:number; distanceLimit:number }
+ function read(pose:Pose){
+   let rest:Rest|undefined;
+   if(pose.marker)rest={anchorTime:5,...pose.marker};
+   return rest?.distanceLimit;
+ }
+ function make(limit:number){
+   const marker=limit>0?{distanceLimit:limit}:undefined;
+   return read({marker});
+ }
+ const pose:Pose={marker:{distanceLimit:4}};
+ const preset:Rest={anchorTime:2,distanceLimit:3};
+ export const result=[read(pose),preset.distanceLimit,make(9),make(0)];
+ `
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/optional-spreads.js'), 'utf8');
+	assert.doesNotMatch(js, /\.distanceLimit|\.marker/);
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.deepEqual(mod.result, [4, 3, 9, undefined]);
+});
