@@ -732,6 +732,8 @@ export interface RecordLayout {
 	names?: Map<string, string>;
 	member(key: string): RecordLayout | undefined;
 	element(): RecordLayout | undefined;
+	argument(index: number): RecordLayout | undefined;
+	result(): RecordLayout | undefined;
 }
 
 // A direct const destructure consumes the namespace locally. Resolve
@@ -1942,6 +1944,10 @@ export function recordGraph(
 			list.push(call);
 			incoming.set(target, list);
 		}
+		// A callback may pass through several helpers, including recursion.
+		// Connect parameter slots in both directions so an opaque caller or
+		// an escaping use disqualifies the entire connected component.
+		const sources = new Map<Node, (Node | undefined)[]>();
 		for (const [target, list] of incoming) {
 			if (
 				indirectUses.has(target) ||
@@ -1961,39 +1967,80 @@ export function recordGraph(
 					!slots.has(param)
 				)
 					continue;
-				if (!direct.has(param) || indirectUses.has(param)) continue;
 				if (list.some(c => forwarded.has(c))) continue;
-				const args = list.map(c => c.arguments[index]);
-				const handlers = args.map(
-					arg =>
-						arg &&
-						(inline.has(arg) ? arg : pendingCallbacks.get(arg))
+				sources.set(
+					param,
+					list.map(c => c.arguments[index])
 				);
-				if (
-					!handlers.every(
-						(h): h is NonNullable<typeof h> =>
-							!!h && functions.has(h)
-					)
-				)
-					continue;
-				const merged = functions.get(handlers[0]!)!;
-				if (
-					handlers.some(
-						h =>
-							functions.get(h)!.params.length !==
-							merged.params.length
-					)
-				)
-					continue;
-				for (const arg of args) if (arg) pendingCallbacks.delete(arg);
-				for (const h of handlers) {
-					const handler = functions.get(h)!;
-					callbacks.add(h);
-					merged.result.join(handler.result);
-					handler.params.forEach((g, i) => merged.params[i]!.join(g));
-				}
-				functions.set(param, merged);
 			}
+		}
+		const edges = new Map<Node, Set<Node>>();
+		const transfers = new Set<Node>();
+		for (const [param, args] of sources) {
+			for (const arg of args) {
+				if (!arg || !isIdentifier(arg)) continue;
+				const from = targets.get(arg);
+				if (!from || !sources.has(from)) continue;
+				transfers.add(arg);
+				for (const [a, b] of [
+					[from, param],
+					[param, from],
+				] as const) {
+					const adjacent = edges.get(a) ?? new Set<Node>();
+					adjacent.add(b);
+					edges.set(a, adjacent);
+				}
+			}
+		}
+		const escapes = new Set<Node>();
+		for (const [ref, param] of targets) {
+			if (
+				sources.has(param) &&
+				!transfers.has(ref) &&
+				!(isCallExpression(ref.parent) && ref.parent.expression === ref)
+			)
+				escapes.add(param);
+		}
+		const visited = new Set<Node>();
+		for (const first of sources.keys()) {
+			if (visited.has(first)) continue;
+			const component = new Set([first]);
+			const handlers = new Map<Node, Node>();
+			let closed = true,
+				invoked = false;
+			for (const param of component) {
+				visited.add(param);
+				if (escapes.has(param) || exposed.has(param)) closed = false;
+				if (direct.has(param)) invoked = true;
+				for (const other of edges.get(param) ?? [])
+					component.add(other);
+				for (const arg of sources.get(param)!) {
+					if (arg && transfers.has(arg)) continue;
+					const handler =
+						arg &&
+						(inline.has(arg) ? arg : pendingCallbacks.get(arg));
+					if (!arg || !handler || !functions.has(handler))
+						closed = false;
+					else handlers.set(arg, handler);
+				}
+			}
+			if (!closed || !invoked || !handlers.size) continue;
+			const merged = functions.get(handlers.values().next().value!)!;
+			if (
+				[...handlers.values()].some(
+					h =>
+						functions.get(h)!.params.length !== merged.params.length
+				)
+			)
+				continue;
+			for (const [arg, h] of handlers) {
+				pendingCallbacks.delete(arg);
+				const handler = functions.get(h)!;
+				callbacks.add(h);
+				merged.result.join(handler.result);
+				handler.params.forEach((g, i) => merged.params[i]!.join(g));
+			}
+			for (const param of component) functions.set(param, merged);
 		}
 		// Object.assign can add a private method table to a local function.
 		// Trace forwarding returns to the final bindings. Unlike an ordinary
@@ -3246,16 +3293,30 @@ export function recordGraph(
 			}
 		}
 		// Resolve lazily so recursive record types need no eager expansion.
-		function describe(g: Group | undefined): RecordLayout | undefined {
+		function describe(
+			g: Group | undefined,
+			callback?: Signature
+		): RecordLayout | undefined {
 			if (!g) return;
 			const root = g.root;
 			return {
 				names: layouts.get(root),
 				member: key => describe(byParent.get(root)?.get(key)),
 				element: () => describe(byRoot.get(root)),
+				argument: i => describe(callback?.params[i]),
+				result: () => describe(callback?.result),
 			};
 		}
-		return { names, fields: (node: Node) => describe(slots.get(node)) };
+		return {
+			names,
+			fields: (node: Node) =>
+				describe(
+					slots.get(node),
+					node.kind === SyntaxKind.Parameter
+						? functions.get(node)
+						: undefined
+				),
+		};
 	}
 	return { permitsRename, allocate };
 }

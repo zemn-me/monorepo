@@ -5446,3 +5446,60 @@ ${escaped ? 'export const detail=JSON.stringify(value);' : ''}`
 			assert.equal(mod.detail, '{"depthValue":7,"visibleFlag":true}');
 	}
 });
+test('forwarded callback slots link recursive callers and reject opaque alternatives', async () => {
+	const file = join(dir, 'relay.ts');
+	for (const mode of ['local', 'serialize', 'untracked', 'escaped']) {
+		writeFileSync(
+			file,
+			`
+type Signal={messageText:string}
+type Handler=(msg:Signal)=>string;
+function send(cb:Handler){return cb({messageText:'ready'})}
+function relay(cb:Handler,count:number):string{
+${mode === 'escaped' ? 'keep(cb);' : ''}
+return count?relay(cb,count-1):send(cb)}
+${mode === 'escaped' ? 'function keep(f:Handler){(globalThis as any).handler=f}' : ''}
+${mode === 'untracked' ? 'export function other(f:Handler){return send(f)}' : ''}
+export const result=relay(signal=>${mode === 'serialize' ? 'JSON.stringify(signal)' : 'signal.messageText'},2);`
+		);
+		await compile([file], config, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/relay.js'), 'utf8');
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.equal(
+			mod.result,
+			mode === 'serialize' ? '{"messageText":"ready"}' : 'ready'
+		);
+		assert.equal(js.includes("messageText: 'ready'"), mode !== 'local', js);
+		if (mode === 'local') assert.doesNotMatch(js, /messageText/);
+		if (mode === 'untracked')
+			assert.equal(mod.other(JSON.stringify), '{"messageText":"ready"}');
+		if (mode === 'escaped') {
+			const g = globalThis as typeof globalThis & {
+				handler?: (msg: { messageText: string }) => string;
+			};
+			assert.equal(g.handler?.({ messageText: 'check' }), 'check');
+			delete g.handler;
+		}
+	}
+});
+test('forwarded callback slots carry record return annotations across wrappers', async () => {
+	const file = join(dir, 'relayResult.ts');
+	writeFileSync(
+		file,
+		`
+type Result={processedValue:number}
+function apply(fn:()=>Result){return fn()}
+function delegate(factory:()=>Result){return apply(factory)}
+export const answer=delegate(()=>({processedValue:42})).processedValue;`
+	);
+	await compile([file], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/relayResult.js'), 'utf8');
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.equal(mod.answer, 42);
+	assert.doesNotMatch(js, /processedValue/);
+	assert.match(js, /function\(\): \{\w: number\}/);
+});

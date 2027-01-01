@@ -148,12 +148,14 @@ function closureType(
 			const sig = signatures[0]!;
 			const params = sig
 				.getParameters()
-				.map(p => nested(checker.getTypeOfSymbol(p)));
+				.map((p, i) =>
+					nested(checker.getTypeOfSymbol(p), layout?.argument(i))
+				);
 			return (
 				'function(' +
 				params.join(',') +
 				'): ' +
-				nested(checker.getReturnTypeOfSignature(sig))
+				nested(checker.getReturnTypeOfSignature(sig), layout?.result())
 			);
 		}
 		if (
