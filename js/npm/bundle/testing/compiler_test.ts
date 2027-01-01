@@ -1640,20 +1640,27 @@ test('React refs keep current public and propagate escapes to stored records', a
 		path,
 		`
 	import {useRef as ref} from "react";
+	interface Pose {longCoordinate:number}
+	interface Public {externalCoordinate:number}
+	export const init:Pose={longCoordinate:9};
 	function run(){
+		const currentPose=ref<Pose>(init);
+		const publicInit:Public={externalCoordinate:11};
+		const publicPose=ref<Public>(publicInit);
+		currentPose.current={...currentPose.current,longCoordinate:10};
 		const cell=ref({privateCounter:1});
 		cell.current={privateCounter:2};
 		const external=ref({publicCounter:3});
 		external.current={publicCounter:4};
 		function shadow(ref: (o:unknown)=>string) {return ref({reportedCounter:5})}
-		return [cell.current.privateCounter,JSON.stringify(external),shadow(JSON.stringify)];
+		return [cell.current.privateCounter,currentPose.current.longCoordinate,JSON.stringify(publicPose),JSON.stringify(external),shadow(JSON.stringify)];
 	}
 	export const result=run();
 	`
 	);
 	await compile([path, react], config, dir, 'remix');
 	const js = readFileSync(join(dir, 'modules/refs.js'), 'utf8');
-	assert.doesNotMatch(js, /privateCounter/);
+	assert.doesNotMatch(js, /privateCounter|longCoordinate/);
 	assert.match(js, /\.current/);
 	const body = js.replace(
 		/import[^;]+from ['"]react['"];/,
@@ -1664,6 +1671,8 @@ test('React refs keep current public and propagate escapes to stored records', a
 	);
 	assert.deepEqual(mod.result, [
 		2,
+		10,
+		'{"current":{"externalCoordinate":11}}',
 		'{"current":{"publicCounter":4}}',
 		'{"reportedCounter":5}',
 	]);
@@ -2727,9 +2736,10 @@ test('direct React state replacements share the layout of the initial value whil
  interface Sample { elapsedTime:number; frameCount:number }
  interface Peer { elapsedTime:number }
  interface Message { statusText:string }
+ export const seed:Sample={elapsedTime:13,frameCount:2};
  function measure(){
- const [sample,setSample]=state<Sample>({elapsedTime:13,frameCount:2});
- setSample({elapsedTime:17,frameCount:3});
+ const [sample,setSample]=state<Sample>(seed);
+ const next={...sample,elapsedTime:17,frameCount:3};setSample(next);
  const [peer,setPeer]=state<Peer>({elapsedTime:42});
  const publish={setPeer};
  const [message,setMessage]=state<Message>({statusText:"ready"});
@@ -4155,12 +4165,12 @@ test('mapped entries track inferred values and protect externally read keys', as
 	writeFileSync(barrel, "export * from './map-entry.js';");
 	writeFileSync(
 		reader,
-		"import {links as table, output} from './barrel.js'; export const color=table.get('x')!.displayColor;export {output};export function links(){return [{rel:'stylesheet',href:'/style.css'}]}"
+		"import * as data from './barrel.js';export const check=data.other;import {links as table, output} from './barrel.js'; export const color=table.get('x')!.displayColor;export {output};export function links(){return [{rel:'stylesheet',href:'/style.css'}]}"
 	);
 	writeFileSync(
 		path,
 		`
- const data=[['x','blue']] as const;
+ export const other=17;const data=[['x','blue']] as const;
  export const links=new Map(data.map(([k,v])=>[k,{displayColor:v, unusedLabel:k}] as const));
  const publicColors=new Map(data.map(([k,v])=>[k,{displayColor:v}] as const));
  export const output=[links.get('x')!.displayColor, JSON.stringify(publicColors.get('x'))];
@@ -4182,7 +4192,90 @@ test('mapped entries track inferred values and protect externally read keys', as
 		'data:text/javascript;base64,' +
 			Buffer.from(bundle.outputFiles[0]!.text).toString('base64')
 	);
+	assert.equal(mod.check, 17);
 	assert.equal(mod.color, 'blue');
 	assert.deepEqual(mod.links(), [{ rel: 'stylesheet', href: '/style.css' }]);
 	assert.deepEqual(mod.output, ['blue', '{"displayColor":"blue"}']);
+});
+
+test('traces captured array rows through returned visitors and their local consumers', async () => {
+	const model = join(dir, 'visitor-model.ts'),
+		page = join(dir, 'visitor-page.ts');
+	writeFileSync(
+		model,
+		`
+ interface Point { horizontalCoordinate:number }
+ type View = <R>(visit:(batch:readonly Point[], count:number)=>R)=>R;
+ export function createView(): View {
+  const items:Point[]=[{horizontalCoordinate:42}];
+  return visit=>visit(items,items.length);
+ }
+ export function copy(view:View):Point[]{return view(points=>{const data:Point[]=[...points];return data})}
+ function forward(view:View){return view((points,count)=>points[0]!.horizontalCoordinate+count)}
+ export function read(view:View){return forward(view)}
+ interface Report { publicCoordinate:number }
+ type External = <R>(visit:(batch:readonly Report[])=>R)=>R;
+ export function expose(): External {
+  const items:Report[]=[{publicCoordinate:12}];
+  return visit=>visit(items);
+ }
+ `
+	);
+	writeFileSync(
+		page,
+		`
+ import {createView as create,read,expose,copy} from './visitor-model.js';
+ const view=create();
+ const report=expose();
+ export const result=[read(view),copy(view)[0]!.horizontalCoordinate,view((_,n)=>n),report(JSON.stringify)];
+ `
+	);
+	await compile([model, page], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/visitor-model.js'), 'utf8');
+	assert.doesNotMatch(js, /horizontalCoordinate/);
+	const bundle = await build({
+		entryPoints: [join(dir, 'modules/visitor-page.js')],
+		bundle: true,
+		format: 'esm',
+		write: false,
+	});
+	const mod = await import(
+		'data:text/javascript;base64,' +
+			Buffer.from(bundle.outputFiles[0]!.text).toString('base64')
+	);
+	assert.deepEqual(mod.result, [43, 42, 1, '[{"publicCoordinate":12}]']);
+});
+
+test('calling a method through a namespace keeps its receiver observable', async () => {
+	const path = join(dir, 'receiver.ts'),
+		entry = join(dir, 'receiver-entry.ts');
+	writeFileSync(
+		path,
+		`
+ export const row={stableAttribute:42};
+ export function inspect(this:{row:unknown}){return JSON.stringify(this.row)}
+ `
+	);
+	writeFileSync(
+		entry,
+		`
+ import {row} from './receiver.js';
+ import * as api from './receiver.js';
+ export const result=[row.stableAttribute,api.inspect()];
+ `
+	);
+	await compile([path, entry], config, dir, 'remix');
+	// Run the emitted ESM directly. Bundling can detach a namespace method
+	// from its receiver before the assertion observes the exported object.
+	const dependency =
+		'data:text/javascript;base64,' +
+		readFileSync(join(dir, 'modules/receiver.js')).toString('base64');
+	const js = readFileSync(
+		join(dir, 'modules/receiver-entry.js'),
+		'utf8'
+	).replaceAll('./receiver.js', dependency);
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.deepEqual(mod.result, [42, '{"stableAttribute":42}']);
 });

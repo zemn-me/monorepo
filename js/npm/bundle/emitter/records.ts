@@ -607,7 +607,7 @@ export function routeExport(
 // protected separately at the import site.
 export function importedMembers(sources: SourceFile[], checker: Checker) {
 	const consumed = new Map<SourceFile, Set<string>>();
-	const namespaces = new Set<SourceFile>();
+	const namespaces = new Map<SourceFile, Identifier[]>();
 	for (const source of sources)
 		for (const stmt of source.statements) {
 			if (
@@ -624,7 +624,9 @@ export function importedMembers(sources: SourceFile[], checker: Checker) {
 				ds?.length === 1 && ds[0]?.resolve()?.getSourceFile();
 			if (!target || target.isDeclarationFile) continue;
 			if (!isNamedImports(list)) {
-				namespaces.add(target);
+				const listForTarget = namespaces.get(target) ?? [];
+				listForTarget.push(list.name);
+				namespaces.set(target, listForTarget);
 				continue;
 			}
 			const names = consumed.get(target) ?? new Set<string>();
@@ -633,8 +635,47 @@ export function importedMembers(sources: SourceFile[], checker: Checker) {
 					names.add((spec.propertyName ?? spec.name).text);
 			consumed.set(target, names);
 		}
-	for (const module of namespaces) consumed.delete(module);
-	return consumed;
+	// A static namespace read observes only the selected export. Do not
+	// release that member itself. A method call could expose the whole
+	// namespace as its receiver, as could a dynamic key or a forwarded alias.
+	const selections = new Map<SourceFile, Set<string>>();
+	for (const [target, imports] of namespaces) {
+		const names = consumed.get(target);
+		if (!names?.size) continue;
+		const used = new Set<string>();
+		let open = false;
+		for (const id of imports) {
+			function inspect(n: Node) {
+				if (open) return;
+				if (isIdentifier(n) && n !== id && n.text === id.text) {
+					const p = n.parent;
+					if (isPropertyAccessExpression(p) && p.name === n) return;
+					if (p.kind === SyntaxKind.QualifiedName) return;
+					if (
+						isPropertyAccessExpression(p) &&
+						p.expression === n &&
+						receiverOf(p) === p &&
+						p.parent.kind !== SyntaxKind.TaggedTemplateExpression &&
+						!(
+							isCallExpression(p.parent) &&
+							p.parent.expression === p
+						)
+					)
+						used.add(p.name.text);
+					else open = true;
+				}
+				n.forEachChild(inspect);
+			}
+			inspect(id.getSourceFile());
+			if (open) break;
+		}
+		if (open) consumed.delete(target);
+		else {
+			for (const name of used) names.delete(name);
+			selections.set(target, used);
+		}
+	}
+	return Object.assign(consumed, { selections });
 }
 
 export interface RecordLayout {
@@ -752,7 +793,14 @@ export function recordGraph(
 		for (const declaration of checker.getSymbolAtLocation(specifier)
 			?.declarations ?? []) {
 			const source = declaration.resolve()?.getSourceFile();
-			if (source) opaque.add(source);
+			if (
+				source &&
+				!(
+					isImportDeclaration(specifier.parent) &&
+					consumed?.selections.has(source)
+				)
+			)
+				opaque.add(source);
 		}
 	}
 	function pattern(node: Node): boolean {
@@ -1593,6 +1641,7 @@ export function recordGraph(
 					!remix ||
 					(!imported.has(decl) && !localCalls.has(decl)) ||
 					opaque.has(source) ||
+					consumed?.selections.get(source)?.has(exported.name) ||
 					(decl.getSourceFile() !== source &&
 						!consumed?.get(source)?.has(exported.name)) ||
 					routeExport(exported.name, checker, decl)

@@ -155,7 +155,7 @@ export function typedFields(
 	const setters = new Map<Node, Type>();
 	const reactHook = reactHooks(sources, checker);
 	const hookCalls = new Map<CallExpression, string>();
-	const identityLists = new Set<Node>();
+	const identityInputs = new Set<Node>();
 	const stateRows = new Map<Node, Type>();
 	const boundaries: Node[] = [];
 	const namedLazy = new Set<Node>();
@@ -204,6 +204,184 @@ export function typedFields(
 		);
 	}
 	const consumers = new Map<Node, Type | undefined>();
+	function opaqueModule(source: SourceFile) {
+		if (!opaqueSources) {
+			opaqueSources = new Set();
+			for (const path of boundaries) {
+				if (!isStringLiteral(path)) continue;
+				for (const d of checker.getSymbolAtLocation(path)
+					?.declarations ?? []) {
+					const src = d.resolve()?.getSourceFile();
+					if (src) opaqueSources.add(src);
+				}
+			}
+		}
+		return opaqueSources.has(source);
+	}
+	const visitorResults = new Set<CallExpression>();
+	const contextualCalls = new Map<CallExpression, Type>();
+	// A factory can capture records in a returned visitor. Follow the
+	// returned function through const aliases and local formal parameters.
+	// Each invocation must supply an inline callback with the original
+	// element type. An opaque callback can inspect all captured records.
+	function visitorInputs(call: CallExpression) {
+		const arrow = call.parent;
+		if (
+			!isArrowFunction(arrow) ||
+			arrow.body !== call ||
+			arrow.parameters.length !== 1 ||
+			!isIdentifier(call.expression) ||
+			single(call.expression) !== arrow.parameters[0] ||
+			!isReturnStatement(arrow.parent) ||
+			call.arguments.some(isSpreadElement)
+		)
+			return;
+		const factory = arrow.parent.parent.parent;
+		if (
+			!isFunctionDeclaration(factory) ||
+			!factory.name ||
+			!factory.type ||
+			factory.body !== arrow.parent.parent ||
+			factory.modifiers?.some(
+				m => m.kind === SyntaxKind.DefaultKeyword
+			) ||
+			route(factory) ||
+			lazyNames.has(factory)
+		)
+			return;
+		const arrays = new Map<number, Type>();
+		for (const [i, arg] of call.arguments.entries()) {
+			const t = checker.getTypeAtLocation(arg);
+			if (t.isTypeReference() && checker.isArrayType(t))
+				arrays.set(i, checker.getTypeArguments(t)[0]!);
+		}
+		if (!arrays.size) return;
+		if (factory.modifiers?.length && opaqueModule(factory.getSourceFile()))
+			return;
+		const pending = new Set<Identifier>([factory.name]);
+		const visits = new Set<CallExpression>();
+		function follow(value: Expression): boolean {
+			const p = value.parent;
+			if (
+				isVariableDeclaration(p) &&
+				isIdentifier(p.name) &&
+				!p.type &&
+				p.initializer === value &&
+				p.parent.flags & NodeFlags.Const &&
+				isVariableStatement(p.parent.parent) &&
+				!p.parent.parent.modifiers?.length
+			) {
+				pending.add(p.name);
+				return true;
+			}
+			if (!isCallExpression(p) || p.arguments.some(isSpreadElement))
+				return false;
+			if (p.expression === value) {
+				const cb = p.arguments[0];
+				if (
+					p.arguments.length !== 1 ||
+					!cb ||
+					!isArrowFunction(cb) ||
+					cb.parameters.some(
+						t => t.dotDotDotToken || t.initializer || t.type
+					)
+				)
+					return false;
+				visits.add(p);
+				for (const [i, element] of arrays) {
+					const input = cb.parameters[i];
+					if (!input) continue;
+					const t = checker.getTypeAtLocation(input);
+					if (
+						!t.isTypeReference() ||
+						!checker.isArrayType(t) ||
+						checker.getTypeArguments(t)[0] !== element
+					)
+						return false;
+				}
+				return true;
+			}
+			const target = checker
+				.getResolvedSignature(p)
+				.declaration?.resolve();
+			if (
+				!target ||
+				!local.has(target.getSourceFile()) ||
+				!(isArrowFunction(target) || isFunctionDeclaration(target)) ||
+				!target.body ||
+				/\barguments\b/.test(
+					target.body.getText(target.getSourceFile())
+				)
+			)
+				return false;
+			const param = target.parameters[p.arguments.indexOf(value)];
+			if (
+				!param ||
+				!isIdentifier(param.name) ||
+				param.dotDotDotToken ||
+				!param.type ||
+				checker.getTypeAtLocation(param) !==
+					checker.getTypeAtLocation(value)
+			)
+				return false;
+			pending.add(param.name);
+			return true;
+		}
+		for (const key of pending) {
+			const names = new Set([key.text]);
+			for (const name of names) {
+				const ids = refs.get(name);
+				if (!ids) return;
+				const symbols = checker.getSymbolAtLocation(ids);
+				for (const [i, id] of ids.entries()) {
+					if (id === key) continue;
+					const p = id.parent;
+					let s = isShorthandPropertyAssignment(p)
+						? checker.getShorthandAssignmentValueSymbol(p)
+						: symbols[i];
+					if (s && s.flags & SymbolFlags.Alias)
+						s = checker.getAliasedSymbol(s);
+					if (!s?.declarations?.some(d => d.resolve() === key.parent))
+						continue;
+					if (isImportSpecifier(p)) {
+						names.add(p.name.text);
+						continue;
+					}
+					if (key === factory.name) {
+						if (
+							!isCallExpression(p) ||
+							p.expression !== id ||
+							!follow(p)
+						)
+							return;
+					} else if (!follow(id)) return;
+				}
+			}
+		}
+		if (!visits.size) return;
+		// Only forward a return layout when the implementation directly
+		// returns the visitor result and the callback has that exact type.
+		for (const visit of visits) {
+			const cb = visit.arguments[0]!;
+			const sig = checker.getSignaturesOfType(
+				checker.getTypeAtLocation(cb),
+				SignatureKind.Call
+			);
+			const output = checker.getTypeAtLocation(visit);
+			if (
+				sig.length === 1 &&
+				checker.getReturnTypeOfSignature(sig[0]!) === output &&
+				checker.isArrayType(output) &&
+				output.isTypeReference() &&
+				[...arrays.values()].includes(
+					checker.getTypeArguments(output)[0]!
+				)
+			)
+				visitorResults.add(visit);
+		}
+		for (const index of arrays.keys())
+			identityInputs.add(call.arguments[index]!);
+	}
 	function callbackInput(decl: Node | undefined): Type | undefined {
 		if (
 			decl?.kind !== SyntaxKind.FunctionType ||
@@ -230,19 +408,8 @@ export function typedFields(
 		)
 			return;
 		if (fn.modifiers?.length) {
-			if (!opaqueSources) {
-				opaqueSources = new Set();
-				for (const path of boundaries) {
-					if (!isStringLiteral(path)) continue;
-					for (const d of checker.getSymbolAtLocation(path)
-						?.declarations ?? []) {
-						const src = d.resolve()?.getSourceFile();
-						if (src) opaqueSources.add(src);
-					}
-				}
-			}
 			if (
-				opaqueSources.has(fn.getSourceFile()) ||
+				opaqueModule(fn.getSourceFile()) ||
 				fn.modifiers.some(m => m.kind === SyntaxKind.DefaultKeyword)
 			)
 				return;
@@ -418,6 +585,21 @@ export function typedFields(
 			isFunctionDeclaration(shape) &&
 			shape.name &&
 			shape.parameters.some(p => p.type?.kind === SyntaxKind.FunctionType)
+		)
+			candidateNames.add(shape.name.text);
+		if (isFunctionDeclaration(shape) || isArrowFunction(shape)) {
+			if (isFunctionDeclaration(shape) && shape.type && shape.name)
+				candidateNames.add(shape.name.text);
+			for (const p of shape.parameters)
+				if (p.type && isIdentifier(p.name))
+					candidateNames.add(p.name.text);
+		}
+		if (
+			isVariableDeclaration(shape) &&
+			isIdentifier(shape.name) &&
+			shape.initializer &&
+			(isCallExpression(shape.initializer) ||
+				isIdentifier(shape.initializer))
 		)
 			candidateNames.add(shape.name.text);
 		if (isImportSpecifier(shape)) candidateNames.add(shape.name.text);
@@ -761,7 +943,49 @@ export function typedFields(
 		}
 	}
 	for (const name of components) registerComponent(name);
+	// React retains the initial object unchanged. Require the ref itself to
+	// stay local and every use to select the same typed current slot. An
+	// escape of the value through current is checked by references below.
+	function localRef(call: CallExpression) {
+		const decl = call.parent;
+		const first = call.arguments[0];
+		if (
+			!first ||
+			call.arguments.length !== 1 ||
+			isSpreadElement(first) ||
+			!isVariableDeclaration(decl) ||
+			!isIdentifier(decl.name) ||
+			decl.type ||
+			!(decl.parent.flags & NodeFlags.Const) ||
+			!isVariableStatement(decl.parent.parent) ||
+			decl.parent.parent.modifiers?.length
+		)
+			return false;
+		const initial = checker.getTypeAtLocation(first);
+		if (!owners.has(initial)) return false;
+		let used = false;
+		for (const id of refs.get(decl.name.text) ?? []) {
+			if (id === decl.name || id.getSourceFile() !== decl.getSourceFile())
+				continue;
+			const read = id.parent;
+			if (isShorthandPropertyAssignment(read)) return false;
+			if (single(id) !== decl) continue;
+			if (
+				!isPropertyAccessExpression(read) ||
+				read.expression !== id ||
+				read.name.text !== 'current' ||
+				checker.getTypeAtLocation(read) !== initial
+			)
+				return false;
+			used = true;
+		}
+		return used;
+	}
 	for (const [call, hook] of hookCalls) {
+		if (hook === 'useRef' && localRef(call)) {
+			identityInputs.add(call.arguments[0]!);
+			continue;
+		}
 		if (hook !== 'useState') {
 			const deps = call.arguments[1];
 			if (
@@ -771,7 +995,7 @@ export function typedFields(
 				call.arguments.length === 2 &&
 				!call.arguments.some(isSpreadElement)
 			)
-				identityLists.add(deps);
+				identityInputs.add(deps);
 			continue;
 		}
 		const decl = call.parent;
@@ -813,9 +1037,51 @@ export function typedFields(
 			// A null placeholder supplies no keys. A concrete local factory
 			// returning exactly the state type already uses its layout.
 			const rows: Node[] = [];
-			const accepts = (input: Node) => {
+			const accepts = (input: Node): boolean => {
 				if (input.kind === SyntaxKind.NullKeyword) return true;
-				if (isObjectLiteralExpression(input)) {
+				// A const alias may be an imported seed or a local copy with
+				// overrides. Only adopt a copy based on the identical state layout.
+				if (isIdentifier(input)) {
+					let sym = checker.getSymbolAtLocation(input);
+					if (sym && sym.flags & SymbolFlags.Alias)
+						sym = checker.getAliasedSymbol(sym);
+					const ds = sym?.declarations;
+					const binding = ds?.length === 1 && ds[0]?.resolve();
+					if (
+						!binding ||
+						!local.has(binding.getSourceFile()) ||
+						!isVariableDeclaration(binding) ||
+						!binding.initializer ||
+						!(binding.parent.flags & NodeFlags.Const)
+					)
+						return false;
+					const init = binding.initializer;
+					if (isObjectLiteralExpression(init) && !binding.type) {
+						const [base, ...rest] = init.properties;
+						if (
+							!base ||
+							!isSpreadAssignment(base) ||
+							checker.getTypeAtLocation(base.expression) !==
+								state ||
+							!rest.every(
+								p =>
+									(isPropertyAssignment(p) ||
+										isShorthandPropertyAssignment(p)) &&
+									isIdentifier(p.name) &&
+									property(state, p.name.text)
+							)
+						)
+							return false;
+						rows.push(init);
+					} else if (
+						checker.getTypeAtLocation(input) !== state ||
+						!(
+							isObjectLiteralExpression(init) ||
+							(isCallExpression(init) && accepts(init))
+						)
+					)
+						return false;
+				} else if (isObjectLiteralExpression(input)) {
 					if (
 						!input.properties.every(
 							p =>
@@ -1959,6 +2225,11 @@ export function typedFields(
 						return;
 					}
 				}
+				if (
+					isCallExpression(node) &&
+					decl?.kind === SyntaxKind.FunctionType
+				)
+					visitorInputs(node);
 				const assign =
 					decl &&
 					/lib\..*\.d\.ts$/.test(path) &&
@@ -2228,10 +2499,18 @@ export function typedFields(
 				}
 				if (!collection) {
 					for (const arg of node.arguments ?? [])
-						if (!identityLists.has(arg) && !stateRows.has(arg))
+						if (!identityInputs.has(arg) && !stateRows.has(arg))
 							protectArgument(arg);
 					const target = checker.getContextualType(node);
-					if (target && !spreads.has(node)) protect(target, true);
+					if (target && !spreads.has(node)) {
+						if (
+							isCallExpression(node) &&
+							decl?.kind === SyntaxKind.FunctionType &&
+							checker.isArrayType(target)
+						)
+							contextualCalls.set(node, target);
+						else protect(target, true);
+					}
 				}
 			} else {
 				for (const arg of node.arguments ?? []) {
@@ -2819,6 +3098,13 @@ export function typedFields(
 	for (const expr of externalProps)
 		protect(checker.getTypeAtLocation(expr), true);
 	for (const src of sources) src.forEachChild(references);
+	// A factory can occur after its callers in source order.
+	for (const [call, target] of contextualCalls)
+		if (
+			!visitorResults.has(call) ||
+			checker.getTypeAtLocation(call) !== target
+		)
+			protect(target, true);
 	// Structural assignment keeps the whole object. JSON serialization of
 	// a narrower view also observes the producer's additional fields.
 	// Iterate after collecting all edges. Set iteration includes newly
