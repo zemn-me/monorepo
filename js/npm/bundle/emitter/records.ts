@@ -493,6 +493,8 @@ export function recordNames(
 	// lazy routes and re-exports can introduce consumers outside the call graph.
 	const imported = new Set<Node>();
 	const opaque = new Set<SourceFile>();
+	const lazyImports: CallExpression[] = [];
+	const lazyBindings = new Map<Node, Node>();
 	function boundary(specifier: Node | undefined) {
 		if (!remix || !specifier || !isStringLiteral(specifier)) return;
 		for (const declaration of checker.getSymbolAtLocation(specifier)
@@ -664,7 +666,9 @@ export function recordNames(
 				(isIdentifier(node.expression) &&
 					node.expression.text === 'require')
 			) {
-				boundary(node.arguments[0]);
+				if (remix && node.expression.kind === SyntaxKind.ImportKeyword)
+					lazyImports.push(node);
+				else boundary(node.arguments[0]);
 				indirect = true;
 			}
 			if (isIdentifier(node.expression)) calls.push(node);
@@ -1006,6 +1010,61 @@ export function recordNames(
 		visit(source, source);
 	}
 
+	// A direct const destructure consumes the namespace locally. Resolve
+	// every member before accepting the import. An exported "then" would
+	// change what await produces through Promise assimilation.
+	function lazyMembers(call: CallExpression) {
+		const path = call.arguments[0],
+			awaited = call.parent,
+			decl = awaited.parent;
+		if (
+			!path ||
+			!isStringLiteral(path) ||
+			awaited.kind !== SyntaxKind.AwaitExpression ||
+			!isVariableDeclaration(decl) ||
+			decl.initializer !== awaited ||
+			!(decl.parent.flags & NodeFlags.Const) ||
+			!isVariableStatement(decl.parent.parent) ||
+			decl.parent.parent.modifiers?.length ||
+			!isObjectBindingPattern(decl.name)
+		)
+			return;
+		const mod = checker.getSymbolAtLocation(path);
+		if (!mod) return;
+		const members = new Map(
+			checker.getExportsOfModule(mod).map(s => [s.name, s])
+		);
+		if (members.has('then')) return;
+		const resolved = new Map<Node, Node>();
+		for (const el of decl.name.elements) {
+			if (
+				!isBindingElement(el) ||
+				!el.name ||
+				!isIdentifier(el.name) ||
+				el.initializer ||
+				el.dotDotDotToken ||
+				!slots.has(el)
+			)
+				return;
+			const key = el.propertyName ?? el.name;
+			if (!isIdentifier(key) && !isStringLiteral(key)) return;
+			const ds = members.get(key.text)?.declarations;
+			const fn = ds?.length === 1 && ds[0]?.resolve();
+			if (!fn || !isFunctionDeclaration(fn) || !functions.has(fn)) return;
+			resolved.set(el, fn);
+		}
+		return resolved;
+	}
+	for (const call of lazyImports) {
+		const members = lazyMembers(call);
+		if (!members) boundary(call.arguments[0]);
+		else
+			for (const [binding, fn] of members) {
+				lazyBindings.set(binding, fn);
+				imported.add(fn);
+			}
+	}
+
 	// React retains the initial value in a stable mutable cell. Its
 	// "current" key is public, but the value only escapes if the ref or
 	// a read of the cell escapes. Resolve the import, including aliases,
@@ -1079,11 +1138,21 @@ export function recordNames(
 			const declarations = symbol.declarations;
 			if (!declarations) continue;
 			for (const handle of declarations) {
-				const decl = handle.resolve();
-				if (!decl || !slots.has(decl)) continue;
+				const binding = handle.resolve();
+				if (!binding || !slots.has(binding)) continue;
+				const decl = lazyBindings.get(binding) ?? binding;
 				if (declarations.length !== 1 || unsafe.has(id.getSourceFile()))
 					exposed.add(decl);
-				if ('name' in decl && decl.name === id) continue;
+				if ('name' in binding && binding.name === id) continue;
+				// In { transform: apply }, the imported name is not an
+				// additional reference to the function.
+				if (
+					isBindingElement(p) &&
+					p.propertyName === id &&
+					lazyBindings.get(p) === decl
+				)
+					continue;
+
 				if (
 					isImportSpecifier(p) ||
 					(remix && p.kind === SyntaxKind.ImportClause)

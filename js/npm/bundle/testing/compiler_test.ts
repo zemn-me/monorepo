@@ -3009,3 +3009,49 @@ test('named callbacks passed to closed helpers share layouts across direct and i
 	assert.deepEqual(mod.result, [5, 12, 10, 'internal']);
 	assert.equal(mod.external({ wireName: 'outside' }), 'outside');
 });
+
+test('destructured lazy calls link named callbacks unless the module namespace escapes', async () => {
+	const helper = join(dir, 'lazy-handler.ts'),
+		other = join(dir, 'lazy-public.ts'),
+		site = join(dir, 'lazy-call.ts');
+	writeFileSync(
+		helper,
+		`
+ export function transform<T,U>(item:T,fn:(x:T)=>U){return fn(item)}
+ `
+	);
+	writeFileSync(
+		other,
+		`
+ export function read(row:{wireLabel:string}){return row.wireLabel}
+ `
+	);
+	writeFileSync(
+		site,
+		`
+ function next(row:{privateCount:number}){return {resultCount:row.privateCount+1}}
+ export async function run(){
+   const {transform:apply}=await import('./lazy-handler.js');
+   const {read}=await import('./lazy-public.js');
+   return [apply({privateCount:3},next).resultCount,read({wireLabel:'ok'})];
+ }
+ export const load=()=>import('./lazy-public.js');
+ `
+	);
+	await compile([site, helper, other], config, dir, 'remix');
+	const entry = join(dir, 'modules/lazy-call.js');
+	const js = readFileSync(entry, 'utf8');
+	assert.doesNotMatch(js, /\.privateCount|\.resultCount/);
+	const bundle = await build({
+		entryPoints: [entry],
+		bundle: true,
+		write: false,
+		format: 'esm',
+	});
+	const mod = await import(
+		'data:text/javascript;base64,' +
+			Buffer.from(bundle.outputFiles[0]!.text).toString('base64')
+	);
+	assert.deepEqual(await mod.run(), [4, 'ok']);
+	assert.equal((await mod.load()).read({ wireLabel: 'outside' }), 'outside');
+});
