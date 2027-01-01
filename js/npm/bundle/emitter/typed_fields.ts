@@ -1840,7 +1840,12 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 					(dependencies || !inferred.has(f)) &&
 					[...f.sites].some(
 						n =>
-							(reads || declarations.has(n.parent)) &&
+							// Contextual object writes adopt imported declarations.
+							// A write in the failing module does not make it
+							// the owner of that layout.
+							(reads ||
+								isPropertySignatureDeclaration(n.parent) ||
+								(dependencies && declarations.has(n.parent))) &&
 							files.has(n.getSourceFile().fileName)
 					)
 				)

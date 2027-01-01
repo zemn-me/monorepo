@@ -2119,6 +2119,7 @@ test('a projected array argument preserves independent fields on the wider input
 	writeFileSync(
 		model,
 		`
+export interface Point {markerName:string}
 export function rows() {
   const items: {description:string; durationMinutes:number}[] = [];
   items.push({description:"shared",durationMinutes:42});
@@ -2129,15 +2130,17 @@ export function read(items:{description:string}[]) {return items[0]?.description
 	writeFileSync(
 		view,
 		`
-import {read,rows} from './model.js';
+import {read,rows,type Point} from './model.js';
+const markerName='Mars';
+const point:Point={markerName};
 const list=rows();
-export const result=[read(list),list[0]?.durationMinutes];`
+export const result=[read(list),list[0]?.durationMinutes,point.markerName];`
 	);
 	await compile([model, view], config, dir, 'remix');
 	const js = readFileSync(join(dir, 'modules/model.js'), 'utf8');
 	assert.doesNotMatch(js, /durationMinutes:/);
 	assert.doesNotMatch(
 		readFileSync(join(dir, 'modules/view.js'), 'utf8'),
-		/\.durationMinutes\b/
+		/\.(durationMinutes|markerName)\b/
 	);
 });
