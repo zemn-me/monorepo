@@ -455,8 +455,7 @@ function typedModules(worker = false) {
 	const linked = new Set();
 	const nativeDependencies = new Set();
 	const root = resolve(manifest, '..', 'modules');
-	let graph, shared;
-	const runtime = new Set(properties);
+	let graph, plan;
 	const rootModule = project + '/app/root.js';
 	if (!worker && !annotated.has(rootModule))
 		throw new Error('Missing typed root module for ' + project);
@@ -492,16 +491,12 @@ function typedModules(worker = false) {
 				);
 			graph = await graphs.get(manifest);
 		},
-		async renderStart() {
-			// Each output links a different set of dependencies. Include their
-			// externs before asking Closure for a map shared by all its chunks.
-			for (const slot of slots) runtime.delete(slot);
-			shared = slots.length
-				? await optimize('properties', {
-						properties: [...runtime],
-						slots,
-					})
-				: {};
+		renderStart() {
+			plan = {
+				...Promise.withResolvers(),
+				seen: 0,
+				runtime: new Set(properties),
+			};
 		},
 		resolveId(id) {
 			if (!/^\.\/__typed\d+\.js$/.test(id)) return;
@@ -535,9 +530,6 @@ function typedModules(worker = false) {
 			return { code: read(path), map };
 		},
 		moduleParsed({ id, code }) {
-			if (!code) return;
-			const ast = this.parse(code);
-			if (slots.length) runtimeProperties(ast, runtime, new Set());
 			// Preserve native private elements that Closure cannot parse.
 			if (
 				!id.includes('/node_modules/') ||
@@ -545,7 +537,7 @@ function typedModules(worker = false) {
 				!code.includes('#')
 			)
 				return;
-			for (const node of nodes(ast)) {
+			for (const node of nodes(this.parse(code))) {
 				if (node.type !== 'PrivateIdentifier') continue;
 				nativeDependencies.add(id);
 				break;
@@ -570,7 +562,7 @@ function typedModules(worker = false) {
 				},
 			};
 		},
-		renderChunk(code, chunk) {
+		async renderChunk(code, chunk, _options, meta) {
 			// Only application chunks require Closure. Analyze bundled dependency bodies too.
 			const modules = chunk.moduleIds.filter(
 				id =>
@@ -579,7 +571,30 @@ function typedModules(worker = false) {
 						!id.includes('/node_modules/') &&
 						!id.startsWith('\0'))
 			);
-			if (!modules.length && !code.includes('__tscc$')) return;
+			const compile = modules.length || code.includes('__tscc$');
+			// Rolldown renders chunks concurrently. Collect the actual linked
+			// keys (including generated namespace exports) before scheduling
+			// any compiler. Each output and worker has its own plan.
+			if (slots.length) {
+				if (compile)
+					runtimeProperties(
+						this.parse(code),
+						plan.runtime,
+						new Set()
+					);
+				plan.expected ??= Object.keys(meta.chunks).length;
+				if (++plan.seen === plan.expected) {
+					for (const slot of slots) plan.runtime.delete(slot);
+					plan.resolve(
+						optimize('properties', {
+							properties: [...plan.runtime],
+							slots,
+						})
+					);
+				}
+			}
+			if (!compile) return;
+			const shared = slots.length ? await plan.promise : {};
 			// Bound concurrent compilers, including during large multi-route builds.
 			const result = workers.shift().then(async () => {
 				const reserved = new Set(properties);
