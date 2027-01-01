@@ -72,7 +72,7 @@ import {
 	TypeFlags,
 } from 'typescript/sync';
 
-import { reactHooks, shorterName } from './records.js';
+import { reactHooks, routeExports, shorterName } from './records.js';
 
 type Key = Identifier | StringLiteral;
 type Field = {
@@ -1572,7 +1572,15 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 			if (module)
 				for (const symbol of checker.getExportsOfModule(module)) {
 					if (selected && !selected.has(symbol.name)) continue;
-					if (reexport && !clause && symbol.name === 'default')
+					// A static star forwards bindings without materializing a
+					// namespace. Only framework hooks acquire new implicit callers.
+					// A dynamic import of the barrel is handled at the import site.
+					if (
+						reexport &&
+						!clause &&
+						(symbol.name === 'default' ||
+							!routeExports.has(symbol.name))
+					)
 						continue;
 					const exported =
 						symbol.flags & SymbolFlags.Alias

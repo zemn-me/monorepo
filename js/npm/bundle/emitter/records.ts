@@ -456,7 +456,7 @@ export function reactHooks(sources: SourceFile[]) {
 type Signature = { params: Group[]; result: Group };
 
 // React Router calls these by convention, even without a source import.
-const routeExports = new Set([
+export const routeExports: ReadonlySet<string> = new Set([
 	'default',
 	'loader',
 	'action',
