@@ -26,7 +26,6 @@ import {
 	isEmptyStatement,
 	isExportDeclaration,
 	isFunctionDeclaration,
-	isGetAccessorDeclaration,
 	isIdentifier,
 	isIfStatement,
 	isImportDeclaration,
@@ -40,13 +39,10 @@ import {
 	isNamedImports,
 	isNumericLiteral,
 	isObjectLiteralExpression,
-	isParameterPropertyDeclaration,
 	isPropertyAccessExpression,
 	isPropertyAssignment,
-	isPropertyDeclaration,
 	isPropertySignatureDeclaration,
 	isReturnStatement,
-	isSetAccessorDeclaration,
 	isShorthandPropertyAssignment,
 	isSpreadElement,
 	isStringLiteral,
@@ -74,7 +70,7 @@ import {
 } from 'typescript/sync';
 
 import { type RecordLayout, recordNames } from './records.js';
-import { typedFields } from './typed_fields.js';
+import { classMember, typedFields } from './typed_fields.js';
 
 function closureType(
 	type: Type,
@@ -194,16 +190,6 @@ function closureType(
 		}
 	}
 	return '?';
-}
-
-function classMember(node: Node) {
-	return (
-		isPropertyDeclaration(node) ||
-		isMethodDeclaration(node) ||
-		isGetAccessorDeclaration(node) ||
-		isSetAccessorDeclaration(node) ||
-		isParameterPropertyDeclaration(node, node.parent)
-	);
 }
 
 // Uncompiled callers, JSON and structural types observe property spellings.

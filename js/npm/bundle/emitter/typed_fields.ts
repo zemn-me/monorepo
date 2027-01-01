@@ -17,6 +17,7 @@ import {
 	isFunctionDeclaration,
 	isFunctionExpression,
 	isFunctionLikeDeclaration,
+	isGetAccessorDeclaration,
 	isIdentifier,
 	isImportDeclaration,
 	isImportSpecifier,
@@ -29,16 +30,20 @@ import {
 	isJsxSelfClosingElement,
 	isJsxSpreadAttribute,
 	isLiteralTypeNode,
+	isMethodDeclaration,
 	isNamedImports,
 	isNewExpression,
 	isNonNullExpression,
 	isObjectBindingPattern,
 	isObjectLiteralExpression,
+	isParameterPropertyDeclaration,
 	isParenthesizedExpression,
 	isPropertyAccessExpression,
 	isPropertyAssignment,
+	isPropertyDeclaration,
 	isPropertySignatureDeclaration,
 	isReturnStatement,
+	isSetAccessorDeclaration,
 	isShorthandPropertyAssignment,
 	isSpreadAssignment,
 	isSpreadElement,
@@ -79,6 +84,16 @@ type Field = {
 	short?: string;
 };
 type Edit = [number, number, string];
+
+export function classMember(node: Node) {
+	return (
+		isPropertyDeclaration(node) ||
+		isMethodDeclaration(node) ||
+		isGetAccessorDeclaration(node) ||
+		isSetAccessorDeclaration(node) ||
+		isParameterPropertyDeclaration(node, node.parent)
+	);
+}
 
 // Attach inferred object literals to the same property identity as their
 // contextual type. Unrelated records can expose the same spelling publicly.
@@ -553,6 +568,7 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 			isElementAccessExpression(node) ||
 			((isIdentifier(node) ||
 				isConditionalExpression(node) ||
+				isNewExpression(node) ||
 				isCallExpression(node) ||
 				isPropertyAccessExpression(node)) &&
 				(isArrayLiteralExpression(node.parent) ||
@@ -1051,9 +1067,9 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 			for (const handle of source.declarations) {
 				const site = handle.resolve();
 				if (!site) continue;
-				// External producers keep their original spelling. A missing
+				// Class members and external producers keep their spelling. A missing
 				// optional key still type-checks after a one-sided rename.
-				if (!local.has(site.getSourceFile())) {
+				if (classMember(site) || !local.has(site.getSourceFile())) {
 					dest.blocked = true;
 					continue;
 				}

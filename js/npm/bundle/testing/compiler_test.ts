@@ -2681,3 +2681,33 @@ test('a foreign row supplies optional properties even when structural validation
 	);
 	assert.doesNotMatch(js, /\.internalDistance/);
 });
+
+test('optional row reads agree with class fields, parameters and accessors', async () => {
+	const path = join(dir, 'class-row.ts');
+	writeFileSync(
+		path,
+		`
+ class Point {
+  x = 3;
+  constructor(readonly sourceTitle:string){}
+  get measuredValue(){return this.x*5}
+  detailText="class";
+ }
+ interface Entry {x:number;sourceTitle?:string;measuredValue?:number;detailText?:string;localDescription?:string}
+ function read(row:Entry){return [row.sourceTitle,row.measuredValue,row.detailText,row.localDescription]}
+ const ours:Entry={x:2,sourceTitle:"own",measuredValue:10,detailText:"row",localDescription:"extra"};
+ const point=new Point("sensor");
+ export const result=[read(point),read(ours)];
+ `
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/class-row.js'), 'utf8');
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.deepEqual(mod.result, [
+		['sensor', 15, 'class', undefined],
+		['own', 10, 'row', 'extra'],
+	]);
+	assert.doesNotMatch(js, /\.localDescription/);
+});
