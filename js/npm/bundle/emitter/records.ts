@@ -1657,6 +1657,9 @@ export function recordNames(
 		if (result) uses.set(call, result);
 		if (!fn) continue;
 		if (!result) uses.set(call, fn.result);
+		linkArguments(call, fn);
+	}
+	function linkArguments(call: CallExpression, fn: Signature) {
 		// A fixed tuple occupies a known interval of parameters. Keep
 		// ordinary arguments before and after it independent. A variadic
 		// or optional tuple only makes the remaining positions uncertain.
@@ -1791,6 +1794,14 @@ export function recordNames(
 		return undefined;
 	}
 	const bounded: [Group, string[]][] = [];
+	// A dot call can reach the same implementation as a destructured
+	// binding. Resolve candidate signatures once and confirm their receiver
+	// after aliases and property writes converge.
+	const directMethods = new Map<Key, Node>();
+	const storedKeys = new Set<string>();
+	for (const [id, decl] of targets)
+		if (stored.has(decl) && isShorthandPropertyAssignment(id.parent))
+			storedKeys.add(id.text);
 	const assigned = new Set<Key>();
 	const replacements = new Map<Key, Node>();
 	// Map.size can grow here: each step follows one strictly enclosing
@@ -1918,6 +1929,31 @@ export function recordNames(
 				container.root.reads.push(expr.parent.left);
 				uses.delete(expr);
 				continue;
+			}
+			const invoked = invokedName(expr);
+			if (invoked && storedKeys.has(invoked.text)) {
+				const call = receiverOf(invoked.parent).parent;
+				if (
+					isCallExpression(call) &&
+					!methods.has(call) &&
+					!uses.has(call)
+				) {
+					const body = checker
+						.getResolvedSignature(call)
+						.declaration?.resolve();
+					const impl =
+						body && isArrowFunction(body) ? body.parent : body;
+					if (
+						impl &&
+						stored.has(impl) &&
+						(isVariableDeclaration(impl) || !inspectsReceiver(impl))
+					) {
+						const fn = functions.get(impl)!;
+						directMethods.set(invoked, impl);
+						uses.set(call, fn.result);
+						linkArguments(call, fn);
+					}
+				}
 			}
 			const name = fieldRead(expr, true);
 			if (name) {
@@ -2328,11 +2364,38 @@ export function recordNames(
 					unique.set(value.root, unique.has(value.root) ? null : fn);
 				const linked = new Set<Node>();
 				const rejected = new Set<Node>();
-				// Method calls have a receiver and bypass the destructured binding.
+				// Every possible receiver must supply this same shorthand.
+				// A writable slot or structurally compatible alternative
+				// can instead call a foreign implementation.
 				for (const [key, owner] of invocations) {
 					const field = byParent.get(owner.root)?.get(key.text);
 					const fn = field && unique.get(field.root);
-					if (fn) rejected.add(fn);
+					const candidate = directMethods.get(key);
+					const root = owner.root;
+					if (
+						candidate &&
+						candidate === fn &&
+						!root.open &&
+						!field?.root.open &&
+						root.objects.length &&
+						!root.reads.some(
+							read => read.text === key.text && assigned.has(read)
+						) &&
+						root.objects.every(obj =>
+							obj.properties.some(
+								prop =>
+									isShorthandPropertyAssignment(prop) &&
+									isIdentifier(prop.name) &&
+									prop.name.text === key.text &&
+									targets.get(prop.name) === fn
+							)
+						)
+					) {
+						linked.add(candidate);
+					} else {
+						if (candidate) rejected.add(candidate);
+						if (fn) rejected.add(fn);
+					}
 				}
 				for (const [value, fn] of dispatch) {
 					if (unique.get(value.root) === fn && !value.root.open)

@@ -3414,3 +3414,34 @@ test('records passed through imported JSX props follow each consumer separately'
 	);
 	assert.deepEqual(mod.result, [[4, '{"publicValue":8}'], 7, 5]);
 });
+
+test('direct method calls link shorthand implementations and retain opaque dispatch layouts', async () => {
+	const path = join(dir, 'methods-direct.ts');
+	writeFileSync(
+		path,
+		`
+ function api(){
+   function compute(row:{argumentValue:number}){return {methodResult:row.argumentValue+2}}
+   function serialize(row:{wireValue:number}){return JSON.stringify(row)}
+   return {compute,serialize};
+ }
+ const alias=api();
+ const result=alias.compute({argumentValue:4});
+ function replacement(){return {publicResult:2}}
+ const mixed={replacement};
+ mixed.replacement=()=>JSON.parse('{"publicResult":8}');
+ function other(){return {originalValue:8}}
+ const possible=Math.random()>0.5?{other}:{other:()=>JSON.parse('{"originalValue":8}')};
+ export const values=[result.methodResult,alias.serialize({wireValue:5}),mixed.replacement().publicResult,possible.other().originalValue];
+ `
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/methods-direct.js'), 'utf8');
+	assert.doesNotMatch(js, /methodResult/);
+	assert.match(js, /\.publicResult/);
+	assert.match(js, /\.originalValue/);
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.deepEqual(mod.values, [6, '{"wireValue":5}', 8, 8]);
+});
