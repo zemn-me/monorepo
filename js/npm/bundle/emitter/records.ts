@@ -56,6 +56,7 @@ import {
 	isVariableDeclaration,
 	isVariableDeclarationList,
 	isVariableStatement,
+	isYieldExpression,
 	type NewExpression,
 	type Node,
 	NodeFlags,
@@ -531,7 +532,7 @@ export function reactHooks(
 			(includeMemo && method === 'memo') ||
 			(includeContext &&
 				(method === 'useContext' || method === 'createContext')) ||
-			/^use(State|Ref|Memo|Callback|Effect|LayoutEffect|InsertionEffect)$/.test(
+			/^use(State|Ref|Memo|Callback|Effect|LayoutEffect|InsertionEffect|DeferredValue)$/.test(
 				method
 			)
 		);
@@ -932,6 +933,7 @@ export interface RecordLayout {
 	names?: Map<string, string>;
 	member(key: string): RecordLayout | undefined;
 	element(): RecordLayout | undefined;
+	fulfilled(): RecordLayout | undefined;
 	argument(index: number): RecordLayout | undefined;
 	result(): RecordLayout | undefined;
 }
@@ -1111,6 +1113,8 @@ export function recordGraph(
 	}
 	const slots = new Map<Node, Group>();
 	const functions = new Map<Node, Signature>();
+	const yielded = new Map<Node, Node[]>();
+	const loopItems = new Map<Node, Group>();
 	const stored = new Map<Node, Group>();
 	const asynchronous = new Map<Node, Node[]>();
 	const fulfillment = new Map<Node, Node[]>();
@@ -1163,6 +1167,7 @@ export function recordGraph(
 	const attached = new Set<ObjectLiteralExpression>();
 	const methods = new Map<CallExpression, Node>();
 	const flattened = new Set<Group>();
+	const shallow = new Map<Group, Group[]>();
 	const callbacks = new Set<Node>();
 	const inline = new Set<Node>();
 	const immediate = new Map<CallExpression, Node>();
@@ -1189,6 +1194,22 @@ export function recordGraph(
 					d.resolve()?.getSourceFile().fileName ?? ''
 				)
 			)
+		);
+	}
+	// These native iterators already carry the corresponding element
+	// layout. A user-defined values method may substitute arbitrary rows.
+	function projectedIterator(value: Node) {
+		if (
+			!isCallExpression(value) ||
+			!isPropertyAccessExpression(value.expression) ||
+			value.arguments.length
+		)
+			return false;
+		const name = value.expression.name.text;
+		return (
+			(name === 'entries' && intrinsic(value, /^(Readonly)?Map$/)) ||
+			((name === 'keys' || name === 'values') &&
+				intrinsic(value, /^(Readonly)?(Map|Set)$/))
 		);
 	}
 	function mapEntry(pair: Group, map: Group) {
@@ -1534,6 +1555,8 @@ export function recordGraph(
 			const decl = node.initializer.declarations[0];
 			if (decl && (isIdentifier(decl.name) || pattern(decl.name))) {
 				const item = bind(decl, decl.name);
+				if (!node.awaitModifier && isCallExpression(node.expression))
+					loopItems.set(node.expression, item);
 				const source = collection(node.expression);
 				// Direct Map iteration yields [key,value], not a homogeneous
 				// array. Keep both element layouts distinct through destructuring.
@@ -1686,7 +1709,10 @@ export function recordGraph(
 				intrinsic(node, /^ArrayConstructor$/)
 			) {
 				const mapper = node.arguments[1];
-				if (!mapper && isArray(callback))
+				if (
+					!mapper &&
+					(isArray(callback) || projectedIterator(callback))
+				)
 					element(slot(node)).join(element(collection(callback)));
 				else if (
 					mapper &&
@@ -1735,10 +1761,16 @@ export function recordGraph(
 				const depth = callback ? Number(callback.text) : 1;
 				const result = element(slot(node));
 				const row = element(collection(expression));
-				result.join(row);
+				if (depth === 1) {
+					// Keep the nested array independent from its elements. Other
+					// consumers can iterate that same array before or after flat().
+					const projections = shallow.get(row) ?? [];
+					projections.push(result);
+					shallow.set(row, projections);
+				} else result.join(row);
 				// An element can be either a scalar record or another
 				// array. Follow only existing array and tuple edges.
-				if (depth >= 1) {
+				if (depth > 1) {
 					row.root.arrayLiteral = true;
 					row.root.flattenedRow = true;
 					flattened.add(row);
@@ -1818,6 +1850,18 @@ export function recordGraph(
 				m => m.kind === SyntaxKind.AsyncKeyword
 			);
 			owner = node;
+			if (
+				remix &&
+				!asyncFunction &&
+				isFunctionDeclaration(node) &&
+				node.name &&
+				node.asteriskToken &&
+				node.body
+			) {
+				slot(node);
+				bindings.add(node.name.text);
+				yielded.set(node, []);
+			}
 			if (
 				remix &&
 				isArrowFunction(node) &&
@@ -1927,7 +1971,11 @@ export function recordGraph(
 					}
 			}
 		}
-		if (owner && isReturnStatement(node)) {
+		if (owner && isYieldExpression(node)) {
+			if (node.asteriskToken && yielded.has(owner)) exposed.add(owner);
+			else if (node.expression) yielded.get(owner)?.push(node.expression);
+		}
+		if (owner && !yielded.has(owner) && isReturnStatement(node)) {
 			const results = asynchronous.get(owner);
 			if (results) {
 				if (node.expression) results.push(node.expression);
@@ -1976,6 +2024,14 @@ export function recordGraph(
 				call.arguments.some(isSpreadElement)
 			)
 				continue;
+			// During a transition React may return the previous render's
+			// value or the optional initial value. Both come from this call.
+			if (hook === 'useDeferredValue' && call.arguments.length) {
+				const output = slot(call);
+				for (const input of call.arguments)
+					inputs.push([output, input]);
+				continue;
+			}
 			if (hook === 'useState') {
 				const decl = call.parent;
 				if (
@@ -2127,6 +2183,7 @@ export function recordGraph(
 			bindings.has(id.text) &&
 			!(isPropertyAccessExpression(id.parent) && id.parent.name === id)
 	);
+	const contextCallbacks = new Map<Identifier, Node>();
 	const targets = new Map<Identifier, Node>();
 	const indirectSelectors = new Set<Node>();
 	// Delay just the argument references until closed callback slots
@@ -2212,6 +2269,17 @@ export function recordGraph(
 								decl.parent.flags & NodeFlags.Const))
 					)
 						pendingCallbacks.set(id, decl);
+					else if (
+						remix &&
+						isJsxExpression(p) &&
+						p.expression === id &&
+						isJsxAttribute(p.parent) &&
+						isVariableDeclaration(decl) &&
+						decl.initializer &&
+						isCallExpression(decl.initializer) &&
+						hookCalls.get(decl.initializer) === 'useCallback'
+					)
+						contextCallbacks.set(id, decl);
 					else exposed.add(decl);
 				}
 			}
@@ -2221,10 +2289,12 @@ export function recordGraph(
 	// every provider must agree with each useContext call. Reject JSX
 	// spreads, custom factories and references that expose the context.
 	for (const [call, hook] of hookCalls) {
+		const callbackContext =
+			call.arguments[0]?.kind === SyntaxKind.NullKeyword;
 		if (
 			hook !== 'createContext' ||
 			call.arguments.length !== 1 ||
-			!isObjectLiteralExpression(call.arguments[0]!)
+			(!callbackContext && !isObjectLiteralExpression(call.arguments[0]!))
 		)
 			continue;
 		const decl = call.parent;
@@ -2283,7 +2353,8 @@ export function recordGraph(
 				!attr.initializer ||
 				!isJsxExpression(attr.initializer) ||
 				!attr.initializer.expression ||
-				!isObjectLiteralExpression(attr.initializer.expression)
+				(!callbackContext &&
+					!isObjectLiteralExpression(attr.initializer.expression))
 			) {
 				closed = false;
 				break;
@@ -2291,10 +2362,58 @@ export function recordGraph(
 			writes.push(attr.initializer.expression);
 		}
 		if (!closed || !reads.length) continue;
+		if (callbackContext) {
+			// React forwards the provider callback by identity. Prove a
+			// single implementation and direct calls at every consumer.
+			const provider = writes[1];
+			if (!provider || writes.length !== 2 || !isIdentifier(provider))
+				continue;
+			const binding = contextCallbacks.get(provider);
+			if (!binding || exposed.has(binding)) continue;
+			const fn = functions.get(binding);
+			if (!fn) continue;
+			const aliases = new Set<Node>();
+			for (const read of reads) {
+				const alias = read.parent;
+				if (
+					!isVariableDeclaration(alias) ||
+					alias.initializer !== read ||
+					!(alias.parent.flags & NodeFlags.Const) ||
+					!isIdentifier(alias.name) ||
+					!isVariableStatement(alias.parent.parent) ||
+					alias.parent.parent.modifiers?.length ||
+					exposed.has(alias) ||
+					!slots.has(alias)
+				) {
+					closed = false;
+					break;
+				}
+				aliases.add(alias);
+			}
+			if (!closed) continue;
+			for (const [ref, target] of targets) {
+				if (!aliases.has(target)) continue;
+				const use = ref.parent;
+				if (dependencies.has(use)) continue;
+				if (
+					!isCallExpression(use) ||
+					use.expression !== ref ||
+					use.arguments.some(isSpreadElement)
+				) {
+					closed = false;
+					break;
+				}
+			}
+			if (!closed) continue;
+			contextCallbacks.delete(provider);
+			for (const alias of aliases) functions.set(alias, fn);
+			continue;
+		}
 		const cell = new Group();
 		for (const write of writes) inputs.push([cell, write]);
 		for (const read of reads) slot(read).join(cell);
 	}
+	for (const decl of contextCallbacks.values()) exposed.add(decl);
 	// nuqs uses a parser key as the URL parameter unless urlKeys
 	// explicitly replaces it. The parser, alias table, returned state
 	// and setter payloads must agree, including partial updates.
@@ -3240,6 +3359,34 @@ export function recordGraph(
 		}
 		for (const node of inline) if (!callbacks.has(node)) exposed.add(node);
 	}
+	// A synchronous for-of consumes only yielded values. A terminal
+	// return belongs to next().value and must never join the row shape.
+	// Reject delegation, external callers, and any untracked iterator use.
+	if (yielded.size) {
+		const consumers = new Map<Node, Group>();
+		for (const [ref, target] of targets) {
+			if (!yielded.has(target)) continue;
+			const call = ref.parent;
+			const item =
+				isCallExpression(call) &&
+				call.expression === ref &&
+				loopItems.get(call);
+			if (!item) {
+				exposed.add(target);
+				continue;
+			}
+			slot(call);
+			const prior = consumers.get(target);
+			if (prior) prior.join(item);
+			else consumers.set(target, item);
+		}
+		for (const [fn, rows] of yielded) {
+			const consumer = consumers.get(fn);
+			if (!consumer || exposed.has(fn) || unsafe.has(fn.getSourceFile()))
+				continue;
+			for (const row of rows) inputs.push([consumer, row]);
+		}
+	}
 	const uses = new Map<Node, Group>(namespaceValues);
 	for (const [fn, cell] of stored)
 		if (isArrowFunction(fn)) uses.set(fn, cell);
@@ -3280,6 +3427,9 @@ export function recordGraph(
 	// other consumer may expose the record independently.
 	const bounded: [Group, string[]][] = [];
 	const awaited = new Map<Node, Node[]>();
+	// Keep the Promise object distinct from its fulfillment layout.
+	// JSDoc for the producing function must describe the emitted rows.
+	const fulfilled = new Map<Group, Group>();
 	// A directly destructured native Promise.all result has one value
 	// per input in source order. Escaping or foreign siblings do not
 	// expose an independent, locally constructed fulfillment.
@@ -3339,10 +3489,50 @@ export function recordGraph(
 		sites.push(tupleSite(call) ? call : receiverOf(call).parent);
 		awaited.set(decl, sites);
 	}
+	// Promise.all preserves the row order of a native map. Only a
+	// fresh array and inline async producer have no second observer of
+	// the individual promises. Apply the same thenable check to each row.
+	function mappedRows(all: Node) {
+		if (
+			!isCallExpression(all) ||
+			all.arguments.length !== 1 ||
+			!isPropertyAccessExpression(all.expression) ||
+			all.expression.name.text !== 'all' ||
+			!standardConstructor(
+				all.expression.expression,
+				'Promise',
+				checker
+			) ||
+			!intrinsic(all, /^PromiseConstructor$/)
+		)
+			return;
+		const map = all.arguments[0]!;
+		if (
+			!isCallExpression(map) ||
+			map.arguments.length !== 1 ||
+			!isPropertyAccessExpression(map.expression) ||
+			map.expression.name.text !== 'map' ||
+			!isArrayLiteralExpression(unwrap(map.expression.expression))
+		)
+			return;
+		const callback = methods.get(map);
+		if (
+			!callback ||
+			!isArrowFunction(callback) ||
+			callback !== map.arguments[0]
+		)
+			return;
+		const rows = asynchronous.get(callback);
+		if (rows) return { callback, rows: rows.map(unwrap) };
+	}
 	for (const [decl, sites] of awaited) {
 		const results = fulfillment.get(decl);
 		if (!results?.length || functions.get(decl)!.result.root.open) continue;
-		const literals = results.map(unwrap);
+		const returns = results.map(unwrap);
+		const mapped =
+			returns.length === 1 ? mappedRows(returns[0]!) : undefined;
+		const literals = mapped?.rows ?? returns;
+		if (!literals.length) continue;
 		if (
 			!literals.every(
 				obj =>
@@ -3362,8 +3552,11 @@ export function recordGraph(
 		)
 			continue;
 		const value = new Group();
-		bounded.push([value, ['then']]);
-		for (const literal of literals) inputs.push([value, literal]);
+		const row = mapped ? element(value, true) : value;
+		fulfilled.set(functions.get(decl)!.result, value);
+		if (mapped) fulfilled.set(functions.get(mapped.callback)!.result, row);
+		bounded.push([row, ['then']]);
+		for (const literal of literals) inputs.push([row, literal]);
 		for (const site of sites) {
 			if (
 				!isCallExpression(site) ||
@@ -3511,7 +3704,7 @@ export function recordGraph(
 				? call.arguments[0]!
 				: call.expression.expression;
 		const array =
-			method !== 'from' || isArray(source)
+			method !== 'from' || isArray(source) || projectedIterator(source)
 				? collection(source)
 				: undefined;
 		let row = array && element(array);
@@ -4405,6 +4598,24 @@ export function recordGraph(
 					changed = true;
 				}
 			}
+			// A mixed array can supply both scalar records and nested
+			// rows even if a type assertion obscures the scalar alternative.
+			// Revisit projections when new producers or aliases appear.
+			for (const [row, results] of shallow) {
+				const root = row.root;
+				const sources: Group[] = [];
+				if (root.objects.length || root.open) sources.push(row);
+				const nested = byRoot.get(root);
+				if (nested) sources.push(nested);
+				for (const [index, item] of byParent.get(root) ?? [])
+					if (typeof index === 'number') sources.push(item);
+				for (const result of results)
+					for (const source of sources)
+						if (result.root !== source.root) {
+							result.join(source);
+							changed = true;
+						}
+			}
 			// After alias unification, include nested rows in the result.
 			// Repeating to convergence safely covers arbitrary depths
 			// without ever treating a scalar record as an iterable.
@@ -4839,6 +5050,7 @@ export function recordGraph(
 				names: layouts.get(root),
 				member: key => describe(byParent.get(root)?.get(key)),
 				element: () => describe(byRoot.get(root)),
+				fulfilled: () => describe(fulfilled.get(g)),
 				argument: i => describe(callback?.params[i]),
 				result: () => describe(callback?.result),
 			};

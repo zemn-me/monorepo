@@ -116,7 +116,9 @@ function closureType(
 						t,
 						name === 'Array' || name === 'ReadonlyArray'
 							? layout?.element()
-							: undefined
+							: name === 'Promise'
+								? layout?.fulfilled()
+								: undefined
 					)
 				);
 			return (

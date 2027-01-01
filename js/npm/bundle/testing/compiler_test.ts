@@ -8240,3 +8240,235 @@ export const names=${mode === 'keys' ? 'Object.keys(right)' : '[]'};
 			]);
 	}
 });
+test('context callbacks with a single provider connect private argument records and reject escaped readers', async () => {
+	const file = join(dir, 'actions.tsx'),
+		decl = join(dir, 'ui.d.ts'),
+		cfg = join(dir, 'ui.json');
+	writeFileSync(
+		cfg,
+		JSON.stringify({
+			compilerOptions: {
+				types: [],
+				module: 'preserve',
+				jsx: 'react-jsx',
+			},
+		})
+	);
+	writeFileSync(
+		decl,
+		`
+declare module 'react'{
+ interface Context<T>{Provider:(p:{value:T})=>any}
+ export function useCallback<T>(f:T,deps:unknown[]):T;
+ export function createContext<T>(x:T):Context<T>;
+ export function useContext<T>(ctx:Context<T>):T;
+}
+declare module 'react/jsx-runtime'{export function jsx(t:any,p:any):any}
+`
+	);
+	for (const mode of ['closed', 'export', 'escape', 'inspect', 'another']) {
+		writeFileSync(
+			file,
+			`
+import {createContext,useCallback,useContext} from 'react';
+type Add=(value:{noticeLabel:string})=>string;
+${mode === 'export' ? 'export ' : ''}const Context=createContext<Add|null>(null);
+export function Provider(){
+ const add=useCallback<Add>(value=>${mode === 'inspect' ? 'JSON.stringify(value)' : 'value.noticeLabel'},[]);
+ return <Context.Provider value={add}/>;
+}
+${mode === 'another' ? 'export function Other(){return <Context.Provider value={v=>JSON.stringify(v)}/>}' : ''}
+export function Consumer(){
+ const register=useContext(Context);
+ return ${mode === 'escape' ? 'register' : 'register?.({noticeLabel:"item"})'};
+}
+`
+		);
+		await compile([file, decl], cfg, dir, 'remix');
+		const js = readFileSync(
+			join(dir, 'modules/actions.js'),
+			'utf8'
+		).replace(/\/\*\*[\s\S]*?\*\//g, '');
+		if (mode === 'closed') assert.doesNotMatch(js, /noticeLabel/, js);
+		else assert.match(js, /noticeLabel/, js);
+	}
+});
+test('generator rows agree with direct for-of consumers while delegated, escaped and manually inspected iterators retain keys', async () => {
+	const path = join(dir, 'scale.ts');
+	for (const mode of [
+		'closed',
+		'delegated',
+		'opaque',
+		'next',
+		'keys',
+		'export',
+	]) {
+		writeFileSync(
+			path,
+			`
+${mode === 'export' ? 'export ' : ''}function* ticks(start:number){
+ yield {divisionValue:start,majorDivision:true};
+ ${mode === 'delegated' ? "yield* JSON.parse('[]');" : ''}
+ yield {divisionValue:start+3,majorDivision:false};
+ return {doneReading:1};
+}
+let total=0;
+for(const {divisionValue:v,majorDivision} of ticks(4))total+=majorDivision?v*2:v;
+const rows:number[]=[];
+for(const item of ticks(5))rows.push(item.divisionValue);
+export const values=[total,...rows];
+export const seen=${mode === 'opaque' ? 'JSON.stringify([...ticks(1)])' : mode === 'next' ? 'JSON.stringify(ticks(1).next().value)' : "''"};
+${mode === 'keys' ? 'export const keys:string[][]=[];for(const item of ticks(4))keys.push(Object.keys(item))' : ''}
+`
+		);
+		await compile([path], config, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/scale.js'), 'utf8');
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.deepEqual(mod.values, [15, 5, 8], js);
+		if (mode === 'closed')
+			assert.doesNotMatch(js, /divisionValue|majorDivision:/, js);
+		if (mode === 'keys')
+			assert.deepEqual(
+				mod.keys[0],
+				['divisionValue', 'majorDivision'],
+				js
+			);
+		if (mode === 'opaque')
+			assert.equal(JSON.parse(mod.seen)[0].divisionValue, 1, js);
+		if (mode === 'next')
+			assert.equal(JSON.parse(mod.seen).divisionValue, 1, js);
+		if (mode === 'export')
+			assert.equal(mod.ticks(2).next().value.divisionValue, 2, js);
+	}
+});
+test('mapped promise rows join complete native batches and reject thenables and secondary observers', async () => {
+	const path = join(dir, 'batch.ts');
+	for (const mode of ['closed', 'tuple', 'json', 'then', 'observer']) {
+		writeFileSync(
+			path,
+			`
+let seen='';
+async function read(){
+ return Promise.all([1,2].map(async n=>({localCaption:n*3${mode === 'then' ? ',get then(){seen=Object.keys(this).join(",");return undefined}' : ''}})));
+}
+${mode === 'tuple' ? 'const [other,values]=await Promise.all([Promise.resolve(1),read()]);' : 'const values=await read();'}
+${mode === 'observer' ? 'read().then(v=>{seen=Object.keys(v[0]).join(",")});' : ''}
+export const labels=values.map(v=>v.localCaption);
+export const observation=${mode === 'json' ? 'JSON.stringify(values)' : 'seen'};
+`
+		);
+		await compile([path], config, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/batch.js'), 'utf8');
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.deepEqual(mod.labels, [3, 6], js);
+		if (mode === 'closed' || mode === 'tuple')
+			assert.doesNotMatch(js, /\.localCaption|localCaption: n/, js);
+		if (mode === 'json')
+			assert.equal(JSON.parse(mod.observation)[1].localCaption, 6, js);
+		if (mode === 'then')
+			assert.equal(mod.observation, 'localCaption,then', js);
+		if (mode === 'observer') assert.match(js, /\.localCaption/, js);
+	}
+});
+test('native iterator results reach Array.from mappers and copies without trusting custom values methods', async () => {
+	const path = join(dir, 'iterators.ts');
+	for (const mode of [
+		'map',
+		'copy',
+		'keys',
+		'entries',
+		'set',
+		'json',
+		'custom',
+	]) {
+		writeFileSync(
+			path,
+			`
+const item={orbitalPeriod:82};
+const table=new Map<object,typeof item>();
+table.set(item,item);
+const active=new Set([item]);
+const custom={values(){return JSON.parse('[{"orbitalPeriod":37}]') as typeof item[]}};
+export const result=${mode === 'copy' ? 'Array.from(table.values()).map(v=>v.orbitalPeriod)' : mode === 'keys' ? 'Array.from(table.keys(),k=>(k as typeof item).orbitalPeriod)' : mode === 'entries' ? 'Array.from(table.entries(),([k,v])=>v.orbitalPeriod)' : mode === 'set' ? 'Array.from(active.values(),v=>v.orbitalPeriod)' : mode === 'custom' ? 'Array.from(custom.values(),v=>v.orbitalPeriod)' : 'Array.from(table.values(),v=>v.orbitalPeriod)'};
+export const audit=${mode === 'json' ? 'JSON.stringify(Array.from(table.values()))' : "''"};
+`
+		);
+		await compile([path], config, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/iterators.js'), 'utf8');
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.deepEqual(mod.result, [mode === 'custom' ? 37 : 82], js);
+		if (mode === 'json')
+			assert.equal(JSON.parse(mod.audit)[0].orbitalPeriod, 82);
+		else if (mode !== 'custom')
+			assert.doesNotMatch(js, /\.orbitalPeriod/, js);
+	}
+});
+test('deferred snapshots track current and initial layouts, rejecting shadowed hooks and observed results', async () => {
+	const file = join(dir, 'deferred.ts'),
+		react = join(dir, 'deferred.d.ts');
+	writeFileSync(
+		react,
+		`declare module 'react'{export function useDeferredValue<T>(value:T,initial?:T):T;export function useMemo<T>(fn:()=>T,deps:unknown[]):T;}`
+	);
+	writeFileSync(
+		file,
+		`
+import {useDeferredValue as delay,useMemo} from 'react';
+const value=delay(useMemo(()=>({internalRevision:13}),[]),{internalRevision:9});
+const published=delay({publishedZone:'A'});
+function shadow(delay:(value:object)=>string){return delay({publicLabel:'b'})}
+export const result=[value.internalRevision,JSON.stringify(published),shadow(v=>JSON.stringify(v))];
+`
+	);
+	await compile([file, react], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/deferred.js'), 'utf8');
+	assert.doesNotMatch(js, /\.internalRevision/, js);
+	for (const initial of [true, false]) {
+		const body = js.replace(/import[^;]+from ['"]react['"];/g, '');
+		const mod = await import(
+			'data:text/javascript;base64,' +
+				Buffer.from(
+					'const useMemo=f=>f(),delay=(v,i)=>' +
+						(initial ? 'i??v' : 'v') +
+						';' +
+						body
+				).toString('base64')
+		);
+		assert.deepEqual(
+			mod.result,
+			[initial ? 9 : 13, '{"publishedZone":"A"}', '{"publicLabel":"b"}'],
+			js
+		);
+	}
+});
+test('parallel row and flattened records preserve nested reads and escapes', async () => {
+	const path = join(dir, 'parallel.ts');
+	for (const mode of ['private', 'grid', 'flat', 'mixed']) {
+		writeFileSync(
+			path,
+			`
+const grid=[1,2].map(i=>Array.from({length:2},(_,j)=>({horizontalDrift:i+j})));
+const rows=grid.flat();
+const sides=grid.flatMap(row=>row.slice(1).map((right,i)=>({left:row[i]!,right})));
+const mixed=${mode === 'mixed' ? '[{horizontalDrift:5},grid[1]!].flat()' : 'rows'};
+export const total=rows[0]!.horizontalDrift+sides[1]!.right.horizontalDrift+mixed.at(-1)!.horizontalDrift;
+export const publicRow=${mode === 'private' ? "''" : 'JSON.stringify(' + ({ grid: 'grid[1]![1]', flat: 'rows[3]', mixed: 'mixed[2]' } as Record<string, string>)[mode] + ')'};
+`
+		);
+		await compile([path], config, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/parallel.js'), 'utf8');
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.equal(mod.total, 7, js);
+		if (mode === 'private') assert.doesNotMatch(js, /horizontalDrift/, js);
+		else
+			assert.deepEqual(JSON.parse(mod.publicRow), { horizontalDrift: 3 });
+	}
+});
