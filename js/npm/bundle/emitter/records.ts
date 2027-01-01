@@ -1898,6 +1898,7 @@ export function recordGraph(
 	// A callback is closed only when we can enumerate every
 	// caller of the receiving function and every use of its parameter.
 	// Store one merged signature per parameter, including its return.
+	const helperTables: Map<string, Identifier[]>[] = [];
 	const calledBindings = new Set<Node>();
 	const decorated = new Map<CallExpression, Signature>();
 	if (remix) {
@@ -1981,6 +1982,123 @@ export function recordGraph(
 				functions.set(param, merged);
 			}
 		}
+		// Object.assign can add a private method table to a local function.
+		// Trace forwarding returns to the final bindings. Unlike an ordinary
+		// record, the target also has own and inherited function properties.
+		function attachedMethods(ref: Node, impl: Node) {
+			const assign = ref.parent;
+			if (
+				!isCallExpression(assign) ||
+				assign.arguments[0] !== ref ||
+				assign.arguments.length !== 2 ||
+				!isPropertyAccessExpression(assign.expression) ||
+				assign.expression.name.text !== 'assign' ||
+				!intrinsic(assign, /^ObjectConstructor$/) ||
+				!isReturnStatement(assign.parent)
+			)
+				return;
+			const props = assign.arguments[1],
+				factory = assign.parent.parent.parent;
+			if (
+				!props ||
+				!isObjectLiteralExpression(props) ||
+				!isFunctionDeclaration(factory) ||
+				!factory.body ||
+				!isFunctionDeclaration(impl) ||
+				impl.parent !== factory.body ||
+				!impl.body ||
+				exposed.has(impl) ||
+				inspectsReceiver(impl)
+			)
+				return;
+			const methods = new Map<string, Identifier[]>();
+			for (const p of props.properties) {
+				if (
+					!(
+						(isMethodDeclaration(p) && !inspectsReceiver(p)) ||
+						(isPropertyAssignment(p) &&
+							isArrowFunction(p.initializer))
+					) ||
+					!isIdentifier(p.name) ||
+					p.name.text in Function.prototype ||
+					p.name.text === 'prototype' ||
+					methods.has(p.name.text)
+				)
+					return;
+				methods.set(p.name.text, [p.name]);
+			}
+			const visited = new Set<Node>();
+			function follow(ret: Node): boolean {
+				const fn = ret.parent.parent;
+				if (
+					!isFunctionDeclaration(fn) ||
+					!fn.body ||
+					fn.body !== ret.parent ||
+					fn.type ||
+					exposed.has(fn) ||
+					indirectUses.has(fn) ||
+					asynchronous.has(fn) ||
+					fn.asteriskToken ||
+					visited.has(fn) ||
+					unsafe.has(fn.getSourceFile())
+				)
+					return false;
+				visited.add(fn);
+				function other(n: Node): boolean {
+					if (isFunctionLikeDeclaration(n)) return false;
+					if (isReturnStatement(n)) return n !== ret;
+					return !!n.forEachChild(c => other(c) || undefined);
+				}
+				if (other(fn.body)) return false;
+				const consumers = incoming.get(fn);
+				if (!consumers?.length) return false;
+				for (const call of consumers) {
+					const v = call.parent;
+					if (isReturnStatement(v) && follow(v)) continue;
+					if (
+						!slots.has(v) ||
+						!isVariableDeclaration(v) ||
+						!isIdentifier(v.name) ||
+						v.initializer !== call ||
+						v.type ||
+						!(v.parent.flags & NodeFlags.Const) ||
+						!isVariableStatement(v.parent.parent) ||
+						v.parent.parent.modifiers?.length ||
+						unsafe.has(v.getSourceFile()) ||
+						exposed.has(v)
+					)
+						return false;
+					for (const [id, d] of targets) {
+						if (d !== v) continue;
+						const p = id.parent;
+						if (isCallExpression(p) && p.expression === id)
+							continue;
+						if (
+							!isPropertyAccessExpression(p) ||
+							p.expression !== id ||
+							!isIdentifier(p.name) ||
+							!isCallExpression(p.parent) ||
+							p.parent.expression !== p
+						)
+							return false;
+						const sites = methods.get(p.name.text);
+						if (!sites) return false;
+						sites.push(p.name);
+					}
+				}
+				return true;
+			}
+			for (const [id, d] of targets)
+				if (
+					d === impl &&
+					id !== ref &&
+					(!isCallExpression(id.parent) ||
+						id.parent.expression !== id)
+				)
+					return;
+			if (follow(assign.parent)) helperTables.push(methods);
+		}
+		for (const [ref, impl] of pendingCallbacks) attachedMethods(ref, impl);
 		// Object.assign returns the original callable. Prove every factory
 		// return and every use of the resulting binding before linking the
 		// inner parameters. An attached property is not the call target.
@@ -3091,6 +3209,27 @@ export function recordGraph(
 						remix && !observed.has(g)
 					)
 				);
+			}
+		}
+		for (const table of helperTables) {
+			if (
+				[...table.values()].some(sites =>
+					sites.some(site => names.has(site) || fixed?.has(site))
+				)
+			)
+				continue;
+			const occupied = new Set([
+				...table.keys(),
+				...Object.getOwnPropertyNames(Function.prototype),
+				...Object.getOwnPropertyNames(Object.prototype),
+				'prototype',
+			]);
+			for (const [key, sites] of table) {
+				if (sites.length < 2) continue;
+				const short = shorterName(key, occupied, sites, true);
+				if (!short) continue;
+				occupied.add(short);
+				for (const site of sites) names.set(site, short);
 			}
 		}
 		// Resolve lazily so recursive record types need no eager expansion.

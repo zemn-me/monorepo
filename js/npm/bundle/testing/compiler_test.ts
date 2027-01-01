@@ -5328,3 +5328,39 @@ export function Other(){return ${extra === 'reassign' ? 'null' : extra || 'null'
 		);
 	}
 });
+test('callable helper names follow direct calls through forwarding factories', async () => {
+	const path = join(dir, 'helpers.ts');
+	for (const extra of [
+		'',
+		'export const publicCopy=first;',
+		'export const seen=second.replaceCount.name;',
+		'export const seen=Object.keys(first);',
+		'export const seen=second.readCount;',
+	]) {
+		writeFileSync(
+			path,
+			`
+function create(){
+ let n=1;
+ function advance(){n++}
+ return Object.assign(advance,{readCount:()=>n, replaceCount(count:number){n=count; advance()}});
+}
+function forward(){return create()}
+const first=forward(),second=forward();
+first();
+second.replaceCount(6);
+export const result=[first.readCount(),second.readCount()];
+${extra}`
+		);
+		await compile([path], config, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/helpers.js'), 'utf8');
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.deepEqual(mod.result, [2, 7]);
+		assert.equal(js.includes('.readCount('), !!extra, js);
+		if (extra.includes('.name')) assert.equal(mod.seen, 'replaceCount');
+		if (extra.includes('keys'))
+			assert.deepEqual(mod.seen, ['readCount', 'replaceCount']);
+	}
+});
