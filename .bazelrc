@@ -172,3 +172,6 @@ common --downloader_config=.bazel_downloader.cfg
 
 test:ci-local --flaky_test_attempts=1
 test:ci-local --noruns_per_test_detects_flakes
+
+# Temporary verification for the calendar race. Remove after the RBE run.
+test:ci-local --runs_per_test=//project/me/zemn/testing/journal:journal_test$@10
