@@ -41,6 +41,7 @@ import {
 	isNonNullExpression,
 	isObjectBindingPattern,
 	isObjectLiteralExpression,
+	isParameterDeclaration,
 	isParameterPropertyDeclaration,
 	isParenthesizedExpression,
 	isPrefixUnaryExpression,
@@ -85,6 +86,7 @@ import {
 	type importedMembers,
 	lazyMembers,
 	reactHooks,
+	recordGraph,
 	routeExport,
 	shorterName,
 } from './records.js';
@@ -263,6 +265,32 @@ export function typedFields(
 			}
 		}
 		return opaqueSources.has(source);
+	}
+	// A route can re-export a different component from the same
+	// module. Only a path selecting this binding adds another caller.
+	function opaqueExport(source: SourceFile, name: string) {
+		if (!opaqueModule(source)) return false;
+		return boundaries.some(path => {
+			if (!isStringLiteral(path)) return false;
+			const p = path.parent;
+			if (isExportDeclaration(p)) {
+				if (p.isTypeOnly) return false;
+				if (
+					p.exportClause?.kind === SyntaxKind.NamedExports &&
+					!p.exportClause.elements.some(
+						e =>
+							!e.isTypeOnly &&
+							(e.propertyName ?? e.name).text === name
+					)
+				)
+					return false;
+			}
+			return checker
+				.getSymbolAtLocation(path)
+				?.declarations?.some(
+					d => d.resolve()?.getSourceFile() === source
+				);
+		});
 	}
 	const localVisitors = new Set<CallExpression>();
 	const callableArgs = new Map<Expression, Node>();
@@ -664,10 +692,15 @@ export function typedFields(
 	const metadataUses: Node[] = [];
 	// Literal alternatives in a discriminated union occupy one namespace.
 	// A read before narrowing must use the same spelling in every branch.
+	const mixedRecords = new Map<Type, Type>();
 	const variants = new Map<Type, string>();
 	const variantFields = new Map<
 		Node,
-		{ fields: Map<string, Field>; occupied: Set<string> }
+		{
+			fields: Map<string, Field>;
+			occupied: Set<string>;
+			primitive?: boolean;
+		}
 	>();
 	function tagged(shape: Node) {
 		if (
@@ -677,6 +710,39 @@ export function typedFields(
 		)
 			return;
 		const parts = shape.types;
+		// A primitive has no object-literal producers. Follow the sole
+		// record branch and preserve properties shared with boxed values.
+		const objects = parts.filter(isTypeLiteralNode);
+		const row = objects[0];
+		if (
+			objects.length === 1 &&
+			row &&
+			parts.every(
+				p =>
+					p === row ||
+					p.kind === SyntaxKind.StringKeyword ||
+					p.kind === SyntaxKind.NumberKeyword ||
+					p.kind === SyntaxKind.BooleanKeyword
+			)
+		) {
+			const type = checker.getTypeAtLocation(shape.parent.name);
+			if (!type.isUnionType()) return;
+			const member = checker.getTypeAtLocation(row);
+			const occupied = new Set<string>();
+			for (const part of type.getTypes())
+				if (part !== member)
+					for (const key of checker.getPropertiesOfType(part))
+						occupied.add(key.name);
+			mixedRecords.set(type, member);
+			variantFields.set(row, {
+				fields: new Map(),
+				occupied,
+				primitive: true,
+			});
+			owners.add(type);
+			return;
+		}
+
 		if (
 			!parts.every(
 				p =>
@@ -893,6 +959,7 @@ export function typedFields(
 					writes: 0,
 					blocked: false,
 				};
+				if (variant?.primitive && occupied.has(key)) f.blocked = true;
 				variant?.fields.set(key, f);
 				f.sites.add(m.name);
 				declarations.set(m, f);
@@ -2270,6 +2337,11 @@ export function typedFields(
 		linked.set(a, group);
 	}
 	function adopt(actual: Type, target: Type) {
+		const member = mixedRecords.get(target);
+		if (member && actual !== target) {
+			adopt(actual, member);
+			return;
+		}
 		if (actual !== target && target.isUnionType() && variants.has(target)) {
 			if (actual.isUnionType()) {
 				for (const t of actual.getTypes()) adopt(t, target);
@@ -2530,6 +2602,7 @@ export function typedFields(
 	const privateFactories = new Set<Node>();
 	const calledFactoryFields = new Map<Node, Node>();
 	const seen = new Set<Type>();
+
 	function protect(type: Type, deep = false) {
 		if (!deep) observedKeys.add(type);
 		if (deep) {
@@ -2875,6 +2948,7 @@ export function typedFields(
 			)
 		);
 	}
+	const deferred = new Map<Node, Set<Identifier>>();
 	function componentCalls(id: Identifier, member: string, fn: Node) {
 		const spread = id.parent;
 		if (
@@ -2897,6 +2971,32 @@ export function typedFields(
 			/\barguments\b/.test(target.body.getText(target.getSourceFile()))
 		)
 			return false;
+		// Another tag or an indirect invocation may supply a different
+		// implementation even when its declared signature is identical.
+		if (
+			!target.name ||
+			opaqueExport(target.getSourceFile(), target.name.text) ||
+			target.modifiers?.some(m => m.kind !== SyntaxKind.ExportKeyword) ||
+			single(target.name) !== target
+		)
+			return false;
+		const aliases = new Set([target.name.text]);
+		const symbol = checker.getSymbolAtLocation(target.name);
+		for (const alias of aliases)
+			for (const use of refs.get(alias) ?? []) {
+				if (use === target.name || use === tag.tagName) continue;
+				const parent = use.parent;
+				let ref = isShorthandPropertyAssignment(parent)
+					? checker.getShorthandAssignmentValueSymbol(parent)
+					: parent.kind === SyntaxKind.ExportSpecifier
+						? checker.getExportSpecifierLocalTargetSymbol(parent)
+						: checker.getSymbolAtLocation(use);
+				if (ref && ref.flags & SymbolFlags.Alias)
+					ref = checker.getAliasedSymbol(ref);
+				if (ref !== symbol) continue;
+				if (!isImportSpecifier(parent)) return false;
+				aliases.add(parent.name.text);
+			}
 		const props = target.parameters[0]?.name;
 		if (
 			!props ||
@@ -2914,7 +3014,7 @@ export function typedFields(
 			binding.initializer
 		)
 			return false;
-		let calls = 0;
+		const sites = new Set<Identifier>();
 		const safe = onlyUses(binding.name, ref => {
 			const p = ref.parent;
 			if (p.kind === SyntaxKind.TypeQuery || identityInputs.has(p))
@@ -2925,10 +3025,14 @@ export function typedFields(
 				checker.getResolvedSignature(p).declaration?.resolve() !== fn
 			)
 				return false;
-			calls++;
+			sites.add(ref);
 			return true;
 		});
-		return safe && calls > 0;
+		if (!safe || !sites.size) return false;
+		const uses = deferred.get(fn) ?? new Set<Identifier>();
+		for (const ref of sites) uses.add(ref);
+		deferred.set(fn, uses);
+		return true;
 	}
 	function resolvedByAwait(id: Identifier, member: string, fn: Node) {
 		const attr = id.parent.parent;
@@ -3952,6 +4056,8 @@ export function typedFields(
 	// and envelope keys stable. Link rows only when every observed write
 	// has the exact destination array type and every load is accounted for.
 	const recoveredLoads = new Set<Node>();
+	const slotWrites = new Map<Node, Node>();
+	const slotReads = new Map<Node, Node>();
 	const metadataCopies = new Map<Node, { slot: string; column: string }>();
 	function traceMetadata(load: Expression, target: Type) {
 		if (
@@ -3978,6 +4084,9 @@ export function typedFields(
 			return;
 		const slot = entry.name.text,
 			column = load.name.text;
+		const writes = new Set<Node>(),
+			receivers = new Set<Node>();
+		let onlyCopies = true;
 		const copies = new Set<Node>(),
 			reads = new Set<Node>(),
 			inputs = new Set<Type>();
@@ -4042,6 +4151,7 @@ export function typedFields(
 			}
 			if (isPropertyAccessExpression(p) && p.expression === n) {
 				if (!depth) return p.name.text !== slot || follow(p, 1);
+				receivers.add(n);
 				if (p.name.text !== column) return true;
 				if (checker.getContextualType(p) !== target) return false;
 				reads.add(p);
@@ -4055,6 +4165,7 @@ export function typedFields(
 					p.operator === SyntaxKind.ExclamationToken
 				)
 					return true;
+				onlyCopies = false;
 				return (
 					isBinaryExpression(p) &&
 					p.left === n &&
@@ -4106,6 +4217,7 @@ export function typedFields(
 					)
 				)
 					return false;
+				writes.add(prop);
 				copies.add(source);
 			}
 			return true;
@@ -4136,6 +4248,13 @@ export function typedFields(
 				return;
 		}
 		if (!inputs.size || !reads.has(load)) return;
+		// Every store supplies this slot through a fresh Object.assign
+		// literal. Keep the slot itself public and connect its interior
+		// reads to the same value group, including reads via aliases.
+		if (onlyCopies && writes.size) {
+			for (const prop of writes) slotWrites.set(prop, load);
+			for (const receiver of receivers) slotReads.set(receiver, load);
+		}
 		for (const input of inputs) protect(input);
 		for (const n of reads) recoveredLoads.add(n);
 		for (const n of copies) metadataCopies.set(n, { slot, column });
@@ -4353,7 +4472,12 @@ export function typedFields(
 			context.isUnionType() || isConditionalExpression(lookup)
 				? checker.getNonNullableType(context)
 				: context;
-		if (!isObjectType(target) && !target.isIntersectionType()) continue;
+		if (
+			!isObjectType(target) &&
+			!target.isIntersectionType() &&
+			!mixedRecords.has(target)
+		)
+			continue;
 		if (target.isIntersectionType()) connect(target);
 		const actual = checker.getTypeAtLocation(lookup);
 		if (
@@ -4645,6 +4769,45 @@ export function typedFields(
 	}
 	for (const fn of publicFactories) privateFactories.delete(fn);
 	for (const fn of privateFactories) returnedRows(fn, undefined, true);
+	const calls = new Map<Identifier, Node>();
+	for (const [fn, sites] of deferred)
+		if (privateFactories.has(fn))
+			for (const site of sites) calls.set(site, fn);
+	const graph = recordGraph(
+		sources,
+		checker,
+		undefined,
+		'remix',
+		consumed,
+		calls,
+		calledFactoryFields,
+		slotWrites,
+		slotReads
+	);
+	// A local producer can share a layout with external entry point inputs.
+	for (const parameter of graph.externalInputs) {
+		const type = checker.getTypeAtLocation(parameter);
+		// A parameter accessed exclusively through static projections
+		// only imports those keys. A forwarded value imports its full shape.
+		if (
+			isParameterDeclaration(parameter) &&
+			isIdentifier(parameter.name) &&
+			onlyUses(parameter.name, ref => {
+				const p = ref.parent;
+				if (!isPropertyAccessExpression(p) || p.expression !== ref)
+					return false;
+				const field = property(
+					checker.getTypeAtLocation(ref),
+					p.name.text
+				);
+				if (field) field.blocked = true;
+				protect(checker.getTypeAtLocation(p), true);
+				return true;
+			})
+		)
+			continue;
+		protect(type, true);
+	}
 
 	// Map iteration visits newly linked declarations. Every waiting
 	// list is consumed at most once, including on recursive type graphs.
@@ -4987,6 +5150,7 @@ export function typedFields(
 	rebuild();
 	return {
 		names,
+		graph,
 		edits,
 		field: (s: TsSymbol) => identify(s)?.short,
 		verifyWrites(closed: (site: Key, unread: boolean) => boolean) {

@@ -974,9 +974,11 @@ export async function compile(
 		const typed = consumed
 			? typedFields(sources, checker, consumed)
 			: undefined;
-		const graph = mode
-			? recordGraph(sources, checker, entries, mode, consumed)
-			: undefined;
+		const graph =
+			typed?.graph ??
+			(mode
+				? recordGraph(sources, checker, entries, mode, consumed)
+				: undefined);
 		if (graph && typed) typed.verifyWrites(graph.permitsRename);
 		const triedContext = new Set<number>();
 		for (let round = 0; typed?.names.size; ) {

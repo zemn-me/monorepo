@@ -383,7 +383,7 @@ function layout(
 	g: Group,
 	names: Map<Key, string>,
 	remix: boolean,
-	calledBindings: ReadonlySet<Node>,
+	callOnly: (site: Key) => boolean,
 	reserved: ReadonlySet<string> | undefined,
 	privateWrites: boolean
 ) {
@@ -471,18 +471,7 @@ function layout(
 		)
 			continue;
 		const writes = fields.get(key);
-		if (
-			!writes ||
-			(inferredNames.has(key) &&
-				!uses.every(name => {
-					if (calledBindings.has(name.parent)) return true;
-					const callee = receiverOf(name.parent);
-					return (
-						isCallExpression(callee.parent) &&
-						callee.parent.expression === callee
-					);
-				}))
-		)
+		if (!writes || (inferredNames.has(key) && !uses.every(callOnly)))
 			continue;
 		// All possible shapes share the same occupied set. Missing optional
 		// fields remain missing. Never change an inherited lookup.
@@ -688,10 +677,14 @@ export function importedMembers(sources: SourceFile[], checker: Checker) {
 		return !observes(fn);
 	}
 	const selections = new Map<SourceFile, Set<string>>();
+	// Preserve an invocation through a namespace as a real call edge.
+	// Only a direct receiver-independent function can use this path.
+	const namespaceCalls = new Map<CallExpression, Node>();
 	for (const [target, imports] of namespaces) {
 		const names = consumed.get(target);
 		if (!names?.size) continue;
 		const used = new Set<string>();
+		const direct = new Map<CallExpression, Node>();
 		let open = false;
 		for (const id of imports) {
 			function inspect(n: Node) {
@@ -710,9 +703,28 @@ export function importedMembers(sources: SourceFile[], checker: Checker) {
 							p.parent.expression === p &&
 							!ignoresReceiver(p.name)
 						)
-					)
+					) {
+						if (
+							isCallExpression(p.parent) &&
+							p.parent.expression === p &&
+							checker.getSymbolAtLocation(n) ===
+								checker.getSymbolAtLocation(id)
+						) {
+							const decl = checker
+								.getResolvedSignature(p.parent)
+								.declaration?.resolve();
+							if (
+								decl &&
+								isFunctionDeclaration(decl) &&
+								decl.body &&
+								sources.includes(decl.getSourceFile())
+							) {
+								direct.set(p.parent, decl);
+								return;
+							}
+						}
 						used.add(p.name.text);
-					else open = true;
+					} else open = true;
 				}
 				n.forEachChild(inspect);
 			}
@@ -723,9 +735,10 @@ export function importedMembers(sources: SourceFile[], checker: Checker) {
 		else {
 			for (const name of used) names.delete(name);
 			selections.set(target, used);
+			for (const [call, decl] of direct) namespaceCalls.set(call, decl);
 		}
 	}
-	return Object.assign(consumed, { selections });
+	return Object.assign(consumed, { namespaceCalls, selections });
 }
 
 export interface RecordLayout {
@@ -830,8 +843,18 @@ export function recordGraph(
 	checker: Checker,
 	entries?: Set<string>,
 	mode: 'npm' | 'remix' | 'linked' = 'npm',
-	consumed?: ReturnType<typeof importedMembers>
+	consumed?: ReturnType<typeof importedMembers>,
+	deferred?: ReadonlyMap<Identifier, Node>,
+	deferredFields?: ReadonlyMap<Node, Node>,
+	slotWrites?: ReadonlyMap<Node, Node>,
+	slotReads?: ReadonlyMap<Node, Node>
 ) {
+	const metadata = new Map<Node, Group>();
+	function metadataValue(site: Node) {
+		let value = metadata.get(site);
+		if (!value) metadata.set(site, (value = new Group()));
+		return value;
+	}
 	const remix = mode === 'remix';
 	const closed = mode !== 'npm';
 	// Only internalize exports reached by a static import. Namespace access,
@@ -1004,7 +1027,12 @@ export function recordGraph(
 		);
 	}
 	function visit(node: Node, source: SourceFile, owner?: Node): void {
-		if (remix && node.kind === SyntaxKind.TypeQuery) return;
+		if (
+			remix &&
+			(node.kind === SyntaxKind.TypeQuery ||
+				node.kind === SyntaxKind.ImportType)
+		)
+			return;
 		if (isIdentifier(node)) {
 			if (node.text === 'eval') unsafe.add(source);
 			if (node.text === 'arguments') {
@@ -1099,8 +1127,11 @@ export function recordGraph(
 						isShorthandPropertyAssignment(prop)) &&
 					(isIdentifier(prop.name) || isStringLiteral(prop.name))
 				) {
+					const storage = slotWrites?.get(prop);
 					inputs.push([
-						member(g, prop.name.text),
+						storage
+							? metadataValue(storage)
+							: member(g, prop.name.text),
 						isPropertyAssignment(prop)
 							? prop.initializer
 							: prop.name,
@@ -1516,6 +1547,7 @@ export function recordGraph(
 	// a read of the cell escapes. Resolve the import, including aliases,
 	// so unrelated functions and shadowed bindings stay opaque.
 
+	const states = new Map<Node, CallExpression>();
 	const memoized = new Map<Node, CallExpression>();
 	if (remix) {
 		for (const [call, hook] of hookCalls) {
@@ -1524,7 +1556,30 @@ export function recordGraph(
 				call.arguments.some(isSpreadElement)
 			)
 				continue;
-			if (hook === 'useState') continue;
+			if (hook === 'useState') {
+				const decl = call.parent;
+				if (
+					call.arguments.length <= 1 &&
+					isVariableDeclaration(decl) &&
+					isArrayBindingPattern(decl.name) &&
+					decl.initializer === call &&
+					decl.parent.flags & NodeFlags.Const &&
+					isVariableStatement(decl.parent.parent) &&
+					!decl.parent.parent.modifiers?.length &&
+					decl.name.elements.length === 2 &&
+					decl.name.elements.every(
+						e =>
+							isBindingElement(e) &&
+							e.name &&
+							isIdentifier(e.name) &&
+							!e.initializer &&
+							!e.dotDotDotToken &&
+							slots.has(e)
+					)
+				)
+					states.set(decl.name.elements[1]!, call);
+				continue;
+			}
 			if (hook === 'memo') {
 				const binding = call.parent;
 				if (
@@ -1626,6 +1681,7 @@ export function recordGraph(
 	// Delay just the argument references until closed callback slots
 	// have been identified. A single unaccounted use still escapes.
 	// Keep a callable's identity separate from the records it returns.
+	const lazyTargets = new Set(deferred?.values());
 	const stored = new Map<Node, Group>();
 	const pendingCallbacks = new Map<Node, Node>();
 	// Batch TS7 lookups. Shadowed names never join solely by spelling.
@@ -1647,7 +1703,10 @@ export function recordGraph(
 			for (const handle of declarations) {
 				const binding = handle.resolve();
 				if (!binding || !slots.has(binding)) continue;
-				const decl = lazyBindings.get(binding) ?? binding;
+				const decl =
+					deferred?.get(id) ?? lazyBindings.get(binding) ?? binding;
+				if (lazyTargets.has(decl) && deferredFields?.get(p) === decl)
+					continue;
 				if (declarations.length !== 1 || unsafe.has(id.getSourceFile()))
 					exposed.add(decl);
 				if ('name' in binding && binding.name === id) continue;
@@ -1704,9 +1763,78 @@ export function recordGraph(
 			}
 		}
 	}
-	// A helper exported for other builds can have only local callers
-	// in this one. Require a named runtime edge into its defining
-	// module and an actual call, preserving opaque and framework roots.
+	// A React setter writes the next render's value. Only connect the
+	// cell after checking all setter references. An inline functional
+	// update consumes that same cell and returns its replacement.
+	if (states.size) {
+		const writes = new Map<Node, Node[]>();
+		for (const [id, decl] of targets) {
+			const hook = states.get(decl);
+			if (!hook) continue;
+			const parent = id.parent;
+			if (dependencies.has(parent)) continue;
+			if (
+				!isCallExpression(parent) ||
+				parent.expression !== id ||
+				parent.arguments.length !== 1 ||
+				isSpreadElement(parent.arguments[0]!)
+			) {
+				states.delete(decl);
+				continue;
+			}
+			const list = writes.get(decl) ?? [];
+			list.push(parent.arguments[0]!);
+			writes.set(decl, list);
+		}
+		for (const [setter, hook] of states) {
+			if (exposed.has(setter) || unsafe.has(hook.getSourceFile()))
+				continue;
+			const initial = hook.arguments[0];
+			const values = [...(writes.get(setter) ?? [])];
+			if (initial) values.push(initial);
+			if (
+				!values.length ||
+				!values.every(v => {
+					if (isArrowFunction(v)) {
+						const fn = functions.get(v);
+						return (
+							fn &&
+							inline.has(v) &&
+							!asynchronous.has(v) &&
+							fn.params.length <= (v === initial ? 0 : 1)
+						);
+					}
+					if (isObjectLiteralExpression(v) || placeholder(v))
+						return true;
+					if (!isCallExpression(v)) return false;
+					const type = checker.getNonNullableType(
+						checker.getTypeAtLocation(v)
+					);
+					return (
+						!!(type.flags & TypeFlags.Object) &&
+						!checker.getSignaturesOfType(type, SignatureKind.Call)
+							.length
+					);
+				})
+			)
+				continue;
+			const cell = member(slot(hook), 0);
+			for (const value of values) {
+				if (isArrowFunction(value)) {
+					const fn = functions.get(value)!;
+					callbacks.add(value);
+					cell.join(fn.result);
+					if (fn.params[0]) cell.join(fn.params[0]);
+				} else inputs.push([cell, value]);
+			}
+		}
+	}
+	for (const decl of consumed?.namespaceCalls.values() ?? []) {
+		if (!functions.has(decl)) continue;
+		imported.add(decl);
+	}
+	// Same-module calls can reach exports without a static import.
+	// Framework exports and opaque modules retain their public contract.
 	const localCalls = new Set<Node>();
 	if (consumed)
 		for (const call of calls) {
@@ -1714,11 +1842,16 @@ export function recordGraph(
 			if (
 				decl &&
 				functions.has(decl) &&
-				decl.getSourceFile() === call.getSourceFile() &&
-				consumed.get(call.getSourceFile())?.size
+				decl.getSourceFile() === call.getSourceFile()
 			)
 				localCalls.add(decl);
 		}
+	// A named callback passed to a local helper is a possible local
+	// invocation too. Delay its export decision until every forwarding
+	// slot is resolved. Framework and namespace exposure still wins.
+	const callbackCandidates = new Set(pendingCallbacks.values());
+	const callbackExports = new Set<Node>();
+	const externalInputs = new Set<Node>();
 	// The package graph supplies npm entry points. For Remix the whole
 	// project is an input, but only framework hooks and opaque imports
 	// need a stable ABI in addition to unreferenced exports. After linking,
@@ -1739,16 +1872,44 @@ export function recordGraph(
 			for (const handle of symbol.declarations ?? []) {
 				const decl = handle.resolve();
 				if (!decl || !slots.has(decl)) continue;
+				// A named import closes the dependency module, except for
+				// exported entry points, re-exports and opaque consumers.
+				// An unused sibling function contributes no external input.
+				const unused =
+					decl.getSourceFile() === source &&
+					isFunctionDeclaration(decl) &&
+					consumed?.get(source)?.size &&
+					!consumed.get(source)?.has(exported.name) &&
+					!exposed.has(decl) &&
+					!unsafe.has(source);
 				if (
 					!remix ||
-					(!imported.has(decl) && !localCalls.has(decl)) ||
+					(!unused &&
+						!imported.has(decl) &&
+						!localCalls.has(decl) &&
+						!callbackCandidates.has(decl)) ||
 					opaque.has(source) ||
 					consumed?.selections.get(source)?.has(exported.name) ||
+					// A star forwards the original symbol. Its static callers
+					// already contribute inputs at the declaration. Explicit
+					// aliases can introduce an independent public spelling.
 					(decl.getSourceFile() !== source &&
+						!!(exported.flags & SymbolFlags.Alias) &&
 						!consumed?.get(source)?.has(exported.name)) ||
 					routeExport(exported.name, checker, decl)
-				)
+				) {
 					exposed.add(decl);
+					const fn = isVariableDeclaration(decl)
+						? decl.initializer
+						: decl;
+					if (remix && fn && isFunctionLikeDeclaration(fn))
+						for (const p of fn.parameters) externalInputs.add(p);
+				} else if (
+					callbackCandidates.has(decl) &&
+					!imported.has(decl) &&
+					!localCalls.has(decl)
+				)
+					callbackExports.add(decl);
 			}
 		}
 	}
@@ -2255,6 +2416,13 @@ export function recordGraph(
 				decorated.set(call, functions.get(impl)!);
 		}
 		for (const decl of pendingCallbacks.values()) exposed.add(decl);
+		for (const decl of callbackExports) {
+			if (callbacks.has(decl) && !exposed.has(decl)) continue;
+			exposed.add(decl);
+			const fn = isVariableDeclaration(decl) ? decl.initializer : decl;
+			if (fn && isFunctionLikeDeclaration(fn))
+				for (const p of fn.parameters) externalInputs.add(p);
+		}
 		for (const node of inline) if (!callbacks.has(node)) exposed.add(node);
 	}
 	const uses = new Map<Node, Group>();
@@ -2366,6 +2534,12 @@ export function recordGraph(
 		if (result) uses.set(call, result);
 		if (!fn) continue;
 		if (!result) uses.set(call, fn.result);
+		linkArguments(call, fn);
+	}
+	for (const [call, decl] of consumed?.namespaceCalls ?? []) {
+		const fn = functions.get(decl);
+		if (!fn) continue;
+		uses.set(call, fn.result);
 		linkArguments(call, fn);
 	}
 	function linkArguments(call: CallExpression, fn: Signature) {
@@ -2519,6 +2693,10 @@ export function recordGraph(
 			storedKeys.add(id.text);
 	const assigned = new Set<Key>();
 	const replacements = new Map<Key, Node>();
+	for (const [prop, site] of slotWrites ?? [])
+		if (!slots.has(prop.parent)) metadataValue(site).root.open = true;
+	for (const [receiver, site] of slotReads ?? [])
+		uses.set(receiver, metadataValue(site));
 	// Map.size can grow here: each step follows one strictly enclosing
 	// access (box.item.value). These projections must exist before
 	// assignments, call arguments and returns consume their values.
@@ -2671,7 +2849,7 @@ export function recordGraph(
 				}
 			}
 			const name = fieldRead(expr, true);
-			if (name) {
+			if (name && !slotReads?.has(receiver.parent)) {
 				const index =
 					/^(0|[1-9][0-9]*)$/.test(name.text) && isArray(receiver);
 				uses.set(
@@ -3220,6 +3398,40 @@ export function recordGraph(
 			!reserved.get(group)?.has(site.text)
 		);
 	}
+	// Extracting a method into another literal keeps the original
+	// function's inferred name. Follow the destination key to every
+	// consumer before letting the source method change that name.
+	function callOnly(site: Key) {
+		const todo = new Set([site]);
+		for (const read of todo) {
+			if (calledBindings.has(read.parent)) continue;
+			const value = receiverOf(read.parent);
+			const use = value.parent;
+			if (isCallExpression(use) && use.expression === value) continue;
+			if (
+				!remix ||
+				!isPropertyAssignment(use) ||
+				use.initializer !== value ||
+				!isIdentifier(use.name) ||
+				use.name.text === '__proto__'
+			)
+				return false;
+			const destination = slots.get(use.parent)?.root;
+			if (
+				!destination ||
+				destination.open ||
+				destination.keysObserved ||
+				destination.valuesObserved ||
+				observed.has(destination) ||
+				reserved.get(destination)?.has(use.name.text)
+			)
+				return false;
+			for (const next of destination.reads)
+				if (next.text === use.name.text) todo.add(next);
+		}
+		for (const read of todo) calledBindings.add(read.parent);
+		return true;
+	}
 	// The type checker may reject a proposed spelling. Reserve only the
 	// names left after validation so local aliases can still be optimized.
 	function allocate(fixed?: ReadonlyMap<Node, string>) {
@@ -3264,7 +3476,7 @@ export function recordGraph(
 						g,
 						names,
 						remix,
-						calledBindings,
+						callOnly,
 						occupied(g),
 						remix && !observed.has(g)
 					)
@@ -3318,7 +3530,7 @@ export function recordGraph(
 				),
 		};
 	}
-	return { permitsRename, allocate };
+	return { permitsRename, allocate, externalInputs };
 }
 
 // Once Vite links a chunk we also have implementations for bundled

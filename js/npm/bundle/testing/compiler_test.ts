@@ -5591,3 +5591,368 @@ return p.screenWidth;
 	assert.equal(mod.view(), 13);
 	assert.equal(mod.view(), 17);
 });
+test('primitive alternatives link inline records across nested arrays without renaming string members', async () => {
+	const file = join(dir, 'paragraphs.ts');
+	for (const serialize of [false, true]) {
+		writeFileSync(
+			file,
+			`
+type Piece=string|{text:string;href:string;rel?:string;length:number}
+const link={text:'a',href:'x',length:4};
+const more={text:'b',href:'y',rel:'me',length:7};
+const paragraphs:Piece[][]=[['visit',link,more]];
+export function render(){
+return paragraphs.map(row=>row.map(piece=>
+typeof piece==='string'?piece:piece.text+piece.href+(piece.rel??'')
+)).flat().join(' ')}
+export const sizes=paragraphs[0]!.map(piece=>piece.length);
+${serialize ? 'export const data=JSON.stringify(paragraphs);' : ''}`
+		);
+		await compile([file], config, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/paragraphs.js'), 'utf8');
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.equal(mod.render(), 'visit ax byme');
+		assert.deepEqual(mod.sizes, [5, 4, 7]);
+		for (const key of ['text', 'href', 'rel'])
+			assert.equal(js.includes('.' + key), serialize, js);
+		if (serialize)
+			assert.equal(
+				mod.data,
+				'[["visit",{"text":"a","href":"x","length":4},{"text":"b","href":"y","rel":"me","length":7}]]'
+			);
+	}
+});
+test('primitive alternatives preserve external producers through typed arrays', async () => {
+	const file = join(dir, 'inputs.ts');
+	writeFileSync(
+		file,
+		`
+type Datum=number|{displayValue:number}
+const first={displayValue:1}
+export function show(other:Datum){
+const row:Datum[]=[first,other];
+return row.map(item=>typeof item==='number'?item:item.displayValue);
+}`
+	);
+	await compile([file], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/inputs.js'), 'utf8');
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.deepEqual(mod.show(3), [1, 3]);
+	assert.deepEqual(mod.show({ displayValue: 4 }), [1, 4]);
+});
+test('primitive alternatives retain only the projections read by an outside caller', async () => {
+	const file = join(dir, 'outside.ts');
+	writeFileSync(
+		file,
+		`
+interface Row {externalCode:string;privateMessage:string}
+const row:Row={externalCode:'A',privateMessage:'B'}
+export function read(other:Row){return other.externalCode}
+export const text=row.privateMessage
+`
+	);
+	await compile([file], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/outside.js'), 'utf8');
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.equal(mod.read({ externalCode: 'C' }), 'C');
+	assert.equal(mod.text, 'B');
+	assert.doesNotMatch(js, /\.privateMessage/);
+});
+test('deferred factory calls connect returned receivers across loader props only with a unique source', async () => {
+	const file = join(dir, 'lazy.tsx'),
+		impl = join(dir, 'actions.ts'),
+		view = join(dir, 'widget.tsx'),
+		router = join(dir, 'routing.d.ts'),
+		cfg = join(dir, 'router.json');
+	writeFileSync(
+		cfg,
+		JSON.stringify({
+			compilerOptions: { module: 'preserve', jsx: 'react', types: [] },
+		})
+	);
+	writeFileSync(
+		router,
+		`declare const React:any;
+declare module 'react-router'{
+ export function useLoaderData<T extends (...args:any[])=>any>():ReturnType<T>;
+ export function Await(props:{resolve:Promise<unknown>,children?:any}):any;
+}`
+	);
+	writeFileSync(
+		impl,
+		`
+export function make(){
+ function describe(n:number){return {detailText:String(n+1)}}
+ return {describe}
+}
+export function read(x:ReturnType<typeof make>){return x.describe(20).detailText}
+`
+	);
+	for (const mode of [
+		'direct',
+		'escaped',
+		'alternate',
+		'namespace',
+		'reexport',
+	]) {
+		writeFileSync(
+			view,
+			`
+export let forwarded:unknown;
+export function Panel({make,read}:{make:typeof import('./actions.js').make;read:typeof import('./actions.js').read}){
+${mode === 'escaped' ? 'forwarded=make;' : ''}
+return read(make())
+}`
+		);
+		writeFileSync(
+			file,
+			`
+import {Await,useLoaderData} from 'react-router';
+import {Panel} from './widget.js';
+export { forwarded as sibling } from './widget.js';
+${mode === 'reexport' ? "export {Panel as PublicView} from './widget.js';" : ''}
+${mode === 'namespace' ? "export function other(){return import('./actions.js')}" : ''}
+async function prepare(){const [{make,read}]=await Promise.all([import('./actions.js')]);return {make,read}}
+export function clientLoader(){return {ready:prepare()}}
+export default function Page(){
+const {ready}=useLoaderData<typeof clientLoader>();
+return <Await resolve={ready}>{(tools:Awaited<typeof ready>)=><Panel {...tools}/>}</Await>
+}
+${mode === 'alternate' ? 'export function Alternate(props:any){return <Panel {...props}/> }' : ''}
+`
+		);
+		await compile([file, impl, view, router], cfg, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/actions.js'), 'utf8');
+		const load = (name: string) =>
+			import(
+				'data:text/javascript;base64,' +
+					Buffer.from(
+						readFileSync(join(dir, 'modules/' + name + '.js'))
+					).toString('base64')
+			);
+		const { Panel } = await load('widget');
+		const actions = await load('actions');
+		assert.equal(Panel(actions), '21');
+		assert.equal(js.includes('.detailText'), mode !== 'direct', js);
+		if (mode !== 'direct')
+			assert.equal(actions.make().describe(5).detailText, '6');
+	}
+});
+test('metadata envelope reads and aliases agree across stores with checked array fields', async () => {
+	const path = join(dir, 'sceneStore.ts'),
+		decl = join(dir, 'three/src/core/Object3D.d.ts');
+	mkdirSync(join(dir, 'three/src/core'), { recursive: true });
+	writeFileSync(
+		decl,
+		'declare class Object3D {userData: Record<string,any>;}'
+	);
+	for (const mode of ['private', 'serialized', 'replacement', 'dynamic']) {
+		writeFileSync(
+			path,
+			`
+interface RecordRow{counter:number}
+const obj:Object3D=new Object3D();
+const data:RecordRow[]=[{counter:3}];
+function make(n:number){return {values:data,screenDistance:n,screenHeight:n+1}}
+const pair=make(7);
+Object.assign(obj.userData,{payload:pair});
+if(Date.now()>0)Object.assign(obj.userData,{payload:make(9)});
+${mode === 'serialized' ? 'export const full=JSON.stringify(obj.userData.payload);' : mode === 'replacement' ? 'obj.userData.payload=JSON.parse(\'{"values":[{"counter":2}],"screenDistance":3,"screenHeight":4}\');' : mode === 'dynamic' ? 'export function dynamic(key:string){return obj.userData.payload[key]}' : ''}
+const list:RecordRow[]=obj.userData.payload.values;
+const r=obj.userData.payload;
+const {payload:other}=obj.userData;
+export const result=[list[0]!.counter,r.screenDistance,other.screenHeight,obj.userData.payload.screenHeight];`
+		);
+		await compile([path, decl], config, dir, 'remix');
+		const js = readFileSync(
+			join(dir, 'modules/sceneStore.js'),
+			'utf8'
+		).replace('new Object3D()', '({userData:{}})');
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.deepEqual(
+			mod.result,
+			mode === 'replacement' ? [2, 3, 4, 4] : [3, 9, 10, 10]
+		);
+		assert.equal(js.includes('.screenDistance'), mode !== 'private', js);
+		if (mode === 'dynamic') assert.equal(mod.dynamic('screenHeight'), 10);
+		if (mode === 'serialized')
+			assert.equal(JSON.parse(mod.full).screenDistance, 9);
+	}
+});
+test('call-only forwarding preserves observable inferred names through every alias', async () => {
+	const path = join(dir, 'reexport.ts');
+	for (const mode of ['call', 'observe', 'reflect', 'foreign']) {
+		writeFileSync(
+			path,
+			`
+function make(){return {originalOperation(n:number){return n+1}}}
+function wrap(){const obj=make();return {outerOperation:obj.originalOperation}}
+const tools=wrap();
+const again={finalOperation:tools.outerOperation};
+export const answer=again.finalOperation(41);
+${mode === 'observe' ? 'export const label=again.finalOperation.name;' : mode === 'reflect' ? 'export const label=Object.values(again)[0]!.name;' : mode === 'foreign' ? 'export const api=again;' : ''}`
+		);
+		await compile([path], config, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/reexport.js'), 'utf8');
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.equal(mod.answer, 42);
+		assert.equal(js.includes('.originalOperation'), mode !== 'call', js);
+		if (mode === 'observe' || mode === 'reflect')
+			assert.equal(mod.label, 'originalOperation');
+		if (mode === 'foreign')
+			assert.equal(mod.api.finalOperation.name, 'originalOperation');
+	}
+});
+test('direct namespace calls and dormant library exports do not supply external rows', async () => {
+	const defs = join(dir, 'calendar.ts'),
+		main = join(dir, 'calendar-client.ts');
+	writeFileSync(
+		defs,
+		`
+ export interface Row {eventDate:number}
+ export function hasStarted(r:Row){return r.eventDate<10}
+ export function fromPreview(rows:Row[]){return rows.map(e=>e.eventDate)}
+ export function read(r:Row){return r.eventDate}
+ `
+	);
+	for (const exposed of [false, true]) {
+		writeFileSync(
+			main,
+			`
+ import {read, type Row} from './calendar.js';
+ import * as calendar from './calendar.js';
+ const row:Row={eventDate:7};
+ export const result=[read(row),calendar.hasStarted(row)];
+ ${exposed ? 'export const outside=calendar;' : ''}
+ `
+		);
+		await compile([main, defs], config, dir, 'remix');
+		const entry = join(dir, 'modules/calendar-client.js');
+		const output = await build({
+			entryPoints: [entry],
+			bundle: true,
+			write: false,
+			format: 'esm',
+		});
+		const mod = await import(
+			'data:text/javascript;base64,' +
+				Buffer.from(output.outputFiles[0]!.text).toString('base64')
+		);
+		assert.deepEqual(mod.result, [7, true]);
+		if (exposed)
+			assert.deepEqual(mod.outside.fromPreview([{ eventDate: 9 }]), [9]);
+		const js = readFileSync(entry, 'utf8');
+		assert.equal(js.includes('eventDate:'), exposed, js);
+	}
+});
+test('namespace calls and dormant library exports do not supply external rows', async () => {
+	const defs = join(dir, 'calendar.ts'),
+		main = join(dir, 'calendar-client.ts'),
+		barrel = join(dir, 'calendar-index.ts');
+	writeFileSync(barrel, `export * from './calendar.js'`);
+	writeFileSync(
+		defs,
+		`
+ export interface Row {eventDate:number}
+ export function hasStarted(r:Row){return r.eventDate<10}
+ export function fromPreview(rows:Row[]){return rows.map(e=>e.eventDate)}
+ export function read(r:Row){return r.eventDate}
+ `
+	);
+	for (const exposed of [false, true]) {
+		writeFileSync(
+			main,
+			`
+ import {read, type Row} from './calendar-index.js';
+ import * as calendar from './calendar-index.js';
+ const row:Row={eventDate:7};
+ export const result=[read(row),calendar.hasStarted(row)];
+ ${exposed ? 'export const outside=calendar;' : ''}
+ `
+		);
+		await compile([main, barrel, defs], config, dir, 'remix');
+		const entry = join(dir, 'modules/calendar-client.js');
+		const output = await build({
+			entryPoints: [entry],
+			bundle: true,
+			write: false,
+			format: 'esm',
+		});
+		const mod = await import(
+			'data:text/javascript;base64,' +
+				Buffer.from(output.outputFiles[0]!.text).toString('base64')
+		);
+		assert.deepEqual(mod.result, [7, true]);
+		if (exposed)
+			assert.deepEqual(mod.outside.fromPreview([{ eventDate: 9 }]), [9]);
+		const js = readFileSync(entry, 'utf8');
+		assert.equal(js.includes('eventDate:'), exposed, js);
+	}
+});
+test('stateful service receivers keep stable layouts across renders and reject external replacements', async () => {
+	const file = join(dir, 'stateful.ts'),
+		react = join(dir, 'stateful-react.d.ts');
+	writeFileSync(
+		react,
+		`declare module 'react' {
+export function useState<T>():[T|undefined,(value:T|undefined|((old:T|undefined)=>T))=>void];
+export function useState<T>(initial:()=>T):[T,(value:T|((old:T)=>T))=>void];
+}`
+	);
+	for (const mode of ['local', 'functional', 'escape', 'json']) {
+		writeFileSync(
+			file,
+			`
+import {useState as state} from 'react';
+function start(n:number){
+ function changeAngle(){return n}
+ return {changeAngle}
+}
+export let replace:any;
+export function view(){
+const [scene,setScene]=state<ReturnType<typeof start>>(${mode === 'functional' ? '()=>start(2)' : ''});
+${mode === 'escape' ? 'replace=setScene;' : ''}
+${mode === 'functional' ? 'setScene(old=>start(old.changeAngle()+1));' : 'setScene(start(4))'}
+return ${mode === 'json' ? 'scene&&Object.keys(scene)' : 'scene?.changeAngle()'}
+}`
+		);
+		await compile([file, react], config, dir, 'remix');
+		const js = readFileSync(
+			join(dir, 'modules/stateful.js'),
+			'utf8'
+		).replace(
+			/import[^;]*;/,
+			'let v;function state(initial){return [v??=initial?.(),x=>{v=typeof x==="function"?x(v):x}]}'
+		);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.equal(mod.view(), mode === 'functional' ? 2 : undefined);
+		if (mode === 'escape') mod.replace({ changeAngle: () => 11 });
+		assert.deepEqual(
+			mod.view(),
+			mode === 'escape'
+				? 11
+				: mode === 'functional'
+					? 3
+					: mode === 'json'
+						? ['changeAngle']
+						: 4
+		);
+		assert.equal(
+			js.includes('return { changeAngle }'),
+			mode === 'json' || mode === 'escape',
+			js
+		);
+	}
+});
