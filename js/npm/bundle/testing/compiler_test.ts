@@ -2054,12 +2054,23 @@ test('local JSX consumers adopt mapped shorthand records through memoization', a
  const spots=useMemo(()=>['Mars'].map(markerName=>({markerName,...point()})),[]);
  return <Chart placements={spots}/>;
  }
+ function Spread({publicLabel}:{publicLabel:string}){return publicLabel}
+ function Indirect({readableName}:{readableName:string}){return readableName}
+ function Private({children,description,a}:{children:string;description:string;a:string}){return [children,description,a]}
+ const alias=Indirect;
+ const fromOutside=JSON.parse('{"publicLabel":"outside"}');
+ export const checks=[<Spread publicLabel="first"/>,<Spread {...fromOutside}/>,
+   <Indirect readableName="direct"/>,alias({readableName:"other"}),
+   <Private children="inside" description="value" a="reserved"/>];
  export const result=View();
  `
 	);
 	await compile([path, react], cfg, dir, 'remix');
 	const js = readFileSync(join(dir, 'modules/typed-props.js'), 'utf8');
-	assert.doesNotMatch(js, /\.markerName/);
+	assert.doesNotMatch(js, /\.markerName|\b(placements|description)\s*:/);
+	assert.match(js, /children: "inside"/);
+	assert.match(js, /publicLabel: "first"/);
+	assert.match(js, /readableName: "direct"/);
 	const body = js.replace(
 		/import[^;]+from ['"]react['"];/,
 		'const useMemo=fn=>fn();'
@@ -2067,6 +2078,13 @@ test('local JSX consumers adopt mapped shorthand records through memoization', a
 	const mod = await import(
 		'data:text/javascript;base64,' + Buffer.from(body).toString('base64')
 	);
+	assert.deepEqual(mod.checks, [
+		'first',
+		'outside',
+		'direct',
+		'other',
+		['inside', 'value', 'reserved'],
+	]);
 	assert.equal(mod.result, 'Mars');
 });
 

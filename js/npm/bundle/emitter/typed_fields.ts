@@ -23,6 +23,7 @@ import {
 	isIndexedAccessTypeNode,
 	isInterfaceDeclaration,
 	isJsxAttribute,
+	isJsxClosingElement,
 	isJsxExpression,
 	isJsxOpeningElement,
 	isJsxSelfClosingElement,
@@ -263,7 +264,35 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 	}
 	// Anonymous records in parameter and return types
 	// have the same stable declaration identities as named interfaces.
+	const components = new Set<Identifier>();
 	function declare(shape: Node): void {
+		if (
+			isFunctionDeclaration(shape) &&
+			shape.name &&
+			/^[A-Z]/.test(shape.name.text) &&
+			!shape.modifiers?.length &&
+			!shape.typeParameters?.length &&
+			shape.body &&
+			shape.parameters.length === 1
+		) {
+			const props = shape.parameters[0]!;
+			if (
+				props.type &&
+				isTypeLiteralNode(props.type) &&
+				props.type.members.every(
+					m =>
+						isPropertySignatureDeclaration(m) &&
+						isIdentifier(m.name)
+				) &&
+				isObjectBindingPattern(props.name) &&
+				!props.initializer &&
+				!props.name.elements.some(e => e.dotDotDotToken) &&
+				!/\barguments\b/.test(shape.body.getText(shape.getSourceFile()))
+			) {
+				components.add(shape.name);
+				candidateNames.add(shape.name.text);
+			}
+		}
 		if (
 			isFunctionDeclaration(shape) &&
 			shape.name &&
@@ -523,6 +552,56 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 		node.forEachChild(discover);
 	}
 	for (const source of sources) source.forEachChild(discover);
+	// A private component with an inline destructured parameter has
+	// a closed set of prop producers when every reference is a JSX tag.
+	// Reject spreads, exports, aliases and components passed as values.
+	const localAttributes = new Set<Node>();
+	function registerComponent(name: Identifier) {
+		const fn = name.parent;
+		if (!isFunctionDeclaration(fn) || single(name) !== fn) return;
+		const props = checker.getTypeAtLocation(fn.parameters[0]!.type!);
+		const attributes: Identifier[] = [];
+		const ids = (refs.get(name.text) ?? []).filter(
+			id => id !== name && id.getSourceFile() === name.getSourceFile()
+		);
+		if (
+			!ids.some(
+				id =>
+					isJsxOpeningElement(id.parent) ||
+					isJsxSelfClosingElement(id.parent)
+			)
+		)
+			return;
+		// A direct call can independently seed the same parameter.
+		// In that case opaque JSX sites must still veto its renaming.
+		const reject = () => protect(props);
+		for (const id of ids) {
+			const tag = id.parent;
+			if (isJsxClosingElement(tag)) continue;
+			if (
+				!(isJsxOpeningElement(tag) || isJsxSelfClosingElement(tag)) ||
+				tag.tagName !== id ||
+				single(id) !== fn
+			)
+				return reject();
+			for (const a of tag.attributes.properties) {
+				if (!isJsxAttribute(a) || !isIdentifier(a.name))
+					return reject();
+				attributes.push(a.name);
+			}
+		}
+		const occupied = new Set(attributes.map(a => a.text));
+		for (const id of attributes) {
+			if (/^(children|key|ref|__self|__source)$/.test(id.text)) continue;
+			const f = property(props, id.text);
+			if (!f) continue;
+			for (const key of occupied) f.occupied.add(key);
+			f.sites.add(id);
+			f.writes++;
+			localAttributes.add(id);
+		}
+	}
+	for (const name of components) registerComponent(name);
 	for (const [spec, hook] of hooks) {
 		if (!isImportSpecifier(spec)) continue;
 		for (const id of refs.get(spec.name.text) ?? []) {
@@ -1286,6 +1365,7 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 			protect(checker.getTypeAtLocation(node.expression));
 		if (
 			isJsxAttribute(node) &&
+			!localAttributes.has(node.name) &&
 			isIdentifier(node.name) &&
 			keys.has(node.name.text)
 		) {
