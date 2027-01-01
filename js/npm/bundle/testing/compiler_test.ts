@@ -2345,3 +2345,35 @@ export const result=[dashboard.render(dashboard.adjust(dashboard.initialValue)),
 	);
 	assert.deepEqual(mod.result, ['value=9', '{"publicValue":5}']);
 });
+
+test('entries and reducers distinguish item, accumulator and exposed results', async () => {
+	const path = join(dir, 'totals.ts');
+	writeFileSync(
+		path,
+		`
+const rows=[{unitsSold:2},{unitsSold:3}];
+let indexed=0;
+for(const [i,{unitsSold}] of rows.entries())indexed+=unitsSold*i;
+const total=rows.reduce((state,row,i,list)=>({runningTotal:state.runningTotal+row.unitsSold+list[i]!.unitsSold}),{runningTotal:1});
+const largest=rows.reduceRight((a,b)=>a.unitsSold>b.unitsSold?a:b);
+const values=[{reportedCount:4}];
+const wire=JSON.stringify(values.reduce((a,b)=>b));
+const external=[{publicName:"test"}];
+const published=JSON.stringify([...external.entries()]);
+export const result=[indexed,total.runningTotal,largest.unitsSold,wire,published];
+`
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/totals.js'), 'utf8');
+	assert.doesNotMatch(js, /\.(unitsSold|runningTotal)\b/);
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.deepEqual(mod.result, [
+		3,
+		11,
+		3,
+		'{"reportedCount":4}',
+		'[[0,{"publicName":"test"}]]',
+	]);
+});

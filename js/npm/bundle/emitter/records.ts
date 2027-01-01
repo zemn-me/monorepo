@@ -822,6 +822,17 @@ export function recordNames(
 				for (const input of node.arguments)
 					result.join(element(collection(input)));
 			}
+			// Array.entries yields [index, item]. Connecting just slot 1
+			// avoids conflating the numeric index with the row or its keys.
+			if (
+				name.text === 'entries' &&
+				!node.arguments.length &&
+				intrinsic(node, /^(Readonly)?Array$/) &&
+				isArray(expression)
+			)
+				member(element(slot(node)), 1).join(
+					element(collection(expression))
+				);
 			// Model only intrinsic operations on arrays. Copying the array
 			// preserves element identity. Insertion adds producers, and the
 			// result of splice is another array of the original elements.
@@ -855,13 +866,17 @@ export function recordNames(
 			}
 			if (
 				callback &&
-				node.arguments.length === 1 &&
 				(isArrowFunction(callback) ||
 					(isFunctionExpression(callback) && !callback.name) ||
 					isIdentifier(callback)) &&
-				/^(map|flatMap|filter|find|findLast|findIndex|findLastIndex|some|every|forEach|sort)$/.test(
-					name.text
-				) &&
+				((node.arguments.length === 1 &&
+					/^(map|flatMap|filter|find|findLast|findIndex|findLastIndex|some|every|forEach|sort)$/.test(
+						name.text
+					)) ||
+					(node.arguments.length <= 2 &&
+						/^(reduce|reduceRight)$/.test(name.text) &&
+						!node.arguments.some(isSpreadElement) &&
+						intrinsic(node, /^(Readonly)?Array$/))) &&
 				isArray(expression)
 			) {
 				methods.set(node, callback);
@@ -1353,6 +1368,18 @@ export function recordNames(
 		const method = call.expression.name.text;
 		const array = collection(call.expression.expression);
 		const row = element(array);
+		if (method === 'reduce' || method === 'reduceRight') {
+			// Every return feeds the next accumulator. With no seed,
+			// even a one-element input can be the entire result.
+			const seed = call.arguments[1];
+			if (seed) inputs.push([fn.result, seed]);
+			else fn.result.join(row);
+			fn.params[0]?.join(fn.result);
+			fn.params[1]?.join(row);
+			fn.params[3]?.join(array);
+			uses.set(call, fn.result);
+			continue;
+		}
 		for (const [i, param] of fn.params.entries()) {
 			if (i === 0 || (method === 'sort' && i === 1)) param.join(row);
 			else if (i === 2 && method !== 'sort') param.join(array);
@@ -1561,6 +1588,8 @@ export function recordNames(
 	): boolean {
 		if (!remix || visited.has(value)) return false;
 		visited.add(value);
+		if (isArrowFunction(value)) return true;
+		if (isFunctionExpression(value)) return !inspectsReceiver(value);
 		if (isCallExpression(value)) {
 			// Only a concrete returned function proves the receiver
 			// behavior. A function type on a factory declaration cannot.
