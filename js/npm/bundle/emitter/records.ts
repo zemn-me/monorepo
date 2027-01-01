@@ -31,6 +31,7 @@ import {
 	isJsxFragment,
 	isJsxOpeningElement,
 	isJsxSelfClosingElement,
+	isJsxSpreadAttribute,
 	isLiteralTypeNode,
 	isMethodDeclaration,
 	isNamedImports,
@@ -1164,6 +1165,7 @@ export function recordGraph(
 	const flattened = new Set<Group>();
 	const callbacks = new Set<Node>();
 	const inline = new Set<Node>();
+	const immediate = new Map<CallExpression, Node>();
 
 	// Allocating or filling an array does not invoke Symbol.iterator on
 	// other members of a mixed collection. Keep iteration guards on
@@ -1372,6 +1374,20 @@ export function recordGraph(
 				if (queryNames.has(node.expression.text))
 					queryCombination(node);
 			}
+			// A synchronous arrow in callee position has exactly this
+			// invocation. Connect its result even without a named binding.
+			if (remix && isParenthesizedExpression(node.expression)) {
+				const impl = unwrap(node.expression);
+				if (
+					isArrowFunction(impl) &&
+					!impl.modifiers?.some(
+						m => m.kind === SyntaxKind.AsyncKeyword
+					)
+				) {
+					callbacks.add(impl);
+					immediate.set(node, impl);
+				}
+			}
 			const hook = reactHook?.(node.expression);
 			if (hook) {
 				hookCalls.set(node, hook);
@@ -1430,6 +1446,15 @@ export function recordGraph(
 					inspectsReceiver(prop)
 				)
 					g.open = true;
+				// Reading a getter yields its return value. Keep the getter
+				// itself intact and connect each return to the same member
+				// as a data property, so escapes flow back into every path.
+				else if (
+					remix &&
+					isGetAccessorDeclaration(prop) &&
+					(isIdentifier(prop.name) || isStringLiteral(prop.name))
+				)
+					slot(prop).join(member(g, prop.name.text));
 				else if (
 					remix &&
 					(isPropertyAssignment(prop) ||
@@ -1546,6 +1571,14 @@ export function recordGraph(
 				) &&
 				intrinsic(node, /^(WeakMap|Map|ReadonlyMap)$/)
 			) {
+				// The native operation compares object identity. A lookup
+				// never inserts its argument into the iterated key set.
+				if (
+					callback &&
+					!isSpreadElement(callback) &&
+					/^(get|has|delete)$/.test(name.text)
+				)
+					collection(callback);
 				const map = collection(expression);
 				const value = member(map, mapValue);
 				if (name.text === 'set') {
@@ -1567,6 +1600,12 @@ export function recordGraph(
 				/^(add|has|delete|clear|keys|values)$/.test(name.text) &&
 				intrinsic(node, /^(Set|ReadonlySet|WeakSet)$/)
 			) {
+				if (
+					callback &&
+					!isSpreadElement(callback) &&
+					/^(has|delete)$/.test(name.text)
+				)
+					collection(callback);
 				const set = collection(expression);
 				if (name.text === 'add') {
 					inputs.push([element(set), callback]);
@@ -1797,18 +1836,29 @@ export function recordGraph(
 				node.parent.initializer === node &&
 				isIdentifier(node.parent.name) &&
 				slots.has(node.parent.parent);
-			const binding = literalArrow
-				? node
-				: (isFunctionDeclaration(node) && node.name) ||
-						((isArrowFunction(node) ||
-							isFunctionExpression(node)) &&
-							(callbacks.has(node) || inline.has(node)))
+			// A concise object method has the same dispatch proof as an
+			// installed arrow only when it does not depend on its receiver.
+			const localMethod =
+				remix &&
+				!asyncFunction &&
+				isMethodDeclaration(node) &&
+				isObjectLiteralExpression(node.parent) &&
+				isIdentifier(node.name) &&
+				slots.has(node.parent) &&
+				!inspectsReceiver(node);
+			const binding =
+				literalArrow || localMethod
 					? node
-					: isArrowFunction(node) &&
-							isVariableDeclaration(node.parent) &&
-							slots.has(node.parent)
-						? node.parent
-						: undefined;
+					: (isFunctionDeclaration(node) && node.name) ||
+							((isArrowFunction(node) ||
+								isFunctionExpression(node)) &&
+								(callbacks.has(node) || inline.has(node)))
+						? node
+						: isArrowFunction(node) &&
+								isVariableDeclaration(node.parent) &&
+								slots.has(node.parent)
+							? node.parent
+							: undefined;
 			if (
 				binding &&
 				(isArrowFunction(binding) ||
@@ -1856,6 +1906,11 @@ export function recordGraph(
 				});
 				functions.set(binding, { params, result });
 				if (literalArrow) stored.set(node, new Group());
+				if (localMethod)
+					stored.set(
+						node,
+						member(slots.get(node.parent)!, node.name.text)
+					);
 				if (
 					!asyncFunction &&
 					isArrowFunction(node) &&
@@ -2041,6 +2096,18 @@ export function recordGraph(
 			children.root.open = true;
 		}
 		for (const attr of tag.attributes.properties) {
+			// JSX copies the props while preserving each nested value by
+			// identity. Merge projected values and explicit overrides into
+			// the same slots. Opaque inputs expose the corresponding shape.
+			if (isJsxSpreadAttribute(attr)) {
+				if (
+					!isIdentifier(attr.expression) &&
+					!isObjectLiteralExpression(attr.expression)
+				)
+					return false;
+				inputs.push([props, attr.expression]);
+				continue;
+			}
 			if (!isJsxAttribute(attr) || !isIdentifier(attr.name)) return false;
 			const name = attr.name.text;
 			if (/^(key|ref|__self|__source|__proto__)$/.test(name)) continue;
@@ -3324,7 +3391,35 @@ export function recordGraph(
 	}
 	// The signature nominates a possible implementation. Validate the
 	// actual value flow after destructuring, spreads and aliases settle.
-	const dispatch = new Map<Group, Node>();
+	const dispatch: [Group, Node][] = [];
+	// The signature of a const projection is only a candidate. Keep
+	// the physical alias chain in the graph and validate each invocation
+	// after all assignments and observers have been joined.
+	function storedAlias(binding: Node) {
+		const seen = new Set<Node>();
+		let cursor: Node | undefined = binding;
+		while (cursor && !seen.has(cursor) && !exposed.has(cursor)) {
+			seen.add(cursor);
+			if (isBindingElement(cursor))
+				return (
+					!cursor.dotDotDotToken &&
+					!cursor.initializer &&
+					isVariableDeclaration(cursor.parent.parent) &&
+					!!(cursor.parent.parent.parent.flags & NodeFlags.Const)
+				);
+			if (
+				!isVariableDeclaration(cursor) ||
+				!cursor.initializer ||
+				!(cursor.parent.flags & NodeFlags.Const)
+			)
+				return false;
+			const source: Node = unwrap(cursor.initializer);
+			if (isPropertyAccessExpression(source)) return true;
+			if (!isIdentifier(source)) return false;
+			cursor = targets.get(source);
+		}
+		return false;
+	}
 	// Resolve through exactly the hook calls whose callback and binding
 	// were joined above. A lookalike returning a different function must
 	// not inherit the callback's parameter or result layouts.
@@ -3350,14 +3445,14 @@ export function recordGraph(
 		if (
 			!fn &&
 			target &&
-			calledBindings.has(target) &&
+			(calledBindings.has(target) || storedAlias(target)) &&
 			stored.size &&
 			!forwarded.has(call)
 		) {
 			const impl = implementation(call);
 			if (impl && stored.has(impl)) {
 				const group = slots.get(target)!;
-				dispatch.set(group, impl);
+				dispatch.push([group, impl]);
 				uses.delete(call.expression);
 				fn = functions.get(impl);
 			}
@@ -3366,6 +3461,12 @@ export function recordGraph(
 		if (result) uses.set(call, result);
 		if (!fn) continue;
 		if (!result) uses.set(call, fn.result);
+		linkArguments(call, fn);
+	}
+	for (const [call, impl] of immediate) {
+		const fn = functions.get(impl);
+		if (!fn) continue;
+		uses.set(call, fn.result);
 		linkArguments(call, fn);
 	}
 	for (const [call, decl] of consumed?.namespaceCalls ?? []) {
@@ -3596,6 +3697,78 @@ export function recordGraph(
 			)
 				literalKeys.delete(decl);
 	}
+	// A single finite key loop can index more than one dictionary. Each
+	// table needs the same mapping, including string comparisons inside
+	// the loop. Do not rewrite a selector until every access is connected.
+	type LoopKeys = {
+		sites: StringLiteral[];
+		accesses: Set<Node>;
+		owners: Group[];
+	};
+	const loops = new Map<Node, LoopKeys>();
+	if (remix) {
+		const refs = new Map<Node, Identifier[]>();
+		for (const [id, target] of targets) {
+			if (
+				!isVariableDeclaration(target) ||
+				!isForOfStatement(target.parent.parent)
+			)
+				continue;
+			const list = refs.get(target) ?? [];
+			list.push(id);
+			refs.set(target, list);
+		}
+		candidate: for (const [target, ids] of refs) {
+			const loop = target.parent.parent;
+			if (
+				!isForOfStatement(loop) ||
+				!isVariableDeclaration(target) ||
+				!isIdentifier(target.name) ||
+				!(target.parent.flags & NodeFlags.Const) ||
+				unsafe.has(target.getSourceFile()) ||
+				exposed.has(target)
+			)
+				continue;
+			const list = unwrap(loop.expression);
+			if (
+				!isArrayLiteralExpression(list) ||
+				!list.elements.length ||
+				!list.elements.every(isStringLiteral)
+			)
+				continue;
+			const sites: StringLiteral[] = [...list.elements];
+			const keys = sites.map(k => k.text);
+			const accesses = new Set<Node>();
+			literalKeys.set(target, keys);
+			for (const ref of ids) {
+				const p = ref.parent;
+				if (
+					isElementAccessExpression(p) &&
+					p.argumentExpression === ref &&
+					fieldReadPosition(p)
+				) {
+					accesses.add(ref);
+					continue;
+				}
+				if (
+					isBinaryExpression(p) &&
+					(p.operatorToken.kind ===
+						SyntaxKind.EqualsEqualsEqualsToken ||
+						p.operatorToken.kind ===
+							SyntaxKind.ExclamationEqualsEqualsToken)
+				) {
+					const other = p.left === ref ? p.right : p.left;
+					if (isStringLiteral(other) && keys.includes(other.text)) {
+						sites.push(other);
+						continue;
+					}
+				}
+				continue candidate;
+			}
+			const plan: LoopKeys = { sites, accesses, owners: [] };
+			for (const ref of accesses) loops.set(ref, plan);
+		}
+	}
 	function choices(node: Node): string[] | undefined {
 		if (isStringLiteral(node)) return [node.text];
 		if (isIdentifier(node)) {
@@ -3621,6 +3794,8 @@ export function recordGraph(
 			isIdentifier(fn.parent.name)
 		)
 			storedKeys.add(fn.parent.name.text);
+		else if (isMethodDeclaration(fn) && isIdentifier(fn.name))
+			storedKeys.add(fn.name.text);
 	for (const [id, decl] of targets)
 		if (stored.has(decl) && isShorthandPropertyAssignment(id.parent))
 			storedKeys.add(id.text);
@@ -3747,7 +3922,13 @@ export function recordGraph(
 					if (selector) {
 						container.root.reads.push(...selector.sites);
 						bounded.push([container, selector.guards]);
-					} else bounded.push([container, keys]);
+					} else {
+						const plan = loops.get(p.argumentExpression);
+						if (plan) {
+							plan.accesses.delete(p.argumentExpression);
+							plan.owners.push(container);
+						} else bounded.push([container, keys]);
+					}
 					const selected = new Group();
 					for (const key of keys)
 						selected.join(member(container, key));
@@ -3811,6 +3992,17 @@ export function recordGraph(
 				);
 			}
 		}
+	for (const { sites, accesses, owners } of new Set(loops.values())) {
+		const first = owners[0];
+		if (!first) continue;
+		if (accesses.size) {
+			for (const owner of owners)
+				bounded.push([owner, sites.map(k => k.text)]);
+			continue;
+		}
+		for (const owner of owners) first.join(owner);
+		first.root.reads.push(...sites);
+	}
 	const missing: [Group, Node][] = [];
 	for (const [to, value] of inputs) {
 		const node = value && unwrap(value);
@@ -4335,6 +4527,10 @@ export function recordGraph(
 						root.objects.every(obj =>
 							obj.properties.some(
 								prop =>
+									(isMethodDeclaration(prop) &&
+										prop === fn &&
+										isIdentifier(prop.name) &&
+										prop.name.text === key.text) ||
 									(isPropertyAssignment(prop) &&
 										prop.initializer === fn &&
 										isIdentifier(prop.name) &&
@@ -4470,20 +4666,65 @@ export function recordGraph(
 			!reserved.get(group)?.has(site.text)
 		);
 	}
+	// Passing a method to a closed helper does not itself inspect the
+	// inferred name. Walk the formal's references in the same worklist as
+	// the original reads, including any method saved for a later retry.
+	let argumentUses: Map<Node, Identifier[]> | undefined;
+	function localArgument(call: CallExpression, value: Node) {
+		if (
+			!remix ||
+			!isIdentifier(call.expression) ||
+			call.arguments.some(isSpreadElement)
+		)
+			return;
+		const decl = targets.get(call.expression);
+		if (
+			!decl ||
+			!isVariableDeclaration(decl) ||
+			!(decl.parent.flags & NodeFlags.Const) ||
+			!decl.initializer ||
+			!isArrowFunction(decl.initializer) ||
+			unsafe.has(decl.getSourceFile())
+		)
+			return;
+		const index = call.arguments.findIndex(a => a === value);
+		const param = decl.initializer.parameters[index];
+		if (
+			!param ||
+			!isIdentifier(param.name) ||
+			param.initializer ||
+			param.dotDotDotToken ||
+			!slots.has(param) ||
+			exposed.has(param)
+		)
+			return;
+		if (!argumentUses) {
+			argumentUses = new Map();
+			for (const [id, target] of targets) {
+				if (target.kind !== SyntaxKind.Parameter) continue;
+				const uses = argumentUses.get(target) ?? [];
+				uses.push(id);
+				argumentUses.set(target, uses);
+			}
+		}
+		return argumentUses.get(param);
+	}
 	// Extracting a method into another literal keeps the original
 	// function's inferred name. Follow the destination key to every
 	// consumer before letting the source method change that name.
 	function callOnly(site: Key) {
-		const todo = new Set([site]);
+		const todo = new Set<Node>([site.parent]);
 		for (const read of todo) {
-			if (
-				calledBindings.has(read.parent) ||
-				consumed?.listener(read.parent)
-			)
-				continue;
-			const value = receiverOf(read.parent);
+			if (calledBindings.has(read) || consumed?.listener(read)) continue;
+			const value = receiverOf(read);
 			const use = value.parent;
-			if (isCallExpression(use) && use.expression === value) continue;
+			if (isCallExpression(use)) {
+				if (use.expression === value) continue;
+				const aliases = localArgument(use, value);
+				if (!aliases?.length) return false;
+				for (const ref of aliases) todo.add(ref);
+				continue;
+			}
 			if (
 				isVariableDeclaration(use) &&
 				use.initializer === value &&
@@ -4510,9 +4751,9 @@ export function recordGraph(
 			)
 				return false;
 			for (const next of destination.reads)
-				if (next.text === use.name.text) todo.add(next);
+				if (next.text === use.name.text) todo.add(next.parent);
 		}
-		for (const read of todo) calledBindings.add(read.parent);
+		for (const read of todo) calledBindings.add(read);
 		return true;
 	}
 	// The type checker may reject a proposed spelling. Reserve only the

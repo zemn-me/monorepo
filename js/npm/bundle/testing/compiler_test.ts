@@ -7876,3 +7876,367 @@ test('awaited tuple slots keep independent producer layouts and reject public or
 			assert.equal(JSON.parse(mod.result[3]).privateDimension, 13);
 	}
 });
+test('nested JSX spread values follow every local projection and preserve inspected overrides', async () => {
+	const file = join(dir, 'spread-values.tsx'),
+		cfg = join(dir, 'spread-values.json');
+	writeFileSync(
+		cfg,
+		JSON.stringify({
+			compilerOptions: { module: 'preserve', jsx: 'react', types: [] },
+		})
+	);
+	for (const mode of ['private', 'inspect', 'override']) {
+		writeFileSync(
+			file,
+			`
+ const React={createElement(fn:(p:any)=>unknown,props:any){return fn(props)}};
+ function clock(){return {readPosition(){return 7},stopPlayback(){return 8}}}
+ type Props={model:ReturnType<typeof clock>,extra:number};
+ function Read({model,extra}:Props){return [model.readPosition(),model.stopPlayback(),extra]}
+ const view=clock();
+ const props={model:view};
+ ${mode === 'inspect' ? 'export const exposed=Object.keys(props.model);' : ''}
+ const other={readPosition(){return 9},stopPlayback(){return 10}};
+ export const result=[<Read {...props} extra={3}/>,<Read {...props} extra={4} ${mode === 'override' ? 'model={other}' : ''}/>];
+ `
+		);
+		await compile([file], cfg, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/spread-values.js'), 'utf8');
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.deepEqual(
+			mod.result,
+			[[7, 8, 3], mode === 'override' ? [9, 10, 4] : [7, 8, 4]],
+			js
+		);
+		if (mode === 'private')
+			assert.doesNotMatch(js, /\.readPosition|\.stopPlayback/, js);
+		if (mode === 'inspect')
+			assert.deepEqual(mod.exposed, ['readPosition', 'stopPlayback']);
+	}
+});
+test('object method results follow receiver-independent implementations and reject aliases that inspect the result', async () => {
+	const path = join(dir, 'method-results.ts');
+	for (const mode of ['closed', 'alias', 'replacement', 'json']) {
+		writeFileSync(
+			path,
+			`
+ function service(){
+ return {create(value:number){return {privateResult:value*2,privateName:'a'}}};
+ }
+ const api=service();
+ export let observed='';
+ ${mode === 'alias' ? 'const alias=api.create;observed=JSON.stringify(alias(5));' : ''}
+ ${mode === 'replacement' ? "api.create=value=>({privateResult:value*3,privateName:'b'});" : ''}
+ const data=api.create(6);
+ export const result=[data.privateResult,data.privateName];
+ ${mode === 'json' ? 'observed=JSON.stringify(data);' : ''}
+ `
+		);
+		await compile([path], config, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/method-results.js'), 'utf8');
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.deepEqual(
+			mod.result,
+			mode === 'replacement' ? [18, 'b'] : [12, 'a'],
+			js
+		);
+		if (mode === 'closed')
+			assert.doesNotMatch(js, /\.privateResult|\.privateName/, js);
+		if (mode === 'alias' || mode === 'json')
+			assert.equal(
+				JSON.parse(mod.observed).privateResult,
+				mode === 'alias' ? 10 : 12,
+				js
+			);
+	}
+});
+test('collected visitor inputs preserve branch identity through arrays and reject foreign producers', async () => {
+	const file = join(dir, 'collected.ts');
+	for (const mode of ['closed', 'mapped', 'foreign', 'inspected', 'write']) {
+		writeFileSync(
+			file,
+			`
+type Choice<T,E>=<A,B>(yes:(value:T)=>A,no:(err:E)=>B)=>A|B;
+const ok=<T>(v:T):Choice<T,never>=>(yes,no)=>yes(v);
+const fail=<E>(e:E):Choice<never,E>=>(yes,no)=>no(e);
+const apply=<T,E,U>(item:Choice<T,E>,f:(v:T)=>U):Choice<U,E>=>item(v=>ok(f(v)),e=>fail(e));
+type Row={longEventLabel:string};
+function collect<T,E>(inputs:readonly Choice<T,E>[]):Choice<readonly T[],E>{
+const rows:T[]=[];
+const errors:E[]=[];
+for(const input of inputs) input(v=>rows.push(v),e=>errors.push(e));
+${mode === 'write' ? 'rows.push(JSON.parse(\'[{"longEventLabel":"extra"}]\'));' : ''}
+if(errors.length>0) return fail(errors[0]!);
+${mode === 'foreign' ? 'if(rows.length)return ok(JSON.parse(\'[[{"longEventLabel":"outside"}]]\'));' : ''}
+return ok(rows);
+}
+function create(i:number):Row[]{return [{longEventLabel:String(i)}];}
+const visit=collect([1,2].map(i=>${mode === 'mapped' ? 'apply(ok(i),create)' : 'ok(create(i))'}));
+const result=visit(v=>v.flat(),()=>[]);
+export const labels=result.map(row=>row.longEventLabel);
+${mode === 'inspected' ? 'export const audit=visit(v=>JSON.stringify(v),()=>0);' : ''}
+`
+		);
+		await compile([file], config, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/collected.js'), 'utf8');
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.deepEqual(
+			mod.labels,
+			mode === 'foreign'
+				? ['outside']
+				: mode === 'write'
+					? ['1', '2', 'extra']
+					: ['1', '2'],
+			js
+		);
+		if (mode === 'closed' || mode === 'mapped')
+			assert.doesNotMatch(js, /longEventLabel/, js);
+		if (mode === 'inspected')
+			assert.equal(JSON.parse(mod.audit)[0][0].longEventLabel, '1', js);
+	}
+});
+test('literal metadata slots bind destructured reads across multiple receivers and reject erased writes', async () => {
+	const path = join(dir, 'meta.ts'),
+		decl = join(dir, 'three/src/core/Object3D.d.ts');
+	mkdirSync(join(dir, 'three/src/core'), { recursive: true });
+	writeFileSync(
+		decl,
+		'declare class Object3D {userData: Record<string,any>;}'
+	);
+	for (const mode of ['closed', 'replace', 'json', 'dynamic']) {
+		writeFileSync(
+			path,
+			`
+ const a=new Object3D(), b=new Object3D();
+ const labelValue=3;
+ a.userData.entry={labelValue,placementOffset:5};
+ b.userData.entry={labelValue:6,placementOffset:8};
+ ${mode === 'replace' ? 'b.userData.entry=JSON.parse(\'{"labelValue":7,"placementOffset":9}\');' : ''}
+ function read(obj:Object3D){
+ const data=obj.userData;
+ const {labelValue,placementOffset:value}=data.entry;
+ return [labelValue,value];
+ }
+ export const pair=[read(a),read(b)];
+ ${mode === 'json' ? 'export const raw=JSON.stringify(a.userData.entry)' : mode === 'dynamic' ? 'export const inspect=(key:string)=>b.userData.entry[key]' : ''}
+`
+		);
+		await compile([path, decl], config, dir, 'remix');
+		const js = readFileSync(
+			join(dir, 'modules/meta.js'),
+			'utf8'
+		).replaceAll('new Object3D()', '({userData:{}})');
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.deepEqual(
+			mod.pair,
+			[[3, 5], mode === 'replace' ? [7, 9] : [6, 8]],
+			js
+		);
+		if (mode === 'closed') assert.doesNotMatch(js, /placementOffset/, js);
+		if (mode === 'json')
+			assert.equal(JSON.parse(mod.raw).placementOffset, 5);
+		if (mode === 'dynamic') assert.equal(mod.inspect('placementOffset'), 8);
+	}
+});
+test('retry handlers follow local callback arguments through recursive record reads and retain observable names', async () => {
+	const path = join(dir, 'actions.ts');
+	for (const mode of ['direct', 'inspect', 'retry', 'name', 'dynamic']) {
+		writeFileSync(
+			path,
+			`
+let observed='';
+function make(){
+ return {startSession:()=>42};
+}
+const actions=make();
+const run=(callback:()=>number)=>callback();let retries=1;const invoke=(task:()=>number)=>():number=>{
+ ${mode === 'inspect' ? 'observed=task.name;' : ''}
+ const pending={retry:task};
+ ${mode === 'name' ? 'observed=pending.retry.name;' : ''}
+ ${mode === 'dynamic' ? 'observed=Object.values(pending)[0].name;' : ''}
+ ${mode === 'retry' ? 'if(retries-->0)return invoke(pending.retry)();' : ''}return task()+run(pending.retry);
+};
+export const result=invoke(actions.startSession)();
+export const name=observed;
+`
+		);
+		await compile([path], config, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/actions.js'), 'utf8');
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.equal(mod.result, 84);
+		if (mode === 'direct' || mode === 'retry')
+			assert.doesNotMatch(js, /startSession/, js);
+		else assert.equal(mod.name, 'startSession', js);
+	}
+});
+test('immediate arrow calls track records and respect opaque returns and argument observers', async () => {
+	const path = join(dir, 'immediate.ts');
+	for (const mode of ['private', 'inspect', 'inspectInput', 'async']) {
+		writeFileSync(
+			path,
+			`
+let audit='';
+const service=${mode === 'async' ? 'await' : ''} (${mode === 'async' ? 'async' : ''} (config:{initialValue:number})=>{
+ ${mode === 'inspectInput' ? 'audit=JSON.stringify(config);' : ''}
+ const currentValue=config.initialValue+2;
+ return {currentValue};
+})({initialValue:14});
+export const value=service.currentValue;
+export const check=${mode === 'inspect' || mode === 'async' ? 'JSON.stringify(service)' : 'audit'};
+`
+		);
+		await compile([path], config, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/immediate.js'), 'utf8');
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.equal(mod.value, 16, js);
+		if (mode === 'private')
+			assert.doesNotMatch(js, /\.currentValue|\.initialValue/, js);
+		else if (mode === 'inspectInput')
+			assert.equal(JSON.parse(mod.check).initialValue, 14, js);
+		else assert.equal(JSON.parse(mod.check).currentValue, 16, js);
+	}
+});
+test('method projections through const aliases require one proven implementation and account for every result observer', async () => {
+	const path = join(dir, 'projections.ts');
+	for (const mode of ['direct', 'relay', 'inspect', 'replace', 'merge']) {
+		writeFileSync(
+			path,
+			`
+function make(){
+ function project(n:number){return {projectionDepth:n*2};}
+ return {project};
+}
+const camera=make();
+${mode === 'replace' ? 'camera.project=n=>({projectionDepth:n*3});' : ''}
+const projectPoint=camera.project;
+const draw=${mode === 'merge' ? 'Date.now()>0?((n:number)=>JSON.parse(\'{"projectionDepth":27}\')):projectPoint' : mode === 'direct' ? 'camera.project' : 'projectPoint'};
+const value=draw(8);
+export const depth=value.projectionDepth;
+export const other=${mode === 'inspect' ? 'JSON.stringify(projectPoint(3))' : "''"};
+`
+		);
+		await compile([path], config, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/projections.js'), 'utf8');
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.equal(
+			mod.depth,
+			mode === 'replace' ? 24 : mode === 'merge' ? 27 : 16,
+			js
+		);
+		if (mode === 'direct' || mode === 'relay')
+			assert.doesNotMatch(js, /projectionDepth/, js);
+		if (mode === 'inspect')
+			assert.equal(JSON.parse(mod.other).projectionDepth, 6);
+	}
+});
+test('getter results join all return paths without bypassing an observer or invoking getters early', async () => {
+	const path = join(dir, 'getters.ts');
+	for (const mode of ['closed', 'json', 'descriptor', 'receiver']) {
+		writeFileSync(
+			path,
+			`
+let calls=0;
+function make(n:number){
+ const first={projectionLabel:'north'}, second={projectionLabel:'south'};
+ return {n,get direction(){calls++;if(${mode === 'receiver' ? 'this.n' : 'n'}>0)return first;return second;}};
+}
+const a=make(1),b=make(0);
+export const readings=[calls,a.direction.projectionLabel,b.direction.projectionLabel,calls];
+export const seen=${mode === 'json' ? 'JSON.stringify(a.direction)' : mode === 'descriptor' ? 'JSON.stringify(Object.getOwnPropertyDescriptor(a,"direction")!.get!())' : "''"};
+`
+		);
+		await compile([path], config, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/getters.js'), 'utf8');
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.deepEqual(mod.readings, [0, 'north', 'south', 2], js);
+		if (mode === 'closed') assert.doesNotMatch(js, /projectionLabel/, js);
+		if (mode === 'json' || mode === 'descriptor')
+			assert.equal(JSON.parse(mod.seen).projectionLabel, 'north', js);
+	}
+});
+test('native map probes and set membership observe identity while custom consumers and iterated exports retain keys', async () => {
+	const path = join(dir, 'probes.ts');
+	for (const mode of ['closed', 'custom', 'iterate', 'weak']) {
+		writeFileSync(
+			path,
+			`
+const key={canvasDensity:12};
+const cache=new ${mode === 'weak' ? 'WeakMap' : 'Map'}<object,number>();
+const active=new ${mode === 'weak' ? 'WeakSet' : 'Set'}<object>();
+cache.set(key,7);
+active.add(key);
+export const result=[key.canvasDensity,cache.has(key),cache.get(key),active.has(key)];
+export const observation=${mode === 'custom' ? '({has(k:object){return Object.keys(k)}}).has(key)' : mode === 'iterate' ? 'Object.keys([...active][0]!)' : '[]'};
+export const removed=[cache.delete(key),active.delete(key)];
+`
+		);
+		await compile([path], config, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/probes.js'), 'utf8');
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.deepEqual(mod.result, [12, true, 7, true]);
+		assert.deepEqual(mod.removed, [true, true]);
+		if (mode === 'closed' || mode === 'weak')
+			assert.doesNotMatch(js, /canvasDensity/, js);
+		else assert.deepEqual(mod.observation, ['canvasDensity'], js);
+	}
+});
+test('paired key lists agree across distinct dictionaries and equality checks while key observers preserve spellings', async () => {
+	const path = join(dir, 'paired.ts');
+	for (const mode of ['private', 'keys', 'output', 'unknown', 'guard']) {
+		writeFileSync(
+			path,
+			`
+const left={northernRoute:1,southernRoute:3,privateDistance:7,a:4};
+const right=${mode === 'unknown' ? 'JSON.parse(\'{"northernRoute":5,"southernRoute":9}\')' : '{northernRoute:5,southernRoute:9,b:1}'};
+let total=0,seen='';
+for(const key of ['northernRoute','southernRoute'] as const){
+total+=left[key]*right[key];
+if(key==='southernRoute')total++;
+${mode === 'output' ? 'seen+=key;' : mode === 'guard' ? 'if(key as string==="c")total=0;' : ''}
+}
+export const answer=[total,left.privateDistance,seen];
+export const names=${mode === 'keys' ? 'Object.keys(right)' : '[]'};
+`
+		);
+		await compile([path], config, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/paired.js'), 'utf8');
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.deepEqual(
+			mod.answer,
+			[33, 7, mode === 'output' ? 'northernRoutesouthernRoute' : ''],
+			js
+		);
+		if (mode === 'private')
+			assert.doesNotMatch(
+				js,
+				/northernRoute|southernRoute|privateDistance/,
+				js
+			);
+		if (mode === 'keys')
+			assert.deepEqual(mod.names, [
+				'northernRoute',
+				'southernRoute',
+				'b',
+			]);
+	}
+});

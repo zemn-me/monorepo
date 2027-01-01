@@ -5270,6 +5270,15 @@ export function typedFields(
 			!isIdentifier(pack.expression)
 		)
 			return false;
+		return packedArm(pack) !== undefined;
+	}
+	function packedArm(pack: CallExpression) {
+		if (
+			pack.arguments.length !== 1 ||
+			isSpreadElement(pack.arguments[0]!) ||
+			!isIdentifier(pack.expression)
+		)
+			return;
 		// A constructor can share its name with a type alias. Follow
 		// the runtime binding and still validate the actual constructor.
 		let symbol = checker.getSymbolAtLocation(pack.expression);
@@ -5284,7 +5293,7 @@ export function typedFields(
 			!isArrowFunction(decl.initializer) ||
 			!local.has(decl.getSourceFile())
 		)
-			return false;
+			return;
 		const ctor = decl.initializer,
 			branch = ctor.body,
 			arg = ctor.parameters[0];
@@ -5302,17 +5311,242 @@ export function typedFields(
 					!isIdentifier(p.name)
 			)
 		)
-			return false;
+			return;
 		const body = branch.body;
-		return (
-			isCallExpression(body) &&
-			isIdentifier(body.expression) &&
-			branch.parameters.some(p => p === single(body.expression)) &&
-			body.arguments.length === 1 &&
-			!!body.arguments[0] &&
-			isIdentifier(body.arguments[0]) &&
-			single(body.arguments[0]) === arg
-		);
+		if (
+			!isCallExpression(body) ||
+			!isIdentifier(body.expression) ||
+			body.arguments.length !== 1 ||
+			!isIdentifier(body.arguments[0]!) ||
+			single(body.arguments[0]!) !== arg
+		)
+			return;
+		const selected = single(body.expression);
+		const index = branch.parameters.findIndex(p => p === selected);
+		return index < 0 ? undefined : index;
+	}
+	// A collector may return a selector from several exit points. Trace the
+	// invoked arm back to a fresh array. Every write must append exactly the
+	// corresponding argument supplied by an input selector. An assertion, an
+	// unrelated producer or an observer of the accumulator breaks the proof.
+	function collectedInput(call: CallExpression, arg: Expression) {
+		if (
+			!isArrowFunction(arg) ||
+			arg.parameters.length !== 1 ||
+			!isIdentifier(call.expression)
+		)
+			return false;
+		const parameter = arg.parameters[0]!;
+		if (parameter.initializer || parameter.type || parameter.dotDotDotToken)
+			return false;
+		const type = checker.getTypeAtLocation(parameter);
+		if (!checker.isArrayType(type) || !type.isTypeReference()) return false;
+		const element = checker.getTypeArguments(type)[0];
+		if (!element) return false;
+		const binding = single(call.expression);
+		if (
+			!binding ||
+			!isVariableDeclaration(binding) ||
+			binding.type ||
+			!(binding.parent.flags & NodeFlags.Const) ||
+			!binding.initializer ||
+			!isCallExpression(binding.initializer)
+		)
+			return false;
+		const init = binding.initializer;
+		const factory = checker
+			.getResolvedSignature(init)
+			.declaration?.resolve();
+		if (
+			!factory ||
+			!isFunctionDeclaration(factory) ||
+			!factory.body ||
+			!local.has(factory.getSourceFile()) ||
+			!isIdentifier(init.expression) ||
+			init.arguments.length !== 1 ||
+			factory.parameters.length !== 1
+		)
+			return false;
+		const input = factory.parameters[0]!;
+		if (
+			input.initializer ||
+			input.dotDotDotToken ||
+			!isIdentifier(input.name) ||
+			/\barguments\b/.test(
+				factory.body.getText(factory.getSourceFile())
+			) ||
+			!onlyUses(
+				input.name,
+				id => isForOfStatement(id.parent) && id.parent.expression === id
+			)
+		)
+			return false;
+		const source = init.arguments[0]!;
+		if (
+			!isCallExpression(source) ||
+			!isPropertyAccessExpression(source.expression) ||
+			source.expression.name.text !== 'map' ||
+			source.arguments.length !== 1 ||
+			!checker.isArrayType(
+				checker.getTypeAtLocation(source.expression.expression)
+			)
+		)
+			return false;
+		const map = source.arguments[0]!;
+		if (!isArrowFunction(map) || !isCallExpression(map.body)) return false;
+		const index = call.arguments.indexOf(arg);
+		if (!producesArm(map.body, index, element)) return false;
+		const outputs = new Set<Expression>();
+		let valid = true;
+		function scan(node: Node) {
+			if (isFunctionLikeDeclaration(node)) return;
+			if (isReturnStatement(node)) {
+				const exit = node.expression;
+				if (!exit || !isCallExpression(exit)) {
+					valid = false;
+					return;
+				}
+				const arm = packedArm(exit);
+				if (arm === undefined) valid = false;
+				if (arm === index) outputs.add(exit.arguments[0]!);
+			}
+			node.forEachChild(scan);
+		}
+		scan(factory.body);
+		if (!valid || !outputs.size) return false;
+		for (const value of outputs) {
+			if (!isIdentifier(value)) return false;
+			const array = single(value);
+			if (
+				!array ||
+				!isVariableDeclaration(array) ||
+				!(array.parent.flags & NodeFlags.Const) ||
+				!isIdentifier(array.name) ||
+				!array.initializer ||
+				!isArrayLiteralExpression(array.initializer) ||
+				array.initializer.elements.length ||
+				array.parent.parent.parent !== factory.body
+			)
+				return false;
+			let appended = false;
+			if (
+				!onlyUses(array.name, id => {
+					if (outputs.has(id)) return true;
+					const access = id.parent;
+					if (
+						!isPropertyAccessExpression(access) ||
+						access.expression !== id
+					)
+						return false;
+					if (access.name.text === 'length')
+						return (
+							isBinaryExpression(access.parent) &&
+							access.parent.operatorToken.kind ===
+								SyntaxKind.GreaterThanToken
+						);
+					const push = access.parent,
+						cb = push.parent,
+						invoke = cb.parent;
+					if (
+						access.name.text !== 'push' ||
+						!isCallExpression(push) ||
+						push.expression !== access ||
+						push.arguments.length !== 1 ||
+						!isIdentifier(push.arguments[0]!) ||
+						!isArrowFunction(cb) ||
+						cb.body !== push ||
+						cb.parameters.length !== 1 ||
+						cb.parameters[0]!.initializer ||
+						cb.parameters[0]!.dotDotDotToken ||
+						single(push.arguments[0]!) !== cb.parameters[0] ||
+						!isCallExpression(invoke) ||
+						invoke.arguments[index] !== cb ||
+						!isIdentifier(invoke.expression)
+					)
+						return false;
+					const item = single(invoke.expression);
+					if (
+						!item ||
+						!isVariableDeclaration(item) ||
+						!(item.parent.flags & NodeFlags.Const) ||
+						!isIdentifier(item.name) ||
+						!onlyUses(item.name, ref => ref === invoke.expression)
+					)
+						return false;
+					const loop = item.parent.parent;
+					if (
+						!isForOfStatement(loop) ||
+						!isIdentifier(loop.expression) ||
+						single(loop.expression) !== factory.parameters[0]
+					)
+						return false;
+					appended = true;
+					return true;
+				}) ||
+				!appended
+			)
+				return false;
+		}
+		return true;
+	}
+	// Accept a direct constructor or a local mapper that places the
+	// exact result of its callback in the same arm.
+	function producesArm(call: CallExpression, index: number, element: Type) {
+		function produced(expr: Expression) {
+			if (!isCallExpression(expr) || packedArm(expr) !== index)
+				return false;
+			const payload = expr.arguments[0]!;
+			return checker.getTypeAtLocation(payload) === element;
+		}
+		if (produced(call)) return true;
+		const fn = checker.getResolvedSignature(call).declaration?.resolve();
+		if (
+			!fn ||
+			!local.has(fn.getSourceFile()) ||
+			!isIdentifier(call.expression) ||
+			(!isArrowFunction(fn) && !isFunctionDeclaration(fn))
+		)
+			return false;
+		const body = expressionBody(fn);
+		if (!body || !isCallExpression(body)) return false;
+		const arms = selection(body);
+		if (!arms || !arms.length) return false;
+		let seen = false;
+		for (const arm of arms) {
+			if (!isArrowFunction(arm) || !isCallExpression(arm.body))
+				return false;
+			const branch = packedArm(arm.body);
+			if (branch === undefined) return false;
+			if (branch !== index) continue;
+			const value = arm.body.arguments[0]!;
+			if (!isCallExpression(value) || !isIdentifier(value.expression))
+				return false;
+			const target = single(value.expression);
+			if (
+				!target ||
+				!isParameterDeclaration(target) ||
+				target.parent !== fn
+			)
+				return false;
+			const mapper = call.arguments[fn.parameters.indexOf(target)];
+			if (!mapper || !isIdentifier(mapper)) return false;
+			const signatures = checker.getSignaturesOfType(
+				checker.getTypeAtLocation(mapper),
+				SignatureKind.Call
+			);
+			const impl = signatures[0]?.declaration?.resolve();
+			if (
+				signatures.length !== 1 ||
+				!impl ||
+				!local.has(impl.getSourceFile()) ||
+				!isFunctionDeclaration(impl) ||
+				!impl.body ||
+				checker.getReturnTypeOfSignature(signatures[0]!) !== element
+			)
+				return false;
+			seen = true;
+		}
+		return seen;
 	}
 	// A local bind implementation can flatten the value produced by a
 	// mapping helper. Follow only a direct return with a verified identity
@@ -5778,6 +6012,54 @@ export function typedFields(
 	for (const [fn, sites] of deferred)
 		if (privateFactories.has(fn))
 			for (const site of sites) calls.set(site, fn);
+	const metadataFields = metadataLayout();
+	// The index signature erases the type between a store and a later
+	// destructuring. Join the actual values when all producers are fresh
+	// records and all consumers project known keys. The normal value graph
+	// still follows every nested value and reserves observed spellings.
+	function literalSlot(f: Field) {
+		if (f.blocked || !f.writes || f.writes === f.sites.size) return;
+		const writes: Node[] = [],
+			reads: Node[] = [];
+		for (const site of f.sites) {
+			const access = site.parent;
+			if (!isPropertyAccessExpression(access) || slotReads.has(access))
+				return;
+			const p = access.parent;
+			if (
+				isBinaryExpression(p) &&
+				p.left === access &&
+				p.operatorToken.kind === SyntaxKind.EqualsToken &&
+				p.parent.kind === SyntaxKind.ExpressionStatement &&
+				isObjectLiteralExpression(p.right) &&
+				!slotWrites.has(p)
+			) {
+				writes.push(p);
+			} else if (
+				isVariableDeclaration(p) &&
+				p.initializer === access &&
+				!p.type &&
+				p.parent.flags & NodeFlags.Const &&
+				isObjectBindingPattern(p.name) &&
+				p.name.elements.every(
+					el =>
+						isBindingElement(el) &&
+						!el.dotDotDotToken &&
+						!el.initializer &&
+						!!el.name &&
+						isIdentifier(el.name) &&
+						(!el.propertyName || isIdentifier(el.propertyName))
+				)
+			) {
+				reads.push(access);
+			} else return;
+		}
+		const anchor = reads[0];
+		if (!anchor || writes.length !== f.writes) return;
+		for (const store of writes) slotWrites.set(store, anchor);
+		for (const load of reads) slotReads.set(load, anchor);
+	}
+	for (const field of metadataFields ?? []) literalSlot(field);
 	const graph = recordGraph(
 		sources,
 		checker,
@@ -5881,7 +6163,6 @@ export function typedFields(
 	}
 	for (const expr of externalProps)
 		protect(checker.getTypeAtLocation(expr), true);
-	const metadataFields = metadataLayout();
 	// Only a closed metadata bag whose slot has no reads can discard
 	// the payload without exposing it through its erased index signature.
 	const unreadStores = new Set<Node>();
@@ -5902,7 +6183,10 @@ export function typedFields(
 	// Factory definitions may follow uses. A verified visitor receives
 	// exactly the local arrays recorded above, never foreign rows.
 	for (const [arg, call] of callableArgs)
-		if (!isCallExpression(call) || !localVisitors.has(call))
+		if (
+			!isCallExpression(call) ||
+			(!localVisitors.has(call) && !collectedInput(call, arg))
+		)
 			protectCallable(checker.getTypeAtLocation(arg));
 	// A callback signature alone does not prove the implementation
 	// returns that layout. Check each initializer, including shorthand,
