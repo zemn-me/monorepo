@@ -48,11 +48,7 @@ func openJournalDatePicker(t *testing.T, driver selenium.WebDriver) {
 
 func clickJournalControl(t *testing.T, driver selenium.WebDriver, selector string) {
 	t.Helper()
-	element, err := browserhelpers.WaitForElement(driver, selenium.ByCSSSelector, selector, 10*time.Second)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := element.Click(); err != nil {
+	if err := withJournalElement(driver, selector, 10*time.Second, selenium.WebElement.Click); err != nil {
 		browserhelpers.SaveNavigationScreenshot(t, driver, "journal-picker-click-failure.png")
 		t.Fatalf("click calendar control %s: %v", selector, err)
 	}
@@ -2197,8 +2193,8 @@ func TestJournalRecordingControls(t *testing.T) {
 	}
 }
 
-// Journal upload retries can rerender the recording controls while Selenium
-// is using them. Reacquire a stale element, but preserve all other failures.
+// Calendar navigation and upload retries can replace controls between lookup
+// and interaction. Reacquire stale elements and preserve every other failure.
 func withJournalElement(driver selenium.WebDriver, selector string, timeout time.Duration, action func(selenium.WebElement) error) error {
 	err := driver.WaitWithTimeout(func(wd selenium.WebDriver) (bool, error) {
 		elements, err := wd.FindElements(selenium.ByCSSSelector, selector)
