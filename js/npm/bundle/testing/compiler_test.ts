@@ -11472,3 +11472,42 @@ test('mapped handlers and forwarded projections allow unrelated columns to short
 		} else assert.match(js, /hiddenLabel/, mode + js);
 	}
 });
+test('external scalar results pin the input layout without exposing every wider producer', async () => {
+	const api = join(dir, 'sensor.d.ts'),
+		file = join(dir, 'display.ts');
+	writeFileSync(
+		api,
+		'declare module "sensor"{export function read():{quantity:number;scale:number}}'
+	);
+	for (const mode of ['local', 'serialize', 'dynamic']) {
+		writeFileSync(
+			file,
+			`
+ import {read} from 'sensor';
+ interface Sample{quantity:number;scale:number}
+ interface Row extends Sample{hiddenLabel:string}
+ function pick(p:Sample){const s=p;return ${mode === 'serialize' ? 'JSON.stringify(p)' : mode === 'dynamic' ? 'Object.keys(p).join()' : 's.quantity*s.scale'}}
+ function run(m:Row){return pick(m)+m.hiddenLabel}
+ export function external(){return pick(read())}
+ const item:Row={quantity:5,scale:2,hiddenLabel:" units"};
+ export const output=run(...[item] as const)
+ `
+		);
+		await compile([api, file], config, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/display.js'), 'utf8');
+		if (mode === 'local') {
+			assert.doesNotMatch(js, /\.hiddenLabel/, js);
+			assert.match(js, /\.quantity/, js);
+			const source = js.replace(
+				/import[^;]+;/,
+				'const read=()=>({quantity:6,scale:3});'
+			);
+			const mod = await import(
+				'data:text/javascript;base64,' +
+					Buffer.from(source).toString('base64')
+			);
+			assert.equal(mod.external(), 18);
+			assert.equal(mod.output, '10 units');
+		} else assert.match(js, /\.hiddenLabel/, mode + js);
+	}
+});

@@ -4010,6 +4010,47 @@ export function typedFields(
 		))
 			protect(checker.getReturnTypeOfSignature(signature), true);
 	}
+	// Importing a scalar record fixes its declared keys. No value travels
+	// from other local producers back into the external call. An actual
+	// outbound use still visits the producer edges in protect().
+	function scalarResult(node: Node, decl: Node | undefined, target: Type) {
+		if (
+			!decl?.getSourceFile().isDeclarationFile ||
+			!isCallExpression(node) ||
+			!isObjectType(target) ||
+			!owners.has(target) ||
+			checker.getIndexInfosOfType(target).length ||
+			checker.getSignaturesOfType(target, SignatureKind.Call).length
+		)
+			return false;
+		const actual = checker.getTypeAtLocation(node);
+		if (!isObjectType(actual)) return false;
+		const props = checker.getPropertiesOfType(target);
+		if (
+			!props.length ||
+			!props.every(p => {
+				const q = checker.getPropertyOfType(actual, p.name);
+				return (
+					!!q &&
+					q.declarations?.every(
+						d => d.resolve()?.getSourceFile().isDeclarationFile
+					) &&
+					!!(
+						checker.getTypeOfSymbol(p).flags &
+						(TypeFlags.NumberLike |
+							TypeFlags.BooleanLike |
+							TypeFlags.StringLike)
+					)
+				);
+			})
+		)
+			return false;
+		for (const p of props) {
+			const f = identify(p);
+			if (f) f.blocked = true;
+		}
+		return true;
+	}
 	function protect(type: Type, deep = false) {
 		if (!deep) observedKeys.add(type);
 		if (deep) {
@@ -6262,8 +6303,9 @@ export function typedFields(
 								checker.getNonNullableType(target)
 							);
 						else if (
-							!isCallExpression(node) ||
-							!awaitedRows.has(node)
+							(!isCallExpression(node) ||
+								!awaitedRows.has(node)) &&
+							!scalarResult(node, decl, target)
 						)
 							protect(target, true);
 					}
