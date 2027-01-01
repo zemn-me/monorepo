@@ -4147,3 +4147,42 @@ test('tuple extensions follow picked fields through a typed assign return', asyn
 	assert.equal(mod.value, '{"externalField":3}');
 	assert.deepEqual(mod.result, [2, 4, 2, 'line', 7]);
 });
+
+test('mapped entries track inferred values and protect externally read keys', async () => {
+	const path = join(dir, 'map-entry.ts');
+	const barrel = join(dir, 'barrel.ts');
+	const reader = join(dir, 'reader.ts');
+	writeFileSync(barrel, "export * from './map-entry.js';");
+	writeFileSync(
+		reader,
+		"import {links as table, output} from './barrel.js'; export const color=table.get('x')!.displayColor;export {output};export function links(){return [{rel:'stylesheet',href:'/style.css'}]}"
+	);
+	writeFileSync(
+		path,
+		`
+ const data=[['x','blue']] as const;
+ export const links=new Map(data.map(([k,v])=>[k,{displayColor:v, unusedLabel:k}] as const));
+ const publicColors=new Map(data.map(([k,v])=>[k,{displayColor:v}] as const));
+ export const output=[links.get('x')!.displayColor, JSON.stringify(publicColors.get('x'))];
+ `
+	);
+	await compile([path, barrel, reader], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/map-entry.js'), 'utf8');
+	assert.doesNotMatch(
+		js + readFileSync(join(dir, 'modules/reader.js'), 'utf8'),
+		/\.displayColor|unusedLabel/
+	);
+	const bundle = await build({
+		entryPoints: [join(dir, 'modules/reader.js')],
+		bundle: true,
+		write: false,
+		format: 'esm',
+	});
+	const mod = await import(
+		'data:text/javascript;base64,' +
+			Buffer.from(bundle.outputFiles[0]!.text).toString('base64')
+	);
+	assert.equal(mod.color, 'blue');
+	assert.deepEqual(mod.links(), [{ rel: 'stylesheet', href: '/style.css' }]);
+	assert.deepEqual(mod.output, ['blue', '{"displayColor":"blue"}']);
+});

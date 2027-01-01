@@ -362,7 +362,8 @@ function layout(
 	names: Map<Key, string>,
 	remix: boolean,
 	calledBindings: ReadonlySet<Node>,
-	reserved?: ReadonlySet<string>
+	reserved: ReadonlySet<string> | undefined,
+	privateWrites: boolean
 ) {
 	const fields = new Map<string, Key[]>();
 	const inferredNames = new Set<string>();
@@ -416,6 +417,16 @@ function layout(
 		list.push(read);
 		reads.set(read.text, list);
 	}
+	// Price unused columns last so they never take a shorter name from a
+	// live column. Only closed, unobserved records can change these keys.
+	if (privateWrites)
+		for (const key of fields.keys())
+			if (
+				!reads.has(key) &&
+				!inferredNames.has(key) &&
+				!(key in Object.prototype)
+			)
+				reads.set(key, []);
 	for (const [key, uses] of reads) {
 		if (reserved?.has(key) || (g.arrayLiteral && key in Array.prototype))
 			continue;
@@ -545,7 +556,7 @@ export function reactHooks(
 type Signature = { params: Group[]; result: Group };
 
 // React Router calls these by convention, even without a source import.
-export const routeExports: ReadonlySet<string> = new Set([
+const routeExports: ReadonlySet<string> = new Set([
 	'default',
 	'loader',
 	'action',
@@ -562,6 +573,33 @@ export const routeExports: ReadonlySet<string> = new Set([
 	'ErrorBoundary',
 	'Layout',
 ]);
+
+// Remix calls these hooks. An eagerly constructed data collection with
+// the same export name cannot implement a hook. Keep opaque constructors
+// (including unions and callable objects) and non-function contracts.
+export function routeExport(
+	name: string,
+	checker: Checker,
+	decl: Node | undefined
+) {
+	if (!routeExports.has(name)) return false;
+	if (
+		!/^(links|loader|action|clientLoader|clientAction|meta|headers|shouldRevalidate)$/.test(
+			name
+		) ||
+		!decl ||
+		!isVariableDeclaration(decl) ||
+		!(decl.parent.flags & NodeFlags.Const) ||
+		!decl.initializer ||
+		!isNewExpression(decl.initializer)
+	)
+		return true;
+	const t = checker.getTypeAtLocation(decl.initializer);
+	return (
+		!(t.flags & TypeFlags.Object) ||
+		!!checker.getSignaturesOfType(t, SignatureKind.Call).length
+	);
+}
 
 // A named re-export and a namespace have different consumers. Only
 // attribute a static import to the exact source and public spelling
@@ -890,11 +928,12 @@ export function recordGraph(
 		)
 			indirect = true;
 		// Named re-exports are resolved individually by getExportsOfModule
-		// below. Only a namespace or star can expose the entire module.
+		// below. Star re-exports are also resolved there, including any opaque
+		// consumers of the barrel. Only namespace exports create an object.
 		if (
 			isExportDeclaration(node) &&
 			!node.isTypeOnly &&
-			node.exportClause?.kind !== SyntaxKind.NamedExports
+			node.exportClause?.kind === SyntaxKind.NamespaceExport
 		)
 			boundary(node.moduleSpecifier);
 		if (isCallExpression(node)) {
@@ -1481,7 +1520,7 @@ export function recordGraph(
 				if (
 					isExportSpecifier(p) &&
 					consumed?.get(id.getSourceFile())?.has(p.name.text) &&
-					!routeExports.has(p.name.text)
+					!routeExport(p.name.text, checker, decl)
 				)
 					continue;
 				if (remix && componentCall(id, decl)) continue;
@@ -1556,7 +1595,7 @@ export function recordGraph(
 					opaque.has(source) ||
 					(decl.getSourceFile() !== source &&
 						!consumed?.get(source)?.has(exported.name)) ||
-					routeExports.has(exported.name)
+					routeExport(exported.name, checker, decl)
 				)
 					exposed.add(decl);
 			}
@@ -2802,7 +2841,14 @@ export function recordGraph(
 				else
 					layouts.set(
 						g,
-						layout(g, names, remix, calledBindings, reserved.get(g))
+						layout(
+							g,
+							names,
+							remix,
+							calledBindings,
+							reserved.get(g),
+							remix && !observed.has(g)
+						)
 					);
 			}
 		}

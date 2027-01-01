@@ -80,7 +80,7 @@ import {
 	type importedMembers,
 	lazyMembers,
 	reactHooks,
-	routeExports,
+	routeExport,
 	shorterName,
 } from './records.js';
 
@@ -1716,9 +1716,19 @@ export function typedFields(
 			if (module)
 				for (const symbol of checker.getExportsOfModule(module)) {
 					if (selected && !selected.has(symbol.name)) continue;
+					const exported =
+						symbol.flags & SymbolFlags.Alias
+							? checker.getAliasedSymbol(symbol)
+							: symbol;
+					const hook = () =>
+						routeExport(
+							symbol.name,
+							checker,
+							exported.declarations?.[0]?.resolve()
+						);
 					if (
 						selected &&
-						!routeExports.has(symbol.name) &&
+						!hook() &&
 						consumed.get(node.getSourceFile())?.has(symbol.name)
 					)
 						continue;
@@ -1728,14 +1738,10 @@ export function typedFields(
 					if (
 						reexport &&
 						!clause &&
-						(symbol.name === 'default' ||
-							!routeExports.has(symbol.name))
+						(symbol.name === 'default' || !hook())
 					)
 						continue;
-					const exported =
-						symbol.flags & SymbolFlags.Alias
-							? checker.getAliasedSymbol(symbol)
-							: symbol;
+
 					if (
 						reexport &&
 						!exported.declarations?.some(d => {
