@@ -24,6 +24,10 @@ import {
 	isImportDeclaration,
 	isImportSpecifier,
 	isInterfaceDeclaration,
+	isJSDocOptionalType,
+	isJSDocParameterTag,
+	isJSDocReturnTag,
+	isJSDocTypeExpression,
 	isJsxAttribute,
 	isJsxClosingElement,
 	isJsxElement,
@@ -53,6 +57,8 @@ import {
 	isSpreadAssignment,
 	isSpreadElement,
 	isStringLiteral,
+	isTypeLiteralNode,
+	isUnionTypeNode,
 	isVariableDeclaration,
 	isVariableDeclarationList,
 	isVariableStatement,
@@ -149,7 +155,11 @@ function inspectsReceiver(node: Node): boolean {
 		return true;
 	return !!node.forEachChild(child => inspectsReceiver(child) || undefined);
 }
-function plainObject(node: ObjectLiteralExpression, remix: boolean) {
+function plainObject(
+	node: ObjectLiteralExpression,
+	remix: boolean,
+	linked = false
+) {
 	const keys = new Set<string>();
 	for (const prop of node.properties) {
 		if (remix && isSpreadAssignment(prop)) continue;
@@ -166,6 +176,15 @@ function plainObject(node: ObjectLiteralExpression, remix: boolean) {
 		)
 			return false;
 		keys.add(prop.name.text);
+		// Tree shaking can remove the only caller that extracted a method.
+		// Linked edits replace identifier spans only, never shorthand syntax.
+		if (
+			linked &&
+			((isMethodDeclaration(prop) && !inspectsReceiver(prop)) ||
+				(isPropertyAssignment(prop) &&
+					isArrowFunction(unwrap(prop.initializer))))
+		)
+			continue;
 		if (isPropertyAssignment(prop)) {
 			const value = unwrap(prop.initializer);
 			if (
@@ -532,7 +551,7 @@ export function reactHooks(
 			(includeMemo && method === 'memo') ||
 			(includeContext &&
 				(method === 'useContext' || method === 'createContext')) ||
-			/^use(State|Ref|Memo|Callback|Effect|LayoutEffect|InsertionEffect|DeferredValue)$/.test(
+			/^use(State|Ref|Memo|Callback|Effect|LayoutEffect|InsertionEffect|ImperativeHandle|DeferredValue)$/.test(
 				method
 			)
 		);
@@ -920,6 +939,7 @@ export function importedMembers(
 		}
 	}
 	return Object.assign(consumed, {
+		automatic,
 		namespaceCopies,
 		returnedElement,
 		namespaceCalls,
@@ -1414,13 +1434,14 @@ export function recordGraph(
 				hookCalls.set(node, hook);
 				// React compares dependencies by position and identity. Keep
 				// fresh, unaliased dependency slots distinct like a tuple.
-				const deps = node.arguments[1];
+				const index = hook === 'useImperativeHandle' ? 2 : 1;
+				const deps = node.arguments[index];
 				if (
 					deps &&
-					node.arguments.length === 2 &&
+					node.arguments.length === index + 1 &&
 					!node.arguments.some(isSpreadElement) &&
 					isArrayLiteralExpression(deps) &&
-					/^use(Memo|Callback|Effect|LayoutEffect|InsertionEffect)$/.test(
+					/^use(Memo|Callback|Effect|LayoutEffect|InsertionEffect|ImperativeHandle)$/.test(
 						hook
 					)
 				)
@@ -1456,7 +1477,10 @@ export function recordGraph(
 			for (const p of node.properties)
 				if (isPropertyAssignment(p)) inputs.push([row, p.initializer]);
 		}
-		if (isObjectLiteralExpression(node) && plainObject(node, remix)) {
+		if (
+			isObjectLiteralExpression(node) &&
+			plainObject(node, remix, mode === 'linked')
+		) {
 			const g = slot(node);
 			g.objects.push(node);
 			for (const prop of node.properties) {
@@ -2133,7 +2157,8 @@ export function recordGraph(
 	// observes the result. Link ordinary prop values independently so
 	// serializing one does not expose its siblings. A spread or indirect
 	// use still exposes every input via the ordinary escape path.
-	function componentCall(id: Identifier, decl: Node) {
+	const jsxNames: [Group, string[]][] = [];
+	function componentCall(id: Identifier, decl: Node, privateMemo = false) {
 		const tag = id.parent;
 		if (isJsxClosingElement(tag)) return tag.tagName === id;
 		if (
@@ -2145,7 +2170,23 @@ export function recordGraph(
 		const fn = functions.get(decl);
 		if (!fn || fn.params.length !== 1) return false;
 		const props = fn.params[0]!;
-		props.root.keysObserved = true;
+		// The automatic runtime copies ordinary props into a fresh object.
+		// Reserve the keys React handles itself and every explicit attribute
+		// across all JSX calls, including overrides after the spread.
+		if (privateMemo && consumed?.automatic.has(tag.getSourceFile())) {
+			const keep = [
+				'children',
+				'key',
+				'ref',
+				'__self',
+				'__source',
+				'__proto__',
+			];
+			for (const attr of tag.attributes.properties)
+				if (isJsxAttribute(attr) && isIdentifier(attr.name))
+					keep.push(attr.name.text);
+			jsxNames.push([props, keep]);
+		} else props.root.keysObserved = true;
 		fn.result.root.open = true;
 		if (isJsxOpeningElement(tag)) {
 			const children = member(props, 'children');
@@ -2783,7 +2824,18 @@ export function recordGraph(
 				!fn ||
 				fn.params.length !== 1 ||
 				(compare && (!comparator || comparator.params.length > 2)) ||
-				!refs.every(id => componentCall(id, component))
+				!refs.every(id =>
+					componentCall(
+						id,
+						component,
+						isVariableDeclaration(binding) &&
+							isVariableStatement(binding.parent.parent) &&
+							!binding.parent.parent.modifiers?.length &&
+							!compare &&
+							(isArrowFunction(render) ||
+								isFunctionExpression(render))
+					)
+				)
 			)
 				continue;
 			if (comparator) {
@@ -2960,6 +3012,8 @@ export function recordGraph(
 	const helperTables: Map<string, Identifier[]>[] = [];
 	const calledBindings = new Set<Node>();
 	const projectedCalls = new Set<Node>();
+	const qualified = new Map<Node, Set<Identifier>>();
+	const qualifiedCallbacks = new Map<Node, Set<Group>>();
 	const decorated = new Map<CallExpression, Signature>();
 	if (remix) {
 		const incoming = new Map<Node, CallExpression[]>();
@@ -2989,13 +3043,46 @@ export function recordGraph(
 			list.push(call);
 			incoming.set(target, list);
 		}
+		// These edges are provisional until dispatch verifies every
+		// receiving object and invocation of the stored method.
+		for (const ref of pendingCallbacks.keys()) {
+			const call = ref.parent;
+			if (
+				!isCallExpression(call) ||
+				!isPropertyAccessExpression(call.expression) ||
+				!isIdentifier(call.expression.name) ||
+				call.arguments.some(isSpreadElement)
+			)
+				continue;
+			const target = checker
+				.getResolvedSignature(call)
+				.declaration?.resolve();
+			if (
+				!target ||
+				!stored.has(target) ||
+				!functions.has(target) ||
+				direct.has(target) ||
+				!(
+					isFunctionDeclaration(target) || isMethodDeclaration(target)
+				) ||
+				inspectsReceiver(target)
+			)
+				continue;
+			const sites = qualified.get(target) ?? new Set<Identifier>();
+			if (sites.has(call.expression.name)) continue;
+			sites.add(call.expression.name);
+			qualified.set(target, sites);
+			const list = incoming.get(target) ?? [];
+			list.push(call);
+			incoming.set(target, list);
+		}
 		// A callback may pass through several helpers, including recursion.
 		// Connect parameter slots in both directions so an opaque caller or
 		// an escaping use disqualifies the entire connected component.
 		const sources = new Map<Node, (Node | undefined)[]>();
 		for (const [target, list] of incoming) {
 			if (
-				indirectUses.has(target) ||
+				(indirectUses.has(target) && !qualified.has(target)) ||
 				exposed.has(target) ||
 				unsafe.has(target.getSourceFile()) ||
 				list.some(c => c.arguments.some(isSpreadElement))
@@ -3143,7 +3230,15 @@ export function recordGraph(
 				merged.result.join(handler.result);
 				handler.params.forEach((g, i) => merged.params[i]!.join(g));
 			}
-			for (const param of component) functions.set(param, merged);
+			for (const param of component) {
+				functions.set(param, merged);
+				if (!qualified.has(param.parent)) continue;
+				const parts =
+					qualifiedCallbacks.get(param.parent) ?? new Set<Group>();
+				parts.add(merged.result);
+				for (const g of merged.params) parts.add(g);
+				qualifiedCallbacks.set(param.parent, parts);
+			}
 		}
 		// Object.assign can add a private method table to a local function.
 		// Trace forwarding returns to the final bindings. Unlike an ordinary
@@ -3467,7 +3562,7 @@ export function recordGraph(
 	// Link fresh records only when resolution cannot call user code and
 	// every call immediately awaits its promise. A promise handed to any
 	// other consumer may expose the record independently.
-	const bounded: [Group, string[]][] = [];
+	const bounded: [Group, string[]][] = jsxNames;
 	const awaited = new Map<Node, Node[]>();
 	// Keep the Promise object distinct from its fulfillment layout.
 	// JSDoc for the producing function must describe the emitted rows.
@@ -4038,6 +4133,7 @@ export function recordGraph(
 			storedKeys.add(id.text);
 	const assigned = new Set<Key>();
 	const replacements = new Map<Key, Node>();
+	const transfers = new Map<Node, Group>();
 	for (const [prop, site] of slotWrites ?? [])
 		if (isBinaryExpression(prop))
 			inputs.push([metadataValue(site), prop.right]);
@@ -4079,6 +4175,12 @@ export function recordGraph(
 				const field = member(container, key.text);
 				assigned.add(key);
 				replacements.set(key, assignment.right);
+				if (
+					assignment.operatorToken.kind === SyntaxKind.EqualsToken &&
+					assignment.parent.kind === SyntaxKind.ExpressionStatement &&
+					isPropertyAccessExpression(p)
+				)
+					transfers.set(assignment, container);
 				container.root.reads.push(key);
 				inputs.push([field, assignment.right]);
 				if (assignment.parent.kind !== SyntaxKind.ExpressionStatement)
@@ -4240,6 +4342,38 @@ export function recordGraph(
 		for (const owner of owners) first.join(owner);
 		first.root.reads.push(...sites);
 	}
+	// A local flag such as "const busy = request || queue.length"
+	// can carry a reference, but a consumer that only tests its identity
+	// cannot observe its fields. Keep the alternatives independent.
+	const identityOnly = new Set<Group>();
+	if (remix) {
+		for (const [decl, group] of slots) {
+			if (
+				!isVariableDeclaration(decl) ||
+				!decl.initializer ||
+				!isIdentifier(decl.name) ||
+				!(decl.parent.flags & NodeFlags.Const) ||
+				!isVariableStatement(decl.parent.parent) ||
+				decl.parent.parent.modifiers?.length ||
+				unsafe.has(decl.getSourceFile()) ||
+				exposed.has(decl)
+			)
+				continue;
+			const value = unwrap(decl.initializer);
+			if (
+				isBinaryExpression(value) &&
+				(value.operatorToken.kind === SyntaxKind.BarBarToken ||
+					value.operatorToken.kind ===
+						SyntaxKind.QuestionQuestionToken)
+			)
+				identityOnly.add(group);
+		}
+		for (const [ref, decl] of targets) {
+			const g = slots.get(decl);
+			if (g && identityOnly.has(g) && !observesIdentity(receiverOf(ref)))
+				identityOnly.delete(g);
+		}
+	}
 	const missing: [Group, Node][] = [];
 	for (const [to, value] of inputs) {
 		const node = value && unwrap(value);
@@ -4265,6 +4399,10 @@ export function recordGraph(
 		) {
 			// A falsy left operand cannot be an ordinary record.
 			inputs.push([to, node.right]);
+			continue;
+		}
+		if (node && identityOnly.has(to)) {
+			uses.delete(node);
 			continue;
 		}
 		const from = node && uses.get(node);
@@ -4561,8 +4699,8 @@ export function recordGraph(
 		const read = fieldRead(use, remix);
 		if (read) g.root.reads.push(read);
 		else {
-			const name = remix && invokedName(use);
-			if (name) {
+			const name = closed && invokedName(use);
+			if (name && (remix || isIdentifier(name))) {
 				invocations.set(name, g);
 				g.root.reads.push(name);
 			} else g.root.open = true;
@@ -4820,6 +4958,25 @@ export function recordGraph(
 						if (other) rejected.add(other);
 					}
 				}
+				// A second caller could supply a callback that observes
+				// the original field names, even on a closed receiver.
+				for (const [fn, sites] of qualified) {
+					if (!qualifiedCallbacks.has(fn)) continue;
+					for (const key of sites)
+						if (
+							directMethods.get(key) !== fn ||
+							!invocations.has(key)
+						)
+							rejected.add(fn);
+				}
+				for (const [key, impl] of directMethods)
+					if (
+						qualifiedCallbacks.has(impl) &&
+						(!isIdentifier(key) || !qualified.get(impl)?.has(key))
+					)
+						rejected.add(impl);
+				for (const [, impl] of dispatch)
+					if (qualifiedCallbacks.has(impl)) rejected.add(impl);
 				for (const [fn, value] of stored) {
 					const results = pendingProducers.get(fn);
 					if (
@@ -4839,6 +4996,7 @@ export function recordGraph(
 						...sig.params,
 						sig.result,
 						...(results?.values() ?? []),
+						...(qualifiedCallbacks.get(fn) ?? []),
 					])
 						if (!part.root.open) {
 							part.root.open = true;
@@ -4995,26 +5153,60 @@ export function recordGraph(
 				privateAlias?.(use)
 			)
 				continue;
+			if (!remix) return false;
+			if (observesIdentity(value)) continue;
+			// Assigning a function preserves its inferred name. Follow every
+			// subsequent use of the target property, ignoring plain writes.
+			let destination: Group | undefined;
+			let key: string;
 			if (
-				!remix ||
-				!isPropertyAssignment(use) ||
-				use.initializer !== value ||
-				!isIdentifier(use.name) ||
-				use.name.text === '__proto__'
-			)
-				return false;
-			const destination = slots.get(use.parent)?.root;
+				isPropertyAssignment(use) &&
+				use.initializer === value &&
+				isIdentifier(use.name) &&
+				use.name.text !== '__proto__'
+			) {
+				destination = slots.get(use.parent)?.root;
+				key = use.name.text;
+			} else if (
+				isBinaryExpression(use) &&
+				use.right === value &&
+				isPropertyAccessExpression(use.left)
+			) {
+				destination = transfers.get(use)?.root;
+				key = use.left.name.text;
+				if (
+					!destination?.objects.length ||
+					!destination.objects.every(obj =>
+						obj.properties.some(
+							p =>
+								isPropertyAssignment(p) &&
+								isIdentifier(p.name) &&
+								p.name.text === key
+						)
+					)
+				)
+					return false;
+			} else return false;
 			if (
 				!destination ||
 				destination.open ||
 				destination.keysObserved ||
 				destination.valuesObserved ||
 				observed.has(destination) ||
-				reserved.get(destination)?.has(use.name.text)
+				reserved.get(destination)?.has(key)
 			)
 				return false;
 			for (const next of destination.reads)
-				if (next.text === use.name.text) todo.add(next.parent);
+				if (next.text === key) {
+					const parent = next.parent.parent;
+					if (
+						isBinaryExpression(parent) &&
+						parent.left === next.parent &&
+						transfers.has(parent)
+					)
+						continue;
+					todo.add(next.parent);
+				}
 		}
 		for (const read of todo) calledBindings.add(read);
 		return true;
@@ -5170,12 +5362,55 @@ export function linkedRecords(code: string) {
 			project.program.getSyntacticDiagnostics().length
 		)
 			return [];
-		const { names } = recordGraph(
+		const { names, fields } = recordGraph(
 			[source],
 			project.checker,
 			undefined,
 			'linked'
 		).allocate();
+		// The linker keeps Closure annotations. Use each declaration's own
+		// layout so two unrelated return records can share a field spelling.
+		function annotate(type: Node, layout: RecordLayout) {
+			if (isJSDocTypeExpression(type) || isJSDocOptionalType(type))
+				annotate(type.type, layout);
+			else if (isUnionTypeNode(type))
+				for (const part of type.types) annotate(part, layout);
+			else if (isTypeLiteralNode(type))
+				for (const field of type.members) {
+					if (
+						!isPropertySignatureDeclaration(field) ||
+						!isIdentifier(field.name)
+					)
+						continue;
+					const short = layout.names?.get(field.name.text);
+					if (short) names.set(field.name, short);
+				}
+		}
+		function docs(n: Node) {
+			if (n.jsDoc && isFunctionLikeDeclaration(n))
+				for (const doc of n.jsDoc)
+					for (const tag of doc.tags ?? []) {
+						if (!isJSDocReturnTag(tag) && !isJSDocParameterTag(tag))
+							continue;
+						if (!tag.typeExpression) continue;
+						const parameter = isJSDocParameterTag(tag)
+							? tag.name
+							: undefined;
+						const owner = parameter
+							? n.parameters.find(
+									p =>
+										isIdentifier(p.name) &&
+										isIdentifier(parameter) &&
+										p.name.text === parameter.text
+								)
+							: n;
+						const layout = owner && fields(owner);
+						if (layout?.names?.size)
+							annotate(tag.typeExpression, layout);
+					}
+			n.forEachChild(docs);
+		}
+		if (names.size && code.includes('/**')) docs(source);
 		return Array.from(names, ([node, name]) => ({
 			start: node.getStart(source),
 			end: node.end,

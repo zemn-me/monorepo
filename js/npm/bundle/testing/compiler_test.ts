@@ -8544,3 +8544,264 @@ export const values=[currentPosition,count];
 			);
 	}
 });
+test('truthiness aliases separate fallback records only when no consumer reads their keys', async () => {
+	const path = join(dir, 'truth.ts');
+	for (const mode of ['local', 'exposed', 'call', 'named', 'shorthand']) {
+		writeFileSync(
+			path,
+			`
+const queue:number[]=[];
+function create(){return {activeDuration:12}}
+let current:ReturnType<typeof create>|null=null;
+current??=create();
+queue.length=0;for(let i=0;i<queue.length;i++)queue[i]=queue[i]!+1;
+${mode === 'exposed' ? 'export ' : ''}const moving=current||queue.length||false;
+export const total=moving?current.activeDuration:0;
+${mode === 'named' ? 'export {moving}' : mode === 'shorthand' ? 'export const box={moving}' : ''}
+export const seen=${mode === 'call' ? 'Object.keys(moving as object)' : '[]'};
+`
+		);
+		await compile([path], config, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/truth.js'), 'utf8');
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.equal(mod.total, 12, js);
+		if (mode === 'local') assert.doesNotMatch(js, /activeDuration/, js);
+		if (mode === 'call') assert.deepEqual(mod.seen, ['activeDuration'], js);
+		if (mode === 'shorthand')
+			assert.equal(mod.box.moving.activeDuration, 12, js);
+		if (mode === 'exposed' || mode === 'named')
+			assert.equal(mod.moving.activeDuration, 12, js);
+	}
+});
+test('stored method consumers require verified callers and callback inputs', async () => {
+	const path = join(dir, 'slots.ts');
+	for (const mode of ['closed', 'escape', 'second', 'replace', 'alias']) {
+		writeFileSync(
+			path,
+			`
+type Row={offsetValue:number};
+function make(){
+ const rows=[{offsetValue:4}];
+ function update(f:(r:Row)=>number){return f(rows[0]!)}
+ return {update};
+}
+function offset({offsetValue}:Row){return offsetValue+1}
+const service=make();
+${mode === 'replace' ? 'service.update=f=>f(JSON.parse(\'{"offsetValue":8}\'));' : ''}
+export const answer=service.update(offset);
+${mode === 'escape' ? 'export const escaped=service;' : ''}
+${mode === 'second' ? 'export const other=service.update(r=>JSON.stringify(r).length);' : ''}
+${mode === 'alias' ? 'const invoke=service.update;export const other=invoke(r=>JSON.stringify(r).length);' : ''}
+`
+		);
+		await compile([path], config, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/slots.js'), 'utf8');
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.equal(mod.answer, mode === 'replace' ? 9 : 5, js);
+		if (mode === 'closed') assert.doesNotMatch(js, /offsetValue: 4/, js);
+		if (mode === 'escape')
+			assert.equal(
+				mod.escaped.update(
+					(r: { offsetValue: number }) => r.offsetValue
+				),
+				4,
+				js
+			);
+		if (mode === 'second' || mode === 'alias')
+			assert.equal(
+				mod.other,
+				JSON.stringify({ offsetValue: 4 }).length,
+				js
+			);
+	}
+});
+test('memoized JSX spreads reserve static siblings, React keys and reflected inputs', async () => {
+	const path = join(dir, 'memospread.tsx'),
+		types = join(dir, 'hooks.d.ts'),
+		cfg = join(dir, 'hooks.json');
+	writeFileSync(
+		cfg,
+		JSON.stringify({
+			compilerOptions: {
+				module: 'preserve',
+				jsx: 'react-jsx',
+				types: [],
+			},
+		})
+	);
+	writeFileSync(
+		types,
+		`
+declare module 'react' {
+ export function memo<P>(render:(row:P)=>number):(row:P)=>number;
+ export function useDeferredValue<T>(value:T):T;
+ export function useMemo<T>(fn:()=>T,deps:unknown[]):T;
+}
+declare module 'react/jsx-runtime'{export const jsx:any;}
+`
+	);
+	for (const mode of ['local', 'json', 'export', 'override']) {
+		writeFileSync(
+			path,
+			`
+import {memo,useMemo,useDeferredValue} from 'react';
+${mode === 'export' ? 'export ' : ''}const Plot=memo(function Plot({instantValue,revisionCounter,a}:{instantValue:number;revisionCounter:number;a:number}){return instantValue+revisionCounter+a});
+const data=useDeferredValue(useMemo(()=>({instantValue:3,revisionCounter:7,key:'fixed'}),[]));
+export const result=<Plot {...data} a={1} ${mode === 'override' ? 'instantValue={12}' : ''}/>;
+export const json=${mode === 'json' ? 'JSON.stringify(data)' : "''"};
+`
+		);
+		await compile([path, types], cfg, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/memospread.js'), 'utf8');
+		if (mode === 'local')
+			assert.doesNotMatch(js, /instantValue: 3|revisionCounter: 7/, js);
+		const body = js.replace(/import[^;]+;/g, '');
+		const mod = await import(
+			'data:text/javascript;base64,' +
+				Buffer.from(
+					'const memo=f=>f,useDeferredValue=x=>x,useMemo=f=>f(),_jsx=(f,p)=>[p.key,f(p)];' +
+						body
+				).toString('base64')
+		);
+		assert.deepEqual(
+			mod.result,
+			['fixed', mode === 'override' ? 20 : 11],
+			js
+		);
+		if (mode === 'export')
+			assert.equal(
+				mod.Plot({ instantValue: 2, revisionCounter: 4, a: 1 }),
+				7,
+				js
+			);
+		if (mode === 'json')
+			assert.deepEqual(JSON.parse(mod.json), {
+				instantValue: 3,
+				revisionCounter: 7,
+				key: 'fixed',
+			});
+	}
+});
+test('method transfers follow closed fields through calls and equality without exposing function names', async () => {
+	const path = join(dir, 'moves.ts');
+	for (const mode of ['closed', 'inspect', 'escape', 'return', 'chained']) {
+		writeFileSync(
+			path,
+			`
+const slot={work:undefined as (()=>number)|undefined};
+function source(){return {refreshDrawing(){return 11}}}
+const action=source();
+${mode === 'return' ? 'export const exposed=' : ''}slot.work=action.refreshDrawing;
+export const result=slot.work?.();
+${mode === 'chained' ? 'const another={copy:undefined as typeof slot.work|undefined};another.copy=slot.work;export const indirect=another.copy.name;' : ''}
+export const name=${mode === 'inspect' ? 'slot.work.name' : "''"};
+${mode === 'escape' ? 'export const value=slot;' : ''}
+if(slot.work===action.refreshDrawing&&${mode !== 'escape'})slot.work=undefined;
+`
+		);
+		await compile([path], config, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/moves.js'), 'utf8');
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.equal(mod.result, 11, js);
+		if (mode === 'closed') assert.doesNotMatch(js, /refreshDrawing/, js);
+		if (mode === 'inspect') assert.equal(mod.name, 'refreshDrawing', js);
+		if (mode === 'chained')
+			assert.equal(mod.indirect, 'refreshDrawing', js);
+		if (mode === 'return')
+			assert.equal(mod.exposed.name, 'refreshDrawing', js);
+		if (mode === 'escape')
+			assert.equal(mod.value.work.name, 'refreshDrawing', js);
+	}
+});
+test('imperative handle dependencies use identity while exposed handles retain their fields', async () => {
+	const path = join(dir, 'handle.ts'),
+		types = join(dir, 'handle.d.ts');
+	writeFileSync(
+		types,
+		`declare module 'react'{export function useImperativeHandle(ref:object,create:()=>unknown,deps:unknown[]):void}`
+	);
+	writeFileSync(
+		path,
+		`
+import {useImperativeHandle as expose} from 'react';
+const rows=[{distanceFromCenter:17}];
+export const handle={};
+expose(handle,()=>({readDistance:()=>rows[0]!.distanceFromCenter}),[rows]);
+function shadow(expose:(ref:object,cb:()=>number,deps:unknown[])=>string){const r={shadowValue:19};return expose({},()=>r.shadowValue,[r])}
+export const seen=shadow((_,cb,deps)=>JSON.stringify(deps));
+`
+	);
+	await compile([path, types], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/handle.js'), 'utf8');
+	assert.doesNotMatch(js, /distanceFromCenter/, js);
+	const mod = await import(
+		'data:text/javascript;base64,' +
+			Buffer.from(
+				'const expose=(ref,create)=>ref.current=create();' +
+					js.replace(/import[^;]+;/g, '')
+			).toString('base64')
+	);
+	assert.equal(mod.handle.current.readDistance(), 17, js);
+	assert.equal(mod.seen, '[{"shadowValue":19}]', js);
+});
+test('linked factories can shorten ordinary methods after unreachable consumers are removed', async () => {
+	const code = `
+function batch(){const items=[];return {appendValue(v){items.push(v)},a:()=>items}}
+export function run(){const current=batch();current.appendValue(7);return current.a()}
+`;
+	const edits = linkedRecords(code);
+	assert.equal(edits.length, 2);
+	let result = code;
+	for (const edit of edits.sort((a, b) => b.start - a.start)) {
+		assert.equal(code.slice(edit.start, edit.end), 'appendValue');
+		result =
+			result.slice(0, edit.start) +
+			edit.name.padEnd(edit.end - edit.start) +
+			result.slice(edit.end);
+	}
+	assert.equal(result.length, code.length);
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(result).toString('base64')
+	);
+	assert.deepEqual(mod.run(), [7]);
+	for (const other of [
+		'publish(current.appendValue)',
+		'return current.appendValue.name',
+		'current["appendValue"](1)',
+		'return current',
+		'current.appendValue=foreign',
+	]) {
+		assert.deepEqual(
+			linkedRecords(code.replace('return current.a()', other)),
+			[],
+			other
+		);
+	}
+	assert.deepEqual(
+		linkedRecords(code.replace('items.push(v)', 'return this')),
+		[]
+	);
+});
+test('linked method annotations follow return and parameter layouts without changing unrelated comments', () => {
+	const code = `
+/** @return {{drawLine: function(): void}} */
+function make(){return {drawLine(){}}}
+/** @param {{drawLine: function(): void}} pen */
+function use(pen){pen.drawLine()}
+/** @return {{drawLine: number}} */
+export function external(){return {drawLine:4}}
+export function run(){use(make())}`;
+	const edits = linkedRecords(code);
+	assert.equal(edits.length, 4);
+	for (const { start, end, name } of edits) {
+		assert.equal(code.slice(start, end), 'drawLine');
+		assert.ok(start < code.indexOf('/** @return {{drawLine: number'));
+		assert.equal(name, 'a');
+	}
+});
