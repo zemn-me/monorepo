@@ -3221,3 +3221,41 @@ test('destructured functions share local argument and result layouts until their
 	assert.deepEqual(mod.second, [3, 4]);
 	assert.equal(mod.third, 19);
 });
+
+test('React callback bindings follow direct calls and retain escaping or shadowed signatures', async () => {
+	const path = join(dir, 'memoized.ts'),
+		react = join(dir, 'memoized.d.ts');
+	writeFileSync(
+		react,
+		`declare module 'react' {export function useCallback<T>(fn:T,deps:unknown[]):T}`
+	);
+	writeFileSync(
+		path,
+		`
+import {useCallback as memo} from 'react';
+function make() {
+ const select=memo((value:{inputValue:number})=>({selectedValue:value.inputValue}),[]);
+ const next=memo(()=>select({inputValue:9}).selectedValue,[select]);
+ const external=memo(()=>({publicValue:8}),[]);
+ return [next(),JSON.stringify(external())];
+}
+function shadow(memo: <T>(fn:()=>T,deps:unknown[])=>()=>T){
+ const read=memo(()=>({visibleValue:1}),[]);
+ return read().visibleValue;
+}
+export const result=[...make(),shadow((fn)=>()=>JSON.parse('{"visibleValue":4}'))];
+`
+	);
+	await compile([path, react], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/memoized.js'), 'utf8');
+	assert.doesNotMatch(js, /selectedValue/);
+	assert.match(js, /visibleValue/);
+	const body = js.replace(
+		/import[^;]+from ['"]react['"];/,
+		'const memo=fn=>fn;'
+	);
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(body).toString('base64')
+	);
+	assert.deepEqual(mod.result, [9, '{"publicValue":8}', 4]);
+});

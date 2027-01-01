@@ -1157,6 +1157,26 @@ export function recordNames(
 				const [compute, deps] = call.arguments;
 				if (deps && isArrayLiteralExpression(deps))
 					dependencies.add(deps);
+				// React can return a previous render's closure from the
+				// same allocation site. The const binding and the callback
+				// therefore have one parameter and result layout.
+				const binding = call.parent;
+				if (
+					hook === 'useCallback' &&
+					compute &&
+					inline.has(compute) &&
+					isVariableDeclaration(binding) &&
+					binding.initializer === call &&
+					binding.parent.flags & NodeFlags.Const &&
+					isIdentifier(binding.name) &&
+					slots.has(binding)
+				) {
+					const fn = functions.get(compute);
+					if (fn) {
+						functions.set(binding, fn);
+						callbacks.add(compute);
+					}
+				}
 				if (
 					hook === 'useMemo' &&
 					compute &&
@@ -1234,6 +1254,7 @@ export function recordNames(
 					!routeExports.has(p.name.text)
 				)
 					continue;
+				if (functions.has(decl) && dependencies.has(p)) continue;
 				targets.set(id, decl);
 				if (
 					functions.has(decl) &&
