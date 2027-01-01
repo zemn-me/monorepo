@@ -5797,6 +5797,97 @@ export function typedFields(
 					node.arguments.length > 1
 				) {
 					const dest = checker.getTypeAtLocation(node.arguments[0]!);
+					// Scalar copies can have a declared layout on one side
+					// and a fresh anonymous layout on the other. Validate the
+					// same keys, then propagate later observers in both directions.
+					if (node.arguments.length === 2 && isObjectType(dest)) {
+						const from = checker.getNonNullableType(
+							checker.getTypeAtLocation(node.arguments[1]!)
+						);
+						const keys = checker.getPropertiesOfType(dest);
+						const literal = (t: Type) => {
+							const decl = t
+								.getSymbol()
+								?.declarations?.[0]?.resolve();
+							return (
+								!!decl &&
+								isObjectLiteralExpression(decl) &&
+								local.has(decl.getSourceFile()) &&
+								decl.properties.every(m => {
+									if (isSpreadAssignment(m))
+										return (
+											checker.getTypeAtLocation(
+												m.expression
+											) === (t === dest ? from : dest)
+										);
+									if (
+										!isPropertyAssignment(m) &&
+										!isShorthandPropertyAssignment(m)
+									)
+										return false;
+									if (isIdentifier(m.name))
+										return m.name.text !== '__proto__';
+									if (
+										m.name.kind !==
+											SyntaxKind.ComputedPropertyName ||
+										!('expression' in m.name)
+									)
+										return false;
+									const key = m.name.expression;
+									if (!isIdentifier(key)) return false;
+									const binding = single(key);
+									return (
+										!!binding &&
+										constantColumn(binding) &&
+										finiteIndex(key, t)
+									);
+								})
+							);
+						};
+						const declared = (t: Type) =>
+							!checker.getIndexInfosOfType(t).length &&
+							checker.getPropertiesOfType(t).every(p => {
+								const d = p.declarations?.[0]?.resolve();
+								return (
+									d &&
+									isPropertySignatureDeclaration(d) &&
+									local.has(d.getSourceFile())
+								);
+							});
+						if (
+							isObjectType(from) &&
+							keys.length &&
+							keys.length ===
+								checker.getPropertiesOfType(from).length &&
+							((declared(from) &&
+								(from === dest || literal(dest))) ||
+								(declared(dest) && literal(from))) &&
+							keys.every(k => {
+								const input = checker.getPropertyOfType(
+									from,
+									k.name
+								);
+								return (
+									input &&
+									checker.getTypeOfSymbol(input) ===
+										checker.getTypeOfSymbol(k) &&
+									!!(
+										checker.getTypeOfSymbol(k).flags &
+										(TypeFlags.NumberLike |
+											TypeFlags.BooleanLike |
+											TypeFlags.StringLike)
+									)
+								);
+							})
+						) {
+							if (from !== dest) {
+								adopt(from, dest);
+								adopt(dest, from);
+							}
+							node.forEachChild(references);
+							return;
+						}
+					}
 					if (
 						owners.has(dest) &&
 						!checker.getIndexInfosOfType(dest).length
@@ -7247,6 +7338,7 @@ export function typedFields(
 			}
 		}
 	}
+	const projectedArgs = new Map<Expression, Type>();
 	const tracedArrays = new Map<Type, Set<Node>>();
 	for (const lookup of lookups) {
 		const context = checker.getContextualType(lookup);
@@ -7271,7 +7363,34 @@ export function typedFields(
 			checker.isArrayType(target)
 		)
 			traceMetadata(lookup, target);
-		if (!recoveredLoads.has(lookup)) adopt(actual, target);
+		// A declaration-only parameter is not another producer of the
+		// structural type. Wait until all member writes have been visited
+		// before deciding whether the argument has a narrower origin.
+		if (!recoveredLoads.has(lookup)) {
+			if (
+				isPropertyAccessExpression(lookup) &&
+				isCallExpression(lookup.parent) &&
+				lookup.parent.arguments.some(a => a === lookup) &&
+				actual !== target &&
+				actual.getSymbol()?.declarations?.some(d => {
+					const n = d.resolve();
+					return !!n && local.has(n.getSourceFile());
+				}) &&
+				isObjectType(actual) &&
+				isObjectType(target) &&
+				checker
+					.getResolvedSignature(lookup.parent)
+					.declaration?.resolve()
+					?.getSourceFile().isDeclarationFile &&
+				target
+					.getSymbol()
+					?.declarations?.every(
+						d => d.resolve()?.getSourceFile().isDeclarationFile
+					)
+			) {
+				projectedArgs.set(lookup, target);
+			} else adopt(actual, target);
+		}
 		// Array inference can coalesce structurally identical elements, losing
 		// their individual declaration sites. Follow row-preserving operations
 		// back to the literal, and visit each producer using the contextual row.
@@ -8167,6 +8286,10 @@ export function typedFields(
 			checker.getTypeAtLocation(call) !== target
 		)
 			protect(target, true);
+	for (const [arg, target] of projectedArgs) {
+		const actual = checker.getTypeAtLocation(arg);
+		if (!protectFreshMember(arg, actual)) adopt(actual, target);
+	}
 	// Structural assignment keeps the whole object. JSON serialization of
 	// a narrower view also observes the producer's additional fields.
 	// Iterate after collecting all edges. Set iteration includes newly
