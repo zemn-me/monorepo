@@ -1303,23 +1303,27 @@ test('native Map links inserted values to lookups, iteration and escapes', async
 	]);
 });
 
-test('receiver-independent methods and getters can shorten without renaming extracted functions', async () => {
+test('receiver-independent methods shorten through call-only bindings and preserve observed names', async () => {
 	const path = join(dir, 'methods.ts');
 	writeFileSync(
 		path,
 		`
  function create(n:number){
  function incrementValue(){n++}
- return {incrementValue,readCurrent(){return n},get currentValue(){return n},inspectName(){return n}};
+ return {incrementValue,readCurrent(){return n},get currentValue(){return n},inspectName(){return n},readDetached(){return n},keptDetached(){return n}};
  }
  const counter=create(3);
  counter.incrementValue();
- export const result=[counter.readCurrent(),counter.currentValue,counter.inspectName.name];
+ const {readDetached: read, keptDetached} = counter;
+ export const result=[counter.readCurrent(),counter.currentValue,counter.inspectName.name,read(),keptDetached.name];
  `
 	);
 	await compile([path], config, dir, 'remix');
 	const js = readFileSync(join(dir, 'modules/methods.js'), 'utf8');
-	assert.doesNotMatch(js, /\.incrementValue|\.readCurrent|\.currentValue/);
+	assert.doesNotMatch(
+		js,
+		/\.incrementValue|\.readCurrent|\.currentValue|readDetached/
+	);
 	// The method's annotation and the replacement identifier start
 	// at the same offset. Its body must map to the original method.
 	const map = readFileSync(join(dir, 'modules/methods.js.map'), 'utf8');
@@ -1339,7 +1343,7 @@ test('receiver-independent methods and getters can shorten without renaming extr
 	const mod = await import(
 		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
 	);
-	assert.deepEqual(mod.result, [4, 4, 'inspectName']);
+	assert.deepEqual(mod.result, [4, 4, 'inspectName', 4, 'keptDetached']);
 });
 
 test('receiver escapes through methods and getters retain sibling names', async () => {
@@ -2212,4 +2216,40 @@ export const result=lens({nearDepth:2},...viewport,{focalScale:7});
 		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
 	);
 	assert.deepEqual(mod.result, [2, 640, 460, 7]);
+});
+
+test('a previous-frame comparison can shorten records but a reported snapshot retains wire keys', async () => {
+	const path = join(dir, 'snapshots.ts');
+	writeFileSync(
+		path,
+		`
+interface Lens { focalScale:number }
+interface Wire { wireValue:number }
+function create(){
+ let previous="";
+ return (scale:number)=>{
+  const lens:Lens={focalScale:scale};
+  const next=JSON.stringify([lens]);
+  const changed=previous!==next;
+  previous=next;
+  const wire:Wire={wireValue:lens.focalScale};
+  const output=JSON.stringify([wire]);
+  return [changed,output];
+ };
+}
+const frame=create();
+export const result=[frame(1),frame(1),frame(2)];
+`
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/snapshots.js'), 'utf8');
+	assert.doesNotMatch(js, /\.focalScale/);
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.deepEqual(mod.result, [
+		[true, '[{"wireValue":1}]'],
+		[false, '[{"wireValue":1}]'],
+		[true, '[{"wireValue":2}]'],
+	]);
 });

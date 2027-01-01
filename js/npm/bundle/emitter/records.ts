@@ -299,7 +299,12 @@ const primitivePrototypes = [
 	[TypeFlags.NumberLike, Number.prototype],
 	[TypeFlags.BooleanLike, Boolean.prototype],
 ] as const;
-function layout(g: Group, names: Map<Key, string>, remix: boolean) {
+function layout(
+	g: Group,
+	names: Map<Key, string>,
+	remix: boolean,
+	calledBindings: ReadonlySet<Node>
+) {
 	const fields = new Map<string, Key[]>();
 	const inferredNames = new Set<string>();
 	for (const obj of g.objects)
@@ -365,6 +370,7 @@ function layout(g: Group, names: Map<Key, string>, remix: boolean) {
 			!writes ||
 			(inferredNames.has(key) &&
 				!uses.every(name => {
+					if (calledBindings.has(name.parent)) return true;
 					const callee = receiverOf(name.parent);
 					return (
 						isCallExpression(callee.parent) &&
@@ -1200,6 +1206,7 @@ export function recordNames(
 	// An inline callback is closed only when we can enumerate every
 	// caller of the receiving function and every use of its parameter.
 	// Store one merged signature per parameter, including its return.
+	const calledBindings = new Set<Node>();
 	if (remix) {
 		const incoming = new Map<Node, CallExpression[]>();
 		const direct = new Set<Node>(),
@@ -1209,6 +1216,18 @@ export function recordNames(
 				direct.add(decl);
 			else indirectUses.add(decl);
 		}
+		// Destructuring does not itself observe a method's inferred
+		// name. Prove that every reference to the binding calls it.
+		for (const decl of direct)
+			if (
+				isBindingElement(decl) &&
+				decl.name &&
+				isIdentifier(decl.name) &&
+				!indirectUses.has(decl) &&
+				!exposed.has(decl) &&
+				!unsafe.has(decl.getSourceFile())
+			)
+				calledBindings.add(decl);
 		for (const call of calls) {
 			const target = targets.get(call.expression as Identifier);
 			if (!target || !functions.has(target)) continue;
@@ -1728,7 +1747,7 @@ export function recordNames(
 			g.reads.length
 		) {
 			if (fixed?.size && g.reads.some(id => fixed.has(id))) g.open = true;
-			else layouts.set(g, layout(g, names, remix));
+			else layouts.set(g, layout(g, names, remix, calledBindings));
 		}
 	}
 	// Resolve lazily so recursive record types need no eager expansion.

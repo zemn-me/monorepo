@@ -1334,6 +1334,85 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 		}
 		for (const site of sites.keys()) loopIndices.add(site);
 	}
+	// A previous-frame comparison observes equality, not the spelling
+	// of the serialized keys. Require a single serializer and an empty
+	// sentinel, with no exports, aliases, other writers or string uses.
+	function comparisonOnly(call: Node) {
+		const current = call.parent;
+		if (
+			!isVariableDeclaration(current) ||
+			!isIdentifier(current.name) ||
+			!(current.parent.flags & NodeFlags.Const) ||
+			current.initializer !== call ||
+			current.parent.parent.parent.kind !== SyntaxKind.Block
+		)
+			return false;
+		const src = call.getSourceFile();
+		function usesOf(id: Identifier) {
+			const uses: Identifier[] = [];
+			function visit(n: Node) {
+				if (isIdentifier(n) && n !== id && n.text === id.text) {
+					const decl = isShorthandPropertyAssignment(n.parent)
+						? checker
+								.getShorthandAssignmentValueSymbol(n.parent)
+								?.declarations?.[0]?.resolve()
+						: single(n);
+					if (decl === id.parent || !decl) uses.push(n);
+				}
+				n.forEachChild(visit);
+			}
+			src.forEachChild(visit);
+			return uses;
+		}
+		const empty = (n: Node) => isStringLiteral(n) && !n.text;
+		const compare = (kind: SyntaxKind) =>
+			kind === SyntaxKind.EqualsEqualsEqualsToken ||
+			kind === SyntaxKind.ExclamationEqualsEqualsToken;
+		let previous: Identifier | undefined;
+		let compared = false;
+		for (const use of usesOf(current.name)) {
+			const p = use.parent;
+			if (!isBinaryExpression(p)) return false;
+			const other = p.left === use ? p.right : p.left;
+			if (!isIdentifier(other)) return false;
+			const slot = single(other);
+			if (
+				!slot ||
+				!isVariableDeclaration(slot) ||
+				!isIdentifier(slot.name) ||
+				!slot.initializer ||
+				!empty(slot.initializer) ||
+				!(slot.parent.flags & NodeFlags.Let) ||
+				slot.parent.parent.parent.kind !== SyntaxKind.Block ||
+				(previous && previous !== slot.name)
+			)
+				return false;
+			previous = slot.name;
+			if (compare(p.operatorToken.kind)) compared = true;
+			else if (
+				p.operatorToken.kind !== SyntaxKind.EqualsToken ||
+				p.right !== use
+			)
+				return false;
+		}
+		if (!previous || !compared) return false;
+		return usesOf(previous).every(use => {
+			const p = use.parent;
+			if (!isBinaryExpression(p)) return false;
+			const other = p.left === use ? p.right : p.left;
+			if (
+				!empty(other) &&
+				!(isIdentifier(other) && single(other) === current)
+			)
+				return false;
+			return (
+				compare(p.operatorToken.kind) ||
+				(p.operatorToken.kind === SyntaxKind.EqualsToken &&
+					p.left === use &&
+					p.parent.kind === SyntaxKind.ExpressionStatement)
+			);
+		});
+	}
 	function references(node: Node): void {
 		if (isForOfStatement(node)) keyLoop(node);
 		// Dynamic import gives the caller the whole namespace. Preserve
@@ -1479,6 +1558,44 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 				!('body' in decl && decl.body)
 			) {
 				const path = decl?.getSourceFile().fileName ?? '';
+				if (
+					decl &&
+					/lib\..*\.d\.ts$/.test(path) &&
+					isInterfaceDeclaration(decl.parent) &&
+					decl.parent.name.text === 'JSON' &&
+					isCallExpression(node) &&
+					isPropertyAccessExpression(node.expression) &&
+					node.expression.name.text === 'stringify' &&
+					node.arguments.length === 1 &&
+					isArrayLiteralExpression(node.arguments[0]!) &&
+					node.arguments[0]!.elements.every(isIdentifier) &&
+					comparisonOnly(node)
+				) {
+					// Keep heterogeneous or open slots opaque. A fixed record
+					// with primitive values has a stable layout per array slot.
+					for (const item of node.arguments[0]!.elements) {
+						const type = checker.getTypeAtLocation(item);
+						if (
+							!isObjectType(type) ||
+							checker.getIndexInfosOfType(type).length ||
+							checker
+								.getPropertiesOfType(type)
+								.some(
+									p =>
+										!identify(p) ||
+										!(
+											checker.getTypeOfSymbol(p).flags &
+											(TypeFlags.NumberLike |
+												TypeFlags.StringLike |
+												TypeFlags.BooleanLike)
+										)
+								)
+						)
+							protect(type, true);
+					}
+					node.forEachChild(references);
+					return;
+				}
 				if (
 					isCallExpression(node) &&
 					isIdentifier(node.expression) &&
