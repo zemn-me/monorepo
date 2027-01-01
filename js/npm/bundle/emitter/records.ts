@@ -1299,6 +1299,21 @@ export function recordNames(
 			}
 		}
 	}
+	// A helper exported for other builds can have only local callers
+	// in this one. Require a named runtime edge into its defining
+	// module and an actual call, preserving opaque and framework roots.
+	const localCalls = new Set<Node>();
+	if (consumed)
+		for (const call of calls) {
+			const decl = targets.get(call.expression as Identifier);
+			if (
+				decl &&
+				functions.has(decl) &&
+				decl.getSourceFile() === call.getSourceFile() &&
+				consumed.get(call.getSourceFile())?.size
+			)
+				localCalls.add(decl);
+		}
 	// The package graph supplies npm entry points. For Remix the whole
 	// project is an input, but only framework hooks and opaque imports
 	// need a stable ABI in addition to unreferenced exports. After linking,
@@ -1321,7 +1336,7 @@ export function recordNames(
 				if (!decl || !slots.has(decl)) continue;
 				if (
 					!remix ||
-					!imported.has(decl) ||
+					(!imported.has(decl) && !localCalls.has(decl)) ||
 					opaque.has(source) ||
 					(decl.getSourceFile() !== source &&
 						!consumed?.get(source)?.has(exported.name)) ||
@@ -1368,7 +1383,7 @@ export function recordNames(
 						valid = false;
 						return;
 					}
-					const decl = targets.get(call.expression);
+					const decl = targets.get(call.expression as Identifier);
 					const i = params.findIndex(p => p === decl);
 					if (i < 0 || (index >= 0 && i !== index)) valid = false;
 					index = i;

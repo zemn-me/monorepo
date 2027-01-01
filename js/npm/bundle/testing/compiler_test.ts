@@ -3322,3 +3322,48 @@ export const result=[Object.values(alias),data.firstValue,data['123'],data.lastV
 		1,
 	]);
 });
+
+test('a statically reached module can close locally called exports while opaque imports and route hooks stay public', async () => {
+	const module = join(dir, 'internal-export.ts'),
+		other = join(dir, 'outward.ts'),
+		entry = join(dir, 'export-client.ts');
+	writeFileSync(
+		module,
+		`
+export function sample(){return {north:3,south:7,localMeasurement:42}}
+export function loader(){return {publicMeasurement:43}}
+export function read(){
+ const data=sample();
+ return [data.localMeasurement, ...(['north','south'] as const).map(key=>data[key]),loader().publicMeasurement];
+}
+`
+	);
+	writeFileSync(
+		other,
+		`
+export function sample(){return {publicResult:8}}
+export function read(){return sample().publicResult}
+`
+	);
+	writeFileSync(
+		entry,
+		`
+import {read} from './internal-export.js';
+import {read as second} from './outward.js';
+export const result=[...read(),second()];
+export const expose=()=>import('./outward.js');
+`
+	);
+	await compile([module, other, entry], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/internal-export.js'), 'utf8');
+	assert.doesNotMatch(js, /localMeasurement/);
+	assert.match(js, /publicMeasurement/);
+	assert.match(
+		readFileSync(join(dir, 'modules/outward.js'), 'utf8'),
+		/publicResult/
+	);
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.deepEqual(mod.read(), [42, 3, 7, 43]);
+});
