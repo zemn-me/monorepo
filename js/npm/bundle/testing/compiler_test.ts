@@ -2253,3 +2253,24 @@ export const result=[frame(1),frame(1),frame(2)];
 		[true, '[{"wireValue":2}]'],
 	]);
 });
+
+test('rest implementations and forwarded methods prove receiver independence without hiding this', async () => {
+	const path = join(dir, 'method-alias.ts');
+	writeFileSync(
+		path,
+		`
+function measure(...args:number[]){return args.length}
+const original={lengthOf(){return 3},reveal(){return JSON.stringify(this)}};
+const panel={measure,read:original.lengthOf,currentHeight:11};
+const exposed={show:original.reveal,publicHeight:19};
+export const result=[panel.measure(1,2),panel.read(),panel.currentHeight,exposed.show()];
+`
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/method-alias.js'), 'utf8');
+	assert.doesNotMatch(js, /\.currentHeight/);
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.deepEqual(mod.result, [2, 3, 11, '{"publicHeight":19}']);
+});

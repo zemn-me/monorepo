@@ -1550,6 +1550,34 @@ export function recordNames(
 	// Resolve dispatch after alias unification. A property signature alone
 	// cannot establish whether an implementation reads its receiver.
 	const invocations = new Map<Key, Group>();
+	// A rest parameter prevents positional argument tracking, but it
+	// does not hide whether the function body reads its receiver. The
+	// same holds for a concrete method forwarded from another literal.
+	const writtenKeys = new Set([...assigned].map(key => key.text));
+	function forwardedMethod(prop: Node, value: Node) {
+		if (!remix) return false;
+		if (
+			isPropertyAccessExpression(value) &&
+			writtenKeys.has(value.name.text)
+		)
+			return false;
+		const symbol = isShorthandPropertyAssignment(prop)
+			? checker.getShorthandAssignmentValueSymbol(prop)
+			: isIdentifier(value) || isPropertyAccessExpression(value)
+				? checker.getSymbolAtLocation(value)
+				: undefined;
+		const ds = symbol?.declarations;
+		const body = ds?.length === 1 && ds[0]?.resolve();
+		return (
+			!!body &&
+			(isFunctionDeclaration(body) ||
+				(isMethodDeclaration(body) &&
+					isObjectLiteralExpression(body.parent))) &&
+			!!body.body &&
+			sources.includes(body.getSourceFile()) &&
+			!inspectsReceiver(body)
+		);
+	}
 	function independent(obj: ObjectLiteralExpression, key: string) {
 		for (const prop of obj.properties) {
 			if (
@@ -1572,7 +1600,7 @@ export function recordNames(
 						isVariableDeclaration(decl) || !inspectsReceiver(decl)
 					);
 			}
-			return false;
+			return forwardedMethod(prop, value);
 		}
 		return undefined;
 	}
