@@ -393,6 +393,7 @@ function layout(
 ) {
 	const fields = new Map<string, Key[]>();
 	const inferredNames = new Set<string>();
+	const initializers = new Set<string>();
 	for (const obj of g.objects)
 		for (const prop of obj.properties) {
 			if (
@@ -420,6 +421,13 @@ function layout(
 							SyntaxKind.ClassExpression))
 			)
 				inferredNames.add(prop.name.text);
+			// Unlike a method, a class can read its own inferred name in
+			// a static initializer even when no one reads the field.
+			if (
+				isPropertyAssignment(prop) &&
+				unwrap(prop.initializer).kind === SyntaxKind.ClassExpression
+			)
+				initializers.add(prop.name.text);
 			const list = fields.get(prop.name.text) ?? [];
 			list.push(prop.name);
 			fields.set(prop.name.text, list);
@@ -449,7 +457,7 @@ function layout(
 		for (const key of fields.keys())
 			if (
 				!reads.has(key) &&
-				!inferredNames.has(key) &&
+				!initializers.has(key) &&
 				!(key in Object.prototype)
 			)
 				reads.set(key, []);
@@ -623,7 +631,30 @@ export function routeExport(
 // attribute a static import to the exact source and public spelling
 // it selects, including both sides of an alias. Dynamic imports are
 // protected separately at the import site.
-export function importedMembers(sources: SourceFile[], checker: Checker) {
+export function importedMembers(
+	sources: SourceFile[],
+	checker: Checker,
+	options?: {
+		jsxFactory?: string;
+		jsxFragmentFactory?: string;
+		reactNamespace?: string;
+	}
+) {
+	// Classic JSX lowering inserts reads that have no identifier in
+	// the input tree. Include configured factories and local pragmas.
+	const factories = new Map<SourceFile, Set<string>>();
+	for (const source of sources) {
+		if (!source.fileName.endsWith('.tsx')) continue;
+		const roots = new Set<string>();
+		for (const name of [
+			options?.jsxFactory ?? options?.reactNamespace ?? 'React',
+			options?.jsxFragmentFactory,
+		])
+			if (name) roots.add(name.split('.')[0]!);
+		for (const match of source.text.matchAll(/@jsx(?:Frag)?\s+([^\s.*]+)/g))
+			roots.add(match[1]!);
+		factories.set(source, roots);
+	}
 	const consumed = new Map<SourceFile, Set<string>>();
 	const namespaces = new Map<SourceFile, Identifier[]>();
 	for (const source of sources)
@@ -742,7 +773,7 @@ export function importedMembers(sources: SourceFile[], checker: Checker) {
 			for (const [call, decl] of direct) namespaceCalls.set(call, decl);
 		}
 	}
-	return Object.assign(consumed, { namespaceCalls, selections });
+	return Object.assign(consumed, { namespaceCalls, selections, factories });
 }
 
 export interface RecordLayout {
@@ -1035,6 +1066,63 @@ export function recordGraph(
 			/lib\..*\.d\.ts$/.test(decl.getSourceFile().fileName)
 		);
 	}
+	// TanStack Query v5 returns the combine result through structural
+	// sharing. It caches the individual query responses separately. Join
+	// only the result of a dedicated callback, never its external inputs
+	// or an arbitrary queryFn. Check the import even for local aliases.
+	const combinations = new Map<CallExpression, Node>();
+
+	const queryImports = new Set<Node>();
+	const queryNames = new Set<string>();
+	if (remix)
+		for (const src of sources)
+			for (const stmt of src.statements) {
+				if (
+					!isImportDeclaration(stmt) ||
+					!isStringLiteral(stmt.moduleSpecifier) ||
+					stmt.moduleSpecifier.text !== '@tanstack/react-query' ||
+					stmt.importClause?.phaseModifier === SyntaxKind.TypeKeyword
+				)
+					continue;
+				const list = stmt.importClause?.namedBindings;
+				if (!list || !isNamedImports(list)) continue;
+				for (const spec of list.elements)
+					if (
+						!spec.isTypeOnly &&
+						(spec.propertyName ?? spec.name).text === 'useQueries'
+					) {
+						queryImports.add(spec);
+						queryNames.add(spec.name.text);
+					}
+			}
+	function queryCombination(call: CallExpression) {
+		const id = call.expression,
+			options = call.arguments[0];
+		if (
+			!isIdentifier(id) ||
+			!queryNames.has(id.text) ||
+			!options ||
+			!isObjectLiteralExpression(options) ||
+			!options.properties.every(
+				p => isPropertyAssignment(p) && isIdentifier(p.name)
+			)
+		)
+			return;
+		const ds = checker.getSymbolAtLocation(id)?.declarations;
+		const decl = ds?.length === 1 && ds[0]?.resolve();
+		if (!decl || !queryImports.has(decl)) return;
+		const props = options.properties.filter(
+			p =>
+				isPropertyAssignment(p) &&
+				isIdentifier(p.name) &&
+				p.name.text === 'combine'
+		);
+		const prop = props[0];
+		if (props.length !== 1 || !prop || !isPropertyAssignment(prop)) return;
+		const value = prop.initializer;
+		if (isArrowFunction(value)) inline.add(value);
+		combinations.set(call, value);
+	}
 	function visit(node: Node, source: SourceFile, owner?: Node): void {
 		if (
 			remix &&
@@ -1093,7 +1181,11 @@ export function recordGraph(
 				else boundary(node.arguments[0]);
 				indirect = true;
 			}
-			if (isIdentifier(node.expression)) calls.push(node);
+			if (isIdentifier(node.expression)) {
+				calls.push(node);
+				if (queryNames.has(node.expression.text))
+					queryCombination(node);
+			}
 			const hook = reactHook?.(node.expression);
 			if (hook) {
 				hookCalls.set(node, hook);
@@ -1464,6 +1556,11 @@ export function recordGraph(
 				(remix && !!(node.parent.flags & NodeFlags.Const))) &&
 			!(node.parent.flags & NodeFlags.Using)
 		) {
+			if (
+				isIdentifier(node.name) &&
+				consumed?.factories.get(source)?.has(node.name.text)
+			)
+				exposed.add(node);
 			inputs.push([bind(node, node.name), node.initializer]);
 		}
 		if (isFunctionLikeDeclaration(node)) {
@@ -1666,6 +1763,24 @@ export function recordGraph(
 			cell.keysObserved = true;
 			inputs.push([member(cell, 'current'), call.arguments[0]]);
 		}
+	}
+	for (const [call, value] of combinations) {
+		const body =
+			isCallExpression(value) && hookCalls.get(value) === 'useCallback'
+				? value.arguments[0]
+				: value;
+		if (
+			!body ||
+			!isArrowFunction(body) ||
+			asynchronous.has(body) ||
+			body.parameters.length > 1
+		)
+			continue;
+		const fn = functions.get(body);
+		if (!fn) continue;
+		for (const param of fn.params) param.root.open = true;
+		callbacks.add(body);
+		slot(call).join(fn.result);
 	}
 	// A JSX tag supplies one props object. React owns its shape and
 	// observes the result. Link ordinary prop values independently so
@@ -2189,6 +2304,22 @@ export function recordGraph(
 				}
 			}
 		}
+		// Array methods invoke a forwarded handler without exposing its
+		// identity. The method pass below consumes this merged signature
+		// and links element, index, collection and result positions.
+		const arrayHandlers = new Set<Node>();
+		for (const [call, callback] of methods) {
+			if (!isIdentifier(callback)) continue;
+			const param = targets.get(callback);
+			if (
+				!param ||
+				!sources.has(param) ||
+				!intrinsic(call, /^(Readonly)?Array$|^ArrayConstructor$/)
+			)
+				continue;
+			arrayHandlers.add(param);
+			transfers.add(callback);
+		}
 		const escapes = new Set<Node>();
 		for (const [ref, param] of targets) {
 			if (
@@ -2208,7 +2339,8 @@ export function recordGraph(
 			for (const param of component) {
 				visited.add(param);
 				if (escapes.has(param) || exposed.has(param)) closed = false;
-				if (direct.has(param)) invoked = true;
+				if (direct.has(param) || arrayHandlers.has(param))
+					invoked = true;
 				for (const other of edges.get(param) ?? [])
 					component.add(other);
 				for (const arg of sources.get(param)!) {
@@ -2873,7 +3005,24 @@ export function recordGraph(
 				uses.delete(expr);
 				continue;
 			}
-			if (observesIdentity(receiver)) {
+			// Boolean performs ToBoolean without reading properties or
+			// calling conversion hooks. A parameter of type BooleanConstructor
+			// can still be a user function, so check the binding itself.
+			if (
+				observesIdentity(receiver) ||
+				(isCallExpression(p) &&
+					p.arguments[0] === receiver &&
+					isIdentifier(p.expression) &&
+					p.expression.text === 'Boolean' &&
+					intrinsic(p, /^BooleanConstructor$/) &&
+					checker
+						.getSymbolAtLocation(p.expression)
+						?.declarations?.every(d =>
+							/lib\..*\.d\.ts$/.test(
+								d.resolve()?.getSourceFile().fileName ?? ''
+							)
+						))
+			) {
 				uses.delete(expr);
 				continue;
 			}
@@ -3602,7 +3751,7 @@ export function recordGraph(
 				!g.open &&
 				!g.keysObserved &&
 				g.objects.length &&
-				g.reads.length
+				(g.reads.length || (remix && !observed.has(g)))
 			) {
 				layouts.set(
 					g,

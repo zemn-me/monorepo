@@ -6030,3 +6030,174 @@ ${reflected ? 'export const payload=JSON.stringify(mixed)' : ''}`
 		assert.equal(js.includes('columnValue'), reflected, js);
 	}
 });
+test('intrinsic Boolean only observes truthiness, including values retrieved from a Map', async () => {
+	const path = join(dir, 'truth.ts');
+	for (const shadow of [false, true]) {
+		writeFileSync(
+			path,
+			`
+const map=new Map<number,{volumeOffset:number}>();
+map.set(1,{volumeOffset:11});
+export function read(${shadow ? 'Boolean:BooleanConstructor' : ''}){
+ const value=map.get(1);
+ return Boolean(value)?value!.volumeOffset:0
+}`
+		);
+		await compile([path], config, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/truth.js'), 'utf8');
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.equal(
+			mod.read(
+				(row: { volumeOffset: number }) => row.volumeOffset === 11
+			),
+			11
+		);
+		assert.equal(js.includes('volumeOffset:'), shadow, js);
+	}
+});
+test('query combination follows only the observer result and leaves external responses intact', async () => {
+	const path = join(dir, 'combined.ts'),
+		lib = join(dir, 'combined.d.ts');
+	writeFileSync(
+		lib,
+		`declare module '@tanstack/react-query' {
+ export function useQueries<T>(options:{queries:unknown[],combine:(rows:{remoteCount:number}[])=>T}):T;
+}
+declare module 'react'{export function useCallback<T>(fn:T,deps:unknown[]):T;}`
+	);
+	for (const mode of ['local', 'memo', 'shadow', 'json', 'spread']) {
+		writeFileSync(
+			path,
+			`
+import {useQueries as observe} from '@tanstack/react-query';
+import {useCallback as memo} from 'react';
+export function read(${mode === 'shadow' ? 'observe:typeof import("@tanstack/react-query").useQueries' : ''}){
+ const result=observe({queries:[],combine:${mode === 'memo' ? 'memo(' : ''}(rows:{remoteCount:number}[])=>({localCount:rows[0]!.remoteCount+1})${mode === 'memo' ? ',[])' : ''}${mode === 'spread' ? ',...extra()' : ''}});
+ return ${mode === 'json' ? 'JSON.stringify(result)' : 'result.localCount'};
+}
+function extra(){return {}}
+`
+		);
+		await compile([path, lib], config, dir, 'remix');
+		const js = readFileSync(
+			join(dir, 'modules/combined.js'),
+			'utf8'
+		).replace(/import [^;]*;/g, '');
+		const mod = await import(
+			'data:text/javascript;base64,' +
+				Buffer.from(
+					'const observe=o=>o.combine([{remoteCount:9}]),memo=f=>f;' +
+						js
+				).toString('base64')
+		);
+		assert.equal(
+			mod.read(() => ({ localCount: 12 })),
+			mode === 'json' ? '{"localCount":10}' : mode === 'shadow' ? 12 : 10
+		);
+		assert.equal(
+			js.includes('localCount:'),
+			!['local', 'memo'].includes(mode),
+			js
+		);
+	}
+});
+test('array callback forwarding joins parameters and results across all handlers', async () => {
+	const path = join(dir, 'forwardmap.ts');
+	for (const mode of ['local', 'json', 'escape', 'custom']) {
+		writeFileSync(
+			path,
+			`
+type Point={coordinate:number};
+type Vertex={positionValue:number};
+type Transform=(point:Point)=>Vertex;
+function choose(visit:Transform){
+ const samples=[{coordinate:10}];
+ ${mode === 'escape' ? 'saved=visit;' : ''}
+ ${mode === 'custom' ? 'return other.map(visit);' : 'return samples.map(visit);'}
+}
+export let saved:Transform|undefined;
+const other={map(f:Transform){return [f({coordinate:10})]}};
+function first(p:Point){return {positionValue:p.coordinate+1}}
+function second(p:Point){return {positionValue:p.coordinate+2}}
+const rows=[...choose(first),...choose(second)];
+export const result=${mode === 'json' ? 'JSON.stringify(rows)' : 'rows.map(r=>r.positionValue).join()'};
+`
+		);
+		await compile([path], config, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/forwardmap.js'), 'utf8');
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.equal(
+			mod.result,
+			mode === 'json'
+				? '[{"positionValue":11},{"positionValue":12}]'
+				: '11,12'
+		);
+		if (mode === 'escape')
+			assert.deepEqual(mod.saved({ coordinate: 10 }), {
+				positionValue: 12,
+			});
+		if (mode !== 'custom')
+			assert.equal(js.includes('positionValue:'), mode !== 'local', js);
+	}
+});
+test('unread method names on identity-only objects can shrink without changing class initialization or reflection', async () => {
+	const path = join(dir, 'unused-callables.ts');
+	writeFileSync(
+		path,
+		`
+export let label='';
+const row={unusedMethod(){return 3},unusedArrow:()=>4,visibleClass:class{static {label=this.name}}};
+const used={keptMethod(){return 11},deadMethod(){return 22}};
+const visible={visibleMethod(){return 5}};
+export const values=[Boolean(row),used.keptMethod(),Object.values(visible)[0]!.name];
+`
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/unused-callables.js'), 'utf8');
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.equal(mod.label, 'visibleClass');
+	assert.deepEqual(mod.values, [true, 11, 'visibleMethod']);
+	assert.doesNotMatch(js, /unusedMethod\(|unusedArrow:|deadMethod\(/);
+});
+test('JSX lowering keeps implicit factory and fragment reads with custom namespaces', async () => {
+	const path = join(dir, 'custom-factory.tsx'),
+		cfg = join(dir, 'custom-factory.json');
+	for (const pragma of [true, false]) {
+		writeFileSync(
+			cfg,
+			JSON.stringify({
+				compilerOptions: {
+					module: 'preserve',
+					types: [],
+					jsx: 'react',
+					...(pragma
+						? {}
+						: {
+								jsxFactory: 'view.buildElement',
+								jsxFragmentFactory: 'view.groupElements',
+							}),
+				},
+			})
+		);
+		writeFileSync(
+			path,
+			`
+ ${pragma ? '/** @jsx view.buildElement */\n/** @jsxFrag view.groupElements */' : ''}
+ const view={groupElements:'fragment',buildElement(tag:unknown,_props:unknown,...items:unknown[]){return [tag,...items]}};
+ export const result=<>ok</>;
+ `
+		);
+		await compile([path], cfg, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/custom-factory.js'), 'utf8');
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.deepEqual(mod.result, ['fragment', 'ok']);
+	}
+});

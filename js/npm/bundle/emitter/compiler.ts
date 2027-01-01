@@ -970,7 +970,9 @@ export async function compile(
 			if (!matches) continue;
 			for (const [id, adapter] of matches) known.set(id, adapter);
 		}
-		const consumed = remix ? importedMembers(sources, checker) : undefined;
+		const consumed = remix
+			? importedMembers(sources, checker, parsed.options)
+			: undefined;
 		const typed = consumed
 			? typedFields(sources, checker, consumed)
 			: undefined;
