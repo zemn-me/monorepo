@@ -264,6 +264,10 @@ function fieldReadPosition(access: Node, nested = true) {
 				isForOfStatement(p) ||
 				isNewExpression(p) ||
 				isSpreadAssignment(p) ||
+				// bind() and parameter setup connect default values to their
+				// destination. Only the selected field flows into the binding.
+				p.kind === SyntaxKind.Parameter ||
+				(isBindingElement(p) && p.initializer === receiver) ||
 				p.kind === SyntaxKind.JsxExpression ||
 				p.kind === SyntaxKind.SpreadElement ||
 				p.kind === SyntaxKind.IfStatement ||

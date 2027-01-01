@@ -3521,3 +3521,27 @@ test('memoized JSX links both comparator inputs and preserves escaped wrappers',
 	]);
 	assert.equal(mod.outside[0]({ model: { externalValue: 8 } })[0], 8);
 });
+
+test('default initializers project individual fields and retain serialized values', async () => {
+	const path = join(dir, 'default-fields.ts');
+	writeFileSync(
+		path,
+		`
+ const defaults={initialCount:4}; const rows=[{...defaults,initialPayload:{wireValue:9}}] as const;
+ function show(n:number=rows[0].initialCount,{payload=rows[0].initialPayload}:{payload?:{wireValue:number}}={}) {
+ return [n,JSON.stringify(payload)];
+ }
+ export const values=[show(),show(8,{payload:{wireValue:7}})];
+ `
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/default-fields.js'), 'utf8');
+	assert.doesNotMatch(js, /\.(initialCount|initialPayload)/);
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.deepEqual(mod.values, [
+		[4, '{"wireValue":9}'],
+		[8, '{"wireValue":7}'],
+	]);
+});
