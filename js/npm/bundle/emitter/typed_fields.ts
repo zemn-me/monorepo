@@ -861,7 +861,8 @@ export function typedFields(
 		)
 			return false;
 		const t = checker.getTypeAtLocation(value);
-		return (
+		const reads: Expression[] = [];
+		const closed =
 			owners.has(t) &&
 			onlyUses(ctx.name, id => {
 				const p = id.parent;
@@ -875,6 +876,7 @@ export function typedFields(
 						isJsxSelfClosingElement(p.parent) ||
 						isJsxClosingElement(p.parent)
 					);
+				reads.push(id);
 				return (
 					isCallExpression(p) &&
 					p.arguments[0] === id &&
@@ -882,8 +884,11 @@ export function typedFields(
 					checker.getNonNullableType(checker.getTypeAtLocation(p)) ===
 						t
 				);
-			})
-		);
+			});
+		// React reads the stored value by identity. The Context<T> type
+		// argument alone does not mean that React inspects the fields of T.
+		if (closed) for (const ref of reads) identityInputs.add(ref);
+		return closed;
 	}
 	function memoComponent(call: CallExpression) {
 		if (reactHook(call.expression) !== 'memo') return false;
@@ -1804,6 +1809,10 @@ export function typedFields(
 		}
 		node.forEachChild(definitions);
 	}
+	// A loader exposes a deferred object's keys, but not the return
+	// values of factories whose only consumers are verified local calls.
+	const privateFactories = new Set<Node>();
+	const calledFactoryFields = new Map<Node, Node>();
 	const seen = new Set<Type>();
 	function protect(type: Type, deep = false) {
 		if (!deep) observedKeys.add(type);
@@ -1854,8 +1863,16 @@ export function typedFields(
 							isShorthandPropertyAssignment(n))
 					);
 				})
-			)
-				protect(checker.getTypeOfSymbol(p), true);
+			) {
+				const site =
+					p.declarations?.length === 1 &&
+					p.declarations[0]?.resolve();
+				const factory = site && calledFactoryFields.get(site);
+				protect(
+					checker.getTypeOfSymbol(p),
+					!(factory && privateFactories.has(factory))
+				);
+			}
 		}
 	}
 	function use(type: Type, k: Key) {
@@ -2341,9 +2358,11 @@ export function typedFields(
 				)
 			)
 				return false;
-			return onlyUses(prepare.name, ref =>
+			const closed = onlyUses(prepare.name, ref =>
 				fromClientLoader(ref, id.text, fn)
 			);
+			if (closed) calledFactoryFields.set(p, fn);
+			return closed;
 		});
 	}
 	function references(node: Node): void {
@@ -2955,7 +2974,9 @@ export function typedFields(
 						if (
 							isCallExpression(node) &&
 							decl?.kind === SyntaxKind.FunctionType &&
-							checker.isArrayType(target)
+							(checker.isArrayType(target) ||
+								(isPropertyAccessExpression(node.expression) &&
+									owners.has(target)))
 						)
 							contextualCalls.set(node, target);
 						else protect(target, true);
@@ -3475,7 +3496,6 @@ export function typedFields(
 	// A selected lazy factory can return an object of existing functions.
 	// Shorthand keys may change without changing the functions' own names.
 	const directLazy = new Set<Node>();
-	const privateFactories = new Set<Node>();
 	const publicFactories = new Set<Node>();
 	for (const [binding, fn] of lazyBindings) {
 		if (lazyParameterCalls(binding, fn)) directLazy.add(binding);
@@ -3571,10 +3591,59 @@ export function typedFields(
 	for (const expr of externalProps)
 		protect(checker.getTypeAtLocation(expr), true);
 	for (const src of sources) src.forEachChild(references);
+	// A callback signature alone does not prove the implementation
+	// returns that layout. Check each initializer, including shorthand,
+	// and reject later writes, spread aliases and structural lookalikes.
+	function localResult(call: CallExpression, target: Type) {
+		const access = call.expression;
+		if (!isPropertyAccessExpression(access) || call.arguments.length)
+			return false;
+		const field = identify(checker.getSymbolAtLocation(access.name));
+		if (!field || field.blocked || !field.writes || linked.has(field))
+			return false;
+		let producers = 0;
+		for (const site of field.sites) {
+			const parent = site.parent;
+			if (isPropertySignatureDeclaration(parent)) continue;
+			if (
+				isPropertyAccessExpression(parent) &&
+				isCallExpression(parent.parent) &&
+				parent.parent.expression === parent
+			)
+				continue;
+			let value;
+			if (isShorthandPropertyAssignment(parent)) {
+				const defs =
+					checker.getShorthandAssignmentValueSymbol(
+						parent
+					)?.declarations;
+				const decl = defs?.length === 1 && defs[0]?.resolve();
+				if (
+					!decl ||
+					!isVariableDeclaration(decl) ||
+					!(decl.parent.flags & NodeFlags.Const)
+				)
+					return false;
+				value = decl.initializer;
+			} else if (isPropertyAssignment(parent)) value = parent.initializer;
+			if (!value || !isArrowFunction(value)) return false;
+			const sig = checker.getSignaturesOfType(
+				checker.getTypeAtLocation(value),
+				SignatureKind.Call
+			);
+			if (
+				sig.length !== 1 ||
+				checker.getReturnTypeOfSignature(sig[0]!) !== target
+			)
+				return false;
+			producers++;
+		}
+		return producers === field.writes;
+	}
 	// A factory can occur after its callers in source order.
 	for (const [call, target] of contextualCalls)
 		if (
-			!visitorResults.has(call) ||
+			(!visitorResults.has(call) && !localResult(call, target)) ||
 			checker.getTypeAtLocation(call) !== target
 		)
 			protect(target, true);

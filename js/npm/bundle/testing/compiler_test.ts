@@ -4305,7 +4305,7 @@ test('deferred client loader methods adopt typed inputs only with closed compone
 	writeFileSync(
 		helper,
 		`
- export function measure(options:{horizontalDistance:number}){return options.horizontalDistance}
+ export function measure(options:{horizontalDistance:number}){function readDistance(){return options.horizontalDistance} return {readDistance}}
  `
 	);
 	writeFileSync(
@@ -4331,7 +4331,7 @@ test('deferred client loader methods adopt typed inputs only with closed compone
  export let forwarded:unknown;
  export function Panel({measure}:{measure:typeof import('./loader-helper.js').measure}){
  ${escaped ? 'forwarded=measure;' : ''}
- return measure({horizontalDistance:12});
+ return measure({horizontalDistance:12}).readDistance();
  }
  `
 		);
@@ -4342,6 +4342,7 @@ test('deferred client loader methods adopt typed inputs only with closed compone
 			'utf8'
 		);
 		assert.equal(js.includes('.horizontalDistance'), escaped);
+		assert.equal(consumer.includes('.readDistance'), escaped);
 		const load = (src: string) =>
 			import(
 				'data:text/javascript;base64,' +
@@ -4352,7 +4353,9 @@ test('deferred client loader methods adopt typed inputs only with closed compone
 		assert.equal(Panel({ measure }), 12);
 		if (escaped)
 			assert.equal(
-				(await load(consumer)).forwarded({ horizontalDistance: 31 }),
+				(await load(consumer))
+					.forwarded({ horizontalDistance: 31 })
+					.readDistance(),
 				31
 			);
 	}
@@ -4419,8 +4422,9 @@ test('local context and memo comparators preserve private typed method layouts',
 		react,
 		`
  declare module 'react'{
- export function createContext<T>(initial:T):{Provider:(props:{value:T})=>unknown};
- export function useContext<T>(ctx:{Provider:(props:{value:T})=>unknown}):T;
+ export interface Context<T>{Provider:(props:{value:T})=>unknown}
+ export function createContext<T>(initial:T):Context<T>;
+ export function useContext<T>(ctx:Context<T>):T;
  export function memo<P>(f:(props:P)=>number,same:(a:P,b:P)=>boolean):(p:P)=>number;
  export function useMemo<T>(f:()=>T,deps:unknown[]):T;
  }
@@ -4527,4 +4531,31 @@ test('a class implementing an optional interface key agrees with its other liter
 	);
 	assert.equal(mod.read(mod.instance), 'from class');
 	assert.equal(mod.read(mod.literal), 'from literal');
+});
+
+test('callback properties forward exact local results but protect independent producers', async () => {
+	const path = join(dir, 'callback-result.ts');
+	for (const foreign of [true, false]) {
+		writeFileSync(
+			path,
+			`
+interface State {regionalSetting:number}
+const state:State={regionalSetting:42};
+const current=()=>${foreign ? '({regionalSetting:21})' : 'state'};
+function read(input:State){return input.regionalSetting}
+function show(control:{current:()=>State}){return read(control.current())}
+export const result=[show({current}),read(state)];
+`
+		);
+		await compile([path], config, dir, 'remix');
+		const js = readFileSync(
+			join(dir, 'modules/callback-result.js'),
+			'utf8'
+		);
+		assert.equal(js.includes('.regionalSetting'), foreign);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.deepEqual(mod.result, [foreign ? 21 : 42, 42]);
+	}
 });
