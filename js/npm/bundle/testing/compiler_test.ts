@@ -2144,3 +2144,50 @@ export const result=[read(list),list[0]?.durationMinutes,point.markerName];`
 		/\.(durationMinutes|markerName)\b/
 	);
 });
+
+test('nested optional records share keys through dictionary lookups and branch selection', async () => {
+	const path = join(dir, 'references.ts');
+	writeFileSync(
+		path,
+		`
+interface Note {
+  primary?: {captionText:string; destinationURL:string};
+  secondary?: {captionText:string; destinationURL:string};
+}
+interface Entry {
+  link?: {captionText:string; destinationURL:string} | undefined;
+}
+const external={captionText:"outside",destinationURL:"two"};
+const notes={
+  seat:{primary:{captionText:"inside",destinationURL:"one"}, secondary:external},
+  table:{primary:{captionText:"other",destinationURL:"three"}}
+} as const;
+function lookup(key:keyof typeof notes):Note{return notes[key]}
+function entry(first:boolean): Entry {
+  const {primary,secondary}=lookup("seat");
+  return {link:first?primary:secondary};
+}
+function render(item:Entry){
+  if (!item.link) return;
+  const {captionText,destinationURL}=item.link;
+  return [captionText,destinationURL];
+}
+interface Wire { payload?: { wireProperty: string } }
+const publicRows={first:{payload:{wireProperty:"sent"}}} as const;
+function message(key:keyof typeof publicRows):Wire{return publicRows[key]}
+export const published=JSON.stringify(message("first").payload);
+export const result=[render(entry(true)),render(entry(false))];
+`
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/references.js'), 'utf8');
+	assert.doesNotMatch(js, /\b(captionText|destinationURL): "/);
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.equal(mod.published, '{"wireProperty":"sent"}');
+	assert.deepEqual(mod.result, [
+		['inside', 'one'],
+		['outside', 'two'],
+	]);
+});

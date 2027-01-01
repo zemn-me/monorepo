@@ -264,6 +264,16 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 	}
 	// Anonymous records in parameter and return types
 	// have the same stable declaration identities as named interfaces.
+	// A nested optional object can be spelled with an explicit
+	// undefined constituent under exactOptionalPropertyTypes.
+	function inlineMember(n: Node) {
+		const owner = isUnionTypeNode(n.parent) ? n.parent.parent : n.parent;
+		return (
+			isPropertySignatureDeclaration(owner) &&
+			isInterfaceDeclaration(owner.parent)
+		);
+	}
+	const nested = new Set<Field>();
 	const components = new Set<Identifier>();
 	function declare(shape: Node): void {
 		if (
@@ -306,8 +316,7 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 			isInterfaceDeclaration(shape) ||
 			(isTypeLiteralNode(shape) &&
 				(isTypeAliasDeclaration(shape.parent) ||
-					(isPropertySignatureDeclaration(shape.parent) &&
-						isInterfaceDeclaration(shape.parent.parent)) ||
+					inlineMember(shape) ||
 					shape.parent.kind === SyntaxKind.Parameter ||
 					isFunctionDeclaration(shape.parent) ||
 					isArrowFunction(shape.parent)))
@@ -327,6 +336,7 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 				};
 				declarations.set(m, f);
 				if (row) localRows.add(f);
+				if (inlineMember(shape)) nested.add(f);
 				keys.add(key);
 				fields.add(f);
 			}
@@ -529,6 +539,7 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 				node.elements.some(isSpreadElement)) ||
 			isElementAccessExpression(node) ||
 			((isIdentifier(node) ||
+				isConditionalExpression(node) ||
 				isCallExpression(node) ||
 				isPropertyAccessExpression(node)) &&
 				(isArrayLiteralExpression(node.parent) ||
@@ -942,6 +953,35 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 		return !!ds?.length && ds.every(d => d.resolve()?.parent === site);
 	}
 	const adopted = new Map<Type, Set<Type>>();
+	// A nested record may flow unchanged between two structurally
+	// compatible declarations. Both must use a single spelling, including
+	// when one of the consumers observes the key.
+	function singleMember(prop: TsSymbol) {
+		const node = prop.declarations?.[0]?.resolve();
+		if (!node || !isPropertySignatureDeclaration(node) || !node.type)
+			return;
+		const t = node.type;
+		if (
+			!(
+				isTypeLiteralNode(t) ||
+				(isUnionTypeNode(t) && t.types.some(isTypeLiteralNode))
+			)
+		)
+			return;
+		const member = checker.getNonNullableType(
+			checker.getTypeOfSymbol(prop)
+		);
+		if (isObjectType(member)) return member;
+	}
+	const linked = new Map<Field, Set<Field>>();
+	function link(a: Field, b: Field) {
+		const group = linked.get(a) ?? new Set([a]);
+		for (const f of linked.get(b) ?? [b]) {
+			group.add(f);
+			linked.set(f, group);
+		}
+		linked.set(a, group);
+	}
 	function adopt(actual: Type, target: Type) {
 		if (actual === target || !isObjectType(target)) return;
 		let targets = adopted.get(actual);
@@ -979,11 +1019,17 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 			if (inferred.has(dest) || dest.blocked) continue;
 			const source = checker.getPropertyOfType(actual, prop.name);
 			if (!source?.declarations?.length) continue;
+			const member = singleMember(prop);
+			if (member) adopt(checker.getTypeOfSymbol(source), member);
 			for (const handle of source.declarations) {
 				const site = handle.resolve();
 				if (!site) continue;
 				const from = declarations.get(site);
 				if (from === dest) continue;
+				if (from && nested.has(from) && nested.has(dest)) {
+					link(from, dest);
+					continue;
+				}
 				if (from && inferred.has(from)) {
 					for (const n of from.sites) {
 						declarations.set(n.parent, dest);
@@ -1608,8 +1654,12 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 	}
 	for (const src of sources) src.forEachChild(definitions);
 	for (const lookup of lookups) {
-		const target = checker.getContextualType(lookup);
-		if (!target || !isObjectType(target)) continue;
+		const context = checker.getContextualType(lookup);
+		if (!context) continue;
+		const target = isConditionalExpression(lookup)
+			? checker.getNonNullableType(context)
+			: context;
+		if (!isObjectType(target)) continue;
 		adopt(checker.getTypeAtLocation(lookup), target);
 		// Array inference can coalesce structurally identical elements, losing
 		// their individual declaration sites. Follow row-preserving operations
@@ -1710,23 +1760,37 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 	for (const expr of externalProps)
 		protect(checker.getTypeAtLocation(expr), true);
 	for (const src of sources) src.forEachChild(references);
+	const families = new Set(linked.values());
 	for (const f of fields) {
+		const group = linked.get(f);
+		if (group && group.values().next().value !== f) continue;
+		const members = group ? [...group] : [f];
 		if (
-			f.blocked ||
-			!f.writes ||
+			members.some(g => g.blocked) ||
+			!members.some(g => g.writes) ||
 			(inferred.has(f) && f.writes === f.sites.size)
 		)
 			continue;
-		const short = shorterName(f.key, f.occupied, f.sites);
-		if (short) {
-			f.occupied.add(short);
-			for (const set of neighbours.get(f) ?? []) set.add(short);
-			f.short = short;
+		const occupied = group
+			? new Set(members.flatMap(g => [...g.occupied]))
+			: f.occupied;
+		const sites = group
+			? new Set(members.flatMap(g => [...g.sites]))
+			: f.sites;
+		const short = shorterName(f.key, occupied, sites);
+		if (!short) continue;
+		for (const g of members) {
+			g.occupied.add(short);
+			for (const set of neighbours.get(g) ?? []) set.add(short);
+			g.short = short;
 		}
 	}
 	const names = new Map<Key, string>();
 	const edits = new Map<SourceFile, Edit[]>();
 	function rebuild() {
+		for (const group of families)
+			if ([...group].some(f => !f.short))
+				for (const f of group) f.short = undefined;
 		names.clear();
 		edits.clear();
 		for (const f of fields)
