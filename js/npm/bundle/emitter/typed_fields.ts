@@ -168,6 +168,7 @@ export function typedFields(
 	// Each implementation must have a local body with the exact input
 	// type, or be a state setter returning that type to the component.
 	const setters = new Map<Node, Type>();
+	const stateBindings = new Set<Node>();
 	const reactHook = reactHooks(sources, checker, true, true);
 	const hookCalls = new Map<CallExpression, string>();
 	const identityInputs = new Set<Node>();
@@ -2129,6 +2130,7 @@ export function typedFields(
 					owners.add(state);
 				}
 				for (const row of rows) stateRows.set(row, state);
+				stateBindings.add(value);
 				for (const c of updaterCalls) stateCalls.add(c);
 			}
 		}
@@ -3347,7 +3349,21 @@ export function typedFields(
 			}
 		return true;
 	}
-	function componentCalls(id: Identifier, member: string, fn: Node) {
+	// The loader envelope and the resolved object occupy separate
+	// namespaces. Accumulate sites tentatively until every consumer of
+	// the factory and every Await child agrees about the projection.
+	type LazyLayout = {
+		valid: boolean;
+		fields: Set<Key>;
+		envelopes: Map<Identifier, Set<Key>>;
+	};
+	const lazyLayouts = new Map<Key, LazyLayout>();
+	function componentCalls(
+		id: Identifier,
+		member: string,
+		fn: Node,
+		plan: LazyLayout
+	) {
 		const spread = id.parent;
 		if (
 			!isJsxSpreadAttribute(spread) ||
@@ -3402,12 +3418,46 @@ export function typedFields(
 			return true;
 		});
 		if (!safe || !sites.size) return false;
+		const type = target.parameters[0]?.type;
+		const key = binding.propertyName ?? binding.name;
+		if (
+			!consumed.automatic.has(id.getSourceFile()) ||
+			!type ||
+			!isTypeLiteralNode(type) ||
+			!isIdentifier(key) ||
+			target.parameters.length !== 1 ||
+			target.parameters[0]?.initializer
+		)
+			plan.valid = false;
+		else {
+			const declaration = type.members.find(
+				n =>
+					isPropertySignatureDeclaration(n) &&
+					isIdentifier(n.name) &&
+					n.name.text === member
+			);
+			if (
+				!declaration ||
+				!isPropertySignatureDeclaration(declaration) ||
+				!isIdentifier(declaration.name)
+			)
+				plan.valid = false;
+			else {
+				plan.fields.add(declaration.name);
+				plan.fields.add(key);
+			}
+		}
 		const uses = deferred.get(fn) ?? new Set<Identifier>();
 		for (const ref of sites) uses.add(ref);
 		deferred.set(fn, uses);
 		return true;
 	}
-	function resolvedByAwait(id: Identifier, member: string, fn: Node) {
+	function resolvedByAwait(
+		id: Identifier,
+		member: string,
+		fn: Node,
+		plan: LazyLayout
+	) {
 		const attr = id.parent.parent;
 		if (
 			!isJsxExpression(id.parent) ||
@@ -3443,10 +3493,15 @@ export function typedFields(
 			isIdentifier(input.name) &&
 			!input.initializer &&
 			!input.dotDotDotToken &&
-			onlyUses(input.name, ref => componentCalls(ref, member, fn))
+			onlyUses(input.name, ref => componentCalls(ref, member, fn, plan))
 		);
 	}
-	function fromClientLoader(id: Identifier, member: string, fn: Node) {
+	function fromClientLoader(
+		id: Identifier,
+		member: string,
+		fn: Node,
+		plan: LazyLayout
+	) {
 		const prop = id.parent.parent;
 		if (
 			!isCallExpression(id.parent) ||
@@ -3479,18 +3534,27 @@ export function typedFields(
 			)
 				return false;
 
+			const sites =
+				plan.envelopes.get(prop.name) ?? new Set<Key>([prop.name]);
+			sites.add(key);
+			plan.envelopes.set(prop.name, sites);
 			return onlyUses(
 				slot.name,
 				use =>
 					use.parent.kind === SyntaxKind.TypeQuery ||
-					resolvedByAwait(use, member, fn)
+					resolvedByAwait(use, member, fn, plan)
 			);
 		});
 	}
 	// Client-only data can be passed straight to a local component. Keep
 	// React prop names stable, and verify each payload slot reaches the
 	// same declared type in the component before closing the nested rows.
-	function localSpread(use: Identifier, row: Type, shared?: Set<Node>) {
+	function localSpread(
+		use: Identifier,
+		row: Type,
+		shared?: Set<Node>,
+		siblingTags?: Set<Identifier>
+	) {
 		const spread = use.parent;
 		if (
 			!isJsxSpreadAttribute(spread) ||
@@ -3549,7 +3613,7 @@ export function typedFields(
 		if (
 			compatible &&
 			shared &&
-			soleComponentUse(fn, tag.tagName) &&
+			soleComponentUse(fn, tag.tagName, siblingTags) &&
 			!param.initializer &&
 			!fn.typeParameters?.length &&
 			fn.parameters.length === 1
@@ -3568,6 +3632,64 @@ export function typedFields(
 			shared.add(spread);
 		}
 		return compatible;
+	}
+	// Two routes may pass the exact same local payload to one
+	// component. Collect only tags backed by the same loader factory
+	// and row declaration. Other callers must still veto the rewrite.
+	const relatedViews = new Map<Node, Map<Type, Set<Identifier>>>();
+	function loaderViews(factory: Node, row: Type) {
+		const byType =
+			relatedViews.get(factory) ?? new Map<Type, Set<Identifier>>();
+		relatedViews.set(factory, byType);
+		const prior = byType.get(row);
+		if (prior) return prior;
+		const tags = new Set<Identifier>();
+		byType.set(row, tags);
+		for (const source of sources)
+			for (const loader of source.statements) {
+				if (
+					!isFunctionDeclaration(loader) ||
+					loader.name?.text !== 'clientLoader' ||
+					!loader.body
+				)
+					continue;
+				const ret = loader.body.statements[0];
+				if (
+					!ret ||
+					!isReturnStatement(ret) ||
+					!ret.expression ||
+					!isCallExpression(ret.expression) ||
+					checker
+						.getResolvedSignature(ret.expression)
+						.declaration?.resolve() !== factory
+				)
+					continue;
+				const localTags = new Set<Identifier>();
+				if (
+					closedLoaderReads(
+						loader,
+						(binding, call) =>
+							isIdentifier(binding) &&
+							checker.getTypeAtLocation(call) === row &&
+							onlyUses(binding, ref => {
+								const attr = ref.parent;
+								if (
+									!isJsxSpreadAttribute(attr) ||
+									!isJsxSelfClosingElement(
+										attr.parent.parent
+									) ||
+									!isIdentifier(attr.parent.parent.tagName) ||
+									!localSpread(ref, row)
+								)
+									return false;
+								localTags.add(attr.parent.parent.tagName);
+								return true;
+							})
+					)
+				)
+					for (const tag of localTags) tags.add(tag);
+			}
+		return tags;
 	}
 	function privatePayload(loader: Node, value: Expression) {
 		if (
@@ -3598,7 +3720,8 @@ export function typedFields(
 					isIdentifier(name) &&
 					checker.getTypeAtLocation(call) === row &&
 					onlyUses(name, id => {
-						if (!localSpread(id, row, shared)) return false;
+						if (!localSpread(id, row, shared, loaderViews(fn, row)))
+							return false;
 						if (!shared.has(id.parent)) complete = false;
 						return true;
 					})
@@ -3732,10 +3855,33 @@ export function typedFields(
 				)
 			)
 				return false;
+			const plan: LazyLayout = {
+				valid: true,
+				fields: new Set([id]),
+				envelopes: new Map(),
+			};
 			const closed = onlyUses(prepare.name, ref =>
-				fromClientLoader(ref, id.text, fn)
+				fromClientLoader(ref, id.text, fn, plan)
 			);
-			if (closed) calledFactoryFields.set(p, fn);
+			if (closed) {
+				calledFactoryFields.set(p, fn);
+				function another(n: Node): boolean {
+					if (isFunctionLikeDeclaration(n)) return false;
+					if (isReturnStatement(n)) return n !== p.parent.parent;
+					return !!n.forEachChild(
+						child => another(child) || undefined
+					);
+				}
+				if (
+					prepare.body &&
+					!prepare.type &&
+					!another(prepare.body) &&
+					plan.valid &&
+					plan.fields.size > 1 &&
+					plan.envelopes.size
+				)
+					lazyLayouts.set(id, plan);
+			}
 			return closed;
 		});
 	}
@@ -4163,13 +4309,19 @@ export function typedFields(
 			!literalProps.has(node)
 		) {
 			const row = checker.getTypeAtLocation(node.expression);
-			protect(
-				row,
-				!(
-					isIdentifier(node.expression) &&
-					localSpread(node.expression, row)
-				)
-			);
+			// A verified state setter can feed the same declared fields
+			// directly to an intersection props type. Reserve every explicit
+			// sibling before allocating names for the state.
+			const binding =
+				isIdentifier(node.expression) && single(node.expression);
+			const shared =
+				binding && stateBindings.has(binding)
+					? new Set<Node>()
+					: undefined;
+			const compatible =
+				isIdentifier(node.expression) &&
+				localSpread(node.expression, row, shared);
+			if (!shared?.has(node)) protect(row, !compatible);
 		}
 		if (isForInStatement(node))
 			protect(checker.getTypeAtLocation(node.expression));
@@ -6859,6 +7011,85 @@ export function typedFields(
 	}
 	for (const id of propSpreads) factoryProps(id);
 
+	function lazyColumn(
+		key: Identifier,
+		sites: Set<Key>,
+		reserved: Set<string>,
+		labels?: Set<string>
+	) {
+		if (
+			reserved.has(key.text) ||
+			key.text in Object.prototype ||
+			[...sites].some(site => declarations.get(site.parent)?.short)
+		)
+			return;
+		const short = shorterName(
+			key.text,
+			new Set([...reserved, ...(labels ?? [])]),
+			[...sites],
+			true
+		);
+		if (!short) return;
+		reserved.add(short);
+		fields.add({
+			key: key.text,
+			occupied: reserved,
+			sites,
+			blocked: false,
+			writes: 1,
+			short,
+		});
+	}
+	const seenRows = new Set<Node>();
+	for (const key of lazyLayouts.keys()) {
+		const row = key.parent.parent;
+		if (!isObjectLiteralExpression(row) || seenRows.has(row)) continue;
+		seenRows.add(row);
+		const columns = new Map<Identifier, LazyLayout>();
+		for (const p of row.properties) {
+			if (!isShorthandPropertyAssignment(p) || !isIdentifier(p.name))
+				break;
+			const plan = lazyLayouts.get(p.name);
+			if (!plan) break;
+			columns.set(p.name, plan);
+		}
+		if (columns.size !== row.properties.length) continue;
+		const reserved = new Set([
+			'then',
+			'ref',
+			'key',
+			'children',
+			'__self',
+			'__source',
+			'__proto__',
+		]);
+		const labels = new Set([...columns.keys()].map(k => k.text));
+		if (
+			labels.size !== columns.size ||
+			[...labels].some(k => reserved.has(k) || k in Object.prototype)
+		)
+			continue;
+		let exact = true;
+		for (const plan of columns.values())
+			for (const site of plan.fields) {
+				const type = site.parent.parent;
+				if (
+					isTypeLiteralNode(type) &&
+					!type.members.every(
+						m =>
+							isPropertySignatureDeclaration(m) &&
+							isIdentifier(m.name) &&
+							labels.has(m.name.text)
+					)
+				)
+					exact = false;
+			}
+		if (!exact) continue;
+		for (const [outer, sites] of lazyLayouts.get(key)!.envelopes)
+			lazyColumn(outer, sites, new Set(reserved));
+		for (const [name, plan] of columns)
+			lazyColumn(name, plan.fields, reserved, labels);
+	}
 	const names = new Map<Key, string>();
 	const edits = new Map<SourceFile, Edit[]>();
 	// A private Zod transform can produce the destination layout directly.

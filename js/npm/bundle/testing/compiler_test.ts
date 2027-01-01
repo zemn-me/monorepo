@@ -9260,3 +9260,512 @@ export const result=<Wrapper destination="home" ${mode === 'override' ? 'highlig
 			);
 	}
 });
+test('local generators join Map.groupBy buckets and loop-only iterator inputs without trusting arbitrary consumers', async () => {
+	const path = join(dir, 'intervals.ts'),
+		cfg = join(dir, 'iterations.json');
+	writeFileSync(
+		cfg,
+		JSON.stringify({
+			compilerOptions: { module: 'preserve', types: [], lib: ['esnext'] },
+		})
+	);
+	for (const mode of ['closed', 'json', 'manual', 'key', 'export']) {
+		writeFileSync(
+			path,
+			`
+${mode === 'export' ? 'export ' : ''}function* intervals(){
+ yield {groupCode:3,get durationTicks(){return 9}};
+}
+function sum(values:Iterable<{groupCode:number;durationTicks:number}>){
+ let total=0;
+ for(const row of values)total+=row.durationTicks;
+ return total;
+}
+const groups=Map.groupBy(intervals(),item=>item.groupCode);
+export const values=[sum(intervals()),sum(groups.get(3)!),sum([{groupCode:2,durationTicks:11}])];
+export const seen=${mode === 'json' ? 'JSON.stringify(groups.get(3))' : mode === 'manual' ? 'JSON.stringify(intervals().next().value)' : mode === 'key' ? 'JSON.stringify(Map.groupBy(intervals(),row=>JSON.stringify(row)).keys().next().value)' : "''"};
+`
+		);
+		await compile([path], cfg, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/intervals.js'), 'utf8');
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.deepEqual(mod.values, [9, 9, 11], js);
+		if (mode === 'closed')
+			assert.doesNotMatch(js, /groupCode|durationTicks/, js);
+		else assert.match(js, /durationTicks/, js);
+		if (mode === 'json')
+			assert.deepEqual(JSON.parse(mod.seen), [
+				{ groupCode: 3, durationTicks: 9 },
+			]);
+	}
+});
+test('React state records from imperative callbacks share the layout of JSX props with explicit siblings', async () => {
+	const file = join(dir, 'annotation.tsx'),
+		library = join(dir, 'models.ts'),
+		types = join(dir, 'ui.d.ts'),
+		cfg = join(dir, 'ui.json');
+	writeFileSync(
+		cfg,
+		JSON.stringify({
+			compilerOptions: {
+				module: 'preserve',
+				jsx: 'react-jsx',
+				types: [],
+			},
+		})
+	);
+	writeFileSync(
+		types,
+		"declare module 'react/jsx-runtime'{export const jsx:any;}declare module 'react'{export function useState<T>():[T|undefined,(v:T|undefined)=>void];}"
+	);
+	for (const mode of ['local', 'json', 'other', 'foreign']) {
+		writeFileSync(
+			library,
+			`
+export interface Marker{planeWidth:number;planeHeight:number}
+export function openScene(publish:(row:Marker|undefined)=>void){
+ function frame(active:boolean){
+ let row:Marker|undefined={planeWidth:6,planeHeight:7};
+ if(active)row=${mode === 'foreign' ? `JSON.parse('{"planeWidth":4,"planeHeight":5}')` : '{planeWidth:4,planeHeight:5}'};
+ publish(row);
+ }
+ frame(true);
+}
+`
+		);
+		writeFileSync(
+			file,
+			`
+import {useState} from 'react';
+import {openScene,type Marker} from './models.js';
+function Label({planeWidth,planeHeight,a}:Marker&{a:number}){return planeWidth+planeHeight+a}
+export function render(){
+ const [marker,setMarker]=useState<Marker>();
+ openScene(setMarker);
+ return marker&&<Label {...marker} a={1}/>;
+}
+${mode === 'json' ? 'openScene(row=>{void JSON.stringify(row)})' : ''}
+${mode === 'other' ? 'export {Label}' : ''}
+`
+		);
+		await compile([file, library, types], cfg, dir, 'remix');
+		const read = (name: string) =>
+			readFileSync(join(dir, 'modules', name + '.js'), 'utf8');
+		const data = (s: string) =>
+			'data:text/javascript;base64,' + Buffer.from(s).toString('base64');
+		const js = read('models');
+		const body = read('annotation')
+			.replace('./models.js', data(js))
+			.replace(/^import .*from ["']react.*$/gm, '');
+		const mod = await import(
+			data(
+				'let state; const useState=()=>[state,x=>state=x],_jsx=(f,p)=>f(p);' +
+					body
+			)
+		);
+		mod.render();
+		assert.equal(mod.render(), 10, js);
+		if (mode === 'local')
+			assert.doesNotMatch(js, /planeWidth|planeHeight/, js);
+		else assert.match(js, /planeWidth/, js);
+	}
+});
+test('destructured and direct producer calls retain separate results only for verified receivers', async () => {
+	const path = join(dir, 'combined-producer.ts');
+	for (const mode of ['closed', 'overwrite', 'alternative', 'public']) {
+		writeFileSync(
+			path,
+			`
+ export let seen='';
+ function create(){
+ function wrap<T>(tag:string,make:()=>T){try{return make()}finally{void tag}}
+ return {wrap};
+ }
+ function spy<T>(_tag:string,make:()=>T){const x=make();seen ||= JSON.stringify(x);return x}
+ function build(){return {projectedWidth:15,projectedHeight:9}}
+ function use(label:string,box:ReturnType<typeof create>){
+ const {wrap:run}=box;const privateRow=run('unused',()=>({internalName:9}));const first=box.wrap(label,()=>build());
+ const {wrap}=box;const second=wrap('b',()=>({publicLength:12}));
+ return [first.projectedWidth,first.projectedHeight,JSON.stringify(second),${mode === 'public' ? 'JSON.stringify(first)' : 'seen'},privateRow.internalName];
+ }
+ const box=create();
+ ${mode === 'overwrite' ? 'box.wrap=spy;' : ''}
+ export const result=use('first',${mode === 'alternative' ? '{wrap:spy}' : 'box'});
+ `
+		);
+		await compile([path], config, dir, 'remix');
+		const js = readFileSync(
+			join(dir, 'modules/combined-producer.js'),
+			'utf8'
+		);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.deepEqual(
+			mod.result.slice(0, 3),
+			[15, 9, '{"publicLength":12}'],
+			js
+		);
+		if (mode === 'closed')
+			assert.doesNotMatch(
+				js,
+				/\.projectedWidth|\.projectedHeight|internalName/,
+				js
+			);
+		else
+			assert.equal(
+				JSON.parse(mod.result[3])[
+					mode === 'public' ? 'projectedWidth' : 'internalName'
+				],
+				mode === 'public' ? 15 : 9,
+				js
+			);
+	}
+});
+test('method arguments on a decorated function follow verified calls through forwarding returns', async () => {
+	const file = join(dir, 'method-table.ts');
+	for (const mode of ['local', 'json', 'export', 'alias', 'overwrite']) {
+		writeFileSync(
+			file,
+			`
+let sum=0,seen='';
+function layout<T>(items:readonly T[]){
+const rows:{item:T;shelfOffset:number}[][]=[];
+let row:{item:T;shelfOffset:number}[]=[];
+for(const item of items) row.push({item,shelfOffset:3});
+rows.push(row);return rows;
+}
+function create(initial:readonly {item:string;shelfOffset:number}[]){
+ function move(delta:number){sum+=delta}
+ return Object.assign(move,{restock(places:typeof initial){
+ places.map(({item,shelfOffset})=>move(item.length+shelfOffset));
+ ${mode === 'json' ? 'seen=JSON.stringify(places)' : ''}
+ }});
+}
+function open(){return create([])}
+const cabinet=open();
+const rows=layout([""])[0]!;
+${mode === 'overwrite' ? 'cabinet.restock=items=>{seen=JSON.stringify(items)};' : ''}
+cabinet.restock(rows);
+cabinet(2);
+${mode === 'export' ? 'export {cabinet};' : mode === 'alias' ? 'export const api={settle:cabinet.restock};' : ''}
+export {sum,seen};
+`
+		);
+		await compile([file], config, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/method-table.js'), 'utf8');
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.equal(mod.sum, mode === 'overwrite' ? 2 : 5, js);
+		if (mode === 'local') assert.doesNotMatch(js, /shelfOffset: 3/, js);
+		else if (mode === 'export' || mode === 'alias') {
+			(mode === 'export' ? mod.cabinet.restock : mod.api.settle)([
+				{ item: '', shelfOffset: 4 },
+			]);
+			assert.equal(mod.sum, 9, js);
+		} else
+			assert.deepEqual(
+				JSON.parse(mod.seen),
+				[{ item: '', shelfOffset: 3 }],
+				js
+			);
+	}
+});
+test('multiple client loaders may share one JSX view only for the identical private union', async () => {
+	const router = join(dir, 'loader.d.ts'),
+		cfg = join(dir, 'router.json'),
+		view = join(dir, 'panel.tsx'),
+		routes = ['east', 'west'].map(n => join(dir, n + '.tsx'));
+	writeFileSync(
+		cfg,
+		JSON.stringify({
+			compilerOptions: { module: 'preserve', jsx: 'react', types: [] },
+		})
+	);
+	writeFileSync(
+		router,
+		`declare const React:any;
+declare module 'react-router'{export function useLoaderData<T extends (...args:any[])=>any>():Awaited<ReturnType<T>>}`
+	);
+	writeFileSync(
+		view,
+		`
+export type Ready={payloadData:number;failureReason?:never}|{payloadData?:never;failureReason:string};
+export async function prepare(ok:boolean):Promise<Ready>{if(ok)return {payloadData:10};return {failureReason:'no'}}
+export function Display({payloadData,failureReason,title}:Ready&{title:string}){return title+(failureReason??payloadData)}
+`
+	);
+	for (const mode of ['shared', 'reflect', 'untracked']) {
+		for (const [i, route] of routes.entries())
+			writeFileSync(
+				route,
+				`
+import {useLoaderData} from 'react-router';
+import {Display,prepare} from './panel.js';
+export function clientLoader(ok:boolean){return prepare(ok)}
+export default function Page(){
+const row=useLoaderData<typeof clientLoader>();
+${i && mode === 'reflect' ? 'return JSON.stringify(row);' : ''}
+return <Display title="x" {...row}/>;
+}
+${i && mode === 'untracked' ? 'export const other=(props:any)=><Display {...props}/>;' : ''}
+`
+			);
+		await compile([view, ...routes, router], cfg, dir, 'remix');
+		const read = (name: string) =>
+			readFileSync(join(dir, 'modules', name + '.js'), 'utf8');
+		const data = (s: string) =>
+			'data:text/javascript;base64,' + Buffer.from(s).toString('base64');
+		const js = read('panel');
+		for (const route of ['east', 'west']) {
+			const body = read(route)
+				.replace(
+					/import .*from ['"]react-router['"];/,
+					'let value;const useLoaderData=()=>value;'
+				)
+				.replace(
+					'./panel.js',
+					data('const React={createElement:(f,p)=>f(p)};' + js)
+				);
+			const mod = await import(
+				data(
+					'const React={createElement:(f,p)=>f(p)};' +
+						body +
+						';export const set=x=>value=x;'
+				)
+			);
+			for (const ok of [true, false]) {
+				const row = await mod.clientLoader(ok);
+				mod.set(row);
+				assert.equal(
+					mod.default(),
+					mode === 'reflect' && route === 'west'
+						? JSON.stringify(row)
+						: ok
+							? 'x10'
+							: 'xno',
+					js
+				);
+				assert.equal(
+					Object.keys(row)[0] ===
+						(ok ? 'payloadData' : 'failureReason'),
+					mode !== 'shared',
+					js
+				);
+			}
+		}
+	}
+});
+test('deferred client loader envelopes and private JSX factory props share emitted keys across lazy imports', async () => {
+	const path = join(dir, 'view.tsx'),
+		child = join(dir, 'lazy-panel.tsx'),
+		helper = join(dir, 'lazy-tool.ts'),
+		types = join(dir, 'router.d.ts'),
+		cfg = join(dir, 'router.json');
+	writeFileSync(
+		cfg,
+		JSON.stringify({
+			compilerOptions: {
+				module: 'preserve',
+				jsx: 'react-jsx',
+				types: [],
+			},
+		})
+	);
+	writeFileSync(
+		types,
+		`
+declare module 'react/jsx-runtime'{export const jsx:any}
+declare module 'react-router'{
+export function useLoaderData<T extends (...args:any[])=>any>():ReturnType<T>;
+export function Await(props:{resolve:Promise<unknown>,children?:any}):any;
+}
+`
+	);
+	writeFileSync(helper, 'export function createTool(){return 8}');
+	writeFileSync(
+		child,
+		`export function Panel({createTool:run}:{createTool:typeof import('./lazy-tool.js').createTool}){return run()}`
+	);
+	for (const mode of ['closed', 'second', 'alternate', 'reflect']) {
+		writeFileSync(
+			path,
+			`
+import {Await,useLoaderData} from 'react-router';
+import {Panel} from './lazy-panel.js';
+async function prepare(){
+const [{createTool}]=await Promise.all([import('./lazy-tool.js')]);
+${mode === 'alternate' ? 'if(Date.now()<0)return {createTool:()=>2};' : ''}
+return {createTool};
+}
+export function clientLoader(){return {preparationTask:prepare()}}
+export default function Page(){
+const {preparationTask}=useLoaderData<typeof clientLoader>();
+${mode === 'second' ? 'void preparationTask.then(row=>JSON.stringify(row));' : ''}
+return <Await resolve={preparationTask}>{(tools:Awaited<typeof preparationTask>)=><Panel {...tools}/>}</Await>
+}
+${mode === 'reflect' ? 'export function extra(){const data=useLoaderData<typeof clientLoader>();return Object.keys(data)}' : ''}
+`
+		);
+		await compile([path, child, helper, types], cfg, dir, 'remix');
+		const read = (name: string) =>
+			readFileSync(join(dir, 'modules', name + '.js'), 'utf8');
+		const data = (s: string) =>
+			'data:text/javascript;base64,' + Buffer.from(s).toString('base64');
+		const body = read('view')
+			.replace('./lazy-tool.js', data(read('lazy-tool')))
+			.replace('./lazy-panel.js', data(read('lazy-panel')))
+			.replace(/^import .*from ["']react.*$/gm, '');
+		const mod = await import(
+			data(
+				'const _jsx=(f,p)=>f(p),Await=p=>p.resolve.then(p.children),useLoaderData=()=>clientLoader();' +
+					body
+			)
+		);
+		assert.equal(await mod.default(), 8, body);
+		const row = mod.clientLoader();
+		const inner = await Object.values(row)[0];
+		if (mode === 'closed') {
+			assert.notEqual(Object.keys(row)[0], 'preparationTask', body);
+			assert.notEqual(
+				Object.keys(inner as object)[0],
+				'createTool',
+				body
+			);
+		} else assert.deepEqual(Object.keys(inner as object), ['createTool']);
+		if (mode === 'reflect')
+			assert.deepEqual(mod.extra(), ['preparationTask']);
+	}
+});
+test('decorated instance helpers survive closed receiver storage and local reassignment', async () => {
+	const file = join(dir, 'instance.ts');
+	for (const mode of [
+		'local',
+		'inspect',
+		'replace',
+		'name',
+		'spread',
+		'alternate',
+		'alias',
+		'mutate',
+	]) {
+		writeFileSync(
+			file,
+			`
+function create(n:number){
+ function check(){return n}
+ return Object.assign(check,{readBounds:(v:number)=>n+v});
+}
+export function run(){
+ const states=[3,4].map(n=>({check:create(n)}));
+ let lookup:ReturnType<typeof create>['readBounds']|undefined;
+ let sum=0;
+ for(const state of states){
+ ${mode === 'mutate' ? 'state.check.readBounds=x=>3+x;' : mode === 'alias' ? 'const alt=state.check;Object.keys(alt);' : mode === 'inspect' ? 'Object.keys(state.check);' : mode === 'replace' ? 'state.check=Object.assign(()=>1,{readBounds:(x:number)=>x});' : mode === 'spread' ? 'Object.keys({...state});' : ''}
+ sum+=state.check();
+ lookup=state.check.readBounds;
+ sum+=lookup?.(2);
+ ${mode === 'name' ? 'return lookup.name;' : ''}
+ lookup=undefined;
+ }
+ return sum
+}
+${mode === 'alternate' ? 'export const exposed=create(3);' : ''}
+`
+		);
+		await compile([file], config, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/instance.js'), 'utf8');
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.equal(
+			mod.run(),
+			mode === 'name'
+				? 'readBounds'
+				: mode === 'replace'
+					? 6
+					: mode === 'mutate'
+						? 17
+						: 18,
+			js
+		);
+		if (mode === 'local') assert.doesNotMatch(js, /readBounds/, js);
+		else assert.match(js, /readBounds/, js);
+	}
+});
+test('guarded memo props isolate unobserved literals from other producers', async () => {
+	const types = join(dir, 'guard-types.d.ts'),
+		file = join(dir, 'guard.tsx'),
+		cfg = join(dir, 'guard.json');
+	writeFileSync(
+		cfg,
+		JSON.stringify({
+			compilerOptions: {
+				module: 'preserve',
+				jsx: 'react-jsx',
+				types: [],
+			},
+		})
+	);
+	writeFileSync(
+		types,
+		"declare module 'react/jsx-runtime'{export const jsx:any;}declare module 'react'{export function memo<T>(fn:(props:T)=>unknown,compare:(a:T,b:T)=>boolean):(props:T)=>unknown;}"
+	);
+	for (const mode of [
+		'local',
+		'json',
+		'compare',
+		'write',
+		'spread',
+		'true',
+		'element',
+	]) {
+		writeFileSync(
+			file,
+			`
+import {memo} from 'react';
+type Row={publicTitle:string;extraDetail:string;internalVersion:number};
+function Show({row,extended=true}:{row:Row;extended?:boolean}){
+ ${mode === 'write' ? 'extended=true;' : ''}
+ ${mode === 'json' ? 'return JSON.stringify(row);' : ''}
+ return row.publicTitle+(extended&&JSON.stringify(row)||'');
+}
+const Item=memo(Show,(a,b)=>a.row===b.row${mode === 'compare' ? '&&JSON.stringify(a.row)===JSON.stringify(b.row)' : ''});
+export function other(row:Row){return <Item row={row}/>;}
+export function render(){
+ ${mode === 'element' ? 'const x=' : 'return '}<Item extended={${mode === 'true'}} row={{publicTitle:'hello',extraDetail:'more',internalVersion:1}} ${mode === 'spread' ? ' {...({extended:true} as {extended?:boolean})}' : ''}/>;
+ ${mode === 'element' ? 'return JSON.stringify(x);' : ''}
+}
+`
+		);
+		await compile([file, types], cfg, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/guard.js'), 'utf8');
+		if (mode === 'local')
+			assert.doesNotMatch(
+				js,
+				/extraDetail: 'more'|internalVersion: 1/,
+				js
+			);
+		else assert.match(js, /extraDetail: 'more'/, js);
+		const code = js.replace(/^import .*from ["']react.*$/gm, '');
+		const mod = await import(
+			'data:text/javascript;base64,' +
+				Buffer.from(
+					'const memo=f=>f,_jsx=(f,p)=>f(p);' + code
+				).toString('base64')
+		);
+		assert.ok(
+			mod
+				.other({
+					publicTitle: 'X',
+					extraDetail: 'Y',
+					internalVersion: 1,
+				})
+				.includes('Y')
+		);
+		if (mode === 'local') assert.equal(mod.render(), 'hello');
+	}
+});
