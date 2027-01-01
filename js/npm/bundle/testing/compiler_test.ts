@@ -387,6 +387,10 @@ test('npm public shorthand, optional lookups and array bindings keep their contr
 		path,
 		`
 function read(item:{internalLabel:string}){return item.internalLabel}
+export function rest(api:{id:string,extra:string}){
+ const {id,...internalLabel}=api;
+ return internalLabel;
+}
 export function run(values:string[], api?:{internalLabel:string}){
  const [internalLabel]=values;
  const wire={internalLabel};
@@ -401,6 +405,9 @@ export function run(values:string[], api?:{internalLabel:string}){
 	const mod = await import(
 		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
 	);
+	assert.deepEqual(mod.rest({ id: 'skip', extra: 'keep' }), {
+		extra: 'keep',
+	});
 	assert.deepEqual(mod.run(['wire'], { internalLabel: 'outside' }), [
 		'inside',
 		'outside',

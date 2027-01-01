@@ -738,8 +738,10 @@ function annotate(
 				} else if (isPropertyAssignment(p) && p.name === statement) {
 					edit = [start, statement.end, key];
 				} else if (
-					isShorthandPropertyAssignment(p) ||
+					(isShorthandPropertyAssignment(p) &&
+						p.name === statement) ||
 					(isBindingElement(p) &&
+						!p.dotDotDotToken &&
 						isObjectBindingPattern(p.parent) &&
 						!p.propertyName &&
 						p.name === statement)
@@ -1155,11 +1157,12 @@ export async function compile(
 			layer.set(file, text);
 			changes.set(file, edits);
 		}
-		// Bind these identities once across independently compiled routes.
-		// They are private, so they must never enter the public extern set.
+		// Quoted API uses keep their spelling independently of closed
+		// records. Keep an extern whenever a use could not be quoted.
 		if (boundary)
 			for (const key of boundary.eligible)
 				if (!boundary.blocked.has(key)) properties?.delete(key);
+		// Only Remix needs identities shared by independently compiled routes.
 		const slots = new Set(
 			boundary
 				? []
