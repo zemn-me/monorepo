@@ -1976,23 +1976,32 @@ test('forwarded callbacks accept exact local implementations and retain external
 	writeFileSync(
 		path,
 		`
-	interface Reading { internalMeasurement:number }
+	interface Reading { variant:"reading"; internalMeasurement:number }
+	interface Alarm { variant:"alarm"; alarmThreshold:number }
+	type Sample = Reading | Alarm;
+	function report(sink:(row:Sample)=>number, flag:boolean){
+		const sample:Sample=flag?{variant:"reading",internalMeasurement:8}:{variant:"alarm",alarmThreshold:11};
+		return sink(sample);
+	}
+	function readSample(row:Sample){
+		return row.variant==="alarm"?row.alarmThreshold:row.internalMeasurement;
+	}
 	interface Published { reportedMeasurement:number }
-	function deliver(sink:(row:Reading)=>number){const r:Reading={internalMeasurement:7}; return sink(r)}
+	function deliver(sink:(row:Reading)=>number){const r:Reading={variant:"reading",internalMeasurement:7}; return sink(r)}
 	function publish(sink:(row:Published)=>string){const r:Published={reportedMeasurement:9}; return sink(r)}
 	function consumer(row:Reading){return row.internalMeasurement}
 	function sender(row:Published){return JSON.stringify(row)}
 	const panel={consumer,sender};
-	export const result=[deliver(panel.consumer),publish(panel.sender)];
+	export const result=[deliver(panel.consumer),publish(panel.sender),report(readSample,false)];
 	`
 	);
 	await compile([path], config, dir, 'remix');
 	const js = readFileSync(join(dir, 'modules/callback-input.js'), 'utf8');
-	assert.doesNotMatch(js, /\.internalMeasurement/);
+	assert.doesNotMatch(js, /\.(internalMeasurement|alarmThreshold)/);
 	const mod = await import(
 		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
 	);
-	assert.deepEqual(mod.result, [7, '{"reportedMeasurement":9}']);
+	assert.deepEqual(mod.result, [7, '{"reportedMeasurement":9}', 11]);
 });
 
 test('mapped extension rows adopt the declared array result through the callback', async () => {
@@ -2084,4 +2093,33 @@ test('trailing spreads reserve every local producer key including optional overr
 		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
 	);
 	assert.deepEqual(mod.result, [[['first', 3, 0]], 'replaced']);
+});
+
+test('a projected array argument preserves independent fields on the wider input', async () => {
+	const model = join(dir, 'model.ts');
+	const view = join(dir, 'view.ts');
+	writeFileSync(
+		model,
+		`
+export function rows() {
+  const items: {description:string; durationMinutes:number}[] = [];
+  items.push({description:"shared",durationMinutes:42});
+  return items;
+}
+export function read(items:{description:string}[]) {return items[0]?.description;}`
+	);
+	writeFileSync(
+		view,
+		`
+import {read,rows} from './model.js';
+const list=rows();
+export const result=[read(list),list[0]?.durationMinutes];`
+	);
+	await compile([model, view], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/model.js'), 'utf8');
+	assert.doesNotMatch(js, /durationMinutes:/);
+	assert.doesNotMatch(
+		readFileSync(join(dir, 'modules/view.js'), 'utf8'),
+		/\.durationMinutes\b/
+	);
 });

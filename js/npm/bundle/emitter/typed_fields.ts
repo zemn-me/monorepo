@@ -144,6 +144,15 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 		const ds = checker.getSymbolAtLocation(node)?.declarations;
 		return ds?.length === 1 ? ds[0]?.resolve() : undefined;
 	}
+	// A union can hide a callable constituent even when the union
+	// itself has no common call signature (React treats it as an updater).
+	function recordInput(t: Type): boolean {
+		if (t.isUnionType()) return t.getTypes().every(recordInput);
+		return (
+			(isObjectType(t) || t.isIntersectionType()) &&
+			!checker.getSignaturesOfType(t, SignatureKind.Call).length
+		);
+	}
 	const consumers = new Map<Node, Type | undefined>();
 	function callbackInput(decl: Node | undefined): Type | undefined {
 		if (
@@ -1334,11 +1343,9 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 					const state = callbackInput(decl);
 					if (
 						state &&
-						isObjectType(state) &&
 						state ===
 							checker.getTypeAtLocation(node.arguments[0]!) &&
-						!checker.getSignaturesOfType(state, SignatureKind.Call)
-							.length
+						recordInput(state)
 					) {
 						node.forEachChild(references);
 						return;
@@ -1688,15 +1695,42 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 		rejectArguments(nodes: Expression[]) {
 			let changed = false;
 			for (const node of nodes) {
-				const type = checker.getContextualType(node);
-				if (!type) continue;
+				const context = checker.getContextualType(node);
+				if (!context) continue;
+				let target: Type = context;
+				let actual = checker.getTypeAtLocation(node);
+				// An array argument can be a projection of a wider row.
+				// Roll back only the keys whose two spellings disagree,
+				// leaving sibling fields and other imported models intact.
+				const seen = new Set<Type>();
+				while (
+					target.isTypeReference() &&
+					actual.isTypeReference() &&
+					checker.isArrayType(target) &&
+					checker.isArrayType(actual) &&
+					!seen.has(target)
+				) {
+					seen.add(target);
+					const row: Type | undefined =
+						checker.getTypeArguments(target)[0];
+					const input = checker.getTypeArguments(actual)[0];
+					if (!row || !input) break;
+					target = row;
+					actual = input;
+				}
 				for (const p of checker.getPropertiesOfType(
-					checker.getNonNullableType(type)
+					checker.getNonNullableType(target)
 				)) {
 					const field = identify(p);
-					if (!field?.short) continue;
-					field.short = undefined;
-					changed = true;
+					const source = seen.size
+						? property(actual, p.name)
+						: undefined;
+					if (source?.short === field?.short) continue;
+					for (const f of [source, field]) {
+						if (!f?.short) continue;
+						f.short = undefined;
+						changed = true;
+					}
 				}
 			}
 			if (changed) rebuild();
