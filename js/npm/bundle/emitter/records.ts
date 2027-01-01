@@ -1440,6 +1440,7 @@ export function recordNames(
 			uses.set(call, row);
 	}
 	const assigned = new Set<Key>();
+	const replacements = new Map<Key, Node>();
 	// Map.size can grow here: each step follows one strictly enclosing
 	// access (box.item.value). These projections must exist before
 	// assignments, call arguments and returns consume their values.
@@ -1473,6 +1474,7 @@ export function recordNames(
 			) {
 				const field = member(container, key.text);
 				assigned.add(key);
+				replacements.set(key, assignment.right);
 				container.root.reads.push(key);
 				inputs.push([field, assignment.right]);
 				if (assignment.parent.kind !== SyntaxKind.ExpressionStatement)
@@ -1694,11 +1696,6 @@ export function recordNames(
 				? !escapes(body) && found
 				: closed(body);
 		}
-		if (
-			isPropertyAccessExpression(value) &&
-			writtenKeys.has(value.name.text)
-		)
-			return false;
 		const symbol = isShorthandPropertyAssignment(prop)
 			? checker.getShorthandAssignmentValueSymbol(prop)
 			: isIdentifier(value) || isPropertyAccessExpression(value)
@@ -1707,6 +1704,24 @@ export function recordNames(
 		const ds = symbol?.declarations;
 		const body = ds?.length === 1 && ds[0]?.resolve();
 		if (!body || !sources.includes(body.getSourceFile())) return false;
+		if (
+			isPropertyAccessExpression(value) &&
+			writtenKeys.has(value.name.text)
+		) {
+			// A write to the destination need not mutate the method that was
+			// copied. Prove the source is closed and has this sole producer.
+			const source = uses.get(unwrap(value.expression))?.root;
+			if (
+				!source ||
+				source.open ||
+				source.objects.length !== 1 ||
+				source.objects[0] !== body.parent ||
+				source.reads.some(
+					n => assigned.has(n) && n.text === value.name.text
+				)
+			)
+				return false;
+		}
 		if (
 			isShorthandPropertyAssignment(body) &&
 			isObjectLiteralExpression(body.parent)
@@ -1729,6 +1744,14 @@ export function recordNames(
 			!inspectsReceiver(body)
 		);
 	}
+	function placeholder(n: Node) {
+		return (
+			n.kind === SyntaxKind.NullKeyword ||
+			(isIdentifier(n) &&
+				n.text === 'undefined' &&
+				!!(checker.getTypeAtLocation(n).flags & TypeFlags.Undefined))
+		);
+	}
 	function independent(obj: ObjectLiteralExpression, key: string) {
 		for (const prop of obj.properties) {
 			if (
@@ -1742,6 +1765,8 @@ export function recordNames(
 			const value = isPropertyAssignment(prop)
 				? unwrap(prop.initializer)
 				: prop.name;
+			if (isPropertyAssignment(prop) && placeholder(value))
+				return undefined;
 			if (isArrowFunction(value)) return true;
 			if (isFunctionExpression(value)) return !inspectsReceiver(value);
 			if (isIdentifier(value)) {
@@ -1888,10 +1913,19 @@ export function recordNames(
 					const implementations = root.objects.map(obj =>
 						independent(obj, key.text)
 					);
+					// Nullish slots can suppress a call, but cannot observe this.
+					// Every other write must satisfy the same rule as an initializer.
+					for (const write of root.reads) {
+						if (!assigned.has(write) || write.text !== key.text)
+							continue;
+						const rhs = replacements.get(write);
+						const value = rhs && unwrap(rhs);
+						if (value && placeholder(value)) continue;
+						implementations.push(
+							!!value && forwardedMethod(write, value)
+						);
+					}
 					if (
-						root.reads.some(
-							n => assigned.has(n) && n.text === key.text
-						) ||
 						!implementations.includes(true) ||
 						implementations.includes(false) ||
 						key.text in Object.prototype

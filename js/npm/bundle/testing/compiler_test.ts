@@ -2856,3 +2856,38 @@ test('factory functions decorated with Object.assign keep the receiver of the ca
 		'{"shadowCount":5}',
 	]);
 });
+
+test('late callback writes check every assigned receiver and allow nullish resets', async () => {
+	const path = join(dir, 'late.ts');
+	writeFileSync(
+		path,
+		`
+ function make(){return {refresh(){return 6}}}
+ const source=make();
+ const row={refresh:undefined as (()=>number)|undefined, internalCount:2};
+ row.refresh=source.refresh;
+ const value=row.refresh?.()+row.internalCount;
+ row.refresh=undefined;
+ const other={refresh:null as null|(()=>string), publicCount:7};
+ other.refresh=()=>'initial';
+ other.refresh=function(){return JSON.stringify(this)};
+ const exposed={refresh:undefined as undefined|(()=>string), externalCount:9};
+ const mutable={refresh(){return 'changed'}};
+ mutable.refresh=function(){return JSON.stringify(this)};
+ exposed.refresh=mutable.refresh;
+ export const result=[value,row.refresh,other.refresh(),exposed.refresh()];
+ `
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/late.js'), 'utf8');
+	assert.doesNotMatch(js, /internalCount/);
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.deepEqual(mod.result, [
+		8,
+		undefined,
+		'{"publicCount":7}',
+		'{"externalCount":9}',
+	]);
+});
