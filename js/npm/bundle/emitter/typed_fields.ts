@@ -317,6 +317,18 @@ export function typedFields(
 	}
 	const components = new Set<Identifier>();
 	function declare(shape: Node): void {
+		// Resolve generic calls before asking TS7 for contextual types inside
+		// their callbacks. Querying an evolving array at its initializer
+		// first can cache any[] for the entire call, even though every
+		// return path has a concrete element type.
+		if (
+			isCallExpression(shape) &&
+			shape.arguments.some(
+				a => isArrowFunction(a) || isFunctionExpression(a)
+			)
+		)
+			checker.getTypeAtLocation(shape);
+
 		if (
 			isFunctionDeclaration(shape) &&
 			shape.name &&
@@ -1636,6 +1648,12 @@ export function typedFields(
 						})
 					)
 						continue;
+					if (
+						reexport &&
+						symbol.name === 'handle' &&
+						handleExports.has(exported)
+					)
+						continue;
 					const type = checker.getTypeOfSymbol(exported);
 					protect(type, true);
 					for (const sig of checker.getSignaturesOfType(
@@ -1723,6 +1741,7 @@ export function typedFields(
 		}
 		if (
 			isAsExpression(node) &&
+			!handleViews.has(node) &&
 			!(
 				isTypeReferenceNode(node.type) &&
 				isIdentifier(node.type.typeName) &&
@@ -2071,6 +2090,206 @@ export function typedFields(
 			}
 		}
 	}
+	// React Router forwards each module's handle unchanged to useMatches.
+	// Reconstruct this edge only when the imported hook, the matches array,
+	// and the mapped handle all have a single verified consumer contract.
+	const handleViews = new Set<Node>();
+	const handleExports = new Set<TsSymbol>();
+	function routeHandleFlow() {
+		const hooks = new Set<Node>();
+		const router = /^(react-router|react-router-dom|@remix-run\/react)$/;
+		// Dynamic imports, namespaces and forwarded router APIs can
+		// introduce additional consumers outside our named bindings.
+		if (
+			boundaries.some(
+				path => isStringLiteral(path) && router.test(path.text)
+			)
+		)
+			return;
+		for (const src of sources)
+			for (const stmt of src.statements) {
+				if (
+					!isImportDeclaration(stmt) ||
+					!isStringLiteral(stmt.moduleSpecifier) ||
+					!router.test(stmt.moduleSpecifier.text)
+				)
+					continue;
+				const list = stmt.importClause?.namedBindings;
+				if (!list || !isNamedImports(list) || stmt.importClause?.name)
+					return;
+				for (const spec of list.elements) {
+					if (spec.isTypeOnly) continue;
+					const name = (spec.propertyName ?? spec.name).text;
+					// Meta calls route meta functions with every match, including
+					// its handle. Raw router contexts expose the same records.
+					if (
+						name === 'Meta' ||
+						name.startsWith('UNSAFE_') ||
+						name === 'useRoute' ||
+						name === 'matchRoutes'
+					)
+						return;
+					if (name === 'useMatches') hooks.add(spec);
+				}
+			}
+		if (!hooks.size) return;
+		const views = new Set<Node>();
+		let view: Type | undefined;
+		function calls(id: Identifier) {
+			const call = id.parent;
+			if (
+				!isCallExpression(call) ||
+				call.expression !== id ||
+				call.arguments.length
+			)
+				return false;
+			const decl = call.parent;
+			if (
+				!isVariableDeclaration(decl) ||
+				!isIdentifier(decl.name) ||
+				decl.initializer !== call ||
+				!(decl.parent.flags & NodeFlags.Const) ||
+				decl.parent.parent.parent.kind !== SyntaxKind.Block
+			)
+				return false;
+			const binding = decl.name;
+			let count = 0;
+			function invalid(n: Node): boolean {
+				if (
+					isIdentifier(n) &&
+					n !== binding &&
+					n.text === binding.text
+				) {
+					if (isShorthandPropertyAssignment(n.parent)) return true;
+					if (single(n) === decl) {
+						const access = n.parent;
+						if (
+							!isPropertyAccessExpression(access) ||
+							access.expression !== n ||
+							access.name.text !== 'map'
+						)
+							return true;
+						const map = access.parent;
+						if (
+							!isCallExpression(map) ||
+							map.expression !== access ||
+							map.arguments.length !== 1
+						)
+							return true;
+						const fn = map.arguments[0]!;
+						if (
+							!isArrowFunction(fn) ||
+							fn.parameters.length !== 1 ||
+							fn.modifiers?.length
+						)
+							return true;
+						const row = fn.parameters[0]!;
+						if (
+							!isIdentifier(row.name) ||
+							row.initializer ||
+							row.dotDotDotToken ||
+							!isAsExpression(fn.body)
+						)
+							return true;
+						let value = fn.body.expression;
+						while (isParenthesizedExpression(value))
+							value = value.expression;
+						if (
+							isBinaryExpression(value) &&
+							value.operatorToken.kind ===
+								SyntaxKind.QuestionQuestionToken &&
+							isObjectLiteralExpression(value.right) &&
+							!value.right.properties.length
+						)
+							value = value.left;
+						if (
+							!isPropertyAccessExpression(value) ||
+							value.name.text !== 'handle' ||
+							!isIdentifier(value.expression) ||
+							single(value.expression) !== row
+						)
+							return true;
+						const t = checker.getTypeAtLocation(fn.body);
+						if (!owners.has(t) || (view && view !== t)) return true;
+						view = t;
+						views.add(fn.body);
+						count++;
+					}
+				}
+				return !!n.forEachChild(c => invalid(c) || undefined);
+			}
+			return !invalid(decl.parent.parent.parent) && count > 0;
+		}
+		for (const hook of hooks) {
+			if (!isImportSpecifier(hook)) return;
+			for (const id of refs.get(hook.name.text) ?? []) {
+				if (
+					id.parent === hook ||
+					id.getSourceFile() !== hook.getSourceFile()
+				)
+					continue;
+				if (
+					isShorthandPropertyAssignment(id.parent) ||
+					id.parent.kind === SyntaxKind.ExportSpecifier
+				)
+					return;
+				if (single(id) === hook && !calls(id)) return;
+			}
+		}
+		if (!view) return;
+		const exports = new Set<TsSymbol>();
+		for (const src of sources) {
+			const mod = checker.getSymbolAtLocation(src);
+			if (!mod) continue;
+			for (const symbol of checker.getExportsOfModule(mod)) {
+				if (symbol.name !== 'handle') continue;
+				const target =
+					symbol.flags & SymbolFlags.Alias
+						? checker.getAliasedSymbol(symbol)
+						: symbol;
+				const actual = checker.getTypeOfSymbol(target);
+				if (
+					!isObjectType(actual) ||
+					!checker.isTypeAssignableTo(actual, view) ||
+					checker.getIndexInfosOfType(actual).length
+				)
+					return;
+				for (const prop of checker.getPropertiesOfType(actual)) {
+					if (
+						!prop.declarations?.length ||
+						!prop.declarations.every(d => {
+							const n = d.resolve();
+							return (
+								n &&
+								local.has(n.getSourceFile()) &&
+								(isPropertyAssignment(n) ||
+									isShorthandPropertyAssignment(n))
+							);
+						})
+					)
+						return;
+				}
+				exports.add(target);
+			}
+		}
+		if (!exports.size) return;
+		for (const symbol of exports) {
+			const actual = checker.getTypeOfSymbol(symbol);
+			adopt(actual, view);
+			for (const prop of checker.getPropertiesOfType(view)) {
+				const input = checker.getPropertyOfType(actual, prop.name);
+				if (!input) continue;
+				const target = checker.getNonNullableType(
+					checker.getTypeOfSymbol(prop)
+				);
+				if (owners.has(target))
+					adopt(checker.getTypeOfSymbol(input), target);
+			}
+			handleExports.add(symbol);
+		}
+		for (const v of views) handleViews.add(v);
+	}
+	routeHandleFlow();
 	// Map iteration visits newly linked declarations. Every waiting
 	// list is consumed at most once, including on recursive type graphs.
 	for (const site of declarations.keys()) {

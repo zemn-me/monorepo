@@ -3026,34 +3026,41 @@ test('destructured lazy calls link named callbacks unless the module namespace e
  export function read(row:{wireLabel:string}){return row.wireLabel}
  `
 	);
-	writeFileSync(
-		site,
-		`
+	for (const imports of [
+		"const {transform:apply}=await import('./lazy-handler.js'); const {read}=await import('./lazy-public.js');",
+		"const [{read},,{transform:apply}]=await Promise.all([import('./lazy-public.js'),42,import('./lazy-handler.js')]);",
+	]) {
+		writeFileSync(
+			site,
+			`
  function next(row:{privateCount:number}){return {resultCount:row.privateCount+1}}
  export async function run(){
-   const {transform:apply}=await import('./lazy-handler.js');
-   const {read}=await import('./lazy-public.js');
+   ${imports}
    return [apply({privateCount:3},next).resultCount,read({wireLabel:'ok'})];
  }
  export const load=()=>import('./lazy-public.js');
  `
-	);
-	await compile([site, helper, other], config, dir, 'remix');
-	const entry = join(dir, 'modules/lazy-call.js');
-	const js = readFileSync(entry, 'utf8');
-	assert.doesNotMatch(js, /\.privateCount|\.resultCount/);
-	const bundle = await build({
-		entryPoints: [entry],
-		bundle: true,
-		write: false,
-		format: 'esm',
-	});
-	const mod = await import(
-		'data:text/javascript;base64,' +
-			Buffer.from(bundle.outputFiles[0]!.text).toString('base64')
-	);
-	assert.deepEqual(await mod.run(), [4, 'ok']);
-	assert.equal((await mod.load()).read({ wireLabel: 'outside' }), 'outside');
+		);
+		await compile([site, helper, other], config, dir, 'remix');
+		const entry = join(dir, 'modules/lazy-call.js');
+		const js = readFileSync(entry, 'utf8');
+		assert.doesNotMatch(js, /\.privateCount|\.resultCount/);
+		const bundle = await build({
+			entryPoints: [entry],
+			bundle: true,
+			write: false,
+			format: 'esm',
+		});
+		const mod = await import(
+			'data:text/javascript;base64,' +
+				Buffer.from(bundle.outputFiles[0]!.text).toString('base64')
+		);
+		assert.deepEqual(await mod.run(), [4, 'ok']);
+		assert.equal(
+			(await mod.load()).read({ wireLabel: 'outside' }),
+			'outside'
+		);
+	}
 });
 
 test('unary numeric operators read the field while coercion can still observe its value', async () => {
@@ -3869,4 +3876,115 @@ test('a spread override in a growing array updates the same field as the declare
 	);
 	assert.deepEqual(mod.result, [3, 4, 4]);
 	assert.doesNotMatch(js, /\.pageCount\b/);
+});
+
+test('route handles share their mapped match layout only when all readers agree', async () => {
+	const path = join(dir, 'router.ts'),
+		route = join(dir, 'route.ts'),
+		router = join(dir, 'react-router.d.ts');
+	writeFileSync(
+		router,
+		`declare module 'react-router'{export function useMatches():Array<{handle:unknown}>;export function Meta():void}`
+	);
+	writeFileSync(
+		route,
+		`export const handle={featureConfig:{windowSize:42}};`
+	);
+	for (const exposed of [
+		'',
+		'JSON.stringify(list);',
+		'JSON.stringify(read());',
+		'void import("react-router");',
+		'Renderer();',
+	]) {
+		writeFileSync(
+			path,
+			`
+ import {useMatches as read${exposed === 'Renderer();' ? ',Meta as Renderer' : ''}} from 'react-router';
+ interface Feature {windowSize:number}
+ interface Config {featureConfig?:Feature}
+ export function render(){
+ const list=read();
+ ${exposed}
+ const configs=list.map(row=>(row.handle??{}) as Config);
+ return configs[0]?.featureConfig?.windowSize;
+ }
+ `
+		);
+		await compile([router, path, route], config, dir, 'remix');
+		const producer = readFileSync(join(dir, 'modules/route.js'), 'utf8');
+		const consumer = readFileSync(join(dir, 'modules/router.js'), 'utf8');
+		if (exposed) assert.match(producer, /featureConfig:/);
+		else assert.doesNotMatch(producer, /featureConfig:|windowSize:/);
+		const js =
+			producer +
+			consumer.replace(
+				/import[^;]+from ['"]react-router['"];/,
+				'const read=()=>[{handle}],Renderer=()=>{};'
+			);
+		if (exposed.includes('import(')) continue;
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.equal(mod.render(), 42);
+	}
+});
+
+test('recover concrete rows across generic callbacks without trusting erased input', async () => {
+	const path = join(dir, 'row-inference.ts');
+	const strict = join(dir, 'strict-rows.json');
+	writeFileSync(
+		strict,
+		JSON.stringify({
+			compilerOptions: { module: 'preserve', strict: true, types: [] },
+		})
+	);
+	for (const external of [false, true]) {
+		const source = `
+ interface Row {longValue:number}
+ function collect<T>(rows:T[], run:(xs:T[])=>number){return run(rows)}
+ function count(xs:Row[]){return xs.reduce((a,x)=>a+x.longValue,0)}
+ const rows=[1,2].map(value=>({longValue:value}));
+ const values=rows.flatMap(row=>{
+ if(row.longValue===1)return [row];
+ const result=[];
+ for(let i=0;i<2;i++)result.push(${external ? 'JSON.parse(\'{"longValue":9}\')' : '{...row,longValue:row.longValue+i}'});
+ return result;
+ }); export const answer=collect(values, group=>count(group));
+ `;
+		writeFileSync(path, source);
+		await compile([path], strict, dir, 'remix');
+		const file = join(dir, 'modules/row-inference.js');
+		const js = readFileSync(file, 'utf8');
+		if (external) assert.match(js, /\.longValue/);
+		else {
+			assert.doesNotMatch(js, /longValue/);
+			assert.match(js, /@param \{!Array<\{\w+: number\}>\} group/);
+		}
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.equal(mod.answer, external ? 19 : 6);
+		await SourceMapConsumer.with(
+			readFileSync(file + '.map', 'utf8'),
+			null,
+			c => {
+				const [name] = c.sources;
+				assert.equal(c.sourceContentFor(name!), source);
+				const prefix = js
+					.slice(0, js.lastIndexOf('answer'))
+					.split('\n');
+				const loc = c.originalPositionFor({
+					line: prefix.length,
+					column: prefix.at(-1)!.length,
+				});
+				assert.equal(
+					source
+						.split('\n')
+						[loc.line! - 1]!.slice(loc.column!, loc.column! + 6),
+					'answer'
+				);
+			}
+		);
+	}
 });
