@@ -3445,3 +3445,32 @@ test('direct method calls link shorthand implementations and retain opaque dispa
 	);
 	assert.deepEqual(mod.values, [6, '{"wireValue":5}', 8, 8]);
 });
+
+test('Array.from maps local results independently from array-like and iterable inputs', async () => {
+	const path = join(dir, 'from-mapped.ts');
+	writeFileSync(
+		path,
+		`
+ const made=Array.from({length:2},(_,i)=>({computedValue:10+i}));
+ const values=Array.from(made, row=>({mappedValue:row.computedValue*2}));
+ const foreign:Iterable<{wireValue:number}>=JSON.parse('[{"wireValue":7}]');
+ const projected=Array.from(foreign,row=>({projectedValue:row.wireValue}));
+ const saved=Array.from({length:1},()=>({publicValue:6}));
+ const fake={from(_:unknown,map:(i:number)=>unknown){return JSON.stringify(map(0))}};
+ export const results=[values[1]!.mappedValue,projected[0]!.projectedValue,JSON.stringify(saved),fake.from([],()=>({visibleValue:4}))];
+ `
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/from-mapped.js'), 'utf8');
+	assert.doesNotMatch(js, /computedValue|mappedValue|projectedValue/);
+	assert.match(js, /\.wireValue/);
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.deepEqual(mod.results, [
+		22,
+		7,
+		'[{"publicValue":6}]',
+		'{"visibleValue":4}',
+	]);
+});

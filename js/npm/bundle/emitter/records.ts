@@ -921,15 +921,27 @@ export function recordNames(
 				collection(expression);
 				collection(callback);
 			}
-			// Array.from without a mapping function copies references.
+			// Array.from either copies references or supplies a row and
+			// index to its mapper. An iterable can have unknown producers
+			// even when the mapped result is a closed local literal.
 			if (
 				callback &&
-				node.arguments.length === 1 &&
 				name.text === 'from' &&
-				intrinsic(node, /^ArrayConstructor$/) &&
-				isArray(callback)
+				!node.arguments.some(isSpreadElement) &&
+				intrinsic(node, /^ArrayConstructor$/)
 			) {
-				element(slot(node)).join(element(collection(callback)));
+				const mapper = node.arguments[1];
+				if (!mapper && isArray(callback))
+					element(slot(node)).join(element(collection(callback)));
+				else if (
+					mapper &&
+					(isArrowFunction(mapper) ||
+						(isFunctionExpression(mapper) && !mapper.name) ||
+						isIdentifier(mapper))
+				) {
+					methods.set(node, mapper);
+					callbacks.add(mapper);
+				}
 			}
 			if (
 				name.text === 'concat' &&
@@ -1690,9 +1702,14 @@ export function recordNames(
 		);
 		if (!fn) continue;
 		const method = call.expression.name.text;
-		const array = collection(call.expression.expression);
-		const row = element(array);
-		if (method === 'reduce' || method === 'reduceRight') {
+		const source =
+			method === 'from' ? call.arguments[0]! : call.expression.expression;
+		const array =
+			method !== 'from' || isArray(source)
+				? collection(source)
+				: undefined;
+		const row = array && element(array);
+		if (array && row && (method === 'reduce' || method === 'reduceRight')) {
 			// Every return feeds the next accumulator. With no seed,
 			// even a one-element input can be the entire result.
 			const seed = call.arguments[1];
@@ -1705,8 +1722,10 @@ export function recordNames(
 			continue;
 		}
 		for (const [i, param] of fn.params.entries()) {
-			if (i === 0 || (method === 'sort' && i === 1)) param.join(row);
-			else if (i === 2 && method !== 'sort') param.join(array);
+			if (row && (i === 0 || (method === 'sort' && i === 1)))
+				param.join(row);
+			else if (array && i === 2 && method !== 'sort' && method !== 'from')
+				param.join(array);
 			else param.root.open = true;
 		}
 		if (call.parent.kind === SyntaxKind.ExpressionStatement) continue;
@@ -1730,13 +1749,13 @@ export function recordNames(
 				uses.set(call, fn.result);
 				element(fn.result).join(fn.result);
 			}
-		} else if (method === 'map') {
+		} else if (method === 'map' || method === 'from') {
 			const result = new Group();
 			element(result).join(fn.result);
 			uses.set(call, result);
-		} else if (method === 'filter' || method === 'sort')
+		} else if (array && (method === 'filter' || method === 'sort'))
 			uses.set(call, array);
-		else if (method === 'find' || method === 'findLast')
+		else if (row && (method === 'find' || method === 'findLast'))
 			uses.set(call, row);
 	}
 	// Bound the runtime alternatives from their producers. A string
