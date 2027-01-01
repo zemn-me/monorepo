@@ -2918,3 +2918,51 @@ test('conditional callbacks prove both branches, including nullable factories', 
 		[3, '{"visibleCount":4}'],
 	]);
 });
+
+test('named re-exports expose their target without exposing sibling helpers', async () => {
+	const helper = join(dir, 'helpers.ts'),
+		other = join(dir, 'namespace.ts'),
+		site = join(dir, 'barrel-site.ts');
+	writeFileSync(
+		helper,
+		`
+ export function internal(row:{localLabel:string}) {return row.localLabel}
+ export function shared(row:{sharedLabel:string}) {return row.sharedLabel}
+ `
+	);
+	writeFileSync(
+		other,
+		`
+ export function member(row:{namespaceLabel:string}) {return row.namespaceLabel}
+ `
+	);
+	writeFileSync(
+		site,
+		`
+ import { internal, shared } from './helpers.js';
+ import { member } from './namespace.js';
+ export { shared as external } from './helpers.js';
+ export * as tools from './namespace.js';
+ export const result=[internal({localLabel:'a'}),shared({sharedLabel:'b'}),member({namespaceLabel:'c'})];
+ `
+	);
+	await compile([site, helper, other], config, dir, 'remix');
+	const entry = join(dir, 'modules/barrel-site.js');
+	assert.doesNotMatch(readFileSync(entry, 'utf8'), /localLabel/);
+	const bundle = await build({
+		entryPoints: [entry],
+		bundle: true,
+		write: false,
+		format: 'esm',
+	});
+	const mod = await import(
+		'data:text/javascript;base64,' +
+			Buffer.from(bundle.outputFiles[0]!.text).toString('base64')
+	);
+	assert.deepEqual(mod.result, ['a', 'b', 'c']);
+	assert.equal(mod.external({ sharedLabel: 'public' }), 'public');
+	assert.equal(
+		mod.tools.member({ namespaceLabel: 'namespace' }),
+		'namespace'
+	);
+});

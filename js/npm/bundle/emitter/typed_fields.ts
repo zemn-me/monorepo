@@ -1543,24 +1543,49 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 	}
 	function references(node: Node): void {
 		if (isForOfStatement(node)) keyLoop(node);
-		// Dynamic import gives the caller the whole namespace. Preserve
-		// the record layouts used by the exposed entry points, even if
-		// the same module also has statically resolved callers.
-		if (
+		// Preserve signatures reachable through a module boundary, even
+		// when other callers of the same function are statically resolved.
+		const reexport =
+			isExportDeclaration(node) && !node.isTypeOnly ? node : undefined;
+		const path =
 			isCallExpression(node) &&
 			node.expression.kind === SyntaxKind.ImportKeyword
-		) {
-			const path = node.arguments[0];
+				? node.arguments[0]
+				: undefined;
+		if (reexport || path) {
+			const clause = reexport?.exportClause;
+			const selected =
+				clause?.kind === SyntaxKind.NamedExports
+					? new Set(
+							clause.elements
+								.filter(e => !e.isTypeOnly)
+								.map(e => e.name.text)
+						)
+					: undefined;
+			const target = selected
+				? node.getSourceFile()
+				: (reexport?.moduleSpecifier ?? path);
 			const module =
-				path &&
-				isStringLiteral(path) &&
-				checker.getSymbolAtLocation(path);
+				target &&
+				(selected || isStringLiteral(target)) &&
+				checker.getSymbolAtLocation(target);
 			if (module)
 				for (const symbol of checker.getExportsOfModule(module)) {
+					if (selected && !selected.has(symbol.name)) continue;
+					if (reexport && !clause && symbol.name === 'default')
+						continue;
 					const exported =
 						symbol.flags & SymbolFlags.Alias
 							? checker.getAliasedSymbol(symbol)
 							: symbol;
+					if (
+						reexport &&
+						!exported.declarations?.some(d => {
+							const source = d.resolve()?.getSourceFile();
+							return source && local.has(source);
+						})
+					)
+						continue;
 					const type = checker.getTypeOfSymbol(exported);
 					protect(type, true);
 					for (const sig of checker.getSignaturesOfType(

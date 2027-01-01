@@ -650,7 +650,14 @@ export function recordNames(
 			node.kind === SyntaxKind.ImportEqualsDeclaration
 		)
 			indirect = true;
-		if (isExportDeclaration(node)) boundary(node.moduleSpecifier);
+		// Named re-exports are resolved individually by getExportsOfModule
+		// below. Only a namespace or star can expose the entire module.
+		if (
+			isExportDeclaration(node) &&
+			!node.isTypeOnly &&
+			node.exportClause?.kind !== SyntaxKind.NamedExports
+		)
+			boundary(node.moduleSpecifier);
 		if (isCallExpression(node)) {
 			if (
 				node.expression.kind === SyntaxKind.ImportKeyword ||
