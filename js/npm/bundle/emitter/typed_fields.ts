@@ -1790,6 +1790,7 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 		node.forEachChild(references);
 	}
 	for (const src of sources) src.forEachChild(definitions);
+	const tracedArrays = new Map<Type, Set<Node>>();
 	for (const lookup of lookups) {
 		const context = checker.getContextualType(lookup);
 		if (!context) continue;
@@ -1804,29 +1805,59 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 		if (!checker.isArrayType(target) || !target.isTypeReference()) continue;
 		const [row] = checker.getTypeArguments(target);
 		if (!row) continue;
-		let source: Node = lookup;
-		while (
-			isCallExpression(source) &&
-			isPropertyAccessExpression(source.expression) &&
-			/^(sort|reverse|slice|filter|toSorted|toReversed)$/.test(
-				source.expression.name.text
-			) &&
-			checker.isArrayType(
-				checker.getTypeAtLocation(source.expression.expression)
-			)
-		)
-			source = source.expression.expression;
-		if (isArrayLiteralExpression(source))
-			for (const item of source.elements) {
-				if (isSpreadElement(item))
-					adopt(checker.getTypeAtLocation(item.expression), target);
-				else if (
-					isObjectLiteralExpression(item) ||
-					isIdentifier(item) ||
-					isPropertyAccessExpression(item)
+		const producers = new Set<Node>([lookup]);
+		let traced = tracedArrays.get(target);
+		if (!traced) tracedArrays.set(target, (traced = new Set()));
+		// Conditional inference can keep only the declared branch when
+		// a fresh literal also satisfies that declaration. Visit the
+		// initializer even when the inferred type already equals target.
+		for (const source of producers) {
+			if (traced.has(source)) continue;
+			traced.add(source);
+			if (isIdentifier(source)) {
+				const decl = single(source);
+				if (
+					decl &&
+					isVariableDeclaration(decl) &&
+					decl.parent.flags & NodeFlags.Const &&
+					decl.initializer &&
+					!decl.type &&
+					local.has(decl.getSourceFile())
 				)
-					adopt(checker.getTypeAtLocation(item), row);
+					producers.add(decl.initializer);
+			} else if (isParenthesizedExpression(source)) {
+				producers.add(source.expression);
+			} else if (isConditionalExpression(source)) {
+				producers.add(source.whenTrue);
+				producers.add(source.whenFalse);
+			} else if (
+				isCallExpression(source) &&
+				isPropertyAccessExpression(source.expression) &&
+				/^(sort|reverse|slice|filter|toSorted|toReversed)$/.test(
+					source.expression.name.text
+				) &&
+				checker.isArrayType(
+					checker.getTypeAtLocation(source.expression.expression)
+				)
+			)
+				producers.add(source.expression.expression);
+			else if (isArrayLiteralExpression(source)) {
+				for (const item of source.elements) {
+					if (isSpreadElement(item)) {
+						adopt(
+							checker.getTypeAtLocation(item.expression),
+							target
+						);
+						producers.add(item.expression);
+					} else if (
+						isObjectLiteralExpression(item) ||
+						isIdentifier(item) ||
+						isPropertyAccessExpression(item)
+					)
+						adopt(checker.getTypeAtLocation(item), row);
+				}
 			}
+		}
 	}
 	// Map iteration visits newly linked declarations. Every waiting
 	// list is consumed at most once, including on recursive type graphs.

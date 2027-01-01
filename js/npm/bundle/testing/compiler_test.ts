@@ -2469,3 +2469,27 @@ test('a structural parameter shares names with its wider producer and honors pub
 	assert.deepEqual(mod.result, ['tile', 17, 5]);
 	assert.equal(mod.text, '{"publicTexture":"stone"}');
 });
+
+test('a fallback array keeps its layout through const aliases and row-preserving operations', async () => {
+	const path = join(dir, 'aliased-array.ts');
+	writeFileSync(
+		path,
+		`
+ interface Row { displayName:string; pageOffset:number; optionalHint?:string }
+ function read(rows:Row[]){return rows.map(row=>[row.displayName,row.pageOffset])}
+ function choose(rows:Row[], first:string|undefined) {
+   const source=!rows.length && first ? [{displayName:first,pageOffset:0}] : rows;
+   const alias=source;
+   return read([...alias.slice()]);
+ }
+ export const result=[choose([],'start'),choose([{displayName:'end',pageOffset:7}],undefined)];
+ `
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/aliased-array.js'), 'utf8');
+	assert.doesNotMatch(js, /displayName|pageOffset/);
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.deepEqual(mod.result, [[['start', 0]], [['end', 7]]]);
+});
