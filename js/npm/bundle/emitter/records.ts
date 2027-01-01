@@ -33,6 +33,7 @@ import {
 	isObjectBindingPattern,
 	isObjectLiteralExpression,
 	isParenthesizedExpression,
+	isPostfixUnaryExpression,
 	isPrefixUnaryExpression,
 	isPropertyAccessExpression,
 	isPropertyAssignment,
@@ -1459,6 +1460,31 @@ export function recordNames(
 				inputs.push([field, assignment.right]);
 				if (assignment.parent.kind !== SyntaxKind.ExpressionStatement)
 					uses.set(assignment, field);
+				uses.delete(expr);
+				continue;
+			}
+			// Arithmetic and bitwise updates always store primitives. Keep
+			// the operation intact, including postfix result semantics. The
+			// logical assignments above can store references and must still
+			// propagate the right operand to every consumer of this field.
+			if (
+				key &&
+				!(key.text in Object.prototype) &&
+				((isBinaryExpression(assignment) &&
+					assignment.left === p &&
+					assignment.operatorToken.kind >=
+						SyntaxKind.FirstCompoundAssignment &&
+					assignment.operatorToken.kind <=
+						SyntaxKind.LastCompoundAssignment) ||
+					isPostfixUnaryExpression(assignment) ||
+					(isPrefixUnaryExpression(assignment) &&
+						(assignment.operator === SyntaxKind.PlusPlusToken ||
+							assignment.operator ===
+								SyntaxKind.MinusMinusToken))) &&
+				!isArray(receiver)
+			) {
+				assigned.add(key);
+				container.root.reads.push(key);
 				uses.delete(expr);
 				continue;
 			}

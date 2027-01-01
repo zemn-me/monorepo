@@ -2756,3 +2756,33 @@ test('direct React state replacements share the layout of the initial value whil
 		'{"statusText":"done"}',
 	]);
 });
+
+test('arithmetic updates keep their value semantics and logical writes still propagate object escapes', async () => {
+	const path = join(dir, 'arithmetic.ts');
+	writeFileSync(
+		path,
+		`
+ function sample(){
+ const counter={elapsedTime:3,frameCount:8,noteText:'a'};
+ const alias=counter;
+ const old=alias.frameCount++;
+ const raised=++alias['frameCount'];
+ const doubled=counter.elapsedTime*=2;
+ counter.frameCount^=3;
+ counter.noteText+='b';
+ const fallback={originalName:8};
+ const holder={selected: Math.random()>2?fallback:undefined};
+ holder.selected??={originalName:5};
+ return [old,raised,doubled,counter.frameCount,counter.noteText,JSON.stringify(holder.selected)]
+ }
+ export const result=sample();
+ `
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/arithmetic.js'), 'utf8');
+	assert.doesNotMatch(js, /elapsedTime|frameCount|noteText/);
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.deepEqual(mod.result, [8, 10, 6, 9, 'ab', '{"originalName":5}']);
+});
