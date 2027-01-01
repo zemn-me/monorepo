@@ -2493,3 +2493,30 @@ test('a fallback array keeps its layout through const aliases and row-preserving
 	);
 	assert.deepEqual(mod.result, [[['start', 0]], [['end', 7]]]);
 });
+
+test('a property presence guard keeps its key distinct from every union alternative', async () => {
+	const path = join(dir, 'presence.ts');
+	writeFileSync(
+		path,
+		`
+ interface Plain { plainText:string; localeName:string }
+ interface Group { choices:Plain[]; defaultValue:Plain }
+ function describe(value:Plain|Group){
+   if (!('defaultValue' in value)) return value.plainText;
+   return value.defaultValue.plainText+value.choices[0]!.localeName;
+ }
+ const plain:Plain={plainText:'hello',localeName:'en'};
+ const group:Group={choices:[plain],defaultValue:plain};
+ interface Row { columnName:string }
+ function probe(row:Row){return ["a" in row,row.columnName]}
+ export const result=[describe(plain),describe(group),probe({columnName:"ok"})];
+ `
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/presence.js'), 'utf8');
+	assert.doesNotMatch(js, /defaultValue|plainText|localeName|choices/);
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.deepEqual(mod.result, ['hello', 'helloen', [false, 'ok']]);
+});

@@ -392,8 +392,14 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 	// Inherited fields share one object with members introduced later.
 	// Reserve both the original names and all short names within that object.
 	const neighbours = new Map<Field, Set<Set<string>>>();
-	function connect(t: Type) {
-		const props = checker.getPropertiesOfType(t);
+	function connect(t: Type, probe?: string) {
+		// A presence test observes the absence of a property on the other
+		// variants too. The common surface of the union omits those keys.
+		const props = t.isUnionType()
+			? t
+					.getTypes()
+					.flatMap(part => [...checker.getPropertiesOfType(part)])
+			: checker.getPropertiesOfType(t);
 		const siblings = new Set<Set<string>>();
 		const members: Field[] = [];
 		for (const p of props) {
@@ -407,7 +413,10 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 			for (const set of siblings) related.add(set);
 			neighbours.set(f, related);
 		}
-		for (const set of siblings) for (const p of props) set.add(p.name);
+		for (const set of siblings) {
+			for (const p of props) set.add(p.name);
+			if (probe !== undefined) set.add(probe);
+		}
 	}
 	for (const t of owners) {
 		connect(t);
@@ -1485,8 +1494,10 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 			const t = checker.getTypeAtLocation(
 				isElementAccessExpression(node) ? node.expression : node.right
 			);
-			if (isStringLiteral(key)) use(t, key);
-			else if (!loopIndices.has(node)) protect(t);
+			if (isStringLiteral(key)) {
+				if (isBinaryExpression(node)) connect(t, key.text);
+				use(t, key);
+			} else if (!loopIndices.has(node)) protect(t);
 		}
 		// Assigning into an erased type disconnects subsequent reflection
 		// from the original declaration. Keep the incoming layout intact.
