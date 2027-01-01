@@ -991,6 +991,13 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 		}
 		if (targets.has(target)) return;
 		targets.add(target);
+		// A union of arrays is not itself an array type. Distribute before
+		// peeling the array or looking up optional keys on a shared surface.
+		// Resolve every producer before adopting a shared field identity.
+		if (actual.isUnionType()) {
+			for (const part of actual.getTypes()) adopt(part, target);
+			return;
+		}
 		if (checker.isArrayType(target) && target.isTypeReference()) {
 			const [element] = checker.getTypeArguments(target);
 			if (
@@ -1001,12 +1008,6 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 				for (const item of checker.getTypeArguments(actual))
 					adopt(item, element);
 			}
-			return;
-		}
-		// Optional keys need not appear on the union's common surface.
-		// Resolve every producer before adopting a shared field identity.
-		if (actual.isUnionType()) {
-			for (const part of actual.getTypes()) adopt(part, target);
 			return;
 		}
 		if (!isObjectType(actual)) return;

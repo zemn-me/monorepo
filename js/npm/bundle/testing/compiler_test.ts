@@ -2418,3 +2418,28 @@ test('a contextual mismatch preserves unrelated typed fields through validation'
 		['test', false],
 	]);
 });
+
+test('a union of arrays adopts the consumer layout in every producer', async () => {
+	const path = join(dir, 'array-union.ts');
+	writeFileSync(
+		path,
+		`
+ interface Entry { itemLabel:string; positionIndex:number; secondary?:number }
+ function select(entries:Entry[]) {
+   return entries.map(entry=>[entry.itemLabel,entry.positionIndex]);
+ }
+ function show(entries:Entry[],label:string) {
+   const choices=!entries.length && label ? [{itemLabel:label,positionIndex:0,sourceHint:true}] : entries;
+   return select(choices);
+ }
+ export const result=[show([],'empty'),show([{itemLabel:'one',positionIndex:1,secondary:2}],'unused')];
+ `
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/array-union.js'), 'utf8');
+	assert.doesNotMatch(js, /itemLabel|positionIndex/);
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.deepEqual(mod.result, [[['empty', 0]], [['one', 1]]]);
+});
