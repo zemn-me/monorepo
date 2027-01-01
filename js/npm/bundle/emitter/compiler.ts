@@ -1035,8 +1035,9 @@ export async function compile(
 		const consumed = remix
 			? importedMembers(sources, checker, parsed.options)
 			: undefined;
+		const identities = new Map<string, string>();
 		const typed = consumed
-			? typedFields(sources, checker, consumed)
+			? typedFields(sources, checker, consumed, identities)
 			: undefined;
 		const graph =
 			typed?.graph ??
@@ -1229,6 +1230,11 @@ export async function compile(
 				modules,
 				properties: [...(properties ?? [])],
 				slots: [...slots],
+				spellings: Object.fromEntries(
+					[...identities]
+						.filter(([, slot]) => slots.has(slot))
+						.map(([key, slot]) => [slot, key])
+				),
 				privateNames:
 					privateNames &&
 					[...privateNames].filter(name => !properties?.has(name)),

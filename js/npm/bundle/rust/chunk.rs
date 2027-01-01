@@ -170,6 +170,13 @@ pub(super) fn properties(compiler: &Path, dir: &Path) -> Result<()> {
         }
         reads.push(format!("record.{slot}"));
     }
+    // A public field with the same name stays quoted, and must not
+    // accidentally become the output spelling of another private field.
+    if let Some(keys) = request.get("quoted") {
+        for item in list(keys)? {
+            reads.push(format!("record[{item}]"));
+        }
+    }
     let src = format!(
         "window['__slotReader']=function(record){{return [{}]}};",
         reads.join(",")
@@ -182,14 +189,10 @@ pub(super) fn properties(compiler: &Path, dir: &Path) -> Result<()> {
         &[],
         Some(&previous),
     )?;
+    // The built-in externs can reserve a spelling even when no user extern
+    // mentions it. Return the actual subset so the linker can isolate those
+    // particular keys and request a complete map.
     let map = report(dir)?;
-    if reads.len() != map.len()
-        || reads
-            .iter()
-            .any(|r| !map.contains_key(&r["record.".len()..]))
-    {
-        return Err("Closure did not name every shared property".into());
-    }
     serde_json::to_writer(std::io::stdout().lock(), &map)?;
     Ok(())
 }
@@ -198,9 +201,7 @@ fn report(dir: &Path) -> Result<BTreeMap<String, String>> {
     let mut map = BTreeMap::new();
     for line in fs::read_to_string(dir.join("renames"))?.lines() {
         let (from, to) = line.split_once(':').ok_or("Bad Closure property report")?;
-        if from.starts_with("__tscc$") {
-            map.insert(from.to_owned(), to.to_owned());
-        }
+        map.insert(from.to_owned(), to.to_owned());
     }
     Ok(map)
 }

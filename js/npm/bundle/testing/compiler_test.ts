@@ -505,6 +505,14 @@ test('Remix uses one record layout across imported helpers and conditional branc
  `
 	);
 	await compile([site, helper], config, dir, 'remix');
+	const manifest = JSON.parse(
+		readFileSync(join(dir, 'manifest.json'), 'utf8')
+	);
+	assert.equal(manifest.spellings.__tscc$0, 'displayName');
+	assert.deepEqual(
+		Object.keys(manifest.spellings).sort(),
+		manifest.slots.sort()
+	);
 	const compiled = readFileSync(join(dir, 'modules/layout.js'), 'utf8');
 	assert.match(compiled, /read\(\{ __tscc\$0: displayName/);
 	assert.match(compiled, /row\.displayName/);

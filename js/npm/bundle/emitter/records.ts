@@ -384,7 +384,8 @@ export function propertySlot(
 	key: string,
 	occupied: ReadonlySet<string>,
 	sites: Iterable<Node>,
-	minifiedBindings: boolean
+	minifiedBindings: boolean,
+	identities?: Map<string, string>
 ) {
 	if (key.startsWith('__tscc$')) return;
 	let index = 0;
@@ -404,7 +405,12 @@ export function propertySlot(
 		// shorthand only when the binding keeps its original name.
 		saving += bytes - 1 - (shorthand && !minifiedBindings ? 2 : 0);
 	}
-	return saving > 0 ? '__tscc$' + index : undefined;
+	if (saving <= 0) return;
+	if (!identities) return '__tscc$' + index;
+	// Carry the original spelling through Rolldown without confusing it
+	// with unrelated public keys. The linker restores the unquoted name.
+	if (!identities.has(key)) identities.set(key, '__tscc$' + identities.size);
+	return identities.get(key);
 }
 
 const primitivePrototypes = [
@@ -418,7 +424,8 @@ function layout(
 	remix: boolean,
 	callOnly: (site: Key) => boolean,
 	reserved: ReadonlySet<string> | undefined,
-	privateWrites: boolean
+	privateWrites: boolean,
+	identities?: Map<string, string>
 ) {
 	const fields = new Map<string, Key[]>();
 	const inferredNames = new Set<string>();
@@ -521,7 +528,13 @@ function layout(
 			(!remix || key in Object.prototype)
 		)
 			continue;
-		const slot = propertySlot(key, occupied, [...writes, ...uses], remix);
+		const slot = propertySlot(
+			key,
+			occupied,
+			[...writes, ...uses],
+			remix,
+			identities
+		);
 		if (!slot) continue;
 		occupied.add(slot);
 		mapping.set(key, slot);
@@ -1114,7 +1127,8 @@ export function recordGraph(
 	slotWrites?: ReadonlyMap<Node, Node>,
 	slotReads?: ReadonlyMap<Node, Node>,
 	privateAlias?: (binding: Node) => boolean,
-	numericIndices?: ReadonlySet<Node>
+	numericIndices?: ReadonlySet<Node>,
+	identities?: Map<string, string>
 ) {
 	const metadata = new Map<Node, Group>();
 	function metadataValue(site: Node) {
@@ -8325,7 +8339,8 @@ export function recordGraph(
 						remix,
 						callOnly,
 						occupied(g),
-						remix && !observed.has(g)
+						remix && !observed.has(g),
+						identities
 					)
 				);
 			}
@@ -8366,7 +8381,8 @@ export function recordGraph(
 					p.name.text,
 					occupied,
 					[p.name],
-					true
+					true,
+					identities
 				);
 				if (!slot) continue;
 				names.set(p.name, slot);
@@ -8419,7 +8435,8 @@ export function recordGraph(
 					p.name.text,
 					occupied,
 					[p.name],
-					true
+					true,
+					identities
 				);
 				if (slot) {
 					names.set(p.name, slot);
@@ -8450,7 +8467,13 @@ export function recordGraph(
 				// Check the final consumer of each copy before changing its name.
 				if (sites.length < 2 || !sites.slice(1).every(callOnly))
 					continue;
-				const slot = propertySlot(key, occupied, sites, true);
+				const slot = propertySlot(
+					key,
+					occupied,
+					sites,
+					true,
+					identities
+				);
 				if (!slot) continue;
 				occupied.add(slot);
 				for (const site of sites) names.set(site, slot);
@@ -8669,7 +8692,13 @@ export function recordGraph(
 					sites.some(k => names.has(k) || fixed?.has(k))
 				)
 					continue;
-				const slot = propertySlot(key, reserved, sites, true);
+				const slot = propertySlot(
+					key,
+					reserved,
+					sites,
+					true,
+					identities
+				);
 				if (!slot) continue;
 				reserved.add(slot);
 				edits.set(key, slot);
@@ -8974,7 +9003,10 @@ export function linkedRecords(code: string, nominal = false) {
 			Array.from(names, ([node, name]) => ({
 				start: node.getStart(source),
 				end: node.end,
-				name,
+				name:
+					nominal && name.startsWith('__tscc$')
+						? '__ccField$' + node.text
+						: name,
 			}))
 		);
 	} finally {

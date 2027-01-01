@@ -109,37 +109,85 @@ async function optimizeLinked(
 	properties,
 	privateNames,
 	shared,
+	bindings,
 	edits
 ) {
 	const offsets = [];
 	runtimeProperties(ast, properties, privateNames, offsets);
 	for (const start of offsets)
 		edits.push({ start, end: start, name: '/** @nocollapse */' });
-	// Only slots whose spelling Closure chose for the entire application
-	// can cross an independent route/worker compilation boundary.
-	for (const slot of Object.keys(shared)) properties.delete(slot);
-	// Closure renames dot accesses and bare keys. Computed keys, comparisons
-	// and tagged string values need its native property-name intrinsic.
-	if (code.includes('__tscc$')) {
-		const bare = new Set();
-		for (const node of nodes(ast)) {
-			if (!node.computed && node.key) bare.add(node.key);
-			if (
-				node.type !== 'Literal' ||
-				typeof node.value !== 'string' ||
-				!Object.hasOwn(shared, node.value)
-			)
-				continue;
-			const { start, end, value } = node;
+	// Restore internal names only after the bundler has finished converting
+	// brackets to dots. A public access with the same spelling must stay
+	// quoted, including definitions, shorthand and destructuring.
+	for (const key of Object.keys(shared)) properties.delete(key);
+	const rewritten = new Set(
+		edits.filter(e => e.end > e.start).map(e => e.start)
+	);
+	const bare = new Set();
+	for (const node of nodes(ast)) {
+		const member = node.type === 'MemberExpression';
+		const key = member ? node.property : node.key;
+		if (key && !node.computed) {
+			bare.add(key);
+			if (key.type === 'Identifier' && !rewritten.has(key.start)) {
+				const { start, end, name } = key;
+				if (bindings.has(name)) {
+					edits.push({ start, end, name: bindings.get(name) });
+				} else if (Object.hasOwn(shared, name)) {
+					const quoted = JSON.stringify(name);
+					if (member) {
+						if (node.optional)
+							edits.push({
+								start,
+								end,
+								name: '[' + quoted + ']',
+							});
+						else {
+							const dot = code.lastIndexOf('.', start - 1);
+							if (
+								dot < node.object.end ||
+								!/^\s*$/.test(code.slice(dot + 1, start))
+							)
+								throw new Error(
+									'Invalid property access at ' + start
+								);
+							edits.push({
+								start: dot,
+								end,
+								name: '[' + quoted + ']',
+							});
+						}
+					} else
+						edits.push({
+							start,
+							end,
+							name: node.shorthand ? quoted + ':' + name : quoted,
+						});
+				}
+			}
+		}
+		if (node.type === 'Literal' && bindings.has(node.value)) {
+			const name = bindings.get(node.value);
 			edits.push({
-				start,
-				end,
+				start: node.start,
+				end: node.end,
 				name: bare.has(node)
-					? value
-					: 'JSCompiler_renameProperty(' +
-						JSON.stringify(value) +
-						')',
+					? name
+					: 'JSCompiler_renameProperty(' + JSON.stringify(name) + ')',
 			});
+		}
+	}
+	// The type emitter uses the same transport identities in record types.
+	for (const comment of code.matchAll(/\/\*\*[\s\S]*?\*\//g)) {
+		for (const match of comment[0].matchAll(/__tscc\$\d+\b/g)) {
+			const name = bindings.get(match[0]);
+			const start = comment.index + match.index;
+			if (
+				name &&
+				!rewritten.has(start) &&
+				!edits.some(e => e.start <= start && e.end > start)
+			)
+				edits.push({ start, end: start + match[0].length, name });
 		}
 	}
 	const lines = new Map();
@@ -448,18 +496,52 @@ const graphs = new Map();
 // ADVANCED can introduce new reserved keys during constant folding.
 // A prior property map is advisory. Replan with the rejected names
 // reserved, retaining only chunks whose actual assignments still agree.
-async function compileOutput({ jobs, runtime }, slots) {
+async function compileOutput(
+	{ jobs, runtime, uses, imports },
+	slots,
+	spellings
+) {
 	if (!jobs.length) return;
-	for (const slot of slots) runtime.delete(slot);
-	let previous = {};
-	for (let round = 0; round < 4; round++) {
-		const shared = slots.length
-			? await optimize('properties', {
-					properties: [...runtime],
-					slots,
+	const bindings = new Map(
+		slots
+			.filter(slot => uses.has(slot))
+			.map(slot => {
+				const key = spellings[slot];
+				return [
+					slot,
+					/^[A-Za-z_$][\w$]*$/.test(key) &&
+					key !== '__proto__' &&
+					key !== 'constructor' &&
+					!imports.has(key)
+						? key
+						: slot,
+				];
+			})
+	);
+	const plan = async previous => {
+		const keys = new Set(bindings.values());
+		return keys.size
+			? optimize('properties', {
+					properties: [...runtime].filter(p => !keys.has(p)),
+					// Model linked frequency so Closure can prioritize common fields.
+					slots: Array.from(bindings, ([slot, key]) =>
+						Array(uses.get(slot)).fill(key)
+					).flat(),
+					quoted: [...keys],
 					previous,
 				})
 			: {};
+	};
+	let shared = await plan({});
+	// Built-in externs such as Element.title cannot be overridden by a
+	// type cast. Disambiguate just those names and ask Closure again.
+	for (const [slot, key] of bindings)
+		if (!Object.hasOwn(shared, key)) bindings.set(slot, slot);
+	if ([...bindings.values()].some(key => !Object.hasOwn(shared, key)))
+		shared = await plan({});
+	for (let round = 0; round < 4; round++) {
+		if ([...bindings.values()].some(key => !Object.hasOwn(shared, key)))
+			throw new Error('Missing Closure property assignment');
 		const pending = jobs.filter(
 			({ output }) =>
 				!output?.assigned ||
@@ -475,7 +557,7 @@ async function compileOutput({ jobs, runtime }, slots) {
 				async () => {
 					while (pending.length) {
 						const job = pending.pop();
-						job.output = await job.compile(shared);
+						job.output = await job.compile(shared, bindings);
 					}
 				}
 			)
@@ -489,8 +571,10 @@ async function compileOutput({ jobs, runtime }, slots) {
 				throw new Error('Closure reused a rejected name: ' + name);
 			runtime.add(name);
 		}
-		previous = Object.fromEntries(
-			Object.entries(shared).filter(([, name]) => !rejected.has(name))
+		shared = await plan(
+			Object.fromEntries(
+				Object.entries(shared).filter(([, name]) => !rejected.has(name))
+			)
 		);
 	}
 	throw new Error('Closure failed to agree on shared property names');
@@ -501,7 +585,7 @@ function typedModules(worker = false) {
 	if (!manifest)
 		throw new Error('Missing production TypeScript module manifest');
 	const project = process.env.REMIX_PROJECT;
-	const { modules, properties, privateNames, slots } = JSON.parse(
+	const { modules, properties, privateNames, slots, spellings } = JSON.parse(
 		readFileSync(manifest, 'utf8')
 	);
 	const annotated = new Set(Object.values(modules));
@@ -546,6 +630,8 @@ function typedModules(worker = false) {
 				seen: 0,
 				jobs: [],
 				runtime: new Set(properties),
+				uses: new Map(),
+				imports: new Set(),
 			};
 		},
 		resolveId(id) {
@@ -625,10 +711,23 @@ function typedModules(worker = false) {
 			// Rolldown renders chunks concurrently. Collect the actual linked
 			// keys (including generated namespace exports) before scheduling
 			// any compiler. Each output and worker has its own plan.
-			if (slots.length && compile)
-				runtimeProperties(this.parse(code), plan.runtime, new Set());
+			if (slots.length && compile) {
+				const ast = this.parse(code);
+				runtimeProperties(ast, plan.runtime, new Set());
+				// Boundary::prepare declares imports as extern globals. They also
+				// reserve property names in Closure, even in just one lazy chunk.
+				for (const node of ast.body)
+					if (node.type === 'ImportDeclaration') {
+						for (const { local } of node.specifiers) {
+							plan.imports.add(local.name);
+							plan.runtime.add(local.name);
+						}
+					}
+				for (const [slot] of code.matchAll(/__tscc\$\d+\b/g))
+					plan.uses.set(slot, (plan.uses.get(slot) ?? 0) + 1);
+			}
 			const job = {
-				compile: async shared => {
+				compile: async (shared, bindings) => {
 					const reserved = new Set(properties);
 					// A vendor or generated module could use the same name on
 					// an unrelated object. Require a wholly typed chunk to rename it.
@@ -649,6 +748,7 @@ function typedModules(worker = false) {
 						reserved,
 						internal,
 						shared,
+						bindings,
 						code.includes('{') ? linkedRecords(code, true) : []
 					);
 				},
@@ -656,7 +756,7 @@ function typedModules(worker = false) {
 			if (compile) plan.jobs.push(job);
 			plan.expected ??= Object.keys(meta.chunks).length;
 			if (++plan.seen === plan.expected)
-				plan.resolve(compileOutput(plan, slots));
+				plan.resolve(compileOutput(plan, slots, spellings));
 			await plan.promise;
 			if (!compile) return;
 			for (const id of modules) optimized.add(id);

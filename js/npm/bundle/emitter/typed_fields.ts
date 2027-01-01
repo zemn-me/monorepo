@@ -123,7 +123,8 @@ export function classMember(node: Node) {
 export function typedFields(
 	sources: SourceFile[],
 	checker: Checker,
-	consumed: ReturnType<typeof importedMembers>
+	consumed: ReturnType<typeof importedMembers>,
+	identities: Map<string, string>
 ) {
 	const fields = new Set<Field>();
 	const declarations = new Map<Node, Field>();
@@ -8311,7 +8312,8 @@ export function typedFields(
 		slotWrites,
 		slotReads,
 		privateAlias,
-		numericIndices
+		numericIndices,
+		identities
 	);
 	// A local producer can share a layout with external entry point inputs.
 	for (const parameter of graph.externalInputs) {
@@ -8955,7 +8957,7 @@ export function typedFields(
 			? new Set(members.flatMap(g => [...g.sites]))
 			: f.sites;
 
-		const slot = propertySlot(f.key, occupied, sites, true);
+		const slot = propertySlot(f.key, occupied, sites, true, identities);
 		if (!slot) continue;
 		if (
 			[...sites].some(infersName) &&
@@ -9111,7 +9113,7 @@ export function typedFields(
 			[...f.sites].some(k => declarations.has(k.parent))
 		)
 			continue;
-		const slot = propertySlot(f.key, f.occupied, f.sites, true);
+		const slot = propertySlot(f.key, f.occupied, f.sites, true, identities);
 		if (!slot) continue;
 		f.occupied.add(slot);
 		f.slot = slot;
@@ -9307,7 +9309,7 @@ export function typedFields(
 				sites.some(site => declarations.get(site.parent)?.slot)
 			)
 				continue;
-			const slot = propertySlot(key, reserved, sites, true);
+			const slot = propertySlot(key, reserved, sites, true, identities);
 			if (!slot) continue;
 			reserved.add(slot);
 			fields.add({
@@ -9338,7 +9340,8 @@ export function typedFields(
 			key.text,
 			new Set([...reserved, ...(labels ?? [])]),
 			[...sites],
-			true
+			true,
+			identities
 		);
 		if (!slot) return;
 		reserved.add(slot);
