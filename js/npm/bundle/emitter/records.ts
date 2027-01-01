@@ -59,6 +59,7 @@ import { createFileSystemLayer } from 'typescript/fs';
 import {
 	API,
 	type Checker,
+	isNumberLiteralType,
 	SignatureKind,
 	SymbolFlags,
 	TypeFlags,
@@ -1301,11 +1302,28 @@ export function recordNames(
 		if (result) uses.set(call, result);
 		if (!fn) continue;
 		if (!result) uses.set(call, fn.result);
-		if (call.arguments.some(isSpreadElement)) {
-			for (const g of fn.params) g.root.open = true;
-		} else
-			for (const [i, g] of fn.params.entries())
-				inputs.push([g, call.arguments[i]]);
+		// A fixed tuple occupies a known interval of parameters. Keep
+		// ordinary arguments before and after it independent. A variadic
+		// or optional tuple only makes the remaining positions uncertain.
+		let index = 0;
+		for (const arg of call.arguments) {
+			if (index >= fn.params.length) break;
+			if (!isSpreadElement(arg)) {
+				inputs.push([fn.params[index++]!, arg]);
+				continue;
+			}
+			const t = checker.getTypeAtLocation(arg.expression);
+			const length =
+				checker.isTupleType(t) &&
+				checker.getPropertyOfType(t, 'length');
+			const size = length && checker.getTypeOfSymbol(length);
+			const end =
+				size && isNumberLiteralType(size)
+					? Math.min(fn.params.length, index + size.value)
+					: fn.params.length;
+			for (const g of fn.params.slice(index, end)) g.root.open = true;
+			index = end;
+		}
 	}
 	for (const [call, callback] of methods) {
 		if (!isPropertyAccessExpression(call.expression)) continue;

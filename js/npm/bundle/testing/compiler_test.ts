@@ -2165,7 +2165,8 @@ const notes={
 function lookup(key:keyof typeof notes):Note{return notes[key]}
 function entry(first:boolean): Entry {
   const {primary,secondary}=lookup("seat");
-  return {link:first?primary:secondary};
+  const entries:Entry[]=[first].map(flag=>({link:flag?primary:secondary}));
+  return entries[0]!;
 }
 function render(item:Entry){
   if (!item.link) return;
@@ -2190,4 +2191,25 @@ export const result=[render(entry(true)),render(entry(false))];
 		['inside', 'one'],
 		['outside', 'two'],
 	]);
+});
+
+test('fixed tuple spreads do not expose independent arguments on either side', async () => {
+	const path = join(dir, 'viewport.ts');
+	writeFileSync(
+		path,
+		`
+const viewport = [640,460] as const;
+function lens(before:{nearDepth:number}, w:number,h:number,options:{focalScale:number}){
+ return [before.nearDepth,w,h,options.focalScale];
+}
+export const result=lens({nearDepth:2},...viewport,{focalScale:7});
+`
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/viewport.js'), 'utf8');
+	assert.doesNotMatch(js, /\.(nearDepth|focalScale)\b/);
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.deepEqual(mod.result, [2, 640, 460, 7]);
 });

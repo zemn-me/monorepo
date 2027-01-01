@@ -1142,6 +1142,25 @@ export function typedFields(sources: SourceFile[], checker: Checker) {
 						continue;
 					}
 					if (!keys.has(k.text)) continue;
+					// map can infer a wider object than the declared output
+					// row. Inspect both branches before TypeScript collapses
+					// structurally identical alternatives into one type.
+					if (
+						isPropertyAssignment(p) &&
+						isConditionalExpression(p.initializer)
+					) {
+						const slot = checker.getPropertyOfType(t, k.text);
+						const member = slot && singleMember(slot);
+						if (member)
+							for (const branch of [
+								p.initializer.whenTrue,
+								p.initializer.whenFalse,
+							])
+								adopt(
+									checker.getTypeAtLocation(branch),
+									member
+								);
+					}
 					const f = property(t, k.text);
 					if (!f) {
 						if (isPropertyAssignment(p))
