@@ -1,0 +1,28 @@
+--- a/web/src/doom-audio.ts
++++ b/web/src/doom-audio.ts
+@@ -14,4 +14 @@
+-import workletURL from "./music/music-worklet.ts?worker&url";
+-import { pathJoin } from "./utils.ts";
+-
+-const { BASE_URL } = import.meta.env;
++
+@@ -22 +18,0 @@
+-const MUSIC_WASM_URL = "wasmdoom.music.wasm";
+@@ -60 +56 @@
+-export function createDoomAudio(): DoomAudio {
++export function createDoomAudio(workletURL: string, musicBytes: Uint8Array): DoomAudio {
+@@ -86 +82 @@
+-    const musicWasmUrl = pathJoin(BASE_URL, MUSIC_WASM_URL);
++
+@@ -89 +84,0 @@
+-      musicWasmUrl,
+@@ -104,8 +99 @@
+-    let musicWasm: ArrayBuffer;
+-    try {
+-      const resp = await fetch(musicWasmUrl);
+-      musicWasm = await resp.arrayBuffer();
+-    } catch (err) {
+-      console.error("[wasmdoom] music wasm failed to fetch:", err);
+-      return;
+-    }
++    const musicWasm = musicBytes.slice().buffer;

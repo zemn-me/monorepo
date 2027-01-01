@@ -41,13 +41,49 @@ function paintRuns(
 	for (const face of faces) {
 		const projected = rendered.get(face);
 		if (!projected) continue;
-		projected((_source, path, fill) => {
-			const previous = runs.at(-1);
-			if (previous?.[1] === fill) previous[0] += path;
-			else runs.push([path, fill]);
-		});
+		projected((_source, path, fill) => appendRun(runs, path, fill));
 	}
 	return runs;
+}
+
+type PathPool = Pick<PaintSlot, 'node' | 'paths' | 'count'>;
+
+function updatePaths(entry: PathPool, runs: readonly [string, string][]) {
+	for (let i = 0; i < runs.length; i++) {
+		const [pathData, fill] = runs[i]!;
+		let path = entry.paths[i];
+		if (!path) {
+			path = {
+				node: document.createElementNS(
+					'http://www.w3.org/2000/svg',
+					'path'
+				),
+				path: '',
+				fill: '',
+			};
+			entry.paths.push(path);
+			entry.node.append(path.node);
+		}
+		if (path.path !== pathData) {
+			path.node.setAttribute('d', pathData);
+			path.path = pathData;
+		}
+		if (path.fill !== fill) {
+			path.node.setAttribute('fill', fill);
+			path.node.setAttribute('stroke', fill);
+			path.fill = fill;
+		}
+		if (i >= entry.count) path.node.removeAttribute('display');
+	}
+	for (let i = runs.length; i < entry.count; i++)
+		entry.paths[i]!.node.setAttribute('display', 'none');
+	entry.count = runs.length;
+}
+
+function appendRun(runs: [string, string][], path: string, fill: string) {
+	const previous = runs.at(-1);
+	if (previous?.[1] === fill) previous[0] += path;
+	else runs.push([path, fill]);
 }
 
 /** Ordered SVG paint runs for a declarative first frame that the live renderer can adopt. */
@@ -211,32 +247,7 @@ export function createSVGRenderer(svg: SVGSVGElement, host: SVGElement = svg) {
 		rendered: ReadonlyMap<StyledFace3D, RenderedFace2D>
 	) {
 		const runs = paintRuns(faces, rendered);
-		for (let i = 0; i < runs.length; i++) {
-			const [pathData, fill] = runs[i]!;
-			let path = entry.paths[i];
-			if (!path) {
-				path = {
-					node: document.createElementNS(namespace, 'path'),
-					path: '',
-					fill: '',
-				};
-				entry.paths.push(path);
-				entry.node.append(path.node);
-			}
-			if (path.path !== pathData) {
-				path.node.setAttribute('d', pathData);
-				path.path = pathData;
-			}
-			if (path.fill !== fill) {
-				path.node.setAttribute('fill', fill);
-				path.node.setAttribute('stroke', fill);
-				path.fill = fill;
-			}
-			if (i >= entry.count) path.node.removeAttribute('display');
-		}
-		for (let i = runs.length; i < entry.count; i++)
-			entry.paths[i]!.node.setAttribute('display', 'none');
-		entry.count = runs.length;
+		updatePaths(entry, runs);
 		entry.painted = true;
 	}
 

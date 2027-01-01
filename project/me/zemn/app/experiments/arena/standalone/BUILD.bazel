@@ -1,0 +1,70 @@
+load("//bzl:rules.bzl", "bazel_lint")
+load("//js:rules.bzl", "js_binary", "js_run_binary")
+load("//ts:rules.bzl", "jest_test", "ts_project")
+
+ts_project(
+    name = "standalone",
+    srcs = [
+        "controls.ts",
+        "generate.ts",
+    ],
+    visibility = ["//:__subpackages__"],
+    deps = [
+        "//:node_modules/@types/node",
+        "//:node_modules/esbuild",
+        "//project/me/zemn/app/experiments/arena",
+        "//ts/result",
+    ],
+)
+
+js_binary(
+    name = "generate",
+    data = [":standalone"],
+    entry_point = "generate.js",
+)
+
+js_run_binary(
+    name = "svg",
+    stdout = "arena.svg",
+    tool = ":generate",
+    visibility = ["//visibility:public"],
+)
+
+bazel_lint(
+    name = "bazel_lint",
+    srcs = ["BUILD.bazel"],
+)
+
+filegroup(
+    name = "all_ts_srcs",
+    srcs = [
+        "controls.ts",
+        "generate.ts",
+        "standalone_test.ts",
+    ],
+    visibility = ["//:__subpackages__"],
+)
+
+jest_test(
+    name = "tests",
+    srcs = ["standalone_test.js"],
+    data = [":svg"],
+    visibility = ["//:__subpackages__"],
+    deps = [":standalone_tests"],
+)
+
+# gazelle:resolve typescript #root/ts/selenium/webdriver.js //ts/selenium
+ts_project(
+    name = "standalone_tests",
+    srcs = ["standalone_test.ts"],
+    visibility = ["//:__subpackages__"],
+    deps = [
+        ":standalone",
+        "//:node_modules/@bazel/runfiles",
+        "//:node_modules/@jest/globals",
+        "//:node_modules/@types/node",
+        "//:node_modules/@types/selenium-webdriver",
+        "//:node_modules/selenium-webdriver",
+        "//ts/selenium",
+    ],
+)
