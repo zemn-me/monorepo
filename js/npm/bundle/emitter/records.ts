@@ -24,6 +24,11 @@ import {
 	isImportDeclaration,
 	isImportSpecifier,
 	isInterfaceDeclaration,
+	isJsxAttribute,
+	isJsxClosingElement,
+	isJsxExpression,
+	isJsxOpeningElement,
+	isJsxSelfClosingElement,
 	isLiteralTypeNode,
 	isMethodDeclaration,
 	isNamedImports,
@@ -1213,6 +1218,43 @@ export function recordNames(
 			inputs.push([member(cell, 'current'), call.arguments[0]]);
 		}
 	}
+	// A JSX tag supplies one props object. React owns its shape and
+	// observes the result. Link ordinary prop values independently so
+	// serializing one does not expose its siblings. A spread or indirect
+	// use still exposes every input via the ordinary escape path.
+	function componentCall(id: Identifier, decl: Node) {
+		const tag = id.parent;
+		if (isJsxClosingElement(tag)) return tag.tagName === id;
+		if (
+			!(isJsxSelfClosingElement(tag) || isJsxOpeningElement(tag)) ||
+			tag.tagName !== id ||
+			!/^[A-Z]/.test(id.text)
+		)
+			return false;
+		const fn = functions.get(decl);
+		if (!fn || fn.params.length !== 1) return false;
+		const props = fn.params[0]!;
+		props.root.keysObserved = true;
+		fn.result.root.open = true;
+		if (isJsxOpeningElement(tag)) {
+			const children = member(props, 'children');
+			children.root.open = true;
+		}
+		for (const attr of tag.attributes.properties) {
+			if (!isJsxAttribute(attr) || !isIdentifier(attr.name)) return false;
+			const name = attr.name.text;
+			if (/^(key|ref|__self|__source|__proto__)$/.test(name)) continue;
+			const value = member(props, name);
+			const init = attr.initializer;
+			if (!init) value.root.primitives |= TypeFlags.BooleanLike;
+			else if (isStringLiteral(init))
+				value.root.primitives |= TypeFlags.StringLike;
+			else if (isJsxExpression(init) && init.expression)
+				inputs.push([value, init.expression]);
+			else return false;
+		}
+		return true;
+	}
 	const references = ids.filter(
 		id =>
 			bindings.has(id.text) &&
@@ -1269,6 +1311,7 @@ export function recordNames(
 					!routeExports.has(p.name.text)
 				)
 					continue;
+				if (remix && componentCall(id, decl)) continue;
 				if (functions.has(decl) && dependencies.has(p)) continue;
 				targets.set(id, decl);
 				if (

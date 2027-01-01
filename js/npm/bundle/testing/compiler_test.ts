@@ -3367,3 +3367,50 @@ export const expose=()=>import('./outward.js');
 	);
 	assert.deepEqual(mod.read(), [42, 3, 7, 43]);
 });
+
+test('records passed through imported JSX props follow each consumer separately', async () => {
+	const path = join(dir, 'jsx-values.tsx'),
+		child = join(dir, 'jsx-widget.tsx'),
+		cfg = join(dir, 'jsx-values.json');
+	writeFileSync(
+		cfg,
+		JSON.stringify({
+			compilerOptions: { module: 'preserve', jsx: 'react', types: [] },
+		})
+	);
+	writeFileSync(
+		child,
+		`
+ export function Read({model,wire}:{model:{localValue:number},wire:{publicValue:number}}) {
+ return [model.localValue,JSON.stringify(wire)];
+ }
+ export function Mixed({model}:{model:{outsideValue:number}}){return model.outsideValue}
+ `
+	);
+	writeFileSync(
+		path,
+		`
+ import {Read as Panel,Mixed} from './jsx-widget.js';
+ const React={createElement(fn:(props:any)=>unknown,props:any){return fn(props)}};
+ const make=()=>({localValue:4});
+ const wire={publicValue:8};
+ const foreign=JSON.parse('{"model":{"outsideValue":5}}');
+ export const result=[<Panel model={make()} wire={wire}></Panel>,<Mixed model={{outsideValue:7}}/>,<Mixed {...foreign}/>];
+ `
+	);
+	await compile([path, child], cfg, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/jsx-widget.js'), 'utf8');
+	assert.doesNotMatch(js, /\.localValue/);
+	assert.match(js, /\.outsideValue/);
+	const bundled = await build({
+		entryPoints: [join(dir, 'modules/jsx-values.js')],
+		bundle: true,
+		write: false,
+		format: 'esm',
+	});
+	const mod = await import(
+		'data:text/javascript;base64,' +
+			Buffer.from(bundled.outputFiles[0]!.text).toString('base64')
+	);
+	assert.deepEqual(mod.result, [[4, '{"publicValue":8}'], 7, 5]);
+});
