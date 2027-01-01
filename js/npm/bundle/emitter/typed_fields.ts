@@ -4074,6 +4074,71 @@ export function typedFields(
 	const loopIndices = new Set<Node>();
 	// A finite selector can observe only its constituent names. Reserve
 	// even absent keys, because an 'in' probe must remain false.
+	// Contextual typing preserves a tuple column's literal union in a
+	// destructured callback. Verify the values and every use of the table,
+	// including the callback's array argument, before trusting that union.
+	function constantColumn(binding: Node) {
+		if (
+			!isBindingElement(binding) ||
+			binding.initializer ||
+			binding.dotDotDotToken ||
+			!isArrayBindingPattern(binding.parent)
+		)
+			return false;
+		const param = binding.parent.parent;
+		if (
+			!isParameterDeclaration(param) ||
+			param.type ||
+			param.initializer ||
+			param.dotDotDotToken ||
+			!isArrowFunction(param.parent) ||
+			param.parent.parameters.length !== 1
+		)
+			return false;
+		const call = param.parent.parent;
+		if (
+			!isCallExpression(call) ||
+			call.arguments.length !== 1 ||
+			call.arguments[0] !== param.parent ||
+			!isPropertyAccessExpression(call.expression) ||
+			call.expression.name.text !== 'map' ||
+			!isIdentifier(call.expression.expression)
+		)
+			return false;
+		const ref = call.expression.expression,
+			table = single(ref);
+		if (
+			!table ||
+			!isVariableDeclaration(table) ||
+			!isIdentifier(table.name) ||
+			table.type ||
+			!isVariableDeclarationList(table.parent) ||
+			!(table.parent.flags & NodeFlags.Const) ||
+			!isVariableStatement(table.parent.parent) ||
+			table.parent.parent.modifiers?.length ||
+			!table.initializer ||
+			!isAsExpression(table.initializer) ||
+			!isTypeReferenceNode(table.initializer.type) ||
+			!isIdentifier(table.initializer.type.typeName) ||
+			table.initializer.type.typeName.text !== 'const' ||
+			!isArrayLiteralExpression(table.initializer.expression) ||
+			!onlyUses(table.name, id => id === ref)
+		)
+			return false;
+		const i = binding.parent.elements.indexOf(binding);
+		return (
+			i >= 0 &&
+			table.initializer.expression.elements.every(item => {
+				if (
+					!isArrayLiteralExpression(item) ||
+					item.elements.some(isSpreadElement)
+				)
+					return false;
+				const cell = item.elements[i];
+				return !!cell && isStringLiteral(cell);
+			})
+		);
+	}
 	function finiteIndex(key: Node, row: Type) {
 		if (!isIdentifier(key)) return false;
 		const decl = single(key);
@@ -4085,7 +4150,8 @@ export function typedFields(
 				isAsExpression(decl.initializer)
 			)
 				return false;
-		} else if (decl.kind !== SyntaxKind.Parameter) return false;
+		} else if (decl.kind !== SyntaxKind.Parameter && !constantColumn(decl))
+			return false;
 		const t = checker.getTypeAtLocation(key);
 		const choices = t.isUnionType() ? t.getTypes() : [t];
 		if (!choices.length || !choices.every(isStringLiteralType))
@@ -6496,9 +6562,132 @@ export function typedFields(
 				protect(checker.getTypeOfSymbol(parameter), true);
 		}
 	}
+	// An external call receives the value of a property. If every store
+	// creates a fresh scalar record, it cannot also receive a wider object
+	// just because another caller used that same structural base type.
+	function protectFreshMember(arg: Expression, type: Type) {
+		if (
+			!isPropertyAccessExpression(arg) ||
+			!isIdentifier(arg.name) ||
+			!isObjectType(type) ||
+			!producersByType.has(type)
+		)
+			return false;
+		const owner = checker.getTypeAtLocation(arg.expression);
+		if (!isObjectType(owner)) return false;
+		const field = property(owner, arg.name.text);
+		if (
+			!field ||
+			field.blocked ||
+			field.writes !== 1 ||
+			linked.get(field)?.size
+		)
+			return false;
+		let value: ObjectLiteralExpression | undefined;
+		for (const site of field.sites) {
+			const p = site.parent;
+			if (isPropertyAccessExpression(p)) {
+				const use = p.parent;
+				if (
+					p.name !== site ||
+					!isCallExpression(use) ||
+					!use.arguments.some(a => a === p)
+				)
+					return false;
+				continue;
+			}
+			if (isPropertySignatureDeclaration(p)) continue;
+			if (
+				value ||
+				!isShorthandPropertyAssignment(p) ||
+				p.objectAssignmentInitializer ||
+				!isObjectLiteralExpression(p.parent) ||
+				checker.getContextualType(p.parent) !== owner
+			)
+				return false;
+			const symbol = checker.getShorthandAssignmentValueSymbol(p);
+			const decl = symbol?.declarations?.[0]?.resolve();
+			if (
+				!decl ||
+				!isVariableDeclaration(decl) ||
+				decl.type ||
+				!isVariableDeclarationList(decl.parent) ||
+				!(decl.parent.flags & NodeFlags.Const) ||
+				!decl.initializer ||
+				!isObjectLiteralExpression(decl.initializer)
+			)
+				return false;
+			for (const other of p.parent.properties) {
+				if (other === p) continue;
+				if (isSpreadAssignment(other)) {
+					// A declared base return type can hide additional keys.
+					const call = other.expression;
+					if (
+						!isCallExpression(call) ||
+						!isIdentifier(call.expression)
+					)
+						return false;
+					const fn = single(call.expression);
+					if (
+						!fn ||
+						!isFunctionDeclaration(fn) ||
+						!fn.body ||
+						fn.body.statements.length !== 1
+					)
+						return false;
+					const ret = fn.body.statements[0];
+					if (
+						!ret ||
+						!isReturnStatement(ret) ||
+						!ret.expression ||
+						!isObjectLiteralExpression(ret.expression) ||
+						!ret.expression.properties.every(
+							m =>
+								!isSpreadAssignment(m) &&
+								m.name &&
+								isIdentifier(m.name) &&
+								m.name.text !== arg.name.text
+						)
+					)
+						return false;
+				} else if (
+					!other.name ||
+					!isIdentifier(other.name) ||
+					other.name.text === arg.name.text
+				)
+					return false;
+			}
+			value = decl.initializer;
+		}
+		if (
+			!value ||
+			!value.properties.every(
+				p =>
+					(isPropertyAssignment(p) ||
+						isShorthandPropertyAssignment(p)) &&
+					isIdentifier(p.name) &&
+					!!(
+						checker.getTypeAtLocation(
+							isPropertyAssignment(p) ? p.initializer : p.name
+						).flags &
+						(TypeFlags.NumberLike |
+							TypeFlags.BooleanLike |
+							TypeFlags.StringLike)
+					)
+			)
+		)
+			return false;
+		protect(checker.getTypeAtLocation(value), true);
+		for (const p of checker.getPropertiesOfType(type)) {
+			const key = identify(p);
+			if (key) key.blocked = true;
+		}
+		return true;
+	}
 	function protectArgument(arg: Expression) {
 		const copy = metadataCopies.get(arg),
 			type = checker.getTypeAtLocation(arg);
+		if (!copy && protectFreshMember(arg, type)) return;
 		if (!copy) return protect(type, true);
 		protect(type);
 		for (const prop of checker.getPropertiesOfType(type)) {

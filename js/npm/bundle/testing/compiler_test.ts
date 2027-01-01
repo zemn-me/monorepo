@@ -10953,3 +10953,75 @@ test('shared callable sentinels in generic wrapper chains keep projection keys l
 		} else assert.match(js, /longTotal: base/, mode + js);
 	}
 });
+test('a private tuple column bounds lookup keys through destructuring', async () => {
+	const f = join(dir, 'extra.ts');
+	for (const mode of ['local', 'escape', 'observe', 'unknown', 'alias']) {
+		writeFileSync(
+			f,
+			`
+ type Point={x:number;y:number;z:number;a:number};
+ const keys=[['x',1],['y',2],['z',3]] as const;
+ ${mode === 'escape' ? 'export const external=keys;' : ''}
+ function check(p:Point){return keys.map(([key,amount])=>p[key]+amount)}
+ function receive(p:Point & { extraLayer?:boolean;ambientSource?:boolean }){
+ ${mode === 'observe' ? 'JSON.stringify(p);' : ''}
+ if(check(p).join()!=="2,4,6")throw Error();return [p.a,p.extraLayer??false,p.ambientSource??false]
+ }
+ function emit(p:Point & { extraLayer?:boolean;ambientSource?:boolean }){
+ const other={...p};return receive(other)
+ }
+ const point={x:1,y:2,z:3,a:7};
+ const layer={...point,extraLayer:true};
+ export const result=[emit(layer),emit({...point,ambientSource:true}),emit(point)];
+ ${mode === 'unknown' ? 'export const raw=(s:string)=>emit(JSON.parse(s))' : ''}
+ ${mode === 'alias' ? 'export const debug=()=>JSON.stringify(layer)' : ''}
+ `
+		);
+		await compile([f], config, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/extra.js'), 'utf8');
+		if (mode === 'local')
+			assert.doesNotMatch(
+				js,
+				/\.extraLayer|\.ambientSource|extraLayer: true|ambientSource: true/,
+				js
+			);
+		else assert.match(js, /extraLayer: true/, mode + js);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.deepEqual(mod.result, [
+			[7, true, false],
+			[7, false, true],
+			[7, false, false],
+		]);
+	}
+});
+test('fresh nested coordinates protect the scalar value passed to a library independently of derived rows', async () => {
+	const file = join(dir, 'coordinates.ts');
+	for (const mode of ['local', 'mutate', 'direct', 'override']) {
+		writeFileSync(
+			file,
+			`
+ interface Point{x:number;y:number}
+ interface Item extends Point{hiddenLabel:string;originalValue:Point}
+ function base(p:Point):Point{return {x:p.x,y:p.y${mode === 'override' ? ',...extras' : ''}}}
+ declare const extras:Partial<Point>;
+ function create(x:number,y:number,hiddenLabel:string):Item{
+ const originalValue={x,y};
+ return {hiddenLabel,originalValue,...base(originalValue)}
+ }
+ function render(p:Point){return p.x+p.y}
+ function visit(p:Item){
+ ${mode === 'mutate' ? 'p.originalValue=p;' : ''}
+ const common:Point=p;return p.hiddenLabel+render(common)+String(console.log(${mode === 'direct' ? 'p' : 'p.originalValue'}))
+ }
+ const rows:Item[]=[];rows.push(create(1,2,'hello'));export const output=rows.map(visit)
+ `
+		);
+		await compile([file], config, dir, 'remix');
+		const js = readFileSync(join(dir, 'modules/coordinates.js'), 'utf8');
+		if (mode === 'local')
+			assert.doesNotMatch(js, /\.hiddenLabel|\.originalValue/, js);
+		else assert.match(js, /\.hiddenLabel/, mode + js);
+	}
+});
