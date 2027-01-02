@@ -94,7 +94,8 @@ function typePrinter(
 	source: SourceFile,
 	typed: ReturnType<typeof typedFields> | undefined,
 	moduleId: number,
-	registry: ReturnType<typeof typeRegistry>
+	registry: ReturnType<typeof typeRegistry>,
+	records: ReturnType<ReturnType<typeof recordGraph>['allocate']> | undefined
 ) {
 	type Method = { tags: string; args: string[] };
 	const methods = new Map<string, Method>();
@@ -527,14 +528,19 @@ function typePrinter(
 
 							const params = parameters.map((p, i) => {
 								const parameter = checker.getTypeOfSymbol(p);
-								const row = layout?.argument(i);
+								const node = p.declarations?.[0]?.resolve();
+								const row =
+									(node &&
+									isParameterDeclaration(node) &&
+									isMethodDeclaration(node.parent)
+										? records?.fields(node)
+										: undefined) ?? layout?.argument(i);
 								if (
 									sig.hasRestParameter &&
 									i === parameters.length - 1
 								)
 									return rest(parameter, scope, row);
 								const t = nested(parameter, row);
-								const node = p.declarations?.[0]?.resolve();
 								const optional =
 									p.flags & SymbolFlags.Optional ||
 									(node &&
@@ -820,6 +826,19 @@ function typePrinter(
 		}
 		return [...new Set(fields)];
 	}
+	// Inferred tuple and yield types can refer directly to literal fields
+	// even when no element layout flows through the container.
+	function literalName(field: TsSymbol) {
+		if (!records || field.declarations?.length !== 1) return;
+		const decl = field.declarations[0]!.resolve();
+		if (
+			decl &&
+			(isPropertyAssignment(decl) ||
+				isShorthandPropertyAssignment(decl)) &&
+			(isIdentifier(decl.name) || isStringLiteral(decl.name))
+		)
+			return typed?.names.get(decl.name) ?? records.names.get(decl.name);
+	}
 	function members(
 		type: Type,
 		templates: readonly string[],
@@ -834,6 +853,7 @@ function typePrinter(
 			const key =
 				typed?.field(field) ??
 				layout?.names?.get(field.name) ??
+				literalName(field) ??
 				field.name;
 			return [
 				key,
@@ -1379,7 +1399,8 @@ function annotate(
 		source,
 		typed,
 		moduleId,
-		registry
+		registry,
+		records
 	);
 	const edits: Edit[] = [];
 	edits.push(...(typed?.edits.get(source) ?? []));

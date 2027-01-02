@@ -6232,8 +6232,20 @@ export const result=${mode === 'json' ? 'JSON.stringify(rows)' : 'rows.map(r=>r.
 			assert.deepEqual(mod.saved({ coordinate: 10 }), {
 				positionValue: 12,
 			});
-		if (mode !== 'custom')
-			assert.equal(js.includes('positionValue:'), mode !== 'local', js);
+		// The independent other.map method also has a Transform annotation.
+		// Only the two callback implementations produce rows for choose.
+		if (mode !== 'custom') {
+			const handlers = js.slice(
+				js.indexOf('function first('),
+				js.indexOf('const rows =')
+			);
+			assert.match(handlers, /function second\(/);
+			assert.equal(
+				handlers.includes('positionValue:'),
+				mode !== 'local',
+				js
+			);
+		}
 	}
 });
 test('unread method names on identity-only objects can shrink without changing class initialization or reflection', async () => {

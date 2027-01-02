@@ -49,6 +49,7 @@ import {
 	isNumericLiteral,
 	isObjectBindingPattern,
 	isObjectLiteralExpression,
+	isParameterDeclaration,
 	isParenthesizedExpression,
 	isPostfixUnaryExpression,
 	isPrefixUnaryExpression,
@@ -8810,13 +8811,29 @@ export function recordGraph(
 					mode === 'linked',
 					overlaps
 				),
-			fields: (node: Node) =>
-				describe(
-					wrapperSlots.get(node) ?? slots.get(node),
-					node.kind === SyntaxKind.Parameter
-						? functions.get(node)
-						: undefined
-				),
+			fields: (node: Node) => {
+				const slot = wrapperSlots.get(node) ?? slots.get(node);
+				if (!isParameterDeclaration(node)) return describe(slot);
+				const callback = functions.get(node);
+				if (!isObjectBindingPattern(node.name))
+					return describe(slot, callback);
+				// Binding keys may have been allocated by the typed pass even
+				// when this parameter has no record group of its own.
+				const fields = new Map<string, string>();
+				for (const element of node.name.elements) {
+					const key = element.propertyName ?? element.name;
+					if (!key || !(isIdentifier(key) || isStringLiteral(key)))
+						continue;
+					const name = fixed?.get(key) ?? names.get(key);
+					if (name) fields.set(key.text, name);
+				}
+				if (!fields.size) return describe(slot, callback);
+				const layout = describe(slot ?? new Group(), callback)!;
+				return {
+					...layout,
+					names: new Map([...(layout.names ?? []), ...fields]),
+				};
+			},
 		};
 	}
 	return { permitsRename, allocate, externalInputs };
