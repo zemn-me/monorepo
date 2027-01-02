@@ -73,7 +73,7 @@ test.each([[0.25, 1], [1, 0.25]])(
 	}
 );
 
-async function desktopRoom(remote?: Group, letter?: Parameters<typeof createRoomControls>[0]['letter']) {
+async function desktopRoom(remote?: Group, letter?: Parameters<typeof createRoomControls>[0]['letter'], signedIn = true) {
 	const stage = document.createElement('div'), canvas = document.createElement('canvas');
 	const camera = new PerspectiveCamera();
 	const contacts: {z: number; material: string; motion?: StepMotion}[] = [];
@@ -88,7 +88,7 @@ async function desktopRoom(remote?: Group, letter?: Parameters<typeof createRoom
 	const switches: Object3D[] = [];
 	const material = new MeshBasicMaterial();
 	const drawer = {drawer: new Group(), open: false, travel: 0};
-	const access = {visitor: 'visitor' as string | undefined};
+	const access = {visitor: signedIn ? 'visitor' : undefined};
 	const {instruments, sync} = fitDrawerLock({
 		brass: material, black: material, dark: material, leather: material, scene, box() {},
 		mat: () => material, surface: () => ({texture: null}),
@@ -1646,4 +1646,24 @@ test('a sheet opened during a drawer drag prevents that drag and subsequent drag
 		release();
 		expect(drawer.open).toBe(false);
 	} finally { close(); }
+});
+
+test.each([true, false])('the walkthrough respects study access (signed in %s)', async signedIn => {
+	const url = location.href;
+	history.replaceState(null, '', '?demo=walkthrough');
+	const {camera, stage, access, advance, close} = await desktopRoom(undefined, undefined, signedIn);
+	try {
+		const start = camera.position.clone();
+		for (let i = 0; i < 45; i++) advance(.06, .06);
+		if (signedIn) {
+			expect(camera.position.z).toBeGreaterThan(shell.north);
+			access.visitor = undefined;
+			advance(.06, .06);
+		}
+		expect(stage.dataset.walkthroughStopped).toBeDefined();
+		expect(camera.position.distanceTo(start)).toBeLessThan(1e-6);
+	} finally {
+		close();
+		history.replaceState(null, '', url);
+	}
 });

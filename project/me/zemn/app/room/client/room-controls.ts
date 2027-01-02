@@ -1195,13 +1195,19 @@ export function createRoomControls({
 			};
 		}
 	}
-	let tour = signedIn() && !session && typeof location!=='undefined' && new URLSearchParams(location.search).get('demo')==='walkthrough' ? houseWalkthrough(report=>{
+	const walkthroughRequested = !session && typeof location!=='undefined' && new URLSearchParams(location.search).get('demo')==='walkthrough';
+	let tour = walkthroughRequested && signedIn() ? houseWalkthrough(report=>{
 		const result=document.createElement('output');
 		result.dataset.walkthroughResult='';
 		result.textContent=`Walkthrough ${report.passed?'passed':'missed the frame budget'} · ${report.fps.toFixed(1)} FPS · p99 ${report.p99.toFixed(2)} ms · p99.9 ${report.p999.toFixed(2)} ms · ${report.consecutiveMisses} consecutive misses · longest ${report.worst.toFixed(1)} ms`;
 		stage.append(result);
 	}) : undefined;
-	if(tour) stage.addEventListener('pointerdown',()=>{tour=undefined;},{once:true,signal:pointerEvents.signal});
+	function stopTour() {
+		tour = undefined;
+		stage.dataset.walkthroughStopped = '';
+	}
+	if (walkthroughRequested && !tour) stopTour();
+	if(tour) stage.addEventListener('pointerdown',stopTour,{once:true,signal:pointerEvents.signal});
 	const tourDoors = new Set<HouseDoor>();
 	const handles = new Map<HouseDoor,T.Vector3>();
 	function walkTo(point:T.Vector3,step:boolean) {
@@ -1227,7 +1233,7 @@ export function createRoomControls({
 		accessGranted = granted;
 		studyDoor?.setLocked(!granted);
 		if (granted) return;
-		tour = undefined;
+		if (tour) stopTour();
 		stopObserving?.();
 		if (studyDoor) movingFittings.delete(studyDoor.leaf);
 		// A visitor can leave through the door while the passage dial still
@@ -1270,7 +1276,10 @@ export function createRoomControls({
 			handset?.close();
 			handset = undefined;
 			pointerEvents.abort();
-			if(!session) stage.querySelector('[data-walkthrough-result]')?.remove();
+			if (walkthroughRequested) {
+				delete stage.dataset.walkthroughStopped;
+				stage.querySelector('[data-walkthrough-result]')?.remove();
+			}
 			cancelPickup();
 			desk.instruments.passageChanges.removeEventListener('change', passageChanged);
 			desk.instruments.passageChanges.removeEventListener('revoke', passageChanged);

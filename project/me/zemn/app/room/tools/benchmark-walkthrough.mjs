@@ -10,7 +10,12 @@ if (![100,25,10].includes(mbps)) throw Error('Expected 100, 25 or 10 Mbps');
 // cache state can vary even when the HTTP cache is cleared.
 const baselineMs = warm ? 4800 : mbps === 100 ? 5600 : mbps === 25 ? 6800 : 10100;
 url.searchParams.set('demo', 'walkthrough');
+// Sign in to the target origin in a dedicated test profile, then close Chrome
+// before running. Clearing the HTTP cache preserves its login session.
+const userDataDir = process.env.ROOM_BENCHMARK_PROFILE;
+if (!userDataDir) throw Error('Set ROOM_BENCHMARK_PROFILE to a signed-in test Chrome user data directory');
 const browser = await puppeteer.launch({
+	userDataDir,
 	headless: false,
 	defaultViewport: null,
 	protocolTimeout: 360_000,
@@ -67,6 +72,8 @@ try {
 		await page.bringToFront();
 		await page.goto(url.href, {waitUntil:'domcontentloaded', timeout:300000});
 		const ready = await page.waitForFunction(() => {
+			if (document.querySelector('[data-walkthrough-stopped]'))
+				throw Error('Walkthrough requires a signed-in test profile');
 			if (document.querySelector('[data-letter-overlay] > [role="alert"]'))
 				throw Error('Chrome could not enter the room');
 			if (performance.getEntriesByName('room:entrance draw').length &&
@@ -79,7 +86,11 @@ try {
 			await page.close();
 			continue;
 		}
-		await page.waitForFunction(() => performance.getEntriesByName('room:house walkthrough').length,
+		await page.waitForFunction(() => {
+			if (document.querySelector('[data-walkthrough-stopped]'))
+				throw Error('Walkthrough interrupted or signed out');
+			return performance.getEntriesByName('room:house walkthrough').length;
+		},
 			{polling:1000,timeout:330000});
 		const {display,result} = await page.evaluate(() => ({
 			display:{width:innerWidth,height:innerHeight,devicePixelRatio},
