@@ -4,7 +4,6 @@ import {
 	type Identifier,
 	isArrayBindingPattern,
 	isArrayLiteralExpression,
-	isArrayTypeNode,
 	isArrowFunction,
 	isAsExpression,
 	isBinaryExpression,
@@ -61,10 +60,8 @@ import {
 	isSpreadAssignment,
 	isSpreadElement,
 	isStringLiteral,
-	isTupleTypeNode,
 	isTypeAliasDeclaration,
 	isTypeLiteralNode,
-	isTypeOperatorNode,
 	isTypeReferenceNode,
 	isUnionTypeNode,
 	isVariableDeclaration,
@@ -80,6 +77,7 @@ import {
 } from 'typescript/ast';
 import {
 	type Checker,
+	ElementFlags,
 	isObjectType,
 	isStringLiteralType,
 	SignatureKind,
@@ -121,62 +119,82 @@ export function classMember(node: Node) {
 	);
 }
 
-// Recognize only a direct tuple recurrence whose arguments are a permutation
-// of its parameters with at least one extra array layer. Each iteration
-// increases the total array depth. A permutation alone is a finite cycle.
-// Restrict every other member to the parameters too: protecting those inputs
-// must cover all reachable record fields, including at later instantiations.
-export function expandingTupleEdge(type: Type, checker: Checker) {
-	if (!type.isTupleType() || !type.getAliasTypeArguments().length) return;
-	const alias = type.getAliasSymbol();
-	const decl = alias?.declarations?.[0]?.resolve();
+// Inspect the declared graph before substitution so concrete arguments and
+// finite conditional recurrences cannot be mistaken for unbounded growth.
+// Each recursive argument must be a parameter, possibly wrapped in arrays.
+// A dependency cycle grows precisely when it adds an array on a cycle edge.
+export function expandingArrayEdge(type: Type, checker: Checker) {
 	if (
-		!alias ||
-		!decl ||
-		!isTypeAliasDeclaration(decl) ||
-		!decl.typeParameters?.length
+		!type.isTypeReference() ||
+		!type.getAliasTypeArguments().length ||
+		!(type.isTupleType() || checker.isArrayType(type))
 	)
 		return;
-	const tuple =
-		isTypeOperatorNode(decl.type) &&
-		decl.type.operator === SyntaxKind.ReadonlyKeyword
-			? decl.type.type
-			: decl.type;
-	if (!isTupleTypeNode(tuple)) return;
-	const params = new Set(decl.typeParameters.map(t => t.name.text));
-	function parameter(node: Node) {
-		while (isArrayTypeNode(node)) node = node.elementType;
-		if (
-			isTypeReferenceNode(node) &&
-			!node.typeArguments &&
-			isIdentifier(node.typeName)
-		)
-			return node.typeName.text;
+	const alias = type.getAliasSymbol();
+	if (!alias) return;
+	const base = checker.getDeclaredTypeOfSymbol(alias);
+	if (
+		!base.isTypeReference() ||
+		base.getAliasSymbol()?.id !== alias.id ||
+		!(base.isTupleType() || checker.isArrayType(base))
+	)
+		return;
+	if (
+		base.isTupleType() &&
+		base.getTarget().elementFlags.some(flag => flag & ElementFlags.Variable)
+	)
+		return;
+	const params = base.getAliasTypeArguments();
+	function parts(t: Type) {
+		return t.isUnionType() ? t.getTypes() : [t];
 	}
-	let edge: Type | undefined;
-	for (const [i, member] of tuple.elements.entries()) {
-		const name = parameter(member);
-		if (name && params.has(name)) continue;
-		if (
-			edge ||
-			!isTypeReferenceNode(member) ||
-			checker.getSymbolAtLocation(member.typeName)?.id !== alias.id ||
-			!member.typeArguments?.some(isArrayTypeNode)
-		)
-			return;
-		const remaining = new Set(params);
-		for (const arg of member.typeArguments) {
-			const key = parameter(arg);
-			if (!key || !remaining.delete(key)) return;
+	function parameter(t: Type) {
+		const seen = new Set<number>();
+		const original = t;
+		while (t.isTypeReference() && checker.isArrayType(t)) {
+			const owner = t.getAliasSymbol();
+			if (owner && seen.has(owner.id)) return;
+			if (owner) seen.add(owner.id);
+			t = checker.getTypeArguments(t)[0]!;
 		}
-		if (remaining.size) return;
-		edge = checker.getTypeArguments(type)[i];
-		if (
-			!edge ||
-			edge.id === type.id ||
-			edge.getAliasSymbol()?.id !== alias.id
-		)
-			return;
+		const index = params.findIndex(p => p.id === t.id);
+		if (index >= 0) return { index, grows: original.id !== t.id };
+	}
+	// Only parameters and primitives can be payloads here. Escape analysis protects
+	// those inputs once, which covers every later array-wrapped occurrence.
+	let edge: Type | undefined;
+	for (const [i, element] of checker.getTypeArguments(base).entries()) {
+		for (const member of parts(element)) {
+			if (
+				member.flags & TypeFlags.Primitive ||
+				(member.getAliasSymbol()?.id !== alias.id && parameter(member))
+			)
+				continue;
+			if (edge || member.getAliasSymbol()?.id !== alias.id) return;
+			const args = member.getAliasTypeArguments().map(parameter);
+			if (args.length !== params.length || args.some(arg => !arg)) return;
+			const grows = args.some((arg, start) => {
+				if (!arg?.grows) return false;
+				const seen = new Set<number>();
+				let next = arg.index;
+				while (!seen.has(next)) {
+					if (next === start) return true;
+					seen.add(next);
+					next = args[next]!.index;
+				}
+				return false;
+			});
+			if (!grows) return;
+			const actual = checker.getTypeArguments(type)[i]!;
+			edge = parts(actual).find(
+				part =>
+					part.getAliasSymbol()?.id === alias.id &&
+					!type
+						.getAliasTypeArguments()
+						.some(arg => arg.id === part.id)
+			);
+			if (!edge || edge.id === type.id) return;
+		}
 	}
 	return edge;
 }
@@ -4120,7 +4138,7 @@ export function typedFields(
 		while (deep) {
 			if (seen.has(type)) return;
 			seen.add(type);
-			if (expandingTupleEdge(type, checker)) {
+			if (expandingArrayEdge(type, checker)) {
 				for (const arg of type.getAliasTypeArguments())
 					protect(arg, true);
 				return;
@@ -6784,8 +6802,11 @@ export function typedFields(
 			type.isTypeReference() &&
 			(checker.isArrayType(type) || checker.isTupleType(type))
 		) {
-			for (const item of checker.getTypeArguments(type))
-				protectCallable(item);
+			// Growing arrays introduce only array layers over these payloads.
+			const items = expandingArrayEdge(type, checker)
+				? type.getAliasTypeArguments()
+				: checker.getTypeArguments(type);
+			for (const item of items) protectCallable(item);
 			return;
 		}
 		for (const prop of checker.getPropertiesOfType(type)) {

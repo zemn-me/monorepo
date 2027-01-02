@@ -13214,6 +13214,49 @@ test('expanding tuple aliases widen only the recursive edge in both modes', asyn
 		assert.ok(js.includes('!ReadonlyArray<(number|__ccType$'));
 	}
 });
+test('named and optional recursive tuples distinguish growing from stable type arguments', async () => {
+	const file = join(dir, 'chains.ts');
+	writeFileSync(
+		file,
+		`
+        type Chain<T> = readonly [head:T, depth:number, tail:Chain<ReadonlyArray<T>>|null];
+        type Optional<T> = [head:T, tail?:Optional<readonly T[]>];
+        type Duplicate<T,U>=[T,U,Duplicate<Array<T>,T>];
+        type Stable<T,U>=[T,U,Stable<T,T[]>];
+        type Nested<T> = Array<T|Nested<T[]>>;
+        type Items<T> = readonly (T|Items<ReadonlyArray<T>>)[];
+        export function items(x:Items<string>){return x}
+        export function nested(x:Nested<number>){return x}
+        export function head(x:Chain<string>){return x[0]}
+        export function next(x:Optional<number>){return x[1]}
+        export function duplicate(x:Duplicate<number,string>){return x[1]}
+        export function finite(x:Stable<number,string>){return x}
+    `
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/chains.js'), 'utf8');
+		assert.ok(
+			js.includes('@return {!ReadonlyArray<(string|!ReadonlyArray<?>)>}')
+		);
+		assert.ok(js.includes('@return {!Array<(number|!Array<?>)>}'));
+		assert.match(
+			js,
+			/@param \{!ReadonlyArray<\(null\|string\|number\|!ReadonlyArray<\?>\)>\} x/
+		);
+		assert.match(
+			js,
+			/@param \{!Array<\(undefined\|number\|!Array<\?>\)>\} x/
+		);
+		assert.match(
+			js,
+			/@return \{\(undefined\|!Array<\([^)]*!ReadonlyArray<number>/
+		);
+		assert.match(js, /@param \{!Array<\(string\|number\|!Array<\?>\)>\} x/);
+		assert.match(js, /@return \{!Array<\(string\|number\|__ccType\$/);
+	}
+});
+
 test('expanding tuple accesses retain their receiver and evaluate it once', async () => {
 	const file = join(dir, 'positions.ts');
 	writeFileSync(
@@ -13275,6 +13318,58 @@ test('expanding tuple accesses retain their receiver and evaluate it once', asyn
 			/@type \{!IObject<string, string>\}[^\n]*\[['"]0['"]\]/
 		);
 		assert.equal(mod.quoted(['ok', []]), 'ok');
+	}
+});
+test('tuple destructuring preserves positional reads and iterator semantics', async () => {
+	const file = join(dir, 'destructure.ts');
+	writeFileSync(
+		file,
+		`
+		type Grow<T>=[T,Grow<T[]>];
+		export function unpack(row:Grow<number>){ const [first]=row;return first }
+		export function head([first]:Grow<number>){return first}
+		export function pair([n,text]:readonly [number,string]){return n+text.length}
+		export function tail([s,...ns]:[string,number,...number[]]){return s.length+ns[0]}
+		export function defaults([,s="ok"]:[number,string?]){return s.length}
+		export function absent([x]:[null,number]){return x}
+        export function missing([x]:[undefined,string]){return x}
+        export function update([n]:[number,string]){return n++ + ++n}
+		export function assign(row:[number,string]){let [n,s]=row;n=4;return n+s.length}
+	`
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/destructure.js'), 'utf8');
+		assert.equal(js.match(/@type \{number\} \*\/\s*\(first\)/g)?.length, 2);
+		assert.ok(js.includes('@type {string}'));
+		assert.ok(js.includes('@param {!ReadonlyArray<'));
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		let closed = 0;
+		const row = {
+			0: 9,
+			*[Symbol.iterator]() {
+				try {
+					yield 3;
+					yield [];
+				} finally {
+					closed++;
+				}
+			},
+		};
+		assert.equal(mod.unpack(row), 3);
+		assert.equal(mod.head(row), 3);
+		assert.equal(closed, 2);
+		assert.equal(mod.pair([4, 'abc']), 7);
+		assert.equal(mod.tail(['abc', 1]), 4);
+		assert.equal(mod.defaults([5]), 2);
+		assert.equal(mod.assign([7, 'abc']), 7);
+		assert.equal(mod.update([4, 'x']), 10);
+		assert.match(js, /@type \{null\}[^\n]*@type \{\*\}/);
+		assert.match(js, /@type \{undefined\}[^\n]*@type \{\*\}/);
+		assert.equal(mod.absent([null, 1]), null);
+		assert.equal(mod.missing([undefined, 's']), undefined);
 	}
 });
 test('indexed method results share the exact projection with other records', async () => {
@@ -13745,5 +13840,67 @@ test('null checks preserve primitive templates and only filter the excluded alte
 			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
 		);
 		assert.deepEqual(mod.output, [7, null, undefined, 'ok']);
+	}
+});
+
+test('foreign calls preserve exposed fields of growing tuple payloads', async () => {
+	const file = join(dir, 'tuple_escape.ts');
+	writeFileSync(
+		file,
+		`
+ type Node<T> = readonly [head:T, tail?:Node<ReadonlyArray<T>>];
+ type Payload={publicLabel:string};
+ export function expose(node:Node<Payload>){return JSON.stringify(node)}
+ const local:Node<Payload>=[{publicLabel:'first'}, [[{publicLabel:'second'}]]]
+ export const output=expose(local);
+ `
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/tuple_escape.js'), 'utf8');
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.deepEqual(JSON.parse(mod.output), [
+			{ publicLabel: 'first' },
+			[[{ publicLabel: 'second' }]],
+		]);
+	}
+});
+test('primitive NonNullable calls retain their resolved signatures without widening declarations', async () => {
+	const file = join(dir, 'selected.ts');
+	writeFileSync(
+		file,
+		`
+ export function direct<T>(x:NonNullable<T>){return x}
+ export function paired<T>(a:T,x:T&{}){return x}
+ export function constrained<U extends {value:number}|null>(x:NonNullable<U>){return x.value}
+ export function keys(x:{}){return Object.keys(x)}
+ export function objectOnly(x:object){return x}
+ export function wrapped(x:number){return direct<number|null>(x)+1}
+ export function seq(){
+   const n=direct(2)
+   direct(false)
+   return [n, paired('ok','ok')?.toUpperCase(),direct?.(true),direct({value:42})]
+ }
+ `
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/selected.js'), 'utf8');
+		assert.match(js, /@type \{function\(number\): number\}/);
+		assert.match(js, /@type \{function\(boolean\): boolean\}/);
+		assert.match(js, /@type \{function\(string,string\): string\}/);
+		assert.match(
+			js,
+			/@param \{!Object\} x\s+\* @return \{!Object\}\s+\*\/\s+export function direct/
+		);
+		assert.match(js, /direct\(\{ value: 42 \}\)/);
+		assert.doesNotMatch(js, /!Object\|boolean/);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.deepEqual(mod.seq(), [2, 'OK', true, { value: 42 }]);
+		assert.equal(mod.wrapped(2), 3);
 	}
 });

@@ -16,11 +16,13 @@ import {
 	getNameOfDeclaration,
 	getTokenAtPosition,
 	type Identifier,
+	isArrayBindingPattern,
 	isArrayLiteralExpression,
 	isArrowFunction,
 	isAsExpression,
 	isBinaryExpression,
 	isBindingElement,
+	isBlock,
 	isCallExpression,
 	isClassDeclaration,
 	isComputedPropertyName,
@@ -29,6 +31,9 @@ import {
 	isElementAccessExpression,
 	isEmptyStatement,
 	isExportDeclaration,
+	isForInStatement,
+	isForOfStatement,
+	isForStatement,
 	isFunctionDeclaration,
 	isFunctionExpression,
 	isFunctionLike,
@@ -50,6 +55,7 @@ import {
 	isObjectLiteralExpression,
 	isParameterDeclaration,
 	isParameterPropertyDeclaration,
+	isPrefixUnaryExpression,
 	isPropertyAccessExpression,
 	isPropertyAssignment,
 	isPropertyDeclaration,
@@ -66,6 +72,7 @@ import {
 	isUnionTypeNode,
 	isVariableDeclaration,
 	isVariableStatement,
+	isWhileStatement,
 	type Node,
 	NodeFlags,
 	type SourceFile,
@@ -93,7 +100,7 @@ import {
 import { importedMembers, type RecordLayout, recordGraph } from './records.js';
 import {
 	classMember,
-	expandingTupleEdge,
+	expandingArrayEdge,
 	typedFields,
 } from './typed_fields.js';
 
@@ -139,6 +146,62 @@ function scalar(type: Type) {
 	if (type.flags & TypeFlags.Null) return 'null';
 	if (type.flags & TypeFlags.BigIntLike) return 'bigint';
 	if (type.flags & TypeFlags.ESSymbolLike) return 'symbol';
+}
+
+// Closure models a generic NonNullable<T> as !Object. Keep that declaration
+// intact and select only calls where TS resolved T and every value to
+// the same non-nullish primitive.
+function primitiveInstance(
+	checker: Checker,
+	call: CallExpression,
+	signature: Signature
+) {
+	if (
+		!isIdentifier(call.expression) ||
+		!call.arguments.length ||
+		signature.getTypeParameters().length !== 1 ||
+		signature.hasRestParameter ||
+		signature.getThisParameter() ||
+		signature.getParameters().length !== call.arguments.length
+	)
+		return;
+	const param = signature.getTypeParameters()[0]!;
+	const formals = checker.getTypeOfSymbol(signature.getParameters());
+	if (!formals.some(t => t.isIntersectionType())) return;
+	const filtered = checker.getNonNullableType(param);
+	if (!filtered.isIntersectionType()) return;
+	// T & {} and NonNullable<T> may have distinct ids but identical members.
+	const parts = filtered.getTypes();
+	if (
+		!formals.every(
+			t =>
+				t.id === param.id ||
+				(t.isIntersectionType() &&
+					t.getTypes().length === parts.length &&
+					t.getTypes().every(p => parts.some(q => q.id === p.id)))
+		)
+	)
+		return;
+	const resolved = checker.getResolvedSignature(call);
+	if (resolved?.getTarget()?.id !== signature.id) return;
+	const result = checker.getReturnTypeOfSignature(resolved);
+	const values = result.isUnionType() ? result.getTypes() : [result];
+	const name = scalar(values[0]!);
+	if (
+		!name ||
+		name === 'null' ||
+		name === 'undefined' ||
+		name === 'void' ||
+		!values.every(t => scalar(t) === name)
+	)
+		return;
+	if (
+		!checker
+			.getTypeOfSymbol(resolved.getParameters())
+			.every(t => t.id === result.id || scalar(t) === name)
+	)
+		return;
+	return 'function(' + formals.map(() => name).join(',') + '): ' + name;
 }
 
 // An overload omitting a trailing template argument is the same
@@ -1312,7 +1375,7 @@ function typePrinter(
 			path.add(type.id);
 			wrappers.push(shape.readonly ? '!ReadonlyArray<' : '!Array<');
 			if (!shape.element) break;
-			const edge = expandingTupleEdge(type, checker);
+			const edge = expandingArrayEdge(type, checker);
 			if (edge) {
 				// Closure typedefs cannot bind a template. Keep the payload and
 				// array kind, widening only the expanding recursive element.
@@ -3390,6 +3453,8 @@ function annotate(
 	const invocations = inlineAdapters(source, checker, known, edits);
 	localValues(source, checker, edits);
 	const tupleRests = new Map<number, string>();
+	const tupleNames = new Set<string>();
+	const positions = new Map<number, RecordLayout | undefined>();
 	// Parenthesizing the first token of an expression statement can attach
 	// it to the preceding line when its author relied on semicolon insertion.
 	const boundaries = new Set<number>();
@@ -3404,14 +3469,30 @@ function annotate(
 					source.text[current.pos - 1] === '{'
 				)
 					return true;
-				if (
-					!separate ||
-					!(
-						current.parent.kind === SyntaxKind.Block ||
-						current.parent.kind === SyntaxKind.SourceFile
-					)
-				)
+				const parent = current.parent;
+				if (!separate || !(isBlock(parent) || isSourceFile(parent)))
 					return false;
+				// A completed control-flow block already separates statements.
+				// Object literals and arrow bodies can still take a call suffix.
+				if (source.text[current.pos - 1] === '}') {
+					const prev = parent.statements.find(
+						s => s.end === current.pos
+					);
+					if (
+						prev &&
+						(isBlock(prev) ||
+							(isIfStatement(prev) &&
+								isBlock(
+									prev.elseStatement ?? prev.thenStatement
+								)) ||
+							((isForOfStatement(prev) ||
+								isForInStatement(prev) ||
+								isForStatement(prev) ||
+								isWhileStatement(prev)) &&
+								isBlock(prev.statement)))
+					)
+						return true;
+				}
 				// Insert one separator before every cast at this position,
 				// including nested receivers such as x[1][0].
 				boundaries.add(current.getStart(source));
@@ -3419,6 +3500,30 @@ function annotate(
 			}
 		}
 		return true;
+	}
+	function tupleRead(id: Identifier) {
+		const p = id.parent;
+		// Parenthesized identifiers remain references for prefix and
+		// postfix updates. Leave assignment patterns unchanged.
+		if (
+			p.kind === SyntaxKind.PostfixUnaryExpression ||
+			(isPrefixUnaryExpression(p) &&
+				(p.operator === SyntaxKind.PlusPlusToken ||
+					p.operator === SyntaxKind.MinusMinusToken))
+		)
+			return true;
+		if (valueRead(id) || isCallExpression(p)) return true;
+		if (isElementAccessExpression(p)) return p.expression === id;
+		if (!isPropertyAccessExpression(p) || p.expression !== id) return false;
+		// A JSX tag such as <parts.Header/> cannot contain a cast.
+		let access = p;
+		while (isPropertyAccessExpression(access.parent))
+			access = access.parent;
+		return (
+			access.parent.kind !== SyntaxKind.JsxOpeningElement &&
+			access.parent.kind !== SyntaxKind.JsxSelfClosingElement &&
+			access.parent.kind !== SyntaxKind.JsxClosingElement
+		);
 	}
 	let enclosing: readonly string[] = [];
 	function visit(statement: Node): void {
@@ -3689,6 +3794,67 @@ function annotate(
 			statement.forEachChild(visit);
 			enclosing = previous;
 		}
+		// Closure infers one union for every position in a destructuring
+		// pattern. Keep the actual pattern and iterator semantics intact,
+		// and recover the positional type only where the binding is read.
+		if (
+			isBindingElement(statement) &&
+			isArrayBindingPattern(statement.parent) &&
+			statement.name &&
+			isIdentifier(statement.name)
+		) {
+			const tuple = checker.getTypeAtLocation(statement.parent);
+			if (
+				tuple.isTupleType() &&
+				checker
+					.getIndexTypeOfType(tuple, IndexKind.Number)
+					?.isUnionType()
+			) {
+				const symbol = checker.getSymbolAtLocation(statement.name);
+				if (symbol) {
+					tupleNames.add(statement.name.text);
+					// Map entries can allocate separate field names for each binding.
+					positions.set(symbol.id, records?.fields(statement));
+				}
+			}
+		}
+		if (
+			isIdentifier(statement) &&
+			tupleNames.has(statement.text) &&
+			tupleRead(statement)
+		) {
+			const symbol = checker.getSymbolAtLocation(statement);
+			const start = statement.getStart(source);
+			if (
+				symbol &&
+				positions.has(symbol.id) &&
+				!edits.some(([a, b]) => a < statement.end && start < b)
+			) {
+				const read = checker.getTypeAtLocation(statement);
+				const type = print(
+					read,
+					templates,
+					positions.get(symbol.id) ?? records?.fields(statement)
+				);
+				if (type !== '?' && canCast(statement, true)) {
+					// Closure removes null and undefined when validating casts.
+					// For an entirely nullish position, first widen the inferred
+					// element union to the top type, then restore the exact type.
+					const nullish = nullishOnly(read);
+					edits.push(
+						[
+							start,
+							start,
+							'(/** @type {' +
+								type +
+								'} */ (' +
+								(nullish ? '/** @type {*} */ (' : ''),
+						],
+						[statement.end, statement.end, nullish ? ')))' : '))']
+					);
+				}
+			}
+		}
 		// Closure only sees the union of tuple positions. Cast the receiver
 		// for this one access so calls retain their this value, assignments
 		// remain valid targets, and side effects still run exactly once.
@@ -3705,7 +3871,7 @@ function annotate(
 			const tuple = statement.questionDotToken
 				? checker.getNonNullableType(input)
 				: input;
-			if (tuple.isTupleType() && expandingTupleEdge(tuple, checker)) {
+			if (tuple.isTupleType() && expandingArrayEdge(tuple, checker)) {
 				const start = receiver.getStart(source);
 				const key = checker.getTypeAtLocation(
 					statement.argumentExpression
@@ -3862,18 +4028,18 @@ function annotate(
 			) {
 				// A callback can be instantiated differently at each invocation.
 				// Give Closure each resolved signature without constraining other calls.
-				const t = callType(
-					statement,
-					callee,
-					keyed,
-					signatures,
-					templates
-				);
+				const primitive =
+					signatures.length === 1 && callee === original
+						? primitiveInstance(checker, statement, signatures[0]!)
+						: undefined;
+				const t =
+					primitive ??
+					callType(statement, callee, keyed, signatures, templates);
 				const start = expr.getStart(source);
 				if (
 					t &&
 					t.startsWith('function(') &&
-					canCast(statement) &&
+					canCast(statement, !!primitive) &&
 					// Casts on a chained receiver insert text without replacing the callee.
 					!edits.some(
 						([a, b]) =>
@@ -3881,8 +4047,15 @@ function annotate(
 					)
 				)
 					edits.push(
-						[start, start, '/** @type {' + t + '} */ ('],
-						[expr.end, expr.end, ')']
+						[
+							start,
+							start,
+							(primitive ? '(' : '') +
+								'/** @type {' +
+								t +
+								'} */ (',
+						],
+						[expr.end, expr.end, primitive ? '))' : ')']
 					);
 			}
 			const signature = optionalOverload(checker, signatures);
