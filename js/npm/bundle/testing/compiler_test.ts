@@ -12584,6 +12584,53 @@ export function same<E>(v:Choice<number,E>){return fold<number,E>(v)}
 	);
 });
 
+test('inlined invocations of captured callbacks retain distinct result types', async () => {
+	const file = join(dir, 'adapter_call.ts');
+	writeFileSync(
+		file,
+		`
+type Choice<T>=<R>(left:()=>R,right:(x:T)=>R)=>R;
+const fold=<T,R>(choice:Choice<T>,left:()=>R,right:(v:T)=>R)=>choice(left,right);
+export function read<T>(inputs:Choice<T>[]){
+ for(const choice of inputs){
+ const first=fold(choice,()=>false,()=>true)
+ fold(choice,()=>0,()=>1)
+ const second=fold(choice,()=>'none',n=>String(n))
+ const field=fold<T,{x:T}|undefined>(choice,()=>undefined,n=>({x:n}))?.x
+ return [first,second,field];
+ }
+ return [];
+}
+`
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/adapter_call.js'), 'utf8');
+		assert.match(
+			js,
+			/const first = \/\*\* @type \{boolean\} \*\/ \(choice\(/
+		);
+		assert.match(
+			js,
+			/const second = \/\*\* @type \{string\} \*\/ \(choice\(/
+		);
+		assert.match(js, /const field = \(\s*\/\*\* @type .*?\)\)\?\.x/);
+		assert.doesNotMatch(js, /@type \{number\}/);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.deepEqual(
+			mod.read([(_: unknown, fn: (n: number) => unknown) => fn(42)]),
+			[true, '42', 42]
+		);
+		assert.deepEqual(mod.read([(fn: () => unknown) => fn()]), [
+			false,
+			'none',
+			undefined,
+		]);
+	}
+});
+
 test('generic callbacks with mixed uses keep their resolved signature per call', async () => {
 	const file = join(dir, 'mixed_calls.ts');
 	const source = `type Choice<T>=<R>(left:()=>R,right:(x:T)=>R)=>R
@@ -13080,6 +13127,48 @@ test('Closure types keep all nested readonly tuple layers', async () => {
 	assert.ok(js.includes('@param {' + expected + '} x'));
 	assert.ok(js.includes('@return {' + expected + '}'));
 });
+test('Closure types traverse deep named array and tuple chains in both modes', async () => {
+	const depth = 2048;
+	const aliases = ['type L0=number;'];
+	let expected = 'number';
+	for (let i = 1; i <= depth; i++) {
+		const inner = 'L' + (i - 1);
+		const tuple = i % 2 === 1;
+		aliases.push(
+			'type L' +
+				i +
+				'=' +
+				(tuple ? 'readonly [' + inner + ']' : 'Array<' + inner + '>') +
+				';'
+		);
+		expected = (tuple ? '!ReadonlyArray<' : '!Array<') + expected + '>';
+	}
+	const file = join(dir, 'layers.ts');
+	writeFileSync(
+		file,
+		aliases.join('\n') +
+			'\nexport function box(edges:L' +
+			depth +
+			'){return edges}'
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/layers.js'), 'utf8');
+		assert.ok(js.includes('@param {' + expected + '} edges'));
+		assert.ok(js.includes('@return {' + expected + '}'));
+	}
+});
+test('finite generic tuple recursion retains its terminal element', async () => {
+	const js = await emit(`
+		type Steps<T extends unknown[]> = [T['length'] extends 4 ? string : Steps<[...T,0]>];
+		export function f(x:Steps<[]>) { return x }
+	`);
+	assert.ok(
+		js.includes(
+			'@return {' + '!Array<'.repeat(5) + 'string' + '>'.repeat(5) + '}'
+		)
+	);
+});
 test('indexed method results share the exact projection with other records', async () => {
 	const js = await emit(`
 	type Copy<T> = T extends {payload:infer V} ? V : T
@@ -13461,5 +13550,52 @@ export function other(x:Fake<string>,y:Maybe<number>,z:Requires<number>){return 
 			/@extends \{Iterable<!(__ccType\$\d+\$\d+), \?, \?>\}[^\n]*function \1\(/
 		);
 		assert.equal(js.match(/@extends \{Iterable<T, \?, \?>\}/g)?.length, 1);
+	}
+});
+
+test('null checks preserve primitive templates and only filter the excluded alternatives', async () => {
+	const file = join(dir, 'nullish.ts');
+	writeFileSync(
+		file,
+		`
+ export function must<O>(f:()=>O|undefined):()=>O{return ()=>{const r=f();if(r===undefined)throw 0;return r}}
+ export function defined<T>(x:T|undefined){if(x===undefined)throw 0;return x}
+ export function notNull<T>(x:T|null){if(x===null)throw 0;return x}
+ export function present<Member>(x:Member):NonNullable<Member>{return x!}
+ export function factory<U extends {a:number}|null>():NonNullable<U>{throw 0}
+ export function val<U extends {a:number}|null>(v:NonNullable<U>){return v.a}
+ export function direct<U>(v:NonNullable<U>){return v}
+ export function named<T>(x:T&{value:number}){return x.value}
+ export function callable<T>(x:T&(()=>number)){return x()}
+ export const output=[must(()=>7)(),defined(null),notNull(undefined),present('ok')];
+ `
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/nullish.js'), 'utf8');
+		assert.match(
+			js,
+			/mapunion\(O, \(Member\) => cond\(eq\(Member, 'undefined'\), none\(\), Member\)\)/
+		);
+		assert.match(
+			js,
+			/mapunion\(T, \(Member\) => cond\(eq\(Member, 'undefined'\), none\(\), Member\)\)/
+		);
+		assert.match(
+			js,
+			/mapunion\(T, \(Member\) => cond\(eq\(Member, 'null'\), none\(\), Member\)\)/
+		);
+		assert.doesNotMatch(js, /mapunion\(U,/);
+		assert.match(js, /@param \{!Object\} v/);
+		assert.match(
+			js,
+			/mapunion\(Member, \(Member_\) => cond\(eq\(Member_, 'null'\) \|\| eq\(Member_, 'undefined'\)/
+		);
+		assert.match(js, /@param \{\{value: number\}\} x/);
+		assert.match(js, /@param \{function\(\): number\} x/);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.deepEqual(mod.output, [7, null, undefined, 'ok']);
 	}
 });

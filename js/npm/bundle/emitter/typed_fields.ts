@@ -4054,9 +4054,21 @@ export function typedFields(
 	}
 	function protect(type: Type, deep = false) {
 		if (!deep) observedKeys.add(type);
-		if (deep) {
+		while (deep) {
 			if (seen.has(type)) return;
 			seen.add(type);
+			// Walk deep singleton array and tuple aliases without one JS
+			// stack frame per layer. Preserve the ordinary traversal for
+			// generic aliases, which can instantiate fresh types recursively.
+			if (
+				!type.isTypeReference() ||
+				type.getAliasTypeArguments().length ||
+				!(checker.isTupleType(type) || checker.isArrayType(type))
+			)
+				break;
+			const elements = checker.getTypeArguments(type);
+			if (elements.length !== 1) break;
+			type = elements[0]!;
 		}
 		if (type.isUnionType() || type.isIntersectionType()) {
 			for (const t of type.getTypes()) protect(t, deep);

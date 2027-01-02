@@ -80,6 +80,7 @@ import {
 	ElementFlags,
 	formatDiagnostics,
 	IndexKind,
+	ObjectFlags,
 	type Program,
 	type Signature,
 	SignatureKind,
@@ -1158,6 +1159,127 @@ function typePrinter(
 		}
 		return params;
 	}
+	// TS uses T & {} to remove nullish values. Checking only undefined
+	// distributes T & ({} | null) into (T & {}) | (T & null).
+	// An unconstrained T can still be a primitive in both cases.
+	function narrowedTemplate(type: Type, templates: readonly string[]) {
+		if (!owners.size) return;
+		if (type.isUnionType()) {
+			if (
+				type.getTypes().length !== 2 ||
+				!type.getTypes().every(t => t.isIntersectionType())
+			)
+				return;
+			const origin = type.getOrigin();
+			if (!origin) return;
+			type = origin;
+		}
+		if (!type.isIntersectionType()) return;
+		const parts = type.getTypes();
+		if (parts.length !== 2) return;
+		const param = parts.find(t => t.isTypeParameter());
+		if (!param || checker.getBaseConstraintOfType(param)) return;
+		const tags = owners.get(ownerKey(param));
+		if (!tags) return;
+		const name = param.getSymbol()?.name;
+		if (!name || !templates.includes(name)) return;
+		const filter = parts.find(t => t !== param)!;
+		const values = filter.isUnionType() ? filter.getTypes() : [filter];
+		const remaining = values.filter(t => !(t.flags & TypeFlags.Nullable));
+		const empty = remaining[0];
+		if (
+			remaining.length !== 1 ||
+			!empty?.isObjectType() ||
+			!(empty.objectFlags & ObjectFlags.Anonymous) ||
+			checker.getPropertiesOfType(empty).length ||
+			checker.getIndexInfosOfType(empty).length ||
+			checker.getSignaturesOfType(empty, SignatureKind.Call).length ||
+			checker.getSignaturesOfType(empty, SignatureKind.Construct).length
+		)
+			return;
+		// A parameter printed as !Object (including NonNullable<T>) cannot
+		// bind T. Only project from a direct input or a callback result.
+		const owner = param.getSymbol()?.declarations?.[0]?.resolve()?.parent;
+		if (!owner || !isSignatureDeclaration(owner)) return;
+		const binds = (input: Type) =>
+			(input.isUnionType() ? input.getTypes() : [input]).some(
+				t => t.isTypeParameter() && ownerKey(t) === ownerKey(param)
+			);
+		if (
+			!owner.parameters.some(p => {
+				const input = checker.getTypeAtLocation(p.name);
+				if (binds(input)) return true;
+				const calls = checker.getSignaturesOfType(
+					input,
+					SignatureKind.Call
+				);
+				return (
+					calls.length === 1 &&
+					binds(checker.getReturnTypeOfSignature(calls[0]!))
+				);
+			})
+		)
+			return;
+		let item = 'Member';
+		while (templates.includes(item)) item += '_';
+		const drop = [];
+		if (!values.some(t => t.flags & TypeFlags.Null))
+			drop.push(`eq(${item}, 'null')`);
+		if (!values.some(t => t.flags & TypeFlags.Undefined))
+			drop.push(`eq(${item}, 'undefined')`);
+		if (!drop.length) return;
+		return transform(
+			tags,
+			`mapunion(${name}, (${item}) => cond(${drop.join(' || ')}, none(), ${item}))`
+		);
+	}
+	// Named tuple aliases can be arbitrarily deep without nesting the source
+	// syntax. Traverse their array spine without growing the JS call stack.
+	function arrayShape(type: Type) {
+		if (!type.isTypeReference()) return;
+		if (type.isTupleType())
+			return {
+				readonly: type.getTarget().readonly,
+				// The numeric index includes optional and rest elements and
+				// deduplicates homogeneous tuples.
+				element: checker.getIndexTypeOfType(type, IndexKind.Number),
+			};
+		const name = libraryName(type);
+		if (name === 'Array' || name === 'ReadonlyArray')
+			return {
+				readonly: name === 'ReadonlyArray',
+				element: checker.getTypeArguments(type)[0],
+			};
+	}
+	function arrayType(
+		type: Type,
+		templates: readonly string[],
+		layout?: RecordLayout
+	) {
+		let shape = arrayShape(type);
+		if (!shape) return;
+		const wrappers: string[] = [];
+		const path = new Set<number>();
+		let value = '?';
+		while (shape) {
+			path.add(type.id);
+			wrappers.push(shape.readonly ? '!ReadonlyArray<' : '!Array<');
+			if (!shape.element) break;
+			type = shape.element;
+			layout = layout?.element();
+			// Return to print for cycles, template bindings, and generic
+			// aliases with their own instantiation and memoization context.
+			shape =
+				path.has(type.id) ||
+				type.getAliasTypeArguments().length ||
+				active.has(type.id) ||
+				memberBindings?.has(type.id)
+					? undefined
+					: arrayShape(type);
+			if (!shape) value = print(type, templates, layout);
+		}
+		return wrappers.join('') + value + '>'.repeat(wrappers.length);
+	}
 	function describe(
 		type: Type,
 		templates: readonly string[],
@@ -1200,21 +1322,8 @@ function typePrinter(
 			return '?';
 		}
 		if (type.isTypeReference()) {
-			if (type.isTupleType()) {
-				// The numeric index includes optional and rest elements and deduplicates
-				// homogeneous tuples without losing the type of each nested array.
-				const element = checker.getIndexTypeOfType(
-					type,
-					IndexKind.Number
-				);
-				return (
-					(type.getTarget().readonly
-						? '!ReadonlyArray<'
-						: '!Array<') +
-					(element ? nested(element, layout?.element()) : '?') +
-					'>'
-				);
-			}
+			const array = arrayType(type, templates, layout);
+			if (array) return array;
 			const ref = libraryName(type);
 			if (
 				ref &&
@@ -1236,8 +1345,6 @@ function typePrinter(
 			if (
 				name &&
 				[
-					'Array',
-					'ReadonlyArray',
 					'Promise',
 					'Set',
 					'ReadonlySet',
@@ -1261,8 +1368,6 @@ function typePrinter(
 						nested(
 							t,
 							[
-								'Array',
-								'ReadonlyArray',
 								'Set',
 								'ReadonlySet',
 								'WeakSet',
@@ -2416,9 +2521,25 @@ function typePrinter(
 		tupleSignatures.set(sig.id, positional);
 		return positional;
 	}
+	function needsInstance(
+		expr: Node,
+		type: Type,
+		templates: readonly string[]
+	) {
+		if (callScopes.get(templates) === null) return false;
+		let scope: readonly string[] | undefined = templates;
+		while (scope && !lostTemplates.has(methodKey(type, scope)))
+			scope = callScopes.get(scope) ?? undefined;
+		if (!scope || methods.has(methodKey(type, scope))) return false;
+		if (!isIdentifier(expr)) return true;
+		const symbol = checker.getSymbolAtLocation(expr);
+		return !symbol || !specialized.has(symbol.id);
+	}
 	return {
 		print,
+		narrowedTemplate,
 		enter,
+		needsInstance,
 		callType(
 			call: CallExpression,
 			type: Type,
@@ -2448,17 +2569,9 @@ function typePrinter(
 				if (
 					!captured ||
 					!target.getTypeParameters().length ||
-					callScopes.get(templates) === null
+					!needsInstance(call.expression, type, templates)
 				)
 					return;
-				let scope: readonly string[] | undefined = templates;
-				while (scope && !lostTemplates.has(methodKey(type, scope)))
-					scope = callScopes.get(scope) ?? undefined;
-				if (!scope || methods.has(methodKey(type, scope))) return;
-				if (isIdentifier(call.expression)) {
-					const symbol = checker.getSymbolAtLocation(call.expression);
-					if (symbol && specialized.has(symbol.id)) return;
-				}
 			}
 			return describe(
 				type,
@@ -2673,6 +2786,7 @@ function inlineAdapters(
 	edits: Edit[]
 ) {
 	if (!known.size) return;
+	const invocations = new Map<CallExpression, Edit>();
 	const calls: CallExpression[] = [];
 	function collect(node: Node): void {
 		if (
@@ -2725,8 +2839,11 @@ function inlineAdapters(
 		// Only a bare identifier can become the callee without binding this.
 		if (!isIdentifier(first) || first.text === 'eval') continue;
 		const end = second?.getStart(source) ?? call.end - 1;
-		edits.push([call.getStart(source), end, first.text + '(']);
+		const edit: Edit = [call.getStart(source), end, first.text + '('];
+		edits.push(edit);
+		invocations.set(call, edit);
 	}
+	return invocations;
 }
 
 function forwardingCalls(
@@ -3158,8 +3275,10 @@ function annotate(
 ) {
 	const {
 		print,
+		narrowedTemplate,
 		enter,
 		specialize,
+		needsInstance,
 		callType,
 		owners,
 		rest,
@@ -3170,7 +3289,7 @@ function annotate(
 	const edits: Edit[] = [];
 	edits.push(...(typed?.edits.get(source) ?? []));
 	forwardingCalls(source, checker, edits, known);
-	inlineAdapters(source, checker, known, edits);
+	const invocations = inlineAdapters(source, checker, known, edits);
 	localValues(source, checker, edits);
 	const tupleRests = new Map<number, string>();
 	// Parenthesizing the first token of an expression statement can attach
@@ -3406,13 +3525,14 @@ function annotate(
 				);
 				tags.push(
 					' * @return {' +
-						print(
-							emptyFallback(checker, statement, result) ??
-								flatMapReturn(checker, statement, result) ??
-								result,
-							templates,
-							records?.fields(statement)
-						) +
+						(narrowedTemplate(result, templates) ??
+							print(
+								emptyFallback(checker, statement, result) ??
+									flatMapReturn(checker, statement, result) ??
+									result,
+								templates,
+								records?.fields(statement)
+							)) +
 						'}'
 				);
 			}
@@ -3595,17 +3715,32 @@ function annotate(
 						SignatureKind.Call
 					)
 					.some(s => s.getTypeParameters().length);
-			if (
-				(omitted || callback || castKeyedResult) &&
-				canCast(statement)
-			) {
+			// Inlining fold(value, ...) replaces a typed adapter with a callback
+			// whose local template Closure erased. Restore just this call's result.
+			const edit = invocations?.get(statement);
+			const first = statement.arguments[0];
+			const invocation =
+				edit &&
+				first &&
+				needsInstance(
+					first,
+					checker.getTypeAtLocation(first),
+					templates
+				)
+					? edit
+					: undefined;
+			const castResult = omitted || castKeyedResult || invocation;
+			if ((castResult || callback) && canCast(statement)) {
 				const start = statement.getStart(source),
 					end = statement.end;
 				if (
-					!edits.some(
-						([a, b]) =>
-							(a <= start && start < b) || (a < end && end <= b)
-					)
+					!edits.some(other => {
+						const [a, b] = other;
+						return (
+							other !== invocation &&
+							((a <= start && start < b) || (a < end && end <= b))
+						);
+					})
 				) {
 					const type = checker.getTypeAtLocation(statement);
 					if (nullishOnly(type)) return;
@@ -3615,14 +3750,26 @@ function annotate(
 						records?.fields(statement)
 					);
 					if (
-						omitted || castKeyedResult
+						castResult
 							? result !== '?'
 							: result.startsWith('typeof ')
-					)
+					) {
+						// Group the whole cast before ?. so Closure attaches its
+						// JSDoc to the call rather than the optional chain.
+						const group =
+							statement.parent.flags & NodeFlags.OptionalChain;
 						edits.push(
-							[start, start, '/** @type {' + result + '} */ ('],
-							[end, end, ')']
+							[
+								start,
+								start,
+								(group ? '(' : '') +
+									'/** @type {' +
+									result +
+									'} */ (',
+							],
+							[end, end, group ? '))' : ')']
 						);
+					}
 				}
 			}
 		}
