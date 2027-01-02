@@ -56,7 +56,10 @@ genrule(
     outs = MATERIAL_MAPS.keys() + MATERIAL_ENTRIES.keys(),
     cmd = 'BAZEL_BINDIR=$(BINDIR) $(execpath //project/me/zemn/app/room/tools:material_maps) "$$PWD/$(RULEDIR)/generated"',
     tools = ["//project/me/zemn/app/room/tools:material_maps"],
-    visibility = ["//project/me/zemn/app/room/tools/testing:__pkg__", "//project/me/zemn/app/room/lighting:__pkg__"],
+    visibility = [
+        "//project/me/zemn/app/room/lighting:__pkg__",
+        "//project/me/zemn/app/room/tools/testing:__pkg__",
+    ],
 )
 
 genrule(
@@ -120,8 +123,13 @@ MODEL_MAPS = {
 
 filegroup(
     name = "transport_maps",
-    srcs = [":albedos", ":woodland_sprays"] + [
-        path for path in MATERIAL_MAPS if "-normal" not in path and "hide-" not in path
+    srcs = [
+        ":albedos",
+        ":woodland_sprays",
+    ] + [
+        path
+        for path in MATERIAL_MAPS
+        if "-normal" not in path and "hide-" not in path
     ] + [name + ".webp" for maps in MODEL_MAPS.values() for name in maps[1]],
     visibility = ["//project/me/zemn/app/room/lighting:__pkg__"],
 )

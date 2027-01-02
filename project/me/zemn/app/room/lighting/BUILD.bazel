@@ -52,10 +52,10 @@ js_binary(
 
 js_binary(
     name = "paint_swatches",
-    entry_point = "swatches.mjs",
     data = [
         "//:node_modules/esbuild",
         "//:node_modules/puppeteer",
+        "//:node_modules/three",
         "//project/me/zemn/app/room/client:animal-carpet.js",
         "//project/me/zemn/app/room/client:bathroom-finishes.js",
         "//project/me/zemn/app/room/client:chamber-paper.js",
@@ -63,15 +63,15 @@ js_binary(
         "//project/me/zemn/app/room/client:country-house-plan.js",
         "//project/me/zemn/app/room/client:curtain-motion.js",
         "//project/me/zemn/app/room/client:curtains.js",
-        "//project/me/zemn/app/room/client:spring.js",
         "//project/me/zemn/app/room/client:floral-carpets.js",
         "//project/me/zemn/app/room/client:house-carpets.js",
         "//project/me/zemn/app/room/client:house-medallion-rugs.js",
         "//project/me/zemn/app/room/client:room-dimensions.js",
+        "//project/me/zemn/app/room/client:spring.js",
         "//project/me/zemn/app/room/client:woven-rugs.js",
-        "//:node_modules/three",
         "//ts/bin/host/chromium",
     ],
+    entry_point = "swatches.mjs",
 )
 
 genrule(
@@ -85,8 +85,8 @@ filegroup(
     name = "scene_inputs",
     srcs = [
         ":swatches",
-        "//project/me/zemn/app/room:transport_maps",
         "//project/me/zemn/app/room:specimen_geometry",
+        "//project/me/zemn/app/room:transport_maps",
         "//project/me/zemn/assets/kenwood:kenwood_media_sources_jpg",
         "//project/me/zemn/assets/kenwood_snow:kenwood_snow_video_sources_jpg",
         "//project/me/zemn/assets/mist_on_the_hills:mist_on_the_hills_video_sources_jpg",
