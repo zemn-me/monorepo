@@ -3888,6 +3888,12 @@ function annotate(
 				)
 					return true;
 				const parent = current.parent;
+				if (
+					separate &&
+					isForOfStatement(parent) &&
+					parent.statement === current
+				)
+					return true;
 				if (!separate || !(isBlock(parent) || isSourceFile(parent)))
 					return false;
 				// A completed control-flow block already separates statements.
@@ -3933,6 +3939,7 @@ function annotate(
 			isArrayBindingPattern(binding.parent)
 		);
 	}
+	const assignedRows = new Set<number>();
 	// A recursive branch or a generic constructor can return a tuple in its
 	// payload. Closure sees only the union even after typing the outer read.
 	function nestedTuple(receiver: Node, tuple: Type) {
@@ -3943,12 +3950,27 @@ function annotate(
 		while (!seen.has(receiver)) {
 			seen.add(receiver);
 			if (isNewExpression(receiver)) return true;
+			if (
+				isAsExpression(receiver) ||
+				isParenthesizedExpression(receiver) ||
+				isSatisfiesExpression(receiver) ||
+				isNonNullExpression(receiver)
+			) {
+				receiver = receiver.expression;
+				continue;
+			}
 			if (isIdentifier(receiver)) {
-				const decl = checker
-					.getSymbolAtLocation(receiver)
-					?.declarations?.[0]?.resolve();
-				if (!decl || !isVariableDeclaration(decl) || !decl.initializer)
-					return false;
+				const symbol = checker.getSymbolAtLocation(receiver);
+				if (symbol && assignedRows.has(symbol.id)) return true;
+				let decl: Node | undefined =
+					symbol?.declarations?.[0]?.resolve();
+				while (decl && isBindingElement(decl))
+					decl = decl.parent.parent;
+				if (!decl || !isVariableDeclaration(decl)) return false;
+				// Closure models each row with a single element union. Preserve
+				// its positional reads through local aliases and nested members.
+				if (isForOfStatement(decl.parent.parent)) return true;
+				if (!decl.initializer) return false;
 				receiver = decl.initializer;
 				continue;
 			}
@@ -3968,6 +3990,25 @@ function annotate(
 				return true;
 		}
 		return false;
+	}
+	// Keep each field's optionality while projecting a fixed tuple slot
+	// back to the base. Wrapping an intermediate link breaks short-circuiting.
+	function optionalTuplePath(expression: Node) {
+		const fields = [];
+		while (expression.flags & NodeFlags.OptionalChain) {
+			if (
+				!isPropertyAccessExpression(expression) ||
+				!isIdentifier(expression.name)
+			)
+				return;
+			fields.push({
+				name: expression.name,
+				base: expression.expression,
+				optional: expression.questionDotToken,
+			});
+			expression = expression.expression;
+		}
+		return { expression, fields };
 	}
 	function tupleRead(id: Identifier) {
 		const p = id.parent;
@@ -4518,7 +4559,15 @@ function annotate(
 		if (properties) {
 			const previous = enclosing;
 			enclosing = templates;
+			const row =
+				isForOfStatement(statement) &&
+				isIdentifier(statement.initializer)
+					? checker.getSymbolAtLocation(statement.initializer)
+					: undefined;
+			const fresh = row && !assignedRows.has(row.id);
+			if (fresh) assignedRows.add(row.id);
 			statement.forEachChild(visit);
+			if (fresh) assignedRows.delete(row.id);
 			enclosing = previous;
 		}
 		// Preserve a narrowed value copied to a local before a callback
@@ -4663,30 +4712,24 @@ function annotate(
 		// for this one access so calls retain their this value, assignments
 		// remain valid targets, and side effects still run exactly once.
 		// Keep the optional chain intact by casting the object before ?.field.
-		const optionalField =
+		const optionalPath =
 			isElementAccessExpression(statement) &&
-			isPropertyAccessExpression(statement.expression) &&
-			statement.expression.questionDotToken &&
-			isIdentifier(statement.expression.name) &&
-			!(statement.expression.expression.flags & NodeFlags.OptionalChain)
-				? {
-						expression: statement.expression.expression,
-						name: statement.expression.name,
-					}
+			statement.expression.flags & NodeFlags.OptionalChain
+				? optionalTuplePath(statement.expression)
 				: undefined;
 		if (
 			isElementAccessExpression(statement) &&
 			(isNumericLiteral(statement.argumentExpression) ||
 				isStringLiteral(statement.argumentExpression) ||
 				isIdentifier(statement.argumentExpression)) &&
-			(optionalField ||
+			(optionalPath ||
 				!(statement.expression.flags & NodeFlags.OptionalChain)) &&
 			statement.expression.kind !== SyntaxKind.SuperKeyword
 		) {
-			const receiver = optionalField?.expression ?? statement.expression;
+			const receiver = optionalPath?.expression ?? statement.expression;
 			const input = checker.getTypeAtLocation(statement.expression);
 			const tuple =
-				optionalField || statement.questionDotToken
+				optionalPath || statement.questionDotToken
 					? checker.getNonNullableType(input)
 					: input;
 			// Closure keeps the declared union after a write or a type guard.
@@ -4738,7 +4781,7 @@ function annotate(
 			}
 			if (
 				tuple.isTupleType() &&
-				((optionalField &&
+				((optionalPath &&
 					checker
 						.getIndexTypeOfType(tuple, IndexKind.Number)
 						?.isUnionType()) ||
@@ -4805,20 +4848,27 @@ function annotate(
 									')'
 								: view;
 						const view = prefix + type + '>';
-						let cast = nullable(input, view);
-						if (optionalField) {
-							const key =
-								typed?.names.get(optionalField.name) ??
-								records?.names.get(optionalField.name) ??
-								optionalField.name.text;
-							const member = statement.questionDotToken
-								? cast
+						let cast =
+							statement.questionDotToken || !optionalPath
+								? nullable(input, view)
 								: view;
-							cast = nullable(
-								checker.getTypeAtLocation(receiver),
-								'{' + key + ': ' + member + '}'
-							);
-						}
+						if (optionalPath)
+							for (const {
+								name,
+								base,
+								optional,
+							} of optionalPath.fields) {
+								const key =
+									typed?.names.get(name) ??
+									records?.names.get(name) ??
+									name.text;
+								cast = '{' + key + ': ' + cast + '}';
+								if (optional)
+									cast = nullable(
+										checker.getTypeAtLocation(base),
+										cast
+									);
+							}
 						edits.push(
 							[start, start, '(/** @type {' + cast + '} */ ('],
 							[receiver.end, receiver.end, '))']
@@ -4831,7 +4881,7 @@ function annotate(
 		// Only a terminal value read can be typed as a whole.
 		if (
 			isElementAccessExpression(statement) &&
-			!optionalField &&
+			!optionalPath &&
 			statement.expression.flags & NodeFlags.OptionalChain &&
 			isNumericLiteral(statement.argumentExpression) &&
 			valueRead(statement)

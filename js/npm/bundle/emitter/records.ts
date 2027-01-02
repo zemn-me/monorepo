@@ -102,17 +102,6 @@ function wrappedInput(type: Type, checker: Checker) {
 	let members: readonly Type[];
 	if (type.isTupleType()) {
 		const flags = type.getTarget().elementFlags;
-		// A bare spread may be an identity. A second open segment can
-		// fold into the first and stop growing.
-		if (
-			flags.includes(ElementFlags.Variadic) &&
-			(flags.includes(ElementFlags.Rest) ||
-				flags.filter(f => f === ElementFlags.Variadic).length !== 1 ||
-				!flags.some(
-					f => f & (ElementFlags.Required | ElementFlags.Optional)
-				))
-		)
-			return;
 		members = checker.getTypeArguments(type).flatMap((arg, i) => {
 			// Optional slots include undefined. Rest slots carry their element.
 			const parts =
@@ -152,7 +141,8 @@ function wrappedInput(type: Type, checker: Checker) {
 // Trace the single input through a chain of fixed rows, arrays and tuples.
 // A recursive alias can produce a fresh type on every step.
 export function recordInput(t: Type, checker: Checker, arraysOnly = false) {
-	let fixedSpread = false;
+	let fixedSpread = false,
+		nonempty = false;
 	const last = new Map<number, Type>(),
 		rows: number[] = [];
 	while (!t.isTypeParameter()) {
@@ -179,11 +169,31 @@ export function recordInput(t: Type, checker: Checker, arraysOnly = false) {
 		if (!t.isTupleType()) rows.push(t.id);
 		else {
 			const flags = t.getTarget().elementFlags;
-			if (
-				flags.includes(ElementFlags.Variadic) &&
-				!flags.includes(ElementFlags.Required)
-			)
-				fixedSpread = true;
+			const first = flags.indexOf(ElementFlags.Variadic);
+			if (first >= 0) {
+				const last = flags.lastIndexOf(ElementFlags.Variadic);
+				const head = flags.slice(0, first),
+					tail = flags.slice(last + 1);
+				// When spreads merge, a required prefix on the first spread
+				// or suffix on the last still adds a position every cycle.
+				const grows = (side: typeof head) =>
+					side.includes(ElementFlags.Required) &&
+					!side.includes(ElementFlags.Rest);
+				if (!grows(head) && !grows(tail)) {
+					if (flags.includes(ElementFlags.Rest)) return;
+					if (
+						!flags.some(
+							f =>
+								f &
+								(ElementFlags.Required | ElementFlags.Optional)
+						)
+					) {
+						if (first === last) return;
+						nonempty = true;
+					}
+					fixedSpread = true;
+				}
+			}
 		}
 		t = row;
 	}
@@ -191,11 +201,12 @@ export function recordInput(t: Type, checker: Checker, arraysOnly = false) {
 		input: t,
 		rows,
 		accepts(value: Type) {
-			// An optional suffix after a spread of an open array is absorbed
-			// into its element union. Only a fixed tuple gains a new position.
+			// Interior positions and optional suffixes can fold into
+			// open arrays. Duplicating an empty tuple is an identity.
 			return (
 				!fixedSpread ||
 				(value.isTupleType() &&
+					(!nonempty || value.getTarget().elementFlags.length > 0) &&
 					!value
 						.getTarget()
 						.elementFlags.some(

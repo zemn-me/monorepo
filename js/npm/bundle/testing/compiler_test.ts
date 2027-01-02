@@ -12202,6 +12202,8 @@ test('generic construct signatures bind each new expression independently of the
  export function alias(C:Generic,x:[number,string]){const v=new C(x).value;return v[1]}
  export function dynamic(C:Generic,x:[number,string],i:number){return new C(x).value[i]}
  export function maybe(C:Generic,x:[number,string]){return new C(x)?.value[1]}
+ export function chained(C:Generic,x:[number,string]){return new C(new C(x))?.value.value[1].length}
+ export function guarded(r?:{row?:{pair:[number,string]}}){return r?.row?.pair[1].length}
  export function usual(o:Outer<string>){return new o.fixed('exact').value}
  `
 	);
@@ -12236,6 +12238,11 @@ test('generic construct signatures bind each new expression independently of the
 		assert.equal(mod.dynamic(Box, row, 0), 2);
 		assert.equal(mod.dynamic(Box, row, 1), 'abc');
 		assert.equal(mod.maybe(Box, row), 'abc');
+		assert.ok(js.includes('{value: {value: !Array<string>}}'));
+		assert.equal(mod.chained(Box, [1, 'abcd']), 4);
+		assert.equal(mod.guarded(undefined), undefined);
+		assert.equal(mod.guarded({}), undefined);
+		assert.equal(mod.guarded({ row: { pair: [2, 'abc'] } }), 3);
 		assert.equal(mod.usual(o), 'exact');
 	}
 });
@@ -15266,6 +15273,77 @@ test('record growth follows bare array payloads and nested wrappers', async () =
 	}
 });
 
+test('tuple reads in for-of loops retain positions through bindings and aliases', async () => {
+	const file = join(dir, 'iterated.ts');
+	writeFileSync(
+		file,
+		`
+type Pair=readonly [string,number];
+export function read(rows:Iterable<Pair>){
+ for(const row of rows){
+  const alias=(row satisfies Pair);
+  return row[0].toUpperCase()+alias[1].toFixed(1)
+ }
+}
+export async function nested(rows:AsyncIterable<readonly [number,Pair]>){
+ for await(const [,pair] of rows)return pair[1].toFixed(1)
+}
+export function invoke(rows:Iterable<[()=>number,number]>){
+ for(const row of rows){
+  const n=1
+  row[1]++
+  return row[0]()+n
+ }
+}
+export function assigned(rows:Pair[]){
+ let row:Pair;
+ for(row of rows)return row[1].toFixed(2)
+}
+export function increment(rows:[string,number][]){
+ for(const entry of rows) entry[1]++
+}
+`
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/iterated.js'), 'utf8');
+		assert.match(js, /@type \{!ReadonlyArray<string>\} \*\/\s*\(row\)/);
+		assert.match(js, /@type \{!ReadonlyArray<number>\} \*\/\s*\(alias\)/);
+		assert.match(js, /@type \{!Array<function\(\): number>\}/);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.equal(mod.read([['abc', 5]]), 'ABC5.0');
+		assert.equal(mod.assigned([['abc', 5]]), '5.00');
+		assert.match(js, /@type \{!Array<number>\} \*\/\s*\(entry\)/);
+		const entries = [
+			['a', 3],
+			['b', 0],
+		];
+		mod.increment(entries);
+		assert.deepEqual(entries, [
+			['a', 4],
+			['b', 1],
+		]);
+		assert.equal(
+			await mod.nested(
+				(async function* () {
+					yield [1, ['abc', 5]];
+				})()
+			),
+			'5.0'
+		);
+		const row = [
+			function (this: [unknown, number]) {
+				return this[1];
+			},
+			3,
+		];
+		assert.equal(mod.invoke([row]), 5);
+		assert.equal(row[1], 4);
+	}
+});
+
 test('record projection discovery terminates for tuple aliases with growing arguments', async () => {
 	const file = join(dir, 'recursive_tuple_member.ts');
 	writeFileSync(
@@ -15434,5 +15512,45 @@ test('recursive tuple arguments track optional slots, rests and growing spreads'
 		assert.equal(mod.maybe([1, [[]]]), undefined);
 		assert.equal(mod.mixed(['a', [['b', ['c']]]]), 'c');
 		assert.equal(mod.spread([['a'], [['b', 7]]]), 7);
+	}
+});
+
+test('multiple spreads grow at the outer positions and stabilize on open arrays', async () => {
+	const file = join(dir, 'multiple_spreads.ts');
+	writeFileSync(
+		file,
+		`
+ type Copy<T extends unknown[]>=[T,Copy<[...T,...T]>]
+ type Start<T extends unknown[]>=[T,Start<[number,...T,...T]>]
+ type End<T extends unknown[]>=[T,End<[...T,...T,number]>]
+ type Middle<T extends unknown[]>=[T,Middle<[...T,number,...T]>]
+ export function duplicate(x:Copy<[string,number]>){return x[1][0][2]}
+ export function prefix(x:Start<string[]>){return x[1][0][0]}
+ export function suffix(x:End<string[]>){return x}
+ export function middle(x:Middle<[string]>){return x[1][0][1]}
+ export function stable(x:Middle<string[]>){return x}
+ export function empty(x:Copy<[]>){return x}
+ `
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(
+			join(dir, 'modules/multiple_spreads.js'),
+			'utf8'
+		);
+		const manifest = JSON.parse(
+			readFileSync(join(dir, 'manifest.json'), 'utf8')
+		);
+		const all = js + Object.values(manifest.definitions).join('\n');
+		assert.equal(all.match(/@typedef/g)?.length, 2, all);
+		assert.ok(
+			js.includes('!Array<(!Array<?>|!Array<(string|number)>)>'),
+			js
+		);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.equal(mod.duplicate([['a', 1], [['a', 1, 'b', 2]]]), 'b');
+		assert.equal(mod.middle([['a'], [['a', 3, 'a']]]), 3);
 	}
 });
