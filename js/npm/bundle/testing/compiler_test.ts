@@ -13169,6 +13169,90 @@ test('finite generic tuple recursion retains its terminal element', async () => 
 		)
 	);
 });
+test('mutually recursive records keep both public shapes and distinguish finite conditional steps', async () => {
+	const file = join(dir, 'mutual_records.ts');
+	writeFileSync(
+		file,
+		`
+ type Left<T>={left:T;next?:Right<{item:T}>}
+ type Right<U>={right:U;back?:Left<U>}
+ type Data={publicLabel:string};
+ export function expose(x:Left<Data>){return JSON.stringify(x)}
+ export function read(x:Left<Data>){return x.next?.back?.left.item.publicLabel}
+ const x:Left<Data>={left:{publicLabel:'one'},next:{right:{item:{publicLabel:'two'}},back:{left:{item:{publicLabel:'three'}}}}};
+ export const wire=expose(x),label=read(x);
+ type Step<T>={one:T;next?:Stop<{item:T}>}
+ type Stop<T>={two:T;back?:T extends {item:{item:number}}?null:Step<T>}
+ export function finite(x:Step<number>){return x}
+ `
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/mutual_records.js'), 'utf8');
+		const types =
+			mode === 'npm'
+				? js
+				: Object.values(
+						JSON.parse(
+							readFileSync(join(dir, 'manifest.json'), 'utf8')
+						).definitions
+					).join(' ');
+		assert.match(types, /@type \{T\} \*\/ this\.item/);
+		assert.match(types, /!__ccType\$\d+\$\d+<!__ccType\$\d+\$\d+<T>>/);
+		assert.match(
+			js,
+			/two: \{item: \{item: number\}\}, back: \(undefined\|null\)/
+		);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		const next = JSON.parse(mod.wire).next;
+		assert.equal(next.right.item.publicLabel, 'two');
+		assert.equal(next.back.left.item.publicLabel, 'three');
+		assert.equal(mod.label, 'three');
+	}
+});
+
+test('direct recursive records preserve wrapper fields and leave finite conditionals intact', async () => {
+	const file = join(dir, 'recursive_object.ts');
+	writeFileSync(
+		file,
+		`
+ type Grow<T>={payload:T,next?:Grow<{item:T}>};
+ interface List<T>{data:T;next?:List<ReadonlyArray<T>>}
+ type Finite<T>={value:T,next?:T extends {item:number}?null:Finite<{item:T}>};
+ type Row={visibleName:string};
+ export function expose(x:Grow<Row>,y:List<Row>){return JSON.stringify([x,y])}
+ export function finite(x:Finite<number>){return x}
+ const x:Grow<Row>={payload:{visibleName:'a'},next:{payload:{item:{visibleName:'b'}}}};
+ const y:List<Row>={data:{visibleName:'c'},next:{data:[{visibleName:'d'}]}};
+ export const wire=expose(x,y);
+ type Internal<T>={label:T,next?:Internal<{entry:T}>};
+ function read(v:Internal<Row>){return v.next?.label.entry.visibleName}
+ const internal:Internal<Row>={label:{visibleName:'e'},next:{label:{entry:{visibleName:'f'}}}};
+ export const value=read(internal);
+ `
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(
+			join(dir, 'modules/recursive_object.js'),
+			'utf8'
+		);
+		assert.match(
+			js,
+			/\{value: number, next: \(undefined\|\{value: \{item: number\}, next: \(undefined\|null\)\}\)\}/
+		);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		const [x, y] = JSON.parse(mod.wire);
+		assert.equal(x.next.payload.item.visibleName, 'b');
+		assert.equal(y.next.data[0].visibleName, 'd');
+		assert.equal(mod.value, 'f');
+	}
+});
+
 test('expanding tuple aliases widen only the recursive edge in both modes', async () => {
 	const file = join(dir, 'growing.ts');
 	writeFileSync(
@@ -13254,6 +13338,131 @@ test('named and optional recursive tuples distinguish growing from stable type a
 		);
 		assert.match(js, /@param \{!Array<\(string\|number\|!Array<\?>\)>\} x/);
 		assert.match(js, /@return \{!Array<\(string\|number\|__ccType\$/);
+	}
+});
+
+test('mutually recursive tuples preserve each payload before a growing cycle repeats', async () => {
+	const file = join(dir, 'mutual.ts');
+	writeFileSync(
+		file,
+		`
+		type Left<T>=readonly [value:T,next:Right<T[]>];
+		type Right<T>=[value:T,next?:Left<T>];
+		type Entry={publicField:string};
+		export function start(x:Left<number>){return x}
+		export function back(x:Right<boolean>){return x}
+		export function nested(x:Left<number>){return x[1][0][0]}
+		export function expose(x:Left<Entry>){return JSON.stringify(x)}
+		type One<T,U>=[T,U,Two<T,T[]>];
+		type Two<T,U>=[U,One<T,U>];
+		export function stable(x:One<string,boolean>){return x}
+		type Red<A,B>=[A, Blue<B,A[]>];
+		type Blue<A,B>=readonly [A, Red<A,B>];
+		export function swapped(x:Red<string,number>){return x}
+	`
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/mutual.js'), 'utf8');
+		assert.ok(
+			js.includes(
+				'@return {!ReadonlyArray<(number|!Array<(undefined|!Array<number>|!ReadonlyArray<?>)>)>}'
+			)
+		);
+		assert.ok(
+			js.includes(
+				'@return {!Array<(undefined|boolean|!ReadonlyArray<(boolean|!Array<?>)>)>}'
+			)
+		);
+		assert.ok(
+			js.includes(
+				'@return {!Array<(string|!ReadonlyArray<(number|!Array<?>)>)>}'
+			)
+		);
+		assert.ok(js.includes('@return {!Array<(string|boolean|__ccType$'));
+		assert.ok(js.includes('!Array<{publicField: string}>'));
+		assert.ok(js.includes('@return {number}'));
+	}
+});
+
+test('branching and rest tuple cycles retain their checked positions', async () => {
+	const file = join(dir, 'branches.ts');
+	writeFileSync(
+		file,
+		`
+		type Tree<T> = [T,Tree<T[]>,Tree<readonly T[]>]
+		type Forest<T> = readonly [T,...Forest<T[]>[]]
+		type Many<T> = [T,Many<T[]>,...number[]]
+		type More<T> = [T,More<T[]> | More<readonly T[]>]
+		export function tree(x:Tree<string>){return x}
+		export function forest(x:Forest<boolean>){return x}
+		export function many(x:Many<string>){return x}
+		export function more(x:More<string>){return x}
+		export function child(x:Tree<string>){return x[2][0]}
+		type Middle<T>=[...number[], T, Middle<T[]>]
+		export function middle(x:Middle<string>){return x[1]}
+		export function distant(x:Forest<string>){return x[4][0]}
+		type Pair<T> = [T,Pair<[T]>]
+		export function pair(x:Pair<boolean>){return x}
+	`
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/branches.js'), 'utf8');
+		assert.equal(
+			js.split('@return {!Array<(string|!Array<?>)>}').length,
+			3
+		);
+		assert.ok(
+			js.includes('@return {!ReadonlyArray<(boolean|!ReadonlyArray<?>)>}')
+		);
+		assert.ok(js.includes('@return {!Array<(string|number|!Array<?>)>}'));
+		assert.ok(js.includes('@return {!ReadonlyArray<string>}'));
+		assert.ok(js.includes('@return {!Array<string>}'));
+		assert.ok(js.includes('@return {!Array<(boolean|!Array<?>)>}'));
+		assert.ok(
+			js.includes(
+				'@type {!Array<(string|number|!Array<(number|!Array<string>|!Array<?>)>)>}'
+			)
+		);
+	}
+});
+
+test('growing tuples keep wrapped fields and concrete union inputs', async () => {
+	const file = join(dir, 'wrapped_tuple.ts');
+	writeFileSync(
+		file,
+		`
+		type Row<T>=[{field:T},Row<T[]>];
+		type Next<T>=[T,Next<{entry:T}>|null];
+		type Entry={publicName:string};
+		export function read(x:Row<number>){return x[0].field}
+		export function next(x:Next<string>){return x[1]![0].entry}
+		export function expose(x:Row<Entry>){return JSON.stringify(x)}
+		export function escape(x:Next<Entry>){return JSON.stringify(x)}
+		type Action={eventName:string};
+		function serialize(x:Next<Action>){return JSON.stringify(x)}
+		export function action(){return serialize([{eventName:"load"},[{entry:{eventName:"shown"}},null]])}
+		type G<T>=(T|G<T[]>)[];
+		type I<T>=readonly [T|I<T[]>];
+		type E={data:string};
+		export function more(x:G<G<E>|number>){return x}
+		export function other(x:I<I<E>|number>){return x}
+	`
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/wrapped_tuple.js'), 'utf8');
+		assert.ok(js.includes('!Array<({data: string}|!Array<?>)>'));
+		assert.ok(
+			js.includes('!ReadonlyArray<({data: string}|!ReadonlyArray<?>)>')
+		);
+		assert.ok(js.includes('{field: {publicName: string}}'));
+		assert.ok(js.includes('@type {!Array<{entry: string}>}'));
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.equal(JSON.parse(mod.action())[1][0].entry.eventName, 'shown');
 	}
 });
 
@@ -13370,6 +13579,59 @@ test('tuple destructuring preserves positional reads and iterator semantics', as
 		assert.match(js, /@type \{undefined\}[^\n]*@type \{\*\}/);
 		assert.equal(mod.absent([null, 1]), null);
 		assert.equal(mod.missing([undefined, 's']), undefined);
+	}
+});
+test('nested tuple declarations retain precise names and iterator order', async () => {
+	const file = join(dir, 'nested.ts');
+	writeFileSync(
+		file,
+		`
+		type Row = readonly [number,readonly [string,...string[]]];
+		export function decode(next:()=>Row){
+			const [n,[s,...tail]]=next();
+			return n+s.length+tail.length;
+		}
+		export function fallback(row:[number,[string?]?]){
+			const [n,[s='x']=['ok']]=row;
+			return n+s.length;
+		}
+	`
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/nested.js'), 'utf8');
+		assert.ok(js.includes('@param {function(): !ReadonlyArray<'));
+		assert.ok(js.includes('@type {number} */ n'));
+		assert.ok(js.includes('@type {string} */ s'));
+		assert.ok(js.includes('@type {!Array<string>}'));
+		assert.ok(js.includes('@type {!Iterable<?>}'));
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		const events: string[] = [];
+		function* inner() {
+			events.push('inner');
+			yield 'abc';
+			yield 'tail';
+		}
+		function* outer() {
+			try {
+				yield 2;
+				yield inner();
+			} finally {
+				events.push('close');
+			}
+		}
+		assert.equal(
+			mod.decode(() => {
+				events.push('next');
+				return outer();
+			}),
+			6
+		);
+		assert.deepEqual(events, ['next', 'inner', 'close']);
+		assert.equal(mod.fallback([4]), 6);
+		assert.equal(mod.fallback([4, []]), 5);
 	}
 });
 test('indexed method results share the exact projection with other records', async () => {
@@ -13902,5 +14164,126 @@ test('primitive NonNullable calls retain their resolved signatures without widen
 		);
 		assert.deepEqual(mod.seq(), [2, 'OK', true, { value: 42 }]);
 		assert.equal(mod.wrapped(2), 3);
+	}
+});
+
+test('primitive NonNullable method instances keep their receiver and evaluate it once', async () => {
+	const file = join(dir, 'primitive_methods.ts');
+	writeFileSync(
+		file,
+		`
+ interface Box {
+    take<T>(value:NonNullable<T>):NonNullable<T>
+    bounded<T extends {value:number}|null>(value:NonNullable<T>):number
+ }
+ export function read(box:Box){return box['take']('ok')?.toUpperCase()}
+ export function bounded(box:Box){return box.bounded({value:42})}
+ class Picker {
+    calls=0
+    take<T>(value:T&{}){this.calls++;return value}
+ }
+ export function run(){
+    const picker=new Picker()
+    let reads=0
+    function next(){reads++;return picker}
+    const first=next().take(7)
+    picker.take(false)
+    const second=picker.take(picker.take('ok'))
+    return [first,second,reads,picker.calls]
+ }
+ `
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(
+			join(dir, 'modules/primitive_methods.js'),
+			'utf8'
+		);
+		assert.match(
+			js,
+			/@type \{function\(string\): string\} \*\/\s*\(box\['take'\]\)/
+		);
+		assert.match(
+			js,
+			/@type \{function\(number\): number\} \*\/\s*\(next\(\).take\)/
+		);
+		assert.match(
+			js,
+			/@type \{function\(boolean\): boolean\} \*\/\s*\(picker.take\)/
+		);
+		assert.match(js, /return box\.bounded\(/);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.deepEqual(mod.run(), [7, 'ok', 1, 4]);
+		assert.equal(
+			mod.read({
+				take(value: string) {
+					return value;
+				},
+			}),
+			'OK'
+		);
+	}
+});
+
+test('growing dictionaries keep recursive index values and exposed payload fields', async () => {
+	const file = join(dir, 'bags.ts');
+	writeFileSync(
+		file,
+		`
+ type Bag<T>={[key:string]:Bag<{node:T}>|T}
+ interface Pool<T>{readonly [index:number]:T|Pool<T[]>}
+ type Stable<T>={[key:string]:T|Stable<T>}
+ export function expose(x:Bag<{label:string}>){return JSON.stringify(x)}
+ export function read(x:Bag<number>,key:string){return x[key]}
+ export function pool(x:Pool<string>,i:number){return x[i]}
+ export function stable(x:Stable<boolean>){return x}
+ export function make():Bag<number>{return {one:1,two:{inner:{node:2}}}}
+ `
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/bags.js'), 'utf8');
+		const manifest = JSON.parse(
+			readFileSync(join(dir, 'manifest.json'), 'utf8')
+		);
+		const all = js + Object.values(manifest.definitions).join('\n');
+		const name = /@param \{!(\w+\$\d+\$\d+)<\{label: string\}>\} x/.exec(
+			js
+		)?.[1];
+		assert.ok(name, js);
+		const wrapper =
+			/function (__ccType\$\d+\$\d+)\(\) \{\s*\/\*\* @type \{T\} \*\/ this\.node/.exec(
+				all
+			)?.[1];
+		assert.ok(wrapper);
+		assert.ok(
+			all.includes(
+				'@extends {IObject<string, (T|!' +
+					name +
+					'<!' +
+					wrapper +
+					'<T>>)>}'
+			)
+		);
+		assert.ok(
+			js.includes('@return {(number|!' + name + '<{node: number}>)}')
+		);
+		assert.match(
+			all,
+			/@extends \{IObject<number, \(T\|!__ccType\$\d+\$\d+<!Array<T>>\)>\}/
+		);
+		assert.match(all, /!Object<string, \(boolean\|__ccType\$/);
+		for (const key of ['label', 'node'])
+			assert.ok(manifest.properties.includes(key));
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.deepEqual(mod.read(mod.make(), 'two'), { inner: { node: 2 } });
+		assert.equal(
+			mod.expose({ item: { node: { label: 'ok' } } }),
+			'{"item":{"node":{"label":"ok"}}}'
+		);
 	}
 });

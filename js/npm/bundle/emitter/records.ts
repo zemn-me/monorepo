@@ -28,6 +28,7 @@ import {
 	isIfStatement,
 	isImportDeclaration,
 	isImportSpecifier,
+	isIndexSignatureDeclaration,
 	isInterfaceDeclaration,
 	isJSDocOptionalType,
 	isJSDocParameterTag,
@@ -63,7 +64,9 @@ import {
 	isSpreadAssignment,
 	isSpreadElement,
 	isStringLiteral,
+	isTypeAliasDeclaration,
 	isTypeLiteralNode,
+	isTypeReferenceNode,
 	isUnionTypeNode,
 	isVariableDeclaration,
 	isVariableDeclarationList,
@@ -86,8 +89,155 @@ import {
 	JsxEmit,
 	SignatureKind,
 	SymbolFlags,
+	type Type,
 	TypeFlags,
 } from 'typescript/sync';
+
+// All nonconstant fields of a wrapper must carry the same input.
+// Otherwise the next instantiation could introduce a new field layout.
+export function wrappedInput(type: Type, checker: Checker) {
+	if (!type.isObjectType() || type.isTypeReference()) return;
+	const row = type.getSymbol()?.declarations?.[0]?.resolve();
+	if (
+		!row ||
+		!isTypeLiteralNode(row) ||
+		!row.members.every(isPropertySignatureDeclaration)
+	)
+		return;
+	const fields = checker
+		.getTypeOfSymbol(checker.getPropertiesOfType(type))
+		.filter(field => !(field.flags & TypeFlags.Primitive));
+	if (fields.length && fields.every(field => field.id === fields[0]!.id))
+		return fields[0];
+}
+
+function recordSymbol(type: Type) {
+	return type.isTypeReference()
+		? type.getTarget().getSymbol()
+		: type.getAliasSymbol();
+}
+function recordArgument(type: Type, checker: Checker) {
+	const args = type.isTypeReference()
+		? checker.getTypeArguments(type)
+		: type.getAliasTypeArguments();
+	return args.length === 1 ? args[0] : undefined;
+}
+// Each record has one successor and can only pass its payload unchanged
+// or add one array or fixed row. Verify the edge before substitution.
+function recordStep(type: Type, checker: Checker) {
+	if (!type.isObjectType()) return;
+	const target = type.isTypeReference() ? type.getTarget() : undefined;
+	if (
+		target
+			? !target.isClassOrInterface() ||
+				target.getTypeParameters().length !== 1
+			: type.getAliasTypeArguments().length !== 1
+	)
+		return;
+	const symbol = recordSymbol(type);
+	if (!symbol || symbol.declarations?.length !== 1) return;
+	const decl = symbol.declarations[0]!.resolve();
+	if (
+		!decl ||
+		!(isInterfaceDeclaration(decl) || isTypeAliasDeclaration(decl)) ||
+		decl.typeParameters?.length !== 1
+	)
+		return;
+	const shape = isInterfaceDeclaration(decl)
+		? !decl.heritageClauses?.length && decl
+		: isTypeLiteralNode(decl.type) && decl.type;
+	if (!shape) return;
+	const only = shape.members.length === 1 ? shape.members[0] : undefined;
+	if (
+		!(only && isIndexSignatureDeclaration(only)) &&
+		!shape.members.every(isPropertySignatureDeclaration)
+	)
+		return;
+	const param = checker.getTypeAtLocation(decl.typeParameters[0]!.name);
+	function wraps(t: Type) {
+		if (t.isTypeReference() && checker.isArrayType(t))
+			return checker.getTypeArguments(t)[0]?.id === param.id;
+		return wrappedInput(t, checker)?.id === param.id;
+	}
+	let edge:
+		| { name: string | undefined; symbol: number; grows: boolean }
+		| undefined;
+	for (const field of shape.members) {
+		let name: string | undefined;
+		if (isPropertySignatureDeclaration(field) && isIdentifier(field.name))
+			name = field.name.text;
+		else if (!isIndexSignatureDeclaration(field)) return;
+		if (!field.type) return;
+		const value = checker.getTypeAtLocation(field.type);
+		for (const member of value.isUnionType() ? value.getTypes() : [value]) {
+			if (member.id === param.id || member.flags & TypeFlags.Primitive)
+				continue;
+			if (edge || !member.isObjectType()) return;
+			const owner = recordSymbol(member);
+			const arg = recordArgument(member, checker);
+			if (!owner || !arg || (arg.id !== param.id && !wraps(arg))) return;
+			edge = {
+				name,
+				symbol: owner.id,
+				grows: arg.id !== param.id,
+			};
+		}
+	}
+	if (!edge) return;
+	let next: Type | undefined;
+	if (edge.name === undefined) {
+		// Remove the payload from the instantiated index union before
+		// matching its recursive member, even if both use the same alias.
+		const indices = checker.getIndexInfosOfType(type);
+		const index = indices[0];
+		if (
+			indices.length !== 1 ||
+			!index ||
+			!(index.keyType.flags & (TypeFlags.String | TypeFlags.Number))
+		)
+			return;
+		const payload = recordArgument(type, checker);
+		if (!payload) return;
+		const inputs = payload.isUnionType() ? payload.getTypes() : [payload];
+		const values = index.valueType;
+		next = (values.isUnionType() ? values.getTypes() : [values]).find(
+			t => t.isObjectType() && !inputs.some(input => input.id === t.id)
+		);
+	} else {
+		const actual = checker.getTypeOfPropertyOfType(type, edge.name);
+		next = actual && checker.getNonNullableType(actual);
+	}
+	if (next && recordSymbol(next)?.id === edge.symbol)
+		return { next, grows: edge.grows, id: symbol.id, nextId: edge.symbol };
+}
+
+// Stop only on returning to the initial declaration after a growing step.
+// Plain cycles remain finite, and prefixes leading into a cycle are not
+// themselves recursive. Expose each record and every new payload wrapper.
+export function expandingRecord(type: Type, checker: Checker) {
+	let step = recordStep(type, checker);
+	if (!step) return;
+	const start = step.id;
+	const first = recordArgument(type, checker);
+	if (!first) return;
+	const records = [type],
+		payloads = [first];
+	const seen = new Set<number>([start]);
+	while (step) {
+		const { next, grows, nextId } = step;
+		if (grows) {
+			const arg = recordArgument(next, checker);
+			if (!arg) return;
+			payloads.push(arg);
+		}
+		if (nextId === start)
+			return payloads.length > 1 ? { records, payloads } : undefined;
+		if (seen.has(nextId)) return;
+		seen.add(nextId);
+		records.push(next);
+		step = recordStep(next, checker);
+	}
+}
 
 // Each binding, formal parameter, return slot and allocation starts out
 // separate. A flow edge requires the same property layout on both ends.
@@ -2074,9 +2224,19 @@ export function recordGraph(
 				const result = slot(node);
 				const params = node.parameters.map(p => {
 					const group = bind(p, p.name);
-					// A rest array has no single positional argument layout. Treat
-					// its elements as external without losing the return flow.
-					if (p.dotDotDotToken) group.root.open = true;
+					// Rest positions and successive payloads of a growing record
+					// cannot share a single allocation-specific layout.
+					if (
+						p.dotDotDotToken ||
+						(p.type &&
+							isTypeReferenceNode(p.type) &&
+							p.type.typeArguments?.length === 1 &&
+							expandingRecord(
+								checker.getTypeAtLocation(p.type),
+								checker
+							))
+					)
+						group.root.open = true;
 					if (p.initializer) inputs.push([group, p.initializer]);
 					return group;
 				});

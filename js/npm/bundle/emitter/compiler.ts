@@ -97,7 +97,13 @@ import {
 	TypeFlags,
 } from 'typescript/sync';
 
-import { importedMembers, type RecordLayout, recordGraph } from './records.js';
+import {
+	expandingRecord,
+	importedMembers,
+	type RecordLayout,
+	recordGraph,
+	wrappedInput,
+} from './records.js';
 import {
 	classMember,
 	expandingArrayEdge,
@@ -157,7 +163,11 @@ function primitiveInstance(
 	signature: Signature
 ) {
 	if (
-		!isIdentifier(call.expression) ||
+		!(
+			isIdentifier(call.expression) ||
+			isPropertyAccessExpression(call.expression) ||
+			isElementAccessExpression(call.expression)
+		) ||
 		!call.arguments.length ||
 		signature.getTypeParameters().length !== 1 ||
 		signature.hasRestParameter ||
@@ -517,6 +527,7 @@ function typePrinter(
 	let localNames = new Map<number, string>();
 	const { shapes, ambient, structural, projections } = registry;
 	const projecting = new Map<string, Type>();
+	const templateWrappers = new Set<number>();
 	let defining = false;
 	let detached = false;
 	let extracting = false;
@@ -1375,20 +1386,34 @@ function typePrinter(
 			path.add(type.id);
 			wrappers.push(shape.readonly ? '!ReadonlyArray<' : '!Array<');
 			if (!shape.element) break;
-			const edge = expandingArrayEdge(type, checker);
-			if (edge) {
-				// Closure typedefs cannot bind a template. Keep the payload and
-				// array kind, widening only the expanding recursive element.
-				const parts = shape.element.isUnionType()
-					? shape.element.getTypes()
-					: [shape.element];
-				const tail = shape.readonly ? '!ReadonlyArray<?>' : '!Array<?>';
-				const row = layout?.element();
-				value = union(
-					parts.map(part =>
-						part.id === edge.id ? tail : print(part, templates, row)
-					)
-				);
+			const cycle = expandingArrayEdge(type, checker)?.path;
+			if (cycle) {
+				// Closure typedefs cannot bind a template. Render every distinct
+				// alias in order, widening only the edge back to the first.
+				let tail = shape.readonly ? '!ReadonlyArray<?>' : '!Array<?>';
+				const rows = cycle.map(() => {
+					layout = layout?.element();
+					return layout;
+				});
+				for (let i = cycle.length - 1; i >= 0; i--) {
+					const { type: container, edges } = cycle[i]!;
+					const current = arrayShape(container)!;
+					const element = current.element!;
+					const parts = element.isUnionType()
+						? element.getTypes()
+						: [element];
+					value = union(
+						parts.map(part =>
+							edges.has(part.id)
+								? tail
+								: print(part, templates, rows[i])
+						)
+					);
+					tail =
+						(current.readonly ? '!ReadonlyArray<' : '!Array<') +
+						value +
+						'>';
+				}
 				break;
 			}
 			type = shape.element;
@@ -1909,7 +1934,8 @@ function typePrinter(
 				?.map(d => d.resolve())
 				.find(d => d && isTypeAliasDeclaration(d));
 			const genericAlias =
-				type.isIntersectionType() &&
+				(type.isIntersectionType() ||
+					(aliasSymbol && expandingRecord(type, checker))) &&
 				aliasDeclaration &&
 				isTypeAliasDeclaration(aliasDeclaration) &&
 				aliasDeclaration.typeParameters?.length;
@@ -1938,7 +1964,8 @@ function typePrinter(
 					(shapes.has(target.id) ||
 						(ambientInterface &&
 							declaration.heritageClauses?.length) ||
-						checker.getPropertiesOfType(target).length)
+						checker.getPropertiesOfType(target).length ||
+						expandingRecord(type, checker))
 				) {
 					const slots = memberTemplates(
 						target,
@@ -2011,7 +2038,16 @@ function typePrinter(
 						type.isTypeReference()
 							? checker.getTypeArguments(type)
 							: type.getAliasTypeArguments()
-					).map(t => nested(t));
+					).map(t => {
+						// Closure leaves T unbound inside an inline {entry:T}
+						// argument. A named generic record substitutes it at reads.
+						if (
+							templates.length &&
+							wrappedInput(t, checker)?.isTypeParameter()
+						)
+							templateWrappers.add(t.id);
+						return nested(t);
+					});
 					const emitted = slots.size ? new Set<string>() : undefined;
 					for (const [key, slot] of slots) {
 						if (emitted?.has(slot)) continue;
@@ -2053,6 +2089,7 @@ function typePrinter(
 				symbols.length && checker.getIndexInfosOfType(type).length;
 			const protocol = iterators(symbols);
 			const quoted =
+				templateWrappers.has(type.id) ||
 				protocol.length > 0 ||
 				indexed ||
 				symbols.some(
@@ -3525,6 +3562,66 @@ function annotate(
 			access.parent.kind !== SyntaxKind.JsxClosingElement
 		);
 	}
+	// Closure supplies the same element union to every position. In a
+	// nested pattern this can demand an iterator on an unrelated scalar.
+	// Give each bound name its own type and keep the iterator view local
+	// to this initializer. No parameter or producer loses its array type.
+	const annotated = new Set<Node>();
+	function unpack(pattern: Node, input: Node, templates: readonly string[]) {
+		if (!isArrayBindingPattern(pattern)) return;
+		const bindings = [];
+		const arrays = [pattern];
+		let mixed = false;
+		for (const row of arrays) {
+			const before = arrays.length;
+			for (const entry of row.elements) {
+				if (!isBindingElement(entry) || !entry.name) continue;
+				if (isIdentifier(entry.name)) bindings.push(entry);
+				else if (isArrayBindingPattern(entry.name))
+					arrays.push(entry.name);
+				else return;
+			}
+			if (!mixed && arrays.length > before) {
+				const tuple = checker.getTypeAtLocation(row);
+				const elements = tuple.isTupleType()
+					? checker.getIndexTypeOfType(tuple, IndexKind.Number)
+					: undefined;
+				if (
+					elements?.isUnionType() &&
+					elements
+						.getTypes()
+						.some(t => !t.isTupleType() && !checker.isArrayType(t))
+				)
+					mixed = true;
+			}
+		}
+		if (!mixed) return;
+		const start = input.getStart(source);
+		if (
+			edits.some(
+				([a, b]) =>
+					(a < start && start < b) || (a < input.end && input.end < b)
+			)
+		)
+			return;
+		const local: Edit[] = [];
+		for (const entry of bindings) {
+			const name = entry.name!;
+			const type = print(
+				checker.getTypeAtLocation(name),
+				templates,
+				records?.fields(entry)
+			);
+			const pos = name.getStart(source);
+			local.push([pos, pos, '/** @type {' + type + '} */ ']);
+			annotated.add(entry);
+		}
+		local.push(
+			[start, start, '(/** @type {!Iterable<?>} */ ('],
+			[input.end, input.end, '))']
+		);
+		return local;
+	}
 	let enclosing: readonly string[] = [];
 	function visit(statement: Node): void {
 		let templates = enclosing;
@@ -3788,17 +3885,23 @@ function annotate(
 				edits.push(annotation);
 			}
 		}
+		const local =
+			isVariableDeclaration(statement) &&
+			statement.initializer &&
+			unpack(statement.name, statement.initializer, templates);
 		if (properties) {
 			const previous = enclosing;
 			enclosing = templates;
 			statement.forEachChild(visit);
 			enclosing = previous;
 		}
+		if (local) edits.push(...local);
 		// Closure infers one union for every position in a destructuring
 		// pattern. Keep the actual pattern and iterator semantics intact,
 		// and recover the positional type only where the binding is read.
 		if (
 			isBindingElement(statement) &&
+			!annotated.has(statement) &&
 			isArrayBindingPattern(statement.parent) &&
 			statement.name &&
 			isIdentifier(statement.name)
@@ -3882,7 +3985,15 @@ function annotate(
 							/^(0|[1-9][0-9]*)$/.test(key.value)
 						? Number(key.value)
 						: -1;
-				const item = checker.getTypeArguments(tuple)[index];
+				// After a rest position the syntactic index no longer
+				// identifies a fixed slot. Use the checked access instead.
+				const rest = tuple
+					.getTarget()
+					.elementFlags.findIndex(flag => flag & ElementFlags.Rest);
+				const item =
+					rest >= 0 && index >= rest
+						? checker.getTypeAtLocation(statement)
+						: checker.getTypeArguments(tuple)[index];
 				if (
 					item &&
 					!edits.some(

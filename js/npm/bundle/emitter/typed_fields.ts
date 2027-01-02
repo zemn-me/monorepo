@@ -89,6 +89,7 @@ import {
 
 import {
 	emptyArrayConstruction,
+	expandingRecord,
 	type importedMembers,
 	lazyMembers,
 	propertySlot,
@@ -96,6 +97,7 @@ import {
 	recordGraph,
 	routeExport,
 	standardConstructor,
+	wrappedInput,
 } from './records.js';
 
 type Key = Identifier | StringLiteral;
@@ -121,8 +123,8 @@ export function classMember(node: Node) {
 
 // Inspect the declared graph before substitution so concrete arguments and
 // finite conditional recurrences cannot be mistaken for unbounded growth.
-// Each recursive argument must be a parameter, possibly wrapped in arrays.
-// A dependency cycle grows precisely when it adds an array on a cycle edge.
+// Follow parameters through arrays, singleton tuples and record wrappers.
+// A dependency cycle grows when a wrapper occurs on a cycle edge.
 export function expandingArrayEdge(type: Type, checker: Checker) {
 	if (
 		!type.isTypeReference() ||
@@ -130,73 +132,122 @@ export function expandingArrayEdge(type: Type, checker: Checker) {
 		!(type.isTupleType() || checker.isArrayType(type))
 	)
 		return;
-	const alias = type.getAliasSymbol();
-	if (!alias) return;
-	const base = checker.getDeclaredTypeOfSymbol(alias);
-	if (
-		!base.isTypeReference() ||
-		base.getAliasSymbol()?.id !== alias.id ||
-		!(base.isTupleType() || checker.isArrayType(base))
-	)
-		return;
-	if (
-		base.isTupleType() &&
-		base.getTarget().elementFlags.some(flag => flag & ElementFlags.Variable)
-	)
-		return;
-	const params = base.getAliasTypeArguments();
+	const root = type.getAliasSymbol();
+	if (!root) return;
 	function parts(t: Type) {
 		return t.isUnionType() ? t.getTypes() : [t];
 	}
-	function parameter(t: Type) {
-		const seen = new Set<number>();
-		const original = t;
-		while (t.isTypeReference() && checker.isArrayType(t)) {
-			const owner = t.getAliasSymbol();
-			if (owner && seen.has(owner.id)) return;
-			if (owner) seen.add(owner.id);
-			t = checker.getTypeArguments(t)[0]!;
+	// Compose parameter dependencies across aliases before checking growth.
+	// A one-time array wrapper on a discarded argument is harmless.
+	let args = type
+		.getAliasTypeArguments()
+		.map((_, index) => ({ index, grows: false }));
+	const payloads = new Set(type.getAliasTypeArguments());
+	const path: { type: Type; edges: Set<number> }[] = [];
+	const visited = new Set<number>();
+	for (;;) {
+		const alias = type.getAliasSymbol();
+		if (!alias || visited.has(alias.id) || !type.isTypeReference()) return;
+		visited.add(alias.id);
+		const base = checker.getDeclaredTypeOfSymbol(alias);
+		if (
+			!base.isTypeReference() ||
+			base.getAliasSymbol()?.id !== alias.id ||
+			!(base.isTupleType() || checker.isArrayType(base)) ||
+			(base.isTupleType() &&
+				base
+					.getTarget()
+					.elementFlags.some(flag => flag & ElementFlags.Variadic))
+		)
+			return;
+		const params = base.getAliasTypeArguments();
+		if (params.length !== args.length) return;
+		function parameter(t: Type) {
+			const seen = new Set<number>();
+			const original = t;
+			while (
+				t.isTypeReference() &&
+				(checker.isArrayType(t) ||
+					(t.isTupleType() &&
+						t.getTarget().elementFlags.length === 1 &&
+						t.getTarget().elementFlags[0] ===
+							ElementFlags.Required))
+			) {
+				const owner = t.getAliasSymbol();
+				if (owner && seen.has(owner.id)) return;
+				if (owner) seen.add(owner.id);
+				t = checker.getTypeArguments(t)[0]!;
+			}
+			t = wrappedInput(t, checker) ?? t;
+			const arg = args[params.findIndex(p => p.id === t.id)];
+			if (arg)
+				return {
+					index: arg.index,
+					grows: arg.grows || original.id !== t.id,
+				};
 		}
-		const index = params.findIndex(p => p.id === t.id);
-		if (index >= 0) return { index, grows: original.id !== t.id };
-	}
-	// Only parameters and primitives can be payloads here. Escape analysis protects
-	// those inputs once, which covers every later array-wrapped occurrence.
-	let edge: Type | undefined;
-	for (const [i, element] of checker.getTypeArguments(base).entries()) {
-		for (const member of parts(element)) {
-			if (
-				member.flags & TypeFlags.Primitive ||
-				(member.getAliasSymbol()?.id !== alias.id && parameter(member))
-			)
-				continue;
-			if (edge || member.getAliasSymbol()?.id !== alias.id) return;
-			const args = member.getAliasTypeArguments().map(parameter);
-			if (args.length !== params.length || args.some(arg => !arg)) return;
-			const grows = args.some((arg, start) => {
-				if (!arg?.grows) return false;
-				const seen = new Set<number>();
-				let next = arg.index;
-				while (!seen.has(next)) {
-					if (next === start) return true;
-					seen.add(next);
-					next = args[next]!.index;
+		// Keep payloads and wrappers from each step for escape analysis.
+		let next: { type: Type; args: typeof args } | undefined;
+		const edges = new Set<number>();
+		for (const [i, element] of checker.getTypeArguments(base).entries()) {
+			for (const member of parts(element)) {
+				if (member.flags & TypeFlags.Primitive || parameter(member))
+					continue;
+				const target = member.getAliasSymbol();
+				if (next || !target || !member.isTypeReference()) return;
+				const mapped: typeof args = [];
+				for (const argument of member.getAliasTypeArguments()) {
+					const arg = parameter(argument);
+					if (!arg) return;
+					mapped.push(arg);
 				}
-				return false;
-			});
-			if (!grows) return;
-			const actual = checker.getTypeArguments(type)[i]!;
-			edge = parts(actual).find(
-				part =>
-					part.getAliasSymbol()?.id === alias.id &&
-					!type
-						.getAliasTypeArguments()
-						.some(arg => arg.id === part.id)
-			);
-			if (!edge || edge.id === type.id) return;
+				if (!mapped.length) return;
+				const actual = checker.getTypeArguments(type)[i]!;
+				const matches = parts(actual).filter(
+					part =>
+						part.getAliasSymbol()?.id === target.id &&
+						!type
+							.getAliasTypeArguments()
+							.some(arg =>
+								parts(arg).some(input => input.id === part.id)
+							)
+				);
+				if (!matches.length) return;
+				if (target.id === root.id) {
+					if (!growing(mapped)) return;
+				} else {
+					if (edges.size || matches.length !== 1) return;
+					next = { type: matches[0]!, args: mapped };
+				}
+				for (const match of matches) {
+					edges.add(match.id);
+					for (const arg of match.getAliasTypeArguments())
+						payloads.add(arg);
+				}
+			}
 		}
+		if (!edges.size) return;
+		for (const element of checker.getTypeArguments(type))
+			for (const part of parts(element))
+				if (!edges.has(part.id)) payloads.add(part);
+		path.push({ type, edges });
+		if (!next) return { path, payloads };
+		type = next.type;
+		args = next.args;
 	}
-	return edge;
+	function growing(mapped: typeof args) {
+		for (const [start, arg] of mapped.entries()) {
+			if (!arg.grows) continue;
+			const seen = new Set<number>();
+			let next = arg.index;
+			while (!seen.has(next)) {
+				if (next === start) return true;
+				seen.add(next);
+				next = mapped[next]!.index;
+			}
+		}
+		return false;
+	}
 }
 
 // Attach inferred object literals to the same property identity as their
@@ -4138,9 +4189,19 @@ export function typedFields(
 		while (deep) {
 			if (seen.has(type)) return;
 			seen.add(type);
-			if (expandingArrayEdge(type, checker)) {
-				for (const arg of type.getAliasTypeArguments())
-					protect(arg, true);
+			const growth = expandingRecord(type, checker);
+			if (growth) {
+				for (const record of growth.records)
+					for (const p of checker.getPropertiesOfType(record)) {
+						const f = identify(p);
+						if (f) f.blocked = true;
+					}
+				for (const arg of growth.payloads) protect(arg, true);
+				return;
+			}
+			const cycle = expandingArrayEdge(type, checker);
+			if (cycle) {
+				for (const arg of cycle.payloads) protect(arg, true);
 				return;
 			}
 
@@ -6802,11 +6863,16 @@ export function typedFields(
 			type.isTypeReference() &&
 			(checker.isArrayType(type) || checker.isTupleType(type))
 		) {
-			// Growing arrays introduce only array layers over these payloads.
-			const items = expandingArrayEdge(type, checker)
-				? type.getAliasTypeArguments()
-				: checker.getTypeArguments(type);
+			// Visit the payloads of a growing cycle once.
+			const items =
+				expandingArrayEdge(type, checker)?.payloads ??
+				checker.getTypeArguments(type);
 			for (const item of items) protectCallable(item);
+			return;
+		}
+		const growth = expandingRecord(type, checker);
+		if (growth) {
+			for (const arg of growth.payloads) protectCallable(arg);
 			return;
 		}
 		for (const prop of checker.getPropertiesOfType(type)) {
