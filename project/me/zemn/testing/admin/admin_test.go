@@ -54,7 +54,7 @@ func TestAdminSettingsEndToEnd(t *testing.T) {
 		body, _ := driver.ExecuteScript("return document.body ? document.body.innerHTML : ''", nil)
 		t.Fatalf("wait for admin uid output: %v (body snippet: %v)", err, body)
 	}
-	if _, err := browserhelpers.WaitForElement(driver, selenium.ByCSSSelector, syncIndicatorSyncedSelector, 30*time.Second); err != nil {
+	if err := expectElementText(driver, syncIndicatorSyncedSelector, "Sync status: synced", 30*time.Second); err != nil {
 		t.Fatalf("initial settings sync: %v", err)
 	}
 	if err := expectElementText(driver, uidValueSelector, oidc.LocalSubject, 10*time.Second); err != nil {
@@ -77,10 +77,7 @@ func TestAdminSettingsEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("authorizer phone input: %v", err)
 	}
-	if err := authorizerInput.Clear(); err != nil {
-		t.Fatalf("clear authorizer phone: %v", err)
-	}
-	if err := authorizerInput.SendKeys(authorizerNumber); err != nil {
+	if err := replaceSetting(driver, authorizerInput, authorizerNumber); err != nil {
 		t.Fatalf("fill authorizer phone: %v", err)
 	}
 
@@ -96,10 +93,7 @@ func TestAdminSettingsEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("entry code input: %v", err)
 	}
-	if err := entryCodeInput.Clear(); err != nil {
-		t.Fatalf("clear entry code: %v", err)
-	}
-	if err := entryCodeInput.SendKeys(entryCodeValue); err != nil {
+	if err := replaceSetting(driver, entryCodeInput, entryCodeValue); err != nil {
 		t.Fatalf("fill entry code: %v", err)
 	}
 
@@ -107,10 +101,7 @@ func TestAdminSettingsEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("fallback phone input: %v", err)
 	}
-	if err := fallbackInput.Clear(); err != nil {
-		t.Fatalf("clear fallback phone: %v", err)
-	}
-	if err := fallbackInput.SendKeys(fallbackValue); err != nil {
+	if err := replaceSetting(driver, fallbackInput, fallbackValue); err != nil {
 		t.Fatalf("fill fallback phone: %v", err)
 	}
 
@@ -165,7 +156,7 @@ func TestAdminSettingsEndToEnd(t *testing.T) {
 	if err := expectElementText(driver, uidValueSelector, oidc.LocalSubject, 10*time.Second); err != nil {
 		t.Fatalf("admin uid mismatch after reload: %v", err)
 	}
-	if _, err := browserhelpers.WaitForElement(driver, selenium.ByCSSSelector, syncIndicatorSyncedSelector, 30*time.Second); err != nil {
+	if err := expectElementText(driver, syncIndicatorSyncedSelector, "Sync status: synced", 30*time.Second); err != nil {
 		t.Fatalf("settings sync indicator after reload: %v", err)
 	}
 
@@ -188,6 +179,25 @@ func TestAdminSettingsEndToEnd(t *testing.T) {
 	} else if selected {
 		t.Fatalf("party mode checkbox unexpectedly selected after reload")
 	}
+}
+
+// WebDriver Clear can leave React's controlled value intact. Select the
+// existing text so the first keystroke replaces it with a real input event.
+func replaceSetting(driver selenium.WebDriver, input selenium.WebElement, value string) error {
+	if _, err := driver.ExecuteScript("arguments[0].select()", []any{input}); err != nil {
+		return err
+	}
+	if err := input.SendKeys(value); err != nil {
+		return err
+	}
+	matches, err := driver.ExecuteScript("return arguments[0].value === arguments[1]", []any{input, value})
+	if err != nil {
+		return err
+	}
+	if matches != true {
+		return fmt.Errorf("input did not retain the requested value")
+	}
+	return nil
 }
 
 func expectElementText(driver selenium.WebDriver, selector string, expected string, timeout time.Duration) error {
