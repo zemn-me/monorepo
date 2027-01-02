@@ -834,7 +834,10 @@ function typePrinter(
 		if (
 			decl &&
 			(isPropertyAssignment(decl) ||
-				isShorthandPropertyAssignment(decl)) &&
+				isShorthandPropertyAssignment(decl) ||
+				isGetAccessorDeclaration(decl) ||
+				isSetAccessorDeclaration(decl) ||
+				isMethodDeclaration(decl)) &&
 			(isIdentifier(decl.name) || isStringLiteral(decl.name))
 		)
 			return typed?.names.get(decl.name) ?? records.names.get(decl.name);
