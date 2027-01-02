@@ -13346,3 +13346,73 @@ test('tuple rest casts recover literal reads while preserving writes and call re
 		);
 	}
 });
+
+test('fresh empty callbacks use the matching array branch of a contextually typed result', async () => {
+	const file = join(dir, 'fallback.ts');
+	writeFileSync(
+		file,
+		`
+ type Future=<A,B,C>(done:(v:{entries:string[]})=>A,loading:()=>B,error:()=>C)=>A|B|C;
+ export function ready(f:Future):readonly string[]{return f(v=>v.entries,()=>[],()=>[])}
+ export function different(f:Future):readonly (string|number)[]{return f(v=>v.entries,()=>[],()=>[])}
+ export function explicit(f:Future):readonly string[]{const shared:never[]=[];return f(v=>v.entries,()=>shared,():never[]=>[])}
+ declare function discard<X,Y>(a:()=>X,b:()=>Y):Y|string[];
+ export function unrelated():readonly string[]{return discard(()=>[],()=>[])}
+ declare function multi<X>(cb:()=>X):X|string[];
+ declare function multi(text:string):string[];
+ export function overloaded():readonly string[]{return multi(()=>[])}
+ function fixed<C>(a:()=>C,b:(v:C)=>number):C|string[]{b(a());return a()}
+ export function consumed():readonly string[]{return fixed(()=>[],(n:readonly number[])=>n.length)}
+ function indirect<C>(a:()=>C,b:(v:ReturnType<typeof a>)=>number):C|string[]{b(a());return a()}
+ export function queried():readonly string[]{return indirect(()=>[],(n:readonly number[])=>n.length)}
+ type Box<T>=<X,Y>(x:(v:T[])=>X,y:()=>Y)=>X|Y;
+ export function extra(f:Box<{x:string}>):readonly {x:string,y?:unknown}[]{return f(v=>v,()=>[])}
+ `
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/fallback.js'), 'utf8');
+		assert.deepEqual(
+			[
+				...js.matchAll(
+					/@return \{!Array<([^>]+)>\} \*\/ \(\) => (?:\[\]|shared)/g
+				),
+			].map(m => m[1]),
+			[
+				'string',
+				'string',
+				'?',
+				'?',
+				'?',
+				'?',
+				'?',
+				'string',
+				'?',
+				'?',
+				'?',
+				'?',
+			]
+		);
+	}
+});
+
+test('array unions preserve the populated element when flatMap falls back to an empty array', async () => {
+	const file = join(dir, 'empty_arrays.ts');
+	writeFileSync(
+		file,
+		`
+ export function words(lines:readonly string[]){return lines.flatMap(line=>line.match(/\\S+/g) ?? [])}
+ export function entries<T>(items:T[],key:(item:T)=>string|undefined){
+  return new Map(items.flatMap(item=>{const k=key(item);return k===undefined?[]:[[k,item] as const]}))
+ }
+ export function optional(p:[]|[number,string?]){return p[1]}
+ export function other(b:boolean){return b?[]:'abc'}
+ `
+	);
+	await compile([file], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/empty_arrays.js'), 'utf8');
+	assert.match(js, /@param \{string\} line @return \{!Array<string>\}/);
+	assert.match(js, /@return \{!Array<!ReadonlyArray<\(string\|T\)>>\}/);
+	assert.match(js, /@param \{\(!Array<\?>\|!Array<[^>]+>\)\} p/);
+	assert.match(js, /@return \{\(string\|!Array<\?>\)\}/);
+});

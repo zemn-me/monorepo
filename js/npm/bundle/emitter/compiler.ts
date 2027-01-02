@@ -32,6 +32,7 @@ import {
 	isFunctionDeclaration,
 	isFunctionExpression,
 	isFunctionLike,
+	isFunctionTypeNode,
 	isGetAccessorDeclaration,
 	isIdentifier,
 	isIfStatement,
@@ -56,11 +57,13 @@ import {
 	isReturnStatement,
 	isSetAccessorDeclaration,
 	isShorthandPropertyAssignment,
+	isSignatureDeclaration,
 	isSourceFile,
 	isSpreadElement,
 	isStringLiteral,
 	isTypeAliasDeclaration,
 	isTypeReferenceNode,
+	isUnionTypeNode,
 	isVariableDeclaration,
 	isVariableStatement,
 	type Node,
@@ -2924,6 +2927,144 @@ function validationLayer(typed: ReturnType<typeof typedFields>) {
 	return { layer, byFile };
 }
 
+// A fallback returning [] often infers never[], even when its call produces
+// T[] | never[] in a context expecting readonly T[]. Closure has no never
+// element type. Use T[] only when both the sibling and context agree on T.
+function emptyFallback(checker: Checker, fn: Node, result: Type) {
+	if (
+		!isArrowFunction(fn) ||
+		fn.type ||
+		!isArrayLiteralExpression(fn.body) ||
+		fn.body.elements.length ||
+		!isCallExpression(fn.parent) ||
+		!result.isTypeReference() ||
+		!checker.isArrayType(result) ||
+		!(checker.getTypeArguments(result)[0]!.flags & TypeFlags.Never)
+	)
+		return;
+	const call = fn.parent;
+	if (call.typeArguments?.length || call.arguments.some(isSpreadElement))
+		return;
+	const resultType = checker.getTypeAtLocation(call);
+	if (!resultType.isUnionType()) return;
+	const types = resultType.getTypes();
+	if (types.length !== 2 || !types.some(t => t.id === result.id)) return;
+	const other = types.find(t => t.id !== result.id);
+	if (
+		!other?.isTypeReference() ||
+		other.getTarget().id !== result.getTarget().id
+	)
+		return;
+	const context = checker.getContextualType(call);
+	if (
+		!context?.isTypeReference() ||
+		!checker.isArrayType(context) ||
+		checker.getTypeArguments(context)[0]!.id !==
+			checker.getTypeArguments(other)[0]!.id
+	)
+		return;
+	// Two unrelated callbacks can both infer the same never[] type. Verify
+	// the parameter's own result is a branch of the uninstantiated union.
+	const signatures = checker.getSignaturesOfType(
+		checker.getTypeAtLocation(call.expression),
+		SignatureKind.Call
+	);
+	const sig = signatures[0];
+	if (!sig || signatures.length !== 1 || sig.hasRestParameter) return;
+	const decl = sig.declaration?.resolve();
+	if (
+		!decl ||
+		!isSignatureDeclaration(decl) ||
+		sig.getThisParameter() ||
+		decl.parameters.some(p => !p.type) ||
+		!decl.type ||
+		!isUnionTypeNode(decl.type)
+	)
+		return;
+	const callback = decl.parameters[call.arguments.indexOf(fn)]?.type;
+	if (
+		!callback ||
+		!isFunctionTypeNode(callback) ||
+		!isTypeReferenceNode(callback.type) ||
+		!isIdentifier(callback.type.typeName)
+	)
+		return;
+	const name = callback.type.typeName.text;
+	const variable = decl.typeParameters?.find(t => t.name.text === name);
+	const arm = decl.type.types.find(
+		t =>
+			isTypeReferenceNode(t) &&
+			isIdentifier(t.typeName) &&
+			t.typeName.text === name
+	);
+	if (!variable || variable.constraint || variable.defaultType || !arm)
+		return;
+	// A second parameter can consume this callback's result, constraining
+	// its type independently of the surrounding array context.
+	const output = callback.type,
+		binding = variable.name;
+	let shared = false;
+	function visit(node: Node) {
+		if (shared || node === binding || node === output || node === arm)
+			return;
+		// A type query such as ReturnType<typeof callback> can refer
+		// to this result without mentioning its type parameter.
+		if (
+			node.kind === SyntaxKind.TypeQuery ||
+			(isIdentifier(node) && node.text === name)
+		)
+			shared = true;
+		node.forEachChild(visit);
+	}
+	decl.typeParameters?.forEach(visit);
+	decl.parameters.forEach(visit);
+	visit(decl.type);
+	if (!shared) return other;
+}
+
+// A flatMap callback can infer [] or never[] as one alternative.
+// Only the flattened elements survive the call. Use the result array
+// if every branch is assignable, preserving tuple positions elsewhere.
+function flatMapReturn(checker: Checker, node: Node, result: Type) {
+	const call = node.parent;
+	if (
+		!result.isUnionType() ||
+		!isArrowFunction(node) ||
+		node.type ||
+		!isCallExpression(call) ||
+		call.arguments[0] !== node ||
+		call.typeArguments?.length ||
+		!isPropertyAccessExpression(call.expression) ||
+		call.expression.name.text !== 'flatMap'
+	)
+		return;
+	const declaration = checker
+		.getResolvedSignature(call)
+		?.declaration?.resolve();
+	if (
+		!declaration ||
+		!/[/\\]lib\.es2019\.array\.d\.ts$/.test(
+			declaration.getSourceFile().fileName
+		)
+	)
+		return;
+	const empty = result
+		.getTypes()
+		.some(t =>
+			t.isTupleType()
+				? !t.getTarget().elementFlags.length
+				: checker.isArrayType(t) &&
+					(checker.getIndexTypeOfType(t, IndexKind.Number)?.flags ??
+						0) & TypeFlags.Never
+		);
+	if (!empty) return;
+	const array = checker.getTypeAtLocation(call);
+	return checker.isArrayType(array) &&
+		checker.isTypeAssignableTo(result, array)
+		? array
+		: undefined;
+}
+
 function annotate(
 	moduleId: number,
 	registry: ReturnType<typeof typeRegistry>,
@@ -3180,18 +3321,22 @@ function annotate(
 			if (
 				!isConstructorDeclaration(statement) &&
 				!isSetAccessorDeclaration(statement)
-			)
+			) {
+				const result = checker.getReturnTypeOfSignature(
+					generic ?? signature
+				);
 				tags.push(
 					' * @return {' +
 						print(
-							checker.getReturnTypeOfSignature(
-								generic ?? signature
-							),
+							emptyFallback(checker, statement, result) ??
+								flatMapReturn(checker, statement, result) ??
+								result,
 							templates,
 							records?.fields(statement)
 						) +
 						'}'
 				);
+			}
 			const start = statement.getStart(source);
 			if (!edits.some(([a, b]) => a <= start && start < b)) {
 				if (!tags.length) {
