@@ -12045,6 +12045,40 @@ test('Closure types retain deeply nested tuple elements and wide records', async
 	assert.ok(js.includes('field19: number'), js);
 });
 
+test('array methods share a recursive generic intersection element', async () => {
+	const file = join(dir, 'queue.ts');
+	writeFileSync(
+		file,
+		`
+ interface Queue<T> extends Array<{value:T}&{tag:string;parent?:Queue<T>}> {}
+ export function read(rows:Queue<number>){
+ rows.push({value:3,tag:'ok'});
+ return rows[0]!.value;
+ }
+ `
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/queue.js'), 'utf8');
+		const all =
+			js +
+			Object.values(
+				JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'))
+					.definitions
+			).join('\n');
+		const item = all.match(
+			/@extends \{IObject<number, (!__ccType\$\d+\$\d+<T>)>\}/
+		)?.[1];
+		assert.ok(item);
+		assert.ok(all.includes('function(...' + item + '): number'));
+		assert.equal(all.match(/@type \{T\} \*\/ this.value;/g)?.length, 1);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.equal(mod.read([]), 3);
+	}
+});
+
 test('Closure types retain recursive records, index signatures and intersections', async () => {
 	const js = await emit(`
  interface Link {value:string; next?:Link}
@@ -12274,6 +12308,38 @@ test('Closure types distinguish optional callback arguments from required undefi
 	`);
 	assert.match(js, /function\(string,[^\n]*=\): number/);
 	assert.match(js, /function\(string,[^=\n]*\): number/);
+});
+
+test('intersection callbacks and overloaded declarations keep the selected arity', async () => {
+	const file = join(dir, 'overloaded_arity.ts');
+	writeFileSync(
+		file,
+		`
+ type Loose=(k:"loose",v?:string)=>number;
+ type Strict=(k:"strict",v:number)=>number;
+ function read(k:"loose",v?:string):number;
+ function read(k:"strict",v:number):number;
+ function read(k:string,v?:string|number){return Number(v??0)}
+ export function run(){
+ const pick:Loose&Strict=(k,v)=>Number(v??0);
+ return [pick('loose'),pick('strict',4),read('loose'),read('strict',7)];
+ }
+ `
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(
+			join(dir, 'modules/overloaded_arity.js'),
+			'utf8'
+		);
+		assert.match(js, /const pick = .*@param \{[^}]+=\} v/);
+		assert.match(js, /function\(string,number\): number\} \*\/\s*\(pick\)/);
+		assert.match(js, /function\(string,number\): number\} \*\/\s*\(read\)/);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.deepEqual(mod.run(), [0, 4, 0, 7]);
+	}
 });
 
 test('inline callback arity follows the declared optional slot', async () => {
@@ -13295,6 +13361,48 @@ test('primitive bounds preserve the independent template of returned callbacks',
 	assert.match(js, /@param \{string\} v\s*\* @return \{string\}/);
 });
 
+test('namespace aliases forward plain templates but retain positional and member casts', async () => {
+	const lib = join(dir, 'iter_source.ts');
+	writeFileSync(
+		lib,
+		`
+ export function* map<I,O>(i:Iterable<I>,f:(i:I)=>O):Iterable<O>{for(const x of i)yield f(x)}
+ export function tail<T,U>(x:[T,U]):U{return x[1]}
+ `
+	);
+	const file = join(dir, 'iter_import.ts');
+	writeFileSync(
+		file,
+		`
+ import * as functional from './iter_source.js'
+ export const map=functional.map
+ const other=map,tail=functional.tail
+ export function forward<A,B>(a:Iterable<A>,f:(a:A)=>B){return map(a,f)}
+ export function alias<A,B>(a:Iterable<A>,f:(a:A)=>B){return other(a,f)}
+ export function concrete(a:Iterable<string>){return map(a,s=>s.length)}
+ export function position<T,U>(x:[T,U]){return tail(x)}
+ export function method<A,B>(obj:{apply:<I,O>(i:I,f:(i:I)=>O)=>O},a:A,f:(a:A)=>B){const apply=obj.apply;return apply(a,f)}
+ `
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([lib, file], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/iter_import.js'), 'utf8');
+		const library = readFileSync(
+			join(dir, 'modules/iter_source.js'),
+			'utf8'
+		);
+		assert.match(
+			library,
+			/@template I, O[\s\S]*@param \{function\(I\): O\} f/
+		);
+		assert.match(js, /function forward\(a, f\).*return map\(a, f\)/);
+		assert.match(js, /function alias\(a, f\).*return other\(a, f\)/);
+		assert.match(js, /function concrete\(a\).*@type .*\(map\)/);
+		assert.match(js, /function position\(x\).*@type .*\(tail\)/);
+		assert.match(js, /function method\(obj, a, f\).*@type .*\(apply\)/);
+	}
+});
+
 test('generic record overloads preserve fallback values only for matching optional signatures', async () => {
 	const js = await emit(`
  interface Store<K,V>{
@@ -13792,11 +13900,11 @@ test('fixed tuple call sites preserve argument order without changing the rest a
 		assert.deepEqual(mod.output, ['5b', 42, 'a', 2]);
 		assert.match(
 			js,
-			/@type \{function\(number,string\): string\} \*\/ \(pair\)/
+			/@type \{function\(number,string\): string\} \*\/\s*\(pair\)/
 		);
 		assert.match(
 			js,
-			/@type \{function\(string,number\): number\} \*\/ \(pair\)/
+			/@type \{function\(string,number\): number\} \*\/\s*\(pair\)/
 		);
 	}
 });
@@ -14052,6 +14160,168 @@ test('optional binding of inherited this methods projects only the next member',
 			assert.equal(mod[name](x), name === 'direct' ? x : 'ok');
 		}
 		assert.deepEqual(seen, [2, 3, 4, 5, 6, 7, 8]);
+	}
+});
+
+test('readonly callback arrays specialize only when the loop consumes one signature', async () => {
+	const file = join(dir, 'callback_loop.ts');
+	writeFileSync(
+		file,
+		`
+ type Future<T,L,E>=<A,B,C>(then:(value:T)=>A,loading:(value:L)=>B,error:(value:E)=>C)=>A|B|C
+ export function count<T,L,E>(all:readonly Future<T,L,E>[]){
+   let n=0
+   for(const f of all)n+=f(v=>1,l=>2,e=>3)
+   return n
+ }
+ export function first<T,L,E>(all:readonly Future<T,L,E>[]){
+   for(const f of all)return f(v=>v,l=>false,e=>3)
+ }
+ export function escape<T,L,E>(all:readonly Future<T,L,E>[]){
+   for(const f of all){f(v=>1,l=>2,e=>3);return f}
+ }
+ export function mixed<T,L,E>(all:readonly Future<T,L,E>[]){
+   for(const f of all){f(v=>1,l=>2,e=>3);f(v=>'a',l=>'b',e=>'c')}
+ }
+ export function shared<T,L,E>(all:readonly Future<T,L,E>[]){
+   for(const f of all)f(v=>1,l=>2,e=>3)
+   return all
+ }
+ export function nested<T,L,E>(all:readonly Future<T,L,E>[]){
+   return <V>(v:V)=>{for(const f of all)f(()=>v,()=>v,()=>v)}
+ }
+ `
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/callback_loop.js'), 'utf8');
+		const params = [
+			...js.matchAll(/@param \{!ReadonlyArray<(.+)>\} all/g),
+		].map(m => m[1]);
+		assert.equal(params.length, 6);
+		assert.equal(
+			params[0],
+			'function(function(T): number,function(L): number,function(E): number): number'
+		);
+		assert.match(
+			params[1]!,
+			/^function\(function\(T\): T,function\(L\): boolean,function\(E\): number\): \((?=.*number)(?=.*boolean)(?=.*T).*\)$/
+		);
+		for (const param of params.slice(2))
+			assert.equal(
+				param,
+				'function(function(T): ?,function(L): ?,function(E): ?): ?'
+			);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		const fs = [
+			(then: (v: string) => unknown) => then('ok'),
+			(_: unknown, loading: () => unknown) => loading(),
+		];
+		assert.equal(mod.count(fs), 3);
+		assert.equal(mod.first(fs), 'ok');
+		assert.equal(mod.escape(fs), fs[0]);
+	}
+});
+
+test('concrete array selections retain tuple positions and literal element types', async () => {
+	const file = join(dir, 'array_calls.ts');
+	writeFileSync(
+		file,
+		`
+ export function project<T,U>(xs:readonly [T,U]):U{return xs[1]}
+ export function first<T>(xs:readonly T[]):T{return xs[0]!}
+ export function right(xs:readonly [number,string]){return project(xs)}
+ export function fresh(){return first([1,2])}
+ export function read(xs:[number,{value:boolean}]){return project(xs).value}
+ export function maybe(xs:[number,{value:string}]|null){return xs?project(xs)?.value:undefined}
+ export function unknown(xs:unknown[]){return first(xs)}
+ export function open<T>(xs:T[]){return first(xs)}
+ export function forward<T>(v:T){return first([<R>(f:(x:T)=>R)=>f(v)])(x=>x)}
+ export function sideEffect(next:()=>[number,string]){
+  const count=1
+  project(next())
+  return project(next())+count
+ }
+ `
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/array_calls.js'), 'utf8');
+		assert.match(
+			js,
+			/function right\(xs\).*@type \{string\} .*\(project\(xs\)\)/
+		);
+		assert.match(
+			js,
+			/function fresh\(\).*@type \{number\} .*\(first\(\[1, 2\]\)\)/
+		);
+		assert.match(
+			js,
+			/function read\(xs\).*@type \{\{\w+: boolean\}\} .*\(project\(xs\)\)/
+		);
+		assert.match(
+			js,
+			/function maybe\(xs\).*@type .*\(project\(xs\)\)\)\?\./
+		);
+		assert.match(js, /function unknown\(xs\).*return first\(xs\)/);
+		assert.match(js, /function open\(xs\).*return first\(xs\)/);
+		assert.match(js, /function forward\(v\).*return first\(/);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.equal(mod.right([1, 'ok']), 'ok');
+		assert.equal(mod.maybe(null), undefined);
+		assert.equal(mod.fresh(), 1);
+		assert.equal(mod.forward(9), 9);
+		let calls = 0;
+		assert.equal(
+			mod.sideEffect(() => [++calls, 's']),
+			's1'
+		);
+		assert.equal(calls, 2);
+	}
+});
+
+test('ambient generic records share the two branches of each open row', async () => {
+	const depth = 10;
+	writeFileSync(
+		join(dir, 'graph.d.ts'),
+		`
+  type Pair<T> = {left:T, right:T}
+  export interface Graph<T> {root:${'Pair<'.repeat(depth)}{value:T}${'>'.repeat(depth)}}
+ `
+	);
+	const file = join(dir, 'branches.ts');
+	writeFileSync(
+		file,
+		`
+  import type {Graph} from './graph'
+  export function read(x:Graph<number>){return x.root${'.left'.repeat(depth)}.value}
+  export function text(x:Graph<string>){return x.root${'.right'.repeat(depth)}.value}
+ `
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/branches.js'), 'utf8');
+		const defs =
+			mode === 'npm'
+				? js
+				: Object.values(
+						JSON.parse(
+							readFileSync(join(dir, 'manifest.json'), 'utf8')
+						).definitions
+					).join('\n');
+		// The inline expansion emits 2 ** depth copies of the leaf.
+		assert.equal(defs.match(/@type \{T\} \*\/ this\.value;/g)?.length, 1);
+		assert.equal(defs.match(/this\.left;/g)?.length, depth);
+		assert.equal(defs.match(/this\.right;/g)?.length, depth);
+		assert.match(
+			js,
+			/@param \{!(__ccType\$\d+\$\d+)<number>\}[\s\S]*@param \{!\1<string>\}/
+		);
+		assert.doesNotMatch(defs, /\?/);
 	}
 });
 
@@ -14651,15 +14921,101 @@ test('Closure types distinguish structural guards from optional and nominal memb
 		/@template .* := mapunion\([^\n]*\n\s*\*\/\s*export function conditional/
 	);
 });
-test('cuts growing callable fields inside inline parameters and returns', async () => {
+test('recursive call rows distinguish the captured and fresh call templates', async () => {
+	const file = join(dir, 'generic_row.ts');
+	writeFileSync(
+		file,
+		`
+interface A<T>{<U>(p:{x:T;y:U;next:A<[T,U]>}):U}
+export function use(f:A<number>,g:A<[number,string]>){return f({x:1,y:"ok",next:g})}
+type Output<T> = <U>(x:T,v:U)=>{current:T;next:Output<T[]>;value:U}
+export function out(f:Output<number>){return f(1,true).next([2],"yes").value}
+`
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/generic_row.js'), 'utf8');
+		const all =
+			js +
+			Object.values(
+				JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'))
+					.definitions
+			).join('\n');
+		assert.match(
+			js,
+			/function\(!__ccType\$\d+\$\d+<number, string>\): string/
+		);
+		assert.match(
+			all,
+			/@template U_ @param \{!__ccType\$\d+\$\d+<!Array<\((T\|U|U\|T)\)>, U_>\} arg0 @return \{U_\}/
+		);
+		assert.match(
+			all,
+			/@template U_ @param \{!Array<T>\} arg0 @param \{U_\} arg1 @return \{!__ccType\$\d+\$\d+<!Array<T>, U_>\}/
+		);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.equal(
+			mod.use(
+				({ y }: { y: string }) => y,
+				() => 0
+			),
+			'ok'
+		);
+		const next = (current: unknown, value: unknown) => ({
+			current,
+			value,
+			next,
+		});
+		assert.equal(mod.out(next), 'yes');
+	}
+});
+
+test('fresh local templates close recursive calls even without owner dependencies', async () => {
+	const file = join(dir, 'fresh_row.ts');
+	writeFileSync(
+		file,
+		`
+interface E<T>{<U>(p:{x:U;y:T;next:E<U[]>}):U}
+export function project(f:E<string>,g:E<number[]>){return f({x:1,y:"ok",next:g})}
+interface F<T>{<U>(p:{x:U;next:F<U>}):U}
+export function unused(f:F<number>,g:F<number[]>){return f({x:1,next:g})}
+`
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/fresh_row.js'), 'utf8');
+		const all =
+			js +
+			Object.values(
+				JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'))
+					.definitions
+			).join('\n');
+		assert.match(
+			all,
+			/@template U_ @param \{!__ccType\$\d+\$\d+<!Array<U>, U_>\} arg0 @return \{U_\}/
+		);
+		assert.match(
+			js,
+			/function\(!__ccType\$\d+\$\d+<string, number>\): number/
+		);
+		assert.match(js, /function\(!__ccType\$\d+\$\d+<number>\): number/);
+	}
+});
+
+test('preserves growing callable fields inside inline parameters and returns', async () => {
 	const file = join(dir, 'wrapped_call.ts');
 	writeFileSync(
 		file,
 		`
 interface Input<T>{(arg:{next:Input<T[]>;data:T}):number;child:Input<T[]>}
 export function run(f:Input<number>){return f({next:f.child,data:2})}
-type Option<T> = (arg:{box:{next?:Option<T[]>|null};data:T})=>T
-export function nest(f:Option<number>, inner:Option<number[]>){return f({box:{next:inner},data:1})}
+type Option<T> = (arg:{box:{copy:T;next?:Option<T[]>|null};data:T})=>T
+export function nest(f:Option<number>, inner:Option<number[]>){return f({box:{copy:1,next:inner},data:1})}
+type Maybe<T> = (p:{x:T;next:Maybe<T[]>|string}|null)=>T
+export function nil(f:Maybe<number>){return f(null)}
+export function branch(f:Maybe<number>){return f({x:1,next:'end'})}
 interface Output<T>{(x:T):{next:Output<T[]>;value:T}}
 export function follow(f:Output<number>){return f(4).next([1]).value[0]}
 export function short(f?:Output<number>){return f?.(3).next([2]).value[0]}
@@ -14673,25 +15029,38 @@ export function m(f:A<number>){return f}
 	for (const mode of ['npm', 'remix'] as const) {
 		await compile([file], config, dir, mode);
 		const js = readFileSync(join(dir, 'modules/wrapped_call.js'), 'utf8');
-		assert.ok(
-			js.includes('function({next: !Function, data: number}): number'),
-			js
+		const all =
+			js +
+			Object.values(
+				JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'))
+					.definitions
+			).join('\n');
+		assert.doesNotMatch(all, /!Function/);
+		assert.match(
+			all,
+			/function (__ccType\$\d+\$\d+)\(\) \{\s*\/\*\* @type \{function\(!\1<!Array<T>>\): number\} \*\/ this.next;/
+		);
+		assert.match(all, /\{T\} \*\/ this.copy;/);
+		assert.match(
+			all,
+			/\(undefined\|null\|function\(!__ccType\$\d+\$\d+<!Array<T>>\): !Array<T>\)/
 		);
 		assert.match(
-			js,
-			/box: \{next: \(!Function\|(?:undefined\|null|null\|undefined)\)\}/
+			all,
+			/string\|function\(\(null\|!__ccType\$\d+\$\d+<!Array<T>>\)\): !Array<T>/
 		);
-		assert.ok(
-			js.includes(
-				'next: function(!Array<number>): {next: !Function, value: !Array<number>}'
-			),
-			js
+		assert.match(
+			all,
+			/function\(!Array<T>\): !__ccType\$\d+\$\d+<!Array<T>>/
+		);
+		assert.match(
+			all,
+			/function\(!__ccType\$\d+\$\d+<T>\): !Array<T>\} \*\/ this.owner;/
 		);
 		assert.ok(
 			js.includes('function({next: string, count: number}): string'),
 			js
 		);
-		assert.ok(js.includes('function({owner: !Function}): number'), js);
 		const mod = await import(
 			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
 		);
@@ -14710,6 +15079,14 @@ export function m(f:A<number>){return f}
 			2
 		);
 		assert.equal(mod.short(), undefined);
+		assert.equal(
+			mod.nil((v: unknown) => (v === null ? 1 : 0)),
+			1
+		);
+		assert.equal(
+			mod.branch((v: { next: string }) => v.next.length),
+			3
+		);
 	}
 });
 
@@ -15980,7 +16357,7 @@ test('required tuple positions keep optional prefixes positional without special
 	);
 	assert.match(
 		js,
-		/@type \{function\(\(undefined\|string\),number,string\): string\} \*\/ \(show\)/
+		/@type \{function\(\(undefined\|string\),number,string\): string\} \*\/\s*\(show\)/
 	);
 	assert.match(
 		js,
@@ -18954,6 +19331,61 @@ test('computed tuple reads use the same field name in the cast and the access', 
 	}
 });
 
+test('indexed inputs of generic functions follow each resolved key', async () => {
+	const file = join(dir, 'keyed_input.ts');
+	writeFileSync(
+		file,
+		`
+ function item<T,K extends keyof T>(obj:T,k:K,v:T[K]){return v}
+ export function run(s:{a:string,b:number}){return [item(s,'a','ok'),item(s,'b',3)]}
+ `
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/keyed_input.js'), 'utf8');
+		assert.match(js, /,string,string\): string\} \*\/\s*\(item\)/);
+		assert.match(js, /,string,number\): number\} \*\/\s*\(item\)/);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.deepEqual(mod.run({ a: '', b: 0 }), ['ok', 3]);
+	}
+});
+
+test('an extracted keyed callback alias keeps each resolved input', async () => {
+	const file = join(dir, 'keyed_callback.ts');
+	writeFileSync(
+		file,
+		`
+ type Access<T>=<K extends keyof T>(k:K,v:T[K])=>T[K]
+ interface Store {write:Access<{name:string,count:number}>}
+ export function run(s:Store){
+  const put=s['write']
+  return [put('name','ok'),put('count',7)]
+ }
+ `
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/keyed_callback.js'), 'utf8');
+		assert.match(
+			js,
+			/@type \{function\(string,string\): string\} \*\/\s*\(put\)/
+		);
+		assert.match(
+			js,
+			/@type \{function\(string,number\): number\} \*\/\s*\(put\)/
+		);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.deepEqual(mod.run({ write: (_k: string, v: unknown) => v }), [
+			'ok',
+			7,
+		]);
+	}
+});
+
 test('quoted generic methods specialize each keyed callback independently', async () => {
 	const file = join(dir, 'quoted_generic.ts');
 	writeFileSync(
@@ -19062,6 +19494,64 @@ test('nested multi-input wrappers grow only through returning type parameters', 
 	}
 });
 
+test('callable rows keep arguments hidden or reordered by alias chains', async () => {
+	const file = join(dir, 'alias_rows.ts');
+	writeFileSync(
+		file,
+		`
+interface Box<V>{next:V;key:string}
+type Flip<T,U>=(b:Box<Flip<U,T[]>>,x:T)=>U;
+type Reverse<P,Q> = Flip<Q,P>;
+type Take<X> = Reverse<string,X[]>;
+type Chain<V> = Take<V>;
+type Closed=Chain<number>;
+type G=Flip<string,number[][]>;
+export function use(f:Closed, g:G){return f({next:g,key:'a'},[1])}
+export function capture<T>(f:Chain<T>){return f}
+export function recover(f:Closed):Flip<number[],string>{return f}
+type Pair<T> = Flip<T,T>
+type Nest<T> = Pair<T[]>
+export function both(f:Nest<number>){return f}
+type Out<V>=(x:V)=>Box<Out<V[]>>
+type Layer<T> = Out<T[]>
+type More<T> = Layer<T[]>
+export function follow(f:More<number>){return f([[2]]).next([[[3]]]).key}
+`
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/alias_rows.js'), 'utf8');
+		assert.doesNotMatch(js, /\?|!Function/);
+		assert.ok(
+			js.includes(
+				'<string, !Array<!Array<number>>>,string): !Array<!Array<number>>'
+			),
+			js
+		);
+		assert.ok(
+			js.includes(
+				'<string, !Array<!Array<T>>>,string): !Array<!Array<T>>'
+			),
+			js
+		);
+		assert.ok(js.includes('<!Array<number>, !Array<!Array<number>>>'), js);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.equal(
+			mod.use(
+				(b: { key: string }, v: number[]) => b.key + v[0],
+				() => [[2]]
+			),
+			'a1'
+		);
+		assert.equal(
+			mod.follow(() => ({ next: () => ({ key: 'ok' }) })),
+			'ok'
+		);
+	}
+});
+
 test('named wrappers bind recursion only in the corresponding call slot', async () => {
 	const file = join(dir, 'call_row.ts');
 	writeFileSync(
@@ -19109,5 +19599,62 @@ test('named wrappers bind recursion only in the corresponding call slot', async 
 			mod.chain(() => ({ next: () => ({ label: 'kept' }) })),
 			'kept'
 		);
+	}
+});
+
+test('defaults before required parameters retain their argument position', async () => {
+	const file = join(dir, 'defaults.ts');
+	writeFileSync(
+		file,
+		`
+export function defaulted(x=1,y:number){return x+y}
+export function run(){const f:(x:number|undefined,y:number)=>number=(x=1,y)=>x+y;return defaulted(undefined,2)+f(undefined,3)}
+export function trailing(x:number,y=1){return x+y}
+`
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/defaults.js'), 'utf8');
+		assert.equal(
+			js.split('@type {function((undefined|number),number): number}')
+				.length,
+			3
+		);
+		assert.match(js, /@param \{number=\} y/);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.equal(mod.run(), 7);
+	}
+});
+
+test('positional defaults bind generic results before the call', async () => {
+	const file = join(dir, 'generic_defaults.ts');
+	writeFileSync(
+		file,
+		`'use strict';
+export function choose<T>(x=1,y:T){return y}
+export const take=<T>(x=1,y:T)=>y
+export function run(){return [choose(undefined,'abc').toUpperCase(),take(2,5).toFixed()]}`
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(
+			join(dir, 'modules/generic_defaults.js'),
+			'utf8'
+		);
+		assert.match(js, /^['"]use strict['"]/);
+		assert.match(
+			js,
+			/@param \{\(undefined\|number\)\} arg0\s*\* @param \{T\} arg1\s*\* @return \{T\}\s*\*\/\s*function (\w+\$\d+\$\d+)\([^)]*\) \{ throw 0; \}\s*\/\*\* @type \{typeof \1\}/
+		);
+		assert.match(
+			js,
+			/const \/\*\* @type \{typeof __ccType\$\d+\$\d+\} \*\/ take/
+		);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.deepEqual(mod.run(), ['ABC', '5']);
 	}
 });

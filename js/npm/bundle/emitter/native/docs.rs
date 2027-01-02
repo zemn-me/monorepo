@@ -13,13 +13,55 @@ type Doc = (
 pub type Docs = Vec<(usize, Doc)>;
 
 pub fn fill(edits: &mut [Edit], docs: Docs) -> Result<(), String> {
-    for (index, (style, templates, params, result, projections)) in docs {
+    for (index, (style, templates, mut params, result, projections)) in docs {
         let Some((_, _, text)) = edits.get_mut(index) else {
             return Err(format!("Missing JSDoc edit {index}"));
         };
+        let helper = style.strip_prefix("typeof ");
+        let mut names = Vec::new();
+        if style == "positional" || helper.is_some() {
+            let last = params
+                .iter()
+                .rposition(|(_, ty, optional)| !optional && !ty.starts_with("..."))
+                .ok_or("Missing required parameter")?;
+            for (i, (name, ty, optional)) in params.iter_mut().enumerate() {
+                if name == "this" {
+                    continue;
+                }
+                if helper.is_some() {
+                    *name = format!("arg{i}");
+                    names.push(name.clone());
+                }
+                if *optional && i < last {
+                    *optional = false;
+                    if ty != "?" && ty != "undefined" && !ty.starts_with("(undefined|") {
+                        *ty = format!("(undefined|{ty})");
+                    }
+                }
+            }
+            if helper.is_none() {
+                let result = result.ok_or("Missing positional return type")?;
+                let args = params
+                    .into_iter()
+                    .map(|(name, ty, optional)| {
+                        if name == "this" {
+                            format!("this:{ty}")
+                        } else if optional {
+                            format!("{ty}=")
+                        } else {
+                            ty
+                        }
+                    })
+                    .collect::<Vec<_>>()
+                    .join(",");
+                text.push_str(&format!("/** @type {{function({args}): {result}}} */ "));
+                continue;
+            }
+        }
         let inline = match style.as_str() {
             "inline" | "wrapped" | "class" => true,
             "member" | "declaration" => false,
+            _ if helper.is_some() => false,
             _ => return Err(format!("Unknown JSDoc style {style}")),
         };
         // Closure transformations consume the rest of a line. Group a
@@ -68,6 +110,12 @@ pub fn fill(edits: &mut [Edit], docs: Docs) -> Result<(), String> {
             "wrapped" => " */ (",
             _ => "\n */\n",
         });
+        if let Some(id) = helper {
+            text.push_str(&format!(
+                "function {id}({}) {{throw 0;}}\n",
+                names.join(",")
+            ));
+        }
     }
     Ok(())
 }
@@ -75,6 +123,14 @@ pub fn fill(edits: &mut [Edit], docs: Docs) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn defaults_before_required_slots() {
+        let docs = serde_json::from_str(r#"[[0,["positional",[],[["this","!Date",false],["a","number",true],["b","string",false],["c","boolean",true],["xs","...number",false]],"string",[]]]]"#).unwrap();
+        let mut edits = [(0, 0, String::new())];
+        fill(&mut edits, docs).unwrap();
+        assert_eq!(edits[0].2,"/** @type {function(this:!Date,(undefined|number),string,boolean=,...number): string} */ ");
+    }
 
     #[test]
     fn inline_projection_lines_and_same_position_edits() {
