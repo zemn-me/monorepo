@@ -69,8 +69,10 @@ pub fn render(id: &str, (names, fields, parents): Record) -> String {
                 let (tags, params) = signature(method, id, vec![]);
                 quoted.push(format!("/** {tags} */ {key}: function({params}) {{}}"));
             } else {
+                // This prototype describes the structural type only. A getter
+                // declares the value without inventing a nullable initializer.
                 quoted.push(format!(
-                    "/** @type {{{value}}} */ {key}: /** @type {{?}} */ (null)"
+                    "/** @return {{{value}}} */ get {key}() {{throw 0;}}"
                 ));
             }
         }
@@ -126,7 +128,7 @@ mod tests {
                 "/** @type {(!R<T, U>|undefined)} */ this.next;\n",
                 "/** @type {number} */ this.$id;\n",
                 "}\n",
-                "R.prototype = {/** @type {T} */ \"a-b\": /** @type {?} */ (null), ",
+                "R.prototype = {/** @return {T} */ get \"a-b\"() {throw 0;}, ",
                 "/** @template V @return {T} */ \"call me\": function() {}};\n",
                 "/** @template V @param {V} arg0 @param {T} arg1 @return {U} */ R.prototype.get = function(arg0,arg1) {};"
             )
@@ -137,7 +139,7 @@ mod tests {
     fn preserve_escaped_utf16_keys() {
         let field = (r#""\ud800""#.into(), "string".into(), None);
         let text = render("R", (vec![], vec![field], String::new()));
-        assert!(text.contains(r#""\ud800":"#));
+        assert!(text.contains(r#"get "\ud800"()"#));
     }
 
     #[test]

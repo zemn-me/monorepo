@@ -1,11 +1,13 @@
 //! Stream a module at a time so the checker can validate tentative field
 //! layouts before it commits to the annotations for the program.
 mod calls;
+mod docs;
 mod edits;
 mod maps;
 mod projections;
 mod records;
 mod types;
+mod views;
 mod vlq;
 use projections::Edges;
 
@@ -20,12 +22,22 @@ type Plan = (
     Option<records::Record>,
     Option<records::Callable>,
 );
-type Module = (String, Vec<Edit>, Edges, Edges, Vec<Plan>, Vec<String>);
+type Module = (
+    String,
+    Vec<Edit>,
+    Edges,
+    Edges,
+    Vec<Plan>,
+    docs::Docs,
+    Vec<views::View>,
+    Vec<String>,
+);
 type Output = (String, Vec<Edit>, Bindings, Vec<String>);
 
 fn emit(
-    (source, mut edits, captures, consumers, plans, mut fields): Module,
+    (source, mut edits, captures, consumers, plans, docs, views, mut fields): Module,
 ) -> Result<Output, String> {
+    views::render(&mut edits, views)?;
     let mut arguments = projections::propagate(captures, consumers);
     let mut declarations = Vec::with_capacity(plans.len());
     let mut replacements = Vec::new();
@@ -44,6 +56,7 @@ fn emit(
         };
         declarations.push((id, text));
     }
+    docs::fill(&mut edits, docs)?;
     let resolver = Resolver::new(replacements);
     let declarations = resolver.definitions(declarations)?;
     for field in &mut fields {
@@ -87,16 +100,20 @@ mod tests {
     fn later_record_captures_reach_earlier_typedefs_and_signatures() {
         let module: Module = serde_json::from_str(
             r#"[
-            "", [], [["__ccType$0$1",["X","Y"]]], [],
+            "", [[0,0,""]], [["__ccType$0$1",["X","Y"]]], [],
             [
               ["__ccType$0$0","(!__ccType$0$1<T>|undefined)",null,null],
               ["__ccType$0$2",null,null,[[["T"],["!__ccType$0$1<T>"],"T","Date"],[]]],
               ["__ccType$0$1",null,[["T"],[["next","!__ccType$0$1<T>",null]],""],null]
-            ], ["!__ccType$0$1<T>"]
+            ], [[0,["declaration",["T"],[],"!__ccType$0$1<T>",[]]]], [], ["!__ccType$0$1<T>"]
         ]"#,
         )
         .unwrap();
-        let (_, _, declarations, fields) = emit(module).unwrap();
+        let (text, _, declarations, fields) = emit(module).unwrap();
+        assert_eq!(
+            text,
+            "/**\n * @template T\n * @return {!__ccType$0$1<T, X, Y>}\n */\n"
+        );
         assert_eq!(fields, ["!__ccType$0$1<T, X, Y>"]);
         assert_eq!(
             declarations[0].1,

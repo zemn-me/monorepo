@@ -805,6 +805,12 @@ function typePrinter(
 				w.startsWith('__ccChild')
 		);
 	}
+	function closedMember(value: string, templates: readonly string[]) {
+		// Generic record references may still receive projections at finish().
+		return (
+			!/!__ccType\$\d+\$\d+</.test(value) && canShare(value, templates)
+		);
+	}
 	// A callback can occur in several positions of the enclosing signature.
 	// Inline expansion doubles at each such edge. Reuse only identical
 	// rendered types, after field layouts and type arguments are known.
@@ -2995,6 +3001,28 @@ function typePrinter(
 			extracting = saved;
 			if (entry) delete entry.bind;
 			if (quoted || name) {
+				// A concrete record can occur inside a generic callback. Attaching
+				// unused outer templates would force the callback to capture them,
+				// erasing its local template. A recursive bind already fixed its arity.
+				if (
+					!name &&
+					templates.length &&
+					closedMember(parent, templates) &&
+					fields.every(
+						([, value, method]) =>
+							!method && closedMember(value, templates)
+					)
+				) {
+					const key =
+						'closed-record:' + JSON.stringify([parent, fields]);
+					let id = structural.get(key);
+					if (!id) {
+						id = alias();
+						structural.set(key, id);
+						record(id, [], fields, parent);
+					}
+					return '!' + id;
+				}
 				const ref = bind();
 				const id = name!;
 				if (!templates.length || !owners.size) {
@@ -4063,7 +4091,16 @@ function reserveProperties(
 	}
 }
 
+type ViewKind = 'field' | 'group' | 'cast' | 'nullish';
+type View = [index: number, kind: ViewKind, type: string];
 type Edit = [start: number, end: number, replacement: string];
+type Doc = [
+	style: 'class' | 'declaration' | 'member' | 'inline' | 'wrapped',
+	templates: string[],
+	parameters: [name: string, type: string, optional: boolean][],
+	result: string | null,
+	projections: [expression: string, name: string][],
+];
 
 function constBindings(statement: Node) {
 	if (!isVariableStatement(statement)) return;
@@ -4574,14 +4611,28 @@ function nativeEmitter() {
 				consumers: [],
 				declarations: [],
 			},
-			fields: string[] = []
+			docs: Map<Edit, Doc> = new Map(),
+			fields: string[] = [],
+			views: Map<Edit, [ViewKind, string]> = new Map()
 		) {
+			// Tuple cast simplification can splice earlier edits during traversal.
+			// Assign indices only after the insertion order is final.
+			const signatures: [number, Doc][] = [];
+			const casts: View[] = [];
+			for (const [index, edit] of edits.entries()) {
+				const view = views.get(edit);
+				if (view) casts.push([index, ...view]);
+				const doc = docs.get(edit);
+				if (doc) signatures.push([index, doc]);
+			}
 			const [text, changes, definitions, types] = (await request('', [
 				source,
 				edits,
 				plan.captures,
 				plan.consumers,
 				plan.declarations,
+				signatures,
+				casts,
 				fields,
 			])) as [string, Edit[], [string, string][], string[]];
 			return {
@@ -4674,8 +4725,85 @@ function emptyFallback(checker: Checker, fn: Node, result: Type) {
 		)
 			return;
 	}
-	// Two unrelated callbacks can both infer the same never[] type. Verify
-	// the parameter's own result is a branch of the uninstantiated union.
+	if (independentBranch(checker, fn)) return other;
+}
+
+// A throw-only callback has no observable return. Use the successful
+// sibling's signature only when the checker sees exactly that result
+// at the union, and this branch cannot affect another parameter.
+function throwingFallback(checker: Checker, fn: Node) {
+	if (!isArrowFunction(fn)) return;
+	const inner = isArrowFunction(fn.body) ? fn.body : fn;
+	const outer = inner.parent;
+	if (
+		!isArrowFunction(outer) ||
+		outer.body !== inner ||
+		outer.type ||
+		inner.type ||
+		!isBlock(inner.body) ||
+		inner.body.statements.length !== 1 ||
+		inner.body.statements[0]?.kind !== SyntaxKind.ThrowStatement ||
+		!isCallExpression(outer.parent)
+	)
+		return;
+	const call = outer.parent;
+	const branch = checker.getTypeAtLocation(inner);
+	const combined = checker.getTypeAtLocation(call);
+	if (
+		!combined.isUnionType() ||
+		!combined.getTypes().some(t => t.id === branch.id)
+	)
+		return;
+	function signature(t: Type) {
+		const calls = checker.getSignaturesOfType(t, SignatureKind.Call);
+		const sig = calls[0];
+		if (
+			sig &&
+			calls.length === 1 &&
+			!sig.getTypeParameters().length &&
+			!sig.getThisParameter() &&
+			!sig.hasRestParameter
+		)
+			return sig;
+	}
+	const own = signature(branch),
+		merged = signature(combined);
+	if (
+		!own ||
+		!merged ||
+		!(checker.getReturnTypeOfSignature(own).flags & TypeFlags.Never)
+	)
+		return;
+	const output = checker.getReturnTypeOfSignature(merged);
+	if (output.flags & (TypeFlags.AnyOrUnknown | TypeFlags.Never)) return;
+	const parameters = own.getParameters();
+	const peer = combined.getTypes().find(t => {
+		const sig = signature(t);
+		return (
+			sig &&
+			checker.getReturnTypeOfSignature(sig).id === output.id &&
+			sig.getParameters().length === parameters.length &&
+			sig
+				.getParameters()
+				.every(
+					(p, i) =>
+						checker.getTypeOfSymbol(p).id ===
+						checker.getTypeOfSymbol(parameters[i]!).id
+				) &&
+			checker.isTypeAssignableTo(branch, t)
+		);
+	});
+	if (peer && independentBranch(checker, outer))
+		return fn === inner ? output : peer;
+}
+
+// The callback result must be an independent type parameter returned
+// directly as a union arm. Other occurrences may constrain the result.
+function independentBranch(checker: Checker, fn: Node) {
+	if (!isArrowFunction(fn) || !isCallExpression(fn.parent)) return false;
+	const call = fn.parent;
+	if (call.typeArguments?.length || call.arguments.some(isSpreadElement))
+		return false;
 	const signatures = checker.getSignaturesOfType(
 		checker.getTypeAtLocation(call.expression),
 		SignatureKind.Call
@@ -4730,7 +4858,7 @@ function emptyFallback(checker: Checker, fn: Node, result: Type) {
 	decl.typeParameters?.forEach(visit);
 	decl.parameters.forEach(visit);
 	visit(decl.type);
-	if (!shared) return other;
+	return !shared;
 }
 
 // Closure retains every source element after a type-predicate filter
@@ -4863,6 +4991,32 @@ async function annotate(
 	} = typePrinter(checker, source, typed, moduleId, registry, records);
 	const fields = new Map<number, { name: string; type: string }>();
 	const edits: Edit[] = [];
+	// Keep the boundaries visible to overlap checks. Only surviving edits
+	// are assigned indices when we send the module to the native emitter.
+	const views = new Map<Edit, [ViewKind, string]>();
+	function annotationAt(
+		pos: number,
+		type: string,
+		kind: ViewKind = 'field'
+	): Edit {
+		const marker: Edit = [pos, pos, ''];
+		views.set(marker, [kind, type]);
+		return marker;
+	}
+	function castAt(
+		start: number,
+		end: number,
+		type: string,
+		kind: Exclude<ViewKind, 'field'> = 'group'
+	): [Edit, Edit] {
+		return [annotationAt(start, type, kind), [end, end, '']];
+	}
+	const docs = new Map<Edit, Doc>();
+	function document(start: number, doc: Doc) {
+		const edit: Edit = [start, start, ''];
+		edits.push(edit);
+		docs.set(edit, doc);
+	}
 	edits.push(...(typed?.edits.get(source) ?? []));
 	forwardingCalls(source, checker, edits, known);
 	const invocations = inlineAdapters(source, checker, known, edits);
@@ -4870,6 +5024,40 @@ async function annotate(
 	const tupleRests = new Map<number, string>();
 	const tupleNames = new Set<string>();
 	const positions = new Map<number, RecordLayout | undefined>();
+	// A homomorphic map over a generic array has structural members until
+	// TS instantiates it as an array or tuple. Closure cannot apply that
+	// transformation to a nested type argument at a method call.
+	function mappedArrayResult(signatures: readonly Signature[]) {
+		if (signatures.length !== 1) return false;
+		const sig = signatures[0]!;
+		const target = sig.getTarget();
+		if (
+			!target ||
+			target.getParameters().length ||
+			target.getTypeParameters().length ||
+			target.getThisParameter()
+		)
+			return false;
+		const declared = checker.getReturnTypeOfSignature(target);
+		if (!declared.isTypeReference()) return false;
+		const args = checker.getTypeArguments(declared);
+		if (!args.some(t => t.isMappedType())) return false;
+		const actual = checker.getReturnTypeOfSignature(sig);
+		if (
+			!actual.isTypeReference() ||
+			actual.getTarget().id !== declared.getTarget().id
+		)
+			return false;
+		return checker
+			.getTypeArguments(actual)
+			.some(
+				(arg, i) =>
+					args[i]?.isMappedType() &&
+					(arg.isTupleType() ||
+						checker.isArrayType(arg) ||
+						(arg.isMappedType() && checker.isArrayLikeType(arg)))
+			);
+	}
 	// TS can widen a projection through explicit type arguments, a
 	// wider local binding or an instantiation expression. Closure infers
 	// from the initializer alone and may even select the opposite arm.
@@ -5334,13 +5522,10 @@ async function annotate(
 				records?.fields(entry)
 			);
 			const pos = name.getStart(source);
-			local.push([pos, pos, '/** @type {' + type + '} */ ']);
+			local.push(annotationAt(pos, type));
 			annotated.add(entry);
 		}
-		local.push(
-			[start, start, '(/** @type {!Iterable<?>} */ ('],
-			[input.end, input.end, '))']
-		);
+		local.push(...castAt(start, input.end, '!Iterable<?>'));
 		return local;
 	}
 	// An in-check narrows the receiver in TS, but Closure can still
@@ -5477,11 +5662,7 @@ async function annotate(
 			canCast(access, true)
 		) {
 			const view = print(input, templates, records?.fields(receiver));
-			if (view !== '?')
-				edits.push(
-					[start, start, '(/** @type {' + view + '} */ ('],
-					[receiver.end, receiver.end, '))']
-				);
+			if (view !== '?') edits.push(...castAt(start, receiver.end, view));
 		}
 	}
 	// An explicitly typed parser declares the shape of its JSON result.
@@ -5555,15 +5736,77 @@ async function annotate(
 		if (type === '?') return;
 		// JSON.parse returns Closure's top type (*).
 		// The cast carries the same declared contract into the function body.
-		edits.push(
-			[start, start, '(/** @type {' + type + '} */ ('],
-			[call.end, call.end, '))']
-		);
+		edits.push(...castAt(start, call.end, type));
 		return type;
 	}
 
 	const literalTemplates = new Map<Node, readonly string[]>();
 	let enclosing: readonly string[] = [];
+	// Closure checks quoted properties at record construction, but an
+	// indexed access loses the member type. Type the receiver of this use
+	// to preserve writes, method binding and short-circuit evaluation.
+	function quotedAccess(
+		statement: ElementAccessExpression,
+		optionalPath: ReturnType<typeof optionalTuplePath>,
+		templates: readonly string[]
+	) {
+		if (
+			typedReads.has(statement) ||
+			!canWrapAccess(statement) ||
+			statement.expression.kind === SyntaxKind.SuperKeyword ||
+			(!optionalPath &&
+				statement.expression.flags & NodeFlags.OptionalChain)
+		)
+			return;
+		const key = checker.getTypeAtLocation(statement.argumentExpression);
+		if (
+			!key.isStringLiteralType() ||
+			/^[\p{ID_Start}$_][\p{ID_Continue}$\p{Join_Control}]*$/u.test(
+				key.value
+			)
+		)
+			return;
+		const input = checker.getTypeAtLocation(statement.expression);
+		const record = checker.getNonNullableType(input);
+		// Tuple indices have their own rules for rest positions and unions.
+		if (
+			(record.isUnionType() ? record.getTypes() : [record]).some(
+				t => t.isTupleType() || checker.isArrayType(t)
+			) ||
+			!checker.getPropertyOfType(record, key.value)
+		)
+			return;
+		const base = emittedExpression(
+			optionalPath?.expression ?? statement.expression
+		);
+		const start = base.getStart(source);
+		if (
+			edits.some(([a, b]) => a !== b && a < base.end && start < b) ||
+			!canCast(statement, true)
+		)
+			return;
+		const value = print(
+			checker.getTypeAtLocation(statement),
+			templates,
+			records?.fields(statement)
+		);
+		if (value === '?') return;
+		const view = receiverView(
+			optionalPath,
+			'!IObject<' +
+				indexKey(statement.argumentExpression, templates) +
+				', ' +
+				value +
+				'>',
+			statement.questionDotToken || !optionalPath ? input : undefined,
+			templates
+		);
+		if (!view) return;
+		edits.push(...castAt(start, base.end, view));
+		typedReads.add(statement);
+		if (optionalPath && isIdentifier(base))
+			narrowArguments(optionalPath, base, templates);
+	}
 	function visit(statement: Node): void {
 		if (
 			isBinaryExpression(statement) &&
@@ -5582,7 +5825,7 @@ async function annotate(
 		let projections: Map<string, string> | undefined;
 		let params: readonly Type[] | undefined;
 		let restoreMethod: (() => void) | undefined;
-		let annotation: Edit | undefined;
+		let annotation: Doc | undefined;
 		if (
 			records &&
 			(isIdentifier(statement) || isStringLiteral(statement))
@@ -5659,7 +5902,7 @@ async function annotate(
 				templates,
 				records?.fields(statement)
 			);
-			edits.push([start, start, '/** @type {' + value + '} */ ']);
+			edits.push(annotationAt(start, value));
 		}
 		if (isClassDeclaration(statement) && statement.typeParameters?.length) {
 			const start = statement.getStart(source);
@@ -5670,11 +5913,7 @@ async function annotate(
 				enclosing,
 				names.some(n => enclosing.includes(n))
 			);
-			edits.push([
-				start,
-				start,
-				'/** @template ' + names.join(', ') + ' */\n',
-			]);
+			document(start, ['class', names, [], null, []]);
 		}
 		if (
 			(isFunctionDeclaration(statement) ||
@@ -5705,7 +5944,9 @@ async function annotate(
 				candidates[0]!.getTypeParameters().length
 					? candidates[0]
 					: undefined;
-			const tags: string[] = [];
+			let own: string[] = [];
+			const formals: Doc[2] = [];
+			let returns: string | null = null;
 			// Closure cannot express literal refinements of a primitive. A
 			// template for such a parameter also causes Closure to substitute
 			// through a returned polymorphic function and erase its own binder.
@@ -5728,7 +5969,7 @@ async function annotate(
 				const hidden = new Set(shadowed);
 				if (restoreMethod)
 					for (const p of params) hidden.delete(p.getSymbol()?.name);
-				const own = params.flatMap(t => templateName(t) ?? []);
+				own = params.flatMap(t => templateName(t) ?? []);
 				templates = [...own, ...enclosing.filter(t => !hidden.has(t))];
 				// An inherited callback is safe to reprint only while all of its
 				// original template names still refer to the same bindings.
@@ -5738,7 +5979,6 @@ async function annotate(
 					enclosing.some(t => shadowed.has(t))
 				);
 				if (own.length) {
-					tags.push(' * @template ' + own.join(', '));
 					projections = new Map();
 					for (const parameter of params)
 						owners.set(ownerKey(parameter), projections);
@@ -5804,13 +6044,11 @@ async function annotate(
 					const binding = checker.getSymbolAtLocation(parameter.name);
 					if (binding) tupleRests.set(binding.id, type);
 				}
-				if (name === 'this') {
-					tags.push(' * @this {' + type + '}');
-					continue;
-				}
-				if (parameter.questionToken || parameter.initializer)
-					type += '=';
-				tags.push(' * @param {' + type + '} ' + name);
+				formals.push([
+					name,
+					type,
+					!!(parameter.questionToken || parameter.initializer),
+				]);
 			}
 			if (
 				!isConstructorDeclaration(statement) &&
@@ -5827,23 +6065,21 @@ async function annotate(
 					!contextual.isUnionType()
 						? declaredJsonResult(statement, candidates, templates)
 						: undefined;
-				tags.push(
-					' * @return {' +
-						(declared ??
-							narrowedTemplate(result, templates) ??
-							print(
-								emptyFallback(checker, statement, result) ??
-									flatMapReturn(checker, statement, result) ??
-									result,
-								templates,
-								records?.fields(statement)
-							)) +
-						'}'
-				);
+				returns =
+					declared ??
+					narrowedTemplate(result, templates) ??
+					print(
+						throwingFallback(checker, statement) ??
+							emptyFallback(checker, statement, result) ??
+							flatMapReturn(checker, statement, result) ??
+							result,
+						templates,
+						records?.fields(statement)
+					);
 			}
 			const start = statement.getStart(source);
 			if (!edits.some(([a, b]) => a <= start && start < b)) {
-				if (!tags.length) {
+				if (!own.length && !formals.length && returns === null) {
 					if (properties) statement.forEachChild(visit);
 					return;
 				}
@@ -5860,19 +6096,19 @@ async function annotate(
 				if (wrap)
 					edits.push([parameter.name.end, parameter.name.end, ')']);
 				annotation = [
-					start,
-					start,
-					arrow || isFunctionExpression(statement)
-						? '/** ' +
-							tags.map(tag => tag.slice(3)).join(' ') +
-							' */ ' +
-							(wrap ? '(' : '')
-						: (isFunctionDeclaration(statement) ? '' : '\n') +
-							'/**\n' +
-							tags.join('\n') +
-							'\n */\n',
+					wrap
+						? 'wrapped'
+						: arrow || isFunctionExpression(statement)
+							? 'inline'
+							: isFunctionDeclaration(statement)
+								? 'declaration'
+								: 'member',
+					own,
+					formals,
+					returns,
+					[],
 				];
-				edits.push(annotation);
+				document(start, annotation);
 			}
 		}
 		const local =
@@ -5933,10 +6169,7 @@ async function annotate(
 			);
 			const start = expr.getStart(source);
 			if (view && !edits.some(([a, b]) => a < expr.end && start < b))
-				edits.push(
-					[start, start, '(/** @type {' + view + '} */ ('],
-					[expr.end, expr.end, '))']
-				);
+				edits.push(...castAt(start, expr.end, view));
 		}
 		// Closure infers one union for every position in a destructuring
 		// pattern. Keep the actual pattern and iterator semantics intact,
@@ -5989,15 +6222,12 @@ async function annotate(
 					const nullish = nullishOnly(read);
 					typedReads.add(statement);
 					edits.push(
-						[
+						...castAt(
 							start,
-							start,
-							'(/** @type {' +
-								type +
-								'} */ (' +
-								(nullish ? '/** @type {*} */ (' : ''),
-						],
-						[statement.end, statement.end, nullish ? ')))' : '))']
+							statement.end,
+							type,
+							nullish ? 'nullish' : 'group'
+						)
 					);
 				}
 			}
@@ -6052,10 +6282,7 @@ async function annotate(
 							([a, b]) => a !== b && a < receiver.end && start < b
 						)
 					) {
-						edits.push(
-							[start, start, '(/** @type {' + view + '} */ ('],
-							[receiver.end, receiver.end, '))']
-						);
+						edits.push(...castAt(start, receiver.end, view));
 						typedReads.add(statement);
 						if (isIdentifier(receiver))
 							narrowArguments(path, receiver, templates);
@@ -6124,10 +6351,7 @@ async function annotate(
 						: view;
 
 					typedReads.add(statement);
-					edits.push(
-						[start, start, '(/** @type {' + cast + '} */ ('],
-						[receiver.end, receiver.end, '))']
-					);
+					edits.push(...castAt(start, receiver.end, cast));
 				}
 			}
 		}
@@ -6140,6 +6364,9 @@ async function annotate(
 			statement.expression.flags & NodeFlags.OptionalChain
 				? optionalTuplePath(statement.expression)
 				: undefined;
+		if (isElementAccessExpression(statement))
+			quotedAccess(statement, optionalPath, templates);
+
 		if (
 			isElementAccessExpression(statement) &&
 			(optionalPath ||
@@ -6192,14 +6419,7 @@ async function annotate(
 								', ' +
 								name +
 								'>';
-							edits.push(
-								[
-									start,
-									start,
-									'(/** @type {' + view + '} */ (',
-								],
-								[receiver.end, receiver.end, '))']
-							);
+							edits.push(...castAt(start, receiver.end, view));
 						}
 					}
 				}
@@ -6326,14 +6546,7 @@ async function annotate(
 									type,
 									start: edits.length,
 								});
-							edits.push(
-								[
-									start,
-									start,
-									'(/** @type {' + cast + '} */ (',
-								],
-								[receiver.end, receiver.end, '))']
-							);
+							edits.push(...castAt(start, receiver.end, cast));
 						}
 					}
 				}
@@ -6366,10 +6579,7 @@ async function annotate(
 						records?.fields(statement)
 					);
 					if (result !== '?')
-						edits.push(
-							[start, start, '(/** @type {' + result + '} */ ('],
-							[statement.end, statement.end, '))']
-						);
+						edits.push(...castAt(start, statement.end, result));
 				}
 			}
 		}
@@ -6397,10 +6607,7 @@ async function annotate(
 				if (nullishOnly(read)) return;
 				const t = print(read, templates, records?.fields(statement));
 				if (t !== '?' && '...' + t !== variadic)
-					edits.push(
-						[start, start, '/** @type {' + t + '} */ ('],
-						[statement.end, statement.end, ')']
-					);
+					edits.push(...castAt(start, statement.end, t, 'cast'));
 			}
 		}
 		// Closure's function(new:...) cannot bind constructor-local templates.
@@ -6425,10 +6632,7 @@ async function annotate(
 						([a, b]) => a !== b && a < expr.end && start < b
 					)
 				) {
-					edits.push(
-						[start, start, '(/** @type {' + type + '} */ ('],
-						[expr.end, expr.end, '))']
-					);
+					edits.push(...castAt(start, expr.end, type));
 				}
 			}
 		}
@@ -6483,10 +6687,7 @@ async function annotate(
 					templates
 				);
 				if (result) {
-					edits.push(
-						[start, start, '(/** @type {' + result + '} */ ('],
-						[receiver.end, receiver.end, '))']
-					);
+					edits.push(...castAt(start, receiver.end, result));
 					if (path && isIdentifier(receiver))
 						narrowArguments(path, receiver, templates);
 				}
@@ -6510,6 +6711,10 @@ async function annotate(
 			const grows = signatures.some(growingCall);
 			if (
 				indexedReturn(signatures) ||
+				(!statement.arguments.length &&
+					(isPropertyAccessExpression(expr) ||
+						isElementAccessExpression(expr)) &&
+					mappedArrayResult(signatures)) ||
 				grows ||
 				(fixedMembers.size &&
 					signatures.length === 1 &&
@@ -6574,10 +6779,7 @@ async function annotate(
 							([a, b]) => a !== b && a < receiver.end && start < b
 						)
 					) {
-						edits.push(
-							[start, start, '(/** @type {' + view + '} */ ('],
-							[receiver.end, receiver.end, '))']
-						);
+						edits.push(...castAt(start, receiver.end, view));
 						if (isIdentifier(receiver))
 							narrowArguments(path, receiver, templates);
 					}
@@ -6623,16 +6825,16 @@ async function annotate(
 				registry.instanceCalls.set(decl, result);
 				return result;
 			});
-			// An outer factory may have erased a captured callback template inside a
-			// container. A read of a closed alias has a fresh checker id, so recover
-			// the whole polymorphic signature, keeping each invocation independent.
-			function closedAlias(
+			// A callback read from a container can have a fresh checker id.
+			// Print it in the current scope to discover captures. A closed
+			// callback retains its own template, while a captured one needs
+			// the resolved signature of this specific invocation.
+			function callbackBinding(
 				type: Type,
 				node: Node,
 				calls: readonly Signature[]
 			) {
 				if (
-					templates.length ||
 					calls.length !== 1 ||
 					!calls[0]!.getTypeParameters().length ||
 					calls[0]!.hasRestParameter ||
@@ -6640,18 +6842,21 @@ async function annotate(
 				)
 					return;
 				const binding = print(type, templates, records?.fields(node));
-				return binding.startsWith('typeof ') ? binding : undefined;
+				if (binding.startsWith('typeof ')) return { alias: binding };
+				if (needsInstance(node, type, templates))
+					return { alias: undefined };
 			}
 			// Direct factory calls already have a cast on the factory result.
-			const alias =
+			const binding =
 				!instantiate &&
 				(!isCallExpression(expr) || statement.questionDotToken)
-					? closedAlias(callee, expr, signatures)
+					? callbackBinding(callee, expr, signatures)
 					: undefined;
+			const alias = binding?.alias;
 			// Casting the method itself can detach an explicit receiver or
 			// interrupt an optional chain. Keep the original invocation intact.
 			const castInstanceResult =
-				(instantiate || alias) &&
+				(instantiate || binding) &&
 				(!!(statement.flags & NodeFlags.OptionalChain) ||
 					(!isIdentifier(expr) &&
 						signatures.some(s => s.getThisParameter())));
@@ -6691,7 +6896,7 @@ async function annotate(
 					!edits.some(
 						([a, b]) =>
 							// Field renames wholly inside the callee survive the enclosing cast.
-							!(alias && start < a && b <= expr.end) &&
+							!(binding && start < a && b <= expr.end) &&
 							(!instantiate || a !== b) &&
 							a < expr.end &&
 							start < b
@@ -6700,15 +6905,12 @@ async function annotate(
 					const inner = tupleCallees.get(expr);
 					if (inner && inner.type === t) edits.splice(inner.start, 2);
 					edits.push(
-						[
+						...castAt(
 							start,
-							start,
-							(primitive ? '(' : '') +
-								'/** @type {' +
-								t +
-								'} */ (',
-						],
-						[expr.end, expr.end, primitive ? '))' : ')']
+							expr.end,
+							t,
+							primitive ? 'group' : 'cast'
+						)
 					);
 				}
 			}
@@ -6739,7 +6941,7 @@ async function annotate(
 				const type = checker.getTypeAtLocation(first);
 				if (
 					needsInstance(first, type, templates) ||
-					closedAlias(
+					callbackBinding(
 						type,
 						first,
 						checker.getSignaturesOfType(type, SignatureKind.Call)
@@ -6783,15 +6985,12 @@ async function annotate(
 							narrowed ||
 							statement.parent.flags & NodeFlags.OptionalChain;
 						edits.push(
-							[
+							...castAt(
 								start,
-								start,
-								(group ? '(' : '') +
-									'/** @type {' +
-									result +
-									'} */ (',
-							],
-							[end, end, group ? '))' : ')']
+								end,
+								result,
+								group ? 'group' : 'cast'
+							)
 						);
 					}
 				}
@@ -6804,32 +7003,14 @@ async function annotate(
 				templateRows.delete(ownerKey(parameter));
 			}
 		if (annotation && projections?.size) {
-			// Each type transformation consumes the rest of its JSDoc line.
-			// Keep a multiline comment inside parentheses so an enclosing
-			// return cannot be terminated by automatic semicolon insertion.
-			const inline =
-				isArrowFunction(statement) || isFunctionExpression(statement);
-			if (inline && projections.size > 1) {
-				annotation[2] = '(' + annotation[2];
+			annotation[4] = [...projections];
+			// Close the group opened by Rust for multiline inline comments,
+			// after all edits to the function body at the same offset.
+			if (
+				projections.size > 1 &&
+				(isArrowFunction(statement) || isFunctionExpression(statement))
+			)
 				edits.push([statement.end, statement.end, ')']);
-			}
-			const prefix = inline && projections.size === 1 ? ' ' : '\n * ';
-			const extra = [...projections]
-				.map(([expression, name]) =>
-					expression.startsWith('slot:')
-						? prefix + '@template ' + name
-						: prefix +
-							'@template ' +
-							name +
-							' := ' +
-							expression +
-							' =:'
-				)
-				.join('');
-			annotation[2] = annotation[2].replace(
-				/(\n? \*\/)/,
-				end => extra + end
-			);
 		}
 	}
 	source.forEachChild(visit);
@@ -6864,7 +7045,9 @@ async function annotate(
 		source.text,
 		edits,
 		plan,
-		propertiesToType.map(f => f.type)
+		docs,
+		propertiesToType.map(f => f.type),
+		views
 	);
 	for (const [index, field] of propertiesToType.entries())
 		field.type = output.types[index]!;

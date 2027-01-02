@@ -12572,6 +12572,42 @@ test('Closure types bind method templates alongside their record template', asyn
 	);
 });
 
+test('quoted properties keep their types through calls, assignment and updates', async () => {
+	const file = join(dir, 'quoted-view.ts');
+	writeFileSync(
+		file,
+		`
+ type Box<T>={'a-b':T; 'read me'(this:Box<T>):T}
+ export function use(box:Box<number>){
+ let n=0
+ function key(){n++; return 'read me' as const}
+ const before=box['a-b']++
+ box['a-b']=7
+ return [before,box[key()](),n]
+ }
+ export function read(box?:Box<number>){return box?.['a-b']?.toFixed(1)}
+ `
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/quoted-view.js'), 'utf8');
+		assert.match(js, /!IObject<string, number>/);
+		assert.match(js, /!IObject<string, function\(this:[^)]+\): number>/);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		const box = {
+			'a-b': 4,
+			'read me'() {
+				return this['a-b'];
+			},
+		};
+		assert.deepEqual(mod.use(box), [4, 7, 1]);
+		assert.equal(mod.read(), undefined);
+		assert.equal(mod.read(box), '7.0');
+	}
+});
+
 test('record declarations preserve distinct escaped UTF-16 property names', async () => {
 	const file = join(dir, 'escaped-record.ts');
 	writeFileSync(
@@ -12590,9 +12626,15 @@ test('record declarations preserve distinct escaped UTF-16 property names', asyn
 				JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'))
 					.definitions
 			).join('\n');
-		assert.ok(defs.includes('/** @type {T} */ "\\ud800":'), defs);
-		assert.ok(defs.includes('/** @type {string} */ "\\udfff":'), defs);
-		assert.ok(defs.includes('/** @type {number} */ "face-💡":'), defs);
+		assert.ok(defs.includes('/** @return {T} */ get "\\ud800"()'), defs);
+		assert.ok(
+			defs.includes('/** @return {string} */ get "\\udfff"()'),
+			defs
+		);
+		assert.ok(
+			defs.includes('/** @return {number} */ get "face-💡"()'),
+			defs
+		);
 	}
 });
 
@@ -13564,6 +13606,58 @@ test('Closure types use instantiated member projections under containers', async
 	assert.doesNotMatch(js, /\?/);
 });
 
+test('resolved methods preserve mapped array arguments inside generic results', async () => {
+	const file = join(dir, 'mapped_result.ts');
+	writeFileSync(
+		file,
+		`
+ interface Entry {id:number}
+ interface Cell<T> {value:T}
+ interface Seq<T extends readonly Entry[]> {
+   partial():Box<{-readonly [K in keyof T]:Cell<T[K]>}>
+ }
+ interface Box<V extends readonly Cell<Entry>[]> {items:V}
+ interface Ext extends Entry {state:string}
+ export function inspect(x:Seq<readonly Ext[]>){return x.partial()}
+ export function optional(x?:Seq<readonly Ext[]>){return x?.partial().items[0].value.state}
+ export function bracket(x:Seq<readonly [Entry,Ext]>){return x["partial"]().items[1].value.state}
+ export function generic<T extends readonly Ext[]>(x:Seq<T>){return x.partial()}
+ `
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/mapped_result.js'), 'utf8');
+		assert.match(
+			js,
+			/function inspect\(x\).*@type \{\{partial: function\(\): !__ccType\$\d+\$\d+<!Array</
+		);
+		assert.match(
+			js,
+			/function generic\(x\).*@type \{\{partial: function\(\): !__ccType\$\d+\$\d+<!__ccType\$\d+\$\d+<T>>/
+		);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		const out = {
+			items: [{ value: { state: 'a' } }, { value: { state: 'b' } }],
+		};
+		let count = 0;
+		const x = {
+			partial() {
+				assert.equal(this, x);
+				count++;
+				return out;
+			},
+		};
+		assert.equal(mod.optional(), undefined);
+		assert.equal(mod.optional(x), 'a');
+		assert.equal(mod.bracket(x), 'b');
+		assert.equal(mod.inspect(x), out);
+		assert.equal(mod.generic(x), out);
+		assert.equal(count, 4);
+	}
+});
+
 test('concrete method results retain conditional elements after generic calls', async () => {
 	const file = join(dir, 'conditional_elements.ts');
 	writeFileSync(
@@ -13614,15 +13708,59 @@ test('Closure types retain quoted record members without inventing symbol proper
  }
  export function read(x:Item<string>, y:{"a:b":number}) {return x["~standard"]+y["a:b"]}
  `);
-	assert.match(js, /\.prototype = \{[^\n]*@type \{T\} \*\/ "~standard":/);
-	assert.match(js, /@type \{number\} \*\/ "two words":/);
-	assert.match(js, /@type \{boolean\} \*\/ "__@literal":/);
+	assert.match(
+		js,
+		/\.prototype = \{[^\n]*@return \{T\} \*\/ get "~standard"\(/
+	);
+	assert.match(js, /@return \{number\} \*\/ get "two words"\(/);
+	assert.match(js, /@return \{boolean\} \*\/ get "__@literal"\(/);
 	assert.match(
 		js,
 		/@template R @param \{T\} arg0 @param \{function\(T\): R\} arg1 @return \{R\} \*\/ "call with":/
 	);
-	assert.match(js, /@type \{number\} \*\/ "a:b":/);
+	assert.match(js, /@return \{number\} \*\/ get "a:b"\(/);
 	assert.doesNotMatch(js, /__@key@/);
+});
+
+test('quoted record getters leave writes and method receivers on the data object', async () => {
+	const file = join(dir, 'quoted_slots.ts');
+	writeFileSync(
+		file,
+		`
+ interface Row { "@type":number; "0":number; "add value"(this:Row,n:number):number }
+ export function read(row:Row){
+  const prior=row["@type"]++;
+  row["0"]=prior;
+  return row["add value"](row["0"]);
+ }
+ `
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/quoted_slots.js'), 'utf8');
+		const all =
+			js +
+			Object.values(
+				JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'))
+					.definitions
+			).join('\n');
+		assert.ok(all.includes('/** @return {number} */ get "@type"()'), all);
+		assert.ok(all.includes('/** @return {number} */ get "0"()'), all);
+		assert.ok(!all.includes('/** @type {?} */ (null)'), all);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		const row = {
+			'@type': 4,
+			'0': 0,
+			'add value'(n: number) {
+				return this['@type'] + n;
+			},
+		};
+		assert.equal(mod.read(row), 9);
+		assert.equal(row['0'], 4);
+		assert.equal(row['@type'], 5);
+	}
 });
 
 test('Closure types keep cached recursive unions bound across quoted and ordinary records', async () => {
@@ -13635,6 +13773,57 @@ test('Closure types keep cached recursive unions bound across quoted and ordinar
 		assert.ok(ref);
 		assert.ok(js.includes('@return {(undefined|' + ref + ')}'));
 		assert.ok(js.includes('@type {(undefined|' + ref + ')} */ this.next'));
+	}
+});
+
+test('closed index records do not erase the return type of an optional generic method', async () => {
+	const file = join(dir, 'closed_metadata.ts');
+	writeFileSync(
+		file,
+		`
+ type Meta={required?:string;[k:string]:string|undefined}
+ type Open<R>={required?:R;[k:string]:R|undefined}
+ type Inner={msg:string;flags?:Meta}
+ type Bag<R>={"two words":R;map?:<U>(fn:(x:Inner)=>U)=>U[];value:Inner;open:Open<R>;next?:Bag<R>}
+ type Wrap=<R>(seed:R)=>Bag<R>
+ export function wrap(x:Wrap){return x}
+ `
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(
+			join(dir, 'modules/closed_metadata.js'),
+			'utf8'
+		);
+		const all =
+			mode === 'npm'
+				? js
+				: Object.values(
+						JSON.parse(
+							readFileSync(join(dir, 'manifest.json'), 'utf8')
+						).definitions
+					).join('\n');
+		const fn = all.match(
+			/@return \{!Array<U>\} \*\/ function (__ccType\$\d+\$\d+)\(arg0\)/
+		)?.[1];
+		assert.ok(fn, all);
+		assert.ok(
+			all.includes('@type {(undefined|typeof ' + fn + ')} */ this.map;'),
+			all
+		);
+		assert.match(
+			all,
+			/@extends \{IObject<string, \(undefined\|R\)>\} @template R/
+		);
+		assert.match(
+			all,
+			/@type \{\(undefined\|!__ccType\$\d+\$\d+<R>\)\} \*\/ this.next;/
+		);
+		assert.equal(
+			all.match(/@extends \{IObject<string, \(undefined\|string\)>\}/g)
+				?.length,
+			1
+		);
 	}
 });
 
@@ -13654,14 +13843,16 @@ test('recursive records forward projected members through cached unions and nest
 		m => m[1]
 	);
 	assert.ok(link && tree);
-	for (const ref of [link, tree]) {
+	for (const ref of [link, tree])
 		assert.ok(js.includes('@return {(undefined|' + ref + ')}'));
-		assert.ok(js.includes('@type {(undefined|' + ref + ')}'));
-	}
+	assert.ok(js.includes('@type {(undefined|' + link + ')}'));
+	assert.ok(
+		js.includes('@return {(undefined|' + tree + ')} */ get "parent node"()')
+	);
 	const args = tree.slice(tree.indexOf('<') + 1, -1);
 	assert.equal(args.split(', ').length, 3);
 	assert.equal(js.split('@record @template ' + args + ' */').length, 3);
-	assert.ok(js.includes('<' + args + '>} */ "branch node"'));
+	assert.ok(js.includes('<' + args + '>} */ get "branch node"'));
 	assert.equal(js.split('__ccProjection$123').length, 2);
 });
 
@@ -13671,7 +13862,7 @@ test('Closure types retain local class shapes and method templates on extracted 
  export function read<T>(x:{'a b':Local; 'call with'<R>(a:T,b:R):R}){return x}
  export function property<T extends {'a b':unknown}>(x:T):T['a b']{return x['a b']}
  `);
-	assert.match(js, /@type \{\{count: number\}\} \*\/ "a b":/);
+	assert.match(js, /@return \{\{count: number\}\} \*\/ get "a b"\(/);
 	assert.match(
 		js,
 		/@template R @param \{T\} arg0 @param \{R\} arg1 @return \{R\} \*\/ "call with":/
@@ -13847,9 +14038,9 @@ test('Closure retains mapped string keys and excludes unique symbols', async () 
 	export function keys(x:Keys,y:{"inner item":Hidden}){return x['#literal']}
 	`);
 	for (const key of ['#literal', '__@literal', '__#literal'])
-		assert.ok(js.includes('@type {number} */ "' + key + '":'));
-	assert.match(js, /@type \{string\} \*\/ "#literal":/);
-	assert.doesNotMatch(js, /__@sym@|"#private":/);
+		assert.ok(js.includes('@return {number} */ get "' + key + '"()'));
+	assert.match(js, /@return \{string\} \*\/ get "#literal"\(/);
+	assert.doesNotMatch(js, /__@sym@|"#private"\(/);
 });
 
 test('Closure types distinguish private fields from quoted hash names', async () => {
@@ -13858,8 +14049,8 @@ test('Closure types distinguish private fields from quoted hash names', async ()
 	declare class Derived extends Parent { #private; "#literal": number }
 	export function read<T>(x: { "record item": Derived; "extra":T }) {return x["record item"].visible}
 	`);
-	assert.doesNotMatch(js, /"#private":/);
-	assert.match(js, /"#literal":/);
+	assert.doesNotMatch(js, /"#private"\(/);
+	assert.match(js, /"#literal"\(/);
 });
 
 test('Closure types retain recursion through nested continuation arguments', async () => {
@@ -15270,6 +15461,53 @@ test('tuple rest casts recover literal reads while preserving writes and call re
 				return this[1];
 			}, 'b'),
 			'b'
+		);
+	}
+});
+
+test('throw-only callback factories retain the common return of an independent branch', async () => {
+	const file = join(dir, 'throwing.ts');
+	writeFileSync(
+		file,
+		`
+ type Future = <A,B,C>(yes:(n:number)=>A,no:()=>B,wait:()=>C)=>A|B|C
+ export function update(f:Future){
+   return f(n=>async (s:string)=>n+s.length,
+    ()=> (_name:string)=>{throw Error('error')},
+    ()=> (_name:string)=>{throw Error('loading')})
+ }
+ type Select=<A,B>(a:()=>A,b:()=>B)=>A|B
+ export function explicit(f:Select){return f(()=>()=>1,()=>():never=>{throw Error()})}
+ export function different(f:Select){return f(()=>(n:number)=>n,()=>()=>{throw Error()})}
+ type Shared=<A,B>(a:()=>A,b:()=>B,c:(v:B)=>never)=>A|B
+ export function consumed(f:Shared){return f(()=>()=>1,()=>()=>{throw Error()},(v:()=>never)=>v())}
+ `
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/throwing.js'), 'utf8');
+		assert.equal(
+			js.match(/@return \{function\(string\): !Promise<number>\}/g)
+				?.length,
+			3,
+			js
+		);
+		assert.equal(js.match(/@return \{!Promise<number>\}/g)?.length, 3, js);
+		assert.equal(
+			js.match(/@return \{\?\} \*\/ \(\) => \{\s*throw/g)?.length,
+			3,
+			js
+		);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.equal(
+			await mod.update((yes: (n: number) => unknown) => yes(3))('abc'),
+			6
+		);
+		assert.throws(
+			mod.update((_: unknown, no: () => unknown) => no()),
+			/error/
 		);
 	}
 });
@@ -17953,6 +18191,13 @@ export function read(){return wrap(1).choice(zero,double)}
 export function tuple(){return pair(1)[0](zero,double)}
 export function optional(flag:boolean){return maybe(1,flag)?.(zero,double)}
 export function safe(flag:boolean){return maybe(1,flag)?.(zero,double).toFixed()}
+export function generic<T>(v:T){
+ const {choice}=wrap(v);
+ return [choice(zero,()=>1),choice(()=>'',x=>String(x)),choice(()=>false,()=>true)];
+}
+export function selected<T>(v:T){return wrap(v).choice(zero,()=>1)}
+export function optionalGeneric<T>(v:T,b:boolean){const y=b?wrap(v).choice:undefined;return y?.(zero,()=>1)}
+export function adapter<T>(v:T){const {choice}=wrap(v);return either(choice,zero,()=>1)}
 export function independent(){const {choice}=wrap(1);return [choice(zero,double),choice(()=>'',v=>v.toFixed())]}
 `
 	);
@@ -17969,9 +18214,27 @@ export function independent(){const {choice}=wrap(1);return [choice(zero,double)
 		);
 		assert.match(js, /@type \{\(undefined\|number\)\} \*\/ \(maybe/);
 		assert.match(js, /@type \{number\} \*\/ \(choice\(zero, double\)\)/);
+		assert.deepEqual(
+			[
+				...js.matchAll(
+					/@type \{function\(function\(null\): (\w+),function\(T\): \1\): \1\} \*\/ \(choice\)/g
+				),
+			].map(m => m[1]),
+			['number', 'string', 'boolean']
+		);
+		assert.match(
+			js,
+			/@type \{function\(function\(null\): number,function\(T\): number\): number\} \*\/ \(wrap\(v\)\./
+		);
+		assert.match(js, /@type \{\(undefined\|number\)\} \*\/ \(y\?\./);
+		assert.match(js, /@type \{number\} \*\/ \(choice\(zero, \/\*\*/);
 		const mod = await import(
 			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
 		);
+		assert.deepEqual(mod.generic('yes'), [1, 'yes', true]);
+		assert.equal(mod.selected(1), 1);
+		assert.equal(mod.optionalGeneric(1, false), undefined);
+		assert.equal(mod.adapter('ok'), 1);
 		assert.deepEqual(
 			[
 				mod.indirect(),
