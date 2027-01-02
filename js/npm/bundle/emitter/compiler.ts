@@ -3653,6 +3653,20 @@ function annotate(
 		}
 		return true;
 	}
+	// A destructured rest binding is itself a tuple, but Closure infers
+	// one element union for the entire tail.
+	function tupleTail(receiver: Node) {
+		if (!isIdentifier(receiver)) return false;
+		const binding = checker
+			.getSymbolAtLocation(receiver)
+			?.declarations?.[0]?.resolve();
+		return (
+			binding &&
+			isBindingElement(binding) &&
+			binding.dotDotDotToken &&
+			isArrayBindingPattern(binding.parent)
+		);
+	}
 	function tupleRead(id: Identifier) {
 		const p = id.parent;
 		// Parenthesized identifiers remain references for prefix and
@@ -4398,7 +4412,10 @@ function annotate(
 					}
 				}
 			}
-			if (tuple.isTupleType() && expandingArrayEdge(tuple, checker)) {
+			if (
+				tuple.isTupleType() &&
+				(expandingArrayEdge(tuple, checker) || tupleTail(receiver))
+			) {
 				const start = receiver.getStart(source);
 				const key = checker.getTypeAtLocation(
 					statement.argumentExpression
@@ -4413,7 +4430,10 @@ function annotate(
 				// identifies a fixed slot. Use the checked access instead.
 				const rest = tuple
 					.getTarget()
-					.elementFlags.findIndex(flag => flag & ElementFlags.Rest);
+					.elementFlags.findIndex(
+						flag =>
+							flag & (ElementFlags.Rest | ElementFlags.Variadic)
+					);
 				const item =
 					rest >= 0 && index >= rest
 						? checker.getTypeAtLocation(statement)

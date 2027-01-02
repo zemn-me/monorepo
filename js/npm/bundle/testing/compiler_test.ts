@@ -13849,6 +13849,9 @@ test('nested tuple parameters preserve element contracts and positional reads', 
 		export function pick<T>([a,[b,c]]:Generic<T>):T{return b}
 		export function read(row:Generic<boolean>):boolean{return pick(row)}
 		export function collect<T>(rows:Generic<T>[]){return rows.map(([a,[b,c]])=>b)}
+		type WithTail=readonly [number,[string,string,boolean]];
+		export function rest([n,[a,...tail]]:WithTail){return n+a.length+tail[0].length}
+		export function local(input:WithTail){const [n,[a,...tail]]=input;return n+a.length+tail[0].length}
 		export function nested([a,[b,c]]:[number,readonly [number,string]]){return b+c.length+a}
 		export function wider([a,[b,c]]:readonly [number|boolean,Pair]){return b+c.length}
 		export function narrower(input:Row){return wider(input)}
@@ -13890,6 +13893,9 @@ test('nested tuple parameters preserve element contracts and positional reads', 
 		);
 		assert.equal(mod.read([1, [true, 'ok']]), true);
 		assert.deepEqual(mod.collect([[1, [false, 'ok']]]), [false]);
+		assert.ok((js.match(/@type \{!Array<string>\}/g)?.length ?? 0) >= 2);
+		assert.equal(mod.rest([1, ['ok', 'yes', true]]), 6);
+		assert.equal(mod.local([1, ['ok', 'yes', true]]), 6);
 		assert.equal(mod.unpack([1, [2, 'ok']]), 5);
 		assert.equal(mod.nested([1, [2, 'ok']]), 5);
 		assert.equal(mod.narrower([1, [2, 'ok']]), 4);
@@ -14854,5 +14860,137 @@ test('mutual identity maps protect the original payload and each growing wrapper
 		assert.deepEqual(JSON.parse(mod.expose(mod.build())).next.next, {
 			root: { holder: { publicField: 3 } },
 		});
+	}
+});
+
+test('mapped cycles track growth through swaps and discard one-time wrappers', async () => {
+	const file = join(dir, 'multiple_maps.ts');
+	writeFileSync(
+		file,
+		`
+ type Row=Record<string,unknown>
+ type First<T extends Row,U extends Row>={[K in keyof T]:T[K]} & {next?:Second<U,{node:T}>}
+ type Second<T extends Row,U extends Row>={[K in keyof U]:U[K]} & {next?:First<{item:T},U>}
+ type Copy<T extends Row,U extends Row>={[K in keyof T]:T[K]} & {next?:Copy<{child:T},T>}
+ type Stable<T extends Row,U extends Row>={[K in keyof T]:T[K]} & {next?:Stable<{owner:U},U>}
+ type Fields={publicField:string}
+ type Other={visibleCount:number}
+ export function mutual(x:First<Fields,Other>){return x}
+ export function expose(x:First<Fields,Other>){return JSON.stringify(x)}
+ export function nested(x:First<Fields,Other>){return x.next?.node.publicField}
+ export function duplicated(x:Copy<Fields,Other>){return x}
+ export function fixed(x:Stable<Fields,Other>){return x}
+ `
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/multiple_maps.js'), 'utf8');
+		const manifest = JSON.parse(
+			readFileSync(join(dir, 'manifest.json'), 'utf8')
+		);
+		for (const key of [
+			'next',
+			'node',
+			'item',
+			'publicField',
+			'visibleCount',
+		])
+			assert.ok(manifest.properties.includes(key), key);
+		assert.ok(js.includes('node: {publicField: string}'), js);
+		assert.ok(js.includes('item: {visibleCount: number}'), js);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		const tree = {
+			publicField: 'a',
+			next: {
+				node: { publicField: 'b' },
+				next: { item: { visibleCount: 3 } },
+			},
+		};
+		assert.equal(mod.nested(mod.mutual(tree)), 'b');
+		assert.deepEqual(JSON.parse(mod.expose(tree)), tree);
+	}
+});
+
+test('growing array intersections protect their elements and named fields', async () => {
+	const file = join(dir, 'array_cycles.ts');
+	writeFileSync(
+		file,
+		`
+ type Chain<T>=T[] & {label:string;next?:Chain<T[]>};
+ type Rows<T>=readonly T[] & {tag:string;next?:Rows<readonly T[]>};
+ type Swap<T,U>=readonly T[] & {other:U;next?:Swap<U,T[]>};
+ type Entry={publicField:string};
+ export function mutable(xs:Chain<Entry>){return xs}
+ export function immutable(xs:Rows<Entry>){return xs}
+ export function swapped(xs:Swap<Entry,{nextValue:number}>){return xs}
+ `
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const manifest = JSON.parse(
+			readFileSync(join(dir, 'manifest.json'), 'utf8')
+		);
+		for (const key of [
+			'publicField',
+			'nextValue',
+			'next',
+			'label',
+			'tag',
+			'other',
+		])
+			assert.ok(manifest.properties.includes(key), key);
+	}
+});
+
+test('record cycles track multiple arguments across interfaces and plain aliases', async () => {
+	const file = join(dir, 'record_arguments.ts');
+	writeFileSync(
+		file,
+		`
+ type Link<T,U>={value:T;metadata:U;next?:Link<T[],U>};
+ interface Turn<T,U>{value:T;state:U;next?:Turn<U,{holder:T}>}
+ type One<T>={value:T;next?:Two<T,T[]>}; interface Two<T,U>{value:T;next?:One<U>}
+ type Fixed<T,U>={value:T;state:U;next?:Fixed<{held:U},U>};
+ export function expose(x:Link<{publicField:number},{other:string}>){return JSON.stringify(x)}
+ export function nested(x:Link<number,string>){return x.next?.value[0]}
+ export function turned(x:Turn<string,number>){return x.next?.state.holder}
+ export function one(x:One<string>){return x.next?.next?.value[0]}
+ export function fixed(x:Fixed<string,number>){return x.next?.value.held}
+ `
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(
+			join(dir, 'modules/record_arguments.js'),
+			'utf8'
+		);
+		const manifest = JSON.parse(
+			readFileSync(join(dir, 'manifest.json'), 'utf8')
+		);
+		for (const key of [
+			'publicField',
+			'other',
+			'holder',
+			'held',
+			'next',
+			'value',
+			'metadata',
+			'state',
+		])
+			assert.ok(manifest.properties.includes(key), key);
+		assert.ok(js.includes('<{publicField: number}, {other: string}>'), js);
+		assert.ok(js.includes('value: string, state: number'), js);
+		assert.equal(
+			js.match(/@return \{\(undefined\|number\)\}/g)?.length,
+			2,
+			js
+		);
+		assert.equal(
+			js.match(/@return \{\(undefined\|string\)\}/g)?.length,
+			2,
+			js
+		);
 	}
 });

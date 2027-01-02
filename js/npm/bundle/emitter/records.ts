@@ -118,33 +118,39 @@ function recordSymbol(type: Type) {
 		? type.getTarget().getSymbol()
 		: type.getAliasSymbol();
 }
-function recordArgument(type: Type, checker: Checker) {
-	const args = type.isTypeReference()
+function recordArguments(type: Type, checker: Checker) {
+	return type.isTypeReference()
 		? checker.getTypeArguments(type)
 		: type.getAliasTypeArguments();
-	return args.length === 1 ? args[0] : undefined;
 }
-// Each branch must pass the payload unchanged or add one array or fixed
-// row. Prove this on the declaration before substituting concrete inputs.
+type RecordLink = { from: number; grows: boolean };
+// Each branch can rearrange arguments or add one array or fixed row.
+// Prove this on the declaration before substituting concrete inputs.
 function recordBranches(type: Type, checker: Checker) {
 	if (!type.isObjectType() && !type.isIntersectionType()) return;
 	const target = type.isTypeReference() ? type.getTarget() : undefined;
 	if (
 		target
-			? !target.isClassOrInterface() ||
-				target.getTypeParameters().length !== 1
-			: type.getAliasTypeArguments().length !== 1
+			? !target.isClassOrInterface() || !target.getTypeParameters().length
+			: !type.getAliasTypeArguments().length
 	)
 		return;
+	const payloads = recordArguments(type, checker);
 	const symbol = recordSymbol(type);
 	if (!symbol || symbol.declarations?.length !== 1) return;
 	const decl = symbol.declarations[0]!.resolve();
 	if (
 		!decl ||
 		!(isInterfaceDeclaration(decl) || isTypeAliasDeclaration(decl)) ||
-		decl.typeParameters?.length !== 1
+		decl.typeParameters?.length !== payloads.length
 	)
 		return;
+	const parameters = decl.typeParameters;
+	let params: number[] | undefined;
+	function parameter(t: Type) {
+		params ??= parameters.map(p => checker.getTypeAtLocation(p.name).id);
+		return params.indexOf(t.id);
+	}
 	let shape = isInterfaceDeclaration(decl)
 		? !decl.heritageClauses?.length && decl
 		: isTypeLiteralNode(decl.type) && decl.type;
@@ -157,21 +163,29 @@ function recordBranches(type: Type, checker: Checker) {
 				shape = part;
 				continue;
 			}
-			if (!isMappedTypeNode(part) || part.nameType || !part.type) return;
+			if (!isMappedTypeNode(part)) {
+				// An array part exposes exactly one of the tracked payloads.
+				const array = checker.getTypeAtLocation(part);
+				if (
+					!array.isTypeReference() ||
+					!checker.isArrayType(array) ||
+					parameter(checker.getTypeArguments(array)[0]!) < 0
+				)
+					return;
+				continue;
+			}
+			if (part.nameType || !part.type) return;
 			const value = checker.getTypeAtLocation(part.type);
 			if (value.flags & TypeFlags.Primitive) continue;
-			const param = checker.getTypeAtLocation(
-				decl.typeParameters[0]!.name
-			);
 			const key = checker.getTypeAtLocation(part.typeParameter.name);
 			const domain = key.isTypeParameter()
 				? key.getConstraint()
 				: undefined;
 			if (
 				!domain?.isIndexType() ||
-				domain.getTarget().id !== param.id ||
+				parameter(domain.getTarget()) < 0 ||
 				!value.isIndexedAccessType() ||
-				value.getObjectType().id !== param.id ||
+				value.getObjectType().id !== domain.getTarget().id ||
 				value.getIndexType().id !== key.id
 			)
 				return;
@@ -186,17 +200,23 @@ function recordBranches(type: Type, checker: Checker) {
 		)
 	)
 		return;
-	const param = checker.getTypeAtLocation(decl.typeParameters[0]!.name);
-	function wraps(t: Type) {
-		if (t.isTypeReference() && checker.isArrayType(t))
-			return checker.getTypeArguments(t)[0]?.id === param.id;
-		return wrappedInput(t, checker)?.id === param.id;
+	function link(t: Type): RecordLink | undefined {
+		const direct = parameter(t);
+		if (direct >= 0) return { from: direct, grows: false };
+		const wrapped =
+			t.isTypeReference() && checker.isArrayType(t)
+				? checker.getTypeArguments(t)[0]
+				: wrappedInput(t, checker);
+		if (wrapped) {
+			const from = parameter(wrapped);
+			if (from >= 0) return { from, grows: true };
+		}
 	}
 	let index: Type | undefined;
-	const payload = recordArgument(type, checker);
-	if (!payload) return;
-	const inputs = payload.isUnionType() ? payload.getTypes() : [payload];
-	const edges: { next: Type; id: number; wrapper: Type | undefined }[] = [];
+	const inputs = payloads.flatMap(t =>
+		t.isUnionType() ? t.getTypes() : [t]
+	);
+	const edges: { next: Type; id: number; links: RecordLink[] }[] = [];
 	for (const field of shape.members) {
 		let name: string | undefined;
 		if (isPropertySignatureDeclaration(field) && isIdentifier(field.name))
@@ -216,7 +236,7 @@ function recordBranches(type: Type, checker: Checker) {
 		const value = checker.getTypeAtLocation(field.type);
 		const declared = (
 			value.isUnionType() ? value.getTypes() : [value]
-		).filter(t => t.id !== param.id && !(t.flags & TypeFlags.Primitive));
+		).filter(t => parameter(t) < 0 && !(t.flags & TypeFlags.Primitive));
 		if (!declared.length) continue;
 		const values =
 			name === undefined
@@ -236,23 +256,31 @@ function recordBranches(type: Type, checker: Checker) {
 		for (const member of declared) {
 			if (!member.isObjectType() && !member.isIntersectionType()) return;
 			const id = recordSymbol(member)?.id;
-			const arg = recordArgument(member, checker);
-			if (id === undefined || !arg) return;
-			const grows = arg.id !== param.id;
-			if (grows && !wraps(arg)) return;
-			const match = actual.findIndex(
-				t =>
-					recordSymbol(t)?.id === id &&
-					(recordArgument(t, checker)?.id !== payload.id) === grows
-			);
+			if (id === undefined) return;
+			const links: RecordLink[] = [];
+			for (const arg of recordArguments(member, checker)) {
+				const dep = link(arg);
+				if (!dep) return;
+				links.push(dep);
+			}
+			if (!links.length) return;
+			const match = actual.findIndex(t => {
+				if (recordSymbol(t)?.id !== id) return false;
+				const args = recordArguments(t, checker);
+				return (
+					args.length === links.length &&
+					links.every(
+						({ from, grows }, i) =>
+							(args[i]!.id !== payloads[from]!.id) === grows
+					)
+				);
+			});
 			if (match < 0) return;
 			const next = actual.splice(match, 1)[0]!;
-			const wrapper = recordArgument(next, checker);
-			if (!wrapper) return;
-			edges.push({ next, id, wrapper: grows ? wrapper : undefined });
+			edges.push({ next, id, links });
 		}
 	}
-	return { id: symbol.id, payload, edges };
+	return { id: symbol.id, payloads, edges };
 }
 
 // Inspect each declaration once. Every reachable record has the same
@@ -262,15 +290,13 @@ export function expandingRecord(type: Type, checker: Checker) {
 	const root = recordBranches(type, checker);
 	if (!root?.edges.length) return;
 	const records = [type],
-		payloads = [root.payload];
+		payloads = [...root.payloads];
 	const graph = new Map([[root.id, root.edges]]);
-	const grown = new Set<number>();
 	for (const edges of graph.values()) {
-		for (const { id, next, wrapper } of edges) {
-			if (wrapper) {
-				grown.add(id);
-				payloads.push(wrapper);
-			}
+		for (const { id, next, links } of edges) {
+			const args = recordArguments(next, checker);
+			for (const [i, link] of links.entries())
+				if (link.grows) payloads.push(args[i]!);
 			if (graph.has(id)) continue;
 			const child = recordBranches(next, checker);
 			if (!child) return;
@@ -278,11 +304,25 @@ export function expandingRecord(type: Type, checker: Checker) {
 			records.push(next);
 		}
 	}
-	// Only a path that returns to the root after adding a wrapper proves
-	// unbounded growth. A stable cycle with a growing exit remains finite.
-	for (const id of grown) {
-		if (id === root.id) return { records, payloads };
-		for (const edge of graph.get(id)!) grown.add(edge.id);
+	// A wrapper can be discarded on the next step. Only a path back to
+	// the same argument position after growth proves unbounded nesting.
+	for (const start of root.payloads.keys()) {
+		const queue = [{ id: root.id, index: start, grew: false }];
+		const seen = new Set<string>();
+		for (const { id, index, grew } of queue) {
+			const key = id + ':' + index + ':' + grew;
+			if (seen.has(key)) continue;
+			seen.add(key);
+			for (const edge of graph.get(id)!) {
+				for (const [to, link] of edge.links.entries()) {
+					if (link.from !== index) continue;
+					const growth = grew || link.grows;
+					if (growth && edge.id === root.id && start === to)
+						return { records, payloads };
+					queue.push({ id: edge.id, index: to, grew: growth });
+				}
+			}
+		}
 	}
 }
 
@@ -2277,7 +2317,7 @@ export function recordGraph(
 						p.dotDotDotToken ||
 						(p.type &&
 							isTypeReferenceNode(p.type) &&
-							p.type.typeArguments?.length === 1 &&
+							p.type.typeArguments?.length &&
 							expandingRecord(
 								checker.getTypeAtLocation(p.type),
 								checker
