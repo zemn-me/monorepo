@@ -12103,3 +12103,15 @@ test('Closure types in shared callbacks are independent of module-local class na
 	assert.match(js, /@template R @param \{\{id: number\}\} arg0/);
 	assert.doesNotMatch(js, /!Handle\b/);
 });
+
+test('Closure types bind method templates alongside their record template', async () => {
+	const js = await emit(`
+	interface Collection<T> { pair<U>(first:T,second:U):U }
+	export function use(items:Collection<number>){return items.pair(1,"s")}
+	`);
+	assert.match(js, /@record @template T/);
+	assert.match(
+		js,
+		/@template U @param \{T\} arg0 @param \{U\} arg1 @return \{U\} \*\/ __ccType\$\d+\$\d+\.prototype\.pair/
+	);
+});

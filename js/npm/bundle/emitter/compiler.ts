@@ -96,6 +96,11 @@ function typePrinter(
 	moduleId: number,
 	registry: ReturnType<typeof typeRegistry>
 ) {
+	type Method = { tags: string; args: string[] };
+	const methods = new Map<string, Method>();
+	function methodKey(type: Type, templates: readonly string[]) {
+		return type.id + '|' + templates.join(',');
+	}
 	const active = new Map<number | Node, { alias?: string }>();
 	const declarations: Record<string, string> = {};
 	const pending: Array<() => void> = [];
@@ -576,10 +581,12 @@ function typePrinter(
 									/[\p{ID_Continue}$\p{Join_Control}]+/gu
 								)
 							);
+							const captured = templates.some(
+								t => !names.includes(t) && words.has(t)
+							);
 							if (
-								!templates.some(
-									t => !names.includes(t) && words.has(t)
-								) &&
+								(!captured ||
+									(defining && calls.length === 1)) &&
 								!fields.includes('__ccProjection$') &&
 								// A recursive typeof signature overflows Closure's
 								// TypeValidator. Keep the cyclic edge structural.
@@ -599,19 +606,28 @@ function typePrinter(
 								];
 								if (self) tags.push('@this {' + self + '}');
 								const key = tags.join(' ');
-								const prior = structural.get(key);
-								if (prior) return 'typeof ' + prior;
-								const id = alias();
-								structural.set(key, id);
-								declarations[id] =
-									'/** ' +
-									tags.join(' ') +
-									' */ function ' +
-									id +
-									'(' +
-									args.join(',') +
-									') {throw 0;}';
-								return 'typeof ' + id;
+								if (captured) {
+									// The method binds its own type variables and refers to
+									// the enclosing record's templates through its receiver.
+									methods.set(methodKey(type, templates), {
+										tags: key,
+										args,
+									});
+								} else {
+									const prior = structural.get(key);
+									if (prior) return 'typeof ' + prior;
+									const id = alias();
+									structural.set(key, id);
+									declarations[id] =
+										'/** ' +
+										tags.join(' ') +
+										' */ function ' +
+										id +
+										'(' +
+										args.join(',') +
+										') {throw 0;}';
+									return 'typeof ' + id;
+								}
 							}
 						}
 						const { params, returns, self } = render(templates);
@@ -748,33 +764,44 @@ function typePrinter(
 	function record(
 		id: string,
 		names: readonly string[],
-		fields: ReturnType<typeof members>,
+		fields: readonly (readonly [string, string, Method?])[],
 		parents = ''
 	) {
-		declarations[id] =
-			'/** @record ' +
-			parents +
-			(names.length ? '@template ' + names.join(', ') : '') +
-			' */ function ' +
-			id +
-			'() {\n' +
-			fields
-				.map(
-					([key, value]) =>
-						'/** @type {' +
-						value +
-						'} */ this' +
-						(/^[\p{ID_Start}$_][\p{ID_Continue}$\p{Join_Control}]*$/u.test(
-							key
-						)
-							? '.' + key
-							: '[' +
-								JSON.stringify(key) +
-								'] = /** @type {?} */ (null)') +
-						';'
-				)
-				.join('\n') +
-			'\n}';
+		const properties: string[] = [];
+		const prototypes: string[] = [];
+		for (const [key, value, method] of fields) {
+			const identifier =
+				/^[\p{ID_Start}$_][\p{ID_Continue}$\p{Join_Control}]*$/u.test(
+					key
+				);
+			if (method && identifier) {
+				prototypes.push(
+					'/** ' +
+						method.tags +
+						' */ ' +
+						id +
+						'.prototype.' +
+						key +
+						' = function(' +
+						method.args.join(',') +
+						') {};'
+				);
+			} else {
+				const access = identifier
+					? '.' + key
+					: '[' + JSON.stringify(key) + '] = /** @type {?} */ (null)';
+				properties.push(
+					'/** @type {' + value + '} */ this' + access + ';'
+				);
+			}
+		}
+		const template = names.length ? '@template ' + names.join(', ') : '';
+		declarations[id] = [
+			'/** @record ' + parents + template + ' */ function ' + id + '() {',
+			...properties,
+			'}',
+			...prototypes,
+		].join('\n');
 	}
 	function ownMembers(target: Type) {
 		const fields: TsSymbol[] = [];
@@ -811,6 +838,9 @@ function typePrinter(
 			return [
 				key,
 				print(types[i]!, templates, layout?.member(field.name)),
+				defining
+					? methods.get(methodKey(types[i]!, templates))
+					: undefined,
 			] as const;
 		});
 	}
