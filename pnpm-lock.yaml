@@ -583,6 +583,18 @@ importers:
       '@typescript/typescript-win32-x64':
         specifier: 7.1.2
         version: 7.1.2
+      google-closure-compiler-linux:
+        specifier: 20261216.0.0
+        version: 20261216.0.0
+      google-closure-compiler-linux-arm64:
+        specifier: 20261216.0.0
+        version: 20261216.0.0
+      google-closure-compiler-macos:
+        specifier: 20261216.0.0
+        version: 20261216.0.0
+      google-closure-compiler-windows:
+        specifier: 20261216.0.0
+        version: 20261216.0.0
 
 packages:
 
@@ -5777,6 +5789,26 @@ packages:
     resolution: {integrity: sha512-PendZ+c9zzT1LeDURlleb9yzRsuPQbettzSNd5xZlsNPPOG774NVQhWBwa3gMBmUk0w9L9SHGVYqgj2Ed/lB+g==}
     engines: {node: '>=22'}
 
+  google-closure-compiler-linux-arm64@20261216.0.0:
+    resolution: {integrity: sha512-tTItnOCLpMleztABDLhynsY6C32rT1VXNmMxvXqwO3wzBDw+34pu7DDkxvEKodVb7P4F6eyca3HXnGoCxsS2Ig==}
+    cpu: [arm64]
+    os: [linux]
+
+  google-closure-compiler-linux@20261216.0.0:
+    resolution: {integrity: sha512-qpM9wcz1S8DEI9hjYwIUhWyvHtPx1aak6LGbu+bQkTfv/kxeStouBxugcwUXo5t9jLXrq2kyWc5HH8AWYRrxLA==}
+    cpu: [x32, x64]
+    os: [linux]
+
+  google-closure-compiler-macos@20261216.0.0:
+    resolution: {integrity: sha512-uXJbZEYV+2pZiS1ZGKSngh6aztuVYp1UrLKn4rvLN1lFeHanwmD8o+3p5ofqD9k8OC8kEuG8x3XCnk68NLWkOQ==}
+    cpu: [arm64]
+    os: [darwin]
+
+  google-closure-compiler-windows@20261216.0.0:
+    resolution: {integrity: sha512-Gj6wBuo++o7bd0blBWzoeIiGKWvggI4zPjYNAyXAjFHJbY+iJeFPMTyScSH4Zr6JQ10Kk1fkY/NS6qmLJOGvhw==}
+    cpu: [x32, x64]
+    os: [win32]
+
   google-logging-utils@1.1.3:
     resolution: {integrity: sha512-eAmLkjDjAFCVXg7A1unxHsLf961m6y17QFqXqAXGj/gVkKFrEICfStRfwUlGNfeCEjNRa32JEWOUTlYXPyyKvA==}
     engines: {node: '>=14'}
@@ -7508,6 +7540,7 @@ packages:
 
   openapi-typescript@7.13.0:
     resolution: {integrity: sha512-EFP392gcqXS7ntPvbhBzbF8TyBA+baIYEm791Hy5YkjDYKTnk/Tn5OQeKm5BIZvJihpp8Zzr4hzx0Irde1LNGQ==}
+    deprecated: openapi-typescript is in maintenance mode, and will not be getting any new updates or security fixes. please move to an alternative package.
     hasBin: true
     peerDependencies:
       typescript: ^5.x
@@ -14901,6 +14934,18 @@ snapshots:
       jws: 4.0.1
     transitivePeerDependencies:
       - supports-color
+
+  google-closure-compiler-linux-arm64@20261216.0.0:
+    optional: true
+
+  google-closure-compiler-linux@20261216.0.0:
+    optional: true
+
+  google-closure-compiler-macos@20261216.0.0:
+    optional: true
+
+  google-closure-compiler-windows@20261216.0.0:
+    optional: true
 
   google-logging-utils@1.1.3: {}
 

@@ -1,6 +1,7 @@
 load("//bzl:rules.bzl", "bazel_lint")
 load("//js:rules.bzl", "js_binary", "js_library")
 load("//py:rules.bzl", "py_test")
+load("//ts:rules.bzl", "ts_project")
 
 # The rules_js pkg_npm publisher uses npm bundled with the Node toolchain.
 # Keep publishing on the repository-pinned npm, which supports OIDC trusted
@@ -9,7 +10,7 @@ js_binary(
     name = "publish",
     data = ["//:node_modules/npm"],
     entry_point = "publish.mjs",
-    visibility = ["//ts/pulumi:__pkg__"],
+    visibility = ["//ts:__subpackages__"],
 )
 
 bazel_lint(
@@ -26,10 +27,32 @@ js_library(
     deps = [],
 )
 
+exports_files(
+    ["publish_test.py"],
+    visibility = ["//ts:__subpackages__"],
+)
+
 py_test(
     name = "publish_test",
     size = "small",
     srcs = ["publish_test.py"],
     args = ["$(rootpath :publish)"],
     data = [":publish"],
+)
+
+ts_project(
+    name = "npm",
+    srcs = ["check_sourcemaps.ts"],
+    visibility = ["//:__subpackages__"],
+    deps = [
+        "//:node_modules/@types/node",
+        "//:node_modules/esbuild",
+        "//:node_modules/source-map",
+    ],
+)
+
+filegroup(
+    name = "all_ts_srcs",
+    srcs = ["check_sourcemaps.ts"],
+    visibility = ["//:__subpackages__"],
 )

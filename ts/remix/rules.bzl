@@ -2,6 +2,7 @@
 
 load("@rules_itest//private:itest.bzl", "itest_service")
 load("//js:rules.bzl", "js_binary", "js_run_binary")
+load("//js/npm/bundle:rules.bzl", "remix_emit")
 
 def remix_itest_service(name, exe = None, args = [], health_check_timeout = "120s", **kwargs):
     itest_service(
@@ -21,6 +22,21 @@ def remix_itest_service_dev(name, exe = None, args = [], **kwargs):
         exe = exe,
         **kwargs
     )
+
+def _site_outputs_impl(ctx):
+    return [DefaultInfo(files = depset([
+        file
+        for file in ctx.files.outputs
+        if (file.basename == "sourcemaps") == ctx.attr.maps
+    ]))]
+
+_site_outputs = rule(
+    implementation = _site_outputs_impl,
+    attrs = {
+        "maps": attr.bool(),
+        "outputs": attr.label(mandatory = True),
+    },
+)
 
 def remix_project(name, srcs, server_entry = None, server = False, **kwargs):
     """Declare the React Router build and its development and production launchers.
@@ -48,18 +64,27 @@ def remix_project(name, srcs, server_entry = None, server = False, **kwargs):
         "//:node_modules/isbot",
         "//:package_json",
     ]
+    remix_emit(name = "annotated_js", srcs = srcs)
+    production = inputs + [":annotated_js"]
+    flags = (["--server-entry", server_entry] if server_entry else []) + (["--server"] if server else [])
+
+    # Integration services must embed their allocated API ports at build time.
     js_binary(
-        name = "build_bin",
+        name = "production_test_server",
+        testonly = True,
+        fixed_args = ["build-start", native.package_name()] + flags,
         entry_point = "//ts/remix:runner",
-        data = inputs,
+        data = production + ["//js/npm/bundle:remix_tools"],
     )
     js_run_binary(
-        name = "build",
-        tool = ":build_bin",
-        srcs = inputs,
-        args = ["build", native.package_name()] + (["--server-entry", server_entry] if server_entry else []) + (["--server"] if server else []),
-        out_dirs = ["build"] + (["server_build"] if server_entry else []) + (["server"] if server else []),
+        name = "production_outputs",
+        tool = "//ts/remix/build",
+        srcs = production,
+        args = ["build", native.package_name()] + flags,
+        out_dirs = ["build", "sourcemaps"] + (["server_build"] if server_entry else []) + (["server"] if server else []),
     )
+    _site_outputs(name = "build", outputs = ":production_outputs")
+    _site_outputs(name = "sourcemaps", outputs = ":production_outputs", maps = True)
     js_binary(
         name = "dev",
         # Vite loaded by the CLI and config must resolve to the same module instance.

@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { cpSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { chmodSync, cpSync, mkdtempSync, readdirSync, realpathSync, rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -13,6 +13,12 @@ try {
 	// each package path's contents, including identical entry-point source maps.
 	const directory = join(temporary, 'package');
 	cpSync(realpathSync(source), directory, { recursive: true, verbatimSymlinks: true });
+	// Bazel outputs are read-only. Make only the copied directories
+	// writable so cleanup can unlink their contents after publication.
+	chmodSync(directory, 0o700);
+	for (const entry of readdirSync(directory, { recursive: true, withFileTypes: true })) {
+		if (entry.isDirectory()) chmodSync(join(entry.parentPath, entry.name), 0o700);
+	}
 	const result = spawnSync(process.execPath, [npmCli, 'publish', directory, ...options], {
 		stdio: 'inherit',
 	});

@@ -1,0 +1,33 @@
+load("//bzl:rules.bzl", "bazel_lint")
+load("//js:rules.bzl", "copy_to_bin")
+load("//ts:rules.bzl", "ts_project")
+
+ts_project(
+    name = "testdata",
+    srcs = [
+        "counter.ts",
+        "entry.ts",
+    ],
+    visibility = ["//:__subpackages__"],
+    deps = ["//:node_modules/@types/node"],
+)
+
+filegroup(
+    name = "all_ts_srcs",
+    srcs = [
+        "counter.ts",
+        "entry.ts",
+    ],
+    visibility = ["//:__subpackages__"],
+)
+
+bazel_lint(
+    name = "bazel_lint",
+    srcs = ["BUILD.bazel"],
+)
+
+copy_to_bin(
+    name = "fixture_sources",
+    srcs = [":all_ts_srcs"],
+    visibility = ["//js/npm/bundle:__pkg__"],
+)

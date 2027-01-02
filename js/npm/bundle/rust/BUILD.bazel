@@ -1,0 +1,27 @@
+load("//bzl:rules.bzl", "bazel_lint")
+load("//rs:rules.bzl", "rust_binary", "rust_test")
+
+rust_binary(
+    name = "closure_harness",
+    srcs = [
+        "chunk.rs",
+        "main.rs",
+    ],
+    visibility = ["//js/npm/bundle:__pkg__"],
+    deps = [
+        "@cargo//:serde_json",
+        "@cargo//:swc_common",
+        "@cargo//:swc_ecma_ast",
+        "@cargo//:swc_ecma_parser",
+    ],
+)
+
+rust_test(
+    name = "closure_harness_test",
+    crate = ":closure_harness",
+)
+
+bazel_lint(
+    name = "bazel_lint",
+    srcs = ["BUILD.bazel"],
+)

@@ -1,10 +1,14 @@
 load("//bzl:rules.bzl", "bazel_lint")
-load("//js:rules.bzl", "js_binary")
+load("//js:rules.bzl", "js_binary", "js_test")
 load("//ts:rules.bzl", "ts_project")
+load(":rules.bzl", "bundle_from_config", "remix_tools")
 
 ts_project(
     name = "bundle",
-    srcs = ["bundle.ts"],
+    srcs = [
+        "bundle.ts",
+        "closure.ts",
+    ],
     visibility = ["//:__subpackages__"],
     deps = [
         "//:node_modules/@schemastore/package",
@@ -13,10 +17,40 @@ ts_project(
     ],
 )
 
+# Both production binaries are Bazel tools, so select() follows the execution
+# platform even when the requested target runs on a different architecture.
+alias(
+    name = "closure_compiler",
+    actual = select(
+        {
+            "@bazel_tools//src/conditions:darwin_arm64": "//:node_modules/google-closure-compiler-macos/dir",
+            "@bazel_tools//src/conditions:linux_aarch64": "//:node_modules/google-closure-compiler-linux-arm64/dir",
+            "@bazel_tools//src/conditions:linux_x86_64": "//:node_modules/google-closure-compiler-linux/dir",
+            "@bazel_tools//src/conditions:windows_x64": "//:node_modules/google-closure-compiler-windows/dir",
+        },
+        no_match_error = "No native Closure compiler for this platform",
+    ),
+)
+
+js_binary(
+    name = "annotate_bin",
+    data = [
+        "//js/npm/bundle/emitter",
+        "//js/npm/bundle/emitter/native:emit",
+    ],
+    entry_point = "//js/npm/bundle/emitter:annotate.js",
+    visibility = ["//:__subpackages__"],
+)
+
 js_binary(
     name = "bundle_bin",
     data = [":bundle"],
     entry_point = "bundle.js",
+    visibility = ["//:__subpackages__"],
+)
+
+remix_tools(
+    name = "remix_tools",
     visibility = ["//:__subpackages__"],
 )
 
@@ -30,6 +64,35 @@ bazel_lint(
 
 filegroup(
     name = "all_ts_srcs",
-    srcs = ["bundle.ts"],
+    srcs = [
+        "bundle.ts",
+        "closure.ts",
+    ],
     visibility = ["//:__subpackages__"],
+)
+
+# The fixture has one public entry and one internal module. Run it through
+# the same Bazel actions as a published package.
+bundle_from_config(
+    name = "fixture",
+    srcs = [
+        "fixture.json",
+        "//:node_modules/@types/node",
+        "//js/npm/bundle/testdata:fixture_sources",
+    ],
+    config = "fixture.json",
+    entry_point = "testdata/entry.js",
+)
+
+# Node runs these tests in a native ESM process for the TypeScript API.
+js_test(
+    name = "compiler_test",
+    data = [
+        ":annotated_js",
+        ":fixture",
+        "//js/npm/bundle/emitter/native:emit",
+        "//js/npm/bundle/testing",
+        "//project/me/zemn/bio:compiler_fixture",
+    ],
+    entry_point = "//js/npm/bundle/testing:compiler_test.js",
 )

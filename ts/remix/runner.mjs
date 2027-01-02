@@ -6,6 +6,7 @@ import {
 	mkdir,
 	mkdtemp,
 	readdir,
+	readFile,
 	rename,
 	rm,
 	symlink,
@@ -23,13 +24,51 @@ let [command, project, ...args] = process.argv.slice(2);
 let root = path.resolve(project);
 // A build-start child receives an absolute snapshot path as its project.
 process.env.REMIX_PROJECT ??= project;
+// build-start snapshots the app under .react-router after service ports are assigned.
+if (
+	command === 'build-start' ||
+	(command === 'build' && !process.env.REMIX_TYPED_MODULES)
+) {
+	process.env.REMIX_TYPED_MODULES = path.join(
+		root,
+		'annotated/manifest.json'
+	);
+	// Tool runfiles can be in the execution configuration, separately from site inputs.
+	const toolRoot = fileURLToPath(new URL('../../', import.meta.url));
+	const tools = JSON.parse(
+		await readFile(
+			path.resolve(toolRoot, 'js/npm/bundle/remix_tools.json'),
+			'utf8'
+		)
+	);
+	process.env.REMIX_ADAPTER = path.resolve(toolRoot, tools.adapter);
+	process.env.REMIX_COMPILER = path.resolve(toolRoot, tools.compiler);
+}
 if (command === 'dev' || command === 'build-start') {
 	const compiledRoot = path.dirname(
 		path.dirname(realpathSync(path.join(root, 'app/root.js')))
 	);
-	const temporary = path.join(compiledRoot, '.react-router');
+	const temporary = path.join(
+		process.env.TEST_TMPDIR ?? compiledRoot,
+		'.react-router'
+	);
 	await mkdir(temporary, { recursive: true });
 	const snapshot = await mkdtemp(path.join(temporary, `${command}-`));
+	// A sandboxed test cannot write to the real Bazel output directory.
+	// Keep package imports and dependency lookup rooted in its runfiles.
+	if (process.env.TEST_TMPDIR) {
+		for (const name of [
+			'node_modules',
+			'package.json',
+			'ts',
+			'project',
+			'js',
+		]) {
+			const input = path.resolve(name);
+			if (existsSync(input))
+				await symlink(input, path.join(snapshot, name));
+		}
+	}
 	// Isolate generated files between services and keep stable route paths. Dev
 	// watchers must not follow Bazel runfiles back into the entire workspace.
 	await cp(path.join(root, 'app'), path.join(snapshot, 'app'), {
@@ -75,6 +114,7 @@ if (command === 'dev' || command === 'build-start') {
 }
 const portIndex = args.lastIndexOf('--port');
 const port = portIndex < 0 ? 3000 : Number(args[portIndex + 1]);
+if (command === 'start') process.setSourceMapsEnabled(true);
 if (command === 'start' && args.includes('--server')) {
 	const { handleRequest, staticPaths } = await import(
 		pathToFileURL(path.join(root, 'server/handler.mjs')).href
@@ -133,7 +173,7 @@ if (command === 'start' && args.includes('--server')) {
 			command,
 			...(command === 'dev'
 				? ['--port', String(port), '--strictPort']
-				: []),
+				: ['--sourcemapClient=hidden', '--sourcemapServer']),
 		],
 		{
 			cwd: root,
@@ -152,21 +192,57 @@ if (command === 'start' && args.includes('--server')) {
 		if (command !== 'build') return;
 		const output = path.join(root, 'build');
 		await mkdir(output, { recursive: true });
-		await cp(path.join(root, '.react-router-build/client'), output, {
+		// Symlinked dependencies and Vite config can live in another Bazel
+		// execroot. Keep the final map relative to its packaged location.
+		async function packageMap(file, dest) {
+			const map = JSON.parse(await readFile(file, 'utf8'));
+			map.sources = map.sources.map(source => {
+				const local = source.replace(
+					/^.*\/bazel-out\/[^/]+\/bin\//,
+					''
+				);
+				if (local !== source)
+					return path.relative(
+						path.dirname(dest),
+						path.resolve(local)
+					);
+				if (dest === file || source.includes('://')) return source;
+				return path.relative(
+					path.dirname(dest),
+					path.resolve(path.dirname(file), source)
+				);
+			});
+			await writeFile(dest, JSON.stringify(map));
+		}
+		// Keep private source content out of the static site and its asset list.
+		const client = path.join(root, '.react-router-build/client');
+		const maps = path.join(root, 'sourcemaps');
+		await mkdir(maps, { recursive: true });
+		await cp(client, output, {
 			recursive: true,
+			async filter(file) {
+				if (!file.endsWith('.js.map')) return true;
+				const name = path.relative(client, file);
+				if (existsSync(path.join(root, 'public', name))) return true;
+				const dest = path.join(maps, name);
+				await mkdir(path.dirname(dest), { recursive: true });
+				await packageMap(file, dest);
+				return false;
+			},
 		});
 		const serverEntryIndex = args.indexOf('--server-entry');
 		if (serverEntryIndex !== -1) {
 			const { build } = await import('esbuild');
 			await build({
 				stdin: {
-					contents: `import {createHandler} from ${JSON.stringify(path.join(root, args[serverEntryIndex + 1]))}; import * as build from ${JSON.stringify(path.join(root, '.react-router-build/server/index.js'))}; export const {handler, fetchPage} = createHandler(build);`,
+					contents: `import {createHandler} from ${JSON.stringify('./' + args[serverEntryIndex + 1])}; import * as build from './.react-router-build/server/index.js'; export const {handler, fetchPage} = createHandler(build);`,
 					resolveDir: root,
 					sourcefile: 'server-entry.mjs',
 				},
 				outfile: path.join(root, 'server_build/handler.mjs'),
 				bundle: true,
 				platform: 'node',
+				sourcemap: true,
 				format: 'esm',
 				target: 'node24',
 				banner: {
@@ -268,9 +344,9 @@ if (command === 'start' && args.includes('--server')) {
 			);
 			await bundle({
 				stdin: {
-					contents: `import * as build from ${JSON.stringify(path.join(root, '.react-router-build/server/index.js'))};
-import { createApp, createLambdaHandler } from ${JSON.stringify(path.join(path.dirname(fileURLToPath(import.meta.url)), 'server.mjs'))};
-export { createNodeListener } from ${JSON.stringify(path.join(path.dirname(fileURLToPath(import.meta.url)), 'server.mjs'))};
+					contents: `import * as build from './.react-router-build/server/index.js';
+import { createApp, createLambdaHandler } from '#root/ts/remix/server.mjs';
+export { createNodeListener } from '#root/ts/remix/server.mjs';
 export const staticPaths = ${JSON.stringify(staticPaths)};
 export const handleRequest = createApp(build, ${JSON.stringify(prerendered)}, new URL('./prerendered/', import.meta.url));
 export const handler = createLambdaHandler(handleRequest);`,
@@ -279,6 +355,7 @@ export const handler = createLambdaHandler(handleRequest);`,
 				outfile: path.join(server, 'handler.mjs'),
 				bundle: true,
 				platform: 'node',
+				sourcemap: true,
 				target: 'node24',
 				format: 'esm',
 				define: { 'process.env.NODE_ENV': '"production"' },
@@ -286,6 +363,14 @@ export const handler = createLambdaHandler(handleRequest);`,
 					js: 'import { createRequire as __createRequire } from "node:module"; const require = __createRequire(import.meta.url);',
 				},
 			});
+		}
+		if (serverEntryIndex !== -1 || args.includes('--server')) {
+			const file = path.join(
+				root,
+				serverEntryIndex !== -1 ? 'server_build' : 'server',
+				'handler.mjs.map'
+			);
+			await packageMap(file, file);
 		}
 		await rm(path.join(output, '__spa-fallback.html'), { force: true });
 		await rm(path.join(output, '.vite'), { recursive: true, force: true });

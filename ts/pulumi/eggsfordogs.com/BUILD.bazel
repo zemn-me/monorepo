@@ -20,10 +20,11 @@ remix_project(
 
 py_binary(
     name = "inject_iservice_bin",
+    testonly = True,
     srcs = ["//project/me/zemn/api/analytics/inject_iservice:__main__.py"],
-    data = [":dev"],
+    data = [":production_test_server"],
     env = {
-        "REMIX_BINARY": "$(rlocationpath :dev)",
+        "REMIX_BINARY": "$(rlocationpath :production_test_server)",
     },
     main = "//project/me/zemn/api/analytics/inject_iservice:__main__.py",
     deps = [
@@ -34,6 +35,7 @@ py_binary(
 
 remix_itest_service(
     name = "itest_service",
+    testonly = True,
     exe = ":inject_iservice_bin",
     http_health_check_address = "http://localhost:$${PORT}/",
     deps = ["//project/me/zemn/api/cmd/localserver:localserver_itest_service"],
@@ -79,11 +81,17 @@ ts_project(
     ],
 )
 
+remix_itest_service(
+    name = "park_dev_service",
+    exe = ":dev",
+    http_health_check_address = "http://localhost:$${PORT}/",
+)
+
 service_test(
     name = "park_integration_test",
     size = "large",
     timeout = "moderate",
-    services = [":itest_service"],
+    services = [":park_dev_service"],
     test = ":park_browser_test",
 )
 
@@ -115,7 +123,7 @@ service_test(
         "-test.benchtime=1x",
         "-test.v",
     ],
-    services = [":itest_service"],
+    services = [":park_dev_service"],
     tags = ["manual"],
     test = ":park_browser_test",
 )

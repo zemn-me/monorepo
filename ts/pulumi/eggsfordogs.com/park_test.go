@@ -24,7 +24,7 @@ func openParkPrepared(t testing.TB, prepare func(*seleniumutil.Driver), schemes 
 	if err := json.Unmarshal([]byte(os.Getenv("ASSIGNED_PORTS")), &ports); err != nil {
 		t.Fatal(err)
 	}
-	port := ports["@@//ts/pulumi/eggsfordogs.com:itest_service"]
+	port := ports["@@//ts/pulumi/eggsfordogs.com:park_dev_service"]
 	if port == "" {
 		port = ports["@@//ts/pulumi/eggsfordogs.com:static_service"]
 	}

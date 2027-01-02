@@ -2,7 +2,7 @@ load("@io_bazel_rules_go//go:def.bzl", "go_test")
 load("@rules_itest//private:itest.bzl", "itest_task", "service_test")
 load("//bzl:rules.bzl", "bazel_lint")
 load("//bzl/itest:service_test.bzl", "service_port")
-load("//js:rules.bzl", "js_binary", "js_library")
+load("//js:rules.bzl", "js_binary", "js_library", "js_test")
 load("//ts/remix:rules.bzl", "remix_itest_service", "remix_project")
 
 remix_project(
@@ -15,8 +15,18 @@ bazel_lint(
     srcs = ["BUILD.bazel"],
 )
 
+js_test(
+    name = "sourcemap_test",
+    data = [
+        ":build",
+        ":sourcemaps",
+        "//ts/remix/testing/example/checks",
+    ],
+    entry_point = "//ts/remix/testing/example/checks:sourcemap_test.js",
+)
+
 go_test(
-    name = "browser_test",
+    name = "example_test",
     srcs = ["launch_server_test.go"],
     tags = ["manual"],
     deps = [
@@ -62,13 +72,13 @@ service_test(
         "test.EstimatedMemory": "4GB",
     },
     services = [":dev_service"],
-    test = ":browser_test",
+    test = ":example_test",
 )
 
 service_test(
     name = "production_test",
     services = [":production_service"],
-    test = ":browser_test",
+    test = ":example_test",
 )
 
 js_library(
@@ -82,6 +92,3 @@ js_library(
     srcs = ["vite.config.mjs"],
     deps = [],
 )
-
-# gazelle:exclude launch_server_test.go
-# gazelle:exclude probe_reserved_port.mjs
