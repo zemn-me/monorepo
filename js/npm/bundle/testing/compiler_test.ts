@@ -12127,3 +12127,60 @@ test('Closure types bind method templates alongside their record template', asyn
 		/@template U @param \{T\} arg0 @param \{U\} arg1 @return \{U\} \*\/ __ccType\$\d+\$\d+\.prototype\.pair/
 	);
 });
+
+test('Closure distributes conditional results over primitive template arguments', async () => {
+	const js = await emit(`
+	type PickKind<V> = V extends number ? string[] : V extends string ? number[] : boolean;
+	export function classify<Member>(v:Member):PickKind<Member>{throw Error()}
+	export function narrow<T>(v:T):T extends string ? T : number{throw Error()}
+	export function literal<T>(v:T):T extends "red" ? boolean : number{throw Error()}
+	export function tupleGuard<T>(v:T):[T] extends [string]?boolean:number{throw Error()}
+	`);
+	assert.match(
+		js,
+		/mapunion\(Member, \(Member_\) => cond\(isUnknown\(Member_\)/
+	);
+	assert.match(
+		js,
+		/cond\(sub\(Member_, "number"\), typeExpr\("!Array<string>"\), cond\(sub\(Member_, "string"\), typeExpr\("!Array<number>"\), typeExpr\("boolean"\)\)\)/
+	);
+	assert.match(
+		js,
+		/cond\(sub\(Member, "string"\), Member, typeExpr\("number"\)\)/
+	);
+	// Literal equality and tuple-wrapped tests do not distribute over
+	// the primitive types Closure sees at a call site.
+	assert.equal(js.match(/mapunion\(/g)?.length, 2, js);
+});
+
+test('Closure follows proven conditional branches through generic containers', async () => {
+	const js = await emit(`
+	export function nested<T extends {count:number}>(v:T):T extends {count:number}?T['count'][]:never{throw Error()}
+	export function same<T extends string>(v:T):T extends string ? T : never{throw Error()}
+	`);
+	assert.match(js, /@return \{!Array<__ccProjection\$\d+>\}/);
+	assert.match(js, /:= propType\("count", T\) =:/);
+	assert.match(js, /@return \{T\}\s*\*\/\s*export function same/);
+});
+
+test('generic filters retain the surviving template in records and functions', async () => {
+	const js = await emit(`
+	type Stored<K> = K extends (...args:any[])=>unknown ? never : K
+	interface Store<K>{value:Stored<K>}
+	export function get<K>(x:Store<K>):Stored<K>{return x.value}
+	export function choose<T,A,B>(v:T,a:A,b:B):T extends number?A:B{throw Error()}
+	`);
+	assert.match(js, /@type \{K\} \*\/ this\.value/);
+	assert.match(js, /@return \{K\}/);
+	assert.match(js, /cond\(sub\(Member, "number"\), A, B\)/);
+});
+
+test('deferred tuple lengths keep the element type from the enclosing conditional', async () => {
+	const js = await emit(`
+	type Repeat<T,N extends number,A extends unknown[]> = A['length'] extends N ? A : Repeat<T,N,[T,...A]>;
+	type Sized<T,N extends number> = N extends N ? number extends N ? T[] : Repeat<T,N,[]> : never;
+	export function point<N extends number>(v:Sized<[number],N>):Sized<[number],N>{return v}
+	`);
+	assert.match(js, /@param \{!Array<!Array<number>>\} v/);
+	assert.match(js, /@return \{!Array<!Array<number>>\}/);
+});

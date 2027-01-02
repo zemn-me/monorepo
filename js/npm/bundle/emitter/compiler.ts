@@ -87,6 +87,12 @@ function typeRegistry() {
 	};
 }
 
+// TS7 can instantiate a second type for the same parameter inside
+// a conditional. Its symbol identifies the original lexical binding.
+function ownerKey(t: Type) {
+	return t.getSymbol()?.id ?? -t.id;
+}
+
 // TypeScript can describe a cyclic graph even after inference has finished.
 // Only an edge back to a type already being printed needs a forward reference.
 function typePrinter(
@@ -130,18 +136,116 @@ function typePrinter(
 	// function that owns the parameter, even when a nested callback uses it.
 	const owners = new Map<number, Map<string, string>>();
 	let projectionId = 0;
-	function projection(type: Type, templates: readonly string[]) {
-		if (defining || !templates.length || !owners.size) return;
-		let current = type;
-		if (current.isConditionalType()) {
-			const check = current.getCheckType();
+	// A distributed conditional tests each member independently. Only
+	// translate guards with the same meaning after erasing TS literals.
+	function conditional(
+		type: Type,
+		templates: readonly string[],
+		layout?: RecordLayout
+	): string | undefined {
+		if (!type.isConditionalType() || defining || !owners.size) return;
+		const check = type.getCheckType();
+		if (!check.isTypeParameter()) return;
+		const tags = owners.get(ownerKey(check));
+		const name = check.getSymbol()?.name;
+		if (!tags || !name || !templates.includes(name)) return;
+		const guard = type.getExtendsType();
+		const root = type.getRoot();
+		if (root.inferTypeParameters.length) return;
+		if (checker.isTypeAssignableTo(check, guard)) {
+			const selected = type.getTrueType();
+			// TS7 can know a tighter constraint for the entire conditional
+			// than it exposes for an inner, still deferred conditional.
+			const value = print(
+				selected.isSubstitutionType()
+					? selected.getBaseType()
+					: selected,
+				templates,
+				layout
+			);
+			return value === '?' ? undefined : value;
+		}
+		if (!root.isDistributive) return;
+		let variable = 'Member';
+		while (templates.includes(variable)) variable += '_';
+		const leaves = new Set<string>();
+		const activeGuards = new Set<Node>();
+		function leaf(value: string) {
+			leaves.add(value);
+			return value;
+		}
+		function branch(t: Type): string | undefined {
+			if (t.isSubstitutionType()) t = t.getBaseType();
+			if (t.isTypeParameter()) {
+				if (ownerKey(t) === ownerKey(check)) return leaf(variable);
+				const other = t.getSymbol()?.name;
+				if (other && owners.get(ownerKey(t)) === tags)
+					return leaf(other);
+			}
+			if (t.flags & TypeFlags.Never) return leaf('none()');
+			if (t.isConditionalType()) {
+				const input = t.getCheckType();
+				if (
+					!input.isTypeParameter() ||
+					ownerKey(input) !== ownerKey(check)
+				)
+					return;
+				const test = t.getExtendsType();
+				if (
+					!(
+						test.flags &
+						(TypeFlags.Number |
+							TypeFlags.String |
+							TypeFlags.Boolean |
+							TypeFlags.BigInt |
+							TypeFlags.ESSymbol |
+							TypeFlags.Null |
+							TypeFlags.Undefined)
+					)
+				)
+					return;
+				const root = t.getRoot();
+				const node = root.node.resolve();
+				if (
+					!node ||
+					!root.isDistributive ||
+					root.inferTypeParameters.length ||
+					activeGuards.has(node)
+				)
+					return;
+				activeGuards.add(node);
+				const yes = branch(t.getTrueType()),
+					no = branch(t.getFalseType());
+				activeGuards.delete(node);
+				if (!yes || !no) return;
+				const target = JSON.stringify(print(test, templates));
+				return `cond(sub(${variable}, ${target}), ${yes}, ${no})`;
+			}
+			// typeExpr parses a closed Closure type. A template name in its
+			// string would be resolved as a global, losing the outer binding.
+			const value = print(t, templates, layout);
 			if (
-				!owners.has(check.id) ||
-				!checker.isTypeAssignableTo(check, current.getExtendsType())
+				value === '?' ||
+				value.includes('__ccProjection$') ||
+				templates.some(n =>
+					value
+						.match(/[\p{ID_Continue}$\p{Join_Control}]+/gu)
+						?.includes(n)
+				)
 			)
 				return;
-			current = current.getTrueType();
+			return leaf('typeExpr(' + JSON.stringify(value) + ')');
 		}
+		const expression = branch(type);
+		if (!expression || leaves.size < 2) return;
+		const fallback = `union(${[...leaves].join(', ')})`;
+		return transform(
+			tags,
+			`mapunion(${name}, (${variable}) => cond(isUnknown(${variable}), ${fallback}, ${expression}))`
+		);
+	}
+	function projection(current: Type, templates: readonly string[]) {
+		if (defining || !templates.length || !owners.size) return;
 		const path: string[] = [];
 		while (current.isIndexedAccessType()) {
 			const key = current.getIndexType();
@@ -154,13 +258,17 @@ function typePrinter(
 			current = current.getObjectType();
 		}
 		if (current.isSubstitutionType()) current = current.getBaseType();
-		const tags = owners.get(current.id);
+		if (!current.isTypeParameter()) return;
+		const tags = owners.get(ownerKey(current));
 		const name = current.getSymbol()?.name;
 		if (!path.length || !tags || !name || !templates.includes(name)) return;
 		let expression = name;
 		for (const key of path.reverse())
 			expression =
 				'propType(' + JSON.stringify(key) + ', ' + expression + ')';
+		return transform(tags, expression);
+	}
+	function transform(tags: Map<string, string>, expression: string) {
 		let symbol = tags.get(expression);
 		if (!symbol) {
 			do {
@@ -329,12 +437,39 @@ function typePrinter(
 		)
 			return nested(type.getBaseType(), layout);
 		if (type.isIndexedAccessType() || type.isConditionalType()) {
-			const projected = projection(type, templates);
+			const projected = type.isConditionalType()
+				? conditional(type, templates, layout)
+				: projection(type, templates);
 			if (projected) return projected;
 		}
 		if (type.flags & TypeFlags.Instantiable) {
 			const bound = checker.getBaseConstraintOfType(type);
-			return bound && bound.id !== type.id ? nested(bound, layout) : '?';
+			if (bound && bound.id !== type.id) return nested(bound, layout);
+			// A filter may discard some members of a template without ever
+			// producing values outside it. Keep the template on records too,
+			// where Closure disallows call-site type transformations.
+			if (
+				type.isConditionalType() &&
+				type.getCheckType().isTypeParameter()
+			) {
+				const yes = type.getTrueType();
+				const no = type.getFalseType();
+				const kept =
+					yes.flags & TypeFlags.Never
+						? no
+						: no.flags & TypeFlags.Never
+							? yes
+							: undefined;
+				const param = kept?.isSubstitutionType()
+					? kept.getBaseType()
+					: kept;
+				if (
+					param?.isTypeParameter() &&
+					ownerKey(param) === ownerKey(type.getCheckType())
+				)
+					return nested(param, layout);
+			}
+			return '?';
 		}
 		if (type.isTypeReference()) {
 			if (type.isTupleType()) {
@@ -1533,7 +1668,7 @@ function annotate(
 				projections = new Map();
 				params = (generic ?? signature).getTypeParameters();
 				for (const parameter of params)
-					owners.set(parameter.id, projections);
+					owners.set(ownerKey(parameter), projections);
 			}
 			for (const [index, parameter] of statement.parameters.entries()) {
 				const name = isIdentifier(parameter.name)
@@ -1610,7 +1745,8 @@ function annotate(
 			statement.forEachChild(visit);
 			enclosing = previous;
 		}
-		if (params) for (const parameter of params) owners.delete(parameter.id);
+		if (params)
+			for (const parameter of params) owners.delete(ownerKey(parameter));
 		if (annotation && projections?.size) {
 			// Each type transformation consumes the rest of its JSDoc line.
 			// Keep a multiline comment inside parentheses so an enclosing
