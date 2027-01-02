@@ -46,6 +46,7 @@ import {
 	isLiteralTypeNode,
 	isMappedTypeNode,
 	isMethodDeclaration,
+	isMethodSignatureDeclaration,
 	isNamedImports,
 	isNewExpression,
 	isNonNullExpression,
@@ -299,6 +300,7 @@ function recordBranches(type: Type, checker: Checker) {
 		!shape.members.every(
 			field =>
 				isPropertySignatureDeclaration(field) ||
+				isMethodSignatureDeclaration(field) ||
 				isIndexSignatureDeclaration(field)
 		)
 	)
@@ -316,6 +318,30 @@ function recordBranches(type: Type, checker: Checker) {
 	);
 	const edges: { next: Type; id: number; links: RecordLink[] }[] = [];
 	for (const field of shape.members) {
+		if (isMethodSignatureDeclaration(field)) {
+			// A scalar lookup returning the payload cannot introduce
+			// additional row types. Object parameters would also need
+			// protection when a method is passed to an opaque caller.
+			if (
+				!isIdentifier(field.name) ||
+				field.typeParameters?.length ||
+				!field.type ||
+				!field.parameters.every(
+					p =>
+						p.type &&
+						checker.getTypeAtLocation(p.type).flags &
+							TypeFlags.Primitive
+				)
+			)
+				return;
+			const result = checker.getTypeAtLocation(field.type);
+			if (
+				!(result.flags & (TypeFlags.Primitive | TypeFlags.Void)) &&
+				parameter(result) < 0
+			)
+				return;
+			continue;
+		}
 		let name: string | undefined;
 		if (isPropertySignatureDeclaration(field) && isIdentifier(field.name))
 			name = field.name.text;
@@ -390,7 +416,7 @@ export function expandingRecord(type: Type, checker: Checker) {
 	const records = [type],
 		payloads = [...root.payloads];
 	const graph = new Map([[root.id, root.edges]]);
-	const fixed = new Set<number>();
+	const origins = new Map<RecordLink, number>();
 	for (const edges of graph.values()) {
 		for (const { id, next, links } of edges) {
 			const args = recordArguments(next, checker);
@@ -402,8 +428,7 @@ export function expandingRecord(type: Type, checker: Checker) {
 				// A sibling such as Values<T> beside Loop<T, U[]> can
 				// contain methods or computed members. Protect it once
 				// if all of its inputs remain fixed across every cycle.
-				if (edges !== root.edges) return;
-				for (const { from } of links) fixed.add(from);
+				for (const link of links) origins.set(link, -1);
 				payloads.push(next);
 				continue;
 			}
@@ -411,19 +436,7 @@ export function expandingRecord(type: Type, checker: Checker) {
 			records.push(next);
 		}
 	}
-	if (fixed.size) {
-		for (const [id, edges] of graph) {
-			for (const edge of edges) {
-				if (edge.id !== root.id) continue;
-				// A mutual cycle could re-enter with different inputs.
-				if (id !== root.id) return;
-				for (const i of fixed) {
-					const link = edge.links[i];
-					if (link?.from !== i || link.grows) return;
-				}
-			}
-		}
-	}
+	let expanding = false;
 	// A wrapper can be discarded on the next step. Only a path back to
 	// the same argument position after growth proves unbounded nesting.
 	for (const start of root.payloads.keys()) {
@@ -433,17 +446,29 @@ export function expandingRecord(type: Type, checker: Checker) {
 			const key = id + ':' + index + ':' + grew;
 			if (seen.has(key)) continue;
 			seen.add(key);
-			for (const edge of graph.get(id) ?? []) {
+			for (const edge of graph.get(id)!) {
 				for (const [to, link] of edge.links.entries()) {
 					if (link.from !== index) continue;
+					// Each opaque input must always come from a single
+					// unchanged root slot. Mutual cycles may permute
+					// parameters along the way.
+					const origin = origins.get(link);
+					if (origin !== undefined) {
+						if (grew || (origin !== -1 && origin !== start)) return;
+						origins.set(link, start);
+						continue;
+					}
 					const growth = grew || link.grows;
-					if (growth && edge.id === root.id && start === to)
-						return { records, payloads };
+					if (growth && edge.id === root.id && start === to) {
+						if (!origins.size) return { records, payloads };
+						expanding = true;
+					}
 					queue.push({ id: edge.id, index: to, grew: growth });
 				}
 			}
 		}
 	}
+	if (expanding) return { records, payloads };
 }
 
 // Each binding, formal parameter, return slot and allocation starts out

@@ -12139,11 +12139,26 @@ test('optional tuple properties narrow at the chain root without detaching calls
  export function read(get:()=>Row|undefined){return get()?.pair[1].length}
  export function call(row:{pair:[(this:[unknown,number])=>number,number]}|null){return row?.pair[0]()}
  export function optional(row:{pair?:[number,string]}|undefined){return row?.pair?.[1].toUpperCase()}
+ class Parent {
+   count=1
+   get(n:number):[number,string]{return [this.count+=n,'abc']}
+ }
+ export class Derived extends Parent {
+   next(){return super.get?.(2)[0].toFixed(0)}
+ }
  export function quoted(row?:{'x-y':[number,string]}){return row?.['x-y'][1].length}
  export function alias(row?:Row){const field='pair';const alias=field;return row?.[alias][0].toFixed()}
  export function table(rows?:readonly [number,string][]){return rows?.[0][0].toFixed()}
  export function variable(row:Row|undefined,key:()=> 'pair'){return row?.[key()][1].length}
  export function mixed(row:(Row & {0:[number,string]})|undefined,k:'pair'|0){return k==='pair'?row?.[k][1].length:row?.[k][0].toFixed()}
+ export function invoke(fn?: (n:number)=>Row){return fn?.(1).pair[1].length}
+ type Box = {n:number,read?(this:Box,k:number):Row}
+ export function keyed(box:Box|undefined,key:()=> 'read',arg:()=>number){return box?.[key()]?.(arg()).pair[0].toFixed()}
+ export function method(box:Box,arg:()=>number){return box.read?.(arg()).pair[1].length}
+ export function lookup(rows:Row['pair'][]|undefined,key:()=>number){return rows?.[key()][0].toFixed()}
+ export function dict(rows:Record<string,Row['pair']>|undefined,key:()=>string){return rows?.[key()][1].length}
+ export function both(row:(Row & {0:[number,string]})|undefined,k:()=>0|'pair',i:()=>1){return row?.[k()][i()].toUpperCase()}
+ export function either(rows:([number,string]|[boolean,string])[]|undefined,i:number){return rows?.[i][1].length}
  export function dynamic(row:Row|undefined,i:number){return row?.pair[i]}
  `
 	);
@@ -12152,7 +12167,7 @@ test('optional tuple properties narrow at the chain root without detaching calls
 		const js = readFileSync(join(dir, 'modules/optional_tuple.js'), 'utf8');
 		assert.ok(js.includes('{pair: !Array<string>}'), js);
 		assert.ok(js.includes('?.pair[1].length'), js);
-		assert.ok(js.includes('return row?.pair[i]'), js);
+		assert.ok(js.includes('?.pair[i]'), js);
 		const mod = await import(
 			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
 		);
@@ -12174,7 +12189,11 @@ test('optional tuple properties narrow at the chain root without detaching calls
 		assert.ok(js.includes('!IObject<number, !Array<number>>'), js);
 		assert.ok(js.includes('!IObject<string, !Array<number>>'), js);
 		assert.ok(js.includes('!IObject<string, !Array<string>>'), js);
-		assert.ok(js.includes('row?.[k][0].toFixed()'), js);
+		assert.ok(js.includes('?.[k][0].toFixed()'), js);
+		assert.match(js, /function\(number\): !Array<number>.*super\.get/);
+		const derived = new mod.Derived();
+		assert.equal(derived.next(), '3');
+		assert.equal(derived.next(), '5');
 		assert.equal(mod.quoted({ 'x-y': [3, 'abc'] }), 3);
 		assert.equal(mod.alias({ pair: [3, 'abc'] }), '3');
 		assert.equal(mod.table([[3, 'abc']]), '3');
@@ -12185,6 +12204,64 @@ test('optional tuple properties narrow at the chain root without detaching calls
 			}),
 			undefined
 		);
+		assert.match(js, /!IObject<\(string\|number\), !Array<number>>/);
+		assert.ok(js.includes('?.[k()][i()].toUpperCase()'), js);
+		const row = { pair: [1, 'abc'], 0: [2, 'xy'] };
+		assert.equal(
+			mod.lookup([row.pair], () => 0),
+			'1'
+		);
+		assert.equal(
+			mod.dict(row, () => 'pair'),
+			3
+		);
+		assert.equal(mod.either([[true, 'ok']], 0), 2);
+		assert.equal(mod.mixed(row, 0), '2');
+		assert.equal(mod.mixed(row, 'pair'), 3);
+		const order: string[] = [];
+		const key = () => {
+			order.push('key');
+			return 'pair';
+		};
+		const pos = () => {
+			order.push('position');
+			return 1;
+		};
+		assert.equal(mod.both(undefined, key, pos), undefined);
+		assert.equal(order.length, 0);
+		assert.equal(mod.both(row, key, pos), 'ABC');
+		assert.deepEqual(order, ['key', 'position']);
+		assert.ok(js.includes('function(number): {pair: !Array<string>}'), js);
+		assert.equal(mod.invoke(), undefined);
+		assert.equal(
+			mod.invoke(() => row),
+			3
+		);
+		order.length = 0;
+		const read = () => {
+			order.push('read');
+			return 'read';
+		};
+		const box = {
+			n: 4,
+			read(k: number) {
+				order.push('called');
+				return { pair: [this.n + k, 'abc'] };
+			},
+		};
+		assert.equal(mod.keyed(undefined, read, pos), undefined);
+		assert.equal(mod.keyed({ n: 0 }, read, pos), undefined);
+		assert.equal(mod.keyed(box, read, pos), '5');
+		assert.equal(mod.method(box, pos), 3);
+		assert.deepEqual(order, [
+			'read',
+			'read',
+			'position',
+			'called',
+			'position',
+			'called',
+		]);
+
 		assert.equal(hits, 2);
 		assert.equal(mod.call(null), undefined);
 		assert.equal(
@@ -15033,6 +15110,69 @@ export async function read(c:Loop<A,string>){
 			js,
 			/@return \{!__ccType\$\d+\$\d+<T, __ccProjection\$0>\}/
 		);
+	}
+});
+
+test('mutual record growth preserves reordered iterator inputs across branches', async () => {
+	const file = join(dir, 'mutual_iterator.ts');
+	writeFileSync(
+		file,
+		`
+interface V<T>{[Symbol.iterator]():IterableIterator<T[keyof T]>}
+interface E<T>{[Symbol.asyncIterator]():AsyncIterableIterator<readonly [keyof T,T[keyof T]]>}
+interface Loop<T,U>{child:Middle<U[],T>;values:V<T>}
+interface Middle<X,Y>{child:Loop<Y,X>;entry:E<Y>;other:Loop<Y,X[]>}
+type A={n:number}
+export function recur<T,U>(c:Loop<T,U>){return c.child.child.values}
+export async function read(c:Loop<A,string>){
+ for(const n of recur(c))n.toFixed(2);
+ for await(const pair of c.child.entry)pair[1].toFixed(3);
+}
+`
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(
+			join(dir, 'modules/mutual_iterator.js'),
+			'utf8'
+		);
+		assert.match(
+			js,
+			/<\{n: number\}, string, number, !ReadonlyArray<\(number\|string\)>>/
+		);
+		assert.match(
+			js,
+			/@return \{!__ccType\$\d+\$\d+<T, __ccProjection\$0>\}/
+		);
+	}
+});
+
+test('growing record methods preserve payload fields across recursive lookups', async () => {
+	const file = join(dir, 'growing_method.ts');
+	writeFileSync(
+		file,
+		`
+interface Loop<T,U>{next:Loop<T,U[]>;read():T;at(i:number):U;done():void}
+interface Item{publicName:string}
+export function f(x:Loop<Item,Item>){return x.next.read().publicName+x.next.at(0)[0].publicName}
+export function stringify(x:Loop<Item,Item>){return JSON.stringify(x.next.read())}
+interface Parent<T,U>{next:Parent<T,U[]>;v:Reader<T>}
+interface Reader<T>{method():T;next:Parent<T[],T>}
+export function child(x:Parent<string,number>){return x.next.v.method()}
+`
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/growing_method.js'), 'utf8');
+		const all =
+			js +
+			Object.values(
+				JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'))
+					.definitions
+			).join('\n');
+		assert.match(all, /function\(number\): U\} \*\/ this\.at/);
+		assert.match(js, /x\.next\.read\(\)\.publicName/);
+		assert.match(js, /x\.next\.at\(0\)\[0\]\.publicName/);
 	}
 });
 

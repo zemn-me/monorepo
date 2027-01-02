@@ -1604,7 +1604,8 @@ function typePrinter(
 		templates: readonly string[],
 		layout?: RecordLayout,
 		instance?: Signature | { construct: Signature },
-		child?: RecursiveEdge
+		child?: RecursiveEdge,
+		callResult?: string
 	): Render<string> {
 		const nested = (t: Type, row?: RecordLayout) =>
 			print(t, templates, row);
@@ -1943,10 +1944,12 @@ function typePrinter(
 										checker.getTypeOfSymbol(receiver)
 									).replace(/^!/, '')
 								: undefined;
-							const returns = nested(
-								checker.getReturnTypeOfSignature(sig),
-								layout?.result()
-							);
+							const returns =
+								callResult ??
+								nested(
+									checker.getReturnTypeOfSignature(sig),
+									layout?.result()
+								);
 							localNames = saved;
 							return { params, returns, self };
 						};
@@ -3256,6 +3259,26 @@ function typePrinter(
 				{ construct: sig }
 			);
 		},
+		pathCall(
+			call: CallExpression,
+			templates: readonly string[],
+			result: string
+		) {
+			const sig = checker.getResolvedSignature(call);
+			if (!sig) return;
+			const type = checker.getNonNullableType(
+				checker.getTypeAtLocation(call.expression)
+			);
+			const view = describe(
+				type,
+				templates,
+				records?.fields(call.expression),
+				sig,
+				undefined,
+				result
+			);
+			return view.startsWith('function(') ? view : undefined;
+		},
 		callType(
 			call: CallExpression,
 			type: Type,
@@ -4048,6 +4071,7 @@ function annotate(
 		dualProtocol,
 		constructType,
 		callType,
+		pathCall,
 		owners,
 		rest,
 		finish,
@@ -4204,36 +4228,56 @@ function annotate(
 	// back to the base. Wrapping an intermediate link breaks short-circuiting.
 	function optionalTuplePath(expression: Node) {
 		const fields = [];
-		while (expression.flags & NodeFlags.OptionalChain) {
-			let name: Identifier | 'string' | 'number';
+		// For obj.method?.(), project onto obj to preserve the method receiver.
+		while (
+			expression.flags & NodeFlags.OptionalChain ||
+			(isCallExpression(expression.parent) &&
+				expression.parent.expression === expression &&
+				(isElementAccessExpression(expression) ||
+					isPropertyAccessExpression(expression)))
+		) {
+			// The member reference can be grouped, but super itself cannot.
+			if (
+				(isPropertyAccessExpression(expression) ||
+					isElementAccessExpression(expression)) &&
+				expression.expression.kind === SyntaxKind.SuperKeyword
+			)
+				break;
+			let field:
+				| { name: Identifier }
+				| { key: Expression }
+				| { call: CallExpression };
 			if (
 				isPropertyAccessExpression(expression) &&
 				isIdentifier(expression.name)
 			)
-				name = expression.name;
-			else if (isElementAccessExpression(expression)) {
-				// GETELEM reads an index signature even for a quoted property.
-				// The key stays inside the chain and is never evaluated twice.
-				const arg = expression.argumentExpression;
-				if (isStringLiteral(arg)) name = 'string';
-				else if (isNumericLiteral(arg)) name = 'number';
-				else if (isIdentifier(arg)) {
-					const symbol = checker.getSymbolAtLocation(arg);
-					if (!symbol) return;
-					const type = checker.getTypeOfSymbol(symbol);
-					if (type.isStringLiteralType()) name = 'string';
-					else if (type.isNumberLiteralType()) name = 'number';
-					else return;
-				} else return;
-			} else return;
+				field = { name: expression.name };
+			else if (isElementAccessExpression(expression))
+				field = { key: expression.argumentExpression };
+			else if (isCallExpression(expression)) field = { call: expression };
+			else return;
 			fields.push({
-				name,
+				field,
 				base: expression.expression,
 				optional: expression.questionDotToken,
 			});
 			expression = expression.expression;
 		}
+		if (expression.kind === SyntaxKind.SuperKeyword) return;
 		return { expression, fields };
+	}
+	// A key may narrow from string | number to one literal in TS. Closure
+	// still checks the declared union on the original index expression.
+	function indexKey(arg: Expression, templates: readonly string[]) {
+		if (isStringLiteral(arg)) return 'string';
+		if (isNumericLiteral(arg)) return 'number';
+		const symbol =
+			(isIdentifier(arg) || isPropertyAccessExpression(arg)) &&
+			checker.getSymbolAtLocation(arg);
+		const type = symbol
+			? checker.getTypeOfSymbol(symbol)
+			: checker.getTypeAtLocation(arg);
+		return print(type, templates);
 	}
 	function tupleRead(id: Identifier) {
 		const p = id.parent;
@@ -4960,7 +5004,9 @@ function annotate(
 				: undefined;
 		if (
 			isElementAccessExpression(statement) &&
-			(isNumericLiteral(statement.argumentExpression) ||
+			(optionalPath ||
+				statement.questionDotToken ||
+				isNumericLiteral(statement.argumentExpression) ||
 				isStringLiteral(statement.argumentExpression) ||
 				isIdentifier(statement.argumentExpression)) &&
 			(optionalPath ||
@@ -5020,15 +5066,21 @@ function annotate(
 					}
 				}
 			}
+			const optionalTuple = optionalPath || statement.questionDotToken;
+			const variants =
+				optionalTuple &&
+				tuple.isUnionType() &&
+				tuple.getTypes().every(t => t.isTupleType());
 			if (
-				tuple.isTupleType() &&
-				((optionalPath &&
-					checker
-						.getIndexTypeOfType(tuple, IndexKind.Number)
-						?.isUnionType()) ||
-					expandingArrayEdge(tuple, checker) ||
-					tupleTail(receiver) ||
-					nestedTuple(receiver, tuple))
+				variants ||
+				(tuple.isTupleType() &&
+					((optionalTuple &&
+						checker
+							.getIndexTypeOfType(tuple, IndexKind.Number)
+							?.isUnionType()) ||
+						expandingArrayEdge(tuple, checker) ||
+						tupleTail(receiver) ||
+						nestedTuple(receiver, tuple)))
 			) {
 				const start = receiver.getStart(source);
 				const key = checker.getTypeAtLocation(
@@ -5042,16 +5094,25 @@ function annotate(
 						: -1;
 				// After a rest position the syntactic index no longer
 				// identifies a fixed slot. Use the checked access instead.
-				const rest = tuple
-					.getTarget()
-					.elementFlags.findIndex(
-						flag =>
-							flag & (ElementFlags.Rest | ElementFlags.Variadic)
-					);
+				const rest = tuple.isTupleType()
+					? tuple
+							.getTarget()
+							.elementFlags.findIndex(
+								flag =>
+									flag &
+									(ElementFlags.Rest | ElementFlags.Variadic)
+							)
+					: -1;
+				// For a union of possible tuples or keys, the checked result already
+				// accounts for every reachable position and any short-circuit.
 				const item =
-					rest >= 0 && index >= rest
-						? checker.getTypeAtLocation(statement)
-						: checker.getTypeArguments(tuple)[index];
+					tuple.isTupleType() &&
+					index >= 0 &&
+					(rest < 0 || index < rest)
+						? checker.getTypeArguments(tuple)[index]
+						: optionalTuple || (rest >= 0 && index >= rest)
+							? checker.getTypeAtLocation(statement)
+							: undefined;
 				if (
 					item &&
 					!edits.some(
@@ -5068,11 +5129,18 @@ function annotate(
 					if (type !== '?' && canCast(statement, true)) {
 						// Closure requires numeric array keys even for a quoted
 						// position. IObject types the same access with its string key.
-						const prefix = key.isStringLiteralType()
-							? '!IObject<string, '
-							: tuple.getTarget().readonly
-								? '!ReadonlyArray<'
-								: '!Array<';
+						const indexType = optionalTuple
+							? indexKey(statement.argumentExpression, templates)
+							: key.isStringLiteralType()
+								? 'string'
+								: 'number';
+						const prefix =
+							indexType !== 'number'
+								? '!IObject<' + indexType + ', '
+								: !tuple.isTupleType() ||
+										tuple.getTarget().readonly
+									? '!ReadonlyArray<'
+									: '!Array<';
 						const nullable = (input: Type, view: string): string =>
 							input.isUnionType()
 								? '(' +
@@ -5095,14 +5163,30 @@ function annotate(
 								: view;
 						if (optionalPath)
 							for (const {
-								name,
+								field,
 								base,
 								optional,
 							} of optionalPath.fields) {
-								if (typeof name === 'string')
+								if ('call' in field) {
+									const view = pathCall(
+										field.call,
+										templates,
+										cast
+									);
+									if (!view) {
+										cast = '';
+										break;
+									}
+									cast = view;
+								} else if ('key' in field)
 									cast =
-										'!IObject<' + name + ', ' + cast + '>';
+										'!IObject<' +
+										indexKey(field.key, templates) +
+										', ' +
+										cast +
+										'>';
 								else {
+									const { name } = field;
 									const key =
 										typed?.names.get(name) ??
 										records?.names.get(name) ??
@@ -5115,10 +5199,15 @@ function annotate(
 										cast
 									);
 							}
-						edits.push(
-							[start, start, '(/** @type {' + cast + '} */ ('],
-							[receiver.end, receiver.end, '))']
-						);
+						if (cast)
+							edits.push(
+								[
+									start,
+									start,
+									'(/** @type {' + cast + '} */ (',
+								],
+								[receiver.end, receiver.end, '))']
+							);
 					}
 				}
 			}
