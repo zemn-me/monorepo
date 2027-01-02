@@ -390,6 +390,7 @@ export function expandingRecord(type: Type, checker: Checker) {
 	const records = [type],
 		payloads = [...root.payloads];
 	const graph = new Map([[root.id, root.edges]]);
+	const fixed = new Set<number>();
 	for (const edges of graph.values()) {
 		for (const { id, next, links } of edges) {
 			const args = recordArguments(next, checker);
@@ -397,9 +398,30 @@ export function expandingRecord(type: Type, checker: Checker) {
 				if (link.grows) payloads.push(args[i]!);
 			if (graph.has(id)) continue;
 			const child = recordBranches(next, checker);
-			if (!child) return;
+			if (!child) {
+				// A sibling such as Values<T> beside Loop<T, U[]> can
+				// contain methods or computed members. Protect it once
+				// if all of its inputs remain fixed across every cycle.
+				if (edges !== root.edges) return;
+				for (const { from } of links) fixed.add(from);
+				payloads.push(next);
+				continue;
+			}
 			graph.set(id, child.edges);
 			records.push(next);
+		}
+	}
+	if (fixed.size) {
+		for (const [id, edges] of graph) {
+			for (const edge of edges) {
+				if (edge.id !== root.id) continue;
+				// A mutual cycle could re-enter with different inputs.
+				if (id !== root.id) return;
+				for (const i of fixed) {
+					const link = edge.links[i];
+					if (link?.from !== i || link.grows) return;
+				}
+			}
 		}
 	}
 	// A wrapper can be discarded on the next step. Only a path back to
@@ -411,7 +433,7 @@ export function expandingRecord(type: Type, checker: Checker) {
 			const key = id + ':' + index + ':' + grew;
 			if (seen.has(key)) continue;
 			seen.add(key);
-			for (const edge of graph.get(id)!) {
+			for (const edge of graph.get(id) ?? []) {
 				for (const [to, link] of edge.links.entries()) {
 					if (link.from !== index) continue;
 					const growth = grew || link.grows;

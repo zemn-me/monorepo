@@ -129,7 +129,12 @@ type MemberSlot =
 	| number
 	| IndexedMember
 	| { field: string; element: number }
-	| { iterator: string; id: number; positions: number[] }
+	| {
+			iterator: string;
+			id: number;
+			positions: number[];
+			via?: readonly string[];
+	  }
 	| { nonNull: number; id: number };
 
 function typeRegistry() {
@@ -1091,12 +1096,17 @@ function typePrinter(
 		type: Type,
 		param: Type,
 		slot: string,
-		templates: readonly string[]
+		templates: readonly string[],
+		element?: Type
 	) {
 		if (defining || !templates.includes(templateName(param) ?? '')) return;
 		const tags = owners.get(ownerKey(param));
 		if (!tags) return;
-		const key = 'slot:' + type.id + ':' + slot;
+		// An outer wrapper and its returned iterator share the instantiated
+		// yield type but have different record ids and slot numbers.
+		const key = element
+			? 'slot:yield:' + element.id
+			: 'slot:' + type.id + ':' + slot;
 		if (tags.has(key)) return tags.get(key);
 		const owner = param.getSymbol()?.declarations?.[0]?.resolve()?.parent;
 		if (
@@ -1113,10 +1123,19 @@ function typePrinter(
 			return checker.getTypeOfPropertyOfType(type, key);
 		if (typeof key === 'number')
 			return checker.getIndexInfosOfType(type)[key]?.valueType;
-		if ('iterator' in key)
-			return iterators(checker.getPropertiesOfType(type)).find(
+		if ('iterator' in key) {
+			let receiver = type;
+			for (const name of key.via ?? []) {
+				const child = iteratorReceiver(
+					checker.getTypeOfPropertyOfType(receiver, name)
+				);
+				if (!child) return;
+				receiver = child;
+			}
+			return iterators(checker.getPropertiesOfType(receiver)).find(
 				base => base.name === key.iterator
 			)?.args[0];
+		}
 		if ('nonNull' in key) {
 			const args = type.isTypeReference()
 				? checker.getTypeArguments(type)
@@ -1155,11 +1174,42 @@ function typePrinter(
 		)
 			return value;
 	}
-	function print(
+	// A checker type graph can be much deeper than the source syntax. Suspend
+	// each parent until its child has rendered, retaining the active aliases,
+	// template bindings and field layouts of ordinary depth-first traversal.
+	type Request = [
+		type: Type,
+		templates: readonly string[],
+		layout?: RecordLayout,
+	];
+	type Render<T> = Generator<Request, T, string>;
+	function render<T>(root: Render<T>): T {
+		const stack: Render<string>[] = [];
+		let result = root.next();
+		while (!result.done) {
+			stack.push(printStep(...result.value));
+			let value = '';
+			while (stack.length) {
+				const child = stack[stack.length - 1]!.next(value);
+				if (child.done) {
+					stack.pop();
+					value = child.value;
+				} else {
+					stack.push(printStep(...child.value));
+				}
+			}
+			result = root.next(value);
+		}
+		return result.value;
+	}
+	function print(...args: Request): string {
+		return render(printStep(...args));
+	}
+	function* printStep(
 		type: Type,
 		templates: readonly string[],
 		layout?: RecordLayout
-	): string {
+	): Render<string> {
 		const valueType = scalar(type);
 		if (valueType) return valueType;
 		if (type.flags & TypeFlags.NonPrimitive) return '!Object';
@@ -1235,7 +1285,7 @@ function typePrinter(
 		if (seen) return (seen.alias ??= alias());
 		const entry: { alias?: string } = {};
 		active.set(identity, entry);
-		let value = describe(type, templates, layout);
+		let value = yield* describeStep(type, templates, layout);
 		active.delete(identity);
 		// Keep a shared graph for ambient records. Schema libraries often have
 		// thousands of paths to the same shape, including through unions.
@@ -1482,11 +1532,11 @@ function typePrinter(
 				element: checker.getTypeArguments(type)[0],
 			};
 	}
-	function arrayType(
+	function* arrayType(
 		type: Type,
 		templates: readonly string[],
 		layout?: RecordLayout
-	) {
+	): Render<string | undefined> {
 		let shape = arrayShape(type);
 		if (!shape) return;
 		const wrappers: string[] = [];
@@ -1542,30 +1592,33 @@ function typePrinter(
 				memberBindings?.has(type.id)
 					? undefined
 					: arrayShape(type);
-			if (!shape) value = print(type, templates, layout);
+			if (!shape) value = yield [type, templates, layout];
 		}
 		return wrappers.join('') + value + '>'.repeat(wrappers.length);
 	}
-	function describe(
+	function describe(...args: Parameters<typeof describeStep>): string {
+		return render(describeStep(...args));
+	}
+	function* describeStep(
 		type: Type,
 		templates: readonly string[],
 		layout?: RecordLayout,
 		instance?: Signature | { construct: Signature },
 		child?: RecursiveEdge
-	): string {
+	): Render<string> {
 		const nested = (t: Type, row?: RecordLayout) =>
 			print(t, templates, row);
 		if (type.isTypeParameter()) {
 			const name = templateName(type);
 			if (name && templates.includes(name)) return name;
 		}
-		if (type.isUnionType())
-			return union(
-				type
-					.getTypes()
-					.filter(t => !(t.flags & TypeFlags.Never))
-					.map(t => nested(t, layout))
-			);
+		if (type.isUnionType()) {
+			const parts: string[] = [];
+			for (const t of type.getTypes())
+				if (!(t.flags & TypeFlags.Never))
+					parts.push(yield [t, templates, layout]);
+			return union(parts);
+		}
 		// NoInfer<T> restricts TypeScript inference at call sites. Its
 		// underlying value still has type T, even when T has no bound.
 		if (
@@ -1587,7 +1640,7 @@ function typePrinter(
 			return '?';
 		}
 		if (type.isTypeReference()) {
-			const array = arrayType(type, templates, layout);
+			const array = yield* arrayType(type, templates, layout);
 			if (array) return array;
 			const ref = libraryName(type);
 			if (
@@ -2216,7 +2269,13 @@ function typePrinter(
 								.find(t => t?.isTypeParameter());
 							const projection =
 								param?.isTypeParameter() &&
-								inferredSlot(type, param, slot, templates);
+								inferredSlot(
+									type,
+									param,
+									slot,
+									templates,
+									field
+								);
 							if (projection) {
 								args.push(projection);
 								continue;
@@ -2320,7 +2379,7 @@ function typePrinter(
 				saved = extracting;
 			if (quoted) extracting = detached = true;
 			if (mapped) expandingMapped.set(mapped, type);
-			const fields = members(type, templates, layout, symbols);
+			const fields = yield* memberSteps(type, templates, layout, symbols);
 			if (mapped) {
 				if (prior) expandingMapped.set(mapped, prior);
 				else expandingMapped.delete(mapped);
@@ -2489,6 +2548,7 @@ function typePrinter(
 						([key]) =>
 							typeof key === 'object' &&
 							'iterator' in key &&
+							!key.via &&
 							key.iterator === name
 					)?.[1];
 				const parameters = args.map((t, i) =>
@@ -2773,6 +2833,15 @@ function typePrinter(
 						.isStringLiteralType()))
 		);
 	}
+	function iteratorReceiver(type: Type | undefined) {
+		if (!type || type.isTypeReference()) return type;
+		if (!type.isObjectType()) return;
+		const calls = checker.getSignaturesOfType(type, SignatureKind.Call);
+		const sig = calls[0];
+		if (!sig || calls.length !== 1 || sig.getTypeParameters().length)
+			return;
+		return checker.getReturnTypeOfSignature(sig);
+	}
 	// A Closure record cannot project a property from another template.
 	// Bind the instantiated member as an extra argument instead. Its
 	// constraint may be much wider than the actual field in this use.
@@ -2853,34 +2922,70 @@ function typePrinter(
 		// Carry the instantiated element through the Iterable parent.
 		// Closure uses the asynchronous element even for a synchronous
 		// loop if the record has both protocols. Leave that pair unchanged.
-		const [protocol, second] = iterators(fields);
-		const element = protocol?.args[0];
-		if (protocol && !second && element) {
-			const name = protocol.name;
-			const parts = element.isTupleType()
-				? checker.getTypeArguments(element)
-				: [element];
-			const positions: number[] = [];
-			for (const part of parts) {
-				if (!part.isIndexedAccessType()) continue;
-				const key = part.getIndexType(),
-					owner = part.getObjectType();
-				if (!key.isIndexType() || key.getTarget().id !== owner.id)
-					continue;
-				const position = ownerParams.findIndex(p => p.id === owner.id);
-				if (position >= 0) positions.push(position);
+		function bindIterator(
+			fields: readonly TsSymbol[],
+			via?: readonly string[]
+		) {
+			const [protocol, second] = iterators(fields);
+			const element = protocol?.args[0];
+			if (protocol && !second && element) {
+				const name = protocol.name;
+				const parts = element.isTupleType()
+					? checker.getTypeArguments(element)
+					: [element];
+				const positions: number[] = [];
+				for (const part of parts) {
+					if (!part.isIndexedAccessType()) continue;
+					const key = part.getIndexType(),
+						owner = part.getObjectType();
+					if (!key.isIndexType() || key.getTarget().id !== owner.id)
+						continue;
+					const position = ownerParams.findIndex(
+						p => p.id === owner.id
+					);
+					if (position >= 0) positions.push(position);
+				}
+				if (positions.length)
+					bind(
+						{ iterator: name, id: element.id, positions, via },
+						element
+					);
 			}
-			if (positions.length)
-				bind({ iterator: name, id: element.id, positions }, element);
 		}
+		bindIterator(fields);
+		// A wrapper may expose a dependent iterator through a property
+		// or method result. Keep one path per reachable record and replay
+		// it on the concrete owner to obtain the instantiated element.
+		const rows = new Map([[target.id, { fields, types }]]);
+		let hasIterator = false;
 		for (const record of refs.values()) {
-			if (record.id === target.id) continue;
-			for (const field of checker.getTypeOfSymbol(
-				checker.getPropertiesOfType(record)
-			))
+			if (rows.has(record.id)) continue;
+			const fields = checker.getPropertiesOfType(record);
+			const types = checker.getTypeOfSymbol(fields);
+			rows.set(record.id, { fields, types });
+			if (!hasIterator && iterators(fields).length === 1)
+				hasIterator = true;
+			for (const field of types)
 				needsSpecialization(field, project, follow);
 			for (const info of checker.getIndexInfosOfType(record))
 				needsSpecialization(info.valueType, project, follow);
+		}
+		if (hasIterator) {
+			const paths = new Map<number, string[]>([[target.id, []]]);
+			for (const [id, path] of paths) {
+				const row = rows.get(id)!;
+				if (path.length) bindIterator(row.fields, path);
+				for (const [i, field] of row.fields.entries()) {
+					if (
+						field.name.startsWith('__@') ||
+						field.name.startsWith('#')
+					)
+						continue;
+					const ref = iteratorReceiver(row.types[i]);
+					if (ref && rows.has(ref.id) && !paths.has(ref.id))
+						paths.set(ref.id, [...path, field.name]);
+				}
+			}
 		}
 		if (target.isClassOrInterface() || target.isIntersectionType()) {
 			// Generic intersections inherit keyed methods from their constituents.
@@ -2993,13 +3098,16 @@ function typePrinter(
 		)
 			return typed?.names.get(decl.name) ?? records.names.get(decl.name);
 	}
-	function members(
+	function members(...args: Parameters<typeof memberSteps>) {
+		return render(memberSteps(...args));
+	}
+	function* memberSteps(
 		type: Type,
 		templates: readonly string[],
 		layout?: RecordLayout,
 		own?: readonly TsSymbol[],
 		slots?: ReadonlyMap<MemberSlot, string>
-	) {
+	): Render<Array<readonly [string, string, Method | undefined]>> {
 		const fields = (own ?? checker.getPropertiesOfType(type)).filter(
 			field => stringKey(type, field)
 		);
@@ -3029,21 +3137,22 @@ function typePrinter(
 				if (slot) memberBindings.set(types[i]!.id, slot);
 			}
 		}
-		const entries = fields.map((field, i) => {
+		const entries = [];
+		for (const [i, field] of fields.entries()) {
 			const key =
 				typed?.field(field) ??
 				layout?.names?.get(field.name) ??
 				literalName(field) ??
 				field.name;
-			return [
+			entries.push([
 				key,
 				slots?.get(field.name) ??
-					print(types[i]!, templates, layout?.member(field.name)),
+					(yield [types[i]!, templates, layout?.member(field.name)]),
 				defining || extracting
 					? methods.get(methodKey(types[i]!, templates))
 					: undefined,
-			] as const;
-		});
+			] as const);
+		}
 		if (slots?.size) {
 			indexedInputs.clear();
 			indexedMembers.clear();
@@ -4027,8 +4136,21 @@ function annotate(
 	// A recursive branch or a generic constructor can return a tuple in its
 	// payload. Closure sees only the union even after typing the outer read.
 	function nestedTuple(receiver: Node, tuple: Type) {
-		if (!checker.getIndexTypeOfType(tuple, IndexKind.Number)?.isUnionType())
-			return false;
+		const items = checker.getIndexTypeOfType(tuple, IndexKind.Number);
+		if (!items?.isUnionType()) return false;
+		// An expanded variadic tuple loses its own alias. Its named
+		// child can still prove recursion through an anonymous step.
+		if (
+			!tuple.getAliasSymbol() &&
+			items
+				.getTypes()
+				.some(t =>
+					expandingArrayEdge(t, checker)?.nodes.some(
+						n => !n.type.getAliasSymbol()
+					)
+				)
+		)
+			return true;
 		// A local can hold either the constructed record or its tuple payload.
 		const seen = new Set<Node>();
 		while (!seen.has(receiver)) {

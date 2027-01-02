@@ -13382,6 +13382,47 @@ test('Closure types traverse deep named array and tuple chains in both modes', a
 		assert.ok(js.includes('@return {' + expected + '}'));
 	}
 });
+test('deep heterogeneous tuples, records and nullable arrays retain their leaf', async () => {
+	const depth = 2048;
+	const source = ['type Root = {publicField:number}'];
+	const file = join(dir, 'branches.ts');
+	const cases = [
+		['Pair', 'readonly [string, ', ']', '!ReadonlyArray<(string|', ')>'],
+		['Row', '{v: ', '}', '{v: ', '}'],
+		['Maybe', 'Array<', '> | null', '(null|!Array<', '>)'],
+	] as const;
+	for (const [name, left, right] of cases) {
+		let child = 'Root';
+		for (let i = 0; i < depth; i++) {
+			const alias = name + i;
+			source.push('type ' + alias + '=' + left + child + right);
+			child = alias;
+		}
+		source.push(
+			'export function read' + name + '(x:' + child + '){return x}'
+		);
+		source.push(
+			'export function expose' +
+				name +
+				'(x:' +
+				child +
+				'){return JSON.stringify(x)}'
+		);
+	}
+	writeFileSync(file, source.join('\n'));
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/branches.js'), 'utf8');
+		for (const [, , , left, right] of cases) {
+			const expected =
+				left.repeat(depth) +
+				'{publicField: number}' +
+				right.repeat(depth);
+			assert.ok(js.includes('@param {' + expected + '} x'), left);
+			assert.ok(js.includes('@return {' + expected + '}'), left);
+		}
+	}
+});
 test('finite generic tuple recursion retains its terminal element', async () => {
 	const js = await emit(`
 		type Steps<T extends unknown[]> = [T['length'] extends 4 ? string : Steps<[...T,0]>];
@@ -14544,6 +14585,44 @@ export function unpack(v:Row<{n:number}>){const [first]=v;return first[1].toFixe
 	}
 });
 
+test('iterator yields follow generic properties and method results without mixing owners', async () => {
+	const file = join(dir, 'wrapper.ts');
+	writeFileSync(
+		file,
+		`
+interface V<T>{[Symbol.iterator]():IterableIterator<T[keyof T]>}
+interface Entry<T>{[Symbol.iterator]():IterableIterator<[keyof T,T[keyof T]]>}
+interface Holder<T,U>{first:V<T>;second():V<U>;pairs():Entry<T>}
+interface Inner<T,U>{get():Holder<U,T>;again():Inner<T,U>}
+interface Outer<T,U>{nested:Inner<T,U>;direct:Holder<T,U>}
+type A={n:number};type B={text:string};
+export function pick<T,U>(x:Outer<T,U>){return x.nested.get().first}
+export function check(x:Outer<A,B>){
+ for(const s of pick(x))s.toUpperCase();
+ for(const n of x.nested.get().second())n.toFixed(1);
+ for(const t of x.nested.get().pairs())t[1].toUpperCase();
+ for(const s of x.direct.second())s.toUpperCase();
+ for(const n of x.direct.first)n.toFixed(1);
+}
+`
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js =
+			readFileSync(join(dir, 'modules/wrapper.js'), 'utf8') +
+			Object.values(
+				JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'))
+					.definitions
+			).join('\n');
+		assert.match(
+			js,
+			/@param \{!__ccType\$\d+\$\d+<T, U, __ccProjection\$\d+, (__ccProjection\$\d+), .*\} x\s+\* @return \{!__ccType\$\d+\$\d+<U, \1>\}/
+		);
+		assert.match(js, /<\{n: number\}, \{text: string\}, number, string,/);
+		assert.doesNotMatch(js, /<[TU], \?>/);
+	}
+});
+
 test('dual iterators select the protocol of each loop without changing the receiver', async () => {
 	const file = join(dir, 'dual.ts');
 	writeFileSync(
@@ -14920,6 +14999,39 @@ test('primitive NonNullable method instances keep their receiver and evaluate it
 				},
 			}),
 			'OK'
+		);
+	}
+});
+
+test('growing records preserve iterator siblings with stable inputs', async () => {
+	const file = join(dir, 'stable_iterator.ts');
+	writeFileSync(
+		file,
+		`
+interface Loop<T,U>{child:Loop<T,U[]>;values:V<T>;entry:E<T>}
+interface V<T>{ [Symbol.iterator]():IterableIterator<T[keyof T]> }
+interface E<T>{ [Symbol.asyncIterator]():AsyncIterableIterator<readonly [keyof T,T[keyof T]]> }
+type A={n:number}
+export function recur<T,U>(c:Loop<T,U>){return c.child.values}
+export async function read(c:Loop<A,string>){
+ for(const n of recur(c))n.toFixed(2);
+ for await(const pair of c.child.entry)pair[1].toFixed(3);
+}
+`
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(
+			join(dir, 'modules/stable_iterator.js'),
+			'utf8'
+		);
+		assert.match(
+			js,
+			/<\{n: number\}, string, number, !ReadonlyArray<\(number\|string\)>>/
+		);
+		assert.match(
+			js,
+			/@return \{!__ccType\$\d+\$\d+<T, __ccProjection\$0>\}/
 		);
 	}
 });
@@ -15677,5 +15789,81 @@ test('multiple spreads grow at the outer positions and stabilize on open arrays'
 		);
 		assert.equal(mod.duplicate([['a', 1], [['a', 1, 'b', 2]]]), 'b');
 		assert.equal(mod.middle([['a'], [['a', 3, 'a']]]), 3);
+	}
+});
+
+test('variadic aliases follow anonymous tuple positions across a named recursive step', async () => {
+	const file = join(dir, 'inline_spreads.ts');
+	writeFileSync(
+		file,
+		`
+ type Tail<T extends unknown[]>=[...T,Step<[...T,number]>]
+ type Step<T extends unknown[]>=[Tail<T>]
+ type Head<T extends unknown[]>=[Back<[number,...T]>,...T]
+ type Back<T extends unknown[]>=[Head<T>]
+ type Loop<T extends unknown[]>=[...T,ReturnTo<T>]
+ type ReturnTo<T extends unknown[]>=[Loop<T>]
+ export function first(x:Tail<[string]>){return x[0]}
+ export function suffix(x:Tail<[string]>){return x[1][0][1]}
+ export function prefix(x:Head<[string]>){return x[0][0][1]}
+ export function expose(x:Tail<[{publicField:string}]>){return JSON.stringify(x)}
+ export function stable(x:Loop<[string]>){return x}
+ `
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/inline_spreads.js'), 'utf8');
+		const manifest = JSON.parse(
+			readFileSync(join(dir, 'manifest.json'), 'utf8')
+		);
+		assert.ok(manifest.properties.includes('publicField'));
+		assert.ok(js.includes('@type {!Array<string>}'), js);
+		assert.ok(js.includes('@type {!Array<number>}'), js);
+		const all = js + Object.values(manifest.definitions).join('\n');
+		assert.ok(all.includes('@typedef'), all);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		const tail = ['root', [['a', 3]]];
+		assert.equal(mod.first(tail), 'root');
+		assert.equal(mod.suffix(tail), 3);
+		assert.equal(mod.prefix([[[[], 1, 'b']], 'root']), 1);
+	}
+});
+
+test('recursive arrays traverse written anonymous layers without erasing stable references', async () => {
+	const file = join(dir, 'nested_containers.ts');
+	writeFileSync(
+		file,
+		`
+ type A<T>=[T,readonly [ReadonlyArray<readonly [A<{inner:T}>]>]]
+ type Tree<T>=[T,[[[Tree<T[]>]]]]
+ type Stable<T,U>=[T,ReadonlyArray<readonly [Stable<U[],U>]>]
+ export function next(x:A<{visible:string}>){return x[1][0][0][0][0].inner.visible}
+ export function expose(x:A<{visible:string}>){return JSON.stringify(x)}
+ export function deep(x:Tree<number>){return x[1][0][0][0][0][0]}
+ export function stable(x:Stable<number,string>){return x}
+ `
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(
+			join(dir, 'modules/nested_containers.js'),
+			'utf8'
+		);
+		const manifest = JSON.parse(
+			readFileSync(join(dir, 'manifest.json'), 'utf8')
+		);
+		for (const key of ['visible', 'inner'])
+			assert.ok(manifest.properties.includes(key), key);
+		const all = js + Object.values(manifest.definitions).join('\n');
+		assert.ok(all.includes('@typedef'), all);
+		assert.ok(
+			js.includes(
+				'!ReadonlyArray<!ReadonlyArray<!ReadonlyArray<!Array<?>>>>'
+			),
+			js
+		);
+		assert.ok(js.includes('inner: {visible: string}'), js);
 	}
 });

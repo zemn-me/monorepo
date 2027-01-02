@@ -62,6 +62,7 @@ import {
 	isStringLiteral,
 	isTypeAliasDeclaration,
 	isTypeLiteralNode,
+	isTypeNode,
 	isTypeReferenceNode,
 	isUnionTypeNode,
 	isVariableDeclaration,
@@ -148,6 +149,12 @@ export function expandingArrayEdge(
 	type Step = {
 		type: Type;
 		parent?: Step;
+		inline?: {
+			remaining: Set<number>;
+			base: Type;
+			params: readonly Type[];
+			inputs: readonly Type[];
+		};
 		args: Dependency[];
 		edges: Map<number, number | null>;
 	};
@@ -159,34 +166,89 @@ export function expandingArrayEdge(
 	for (const node of nodes) {
 		const type = node.type;
 		const alias = type.getAliasSymbol();
-		if (!alias || !type.isTypeReference()) return;
-		const base = checker.getDeclaredTypeOfSymbol(alias);
+		if (!type.isTypeReference()) return;
+		const base =
+			node.inline?.base ??
+			(alias && checker.getDeclaredTypeOfSymbol(alias));
 		if (
-			!base.isTypeReference() ||
-			base.getAliasSymbol()?.id !== alias.id ||
-			!(base.isTupleType() || checker.isArrayType(base)) ||
-			(base.isTupleType() &&
-				base
-					.getTarget()
-					.elementFlags.some(flag => flag & ElementFlags.Variadic))
+			!base?.isTypeReference() ||
+			(!node.inline && base.getAliasSymbol()?.id !== alias?.id) ||
+			!(base.isTupleType() || checker.isArrayType(base))
 		)
 			return;
-		const params = base.getAliasTypeArguments();
-		if (params.length !== type.getAliasTypeArguments().length) return;
+		const flags = base.isTupleType() ? base.getTarget().elementFlags : [];
+		const first = flags.indexOf(ElementFlags.Variadic);
+		const last = flags.lastIndexOf(ElementFlags.Variadic);
+		if (first >= 0 && !node.inline) return;
+		const params = node.inline?.params ?? base.getAliasTypeArguments();
+		const inputs = node.inline?.inputs ?? type.getAliasTypeArguments();
+		if (params.length !== inputs.length) return;
 		function parameter(t: Type) {
 			const origin = wrapperInput(t, checker);
 			if (!origin) return;
 			const index = params.findIndex(p => p.id === origin.input.id);
-			if (
-				index >= 0 &&
-				origin.accepts(type.getAliasTypeArguments()[index]!)
-			)
+			if (index >= 0 && origin.accepts(inputs[index]!))
 				return { index, grows: t.id !== origin.input.id };
 		}
+		let written = node.inline?.remaining;
 		for (const [i, element] of checker.getTypeArguments(base).entries()) {
 			for (const member of parts(element)) {
 				if (member.flags & TypeFlags.Primitive || parameter(member))
 					continue;
+				// Fixed slots after an open spread are measured from the end.
+				if (first >= 0 && i >= first && i <= last) return;
+				const slots = checker.getTypeArguments(type);
+				const actual =
+					slots[
+						last >= 0 && i > last
+							? slots.length - (flags.length - i)
+							: i
+					];
+				if (!actual) return;
+				// TS can erase an alias when instantiating a variadic tuple.
+				// Follow anonymous containers only through types written in
+				// the enclosing declaration. Consume one per step so fresh
+				// instantiations cannot generate an infinite anonymous path.
+				if (
+					element.id === member.id &&
+					!member.getAliasSymbol() &&
+					!actual.getAliasSymbol() &&
+					member.isTypeReference() &&
+					actual.isTypeReference() &&
+					((member.isTupleType() && actual.isTupleType()) ||
+						(checker.isArrayType(member) &&
+							checker.isArrayType(actual)))
+				) {
+					if (!written) {
+						const decl = alias?.declarations?.[0]?.resolve();
+						if (!decl || !isTypeAliasDeclaration(decl)) return;
+						written = new Set<number>();
+						const todo: Node[] = [decl.type];
+						for (const n of todo) {
+							if (isTypeNode(n))
+								written.add(checker.getTypeAtLocation(n).id);
+							n.forEachChild(child => {
+								todo.push(child);
+							});
+						}
+					}
+					if (!written.has(member.id)) return;
+					const remaining = new Set(written);
+					remaining.delete(member.id);
+					if (node.edges.has(actual.id)) continue;
+					node.edges.set(actual.id, nodes.length);
+					nodes.push({
+						type: actual,
+						parent: node,
+						args: params.map((_, index) => ({
+							index,
+							grows: false,
+						})),
+						edges: new Map(),
+						inline: { base: member, params, inputs, remaining },
+					});
+					continue;
+				}
 				const target = member.getAliasSymbol();
 				if (!target || !member.isTypeReference()) return;
 				const mapped: Dependency[] = [];
@@ -196,10 +258,9 @@ export function expandingArrayEdge(
 					mapped.push(arg);
 				}
 				if (!mapped.length) return;
-				const actual = checker.getTypeArguments(type)[i]!;
+
 				// The same union can contain both A<T> and A<T[]>.
 				// Match unchanged arguments by identity before widening.
-				const inputs = type.getAliasTypeArguments();
 				const matches = parts(actual).filter(
 					part =>
 						part.getAliasSymbol()?.id === target.id &&
@@ -4210,102 +4271,101 @@ export function typedFields(
 		}
 		return true;
 	}
-	function protect(type: Type, deep = false) {
-		if (!deep) observedKeys.add(type);
-		while (deep) {
-			if (seen.has(type)) return;
-			seen.add(type);
-			const growth = expandingRecord(type, checker);
-			if (growth) {
-				for (const record of growth.records)
-					for (const p of checker.getPropertiesOfType(record)) {
-						const f = identify(p);
-						if (f) f.blocked = true;
-					}
-				for (const arg of growth.payloads) protect(arg, true);
+	function protect(root: Type, deep = false) {
+		const pending = [{ type: root, deep }];
+		while (pending.length) {
+			const next = pending.pop()!;
+			visit(next.type, next.deep);
+		}
+		function enqueue(type: Type, deep: boolean) {
+			pending.push({ type, deep });
+		}
+		function visit(type: Type, deep: boolean) {
+			if (!deep) observedKeys.add(type);
+			if (deep) {
+				if (seen.has(type)) return;
+				seen.add(type);
+				const growth = expandingRecord(type, checker);
+				if (growth) {
+					for (const record of growth.records)
+						for (const p of checker.getPropertiesOfType(record)) {
+							const f = identify(p);
+							if (f) f.blocked = true;
+						}
+					for (const arg of growth.payloads) enqueue(arg, true);
+					return;
+				}
+				const cycle = expandingArrayEdge(type, checker);
+				if (cycle) {
+					for (const arg of cycle.payloads) enqueue(arg, true);
+					return;
+				}
+			}
+			if (type.isUnionType() || type.isIntersectionType()) {
+				for (const t of type.getTypes()) enqueue(t, deep);
 				return;
 			}
-			const cycle = expandingArrayEdge(type, checker);
-			if (cycle) {
-				for (const arg of cycle.payloads) protect(arg, true);
-				return;
+			if (!isObjectType(type)) return;
+			if (type.isTypeReference()) {
+				if (deep)
+					for (const t of checker.getTypeArguments(type))
+						enqueue(t, true);
+				if (checker.isTupleType(type) || checker.isArrayType(type))
+					return;
 			}
-
-			// Walk deep singleton array and tuple aliases without one JS
-			// stack frame per layer. Preserve the ordinary traversal for
-			// generic aliases, which can instantiate fresh types recursively.
-			if (
-				!type.isTypeReference() ||
-				type.getAliasTypeArguments().length ||
-				!(checker.isTupleType(type) || checker.isArrayType(type))
-			)
-				break;
-			const elements = checker.getTypeArguments(type);
-			if (elements.length !== 1) break;
-			type = elements[0]!;
-		}
-		if (type.isUnionType() || type.isIntersectionType()) {
-			for (const t of type.getTypes()) protect(t, deep);
-			return;
-		}
-		if (!isObjectType(type)) return;
-		if (type.isTypeReference()) {
+			// A function handed to an opaque consumer exposes the records
+			// it can return, even when no call expression appears at that site.
 			if (deep)
-				for (const t of checker.getTypeArguments(type))
-					protect(t, true);
-			if (checker.isTupleType(type) || checker.isArrayType(type)) return;
-		}
-		// A function handed to an opaque consumer exposes the records
-		// it can return, even when no call expression appears at that site.
-		if (deep)
-			for (const sig of checker.getSignaturesOfType(
-				type,
-				SignatureKind.Call
-			)) {
-				const fn = sig.declaration?.resolve();
+				for (const sig of checker.getSignaturesOfType(
+					type,
+					SignatureKind.Call
+				)) {
+					const fn = sig.declaration?.resolve();
+					if (
+						fn &&
+						isArrowFunction(fn) &&
+						isPropertyAssignment(fn.parent) &&
+						local.has(fn.getSourceFile())
+					) {
+						enqueue(checker.getReturnTypeOfSignature(sig), true);
+						for (const param of fn.parameters)
+							enqueue(checker.getTypeAtLocation(param), true);
+					}
+					if (fn && inferredReturns.has(fn)) {
+						for (const row of inferredReturns.get(fn)!)
+							enqueue(checker.getTypeAtLocation(row), true);
+					}
+				}
+			// Record<string, T> has no named properties. The values behind
+			// its index signature are still part of any external contract.
+			const indices = checker.getIndexInfosOfType(type);
+			if (deep)
+				for (const index of indices) enqueue(index.valueType, true);
+			for (const p of checker.getPropertiesOfType(type)) {
+				const f = identify(p);
+				if (f) f.blocked = true;
 				if (
-					fn &&
-					isArrowFunction(fn) &&
-					isPropertyAssignment(fn.parent) &&
-					local.has(fn.getSourceFile())
+					deep &&
+					p.declarations?.some(d => {
+						const n = d.resolve();
+						return (
+							n &&
+							local.has(n.getSourceFile()) &&
+							(isPropertyAssignment(n) ||
+								isPropertySignatureDeclaration(n) ||
+								isShorthandPropertyAssignment(n))
+						);
+					})
 				) {
-					protect(checker.getReturnTypeOfSignature(sig), true);
-					for (const param of fn.parameters)
-						protect(checker.getTypeAtLocation(param), true);
-				}
-				if (fn && inferredReturns.has(fn)) {
-					for (const row of inferredReturns.get(fn)!)
-						protect(checker.getTypeAtLocation(row), true);
-				}
-			}
-		// Record<string, T> has no named properties. The values behind
-		// its index signature are still part of any external contract.
-		const indices = checker.getIndexInfosOfType(type);
-		if (deep) for (const index of indices) protect(index.valueType, true);
-		for (const p of checker.getPropertiesOfType(type)) {
-			const f = identify(p);
-			if (f) f.blocked = true;
-			if (
-				deep &&
-				p.declarations?.some(d => {
-					const n = d.resolve();
-					return (
-						n &&
-						local.has(n.getSourceFile()) &&
-						(isPropertyAssignment(n) ||
-							isPropertySignatureDeclaration(n) ||
-							isShorthandPropertyAssignment(n))
+					const site =
+						p.declarations?.length === 1 &&
+						p.declarations[0]?.resolve();
+					const factory = site && calledFactoryFields.get(site);
+					enqueue(
+						checker.getTypeOfSymbol(p),
+						!(factory && privateFactories.has(factory))
 					);
-				})
-			) {
-				const site =
-					p.declarations?.length === 1 &&
-					p.declarations[0]?.resolve();
-				const factory = site && calledFactoryFields.get(site);
-				protect(
-					checker.getTypeOfSymbol(p),
-					!(factory && privateFactories.has(factory))
-				);
+				}
 			}
 		}
 	}
@@ -6879,57 +6939,61 @@ export function typedFields(
 		}
 		return invoked;
 	}
-	function protectCallable(type: Type) {
-		if (callableInputs.has(type)) return;
-		callableInputs.add(type);
-		if (type.isUnionType()) {
-			for (const part of type.getTypes()) protectCallable(part);
-			return;
-		}
-		if (!isObjectType(type) && !type.isIntersectionType()) return;
-		// A callback can be carried inside a tuple, an array or a local
-		// record. Limit traversal to local data, avoiding library prototypes.
-		if (
-			type.isTypeReference() &&
-			(checker.isArrayType(type) || checker.isTupleType(type))
-		) {
-			// Visit the payloads of a growing cycle once.
-			const items =
-				expandingArrayEdge(type, checker)?.payloads ??
-				checker.getTypeArguments(type);
-			for (const item of items) protectCallable(item);
-			return;
-		}
-		const growth = expandingRecord(type, checker);
-		if (growth) {
-			for (const arg of growth.payloads) protectCallable(arg);
-			return;
-		}
-		for (const prop of checker.getPropertiesOfType(type)) {
+	function protectCallable(root: Type) {
+		const pending = [root];
+		for (const item of pending) visit(item);
+		function visit(type: Type) {
+			if (callableInputs.has(type)) return;
+			callableInputs.add(type);
+			if (type.isUnionType()) {
+				for (const part of type.getTypes()) pending.push(part);
+				return;
+			}
+			if (!isObjectType(type) && !type.isIntersectionType()) return;
+			// A callback can be carried inside a tuple, an array or a local
+			// record. Limit traversal to local data, avoiding library prototypes.
 			if (
-				prop.declarations?.some(d => {
-					const n = d.resolve();
-					return (
-						!!n &&
-						local.has(n.getSourceFile()) &&
-						(isPropertyAssignment(n) ||
-							isShorthandPropertyAssignment(n) ||
-							isPropertySignatureDeclaration(n) ||
-							isMethodDeclaration(n) ||
-							isMethodSignatureDeclaration(n))
-					);
-				})
-			)
-				protectCallable(checker.getTypeOfSymbol(prop));
-		}
-		for (const sig of checker.getSignaturesOfType(
-			type,
-			SignatureKind.Call
-		)) {
-			const decl = sig.declaration?.resolve();
-			if (!decl || !local.has(decl.getSourceFile())) continue;
-			for (const parameter of sig.getParameters())
-				protect(checker.getTypeOfSymbol(parameter), true);
+				type.isTypeReference() &&
+				(checker.isArrayType(type) || checker.isTupleType(type))
+			) {
+				// Visit the payloads of a growing cycle once.
+				const items =
+					expandingArrayEdge(type, checker)?.payloads ??
+					checker.getTypeArguments(type);
+				for (const item of items) pending.push(item);
+				return;
+			}
+			const growth = expandingRecord(type, checker);
+			if (growth) {
+				for (const arg of growth.payloads) pending.push(arg);
+				return;
+			}
+			for (const prop of checker.getPropertiesOfType(type)) {
+				if (
+					prop.declarations?.some(d => {
+						const n = d.resolve();
+						return (
+							!!n &&
+							local.has(n.getSourceFile()) &&
+							(isPropertyAssignment(n) ||
+								isShorthandPropertyAssignment(n) ||
+								isPropertySignatureDeclaration(n) ||
+								isMethodDeclaration(n) ||
+								isMethodSignatureDeclaration(n))
+						);
+					})
+				)
+					pending.push(checker.getTypeOfSymbol(prop));
+			}
+			for (const sig of checker.getSignaturesOfType(
+				type,
+				SignatureKind.Call
+			)) {
+				const decl = sig.declaration?.resolve();
+				if (!decl || !local.has(decl.getSourceFile())) continue;
+				for (const parameter of sig.getParameters())
+					protect(checker.getTypeOfSymbol(parameter), true);
+			}
 		}
 	}
 	// An external call receives the value of a property. If every store
