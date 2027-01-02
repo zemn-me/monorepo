@@ -8,6 +8,7 @@ const inscriptions = {
 	'South window curtains': '南窗窗帘',
 	'West window curtains': '西窗窗帘',
 	'Use system keyboard': '使用系统键盘',
+	'Bath Room': '浴室',
 	'Writing pen': '书写笔',
 	'Blank writing paper': '空白信纸',
 	'Write a letter': '写信',

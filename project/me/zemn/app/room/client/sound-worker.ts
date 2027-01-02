@@ -10,7 +10,7 @@ type OneShot =
 	| [name: 'paper', duration: number]
 	| [name: 'book', grams: number, landing: boolean]
 	| [name: 'clock' | 'switch', alternate: boolean]
-	| [name: 'runner' | 'drawerStop' | 'lockedDrawerPull' | 'fireCrackle' | 'fireDraft' | 'blower'];
+	| [name: 'runner' | 'drawerStop' | 'lockedDrawerPull' | 'fireCrackle' | 'fireDraft' | 'runningWater' | 'blower'];
 export type SoundRequest = OneShot
 	| ['reverb', rate: number]
 	| ['rain', surfaces: { glass: boolean; wet: number }[]]

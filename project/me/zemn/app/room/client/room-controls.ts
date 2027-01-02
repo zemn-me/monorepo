@@ -1,3 +1,4 @@
+import { bathroomClear, bathroomEntry, type buildBathroom } from './bathroom.js';
 import { visitorLayer } from './visitor-layer.js';
 import type { createLetterEditor } from './letter-editor.js';
 import { createTrackedStride, type StepMotion } from './walking-motion.js';
@@ -31,6 +32,7 @@ export function createRoomControls({
 	sound,
 	targets,
 	floorTarget,
+	upstairs,
 	letter,
 	reading,
 	bookcase,
@@ -52,6 +54,7 @@ export function createRoomControls({
 	sound: StudyAudio;
 	targets: T.Object3D[];
 	floorTarget: T.Object3D;
+	upstairs?: () => ReturnType<typeof buildBathroom>;
 	ground: T.Object3D;
 	surfaceAt: ReturnType<typeof buildGarden>['surfaceAt'];
 	curtainBlocksVisitor: (x: number, z: number) => boolean;
@@ -84,7 +87,13 @@ export function createRoomControls({
 	type Placement = {x: number; z: number; elevation: number; yaw?: number; footfall: boolean; seat?: (typeof seats)[number]};
 	let doorway: Placement | undefined, destination: Placement | undefined;
 	let placementRevision = 0;
+	let bath: ReturnType<typeof buildBathroom> | undefined;
 	function enterDoorway() {
+		if (bath) {
+			bath.stop();
+			scene.add(rig);
+			bath = undefined;
+		}
 		onGardenGround = false;
 		tracking = false;
 		occupiedSeat = undefined;
@@ -117,6 +126,7 @@ export function createRoomControls({
 	if (session) rig.add(viewer);
 	const headings: {time: number; rotation: T.Quaternion}[] = [];
 	function footing(x:number,z:number) {
+		if (bath) return {height:bathroomEntry.elevation,material:'stone',outdoors:false} as const;
 		if(inHouse(x,z)) return {height:0,material:floorMaterialAt(x,z),outdoors:false} as const;
 		return {...surfaceAt(x,z),outdoors:true};
 	}
@@ -132,7 +142,7 @@ export function createRoomControls({
 		footSide = side === 1 ? -1 : 1;
 		x+=footOffset.x;
 		z+=footOffset.z;
-		if(!(session ? exploring() : walkingGrounds) && !inHouse(x,z)) return;
+		if(!bath && !(session ? exploring() : walkingGrounds) && !inHouse(x,z)) return;
 		const floor=footing(x,z);
 		sound?.step({x,y:floor.height+0.012,z},floor.material,floor.outdoors,side,motion);
 	}
@@ -180,7 +190,7 @@ export function createRoomControls({
 			if (doorway) placeTrackedViewer(doorway);
 			if (destination) placeTrackedViewer(destination);
 			doorway = destination = undefined;
-		} else if(exploring()) {
+		} else if(!bath && exploring()) {
 			const foot=rig.localToWorld(contact.copy(localHead));
 			const outside=!inHouse(foot.x,foot.z);
 			if(outside || onGardenGround) rig.position.y=rigHeight+footing(foot.x,foot.z).height;
@@ -283,6 +293,7 @@ export function createRoomControls({
 		return Math.abs(x) <= 72 && z >= -75 && z <= 40;
 	}
 	function canStand(x: number, z: number) {
+		if (bath) return bathroomClear(x,z);
 		if (walkingGrounds) return withinGrounds(x, z);
 		return (
 			x >= shell.east + visitorRadius && x <= shell.west - visitorRadius &&
@@ -293,6 +304,8 @@ export function createRoomControls({
 	}
 	function walk(point: T.Vector3, time: number, requiresGrounds: boolean) {
 		function targetFor(grounds: boolean) {
+			if (bath) return bathroomClear(point.x,point.z) ?
+				{x:point.x,z:point.z,elevation:bathroomEntry.elevation} : undefined;
 			if (grounds) return withinGrounds(point.x, point.z)
 				? {x: point.x, z: point.z, elevation: footing(point.x, point.z).height} : undefined;
 			if (requiresGrounds) return;
@@ -338,7 +351,7 @@ export function createRoomControls({
 		return true;
 	}
 	function mechanismAtRay(time = performance.now()) {
-		if (letter?.active || readReserved(time) || handset || reading.isReading) return null;
+		if (bath || letter?.active || readReserved(time) || handset || reading.isReading) return null;
 		const hit = ray.intersectObjects(
 			targets.filter(availableTarget),
 			false
@@ -444,6 +457,20 @@ export function createRoomControls({
 		pageTurn?: 1 | -1
 	) {
 		if (readReserved(time) || (session && !viewerAvailable)) return;
+		if (bath) {
+			const hit = ray.intersectObjects(bath.scene.children,true).find(({object}) =>
+				object instanceof T.Mesh && visible(object));
+			if (!hit) return;
+			if (hit.object.userData.action === 'study') {
+				if (session) enterDoorway();
+				else desktop?.placeAt(time,enterDoorway);
+			} else if (hit.object === bath.floor || hit.object.userData.action === 'mat') walk(hit.point,time,false);
+			else {
+				hit.object.userData.useFitting?.();
+				tapSolid(hit);
+			}
+			return;
+		}
 		if (letter?.active) { letter.pick(ray); return; }
 		if (handset) {
 			remote.updateWorldMatrix(true, true);
@@ -538,6 +565,26 @@ export function createRoomControls({
 				camera.position.set(x, 1.21, z);
 				camera.lookAt(lookAt);
 			});
+			return;
+		}
+		if (data.action === 'upstairs' && upstairs) {
+			const enter = () => {
+				bath = upstairs();
+				bath.scene.add(rig);
+				occupiedSeat = undefined;
+				placementRevision++;
+				if (session) {
+					destination = {...bathroomEntry,footfall:true};
+				} else {
+					desktop?.stand();
+					const {x,z,yaw,elevation} = bathroomEntry;
+					camera.position.set(x,1.61+elevation,z);
+					camera.rotation.set(-0.17,yaw,0,'YXZ');
+					stepAt(x,z);
+				}
+			};
+			if (session) enter();
+			else desktop?.placeAt(time,enter);
 			return;
 		}
 		if (data.action === 'leave') {
@@ -667,6 +714,7 @@ export function createRoomControls({
 				canStand,
 				(x, z) => {
 					if (occupiedSeat && !blocksFootprint(occupiedSeat, x, z)) occupiedSeat = undefined;
+					if (bath) return bathroomEntry.elevation;
 					return walkingGrounds && !inHouse(x, z) ? surfaceAt(x, z).height : 0;
 				},
 				stepAt,
@@ -682,6 +730,7 @@ export function createRoomControls({
 				() => handset ? stage.dataset.remoteHelp : stage.dataset.readingHelp
 			);
 			letter?.onShortcut(() => {
+				if (bath) return;
 				putDownBook();
 				desktop?.releaseForReading(performance.now());
 				letter.open(viewer);
@@ -842,6 +891,7 @@ export function createRoomControls({
 	}
 	return {
 		connect, putDownBook,
+		get bathroom() { return bath; },
 		get bookInUse() { return !!handset || !!pendingRead || !!pendingPickup || reading.isReading; },
 		get viewer() { return !session || viewerAvailable ? viewer : undefined; },
 		trackSteps,

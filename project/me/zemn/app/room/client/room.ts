@@ -1,3 +1,4 @@
+import { bathPlaque, buildBathroom } from './bathroom.js';
 import { visitorLayer } from './visitor-layer.js';
 import { createLetterEditor } from './letter-editor.js';
 import type { LetterDraft } from './letter-draft.js';
@@ -230,6 +231,8 @@ export async function createReadingRoom(
 	const contacts = bakeStudyContacts(renderer, workshop, [floorBoards, hearth.slate, ...carpets.map(rug => rug.material)],
 		desk.blotter, contactCasters, wainscoting);
 	brushCarpetPile(workshop, carpets);
+	bathPlaque(workshop,targets);
+	let bathroom: ReturnType<typeof buildBathroom> | undefined;
 	const floorTarget = createFloorTarget(scene, targets);
 	const reading = createBookHandling(
 		workshop,
@@ -403,7 +406,11 @@ export async function createReadingRoom(
 		weather.falling(now, elapsed, wind);
 		refreshShadows(now, weather.gardenShadow, reading.isReading || now - Math.max(lastDrawerMotion, lastWindowMotion) < 200);
 		if (viewer) advancePaint(now, viewer);
-		renderer.render(scene, camera);
+		if (input.bathroom) {
+			input.bathroom.advance(dt);
+			input.bathroom.scene.environment = scene.environment;
+			renderer.render(input.bathroom.scene, camera);
+		} else renderer.render(scene, camera);
 		if (onFirstFrame) {
 			onFirstFrame();
 			onFirstFrame = undefined;
@@ -412,6 +419,7 @@ export async function createReadingRoom(
 	targets.push(weather.ground);
 	const letter = createLetterEditor(workshop, controls.letterRoot, controls.draft, profile.email, session);
 	const input = createRoomControls({
+		upstairs: () => bathroom ??= buildBathroom(workshop,sound),
 		letter,
 		ground: weather.ground,
 		surfaceAt: weather.surfaceAt,
@@ -483,6 +491,10 @@ export async function createReadingRoom(
 			hideNormal, hideRoughness, ...outdoorMaps,
 			weather.solarGlare,...weather.reflections, ...weather.snowGeometries,
 		]);
+		if (bathroom) {
+			bathroom.dispose();
+			scene.add(bathroom.scene);
+		}
 		scene.traverse(o => {
 			if (!(o instanceof T.Mesh || o instanceof T.Line || o instanceof T.Points)) return;
 			if (o instanceof T.InstancedMesh) resources.add(o);
