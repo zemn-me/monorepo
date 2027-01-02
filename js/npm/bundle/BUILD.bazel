@@ -34,7 +34,10 @@ alias(
 
 js_binary(
     name = "annotate_bin",
-    data = ["//js/npm/bundle/emitter"],
+    data = [
+        "//js/npm/bundle/emitter",
+        "//js/npm/bundle/emitter/native:emit",
+    ],
     entry_point = "//js/npm/bundle/emitter:annotate.js",
     visibility = ["//:__subpackages__"],
 )
@@ -87,6 +90,7 @@ js_test(
     data = [
         ":annotated_js",
         ":fixture",
+        "//js/npm/bundle/emitter/native:emit",
         "//js/npm/bundle/testing",
         "//project/me/zemn/bio:compiler_fixture",
     ],

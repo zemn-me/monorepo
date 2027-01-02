@@ -668,6 +668,41 @@ function anonymousEdge(type: Type, checker: Checker) {
 		payloads,
 	};
 }
+// In T | Tree<T[]>[] the array is anonymous. The union, rather than
+// the array itself, carries the recursive alias. Prove the same edge
+// on the open declaration to exclude finite conditional recurrences.
+function growingUnionArray(type: Type, checker: Checker) {
+	function element(t: Type | undefined) {
+		if (t?.isTypeReference() && checker.isArrayType(t))
+			return checker.getTypeArguments(t)[0];
+	}
+	const union = element(type);
+	if (!union?.isUnionType()) return;
+	const owner = union.getAliasSymbol();
+	if (!owner || union.getAliasTypeArguments().length !== 1) return;
+	function link(t: Type) {
+		if (!t.isUnionType() || t.getTypes().length !== 2) return;
+		const arg = t.getAliasTypeArguments()[0];
+		if (!arg || !t.getTypes().some(x => x.id === arg.id)) return;
+		const item = t.getTypes().find(x => x.id !== arg.id);
+		if (!item) return;
+		const child = element(item);
+		if (
+			child &&
+			child.getAliasSymbol()?.id === owner?.id &&
+			element(child.getAliasTypeArguments()[0])?.id === arg.id
+		)
+			return { item, arg };
+	}
+	if (!link(checker.getDeclaredTypeOfSymbol(owner))?.arg.isTypeParameter())
+		return;
+	const row = link(union);
+	if (row)
+		return {
+			nodes: [{ type, edges: new Map([[row.item.id, null]]) }],
+			payloads: new Set([row.arg]),
+		};
+}
 // Inspect the declared graph before substitution so concrete arguments and
 // finite conditional recurrences cannot be mistaken for unbounded growth.
 // Follow parameters through arrays, singleton tuples and record wrappers.
@@ -685,12 +720,10 @@ export function expandingArrayEdge(
 	  }
 	| undefined {
 	if (witnesses.has(type)) return anonymousEdge(type, checker);
-	if (
-		!type.isTypeReference() ||
-		!type.getAliasTypeArguments().length ||
-		!(type.isTupleType() || checker.isArrayType(type))
-	)
-		return;
+	if (!type.isTypeReference()) return;
+	if (!type.getAliasTypeArguments().length)
+		return growingUnionArray(type, checker);
+	if (!(type.isTupleType() || checker.isArrayType(type))) return;
 	if (!type.getAliasSymbol()) return;
 	function parts(t: Type) {
 		return t.isUnionType() ? t.getTypes() : [t];
@@ -925,15 +958,26 @@ export function expandingArrayEdge(
 				if (!target || !member.isTypeReference()) return;
 				const mapped: Dependency[] = [];
 				const actualArgs = member.getAliasTypeArguments();
+				// Fixed primitive arguments carry no dependencies. Match them
+				// exactly so distinct branches of the same alias stay separate.
+				const fixed = actualArgs.map(t =>
+					parts(t).every(
+						p =>
+							!!(p.flags & TypeFlags.Primitive) &&
+							!(p.flags & TypeFlags.Instantiable)
+					)
+				);
 				const changes = actualArgs.flatMap((t, i) =>
-					t.id === params[i]?.id ? [] : [i]
+					fixed[i] || t.id === params[i]?.id ? [] : [i]
 				);
 				const variable =
 					target.id === alias?.id && changes.length === 1
 						? changes[0]
 						: undefined;
-				for (const argument of actualArgs) {
-					const arg = dependency(argument, variable);
+				for (const [i, argument] of actualArgs.entries()) {
+					const arg = fixed[i]
+						? new Map<number, boolean>()
+						: dependency(argument, variable);
 					if (!arg) return;
 					mapped.push(arg);
 				}
@@ -947,6 +991,7 @@ export function expandingArrayEdge(
 						mapped.every((links, i) => {
 							const value = part.getAliasTypeArguments()[i];
 							if (!value) return false;
+							if (fixed[i]) return value.id === actualArgs[i]!.id;
 							for (const [index, grows] of links)
 								if ((value.id !== inputs[index]!.id) !== grows)
 									return false;
