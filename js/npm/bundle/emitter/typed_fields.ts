@@ -60,6 +60,7 @@ import {
 	isSatisfiesExpression,
 	isSetAccessorDeclaration,
 	isShorthandPropertyAssignment,
+	isSignatureDeclaration,
 	isSpreadAssignment,
 	isSpreadElement,
 	isStringLiteral,
@@ -74,6 +75,7 @@ import {
 	isVariableDeclarationList,
 	isVariableStatement,
 	isYieldExpression,
+	type NewExpression,
 	type Node,
 	NodeFlags,
 	type ObjectLiteralExpression,
@@ -127,6 +129,40 @@ export function classMember(node: Node) {
 		isSetAccessorDeclaration(node) ||
 		isParameterPropertyDeclaration(node, node.parent)
 	);
+}
+
+// Every nested T in a newly added slot denotes the same prior payload.
+// Locate one such occurrence relative to the fixed end of the successor.
+// An empty path marks a bare T, whose unguarded recursive union Closure erases.
+function payloadPath(
+	slot: Node,
+	arg: import('typescript/ast').TupleTypeNode,
+	front: boolean
+) {
+	const path: (string | number | null)[] = [];
+	while (slot.parent !== arg) {
+		const parent: Node = slot.parent;
+		if (isArrayTypeNode(parent)) {
+			path.push(null);
+			slot = parent;
+		} else if (
+			isPropertySignatureDeclaration(parent) &&
+			isIdentifier(parent.name)
+		) {
+			path.push(parent.name.text);
+			slot = parent.parent;
+		} else return [];
+	}
+	if (!path.length) return [];
+	const index = arg.elements.findIndex(item => item === slot);
+	const spread = arg.elements.findIndex(isRestTypeNode);
+	if (index < 0 || spread < 0) return [];
+	path.push(
+		index < spread
+			? index + (front ? 1 : 0)
+			: index - arg.elements.length - (front ? 0 : 1)
+	);
+	return path.reverse();
 }
 
 // TS instantiates a variadic tuple by erasing its alias. Keep an explicit
@@ -186,7 +222,7 @@ export function variadicWitnesses(sources: SourceFile[], checker: Checker) {
 						arg.elements.length < 2
 					)
 						return;
-					let fixed = true;
+					let input: VariadicStep['input'];
 					let spreads = 0;
 					const slots: Node[] = [];
 					for (const slot of arg.elements) {
@@ -216,7 +252,11 @@ export function variadicWitnesses(sources: SourceFile[], checker: Checker) {
 							slots.push(slot.elementType);
 						else {
 							const value = checker.getTypeAtLocation(slot);
-							if (value.id === param.id) fixed = false;
+							if (
+								value.id === param.id &&
+								(!input || slot.parent === arg)
+							)
+								input = payloadPath(slot, arg, front);
 							if (
 								value.id !== param.id &&
 								!(value.flags & TypeFlags.Primitive)
@@ -233,7 +273,7 @@ export function variadicWitnesses(sources: SourceFile[], checker: Checker) {
 							.elementFlags.includes(ElementFlags.Required)
 					)
 						return;
-					aliases.set(decl, { front, path, fixed });
+					aliases.set(decl, { front, path, input });
 					return;
 				}
 				const array = checker.getTypeAtLocation(branch);
@@ -283,13 +323,16 @@ export function variadicWitnesses(sources: SourceFile[], checker: Checker) {
 		if (step) for (const alias of forwarding) aliases.set(alias, step);
 	}
 	// Index uses by declaration, including local and shadowed aliases.
-	const calls: CallExpression[] = [];
+	const calls: (CallExpression | NewExpression)[] = [];
 	const uses = new Map<Node, Node[]>();
 	const indexed: Node[] = [];
 	const todo: Node[] = [...sources];
 	while (todo.length) {
 		const node = todo.pop()!;
-		if (isCallExpression(node)) calls.push(node);
+		if (isCallExpression(node) || isNewExpression(node)) calls.push(node);
+		if (isArrayBindingPattern(node)) indexed.push(node);
+		if (isSpreadElement(node) || isForOfStatement(node))
+			indexed.push(node.expression);
 		if (isTypeAliasDeclaration(node)) inspect(node);
 		const decl = referenced(node);
 		if (decl) {
@@ -305,6 +348,14 @@ export function variadicWitnesses(sources: SourceFile[], checker: Checker) {
 	}
 	for (const decl of uses.keys()) inspectExternal(decl);
 	if (!aliases.size) return;
+	// A collection method, Array.from, or a constructor such as Set can
+	// project the element union without a written indexed access.
+	for (const call of calls) {
+		if (isPropertyAccessExpression(call.expression))
+			indexed.push(call.expression.expression);
+		for (const arg of call.arguments ?? [])
+			if (!isSpreadElement(arg)) indexed.push(arg);
+	}
 	function tuples(type: Type | undefined) {
 		if (!type) return [];
 		return type.isUnionType()
@@ -385,12 +436,7 @@ export function variadicWitnesses(sources: SourceFile[], checker: Checker) {
 					current = parent;
 					continue;
 				}
-				if (
-					(isFunctionLikeDeclaration(parent) ||
-						isMethodSignatureDeclaration(parent) ||
-						isFunctionTypeNode(parent)) &&
-					parent.type === current
-				) {
+				if (isSignatureDeclaration(parent) && parent.type === current) {
 					const list = returns.get(parent) ?? [];
 					list.push({ step, path: outer });
 					returns.set(parent, list);
@@ -447,7 +493,7 @@ export function variadicWitnesses(sources: SourceFile[], checker: Checker) {
 			}
 		}
 	// Return annotations are printed before their expressions. Trace
-	// recursive steps only through the actual indexed receivers.
+	// recursive steps only through the actual array consumers.
 	const receivers = [...pending].filter(t => witnesses.has(t));
 	for (const current of receivers) {
 		if (!pending.delete(current)) continue;
@@ -467,7 +513,7 @@ function project(
 	for (const key of path) {
 		if (typeof key === 'number') {
 			if (!next.isTupleType()) return;
-			const item = checker.getTypeArguments(next)[key];
+			const item = checker.getTypeArguments(next).at(key);
 			if (!item) return;
 			next = item;
 		} else if (key === null) {
@@ -503,7 +549,22 @@ function anonymousEdge(type: Type, checker: Checker) {
 		for (const value of step.front ? slots.slice(1) : slots.slice(0, -1))
 			payloads.add(value);
 	}
+	// A distributed spread can carry either one tuple or the full input
+	// union in an added slot. Bind every such tuple to the same payload.
+	const prior = new Set<Type>();
+	if (step.input?.length) {
+		for (const child of cuts) {
+			const input = project(child, step.input, checker);
+			if (!input) {
+				prior.clear();
+				break;
+			}
+			for (const t of input.isUnionType() ? input.getTypes() : [input])
+				prior.add(t);
+		}
+	}
 	return {
+		prior,
 		records,
 		cuts,
 		nodes: [{ type, edges: new Map([[child.id, null]]) }],
@@ -521,6 +582,7 @@ export function expandingArrayEdge(
 	| {
 			nodes: { type: Type; edges: Map<number, number | null> }[];
 			cuts?: readonly Type[];
+			prior?: Set<Type>;
 			records?: Type[];
 			payloads: Set<Type>;
 	  }

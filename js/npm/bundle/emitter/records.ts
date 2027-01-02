@@ -142,7 +142,7 @@ function wrappedInput(type: Type, checker: Checker) {
 }
 
 export type VariadicStep = {
-	fixed: boolean;
+	input?: (string | number | null)[];
 	front: boolean;
 	path: (string | null)[];
 };

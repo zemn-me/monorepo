@@ -527,10 +527,13 @@ function typePrinter(
 				.map(t => (t.getAliasSymbol() ?? t.getSymbol())?.id ?? t.flags),
 		].join(':');
 	}
+	// A stable cycle can close through a record or union, not just a tuple.
+	const recursiveTuples = new Set<number>();
+	const tuplePath: { id: number; depth: number }[] = [];
 	const recovering = new Set<number>();
 	const active = new Map<
 		number | Node,
-		{ alias?: string; bind?: () => string }
+		{ depth: number; alias?: string; bind?: () => string }
 	>();
 	const declarations: Record<string, string> = {};
 	const pending: Array<() => void> = [];
@@ -583,6 +586,24 @@ function typePrinter(
 		};
 	}
 	const { shapes, ambient, structural, projections } = registry;
+
+	// Repeated leaves can stay inline. A shared branch, however, can
+	// duplicate the entire remaining graph at every level. Notice shared
+	// children across different unions before rendering the first sibling.
+	const sharedChildren = new Set<number>();
+	const branches = new Set<number>();
+	function noteBranches(parent: Type, types: readonly Type[]) {
+		if (types.length < 2) return;
+		const seen = new Set<number>();
+		for (const t of types)
+			for (const part of alternatives(t)) {
+				if (!part.isObjectType()) continue;
+				if (seen.has(part.id)) {
+					sharedChildren.add(part.id);
+					branches.add(parent.id);
+				} else seen.add(part.id);
+			}
+	}
 	const localClasses = new Set<string>();
 	function canShare(value: string, templates: readonly string[]) {
 		const words = value.match(/[\p{ID_Continue}$\p{Join_Control}]+/gu);
@@ -1305,7 +1326,11 @@ function typePrinter(
 				? declaration
 				: type.id;
 		const seen = active.get(identity);
-		if (seen?.bind) return seen.bind();
+		if (seen) {
+			while (tuplePath.length && tuplePath.at(-1)!.depth >= seen.depth)
+				recursiveTuples.add(tuplePath.pop()!.id);
+			if (seen.bind) return seen.bind();
+		}
 		// A method returning a structural record may occur again in the
 		// record itself. Tie that cycle through the return record so Closure
 		// can check the second call instead of erasing a cyclic typedef.
@@ -1330,10 +1355,14 @@ function typePrinter(
 			}
 		}
 		if (seen) return (seen.alias ??= alias());
-		const entry: { alias?: string } = {};
+		const depth = active.size;
+		const entry: { depth: number; alias?: string } = { depth };
+		if (type.isTupleType() && !recursiveTuples.has(type.id))
+			tuplePath.push({ id: type.id, depth });
 		active.set(identity, entry);
 		let value = yield* describeStep(type, templates, layout);
 		active.delete(identity);
+		if (tuplePath.at(-1)?.depth === depth) tuplePath.pop();
 		// Keep a shared graph for ambient records. Schema libraries often have
 		// thousands of paths to the same shape, including through unions.
 		const free = templates.length
@@ -1353,7 +1382,7 @@ function typePrinter(
 			// instead tie the knot with an explicitly parameterized record.
 			if (value.startsWith('{')) {
 				const ref = '!' + id + '<' + free.join(', ') + '>';
-				active.set(identity, { alias: id });
+				active.set(identity, { alias: id, depth });
 				const fields = members(type, templates, layout);
 				active.delete(identity);
 				record(
@@ -1393,7 +1422,13 @@ function typePrinter(
 					d => d.resolve()?.getSourceFile().isDeclarationFile
 				)) &&
 			!free.length;
-		if (reusable && !entry.alias) {
+		const sharedBranch =
+			sharedChildren.has(type.id) &&
+			branches.has(type.id) &&
+			!free.length &&
+			(value.startsWith('{') || value.startsWith('(')) &&
+			canShare(value, templates);
+		if ((reusable || sharedBranch) && !entry.alias) {
 			const prior = structural.get(value);
 			if (prior) value = prior;
 			else {
@@ -1582,6 +1617,14 @@ function typePrinter(
 				element: checker.getTypeArguments(type)[0],
 			};
 	}
+	// Closure erases a recursive field inside an inline record literal.
+	function recursiveLink(value: string, templates: readonly string[]) {
+		if (!canShare(value, templates)) return value;
+		const link = alias();
+		declarations[link] =
+			'/** @typedef {' + value + '} */ var ' + link + ';';
+		return link;
+	}
 	const cuts = new Map<number, () => string>();
 	function* arrayType(
 		type: Type,
@@ -1629,10 +1672,21 @@ function typePrinter(
 						else if (child !== null) values.push(rendered[child]!);
 						else if (graph?.cuts) {
 							let id: string | undefined;
-							// When every step adds the same types, the first successor
-							// already contains every element kind in any later tuple.
-							// Bind its recursive array only if the wrapper actually uses it.
-							const closes = variadicSteps.get(node.type)?.fixed;
+							// The link carries the branch. Each added slot can also
+							// carry the previous payload, which excludes the link.
+							const step = variadicSteps.get(node.type);
+							const prior = Array.from(graph.prior ?? []);
+							const closes =
+								step &&
+								(!step.input ||
+									(!templates.length &&
+										prior.length &&
+										prior.every(
+											t =>
+												t.isTupleType() &&
+												!cuts.has(t.id) &&
+												!graph.payloads.has(t)
+										)));
 							const fallback = current.readonly
 								? '!ReadonlyArray<?>'
 								: '!Array<?>';
@@ -1648,15 +1702,62 @@ function typePrinter(
 								values.push(wrapper);
 								if (id) {
 									const members: string[] = [];
-									for (const payload of graph.payloads)
-										members.push(
-											yield [
+									// Bind the payload only while computing the recursive
+									// union. Individual reads retain their exact tuple type.
+									const saved = context;
+									const input = prior.length
+										? alias()
+										: undefined;
+									if (input) {
+										context += '|' + input;
+										for (const t of prior)
+											cuts.set(t.id, () => input);
+									}
+									try {
+										for (const payload of graph.payloads) {
+											const member = yield [
 												payload,
 												templates,
 												rows.get(node),
-											]
+											];
+											members.push(
+												input && member.includes(input)
+													? recursiveLink(
+															member,
+															templates
+														)
+													: member
+											);
+										}
+									} finally {
+										for (const t of prior)
+											cuts.delete(t.id);
+										context = saved;
+									}
+									if (input) {
+										const payloads = union(members);
+										const readonly = prior.some(
+											t =>
+												t.isTupleType() &&
+												t.getTarget().readonly
 										);
-									members.push(wrapper);
+										declarations[input] =
+											'/** @typedef {' +
+											(readonly
+												? '!ReadonlyArray<'
+												: '!Array<') +
+											(canShare(payloads, templates)
+												? payloads
+												: '?') +
+											'>} */ var ' +
+											input +
+											';';
+									}
+									members.push(
+										wrapper.startsWith('{')
+											? recursiveLink(wrapper, templates)
+											: wrapper
+									);
 									const elements = union(members);
 									const body = canShare(elements, templates)
 										? (current.readonly
@@ -1716,8 +1817,6 @@ function typePrinter(
 		child?: RecursiveEdge,
 		callResult?: string
 	): Render<string> {
-		const nested = (t: Type, row?: RecordLayout) =>
-			print(t, templates, row);
 		if (type.isTypeParameter()) {
 			const name = templateName(type);
 			if (name && templates.includes(name)) return name;
@@ -2475,7 +2574,7 @@ function typePrinter(
 											templates
 										) ??
 										narrowedTemplate(field, templates) ??
-										nested(arg)
+										(yield [arg, templates])
 								);
 								continue;
 							}
@@ -2493,7 +2592,7 @@ function typePrinter(
 							typeof key === 'object' &&
 							'input' in key &&
 							indexedInput(field);
-						args.push(input || nested(field));
+						args.push(input || (yield [field, templates]));
 						if (prior) projecting.set(edge, prior);
 						else projecting.delete(edge);
 					}
@@ -2614,6 +2713,11 @@ function typePrinter(
 			}
 			if (indices.length) {
 				const dictionaries: string[] = [];
+				if (indices.length > 1)
+					noteBranches(
+						type,
+						indices.map(i => i.valueType)
+					);
 				for (const index of indices) {
 					const key = yield [index.keyType, templates];
 					const value = yield [
@@ -3300,6 +3404,7 @@ function typePrinter(
 			}
 		}
 		const entries = [];
+		noteBranches(type, types);
 		for (const [i, field] of fields.entries()) {
 			const key =
 				typed?.field(field) ??
@@ -3380,6 +3485,7 @@ function typePrinter(
 	}
 	return {
 		print,
+		recursiveTuples,
 		patternType,
 		narrowedTemplate,
 		templateName,
@@ -4163,6 +4269,56 @@ function emptyFallback(checker: Checker, fn: Node, result: Type) {
 	if (!shared) return other;
 }
 
+// Closure retains every source element after a type-predicate filter
+// or find. Only transfer a verified library overload's narrower union.
+function narrowedSelection(checker: Checker, call: CallExpression) {
+	const fn = call.expression;
+	if (
+		!isPropertyAccessExpression(fn) ||
+		!['filter', 'find', 'findLast'].includes(fn.name.text)
+	)
+		return false;
+	const decl = checker.getResolvedSignature(call)?.declaration?.resolve();
+	if (
+		!decl ||
+		!isMethodSignatureDeclaration(decl) ||
+		!decl.typeParameters?.length ||
+		!/[/\\]lib\.es(?:5|2015\.core|2023\.array)\.d\.ts$/.test(
+			decl.getSourceFile().fileName
+		)
+	)
+		return false;
+	const source = checker.getNonNullableType(
+		checker.getTypeAtLocation(fn.expression)
+	);
+	if (
+		!(source.isUnionType() ? source.getTypes() : [source]).every(
+			t => t.isTupleType() || checker.isArrayType(t)
+		)
+	)
+		return false;
+	const input = checker.getIndexTypeOfType(source, IndexKind.Number);
+	if (!input?.isUnionType()) return false;
+	const type = checker.getTypeAtLocation(call);
+	const filter = fn.name.text === 'filter';
+	const output = filter
+		? checker.getIndexTypeOfType(
+				checker.getNonNullableType(type),
+				IndexKind.Number
+			)
+		: type;
+	if (!output || output.id === input.id) return false;
+	const remaining = new Set(input.getTypes().map(t => t.id));
+	for (const item of output.isUnionType() ? output.getTypes() : [output]) {
+		if (
+			!remaining.delete(item.id) &&
+			(filter || !(item.flags & TypeFlags.Undefined))
+		)
+			return false;
+	}
+	return remaining.size > 0;
+}
+
 // A flatMap callback can infer [] or never[] as one alternative.
 // Only the flattened elements survive the call. Use the result array
 // if every branch is assignable, preserving tuple positions elsewhere.
@@ -4220,6 +4376,7 @@ function annotate(
 ) {
 	const {
 		print,
+		recursiveTuples,
 		patternType,
 		narrowedTemplate,
 		templateName,
@@ -4321,6 +4478,7 @@ function annotate(
 	function nestedTuple(receiver: Node, tuple: Type) {
 		const items = checker.getIndexTypeOfType(tuple, IndexKind.Number);
 		if (!items?.isUnionType()) return false;
+		if (recursiveTuples.has(tuple.id)) return true;
 		// An expanded variadic tuple loses its own alias. Its named
 		// child can still prove recursion through an anonymous step.
 		if (
@@ -4376,6 +4534,9 @@ function annotate(
 				checker.getTypeAtLocation(receiver)
 			);
 			if (
+				(sourceType.isUnionType() &&
+					sourceType.getTypes().every(t => variadicSteps.has(t))) ||
+				recursiveTuples.has(sourceType.id) ||
 				expandingArrayEdge(sourceType, checker) ||
 				expandingRecord(sourceType, checker)
 			)
@@ -4598,7 +4759,10 @@ function annotate(
 		if (
 			!guardedReceivers.size ||
 			typedReads.has(receiver) ||
-			!input.isObjectType() ||
+			!(
+				input.isObjectType() ||
+				(key !== undefined && input.isUnionType())
+			) ||
 			!(isIdentifier(receiver) || isPropertyAccessExpression(receiver))
 		)
 			return false;
@@ -4610,10 +4774,14 @@ function annotate(
 		)
 			return false;
 		const declared = checker.getTypeOfSymbol(symbol);
-		if (!declared.isUnionType()) return false;
+		if (!declared.isUnionType() || declared.id === input.id) return false;
 		const parts = declared.getTypes();
 		return (
-			parts.some(t => t.id === input.id) &&
+			// An in-check may retain more than one row. Require the
+			// narrowed alternatives to come from the original union.
+			(input.isUnionType() ? input.getTypes() : [input]).every(
+				row => row.isObjectType() && parts.some(t => t.id === row.id)
+			) &&
 			parts.some(
 				t =>
 					!(t.flags & TypeFlags.Nullable) &&
@@ -5282,13 +5450,10 @@ function annotate(
 			const optionalTuple = optionalPath || statement.questionDotToken;
 			const variants =
 				tuple.isUnionType() &&
-				tuple
-					.getTypes()
-					.every(
-						t =>
-							t.isTupleType() &&
-							(optionalTuple || variadicSteps.has(t))
-					);
+				tuple.getTypes().every(t => t.isTupleType()) &&
+				(optionalTuple ||
+					tuple.getTypes().every(t => variadicSteps.has(t)) ||
+					nestedTuple(receiver, tuple));
 			if (
 				variants ||
 				literalArray ||
@@ -5541,6 +5706,57 @@ function annotate(
 				}
 			}
 		}
+		// A result cast in the middle of an optional chain would terminate
+		// short circuiting. Give the original receiver its resolved method.
+		if (
+			isCallExpression(statement) &&
+			statement.flags & NodeFlags.OptionalChain &&
+			statement.parent.flags & NodeFlags.OptionalChain &&
+			isPropertyAccessExpression(statement.expression) &&
+			!(
+				statement.expression.expression.flags & NodeFlags.OptionalChain
+			) &&
+			narrowedSelection(checker, statement) &&
+			canCast(statement, true)
+		) {
+			const expr = statement.expression;
+			const receiver = expr.expression;
+			const sourceType = checker.getTypeAtLocation(receiver);
+			const resultType = checker.getTypeAtLocation(statement);
+			const method = pathCall(
+				statement,
+				templates,
+				print(
+					expr.name.text === 'filter'
+						? checker.getNonNullableType(resultType)
+						: resultType,
+					templates,
+					records?.fields(statement)
+				)
+			);
+			const start = receiver.getStart(source);
+			if (
+				method?.startsWith('function(') &&
+				!edits.some(
+					([a, b]) => a !== b && a < receiver.end && start < b
+				)
+			) {
+				const view = '{' + expr.name.text + ': ' + method + '}';
+				const parts = sourceType.isUnionType()
+					? sourceType.getTypes()
+					: [sourceType];
+				const nullable = parts
+					.filter(t => t.flags & TypeFlags.Nullable)
+					.map(t => print(t, templates));
+				const result = nullable.length
+					? '(' + [view, ...nullable].join('|') + ')'
+					: view;
+				edits.push(
+					[start, start, '(/** @type {' + result + '} */ ('],
+					[receiver.end, receiver.end, '))']
+				);
+			}
+		}
 		// An omitted parameter gives Closure no argument from which to infer
 		// the fallback template. Preserve TS's resolved overload at this call.
 		// Parenthesizing a link inside an optional chain would end the chain.
@@ -5687,8 +5903,10 @@ function annotate(
 				)
 					? edit
 					: undefined;
-			const castResult = omitted || castInstanceResult || invocation;
-			if ((castResult || callback) && canCast(statement)) {
+			const narrowed = narrowedSelection(checker, statement);
+			const castResult =
+				omitted || castInstanceResult || invocation || narrowed;
+			if ((castResult || callback) && canCast(statement, narrowed)) {
 				const start = statement.getStart(source),
 					end = statement.end;
 				if (
@@ -5715,6 +5933,7 @@ function annotate(
 						// Group the whole cast before ?. so Closure attaches its
 						// JSDoc to the call rather than the optional chain.
 						const group =
+							narrowed ||
 							statement.parent.flags & NodeFlags.OptionalChain;
 						edits.push(
 							[
