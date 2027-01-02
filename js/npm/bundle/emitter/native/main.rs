@@ -1,5 +1,6 @@
 //! Stream a module at a time so the checker can validate tentative field
 //! layouts before it commits to the annotations for the program.
+mod artifacts;
 mod calls;
 mod docs;
 mod edits;
@@ -9,7 +10,6 @@ mod records;
 mod types;
 mod views;
 mod vlq;
-use projections::Edges;
 
 use edits::{apply_edits, Edit};
 use std::io::{self, BufRead, Write};
@@ -25,8 +25,8 @@ type Plan = (
 type Module = (
     String,
     Vec<Edit>,
-    Edges,
-    Edges,
+    Vec<String>,
+    Vec<String>,
     Vec<Plan>,
     docs::Docs,
     Vec<views::View>,
@@ -35,10 +35,10 @@ type Module = (
 type Output = (String, Vec<Edit>, Bindings, Vec<String>);
 
 fn emit(
-    (source, mut edits, captures, consumers, plans, docs, views, mut fields): Module,
+    (source, mut edits, records, projections, plans, docs, views, mut fields): Module,
 ) -> Result<Output, String> {
     views::render(&mut edits, views)?;
-    let mut arguments = projections::propagate(captures, consumers);
+    let mut arguments = projections::analyze(&plans, records, projections);
     let mut declarations = Vec::with_capacity(plans.len());
     let mut replacements = Vec::new();
     for (id, body, record, callable) in plans {
@@ -70,21 +70,31 @@ fn emit(
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut args = std::env::args_os().skip(1);
+    let mut artifacts = artifacts::Artifacts::new(
+        args.next().ok_or("Missing output directory")?.into(),
+        args.next().as_deref() == Some(std::ffi::OsStr::new("remix")),
+    );
     let mut out = io::BufWriter::new(io::stdout().lock());
     for line in io::stdin().lock().lines() {
         let line = line?;
         if let Some(data) = line.strip_prefix("calls ") {
             let edges: Vec<calls::Edge> = serde_json::from_str(data)?;
             serde_json::to_writer(&mut out, &calls::growing(&edges))?;
-        } else if let Some(data) = line.strip_prefix("map ") {
-            let request: maps::Request = serde_json::from_str(data)?;
-            serde_json::to_writer(&mut out, &maps::remap(request)?)?;
+        } else if let Some(data) = line.strip_prefix("module ") {
+            artifacts.write(serde_json::from_str(data)?)?;
+            out.write_all(b"null")?;
+        } else if let Some(data) = line.strip_prefix("manifest ") {
+            artifacts.manifest(serde_json::from_str(data)?)?;
+            out.write_all(b"null")?;
         } else if let Some(data) = line.strip_prefix("position ") {
             let request = serde_json::from_str(data)?;
             serde_json::to_writer(&mut out, &maps::position(request))?;
         } else {
-            let module = serde_json::from_str(&line)?;
-            serde_json::to_writer(&mut out, &emit(module)?)?;
+            let (file, module) = serde_json::from_str(&line)?;
+            let (text, edits, definitions, fields) = emit(module)?;
+            artifacts.register(file, definitions);
+            serde_json::to_writer(&mut out, &(text, edits, fields))?;
         }
         out.write_all(b"\n")?;
         out.flush()?;
@@ -100,11 +110,11 @@ mod tests {
     fn later_record_captures_reach_earlier_typedefs_and_signatures() {
         let module: Module = serde_json::from_str(
             r#"[
-            "", [[0,0,""]], [["__ccType$0$1",["X","Y"]]], [],
+            "", [[0,0,""]], ["__ccType$0$1"], ["__ccProjection$1","__ccProjection$2"],
             [
               ["__ccType$0$0","(!__ccType$0$1<T>|undefined)",null,null],
               ["__ccType$0$2",null,null,[[["T"],["!__ccType$0$1<T>"],"T","Date"],[]]],
-              ["__ccType$0$1",null,[["T"],[["next","!__ccType$0$1<T>",null]],""],null]
+              ["__ccType$0$1",null,[["T"],[["next","!__ccType$0$1<T>",null],["x","__ccProjection$1",null],["y","__ccProjection$2",null]],""],null]
             ], [[0,["declaration",["T"],[],"!__ccType$0$1<T>",[]]]], [], ["!__ccType$0$1<T>"]
         ]"#,
         )
@@ -112,16 +122,19 @@ mod tests {
         let (text, _, declarations, fields) = emit(module).unwrap();
         assert_eq!(
             text,
-            "/**\n * @template T\n * @return {!__ccType$0$1<T, X, Y>}\n */\n"
+            "/**\n * @template T\n * @return {!__ccType$0$1<T, __ccProjection$1, __ccProjection$2>}\n */\n"
         );
-        assert_eq!(fields, ["!__ccType$0$1<T, X, Y>"]);
+        assert_eq!(
+            fields,
+            ["!__ccType$0$1<T, __ccProjection$1, __ccProjection$2>"]
+        );
         assert_eq!(
             declarations[0].1,
-            "/** @typedef {(!__ccType$0$1<T, X, Y>|undefined)} */ var __ccType$0$0;"
+            "/** @typedef {(!__ccType$0$1<T, __ccProjection$1, __ccProjection$2>|undefined)} */ var __ccType$0$0;"
         );
-        assert_eq!(declarations[1].1,"/** @template T @param {!__ccType$0$1<T, X, Y>} arg0 @return {T} @this {Date} */ function __ccType$0$2(arg0) {throw 0;}");
-        assert!(declarations[2]
-            .1
-            .contains("@type {!__ccType$0$1<T, X, Y>} */ this.next;"));
+        assert_eq!(declarations[1].1,"/** @template T @param {!__ccType$0$1<T, __ccProjection$1, __ccProjection$2>} arg0 @return {T} @this {Date} */ function __ccType$0$2(arg0) {throw 0;}");
+        assert!(declarations[2].1.contains(
+            "@type {!__ccType$0$1<T, __ccProjection$1, __ccProjection$2>} */ this.next;"
+        ));
     }
 }

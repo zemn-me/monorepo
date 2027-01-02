@@ -5015,7 +5015,7 @@ export function typedFields(
 			if (deep) {
 				if (seen.has(type)) return;
 				seen.add(type);
-				const growth = expandingRecord(type, checker);
+				const growth = expandingRecord(type, checker, true);
 				if (growth) {
 					for (const record of growth.records)
 						for (const p of checker.getPropertiesOfType(record)) {
@@ -7699,8 +7699,11 @@ export function typedFields(
 				for (const item of items) pending.push(item);
 				return;
 			}
-			const growth = expandingRecord(type, checker);
+			const growth = expandingRecord(type, checker, true);
 			if (growth) {
+				// The first instantiation of each callable protects any
+				// fixed wrapper keys. Repeated edges add only payloads.
+				for (const row of growth.records) protectParameters(row);
 				// A method such as set(x:T) can receive every nested
 				// instantiation of the payload from an external caller.
 				for (const arg of growth.payloads) {
@@ -7726,6 +7729,9 @@ export function typedFields(
 				)
 					pending.push(checker.getTypeOfSymbol(prop));
 			}
+			protectParameters(type);
+		}
+		function protectParameters(type: Type) {
 			for (const sig of checker.getSignaturesOfType(
 				type,
 				SignatureKind.Call

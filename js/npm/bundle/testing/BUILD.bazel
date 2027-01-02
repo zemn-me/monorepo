@@ -19,6 +19,7 @@ ts_project(
         "//:node_modules/react-hook-form",
         "//:node_modules/react-router",
         "//:node_modules/source-map",
+        "//:node_modules/typescript",
         "//:node_modules/zod",
         "//js/npm/bundle/emitter",
     ],

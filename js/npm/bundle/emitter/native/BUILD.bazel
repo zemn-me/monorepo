@@ -4,6 +4,7 @@ load("//rs:rules.bzl", "rust_binary", "rust_test")
 rust_binary(
     name = "emit",
     srcs = [
+        "artifacts.rs",
         "calls.rs",
         "docs.rs",
         "edits.rs",

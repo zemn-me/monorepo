@@ -8,7 +8,7 @@ pub struct Resolver {
 }
 
 // Generated identifiers have two decimal components, never arbitrary JS names.
-fn generated_id(text: &str) -> Option<&str> {
+pub fn generated_id(text: &str) -> Option<&str> {
     fn digits(s: &str) -> Option<&str> {
         let rest = s.trim_start_matches(|c: char| c.is_ascii_digit());
         (rest.len() < s.len()).then_some(rest)

@@ -1,14 +1,5 @@
 import { spawn } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
-import {
-	basename,
-	dirname,
-	isAbsolute,
-	join,
-	relative,
-	resolve,
-	sep,
-} from 'node:path';
+import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 
@@ -87,6 +78,8 @@ import {
 	isWhileStatement,
 	type Node,
 	NodeFlags,
+	type PropertyAccessExpression,
+	type SetAccessorDeclaration,
 	type SourceFile,
 	type StringLiteral,
 	SyntaxKind,
@@ -619,7 +612,7 @@ type RecordPlan = [
 	[string, string, Method | null][],
 	string,
 ];
-type ProjectionEdges = [string, string[]][];
+
 type DeclarationPlan =
 	| [string, string, null, null]
 	| [string, null, RecordPlan, null]
@@ -1331,11 +1324,7 @@ function typePrinter(
 		string,
 		{ tags: Map<string, string>; expression: string }
 	>();
-	const captures = new Map<string, Set<string>>();
-	const consumers = new Map<string, Set<string>>();
-	function edges(graph: Map<string, Set<string>>): ProjectionEdges {
-		return Array.from(graph, ([id, args]) => [id, [...args]]);
-	}
+	const projectedRecords = new Set<string>();
 	function transform(tags: Map<string, string>, expression: string) {
 		let symbol = tags.get(expression);
 		if (!symbol) {
@@ -3029,37 +3018,9 @@ function typePrinter(
 					record(id, templates, fields, parent);
 					return ref;
 				}
-				const extra = new Set<string>();
-				for (const text of [
-					parent,
-					...fields.flatMap(([, value, method]) => {
-						if (!method) return [value];
-						const [names, params, returns, receiver] = method;
-						return [...names, ...params, returns, receiver ?? ''];
-					}),
-				]) {
-					for (const arg of text.match(
-						/(?<![\p{ID_Continue}$\p{Join_Control}])__ccProjection\$\d+(?![\p{ID_Continue}$\p{Join_Control}:])/gu
-					) ?? [])
-						if (
-							generatedProjections.has(arg) &&
-							!templates.includes(arg)
-						)
-							extra.add(arg);
-					for (const [, child] of text.matchAll(
-						/!(__ccType\$\d+\$\d+)</g
-					)) {
-						const parents =
-							consumers.get(child!) ?? new Set<string>();
-						parents.add(id);
-						consumers.set(child!, parents);
-					}
-				}
-				captures.set(id, extra);
+				projectedRecords.add(id);
 				pending.push(() => record(id, templates, fields, parent));
-				return extra.size
-					? '!' + id + '<' + [...templates, ...extra].join(', ') + '>'
-					: ref;
+				return ref;
 			}
 			if (fields.length)
 				return (
@@ -4035,8 +3996,8 @@ function typePrinter(
 			for (const build of pending) build();
 			return {
 				declarations: [...declarations.values()],
-				captures: edges(captures),
-				consumers: edges(consumers),
+				records: [...projectedRecords],
+				projections: [...generatedProjections.keys()],
 			};
 		},
 	};
@@ -4513,7 +4474,7 @@ function identifyField(
 // Replace the original name first so the edit cannot cut into the comment.
 // Keep one process per checker session. A request finishes before the next
 // source is visited, including during speculative layout validation.
-function nativeEmitter() {
+function nativeEmitter(directory: string, remix: boolean) {
 	function spans(edits: Edit[]) {
 		return edits.map(([start, end, text]) => [start, end, text.length]);
 	}
@@ -4525,7 +4486,9 @@ function nativeEmitter() {
 			import.meta.url
 		)
 	);
-	const child = spawn(executable, [], { stdio: ['pipe', 'pipe', 'inherit'] });
+	const child = spawn(executable, [directory, remix ? 'remix' : 'npm'], {
+		stdio: ['pipe', 'pipe', 'inherit'],
+	});
 	const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
 	const responses = lines[Symbol.asyncIterator]();
 	let failure: Error | undefined;
@@ -4566,7 +4529,9 @@ function nativeEmitter() {
 					])) as number)
 				: offset;
 		},
-		async originalMap(
+		async writeModule(
+			sourceName: string,
+			name: string,
 			map: string,
 			source: SourceFile,
 			transformed: SourceFile,
@@ -4575,40 +4540,49 @@ function nativeEmitter() {
 			fields?: Map<number, { name: string; type: string }>
 		) {
 			const input = JSON.parse(map) as { mappings: string };
-			const [code, mappings] = (await request('map ', [
-				input.mappings,
-				source.text,
-				transformed.text,
-				spans(edits),
-				js,
-				fields
-					? Array.from(fields, ([offset, { name, type }]) => [
-							offset,
-							name,
-							type,
-						])
-					: [],
-			])) as [string, string];
-			return {
-				code,
-				map: JSON.stringify({
-					version: 3,
-					sources: mappings ? [basename(source.fileName)] : [],
-					names: [],
-					mappings,
-					sourcesContent: mappings ? [source.text] : [],
-				}),
-			};
+			await request('module ', [
+				source.fileName,
+				sourceName,
+				name,
+				[
+					input.mappings,
+					source.text,
+					transformed.text,
+					spans(edits),
+					js,
+					fields
+						? Array.from(fields, ([offset, { name, type }]) => [
+								offset,
+								name,
+								type,
+							])
+						: [],
+				],
+			]);
+		},
+		async manifest(
+			properties: string[],
+			slots: string[],
+			spellings: [string, string][],
+			privateNames?: string[]
+		) {
+			// JSON string escaping preserves lone surrogates in property names.
+			await request('manifest ', [
+				JSON.stringify(properties),
+				JSON.stringify(slots),
+				JSON.stringify(Object.fromEntries(spellings)),
+				JSON.stringify(privateNames),
+			]);
 		},
 		async calls(edges: Dependency[]) {
 			return (await request('calls ', edges)) as number[];
 		},
 		async emit(
-			source: string,
+			source: SourceFile,
 			edits: Edit[],
 			plan: ReturnType<ReturnType<typeof typePrinter>['finish']> = {
-				captures: [],
-				consumers: [],
+				records: [],
+				projections: [],
 				declarations: [],
 			},
 			docs: Map<Edit, Doc> = new Map(),
@@ -4625,20 +4599,23 @@ function nativeEmitter() {
 				const doc = docs.get(edit);
 				if (doc) signatures.push([index, doc]);
 			}
-			const [text, changes, definitions, types] = (await request('', [
-				source,
-				edits,
-				plan.captures,
-				plan.consumers,
-				plan.declarations,
-				signatures,
-				casts,
-				fields,
-			])) as [string, Edit[], [string, string][], string[]];
+			const [text, changes, types] = (await request('', [
+				source.fileName,
+				[
+					source.text,
+					edits,
+					plan.records,
+					plan.projections,
+					plan.declarations,
+					signatures,
+					casts,
+					fields,
+				],
+			])) as [string, Edit[], string[]];
 			return {
 				text,
 				edits: changes,
-				declarations: Object.fromEntries(definitions),
+
 				types,
 			};
 		},
@@ -4667,7 +4644,7 @@ async function validationLayer(
 	}
 	const layer: [string, string][] = [];
 	for (const [source, edits] of byFile) {
-		const output = await native.emit(source.text, edits);
+		const output = await native.emit(source, edits);
 		byFile.set(source, output.edits);
 		layer.push([source.fileName, output.text]);
 	}
@@ -5024,6 +5001,38 @@ async function annotate(
 	const tupleRests = new Map<number, string>();
 	const tupleNames = new Set<string>();
 	const positions = new Map<number, RecordLayout | undefined>();
+	// In an inherited ambient record, Closure interprets a method returning
+	// this as the declaring base. Keep its parameter checks and recover
+	// the instantiated subtype only on the completed call.
+	function inheritedThis(expr: Expression, signatures: readonly Signature[]) {
+		if (
+			signatures.length !== 1 ||
+			!(
+				isPropertyAccessExpression(expr) ||
+				isElementAccessExpression(expr)
+			)
+		)
+			return false;
+		const sig = signatures[0]!;
+		const decl = sig.declaration?.resolve();
+		if (
+			!decl ||
+			!isMethodSignatureDeclaration(decl) ||
+			decl.type?.kind !== SyntaxKind.ThisType ||
+			!decl.getSourceFile().isDeclarationFile
+		)
+			return false;
+		const result = checker.getReturnTypeOfSignature(sig);
+		const owner = result.getSymbol()?.declarations?.[0]?.resolve();
+		return (
+			!!owner &&
+			owner !== decl.parent &&
+			isInterfaceDeclaration(owner) &&
+			!!owner.heritageClauses?.length &&
+			owner.getSourceFile().isDeclarationFile &&
+			!libraryName(result)
+		);
+	}
 	// A homomorphic map over a generic array has structural members until
 	// TS instantiates it as an array or tuple. Closure cannot apply that
 	// transformation to a nested type argument at a method call.
@@ -5057,6 +5066,35 @@ async function annotate(
 						checker.isArrayType(arg) ||
 						(arg.isMappedType() && checker.isArrayLikeType(arg)))
 			);
+	}
+	// An inherited property declared as T[K] can retain just its constraint.
+	// Carry the specialized type to the property read, never to an assignment.
+	function projectedRead(node: Node) {
+		const key = isPropertyAccessExpression(node)
+			? node.name
+			: isElementAccessExpression(node) &&
+					isStringLiteral(node.argumentExpression)
+				? node.argumentExpression
+				: undefined;
+		if (!key) return false;
+		const parent = node.parent;
+		if (
+			!valueRead(node) &&
+			!(
+				(isPropertyAccessExpression(parent) ||
+					isElementAccessExpression(parent)) &&
+				parent.expression === node
+			)
+		)
+			return false;
+		return checker.getSymbolAtLocation(key)?.declarations?.some(ref => {
+			const field = ref.resolve();
+			return (
+				field &&
+				isPropertySignatureDeclaration(field) &&
+				field.type?.kind === SyntaxKind.IndexedAccessType
+			);
+		});
 	}
 	// TS can widen a projection through explicit type arguments, a
 	// wider local binding or an instantiation expression. Closure infers
@@ -5303,8 +5341,10 @@ async function annotate(
 		if (root.id === narrowed.id) return;
 		for (const { field } of path.fields) {
 			if (!('call' in field)) continue;
-			for (const arg of field.call.arguments)
-				if (
+			const args = Array.from(field.call.arguments);
+			for (const arg of args)
+				if (isCallExpression(arg)) args.push(...arg.arguments);
+				else if (
 					isIdentifier(arg) &&
 					arg.text === receiver.text &&
 					!typedReads.has(arg) &&
@@ -5759,22 +5799,22 @@ async function annotate(
 		)
 			return;
 		const key = checker.getTypeAtLocation(statement.argumentExpression);
-		if (
-			!key.isStringLiteralType() ||
-			/^[\p{ID_Start}$_][\p{ID_Continue}$\p{Join_Control}]*$/u.test(
-				key.value
-			)
-		)
-			return;
+		const keys = key.isUnionType() ? key.getTypes() : [key];
+		if (!keys.every(k => k.isStringLiteralType())) return;
 		const input = checker.getTypeAtLocation(statement.expression);
 		const record = checker.getNonNullableType(input);
-		// Tuple indices have their own rules for rest positions and unions.
+		// Use the existing positional receiver for quoted array indices.
+		// Closure rejects string keys on arrays, even for a homogeneous
+		// tuple or a numeric library index such as Uint8Array.
+		const parts = record.isUnionType() ? record.getTypes() : [record];
 		if (
-			(record.isUnionType() ? record.getTypes() : [record]).some(
-				t => t.isTupleType() || checker.isArrayType(t)
-			) ||
-			!checker.getPropertyOfType(record, key.value)
+			key.isStringLiteralType() &&
+			/^(0|[1-9][0-9]*)$/.test(key.value) &&
+			parts.every(t => t.isObjectType()) &&
+			checker.getIndexTypeOfType(record, IndexKind.Number)
 		)
+			return true;
+		if (!keys.every(k => checker.getPropertyOfType(record, k.value)))
 			return;
 		const base = emittedExpression(
 			optionalPath?.expression ?? statement.expression
@@ -5785,11 +5825,64 @@ async function annotate(
 			!canCast(statement, true)
 		)
 			return;
-		const value = print(
-			checker.getTypeAtLocation(statement),
-			templates,
-			records?.fields(statement)
-		);
+		// The unspecialized constraint of a keyed method can widen a
+		// callback input to every possible field. Use this invocation's
+		// resolved signature, leaving the method attached to its receiver.
+		const call = statement.parent;
+		const member = checker.getTypeAtLocation(statement);
+		let value: string | undefined;
+		if (isCallExpression(call) && call.expression === statement) {
+			const signatures = checker.getSignaturesOfType(
+				checker.getNonNullableType(member),
+				SignatureKind.Call
+			);
+			if (
+				signatures.length === 1 &&
+				!(call.flags & NodeFlags.OptionalChain) &&
+				primitiveInstance(checker, call, signatures[0]!)
+			)
+				return;
+			if (
+				signatures.length > 1 ||
+				signatures.some(sig => sig.getTypeParameters().length)
+			) {
+				value = pathCall(
+					call,
+					templates,
+					print(
+						checker.getTypeAtLocation(call),
+						templates,
+						records?.fields(call)
+					)
+				);
+				if (value && call.questionDotToken && member.isUnionType())
+					value =
+						'(' +
+						[
+							value,
+							...member
+								.getTypes()
+								.filter(t => t.flags & TypeFlags.Nullable)
+								.map(t => print(t, templates)),
+						].join('|') +
+						')';
+			}
+		}
+		if (!value) {
+			value = print(member, templates, records?.fields(statement));
+			// An extracted generic method can be instantiated at several
+			// keys. A monomorphic view would forbid valid narrower callbacks.
+			if (
+				!value.startsWith('typeof ') &&
+				checker
+					.getSignaturesOfType(
+						checker.getNonNullableType(member),
+						SignatureKind.Call
+					)
+					.some(sig => sig.getTypeParameters().length)
+			)
+				return;
+		}
 		if (value === '?') return;
 		const view = receiverView(
 			optionalPath,
@@ -5804,8 +5897,104 @@ async function annotate(
 		if (!view) return;
 		edits.push(...castAt(start, base.end, view));
 		typedReads.add(statement);
-		if (optionalPath && isIdentifier(base))
-			narrowArguments(optionalPath, base, templates);
+		if (isIdentifier(base) && statement.flags & NodeFlags.OptionalChain) {
+			// Include calls *after* the lookup: x?.["f"](x) narrows the
+			// argument even when there was no optional receiver prefix.
+			let end: Node = statement;
+			while (
+				end.parent.flags & NodeFlags.OptionalChain &&
+				(isCallExpression(end.parent) ||
+					isPropertyAccessExpression(end.parent) ||
+					isElementAccessExpression(end.parent)) &&
+				end.parent.expression === end
+			)
+				end = end.parent;
+			const path =
+				end === statement ? optionalPath : optionalTuplePath(end);
+			if (path) narrowArguments(path, base, templates);
+		}
+	}
+	function growingCallable(type: Type) {
+		const calls = checker.getSignaturesOfType(type, SignatureKind.Call);
+		return (
+			calls.some(growingCall) ||
+			(calls.length > 0 && !!expandingRecord(type, checker, true))
+		);
+	}
+	// Closure takes the type of both accessors from the first declaration.
+	// Keep the getter annotation. Restore the setter parameter only at its
+	// reads, via the union of both legal types for disjoint or narrowed uses.
+	function setterReads(
+		setter: SetAccessorDeclaration,
+		param: Identifier,
+		input: Type,
+		write: string,
+		templates: readonly string[],
+		row: RecordLayout | undefined
+	) {
+		const prop = checker.getSymbolAtLocation(setter.name);
+		if (
+			templates.length ||
+			!setter.body ||
+			!prop ||
+			!(prop.flags & SymbolFlags.GetAccessor) ||
+			write === '?' ||
+			!prop.declarations?.some(d => {
+				const getter = d.resolve();
+				return (
+					getter &&
+					isGetAccessorDeclaration(getter) &&
+					getter.parent === setter.parent &&
+					getter.pos < setter.pos
+				);
+			})
+		)
+			return false;
+		const output = checker.getTypeOfSymbol(prop);
+		if (output.id === input.id) return false;
+		const read = print(output, templates);
+		if (read === '?') return false;
+		const pending: Edit[] = [];
+		const nodes: Node[] = [setter.body];
+		for (const node of nodes) {
+			node.forEachChild(child => {
+				nodes.push(child);
+			});
+			if (!isIdentifier(node) || node.text !== param.text) continue;
+			if (
+				(!tupleRead(node) &&
+					node.parent.kind !== SyntaxKind.TypeOfExpression) ||
+				!canCast(node, true)
+			)
+				return false;
+			const start = node.getStart(source);
+			if (edits.some(([a, b]) => a < node.end && start < b)) return false;
+			if (
+				checker.getSymbolAtLocation(node)?.id !==
+				checker.getSymbolAtLocation(param)?.id
+			)
+				return false;
+			const actual = checker.getTypeAtLocation(node);
+			const type = print(actual, templates, row);
+			if (type === '?') return false;
+			if (!checker.isTypeAssignableTo(output, actual))
+				pending.push(
+					...castAt(start, node.end, '(' + read + '|' + write + ')')
+				);
+			pending.push(...castAt(start, node.end, type));
+		}
+		edits.push(...pending);
+		return true;
+	}
+	function asymmetricWrite(access: PropertyAccessExpression) {
+		const prop = checker.getSymbolAtLocation(access.name);
+		return (
+			prop &&
+			prop.flags & SymbolFlags.SetAccessor &&
+			prop.flags & SymbolFlags.GetAccessor &&
+			checker.getTypeOfSymbol(prop).id !==
+				checker.getTypeAtLocation(access).id
+		);
 	}
 	function visit(statement: Node): void {
 		if (
@@ -5998,6 +6187,19 @@ async function annotate(
 					templates,
 					row
 				);
+				if (
+					isSetAccessorDeclaration(statement) &&
+					isIdentifier(parameter.name) &&
+					setterReads(
+						statement,
+						parameter.name,
+						sourceType,
+						type,
+						templates,
+						row
+					)
+				)
+					continue;
 				if (
 					!parameter.dotDotDotToken &&
 					sourceType.isTupleType() &&
@@ -6232,6 +6434,43 @@ async function annotate(
 				}
 			}
 		}
+		// An extracted method sees the subtype from its original receiver,
+		// even when later invoked through Function.call/apply/bind.
+		if (
+			isPropertyAccessExpression(statement) &&
+			isIdentifier(statement.name) &&
+			!(
+				statement.flags & NodeFlags.OptionalChain &&
+				statement.parent.flags & NodeFlags.OptionalChain
+			) &&
+			(valueRead(statement) ||
+				(isPropertyAccessExpression(statement.parent) &&
+					statement.parent.expression === statement &&
+					['call', 'apply', 'bind'].includes(
+						statement.parent.name.text
+					)))
+		) {
+			const type = checker.getTypeAtLocation(statement);
+			if ((type.getSymbol()?.flags ?? 0) & SymbolFlags.Method) {
+				const sigs = checker.getSignaturesOfType(
+					type,
+					SignatureKind.Call
+				);
+				if (inheritedThis(statement, sigs)) {
+					// An inline function cannot bind a method-local template. Keep
+					// its original declaration unless we can print a named signature.
+					if (
+						!sigs[0]!.getTypeParameters().length ||
+						print(
+							type,
+							templates,
+							records?.fields(statement)
+						).startsWith('typeof ')
+					)
+						castGuard(statement, type, statement, templates);
+				}
+			}
+		}
 		// A callable's signature does not declare its properties. For
 		// indexed reads and members after ?.(), project the whole path
 		// onto the root so the call keeps its receiver and short-circuit.
@@ -6250,12 +6489,7 @@ async function annotate(
 				: isIdentifier(statement.name)
 					? { name: statement.name }
 					: undefined;
-			if (
-				field &&
-				checker
-					.getSignaturesOfType(type, SignatureKind.Call)
-					.some(growingCall)
-			) {
+			if (field && growingCallable(type)) {
 				const path = optionalTuplePath(base);
 				if (path && canCast(statement, true)) {
 					path.fields.unshift({
@@ -6306,13 +6540,12 @@ async function annotate(
 			if (guarded(receiver, input, statement.name.text)) {
 				castGuard(receiver, input, statement, templates);
 			} else if (
-				members.some(
-					t =>
-						t.isObjectType() &&
-						checker
-							.getSignaturesOfType(t, SignatureKind.Call)
-							.some(growingCall)
-				) ||
+				(isBinaryExpression(statement.parent) &&
+					statement.parent.left === statement &&
+					statement.parent.operatorToken.kind ===
+						SyntaxKind.EqualsToken &&
+					asymmetricWrite(statement)) ||
+				members.some(t => t.isObjectType() && growingCallable(t)) ||
 				members.some(
 					t =>
 						t.isObjectType() &&
@@ -6364,12 +6597,14 @@ async function annotate(
 			statement.expression.flags & NodeFlags.OptionalChain
 				? optionalTuplePath(statement.expression)
 				: undefined;
-		if (isElementAccessExpression(statement))
+		const quotedPosition =
+			isElementAccessExpression(statement) &&
 			quotedAccess(statement, optionalPath, templates);
 
 		if (
 			isElementAccessExpression(statement) &&
-			(optionalPath ||
+			(quotedPosition ||
+				optionalPath ||
 				statement.questionDotToken ||
 				isNumericLiteral(statement.argumentExpression) ||
 				isStringLiteral(statement.argumentExpression) ||
@@ -6439,6 +6674,7 @@ async function annotate(
 				isIdentifier(receiver) &&
 				tupleRests.has(checker.getSymbolAtLocation(receiver)?.id ?? -1);
 			if (
+				quotedPosition ||
 				literalArray ||
 				(!restBinding &&
 					(variants ||
@@ -6497,7 +6733,10 @@ async function annotate(
 						templates,
 						records?.fields(statement)
 					);
-					if (type !== '?' && canCast(statement, true)) {
+					if (
+						(type !== '?' || quotedPosition) &&
+						canCast(statement, true)
+					) {
 						// Closure requires numeric array keys even for a quoted
 						// position. IObject types the same access with its string key.
 						const indexType =
@@ -6708,14 +6947,23 @@ async function annotate(
 			);
 			// Specialize the entire invocation, keeping the receiver and any
 			// optional links intact even if the two possible returns are disjoint.
-			const grows = signatures.some(growingCall);
+			const fluent = inheritedThis(expr, signatures);
+			const specializePath =
+				signatures.some(growingCall) ||
+				!!(
+					fluent &&
+					statement.flags & NodeFlags.OptionalChain &&
+					statement.parent.flags & NodeFlags.OptionalChain
+				);
+			const mapped =
+				!statement.arguments.length &&
+				(isPropertyAccessExpression(expr) ||
+					isElementAccessExpression(expr)) &&
+				mappedArrayResult(signatures);
 			if (
 				indexedReturn(signatures) ||
-				(!statement.arguments.length &&
-					(isPropertyAccessExpression(expr) ||
-						isElementAccessExpression(expr)) &&
-					mappedArrayResult(signatures)) ||
-				grows ||
+				mapped ||
+				specializePath ||
 				(fixedMembers.size &&
 					signatures.length === 1 &&
 					fixedMembers.has(
@@ -6733,10 +6981,12 @@ async function annotate(
 					const parent = statement.parent;
 					let result: string;
 					if (
-						grows &&
-						((statement.flags & NodeFlags.OptionalChain &&
-							isPropertyAccessExpression(parent)) ||
+						(isPropertyAccessExpression(parent) ||
 							isElementAccessExpression(parent)) &&
+						((specializePath &&
+							(statement.flags & NodeFlags.OptionalChain ||
+								isElementAccessExpression(parent))) ||
+							(mapped && projectedRead(parent))) &&
 						parent.expression === statement
 					) {
 						const member = print(
@@ -6949,13 +7199,18 @@ async function annotate(
 				)
 					invocation = edit;
 			}
+
 			const castResult =
+				fluent ||
 				omitted ||
 				castInstanceResult ||
 				invocation ||
 				narrowed ||
 				resolvedMember(statement, signatures);
-			if ((castResult || callback) && canCast(statement, narrowed)) {
+			if (
+				(castResult || callback) &&
+				canCast(statement, narrowed || fluent)
+			) {
 				const start = statement.getStart(source),
 					end = statement.end;
 				if (
@@ -6982,6 +7237,7 @@ async function annotate(
 						// Group the whole cast before ?. so Closure attaches its
 						// JSDoc to the call rather than the optional chain.
 						const group =
+							fluent ||
 							narrowed ||
 							statement.parent.flags & NodeFlags.OptionalChain;
 						edits.push(
@@ -7042,7 +7298,7 @@ async function annotate(
 	const plan = finish();
 	const propertiesToType = [...fields.values()];
 	const output = await native.emit(
-		source.text,
+		source,
 		edits,
 		plan,
 		docs,
@@ -7134,7 +7390,7 @@ export async function compile(
 	const remix = mode === 'remix';
 	const privateNames = remix ? new Set<string>() : undefined;
 	const api = new API();
-	const native = nativeEmitter();
+	const native = nativeEmitter(directory, remix);
 	try {
 		const parsed = api.parseJsonConfigFileContent(
 			{
@@ -7293,12 +7549,12 @@ export async function compile(
 						blocked: new Set<string>(),
 					}
 				: undefined;
-		const definitions: Record<string, string> = {};
+
 		const propertyTypes = new Map<
 			string,
 			Awaited<ReturnType<typeof annotate>>['fields']
 		>();
-		const append = new Map<string, string>();
+
 		let moduleId = 0;
 		const callSources = [...sources];
 		for (const file of program.getSourceFileNames()) {
@@ -7311,7 +7567,7 @@ export async function compile(
 		const registry = typeRegistry(calls);
 		for (const source of sources) {
 			const file = source.fileName;
-			const { text, fields, edits, declarations } = await annotate(
+			const { text, fields, edits } = await annotate(
 				native,
 				moduleId++,
 				remix ? registry : typeRegistry(calls),
@@ -7325,17 +7581,6 @@ export async function compile(
 				boundary
 			);
 			if (fields.size) propertyTypes.set(file, fields);
-			// Type-only declarations are compiler inputs. Keep them out of the TS
-			// program and out of Rolldown's runtime graph, where they would be shaken
-			// away before Closure can resolve the references in JSDoc.
-			if (Object.keys(declarations).length) {
-				if (remix) Object.assign(definitions, declarations);
-				else
-					append.set(
-						file,
-						'\n' + Object.values(declarations).join('\n') + '\n'
-					);
-			}
 			if (!edits.length) continue;
 			layer.set(file, text);
 			changes.set(file, edits);
@@ -7366,8 +7611,7 @@ export async function compile(
 		// Keep a single checker for cross-file types, but never collect the
 		// entire program's JS, raw maps and base64 copies in the same heap.
 		const root = dirname(resolve(config));
-		mkdirSync(directory, { recursive: true });
-		const modules: Record<string, string> = {};
+
 		for (const batch of emitBatches(sources)) {
 			const emitted = output.getJavaScriptEmit(batch);
 			check(emitted.diagnostics, output);
@@ -7379,7 +7623,7 @@ export async function compile(
 				if (source.startsWith('..' + sep) || isAbsolute(source))
 					throw new Error('Source outside project: ' + file);
 				const name = source.replace(/\.tsx?$/, '.js');
-				const dest = join(directory, 'modules', name);
+
 				const original = program.getSourceFile(file);
 				const updated = output.getSourceFile(file);
 				const map = emitted.outputFiles.get(
@@ -7387,10 +7631,12 @@ export async function compile(
 				);
 				if (!original || !updated || !map)
 					throw new Error('Missing emit for ' + source);
-				mkdirSync(dirname(dest), { recursive: true });
+
 				// Maps travel separately to Closure. Consumers load JS under
 				// the original TS path and cannot resolve a relative map URL.
-				const result = await native.originalMap(
+				await native.writeModule(
+					source,
+					name,
 					map.text,
 					original,
 					updated,
@@ -7398,31 +7644,16 @@ export async function compile(
 					js.text,
 					propertyTypes.get(file)
 				);
-				writeFileSync(
-					dest,
-					result.code.replace(/\/\/# sourceMappingURL=[^\n]*$/, '') +
-						(append.get(file) ?? '')
-				);
-				writeFileSync(dest + '.map', result.map);
-				modules[source] = name;
 			}
 		}
-		writeFileSync(
-			join(directory, 'manifest.json'),
-			JSON.stringify({
-				modules,
-				definitions,
-				properties: [...(properties ?? [])],
-				slots: [...slots],
-				spellings: Object.fromEntries(
-					[...identities]
-						.filter(([, slot]) => slots.has(slot))
-						.map(([key, slot]) => [slot, key])
-				),
-				privateNames:
-					privateNames &&
-					[...privateNames].filter(name => !properties?.has(name)),
-			})
+		await native.manifest(
+			[...(properties ?? [])],
+			[...slots],
+			[...identities]
+				.filter(([, slot]) => slots.has(slot))
+				.map(([key, slot]) => [slot, key]),
+			privateNames &&
+				[...privateNames].filter(name => !properties?.has(name))
 		);
 	} finally {
 		api.close();

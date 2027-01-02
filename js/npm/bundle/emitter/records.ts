@@ -10,6 +10,7 @@ import {
 	isBindingElement,
 	isBlock,
 	isCallExpression,
+	isCallSignatureDeclaration,
 	isClassDeclaration,
 	isClassExpression,
 	isComputedPropertyName,
@@ -242,10 +243,12 @@ function recordArguments(type: Type, checker: Checker) {
 		? checker.getTypeArguments(type)
 		: type.getAliasTypeArguments();
 }
-type RecordLink = { from: number; grows: boolean };
+type RecordLink =
+	| { from: number; grows: boolean }
+	| { from: undefined; grows: false; constant: number };
 // Each branch can rearrange arguments or add arrays or fixed rows.
 // Prove this on the declaration before substituting concrete inputs.
-function recordBranches(type: Type, checker: Checker) {
+function recordBranches(type: Type, checker: Checker, callableFields: boolean) {
 	if (!type.isObjectType() && !type.isIntersectionType()) return;
 	const target = type.isTypeReference() ? type.getTarget() : undefined;
 	if (
@@ -313,8 +316,9 @@ function recordBranches(type: Type, checker: Checker) {
 		!shape ||
 		!shape.members.every(
 			field =>
-				isPropertySignatureDeclaration(field) ||
+				(callableFields && isCallSignatureDeclaration(field)) ||
 				isMethodSignatureDeclaration(field) ||
+				isPropertySignatureDeclaration(field) ||
 				isIndexSignatureDeclaration(field)
 		)
 	)
@@ -349,12 +353,18 @@ function recordBranches(type: Type, checker: Checker) {
 	);
 	const edges: { next: Type; id: number; links: RecordLink[] }[] = [];
 	for (const field of shape.members) {
-		if (isMethodSignatureDeclaration(field)) {
+		if (
+			isMethodSignatureDeclaration(field) ||
+			isCallSignatureDeclaration(field)
+		) {
 			if (!field.type) return;
 			const result = checker.getTypeAtLocation(field.type);
 			// Symbols can carry an iterator protocol that yields only
 			// already-protected payloads, their keys or their values.
-			if (isComputedPropertyName(field.name)) {
+			if (
+				isMethodSignatureDeclaration(field) &&
+				isComputedPropertyName(field.name)
+			) {
 				if (
 					field.parameters.length ||
 					field.typeParameters?.length ||
@@ -394,7 +404,11 @@ function recordBranches(type: Type, checker: Checker) {
 			}
 			// An unconstrained method-local argument or a payload key
 			// introduces no additional declared record slots.
-			if (!isIdentifier(field.name)) return;
+			if (
+				isMethodSignatureDeclaration(field) &&
+				!isIdentifier(field.name)
+			)
+				return;
 			const local = new Set<number>();
 			for (const p of field.typeParameters ?? []) {
 				if (
@@ -431,12 +445,33 @@ function recordBranches(type: Type, checker: Checker) {
 					continue;
 				}
 				if (
+					isCallSignatureDeclaration(field) &&
+					!(arg.flags & TypeFlags.Primitive) &&
+					!local.has(arg.id) &&
+					(link(arg) ||
+						shape.members.some(
+							member =>
+								isPropertySignatureDeclaration(member) &&
+								member.type &&
+								checker.getTypeAtLocation(member.type).id ===
+									arg.id
+						))
+				) {
+					// A wrapper or a recursive field may introduce its own
+					// property names in addition to the input payload.
+					methodInputs = true;
+					continue;
+				}
+				if (
 					!(arg.flags & (TypeFlags.Primitive | TypeFlags.Void)) &&
 					!local.has(arg.id) &&
 					!key(arg)
 				)
 					return;
 			}
+			// Typed field protection follows a callable's declared inputs and
+			// its properties. Written call returns have a separate graph.
+			if (isCallSignatureDeclaration(field)) continue;
 			// map<U>(f:(x:T)=>U): Chain<U> reuses the same row.
 			// Substitution may only forward an owner or method parameter.
 			if (resultPart(result, local)) continue;
@@ -490,6 +525,16 @@ function recordBranches(type: Type, checker: Checker) {
 			if (id === undefined) return;
 			const links: RecordLink[] = [];
 			for (const arg of recordArguments(member, checker)) {
+				// A fixed scalar adds no record fields and does not carry a
+				// parameter to the next row. Check its identity after substitution.
+				if (callableFields && arg.flags & TypeFlags.Primitive) {
+					links.push({
+						from: undefined,
+						grows: false,
+						constant: arg.id,
+					});
+					continue;
+				}
 				const dep = link(arg);
 				if (!dep) return;
 				links.push(dep);
@@ -500,9 +545,11 @@ function recordBranches(type: Type, checker: Checker) {
 				const args = recordArguments(t, checker);
 				return (
 					args.length === links.length &&
-					links.every(
-						({ from, grows }, i) =>
-							(args[i]!.id !== payloads[from]!.id) === grows
+					links.every((link, i) =>
+						link.from === undefined
+							? args[i]!.id === link.constant
+							: (args[i]!.id !== payloads[link.from]!.id) ===
+								link.grows
 					)
 				);
 			});
@@ -517,21 +564,28 @@ function recordBranches(type: Type, checker: Checker) {
 // Inspect each declaration once. Every reachable record has the same
 // field names on subsequent visits, but each growing edge can introduce
 // its own payload fields, including two branches to the same declaration.
-export function expandingRecord(type: Type, checker: Checker) {
-	const root = recordBranches(type, checker);
+export function expandingRecord(
+	type: Type,
+	checker: Checker,
+	callableFields = false
+) {
+	const root = recordBranches(type, checker, callableFields);
 	if (!root?.edges.length) return;
 	const records = [type],
 		payloads = [...root.payloads];
 	let methodInputs = root.methodInputs;
 	const graph = new Map([[root.id, root.edges]]);
 	const origins = new Map<RecordLink, number>();
+	let fixed = false;
 	for (const edges of graph.values()) {
 		for (const { id, next, links } of edges) {
 			const args = recordArguments(next, checker);
-			for (const [i, link] of links.entries())
+			for (const [i, link] of links.entries()) {
 				if (link.grows) payloads.push(args[i]!);
+				else if (link.from === undefined) fixed = true;
+			}
 			if (graph.has(id)) continue;
-			const child = recordBranches(next, checker);
+			const child = recordBranches(next, checker, callableFields);
 			if (!child) {
 				// A sibling such as Values<T> beside Loop<T, U[]> can
 				// contain methods or computed members. Protect it once
@@ -570,7 +624,11 @@ export function expandingRecord(type: Type, checker: Checker) {
 					const growth = grew || link.grows;
 					if (growth && edge.id === root.id && start === to) {
 						if (!origins.size)
-							return { records, payloads, methodInputs };
+							return {
+								records,
+								payloads,
+								methodInputs,
+							};
 						expanding = true;
 					}
 					queue.push({ id: edge.id, index: to, grew: growth });
@@ -578,7 +636,56 @@ export function expandingRecord(type: Type, checker: Checker) {
 			}
 		}
 	}
-	if (expanding) return { records, payloads, methodInputs };
+	if (!expanding) return;
+	if (fixed && origins.size) {
+		// A constant can change an opaque sibling's layout, for example
+		// F<T,U> -> F<T[],string> alongside a conditional Values<U>.
+		// Trace only positions that feed an opaque argument. They may be
+		// copied or replaced by fixed scalars, never grown on an inner edge.
+		const used = new Map<number, Set<number>>();
+		let changed = true;
+		while (changed) {
+			changed = false;
+			for (const [owner, edges] of graph)
+				for (const { id, links } of edges) {
+					for (const [i, link] of links.entries()) {
+						if (link.from === undefined) continue;
+						if (graph.has(id)) {
+							if (!used.get(id)?.has(i)) continue;
+							if (link.grows) return;
+						}
+						if (used.get(owner)?.has(link.from)) continue;
+						if (!used.has(owner)) used.set(owner, new Set());
+						used.get(owner)!.add(link.from);
+						changed = true;
+					}
+				}
+		}
+		// The key ranges over root arguments and written constants only.
+		const pending = [type],
+			visited = new Set<string>(),
+			included = new Set(payloads);
+		for (const row of pending) {
+			const id = recordSymbol(row)!.id;
+			const args = recordArguments(row, checker);
+			const key = [
+				id,
+				...Array.from(used.get(id) ?? [], i => args[i]!.id),
+			].join(':');
+			if (visited.has(key)) continue;
+			visited.add(key);
+			const branches = recordBranches(row, checker, callableFields);
+			if (!branches) return;
+			for (const edge of branches.edges) {
+				if (graph.has(edge.id)) pending.push(edge.next);
+				else if (!included.has(edge.next)) {
+					included.add(edge.next);
+					payloads.push(edge.next);
+				}
+			}
+		}
+	}
+	return { records, payloads, methodInputs };
 }
 
 // Each binding, formal parameter, return slot and allocation starts out
@@ -8865,6 +8972,20 @@ export function recordGraph(
 				);
 			}
 		}
+		// A computed key may resolve to a projected element without a
+		// separate allocation slot. The following field read still identifies
+		// its producer, including every other renamed field in the same row.
+		const readRows = new Map<Node, Group>();
+		for (const row of layouts.keys())
+			for (const key of row.reads) {
+				const access = key.parent;
+				if (
+					isPropertyAccessExpression(access) &&
+					access.name === key &&
+					isElementAccessExpression(access.expression)
+				)
+					readRows.set(access.expression, row);
+			}
 		const resultNames = new Map<Group, Map<string, string>>();
 		const wrapperSlots = new Map<Node, Group>();
 		for (const [row, fn] of inactiveRows) {
@@ -9336,7 +9457,10 @@ export function recordGraph(
 					projection
 				),
 			fields: (node: Node) => {
-				const slot = wrapperSlots.get(node) ?? slots.get(node);
+				const slot =
+					wrapperSlots.get(node) ??
+					readRows.get(node) ??
+					slots.get(node);
 				if (!isParameterDeclaration(node)) return describe(slot);
 				const callback = functions.get(node);
 				if (!isObjectBindingPattern(node.name))

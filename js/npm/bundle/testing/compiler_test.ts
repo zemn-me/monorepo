@@ -7,8 +7,14 @@ import { test } from 'node:test';
 import { build } from 'esbuild';
 import { SourceMapConsumer } from 'source-map';
 
+import { isFunctionDeclaration } from 'typescript/ast';
+import { API } from 'typescript/sync';
+
 import { compile } from '#root/js/npm/bundle/emitter/compiler.js';
-import { linkedRecords } from '#root/js/npm/bundle/emitter/records.js';
+import {
+	expandingRecord,
+	linkedRecords,
+} from '#root/js/npm/bundle/emitter/records.js';
 
 const dir = mkdtempSync(
 	join(process.env.TEST_TMPDIR ?? tmpdir(), 'typed-emit-')
@@ -12572,6 +12578,39 @@ test('Closure types bind method templates alongside their record template', asyn
 	);
 });
 
+test('quoted numeric indices preserve array and tuple element types and evaluate once', async () => {
+	const file = join(dir, 'quoted_indices.ts');
+	writeFileSync(
+		file,
+		`
+ export function increment(xs:[number,number]){const k='0';xs[k]++;return xs['0'].toFixed()}
+ export function args(...row:[string,number]){row['0']='ok';return row['0']+row['1'].toFixed()}
+ export function read(xs:[number,string]|string[]){return xs['1'].toUpperCase()}
+ export function bytes(xs:Uint8Array){xs['0']++;return xs['0'].toFixed()}
+ export function lookup(xs?:number[]){
+  let count=0;
+  function key(){count++;return '0' as const}
+  return [xs?.[key()].toFixed(),count];
+ }
+ `
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/quoted_indices.js'), 'utf8');
+		assert.equal(js.match(/!IObject<string, number>/g)?.length, 5, js);
+		assert.equal(js.match(/!IObject<string, string>/g)?.length, 3, js);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.equal(mod.increment([2, 4]), '3');
+		assert.equal(mod.args('unused', 3), 'ok3');
+		assert.equal(mod.read([1, 'ok']), 'OK');
+		assert.equal(mod.bytes(new Uint8Array([255])), '0');
+		assert.deepEqual(mod.lookup(), [undefined, 0]);
+		assert.deepEqual(mod.lookup([2]), ['2', 1]);
+	}
+});
+
 test('quoted properties keep their types through calls, assignment and updates', async () => {
 	const file = join(dir, 'quoted-view.ts');
 	writeFileSync(
@@ -12722,6 +12761,118 @@ export function stable(f:Stable<number,string>){return f(1)}
 			'HI'
 		);
 		assert.deepEqual(calls, [1, [2], 1, [1, 'a']]);
+	}
+});
+
+test('fixed scalar slots preserve each opaque sibling on growing callable fields', () => {
+	const file = join(dir, 'opaque_sibling.ts');
+	writeFileSync(
+		file,
+		`
+ interface V<U>{value:U extends string?{label:string}:{count:number}}
+ interface F<T,U>{(input:T):U;child:F<T[],string>;side:V<U>}
+ export function inspect(f:F<number,boolean>){return f.side}
+ `
+	);
+	const api = new API();
+	try {
+		const parsed = api.parseJsonConfigFileContent(
+			{
+				files: [file],
+				compilerOptions: { types: [], strict: true, target: 'es2022' },
+			},
+			{ configDirectory: dir }
+		);
+		const snapshot = api.createSnapshot({
+			createPrograms: [
+				{
+					rootFiles: parsed.fileNames,
+					compilerOptions: parsed.options,
+				},
+			],
+		});
+		const [project] = snapshot.getProjects();
+		assert.ok(project);
+		const { program, checker } = project;
+		const fn = program
+			.getSourceFile(file)
+			?.statements.find(isFunctionDeclaration);
+		assert.ok(fn);
+		const row = checker.getTypeAtLocation(fn.parameters[0]!);
+		const growth = expandingRecord(row, checker, true);
+		assert.ok(growth);
+		const fields = new Set(
+			growth.payloads.flatMap(type => {
+				const value = checker.getTypeOfPropertyOfType(type, 'value');
+				return value
+					? checker
+							.getPropertiesOfType(value)
+							.map(field => field.name)
+					: [];
+			})
+		);
+		assert.deepEqual(fields, new Set(['count', 'label']));
+	} finally {
+		api.close();
+	}
+});
+
+test('recursive callable fields keep typed inputs and receivers through growing rows', async () => {
+	const file = join(dir, 'callable_rows.ts');
+	writeFileSync(
+		file,
+		`
+interface Leaf<T>{(value:T):T;child:Leaf<T[]>}
+export function read(f:Leaf<number>){return f.child([2])}
+export function deep(f?:Leaf<number>){return f?.child.child([[3]])}
+interface A<T>{(value:T):B<T[]>;child:B<T[]>;data:T}
+interface B<T>{(value:T):A<T>;child:A<T>;data:T}
+export function move(f:A<number>){return f.child([1]).child([[2]]).data}
+interface Link<T>{(next:Link<T[]>):number;child:Link<T[]>}
+export function link(f:Link<number>){return f(f.child)}
+interface Wrapped<T,U>{(input:{key:T}):U;child:Wrapped<T[],string>}
+export function wrapped(f:Wrapped<number,boolean>){return f.child({key:[2]})}
+interface Finite<T,U>{(arg:T):T;child:Finite<U[],U>}
+export function finite(f:Finite<number,string>){return f(7)}
+`
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/callable_rows.js'), 'utf8');
+		assert.ok(
+			js.includes('child: function(!Array<number>): !Array<number>'),
+			js
+		);
+		assert.ok(js.includes('data: !Array<!Array<number>>'), js);
+		assert.ok(
+			js.includes('child: function({key: !Array<number>}): string'),
+			js
+		);
+		assert.match(js, /function finite\(f\) \{ return f\(7\); \}/);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		const root = {
+			child(value: unknown) {
+				assert.equal(this, root);
+				return value;
+			},
+		};
+		assert.deepEqual(mod.read(root), [2]);
+		assert.equal(mod.deep(), undefined);
+		assert.deepEqual(mod.deep({ child: root }), [[3]]);
+		assert.deepEqual(
+			mod.move({ child: () => ({ child: () => ({ data: [[2]] }) }) }),
+			[[2]]
+		);
+		assert.equal(
+			mod.link(
+				Object.assign((child: () => number) => child(), {
+					child: () => 6,
+				})
+			),
+			6
+		);
 	}
 });
 
@@ -13606,6 +13757,180 @@ test('Closure types use instantiated member projections under containers', async
 	assert.doesNotMatch(js, /\?/);
 });
 
+test('inherited methods returning this retain the derived receiver', async () => {
+	writeFileSync(
+		join(dir, 'fluent.d.ts'),
+		`
+ export interface Base<T>{min(n:number, text?:T):this; plain(n:number):Base<T>}
+ export interface Child extends Base<string>{tag:number}
+ export interface Parent<T> extends Child{val:T}
+ `
+	);
+	const file = join(dir, 'derived.ts');
+	writeFileSync(
+		file,
+		`
+ import type {Child,Parent} from './fluent'
+ export function direct(x:Child){return x.min(2)}
+ export function read<T>(x:Parent<T>){return x.min(2).val}
+ export function opt(x?:Child){return x?.min(2).tag}
+ export function plain(x:Child){return x.plain(2)}
+ export function twice(x:Child){
+   let i=0
+   x.min(i++)
+   return x.min(i++).tag
+ }
+ `
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/derived.js'), 'utf8');
+		assert.match(
+			js,
+			/function direct\(x\).*@type \{!__ccType\$\d+\$\d+\} \*\/\(x\.min\(2\)\)/
+		);
+		assert.match(
+			js,
+			/function read\(x\).*@type \{!__ccType\$\d+\$\d+<T>\}.*\.val/
+		);
+		assert.match(
+			js,
+			/function opt\(x\).*min: function\(number,.*tag: .*number.*\?\.min\(2\)\.tag/
+		);
+		assert.match(js, /function plain\(x\).*return x\.plain\(2\)/);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		const seen: number[] = [];
+		const x = {
+			tag: 7,
+			val: 'ok',
+			min(n: number) {
+				assert.equal(this, x);
+				seen.push(n);
+				return this;
+			},
+		};
+		assert.equal(mod.direct(x), x);
+		assert.equal(mod.read(x), 'ok');
+		assert.equal(mod.opt(), undefined);
+		assert.equal(mod.opt(x), 7);
+		assert.equal(mod.twice(x), 7);
+		assert.deepEqual(seen, [2, 2, 2, 0, 1]);
+	}
+});
+
+test('extracting an inherited this method preserves generic receivers and argument types', async () => {
+	writeFileSync(
+		join(dir, 'fluent_method.d.ts'),
+		`
+ export interface Base {
+  min(n:number):this
+  keep<U>(v:U, read:(u:U)=>string):this
+ }
+ export interface Child<T> extends Base {val:T}
+ `
+	);
+	const file = join(dir, 'extracted_fluent.ts');
+	writeFileSync(
+		file,
+		`
+ import type {Child} from './fluent_method'
+ export function take(x:Child<string>){return x.min}
+ export function viaCall<T>(x:Child<T>){return x.min.call(x,2).val}
+ export function viaBind(x:Child<string>){return x.min.bind(x)(3).val}
+ export function viaApply(x:Child<string>){const f=x.min; return f.apply(x,[4]).val}
+ export function template(x:Child<string>){return x.keep}
+ export function open<T>(x:Child<T>){const f=x.keep;return f(1,n=>n.toString()).val}
+ `
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(
+			join(dir, 'modules/extracted_fluent.js'),
+			'utf8'
+		);
+		assert.match(js, /function take\(x\).*@type .*\(x\.min\)/);
+		assert.match(
+			js,
+			/function viaCall\(x\).*@type \{function\(number\): !__ccType\$\d+\$\d+<T>\} .*\.call\(x, 2\)/
+		);
+		assert.match(js, /function viaBind\(x\).*@type .*\.bind\(x\)/);
+		assert.match(
+			js,
+			/function template\(x\).*@type \{typeof __ccType\$\d+\$\d+\}/
+		);
+		assert.match(js, /function open\(x\).*const f = x\.keep;/);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		const seen: number[] = [];
+		const x = {
+			val: 'ok',
+			min(n: number) {
+				assert.equal(this, x);
+				seen.push(n);
+				return this;
+			},
+		};
+		assert.equal(mod.take(x), x.min);
+		assert.equal(mod.viaCall(x), 'ok');
+		assert.equal(mod.viaBind(x), 'ok');
+		assert.equal(mod.viaApply(x), 'ok');
+		assert.deepEqual(seen, [2, 3, 4]);
+	}
+});
+
+test('mapped method results retain inherited indexed properties through subsequent reads', async () => {
+	writeFileSync(
+		join(dir, 'mapped_source.d.ts'),
+		`
+ export interface Basic {kind:string}
+ export interface Base<T extends {def:Basic}> {def:T["def"]}
+ export interface Wrapped<P extends {def:Basic}> extends Base<P> {}
+ export interface Def<T extends readonly string[]> extends Basic {items:T}
+ export interface Source<T extends readonly string[]> extends Wrapped<{def:Def<T>}> {
+   partial():Source<{-readonly [K in keyof T]:T[K]}>
+ }
+ `
+	);
+	const file = join(dir, 'mapped_reader.ts');
+	writeFileSync(
+		file,
+		`
+ import type {Source} from './mapped_source'
+ export function get(x:Source<readonly string[]>){return x.partial().def.items[0]}
+ export function optional(x?:Source<readonly string[]>){return x?.partial().def.items[0]}
+ export function bracket(x:Source<readonly string[]>){return x.partial()['def'].items[0]}
+ `
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/mapped_reader.js'), 'utf8');
+		assert.match(
+			js,
+			/function get\(x\).*partial: function\(\): \{def: !__ccType\$\d+\$\d+<!Array<string>>/
+		);
+		assert.match(
+			js,
+			/function bracket\(x\).*partial: function\(\): !IObject<string, !__ccType\$\d+\$\d+<!Array<string>>>/
+		);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		const x = {
+			partial() {
+				assert.equal(this, x);
+				return { def: { items: ['a'] } };
+			},
+		};
+		assert.equal(mod.get(x), 'a');
+		assert.equal(mod.optional(), undefined);
+		assert.equal(mod.optional(x), 'a');
+		assert.equal(mod.bracket(x), 'a');
+	}
+});
+
 test('resolved methods preserve mapped array arguments inside generic results', async () => {
 	const file = join(dir, 'mapped_result.ts');
 	writeFileSync(
@@ -13722,6 +14047,81 @@ test('Closure types retain quoted record members without inventing symbol proper
 	assert.doesNotMatch(js, /__@key@/);
 });
 
+test('optional quoted calls preserve narrowing for receiver arguments', async () => {
+	const file = join(dir, 'optional_quoted.ts');
+	writeFileSync(
+		file,
+		`
+ interface Row { step(o:Row):Row; n:number }
+ export function check(o?:Row){return o?.['step'](o['step'](o)).n}
+ `
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(
+			join(dir, 'modules/optional_quoted.js'),
+			'utf8'
+		);
+		assert.match(
+			js,
+			/\['step'\]\(\(\s*\/\*\* @type \{(?:__ccType|\{step:)[^*]*\} \*\/\s*\(o\)/
+		);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		let calls = 0;
+		const row = {
+			n: 7,
+			step(o: unknown) {
+				assert.equal(this, o);
+				calls++;
+				return this;
+			},
+		};
+		assert.equal(mod.check(), undefined);
+		assert.equal(mod.check(row), 7);
+		assert.equal(calls, 2);
+	}
+});
+test('getter-first accessors keep separate read and write types', async () => {
+	const file = join(dir, 'setters.ts');
+	writeFileSync(
+		file,
+		`
+ class Row {
+  n=0
+  get x():number{return this.n}
+  set x(value:number|string){this.n=typeof value==='string'?value.length:value}
+  get y():number{return this.n}
+  set y(value:string){this.n=value.length}
+ }
+ export function check(){
+  const row=new Row();
+  row.x='abc';
+  const x=row.x;
+  row['x']=7;
+  const y=row['x'];
+  row.y='ab';
+  return [x,y,row.y];
+ }
+ `
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/setters.js'), 'utf8');
+		assert.match(
+			js,
+			/@type \{\{x: \((?:number\|string|string\|number)\)\}\}/
+		);
+		assert.match(js, /@type \{\{y: string\}\}/);
+		assert.match(js, /@type \{string\}[^;]*\.length/);
+		assert.doesNotMatch(js, /@param|@suppress/);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.deepEqual(mod.check(), [3, 7, 2]);
+	}
+});
 test('quoted record getters leave writes and method receivers on the data object', async () => {
 	const file = join(dir, 'quoted_slots.ts');
 	writeFileSync(
@@ -16324,7 +16724,12 @@ export function narrow(x:string|number){
 		assert.equal(mod.read(0), 'HELLO!');
 		assert.equal(mod.local(), 'WORLD');
 		assert.match(js, /!IObject<\(string\|number\), \{[^:]+: string\}>/);
-		assert.match(js, /rows\[0\]\.label = 42/);
+		// Only the selected row gets the setter's wider input type.
+		assert.match(
+			js,
+			/@type \{\{label: \(string\|number\)\}\} \*\/\(rows\[0\]\)\)\.label = 42/
+		);
+		assert.doesNotThrow(() => mod.write());
 		assert.equal(mod.guarded(0), 'OK');
 		assert.equal(mod.guarded('none'), '');
 		assert.equal(mod.narrow('yes'), 'YES');
@@ -18246,5 +18651,116 @@ export function independent(){const {choice}=wrap(1);return [choice(zero,double)
 			],
 			[2, 2, 2, undefined, undefined, [2, '1']]
 		);
+	}
+});
+
+test('quoted fields preserve finite key types, receiver identity and evaluation order', async () => {
+	const file = join(dir, 'quoted_keys.ts');
+	writeFileSync(
+		file,
+		`
+interface Entry { n:number; data:string; fn(this:Entry,x:number):number }
+export function invoke(r:Entry) {return r['fn'](r['n'])}
+export function update(r:Entry) {r['n']=5;return r.n}
+export function both(r:Entry, b:boolean){const field=b?'data':'n';return r[field]}
+export function read(r?:Entry) {let i=0; function key(){i++;return 'n' as const}return [r?.[key()],i]}
+`
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/quoted_keys.js'), 'utf8');
+		assert.match(
+			js,
+			/!IObject<string, function\(this:[^,]+,number\): number>/
+		);
+		assert.match(
+			js,
+			/!IObject<string, \((string\|number|number\|string)\)>/
+		);
+		assert.match(js, /!IObject<string, number>/);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		const entry = {
+			n: 4,
+			data: 'ok',
+			fn(x: number) {
+				assert.equal(this, entry);
+				return this.n + x;
+			},
+		};
+		assert.equal(mod.invoke(entry), 8);
+		assert.equal(mod.update(entry), 5);
+		assert.equal(mod.both(entry, true), 'ok');
+		assert.equal(mod.both(entry, false), 5);
+		assert.deepEqual(mod.read(), [undefined, 0]);
+		assert.deepEqual(mod.read(entry), [5, 1]);
+	}
+});
+
+test('computed tuple reads use the same field name in the cast and the access', async () => {
+	const file = join(dir, 'computed_tuple.ts');
+	writeFileSync(
+		file,
+		`
+ function pick<T extends readonly [{myField:number},{myField:number}]>(x:T,b:boolean){return x[b?'0':'1'].myField}
+ export function run(){return pick([{myField:3},{myField:4}],false)}
+ `
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/computed_tuple.js'), 'utf8');
+		assert.match(js, /IObject<string, \{([\w$]+): number\}>.*\]\..*?\1;/);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.equal(mod.run(), 4);
+	}
+});
+
+test('quoted generic methods specialize each keyed callback independently', async () => {
+	const file = join(dir, 'quoted_generic.ts');
+	writeFileSync(
+		file,
+		`
+ interface Store<T>{update<K extends keyof T>(key:K,fn:(v:T[K])=>T[K]):this}
+ type Fields={count:number,name:string};
+ export function run(s:Store<Fields>){
+   s['update']('count',x=>x+1)
+   const key='update'
+   s[key]('name',x=>x.trim())
+   const method=s[key]
+   method('count',x=>x+1)
+ }
+ `
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/quoted_generic.js'), 'utf8');
+		assert.match(
+			js,
+			/IObject<string, function\(string,function\(number\): number\)/
+		);
+		assert.match(
+			js,
+			/IObject<string, function\(string,function\(string\): string\)/
+		);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		const data: { count: number; name: string } = {
+			count: 0,
+			name: ' ok ',
+		};
+		mod.run({
+			update<K extends keyof typeof data>(
+				key: K,
+				fn: (x: (typeof data)[K]) => (typeof data)[K]
+			) {
+				data[key] = fn(data[key]);
+				return this;
+			},
+		});
+		assert.deepEqual(data, { count: 2, name: 'ok' });
 	}
 });

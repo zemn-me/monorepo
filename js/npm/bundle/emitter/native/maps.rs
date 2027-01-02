@@ -82,7 +82,7 @@ pub fn position((offset, edits): (usize, Vec<Edit>)) -> usize {
 
 pub fn remap(
     (mappings, source, transformed, edits, js, properties): Request,
-) -> Result<(String, String), String> {
+) -> Result<(String, String, String), String> {
     let original = starts(&source);
     let updated = starts(&transformed);
     let offsets = Offsets::new(&edits);
@@ -134,7 +134,7 @@ pub fn remap(
     } else {
         lines.join("\n")
     };
-    Ok((code, vlq::encode(&points)))
+    Ok((code, vlq::encode(&points), source))
 }
 
 #[cfg(test)]
@@ -178,7 +178,7 @@ mod tests {
     #[test]
     fn only_shift_the_bare_field_and_following_columns() {
         let map = vlq::encode(&[(0, 4, 0, 8), (0, 5, 0, 9), (1, 16, 0, 8)]);
-        let (text, remapped) = remap((
+        let (text, remapped, _) = remap((
             map,
             "x".into(),
             "/*tag*/ x".into(),
