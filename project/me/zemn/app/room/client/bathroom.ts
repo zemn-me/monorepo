@@ -44,6 +44,12 @@ export function buildBathroom(w:SceneWorkshop,sound:StudyAudio = null, inAttic=t
 	const {wall,dado,paving}=bathroomFinishes(w);
 	const porcelain=mat(0xfffae7,{roughness:0.2}), cream=mat(0xe6dbbf), dark=mat(0x163f3c);
 	const enamel=mat(0x174744,{roughness:0.22}), iron=mat(0x272927);
+	porcelain.userData.finish=enamel.userData.finish='ceramic';
+	iron.userData.finish='metal';
+	for(const [key,m] of Object.entries({dado,paving,wall})) {
+		m.userData.swatch=key;
+		m.userData.finish=key==='wall'?'plaster':'ceramic';
+	}
 	const linen=soundsLike(mat(0xf1e7d1),'fabric'), stripe=soundsLike(mat(0x913b32),'fabric');
 	const unit=new T.BoxGeometry(), sphere=new T.SphereGeometry(1,24,16);
 	function mesh(geo:T.BufferGeometry,finish:T.Material,x:number,y:number,z:number) {
@@ -141,6 +147,7 @@ export function buildBathroom(w:SceneWorkshop,sound:StudyAudio = null, inAttic=t
 	water.position.z=bathZ;
 	water.rotation.x=-Math.PI/2;
 	water.name='Bath water';
+	water.material.userData.optics='water';
 	water.castShadow=false;
 	for(const x of [-0.092,0.092]) {
 		const pipeZ=bathZ+0.466;
@@ -248,6 +255,7 @@ export function buildBathroom(w:SceneWorkshop,sound:StudyAudio = null, inAttic=t
 	rod(brass,0,height-0.03,0,0.085,0.04);
 	rod(brass,0,height-0.32,0,0.085,0.052);
 	opal.userData.lampHousing=true;
+	opal.userData.optics='opal';
 	ball(opal,...pendant,0.155,0.143,0.155).castShadow=false;
 	for(const [x,y,z] of brackets) {
 		rod(brass,side+0.128,1.63,z,0.013,0.177,'x');

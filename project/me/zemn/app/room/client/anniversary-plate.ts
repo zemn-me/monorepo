@@ -111,6 +111,7 @@ export function hangAnniversaryPlate(workshop: SceneWorkshop) {
 		map: workshop.surface(1024, 1024, transfer).texture,
 		roughness: 0.21,
 	}), 'glass');
+	glaze.userData.finish='ceramic';
 	const dish = new T.Mesh(porcelain(), glaze);
 	dish.name = 'OpenAI anniversary plate';
 	dish.castShadow = dish.receiveShadow = true;

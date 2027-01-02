@@ -66,11 +66,11 @@ function visible(tracer,start,end) {
 }
 
 // The same ordered positions drive direct visibility and indirect transport.
-export function diffuseFittings({sources,rooms,fixtureData,primaryOffset,extraOffset},estateCount) {
+export function diffuseFittings({sources,roofLamps,rooms,fixtureData,primaryOffset,extraOffset},estateCount) {
 	return sources.map((source,i)=>{
 		let kind,power;
 		if(i<estateCount) {kind=8; power=electricFittings.lantern.intensity;}
-		else if(i<primaryOffset) {kind=2; power=electricFittings.bracket.intensity;}
+		else if(i<primaryOffset) {kind=2; power=roofLamps[i-estateCount].power;}
 		else if(i<extraOffset) {kind=4; power=rooms[i-primaryOffset][6];}
 		else {
 			const fixture=i-extraOffset;
@@ -86,7 +86,12 @@ export function diffuseFittings({sources,rooms,fixtureData,primaryOffset,extraOf
 			lampRadius.pendant,lampRadius.basin,lampRadius.table,lampRadius.bayBulb,lampRadius.lantern];
 		const radius=kind===4 && i>=primaryOffset && i<extraOffset && rooms[i-primaryOffset][7]===1 ?
 			lampRadius.hall : radii[kind];
-		return {centre:new Vector3(...source),kind,power,radius,colour:kind===8 ? [1,.54,.23] : kind===2 || kind===1 ? [1,.56,.21] : kind===0 || kind===3 || kind===6 ? [1,.61,.28] : [1,.65,.35],id:i};
+		// The renderer stores rated, post-shade intensities. Restore bare
+		// candlepower once when tracing the real shell.
+		const fitting=kind===4 ? (power===electricFittings.hall.intensity ? electricFittings.hall : electricFittings.opal) :
+			[electricFittings.table,electricFittings.bracket,electricFittings.bracket,electricFittings.table,
+				null,electricFittings.basin,electricFittings.table,electricFittings.lanternBulb,electricFittings.lantern][kind];
+		return {centre:new Vector3(...source),kind,power,radius,transmission:fitting.transmission,colour:kind===8 ? [1,.54,.23] : kind===2 || kind===1 ? [1,.56,.21] : kind===0 || kind===3 || kind===6 ? [1,.61,.28] : [1,.65,.35],id:i};
 	});
 }
 
@@ -294,27 +299,13 @@ function encodeRow(out,rows,width) {
 	}
 }
 
-export function compressLighting(raw,charts,cells,width) {
-	const end=raw.length-2,groups=end-raw[end],field=groups-cells-1;
-	const prefix=field-charts.reduce((n,c)=>n+c.width*c.height*c.stride,0);
-	if(prefix<0 || raw[end+1]!==0x44524633 || raw[field]!==-202614 || cells%width || width>32768)
+export function compressLighting(raw,cells,width) {
+	const end=raw.length-2,groups=end-raw[end],prefix=groups-cells;
+	if(prefix<0 || raw[end+1]!==0x44524633 || cells%width || width>32768)
 		throw Error('Invalid Cycles input');
-	const offsets=new Float32Array(charts.reduce((n,c)=>n+c.stride,0));
-	const planes=[];
-	let at=prefix,length=offsets.length;
-	for(const {width,height,stride} of charts) {
-		for(let k=0;k<stride;k++) {
-			offsets[planes.length]=length;
-			const plane=encodeSurface(raw,at+k,width,height,stride);
-			planes.push(plane);
-			length+=plane.length;
-		}
-		at+=width*height*stride;
-	}
-	if(length>=2**24) throw Error('Triangle atlas exceeds exact shader addressing');
-	const shift=length+1-(field-prefix);
-	const chunks=[Int32Array.of(lightmapVersion,raw.length+shift,field+shift),raw.subarray(0,prefix),
-		offsets,...planes,Int32Array.of(length)];
+	// Keep the empty legacy chart count for the entry atlas decoder.
+	const chunks=[Int32Array.of(lightmapVersion,raw.length+2,prefix+1),
+		raw.subarray(0,prefix),Int32Array.of(0)];
 	const channels=[];
 	for(let p=groups;p<end;) {
 		const next=p+5+raw[p+4];
@@ -322,7 +313,7 @@ export function compressLighting(raw,charts,cells,width) {
 		channels.push({header:p,offset:p+5,end:next});
 		p=next;
 	}
-	chunks.push(Int32Array.of(cells,channels.length,differentialField),raw.subarray(field+1,groups));
+	chunks.push(Int32Array.of(cells,channels.length,differentialField),raw.subarray(prefix,groups));
 	for(const c of channels) chunks.push(raw.subarray(c.header,c.header+5));
 	const floats=new Float32Array(raw.buffer,raw.byteOffset,raw.length);
 	for(let cell=0;cell<cells;cell+=width) {
@@ -346,13 +337,13 @@ export function compressLighting(raw,charts,cells,width) {
 	const decoded=expandLightmap(wire);
 	const result=new Float32Array(decoded.buffer);
 	function verify(i,lighting) {
-		const index=i>=field ? i+shift : i;
+		const index=i>=prefix ? i+2 : i;
 		if(raw[i]===decoded[index]) return;
 		if(!lighting || !accurate(floats[i],result[index]))
 			throw Error('Lighting reconstruction outside tolerance at '+i);
 	}
 	for(let i=0;i<prefix;i++) verify(i,false);
-	for(let i=field+1;i<groups;i++) verify(i,false);
+	for(let i=prefix;i<groups;i++) verify(i,false);
 	for(const c of channels) {
 		for(let i=c.header;i<c.header+5;i++) verify(i,false);
 		for(let i=c.header+5;i<c.end;i+=4) {

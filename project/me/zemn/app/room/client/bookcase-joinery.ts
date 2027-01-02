@@ -3,7 +3,7 @@ import { indexSurface } from './rigid-parts.js';
 import { furnishStorageBay, paperLeaf } from './shelf-storage.js';
 import { shell } from './room-dimensions.js';
 import * as T from 'three';
-import cad from '#root/project/me/zemn/app/experiments/freecad/modular_campaign_bookcase.json';
+import cad from './bookcase-data.mjs';
 import type { AssemblyMesh, ModelNode } from '#root/project/me/zemn/app/experiments/freecad/scene.js';
 import type { SceneWorkshop } from './scene-workshop.js';
 import { soundsLike } from './contact-material.js';

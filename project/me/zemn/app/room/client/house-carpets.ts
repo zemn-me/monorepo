@@ -46,7 +46,7 @@ function passageRunner(c: Loom, width: number, height: number, moss: boolean) {
 	}
 }
 
-const designs = {
+export const designs = {
 	blossom: berringtonFlowers, lotus: stourheadLotus, garden: hammersmithGarden, ushak: hardwickUshak,
 	bouquet: blicklingAxminster, hearth: hearthCartouches, flatweave: oaxacanFlatweave,
 	roseRunner: (c: Loom,w:number,h:number) => passageRunner(c,w,h,false),

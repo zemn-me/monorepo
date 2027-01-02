@@ -145,6 +145,8 @@ const regions=firstFloor.rooms.flatMap(([name,w,s,e,n])=>{
 
 export function hangChamberPaper(material:T.MeshStandardMaterial, paper:T.Texture, room?:string) {
 	if(room && !designs[room]) return;
+	material.userData.swatch='paper';
+	material.userData.finish='plaster';
 	const previous=material.onBeforeCompile.bind(material), key=material.customProgramCacheKey();
 	material.customProgramCacheKey=()=>key+'-chamber-paper';
 	material.onBeforeCompile=(shader,renderer)=>{

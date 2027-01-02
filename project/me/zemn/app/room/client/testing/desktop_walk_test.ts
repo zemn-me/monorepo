@@ -11,7 +11,7 @@ import { desktopWalk } from '../desktop-walk.js';
 import { createRoomControls } from '../room-controls.js';
 import { centralRug, floorMaterialAt, shell } from '../room-dimensions.js';
 import { createFloorTarget } from '../room-raycast.js';
-import type { StepMotion } from '../walking-motion.js';
+import { strideLength, walkingSpeed, type StepMotion } from '../walking-motion.js';
 
 function at<T extends Event>(event: T, time: number): T {
 	Object.defineProperty(event, 'timeStamp', {value: time});
@@ -969,13 +969,16 @@ test('walking crosses the Grounds stride before a mid-frame return to Study', as
 		camera.position.set(8, 3.01, -3);
 		camera.rotation.set(0, 0, 0);
 		window.dispatchEvent(at(new KeyboardEvent('keydown', {code: 'KeyD'}), 0));
-		for (let i = 0; i < 6; i++) advance(0.06, 0.06);
-		setPassage('Study', 400);
-		window.dispatchEvent(at(new KeyboardEvent('keyup', {code: 'KeyD'}), 400));
-		advance(0.06, 0.06);
+		const interval = strideLength / walkingSpeed;
+		const dt = interval / 8.5;
+		for (let i = 0; i < 8; i++) advance(dt, dt);
+		const returnTime = dt * 8.75 * 1000;
+		setPassage('Study', returnTime);
+		window.dispatchEvent(at(new KeyboardEvent('keyup', {code: 'KeyD'}), returnTime));
+		advance(dt, dt);
 		expect(contacts).toHaveLength(1);
 		expect(contacts[0]!.material).toBe('grass');
-		expect(contacts[0]!.motion?.interval).toBeCloseTo(0.62 / 1.65, 5);
+		expect(contacts[0]!.motion?.interval).toBeCloseTo(interval, 5);
 		expect(camera.position.x).toBeCloseTo(-1.25);
 	} finally {
 		close();

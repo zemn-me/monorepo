@@ -38,6 +38,7 @@ export function bedsideLamp(kind:BedsidePattern) {
 		emissive:fairy ? 0x806439 : 0x84683c,roughness:fairy ? .22 : .83,side:T.DoubleSide}),
 		fairy ? 'glass' : 'fabric');
 	shade.userData.lampHousing=true;
+	shade.userData.optics=fairy ? 'amber' : 'linen';
 	function turned(material:T.Material, profile:number[][], folds=0) {
 		const geo=new T.LatheGeometry(profile.map(([r,y])=>new T.Vector2(r,y)),folds ? 120 : 48);
 		if(folds) {

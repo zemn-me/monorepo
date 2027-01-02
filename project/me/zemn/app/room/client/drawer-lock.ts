@@ -67,5 +67,5 @@ export function fitDrawerLock(
 		targets.push(part);
 	}
 	sync();
-	return { sync, unlocked, instruments };
+	return { sync, unlocked, instruments: {...instruments, visitor: () => access.visitor()} };
 }

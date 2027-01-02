@@ -73,6 +73,8 @@ export function buildFloorLamp(
 		emissive: 0xffca85,
 		emissiveIntensity: 0.48,
 	});
+	opal.userData.lampHousing=true;
+	opal.userData.optics='opal';
 	const contour = [
 		[0.031, -0.032],
 		[0.048, -0.048],
@@ -113,6 +115,7 @@ export function buildFloorLamp(
 	pins.position.y = -0.0075;
 	bulb.add(pins);
 	const glass = mat(0xf8f2e7, {transparent:true, opacity:0.13, roughness:0.13, depthWrite:false});
+	glass.userData.optics = 'glass';
 	const envelope = new T.Mesh(new T.LatheGeometry([
 		[0,-0.080],[0.0016,-0.079],[0.0028,-0.076],[0.009,-0.075],
 		[0.017,-0.072],[0.0235,-0.066],[0.027,-0.059],[0.0275,-0.053],
@@ -128,6 +131,8 @@ export function buildFloorLamp(
 		return new T.Vector3((2*t-1)*halfSpan,coilCentre + coilRadius*Math.cos(angle),coilRadius*Math.sin(angle));
 	});
 	const tungsten = mat(0x38312a,{roughness:0.64,emissive:0xffb45c});
+	tungsten.userData.lampHousing=true;
+	tungsten.userData.optics='emitter';
 	const coil = new T.Mesh(new T.TubeGeometry(new T.CatmullRomCurve3(coilPoints),84,0.00042,5,false),tungsten);
 	coil.name = 'Reading bulb filament';
 	bulb.add(coil);

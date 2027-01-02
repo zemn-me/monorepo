@@ -1,3 +1,4 @@
+import { cabinetKey } from './cabinet-key.js';
 import { oakLeafMass } from './door-mechanics.js';
 import { fitDoorLatch, hangDoor } from './house-door.js';
 import { batchRigidParts } from './rigid-parts.js';
@@ -224,9 +225,17 @@ export function buildDoorway(
 	door.position.z-=pinOffset;
 	for(const part of door.children) part.position.z+=pinOffset;
 	batchRigidParts(door);
+	const { lock, key, setTurned } = cabinetKey(workshop, 'Study door key');
+	lock.rotation.y = Math.PI;
+	lock.position.set(.85, .92, pinOffset - leafDepth / 2 - .002);
+	door.add(lock);
+	key.visible = false;
 	const swing=Math.PI/2;
 	fitDoorLatch(door,scene,0.45+width/2,0,1.05,brass,swing,0,pinOffset);
-	hangDoor(door,0.91,0,swing,oakLeafMass(width,height,leafDepth,2*panelWidth*(.81+.915),.022),true);
+	hangDoor(door,0.91,0,swing,oakLeafMass(width,height,leafDepth,2*panelWidth*(.81+.915),.022),true, unlocked => {
+		key.visible = unlocked;
+		setTurned(unlocked);
+	});
 	door.traverse(part => {
 		if (!(part instanceof T.Mesh)) return;
 		part.receiveShadow = true;

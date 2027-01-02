@@ -99,8 +99,7 @@ function loadModel(url: string) {
 	return new GLTFLoader(manager).setMeshoptDecoder(MeshoptDecoder).loadAsync(url);
 }
 
-async function loadTree(url:string) {
-	const {scene}=await loadModel(url);
+export function prepareTree(scene:T.Group) {
 	// Preserve bark and leaf masks under the same changing outdoor sky
 	// as the estate grounds. The source separates wood, foliage and fruit.
 	const fruitWood:T.Mesh[]=[];
@@ -127,7 +126,7 @@ export async function loadGardenSpecimens() {
 	const cattle = Promise.all([loadModel(assets.dairyCowNear), loadModel(assets.dairyCowFar)] as const).catch(() => undefined);
 	const [apple, spruce, birch] = await Promise.all(
 		[assets.appleTree, assets.norwaySpruce, assets.silverBirch].map(url =>
-			loadTree(url).catch(() => undefined)
+			loadModel(url).then(model=>prepareTree(model.scene)).catch(() => undefined)
 		)
 	);
 	return {apple, spruce, birch, cattle: await cattle};

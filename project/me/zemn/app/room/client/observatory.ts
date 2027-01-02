@@ -25,8 +25,9 @@ export function buildObservatory(w:SceneWorkshop) {
 	w.scene.add(room);
 	const sky=w.scene.getObjectByName('Solar sky')!;
 	const lamp=new T.PointLight(0xdf3740,electricFittings.ruby.intensity,5);
+	lamp.userData.shadeTransmission=electricFittings.ruby.transmission;
 	const bearing=-Math.PI/6;
-	lamp.position.set(2.29*Math.sin(bearing),0.77,2.29*Math.cos(bearing));
+	lamp.position.set(2.46*Math.sin(bearing),0.74,2.46*Math.cos(bearing));
 	room.add(lamp);
 	const {brass,timber}=w;
 	const iron=w.mat(0x242928), enamel=w.mat(0x244136), ivory=w.mat(0xf2deb0);
@@ -78,6 +79,8 @@ export function buildObservatory(w:SceneWorkshop) {
 	part(bracket,new T.CylinderGeometry(0.012,0.012,0.67,8),brass,0,0.335,2.59);
 	part(bracket,new T.BoxGeometry(0.082,0.055,0.19),brass,0,0.62,2.53);
 	const shade=w.mat(0x831d23,{emissive:0xcf323a,emissiveIntensity:1.8});
+	shade.userData.lampHousing=true;
+	shade.userData.optics='ruby';
 	part(bracket,new T.CylinderGeometry(0.066,0.066,0.16,16),shade,0,0.74,2.46);
 	for(const y of [0.65,0.83]) part(bracket,new T.CylinderGeometry(0.083,0.09,0.034,16),brass,0,y,2.46);
 	batchRigidParts(bracket);

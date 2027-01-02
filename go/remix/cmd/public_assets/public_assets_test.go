@@ -138,7 +138,7 @@ func TestGenerateWritesModuleAndDigestFiles(t *testing.T) {
 
 func TestCollectCopiesRegularFilesByBasename(t *testing.T) {
 	dir := t.TempDir()
-	srcDir := filepath.Join(dir, "src")
+	srcDir := filepath.Join(dir, "source with spaces")
 	outDir := filepath.Join(dir, "out")
 	src := filepath.Join(srcDir, "abc123")
 
@@ -147,7 +147,12 @@ func TestCollectCopiesRegularFilesByBasename(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := runCollect([]string{outDir, src, filepath.Join(srcDir, "nested")}); err != nil {
+	// Keep the final asset beyond the macOS command-line limit. Directories
+	// exercise filtering without creating thousands of test files.
+	manifest := filepath.Join(dir, "paths")
+	nested := filepath.Join(srcDir, "nested") + "\n"
+	writeTestFile(t, manifest, strings.Repeat(nested, (2<<20)/len(nested)+1)+src+"\n")
+	if err := run([]string{"collect", outDir, manifest}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -157,5 +162,14 @@ func TestCollectCopiesRegularFilesByBasename(t *testing.T) {
 	}
 	if string(got) != "asset" {
 		t.Fatalf("collected file content = %q, want asset", got)
+	}
+}
+
+func TestCollectRejectsMissingAsset(t *testing.T) {
+	dir := t.TempDir()
+	manifest := filepath.Join(dir, "paths")
+	writeTestFile(t, manifest, filepath.Join(dir, "missing")+"\n")
+	if err := runCollect([]string{filepath.Join(dir, "out"), manifest}); err == nil {
+		t.Fatal("missing asset was silently dropped")
 	}
 }

@@ -6,10 +6,18 @@ import { caustics, reed } from './reed-optics.js';
 import { estateLamps } from './estate-lanterns.js';
 import { electricFittings } from './period-bulbs.js';
 import { Box3, Vector3, DataTexture, FloatType, LinearFilter, RGBAFormat } from 'three';
-import { occupiedFloors, floorBase, loft, secondFloor, pantryScreen, wallPlate, washroomPlans, attic, backStair, bath, tower, hallAperture, type HouseWindow, toStudy, studySite, hallChimney, hallBay, hallBayArch, hallBayGlazingInset, hallBayPlanes, hallWidth, openCourt, yardStore, passage, libraryScreen, libraryPartition, readingTable, wingWidth, courtLevel, drawingTeaTable, westStack, axis, gardenFront, firstFloor, groundFloor, houseOrigin, storey } from './country-house-plan.js';
+import { serviceBedrooms, occupiedFloors, floorBase, loft, secondFloor, pantryScreen, wallPlate, washroomPlans, attic, backStair, bath, tower, hallAperture, type HouseWindow, toStudy, studySite, hallChimney, hallBay, hallBayArch, hallBayGlazingInset, hallBayPlanes, hallWidth, openCourt, yardStore, passage, libraryScreen, displayRack, libraryPartition, readingTable, wingWidth, courtLevel, drawingTeaTable, westStack, axis, gardenFront, firstFloor, houseOrigin, storey } from './country-house-plan.js';
 
-// The lamp positions drive both the visible pendants and the pool of
-// light below each one. Repeated runs share a single lighting calculation.
+// Use the larger carbon lamp under the same opal glass where the
+// service ceilings or stair flights leave little room for a longer drop.
+export function pendantFitting(name:string) {
+	if(name==='Hall' || name==='Stair') return electricFittings.hall;
+	if(yardStore(name) || serviceBedrooms.some(([room])=>room===name) ||
+		['Back stair','Stair lobby','East stair landing','East service lobby','Pantry','Porch'].includes(name))
+		return electricFittings.largeOpal;
+	return electricFittings.opal;
+}
+
 export function pendantRun(name:string,width:number,depth:number) {
 	if(name==='Study' || openCourt(name)) return;
 	const ceiling=secondFloor.rooms.some(([room])=>room===name) ? loft.height : yardStore(name) ? 2.93-courtLevel : name==='Hall' ? wallPlate-.18 : name==='Stair' ? 5.71 :
@@ -20,11 +28,29 @@ export function pendantRun(name:string,width:number,depth:number) {
 	if(name==='Kitchen') return {ceiling,height:2.16,x:5,z:3.15,count:2,along:true,span:3.42};
 	const along=width>=depth;
 	const span=along ? width : depth;
-	const count=Math.max(1,Math.round(span/5.1));
+	const pair=['Scullery','Store','Servants’ hall','Larders','Bedroom lobby','Service lobby'].includes(name);
+	const count=pair ? 2 : Math.max(1,Math.round(span/5.1));
 	const x=name==='Back stair' ? backStair.east-backStair.west-1.61 : name==='Hall' ? width-2.17 : width/2;
 	const z=name==='Back stair' ? 1.71 : name==='Hall' ? 4.04 : name==='Landing' ? 2.84 : depth/2;
-	const height=ceiling-(name==='Back stair' ? 0.19 : name==='Hall' ? .43 : name==='Stair' ? 0.46 : ceiling<2.75 ? 0.18 : 0.52);
-	return {ceiling,height,x,z,count:name==='Hall' || name==='Back stair' ? 1 : count,along,span};
+	// Suspend the hall globe over the seating group at a fixed height
+	// above the rug, independent of the double-height ceiling.
+	const height=name==='Hall' ? 2.95 : name==='Cloakroom' || name==='Night nursery' ? 2.32 : ceiling-(name==='Back stair' ? 0.19 : name==='Stair' ? 0.46 : ceiling<2.75 ? 0.18 : 0.52);
+	return {ceiling,height,x,z,count:name==='Hall' || name==='Back stair' ? 1 : count,along,span:pair ? span*.75 : span};
+}
+
+// Keep visible fittings, switch records and Cycles emitters on the same plan.
+export function pendantCentres(name:string,run:NonNullable<ReturnType<typeof pendantRun>>) {
+	const {count,span,x,z,along}=run;
+	const pitch=span/count;
+	const centres=Array.from({length:count},(_,i)=>{
+		const offset=(pitch-span)/2+i*pitch;
+		return {x:x+(along ? offset : 0),z:z+(along ? 0 : offset)};
+	});
+	// The library screen has outward-facing books on both sides. Hang one
+	// opal over each browsing aisle, clear of the crossbeam and posts.
+	if(name==='Library') for(const side of [-1,1]) for(const face of [-1,1])
+		centres.push({x:x+side*displayRack.offset,z:libraryScreen+face*(displayRack.depth+1.1)});
+	return centres;
 }
 
 // Centres of the two opal globes, relative to the dressing mirror backing.
@@ -85,8 +111,8 @@ export function tableLamps(name:string,width:number,depth:number):readonly (read
 // Guarded lamps beside the ladder and the top stair. Positions denote
 // the centre of the glass, in survey coordinates.
 export const roofLamps=[
-	{east:tower.east-1.30,north:tower.north+2.04,height:attic.floor+1.26,angle:-Math.PI*0.82},
-	{east:tower.east-attic.width/2+0.13,north:attic.north-0.82,height:attic.floor+1.26,angle:-Math.PI/2},
+	{power:electricFittings.largeOpal.intensity,east:tower.east-1.30,north:tower.north+2.04,height:attic.floor+1.26,angle:-Math.PI*0.82},
+	{power:electricFittings.bracket.intensity,east:tower.east-attic.width/2+0.13,north:attic.north-0.82,height:attic.floor+1.26,angle:-Math.PI/2},
 ] as const;
 export const backStairLight=[backStair.east-backStair.west-0.36,2.81,4.02] as const;
 // Globe centres relative to the stair room. The lower bracket sits on
@@ -237,34 +263,11 @@ export function beamWeights(x:number, y:number, z:number, weights:Float64Array) 
 
 export const diffuseGrid={west:-12,south:-12,bottom:-4,width:80,depth:52,
 	height:Math.max(16,Math.ceil(tower.deck+tower.radius+5))};
-// Wall receivers are sampled in two dimensions at 12.5 mm pitch. The same
-// plan places each lightmap in the baker and in the fragment shader.
-export const stairWallScale=80;
-const stairWallInset=.07;
-export const stairWalls=groundFloor.rooms.filter(([name])=>name==='Stair' || name==='Back stair')
-	.flatMap(([room,w,s,e,n])=>[0,1,2,3].map(side=>{
-		const alongZ=side<2, sign=side%2===0 ? 1 : -1;
-		const line=[w,e,s,n][side]!+sign*stairWallInset;
-		const start=alongZ ? s : w;
-		return {room,alongZ,sign,line,start,width:Math.ceil(((alongZ ? n : e)-start)*stairWallScale),
-			height:Math.ceil(6.1*stairWallScale)};
-	}));
-// Centre horizontal charts on each table fitting in the survey frame.
-// One monochrome unit-light pass per chart, coloured and switched at runtime.
-export const tableScale = 4 * stairWallScale;
-export const tableChartWidth = 2 * tableScale;
-export const tableChartHeight = Math.round(1.2 * tableScale);
-export const tableCharts = occupiedFloors.flatMap((floor, level) =>
-	floor.rooms.flatMap(([name,w,s,e,n]) =>
-		tableLamps(name,e-w,n-s).map(([x,z]) => ({
-			centre: [w+x, floorBase(level)+nightstandTop+.003, s+z],
-			width: tableChartWidth, height: tableChartHeight, scale:tableScale,
-		}))));
 // The shared projected shadows precede the optional Cycles surface detail.
 export function surfaceOffset(atlas:Int32Array) {
 	const end=atlas.length-diffuseGrid.width*diffuseGrid.height*diffuseGrid.depth;
 	const length=atlas[end-2]!;
-	if(atlas[end-1]!==-202616 || !(length>0 && length+2<end))
+	if(atlas[end-1]!==-202616 || !(length>=0 && length+2<end))
 		throw Error('Invalid lighting atlas');
 	return end-2-length;
 }
@@ -279,8 +282,7 @@ export function diffuseTexel(cell:number,firstRow:number) {
 		1024*(firstRow+y+Math.floor(z/sliceColumns)*diffuseGrid.height);
 }
 
-// A page has at most 32,768 key/value pairs. Two pairs per RGBA
-// texel require 16 rows, plus three for the address directory.
+// Each slot holds one tree of oriented surface patches.
 export const receiverRows=19;
 export function diffuseTransportShader(packedRow:number,installed:boolean,filtered=false,streamed=false) {
 	return `
@@ -288,47 +290,55 @@ export function diffuseTransportShader(packedRow:number,installed:boolean,filter
 	${streamed ? `uniform vec3 receiverMin,receiverMax;
 	uniform highp ivec4 receiverLamps;
 	` : ''}
+	// The coarsest surface patches span 25 cm. Within four patch widths
+	// a sparse fit can alternate with empty octants across a single shade.
+	// Use the continuous bulb projection there and crossfade over two widths.
+	float receiverWeight(vec3 ray){
+		return smoothstep(1.,2.25,dot(ray,ray));
+	}
 	float receiverRadiance(int lamp,vec3 surface,vec3 normal){
 		${streamed ? `if((receiverLamps[(lamp>>5)&3] & (1<<(lamp&31)))==0) return -1.;
-		if(any(lessThan(surface,receiverMin)) || any(greaterThan(surface,receiverMax))) return -1.;
-		ivec3 grid=ivec3(floor(surface*80.+.0005));
-		ivec3 cell=ivec3(floor(vec3(grid)/80.));
-		ivec3 local=grid-80*cell;
+		if(any(lessThan(surface,receiverMin)) || any(greaterThanEqual(surface,receiverMax))) return -1.;
+		ivec3 cell=ivec3(floor(surface));
+		vec3 local=fract(surface);
 		vec3 a=abs(normal);
 		int axis=a.x>=max(a.y,a.z)?0:(a.y>=a.z?1:2);
 		int face=axis*2+(normal[axis]<0.?1:0);
-		int key=local.x+80*(local.y+80*(local.z+80*face));
 		int bucket=(cell.x*73+cell.y*157+cell.z*307+lamp*53)&511;
 		int header=textureSize(houseApertures,0).y-2;
-		for(int i=0;i<512;i++){
-			int col=2*((bucket+i)&511);
-			ivec4 record=ivec4(texelFetch(houseApertures,ivec2(col,header),0));
-			if(record.w==0) break;
-			if(record.w!=lamp+1 || any(notEqual(record.xyz,cell))) continue;
-			ivec4 page=ivec4(texelFetch(houseApertures,ivec2(col+1,header),0));
-			if(key<page.x || key>page.y) continue;
-			// A curved face can cross a voxel corner without its sample
-			// landing there. Search one step along the face normal only.
-			int stepKey=axis==0?1:(axis==1?80:6400);
-			int first=fract(surface[axis]*80.)<.5 ? -1 : 1;
-			for(int j=0;j<3;j++){
-				int offset=j==0 ? 0 : (j==1 ? first : -first);
-				if(local[axis]+offset<0 || local[axis]+offset>=80) continue;
-				int wanted=key+offset*stepKey;
-				// indexReceiverPage packs the starting sample and count for each block.
-				int block=wanted>>8;
-				int base=page.z+((page.w+2047)>>11);
-				vec4 ranges=texelFetch(houseApertures,ivec2((block>>2)&1023,base+(block>>12)),0);
-				int span=int(ranges[block&3]);
-				int lo=span>>9,hi=lo+(span&511);
-				while(lo<hi){
-					int mid=((lo+hi)>>2)<<1;
-					vec4 pair=texelFetch(houseApertures,ivec2((mid>>1)&1023,page.z+(mid>>11)),0);
-					if(pair.x==float(wanted)) return pair.y;
-					if(mid+1<page.w && pair.z==float(wanted)) return pair.w;
-					if(pair.x<float(wanted)) lo=mid+2;
-					else hi=mid;
+		ivec2 span=ivec2(texelFetch(houseApertures,ivec2(bucket,header),0).xy);
+		if(span.y==0) return -1.;
+		// Prefixes of the oriented Morton address select split pages.
+		// Seven octants plus face fit exactly in a float (24 significant bits).
+		int key=face;
+		ivec3 xyz=ivec3(local*2048.);
+		for(int level=10;level>=4;level--){
+			ivec3 bit=(xyz>>level)&ivec3(1);
+			key=key*8+bit.x+2*bit.y+4*bit.z;
+		}
+		int lo=span.x,hi=lo+span.y;
+		for(int attempt=0;attempt<8 && lo<hi;attempt++){
+			int mid=(lo+hi)/2;
+			ivec2 at=ivec2(512+mid*2,header);
+			ivec4 record=ivec4(texelFetch(houseApertures,at,0));
+			ivec4 page=ivec4(texelFetch(houseApertures,at+ivec2(1,0),0));
+			ivec4 cmp=ivec4(cell,lamp+1)-record;
+			int delta=cmp.x!=0 ? cmp.x : cmp.y!=0 ? cmp.y : cmp.z!=0 ? cmp.z : cmp.w;
+			if(delta<0 || (delta==0 && key<page.x)){hi=mid;continue;}
+			if(delta>0 || key>page.y){lo=mid+1;continue;}
+			int node=0,child=face;
+			for(int level=10;level>=-1;level--){
+				int word=node+child/4;
+				node=int(texelFetch(houseApertures,ivec2(word%1024,page.z+word/1024),0)[child%4]);
+				if(node==0) return -1.;
+				if(node<0){
+					vec4 fit=texelFetch(houseApertures,ivec2((-node)%1024,page.z+(-node)/1024),0);
+					vec2 uv=axis==0 ? local.yz : axis==1 ? local.zx : local.xy;
+					return clamp(fit.x+dot(fit.yz,uv-.5),0.,fit.w);
 				}
+				ivec3 bit=ivec3(local*2.);
+				child=bit.x+2*bit.y+4*bit.z;
+				local=fract(local*2.);
 			}
 			break;
 		}` : ''}
@@ -369,6 +379,9 @@ export function diffuseTransportShader(packedRow:number,installed:boolean,filter
 		// Occluded points cannot inherit the light on the foreground blocker.
 		return hit.y<distanceToLamp-.025-.004*distanceToLamp ? 0. : hit.x;
 	}` : ''}
+	bool hasProjection(int lamp){
+		return ${installed && streamed ? 'texelFetch(houseApertures,ivec2(lamp/4,textureSize(houseApertures,0).y-1),0)[lamp%4]>0.' : 'false'};
+	}
 	float fixtureVisibility(int lamp,vec3 ray,vec3 normal){
 		${installed ? `float distanceToLamp=length(ray);
 		if(distanceToLamp<.035) return 1.;
@@ -457,7 +470,7 @@ export function lampDomains(rooms:readonly number[][],primary:number,extra:numbe
 	return bounds;
 }
 
-export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:Int32Array,filtered=false,maxHeight=0) {
+export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:Int32Array,filtered=false,maxHeight=0,compareSparseBake=false) {
 	const f=(value:number)=>value.toFixed(4);
 	const [ladderLamp,passageLamp]=roofLamps.map(({east,height,north})=>
 		`vec3(${f(east)},${f(height)},${f(north)})`);
@@ -476,14 +489,13 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 		if(level && (name==='Stair' || name==='Lavatory')) continue;
 		const run=pendantRun(name,e-w,n-s);
 		if(!run) continue;
-		const {x,z,height,span,along,count}=run;
+		const {height}=run;
 		const baseHeight=yardStore(name) ? courtLevel : floorBase(level);
 		const high=level===2 ? attic.floor+loft.height : name==='Hall' || name==='Stair' || name==='Back stair' ? 6.1 : floorBase(level+1);
-		const pitch=span/count;
-		const firstOffset=(pitch-span)/2;
+		const centres=pendantCentres(name,run);
 		// Distance to plaster returns controls diffuse occlusion. Tall rooms
 		// and stairwells share a continuous volume across both storeys.
-		const firstEast=w+x+(along ? firstOffset : 0), firstNorth=s+z+(along ? 0 : firstOffset);
+		const firstEast=w+centres[0]!.x, firstNorth=s+centres[0]!.z;
 		// The five-sided bay projects three metres beyond the façade.
 		const hall=name==='Hall';
 		const sources=hall ? [hallAperture,...(windows.get(name) ?? [])] : windows.get(name) ?? [];
@@ -514,8 +526,7 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 		}) : [];
 		if(hall) hallBeam=facets('sun').join('+') || '0.';
 		const firstFixture=fixtureData.length/4;
-		for(let i=1;i<count;i++) fixtureData.push(firstEast+(along ? i*pitch : 0),
-			baseHeight+height,firstNorth+(along ? 0 : i*pitch),4);
+		for(const {x,z} of centres.slice(1)) fixtureData.push(w+x,baseHeight+height,s+z,4);
 		if(name==='Lavatory') for(const lamp of mirrorLamps)
 			fixtureData.push(e-.48+.35+lamp.z,baseHeight+lamp.y,(s+n)/2-lamp.x,5);
 		if(name==='Dressing room') {
@@ -542,7 +553,7 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 			lampFixtures.set(name+index,fixtureData.length/4);
 			fixtureData.push(w+u,baseHeight+(bedside ? nightstandTop+bedsidePatterns[bedside].filament : tableShade.centre),s+v,bedside==='fairyLight' ? 5 : name==='Book passage' ? 3 : 6);
 		}
-		rooms.push([w,s,e,n,baseHeight,high,(name==='Hall' || name==='Stair' ? electricFittings.hall : electricFittings.opal).intensity,hall ? 1 : name==='Back stair' ? -3 : name==='Dining room' ? -1 : name==='Drawing room' || name==='East bedroom' ? -2 : 0,
+		rooms.push([w,s,e,n,baseHeight,high,pendantFitting(name).intensity,hall ? 1 : name==='Back stair' ? -3 : name==='Dining room' ? -1 : name==='Drawing room' || name==='East bedroom' ? -2 : 0,
 			firstEast,baseHeight+height,firstNorth,1,
 			firstWindow,windowData.length/8,firstFixture,fixtureData.length/4,
 			...(table ? [table[0]!,table[1]!,table[2]!/2,table[3]!/2] : [0,0,0,0])]);
@@ -582,7 +593,11 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 	let texture=layout;
 	if(depths) {
 		const width=1024, base=depthRow+Math.ceil(depths.length/(width*4));
-		const receiverSlots=Math.max(0,Math.min(128,Math.floor((maxHeight-base-2)/(receiverRows*2))));
+		// Sparse charts sample broad faces at 62.5 mm intervals. Their empty
+		// octants expose the projection between unrelated fits as pages stream
+		// in near the camera. Keep them for offline comparisons only. Use the
+		// filtered Cycles panoramas and resident triangle depths throughout play.
+		const receiverSlots=compareSparseBake ? Math.max(0,Math.min(128,Math.floor((maxHeight-base-2)/(receiverRows*2)))) : 0;
 		const slots=Math.max(0,Math.min(6,Math.floor((maxHeight-base-2-receiverRows*receiverSlots)/512)));
 		const height=base+((slots || receiverSlots) ? 2+512*slots+receiverRows*receiverSlots : 0);
 		const packed=new Float32Array(width*height*4);
@@ -598,26 +613,12 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 		texture.needsUpdate=true;
 		layout.dispose();
 	}
-	const wallLookups=depths ? stairWalls.map((wall,chart)=>{
-		const room=groundFloor.rooms.find(([name])=>name===wall.room)!;
-		const index=rooms.findIndex(r=>r[0]===room[1] && r[1]===room[2] && r[4]===0);
-		const axis=wall.alongZ ? 'x' : 'z',run=wall.alongZ ? 'z' : 'x';
-		return `if(record==${firstRoom+5*index} && n.${axis}*${f(wall.sign)}>.99 &&
-			abs(surface.${axis}-(${f(wall.line)}))<.015){
-			offset=${4*chart};
-			size=ivec2(${wall.width},${wall.height});
-			metres=vec2(surface.${run}-(${f(wall.start)}),surface.y);
-		}`;
-	}).join(' else ') : '';
 	const libraryIndex=rooms.findIndex(r=>r[0]===0 && r[1]===passage && r[4]===0);
-	const tableOffsets=depths ? [...lampFixtures.values()].map((fixture,index)=>
-		`if(index==${fixture}) return ${4*stairWalls.length+index};`
-	).join('\n') : '';
 	const evaluateRoom=`
 			vec4 transport=roomTransport(p);
-			wallLight=stairWallLight(record,p-n*.022,n);
-			float principalDirect=power>0. ? receiverRadiance(${primaryOffset}+(record-${firstRoom})/5,surface,face) : -1.;
-			if(principalDirect>=0.) wallLight.x=principalDirect*shadingRatio(d,face,n);
+			float principalWeight=receiverWeight(d);
+			float principalDirect=power>0. && principalWeight>0. ? receiverRadiance(${primaryOffset}+(record-${firstRoom})/5,surface,face) : -1.;
+			if(principalDirect>=0.) principalDirect*=shadingRatio(d,face,n);
 			// A sphere entirely behind the tangent plane cannot contribute
 			// diffuse or specular light. Preserve the grazing band and any
 			// separately baked wall/receiver radiance.
@@ -666,37 +667,43 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 			wash*=transport.a;
 			beam*=transport.a;
 			roomExposure=transport.a;
-			vec3 light=transport.rgb+(${depths ? 'wallLight.x>=0. ? vec3(1.,.65,.35)*power*3.14159265*wallLight.x : ' : ''}principalVisibility*pool(d,n,isHall ? ${f(lampRadius.hall)} : ${f(lampRadius.pendant)},power));
+			vec3 directLightPool=principalVisibility*pool(d,n,isHall ? ${f(lampRadius.hall)} : ${f(lampRadius.pendant)},power);
+			${depths ? 'if(principalDirect>=0.) directLightPool=mix(directLightPool,vec3(1.,.65,.35)*power*3.14159265*principalDirect,principalWeight);' : ''}
+			vec3 light=transport.rgb+directLightPool;
 			for(int i=firstFixture;i<endFixture;i++){
 				vec4 fixture=sourceData(${windowData.length/4}+i);
 
 				if(fixture.w<0.) continue;
 				vec3 delta=fixture.xyz-p;
-				float radiance=receiverRadiance(${extraOffset}+i,surface,face);
-				${depths ? `if(fixture.w==0. || fixture.w==3. || fixture.w==5. || fixture.w==6.){
-					float fine=tableRadiance(i,p-.022*n,n,fixture.xyz,volume.x);
-					if(fine>=0.) radiance=fine;
-				}` : ''}
+				#ifdef HOUSE_DIFFUSER
+					if(length(fixture.xyz-surface-diffuserOffset)<.01) continue;
+				#endif
+				float weight=receiverWeight(delta);
+				float radiance=weight>0. ? receiverRadiance(${extraOffset}+i,surface,face) : -1.;
 				// Preserve integrated grazing radiance even behind the tangent
 				// plane. A projected lookup is needed only for the fallback
 				// or a front-facing specular response.
 				float cosine=dot(delta,n);
-				if(radiance<0. && (fixture.w!=1. && fixture.w!=2. || wallLight.y<0.) &&
+				if(radiance<0. &&
 					cosine<-${f(Math.max(...Object.values(lampRadius)))}) continue;
-				float specularPower=fixture.w==6. || fixture.w==3. ? tableLampPower(delta) : fixture.w==7. ? ${f(electricFittings.lanternBulb.intensity)} : fixture.w==4. ? power : fixture.w==5. ? ${f(electricFittings.basin.intensity)} : fixture.w==2. ? ${f(electricFittings.bracket.intensity)} : 0.;
+				// Cycles has already traced the actual rims. The analytic lobe
+				// is only for the unstreamed depth-only fallback.
+				float shadePower=radiance>=0. || hasProjection(${extraOffset}+i) ? ${f(electricFittings.table.intensity)} : tableLampPower(delta);
+				float specularPower=fixture.w==6. || fixture.w==3. ? shadePower : fixture.w==7. ? ${f(electricFittings.lanternBulb.intensity)} : fixture.w==4. ? power : fixture.w==5. ? ${f(electricFittings.basin.intensity)} : fixture.w==2. ? ${f(electricFittings.bracket.intensity)} : 0.;
 				bool glossy=specularPower>0. && cosine>0.;
-				float visibility=radiance<0. || glossy ? fixtureVisibility(${extraOffset}+i,-delta,n) : 0.;
+				float visibility=radiance<0. || weight<1. || glossy ? fixtureVisibility(${extraOffset}+i,-delta,n) : 0.;
 				if(glossy) addHighlight(delta,specularPower*visibility);
 				if(radiance>=0.){
 					float intensity=fixture.w==4. ? power :
 						fixture.w==7. ? ${f(electricFittings.lanternBulb.intensity)} :
 						fixture.w==5. ? ${f(electricFittings.basin.intensity)} :
 						(fixture.w==1. || fixture.w==2.) ? ${f(electricFittings.bracket.intensity)} :
-						fixture.w==0. ? ${f(electricFittings.table.intensity)}*(.17+.83*smoothstep(.04,.34,abs(delta.y))) : tableLampPower(delta);
+						fixture.w==0. ? ${f(electricFittings.table.intensity)}*(.17+.83*smoothstep(.04,.34,abs(delta.y))) : shadePower;
 					vec3 tint=(fixture.w==1. || fixture.w==2.) ? vec3(1.,.56,.21) :
 						(fixture.w==0. || fixture.w==3. || fixture.w==6.) ? vec3(1.,.61,.28) : vec3(1.,.65,.35);
-					light+=tint*intensity*3.14159265*radiance*shadingRatio(delta,face,n);
-					continue;
+					light+=weight*tint*intensity*3.14159265*radiance*shadingRatio(delta,face,n);
+					if(weight>=1.) continue;
+					visibility*=1.-weight;
 				}
 				if(fixture.w==4.) {
 					light+=visibility*pool(delta,n,${f(lampRadius.pendant)},power);
@@ -705,9 +712,9 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 				} else if(fixture.w==5.) {
 					light+=visibility*pool(delta,n,${f(lampRadius.basin)},${f(electricFittings.basin.intensity)});
 				} else if(fixture.w==1. || fixture.w==2.) {
-					light+=${depths ? `wallLight.y>=0. ? vec3(1.,.56,.21)*${f(electricFittings.bracket.intensity)}*3.14159265*wallLight[i-firstFixture+1] : ` : ''}visibility*sconce(delta,n);
+					light+=visibility*sconce(delta,n);
 				} else {
-					float power=fixture.w==0. ? ${f(electricFittings.table.intensity)}*(.17+.83*smoothstep(.04,.34,abs(delta.y))) : tableLampPower(delta);
+					float power=fixture.w==0. ? ${f(electricFittings.table.intensity)}*(.17+.83*smoothstep(.04,.34,abs(delta.y))) : shadePower;
 					light+=visibility*taskLight(delta,n,power);
 				}
 			}
@@ -787,50 +794,6 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 		RE_Direct_Physical(fixture,-vViewPosition,localNormal,localView,localClearcoat,localFinish,highlight);
 		localHighlights+=highlight.directSpecular;
 	}
-	vec4 wallLight;
-	${depths ? `
-	// Rebaking changes the addresses, but not the shader program.
-	uniform highp int houseMeshBase;
-	float shadowPlane(int plane,int width,vec2 uv){
-		vec3 weights;
-		vec2 corner,edge;
-		float spacing;
-		int offset=int(shadowRecord(houseMeshBase+plane));
-		if(offset==0) return -1.;
-		vec3 values=shadowTriangle(houseMeshBase+offset,width,uv,weights,corner,edge,spacing);
-		return max(0.,dot(values,weights));
-	}
-	vec4 sampleStairWall(int offset,ivec2 size,vec2 metres){
-		vec2 uv=clamp(metres*${stairWallScale}.-.5,vec2(0.),vec2(size-1));
-		return vec4(shadowPlane(offset,size.x,uv),shadowPlane(offset+1,size.x,uv),
-			shadowPlane(offset+2,size.x,uv),shadowPlane(offset+3,size.x,uv));
-	}
-	` : ''}
-	vec4 stairWallLight(int record,vec3 surface,vec3 n){
-		${depths ? `int offset=-1;
-		ivec2 size=ivec2(0);
-		vec2 metres=vec2(0.);
-		${wallLookups}
-		if(offset>=0) return sampleStairWall(offset,size,metres);` : ''}
-		return vec4(-1.);
-	}
-	${depths ? `int tableOffset(int index){
-		${tableOffsets}
-		return -1;
-	}
-	float tableRadiance(int index,vec3 surface,vec3 n,vec3 lamp,float floorHeight){
-		if(n.y<.98 || abs(surface.y-floorHeight-${f(nightstandTop)})>.005) return -1.;
-		ivec2 size=ivec2(${tableChartWidth},${tableChartHeight});
-		vec2 uv=(surface.xz-lamp.xz)*${tableScale}.+.5*vec2(size)-.5;
-		if(any(lessThan(uv,vec2(0.))) || any(greaterThanEqual(uv,vec2(size-1)))) return -1.;
-		int offset=tableOffset(index);
-		if(offset<0) return -1.;
-		return shadowPlane(offset,size.x,uv);
-	}` : ''}
-
-
-
-
 	uniform float roofPower;
 	bool hallInterior; bool roofInterior; bool furnishedInterior;
 	float hearthShade; float roomSkyFraction; float roomExposure;
@@ -933,10 +896,14 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 				roofInterior=true;
 				vec3 d=(drum ? ${ladderLamp} : ${passageLamp})-p;
 				float visibility=roofPower*fixtureVisibility(drum ? ${roofOffset} : ${roofOffset+1},-d,n);
-				addHighlight(d,visibility*${f(electricFittings.bracket.intensity)});
+				float power=drum ? ${f(roofLamps[0].power)} : ${f(roofLamps[1].power)};
+				addHighlight(d,visibility*power);
 				occlusion=.68+.32*smoothstep(0.,.4,p.y-${f(attic.floor)}+abs(n.y));
-				float direct=receiverRadiance(drum ? ${roofOffset} : ${roofOffset+1},surface,face);
-				return roomTransport(p).rgb+(direct>=0. ? roofPower*vec3(1.,.56,.21)*${f(electricFittings.bracket.intensity)}*3.14159265*direct : visibility*sconce(d,n))*(.24+.76*smoothstep(-.15,.19,d.y));
+				float weight=receiverWeight(d);
+				float direct=weight>0. ? receiverRadiance(drum ? ${roofOffset} : ${roofOffset+1},surface,face) : -1.;
+				vec3 bracket=visibility*sconce(d,n)*(power/${f(electricFittings.bracket.intensity)});
+				if(direct>=0.) bracket=mix(bracket,roofPower*vec3(1.,.56,.21)*power*3.14159265*direct,weight);
+				return roomTransport(p).rgb+bracket*(.24+.76*smoothstep(-.15,.19,d.y));
 			}
 		}
 		if(p.x<0. || p.x>64. || p.z<0. || p.z>31. || p.y<${f(courtLevel)} || p.y>${f(washroomPlans.bathroom.floorHeight+washroomPlans.bathroom.height+.04)}) return vec3(0.);
@@ -966,6 +933,10 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 		hallInterior=isHall; furnishedInterior=volume.w <= -2.;
 		vec4 pendant=sourceData(record+2),tableTop=sourceData(record+4);
 		vec3 d=pendant.xyz-p;
+		#ifdef HOUSE_DIFFUSER
+			// The fitting's own bulb is already in its Cycles exit profile.
+			if(length(pendant.xyz-surface-diffuserOffset)<.01) power=0.;
+		#endif
 		ivec4 ranges=ivec4(sourceData(record+3));
 		int firstWindow=ranges.x,endWindow=ranges.y,firstFixture=ranges.z,endFixture=ranges.w;
 		${evaluateRoom}
@@ -1009,5 +980,5 @@ export function chamberLight(windows:ReadonlyMap<string,HouseWindow[]>,depths?:I
 		for(const record of spans.get(window) ?? []) write(record,fraction);
 		texture.needsUpdate=true;
 	}
-	return {shader,texture,depthRow,sourcePower,sources,rooms,lampFixtures,windowData,fixtureData,setOpening,setLampPower,setRoomPower,roomCircuits,primaryOffset,extraOffset, roomDataOffset: 4*(sourceRow*texture.image.width+firstRoom)};
+	return {shader,texture,depthRow,sourcePower,sources,roofLamps,rooms,lampFixtures,windowData,fixtureData,setOpening,setLampPower,setRoomPower,roomCircuits,primaryOffset,extraOffset, roomDataOffset: 4*(sourceRow*texture.image.width+firstRoom)};
 }

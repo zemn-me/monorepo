@@ -8,6 +8,7 @@
 # gazelle:resolve javascript ./chairs.js //project/me/zemn/app/room/client
 # gazelle:resolve javascript ./clock.js //project/me/zemn/app/room/client
 # gazelle:resolve javascript ./correspondence.js //project/me/zemn/app/room/client
+# gazelle:resolve javascript ./clipping.mjs //project/me/zemn/app/room/client:clipping_mjs
 # gazelle:resolve javascript ./country-house-plan.js //project/me/zemn/app/room/client
 # gazelle:resolve javascript ./curtains.js //project/me/zemn/app/room/client
 # gazelle:resolve javascript ./garden-entrance.js //project/me/zemn/app/room/client
@@ -16,6 +17,7 @@
 # gazelle:resolve javascript ./instrument-panel.js //project/me/zemn/app/room/client
 # gazelle:resolve javascript ./keepsake.js //project/me/zemn/app/room/client
 # gazelle:resolve javascript ./observatory.js //project/me/zemn/app/room/client
+# gazelle:resolve javascript ./offline-study.mjs //project/me/zemn/app/room/client:offline_study_mjs
 # gazelle:resolve javascript ./parlour-plants.js //project/me/zemn/app/room/client
 # gazelle:resolve javascript ./room-dimensions.js //project/me/zemn/app/room/client
 # gazelle:resolve javascript ./sash-window.js //project/me/zemn/app/room/client
@@ -33,7 +35,8 @@ load("//js:rules.bzl", "js_binary", "js_library", "js_test")
 # gazelle:resolve typescript #root/project/me/zemn/app/room/sky/bright-stars.js //project/me/zemn/app/room/sky
 # gazelle:resolve typescript mdast //:node_modules/@types/mdast
 # gazelle:resolve typescript #root/project/me/zemn/app/room/terrain/farway-relief.js //project/me/zemn/app/room/terrain
-# gazelle:resolve typescript #root/project/me/zemn/app/experiments/freecad/modular_campaign_bookcase.json //project/me/zemn/app/experiments/freecad:meshes
+# gazelle:resolve typescript ./bookcase-data.mjs //project/me/zemn/app/room/client:bookcase_data_mjs
+# gazelle:resolve javascript #root/project/me/zemn/app/experiments/freecad/modular_campaign_bookcase.json //project/me/zemn/app/experiments/freecad:meshes
 # gazelle:resolve typescript ../assets.js //project/me/zemn/app/room:asset_urls
 # gazelle:resolve typescript ./testing/installed-solids.js //project/me/zemn/app/room/client/testing
 
@@ -277,6 +280,7 @@ ts_project(
     ],
     visibility = ["//:__subpackages__"],
     deps = [
+        ":bookcase_data_mjs",
         "//:node_modules/@fortawesome/free-solid-svg-icons",
         "//:node_modules/@types/mdast",
         "//:node_modules/@types/node",
@@ -290,7 +294,6 @@ ts_project(
         "//project/me/zemn/api:ts_client_dts",
         "//project/me/zemn/app/availability",
         "//project/me/zemn/app/experiments/freecad",
-        "//project/me/zemn/app/experiments/freecad:meshes",
         "//project/me/zemn/app/room:asset_urls",
         "//project/me/zemn/app/room/sky",
         "//project/me/zemn/app/room/terrain",
@@ -697,10 +700,18 @@ js_library(
     ],
 )
 
+js_library(
+    name = "offline_study_mjs",
+    srcs = ["offline-study.mjs"],
+    visibility = ["//project/me/zemn/app/room/lighting:__pkg__"],
+    deps = [":client"],
+)
+
 js_test(
     name = "clipping_test",
     size = "large",
     data = [
+        ":offline_study_mjs",
         "clipping.mjs",
         "clipping_allowlist.json",
         ":client",
@@ -720,7 +731,15 @@ js_library(
     srcs = ["clipping_test.mjs"],
     deps = [
         ":clipping_mjs",
+        ":offline_study_mjs",
         "//:node_modules/three",
         "//project/me/zemn/app/room/client",
     ],
+)
+
+js_library(
+    name = "bookcase_data_mjs",
+    srcs = ["bookcase-data.mjs"],
+    types = ["bookcase-data.d.mts"],
+    deps = ["//project/me/zemn/app/experiments/freecad:meshes"],
 )

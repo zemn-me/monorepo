@@ -5,6 +5,8 @@ export function privacyGlass(width:number) {
 	const glass=new T.MeshPhysicalMaterial({color:0xf7fcfa,roughness:.10,transmission:.96,
 		ior:reed.index,thickness:reed.thickness});
 	glass.userData.leadedPane=true;
+	glass.userData.optics='reeded';
+	glass.userData.reed={pitch:reed.pitch,relief:reed.relief};
 	glass.customProgramCacheKey=()=> 'rolled-privacy-glass-'+width;
 	glass.onBeforeCompile=shader=>{
 		const varying='varying vec2 paneCell; varying float flatFirst;\n';

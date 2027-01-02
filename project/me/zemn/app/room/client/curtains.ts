@@ -10,45 +10,7 @@ export function hangCurtains(workshop: SceneWorkshop, targets: T.Object3D[], key
 	// The rods project far enough to let the hanging cloth clear the sill noses.
 	const poleY = windowHead + 0.102, poleZ = 0.358, heading = poleY - 0.044;
 	const ring = new T.TorusGeometry(0.029, 0.0035, 8, 32);
-	const fabric = surface(384, 896, (c, w, h) => {
-		c.fillStyle = '#ae7957';
-		c.fillRect(0, 0, w, h);
-		// Small sprigs woven into the ground rather than printed as a contrasting border.
-		c.strokeStyle = 'rgba(92,48,35,0.24)';
-		c.fillStyle = 'rgba(224,179,121,0.19)';
-		c.lineWidth = 1.1;
-		for (let row = -1; row < 25; row++) {
-			for (let col = -1; col < 11; col++) {
-				const x = 40 * col + (row % 2) * 20,
-					y = row * 38;
-				c.beginPath();
-				c.moveTo(x - 4, y + 9);
-				c.quadraticCurveTo(x + 5, y + 1, x + 1, y - 10);
-				c.stroke();
-				for (const [dx, dy, angle] of [
-					[-2, 2, 0.48],
-					[4, -3, -0.58],
-					[-1, -8, 0.68],
-				] as const) {
-					c.beginPath();
-					c.ellipse(x + dx, y + dy, 4, 1.6, angle, 0, Math.PI * 2);
-					c.fill();
-				}
-			}
-		}
-		for (let x = 0; x < w; x += 2) {
-			c.fillStyle =
-				x % 6 ? 'rgba(255,236,203,.045)' : 'rgba(62,35,24,.07)';
-			c.fillRect(x, 0, 1, h);
-		}
-		for (let y = 0; y < h; y += 3) {
-			c.fillStyle = 'rgba(68,34,23,.055)';
-			c.fillRect(0, y, w, 1);
-		}
-		c.fillStyle = 'rgba(83,48,34,.25)';
-		for (const y of [17, 19, h - 23]) c.fillRect(0, y, w, 1);
-		for (const x of [4, w - 5]) c.fillRect(x, 0, 1, h);
-	}).texture;
+	const fabric=studyCurtainFabric(surface);
 	const curtain = mat(0xffffff, {
 		map: fabric,
 		vertexColors: true,
@@ -56,6 +18,7 @@ export function hangCurtains(workshop: SceneWorkshop, targets: T.Object3D[], key
 		roughness: 0.98,
 	});
 	soundsLike(curtain, 'drapery');
+	curtain.userData.swatch='curtain';
 	const sweptCloth: T.Box3[] = [];
 	const switches = keyboardHost?.ownerDocument.createElement('div');
 	if (switches) {
@@ -300,4 +263,46 @@ export function hangCurtains(workshop: SceneWorkshop, targets: T.Object3D[], key
 		blocksVisitor: (x: number, z: number) => sweptCloth.some(({ min, max }) =>
 			x >= min.x && x <= max.x && z >= min.z && z <= max.z),
 	});
+}
+
+export function studyCurtainFabric(surface:SceneWorkshop['surface']) {
+	return surface(384, 896, (c, w, h) => {
+		c.fillStyle = '#ae7957';
+		c.fillRect(0, 0, w, h);
+		// Small sprigs woven into the ground rather than printed as a contrasting border.
+		c.strokeStyle = 'rgba(92,48,35,0.24)';
+		c.fillStyle = 'rgba(224,179,121,0.19)';
+		c.lineWidth = 1.1;
+		for (let row = -1; row < 25; row++) {
+			for (let col = -1; col < 11; col++) {
+				const x = 40 * col + (row % 2) * 20,
+					y = row * 38;
+				c.beginPath();
+				c.moveTo(x - 4, y + 9);
+				c.quadraticCurveTo(x + 5, y + 1, x + 1, y - 10);
+				c.stroke();
+				for (const [dx, dy, angle] of [
+					[-2, 2, 0.48],
+					[4, -3, -0.58],
+					[-1, -8, 0.68],
+				] as const) {
+					c.beginPath();
+					c.ellipse(x + dx, y + dy, 4, 1.6, angle, 0, Math.PI * 2);
+					c.fill();
+				}
+			}
+		}
+		for (let x = 0; x < w; x += 2) {
+			c.fillStyle =
+				x % 6 ? 'rgba(255,236,203,.045)' : 'rgba(62,35,24,.07)';
+			c.fillRect(x, 0, 1, h);
+		}
+		for (let y = 0; y < h; y += 3) {
+			c.fillStyle = 'rgba(68,34,23,.055)';
+			c.fillRect(0, y, w, 1);
+		}
+		c.fillStyle = 'rgba(83,48,34,.25)';
+		for (const y of [17, 19, h - 23]) c.fillRect(0, y, w, 1);
+		for (const x of [4, w - 5]) c.fillRect(x, 0, 1, h);
+	}).texture;
 }

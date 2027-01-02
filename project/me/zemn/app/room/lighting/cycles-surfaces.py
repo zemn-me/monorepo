@@ -11,7 +11,7 @@ import numpy as np
 from mathutils import Matrix
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from cycles_scene import select_device, transport_geometry
+from cycles_scene import render_cycles, select_device, transport_geometry
 
 metadata, surfaces, *outputs = map(Path, sys.argv[sys.argv.index("--") + 1:])
 model = json.loads(metadata.read_text())
@@ -39,7 +39,7 @@ scene.cycles.max_bounces = 0  # Direct pass. The probe bake supplies indirect tr
 scene.cycles.pixel_filter_type = "BOX"
 scene.world = bpy.data.worlds.new("Unlit exterior")
 scene.world.color = (0, 0, 0)
-house = transport_geometry(scene, surfaces)
+house = transport_geometry(scene, surfaces, model, direct=True)
 material = house.data.materials[0]
 tree = material.node_tree
 diffuse = tree.nodes.new("ShaderNodeBsdfDiffuse")
@@ -83,7 +83,7 @@ scene.collection.objects.link(light)
 
 def render(shadow):
     data.use_shadow = shadow
-    bpy.ops.render.render(write_still=True)
+    render_cycles(scene, write_still=True)
     image = bpy.data.images.load(scene.render.filepath, check_existing=False)
     pixels = np.empty(len(image.pixels), dtype=np.float32)
     image.pixels.foreach_get(pixels)
@@ -129,7 +129,7 @@ with TemporaryDirectory() as directory:
             payload = packed.view(np.uint8).T.tobytes()
             name = hashlib.sha256(payload).hexdigest() + ".bin"
             (folder / name).write_bytes(payload)
-            manifest.append(dict(centre=origin["centre"], planarBytes=True, zigzagStride=scene.render.resolution_x, logDepth=True, url="/sha256/" + name))
+            manifest.append(dict(centre=origin["centre"], gain=origin.get("gain", 1), planarBytes=True, zigzagStride=scene.render.resolution_x, logDepth=True, url="/sha256/" + name))
         else:
             result.tofile(output)
 

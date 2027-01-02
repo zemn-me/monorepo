@@ -118,6 +118,8 @@ export function buildBureauLight(
 		emissive: 0xffcf9d,
 		emissiveIntensity: 0.48,
 	});
+	glass.userData.lampHousing=true;
+	glass.userData.optics='opal';
 	const globe = mesh(
 		sphere,
 		glass,

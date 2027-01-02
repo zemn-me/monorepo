@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -209,9 +210,15 @@ func runGenerate(args []string) error {
 }
 
 func runCollect(args []string) error {
-	if len(args) < 1 {
-		return fmt.Errorf("usage: collect <public-dir> <src>...")
+	if len(args) != 2 {
+		return fmt.Errorf("usage: collect <public-dir> <manifest>")
 	}
+
+	manifest, err := os.Open(args[1])
+	if err != nil {
+		return err
+	}
+	defer manifest.Close()
 
 	publicDir := args[0]
 	if err := os.RemoveAll(publicDir); err != nil {
@@ -221,7 +228,9 @@ func runCollect(args []string) error {
 		return err
 	}
 
-	for _, src := range args[1:] {
+	paths := bufio.NewScanner(manifest)
+	for paths.Scan() {
+		src := paths.Text()
 		info, err := os.Stat(src)
 		if err != nil {
 			return err
@@ -234,7 +243,7 @@ func runCollect(args []string) error {
 		}
 	}
 
-	return nil
+	return paths.Err()
 }
 
 func run(args []string) error {

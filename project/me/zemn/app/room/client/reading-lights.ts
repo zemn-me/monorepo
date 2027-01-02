@@ -23,12 +23,13 @@ export function buildReadingLights(
 		buildEmeralite(workshop, targets, lx, lz)
 	);
 	const lamp = new T.SpotLight(0xffd4a7, electricFittings.desk.intensity, 3, 1.08, 0.86, 2);
+	lamp.userData.shadeTransmission=electricFittings.desk.transmission;
 	lamp.name = 'Desk light';
 	lamp.castShadow = true;
 	lamp.shadow.mapSize.set(512, 512);
 	lamp.shadow.camera.near = 0.05;
 	lamp.shadow.normalBias = 0.001;
-	lamp.position.set(lx, 1.104, lz + 0.064);
+	lamp.position.set(lx - .016, .868 + .273, lz + .044);
 	lamp.target.position.set(0.04, 0.87, -0.64);
 	scene.add(lamp, lamp.target);
 	const coverStart = new T.Vector3(1.05, 0.013, -1.33);
@@ -89,9 +90,12 @@ export function buildReadingLights(
 		ctx.fillRect(0, 0, w, h);
 	}).texture;
 	const opal = mat(0xc6bdad, { emissive: 0xffdb9c, emissiveMap: opalGlow, emissiveIntensity: 0.65 });
+	opal.userData.lampHousing=true;
+	opal.userData.optics='opal';
 	ball(opal, px, shell.ceiling - 0.63, pz, 0.17, 0.15, 0.17);
-	disc(brass, px, shell.ceiling - 0.63, pz, 0.172, 0.012);
+	workshop.torus(px, shell.ceiling - 0.63, pz, 0.168, 0.006, Math.PI/2, 0, 0);
 	const pendant = new T.PointLight(0xffcf9d, electricFittings.opal.intensity, 0);
+	pendant.userData.shadeTransmission=electricFittings.opal.transmission;
 	pendant.castShadow = true;
 	pendant.shadow.mapSize.set(256, 256);
 	// The shadow rays emerge from the opal globe rather than its enclosed filament.
@@ -99,11 +103,8 @@ export function buildReadingLights(
 	pendant.shadow.camera.far = 9;
 	pendant.shadow.normalBias = 0.004;
 	pendant.position.set(px, shell.ceiling - 0.63, pz);
-	// Approximate the opal pendant's first diffuse bounce from ceiling plaster.
-	const bounce = new T.PointLight(0xffddb8, 0.2, 6, 0.25);
-	bounce.name = 'Pendant ceiling reflection';
-	bounce.position.set(px, shell.ceiling - 0.12, pz);
-	scene.add(pendant, bounce);
+	// The ceiling return is in the pendant's own Cycles light group.
+	scene.add(pendant);
 	entryLightSwitch(
 		workshop,
 		targets,
@@ -112,7 +113,6 @@ export function buildReadingLights(
 		on => {
 			pendant.intensity = on ? electricFittings.opal.intensity : 0;
 			opal.emissiveIntensity = on ? 0.65 : 0;
-			bounce.intensity = on ? 0.2 : 0;
 		}
 	);
 	let pullTime = 0;

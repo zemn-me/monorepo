@@ -1,5 +1,7 @@
 import { expect, test } from '@jest/globals';
 import * as T from 'three';
+import { hangDoor } from './house-door.js';
+import { shell } from './room-dimensions.js';
 import { fitRegisterCabinet } from './register-cabinet.js';
 import { createSceneWorkshop } from './scene-workshop.js';
 import type { StudyAudio } from './room-audio.js';
@@ -8,14 +10,16 @@ import { createRoomControls } from './room-controls.js';
 
 // The trajectory fixtures below use a 62 cm step to put crossings at
 // precise timestamps during reversals, sway and missing tracking frames.
-async function trackedRoom(eyeHeight = .62 / .415 - .10) {
+async function trackedRoom(eyeHeight = .62 / .415 - .10, visitor: () => string | undefined = () => 'reader', leaf?: T.Group) {
 	const rig = new T.Group(), scene = new T.Scene(), camera = new T.PerspectiveCamera();
 	scene.add(rig);
 	const hand = new T.Group<T.Object3DEventMap & {select: object; selectstart: object}>();
 	const otherHand = new T.Group<T.Object3DEventMap & {select: object}>();
 	const hands = [hand, otherHand];
 	const openedAt = new T.Vector3();
+	const ground = new T.Mesh(new T.PlaneGeometry(.5, .5));
 	const targets: T.Object3D[] = [];
+	if (leaf) targets.push(...leaf.children);
 	type Audio = NonNullable<StudyAudio>;
 	type Step = Parameters<Audio['step']>;
 	let trainAudible = false;
@@ -24,13 +28,14 @@ async function trackedRoom(eyeHeight = .62 / .415 - .10) {
 	const session = Object.assign(new EventTarget(), {visibilityState: 'visible', requestReferenceSpace() {}});
 	const fixture = {
 		curtainBlocksVisitor: () => false,
-		rig, scene, camera, targets, floorTarget: createFloorTarget(scene, targets),
+		surfaceAt: () => ({height: 0, material: 'grass'}),
+		rig, scene, camera, targets, ground, floorTarget: createFloorTarget(scene, targets),
 		session,
 		renderer: {xr: {
 			getReferenceSpace: () => space, setReferenceSpaceType() {}, setSession() {},
 			getController: (i: number) => hands[i],
 		}},
-		desk: {drawers: [], instruments: {travel: {value: 'Study'}, passageChanges: new EventTarget()}},
+		desk: {drawers: [], instruments: {visitor, travel: {value: 'Study'}, passageChanges: new EventTarget()}},
 		basket: new T.Object3D(), bookcase: {bookcaseBounds: new T.Box3()}, reading: {
 			isReading: false, spread: new T.Mesh(new T.PlaneGeometry()), page: 0,
 			turnPage(direction: number) { this.page += direction; },
@@ -38,7 +43,7 @@ async function trackedRoom(eyeHeight = .62 / .415 - .10) {
 				eye.getWorldPosition(openedAt);
 			},
 		}, seats: [{x: -1, z: 1, halfX: 0.3, halfZ: 0.3}], fixtures: [],
-		sound: {async unlock() {}, switchSound() {}, stopTrain() { trainAudible = false; }, step: (shoe, _material, _outside, side, motion) => contacts.push({shoe, side, motion})} satisfies Pick<Audio, 'unlock' | 'switchSound' | 'step' | 'stopTrain'>,
+		sound: {lockedDrawer() {}, tap() {}, async unlock() {}, switchSound() {}, stopTrain() { trainAudible = false; }, step: (shoe, _material, _outside, side, motion) => contacts.push({shoe, side, motion})} satisfies Pick<Audio, 'lockedDrawer' | 'tap' | 'unlock' | 'switchSound' | 'step' | 'stopTrain'>,
 	};
 	const input = createRoomControls(fixture as unknown as Parameters<typeof createRoomControls>[0]);
 	await input.connect(() => {});
@@ -52,7 +57,7 @@ async function trackedRoom(eyeHeight = .62 / .415 - .10) {
 			getViewerPose: () => ({transform: {position, orientation}, emulatedPosition}) } as unknown as XRFrame);
 	}
 	return {get trainAudible() { return trainAudible; }, startTrain() { trainAudible = true; },
-		input, advance, position, orientation, contacts, space, session, targets, hand, otherHand, openedAt, scene, desk: fixture.desk, reading: fixture.reading};
+		input, advance, position, orientation, contacts, space, session, targets, hand, otherHand, openedAt, scene, ground, desk: fixture.desk, reading: fixture.reading};
 }
 
 test.each([true, false])('XR page drag requires tracking at release (lost pose %s)', async lost => {
@@ -904,4 +909,72 @@ test('missing XR poses and blurred sessions silence a passing train even without
 	room.session.visibilityState = 'visible-blurred';
 	room.session.dispatchEvent(new Event('visibilitychange'));
 	expect(room.trainAudible).toBe(false);
+});
+
+test('the study door refuses guests and relocks on sign-out', async () => {
+	let visitor: string | undefined;
+	const leaf = new T.Group();
+	const panel = new T.Mesh(new T.PlaneGeometry(.5, .5));
+	panel.position.z = -1;
+	leaf.add(panel);
+	const door = hangDoor(leaf, .91, 0, Math.PI / 2, 30, true);
+	const {advance, hand, scene} = await trackedRoom(undefined, () => visitor, leaf);
+	hand.add(leaf);
+	function select() {
+		advance(10);
+		scene.updateMatrixWorld(true);
+		hand.dispatchEvent({type: 'select'});
+	}
+	select();
+	expect(door.ajar).toBe(false);
+	visitor = 'reader';
+	select();
+	expect(door.ajar).toBe(true);
+	visitor = undefined;
+	advance(10);
+	expect(door.ajar).toBe(false);
+});
+
+test('guest room-scale movement stays in the study even with stale Grounds access', async () => {
+	const {advance, input, position, desk} = await trackedRoom(undefined, () => undefined);
+	desk.instruments.travel.value = 'Grounds';
+	advance(0);
+	position.x += 15;
+	position.z -= 12;
+	advance(10);
+	const eye = input.viewer!.getWorldPosition(new T.Vector3());
+	expect(Math.abs(eye.x)).toBeLessThan(shell.west);
+	expect(eye.z).toBeGreaterThan(shell.south);
+	expect(eye.z).toBeLessThan(shell.north);
+});
+
+test('Grounds teleport requires sign-in at selection and at arrival', async () => {
+	let visitor: string | undefined;
+	const {advance, input, hand, scene, targets, ground, desk} = await trackedRoom(undefined, () => visitor);
+	desk.instruments.travel.value = 'Grounds';
+	advance(0);
+	const eye = () => input.viewer!.getWorldPosition(new T.Vector3());
+	const start = eye();
+	ground.position.z = -15;
+	hand.add(ground);
+	targets.push(ground);
+	function select() {
+		scene.updateMatrixWorld(true);
+		hand.dispatchEvent({type: 'select'});
+	}
+	select();
+	visitor = 'reader';
+	advance(10);
+	expect(eye().distanceTo(start)).toBeLessThan(1e-6);
+	select();
+	visitor = undefined;
+	advance(10);
+	expect(eye().distanceTo(start)).toBeLessThan(1e-6);
+	visitor = 'reader';
+	select();
+	advance(10);
+	expect(eye().distanceTo(start)).toBeGreaterThan(10);
+	visitor = undefined;
+	advance(10);
+	expect(eye().distanceTo(start)).toBeLessThan(1e-6);
 });

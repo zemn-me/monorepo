@@ -8,11 +8,11 @@
 // The fixture covers visible solid meshes in the furnished house. It
 // samples motion, not continuous sweeps. A single merged mesh cannot be
 // checked against itself. Open surfaces have no reliable inside/outside.
+import { furnishOfflineStudy } from './offline-study.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { audit, solids, clips } from './clipping.mjs';
-import { studyWindows } from './room-dimensions.js';
 import { gallerySubjects } from './seasonal-gallery.js';
 import * as T from 'three';
 import { buildArchitecture } from './architecture.js';
@@ -21,26 +21,7 @@ import { storey, studySite, studyYaw } from './country-house-plan.js';
 import { buildGardenEntrance } from './garden-entrance.js';
 import { buildObservatory } from './observatory.js';
 import { createSceneWorkshop } from './scene-workshop.js';
-import { layCabinetCable } from './cabinet-circuit.js';
-import { wastepaperBasket } from './stationery.js';
-import { furnishWritingDesk } from './correspondence.js';
-import { placeSideTable } from './keepsake.js';
-import { buildSashWindow } from './sash-window.js';
-import { buildTerrestrialGlobe } from './globe.js';
-import { buildChartBureau } from './bureau.js';
-import { placeParlourPlants } from './parlour-plants.js';
-import { buildHeatPump } from './heat-pump.js';
-import { hangWallArt } from './wall-art.js';
-import { hangCurtains } from './curtains.js';
-import { layCarpet } from './carpet.js';
-import { placeChairs } from './chairs.js';
-import { buildWritingDesk } from './writing-desk.js';
 import { buildStudyFittings } from './study-fittings.js';
-import { buildBookcase } from './bookcase.js';
-import { buildWritingTable } from './writing-table.js';
-import { buildInstrumentPanel } from './instrument-panel.js';
-import { buildClock } from './clock.js';
-import { placeBiography } from './biography-book.js';
 async function house() {
 	const root = new T.Group();
 	const { interior } = buildGardenEntrance(root, -0.78);
@@ -57,17 +38,6 @@ async function house() {
 	study.surface = workshop.surface;
 	library.name = 'Study';
 	const targets = [];
-	const profile = {
-		author: 'Author',
-		host: 'localhost',
-		role: '',
-		skills: '',
-		email: 'test@example.com',
-		biography: [],
-		links: [],
-	};
-	const access = { visitor: () => undefined };
-	const measure = { measureText: text => ({ width: text.length * 18 }) };
 	buildArchitecture(study, texture, targets, texture);
 	await buildStudyFittings(
 		study,
@@ -75,34 +45,7 @@ async function house() {
 		gallerySubjects().map(hero => ({ ...hero, texture })),
 		null
 	);
-	for (const opening of studyWindows) buildSashWindow(study, targets, opening);
-	hangWallArt(study, texture.image, texture, texture);
-	placeSideTable(study);
-	furnishWritingDesk(study, targets);
-	const pump = buildHeatPump(study);
-	buildTerrestrialGlobe({ ...study, land: { features: [] }, climate: { latitude: 51, longitude: -3 } });
-	layCarpet(study);
-	buildWritingDesk(study, texture, profile, [], targets, pump, access, texture);
-	const basket = wastepaperBasket(study);
-	basket.position.set(-0.71, 0.011, 0.29);
-	library.add(basket);
-	placeParlourPlants(study, pump.position);
-	placeChairs(study, targets, texture);
-	hangCurtains(study, targets);
-	buildWritingTable(study, texture, targets, texture);
-	layCabinetCable(study);
-	globalThis.window = new EventTarget();
-	globalThis.document = { createElement: () => ({ getContext: () => measure }) };
-	try {
-		buildInstrumentPanel(study, targets).setWeather({ temp: 12, sunriseMinute: 360, sunsetMinute: 1080, daylightHours: 12 });
-		placeBiography(study, profile, targets);
-	} finally {
-		delete globalThis.window;
-		delete globalThis.document;
-	}
-	buildClock(study, texture.image, texture);
-	buildChartBureau({ ...study, oak: texture, targets });
-	buildBookcase(study, [], profile, targets, {}, measure, access, texture);
+	furnishOfflineStudy(study, texture, targets);
 	study.finishStaticMeshes();
 	library.position.set(studySite.x, storey, studySite.z);
 	library.rotation.y = studyYaw;

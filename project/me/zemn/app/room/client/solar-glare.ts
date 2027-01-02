@@ -68,6 +68,7 @@ export function solarGlare(sky:{
 	});
 	const quadGroup={start:0,count:6,materialIndex:0};
 	const glare=new T.Mesh(geometry,scatter);
+	scatter.userData.finish='atmosphere';
 	glare.name='Solar glare';
 	glare.frustumCulled=false;
 	glare.renderOrder=Infinity;

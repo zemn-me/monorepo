@@ -33,6 +33,7 @@ export function buildEstateLanterns(building:T.Group) {
 	const bronze=new T.MeshLambertMaterial({color:0x403628});
 	const glass=new T.MeshLambertMaterial({color:0xbdb39a,emissive:0xffbe73,emissiveIntensity:2.3});
 	glass.userData.lampHousing=true;
+	glass.userData.optics='lantern';
 	for(const {x,y,z,projection} of estateLamps) {
 		const fixture=new T.Group();
 		fixture.name='Estate lantern';
@@ -87,8 +88,9 @@ export const terrainShadowVertex=`
 		vec3 ray=site.zyx-lanterns[i].zyx;
 		float direct=receiverRadiance(i,site.zyx-vec3(${houseOrigin.z.toFixed(6)},0.,${houseOrigin.x.toFixed(6)}),vec3(0.,1.,0.));
 		float cosine=max(0.,-ray.y*inversesqrt(max(.001,dot(ray,ray))));
-		groundLampMask[i/4][i%4]=direct>=0. ? 3.14159265*direct :
+		float projected=
 			(dot(ray,ray)<7.2*7.2 ? fixtureVisibility(i,ray,vec3(0.,1.,0.)) : 1.)*(.04+cosine)/(.49+dot(ray,ray));
+		groundLampMask[i/4][i%4]=direct>=0. ? mix(projected,3.14159265*direct,receiverWeight(ray)) : projected;
 	}`;
 export const lanternLight=(terrain:boolean)=>`
 uniform float estatePower;
@@ -104,7 +106,8 @@ vec3 estateLight(vec3 p,vec3 n) {
 		float cosine=max(0.,dot(delta,n)*inversesqrt(max(0.001,d2)));
 		float shade=smoothstep(-1.15,0.35,delta.y);
 		${terrain ? 'float intensity=visible;' : `float direct=receiverRadiance(i,p.zyx-vec3(${houseOrigin.z.toFixed(6)},0.,${houseOrigin.x.toFixed(6)}),n.zyx);
-		float intensity=direct>=0. ? direct*3.14159265 : visible*(.04+cosine)/(.49+d2);`}
+		float projected=visible*(.04+cosine)/(.49+d2);
+		float intensity=direct>=0. ? mix(projected,direct*3.14159265,receiverWeight(delta)) : projected;`}
 		flux+=intensity*shade*(1.-smoothstep(20.,49.,d2));
 	}
 	return vec3(1.,0.54,0.23)*${electricFittings.lantern.intensity.toFixed(4)}*flux;

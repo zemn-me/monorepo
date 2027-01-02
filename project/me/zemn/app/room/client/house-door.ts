@@ -247,7 +247,7 @@ export function hingedMotion(swing:number,installation:Omit<HingeInstallation,'p
 }
 
 // The latch vector runs from the hinge to the free edge in the closed pose.
-export function hangDoor(leaf:T.Group, dx:number, dz:number, swing:number, mass:number, study=false) {
+export function hangDoor(leaf:T.Group, dx:number, dz:number, swing:number, mass:number, study=false, showKey?: (unlocked:boolean)=>void) {
 	const latch=new T.Vector3(dx,0,dz);
 	const hinge=hingedLeaf(leaf,swing,{width:latch.length(),mass,pivotHeight:1.4,kind:'door',material:'timber'});
 	const point=new T.Vector3();
@@ -255,8 +255,22 @@ export function hangDoor(leaf:T.Group, dx:number, dz:number, swing:number, mass:
 	const bolt=leaf.getObjectByName('Spring latch bolt');
 	const closingTravel=bolt && latchContact.get(bolt);
 	let opening=false;
+	let locked=false;
 	const door={
-		leaf, study, mechanics:hinge.mechanics, toggle(){opening=hinge.toggle();return opening;},
+		leaf, study, mechanics:hinge.mechanics, toggle(){
+			if (locked) return false;
+			opening=hinge.toggle();
+			return opening;
+		},
+		setLocked(value:boolean) {
+			locked=value;
+			showKey?.(!locked);
+			if (!locked || !hinge.ajar) return;
+			opening=false;
+			hinge.setOpen(false,true);
+			if (bolt) bolt.position.x=0;
+			leaf.updateWorldMatrix(true,true);
+		},
 		get ajar(){return hinge.ajar;},
 		latchPoint: new T.Vector3(dx,1,dz),
 		advance(dt:number,contact?:HingeContact,sound?:HingeSound){

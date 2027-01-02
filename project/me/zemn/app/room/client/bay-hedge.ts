@@ -179,6 +179,7 @@ export function birdBath(parent:T.Group,at:T.Vector3,stone:T.Texture) {
 	const water=new T.Mesh(new T.CircleGeometry(0.385,32),new T.MeshLambertMaterial({color:0x8caeb6}));
 	water.rotation.x=-Math.PI/2;
 	water.position.y=0.952;
+	water.material.userData.optics='water';
 	basin.add(water);
 	parent.add(basin);
 }

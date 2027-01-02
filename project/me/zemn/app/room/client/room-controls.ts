@@ -207,6 +207,7 @@ export function createRoomControls({
 		if (move.footfall && moved) stepAt(move.x, move.z);
 	}
 	function trackSteps(timestampMs: number, frame?: XRFrame) {
+		syncAccess();
 		const space = renderer.xr.getReferenceSpace();
 		observeSpace(space);
 		const pose = space && frame?.getViewerPose(space);
@@ -232,6 +233,15 @@ export function createRoomControls({
 			const height=footing(foot.x,foot.z).height;
 			if(trackedSeat && Math.hypot(foot.x-trackedSeat.x,foot.z-trackedSeat.z)>0.32) trackedSeat=undefined;
 			rig.position.y=rigHeight+arrive(foot.x,foot.z,height)-(trackedSeat ? 0.4 : 0);
+		}
+		if (!signedIn()) {
+			// Physical headset motion bypasses desktop collision and teleport checks.
+			const head = rig.localToWorld(contact.copy(localHead));
+			rig.position.x += T.MathUtils.clamp(head.x, shell.east + visitorRadius, shell.west - visitorRadius) - head.x;
+			rig.position.z += T.MathUtils.clamp(head.z, shell.south + visitorRadius, shell.north - visitorRadius) - head.z;
+			const base = rigHeight + (occupiedSeat ? -.43 : 0);
+			rig.position.y = T.MathUtils.clamp(base + localHead.y, .05, shell.ceiling - .05) - localHead.y;
+			rig.updateWorldMatrix(true, false);
 		}
 		if (letter?.active) {
 			for (let i = 0; i < 2; i++) {
@@ -298,14 +308,15 @@ export function createRoomControls({
 			})
 		);
 	}
-	const exploring = () => desk.instruments.travel.value === 'Grounds';
+	const signedIn = () => desk.instruments.visitor?.() !== undefined;
+	const exploring = () => signedIn() && desk.instruments.travel.value === 'Grounds';
 	let walkingGrounds = exploring();
 	const doors=new Set<HouseDoor>();
 	const studyDoor:HouseDoor|undefined=targets.find(part=>part.userData.houseDoor?.study)?.userData.houseDoor;
 	if(studyDoor) doors.add(studyDoor);
 	const eyePosition=new T.Vector3();
 	const houseVisible=()=>{
-		if(!studyDoor) return false;
+		if(!studyDoor || !signedIn()) return false;
 		const eye=session ? viewer.getWorldPosition(eyePosition) : camera.position;
 		return studyDoor.ajar || !inHouse(eye.x,eye.z) || Math.abs(feet)>0.2;
 	};
@@ -431,8 +442,8 @@ export function createRoomControls({
 		return Math.abs(site.x) <= 72 && site.z >= -75 && site.z <= 40;
 	}
 	function canStand(x: number, z: number, elevation=feet) {
-		if (walkingGrounds) return withinGrounds(x, z);
 		for(const door of doors) if(door.blocks(x,elevation,z)) return false;
+		if (signedIn() && walkingGrounds) return withinGrounds(x, z);
 		if(houseVisible()) {
 			const next=footing(x,z,elevation);
 			if(Math.abs(next.height-elevation)>0.24) return false;
@@ -449,7 +460,7 @@ export function createRoomControls({
 				return withinGrounds(x,z);
 			}
 		}
-		if (upperRoom) return upperRoom.clear(x,z);
+		if (signedIn() && upperRoom) return upperRoom.clear(x,z);
 		return (
 			x >= shell.east + visitorRadius && x <= shell.west - visitorRadius &&
 			z >= southLimit(x) &&
@@ -459,6 +470,7 @@ export function createRoomControls({
 	}
 	function walk(point: T.Vector3, time: number, requiresGrounds: boolean) {
 		function targetFor(grounds: boolean) {
+			if (!signedIn() && (grounds || requiresGrounds || !inHouse(point.x, point.z))) return;
 			// Walking can climb one riser at a time. A picked tread already
 			// identifies its storey, including where flights overlap in plan.
 			if(!grounds && houseVisible() && requiresGrounds && canStand(point.x,point.z,point.y))
@@ -489,7 +501,7 @@ export function createRoomControls({
 		const order = passageOrder, timestamp = frameTime(time);
 		desktop?.placeAt(time, () => {
 			const target = walkingGrounds ? grounds : study;
-			if (!target) return;
+			if (!target || (!signedIn() && (walkingGrounds || requiresGrounds || target.elevation !== 0))) return;
 			// A click under the displayed feet preserves continuous walking. If
 			// another placement was shown since the click, return to its point.
 			if (displayedPlacement === placementRevision && (walkingGrounds ? stayInGrounds : stayInStudy)) return;
@@ -654,6 +666,10 @@ export function createRoomControls({
 	}
 	function swing(door:HouseDoor,hit:T.Intersection) {
 		if(hit.distance>3) return;
+		if (door.study && !signedIn()) {
+			sound?.lockedDrawer(hit.point);
+			return;
+		}
 		moveDoor(door);
 		tapSolid(hit);
 	}
@@ -663,6 +679,7 @@ export function createRoomControls({
 		time = performance.now(),
 		pageTurn?: 1 | -1
 	) {
+		syncAccess();
 		if (readReserved(time) || (session && !viewerAvailable)) return;
 		if(stopObserving) { stopObserving(); return; }
 		if(visiting()) registerHouseFittings();
@@ -701,7 +718,7 @@ export function createRoomControls({
 				else observe(hit.object.parent!);
 			}
 			else if (hit.object.userData.action === 'study' || hit.object.userData.action === 'descendLadder') {
-				const descend = () => enterDoorway(hit.object.userData.action === 'descendLadder');
+				const descend = () => enterDoorway(signedIn() && hit.object.userData.action === 'descendLadder');
 				if (session) descend();
 				else desktop?.placeAt(time,descend);
 			} else if (hit.object === upperRoom.floor || hit.object.userData.action === 'mat') walk(hit.point,time,false);
@@ -820,7 +837,7 @@ export function createRoomControls({
 			if(session) {
 				destination={x,z,elevation:floor,seated:true,yaw:Math.atan2(x-lookAt.x,z-lookAt.z),footfall:false};
 			} else desktop?.placeAt(time,()=>{
-				if(!walkingGrounds && !houseVisible()) return;
+				if(!signedIn() || (!walkingGrounds && !houseVisible())) return;
 				placementRevision++;
 				occupiedSeat=undefined;
 				desktop?.stand();
@@ -843,8 +860,9 @@ export function createRoomControls({
 			});
 			return;
 		}
-		if (data.action === 'upstairs' && upstairs) {
+		if (data.action === 'upstairs' && upstairs && signedIn()) {
 			const enter = () => {
+				if (!signedIn()) return;
 				upperRoom = upstairs(data.destination);
 				feet=upperRoom.entry.elevation;
 				upperRoom.room.visible=true;
@@ -991,7 +1009,7 @@ export function createRoomControls({
 				canStand,
 				(x, z) => {
 					if (occupiedSeat && !blocksFootprint(occupiedSeat, x, z)) occupiedSeat = undefined;
-					if (walkingGrounds || houseVisible()) return arrive(x,z,footing(x,z).height);
+					if (signedIn() && (walkingGrounds || houseVisible())) return arrive(x,z,footing(x,z).height);
 					return upperRoom?.entry.elevation ?? 0;
 				},
 				stepAt,
@@ -1177,7 +1195,7 @@ export function createRoomControls({
 			};
 		}
 	}
-	let tour = !session && typeof location!=='undefined' && new URLSearchParams(location.search).get('demo')==='walkthrough' ? houseWalkthrough(report=>{
+	let tour = signedIn() && !session && typeof location!=='undefined' && new URLSearchParams(location.search).get('demo')==='walkthrough' ? houseWalkthrough(report=>{
 		const result=document.createElement('output');
 		result.dataset.walkthroughResult='';
 		result.textContent=`Walkthrough ${report.passed?'passed':'missed the frame budget'} · ${report.fps.toFixed(1)} FPS · p99 ${report.p99.toFixed(2)} ms · p99.9 ${report.p999.toFixed(2)} ms · ${report.consecutiveMisses} consecutive misses · longest ${report.worst.toFixed(1)} ms`;
@@ -1201,6 +1219,25 @@ export function createRoomControls({
 		if(step) stepAt(point.x,point.z,{speed:walkingSpeed,interval:strideLength/walkingSpeed});
 	}
 
+	let accessGranted = signedIn();
+	studyDoor?.setLocked(!accessGranted);
+	function syncAccess() {
+		const granted = signedIn();
+		if (accessGranted === granted) return;
+		accessGranted = granted;
+		studyDoor?.setLocked(!granted);
+		if (granted) return;
+		tour = undefined;
+		stopObserving?.();
+		if (studyDoor) movingFittings.delete(studyDoor.leaf);
+		// A visitor can leave through the door while the passage dial still
+		// reads Study, so its reset event alone cannot bring them back.
+		const { x, z } = camera.position;
+		if (session || upperRoom || feet !== 0 || x < shell.east + visitorRadius ||
+			x > shell.west - visitorRadius || z < shell.south + visitorRadius ||
+			z > shell.north - visitorRadius) enterDoorway();
+	}
+
 	return {
 		connect, putDownBook, registerHouseFittings,
 		get downstairs(){return feet < -1.35;},
@@ -1210,6 +1247,7 @@ export function createRoomControls({
 		get viewer() { return !session || viewerAvailable ? viewer : undefined; },
 		trackSteps,
 		advance(dt: number, elapsed: number, timestampMs: number) {
+			syncAccess();
 			if(visiting()) registerHouseFittings();
 			if (handset?.advance(elapsed)) handset = undefined;
 			for(const [fitting,step] of movingFittings) if(!step(dt)) movingFittings.delete(fitting);

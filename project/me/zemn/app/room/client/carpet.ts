@@ -133,6 +133,7 @@ export function layCarpet(workshop: SceneWorkshop, prepared?:Map<string,ImageDat
 		-Math.PI / 2
 	);
 	rug.material.userData.pileHeight = 0.006;
+	rug.material.userData.swatch='central';
 	soundsLike(rug.material, 'fabric');
 	finish();
 	const rugs = [rug];
@@ -154,6 +155,7 @@ export function layCarpet(workshop: SceneWorkshop, prepared?:Map<string,ImageDat
 			-Math.PI / 2
 		);
 		textile.name = name;
+		textile.material.userData.swatch=kind;
 		textile.material.roughness = kind === 'domeRug' ? 0.68 : 0.96;
 		textile.material.userData.pileHeight = kind === 'flatweave' ? 0.001 : 0.004;
 		soundsLike(textile.material, 'fabric');

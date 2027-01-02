@@ -90,8 +90,9 @@ export function buildHousePartitions(house: T.Group, plaster: T.Material, timber
 	soundsLike(doorBrass,'metal');
 	const plateFace=doorBrass.clone();
 	plateFace.map=bathroomPlate ?? null;
-	const plateGeometry=new T.BoxGeometry(.17,.045,.004);
-	const inscriptionGeometry=new T.PlaneGeometry(.17,.045);
+	const plateGeometry=new T.BoxGeometry(.34,.09,.004);
+	const plateSpacer=new T.CylinderGeometry(.007,.007,.011,12);
+	const inscriptionGeometry=new T.PlaneGeometry(.34,.09);
 	const upperPanel=raisedDoorPanel(0.371,0.826);
 	const lowerPanel=raisedDoorPanel(0.371,0.79);
 	const hingeKnuckle=new T.CylinderGeometry(.005,.005,.017,12);
@@ -171,13 +172,19 @@ export function buildHousePartitions(house: T.Group, plaster: T.Material, timber
 			pull.rotation.y=vertical ? -side*Math.PI/2 : side<0 ? Math.PI : 0;
 			leaf.add(pull);
 		}
-		// All three washroom entrances open off circulation to their south.
-		// Mount on the lock-side raised field, where both screws find wood.
+		// Washroom entrances face the passage to their south.
+		// Brass spacers under the screws bridge the 16 mm fields and clear the 26 mm beads.
 		if(name==='Corridor / Lavatory' || name.endsWith(' / Attic en suite') || leaf.userData.washroom) {
-			const [x,z]=point(.7635,-.018);
+			const [x,z]=point(.532,-.029);
 			const plate=new T.Mesh(plateGeometry,doorBrass);
 			plate.name='Bathroom door plate';
-			plate.position.set(x,1.56,z);
+			plate.position.set(x,1.556,z);
+			for(const side of [-1,1]) {
+				const spacer=new T.Mesh(plateSpacer,doorBrass);
+				spacer.rotation.x=Math.PI/2;
+				spacer.position.set(side*.156,0,.0075);
+				plate.add(spacer);
+			}
 			const inscription=new T.Mesh(inscriptionGeometry,plateFace);
 			inscription.rotation.y=Math.PI;
 			inscription.position.z=-.0021;
@@ -379,6 +386,7 @@ export function buildHousePartitions(house: T.Group, plaster: T.Material, timber
 		const dressed=limestone(0xb8a07e);
 		const edge=limestone(0xd3bc98);
 		const iron=new T.MeshStandardMaterial({roughness:0.5,color:0x252324});
+		iron.userData.finish='metal';
 		const soot=new T.MeshStandardMaterial({color:0x372e27});
 		const clay=new T.MeshStandardMaterial({color:0x8e5037});
 		block(soot,x,0.056,face+0.193,2.8,0.112,1.47).name='Great Hall hearth';
@@ -453,6 +461,7 @@ export function buildHousePartitions(house: T.Group, plaster: T.Material, timber
 		const base = floorBase(level);
 		// Bed the deck in the middle of the masonry. A thin reveal is
 		// insufficient for the depth buffer at orchard viewing distances.
+		const runs=partitions(plan);
 		function deck(w: number,s: number,e: number,n: number) {
 			floor((w+e)/2,base-0.095,(s+n)/2,e-w,0.19,n-s,0.08);
 		}
@@ -551,17 +560,22 @@ export function buildHousePartitions(house: T.Group, plaster: T.Material, timber
 			if(openCourt(name) || (level && name==='Stair')) continue;
 			const inset=.07,front=name==='Hall' ? s : s+inset;
 			deck(w+inset,front,e-inset,n-inset);
-			// The finish stops at the plaster face. Carry the timber bed to
-			// the survey line beneath open screens, skirtings and thresholds.
-			// Rebate it below the threshold so their top faces never coincide.
+			// Bridge only shared partitions. Extending the timber to an
+			// exterior survey line puts it flush with the masonry outside.
 			const bedY=base-.10;
-			for(const edge of [w+inset/2,e-inset/2])
-				block(boards,edge,bedY,(s+n)/2,inset,.19,n-s);
-			block(boards,(w+e)/2,bedY,n-inset/2,e-w-2*inset,.19,inset);
-			if(front>s) block(boards,(w+e)/2,bedY,s+inset/2,e-w-2*inset,.19,inset);
+			for(const {a,b,line,vertical,low,high} of runs) {
+				if((name!==a && name!==b) || openCourt(a) || openCourt(b)) continue;
+				if(vertical) {
+					const edge=line===w ? w+inset/2 : e-inset/2;
+					const start=Math.max(low,front), end=Math.min(high,n-inset);
+					if(end>start) block(boards,edge,bedY,(start+end)/2,inset,.19,end-start);
+				} else if(line===n || front>s) {
+					const left=Math.max(low,w+inset), right=Math.min(high,e-inset);
+					if(right>left) block(boards,(left+right)/2,bedY,line===n ? n-inset/2 : s+inset/2,right-left,.19,inset);
+				}
+			}
 		}
 		const passagePlinth=limestone(0xb7a991);
-		const runs = partitions(plan);
 		for (const {a,b,line,vertical,low,high,door} of runs) {
 			// The exterior elevations already contain the yard doors and windows.
 			if(openCourt(a) || openCourt(b)) continue;
@@ -1007,6 +1021,8 @@ export function buildHousePartitions(house: T.Group, plaster: T.Material, timber
 	// sight line. Conduit enters through the same masonry as the backplate.
 	const ironCase=new T.MeshStandardMaterial({color:0x39382c,roughness:0.48,metalness:0.56});
 	const opal=new T.MeshStandardMaterial({color:0xffdfad,emissive:0xffb06c,emissiveIntensity:0.74,roughness:0.31});
+	opal.userData.lampHousing=true;
+	opal.userData.optics='opal';
 	const roofPower={value:1};
 	fabric.userData.roofPower=roofPower;
 	const stairLamp=roofLamps[1]!;
@@ -1017,7 +1033,6 @@ export function buildHousePartitions(house: T.Group, plaster: T.Material, timber
 		});
 	for(const lamp of roofLamps) {
 		const fitting=new T.Group();
-		fitting.userData.lampHousing=true;
 		fitting.position.set(-lamp.east,lamp.height,lamp.north);
 		fitting.rotation.y=lamp.angle;
 		fabric.add(fitting);
@@ -1028,7 +1043,8 @@ export function buildHousePartitions(house: T.Group, plaster: T.Material, timber
 			return mesh;
 		}
 		const glass=new T.SphereGeometry(1,24,16);
-		fittingPart(glass,ironCase,0,-0.075).scale.set(0.093,0.146,0.08);
+		// The solid backing must end behind the source at local z=0.
+		fittingPart(glass,ironCase,0,-0.075).scale.set(0.093,0.146,0.065);
 		fittingPart(glass,opal,0,-0.021).scale.set(0.069,0.111,0.054);
 		fittingPart(glass,brass,0.084,-0.025).scale.set(0.089,0.053,0.081);
 		for(const y of [-0.046,0.019]) fittingPart(new T.TorusGeometry(0.064,0.005,6,32),brass,y,-0.024).rotation.x=Math.PI/2;

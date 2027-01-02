@@ -305,6 +305,7 @@ export function foldedTowel() {
 
 export function towelling() {
 	const cloth=new T.MeshStandardMaterial({roughness:.98,vertexColors:true});
+	cloth.userData.finish='fabric';
 	cloth.customProgramCacheKey=()=>'folded-shelf-linen';
 	cloth.onBeforeCompile=shader=>{
 		shader.vertexShader='varying vec3 towelPoint;\n'+shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\ntowelPoint=position;');

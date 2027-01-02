@@ -115,5 +115,8 @@ export function lilyPanel({surface,mat}: SceneWorkshop) {
 		for(let x=200;x<w;x+=200)c.fillRect(x-1,0,2,h);
 		for(let y=200;y<h;y+=200)c.fillRect(0,y-1,w,2);
 	});
-	return mat(0xffffff,{map:texture,roughness:0.33});
+	const panel=mat(0xffffff,{map:texture,roughness:0.33});
+	panel.userData.finish='ceramic';
+	panel.userData.swatch='lily';
+	return panel;
 }

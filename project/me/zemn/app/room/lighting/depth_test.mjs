@@ -2,12 +2,12 @@ import { lampMapSize, lampRange, sampleShadow } from '../client/lightmap-codec.j
 import { DataUtils, DirectionalLight, HemisphereLight, BoxGeometry, DataTexture, PointLight, Scene, Group, Mesh, MeshStandardMaterial, Vector3 } from 'three';
 import { buildCountryHouse } from '../client/country-house.js';
 import { fixtureTracer } from './baker/visibility.mjs';
-import { compressLighting, packLightGroups, adaptiveReceiver, bakeRoomReturn, checkEmitterClearance } from './diffuse.mjs';
+import { encodeSurface, compressLighting, packLightGroups, adaptiveReceiver, bakeRoomReturn, checkEmitterClearance } from './diffuse.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { beamWeights, skyDirections, tableCharts, tableLampPower, chamberLight, diffuseGrid, diffuseSliceRows, stairWalls, tableShade, surfaceOffset, stairWallScale } from '../client/house-lighting.js';
+import { beamWeights, skyDirections, tableLampPower, chamberLight, diffuseGrid, diffuseSliceRows, surfaceOffset } from '../client/house-lighting.js';
 import { firstFloor, groundFloor, occupiedFloors, floorBase, loft, houseOrigin, studyWidth, studyDepth, studySite, stairApproach, stairBalconyHeight, storey, tower, washroomPlans } from '../client/country-house-plan.js';
-import { unpackReceiverPage, completeLightAtlas, copySurfaceRows, indexReceiverPage, streamReceivers, streamSurfaceMaps, bindDiffuseLighting, readDiffuseBake, localLampRecords, orbitSamples } from '../client/baked-local-lights.js';
+import { unpackReceiverPage, completeLightAtlas, copySurfaceRows, streamReceivers, streamSurfaceMaps, bindDiffuseLighting, readDiffuseBake, localLampRecords, orbitSamples } from '../client/baked-local-lights.js';
 import { chimneyBreast, shell } from '../client/room-dimensions.js';
 import { estateLamps } from '../client/estate-lanterns.js';
 
@@ -26,14 +26,16 @@ import { estateLamps } from '../client/estate-lanterns.js';
 	assert.deepEqual([...out],[127,0,1,0,3,7,3,1]);
 }
 
-// Sorted receiver keys can cross both byte boundaries. Preserve a black
-// sample and a faint nonzero one independently of its brighter neighbour.
+// Tree branch and leaf references share the RGBA float atlas.
+function receiverBytes(values) {
+	const raw=new Uint8Array(new Float32Array(values).buffer);
+	return Uint8Array.from(raw,(_,i)=>raw[4*(i%values.length)+Math.floor(i/values.length)]);
+}
 {
-	const raw=Uint8Array.of(0,2,3, 0,1,0, 0,0,1, 0,0,128, 0,56,63);
-	const pixels=unpackReceiverPage(raw,0,65797);
-	assert.deepEqual([...pixels],[0,0,258,2**-15,65797,1]);
-	assert.throws(()=>unpackReceiverPage(raw,0,65796));
-	assert.throws(()=>unpackReceiverPage(raw.subarray(1),0,65797));
+	const words=[2,0,0,0,0,0,0,0,-4,0,0,0,0,0,0,0,.25,-.1,.12,.4];
+	const bytes=receiverBytes(words);
+	assert.deepEqual(unpackReceiverPage(bytes),new Float32Array(words));
+	assert.throws(()=>unpackReceiverPage(bytes.subarray(1)));
 }
 
 // A miss, full shadow, penumbra and unblocked receiver. Uploading part of
@@ -63,6 +65,13 @@ import { estateLamps } from '../client/estate-lanterns.js';
 		assert.ok(Math.abs(v-exposure[i])<=.032);
 		assert.ok(Math.abs(d-distances[i])<.4*(.025+.004*distances[i]));
 	}
+}
+
+// Restore the bulb output once, including the bright open ends of shades.
+{
+	const out=new Uint8Array(4);
+	copySurfaceRows(out,0,Uint8Array.of(50,0,2,0),0,1,1,true,1/.54);
+	assert.ok(Math.abs(DataUtils.fromHalfFloat(new Uint16Array(out.buffer)[0])*.54-1)<.001);
 }
 
 // A steady combined output can hide noise in two independently switched
@@ -132,16 +141,15 @@ import { estateLamps } from '../client/estate-lanterns.js';
 	const radiance=Float32Array.from({length:cells*3*lamps.length},(_,i)=>
 		(1+Math.floor(i/(3*cells)))*(1+i%(3*cells))*.00001);
 	const coefficients=packLightGroups(new Int32Array(cells),lamps,radiance);
-	const bytes=Buffer.concat([Buffer.from(chart.buffer),Buffer.from(Int32Array.of(-202614).buffer),coefficients]);
-	const packed=compressLighting(new Int32Array(bytes.buffer,bytes.byteOffset,bytes.length/4),
-		[{width,height,stride:1}],cells,cells);
+	const bytes=coefficients;
+	const packed=compressLighting(new Int32Array(bytes.buffer,bytes.byteOffset,bytes.length/4),cells,cells);
 	const words=new Int32Array(packed.buffer,packed.byteOffset,packed.length/4);
 	// This bound excludes the independent two-word encoding for every probe.
 	assert.ok(words.length-words[2]<2*cells*lamps.length);
 	assert.throws(()=>readDiffuseBake(words.subarray(0,-1)));
-	const {atlas,channels}=readDiffuseBake(words);
-	const mesh=new Float32Array(atlas.buffer,atlas.byteOffset,atlas.length);
-	const sample=(x,y)=>sampleShadow(mesh,mesh[0],width,x,y);
+	const {channels}=readDiffuseBake(words);
+	const mesh=new Float32Array(encodeSurface(new Int32Array(chart.buffer),0,width,height,1).buffer);
+	const sample=(x,y)=>sampleShadow(mesh,0,width,x,y);
 	assert.ok(chart.every((v,i)=>Math.abs(sample(i%width,Math.floor(i/width))-v)<=v*.005));
 	assert.ok(Math.abs(sample(12.25,6.5)-.1875)<1e-6);
 	assert.equal(sample(3.25,4.125),0);
@@ -252,10 +260,17 @@ const atlas=baked.atlas;
 	assert.deepEqual(targetWords.subarray(4096,4096+atlas.length),atlas);
 }
 const {sources,rooms,fixtureData,primaryOffset,extraOffset,texture,depthRow,shader:houseShader}=chamberLight(new Map(),atlas);
-// Moving a chart directory must not invalidate the compiled shader cache.
 assert.equal(texture.userData.meshBase,surfaceOffset(atlas));
-assert.match(houseShader,/shadowRecord\(houseMeshBase\+plane\)/);
-assert.match(houseShader,/shadowTriangle\(houseMeshBase\+offset,/);
+assert.doesNotMatch(houseShader,/tableRadiance|stairWallLight|houseMeshBase/);
+// Exercise a full-size GPU atlas. The default zero-height test atlas
+// cannot catch sparse charts overriding filtered shadows on approach.
+{
+	const live=chamberLight(new Map(),atlas,true,16384).texture;
+	assert.equal(live.userData.receiverSlots,0);
+	assert.equal(live.userData.slots,6);
+	assert.equal(live.image.height,live.userData.base+2+512*live.userData.slots);
+	live.dispose();
+}
 // Every direct emitter has a transfer channel, including garden lanterns,
 // the Book passage and positions sampled along the moving aperture's orbit.
 const fixed=baked.channels.filter(c=>c.id>=0);
@@ -301,28 +316,6 @@ assert.equal(native.fixed,sources.length);
 		assert.throws(()=>streamSurfaceMaps(target,maps.slice(1),atlas,new Scene(),()=>1,new AbortController().signal));
 	} finally {globalThis.fetch=saved;}
 }
-// Test full groups of 256, the last address, zero radiance, empty
-// groups and reuse of a slot that previously had a different directory.
-{
-	const samples=Float32Array.from({length:65536},(_,i)=>i%2 ? (i>>1)%17 : i>>1);
-	samples[65534]=6*80**3-1;
-	const data=new Float32Array(19*4096+8).fill(42);
-	assert.equal(indexReceiverPage(samples,data,4),19*4096);
-	assert.equal(data[3],42);
-	assert.equal(data[data.length-4],42);
-	const directory=4+16*4096;
-	assert.equal(data[directory],256);
-	assert.equal(data[directory+128],0);
-	assert.equal(data[directory+11999],32767*512+1);
-	for(let i=0;i<samples.length;i+=2) {
-		const span=data[directory+(samples[i]>>8)];
-		assert.ok(span>>9<=i/2 && i/2<(span>>9)+(span&511));
-		assert.equal(data[4+i+1],samples[i+1]);
-	}
-	indexReceiverPage(new Float32Array([0,0]),data,4);
-	assert.equal(data[4+4096],1);
-	assert.equal(data[4+4096+1],0);
-}
 // The same file can describe two different receivers. Both directory
 // records must survive; switching either lamp must not alter its neighbour.
 {
@@ -332,11 +325,11 @@ assert.equal(native.fixed,sources.length);
 	const x=Math.floor(studySite.z-houseOrigin.z),y=Math.floor(storey),z=Math.floor(studySite.x-houseOrigin.x);
 	// A distant light contributes to the same cell. Listing it first
 	// must not displace the nearby sources when only two slots fit.
-	const pages=[2,0,1].map(i=>[x,y,z,i,52,53,'same']);
+	const pages=[2,0,1].map(i=>[x,y,z,i,52,53,'same',2]);
 	const origins=[0,0,20].map(offset=>({centre:[x+offset,y,z],url:'same'}));
 	const index=[[Math.floor(x/4),Math.floor(y/4),Math.floor(z/4),'sector']];
 	try {
-		globalThis.fetch=async url=>new Response(url==='same' ? new Float32Array([52,.125,53,0]) :
+		globalThis.fetch=async url=>new Response(url==='same' ? receiverBytes([-2,0,0,0,0,0,0,0,.125,0,0,.125]) :
 			JSON.stringify(url==='root' ? index : pages));
 		const update=streamReceivers(target,'root',controller.signal,()=>true,origins);
 		for(let i=0;i<8;i++) {
@@ -344,13 +337,14 @@ assert.equal(native.fixed,sources.length);
 			await new Promise(resolve=>setTimeout(resolve,0));
 		}
 		for(const lamp of [0,1]) {
-			const offset=39*4096+8*((73*x+157*y+307*z+53*lamp)&511);
+			const bucket=39*4096+4*((73*x+157*y+307*z+53*lamp)&511);
+			assert.equal(target.image.data[bucket+1],1);
+			const offset=39*4096+2048+8*target.image.data[bucket];
 			const header=target.image.data.slice(offset,offset+8);
 			assert.deepEqual([...header.slice(0,6)],[x,y,z,lamp+1,52,53]);
-			assert.equal(header[7],2);
-			const pairs=target.image.data.slice(header[6]*4096,header[6]*4096+8);
-			assert.equal(pairs[pairs.indexOf(52)+1],.125);
-			assert.equal(pairs[pairs.indexOf(53)+1],0);
+			assert.equal(header[7],3);
+			assert.equal(target.image.data[header[6]*4096],-2);
+			assert.equal(target.image.data[header[6]*4096+8],.125);
 		}
 	} finally {
 		controller.abort();
@@ -520,46 +514,8 @@ const beside=sampleRoom(east,1.2,north);
 assert.ok(under.bounce>0 && under.bounce<0.12,'Expected a modest diffuse return below the balcony: '+JSON.stringify(under));
 assert.ok(under.sky<beside.sky,'The balcony should screen more sky than the open stairwell');
 
-// Each stairwell must have penumbrae and fine shadow detail within the
-// footprint of one coarse cell. Read the actual records served to the GPU.
-assert.ok(1/stairWallScale<=.0125,'Stair shadows need a sample at least every 12.5 mm');
-const mesh=texture.image.data.subarray(start+surfaceOffset(atlas),start+atlas.length-field.length-2);
-for(const room of ['Stair','Back stair']){
-	const values=new Set();
-	let subcellChanges=0;
-	for(const [i,wall] of stairWalls.entries()){
-		if(wall.room!==room) continue;
-		const base=mesh[4*i];
-		let last=0;
-		for(let y=0;y<wall.height;y++) for(let x=0;x<wall.width;x++){
-			const value=sampleShadow(mesh,base,wall.width,x,y);
-			assert.ok(value>=0 && Number.isFinite(value));
-			if(value>0 && values.size<4096) values.add(value);
-			if(x%Math.round(stairWallScale*.125)!==0 && value!==last) subcellChanges++;
-			last=value;
-		}
-	}
-	assert.ok(values.size>=4096,room+' lost its scene-linear direct-light precision');
-	assert.ok(subcellChanges>0,room+' has no subcell shadow detail');
-}
-for(const [index,{width,height,centre,scale}] of tableCharts.entries()) {
-	const base=mesh[4*stairWalls.length+index];
-	const sample=(dx,dz)=>sampleShadow(mesh,base,width,width/2-.5+dx*scale,height/2-.5+dz*scale);
-	const lamp=sources.findIndex(([x,y,z])=>x===centre[0] && z===centre[2] && y>centre[1] && y<centre[1]+.6);
-	assert.ok(lamp>=extraOffset);
-	assert.ok(sample(.225,0)>0 || sample(-.225,0)>0);
-	if(fixtureData[4*(lamp-extraOffset)+3]===3) {
-		// The shade transmission already accounts for its binding. A second
-		// point-source shadow would draw a black ring across the plaster.
-		for(const sign of [-1,1]) {
-			const radius=tableShade.diameter*tableShade.bottomRatio;
-			assert.equal(blocked(lamp,sign*radius*1.25,-tableShade.height*.625,0),false,
-				'The shade binding casts a second shadow');
-		}
-		assert.equal(sample(0,0),0,'The lamp foot should occlude its bulb');
-		assert.ok(sample(.225,0)>0 && sample(-.225,0)>0,'Light should reach both sides of the lamp');
-	}
-}
+// No auxiliary wall or tabletop records precede the global light field.
+assert.equal(atlas[atlas.length-field.length-2],0);
 
 // Native point and spot lobes at the grate share the same depth map. The
 // masonry must block the rear hemisphere while the open mouth lights the rug.

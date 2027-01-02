@@ -7,7 +7,7 @@ import { completeLightAtlas, streamSurfaceMaps, installLocalLampBake, readDiffus
 import { readPartitionBake } from './partition-bake.js';
 import { measureRefresh, walkingPixelRatio } from './frame-budget.js';
 import { prepareHouseStone } from './garden-entrance.js';
-import { annualCases, annualRun, mainStair, stairRise, hallDepth, studyDepth, studyDoor, firstFloor, groundFloor, displayRack, libraryScreen, passage, wingWidth, libraryCase, libraryPoint, fromStudy, placeAroundStudy, storey, studyYaw, toStudy } from './country-house-plan.js';
+import { libraryPlacement, mainStair, stairRise, hallDepth, studyDepth, studyDoor, firstFloor, groundFloor, passage, wingWidth, libraryPoint, fromStudy, placeAroundStudy, storey, studyYaw, toStudy } from './country-house-plan.js';
 import { buildObservatory, stormShutter } from './observatory.js';
 import { bathroomPlateFace } from './house-door.js';
 import { buildBathroom } from './bathroom.js';
@@ -382,15 +382,7 @@ export async function createReadingRoom(
 	if (!measure) throw new Error('Canvas 2D is unavailable');
 	await yieldDuringLoad();
 	const bookcase = buildBookcase(workshop, archive, profile, targets, renderer, measure, controls.drawerAccess, cabinetWalnut, session ? undefined : stage, (): boolean => input.bookInUse);
-	const librarySite=libraryPoint(libraryCase.east,libraryCase.north);
-	const locationInStudy=toStudy(librarySite.x,librarySite.z);
-	const screenSite=libraryPoint(wingWidth/2,passage+libraryScreen);
-	const display={...displayRack,...toStudy(screenSite.x,screenSite.z),bottom:displayRack.bottom-storey};
-	const annuals=annualCases.map(({east,north,yaw,levels})=>{
-		const site=libraryPoint(east,north);
-		return {...toStudy(site.x,site.z),yaw,levels,...annualRun};
-	});
-	const library={onBound:undefined as ((group:T.Group)=>void)|undefined,...libraryCase,annuals,x:locationInStudy.x,front:locationInStudy.z,sill:libraryCase.sill-storey,display};
+	const library={onBound:undefined as ((group:T.Group)=>void)|undefined,...libraryPlacement()};
 	progress?.(.65);
 	workshop.finishStaticMeshes();
 	await yieldDuringLoad();

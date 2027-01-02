@@ -62,6 +62,8 @@ export function buildCountryHouse(garden: T.Group, { wallPaper, bathroomPlate, w
 	// the desk casement, in line with the library's own chimney.
 
 	const oak = new T.MeshStandardMaterial({roughness:0.39, color: 0x53392b });
+	oak.userData.finish='wood';
+	lime.userData.finish=frame.userData.finish='stone';
 	for (const masonry of [stone, facing, frame, stepStone, riserStone]) soundsLike(masonry,'stone');
 	soundsLike(joinery,'wood');
 	soundsLike(oak,'wood');
@@ -189,6 +191,7 @@ export function buildCountryHouse(garden: T.Group, { wallPaper, bathroomPlate, w
 	const roofGlass=windowGlass(false);
 	// Bounced light from the hall lamps falls off up the plaster.
 	const plaster=new T.MeshStandardMaterial({color:0xc6b9a1,emissive:0x936339});
+	plaster.userData.finish='plaster';
 	plaster.customProgramCacheKey=()=> 'hall-plaster';
 	plaster.onBeforeCompile=shader=>{
 		shader.fragmentShader=shader.fragmentShader.replace('#include <normal_fragment_maps>',`
@@ -935,7 +938,9 @@ export function buildCountryHouse(garden: T.Group, { wallPaper, bathroomPlate, w
 	// Weaver Fig. 50 separates the pump yard from the approach.
 	// A boarded wicket beside the fuel store is normally shut.
 	const gateCentre=(yardGate.south+yardGate.north)/2;
-	const gateWidth=yardGate.north-yardGate.south;
+	// Leave room for the latch edge to sweep past the pier.
+	const clearance=.018;
+	const gateWidth=yardGate.north-yardGate.south-2*clearance;
 	const wallLength=yardGate.south-gableFront;
 	const wallCentre=gableFront+wallLength/2;
 	box(facing,hallWidth,0.35,wallCentre,0.37,2.45,wallLength);
@@ -945,15 +950,27 @@ export function buildCountryHouse(garden: T.Group, { wallPaper, bathroomPlate, w
 		box(stone,hallWidth,1.844,north,0.58,0.098,0.54);
 		box(stone,hallWidth,1.93,north,0.49,0.079,0.465);
 	}
+	const gateStart=house.children.length;
 	for(let i=0;i<10;i++)
-		box(boards,hallWidth,0.42,yardGate.south+(i+0.5)*gateWidth/10,0.06,2.24,gateWidth/10-0.004);
+		box(boards,hallWidth,0.42,yardGate.south+clearance+(i+0.5)*gateWidth/10,0.06,2.24,gateWidth/10-0.004);
 	for(const y of [-0.38,1.26]) {
 		box(oak,hallWidth+0.054,y,gateCentre,0.048,0.118,gateWidth-0.017);
-		box(iron,hallWidth+0.09,y,yardGate.north-0.34,0.026,0.053,0.765);
+		box(iron,hallWidth+0.09,y,yardGate.north-clearance-.34,0.026,0.053,.68);
 	}
 	box(oak,hallWidth+0.054,0.44,gateCentre,0.048,1.976,0.099).rotation.x=-0.69;
-	box(iron,hallWidth+0.105,0.38,yardGate.south+0.101,0.042,0.057,0.383);
+	box(iron,hallWidth+0.105,0.38,yardGate.south+.165,0.042,0.057,.28);
 	box(iron,hallWidth-0.055,0.4,yardGate.south+0.136,0.052,0.216,0.038);
+	const wicket=new T.Group();
+	wicket.name='Stable yard wicket';
+	// Hinge on the strap side so the gate folds into the paved yard.
+	wicket.position.set(-hallWidth-.103,courtLevel,yardGate.north-clearance);
+	for(const part of house.children.slice(gateStart)) {
+		part.position.sub(wicket.position);
+		wicket.add(part);
+	}
+	batchRigidParts(wicket);
+	hangDoor(wicket,.103,-gateWidth,Math.PI/2,oakLeafMass(gateWidth,2.24,.06));
+	house.add(wicket);
 	box(stone,43,courtLevel-0.085,(28+cellar.north)/2,14,0.17,28-cellar.north);
 	for(const [w,e,s] of [[36,cellar.west,19],[cellar.east,41,19],[41,50,20]] as const)
 		box(stone,(w+e)/2,courtLevel-0.085,(s+cellar.north)/2,e-w,0.17,cellar.north-s);

@@ -1,7 +1,7 @@
 """Build static or server-rendered Remix/React Router sites from Bazel inputs."""
 
 load("@rules_itest//private:itest.bzl", "itest_service")
-load("//js:rules.bzl", "js_binary", "js_run_binary")
+load("//js:rules.bzl", "js_binary", "js_library", "js_run_binary")
 
 def remix_itest_service(name, exe = None, args = [], health_check_timeout = "120s", **kwargs):
     itest_service(
@@ -48,14 +48,18 @@ def remix_project(name, srcs, server_entry = None, server = False, **kwargs):
         "//:node_modules/isbot",
         "//:package_json",
     ]
-    js_binary(
-        name = "build_bin",
-        entry_point = "//ts/remix:runner",
+
+    # The build-start test launcher needs the site in its target runfiles.
+    js_library(
+        name = "build_inputs",
         data = inputs,
     )
+
+    # Bazel builds the tool in the execution configuration. Keep site
+    # assets exclusively in srcs so expensive generators run only once.
     js_run_binary(
         name = "build",
-        tool = ":build_bin",
+        tool = "//ts/remix:build_tool",
         srcs = inputs,
         args = ["build", native.package_name()] + (["--server-entry", server_entry] if server_entry else []) + (["--server"] if server else []),
         out_dirs = ["build"] + (["server_build"] if server_entry else []) + (["server"] if server else []),

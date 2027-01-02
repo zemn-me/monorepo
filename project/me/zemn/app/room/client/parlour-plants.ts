@@ -169,6 +169,7 @@ export function placeParlourPlants(
 			ctx.fillRect(px * width, py * height, 0.7 + (i % 5) * 0.35, 0.9);
 		}
 	}).texture;
+	glaze.userData.finish='ceramic';
 	const terracotta = mat(0xffffff, { map: firedClay, roughness: 0.91 });
 	const creamware = mat(0xe8e4d4, { roughness: 0.24 });
 	const brownGlaze = mat(0x955c43, { roughness: 0.31 });
@@ -229,6 +230,7 @@ export function placeParlourPlants(
 	}).texture;
 	const greens = [0x809558, 0x738f53, 0x68834d, 0x607e4b, 0x627b4a].map(color => {
 		const material = mat(color, { map: blade, side: T.DoubleSide, roughness: 0.66 });
+		material.userData.finish='foliage';
 		// Light crossing a thin lamina picks up its pigment. Use the incident
 		// light at the leaf, including shadow attenuation, in the existing pass.
 		material.onBeforeCompile = shader => {
@@ -263,6 +265,7 @@ export function placeParlourPlants(
 		return new T.MeshPhysicalMaterial({ color, map: leafSkin, bumpMap: leafSkin, bumpScale: 0.0004,
 			side: T.DoubleSide, roughness: 0.77, ior: 1.33, specularIntensity: 0.16 });
 	});
+	for(const leaf of leafGreens) leaf.userData.finish='foliage';
 	const stands = [
 		{ x: 0.78, z: shell.south + 0.77, halfX: 0.3, halfZ: 0.3 },
 		{ x: shell.east + 0.73, z: 1.46, halfX: 0.3, halfZ: 0.3 },

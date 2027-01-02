@@ -9,18 +9,23 @@ import { buildStudyFittings } from '../client/study-fittings.js';
 import { gallerySubjects } from '../client/seasonal-gallery.js';
 import { buildObservatory } from '../client/observatory.js';
 import { bakeLampDepth } from './trace/lamp-depth.js';
-import { estateHeight } from '../client/estate-height.js';
-import { onEstate, fromEstate, siteYaw } from '../client/estate-site.js';
 import { entryLighting, compressLighting, encodeSurface, bakeRoomReturn, checkEmitterClearance, diffuseFittings } from './diffuse.mjs';
 // Build the same fixed architecture as the house renderer in site coordinates.
 import * as T from 'three';
-import { fixtureTracer } from './baker/visibility.mjs';
+import { deflateSync } from "node:zlib";
+import { finishProfile, linearMean, fixtureTracer, visibleTriangles, transportMaterial, transportOpacity } from './baker/visibility.mjs';
+import { bureauX, bureauZ, bureauTop } from '../client/room-dimensions.js';
 import { buildBathroom } from '../client/bathroom.js';
-import { buildGardenEntrance, footOfSteps } from '../client/garden-entrance.js';
-import { chamberLight, roofLamps, diffuseGrid, stairWalls, stairWallScale, tableCharts, skyDirections } from '../client/house-lighting.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
+import { prepareTree } from '../client/orchard-specimen.js';
+import { buildGarden } from '../client/garden.js';
+import { catalogue } from '../catalogue.server.js';
+import { furnishOfflineStudy } from '../client/offline-study.mjs';
+import { chamberLight, roofLamps, diffuseGrid, skyDirections } from '../client/house-lighting.js';
 import { buildArchitecture } from '../client/architecture.js';
 import { createSceneWorkshop } from '../client/scene-workshop.js';
-import { groundFloor, studyWidth, studyDepth, libraryPoint, placeAroundStudy, houseOrigin, studySite, studyYaw, storey } from '../client/country-house-plan.js';
+import { studyWidth, studyDepth, placeAroundStudy, houseOrigin, studySite, studyYaw, storey } from '../client/country-house-plan.js';
 
 if(process.argv[2]==='--entry') {
 	const bytes=readFileSync(process.argv[3]);
@@ -31,67 +36,121 @@ if(process.argv[2]==='--entry') {
 }
 
 if(process.argv[2]==='--compress') {
-	const input=Buffer.concat(process.argv.slice(3).map(path=>readFileSync(path)));
-	const charts=[...stairWalls.map(w=>({...w,stride:4})),...tableCharts.map(w=>({...w,stride:1}))];
+	const input=Buffer.concat([readFileSync(process.argv[3]),readFileSync(process.argv[4])]);
 	const cells=diffuseGrid.width*diffuseGrid.height*diffuseGrid.depth;
-	writeFileSync(1,compressLighting(new Int32Array(input.buffer,input.byteOffset,input.length/4),charts,cells,diffuseGrid.width));
+	writeFileSync(1,compressLighting(new Int32Array(input.buffer,input.byteOffset,input.length/4),cells,diffuseGrid.width));
 	process.exit(0);
 }
 
+const [mode,first,second,...rest]=process.argv.slice(2);
+if(!['--cycles-scene','--cycles-return','--direct'].includes(mode)) throw Error('A Cycles build action is required');
+const inputs=mode==='--cycles-scene' ? rest : mode==='--direct' ? [first,second,...rest] : [second,...rest];
+
+const swatches=JSON.parse(readFileSync(inputs.find(p=>p.endsWith('/swatches.json')),'utf8'));
+const textures=new Map();
+for(const path of inputs) {
+	if(!/\.(png|webp|avif)$/.test(path)) continue;
+	const name=path.split('/').pop().split('.')[0];
+	const {data,info:{width,height}}=await sharp(readFileSync(path)).ensureAlpha().raw().toBuffer({resolveWithObject:true});
+	const map=new T.DataTexture(data,width,height);
+	map.colorSpace=T.SRGBColorSpace;
+	map.flipY=!path.endsWith('.webp');
+	if(/walnut|boards|shed-wood|plotting-oak|bark/.test(name)) map.userData.finish='wood';
+	if(/stone|brick|slate/.test(name)) map.userData.finish='stone';
+	if(/leaves|needles|woodland/.test(name)) map.userData.finish='foliage';
+	if(name==='plaster'||name==='leather') map.userData.finish=name;
+	textures.set(name,map);
+}
+function image(name) {
+	const map=textures.get(name);
+	assert.ok(map,'Missing material map '+name);
+	return map;
+}
+const means=new WeakMap();
+function reflectance(part,m) {
+	if(part.isReflector) return m.uniforms?.color?.value ?? new T.Color(.9,.9,.9);
+	const {swatch,grainModulation}=m.userData;
+	if(swatch) {
+		assert.ok(swatches[swatch]?.every(Number.isFinite),'Missing swatch '+swatch);
+		return new T.Color(...swatches[swatch]);
+	}
+	const base=m.color?.clone() ?? new T.Color(.45,.45,.45);
+	const pixels=m.map?.image?.data;
+	if(!pixels || pixels.length!==4*m.map.image.width*m.map.image.height || pixels.BYTES_PER_ELEMENT!==1) return base;
+	if(!means.has(m)) {
+		const rgb=linearMean(pixels,m.alphaTest,m.map.colorSpace===T.SRGBColorSpace);
+		const value=.3*rgb[0]+.59*rgb[1]+.11*rgb[2];
+		// joineryFinish uses the grain to modulate the board stain.
+		means.set(m,grainModulation ? new T.Color().setScalar(.52+1.06*value/(value+.16)) : new T.Color(...rgb));
+	}
+	return base.multiply(means.get(m));
+}
+const loader=new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
+loader.register(parser=>({name:'Offline textures',loadTexture:async index=>{
+	const texture=parser.json.textures[index];
+	return image(parser.json.images[texture.source].uri.split('/').pop().replace(/\.webp$/,''));
+}}));
+async function specimen(name) {
+	const path=inputs.find(path=>path.endsWith('/'+name+'.glb'));
+	assert.ok(path,'Missing garden model '+name);
+	return loader.parseAsync(Uint8Array.from(readFileSync(path)).buffer,'');
+}
+const specimens={
+	apple:prepareTree((await specimen('apple-tree')).scene),
+	spruce:prepareTree((await specimen('norway-spruce')).scene),
+	birch:prepareTree((await specimen('silver-birch')).scene),
+	cattle:[await specimen('dairy-cow-near'),await specimen('dairy-cow-far')],
+};
+
 const scene = new T.Group();
-const garden = new T.Group();
-const gardenOrigin = fromEstate(0,0);
-garden.position.set(gardenOrigin.x,0,gardenOrigin.z);
-garden.rotation.y=siteYaw;
-scene.add(garden);
-const {interior}=buildGardenEntrance(garden,estateHeight(footOfSteps.x,footOfSteps.y)+.045,scene,(east,north)=>{
-	const point=libraryPoint(east,north),at=onEstate(point.x,point.z);
-	return estateHeight(at.x,at.z);
-});
-buildEstateLanterns(scene);
-interior.setOccupied(true);
 const studyScene = new T.Scene();
-const texture = new T.Texture();
-const workshop = createSceneWorkshop(studyScene,texture,texture,texture);
+const texture = new T.Texture({width:1024,height:768});
+const workshop = createSceneWorkshop(studyScene,image('walnut'),image('plaster'),image('leather'));
 workshop.surface = (width,height) => ({width,height,texture,redraw() {}});
-buildArchitecture(workshop,texture,[]);
+const studyTargets=[];
+buildArchitecture(workshop,image('floorboards'),studyTargets,image('walnut-veneer'));
+// Bind the complete checked-in catalogue independently of the build clock.
+furnishOfflineStudy(workshop,image("walnut-veneer"),studyTargets,await catalogue(new Date(8640000000000000)),({leaf,width,height})=>{
+	// The browser installs this pane with its rain/reflection shader.
+	const pane=new T.Mesh(new T.PlaneGeometry(width,height),new T.MeshBasicMaterial());
+	pane.material.userData.optics='thin';
+	pane.position.set(0,height/2,-.01);
+	leaf.add(pane);
+});
 workshop.finishStaticMeshes();
 studyScene.rotation.y = studyYaw;
 studyScene.position.set(studySite.x,storey,studySite.z);
 scene.add(studyScene);
 const washrooms=new T.Scene();
-const bathroomWorkshop=createSceneWorkshop(washrooms,texture,texture,texture);
+const bathroomWorkshop=createSceneWorkshop(washrooms,image('walnut'),image('plaster'),image('leather'));
 bathroomWorkshop.surface=workshop.surface;
 const baths=[true,false].map(full=>buildBathroom(bathroomWorkshop,null,full));
 scene.add(washrooms);
+const estate=buildGarden(studyScene,specimens,{
+	woodland:{bare:image('woodland-bare'),leaf:image('woodland-leaf'),thorn:image('thorn-leaves')},
+	fields:texture,fieldwork:texture,hay:texture,haycut:texture,lunarAlbedo:texture,
+	bankStone:image('bank-stone'),bankStoneNormal:texture,boards:image('barn-boards'),wood:image('weathered-shed-wood'),slate:image('barn-slate'),
+	grass:image('orchard-grass'),grassNormal:texture,path:image('orchard-path'),pathNormal:texture,
+	stone:image('gate-sandstone'),brick:image('orchard-brick'),brickNormal:texture,walnut:image('walnut'),
+	wallPaper:texture,bathroomPlate:texture,floorboards:image('floorboards'),
+});
+estate.setPassage(true);
+const {interior}=estate;
 const lighting=chamberLight(interior.windows);
-const {sources,rooms,primaryOffset,extraOffset,windowData,fixtureData}=lighting;
+const {sources,rooms,windowData,fixtureData}=lighting;
 const observatory=buildObservatory(modellingWorkshop(scene));
-// The ground is a reflector and an occluder for outdoor lanterns. Sample the
-// same graded terrain used by the pasture mesh in the viewer.
-const soil=new T.PlaneGeometry(diffuseGrid.depth,diffuseGrid.width,diffuseGrid.depth,diffuseGrid.width);
-soil.rotateX(-Math.PI/2);
-soil.translate(houseOrigin.x+diffuseGrid.south+diffuseGrid.depth/2,0,houseOrigin.z+diffuseGrid.west+diffuseGrid.width/2);
-const positions=soil.attributes.position;
-for(let i=0;i<positions.count;i++) {
-	const point=onEstate(positions.getX(i),positions.getZ(i));
-	positions.setY(i,estateHeight(point.x,point.z));
-}
-scene.add(new T.Mesh(soil,new T.MeshLambertMaterial({color:0x62764b})));
 // Instantiate the same fittings as the viewer. Collect native point and spot
 // emitters after their parent transforms, including secondary spill lobes.
 const fittings=new T.Scene(),hearthScene=new T.Scene();
 function modellingWorkshop(root) {
-	const w=createSceneWorkshop(root,texture,texture,texture);
+	const w=createSceneWorkshop(root,image('walnut'),image('plaster'),image('leather'));
 	w.surface=workshop.surface;
 	return w;
 }
 const lamps=modellingWorkshop(fittings);
 const prints=new Map();
-const [mode,first,second,...rest]=process.argv.slice(2);
-if(!['--cycles-scene','--cycles-return','--direct'].includes(mode)) throw Error('A Cycles build action is required');
-const posters=mode==='--cycles-scene' ? rest : mode==='--direct' ? [first,second,...rest] : [second,...rest];
-for(const path of posters){
+for(const path of inputs){
+	if(/\.(glb|avif|webp|png|json)$/.test(path)) continue;
 	const bytes=readFileSync(path);
 	const {width,height}=await sharp(bytes).metadata();
 	const digest=createHash('sha256').update(bytes).digest('hex');
@@ -103,12 +162,12 @@ const gallery=gallerySubjects().map(hero=>{
 	return {...hero,texture:image};
 });
 const hearth=modellingWorkshop(hearthScene);
-const studyTargets=[];
 const {hearth:fireplace}=await buildStudyFittings(hearth,studyTargets,gallery,null,undefined,lamps);
 // The summer front hangs shut only while the fire is out.
 fireplace.advance(true,1,{draw:0,heat:0,leanX:0,leanZ:0});
 hearth.finishStaticMeshes();
 placeAroundStudy(observatory.room);
+lamps.finishStaticMeshes();
 fittings.add(observatory.room);
 // Exercise the installed controls before paying for the bake. A newly added
 // source must actually lose and regain power through a reachable switch.
@@ -180,7 +239,7 @@ function collect(light,toStudy=p=>p) {
 			const angle=2*Math.PI*i/orbitSamples;
 			source.copy(light.parent.localToWorld(new T.Vector3(-radius*Math.cos(angle),light.position.y,radius*Math.sin(angle))));
 		}
-		const lamp={source,centre:gridPoint(source),kind:9,power:1,colour:light.color.toArray(),id:light.isSpotLight ? -2 : -1};
+		const lamp={source,centre:gridPoint(source),kind:9,power:1,transmission:light.userData.shadeTransmission,colour:light.color.toArray(),id:light.isSpotLight ? -2 : -1};
 		if(light.isSpotLight) {
 			lamp.direction=gridPoint(toStudy(light.target.getWorldPosition(new T.Vector3()))).sub(lamp.centre).normalize();
 			lamp.outer=Math.cos(light.angle);
@@ -199,41 +258,144 @@ for(const fire of interior.fires) {
 }
 fittings.traverse(collect);
 hearthScene.traverse(collect);
-studyScene.add(hearthScene,observatory.room);
-// Lamp housings are emitters. The fireback, walls, floors and chimney are
-// occluders; the luminous coals must not enclose their own light source.
-const lampTracer=fixtureTracer({scene,toGrid:p=>new T.Vector3(p.z-houseOrigin.z,p.y,p.x-houseOrigin.x),
-	exclude:part=>part.userData.emitsLight || part.userData.houseDoor || part.userData.operate || part.userData.lampHousing ||
-		part.userData.casementAt,
-	excludeMaterial:m=>m.userData.lampHousing || m.userData.leadedPane || m.emissiveMap});
+studyScene.add(hearthScene,fittings);
+const transport={scene,reflectance,toGrid:p=>new T.Vector3(p.z-houseOrigin.z,p.y,p.x-houseOrigin.x),
+	exclude:part=>part.name==='Solar sky'};
 const origins=[...sources.map(p=>new T.Vector3().fromArray(p)),...emitters.map(e=>gridPoint(e.source))];
 if(mode==='--cycles-scene') {
-	const metadata=diffuseLights.map(({centre,kind,power,radius,colour,direction,outer,inner})=>({
-		centre:centre.toArray(),kind,power,radius,colour,direction:direction?.toArray(),outer,inner
+	const metadata=diffuseLights.map(({centre,kind,power,radius,colour,direction,outer,inner,transmission=1})=>({
+		centre:centre.toArray(),kind,power:power/transmission, gain:1/transmission,
+		// Sample the bulb inside the shade, not a sphere protruding through it.
+		radius:transmission<1 ? Math.min(radius ?? .012,.012) : radius,colour,direction:direction?.toArray(),outer,inner
 	}));
-	const walls=stairWalls.map(wall=>{
-		const room=groundFloor.rooms.find(([name])=>name===wall.room);
-		const i=rooms.findIndex(r=>r[0]===room[1] && r[1]===room[2] && r[4]===0);
-		const indices=[primaryOffset+i];
-		for(let j=rooms[i][14];j<rooms[i][15];j++) indices.push(extraOffset+j);
-		if(indices.length>4) throw Error('Stair wall bake exceeds four fixtures');
-		return {...wall,lights:indices};
+	const projections=origins.map(origin=>{
+		const lamp=metadata.find(m=>origin.distanceToSquared(new T.Vector3(...m.centre))<1e-8);
+		return {centre:origin.toArray(),radius:lamp.radius ?? 0,gain:lamp.gain};
 	});
-	const tableSlots=[...lighting.lampFixtures.values()];
-	assert.equal(tableSlots.length,tableCharts.length);
-	for(const [i,chart] of tableCharts.entries()) {
-		const slot=extraOffset+tableSlots[i];
-		const [x,,z]=metadata[slot].centre;
-		assert.ok(Math.hypot(chart.centre[0]-x,chart.centre[2]-z)<.001);
-		walls.push({...chart,lights:[slot]});
-	}
-	const projections=origins.map((origin,i)=>({centre:origin.toArray(),radius:i<sources.length ? metadata[i].radius : 0}));
 	for(const lamp of diffuseLights) assert.ok(origins.some(p=>p.distanceToSquared(lamp.centre)<1e-8),'Missing Cycles projection');
-	writeFileSync(first,JSON.stringify({projections,grid:diffuseGrid,lamps:[...metadata,...skyDirections],walls,scale:stairWallScale}));
+	// Count installed furniture independently of the traversal writing the
+	// triangles. Each table owns its top and four turned legs, even when
+	// multiple pieces share a batch or the distant proxy starts visible.
+	const tables=new Map();
+	interior.traverse(part=>{
+		for(const owner of part.userData.furnitureOwners ?? []) {
+			if(owner?.label.startsWith('Table ')) tables.set(owner,{legs:0,top:false});
+		}
+	});
+	assert.ok(tables.size,'No tables installed');
+	// Independently inventory Three's visible draws before streaming. No
+	// camera culling, interaction flags or batching rules enter this check.
+	scene.traverse(part=>{
+		if(part.isLOD) part.levels.forEach(({object},i)=>{object.visible=i===0;});
+	});
+	const pending=new Map();
+	scene.traverseVisible(part=>{
+		if(!part.isMesh || part.name==='Solar sky') return;
+		const materials=Array.isArray(part.material) ? part.material : [part.material];
+		if(!materials.some(m=>m.visible && m.colorWrite && (!m.transparent || m.opacity>0))) return;
+		const g=part.geometry;
+		if(Math.min(g.drawRange.count,(g.index ?? g.attributes.position).count-g.drawRange.start)<3) return;
+		if(part.isInstancedMesh && !part.count) return;
+		pending.set(part,new Uint8Array(part.isInstancedMesh ? part.count : 1));
+	});
+	const draws=pending.size;
+	const finishes=[],ranges=[],masks=[],uvBlocks=[],catalog=new Map(),maskIds=new Map();
+	const uvBuffer=Buffer.alloc(24*16384);
+	let uvBytes=0;
+	function flushUV() {
+		if(uvBytes) uvBlocks.push(deflateSync(uvBuffer.subarray(0,uvBytes)).toString('base64'));
+		uvBytes=0;
+	}
+	function register(part,m) {
+		const profile=finishProfile(part,m);
+		if(!profile) return -1;
+		if(m.alphaTest>0 && m.map?.image?.data) {
+			const {width,height,data}=m.map.image;
+			if(!part.geometry.attributes.uv || data.length!==width*height*4) throw Error('Invalid cutout '+part.name);
+			if(!maskIds.has(data)) {
+				const pixels=Buffer.alloc(width*height);
+				for(let i=0;i<pixels.length;i++) pixels[i]=data[i*4+3];
+				maskIds.set(data,masks.length);
+				masks.push({width,height,pixels:deflateSync(pixels).toString('base64')});
+			}
+			profile.mask=maskIds.get(data);
+			profile.cutoff=m.alphaTest;
+			m.map.updateMatrix();
+		} else if(profile.kind==='foliage' && m.alphaTest>0) throw Error('Missing leaf mask '+part.name);
+		const key=JSON.stringify(profile);
+		if(!catalog.has(key)) {
+			catalog.set(key,finishes.length);
+			finishes.push(profile);
+		}
+		return catalog.get(key);
+	}
+	let activePart,activeMaterial,slot;
+	const uv=new T.Vector2();
+	const optical=[];
+	const optics=new Map();
+	let previousPart,previousInstance,instances,draw;
+	const exported=new Set();
+	const tableCentre=gridPoint(new T.Vector3(bureauX,bureauTop,bureauZ));
+	let studyTop=false;
+	let triangles=0;
 	const fd=openSync(second,'w'),chunk=Buffer.alloc(48*8192);
 	let offset=0;
 	try {
-		for(const {a,b,c,colour} of lampTracer.surfaces()) {
+		for(const {tri,part,material,instance,reflected,ids} of visibleTriangles(transport)) {
+			let {a,b,c,colour}=tri;
+			if(draw!==part) { draw=part; instances=pending.get(part); }
+			instances[instance]=1;
+			const opacity=transportOpacity(part,material);
+			if(!studyTop && opacity===1 && Math.abs(a.y-tableCentre.y)<.001 && tri.containsPoint(tableCentre)
+				&& Math.abs(tri.getNormal(new T.Vector3()).y)>.99) studyTop=true;
+			if((part!==previousPart || instance!==previousInstance) && opacity===1) {
+				previousPart=part;
+				previousInstance=instance;
+				exported.add(part);
+				const table=tables.get(part.userData.furnitureOwners?.[instance]);
+				if(table) {
+					if(part.parent.isLOD && part.parent.levels[0].object===part) table.legs++;
+					else {
+						// An intact board spans both directions. Aprons,
+						// brass collars and the contact decals do not.
+						const pose=new T.Matrix4();
+						part.getMatrixAt(instance,pose);
+						const size=new T.Vector3().setFromMatrixScale(pose);
+						if(size.x>.2 && size.z>.2 && size.y<.06) table.top=true;
+					}
+				}
+			}
+			if(part!==activePart || material!==activeMaterial) {
+				activePart=part;
+				activeMaterial=material;
+				slot=register(part,material);
+			}
+			const masked=slot>=0 && finishes[slot].mask!==undefined;
+			if(masked) {
+				for(const id of ids) {
+					uv.fromBufferAttribute(part.geometry.attributes.uv,id).applyMatrix3(material.map.matrix);
+					uvBuffer.writeFloatLE(uv.x,uvBytes);
+					uvBuffer.writeFloatLE(material.map.flipY ? 1-uv.y : uv.y,uvBytes+4);
+					uvBytes+=8;
+				}
+				if(uvBytes===uvBuffer.length) flushUV();
+			}
+			if(opacity===1 || masked) {
+				assert.ok(slot>=0,'Opaque material without transport model');
+				const last=ranges.at(-1);
+				if(last && last[1]===triangles && last[2]===slot) last[1]++;
+				else ranges.push([triangles,triangles+1,slot]);
+			} else {
+				const last=optical.at(-1);
+				if(!optics.has(material)) optics.set(material,transportMaterial(material));
+				const medium=optics.get(material);
+				// The site-to-grid X/Z swap reverses winding. Glass needs
+				// outward normals to choose the correct side of the interface.
+				if(medium && !reflected) [b,c]=[c,b];
+				if(last && last[1]===triangles && last[2]===opacity && last[3]===medium) last[1]++;
+				else optical.push([triangles,triangles+1,opacity,medium]);
+			}
+			triangles++;
 			for(const value of [a.x,a.y,a.z,b.x,b.y,b.z,c.x,c.y,c.z,colour.r,colour.g,colour.b]) {
 				chunk.writeFloatLE(value,offset);
 				offset+=4;
@@ -242,8 +404,39 @@ if(mode==='--cycles-scene') {
 		}
 		if(offset) writeSync(fd,chunk.subarray(0,offset));
 	} finally {closeSync(fd);}
+	const missing=[];
+	for(const [part,instances] of pending) {
+		const index=instances.indexOf(0);
+		if(index>=0) missing.push([part.name,part.parent.name,part.geometry.type,index]);
+	}
+	assert.equal(missing.length,0,'Missing visible instances '+JSON.stringify(missing.slice(0,10)));
+	assert.ok(studyTop,'Missing study writing table at its surveyed height');
+	for(const [owner,table] of tables) {
+		assert.equal(table.legs,4,'Missing full-detail legs for '+owner.label);
+		assert.ok(table.top,'Missing surface for '+owner.label);
+	}
+	for(const root of [interior,hearthScene,fittings,observatory.room,...baths.map(b=>b.room)]) {
+		let included=false;
+		root.traverse(part=>{if(exported.has(part)) included=true;});
+		assert.ok(included,'Missing scene geometry '+root.name);
+	}
+	console.error('Cycles triangles',triangles,'optical ranges',optical.length,'tables',tables.size,'meshes',draws);
+	flushUV();
+	const coverage={};
+	for(const [a,b,index] of ranges) {
+		const kind=finishes[index].kind;
+		coverage[kind]=(coverage[kind]??0)+b-a;
+	}
+	for(const family of ['wood','fabric','metal','mirror','foliage','ceramic','plaster','stone'])
+		assert.ok(coverage[family]>0,'Missing finish '+family);
+	assert.ok(masks.length && uvBlocks.length,'Missing leaf cutouts');
+	assert.ok(optical.some(range=>range[3]?.kind==='water'),'Missing water interfaces');
+	console.error('Material coverage',coverage,'masks',masks.length,'slots',finishes.length);
+	assert.equal([...ranges,...optical].reduce((n,[a,b])=>n+b-a,0),triangles);
+	writeFileSync(first,JSON.stringify({triangles,finishes,ranges,masks,uvBlocks,optical,projections,grid:diffuseGrid,lamps:[...metadata,...skyDirections]}));
 	process.exit(0);
 }
+const lampTracer=fixtureTracer(transport);
 if(mode==='--cycles-return') {
 	const returns=readFileSync(first);
 	const cells=diffuseGrid.width*diffuseGrid.height*diffuseGrid.depth;

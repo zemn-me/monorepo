@@ -77,6 +77,7 @@ export function createWindowRain(
 	glass.geometry.computeBoundingBox();
 	glass.intersectsFrustum = paneBounds(glass, glass.geometry.boundingBox!).intersects;
 	glass.name = 'Window glass';
+	glass.material.userData.optics='thin';
 	glass.position.set(0, height / 2, -0.01);
 	glass.userData.toggleSash = toggle;
 	targets.push(glass);

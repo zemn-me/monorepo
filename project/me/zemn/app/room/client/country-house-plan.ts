@@ -349,3 +349,15 @@ export function partitions({rooms,doors,stairWell}: FloorPlan) {
 export function roomAt(plan: FloorPlan, east: number, north: number) {
 	return plan.rooms.find(([,w,s,e,n]) => east>w && east<e && north>s && north<n)?.[0];
 }
+
+export function libraryPlacement() {
+	const librarySite=libraryPoint(libraryCase.east,libraryCase.north);
+	const locationInStudy=toStudy(librarySite.x,librarySite.z);
+	const screenSite=libraryPoint(wingWidth/2,passage+libraryScreen);
+	const display={...displayRack,...toStudy(screenSite.x,screenSite.z),bottom:displayRack.bottom-storey};
+	const annuals=annualCases.map(({east,north,yaw,levels})=>{
+		const site=libraryPoint(east,north);
+		return {...toStudy(site.x,site.z),yaw,levels,...annualRun};
+	});
+	return {...libraryCase,annuals,x:locationInStudy.x,front:locationInStudy.z,sill:libraryCase.sill-storey,display};
+}

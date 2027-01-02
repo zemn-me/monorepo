@@ -10,12 +10,67 @@ import { caseDrawer, slideOnRunners } from './case-drawer.js';
 import { cutHellebores } from './cut-hellebores.js';
 import { drawerChest, folioStand, linenPress } from './house-casework.js';
 import { roseHanging, drawingRoomWorsted, foldedTowel, towelling, foldedTravellingRug, featherPillow, gatheredBolster, buttonedBack, counterpane, stuffedCushion, paintLandscape } from './house-textiles.js';
-import { bayBrackets, bayBulbs, bayDrop, bayTable, stairBracketReach, stairLights, hearthLamp, hearthMount, pendantRun, tableShade, tableLamps } from './house-lighting.js';
+import { bayBrackets, bayBulbs, bayDrop, bayTable, stairBracketReach, stairLights, hearthLamp, hearthMount, pendantCentres, pendantRun, tableShade, tableLamps } from './house-lighting.js';
 import { fitServiceRoom, pantryLabels, wood, type Finish } from './service-rooms.js';
 import { paintHouseCarpet, runner, type HouseCarpet } from './house-carpets.js';
 import * as T from 'three';
 import { Reflector } from 'three/addons/objects/Reflector.js';
 import { occupiedFloors, floorBase, eastWing, mainStair, balconyRunner, stairBalconyHeight, hallBay, hallDepth, wallPlate, type HouseWindow, drawingTeaTable, annualCases, annualRun, passage, openCourt, yardStore, hallChimney, libraryScreen, libraryPartition, displayRack, readingTable, libraryCase, westStack, courtLevel, storey, studyDoor, studyWidth, wingWidth } from './country-house-plan.js';
+
+// Measured by ../lighting/bake-diffusers.py in Cycles, bottom to top.
+// Both shapes have unit height in object space, before instance scaling.
+function diffuser(kind:'linen'|'opal') {
+	const cloth=kind==='linen';
+	const profile=cloth ? [0.3181, 0.3349, 0.3614, 0.3899, 0.4202, 0.4527, 0.4868, 0.5243, 0.5644, 0.6043, 0.6468, 0.6898, 0.7345, 0.7795, 0.8221, 0.8631, 0.9003, 0.9333, 0.9603, 0.9822, 0.9941, 0.999, 0.9968, 0.985, 0.9644, 0.9383, 0.906, 0.8694, 0.8292, 0.7862, 0.7408, 0.6951, 0.6631] : [0.9891, 0.9379, 0.8797, 0.8372, 0.8059, 0.7797, 0.7607, 0.7463, 0.7356, 0.7254, 0.7192, 0.7132, 0.7098, 0.7071, 0.7063, 0.7043, 0.7045, 0.7043, 0.7063, 0.7071, 0.7098, 0.7132, 0.7192, 0.7254, 0.7356, 0.7463, 0.7607, 0.7797, 0.8059, 0.8372, 0.8797, 0.9379, 0.9891];
+	const material=new T.MeshStandardMaterial({
+		emissive:cloth ? 0xffc27c : 0xffdaaa, roughness:cloth ? .94 : .31,
+		side:cloth ? T.DoubleSide : T.FrontSide,
+	});
+	material.userData.lampHousing=true;
+	material.userData.optics=kind;
+	material.customProgramCacheKey=()=>'diffuser-'+kind;
+	material.onBeforeCompile=shader=>{
+		shader.vertexShader='varying vec3 diffuserOffset; varying vec3 shellPoint;\n'+
+			shader.vertexShader.replace('#include <begin_vertex>',`
+				#include <begin_vertex>
+				shellPoint=position;
+				vec3 offsetToCentre=-position;
+				#ifdef USE_INSTANCING
+					offsetToCentre=mat3(instanceMatrix)*offsetToCentre;
+				#endif
+				diffuserOffset=(mat3(modelMatrix)*offsetToCentre)*vec3(-1.,1.,1.);
+			`);
+		shader.fragmentShader='#define HOUSE_DIFFUSER 1\n varying vec3 diffuserOffset; varying vec3 shellPoint;\n'+
+			shader.fragmentShader.replace('#include <opaque_fragment>',`
+				float h=clamp(shellPoint.y+.5,0.,1.);
+				float edge=min(h,1.-h);
+				const float samples[33]=float[33](${profile.map(v=>v.toFixed(4)).join(',')});
+				int lo=min(31,int(h*32.));
+				float glow=mix(samples[lo],samples[lo+1],h*32.-float(lo));
+				float facing=abs(dot(normal,normalize(vViewPosition)));
+				${cloth ? `
+					// Antialias the weave and the stitched ribs as they recede.
+					float angle=atan(shellPoint.z,shellPoint.x);
+					vec2 thread=vec2(angle*900.,h*1380.);
+					vec2 weave=sin(thread)*(1.-smoothstep(vec2(.7),vec2(3.),fwidth(thread)));
+					float seam=1.-smoothstep(.003,.045+fwidth(angle)*12.,1.-cos(12.*angle));
+					seam*=1.-smoothstep(.025,.12,fwidth(angle));
+					float binding=mix(.38,1.,smoothstep(.012,.029,edge));
+					float fibre=binding*(1.+.042*(weave.x+weave.y)-.15*seam);
+					outgoingLight=fibre*(.52*(outgoingLight-totalEmissiveRadiance)
+						+emissive*glow*mix(.52,1.45,sqrt(facing)));
+				` : `
+					// Retain the room reflections on polished milk glass.
+					float rim=mix(.46,1.,smoothstep(0.,.17,facing));
+					outgoingLight=.48*(reflectedLight.directDiffuse+reflectedLight.indirectDiffuse)
+						+reflectedLight.directSpecular+reflectedLight.indirectSpecular
+						+emissive*glow*rim*1.7;
+				`}
+				#include <opaque_fragment>
+			`);
+	};
+	return material;
+}
 
 const walnut=wood(0x57301f), oak=wood(0x926043), ebony=wood(0x321c17), brass=0xd5ab61;
 const brassFinish:Finish={surface:'gilt',colour:brass};
@@ -49,6 +104,8 @@ function chinaHandle(span:number,reach:number,radius:number) {
 // board's construction axes and stays registered when a door turns.
 export function joineryFinish(grain?:T.Texture, uprightField=false) {
 	const timber=new T.MeshStandardMaterial({roughness:0.34,map:grain ?? null});
+	timber.userData.finish='wood';
+	timber.userData.grainModulation=true;
 	timber.customProgramCacheKey=()=>uprightField ? 'upright-panel' : 'fitted-furniture';
 	timber.onBeforeCompile=shader=>{
 		const uv='varying vec3 joinery; varying vec2 board;\n';
@@ -165,6 +222,9 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 		transparent:true,opacity:0.24,depthWrite:false});
 	const foliage=new T.MeshStandardMaterial({vertexColors:true,roughness:0.72,side:T.DoubleSide});
 	const china=new T.MeshStandardMaterial({roughness:0.22,vertexColors:true});
+	china.userData.finish='ceramic';
+	waterSurface.userData.optics='water';
+	foliage.userData.finish='foliage';
 	const pad=stuffedCushion(),quilt=counterpane(),turnedQuilt=counterpane(2.4);
 	const botanical=new Set<T.Material>();
 	const roseLinen=new T.MeshStandardMaterial({color:0xffffff,roughness:.96});
@@ -225,7 +285,7 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 	// Treating them as separate blockers casts the point filament's outline
 	// over the light distributed through the linen.
 	const shadeBinding=rim.clone();
-	const shade=new T.CylinderGeometry(tableShade.topRatio,tableShade.bottomRatio,1,64);
+	const shade=new T.CylinderGeometry(tableShade.topRatio,tableShade.bottomRatio,1,64,1,true);
 	const ceramicLamp=new T.SphereGeometry(0.5,40,24);
 	const lampBase=new T.CylinderGeometry(0.5,0.5,1,48);
 	const bolster=gatheredBolster(), pillow=featherPillow();
@@ -276,6 +336,7 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 	const towel=foldedTowel();
 	// A thin clear bowl transmits the room behind it. Its edge presents
 	// both glass walls at a grazing angle and catches a stronger reflection.
+	glass.userData.optics='glass';
 	glass.customProgramCacheKey=()=>'thin-stemware';
 	glass.onBeforeCompile=shader=>{
 		shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>',`
@@ -360,6 +421,7 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 	};
 	// One geometry per surface and primitive, shared across all rooms.
 	const stone=new T.MeshStandardMaterial({roughness:0.86});
+	stone.userData.finish='stone';
 	stone.customProgramCacheKey=()=>'tooled-limestone';
 	stone.onBeforeCompile=shader=>{
 		const input='varying vec3 blockFace; varying vec3 blockLocal;\n';
@@ -381,6 +443,7 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 		`);
 	};
 	const glaze=new T.MeshStandardMaterial({roughness:0.23});
+	glaze.userData.finish='ceramic';
 	glaze.customProgramCacheKey=()=>'fired-enamel';
 	const gilt=new T.MeshStandardMaterial({metalness:0.83,roughness:0.26});
 	const casting=new T.MeshStandardMaterial({roughness:0.64,metalness:0.52});
@@ -444,11 +507,10 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 	soundsLike(timber,'wood');
 	soundsLike(panelTimber,'wood');
 	soundsLike(eggshell,'wood');
-	const glow=new T.MeshStandardMaterial({emissive:0xffbc61});
-	glow.userData.lampHousing=true;
+	const glow=diffuser('opal');
 	const defaults=new Map<T.BufferGeometry,T.Material>([
 		[travellingRug,woolFinish],[bowlWater,waterSurface],[hallBowl,china],[hellebores,foliage],[plate,china],[cup,china],[crystal,glass],[towel,towelCloth],
-		[openFrameShade,openFrameOcclusion],[furnitureShade,footprintShade],[penumbra,diffuseShadow],[contact,shadeFloor],[shade,glow],[globe,glow],
+		[openFrameShade,openFrameOcclusion],[furnitureShade,footprintShade],[penumbra,diffuseShadow],[contact,shadeFloor],[globe,glow],
 	]);
 	const labels=pantryLabels();
 	for(const face of labels.faces) defaults.set(face,labels.paper);
@@ -785,6 +847,7 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 				let carpet=carpets.get(key);
 				if(!carpet) {
 					const wool=soundsLike(new T.MeshStandardMaterial({roughness:.95,color:0x785442}),'fabric');
+					wool.userData.swatch='rug-'+design;
 					carpet={design,aspect,wool};
 					carpets.set(key,carpet);
 				}
@@ -985,7 +1048,7 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 					[1.096,0.411,shadeBinding],[1.375,0.253,shadeBinding]] as const)
 					part(brassFinish,x,y,z,size,0.167,size,ring);
 				part(brassFinish,x,1.09,z,0.035,0.24,0.035,turned);
-				housing=glow.clone();
+				housing=diffuser('linen');
 				housing.color.setHex(linen);
 				const lampShade=new T.Mesh(shade,housing);
 				lampShade.scale.set(tableShade.diameter,tableShade.height,tableShade.diameter);
@@ -1237,7 +1300,7 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 			const lights=pendantRun(name,width,depth);
 			const roomGlobe=lights ? globe.clone() : globe;
 			if(lights) {
-				const opal=glow.clone();
+				const opal=diffuser('opal');
 				defaults.set(roomGlobe,opal);
 				// Surveyed openings on this room's perimeter. Leave clearance for
 				// the architrave and keep the plate on the room-facing wall.
@@ -1265,10 +1328,8 @@ export function furnishHouse(parent:T.Group,grates:ReturnType<typeof houseGrates
 					parent.userData.setRoomPower?.(key,on);
 				});
 			}
-			if(lights) for(let i=0;i<lights.count;i++) {
-				const {count,along,span,height:y,ceiling}=lights;
-				const offset=count===1 ? 0 : span*((i+0.5)/count-0.5);
-				const x=lights.x+(along ? offset : 0),z=lights.z+(along ? 0 : offset);
+			if(lights) for(const {x,z} of pendantCentres(name,lights)) {
+				const {height:y,ceiling}=lights;
 				const size=2*(name==='Hall' ? lampRadius.hall : lampRadius.pendant);
 				if(name==='Kitchen') {
 					part(0x194537,x,y+0.138,z,0.54,0.224,0.54,canopy);

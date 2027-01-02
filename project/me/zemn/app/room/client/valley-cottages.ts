@@ -61,6 +61,7 @@ export function chimneySmoke(outlets:readonly {mouth:T.Vector3,scale:number}[]) 
 	});
 	const mesh=new T.Mesh(geometry,material);
 	mesh.name='Chimney smoke';
+	material.userData.finish='atmosphere';
 	mesh.visible=false;
 	let previous:number|undefined;
 	return {mesh,advance(now:number,wind:Wind,target:number,daylight:number) {

@@ -11,7 +11,7 @@ import numpy as np
 from mathutils import Vector
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from cycles_scene import select_device, transport_geometry
+from cycles_scene import render_cycles, select_device, transport_geometry
 
 metadata, surfaces, output = map(Path, sys.argv[sys.argv.index("--") + 1:])
 scratch = TemporaryDirectory()
@@ -20,7 +20,6 @@ model = json.loads(metadata.read_text())
 bpy.ops.wm.read_factory_settings(use_empty=True)
 scene = bpy.context.scene
 scene.render.engine = "CYCLES"
-scene.cycles.device = "CPU"
 scene.cycles.pixel_filter_type = "BOX"
 scene.cycles.use_denoising = False
 # Denoising adjacent atlas pixels would mix unrelated rooms. Adaptive
@@ -29,12 +28,12 @@ scene.cycles.use_adaptive_sampling = False
 scene.cycles.samples = 4096
 scene.cycles.blur_glossy = 0
 scene.cycles.sample_clamp_indirect = 0
-for name in ("max_bounces", "diffuse_bounces"):
+for name in ("max_bounces", "diffuse_bounces", "glossy_bounces"):
     setattr(scene.cycles, name, scene.cycles.bl_rna.properties[name].hard_max)
 
 # Preserve the survey axes. Blender meshes, lights and probe positions all
 # share these coordinates. Gravity and Blender's viewport up axis are unused.
-transport_geometry(scene, surfaces)
+transport_geometry(scene, surfaces, model)
 
 grid = model["grid"]
 width, height, depth = (grid[k] for k in ("width", "height", "depth"))
@@ -140,7 +139,7 @@ for i, emitter in enumerate(model["lamps"]):
     socket = files.file_slots.new(name)
     tree.links.new(layers.outputs["Combined_" + name], socket)
 
-bpy.ops.render.render()
+render_cycles(scene)
 with output.open("wb") as stream:
     for i in range(len(model["lamps"])):
         image = bpy.data.images.load(str(directory / f"source_{i}0001.exr"))

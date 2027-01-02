@@ -19,6 +19,7 @@ function fitting(bulb: keyof typeof carbonBulbs, transmission: number) {
 export const electricFittings = {
 	desk: fitting('standard', 0.65),
 	opal: fitting('standard', 0.52),
+	largeOpal: fitting('large', 0.52),
 	floor: fitting('standard', 0.74),
 	floorSpill: fitting('standard', 0.17),
 	bureau: fitting('standard', 0.80),

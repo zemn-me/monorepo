@@ -1334,7 +1334,6 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 			}
 			shader.uniforms.houseApertures={value:apertureLighting};
 			shader.uniforms.receiverLamps={value:apertureLighting.userData.receiverLamps};
-			shader.uniforms.houseMeshBase={value:apertureLighting.userData.meshBase ?? 0};
 			shader.uniforms.receiverMin={value:apertureLighting.userData.receiverMin};
 			shader.uniforms.receiverMax={value:apertureLighting.userData.receiverMax};
 			const visibility=diffuseTransportShader(depthRow,!!surfaces.fixtureDepth,surfaces.filteredDiffuse,!!(apertureLighting.userData.slots || apertureLighting.userData.receiverSlots));
@@ -1957,7 +1956,7 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 		return true;
 	}
 	return {
-		prepareGardenReflection,probeScene,
+		interior,prepareGardenReflection,probeScene,
 		prepareExteriorDetails(renderer:T.WebGLRenderer,details:Iterable<T.Object3D>,camera:T.Camera) {
 			// The shadow-casting sun travels with the grounds. Drawing with
 			// the probe lights alone would compile a shadowless variant.

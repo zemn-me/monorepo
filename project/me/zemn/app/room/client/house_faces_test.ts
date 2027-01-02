@@ -7,13 +7,13 @@ import { turnedDoorKnob, type HingeSound, hangDoor, hingePanel } from './house-d
 import { joinBoxFaces } from './coplanar-boxes.js';
 import { installFixedLights } from './retained-shadows.js';
 import { Reflector } from 'three/addons/objects/Reflector.js';
-import { chamberLight, stairBracketReach, stairLights, pendantRun, tableLamps } from './house-lighting.js';
-import { carbonBulbs, electricFittings } from './period-bulbs.js';
+import { chamberLight, roofLamps, stairBracketReach, stairLights, pendantFitting, pendantRun, tableLamps } from './house-lighting.js';
+import { carbonBulbs, electricFittings, intensityPerCandlepower } from './period-bulbs.js';
 import { buildPanelLight } from './panel-light.js';
 import { counterpane } from './house-textiles.js';
 import { buildObservatory, stormShutter } from './observatory.js';
 import { washroomAt, buildBathroom } from './bathroom.js';
-import { occupiedFloors, floorBase, secondFloor, loft, loftLights, loftHead, pantryScreen, serviceBedrooms, passageRise, washroomPlans, hallBay, hallBayGlazingInset, hallBayPlanes, yardGate, openCourt, cellarStair, hallChimney, backStair, stairApproach, stairUpperDoor, mainStair, stairBalconyHeight, courtLevel, eastWing, hallWidth, stairLanding, drawingRoomWindows, studyDoor, studyDepth, studyWidth, passage, fromStudy, placeAroundStudy, attic, wallPlate, roofProfile, gardenPeakRise, axis, porch, firstFloor, gableFront, gardenFront, groundFloor, hallDepth, wingWidth, houseOrigin, libraryPoint, tower, partitions, roomAt, storey } from './country-house-plan.js';
+import { occupiedFloors, floorBase, secondFloor, loft, loftLights, loftHead, pantryScreen, serviceBedrooms, passageRise, washroomPlans, hallBay, hallBayGlazingInset, hallBayPlanes, yardGate, openCourt, cellarStair, hallChimney, backStair, stairApproach, stairUpperDoor, mainStair, stairBalconyHeight, courtLevel, eastWing, hallWidth, stairLanding, drawingRoomWindows, studyDoor, studyDepth, studyWidth, passage, fromStudy, placeAroundStudy, attic, bath, wallPlate, roofProfile, gardenPeakRise, axis, porch, firstFloor, gableFront, gardenFront, groundFloor, hallDepth, wingWidth, houseOrigin, displayRack, libraryScreen, libraryPoint, tower, partitions, roomAt, storey } from './country-house-plan.js';
 import { doorway } from './doorway.js';
 import { indexSurface } from './rigid-parts.js';
 import { seasonalHeroes } from '#root/project/me/zemn/assets/seasonal-heroes/index.js';
@@ -792,8 +792,8 @@ test('the installed pendant in each rendered chamber receives its rated bulb out
 	for (const [level, floor] of occupiedFloors.entries()) {
 		for (const [room, west, south, east, north] of floor.rooms) {
 			if ((level && (room === 'Stair' || room === 'Lavatory')) || !pendantRun(room, east-west, north-south)) continue;
-			const candlepower = room === 'Hall' || room === 'Stair' ? 32 : 16;
-			const transmission = candlepower === 32 ? 0.65 : 0.52;
+			const candlepower = carbonBulbs[pendantFitting(room).bulb].candlepower;
+			const transmission = room==='Hall'||room==='Stair' ? 0.65 : 0.52;
 			expect(packed[offset]).toBeCloseTo(west);
 			expect(packed[offset + 1]).toBeCloseTo(south);
 			expect(packed[offset + 6]! / 0.085).toBeCloseTo(candlepower * transmission);
@@ -805,6 +805,130 @@ test('the installed pendant in each rendered chamber receives its rated bulb out
 		expect(room[15]!-room[14]!).toBe(2);
 	}
 	lighting.texture.dispose();
+});
+
+test('night lighting reaches the average floor illuminance target in every room',()=>{
+	// Midpoints of equal-area cells no wider than half a metre. This tests
+	// direct lamp coverage before baking, without daylight, fires, shadows or GI.
+	type Source={x:number;y:number;z:number;power:number;spot?:T.SpotLight};
+	const results=new Map<string,number>();
+	function sample(key:string,w:number,s:number,e:number,n:number,base:number,lamps:Source[],radius?:number) {
+		const nx=Math.ceil((e-w)*2), nz=Math.ceil((n-s)*2);
+		let total=0,count=0;
+		for(let i=0;i<nx;i++) for(let j=0;j<nz;j++) {
+			const x=w+(i+.5)*(e-w)/nx,z=s+(j+.5)*(n-s)/nz;
+			if(radius && Math.hypot(x,z)>radius) continue;
+			count++;
+			for(const lamp of lamps) {
+				const h=lamp.y-base;
+				if(h<=0) continue;
+				let power=lamp.power;
+				if(lamp.spot) {
+					const {angle,penumbra,target,position}=lamp.spot;
+					const axis=target.position.clone().sub(position).normalize();
+					const cosine=new T.Vector3(x,base,z).sub(position).normalize().dot(axis);
+					power*=T.MathUtils.smoothstep(cosine,Math.cos(angle),Math.cos(angle*(1-penumbra)));
+				}
+				total+=power/intensityPerCandlepower*h/Math.hypot(x-lamp.x,h,z-lamp.z)**3;
+			}
+		}
+		results.set(key,total/count);
+	}
+	const lighting=chamberLight(new Map());
+	const {rooms,fixtureData,roomCircuits}=lighting;
+	for(const [key,{index}] of roomCircuits) {
+		const r=rooms[index]!;
+		const lamps=[{x:r[8]!,y:r[9]!,z:r[10]!,power:r[6]!}];
+		const {table,bracket,basin,lanternBulb}=electricFittings;
+		const power=[table.intensity,bracket.intensity,bracket.intensity,table.intensity,r[6]!,basin.intensity,table.intensity,lanternBulb.intensity];
+		for(let i=r[14]!;i<r[15]!;i++) {
+			const k=i*4;
+			lamps.push({x:fixtureData[k]!,y:fixtureData[k+1]!,z:fixtureData[k+2]!,power:power[fixtureData[k+3]!]!});
+		}
+		sample(key,r[0]!,r[1]!,r[2]!,r[3]!,r[4]!+(r[7]===-4 ? .04 : 0),lamps);
+	}
+	lighting.texture.dispose();
+	// The study and observatory use native lights outside the chamber texture.
+	const texture=new T.CanvasTexture();
+	function workshop() {
+		const shop=createSceneWorkshop(new T.Scene(),texture,texture,texture);
+		shop.surface=(width,height)=>({width,height,texture,redraw(){}});
+		return shop;
+	}
+	function points(root:T.Object3D) {
+		const sources:Source[]=[];
+		root.traverse(obj=>{
+			if((obj instanceof T.PointLight || obj instanceof T.SpotLight) && !obj.userData.skyAperture) {
+				const {x,y,z}=root.worldToLocal(obj.getWorldPosition(new T.Vector3()));
+				sources.push({x,y,z,power:obj.intensity,...(obj instanceof T.SpotLight ? {spot:obj} : {})});
+			}
+		});
+		return sources;
+	}
+	const study=workshop();
+	buildReadingLights(study,[],null);
+	buildBureauLight(study,[]);
+	sample('1/Study',shell.east,shell.south,shell.west,shell.north,0,points(study.scene));
+	const {radius}=tower;
+	const observing=workshop();
+	const shutter=new T.Group(); shutter.name='Observatory shutter'; observing.scene.add(shutter);
+	sample('Observatory',-radius,-radius,radius,radius,0,points(buildObservatory(observing).room),radius);
+	texture.dispose();
+	for(const [i,lamp] of roofLamps.entries()) {
+		const drum=i===0, half=drum ? tower.radius : attic.width/2;
+		sample(drum?'Tower ladder':'Attic walk',-half,drum?-half:tower.north+tower.radius,half,drum?half:bath.south,attic.floor,
+			[{x:lamp.east-tower.east,y:lamp.height,z:lamp.north-(drum?tower.north:0),power:lamp.power}],drum?half:undefined);
+	}
+	for(const [level,plan] of occupiedFloors.entries()) for(const [name] of plan.rooms) {
+		if(!openCourt(name) && !(level===1 && name==='Stair')) expect(results.has(level+'/'+name)).toBe(true);
+	}
+	expect(results.has('2/Bath Room')).toBe(true);
+	// Preserve the dim ruby light used for dark adaptation in the observatory.
+	const failures=Array.from(results).filter(([key,lux])=>!Number.isFinite(lux)||lux<(key==='Observatory' ? .05 : 1));
+	expect(failures).toEqual([]);
+});
+
+test('the hall pendant reaches both ends of the seating rug at night',()=>{
+	const lighting=chamberLight(new Map());
+	const room=lighting.rooms[lighting.roomCircuits.get('0/Hall')!.index]!;
+	lighting.texture.dispose();
+	const [east,y,north]=room.slice(8,11) as [number,number,number];
+	// Sample the open rug beyond either end of the tea table. Isolate
+	// the fixed pendant with the portable lamps and fire extinguished.
+	expect(y).toBeGreaterThan(2.6);
+	for(const end of [-1,1]) {
+		const distance=Math.hypot(east-(eastWing-2.17),y,north-(gardenFront+4.04+end*1.6));
+		const lux=room[6]!/intensityPerCandlepower*y/distance**3;
+		expect(lux).toBeGreaterThan(1.5);
+	}
+});
+
+test('library book covers receive direct light on both sides of the screen at night',()=>{
+	const lighting=chamberLight(new Map());
+	const {index,fixedEnd}=lighting.roomCircuits.get('0/Library')!;
+	const room=lighting.rooms[index]!;
+	const lamps=[room.slice(8,11)];
+	for(let i=room[14]!;i<fixedEnd;i++) {
+		expect(lighting.fixtureData[4*i+3]).toBe(4);
+		lamps.push(lighting.fixtureData.slice(4*i,4*i+3));
+	}
+	lighting.texture.dispose();
+	// Vertical illuminance from fixed opals alone, ignoring occlusion and bounce.
+	// Keep at least one lux even at the outer covers with the desk lamp off.
+	const samples:number[]=[];
+	for(const side of [-1,1]) for(const face of [-1,1]) for(const edge of [-1,0,1]) {
+		const east=wingWidth/2+side*displayRack.offset+edge*displayRack.span/2;
+		const north=passage+libraryScreen+face*displayRack.depth;
+		let lux=0;
+		for(const lamp of lamps) {
+			const dz=(lamp[2]!-north)*face;
+			if(dz<=0) continue;
+			const distance=Math.hypot(lamp[0]!-east,lamp[1]!-displayRack.bottom-.15,dz);
+			lux+=room[6]!/intensityPerCandlepower*dz/distance**3;
+		}
+		samples.push(lux);
+	}
+	expect(Math.min(...samples)).toBeGreaterThan(1);
 });
 
 test('each fixed room circuit has an operable wall plate with solid backing beside the entry',()=>{
@@ -831,6 +955,33 @@ test('each fixed room circuit has an operable wall plate with solid backing besi
 	});
 	expect([...expected]).toEqual([]);
 	lighting.texture.dispose();
+});
+
+test('drawing room linen and opal diffusers have separate shaders and independent power', () => {
+	const {interior}=buildGardenEntrance(new T.Group(),-.78);
+	const room=interior.getObjectByName('Drawing room furnishings')!;
+	const shades=new Set<T.MeshStandardMaterial>(),globes=new Set<T.MeshStandardMaterial>();
+	room.traverse(mesh=>{
+		if(mesh instanceof T.Mesh && mesh.material instanceof T.MeshStandardMaterial &&
+			mesh.material.userData.lampHousing) {
+			(mesh.geometry instanceof T.CylinderGeometry ? shades : globes).add(mesh.material);
+		}
+	});
+	expect(shades.size).toBe(2);
+	expect(globes.size).toBeGreaterThan(0);
+	const [linen]=[...shades], [opal]=[...globes];
+	expect(linen!.customProgramCacheKey()).not.toEqual(opal!.customProgramCacheKey());
+	expect(linen!.roughness).toBeGreaterThan(opal!.roughness);
+	const socket=room.getObjectByName('Drawing room lamp 1 socket')!;
+	const plate=room.getObjectByName('Drawing room light switch')!;
+	socket.userData.operate();
+	expect([...shades].map(m=>m.emissiveIntensity).sort()).toEqual([0,1]);
+	expect([...globes].every(m=>m.emissiveIntensity===1)).toBe(true);
+	plate.userData.operate();
+	expect([...globes].every(m=>m.emissiveIntensity===0)).toBe(true);
+	socket.userData.operate();
+	plate.userData.operate();
+	expect([...shades,...globes].every(m=>m.emissiveIntensity===1)).toBe(true);
 });
 
 test('the dressing room wall switch powers the pendant and both mirror lights together', () => {
@@ -954,6 +1105,9 @@ test('the reading bulb fits inside the reflector and its filament follows both s
 	shop.finishStaticMeshes();
 	scene.updateMatrixWorld(true);
 	const glass = scene.getObjectByName('Reading bulb envelope') as T.Mesh;
+	// A partially opaque diffuse shell randomly wins the Cycles depth pass
+	// instead of the ceiling seen through the glass.
+	expect((glass.material as T.Material).userData.optics).toBe('glass');
 	const coil = scene.getObjectByName('Reading bulb filament') as T.Mesh<T.TubeGeometry,T.MeshStandardMaterial>;
 	const bulb = glass.parent!;
 	const bulbBounds = new T.Box3();
@@ -1354,6 +1508,31 @@ test('both staircases support a continuous walk up and back without jumping to a
 	expect(feet).toBeCloseTo(0);
 });
 
+test('bathroom signs span the centre of the upper panels clear of the raised beads',()=>{
+	const {interior}=buildGardenEntrance(new T.Group(),-.78);
+	interior.updateWorldMatrix(true,true);
+	const plates=interior.getObjectsByProperty('name','Bathroom door plate');
+	expect(plates.length).toBeGreaterThanOrEqual(4);
+	for(const plate of plates) {
+		const door:HouseDoor=plate.userData.houseDoor;
+		const middle=door.latchPoint.clone().setY(0).multiplyScalar(.5);
+		expect(plate.position.x).toBeCloseTo(middle.x,5);
+		expect(plate.position.y).toBeCloseTo(1.556,3);
+		const size=new T.Box3().setFromObject(plate).getSize(new T.Vector3());
+		expect(Math.max(size.x,size.z)).toBeGreaterThanOrEqual(.32);
+		expect(size.y).toBeGreaterThanOrEqual(.08);
+		// The hinge pin is offset from the timber. Measure from the back
+		// of the plate to the crown of each bead in the leaf's own frame.
+		for(const side of [-1,1]) {
+			const start=plate.localToWorld(new T.Vector3(side*.054,0,.002));
+			const inward=new T.Vector3(0,0,1).transformDirection(plate.matrixWorld);
+			const ray=new T.Raycaster(start,inward,0,.01);
+			const hit=ray.intersectObject(door.leaf,true)[0]!;
+			expect(hit.distance).toBeCloseTo(.001,4);
+		}
+	}
+});
+
 test('washroom doors and the observatory hatch preserve the world light list and fixture positions',()=>{
 	const scene=new T.Scene(),texture=new T.CanvasTexture({} as HTMLCanvasElement);
 	const shop=createSceneWorkshop(scene,texture,texture,texture);
@@ -1495,6 +1674,38 @@ test('the second floor bath has a clear approach, working taps and a bounded wat
 		shower.userData.useFitting();
 	} finally {
 		bathroom.dispose();
+	}
+});
+
+test('the east wing facing the entrance court has one masonry face below the string course',()=>{
+	const grounds=new T.Group();
+	buildGardenEntrance(grounds,-.78);
+	grounds.updateMatrixWorld(true);
+	const faces:number[]=[];
+	function sample(east:number,north:number,dx:number,dz:number) {
+		const {x,z}=libraryPoint(east,north);
+		const origin=new T.Vector3(x+dx,storey-.153,z+dz);
+		const ray=new T.Raycaster(origin,new T.Vector3(-dx,0,-dz),.999,1.001);
+		faces.push(ray.intersectObject(grounds,true).length);
+	}
+	// Follow the seam around the corner, including the washroom partition.
+	for(const north of [17.8,18.75,21,gableFront-.41]) sample(eastWing,north,0,-1);
+	for(const offset of [.41,1.65,wingWidth-1.65]) sample(eastWing+offset,gableFront,1,0);
+	expect(faces).toEqual([1,1,1,1,1,1,1]);
+});
+
+test('the porch masonry has a single exterior face at the upstairs floor seam',()=>{
+	const grounds=new T.Group();
+	buildGardenEntrance(grounds,-.78);
+	grounds.updateMatrixWorld(true);
+	const y=storey-.083;
+	for(const edge of [-1,0,1]) for(const offset of [-.81,.13,.84]) {
+		const {x,z}=edge===0 ? libraryPoint(axis+offset*2.9,porch.north) :
+			libraryPoint(edge<0 ? porch.west : porch.east,porch.north-1.5+offset);
+		const outward=edge===0 ? new T.Vector3(1,0,0) : new T.Vector3(0,0,edge);
+		const origin=new T.Vector3(x,y,z).add(outward);
+		const ray=new T.Raycaster(origin,outward.negate(),.999,1.001);
+		expect(ray.intersectObject(grounds,true).length).toBe(1);
 	}
 });
 
@@ -2479,6 +2690,28 @@ test('hanging counterpane triangles clear both mattress and bedstead',()=>{
 		}
 	}
 	cloth.dispose();
+});
+
+test('the stable wicket opens from either side and clears the path into the yard',()=>{
+	const grounds=new T.Group();
+	buildGardenEntrance(grounds,-.78);
+	grounds.updateMatrixWorld(true);
+	const {x,z}=libraryPoint(hallWidth,yardGate.south+.63);
+	for(const side of [-1,1]) {
+		const ray=new T.Raycaster(new T.Vector3(x,.4,z+side*.85),new T.Vector3(0,0,-side),0,1.7);
+		const door:HouseDoor=ray.intersectObject(grounds,true)[0]!.object.userData.houseDoor;
+		expect(door).toBeDefined();
+		expect(door.blocks(x,courtLevel,z)).toBe(true);
+		expect(door.toggle()).toBe(true);
+		settleDoor(door);
+		grounds.updateMatrixWorld(true);
+		expect(ray.intersectObject(grounds,true)).toHaveLength(0);
+		for(let step=-8;step<=8;step++) expect(door.blocks(x,courtLevel,z+side*step*.1)).toBe(false);
+		expect(door.toggle()).toBe(false);
+		settleDoor(door);
+		grounds.updateMatrixWorld(true);
+		expect(door.blocks(x,courtLevel,z)).toBe(true);
+	}
 });
 
 test('the pump yard and boarded wicket screen service traffic from the forecourt',()=>{

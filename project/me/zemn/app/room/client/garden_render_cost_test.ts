@@ -2,7 +2,7 @@ import { diffuseMixer } from "./lightmap-codec.js";
 import { collectVisibleArchitecture, transmissionBackdrop } from './visible-geometry.js';
 import { retainRoomTransforms } from './rigid-parts.js';
 import { bindDiffuseLighting, installLocalLampBake, streamReceivers } from './baked-local-lights.js';
-import { lampDomains, diffuseGrid, diffuseSliceRows, diffuseTexel } from './house-lighting.js';
+import { chamberLight, lampDomains, diffuseGrid, diffuseSliceRows, diffuseTexel } from './house-lighting.js';
 import { walkingSpeed } from './walking-motion.js';
 import { desktopFrameReport, houseWalkPath, houseWalkthrough } from './house-walkthrough.js';
 import { houseDepthMesh } from './house-depth.js';
@@ -1160,7 +1160,7 @@ test.each([[31, -49], [48, 34]])('an oblique Grounds selection lands on the mead
 		scene,rig,camera,ground:garden.groundTarget,targets:[garden.groundTarget],surfaceAt:garden.surfaceAt,
 		session:{visibilityState:'visible',requestReferenceSpace(){},addEventListener(){}},
 		renderer:{xr:{getReferenceSpace:()=>space,setReferenceSpaceType(){},setSession(){},getController:(i:number)=>hands[i]}},
-		desk:{drawers:[],instruments:{travel,passageChanges:new EventTarget()}},bookcase:{},reading:{},seats:[],fixtures:[],
+		desk:{drawers:[],instruments:{visitor:()=>'reader',travel,passageChanges:new EventTarget()}},bookcase:{},reading:{},seats:[],fixtures:[],
 	};
 	const controls=createRoomControls(fixture as unknown as Parameters<typeof createRoomControls>[0]);
 	await controls.connect(()=>{});
@@ -1191,14 +1191,14 @@ test('a visitor can select treads, the balcony and both stair returns with ordin
 	const rig=new T.Group(), camera=new T.PerspectiveCamera(), hands=[new T.Group(),new T.Group()];
 	scene.add(rig);
 	const door=new T.Object3D();
-	door.userData.houseDoor={study:true,ajar:true,blocks:()=>false};
+	door.userData.houseDoor={study:true,ajar:true,setLocked(){},blocks:()=>false};
 	const space=new EventTarget();
 	const controls=createRoomControls({
 		scene,rig,camera,ground:garden.groundTarget,targets:[door,garden.groundTarget],
 		surfaceAt:garden.surfaceAt,floorSurfaceAt:garden.floorSurfaceAt,
 		session:{visibilityState:'visible',requestReferenceSpace(){},addEventListener(){}},
 		renderer:{xr:{getReferenceSpace:()=>space,setReferenceSpaceType(){},setSession(){},getController:(i:number)=>hands[i]}},
-		desk:{drawers:[],instruments:{travel:{value:'Study'},passageChanges:new EventTarget()}},
+		desk:{drawers:[],instruments:{visitor:()=>'reader',travel:{value:'Study'},passageChanges:new EventTarget()}},
 		bookcase:{},reading:{},seats:[],fixtures:[],curtainBlocksVisitor:()=>false,
 	} as unknown as Parameters<typeof createRoomControls>[0]);
 	await controls.connect(()=>{});
@@ -1244,7 +1244,7 @@ test('the downstairs cistern flushes from the porcelain handle or the chain and 
 	const targets:T.Object3D[]=[];
 	const controls=createRoomControls({
 		scene,targets,camera:new T.PerspectiveCamera(),rig:new T.Group(),bookcase:{},reading:{},
-		desk:{drawers:[],instruments:{travel:{value:'Grounds'}}},
+		desk:{drawers:[],instruments:{visitor:()=>'reader',travel:{value:'Grounds'}}},
 		sound:{switchSound(){},cisternFlush:(point:T.Vector3)=>{hits.push(point);}},
 	} as unknown as Parameters<typeof createRoomControls>[0]);
 	controls.advance(0,0,0);
@@ -1866,6 +1866,56 @@ test('lamp domains include the hall bay and both storeys for every light in the 
 	}
 });
 
+test('approaching a uniformly lit panel cannot paint a checkerboard over its shadow',async()=>{
+	// One +X face, four adjacent samples in the YZ plane. Two octants
+	// contain zero radiance. The holes retain the uniform projection.
+	const words=new Float32Array([2,0,0,0,0,0,0,0, -4,0,0,0,0,0,-4,0, 0,0,0,0]);
+	const bytes=new Uint8Array(words.buffer);
+	const planes=Uint8Array.from(bytes,(_,i)=>bytes[4*(i%words.length)+Math.floor(i/words.length)]!);
+	const page='data:application/octet-stream;base64,'+btoa(String.fromCharCode(...planes));
+	const json=(a:unknown)=>'data:application/json,'+encodeURIComponent(JSON.stringify(a));
+	const index=json([[0,0,0,json([[0,0,0,0,0,2097151,page,2]])]]);
+	const depths=new Int32Array(14+diffuseGrid.width*diffuseGrid.height*diffuseGrid.depth);
+	depths.set([1,-202616],12);
+	async function approach(compare?:boolean){
+		const {texture}=chamberLight(new Map(),depths,false,2048,compare);
+		const controller=new AbortController();
+		const update=streamReceivers(texture,index,controller.signal,()=>true);
+		const pixels=texture.image.data as Float32Array;
+		const header=(texture.image.height-2)*4096;
+		// Read only the two tree levels used by this fixture. Lamp and
+		// cell zero hash to bucket zero. Zero child means no override.
+		function sample(){
+			if(!pixels[header+1]) return [1,1,1,1];
+			const base=pixels[header+2048+6]!*4096;
+			const children=base+4*pixels[base]!;
+			return [0,2,4,6].map(i=>{
+				const leaf=pixels[children+i]!;
+				return leaf<0 ? pixels[base-4*leaf] : 1;
+			});
+		}
+		try {
+			let now=0;
+			for(const x of [20,.25]){
+				const site=libraryPoint(x,.5),p=toStudy(site.x,site.z);
+				const eye=new T.Vector3(p.x,.5-storey,p.z);
+				for(let i=0;update && i<8;i++){
+					update(eye,now+=150);
+					await new Promise(resolve=>setTimeout(resolve,0));
+				}
+				if(x===20) expect(sample()).toEqual([1,1,1,1]);
+			}
+			return sample();
+		} finally {
+			controller.abort();
+			texture.dispose();
+		}
+	}
+	// Positive control exercises the old failure, including page decoding.
+	expect(await approach(true)).toEqual([0,1,1,0]);
+	expect(await approach()).toEqual([1,1,1,1]);
+});
+
 test('lamp domains retain receiver flags across aliases and evictions',async()=>{
 	const data=new Float32Array(4096*40);
 	const map=new T.DataTexture(data,1024,40,T.RGBAFormat,T.FloatType);
@@ -1873,7 +1923,7 @@ test('lamp domains retain receiver flags across aliases and evictions',async()=>
 	map.userData={receiverSlots:2,receiverBase:0,receiverMin:new Float32Array(3),
 		receiverMax:new Float32Array(3),receiverLamps:flags};
 	const json=(a:unknown)=>'data:application/json,'+encodeURIComponent(JSON.stringify(a));
-	const sector=json([31,159,40,68].map(lamp=>[0,0,0,lamp,0,0,'data:application/octet-stream;base64,AAAAAAAAAAA=']));
+	const sector=json([31,159,40,68].map(lamp=>[0,0,0,lamp,0,0,'data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',2]));
 	const controller=new AbortController();
 	let active=[31,159];
 	const update=streamReceivers(map,json([[0,0,0,sector]]),controller.signal,i=>active.includes(i))!;

@@ -34,6 +34,7 @@ function brushBatch() {
 export function laidThorn(garden:T.Group) {
 	const random=seededRandom(910471), batches=new Map<string,ReturnType<typeof brushBatch>>();
 	const foliage=new T.MeshLambertMaterial({map:thornBlade(),side:T.DoubleSide,vertexColors:true,alphaTest:0.29,alphaToCoverage:true});
+	foliage.userData.finish='foliage';
 	const wood=new T.MeshLambertMaterial({color:0x514c38});
 	const fruit=new T.MeshLambertMaterial({color:0x8e3522});
 	const autumnTone={value:0};

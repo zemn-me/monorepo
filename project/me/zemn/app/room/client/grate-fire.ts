@@ -32,6 +32,7 @@ export function buildGrateFire(w: SceneWorkshop, x: number, front: number, targe
 		emissiveMap: maps.heat,
 		roughness: 0.97,
 	});
+	embers.userData.emitsLight=true;
 	const lumps = Array.from({ length: 6 }, (_, k) => {
 		const shape = new T.IcosahedronGeometry(1, 4);
 		const pts = shape.getAttribute('position');
@@ -275,6 +276,7 @@ export function houseGrates() {
 		if(placement) grate.applyMatrix4(placement);
 		parent.add(grate);
 		const material=new T.MeshStandardMaterial({color:0xffffff,map:maps.skin,roughness:.95,emissive:0xffffff,emissiveMap:maps.heat});
+		material.userData.emitsLight=true;
 		const coal=new T.InstancedMesh(lump,material,27), pose=new T.Object3D();
 		for(let i=0;i<coal.count;i++){
 			pose.position.set(((i%9-4)+.17*Math.sin(3*i))*width/9,.014*Math.sin(i),
