@@ -28,6 +28,7 @@ import {
 	isExportDeclaration,
 	isFunctionDeclaration,
 	isFunctionExpression,
+	isFunctionLike,
 	isGetAccessorDeclaration,
 	isIdentifier,
 	isIfStatement,
@@ -44,15 +45,19 @@ import {
 	isObjectBindingPattern,
 	isObjectLiteralExpression,
 	isParameterDeclaration,
+	isParameterPropertyDeclaration,
 	isPropertyAccessExpression,
 	isPropertyAssignment,
+	isPropertyDeclaration,
 	isPropertySignatureDeclaration,
 	isReturnStatement,
 	isSetAccessorDeclaration,
 	isShorthandPropertyAssignment,
+	isSourceFile,
 	isSpreadElement,
 	isStringLiteral,
 	isTypeAliasDeclaration,
+	isTypeReferenceNode,
 	isVariableDeclaration,
 	isVariableStatement,
 	type Node,
@@ -83,6 +88,7 @@ import { classMember, typedFields } from './typed_fields.js';
 function typeRegistry() {
 	return {
 		shapes: new Map<number, string>(),
+		projections: new Map<number, Map<string, string>>(),
 		ambient: new Map<number, string>(),
 		structural: new Map<string, string>(),
 	};
@@ -161,6 +167,185 @@ function optionalOverload(checker: Checker, calls: readonly Signature[]) {
 		return long;
 }
 
+// A transparent alias can add, reorder or repeat type arguments.
+// Compare actual checker ids after substitution. Mutual assignability
+// would confuse a concrete type with any, including inside a record.
+function expandsTo(checker: Checker, type: Type, target: Type) {
+	const decl = type.getAliasSymbol()?.declarations?.[0]?.resolve();
+	if (
+		!decl ||
+		!isTypeAliasDeclaration(decl) ||
+		!isTypeReferenceNode(decl.type)
+	)
+		return false;
+	let symbol = checker.getSymbolAtLocation(decl.type.typeName);
+	if (symbol && symbol.flags & SymbolFlags.Alias)
+		symbol = checker.getAliasedSymbol(symbol);
+	if (!symbol || symbol.id !== target.getAliasSymbol()?.id) return false;
+	const actual = type.getAliasTypeArguments() ?? [];
+	const expected = target.getAliasTypeArguments() ?? [];
+	const params = decl.typeParameters ?? [];
+	const args = decl.type.typeArguments ?? [];
+	if (actual.length !== params.length || args.length !== expected.length)
+		return false;
+	return args.every((arg, i) => {
+		const value = checker.getTypeAtLocation(arg);
+		if (value.isTypeParameter()) {
+			const j = params.findIndex(
+				p =>
+					ownerKey(checker.getTypeAtLocation(p.name)) ===
+					ownerKey(value)
+			);
+			return j >= 0 && actual[j]!.id === expected[i]!.id;
+		}
+		// Composite expressions may still contain unsubstituted parameters.
+		return !!scalar(value) && value.id === expected[i]!.id;
+	});
+}
+
+function sameCallback(checker: Checker, type: Type, formal: Type) {
+	return (
+		type.id === formal.id ||
+		expandsTo(checker, type, formal) ||
+		expandsTo(checker, formal, type)
+	);
+}
+
+// A polymorphic callback can be described by one of its instances only
+// at a parameter where all its uses are calls at that same instance. Never
+// use this rule on return values, escaping callbacks or shadowed bindings.
+function directInstance(
+	checker: Checker,
+	binding: Identifier,
+	type: Type,
+	substitutions: Map<number, Type>,
+	seen = new Set<Node>()
+): Signature | undefined {
+	const parameter = binding.parent;
+	if (
+		!isParameterDeclaration(parameter) ||
+		isParameterPropertyDeclaration(parameter, parameter.parent) ||
+		parameter.dotDotDotToken ||
+		parameter.initializer
+	)
+		return;
+	if (seen.has(parameter.parent)) return;
+	seen.add(parameter.parent);
+	const calls = checker.getSignaturesOfType(type, SignatureKind.Call);
+	if (calls.length !== 1 || !calls[0]!.getTypeParameters().length) return;
+	const symbol = checker.getSymbolAtLocation(binding)?.id;
+	if (symbol === undefined) return;
+	let instance: Signature | undefined;
+	let forwarded = false;
+	let failed = false;
+	function visit(node: Node) {
+		if (failed || node === binding) return;
+		if (
+			isIdentifier(node) &&
+			(node.text === 'arguments' || node.text === 'eval')
+		) {
+			failed = true;
+			return;
+		}
+		if (isIdentifier(node) && node.text === binding.text) {
+			const call = node.parent;
+			if (
+				!isCallExpression(call) ||
+				forwarded ||
+				checker.getSymbolAtLocation(node)?.id !== symbol
+			) {
+				failed = true;
+				return;
+			}
+			// A nested function can introduce its own template parameters.
+			let owner = call.parent;
+			while (owner !== parameter.parent && !isFunctionLike(owner))
+				owner = owner.parent;
+			const resolved = checker.getResolvedSignature(call);
+			if (owner !== parameter.parent || !resolved) {
+				failed = true;
+				return;
+			}
+			if (call.expression === node) {
+				if (
+					resolved.getTarget()?.id !== calls[0]!.id ||
+					(instance && instance.id !== resolved.id)
+				) {
+					failed = true;
+					return;
+				}
+				instance = resolved;
+			} else {
+				// Follow a single forwarding edge only through an immutable, directly
+				// resolved arrow. TS must instantiate its formal to an equivalent type.
+				const target = resolved.getTarget();
+				const arrow = target?.declaration?.resolve();
+				const index = call.arguments.findIndex(arg => arg === node);
+				const formal = resolved.getParameters()[index];
+				let callee = isIdentifier(call.expression)
+					? checker.getSymbolAtLocation(call.expression)
+					: undefined;
+				if (callee && callee.flags & SymbolFlags.Alias)
+					callee = checker.getAliasedSymbol(callee);
+				const decl = arrow?.parent;
+				if (
+					instance ||
+					call.arguments.some(isSpreadElement) ||
+					!target ||
+					!arrow ||
+					!isArrowFunction(arrow) ||
+					!decl ||
+					!isVariableDeclaration(decl) ||
+					decl.initializer !== arrow ||
+					!constBindings(decl.parent.parent) ||
+					!isSourceFile(decl.parent.parent.parent) ||
+					callee?.declarations?.[0]?.resolve() !== decl ||
+					!formal ||
+					!sameCallback(
+						checker,
+						type,
+						checker.getTypeOfSymbol(formal)
+					)
+				) {
+					failed = true;
+					return;
+				}
+				const name = arrow.parameters[index]?.name;
+				const inner = target.getParameters()[index];
+				const args = resolved.getTypeArguments();
+				const params = target.getTypeParameters();
+				if (
+					!name ||
+					!isIdentifier(name) ||
+					!inner ||
+					args.length !== params.length ||
+					!args.length
+				) {
+					failed = true;
+					return;
+				}
+				for (const [i, p] of params.entries())
+					substitutions.set(ownerKey(p), args[i]!);
+				forwarded = true;
+				instance = directInstance(
+					checker,
+					name,
+					checker.getTypeOfSymbol(inner),
+					substitutions,
+					seen
+				);
+				if (!instance) {
+					failed = true;
+					return;
+				}
+			}
+		}
+		node.forEachChild(visit);
+	}
+	parameter.parent.forEachChild(visit);
+	return !failed ? instance : undefined;
+}
+
 // TypeScript can describe a cyclic graph even after inference has finished.
 // Only an edge back to a type already being printed needs a forward reference.
 function typePrinter(
@@ -180,7 +365,12 @@ function typePrinter(
 	const declarations: Record<string, string> = {};
 	const pending: Array<() => void> = [];
 	const memo = new Map<string, string>();
-	const { shapes, ambient, structural } = registry;
+	const lostTemplates = new Set<string>();
+	let substitutions: Map<number, Type> | undefined;
+	let context = '';
+	let localNames = new Map<number, string>();
+	const { shapes, ambient, structural, projections } = registry;
+	const projecting = new Map<string, Type>();
 	let defining = false;
 	let detached = false;
 	let serial = 0;
@@ -355,14 +545,22 @@ function typePrinter(
 		if (valueType) return valueType;
 		if (type.flags & TypeFlags.NonPrimitive) return '!Object';
 		if (type.flags & (TypeFlags.AnyOrUnknown | TypeFlags.Never)) return '?';
+		if (substitutions?.size && type.isTypeParameter()) {
+			const replacement = substitutions.get(ownerKey(type));
+			if (replacement) return print(replacement, templates, layout);
+		}
 		const contextFree = !layout;
 		const key =
 			type.id +
 			(defining || detached ? '|shared|' : '|') +
-			templates.join(',');
+			templates.join(',') +
+			context +
+			(localNames.size ? '|' + [...localNames.entries()].join(';') : '');
 		const cached = contextFree
 			? (memo.get(key) ??
-				(!templates.length ? ambient.get(type.id) : undefined))
+				(!context && !templates.length
+					? ambient.get(type.id)
+					: undefined))
 			: undefined;
 		if (cached) return cached;
 		// Polymorphic methods can yield a fresh instantiation of themselves
@@ -458,7 +656,7 @@ function typePrinter(
 			value = entry.alias;
 		}
 		if (contextFree) memo.set(key, value);
-		if (reusable && contextFree && !templates.length)
+		if (reusable && contextFree && !templates.length && !context)
 			ambient.set(type.id, value);
 		return value;
 	}
@@ -476,12 +674,14 @@ function typePrinter(
 	function describe(
 		type: Type,
 		templates: readonly string[],
-		layout?: RecordLayout
+		layout?: RecordLayout,
+		instance?: Signature
 	): string {
 		const nested = (t: Type, row?: RecordLayout) =>
 			print(t, templates, row);
 		if (type.isTypeParameter()) {
-			const name = type.getSymbol()?.name;
+			const name =
+				localNames.get(ownerKey(type)) ?? type.getSymbol()?.name;
 			if (name && templates.includes(name)) return name;
 		}
 		if (type.isUnionType())
@@ -507,30 +707,8 @@ function typePrinter(
 		if (type.flags & TypeFlags.Instantiable) {
 			const bound = checker.getBaseConstraintOfType(type);
 			if (bound && bound.id !== type.id) return nested(bound, layout);
-			// A filter may discard some members of a template without ever
-			// producing values outside it. Keep the template on records too,
-			// where Closure disallows call-site type transformations.
-			if (
-				type.isConditionalType() &&
-				type.getCheckType().isTypeParameter()
-			) {
-				const yes = type.getTrueType();
-				const no = type.getFalseType();
-				const kept =
-					yes.flags & TypeFlags.Never
-						? no
-						: no.flags & TypeFlags.Never
-							? yes
-							: undefined;
-				const param = kept?.isSubstitutionType()
-					? kept.getBaseType()
-					: kept;
-				if (
-					param?.isTypeParameter() &&
-					ownerKey(param) === ownerKey(type.getCheckType())
-				)
-					return nested(param, layout);
-			}
+			const param = filteredTemplate(type);
+			if (param) return nested(param, layout);
 			return '?';
 		}
 		if (type.isTypeReference()) {
@@ -698,7 +876,9 @@ function typePrinter(
 					);
 				if (symbol.flags & SymbolFlags.Value) return '!' + symbol.name;
 			}
-			const calls = checker.getSignaturesOfType(type, SignatureKind.Call);
+			const calls = instance
+				? [instance]
+				: checker.getSignaturesOfType(type, SignatureKind.Call);
 			const signatures = calls.length
 				? calls
 				: checker.getSignaturesOfType(type, SignatureKind.Construct);
@@ -709,9 +889,23 @@ function typePrinter(
 				return union(
 					signatures.map(sig => {
 						const parameters = sig.getParameters();
+						const collisions = new Map<number, string>();
 						const names = calls.length
 							? sig.getTypeParameters().flatMap(t => {
-									const name = t.getSymbol()?.name;
+									let name = t.getSymbol()?.name;
+									// Do not bind a callback-local parameter to an unrelated ambient
+									// template of the same spelling, even after TS alias substitution.
+									if (name && templates.includes(name)) {
+										const taken = new Set([
+											...templates,
+											...sig
+												.getTypeParameters()
+												.map(v => v.getSymbol()?.name),
+											...collisions.values(),
+										]);
+										while (taken.has(name)) name += '_';
+										collisions.set(ownerKey(t), name);
+									}
 									const bound =
 										checker.getBaseConstraintOfType(t);
 									return name &&
@@ -723,6 +917,9 @@ function typePrinter(
 								})
 							: [];
 						const render = (scope: readonly string[]) => {
+							const saved = localNames;
+							if (collisions.size)
+								localNames = new Map([...saved, ...collisions]);
 							const nested = (t: Type, row?: RecordLayout) =>
 								print(t, scope, row);
 
@@ -762,6 +959,7 @@ function typePrinter(
 								checker.getReturnTypeOfSignature(sig),
 								layout?.result()
 							);
+							localNames = saved;
 							return { params, returns, self };
 						};
 						// Closure's function type syntax has no place to bind a local
@@ -842,6 +1040,8 @@ function typePrinter(
 									return 'typeof ' + id;
 								}
 							}
+							if (names.some(n => words.has(n)))
+								lostTemplates.add(methodKey(type, templates));
 						}
 						const { params, returns, self } = render(templates);
 						if (self) params.unshift('this:' + self);
@@ -895,6 +1095,11 @@ function typePrinter(
 							declaration.heritageClauses?.length) ||
 						checker.getPropertiesOfType(target).length)
 				) {
+					const slots = memberTemplates(
+						target,
+						names,
+						!!ambientInterface
+					);
 					let id = shapes.get(target.id);
 					if (!id) {
 						id = alias();
@@ -922,7 +1127,8 @@ function typePrinter(
 								target,
 								names,
 								undefined,
-								own
+								own,
+								slots
 							);
 							const parents = extend
 								? inherited
@@ -934,7 +1140,12 @@ function typePrinter(
 										)
 										.join('')
 								: '';
-							record(id!, names, fields, parents);
+							record(
+								id!,
+								[...names, ...slots.values()],
+								fields,
+								parents
+							);
 						});
 					}
 					const args = (
@@ -942,6 +1153,28 @@ function typePrinter(
 							? checker.getTypeArguments(type)
 							: type.getAliasTypeArguments()
 					).map(t => nested(t));
+					for (const key of slots.keys()) {
+						const field = checker.getTypeOfPropertyOfType(
+							type,
+							key
+						);
+						if (!field || active.has(field.id)) {
+							args.push('?');
+							continue;
+						}
+						// Fresh type IDs can recur through the same member. A
+						// strictly smaller argument, however, is a finite descent.
+						const edge = target.id + ':' + key;
+						const prior = projecting.get(edge);
+						if (prior && !descends(type, prior)) {
+							args.push('?');
+							continue;
+						}
+						projecting.set(edge, type);
+						args.push(nested(field));
+						if (prior) projecting.set(edge, prior);
+						else projecting.delete(edge);
+					}
 					return (
 						'!' +
 						id +
@@ -1016,6 +1249,95 @@ function typePrinter(
 			...prototypes,
 		].join('\n');
 	}
+
+	function descends(type: Type, prior: Type) {
+		const args = (t: Type) =>
+			t.isTypeReference()
+				? checker.getTypeArguments(t)
+				: t.getAliasTypeArguments();
+		const queue = [...args(prior)];
+		const seen = new Set<number>();
+		for (const t of queue) {
+			if (seen.has(t.id)) continue;
+			seen.add(t.id);
+			queue.push(...args(t));
+		}
+		return args(type).every(t => seen.has(t.id));
+	}
+	function filteredTemplate(type: Type) {
+		// A filter may discard some members of a template without ever
+		// producing values outside it. Keep the template on records too,
+		// where Closure disallows call-site type transformations.
+		if (type.isConditionalType() && type.getCheckType().isTypeParameter()) {
+			const yes = type.getTrueType();
+			const no = type.getFalseType();
+			const kept =
+				yes.flags & TypeFlags.Never
+					? no
+					: no.flags & TypeFlags.Never
+						? yes
+						: undefined;
+			const param = kept?.isSubstitutionType()
+				? kept.getBaseType()
+				: kept;
+			if (
+				param?.isTypeParameter() &&
+				ownerKey(param) === ownerKey(type.getCheckType())
+			)
+				return param;
+		}
+	}
+	function needsSpecialization(type: Type) {
+		if (!type.isConditionalType() && !type.isIndexedAccessType())
+			return false;
+		const bound = checker.getBaseConstraintOfType(type);
+		return (
+			(!bound || !!(bound.flags & TypeFlags.AnyOrUnknown)) &&
+			!filteredTemplate(type)
+		);
+	}
+	function dependentMethod(type: Type) {
+		const calls = checker.getSignaturesOfType(type, SignatureKind.Call);
+		const call = calls[0];
+		if (!call || calls.length !== 1 || call.getTypeParameters().length)
+			return false;
+		return (
+			needsSpecialization(checker.getReturnTypeOfSignature(call)) ||
+			checker
+				.getTypeOfSymbol(call.getParameters())
+				.some(needsSpecialization)
+		);
+	}
+	// A Closure record cannot project a property from another template.
+	// Bind the instantiated member as an extra argument instead. Its
+	// constraint may be much wider than the actual field in this use.
+	function memberTemplates(
+		target: Type,
+		names: readonly string[],
+		ambient: boolean
+	) {
+		const known = projections.get(target.id);
+		if (known) return known;
+		const slots = new Map<string, string>();
+		projections.set(target.id, slots);
+		if (!names.length) return slots;
+		const fields = ambient
+			? ownMembers(target)
+			: checker.getPropertiesOfType(target);
+		const types = checker.getTypeOfSymbol(fields);
+		for (const [i, field] of fields.entries()) {
+			const t = types[i]!;
+			if (
+				!needsSpecialization(t) &&
+				!(field.flags & SymbolFlags.Method && dependentMethod(t))
+			)
+				continue;
+			let slot = '__ccMember$' + slots.size;
+			while (names.includes(slot)) slot += '_';
+			slots.set(field.name, slot);
+		}
+		return slots;
+	}
 	function ownMembers(target: Type) {
 		const fields: TsSymbol[] = [];
 		for (const handle of target.getSymbol()?.declarations ?? []) {
@@ -1053,7 +1375,8 @@ function typePrinter(
 		type: Type,
 		templates: readonly string[],
 		layout?: RecordLayout,
-		own?: readonly TsSymbol[]
+		own?: readonly TsSymbol[],
+		slots?: ReadonlyMap<string, string>
 	) {
 		const fields = (own ?? checker.getPropertiesOfType(type)).filter(
 			field => /^[\p{ID_Continue}$\p{Join_Control}.-]+$/u.test(field.name)
@@ -1067,7 +1390,8 @@ function typePrinter(
 				field.name;
 			return [
 				key,
-				print(types[i]!, templates, layout?.member(field.name)),
+				slots?.get(field.name) ??
+					print(types[i]!, templates, layout?.member(field.name)),
 				defining
 					? methods.get(methodKey(types[i]!, templates))
 					: undefined,
@@ -1076,6 +1400,26 @@ function typePrinter(
 	}
 	return {
 		print,
+		specialize(
+			type: Type,
+			binding: Identifier,
+			templates: readonly string[],
+			layout?: RecordLayout
+		) {
+			if (!lostTemplates.has(methodKey(type, templates))) return;
+			const bindings = new Map<number, Type>();
+			const resolved = directInstance(checker, binding, type, bindings);
+			if (resolved) {
+				if (bindings.size) {
+					substitutions = bindings;
+					context = '|forward:' + binding.pos + '|';
+				}
+				const result = describe(type, templates, layout, resolved);
+				substitutions = undefined;
+				context = '';
+				return result;
+			}
+		},
 		owners,
 		rest,
 		finish() {
@@ -1604,7 +1948,7 @@ function annotate(
 	privateNames?: Set<string>,
 	boundary?: { eligible: Set<string>; blocked: Set<string> }
 ) {
-	const { print, owners, rest, finish } = typePrinter(
+	const { print, specialize, owners, rest, finish } = typePrinter(
 		checker,
 		source,
 		typed,
@@ -1612,6 +1956,7 @@ function annotate(
 		registry,
 		records
 	);
+	const fields = new Map<number, { name: string; type: string }>();
 	const edits: Edit[] = [];
 	edits.push(...(typed?.edits.get(source) ?? []));
 	forwardingCalls(source, checker, edits, known);
@@ -1688,6 +2033,19 @@ function annotate(
 		}
 		if (properties)
 			reserveProperties(statement, checker, properties, privateNames);
+		if (
+			properties &&
+			isPropertyDeclaration(statement) &&
+			isIdentifier(statement.name)
+		) {
+			const start = statement.getStart(source);
+			const value = print(
+				checker.getTypeAtLocation(statement.name),
+				templates,
+				records?.fields(statement)
+			);
+			edits.push([start, start, '/** @type {' + value + '} */ ']);
+		}
 		if (isClassDeclaration(statement) && statement.typeParameters?.length) {
 			const start = statement.getStart(source);
 			const names = statement.typeParameters.map(t => t.name.text);
@@ -1757,13 +2115,32 @@ function annotate(
 					? parameter.name.text
 					: 'arg' + index;
 				const formal = generic?.getParameters()[index];
+				const sourceType = formal
+					? checker.getTypeOfSymbol(formal)
+					: checker.getTypeAtLocation(parameter.name);
+				const row = records?.fields(parameter);
 				let type = (parameter.dotDotDotToken ? rest : print)(
-					formal
-						? checker.getTypeOfSymbol(formal)
-						: checker.getTypeAtLocation(parameter.name),
+					sourceType,
 					templates,
-					records?.fields(parameter)
+					row
 				);
+				if (
+					type.startsWith('function(') &&
+					isIdentifier(parameter.name)
+				) {
+					type =
+						specialize(
+							sourceType,
+							parameter.name,
+							templates,
+							row
+						) ?? type;
+				}
+				if (
+					isParameterPropertyDeclaration(parameter, statement) &&
+					isIdentifier(parameter.name)
+				)
+					fields.set(parameter.name.getStart(source), { name, type });
 				if (name === 'this') {
 					tags.push(' * @this {' + type + '}');
 					continue;
@@ -1838,18 +2215,29 @@ function annotate(
 			) &&
 			!statement.arguments.some(isSpreadElement)
 		) {
-			const signature = optionalOverload(
-				checker,
-				checker.getSignaturesOfType(
-					checker.getTypeAtLocation(statement.expression),
-					SignatureKind.Call
-				)
+			const signatures = checker.getSignaturesOfType(
+				checker.getTypeAtLocation(statement.expression),
+				SignatureKind.Call
 			);
-			if (
+			const signature = optionalOverload(checker, signatures);
+			const omitted =
 				signature &&
 				statement.arguments.length + 1 ===
-					signature.getParameters().length
-			) {
+					signature.getParameters().length;
+			// Closure substitutes every nested template, including callback-local
+			// parameters, when instantiating the outer function. At a concrete
+			// invocation TS can instead describe the returned callback on its own.
+			const outer = signatures.length === 1 ? signatures[0] : undefined;
+			const callback =
+				!omitted &&
+				outer?.getTypeParameters().length &&
+				checker
+					.getSignaturesOfType(
+						checker.getReturnTypeOfSignature(outer),
+						SignatureKind.Call
+					)
+					.some(s => s.getTypeParameters().length);
+			if (omitted || callback) {
 				const start = statement.getStart(source),
 					end = statement.end;
 				if (
@@ -1863,7 +2251,7 @@ function annotate(
 						templates,
 						records?.fields(statement)
 					);
-					if (result !== '?')
+					if (omitted ? result !== '?' : result.startsWith('typeof '))
 						edits.push(
 							[start, start, '/** @type {' + result + '} */ ('],
 							[end, end, ')']
@@ -1913,7 +2301,7 @@ function annotate(
 	for (const [start, end, replacement] of edits.sort(reverseSourceOrder)) {
 		text = text.slice(0, start) + replacement + text.slice(end);
 	}
-	return { text, edits: edits.reverse(), declarations: finish() };
+	return { text, fields, edits: edits.reverse(), declarations: finish() };
 }
 
 function check(diagnostics: readonly Diagnostic[], host: Program | API) {
@@ -1927,8 +2315,12 @@ async function originalMap(
 	map: string,
 	source: SourceFile,
 	transformed: SourceFile,
-	edits: Edit[]
+	edits: Edit[],
+	js: string,
+	fields?: ReturnType<typeof annotate>['fields']
 ) {
+	const lines = fields ? js.split('\n') : undefined;
+	const shifts = new Map<number, number>();
 	const generator = new SourceMapGenerator();
 	const filename = basename(source.fileName);
 	generator.setSourceContent(filename, source.text);
@@ -1944,6 +2336,25 @@ async function originalMap(
 				mapping.originalColumn
 			);
 			offset = originalOffset(offset, edits);
+			// TS emits a bare field for constructor parameter properties. The
+			// generated field and parameter map to the same source identifier.
+			// Add the type only to the field and shift that line's mappings.
+			const field = fields?.get(offset);
+			if (lines && field && !shifts.has(generated.line)) {
+				const line = lines[generated.line - 1]!;
+				if (
+					line.trim() === field.name + ';' &&
+					line.indexOf(field.name) === generated.column
+				) {
+					const tag = '/** @type {' + field.type + '} */ ';
+					lines[generated.line - 1] =
+						line.slice(0, generated.column) +
+						tag +
+						line.slice(generated.column);
+					shifts.set(generated.line, tag.length);
+				}
+			}
+			generated.column += shifts.get(generated.line) ?? 0;
 			const { line, character } =
 				source.getLineAndCharacterOfPosition(offset);
 			generator.addMapping({
@@ -1953,7 +2364,7 @@ async function originalMap(
 			});
 		});
 	});
-	return generator.toString();
+	return { code: lines?.join('\n') ?? js, map: generator.toString() };
 }
 
 // The npm ESM bridge materialises immutable bindings. Check imports in
@@ -2192,12 +2603,16 @@ export async function compile(
 					}
 				: undefined;
 		const definitions: Record<string, string> = {};
+		const propertyTypes = new Map<
+			string,
+			ReturnType<typeof annotate>['fields']
+		>();
 		const append = new Map<string, string>();
 		let moduleId = 0;
 		const registry = typeRegistry();
 		for (const source of sources) {
 			const file = source.fileName;
-			const { text, edits, declarations } = annotate(
+			const { text, fields, edits, declarations } = annotate(
 				moduleId++,
 				remix ? registry : typeRegistry(),
 				source,
@@ -2209,6 +2624,7 @@ export async function compile(
 				privateNames,
 				boundary
 			);
+			if (fields.size) propertyTypes.set(file, fields);
 			// Type-only declarations are compiler inputs. Keep them out of the TS
 			// program and out of Rolldown's runtime graph, where they would be shaken
 			// away before Closure can resolve the references in JSDoc.
@@ -2274,20 +2690,20 @@ export async function compile(
 				mkdirSync(dirname(dest), { recursive: true });
 				// Maps travel separately to Closure. Consumers load JS under
 				// the original TS path and cannot resolve a relative map URL.
+				const result = await originalMap(
+					map.text,
+					original,
+					updated,
+					changes.get(file) ?? [],
+					js.text,
+					propertyTypes.get(file)
+				);
 				writeFileSync(
 					dest,
-					js.text.replace(/\/\/# sourceMappingURL=[^\n]*$/, '') +
+					result.code.replace(/\/\/# sourceMappingURL=[^\n]*$/, '') +
 						(append.get(file) ?? '')
 				);
-				writeFileSync(
-					dest + '.map',
-					await originalMap(
-						map.text,
-						original,
-						updated,
-						changes.get(file) ?? []
-					)
-				);
+				writeFileSync(dest + '.map', result.map);
 				modules[source] = name;
 			}
 		}

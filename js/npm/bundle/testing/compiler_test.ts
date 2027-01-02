@@ -12268,3 +12268,259 @@ test('omitted overload arguments use the checker result without breaking optiona
 		assert.deepEqual(received, [1, 2]);
 	}
 });
+
+test('specializes only direct calls to an otherwise erased local callback template', async () => {
+	const js = await emit(`
+type Result<T,E> = <R>(err:(v:E)=>R,ok:(v:T)=>R)=>R;
+export function fold<T,E,S>(result: Result<T,E>, a:(v:E)=>S,b:(v:T)=>S){return result(a,b)}
+export function twice<T,E>(result: Result<T,E>){return [result(()=>true,()=>false),result(()=>false,()=>true)]}
+export function mixed<T,E>(result: Result<T,E>){return [result(()=>true,()=>false),result(()=>1,()=>2)]}
+export function pass<T,E>(result: Result<T,E>){const alias=result;return [alias,result(()=>true,()=>false)]}
+export function nested<T,E>(result: Result<T,E>){return <A>(n:A)=>result(()=>n,()=>n)}
+export function escape<T,E>(result: Result<T,E>){return [arguments[0],result(()=>true,()=>false)]}
+export function dynamic<T,E>(result: Result<T,E>){eval('result');return result(()=>true,()=>false)}
+export function independent(result:<X>(v:X)=>X){return result(1)}
+`);
+	const unknown = 'function(function(E): ?,function(T): ?): ?';
+	const params = [...js.matchAll(/@param \{(.+)\} result/g)].map(m => m[1]);
+	assert.deepEqual(params.slice(0, -1), [
+		'function(function(E): S,function(T): S): S',
+		'function(function(E): boolean,function(T): boolean): boolean',
+		unknown,
+		unknown,
+		unknown,
+		unknown,
+		unknown,
+	]);
+	assert.match(params.at(-1)!, /^typeof __ccType/);
+});
+
+test('distinguishes same-named local callback templates from outer captures', async () => {
+	const js = await emit(`
+type Result<T,E> = <R>(err:(v:E)=>R,ok:(v:T)=>R)=>R;
+export function shadow<R,E>(result: Result<R,E>){return result}
+`);
+	assert.match(
+		js,
+		/@param \{function\(function\(E\): \?,function\(R\): \?\): \?\} result/
+	);
+	assert.match(
+		js,
+		/@return \{function\(function\(E\): \?,function\(R\): \?\): \?\}/
+	);
+});
+
+test('class fields retain types and parameter property locations after emit', async () => {
+	const file = join(dir, 'fields.ts');
+	const source = `export class Pair<T> {
+ count=1;
+ constructor(public first:T, readonly second:number=2) {}
+ }`;
+	writeFileSync(file, source);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const output = join(dir, 'modules/fields.js');
+		const js = readFileSync(output, 'utf8');
+		assert.match(js, /@type \{number\} \*\/ count = 1;/);
+		assert.match(js, /@type \{T\} \*\/ first;/);
+		assert.match(js, /@type \{number\} \*\/ second;/);
+		const lines = js.split('\n');
+		await SourceMapConsumer.with(
+			readFileSync(output + '.map', 'utf8'),
+			null,
+			consumer => {
+				for (const key of ['first', 'second']) {
+					const line = lines.findIndex(l => l.endsWith(key + ';'));
+					const column = lines[line]!.indexOf(key);
+					for (const length of [0, key.length]) {
+						const mapped = consumer.originalPositionFor({
+							line: line + 1,
+							column: column + length,
+						});
+						assert.equal(mapped.line, 3);
+						assert.equal(
+							mapped.column,
+							source.split('\n')[2]!.indexOf(key) + length
+						);
+					}
+				}
+			}
+		);
+	}
+});
+
+test('instantiated factory results keep fresh callback templates across calls', async () => {
+	const path = join(dir, 'factory.ts');
+	writeFileSync(
+		path,
+		`
+type Result<T,E>=<R>(error:(value:E)=>R,ok:(value:T)=>R)=>R;
+export function good<T>(value:T): Result<T,string> {return (a,b)=>b(value)}
+export function enclosed<T>(value:T){return good(value)}
+export const first=good(5);
+export const answer=first(x=>x.length,n=>n+1);
+export const next=first(s=>s,n=>String(n));
+export const direct=good(5)(x=>x.length,n=>n+1);
+export function optional(make?:typeof good){return make?.(5)(x=>x.length,n=>n+1)}
+ `
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([path], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/factory.js'), 'utf8');
+		assert.match(js, /return good\(value\);/);
+		assert.equal(
+			[
+				...js.matchAll(
+					/@type \{typeof __ccType\$\d+\$\d+\} \*\/ \(good\(5\)\)/g
+				),
+			].length,
+			2
+		);
+		assert.match(
+			mode === 'remix'
+				? readFileSync(join(dir, 'manifest.json'), 'utf8')
+				: js,
+			/@template R @param \{function\(string\): R\} arg0 @param \{function\(number\): R\} arg1 @return \{R\}/
+		);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.deepEqual(
+			[mod.answer, mod.next, mod.direct, mod.optional(undefined)],
+			[6, '5', 6, undefined]
+		);
+	}
+});
+
+test('follows single-use generic callbacks through immutable arrow parameters', async () => {
+	const js = await emit(`
+type Choice<T,E> = <R>(left:(e:E)=>R,right:(v:T)=>R)=>R;
+const fold=<T,E,R>(choice:Choice<T,E>,left:(e:E)=>R,right:(v:T)=>R)=>choice(left,right);
+const relay=<E,T,A>(choice:Choice<T,E>,left:(e:E)=>A,right:(v:T)=>A)=>fold(choice,left,right);
+export function check<X,Y>(input:Choice<X,Y>){return relay(input,()=>false,()=>true)}
+export function extract<X,Y>(input:Choice<X,Y>){return relay<Y,X,X>(input,e=>{throw e},x=>x)}
+export function mixed<X,Y>(input:Choice<X,Y>){return [relay(input,()=>false,()=>true),input(()=>1,()=>2)]}
+let mutable=fold;
+export function indirect<X,Y>(input:Choice<X,Y>){return mutable(input,()=>false,()=>true)}
+const loop=<X,Y>(input:Choice<X,Y>):boolean=>loop(input);
+export function recursive<X,Y>(input:Choice<X,Y>){return loop(input)}
+const pass=<T,E>(choice:Choice<T,E>)=>choice;
+export function escaping<X,Y>(input:Choice<X,Y>){return pass(input)}
+`);
+	const unknown = 'function(function(Y): ?,function(X): ?): ?';
+	assert.deepEqual(
+		[...js.matchAll(/@param \{([^\n]+?)\} input/g)].map(m => m[1]),
+		[
+			'function(function(Y): boolean,function(X): boolean): boolean',
+			'function(function(Y): X,function(X): X): X',
+			unknown,
+			unknown,
+			unknown,
+			unknown,
+		]
+	);
+});
+
+test('Closure records specialize indexed and inferred fields at each use', async () => {
+	const js = await emit(`
+	type Value<T> = T extends {data:{value:infer R}} ? R : unknown
+	interface Box<V,M extends {value:V} = {value:V}> {
+		data:M
+		direct:M['value']
+		inferred:Value<this>
+		lookup():M['value']
+	}
+	export function read(a:Box<number|string,{value:number}>, b:Box<string>):number {
+		return a.direct + a.inferred + a.lookup() + b.direct.length
+	}
+	`);
+	assert.match(
+		js,
+		/\{value: number\}, number, number, function\(\): number>\} a/
+	);
+	assert.match(
+		js,
+		/\{value: string\}, string, string, function\(\): string>\} b/
+	);
+	assert.match(js, /@type \{__ccMember\$0\} \*\/ this\.direct/);
+	assert.match(js, /@type \{__ccMember\$1\} \*\/ this\.inferred/);
+	assert.match(js, /@type \{__ccMember\$2\} \*\/ this\.lookup/);
+});
+
+test('Closure record projections distinguish finite nesting from growing recursion', async () => {
+	const js = await emit(`
+	interface Box<M extends {value:unknown}> { data:M['value'] }
+	interface Nest<T extends {value:unknown}> {value:Box<T>}
+	interface Grow<T> {value:Box<Grow<T[]>>}
+	type Nested = Box<Nest<Nest<{value:number}>>>
+	export function read(a:Nested,b:Box<Grow<number>>){return a.data.data.data}
+	`);
+	const nested = js.split('\n').find(line => line.endsWith('} a'));
+	assert.ok(nested);
+	assert.doesNotMatch(nested, /\?/);
+	assert.match(nested, /\{value: number\}, number>/);
+});
+
+test('resolves callback aliases across imports without conflating local and captured templates', async () => {
+	const source = join(dir, 'factory_alias.ts');
+	const target = join(dir, 'fold_alias.ts');
+	writeFileSync(
+		target,
+		`
+export type Choice<L,R>=<T>(left:(l:L)=>T,right:(r:R)=>T)=>T;
+export const fold=<L,R,O>(value:Choice<L,R>,left:(l:L)=>O,right:(r:R)=>O)=>value(left,right);
+export const isRight=<L,R>(value:Choice<L,R>)=>fold(value,()=>false,()=>true);
+ `
+	);
+	writeFileSync(
+		source,
+		`
+import {Choice, isRight} from './fold_alias.js';
+type Maybe<T>=Choice<null,T>;
+export const none=<T=never>():Maybe<T>=>(left,right)=>left(null);
+export const empty=none();
+export const defined=<T>(input:Maybe<T>)=>isRight(input);
+ `
+	);
+	await compile([source, target], config, dir, 'npm');
+	const js = readFileSync(join(dir, 'modules/factory_alias.js'), 'utf8');
+	assert.match(
+		js,
+		/@template T @return \{function\(function\(null\): \?,function\(T\): \?\): \?\}/
+	);
+	assert.match(
+		js,
+		/@param \{function\(function\(null\): boolean,function\(T\): boolean\): boolean\} input/
+	);
+	assert.match(js, /@type \{typeof __ccType\$\d+\$\d+\} \*\/ \(none\(\)\)/);
+	assert.match(
+		js,
+		/@template T @param \{function\(null\): T\} arg0 @param \{function\(\?\): T\} arg1 @return \{T\}/
+	);
+});
+
+test('does not equate different callback arguments through any', async () => {
+	const js = await emit(`
+type Choice<T,E>=<R>(a:(error:E)=>R,b:(value:T)=>R)=>R;
+type Box<T>={item:T};
+type Alias<T>=Choice<T,null>;
+const fold=<T,E>(value:Choice<T,E>)=>value(()=>false,()=>true);
+export function narrow<E>(v:Choice<any,E>){return fold<number,E>(v)}
+export function widen<E>(v:Choice<number,E>){return fold<any,E>(v)}
+export function narrowed<E>(v:Choice<Box<any>,E>){return fold<Box<number>,E>(v)}
+export function widened<E>(v:Choice<Box<number>,E>){return fold<Box<any>,E>(v)}
+export function nested<T>(v:Alias<Box<T>>){return fold<Box<any>,null>(v)}
+export function same<E>(v:Choice<number,E>){return fold<number,E>(v)}
+ `);
+	assert.deepEqual(
+		[...js.matchAll(/@param \{(.+)\} v/g)].map(m => m[1]),
+		[
+			'function(function(E): ?,function(?): ?): ?',
+			'function(function(E): ?,function(number): ?): ?',
+			'function(function(E): ?,function({item: ?}): ?): ?',
+			'function(function(E): ?,function({item: number}): ?): ?',
+			'function(function(null): ?,function({item: T}): ?): ?',
+			'function(function(E): boolean,function(number): boolean): boolean',
+		]
+	);
+});
