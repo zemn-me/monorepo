@@ -353,18 +353,19 @@ function recordBranches(type: Type, checker: Checker, callableFields: boolean) {
 	);
 	const edges: { next: Type; id: number; links: RecordLink[] }[] = [];
 	for (const field of shape.members) {
-		if (
-			isMethodSignatureDeclaration(field) ||
-			isCallSignatureDeclaration(field)
-		) {
+		// Calls do not add property edges. Their parameters can expose
+		// any payload; protectCallable also follows the finite set of
+		// declaration sites named by the signature.
+		if (isCallSignatureDeclaration(field)) {
+			methodInputs ||= field.parameters.length > 0;
+			continue;
+		}
+		if (isMethodSignatureDeclaration(field)) {
 			if (!field.type) return;
 			const result = checker.getTypeAtLocation(field.type);
 			// Symbols can carry an iterator protocol that yields only
 			// already-protected payloads, their keys or their values.
-			if (
-				isMethodSignatureDeclaration(field) &&
-				isComputedPropertyName(field.name)
-			) {
+			if (isComputedPropertyName(field.name)) {
 				if (
 					field.parameters.length ||
 					field.typeParameters?.length ||
@@ -404,11 +405,7 @@ function recordBranches(type: Type, checker: Checker, callableFields: boolean) {
 			}
 			// An unconstrained method-local argument or a payload key
 			// introduces no additional declared record slots.
-			if (
-				isMethodSignatureDeclaration(field) &&
-				!isIdentifier(field.name)
-			)
-				return;
+			if (!isIdentifier(field.name)) return;
 			const local = new Set<number>();
 			for (const p of field.typeParameters ?? []) {
 				if (
@@ -445,33 +442,12 @@ function recordBranches(type: Type, checker: Checker, callableFields: boolean) {
 					continue;
 				}
 				if (
-					isCallSignatureDeclaration(field) &&
-					!(arg.flags & TypeFlags.Primitive) &&
-					!local.has(arg.id) &&
-					(link(arg) ||
-						shape.members.some(
-							member =>
-								isPropertySignatureDeclaration(member) &&
-								member.type &&
-								checker.getTypeAtLocation(member.type).id ===
-									arg.id
-						))
-				) {
-					// A wrapper or a recursive field may introduce its own
-					// property names in addition to the input payload.
-					methodInputs = true;
-					continue;
-				}
-				if (
 					!(arg.flags & (TypeFlags.Primitive | TypeFlags.Void)) &&
 					!local.has(arg.id) &&
 					!key(arg)
 				)
 					return;
 			}
-			// Typed field protection follows a callable's declared inputs and
-			// its properties. Written call returns have a separate graph.
-			if (isCallSignatureDeclaration(field)) continue;
 			// map<U>(f:(x:T)=>U): Chain<U> reuses the same row.
 			// Substitution may only forward an owner or method parameter.
 			if (resultPart(result, local)) continue;

@@ -2,12 +2,57 @@
 //! (from, to, wrapped) says a call signature passes from into the next
 //! callable's parameter to, possibly inside an array, tuple or record.
 use std::collections::HashMap;
-pub type Edge = (usize, usize, bool);
+type Edge = (usize, usize, bool);
+
+// Each application contains the owning declaration's parameter identities
+// and (formal, actual) pairs at one return, argument or nested field.
+type Application = (Vec<usize>, Vec<(usize, usize)>);
+pub type Graph = (Vec<Application>, Vec<(usize, Vec<usize>)>);
+
+/// Build dependencies from the reachable leaves of each actual argument.
+/// Shared rows form a DAG. Visit a wrapper once per argument even if the
+/// checker reaches it by many paths. A fixed sibling alone cannot grow.
+pub fn analyze((sites, wrappers): Graph) -> Vec<(usize, bool)> {
+    let wrappers: HashMap<_, _> = wrappers.into_iter().collect();
+    let mut edges = Vec::new();
+    let mut owners = Vec::new();
+    let mut pending = Vec::new();
+    let mut visited = std::collections::HashSet::new();
+    for (site, (parameters, arguments)) in sites.iter().enumerate() {
+        for &(formal, actual) in arguments {
+            visited.clear();
+            pending.push(actual);
+            while let Some(node) = pending.pop() {
+                if !visited.insert(node) {
+                    continue;
+                }
+                if parameters.contains(&node) {
+                    edges.push((node, formal, node != actual));
+                    owners.push(site);
+                } else if let Some(children) = wrappers.get(&node) {
+                    pending.extend(children);
+                }
+            }
+        }
+    }
+    // Keep unwrapped members of growing components visible for receiver
+    // specialization, but cut only a site that actually adds a wrapper.
+    let mut decisions = vec![None; sites.len()];
+    for i in growing(&edges) {
+        let cut = decisions[owners[i]].get_or_insert(false);
+        *cut |= edges[i].2;
+    }
+    decisions
+        .into_iter()
+        .enumerate()
+        .filter_map(|(site, cut)| cut.map(|wrap| (site, wrap)))
+        .collect()
+}
 
 /// Return all internal edges of components with a wrapping cycle.
 /// An unwrapped permutation can repeat forever with only finitely many types.
 /// A wrapper outside a cycle is a finite prefix and must still be printed.
-pub fn growing(edges: &[Edge]) -> Vec<usize> {
+fn growing(edges: &[Edge]) -> Vec<usize> {
     let mut slots = HashMap::new();
     for &(src, dst, _) in edges {
         for id in [src, dst] {
@@ -100,5 +145,25 @@ mod tests {
         let mut edges: Vec<_> = (0..100_000).map(|i| (i, i + 1, false)).collect();
         edges.push((100_000, 0, true));
         assert_eq!(growing(&edges).len(), 100_001);
+    }
+
+    #[test]
+    fn nested_sites_grow_only_when_a_parameter_returns_to_its_slot() {
+        let wrappers = vec![(8, vec![9, 9]), (9, vec![1, 2]), (10, vec![2, 11])];
+        let sites = vec![
+            (vec![1, 2], vec![(3, 8), (2, 2)]),
+            (vec![3], vec![(1, 3)]),
+            (vec![1, 2], vec![(1, 10), (2, 2)]),
+        ];
+        assert_eq!(analyze((sites, wrappers)), [(0, true), (1, false)]);
+    }
+    #[test]
+    fn shared_and_recursive_wrapper_nodes_terminate() {
+        let mut wrappers: Vec<_> = (2..=50000).map(|i| (i, vec![i - 1, i - 1])).collect();
+        wrappers[0].1.push(50000);
+        assert_eq!(
+            analyze((vec![(vec![1], vec![(1, 50000)])], wrappers)),
+            [(0, true)]
+        );
     }
 }

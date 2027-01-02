@@ -79,8 +79,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     for line in io::stdin().lock().lines() {
         let line = line?;
         if let Some(data) = line.strip_prefix("calls ") {
-            let edges: Vec<calls::Edge> = serde_json::from_str(data)?;
-            serde_json::to_writer(&mut out, &calls::growing(&edges))?;
+            let graph = serde_json::from_str(data)?;
+            serde_json::to_writer(&mut out, &calls::analyze(graph))?;
         } else if let Some(data) = line.strip_prefix("module ") {
             artifacts.write(serde_json::from_str(data)?)?;
             out.write_all(b"null")?;

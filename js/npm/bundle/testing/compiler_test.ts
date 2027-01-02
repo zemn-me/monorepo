@@ -12276,6 +12276,33 @@ test('Closure types distinguish optional callback arguments from required undefi
 	assert.match(js, /function\(string,[^=\n]*\): number/);
 });
 
+test('inline callback arity follows the declared optional slot', async () => {
+	const file = join(dir, 'callback_arity.ts');
+	writeFileSync(
+		file,
+		`
+ type Callback=(a:number,b?:number)=>number;
+ function invoke(f:Callback){ return f(2) }
+ export function run(){
+   const add:Callback=(a,b)=>a+(b??0);
+   const both:(a:number,b:number|undefined)=>number=(a,b)=>a+(b??0);
+   const own=((a,b)=>a+(b??0)) satisfies Callback;
+   return [add(1),invoke(function(a,b){return a+(b??0)}),both(3,undefined),own(4,undefined)];
+ }
+ `
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/callback_arity.js'), 'utf8');
+		assert.equal([...js.matchAll(/@param \{[^}]*=\} b/g)].length, 2);
+		assert.equal([...js.matchAll(/@param \{[^}=]*\} b/g)].length, 2);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.deepEqual(mod.run(), [1, 2, 3, 4]);
+	}
+});
+
 test('optional tuple properties narrow at the chain root without detaching calls', async () => {
 	const file = join(dir, 'optional_tuple.ts');
 	writeFileSync(
@@ -12814,6 +12841,73 @@ test('fixed scalar slots preserve each opaque sibling on growing callable fields
 		assert.deepEqual(fields, new Set(['count', 'label']));
 	} finally {
 		api.close();
+	}
+});
+
+test('growing callable fields track parameters independently of the child shape', async () => {
+	const file = join(dir, 'unmatched.ts');
+	writeFileSync(
+		file,
+		`
+interface A<T> { (arg:B<T[]>):number; child:A<T[]> }
+interface B<T> { (arg:A<T[]>):number; child:B<T[]> }
+interface Pair<T> {left:T;right:T}
+interface Named<T> { (arg:Pair<T>):number; child:Named<T[]> }
+interface Shift<T,U> { (arg:{first:T,other:U}):number; child:Shift<U,T[]> }
+type Choice<T>=T extends string?{one:string}:{many:T}
+interface Conditional<T>{(arg:Choice<T>):number;child:Conditional<T[]>}
+export function take(f:A<number>, g:B<number[][]>){return f.child(g)}
+export function named(f:Named<number>){return f.child({left:[1],right:[2]})}
+export function shift(f?:Shift<number,string>){return f?.child({first:"v",other:[3]})}
+export function inspect(f:Conditional<string>){return f.child({many:["ok"]})}
+export function escape(f:A<number>, g:Shift<number,string>, h:Conditional<string>){return JSON.stringify([f,g,h])}
+`
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/unmatched.js'), 'utf8');
+		assert.ok(
+			js.includes('child: function(function(!Function): number): number'),
+			js
+		);
+		assert.ok(
+			js.includes(
+				'function({first: string, other: !Array<number>}): number'
+			),
+			js
+		);
+		assert.ok(js.includes('function({many: !Array<string>}): number'), js);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		const owner = {
+			child(g: () => number) {
+				assert.equal(this, owner);
+				return g();
+			},
+		};
+		assert.equal(
+			mod.take(owner, () => 5),
+			5
+		);
+		assert.equal(mod.shift(), undefined);
+		assert.equal(
+			mod.shift({
+				child: ({ first, other }: { first: string; other: number[] }) =>
+					first.length + other[0]!,
+			}),
+			4
+		);
+		assert.equal(
+			mod.named({ child: ({ left }: { left: number[] }) => left[0] }),
+			1
+		);
+		assert.equal(
+			mod.inspect({
+				child: ({ many }: { many: string[] }) => many[0]?.length,
+			}),
+			2
+		);
 	}
 });
 
@@ -13881,6 +13975,86 @@ test('extracting an inherited this method preserves generic receivers and argume
 	}
 });
 
+test('optional binding of inherited this methods projects only the next member', async () => {
+	writeFileSync(
+		join(dir, 'optional_receiver.d.ts'),
+		`
+ export interface Base {min(n:number):this; max(n:number):this}
+ export interface Child<T> extends Base {value:T; read():T}
+ `
+	);
+	const file = join(dir, 'optional_adapter.ts');
+	writeFileSync(
+		file,
+		`
+ import type {Child} from './optional_receiver'
+ export function bind<T>(x?:Child<T>){return x?.min.bind(x)(2).value}
+ export function partial(x?:Child<string>){return x?.min.bind(x,3)().read()}
+ export function invoke(x?:Child<string>){return x?.min.call(x,4).value}
+ export function apply(x?:Child<string>){return x?.min.apply(x,[5]).value}
+ export function chain(x?:Child<string>){return x?.min.bind(x)(6).max(7).read()}
+ export function direct(x?:Child<string>){return x?.min.bind(x)(8)}
+ `
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(
+			join(dir, 'modules/optional_adapter.js'),
+			'utf8'
+		);
+		assert.match(
+			js,
+			/function bind\(x\).*min: function\(number\): \{value: \(undefined\|T\)\}.*\?\.min\.bind\(x\)\(2\)\.value/
+		);
+		assert.match(
+			js,
+			/function partial\(x\).*min: function\(number\): \{read: .*\?\.min\.bind\(x, 3\)\(\)\.read/
+		);
+		assert.match(
+			js,
+			/function invoke\(x\).*min: function\(number\): \{value: .*\?\.min\.call\(x, 4\)/
+		);
+		assert.match(
+			js,
+			/function apply\(x\).*min: function\(number\): \{value: .*\?\.min\.apply\(x, \[5\]\)/
+		);
+		assert.doesNotMatch(
+			js,
+			/function chain\(x\).*min: function\(number\): \{max:/
+		);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		const seen: number[] = [];
+		function track(this: unknown, n: number) {
+			assert.equal(this, x);
+			seen.push(n);
+			return this;
+		}
+		const x = {
+			value: 'ok',
+			min: track,
+			max: track,
+			read() {
+				assert.equal(this, x);
+				return this.value;
+			},
+		};
+		for (const name of [
+			'bind',
+			'partial',
+			'invoke',
+			'apply',
+			'chain',
+			'direct',
+		]) {
+			assert.equal(mod[name](), undefined);
+			assert.equal(mod[name](x), name === 'direct' ? x : 'ok');
+		}
+		assert.deepEqual(seen, [2, 3, 4, 5, 6, 7, 8]);
+	}
+});
+
 test('mapped method results retain inherited indexed properties through subsequent reads', async () => {
 	writeFileSync(
 		join(dir, 'mapped_source.d.ts'),
@@ -14477,6 +14651,68 @@ test('Closure types distinguish structural guards from optional and nominal memb
 		/@template .* := mapunion\([^\n]*\n\s*\*\/\s*export function conditional/
 	);
 });
+test('cuts growing callable fields inside inline parameters and returns', async () => {
+	const file = join(dir, 'wrapped_call.ts');
+	writeFileSync(
+		file,
+		`
+interface Input<T>{(arg:{next:Input<T[]>;data:T}):number;child:Input<T[]>}
+export function run(f:Input<number>){return f({next:f.child,data:2})}
+type Option<T> = (arg:{box:{next?:Option<T[]>|null};data:T})=>T
+export function nest(f:Option<number>, inner:Option<number[]>){return f({box:{next:inner},data:1})}
+interface Output<T>{(x:T):{next:Output<T[]>;value:T}}
+export function follow(f:Output<number>){return f(4).next([1]).value[0]}
+export function short(f?:Output<number>){return f?.(3).next([2]).value[0]}
+interface Finite<T>{(arg:{next:T;count:number}):T}
+export function finite(f:Finite<string>){return f({next:"ok",count:1})}
+interface A<T>{(arg:{owner:B<T[]>}):T}
+interface B<U>{(arg:{other:A<U>}):U}
+export function m(f:A<number>){return f}
+`
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/wrapped_call.js'), 'utf8');
+		assert.ok(
+			js.includes('function({next: !Function, data: number}): number'),
+			js
+		);
+		assert.match(
+			js,
+			/box: \{next: \(!Function\|(?:undefined\|null|null\|undefined)\)\}/
+		);
+		assert.ok(
+			js.includes(
+				'next: function(!Array<number>): {next: !Function, value: !Array<number>}'
+			),
+			js
+		);
+		assert.ok(
+			js.includes('function({next: string, count: number}): string'),
+			js
+		);
+		assert.ok(js.includes('function({owner: !Function}): number'), js);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		const owner = {
+			next(v: number[]) {
+				assert.equal(this, owner);
+				return { value: v };
+			},
+		};
+		assert.equal(
+			mod.follow(() => owner),
+			1
+		);
+		assert.equal(
+			mod.short(() => owner),
+			2
+		);
+		assert.equal(mod.short(), undefined);
+	}
+});
+
 test('recursive callbacks distinguish nullish unions and nested uses of the same generic wrapper', async () => {
 	const js = await emit(`
  type Tree=<R>(use:(left:Tree|null,right:Tree|undefined,other:Tree|null|undefined)=>R)=>R;
@@ -18731,6 +18967,7 @@ test('quoted generic methods specialize each keyed callback independently', asyn
    s[key]('name',x=>x.trim())
    const method=s[key]
    method('count',x=>x+1)
+   method('name',x=>x.toUpperCase())
  }
  `
 	);
@@ -18744,6 +18981,14 @@ test('quoted generic methods specialize each keyed callback independently', asyn
 		assert.match(
 			js,
 			/IObject<string, function\(string,function\(string\): string\)/
+		);
+		assert.match(
+			js,
+			/@type \{function\(string,function\(number\): number\)[^*]+\*\/\s*\(method\)/
+		);
+		assert.match(
+			js,
+			/@type \{function\(string,function\(string\): string\)[^*]+\*\/\s*\(method\)/
 		);
 		const mod = await import(
 			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
@@ -18761,6 +19006,108 @@ test('quoted generic methods specialize each keyed callback independently', asyn
 				return this;
 			},
 		});
-		assert.deepEqual(data, { count: 2, name: 'ok' });
+		assert.deepEqual(data, { count: 2, name: 'OK' });
+	}
+});
+
+test('nested multi-input wrappers grow only through returning type parameters', async () => {
+	const file = join(dir, 'multi_input.ts');
+	writeFileSync(
+		file,
+		`
+ interface Grow<T,U>{(x:T):Grow<{left:T,right:U},U>; value:T}
+ export function grow(f:Grow<number,string>){return f(2)({left:2,right:"s"}).value.left.left.toFixed()}
+ type Pair<T,U> = [T,U]
+ type Box<T,U> = {left:T,right:U}
+ interface Mixed<T,U> {(x:T):Mixed<Box<Pair<T,U>,U>,U>; value:T}
+ export function read(f:Mixed<number,string>){return f(1)({left:[2,"s"],right:"s"}).value.left[0].left[0].toFixed()}
+ interface Fixed<T,U>{(x:T):Fixed<{left:U,right:string},U>; value:T}
+ export function fixed(f:Fixed<number,string>){return f(2)({left:"s",right:"s"}).value.left.toUpperCase()}
+ `
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/multi_input.js'), 'utf8');
+		assert.match(
+			js,
+			/value: \{left: \{left: number, right: string\}, right: string\}/
+		);
+		assert.match(
+			js,
+			/value: \{left: !Array<.*left: !Array<\((?:string\|number|number\|string)\)>/
+		);
+		assert.match(
+			js,
+			/@param \{function\(number\): __ccType\$\d+\$\d+\} f\s+\* @return \{string\}\s+\*\/\s+export function fixed/
+		);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.equal(
+			mod.grow(() => (x: unknown) => ({
+				value: { left: x, right: 's' },
+			})),
+			'2'
+		);
+		assert.equal(
+			mod.read(() => (x: unknown) => ({
+				value: { left: [x, 's'], right: 's' },
+			})),
+			'2'
+		);
+		assert.equal(
+			mod.fixed(() => (x: unknown) => ({ value: x })),
+			'S'
+		);
+	}
+});
+
+test('named wrappers bind recursion only in the corresponding call slot', async () => {
+	const file = join(dir, 'call_row.ts');
+	writeFileSync(
+		file,
+		`
+ interface Box<V>{next:V; label:string}
+ interface Visit<T>{(b:Box<Visit<T[]>>,x:T):number}
+ interface Right<T>{(x:T):Box<Right<T[]>>}
+ export function go(f:Visit<number>,g:Visit<number[]>){return f({next:g,label:"one"},3)}
+ export function plain(b:Box<(x:string)=>string>){return b.next("ok")}
+ export function chain(f?:Right<number>){return f?.(3).next([1]).label}
+ `
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/call_row.js'), 'utf8');
+		const all =
+			js +
+			Object.values(
+				JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'))
+					.definitions
+			).join('\n');
+		assert.match(
+			all,
+			/function (__ccType\$\d+\$\d+)\(\) \{\s*\/\*\* @type \{function\(!\1<!Array<T>>,!Array<T>\): number\}/
+		);
+		assert.match(
+			all,
+			/function\(!Array<T>\): !__ccType\$\d+\$\d+<!Array<T>>/
+		);
+		assert.match(js, /<function\(string\): string>/);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.equal(
+			mod.go(
+				(b: { label: string }, x: number) => x + b.label.length,
+				() => 0
+			),
+			6
+		);
+		assert.equal(mod.plain({ next: (s: string) => s.toUpperCase() }), 'OK');
+		assert.equal(mod.chain(), undefined);
+		assert.equal(
+			mod.chain(() => ({ next: () => ({ label: 'kept' }) })),
+			'kept'
+		);
 	}
 });

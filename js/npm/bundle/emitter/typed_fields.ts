@@ -11,6 +11,7 @@ import {
 	isBindingElement,
 	isBlock,
 	isCallExpression,
+	isCallSignatureDeclaration,
 	isClassDeclaration,
 	isClassExpression,
 	isConditionalExpression,
@@ -71,6 +72,8 @@ import {
 	isTypeLiteralNode,
 	isTypeNode,
 	isTypeOperatorNode,
+	isTypeParameterDeclaration,
+	isTypeQueryNode,
 	isTypeReferenceNode,
 	isUnionTypeNode,
 	isVariableDeclaration,
@@ -7675,6 +7678,42 @@ export function typedFields(
 		}
 		return invoked;
 	}
+	// A parameter can name a different record on every call, even if the
+	// recursive field always grows in the same way. Walk written declarations
+	// once, including both alternatives of a conditional. The growing record
+	// graph accounts separately for substitutions of the owner's parameters.
+	const inputDeclarations = new Set<Node>();
+	function protectInputDeclarations(root: Node) {
+		const pending = [root];
+		while (pending.length) {
+			const node = pending.pop()!;
+			if (inputDeclarations.has(node)) continue;
+			inputDeclarations.add(node);
+			const field = declarations.get(node);
+			if (field) field.blocked = true;
+			if (isIdentifier(node)) {
+				let symbol = checker.getSymbolAtLocation(node);
+				if (symbol && symbol.flags & SymbolFlags.Alias)
+					symbol = checker.getAliasedSymbol(symbol);
+				for (const ref of symbol?.declarations ?? []) {
+					const decl = ref.resolve();
+					if (
+						decl &&
+						local.has(decl.getSourceFile()) &&
+						(isInterfaceDeclaration(decl) ||
+							isTypeAliasDeclaration(decl) ||
+							isTypeParameterDeclaration(decl))
+					)
+						pending.push(decl);
+				}
+			}
+			if (isTypeQueryNode(node))
+				protect(checker.getTypeAtLocation(node), true);
+			node.forEachChild(child => {
+				pending.push(child);
+			});
+		}
+	}
 	function protectCallable(root: Type) {
 		const pending = [root];
 		for (const item of pending) visit(item);
@@ -7701,9 +7740,9 @@ export function typedFields(
 			}
 			const growth = expandingRecord(type, checker, true);
 			if (growth) {
-				// The first instantiation of each callable protects any
-				// fixed wrapper keys. Repeated edges add only payloads.
-				for (const row of growth.records) protectParameters(row);
+				// Keep concrete parameter types as well as syntax that only
+				// becomes visible after an argument changes.
+				for (const row of growth.records) protectParameters(row, true);
 				// A method such as set(x:T) can receive every nested
 				// instantiation of the payload from an external caller.
 				for (const arg of growth.payloads) {
@@ -7731,13 +7770,17 @@ export function typedFields(
 			}
 			protectParameters(type);
 		}
-		function protectParameters(type: Type) {
+		function protectParameters(type: Type, growing = false) {
 			for (const sig of checker.getSignaturesOfType(
 				type,
 				SignatureKind.Call
 			)) {
 				const decl = sig.declaration?.resolve();
 				if (!decl || !local.has(decl.getSourceFile())) continue;
+				if (growing && isCallSignatureDeclaration(decl))
+					for (const parameter of decl.parameters)
+						if (parameter.type)
+							protectInputDeclarations(parameter.type);
 				for (const parameter of sig.getParameters())
 					protect(checker.getTypeOfSymbol(parameter), true);
 			}
