@@ -12636,7 +12636,10 @@ test('fixed tuple call sites preserve argument order without changing the rest a
 		`
  export function format(...args:[number,string]){return String(args[0])+args[1]}
  export function send<T>(...args:[T,...string[]]){return args[0]}
- export const output=[format(5,'b'),send(42,'third')];
+ export function pair(...args:[number,string]):string;
+ export function pair(...args:[string,number]):number;
+ export function pair(...args:[number,string]|[string,number]){return args[1]}
+ export const output=[format(5,'b'),send(42,'third'),pair(1,'a'),pair('b',2)];
  `
 	);
 	for (const mode of ['npm', 'remix'] as const) {
@@ -12654,7 +12657,15 @@ test('fixed tuple call sites preserve argument order without changing the rest a
 		const mod = await import(
 			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
 		);
-		assert.deepEqual(mod.output, ['5b', 42]);
+		assert.deepEqual(mod.output, ['5b', 42, 'a', 2]);
+		assert.match(
+			js,
+			/@type \{function\(number,string\): string\} \*\/ \(pair\)/
+		);
+		assert.match(
+			js,
+			/@type \{function\(string,number\): number\} \*\/ \(pair\)/
+		);
 	}
 });
 
@@ -13160,10 +13171,20 @@ test('keyed method casts are independent of declaration order and preserve optio
 	writeFileSync(
 		file,
 		`
-	interface Table<T> { get<K extends keyof T>(key:K):T[K] }
+	interface Table<T> {
+		get<K extends keyof T>(key:K):T[K]
+		head<K extends keyof T>(...args:[K,string]):T[K]
+		bound<K extends keyof T>(this:Table<T>,key:K):T[K]
+	}
 	declare const table:Table<{name:string, size:number}>;
 	export function first(){return table.get("size")}
+	export function withReceiver(){return table.bound("size")}
 	export function maybe(t?:Table<{name:string,size:number}>){return t?.get("name")}
+	export function missing(t?:Table<{name:string,none:null,absent:undefined}>){
+		const absent=t?.get("absent");
+		const none=t?.head("none","hint");
+		return absent===undefined && none==null;
+	}
 	`
 	);
 	for (const mode of ['npm', 'remix'] as const) {
@@ -13176,6 +13197,152 @@ test('keyed method casts are independent of declaration order and preserve optio
 		assert.match(
 			js,
 			/@type \{\((?:undefined\|string|string\|undefined)\)\} \*\/ \(t\?\.get\("name"\)\)/
+		);
+		assert.match(js, /@type \{number\} \*\/ \(table\.bound\("size"\)\)/);
+		assert.match(js, /const absent = t\?\.get\("absent"\)/);
+		assert.match(js, /const none = t\?\.head\("none", "hint"\)/);
+	}
+});
+
+test('required tuple positions keep optional prefixes positional without specializing unrestricted rest calls', async () => {
+	const file = join(dir, 'tuple_prefix.ts');
+	writeFileSync(
+		file,
+		`
+ export function log<T extends unknown[]>(prefix?:string,...values:T){return values}
+ export function show(prefix?:string,...args:[number,string]):string
+ export function show(prefix:string):string
+ export function show(prefix?:string,...args:unknown[]){return ''+prefix}
+ export function format<T extends unknown[]>(prefix='x',...args:[...T]){return prefix+args.length}
+ export function invoke(cb:(prefix?:string,...args:[number,string])=>string){return cb(undefined,1,'a')}
+ export const output=[log(undefined,1,'abc'),show(undefined,1,'b'),show('c'),format(undefined,1,'d')];
+ `
+	);
+	await compile([file], config, dir, 'npm');
+	const js = readFileSync(join(dir, 'modules/tuple_prefix.js'), 'utf8');
+	assert.match(
+		js,
+		/@param \{function\(\(undefined\|string\),number,string\): string\} cb/
+	);
+	assert.match(
+		js,
+		/@type \{function\(\(undefined\|string\),number,string\): string\} \*\/ \(show\)/
+	);
+	assert.match(
+		js,
+		/@type \{function\(\(undefined\|string\),number,string\): string\} \*\/ \(format\)/
+	);
+	assert.doesNotMatch(js, /\*\/ \(log\)/);
+});
+
+test('callback tuple unions retain each required position at a common arity', async () => {
+	const js = await emit(`
+ export function invoke<T>(
+ f:(...args:[T,string]|[T,boolean])=>T,
+ g:(...args:[number,string]|[boolean,string])=>void,
+ h:(...args:[number,string]|[number,...boolean[]])=>void,
+ r:(...args:[number]|[number,string])=>void,
+ o:(...args:[number,string]|[number,boolean?])=>void, x:T
+ ){g(true,'hi');h(1,true,false);r(1);o(1);return f(x,'x')}
+ `);
+	assert.match(js, /@param \{function\(T,\(string\|boolean\)\): T\} f/);
+	assert.match(
+		js,
+		/@param \{function\(\(number\|boolean\),string\): void\} g/
+	);
+	assert.match(js, /@param \{function\(\.\.\.\([^)]+\)\): void\} h/);
+	assert.match(js, /@param \{function\(\.\.\.\([^)]+\)\): void\} r/);
+	assert.match(js, /@param \{function\(\.\.\.\([^)]+\)\): void\} o/);
+});
+
+test('tuple method casts preserve receivers, optional chains and statement boundaries', async () => {
+	const file = join(dir, 'tuple_methods.ts');
+	writeFileSync(
+		file,
+		`
+ class Parser<T> {
+   prefix = 'n';
+   make<V>(...args:[V,number]){return <U>(value:U)=>value}
+   formatValue(...args:[T,string]){return this.prefix + String(args[0]) + args[1]}
+   explicit(this:Parser<T>, ...args:[T,string]){return this.formatValue(...args)}
+ }
+ function run(p:{parser:Parser<number>}|undefined){return p?.parser.formatValue(1,'x')}
+ const p=new Parser<number>();
+ const key = {longRenamedProperty:(...args:[number,string])=>String(args[0])+args[1]};
+ function asText(...args:[number,string]) {return String(args[0])+args[1]}
+ const last = key.longRenamedProperty(5,'end')
+ p.formatValue(1,'skip')
+ asText(6,'skip').trim()
+ p.make(1,2)
+ const first =
+   p.formatValue(3,'a');
+ export const out=[first,p.formatValue?.(4,'b'),p.explicit(5,'c'),run(undefined),last];
+ `
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/tuple_methods.js'), 'utf8');
+		assert.match(
+			js,
+			/@type \{function\(number,string\): string\} \*\/ \(p\.formatValue\)\(3,/
+		);
+		assert.match(js, /p\.explicit\(5,/);
+		if (mode === 'remix') assert.doesNotMatch(js, /longRenamedProperty/);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.deepEqual(mod.out, ['n3a', 'n4b', 'n5c', undefined, '5end']);
+	}
+});
+
+test('tuple rest casts recover literal reads while preserving writes and call receivers', async () => {
+	const file = join(dir, 'tuple_reads.ts');
+	writeFileSync(
+		file,
+		`
+ export function head(...xs:[number,string]|[number,boolean]){return xs[0]}
+ export function missing(...xs:[number,string?]){
+   if(xs[1]===undefined){const v=xs[1];return v===undefined}
+   return false
+ }
+ export function empty(...xs:[null|undefined,number]){const v=xs[0];return v==null}
+ export const first = head(2, true);
+ export function update(...xs:[number,string]) {
+   xs[0]++
+   xs[0] = xs[0] + 1
+   xs[0] ? xs[1] : ''
+   const current=xs[0]
+   return [current,xs?.[1]]
+ }
+ export function invoke(...xs:[(this:unknown[])=>unknown,string]){return xs[0]()}
+ export function shadow(...xs:[number,string]){return (xs:string[])=>xs[0]}
+ `
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/tuple_reads.js'), 'utf8');
+		assert.match(
+			js,
+			/@type \{function\(number,\(string\|boolean\)\): number\} \*\/ \(head\)/
+		);
+		assert.match(js, /return \/\*\* @type \{number\} \*\/ \(xs\[0\]\)/);
+		assert.match(
+			js,
+			/const current = \/\*\* @type \{number\} \*\/ \(xs\[0\]\)/
+		);
+		assert.equal(js.match(/\*\/ \(xs(?:\?\.)?\[/g)?.length, 2);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.equal(mod.first, 2);
+		assert.equal(mod.missing(2), true);
+		assert.equal(mod.empty(null, 1), true);
+		assert.deepEqual(mod.update(3, 'a'), [5, 'a']);
+		assert.equal(
+			mod.invoke(function (this: unknown[]) {
+				return this[1];
+			}, 'b'),
+			'b'
 		);
 	}
 });

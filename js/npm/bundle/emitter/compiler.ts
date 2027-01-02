@@ -114,6 +114,13 @@ function ownerKey(t: Type) {
 	return t.getSymbol()?.id ?? -t.id;
 }
 
+// Closure strips null and undefined before validating a cast. A value
+// narrowed entirely to those types has no cast target.
+function nullishOnly(type: Type) {
+	const parts = type.isUnionType() ? type.getTypes() : [type];
+	return parts.every(t => t.flags & (TypeFlags.Nullable | TypeFlags.Void));
+}
+
 function scalar(type: Type) {
 	if (type.flags & TypeFlags.NumberLike) return 'number';
 	if (type.flags & TypeFlags.StringLike) return 'string';
@@ -1087,6 +1094,21 @@ function typePrinter(
 	) {
 		return '...' + restElement(type, templates, layout);
 	}
+	function tupleUnionLength(type: Type) {
+		if (!type.isUnionType()) return;
+		let arity: number | undefined;
+		for (const member of type.getTypes()) {
+			if (!member.isTupleType()) return;
+			const flags = member.getTarget().elementFlags;
+			arity ??= flags.length;
+			if (
+				flags.length !== arity ||
+				flags.some(flag => flag !== ElementFlags.Required)
+			)
+				return;
+		}
+		return arity;
+	}
 	// A callback type has no JavaScript rest binding to preserve. Closure
 	// can therefore check its fixed tuple positions individually. Only a
 	// variable-length suffix has to share one variadic element type.
@@ -1095,6 +1117,19 @@ function typePrinter(
 		templates: readonly string[],
 		layout?: RecordLayout
 	): string[] {
+		// Closure cannot correlate alternatives across arguments. With fixed,
+		// equal arity, each position can still exclude unrelated element types.
+		const arity = tupleUnionLength(type);
+		if (arity !== undefined) {
+			const row = layout?.element();
+			return Array.from({ length: arity }, (_, i) => {
+				const element = checker.getTypeOfPropertyOfType(
+					type,
+					String(i)
+				);
+				return element ? print(element, templates, row) : '?';
+			});
+		}
 		if (!type.isTypeReference() || !type.isTupleType())
 			return [rest(type, templates, layout)];
 		const flags = type.getTarget().elementFlags;
@@ -1368,6 +1403,19 @@ function typePrinter(
 										: [];
 								})
 							: [];
+						// Closure drops required arguments following optional ones. A
+						// required tuple element makes every earlier slot positional.
+						const last =
+							sig.hasRestParameter &&
+							parameters.length > 1 &&
+							parameters.at(-1);
+						const tail = last && checker.getTypeOfSymbol(last);
+						const required =
+							tail &&
+							(tail.isTupleType()
+								? tail.getTarget().elementFlags[0] ===
+									ElementFlags.Required
+								: !!tupleUnionLength(tail));
 						const render = (
 							scope: readonly string[],
 							parent?: RecursiveEdge
@@ -1440,6 +1488,12 @@ function typePrinter(
 								)
 									return callbackRest(parameter, scope, row);
 								const t = nested(parameter, row);
+								if (required)
+									return node &&
+										isParameterDeclaration(node) &&
+										node.initializer
+										? union(['undefined', t])
+										: t;
 								const optional =
 									p.flags & SymbolFlags.Optional ||
 									(node &&
@@ -2264,6 +2318,22 @@ function typePrinter(
 		}
 		return entries;
 	}
+	// Check the declared rest type. Inferring a tuple for an unrestricted
+	// generic rest parameter would add a redundant cast at every invocation.
+	const tupleSignatures = new Map<number, boolean>();
+	function tupleRest(sig: Signature) {
+		if (!sig.hasRestParameter) return false;
+		// Looking up a rest parameter's type crosses the TS7 API boundary.
+		const prior = tupleSignatures.get(sig.id);
+		if (prior !== undefined) return prior;
+		const last = sig.getParameters().at(-1);
+		if (!last) return false;
+		const type = checker.getTypeOfSymbol(last);
+		const positional =
+			type.isTupleType() || tupleUnionLength(type) !== undefined;
+		tupleSignatures.set(sig.id, positional);
+		return positional;
+	}
 	return {
 		print,
 		enter,
@@ -2277,23 +2347,25 @@ function typePrinter(
 			// A rest binding is an array inside its implementation. Assigning the
 			// positional signature to the declaration makes Closure interpret the
 			// array as its first element. Restore positions only at the call.
-			const signature =
-				signatures.length === 1 ? signatures[0] : undefined;
-			if (
-				!keyed &&
-				!capturedTypes.has(type.id) &&
-				!(signature?.hasRestParameter && isIdentifier(call.expression))
-			)
+			const captured =
+				capturedTypes.has(type.id) && signatures.length === 1;
+			if (!keyed && !captured && !signatures.some(tupleRest)) return;
+			const sig = checker.getResolvedSignature(call);
+			if (!sig) return;
+			// A receiver can already have specialized the class signature.
+			const target = signatures.find(
+				s => s.id === sig.id || s.id === sig.getTarget()?.id
+			);
+			if (!target) return;
+			// Closure treats a cast with an explicit this type as a detached call.
+			if (!isIdentifier(call.expression) && sig.getThisParameter())
 				return;
-			const last =
-				signature?.hasRestParameter && signature.getParameters().at(-1);
-			const tuple =
-				last && checker.isTupleType(checker.getTypeOfSymbol(last));
-			if (!keyed && (!tuple || !isIdentifier(call.expression))) {
+			if (!keyed && !tupleRest(target)) {
 				// A captured callback may be read through an alias, an object member,
 				// or a generic factory result. The type identity survives those reads.
 				if (
-					!signature?.getTypeParameters().length ||
+					!captured ||
+					!target.getTypeParameters().length ||
 					callScopes.get(templates) === null
 				)
 					return;
@@ -2306,12 +2378,6 @@ function typePrinter(
 					if (symbol && specialized.has(symbol.id)) return;
 				}
 			}
-			const sig = checker.getResolvedSignature(call);
-			if (
-				!sig ||
-				!signatures.some(s => s.id === (sig.getTarget() ?? sig).id)
-			)
-				return;
 			return describe(
 				type,
 				templates,
@@ -2886,6 +2952,7 @@ function annotate(
 	forwardingCalls(source, checker, edits, known);
 	inlineAdapters(source, checker, known, edits);
 	localValues(source, checker, edits);
+	const tupleRests = new Map<number, string>();
 	// Parenthesizing the first token of an expression statement can attach
 	// it to the preceding line when its author relied on semicolon insertion.
 	function canCast(call: CallExpression) {
@@ -3092,6 +3159,16 @@ function annotate(
 					isIdentifier(parameter.name)
 				)
 					fields.set(parameter.name.getStart(source), { name, type });
+				if (
+					parameter.dotDotDotToken &&
+					isIdentifier(parameter.name) &&
+					(sourceType.isTupleType() ||
+						(sourceType.isUnionType() &&
+							sourceType.getTypes().every(t => t.isTupleType())))
+				) {
+					const binding = checker.getSymbolAtLocation(parameter.name);
+					if (binding) tupleRests.set(binding.id, type);
+				}
 				if (name === 'this') {
 					tags.push(' * @this {' + type + '}');
 					continue;
@@ -3155,6 +3232,36 @@ function annotate(
 			statement.forEachChild(visit);
 			enclosing = previous;
 		}
+		// A rest binding has a single Closure element type. Recover the
+		// known position only where parentheses cannot start a new call,
+		// change a receiver, or wrap an assignment target.
+		if (
+			tupleRests.size &&
+			isElementAccessExpression(statement) &&
+			!(statement.flags & NodeFlags.OptionalChain) &&
+			isIdentifier(statement.expression) &&
+			isNumericLiteral(statement.argumentExpression) &&
+			valueRead(statement) &&
+			!isBinaryExpression(statement.parent) &&
+			!isConditionalExpression(statement.parent)
+		) {
+			const symbol = checker.getSymbolAtLocation(statement.expression);
+			const variadic = symbol && tupleRests.get(symbol.id);
+			const start = statement.getStart(source);
+			if (
+				variadic &&
+				!edits.some(([a, b]) => a < statement.end && start < b)
+			) {
+				const read = checker.getTypeAtLocation(statement);
+				if (nullishOnly(read)) return;
+				const t = print(read, templates, records?.fields(statement));
+				if (t !== '?' && '...' + t !== variadic)
+					edits.push(
+						[start, start, '/** @type {' + t + '} */ ('],
+						[statement.end, statement.end, ')']
+					);
+			}
+		}
 		// An omitted parameter gives Closure no argument from which to infer
 		// the fallback template. Preserve TS's resolved overload at this call.
 		// Parenthesizing a link inside an optional chain would end the chain.
@@ -3207,10 +3314,15 @@ function annotate(
 				registry.indexedMethods.set(decl, result);
 				return result;
 			});
-			const optionalKey =
-				keyed && !!(statement.flags & NodeFlags.OptionalChain);
+			// Casting the method itself can detach an explicit receiver or
+			// interrupt an optional chain. Keep the original invocation intact.
+			const castKeyedResult =
+				keyed &&
+				(!!(statement.flags & NodeFlags.OptionalChain) ||
+					(!isIdentifier(expr) &&
+						signatures.some(s => s.getThisParameter())));
 			if (
-				!optionalKey &&
+				!castKeyedResult &&
 				(isIdentifier(expr) ||
 					(!(
 						(expr.flags | statement.flags) &
@@ -3259,7 +3371,10 @@ function annotate(
 						SignatureKind.Call
 					)
 					.some(s => s.getTypeParameters().length);
-			if ((omitted || callback || optionalKey) && canCast(statement)) {
+			if (
+				(omitted || callback || castKeyedResult) &&
+				canCast(statement)
+			) {
 				const start = statement.getStart(source),
 					end = statement.end;
 				if (
@@ -3268,13 +3383,15 @@ function annotate(
 							(a <= start && start < b) || (a < end && end <= b)
 					)
 				) {
+					const type = checker.getTypeAtLocation(statement);
+					if (nullishOnly(type)) return;
 					const result = print(
-						checker.getTypeAtLocation(statement),
+						type,
 						templates,
 						records?.fields(statement)
 					);
 					if (
-						omitted || optionalKey
+						omitted || castKeyedResult
 							? result !== '?'
 							: result.startsWith('typeof ')
 					)
