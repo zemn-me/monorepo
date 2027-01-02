@@ -12139,6 +12139,11 @@ test('optional tuple properties narrow at the chain root without detaching calls
  export function read(get:()=>Row|undefined){return get()?.pair[1].length}
  export function call(row:{pair:[(this:[unknown,number])=>number,number]}|null){return row?.pair[0]()}
  export function optional(row:{pair?:[number,string]}|undefined){return row?.pair?.[1].toUpperCase()}
+ export function quoted(row?:{'x-y':[number,string]}){return row?.['x-y'][1].length}
+ export function alias(row?:Row){const field='pair';const alias=field;return row?.[alias][0].toFixed()}
+ export function table(rows?:readonly [number,string][]){return rows?.[0][0].toFixed()}
+ export function variable(row:Row|undefined,key:()=> 'pair'){return row?.[key()][1].length}
+ export function mixed(row:(Row & {0:[number,string]})|undefined,k:'pair'|0){return k==='pair'?row?.[k][1].length:row?.[k][0].toFixed()}
  export function dynamic(row:Row|undefined,i:number){return row?.pair[i]}
  `
 	);
@@ -12165,6 +12170,20 @@ test('optional tuple properties narrow at the chain root without detaching calls
 				return { pair: [1, 'abc'] };
 			}),
 			3
+		);
+		assert.ok(js.includes('!IObject<number, !Array<number>>'), js);
+		assert.ok(js.includes('!IObject<string, !Array<number>>'), js);
+		assert.ok(js.includes('!IObject<string, !Array<string>>'), js);
+		assert.ok(js.includes('row?.[k][0].toFixed()'), js);
+		assert.equal(mod.quoted({ 'x-y': [3, 'abc'] }), 3);
+		assert.equal(mod.alias({ pair: [3, 'abc'] }), '3');
+		assert.equal(mod.table([[3, 'abc']]), '3');
+		assert.equal(
+			mod.variable(undefined, () => {
+				hits++;
+				return 'pair';
+			}),
+			undefined
 		);
 		assert.equal(hits, 2);
 		assert.equal(mod.call(null), undefined);
@@ -14474,6 +14493,112 @@ test('array unions preserve the populated element when flatMap falls back to an 
 	assert.match(js, /@return \{!Array<!ReadonlyArray<\(string\|T\)>>\}/);
 	assert.match(js, /@param \{\(!Array<\?>\|!Array<[^>]+>\)\} p/);
 	assert.match(js, /@return \{\(string\|!Array<\?>\)\}/);
+});
+
+test('iterator parents keep indexed values and key-value tuples through generic calls', async () => {
+	const file = join(dir, 'yield.ts');
+	writeFileSync(
+		file,
+		`
+interface Row<T> {
+  get<K extends keyof T>(k:K):T[K];
+  [Symbol.iterator]():IterableIterator<[keyof T,T[keyof T]]>
+}
+interface Values<T> {
+  [Symbol.iterator]():IterableIterator<T[keyof T]>
+}
+export function entries(v:Row<{a:string,b:number}>){for(const item of v)return item; throw 0}
+export function check(v:Values<{a:number,b:number}>){for (const n of v) return n.toFixed(1);throw 0}
+export function pass<T>(v:Values<T>){return v}
+export function again(v:Values<{a:number,b:number}>){for(const n of pass(v))return n.toFixed(2)}
+interface AsyncValues<T> { [Symbol.asyncIterator](): AsyncIterableIterator<T[keyof T]> }
+export async function asyncRead(v:AsyncValues<{n:number}>){for await(const r of v)return r}
+export function second<T,U>(a:Values<T>,b:Values<U>){return b}
+export function live(a:Values<{s:string}>,b:Values<{n:number}>){for(const n of second(a,b))n.toFixed(1)}
+export function index(v:Row<{n:number}>){for(const row of v)if(row)row[1].toFixed(1)}
+export function unpack(v:Row<{n:number}>){const [first]=v;return first[1].toFixed(1)}
+`
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js =
+			readFileSync(join(dir, 'modules/yield.js'), 'utf8') +
+			Object.values(
+				JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'))
+					.definitions
+			).join('\n');
+		assert.match(js, /@extends \{Iterable<__ccMember\$\d+,/);
+		assert.match(js, /@extends \{AsyncIterable<__ccMember\$\d+,/);
+		assert.match(
+			js,
+			/<\{a: string, b: number\}, !Array<\(string\|number\)>/
+		);
+		assert.match(js, /<T, __ccProjection\$\d+>/);
+		assert.match(
+			js,
+			/@param \{!__ccType\$\d+\$\d+<U, (__ccProjection\$\d+)>\} b\s+\* @return \{!__ccType\$\d+\$\d+<U, \1>\}/
+		);
+		assert.match(js, /@type \{!Array<number>\} \*\/\s*\(row\)/);
+		assert.match(js, /@type \{!Array<number>\} \*\/\s*\(first\)/);
+		assert.doesNotMatch(js, /(?:Iterable|Array)<\?/);
+	}
+});
+
+test('dual iterators select the protocol of each loop without changing the receiver', async () => {
+	const file = join(dir, 'dual.ts');
+	writeFileSync(
+		file,
+		`
+ interface Both<T,U>{
+  [Symbol.iterator]():IterableIterator<T[keyof T]>;
+  [Symbol.asyncIterator]():AsyncIterableIterator<U[keyof U]>
+ }
+export async function partial(x:Both<{a:{ok:string,supplemental:unknown}},{b:unknown[]}>){
+ for(const item of x) item.ok.toUpperCase();
+ for await(const item of x) item.length.toFixed(2);
+}
+export async function opaque(v:Both<{item:unknown},{ok:number}>){
+ for(const x of v)void x;
+ for await(const n of v)n.toFixed(1)
+}
+ export function pass<T,U>(x:Both<T,U>){return x}
+ export async function process(x:Both<{n:number},{s:string}>){
+  let out='';
+  for(const n of pass(x))out+=n.toFixed(1);
+  for await(const s of pass(x))out+=s.toUpperCase();
+  return out;
+ }
+ `
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/dual.js'), 'utf8');
+		assert.match(js, /@type \{!Iterable<number>\}/);
+		assert.match(js, /@type \{!AsyncIterable<string>\}/);
+		assert.ok(
+			js.includes('@type {!Iterable<{ok: string, supplemental: ?}>}')
+		);
+		assert.ok(js.includes('@type {!AsyncIterable<!Array<?>>}'));
+		assert.ok(!js.includes('@type {!Iterable<?>}'));
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		let count = 0;
+		assert.equal(
+			await mod.process({
+				*[Symbol.iterator]() {
+					count++;
+					yield 3;
+				},
+				async *[Symbol.asyncIterator]() {
+					count++;
+					yield 'text';
+				},
+			}),
+			'3.0TEXT'
+		);
+		assert.equal(count, 2);
+	}
 });
 
 test('records retain sync and async iteration alongside ordinary members', async () => {

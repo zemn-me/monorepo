@@ -129,6 +129,7 @@ type MemberSlot =
 	| number
 	| IndexedMember
 	| { field: string; element: number }
+	| { iterator: string; id: number; positions: number[] }
 	| { nonNull: number; id: number };
 
 function typeRegistry() {
@@ -1112,6 +1113,10 @@ function typePrinter(
 			return checker.getTypeOfPropertyOfType(type, key);
 		if (typeof key === 'number')
 			return checker.getIndexInfosOfType(type)[key]?.valueType;
+		if ('iterator' in key)
+			return iterators(checker.getPropertiesOfType(type)).find(
+				base => base.name === key.iterator
+			)?.args[0];
 		if ('nonNull' in key) {
 			const args = type.isTypeReference()
 				? checker.getTypeArguments(type)
@@ -2174,7 +2179,9 @@ function typePrinter(
 													target
 												)
 										),
-										scope
+										scope,
+										undefined,
+										slots
 									) +
 									indexParent(target, scope, undefined, slots)
 							);
@@ -2202,6 +2209,18 @@ function typePrinter(
 						if (!field || active.has(field.id)) {
 							args.push('?');
 							continue;
+						}
+						if (typeof key === 'object' && 'iterator' in key) {
+							const param = key.positions
+								.map(i => actual[i])
+								.find(t => t?.isTypeParameter());
+							const projection =
+								param?.isTypeParameter() &&
+								inferredSlot(type, param, slot, templates);
+							if (projection) {
+								args.push(projection);
+								continue;
+							}
 						}
 						// An open NonNullable<T> still has no concrete
 						// instantiation. Printing !Object there would reject
@@ -2459,12 +2478,27 @@ function typePrinter(
 	function iterationParents(
 		bases: ReturnType<typeof iterators>,
 		templates: readonly string[],
-		layout?: RecordLayout
+		layout?: RecordLayout,
+		slots?: ReadonlyMap<MemberSlot, string>
 	) {
 		return bases
 			.map(({ name, args }) => {
+				const bound =
+					slots &&
+					[...slots].find(
+						([key]) =>
+							typeof key === 'object' &&
+							'iterator' in key &&
+							key.iterator === name
+					)?.[1];
 				const parameters = args.map((t, i) =>
-					print(t, templates, i === 0 ? layout?.element() : undefined)
+					i === 0 && bound
+						? bound
+						: print(
+								t,
+								templates,
+								i === 0 ? layout?.element() : undefined
+							)
 				);
 				return (
 					'@extends {' + name + '<' + parameters.join(', ') + '>} '
@@ -2815,6 +2849,30 @@ function typePrinter(
 			if (stringKey(target, field)) bind(field.name, types[i]!);
 		for (const [i, info] of checker.getIndexInfosOfType(target).entries())
 			bind(i, info.valueType);
+		// Iteration yields a value of T[keyof T] or a tuple containing it.
+		// Carry the instantiated element through the Iterable parent.
+		// Closure uses the asynchronous element even for a synchronous
+		// loop if the record has both protocols. Leave that pair unchanged.
+		const [protocol, second] = iterators(fields);
+		const element = protocol?.args[0];
+		if (protocol && !second && element) {
+			const name = protocol.name;
+			const parts = element.isTupleType()
+				? checker.getTypeArguments(element)
+				: [element];
+			const positions: number[] = [];
+			for (const part of parts) {
+				if (!part.isIndexedAccessType()) continue;
+				const key = part.getIndexType(),
+					owner = part.getObjectType();
+				if (!key.isIndexType() || key.getTarget().id !== owner.id)
+					continue;
+				const position = ownerParams.findIndex(p => p.id === owner.id);
+				if (position >= 0) positions.push(position);
+			}
+			if (positions.length)
+				bind({ iterator: name, id: element.id, positions }, element);
+		}
 		for (const record of refs.values()) {
 			if (record.id === target.id) continue;
 			for (const field of checker.getTypeOfSymbol(
@@ -2955,7 +3013,8 @@ function typePrinter(
 			context += '|record:' + type.id;
 			for (const [key, slot] of slots) {
 				if (typeof key === 'object') {
-					if ('nonNull' in key) memberBindings.set(key.id, slot);
+					if ('iterator' in key || 'nonNull' in key)
+						memberBindings.set(key.id, slot);
 					else if ('element' in key)
 						memberBindings.set(key.element, slot);
 					else if (key.input) indexedInputs.set(key.owner, slot);
@@ -3056,6 +3115,26 @@ function typePrinter(
 		bindMethodTemplates,
 		enter,
 		needsInstance,
+		dualProtocol(
+			node: Node,
+			asynchronous: boolean,
+			templates: readonly string[]
+		) {
+			const type = checker.getTypeAtLocation(node);
+			if (!type.isTypeReference() || libraryName(type)) return;
+			const protocols = iterators(checker.getPropertiesOfType(type));
+			if (protocols.length !== 2) return;
+			const name = asynchronous ? 'AsyncIterable' : 'Iterable';
+			const element = protocols.find(protocol => protocol.name === name)
+				?.args[0];
+			if (!element) return;
+			const text = print(
+				element,
+				templates,
+				records?.fields(node)?.element()
+			);
+			if (text !== '?') return '!' + name + '<' + text + '>';
+		},
 		constructType(
 			expr: Node,
 			sig: Signature,
@@ -3857,6 +3936,7 @@ function annotate(
 		enter,
 		specialize,
 		needsInstance,
+		dualProtocol,
 		constructType,
 		callType,
 		owners,
@@ -3890,8 +3970,12 @@ function annotate(
 				const parent = current.parent;
 				if (
 					separate &&
-					isForOfStatement(parent) &&
-					parent.statement === current
+					(isIfStatement(parent) ||
+						((isForOfStatement(parent) ||
+							isForInStatement(parent) ||
+							isForStatement(parent) ||
+							isWhileStatement(parent)) &&
+							parent.statement === current))
 				)
 					return true;
 				if (!separate || !(isBlock(parent) || isSourceFile(parent)))
@@ -3964,8 +4048,11 @@ function annotate(
 				if (symbol && assignedRows.has(symbol.id)) return true;
 				let decl: Node | undefined =
 					symbol?.declarations?.[0]?.resolve();
-				while (decl && isBindingElement(decl))
+				while (decl && isBindingElement(decl)) {
+					// An array pattern can extract a whole tuple from an iterable.
+					if (isArrayBindingPattern(decl.parent)) return true;
 					decl = decl.parent.parent;
+				}
 				if (!decl || !isVariableDeclaration(decl)) return false;
 				// Closure models each row with a single element union. Preserve
 				// its positional reads through local aliases and nested members.
@@ -3996,13 +4083,29 @@ function annotate(
 	function optionalTuplePath(expression: Node) {
 		const fields = [];
 		while (expression.flags & NodeFlags.OptionalChain) {
+			let name: Identifier | 'string' | 'number';
 			if (
-				!isPropertyAccessExpression(expression) ||
-				!isIdentifier(expression.name)
+				isPropertyAccessExpression(expression) &&
+				isIdentifier(expression.name)
 			)
-				return;
+				name = expression.name;
+			else if (isElementAccessExpression(expression)) {
+				// GETELEM reads an index signature even for a quoted property.
+				// The key stays inside the chain and is never evaluated twice.
+				const arg = expression.argumentExpression;
+				if (isStringLiteral(arg)) name = 'string';
+				else if (isNumericLiteral(arg)) name = 'number';
+				else if (isIdentifier(arg)) {
+					const symbol = checker.getSymbolAtLocation(arg);
+					if (!symbol) return;
+					const type = checker.getTypeOfSymbol(symbol);
+					if (type.isStringLiteralType()) name = 'string';
+					else if (type.isNumberLiteralType()) name = 'number';
+					else return;
+				} else return;
+			} else return;
 			fields.push({
-				name: expression.name,
+				name,
 				base: expression.expression,
 				optional: expression.questionDotToken,
 			});
@@ -4586,6 +4689,22 @@ function annotate(
 				castGuard(source, input, source, templates);
 		}
 		if (local) edits.push(...local);
+		// Closure selects the asynchronous element type for both protocols.
+		// Select only the one the loop actually uses, keeping the original value.
+		if (isForOfStatement(statement)) {
+			const expr = statement.expression;
+			const view = dualProtocol(
+				expr,
+				!!statement.awaitModifier,
+				templates
+			);
+			const start = expr.getStart(source);
+			if (view && !edits.some(([a, b]) => a < expr.end && start < b))
+				edits.push(
+					[start, start, '(/** @type {' + view + '} */ ('],
+					[expr.end, expr.end, '))']
+				);
+		}
 		// Closure infers one union for every position in a destructuring
 		// pattern. Keep the actual pattern and iterator semantics intact,
 		// and recover the positional type only where the binding is read.
@@ -4858,11 +4977,16 @@ function annotate(
 								base,
 								optional,
 							} of optionalPath.fields) {
-								const key =
-									typed?.names.get(name) ??
-									records?.names.get(name) ??
-									name.text;
-								cast = '{' + key + ': ' + cast + '}';
+								if (typeof name === 'string')
+									cast =
+										'!IObject<' + name + ', ' + cast + '>';
+								else {
+									const key =
+										typed?.names.get(name) ??
+										records?.names.get(name) ??
+										name.text;
+									cast = '{' + key + ': ' + cast + '}';
+								}
 								if (optional)
 									cast = nullable(
 										checker.getTypeAtLocation(base),
