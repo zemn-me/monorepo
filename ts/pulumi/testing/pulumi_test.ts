@@ -1,6 +1,5 @@
 import '#root/ts/pulumi/setMocks.js';
 
-import { createRequire } from 'node:module';
 import { runInNewContext } from 'node:vm';
 import { describe, expect, test } from '@jest/globals';
 import * as pulumi from '@pulumi/pulumi';
@@ -28,8 +27,6 @@ import {
 import { deriveBucketName } from '#root/ts/pulumi/lib/bucketName.js';
 import { mockCalls, mockResources } from '#root/ts/pulumi/setMocks.js';
 import { lambdaArchiveViolations } from './lambda_archives.js';
-
-const require = createRequire(import.meta.url);
 
 const workflowScopePrincipal = (workflowScope: string) =>
 	`principalSet://iam.googleapis.com/projects/845702659200/locations/global/workloadIdentityPools/github/attribute.workflow_scope/${workflowScope}`;
@@ -1198,6 +1195,7 @@ describe('pulumi', () => {
 			.map(resource => resource.inputs['secretId'])
 			.sort();
 		expect(secretIds).toEqual(expectedSecretIds);
+		expect(secretIds).not.toContain('github-actions-pulumi-access-token');
 
 		const secretIamMembers = mockResources.filter(
 			resource =>

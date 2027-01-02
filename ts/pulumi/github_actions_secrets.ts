@@ -14,7 +14,6 @@ export const githubActionsSecretIds = {
 	ghPat: 'github-actions-gh-pat',
 	openAICuratorApiKey: 'github-actions-openai-curator-api-key',
 	personalPhoneNumber: 'github-actions-personal-phone-number',
-	pulumiAccessToken: 'github-actions-pulumi-access-token',
 	readonlyBuildbuddyApiKey: 'github-actions-readonly-buildbuddy-api-key',
 	twilioAccountSid: 'github-actions-twilio-account-sid',
 	twilioApiKeySid: 'github-actions-twilio-api-key-sid',
@@ -40,7 +39,6 @@ export const githubActionsSecretAccessByWorkflow = {
 	staging: [
 		githubActionsSecretIds.buildbuddyApiKey,
 		githubActionsSecretIds.personalPhoneNumber,
-		githubActionsSecretIds.pulumiAccessToken,
 		githubActionsSecretIds.twilioAccountSid,
 		githubActionsSecretIds.twilioApiKeySid,
 		githubActionsSecretIds.twilioAuthToken,
@@ -49,7 +47,6 @@ export const githubActionsSecretAccessByWorkflow = {
 		githubActionsSecretIds.buildbuddyApiKey,
 		githubActionsSecretIds.openAICuratorApiKey,
 		githubActionsSecretIds.personalPhoneNumber,
-		githubActionsSecretIds.pulumiAccessToken,
 		githubActionsSecretIds.twilioAccountSid,
 		githubActionsSecretIds.twilioApiKeySid,
 		githubActionsSecretIds.twilioAuthToken,
