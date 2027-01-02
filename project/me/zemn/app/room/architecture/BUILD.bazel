@@ -1,0 +1,80 @@
+load("//bzl:rules.bzl", "bazel_lint")
+
+# gazelle:resolve javascript ../client/country-house-interior.js //project/me/zemn/app/room/client
+# gazelle:resolve javascript ../client/house-acoustics.js //project/me/zemn/app/room/client
+# gazelle:resolve javascript ../client/partition-bake.js //project/me/zemn/app/room/client
+
+load("//js:rules.bzl", "js_binary", "js_library", "js_test")
+load("//ts:rules.bzl", "ts_project")
+load("//ts/remix:public_assets.bzl", "hashed_public_assets")
+
+js_binary(
+    name = "prepare_partitions",
+    data = [
+        "//:node_modules/three",
+        "//project/me/zemn/app/room/client",
+    ],
+    entry_point = "bake-partitions.mjs",
+)
+
+genrule(
+    name = "partition_bake",
+    outs = ["partitions.bin"],
+    cmd = "BAZEL_BINDIR=$(BINDIR) $(execpath :prepare_partitions) > $@",
+    tools = [":prepare_partitions"],
+)
+
+genrule(
+    name = "bake_message",
+    srcs = [":partitions.bin"],
+    outs = ["partitions.protobuf"],
+    cmd = "$(execpath //project/me/zemn/app/room/tools:bake_message) $< > $@",
+    tools = ["//project/me/zemn/app/room/tools:bake_message"],
+)
+
+hashed_public_assets(
+    name = "partition_assets",
+    outs = ["assets.ts"],
+    assets = {":partitions.protobuf": "partitionData"},
+    public_dir = "sha256",
+)
+
+ts_project(
+    name = "architecture",
+    srcs = [":partition_assets_generated"],
+    visibility = ["//project/me/zemn/app/room:__pkg__"],
+)
+
+js_test(
+    name = "partition_bake_test",
+    size = "small",
+    data = [
+        ":partitions.bin",
+        "//:node_modules/three",
+        "//project/me/zemn/app/room/client",
+    ],
+    entry_point = "partition_bake_test.mjs",
+)
+
+bazel_lint(
+    name = "bazel_lint",
+    srcs = ["BUILD.bazel"],
+)
+
+js_library(
+    name = "bake-partitions_mjs",
+    srcs = ["bake-partitions.mjs"],
+    deps = [
+        "//:node_modules/three",
+        "//project/me/zemn/app/room/client",
+    ],
+)
+
+js_library(
+    name = "partition_bake_test_mjs",
+    srcs = ["partition_bake_test.mjs"],
+    deps = [
+        "//:node_modules/three",
+        "//project/me/zemn/app/room/client",
+    ],
+)

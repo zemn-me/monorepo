@@ -1,3 +1,4 @@
+import { hingedLeaf, type HingeSound } from './house-door.js';
 import { batchRigidParts } from './rigid-parts.js';
 import { movableFitting } from './correspondence.js';
 import { cabinetCornice } from './hearth-furniture.js';
@@ -6,17 +7,17 @@ import { graduations } from '#root/ts/math/graduations/index.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
 
-function swingingDoor(group: T.Group) {
-	let open = false;
+function swingingDoor(group:T.Group,width:number,mass:number) {
+	const hinge=hingedLeaf(group,-Math.PI/2,{kind:'cupboard',material:'glazed',width,mass,pivotHeight:0});
+	let open=false;
 	return {
 		group,
-		toggle() { open = !open; return open; },
-		advance(dt: number, reducedMotion = false) {
-			const goal = open ? -Math.PI / 2 : 0;
-			if (group.rotation.y === goal) return false;
-			const angle = reducedMotion ? goal : T.MathUtils.damp(group.rotation.y, goal, 8, dt);
-			group.rotation.y = Math.abs(angle - goal) < 0.001 ? goal : angle;
-			return !open && group.rotation.y === 0;
+		toggle() { open=hinge.toggle(); return open; },
+		advance(dt:number,reducedMotion=false,sound?:HingeSound) {
+			const wasOpen=hinge.progress>0;
+			if(reducedMotion) hinge.setOpen(open,true);
+			hinge.advance(dt,sound);
+			return wasOpen && !hinge.ajar;
 		},
 	};
 }
@@ -271,7 +272,12 @@ export function buildClock(workshop: SceneWorkshop, logo: HTMLImageElement, vene
 	}
 	const { min, max } = bounds;
 	const clearance = 0.08;
-	return { movementPosition, setTime, hood: swingingDoor(hood), trunk: swingingDoor(trunk), footprint: {
+	// Three-millimetre glass in the brass dial bezel or the framed trunk.
+	const glassMassPerArea=0.003*2500;
+	const hoodMass=Math.PI*(0.338*clock.scale.x)**2*glassMassPerArea+0.35;
+	const frameMass=2*(0.052*1.12+0.32*0.072)*0.035*675;
+	const trunkMass=0.278*1.0*glassMassPerArea+frameMass;
+	return { movementPosition, setTime, hood: swingingDoor(hood,.38,hoodMass), trunk: swingingDoor(trunk,.356,trunkMass), footprint: {
 		x: (min.x + max.x) / 2, z: (min.z + max.z) / 2,
 		halfX: (max.x - min.x) / 2 + clearance, halfZ: (max.z - min.z) / 2 + clearance,
 	} };

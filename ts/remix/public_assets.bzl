@@ -162,15 +162,17 @@ def _collect_public_assets_impl(ctx):
 
     public_assets = depset(transitive = transitive)
     args = ctx.actions.args()
-    args.add("collect")
-    args.add(public_dir.path)
+
+    # A lighting tree can expand to hundreds of thousands of paths.
+    args.set_param_file_format("multiline")
+    args.use_param_file("%s", use_always = True)
     args.add_all(public_assets, expand_directories = True)
 
     ctx.actions.run(
         inputs = public_assets,
         outputs = [public_dir],
         executable = ctx.executable._public_assets_tool,
-        arguments = [args],
+        arguments = ["collect", public_dir.path, args],
         mnemonic = "PublicAssets",
         progress_message = "Collecting content-addressed public assets for %{label}",
     )

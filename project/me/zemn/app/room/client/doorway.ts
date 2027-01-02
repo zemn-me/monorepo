@@ -1,6 +1,9 @@
+import { cabinetKey } from './cabinet-key.js';
+import { oakLeafMass } from './door-mechanics.js';
+import { fitDoorLatch, hangDoor } from './house-door.js';
 import { batchRigidParts } from './rigid-parts.js';
 import * as T from 'three';
-import { shell, skirtingProjection } from './room-dimensions.js';
+import { doorCentre, masonryDepth, partitionThickness, shell, skirtingProjection } from './room-dimensions.js';
 import { buildDoorHandle } from './door-handle.js';
 import type { SceneWorkshop } from './scene-workshop.js';
 
@@ -13,12 +16,13 @@ const saddleHeight = 0.012;
 const leafDepth = 0.044;
 const leafFace = shell.north + 0.009;
 const leafCentre = leafFace + leafDepth / 2;
-const jambDepth = 0.13;
+// From the study plaster to the finished passage face of the shared partition.
+const jambDepth = masonryDepth + partitionThickness / 2;
 const jambCentre = shell.north + jambDepth / 2;
 const stopCentre = leafFace + leafDepth + 0.015;
 const casingWidth = 0.08;
 export const doorway = {
-	x: -1.03,
+	x: doorCentre,
 	casingWidth: width + 2 * (clearance + casingWidth),
 	openingWidth: width + 2 * (clearance + lining),
 	openingHeight: saddleHeight + undercut + height + clearance + lining,
@@ -29,7 +33,6 @@ export function buildDoorway(
 	targets: T.Object3D[],
 	veneer = workshop.timber.map
 ) {
-	const finishPlate = workshop.furniture.begin('door');
 	const { scene, brass, boardGeometry, box } = workshop;
 	function doorFinish(material: T.MeshStandardMaterial) {
 		const finish = material.clone();
@@ -77,12 +80,15 @@ export function buildDoorway(
 	// Sweep the same quirk, ovolo, flat and backband round both mitres.
 	// The side pieces die into plinth blocks proud of the painted skirting.
 	const plinth = 0.165;
-	for (const side of [-1, 1]) {
+	const studyPlinths: T.Mesh[] = [];
+	for (const side of [-1, 1]) for (const face of [-1, 1]) {
 		const depth = skirtingProjection + 0.004;
 		const block = new T.Mesh(boardGeometry(casingWidth, plinth, depth), trim);
-		block.position.set(doorway.x + side * (half + casingWidth / 2), plinth / 2, shell.north - depth / 2);
+		const faceZ = shell.north + (face > 0 ? jambDepth : 0);
+		block.position.set(doorway.x + side * (half + casingWidth / 2), plinth / 2, faceZ + face * depth / 2);
 		block.scale.set(casingWidth, plinth, depth);
 		scene.add(block);
+		if (face < 0) studyPlinths.push(block);
 	}
 	const sectionMm = [
 		[0, 0, 0.66], [0, 8, 0.74], [2, 11, 0.93], [4, 12, 1.0],
@@ -117,6 +123,11 @@ export function buildDoorway(
 	casing.name = 'Mitred oak architrave';
 	casing.position.set(doorway.x, 0, shell.north);
 	scene.add(casing);
+	const passageCasing = casing.clone();
+	passageCasing.name = 'Passage face of study architrave';
+	passageCasing.position.z += jambDepth;
+	passageCasing.rotation.y = Math.PI;
+	scene.add(passageCasing);
 
 	// A low saddle fills the opening beneath the door. Its bevels meet the
 	// boards on either side and leave three millimetres under the moving leaf.
@@ -137,6 +148,10 @@ export function buildDoorway(
 	saddle.rotation.y = Math.PI / 2;
 	saddle.position.set(doorway.x - half, 0, shell.north);
 	scene.add(saddle);
+
+	// The plate shows the study side. Leave the full-depth wall lining,
+	// threshold and passage trim in the building, not in the portrait.
+	const finishPlate = workshop.furniture.begin('door', [door, casing, ...studyPlinths]);
 	// The veneer swatch contains 49 growth rings across its width. At this
 	// scale the rings are about 5 mm apart and the figure runs for 2.6 m.
 	const along = 0.45, across = 4.8;
@@ -205,12 +220,31 @@ export function buildDoorway(
 	const handle = buildDoorHandle(brass);
 	// A 60 mm latch backset puts the entire rose on the flat latch stile.
 	handle.position.set(0.85, 1.05, -leafDepth / 2);
-	door.add(handle);
+	const reverse=buildDoorHandle(brass);
+	reverse.position.set(0.85,1.05,leafDepth/2);
+	reverse.rotation.y=Math.PI;
+	door.name='Study door';
+	door.add(handle,reverse);
+	// Pivot at the study face of the hinge stile, clear of the casing.
+	const pinOffset=leafCentre-shell.north+.004;
+	door.position.z-=pinOffset;
+	for(const part of door.children) part.position.z+=pinOffset;
 	batchRigidParts(door);
+	const { lock, key, setTurned } = cabinetKey(workshop, 'Study door key');
+	lock.rotation.y = Math.PI;
+	lock.position.set(.85, .92, pinOffset - leafDepth / 2 - .002);
+	door.add(lock);
+	key.visible = false;
+	const swing=Math.PI/2;
+	fitDoorLatch(door,scene,0.45+width/2,0,1.05,brass,swing,0,pinOffset);
+	hangDoor(door,0.91,0,swing,oakLeafMass(width,height,leafDepth,2*panelWidth*(.81+.915),.022),true, unlocked => {
+		key.visible = unlocked;
+		setTurned(unlocked);
+	});
 	door.traverse(part => {
 		if (!(part instanceof T.Mesh)) return;
 		part.receiveShadow = true;
-		part.userData.action = 'leave';
+		part.userData.action = 'door';
 		targets.push(part);
 	});
 	finishPlate();

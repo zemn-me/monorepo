@@ -1,9 +1,9 @@
+import { DrawerRunners, type DrawerMotion } from './drawer-runners.js';
 import { bureauX, bureauZ } from './room-dimensions.js';
 import { batchRigidParts } from './rigid-parts.js';
 import { soundsLike } from './contact-material.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
-import type { DrawerMotion } from './writing-desk.js';
 // The bureau faces into the room. Within it, +x runs along the wall and +z toward the writer.
 export function buildChartBureau({
 	scene,
@@ -94,7 +94,7 @@ export function buildChartBureau({
 		drawer: T.Group;
 		bottom: T.Mesh;
 		open: boolean;
-		moving: boolean;
+		runners: DrawerRunners;
 	}[] = [];
 	for (const sign of [-1, 1]) {
 		const x = sign * 0.824;
@@ -139,7 +139,7 @@ export function buildChartBureau({
 					brass,
 					drawer
 				);
-			const record = { drawer, bottom, open: false, moving: false };
+			const record = { drawer, bottom, open: false, runners:new DrawerRunners(drawer,bottom.scale.x,bottom.scale.z,bottom) };
 			drawers.push(record);
 			for (const hit of [face, handle]) {
 				hit.userData.chartDrawer = record;
@@ -151,15 +151,8 @@ export function buildChartBureau({
 	return {
 		animate(dt: number, drawerMotion: DrawerMotion) {
 			for (const record of drawers) {
-				const { drawer, open } = record,
-					to = open ? 0.88 : 0.64;
-				drawer.position.z +=
-					Math.sign(to - drawer.position.z) *
-					Math.min(Math.abs(to - drawer.position.z), dt * 0.75);
-				const moving = drawer.position.z !== to;
-				if (moving || record.moving)
-					drawerMotion(record, moving, !open);
-				record.moving = moving;
+				record.runners.advance(record.open,dt,drawerMotion);
+				record.drawer.position.z=0.64+0.24*record.runners.fraction;
 			}
 		},
 	};

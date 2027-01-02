@@ -211,7 +211,9 @@ export function growFruitTree(root: T.Vector3, lean: T.Vector3, trunkHeight: num
 	}
 	function rosette(p:T.Vector3,dir:T.Vector3) {
 		pose.position.copy(p); pose.quaternion.setFromUnitVectors(up,dir);
-		pose.rotateY(6.28*random()); pose.scale.set(0.86,0.21+random()*0.15,0.86);
+		pose.rotateY(6.28*random()); const length=0.28+random()*0.17;
+		pose.position.addScaledVector(dir,-0.19*length);
+		pose.scale.set(0.92,length,0.92);
 		pose.updateMatrix(); buds.push(pose.matrix.clone());
 	}
 	for(let i=1;i<nodes.length;i++) {

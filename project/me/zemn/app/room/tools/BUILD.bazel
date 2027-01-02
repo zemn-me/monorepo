@@ -3,11 +3,19 @@ load("//js:rules.bzl", "js_binary")
 load("//py:rules.bzl", "py_binary", "py_library")
 load("//ts:rules.bzl", "ts_project")
 
+js_binary(
+    name = "benchmark_walkthrough",
+    data = ["//:node_modules/puppeteer"],
+    entry_point = "benchmark-walkthrough.mjs",
+    tags = ["manual"],
+)
+
 py_binary(
     name = "bake_message",
     srcs = ["bake_message.py"],
     visibility = [
         "//:__pkg__",
+        "//project/me/zemn/app/room/architecture:__pkg__",
         "//project/me/zemn/app/room/lighting:__pkg__",
     ],
 )

@@ -98,7 +98,7 @@ remix_project(
 js_binary(
     name = "production_test_server",
     testonly = True,
-    data = [":build_bin"],
+    data = [":build_inputs"],
     entry_point = "//ts/remix:runner",
     fixed_args = [
         "build-start",

@@ -15,32 +15,8 @@ export function createWindowRain(
 	stepPhase: number
 ) {
 	const { leaf, width, height, toggle } = light;
-	const pitchX = width / quarryColumns, pitchY = height / quarryRows;
-	const capacity = 4200;
 	const inward = probeNormal.clone();
 	const along = new T.Vector3(inward.z, 0, -inward.x);
-	const water: {
-			x: number;
-			y: number;
-			pane: number;
-			r: number;
-			v: number;
-			slip: number;
-			trailX: number;
-			trailY: number;
-			age: number;
-			pin: number;
-			phase: number;
-			distance: number;
-		}[] = [],
-		trails: {
-			x: number;
-			y: number;
-			r: number;
-			length: number;
-			angle: number;
-			life: number;
-		}[] = [];
 	const uniforms = {
 		outside: { value: exterior },
 		inside: { value: roomReflection },
@@ -98,32 +74,67 @@ export function createWindowRain(
       }`,
 		})
 	);
-	// Cache the thin light's world bounds across views and stationary frames.
-	// A sphere covers a large empty area when the hinge is turned edge-on.
-	function paneBounds(object: T.Object3D, local: T.Box3) {
-		const world = new T.Box3(), matrix = new T.Matrix4();
-		let dirty = true;
-		return {
-			changed() { dirty = true; },
-			intersects(frustum: T.Frustum | T.FrustumArray) {
-				if (dirty || !matrix.equals(object.matrixWorld)) {
-					matrix.copy(object.matrixWorld);
-					world.copy(local).applyMatrix4(matrix);
-					dirty = false;
-				}
-				return frustum.intersectsBox(world);
-			},
-		};
-	}
 	glass.geometry.computeBoundingBox();
 	glass.intersectsFrustum = paneBounds(glass, glass.geometry.boundingBox!).intersects;
 	glass.name = 'Window glass';
+	glass.material.userData.optics='thin';
 	glass.position.set(0, height / 2, -0.01);
 	glass.userData.toggleSash = toggle;
 	targets.push(glass);
 	glass.renderOrder = 1;
 	soundsLike(glass.material, 'glass');
 	leaf.add(glass);
+	const { drops, update } = createBeads(leaf,width,height,quarryColumns,quarryRows,stepPhase,uniforms,optics);
+	drops.position.z = -0.012;
+	return { drops, update, setGlazingVisible(visible: boolean) { glass.visible = drops.visible = visible; } };
+}
+
+// Cache the thin light's world bounds across views and stationary frames.
+// A sphere covers a large empty area when the hinge is turned edge-on.
+function paneBounds(object: T.Object3D, local: T.Box3) {
+	const world = new T.Box3(), matrix = new T.Matrix4();
+	let dirty = true;
+	return {
+		changed() { dirty = true; },
+		intersects(frustum: T.Frustum | T.FrustumArray) {
+			if (dirty || !matrix.equals(object.matrixWorld)) {
+				matrix.copy(object.matrixWorld);
+				world.copy(local).applyMatrix4(matrix);
+				dirty = false;
+			}
+			return frustum.intersectsBox(world);
+		},
+	};
+}
+
+// Keep the water physics and optics identical across glazing types. Only the
+// probe projection and the spacing of the lead cames depend on the window.
+function createBeads(leaf:T.Object3D, width:number, height:number, quarryColumns:number, quarryRows:number,
+	stepPhase:number, uniforms:Record<string,T.IUniform> & {inward:T.IUniform<T.Vector3>;along:T.IUniform<T.Vector3>}, optics:string, capacity=4200) {
+	const {inward:{value:inward},along:{value:along}}=uniforms;
+	const pitchX = width / quarryColumns, pitchY = height / quarryRows;
+	const water: {
+			x: number;
+			y: number;
+			pane: number;
+			r: number;
+			v: number;
+			slip: number;
+			trailX: number;
+			trailY: number;
+			age: number;
+			pin: number;
+			phase: number;
+			distance: number;
+		}[] = [],
+		trails: {
+			x: number;
+			y: number;
+			r: number;
+			length: number;
+			angle: number;
+			life: number;
+		}[] = [];
 	const drops = new T.InstancedMesh(
 		new T.PlaneGeometry(2, 2),
 		new T.ShaderMaterial({
@@ -159,7 +170,7 @@ export function createWindowRain(
 		capacity
 	);
 	drops.name = 'Water on window';
-	drops.position.set(-width / 2, 0, -0.012);
+	drops.position.x = -width / 2;
 	drops.instanceMatrix.setUsage(T.DynamicDrawUsage);
 	drops.count = 0;
 	drops.raycast = () => {};
@@ -382,5 +393,97 @@ export function createWindowRain(
 			drops.instanceMatrix.needsUpdate = true;
 		}
 	}
-	return { update, setGlazingVisible(visible: boolean) { glass.visible = drops.visible = visible; } };
+	return { update, drops };
+}
+
+export interface RainPane {
+	centre:T.Vector3;
+	yaw:number;
+	width:number;
+	height:number;
+	columns:number;
+	rows:number;
+	offset:number;
+	hinge?:{pivot:T.Vector3; readonly angle:number};
+}
+
+// The house has a single interior cube probe. A study sash instead has a
+// perspective probe facing into the room. Both sample the same exterior.
+const houseOptics = `
+	uniform samplerCube outside, inside;
+	uniform vec3 inward, along, probeNormal;
+	varying vec3 world;
+	vec3 transmitted(vec3 ray){return textureCube(outside,ray).rgb;}
+	vec3 reflected(vec3 ray){return textureCube(inside,ray).rgb;}
+`;
+
+export function createHouseRain({house,panes}:{house:T.Group;panes:RainPane[]}, outside:T.CubeTexture, inside:T.CubeTexture) {
+	const group=new T.Group();
+	group.name='Rain on house windows';
+	group.matrixAutoUpdate=false;
+	function wetPane(p:RainPane, phase:number, capacity?:number) {
+		const frame=new T.Group();
+		group.add(frame);
+		const normal=new T.Vector3(0,0,1).applyAxisAngle(T.Object3D.DEFAULT_UP,p.yaw).transformDirection(group.matrix);
+		const beads=createBeads(frame,p.width,p.height,p.columns,p.rows,phase,{
+			outside:{value:outside},inside:{value:inside},probeNormal:{value:normal},
+			inward:{value:new T.Vector3()},along:{value:new T.Vector3()},
+		},houseOptics,capacity);
+		beads.drops.position.z=-p.offset;
+		return {frame,...beads};
+	}
+	const active=new Map<RainPane,ReturnType<typeof wetPane>>();
+	const local=new T.Vector3();
+	function release(p:RainPane,wet:ReturnType<typeof wetPane>) {
+		group.remove(wet.frame);
+		wet.drops.dispose();
+		wet.drops.geometry.dispose();
+		wet.drops.material.dispose();
+		active.delete(p);
+	}
+	function update(eye:T.Vector3 | undefined,elapsed:number,w:Climate,wind:Wind) {
+		if(!eye) {
+			if(active.size) active.forEach((wet,p)=>release(p,wet));
+			return;
+		}
+		const raining=w.kind==='rain' && w.wet>0;
+		if(!raining && !active.size) return;
+		house.worldToLocal(local.copy(eye));
+		group.matrix.copy(house.matrixWorld);
+		group.matrixWorldNeedsUpdate=true;
+		// Allocate instance buffers only within viewing range. Hysteresis
+		// keeps the same rivulets when pacing beside a bank of windows.
+		for(let i=0;i<panes.length;i++) {
+			const p=panes[i]!;
+			let wet=active.get(p);
+			const distance=local.distanceToSquared(p.centre);
+			if(!wet) {
+				if(!raining || distance>36) continue;
+				wet=wetPane(p,(i*.618034)%1);
+				active.set(p,wet);
+			}
+			const {frame,drops}=wet;
+			if(distance>49 || (!raining && !drops.count)) {
+				release(p,wet);
+				continue;
+			}
+			frame.position.copy(p.centre);
+			if(p.hinge) frame.position.sub(p.hinge.pivot).applyAxisAngle(T.Object3D.DEFAULT_UP,p.hinge.angle).add(p.hinge.pivot);
+			frame.position.y-=p.height/2;
+			frame.rotation.y=p.yaw+(p.hinge?.angle ?? 0);
+			wet.update(elapsed,w,wind);
+		}
+	}
+	// Keep a single instance of the shader alive across dry stretches.
+	// Otherwise disposing the last nearby pane also evicts its mirror
+	// program, forcing a synchronous link on the next approach.
+	function surveySample() {
+		if(!panes.length) return;
+		const {frame,drops}=wetPane(panes[0]!,0,1);
+		group.remove(frame);
+		frame.remove(drops);
+		drops.count=1;
+		return drops;
+	}
+	return {group,update,surveySample};
 }

@@ -1,55 +1,351 @@
+load("@rules_python//python:defs.bzl", "py_binary", "py_test")
 load("//bzl:rules.bzl", "bazel_lint")
-load("//js:rules.bzl", "js_test")
+# Blender loads scripts as data through its embedded Python interpreter.
+# gazelle:python_extension disabled
+
+# gazelle:resolve javascript #root/ts/bin/host/chromium/path.js //ts/bin/host/chromium
+# gazelle:resolve javascript ./diffuse.mjs //project/me/zemn/app/room/lighting:diffuse_mjs
+# gazelle:resolve javascript ./baker/visibility.mjs //project/me/zemn/app/room/lighting/baker:visibility_mjs
+# gazelle:resolve javascript ./trace/lamp-depth.js //project/me/zemn/app/room/lighting/trace
+# gazelle:resolve javascript ../client/architecture.js //project/me/zemn/app/room/client
+# gazelle:resolve javascript ../client/bathroom.js //project/me/zemn/app/room/client
+# gazelle:resolve javascript ../client/country-house-plan.js //project/me/zemn/app/room/client
+# gazelle:resolve javascript ../client/baked-local-lights.js //project/me/zemn/app/room/client
+# gazelle:resolve javascript ../client/study-fittings.js //project/me/zemn/app/room/client
+# gazelle:resolve javascript ../client/seasonal-gallery.js //project/me/zemn/app/room/client
+# gazelle:resolve javascript ../client/observatory.js //project/me/zemn/app/room/client
+# gazelle:resolve javascript ../client/offline-study.mjs //project/me/zemn/app/room/client:offline_study_mjs
+# gazelle:resolve javascript ../client/garden.js //project/me/zemn/app/room/client
+# gazelle:resolve javascript ../client/country-house.js //project/me/zemn/app/room/client
+# gazelle:resolve javascript ../client/orchard-specimen.js //project/me/zemn/app/room/client
+# gazelle:resolve javascript ../catalogue.server.js //project/me/zemn/app/room:catalogue
+# gazelle:resolve javascript ../client/estate-lanterns.js //project/me/zemn/app/room/client
+# gazelle:resolve javascript ../client/lightmap-codec.js //project/me/zemn/app/room/client
+# gazelle:resolve javascript ../client/luminous-sphere.js //project/me/zemn/app/room/client
+# gazelle:resolve javascript ../client/period-bulbs.js //project/me/zemn/app/room/client
+# gazelle:resolve javascript ../client/house-lighting.js //project/me/zemn/app/room/client
+# gazelle:resolve javascript ../client/room-dimensions.js //project/me/zemn/app/room/client
+# gazelle:resolve javascript ../client/scene-workshop.js //project/me/zemn/app/room/client
+
+load("//js:rules.bzl", "js_binary", "js_library", "js_test")
 load("//ts:rules.bzl", "ts_project")
 load("//ts/remix:public_assets.bzl", "hashed_public_assets")
+load(":surfaces.bzl", "cycles_transport", "surface_maps")
+
+exports_files(["bake-sphere.py"])
+
+js_binary(
+    name = "trace",
+    data = [
+        ":diffuse_mjs",
+        "//:node_modules/sharp",
+        "//:node_modules/three",
+        "//project/me/zemn/app/room:catalogue",
+        "//project/me/zemn/app/room/client",
+        "//project/me/zemn/app/room/client:offline_study_mjs",
+        "//project/me/zemn/app/room/lighting/baker:visibility_mjs",
+        "//project/me/zemn/app/room/lighting/trace",
+    ],
+    entry_point = "trace.mjs",
+    node_options = ["--max-old-space-size=12288"],
+)
+
+js_binary(
+    name = "paint_swatches",
+    data = [
+        "//:node_modules/esbuild",
+        "//:node_modules/puppeteer",
+        "//:node_modules/three",
+        "//project/me/zemn/app/room/client:animal-carpet.js",
+        "//project/me/zemn/app/room/client:bathroom-finishes.js",
+        "//project/me/zemn/app/room/client:chamber-paper.js",
+        "//project/me/zemn/app/room/client:contact-material.js",
+        "//project/me/zemn/app/room/client:country-house-plan.js",
+        "//project/me/zemn/app/room/client:curtain-motion.js",
+        "//project/me/zemn/app/room/client:curtains.js",
+        "//project/me/zemn/app/room/client:floral-carpets.js",
+        "//project/me/zemn/app/room/client:house-carpets.js",
+        "//project/me/zemn/app/room/client:house-medallion-rugs.js",
+        "//project/me/zemn/app/room/client:room-dimensions.js",
+        "//project/me/zemn/app/room/client:spring.js",
+        "//project/me/zemn/app/room/client:woven-rugs.js",
+        "//ts/bin/host/chromium",
+    ],
+    entry_point = "swatches.mjs",
+)
 
 genrule(
-    name = "bake",
+    name = "swatches",
+    outs = ["swatches.json"],
+    cmd = "BAZEL_BINDIR=$(BINDIR) $(execpath :paint_swatches) > $@",
+    tools = [":paint_swatches"],
+)
+
+filegroup(
+    name = "scene_inputs",
     srcs = [
+        ":swatches",
+        "//project/me/zemn/app/room:specimen_geometry",
+        "//project/me/zemn/app/room:transport_maps",
         "//project/me/zemn/assets/kenwood:kenwood_media_sources_jpg",
         "//project/me/zemn/assets/kenwood_snow:kenwood_snow_video_sources_jpg",
         "//project/me/zemn/assets/mist_on_the_hills:mist_on_the_hills_video_sources_jpg",
     ],
+)
+
+genrule(
+    name = "cycles_scene",
+    srcs = [":scene_inputs"],
+    outs = [
+        "light-sources.json",
+        "light-surfaces.bin",
+    ],
+    cmd = """
+        inputs=()
+        for input in $(locations :scene_inputs); do inputs+=("$$PWD/$$input"); done
+        BAZEL_BINDIR=$(BINDIR) $(execpath :trace) --cycles-scene "$$PWD/$(location light-sources.json)" "$$PWD/$(location light-surfaces.bin)" "$${inputs[@]}"
+    """,
+    tools = [":trace"],
+)
+
+cycles_transport(
+    name = "cycles_transport",
+    out = "light-groups.bin",
+    baker = "cycles-probes.py",
+    mesh = ":light-surfaces.bin",
+    metadata = ":light-sources.json",
+    scene = "cycles_scene.py",
+)
+
+py_test(
+    name = "bulb_transport_test",
+    srcs = ["bulb_transport_test.py"],
+    args = [
+        "$(location //bin/host/blender)",
+        "$(location cycles-surfaces.py)",
+    ],
+    data = [
+        "cycles-surfaces.py",
+        "cycles_scene.py",
+        "//bin/host/blender",
+    ],
+)
+
+py_test(
+    name = "cycles_probe_test",
+    srcs = ["cycles_probe_test.py"],
+    args = [
+        "$(location //bin/host/blender)",
+        "$(location cycles-probes.py)",
+        "$(location cycles-surfaces.py)",
+        "$(location cycles-receivers.py)",
+        "$(location receivers_test.py)",
+    ],
+    data = [
+        "cycles-probes.py",
+        "cycles-receivers.py",
+        "cycles-surfaces.py",
+        "cycles_scene.py",
+        "merge_receivers.py",
+        "receivers.py",
+        "receivers_test.py",
+        "survey.py",
+        "//bin/host/blender",
+    ],
+)
+
+genrule(
+    name = "diffuse_transport",
+    srcs = [
+        ":light-groups.bin",
+        ":scene_inputs",
+    ],
+    outs = ["diffuse-transport.bin"],
+    cmd = """
+        inputs=()
+        for input in $(locations :scene_inputs); do inputs+=("$$PWD/$$input"); done
+        BAZEL_BINDIR=$(BINDIR) $(execpath :trace) --cycles-return "$$PWD/$(location :light-groups.bin)" "$${inputs[@]}" > $@
+    """,
+    tools = [":trace"],
+)
+
+genrule(
+    name = "direct_visibility",
+    srcs = [":scene_inputs"],
+    outs = ["direct-visibility.bin"],
+    cmd = """
+        inputs=()
+        for input in $(locations :scene_inputs); do inputs+=("$$PWD/$$input"); done
+        BAZEL_BINDIR=$(BINDIR) $(execpath :trace) --direct "$${inputs[@]}" > $@
+    """,
+    tools = [":trace"],
+)
+
+genrule(
+    name = "bake",
+    srcs = [
+        ":direct_visibility",
+        ":diffuse_transport",
+    ],
     outs = ["fixture-depth.bin"],
     cmd = """
-        posters=()
-        for poster in $(SRCS); do posters+=("$$PWD/$$poster"); done
-        BAZEL_BINDIR=$(BINDIR) $(execpath //project/me/zemn/app/room/lighting/trace:generate) "$${posters[@]}" > $@
+        BAZEL_BINDIR=$(BINDIR) $(execpath :trace) --compress "$$PWD/$(location :direct_visibility)" "$$PWD/$(location :diffuse_transport)" > $@
     """,
-    tools = ["//project/me/zemn/app/room/lighting/trace:generate"],
+    tools = [":trace"],
+)
+
+genrule(
+    name = "entry_bake",
+    srcs = [
+        ":fixture-depth.bin",
+        ":light-sources.json",
+    ],
+    outs = ["study-lighting.protobuf"],
+    cmd = """
+        set -eo pipefail
+        BAZEL_BINDIR=$(BINDIR) $(execpath :trace) --entry "$$PWD/$(location :fixture-depth.bin)" "$$PWD/$(location :light-sources.json)" > "$@.bin"
+        $(execpath //project/me/zemn/app/room/tools:bake_message) "$@.bin" > "$@"
+    """,
+    tools = [
+        ":trace",
+        "//project/me/zemn/app/room/tools:bake_message",
+    ],
 )
 
 genrule(
     name = "bake_message",
     srcs = [":fixture-depth.bin"],
-    outs = ["fixture-depth.protobuf"],
-    cmd = "$(execpath //project/me/zemn/app/room/tools:bake_message) $< > $@",
+    outs = [
+        "fixture-depth-a.protobuf",
+        "fixture-depth-b.protobuf",
+        "fixture-depth-c.protobuf",
+        "fixture-depth-d.protobuf",
+        "fixture-depth-e.protobuf",
+        "fixture-depth-f.protobuf",
+        "fixture-depth-g.protobuf",
+        "fixture-depth-h.protobuf",
+    ],
+    cmd = "$(execpath //project/me/zemn/app/room/tools:bake_message) $< $(OUTS)",
     tools = ["//project/me/zemn/app/room/tools:bake_message"],
 )
 
 hashed_public_assets(
     name = "fixture_visibility",
     outs = ["assets.ts"],
-    assets = {":fixture-depth.protobuf": "fixtureDepth"},
+    assets = {
+        ":fixture-depth-a.protobuf": "fixtureDepthA",
+        ":fixture-depth-b.protobuf": "fixtureDepthB",
+        ":fixture-depth-c.protobuf": "fixtureDepthC",
+        ":fixture-depth-d.protobuf": "fixtureDepthD",
+        ":fixture-depth-e.protobuf": "fixtureDepthE",
+        ":fixture-depth-f.protobuf": "fixtureDepthF",
+        ":fixture-depth-g.protobuf": "fixtureDepthG",
+        ":fixture-depth-h.protobuf": "fixtureDepthH",
+        ":study-lighting.protobuf": "studyLighting",
+    },
     public_dir = "sha256",
+)
+
+py_binary(
+    name = "merge_receivers",
+    srcs = ["merge_receivers.py"],
+)
+
+surface_maps(
+    name = "receiver_maps_generated",
+    baker = "cycles-receivers.py",
+    merger = ":merge_receivers",
+    mesh = ":light-surfaces.bin",
+    metadata = ":light-sources.json",
+    receivers = "receivers.py",
+    scene = "cycles_scene.py",
+    survey = "survey.py",
+)
+
+surface_maps(
+    name = "surface_maps_generated",
+    baker = "cycles-surfaces.py",
+    mesh = ":light-surfaces.bin",
+    metadata = ":light-sources.json",
+    scene = "cycles_scene.py",
 )
 
 ts_project(
     name = "lighting",
-    srcs = [":fixture_visibility_generated"],
+    srcs = [
+        ":fixture_visibility_generated",
+        ":receiver_maps_generated",
+        ":surface_maps_generated",
+    ],
     visibility = ["//project/me/zemn/app/room:__pkg__"],
 )
 
 js_test(
     name = "depth_test",
     data = [
+        ":diffuse_mjs",
         ":fixture-depth.bin",
-        "//project/me/zemn/app/room/lighting/trace",
+        ":study-lighting.protobuf",
+        "//:node_modules/three",
+        "//project/me/zemn/app/room/client",
+        "//project/me/zemn/app/room/lighting/baker:visibility_mjs",
     ],
-    entry_point = "//project/me/zemn/app/room/lighting/trace:check-depth.js",
+    entry_point = "depth_test.mjs",
 )
 
 bazel_lint(
     name = "bazel_lint",
-    srcs = ["BUILD.bazel"],
+    srcs = [
+        "BUILD.bazel",
+        "surfaces.bzl",
+    ],
+)
+
+js_library(
+    name = "depth_test_mjs",
+    srcs = ["depth_test.mjs"],
+    deps = [
+        "//:node_modules/three",
+        "//project/me/zemn/app/room/client",
+        "//project/me/zemn/app/room/lighting:diffuse_mjs",
+        "//project/me/zemn/app/room/lighting/baker:visibility_mjs",
+    ],
+)
+
+js_library(
+    name = "trace_mjs",
+    srcs = ["trace.mjs"],
+    deps = [
+        "//:node_modules/sharp",
+        "//:node_modules/three",
+        "//project/me/zemn/app/room:catalogue",
+        "//project/me/zemn/app/room/client",
+        "//project/me/zemn/app/room/client:offline_study_mjs",
+        "//project/me/zemn/app/room/lighting:diffuse_mjs",
+        "//project/me/zemn/app/room/lighting/baker:visibility_mjs",
+        "//project/me/zemn/app/room/lighting/trace",
+    ],
+)
+
+js_library(
+    name = "diffuse_mjs",
+    srcs = ["diffuse.mjs"],
+    deps = [
+        "//:node_modules/three",
+        "//project/me/zemn/app/room/client",
+    ],
+)
+
+# Exercise device selection and kernel compilation in the same sandbox as the bake.
+genrule(
+    name = "cycles_device_check",
+    testonly = True,
+    srcs = [
+        "cycles_device_check.py",
+        "cycles_scene.py",
+    ],
+    outs = ["cycles-device.txt"],
+    cmd = "$(execpath //bin/host/blender) -b --factory-startup --python-exit-code 1 --python $(location cycles_device_check.py) -- $@",
+    tags = ["manual"],
+    tools = ["//bin/host/blender"],
 )

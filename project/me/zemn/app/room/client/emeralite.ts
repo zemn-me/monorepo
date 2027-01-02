@@ -156,6 +156,12 @@ export function buildEmeralite(w: SceneWorkshop, targets: T.Object3D[], x: numbe
 	const socket = part(new T.CylinderGeometry(0.014, 0.014, 0.035, 24), brass, -0.077, 0.273, 0.044);
 	socket.rotation.z = Math.PI / 2;
 	const bulb = w.mat(0xffe9c7, { emissive: 0xffce91 });
+	green.userData.lampHousing=true;
+	green.userData.optics='green';
+	opal.userData.lampHousing=true;
+	opal.userData.optics='opal';
+	bulb.userData.lampHousing=true;
+	bulb.userData.optics='emitter';
 	const envelope = part(w.sphere, bulb, -0.016, 0.273, 0.044);
 	envelope.scale.set(0.050, 0.019, 0.019);
 	const chain = new T.Group();

@@ -3,6 +3,43 @@ import { readFile } from 'node:fs/promises';
 import { Readable } from 'node:stream';
 import { createRequestHandler } from 'react-router';
 
+// Only apply to files in the static build manifest. HTML, route data and
+// arbitrary paths (including missing hashes) keep their usual cache policy.
+export function contentAddressedAsset(pathname, isPublic) {
+	return /^\/sha256\/[0-9a-f]{64}\.[a-zA-Z0-9]+$/.test(pathname) ||
+		!isPublic && /^\/assets\/[\w.-]+-[a-zA-Z0-9_-]{8}\.(?:js|css)$/.test(pathname);
+}
+
+// For immutable assets only. Tiny receiver pages stay on the normal
+// streaming path so a build does not create another file per surface.
+export function precompressAsset(pathname, size) {
+	return pathname.endsWith('.js') ? size >= 65536 :
+		/\.(bin|protobuf)$/.test(pathname) && size >= 1024 * 1024;
+}
+
+// Only negotiate complete static responses. Range requests continue to
+// address the original file. Explicit exclusions override the wildcard.
+export function assetEncoding(header = '') {
+	const weights = new Map();
+	for (const item of header.toLowerCase().split(',')) {
+		const [name, parameter] = item.trim().split(/\s*;\s*/);
+		const weight = parameter === undefined ? 1 :
+			Number(parameter.match(/^q=(0(?:\.\d{0,3})?|1(?:\.0{0,3})?)$/)?.[1] ?? 0);
+		weights.set(name, weight);
+	}
+	const wildcard = weights.get('*');
+	let best = null, max = 0;
+	for (const name of ['br', 'gzip', 'identity']) {
+		const implicit = name === 'identity' ? Number(wildcard !== 0) : wildcard ?? 0;
+		const weight = weights.get(name) ?? implicit;
+		if (weight > max) {
+			best = name;
+			max = weight;
+		}
+	}
+	return best;
+}
+
 export const publicCache =
 	'public, max-age=0, s-maxage=300, stale-while-revalidate=86400';
 const privateCache = 'private, no-store';

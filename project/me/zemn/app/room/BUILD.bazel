@@ -1,3 +1,8 @@
+# gazelle:resolve typescript ./architecture/assets.js //project/me/zemn/app/room/architecture
+# gazelle:resolve typescript ./lighting/receivers.js //project/me/zemn/app/room/lighting
+# gazelle:resolve typescript ./lighting/surfaces.js //project/me/zemn/app/room/lighting
+# gazelle:resolve typescript ./lighting/assets.js //project/me/zemn/app/room/lighting
+
 load("//bzl:rules.bzl", "bazel_lint")
 load("//css/module:rules.bzl", "css_module")
 load("//image:transcode.bzl", "transcode_img")
@@ -5,7 +10,6 @@ load("//md:rules.bzl", "md_files")
 load("//ts:rules.bzl", "ts_project")
 load("//ts/remix:public_assets.bzl", "hashed_public_assets")
 
-# gazelle:resolve typescript ./lighting/assets.js //project/me/zemn/app/room/lighting
 # gazelle:resolve typescript ./assets.js //project/me/zemn/app/room:asset_urls
 
 SURFACES = [
@@ -41,12 +45,21 @@ MATERIAL_MAPS = {
     "generated/weathered-shed-wood.avif": "shedWood",
 }
 
+# A small first mip for entry. Full maps retain their original encoding.
+MATERIAL_ENTRIES = {
+    file.replace(".avif", "-entry.avif"): name + "Entry"
+    for file, name in MATERIAL_MAPS.items()
+}
+
 genrule(
     name = "material_maps",
-    outs = MATERIAL_MAPS.keys(),
+    outs = MATERIAL_MAPS.keys() + MATERIAL_ENTRIES.keys(),
     cmd = 'BAZEL_BINDIR=$(BINDIR) $(execpath //project/me/zemn/app/room/tools:material_maps) "$$PWD/$(RULEDIR)/generated"',
     tools = ["//project/me/zemn/app/room/tools:material_maps"],
-    visibility = ["//project/me/zemn/app/room/tools/testing:__pkg__"],
+    visibility = [
+        "//project/me/zemn/app/room/lighting:__pkg__",
+        "//project/me/zemn/app/room/tools/testing:__pkg__",
+    ],
 )
 
 genrule(
@@ -108,6 +121,25 @@ MODEL_MAPS = {
     for model, (source, maps) in MODEL_MAPS.items()
 ]
 
+filegroup(
+    name = "transport_maps",
+    srcs = [
+        ":albedos",
+        ":woodland_sprays",
+    ] + [
+        path
+        for path in MATERIAL_MAPS
+        if "-normal" not in path and "hide-" not in path
+    ] + [name + ".webp" for maps in MODEL_MAPS.values() for name in maps[1]],
+    visibility = ["//project/me/zemn/app/room/lighting:__pkg__"],
+)
+
+filegroup(
+    name = "specimen_geometry",
+    srcs = [model + ".glb" for model in MODEL_MAPS],
+    visibility = ["//project/me/zemn/app/room/lighting:__pkg__"],
+)
+
 transcode_img(
     name = "lunar_albedo",
     src = "@lroc_moon//file",
@@ -126,7 +158,7 @@ transcode_img(
 hashed_public_assets(
     name = "content_addressed",
     outs = ["assets.ts"],
-    assets = MATERIAL_MAPS | {
+    assets = MATERIAL_MAPS | MATERIAL_ENTRIES | {
         "//project/me/zemn/app/room/terrain:farway-fieldwork.webp": "farwayFieldwork",
         "//project/me/zemn/app/room/terrain:farway-haycut.webp": "farwayHaycut",
         "//project/me/zemn/app/room/terrain:farway-spring.avif": "farwayFields",
@@ -161,18 +193,36 @@ ts_project(
 )
 
 ts_project(
+    name = "catalogue",
+    srcs = [
+        "catalogue.server.ts",
+        "manuscript.server.ts",
+    ],
+    visibility = ["//project/me/zemn/app/room/lighting:__pkg__"],
+    deps = [
+        "//:node_modules/@types/react",
+        "//:node_modules/@types/react-dom",
+        "//:node_modules/parse5",
+        "//:node_modules/react",
+        "//:node_modules/react-dom",
+        "//project/me/zemn/app/room/client",
+        "//project/me/zemn/bio",
+        "//ts/react/lang",
+    ],
+)
+
+ts_project(
     name = "room",
     srcs = [
         "Room.tsx",
-        "catalogue.server.ts",
         "catalogue-resource.ts",
-        "manuscript.server.ts",
         "page.tsx",
     ],
     assets = ["style.module.css"],
     visibility = ["//:__subpackages__"],
     deps = [
         ":asset_urls",
+        ":catalogue",
         ":style_module_css",
         "//:node_modules/@tanstack/react-query",
         "//:node_modules/@types/node",
@@ -183,6 +233,7 @@ ts_project(
         "//:node_modules/react-dom",
         "//:node_modules/react-router",
         "//project/me/zemn/app/availability",
+        "//project/me/zemn/app/room/architecture",
         "//project/me/zemn/app/room/client",
         "//project/me/zemn/app/room/lighting",
         "//project/me/zemn/bio",

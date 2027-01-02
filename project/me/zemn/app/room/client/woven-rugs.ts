@@ -1,4 +1,4 @@
-type Loom = CanvasRenderingContext2D;
+type Loom = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 
 function rosette(c: Loom, x: number, y: number, r: number, petals: string) {
 	c.save();
@@ -321,4 +321,13 @@ export function weave(c: Loom, w: number, h: number, flat: boolean) {
 				cloth.data[offset + k] = cloth.data[offset + k]! * gain;
 		}
 	c.putImageData(cloth, 0, 0);
+}
+
+export const studyPatterns = {domeRug:domeMedallion,flatweave:oaxacanFlatweave,hearthRug:hearthCartouches};
+export type StudyRug = {pattern:keyof typeof studyPatterns, width:number, height:number, warp:number, weft:number};
+
+export function paintStudyRug(c:Loom,{pattern,width,height,warp,weft}:StudyRug) {
+	c.scale(width/warp,height/weft);
+	studyPatterns[pattern](c,warp,weft);
+	weave(c,warp,weft,pattern==='flatweave');
 }

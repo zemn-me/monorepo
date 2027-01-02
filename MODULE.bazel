@@ -333,10 +333,12 @@ npm.npm_translate_lock(
     patch_args = {
         "@pulumi/pulumi": ["-p0"],
         "openapi-typescript@7.13.0": ["-p0"],
+        "three@0.188.0": ["-p0"],
     },
     patches = {
         "@pulumi/pulumi": ["//bzl:pulumi_typescript5.patch"],
         "openapi-typescript@7.13.0": ["//bzl:openapi_typescript_ts5_peer.patch"],
+        "three@0.188.0": ["//bzl:three_light_uniforms.patch"],
     },
     pnpm_lock = "//:pnpm-lock.yaml",
     verify_node_modules_ignored = "//:.bazelignore",

@@ -1,38 +1,126 @@
 import * as T from 'three';
 
+// Only transport parameters shared by many faces belong in a shader slot.
+// Linear RGB, including the per-instance dye, stays in the triangle stream.
+export function finishProfile(part,m) {
+	const d=m.userData;
+	if(part.isReflector) return {kind:'mirror',metalness:1,roughness:.012};
+	if(d.optics || d.leadedPane || d.reflectingPane || m.transmission>0 ||
+		d.emitsLight || part.userData.emitsLight || d.lampHousing || part.userData.lampHousing) return;
+	const known=m.isMeshStandardMaterial || m.isMeshLambertMaterial || m.isMeshBasicMaterial || m.isMeshPhongMaterial;
+	const contact=d.contactMaterial==='drapery' ? 'fabric' : d.contactMaterial;
+	const kind=d.finish ?? (d.orchardLeaf || part.userData.orchardPart==='leaves' ? 'foliage' :
+		m.metalness>0 ? 'metal' : m.sheen>0 ? 'fabric' :
+		m.map?.userData.finish ?? contact ?? (known?'diffuse':undefined));
+	if(!['mirror','wood','metal','fabric','ceramic','plaster','stone','foliage','leather','paper','diffuse','solid','atmosphere','glass'].includes(kind))
+		throw Error('Missing Cycles finish: '+[part.name,m.name,m.type,kind].join(' '));
+	const roughness=m.roughness ?? (kind==='wood'?.48:.85);
+	return {kind,roughness,metalness:m.metalness || (kind==='metal'?.74:0),
+		coat:m.clearcoat || (kind==='wood'?.34:kind==='ceramic'?.65:0),
+		coatRoughness:m.clearcoat ? m.clearcoatRoughness : roughness*.7,
+		sheen:m.sheen || (kind==='fabric'?.32:0),sheenRoughness:m.sheen ? m.sheenRoughness : .8};
+}
+
+export function linearMean(data,cutoff=0,srgb=true) {
+	const linear=Array.from({length:256},(_,i)=>srgb ? new T.Color(i/255,0,0).convertSRGBToLinear().r : i/255);
+	const sum=[0,0,0];
+	let weight=0;
+	for(let i=0;i<data.length;i+=4) {
+		const a=data[i+3]/255;
+		if(a<cutoff) continue;
+		for(let j=0;j<3;j++) sum[j]+=linear[data[i+j]]*a;
+		weight+=a;
+	}
+	if(!weight) throw Error('Empty transport texture');
+	return sum.map(x=>x/weight);
+}
+
 // Sources, optional six-coordinate bounds, and the grid use the same axes.
-export function fixtureTracer({scene, toGrid=p=>p, exclude=()=>false, excludeMaterial=()=>false}) {
+// Iterate draw calls independently of the renderer's shadow map flags. Keep
+// the Cycles export streaming: it does not need a second in-memory BVH.
+export function* visibleTriangles({scene, toGrid=p=>p, exclude=()=>false, excludeMaterial=()=>false, reflectance}) {
 	scene.updateMatrixWorld(true);
-	const triangles = [];
 	const matrix = new T.Matrix4();
-	function collect(part) {
-		if (!part.visible || exclude(part)) return;
-		if (part.isMesh && !Array.isArray(part.material) && !part.material.transparent &&
-			part.material.visible && !excludeMaterial(part.material)) {
+	function* collect(part, selected=false) {
+		if ((!selected && !part.visible) || exclude(part)) return;
+		if (part.isMesh) {
 			const g = part.geometry, pos = g.attributes.position;
-			for (let i = 0; i < (part.isInstancedMesh ? part.count : 1); i++) {
-				matrix.identity();
-				if (part.isInstancedMesh) part.getMatrixAt(i, matrix);
-				matrix.premultiply(part.matrixWorld);
-				const verts = Array.from({length:pos.count}, (_, k) => {
-					const p = new T.Vector3().fromBufferAttribute(pos,k).applyMatrix4(matrix);
-					return toGrid(p);
-				});
-				for (let k=0; k<(g.index?.count ?? pos.count); k+=3) {
-					const points = [0,1,2].map(j => verts[g.index ? g.index.getX(k+j) : k+j]);
-					const tri = new T.Triangle(...points);
-					if (tri.getArea() < 0.0001) continue;
-					const colour = part.material.color;
-					tri.albedo = colour ? Math.min(0.8,0.2126*colour.r+0.7152*colour.g+0.0722*colour.b) : 0.45;
-					tri.bounds = new T.Box3().setFromPoints(points);
-					tri.centre = tri.bounds.getCenter(new T.Vector3());
-					triangles.push(tri);
+			const groups=Array.isArray(part.material) ? g.groups.map(group=>({...group,material:part.material[group.materialIndex]})) :
+				[{start:0,count:g.index?.count ?? pos.count,material:part.material}];
+			for(const {start,count,material} of groups) {
+				if(!material?.visible || !material.colorWrite || (material.transparent && material.opacity<=0) || excludeMaterial(material)) continue;
+				const base=reflectance?.(part,material) ?? material.color ?? new T.Color(.45,.45,.45);
+				const colours=material.vertexColors && g.attributes.color;
+				for (let i = 0; i < (part.isInstancedMesh ? part.count : 1); i++) {
+					matrix.identity();
+					if (part.isInstancedMesh) part.getMatrixAt(i, matrix);
+					matrix.premultiply(part.matrixWorld);
+					const colour=base.clone();
+					if(part.isInstancedMesh && part.instanceColor) {
+						const tint=new T.Color();
+						part.getColorAt(i,tint);
+						colour.multiply(tint);
+					}
+					const reflected=matrix.determinant()<0;
+					const albedo=Math.min(1,.2126*colour.r+.7152*colour.g+.0722*colour.b);
+					const verts = Array.from({length:pos.count}, (_, k) => {
+						const p = part.getVertexPosition(k,new T.Vector3()).applyMatrix4(matrix);
+						return toGrid(p);
+					});
+					for (let k=Math.max(start,g.drawRange.start); k+2<Math.min(start+count,g.drawRange.start+g.drawRange.count,g.index?.count ?? pos.count); k+=3) {
+						const ids=[0,1,2].map(j=>g.index ? g.index.getX(k+j) : k+j);
+						const points=ids.map(id=>verts[id]);
+						const tri = new T.Triangle(...points);
+						if (tri.getArea() === 0) continue;
+						tri.albedo = albedo;
+						tri.colour = colour;
+						if(colours) {
+							const average=new T.Color(0,0,0),v=new T.Color();
+							for(const id of ids) average.add(v.fromBufferAttribute(colours,id));
+							tri.colour=average.multiplyScalar(1/3).multiply(colour);
+							tri.albedo=Math.min(1,.2126*tri.colour.r+.7152*tri.colour.g+.0722*tri.colour.b);
+						}
+						yield {tri,part,material,instance:i,reflected,ids};
+					}
 				}
 			}
 		}
-		for (const child of part.children) collect(child);
+		// A camera has not visited this scene. Its initial visibility often
+		// selects the distant proxy. Bake just the finest representation.
+		for (const child of part.children) {
+			const level=part.isLOD ? part.levels.findIndex(l=>l.object===child) : -1;
+			if(level<=0) yield* collect(child,level===0);
+		}
 	}
-	collect(scene);
+	yield* collect(scene);
+}
+
+// Keep the occlusion BVH binary. Cycles receives the actual optical model
+// independently, including the glazing that is invisible to this BVH.
+export function transportMaterial(material) {
+	const data=material.userData;
+	const kind=data.optics ?? (data.leadedPane || data.reflectingPane || material.transmission>0 ? 'glass' : undefined);
+	if(!kind || kind==='emitter') return;
+	if(kind==="water") return {kind,ior:1.333,roughness:material.roughness ?? .04};
+	return {kind,ior:material.ior ?? 1.52, ...data.reed};
+}
+
+export function transportOpacity(part, material) {
+	if(material.userData.finish==='atmosphere' || part.userData.emitsLight || part.userData.lampHousing || material.userData.lampHousing ||
+		material.userData.leadedPane || material.userData.reflectingPane || material.userData.optics || material.userData.emitsLight) return 0;
+	if(material.transmission>0) return 1-material.transmission;
+	if(material.transparent) return material.opacity<1 ? material.opacity : material.depthWrite ? 1 : 0;
+	return 1;
+}
+
+export function fixtureTracer(options) {
+	const triangles = [];
+	for(const {tri,part,material} of visibleTriangles(options)) {
+		if(transportOpacity(part,material)<1) continue;
+		tri.bounds = new T.Box3().setFromPoints([tri.a,tri.b,tri.c]);
+		tri.centre = tri.bounds.getCenter(new T.Vector3());
+		triangles.push(tri);
+	}
 
 	// A median-split BVH prunes rays outside the bounds of each triangle group.
 	function tree(items) {
@@ -47,14 +135,19 @@ export function fixtureTracer({scene, toGrid=p=>p, exclude=()=>false, excludeMat
 	}
 	const root = tree(triangles);
 	const ray = new T.Ray(), hit = new T.Vector3();
+	let blocker;
+	const lastBlocker=new Map();
+	function obscures(triangle,rangeSquared) {
+		if(!ray.intersectTriangle(triangle.a,triangle.b,triangle.c,false,hit)) return false;
+		const d=hit.distanceToSquared(ray.origin);
+		return d>0.000001 && d<rangeSquared;
+	}
 	function blocked(node, rangeSquared) {
 		if (!node.bounds.containsPoint(ray.origin) &&
 			(!ray.intersectBox(node.bounds,hit) || hit.distanceToSquared(ray.origin)>=rangeSquared)) return false;
 		if (!node.items) return blocked(node.left,rangeSquared) || blocked(node.right,rangeSquared);
 		for (const tri of node.items) {
-			if (!ray.intersectTriangle(tri.a,tri.b,tri.c,false,hit)) continue;
-			const d=hit.distanceToSquared(ray.origin);
-			if(d>0.000001 && d<rangeSquared) return true;
+			if(obscures(tri,rangeSquared)) {blocker=tri;return true;}
 		}
 		return false;
 	}
@@ -81,42 +174,15 @@ export function fixtureTracer({scene, toGrid=p=>p, exclude=()=>false, excludeMat
 		if (normal.dot(direction)>0) normal.negate();
 		return {point:origin.clone().addScaledVector(direction,Math.sqrt(nearest)),normal,albedo:surface.albedo};
 	}
-	return {ray, blocked:distance=>blocked(root,distance), surface};
-}
-
-export function bakeFixtureVisibility(options) {
-	const {grid:g,sources,bits=sources.map((_,i)=>i),spans=[]}=options;
-	const {ray,blocked}=options.tracer ?? fixtureTracer(options);
-	const headers=g.columns*g.levels*g.rows, bricks=new Map();
-	if(Math.max(...bits)>=23) throw new Error('A chamber exceeds the 23 bits available per receiver');
-	const cellOrigin=[g.west,g.bottom,g.south], dimensions=[4*g.columns,4*g.levels,4*g.rows];
-	for(const [i,source] of sources.entries()) {
-		ray.origin.fromArray(source);
-		const limit=spans[i] ?? [...source.map(x=>x-7.2),...source.map(x=>x+7.2)];
-		const lo=cellOrigin.map((v,k)=>Math.max(0,Math.ceil((limit[k]-v)*g.scale-0.5)));
-		const hi=cellOrigin.map((v,k)=>Math.min(dimensions[k],Math.ceil((limit[k+3]-v)*g.scale-0.5)));
-		const bit=1<<bits[i];
-		for(let z=lo[2];z<hi[2];z++) for(let y=lo[1];y<hi[1];y++) for(let x=lo[0];x<hi[0];x++){
-			ray.direction.set(g.west+(x+0.5)/g.scale-source[0],g.bottom+(y+0.5)/g.scale-source[1],g.south+(z+0.5)/g.scale-source[2]);
-			const d=ray.direction.lengthSq();
-			if(d<0.0001 || (!spans[i] && d>7.2**2)) continue;
-			ray.direction.divideScalar(Math.sqrt(d));
-			if(!blocked(d)) continue;
-			const index=(x>>2)+g.columns*((y>>2)+g.levels*(z>>2));
-			let brick=bricks.get(index);
-			if(!brick) bricks.set(index,brick=new Uint32Array(64));
-			brick[(x&3)+4*(y&3)+16*(z&3)]|=bit;
-		}
-	}
-	// Uniform bricks need one texel. Deduplicate mixed bricks around repeated
-	// walls and pad the last row so the result uploads directly as a texture.
-	const table=new Int32Array(headers),details=[],patterns=new Map();
-	for(const [index,brick] of bricks) {
-		if(brick.every(v=>v===brick[0])) {table[index]=brick[0]; continue;}
-		const key=Buffer.from(brick.buffer).toString('base64');
-		let addr=patterns.get(key);
-		if(addr===undefined){addr=headers+64*details.length;patterns.set(key,addr);details.push(brick);}
-		table[index]=-addr;
-	}
-	return Buffer.concat([Buffer.from(table.buffer),...details.map(tile=>Buffer.from(tile.buffer))]);
+	return {ray, surface, *surfaces() {
+		for(const triangle of triangles) yield triangle;
+	}, blocked(distance,source) {
+		// Adjacent shadow rays often meet the same wall. Re-test the actual
+		// triangle on the current segment before walking the BVH again.
+		const cached=lastBlocker.get(source);
+		if(cached && obscures(cached,distance)) return true;
+		if(!blocked(root,distance)) return false;
+		lastBlocker.set(source,blocker);
+		return true;
+	}};
 }

@@ -85,6 +85,8 @@ export function batchRigidParts(parent: T.Object3D, mergeUnique = true) {
 			mesh.renderOrder = first.renderOrder;
 			mesh.castShadow = first.castShadow;
 			mesh.receiveShadow = first.receiveShadow;
+			mesh.updateMatrix();
+			mesh.matrixAutoUpdate=false;
 			parent.remove(...originals);
 			parent.add(mesh);
 		}
@@ -98,5 +100,96 @@ export function batchRigidParts(parent: T.Object3D, mergeUnique = true) {
 		if (!mergeUnique || unique.length < 2) continue;
 		const joined = joinPlacedGeometry(unique);
 		if (joined) replace(unique,new T.Mesh(joined,material));
+	}
+}
+
+// Three recomposes rigid fittings at every draw, including every reflection
+// face. Track local poses and the installed parent transform independently:
+// a world-position query may already have updated a moving ancestor.
+export function retainRoomTransforms(root: T.Object3D) {
+	root.traverse(part => {
+		// Invisible groups still incur a recursive world-matrix traversal in
+		// Three. Keep explicit world-space queries live and propagate any
+		// missed parent changes before the first visible frame.
+		if (part instanceof T.Group && part.children.length && part.updateMatrixWorld === T.Object3D.prototype.updateMatrixWorld) {
+			let initialized=false, deferred=false;
+			part.updateMatrixWorld=function(force) {
+				if(initialized && !this.visible) {
+					this.matrixWorldNeedsUpdate=true;
+					deferred=true;
+					return;
+				}
+				T.Object3D.prototype.updateMatrixWorld.call(this,force || deferred);
+				initialized=true;
+				deferred=false;
+			};
+		}
+		if (!part.matrixAutoUpdate || part.updateMatrix !== T.Object3D.prototype.updateMatrix) return;
+		const position = part.position.clone(), rotation = part.quaternion.clone(), scale = part.scale.clone();
+		// World-space queries may consume a pending local change before the
+		// scene traverses its children. Carry that change to the next traversal.
+		const updateWorld=part.updateWorldMatrix as (parents:boolean,children:boolean,force?:boolean)=>boolean;
+		part.updateWorldMatrix=function(parents,children,force) {
+			const changed=updateWorld.call(this,parents,children,force);
+			if(changed && !children && this.children.length) this.matrixWorldNeedsUpdate=true;
+			return changed;
+		};
+		let parent: T.Object3D | null = null;
+		let hadPivot=!!part.pivot;
+		part.updateMatrix();
+		const local = part.matrix.clone();
+		part.updateMatrix = function () {
+			if (this.pivot || hadPivot || !position.equals(this.position) || !rotation.equals(this.quaternion) ||
+				!scale.equals(this.scale) || !local.equals(this.matrix)) {
+				T.Object3D.prototype.updateMatrix.call(this);
+				position.copy(this.position);
+				rotation.copy(this.quaternion);
+				scale.copy(this.scale);
+				local.copy(this.matrix);
+				hadPivot=!!this.pivot;
+			}
+			if (parent !== this.parent) {
+				parent = this.parent;
+				this.matrixWorldNeedsUpdate = true;
+			}
+		};
+	});
+}
+
+// Exterior bays share axes with the shell. Keep the original geometry and
+// instance transforms while submitting repeated masonry and joinery together.
+export function joinRigidBays(parent:T.Group, bays:Iterable<T.Group>) {
+	const groups=new Map<string,T.InstancedMesh[]>();
+	for(const bay of bays) for(const mesh of bay.children) {
+		if(!(mesh instanceof T.InstancedMesh) || mesh.instanceColor || mesh.morphTexture ||
+			mesh.name || mesh.children.length || !mesh.visible || Object.keys(mesh.userData).length ||
+			Array.isArray(mesh.material) || mesh.material.transparent) continue;
+		mesh.computeBoundingSphere();
+		const centre=mesh.boundingSphere!.center;
+		const key=[mesh.geometry.id,mesh.material.id,mesh.castShadow,mesh.receiveShadow,mesh.layers.mask,
+			mesh.renderOrder,Math.floor(centre.x/22),Math.floor(centre.z/22),Math.floor(centre.y/5)].join('/');
+		const bin=groups.get(key);
+		if(bin) bin.push(mesh);
+		else groups.set(key,[mesh]);
+	}
+	const matrix=new T.Matrix4();
+	for(const meshes of groups.values()) {
+		if(meshes.length<2) continue;
+		const first=meshes[0]!;
+		const joined=new T.InstancedMesh(first.geometry,first.material,meshes.reduce((n,m)=>n+m.count,0));
+		joined.castShadow=first.castShadow;
+		joined.receiveShadow=first.receiveShadow;
+		joined.layers.mask=first.layers.mask;
+		joined.renderOrder=first.renderOrder;
+		let next=0;
+		for(const mesh of meshes) {
+			mesh.updateMatrix();
+			for(let i=0;i<mesh.count;i++) {
+				mesh.getMatrixAt(i,matrix);
+				joined.setMatrixAt(next++,matrix.premultiply(mesh.matrix));
+			}
+			mesh.removeFromParent();
+		}
+		parent.add(joined);
 	}
 }

@@ -1,3 +1,4 @@
+import { electricFittings } from './period-bulbs.js';
 import { shell } from './room-dimensions.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
@@ -7,8 +8,7 @@ export const floorLampBase = { x: shell.east + 0.57, z: 0.94, halfX: 0.19, halfZ
 
 export function buildFloorLamp(
 	workshop: SceneWorkshop,
-	targets: T.Object3D[],
-	electric: number
+	targets: T.Object3D[]
 ) {
 	const { scene, brass, black, mat, mesh } = workshop;
 	const { x, z } = floorLampBase;
@@ -73,6 +73,8 @@ export function buildFloorLamp(
 		emissive: 0xffca85,
 		emissiveIntensity: 0.48,
 	});
+	opal.userData.lampHousing=true;
+	opal.userData.optics='opal';
 	const contour = [
 		[0.031, -0.032],
 		[0.048, -0.048],
@@ -113,6 +115,7 @@ export function buildFloorLamp(
 	pins.position.y = -0.0075;
 	bulb.add(pins);
 	const glass = mat(0xf8f2e7, {transparent:true, opacity:0.13, roughness:0.13, depthWrite:false});
+	glass.userData.optics = 'glass';
 	const envelope = new T.Mesh(new T.LatheGeometry([
 		[0,-0.080],[0.0016,-0.079],[0.0028,-0.076],[0.009,-0.075],
 		[0.017,-0.072],[0.0235,-0.066],[0.027,-0.059],[0.0275,-0.053],
@@ -128,6 +131,8 @@ export function buildFloorLamp(
 		return new T.Vector3((2*t-1)*halfSpan,coilCentre + coilRadius*Math.cos(angle),coilRadius*Math.sin(angle));
 	});
 	const tungsten = mat(0x38312a,{roughness:0.64,emissive:0xffb45c});
+	tungsten.userData.lampHousing=true;
+	tungsten.userData.optics='emitter';
 	const coil = new T.Mesh(new T.TubeGeometry(new T.CatmullRomCurve3(coilPoints),84,0.00042,5,false),tungsten);
 	coil.name = 'Reading bulb filament';
 	bulb.add(coil);
@@ -139,7 +144,7 @@ export function buildFloorLamp(
 		bulb.add(new T.Mesh(new T.TubeGeometry(lead,10,0.00048,5,false),black));
 	}
 	bulb.traverse(part => { if (part instanceof T.Mesh) part.userData.castsShadow = false; });
-	const lamp = new T.SpotLight(0xffcf9d, electric * 0.74, 4, 1.03, 0.88, 2);
+	const lamp = new T.SpotLight(0xffcf9d, electricFittings.floor.intensity, 4, 1.03, 0.88, 2);
 	lamp.name = 'Sofa floor lamp';
 	lamp.castShadow = true;
 	lamp.shadow.mapSize.set(512, 512);
@@ -147,7 +152,7 @@ export function buildFloorLamp(
 	lamp.shadow.normalBias = 0.001;
 	lamp.position.copy(socket).addScaledVector(axis, -(bulb.position.y + coilCentre));
 	lamp.target.position.copy(lap);
-	const spill = new T.PointLight(0xffd7a6, electric * 0.17, 3, 2);
+	const spill = new T.PointLight(0xffd7a6, electricFittings.floorSpill.intensity, 3, 2);
 	spill.position.copy(socket).addScaledVector(axis, 0.13);
 	scene.add(lamp, lamp.target, spill);
 	const knob = mesh(
@@ -186,8 +191,8 @@ export function buildFloorLamp(
 			[plug.x + 0.012, 0.2, plug.z],
 		],
 		setPowered(on) {
-			lamp.intensity = on ? electric * 0.74 : 0;
-			spill.intensity = on ? electric * 0.17 : 0;
+			lamp.intensity = on ? electricFittings.floor.intensity : 0;
+			spill.intensity = on ? electricFittings.floorSpill.intensity : 0;
 			opal.emissiveIntensity = on ? 0.48 : 0;
 			tungsten.emissiveIntensity = on ? 4 : 0;
 		},

@@ -1,6 +1,14 @@
 import { MathUtils } from 'three';
 
-export const strideLength = 0.62;
+export const walkingSpeed = 1.65; // metres per second at full input
+// Distance between alternating shoe contacts, in metres. Estimate a
+// comfortable walking step as a fraction of standing height.
+export function stepLengthForHeight(metres: number) {
+	return metres * 0.415;
+}
+
+// The desktop, touch and walkthrough avatar stands 6 ft 2 in tall.
+export const strideLength = stepLengthForHeight(74 * 0.0254);
 const swayRadius = 0.02;
 const approachWindow = 0.2;
 const minimumRest = 0.125;
@@ -391,7 +399,7 @@ function strideInterval(poses: Pose[]) {
 
 // Retrospectively time the stride when its direction is known. Keep the
 // tracking-space trajectory local and bounded independently of frame rate.
-export function createTrackedStride() {
+export function createTrackedStride(stepLength = strideLength) {
 	const stride: Pose[] = [], recent: Pose[] = [];
 	let priorHold = false;
 	let excluded = 0, lastUpdateMs = 0, updatePeriod = 0;
@@ -426,7 +434,7 @@ export function createTrackedStride() {
 			// A first update can already span a complete stride. Estimate
 			// that unobserved crossing over the full acquisition interval.
 			const firstStride = !updatePeriod && period <= 1 &&
-				Math.hypot(x - latest.x, z - latest.z) >= strideLength - 1e-10;
+				Math.hypot(x - latest.x, z - latest.z) >= stepLength - 1e-10;
 			const hold = regular || firstStride ? Math.max(minimumRest, period) : minimumRest;
 			if (time - latest.time <= hold) {
 				bridgeRepeatedPose(recent, x, z, hold);
@@ -440,20 +448,20 @@ export function createTrackedStride() {
 		const previous = recent.at(-1), anchor = stride[0];
 		let landing;
 		if (previous && anchor && (x !== previous.x || z !== previous.z) &&
-			Math.hypot(x - anchor.x, z - anchor.z) >= strideLength - 1e-10) {
+			Math.hypot(x - anchor.x, z - anchor.z) >= stepLength - 1e-10) {
 			const dx = x - previous.x, dz = z - previous.z, length = Math.hypot(dx, dz);
 			const ux = dx / length, uz = dz / length;
 			const ax = anchor.x - previous.x, az = anchor.z - previous.z;
 			const along = ax * ux + az * uz, lateral = ax * uz - az * ux;
-			const crossing = along + Math.sqrt(Math.max(0, strideLength ** 2 - lateral ** 2));
+			const crossing = along + Math.sqrt(Math.max(0, stepLength ** 2 - lateral ** 2));
 			const beyond = length - MathUtils.clamp(crossing, 0, length);
 			// A sparse frame emits its latest contact, preserving parity and residual travel.
-			const skipped = Math.floor((beyond + 1e-10) / strideLength);
-			const fraction = 1 - Math.max(0, beyond - skipped * strideLength) / length;
+			const skipped = Math.floor((beyond + 1e-10) / stepLength);
+			const fraction = 1 - Math.max(0, beyond - skipped * stepLength) / length;
 			const contact = {x: previous.x + dx * fraction, z: previous.z + dz * fraction,
 				time: MathUtils.lerp(previous.time, time, fraction)};
 			recordStride(contact);
-			const interval = skipped ? (time - previous.time) * strideLength / length : strideInterval(stride);
+			const interval = skipped ? (time - previous.time) * stepLength / length : strideInterval(stride);
 			landing = {...contact, skipped, motion: {
 				speed: approachSpeed(recent, contact), interval: Math.max(0.001, interval),
 			}};

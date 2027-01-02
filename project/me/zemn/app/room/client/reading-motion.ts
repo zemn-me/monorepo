@@ -1,3 +1,5 @@
+import { Spring } from './spring.js';
+
 // From rest, the remaining displacement of a critically damped spring is
 // (1 + ωt) exp(-ωt). Normalize its travel to land exactly on the animation
 // deadline, including when a rapid turn shortens the paper sound.
@@ -11,32 +13,6 @@ export function springTravel(progress: number) {
 
 export function springReturn(progress: number) {
 	return 1 - springTravel(1 - progress);
-}
-
-// Exact solution of a critically damped spring. Retargeting changes the
-// equilibrium without resetting the velocity, even between animation frames.
-class Spring {
-	value = 0;
-	private target = 0;
-	private velocity = 0;
-
-	aim(target: number, immediate: boolean) {
-		this.target = target;
-		if (immediate) {
-			this.value = target;
-			this.velocity = 0;
-		}
-	}
-
-	advance(dt: number, frequency: number, decay: number) {
-		const offset = this.value - this.target;
-		const rate = this.velocity + frequency * offset;
-		this.value = this.target + (offset + rate * dt) * decay;
-		this.velocity = (this.velocity - frequency * rate * dt) * decay;
-		if (Math.abs(this.value - this.target) < 1e-6 && Math.abs(this.velocity) < 1e-5)
-			this.aim(this.target, true);
-		return this.value !== this.target || this.velocity !== 0;
-	}
 }
 
 export function readingMotion() {

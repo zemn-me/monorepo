@@ -35,6 +35,17 @@
 	--background-color: #e9dfbc;
 }
 
+.stage [data-walkthrough-result] {
+	position: absolute;
+	bottom: 1rem;
+	left: 1rem;
+	max-width: calc(100% - 2rem);
+	padding: .5rem .75rem;
+	color: white;
+	background: rgba(0, 0, 0, .8);
+	pointer-events: none;
+}
+
 .stage [data-printed-link] {
 	position: absolute;
 	width: 1px;
@@ -93,6 +104,7 @@
 }
 
 [data-letter-overlay] { pointer-events: none; }
+[data-letter-overlay] > [role="alert"] { pointer-events: auto; }
 /* Native input supplies IME, selection and the mobile keyboard for the ink on the 3D sheet. */
 :is(.stage, [data-letter-overlay]) [data-room-letter] {
 	-webkit-touch-callout: default;
@@ -171,17 +183,9 @@
 	width: clamp(3rem, 10vmin, 5rem);
 	color: #c6ae79;
 }
-.loading::after {
-	content: '';
-	width: 5rem;
-	height: 2px;
-	background: linear-gradient(90deg, #766848, #ecdfb8, #766848);
-	background-size: 200% 100%;
-	animation: loading-light 2s ease-in-out infinite alternate;
-}
-@keyframes loading-light {
-	to { background-position: 100% 0; }
-}
-@media (prefers-reduced-motion: reduce) {
-	.loading::after { animation: none; }
+.loading progress {
+	width: clamp(8rem, 18vw, 12rem);
+	height: .35rem;
+	accent-color: #d4b77d;
+	color-scheme: dark;
 }

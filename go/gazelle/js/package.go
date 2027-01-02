@@ -11,6 +11,7 @@ import (
 	"os"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/bazelbuild/bazel-gazelle/config"
@@ -231,6 +232,11 @@ func (l Language) Resolve(c *config.Config, ix *resolve.RuleIndex, rc *repo.Remo
 	var im []string
 
 	for dep := range imports.(DepSet) {
+		spec := resolve.ImportSpec{Lang: l.Name(), Imp: dep}
+		if override, ok := resolve.FindRuleWithOverride(c, spec, l.Name()); ok {
+			im = append(im, override.String())
+			continue
+		}
 		builtin := resolveNonLocalImportTags(c.Exts["javascript"].(PackageJsonPartial), dep)
 		if builtin != nil {
 			for _, tag := range *builtin {
@@ -239,9 +245,7 @@ func (l Language) Resolve(c *config.Config, ix *resolve.RuleIndex, rc *repo.Remo
 			continue
 		}
 
-		f := ix.FindRulesByImportWithConfig(c, resolve.ImportSpec{
-			Lang: l.Name(), Imp: dep,
-		}, l.Name())
+		f := ix.FindRulesByImportWithConfig(c, spec, l.Name())
 
 		if len(f) == 0 {
 			panic(fmt.Sprintf("Can’t work out an appropriate way to import %+q! in %+q", dep, from))
@@ -249,7 +253,8 @@ func (l Language) Resolve(c *config.Config, ix *resolve.RuleIndex, rc *repo.Remo
 		im = append(im, f[0].Label.String())
 	}
 
-	r.SetAttr("deps", im)
+	slices.Sort(im)
+	r.SetAttr("deps", slices.Compact(im))
 }
 
 // Kinds returns a map of maps rule names (kinds) and information on how to

@@ -11,7 +11,7 @@ import { desktopWalk } from '../desktop-walk.js';
 import { createRoomControls } from '../room-controls.js';
 import { centralRug, floorMaterialAt, shell } from '../room-dimensions.js';
 import { createFloorTarget } from '../room-raycast.js';
-import type { StepMotion } from '../walking-motion.js';
+import { strideLength, walkingSpeed, type StepMotion } from '../walking-motion.js';
 
 function at<T extends Event>(event: T, time: number): T {
 	Object.defineProperty(event, 'timeStamp', {value: time});
@@ -58,7 +58,7 @@ test.each([[0.25, 1], [1, 0.25]])(
 			stick.dispatchEvent(at(Object.assign(new MouseEvent(type, {
 				clientX: 50 + 50 * (0.12 + travel * 0.88), clientY: 50,
 			}), {pointerId: 1}), time));
-			const dt = 0.31001 / (20 * 1.65 * travel);
+			const dt = (strideLength / 2 + 0.00001) / (20 * 1.65 * travel);
 			for (let i = 0; i < 20; i++) walker.advance(dt, dt, time += dt * 1000);
 		}
 		try {
@@ -66,14 +66,14 @@ test.each([[0.25, 1], [1, 0.25]])(
 			move('pointermove', last);
 			expect(contacts).toHaveLength(1);
 			expect(contacts[0]!.speed).toBeCloseTo(1.65 * last);
-			expect(contacts[0]!.interval).toBeCloseTo(0.31 / 1.65 + 0.31 / 0.4125);
+			expect(contacts[0]!.interval).toBeCloseTo(strideLength / 2 / walkingSpeed * (1 / first + 1 / last));
 		} finally {
 			walker.disconnect();
 		}
 	}
 );
 
-async function desktopRoom(remote?: Group, letter?: Parameters<typeof createRoomControls>[0]['letter']) {
+async function desktopRoom(remote?: Group, letter?: Parameters<typeof createRoomControls>[0]['letter'], signedIn = true) {
 	const stage = document.createElement('div'), canvas = document.createElement('canvas');
 	const camera = new PerspectiveCamera();
 	const contacts: {z: number; material: string; motion?: StepMotion}[] = [];
@@ -88,7 +88,7 @@ async function desktopRoom(remote?: Group, letter?: Parameters<typeof createRoom
 	const switches: Object3D[] = [];
 	const material = new MeshBasicMaterial();
 	const drawer = {drawer: new Group(), open: false, travel: 0};
-	const access = {visitor: 'visitor' as string | undefined};
+	const access = {visitor: signedIn ? 'visitor' : undefined};
 	const {instruments, sync} = fitDrawerLock({
 		brass: material, black: material, dark: material, leather: material, scene, box() {},
 		mat: () => material, surface: () => ({texture: null}),
@@ -208,6 +208,16 @@ test.each([[35, 55, -1], [65, 45, 1]])('a leaf drag from %i to %i turns by swipe
 	} finally { close(); }
 });
 
+// Leave 26 mm until contact so the foot lands inside the next frame.
+const leadDistance = strideLength - 0.026;
+const leadTime = leadDistance / walkingSpeed;
+const slowLeadMs = leadTime / 0.6 * 1000;
+const leadMs = leadTime * 1000;
+
+test('desktop stride follows the 6 ft 2 in avatar height', () => {
+	expect(strideLength).toBeCloseTo(74 * 0.0254 * 0.415, 7);
+});
+
 test('a turning 10 fps walker lands on the rug before the frame ends', async () => {
 	const {stage, camera, advance, contacts, close} = await desktopRoom();
 	try {
@@ -215,7 +225,7 @@ test('a turning 10 fps walker lands on the rug before the frame ends', async () 
 		camera.position.set(centralRug.x, 1.61, edge - 0.01);
 		camera.rotation.set(0, 0, 0);
 		window.dispatchEvent(at(new KeyboardEvent('keydown', {code: 'KeyD'}), 0));
-		for (let i = 0; i < 6; i++) advance(0.06, 0.1);
+		for (let i = 0; i < 8; i++) advance(leadTime / 8, slowLeadMs / 8000);
 
 		const look = stage.querySelector<HTMLElement>('[data-stick="look"]')!;
 		look.getBoundingClientRect = () => new DOMRect(0, 0, 100, 100);
@@ -223,7 +233,7 @@ test('a turning 10 fps walker lands on the rug before the frame ends', async () 
 		look.hasPointerCapture = () => false;
 		look.dispatchEvent(at(Object.assign(new MouseEvent('pointerdown', {
 			clientX: 100, clientY: 50,
-		}), {pointerId: 1}), 600));
+		}), {pointerId: 1}), slowLeadMs));
 		advance(0.06, 0.1);
 
 		expect(floorMaterialAt(camera.position.x, camera.position.z)).toBe('wood');
@@ -231,7 +241,7 @@ test('a turning 10 fps walker lands on the rug before the frame ends', async () 
 		expect(contacts[0]!.material).toBe('fabric');
 		expect(contacts[0]!.z).toBeCloseTo(edge - 0.0042, 4);
 		expect(contacts[0]!.motion?.speed).toBeCloseTo(0.99);
-		expect(contacts[0]!.motion?.interval).toBeCloseTo(0.62 / 0.99);
+		expect(contacts[0]!.motion?.interval).toBeCloseTo(strideLength / 0.99);
 	} finally {
 		close();
 	}
@@ -244,10 +254,10 @@ test('floor-click arrival starts the next desktop stride at the destination', as
 		camera.rotation.set(-Math.PI / 3, 0, 0);
 		window.dispatchEvent(at(new KeyboardEvent('keydown', {code: 'KeyD'}), 0));
 		advance(0, 0);
-		for (let i = 0; i < 10; i++) advance(0.06 / 1.65, 0.06 / 1.65);
+		for (let i = 0; i < 10; i++) advance(leadTime / 10, leadTime / 10);
 		expect(contacts).toHaveLength(0);
 		scene.updateMatrixWorld(true);
-		const click = at(new MouseEvent('click', {clientX: 50, clientY: 50}), 360) as PointerEvent;
+		const click = at(new MouseEvent('click', {clientX: 50, clientY: 50}), Math.floor(leadMs)) as PointerEvent;
 		canvas.onpointerdown!.call(canvas, click);
 		canvas.onpointerup!.call(canvas, click);
 		advance(0, 0);
@@ -256,9 +266,9 @@ test('floor-click arrival starts the next desktop stride at the destination', as
 
 		advance(0.03 / 1.65, 0.03 / 1.65);
 		expect(contacts).toHaveLength(1);
-		for (let i = 0; i < 10; i++) advance(0.06 / 1.65, 0.06 / 1.65);
+		for (let i = 0; i < 10; i++) advance(leadTime / 10, leadTime / 10);
 		expect(contacts).toHaveLength(2);
-		expect(contacts[1]!.motion?.interval).toBeCloseTo(0.62 / 1.65);
+		expect(contacts[1]!.motion?.interval).toBeCloseTo(strideLength / 1.65);
 	} finally {
 		close();
 	}
@@ -272,9 +282,9 @@ test('walking after a hidden tab resumes excludes the suspended frame gap', asyn
 		document.dispatchEvent(at(new Event('visibilitychange'), 29950));
 		window.dispatchEvent(at(new KeyboardEvent('keydown', {code: 'KeyD'}), 29960));
 		advance(0.06, 30);
-		for (let i = 0; i < 8; i++) advance(0.05, 0.05);
+		for (let i = 0; i < 10; i++) advance(0.05, 0.05);
 		expect(contacts).toHaveLength(1);
-		expect(contacts[0]!.motion?.interval).toBeCloseTo(0.62 / 1.65, 5);
+		expect(contacts[0]!.motion?.interval).toBeCloseTo(strideLength / 1.65, 5);
 	} finally {
 		close();
 	}
@@ -286,16 +296,16 @@ test('clicking the floor underfoot preserves a partial desktop stride', async ()
 		camera.position.set(-1, 1.61, 1);
 		camera.rotation.set(0, 0, 0);
 		window.dispatchEvent(at(new KeyboardEvent('keydown', {code: 'KeyD'}), 0));
-		for (let i = 0; i < 10; i++) advance(0.06 / 1.65, 0.06 / 1.65);
+		for (let i = 0; i < 10; i++) advance(leadTime / 10, leadTime / 10);
 		camera.rotation.x = -Math.PI / 2;
 		scene.updateMatrixWorld(true);
-		const click = at(new MouseEvent('click', {clientX: 50, clientY: 50}), 390) as PointerEvent;
+		const click = at(new MouseEvent('click', {clientX: 50, clientY: 50}), leadMs + 20) as PointerEvent;
 		canvas.onpointerdown!.call(canvas, click);
 		canvas.onpointerup!.call(canvas, click);
 		advance(0.05, 0.05);
 		expect(contacts).toHaveLength(1);
-		expect(camera.position.x).toBeCloseTo(-1 + 0.60 + 1.65 * 0.05, 5);
-		expect(contacts[0]!.motion?.interval).toBeCloseTo(0.62 / 1.65);
+		expect(camera.position.x).toBeCloseTo(-1 + leadDistance + 1.65 * 0.05, 5);
+		expect(contacts[0]!.motion?.interval).toBeCloseTo(strideLength / 1.65);
 	} finally {
 		close();
 	}
@@ -310,13 +320,13 @@ test('a pointer-lock turn after contact preserves the shoe on the rug', async ()
 		camera.position.set(centralRug.x, 1.61, edge - 0.01);
 		camera.rotation.set(0, 0, 0);
 		window.dispatchEvent(at(new KeyboardEvent('keydown', {code: 'KeyD'}), 0));
-		for (let i = 1; i <= 6; i++) input.advance(0.06, 0.1, i * 100);
+		for (let i = 1; i <= 8; i++) input.advance(leadTime / 8, slowLeadMs / 8000, i * slowLeadMs / 8);
 		const turn = new MouseEvent('mousemove');
 		Object.defineProperties(turn, {
-			timeStamp: {value: 690}, movementX: {value: 400}, movementY: {value: 0},
+			timeStamp: {value: slowLeadMs + 90}, movementX: {value: 400}, movementY: {value: 0},
 		});
 		document.dispatchEvent(turn);
-		input.advance(0.06, 0.1, 700);
+		input.advance(0.06, 0.1, slowLeadMs + 100);
 		expect(contacts).toHaveLength(1);
 		expect(contacts[0]!.material).toBe('fabric');
 		expect(contacts[0]!.z).toBeCloseTo(edge - 0.01, 5);
@@ -333,12 +343,12 @@ test('a key release after crossing still lands the desktop shoe', async () => {
 		camera.position.set(-1, 1.61, 1);
 		camera.rotation.set(0, 0, 0);
 		window.dispatchEvent(at(new KeyboardEvent('keydown', {code: 'KeyD'}), 0));
-		for (let i = 0; i < 6; i++) advance(0.06, 0.10);
-		window.dispatchEvent(at(new KeyboardEvent('keyup', {code: 'KeyD'}), 680));
+		for (let i = 0; i < 8; i++) advance(leadTime / 8, slowLeadMs / 8000);
+		window.dispatchEvent(at(new KeyboardEvent('keyup', {code: 'KeyD'}), slowLeadMs + 80));
 		advance(0.06, 0.10);
 		expect(contacts).toHaveLength(1);
-		expect(contacts[0]!.motion?.interval).toBeCloseTo(0.62 / 0.99, 5);
-		expect(camera.position.x).toBeCloseTo(-1 + 0.99 * 0.68, 5);
+		expect(contacts[0]!.motion?.interval).toBeCloseTo(strideLength / 0.99, 5);
+		expect(camera.position.x).toBeCloseTo(-1 + leadDistance + 0.99 * 0.08, 5);
 	} finally {
 		close();
 	}
@@ -351,10 +361,10 @@ test('an unlocked drag after a rug contact leaves the shoe on the rug', async ()
 		camera.position.set(centralRug.x, 1.61, edge - 0.01);
 		camera.rotation.set(0, 0, 0);
 		window.dispatchEvent(at(new KeyboardEvent('keydown', {code: 'KeyD'}), 0));
-		for (let i = 0; i < 6; i++) advance(0.06, 0.1);
-		const down = at(new MouseEvent('pointerdown', {clientX: 50, clientY: 50}), 610) as PointerEvent;
+		for (let i = 0; i < 8; i++) advance(leadTime / 8, slowLeadMs / 8000);
+		const down = at(new MouseEvent('pointerdown', {clientX: 50, clientY: 50}), slowLeadMs + 10) as PointerEvent;
 		canvas.onpointerdown!.call(canvas, down);
-		const drag = at(new MouseEvent('pointermove', {clientX: 250, clientY: 50}), 690) as PointerEvent;
+		const drag = at(new MouseEvent('pointermove', {clientX: 250, clientY: 50}), slowLeadMs + 90) as PointerEvent;
 		canvas.onpointermove!.call(canvas, drag);
 		advance(0.06, 0.1);
 		expect(contacts).toHaveLength(1);
@@ -371,16 +381,16 @@ test('a mid-frame floor click follows the old-floor step and precedes remaining 
 		camera.position.set(-1, 1.61, 1);
 		camera.rotation.set(-Math.PI / 3, 0, 0);
 		window.dispatchEvent(at(new KeyboardEvent('keydown', {code: 'KeyD'}), 0));
-		for (let i = 0; i < 6; i++) advance(0.06, 0.06);
+		for (let i = 0; i < 8; i++) advance(leadTime / 8, leadTime / 8);
 		scene.updateMatrixWorld(true);
-		const click = at(new MouseEvent('click', {clientX: 50, clientY: 50}), 410) as PointerEvent;
+		const click = at(new MouseEvent('click', {clientX: 50, clientY: 50}), leadMs + 50) as PointerEvent;
 		canvas.onpointerdown!.call(canvas, click);
 		canvas.onpointerup!.call(canvas, click);
 		advance(0.06, 0.06);
 		expect(contacts).toHaveLength(2);
-		expect(contacts[0]!.motion?.interval).toBeCloseTo(0.62 / 1.65, 5);
+		expect(contacts[0]!.motion?.interval).toBeCloseTo(strideLength / 1.65, 5);
 		expect(contacts[1]!.motion).toBeUndefined();
-		expect(camera.position.x).toBeCloseTo(-1 + 1.65 * (0.36 + 0.01), 5);
+		expect(camera.position.x).toBeCloseTo(-1 + 1.65 * (leadTime + 0.01), 5);
 	} finally {
 		close();
 	}
@@ -969,13 +979,16 @@ test('walking crosses the Grounds stride before a mid-frame return to Study', as
 		camera.position.set(8, 3.01, -3);
 		camera.rotation.set(0, 0, 0);
 		window.dispatchEvent(at(new KeyboardEvent('keydown', {code: 'KeyD'}), 0));
-		for (let i = 0; i < 6; i++) advance(0.06, 0.06);
-		setPassage('Study', 400);
-		window.dispatchEvent(at(new KeyboardEvent('keyup', {code: 'KeyD'}), 400));
-		advance(0.06, 0.06);
+		const interval = strideLength / walkingSpeed;
+		const dt = interval / 8.5;
+		for (let i = 0; i < 8; i++) advance(dt, dt);
+		const returnTime = dt * 8.75 * 1000;
+		setPassage('Study', returnTime);
+		window.dispatchEvent(at(new KeyboardEvent('keyup', {code: 'KeyD'}), returnTime));
+		advance(dt, dt);
 		expect(contacts).toHaveLength(1);
 		expect(contacts[0]!.material).toBe('grass');
-		expect(contacts[0]!.motion?.interval).toBeCloseTo(0.62 / 1.65, 5);
+		expect(contacts[0]!.motion?.interval).toBeCloseTo(interval, 5);
 		expect(camera.position.x).toBeCloseTo(-1.25);
 	} finally {
 		close();
@@ -990,8 +1003,8 @@ test.each(['Passage dial', 'drawer key', 'expired visitor dial'])('a delayed %s 
 		camera.position.set(8, 3.01, -3);
 		camera.rotation.set(0, 0, 0);
 		window.dispatchEvent(at(new KeyboardEvent('keydown', {code: 'KeyD'}), 0));
-		for (let i = 0; i < 6; i++) advance(0.06, 0.06);
-		// Both real controls are picked at 370 ms; the stride crosses at 376 ms.
+		for (let i = 0; i < 8; i++) advance(leadTime / 8, leadTime / 8);
+		// Both real controls are picked 10 ms into the frame, just before contact.
 		const target = control === 'drawer key' ? key : selector;
 		if (control === 'expired visitor dial') access.visitor = undefined;
 		if (target === key) { drawer.open = false; drawer.travel = 0; }
@@ -1001,10 +1014,10 @@ test.each(['Passage dial', 'drawer key', 'expired visitor dial'])('a delayed %s 
 		target.position.z -= 1;
 		targets.push(target);
 		scene.updateMatrixWorld(true);
-		const click = at(new MouseEvent('click', {clientX: 50, clientY: 50}), 370) as PointerEvent;
+		const click = at(new MouseEvent('click', {clientX: 50, clientY: 50}), leadMs + 10) as PointerEvent;
 		canvas.onpointerdown!.call(canvas, click);
 		canvas.onpointerup!.call(canvas, click);
-		window.dispatchEvent(at(new KeyboardEvent('keyup', {code: 'KeyD'}), 370));
+		window.dispatchEvent(at(new KeyboardEvent('keyup', {code: 'KeyD'}), leadMs + 10));
 		advance(0.06, 0.06);
 		expect(contacts).toHaveLength(0);
 		expect(camera.position.x).toBeCloseTo(-1.25, 5);
@@ -1253,21 +1266,21 @@ test.each([false, true])('touch and keyboard motion land the same shoe with reve
 		camera.position.set(-1.6, 1.61, 2);
 		camera.rotation.set(0, 0, 0);
 		window.dispatchEvent(at(new KeyboardEvent('keydown', {code: 'KeyW'}), 0));
-		for (let i = 0; i < 6; i++) advance(0.06, 0.06);
-		window.dispatchEvent(at(new KeyboardEvent('keyup', {code: 'KeyW'}), 360));
+		for (let i = 0; i < 8; i++) advance(leadTime / 8, leadTime / 8);
+		window.dispatchEvent(at(new KeyboardEvent('keyup', {code: 'KeyW'}), leadMs));
 		const stick = stage.querySelector<HTMLElement>('[data-stick="move"]')!;
 		stick.getBoundingClientRect = () => new DOMRect(0, 0, 100, 100);
 		stick.setPointerCapture = () => {};
 		stick.hasPointerCapture = () => false;
 		const touch = () => stick.dispatchEvent(at(Object.assign(new MouseEvent('pointerdown', {
 			clientX: 50, clientY: 0,
-		}), {pointerId: 1}), 370));
-		const key = () => window.dispatchEvent(at(new KeyboardEvent('keydown', {code: 'KeyD'}), 390));
+		}), {pointerId: 1}), leadMs + 10));
+		const key = () => window.dispatchEvent(at(new KeyboardEvent('keydown', {code: 'KeyD'}), leadMs + 30));
 		if (reversed) { key(); touch(); } else { touch(); key(); }
 		advance(0.06, 0.06);
 		expect(contacts).toHaveLength(1);
-		expect(contacts[0]!.z).toBeCloseTo(2 - 0.62, 6);
-		expect(camera.position.z).toBeCloseTo(2 - 1.65 * (0.38 + 0.03 / Math.sqrt(2)), 6);
+		expect(contacts[0]!.z).toBeCloseTo(2 - strideLength, 6);
+		expect(camera.position.z).toBeCloseTo(2 - 1.65 * (leadTime + 0.02 + 0.03 / Math.sqrt(2)), 6);
 		expect(camera.position.x).toBeCloseTo(-1.6 + 1.65 * 0.03 / Math.sqrt(2), 6);
 	} finally {
 		close();
@@ -1643,4 +1656,24 @@ test('a sheet opened during a drawer drag prevents that drag and subsequent drag
 		release();
 		expect(drawer.open).toBe(false);
 	} finally { close(); }
+});
+
+test.each([true, false])('the walkthrough respects study access (signed in %s)', async signedIn => {
+	const url = location.href;
+	history.replaceState(null, '', '?demo=walkthrough');
+	const {camera, stage, access, advance, close} = await desktopRoom(undefined, undefined, signedIn);
+	try {
+		const start = camera.position.clone();
+		for (let i = 0; i < 45; i++) advance(.06, .06);
+		if (signedIn) {
+			expect(camera.position.z).toBeGreaterThan(shell.north);
+			access.visitor = undefined;
+			advance(.06, .06);
+		}
+		expect(stage.dataset.walkthroughStopped).toBeDefined();
+		expect(camera.position.distanceTo(start)).toBeLessThan(1e-6);
+	} finally {
+		close();
+		history.replaceState(null, '', url);
+	}
 });

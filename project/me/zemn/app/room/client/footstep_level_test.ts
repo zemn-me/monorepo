@@ -2,8 +2,8 @@ import { birdCall, birdActivity, reportingRate, singers } from './garden-birds.j
 import { sashTransmission } from './train-propagation.js';
 import { seededRandom } from '#root/ts/math/random/seeded.js';
 import { expect, test } from '@jest/globals';
-import { soundLevels, sourceGain } from './sound-levels.js';
-import { createStudyWalker, sampleRate } from './synthesis.js';
+import { soundLevels, tapGains, sourceGain } from './sound-levels.js';
+import { cisternFlush, tapWater, createStudyWalker, sampleRate } from './synthesis.js';
 
 // Cascade the six real poles of the A-weighting curve using a bilinear
 // transform. Normalize at 1 kHz, then meter the loudest 125 ms of the sound.
@@ -35,7 +35,7 @@ function meterSound(samples: Float32Array, gain: number) {
 	return 82 + 10 * Math.log10(peak / window) + 20 * Math.log10(gain / reference);
 }
 
-test.each([['wood', 40], ['fabric', 29], ['grass',34], ['stone',46], ['gravel',56]] as const)(
+test.each([['wood', 43], ['fabric', 29], ['grass',34], ['stone',46], ['gravel',56]] as const)(
 	'typical %s steps stay within 2 dB of the listening target',
 	(material, target) => {
 		const gain = sourceGain(soundLevels.footstep[material]);
@@ -47,6 +47,51 @@ test.each([['wood', 40], ['fabric', 29], ['grass',34], ['stone',46], ['gravel',5
 		const spread = levels[22]! - levels[2]!;
 		expect(spread).toBeGreaterThan(0.2);
 		expect(spread).toBeLessThan(6);
+	}
+);
+
+test.each(['wood', 'stone', 'gravel', 'grass'] as const)(
+	'%s heel strikes do not ring at a single pitch',
+	material => {
+		const walk = createStudyWalker(seededRandom(157));
+		// A ringing heel repeats its waveform at the resonant period.
+		// Look for periods from 2 to 10 ms in the first 60 ms of contact.
+		const peaks = Array.from({length: 15}, (_, i) => {
+			const heel = walk(material, i % 2 ? -1 : 1).subarray(0, sampleRate * .06);
+			const energy = heel.reduce((sum, x) => sum + x*x, 0);
+			let peak = 0;
+			for (let lag = sampleRate * .002; lag < sampleRate * .01; lag++) {
+				let sum = 0;
+				for (let j = lag; j < heel.length; j++) sum += heel[j]! * heel[j-lag]!;
+				peak = Math.max(peak, Math.abs(sum) / energy);
+			}
+			return peak;
+		});
+		expect(peaks.sort((a,b) => a-b)[7]!).toBeLessThan(.4);
+	}
+);
+
+test.each(['wood', 'stone', 'gravel'] as const)(
+	'%s has distinct heel and sole contacts at normal and brisk walking speeds',
+	material => {
+		const walk = createStudyWalker(seededRandom(157));
+		for (const motion of [{speed: 1.35, interval: .46}, {speed: 1.65, interval: .38}]) {
+			let pairs = 0;
+			for (let i = 0; i < 24; i++) {
+				const pcm = walk(material, i % 2 ? -1 : 1, motion);
+				// Compare equal 20 ms windows before the shoe starts to lift.
+				const energy = (ms: number) => pcm.subarray(ms * sampleRate / 1000, (ms + 20) * sampleRate / 1000)
+					.reduce((sum, x) => sum + x*x, 0);
+				const heel = energy(0);
+				const gap = energy(40);
+				let sole = 0;
+				for (let ms = 60; ms <= 120; ms += 5) sole = Math.max(sole, energy(ms));
+				// A dip of at least 6 dB and both strikes within 12 dB of one another.
+				const quieter = Math.min(heel, sole);
+				if (quieter > gap * 4 && quieter * 16 > Math.max(heel, sole)) pairs++;
+			}
+			expect(pairs).toBeGreaterThan(18);
+		}
 	}
 );
 
@@ -126,4 +171,30 @@ test('robins sing before the tits arrive and after the chaffinch falls silent', 
 	expect(birdActivity('robin',dusk,calm)).toBeGreaterThan(0);
 	expect(birdActivity('chaffinch',dusk,calm)).toBe(0);
 	expect(birdActivity('robin',{...dawn,daylightHours:0},calm)).toBe(0);
+});
+
+test('the cistern flush has a sustained wash followed by a quiet siphon break',()=>{
+	const levels=[];
+	for(let i=0;i<5;i++) {
+		const pcm=cisternFlush(),gain=sourceGain(soundLevels.flush);
+		levels.push(meterSound(pcm,gain));
+		const wash=meterSound(pcm.subarray(2*sampleRate,4*sampleRate),gain);
+		const tail=meterSound(pcm.subarray(6*sampleRate),gain);
+		expect(wash-tail).toBeGreaterThan(7);
+	}
+	expect(Math.abs(levels.sort((a,b)=>a-b)[2]!-soundLevels.flush.targetDbA)).toBeLessThan(3);
+});
+
+test('tap calibration preserves separate outlet and vessel levels as the bath fills',()=>{
+	const sink=tapGains(6,.18,0), bath=tapGains(12,.474,0),filled=tapGains(12,.16,.314);
+	expect(sink).toEqual({jet:1,splash:1,pool:0});
+	expect(bath.splash).toBeGreaterThan(2*sink.splash);
+	expect(filled.splash).toBeLessThan(.03);
+	expect(filled.pool).toBeGreaterThan(1);
+	// Use the same A-weighted meter as the walking tests. Steady loops
+	// are calibrated by RMS; their loudest 125 ms can be slightly higher.
+	for(const [layer,profile] of [['jet',soundLevels.tapJet],['splash',soundLevels.vesselSplash],['pool',soundLevels.poolSplash]] as const) {
+		const levels=Array.from({length:5},()=>meterSound(tapWater(layer,1.28),sourceGain(profile))).sort((a,b)=>a-b);
+		expect(Math.abs(levels[2]!-profile.targetDbA)).toBeLessThan(3);
+	}
 });

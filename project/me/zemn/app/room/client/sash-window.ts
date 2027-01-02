@@ -1,3 +1,5 @@
+import { casementSwing } from './casement-motion.js';
+import type { HingeSound } from './house-door.js';
 import { batchRigidParts } from './rigid-parts.js';
 import * as T from 'three';
 import type { SceneWorkshop } from './scene-workshop.js';
@@ -18,7 +20,7 @@ export function buildSashWindow(
 	frame.position.set(opening.x, windowSill, opening.z);
 	frame.rotation.y = opening.yaw;
 	scene.add(frame);
-	const stone = mat(0xb6a387, { roughness: 0.91 });
+	const stone = soundsLike(mat(0xb6a387, { roughness: 0.91 }), 'stone');
 	const iron = soundsLike(mat(0x393831, { metalness: 0.52, roughness: 0.61 }), 'metal');
 	const lead = soundsLike(mat(0x5b5953, { metalness: 0.42, roughness: 0.7 }), 'metal');
 	const height = windowHead - windowSill;
@@ -68,8 +70,9 @@ export function buildSashWindow(
 		leaf.name = `${opening.wall} casement ${i + 1}`;
 		leaf.position.x = direction * leafWidth / 2;
 		hinge.add(leaf);
-		let open = false;
-		const toggle = () => { open = !open; };
+		const point=new T.Vector3();
+		const {toggle,advance} = casementSwing(direction,leafWidth,leafHeight,
+			()=>hinge.localToWorld(point.set(0,leafHeight/2,0)), angle => { hinge.rotation.y = angle; });
 		const pose = new T.Object3D();
 		function ironwork(material: T.Material, pieces: readonly number[][]) {
 			const bars = new T.InstancedMesh(cube, material, pieces.length);
@@ -116,12 +119,7 @@ export function buildSashWindow(
 			}
 		});
 		return {
-			hinge, leaf, width: leafWidth, height: leafHeight, toggle,
-			advance(dt: number) {
-				// Opening outwards keeps the moving ironwork clear of the inner sill and curtains.
-				const angle = direction * (open ? Math.PI * 0.485 : 0);
-				hinge.rotation.y = T.MathUtils.damp(hinge.rotation.y, angle, 5.6, dt);
-			},
+			hinge, leaf, width: leafWidth, height: leafHeight, toggle, advance,
 		};
 	});
 	batchRigidParts(frame);
@@ -133,8 +131,8 @@ export function buildSashWindow(
 				* (1 - Math.cos(light.hinge.rotation.y)), 0);
 		},
 		lights,
-		advance(dt: number) {
-			for (const light of lights) light.advance(dt);
+		advance(dt: number,sound?:HingeSound) {
+			for (const light of lights) light.advance(dt,sound);
 		},
 	};
 }

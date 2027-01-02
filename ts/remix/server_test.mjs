@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+	assetEncoding,
+	contentAddressedAsset,
+	precompressAsset,
 	createLambdaHandler,
 	protectCache,
 	publicCache,
@@ -161,4 +164,31 @@ test('immutable redirects can be marked private', () => {
 	assert.equal(response.status, 302);
 	assert.equal(response.headers.get('location'), 'https://example.com/login');
 	assert.equal(response.headers.get('cache-control'), 'private, no-store');
+});
+
+test('static preview caching is limited to content-addressed assets', () => {
+	const hash = 'a'.repeat(64);
+	assert.equal(contentAddressedAsset('/assets/room-settings.js', true), false);
+	for (const path of [`/sha256/${hash}.bin`, `/sha256/${hash}.protobuf`, '/assets/room-BP8xvrEy.js'])
+		assert.equal(contentAddressedAsset(path), true, path);
+	for (const path of ['/room', '/room.data', '/assets/room.js', '/assets/index.html',
+		`/sha256/${hash.slice(1)}.bin`, `/other/${hash}.bin`])
+		assert.equal(contentAddressedAsset(path), false, path);
+});
+
+test('asset negotiation respects preferences and disabled encodings', () => {
+	assert.equal(assetEncoding(), 'identity');
+	assert.equal(assetEncoding('gzip, deflate, br, zstd'), 'br');
+	assert.equal(assetEncoding('br;q=0, GZip'), 'gzip');
+	assert.equal(assetEncoding('gzip;q=0.2, identity;q=0.8'), 'identity');
+	assert.equal(assetEncoding('*;q=1, br;q=0'), 'gzip');
+	assert.equal(assetEncoding('*;q=0'), null);
+});
+
+test('precompress large light maps and bundles while retaining streamed receiver pages', () => {
+	assert.equal(precompressAsset('room.js', 65536), true);
+	assert.equal(precompressAsset('seed.protobuf', 5512585), true);
+	assert.equal(precompressAsset('lamp.bin', 8388608), true);
+	assert.equal(precompressAsset('page.bin', 262144), false);
+	assert.equal(precompressAsset('map.avif', 8388608), false);
 });

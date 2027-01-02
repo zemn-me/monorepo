@@ -1,5 +1,5 @@
 import * as T from 'three';
-import { strideLength, type StepMotion } from './walking-motion.js';
+import { strideLength, walkingSpeed, type StepMotion } from './walking-motion.js';
 import { touchSticks } from './touch-sticks.js';
 
 export const frameTime = (time: number) => time > 1e12 ? time - performance.timeOrigin : time;
@@ -257,7 +257,7 @@ export function desktopWalk(
 		const {forward, right} = input;
 		const magnitude = Math.hypot(forward, right);
 		if (!magnitude) return;
-		const distance = (1.65 * dt) / Math.max(1, magnitude);
+		const distance = (walkingSpeed * dt) / Math.max(1, magnitude);
 		const yaw = camera.rotation.y;
 		const { x, z } = camera.position;
 		const nextX =

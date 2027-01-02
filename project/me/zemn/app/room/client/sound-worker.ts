@@ -7,12 +7,15 @@ type OneShot =
 	| ['bird', GardenBird]
 	| [name: 'step', ...args: Parameters<ReturnType<typeof synth.createStudyWalker>>]
 	| [name: 'tap', material: Parameters<typeof synth.surfaceTap>[0]]
+	| [name: 'tapWater', layer:synth.WaterLayer, span:number]
+	| [name: 'curtain', stroke: Parameters<typeof synth.curtainDraw>[0]]
 	| [name: 'paper', duration: number]
 	| [name: 'book', grams: number, landing: boolean]
 	| [name: 'clock' | 'switch', alternate: boolean]
-	| [name: 'runner' | 'drawerStop' | 'lockedDrawerPull' | 'fireCrackle' | 'fireDraft' | 'runningWater' | 'blower'];
+	| [name: 'doorHardware', closing: boolean, width: number, energy: number, mass: number]
+	| [name: 'openingHinge' | 'hingeFriction' | 'runner' | 'bootScrape' | 'drawerStop' | 'lockedDrawerPull' | 'fireCrackle' | 'fireDraft' | 'cisternFlush' | 'blower'];
 export type SoundRequest = OneShot
-	| ['reverb', rate: number]
+	| ['reverb', rate: number, profile?:Parameters<typeof diffuseResponse>[1]]
 	| ['rain', surfaces: { glass: boolean; wet: number }[]]
 	| ['train', rate: number];
 export type SoundJob = { id: number; request: SoundRequest };
@@ -23,7 +26,7 @@ const rain: ReturnType<typeof synth.rainOnGlass>[] = [];
 
 function render(request: Exclude<SoundRequest, ['train', rate: number]>) {
 	switch (request[0]) {
-		case 'reverb': return diffuseResponse(request[1]);
+		case 'reverb': return diffuseResponse(request[1],request[2]);
 		case 'rain': return request[1].map(({glass, wet}, i) => {
 			const surface = rain[i] ??= glass ? synth.rainOnGlass() : synth.rainThroughWall();
 			return surface(wet);
@@ -31,8 +34,11 @@ function render(request: Exclude<SoundRequest, ['train', rate: number]>) {
 		case 'bird': return [birdCall(request[1])];
 		case 'step': return [walk(request[1], request[2], request[3])];
 		case 'tap': return [synth.surfaceTap(request[1])];
+		case 'tapWater': return [synth.tapWater(request[1],request[2])];
+		case 'curtain': return [synth.curtainDraw(request[1])];
 		case 'paper': return [synth.pageTurn(request[1])];
 		case 'book': return [synth.binding(request[1], request[2])];
+		case 'doorHardware': return [synth.doorHardware(request[1],request[2],request[3],request[4])];
 		case 'clock': return [synth.escapement(request[1])];
 		case 'switch': return [synth.lightSwitch(request[1])];
 		default: return [synth[request[0]]()];

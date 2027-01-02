@@ -1,3 +1,4 @@
+import { electricFittings } from './period-bulbs.js';
 import { shell } from './room-dimensions.js';
 import { entryLightSwitch } from './light-switch.js';
 import * as T from 'three';
@@ -48,16 +49,19 @@ export function buildPanelLight(
 		new T.CircleGeometry(0.084, 48),
 		mat(0xffe8c4, { emissive: 0xffdaa6, emissiveIntensity: 0.45 })
 	);
+	diffuser.material.userData.lampHousing=true;
+	diffuser.material.userData.optics='opal';
 	diffuser.position.copy(socket).addScaledVector(axis, 0.078);
 	diffuser.quaternion.setFromUnitVectors(new T.Vector3(0, 0, 1), axis);
 	fixture.add(diffuser);
 	const panelLight = new T.SpotLight(
 		0xffdfb0,
-		16 * 0.085 * 0.8,
+		electricFittings.instrument.intensity,
 		2,
 		0.94,
 		0.35
 	);
+	panelLight.userData.shadeTransmission=electricFittings.instrument.transmission;
 	panelLight.position.copy(socket).addScaledVector(axis, 0.09);
 	panelLight.target.position.copy(focus);
 	fixture.add(panelLight, panelLight.target);
