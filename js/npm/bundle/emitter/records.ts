@@ -99,9 +99,8 @@ import {
 	TypeFlags,
 } from 'typescript/sync';
 
-// A tuple or row maps to one parameter when every nonconstant
-// position carries that same input.
-function wrappedInput(type: Type, checker: Checker) {
+// Nonconstant elements of a tuple or structural row.
+export function wrapperFields(type: Type, checker: Checker) {
 	let members: readonly Type[];
 	if (type.isTupleType()) {
 		const flags = type.getTarget().elementFlags;
@@ -134,14 +133,18 @@ function wrappedInput(type: Type, checker: Checker) {
 			return;
 		members = checker.getTypeOfSymbol(checker.getPropertiesOfType(type));
 	}
-	const fields = members.filter(
-		field => !(field.flags & TypeFlags.Primitive)
-	);
-	if (fields.length && fields.every(field => field.id === fields[0]!.id))
+	return members.filter(field => !(field.flags & TypeFlags.Primitive));
+}
+// A tuple or row maps to one parameter when every nonconstant
+// position carries that same input.
+function wrappedInput(type: Type, checker: Checker) {
+	const fields = wrapperFields(type, checker);
+	if (fields?.length && fields.every(field => field.id === fields[0]!.id))
 		return fields[0];
 }
 
 export type VariadicStep = {
+	period: number;
 	input?: (string | number | null)[];
 	front: boolean;
 	path: (string | null)[];

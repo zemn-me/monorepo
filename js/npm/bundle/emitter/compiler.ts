@@ -1627,8 +1627,9 @@ function typePrinter(
 	}
 	// For L<T> = [T, L<T[]>], represent even steps by P = Array<T | Array<P>>
 	// and odd steps by Array<P>. Check the declared element union: a concrete
-	// input could hide extra alternatives. ReadonlyArray keeps distinct array
-	// alternatives in map callbacks and rejects this widened receiver.
+	// input could hide extra alternatives. With readonly R and growth G,
+	// bind the odd step P = R<G<T> | R<P>>. This keeps both alternatives
+	// visible to callbacks that receive the child as an array element.
 	function* alternatingLink(
 		type: Type,
 		part: Type,
@@ -1641,15 +1642,19 @@ function typePrinter(
 		const [param, ...rest] = base.getAliasTypeArguments();
 		if (!param?.isTypeParameter() || rest.length) return;
 		const shape = arrayShape(base);
-		if (!shape?.element?.isUnionType() || shape.readonly) return;
+		if (!shape?.element?.isUnionType()) return;
 		const members = shape.element.getTypes();
 		if (members.length !== 2 || !members.some(t => t.id === param.id))
 			return;
 		const next = members.find(t => t.getAliasSymbol()?.id === symbol.id);
 		const arg = next?.getAliasTypeArguments()[0];
+		const growth = arg && libraryName(arg);
 		if (
 			!arg?.isTypeReference() ||
-			libraryName(arg) !== 'Array' ||
+			!(
+				growth === 'Array' ||
+				(shape.readonly && growth === 'ReadonlyArray')
+			) ||
 			checker.getTypeArguments(arg)[0]?.id !== param.id
 		)
 			return;
@@ -1659,21 +1664,26 @@ function typePrinter(
 			layout,
 		];
 		if (item === '?' || !canShare(item, templates)) return;
-		const key = 'alternating:' + item;
+		const prefix = shape.readonly ? '!ReadonlyArray<' : '!Array<';
+		const head = shape.readonly ? '!' + growth + '<' + item + '>' : item;
+		const key = 'alternating:' + prefix + head;
 		let id = structural.get(key);
 		if (!id) {
 			id = alias();
 			structural.set(key, id);
 			declarations[id] =
-				'/** @typedef {!Array<(' +
-				item +
-				'|!Array<' +
+				'/** @typedef {' +
+				prefix +
+				'(' +
+				head +
+				'|' +
+				prefix +
 				id +
 				'>)>} */ var ' +
 				id +
 				';';
 		}
-		return '!Array<' + id + '>';
+		return shape.readonly ? id : prefix + id + '>';
 	}
 	const cuts = new Map<number, () => string>();
 	function* arrayType(
@@ -4815,10 +4825,7 @@ function annotate(
 			checker.getTypeOfPropertyOfType(item, use.name.text);
 		return !!(slot && slot.flags & TypeFlags.Primitive);
 	}
-	function unpack(pattern: Node, input: Node, templates: readonly string[]) {
-		const bindings = nestedBindings(pattern);
-		if (!bindings) return;
-
+	function emittedExpression(input: Node) {
 		// TypeScript strips parentheses around erasable assertions. Place
 		// the Closure cast directly around the surviving expression.
 		while (
@@ -4828,6 +4835,13 @@ function annotate(
 			isParenthesizedExpression(input)
 		)
 			input = input.expression;
+		return input;
+	}
+	function unpack(pattern: Node, input: Node, templates: readonly string[]) {
+		const bindings = nestedBindings(pattern);
+		if (!bindings) return;
+
+		input = emittedExpression(input);
 		const start = input.getStart(source);
 		if (
 			edits.some(
@@ -5779,7 +5793,9 @@ function annotate(
 			const path = chained
 				? optionalTuplePath(expr.expression)
 				: undefined;
-			const receiver = path?.expression ?? expr.expression;
+			const receiver = emittedExpression(
+				path?.expression ?? expr.expression
+			);
 			const sourceType = checker.getTypeAtLocation(expr.expression);
 			const resultType = checker.getTypeAtLocation(statement);
 			const method = pathCall(

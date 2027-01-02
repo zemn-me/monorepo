@@ -44,6 +44,7 @@ import {
 	isMethodDeclaration,
 	isMethodSignatureDeclaration,
 	isNamedImports,
+	isNamedTupleMember,
 	isNewExpression,
 	isNonNullExpression,
 	isObjectBindingPattern,
@@ -108,6 +109,7 @@ import {
 	standardConstructor,
 	type VariadicStep,
 	variadicSteps as witnesses,
+	wrapperFields,
 	recordInput as wrapperInput,
 } from './records.js';
 
@@ -132,6 +134,13 @@ export function classMember(node: Node) {
 	);
 }
 
+function spreadType(node: Node) {
+	return isRestTypeNode(node) ||
+		(isNamedTupleMember(node) && node.dotDotDotToken)
+		? node.type
+		: undefined;
+}
+
 // Every nested T in a newly added slot denotes the same prior payload.
 // Locate one such occurrence relative to the fixed end of the successor.
 // An empty path marks a bare T, whose unguarded recursive union Closure erases.
@@ -143,7 +152,8 @@ function payloadPath(
 	const path: (string | number | null)[] = [];
 	while (slot.parent !== arg) {
 		const parent: Node = slot.parent;
-		if (isArrayTypeNode(parent)) {
+		if (isNamedTupleMember(parent)) slot = parent;
+		else if (isArrayTypeNode(parent)) {
 			path.push(null);
 			slot = parent;
 		} else if (
@@ -156,7 +166,7 @@ function payloadPath(
 	}
 	if (!path.length) return [];
 	const index = arg.elements.findIndex(item => item === slot);
-	const spread = arg.elements.findIndex(isRestTypeNode);
+	const spread = arg.elements.findIndex(spreadType);
 	if (index < 0 || spread < 0) return [];
 	path.push(
 		index < spread
@@ -171,22 +181,27 @@ function payloadPath(
 export function variadicWitnesses(sources: SourceFile[], checker: Checker) {
 	const aliases = new Map<Node, VariadicStep>();
 	function inspect(decl: import('typescript/ast').TypeAliasDeclaration) {
-		if (decl.typeParameters?.length !== 1) return;
+		if (!decl.typeParameters?.length) return;
 		const tuple =
 			isTypeOperatorNode(decl.type) &&
 			decl.type.operator === SyntaxKind.ReadonlyKeyword
 				? decl.type.type
 				: decl.type;
 		if (!isTupleTypeNode(tuple) || tuple.elements.length !== 2) return;
-		const front = isRestTypeNode(tuple.elements[1]!);
-		const rest = tuple.elements[front ? 1 : 0]!;
-		if (!isRestTypeNode(rest)) return;
-		const param = checker.getTypeAtLocation(decl.typeParameters[0]!.name);
-		if (checker.getTypeAtLocation(rest.type).id !== param.id) return;
+		const front = !!spreadType(tuple.elements[1]!);
+		const rest = spreadType(tuple.elements[front ? 1 : 0]!);
+		if (!rest) return;
+		const param = checker.getTypeAtLocation(rest);
+		const params = decl.typeParameters.map(p =>
+			checker.getTypeAtLocation(p.name)
+		);
+		const index = params.findIndex(t => t.id === param.id);
+		if (index < 0) return;
 		const symbol = checker.getSymbolAtLocation(decl.name);
 		if (!symbol) return;
 		const path: (string | null)[] = [];
 		let branch = tuple.elements[front ? 0 : 1]!;
+		if (isNamedTupleMember(branch)) branch = branch.type;
 		for (;;) {
 			if (isTypeLiteralNode(branch)) {
 				const prop = branch.members[0];
@@ -210,13 +225,39 @@ export function variadicWitnesses(sources: SourceFile[], checker: Checker) {
 				branch = branch.type;
 			else if (
 				isTypeReferenceNode(branch) &&
-				branch.typeArguments?.length === 1
+				branch.typeArguments?.length
 			) {
-				const arg = branch.typeArguments[0]!;
+				const args = branch.typeArguments;
 				if (
 					checker.getSymbolAtLocation(branch.typeName)?.id ===
 					symbol.id
 				) {
+					// Map auxiliary parameters through direct forwards and plain
+					// arrays. Every such path ends in a repeated parameter.
+					if (args.length !== params.length) return;
+					const moves = new Map<
+						number,
+						{ from: number; wrapped: boolean }
+					>();
+					for (const [i, arg] of args.entries()) {
+						if (i === index) continue;
+						let value = checker.getTypeAtLocation(arg);
+						const seen = new Set<number>();
+						while (
+							value.isTypeReference() &&
+							checker.isArrayType(value) &&
+							!value.getAliasSymbol()
+						) {
+							if (seen.has(value.id)) return;
+							seen.add(value.id);
+							value = checker.getTypeArguments(value)[0]!;
+						}
+						const from = params.findIndex(p => p.id === value.id);
+						if (from < 0 || from === index) return;
+						moves.set(i, { from, wrapped: !!seen.size });
+					}
+					const used = new Set<number>();
+					const arg = args[index]!;
 					if (
 						!path.length ||
 						!isTupleTypeNode(arg) ||
@@ -227,14 +268,18 @@ export function variadicWitnesses(sources: SourceFile[], checker: Checker) {
 					let spreads = 0;
 					const slots: Node[] = [];
 					for (const slot of arg.elements) {
-						if (isRestTypeNode(slot)) {
+						const spread = spreadType(slot);
+						if (spread) {
 							if (
-								checker.getTypeAtLocation(slot.type).id !==
+								checker.getTypeAtLocation(spread).id !==
 								param.id
 							)
 								return;
 							spreads++;
-						} else slots.push(slot);
+						} else
+							slots.push(
+								isNamedTupleMember(slot) ? slot.type : slot
+							);
 					}
 					// Each added position must be fully described by the old
 					// payload, primitive constants and fixed rows or arrays.
@@ -253,13 +298,20 @@ export function variadicWitnesses(sources: SourceFile[], checker: Checker) {
 							slots.push(slot.elementType);
 						else {
 							const value = checker.getTypeAtLocation(slot);
+							const source = params.findIndex(
+								p => p.id === value.id
+							);
+							if (source >= 0 && source !== index)
+								used.add(source);
 							if (
 								value.id === param.id &&
-								(!input || slot.parent === arg)
+								(!input ||
+									slot.parent === arg ||
+									isNamedTupleMember(slot.parent))
 							)
 								input = payloadPath(slot, arg, front);
 							if (
-								value.id !== param.id &&
+								source < 0 &&
 								!(value.flags & TypeFlags.Primitive)
 							)
 								return;
@@ -274,9 +326,28 @@ export function variadicWitnesses(sources: SourceFile[], checker: Checker) {
 							.elementFlags.includes(ElementFlags.Required)
 					)
 						return;
-					aliases.set(decl, { front, path, input });
+					// Several added fields can rotate at different rates. Stop
+					// when all their source positions repeat together, keeping
+					// every reachable combination rather than a cross product.
+					const states = new Set<string>();
+					let positions = Array.from(used);
+					for (;;) {
+						const key = positions.join(',');
+						if (states.has(key)) break;
+						states.add(key);
+						positions = positions.map(index => {
+							const move = moves.get(index)!;
+							if (move.wrapped) input = [];
+							return move.from;
+						});
+					}
+					const period = states.size;
+					if (period > 1 && input) input = [];
+					aliases.set(decl, { front, path, input, period });
 					return;
 				}
+				if (args.length !== 1) return;
+				const arg = args[0]!;
 				const array = checker.getTypeAtLocation(branch);
 				if (
 					!array.isTypeReference() ||
@@ -427,8 +498,16 @@ export function variadicWitnesses(sources: SourceFile[], checker: Checker) {
 					continue;
 				}
 				if (
+					isNamedTupleMember(parent) &&
+					parent.type === current &&
+					!parent.dotDotDotToken
+				) {
+					current = parent;
+					continue;
+				}
+				if (
 					isTupleTypeNode(parent) &&
-					!parent.elements.some(isRestTypeNode)
+					!parent.elements.some(spreadType)
 				) {
 					const index = parent.elements.findIndex(
 						elem => elem === current
@@ -544,12 +623,28 @@ function anonymousEdge(type: Type, checker: Checker) {
 	const cuts = next.isUnionType() ? next.getTypes() : [next];
 	if (cuts.some(t => !t.isTupleType() || t.id === type.id)) return;
 	const payloads = new Set<Type>();
-	for (const t of cuts) {
-		if (!t.isTupleType()) return;
-		witnesses.set(t, step);
-		const slots = checker.getTypeArguments(t);
-		for (const value of step.front ? slots.slice(1) : slots.slice(0, -1))
-			payloads.add(value);
+	let layer: readonly Type[] = cuts;
+	// Follow only the distinct parameter positions proved by the declaration.
+	for (let i = 0; i < step.period; i++) {
+		const successors = new Set<Type>();
+		for (const t of layer) {
+			if (!t.isTupleType()) return;
+			witnesses.set(t, step);
+			const slots = checker.getTypeArguments(t);
+			for (const value of step.front
+				? slots.slice(1)
+				: slots.slice(0, -1))
+				payloads.add(value);
+			if (i + 1 === step.period) continue;
+			const row = slots[step.front ? 0 : slots.length - 1];
+			const projected = row && project(row, step.path, checker, records);
+			if (!projected) return;
+			for (const member of projected.isUnionType()
+				? projected.getTypes()
+				: [projected])
+				successors.add(member);
+		}
+		layer = Array.from(successors);
 	}
 	// A distributed spread can carry either one tuple or the full input
 	// union in an added slot. Bind every such tuple to the same payload.
@@ -600,7 +695,9 @@ export function expandingArrayEdge(
 	function parts(t: Type) {
 		return t.isUnionType() ? t.getTypes() : [t];
 	}
-	type Dependency = { index: number; grows: boolean };
+	// One destination parameter can depend on several source positions.
+	// Merge parallel paths by position and retain any wrapping step.
+	type Dependency = Map<number, boolean>;
 	type Step = {
 		type: Type;
 		parent?: Step;
@@ -644,6 +741,27 @@ export function expandingArrayEdge(
 			const index = params.findIndex(p => p.id === origin.input.id);
 			if (index >= 0 && origin.accepts(inputs[index]!))
 				return { index, grows: t.id !== origin.input.id };
+		}
+		function dependency(t: Type): Dependency | undefined {
+			const arg = parameter(t);
+			if (arg) return new Map([[arg.index, arg.grows]]);
+			if (
+				params.length < 2 ||
+				(t.isTupleType() &&
+					t
+						.getTarget()
+						.elementFlags.some(f => f !== ElementFlags.Required))
+			)
+				return;
+			const fields = wrapperFields(t, checker);
+			if (!fields?.length) return;
+			const links: Dependency = new Map();
+			for (const field of fields) {
+				const input = parameter(field);
+				if (!input) return;
+				links.set(input.index, true);
+			}
+			return links;
 		}
 		let written = node.inline?.remaining;
 		for (const [i, element] of checker.getTypeArguments(base).entries()) {
@@ -695,10 +813,9 @@ export function expandingArrayEdge(
 					nodes.push({
 						type: actual,
 						parent: node,
-						args: params.map((_, index) => ({
-							index,
-							grows: false,
-						})),
+						args: params.map(
+							(_, index) => new Map([[index, false]])
+						),
 						edges: new Map(),
 						inline: { base: member, params, inputs, remaining },
 					});
@@ -708,7 +825,7 @@ export function expandingArrayEdge(
 				if (!target || !member.isTypeReference()) return;
 				const mapped: Dependency[] = [];
 				for (const argument of member.getAliasTypeArguments()) {
-					const arg = parameter(argument);
+					const arg = dependency(argument);
 					if (!arg) return;
 					mapped.push(arg);
 				}
@@ -719,12 +836,14 @@ export function expandingArrayEdge(
 				const matches = parts(actual).filter(
 					part =>
 						part.getAliasSymbol()?.id === target.id &&
-						mapped.every(
-							({ index, grows }, i) =>
-								(part.getAliasTypeArguments()[i]?.id !==
-									inputs[index]!.id) ===
-								grows
-						) &&
+						mapped.every((links, i) => {
+							const value = part.getAliasTypeArguments()[i];
+							if (!value) return false;
+							for (const [index, grows] of links)
+								if ((value.id !== inputs[index]!.id) !== grows)
+									return false;
+							return true;
+						}) &&
 						!inputs.some(arg =>
 							parts(arg).some(input => input.id === part.id)
 						)
@@ -744,11 +863,16 @@ export function expandingArrayEdge(
 					}
 					const args = ancestor.args;
 					links = links.map(link => {
-						const prev = args[link.index]!;
-						return {
-							index: prev.index,
-							grows: link.grows || prev.grows,
-						};
+						const combined: Dependency = new Map();
+						for (const [source, grows] of link)
+							for (const [index, prior] of args[source]!)
+								combined.set(
+									index,
+									grows ||
+										prior ||
+										combined.get(index) === true
+								);
+						return combined;
 					});
 					ancestor = ancestor.parent;
 				}
@@ -778,14 +902,12 @@ export function expandingArrayEdge(
 	}
 	if (expands) return { nodes, payloads };
 	function growing(mapped: Dependency[]) {
-		for (const [start, arg] of mapped.entries()) {
-			if (!arg.grows) continue;
-			const seen = new Set<number>();
-			let next = arg.index;
-			while (!seen.has(next)) {
+		for (const [start, links] of mapped.entries()) {
+			const reachable = new Set<number>();
+			for (const [index, grows] of links) if (grows) reachable.add(index);
+			for (const next of reachable) {
 				if (next === start) return true;
-				seen.add(next);
-				next = mapped[next]!.index;
+				for (const index of mapped[next]!.keys()) reachable.add(index);
 			}
 		}
 		return false;
