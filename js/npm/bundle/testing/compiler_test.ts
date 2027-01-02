@@ -12556,3 +12556,45 @@ test('generic callbacks with mixed uses keep their resolved signature per call',
 		);
 	}
 });
+
+test('Closure types preserve fixed and optional positions in callback rest tuples', async () => {
+	const js = await emit(`
+ export function invoke<T>(f:(...args:readonly [number,string,boolean?])=>T,g:(...args:[T,...string[]])=>void,h:(...args:[])=>void,r:(...args:[T,...number[],string])=>T){return f(1,"ok")}
+ `);
+	assert.match(
+		js,
+		/@param \{function\(number,string,\(undefined\|boolean\)=\): T\} f/
+	);
+	assert.match(js, /@param \{function\(T,\.\.\.string\): void\} g/);
+	assert.match(js, /@param \{function\(\): void\} h/);
+	assert.match(js, /@param \{function\(T,\.\.\.\(number\|string\)\): T\} r/);
+});
+
+test('fixed tuple call sites preserve argument order without changing the rest array', async () => {
+	const file = join(dir, 'tuple_calls.ts');
+	writeFileSync(
+		file,
+		`
+ export function format(...args:[number,string]){return String(args[0])+args[1]}
+ export function send<T>(...args:[T,...string[]]){return args[0]}
+ export const output=[format(5,'b'),send(42,'third')];
+ `
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/tuple_calls.js'), 'utf8');
+		assert.match(js, /function format\(\.\.\.args\)/);
+		assert.match(
+			js,
+			/@type \{function\(number,string\): string\} \*\/ \(format\)/
+		);
+		assert.match(
+			js,
+			/@type \{function\(number,\.\.\.string\): number\} \*\/ \(send\)/
+		);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.deepEqual(mod.output, ['5b', 42]);
+	}
+});

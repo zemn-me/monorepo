@@ -71,6 +71,7 @@ import {
 	API,
 	type Checker,
 	type Diagnostic,
+	ElementFlags,
 	formatDiagnostics,
 	IndexKind,
 	type Program,
@@ -661,16 +662,53 @@ function typePrinter(
 			ambient.set(type.id, value);
 		return value;
 	}
-	function rest(
+	function restElement(
 		type: Type,
 		templates: readonly string[],
 		layout?: RecordLayout
 	) {
 		const element = checker.getIndexTypeOfType(type, IndexKind.Number);
-		return (
-			'...' +
-			(element ? print(element, templates, layout?.element()) : '?')
-		);
+		return element ? print(element, templates, layout?.element()) : '?';
+	}
+	function rest(
+		type: Type,
+		templates: readonly string[],
+		layout?: RecordLayout
+	) {
+		return '...' + restElement(type, templates, layout);
+	}
+	// A callback type has no JavaScript rest binding to preserve. Closure
+	// can therefore check its fixed tuple positions individually. Only a
+	// variable-length suffix has to share one variadic element type.
+	function callbackRest(
+		type: Type,
+		templates: readonly string[],
+		layout?: RecordLayout
+	): string[] {
+		if (!type.isTypeReference() || !type.isTupleType())
+			return [rest(type, templates, layout)];
+		const flags = type.getTarget().elementFlags;
+		const args = checker.getTypeArguments(type);
+		const params: string[] = [];
+		const row = layout?.element();
+		for (const [i, flag] of flags.entries()) {
+			if (flag & ElementFlags.Variable) {
+				const tail = args
+					.slice(i)
+					.map((t, j) =>
+						flags[i + j]! & ElementFlags.Variadic
+							? restElement(t, templates, layout)
+							: print(t, templates, row)
+					);
+				params.push('...' + union(tail));
+				break;
+			}
+			params.push(
+				print(args[i]!, templates, row) +
+					(flag & ElementFlags.Optional ? '=' : '')
+			);
+		}
+		return params;
 	}
 	function describe(
 		type: Type,
@@ -924,7 +962,7 @@ function typePrinter(
 							const nested = (t: Type, row?: RecordLayout) =>
 								print(t, scope, row);
 
-							const params = parameters.map((p, i) => {
+							const params = parameters.flatMap((p, i) => {
 								const parameter = checker.getTypeOfSymbol(p);
 								const node = p.declarations?.[0]?.resolve();
 								const row =
@@ -937,7 +975,7 @@ function typePrinter(
 									sig.hasRestParameter &&
 									i === parameters.length - 1
 								)
-									return rest(parameter, scope, row);
+									return callbackRest(parameter, scope, row);
 								const t = nested(parameter, row);
 								const optional =
 									p.flags & SymbolFlags.Optional ||
@@ -1407,18 +1445,29 @@ function typePrinter(
 			signatures: readonly Signature[],
 			templates: readonly string[]
 		) {
-			if (
-				!unresolvedCallbacks.size ||
-				!isIdentifier(call.expression) ||
-				!lostTemplates.has(methodKey(type, templates))
-			)
-				return;
-			const symbol = checker.getSymbolAtLocation(call.expression);
-			if (!symbol || !unresolvedCallbacks.has(symbol.id)) return;
+			if (!isIdentifier(call.expression)) return;
+			// A rest binding is an array inside its implementation. Assigning the
+			// positional signature to the declaration makes Closure interpret the
+			// array as its first element. Restore positions only at the call.
+			const signature =
+				signatures.length === 1 ? signatures[0] : undefined;
+			const last =
+				signature?.hasRestParameter && signature.getParameters().at(-1);
+			const tuple =
+				last && checker.isTupleType(checker.getTypeOfSymbol(last));
+			if (!tuple) {
+				if (
+					!unresolvedCallbacks.size ||
+					!lostTemplates.has(methodKey(type, templates))
+				)
+					return;
+				const symbol = checker.getSymbolAtLocation(call.expression);
+				if (!symbol || !unresolvedCallbacks.has(symbol.id)) return;
+			}
 			const sig = checker.getResolvedSignature(call);
 			if (
-				!sig?.getTarget() ||
-				!signatures.some(s => s.id === sig.getTarget()?.id)
+				!sig ||
+				!signatures.some(s => s.id === (sig.getTarget() ?? sig).id)
 			)
 				return;
 			return describe(
