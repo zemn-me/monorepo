@@ -28,6 +28,7 @@ import {
 	isIdentifier,
 	isImportDeclaration,
 	isImportSpecifier,
+	isImportTypeNode,
 	isIndexedAccessTypeNode,
 	isInterfaceDeclaration,
 	isIntersectionTypeNode,
@@ -185,6 +186,7 @@ export function variadicWitnesses(sources: SourceFile[], checker: Checker) {
 						arg.elements.length < 2
 					)
 						return;
+					let fixed = true;
 					let spreads = 0;
 					const slots: Node[] = [];
 					for (const slot of arg.elements) {
@@ -214,6 +216,7 @@ export function variadicWitnesses(sources: SourceFile[], checker: Checker) {
 							slots.push(slot.elementType);
 						else {
 							const value = checker.getTypeAtLocation(slot);
+							if (value.id === param.id) fixed = false;
 							if (
 								value.id !== param.id &&
 								!(value.flags & TypeFlags.Primitive)
@@ -230,7 +233,7 @@ export function variadicWitnesses(sources: SourceFile[], checker: Checker) {
 							.elementFlags.includes(ElementFlags.Required)
 					)
 						return;
-					aliases.set(decl, { front, path });
+					aliases.set(decl, { front, path, fixed });
 					return;
 				}
 				const array = checker.getTypeAtLocation(branch);
@@ -246,59 +249,61 @@ export function variadicWitnesses(sources: SourceFile[], checker: Checker) {
 			} else return;
 		}
 	}
-	function declaration(name: Node) {
+	function referenced(node: Node) {
+		const name = isTypeReferenceNode(node)
+			? node.typeName
+			: isImportTypeNode(node) && !node.isTypeOf
+				? node.qualifier
+				: undefined;
+		if (!name) return;
 		let symbol = checker.getSymbolAtLocation(name);
 		if (symbol && symbol.flags & SymbolFlags.Alias)
 			symbol = checker.getAliasedSymbol(symbol);
 		return symbol?.declarations?.[0]?.resolve();
 	}
-	// Declaration files are not emitted. Follow only imported aliases
-	// and their forwarding references, without walking library bodies.
+	// An inline import or global declaration may have no local binding.
+	// Follow only directly referenced aliases and their forwards, never
+	// scanning a declaration file or matching by name.
 	const external = new Set<Node>();
-	function imported(name: Node) {
-		let decl = declaration(name);
+	function inspectExternal(decl: Node) {
 		const forwarding: Node[] = [];
 		while (
-			decl &&
 			isTypeAliasDeclaration(decl) &&
 			decl.getSourceFile().isDeclarationFile &&
 			!external.has(decl)
 		) {
 			external.add(decl);
 			inspect(decl);
-			if (!isTypeReferenceNode(decl.type)) break;
+			const target = referenced(decl.type);
+			if (!target) break;
 			forwarding.push(decl);
-			decl = declaration(decl.type.typeName);
+			decl = target;
 		}
-		const step = decl && aliases.get(decl);
+		const step = aliases.get(decl);
 		if (step) for (const alias of forwarding) aliases.set(alias, step);
 	}
-	for (const source of sources) {
-		const bindings = new Set<string>();
-		for (const stmt of source.statements) {
-			if (!isImportDeclaration(stmt)) continue;
-			const clause = stmt.importClause;
-			if (clause?.name) bindings.add(clause.name.text);
-			const list = clause?.namedBindings;
-			if (list && isNamedImports(list)) {
-				for (const spec of list.elements) bindings.add(spec.name.text);
-			} else if (list) bindings.add(list.name.text);
+	// Index uses by declaration, including local and shadowed aliases.
+	const calls: CallExpression[] = [];
+	const uses = new Map<Node, Node[]>();
+	const indexed: Node[] = [];
+	const todo: Node[] = [...sources];
+	while (todo.length) {
+		const node = todo.pop()!;
+		if (isCallExpression(node)) calls.push(node);
+		if (isTypeAliasDeclaration(node)) inspect(node);
+		const decl = referenced(node);
+		if (decl) {
+			const list = uses.get(decl) ?? [];
+			list.push(node);
+			uses.set(decl, list);
 		}
-		if (!bindings.size && !source.text.includes('...')) continue;
-		const nodes: Node[] = [source];
-		while (nodes.length) {
-			const node = nodes.pop()!;
-			if (isTypeAliasDeclaration(node)) inspect(node);
-			if (isTypeReferenceNode(node)) {
-				let name = node.typeName;
-				while (!isIdentifier(name)) name = name.left;
-				if (bindings.has(name.text)) imported(node.typeName);
-			}
-			node.forEachChild(child => {
-				nodes.push(child);
-			});
-		}
+		if (isElementAccessExpression(node)) indexed.push(node.expression);
+		else if (isIndexedAccessTypeNode(node)) indexed.push(node.objectType);
+		node.forEachChild(child => {
+			todo.push(child);
+		});
 	}
+	for (const decl of uses.keys()) inspectExternal(decl);
 	if (!aliases.size) return;
 	function tuples(type: Type | undefined) {
 		if (!type) return [];
@@ -308,35 +313,12 @@ export function variadicWitnesses(sources: SourceFile[], checker: Checker) {
 				? [type]
 				: [];
 	}
-	// Index uses by declaration, including local and shadowed aliases.
-	const calls: CallExpression[] = [];
-	const uses = new Map<Node, Node[]>();
 	const pending = new Set<Type>();
-	const todo: Node[] = [...sources];
-	while (todo.length) {
-		const node = todo.pop()!;
-		if (isCallExpression(node)) calls.push(node);
-		const decl = isTypeReferenceNode(node)
-			? declaration(node.typeName)
-			: undefined;
-		if (decl) {
-			const list = uses.get(decl) ?? [];
-			list.push(node);
-			uses.set(decl, list);
-		}
-		if (isElementAccessExpression(node) || isIndexedAccessTypeNode(node)) {
-			const value = checker.getNonNullableType(
-				checker.getTypeAtLocation(
-					isElementAccessExpression(node)
-						? node.expression
-						: node.objectType
-				)
-			);
-			for (const tuple of tuples(value)) pending.add(tuple);
-		}
-		node.forEachChild(child => {
-			todo.push(child);
-		});
+	for (const node of indexed) {
+		const value = checker.getNonNullableType(
+			checker.getTypeAtLocation(node)
+		);
+		for (const tuple of tuples(value)) pending.add(tuple);
 	}
 	// A reference inside a generic holder has a different checker type
 	// for each instantiation. Follow the written field and array path

@@ -13459,6 +13459,52 @@ test('Closure types traverse deep named array and tuple chains in both modes', a
 		assert.ok(js.includes('@return {' + expected + '}'));
 	}
 });
+test('repeated callback types share closed signatures without capturing local types', async () => {
+	const source = ['type L0=number;'];
+	for (let i = 1; i <= 64; i++) {
+		const prior = 'L' + (i - 1);
+		source.push('type L' + i + '=(x:' + prior + ')=>' + prior + ';');
+	}
+	source.push(`
+ export function box(x:L64){return x}
+ type Unary<T>=(x:T)=>T
+ type Outer<T>=(x:Unary<T>)=>Unary<T>
+ export function generic<T>(x:Outer<T>){return x}
+ class Local { value=1 }
+ export function local(x:Outer<Local>){return x}
+ export function pair(x:(a:Unary<number>,b:Unary<number>)=>string){return x}
+ `);
+	const file = join(dir, 'shared_callbacks.ts');
+	writeFileSync(file, source.join('\n'));
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(
+			join(dir, 'modules/shared_callbacks.js'),
+			'utf8'
+		);
+		assert.ok(js.includes('function(function(T): T): function(T): T'));
+		assert.ok(
+			js.includes(
+				'function(function(!Local): !Local): function(!Local): !Local'
+			)
+		);
+		assert.match(js, /function\((__ccType\$\d+\$\d+),\1\): string/);
+		const definitions =
+			mode === 'npm'
+				? js
+				: Object.values(
+						JSON.parse(
+							readFileSync(join(dir, 'manifest.json'), 'utf8')
+						).definitions
+					).join('\n');
+		assert.equal(definitions.match(/@typedef \{function\(/g)?.length, 63);
+		assert.equal(
+			definitions.match(/@typedef \{function\(number\): number\}/g)
+				?.length,
+			1
+		);
+	}
+});
 test('deep heterogeneous tuples, records and nullable arrays retain their leaf', async () => {
 	const depth = 2048;
 	const source = ['type Root = {publicField:number}'];
@@ -15320,6 +15366,57 @@ export function second(x:Chain<Item>){x.child.set([{publicName:"world"}]);return
 	}
 });
 
+test('local literal arrays retain indexed scalar reads without changing wider aliases', async () => {
+	const file = join(dir, 'array_reads.ts');
+	writeFileSync(
+		file,
+		`
+type Row = {publicName:string}
+export function read(index:number){
+ const rows:Row[]=[{publicName:'hello'}]
+ const alias=rows as {publicName:string,extra?:string}[]
+ alias[0].extra='!'
+ return rows[index].publicName.toUpperCase()+alias[0].extra
+}
+export function local(){const rows=[{publicName:'world'}];return rows[0].publicName.toUpperCase()}
+function numeric(key:string|number):key is number{return typeof key==='number'}
+export function guarded(key:string|number){
+ const rows=[{value:'ok'}]
+ return numeric(key)?rows[key].value.toUpperCase():''
+}
+export function write(){
+ const rows=[{get label():string{return 'ok'},set label(v:string|number){}}]
+ rows[0].label=42
+}
+export function narrow(x:string|number){
+ const rows=[{v:x}]
+ if(typeof rows[0].v==='string') return rows[0].v.toUpperCase()
+ return rows[0].v.toFixed()
+}
+`
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/array_reads.js'), 'utf8');
+		assert.equal(
+			js.match(/@type \{!ReadonlyArray<\{[^:]+: string\}>\}/g)?.length,
+			2
+		);
+		assert.doesNotMatch(js, /@type \{!ReadonlyArray<\{v:/);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.equal(mod.read(0), 'HELLO!');
+		assert.equal(mod.local(), 'WORLD');
+		assert.match(js, /!IObject<\(string\|number\), \{[^:]+: string\}>/);
+		assert.match(js, /rows\[0\]\.label = 42/);
+		assert.equal(mod.guarded(0), 'OK');
+		assert.equal(mod.guarded('none'), '');
+		assert.equal(mod.narrow('yes'), 'YES');
+		assert.equal(mod.narrow(2), '2');
+	}
+});
+
 test('growing records separate recursive union members from their payloads', async () => {
 	const file = join(dir, 'mixed_growth.ts');
 	writeFileSync(
@@ -16181,10 +16278,19 @@ test('anonymous variadic recursion keeps array and object steps and stops at the
 		);
 		for (const key of ['level', 'step', 'publicField'])
 			assert.ok(manifest.properties.includes(key), key);
-		assert.ok(js.includes('{next: !Array<?>}'), js);
-		assert.ok(js.includes('!ReadonlyArray<!Array<?>>'), js);
+		assert.match(
+			js,
+			/@param \{!Array<\(string\|\{next: __ccType\$\d+\$\d+\}\)>\} x/
+		);
 		const all = js + Object.values(manifest.definitions).join('\n');
-		assert.ok(all.includes('@typedef'), all);
+		assert.match(
+			all,
+			/@typedef \{!Array<\(string\|number\|\{next: (__ccType\$\d+\$\d+)\}\)>\} \*\/ var \1;/
+		);
+		assert.match(
+			all,
+			/@typedef \{!Array<\(string\|number\|!ReadonlyArray<(__ccType\$\d+\$\d+)>\)>\} \*\/ var \1;/
+		);
 		const mod = await import(
 			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
 		);
@@ -16223,9 +16329,9 @@ test('anonymous tuple witnesses follow local declarations and generic holders', 
 		);
 		const all = js + Object.values(manifest.definitions).join('\n');
 		assert.ok(all.includes('@typedef'), all);
-		assert.ok(
-			js.includes('@return {!Array<(string|!ReadonlyArray<!Array<?>>)>}'),
-			js
+		assert.match(
+			js,
+			/@return \{!Array<\(string\|!ReadonlyArray<__ccType\$\d+\$\d+>\)>\}/
 		);
 		assert.ok(js.includes('tag: !Array<string>'), js);
 		const mod = await import(
@@ -16275,7 +16381,11 @@ test('variadic tuple witnesses follow imported declarations and distributed argu
 			readFileSync(join(dir, 'manifest.json'), 'utf8')
 		);
 		const all = js + Object.values(manifest.definitions).join('\n');
-		assert.ok(all.includes('!ReadonlyArray<!Array<?>>'), all);
+		assert.match(
+			all,
+			/@typedef \{!Array<\(string\|number\|!ReadonlyArray<(__ccType\$\d+\$\d+)>\)>\} \*\/ var \1;/
+		);
+		assert.ok(all.includes('!Array<(string|number|boolean|'), all);
 		assert.ok(js.includes('!Array<(boolean|'), js);
 		assert.ok(js.includes('!Array<(string|'), js);
 		assert.ok(js.includes('!Array<number>'), js);
@@ -16288,5 +16398,49 @@ test('variadic tuple witnesses follow imported declarations and distributed argu
 		assert.equal(mod.pick(x), 5);
 		assert.equal(mod.deep(x), child);
 		assert.equal(mod.tree(['root', [['child', 7]]]), 7);
+	}
+});
+
+test('variadic tuple witnesses resolve inline imports and ambient global aliases', async () => {
+	const file = join(dir, 'inline_branches.ts');
+	writeFileSync(
+		join(dir, 'inline_library.d.ts'),
+		`
+ export type Chain<T extends unknown[]>=[...T,{next:Chain<[...T,number]>}]
+ declare global {
+  type Spine<T extends unknown[]>=[...T,ReadonlyArray<Spine<[...T,number]>>]
+  type Forwarded<T extends unknown[]> = import('./inline_library.js').Chain<T>
+ }
+ `
+	);
+	writeFileSync(
+		file,
+		`
+ export function direct(x:import('./inline_library.js').Chain<[string]>){return x[1].next[1]}
+ export function ambient(x:Spine<[string]>){return x[1][0][1]}
+ export function forwarded(x:Forwarded<[number]>){return x[1].next[1]}
+ export function shadow(){type Spine<T extends unknown[]>=[...T,{next:Spine<T>}]
+  return (x:Spine<[string]>)=>x}
+ `
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(
+			join(dir, 'modules/inline_branches.js'),
+			'utf8'
+		);
+		assert.match(js, /!ReadonlyArray<__ccType\$\d+\$\d+>/);
+		assert.equal(js.split('@return {number}').length, 4, js);
+		assert.equal(js.split('!Array<number>').length, 4, js);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.equal(mod.direct(['root', { next: ['child', 6] }]), 6);
+		assert.equal(mod.ambient(['root', [['child', 7]]]), 7);
+		assert.equal(mod.forwarded([0, { next: [1, 8] }]), 8);
+		assert.equal(
+			mod.shadow()(['root', { next: ['child'] }])[1].next[0],
+			'child'
+		);
 	}
 });

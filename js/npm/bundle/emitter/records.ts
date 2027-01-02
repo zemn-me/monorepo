@@ -141,7 +141,11 @@ function wrappedInput(type: Type, checker: Checker) {
 		return fields[0];
 }
 
-export type VariadicStep = { front: boolean; path: (string | null)[] };
+export type VariadicStep = {
+	fixed: boolean;
+	front: boolean;
+	path: (string | null)[];
+};
 export const variadicSteps = new WeakMap<Type, VariadicStep>();
 // Trace the single input through a chain of fixed rows, arrays and tuples.
 // A recursive alias can produce a fresh type on every step.

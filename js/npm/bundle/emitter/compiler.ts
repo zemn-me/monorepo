@@ -12,6 +12,7 @@ import {
 import { SourceMapConsumer, SourceMapGenerator } from 'source-map';
 import {
 	type CallExpression,
+	type ElementAccessExpression,
 	type Expression,
 	getNameOfDeclaration,
 	getTokenAtPosition,
@@ -582,6 +583,50 @@ function typePrinter(
 		};
 	}
 	const { shapes, ambient, structural, projections } = registry;
+	const localClasses = new Set<string>();
+	function canShare(value: string, templates: readonly string[]) {
+		const words = value.match(/[\p{ID_Continue}$\p{Join_Control}]+/gu);
+		return !words?.some(
+			w =>
+				templates.includes(w) ||
+				localClasses.has(w) ||
+				w.startsWith('__ccProjection$') ||
+				w.startsWith('__ccChild')
+		);
+	}
+	// A callback can occur in several positions of the enclosing signature.
+	// Inline expansion doubles at each such edge. Reuse only identical
+	// rendered types, after field layouts and type arguments are known.
+	function shareCallbacks(
+		params: string[],
+		result: string,
+		templates: readonly string[]
+	) {
+		if (!params.some(t => t.startsWith('function('))) return result;
+		const siblings = new Map<string, string>();
+		for (const value of [...params, result]) {
+			if (!value.startsWith('function(')) continue;
+			const prior = siblings.get(value);
+			if (!prior) {
+				siblings.set(value, value);
+				continue;
+			}
+			if (prior !== value) continue;
+			// Shared definitions have neither local class names nor the
+			// enclosing signature's templates in scope.
+			if (!canShare(value, templates)) continue;
+			let id = structural.get(value);
+			if (!id) {
+				id = alias();
+				structural.set(value, id);
+				declarations[id] =
+					'/** @typedef {' + value + '} */ var ' + id + ';';
+			}
+			siblings.set(value, id);
+		}
+		for (const [i, t] of params.entries()) params[i] = siblings.get(t) ?? t;
+		return siblings.get(result) ?? result;
+	}
 	const projecting = new Map<string, Type>();
 	const templateWrappers = new Set<number>();
 	let defining = false;
@@ -1537,7 +1582,7 @@ function typePrinter(
 				element: checker.getTypeArguments(type)[0],
 			};
 	}
-	const cuts = new Set<number>();
+	const cuts = new Map<number, () => string>();
 	function* arrayType(
 		type: Type,
 		templates: readonly string[],
@@ -1550,7 +1595,7 @@ function typePrinter(
 		let value = '?';
 		while (shape) {
 			if (cuts.has(type.id)) {
-				value = shape.readonly ? '!ReadonlyArray<?>' : '!Array<?>';
+				value = cuts.get(type.id)!();
 				break;
 			}
 			path.add(type.id);
@@ -1583,11 +1628,50 @@ function typePrinter(
 							);
 						else if (child !== null) values.push(rendered[child]!);
 						else if (graph?.cuts) {
-							for (const t of graph.cuts) cuts.add(t.id);
+							let id: string | undefined;
+							// When every step adds the same types, the first successor
+							// already contains every element kind in any later tuple.
+							// Bind its recursive array only if the wrapper actually uses it.
+							const closes = variadicSteps.get(node.type)?.fixed;
+							const fallback = current.readonly
+								? '!ReadonlyArray<?>'
+								: '!Array<?>';
+							const back = () =>
+								closes ? (id ??= alias()) : fallback;
+							for (const t of graph.cuts) cuts.set(t.id, back);
 							try {
-								values.push(
-									yield [part, templates, rows.get(node)]
-								);
+								const wrapper = yield [
+									part,
+									templates,
+									rows.get(node),
+								];
+								values.push(wrapper);
+								if (id) {
+									const members: string[] = [];
+									for (const payload of graph.payloads)
+										members.push(
+											yield [
+												payload,
+												templates,
+												rows.get(node),
+											]
+										);
+									members.push(wrapper);
+									const elements = union(members);
+									const body = canShare(elements, templates)
+										? (current.readonly
+												? '!ReadonlyArray<'
+												: '!Array<') +
+											elements +
+											'>'
+										: fallback;
+									declarations[id] =
+										'/** @typedef {' +
+										body +
+										'} */ var ' +
+										id +
+										';';
+								}
 							} finally {
 								for (const t of graph.cuts) cuts.delete(t.id);
 							}
@@ -1777,6 +1861,7 @@ function typePrinter(
 				declaration.name &&
 				type.isTypeReference()
 			) {
+				localClasses.add(declaration.name.text);
 				const args: string[] = [];
 				for (const arg of checker.getTypeArguments(type))
 					args.push(yield [arg, templates]);
@@ -2147,8 +2232,16 @@ function typePrinter(
 								lostTemplates.add(methodKey(type, templates));
 							}
 						}
-						const { params, returns, self } =
-							yield* render(templates);
+						const {
+							params,
+							returns: result,
+							self,
+						} = yield* render(templates);
+						const returns = shareCallbacks(
+							params,
+							result,
+							templates
+						);
 						if (self) params.unshift('this:' + self);
 						if (!calls.length)
 							params.unshift('new:' + returns.replace(/^!/, ''));
@@ -4407,6 +4500,56 @@ function annotate(
 		}
 		if (mixed) return bindings;
 	}
+	// A literal array is inferred as Array<?> by Closure. Type just the
+	// indexed read so flow refinements and writes through wider aliases
+	// elsewhere do not inherit a narrower type for the whole binding.
+	function literalArrayRead(access: ElementAccessExpression, type: Type) {
+		const use = access.parent;
+		if (
+			!isPropertyAccessExpression(use) ||
+			use.expression !== access ||
+			// The setter may accept a wider type than its getter.
+			!(
+				valueRead(use) ||
+				(isPropertyAccessExpression(use.parent) &&
+					use.parent.expression === use)
+			) ||
+			!isIdentifier(use.name) ||
+			(!isIdentifier(access.expression) &&
+				!isArrayLiteralExpression(access.expression)) ||
+			!(
+				isNumericLiteral(access.argumentExpression) ||
+				(isIdentifier(access.argumentExpression) &&
+					checker.getTypeAtLocation(access.argumentExpression).flags &
+						TypeFlags.NumberLike)
+			) ||
+			!checker.isArrayType(type)
+		)
+			return false;
+		let array: Node = access.expression;
+		if (isIdentifier(array)) {
+			const decl = checker
+				.getSymbolAtLocation(array)
+				?.declarations?.[0]?.resolve();
+			if (
+				!decl ||
+				!isVariableDeclaration(decl) ||
+				!isIdentifier(decl.name) ||
+				!decl.initializer ||
+				!constBindings(decl.parent.parent)
+			)
+				return false;
+			array = decl.initializer;
+		}
+
+		if (!isArrayLiteralExpression(array) || !array.elements.length)
+			return false;
+		const item = checker.getTypeAtLocation(access);
+		const slot =
+			item.isObjectType() &&
+			checker.getTypeOfPropertyOfType(item, use.name.text);
+		return !!(slot && slot.flags & TypeFlags.Primitive);
+	}
 	function unpack(pattern: Node, input: Node, templates: readonly string[]) {
 		const bindings = nestedBindings(pattern);
 		if (!bindings) return;
@@ -5132,6 +5275,10 @@ function annotate(
 					}
 				}
 			}
+			const literalArray =
+				!optionalPath &&
+				!statement.questionDotToken &&
+				literalArrayRead(statement, tuple);
 			const optionalTuple = optionalPath || statement.questionDotToken;
 			const variants =
 				tuple.isUnionType() &&
@@ -5144,6 +5291,7 @@ function annotate(
 					);
 			if (
 				variants ||
+				literalArray ||
 				(tuple.isTupleType() &&
 					((optionalTuple &&
 						checker
@@ -5181,7 +5329,8 @@ function annotate(
 					index >= 0 &&
 					(rest < 0 || index < rest)
 						? checker.getTypeArguments(tuple)[index]
-						: optionalTuple ||
+						: literalArray ||
+								optionalTuple ||
 								(variants && index >= 0) ||
 								(rest >= 0 && index >= rest)
 							? checker.getTypeAtLocation(statement)
@@ -5202,11 +5351,15 @@ function annotate(
 					if (type !== '?' && canCast(statement, true)) {
 						// Closure requires numeric array keys even for a quoted
 						// position. IObject types the same access with its string key.
-						const indexType = optionalTuple
-							? indexKey(statement.argumentExpression, templates)
-							: key.isStringLiteralType()
-								? 'string'
-								: 'number';
+						const indexType =
+							optionalTuple || literalArray
+								? indexKey(
+										statement.argumentExpression,
+										templates
+									)
+								: key.isStringLiteralType()
+									? 'string'
+									: 'number';
 						const mutable = tuple.isTupleType()
 							? !tuple.getTarget().readonly
 							: !optionalTuple &&
