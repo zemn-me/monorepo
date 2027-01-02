@@ -1,12 +1,7 @@
+# gazelle:resolve javascript #root/ts/remix/server.mjs //ts/remix:server
 load("//bzl:rules.bzl", "bazel_lint")
-
-# gazelle:exclude server_test.mjs
 load("//js:rules.bzl", "copy_to_bin", "js_library", "js_test")
 load("//ts:rules.bzl", "jest_test", "ts_project")
-
-# The JS generator cannot resolve the runner/runtime import within a grouped target.
-# gazelle:exclude runner.mjs
-# gazelle:exclude server.mjs
 
 package(default_visibility = ["//:__subpackages__"])
 

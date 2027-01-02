@@ -1,3 +1,4 @@
+# gazelle:go_test file
 load("@io_bazel_rules_go//go:def.bzl", "go_test")
 load("@rules_itest//private:itest.bzl", "itest_service", "service_test")
 load("//bzl:rules.bzl", "bazel_lint")
@@ -8,8 +9,6 @@ load("//ts:rules.bzl", "ts_project")
 load("//ts/remix:rules.bzl", "remix_itest_service", "remix_project")
 
 # gazelle:python_library_naming_convention $package_name$_py
-# gazelle:exclude analytics_test.go
-# gazelle:exclude park_test.go
 
 package(default_visibility = ["//ts/pulumi:__subpackages__"])
 
@@ -89,7 +88,7 @@ service_test(
 
 go_test(
     name = "park_browser_test",
-    srcs = ["park_test.go"],
+    srcs = ["park_browser_test.go"],
     tags = ["manual"],
     deps = [
         "//go/seleniumutil",

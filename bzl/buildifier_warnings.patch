@@ -1,23 +1,50 @@
 --- a/warn/warn.go
 +++ b/warn/warn.go
-@@ -23,3 +23,5 @@
+@@ -23,3 +23,6 @@
  	"os"
 +	"path/filepath"
++	"regexp"
  	"sort"
 +	"strings"
  
-@@ -115,2 +117,65 @@
+@@ -115,3 +118,92 @@
  var RuleWarningMap = map[string]func(call *build.CallExpr, pkg string) *LinterFinding{}
 +
-+// Match Gazelle's keep directives on parsed comments, never inside strings.
++// Match parsed comments only, never string literals containing examples.
++var gazelleExclude = regexp.MustCompile(`^gazelle:exclude\b`)
++
++func gazelleExcludeWarning(f *build.File) []*LinterFinding {
++	const message = "Gazelle exclude directives are forbidden. Use canonical targets, resolve dependencies or fix the language extension."
++	findings := gazelleCommentWarning(f, gazelleExclude.MatchString, message)
++	// go_deps emits directives from MODULE.bazel into dependency BUILD files.
++	for _, r := range f.Rules("") {
++		if !strings.HasSuffix(r.Kind(), ".gazelle_override") {
++			continue
++		}
++		for _, directive := range r.AttrStrings("directives") {
++			if gazelleExclude.MatchString(strings.TrimSpace(directive)) {
++				findings = append(findings, makeLinterFinding(r.Call, message))
++				break
++			}
++		}
++	}
++	return findings
++}
++
 +func gazelleKeepWarning(f *build.File) []*LinterFinding {
++	return gazelleCommentWarning(f, func(text string) bool {
++		return text == "keep" || strings.HasPrefix(text, "keep: ")
++	}, "Gazelle # keep is forbidden. Use canonical sources, a gazelle:resolve directive or fix the language extension.")
++}
++
++func gazelleCommentWarning(f *build.File, match func(string) bool, message string) []*LinterFinding {
 +	var findings []*LinterFinding
 +	build.Walk(f, func(expr build.Expr, _ []build.Expr) {
 +		comments := expr.Comment()
 +		for _, group := range [][]build.Comment{comments.Before, comments.Suffix, comments.After} {
 +			for _, c := range group {
 +				text := strings.TrimSpace(strings.TrimPrefix(c.Token, "#"))
-+				if text != "keep" && !strings.HasPrefix(text, "keep: ") {
++				if !match(text) {
 +					continue
 +				}
 +				start, end := c.Span()
@@ -25,7 +52,7 @@
 +					Start:   start,
 +					End:     end,
 +					URL:     "https://github.com/zemn-me/monorepo/blob/main/AGENTS.md#build-and-test",
-+					Message: "Gazelle # keep is forbidden. Use canonical sources, a gazelle:resolve directive or fix the language extension.",
++					Message: message,
 +				})
 +			}
 +		}
@@ -72,21 +99,24 @@
 +	return nil
 +}
  
-@@ -144,2 +209,3 @@
+ // FileWarningMap lists the warnings that run on the whole file.
+@@ -144,2 +236,4 @@
  	"function-docstring-return":     functionDocstringReturnWarning,
++	"gazelle-exclude":               gazelleExcludeWarning,
 +	"gazelle-keep":                  gazelleKeepWarning,
  	"integer-division":              integerDivisionWarning,
-@@ -163,2 +229,3 @@
+@@ -163,2 +257,3 @@
  	"return-value":                  missingReturnValueWarning,
 +	"self-lint-only":                selfLintOnlyWarning,
  	"skylark-comment":               skylarkCommentWarning,
-@@ -227,2 +294,4 @@
+@@ -227,2 +322,5 @@
  var nonDefaultWarnings = map[string]bool{
++	"gazelle-exclude":     true,
 +	"gazelle-keep":        true,
 +	"self-lint-only":      true,
  	"unsorted-dict-items": true, // dict items should be sorted
-@@ -280,3 +349,3 @@
+@@ -280,3 +378,3 @@
  	for _, w := range fct(f, f.Pkg, fileReader) {
 -		if !DisabledWarning(f, w.Start.Line, category) {
-+		if category == "gazelle-keep" || category == "self-lint-only" || !DisabledWarning(f, w.Start.Line, category) {
++		if category == "gazelle-exclude" || category == "gazelle-keep" || category == "self-lint-only" || !DisabledWarning(f, w.Start.Line, category) {
  			finding := makeFinding(f, w.Start, w.End, category, w.URL, w.Message, true, len(w.Replacement) > 0, nil)

@@ -1,14 +1,13 @@
 load("//md:rules.bzl", "md_files")
 
 # The loader is emitted by Emscripten; the test and browser data are declared below.
-# gazelle:exclude lcw_wasm_test.mjs
-# gazelle:exclude probe.mjs
+# gazelle:resolve javascript ./lcw_probe.js //project/tiberian_sun:lcw_loader
 
 load("@aspect_bazel_lib//lib:copy_to_bin.bzl", "copy_to_bin")
 load("@emsdk//emscripten_toolchain:wasm_rules.bzl", "wasm_cc_binary")
 load("@rules_cc//cc:defs.bzl", "cc_binary")
 load("//bzl:rules.bzl", "bazel_lint")
-load("//js:rules.bzl", "js_test")
+load("//js:rules.bzl", "js_library", "js_test")
 
 exports_files(["LICENSE.md"])
 
@@ -76,4 +75,21 @@ md_files(
         "README.md",
     ],
     visibility = ["//:__subpackages__"],
+)
+
+js_library(
+    name = "lcw_wasm_test_mjs",
+    srcs = ["lcw_wasm_test.mjs"],
+    deps = ["//project/tiberian_sun:lcw_loader"],
+)
+
+js_library(
+    name = "probe_mjs",
+    srcs = ["probe.mjs"],
+    deps = ["//project/tiberian_sun:lcw_loader"],
+)
+
+js_library(
+    name = "lcw_loader",
+    srcs = [":lcw_wasm"],
 )

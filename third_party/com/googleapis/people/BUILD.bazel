@@ -1,4 +1,5 @@
 load("@npm//:openapi-typescript/package_json.bzl", oapi_ts = "bin")
+load("//bzl:rules.bzl", "bazel_lint")
 load("//js:rules.bzl", "js_library")
 
 genrule(
@@ -31,4 +32,9 @@ js_library(
     visibility = [
         "//:__subpackages__",
     ],
+)
+
+bazel_lint(
+    name = "bazel_lint",
+    srcs = ["BUILD.bazel"],
 )

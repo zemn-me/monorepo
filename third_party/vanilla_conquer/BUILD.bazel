@@ -1,5 +1,12 @@
+load("//bzl:rules.bzl", "bazel_lint")
+
 exports_files([
     "web.patch",
     "BUILD.vanilla",
     "gitinfo.cpp",
 ])
+
+bazel_lint(
+    name = "bazel_lint",
+    srcs = ["BUILD.bazel"],
+)

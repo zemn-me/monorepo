@@ -231,6 +231,11 @@ func (l Language) Resolve(c *config.Config, ix *resolve.RuleIndex, rc *repo.Remo
 	var im []string
 
 	for dep := range imports.(DepSet) {
+		spec := resolve.ImportSpec{Lang: l.Name(), Imp: dep}
+		if target, ok := resolve.FindRuleWithOverride(c, spec, l.Name()); ok {
+			im = append(im, target.String())
+			continue
+		}
 		builtin := resolveNonLocalImportTags(c.Exts["javascript"].(PackageJsonPartial), dep)
 		if builtin != nil {
 			for _, tag := range *builtin {
@@ -239,9 +244,7 @@ func (l Language) Resolve(c *config.Config, ix *resolve.RuleIndex, rc *repo.Remo
 			continue
 		}
 
-		f := ix.FindRulesByImportWithConfig(c, resolve.ImportSpec{
-			Lang: l.Name(), Imp: dep,
-		}, l.Name())
+		f := ix.FindRulesByImportWithConfig(c, spec, l.Name())
 
 		if len(f) == 0 {
 			panic(fmt.Sprintf("Can’t work out an appropriate way to import %+q! in %+q", dep, from))

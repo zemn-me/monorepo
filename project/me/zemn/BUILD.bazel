@@ -11,7 +11,6 @@ exports_files(
     visibility = ["//project/me/zemn/app/room:__pkg__"],
 )
 
-# gazelle:exclude index.ts
 # gazelle:resolve typescript #root/project/me/zemn/bio/priority.json //project/me/zemn/bio:priority_json
 
 ts_project(

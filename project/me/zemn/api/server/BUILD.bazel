@@ -7,10 +7,6 @@ load("//bzl/itest:service_test.bzl", "quiet_service_test")
 load("//go:rules.bzl", "go_library")
 load("//md:rules.bzl", "md_files")
 
-# These tests need their rules_itest deployments.
-# gazelle:exclude ddb_contract_test.go
-# gazelle:exclude journal_worker_integration_test.go
-
 bazel_lint(
     name = "bazel_lint",
     srcs = ["BUILD.bazel"],
@@ -253,6 +249,7 @@ go_test(
         "in_memory_ddb_test.go",
     ],
     embed = [":server"],
+    gotags = ["rules_itest"],
     tags = ["manual"],
     deps = [
         "//project/me/zemn/api/itestconfig",
@@ -277,6 +274,7 @@ go_test(
     name = "journal_worker_integration_bin",
     srcs = ["journal_worker_integration_test.go"],
     embed = [":server"],
+    gotags = ["rules_itest"],
     tags = ["manual"],
     deps = [
         "//project/me/zemn/api/itestconfig",

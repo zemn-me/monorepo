@@ -395,16 +395,16 @@ go_deps.gazelle_override(
     directives = ["gazelle:proto_rule @com_google_protobuf//bazel:proto_library.bzl%proto_library"],
     path = "github.com/bazelbuild/buildtools",
 )
-
-# Keep Compose's embedded JSON schemas in their parent Bazel package.
-# The data directory contains only schemas and a package documentation stub.
-go_deps.gazelle_override(
-    directives = ["gazelle:exclude cli/compose/schema/data/doc.go"],
-    path = "github.com/docker/cli",
-)
 go_deps.gazelle_override(
     directives = ["gazelle:proto disable_global"],
     path = "github.com/nyaruka/phonenumbers/v2",
+)
+
+# Compose embeds schemas across the package boundary introduced by data/doc.go.
+go_deps.module_override(
+    patch_strip = 1,
+    patches = ["//bzl:docker_compose_schemas.patch"],
+    path = "github.com/docker/cli",
 )
 
 # Add repository lint rules and support regular runfiles on remote executors.

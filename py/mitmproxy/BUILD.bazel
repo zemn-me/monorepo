@@ -1,5 +1,5 @@
-# The entrypoint belongs only to the secondary Python toolchain.
-# gazelle:exclude main.py
+# gazelle:python_generation_mode file
+# gazelle:resolve py mitmproxy @mitmproxy_pip//mitmproxy
 load("@rules_python//python:pip.bzl", "compile_pip_requirements")
 load("@rules_python//python:py_binary.bzl", "py_binary")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
@@ -32,8 +32,8 @@ js_library(
 )
 
 py_binary(
-    name = "mitmproxy",
-    srcs = [":main.py"],
+    name = "main",
+    srcs = ["main.py"],
     main = "main.py",
     python_version = "3.14",
     visibility = ["//visibility:public"],
@@ -50,4 +50,10 @@ sh_test(
 bazel_lint(
     name = "bazel_lint",
     srcs = ["BUILD.bazel"],
+)
+
+alias(
+    name = "mitmproxy",
+    actual = ":main",
+    visibility = ["//visibility:public"],
 )
