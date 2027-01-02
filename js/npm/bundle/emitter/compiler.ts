@@ -528,6 +528,78 @@ function typePrinter(
 				'propType(' + JSON.stringify(key) + ', ' + expression + ')';
 		return transform(tags, expression);
 	}
+	// Optional fields of completely unknown type impose no useful field
+	// type on a structural parameter, but the receiver is still inferable.
+	function inferredReceiver(type: Type, templates: readonly string[]) {
+		const parts = type.isIntersectionType() ? type.getTypes() : [type];
+		const param = parts.find(t => t.isTypeParameter());
+		if (!param) return;
+		for (const t of parts) {
+			if (t === param) continue;
+			if (!t.isObjectType()) return;
+			const properties = checker.getPropertiesOfType(t);
+			if (
+				checker.getIndexInfosOfType(t).length ||
+				checker.getSignaturesOfType(t, SignatureKind.Call).length ||
+				checker.getSignaturesOfType(t, SignatureKind.Construct)
+					.length ||
+				!properties.length ||
+				!properties.every(
+					p =>
+						p.flags & SymbolFlags.Optional &&
+						checker.getTypeOfSymbol(p).flags &
+							TypeFlags.AnyOrUnknown
+				)
+			)
+				return;
+		}
+		const tags = owners.get(ownerKey(param));
+		const name = param.getSymbol()?.name;
+		if (name && tags && templates.includes(name)) return { name, tags };
+	}
+	// Closure can project the remaining fields of an inferred record at
+	// the call site. Distribute over unions before asking for each record.
+	// A primitive or unknown input cannot supply a record to maprecord.
+	function omit(
+		type: Type,
+		templates: readonly string[],
+		layout?: RecordLayout
+	) {
+		const [target, keys] = type.getAliasTypeArguments();
+		if (!target || !keys) return;
+		const binding = inferredReceiver(target, templates);
+		if (!binding) return;
+		const parts = keys.isUnionType() ? keys.getTypes() : [keys];
+		const local = (base: string) => {
+			while (templates.includes(base)) base += '_';
+			return base;
+		};
+		const item = local('Item'),
+			key = local('Key'),
+			value = local('Value');
+		let condition = `record({[${key}]:${value}})`;
+		for (const part of parts) {
+			if (!part.isStringLiteralType() && !part.isNumberLiteralType())
+				return;
+			const property = String(part.value);
+			const field = checker.getPropertyOfType(target, property);
+			const name =
+				(field && typed?.field(field)) ??
+				layout?.names?.get(property) ??
+				property;
+			// Type transformations live inside a JavaScript comment.
+			if (name.includes('*/')) return;
+			const literal = JSON.stringify(name);
+			condition = `cond(streq(${key},${literal}),none(),${condition})`;
+		}
+		const name = binding.name;
+		const mapped = `maprecord(record(${item}),(${key},${value})=>${condition})`;
+		const project = `cond(sub(${item},'Object'),${mapped},'Object')`;
+		return transform(
+			binding.tags,
+			`cond(isUnknown(${name}),'Object',mapunion(${name},(${item})=>${project}))`
+		);
+	}
 	function transform(tags: Map<string, string>, expression: string) {
 		let symbol = tags.get(expression);
 		if (!symbol) {
@@ -859,6 +931,8 @@ function typePrinter(
 			// An intersection can repeat a base already implemented by the
 			// derived type. Expanding both creates a second, structurally
 			// recursive copy of the same methods in Closure's subtype checker.
+			const inferred = inferredReceiver(type, templates);
+			if (inferred) return inferred.name;
 			const parts = type.getTypes();
 			const exact = parts.find(
 				part =>
@@ -1242,6 +1316,16 @@ function typePrinter(
 							'>'
 					)
 				);
+			if (
+				aliasSymbol?.name === 'Omit' &&
+				aliasDeclaration &&
+				/[/\\]lib\.es5\.d\.ts$/.test(
+					aliasDeclaration.getSourceFile().fileName
+				)
+			) {
+				const projected = omit(type, templates, layout);
+				if (projected) return projected;
+			}
 			return '!Object';
 		}
 		return '?';
@@ -1327,6 +1411,21 @@ function typePrinter(
 		}
 	}
 	function needsSpecialization(type: Type) {
+		const seen = new Set<number>();
+		const todo = [type];
+		for (const t of todo) {
+			if (seen.has(t.id)) continue;
+			seen.add(t.id);
+			if (dependentProjection(t)) return true;
+			if (t.isUnionType()) {
+				for (const part of t.getTypes()) todo.push(part);
+			} else if (t.isTypeReference()) {
+				for (const arg of checker.getTypeArguments(t)) todo.push(arg);
+			}
+		}
+		return false;
+	}
+	function dependentProjection(type: Type) {
 		if (!type.isConditionalType() && !type.isIndexedAccessType())
 			return false;
 		const bound = checker.getBaseConstraintOfType(type);

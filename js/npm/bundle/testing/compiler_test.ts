@@ -12598,3 +12598,52 @@ test('fixed tuple call sites preserve argument order without changing the rest a
 		assert.deepEqual(mod.output, ['5b', 42]);
 	}
 });
+
+test('Closure types project generic Omit results from the input record', async () => {
+	const file = join(dir, 'projected.ts');
+	writeFileSync(
+		file,
+		`
+ export function consume<Props>({metadata: _metadata, ...values}: Props & {readonly metadata?:unknown}) {return values}
+ export function drop<Key extends object>(value:Key): Omit<Key,'internal'|'secret'> {return value}
+ export function fixed(value:{id:number,label:string}):Omit<typeof value,'label'>{return value}
+ export function bound<T>(x:T & {count:number}){return x.count}
+ `
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/projected.js'), 'utf8');
+		assert.match(js, /@param \{Props\} arg0/);
+		assert.match(
+			js,
+			/mapunion\(Props,\(Item\)=>cond\(sub\(Item,'Object'\),maprecord\(record\(Item\),\(Key,Value\)=>cond\(streq\(Key,"metadata"\),none\(\),record\(\{\[Key\]:Value\}\)/
+		);
+		assert.match(js, /streq\(Key_,"internal"\)/);
+		assert.match(js, /streq\(Key_,"secret"\)/);
+		assert.match(js, /@param \{\{count: number\}\} x/);
+		assert.equal((js.match(/maprecord\(/g) ?? []).length, 2);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.deepEqual(mod.consume({ id: 8, metadata: 'tmp' }), { id: 8 });
+	}
+});
+
+test('Closure types use instantiated member projections under containers', async () => {
+	const js = await emit(`
+ type Payload<T>=T extends {payload:infer U}?U:never;
+ interface View<X extends {value:unknown}>{
+ read():Array<X['value']>;
+ write(items:ReadonlyArray<X['value']>):void;
+ map:Map<string,X['value']>;
+ lookup:Promise<Payload<X>>;
+ nested:Array<Array<X['value']>>;
+ }
+ export function use(v:View<{value:string,payload:number}>){return v.read()}
+ `);
+	assert.match(
+		js,
+		/function\(\): !Array<string>, function\(!ReadonlyArray<string>\): void, !Map<string, string>, !Promise<number>, !Array<!Array<string>>/
+	);
+	assert.doesNotMatch(js, /\?/);
+});
