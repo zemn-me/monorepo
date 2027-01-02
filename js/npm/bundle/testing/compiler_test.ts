@@ -13067,6 +13067,44 @@ test('Closure types use instantiated member projections under containers', async
 	assert.doesNotMatch(js, /\?/);
 });
 
+test('concrete method results retain conditional elements after generic calls', async () => {
+	const file = join(dir, 'conditional_elements.ts');
+	writeFileSync(
+		file,
+		`
+type Copy<T> = T extends Set<infer U> ? U[] : T;
+interface Box<T> {
+  list(): Copy<T>[];
+  map(): {[key in PropertyKey]: Copy<T>};
+}
+function replace<T>(v: Box<T>, x: T): Box<T> {return v}
+function create<T>(x:T):Box<T>{throw Error()}
+export function widen(v: Box<Set<number>>) {
+  const x = replace<Set<number>|string>(v,'ok').list()[0];
+  return typeof x==='string' ? x.toUpperCase() : x[0].toFixed();
+}
+export function dict(v:number) {return create(v).map()['a'].toFixed()}
+export function open<T>(v:T) {return create(v).map()}
+`
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(
+			join(dir, 'modules/conditional_elements.js'),
+			'utf8'
+		);
+		assert.match(
+			js,
+			/@type \{!Array<\(string\|!Array<number>\)>\} \*\/ \(replace\(v, 'ok'\)\.list\(\)\)/
+		);
+		assert.match(
+			js,
+			/@type \{!Object<\(string\|number\|symbol\), number>\} \*\/ \(create\(v\)\.map\(\)\)/
+		);
+		assert.ok(js.includes('return create(v).map();'), js);
+	}
+});
+
 test('Closure types retain quoted record members without inventing symbol properties', async () => {
 	const js = await emit(`
  declare const key:unique symbol;
@@ -16163,6 +16201,46 @@ test('growing tuples and arrays follow nested row and array wrappers', async () 
 	}
 });
 
+test('tuple dependency paths traverse nested arrays, record fields and optional positions', async () => {
+	const file = join(dir, 'nested_inputs.ts');
+	writeFileSync(
+		file,
+		`
+ type Pair<A,B>=[A,B]
+ type Zip<T,U>=[T,Zip<[[T,U],U],U>]
+ type Wrap<T,U>=[T,Wrap<Array<[T,U]>,U>]
+ type Row<T,U>=[{value:T,extra:U},Row<{data?:[T,U],other?:U},U>]
+ type Slots<T,U>=[T,Slots<readonly [T,U?],U>]
+ type Named<T,U>=[T,Named<Pair<Pair<T,U>,U>,U>]
+ type Stable<T,U,V>=[T,Stable<{data?:[U,V],other:U},V,U>]
+ export function zip(x:Zip<string,number>){return x[1][0][0][0]}
+ export function wrap(x:Wrap<string,number>){return x[1][0][0][1]}
+ export function optional(x:Row<string,number>){return x[1][0].value.data?.[0]}
+ export function slot(x:Slots<string,number>){return x[1][0][1]}
+ export function named(x:Named<string,number>){return x[1][0][0][1]}
+ export function stable(x:Stable<number,string,boolean>){return x}
+ `
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/nested_inputs.js'), 'utf8');
+		assert.ok(js.includes('data: (undefined|!Array<'), js);
+		assert.ok(js.includes('!ReadonlyArray<(undefined|number)>'), js);
+		assert.match(js, /@param \{!Array<\(number\|__ccType\$\d+\$\d+\)>\} x/);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		const x = ['a', [[['b', 3], 4]]];
+		assert.equal(mod.zip(x), 'b');
+		assert.equal(mod.wrap(x), 3);
+		assert.equal(mod.optional([{}, [{ value: { data: ['c', 5] } }]]), 'c');
+		assert.equal(mod.optional([{}, [{ value: {} }]]), undefined);
+		assert.equal(mod.slot(['a', [['d', 6]]]), 6);
+		assert.equal(mod.slot(['a', [['d']]]), undefined);
+		assert.equal(mod.named(x), 3);
+	}
+});
+
 test('growing tuple arguments follow dependencies from every field without cutting stable cycles', async () => {
 	const file = join(dir, 'multi_input_rows.ts');
 	writeFileSync(
@@ -16594,6 +16672,11 @@ export function nested(h:{read():{values:X[]}}|null){return h?.read().values.fil
 type Feed={read():{values:X[]}}|null
 export function asserted(h:Feed){return (h as Feed)?.read().values.filter(v=>typeof v==='string').map(v=>v.toUpperCase())}
 export function checked(h:Feed){return (h satisfies Feed)?.read().values.filter(v=>typeof v==='string').map(v=>v.toUpperCase())}
+type Reader={read(this:Reader):{values:X[]}}
+export function called(h:Reader|null){return h?.read.call(h).values.filter(v=>typeof v==='string').map(v=>v.toUpperCase())}
+export function bound(h:Reader|null){return h?.read.bind(h)().values.filter(v=>typeof v==='string').map(v=>v.toUpperCase())}
+type Changed={get(first:null,x:Changed|null):X[]}
+export function changed(h:Changed|null){return h?.get(h=null,h).filter(v=>typeof v==='number').map(v=>v.toFixed())}
 export function find(x:X[]|null){return x?.find(v=>typeof v==='number')?.toFixed()}
 `
 	);
@@ -16633,6 +16716,14 @@ export function find(x:X[]|null){return x?.find(v=>typeof v==='number')?.toFixed
 			assert.deepEqual(read(holder), ['OK']);
 		}
 		assert.equal(holder.count, 3);
+		assert.match(js, /\?\.read\.call\(\(\s*\/\*\* @type/);
+		assert.match(js, /\?\.read\.bind\(\(\s*\/\*\* @type/);
+		assert.ok(js.includes('?.get(h = null, h)'), js);
+		for (const read of [mod.called, mod.bound]) {
+			assert.equal(read(null), undefined);
+			assert.deepEqual(read(holder), ['OK']);
+		}
+		assert.equal(holder.count, 5);
 		assert.equal(mod.find(null), undefined);
 		assert.equal(mod.find(['no', 3]), '3');
 		assert.deepEqual(mod.optional([2, 'no']), ['2']);
@@ -17121,6 +17212,58 @@ test('variadic tuple witnesses resolve inline imports and ambient global aliases
 		assert.equal(
 			mod.shadow()(['root', { next: ['child'] }])[1].next[0],
 			'child'
+		);
+	}
+});
+
+test('concrete callbacks read from generic containers recover their own template', async () => {
+	const path = join(dir, 'contained.ts');
+	writeFileSync(
+		path,
+		`
+type Either<L,R>=<T>(left:(l:L)=>T,right:(r:R)=>T)=>T;
+type Option<T>=Either<null,T>;
+function some<T>(x:T):Option<T>{return (n,y)=>y(x)}
+function wrap<T>(x:T){return {choice:some(x)}}
+function pair<T>(x:T):[Option<T>,number]{return [some(x),0]}
+function maybe<T>(x:T,b:boolean){return b?some(x):undefined}
+function zero(){return 0}
+function double(n:number){return n*2}
+const either=<L,R,T>(e:Either<L,R>,left:(l:L)=>T,right:(r:R)=>T)=>e(left,right)
+export function indirect(){const {choice}=wrap(1);return either(choice,zero,double)}
+export function read(){return wrap(1).choice(zero,double)}
+export function tuple(){return pair(1)[0](zero,double)}
+export function optional(flag:boolean){return maybe(1,flag)?.(zero,double)}
+export function safe(flag:boolean){return maybe(1,flag)?.(zero,double).toFixed()}
+export function independent(){const {choice}=wrap(1);return [choice(zero,double),choice(()=>'',v=>v.toFixed())]}
+`
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([path], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/contained.js'), 'utf8');
+		assert.equal(
+			[
+				...js.matchAll(
+					/@type \{typeof __ccType\$\d+\$\d+\} \*\/ \((?:wrap\(1\)\.[\w$]+|pair\(1\)\[0\]|choice)\)\(/g
+				),
+			].length,
+			4
+		);
+		assert.match(js, /@type \{\(undefined\|number\)\} \*\/ \(maybe/);
+		assert.match(js, /@type \{number\} \*\/ \(choice\(zero, double\)\)/);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.deepEqual(
+			[
+				mod.indirect(),
+				mod.read(),
+				mod.tuple(),
+				mod.optional(false),
+				mod.safe(false),
+				mod.independent(),
+			],
+			[2, 2, 2, undefined, undefined, [2, '1']]
 		);
 	}
 });

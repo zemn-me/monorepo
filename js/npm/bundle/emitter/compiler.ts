@@ -1100,6 +1100,9 @@ function typePrinter(
 			call.getParameters().length
 		)
 			return;
+		return projectedElement(call);
+	}
+	function projectedElement(call: Signature) {
 		const result = checker.getReturnTypeOfSignature(call);
 		if (
 			!checker.isArrayType(result) &&
@@ -3610,6 +3613,37 @@ function typePrinter(
 			);
 			return view.startsWith('function(') ? view : undefined;
 		},
+		// An unresolved conditional in a member's result cannot be inferred
+		// from an earlier input. Another argument can widen the same template.
+		// Preserve TS's resolved element only at the concrete method call.
+		resolvedMember(call: CallExpression, signatures: readonly Signature[]) {
+			if (
+				call.arguments.length ||
+				signatures.length !== 1 ||
+				!isPropertyAccessExpression(call.expression)
+			)
+				return false;
+			const sig = signatures[0]!;
+			const target = sig.getTarget();
+			if (
+				!target ||
+				target.getParameters().length ||
+				target.getTypeParameters().length ||
+				target.getThisParameter()
+			)
+				return false;
+			if (!projectedElement(target)?.isConditionalType()) return false;
+			const actual = projectedElement(sig);
+			return (
+				actual &&
+				!(
+					actual.flags &
+					(TypeFlags.Instantiable |
+						TypeFlags.AnyOrUnknown |
+						TypeFlags.Never)
+				)
+			);
+		},
 		callType(
 			call: CallExpression,
 			type: Type,
@@ -4453,6 +4487,7 @@ function annotate(
 		dualProtocol,
 		constructType,
 		callType,
+		resolvedMember,
 		pathCall,
 		owners,
 		rest,
@@ -4651,6 +4686,31 @@ function annotate(
 		}
 		if (expression.kind === SyntaxKind.SuperKeyword) return;
 		return { expression, fields };
+	}
+	// Casting the optional receiver hides the narrowing of later
+	// references to it, such as x?.get.call(x). Require TS to confirm
+	// the narrowing at each argument, in case an earlier one reassigns x.
+	function narrowArguments(
+		path: NonNullable<ReturnType<typeof optionalTuplePath>>,
+		receiver: Identifier,
+		templates: readonly string[]
+	) {
+		const root = checker.getTypeAtLocation(receiver);
+		const narrowed = checker.getNonNullableType(root);
+		if (root.id === narrowed.id) return;
+		for (const { field } of path.fields) {
+			if (!('call' in field)) continue;
+			for (const arg of field.call.arguments)
+				if (
+					isIdentifier(arg) &&
+					arg.text === receiver.text &&
+					!typedReads.has(arg) &&
+					checker.getTypeAtLocation(arg).id === narrowed.id
+				) {
+					typedReads.add(arg);
+					castGuard(arg, narrowed, arg, templates);
+				}
+		}
 	}
 	function receiverView(
 		optionalPath: ReturnType<typeof optionalTuplePath>,
@@ -5824,11 +5884,14 @@ function annotate(
 					expr.questionDotToken || !path ? sourceType : undefined,
 					templates
 				);
-				if (result)
+				if (result) {
 					edits.push(
 						[start, start, '(/** @type {' + result + '} */ ('],
 						[receiver.end, receiver.end, '))']
 					);
+					if (path && isIdentifier(receiver))
+						narrowArguments(path, receiver, templates);
+				}
 			}
 		}
 		// An omitted parameter gives Closure no argument from which to infer
@@ -5887,10 +5950,35 @@ function annotate(
 				registry.instanceCalls.set(decl, result);
 				return result;
 			});
+			// An outer factory may have erased a captured callback template inside a
+			// container. A read of a closed alias has a fresh checker id, so recover
+			// the whole polymorphic signature, keeping each invocation independent.
+			function closedAlias(
+				type: Type,
+				node: Node,
+				calls: readonly Signature[]
+			) {
+				if (
+					templates.length ||
+					calls.length !== 1 ||
+					!calls[0]!.getTypeParameters().length ||
+					calls[0]!.hasRestParameter ||
+					!type.getAliasTypeArguments().length
+				)
+					return;
+				const binding = print(type, templates, records?.fields(node));
+				return binding.startsWith('typeof ') ? binding : undefined;
+			}
+			// Direct factory calls already have a cast on the factory result.
+			const alias =
+				!instantiate &&
+				(!isCallExpression(expr) || statement.questionDotToken)
+					? closedAlias(callee, expr, signatures)
+					: undefined;
 			// Casting the method itself can detach an explicit receiver or
 			// interrupt an optional chain. Keep the original invocation intact.
 			const castInstanceResult =
-				instantiate &&
+				(instantiate || alias) &&
 				(!!(statement.flags & NodeFlags.OptionalChain) ||
 					(!isIdentifier(expr) &&
 						signatures.some(s => s.getThisParameter())));
@@ -5913,6 +6001,7 @@ function annotate(
 						: undefined;
 				const t =
 					primitive ??
+					alias ??
 					callType(
 						statement,
 						callee,
@@ -5923,11 +6012,13 @@ function annotate(
 				const start = expr.getStart(source);
 				if (
 					t &&
-					t.startsWith('function(') &&
+					(alias || t.startsWith('function(')) &&
 					canCast(statement, !!primitive) &&
 					// Casts on a chained receiver insert text without replacing the callee.
 					!edits.some(
 						([a, b]) =>
+							// Field renames wholly inside the callee survive the enclosing cast.
+							!(alias && start < a && b <= expr.end) &&
 							(!instantiate || a !== b) &&
 							a < expr.end &&
 							start < b
@@ -5967,18 +6058,25 @@ function annotate(
 			// whose local template Closure erased. Restore just this call's result.
 			const edit = invocations?.get(statement);
 			const first = statement.arguments[0];
-			const invocation =
-				edit &&
-				first &&
-				needsInstance(
-					first,
-					checker.getTypeAtLocation(first),
-					templates
+			let invocation: Edit | undefined;
+			if (edit && first) {
+				const type = checker.getTypeAtLocation(first);
+				if (
+					needsInstance(first, type, templates) ||
+					closedAlias(
+						type,
+						first,
+						checker.getSignaturesOfType(type, SignatureKind.Call)
+					)
 				)
-					? edit
-					: undefined;
+					invocation = edit;
+			}
 			const castResult =
-				omitted || castInstanceResult || invocation || narrowed;
+				omitted ||
+				castInstanceResult ||
+				invocation ||
+				narrowed ||
+				resolvedMember(statement, signatures);
 			if ((castResult || callback) && canCast(statement, narrowed)) {
 				const start = statement.getStart(source),
 					end = statement.end;

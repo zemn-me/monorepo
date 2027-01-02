@@ -745,28 +745,95 @@ export function expandingArrayEdge(
 		function dependency(t: Type): Dependency | undefined {
 			const arg = parameter(t);
 			if (arg) return new Map([[arg.index, arg.grows]]);
-			if (
-				params.length < 2 ||
-				(t.isTupleType() &&
-					t
-						.getTarget()
-						.elementFlags.some(f => f !== ElementFlags.Required))
-			)
-				return;
-			const fields = wrapperFields(t, checker);
-			if (!fields?.length) return;
+			// Every path below a fixed row, array, or tuple adds a wrapper.
+			// A repeated alias is safe only for an explicit nested use such
+			// as Pair<Pair<T,U>,U>, never for a fresh recursive substitution.
+			if (t.isUnionType()) return;
 			const links: Dependency = new Map();
-			for (const field of fields) {
-				const input = parameter(field);
-				if (!input) return;
-				links.set(input.index, true);
+			const stack: (Type | number)[] = [t];
+			const seen = new Set<number>();
+			const active = new Set<number>();
+			while (stack.length) {
+				const field = stack.pop()!;
+				if (typeof field === 'number') {
+					active.delete(field);
+					continue;
+				}
+				if (seen.has(field.id) || field.flags & TypeFlags.Primitive)
+					continue;
+				seen.add(field.id);
+				if (field.isTypeParameter()) {
+					const index = params.findIndex(p => p.id === field.id);
+					if (index < 0) return;
+					links.set(index, true);
+					continue;
+				}
+				if (field.isUnionType()) {
+					const required = field
+						.getTypes()
+						.filter(p => !(p.flags & TypeFlags.Nullable));
+					if (required.length !== 1) return;
+					stack.push(required[0]!);
+					continue;
+				}
+				if (witnesses.has(field)) return;
+				const owner =
+					field.getAliasSymbol() ??
+					(!field.isTypeReference() && field.getSymbol());
+				// Tuple and array instantiation can erase the alias altogether.
+				// A fresh anonymous node must correspond to a written type.
+				if (!owner && !writtenType(field.id)) return;
+				if (owner) {
+					if (active.has(owner.id)) {
+						if (!writtenType(field.id)) return;
+					} else {
+						active.add(owner.id);
+						stack.push(owner.id);
+					}
+				}
+				if (
+					field.isTupleType() &&
+					field
+						.getTarget()
+						.elementFlags.includes(ElementFlags.Variadic)
+				)
+					return;
+				const children =
+					field.isTypeReference() &&
+					(field.isTupleType() || checker.isArrayType(field))
+						? checker.getTypeArguments(field)
+						: wrapperFields(field, checker);
+				if (!children) return;
+				for (const child of children) stack.push(child);
 			}
-			return links;
+			return links.size ? links : undefined;
 		}
 		let written = node.inline?.remaining;
+		function writtenType(id: number) {
+			if (!written) {
+				const decl = alias?.declarations?.[0]?.resolve();
+				if (!decl || !isTypeAliasDeclaration(decl)) return;
+				written = new Set<number>();
+				const todo: Node[] = [decl.type];
+				for (const n of todo) {
+					if (isTypeNode(n))
+						written.add(checker.getTypeAtLocation(n).id);
+					n.forEachChild(child => {
+						todo.push(child);
+					});
+				}
+			}
+			return written.has(id);
+		}
+
 		for (const [i, element] of checker.getTypeArguments(base).entries()) {
 			for (const member of parts(element)) {
-				if (member.flags & TypeFlags.Primitive || parameter(member))
+				if (
+					member.flags & TypeFlags.Primitive ||
+					(member.isObjectType() && !member.isTypeReference()
+						? dependency(member)
+						: parameter(member))
+				)
 					continue;
 				// Fixed slots after an open spread are measured from the end.
 				if (first >= 0 && i >= first && i <= last) return;
@@ -792,20 +859,8 @@ export function expandingArrayEdge(
 						(checker.isArrayType(member) &&
 							checker.isArrayType(actual)))
 				) {
-					if (!written) {
-						const decl = alias?.declarations?.[0]?.resolve();
-						if (!decl || !isTypeAliasDeclaration(decl)) return;
-						written = new Set<number>();
-						const todo: Node[] = [decl.type];
-						for (const n of todo) {
-							if (isTypeNode(n))
-								written.add(checker.getTypeAtLocation(n).id);
-							n.forEachChild(child => {
-								todo.push(child);
-							});
-						}
-					}
-					if (!written.has(member.id)) return;
+					if (!writtenType(member.id)) return;
+
 					const remaining = new Set(written);
 					remaining.delete(member.id);
 					if (node.edges.has(actual.id)) continue;
