@@ -18,6 +18,8 @@ export interface OciImageArgs {
 	 * The container repo to upload to.
 	 */
 	repository: Input<string>;
+	/** Advance this tag after uploading the immutable digest. */
+	tag?: string;
 	/**
 	 * Token used to auth to the repo.
 	 */
@@ -47,9 +49,11 @@ async function createImageAuthFile(
 		? path.join(root, key)
 		: await mkdtemp(path.join(tmpdir(), 'pulumi-oci-'));
 	if (root) await mkdir(directory, { recursive: true, mode: 0o700 });
+	// Crane also looks up credentials by registry host when tagging images.
+	const host = registry.split('/')[0]!;
 	const auths = {
-		[`https://${registry}`]: { auth: token },
-		[registry]: { auth: token },
+		[`https://${host}`]: { auth: token },
+		[host]: { auth: token },
 	};
 	await writeFile(
 		path.join(directory, 'config.json'),
@@ -64,7 +68,8 @@ async function createImageAuthFile(
 function imagePushInterpreter(
 	push: Input<string>,
 	repository: Input<string>,
-	digest: Input<string>
+	digest: Input<string>,
+	tag?: string
 ): Output<string[]> {
 	return all([push, repository, digest]).apply(
 		([push, repository, digest]) => [
@@ -83,18 +88,23 @@ function imagePushInterpreter(
 				'  grep -Fvx -- "$image_ref" "$stdout" >&2 || true',
 				'  grep -Eiv "existing manifest: sha256:[0-9a-f]+|already exists" "$stderr" >&2 || true',
 				'}',
-				'if "$1" --repository "$2" >"$stdout" 2>"$stderr"; then',
+				`if "$1" --repository "$2"${tag ? ' --tag "$4"' : ''} >"$stdout" 2>"$stderr"; then`,
 				'  emit_push_output',
 				'  printf "%s@%s\\n" "$2" "$3"',
 				'  exit 0',
 				'else',
 				'  status=$?',
 				'fi',
-				'if grep -Eiq "existing manifest: sha256:[0-9a-f]+|already exists" "$stderr"; then',
-				'  emit_push_output',
-				'  printf "%s@%s\\n" "$2" "$3"',
-				'  exit 0',
-				'fi',
+				// An existing digest does not mean its tag was updated.
+				...(tag
+					? []
+					: [
+							'if grep -Eiq "existing manifest: sha256:[0-9a-f]+|already exists" "$stderr"; then',
+							'  emit_push_output',
+							'  printf "%s@%s\\n" "$2" "$3"',
+							'  exit 0',
+							'fi',
+						]),
 				'cat "$stdout" >&2',
 				'cat "$stderr" >&2',
 				'exit "$status"',
@@ -103,6 +113,7 @@ function imagePushInterpreter(
 			push,
 			repository,
 			String(digest).trim(),
+			...(tag ? [tag] : []),
 		]
 	);
 }
@@ -166,7 +177,12 @@ export class OCIImage extends ComponentResource {
 					if (runfilesDir) environment.RUNFILES_DIR = runfilesDir;
 					return environment;
 				}),
-				interpreter: imagePushInterpreter(push, repository, digest),
+				interpreter: imagePushInterpreter(
+					push,
+					repository,
+					digest,
+					args.tag
+				),
 				triggers: [digest],
 			},
 			{ parent: this }

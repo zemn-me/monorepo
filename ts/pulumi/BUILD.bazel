@@ -4,6 +4,8 @@ load("//md:rules.bzl", "md_files")
 load("//ts:rules.bzl", "jest_test", "ts_project")
 load("//yml:test.bzl", "yaml_lint_test")
 
+# gazelle:resolve typescript #root/project/thermostat/ThermostatImage.js //project/thermostat:published_image
+
 package(default_visibility = ["//ci:__subpackages__"])
 
 yaml_lint_test(
@@ -57,6 +59,7 @@ ts_project(
         "//:node_modules/@pulumi/pulumi",
         "//:node_modules/@pulumi/random",
         "//:node_modules/@types/node",
+        "//project/thermostat:published_image",
         "//ts/github/actions",
         "//ts/pulumi/baby.computer",
         "//ts/pulumi/eggsfordogs.com",

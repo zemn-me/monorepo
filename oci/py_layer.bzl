@@ -4,8 +4,10 @@ Wrapper macro to make three separate layers for python applications
 Originally from: https://github.com/aspect-build/bazel-examples/blob/863f752396a4c400c311927ce21083f2eee38f30/oci_python_image/py_layer.bzl
 """
 
+load("@aspect_bazel_lib//lib:paths.bzl", "to_rlocation_path")
 load("@aspect_bazel_lib//lib:tar.bzl", "mtree_spec", "tar")
 load("@rules_oci//oci:defs.bzl", "oci_image")
+load("@rules_python//python:defs.bzl", "PyInfo")
 
 # match *only* external repositories that have the string "python"
 # e.g. this will match
@@ -70,12 +72,46 @@ def py_layers(name, binary):
             name = layer_target,
             srcs = [binary],
             mtree = "{}.{}_tar_manifest".format(name, layer),
+            compress = "gzip",
         )
 
     return result
 
-def py_oci_image(name, binary, tars = [], **kwargs):
-    "Wrapper around oci_image that splits the py_binary into layers."
+_PYTHON = "@bazel_tools//tools/python:toolchain_type"
+
+def _python_config_impl(ctx):
+    # The normal launcher needs bash and creates a venv. A read-only distroless
+    # image can use the same interpreter and imports directly from runfiles.
+    root = "/" + ctx.executable.binary.short_path + ".runfiles/"
+    python = ctx.toolchains[_PYTHON].py3_runtime.interpreter
+    imports = [root + path for path in ctx.attr.binary[PyInfo].imports.to_list()]
+    ctx.actions.write(ctx.outputs.entrypoint, root + to_rlocation_path(ctx, python) + "\n-B\n-u\n")
+    ctx.actions.write(ctx.outputs.env, "PYTHONPATH=" + ":".join(imports) + "\n")
+
+_python_config = rule(
+    implementation = _python_config_impl,
+    attrs = {
+        "binary": attr.label(cfg = "target", executable = True, providers = [PyInfo]),
+        "entrypoint": attr.output(mandatory = True),
+        "env": attr.output(mandatory = True),
+    },
+    toolchains = [_PYTHON],
+)
+
+def py_oci_image(name, binary, tars = [], main_module = None, **kwargs):
+    """Layer a Python binary, optionally running a module without a shell."""
+    if main_module:
+        _python_config(
+            name = name + "_python_config",
+            binary = binary,
+            entrypoint = name + ".python.entrypoint",
+            env = name + ".python.env",
+        )
+        kwargs.update(
+            entrypoint = name + ".python.entrypoint",
+            env = name + ".python.env",
+            cmd = ["-m", main_module],
+        )
     oci_image(
         name = name,
         tars = tars + py_layers(name, binary),
