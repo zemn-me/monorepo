@@ -39,6 +39,7 @@ import {
 	isJsxOpeningElement,
 	isJsxSelfClosingElement,
 	isJsxSpreadAttribute,
+	isLiteralExpression,
 	isLiteralTypeNode,
 	isMethodDeclaration,
 	isMethodSignatureDeclaration,
@@ -354,7 +355,8 @@ export function variadicWitnesses(sources: SourceFile[], checker: Checker) {
 		if (isPropertyAccessExpression(call.expression))
 			indexed.push(call.expression.expression);
 		for (const arg of call.arguments ?? [])
-			if (!isSpreadElement(arg)) indexed.push(arg);
+			if (!isSpreadElement(arg) && !isLiteralExpression(arg))
+				indexed.push(arg);
 	}
 	function tuples(type: Type | undefined) {
 		if (!type) return [];

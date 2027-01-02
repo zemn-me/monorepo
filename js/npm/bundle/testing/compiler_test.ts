@@ -13822,6 +13822,11 @@ test('expanding tuple aliases widen only the recursive edge in both modes', asyn
 		type Steps<T extends unknown[]>=[T['length'] extends 4 ? string : Steps<[...T,0]>];
 		type Same<T>=readonly [T,Same<T>];
 		export function mutable(input:Grow<number>){return input}
+        export function append(input:Grow<number>, child:Grow<number[]>){
+            input.push(child)
+            return input.map(t=>typeof t==='number'?t:t.length)
+        }
+        export function open<T>(input:Grow<T>){return input}
 		export function immutable(input:Deep<string>){return input}
 		export function value(input:Grow<Entry>){return input[0].publicField}
 		export function finite(input:Steps<[]>){return input}
@@ -13832,15 +13837,37 @@ test('expanding tuple aliases widen only the recursive edge in both modes', asyn
 	for (const mode of ['npm', 'remix'] as const) {
 		await compile([file], config, dir, mode);
 		const js = readFileSync(join(dir, 'modules/growing.js'), 'utf8');
-		assert.ok(js.includes('@return {!Array<(number|!Array<?>)>}'));
+		assert.match(
+			js,
+			/@return \{!Array<\(number\|!Array<__ccType\$\d+\$\d+>\)>\}/
+		);
 		assert.ok(
 			js.includes('@return {!ReadonlyArray<(string|!ReadonlyArray<?>)>}')
 		);
-		assert.ok(
-			js.includes(
-				'@param {!Array<({publicField: string}|!Array<?>)>} input'
-			)
+		assert.match(
+			js,
+			/@param \{!Array<\(\{publicField: string\}\|!Array<__ccType\$\d+\$\d+>\)>\} input/
 		);
+		const definitions =
+			mode === 'npm'
+				? js
+				: Object.values(
+						JSON.parse(
+							readFileSync(join(dir, 'manifest.json'), 'utf8')
+						).definitions
+					).join('\n');
+		assert.match(
+			definitions,
+			/@typedef \{!Array<\(number\|!Array<(__ccType\$\d+\$\d+)>\)>\} \*\/ var \1;/
+		);
+		assert.ok(js.includes('@return {!Array<(T|!Array<?>)>}'));
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		const child = [[1], []];
+		const input = [3, child];
+		assert.deepEqual(mod.append(input, child), [3, 2, 2]);
+		assert.equal(input[2], child);
 		assert.ok(js.includes('[0].publicField'));
 		assert.ok(
 			js.includes(
@@ -13880,7 +13907,10 @@ test('named and optional recursive tuples distinguish growing from stable type a
 		assert.ok(
 			js.includes('@return {!ReadonlyArray<(string|!ReadonlyArray<?>)>}')
 		);
-		assert.ok(js.includes('@return {!Array<(number|!Array<?>)>}'));
+		assert.match(
+			js,
+			/@return \{!Array<\(number\|!Array<__ccType\$\d+\$\d+>\)>\}/
+		);
 		assert.match(
 			js,
 			/@param \{!ReadonlyArray<\(null\|string\|number\|!ReadonlyArray<\?>\)>\} x/
@@ -14059,7 +14089,10 @@ test('growing tuples keep wrapped fields and concrete union inputs', async () =>
 	for (const mode of ['npm', 'remix'] as const) {
 		await compile([file], config, dir, mode);
 		const js = readFileSync(join(dir, 'modules/wrapped_tuple.js'), 'utf8');
-		assert.ok(js.includes('!Array<({data: string}|!Array<?>)>'));
+		assert.match(
+			js,
+			/!Array<\(\{data: string\}\|!Array<__ccType\$\d+\$\d+>\)>/
+		);
 		assert.ok(
 			js.includes('!ReadonlyArray<({data: string}|!ReadonlyArray<?>)>')
 		);
@@ -16496,6 +16529,8 @@ test('narrowing array methods preserve optional short circuiting and receivers',
 type X = string|number
 export function optional(x?:X[]){return x?.filter(v=>typeof v==='number').map(v=>v.toFixed())}
 export function method(x:X[]){return x.filter?.(v=>typeof v==='number').map(v=>v.toFixed())}
+export function absent(x:(number|null)[]){return x.find(v=>v===null)}
+export function nested(h:{read():{values:X[]}}|null){return h?.read().values.filter(v=>typeof v==='string').map(v=>v.toUpperCase())}
 export function find(x:X[]|null){return x?.find(v=>typeof v==='number')?.toFixed()}
 `
 	);
@@ -16515,6 +16550,20 @@ export function find(x:X[]|null){return x?.find(v=>typeof v==='number')?.toFixed
 		);
 		assert.equal(mod.optional(), undefined);
 		assert.equal(mod.method({}), undefined);
+		assert.match(js, /\{find: function\([^)]*\): \(undefined\|null\)\}/);
+		assert.equal(mod.absent([3, null]), null);
+		assert.equal(mod.absent([3]), undefined);
+		assert.match(js, /read: function\(\): \{values: \{filter: function\(/);
+		assert.equal(mod.nested(null), undefined);
+		const holder = {
+			count: 0,
+			read() {
+				this.count++;
+				return { values: [2, 'ok'] };
+			},
+		};
+		assert.deepEqual(mod.nested(holder), ['OK']);
+		assert.equal(holder.count, 1);
 		assert.equal(mod.find(null), undefined);
 		assert.equal(mod.find(['no', 3]), '3');
 		assert.deepEqual(mod.optional([2, 'no']), ['2']);

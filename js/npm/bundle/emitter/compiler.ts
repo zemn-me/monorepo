@@ -1625,6 +1625,56 @@ function typePrinter(
 			'/** @typedef {' + value + '} */ var ' + link + ';';
 		return link;
 	}
+	// For L<T> = [T, L<T[]>], represent even steps by P = Array<T | Array<P>>
+	// and odd steps by Array<P>. Check the declared element union: a concrete
+	// input could hide extra alternatives. ReadonlyArray keeps distinct array
+	// alternatives in map callbacks and rejects this widened receiver.
+	function* alternatingLink(
+		type: Type,
+		part: Type,
+		templates: readonly string[],
+		layout?: RecordLayout
+	): Render<string | undefined> {
+		const symbol = type.getAliasSymbol();
+		if (!symbol || symbol.id !== part.getAliasSymbol()?.id) return;
+		const base = checker.getDeclaredTypeOfSymbol(symbol);
+		const [param, ...rest] = base.getAliasTypeArguments();
+		if (!param?.isTypeParameter() || rest.length) return;
+		const shape = arrayShape(base);
+		if (!shape?.element?.isUnionType() || shape.readonly) return;
+		const members = shape.element.getTypes();
+		if (members.length !== 2 || !members.some(t => t.id === param.id))
+			return;
+		const next = members.find(t => t.getAliasSymbol()?.id === symbol.id);
+		const arg = next?.getAliasTypeArguments()[0];
+		if (
+			!arg?.isTypeReference() ||
+			libraryName(arg) !== 'Array' ||
+			checker.getTypeArguments(arg)[0]?.id !== param.id
+		)
+			return;
+		const item = yield [
+			type.getAliasTypeArguments()[0]!,
+			templates,
+			layout,
+		];
+		if (item === '?' || !canShare(item, templates)) return;
+		const key = 'alternating:' + item;
+		let id = structural.get(key);
+		if (!id) {
+			id = alias();
+			structural.set(key, id);
+			declarations[id] =
+				'/** @typedef {!Array<(' +
+				item +
+				'|!Array<' +
+				id +
+				'>)>} */ var ' +
+				id +
+				';';
+		}
+		return '!Array<' + id + '>';
+	}
 	const cuts = new Map<number, () => string>();
 	function* arrayType(
 		type: Type,
@@ -1778,9 +1828,15 @@ function typePrinter(
 							}
 						} else
 							values.push(
-								arrayShape(part)!.readonly
-									? '!ReadonlyArray<?>'
-									: '!Array<?>'
+								(yield* alternatingLink(
+									node.type,
+									part,
+									templates,
+									rows.get(node)
+								)) ??
+									(arrayShape(part)!.readonly
+										? '!ReadonlyArray<?>'
+										: '!Array<?>')
 							);
 					}
 					value = union(values);
@@ -4586,6 +4642,54 @@ function annotate(
 		if (expression.kind === SyntaxKind.SuperKeyword) return;
 		return { expression, fields };
 	}
+	function receiverView(
+		optionalPath: ReturnType<typeof optionalTuplePath>,
+		view: string,
+		input: Type | undefined,
+		templates: readonly string[]
+	) {
+		const nullable = (input: Type, view: string): string =>
+			input.isUnionType()
+				? '(' +
+					[
+						view,
+						...input
+							.getTypes()
+							.filter(t => t.flags & TypeFlags.Nullable)
+							.map(t => print(t, templates)),
+					].join('|') +
+					')'
+				: view;
+		let cast = input ? nullable(input, view) : view;
+		if (optionalPath)
+			for (const { field, base, optional } of optionalPath.fields) {
+				if ('call' in field) {
+					const view = pathCall(field.call, templates, cast);
+					if (!view) {
+						cast = '';
+						break;
+					}
+					cast = view;
+				} else if ('key' in field)
+					cast =
+						'!IObject<' +
+						indexKey(field.key, templates) +
+						', ' +
+						cast +
+						'>';
+				else {
+					const { name } = field;
+					const key =
+						typed?.names.get(name) ??
+						records?.names.get(name) ??
+						name.text;
+					cast = '{' + key + ': ' + cast + '}';
+				}
+				if (optional)
+					cast = nullable(checker.getTypeAtLocation(base), cast);
+			}
+		return cast;
+	}
 	// A key may narrow from string | number to one literal in TS. Closure
 	// still checks the declared union on the original index expression.
 	function indexKey(arg: Expression, templates: readonly string[]) {
@@ -5542,64 +5646,14 @@ function annotate(
 								: mutable
 									? '!Array<'
 									: '!ReadonlyArray<';
-						const nullable = (input: Type, view: string): string =>
-							input.isUnionType()
-								? '(' +
-									[
-										view,
-										...input
-											.getTypes()
-											.filter(
-												t =>
-													t.flags & TypeFlags.Nullable
-											)
-											.map(t => print(t, templates)),
-									].join('|') +
-									')'
-								: view;
-						const view = prefix + type + '>';
-						let cast =
+						const cast = receiverView(
+							optionalPath,
+							prefix + type + '>',
 							statement.questionDotToken || !optionalPath
-								? nullable(input, view)
-								: view;
-						if (optionalPath)
-							for (const {
-								field,
-								base,
-								optional,
-							} of optionalPath.fields) {
-								if ('call' in field) {
-									const view = pathCall(
-										field.call,
-										templates,
-										cast
-									);
-									if (!view) {
-										cast = '';
-										break;
-									}
-									cast = view;
-								} else if ('key' in field)
-									cast =
-										'!IObject<' +
-										indexKey(field.key, templates) +
-										', ' +
-										cast +
-										'>';
-								else {
-									const { name } = field;
-									const key =
-										typed?.names.get(name) ??
-										records?.names.get(name) ??
-										name.text;
-									cast = '{' + key + ': ' + cast + '}';
-								}
-								if (optional)
-									cast = nullable(
-										checker.getTypeAtLocation(base),
-										cast
-									);
-							}
+								? input
+								: undefined,
+							templates
+						);
 						if (cast)
 							edits.push(
 								[
@@ -5706,22 +5760,27 @@ function annotate(
 				}
 			}
 		}
-		// A result cast in the middle of an optional chain would terminate
-		// short circuiting. Give the original receiver its resolved method.
-		if (
+		// Casting an intermediate result would stop optional chaining.
+		// Closure also removes null and undefined when validating a cast.
+		// In either case give the receiver its resolved method instead.
+		const narrowed =
 			isCallExpression(statement) &&
-			statement.flags & NodeFlags.OptionalChain &&
-			statement.parent.flags & NodeFlags.OptionalChain &&
+			narrowedSelection(checker, statement);
+		if (
+			narrowed &&
+			((statement.flags & NodeFlags.OptionalChain &&
+				statement.parent.flags & NodeFlags.OptionalChain) ||
+				nullishOnly(checker.getTypeAtLocation(statement))) &&
 			isPropertyAccessExpression(statement.expression) &&
-			!(
-				statement.expression.expression.flags & NodeFlags.OptionalChain
-			) &&
-			narrowedSelection(checker, statement) &&
 			canCast(statement, true)
 		) {
 			const expr = statement.expression;
-			const receiver = expr.expression;
-			const sourceType = checker.getTypeAtLocation(receiver);
+			const chained = expr.expression.flags & NodeFlags.OptionalChain;
+			const path = chained
+				? optionalTuplePath(expr.expression)
+				: undefined;
+			const receiver = path?.expression ?? expr.expression;
+			const sourceType = checker.getTypeAtLocation(expr.expression);
 			const resultType = checker.getTypeAtLocation(statement);
 			const method = pathCall(
 				statement,
@@ -5736,25 +5795,24 @@ function annotate(
 			);
 			const start = receiver.getStart(source);
 			if (
+				(!chained || path) &&
 				method?.startsWith('function(') &&
 				!edits.some(
 					([a, b]) => a !== b && a < receiver.end && start < b
 				)
 			) {
 				const view = '{' + expr.name.text + ': ' + method + '}';
-				const parts = sourceType.isUnionType()
-					? sourceType.getTypes()
-					: [sourceType];
-				const nullable = parts
-					.filter(t => t.flags & TypeFlags.Nullable)
-					.map(t => print(t, templates));
-				const result = nullable.length
-					? '(' + [view, ...nullable].join('|') + ')'
-					: view;
-				edits.push(
-					[start, start, '(/** @type {' + result + '} */ ('],
-					[receiver.end, receiver.end, '))']
+				const result = receiverView(
+					path,
+					view,
+					expr.questionDotToken || !path ? sourceType : undefined,
+					templates
 				);
+				if (result)
+					edits.push(
+						[start, start, '(/** @type {' + result + '} */ ('],
+						[receiver.end, receiver.end, '))']
+					);
 			}
 		}
 		// An omitted parameter gives Closure no argument from which to infer
@@ -5903,7 +5961,6 @@ function annotate(
 				)
 					? edit
 					: undefined;
-			const narrowed = narrowedSelection(checker, statement);
 			const castResult =
 				omitted || castInstanceResult || invocation || narrowed;
 			if ((castResult || callback) && canCast(statement, narrowed)) {
