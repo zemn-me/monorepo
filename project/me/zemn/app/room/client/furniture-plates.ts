@@ -19,14 +19,14 @@ export function recordFurniture(scene: T.Scene) {
 		mesh.matrix.copy(matrix);
 		subject.model.add(mesh);
 	}
-	function begin(kind: FurnitureKind) {
+	function begin(kind: FurnitureKind, installed: readonly T.Object3D[] = []) {
 		if (subject) throw new Error('Overlapping furniture portraits');
 		const portrait = { kind, model: new T.Group(), bounds: new T.Box3() };
 		subject = portrait;
 		subjects.push(subject);
 		const first = scene.children.length;
 		return () => {
-			for (const root of scene.children.slice(first)) {
+			for (const root of [...installed, ...scene.children.slice(first)]) {
 				root.updateWorldMatrix(true, true);
 				root.traverseVisible(node => {
 					if (node instanceof T.InstancedMesh) {

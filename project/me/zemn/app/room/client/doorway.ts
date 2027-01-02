@@ -33,7 +33,6 @@ export function buildDoorway(
 	targets: T.Object3D[],
 	veneer = workshop.timber.map
 ) {
-	const finishPlate = workshop.furniture.begin('door');
 	const { scene, brass, boardGeometry, box } = workshop;
 	function doorFinish(material: T.MeshStandardMaterial) {
 		const finish = material.clone();
@@ -81,6 +80,7 @@ export function buildDoorway(
 	// Sweep the same quirk, ovolo, flat and backband round both mitres.
 	// The side pieces die into plinth blocks proud of the painted skirting.
 	const plinth = 0.165;
+	const studyPlinths: T.Mesh[] = [];
 	for (const side of [-1, 1]) for (const face of [-1, 1]) {
 		const depth = skirtingProjection + 0.004;
 		const block = new T.Mesh(boardGeometry(casingWidth, plinth, depth), trim);
@@ -88,6 +88,7 @@ export function buildDoorway(
 		block.position.set(doorway.x + side * (half + casingWidth / 2), plinth / 2, faceZ + face * depth / 2);
 		block.scale.set(casingWidth, plinth, depth);
 		scene.add(block);
+		if (face < 0) studyPlinths.push(block);
 	}
 	const sectionMm = [
 		[0, 0, 0.66], [0, 8, 0.74], [2, 11, 0.93], [4, 12, 1.0],
@@ -147,6 +148,10 @@ export function buildDoorway(
 	saddle.rotation.y = Math.PI / 2;
 	saddle.position.set(doorway.x - half, 0, shell.north);
 	scene.add(saddle);
+
+	// The plate shows the study side. Leave the full-depth wall lining,
+	// threshold and passage trim in the building, not in the portrait.
+	const finishPlate = workshop.furniture.begin('door', [door, casing, ...studyPlinths]);
 	// The veneer swatch contains 49 growth rings across its width. At this
 	// scale the rings are about 5 mm apart and the figure runs for 2.6 m.
 	const along = 0.45, across = 4.8;
