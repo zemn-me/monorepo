@@ -1792,6 +1792,50 @@ function typePrinter(
 		const owner = indexedOwner(type);
 		return owner === undefined ? undefined : indexedInputs.get(owner);
 	}
+	// Closure compares record arguments invariantly. Infer a callback's
+	// conditional member from its parameter instead of forcing every
+	// instantiation to supply the union of all branches.
+	function callbackMembers(
+		sig: Signature,
+		names: string[],
+		outer: readonly string[],
+		collisions: Map<number, string>
+	) {
+		const local = new Set<number>();
+		for (const t of sig.getTypeParameters()) {
+			const name = collisions.get(localKey(t)) ?? templateName(t);
+			if (name && names.includes(name)) local.add(t.id);
+		}
+		let bindings = memberBindings;
+		for (const row of checker.getTypeOfSymbol(sig.getParameters())) {
+			if (
+				!row.isTypeReference() ||
+				!row.getTarget().isClassOrInterface() ||
+				libraryName(row) ||
+				!checker.getTypeArguments(row).some(t => local.has(t.id))
+			)
+				continue;
+			for (const field of checker.getTypeOfSymbol(
+				checker.getPropertiesOfType(row)
+			)) {
+				if (
+					!field.isConditionalType() ||
+					!local.has(field.getCheckType().id) ||
+					bindings?.has(field.id) ||
+					!checker.getBaseConstraintOfType(field)?.isUnionType()
+				)
+					continue;
+				if (bindings === memberBindings)
+					bindings = new Map(memberBindings);
+				let name = '__ccSlot$' + names.length;
+				while (names.includes(name) || outer.includes(name))
+					name += '_';
+				names.push(name);
+				bindings!.set(field.id, name);
+			}
+		}
+		return bindings;
+	}
 	// A record reached while rendering a formal parameter carries
 	// the caller's non-nullable argument. Keep its binding on the result
 	// even when the input was nested inside a callback or another record.
@@ -1808,7 +1852,7 @@ function typePrinter(
 		// An outer wrapper and its returned iterator share the instantiated
 		// yield type but have different record ids and slot numbers.
 		const key = element
-			? 'slot:yield:' + element.id
+			? 'slot:member:' + element.id
 			: 'slot:' + type.id + ':' + slot;
 		if (tags.has(key)) return tags.get(key);
 		const owner = param.getSymbol()?.declarations?.[0]?.resolve()?.parent;
@@ -1913,6 +1957,20 @@ function typePrinter(
 		templates: readonly string[],
 		layout?: RecordLayout
 	): Render<string> {
+		// A conditional member can also be the result of a generic
+		// forwarder. Reuse the slot inferred from its receiver.
+		if (!defining && type.isConditionalType()) {
+			const input = type.getCheckType();
+			if (
+				input.isTypeParameter() &&
+				templates.includes(templateName(input) ?? '')
+			) {
+				const capture = owners
+					.get(ownerKey(input))
+					?.get('slot:member:' + type.id);
+				if (capture) return capture;
+			}
+		}
 		const valueType = scalar(type);
 		if (valueType) return valueType;
 		if (type.flags & TypeFlags.NonPrimitive) return '!Object';
@@ -2544,6 +2602,94 @@ function typePrinter(
 	function describe(...args: Parameters<typeof describeStep>): string {
 		return render(describeStep(...args));
 	}
+	// When an array is tested against a primitive, every further array
+	// layer selects the same false branch. Bind that row to its changing
+	// payload so recursive reads retain their type at every step.
+	const growingRows = new Map<string, string>();
+	function arrayBranch(
+		target: Type,
+		key: MemberSlot,
+		owner: string,
+		arg: Type,
+		rendered: string,
+		layout?: RecordLayout
+	) {
+		if (typeof key !== 'string' || !arrayShape(arg)) return;
+		const conditional = readMember(target, key);
+		if (
+			!conditional?.isConditionalType() ||
+			!scalar(conditional.getExtendsType())
+		)
+			return;
+		const param = conditional.getCheckType();
+		const parameters = target.isClassOrInterface()
+			? target.getTypeParameters()
+			: target.getAliasTypeArguments();
+		if (
+			!param.isTypeParameter() ||
+			!parameters[0] ||
+			ownerKey(param) !== ownerKey(parameters[0])
+		)
+			return;
+		const branch = conditional.getFalseType();
+		if (
+			!branch.isObjectType() ||
+			!((branch.getSymbol()?.flags ?? 0) & SymbolFlags.TypeLiteral) ||
+			checker.getIndexInfosOfType(branch).length
+		)
+			return;
+		const props = checker.getPropertiesOfType(branch);
+		const types = checker.getTypeOfSymbol(props);
+		const rows: [string, string][] = [];
+		const next: [string, string][] = [];
+		for (const [index, prop] of props.entries()) {
+			if (prop.flags & SymbolFlags.Optional || !stringKey(branch, prop))
+				return;
+			const name =
+				typed?.field(prop) ??
+				layout?.names?.get(prop.name) ??
+				literalName(prop) ??
+				recordName(prop);
+			const value = types[index]!;
+			if (value.id === param.id) {
+				rows.push([name, 'T']);
+				continue;
+			}
+			const simple = scalar(value);
+			if (simple) {
+				rows.push([name, simple]);
+				continue;
+			}
+			const ref = value.isTypeReference()
+				? value.getTarget().id === target.id
+				: !!target.getAliasSymbol() &&
+					value.getAliasSymbol()?.id === target.getAliasSymbol()?.id;
+			if (!ref) return;
+			const [input] = value.isTypeReference()
+				? checker.getTypeArguments(value)
+				: value.getAliasTypeArguments();
+			const shape = input && !input.isTupleType() && arrayShape(input);
+			if (!shape || shape.element?.id !== param.id) return;
+			next.push([
+				name,
+				shape.readonly ? '!ReadonlyArray<T>' : '!Array<T>',
+			]);
+		}
+		if (!next.length) return;
+		const cache = JSON.stringify([owner, rows, next]);
+		let id = growingRows.get(cache);
+		if (!id) {
+			id = alias();
+			growingRows.set(cache, id);
+			for (const [name, type] of next)
+				rows.push([
+					name,
+					'!' + owner + '<' + type + ', !' + id + '<' + type + '>>',
+				]);
+			record(id, ['T'], rows);
+		}
+		return '!' + id + '<' + rendered + '>';
+	}
 	function* describeStep(
 		type: Type,
 		templates: readonly string[],
@@ -2962,6 +3108,13 @@ function typePrinter(
 							// declaration must carry their structural shape.
 							const previous = detached;
 							detached = true;
+							const priorMembers = memberBindings;
+							memberBindings = callbackMembers(
+								sig,
+								names,
+								templates,
+								collisions
+							);
 							const scope = [...names, ...templates];
 							let { params, returns, self } =
 								yield* render(scope);
@@ -3014,6 +3167,7 @@ function typePrinter(
 									recursive = bindings;
 								}
 							}
+							memberBindings = priorMembers;
 							detached = previous;
 							const fields = [
 								...params,
@@ -3245,6 +3399,27 @@ function typePrinter(
 							args.push('?');
 							continue;
 						}
+						if (
+							field.isConditionalType() &&
+							checker
+								.getBaseConstraintOfType(field)
+								?.isUnionType()
+						) {
+							const param = field.getCheckType();
+							if (param.isTypeParameter()) {
+								const projected = inferredSlot(
+									type,
+									param,
+									slot,
+									templates,
+									field
+								);
+								if (projected) {
+									args.push(projected);
+									continue;
+								}
+							}
+						}
 						if (typeof key === 'object' && 'iterator' in key) {
 							const param = key.positions
 								.map(i => actual[i])
@@ -3309,11 +3484,40 @@ function typePrinter(
 							}
 						}
 						// Fresh type IDs can recur through the same member. A
-						// strictly smaller argument, however, is a finite descent.
+						// strictly smaller argument is a finite descent. A transition to
+						// canonical primitive types is finite too, even when a
+						// conditional swaps string and number on alternate steps.
+						// Exclude literal types, which can grow at each step.
 						const edge = target.id + ':' + slot;
 						const prior = projecting.get(edge);
-						if (prior && !descends(type, prior)) {
-							args.push('?');
+						if (
+							prior &&
+							!descends(type, prior) &&
+							!actual.every(
+								t =>
+									t.flags &
+									(TypeFlags.String |
+										TypeFlags.Number |
+										TypeFlags.Boolean |
+										TypeFlags.BigInt |
+										TypeFlags.Null |
+										TypeFlags.Undefined)
+							)
+						) {
+							const row =
+								actual.length === 1 && slots.size === 1
+									? arrayBranch(
+											target,
+											key,
+											id!,
+											actual[0]!,
+											args[0]!,
+											typeof key === 'string'
+												? layout?.member(key)
+												: undefined
+										)
+									: undefined;
+							args.push(row ?? '?');
 							continue;
 						}
 						projecting.set(edge, type);
@@ -3383,14 +3587,21 @@ function typePrinter(
 				!name &&
 				templates.length &&
 				(type.isIntersectionType() ||
-					(!memberBindings?.size &&
+					// Leave an anonymous one-field projection wrapper inline at
+					// the owner. Named or nested data rows can still share leaves.
+					((!memberBindings?.size ||
+						type.getAliasSymbol() ||
+						active.size > 1 ||
+						fields.length > 1) &&
 						fields.every(
 							([, v]) =>
 								!v.includes('function(') &&
 								!v.includes('{') &&
 								!v.includes('?') &&
-								(v.match(/__cc[\w$]+/g) ?? []).every(id =>
-									dataRows.has(id)
+								(v.match(/__cc[\w$]+/g) ?? []).every(
+									id =>
+										dataRows.has(id) ||
+										templates.includes(id)
 								)
 						))) &&
 				fields.length &&
@@ -3884,6 +4095,11 @@ function typePrinter(
 		function bind(key: MemberSlot, type: Type) {
 			if (
 				typeof key !== 'object' &&
+				// A bounded conditional can still choose disjoint record shapes.
+				!(
+					type.isConditionalType() &&
+					checker.getBaseConstraintOfType(type)?.isUnionType()
+				) &&
 				!needsSpecialization(type, project, follow)
 			)
 				return;
@@ -4509,6 +4725,7 @@ type Doc = [
 		| 'inline'
 		| 'wrapped'
 		| 'positional'
+		| 'callback'
 		| `typeof ${string}`,
 	templates: string[],
 	parameters: [name: string, type: string, optional: boolean][],
@@ -5458,6 +5675,62 @@ async function annotate(
 	const tupleRests = new Map<number, string>();
 	const tupleNames = new Set<string>();
 	const positions = new Map<number, RecordLayout | undefined>();
+	// Following a recursive conditional through successive calls can
+	// leave Closure with the union of all phases. The checker may have
+	// already selected a single record for this invocation.
+	function conditionalResult(call: CallExpression, signature: Signature) {
+		const result = checker.getReturnTypeOfSignature(signature);
+		if (
+			!(result.isUnionType() || result.isConditionalType()) ||
+			!checker.getTypeAtLocation(call).isObjectType()
+		)
+			return false;
+		return signature.getParameters().some(param => {
+			const type = checker.getTypeOfSymbol(param);
+			return (
+				type.isTypeReference() &&
+				!libraryName(type) &&
+				checker.getTypeArguments(type).some(t => t.isTypeParameter()) &&
+				checker
+					.getTypeOfSymbol(checker.getPropertiesOfType(type))
+					.some(t => t.isConditionalType())
+			);
+		});
+	}
+	// A structural record cannot bind a separate template for each
+	// overload. Restore a selected generic callback signature on its
+	// receiver, retaining the receiver and optional access at runtime.
+	function overloadedCallback(
+		call: CallExpression,
+		signatures: readonly Signature[]
+	) {
+		const expr = call.expression;
+		if (
+			signatures.length < 2 ||
+			!isPropertyAccessExpression(expr) ||
+			!signatures.some(s => s.getTypeParameters().length)
+		)
+			return false;
+		const receiver = checker.getNonNullableType(
+			checker.getTypeAtLocation(expr.expression)
+		);
+		if (
+			!receiver.isTypeReference() ||
+			!receiver.getTarget().isClassOrInterface() ||
+			libraryName(receiver) ||
+			!checker.getTypeArguments(receiver).length
+		)
+			return false;
+		const sig = checker.getResolvedSignature(call);
+		if (!sig?.getTarget()?.getTypeParameters().length) return false;
+		return checker
+			.getTypeOfSymbol(sig.getParameters())
+			.some(
+				type =>
+					checker.getSignaturesOfType(type, SignatureKind.Call)
+						.length > 0
+			);
+	}
 	// In an inherited ambient record, Closure interprets a method returning
 	// this as the declaring base. Keep its parameter checks and recover
 	// the instantiated subtype only on the completed call.
@@ -5966,6 +6239,26 @@ async function annotate(
 			: checker.getTypeAtLocation(arg);
 		return print(type, templates);
 	}
+	function restoreBinding(id: Identifier, binding: Node) {
+		const symbol = checker.getSymbolAtLocation(id);
+		if (symbol) {
+			tupleNames.add(id.text);
+			positions.set(symbol.id, records?.fields(binding));
+		}
+	}
+	function returnedShorthand(id: Identifier) {
+		const p = id.parent;
+		if (!isShorthandPropertyAssignment(p) || id.text === '__proto__')
+			return false;
+		let obj: Node = p.parent;
+		while (
+			isParenthesizedExpression(obj.parent) ||
+			isAssertionExpression(obj.parent) ||
+			isSatisfiesExpression(obj.parent)
+		)
+			obj = obj.parent;
+		return valueRead(obj);
+	}
 	function tupleRead(id: Identifier) {
 		const p = id.parent;
 		// Parenthesized identifiers remain references for prefix and
@@ -5977,7 +6270,12 @@ async function annotate(
 					p.operator === SyntaxKind.MinusMinusToken))
 		)
 			return true;
-		if (valueRead(id) || isCallExpression(p)) return true;
+		if (
+			valueRead(id) ||
+			isCallExpression(p) ||
+			(isPropertyAssignment(p) && p.initializer === id)
+		)
+			return true;
 		if (isElementAccessExpression(p)) return p.expression === id;
 		if (!isPropertyAccessExpression(p) || p.expression !== id) return false;
 		return canWrapAccess(p);
@@ -6370,34 +6668,74 @@ async function annotate(
 		}
 		return !unseen.size;
 	}
+	function callbackSource(expr: Node): Node | undefined {
+		const seen = new Set<number>();
+
+		while (isIdentifier(expr)) {
+			const sym = checker.getSymbolAtLocation(expr);
+			if (!sym || seen.has(sym.id)) return;
+			seen.add(sym.id);
+			const decl = sym.declarations?.[0]?.resolve();
+			if (!decl) return;
+			if (isBindingElement(decl)) return decl;
+			if (
+				!isVariableDeclaration(decl) ||
+				!(decl.parent.flags & NodeFlags.Const) ||
+				!decl.initializer
+			)
+				return;
+			expr = emittedExpression(decl.initializer);
+		}
+		return expr;
+	}
+	// A callback returned as function(Bound): Bound has no template
+	// binder in Closure. Use the instantiated signature at the invocation.
+	function returnedCallback(expr: Node, signatures: readonly Signature[]) {
+		if (
+			signatures.length !== 1 ||
+			!(isIdentifier(expr) || isCallExpression(expr)) ||
+			!signatures[0]!.getTypeParameters().length
+		)
+			return false;
+		if (signatures[0]!.getTypeParameters().some(t => t.getConstraint())) {
+			if (isCallExpression(expr)) return true;
+			// A parameter or local alias can carry just the callback's
+			// bound. Use the signature at this read, even after reassignment.
+			const decl = checker
+				.getSymbolAtLocation(expr)
+				?.declarations?.[0]?.resolve();
+			return (
+				!!decl &&
+				(isParameterDeclaration(decl) ||
+					(isVariableDeclaration(decl) &&
+						decl.initializer !==
+							signatures[0]!.declaration?.resolve()))
+			);
+		}
+		const source = callbackSource(expr);
+		if (!source || !isCallExpression(source)) return false;
+		// Even an unconstrained binder can disappear when the outer
+		// call substitutes a callback for its own return template.
+		const factory = checker.getResolvedSignature(source)?.getTarget();
+		return (
+			!!factory &&
+			checker.getReturnTypeOfSignature(factory).isTypeParameter()
+		);
+	}
 	// Object members can lose generic information when extracted.
 	function extractedMember(
 		call: CallExpression,
 		type: Type,
 		signatures: readonly Signature[]
 	) {
-		const seen = new Set<number>();
-		let expr: Node = call.expression;
-		while (isIdentifier(expr)) {
-			const sym = checker.getSymbolAtLocation(expr);
-			if (!sym || seen.has(sym.id)) return false;
-			seen.add(sym.id);
-			const decl = sym.declarations?.[0]?.resolve();
-			if (!decl) return false;
-			if (isBindingElement(decl))
-				return (
-					isObjectBindingPattern(decl.parent) &&
-					isVariableDeclaration(decl.parent.parent) &&
-					!!(decl.parent.parent.parent.flags & NodeFlags.Const)
-				);
-			if (
-				!isVariableDeclaration(decl) ||
-				!(decl.parent.flags & NodeFlags.Const) ||
-				!decl.initializer
-			)
-				return false;
-			expr = emittedExpression(decl.initializer);
-		}
+		const expr = callbackSource(call.expression);
+		if (!expr) return false;
+		if (isBindingElement(expr))
+			return (
+				isObjectBindingPattern(expr.parent) &&
+				isVariableDeclaration(expr.parent.parent) &&
+				!!(expr.parent.parent.parent.flags & NodeFlags.Const)
+			);
 		// A namespace lookup preserves the exported function declaration.
 		// Its templates are already bound, just as for a named import.
 		if (
@@ -6658,6 +6996,7 @@ async function annotate(
 		let params: readonly Type[] | undefined;
 		let restoreMethod: (() => void) | undefined;
 		let annotation: Doc | undefined;
+		let callbackBody: Doc | undefined;
 		if (
 			records &&
 			(isIdentifier(statement) || isStringLiteral(statement))
@@ -6990,8 +7329,13 @@ async function annotate(
 						formals[lastRequired]![1].startsWith('...'))
 				)
 					lastRequired--;
+				const inlineArgument =
+					(arrow || isFunctionExpression(statement)) &&
+					isCallExpression(statement.parent) &&
+					statement.parent.expression !== statement;
 				if (
-					templates.length === own.length &&
+					(templates.length === own.length ||
+						(inlineArgument && !own.length)) &&
 					returns !== null &&
 					formals.some(
 						([, , optional], i) => optional && i < lastRequired
@@ -7008,6 +7352,72 @@ async function annotate(
 					) {
 						location = binding.name.getStart(source);
 						annotation[0] = 'positional';
+					} else if (inlineArgument) {
+						// An inline signature has no binding to annotate. Give the caller
+						// the exact positional contract. Closure treats defaults as optional
+						// in the implementation, so restore each subsequent required slot at
+						// its reads instead of exposing an optional argument to the caller.
+						const first = formals.findIndex(
+							([, , optional]) => optional
+						);
+						const body = formals.slice();
+						for (let i = first + 1; i <= lastRequired; i++) {
+							const [name, , optional] = formals[i]!;
+							if (optional) continue;
+							const param = statement.parameters[i]!;
+							if (isArrayBindingPattern(param.name)) {
+								// An optional array is not iterable in Closure. Keep the
+								// caller contract and type each implementation binding.
+								body[i] = [name, '?', false];
+								const patterns: Node[] = [param.name];
+								for (const pattern of patterns) {
+									pattern.forEachChild(entry => {
+										if (
+											!isBindingElement(entry) ||
+											!entry.name
+										)
+											return;
+										if (!isIdentifier(entry.name)) {
+											patterns.push(entry.name);
+											return;
+										}
+										// TypeScript can discard comments after an object key.
+										// Closure also infers defaults and rest bindings itself.
+										if (
+											entry.propertyName ||
+											entry.initializer ||
+											entry.dotDotDotToken
+										) {
+											restoreBinding(entry.name, entry);
+											return;
+										}
+										const type = print(
+											checker.getTypeAtLocation(
+												entry.name
+											),
+											templates,
+											records?.fields(entry)
+										);
+										edits.push(
+											annotationAt(
+												entry.name.getStart(source),
+												type
+											)
+										);
+										annotated.add(entry);
+									});
+								}
+							} else if (isIdentifier(param.name)) {
+								restoreBinding(param.name, param);
+							}
+						}
+						callbackBody = ['callback', own, body, returns, []];
+						document(start, callbackBody);
+						edits.push(
+							[start, start, '('],
+							[statement.end, statement.end, '))']
+						);
+						annotation[0] = 'positional';
 					}
 				}
 				// Closure resolves typeof when it sees the binding, before
@@ -7022,6 +7432,7 @@ async function annotate(
 					location = parent.getStart(source);
 				}
 				document(location, annotation);
+				if (callbackBody) edits.push([start, start, '(']);
 			}
 		}
 		const local =
@@ -7055,6 +7466,39 @@ async function annotate(
 			statement.initializer
 		)
 			projectedBindings(statement.initializer, statement.name);
+		// TypeScript erases postfix !, but Closure still sees the optional
+		// field's nullish alternatives. Cast only completed values so writes,
+		// method receivers and control-flow tests keep their normal behavior.
+		if (
+			isNonNullExpression(statement) &&
+			(isReturnStatement(statement.parent) ||
+				(isArrowFunction(statement.parent) &&
+					statement.parent.body === statement) ||
+				(isVariableDeclaration(statement.parent) &&
+					statement.parent.initializer === statement) ||
+				(isCallExpression(statement.parent) &&
+					statement.parent.expression !== statement)) &&
+			(isPropertyAccessExpression(statement.expression) ||
+				isElementAccessExpression(statement.expression))
+		) {
+			const input = statement.expression;
+			const raw = checker.getTypeAtLocation(input);
+			if (
+				raw.isUnionType() &&
+				raw.getTypes().some(t => t.flags & TypeFlags.Nullable)
+			) {
+				const type = scalar(checker.getTypeAtLocation(statement));
+				const start = input.getStart(source);
+				if (
+					type &&
+					!edits.some(
+						([a, b]) => a !== b && a < statement.end && start < b
+					) &&
+					canCast(statement, true)
+				)
+					edits.push(...castAt(start, input.end, type));
+			}
+		}
 		// An assignment or compatible assertion can erase a generic target
 		// before the call. Preserve the declared signature on the alias.
 		if (
@@ -7102,20 +7546,18 @@ async function annotate(
 						.getIndexTypeOfType(tuple, IndexKind.Number)
 						?.isUnionType())
 			) {
-				const symbol = checker.getSymbolAtLocation(statement.name);
-				if (symbol) {
-					tupleNames.add(statement.name.text);
-					// Map entries can allocate separate field names for each binding.
-					positions.set(symbol.id, records?.fields(statement));
-				}
+				restoreBinding(statement.name, statement);
 			}
 		}
 		if (
 			isIdentifier(statement) &&
 			tupleNames.has(statement.text) &&
-			tupleRead(statement)
+			(tupleRead(statement) || returnedShorthand(statement))
 		) {
-			const symbol = checker.getSymbolAtLocation(statement);
+			const shorthand = isShorthandPropertyAssignment(statement.parent);
+			const symbol = shorthand
+				? checker.getShorthandAssignmentValueSymbol(statement.parent)
+				: checker.getSymbolAtLocation(statement);
 			const start = statement.getStart(source);
 			if (
 				symbol &&
@@ -7142,6 +7584,8 @@ async function annotate(
 							nullish ? 'nullish' : 'group'
 						)
 					);
+					if (shorthand)
+						edits.push([start, start, statement.text + ': ']);
 				}
 			}
 		}
@@ -7664,6 +8108,8 @@ async function annotate(
 					: undefined;
 			const fluent = !!adapter || inheritedThis(expr, signatures);
 			const specializePath =
+				returnedCallback(expr, signatures) ||
+				overloadedCallback(statement, signatures) ||
 				signatures.some(growingCall) ||
 				!!(
 					fluent &&
@@ -7791,8 +8237,13 @@ async function annotate(
 				if (!decl || !isFunctionLike(decl)) return false;
 				const known = registry.instanceCalls.get(decl);
 				if (known !== undefined) return known;
-				// Closure infers the whole element union for a template in one tuple slot.
+				// Closure can drop a returned callback's own binder through
+				// the enclosing generic call, or infer an entire element union
+				// for a template in one tuple slot.
 				const result =
+					((isArrowFunction(decl) || isFunctionExpression(decl)) &&
+						isCallExpression(decl.parent) &&
+						decl.parent.expression !== decl) ||
 					decl.parameters.some(
 						p =>
 							isParameterDeclaration(p) &&
@@ -7944,7 +8395,8 @@ async function annotate(
 			const selected =
 				statement.arguments.length === 1 &&
 				!!outer?.getTypeParameters().length &&
-				arrayProjection(checker, outer, statement);
+				(arrayProjection(checker, outer, statement) ||
+					conditionalResult(statement, outer));
 			const castResult =
 				selected ||
 				fluent ||
@@ -8007,10 +8459,11 @@ async function annotate(
 			}
 		if (annotation && projections?.size) {
 			annotation[4] = [...projections];
+			if (callbackBody) callbackBody[4] = annotation[4];
 			// Close the group opened by Rust for multiline inline comments,
 			// after all edits to the function body at the same offset.
 			if (
-				!annotation[0].startsWith('typeof ') &&
+				(callbackBody || !annotation[0].startsWith('typeof ')) &&
 				projections.size > 1 &&
 				(isArrowFunction(statement) || isFunctionExpression(statement))
 			)

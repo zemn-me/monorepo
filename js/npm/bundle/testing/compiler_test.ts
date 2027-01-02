@@ -13545,6 +13545,46 @@ test('class fields retain types and parameter property locations after emit', as
 	}
 });
 
+test('indirect constrained callbacks keep each resolved result across aliases and optional calls', async () => {
+	const file = join(dir, 'indirect.ts');
+	writeFileSync(
+		file,
+		`
+function project<T extends {value:number}>(v:T):T{return v}
+function factory(){return project}
+export function direct(){const f=project;return f({value:1,tag:"ok"}).tag}
+export function conditional(ok:boolean){const f=ok?factory():undefined;return f?.({value:2,other:true}).other}
+export function variable(){let f=factory();return f({value:3,n:4}).n}
+export function higher(f:typeof project){return f({value:4,extra:"yes"}).extra}
+`
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/indirect.js'), 'utf8');
+		for (const field of [
+			'tag: string',
+			'other: boolean',
+			'n: number',
+			'extra: string',
+		])
+			assert.ok(
+				js.includes('function({value: number, ' + field + '})'),
+				js
+			);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.equal(mod.direct(), 'ok');
+		assert.equal(mod.conditional(false), undefined);
+		assert.equal(mod.conditional(true), true);
+		assert.equal(mod.variable(), 4);
+		assert.equal(
+			mod.higher((v: unknown) => v),
+			'yes'
+		);
+	}
+});
+
 test('instantiated factory results keep fresh callback templates across calls', async () => {
 	const path = join(dir, 'factory.ts');
 	writeFileSync(
@@ -14267,7 +14307,10 @@ test('concrete array selections retain tuple positions and literal element types
 		);
 		assert.match(js, /function unknown\(xs\).*return first\(xs\)/);
 		assert.match(js, /function open\(xs\).*return first\(xs\)/);
-		assert.match(js, /function forward\(v\).*return first\(/);
+		assert.match(
+			js,
+			/function forward\(v\).*return .*@type \{function\(function\(T\): T\): T\} .*\(first\(\[/
+		);
 		const mod = await import(
 			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
 		);
@@ -14335,6 +14378,82 @@ export function read(x:Graph<number>){return x.root.left[0].right[0].left[0].val
 	assert.equal(js.match(/this\.left;/g)?.length, 3);
 	assert.equal(js.match(/this\.right;/g)?.length, 3);
 	assert.doesNotMatch(js, /\?/);
+});
+
+test('projected owners keep nested optional leaves and non-null read assertions', async () => {
+	const file = join(dir, 'projectedOptional.ts');
+	writeFileSync(
+		file,
+		`
+type Pair<T> = {left:T[],right:readonly T[]}
+interface Graph<T,X extends {label:unknown}> {
+ root:Pair<Pair<{value?:T}>>;
+ payload:X['label'];
+ related:Pair<Pair<{other:X['label']}>>;
+}
+type View = Graph<number,{label:string}>
+export function read(x:View){return x.root.left[0].right[0].value!}
+export function raw(x:View){return x.root.right[0].left[0].value}
+export function set(x:View){x.root.left[0].right[0].value! = 42}
+export function project(x:View){return x.related.left[0].right[0].other}
+export function guard(x:{value?:number}, f:(v:number)=>void){x.value! && f(x.value)}
+`
+	);
+	await compile([file], config, dir, 'npm');
+	const js = readFileSync(join(dir, 'modules/projectedOptional.js'), 'utf8');
+	assert.equal(js.match(/this\.value;/g)?.length, 1);
+	assert.equal(js.match(/this\.other;/g)?.length, 1);
+	assert.equal(js.match(/this\.left;/g)?.length, 4);
+	assert.match(
+		js,
+		/@type \{number\} \*\/\(x\.root\.left\[0\]\.right\[0\]\.value\)/
+	);
+	assert.match(js, /@return \{\(undefined\|number\)\}/);
+	assert.match(js, /x\.root\.left\[0\]\.right\[0\]\.value = 42/);
+	assert.match(js, /x\.value && f\(x\.value\)/);
+	assert.match(js, /@return \{string\}/);
+});
+
+test('callback signatures infer a conditional field from their record argument', async () => {
+	const file = join(dir, 'conditional_callback.ts');
+	writeFileSync(
+		file,
+		`
+ interface Row<T>{value:T extends string ? {key:T}:{other:T}}
+ interface Scalar<T>{value:T extends string ? number : boolean}
+ type Get = <T>(r:Row<T>)=>Row<T>['value']
+ type Read = <T>(r:Scalar<T>)=>Scalar<T>['value']
+ export function object(f:Get, x:Row<number>){return f(x).other}
+ export function num(f:Read, x:Scalar<string>){return f(x)}
+ export function flag(f:Read, x:Scalar<unknown>){return f(x)}
+ export function shadow<T>(f:Get,x:Row<T>){return f(x)}
+ `
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(
+			join(dir, 'modules/conditional_callback.js'),
+			'utf8'
+		);
+		const defs =
+			mode === 'npm'
+				? js
+				: Object.values(
+						JSON.parse(
+							readFileSync(join(dir, 'manifest.json'), 'utf8')
+						).definitions
+					).join('\n');
+		assert.match(
+			defs,
+			/@template T, (\w+\$\d+) @param \{!__ccType\$\d+\$\d+<T, \1>\} arg0 @return \{\1\}/
+		);
+		assert.match(
+			defs,
+			/@template T_, (\w+\$\d+) @param \{!__ccType\$\d+\$\d+<T_, \1>\} arg0 @return \{\1\}/
+		);
+		assert.match(js, /<string, number>\} x/);
+		assert.match(js, /<\?, boolean>\} x/);
+	}
 });
 
 test('mapped method results retain inherited indexed properties through subsequent reads', async () => {
@@ -15084,6 +15203,92 @@ export function mix(f:Mixed<number>,g:Mixed<number[]>){return f({x:1,y:"ok",z:fa
 	}
 });
 
+test('returned callbacks recover individual results through identity and const aliases', async () => {
+	const file = join(dir, 'escaped_callback.ts');
+	writeFileSync(
+		file,
+		`
+function keep<T>(value:T){return value}
+function project<T extends {value:number}>(v:T):T{return v}
+export function escape(){return keep(project)}
+export function maybe(ok:boolean){return ok?escape():undefined}
+export function read(){return escape()({value:1,tag:"yes"}).tag.length}
+export function alias(){const f=escape(),g=f;return g({value:3,more:true}).more}
+export function optional(x:boolean){return maybe(x)?.({value:4,key:"ok"}).key.length}
+function same<T>(v:T):T{return v}
+export function forwarded(){const f=keep(same);return f("ok")}
+`
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(
+			join(dir, 'modules/escaped_callback.js'),
+			'utf8'
+		);
+		assert.match(
+			js,
+			/function\(\{value: number, tag: string\}\): \{value: number, tag: string\}/
+		);
+		assert.match(
+			js,
+			/function\(\{value: number, more: boolean\}\): \{value: number, more: boolean\}/
+		);
+		assert.match(js, /function\(string\): string/);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.equal(mod.read(), 3);
+		assert.equal(mod.alias(), true);
+		assert.equal(mod.optional(true), 2);
+		assert.equal(mod.optional(false), undefined);
+		assert.equal(mod.forwarded(), 'ok');
+	}
+});
+
+test('overloaded generic callbacks recover the chosen accumulator on a structural receiver', async () => {
+	const file = join(dir, 'fold_chain.ts');
+	writeFileSync(
+		file,
+		`
+interface Chain<T> extends Array<T>{owner:Chain<T>|null}
+export function run(x:Chain<number>) {return x.reduce((a,b)=>a+b.toFixed(0),"")}
+export function maybe(x?:Chain<number>) {return x?.reduceRight((a,b)=>a+b.toFixed(0),"").length}
+export function noInit(x:Chain<number>) {return x.reduce((a,b)=>a+b)}
+export function bare(x:number[]) {return x.reduce((a,b)=>a+b.toFixed(0),"")}
+interface Fold<T>{fold(f:(a:T,b:T)=>T):T;fold<U>(f:(a:U,b:T)=>U,first:U):U}
+export function custom(x:Fold<number>) {return x.fold((a,b)=>a+b.toFixed(0),"")}
+`
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/fold_chain.js'), 'utf8');
+		assert.match(js, /reduce: function\([^\n]+,string\): string/);
+		assert.match(
+			js,
+			/fold: function\(function\(string,number\): string,string\): string/
+		);
+		assert.match(
+			js,
+			/reduceRight: function\([^\n]+,string\): \{length: \(undefined\|number\)\}/
+		);
+		assert.match(js, /function noInit\(x\) \{ return x.reduce\(/);
+		assert.match(js, /function bare\(x\) \{ return x.reduce\(/);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.equal(mod.run([1, 2]), '12');
+		assert.equal(mod.maybe([1, 2]), 2);
+		assert.equal(mod.maybe(), undefined);
+		const receiver = {
+			fold(f: (a: string, b: number) => string, initial: string) {
+				assert.equal(this, receiver);
+				return f(initial, 4);
+			},
+		};
+		assert.equal(mod.custom(receiver), '4');
+	}
+});
+
 test('preserves growing callable fields inside inline parameters and returns', async () => {
 	const file = join(dir, 'wrapped_call.ts');
 	writeFileSync(
@@ -15591,6 +15796,47 @@ test('mutually recursive records keep both public shapes and distinguish finite 
 		assert.equal(next.right.item.publicLabel, 'two');
 		assert.equal(next.back.left.item.publicLabel, 'three');
 		assert.equal(mod.label, 'three');
+	}
+});
+
+test('both conditional layouts stay public when recursive branches grow arrays', async () => {
+	const file = join(dir, 'conditional_growth.ts');
+	writeFileSync(
+		file,
+		`
+interface Nest<T> {value:T extends number ? {n:T;next:Nest<T[]>}:{data:T;next:Nest<T[]>}}
+type Chain<T> = {value:T extends number ? {n:T;next:Chain<readonly T[]>}:{data:T;next:Chain<readonly T[]>}}
+export function read(x:Nest<number>){return x.value.next.value.data[0]}
+export function alias(x:Chain<{opaque:string}>){return x.value.next.value.data[0].opaque}
+`
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(
+			join(dir, 'modules/conditional_growth.js'),
+			'utf8'
+		);
+		assert.match(js, /@return \{number\}/);
+		assert.match(js, /@return \{string\}/);
+		assert.match(js, /x\.value\.next\.value\.data\[0\]\.opaque/);
+		const all =
+			js +
+			Object.values(
+				JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'))
+					.definitions
+			).join('\n');
+		assert.doesNotMatch(all, /\?/);
+		for (const array of ['Array', 'ReadonlyArray']) {
+			assert.ok(all.includes('!' + array + '<T>'));
+		}
+		assert.equal(all.match(/@type \{T\} \*\/ this\.data;/g)?.length, 2);
+		if (mode === 'remix') {
+			const { properties } = JSON.parse(
+				readFileSync(join(dir, 'manifest.json'), 'utf8')
+			);
+			for (const name of ['value', 'n', 'next', 'data', 'opaque'])
+				assert.ok(properties.includes(name));
+		}
 	}
 });
 
@@ -19713,6 +19959,76 @@ test('resolved generic calls preserve explicit undefined for defaults', async ()
 	}
 });
 
+test('inline positional defaults preserve callback arity and required reads', async () => {
+	const file = join(dir, 'inline_default.ts');
+	writeFileSync(
+		file,
+		`
+ function keep<T>(v:T){return v}
+ function apply<T>(f:(n:number|undefined,b:T)=>T,x:T){return f(undefined,x)}
+ export function run(){
+   let calls=0;
+   const step=keep((n=++calls,b:number)=>b+n);
+   const id=keep(<T>(a=1,b:T)=>b);
+   return [step(undefined,2),step(5,2),calls,id(undefined,'ok'),apply((a=1,b:number)=>b,4)];
+ }
+ `
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/inline_default.js'), 'utf8');
+		assert.match(js, /function\(\(undefined\|number\),number\): number/);
+		assert.match(js, /keep\(\(\s*\/\*\* @type \{typeof __ccType/);
+		assert.match(js, /@type \{number\} \*\/\s*\(b\)/);
+		assert.match(
+			js,
+			/function\(\(undefined\|number\),string\): string\} \*\/\s*\(id\)/
+		);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.deepEqual(mod.run(), [3, 7, 1, 'ok', 4]);
+	}
+});
+
+test('inline positional callbacks preserve destructuring and shorthand returns', async () => {
+	const file = join(dir, 'inline_patterns.ts');
+	writeFileSync(
+		file,
+		`
+function keep<T>(v:T){return v}
+export function run(){
+ let calls=0;
+ const mark=keep((a=++calls,b:number)=>({b}));
+ const obj=keep((a=++calls,{n:k}:{n:number})=>k);
+ const list=keep((a=++calls,[k]:[number])=>k);
+ const nested=keep((a=++calls,[[val],{n:k}]:[[string],{n:number}])=>val+k);
+ const write=keep((a=++calls,b:number)=>{({b}={b:7});return {b}});
+ const generic=keep(<T>(a=++calls,[k]:[T])=>k);
+ return [mark(undefined,3).b,obj(1,{n:2}),list(undefined,[4]),nested(2,[['x'],{n:5}]),write(undefined,9).b,generic(undefined,['yes']),calls];
+}
+`
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(
+			join(dir, 'modules/inline_patterns.js'),
+			'utf8'
+		);
+		assert.match(
+			js,
+			/function\(\(undefined\|number\),!Array<number>\): number/
+		);
+		assert.match(js, /\[\/\*\* @type \{number\} \*\/ k\]/);
+		assert.match(js, /b: \( \/\*\* @type \{number\} \*\/\(b\)/);
+		assert.match(js, /\(\{ b \} = \{ b: 7 \}\)/);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.deepEqual(mod.run(), [3, 2, 4, 'x5', 7, 'yes', 4]);
+	}
+});
+
 test('defaults before required parameters retain their argument position', async () => {
 	const file = join(dir, 'defaults.ts');
 	writeFileSync(
@@ -19767,5 +20083,44 @@ export function run(){return [choose(undefined,'abc').toUpperCase(),take(2,5).to
 			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
 		);
 		assert.deepEqual(mod.run(), ['ABC', '5']);
+	}
+});
+test('conditional record members keep distinct phases of a primitive cycle', async () => {
+	const file = join(dir, 'switching.ts');
+	writeFileSync(
+		file,
+		`
+interface Field<T>{value:T extends number?{next:Field<string>,foo:string}:{next:Field<number>,bar:number}}
+export function property(s:Field<string>){return s.value.next.value.foo}
+export function twice(s:Field<string>){return s.value.next.value.next.value.bar}
+interface Seq<T> extends Array<T extends number ? {next:Seq<string>;num:T}: {next:Seq<number>;kind:string}>{}
+export function read(s:Seq<number>){return s[0].next[0].kind}
+export function check(s:Seq<number>){return s[0].next[0].next[0].num}
+`
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/switching.js'), 'utf8');
+		const all =
+			js +
+			Object.values(
+				JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'))
+					.definitions
+			).join('\n');
+		assert.match(
+			all,
+			/string, \{next: !(__ccType\$\d+\$\d+)<number, \{next: __ccType\$\d+\$\d+, foo: string\}>, bar: number\}/
+		);
+		assert.match(all, /IObject<number, __ccMember\$\d+>/);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		const row = {
+			value: {
+				bar: 2,
+				next: { value: { foo: 'ok', next: { value: { bar: 3 } } } },
+			},
+		};
+		assert.deepEqual([mod.property(row), mod.twice(row)], ['ok', 3]);
 	}
 });

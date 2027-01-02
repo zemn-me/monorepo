@@ -15,6 +15,7 @@ import {
 	isClassExpression,
 	isComputedPropertyName,
 	isConditionalExpression,
+	isConditionalTypeNode,
 	isElementAccessExpression,
 	isExportDeclaration,
 	isExportSpecifier,
@@ -352,6 +353,7 @@ function recordBranches(type: Type, checker: Checker, callableFields: boolean) {
 		t.isUnionType() ? t.getTypes() : [t]
 	);
 	const edges: { next: Type; id: number; links: RecordLink[] }[] = [];
+	const rows: Type[] = [];
 	for (const field of shape.members) {
 		// Calls do not add property edges. Their parameters can expose
 		// any payload; protectCallable also follows the finite set of
@@ -475,6 +477,53 @@ function recordBranches(type: Type, checker: Checker, callableFields: boolean) {
 			index = info.valueType;
 		} else return;
 		if (!field.type) return;
+		// A conditional may select a different inline record at the next
+		// step. Inspect both written layouts before following the selected
+		// edge. Array layers alone cannot introduce new property names.
+		if (parameters.length === 1 && isConditionalTypeNode(field.type)) {
+			const source = checker.getSymbolAtLocation(parameters[0]!.name);
+			if (!source) return;
+			// The true branch can substitute the parameter with its narrowed
+			// view. Both views retain the declaration symbol.
+			const input = (t: Type) => {
+				const base = t.isSubstitutionType() ? t.getBaseType() : t;
+				return (
+					base.isTypeParameter() && base.getSymbol()?.id === source.id
+				);
+			};
+			for (const branch of [field.type.trueType, field.type.falseType]) {
+				if (!isTypeLiteralNode(branch)) return;
+				rows.push(checker.getTypeAtLocation(branch));
+				let grows = false;
+				for (const prop of branch.members) {
+					if (
+						!isPropertySignatureDeclaration(prop) ||
+						!prop.type ||
+						!isIdentifier(prop.name)
+					)
+						return;
+					const part = checker.getTypeAtLocation(prop.type);
+					if (part.flags & TypeFlags.Primitive || input(part))
+						continue;
+					if (recordSymbol(part)?.id !== symbol.id) return;
+					const [arg] = recordArguments(part, checker);
+					if (
+						!arg?.isTypeReference() ||
+						!checker.isArrayType(arg) ||
+						!input(checker.getTypeArguments(arg)[0]!)
+					)
+						return;
+					grows = true;
+					edges.push({
+						next: part,
+						id: symbol.id,
+						links: [{ from: 0, grows: true }],
+					});
+				}
+				if (!grows) return;
+			}
+			continue;
+		}
 		const value = checker.getTypeAtLocation(field.type);
 		const declared = (
 			value.isUnionType() ? value.getTypes() : [value]
@@ -534,7 +583,7 @@ function recordBranches(type: Type, checker: Checker, callableFields: boolean) {
 			edges.push({ next, id, links });
 		}
 	}
-	return { id: symbol.id, payloads, edges, methodInputs };
+	return { id: symbol.id, payloads, edges, methodInputs, rows };
 }
 
 // Inspect each declaration once. Every reachable record has the same
@@ -547,7 +596,7 @@ export function expandingRecord(
 ) {
 	const root = recordBranches(type, checker, callableFields);
 	if (!root?.edges.length) return;
-	const records = [type],
+	const records = [type, ...root.rows],
 		payloads = [...root.payloads];
 	let methodInputs = root.methodInputs;
 	const graph = new Map([[root.id, root.edges]]);
@@ -572,7 +621,7 @@ export function expandingRecord(
 			}
 			methodInputs ||= child.methodInputs;
 			graph.set(id, child.edges);
-			records.push(next);
+			records.push(next, ...child.rows);
 		}
 	}
 	let expanding = false;

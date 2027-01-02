@@ -59,7 +59,7 @@ pub fn fill(edits: &mut [Edit], docs: Docs) -> Result<(), String> {
             }
         }
         let inline = match style.as_str() {
-            "inline" | "wrapped" | "class" => true,
+            "inline" | "callback" | "wrapped" | "class" => true,
             "member" | "declaration" => false,
             _ if helper.is_some() => false,
             _ => return Err(format!("Unknown JSDoc style {style}")),
@@ -81,12 +81,21 @@ pub fn fill(edits: &mut [Edit], docs: Docs) -> Result<(), String> {
             text.push_str("@template ");
             text.push_str(&templates.join(", "));
         }
+        // A callback argument has an outer cast carrying its positional
+        // contract. Closure requires trailing optional tags on the inner
+        // implementation once it sees the first JavaScript default.
+        let mut after_default = false;
         for (name, ty, optional) in params {
             text.push_str(prefix);
             if name == "this" {
                 text.push_str(&format!("@this {{{ty}}}"));
             } else {
-                let suffix = if optional { "=" } else { "" };
+                after_default |= style == "callback" && optional;
+                let suffix = if optional || (after_default && !ty.starts_with("...")) {
+                    "="
+                } else {
+                    ""
+                };
                 text.push_str(&format!("@param {{{ty}{suffix}}} {name}"));
             }
         }
@@ -106,7 +115,7 @@ pub fn fill(edits: &mut [Edit], docs: Docs) -> Result<(), String> {
         }
         text.push_str(match style.as_str() {
             "class" => " */\n",
-            "inline" => " */ ",
+            "inline" | "callback" => " */ ",
             "wrapped" => " */ (",
             _ => "\n */\n",
         });
@@ -123,6 +132,14 @@ pub fn fill(edits: &mut [Edit], docs: Docs) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn callback_body_preserves_receiver_and_rest_after_defaults() {
+        let docs=serde_json::from_str(r#"[[0,["callback",[],[["this","!Date",false],["a","boolean",false],["b","number",true],["c","string",false],["xs","...number",false]],"string",[]]]]"#).unwrap();
+        let mut edits = [(0, 0, String::new())];
+        fill(&mut edits, docs).unwrap();
+        assert_eq!(edits[0].2,"/** @this {!Date} @param {boolean} a @param {number=} b @param {string=} c @param {...number} xs @return {string} */ ");
+    }
 
     #[test]
     fn defaults_before_required_slots() {
