@@ -13641,6 +13641,89 @@ export function copy(f:()=>Fn<number>,v:{value:number}){const row={...v,extra:tr
 	}
 });
 
+test('library overloads preserve the selected indexed element and nullable result', async () => {
+	const file = join(dir, 'indexed_lookup.ts');
+	writeFileSync(
+		file,
+		`
+export function read(d:Document){return d.querySelector("input")?.value}
+export function list(d:Document){return d.querySelectorAll("input")[0]?.checked}
+export function maybe(d?:Document){return d?.querySelector("textarea")?.value}
+export function nearest(el:Element){return el.closest("form")?.action}
+export function typed(d:Document){return d.querySelector<HTMLSelectElement>(".field")?.selectedIndex}
+export function dynamic(d:Document,q:string){return d.querySelector(q)?.id}
+export function create(d:Document,q:string){return d.createElement(q)}
+`
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/indexed_lookup.js'), 'utf8');
+		assert.match(js, /@type \{\(null\|!HTMLInputElement\)\}/);
+		assert.match(
+			js,
+			/querySelectorAll: function\(string\): !IObject<number, !HTMLInputElement>/
+		);
+		assert.match(js, /@type \{\(null\|!HTMLFormElement\)\}/);
+		assert.match(js, /@type \{\(null\|!HTMLSelectElement\)\}/);
+		assert.match(js, /return d\.querySelector\(q\)\?\.id/);
+		assert.match(
+			js,
+			/function create\(d, q\).*@type \{!HTMLElement\}.*d\.createElement\(q\)/
+		);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		const receiver = {
+			querySelector(tag: string) {
+				assert.equal(this, receiver);
+				return tag === 'input' ? { value: 'hi' } : null;
+			},
+		};
+		assert.equal(mod.read(receiver), 'hi');
+		assert.equal(mod.maybe(), undefined);
+		assert.equal(mod.maybe(receiver), undefined);
+	}
+});
+
+test('plain method calls select user overloads even on augmented library interfaces', async () => {
+	const file = join(dir, 'plain_overloads.ts');
+	writeFileSync(
+		file,
+		`
+declare global {interface URLSearchParams {get(key:number):number}}
+interface Reader {read(value:number):number;read(value:string):string}
+export function invoke(x:Reader){return x.read(15)}
+export function text(x:Reader){return x.read("ok")}
+export function added(x:URLSearchParams){return x.get(3)}
+export function nativeRead(x:URLSearchParams){return x.get("key")}
+export function mixed(x:URLSearchParams & {get(key:boolean):boolean}){return x.get(true)}
+`
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(
+			join(dir, 'modules/plain_overloads.js'),
+			'utf8'
+		);
+		assert.match(js, /read: function\(number\): number/);
+		assert.match(js, /read: function\(string\): string/);
+		assert.match(js, /get: function\(number\): number/);
+		assert.match(js, /get: function\(boolean\): boolean/);
+		assert.match(js, /return x\.get\("key"\)/);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		const x = {
+			read(v: unknown) {
+				assert.equal(this, x);
+				return v;
+			},
+		};
+		assert.equal(mod.invoke(x), 15);
+		assert.equal(mod.text(x), 'ok');
+	}
+});
+
 test('overloaded methods retain explicit receivers and optional argument checks', async () => {
 	const file = join(dir, 'optional_methods.ts');
 	writeFileSync(
@@ -14385,6 +14468,76 @@ test('readonly callback arrays specialize only when the loop consumes one signat
 	}
 });
 
+test('tuple projections follow reordered alias arguments through recursive slots', async () => {
+	const file = join(dir, 'alias_projection.ts');
+	writeFileSync(
+		file,
+		`
+ type Pair<X,Y>=readonly [head:Y,tail:X]
+ type Swap<U,T>=readonly [string,Pair<T,U>]
+ type Fn=<T,U>(r:Swap<U,T>)=>T
+ export function reordered(f:Fn,v:Swap<number,string>){return f(v)}
+ export function literal(f:Fn){return f(['a',[3,true]])}
+ export function optional(f?:Fn){return f?.(['a',[true,4]])}
+ export function open<T>(f:Fn,t:T){return f(['a',[false,t]])}
+ type Keep<T,U>=readonly [string,readonly [T,boolean]]
+ export function ignored(f:<T,U>(r:Keep<T,U>)=>U){return f<number,string>(['x',[3,true]])}
+ type Cycle<T,U>=readonly [T,Cycle<U,T>]
+ export function cycle(f:<T,U>(r:Cycle<T,U>)=>U,v:Cycle<string,number>){return f<string,number>(v)}
+ type Hidden<T>=readonly [string,Hidden<readonly [T]>]
+ export function hidden(f:<T>(r:Hidden<T>)=>T,v:Hidden<boolean>){return f<boolean>(v)}
+ `
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(
+			join(dir, 'modules/alias_projection.js'),
+			'utf8'
+		);
+		assert.match(
+			js,
+			/function reordered\(f, v\).*@type \{string\} .*\(f\(v\)/
+		);
+		assert.match(js, /function literal\(f\).*@type \{boolean\} .*\(f\(\[/);
+		assert.match(
+			js,
+			/function optional\(f\).*@type \{\(undefined\|number\)\} .*\(f\?\.\(\[/
+		);
+		assert.match(js, /function cycle\(f, v\).*@type \{number\} .*\(f\(v\)/);
+		assert.match(js, /function open\(f, t\).*return f\(\[/);
+		assert.match(js, /function ignored\(f\).*return f\(\[/);
+		assert.match(js, /function hidden\(f, v\).*return f\(v\)/);
+	}
+});
+
+test('nested tuple projections retain the selected generic call result', async () => {
+	const file = join(dir, 'nested_projection.ts');
+	writeFileSync(
+		file,
+		`
+ type Fn=<T,U>(r:readonly [n:number,row:readonly [string,readonly [T,U]]])=>T
+ export function nested(f:Fn){return f([3,['x',[true,1]]])}
+ export function maybe(f?:Fn){return f?.([3,['y',[1,true]]])}
+ export function open<T>(f:Fn,v:T){return f([3,['x',[v,false]]])}
+ export function typed(f:Fn,v:[number,[string,[number,boolean]]]){return f(v)}
+ `
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(
+			join(dir, 'modules/nested_projection.js'),
+			'utf8'
+		);
+		assert.match(js, /function nested\(f\).*@type \{boolean\} .*\(f\(\[/);
+		assert.match(
+			js,
+			/function maybe\(f\).*@type \{\(undefined\|number\)\} .*\(f\?\.\(\[/
+		);
+		assert.match(js, /function typed\(f, v\).*@type \{number\} .*\(f\(v\)/);
+		assert.match(js, /function open\(f, v\).*return f\(\[/);
+	}
+});
+
 test('concrete array selections retain tuple positions and literal element types', async () => {
 	const file = join(dir, 'array_calls.ts');
 	writeFileSync(
@@ -14689,6 +14842,68 @@ test('optional generic literal calls retain argument checks and the original rec
 			6
 		);
 		assert.deepEqual(events, ['next', 'read', 'arg', 'call']);
+	}
+});
+
+test('shared generic interface declarations agree with local parameter and result keys', async () => {
+	const file = join(dir, 'shared_interface.ts');
+	writeFileSync(
+		file,
+		`
+ interface Row<T>{value:T}
+ type Numeric=Row<number>
+ function first<T>(r:Row<T>){return r.value}
+ function fromAlias(r:Numeric){return r.value}
+ function make<T>(r:T):Row<T>{return {value:r}}
+ export function direct(){return first({value:42})+fromAlias({value:11})+make(7).value}
+ export function callback(f:<T>(r:Row<T>)=>T){return f({value:43})}
+ `
+	);
+	await compile([file], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/shared_interface.js'), 'utf8');
+	const defs = Object.values(
+		JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8')).definitions
+	).join('\n');
+	assert.match(defs, /this\.value;/);
+	assert.match(js, /first\(r\) \{ return r\.value;/);
+	assert.match(js, /fromAlias\(r\) \{ return r\.value;/);
+	assert.match(js, /make\(r\) \{ return \{ value: r \}/);
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.equal(mod.direct(), 60);
+	assert.equal(
+		mod.callback(({ value }: { value: number }) => value),
+		43
+	);
+});
+
+test('literal callbacks check both the conditional record argument and the selected field', async () => {
+	const file = join(dir, 'conditional_record.ts');
+	writeFileSync(
+		file,
+		`
+ interface Row<T>{value:T extends string ? {key:T}:{other:T}}
+ type Read = <T>(r:Row<T>)=>Row<T>['value']
+ export function named(f:Read){return f<string>({value:{key:'yes'}}).key}
+ export function maybe(x?:{read:Read}){return x?.read<number>({value:{other:3}}).other}
+ `
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(
+			join(dir, 'modules/conditional_record.js'),
+			'utf8'
+		);
+		assert.match(
+			js,
+			/function\(!__ccType\$\d+\$\d+<string, \{key: string\}>\): \{key: string\}/
+		);
+		assert.match(
+			js,
+			/read: function\(!__ccType\$\d+\$\d+<number, \{other: number\}>\): \(undefined\|\{other: number\}\)/
+		);
+		assert.match(js, /\?\.read\(\{ value: \{ other: 3 \} \}\)\.other/);
 	}
 });
 
@@ -18535,6 +18750,38 @@ export function frozen(x:Frozen<Payload[]>){return x.next.next.next.value[0][0][
 	}
 });
 
+test('branching projections retain distinct names and readonly array edges', async () => {
+	const file = join(dir, 'fork.ts');
+	writeFileSync(
+		file,
+		`
+interface Left<T>{value:T;right:T extends string ? Right<number>:Right<T[]>;self:T extends number ? Left<string>:Left<readonly T[]>}
+interface Right<U>{item:U;left:U extends number ? Left<string>:Left<readonly U[]>}
+export function read(x:Left<number[]>){return x.right.left.self.right.item[0][0][0][0][0]}
+export function other(x:Right<boolean[]>){return x.left.right.left.value[0][0][0][0]}
+`
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/fork.js'), 'utf8');
+		const manifest = JSON.parse(
+			readFileSync(join(dir, 'manifest.json'), 'utf8')
+		);
+		const all = js + Object.values(manifest.definitions).join('\n');
+		assert.doesNotMatch(all, /\?/);
+		assert.match(all, /!ReadonlyArray<T>>\} \*\/ this\.self/);
+		assert.match(all, /!Array<T>>\} \*\/ this\.right/);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.equal(
+			mod.read({
+				right: { left: { self: { right: { item: [[[[[42]]]]] } } } },
+			}),
+			42
+		);
+	}
+});
 test('mutual primitive guards follow the selected owner and preserve payload keys', async () => {
 	const file = join(dir, 'mutual_guards.ts');
 	writeFileSync(
@@ -18580,6 +18827,109 @@ export function finite(x:Start<number[]>){return x.next.next}
 		assert.equal(mod.alias(box), 'OK');
 		assert.equal(mod.deep(box), 'deep');
 		assert.equal(mod.finite({ next: { next: 'end' } }), 'end');
+	}
+});
+
+test('growing records retain optional members and array siblings of protected payloads', async () => {
+	const file = join(dir, 'array_siblings.ts');
+	writeFileSync(
+		file,
+		`
+type Payload = { publicField:string }
+type Path<T> = {
+ value:T; optional?:T; label?:string;
+ items?:readonly T[]|null; nested:T[][];
+ flags?:string[]; alternatives:ReadonlyArray<T|string>;
+ next:T extends string ? Path<number>: Path<T[]>
+}
+export function read(x:Path<Payload[]>){return x.next.items?.[0][0][0].publicField}
+export function nested(x:Path<Payload[]>){return x.nested[0][0][0].publicField}
+export function maybe(x:Path<Payload[]>){return x.optional?.[0].publicField}
+export function label(x:Path<Payload[]>){return x.label}
+export function deep(x:Path<Payload[]>){return x.next.next.items?.[0][0][0][0].publicField}
+`
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/array_siblings.js'), 'utf8');
+		const manifest = JSON.parse(
+			readFileSync(join(dir, 'manifest.json'), 'utf8')
+		);
+		for (const key of [
+			'items',
+			'optional',
+			'label',
+			'nested',
+			'publicField',
+		])
+			assert.ok(manifest.properties.includes(key), key);
+		const types = js + Object.values(manifest.definitions).join('\n');
+		assert.ok(types.includes('(undefined|null|!ReadonlyArray<T>)'));
+		assert.ok(types.includes('!Array<!Array<T>>'));
+		assert.equal(
+			types.match(/!Array<!Array<T>>\} \*\/ this\.nested;/g)?.length,
+			2
+		);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		const row = { publicField: 'value' };
+		const box = { next: { items: [[[row]]] }, nested: [[[row]]] };
+		assert.equal(mod.read(box), 'value');
+		assert.equal(mod.nested(box), 'value');
+		assert.equal(mod.maybe(box), undefined);
+		assert.equal(mod.label(box), undefined);
+		assert.equal(
+			mod.deep({ next: { next: { items: [[[[row]]]] } } }),
+			'value'
+		);
+	}
+});
+
+test('optional conditional aliases terminate through nullable recursive links', async () => {
+	const file = join(dir, 'nullable_alias.ts');
+	writeFileSync(
+		file,
+		`
+type Payload={publicField:string}
+type Link<U>=U extends string? NodeA<number>:NodeA<U[]>|null
+type NodeA<T>={value:T;next?:Link<T>|undefined}
+interface NodeB<T>{value:T;after?:T extends string? null:NodeB<readonly T[]>}
+type Outer<T>={step?:T extends number? Inner<boolean>:Inner<T[]>|undefined}
+type Inner<T>={value:T;back:T extends string? Outer<number>:Outer<T[]>|null}
+type Limited<U>=U extends unknown[][]? {last:string}:Stop<U[]>|null
+type Stop<T>={next?:Limited<T>}
+export function read(x:NodeA<Payload[]>){return x.next?.value[0][0].publicField}
+export function second(x:NodeB<Payload[]>){return x.after?.value[0][0].publicField}
+export function peer(x:Outer<Payload[]>){return x.step?.value[0][0].publicField}
+export function deep(x:NodeA<Payload[]>){return x.next?.next?.next?.value[0][0][0][0].publicField}
+export function cross(x:Outer<Payload[]>){return x.step?.back?.step?.value[0][0][0][0].publicField}
+export function end(x:Stop<number[]>){return x.next?.next?.last}
+`
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/nullable_alias.js'), 'utf8');
+		const manifest = JSON.parse(
+			readFileSync(join(dir, 'manifest.json'), 'utf8')
+		);
+		for (const key of ['next', 'after', 'step', 'back', 'publicField'])
+			assert.ok(manifest.properties.includes(key), key);
+		assert.ok(js.includes('next: (undefined|{last: string})'));
+		assert.ok(js.includes('!Array<!Array<{publicField: string}>>'));
+		assert.ok(js.includes('!ReadonlyArray<!Array<{publicField: string}>>'));
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		const row = { value: [[{ publicField: 'ok' }]] };
+		assert.equal(mod.read({ next: row }), 'ok');
+		assert.equal(mod.read({ next: null }), undefined);
+		assert.equal(mod.second({}), undefined);
+		assert.equal(mod.peer({ step: row }), 'ok');
+		const leaf = { value: [[row.value]] };
+		assert.equal(mod.deep({ next: { next: { next: leaf } } }), 'ok');
+		assert.equal(mod.cross({ step: { back: { step: leaf } } }), 'ok');
+		assert.equal(mod.end({ next: { next: { last: 'end' } } }), 'end');
 	}
 });
 
@@ -19193,6 +19543,10 @@ test('narrowed recursive tuple elements keep the surviving rows and predicate re
 	writeFileSync(
 		file,
 		`
+type Branch<T extends readonly unknown[]>=[...T,{next:Branch<[...T,{tag:T}]>}]
+type P=Branch<readonly [{kind:'str',text:string}] | [{kind:'num',count:number}]>
+type D=Branch<[number]|[string]>
+export function mixed(x:D){return x[1].next.filter(v=>typeof v==='number').map(v=>v.toFixed())}
 type Chain<T extends unknown[]>=[...T,{next:Chain<[...T,number]>}]
 type Payload<T extends unknown[]>=[...T,{next:Payload<[...T,{kind:'num',count:number}]>}]
 export function numbers(x:Chain<[string]>){
@@ -19214,6 +19568,10 @@ export function ordinary(x:(number|string)[]){return x.filter(()=>true)}
 		const js = readFileSync(
 			join(dir, 'modules/narrowed_elements.js'),
 			'utf8'
+		);
+		assert.match(
+			js,
+			/function mixed\(x\).*@type \{!Array<number>\}.*\.filter\(/
 		);
 		assert.match(js, /@type \{!Array<number>\}/);
 		assert.match(js, /@type \{\(undefined\|string\)\}/);

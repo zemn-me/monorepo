@@ -28,6 +28,7 @@ type Module = (
     Vec<String>,
     Vec<String>,
     Vec<Plan>,
+    Vec<records::Cycle>,
     docs::Docs,
     Vec<views::View>,
     Vec<maps::Field>,
@@ -35,9 +36,10 @@ type Module = (
 type Output = (String, Vec<Edit>, Bindings, Vec<maps::Field>);
 
 fn emit(
-    (source, mut edits, records, projections, plans, docs, views, mut fields): Module,
+    (source, mut edits, records, projections, mut plans, cycles, docs, views, mut fields): Module,
 ) -> Result<Output, String> {
     views::render(&mut edits, views)?;
+    records::bind_cycles(&mut plans, cycles)?;
     let mut plans = types::order(plans)?;
     let mut arguments = projections::analyze(&plans, records, projections);
     let mut declarations = Vec::with_capacity(plans.len());
@@ -123,7 +125,7 @@ mod tests {
         [
         ["__ccType$0$0",null,[["T"],[],["!__ccType$0$1<T>"]],null],
         ["__ccType$0$1",null,[["T"],[["item","__ccProjection$1",null]],[]],null]
-        ],[],[],[]]"#,
+        ],[],[],[],[]]"#,
         )
         .unwrap();
         let (_, _, declarations, _) = emit(module).unwrap();
@@ -142,7 +144,7 @@ mod tests {
               ["__ccType$0$0","(!__ccType$0$1<T>|undefined)",null,null],
               ["__ccType$0$2",null,null,[[["T"],["!__ccType$0$1<T>"],"T","Date"],[]]],
               ["__ccType$0$1",null,[["T"],[["next","!__ccType$0$1<T>",null],["x","__ccProjection$1",null],["y","__ccProjection$2",null]],[]],null]
-            ], [[0,["declaration",["T"],[],"!__ccType$0$1<T>",[]]]], [], [[11,"item","!__ccType$0$1<T>"]]
+            ], [], [[0,["declaration",["T"],[],"!__ccType$0$1<T>",[]]]], [], [[11,"item","!__ccType$0$1<T>"]]
         ]"#,
         )
         .unwrap();

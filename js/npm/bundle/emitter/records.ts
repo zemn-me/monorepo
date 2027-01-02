@@ -234,6 +234,19 @@ export function recordInput(t: Type, checker: Checker, arraysOnly = false) {
 	};
 }
 
+// getNonNullableType can turn a nullable conditional into an intersection.
+// Strip only explicit null and undefined alternatives around the test.
+export function conditionalMember(type: Type) {
+	if (type.isUnionType()) {
+		const parts = type
+			.getTypes()
+			.filter(t => !(t.flags & TypeFlags.Nullable));
+		if (parts.length !== 1) return;
+		type = parts[0]!;
+	}
+	return type.isConditionalType() ? type : undefined;
+}
+
 function recordSymbol(type: Type) {
 	return type.isTypeReference()
 		? type.getTarget().getSymbol()
@@ -330,6 +343,28 @@ function recordBranches(type: Type, checker: Checker, callableFields: boolean) {
 		const from = parameter(origin.input);
 		if (from >= 0 && origin.accepts(payloads[from]!))
 			return { from, grows: origin.input.id !== t.id };
+	}
+	// Array layers around payloads and scalars introduce no property
+	// names. Treating Array<T> as an opaque sibling instead would require
+	// the protected payload to stay fixed on every cycle.
+	function payloadArray(type: Type) {
+		if (!type.isTypeReference()) return false;
+		const elements: Type[] = [type];
+		const seen = new Set<number>();
+		for (const t of elements) {
+			if (seen.has(t.id)) continue;
+			seen.add(t.id);
+			if (t.flags & TypeFlags.Primitive || parameter(t) >= 0) continue;
+			if (t.getAliasSymbol()) {
+				// An expanding alias can allocate fresh IDs forever.
+				const origin = recordInput(t, checker, true);
+				if (!origin || parameter(origin.input) < 0) return false;
+			} else if (t.isUnionType()) elements.push(...t.getTypes());
+			else if (t.isTypeReference() && checker.isArrayType(t))
+				elements.push(...checker.getTypeArguments(t));
+			else return false;
+		}
+		return true;
 	}
 	function key(t: Type) {
 		return t.isIndexType() && parameter(t.getTarget()) >= 0;
@@ -480,7 +515,15 @@ function recordBranches(type: Type, checker: Checker, callableFields: boolean) {
 		// A conditional may select a different inline record at the next
 		// step. Inspect both written layouts before following the selected
 		// edge. Array layers alone cannot introduce new property names.
-		if (parameters.length === 1 && isConditionalTypeNode(field.type)) {
+		const value = checker.getTypeAtLocation(field.type);
+		// A named conditional can hide the recursive edge. Use the checked
+		// substitution so its parameter belongs to the consuming declaration.
+		// Null and undefined alternatives expose no additional properties.
+		const test = conditionalMember(value);
+		if (
+			parameters.length === 1 &&
+			(test || isConditionalTypeNode(field.type))
+		) {
 			const source = checker.getSymbolAtLocation(parameters[0]!.name);
 			if (!source) return;
 			// The true branch can substitute the parameter with its narrowed
@@ -495,27 +538,21 @@ function recordBranches(type: Type, checker: Checker, callableFields: boolean) {
 			// record wraps that input in more arrays. Keep the fixed branch
 			// in the graph too, so a sibling can still see its constant.
 			if (
-				!isTypeLiteralNode(field.type.falseType) &&
+				test &&
+				(!isConditionalTypeNode(field.type) ||
+					!isTypeLiteralNode(field.type.falseType)) &&
 				(payloads[0]!.isTupleType() ||
 					checker.isArrayType(payloads[0]!)) &&
-				input(checker.getTypeAtLocation(field.type.checkType)) &&
-				checker.getTypeAtLocation(field.type.extendsType).flags &
-					TypeFlags.Primitive
+				input(test.getCheckType()) &&
+				test.getExtendsType().flags & TypeFlags.Primitive
 			) {
-				const fixed = checker.getTypeAtLocation(field.type.trueType);
-				const next = checker.getTypeAtLocation(field.type.falseType);
-				const [constant] = recordArguments(fixed, checker);
+				const fixed = checker.getNonNullableType(test.getTrueType());
+				const next = checker.getNonNullableType(test.getFalseType());
 				const [array, extra] = recordArguments(next, checker);
 				const destination = recordSymbol(next)?.id;
-				const fixedOwner = recordSymbol(fixed)?.id;
 				if (
 					destination === undefined ||
-					(fixedOwner !== destination && fixedOwner !== symbol.id) ||
 					extra ||
-					!constant ||
-					!(constant.flags & TypeFlags.Primitive) ||
-					constant.flags &
-						(TypeFlags.TemplateLiteral | TypeFlags.StringMapping) ||
 					!array?.isTypeReference() ||
 					!checker.isArrayType(array) ||
 					!input(checker.getTypeArguments(array)[0]!)
@@ -533,26 +570,37 @@ function recordBranches(type: Type, checker: Checker, callableFields: boolean) {
 					actual = checker.getNonNullableType(selected);
 					if (recordSymbol(actual)?.id !== destination) return;
 				}
-				edges.push(
-					{
-						next: actual,
-						id: destination,
-						links: [{ from: 0, grows: true }],
-					},
-					{
-						next: fixed,
-						id: fixedOwner,
-						links: [
-							{
-								from: undefined,
-								grows: false,
-								constant: constant.id,
-							},
-						],
-					}
-				);
+				edges.push({
+					next: actual,
+					id: destination,
+					links: [{ from: 0, grows: true }],
+				});
+				if (fixed.flags & (TypeFlags.Primitive | TypeFlags.Never))
+					continue;
+				const [constant] = recordArguments(fixed, checker);
+				const fixedOwner = recordSymbol(fixed)?.id;
+				if (
+					(fixedOwner !== destination && fixedOwner !== symbol.id) ||
+					!constant ||
+					!(constant.flags & TypeFlags.Primitive) ||
+					constant.flags &
+						(TypeFlags.TemplateLiteral | TypeFlags.StringMapping)
+				)
+					return;
+				edges.push({
+					next: fixed,
+					id: fixedOwner,
+					links: [
+						{
+							from: undefined,
+							grows: false,
+							constant: constant.id,
+						},
+					],
+				});
 				continue;
 			}
+			if (!isConditionalTypeNode(field.type)) return;
 			for (const branch of [field.type.trueType, field.type.falseType]) {
 				if (!isTypeLiteralNode(branch)) return;
 				rows.push(checker.getTypeAtLocation(branch));
@@ -586,11 +634,10 @@ function recordBranches(type: Type, checker: Checker, callableFields: boolean) {
 			}
 			continue;
 		}
-		const value = checker.getTypeAtLocation(field.type);
 		const declared = (
 			value.isUnionType() ? value.getTypes() : [value]
 		).filter(t => parameter(t) < 0 && !(t.flags & TypeFlags.Primitive));
-		if (!declared.length) continue;
+		if (declared.every(payloadArray)) continue;
 		const values =
 			name === undefined
 				? index
@@ -9027,6 +9074,36 @@ export function recordGraph(
 	// The type checker may reject a proposed spelling. Reserve only the
 	// names left after validation so local aliases can still be optimized.
 	function allocate(fixed?: ReadonlyMap<Node, string>) {
+		// Closure shares one record declaration across all instantiations.
+		// The typed pass can rename a field consistently across that declaration.
+		// A local group cannot pick a different spelling for just one signature.
+		if (remix)
+			for (const [node, slot] of slots) {
+				if (
+					!(
+						isParameterDeclaration(node) ||
+						isFunctionLikeDeclaration(node)
+					) ||
+					!node.type ||
+					!isTypeReferenceNode(node.type)
+				)
+					continue;
+				const group = slot.root;
+				if (group.open || group.keysObserved || !group.objects.length)
+					continue;
+				const type = checker.getTypeAtLocation(node.type);
+				if (!type.isTypeReference()) continue;
+				const target = type.getTarget();
+				if (
+					!target.isClassOrInterface() ||
+					!target.getTypeParameters().length
+				)
+					continue;
+				const keys = reserved.get(group) ?? new Set<string>();
+				for (const field of checker.getPropertiesOfType(target))
+					keys.add(field.name);
+				reserved.set(group, keys);
+			}
 		// Respect every validated spelling on both sides of the typed
 		// rewrite. Other columns can still use the closed group layout.
 		function occupied(g: Group) {

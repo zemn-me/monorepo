@@ -48,6 +48,7 @@ import {
 	isMethodDeclaration,
 	isMethodSignatureDeclaration,
 	isNamedImports,
+	isNamedTupleMember,
 	isNewExpression,
 	isNonNullExpression,
 	isNumericLiteral,
@@ -70,8 +71,10 @@ import {
 	isSpreadAssignment,
 	isSpreadElement,
 	isStringLiteral,
+	isTupleTypeNode,
 	isTypeAliasDeclaration,
 	isTypeLiteralNode,
+	isTypeOperatorNode,
 	isTypeReferenceNode,
 	isUnionTypeNode,
 	isVariableDeclaration,
@@ -105,6 +108,7 @@ import {
 } from 'typescript/sync';
 
 import {
+	conditionalMember,
 	expandingRecord,
 	importedMembers,
 	type RecordLayout,
@@ -459,8 +463,12 @@ async function callCuts(
 	return { calls, fields, rows };
 }
 
-function typeRegistry({ calls, fields: callFields, rows }: CallCuts) {
+function typeRegistry(
+	{ calls, fields: callFields, rows }: CallCuts,
+	program: Program
+) {
 	return {
+		program,
 		calls,
 		callFields,
 		rows,
@@ -699,6 +707,52 @@ function loopBinding(checker: Checker, binding: Identifier, element: Type) {
 	return item;
 }
 
+// Follow only written tuple positions. A reachable alias parameter exposes
+// the corresponding argument of each reachable application. Either can appear
+// first in a recursive alias, so queue arguments until the parameter is used.
+// Each syntax node is visited once, regardless of the number of instances.
+function tupleProjects(checker: Checker, root: Node, output: Type) {
+	const slots = new Set<Node>([root]);
+	const args = new Map<Node, Node[]>();
+	for (let slot of slots) {
+		if (isNamedTupleMember(slot)) slot = slot.type;
+		if (
+			isTypeOperatorNode(slot) &&
+			slot.operator === SyntaxKind.ReadonlyKeyword
+		)
+			slot = slot.type;
+		if (isTupleTypeNode(slot)) {
+			for (const child of slot.elements) slots.add(child);
+			continue;
+		}
+		if (!isTypeReferenceNode(slot)) continue;
+		let symbol = checker.getSymbolAtLocation(slot.typeName);
+		if (symbol && symbol.flags & SymbolFlags.Alias)
+			symbol = checker.getAliasedSymbol(symbol);
+		const decl = symbol?.declarations?.[0]?.resolve();
+		if (!decl) continue;
+		if (isTypeAliasDeclaration(decl)) {
+			slots.add(decl.type);
+			for (const [i, arg] of (slot.typeArguments ?? []).entries()) {
+				const param = decl.typeParameters?.[i];
+				if (!param) continue;
+				if (slots.has(param)) slots.add(arg);
+				else {
+					const pending = args.get(param) ?? [];
+					pending.push(arg);
+					args.set(param, pending);
+				}
+			}
+		} else if (symbol && symbol.flags & SymbolFlags.TypeParameter) {
+			if (checker.getTypeAtLocation(slot).id === output.id) return true;
+			slots.add(decl);
+			for (const arg of args.get(decl) ?? []) slots.add(arg);
+			args.delete(decl);
+		}
+	}
+	return false;
+}
+
 // Closure infers Array<?> from a literal and a single element union
 // from a tuple. Both lose the selected result of a generic projection.
 function arrayProjection(
@@ -718,10 +772,20 @@ function arrayProjection(
 	const input = checker.getTypeOfSymbol(params[0]!);
 	if (
 		!input.isTypeReference() ||
-		!(input.isTupleType() || checker.isArrayType(input)) ||
-		!checker.getTypeArguments(input).some(t => t.id === output.id)
+		!(input.isTupleType() || checker.isArrayType(input))
 	)
 		return false;
+	if (!checker.getTypeArguments(input).some(t => t.id === output.id)) {
+		const decl = params[0]!.declarations?.[0]?.resolve();
+		if (
+			!input.isTupleType() ||
+			!decl ||
+			!isParameterDeclaration(decl) ||
+			!decl.type ||
+			!tupleProjects(checker, decl.type, output)
+		)
+			return false;
+	}
 	const actual = checker.getTypeAtLocation(call);
 	return (
 		!(
@@ -2607,9 +2671,61 @@ function typePrinter(
 	// layer selects the same false branch. Bind that row to its changing
 	// payload so recursive reads retain their type at every step.
 	const growingRows = new Map<string, string>();
+	type Links = [
+		id: string,
+		edges: [
+			field: string,
+			readonlyArray: boolean,
+			destination: number,
+			nullish: string[],
+		][],
+	];
+	const arrayGraphs = new Map<string, Links[]>();
+	const cycles: [owner: string | null, chain: Links[]][] = [];
 	// With an array argument a primitive guard always selects the
 	// same branch. The declared owners form a finite graph even
 	// when each application wraps the input in another array.
+	function arrayLink(value: Type, input: Type) {
+		const nullish = new Set<string>();
+		function single(type: Type) {
+			let selected: Type | undefined;
+			for (const t of type.isUnionType() ? type.getTypes() : [type]) {
+				if (t.flags & TypeFlags.Undefined) nullish.add('undefined');
+				else if (t.flags & TypeFlags.Null) nullish.add('null');
+				else if (selected) return;
+				else selected = t;
+			}
+			return selected;
+		}
+		const test = single(value);
+		if (
+			!test?.isConditionalType() ||
+			!test.getCheckType().isTypeParameter() ||
+			ownerKey(test.getCheckType()) !== ownerKey(input) ||
+			!scalar(test.getExtendsType())
+		)
+			return;
+		const result = single(test.getFalseType());
+		if (!result) return;
+		const args = result.isTypeReference()
+			? checker.getTypeArguments(result)
+			: result.getAliasTypeArguments();
+		const arg = args[0];
+		const shape = arg && !arg.isTupleType() && arrayShape(arg);
+		if (
+			args.length !== 1 ||
+			!shape ||
+			!shape.element?.isTypeParameter() ||
+			ownerKey(shape.element) !== ownerKey(input)
+		)
+			return;
+		const symbol = result.getAliasSymbol();
+		const next = result.isTypeReference()
+			? result.getTarget()
+			: symbol && checker.getDeclaredTypeOfSymbol(symbol);
+		if (next?.isObjectType())
+			return { next, readonlyArray: shape.readonly, nullish };
+	}
 	function arrayCycle(
 		target: Type,
 		key: string,
@@ -2617,46 +2733,27 @@ function typePrinter(
 		rendered: string,
 		layout?: RecordLayout
 	) {
-		const nodes = new Map<
-			number,
-			{ rows: [string, string][]; edge: string; array: string }
-		>();
-		let current = target;
-		while (!nodes.has(current.id)) {
+		const ids = new Map<number, number>();
+		const todo: [Type, RecordLayout | undefined][] = [];
+		function enqueue(type: Type, row?: RecordLayout) {
+			const index = ids.get(type.id);
+			if (index !== undefined) return index;
+			ids.set(type.id, todo.length);
+			return todo.push([type, row]) - 1;
+		}
+		enqueue(target, layout);
+		const nodes: { declare: (id: string) => void; edges: Links[1] }[] = [];
+		let entry: Links[1][number] | undefined;
+		for (const [current, row] of todo) {
 			const params = current.isClassOrInterface()
 				? current.getTypeParameters()
 				: current.getAliasTypeArguments();
 			const input = params[0];
-			const test = readMember(current, key);
+			const parameter = input?.getSymbol()?.name;
 			if (
 				params.length !== 1 ||
 				!input?.isTypeParameter() ||
-				!test?.isConditionalType() ||
-				!test.getCheckType().isTypeParameter() ||
-				ownerKey(test.getCheckType()) !== ownerKey(input) ||
-				!scalar(test.getExtendsType())
-			)
-				return;
-			const result = test.getFalseType();
-			const args = result.isTypeReference()
-				? checker.getTypeArguments(result)
-				: result.getAliasTypeArguments();
-			const arg = args[0];
-			const shape = arg && !arg.isTupleType() && arrayShape(arg);
-			if (
-				args.length !== 1 ||
-				!shape ||
-				!shape.element?.isTypeParameter() ||
-				ownerKey(shape.element) !== ownerKey(input)
-			)
-				return;
-			const symbol = result.getAliasSymbol();
-			const next = result.isTypeReference()
-				? result.getTarget()
-				: symbol && checker.getDeclaredTypeOfSymbol(symbol);
-			if (
-				!next ||
-				!next.isObjectType() ||
+				!parameter ||
 				checker.getIndexInfosOfType(current).length ||
 				checker.getSignaturesOfType(current, SignatureKind.Call)
 					.length ||
@@ -2664,61 +2761,65 @@ function typePrinter(
 					.length
 			)
 				return;
-			const props = checker.getPropertiesOfType(current);
-			const types = checker.getTypeOfSymbol(props);
-			const rows: [string, string][] = [];
-			let edge: string | undefined;
-			for (const [i, prop] of props.entries()) {
-				if (
-					prop.flags & SymbolFlags.Optional ||
-					!stringKey(current, prop)
-				)
-					return;
-				const name =
-					typed?.field(prop) ??
-					layout?.names?.get(prop.name) ??
-					literalName(prop) ??
-					recordName(prop);
-				if (prop.name === key) {
-					edge = name;
+			const fields = checker.getPropertiesOfType(current);
+			const other: TsSymbol[] = [];
+			const edges: Links[1] = [];
+			const types = checker.getTypeOfSymbol(fields);
+			for (const [i, prop] of fields.entries()) {
+				const link = arrayLink(types[i]!, input);
+				if (!link) {
+					other.push(prop);
 					continue;
 				}
-				const value = types[i]!;
-				const field =
-					value.isTypeParameter() &&
-					ownerKey(value) === ownerKey(input)
-						? 'T'
-						: scalar(value);
-				if (!field) return;
-				rows.push([name, field]);
+				if (!stringKey(current, prop)) return;
+				if (prop.flags & SymbolFlags.Optional)
+					link.nullish.add('undefined');
+				const name =
+					typed?.field(prop) ??
+					row?.names?.get(prop.name) ??
+					literalName(prop) ??
+					recordName(prop);
+				const edge: Links[1][number] = [
+					recordKey(name),
+					link.readonlyArray,
+					enqueue(link.next, row?.member(prop.name)),
+					[...link.nullish],
+				];
+				if (current === target && prop.name === key) entry = edge;
+				edges.push(edge);
 			}
-			if (!edge) return;
-			nodes.set(current.id, {
-				rows,
-				edge,
-				array: shape.readonly ? '!ReadonlyArray' : '!Array',
+			if (!edges.length) return;
+			nodes.push({
+				edges,
+				declare(id) {
+					const names = [parameter];
+					record(id, names, members(current, names, row, other));
+				},
 			});
-			current = next;
-			layout = layout?.member(key);
 		}
-		if (current.id !== target.id) return;
-		const chain = [...nodes.values()];
-		const cache = JSON.stringify([owner, chain]);
-		let start = growingRows.get(cache);
-		if (!start) {
-			const ids = chain.map(() => alias());
-			for (const [i, { rows, edge, array }] of chain.entries()) {
-				const next = ids[(i + 1) % ids.length]!;
-				record(
-					ids[i]!,
-					['T'],
-					[...rows, [edge, '!' + next + '<' + array + '<T>>']]
-				);
-			}
-			start = ids[1] ?? ids[0]!;
-			growingRows.set(cache, start);
+		if (!entry) return;
+		const cache = JSON.stringify([owner, nodes.map(n => n.edges)]);
+		let links = arrayGraphs.get(cache);
+		if (!links) {
+			links = nodes.map(({ declare, edges }): Links => {
+				const id = alias();
+				pending.push(() => declare(id));
+				return [id, edges];
+			});
+			cycles.push([null, links]);
+			arrayGraphs.set(cache, links);
 		}
-		return '!' + start + '<' + chain[0]!.array + '<' + rendered + '>>';
+		const [, readonlyArray, to, nullish] = entry;
+		return union([
+			...nullish,
+			'!' +
+				links[to]![0] +
+				'<' +
+				(readonlyArray ? '!ReadonlyArray' : '!Array') +
+				'<' +
+				rendered +
+				'>>',
+		]);
 	}
 	function arrayBranch(
 		target: Type,
@@ -2729,6 +2830,8 @@ function typePrinter(
 		layout?: RecordLayout
 	) {
 		if (typeof key !== 'string' || !arrayShape(arg)) return;
+		const cycle = arrayCycle(target, key, owner, rendered, layout);
+		if (cycle) return cycle;
 		const conditional = readMember(target, key);
 		if (
 			!conditional?.isConditionalType() ||
@@ -2745,8 +2848,6 @@ function typePrinter(
 			ownerKey(param) !== ownerKey(parameters[0])
 		)
 			return;
-		const cycle = arrayCycle(target, key, owner, rendered, layout);
-		if (cycle) return cycle;
 		layout = layout?.member(key);
 		const branch = conditional.getFalseType();
 		if (
@@ -2758,7 +2859,7 @@ function typePrinter(
 		const props = checker.getPropertiesOfType(branch);
 		const types = checker.getTypeOfSymbol(props);
 		const rows: [string, string][] = [];
-		const next: [string, string][] = [];
+		const next: Links[1] = [];
 		for (const [index, prop] of props.entries()) {
 			if (prop.flags & SymbolFlags.Optional || !stringKey(branch, prop))
 				return;
@@ -2787,10 +2888,7 @@ function typePrinter(
 				: value.getAliasTypeArguments();
 			const shape = input && !input.isTupleType() && arrayShape(input);
 			if (!shape || shape.element?.id !== param.id) return;
-			next.push([
-				name,
-				shape.readonly ? '!ReadonlyArray<T>' : '!Array<T>',
-			]);
+			next.push([recordKey(name), shape.readonly, 0, []]);
 		}
 		if (!next.length) return;
 		const cache = JSON.stringify([owner, rows, next]);
@@ -2798,12 +2896,8 @@ function typePrinter(
 		if (!id) {
 			id = alias();
 			growingRows.set(cache, id);
-			for (const [name, type] of next)
-				rows.push([
-					name,
-					'!' + owner + '<' + type + ', !' + id + '<' + type + '>>',
-				]);
 			record(id, ['T'], rows);
+			cycles.push([owner, [[id, next]]]);
 		}
 		return '!' + id + '<' + rendered + '>';
 	}
@@ -3511,6 +3605,26 @@ function typePrinter(
 					for (const [key, slot] of slots) {
 						if (emitted?.has(slot)) continue;
 						emitted?.add(slot);
+						// A branching cycle would otherwise unroll every ordering of
+						// its slots before the same member is seen twice.
+						if (
+							slots.size > 1 &&
+							actual.length === 1 &&
+							typeof key === 'string' &&
+							arrayShape(actual[0]!)
+						) {
+							const branch = arrayCycle(
+								target,
+								key,
+								id!,
+								args[0]!,
+								layout
+							);
+							if (branch) {
+								args.push(branch);
+								continue;
+							}
+						}
 						const field = readMember(type, key);
 						if (!field || active.has(field.id)) {
 							args.push('?');
@@ -3941,6 +4055,13 @@ function typePrinter(
 		);
 		return ['IObject<' + keys + ', ' + values + '>'];
 	}
+	function recordKey(key: string) {
+		// Use the runtime's identifier table. Quoting before UTF-8
+		// transport also preserves lone surrogate code units.
+		const identifier =
+			/^[\p{ID_Start}$_][\p{ID_Continue}$\p{Join_Control}]*$/u.test(key);
+		return identifier ? key : JSON.stringify(key);
+	}
 	function record(
 		id: string,
 		names: readonly string[],
@@ -3952,19 +4073,11 @@ function typePrinter(
 			null,
 			[
 				names,
-				fields.map(([key, value, method]) => {
-					// Use the runtime's identifier table. Quoting before UTF-8
-					// transport also preserves lone surrogate code units.
-					const identifier =
-						/^[\p{ID_Start}$_][\p{ID_Continue}$\p{Join_Control}]*$/u.test(
-							key
-						);
-					return [
-						identifier ? key : JSON.stringify(key),
-						value,
-						method ?? null,
-					];
-				}),
+				fields.map(([key, value, method]) => [
+					recordKey(key),
+					value,
+					method ?? null,
+				]),
 				parents,
 			],
 			null,
@@ -4214,12 +4327,14 @@ function typePrinter(
 			}
 		}
 		function bind(key: MemberSlot, type: Type) {
+			// Inspect an optional conditional without dropping nullish
+			// alternatives from the instantiated slot itself.
+			const test = conditionalMember(type);
 			if (
 				typeof key !== 'object' &&
 				// A bounded conditional can still choose disjoint record shapes.
 				!(
-					type.isConditionalType() &&
-					checker.getBaseConstraintOfType(type)?.isUnionType()
+					test && checker.getBaseConstraintOfType(test)?.isUnionType()
 				) &&
 				!needsSpecialization(type, project, follow)
 			)
@@ -4779,6 +4894,7 @@ function typePrinter(
 			for (const build of pending) build();
 			return {
 				declarations: [...declarations.values()],
+				cycles,
 				records: [...projectedRecords],
 				projections: [...generatedProjections.keys()],
 			};
@@ -5358,6 +5474,7 @@ function nativeEmitter(directory: string, remix: boolean) {
 				records: [],
 				projections: [],
 				declarations: [],
+				cycles: [],
 			},
 			docs: Map<Edit, Doc> = new Map(),
 			fields: Map<number, { name: string; type: string }> = new Map(),
@@ -5381,6 +5498,7 @@ function nativeEmitter(directory: string, remix: boolean) {
 					plan.records,
 					plan.projections,
 					plan.declarations,
+					plan.cycles,
 					signatures,
 					casts,
 					Array.from(fields, ([offset, { name, type }]) => [
@@ -5775,7 +5893,7 @@ async function annotate(
 	const positions = new Map<number, RecordLayout | undefined>();
 	// A fresh object has no record template arguments for Closure to
 	// infer. Instantiate the callee so both the literal and its selected
-	// field's scalar result retain the checker's concrete types.
+	// field's result retain the checker's concrete types.
 	function literalMember(call: CallExpression, sig: Signature) {
 		const [arg] = call.arguments;
 		if (
@@ -5794,11 +5912,26 @@ async function annotate(
 		)
 			return false;
 		const result = checker.getReturnTypeOfSignature(sig);
-		if (
-			!result.isConditionalType() ||
-			!scalar(checker.getNonNullableType(checker.getTypeAtLocation(call)))
-		)
-			return false;
+		if (!result.isConditionalType()) return false;
+		const actual = checker.getNonNullableType(
+			checker.getTypeAtLocation(call)
+		);
+		if (!scalar(actual)) {
+			// A result cast alone cannot check a fresh literal's field types.
+			// Bind concrete data rows here; keep tuple and callable projections
+			// on their specialized paths.
+			if (
+				!actual.isObjectType() ||
+				!(actual.objectFlags & ObjectFlags.Anonymous)
+			)
+				return false;
+			const fields = checker.getPropertiesOfType(actual);
+			if (
+				!fields.length ||
+				!checker.getTypeOfSymbol(fields).every(t => scalar(t))
+			)
+				return false;
+		}
 		const row = checker.getTypeOfSymbol(sig.getParameters()[0]!);
 		return (
 			row.isTypeReference() &&
@@ -5844,13 +5977,81 @@ async function annotate(
 		const receiver = checker.getNonNullableType(
 			checker.getTypeAtLocation(expr.expression)
 		);
-		if (libraryName(receiver)) return false;
-		if (
-			(call.flags & NodeFlags.OptionalChain ||
-				signatures.some(s => s.getThisParameter())) &&
-			!libraryName(callee)
-		)
-			return true;
+		// A union of tuple receivers has no single library symbol.
+		// Resolve the declaration first so native filters retain the
+		// narrowed result, even alongside user-defined augmentations.
+		const sig = checker.getResolvedSignature(call);
+		const decl = sig?.declaration?.resolve();
+		const builtin = libraryName(receiver);
+		const standard =
+			decl &&
+			registry.program.isSourceFileDefaultLibrary(decl.getSourceFile());
+		if (!standard) {
+			if (decl && (builtin || libraryName(callee))) return true;
+			if (!builtin && !libraryName(callee)) {
+				return (
+					!!(call.flags & NodeFlags.OptionalChain) ||
+					!optionalOverload(checker, signatures)
+				);
+			}
+		} else if (!builtin && !libraryName(callee)) return false;
+		if (builtin) {
+			// The extern may expose only the common base of an overloaded
+			// lookup. TS instantiates Map[K] (or List<Map[K]>) for this
+			// key. Preserve that selection, including nullable returns.
+			const target = sig?.getTarget();
+			// A dynamic key can select a non-generic fallback whose
+			// declared base is still more specific than Closure's extern.
+			if (
+				sig &&
+				!target &&
+				!sig.getTypeParameters().length &&
+				checker.getReturnTypeOfSignature(sig).isClassOrInterface() &&
+				signatures.some(
+					s =>
+						s.getTypeParameters().length &&
+						checker
+							.getReturnTypeOfSignature(s)
+							.isIndexedAccessType()
+				)
+			)
+				return 'result';
+			if (!target || !target.getTypeParameters().length) return false;
+			const returned = checker.getNonNullableType(
+				checker.getReturnTypeOfSignature(target)
+			);
+			const slots = returned.isTypeReference()
+				? checker.getTypeArguments(returned)
+				: [returned];
+			const lookup = slots.some(slot => {
+				const indexed = slot.isIndexedAccessType();
+				const key = indexed ? slot.getIndexType() : slot;
+				if (
+					!key.isTypeParameter() ||
+					!target.getTypeParameters().some(p => p.id === key.id)
+				)
+					return false;
+				// An explicit type argument can also select a subtype
+				// directly on an overload returning a bounded template.
+				return (
+					indexed ||
+					(!!call.typeArguments?.length &&
+						!!key.getConstraint()?.isObjectType())
+				);
+			});
+			if (!lookup) return false;
+			// Preserve the extern's argument checks on direct calls. Project
+			// the receiver when a cast would break short-circuiting or
+			// Closure would retain the extern's original numeric index.
+			if (
+				call.flags & NodeFlags.OptionalChain ||
+				(isElementAccessExpression(call.parent) &&
+					call.parent.expression === call)
+			)
+				return true;
+			return 'result';
+		}
+
 		if (
 			!receiver.isTypeReference() ||
 			!receiver.getTarget().isClassOrInterface() ||
@@ -5858,7 +6059,6 @@ async function annotate(
 			!checker.getTypeArguments(receiver).length
 		)
 			return false;
-		const sig = checker.getResolvedSignature(call);
 		if (!sig?.getTarget()?.getTypeParameters().length) return false;
 		return checker
 			.getTypeOfSymbol(sig.getParameters())
@@ -8263,11 +8463,8 @@ async function annotate(
 				isIdentifier(expr) &&
 				signatures.length > 1 &&
 				!libraryName(callee);
-			const overloadReceiver = overloadedCallback(
-				statement,
-				signatures,
-				callee
-			);
+			const overload = overloadedCallback(statement, signatures, callee);
+			const overloadReceiver = overload === true;
 			const specializePath =
 				indirect ||
 				overloadReceiver ||
@@ -8590,10 +8787,12 @@ async function annotate(
 			}
 
 			const selected =
-				statement.arguments.length === 1 &&
-				!!outer?.getTypeParameters().length &&
-				(arrayProjection(checker, outer, statement) ||
-					conditionalResult(statement, outer));
+				overload === 'result' ||
+				(statement.arguments.length === 1 &&
+					!!outer?.getTypeParameters().length &&
+					(arrayProjection(checker, outer, statement) ||
+						(!selectedMember &&
+							conditionalResult(statement, outer))));
 			const castResult =
 				selected ||
 				fluent ||
@@ -8946,13 +9145,13 @@ export async function compile(
 				callSources.push(declaration);
 		}
 		const calls = await callCuts(native, callSources, checker);
-		const registry = typeRegistry(calls);
+		const registry = typeRegistry(calls, program);
 		for (const source of sources) {
 			const file = source.fileName;
 			const text = await annotate(
 				native,
 				moduleId++,
-				remix ? registry : typeRegistry(calls),
+				remix ? registry : typeRegistry(calls, program),
 				source,
 				checker,
 				known,

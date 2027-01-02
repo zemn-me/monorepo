@@ -7,6 +7,50 @@ pub type Callable = (Method, Bindings);
 type Field = (String, String, Option<Method>);
 pub type Record = (Vec<String>, Vec<Field>, Vec<String>);
 
+// Each record in a cycle advances the payload by one array layer.
+// Inline branches also pass the specialized companion to their owner.
+type Links = (String, Vec<(String, bool, usize, Vec<String>)>);
+pub type Cycle = (Option<String>, Vec<Links>);
+
+pub fn bind_cycles(plans: &mut [crate::Plan], cycles: Vec<Cycle>) -> Result<(), String> {
+    if cycles.is_empty() {
+        return Ok(());
+    }
+    let mut rows: std::collections::HashMap<_, _> = plans
+        .iter_mut()
+        .filter_map(|(id, _, record, _)| Some((id.as_str(), record.as_mut()?)))
+        .collect();
+    for (owner, chain) in cycles {
+        for (id, edges) in &chain {
+            let row = rows
+                .remove(id.as_str())
+                .ok_or_else(|| format!("Missing or duplicate recursive row {id}"))?;
+            let [param] = row.0.as_slice() else {
+                return Err(format!("Expected one template for recursive row {id}"));
+            };
+            for (key, readonly, destination, nullish) in edges {
+                let (next, _) = chain
+                    .get(*destination)
+                    .ok_or_else(|| format!("Missing target for {id}.{key}"))?;
+                let container = if *readonly { "ReadonlyArray" } else { "Array" };
+                let array = format!("!{container}<{param}>");
+                let reference = format!("!{next}<{array}>");
+                let ty = match &owner {
+                    Some(base) => format!("!{base}<{array}, {reference}>"),
+                    None => reference,
+                };
+                let ty = if nullish.is_empty() {
+                    ty
+                } else {
+                    format!("({}|{ty})", nullish.join("|"))
+                };
+                row.1.push((key.clone(), ty, None));
+            }
+        }
+    }
+    Ok(())
+}
+
 // A method captures templates from its enclosing record. A standalone
 // generic signature may instead bind lazy recursive alternatives by name.
 fn signature(
@@ -94,6 +138,33 @@ pub fn render(id: &str, (names, fields, parents): Record) -> String {
 mod tests {
     use super::*;
 
+    #[test]
+    fn array_cycles_keep_each_edges_mutability() {
+        let mut plans: Vec<crate::Plan> = serde_json::from_str(
+            r#"[
+            ["A",null,[["T"],[["value","T",null]],[]],null],
+            ["B",null,[["T"],[],[]],null],
+            ["C",null,[["T"],[],[]],null]
+        ]"#,
+        )
+        .unwrap();
+        let cycles: Vec<Cycle> = serde_json::from_str(
+            r#"[
+          [null,[["A",[["next",false,1,[]],["self",true,0,["undefined","null"]]]],["B",[["prev",true,0,[]]]]]],
+          ["Owner",[["C",[["left",true,0,[]],["right",false,0,[]]]]]]
+        ]"#,
+        )
+        .unwrap();
+        bind_cycles(&mut plans, cycles).unwrap();
+        let a = plans[0].2.as_ref().unwrap();
+        assert_eq!(a.0, ["T"]);
+        assert_eq!(a.1[1].1, "!B<!Array<T>>");
+        assert_eq!(a.1[2].1, "(undefined|null|!A<!ReadonlyArray<T>>)");
+        assert_eq!(plans[1].2.as_ref().unwrap().1[0].1, "!A<!ReadonlyArray<T>>");
+        let c = &plans[2].2.as_ref().unwrap().1;
+        assert_eq!(c[0].1, "!Owner<!ReadonlyArray<T>, !C<!ReadonlyArray<T>>>");
+        assert_eq!(c[1].1, "!Owner<!Array<T>, !C<!Array<T>>>");
+    }
     #[test]
     fn recursive_signatures_keep_each_transformation_on_its_own_line() {
         let plan: Callable = serde_json::from_str(
