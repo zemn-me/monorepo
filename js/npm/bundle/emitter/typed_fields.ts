@@ -246,26 +246,67 @@ export function variadicWitnesses(sources: SourceFile[], checker: Checker) {
 			} else return;
 		}
 	}
-	// A local type alias can shadow another one with the same name.
-	// Match the resolved declaration rather than the spelling.
+	function declaration(name: Node) {
+		let symbol = checker.getSymbolAtLocation(name);
+		if (symbol && symbol.flags & SymbolFlags.Alias)
+			symbol = checker.getAliasedSymbol(symbol);
+		return symbol?.declarations?.[0]?.resolve();
+	}
+	// Declaration files are not emitted. Follow only imported aliases
+	// and their forwarding references, without walking library bodies.
+	const external = new Set<Node>();
+	function imported(name: Node) {
+		let decl = declaration(name);
+		const forwarding: Node[] = [];
+		while (
+			decl &&
+			isTypeAliasDeclaration(decl) &&
+			decl.getSourceFile().isDeclarationFile &&
+			!external.has(decl)
+		) {
+			external.add(decl);
+			inspect(decl);
+			if (!isTypeReferenceNode(decl.type)) break;
+			forwarding.push(decl);
+			decl = declaration(decl.type.typeName);
+		}
+		const step = decl && aliases.get(decl);
+		if (step) for (const alias of forwarding) aliases.set(alias, step);
+	}
 	for (const source of sources) {
-		if (!source.text.includes('...')) continue;
+		const bindings = new Set<string>();
+		for (const stmt of source.statements) {
+			if (!isImportDeclaration(stmt)) continue;
+			const clause = stmt.importClause;
+			if (clause?.name) bindings.add(clause.name.text);
+			const list = clause?.namedBindings;
+			if (list && isNamedImports(list)) {
+				for (const spec of list.elements) bindings.add(spec.name.text);
+			} else if (list) bindings.add(list.name.text);
+		}
+		if (!bindings.size && !source.text.includes('...')) continue;
 		const nodes: Node[] = [source];
 		while (nodes.length) {
 			const node = nodes.pop()!;
 			if (isTypeAliasDeclaration(node)) inspect(node);
+			if (isTypeReferenceNode(node)) {
+				let name = node.typeName;
+				while (!isIdentifier(name)) name = name.left;
+				if (bindings.has(name.text)) imported(node.typeName);
+			}
 			node.forEachChild(child => {
 				nodes.push(child);
 			});
 		}
 	}
 	if (!aliases.size) return;
-	function owner(node: Node) {
-		if (!isTypeReferenceNode(node)) return;
-		let symbol = checker.getSymbolAtLocation(node.typeName);
-		if (symbol && symbol.flags & SymbolFlags.Alias)
-			symbol = checker.getAliasedSymbol(symbol);
-		return symbol?.declarations?.[0]?.resolve();
+	function tuples(type: Type | undefined) {
+		if (!type) return [];
+		return type.isUnionType()
+			? type.getTypes().filter(t => t.isTupleType())
+			: type.isTupleType()
+				? [type]
+				: [];
 	}
 	// Index uses by declaration, including local and shadowed aliases.
 	const calls: CallExpression[] = [];
@@ -275,7 +316,9 @@ export function variadicWitnesses(sources: SourceFile[], checker: Checker) {
 	while (todo.length) {
 		const node = todo.pop()!;
 		if (isCallExpression(node)) calls.push(node);
-		const decl = owner(node);
+		const decl = isTypeReferenceNode(node)
+			? declaration(node.typeName)
+			: undefined;
 		if (decl) {
 			const list = uses.get(decl) ?? [];
 			list.push(node);
@@ -289,7 +332,7 @@ export function variadicWitnesses(sources: SourceFile[], checker: Checker) {
 						: node.objectType
 				)
 			);
-			if (value.isTupleType()) pending.add(value);
+			for (const tuple of tuples(value)) pending.add(tuple);
 		}
 		node.forEachChild(child => {
 			todo.push(child);
@@ -318,7 +361,7 @@ export function variadicWitnesses(sources: SourceFile[], checker: Checker) {
 				path,
 				checker
 			);
-			if (value?.isTupleType()) witnesses.set(value, step);
+			for (const tuple of tuples(value)) witnesses.set(tuple, step);
 			let current = use;
 			const outer = path.slice();
 			for (;;) {
@@ -418,18 +461,18 @@ export function variadicWitnesses(sources: SourceFile[], checker: Checker) {
 					path,
 					checker
 				);
-				if (value?.isTupleType()) witnesses.set(value, step);
+				for (const tuple of tuples(value)) witnesses.set(tuple, step);
 			}
 		}
 	// Return annotations are printed before their expressions. Trace
 	// recursive steps only through the actual indexed receivers.
-	for (let current of pending) {
-		while (pending.has(current) && witnesses.has(current)) {
-			pending.delete(current);
-			const step = anonymousEdge(current, checker);
-			if (!step) break;
-			current = step.cut;
-		}
+	const receivers = [...pending].filter(t => witnesses.has(t));
+	for (const current of receivers) {
+		if (!pending.delete(current)) continue;
+		const edge = anonymousEdge(current, checker);
+		if (edge)
+			for (const child of edge.cuts)
+				if (pending.has(child)) receivers.push(child);
 	}
 }
 function project(
@@ -466,17 +509,23 @@ function anonymousEdge(type: Type, checker: Checker) {
 	const records: Type[] = [];
 	const next = project(child, step.path, checker, records);
 	if (!next) return;
-	if (!next.isTupleType() || next.id === type.id) return;
-	witnesses.set(next, step);
+	// A union in the spread argument distributes the tuple, but its
+	// recursive field can still refer to all instantiated alternatives.
+	const cuts = next.isUnionType() ? next.getTypes() : [next];
+	if (cuts.some(t => !t.isTupleType() || t.id === type.id)) return;
+	const payloads = new Set<Type>();
+	for (const t of cuts) {
+		if (!t.isTupleType()) return;
+		witnesses.set(t, step);
+		const slots = checker.getTypeArguments(t);
+		for (const value of step.front ? slots.slice(1) : slots.slice(0, -1))
+			payloads.add(value);
+	}
 	return {
 		records,
-		cut: next,
+		cuts,
 		nodes: [{ type, edges: new Map([[child.id, null]]) }],
-		payloads: new Set(
-			step.front
-				? checker.getTypeArguments(next).slice(1)
-				: checker.getTypeArguments(next).slice(0, -1)
-		),
+		payloads,
 	};
 }
 // Inspect the declared graph before substitution so concrete arguments and
@@ -489,7 +538,7 @@ export function expandingArrayEdge(
 ):
 	| {
 			nodes: { type: Type; edges: Map<number, number | null> }[];
-			cut?: Type;
+			cuts?: readonly Type[];
 			records?: Type[];
 			payloads: Set<Type>;
 	  }
@@ -7331,7 +7380,12 @@ export function typedFields(
 			}
 			const growth = expandingRecord(type, checker);
 			if (growth) {
-				for (const arg of growth.payloads) pending.push(arg);
+				// A method such as set(x:T) can receive every nested
+				// instantiation of the payload from an external caller.
+				for (const arg of growth.payloads) {
+					if (growth.methodInputs) protect(arg, true);
+					pending.push(arg);
+				}
 				return;
 			}
 			for (const prop of checker.getPropertiesOfType(type)) {

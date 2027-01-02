@@ -13502,6 +13502,43 @@ test('deep heterogeneous tuples, records and nullable arrays retain their leaf',
 		}
 	}
 });
+test('deep dictionary values retain each key and the terminal type', async () => {
+	const source = ['type Row0={publicField:number}'];
+	let expected = '{publicField: number}';
+	for (let i = 1; i <= 2048; i++) {
+		const child = 'Row' + (i - 1);
+		const numeric = i % 2 ? ';[n:number]:' + child : '';
+		source.push('type Row' + i + '={[k:string]:' + child + numeric + '}');
+		expected =
+			'!Object<' +
+			(numeric ? '(string|number)' : 'string') +
+			', ' +
+			expected +
+			'>';
+	}
+	source.push('export function box(x:Row2048){return x}');
+	const js = await emit(source.join('\n'));
+	assert.ok(js.includes('@param {' + expected + '} x'));
+	assert.ok(js.includes('@return {' + expected + '}'));
+});
+
+test('deep rest callbacks retain array and tuple arguments', async () => {
+	const source = ['type Payload0=number'];
+	let expected = 'number';
+	for (let i = 1; i <= 2048; i++) {
+		const child = 'Payload' + (i - 1);
+		const rest = i % 2 ? child + '[]' : '[' + child + ', string]';
+		source.push('type Payload' + i + '=(...x:' + rest + ') => number');
+		expected =
+			i % 2
+				? 'function(...' + expected + '): number'
+				: 'function(' + expected + ',string): number';
+	}
+	source.push('export function box(x:Payload2048){return x}');
+	const js = await emit(source.join('\n'));
+	assert.ok(js.includes('@param {' + expected + '} x'));
+	assert.ok(js.includes('@return {' + expected + '}'));
+});
 test('finite generic tuple recursion retains its terminal element', async () => {
 	const js = await emit(`
 		type Steps<T extends unknown[]> = [T['length'] extends 4 ? string : Steps<[...T,0]>];
@@ -15225,6 +15262,64 @@ export function follow(x:Loop<{publicName:string}>){return x.next.read(0).public
 	}
 });
 
+test('growing records substitute method results and preserve setter payloads', async () => {
+	const file = join(dir, 'growing_chain.ts');
+	writeFileSync(
+		file,
+		`
+interface Chain<T>{child:Chain<T[]>;map<U>(f:(x:T)=>U):Chain<U>;set(x:T):void;get():T}
+interface Item{publicName:string}
+export function read(x:Chain<Item>){
+ x.set({publicName:"hello"})
+ const result=x.child.map(row=>({label:row[0].publicName.toUpperCase()}))
+ return result.get().label
+}
+export function second(x:Chain<Item>){x.child.set([{publicName:"world"}]);return x.child.get()[0].publicName}
+`
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/growing_chain.js'), 'utf8');
+		const manifest = JSON.parse(
+			readFileSync(join(dir, 'manifest.json'), 'utf8')
+		);
+		const all = js + Object.values(manifest.definitions).join('\n');
+		assert.match(
+			all,
+			/@template U @param \{function\(T\): U\} arg0 @return \{!(__ccType\$\d+\$\d+)<U>\} \*\/ \1\.prototype\.map/
+		);
+		assert.match(all, /function\(T\): void\} \*\/ this\.set/);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		let current = '';
+		const input = {
+			set(x: { publicName: string }) {
+				current = x.publicName;
+			},
+			child: {
+				set(rows: { publicName: string }[]) {
+					current = rows[0]!.publicName;
+				},
+				get() {
+					return [{ publicName: current }];
+				},
+				map(fn: (rows: { publicName: string }[]) => { label: string }) {
+					const item = fn(this.get());
+					return {
+						get() {
+							return { label: item.label };
+						},
+					};
+				},
+			},
+		};
+		assert.equal(mod.read(input), 'HELLO');
+		assert.equal(mod.second(input), 'world');
+		assert.equal(current, 'world');
+	}
+});
+
 test('growing records separate recursive union members from their payloads', async () => {
 	const file = join(dir, 'mixed_growth.ts');
 	writeFileSync(
@@ -16138,5 +16233,60 @@ test('anonymous tuple witnesses follow local declarations and generic holders', 
 		);
 		const children = [['a', { next: ['b', { tag: ['child'] }] }]];
 		assert.equal(mod.local()({ outer: { children } }), 'child');
+	}
+});
+
+test('variadic tuple witnesses follow imported declarations and distributed arguments', async () => {
+	const file = join(dir, 'imported_branches.ts');
+	writeFileSync(
+		join(dir, 'witness_library.d.ts'),
+		`
+ export type Branch<T extends unknown[]>=[...T,{next:Branch<[...T,number]>}]
+ export type Tree<T extends unknown[]>=[...T,ReadonlyArray<Tree<[...T,number]>>]
+ `
+	);
+	writeFileSync(
+		join(dir, 'witness_forward.d.ts'),
+		`
+ import type {Branch} from './witness_library.js'
+ export type Forward<T extends unknown[]> = Branch<T>
+ `
+	);
+	writeFileSync(
+		file,
+		`
+ import type {Forward as Chain} from './witness_forward.js'
+ import type * as Types from './witness_library.js'
+ type Branch<T extends unknown[]>=[...T,{next:Branch<T>}]
+ export function stable(x:Branch<[string]>){return x}
+ export function pick(x:Chain<[string]|[boolean]>){return x[1].next[1]}
+ export function bump(x:Chain<[string]|[boolean]>){return x[1].next[1]++}
+ export function tree(x:Types.Tree<[string]>){return x[1][0][1]}
+ export function deep(x:Chain<[string]|[boolean]>){return x[1].next[2].next}
+ `
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(
+			join(dir, 'modules/imported_branches.js'),
+			'utf8'
+		);
+		const manifest = JSON.parse(
+			readFileSync(join(dir, 'manifest.json'), 'utf8')
+		);
+		const all = js + Object.values(manifest.definitions).join('\n');
+		assert.ok(all.includes('!ReadonlyArray<!Array<?>>'), all);
+		assert.ok(js.includes('!Array<(boolean|'), js);
+		assert.ok(js.includes('!Array<(string|'), js);
+		assert.ok(js.includes('!Array<number>'), js);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		const child = ['child', 1, 2, {}];
+		const x = ['root', { next: [true, 4, { next: child }] }];
+		assert.equal(mod.bump(x), 4);
+		assert.equal(mod.pick(x), 5);
+		assert.equal(mod.deep(x), child);
+		assert.equal(mod.tree(['root', [['child', 7]]]), 7);
 	}
 });

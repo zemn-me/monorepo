@@ -335,6 +335,7 @@ function recordBranches(type: Type, checker: Checker) {
 		const index = t.getIndexType();
 		return key(index) || !!local?.has(index.id);
 	}
+	let methodInputs = false;
 	let index: Type | undefined;
 	const inputs = payloads.flatMap(t =>
 		t.isUnionType() ? t.getTypes() : [t]
@@ -418,6 +419,10 @@ function recordBranches(type: Type, checker: Checker) {
 					input = input.type;
 				}
 				const arg = checker.getTypeAtLocation(input);
+				if (parameter(arg) >= 0) {
+					methodInputs = true;
+					continue;
+				}
 				if (
 					!(arg.flags & (TypeFlags.Primitive | TypeFlags.Void)) &&
 					!local.has(arg.id) &&
@@ -425,7 +430,16 @@ function recordBranches(type: Type, checker: Checker) {
 				)
 					return;
 			}
-			if (!resultPart(result, local)) return;
+			// map<U>(f:(x:T)=>U): Chain<U> reuses the same row.
+			// Substitution may only forward an owner or method parameter.
+			if (resultPart(result, local)) continue;
+			if (
+				recordSymbol(result)?.id !== symbol.id ||
+				!recordArguments(result, checker).every(
+					arg => parameter(arg) >= 0 || local.has(arg.id)
+				)
+			)
+				return;
 			continue;
 		}
 		let name: string | undefined;
@@ -490,7 +504,7 @@ function recordBranches(type: Type, checker: Checker) {
 			edges.push({ next, id, links });
 		}
 	}
-	return { id: symbol.id, payloads, edges };
+	return { id: symbol.id, payloads, edges, methodInputs };
 }
 
 // Inspect each declaration once. Every reachable record has the same
@@ -501,6 +515,7 @@ export function expandingRecord(type: Type, checker: Checker) {
 	if (!root?.edges.length) return;
 	const records = [type],
 		payloads = [...root.payloads];
+	let methodInputs = root.methodInputs;
 	const graph = new Map([[root.id, root.edges]]);
 	const origins = new Map<RecordLink, number>();
 	for (const edges of graph.values()) {
@@ -518,6 +533,7 @@ export function expandingRecord(type: Type, checker: Checker) {
 				payloads.push(next);
 				continue;
 			}
+			methodInputs ||= child.methodInputs;
 			graph.set(id, child.edges);
 			records.push(next);
 		}
@@ -546,7 +562,8 @@ export function expandingRecord(type: Type, checker: Checker) {
 					}
 					const growth = grew || link.grows;
 					if (growth && edge.id === root.id && start === to) {
-						if (!origins.size) return { records, payloads };
+						if (!origins.size)
+							return { records, payloads, methodInputs };
 						expanding = true;
 					}
 					queue.push({ id: edge.id, index: to, grew: growth });
@@ -554,7 +571,7 @@ export function expandingRecord(type: Type, checker: Checker) {
 			}
 		}
 	}
-	if (expanding) return { records, payloads };
+	if (expanding) return { records, payloads, methodInputs };
 }
 
 // Each binding, formal parameter, return slot and allocation starts out

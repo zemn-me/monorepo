@@ -110,6 +110,7 @@ import {
 	type RecordLayout,
 	recordGraph,
 	recordInput,
+	variadicSteps,
 } from './records.js';
 import {
 	classMember,
@@ -1365,20 +1366,20 @@ function typePrinter(
 			ambient.set(type.id, value);
 		return value;
 	}
-	function restElement(
+	function* restElement(
 		type: Type,
 		templates: readonly string[],
-		layout?: RecordLayout
-	) {
+		row?: RecordLayout
+	): Render<string> {
 		const element = checker.getIndexTypeOfType(type, IndexKind.Number);
-		return element ? print(element, templates, layout?.element()) : '?';
+		return element ? yield [element, templates, row] : '?';
 	}
 	function rest(
 		type: Type,
 		templates: readonly string[],
 		layout?: RecordLayout
 	) {
-		return '...' + restElement(type, templates, layout);
+		return '...' + render(restElement(type, templates, layout?.element()));
 	}
 	function tupleUnionLength(type: Type) {
 		if (!type.isUnionType()) return;
@@ -1398,44 +1399,47 @@ function typePrinter(
 	// A callback type has no JavaScript rest binding to preserve. Closure
 	// can therefore check its fixed tuple positions individually. Only a
 	// variable-length suffix has to share one variadic element type.
-	function callbackRest(
+	function* callbackRest(
 		type: Type,
 		templates: readonly string[],
 		layout?: RecordLayout
-	): string[] {
+	): Render<string[]> {
 		// Closure cannot correlate alternatives across arguments. With fixed,
 		// equal arity, each position can still exclude unrelated element types.
 		const arity = tupleUnionLength(type);
+		const params: string[] = [];
+		const row = layout?.element();
 		if (arity !== undefined) {
-			const row = layout?.element();
-			return Array.from({ length: arity }, (_, i) => {
+			for (let i = 0; i < arity; i++) {
 				const element = checker.getTypeOfPropertyOfType(
 					type,
 					String(i)
 				);
-				return element ? print(element, templates, row) : '?';
-			});
+				params.push(element ? yield [element, templates, row] : '?');
+			}
+			return params;
 		}
 		if (!type.isTypeReference() || !type.isTupleType())
-			return [rest(type, templates, layout)];
+			return ['...' + (yield* restElement(type, templates, row))];
 		const flags = type.getTarget().elementFlags;
 		const args = checker.getTypeArguments(type);
-		const params: string[] = [];
-		const row = layout?.element();
+
 		for (const [i, flag] of flags.entries()) {
 			if (flag & ElementFlags.Variable) {
-				const tail = args
-					.slice(i)
-					.map((t, j) =>
-						flags[i + j]! & ElementFlags.Variadic
-							? restElement(t, templates, layout)
-							: print(t, templates, row)
+				const tail: string[] = [];
+				for (let j = i; j < args.length; j++) {
+					const t = args[j]!;
+					tail.push(
+						flags[j]! & ElementFlags.Variadic
+							? yield* restElement(t, templates, row)
+							: yield [t, templates, row]
 					);
+				}
 				params.push('...' + union(tail));
 				break;
 			}
 			params.push(
-				print(args[i]!, templates, row) +
+				(yield [args[i]!, templates, row]) +
 					(flag & ElementFlags.Optional ? '=' : '')
 			);
 		}
@@ -1578,14 +1582,14 @@ function typePrinter(
 								yield [part, templates, rows.get(node)]
 							);
 						else if (child !== null) values.push(rendered[child]!);
-						else if (graph?.cut) {
-							cuts.add(graph.cut.id);
+						else if (graph?.cuts) {
+							for (const t of graph.cuts) cuts.add(t.id);
 							try {
 								values.push(
 									yield [part, templates, rows.get(node)]
 								);
 							} finally {
-								cuts.delete(graph.cut.id);
+								for (const t of graph.cuts) cuts.delete(t.id);
 							}
 						} else
 							values.push(
@@ -1647,7 +1651,7 @@ function typePrinter(
 			type.isSubstitutionType() &&
 			type.getConstraint().flags & TypeFlags.Unknown
 		)
-			return nested(type.getBaseType(), layout);
+			return yield [type.getBaseType(), templates, layout];
 		if (type.isIndexedAccessType() || type.isConditionalType()) {
 			const projected = type.isConditionalType()
 				? conditional(type, templates, layout)
@@ -1656,9 +1660,10 @@ function typePrinter(
 		}
 		if (type.flags & TypeFlags.Instantiable) {
 			const bound = checker.getBaseConstraintOfType(type);
-			if (bound && bound.id !== type.id) return nested(bound, layout);
+			if (bound && bound.id !== type.id)
+				return yield [bound, templates, layout];
 			const param = filteredTemplate(type);
-			if (param) return nested(param, layout);
+			if (param) return yield [param, templates, layout];
 			return '?';
 		}
 		if (type.isTypeReference()) {
@@ -1741,7 +1746,7 @@ function typePrinter(
 						checker.isArrayType(t) ||
 						checker.isTupleType(t)
 				);
-			if (primitive) return nested(primitive, layout);
+			if (primitive) return yield [primitive, templates, layout];
 			// An intersection can repeat a base already implemented by the
 			// derived type. Expanding both creates a second, structurally
 			// recursive copy of the same methods in Closure's subtype checker.
@@ -1758,7 +1763,7 @@ function typePrinter(
 							checker.isTypeAssignableTo(part, other)
 					)
 			);
-			if (exact) return nested(exact, layout);
+			if (exact) return yield [exact, templates, layout];
 		}
 		if (type.isObjectType() || type.isIntersectionType()) {
 			const symbol = type.getSymbol();
@@ -1772,7 +1777,9 @@ function typePrinter(
 				declaration.name &&
 				type.isTypeReference()
 			) {
-				const args = checker.getTypeArguments(type).map(t => nested(t));
+				const args: string[] = [];
+				for (const arg of checker.getTypeArguments(type))
+					args.push(yield [arg, templates]);
 				return (
 					'!' +
 					declaration.name.text +
@@ -1953,7 +1960,11 @@ function typePrinter(
 									i === parameters.length - 1
 								) {
 									params.push(
-										...callbackRest(parameter, scope, row)
+										...(yield* callbackRest(
+											parameter,
+											scope,
+											row
+										))
 									);
 									continue;
 								}
@@ -2292,7 +2303,8 @@ function typePrinter(
 					const actual = type.isTypeReference()
 						? checker.getTypeArguments(type)
 						: type.getAliasTypeArguments();
-					const args = actual.map(t => {
+					const args: string[] = [];
+					for (const t of actual) {
 						// Closure leaves T unbound inside an inline {entry:T}
 						// argument. A named generic record substitutes it at reads.
 						if (templates.length) {
@@ -2301,8 +2313,8 @@ function typePrinter(
 								for (const id of origin.rows)
 									templateWrappers.add(id);
 						}
-						return nested(t);
-					});
+						args.push(yield [t, templates]);
+					}
 					const emitted = slots.size ? new Set<string>() : undefined;
 					for (const [key, slot] of slots) {
 						if (emitted?.has(slot)) continue;
@@ -2497,21 +2509,29 @@ function typePrinter(
 				indices.length > 1 &&
 				indices.every(i => i.valueType.id === indices[0]!.valueType.id)
 			) {
-				const keys = union(indices.map(i => nested(i.keyType)));
-				const value = nested(indices[0]!.valueType, layout?.element());
-				return '!Object<' + keys + ', ' + value + '>';
+				const keys: string[] = [];
+				for (const index of indices)
+					keys.push(yield [index.keyType, templates]);
+				const value = yield [
+					indices[0]!.valueType,
+					templates,
+					layout?.element(),
+				];
+				return '!Object<' + union(keys) + ', ' + value + '>';
 			}
-			if (indices.length)
-				return union(
-					indices.map(
-						({ keyType, valueType }) =>
-							'!Object<' +
-							nested(keyType) +
-							', ' +
-							nested(valueType, layout?.element()) +
-							'>'
-					)
-				);
+			if (indices.length) {
+				const dictionaries: string[] = [];
+				for (const index of indices) {
+					const key = yield [index.keyType, templates];
+					const value = yield [
+						index.valueType,
+						templates,
+						layout?.element(),
+					];
+					dictionaries.push('!Object<' + key + ', ' + value + '>');
+				}
+				return union(dictionaries);
+			}
 			if (
 				aliasSymbol?.name === 'Omit' &&
 				aliasDeclaration &&
@@ -5114,9 +5134,14 @@ function annotate(
 			}
 			const optionalTuple = optionalPath || statement.questionDotToken;
 			const variants =
-				optionalTuple &&
 				tuple.isUnionType() &&
-				tuple.getTypes().every(t => t.isTupleType());
+				tuple
+					.getTypes()
+					.every(
+						t =>
+							t.isTupleType() &&
+							(optionalTuple || variadicSteps.has(t))
+					);
 			if (
 				variants ||
 				(tuple.isTupleType() &&
@@ -5156,7 +5181,9 @@ function annotate(
 					index >= 0 &&
 					(rest < 0 || index < rest)
 						? checker.getTypeArguments(tuple)[index]
-						: optionalTuple || (rest >= 0 && index >= rest)
+						: optionalTuple ||
+								(variants && index >= 0) ||
+								(rest >= 0 && index >= rest)
 							? checker.getTypeAtLocation(statement)
 							: undefined;
 				if (
@@ -5180,13 +5207,23 @@ function annotate(
 							: key.isStringLiteralType()
 								? 'string'
 								: 'number';
+						const mutable = tuple.isTupleType()
+							? !tuple.getTarget().readonly
+							: !optionalTuple &&
+								tuple.isUnionType() &&
+								tuple
+									.getTypes()
+									.every(
+										t =>
+											t.isTupleType() &&
+											!t.getTarget().readonly
+									);
 						const prefix =
 							indexType !== 'number'
 								? '!IObject<' + indexType + ', '
-								: !tuple.isTupleType() ||
-										tuple.getTarget().readonly
-									? '!ReadonlyArray<'
-									: '!Array<';
+								: mutable
+									? '!Array<'
+									: '!ReadonlyArray<';
 						const nullable = (input: Type, view: string): string =>
 							input.isUnionType()
 								? '(' +
