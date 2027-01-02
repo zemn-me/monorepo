@@ -693,3 +693,23 @@ func TestLegacyPrintRefusesOversizedDayInsteadOfReturningPartialPages(t *testing
 		t.Fatal("oversized legacy day returned partial or undeliverable pages")
 	}
 }
+
+func TestRecordingPinFollowsCivilDateAcrossCalendarZones(t *testing.T) {
+	// The overview links to the exact recording instant. It is still
+	// December in the newer entry's zone at that instant.
+	at := time.Date(2027, time.January, 1, 4, 0, 0, 0, time.UTC)
+	now := at.Add(24 * time.Hour)
+	records := []JournalStoredRecord{
+		{Entry: &JournalStoredEntry{Id: "00000000-0000-4000-8000-000000000001", TimeZone: "UTC", RecordedAt: at, Status: JournalEntryStatusReady, Location: &JournalLocation{Latitude: 40.7, Longitude: -74, AccuracyMeters: 25}}},
+		{Entry: &JournalStoredEntry{Id: "00000000-0000-4000-8000-000000000002", TimeZone: "America/Los_Angeles", RecordedAt: now, Status: JournalEntryStatusReady}},
+	}
+	for _, view := range []string{"day", "month", "year"} {
+		browse, start, _ := journalBrowse(records, view, &at, nil, now)
+		if start.Year() != 2027 || start.Month() != time.January {
+			t.Errorf("%s opened %s for the January recording", view, start)
+		}
+		if view != "day" && (len(browse.Locations) != 1 || browse.Locations[0].Id.String() != records[0].Entry.Id) {
+			t.Errorf("%s lost the recording pin: %#v", view, browse.Locations)
+		}
+	}
+}

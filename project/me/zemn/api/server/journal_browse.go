@@ -78,8 +78,9 @@ func journalBrowse(records []JournalStoredRecord, view string, at, localDate *ti
 		focus = time.Date(localDate.Year(), localDate.Month(), localDate.Day(), 12, 0, 0, 0, location)
 	} else if at != nil {
 		focus = *at
-		// Citation links use an exact recording timestamp.
-		if view == "day" {
+		// Recording links carry an instant, but calendar membership uses the
+		// civil date in the recording zone for every period.
+		if view == "day" || view == "week" || view == "month" || view == "year" {
 			for _, r := range records {
 				if e := r.Entry; e != nil && e.RecordedAt.Equal(*at) {
 					focus = journalCalendarTime(e, location)
