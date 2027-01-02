@@ -11877,3 +11877,116 @@ test('separately compiled consumers retain a method and its receiver contract', 
 	);
 	assert.equal(calls, 1);
 });
+test('Closure types retain deeply nested tuple elements and wide records', async () => {
+	const fields = Array.from(
+		{ length: 20 },
+		(_, i) => 'field' + i + ': number'
+	).join(';');
+	const js = await emit(`
+ type Point3D = [[number],[number],[number]];
+ type Segment3D = readonly [start:Point3D,end:Point3D];
+ export function box(edges:readonly Segment3D[]):readonly Segment3D[]{return edges}
+ export function mixed(row: readonly [string, number, ...boolean[]]) {return row}
+ export function deep(row:{a:{b:{c:{d:{${fields}}}}}}){return row}
+ `);
+	assert.ok(
+		js.includes(
+			'@return {!ReadonlyArray<!ReadonlyArray<!Array<!Array<number>>>>}'
+		),
+		js
+	);
+	assert.match(js, /@return \{!ReadonlyArray<\([^)]*boolean[^)]*\)>\}/);
+	assert.ok(js.includes('field19: number'), js);
+});
+
+test('Closure types retain recursive records, index signatures and intersections', async () => {
+	const js = await emit(`
+ interface Link {value:string; next?:Link}
+ export function visit(row:Link){return row}
+ export function dictionary(d:Record<string,number[]>){return d}
+ export function identity(x:{a:string}&{b:boolean}){return x}
+ `);
+	assert.match(js, /@typedef \{\{value: string, next: [^}]*__ccType\$/);
+	assert.ok(js.includes('!Object<string, !Array<number>>'), js);
+	assert.ok(js.includes('{a: string, b: boolean}'), js);
+});
+
+test('Closure types retain contextual generic signatures, destructuring and receivers', async () => {
+	const path = join(dir, 'context.ts');
+	writeFileSync(
+		path,
+		`
+ export const wrap:<T>(value:T)=>T[]=value=>[value];
+ export function read(this: {factor:number},{value}:{value:number}){return this.factor*value}
+ export class Cell<T> {constructor(public value:T){} get read():T{return this.value}}
+ export const first = function (input: readonly [string,string]) {return input[0]};
+ `
+	);
+	await compile([path], config, dir, 'remix');
+	const js = readFileSync(join(dir, 'modules/context.js'), 'utf8');
+	assert.match(js, /@template T @param \{T\} value @return \{!Array<T>\}/);
+	assert.match(js, /@this \{\{factor: number\}\}/);
+	assert.match(js, /@param \{\{value: number\}\} arg1/);
+	assert.ok(js.includes('@param {T} value'), js);
+	assert.match(js, /@return \{T\}/);
+	assert.match(js, /@param \{!ReadonlyArray<string>\} input/);
+});
+
+test('Closure types retain changing generic arguments through recursive interfaces', async () => {
+	const js = await emit(`
+ interface Chain<T>{ value:T; nested:Chain<T[]> }
+ export function next(head:Chain<number>){return head.nested}
+ `);
+	const name = /@record @template T \*\/ function (\w+\$\d+\$\d+)/.exec(
+		js
+	)?.[1];
+	assert.ok(name, js);
+	assert.ok(js.includes('@param {!' + name + '<number>} head'), js);
+	assert.ok(js.includes('@return {!' + name + '<!Array<number>>}'), js);
+	assert.ok(js.includes('@type {!' + name + '<!Array<T>>}'), js);
+});
+
+test('Closure types retain readonly rest elements on declarations and callbacks', async () => {
+	const js = await emit(`
+	export function call(fn:(...args: readonly number[])=>string, ...args: readonly number[]) { return fn(...args) }
+	`);
+	assert.match(js, /@param \{function\(\.\.\.number\): string\} fn/);
+	assert.match(js, /@param \{\.\.\.number\} args/);
+});
+
+test('Closure types retain shared closed unions without hoisting free templates', async () => {
+	const js = await emit(`
+	interface Pair<T> {left: number|string;right: string|number; label: T|string}
+	export function use(input:Pair<number>) {return input}
+	`);
+	const names = [
+		...js.matchAll(
+			/@type \{(__ccType\$\d+\$\d+)\} \*\/ this\.(?:left|right)/g
+		),
+	];
+	assert.equal(names.length, 2, js);
+	assert.equal(names[0]![1], names[1]![1]);
+	assert.match(js, /@type \{\((?:T\|string|string\|T)\)\} \*\/ this.label/);
+});
+
+test('Closure types retain Unicode fields and recursive generic records', async () => {
+	const js = await emit(`
+	type Tree<T> = { π:T; child?:Tree<T> };
+	export function walk<T>(node:Tree<T>) {return node}
+	`);
+	assert.match(js, /@record @template T/);
+	assert.match(js, /@type \{T\} \*\/ this.π/);
+	assert.doesNotMatch(js, /!!__ccType|@typedef .*\bT\b/);
+});
+
+test('Closure types retain the derived type of recursive base intersections', async () => {
+	const js = await emit(`
+	interface Base<T> { value:T; clone():this }
+	interface Derived<T> extends Base<T> { extra:number }
+	export function narrow<T>(input:Base<T>&Derived<T>):Derived<T>{return input}
+	`);
+	assert.match(
+		js,
+		/@param \{(!__ccType\$\d+\$\d+<T>)\} input\s+\* @return \{\1\}/
+	);
+});

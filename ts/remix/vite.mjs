@@ -101,6 +101,35 @@ function runtimeProperties(ast, properties, privateNames, offsets) {
 	}
 }
 
+// Append only the declaration groups referenced by this compilation.
+// Trailing type declarations leave all existing source offsets intact.
+function typeDefinitions(code, definitions, bindings) {
+	if (!definitions || !code.includes('__ccType$')) return '';
+	const references = text => text.match(/__ccType\$\d+\$\d+/g) ?? [];
+	const names = new Set(references(code));
+	const declarations = [];
+	const added = new Set();
+	// Closure resolves @extends while reading the subclass declaration.
+	function add(name) {
+		const declaration = definitions[name];
+		if (!declaration || added.has(name)) return;
+		added.add(name);
+		for (const [, parent] of declaration.matchAll(
+			/@extends \{(__ccType\$\d+\$\d+)/g
+		))
+			add(parent);
+		declarations.push(declaration);
+		for (const dependency of references(declaration)) names.add(dependency);
+	}
+	for (const name of names) add(name);
+	const text = declarations.length
+		? '\n' + declarations.join('\n') + '\n'
+		: '';
+	return bindings
+		? text.replace(/__tscc\$\d+\b/g, slot => bindings.get(slot) ?? slot)
+		: text;
+}
+
 // A runtime-selected constructor may call a static factory even if no
 // direct Class.factory() call exists. Preserve those slots through ADVANCED.
 async function optimizeLinked(
@@ -110,7 +139,8 @@ async function optimizeLinked(
 	privateNames,
 	shared,
 	bindings,
-	edits
+	edits,
+	definitions
 ) {
 	const offsets = [];
 	runtimeProperties(ast, properties, privateNames, offsets);
@@ -220,7 +250,9 @@ async function optimizeLinked(
 		start = end;
 	}
 	const output = await optimize('chunk', {
-		code: edits.length ? parts.join('') + code.slice(start) : code,
+		code:
+			(edits.length ? parts.join('') + code.slice(start) : code) +
+			typeDefinitions(code, definitions, bindings),
 		properties: [...properties],
 		shared,
 	});
@@ -355,7 +387,7 @@ const graphId = index => '__typed' + index + '.js';
 // generated modules a private path next to the annotated inputs instead.
 // The load hook supplies their code and maps without writing extra files.
 const graphPath = (root, name) => resolve(root, '..', 'graph', name);
-async function optimizeGraph(root, annotated, properties, parse) {
+async function optimizeGraph(root, annotated, properties, parse, definitions) {
 	const files = new Map();
 	const read = name => readFileSync(resolve(root, name), 'utf8');
 	for (const path of annotated) {
@@ -429,7 +461,7 @@ async function optimizeGraph(root, annotated, properties, parse) {
 		});
 		const index = modules.length;
 		modules.push({
-			code,
+			code: code + typeDefinitions(code, definitions),
 			map: JSON.stringify(map),
 			globals,
 			deps: deps.size ? [...deps].reverse() : [0],
@@ -585,9 +617,8 @@ function typedModules(worker = false) {
 	if (!manifest)
 		throw new Error('Missing production TypeScript module manifest');
 	const project = process.env.REMIX_PROJECT;
-	const { modules, properties, privateNames, slots, spellings } = JSON.parse(
-		readFileSync(manifest, 'utf8')
-	);
+	const { modules, properties, privateNames, slots, spellings, definitions } =
+		JSON.parse(readFileSync(manifest, 'utf8'));
 	const annotated = new Set(Object.values(modules));
 	const linked = new Set();
 	const nativeDependencies = new Set();
@@ -619,7 +650,8 @@ function typedModules(worker = false) {
 						root,
 						annotated,
 						[...properties, ...slots],
-						code => this.parse(code)
+						code => this.parse(code),
+						definitions
 					)
 				);
 			graph = await graphs.get(manifest);
@@ -749,7 +781,8 @@ function typedModules(worker = false) {
 						internal,
 						shared,
 						bindings,
-						code.includes('{') ? linkedRecords(code, true) : []
+						code.includes('{') ? linkedRecords(code, true) : [],
+						definitions
 					);
 				},
 			};
