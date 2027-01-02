@@ -125,30 +125,41 @@ export function classMember(node: Node) {
 // finite conditional recurrences cannot be mistaken for unbounded growth.
 // Follow parameters through arrays, singleton tuples and record wrappers.
 // A dependency cycle grows when a wrapper occurs on a cycle edge.
-export function expandingArrayEdge(type: Type, checker: Checker) {
+export function expandingArrayEdge(
+	type: Type,
+	checker: Checker
+):
+	| {
+			nodes: { type: Type; edges: Map<number, number | null> }[];
+			payloads: Set<Type>;
+	  }
+	| undefined {
 	if (
 		!type.isTypeReference() ||
 		!type.getAliasTypeArguments().length ||
 		!(type.isTupleType() || checker.isArrayType(type))
 	)
 		return;
-	const root = type.getAliasSymbol();
-	if (!root) return;
+	if (!type.getAliasSymbol()) return;
 	function parts(t: Type) {
 		return t.isUnionType() ? t.getTypes() : [t];
 	}
-	// Compose parameter dependencies across aliases before checking growth.
-	// A one-time array wrapper on a discarded argument is harmless.
-	let args = type
-		.getAliasTypeArguments()
-		.map((_, index) => ({ index, grows: false }));
+	type Dependency = { index: number; grows: boolean };
+	type Step = {
+		type: Type;
+		parent?: Step;
+		args: Dependency[];
+		edges: Map<number, number | null>;
+	};
 	const payloads = new Set(type.getAliasTypeArguments());
-	const path: { type: Type; edges: Set<number> }[] = [];
-	const visited = new Set<number>();
-	for (;;) {
+	const nodes: Step[] = [{ type, args: [], edges: new Map() }];
+	let expands = false;
+	// Each branch has its own parameter mapping. The same declaration
+	// can occur in sibling branches with different concrete payloads.
+	for (const node of nodes) {
+		const type = node.type;
 		const alias = type.getAliasSymbol();
-		if (!alias || visited.has(alias.id) || !type.isTypeReference()) return;
-		visited.add(alias.id);
+		if (!alias || !type.isTypeReference()) return;
 		const base = checker.getDeclaredTypeOfSymbol(alias);
 		if (
 			!base.isTypeReference() ||
@@ -161,7 +172,7 @@ export function expandingArrayEdge(type: Type, checker: Checker) {
 		)
 			return;
 		const params = base.getAliasTypeArguments();
-		if (params.length !== args.length) return;
+		if (params.length !== type.getAliasTypeArguments().length) return;
 		function parameter(t: Type) {
 			const seen = new Set<number>();
 			const original = t;
@@ -179,23 +190,16 @@ export function expandingArrayEdge(type: Type, checker: Checker) {
 				t = checker.getTypeArguments(t)[0]!;
 			}
 			t = wrappedInput(t, checker) ?? t;
-			const arg = args[params.findIndex(p => p.id === t.id)];
-			if (arg)
-				return {
-					index: arg.index,
-					grows: arg.grows || original.id !== t.id,
-				};
+			const index = params.findIndex(p => p.id === t.id);
+			if (index >= 0) return { index, grows: original.id !== t.id };
 		}
-		// Keep payloads and wrappers from each step for escape analysis.
-		let next: { type: Type; args: typeof args } | undefined;
-		const edges = new Set<number>();
 		for (const [i, element] of checker.getTypeArguments(base).entries()) {
 			for (const member of parts(element)) {
 				if (member.flags & TypeFlags.Primitive || parameter(member))
 					continue;
 				const target = member.getAliasSymbol();
-				if (next || !target || !member.isTypeReference()) return;
-				const mapped: typeof args = [];
+				if (!target || !member.isTypeReference()) return;
+				const mapped: Dependency[] = [];
 				for (const argument of member.getAliasTypeArguments()) {
 					const arg = parameter(argument);
 					if (!arg) return;
@@ -203,39 +207,71 @@ export function expandingArrayEdge(type: Type, checker: Checker) {
 				}
 				if (!mapped.length) return;
 				const actual = checker.getTypeArguments(type)[i]!;
+				// The same union can contain both A<T> and A<T[]>.
+				// Match unchanged arguments by identity before widening.
+				const inputs = type.getAliasTypeArguments();
 				const matches = parts(actual).filter(
 					part =>
 						part.getAliasSymbol()?.id === target.id &&
-						!type
-							.getAliasTypeArguments()
-							.some(arg =>
-								parts(arg).some(input => input.id === part.id)
-							)
+						mapped.every(
+							({ index, grows }, i) =>
+								(part.getAliasTypeArguments()[i]?.id !==
+									inputs[index]!.id) ===
+								grows
+						) &&
+						!inputs.some(arg =>
+							parts(arg).some(input => input.id === part.id)
+						)
 				);
 				if (!matches.length) return;
-				if (target.id === root.id) {
-					if (!growing(mapped)) return;
-				} else {
-					if (edges.size || matches.length !== 1) return;
-					next = { type: matches[0]!, args: mapped };
+				// Compose dependencies back to the nearest occurrence on
+				// this path. Only a wrapper on a dependency cycle grows.
+				let ancestor: Step | undefined = node;
+				let links = mapped;
+				while (
+					ancestor &&
+					ancestor.type.getAliasSymbol()?.id !== target.id
+				) {
+					if (!ancestor.parent) {
+						ancestor = undefined;
+						break;
+					}
+					const args = ancestor.args;
+					links = links.map(link => {
+						const prev = args[link.index]!;
+						return {
+							index: prev.index,
+							grows: link.grows || prev.grows,
+						};
+					});
+					ancestor = ancestor.parent;
 				}
+				const repeats = ancestor && growing(links);
 				for (const match of matches) {
-					edges.add(match.id);
+					if (node.edges.has(match.id)) continue;
+					if (repeats) {
+						expands = true;
+						node.edges.set(match.id, null);
+					} else if (!ancestor) {
+						node.edges.set(match.id, nodes.length);
+						nodes.push({
+							type: match,
+							parent: node,
+							args: mapped,
+							edges: new Map(),
+						});
+					}
 					for (const arg of match.getAliasTypeArguments())
 						payloads.add(arg);
 				}
 			}
 		}
-		if (!edges.size) return;
 		for (const element of checker.getTypeArguments(type))
 			for (const part of parts(element))
-				if (!edges.has(part.id)) payloads.add(part);
-		path.push({ type, edges });
-		if (!next) return { path, payloads };
-		type = next.type;
-		args = next.args;
+				if (!node.edges.has(part.id)) payloads.add(part);
 	}
-	function growing(mapped: typeof args) {
+	if (expands) return { nodes, payloads };
+	function growing(mapped: Dependency[]) {
 		for (const [start, arg] of mapped.entries()) {
 			if (!arg.grows) continue;
 			const seen = new Set<number>();
@@ -4594,7 +4630,11 @@ export function typedFields(
 	// Follow a deferred client loader through the router's identity-preserving
 	// Await resolution. Never change the loader keys or the component props.
 	// Only the arguments at the component's direct calls are private.
-	function onlyUses(key: Identifier, test: (id: Identifier) => boolean) {
+	function onlyUses(
+		key: Identifier,
+		test: (id: Identifier) => boolean,
+		scope: Node = key.getSourceFile()
+	) {
 		let count = 0,
 			valid = true;
 		function scan(n: Node) {
@@ -4613,7 +4653,7 @@ export function typedFields(
 			}
 			n.forEachChild(scan);
 		}
-		scan(key.getSourceFile());
+		scan(scope);
 		return valid && count > 0;
 	}
 	function routerBinding(id: Identifier, api: string) {
@@ -7752,14 +7792,13 @@ export function typedFields(
 			})
 		)
 			return false;
-		let budget = 16;
+		// Every edge is checked against the same projected keys. Reuse
+		// call sites reached through multiple paths or recursive calls,
+		// but inspect every other use before accepting a closed projection.
+		const pending = new Set<Node>([value]);
 		function pass(arg: Node): boolean {
 			const call = arg.parent;
-			if (
-				--budget < 0 ||
-				!isCallExpression(call) ||
-				call.arguments.some(isSpreadElement)
-			)
+			if (!isCallExpression(call) || call.arguments.some(isSpreadElement))
 				return false;
 			const fn = checker
 				.getResolvedSignature(call)
@@ -7845,34 +7884,36 @@ export function typedFields(
 			const parameter =
 				fn.parameters[call.arguments.findIndex(a => a === arg)];
 			if (!parameter || !isIdentifier(parameter.name)) return false;
-			return onlyUses(parameter.name, id => {
-				const use = id.parent;
-				if (
-					isPropertyAccessExpression(use) &&
-					use.expression === id &&
-					keys.some(k => k.name === use.name.text)
-				)
-					return !(
-						isCallExpression(use.parent) &&
-						use.parent.expression === use
-					);
-				if (
-					isReturnStatement(use) &&
-					use.expression === id &&
-					use.parent === fn.body
-				)
-					return pass(call);
-				if (
-					isReturnStatement(use) &&
-					use.expression === id &&
-					use.parent.kind === SyntaxKind.IfStatement &&
-					use.parent.parent === fn.body
-				)
-					return pass(call);
-				return isCallExpression(use) && pass(id);
-			});
+			return onlyUses(
+				parameter.name,
+				id => {
+					const use = id.parent;
+					if (
+						isPropertyAccessExpression(use) &&
+						use.expression === id &&
+						keys.some(k => k.name === use.name.text)
+					)
+						return !(
+							isCallExpression(use.parent) &&
+							use.parent.expression === use
+						);
+					if (
+						isReturnStatement(use) &&
+						use.expression === id &&
+						(use.parent === fn.body ||
+							(use.parent.kind === SyntaxKind.IfStatement &&
+								use.parent.parent === fn.body))
+					)
+						pending.add(call);
+					else if (isCallExpression(use)) pending.add(id);
+					else return false;
+					return true;
+				},
+				fn
+			);
 		}
-		return pass(value);
+		for (const arg of pending) if (!pass(arg)) return false;
+		return true;
 	}
 	const projectedArgs = new Map<Expression, Type>();
 	// In [...rows.map(...), ...other.map(...)] a structurally wider

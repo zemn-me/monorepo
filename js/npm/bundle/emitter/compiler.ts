@@ -1390,30 +1390,35 @@ function typePrinter(
 			path.add(type.id);
 			wrappers.push(shape.readonly ? '!ReadonlyArray<' : '!Array<');
 			if (!shape.element) break;
-			const cycle = expandingArrayEdge(type, checker)?.path;
-			if (cycle) {
-				// Closure typedefs cannot bind a template. Render every distinct
-				// alias in order, widening only the edge back to the first.
-				let tail = shape.readonly ? '!ReadonlyArray<?>' : '!Array<?>';
-				const rows = cycle.map(() => {
-					layout = layout?.element();
-					return layout;
-				});
-				for (let i = cycle.length - 1; i >= 0; i--) {
-					const { type: container, edges } = cycle[i]!;
-					const current = arrayShape(container)!;
+			const nodes = expandingArrayEdge(type, checker)?.nodes;
+			if (nodes) {
+				// Compute field layouts from the root, then print children
+				// before their parents. Only growing back edges need a wildcard.
+				const rows = new Map([[nodes[0]!, layout?.element()]]);
+				for (const node of nodes)
+					for (const child of node.edges.values())
+						if (child !== null)
+							rows.set(nodes[child]!, rows.get(node)?.element());
+				const rendered: string[] = [];
+				for (let i = nodes.length - 1; i >= 0; i--) {
+					const node = nodes[i]!;
+					const current = arrayShape(node.type)!;
 					const element = current.element!;
 					const parts = element.isUnionType()
 						? element.getTypes()
 						: [element];
 					value = union(
-						parts.map(part =>
-							edges.has(part.id)
-								? tail
-								: print(part, templates, rows[i])
-						)
+						parts.map(part => {
+							const child = node.edges.get(part.id);
+							if (child === undefined)
+								return print(part, templates, rows.get(node));
+							if (child !== null) return rendered[child]!;
+							return arrayShape(part)!.readonly
+								? '!ReadonlyArray<?>'
+								: '!Array<?>';
+						})
 					);
-					tail =
+					rendered[i] =
 						(current.readonly ? '!ReadonlyArray<' : '!Array<') +
 						value +
 						'>';
@@ -2737,8 +2742,33 @@ function typePrinter(
 		const symbol = checker.getSymbolAtLocation(expr);
 		return !symbol || !specialized.has(symbol.id);
 	}
+	// Closure uses one iterator element for all positions. Put
+	// IArrayLike<E> first so numeric indexing remains exact, then
+	// require the full readonly array surface with an opaque iterator.
+	// values() checks the element type at calls without making it
+	// invariant. pop() excludes readonly inputs for mutable patterns.
+	const patterns = new Map<boolean, string>();
+	function patternType(type: string, readonly: boolean) {
+		let id = patterns.get(readonly);
+		if (!id) {
+			id = alias();
+			patterns.set(readonly, id);
+			const fields: [string, string][] = [
+				['values', 'function(): !Iterator<E>'],
+			];
+			if (!readonly) fields.push(['pop', 'function(): (E|undefined)']);
+			record(
+				id,
+				['E'],
+				fields,
+				'@extends {IArrayLike<E>} @extends {ReadonlyArray<?>} '
+			);
+		}
+		return type.replace(/^!(?:Readonly)?Array</, '!' + id + '<');
+	}
 	return {
 		print,
+		patternType,
 		narrowedTemplate,
 		enter,
 		needsInstance,
@@ -3477,6 +3507,7 @@ function annotate(
 ) {
 	const {
 		print,
+		patternType,
 		narrowedTemplate,
 		enter,
 		specialize,
@@ -3556,8 +3587,10 @@ function annotate(
 		if (valueRead(id) || isCallExpression(p)) return true;
 		if (isElementAccessExpression(p)) return p.expression === id;
 		if (!isPropertyAccessExpression(p) || p.expression !== id) return false;
-		// A JSX tag such as <parts.Header/> cannot contain a cast.
-		let access = p;
+		return canWrapAccess(p);
+	}
+	// A JSX tag such as <parts.Header/> cannot contain a cast.
+	function canWrapAccess(access: Node) {
 		while (isPropertyAccessExpression(access.parent))
 			access = access.parent;
 		return (
@@ -3568,10 +3601,11 @@ function annotate(
 	}
 	// Closure supplies the same element union to every position. In a
 	// nested pattern this can demand an iterator on an unrelated scalar.
-	// Give each bound name its own type and keep the iterator view local
-	// to this initializer. No parameter or producer loses its array type.
+	// Local declarations can type each bound name while keeping the view
+	// local to the initializer. Parameters need a separate input type.
 	const annotated = new Set<Node>();
-	function unpack(pattern: Node, input: Node, templates: readonly string[]) {
+	const parameters = new Set<Node>();
+	function nestedBindings(pattern: Node) {
 		if (!isArrayBindingPattern(pattern)) return;
 		const bindings = [];
 		const arrays = [pattern];
@@ -3599,7 +3633,12 @@ function annotate(
 					mixed = true;
 			}
 		}
-		if (!mixed) return;
+		if (mixed) return bindings;
+	}
+	function unpack(pattern: Node, input: Node, templates: readonly string[]) {
+		const bindings = nestedBindings(pattern);
+		if (!bindings) return;
+
 		// TypeScript strips parentheses around erasable assertions. Place
 		// the Closure cast directly around the surviving expression.
 		while (
@@ -3635,8 +3674,72 @@ function annotate(
 		);
 		return local;
 	}
+	// An in-check narrows the receiver in TS, but Closure can still
+	// see members that do not declare the checked property. Recover a
+	// concrete surviving union member, without inventing a structural field.
+	const guardedReceivers = new Set<number>();
+	const typedReads = new Set<Node>();
+	function guarded(receiver: Node, input: Type, key?: string) {
+		if (
+			!guardedReceivers.size ||
+			typedReads.has(receiver) ||
+			!input.isObjectType() ||
+			!(isIdentifier(receiver) || isPropertyAccessExpression(receiver))
+		)
+			return false;
+		const symbol = checker.getSymbolAtLocation(receiver);
+		if (
+			!symbol ||
+			!guardedReceivers.has(symbol.id) ||
+			(key !== undefined && !checker.getPropertyOfType(input, key))
+		)
+			return false;
+		const declared = checker.getTypeOfSymbol(symbol);
+		if (!declared.isUnionType()) return false;
+		const parts = declared.getTypes();
+		return (
+			parts.some(t => t.id === input.id) &&
+			parts.some(
+				t =>
+					!(t.flags & TypeFlags.Nullable) &&
+					(key === undefined
+						? t.id !== input.id
+						: !checker.getPropertyOfType(t, key))
+			)
+		);
+	}
+	function castGuard(
+		receiver: Node,
+		input: Type,
+		access: Node,
+		templates: readonly string[]
+	) {
+		const start = receiver.getStart(source);
+		if (
+			!edits.some(
+				([a, b]) =>
+					(a <= start && start < b) ||
+					(a < access.end && receiver.end < b)
+			) &&
+			canCast(access, true)
+		) {
+			const view = print(input, templates, records?.fields(receiver));
+			if (view !== '?')
+				edits.push(
+					[start, start, '(/** @type {' + view + '} */ ('],
+					[receiver.end, receiver.end, '))']
+				);
+		}
+	}
 	let enclosing: readonly string[] = [];
 	function visit(statement: Node): void {
+		if (
+			isBinaryExpression(statement) &&
+			statement.operatorToken.kind === SyntaxKind.InKeyword
+		) {
+			const symbol = checker.getSymbolAtLocation(statement.right);
+			if (symbol) guardedReceivers.add(symbol.id);
+		}
 		let templates = enclosing;
 		let projections: Map<string, string> | undefined;
 		let params: readonly Type[] | undefined;
@@ -3810,6 +3913,21 @@ function annotate(
 					row
 				);
 				if (
+					!templates.length &&
+					!parameter.dotDotDotToken &&
+					sourceType.isTupleType() &&
+					isArrayBindingPattern(parameter.name)
+				) {
+					const bindings = nestedBindings(parameter.name);
+					if (bindings) {
+						type = patternType(
+							type,
+							sourceType.getTarget().readonly
+						);
+						for (const entry of bindings) parameters.add(entry);
+					}
+				}
+				if (
 					type.startsWith('function(') &&
 					isIdentifier(parameter.name)
 				) {
@@ -3908,6 +4026,21 @@ function annotate(
 			statement.forEachChild(visit);
 			enclosing = previous;
 		}
+		// Preserve a narrowed value copied to a local before a callback
+		// captures it. Closure otherwise infers the original union.
+		if (
+			guardedReceivers.size &&
+			isVariableDeclaration(statement) &&
+			isIdentifier(statement.name) &&
+			statement.initializer &&
+			(isIdentifier(statement.initializer) ||
+				isPropertyAccessExpression(statement.initializer))
+		) {
+			const source = statement.initializer;
+			const input = checker.getTypeAtLocation(source);
+			if (guarded(source, input))
+				castGuard(source, input, source, templates);
+		}
 		if (local) edits.push(...local);
 		// Closure infers one union for every position in a destructuring
 		// pattern. Keep the actual pattern and iterator semantics intact,
@@ -3921,10 +4054,11 @@ function annotate(
 		) {
 			const tuple = checker.getTypeAtLocation(statement.parent);
 			if (
-				tuple.isTupleType() &&
-				checker
-					.getIndexTypeOfType(tuple, IndexKind.Number)
-					?.isUnionType()
+				parameters.has(statement) ||
+				(tuple.isTupleType() &&
+					checker
+						.getIndexTypeOfType(tuple, IndexKind.Number)
+						?.isUnionType())
 			) {
 				const symbol = checker.getSymbolAtLocation(statement.name);
 				if (symbol) {
@@ -3957,6 +4091,7 @@ function annotate(
 					// For an entirely nullish position, first widen the inferred
 					// element union to the top type, then restore the exact type.
 					const nullish = nullishOnly(read);
+					typedReads.add(statement);
 					edits.push(
 						[
 							start,
@@ -3978,12 +4113,15 @@ function annotate(
 			isPropertyAccessExpression(statement) &&
 			isIdentifier(statement.name) &&
 			!(statement.expression.flags & NodeFlags.OptionalChain) &&
-			statement.expression.kind !== SyntaxKind.SuperKeyword
+			statement.expression.kind !== SyntaxKind.SuperKeyword &&
+			canWrapAccess(statement)
 		) {
 			const receiver = statement.expression;
 			const input = checker.getTypeAtLocation(receiver);
 			const members = input.isUnionType() ? input.getTypes() : [input];
-			if (
+			if (guarded(receiver, input, statement.name.text)) {
+				castGuard(receiver, input, statement, templates);
+			} else if (
 				members.some(
 					t =>
 						t.isObjectType() &&
@@ -4018,6 +4156,7 @@ function annotate(
 							')'
 						: view;
 
+					typedReads.add(statement);
 					edits.push(
 						[start, start, '(/** @type {' + cast + '} */ ('],
 						[receiver.end, receiver.end, '))']

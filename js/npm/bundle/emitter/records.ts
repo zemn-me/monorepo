@@ -122,9 +122,9 @@ function recordArgument(type: Type, checker: Checker) {
 		: type.getAliasTypeArguments();
 	return args.length === 1 ? args[0] : undefined;
 }
-// Each record has one successor and can only pass its payload unchanged
-// or add one array or fixed row. Verify the edge before substitution.
-function recordStep(type: Type, checker: Checker) {
+// Each branch must pass the payload unchanged or add one array or fixed
+// row. Prove this on the declaration before substituting concrete inputs.
+function recordBranches(type: Type, checker: Checker) {
 	if (!type.isObjectType()) return;
 	const target = type.isTypeReference() ? type.getTarget() : undefined;
 	if (
@@ -162,14 +162,10 @@ function recordStep(type: Type, checker: Checker) {
 		return wrappedInput(t, checker)?.id === param.id;
 	}
 	let index: Type | undefined;
-	let edge:
-		| {
-				name: string | undefined;
-				symbol: number;
-				grows: boolean;
-				member: number;
-		  }
-		| undefined;
+	const payload = recordArgument(type, checker);
+	if (!payload) return;
+	const inputs = payload.isUnionType() ? payload.getTypes() : [payload];
+	const edges: { next: Type; id: number; wrapper: Type | undefined }[] = [];
 	for (const field of shape.members) {
 		let name: string | undefined;
 		if (isPropertySignatureDeclaration(field) && isIdentifier(field.name))
@@ -187,68 +183,73 @@ function recordStep(type: Type, checker: Checker) {
 		} else return;
 		if (!field.type) return;
 		const value = checker.getTypeAtLocation(field.type);
-		for (const member of value.isUnionType() ? value.getTypes() : [value]) {
-			if (member.id === param.id || member.flags & TypeFlags.Primitive)
-				continue;
-			// A named property can repeat the index signature's exact edge.
-			if (edge?.member === member.id) continue;
-			if (edge || !member.isObjectType()) return;
-			const owner = recordSymbol(member);
+		const declared = (
+			value.isUnionType() ? value.getTypes() : [value]
+		).filter(t => t.id !== param.id && !(t.flags & TypeFlags.Primitive));
+		if (!declared.length) continue;
+		const values =
+			name === undefined
+				? index
+				: checker.getTypeOfPropertyOfType(type, name);
+		if (!values) return;
+		// The payload can itself be a record with the same alias. Match each
+		// remaining branch once, independently of union ordering.
+		const actual = (
+			values.isUnionType() ? values.getTypes() : [values]
+		).filter(
+			t => t.isObjectType() && !inputs.some(input => input.id === t.id)
+		);
+		if (actual.length !== declared.length) return;
+		for (const member of declared) {
+			if (!member.isObjectType()) return;
+			const id = recordSymbol(member)?.id;
 			const arg = recordArgument(member, checker);
-			if (!owner || !arg || (arg.id !== param.id && !wraps(arg))) return;
-			edge = {
-				name,
-				member: member.id,
-				symbol: owner.id,
-				grows: arg.id !== param.id,
-			};
+			if (id === undefined || !arg) return;
+			const grows = arg.id !== param.id;
+			if (grows && !wraps(arg)) return;
+			const match = actual.findIndex(
+				t =>
+					recordSymbol(t)?.id === id &&
+					(recordArgument(t, checker)?.id !== payload.id) === grows
+			);
+			if (match < 0) return;
+			const next = actual.splice(match, 1)[0]!;
+			const wrapper = recordArgument(next, checker);
+			if (!wrapper) return;
+			edges.push({ next, id, wrapper: grows ? wrapper : undefined });
 		}
 	}
-	if (!edge) return;
-	const values =
-		edge.name === undefined
-			? index
-			: checker.getTypeOfPropertyOfType(type, edge.name);
-	const payload = recordArgument(type, checker);
-	if (!values || !payload) return;
-	// A named property, like an index signature, can contain both the
-	// payload and the recursive record, even with the same alias.
-	const inputs = payload.isUnionType() ? payload.getTypes() : [payload];
-	const next = (values.isUnionType() ? values.getTypes() : [values]).find(
-		t =>
-			t.isObjectType() &&
-			recordSymbol(t)?.id === edge.symbol &&
-			!inputs.some(input => input.id === t.id)
-	);
-	if (next)
-		return { next, grows: edge.grows, id: symbol.id, nextId: edge.symbol };
+	return { id: symbol.id, payload, edges };
 }
 
-// Stop only on returning to the initial declaration after a growing step.
-// Plain cycles remain finite, and prefixes leading into a cycle are not
-// themselves recursive. Expose each record and every new payload wrapper.
+// Inspect each declaration once. Every reachable record has the same
+// field names on subsequent visits, but each growing edge can introduce
+// its own payload fields, including two branches to the same declaration.
 export function expandingRecord(type: Type, checker: Checker) {
-	let step = recordStep(type, checker);
-	if (!step) return;
-	const start = step.id;
-	const first = recordArgument(type, checker);
-	if (!first) return;
+	const root = recordBranches(type, checker);
+	if (!root?.edges.length) return;
 	const records = [type],
-		payloads = [first];
-	const seen = new Set<number>([start]);
-	while (step) {
-		const { next, grows, nextId } = step;
-		if (grows) {
-			const arg = recordArgument(next, checker);
-			if (!arg) return;
-			payloads.push(arg);
+		payloads = [root.payload];
+	const graph = new Map([[root.id, root.edges]]);
+	const grown = new Set<number>();
+	for (const edges of graph.values()) {
+		for (const { id, next, wrapper } of edges) {
+			if (wrapper) {
+				grown.add(id);
+				payloads.push(wrapper);
+			}
+			if (graph.has(id)) continue;
+			const child = recordBranches(next, checker);
+			if (!child) return;
+			graph.set(id, child.edges);
+			records.push(next);
 		}
-		if (nextId === start)
-			return payloads.length > 1 ? { records, payloads } : undefined;
-		if (seen.has(nextId)) return;
-		seen.add(nextId);
-		records.push(next);
-		step = recordStep(next, checker);
+	}
+	// Only a path that returns to the root after adding a wrapper proves
+	// unbounded growth. A stable cycle with a growing exit remains finite.
+	for (const id of grown) {
+		if (id === root.id) return { records, payloads };
+		for (const edge of graph.get(id)!) grown.add(edge.id);
 	}
 }
 
