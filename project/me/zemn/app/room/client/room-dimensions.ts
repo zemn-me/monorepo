@@ -16,6 +16,27 @@ export const shell = {
 	east: -3,
 	ceiling: 2.77,
 };
+// Intersect the reflected ray with the study walls before looking it up in
+// the fixed cubemap. The capture stores radiance as seen from its own centre.
+export const studyReflectionGLSL = `
+#ifndef STUDY_REFLECTION_RAY
+#define STUDY_REFLECTION_RAY
+float studyWallDistance(vec3 point,vec3 ray) {
+	const vec3 lo=vec3(${shell.east.toFixed(3)},0.,${shell.south});
+	const vec3 hi=vec3(${shell.west.toFixed(3)},${shell.ceiling},${shell.north});
+	if(any(lessThan(point,lo-0.001)) || any(greaterThan(point,hi+0.001))) return -1.;
+	vec3 wall=mix(lo,hi,step(vec3(0.),ray));
+	vec3 travel=abs(wall-point)/max(abs(ray),vec3(0.00001));
+	return min(travel.x,min(travel.y,travel.z));
+}
+vec3 studyReflectionRay(vec3 point,vec3 ray) {
+	float distance=studyWallDistance(point,ray);
+	if(distance<0.) return ray;
+	return normalize(point+ray*distance-vec3(${reflectionCentre.x},${reflectionCentre.y},${reflectionCentre.z}));
+}
+#endif
+`;
+
 // Clear bore behind the mantel, aligned with the chimney pot.
 export const flue = { x: chimneyBreast.x, z: shell.north - 0.24, halfWidth: 0.14, halfDepth: 0.05 };
 // In fig. 4.98b the four-light front surround scales to about 2.35 m.

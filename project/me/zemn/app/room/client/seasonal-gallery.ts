@@ -7,9 +7,11 @@ import { hangFromRail, railBottom } from './picture-rail.js';
 import { shell } from './room-dimensions.js';
 import type { SceneWorkshop } from './scene-workshop.js';
 
+export function gallerySubjects(): (typeof seasonalHeroes)[keyof typeof seasonalHeroes][] { return [...new Set(Object.values(seasonalHeroes))]; }
+
 export async function loadGalleryPrints(loader: T.TextureLoader) {
 	return Promise.all(
-		[...new Set(Object.values(seasonalHeroes))].map(async hero => ({
+		gallerySubjects().map(async hero => ({
 			caption: hero.caption,
 			date: hero.date,
 			texture: await loader.loadAsync(hero.poster.src),

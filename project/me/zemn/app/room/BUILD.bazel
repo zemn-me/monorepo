@@ -5,6 +5,7 @@ load("//md:rules.bzl", "md_files")
 load("//ts:rules.bzl", "ts_project")
 load("//ts/remix:public_assets.bzl", "hashed_public_assets")
 
+# gazelle:resolve typescript ./lighting/assets.js //project/me/zemn/app/room/lighting
 # gazelle:resolve typescript ./assets.js //project/me/zemn/app/room:asset_urls
 
 SURFACES = [
@@ -183,6 +184,7 @@ ts_project(
         "//:node_modules/react-router",
         "//project/me/zemn/app/availability",
         "//project/me/zemn/app/room/client",
+        "//project/me/zemn/app/room/lighting",
         "//project/me/zemn/bio",
         "//project/me/zemn/components/Glade",
         "//project/me/zemn/components/TimeEye",

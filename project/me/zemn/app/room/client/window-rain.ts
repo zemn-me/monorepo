@@ -1,3 +1,4 @@
+import { studyReflectionGLSL } from './room-dimensions.js';
 import { rainExposure, type Wind } from './wind.js';
 import { quarryRows, quarryColumns, type buildSashWindow } from './sash-window.js';
 import type { Climate } from './weather.js';
@@ -49,7 +50,7 @@ export function createWindowRain(
 		probeNormal: { value: probeNormal },
 		probeAlong: { value: along.clone() },
 	};
-	const optics = `
+	const optics = studyReflectionGLSL + `
     uniform samplerCube outside;
     uniform sampler2D inside;uniform vec3 reflectionOrigin;uniform vec3 inward;uniform vec3 along;
     uniform vec3 probeNormal;uniform vec3 probeAlong;
@@ -57,7 +58,8 @@ export function createWindowRain(
     vec3 transmitted(vec3 ray){return textureCube(outside,ray).rgb;}
     vec3 reflected(vec3 ray){
       // Project onto the same 100-degree perspective field as the room probe.
-      vec3 hit=world+ray*3.5/max(.1,dot(ray,probeNormal))-reflectionOrigin;
+      float travel=studyWallDistance(world,ray);
+      vec3 hit=world+ray*(travel>=0. ? travel : 3.5/max(.1,dot(ray,probeNormal)))-reflectionOrigin;
       vec2 uv=.5+vec2(-dot(hit,probeAlong)*.75,hit.y)/max(.1,dot(hit,probeNormal))*.41955;
       return texture2D(inside,clamp(uv,.002,.998)).rgb;
     }`;

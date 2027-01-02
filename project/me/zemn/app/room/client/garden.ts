@@ -5,6 +5,7 @@ import { coverHalfSpan, fieldworkHalfSpan } from '#root/project/me/zemn/app/room
 import { grazingHerd } from './grazing-herd.js';
 import { bankShelter, fieldSurvey, meadowGate, plantValley, stockGate, stockLaneSurvey, valleyHeight, woodlandShade } from './coly-landscape.js';
 import { seededRandom } from '#root/ts/math/random/seeded.js';
+import { solarGlare } from './solar-glare.js';
 import { captureReflectionFace } from './cube-reflection.js';
 import { branchWood } from './branch-wood.js';
 import { fruitShootLeaves, growEspalier, growFruitTree, orchardSpan } from './orchard-growth.js';
@@ -1186,6 +1187,8 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 		warm: { value: 0 },
 		beam: { value: 1 },
 	};
+	const glare=solarGlare(uniforms);
+	scene.add(glare.glare);
 	const sky = new T.Mesh(
 		new T.SphereGeometry(1, 40, 20),
 		new T.ShaderMaterial({
@@ -1200,6 +1203,20 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 		void main(){vec3 d=normalize(sight);float alt=max(d.y,0.);vec3 sky=mix(vec3(.61,.74,.84),vec3(.105,.32,.68),sqrt(alt));
 		float towardsSun=dot(normalize(d.xz+vec2(.0001)),normalize(solar.xz+vec2(.0001)))*.5+.5;
 		sky=mix(sky,sunColor,warm*exp(-5.*alt)*(.12+.8*towardsSun*towardsSun));float field=cloudField(d);
+		// Reserve display headroom around the solar disc on clear days.
+		// Keep the diffuse exposure of an overcast sky and the twilight colours.
+		// Rayleigh phase and the forward aerosol lobe vary across the whole
+		// vault. Optical depth along the view and sunlight paths increases at low elevations.
+		float cosine=clamp(dot(d,solar),-1.,1.);
+		float air=1./max(.10,solar.y+.035);
+		float viewAir=1./max(.12,alt+.07);
+		float hazePath=1.-exp(-.105*min(air,viewAir));
+		float forward=pow(max(0.,cosine),5.);
+		vec3 zenith=vec3(.052,.19,.54)*(.70+.30*cosine*cosine);
+		vec3 horizon=mix(vec3(.35,.56,.86),vec3(.96,.77,.54),hazePath*forward);
+		vec3 clear=mix(zenith,horizon,exp(-4.25*alt));
+		clear+=sunColor*pow(forward,3.)*(.045+.26*hazePath);
+		sky=mix(sky,clear,(1.-cloud)*day*(1.-warm));
 		float cover=cloudCover(field);
 		sky=mix(sky,mix(vec3(.32,.39,.46),vec3(.9,.89,.84),field),cover);
 		// Chord distance on the celestial sphere. Both apparent radii vary with observer distance.
@@ -1210,9 +1227,15 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 		// Forward scattering by aerosols has a narrow peak and a broader tail.
 		// The longer path towards the horizon and thin cloud broaden the aureole.
 		float haze=.55*(1.-smoothstep(.02,.45,solar.y))+.45*cloud;
-		float inner=angle/mix(.012,.021,haze), outer=angle/mix(.055,.095,haze);
+		float inner=angle/mix(.006,.015,haze), outer=angle/mix(.055,.095,haze);
 		float wing=1./(1.+outer*outer);
-		float aureole=2.8/(1.+inner*inner)+(.65+.3*haze)*wing*sqrt(wing);
+		float aureole=mix(.85,2.2,haze)/(1.+inner*inner)+(.34+.28*haze)*wing*sqrt(wing);
+		// A high radiance source has a short overexposed shoulder just outside
+		// the limb; keep its scale tied to the apparent solar radius.
+		float limbDistance=max(0.,angle/radius-1.);
+		float clearNoon=smoothstep(.09,.24,solar.y)*(1.-cloud);
+		aureole*=1.-.58*clearNoon;
+		aureole+=5.*(1.-smoothstep(.08,.58,limbDistance))*clearNoon;
 		float clearSky=1.-cover;
 		// The near sides of clouds scatter ambient and lunar light. Use the
 		// same patch of cloud that attenuates each star behind it.
@@ -1225,7 +1248,7 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 		float lunarDisc=1.-smoothstep(moonRadius-.5*pixel,moonRadius+.5*pixel,lunarAngle);
 		// At totality the subpixel edges can overlap in a wide-angle view.
 		float visibleDisc=solarVisibility>0. ? max(disc-lunarDisc,0.) : 0.;
-		light+=beam*sunColor*(12.*visibleDisc*(.42+.58*mu)*clearSky*clearSky+
+		light+=beam*sunColor*(36.*visibleDisc*(.42+.58*mu)*clearSky*clearSky+
 			aureole*clearSky*solarVisibility);
 		// During totality the faint outer corona remains beyond the lunar limb.
 		if(solarVisibility<1.) light+=beam*sunColor*.18*(1.-solarVisibility)*(1.-lunarDisc)*clearSky*exp(-max(0.,angle/radius-1.)*2.);
@@ -1291,6 +1314,7 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 	}
 	return {
 		target,
+		glare,
 		advanceTrain,
 		transition,
 		terrainHeight: groundHeight,
@@ -1347,6 +1371,7 @@ export function buildGarden(scene: T.Scene, treesBySpecies: GardenSpecimens, sur
 				.copy(sun.target.position)
 				.addScaledVector(direction, 14);
 			sun.intensity = 4 * uniforms.beam.value * uniforms.solarVisibility.value;
+			glare.update(uniforms.beam.value*uniforms.solarVisibility.value);
 			// The registered light needs a complete comparison texture even in
 			// darkness. Once allocated, its depth only matters under direct sun.
 			if (sun.intensity === 0 && gardenSun.shadow.map) {
