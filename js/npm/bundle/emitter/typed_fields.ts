@@ -4,6 +4,7 @@ import {
 	type Identifier,
 	isArrayBindingPattern,
 	isArrayLiteralExpression,
+	isArrayTypeNode,
 	isArrowFunction,
 	isAsExpression,
 	isBinaryExpression,
@@ -60,8 +61,10 @@ import {
 	isSpreadAssignment,
 	isSpreadElement,
 	isStringLiteral,
+	isTupleTypeNode,
 	isTypeAliasDeclaration,
 	isTypeLiteralNode,
+	isTypeOperatorNode,
 	isTypeReferenceNode,
 	isUnionTypeNode,
 	isVariableDeclaration,
@@ -116,6 +119,66 @@ export function classMember(node: Node) {
 		isSetAccessorDeclaration(node) ||
 		isParameterPropertyDeclaration(node, node.parent)
 	);
+}
+
+// Recognize only a direct tuple recurrence whose arguments are a permutation
+// of its parameters with at least one extra array layer. Each iteration
+// increases the total array depth. A permutation alone is a finite cycle.
+// Restrict every other member to the parameters too: protecting those inputs
+// must cover all reachable record fields, including at later instantiations.
+export function expandingTupleEdge(type: Type, checker: Checker) {
+	if (!type.isTupleType() || !type.getAliasTypeArguments().length) return;
+	const alias = type.getAliasSymbol();
+	const decl = alias?.declarations?.[0]?.resolve();
+	if (
+		!alias ||
+		!decl ||
+		!isTypeAliasDeclaration(decl) ||
+		!decl.typeParameters?.length
+	)
+		return;
+	const tuple =
+		isTypeOperatorNode(decl.type) &&
+		decl.type.operator === SyntaxKind.ReadonlyKeyword
+			? decl.type.type
+			: decl.type;
+	if (!isTupleTypeNode(tuple)) return;
+	const params = new Set(decl.typeParameters.map(t => t.name.text));
+	function parameter(node: Node) {
+		while (isArrayTypeNode(node)) node = node.elementType;
+		if (
+			isTypeReferenceNode(node) &&
+			!node.typeArguments &&
+			isIdentifier(node.typeName)
+		)
+			return node.typeName.text;
+	}
+	let edge: Type | undefined;
+	for (const [i, member] of tuple.elements.entries()) {
+		const name = parameter(member);
+		if (name && params.has(name)) continue;
+		if (
+			edge ||
+			!isTypeReferenceNode(member) ||
+			checker.getSymbolAtLocation(member.typeName)?.id !== alias.id ||
+			!member.typeArguments?.some(isArrayTypeNode)
+		)
+			return;
+		const remaining = new Set(params);
+		for (const arg of member.typeArguments) {
+			const key = parameter(arg);
+			if (!key || !remaining.delete(key)) return;
+		}
+		if (remaining.size) return;
+		edge = checker.getTypeArguments(type)[i];
+		if (
+			!edge ||
+			edge.id === type.id ||
+			edge.getAliasSymbol()?.id !== alias.id
+		)
+			return;
+	}
+	return edge;
 }
 
 // Attach inferred object literals to the same property identity as their
@@ -4057,6 +4120,12 @@ export function typedFields(
 		while (deep) {
 			if (seen.has(type)) return;
 			seen.add(type);
+			if (expandingTupleEdge(type, checker)) {
+				for (const arg of type.getAliasTypeArguments())
+					protect(arg, true);
+				return;
+			}
+
 			// Walk deep singleton array and tuple aliases without one JS
 			// stack frame per layer. Preserve the ordinary traversal for
 			// generic aliases, which can instantiate fresh types recursively.

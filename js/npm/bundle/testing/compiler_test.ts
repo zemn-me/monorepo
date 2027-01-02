@@ -13169,6 +13169,114 @@ test('finite generic tuple recursion retains its terminal element', async () => 
 		)
 	);
 });
+test('expanding tuple aliases widen only the recursive edge in both modes', async () => {
+	const file = join(dir, 'growing.ts');
+	writeFileSync(
+		file,
+		`
+		type Grow<T>=[T,Grow<T[]>];
+		type Deep<T>=readonly [T,Deep<T[]>];
+		type Entry={publicField:string};
+		type Flip<A,B>=[A,Flip<B,A>];
+		type Steps<T extends unknown[]>=[T['length'] extends 4 ? string : Steps<[...T,0]>];
+		type Same<T>=readonly [T,Same<T>];
+		export function mutable(input:Grow<number>){return input}
+		export function immutable(input:Deep<string>){return input}
+		export function value(input:Grow<Entry>){return input[0].publicField}
+		export function finite(input:Steps<[]>){return input}
+		export function alternating(input:Flip<number,string>){return input}
+		export function same(input:Same<number>){return input}
+	`
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/growing.js'), 'utf8');
+		assert.ok(js.includes('@return {!Array<(number|!Array<?>)>}'));
+		assert.ok(
+			js.includes('@return {!ReadonlyArray<(string|!ReadonlyArray<?>)>}')
+		);
+		assert.ok(
+			js.includes(
+				'@param {!Array<({publicField: string}|!Array<?>)>} input'
+			)
+		);
+		assert.ok(js.includes('[0].publicField'));
+		assert.ok(
+			js.includes(
+				'@return {' +
+					'!Array<'.repeat(5) +
+					'string' +
+					'>'.repeat(5) +
+					'}'
+			)
+		);
+		assert.ok(js.includes('!Array<(number|!Array<(string|__ccType$'));
+		assert.ok(js.includes('!ReadonlyArray<(number|__ccType$'));
+	}
+});
+test('expanding tuple accesses retain their receiver and evaluate it once', async () => {
+	const file = join(dir, 'positions.ts');
+	writeFileSync(
+		file,
+		`
+		type Grow<T> = [T,Grow<T[]>]
+		type Pair<A,B> = readonly [A,Pair<B[],A>]
+		export function invoke(next:()=>Grow<()=>boolean>){return next()[0]()}
+		export function increment(next:()=>Grow<number>){
+			const old=next()[0]++
+			next()[0]+=2
+			return old
+		}
+		export function rotate(row:Pair<number,{secretName:string}>){return row[1][0][0].secretName}
+		export function quoted(row:Grow<string>){return row['0']}
+        export function read(row?:Grow<string>){return row?.[0].toUpperCase()}
+	`
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/positions.js'), 'utf8');
+		assert.ok(js.includes('@type {!Array<number>}'));
+		assert.ok(js.includes('@type {!Array<function(): boolean>}'));
+		assert.ok(
+			js.includes('@type {!ReadonlyArray<!Array<{secretName: string}>>}')
+		);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		let calls = 0;
+		const receiver = [
+			function (this: unknown) {
+				return this === receiver;
+			},
+			[],
+		];
+		assert.equal(
+			mod.invoke(() => {
+				calls++;
+				return receiver;
+			}),
+			true
+		);
+		const row = [4, []];
+		assert.equal(
+			mod.increment(() => {
+				calls++;
+				return row;
+			}),
+			4
+		);
+		assert.equal(calls, 3);
+		assert.equal(row[0], 7);
+		assert.equal(mod.rotate([1, [[{ secretName: 'ok' }], []]]), 'ok');
+		assert.equal(mod.read(undefined), undefined);
+		assert.equal(mod.read(['ok', []]), 'OK');
+		assert.match(
+			js,
+			/@type \{!IObject<string, string>\}[^\n]*\[['"]0['"]\]/
+		);
+		assert.equal(mod.quoted(['ok', []]), 'ok');
+	}
+});
 test('indexed method results share the exact projection with other records', async () => {
 	const js = await emit(`
 	type Copy<T> = T extends {payload:infer V} ? V : T
@@ -13226,13 +13334,16 @@ test('keyed record methods share a value projection and retain selected call typ
 						).definitions
 					).join('\n')
 				: '');
-		assert.match(js, /<\{a: string, b: number\}, \(string\|number\)>\} x/);
-		assert.match(js, /<\{valid: boolean\}, boolean>\} y/);
+		assert.match(
+			js,
+			/<\{a: string, b: number\}, \(string\|number\), \?>\} x/
+		);
+		assert.match(js, /<\{valid: boolean\}, boolean, boolean>\} y/);
 		assert.match(
 			js,
 			/@type \{function\([^)]+\): __ccMember\$0\} \*\/ this.get/
 		);
-		assert.match(js, /function\(__ccMember\$0\): __ccMember\$0/);
+		assert.match(js, /function\(__ccMember\$0Input\): __ccMember\$0/);
 		assert.match(js, /@type \{function\(string\): number\} \*\/ \(x.get\)/);
 		assert.match(
 			js,
@@ -13240,6 +13351,43 @@ test('keyed record methods share a value projection and retain selected call typ
 		);
 		assert.doesNotMatch(js, /\{\?\}|<\?>/);
 	}
+});
+
+test('intersection aliases retain keyed projections shared across methods', async () => {
+	const file = join(dir, 'intersection_keyed.ts');
+	writeFileSync(
+		file,
+		`
+ interface Store<T>{
+   get<K extends keyof T>(key:K):T[K];
+   set<K extends keyof T>(key:K,value:T[K]):this;
+   update<K extends keyof T>(key:K,fn?:(v:T[K]|undefined)=>T[K]):this;
+ }
+ type Both<T>=Store<T>&Readonly<T>;
+ export function mixed(s:Both<{name:string,count:number}>) {
+ s.update?.('count', n=>(n??0)+1)
+ const update=s.update
+ return update('name',x=>(x??'').trim()).get('name')
+}
+export function read(x:Both<{version?:string}>, y:Both<{count:number}>){return x.get('version')??y.get('count')}
+ `
+	);
+	await compile([file], config, dir, 'npm');
+	const js = readFileSync(join(dir, 'modules/intersection_keyed.js'), 'utf8');
+	assert.match(
+		js,
+		/<\{version: \(undefined\|string\)\}, \(undefined\|string\), \(undefined\|string\)>\} x/
+	);
+	assert.match(js, /<\{count: number\}, number, number>\} y/);
+	assert.match(
+		js,
+		/<\{name: string, count: number\}, \(string\|number\), \?>\} s/
+	);
+	assert.match(
+		js,
+		/function\(\(undefined\|__ccMember\$0Input\)\): __ccMember\$0/
+	);
+	assert.match(js, /return \/\*\* @type \{function\(string\): string\}/);
 });
 
 test('a fixed element key stays distinct from a method-local key', async () => {
