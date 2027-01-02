@@ -12064,3 +12064,42 @@ test('Closure types distinguish optional callback arguments from required undefi
 	assert.match(js, /function\(string,[^\n]*=\): number/);
 	assert.match(js, /function\(string,[^=\n]*\): number/);
 });
+
+test('Closure types retain generic callbacks as independently instantiated signatures', async () => {
+	const js = await emit(`
+	export function apply(fn:<T>(x:T)=>T){return [fn(3),fn('s')] as const}
+	`);
+	const id = /@param \{typeof (__ccType\$\d+\$\d+)\} fn/.exec(js)?.[1];
+	assert.ok(id, js);
+	assert.ok(
+		js.includes(
+			'@template T @param {T} arg0 @return {T} */ function ' + id
+		),
+		js
+	);
+});
+
+test('Closure types break recursive callback cycles without losing independent generic callbacks', async () => {
+	const js = await emit(`
+	type Leaf = <R>(read:(x:number)=>R)=>R;
+	type Tree = <R>(read:(leaf:Leaf,child:Tree|null)=>R)=>R;
+	export function visit(root:Tree|null){return root}
+	`);
+	assert.match(
+		js,
+		/@template R @param \{function\(number\): R\} arg0 @return \{R\}/
+	);
+	assert.match(
+		js,
+		/@typedef \{\((?:null\|)?function\(function\(typeof __ccType\$\d+\$\d+,__ccType\$/
+	);
+});
+
+test('Closure types in shared callbacks are independent of module-local class names', async () => {
+	const js = await emit(`
+	class Handle { constructor(public id:number){} }
+	export function visit(use:<R>(h:Handle, convert:(x:number)=>R)=>R){return use(new Handle(1),x=>x)}
+	`);
+	assert.match(js, /@template R @param \{\{id: number\}\} arg0/);
+	assert.doesNotMatch(js, /!Handle\b/);
+});

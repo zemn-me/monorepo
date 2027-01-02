@@ -102,6 +102,7 @@ function typePrinter(
 	const memo = new Map<string, string>();
 	const { shapes, ambient, structural } = registry;
 	let defining = false;
+	let detached = false;
 	let serial = 0;
 	function alias() {
 		let name: string;
@@ -179,7 +180,10 @@ function typePrinter(
 		if (type.flags & TypeFlags.NonPrimitive) return '!Object';
 		if (type.flags & (TypeFlags.AnyOrUnknown | TypeFlags.Never)) return '?';
 		const contextFree = !layout;
-		const key = type.id + '|' + templates.join(',');
+		const key =
+			type.id +
+			(defining || detached ? '|shared|' : '|') +
+			templates.join(',');
 		const cached = contextFree
 			? (memo.get(key) ??
 				(!templates.length ? ambient.get(type.id) : undefined))
@@ -455,6 +459,8 @@ function typePrinter(
 				declaration &&
 				isClassDeclaration(declaration) &&
 				declaration.parent === source &&
+				!defining &&
+				!detached &&
 				declaration.name &&
 				type.isTypeReference()
 			) {
@@ -497,39 +503,119 @@ function typePrinter(
 				return union(
 					signatures.map(sig => {
 						const parameters = sig.getParameters();
-						const params = parameters.map((p, i) => {
-							const parameter = checker.getTypeOfSymbol(p);
-							const row = layout?.argument(i);
-							if (
-								sig.hasRestParameter &&
-								i === parameters.length - 1
-							)
-								return rest(parameter, templates, row);
-							const t = nested(parameter, row);
-							const node = p.declarations?.[0]?.resolve();
-							const optional =
-								p.flags & SymbolFlags.Optional ||
-								(node &&
-									isParameterDeclaration(node) &&
-									(node.questionToken ||
-										(node.initializer &&
-											checker.isOptionalParameter(
-												node
-											))));
-							return optional ? t + '=' : t;
-						});
-						const receiver = sig.getThisParameter();
-						if (receiver)
-							params.unshift(
-								'this:' +
-									nested(
+						const names = calls.length
+							? sig.getTypeParameters().flatMap(t => {
+									const name = t.getSymbol()?.name;
+									const bound =
+										checker.getBaseConstraintOfType(t);
+									return name &&
+										(!bound ||
+											bound.flags &
+												TypeFlags.AnyOrUnknown)
+										? [name]
+										: [];
+								})
+							: [];
+						const render = (scope: readonly string[]) => {
+							const nested = (t: Type, row?: RecordLayout) =>
+								print(t, scope, row);
+
+							const params = parameters.map((p, i) => {
+								const parameter = checker.getTypeOfSymbol(p);
+								const row = layout?.argument(i);
+								if (
+									sig.hasRestParameter &&
+									i === parameters.length - 1
+								)
+									return rest(parameter, scope, row);
+								const t = nested(parameter, row);
+								const node = p.declarations?.[0]?.resolve();
+								const optional =
+									p.flags & SymbolFlags.Optional ||
+									(node &&
+										isParameterDeclaration(node) &&
+										(node.questionToken ||
+											(node.initializer &&
+												checker.isOptionalParameter(
+													node
+												))));
+								return optional ? t + '=' : t;
+							});
+							const receiver = sig.getThisParameter();
+							const self = receiver
+								? nested(
 										checker.getTypeOfSymbol(receiver)
 									).replace(/^!/, '')
+								: undefined;
+							const returns = nested(
+								checker.getReturnTypeOfSignature(sig),
+								layout?.result()
 							);
-						const returns = nested(
-							checker.getReturnTypeOfSignature(sig),
-							layout?.result()
-						);
+							return { params, returns, self };
+						};
+						// Closure's function type syntax has no place to bind a local
+						// template. A reference to a named signature retains the
+						// relationship between generic inputs and outputs.
+						if (names.length) {
+							// Rolldown can rename module-local classes. A shared
+							// declaration must carry their structural shape.
+							const previous = detached;
+							detached = true;
+							const { params, returns, self } = render([
+								...names,
+								...templates,
+							]);
+							detached = previous;
+							const fields = [
+								...params,
+								returns,
+								self ?? '',
+							].join(' ');
+							const words = new Set(
+								fields.match(
+									/[\p{ID_Continue}$\p{Join_Control}]+/gu
+								)
+							);
+							if (
+								!templates.some(
+									t => !names.includes(t) && words.has(t)
+								) &&
+								!fields.includes('__ccProjection$') &&
+								// A recursive typeof signature overflows Closure's
+								// TypeValidator. Keep the cyclic edge structural.
+								!Array.from(active.values()).some(
+									entry =>
+										entry.alias && words.has(entry.alias)
+								)
+							) {
+								const args = params.map((_, i) => 'arg' + i);
+								const tags = [
+									'@template ' + names.join(', '),
+									...params.map(
+										(t, i) =>
+											'@param {' + t + '} ' + args[i]
+									),
+									'@return {' + returns + '}',
+								];
+								if (self) tags.push('@this {' + self + '}');
+								const key = tags.join(' ');
+								const prior = structural.get(key);
+								if (prior) return 'typeof ' + prior;
+								const id = alias();
+								structural.set(key, id);
+								declarations[id] =
+									'/** ' +
+									tags.join(' ') +
+									' */ function ' +
+									id +
+									'(' +
+									args.join(',') +
+									') {throw 0;}';
+								return 'typeof ' + id;
+							}
+						}
+						const { params, returns, self } = render(templates);
+						if (self) params.unshift('this:' + self);
 						if (!calls.length)
 							params.unshift('new:' + returns.replace(/^!/, ''));
 						return (
