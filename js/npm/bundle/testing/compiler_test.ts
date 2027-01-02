@@ -12513,6 +12513,62 @@ export function escaping<X,Y>(input:Choice<X,Y>){return pass(input)}
 	);
 });
 
+test('mapped intersections keep instantiated fields when a concrete row replaces the index signature', async () => {
+	const file = join(dir, 'mapped_errors.ts');
+	writeFileSync(
+		file,
+		`
+ type Errors<T extends Record<string,unknown>> = { [P in keyof T]?:{message?:string} } & { root?: { code:number } };
+ type Fields={account:string;notes?:string};
+ type Nested<T extends Record<string,unknown>> = { [P in keyof T]?: number } & {next?:Nested<{wrapped:T}>};
+ export function read(e:Errors<Fields>){return e.account?.message}
+ export function dynamic(e:Errors<Record<string,string>>){return e['abc']?.message}
+ export function nested(e:Nested<{count:number}>){return e.next?.wrapped}
+ type Form<T extends Record<string,unknown>> = { [K in keyof T]:T[K] } & {root?:string};
+ export function inner(f:Form<{code:Form<{a:number}>}>){return f.code.a}
+ type Wrapper<T>={value:T};
+ type Chain<T>=[Chain<T[]>];
+ export function inline(e:Form<Wrapper<{inner:Form<Wrapper<boolean>>;chain:Chain<boolean>}>>){return e.value.inner.value}
+ export function maybe(e:Form<Wrapper<Form<Wrapper<number>>|undefined>>){return e.value?.value}
+ export function repeated(e:Form<Wrapper<Form<Wrapper<Form<Wrapper<string>>>>>>){return e.value.value.value}
+ `
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/mapped_errors.js'), 'utf8');
+		assert.ok(
+			js.includes(
+				'@param {{value: {inner: {value: boolean, root: (undefined|string)}, chain:'
+			)
+		);
+		assert.ok(
+			js.includes('@param {{code: {a: number, root: (undefined|string)}')
+		);
+		assert.ok(
+			js.includes(
+				'@param {{value: (undefined|{value: number, root: (undefined|string)}'
+			)
+		);
+		assert.ok(
+			js.includes(
+				'@param {{value: {value: {value: string, root: (undefined|string)}'
+			)
+		);
+		assert.match(
+			js,
+			/@param \{\{account: \(undefined\|\{message: \(undefined\|string\)\}\), notes: .*root: \(undefined\|\{code: number\}\)/
+		);
+		assert.match(
+			js,
+			/@param \{!__ccType\$\d+\$\d+<!Object<string, string>>\} e/
+		);
+		assert.match(
+			js,
+			/@param \{\{count: \(undefined\|number\), next: \(undefined\|\{wrapped: \(undefined\|number\), next: \(undefined\|!__ccType\$\d+\$\d+</
+		);
+	}
+});
+
 test('Closure records specialize indexed and inferred fields at each use', async () => {
 	const js = await emit(`
 	type Value<T> = T extends {data:{value:infer R}} ? R : unknown
@@ -13812,6 +13868,7 @@ test('nested tuple parameters preserve element contracts and positional reads', 
 			js.includes('@extends {IArrayLike<E>} @extends {ReadonlyArray<?>}')
 		);
 		assert.ok(js.includes('function(): !Iterator<E>'));
+		assert.ok(js.includes('function(number): (E|undefined)'));
 		assert.ok(js.includes('this.pop'));
 		assert.ok(js.includes('@type {{publicName: string}}'));
 		const mod = await import(
@@ -13822,6 +13879,57 @@ test('nested tuple parameters preserve element contracts and positional reads', 
 		assert.equal(mod.narrower([1, [2, 'ok']]), 4);
 		assert.equal(mod.mutable([3, [{ publicName: 'ok' }]]), 5);
 		assert.deepEqual(mod.mapped([[1, [2, 'ok']]]), [5]);
+	}
+});
+test('an explicitly typed parser keeps its declared return across an external any boundary', async () => {
+	const file = join(dir, 'parser.ts');
+	writeFileSync(
+		file,
+		`
+		type State={externalName:string};
+		export const load:(s:string)=>State = s=>{
+			s=s.trim();
+			return JSON.parse(s);
+		};
+		export const extract:(s:string)=>State = s=>JSON.parse(s);
+		export const narrow:(s:string)=>State = s=>({externalName:s, count:1});
+		export const mixed:(s:string)=>State = s=>{if(!s)return 4;return JSON.parse(s)};
+		export const explicit:(s:string)=>State = (s):any=>JSON.parse(s);
+		export const discard:(s:string)=>void = s=>JSON.parse(s);
+		export const cast:(s:string)=>State = s=>4 as any;
+		export const overloaded:{(s:string):State;(n:number):number}=x=>JSON.parse(String(x));
+		export const proto:()=>string=()=>Object.getPrototypeOf({});
+		export function shadow(JSON:{parse(s:string):any}){
+			const read:()=>string=()=>JSON.parse('0');
+			return read();
+		}
+		export function narrowed(values:number[]){
+			const hidden:any[]=values;
+			const read:()=>string=()=>hidden.pop();
+			return read();
+		}
+	`
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/parser.js'), 'utf8');
+		assert.equal(
+			js.match(/@return \{\{externalName: string\}\}/g)?.length,
+			2
+		);
+		assert.equal(
+			js.match(/@type \{\{externalName: string\}\}/g)?.length,
+			2
+		);
+		assert.ok(
+			js.includes('@return {{externalName: string, count: number}}')
+		);
+		assert.equal(js.match(/@return \{\?\}/g)?.length, 8);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.equal(mod.load(' {"externalName":"ok"} ').externalName, 'ok');
+		assert.equal(mod.narrow('x').count, 1);
 	}
 });
 test('indexed method results share the exact projection with other records', async () => {

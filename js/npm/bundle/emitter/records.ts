@@ -30,6 +30,7 @@ import {
 	isImportSpecifier,
 	isIndexSignatureDeclaration,
 	isInterfaceDeclaration,
+	isIntersectionTypeNode,
 	isJSDocOptionalType,
 	isJSDocParameterTag,
 	isJSDocReturnTag,
@@ -43,6 +44,7 @@ import {
 	isJsxSelfClosingElement,
 	isJsxSpreadAttribute,
 	isLiteralTypeNode,
+	isMappedTypeNode,
 	isMethodDeclaration,
 	isNamedImports,
 	isNewExpression,
@@ -125,7 +127,7 @@ function recordArgument(type: Type, checker: Checker) {
 // Each branch must pass the payload unchanged or add one array or fixed
 // row. Prove this on the declaration before substituting concrete inputs.
 function recordBranches(type: Type, checker: Checker) {
-	if (!type.isObjectType()) return;
+	if (!type.isObjectType() && !type.isIntersectionType()) return;
 	const target = type.isTypeReference() ? type.getTarget() : undefined;
 	if (
 		target
@@ -143,9 +145,26 @@ function recordBranches(type: Type, checker: Checker) {
 		decl.typeParameters?.length !== 1
 	)
 		return;
-	const shape = isInterfaceDeclaration(decl)
+	let shape = isInterfaceDeclaration(decl)
 		? !decl.heritageClauses?.length && decl
 		: isTypeLiteralNode(decl.type) && decl.type;
+	// A primitive mapped row contributes names from the input, but no
+	// additional recursive edges. Follow the explicit fields alongside it.
+	if (isTypeAliasDeclaration(decl) && isIntersectionTypeNode(decl.type)) {
+		for (const part of decl.type.types) {
+			if (!shape && isTypeLiteralNode(part)) shape = part;
+			else if (
+				!isMappedTypeNode(part) ||
+				part.nameType ||
+				!part.type ||
+				!(
+					checker.getTypeAtLocation(part.type).flags &
+					TypeFlags.Primitive
+				)
+			)
+				return;
+		}
+	}
 	if (
 		!shape ||
 		!shape.members.every(
@@ -197,11 +216,13 @@ function recordBranches(type: Type, checker: Checker) {
 		const actual = (
 			values.isUnionType() ? values.getTypes() : [values]
 		).filter(
-			t => t.isObjectType() && !inputs.some(input => input.id === t.id)
+			t =>
+				(t.isObjectType() || t.isIntersectionType()) &&
+				!inputs.some(input => input.id === t.id)
 		);
 		if (actual.length !== declared.length) return;
 		for (const member of declared) {
-			if (!member.isObjectType()) return;
+			if (!member.isObjectType() && !member.isIntersectionType()) return;
 			const id = recordSymbol(member)?.id;
 			const arg = recordArgument(member, checker);
 			if (id === undefined || !arg) return;

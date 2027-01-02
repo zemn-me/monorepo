@@ -499,6 +499,18 @@ function typePrinter(
 			(memberBindings ? context : '')
 		);
 	}
+	// A template may wrap itself in a fresh argument at each step.
+	// Distinct argument declarations (or a finite descent through the
+	// same generic wrapper) still have their own concrete fields.
+	const expandingMapped = new Map<string, Type>();
+	function mappedKey(target: Type, type: Type) {
+		return [
+			target.id,
+			...type
+				.getAliasTypeArguments()
+				.map(t => (t.getAliasSymbol() ?? t.getSymbol())?.id ?? t.flags),
+		].join(':');
+	}
 	const active = new Map<
 		number | Node,
 		{ alias?: string; bind?: () => string }
@@ -1954,7 +1966,33 @@ function typePrinter(
 						type.getTarget().isClassOrInterface()
 					? type.getTarget()
 					: undefined;
-			if (target) {
+			// A mapped intersection may lose the declaration's index signature
+			// and gain named fields only after substitution. Use the closed row
+			// until a recursive wrapper stops descending.
+			const key =
+				genericAlias &&
+				type.isIntersectionType() &&
+				target &&
+				type.getTypes().some(part => part.isMappedType())
+					? mappedKey(target, type)
+					: undefined;
+			const prior = key ? expandingMapped.get(key) : undefined;
+			const mapped =
+				key &&
+				type.isIntersectionType() &&
+				target &&
+				(!prior || descends(type, prior, true)) &&
+				checker.getIndexInfosOfType(target).length &&
+				!checker.getIndexInfosOfType(type).length &&
+				!checker
+					.getPropertiesOfType(type)
+					.some(p => p.flags & SymbolFlags.Method) &&
+				checker
+					.getPropertiesOfType(type)
+					.some(p => !checker.getTypeOfPropertyOfType(target, p.name))
+					? key
+					: undefined;
+			if (target && !mapped) {
 				const names = genericAlias
 					? aliasDeclaration.typeParameters!.map(t => t.name.text)
 					: target.isClassOrInterface()
@@ -2118,7 +2156,12 @@ function typePrinter(
 			const previous = detached,
 				saved = extracting;
 			if (quoted) extracting = detached = true;
+			if (mapped) expandingMapped.set(mapped, type);
 			const fields = members(type, templates, layout, symbols);
+			if (mapped) {
+				if (prior) expandingMapped.set(mapped, prior);
+				else expandingMapped.delete(mapped);
+			}
 			const parent =
 				(indexed ? indexParent(type, templates, layout) : '') +
 				iterationParents(protocol, templates, layout);
@@ -2373,9 +2416,9 @@ function typePrinter(
 		].join('\n');
 	}
 
-	function descends(type: Type, prior: Type) {
+	function descends(type: Type, prior: Type, mapped = false) {
 		const args = (t: Type) =>
-			t.isTypeReference()
+			t.isTypeReference() && !(mapped && t.getAliasSymbol())
 				? checker.getTypeArguments(t)
 				: t.getAliasTypeArguments();
 		const queue = [...args(prior)];
@@ -2384,6 +2427,26 @@ function typePrinter(
 			if (seen.has(t.id)) continue;
 			seen.add(t.id);
 			queue.push(...args(t));
+			// Inspect the written arguments of recursive aliases, never their
+			// instantiated tuple or union bodies (Chain<T> = [Chain<T[]>]).
+			if (!mapped || t.getAliasSymbol()) continue;
+			if (t.isUnionType()) queue.push(...t.getTypes());
+			// Follow only written property types of literal wrappers. Expanding
+			// instantiated properties can generate fresh types indefinitely.
+			const symbol = t.getSymbol();
+			if (symbol && symbol.flags & SymbolFlags.TypeLiteral) {
+				for (const ref of symbol.declarations ?? []) {
+					const literal = ref.resolve();
+					if (literal?.kind !== SyntaxKind.TypeLiteral) continue;
+					literal.forEachChild(member => {
+						if (
+							isPropertySignatureDeclaration(member) &&
+							member.type
+						)
+							queue.push(checker.getTypeAtLocation(member.type));
+					});
+				}
+			}
 		}
 		return args(type).every(t => seen.has(t.id));
 	}
@@ -2755,6 +2818,7 @@ function typePrinter(
 			patterns.set(readonly, id);
 			const fields: [string, string][] = [
 				['values', 'function(): !Iterator<E>'],
+				['at', 'function(number): (E|undefined)'],
 			];
 			if (!readonly) fields.push(['pop', 'function(): (E|undefined)']);
 			record(
@@ -3731,6 +3795,84 @@ function annotate(
 				);
 		}
 	}
+	// An explicitly typed parser declares the shape of its JSON result.
+	// Only transfer that contract at one direct return site. An assertion,
+	// a mixed body or an overload might hide a different value.
+	function declaredJsonResult(
+		node: Node,
+		candidates: readonly Signature[],
+		templates: readonly string[]
+	) {
+		if (
+			!(isArrowFunction(node) || isFunctionExpression(node)) ||
+			node.type ||
+			candidates.length !== 1 ||
+			!isVariableDeclaration(node.parent) ||
+			!node.parent.type ||
+			node.parent.initializer !== node
+		)
+			return;
+		const result = checker.getReturnTypeOfSignature(candidates[0]!);
+		if (
+			result.flags &
+			(TypeFlags.AnyOrUnknown |
+				TypeFlags.Never |
+				TypeFlags.Void |
+				TypeFlags.Instantiable)
+		)
+			return;
+		let call = node.body;
+		if (isBlock(call)) {
+			const last = call.statements.at(-1);
+			if (
+				!last ||
+				!isReturnStatement(last) ||
+				!last.expression ||
+				!call.statements.every(
+					s =>
+						s === last ||
+						isVariableStatement(s) ||
+						s.kind === SyntaxKind.ExpressionStatement
+				)
+			)
+				return;
+			call = last.expression;
+		}
+		// Other APIs declared as any by TypeScript can have precise Closure
+		// externs. Check both the standard parse signature and its receiver.
+		if (
+			!isCallExpression(call) ||
+			!isPropertyAccessExpression(call.expression) ||
+			call.expression.name.text !== 'parse' ||
+			!isIdentifier(call.expression.expression) ||
+			call.expression.expression.text !== 'JSON'
+		)
+			return;
+		const lib = checker
+			.getResolvedSignature(call)
+			.declaration?.resolve()
+			?.getSourceFile();
+		if (
+			!lib ||
+			!/[/\\]lib\.es(5|[0-9]+\.json)\.d\.ts$/.test(lib.fileName) ||
+			!checker
+				.getSymbolAtLocation(call.expression.expression)
+				?.declarations?.some(d => d.resolve()?.getSourceFile() === lib)
+		)
+			return;
+		const start = call.getStart(source);
+		if (edits.some(([a, b]) => a <= start && start < b)) return;
+		const type = print(result, templates, records?.fields(node));
+		if (type === '?') return;
+		// JSON.parse returns Closure's top type (*).
+		// The cast carries the same declared contract into the function body.
+		edits.push(
+			[start, start, '(/** @type {' + type + '} */ ('],
+			[call.end, call.end, '))']
+		);
+		return type;
+	}
+
 	let enclosing: readonly string[] = [];
 	function visit(statement: Node): void {
 		if (
@@ -3969,9 +4111,18 @@ function annotate(
 				const result = checker.getReturnTypeOfSignature(
 					generic ?? signature
 				);
+				const declared =
+					result.flags & TypeFlags.Any &&
+					!templates.length &&
+					!generic &&
+					contextual &&
+					!contextual.isUnionType()
+						? declaredJsonResult(statement, candidates, templates)
+						: undefined;
 				tags.push(
 					' * @return {' +
-						(narrowedTemplate(result, templates) ??
+						(declared ??
+							narrowedTemplate(result, templates) ??
 							print(
 								emptyFallback(checker, statement, result) ??
 									flatMapReturn(checker, statement, result) ??
