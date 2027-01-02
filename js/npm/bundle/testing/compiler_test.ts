@@ -234,6 +234,26 @@ test('runs ADVANCED on a typed graph and keeps the external API intact', async (
 	assert.deepEqual(mod.increase({ publicStep: 7 }), { publicTotal: 7 });
 	assert.deepEqual(mod.increase({}), { publicTotal: 10 });
 	assert.equal(mod.factory([42])(), 42);
+	assert.ok(
+		emitted.includes(
+			'@return {!ReadonlyArray<!ReadonlyArray<!Array<!Array<number>>>>}'
+		)
+	);
+	const start = [[1], [2], [3]];
+	const end = [[4], [5], [6]];
+	assert.deepEqual(mod.edges(start, end), [[start, end]]);
+	assert.match(emitted, /@template __ccChild_* := union\(typeOfVar\(/);
+	const tree = mod.branch(1, mod.branch(2, null));
+	assert.equal(
+		tree((value: number) => value),
+		1
+	);
+	assert.equal(
+		tree((_: number, next: typeof tree) =>
+			next((value: number) => String(value))
+		),
+		'2'
+	);
 	const meter = new mod.Meter(4);
 	assert.equal(meter.reading, 4);
 	meter.resetTo = 7;
@@ -12091,7 +12111,7 @@ test('Closure types retain generic callbacks as independently instantiated signa
 	);
 });
 
-test('Closure types break recursive callback cycles without losing independent generic callbacks', async () => {
+test('Closure types resolve nullable recursive callbacks without losing independent generic callbacks', async () => {
 	const js = await emit(`
 	type Leaf = <R>(read:(x:number)=>R)=>R;
 	type Tree = <R>(read:(leaf:Leaf,child:Tree|null)=>R)=>R;
@@ -12099,12 +12119,51 @@ test('Closure types break recursive callback cycles without losing independent g
 	`);
 	assert.match(
 		js,
-		/@template R @param \{function\(number\): R\} arg0 @return \{R\}/
+		/@template (R_*) @param \{function\(number\): \1\} arg0 @return \{\1\}/
 	);
 	assert.match(
 		js,
-		/@typedef \{\((?:null\|)?function\(function\(typeof __ccType\$\d+\$\d+,__ccType\$/
+		/@template (__ccChild_*) := union\(typeOfVar\("(__ccType\$\d+\$\d+)"\),"null"\) =:\s*\* @param \{function\(typeof __ccType\$\d+\$\d+,\1\): R\} arg0 @return \{R\} \*\/ function \2\(/
 	);
+});
+
+test('recursive continuations keep distinct generic child calls while building the tree', async () => {
+	const file = join(dir, 'tree.ts');
+	writeFileSync(
+		file,
+		`
+ type Tree=<R>(read:(front:Tree|null,back:Tree|null)=>R)=>R;
+ export function make(left:Tree|null,right:Tree|null):Tree{return read=>read(left,right)}
+ export function visit(root:Tree){return root((left,right)=>left?[left(()=>true),left(()=>42)]:[])}
+ `
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/tree.js'), 'utf8');
+		const declarations =
+			mode === 'remix'
+				? Object.values(
+						JSON.parse(
+							readFileSync(join(dir, 'manifest.json'), 'utf8')
+						).definitions
+					).join('\n')
+				: js;
+		assert.match(
+			js,
+			/@param \{function\(\(null\|typeof (__ccType\$\d+\$\d+)\),\(null\|typeof \1\)\): R\} read/
+		);
+		assert.match(
+			declarations,
+			/@template (__ccChild_*) := union\(typeOfVar\("(__ccType\$\d+\$\d+)"\),"null"\) =:\s*\* @param \{function\(\1,\1\): R\} arg0 @return \{R\} \*\/ function \2\(/
+		);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.deepEqual(mod.visit(mod.make(mod.make(null, null), null)), [
+			true,
+			42,
+		]);
+	}
 });
 
 test('Closure types in shared callbacks are independent of module-local class names', async () => {
@@ -12643,7 +12702,480 @@ test('Closure types use instantiated member projections under containers', async
  `);
 	assert.match(
 		js,
-		/function\(\): !Array<string>, function\(!ReadonlyArray<string>\): void, !Map<string, string>, !Promise<number>, !Array<!Array<string>>/
+		/, string, function\(!ReadonlyArray<string>\): void, !Map<string, string>, !Promise<number>, !Array<!Array<string>>/
 	);
+	assert.match(js, /function\(\): !Array<__ccMember\$0>\} \*\/ this\.read/);
 	assert.doesNotMatch(js, /\?/);
+});
+
+test('Closure types retain quoted record members without inventing symbol properties', async () => {
+	const js = await emit(`
+ declare const key:unique symbol;
+ interface Item<T>{
+ [key]:T;
+ "~standard":T;
+ "two words":number;
+ "__@literal":boolean;
+ "call with"<R>(input:T,transform:(value:T)=>R):R;
+ }
+ export function read(x:Item<string>, y:{"a:b":number}) {return x["~standard"]+y["a:b"]}
+ `);
+	assert.match(js, /\.prototype = \{[^\n]*@type \{T\} \*\/ "~standard":/);
+	assert.match(js, /@type \{number\} \*\/ "two words":/);
+	assert.match(js, /@type \{boolean\} \*\/ "__@literal":/);
+	assert.match(
+		js,
+		/@template R @param \{T\} arg0 @param \{function\(T\): R\} arg1 @return \{R\} \*\/ "call with":/
+	);
+	assert.match(js, /@type \{number\} \*\/ "a:b":/);
+	assert.doesNotMatch(js, /__@key@/);
+});
+
+test('Closure types keep cached recursive unions bound across quoted and ordinary records', async () => {
+	for (const key of ['value', 'two words']) {
+		const js = await emit(`
+ type Link<T> = {"${key}": T, next?: Link<T>};
+ export function read<T>(x:Link<T>){return x.next}
+ `);
+		const ref = js.match(/@param \{(!__ccType\$\d+\$\d+<T>)\} x/)?.[1];
+		assert.ok(ref);
+		assert.ok(js.includes('@return {(undefined|' + ref + ')}'));
+		assert.ok(js.includes('@type {(undefined|' + ref + ')} */ this.next'));
+	}
+});
+
+test('recursive records forward projected members through cached unions and nested records', async () => {
+	const js = await emit(`
+	type Link<T extends {v:unknown}>={next?:Link<T>; value:T['v']};
+	export function read<T extends {v:unknown}>(x:Link<T>){return x.next}
+	type Tree<T extends {v:unknown,w:unknown}>={'branch node':Branch<T>; value:T['v']};
+	type Branch<T extends {v:unknown,w:unknown}>={'parent node'?:Tree<T>; item:T['w']};
+	export function tree<T extends {v:unknown,w:unknown}>(x:Tree<T>){return x['branch node']['parent node']}
+	export function tricky<U>(x: {'a b': {__ccProjection$123:U}}) {return x}
+	`);
+	const [link, tree] = Array.from(
+		js.matchAll(
+			/@param \{(!__ccType\$\d+\$\d+<T, __ccProjection\$\d+(?:, __ccProjection\$\d+)?>)\} x/g
+		),
+		m => m[1]
+	);
+	assert.ok(link && tree);
+	for (const ref of [link, tree]) {
+		assert.ok(js.includes('@return {(undefined|' + ref + ')}'));
+		assert.ok(js.includes('@type {(undefined|' + ref + ')}'));
+	}
+	const args = tree.slice(tree.indexOf('<') + 1, -1);
+	assert.equal(args.split(', ').length, 3);
+	assert.equal(js.split('@record @template ' + args + ' */').length, 3);
+	assert.ok(js.includes('<' + args + '>} */ "branch node"'));
+	assert.equal(js.split('__ccProjection$123').length, 2);
+});
+
+test('Closure types retain local class shapes and method templates on extracted records', async () => {
+	const js = await emit(`
+ class Local {count=1}
+ export function read<T>(x:{'a b':Local; 'call with'<R>(a:T,b:R):R}){return x}
+ export function property<T extends {'a b':unknown}>(x:T):T['a b']{return x['a b']}
+ `);
+	assert.match(js, /@type \{\{count: number\}\} \*\/ "a b":/);
+	assert.match(
+		js,
+		/@template R @param \{T\} arg0 @param \{R\} arg1 @return \{R\} \*\/ "call with":/
+	);
+	assert.match(js, /propType\("a b", T\)/);
+});
+
+test('generic methods reuse only their own receiver projections', async () => {
+	const js = await emit(`
+	interface Box<V,M extends {value:V} = {value:V}> {
+		value:M["value"]
+		apply<T>(fn:(item:this)=>T):T
+		map<T>(fn:(value:M["value"])=>T):T
+		other<T>(fn:(item:Box<string>)=>T):T
+	}
+	export function read(a:Box<number|string,{value:number}>):number {
+		return a.apply(b=>b.value) + a.map(v=>v)
+	}
+	`);
+	assert.match(
+		js,
+		/@param \{function\(!__ccType\$\d+\$\d+<V, M, __ccMember\$0>\): T\} .*\.prototype\.apply/
+	);
+	assert.match(
+		js,
+		/@param \{function\(__ccMember\$0\): T\} .*\.prototype\.map/
+	);
+	assert.match(
+		js,
+		/@param \{function\(!__ccType\$\d+\$\d+<string, [^>]+, string>\): T\}/
+	);
+});
+
+test('Closure types follow indexed members inside anonymous wrappers', async () => {
+	const js = await emit(`
+interface View<X extends {value:unknown}>{
+  nested:{list:Array<X['value']>};
+  read:()=>Array<X['value']>;
+  write?:(x:X['value'])=>void;
+  callback:{ nested:{ go:(v:X['value']) => void } };
+  plain:{ field: X };
+  method(x:X["value"]):X["value"];
+}
+export function run(v:View<{value:string}>){return v.nested.list}
+`);
+	assert.ok(
+		js.includes(
+			'{list: !Array<string>}, function(): !Array<string>, (undefined|function(string): void), {nested: {go: function(string): void}}, function(string): string>'
+		)
+	);
+	assert.ok(js.includes('@type {{field: X}}'));
+	assert.doesNotMatch(js, /\?/);
+});
+test('specializes captured callbacks at reads through aliases, members, and nested scopes', async () => {
+	const file = join(dir, 'captured_reads.ts');
+	writeFileSync(
+		file,
+		`
+type Choice<T> = <R>(bad:()=>R,ok:(x:T)=>R)=>R;
+export function alias<T>(c:Choice<T>){const f=c;return [f(()=>false,()=>true),f(()=>'x',x=>String(x))]}
+export function nested<T>(c:Choice<T>){return <A>(x:A)=>c(()=>x,()=>x)}
+export function shadow<T>(c:Choice<T>){return <T>(x:T)=>c(()=>x,()=>x)}
+export function member<T>(o:{f:Choice<T>}){return o.f(()=>false,()=>true)}
+export function chained<T>(o?:{f:Choice<T>}){return o?.f(()=>false,()=>true)}
+export function semiless<T>(o:{f:Choice<T>}){let x=1
+o.f(()=>false,()=>true)
+return x}
+export function indexed<T>(items:Array<Choice<T>>){return items[0](()=>false,()=>true)}
+export function make<T>(v:T):Choice<T>{return (bad,ok)=>ok(v)}
+export function immediate<T>(v:T){return make(v)(()=>false,()=>true)}
+`
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/captured_reads.js'), 'utf8');
+		assert.deepEqual(
+			[
+				...js.matchAll(
+					/@type \{function\(function\(\): (\w+),function\(T\): \1\): \1\} \*\/ \(([^\n]+?)\)\(/g
+				),
+			].map(m => [m[1], m[2]]),
+			[
+				['boolean', 'f'],
+				['string', 'f'],
+				['A', 'c'],
+				['boolean', 'o.f'],
+				['boolean', 'items[0]'],
+				['boolean', 'make(v)'],
+			]
+		);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		const obj = {
+			f(this: unknown, _: unknown, ok: (v: number) => unknown) {
+				assert.equal(this, obj);
+				return ok(42);
+			},
+		};
+		assert.equal(mod.member(obj), true);
+		assert.equal(mod.chained(undefined), undefined);
+		assert.equal(mod.semiless(obj), 1);
+		assert.deepEqual(mod.alias(mod.make(23)), [true, '23']);
+		assert.equal(mod.nested(mod.make(1))('x'), 'x');
+		assert.equal(mod.immediate(5), true);
+	}
+});
+
+test('Closure types retain named properties alongside index signatures', async () => {
+	const js = await emit(`
+ interface Table<V> { [key:string]:V; first:V }
+ export function read(t:Table<number>, key:string){ return t[key] }
+ export function names(t:{[index:number]:string; length:number}) {return t.length}
+ export function project<T extends {v:unknown}>(t:{[key:string]:T['v']; primary:T['v']}) {return t.primary}
+ `);
+	assert.match(js, /@extends \{IObject<string, V>\} @template V/);
+	assert.match(js, /@type \{V\} \*\/ this.first/);
+	assert.match(js, /@extends \{IObject<number, string>\}/);
+	assert.match(js, /@type \{number\} \*\/ this.length/);
+	assert.match(
+		js,
+		/@extends \{IObject<string, (__ccProjection\$\d+)>\} @template T, \1/
+	);
+});
+
+test('assignability through any does not prove a conditional guard', async () => {
+	const js = await emit(`
+	export function classify<T extends {value:any}>(x:T):T extends {value:string}?number:boolean {throw Error()}
+	export function nested<T extends {data:{value:any}}>(x:T):T extends {data:{value:string}}?number:boolean {throw Error()}
+	export function narrow<T extends {value:any}>(x:T):T extends {value:string}?T["value"]:boolean {throw Error()}
+	export function safe<T extends {value:string,extra:any}>(x:T):T extends {value:string}?T["value"]:boolean {throw Error()}
+	export function open<T extends {value:any}>(x:T):T extends {value:any}?T["value"]:boolean {throw Error()}
+	export function read():boolean {return classify({value:1}) && nested({data:{value:1}}) && narrow({value:1})}
+	`);
+	assert.match(js, /sub\(propType\("value", Member\), "string"\)/);
+	assert.match(
+		js,
+		/sub\(propType\("value", propType\("data", Member\)\), "string"\)/
+	);
+	assert.equal(js.match(/:= propType\("value", T\) =:/g)?.length, 2);
+});
+
+test('Closure binds generic index types at each instantiation', async () => {
+	const js = await emit(`
+	interface Table<T extends {v:unknown}> { [key:string]:T['v']; first:T['v'] }
+	interface Seq<T extends {v:unknown}> { [key:number]:T['v']; length:number; map<R>(f:(x:T['v'])=>R):R }
+	export function read(x:Table<{v:number}>, y:Table<{v:string}>, z:Seq<{v:string}>) {return [x.first,y.first,z[0]]}
+	`);
+	assert.match(
+		js,
+		/@param \{(!__ccType\$\d+\$\d+)<\{v: number\}, number>\} x\s+\* @param \{\1<\{v: string\}, string>\} y/
+	);
+	assert.match(js, /<\{v: string\}, string>\} z/);
+	assert.match(
+		js,
+		/IObject<string, (__ccMember\$\d+)>\} @template T, \1 \*\/ function [^\n]+\n\/\*\* @type \{\1\} \*\/ this.first/
+	);
+	assert.match(js, /IObject<number, (__ccMember\$\d+)>\} @template T, \1 /);
+	assert.match(js, /@param \{function\(__ccMember\$0\): R\}/);
+	assert.doesNotMatch(js, /\?/);
+});
+
+test('Closure retains mapped string keys and excludes unique symbols', async () => {
+	const js = await emit(`
+	declare const sym:unique symbol;
+	type Keys=Record<'#literal'|'__@literal'|'__#literal'|typeof sym,number>;
+	declare class Hidden { #private; "#literal": string; [sym]:number; shown:boolean }
+	export function keys(x:Keys,y:{"inner item":Hidden}){return x['#literal']}
+	`);
+	for (const key of ['#literal', '__@literal', '__#literal'])
+		assert.ok(js.includes('@type {number} */ "' + key + '":'));
+	assert.match(js, /@type \{string\} \*\/ "#literal":/);
+	assert.doesNotMatch(js, /__@sym@|"#private":/);
+});
+
+test('Closure types distinguish private fields from quoted hash names', async () => {
+	const js = await emit(`
+	declare class Parent { #private; visible: string }
+	declare class Derived extends Parent { #private; "#literal": number }
+	export function read<T>(x: { "record item": Derived; "extra":T }) {return x["record item"].visible}
+	`);
+	assert.doesNotMatch(js, /"#private":/);
+	assert.match(js, /"#literal":/);
+});
+
+test('Closure types retain recursion through nested continuation arguments', async () => {
+	const js = await emit(`
+	type Loop = <R>(a:(b:(c:(child:Loop|null)=>R)=>R)=>R)=>R;
+	export function visit(root:Loop|null){return root}
+	`);
+	assert.match(
+		js,
+		/@template (__ccChild_*) := union\(typeOfVar\("[^"]+"\),"null"\) =:\s*\* @param \{function\(function\(function\(\1\): R\): R\): R\}/
+	);
+});
+
+test('Closure types distinguish structural guards from optional and nominal members', async () => {
+	const js = await emit(`
+	class Secret { private value!:string }
+	export function privateGuard<T extends {value:string}>(x:T):T extends Secret ? number:boolean{throw Error()}
+	export function missing<T extends {value?:undefined}>(x:T):T extends {value:undefined} ? number:boolean{throw Error()}
+	export function conditional<T extends {value:any}>(x:T):T extends {value:string} ? number:boolean{throw Error()}
+	`);
+	assert.equal(js.match(/@template .* := mapunion\(/g)?.length, 1, js);
+	assert.match(
+		js,
+		/@template .* := mapunion\([^\n]*\n\s*\*\/\s*export function conditional/
+	);
+});
+test('recursive callbacks distinguish nullish unions and nested uses of the same generic wrapper', async () => {
+	const js = await emit(`
+ type Tree=<R>(use:(left:Tree|null,right:Tree|undefined,other:Tree|null|undefined)=>R)=>R;
+ type NullOnly=<R>(use:(value:NullOnly|null)=>R)=>R;
+ type UndefOnly=<R>(use:(value:UndefOnly|undefined)=>R)=>R;
+ type Both=<R>(use:(value:Both|null|undefined)=>R)=>R;
+ type Optional=<R>(use:(value?:Optional)=>R)=>R;
+ type Step<A>=(next:A)=>void;
+ type Nested=<R>(use:Step<Step<Nested|null>>)=>R;
+ type Extra=<R>(use:(q:Extra|null|number)=>R)=>R;
+ export function root(t:Tree){return t}
+ export function a(x:NullOnly){return x}
+ export function b(x:UndefOnly){return x}
+ export function c(x:Both){return x}
+ export function d(x:Optional){return x}
+ export function e(x:Nested){return x}
+ export function f(x:Extra){return x}
+ `);
+	assert.match(
+		js,
+		/@template __ccChild := union\(typeOfVar\("([^"]+)"\),"null"\) =:\s*\* @template __ccChild_ := union\(typeOfVar\("\1"\),"undefined"\) =:\s*\* @template __ccChild__ := union\(typeOfVar\("\1"\),"null","undefined"\) =:\s*\* @param \{function\(__ccChild,__ccChild_,__ccChild__\): R\}/
+	);
+	// Otherwise identical declarations must not share a differently typed child.
+	assert.deepEqual(
+		[
+			...js.matchAll(
+				/@template __ccChild := union\(typeOfVar\("[^"]+"\),([^)]+)\) =:\s*\* @param \{function\(__ccChild\): R\}/g
+			),
+		].map(m => m[1]),
+		['"null"', '"undefined"', '"null","undefined"']
+	);
+	assert.match(js, /@param \{function\(__ccChild=\): R\}/);
+	assert.match(
+		js,
+		/@param \{function\(function\(__ccChild\): void\): void\}/
+	);
+	assert.match(js, /function\(\(null\|number\|__ccType\$/);
+});
+test('Closure evaluates all required paths in nested conditional guards', async () => {
+	const js = await emit(`
+	type Row={key:any,data:{value:any,active:any}}
+	export function pick<T extends Row>(item:T):T extends {key:string,data:{value:number,active:boolean}}?T["data"]["value"]:boolean {throw Error()}
+	export function yes():number{return pick({key:'a',data:{value:1,active:true}})}
+	export function no():boolean{return pick({key:'a',data:{value:1,active:1}})}
+	export function other():boolean{return pick({key:1,data:{value:1,active:true}})}
+	interface Cell {value:number}
+	export function pair<T extends {a:{value:any},b:{value:any}}>(x:T):T extends {a:Cell,b:Cell}?number:boolean {throw Error()}
+	interface Source {value:any;next:Source}
+	interface Guard {value:string;next:Guard}
+	export function recursive<T extends Source>(x:T):T extends Guard?number:boolean {throw Error()}
+	`);
+	assert.ok(js.includes('sub(propType("key", Member), "string")'));
+	assert.ok(
+		js.includes(
+			'sub(propType("value", propType("data", Member)), "number")'
+		)
+	);
+	assert.ok(
+		js.includes(
+			'sub(propType("active", propType("data", Member)), "boolean")'
+		)
+	);
+	for (const key of ['a', 'b'])
+		assert.ok(
+			js.includes(
+				'sub(propType("value", propType("' +
+					key +
+					'", Member)), "number")'
+			)
+		);
+	assert.doesNotMatch(js, /propType\("next"/);
+});
+
+test('Closure types keep all nested readonly tuple layers', async () => {
+	const depth = 64;
+	const input = 'readonly ['.repeat(depth) + 'number' + ']'.repeat(depth);
+	const js = await emit(`export function deep(x:${input}){return x}`);
+	const expected =
+		'!ReadonlyArray<'.repeat(depth) + 'number' + '>'.repeat(depth);
+	assert.ok(js.includes('@param {' + expected + '} x'));
+	assert.ok(js.includes('@return {' + expected + '}'));
+});
+test('indexed method results share the exact projection with other records', async () => {
+	const js = await emit(`
+	type Copy<T> = T extends {payload:infer V} ? V : T
+	interface Rows<T> { items():Array<Copy<T>> }
+	interface Dictionary<K,V> {
+		snapshot():{[P in PropertyKey]:Copy<V>}
+		values():Rows<V>
+		keys():Rows<K>
+	}
+	export function read(d:Dictionary<string,{payload:number}>):number {
+		return d.values().items()[0]!
+	}
+	`);
+	assert.match(js, /@param .*<string, \{payload: number\}, number>\} d/);
+	assert.match(
+		js,
+		/function\(\): !Object<\(string\|number\|symbol\), __ccMember\$0>\} \*\/ this\.snapshot/
+	);
+	assert.match(
+		js,
+		/function\(\): !__ccType\$\d+\$\d+<V, __ccMember\$0>\} \*\/ this\.values/
+	);
+	assert.doesNotMatch(
+		js,
+		/function\(\): !__ccType\$\d+\$\d+<K, __ccMember\$0>\} \*\/ this\.keys/
+	);
+	assert.match(js, /function\(\): !Array<__ccMember\$0>\} \*\/ this\.items/);
+});
+
+test('keyed record methods share a value projection and retain selected call types', async () => {
+	const file = join(dir, 'keyed.ts');
+	writeFileSync(
+		file,
+		`
+	interface Table<T extends object>{
+		get<K extends keyof T>(key:K):T[K];
+		set<K extends keyof T>(key:K,value:T[K]):this;
+		update<K extends keyof T>(key:K,fn:(v:T[K])=>T[K]):this;
+	}
+	export function read(x:Table<{a:string,b:number}>,y:Table<{valid:boolean}>) {
+		x.set('a','new');
+		x.update('b',n=>n+1);
+		return y.get('valid') ? x.get('b') : 0;
+	}
+	`
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js =
+			readFileSync(join(dir, 'modules/keyed.js'), 'utf8') +
+			(mode === 'remix'
+				? Object.values(
+						JSON.parse(
+							readFileSync(join(dir, 'manifest.json'), 'utf8')
+						).definitions
+					).join('\n')
+				: '');
+		assert.match(js, /<\{a: string, b: number\}, \(string\|number\)>\} x/);
+		assert.match(js, /<\{valid: boolean\}, boolean>\} y/);
+		assert.match(
+			js,
+			/@type \{function\([^)]+\): __ccMember\$0\} \*\/ this.get/
+		);
+		assert.match(js, /function\(__ccMember\$0\): __ccMember\$0/);
+		assert.match(js, /@type \{function\(string\): number\} \*\/ \(x.get\)/);
+		assert.match(
+			js,
+			/@type \{function\(string\): boolean\} \*\/ \(y.get\)/
+		);
+		assert.doesNotMatch(js, /\{\?\}|<\?>/);
+	}
+});
+
+test('a fixed element key stays distinct from a method-local key', async () => {
+	const js = await emit(`
+	interface Mixed<T,K extends keyof T> {
+		items():Array<T[K]>;
+		get<P extends keyof T>(p:P):T[P];
+	}
+	export function use(x:Mixed<{a:string,b:number},'b'>) {return x.items()}
+	`);
+	assert.match(js, /, string, number, \(string\|number\)>\} x/);
+	assert.match(js, /!Array<__ccMember\$0>\} \*\/ this\.items/);
+	assert.match(js, /: __ccMember\$1\} \*\/ this\.get/);
+});
+
+test('keyed method casts are independent of declaration order and preserve optional invocation', async () => {
+	const file = join(dir, 'early.ts');
+	writeFileSync(
+		file,
+		`
+	interface Table<T> { get<K extends keyof T>(key:K):T[K] }
+	declare const table:Table<{name:string, size:number}>;
+	export function first(){return table.get("size")}
+	export function maybe(t?:Table<{name:string,size:number}>){return t?.get("name")}
+	`
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/early.js'), 'utf8');
+		assert.match(
+			js,
+			/@type \{function\(string\): number\} \*\/ \(table.get\)/
+		);
+		assert.match(
+			js,
+			/@type \{\((?:undefined\|string|string\|undefined)\)\} \*\/ \(t\?\.get\("name"\)\)/
+		);
+	}
 });

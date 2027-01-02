@@ -29,3 +29,15 @@ const distances = { north: 12347, south: 29143 } as const;
 export function totalDistance() {
 	return distances.north + distances.south;
 }
+
+type Point = [[number], [number], [number]];
+type Edge = readonly [Point, Point];
+
+export function edges(start: Point, end: Point): readonly Edge[] {
+	return [[start, end]];
+}
+
+type Tree = <R>(visit: (value: number, next: Tree | null) => R) => R;
+export function branch(value: number, next: Tree | null): Tree {
+	return visit => visit(value, next);
+}
