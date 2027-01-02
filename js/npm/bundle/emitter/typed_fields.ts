@@ -97,7 +97,7 @@ import {
 	recordGraph,
 	routeExport,
 	standardConstructor,
-	wrappedInput,
+	recordInput as wrapperInput,
 } from './records.js';
 
 type Key = Identifier | StringLiteral;
@@ -174,24 +174,14 @@ export function expandingArrayEdge(
 		const params = base.getAliasTypeArguments();
 		if (params.length !== type.getAliasTypeArguments().length) return;
 		function parameter(t: Type) {
-			const seen = new Set<number>();
-			const original = t;
-			while (
-				t.isTypeReference() &&
-				(checker.isArrayType(t) ||
-					(t.isTupleType() &&
-						t.getTarget().elementFlags.length === 1 &&
-						t.getTarget().elementFlags[0] ===
-							ElementFlags.Required))
-			) {
-				const owner = t.getAliasSymbol();
-				if (owner && seen.has(owner.id)) return;
-				if (owner) seen.add(owner.id);
-				t = checker.getTypeArguments(t)[0]!;
-			}
-			t = wrappedInput(t, checker) ?? t;
-			const index = params.findIndex(p => p.id === t.id);
-			if (index >= 0) return { index, grows: original.id !== t.id };
+			const origin = wrapperInput(t, checker);
+			if (!origin) return;
+			const index = params.findIndex(p => p.id === origin.input.id);
+			if (
+				index >= 0 &&
+				origin.accepts(type.getAliasTypeArguments()[index]!)
+			)
+				return { index, grows: t.id !== origin.input.id };
 		}
 		for (const [i, element] of checker.getTypeArguments(base).entries()) {
 			for (const member of parts(element)) {

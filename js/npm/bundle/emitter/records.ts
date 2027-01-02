@@ -86,6 +86,7 @@ import { createFileSystemLayer } from 'typescript/fs';
 import {
 	API,
 	type Checker,
+	ElementFlags,
 	isNumberLiteralType,
 	isStringLiteralType,
 	JsxEmit,
@@ -95,27 +96,63 @@ import {
 	TypeFlags,
 } from 'typescript/sync';
 
-// All nonconstant fields of a wrapper must carry the same input.
-// Otherwise the next instantiation could introduce a new field layout.
-export function wrappedInput(type: Type, checker: Checker) {
-	if (!type.isObjectType() || type.isTypeReference()) return;
-	const row = type.getSymbol()?.declarations?.[0]?.resolve();
-	if (
-		!row ||
-		!isTypeLiteralNode(row) ||
-		!row.members.every(isPropertySignatureDeclaration)
-	)
-		return;
-	const fields = checker
-		.getTypeOfSymbol(checker.getPropertiesOfType(type))
-		.filter(field => !(field.flags & TypeFlags.Primitive));
+// A tuple or row maps to one parameter when every nonconstant
+// position carries that same input.
+function wrappedInput(type: Type, checker: Checker) {
+	let members: readonly Type[];
+	if (type.isTupleType()) {
+		const flags = type.getTarget().elementFlags;
+		// A bare spread may be an identity. A second open segment can
+		// fold into the first and stop growing.
+		if (
+			flags.includes(ElementFlags.Variadic) &&
+			(flags.includes(ElementFlags.Rest) ||
+				flags.filter(f => f === ElementFlags.Variadic).length !== 1 ||
+				!flags.some(
+					f => f & (ElementFlags.Required | ElementFlags.Optional)
+				))
+		)
+			return;
+		members = checker.getTypeArguments(type).flatMap((arg, i) => {
+			// Optional slots include undefined. Rest slots carry their element.
+			const parts =
+				flags[i] === ElementFlags.Optional && arg.isUnionType()
+					? arg.getTypes()
+					: [arg];
+			return parts.map(t => {
+				// Plain array layers do not introduce fields. Leave named
+				// aliases for the guarded descent in recordInput.
+				while (
+					t.isTypeReference() &&
+					!t.getAliasSymbol() &&
+					checker.isArrayType(t)
+				)
+					t = checker.getTypeArguments(t)[0]!;
+				return t;
+			});
+		});
+	} else {
+		if (!type.isObjectType() || type.isTypeReference()) return;
+		const row = type.getSymbol()?.declarations?.[0]?.resolve();
+		if (
+			!row ||
+			!isTypeLiteralNode(row) ||
+			!row.members.every(isPropertySignatureDeclaration)
+		)
+			return;
+		members = checker.getTypeOfSymbol(checker.getPropertiesOfType(type));
+	}
+	const fields = members.filter(
+		field => !(field.flags & TypeFlags.Primitive)
+	);
 	if (fields.length && fields.every(field => field.id === fields[0]!.id))
 		return fields[0];
 }
 
-// Trace the single input through a chain of fixed rows and arrays.
+// Trace the single input through a chain of fixed rows, arrays and tuples.
 // A recursive alias can produce a fresh type on every step.
 export function recordInput(t: Type, checker: Checker, arraysOnly = false) {
+	let fixedSpread = false;
 	const last = new Map<number, Type>(),
 		rows: number[] = [];
 	while (!t.isTypeParameter()) {
@@ -139,10 +176,34 @@ export function recordInput(t: Type, checker: Checker, arraysOnly = false) {
 		if (arraysOnly) return;
 		const row = wrappedInput(t, checker);
 		if (!row) return;
-		rows.push(t.id);
+		if (!t.isTupleType()) rows.push(t.id);
+		else {
+			const flags = t.getTarget().elementFlags;
+			if (
+				flags.includes(ElementFlags.Variadic) &&
+				!flags.includes(ElementFlags.Required)
+			)
+				fixedSpread = true;
+		}
 		t = row;
 	}
-	return { input: t, rows };
+	return {
+		input: t,
+		rows,
+		accepts(value: Type) {
+			// An optional suffix after a spread of an open array is absorbed
+			// into its element union. Only a fixed tuple gains a new position.
+			return (
+				!fixedSpread ||
+				(value.isTupleType() &&
+					!value
+						.getTarget()
+						.elementFlags.some(
+							f => f & (ElementFlags.Rest | ElementFlags.Variadic)
+						))
+			);
+		},
+	};
 }
 
 function recordSymbol(type: Type) {
@@ -235,7 +296,8 @@ function recordBranches(type: Type, checker: Checker) {
 		const origin = recordInput(t, checker);
 		if (!origin) return;
 		const from = parameter(origin.input);
-		if (from >= 0) return { from, grows: origin.input.id !== t.id };
+		if (from >= 0 && origin.accepts(payloads[from]!))
+			return { from, grows: origin.input.id !== t.id };
 	}
 	let index: Type | undefined;
 	const inputs = payloads.flatMap(t =>

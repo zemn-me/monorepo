@@ -29,6 +29,8 @@ import {
 	isComputedPropertyName,
 	isConditionalExpression,
 	isConstructorDeclaration,
+	isConstructorTypeNode,
+	isConstructSignatureDeclaration,
 	isElementAccessExpression,
 	isEmptyStatement,
 	isExportDeclaration,
@@ -51,6 +53,7 @@ import {
 	isMethodDeclaration,
 	isMethodSignatureDeclaration,
 	isNamedImports,
+	isNewExpression,
 	isNonNullExpression,
 	isNumericLiteral,
 	isObjectBindingPattern,
@@ -546,6 +549,30 @@ function typePrinter(
 	const indexedMembers = new Map<number, string>();
 	const indexedInputs = new Map<number, string>();
 	let localNames = new Map<number, string>();
+	function templateName(type: Type) {
+		return localNames.get(ownerKey(type)) ?? type.getSymbol()?.name;
+	}
+	function bindMethodTemplates(
+		params: readonly Type[],
+		enclosing: readonly string[]
+	) {
+		const assigned = new Set([
+			...enclosing,
+			...params.map(t => t.getSymbol()?.name),
+		]);
+		const prior = localNames;
+		for (const p of params) {
+			let name = p.getSymbol()?.name;
+			if (!name || !enclosing.includes(name)) continue;
+			while (assigned.has(name)) name += '_';
+			assigned.add(name);
+			if (localNames === prior) localNames = new Map(prior);
+			localNames.set(ownerKey(p), name);
+		}
+		return () => {
+			localNames = prior;
+		};
+	}
 	const { shapes, ambient, structural, projections } = registry;
 	const projecting = new Map<string, Type>();
 	const templateWrappers = new Set<number>();
@@ -651,7 +678,7 @@ function typePrinter(
 		const check = type.getCheckType();
 		if (!check.isTypeParameter()) return;
 		const tags = owners.get(ownerKey(check));
-		const name = check.getSymbol()?.name;
+		const name = templateName(check);
 		if (!tags || !name || !templates.includes(name)) return;
 		const guard = type.getExtendsType();
 		const root = type.getRoot();
@@ -697,7 +724,7 @@ function typePrinter(
 			if (t.isSubstitutionType()) t = t.getBaseType();
 			if (t.isTypeParameter()) {
 				if (ownerKey(t) === ownerKey(check)) return leaf(variable);
-				const other = t.getSymbol()?.name;
+				const other = templateName(t);
 				if (other && owners.get(ownerKey(t)) === tags)
 					return leaf(other);
 			}
@@ -864,7 +891,7 @@ function typePrinter(
 		if (current.isSubstitutionType()) current = current.getBaseType();
 		if (!current.isTypeParameter()) return;
 		const tags = owners.get(ownerKey(current));
-		const name = current.getSymbol()?.name;
+		const name = templateName(current);
 		if (!path.length || !tags || !name || !templates.includes(name)) return;
 		if (member && ownerKey(current) !== ownerKey(member.check)) return;
 		let expression = member?.variable ?? name;
@@ -899,7 +926,7 @@ function typePrinter(
 				return;
 		}
 		const tags = owners.get(ownerKey(param));
-		const name = param.getSymbol()?.name;
+		const name = templateName(param);
 		if (name && tags && templates.includes(name)) return { name, tags };
 	}
 	// Closure can project the remaining fields of an inferred record at
@@ -1065,8 +1092,7 @@ function typePrinter(
 		slot: string,
 		templates: readonly string[]
 	) {
-		if (defining || !templates.includes(param.getSymbol()?.name ?? ''))
-			return;
+		if (defining || !templates.includes(templateName(param) ?? '')) return;
 		const tags = owners.get(ownerKey(param));
 		if (!tags) return;
 		const key = 'slot:' + type.id + ':' + slot;
@@ -1381,7 +1407,7 @@ function typePrinter(
 		if (!param || checker.getBaseConstraintOfType(param)) return;
 		const tags = owners.get(ownerKey(param));
 		if (!tags) return;
-		const name = param.getSymbol()?.name;
+		const name = templateName(param);
 		if (!name || !templates.includes(name)) return;
 		const filter = parts.find(t => t !== param)!;
 		const values = filter.isUnionType() ? filter.getTypes() : [filter];
@@ -1519,14 +1545,13 @@ function typePrinter(
 		type: Type,
 		templates: readonly string[],
 		layout?: RecordLayout,
-		instance?: Signature,
+		instance?: Signature | { construct: Signature },
 		child?: RecursiveEdge
 	): string {
 		const nested = (t: Type, row?: RecordLayout) =>
 			print(t, templates, row);
 		if (type.isTypeParameter()) {
-			const name =
-				localNames.get(ownerKey(type)) ?? type.getSymbol()?.name;
+			const name = templateName(type);
 			if (name && templates.includes(name)) return name;
 		}
 		if (type.isUnionType())
@@ -1699,12 +1724,21 @@ function typePrinter(
 					);
 				if (symbol.flags & SymbolFlags.Value) return '!' + symbol.name;
 			}
-			const calls = instance
-				? [instance]
-				: checker.getSignaturesOfType(type, SignatureKind.Call);
-			const signatures = calls.length
-				? calls
-				: checker.getSignaturesOfType(type, SignatureKind.Construct);
+			const calls =
+				instance && 'construct' in instance
+					? []
+					: instance
+						? [instance]
+						: checker.getSignaturesOfType(type, SignatureKind.Call);
+			const signatures =
+				instance && 'construct' in instance
+					? [instance.construct]
+					: calls.length
+						? calls
+						: checker.getSignaturesOfType(
+								type,
+								SignatureKind.Construct
+							);
 			if (signatures.length) {
 				const optional = defining
 					? optionalOverload(checker, calls)
@@ -1713,7 +1747,9 @@ function typePrinter(
 					signatures.map(sig => {
 						const parameters = sig.getParameters();
 						const collisions = new Map<number, string>();
-						const names = calls.length
+						// A constructor can bind its own T under an unrelated Outer<T>.
+						// Keep its unbound slots local, just as for callbacks.
+						const names = sig.getTypeParameters().length
 							? sig.getTypeParameters().flatMap(t => {
 									let name = t.getSymbol()?.name;
 									// Do not bind a callback-local parameter to an unrelated ambient
@@ -1859,7 +1895,7 @@ function typePrinter(
 						// Closure's function type syntax has no place to bind a local
 						// template. A reference to a named signature retains the
 						// relationship between generic inputs and outputs.
-						if (names.length) {
+						if (calls.length && names.length) {
 							// Rolldown can rename module-local classes. A shared
 							// declaration must carry their structural shape.
 							const previous = detached;
@@ -3016,8 +3052,22 @@ function typePrinter(
 		print,
 		patternType,
 		narrowedTemplate,
+		templateName,
+		bindMethodTemplates,
 		enter,
 		needsInstance,
+		constructType(
+			expr: Node,
+			sig: Signature,
+			templates: readonly string[]
+		) {
+			return describe(
+				checker.getTypeAtLocation(expr),
+				templates,
+				records?.fields(expr),
+				{ construct: sig }
+			);
+		},
 		callType(
 			call: CallExpression,
 			type: Type,
@@ -3802,9 +3852,12 @@ function annotate(
 		print,
 		patternType,
 		narrowedTemplate,
+		templateName,
+		bindMethodTemplates,
 		enter,
 		specialize,
 		needsInstance,
+		constructType,
 		callType,
 		owners,
 		rest,
@@ -3879,6 +3932,42 @@ function annotate(
 			binding.dotDotDotToken &&
 			isArrayBindingPattern(binding.parent)
 		);
+	}
+	// A recursive branch or a generic constructor can return a tuple in its
+	// payload. Closure sees only the union even after typing the outer read.
+	function nestedTuple(receiver: Node, tuple: Type) {
+		if (!checker.getIndexTypeOfType(tuple, IndexKind.Number)?.isUnionType())
+			return false;
+		// A local can hold either the constructed record or its tuple payload.
+		const seen = new Set<Node>();
+		while (!seen.has(receiver)) {
+			seen.add(receiver);
+			if (isNewExpression(receiver)) return true;
+			if (isIdentifier(receiver)) {
+				const decl = checker
+					.getSymbolAtLocation(receiver)
+					?.declarations?.[0]?.resolve();
+				if (!decl || !isVariableDeclaration(decl) || !decl.initializer)
+					return false;
+				receiver = decl.initializer;
+				continue;
+			}
+			if (
+				!isElementAccessExpression(receiver) &&
+				!isPropertyAccessExpression(receiver)
+			)
+				return false;
+			receiver = receiver.expression;
+			const sourceType = checker.getNonNullableType(
+				checker.getTypeAtLocation(receiver)
+			);
+			if (
+				expandingArrayEdge(sourceType, checker) ||
+				expandingRecord(sourceType, checker)
+			)
+				return true;
+		}
+		return false;
 	}
 	function tupleRead(id: Identifier) {
 		const p = id.parent;
@@ -4128,6 +4217,7 @@ function annotate(
 		let templates = enclosing;
 		let projections: Map<string, string> | undefined;
 		let params: readonly Type[] | undefined;
+		let restoreMethod: (() => void) | undefined;
 		let annotation: Edit | undefined;
 		if (
 			records &&
@@ -4264,11 +4354,18 @@ function annotate(
 					const bound = checker.getBaseConstraintOfType(t);
 					return !bound || !scalar(bound);
 				});
-				const own = params.flatMap(t => t.getSymbol()?.name ?? []);
-				templates = [
-					...own,
-					...enclosing.filter(t => !shadowed.has(t)),
-				];
+				// Closure resolves shadowed class templates before method templates.
+				if (
+					isMethodDeclaration(statement) &&
+					isClassDeclaration(statement.parent) &&
+					enclosing.some(t => shadowed.has(t))
+				)
+					restoreMethod = bindMethodTemplates(params, enclosing);
+				const hidden = new Set(shadowed);
+				if (restoreMethod)
+					for (const p of params) hidden.delete(p.getSymbol()?.name);
+				const own = params.flatMap(t => templateName(t) ?? []);
+				templates = [...own, ...enclosing.filter(t => !hidden.has(t))];
 				// An inherited callback is safe to reprint only while all of its
 				// original template names still refer to the same bindings.
 				enter(
@@ -4565,19 +4662,33 @@ function annotate(
 		// Closure only sees the union of tuple positions. Cast the receiver
 		// for this one access so calls retain their this value, assignments
 		// remain valid targets, and side effects still run exactly once.
+		// Keep the optional chain intact by casting the object before ?.field.
+		const optionalField =
+			isElementAccessExpression(statement) &&
+			isPropertyAccessExpression(statement.expression) &&
+			statement.expression.questionDotToken &&
+			isIdentifier(statement.expression.name) &&
+			!(statement.expression.expression.flags & NodeFlags.OptionalChain)
+				? {
+						expression: statement.expression.expression,
+						name: statement.expression.name,
+					}
+				: undefined;
 		if (
 			isElementAccessExpression(statement) &&
 			(isNumericLiteral(statement.argumentExpression) ||
 				isStringLiteral(statement.argumentExpression) ||
 				isIdentifier(statement.argumentExpression)) &&
-			!(statement.expression.flags & NodeFlags.OptionalChain) &&
+			(optionalField ||
+				!(statement.expression.flags & NodeFlags.OptionalChain)) &&
 			statement.expression.kind !== SyntaxKind.SuperKeyword
 		) {
-			const receiver = statement.expression;
-			const input = checker.getTypeAtLocation(receiver);
-			const tuple = statement.questionDotToken
-				? checker.getNonNullableType(input)
-				: input;
+			const receiver = optionalField?.expression ?? statement.expression;
+			const input = checker.getTypeAtLocation(statement.expression);
+			const tuple =
+				optionalField || statement.questionDotToken
+					? checker.getNonNullableType(input)
+					: input;
 			// Closure keeps the declared union after a write or a type guard.
 			// Narrow this receiver only, preserving the reference for updates
 			// and calls and keeping the original index type for writes.
@@ -4627,7 +4738,13 @@ function annotate(
 			}
 			if (
 				tuple.isTupleType() &&
-				(expandingArrayEdge(tuple, checker) || tupleTail(receiver))
+				((optionalField &&
+					checker
+						.getIndexTypeOfType(tuple, IndexKind.Number)
+						?.isUnionType()) ||
+					expandingArrayEdge(tuple, checker) ||
+					tupleTail(receiver) ||
+					nestedTuple(receiver, tuple))
 			) {
 				const start = receiver.getStart(source);
 				const key = checker.getTypeAtLocation(
@@ -4672,25 +4789,75 @@ function annotate(
 							: tuple.getTarget().readonly
 								? '!ReadonlyArray<'
 								: '!Array<';
+						const nullable = (input: Type, view: string): string =>
+							input.isUnionType()
+								? '(' +
+									[
+										view,
+										...input
+											.getTypes()
+											.filter(
+												t =>
+													t.flags & TypeFlags.Nullable
+											)
+											.map(t => print(t, templates)),
+									].join('|') +
+									')'
+								: view;
 						const view = prefix + type + '>';
-						const cast = input.isUnionType()
-							? '(' +
-								[
-									view,
-									...input
-										.getTypes()
-										.filter(
-											t => t.flags & TypeFlags.Nullable
-										)
-										.map(t => print(t, templates)),
-								].join('|') +
-								')'
-							: view;
+						let cast = nullable(input, view);
+						if (optionalField) {
+							const key =
+								typed?.names.get(optionalField.name) ??
+								records?.names.get(optionalField.name) ??
+								optionalField.name.text;
+							const member = statement.questionDotToken
+								? cast
+								: view;
+							cast = nullable(
+								checker.getTypeAtLocation(receiver),
+								'{' + key + ': ' + member + '}'
+							);
+						}
 						edits.push(
 							[start, start, '(/** @type {' + cast + '} */ ('],
 							[receiver.end, receiver.end, '))']
 						);
 					}
+				}
+			}
+		}
+		// A cast inside a longer optional chain would break short-circuiting.
+		// Only a terminal value read can be typed as a whole.
+		if (
+			isElementAccessExpression(statement) &&
+			!optionalField &&
+			statement.expression.flags & NodeFlags.OptionalChain &&
+			isNumericLiteral(statement.argumentExpression) &&
+			valueRead(statement)
+		) {
+			const receiver = statement.expression;
+			const tuple = checker.getNonNullableType(
+				checker.getTypeAtLocation(receiver)
+			);
+			if (tuple.isTupleType() && nestedTuple(receiver, tuple)) {
+				const start = statement.getStart(source);
+				if (
+					!edits.some(
+						([a, b]) => a !== b && a < statement.end && start < b
+					) &&
+					canCast(statement, true)
+				) {
+					const result = print(
+						checker.getTypeAtLocation(statement),
+						templates,
+						records?.fields(statement)
+					);
+					if (result !== '?')
+						edits.push(
+							[start, start, '(/** @type {' + result + '} */ ('],
+							[statement.end, statement.end, '))']
+						);
 				}
 			}
 		}
@@ -4722,6 +4889,35 @@ function annotate(
 						[start, start, '/** @type {' + t + '} */ ('],
 						[statement.end, statement.end, ')']
 					);
+			}
+		}
+		// Closure's function(new:...) cannot bind constructor-local templates.
+		// Instantiate the declared construct signature at this new expression.
+		if (isNewExpression(statement)) {
+			const sig = checker.getResolvedSignature(statement);
+			const decl = sig?.declaration?.resolve();
+			if (
+				decl &&
+				(isConstructorTypeNode(decl) ||
+					isConstructSignatureDeclaration(decl)) &&
+				decl.typeParameters?.length &&
+				checker.getReturnTypeOfSignature(sig).isObjectType() &&
+				!/[/\\]lib\.[^/\\]+\.d\.ts$/.test(decl.getSourceFile().fileName)
+			) {
+				const expr = statement.expression;
+				const start = expr.getStart(source);
+				const type = constructType(expr, sig, templates);
+				if (
+					type.startsWith('function(new:') &&
+					!edits.some(
+						([a, b]) => a !== b && a < expr.end && start < b
+					)
+				) {
+					edits.push(
+						[start, start, '(/** @type {' + type + '} */ ('],
+						[expr.end, expr.end, '))']
+					);
+				}
 			}
 		}
 		// An omitted parameter gives Closure no argument from which to infer
@@ -4914,6 +5110,7 @@ function annotate(
 				}
 			}
 		}
+		restoreMethod?.();
 		if (params)
 			for (const parameter of params) owners.delete(ownerKey(parameter));
 		if (annotation && projections?.size) {
