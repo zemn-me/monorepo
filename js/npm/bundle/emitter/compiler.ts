@@ -20,6 +20,7 @@ import {
 	isArrayLiteralExpression,
 	isArrowFunction,
 	isAsExpression,
+	isAssertionExpression,
 	isBinaryExpression,
 	isBindingElement,
 	isBlock,
@@ -50,17 +51,20 @@ import {
 	isMethodDeclaration,
 	isMethodSignatureDeclaration,
 	isNamedImports,
+	isNonNullExpression,
 	isNumericLiteral,
 	isObjectBindingPattern,
 	isObjectLiteralExpression,
 	isParameterDeclaration,
 	isParameterPropertyDeclaration,
+	isParenthesizedExpression,
 	isPrefixUnaryExpression,
 	isPropertyAccessExpression,
 	isPropertyAssignment,
 	isPropertyDeclaration,
 	isPropertySignatureDeclaration,
 	isReturnStatement,
+	isSatisfiesExpression,
 	isSetAccessorDeclaration,
 	isShorthandPropertyAssignment,
 	isSignatureDeclaration,
@@ -3596,6 +3600,15 @@ function annotate(
 			}
 		}
 		if (!mixed) return;
+		// TypeScript strips parentheses around erasable assertions. Place
+		// the Closure cast directly around the surviving expression.
+		while (
+			isAssertionExpression(input) ||
+			isSatisfiesExpression(input) ||
+			isNonNullExpression(input) ||
+			isParenthesizedExpression(input)
+		)
+			input = input.expression;
 		const start = input.getStart(source);
 		if (
 			edits.some(
@@ -3958,6 +3971,60 @@ function annotate(
 				}
 			}
 		}
+		// IObject checks bracket indexing but does not declare arbitrary
+		// dotted keys. Give the receiver a view for this one property,
+		// preserving the flow type at the use and the original reference.
+		if (
+			isPropertyAccessExpression(statement) &&
+			isIdentifier(statement.name) &&
+			!(statement.expression.flags & NodeFlags.OptionalChain) &&
+			statement.expression.kind !== SyntaxKind.SuperKeyword
+		) {
+			const receiver = statement.expression;
+			const input = checker.getTypeAtLocation(receiver);
+			const members = input.isUnionType() ? input.getTypes() : [input];
+			if (
+				members.some(
+					t =>
+						t.isObjectType() &&
+						checker.getIndexTypeOfType(t, IndexKind.String) &&
+						!checker.getPropertyOfType(t, statement.name.text)
+				)
+			) {
+				const start = receiver.getStart(source);
+				const key = statement.name.text;
+				if (
+					!edits.some(
+						([a, b]) =>
+							(a <= start && start < b) ||
+							(a < statement.end && receiver.end < b)
+					) &&
+					canCast(statement, true)
+				) {
+					const value = print(
+						checker.getTypeAtLocation(statement),
+						templates,
+						records?.fields(statement)
+					);
+					const view = '{' + key + ': ' + value + '}';
+					const cast = statement.questionDotToken
+						? '(' +
+							[
+								view,
+								...members
+									.filter(t => t.flags & TypeFlags.Nullable)
+									.map(t => print(t, templates)),
+							].join('|') +
+							')'
+						: view;
+
+					edits.push(
+						[start, start, '(/** @type {' + cast + '} */ ('],
+						[receiver.end, receiver.end, '))']
+					);
+				}
+			}
+		}
 		// Closure only sees the union of tuple positions. Cast the receiver
 		// for this one access so calls retain their this value, assignments
 		// remain valid targets, and side effects still run exactly once.
@@ -3974,6 +4041,53 @@ function annotate(
 			const tuple = statement.questionDotToken
 				? checker.getNonNullableType(input)
 				: input;
+			// Closure keeps the declared union after a write or a type guard.
+			// Narrow this receiver only, preserving the reference for updates
+			// and calls and keeping the original index type for writes.
+			if (
+				!(statement.flags & NodeFlags.OptionalChain) &&
+				statement.parent.kind !== SyntaxKind.DeleteExpression &&
+				tuple.isObjectType() &&
+				!tuple.isTupleType() &&
+				(tuple.getAliasTypeArguments().length ||
+					(tuple.isTypeReference() && !checker.isArrayType(tuple)))
+			) {
+				const [index] = checker.getIndexInfosOfType(tuple);
+				if (
+					index?.valueType.isUnionType() &&
+					expandingRecord(tuple, checker)
+				) {
+					const item = checker.getTypeAtLocation(statement);
+					const start = receiver.getStart(source);
+					if (
+						item.id !== index.valueType.id &&
+						checker.isTypeAssignableTo(item, index.valueType) &&
+						!edits.some(([a, b]) => a < receiver.end && start < b)
+					) {
+						const name = print(
+							item,
+							templates,
+							records?.fields(statement)
+						);
+						if (name !== '?' && canCast(statement, true)) {
+							const view =
+								'!IObject<' +
+								print(index.keyType, templates) +
+								', ' +
+								name +
+								'>';
+							edits.push(
+								[
+									start,
+									start,
+									'(/** @type {' + view + '} */ (',
+								],
+								[receiver.end, receiver.end, '))']
+							);
+						}
+					}
+				}
+			}
 			if (tuple.isTupleType() && expandingArrayEdge(tuple, checker)) {
 				const start = receiver.getStart(source);
 				const key = checker.getTypeAtLocation(

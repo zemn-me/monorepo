@@ -146,11 +146,13 @@ function recordStep(type: Type, checker: Checker) {
 	const shape = isInterfaceDeclaration(decl)
 		? !decl.heritageClauses?.length && decl
 		: isTypeLiteralNode(decl.type) && decl.type;
-	if (!shape) return;
-	const only = shape.members.length === 1 ? shape.members[0] : undefined;
 	if (
-		!(only && isIndexSignatureDeclaration(only)) &&
-		!shape.members.every(isPropertySignatureDeclaration)
+		!shape ||
+		!shape.members.every(
+			field =>
+				isPropertySignatureDeclaration(field) ||
+				isIndexSignatureDeclaration(field)
+		)
 	)
 		return;
 	const param = checker.getTypeAtLocation(decl.typeParameters[0]!.name);
@@ -159,55 +161,66 @@ function recordStep(type: Type, checker: Checker) {
 			return checker.getTypeArguments(t)[0]?.id === param.id;
 		return wrappedInput(t, checker)?.id === param.id;
 	}
+	let index: Type | undefined;
 	let edge:
-		| { name: string | undefined; symbol: number; grows: boolean }
+		| {
+				name: string | undefined;
+				symbol: number;
+				grows: boolean;
+				member: number;
+		  }
 		| undefined;
 	for (const field of shape.members) {
 		let name: string | undefined;
 		if (isPropertySignatureDeclaration(field) && isIdentifier(field.name))
 			name = field.name.text;
-		else if (!isIndexSignatureDeclaration(field)) return;
+		else if (isIndexSignatureDeclaration(field) && !index) {
+			const indices = checker.getIndexInfosOfType(type);
+			const info = indices[0];
+			if (
+				indices.length !== 1 ||
+				!info ||
+				!(info.keyType.flags & (TypeFlags.String | TypeFlags.Number))
+			)
+				return;
+			index = info.valueType;
+		} else return;
 		if (!field.type) return;
 		const value = checker.getTypeAtLocation(field.type);
 		for (const member of value.isUnionType() ? value.getTypes() : [value]) {
 			if (member.id === param.id || member.flags & TypeFlags.Primitive)
 				continue;
+			// A named property can repeat the index signature's exact edge.
+			if (edge?.member === member.id) continue;
 			if (edge || !member.isObjectType()) return;
 			const owner = recordSymbol(member);
 			const arg = recordArgument(member, checker);
 			if (!owner || !arg || (arg.id !== param.id && !wraps(arg))) return;
 			edge = {
 				name,
+				member: member.id,
 				symbol: owner.id,
 				grows: arg.id !== param.id,
 			};
 		}
 	}
 	if (!edge) return;
-	let next: Type | undefined;
-	if (edge.name === undefined) {
-		// Remove the payload from the instantiated index union before
-		// matching its recursive member, even if both use the same alias.
-		const indices = checker.getIndexInfosOfType(type);
-		const index = indices[0];
-		if (
-			indices.length !== 1 ||
-			!index ||
-			!(index.keyType.flags & (TypeFlags.String | TypeFlags.Number))
-		)
-			return;
-		const payload = recordArgument(type, checker);
-		if (!payload) return;
-		const inputs = payload.isUnionType() ? payload.getTypes() : [payload];
-		const values = index.valueType;
-		next = (values.isUnionType() ? values.getTypes() : [values]).find(
-			t => t.isObjectType() && !inputs.some(input => input.id === t.id)
-		);
-	} else {
-		const actual = checker.getTypeOfPropertyOfType(type, edge.name);
-		next = actual && checker.getNonNullableType(actual);
-	}
-	if (next && recordSymbol(next)?.id === edge.symbol)
+	const values =
+		edge.name === undefined
+			? index
+			: checker.getTypeOfPropertyOfType(type, edge.name);
+	const payload = recordArgument(type, checker);
+	if (!values || !payload) return;
+	// A named property, like an index signature, can contain both the
+	// payload and the recursive record, even with the same alias.
+	const inputs = payload.isUnionType() ? payload.getTypes() : [payload];
+	const next = (values.isUnionType() ? values.getTypes() : [values]).find(
+		t =>
+			t.isObjectType() &&
+			recordSymbol(t)?.id === edge.symbol &&
+			!inputs.some(input => input.id === t.id)
+	);
+	if (next)
 		return { next, grows: edge.grows, id: symbol.id, nextId: edge.symbol };
 }
 

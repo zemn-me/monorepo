@@ -13591,6 +13591,15 @@ test('nested tuple declarations retain precise names and iterator order', async 
 			const [n,[s,...tail]]=next();
 			return n+s.length+tail.length;
 		}
+		export function alias(row:Row){
+			const source=row;
+			const [n,[s]]=(((source as Row)!) satisfies Row);
+			return n+s.length;
+		}
+		export function literal(s:string){
+			const [n,[item]]=[1,[{privateLabel:s}]] as const;
+			return item.privateLabel+n;
+		}
 		export function fallback(row:[number,[string?]?]){
 			const [n,[s='x']=['ok']]=row;
 			return n+s.length;
@@ -13604,7 +13613,7 @@ test('nested tuple declarations retain precise names and iterator order', async 
 		assert.ok(js.includes('@type {number} */ n'));
 		assert.ok(js.includes('@type {string} */ s'));
 		assert.ok(js.includes('@type {!Array<string>}'));
-		assert.ok(js.includes('@type {!Iterable<?>}'));
+		assert.equal(js.match(/@type \{!Iterable<\?>\} \*\/\s*\(/g)?.length, 4);
 		const mod = await import(
 			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
 		);
@@ -13632,6 +13641,8 @@ test('nested tuple declarations retain precise names and iterator order', async 
 		assert.deepEqual(events, ['next', 'inner', 'close']);
 		assert.equal(mod.fallback([4]), 6);
 		assert.equal(mod.fallback([4, []]), 5);
+		assert.equal(mod.alias([3, ['abc']]), 6);
+		assert.equal(mod.literal('x'), 'x1');
 	}
 });
 test('indexed method results share the exact projection with other records', async () => {
@@ -14227,6 +14238,58 @@ test('primitive NonNullable method instances keep their receiver and evaluate it
 	}
 });
 
+test('growing records separate recursive union members from their payloads', async () => {
+	const file = join(dir, 'mixed_growth.ts');
+	writeFileSync(
+		file,
+		`
+ type Bag<T>={next?:T|Bag<T[]>;payload:T}
+ interface Tree<T>{[key:string]:T|Tree<T[]>|undefined;payload:T;next?:Tree<T[]>}
+ type Queue<T>={[key:number]:T;next?:T|Queue<T[]>;payload:T};
+ type Row={publicName:string}
+ export function nest(x:Bag<Bag<number>>){return x}
+ export function named(x:Bag<Row|string>){return JSON.stringify(x)}
+ export function leaf(x:Tree<Row>){return x.next?.payload[0]?.publicName}
+ export function queue(x:Queue<number>){return x[0]}
+ export const output=named({payload:'root',next:{payload:[{publicName:'inner'}]}})
+ `
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/mixed_growth.js'), 'utf8');
+		const all =
+			js +
+			Object.values(
+				JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'))
+					.definitions
+			).join('\n');
+		assert.match(
+			all,
+			/@type \{\(undefined\|T\|!__ccType\$\d+\$\d+<!Array<T>>\)\} \*\/ this.next/
+		);
+		assert.match(
+			all,
+			/@extends \{IObject<string, \(undefined\|T\|!__ccType\$\d+\$\d+<!Array<T>>\)>\}/
+		);
+		assert.match(all, /@extends \{IObject<number, T>\}/);
+		assert.match(js, /@param \{!(__ccType\$\d+\$\d+)<!\1<number>>\}/);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.deepEqual(JSON.parse(mod.output), {
+			payload: 'root',
+			next: { payload: [{ publicName: 'inner' }] },
+		});
+		assert.equal(
+			mod.leaf({
+				payload: { publicName: 'one' },
+				next: { payload: [{ publicName: 'two' }] },
+			}),
+			'two'
+		);
+	}
+});
+
 test('growing dictionaries keep recursive index values and exposed payload fields', async () => {
 	const file = join(dir, 'bags.ts');
 	writeFileSync(
@@ -14285,5 +14348,94 @@ test('growing dictionaries keep recursive index values and exposed payload field
 			mod.expose({ item: { node: { label: 'ok' } } }),
 			'{"item":{"node":{"label":"ok"}}}'
 		);
+	}
+});
+
+test('growing dictionary reads retain narrowed values without changing write targets', async () => {
+	const file = join(dir, 'bag_reads.ts');
+	writeFileSync(
+		file,
+		`
+ type Bag<T>={ [key:string]: Bag<{node:T}>|T }
+ interface Pool<T>{ [index:number]:Pool<T[]>|T }
+ export function dynamic(x:Bag<number>,k:string,v:number){x[k]=v;return x[k]}
+ export function numeric(x:Pool<number>,i:number,v:number){x[i]=v;return x[i]}
+ export function unchanged(x:Bag<number>,k:string){return x[k]}
+ export function update(x:Bag<number>,k:string){
+    x[k]=3
+    x[k]+=2
+    const before=x[k]++
+    const after=x[k]
+    delete x[k]
+    return [before,after]
+ }
+ export function replace(x:Bag<number>,k:string){x[k]=4;x[k]={};return x[k]}
+ `
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/bag_reads.js'), 'utf8');
+		assert.match(
+			js,
+			/x\[k\] = v; return \(\s*\/\*\* @type \{!IObject<string, number>\}/
+		);
+		assert.match(
+			js,
+			/x\[i\] = v; return \(\s*\/\*\* @type \{!IObject<number, number>\}/
+		);
+		assert.match(js, /function unchanged\(x, k\) \{ return x\[k\]/);
+		assert.match(js, /x\[k\] = 4; x\[k\] = \{\}/);
+		assert.match(js, /delete x\[k\]/);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		const bag = {};
+		assert.equal(mod.dynamic(bag, 'value', 9), 9);
+		assert.deepEqual(bag, { value: 9 });
+		assert.equal(mod.numeric({}, 3, 7), 7);
+		assert.deepEqual(mod.update(bag, 'value'), [5, 6]);
+		assert.deepEqual(bag, {});
+		assert.deepEqual(mod.replace(bag, 'value'), {});
+	}
+});
+
+test('dotted dictionary access retains narrowing and optional receiver semantics', async () => {
+	const file = join(dir, 'dotted.ts');
+	writeFileSync(
+		file,
+		`
+		type Dict<T>={[key:string]: T|Dict<{node:T}>}
+		export function direct(x:Dict<number>){return x.a}
+		export function flat(x:Record<string,string>){return x.key}
+		export function update(x:Dict<number>,v:number){x.a=v;return x.a}
+		export function run(next:()=>Dict<number>){return next().a}
+		export function optional(input?:Dict<string>){return input?.a}
+		export function test(input:Dict<string>){return typeof input.a==='string'?input.a.toUpperCase():'missing'}
+	`
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/dotted.js'), 'utf8');
+		assert.ok(js.includes('@type {{a: number}}'));
+		assert.ok(js.includes('@type {{key: string}}'));
+		assert.ok(js.includes('@type {{a: string}}'));
+		assert.ok(js.includes('@type {({a: (undefined|string|'));
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		const obj = { a: 2 };
+		assert.equal(mod.update(obj, 3), 3);
+		assert.equal(obj.a, 3);
+		let count = 0;
+		assert.equal(
+			mod.run(() => {
+				count++;
+				return obj;
+			}),
+			3
+		);
+		assert.equal(count, 1);
+		assert.equal(mod.optional(), undefined);
+		assert.equal(mod.test({ a: 'word' }), 'WORD');
 	}
 });
