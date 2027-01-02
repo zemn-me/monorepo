@@ -742,8 +742,34 @@ export function expandingArrayEdge(
 			if (index >= 0 && origin.accepts(inputs[index]!))
 				return { index, grows: t.id !== origin.input.id };
 		}
-		function dependency(t: Type): Dependency | undefined {
-			const arg = parameter(t);
+		// A named wrapper keeps its actual type arguments in its identity,
+		// including a parameter unused in its fields. Follow these arguments
+		// rather than recursively expanding instantiated alias bodies.
+		function retained(field: Type) {
+			if (
+				!field.getAliasSymbol() ||
+				!field.isObjectType() ||
+				(field.isTupleType() &&
+					field
+						.getTarget()
+						.elementFlags.includes(ElementFlags.Variadic))
+			)
+				return;
+			const args = field.getAliasTypeArguments();
+			if (
+				!args.length ||
+				(!field.isTupleType() &&
+					!checker.isArrayType(field) &&
+					!wrapperFields(field, checker))
+			)
+				return;
+			return args;
+		}
+		function dependency(
+			t: Type,
+			variable?: number
+		): Dependency | undefined {
+			const arg = !retained(t) && parameter(t);
 			if (arg) return new Map([[arg.index, arg.grows]]);
 			// Every path below a fixed row, array, or tuple adds a wrapper.
 			// A repeated alias is safe only for an explicit nested use such
@@ -772,11 +798,30 @@ export function expandingArrayEdge(
 					const required = field
 						.getTypes()
 						.filter(p => !(p.flags & TypeFlags.Nullable));
-					if (required.length !== 1) return;
-					stack.push(required[0]!);
+					// Outside a container a union can simply stabilize. Inside
+					// one, primitive alternatives cannot absorb the growing
+					// object if all the other parameters stay primitive.
+					if (
+						required.length > 1 &&
+						(variable === undefined ||
+							inputs.some(
+								(input, i) =>
+									i !== variable &&
+									parts(input).some(
+										p => !(p.flags & TypeFlags.Primitive)
+									)
+							))
+					)
+						return;
+					for (const part of required) stack.push(part);
 					continue;
 				}
 				if (witnesses.has(field)) return;
+				const args = retained(field);
+				if (args) {
+					for (const arg of args) stack.push(arg);
+					continue;
+				}
 				const owner =
 					field.getAliasSymbol() ??
 					(!field.isTypeReference() && field.getSymbol());
@@ -879,8 +924,16 @@ export function expandingArrayEdge(
 				const target = member.getAliasSymbol();
 				if (!target || !member.isTypeReference()) return;
 				const mapped: Dependency[] = [];
-				for (const argument of member.getAliasTypeArguments()) {
-					const arg = dependency(argument);
+				const actualArgs = member.getAliasTypeArguments();
+				const changes = actualArgs.flatMap((t, i) =>
+					t.id === params[i]?.id ? [] : [i]
+				);
+				const variable =
+					target.id === alias?.id && changes.length === 1
+						? changes[0]
+						: undefined;
+				for (const argument of actualArgs) {
+					const arg = dependency(argument, variable);
 					if (!arg) return;
 					mapped.push(arg);
 				}

@@ -401,6 +401,41 @@ export function read(x,y,api) {
 	);
 });
 
+test('npm nominal rows bind projected properties per object literal', async () => {
+	const path = join(dir, 'projected-fields.ts');
+	writeFileSync(
+		path,
+		`
+function read<T extends {longKey:unknown}>(obj:T):T['longKey']{return obj.longKey}
+function deep<T extends {outerName:{innerValue:unknown}}>(obj:T):T['outerName']['innerValue']{return obj.outerName.innerValue}
+export function run(){return [read({longKey:3}),deep({outerName:{innerValue:'yes'}})]}
+export function single(){return read({longKey:'also'})}
+export function generic<U>(u:U){return deep({outerName:{innerValue:u}})}
+export function nested(){return deep({outerName:{innerValue:'ok'}})}
+`
+	);
+	await compile([path], config, dir, 'npm');
+	const js = readFileSync(join(dir, 'modules/projected-fields.js'), 'utf8');
+	const row = /!(__ccRow\$\d+)<number>/.exec(js)?.[1];
+	assert.ok(row);
+	assert.ok(js.includes('!' + row + '<string>'));
+	assert.match(js, /@constructor @struct @template Field0/);
+	assert.match(js, /!__ccRow\$\d+<\{innerValue: string\}>/);
+	assert.ok(
+		js.includes(
+			'mapunion(mapunion(T, (Part0) => propType("outerName", Part0)), (Part1) => propType("innerValue", Part1))'
+		)
+	);
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+	);
+	assert.deepEqual(mod.run(), [3, 'yes']);
+	assert.equal(mod.single(), 'also');
+	assert.match(js, /!__ccRow\$\d+<\{innerValue: U\}>/);
+	assert.equal(mod.generic(5), 5);
+	assert.equal(mod.nested(), 'ok');
+});
+
 test('npm public shorthand, optional lookups and array bindings keep their contracts', async () => {
 	const path = join(dir, 'external-fields.ts');
 	writeFileSync(
@@ -5213,6 +5248,46 @@ ${other}`
 		assert.equal(mod.Page(), 42);
 		assert.equal(view.includes('.longInput'), !!other, view);
 		if (other) assert.equal(mod.callback({ longInput: 5 }), 5);
+	}
+});
+test('indexed reads through generic arrays follow the producer layout', async () => {
+	const path = join(dir, 'bounded_array.ts');
+	writeFileSync(
+		path,
+		`
+function prop<T extends readonly {innerKey:unknown}[]>(x:T,n:number):T[number]['innerKey']{return x[n].innerKey}
+function fixed<T extends readonly {fixedKey:number}[]>(x:T){return x[0].fixedKey}
+function quoted<T extends readonly {quotedKey:number}[]>(x:T){return x['0'].quotedKey}
+function union<T extends readonly {unionKey:number}[]|{[index:number]:{unionKey:number}}>(x:T,n:number){return x[n].unionKey}
+function opt<T extends readonly {optionalKey:number}[]>(x:T|undefined,n:number){return x?.[n]?.optionalKey}
+function pass<T extends readonly {wireKey:number}[]>(x:T,n:number){return x[n]}
+function tuple<T extends readonly [{firstKey:number},{nextKey:number}]>(x:T){return x[1].nextKey}
+function write<T extends {writeKey:number}[]>(x:T,n:number){x[n].writeKey++;return x[n].writeKey}
+function tupleChoice<T extends readonly [{itemKey:number},{itemKey:number}]>(x:T,b:boolean){return x[b?"0":"1"].itemKey}
+export function run(){return [
+prop([{innerKey:1},{innerKey:2}],1),
+fixed([{fixedKey:3}]),
+quoted([{quotedKey:4}]),
+union([{unionKey:5}],0),
+opt([{optionalKey:6}],0),
+JSON.stringify(pass([{wireKey:7}],0)),
+tuple([{firstKey:-1},{nextKey:8}]),
+write([{writeKey:8}],0),tupleChoice([{itemKey:1},{itemKey:10}],false)
+]}
+`
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([path], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/bounded_array.js'), 'utf8');
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.deepEqual(mod.run(), [2, 3, 4, 5, 6, '{"wireKey":7}', 8, 9, 10]);
+		if (mode === 'remix')
+			assert.doesNotMatch(
+				js,
+				/innerKey|fixedKey|quotedKey|optionalKey|writeKey/
+			);
 	}
 });
 test('optional indexed reads keep inferred Array.from rows linked through the container', async () => {
@@ -12086,6 +12161,63 @@ test('Closure types retain templates under inference-only wrappers', async () =>
 	assert.ok(js.includes('@param {T} fallback'), js);
 });
 
+test('generic property lookups and conditional guards use emitted field names', async () => {
+	const file = join(dir, 'projected_fields.ts');
+	writeFileSync(
+		file,
+		`
+function read<T extends {longKey:unknown}>(obj:T):T['longKey']{return obj.longKey}
+function deep<T extends {outerName:{innerValue:unknown}}>(obj:T):T['outerName']['innerValue']{return obj.outerName.innerValue}
+export function run(){return [read({longKey:3}),deep({outerName:{innerValue:'yes'}})]}
+export function single(){return read({longKey:4})}
+export function nested(){return deep({outerName:{innerValue:'ok'}})}
+function pick<T extends {importantKey:unknown}>(a:T,b:T,flag:boolean):T['importantKey']{return flag?a.importantKey:b.importantKey}
+function guarded<T extends {sourceKey:unknown,otherKey:unknown}>(a:T):T extends {sourceKey:string}?T['otherKey']:number{throw Error()}
+function opt<T extends {optionalKey:unknown}>(x:T|undefined):T['optionalKey']|undefined{return x?.optionalKey}
+export function more(){return [pick({importantKey:11},{importantKey:12},false),opt({optionalKey:9})]}
+export function check(){return guarded({sourceKey:'str',otherKey:true})}
+`
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(
+			join(dir, 'modules/projected_fields.js'),
+			'utf8'
+		);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.deepEqual(mod.run(), [3, 'yes']);
+		assert.deepEqual(mod.more(), [12, 9]);
+		if (mode === 'remix') {
+			assert.doesNotMatch(
+				js,
+				/longKey|outerName|innerValue|optionalKey|sourceKey|otherKey|importantKey/
+			);
+			const path = /function deep\(obj\).*?obj\.([\w$]+)\.([\w$]+)/.exec(
+				js
+			);
+			assert.ok(path, js);
+			assert.ok(
+				js.includes(
+					'mapunion(mapunion(T, (Part0) => propType("' +
+						path[1] +
+						'", Part0)), (Part1) => propType("' +
+						path[2] +
+						'", Part1))'
+				),
+				js
+			);
+		} else
+			assert.ok(
+				js.includes(
+					'mapunion(mapunion(T, (Part0) => propType("outerName", Part0)), (Part1) => propType("innerValue", Part1))'
+				),
+				js
+			);
+	}
+});
+
 test('Closure types project nested generic properties only with a proven conditional guard', async () => {
 	const js = await emit(`
 	type Payload<T> = T extends {meta:{value:unknown}} ? T['meta']['value'] : unknown
@@ -12093,8 +12225,16 @@ test('Closure types project nested generic properties only with a proven conditi
 	export function uncertain<U>(obj:U):Payload<U>{throw Error()}
 	export function read<T extends {field:number}>(obj:T):T["field"]{return obj.field}
 	`);
-	assert.ok(js.includes(':= propType("value", propType("meta", T)) =:'), js);
-	assert.ok(js.includes(':= propType("field", T) =:'), js);
+	assert.ok(
+		js.includes(
+			':= mapunion(mapunion(T, (Part0) => propType("meta", Part0)), (Part1) => propType("value", Part1)) =:'
+		),
+		js
+	);
+	assert.ok(
+		js.includes(':= mapunion(T, (Part0) => propType("field", Part0)) =:'),
+		js
+	);
 	assert.match(js, /@return \{\?\}\s*\*\/\s*export function uncertain/);
 });
 
@@ -12113,7 +12253,7 @@ test('Closure types keep multiple projections in a returned generic callback', a
 	assert.match(js, /return \(\s*\/\*\*/);
 	assert.match(
 		js,
-		/propType\("a", T\) =:\s+\* @template .*propType\("b", T\) =:/
+		/mapunion\(T, \(Part0\) => propType\("a", Part0\)\) =:\s+\* @template .*mapunion\(T, \(Part0\) => propType\("b", Part0\)\) =:/
 	);
 	const mod = await import(
 		'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
@@ -12432,6 +12572,148 @@ test('Closure types bind method templates alongside their record template', asyn
 	);
 });
 
+test('widened indexed types survive returned callbacks and containers', async () => {
+	const file = join(dir, 'nested_indexes.ts');
+	writeFileSync(
+		file,
+		`
+export function build<T extends readonly unknown[]>(x:T):(v:T[number])=>T[number]{return y=>x.length?x[0]:y}
+export function f<T extends {left:unknown,right:unknown}>(x:T):(v:T['left'|'right'])=>T['left'|'right']{return y=>x.left??y}
+type Pair={left:number|string;right:number}
+export function array(a:number[]){return build<(number|string)[]>(a)('hi')}
+export function fields(a:{left:number,right:number}){return f<Pair>(a)('hi')}
+type Choice = number|string
+type Call<V>=(arg:V)=>V
+type Out<T extends readonly unknown[]>={get:Call<T[number]>}
+function row<T extends readonly unknown[]>(x:T):Out<T>{return {get:y=>x.length?x[0]:y}}
+function plain<T extends readonly unknown[]>(x:T){return {get:(v:T[number]):T[number]=>x.length?x[0]:v}}
+function listOf<T extends readonly unknown[]>(x:T):Call<T[number]>[]{return [v=>x.length?x[0]:v]}
+export function run(a:number[]){return [row<Choice[]>(a).get('a'),plain<Choice[]>(a).get('b'),listOf<Choice[]>(a)[0]('c')]}
+function independent<T>(v:T){return {value:v,get<A extends readonly unknown[]>(a:A):A[number]{return a[0]}}}
+export function unrelated(){return independent(2).value}
+interface Holder<A extends readonly unknown[]> {read:Call<A[number]>}
+function hold<A extends readonly unknown[]>(x:A):Holder<A>{return {read:y=>x.length?x[0]:y}}
+function tuple<A extends readonly unknown[]>(x:A):[Call<A[number]>,string]{return [y=>x.length?x[0]:y,'ok']}
+export function boxed(a:number[]){const pair=tuple<Choice[]>(a);return [hold<Choice[]>(a).read('a'),pair[0]('b')]}
+type Chain<T> = [T, Chain<T[]>]
+function chain<T>(x:T):Chain<T>{throw Error()}
+type Link<T> = {value:T,next:Link<T[]>}
+function link<T>(x:T):Link<T>{throw Error()}
+export function test(x:number){return [chain(x)[0],link(x).value]}
+`
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/nested_indexes.js'), 'utf8');
+		assert.match(
+			js,
+			/function\(!Array<\(string\|number\)>\): function\(\(string\|number\)\): \(string\|number\)/
+		);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.ok(js.includes('return independent(2).'), js);
+		assert.equal(mod.unrelated(), 2);
+		assert.match(js, /\*\/\s*\(hold\)\)\(a\)/);
+		assert.match(
+			js,
+			/@type \{!Array<function\(\(string\|number\)\): \(string\|number\)>\}/
+		);
+		assert.deepEqual(mod.boxed([]), ['a', 'b']);
+		assert.deepEqual(mod.boxed([4]), [4, 4]);
+		assert.equal(mod.array([]), 'hi');
+		assert.equal(mod.fields({ left: 4, right: 2 }), 4);
+		assert.deepEqual(mod.run([]), ['a', 'b', 'c']);
+		assert.deepEqual(mod.run([7]), [7, 7, 7]);
+	}
+});
+
+test('indexed returns respect widened inputs and resolved conditional branches', async () => {
+	const file = join(dir, 'wide_index.ts');
+	writeFileSync(
+		file,
+		`
+type Choice = string | number[]
+type Pair = {left:Choice,right:Choice}
+function get<T extends readonly unknown[]>(values:T):T[number]{return values[0]}
+function pick<T extends {left:unknown,right:unknown}>(values:T,b:boolean):T['left'|'right'] {return b ? values.left : values.right}
+export function explicit(values:number[][]){
+ const v=get<Choice[]>(values)
+ return typeof v==='string'?v.toUpperCase():v[0].toFixed()
+}
+export function picked(values:{left:number[],right:number[]}){
+ const v=pick<Pair>(values,false)
+ return typeof v==='string'?v.toUpperCase():v[0].toFixed()
+}
+export function inferred(values:number[][]){
+ const wide: Choice[]=values
+ const v=get(wide)
+ return typeof v==='string'?v.toUpperCase():v[0].toFixed()
+}
+export function alias(values:number[][]){
+ const read=get<Choice[]>
+ const v=read(values)
+ return typeof v==='string'?v.toUpperCase():v[0].toFixed()
+}
+export function fixed(values:number[][]){
+ const read:(values:Choice[])=>Choice=get
+ return read(values)
+}
+export function optional(values:number[][],present:boolean){
+ const read=present?get:undefined
+ return read?.<Choice[]>(values)
+}
+function consume<T extends readonly unknown[]>(values:T,item:T[number]){return true}
+export function input(values:number[][]){return consume<Choice[]>(values,'ok')}
+type Tagged=Pair & {kind:unknown}
+function branch<T extends Tagged>(v:T):T extends {kind:string}?T['left'|'right']:boolean{throw Error()}
+export function closed(v:{kind:string,left:number[],right:number[]}):boolean{return branch<Tagged>(v)}
+export function spread(values:{left:number[],right:number[]}){
+ const v=pick<Pair>(values,...[true] as const)
+ return typeof v==='string'?v.toUpperCase():v[0].toFixed()
+}
+export function onObject(v:{kind:string,left:number[],right:number[]},ok:boolean){
+ const obj=ok?{read:branch}:undefined
+ return obj?.read<Tagged>(v)
+}
+`
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/wide_index.js'), 'utf8');
+		assert.match(js, /templateTypeOf\(Part0,0\)/);
+		assert.match(
+			js,
+			/mapunion\(T, \(Part0\) => union\(propType\("left", Part0\), propType\("right", Part0\)\)\)/
+		);
+		assert.equal(
+			js.match(
+				/@type \{function\(!Array<\(string\|!Array<number>\)>\): \(string\|!Array<number>\)\}/g
+			)?.length,
+			4,
+			js
+		);
+		assert.match(js, /\): boolean\} \*\/\s*\(branch\)\)/);
+		assert.match(js, /\(read\)\)\?\.\(values\)/);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.equal(mod.spread({ left: [7], right: [5] }), '7');
+		assert.match(js, /\(pick\)\)\(values, \.\.\.\[true\]\)/);
+		assert.match(js, /@param \{\?\} item/);
+		assert.equal(mod.input([[3]]), true);
+		assert.equal(mod.explicit([[2]]), '2');
+		assert.equal(mod.picked({ left: [1], right: [3] }), '3');
+		assert.match(js, /\(obj\)\)\?\./);
+		assert.equal(
+			mod.onObject({ kind: 'yes', left: [], right: [] }, false),
+			undefined
+		);
+		assert.equal(mod.optional([], false), undefined);
+		assert.deepEqual(mod.optional([[2]], true), [2]);
+	}
+});
+
 test('Closure distributes conditional results over primitive template arguments', async () => {
 	const js = await emit(`
 	type PickKind<V> = V extends number ? string[] : V extends string ? number[] : boolean;
@@ -12463,7 +12745,10 @@ test('Closure follows proven conditional branches through generic containers', a
 	export function same<T extends {kind:string}>(v:T):T extends {kind:string} ? T : never{throw Error()}
 	`);
 	assert.match(js, /@return \{!Array<__ccProjection\$\d+>\}/);
-	assert.match(js, /:= propType\("count", T\) =:/);
+	assert.match(
+		js,
+		/:= mapunion\(T, \(Part0\) => propType\("count", Part0\)\) =:/
+	);
 	assert.match(js, /@return \{T\}\s*\*\/\s*export function same/);
 });
 
@@ -13179,7 +13464,7 @@ test('Closure types retain local class shapes and method templates on extracted 
 		js,
 		/@template R @param \{T\} arg0 @param \{R\} arg1 @return \{R\} \*\/ "call with":/
 	);
-	assert.match(js, /propType\("a b", T\)/);
+	assert.match(js, /mapunion\(T, \(Part0\) => propType\("a b", Part0\)\)/);
 });
 
 test('generic methods reuse only their own receiver projections', async () => {
@@ -13314,7 +13599,12 @@ test('assignability through any does not prove a conditional guard', async () =>
 		js,
 		/sub\(propType\("value", propType\("data", Member\)\), "string"\)/
 	);
-	assert.equal(js.match(/:= propType\("value", T\) =:/g)?.length, 2);
+	assert.equal(
+		js.match(
+			/:= mapunion\(T, \(Part0\) => propType\("value", Part0\)\) =:/g
+		)?.length,
+		2
+	);
 });
 
 test('Closure binds generic index types at each instantiation', async () => {
@@ -15149,7 +15439,9 @@ export function pick(c:{data:{output:string|undefined}}){return parser(c).withDe
 		await compile([file], config, dir, mode);
 		const js = readFileSync(join(dir, 'modules/projection.js'), 'utf8');
 		assert.ok(
-			js.includes('mapunion(propType("output", propType("data", T)),')
+			js.includes(
+				'mapunion(mapunion(mapunion(T, (Part0) => propType("data", Part0)), (Part1) => propType("output", Part1)),'
+			)
 		);
 		assert.match(
 			js,
@@ -16198,6 +16490,94 @@ test('growing tuples and arrays follow nested row and array wrappers', async () 
 		);
 		assert.equal(mod.next([1, [{ row: { inner: [[3]] } }]]), 3);
 		assert.equal(mod.mutual([2, [{ entry: [[4]] }]]), 4);
+	}
+});
+
+test('nested tuple unions keep primitive columns and preserve finite alternatives', async () => {
+	const file = join(dir, 'tuple_unions.ts');
+	writeFileSync(
+		file,
+		`
+ type Row<T,U>=[T,Row<{head:T|U},U>]
+ type Vector<T,U>=[T,Vector<Array<[T,U]|U>,U>]
+ type Stable<T,U>=[T,Stable<T|U,U>]
+ type Top<T,U>=[T,Top<Array<T|U>,U>]
+ export function walk(x:Row<string,number>){return x.map(v=>typeof v==='string'?v:v[0].head)}
+ export function child(x:Row<string,number>){return x[1]}
+ export function deep(x:Row<string,number>){return x[1][1][0].head}
+ export function row(x:Row<string,number>){return x[1][0].head}
+ export function vector(x:Vector<string,number>){return x[1][0][0]}
+ export function stable(x:Stable<number,string>){return x}
+ export function top(x:Top<number,unknown>){return x}
+ `
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/tuple_unions.js'), 'utf8');
+		const declarations =
+			js +
+			Object.values(
+				JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'))
+					.definitions
+			).join('\n');
+		assert.match(
+			js,
+			/@param \{!Array<\(string\|!Array<__ccType\$\d+\$\d+>\)>\} x/
+		);
+		assert.match(
+			declarations,
+			/function (__ccType\$\d+\$\d+)\(\) \{\s*\/\*\* @type \{\(\(string\|number\)\|!\1\)\} \*\/ this\.head;/
+		);
+		assert.match(
+			declarations,
+			/@typedef \{\(!__ccType\$\d+\$\d+\|!Array<(__ccType\$\d+\$\d+)>\)\} \*\/ var \1;/
+		);
+		assert.ok(js.includes('head: (string|number)'), js);
+		assert.ok(js.includes('!Array<(number|!Array<(string|number)>)>'), js);
+		assert.match(js, /@param \{!Array<\(number\|__ccType\$\d+\$\d+\)>\} x/);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		const sample = ['a', [{ head: 4 }, [{ head: { head: 'a' } }]]];
+		assert.deepEqual(mod.walk(sample), ['a', 4]);
+		assert.equal(mod.child(sample), sample[1]);
+		assert.deepEqual(mod.deep(sample), { head: 'a' });
+		assert.equal(mod.row(['a', [{ head: 4 }]]), 4);
+		assert.deepEqual(mod.vector(['a', [[['b', 3]]]]), ['b', 3]);
+	}
+});
+
+test('recursive tuple analysis follows the arguments retained by named wrappers', async () => {
+	const file = join(dir, 'alias_inputs.ts');
+	writeFileSync(
+		file,
+		`
+ type Data<A,B> = {row?:{items:[A,B]}}
+ type Values<A,B> = Array<readonly [A,B]>
+ type Skip<A,B> = {row:[B,B]}
+ type Left<T,U>=[T,Left<Data<T,U>,U>]
+ type Right<T,U>=[T,Right<Values<T,U>,U>]
+ type Phantom<T,U>=[T,Phantom<Skip<T,U>,U>]
+ type Stable<T,U>=[T,Stable<Skip<U,U>,U>]
+ export function left(x:Left<string,number>){return x[1][0].row?.items[0]}
+ export function right(x:Right<string,number>){return x[1][0][0][1]}
+ export function phantom(x:Phantom<string,number>){return x[1][0].row[0]}
+ export function stable(x:Stable<string,number>){return x}
+ `
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/alias_inputs.js'), 'utf8');
+		assert.ok(js.includes('items: !Array<'), js);
+		assert.ok(js.includes('!ReadonlyArray<number>'), js);
+		assert.match(js, /@param \{!Array<\(string\|__ccType\$\d+\$\d+\)>\} x/);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.equal(mod.left(['a', [{ row: { items: ['b', 3] } }]]), 'b');
+		assert.equal(mod.left(['a', [{}]]), undefined);
+		assert.equal(mod.phantom(['a', [{ row: [8, 9] }]]), 8);
+		assert.equal(mod.right(['a', [[['b', 4]]]]), 4);
 	}
 });
 

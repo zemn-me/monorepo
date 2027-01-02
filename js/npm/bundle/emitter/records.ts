@@ -1836,9 +1836,12 @@ export function recordGraph(
 	function hasArrayStorage(node: Node) {
 		// Optional chaining adds undefined to the receiver. Only a present
 		// receiver can supply a row to the numeric access.
-		const type = checker.getNonNullableType(
+		const receiver = checker.getNonNullableType(
 			checker.getTypeAtLocation(node)
 		);
+		const type = receiver.isTypeParameter()
+			? (checker.getBaseConstraintOfType(receiver) ?? receiver)
+			: receiver;
 		return (
 			checker.isArrayType(type) ||
 			checker.isTupleType(type) ||
@@ -7352,7 +7355,8 @@ export function recordGraph(
 				!queryData.has(receiver.parent)
 			) {
 				const index =
-					/^(0|[1-9][0-9]*)$/.test(name.text) && isArray(receiver);
+					/^(0|[1-9][0-9]*)$/.test(name.text) &&
+					hasArrayStorage(receiver);
 				uses.set(
 					receiver.parent,
 					member(container, index ? Number(name.text) : name.text)
@@ -8125,29 +8129,19 @@ export function recordGraph(
 					byParent.set(root, known);
 				}
 				for (const [key, child] of fields) {
-					const previous = known.get(key);
+					// Tuple positions and their string spellings select the same row.
+					const name = typeof key === 'number' ? String(key) : key;
+					const previous = known.get(name);
 					if (previous && previous.root !== child.root) {
 						previous.join(child);
 						changed = true;
 					}
-					known.set(key, child);
+					known.set(name, child);
+					if (typeof key === 'number') known.set(key, child);
 					if (root.open && !child.root.open) {
 						child.root.open = true;
 						changed = true;
 					}
-				}
-			}
-			for (const [dict, value] of indexed) {
-				const root = dict.root;
-				for (const child of byParent.get(root)?.values() ?? []) {
-					if (child.root !== value.root) {
-						value.join(child);
-						changed = true;
-					}
-				}
-				if (root.open && !value.root.open) {
-					value.root.open = true;
-					changed = true;
 				}
 			}
 			byRoot.clear();
@@ -8161,7 +8155,9 @@ export function recordGraph(
 				byRoot.set(root, items);
 				for (const [index, position] of byParent.get(root) ?? []) {
 					if (
-						typeof index === 'number' &&
+						(typeof index === 'number' ||
+							(typeof index === 'string' &&
+								/^(0|[1-9][0-9]*)$/.test(index))) &&
 						items.root !== position.root
 					) {
 						items.join(position);
@@ -8181,6 +8177,27 @@ export function recordGraph(
 				}
 				if (root.open && !items.root.open) {
 					items.root.open = true;
+					changed = true;
+				}
+			}
+			for (const [dict, value] of indexed) {
+				const root = dict.root;
+				// A dictionary lookup may be indexing an array through a
+				// type parameter or a union. Its producers still carry the
+				// element layout even if the receiver type hides it.
+				const rows = byRoot.get(root);
+				if (rows && rows.root !== value.root) {
+					value.join(rows);
+					changed = true;
+				}
+				for (const child of byParent.get(root)?.values() ?? []) {
+					if (child.root !== value.root) {
+						value.join(child);
+						changed = true;
+					}
+				}
+				if (root.open && !value.root.open) {
+					value.root.open = true;
 					changed = true;
 				}
 			}
@@ -9305,13 +9322,18 @@ export function recordGraph(
 		}
 		return {
 			names,
-			nominal: (source: SourceFile, overlaps: (node: Node) => boolean) =>
+			nominal: (
+				source: SourceFile,
+				overlaps: (node: Node) => boolean,
+				projection?: NominalProjection
+			) =>
 				nominalRecords(
 					source,
 					layouts,
 					names,
 					mode === 'linked',
-					overlaps
+					overlaps,
+					projection
 				),
 			fields: (node: Node) => {
 				const slot = wrapperSlots.get(node) ?? slots.get(node);
@@ -9341,6 +9363,11 @@ export function recordGraph(
 	return { permitsRename, allocate, externalInputs };
 }
 
+type NominalProjection = {
+	keys: Map<Map<string, string>, Set<string>>;
+	type(node: ObjectLiteralExpression, key: string): string;
+};
+
 // Closure can reuse a name across unrelated nominal types. A @record
 // would instead allow structural subtyping between these same objects.
 // Cast literals and receivers without constructing an instance or changing
@@ -9350,7 +9377,8 @@ function nominalRecords(
 	layouts: Map<Group, Map<string, string>>,
 	names: Map<Key, string>,
 	linked: boolean,
-	overlaps: (node: Node) => boolean
+	overlaps: (node: Node) => boolean,
+	projection?: NominalProjection
 ) {
 	const edits: { start: number; end: number; name: string }[] = [];
 	if (source.text.includes('__ccRow$') || source.text.includes('__ccField$'))
@@ -9409,20 +9437,52 @@ function nominalRecords(
 		)
 			continue;
 		const type = '__ccRow$' + serial++;
+		// Keep one nominal identity per layout while each literal supplies
+		// its own property types to propType transformations.
+		const slots = new Map<string, string>();
+		for (const key of projection?.keys.get(mapping) ?? [])
+			slots.set(key, 'Field' + slots.size);
+		const templates = slots.size
+			? ' @template ' + [...slots.values()].join(', ')
+			: '';
 		let declaration =
-			';/** @constructor @struct */ function ' + type + '(){}';
+			';/** @constructor @struct' +
+			templates +
+			' */ function ' +
+			type +
+			'(){}';
 		for (const key of mapping.keys()) {
 			// A linked vendor may expose the same spelling. Keep the domain
 			// separate from externs but leave the final spelling to Closure.
 			const field = linked ? '__ccField$' + key : key;
 			mapping.set(key, field);
 			declaration +=
-				'/** @type {?} */ ' + type + '.prototype.' + field + ';';
+				'/** @type {' +
+				(slots.get(key) ?? '?') +
+				'} */ ' +
+				type +
+				'.prototype.' +
+				field +
+				';';
 		}
 		for (const site of sites) names.set(site, mapping.get(site.text)!);
 		for (const node of receivers) {
-			insert(node.getStart(source), '/** @type {!' + type + '} */ (');
-			insert(node.end, ')');
+			const optional =
+				isPropertyAccessExpression(node.parent) &&
+				!!node.parent.questionDotToken;
+			const args =
+				projection && slots.size && isObjectLiteralExpression(node)
+					? [...slots.keys()].map(key => projection.type(node, key))
+					: undefined;
+			insert(
+				node.getStart(source),
+				(optional ? '(' : '') +
+					'/** @type {!' +
+					type +
+					(args ? '<' + args.join(', ') + '>' : '') +
+					'} */ ('
+			);
+			insert(node.end, optional ? '))' : ')');
 		}
 		insert(source.end, '\n' + declaration);
 	}
