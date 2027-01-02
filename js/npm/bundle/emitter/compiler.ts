@@ -106,7 +106,7 @@ import {
 	importedMembers,
 	type RecordLayout,
 	recordGraph,
-	wrappedInput,
+	recordInput,
 } from './records.js';
 import {
 	classMember,
@@ -122,7 +122,11 @@ type IndexedMember = {
 	position: number;
 };
 type MemberSlot =
-	string | number | IndexedMember | { field: string; element: number };
+	| string
+	| number
+	| IndexedMember
+	| { field: string; element: number }
+	| { nonNull: number; id: number };
 
 function typeRegistry() {
 	return {
@@ -158,6 +162,15 @@ function scalar(type: Type) {
 	if (type.flags & TypeFlags.ESSymbolLike) return 'symbol';
 }
 
+// T & {} and NonNullable<T> may have distinct ids but identical members.
+function sameIntersection(type: Type, parts: readonly Type[]) {
+	return (
+		type.isIntersectionType() &&
+		type.getTypes().length === parts.length &&
+		type.getTypes().every(p => parts.some(q => q.id === p.id))
+	);
+}
+
 // Closure models a generic NonNullable<T> as !Object. Keep that declaration
 // intact and select only calls where TS resolved T and every value to
 // the same non-nullish primitive.
@@ -184,17 +197,8 @@ function primitiveInstance(
 	if (!formals.some(t => t.isIntersectionType())) return;
 	const filtered = checker.getNonNullableType(param);
 	if (!filtered.isIntersectionType()) return;
-	// T & {} and NonNullable<T> may have distinct ids but identical members.
 	const parts = filtered.getTypes();
-	if (
-		!formals.every(
-			t =>
-				t.id === param.id ||
-				(t.isIntersectionType() &&
-					t.getTypes().length === parts.length &&
-					t.getTypes().every(p => parts.some(q => q.id === p.id)))
-		)
-	)
+	if (!formals.every(t => t.id === param.id || sameIntersection(t, parts)))
 		return;
 	const resolved = checker.getResolvedSignature(call);
 	if (resolved?.getTarget()?.id !== signature.id) return;
@@ -511,6 +515,7 @@ function typePrinter(
 				.map(t => (t.getAliasSymbol() ?? t.getSymbol())?.id ?? t.flags),
 		].join(':');
 	}
+	const recovering = new Set<number>();
 	const active = new Map<
 		number | Node,
 		{ alias?: string; bind?: () => string }
@@ -943,7 +948,10 @@ function typePrinter(
 	// An extracted record can refer to itself before the printer reaches a
 	// projected field. Forward the projection through every record referring
 	// to it, including mutually recursive records and cached union references.
-	const generatedProjections = new Set<string>();
+	const generatedProjections = new Map<
+		string,
+		{ tags: Map<string, string>; expression: string }
+	>();
 	const captures = new Map<string, Set<string>>();
 	const consumers = new Map<string, Set<string>>();
 	const replacements = new Map<string, string>();
@@ -973,7 +981,7 @@ function typePrinter(
 				symbol = '__ccProjection$' + projectionId++;
 			} while (source.text.includes(symbol));
 			tags.set(expression, symbol);
-			generatedProjections.add(symbol);
+			generatedProjections.set(symbol, { tags, expression });
 		}
 		return symbol;
 	}
@@ -1048,11 +1056,43 @@ function typePrinter(
 		const owner = indexedOwner(type);
 		return owner === undefined ? undefined : indexedInputs.get(owner);
 	}
+	// A record reached while rendering a formal parameter carries
+	// the caller's non-nullable argument. Keep its binding on the result
+	// even when the input was nested inside a callback or another record.
+	function inferredSlot(
+		type: Type,
+		param: Type,
+		slot: string,
+		templates: readonly string[]
+	) {
+		if (defining || !templates.includes(param.getSymbol()?.name ?? ''))
+			return;
+		const tags = owners.get(ownerKey(param));
+		if (!tags) return;
+		const key = 'slot:' + type.id + ':' + slot;
+		if (tags.has(key)) return tags.get(key);
+		const owner = param.getSymbol()?.declarations?.[0]?.resolve()?.parent;
+		if (
+			owner &&
+			isSignatureDeclaration(owner) &&
+			owner.parameters.some(p =>
+				active.has(checker.getTypeAtLocation(p.name).id)
+			)
+		)
+			return transform(tags, key);
+	}
 	function readMember(type: Type, key: MemberSlot) {
 		if (typeof key === 'string')
 			return checker.getTypeOfPropertyOfType(type, key);
 		if (typeof key === 'number')
 			return checker.getIndexInfosOfType(type)[key]?.valueType;
+		if ('nonNull' in key) {
+			const args = type.isTypeReference()
+				? checker.getTypeArguments(type)
+				: type.getAliasTypeArguments();
+			const arg = args[key.nonNull];
+			return arg && checker.getNonNullableType(arg);
+		}
 		const field = checker.getTypeOfPropertyOfType(type, key.field);
 		if (!field) return;
 		if ('element' in key) return resultElement(field);
@@ -1138,6 +1178,29 @@ function typePrinter(
 				: type.id;
 		const seen = active.get(identity);
 		if (seen?.bind) return seen.bind();
+		// A method returning a structural record may occur again in the
+		// record itself. Tie that cycle through the return record so Closure
+		// can check the second call instead of erasing a cyclic typedef.
+		if (
+			seen &&
+			memberBindings?.size &&
+			!recovering.has(type.id) &&
+			(type.getSymbol()?.flags ?? 0) & SymbolFlags.Method
+		) {
+			const calls = checker.getSignaturesOfType(type, SignatureKind.Call);
+			const sig = calls[0];
+			if (
+				sig &&
+				calls.length === 1 &&
+				!sig.getTypeParameters().length &&
+				active.get(checker.getReturnTypeOfSignature(sig).id)?.bind
+			) {
+				recovering.add(type.id);
+				const method = describe(type, templates, layout);
+				recovering.delete(type.id);
+				return method;
+			}
+		}
 		if (seen) return (seen.alias ??= alias());
 		const entry: { alias?: string } = {};
 		active.set(identity, entry);
@@ -2081,18 +2144,18 @@ function typePrinter(
 							);
 						});
 					}
-					const args = (
-						type.isTypeReference()
-							? checker.getTypeArguments(type)
-							: type.getAliasTypeArguments()
-					).map(t => {
+					const actual = type.isTypeReference()
+						? checker.getTypeArguments(type)
+						: type.getAliasTypeArguments();
+					const args = actual.map(t => {
 						// Closure leaves T unbound inside an inline {entry:T}
 						// argument. A named generic record substitutes it at reads.
-						if (
-							templates.length &&
-							wrappedInput(t, checker)?.isTypeParameter()
-						)
-							templateWrappers.add(t.id);
+						if (templates.length) {
+							const origin = recordInput(t, checker);
+							if (origin)
+								for (const id of origin.rows)
+									templateWrappers.add(id);
+						}
 						return nested(t);
 					});
 					const emitted = slots.size ? new Set<string>() : undefined;
@@ -2103,6 +2166,51 @@ function typePrinter(
 						if (!field || active.has(field.id)) {
 							args.push('?');
 							continue;
+						}
+						// An open NonNullable<T> still has no concrete
+						// instantiation. Printing !Object there would reject
+						// forwarding a record with a primitive member.
+						if (typeof key === 'object' && 'nonNull' in key) {
+							const arg = actual[key.nonNull];
+							// NonNullable of an indexed or conditional projection still
+							// depends on the call's inferred types. Compose its source
+							// expression rather than referring to another TTL variable.
+							const projected = generatedProjections.get(
+								args[key.nonNull]!
+							);
+							if (
+								projected &&
+								!projected.expression.startsWith('slot:')
+							) {
+								let item = 'Member';
+								while (templates.includes(item)) item += '_';
+								args.push(
+									transform(
+										projected.tags,
+										`mapunion(${projected.expression}, (${item}) => cond(eq(${item}, 'null') || eq(${item}, 'undefined'), none(), ${item}))`
+									)
+								);
+								continue;
+							}
+							if (arg?.isTypeParameter()) {
+								const own = memberBindings?.get(field.id);
+								const ref =
+									own && templates.includes(own)
+										? own
+										: undefined;
+								args.push(
+									ref ??
+										inferredSlot(
+											type,
+											arg,
+											slot,
+											templates
+										) ??
+										narrowedTemplate(field, templates) ??
+										nested(arg)
+								);
+								continue;
+							}
 						}
 						// Fresh type IDs can recur through the same member. A
 						// strictly smaller argument, however, is a finite descent.
@@ -2473,18 +2581,50 @@ function typePrinter(
 				return param;
 		}
 	}
-	function needsSpecialization(type: Type) {
+	function needsSpecialization(
+		type: Type,
+		project: (p: Type, t: Type) => void,
+		follow: (type: Type, args: readonly Type[]) => void
+	) {
 		const seen = new Set<number>();
 		const todo: [Type, number[]][] = [[type, []]];
 		for (const [t, path] of todo) {
 			if (seen.has(t.id)) continue;
 			seen.add(t.id);
 			if (dependentProjection(t)) return true;
+			// The generic form of NonNullable<T> prints as !Object, which
+			// rejects primitives. Let the member slot carry its instantiated
+			// type, including recursive methods that return the same record.
+			if (t.isIntersectionType()) {
+				const param = t.getTypes().find(p => p.isTypeParameter());
+				if (
+					param &&
+					sameIntersection(
+						checker.getNonNullableType(param),
+						t.getTypes()
+					)
+				)
+					project(param, t);
+			}
 			if (t.isUnionType()) {
 				for (const part of t.getTypes()) todo.push([part, path]);
 			} else if (t.isTypeReference()) {
-				for (const arg of checker.getTypeArguments(t))
-					todo.push([arg, path]);
+				// A tuple alias can expand into fresh checker IDs forever. Its
+				// finite dependency graph already includes every payload.
+				const graph = expandingArrayEdge(t, checker);
+				if (graph) {
+					for (const payload of graph.payloads)
+						todo.push([payload, path]);
+					continue;
+				}
+				const args = checker.getTypeArguments(t);
+				if (
+					args.some(arg => arg.isTypeParameter()) &&
+					t.getTarget().isClassOrInterface() &&
+					!libraryName(t)
+				)
+					follow(t, args);
+				for (const arg of args) todo.push([arg, path]);
 			} else if (t.isObjectType()) {
 				const symbol = t.getSymbol();
 				// Recursive aliases can produce fresh IDs. Limit expansion to
@@ -2503,9 +2643,11 @@ function typePrinter(
 					t,
 					SignatureKind.Call
 				);
-				const call = calls[0];
+				const call =
+					calls[0] ??
+					checker.getSignaturesOfType(t, SignatureKind.Construct)[0];
 				if (call) {
-					if (calls.length !== 1 || call.getTypeParameters().length) {
+					if (calls.length > 1 || call.getTypeParameters().length) {
 						for (const arg of t.getAliasTypeArguments())
 							todo.push([arg, next]);
 						continue;
@@ -2581,8 +2723,40 @@ function typePrinter(
 			: checker.getPropertiesOfType(target);
 		const types = checker.getTypeOfSymbol(fields);
 		const existing = new Map<number, string>();
+		const ownerParams = target.isClassOrInterface()
+			? target.getTypeParameters()
+			: target.getAliasTypeArguments();
+		// A member's Parser<T> may itself have a NonNullable<T> slot.
+		// Follow only unchanged owner parameters. A growing sibling argument
+		// cannot create a new forwarding edge for the same target and position.
+		const refs = new Map<string, Type>();
+		function follow(t: Type, args: readonly Type[]) {
+			for (const [i, arg] of args.entries()) {
+				if (!ownerParams.some(p => p.id === arg.id)) continue;
+				const key =
+					(t.isTypeReference() ? t.getTarget().id : t.id) +
+					':' +
+					i +
+					':' +
+					arg.id;
+				if (!refs.has(key)) refs.set(key, t);
+			}
+		}
+		function project(p: Type, t: Type) {
+			const index = ownerParams.findIndex(q => p.id === q.id);
+			if (index >= 0) {
+				const value = checker.getNonNullableType(p);
+				bind({ nonNull: index, id: t.id }, value);
+				if (t.id !== value.id)
+					bind({ nonNull: index, id: value.id }, value);
+			}
+		}
 		function bind(key: MemberSlot, type: Type) {
-			if (typeof key !== 'object' && !needsSpecialization(type)) return;
+			if (
+				typeof key !== 'object' &&
+				!needsSpecialization(type, project, follow)
+			)
+				return;
 			if (
 				typeof key === 'string' &&
 				(type.getSymbol()?.flags ?? 0) & SymbolFlags.Method
@@ -2605,13 +2779,19 @@ function typePrinter(
 			if (stringKey(target, field)) bind(field.name, types[i]!);
 		for (const [i, info] of checker.getIndexInfosOfType(target).entries())
 			bind(i, info.valueType);
+		for (const record of refs.values()) {
+			if (record.id === target.id) continue;
+			for (const field of checker.getTypeOfSymbol(
+				checker.getPropertiesOfType(record)
+			))
+				needsSpecialization(field, project, follow);
+			for (const info of checker.getIndexInfosOfType(record))
+				needsSpecialization(info.valueType, project, follow);
+		}
 		if (target.isClassOrInterface() || target.isIntersectionType()) {
 			// Generic intersections inherit keyed methods from their constituents.
 			// On the declared alias, its arguments are the owning type parameters.
-			const params = target.isClassOrInterface()
-				? target.getTypeParameters()
-				: target.getAliasTypeArguments();
-			const parameters = new Set(params.map(t => t.id));
+			const parameters = new Set(ownerParams.map(t => t.id));
 			const projected = new Map<number, IndexedMember>();
 			const inputs = new Set<number>();
 			for (const [i, member] of fields.entries()) {
@@ -2739,7 +2919,9 @@ function typePrinter(
 			context += '|record:' + type.id;
 			for (const [key, slot] of slots) {
 				if (typeof key === 'object') {
-					if ('element' in key) memberBindings.set(key.element, slot);
+					if ('nonNull' in key) memberBindings.set(key.id, slot);
+					else if ('element' in key)
+						memberBindings.set(key.element, slot);
 					else if (key.input) indexedInputs.set(key.owner, slot);
 					else indexedMembers.set(key.owner, slot);
 				}
@@ -2848,8 +3030,39 @@ function typePrinter(
 			// array as its first element. Restore positions only at the call.
 			const captured =
 				capturedTypes.has(type.id) && signatures.length === 1;
+			// A zero-argument generic factory has no values from which
+			// Closure can infer a projected record's type arguments.
+			if (
+				call.typeArguments?.length &&
+				!call.arguments.length &&
+				signatures.length === 1 &&
+				signatures[0]!.getTypeParameters().length &&
+				!signatures[0]!.getParameters().length &&
+				!signatures[0]!.getThisParameter() &&
+				isIdentifier(call.expression)
+			) {
+				const result = checker.getTypeAtLocation(call);
+				if (
+					result.isTypeReference() &&
+					result.getTarget().isClassOrInterface() &&
+					checker
+						.getTypeArguments(result)
+						.every(t => !(t.flags & TypeFlags.Instantiable))
+				) {
+					print(result, templates, records?.fields(call));
+					const slots = projections.get(result.getTarget().id);
+					if (
+						slots &&
+						[...slots.keys()].some(
+							key => typeof key === 'object' && 'nonNull' in key
+						)
+					)
+						instantiate = true;
+				}
+			}
 			if (!instantiate && !captured && !signatures.some(tupleRest))
 				return;
+
 			const sig = checker.getResolvedSignature(call);
 			if (!sig) return;
 			// A receiver can already have specialized the class signature.
@@ -4715,14 +4928,15 @@ function annotate(
 			}
 			const prefix = inline && projections.size === 1 ? ' ' : '\n * ';
 			const extra = [...projections]
-				.map(
-					([expression, name]) =>
-						prefix +
-						'@template ' +
-						name +
-						' := ' +
-						expression +
-						' =:'
+				.map(([expression, name]) =>
+					expression.startsWith('slot:')
+						? prefix + '@template ' + name
+						: prefix +
+							'@template ' +
+							name +
+							' := ' +
+							expression +
+							' =:'
 				)
 				.join('');
 			annotation[2] = annotation[2].replace(

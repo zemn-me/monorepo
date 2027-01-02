@@ -14478,6 +14478,84 @@ test('foreign calls preserve exposed fields of growing tuple payloads', async ()
 		]);
 	}
 });
+test('non-nullable record slots filter projected property types', async () => {
+	const file = join(dir, 'projection.ts');
+	writeFileSync(
+		file,
+		`
+interface Parser<T> { withDefault(value: NonNullable<T>):NonNullable<T>; }
+interface Codec { data: {output:unknown}; }
+export function parser<T extends Codec>(x:T):Parser<T['data']['output']>{throw 0}
+export function pass(c:{data:{output:number|null}}){return parser(c).withDefault(3)}
+export function pick(c:{data:{output:string|undefined}}){return parser(c).withDefault('z').toUpperCase()}
+	`
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/projection.js'), 'utf8');
+		assert.ok(
+			js.includes('mapunion(propType("output", propType("data", T)),')
+		);
+		assert.match(
+			js,
+			/@return \{!__ccType\$\d+\$\d+<__ccProjection\$\d+, __ccProjection\$\d+>\}/
+		);
+	}
+});
+
+test('record members preserve primitive NonNullable inputs across recursive calls', async () => {
+	const file = join(dir, 'parser.ts');
+	writeFileSync(
+		file,
+		`
+ interface Parser<T> {
+   parse(s:string):T|null;
+   withDefault(this:Parser<T>, value:NonNullable<T>):Omit<Parser<T>,'key'> & {defaultValue:NonNullable<T>};
+ }
+ interface Holder<T>{parser:Parser<T>}
+ interface Outer<T>{
+   relay(p:Parser<T>):Parser<T>;
+   callback(cb:()=>Parser<T>):Parser<T>;
+   ctor:new(p:Parser<T>)=>Holder<T>;
+ }
+ export function nested(o:Outer<string|null>,p:Parser<string|null>){
+   const q=o.callback(()=>p);
+   return new o.ctor(o.relay(q)).parser.withDefault('hello').defaultValue;
+ }
+ export function forward<T>(p:Parser<T>){return p}
+ export function factory<T>():Parser<T>{throw 0}
+ export function box<T>(v:T):Parser<T>{throw 0}
+ export function call<T>(f:()=>Parser<T>){return f()}
+ export function first<T>(a:Parser<T>,b:Parser<T>){return a}
+ export function use(p:Parser<number>){return forward(p).withDefault(3).withDefault(4).parse('1')}
+ export function other(p:Parser<string|null>){return call(()=>p).withDefault('ok').defaultValue}
+ export function build(v:number){return [box(v).withDefault(v),factory<number>().withDefault(v)]}
+ export function combine(a:Parser<{x:string}>,b:Parser<{x:string,y:number}>){return first(a,b).withDefault({x:'ok'}).defaultValue}
+ `
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js =
+			readFileSync(join(dir, 'modules/parser.js'), 'utf8') +
+			Object.values(
+				JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'))
+					.definitions
+			).join('\n');
+		assert.match(
+			js,
+			/function\(this:__ccType\$\d+\$\d+<T, __ccMember\$0>,__ccMember\$0\): !__ccType\$\d+\$\d+<T, __ccMember\$0>/
+		);
+		assert.match(js, /@type \{__ccMember\$0\} \*\/ this.defaultValue/);
+		assert.match(js, /@template __ccProjection\$\d+\s/);
+		assert.match(js, /function\(\): !__ccType\$\d+\$\d+<number, number>/);
+		assert.match(
+			js,
+			/function\(!__ccType\$\d+\$\d+<T, __ccMember\$0>\): !__ccType\$\d+\$\d+<T, __ccMember\$0>.*this.relay/
+		);
+		assert.doesNotMatch(js, /[?]|!Object/);
+	}
+});
+
 test('primitive NonNullable calls retain their resolved signatures without widening declarations', async () => {
 	const file = join(dir, 'selected.ts');
 	writeFileSync(
@@ -14992,5 +15070,87 @@ test('record cycles track multiple arguments across interfaces and plain aliases
 			2,
 			js
 		);
+	}
+});
+
+test('record growth follows bare array payloads and nested wrappers', async () => {
+	const file = join(dir, 'wrapped_arguments.ts');
+	writeFileSync(
+		file,
+		`
+ type Chain<T>=T & {next?:Chain<T[]>}
+ type Matrix<T>=readonly T[][] & {next?:Matrix<T[][]>}
+ type Box<T>={inside:T}
+ type Deep<T>={value:T,next?:Deep<Box<Box<T>>>}
+ type Mixed<T>={value:T,next?:Mixed<{node:{leaf:T[]}[]}>}
+ type Fixed<T,U>={value:T,next?:Fixed<{node:U[][]},U>}
+ export function first(x:Chain<number[]>){return x[0]}
+ export function expose(x:Chain<{publicField:string}[]>){return JSON.stringify(x)}
+ export function matrix(x:Matrix<number>){return x[0][0]}
+ export function deep(x:Deep<number>){return x.next?.value.inside.inside}
+ export function mixed(x:Mixed<number>){return x.next?.value.node[0].leaf[0]}
+ export function stable(x:Fixed<number,string>){return x.next?.value.node[0][0]}
+ `
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(
+			join(dir, 'modules/wrapped_arguments.js'),
+			'utf8'
+		);
+		const manifest = JSON.parse(
+			readFileSync(join(dir, 'manifest.json'), 'utf8')
+		);
+		for (const key of [
+			'publicField',
+			'node',
+			'leaf',
+			'inside',
+			'next',
+			'value',
+		])
+			assert.ok(manifest.properties.includes(key), key);
+		const definitions = js + Object.values(manifest.definitions).join('\n');
+		assert.ok(
+			definitions.includes('@type {!Array<T>} */ this.leaf'),
+			definitions
+		);
+		assert.ok(
+			definitions.includes('@type {T} */ this.inside'),
+			definitions
+		);
+		assert.equal(
+			js.match(/@return \{\(undefined\|number\)\}/g)?.length,
+			2,
+			js
+		);
+		assert.ok(js.includes('@return {(undefined|string)}'), js);
+	}
+});
+
+test('record projection discovery terminates for tuple aliases with growing arguments', async () => {
+	const file = join(dir, 'recursive_tuple_member.ts');
+	writeFileSync(
+		file,
+		`
+type Chain<T>=[Chain<T[]>];
+interface Holder<T>{ items:Chain<T>; tag:T; }
+export function tag(holder:Holder<string>){return holder.tag.toUpperCase()}
+	`
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js =
+			readFileSync(
+				join(dir, 'modules/recursive_tuple_member.js'),
+				'utf8'
+			) +
+			Object.values(
+				JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'))
+					.definitions
+			).join(' ');
+		assert.ok(js.includes('@return {string}'));
+		assert.ok(js.includes('@type {T} */ this.tag'));
+		assert.ok(js.includes('@type {!Array<!Array<?>>} */ this.items'));
 	}
 });

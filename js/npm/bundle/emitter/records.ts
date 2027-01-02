@@ -113,6 +113,38 @@ export function wrappedInput(type: Type, checker: Checker) {
 		return fields[0];
 }
 
+// Trace the single input through a chain of fixed rows and arrays.
+// A recursive alias can produce a fresh type on every step.
+export function recordInput(t: Type, checker: Checker, arraysOnly = false) {
+	const last = new Map<number, Type>(),
+		rows: number[] = [];
+	while (!t.isTypeParameter()) {
+		const owner = t.getAliasSymbol();
+		if (owner) {
+			const prev = last.get(owner.id);
+			// Box<Box<T>> descends into a written argument. A fresh
+			// recursive instantiation of Box does not.
+			if (
+				prev &&
+				(prev.id === t.id ||
+					!prev.getAliasTypeArguments().some(arg => arg.id === t.id))
+			)
+				return;
+			last.set(owner.id, t);
+		}
+		if (t.isTypeReference() && checker.isArrayType(t)) {
+			t = checker.getTypeArguments(t)[0]!;
+			continue;
+		}
+		if (arraysOnly) return;
+		const row = wrappedInput(t, checker);
+		if (!row) return;
+		rows.push(t.id);
+		t = row;
+	}
+	return { input: t, rows };
+}
+
 function recordSymbol(type: Type) {
 	return type.isTypeReference()
 		? type.getTarget().getSymbol()
@@ -124,7 +156,7 @@ function recordArguments(type: Type, checker: Checker) {
 		: type.getAliasTypeArguments();
 }
 type RecordLink = { from: number; grows: boolean };
-// Each branch can rearrange arguments or add one array or fixed row.
+// Each branch can rearrange arguments or add arrays or fixed rows.
 // Prove this on the declaration before substituting concrete inputs.
 function recordBranches(type: Type, checker: Checker) {
 	if (!type.isObjectType() && !type.isIntersectionType()) return;
@@ -164,14 +196,13 @@ function recordBranches(type: Type, checker: Checker) {
 				continue;
 			}
 			if (!isMappedTypeNode(part)) {
-				// An array part exposes exactly one of the tracked payloads.
-				const array = checker.getTypeAtLocation(part);
-				if (
-					!array.isTypeReference() ||
-					!checker.isArrayType(array) ||
-					parameter(checker.getTypeArguments(array)[0]!) < 0
-				)
-					return;
+				// The payload itself or arrays of it expose only tracked fields.
+				const partInput = recordInput(
+					checker.getTypeAtLocation(part),
+					checker,
+					true
+				);
+				if (!partInput || parameter(partInput.input) < 0) return;
 				continue;
 			}
 			if (part.nameType || !part.type) return;
@@ -201,16 +232,10 @@ function recordBranches(type: Type, checker: Checker) {
 	)
 		return;
 	function link(t: Type): RecordLink | undefined {
-		const direct = parameter(t);
-		if (direct >= 0) return { from: direct, grows: false };
-		const wrapped =
-			t.isTypeReference() && checker.isArrayType(t)
-				? checker.getTypeArguments(t)[0]
-				: wrappedInput(t, checker);
-		if (wrapped) {
-			const from = parameter(wrapped);
-			if (from >= 0) return { from, grows: true };
-		}
+		const origin = recordInput(t, checker);
+		if (!origin) return;
+		const from = parameter(origin.input);
+		if (from >= 0) return { from, grows: origin.input.id !== t.id };
 	}
 	let index: Type | undefined;
 	const inputs = payloads.flatMap(t =>
