@@ -93,6 +93,17 @@ function ownerKey(t: Type) {
 	return t.getSymbol()?.id ?? -t.id;
 }
 
+function scalar(type: Type) {
+	if (type.flags & TypeFlags.NumberLike) return 'number';
+	if (type.flags & TypeFlags.StringLike) return 'string';
+	if (type.flags & TypeFlags.BooleanLike) return 'boolean';
+	if (type.flags & TypeFlags.Void) return 'void';
+	if (type.flags & TypeFlags.Undefined) return 'undefined';
+	if (type.flags & TypeFlags.Null) return 'null';
+	if (type.flags & TypeFlags.BigIntLike) return 'bigint';
+	if (type.flags & TypeFlags.ESSymbolLike) return 'symbol';
+}
+
 // TypeScript can describe a cyclic graph even after inference has finished.
 // Only an edge back to a type already being printed needs a forward reference.
 function typePrinter(
@@ -283,14 +294,8 @@ function typePrinter(
 		templates: readonly string[],
 		layout?: RecordLayout
 	): string {
-		if (type.flags & TypeFlags.NumberLike) return 'number';
-		if (type.flags & TypeFlags.StringLike) return 'string';
-		if (type.flags & TypeFlags.BooleanLike) return 'boolean';
-		if (type.flags & TypeFlags.Void) return 'void';
-		if (type.flags & TypeFlags.Undefined) return 'undefined';
-		if (type.flags & TypeFlags.Null) return 'null';
-		if (type.flags & TypeFlags.BigIntLike) return 'bigint';
-		if (type.flags & TypeFlags.ESSymbolLike) return 'symbol';
+		const valueType = scalar(type);
+		if (valueType) return valueType;
 		if (type.flags & TypeFlags.NonPrimitive) return '!Object';
 		if (type.flags & (TypeFlags.AnyOrUnknown | TypeFlags.Never)) return '?';
 		const contextFree = !layout;
@@ -1656,19 +1661,29 @@ function annotate(
 					? candidates[0]
 					: undefined;
 			const tags: string[] = [];
-			const own =
-				generic
-					?.getTypeParameters()
-					.flatMap(t => t.getSymbol()?.name ?? []) ??
-				statement.typeParameters?.map(t => t.name.text) ??
-				[];
-			if (own.length) {
-				templates = [...new Set([...own, ...enclosing])];
-				tags.push(' * @template ' + own.join(', '));
-				projections = new Map();
-				params = (generic ?? signature).getTypeParameters();
-				for (const parameter of params)
-					owners.set(ownerKey(parameter), projections);
+			// Closure cannot express literal refinements of a primitive. A
+			// template for such a parameter also causes Closure to substitute
+			// through a returned polymorphic function and erase its own binder.
+			if (generic || statement.typeParameters?.length) {
+				const declared = (generic ?? signature).getTypeParameters();
+				const shadowed = new Set(
+					declared.map(t => t.getSymbol()?.name)
+				);
+				params = declared.filter(t => {
+					const bound = checker.getBaseConstraintOfType(t);
+					return !bound || !scalar(bound);
+				});
+				const own = params.flatMap(t => t.getSymbol()?.name ?? []);
+				templates = [
+					...own,
+					...enclosing.filter(t => !shadowed.has(t)),
+				];
+				if (own.length) {
+					tags.push(' * @template ' + own.join(', '));
+					projections = new Map();
+					for (const parameter of params)
+						owners.set(ownerKey(parameter), projections);
+				}
 			}
 			for (const [index, parameter] of statement.parameters.entries()) {
 				const name = isIdentifier(parameter.name)

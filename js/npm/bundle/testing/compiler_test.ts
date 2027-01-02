@@ -12156,7 +12156,7 @@ test('Closure distributes conditional results over primitive template arguments'
 test('Closure follows proven conditional branches through generic containers', async () => {
 	const js = await emit(`
 	export function nested<T extends {count:number}>(v:T):T extends {count:number}?T['count'][]:never{throw Error()}
-	export function same<T extends string>(v:T):T extends string ? T : never{throw Error()}
+	export function same<T extends {kind:string}>(v:T):T extends {kind:string} ? T : never{throw Error()}
 	`);
 	assert.match(js, /@return \{!Array<__ccProjection\$\d+>\}/);
 	assert.match(js, /:= propType\("count", T\) =:/);
@@ -12183,4 +12183,26 @@ test('deferred tuple lengths keep the element type from the enclosing conditiona
 	`);
 	assert.match(js, /@param \{!Array<!Array<number>>\} v/);
 	assert.match(js, /@return \{!Array<!Array<number>>\}/);
+});
+
+test('primitive bounds preserve the independent template of returned callbacks', async () => {
+	const js = await emit(`
+ type Packed<W,H>=<R>(visit:(width:W,height:H,values:number[])=>R)=>R;
+ export function pack<W extends number,H extends number>(width:W,height:H):Packed<W,H>{return f=>f(width,height,[])}
+ export function opaque<W,H>(width:W,height:H):Packed<W,H>{return f=>f(width,height,[])}
+ export function same<T extends string>(v:T):T extends string?T:never{throw Error()}
+ `);
+	assert.match(
+		js,
+		/@param \{number\} width\s*\* @param \{number\} height\s*\* @return \{typeof __ccType\$/
+	);
+	assert.match(
+		js,
+		/@template R @param \{function\(number,number,!Array<number>\): R\} arg0 @return \{R\}/
+	);
+	assert.match(
+		js,
+		/@return \{function\(function\(W,H,!Array<number>\): \?\): \?\}/
+	);
+	assert.match(js, /@param \{string\} v\s*\* @return \{string\}/);
 });
