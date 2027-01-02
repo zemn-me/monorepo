@@ -110,6 +110,7 @@ import {
 } from 'typescript/sync';
 
 import {
+	arrayElementMember,
 	conditionalMember,
 	expandingRecord,
 	importedMembers,
@@ -2706,7 +2707,7 @@ function typePrinter(
 			nullish: string[],
 		][],
 	];
-	const scalarSiblings = new Set<Node>();
+	const changingSiblings = new Set<Node>();
 	const arrayGraphs = new Map<string, Links[]>();
 	const cycles: [owner: string | null, chain: Links[]][] = [];
 	// With an array argument a primitive guard always selects the
@@ -2778,7 +2779,14 @@ function typePrinter(
 		}
 		enqueue(target, layout);
 		const siblings: Node[] = [];
-		const nodes: { declare: (id: string) => void; edges: Links[1] }[] = [];
+		const readonlyInputs = new Set<number>();
+		const writableInputs = new Set<number>();
+		const nodes: {
+			declare: (id: string) => void;
+			edges: Links[1];
+			element: boolean;
+			mixed: () => boolean;
+		}[] = [];
 		let entry: Links[1][number] | undefined;
 		for (const [current, row] of todo) {
 			const params = current.isClassOrInterface()
@@ -2798,17 +2806,37 @@ function typePrinter(
 			)
 				return;
 			const fields = checker.getPropertiesOfType(current);
+			// On entry the current argument is an array. A second template
+			// carries its element independently of the number of new layers.
+			const slots = new Map<MemberSlot, string>();
+			const mutable: string[] = [];
+			const rowIndex = nodes.length;
+			const element =
+				parameter === '__ccElement' ? '__ccElement_' : '__ccElement';
 			const other: TsSymbol[] = [];
 			const edges: Links[1] = [];
 			const types = checker.getTypeOfSymbol(fields);
 			for (const [i, prop] of fields.entries()) {
 				const link = arrayLink(types[i]!, input);
 				if (!link) {
+					const kind = arrayElementMember(
+						types[i]!,
+						ownerKey(input),
+						checker
+					);
+					if (kind === 'mutable') mutable.push(prop.name);
+					if (kind)
+						slots.set(
+							prop.name,
+							kind === 'constrained' ? '?' : element
+						);
 					const test = conditionalMember(types[i]!);
 					if (
-						test &&
-						scalar(test.getTrueType()) &&
-						scalar(test.getFalseType())
+						kind === 'constrained' ||
+						kind === 'mutable' ||
+						(test &&
+							scalar(test.getTrueType()) &&
+							scalar(test.getFalseType()))
 					)
 						for (const decl of prop.declarations ?? []) {
 							const field = decl.resolve();
@@ -2831,20 +2859,46 @@ function typePrinter(
 					enqueue(link.next, row?.member(prop.name)),
 					[...link.nullish],
 				];
+				(link.layers[0] ? readonlyInputs : writableInputs).add(edge[2]);
 				if (current === target && prop.name === key) entry = edge;
 				edges.push(edge);
 			}
 			if (!edges.length) return;
 			nodes.push({
 				edges,
+				element: !!slots.size,
+				mixed() {
+					return (
+						!!mutable.length &&
+						readonlyInputs.has(rowIndex) &&
+						writableInputs.has(rowIndex)
+					);
+				},
 				declare(id) {
-					const names = [parameter];
-					record(id, names, members(current, names, row, other));
+					// Keep a separate binding only when both kinds of edge
+					// enter this row. A readonly edge cannot match a mutable pattern.
+					const names = slots.size
+						? [parameter, element]
+						: [parameter];
+					if (readonlyInputs.has(rowIndex) && mutable.length) {
+						const slot = writableInputs.has(rowIndex)
+							? parameter === '__ccMutable'
+								? '__ccMutable_'
+								: '__ccMutable'
+							: '?';
+						if (slot !== '?') names.push(slot);
+						for (const name of mutable) slots.set(name, slot);
+					}
+					record(
+						id,
+						names,
+						members(current, names, row, other, slots)
+					);
 				},
 			});
 		}
 		if (!entry) return;
-		for (const field of siblings) scalarSiblings.add(field);
+		for (const field of siblings) changingSiblings.add(field);
 		const cache = JSON.stringify([owner, nodes.map(n => n.edges)]);
 		let links = arrayGraphs.get(cache);
 		if (!links) {
@@ -2857,17 +2911,17 @@ function typePrinter(
 			arrayGraphs.set(cache, links);
 		}
 		const [, layers, to, nullish] = entry;
-		const prefix = layers
-			.map(ro => (ro ? '!ReadonlyArray<' : '!Array<'))
-			.join('');
+		function wrap(layers: boolean[]) {
+			const prefix = layers
+				.map(ro => (ro ? '!ReadonlyArray<' : '!Array<'))
+				.join('');
+			return prefix + rendered + '>'.repeat(layers.length);
+		}
+		let element = nodes[to]!.element ? ', ' + wrap(layers.slice(1)) : '';
+		if (nodes[to]!.mixed()) element += layers[0] ? ', ?' : element;
 		return union([
 			...nullish,
-			'!' +
-				links[to]![0] +
-				'<' +
-				prefix +
-				rendered +
-				'>'.repeat(layers.length + 1),
+			'!' + links[to]![0] + '<' + wrap(layers) + element + '>',
 		]);
 	}
 	function arrayBranch(
@@ -2956,7 +3010,8 @@ function typePrinter(
 		layout?: RecordLayout,
 		instance?: Signature | { construct: Signature },
 		child?: RecursiveEdge,
-		callResult?: string
+		callResult?: string,
+		callArgs?: ReadonlyMap<number, Type>
 	): Render<string> {
 		if (type.isTypeParameter()) {
 			const name = templateName(type);
@@ -3280,7 +3335,9 @@ function typePrinter(
 							}
 							const params: string[] = [];
 							for (const [i, p] of parameters.entries()) {
-								const parameter = checker.getTypeOfSymbol(p);
+								const parameter =
+									callArgs?.get(i) ??
+									checker.getTypeOfSymbol(p);
 								const node = p.declarations?.[0]?.resolve();
 								const row =
 									(node &&
@@ -4375,6 +4432,20 @@ function typePrinter(
 					bind({ nonNull: index, id: value.id }, value);
 			}
 		}
+		// A constrained element or link may have a concrete upper bound
+		// while still changing at every step. Both need an instantiated slot.
+		let hasLink: boolean | undefined;
+		let hasElement: boolean | undefined;
+		function elementProjection(test: Type) {
+			const param = ownerParams[0];
+			if (ownerParams.length !== 1 || !param) return false;
+			if (arrayElementMember(test, ownerKey(param), checker))
+				return (hasLink ??= types.some(t => !!arrayLink(t, param)));
+			if (!arrayLink(test, param)) return false;
+			return (hasElement ??= types.some(
+				t => !!arrayElementMember(t, ownerKey(param), checker)
+			));
+		}
 		function bind(key: MemberSlot, type: Type) {
 			// Inspect an optional conditional without dropping nullish
 			// alternatives from the instantiated slot itself.
@@ -4383,7 +4454,9 @@ function typePrinter(
 				typeof key !== 'object' &&
 				// A bounded conditional can still choose disjoint record shapes.
 				!(
-					test && checker.getBaseConstraintOfType(test)?.isUnionType()
+					test &&
+					(checker.getBaseConstraintOfType(test)?.isUnionType() ||
+						elementProjection(test))
 				) &&
 				!needsSpecialization(type, project, follow)
 			)
@@ -4768,7 +4841,8 @@ function typePrinter(
 			call: CallExpression,
 			templates: readonly string[],
 			result: string,
-			adapter?: { member: Expression; signature: Signature }
+			adapter?: { member: Expression; signature: Signature },
+			callArgs?: ReadonlyMap<number, Type>
 		) {
 			const sig =
 				adapter?.signature ?? checker.getResolvedSignature(call);
@@ -4783,7 +4857,8 @@ function typePrinter(
 				records?.fields(expr),
 				sig,
 				undefined,
-				result
+				result,
+				callArgs
 			);
 			return view.startsWith('function(') ? view : undefined;
 		},
@@ -4934,7 +5009,7 @@ function typePrinter(
 		},
 		alias,
 		projectedFields,
-		scalarSiblings,
+		changingSiblings,
 		growingCall,
 		templateRows,
 		owners,
@@ -5498,17 +5573,23 @@ function nativeEmitter(directory: string, remix: boolean) {
 			]);
 		},
 		async manifest(
-			properties: string[],
+			properties: Iterable<string>,
 			slots: string[],
-			spellings: [string, string][],
-			privateNames?: string[]
+			identities: Map<string, string>,
+			privateNames?: Set<string>,
+			boundary?: { eligible: Set<string>; blocked: Set<string> }
 		) {
-			// JSON string escaping preserves lone surrogates in property names.
+			// Preserve lone UTF-16 surrogates in names across the UTF-8 pipe.
+			const quote = (value: string) => JSON.stringify(value);
 			await request('manifest ', [
-				JSON.stringify(properties),
-				JSON.stringify(slots),
-				JSON.stringify(Object.fromEntries(spellings)),
-				JSON.stringify(privateNames),
+				Array.from(properties, quote),
+				slots,
+				Array.from(identities, ([key, slot]) => [quote(key), slot]),
+				privateNames && Array.from(privateNames, quote),
+				boundary && [
+					Array.from(boundary.eligible, quote),
+					Array.from(boundary.blocked, quote),
+				],
 			]);
 		},
 		async calls(applications: CallSite[], wrappers: Wrappers) {
@@ -5900,7 +5981,7 @@ async function annotate(
 		pathCall,
 		alias,
 		projectedFields,
-		scalarSiblings,
+		changingSiblings,
 		growingCall,
 		templateRows,
 		owners,
@@ -5992,6 +6073,91 @@ async function annotate(
 				.some(t => t.id === result.id)
 		);
 	}
+	// Closure infers a record's template from the argument even if none of
+	// its fields use that parameter. TS can explicitly select an unrelated
+	// result. Specialize the callee because a disjoint result cast is invalid.
+	function explicitRecordResult(call: CallExpression, sig: Signature) {
+		if (
+			!call.typeArguments?.length ||
+			sig.hasRestParameter ||
+			call.arguments.some(isSpreadElement)
+		)
+			return;
+		const output = checker.getReturnTypeOfSignature(sig);
+		if (!output.isTypeParameter()) return;
+		const index = sig
+			.getTypeParameters()
+			.findIndex(t => t.id === output.id);
+		const selected = call.typeArguments[index];
+		if (!selected) return;
+		const resolved = checker.getResolvedSignature(call);
+		if (!resolved) return;
+		const result = checker.getTypeAtLocation(selected);
+		const unknown =
+			TypeFlags.Instantiable | TypeFlags.AnyOrUnknown | TypeFlags.Never;
+		if (result.flags & unknown) return;
+		// Reuse the actual record only if all other type arguments and
+		// sibling tuple slots keep the resolved parameter's exact types.
+		function matches(input: Type, actual: Type) {
+			if (input.id === actual.id) return true;
+			if (
+				!input.isTypeReference() ||
+				!actual.isTypeReference() ||
+				input.getTarget().id !== actual.getTarget().id ||
+				!input.getTarget().isClassOrInterface() ||
+				libraryName(input)
+			)
+				return false;
+			const values = checker.getTypeArguments(actual);
+			let changed = false;
+			for (const [i, t] of checker.getTypeArguments(input).entries()) {
+				const value = values[i];
+				if (t.id === value?.id) continue;
+				if (!value || t.id !== result.id || value.flags & unknown)
+					return false;
+				changed = true;
+			}
+			if (
+				!changed ||
+				checker.getIndexInfosOfType(input).length ||
+				checker.getSignaturesOfType(input, SignatureKind.Call).length ||
+				checker.getSignaturesOfType(input, SignatureKind.Construct)
+					.length
+			)
+				return false;
+			const fields = checker.getPropertiesOfType(input);
+			const members = checker.getPropertiesOfType(actual);
+			if (fields.length !== members.length) return false;
+			const a = checker.getTypeOfSymbol(fields);
+			const b = checker.getTypeOfSymbol(members);
+			return fields.every(
+				(p, i) => p.name === members[i]!.name && a[i]!.id === b[i]!.id
+			);
+		}
+		const args = new Map<number, Type>();
+		resolved.getParameters().forEach((param, i) => {
+			const arg = call.arguments[i];
+			if (!arg) return;
+			const input = checker.getTypeOfSymbol(param);
+			const actual = checker.getTypeAtLocation(arg);
+			if (input.id === actual.id) return;
+			if (
+				input.isTupleType() &&
+				actual.isTupleType() &&
+				input.getTarget().id === actual.getTarget().id
+			) {
+				const items = checker.getTypeArguments(actual);
+				const fields = checker.getTypeArguments(input);
+				if (
+					fields.some((t, j) => t.id !== items[j]?.id) &&
+					fields.every((t, j) => !!items[j] && matches(t, items[j]!))
+				)
+					args.set(i, actual);
+			} else if (matches(input, actual)) args.set(i, actual);
+		});
+		return args.size ? args : undefined;
+	}
+
 	// Following a recursive conditional through successive calls can
 	// leave Closure with the union of all phases. The checker may have
 	// already selected a single record for this invocation.
@@ -8042,26 +8208,32 @@ async function annotate(
 				}
 			}
 		}
-		// A cycle binds its changing payload but prints a scalar sibling
-		// as the union of both outcomes. Recover the resolved branch only
+		// A sibling can change from a scalar union or an unresolved
+		// constrained inference to a concrete type. Recover the branch only
 		// for completed reads, never at assignment targets or mid-chain.
 		if (
-			scalarSiblings.size &&
+			changingSiblings.size &&
 			isPropertyAccessExpression(statement) &&
 			!(statement.flags & NodeFlags.OptionalChain) &&
 			(valueRead(statement) ||
-				(isPropertyAccessExpression(statement.parent) &&
+				((isPropertyAccessExpression(statement.parent) ||
+					isElementAccessExpression(statement.parent)) &&
 					statement.parent.expression === statement &&
 					canWrapAccess(statement))) &&
 			checker
 				.getSymbolAtLocation(statement.name)
 				?.declarations?.some(ref => {
 					const decl = ref.resolve();
-					return decl && scalarSiblings.has(decl);
+					return decl && changingSiblings.has(decl);
 				})
 		) {
-			const type = scalar(checker.getTypeAtLocation(statement));
-			if (type && canCast(statement, true))
+			const actual = checker.getTypeAtLocation(statement);
+			const type = print(actual, templates, records?.fields(statement));
+			if (
+				type !== '?' &&
+				!nullishOnly(actual) &&
+				canCast(statement, true)
+			)
 				edits.push(
 					...castAt(statement.getStart(source), statement.end, type)
 				);
@@ -8587,6 +8759,10 @@ async function annotate(
 					? optionalAdapter(statement)
 					: undefined;
 			const fluent = !!adapter || inheritedThis(expr, signatures);
+			const explicitArgs =
+				signatures.length === 1
+					? explicitRecordResult(statement, signatures[0]!)
+					: undefined;
 			const selectedMember =
 				signatures.length === 1 &&
 				!!signatures[0]!.getTypeParameters().length &&
@@ -8628,6 +8804,7 @@ async function annotate(
 					(isIdentifier(expr) ||
 						(isPropertyAccessExpression(expr) &&
 							isIdentifier(expr.name)))) ||
+				explicitArgs ||
 				indexedReturn(signatures) ||
 				// The implementation can admit calls that match none of its
 				// overloads. Preserve the selected signature on direct calls too.
@@ -8704,7 +8881,8 @@ async function annotate(
 						statement,
 						templates,
 						result,
-						adapter
+						adapter,
+						explicitArgs
 					);
 					const view =
 						method &&
@@ -9303,23 +9481,6 @@ export async function compile(
 			);
 			if (text !== undefined) layer.set(file, text);
 		}
-		// Quoted API uses keep their spelling independently of closed
-		// records. Keep an extern whenever a use could not be quoted.
-		if (boundary)
-			for (const key of boundary.eligible)
-				if (!boundary.blocked.has(key)) properties?.delete(key);
-		// Only Remix needs identities shared by independently compiled routes.
-		const slots = new Set(
-			boundary
-				? []
-				: [
-						...(typed?.names.values() ?? []),
-						...(records?.names.values() ?? []),
-					]
-		);
-		for (const slot of slots)
-			if (properties?.has(slot))
-				throw new Error('Reserved Closure slot: ' + slot);
 		const transformed = api.createSnapshot({
 			createPrograms,
 			fileSystem: createFileSystemLayer([...layer]),
@@ -9363,13 +9524,14 @@ export async function compile(
 			}
 		}
 		await native.manifest(
-			[...(properties ?? [])],
-			[...slots],
-			[...identities]
-				.filter(([, slot]) => slots.has(slot))
-				.map(([key, slot]) => [slot, key]),
-			privateNames &&
-				[...privateNames].filter(name => !properties?.has(name))
+			properties ?? [],
+			[
+				...(typed?.names.values() ?? []),
+				...(records?.names.values() ?? []),
+			],
+			identities,
+			privateNames,
+			boundary
 		);
 	} finally {
 		api.close();

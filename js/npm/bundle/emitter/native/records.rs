@@ -20,29 +20,52 @@ pub fn bind_cycles(plans: &mut [crate::Plan], cycles: Vec<Cycle>) -> Result<(), 
         .iter_mut()
         .filter_map(|(id, _, record, _)| Some((id.as_str(), record.as_mut()?)))
         .collect();
+    let elements: std::collections::HashMap<_, _> = rows
+        .iter()
+        .filter_map(|(&id, row)| (row.0.len() >= 2).then_some((id, row.0.len())))
+        .collect();
     for (owner, chain) in cycles {
         for (id, edges) in &chain {
             let row = rows
                 .remove(id.as_str())
                 .ok_or_else(|| format!("Missing or duplicate recursive row {id}"))?;
-            let [param] = row.0.as_slice() else {
-                return Err(format!("Expected one template for recursive row {id}"));
+            let ([param] | [param, _] | [param, _, _]) = row.0.as_slice() else {
+                return Err(format!(
+                    "Expected a payload and optional element templates for recursive row {id}"
+                ));
             };
             for (key, layers, destination, nullish) in edges {
                 let (next, _) = chain
                     .get(*destination)
                     .ok_or_else(|| format!("Missing target for {id}.{key}"))?;
-                let mut array = String::new();
-                for readonly in layers {
-                    array.push_str(if *readonly {
-                        "!ReadonlyArray<"
+                let wrap = |layers: &[bool]| {
+                    let mut array = String::new();
+                    for readonly in layers {
+                        array.push_str(if *readonly {
+                            "!ReadonlyArray<"
+                        } else {
+                            "!Array<"
+                        });
+                    }
+                    array.push_str(param);
+                    array.extend(std::iter::repeat_n('>', layers.len()));
+                    array
+                };
+                let array = wrap(layers);
+                let reference = if let Some(&arity) = elements.get(next.as_str()) {
+                    let inner = layers
+                        .get(1..)
+                        .ok_or_else(|| format!("Missing array layer for {id}.{key}"))?;
+                    let item = wrap(inner);
+                    if arity == 3 {
+                        let mutable = if layers[0] { "?" } else { item.as_str() };
+                        format!("!{next}<{array}, {item}, {mutable}>")
                     } else {
-                        "!Array<"
-                    });
-                }
-                array.push_str(param);
-                array.extend(std::iter::repeat_n('>', layers.len()));
-                let reference = format!("!{next}<{array}>");
+                        format!("!{next}<{array}, {item}>")
+                    }
+                } else {
+                    format!("!{next}<{array}>")
+                };
                 let ty = match &owner {
                     Some(base) => format!("!{base}<{array}, {reference}>"),
                     None => reference,
@@ -151,7 +174,7 @@ mod tests {
         let mut plans: Vec<crate::Plan> = serde_json::from_str(
             r#"[
             ["A",null,[["T"],[["value","T",null]],[]],null],
-            ["B",null,[["T"],[],[]],null],
+            ["B",null,[["T","Element"],[],[]],null],
             ["C",null,[["T"],[],[]],null]
         ]"#,
         )
@@ -166,7 +189,7 @@ mod tests {
         bind_cycles(&mut plans, cycles).unwrap();
         let a = plans[0].2.as_ref().unwrap();
         assert_eq!(a.0, ["T"]);
-        assert_eq!(a.1[1].1, "!B<!Array<!ReadonlyArray<T>>>");
+        assert_eq!(a.1[1].1, "!B<!Array<!ReadonlyArray<T>>, !ReadonlyArray<T>>");
         assert_eq!(a.1[2].1, "(undefined|null|!A<!ReadonlyArray<T>>)");
         assert_eq!(plans[1].2.as_ref().unwrap().1[0].1, "!A<!ReadonlyArray<T>>");
         let c = &plans[2].2.as_ref().unwrap().1;

@@ -14909,6 +14909,60 @@ test('callback signatures infer a conditional field from their record argument',
 	}
 });
 
+test('explicit callback results preserve the argument layout of phantom record parameters', async () => {
+	const file = join(dir, 'phantom_results.ts');
+	writeFileSync(
+		file,
+		`
+ interface Box<T>{tag:string}
+ interface Pair<T,U>{tag:T}
+ interface Real<T>{value:T}
+ type Bag<T>=readonly [Box<T>,Box<T>]
+ export function direct(f:<T>(v:Box<T>)=>T,x:Box<boolean>){return f<string>(x)}
+ export function pair(f:<T,U>(v:Pair<T,U>)=>U,x:Pair<number,boolean>){return f<number,string>(x)}
+ export function tuple(f:<T>(v:Bag<T>)=>T,x:Bag<boolean>){return f<string>(x)}
+ export function receiver(obj:{read?<T>(x:Box<T>):T},x:Box<number>){return obj.read?.<string>(x)}
+ export function same(f:<T>(v:Box<T>)=>T,x:Box<boolean>){return f<boolean>(x)}
+ export function real(f:<T>(v:Real<T>)=>T,x:Real<1>){return f<number>(x)}
+ `
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(
+			join(dir, 'modules/phantom_results.js'),
+			'utf8'
+		);
+		assert.match(
+			js,
+			/function direct\(f, x\).*function\(!\S+<boolean>\): string/
+		);
+		assert.match(
+			js,
+			/function pair\(f, x\).*function\(!\S+<number, boolean>\): string/
+		);
+		assert.match(
+			js,
+			/function tuple\(f, x\).*function\(!ReadonlyArray<!\S+<boolean>>\): string/
+		);
+		assert.match(
+			js,
+			/function receiver\(obj, x\).*<number>\): \(undefined\|string\).*\.read\?\.\(x\)/
+		);
+		assert.match(js, /function same\(f, x\).*return f\(x\)/);
+		assert.match(js, /function real\(f, x\).*return f\(x\)/);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		const obj = {
+			read() {
+				return this === obj ? 'ok' : 'wrong';
+			},
+		};
+		assert.equal(mod.receiver(obj, { tag: 'x' }), 'ok');
+		assert.equal(mod.receiver({}, { tag: 'x' }), undefined);
+	}
+});
+
 test('literal conditional inputs keep the concrete callback parameter and result', async () => {
 	const file = join(dir, 'literal_conditional.ts');
 	writeFileSync(
@@ -19158,6 +19212,119 @@ export function once(get:()=>Row<number[]>){return get().next.next.rank.toUpperC
 	}
 });
 
+test('mutable and constrained inferred elements distinguish readonly and never', async () => {
+	const file = join(dir, 'guarded_elements.ts');
+	writeFileSync(
+		file,
+		`
+type Mutable<T>=T extends (infer U)[] ? U:never
+type Limit<T>=T extends readonly (infer U extends string)[] ? U:never
+interface Row<T>{
+  value:T;
+  next:T extends string ? Row<number>:Row<readonly T[]>;
+  head:Mutable<T>;
+  checked:Limit<T>;
+  plain:T extends readonly (infer U)[] ? U:never;
+}
+export function read(x:Row<number[]>):string{return x.next.head}
+export function deep(x:Row<number[]>):number{return x.next.next.checked}
+export function good(x:Row<string[]>){return x.checked.toUpperCase()}
+export function root(x:Row<number[]>){return x.head.toFixed()}
+export function sibling(x:Row<number[]>){return x.next.next.plain[0][0].toFixed()}
+type Nested<T> = T extends readonly (infer U extends readonly unknown[])[] ? U : never
+type Numeric<T> = T extends readonly (infer U extends number[])[] ? U : never
+interface Layers<T>{
+ next:T extends string?Layers<number>:Layers<readonly T[]>;
+ mutable:T extends (infer U)[] ? U:never;
+ nested:Nested<T>;
+ numeric:Numeric<T>;
+}
+export function nest(x:Layers<number[]>){return x.next.next.nested[0][0].toFixed()}
+export function numeric(x:Layers<number[]>){return x.next.numeric[0].toFixed()}
+export function bottom(x:Layers<number[]>):string{return x.next.next.numeric}
+export function rootBottom(x:Layers<number[]>):number{return x.nested}
+`
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(
+			join(dir, 'modules/guarded_elements.js'),
+			'utf8'
+		);
+		const manifest = JSON.parse(
+			readFileSync(join(dir, 'manifest.json'), 'utf8')
+		);
+		const types = js + Object.values(manifest.definitions).join('\n');
+		assert.ok(types.includes('@type {?} */ this.head'));
+		assert.ok(types.includes('@type {__ccElement} */ this.plain'));
+		assert.ok(types.includes('@type {__ccElement} */ this.nested'));
+		assert.ok(js.includes('@type {!Array<number>} */(x.next.numeric)'));
+		assert.ok(js.includes('return x.next.next.numeric;'));
+		assert.ok(js.includes('return x.nested;'));
+	}
+});
+
+test('growing links retain inferred and indexed elements across array layers', async () => {
+	const file = join(dir, 'element_sibling.ts');
+	writeFileSync(
+		file,
+		`
+interface Row<T>{
+  value:T;
+  next:T extends string ? Row<number> : Row<T[]>;
+  head:T extends readonly (infer U)[] ? U:never;
+}
+export function read(x:Row<number[]>){return x.next.head[0]}
+export function deep(x:Row<number[]>){return x.next.next.head[0][0].toFixed()}
+interface Indexed<T extends readonly unknown[]>{
+ value:T;
+ next:T extends string ? null : Indexed<readonly T[]>;
+ head:T[number]
+}
+export function indexRead(x:Indexed<number[]>){return x.next.head[0]}
+export function indexDeep(x:Indexed<number[]>){return x.next.next.head[0][0].toFixed()}
+type ElementOf<T>=T extends readonly (infer U)[] ? U:never;
+interface Root<X>{value:X;next:X extends string ? Other<number>:Other<X[]>}
+interface Other<Y>{item:Y;back:Y extends string ? Root<string>:Root<readonly Y[][]>;head:ElementOf<Y>}
+export function mutualRead(x:Root<number[]>){return x.next.head[0].toFixed()}
+export function mutualDeep(x:Root<number[]>){return x.next.back.next.head[0][0][0][0].toFixed()}
+interface Multi<T>{
+  value:T;
+  next:T extends string ? Multi<number> : Multi<readonly T[][]>;
+  head:T extends readonly (infer U)[] ? U:never;
+}
+export function layerRead(x:Multi<number[]>){return x.next.head[0][0]}
+export function layerDeep(x:Multi<number[]>){return x.next.next.head[0][0][0][0].toFixed()}
+`
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(
+			join(dir, 'modules/element_sibling.js'),
+			'utf8'
+		);
+		const manifest = JSON.parse(
+			readFileSync(join(dir, 'manifest.json'), 'utf8')
+		);
+		assert.ok(manifest.properties.includes('head'));
+		const types = js + Object.values(manifest.definitions).join('\n');
+		assert.ok(types.includes('@type {__ccElement} */ this.head'));
+		assert.ok(types.includes('<!Array<T>, T>'));
+		assert.ok(types.includes('<!ReadonlyArray<T>, T>'));
+		assert.ok(types.includes('<!ReadonlyArray<!Array<T>>, !Array<T>>'));
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		const row = { next: { head: [1], next: { head: [[2]] } } };
+		assert.equal(mod.read(row), 1);
+		assert.equal(mod.deep(row), '2');
+		assert.equal(mod.indexDeep(row), '2');
+		const deep = { head: [[[[3]]]] };
+		assert.equal(mod.layerDeep({ next: { next: deep } }), '3');
+		assert.equal(mod.mutualDeep({ next: { back: { next: deep } } }), '3');
+	}
+});
+
 test('record descent skips only expanding tuple and array edges', async () => {
 	const file = join(dir, 'recursive_argument.ts');
 	writeFileSync(
@@ -21139,5 +21306,40 @@ export function read(x:NodeA<number[]>){return x.next.next.next.value[0][0][0][0
 			}),
 			12
 		);
+	}
+});
+
+test('recursive inference separates mutable and readonly paths to the same row', async () => {
+	const file = join(dir, 'mixed_paths.ts');
+	writeFileSync(
+		file,
+		`
+interface Mixed<T>{
+value:T
+take:T extends (infer U)[] ? U:never
+all:T extends readonly (infer U)[] ? U:never
+rw:T extends number ? Mixed<string>:Mixed<T[]>
+ro:T extends string ? Mixed<number>:Mixed<readonly T[]>
+}
+export function first(x:Mixed<number[]>){return x.ro.rw.take[0][0]}
+export function second(x:Mixed<number[]>):boolean{return x.rw.ro.take}
+export function both(x:Mixed<number[]>){return x.rw.ro.all[0][0]}
+`
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/mixed_paths.js'), 'utf8');
+		const manifest = JSON.parse(
+			readFileSync(join(dir, 'manifest.json'), 'utf8')
+		);
+		const all = js + Object.values(manifest.definitions).join('\n');
+		assert.ok(all.includes('@type {__ccMutable} */ this.take'));
+		assert.ok(all.includes('<!Array<T>, T, T>} */ this.rw'));
+		assert.ok(all.includes('<!ReadonlyArray<T>, T, ?>} */ this.ro'));
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.equal(mod.first({ ro: { rw: { take: [[9]] } } }), 9);
+		assert.equal(mod.both({ rw: { ro: { all: [[4]] } } }), 4);
 	}
 });

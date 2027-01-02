@@ -3,7 +3,7 @@
 //! across independently compiled routes through the manifest.
 use crate::{maps, Bindings, Edit};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs,
     io::{BufWriter, Write},
     path::{Component, Path, PathBuf},
@@ -12,7 +12,51 @@ use std::{
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 // Property spellings may include lone UTF-16 surrogates. Retain the
 // checker's escaped JSON so they survive without conversion to UTF-8.
-pub type Metadata = (String, String, String, Option<String>);
+type Names = Vec<String>;
+pub type Metadata = (
+    Names,
+    Names,
+    Bindings,
+    Option<Names>,
+    Option<(Names, Names)>,
+);
+
+fn metadata(
+    (mut properties, mut slots, identities, private, boundary): Metadata,
+) -> Result<(String, String, String, Option<String>)> {
+    // npm can release a quoted spelling only when every use was rewritten.
+    // Remix shares stable slot identities across independently built routes.
+    if let Some((eligible, blocked)) = boundary {
+        let eligible: HashSet<_> = eligible.into_iter().collect();
+        let blocked: HashSet<_> = blocked.into_iter().collect();
+        properties.retain(|k| !eligible.contains(k) || blocked.contains(k));
+        slots.clear();
+    }
+    let public: HashSet<_> = properties.iter().collect();
+    let private = private.map(|mut names| {
+        names.retain(|name| !public.contains(name));
+        format!("[{}]", names.join(","))
+    });
+    let mut used = HashSet::new();
+    slots.retain(|slot| used.insert(slot.clone()));
+    for slot in &slots {
+        if public.contains(&serde_json::to_string(slot)?) {
+            return Err(format!("Reserved Closure slot: {slot}").into());
+        }
+    }
+    let mut spellings = Vec::new();
+    for (key, slot) in identities {
+        if used.contains(&slot) {
+            spellings.push(format!("{}:{key}", serde_json::to_string(&slot)?));
+        }
+    }
+    Ok((
+        format!("[{}]", properties.join(",")),
+        serde_json::to_string(&slots)?,
+        format!("{{{}}}", spellings.join(",")),
+        private,
+    ))
+}
 type JavaScript = (String, String, String, String);
 pub type Module = (String, String, String, JavaScript);
 
@@ -161,7 +205,8 @@ impl Artifacts {
         self.modules.push((source, name));
         Ok(())
     }
-    pub fn manifest(&self, (properties, slots, spellings, private): Metadata) -> Result<()> {
+    pub fn manifest(&self, plan: Metadata) -> Result<()> {
+        let (properties, slots, spellings, private) = metadata(plan)?;
         fs::create_dir_all(&self.directory)?;
         let mut out = BufWriter::new(fs::File::create(self.directory.join("manifest.json"))?);
         out.write_all(br#"{"modules":"#)?;
@@ -186,6 +231,42 @@ impl Artifacts {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn manifests_respect_public_and_private_spellings() {
+        let q = |s: &str| serde_json::to_string(s).unwrap();
+        let lone = r#""\ud800""#.to_string();
+        let slots = vec!["s2".to_string(), "s1".into(), "s2".into()];
+        let ids = vec![
+            (lone.clone(), "s1".into()),
+            (q("unused"), "s0".into()),
+            (q("shared"), "s2".into()),
+        ];
+        let out = metadata((
+            vec![q("shared")],
+            slots.clone(),
+            ids.clone(),
+            Some(vec![lone.clone(), q("shared")]),
+            None,
+        ))
+        .unwrap();
+        assert_eq!(out.1, r#"["s2","s1"]"#);
+        assert_eq!(out.2, r#"{"s1":"\ud800","s2":"shared"}"#);
+        assert_eq!(out.3.unwrap(), r#"["\ud800"]"#);
+        let keys = vec![q("local"), q("blocked")];
+        let out = metadata((
+            keys.clone(),
+            slots.clone(),
+            ids,
+            None,
+            Some((keys, vec![q("blocked")])),
+        ))
+        .unwrap();
+        assert_eq!(
+            out,
+            (r#"["blocked"]"#.to_string(), "[]".into(), "{}".into(), None)
+        );
+        assert!(metadata((vec![q("s1")], slots, vec![], None, None)).is_err());
+    }
     #[test]
     fn validation_uses_utf16_and_replaces_prior_layouts() {
         let mut artifacts = Artifacts::new(PathBuf::new(), true);

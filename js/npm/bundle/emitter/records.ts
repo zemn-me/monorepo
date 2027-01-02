@@ -274,6 +274,61 @@ export function conditionalMember(type: Type) {
 	return type.isConditionalType() ? type : undefined;
 }
 
+// An array element adds no fields beyond the input's protected payload.
+// Check the binding identity, including infer variables introduced in aliases.
+export function arrayElementMember(
+	type: Type,
+	owner: number,
+	checker: Checker
+) {
+	const input = (t: Type) =>
+		t.isTypeParameter() && t.getSymbol()?.id === owner;
+	if (type.isIndexedAccessType())
+		return input(type.getObjectType()) &&
+			type.getIndexType().flags & TypeFlags.Number
+			? 'element'
+			: undefined;
+	if (!type.isConditionalType() || !input(type.getCheckType())) return false;
+	const pattern = type.getExtendsType();
+	if (
+		!pattern.isTypeReference() ||
+		!checker.isArrayType(pattern) ||
+		!(type.getFalseType().flags & TypeFlags.Never)
+	)
+		return false;
+	const [element] = checker.getTypeArguments(pattern);
+	const [variable, extra] = type.getRoot().inferTypeParameters;
+	const result = type.getTrueType();
+	if (
+		!variable ||
+		extra ||
+		element?.id !== variable.id ||
+		result.id !== variable.id
+	)
+		return;
+	// The previous payload is an array or tuple at every recursive edge.
+	// A readonly array of unknown elements therefore always matches.
+	const constraint = variable.getConstraint();
+	if (
+		constraint &&
+		!(
+			constraint.flags &
+			(TypeFlags.AnyOrUnknown | TypeFlags.NonPrimitive)
+		) &&
+		!(
+			constraint.isTypeReference() &&
+			checker.isArrayType(constraint) &&
+			constraint.getSymbol()?.name === 'ReadonlyArray' &&
+			checker.getTypeArguments(constraint)[0]!.flags &
+				TypeFlags.AnyOrUnknown
+		)
+	)
+		return 'constrained';
+	return pattern.getSymbol()?.name === 'ReadonlyArray'
+		? 'element'
+		: 'mutable';
+}
+
 function recordSymbol(type: Type) {
 	return type.isTypeReference()
 		? type.getTarget().getSymbol()
@@ -546,6 +601,15 @@ function recordBranches(type: Type, checker: Checker, callableFields: boolean) {
 		// A named conditional can hide the recursive edge. Use the checked
 		// substitution so its parameter belongs to the consuming declaration.
 		// Null and undefined alternatives expose no additional properties.
+		if (
+			parameters.length === 1 &&
+			(value.isConditionalType() || value.isIndexedAccessType()) &&
+			(payloads[0]!.isTupleType() || checker.isArrayType(payloads[0]!))
+		) {
+			const source = checker.getSymbolAtLocation(parameters[0]!.name);
+			if (source && arrayElementMember(value, source.id, checker))
+				continue;
+		}
 		const test = conditionalMember(value);
 		// A computed scalar can change on each step without exposing
 		// additional object fields to a caller.
