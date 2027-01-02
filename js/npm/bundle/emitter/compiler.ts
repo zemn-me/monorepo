@@ -115,6 +115,7 @@ import {
 	classMember,
 	expandingArrayEdge,
 	typedFields,
+	variadicWitnesses,
 } from './typed_fields.js';
 
 type IndexedMember = {
@@ -1532,6 +1533,7 @@ function typePrinter(
 				element: checker.getTypeArguments(type)[0],
 			};
 	}
+	const cuts = new Set<number>();
 	function* arrayType(
 		type: Type,
 		templates: readonly string[],
@@ -1543,10 +1545,15 @@ function typePrinter(
 		const path = new Set<number>();
 		let value = '?';
 		while (shape) {
+			if (cuts.has(type.id)) {
+				value = shape.readonly ? '!ReadonlyArray<?>' : '!Array<?>';
+				break;
+			}
 			path.add(type.id);
 			wrappers.push(shape.readonly ? '!ReadonlyArray<' : '!Array<');
 			if (!shape.element) break;
-			const nodes = expandingArrayEdge(type, checker)?.nodes;
+			const graph = expandingArrayEdge(type, checker);
+			const nodes = graph?.nodes;
 			if (nodes) {
 				// Compute field layouts from the root, then print children
 				// before their parents. Only growing back edges need a wildcard.
@@ -1563,17 +1570,31 @@ function typePrinter(
 					const parts = element.isUnionType()
 						? element.getTypes()
 						: [element];
-					value = union(
-						parts.map(part => {
-							const child = node.edges.get(part.id);
-							if (child === undefined)
-								return print(part, templates, rows.get(node));
-							if (child !== null) return rendered[child]!;
-							return arrayShape(part)!.readonly
-								? '!ReadonlyArray<?>'
-								: '!Array<?>';
-						})
-					);
+					const values: string[] = [];
+					for (const part of parts) {
+						const child = node.edges.get(part.id);
+						if (child === undefined)
+							values.push(
+								yield [part, templates, rows.get(node)]
+							);
+						else if (child !== null) values.push(rendered[child]!);
+						else if (graph?.cut) {
+							cuts.add(graph.cut.id);
+							try {
+								values.push(
+									yield [part, templates, rows.get(node)]
+								);
+							} finally {
+								cuts.delete(graph.cut.id);
+							}
+						} else
+							values.push(
+								arrayShape(part)!.readonly
+									? '!ReadonlyArray<?>'
+									: '!Array<?>'
+							);
+					}
+					value = union(values);
 					rendered[i] =
 						(current.readonly ? '!ReadonlyArray<' : '!Array<') +
 						value +
@@ -1681,24 +1702,23 @@ function typePrinter(
 					'PromiseLike',
 				].includes(name)
 			) {
-				const args = checker
+				const args: string[] = [];
+				for (const [index, t] of checker
 					.getTypeArguments(type)
-					.map((t, index) =>
-						nested(
-							t,
-							[
-								'Set',
-								'ReadonlySet',
-								'WeakSet',
-								'Iterable',
-								'ArrayLike',
-							].includes(name)
-								? layout?.element()
-								: name === 'Promise' || name === 'PromiseLike'
-									? layout?.fulfilled()
-									: layout?.mapArgument(index)
-						)
-					);
+					.entries()) {
+					const row = [
+						'Set',
+						'ReadonlySet',
+						'WeakSet',
+						'Iterable',
+						'ArrayLike',
+					].includes(name)
+						? layout?.element()
+						: name === 'Promise' || name === 'PromiseLike'
+							? layout?.fulfilled()
+							: layout?.mapArgument(index);
+					args.push(yield [t, templates, row]);
+				}
 				const target =
 					name === 'PromiseLike'
 						? 'IThenable'
@@ -1802,8 +1822,9 @@ function typePrinter(
 				const optional = defining
 					? optionalOverload(checker, calls)
 					: undefined;
-				return union(
-					signatures.map(sig => {
+				const steps = signatures.map(
+					// Suspend each signature while its parameter or return types render.
+					function* (sig): Render<string> {
 						const parameters = sig.getParameters();
 						const collisions = new Map<number, string>();
 						// A constructor can bind its own T under an unrelated Outer<T>.
@@ -1847,10 +1868,15 @@ function typePrinter(
 								? tail.getTarget().elementFlags[0] ===
 									ElementFlags.Required
 								: !!tupleUnionLength(tail));
-						const render = (
+						type Parts = {
+							params: string[];
+							returns: string;
+							self: string | undefined;
+						};
+						const render = function* (
 							scope: readonly string[],
 							parent?: RecursiveEdge
-						) => {
+						): Render<Parts> {
 							const saved = localNames;
 							if (collisions.size)
 								localNames = new Map([...saved, ...collisions]);
@@ -1904,7 +1930,16 @@ function typePrinter(
 								return print(t, scope, row);
 							};
 
-							const params = parameters.flatMap((p, i) => {
+							function* next(
+								t: Type,
+								row?: RecordLayout
+							): Render<string> {
+								return child || parent
+									? nested(t, row)
+									: yield [t, scope, row];
+							}
+							const params: string[] = [];
+							for (const [i, p] of parameters.entries()) {
 								const parameter = checker.getTypeOfSymbol(p);
 								const node = p.declarations?.[0]?.resolve();
 								const row =
@@ -1916,17 +1951,25 @@ function typePrinter(
 								if (
 									sig.hasRestParameter &&
 									i === parameters.length - 1
-								)
-									return callbackRest(parameter, scope, row);
+								) {
+									params.push(
+										...callbackRest(parameter, scope, row)
+									);
+									continue;
+								}
 								const t =
 									indexedInput(parameter, sig, nested, row) ??
-									nested(parameter, row);
-								if (required)
-									return node &&
-										isParameterDeclaration(node) &&
-										node.initializer
-										? union(['undefined', t])
-										: t;
+									(yield* next(parameter, row));
+								if (required) {
+									params.push(
+										node &&
+											isParameterDeclaration(node) &&
+											node.initializer
+											? union(['undefined', t])
+											: t
+									);
+									continue;
+								}
 								const optional =
 									p.flags & SymbolFlags.Optional ||
 									(node &&
@@ -1936,20 +1979,20 @@ function typePrinter(
 												checker.isOptionalParameter(
 													node
 												))));
-								return optional ? t + '=' : t;
-							});
+								params.push(optional ? t + '=' : t);
+							}
 							const receiver = sig.getThisParameter();
 							const self = receiver
-								? nested(
+								? (yield* next(
 										checker.getTypeOfSymbol(receiver)
-									).replace(/^!/, '')
+									)).replace(/^!/, '')
 								: undefined;
 							const returns =
 								callResult ??
-								nested(
+								(yield* next(
 									checker.getReturnTypeOfSignature(sig),
 									layout?.result()
-								);
+								));
 							localNames = saved;
 							return { params, returns, self };
 						};
@@ -1962,10 +2005,9 @@ function typePrinter(
 							const previous = detached;
 							detached = true;
 							const scope = [...names, ...templates];
-							let { params, returns, self } = render(scope);
-							const tokens = (
-								fields: ReturnType<typeof render>
-							) =>
+							let { params, returns, self } =
+								yield* render(scope);
+							const tokens = (fields: Parts) =>
 								new Set(
 									[
 										...fields.params,
@@ -1996,7 +2038,7 @@ function typePrinter(
 								)
 									name += '_';
 								const bindings = new Map<string, string>();
-								const candidate = render(scope, {
+								const candidate = yield* render(scope, {
 									path: new Map(),
 									bindings,
 									id: type.id,
@@ -2094,7 +2136,8 @@ function typePrinter(
 								lostTemplates.add(methodKey(type, templates));
 							}
 						}
-						const { params, returns, self } = render(templates);
+						const { params, returns, self } =
+							yield* render(templates);
 						if (self) params.unshift('this:' + self);
 						if (!calls.length)
 							params.unshift('new:' + returns.replace(/^!/, ''));
@@ -2104,8 +2147,11 @@ function typePrinter(
 							')' +
 							(calls.length ? ': ' + returns : '')
 						);
-					})
+					}
 				);
+				const rendered: string[] = [];
+				for (const step of steps) rendered.push(yield* step);
+				return union(rendered);
 			}
 			// A generic method can instantiate a fresh receiver on every visit.
 			// Describe the declaration once with its own template parameters so that
@@ -5734,6 +5780,7 @@ export async function compile(
 			if (!matches) continue;
 			for (const [id, adapter] of matches) known.set(id, adapter);
 		}
+		variadicWitnesses(sources, checker);
 		const consumed = remix
 			? importedMembers(sources, checker, parsed.options)
 			: undefined;

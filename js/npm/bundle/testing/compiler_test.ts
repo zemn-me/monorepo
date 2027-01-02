@@ -13466,6 +13466,8 @@ test('deep heterogeneous tuples, records and nullable arrays retain their leaf',
 	const cases = [
 		['Pair', 'readonly [string, ', ']', '!ReadonlyArray<(string|', ')>'],
 		['Row', '{v: ', '}', '{v: ', '}'],
+		['Load', '() => Promise<', '>', 'function(): !Promise<', '>'],
+		['Sink', '(x: ', ') => number', 'function(', '): number'],
 		['Maybe', 'Array<', '> | null', '(null|!Array<', '>)'],
 	] as const;
 	for (const [name, left, right] of cases) {
@@ -15176,6 +15178,53 @@ export function child(x:Parent<string,number>){return x.next.v.method()}
 	}
 });
 
+test('moving iterator payloads retain key and value types on recursive records', async () => {
+	const file = join(dir, 'moving_iterator.ts');
+	writeFileSync(
+		file,
+		`
+interface V<T>{[Symbol.iterator]():IterableIterator<T[keyof T]>}
+interface E<T>{[Symbol.asyncIterator]():AsyncIterableIterator<readonly [keyof T,T[keyof T]]>}
+interface Loop<T>{child:Loop<{publicName:T}>; values:V<T>; entries:E<T>}
+export async function read(x:Loop<{value:number}>){
+ for(const row of x.child.values) row.value.toFixed();
+ for await(const pair of x.child.child.entries)pair[1].publicName.value.toFixed();
+}
+`
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(
+			join(dir, 'modules/moving_iterator.js'),
+			'utf8'
+		);
+		assert.match(js, /row\.value\.toFixed/);
+		assert.match(js, /!ReadonlyArray<\{publicName: \{value: number\}\}>/);
+		assert.match(js, /\[1\]\.publicName\.value\.toFixed/);
+	}
+});
+
+test('generic lookups on growing records preserve method and owner inputs', async () => {
+	const file = join(dir, 'generic_growth.ts');
+	writeFileSync(
+		file,
+		`
+interface Loop<T> { next:Loop<T[]>; map<U>(f:(x:T)=>U):U; identity<X>(x:X):X; read<K extends keyof T>(k:K):T[K] }
+export function read(x:Loop<{publicName:string}>){return x.identity(x.read("publicName")).toUpperCase()}
+export function mapped(x:Loop<{publicName:string}>){return x.next.map(row=>row[0].publicName)}
+export function follow(x:Loop<{publicName:string}>){return x.next.read(0).publicName.toUpperCase()}
+`
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/generic_growth.js'), 'utf8');
+		assert.match(js, /@param \{!Array<\{publicName: string\}>\} row/);
+		assert.match(js, /function\(string\): string/);
+		assert.match(js, /function\(number\): \{publicName: string\}/);
+		assert.match(js, /\.publicName\.toUpperCase/);
+	}
+});
+
 test('growing records separate recursive union members from their payloads', async () => {
 	const file = join(dir, 'mixed_growth.ts');
 	writeFileSync(
@@ -16005,5 +16054,89 @@ test('recursive arrays traverse written anonymous layers without erasing stable 
 			js
 		);
 		assert.ok(js.includes('inner: {visible: string}'), js);
+	}
+});
+
+test('anonymous variadic recursion keeps array and object steps and stops at the recursive edge', async () => {
+	const file = join(dir, 'anonymous_spreads.ts');
+	writeFileSync(
+		file,
+		`
+ type Box<T extends unknown[]>=[...T,{next:Box<[...T,number]>}]
+ type Tree<T extends unknown[]>=[...T,ReadonlyArray<Tree<[...T,number]>>]
+ type Nested<T extends unknown[]>=[...T,{level:ReadonlyArray<{step:Nested<[...T,number]>}>}]
+ type Stable<T extends unknown[]>=[...T,{again:Stable<T>}]
+ interface Item<T>{value:T}
+ export function box(x:Box<[string]>){return x[1].next[1]}
+ export function tree(x:Tree<[string]>){return x[1][0][1]}
+ export function deep(x:Tree<[string]>){return x[1][0][2][0]}
+ export function holder<U>(x:Item<Box<[string]>>,other:U){return x.value[1].next[1]}
+ export function expose(x:Nested<[{publicField:string}]>){return JSON.stringify(x)}
+ export function stable(x:Stable<[string]>){return x}
+ `
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(
+			join(dir, 'modules/anonymous_spreads.js'),
+			'utf8'
+		);
+		const manifest = JSON.parse(
+			readFileSync(join(dir, 'manifest.json'), 'utf8')
+		);
+		for (const key of ['level', 'step', 'publicField'])
+			assert.ok(manifest.properties.includes(key), key);
+		assert.ok(js.includes('{next: !Array<?>}'), js);
+		assert.ok(js.includes('!ReadonlyArray<!Array<?>>'), js);
+		const all = js + Object.values(manifest.definitions).join('\n');
+		assert.ok(all.includes('@typedef'), all);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		const child = ['c', 2, 3, []];
+		const tree = ['a', [['b', 2, [child]]]];
+		assert.equal(mod.box(['a', { next: ['b', 4] }]), 4);
+		assert.equal(mod.tree(tree), 2);
+		assert.equal(mod.deep(tree), child);
+	}
+});
+
+test('anonymous tuple witnesses follow local declarations and generic holders', async () => {
+	const file = join(dir, 'witnesses.ts');
+	writeFileSync(
+		file,
+		`
+ type Branch<T extends unknown[]>=[...T,{next:Branch<T>}]
+ type Item<T>={data:T}
+ export function stable<U>(value:Item<Branch<[string]>>,other:U){return value}
+ type Result<T extends unknown[]>=[...T,ReadonlyArray<Result<[...T,number]>>]
+ interface Factory{get<T extends unknown[]>():Result<T>}
+ export function build(factory:Factory){return factory.get<[string]>()}
+ export function local(){
+ type Branch<T extends unknown[]>=[...T,{next:Branch<[...T,{tag:T}]>}]
+ type Forward<T extends unknown[]>=Branch<T>
+ type Box<T extends unknown[]>={outer:{children:readonly [Forward<T>]}}
+ return (box:Box<[string]>)=>box.outer.children[0][1].next[1].tag[0]
+ }
+ `
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/witnesses.js'), 'utf8');
+		const manifest = JSON.parse(
+			readFileSync(join(dir, 'manifest.json'), 'utf8')
+		);
+		const all = js + Object.values(manifest.definitions).join('\n');
+		assert.ok(all.includes('@typedef'), all);
+		assert.ok(
+			js.includes('@return {!Array<(string|!ReadonlyArray<!Array<?>>)>}'),
+			js
+		);
+		assert.ok(js.includes('tag: !Array<string>'), js);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		const children = [['a', { next: ['b', { tag: ['child'] }] }]];
+		assert.equal(mod.local()({ outer: { children } }), 'child');
 	}
 });

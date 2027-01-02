@@ -12,6 +12,7 @@ import {
 	isCallExpression,
 	isClassDeclaration,
 	isClassExpression,
+	isComputedPropertyName,
 	isConditionalExpression,
 	isElementAccessExpression,
 	isExportDeclaration,
@@ -23,6 +24,7 @@ import {
 	isFunctionDeclaration,
 	isFunctionExpression,
 	isFunctionLikeDeclaration,
+	isFunctionTypeNode,
 	isGetAccessorDeclaration,
 	isIdentifier,
 	isIfStatement,
@@ -139,14 +141,19 @@ function wrappedInput(type: Type, checker: Checker) {
 		return fields[0];
 }
 
+export type VariadicStep = { front: boolean; path: (string | null)[] };
+export const variadicSteps = new WeakMap<Type, VariadicStep>();
 // Trace the single input through a chain of fixed rows, arrays and tuples.
 // A recursive alias can produce a fresh type on every step.
 export function recordInput(t: Type, checker: Checker, arraysOnly = false) {
 	let fixedSpread = false,
 		nonempty = false;
+	const seen = new Set<number>();
 	const last = new Map<number, Type>(),
 		rows: number[] = [];
 	while (!t.isTypeParameter()) {
+		if (variadicSteps.has(t) || seen.has(t.id)) return;
+		seen.add(t.id);
 		const owner = t.getAliasSymbol();
 		if (owner) {
 			const prev = last.get(owner.id);
@@ -312,6 +319,22 @@ function recordBranches(type: Type, checker: Checker) {
 		if (from >= 0 && origin.accepts(payloads[from]!))
 			return { from, grows: origin.input.id !== t.id };
 	}
+	function key(t: Type) {
+		return t.isIndexType() && parameter(t.getTarget()) >= 0;
+	}
+	function resultPart(t: Type, local?: Set<number>): boolean {
+		if (
+			t.flags & (TypeFlags.Primitive | TypeFlags.Void) ||
+			local?.has(t.id) ||
+			parameter(t) >= 0 ||
+			key(t)
+		)
+			return true;
+		if (!t.isIndexedAccessType() || parameter(t.getObjectType()) < 0)
+			return false;
+		const index = t.getIndexType();
+		return key(index) || !!local?.has(index.id);
+	}
 	let index: Type | undefined;
 	const inputs = payloads.flatMap(t =>
 		t.isUnionType() ? t.getTypes() : [t]
@@ -319,27 +342,90 @@ function recordBranches(type: Type, checker: Checker) {
 	const edges: { next: Type; id: number; links: RecordLink[] }[] = [];
 	for (const field of shape.members) {
 		if (isMethodSignatureDeclaration(field)) {
-			// A scalar lookup returning the payload cannot introduce
-			// additional row types. Object parameters would also need
-			// protection when a method is passed to an opaque caller.
-			if (
-				!isIdentifier(field.name) ||
-				field.typeParameters?.length ||
-				!field.type ||
-				!field.parameters.every(
-					p =>
-						p.type &&
-						checker.getTypeAtLocation(p.type).flags &
-							TypeFlags.Primitive
-				)
-			)
-				return;
+			if (!field.type) return;
 			const result = checker.getTypeAtLocation(field.type);
-			if (
-				!(result.flags & (TypeFlags.Primitive | TypeFlags.Void)) &&
-				parameter(result) < 0
-			)
-				return;
+			// Symbols can carry an iterator protocol that yields only
+			// already-protected payloads, their keys or their values.
+			if (isComputedPropertyName(field.name)) {
+				if (
+					field.parameters.length ||
+					field.typeParameters?.length ||
+					!(
+						checker.getTypeAtLocation(field.name.expression).flags &
+						TypeFlags.UniqueESSymbol
+					) ||
+					!result.isTypeReference()
+				)
+					return;
+				const symbol = result.getTarget().getSymbol();
+				if (
+					!symbol ||
+					!/^(Async)?(Iterable)?Iterator$/.test(symbol.name) ||
+					!symbol.declarations?.every(d =>
+						/[/\\]lib\.[^/\\]+\.d\.ts$/.test(
+							d.resolve()?.getSourceFile().fileName ?? ''
+						)
+					)
+				)
+					return;
+				const [yielded, ...rest] = checker.getTypeArguments(result);
+				if (
+					!yielded ||
+					!rest.every(
+						t =>
+							t.flags &
+							(TypeFlags.Any | TypeFlags.Unknown | TypeFlags.Void)
+					)
+				)
+					return;
+				const parts = yielded.isTupleType()
+					? checker.getTypeArguments(yielded)
+					: [yielded];
+				if (!parts.every(t => resultPart(t))) return;
+				continue;
+			}
+			// An unconstrained method-local argument or a payload key
+			// introduces no additional declared record slots.
+			if (!isIdentifier(field.name)) return;
+			const local = new Set<number>();
+			for (const p of field.typeParameters ?? []) {
+				if (
+					p.defaultType ||
+					(p.constraint &&
+						!key(checker.getTypeAtLocation(p.constraint)))
+				)
+					return;
+				local.add(checker.getTypeAtLocation(p.name).id);
+			}
+			for (const p of field.parameters) {
+				let input = p.type;
+				if (!input) return;
+				if (isFunctionTypeNode(input)) {
+					// A callback receives the same protected values that
+					// a method may return. Its result flows into the method.
+					if (
+						input.typeParameters?.length ||
+						!input.parameters.every(
+							arg =>
+								arg.type &&
+								resultPart(
+									checker.getTypeAtLocation(arg.type),
+									local
+								)
+						)
+					)
+						return;
+					input = input.type;
+				}
+				const arg = checker.getTypeAtLocation(input);
+				if (
+					!(arg.flags & (TypeFlags.Primitive | TypeFlags.Void)) &&
+					!local.has(arg.id) &&
+					!key(arg)
+				)
+					return;
+			}
+			if (!resultPart(result, local)) return;
 			continue;
 		}
 		let name: string | undefined;

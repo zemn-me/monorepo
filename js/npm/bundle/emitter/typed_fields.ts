@@ -4,6 +4,7 @@ import {
 	type Identifier,
 	isArrayBindingPattern,
 	isArrayLiteralExpression,
+	isArrayTypeNode,
 	isArrowFunction,
 	isAsExpression,
 	isBinaryExpression,
@@ -53,6 +54,7 @@ import {
 	isPropertyAssignment,
 	isPropertyDeclaration,
 	isPropertySignatureDeclaration,
+	isRestTypeNode,
 	isReturnStatement,
 	isSatisfiesExpression,
 	isSetAccessorDeclaration,
@@ -60,9 +62,11 @@ import {
 	isSpreadAssignment,
 	isSpreadElement,
 	isStringLiteral,
+	isTupleTypeNode,
 	isTypeAliasDeclaration,
 	isTypeLiteralNode,
 	isTypeNode,
+	isTypeOperatorNode,
 	isTypeReferenceNode,
 	isUnionTypeNode,
 	isVariableDeclaration,
@@ -98,6 +102,8 @@ import {
 	recordGraph,
 	routeExport,
 	standardConstructor,
+	type VariadicStep,
+	variadicSteps as witnesses,
 	recordInput as wrapperInput,
 } from './records.js';
 
@@ -122,6 +128,357 @@ export function classMember(node: Node) {
 	);
 }
 
+// TS instantiates a variadic tuple by erasing its alias. Keep an explicit
+// witness for the recursive step when no intervening alias survives.
+export function variadicWitnesses(sources: SourceFile[], checker: Checker) {
+	const aliases = new Map<Node, VariadicStep>();
+	function inspect(decl: import('typescript/ast').TypeAliasDeclaration) {
+		if (decl.typeParameters?.length !== 1) return;
+		const tuple =
+			isTypeOperatorNode(decl.type) &&
+			decl.type.operator === SyntaxKind.ReadonlyKeyword
+				? decl.type.type
+				: decl.type;
+		if (!isTupleTypeNode(tuple) || tuple.elements.length !== 2) return;
+		const front = isRestTypeNode(tuple.elements[1]!);
+		const rest = tuple.elements[front ? 1 : 0]!;
+		if (!isRestTypeNode(rest)) return;
+		const param = checker.getTypeAtLocation(decl.typeParameters[0]!.name);
+		if (checker.getTypeAtLocation(rest.type).id !== param.id) return;
+		const symbol = checker.getSymbolAtLocation(decl.name);
+		if (!symbol) return;
+		const path: (string | null)[] = [];
+		let branch = tuple.elements[front ? 0 : 1]!;
+		for (;;) {
+			if (isTypeLiteralNode(branch)) {
+				const prop = branch.members[0];
+				if (
+					branch.members.length !== 1 ||
+					!prop ||
+					!isPropertySignatureDeclaration(prop) ||
+					!isIdentifier(prop.name) ||
+					!prop.type
+				)
+					return;
+				path.push(prop.name.text);
+				branch = prop.type;
+			} else if (isArrayTypeNode(branch)) {
+				path.push(null);
+				branch = branch.elementType;
+			} else if (
+				isTypeOperatorNode(branch) &&
+				branch.operator === SyntaxKind.ReadonlyKeyword
+			)
+				branch = branch.type;
+			else if (
+				isTypeReferenceNode(branch) &&
+				branch.typeArguments?.length === 1
+			) {
+				const arg = branch.typeArguments[0]!;
+				if (
+					checker.getSymbolAtLocation(branch.typeName)?.id ===
+					symbol.id
+				) {
+					if (
+						!path.length ||
+						!isTupleTypeNode(arg) ||
+						arg.elements.length < 2
+					)
+						return;
+					let spreads = 0;
+					const slots: Node[] = [];
+					for (const slot of arg.elements) {
+						if (isRestTypeNode(slot)) {
+							if (
+								checker.getTypeAtLocation(slot.type).id !==
+								param.id
+							)
+								return;
+							spreads++;
+						} else slots.push(slot);
+					}
+					// Each added position must be fully described by the old
+					// payload, primitive constants and fixed rows or arrays.
+					for (const slot of slots) {
+						if (isTypeLiteralNode(slot)) {
+							for (const field of slot.members) {
+								if (
+									!isPropertySignatureDeclaration(field) ||
+									!field.type ||
+									!isIdentifier(field.name)
+								)
+									return;
+								slots.push(field.type);
+							}
+						} else if (isArrayTypeNode(slot))
+							slots.push(slot.elementType);
+						else {
+							const value = checker.getTypeAtLocation(slot);
+							if (
+								value.id !== param.id &&
+								!(value.flags & TypeFlags.Primitive)
+							)
+								return;
+						}
+					}
+					const wrapper = checker.getTypeAtLocation(arg);
+					if (
+						spreads !== 1 ||
+						!wrapper.isTupleType() ||
+						!wrapper
+							.getTarget()
+							.elementFlags.includes(ElementFlags.Required)
+					)
+						return;
+					aliases.set(decl, { front, path });
+					return;
+				}
+				const array = checker.getTypeAtLocation(branch);
+				if (
+					!array.isTypeReference() ||
+					!checker.isArrayType(array) ||
+					checker.getTypeArguments(array)[0]?.id !==
+						checker.getTypeAtLocation(arg).id
+				)
+					return;
+				path.push(null);
+				branch = arg;
+			} else return;
+		}
+	}
+	// A local type alias can shadow another one with the same name.
+	// Match the resolved declaration rather than the spelling.
+	for (const source of sources) {
+		if (!source.text.includes('...')) continue;
+		const nodes: Node[] = [source];
+		while (nodes.length) {
+			const node = nodes.pop()!;
+			if (isTypeAliasDeclaration(node)) inspect(node);
+			node.forEachChild(child => {
+				nodes.push(child);
+			});
+		}
+	}
+	if (!aliases.size) return;
+	function owner(node: Node) {
+		if (!isTypeReferenceNode(node)) return;
+		let symbol = checker.getSymbolAtLocation(node.typeName);
+		if (symbol && symbol.flags & SymbolFlags.Alias)
+			symbol = checker.getAliasedSymbol(symbol);
+		return symbol?.declarations?.[0]?.resolve();
+	}
+	// Index uses by declaration, including local and shadowed aliases.
+	const calls: CallExpression[] = [];
+	const uses = new Map<Node, Node[]>();
+	const pending = new Set<Type>();
+	const todo: Node[] = [...sources];
+	while (todo.length) {
+		const node = todo.pop()!;
+		if (isCallExpression(node)) calls.push(node);
+		const decl = owner(node);
+		if (decl) {
+			const list = uses.get(decl) ?? [];
+			list.push(node);
+			uses.set(decl, list);
+		}
+		if (isElementAccessExpression(node) || isIndexedAccessTypeNode(node)) {
+			const value = checker.getNonNullableType(
+				checker.getTypeAtLocation(
+					isElementAccessExpression(node)
+						? node.expression
+						: node.objectType
+				)
+			);
+			if (value.isTupleType()) pending.add(value);
+		}
+		node.forEachChild(child => {
+			todo.push(child);
+		});
+	}
+	// A reference inside a generic holder has a different checker type
+	// for each instantiation. Follow the written field and array path
+	// out to each use, visiting each declaration once on a path.
+	type Binding = {
+		decl: Node;
+		step: VariadicStep;
+		path: (string | number | null)[];
+		seen: Set<Node>;
+	};
+	const returns = new Map<Node, Pick<Binding, 'step' | 'path'>[]>();
+	const bindings: Binding[] = Array.from(aliases, ([decl, step]) => ({
+		decl,
+		step,
+		path: [],
+		seen: new Set([decl]),
+	}));
+	for (const { decl, step, path, seen } of bindings) {
+		for (const use of uses.get(decl) ?? []) {
+			const value = project(
+				checker.getTypeAtLocation(use),
+				path,
+				checker
+			);
+			if (value?.isTupleType()) witnesses.set(value, step);
+			let current = use;
+			const outer = path.slice();
+			for (;;) {
+				const parent = current.parent;
+				if (
+					isTypeAliasDeclaration(parent) ||
+					isInterfaceDeclaration(current)
+				) {
+					const enclosing = isInterfaceDeclaration(current)
+						? current
+						: parent;
+					if (!seen.has(enclosing))
+						bindings.push({
+							decl: enclosing,
+							step,
+							path: outer,
+							seen: new Set([...seen, enclosing]),
+						});
+					break;
+				}
+				if (
+					isPropertySignatureDeclaration(parent) &&
+					parent.type === current &&
+					isIdentifier(parent.name)
+				) {
+					outer.unshift(parent.name.text);
+					current = parent.parent;
+					continue;
+				}
+				if (
+					isTupleTypeNode(parent) &&
+					!parent.elements.some(isRestTypeNode)
+				) {
+					const index = parent.elements.findIndex(
+						elem => elem === current
+					);
+					if (index < 0) break;
+					outer.unshift(index);
+					current = parent;
+					continue;
+				}
+				if (
+					(isFunctionLikeDeclaration(parent) ||
+						isMethodSignatureDeclaration(parent) ||
+						isFunctionTypeNode(parent)) &&
+					parent.type === current
+				) {
+					const list = returns.get(parent) ?? [];
+					list.push({ step, path: outer });
+					returns.set(parent, list);
+					break;
+				}
+				if (isArrayTypeNode(parent)) {
+					outer.unshift(null);
+					current = parent;
+					continue;
+				}
+				if (
+					isTypeOperatorNode(parent) &&
+					parent.operator === SyntaxKind.ReadonlyKeyword
+				) {
+					current = parent;
+					continue;
+				}
+				if (
+					isTypeReferenceNode(parent) &&
+					parent.typeArguments?.[0] === current
+				) {
+					const ref = checker.getTypeAtLocation(parent);
+					if (
+						ref.isTypeReference() &&
+						checker.isArrayType(ref) &&
+						checker.getTypeArguments(ref)[0]?.id ===
+							checker.getTypeAtLocation(current).id
+					) {
+						outer.unshift(null);
+						current = parent;
+						continue;
+					}
+				}
+				break;
+			}
+		}
+	}
+	// Instantiating a generic return type can produce an anonymous
+	// tuple that no type reference in the caller names.
+	if (returns.size)
+		for (const call of calls) {
+			const decl = checker
+				.getResolvedSignature(call)
+				?.declaration?.resolve();
+			const matches = decl && returns.get(decl);
+			if (!matches) continue;
+			for (const { step, path } of matches) {
+				const value = project(
+					checker.getNonNullableType(checker.getTypeAtLocation(call)),
+					path,
+					checker
+				);
+				if (value?.isTupleType()) witnesses.set(value, step);
+			}
+		}
+	// Return annotations are printed before their expressions. Trace
+	// recursive steps only through the actual indexed receivers.
+	for (let current of pending) {
+		while (pending.has(current) && witnesses.has(current)) {
+			pending.delete(current);
+			const step = anonymousEdge(current, checker);
+			if (!step) break;
+			current = step.cut;
+		}
+	}
+}
+function project(
+	child: Type,
+	path: (string | number | null)[],
+	checker: Checker,
+	records?: Type[]
+) {
+	let next: Type = child;
+	for (const key of path) {
+		if (typeof key === 'number') {
+			if (!next.isTupleType()) return;
+			const item = checker.getTypeArguments(next)[key];
+			if (!item) return;
+			next = item;
+		} else if (key === null) {
+			if (!next.isTypeReference() || !checker.isArrayType(next)) return;
+			next = checker.getTypeArguments(next)[0]!;
+		} else {
+			records?.push(next);
+			const field = checker.getTypeOfPropertyOfType(next, key);
+			if (!field) return;
+			next = checker.getNonNullableType(field);
+		}
+	}
+	return next;
+}
+function anonymousEdge(type: Type, checker: Checker) {
+	const step = witnesses.get(type);
+	if (!step || !type.isTupleType()) return;
+	const args = checker.getTypeArguments(type);
+	const child = args[step.front ? 0 : args.length - 1];
+	if (!child) return;
+	const records: Type[] = [];
+	const next = project(child, step.path, checker, records);
+	if (!next) return;
+	if (!next.isTupleType() || next.id === type.id) return;
+	witnesses.set(next, step);
+	return {
+		records,
+		cut: next,
+		nodes: [{ type, edges: new Map([[child.id, null]]) }],
+		payloads: new Set(
+			step.front
+				? checker.getTypeArguments(next).slice(1)
+				: checker.getTypeArguments(next).slice(0, -1)
+		),
+	};
+}
 // Inspect the declared graph before substitution so concrete arguments and
 // finite conditional recurrences cannot be mistaken for unbounded growth.
 // Follow parameters through arrays, singleton tuples and record wrappers.
@@ -132,9 +489,12 @@ export function expandingArrayEdge(
 ):
 	| {
 			nodes: { type: Type; edges: Map<number, number | null> }[];
+			cut?: Type;
+			records?: Type[];
 			payloads: Set<Type>;
 	  }
 	| undefined {
+	if (witnesses.has(type)) return anonymousEdge(type, checker);
 	if (
 		!type.isTypeReference() ||
 		!type.getAliasTypeArguments().length ||
@@ -4297,6 +4657,12 @@ export function typedFields(
 				}
 				const cycle = expandingArrayEdge(type, checker);
 				if (cycle) {
+					for (const row of cycle.records ?? []) {
+						for (const p of checker.getPropertiesOfType(row)) {
+							const f = identify(p);
+							if (f) f.blocked = true;
+						}
+					}
 					for (const arg of cycle.payloads) enqueue(arg, true);
 					return;
 				}
