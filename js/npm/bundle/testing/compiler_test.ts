@@ -12524,3 +12524,35 @@ export function same<E>(v:Choice<number,E>){return fold<number,E>(v)}
 		]
 	);
 });
+
+test('generic callbacks with mixed uses keep their resolved signature per call', async () => {
+	const file = join(dir, 'mixed_calls.ts');
+	const source = `type Choice<T>=<R>(left:()=>R,right:(x:T)=>R)=>R
+ export function read<T>(choice:Choice<T>){
+ const first=choice(()=>false,()=>true);
+ const second=choice(()=>'none',n=>String(n));
+ return {first,second};
+ }
+ export function once<T>(choice:Choice<T>){return choice(()=>false,()=>true)}`;
+	writeFileSync(file, source);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/mixed_calls.js'), 'utf8');
+		assert.deepEqual(
+			[
+				...js.matchAll(/@type \{(function\([^}]+)\} \*\/ \(choice\)/g),
+			].map(m => m[1]),
+			[
+				'function(function(): boolean,function(T): boolean): boolean',
+				'function(function(): string,function(T): string): string',
+			]
+		);
+		const mod = await import(
+			'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+		);
+		assert.deepEqual(
+			mod.read((_: unknown, fn: (n: number) => unknown) => fn(42)),
+			{ first: true, second: '42' }
+		);
+	}
+});

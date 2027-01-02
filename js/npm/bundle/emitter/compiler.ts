@@ -366,6 +366,7 @@ function typePrinter(
 	const pending: Array<() => void> = [];
 	const memo = new Map<string, string>();
 	const lostTemplates = new Set<string>();
+	const unresolvedCallbacks = new Set<number>();
 	let substitutions: Map<number, Type> | undefined;
 	let context = '';
 	let localNames = new Map<number, string>();
@@ -1400,6 +1401,33 @@ function typePrinter(
 	}
 	return {
 		print,
+		callType(
+			call: CallExpression,
+			type: Type,
+			signatures: readonly Signature[],
+			templates: readonly string[]
+		) {
+			if (
+				!unresolvedCallbacks.size ||
+				!isIdentifier(call.expression) ||
+				!lostTemplates.has(methodKey(type, templates))
+			)
+				return;
+			const symbol = checker.getSymbolAtLocation(call.expression);
+			if (!symbol || !unresolvedCallbacks.has(symbol.id)) return;
+			const sig = checker.getResolvedSignature(call);
+			if (
+				!sig?.getTarget() ||
+				!signatures.some(s => s.id === sig.getTarget()?.id)
+			)
+				return;
+			return describe(
+				type,
+				templates,
+				records?.fields(call.expression),
+				sig
+			);
+		},
 		specialize(
 			type: Type,
 			binding: Identifier,
@@ -1409,16 +1437,19 @@ function typePrinter(
 			if (!lostTemplates.has(methodKey(type, templates))) return;
 			const bindings = new Map<number, Type>();
 			const resolved = directInstance(checker, binding, type, bindings);
-			if (resolved) {
-				if (bindings.size) {
-					substitutions = bindings;
-					context = '|forward:' + binding.pos + '|';
-				}
-				const result = describe(type, templates, layout, resolved);
-				substitutions = undefined;
-				context = '';
-				return result;
+			if (!resolved) {
+				const symbol = checker.getSymbolAtLocation(binding);
+				if (symbol) unresolvedCallbacks.add(symbol.id);
+				return;
 			}
+			if (bindings.size) {
+				substitutions = bindings;
+				context = '|forward:' + binding.pos + '|';
+			}
+			const result = describe(type, templates, layout, resolved);
+			substitutions = undefined;
+			context = '';
+			return result;
 		},
 		owners,
 		rest,
@@ -1948,7 +1979,7 @@ function annotate(
 	privateNames?: Set<string>,
 	boundary?: { eligible: Set<string>; blocked: Set<string> }
 ) {
-	const { print, specialize, owners, rest, finish } = typePrinter(
+	const { print, specialize, callType, owners, rest, finish } = typePrinter(
 		checker,
 		source,
 		typed,
@@ -2215,10 +2246,27 @@ function annotate(
 			) &&
 			!statement.arguments.some(isSpreadElement)
 		) {
+			const expr = statement.expression;
+			const callee = checker.getTypeAtLocation(expr);
 			const signatures = checker.getSignaturesOfType(
-				checker.getTypeAtLocation(statement.expression),
+				callee,
 				SignatureKind.Call
 			);
+			if (isIdentifier(expr)) {
+				// A callback can be instantiated differently at each invocation.
+				// Give Closure each resolved signature without constraining other calls.
+				const t = callType(statement, callee, signatures, templates);
+				const start = expr.getStart(source);
+				if (
+					t &&
+					t.startsWith('function(') &&
+					!edits.some(([a, b]) => a < expr.end && start < b)
+				)
+					edits.push(
+						[start, start, '/** @type {' + t + '} */ ('],
+						[expr.end, expr.end, ')']
+					);
+			}
 			const signature = optionalOverload(checker, signatures);
 			const omitted =
 				signature &&
