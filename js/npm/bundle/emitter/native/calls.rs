@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 pub type Edge = (usize, usize, bool);
 
-/// Return the indices of wrapping edges inside strongly connected components.
+/// Return all internal edges of components with a wrapping cycle.
 /// An unwrapped permutation can repeat forever with only finitely many types.
 /// A wrapper outside a cycle is a finite prefix and must still be printed.
 pub fn growing(edges: &[Edge]) -> Vec<usize> {
@@ -39,22 +39,32 @@ pub fn growing(edges: &[Edge]) -> Vec<usize> {
             }
         }
     }
-    let mut component = vec![None; n];
+    let mut component = vec![n; n];
     for root in finish.into_iter().rev() {
         let mut pending = vec![root];
         while let Some(v) = pending.pop() {
-            if component[v].is_some() {
+            if component[v] != n {
                 continue;
             }
-            component[v] = Some(root);
+            component[v] = root;
             pending.extend(&incoming[v]);
+        }
+    }
+    // Mark the entire component so a method can be read on an
+    // intermediate declaration even when only one link wraps its input.
+    let mut wraps = vec![false; n];
+    for &(src, dst, wrapped) in edges {
+        let c = component[slots[&src]];
+        if wrapped && c == component[slots[&dst]] {
+            wraps[c] = true;
         }
     }
     edges
         .iter()
         .enumerate()
-        .filter_map(|(i, &(src, dst, wrapped))| {
-            (wrapped && component[slots[&src]] == component[slots[&dst]]).then_some(i)
+        .filter_map(|(i, &(src, dst, _))| {
+            let c = component[slots[&src]];
+            (c == component[slots[&dst]] && wraps[c]).then_some(i)
         })
         .collect()
 }
@@ -68,12 +78,12 @@ mod tests {
         let group = [(20, 20, true), (35, 20, true), (35, 35, false)];
         assert_eq!(growing(&group), [0]);
         let flip = [(20, 35, true), (35, 20, false)];
-        assert_eq!(growing(&flip), [0]);
+        assert_eq!(growing(&flip), [0, 1]);
         assert!(growing(&[(1, 2, false), (2, 1, false), (2, 3, true)]).is_empty());
     }
 
     #[test]
-    fn only_the_growing_component_needs_a_cut() {
+    fn marks_only_the_growing_component() {
         let edges = [
             (1, 2, true),
             (2, 3, false),
@@ -82,13 +92,13 @@ mod tests {
             (4, 5, true),
             (5, 5, false),
         ];
-        assert_eq!(growing(&edges), [2]);
+        assert_eq!(growing(&edges), [1, 2, 3]);
     }
 
     #[test]
     fn deep_mutual_recursion() {
         let mut edges: Vec<_> = (0..100_000).map(|i| (i, i + 1, false)).collect();
         edges.push((100_000, 0, true));
-        assert_eq!(growing(&edges), [100_000]);
+        assert_eq!(growing(&edges).len(), 100_001);
     }
 }

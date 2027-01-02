@@ -12,7 +12,6 @@ import {
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 
-import { SourceMapConsumer, SourceMapGenerator } from 'source-map';
 import {
 	type CallExpression,
 	type ElementAccessExpression,
@@ -156,7 +155,7 @@ async function callCuts(
 	checker: Checker
 ) {
 	const edges: Dependency[] = [];
-	const sites: { node: Node; target: Node; position: number }[] = [];
+	const sites: { node: Node; position: number }[] = [];
 	function owner(node: Node) {
 		const decl =
 			isCallSignatureDeclaration(node) &&
@@ -232,7 +231,7 @@ async function callCuts(
 					const ref = recordInput(part, checker);
 					if (!ref || !params.includes(ref.input.id)) continue;
 					edges.push([ref.input.id, slot, ref.input.id !== arg.id]);
-					sites.push({ node, target, position });
+					sites.push({ node, position });
 				}
 			}
 		}
@@ -267,11 +266,11 @@ async function callCuts(
 	}
 	const result: CallCuts = new Map();
 	for (const i of edges.length ? await native.calls(edges) : []) {
-		const { node, target, position } = sites[i]!;
+		const { node, position } = sites[i]!;
 		const cuts = result.get(node) ?? new Set<number>();
-		cuts.add(position);
+		// Only wrapping edges need a cut. Keep unwrapped signatures concrete.
+		if (edges[i]![2]) cuts.add(position);
 		result.set(node, cuts);
-		if (!result.has(target)) result.set(target, new Set());
 	}
 	return result;
 }
@@ -608,13 +607,23 @@ function directInstance(
 
 // TypeScript can describe a cyclic graph even after inference has finished.
 // Only an edge back to a type already being printed needs a forward reference.
+type Method = [
+	names: string[],
+	params: string[],
+	returns: string,
+	receiver: string | null,
+];
+type CallablePlan = [Method, [string, string][]];
 type RecordPlan = [
 	readonly string[],
-	[string, string, [string, string[]] | null][],
+	[string, string, Method | null][],
 	string,
 ];
 type ProjectionEdges = [string, string[]][];
-type DeclarationPlan = [string, string | null, RecordPlan | null];
+type DeclarationPlan =
+	| [string, string, null, null]
+	| [string, null, RecordPlan, null]
+	| [string, null, null, CallablePlan];
 function typePrinter(
 	checker: Checker,
 	source: SourceFile,
@@ -623,7 +632,6 @@ function typePrinter(
 	registry: ReturnType<typeof typeRegistry>,
 	records: ReturnType<ReturnType<typeof recordGraph>['allocate']> | undefined
 ) {
-	type Method = { tags: string; args: string[] };
 	type RecursiveEdge = {
 		id: number;
 		name: string;
@@ -689,12 +697,7 @@ function typePrinter(
 		) {
 			if (!nullaryLoop) {
 				nullaryLoop = alias();
-				declarations[nullaryLoop] =
-					'/** @typedef {function(): ' +
-					nullaryLoop +
-					'} */ var ' +
-					nullaryLoop +
-					';';
+				typedef(nullaryLoop, 'function(): ' + nullaryLoop);
 			}
 			return nullaryLoop;
 		}
@@ -719,7 +722,10 @@ function typePrinter(
 		number | Node,
 		{ alias?: string; bind?: () => string }
 	>();
-	const declarations: Record<string, string | RecordPlan> = {};
+	const declarations = new Map<string, DeclarationPlan>();
+	function typedef(id: string, body: string) {
+		declarations.set(id, [id, body, null, null]);
+	}
 	const pending: Array<() => void> = [];
 	const memo = new Map<string, string>();
 	const lostTemplates = new Set<string>();
@@ -824,8 +830,7 @@ function typePrinter(
 			if (!id) {
 				id = alias();
 				structural.set(value, id);
-				declarations[id] =
-					'/** @typedef {' + value + '} */ var ' + id + ';';
+				typedef(id, value);
 			}
 			siblings.set(value, id);
 		}
@@ -1649,12 +1654,7 @@ function typePrinter(
 				// Keep the instantiated signature inline. Only its recursive
 				// edge needs a standalone definition with the type bounds.
 				pending.push(() => {
-					declarations[id] =
-						'/** @typedef {' +
-						print(type, [], layout) +
-						'} */ var ' +
-						id +
-						';';
+					typedef(id, print(type, [], layout));
 				});
 			}
 			entry.alias = undefined;
@@ -1683,8 +1683,7 @@ function typePrinter(
 			}
 		}
 		if (entry.alias) {
-			declarations[entry.alias] =
-				'/** @typedef {' + value + '} */ var ' + entry.alias + ';';
+			typedef(entry.alias, value);
 			value = entry.alias;
 		}
 		if (contextFree) memo.set(key, value);
@@ -1867,8 +1866,7 @@ function typePrinter(
 	function recursiveLink(value: string, templates: readonly string[]) {
 		if (!canShare(value, templates)) return value;
 		const link = alias();
-		declarations[link] =
-			'/** @typedef {' + value + '} */ var ' + link + ';';
+		typedef(link, value);
 		return link;
 	}
 	// For L<T> = [T, L<T[]>], represent even steps by P = Array<T | Array<P>>
@@ -1938,7 +1936,7 @@ function typePrinter(
 				typed?.field(property) ??
 				row?.names?.get(property.name) ??
 				literalName(property) ??
-				property.name;
+				recordName(property);
 			const payload = yield [
 				checker.getTypeOfSymbol(property),
 				templates,
@@ -1954,15 +1952,7 @@ function typePrinter(
 				// array itself erases both alternatives in Closure.
 				item = alias();
 				structural.set(cache, item);
-				declarations[item] =
-					'/** @typedef {(!' +
-					id +
-					'|' +
-					prefix +
-					item +
-					'>)} */ var ' +
-					item +
-					';';
+				typedef(item, '(!' + id + '|' + prefix + item + '>)');
 			}
 			return prefix + item + '>';
 		}
@@ -1989,17 +1979,7 @@ function typePrinter(
 		if (!id) {
 			id = alias();
 			structural.set(key, id);
-			declarations[id] =
-				'/** @typedef {' +
-				prefix +
-				'(' +
-				head +
-				'|' +
-				prefix +
-				id +
-				'>)>} */ var ' +
-				id +
-				';';
+			typedef(id, prefix + '(' + head + '|' + prefix + id + '>)>');
 		}
 		return shape.readonly ? id : prefix + id + '>';
 	}
@@ -2119,17 +2099,16 @@ function typePrinter(
 												t.isTupleType() &&
 												t.getTarget().readonly
 										);
-										declarations[input] =
-											'/** @typedef {' +
+										typedef(
+											input,
 											(readonly
 												? '!ReadonlyArray<'
 												: '!Array<') +
-											(canShare(payloads, templates)
-												? payloads
-												: '?') +
-											'>} */ var ' +
-											input +
-											';';
+												(canShare(payloads, templates)
+													? payloads
+													: '?') +
+												'>'
+										);
 									}
 									members.push(
 										wrapper.startsWith('{')
@@ -2144,12 +2123,7 @@ function typePrinter(
 											elements +
 											'>'
 										: fallback;
-									declarations[id] =
-										'/** @typedef {' +
-										body +
-										'} */ var ' +
-										id +
-										';';
+									typedef(id, body);
 								}
 							} finally {
 								for (const t of graph.cuts) cuts.delete(t.id);
@@ -2670,55 +2644,36 @@ function typePrinter(
 									!params.at(-1)!.endsWith('=')
 								)
 									params[params.length - 1] += '=';
-								const args = params.map((_, i) => 'arg' + i);
-								const tags = [
-									'@template ' + names.join(', '),
-									...params.map(
-										(t, i) =>
-											'@param {' + t + '} ' + args[i]
-									),
-									'@return {' + returns + '}',
+								const method: Method = [
+									names,
+									params,
+									returns,
+									self ?? null,
 								];
-								if (self) tags.push('@this {' + self + '}');
-								const key =
-									(recursive
-										? JSON.stringify([...recursive])
-										: '') + tags.join(' ');
 								if (captured || sig === optional) {
-									// The method binds its own type variables and refers to
-									// the enclosing record's templates through its receiver.
-									methods.set(methodKey(type, templates), {
-										tags: key,
-										args,
-									});
+									// Keep the surrounding record's template arguments in scope.
+									methods.set(
+										methodKey(type, templates),
+										method
+									);
 								} else {
+									// Include the ordered recursive alternatives in the interning key.
+									const plan: CallablePlan = [
+										method,
+										recursive ? [...recursive] : [],
+									];
+									const key =
+										'callable:' + JSON.stringify(plan);
 									const prior = structural.get(key);
 									if (prior) return 'typeof ' + prior;
 									const id = alias();
 									structural.set(key, id);
-									if (recursive) {
-										for (const [
-											alternatives,
-											name,
-										] of recursive)
-											tags[0] +=
-												'\n * @template ' +
-												name +
-												' := union(typeOfVar("' +
-												id +
-												'"),' +
-												alternatives +
-												') =:';
-										tags[0] += '\n *';
-									}
-									declarations[id] =
-										'/** ' +
-										tags.join(' ') +
-										' */ function ' +
-										id +
-										'(' +
-										args.join(',') +
-										') {throw 0;}';
+									declarations.set(id, [
+										id,
+										null,
+										null,
+										plan,
+									]);
 									return 'typeof ' + id;
 								}
 							}
@@ -3049,7 +3004,11 @@ function typePrinter(
 				const extra = new Set<string>();
 				for (const text of [
 					parent,
-					...fields.map(([, value, method]) => method?.tags ?? value),
+					...fields.flatMap(([, value, method]) => {
+						if (!method) return [value];
+						const [names, params, returns, receiver] = method;
+						return [...names, ...params, returns, receiver ?? ''];
+					}),
 				]) {
 					for (const arg of text.match(
 						/(?<![\p{ID_Continue}$\p{Join_Control}])__ccProjection\$\d+(?![\p{ID_Continue}$\p{Join_Control}:])/gu
@@ -3248,15 +3207,28 @@ function typePrinter(
 		fields: readonly (readonly [string, string, Method?])[],
 		parents = ''
 	) {
-		declarations[id] = [
-			names,
-			fields.map(([key, value, method]) => [
-				key,
-				value,
-				method ? [method.tags, method.args] : null,
-			]),
-			parents,
-		];
+		declarations.set(id, [
+			id,
+			null,
+			[
+				names,
+				fields.map(([key, value, method]) => {
+					// Use the runtime's identifier table. Quoting before UTF-8
+					// transport also preserves lone surrogate code units.
+					const identifier =
+						/^[\p{ID_Start}$_][\p{ID_Continue}$\p{Join_Control}]*$/u.test(
+							key
+						);
+					return [
+						identifier ? key : JSON.stringify(key),
+						value,
+						method ?? null,
+					];
+				}),
+				parents,
+			],
+			null,
+		]);
 	}
 
 	function descends(type: Type, prior: Type, mapped = false) {
@@ -3706,6 +3678,24 @@ function typePrinter(
 	function members(...args: Parameters<typeof memberSteps>) {
 		return render(memberSteps(...args));
 	}
+	function recordName(field: TsSymbol) {
+		// TS7 decodes an unpaired surrogate in a symbol as three replacement
+		// characters. The declaration still has the original UTF-16 text.
+		const key = field.name;
+		if (!key.includes('\uFFFD\uFFFD\uFFFD')) return key;
+		const decl = field.declarations?.[0]?.resolve();
+		const name = decl && getNameOfDeclaration(decl);
+		const literal =
+			name && isComputedPropertyName(name) ? name.expression : name;
+		if (
+			literal &&
+			isStringLiteral(literal) &&
+			literal.text.replace(/[\ud800-\udfff]/gu, '\uFFFD\uFFFD\uFFFD') ===
+				key
+		)
+			return literal.text;
+		return key;
+	}
 	function* memberSteps(
 		type: Type,
 		templates: readonly string[],
@@ -3749,7 +3739,7 @@ function typePrinter(
 				typed?.field(field) ??
 				layout?.names?.get(field.name) ??
 				literalName(field) ??
-				field.name;
+				recordName(field);
 			entries.push([
 				key,
 				slots?.get(field.name) ??
@@ -4016,12 +4006,7 @@ function typePrinter(
 			defining = true;
 			for (const build of pending) build();
 			return {
-				declarations: Object.entries(declarations).map(
-					([name, plan]): DeclarationPlan =>
-						typeof plan === 'string'
-							? [name, plan, null]
-							: [name, null, plan]
-				),
+				declarations: [...declarations.values()],
 				captures: edges(captures),
 				consumers: edges(consumers),
 			};
@@ -4492,6 +4477,9 @@ function identifyField(
 // Keep one process per checker session. A request finishes before the next
 // source is visited, including during speculative layout validation.
 function nativeEmitter() {
+	function spans(edits: Edit[]) {
+		return edits.map(([start, end, text]) => [start, end, text.length]);
+	}
 	const executable = fileURLToPath(
 		new URL(
 			process.platform === 'win32'
@@ -4533,6 +4521,48 @@ function nativeEmitter() {
 		return JSON.parse(response.value);
 	}
 	return {
+		async position(offset: number, edits: Edit[]) {
+			return edits.length
+				? ((await request('position ', [
+						offset,
+						spans(edits),
+					])) as number)
+				: offset;
+		},
+		async originalMap(
+			map: string,
+			source: SourceFile,
+			transformed: SourceFile,
+			edits: Edit[],
+			js: string,
+			fields?: Map<number, { name: string; type: string }>
+		) {
+			const input = JSON.parse(map) as { mappings: string };
+			const [code, mappings] = (await request('map ', [
+				input.mappings,
+				source.text,
+				transformed.text,
+				spans(edits),
+				js,
+				fields
+					? Array.from(fields, ([offset, { name, type }]) => [
+							offset,
+							name,
+							type,
+						])
+					: [],
+			])) as [string, string];
+			return {
+				code,
+				map: JSON.stringify({
+					version: 3,
+					sources: mappings ? [basename(source.fileName)] : [],
+					names: [],
+					mappings,
+					sourcesContent: mappings ? [source.text] : [],
+				}),
+			};
+		},
 		async calls(edges: Dependency[]) {
 			return (await request('calls ', edges)) as number[];
 		},
@@ -4567,19 +4597,6 @@ function nativeEmitter() {
 			if (failure) throw failure;
 		},
 	};
-}
-
-function originalOffset(offset: number, edits: Edit[]) {
-	for (const [start, end, replacement] of edits) {
-		if (offset < start) break;
-		// A position inside a replacement belongs to the start of
-		// the original token, even when that token was longer.
-		offset =
-			offset < start + replacement.length
-				? start
-				: offset - replacement.length + end - start;
-	}
-	return offset;
 }
 
 // Test the proposed layout with TypeScript before composing it with the
@@ -6859,64 +6876,6 @@ function check(diagnostics: readonly Diagnostic[], host: Program | API) {
 		throw new Error(formatDiagnostics(diagnostics, host));
 }
 
-// Undo the source edits in reverse application order so devtools displays
-// the original TypeScript, including its unmodified line and column numbers.
-async function originalMap(
-	map: string,
-	source: SourceFile,
-	transformed: SourceFile,
-	edits: Edit[],
-	js: string,
-	fields?: Awaited<ReturnType<typeof annotate>>['fields']
-) {
-	const lines = fields ? js.split('\n') : undefined;
-	const shifts = new Map<number, number>();
-	const generator = new SourceMapGenerator();
-	const filename = basename(source.fileName);
-	generator.setSourceContent(filename, source.text);
-	await SourceMapConsumer.with(map, null, consumer => {
-		consumer.eachMapping(mapping => {
-			const generated = {
-				line: mapping.generatedLine,
-				column: mapping.generatedColumn,
-			};
-			if (mapping.originalLine === null) return;
-			let offset = transformed.getPositionOfLineAndCharacter(
-				mapping.originalLine - 1,
-				mapping.originalColumn
-			);
-			offset = originalOffset(offset, edits);
-			// TS emits a bare field for constructor parameter properties. The
-			// generated field and parameter map to the same source identifier.
-			// Add the type only to the field and shift that line's mappings.
-			const field = fields?.get(offset);
-			if (lines && field && !shifts.has(generated.line)) {
-				const line = lines[generated.line - 1]!;
-				if (
-					line.trim() === field.name + ';' &&
-					line.indexOf(field.name) === generated.column
-				) {
-					const tag = '/** @type {' + field.type + '} */ ';
-					lines[generated.line - 1] =
-						line.slice(0, generated.column) +
-						tag +
-						line.slice(generated.column);
-					shifts.set(generated.line, tag.length);
-				}
-			}
-			generated.column += shifts.get(generated.line) ?? 0;
-			const { line, character } =
-				source.getLineAndCharacterOfPosition(offset);
-			generator.addMapping({
-				generated,
-				source: filename,
-				original: { line: line + 1, column: character },
-			});
-		});
-	});
-	return { code: lines?.join('\n') ?? js, map: generator.toString() };
-}
-
 // The npm ESM bridge materialises immutable bindings. Check imports in
 // transitive modules too, before a peer read can become a stale snapshot.
 function checkBinding(
@@ -7057,8 +7016,7 @@ export async function compile(
 				? recordGraph(sources, checker, entries, mode, consumed)
 				: undefined);
 		if (graph && typed) typed.verifyWrites(graph.permitsRename);
-		const triedContext = new Set<number>();
-		for (let round = 0; typed?.names.size; ) {
+		while (typed?.names.size) {
 			const { layer: validationFiles, byFile } = await validationLayer(
 				native,
 				typed
@@ -7075,66 +7033,61 @@ export async function compile(
 			const files = new Set(errors.map(d => d.fileName ?? ''));
 			validation.dispose();
 			if (!errors.length) break;
-			if (round === 3) {
-				typed.names.clear();
-				typed.edits.clear();
-				typed.field = () => undefined;
-				break;
-			}
-			// Match the failing expression to its contextual layout before
-			// discarding unrelated declarations in the same module. Each
-			// level gets one targeted retry before widening the rollback.
-			if (round < 2 && !triedContext.has(round)) {
-				triedContext.add(round);
-				const expressions: Expression[] = [];
-				for (const error of errors) {
-					const source = sources.find(
-						s => s.fileName === error.fileName
-					);
-					if (!source) continue;
-					const position = originalOffset(
-						error.pos,
-						byFile.get(source) ?? []
-					);
-					for (
-						let n = getTokenAtPosition(source, position);
-						n.parent;
-						n = n.parent
+			// A repair may expose another mismatch. Recheck after each
+			// successful rollback, which always removes at least one slot.
+			const expressions: Expression[] = [];
+			for (const error of errors) {
+				const source = sources.find(s => s.fileName === error.fileName);
+				if (!source) continue;
+				const position = await native.position(
+					error.pos,
+					byFile.get(source) ?? []
+				);
+				for (
+					let n = getTokenAtPosition(source, position);
+					n.parent;
+					n = n.parent
+				) {
+					if (
+						isJsxAttribute(n) &&
+						n.initializer &&
+						isJsxExpression(n.initializer) &&
+						n.initializer.expression
 					) {
-						if (
-							isJsxAttribute(n) &&
-							n.initializer &&
-							isJsxExpression(n.initializer) &&
-							n.initializer.expression
-						) {
-							expressions.push(n.initializer.expression);
+						expressions.push(n.initializer.expression);
+						break;
+					}
+					if (
+						(isVariableDeclaration(n) || isPropertyAssignment(n)) &&
+						n.initializer
+					) {
+						expressions.push(n.initializer);
+						break;
+					}
+					if (isReturnStatement(n) && n.expression) {
+						expressions.push(n.expression);
+						break;
+					}
+					if (isCallExpression(n.parent)) {
+						const arg = n.parent.arguments.find(a => a === n);
+						if (arg) {
+							expressions.push(arg);
 							break;
-						}
-						if (
-							(isVariableDeclaration(n) ||
-								isPropertyAssignment(n)) &&
-							n.initializer
-						) {
-							expressions.push(n.initializer);
-							break;
-						}
-						if (isReturnStatement(n) && n.expression) {
-							expressions.push(n.expression);
-							break;
-						}
-						if (isCallExpression(n.parent)) {
-							const arg = n.parent.arguments.find(a => a === n);
-							if (arg) {
-								expressions.push(arg);
-								break;
-							}
 						}
 					}
 				}
-				if (typed.rejectMismatches(expressions)) continue;
 			}
-			typed.reject(files, round > 0, round > 1);
-			round++;
+			if (typed.rejectMismatches(expressions)) continue;
+			if (typed.reject(files, false, false)) continue;
+			if (typed.reject(files, true, false)) continue;
+			if (typed.reject(files, true, true)) continue;
+			// Diagnostics can be remote from the inferred layout. Follow
+			// imports to a fixed point before considering unrelated modules.
+			if (typed.rejectDependencies(files)) continue;
+			typed.names.clear();
+			typed.edits.clear();
+			typed.field = () => undefined;
+			break;
 		}
 		// Type-only keys participate in validation but generate no runtime
 		// edits, source-map shifts or reserved JavaScript property names.
@@ -7254,7 +7207,7 @@ export async function compile(
 				mkdirSync(dirname(dest), { recursive: true });
 				// Maps travel separately to Closure. Consumers load JS under
 				// the original TS path and cannot resolve a relative map URL.
-				const result = await originalMap(
+				const result = await native.originalMap(
 					map.text,
 					original,
 					updated,

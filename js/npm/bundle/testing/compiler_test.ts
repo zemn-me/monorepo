@@ -12572,11 +12572,38 @@ test('Closure types bind method templates alongside their record template', asyn
 	);
 });
 
+test('record declarations preserve distinct escaped UTF-16 property names', async () => {
+	const file = join(dir, 'escaped-record.ts');
+	writeFileSync(
+		file,
+		String.raw`
+ interface Keys<T>{ "\uD800":T; "\uDFFF":string; "face-\uD83D\uDCA1":number; self:Keys<T> }
+ export function identity<T>(value:Keys<T>){return value}
+ `
+	);
+	for (const mode of ['npm', 'remix'] as const) {
+		await compile([file], config, dir, mode);
+		const js = readFileSync(join(dir, 'modules/escaped-record.js'), 'utf8');
+		const defs =
+			js +
+			Object.values(
+				JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'))
+					.definitions
+			).join('\n');
+		assert.ok(defs.includes('/** @type {T} */ "\\ud800":'), defs);
+		assert.ok(defs.includes('/** @type {string} */ "\\udfff":'), defs);
+		assert.ok(defs.includes('/** @type {number} */ "face-💡":'), defs);
+	}
+});
+
 test('imported call signatures preserve nullable, compound and input recursion', async () => {
 	const file = join(dir, 'recursive_calls.ts');
 	writeFileSync(
 		join(dir, 'recursive_types.d.ts'),
 		`
+export interface Start<T>{ (v:T):Middle<T[]> }
+export interface Middle<T>{ ():End<T> }
+export interface End<T>{ ():Start<T>; item:T }
 export type Maybe<T>=(x:T)=>Maybe<T[]>|undefined
 export type Group<T,U>=(x:T)=>Group<[T,U],U>
 export type Visitor<T>=(x:T,next:Visitor<T[]>)=>T
@@ -12587,7 +12614,8 @@ export type Stable<T,U>=(x:T)=>Stable<[U,U],U>
 	writeFileSync(
 		file,
 		`
-import type {Maybe,Group,Visitor,Mixed,Stable} from './recursive_types.js'
+import type {Start,Maybe,Group,Visitor,Mixed,Stable} from './recursive_types.js'
+export function chain(f:Start<number>){return f(1)().item}
 export function choose(f:Maybe<number>){return f(1)?.([2])}
 export function first(f:Group<number,string>){return f(1)([1,'a'])}
 export function use(f:Visitor<string>){return f}
@@ -12608,6 +12636,7 @@ export function stable(f:Stable<number,string>){return f(1)}
 				JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'))
 					.definitions
 			).join('\n');
+		assert.ok(js.includes('item: !Array<number>'), js);
 		assert.ok(
 			defs.includes('function(number): (!Function|undefined)'),
 			defs

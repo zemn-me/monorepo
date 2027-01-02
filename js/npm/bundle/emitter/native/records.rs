@@ -1,15 +1,44 @@
 //! Emit structural records whose method signatures and field names have
 //! already been selected by the checker.
-use swc_ecma_ast::Ident;
 
-type Method = (String, Vec<String>);
+type Method = (Vec<String>, Vec<String>, String, Option<String>);
+type Bindings = Vec<(String, String)>;
+pub type Callable = (Method, Bindings);
 type Field = (String, String, Option<Method>);
 pub type Record = (Vec<String>, Vec<Field>, String);
 
-fn identifier(key: &str) -> bool {
-    let mut chars = key.chars();
-    chars.next().is_some_and(Ident::is_valid_start)
-        && chars.all(|c| matches!(c, '\u{200c}' | '\u{200d}') || Ident::is_valid_continue(c))
+// A method captures templates from its enclosing record. A standalone
+// generic signature may instead bind lazy recursive alternatives by name.
+fn signature(
+    (names, params, result, receiver): Method,
+    id: &str,
+    bindings: Bindings,
+) -> (String, String) {
+    let mut tags = format!("@template {}", names.join(", "));
+    if !bindings.is_empty() {
+        for (alternatives, name) in bindings {
+            tags.push_str(&format!(
+                "\n * @template {name} := union(typeOfVar(\"{id}\"),{alternatives}) =:"
+            ));
+        }
+        tags.push_str("\n *");
+    }
+    let mut args = Vec::with_capacity(params.len());
+    for (i, ty) in params.into_iter().enumerate() {
+        let arg = format!("arg{i}");
+        tags.push_str(&format!(" @param {{{ty}}} {arg}"));
+        args.push(arg);
+    }
+    tags.push_str(&format!(" @return {{{result}}}"));
+    if let Some(this) = receiver {
+        tags.push_str(&format!(" @this {{{this}}}"));
+    }
+    (tags, args.join(","))
+}
+
+pub fn callable(id: &str, (method, bindings): Callable) -> String {
+    let (tags, args) = signature(method, id, bindings);
+    format!("/** {tags} */ function {id}({args}) {{throw 0;}}")
 }
 
 pub fn render(id: &str, (names, fields, parents): Record) -> String {
@@ -24,9 +53,10 @@ pub fn render(id: &str, (names, fields, parents): Record) -> String {
     let mut methods = Vec::new();
     let mut quoted = Vec::new();
     for (key, value, method) in fields {
-        if identifier(&key) {
-            if let Some((tags, args)) = method {
-                let params = args.join(",");
+        // The checker sends an identifier or a complete JS string literal.
+        if !key.starts_with('"') {
+            if let Some(method) = method {
+                let (tags, params) = signature(method, id, vec![]);
                 methods.push(format!(
                     "/** {tags} */ {id}.prototype.{key} = function({params}) {{}};"
                 ));
@@ -35,13 +65,12 @@ pub fn render(id: &str, (names, fields, parents): Record) -> String {
             }
         } else {
             // Closure does not declare a structural member on this["..."].
-            let name = serde_json::to_string(&key).expect("string serialization");
-            if let Some((tags, args)) = method {
-                let params = args.join(",");
-                quoted.push(format!("/** {tags} */ {name}: function({params}) {{}}"));
+            if let Some(method) = method {
+                let (tags, params) = signature(method, id, vec![]);
+                quoted.push(format!("/** {tags} */ {key}: function({params}) {{}}"));
             } else {
                 quoted.push(format!(
-                    "/** @type {{{value}}} */ {name}: /** @type {{?}} */ (null)"
+                    "/** @type {{{value}}} */ {key}: /** @type {{?}} */ (null)"
                 ));
             }
         }
@@ -60,14 +89,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn recursive_signatures_keep_each_transformation_on_its_own_line() {
+        let plan: Callable = serde_json::from_str(
+            r#"[
+            [["R"],["function(Child,Next): R","number="],"R",null],
+            [["\"null\"","Child"],["\"undefined\"","Next"]]
+        ]"#,
+        )
+        .unwrap();
+        assert_eq!(callable("Loop",plan), concat!(
+            "/** @template R\n",
+            " * @template Child := union(typeOfVar(\"Loop\"),\"null\") =:\n",
+            " * @template Next := union(typeOfVar(\"Loop\"),\"undefined\") =:\n",
+            " * @param {function(Child,Next): R} arg0 @param {number=} arg1 @return {R} */ function Loop(arg0,arg1) {throw 0;}"
+        ));
+    }
+
+    #[test]
     fn mixed_fields_retain_order_and_method_signatures() {
         let record: Record = serde_json::from_str(
             r#"[
           ["T","U"], [
-            ["get","?",["@return {U}",["x","y"]]],
+            ["get","?",[["V"],["V","T"],"U",null]],
             ["next","(!R<T, U>|undefined)",null],
-            ["a-b","T",null],
-            ["call me","?",["@return {T}",[]]],
+            ["\"a-b\"","T",null],
+            ["\"call me\"","?",[["V"],[],"T",null]],
             ["$id","number",null]
           ], "@extends {Parent<T>} "
         ]"#,
@@ -81,37 +127,17 @@ mod tests {
                 "/** @type {number} */ this.$id;\n",
                 "}\n",
                 "R.prototype = {/** @type {T} */ \"a-b\": /** @type {?} */ (null), ",
-                "/** @return {T} */ \"call me\": function() {}};\n",
-                "/** @return {U} */ R.prototype.get = function(x,y) {};"
+                "/** @template V @return {T} */ \"call me\": function() {}};\n",
+                "/** @template V @param {V} arg0 @param {T} arg1 @return {U} */ R.prototype.get = function(arg0,arg1) {};"
             )
         );
     }
 
     #[test]
-    fn unicode_identifier_names_and_json_escaping() {
-        for key in [
-            "default",
-            "_",
-            "$",
-            "δ$9",
-            "a\u{200c}b\u{200d}",
-            "e\u{301}",
-            "𐐀",
-        ] {
-            assert!(identifier(key), "{key}");
-        }
-        for key in ["", "\u{200d}", "1x", "a-b", "💡", "\u{301}"] {
-            assert!(!identifier(key), "{key}");
-        }
-        let field = ("a\"\\\n\u{1}".into(), "?".into(), None);
+    fn preserve_escaped_utf16_keys() {
+        let field = (r#""\ud800""#.into(), "string".into(), None);
         let text = render("R", (vec![], vec![field], String::new()));
-        assert_eq!(
-            text,
-            concat!(
-                "/** @record  */ function R() {\n}\n",
-                r#"R.prototype = {/** @type {?} */ "a\"\\\n\u0001": /** @type {?} */ (null)};"#
-            )
-        );
+        assert!(text.contains(r#""\ud800":"#));
     }
 
     #[test]

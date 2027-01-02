@@ -7,9 +7,11 @@ rust_binary(
         "calls.rs",
         "edits.rs",
         "main.rs",
+        "maps.rs",
         "projections.rs",
         "records.rs",
         "types.rs",
+        "vlq.rs",
     ],
     visibility = ["//js/npm/bundle:__pkg__"],
     deps = [

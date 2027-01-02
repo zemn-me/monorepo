@@ -10662,19 +10662,32 @@ export function typedFields(
 		// A structural incompatibility can originate in an imported
 		// definition. Drop local definitions first so unrelated reads in
 		// a component don't veto a model used throughout the site.
-		reject(files: Set<string>, dependencies: boolean, reads: boolean) {
-			if (dependencies)
-				for (const src of sources.filter(s => files.has(s.fileName))) {
-					for (const imp of src.statements)
-						if (isImportDeclaration(imp)) {
-							for (const d of checker.getSymbolAtLocation(
-								imp.moduleSpecifier
-							)?.declarations ?? []) {
-								const file = d.resolve()?.getSourceFile();
-								if (file) files.add(file.fileName);
-							}
-						}
+		rejectDependencies(files: Set<string>) {
+			const byName = new Map<string, SourceFile>(
+				sources.map(source => [source.fileName, source])
+			);
+			for (const name of files) {
+				const src = byName.get(name);
+				if (!src) continue;
+				for (const statement of src.statements) {
+					if (
+						!isImportDeclaration(statement) &&
+						!isExportDeclaration(statement)
+					)
+						continue;
+					const spec = statement.moduleSpecifier;
+					if (!spec) continue;
+					for (const d of checker.getSymbolAtLocation(spec)
+						?.declarations ?? []) {
+						const dep = d.resolve()?.getSourceFile();
+						if (dep) files.add(dep.fileName);
+					}
 				}
+			}
+			return this.reject(files, true, true);
+		},
+		reject(files: Set<string>, dependencies: boolean, reads: boolean) {
+			let changed = false;
 			for (const f of fields)
 				if (
 					f.slot &&
@@ -10691,9 +10704,12 @@ export function typedFields(
 								(dependencies && declarations.has(n.parent))) &&
 							files.has(n.getSourceFile().fileName)
 					)
-				)
+				) {
 					f.slot = undefined;
-			rebuild();
+					changed = true;
+				}
+			if (changed) rebuild();
+			return changed;
 		},
 	};
 }
