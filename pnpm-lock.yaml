@@ -42,8 +42,8 @@ importers:
         specifier: 10.6.0
         version: 10.6.0(typescript@7.1.2)
       '@pulumi/random':
-        specifier: 4.21.6
-        version: 4.21.6(typescript@7.1.2)
+        specifier: 4.21.7
+        version: 4.21.7(typescript@7.1.2)
       '@radix-ui/react-tooltip':
         specifier: 1.5.1
         version: 1.5.1(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -2607,8 +2607,8 @@ packages:
       typescript:
         optional: true
 
-  '@pulumi/random@4.21.6':
-    resolution: {integrity: sha512-HsWUATAcKxceBcvNzPIdkC7sXyWWiGZmd/y4eZKF5nSAwCgpOPReZ+LLFbkl2bvKGHc3nNX5vIM84YU2dpSD1Q==}
+  '@pulumi/random@4.21.7':
+    resolution: {integrity: sha512-WbHoRxQZRmNSITPPMmwbIK/Iap7tYlISywQUWyoulVdaAn3l6P49iM1lpQsuhrJsJHSeQJ7J1+ofujTgqgDKIA==}
 
   '@puppeteer/browsers@3.3.3':
     resolution: {integrity: sha512-Spnk3z9f0kdpv2MDtrYKLBgfiOHZS8VpoSPUMRtvNSByTR6cwZqNoQkHebwKTfFiKhzYrFJs4TvEnegFjGAf2g==}
@@ -7508,6 +7508,7 @@ packages:
 
   openapi-typescript@7.13.0:
     resolution: {integrity: sha512-EFP392gcqXS7ntPvbhBzbF8TyBA+baIYEm791Hy5YkjDYKTnk/Tn5OQeKm5BIZvJihpp8Zzr4hzx0Irde1LNGQ==}
+    deprecated: openapi-typescript is in maintenance mode, and will not be getting any new updates or security fixes. please move to an alternative package.
     hasBin: true
     peerDependencies:
       typescript: ^5.x
@@ -11548,7 +11549,7 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@pulumi/random@4.21.6(typescript@7.1.2)':
+  '@pulumi/random@4.21.7(typescript@7.1.2)':
     dependencies:
       '@pulumi/pulumi': 3.279.0(typescript@7.1.2)
     transitivePeerDependencies:
